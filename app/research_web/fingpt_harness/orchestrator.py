@@ -1,0 +1,1252 @@
+"""FinGPT M1 External Harness Orchestrator: lifecycle, switching, handoff, and live SSE."""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import os
+import time
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from core.observability import get_logger
+
+from ..store import Store
+from ..tenant_policy import local_data_bridge_required
+from .adapters import AdapterContext, HarnessAdapter, get_adapter, resolve_binary
+from .events import (
+    BUILTIN_ENGINE_IDS,
+    SESSION_FAMILY_EXTERNAL,
+    VALID_MODES,
+    HarnessRuntimeError,
+    SessionLedgerStore,
+    append_source,
+    build_turn_meta,
+    empty_token_usage,
+    merge_token_usage,
+    normalize_plan_items,
+    project_session_detail,
+    project_session_summary,
+    upsert_step,
+)
+from .mcp_bridge import (
+    HarnessMCPBridge,
+    extract_sources_from_tool_result,
+    is_datahub_tool,
+)
+from .workspace import SessionWorkspace, mode_permission_policy
+
+log = get_logger(__name__)
+
+_DEFAULT_FALLBACK_HARNESSES: dict[str, dict[str, Any]] = {
+    "builtin-codex": {
+        "id": "builtin-codex",
+        "name": "Codex CLI",
+        "kind": "local_cli",
+        "adapter_type": "codex",
+        "builtin": True,
+        "fingpt_supported": True,
+        "command": "codex",
+        "args": ["exec", "--json", "-"],
+        "input_mode": "stdin",
+        "default_model": "gpt-5.4",
+        "models": ["gpt-5.4", "gpt-5.3-codex", "o3"],
+        "model_flag": "-m",
+        "timeout_seconds": 600,
+    },
+    "builtin-claude": {
+        "id": "builtin-claude",
+        "name": "Claude Code",
+        "kind": "local_cli",
+        "adapter_type": "claude_code",
+        "builtin": True,
+        "fingpt_supported": True,
+        "command": "claude",
+        "args": ["-p", "--output-format", "stream-json", "--verbose"],
+        "input_mode": "stdin",
+        "default_model": "claude-sonnet-4-6",
+        "models": ["claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5"],
+        "model_flag": "--model",
+        "timeout_seconds": 600,
+    },
+    "builtin-agy": {
+        "id": "builtin-agy",
+        "name": "Antigravity (agy)",
+        "kind": "local_cli",
+        "adapter_type": "antigravity",
+        "builtin": True,
+        "fingpt_supported": True,
+        "command": "agy",
+        "args": ["-p", "--output-format", "stream-json"],
+        "input_mode": "stdin",
+        "default_model": "gemini-2.5-pro",
+        "models": ["gemini-2.5-pro", "claude-sonnet-4-6"],
+        "model_flag": "--model",
+        "timeout_seconds": 600,
+    },
+    "builtin-external-dsh": {
+        "id": "builtin-external-dsh",
+        "name": "外部 DSH",
+        "kind": "external_dsh",
+        "adapter_type": "external_dsh",
+        "builtin": True,
+        "fingpt_supported": True,
+        "command": "",
+        "args": [],
+        "endpoint_url": "",
+        "transport": "cli",
+        "input_mode": "stdin",
+        "default_model": "",
+        "models": [],
+        "model_flag": "--model",
+        "timeout_seconds": 600,
+    },
+    "builtin-opencode": {
+        "id": "builtin-opencode",
+        "name": "OpenCode",
+        "kind": "local_cli",
+        "adapter_type": "generic_cli",
+        "builtin": True,
+        "fingpt_supported": True,
+        "command": "opencode",
+        "args": ["run", "{prompt}"],
+        "input_mode": "arg",
+        "default_model": "",
+        "models": [],
+        "model_flag": "-m",
+        "timeout_seconds": 600,
+    },
+    "builtin-openclaw": {
+        "id": "builtin-openclaw",
+        "name": "OpenClaw",
+        "kind": "local_cli",
+        "adapter_type": "generic_cli",
+        "builtin": True,
+        "fingpt_supported": True,
+        "command": "openclaw",
+        "args": ["agent", "--local", "-m", "{prompt}"],
+        "input_mode": "arg",
+        "default_model": "",
+        "models": [],
+        "model_flag": "",
+        "timeout_seconds": 600,
+    },
+    "builtin-hermes": {
+        "id": "builtin-hermes",
+        "name": "Hermes Agent",
+        "kind": "local_cli",
+        "adapter_type": "generic_cli",
+        "builtin": True,
+        "fingpt_supported": True,
+        "command": "hermes-agent",
+        "args": ["-q", "{prompt}"],
+        "input_mode": "arg",
+        "default_model": "",
+        "models": [],
+        "model_flag": "--model",
+        "timeout_seconds": 600,
+    },
+}
+
+_EXCLUDED_HARNESS_TOKENS = ("workbuddy", "t3-code", "t3_code", "t3code", "claude-desktop")
+
+
+def is_external_harness_allowed(*, service_only: bool = False) -> bool:
+    """Fail-closed access check: only primary/trusted single-user/admin accounts may use external harnesses."""
+    if service_only:
+        return False
+    if os.environ.get("RWB_EXTERNAL_HARNESS_DISABLED") == "1":
+        return False
+    if os.environ.get("RWB_EXTERNAL_HARNESS_ENABLED") == "0":
+        return False
+    return not local_data_bridge_required()
+
+
+def require_external_harness_access(*, service_only: bool = False) -> None:
+    if not is_external_harness_allowed(service_only=service_only):
+        log.warning("fingpt_external_harness_access_denied")
+        raise HarnessRuntimeError(
+            "仅主管理员/本机受信账户可使用外置 Harness",
+            "external_harness_forbidden",
+            403,
+        )
+
+
+def is_builtin_engine_id(harness_id: str | None) -> bool:
+    return str(harness_id or "").strip().lower() in BUILTIN_ENGINE_IDS
+
+
+def build_mode_instructions(
+    mode: str,
+    *,
+    workspace_dir: Path,
+    as_of: str | None = None,
+) -> str:
+    """Build mode-specific FinGPT research instructions (DataHub-first + web search explicitly allowed)."""
+    policy = mode_permission_policy(mode)
+    mode_rules = {
+        "quick": (
+            "当前模式：快速问答 (quick)。\n"
+            "- 先给直接、可验证的核心结论，控制检索轮次，迅速交付并附 2-3 条追问建议。\n"
+            "- 偏向只读取数与联网检索，不要运行重型脚本或生成大量中间文件。"
+        ),
+        "deep": (
+            "当前模式：研究模式 (deep)。\n"
+            "- 先拆分子问题，核对多口径数据与反例，形成结构化研究报告（核心结论 / 关键证据 / 情景推演 / 主要风险 / 后续观察指标）。\n"
+            "- 允许在会话工作区 `artifacts/` 内编写 Python 验算脚本、数据表（.csv）和可视化图表（.png/.svg）。"
+        ),
+        "agent": (
+            "当前模式：Agent 模式 (agent)。\n"
+            "- 先输出 3-7 项可验收的 Plan/Todo 清单并随着执行实时更新进度状态。\n"
+            "- 充分利用当前会话工作区 `artifacts/` 进行 Python 深度验算、数据清洗、图表绘制与草稿沉淀。\n"
+            "- 交付前执行自我复核，明确补查数据缺口与矛盾点，最终输出机构级深度研报。"
+        ),
+    }[policy.mode]
+
+    as_of_clause = (
+        f"\n- 历史研究时点约束（PIT as_of）：{as_of}。所有行情、财报与事件分析严禁使用晚于 {as_of} 的未来信息。"
+        if as_of
+        else ""
+    )
+
+    return (
+        "你是 Research Workbench FinGPT 专业金融投研终端的外置执行底座。\n"
+        f"{mode_rules}\n"
+        "数据与来源纪律：\n"
+        "- 金融行情、财报、估值、宏观、公告、研报及 PIT 实证数据必须优先调用已挂载的 `rwb-datahub` MCP 工具（/mcp/harness），严禁伪造未返回的数据。\n"
+        "- 明确允许使用你自带的联网搜索能力补充公开新闻、政策、海外资料与实时资讯；所有联网网页引用必须清晰标注为外部网页来源并附带完整 URL，严禁与 DataHub 机构数据混标。\n"
+        f"- 严守工作区隔离边界：所有读写与脚本执行仅限当前会话工作目录 `{workspace_dir}`（uploads/、references/、artifacts/），禁止读取宿主主仓库源码、系统凭据或其他会话目录。"
+        f"{as_of_clause}"
+    )
+
+
+def build_handoff_prompt(
+    ledger: dict[str, Any],
+    workspace_files: list[dict[str, Any]],
+    *,
+    prompt: str,
+    work_notes: str | None = None,
+    as_of: str | None = None,
+) -> str:
+    """Assemble Host authoritative cross-harness handoff context from the session ledger."""
+    sections: list[str] = [
+        "【RWB Host 跨 Harness 上下文交接包】",
+        "以下为当前研究会话已落盘的权威历史上下文，请在此基础上无缝继续研究，不要重复已完成的取数工作：",
+    ]
+
+    messages = [m for m in ledger.get("messages", []) if isinstance(m, dict)]
+    turns_by_id = {
+        t["turn_id"]: t for t in ledger.get("turns", []) if isinstance(t, dict) and t.get("turn_id")
+    }
+    if messages:
+        earlier = messages[:-6]
+        recent = messages[-6:]
+        if earlier:
+            summary_lines: list[str] = []
+            for msg in earlier[-10:]:
+                role = "用户" if msg.get("role") == "user" else "助手"
+                snippet = str(msg.get("text") or "").replace("\n", " ").strip()[:180]
+                summary_lines.append(f"- {role}：{snippet}")
+            sections.append("## 早期对话摘要\n" + "\n".join(summary_lines))
+
+        recent_lines: list[str] = []
+        for msg in recent:
+            role = "用户" if msg.get("role") == "user" else "助手"
+            tid = msg.get("turn_id")
+            meta = turns_by_id.get(tid) if tid else None
+            tag = ""
+            if msg.get("role") == "assistant" and meta:
+                tag = f"（{meta.get('harness_name') or meta.get('harness_id')} · {meta.get('model') or 'default'}）"
+            text = str(msg.get("text") or "").strip()[:1500]
+            recent_lines.append(f"### {role}{tag}\n{text}")
+        sections.append("## 最近对话记录\n" + "\n\n".join(recent_lines))
+
+    sources = [s for s in ledger.get("sources", []) if isinstance(s, dict)]
+    if sources:
+        src_lines: list[str] = []
+        for s in sources[-30:]:
+            kind = s.get("source_kind", "document")
+            if kind == "datahub":
+                detail = f"DataHub | provider={s.get('provider') or 'DataHub'}"
+                if s.get("dataset_id"):
+                    detail += f" | dataset_id={s['dataset_id']}"
+                if s.get("as_of"):
+                    detail += f" | as_of={s['as_of']}"
+            elif kind == "web":
+                detail = f"外部网页 | url={s.get('url') or ''} | accessed_at={s.get('accessed_at') or ''}"
+            else:
+                detail = f"会话文档 | provider={s.get('provider') or 'Workspace'}"
+            src_lines.append(f"- [{s.get('id')}] {s.get('title')} ({detail})")
+        sections.append("## 已获取证据与来源索引\n" + "\n".join(src_lines))
+
+    if workspace_files:
+        file_lines = [
+            f"- `{f['path']}` ({f.get('category', 'artifacts')}, {f.get('size_bytes', 0)} bytes)"
+            for f in workspace_files[:40]
+        ]
+        sections.append("## 当前会话工作区已有文件\n" + "\n".join(file_lines))
+
+    if work_notes and work_notes.strip():
+        sections.append("## 用户研究笔记（本轮参考上下文）\n" + work_notes.strip()[:4000])
+
+    if as_of:
+        sections.append(f"## 历史研究时点（PIT as_of）\n{as_of}")
+
+    sections.append(f"## 本轮最新问题\n{prompt}")
+    return "\n\n".join(sections)
+
+
+@dataclass
+class _ActiveTurn:
+    session_id: str
+    turn_id: str
+    harness_id: str
+    adapter: HarnessAdapter
+    task: asyncio.Task[None]
+    cancel_requested: bool = False
+    started_monotonic: float = field(default_factory=time.monotonic)
+
+
+class FinGPTHarnessOrchestrator:
+    """Manages external-harness FinGPT sessions, instant switching, handoff, and streaming turns."""
+
+    def __init__(
+        self,
+        store: Store,
+        *,
+        harness_registry: Any = None,
+        mcp_bridge: HarnessMCPBridge | None = None,
+        adapter_factory: Callable[[dict[str, Any]], HarnessAdapter] | None = None,
+        service_only: bool = False,
+        stop_grace_seconds: float = 2.0,
+    ) -> None:
+        self.store = store
+        self.harness_registry = harness_registry
+        self.mcp_bridge = mcp_bridge or HarnessMCPBridge()
+        self._adapter_factory = adapter_factory or get_adapter
+        self.service_only = service_only
+        self.stop_grace_seconds = stop_grace_seconds
+        self.ledgers = SessionLedgerStore()
+        self._active_turns: dict[str, _ActiveTurn] = {}
+        self._subscribers: dict[str, set[asyncio.Queue[tuple[str, dict[str, Any]]]]] = {}
+
+    def _check_access(self) -> None:
+        require_external_harness_access(service_only=self.service_only)
+        if (
+            self.harness_registry is not None
+            and callable(getattr(self.harness_registry, "is_allowed", None))
+            and not self.harness_registry.is_allowed()
+        ):
+            raise HarnessRuntimeError(
+                "仅主管理员/本机受信账户可使用外置 Harness",
+                "external_harness_forbidden",
+                403,
+            )
+
+    def _resolve_harness_spec(
+        self,
+        harness_id: str,
+        *,
+        model: str | None = None,
+        require_ready: bool = False,
+    ) -> dict[str, Any]:
+        cleaned = str(harness_id or "").strip()
+        if not cleaned:
+            raise HarnessRuntimeError("请指定外置 Harness", "invalid_harness_id", 422)
+        if is_builtin_engine_id(cleaned):
+            raise HarnessRuntimeError(
+                "外置 Harness 会话不可切换为内置引擎，仅支持在外置 Harness 间切换",
+                "harness_family_mismatch",
+                409,
+            )
+        low = cleaned.lower()
+        if any(tok in low for tok in _EXCLUDED_HARNESS_TOKENS):
+            raise HarnessRuntimeError(
+                f"{cleaned} 不支持作为 FinGPT 外置 Harness 运行",
+                "harness_not_supported",
+                422,
+            )
+
+        spec_dict: dict[str, Any] | None = None
+        if self.harness_registry is not None:
+            resolver = getattr(self.harness_registry, "resolve_for_fingpt", None)
+            getter = getattr(self.harness_registry, "get_harness", None)
+            if callable(resolver):
+                try:
+                    resolved = resolver(cleaned, model=model, require_ready=require_ready)
+                    spec_dict = self._coerce_spec(resolved)
+                except Exception as exc:
+                    if isinstance(exc, HarnessRuntimeError):
+                        raise
+                    code = getattr(exc, "code", None)
+                    status = getattr(exc, "status", None)
+                    if isinstance(code, str) and isinstance(status, int):
+                        raise HarnessRuntimeError(str(exc), code, status) from exc
+                    raise
+            elif callable(getter):
+                found = getter(cleaned)
+                if found is not None:
+                    spec_dict = self._coerce_spec(found)
+
+        if spec_dict is None:
+            fallback = _DEFAULT_FALLBACK_HARNESSES.get(cleaned)
+            if fallback is not None:
+                spec_dict = copy.deepcopy(fallback)
+                resolved_bin = resolve_binary(spec_dict.get("command", ""))
+                spec_dict["executable_path"] = resolved_bin or ""
+                spec_dict["available"] = bool(resolved_bin or spec_dict.get("endpoint_url"))
+
+        if spec_dict is None:
+            raise HarnessRuntimeError(
+                f"未找到外置 Harness：{cleaned}",
+                "harness_not_found",
+                404,
+            )
+
+        if spec_dict.get("fingpt_supported") is False:
+            raise HarnessRuntimeError(
+                f"{spec_dict.get('name') or cleaned} 不支持在 FinGPT 中运行",
+                "harness_not_supported",
+                422,
+            )
+
+        if require_ready and spec_dict.get("available") is False:
+            has_bin = bool(
+                resolve_binary(
+                    str(spec_dict.get("command") or ""),
+                    fallback_executable=str(spec_dict.get("executable_path") or ""),
+                )
+            )
+            has_endpoint = bool(str(spec_dict.get("endpoint_url") or "").strip())
+            if not has_bin and not has_endpoint:
+                raise HarnessRuntimeError(
+                    f"外置 Harness「{spec_dict.get('name') or cleaned}」尚未就绪，请在设置中检查安装或配置",
+                    "harness_not_ready",
+                    503,
+                )
+
+        effective_model = (
+            str(model).strip()
+            if isinstance(model, str) and model.strip()
+            else str(spec_dict.get("model") or spec_dict.get("default_model") or "").strip()
+        )
+        spec_dict["effective_model"] = effective_model
+        return spec_dict
+
+    @staticmethod
+    def _coerce_spec(obj: Any) -> dict[str, Any]:
+        if isinstance(obj, dict):
+            d = copy.deepcopy(obj)
+        else:
+            d = {
+                k: getattr(obj, k)
+                for k in dir(obj)
+                if not k.startswith("_") and not callable(getattr(obj, k))
+            }
+        hid = d.get("id") or d.get("harness_id") or ""
+        d["id"] = str(hid)
+        d["harness_id"] = str(hid)
+        d["adapter_type"] = str(d.get("adapter_type") or d.get("adapter") or "generic_cli")
+        d["executable_path"] = str(d.get("executable_path") or d.get("resolved_command") or "")
+        d["default_model"] = str(d.get("default_model") or d.get("model") or "")
+        d.setdefault("fingpt_supported", True)
+        return d
+
+    def _assert_external_session_row(self, sid: str) -> dict[str, Any]:
+        row = self.store.session(sid)
+        family = row.get("session_family")
+        engine = row.get("execution_engine")
+        if family != SESSION_FAMILY_EXTERNAL or (
+            isinstance(engine, str) and engine.lower() in BUILTIN_ENGINE_IDS
+        ):
+            raise HarnessRuntimeError(
+                "内置会话（AlphaDesk / 内置 DSH）与外置 Harness 会话不可跨体系切换，请新建外置研究会话",
+                "harness_family_mismatch",
+                409,
+            )
+        return row
+
+    def _workspace(self, sid: str) -> SessionWorkspace:
+        return SessionWorkspace(sid, self.store.directory(sid))
+
+    def _publish(self, sid: str, event_name: str, payload: dict[str, Any]) -> None:
+        queues = self._subscribers.get(sid)
+        if not queues:
+            return
+        for queue in list(queues):
+            try:
+                queue.put_nowait((event_name, payload))
+            except asyncio.QueueFull:
+                try:
+                    queue.get_nowait()
+                    queue.put_nowait((event_name, payload))
+                except (asyncio.QueueEmpty, asyncio.QueueFull):
+                    pass
+
+    def _publish_snapshot(self, sid: str) -> dict[str, Any]:
+        snap = self.detail(sid)
+        self._publish(sid, "snapshot", snap)
+        return snap
+
+    def list_sessions(self) -> list[dict[str, Any]]:
+        self._check_access()
+        items: list[dict[str, Any]] = []
+        for sid, row in self.store.data.get("sessions", {}).items():
+            if not isinstance(row, dict) or row.get("deleted_at") is not None:
+                continue
+            if row.get("session_family") != SESSION_FAMILY_EXTERNAL:
+                continue
+            try:
+                ledger = self.ledgers.load(sid, self.store.directory(sid))
+            except HarnessRuntimeError:
+                ledger = None
+            items.append(project_session_summary(row, ledger))
+        items.sort(key=lambda item: item["updated_at"], reverse=True)
+        return items
+
+    def create_session(
+        self,
+        *,
+        harness_id: str,
+        model: str | None = None,
+        mode: str = "quick",
+        title: str | None = None,
+        as_of: str | None = None,
+    ) -> dict[str, Any]:
+        self._check_access()
+        if mode not in VALID_MODES:
+            raise HarnessRuntimeError(f"不支持的研究模式：{mode}", "invalid_research_mode", 422)
+        spec = self._resolve_harness_spec(harness_id, model=model, require_ready=False)
+        clean_title = (title or "外置 Harness 研究").strip()[:120] or "外置 Harness 研究"
+        row = self.store.create("fingpt", clean_title)
+        now = time.time()
+        row.update(
+            session_family=SESSION_FAMILY_EXTERNAL,
+            execution_engine=SESSION_FAMILY_EXTERNAL,
+            fingpt_terminal=True,
+            created=True,
+            harness_id=spec["id"],
+            harness_name=spec.get("name") or spec["id"],
+            model=spec["effective_model"],
+            research_mode=mode,
+            harness_mode=mode,
+            as_of=as_of,
+            created_at=now,
+            updated_at=now,
+        )
+        self.store.save()
+        sid = row["id"]
+        ws = self._workspace(sid)
+        ledger = self.ledgers.load(sid, self.store.directory(sid))
+        self.ledgers.save(sid, self.store.directory(sid), ledger)
+        log.info(
+            "fingpt_external_session_created",
+            session_id=sid,
+            harness_id=spec["id"],
+            model=spec["effective_model"],
+            mode=mode,
+        )
+        return project_session_detail(row, ledger, ws.list_files(), active_turn_id=None)
+
+    def switch_harness(
+        self,
+        sid: str,
+        *,
+        harness_id: str,
+        model: str | None = None,
+        mode: str | None = None,
+    ) -> dict[str, Any]:
+        """Instant millisecond session harness/model switch; never scans history or blocks on other sessions."""
+        self._check_access()
+        row = self._assert_external_session_row(sid)
+        if mode is not None and mode not in VALID_MODES:
+            raise HarnessRuntimeError(f"不支持的研究模式：{mode}", "invalid_research_mode", 422)
+        spec = self._resolve_harness_spec(harness_id, model=model, require_ready=False)
+
+        row["harness_id"] = spec["id"]
+        row["harness_name"] = spec.get("name") or spec["id"]
+        row["model"] = spec["effective_model"]
+        if mode is not None:
+            row["research_mode"] = mode
+            row["harness_mode"] = mode
+        row["updated_at"] = time.time()
+        self.store.save()
+
+        # Lightweight preference sync (never invokes legacy configure_model).
+        if self.harness_registry is not None and callable(
+            getattr(self.harness_registry, "set_preference", None)
+        ):
+            try:
+                self.harness_registry.set_preference(
+                    spec["id"],
+                    model=spec["effective_model"] or None,
+                )
+            except Exception as exc:  # noqa: BLE001 - preference sync must not block session switch
+                log.warning(
+                    "fingpt_harness_preference_sync_failed",
+                    session_id=sid,
+                    error_type=type(exc).__name__,
+                )
+
+        log.info(
+            "fingpt_external_harness_switched",
+            session_id=sid,
+            harness_id=spec["id"],
+            model=spec["effective_model"],
+            mode=row.get("research_mode"),
+        )
+        return self._publish_snapshot(sid)
+
+    def detail(self, sid: str) -> dict[str, Any]:
+        self._check_access()
+        row = self._assert_external_session_row(sid)
+        session_root = self.store.directory(sid)
+        ws = self._workspace(sid)
+        ledger = self.ledgers.load(sid, session_root)
+        active = self._active_turns.get(sid)
+        active_turn_id = active.turn_id if active and not active.task.done() else None
+        return project_session_detail(
+            row,
+            ledger,
+            ws.list_files(),
+            active_turn_id=active_turn_id,
+        )
+
+    def list_workspace_files(self, sid: str) -> list[dict[str, Any]]:
+        self._check_access()
+        self._assert_external_session_row(sid)
+        return self._workspace(sid).list_files()
+
+    def read_workspace_file_preview(self, sid: str, rel_path: str) -> dict[str, Any]:
+        self._check_access()
+        self._assert_external_session_row(sid)
+        return self._workspace(sid).read_preview(rel_path)
+
+    def resolve_workspace_file(self, sid: str, rel_path: str) -> Path:
+        self._check_access()
+        self._assert_external_session_row(sid)
+        return self._workspace(sid).resolve_safe_path(rel_path, must_exist=True)
+
+    def record_mcp_datahub_call(
+        self,
+        sid: str,
+        *,
+        turn_id: str,
+        tool_name: str,
+        arguments: Any = None,
+        result: Any = None,
+        duration_ms: int | None = None,
+        status: str = "completed",
+    ) -> list[dict[str, Any]]:
+        """Host-side /mcp/harness DataHub call interceptor hook: records [S1] sources & tool step."""
+        self._check_access()
+        self._assert_external_session_row(sid)
+        session_root = self.store.directory(sid)
+        ledger = self.ledgers.load(sid, session_root)
+        extracted = extract_sources_from_tool_result(
+            ledger,
+            turn_id=turn_id,
+            tool_name=tool_name,
+            arguments=arguments,
+            result=result,
+        )
+        step = upsert_step(
+            ledger,
+            step_id=f"mcp-{uuid4().hex[:10]}",
+            turn_id=turn_id,
+            kind="tool_call",
+            title=f"DataHub · {tool_name}",
+            tool_name=tool_name,
+            status=status,
+            arguments=arguments,
+            result_summary=str(result)[:1200] if result is not None else None,
+            source_ids=[s["id"] for s in extracted],
+            duration_ms=duration_ms,
+        )
+        self.ledgers.save(sid, session_root, ledger)
+        for src in extracted:
+            self._publish(sid, "source", copy.deepcopy(src))
+        self._publish(sid, "tool_call", copy.deepcopy(step))
+        self._publish_snapshot(sid)
+        return extracted
+
+    async def start_turn(
+        self,
+        sid: str,
+        *,
+        prompt: str,
+        harness_id: str | None = None,
+        model: str | None = None,
+        mode: str | None = None,
+        as_of: str | None = None,
+        include_work_notes: bool = False,
+        work_notes: str | None = None,
+    ) -> dict[str, Any]:
+        """Start one streaming external-harness turn (202 accepted)."""
+        self._check_access()
+        clean_prompt = str(prompt or "").strip()
+        if not clean_prompt:
+            raise HarnessRuntimeError("问题不能为空", "empty_prompt", 422)
+
+        row = self._assert_external_session_row(sid)
+        existing = self._active_turns.get(sid)
+        if existing is not None and not existing.task.done():
+            raise HarnessRuntimeError("当前会话已有运行中的轮次", "session_busy", 409)
+
+        effective_mode = mode or row.get("research_mode") or "quick"
+        if effective_mode not in VALID_MODES:
+            raise HarnessRuntimeError(
+                f"不支持的研究模式：{effective_mode}", "invalid_research_mode", 422
+            )
+
+        target_harness_id = harness_id or row.get("harness_id") or ""
+        target_model = model if model is not None else row.get("model")
+        spec = self._resolve_harness_spec(target_harness_id, model=target_model, require_ready=True)
+        policy = mode_permission_policy(effective_mode)
+        adapter = self._adapter_factory(spec)
+
+        # Update session active binding immediately.
+        row["harness_id"] = spec["id"]
+        row["harness_name"] = spec.get("name") or spec["id"]
+        row["model"] = spec["effective_model"]
+        row["research_mode"] = effective_mode
+        row["harness_mode"] = effective_mode
+        if as_of is not None:
+            row["as_of"] = as_of
+        effective_as_of = as_of if as_of is not None else row.get("as_of")
+        if row.get("title") in {"", "外置 Harness 研究", "新研究会话"}:
+            row["title"] = clean_prompt.splitlines()[0][:60]
+        row["status"] = "running"
+        row["updated_at"] = time.time()
+        self.store.save()
+
+        session_root = self.store.directory(sid)
+        ws = self._workspace(sid)
+        workspace_files = ws.list_files()
+        ledger = self.ledgers.load(sid, session_root)
+
+        turn_id = f"turn-{uuid4().hex[:12]}"
+        now = time.time()
+
+        # Decide same-harness native resume vs cross-harness Host context handoff.
+        last_harness_id = ledger.get("last_executed_harness_id")
+        native_map = ledger.get("native_sessions") or {}
+        candidate_native_id = native_map.get(spec["id"])
+        has_prior_turns = bool(ledger.get("turns"))
+
+        if (
+            last_harness_id == spec["id"]
+            and isinstance(candidate_native_id, str)
+            and candidate_native_id.strip()
+            and adapter.supports_native_resume
+        ):
+            resume_session_id: str | None = candidate_native_id.strip()
+            resumed_native = True
+            handoff_applied = False
+            composed_prompt = clean_prompt
+            if include_work_notes and work_notes and work_notes.strip():
+                composed_prompt = (
+                    f"【本轮参考笔记】\n{work_notes.strip()[:4000]}\n\n【用户问题】\n{clean_prompt}"
+                )
+        elif has_prior_turns:
+            resume_session_id = None
+            resumed_native = False
+            handoff_applied = True
+            composed_prompt = build_handoff_prompt(
+                ledger,
+                workspace_files,
+                prompt=clean_prompt,
+                work_notes=work_notes if include_work_notes else None,
+                as_of=effective_as_of,
+            )
+        else:
+            resume_session_id = None
+            resumed_native = False
+            handoff_applied = False
+            parts = [clean_prompt]
+            if workspace_files:
+                flist = "\n".join(f"- `{f['path']}`" for f in workspace_files[:30])
+                parts.insert(0, f"当前会话工作区文件：\n{flist}")
+            if include_work_notes and work_notes and work_notes.strip():
+                parts.insert(0, f"用户研究笔记：\n{work_notes.strip()[:4000]}")
+            composed_prompt = "\n\n".join(parts)
+
+        system_instructions = build_mode_instructions(
+            effective_mode,
+            workspace_dir=ws.root,
+            as_of=effective_as_of,
+        )
+
+        # Record user message, placeholder assistant message, and running turn_meta immediately.
+        turn_meta = build_turn_meta(
+            turn_id=turn_id,
+            harness_id=spec["id"],
+            harness_name=spec.get("name") or spec["id"],
+            model=spec["effective_model"],
+            mode=effective_mode,
+            status="running",
+            resumed_native=resumed_native,
+            handoff_applied=handoff_applied,
+            duration_ms=None,
+            token_usage=empty_token_usage(),
+        )
+        ledger["turns"].append(turn_meta)
+        ledger["messages"].append(
+            {
+                "id": f"user-{turn_id}",
+                "turn_id": turn_id,
+                "role": "user",
+                "text": clean_prompt,
+                "created_at": now,
+            }
+        )
+        ledger["messages"].append(
+            {
+                "id": f"assistant-{turn_id}",
+                "turn_id": turn_id,
+                "role": "assistant",
+                "text": "",
+                "streaming": True,
+                "created_at": now,
+            }
+        )
+        self.ledgers.save(sid, session_root, ledger)
+
+        mcp_config = self.mcp_bridge.prepare_turn_config(
+            session_root=session_root,
+            session_id=sid,
+            turn_id=turn_id,
+            harness_id=spec["id"],
+            as_of=effective_as_of,
+        )
+
+        ctx = AdapterContext(
+            session_id=sid,
+            turn_id=turn_id,
+            harness_id=spec["id"],
+            harness_name=spec.get("name") or spec["id"],
+            adapter_type=spec["adapter_type"],
+            model=spec["effective_model"],
+            mode=effective_mode,
+            prompt=composed_prompt,
+            system_instructions=system_instructions,
+            workspace_dir=ws.root,
+            policy=policy,
+            mcp_config=mcp_config,
+            resume_session_id=resume_session_id,
+            command=str(spec.get("command") or ""),
+            executable_path=str(spec.get("executable_path") or ""),
+            args=list(spec.get("args") or []),
+            input_mode=str(spec.get("input_mode") or "stdin"),
+            model_flag=str(spec.get("model_flag") or "--model"),
+            endpoint_url=str(spec.get("endpoint_url") or ""),
+            transport=str(spec.get("transport") or "cli"),
+            headers=dict(spec.get("headers") or {}),
+            auth_token=spec.get("auth_token"),
+            timeout_seconds=float(spec.get("timeout_seconds") or 600.0),
+            stop_grace_seconds=self.stop_grace_seconds,
+        )
+
+        task = asyncio.create_task(
+            self._run_turn(sid, turn_id, adapter, ctx, turn_meta),
+            name=f"fingpt-harness-{sid[:8]}-{turn_id}",
+        )
+        self._active_turns[sid] = _ActiveTurn(
+            session_id=sid,
+            turn_id=turn_id,
+            harness_id=spec["id"],
+            adapter=adapter,
+            task=task,
+        )
+
+        detail_snapshot = self._publish_snapshot(sid)
+        self._publish(sid, "turn_meta", copy.deepcopy(turn_meta))
+        log.info(
+            "fingpt_external_turn_started",
+            session_id=sid,
+            turn_id=turn_id,
+            harness_id=spec["id"],
+            model=spec["effective_model"],
+            mode=effective_mode,
+            resumed_native=resumed_native,
+            handoff_applied=handoff_applied,
+        )
+        return {
+            "session_id": sid,
+            "turn_id": turn_id,
+            "status": "running",
+            "session": detail_snapshot,
+        }
+
+    async def _run_turn(
+        self,
+        sid: str,
+        turn_id: str,
+        adapter: HarnessAdapter,
+        ctx: AdapterContext,
+        turn_meta: dict[str, Any],
+    ) -> None:
+        session_root = self.store.directory(sid)
+        ws = self._workspace(sid)
+        before_snap = ws.snapshot()
+        ledger = self.ledgers.load(sid, session_root)
+        started_mono = time.monotonic()
+        last_persist = started_mono
+        answer_chunks: list[str] = []
+        final_answer_override: str | None = None
+        token_usage = empty_token_usage()
+        had_error = False
+        error_message: str | None = None
+        final_status = "completed"
+
+        def _assistant_msg() -> dict[str, Any] | None:
+            for msg in reversed(ledger["messages"]):
+                if msg.get("id") == f"assistant-{turn_id}":
+                    return msg
+            return None
+
+        def _update_turn_record() -> None:
+            for entry in reversed(ledger["turns"]):
+                if entry.get("turn_id") == turn_id:
+                    entry.update(turn_meta)
+                    return
+
+        def _scan_workspace_diff() -> None:
+            nonlocal before_snap
+            changed = ws.diff_since(before_snap)
+            if not changed:
+                return
+            before_snap = ws.snapshot()
+            ledger["workspace_files"] = ws.list_files()
+            for item in changed:
+                self._publish(sid, "workspace_file", item)
+
+        try:
+            async for ev in adapter.stream_turn(ctx):
+                kind = ev.kind
+                data = ev.data
+
+                if kind == "native_session":
+                    native_sid = str(data.get("session_id") or "").strip()
+                    if native_sid:
+                        ledger.setdefault("native_sessions", {})[ctx.harness_id] = native_sid
+
+                elif kind == "plan":
+                    items = normalize_plan_items(data.get("items"), turn_id=turn_id)
+                    if items:
+                        # Keep prior turns' plans untouched; replace current turn's plan snapshot.
+                        ledger["plan"] = [
+                            p for p in ledger.get("plan", []) if p.get("turn_id") != turn_id
+                        ] + items
+                        self._publish(sid, "plan", {"turn_id": turn_id, "items": items})
+                        self.ledgers.save(sid, session_root, ledger)
+                        self._publish_snapshot(sid)
+
+                elif kind in {"thinking", "thinking_delta"}:
+                    step = upsert_step(
+                        ledger,
+                        step_id=str(data.get("id") or f"thinking-{turn_id}"),
+                        turn_id=turn_id,
+                        kind="thinking",
+                        title=str(data.get("title") or "思考过程"),
+                        status=(
+                            "running"
+                            if kind == "thinking_delta"
+                            else str(data.get("status") or "completed")
+                        ),
+                        summary=str(data.get("text") or ""),
+                    )
+                    self._publish(sid, "thinking", copy.deepcopy(step))
+
+                elif kind == "tool_call":
+                    tool_name = str(data.get("tool_name") or "tool")
+                    step = upsert_step(
+                        ledger,
+                        step_id=str(data.get("call_id") or f"call-{uuid4().hex[:8]}"),
+                        turn_id=turn_id,
+                        kind="tool_call",
+                        title=str(data.get("title") or tool_name),
+                        tool_name=tool_name,
+                        status="running",
+                        arguments=data.get("arguments"),
+                    )
+                    self._publish(sid, "tool_call", copy.deepcopy(step))
+
+                elif kind == "tool_result":
+                    tool_name = str(data.get("tool_name") or "tool")
+                    result_val = data.get("result")
+                    extracted = extract_sources_from_tool_result(
+                        ledger,
+                        turn_id=turn_id,
+                        tool_name=tool_name,
+                        arguments=data.get("arguments"),
+                        result=result_val,
+                    )
+                    for src in extracted:
+                        self._publish(sid, "source", copy.deepcopy(src))
+
+                    summary_text = (
+                        str(data.get("error"))
+                        if data.get("error")
+                        else (
+                            result_val[:1200]
+                            if isinstance(result_val, str)
+                            else str(result_val)[:1200] if result_val is not None else ""
+                        )
+                    )
+                    step = upsert_step(
+                        ledger,
+                        step_id=str(data.get("call_id") or f"call-{tool_name}"),
+                        turn_id=turn_id,
+                        kind="tool_call",
+                        title=str(data.get("title") or tool_name),
+                        tool_name=tool_name,
+                        status=str(data.get("status") or "completed"),
+                        arguments=data.get("arguments"),
+                        result_summary=summary_text,
+                        source_ids=[s["id"] for s in extracted],
+                        duration_ms=data.get("duration_ms"),
+                    )
+                    self._publish(sid, "tool_call", copy.deepcopy(step))
+                    if not is_datahub_tool(tool_name):
+                        _scan_workspace_diff()
+                    self.ledgers.save(sid, session_root, ledger)
+                    self._publish_snapshot(sid)
+
+                elif kind == "source":
+                    src = append_source(
+                        ledger,
+                        turn_id=turn_id,
+                        source_kind=str(data.get("source_kind") or "web"),
+                        title=str(data.get("title") or "参考来源"),
+                        provider=str(data.get("provider") or ""),
+                        dataset_id=data.get("dataset_id"),
+                        as_of=data.get("as_of"),
+                        url=data.get("url"),
+                        accessed_at=data.get("accessed_at"),
+                        excerpt=data.get("excerpt"),
+                    )
+                    self._publish(sid, "source", copy.deepcopy(src))
+                    self.ledgers.save(sid, session_root, ledger)
+
+                elif kind == "workspace_file_hint":
+                    _scan_workspace_diff()
+                    self.ledgers.save(sid, session_root, ledger)
+
+                elif kind == "answer_delta":
+                    chunk = str(data.get("text") or "")
+                    if chunk:
+                        answer_chunks.append(chunk)
+                        msg = _assistant_msg()
+                        if msg is not None:
+                            msg["text"] = "".join(answer_chunks)
+                        self._publish(sid, "delta", {"turn_id": turn_id, "text": chunk})
+
+                elif kind == "answer_final":
+                    text = str(data.get("text") or "")
+                    if text:
+                        final_answer_override = text
+                        msg = _assistant_msg()
+                        if msg is not None:
+                            msg["text"] = text
+                        if not answer_chunks:
+                            self._publish(sid, "delta", {"turn_id": turn_id, "text": text})
+
+                elif kind == "usage":
+                    token_usage = merge_token_usage(token_usage, data.get("token_usage"))
+                    turn_meta["token_usage"] = copy.deepcopy(token_usage)
+                    _update_turn_record()
+                    self._publish(sid, "turn_meta", copy.deepcopy(turn_meta))
+
+                elif kind == "error":
+                    active_ref = self._active_turns.get(sid)
+                    if active_ref is not None and active_ref.cancel_requested:
+                        continue
+                    had_error = True
+                    error_message = str(data.get("message") or "外置 Harness 执行异常")[:1000]
+                    upsert_step(
+                        ledger,
+                        step_id=f"error-{turn_id}",
+                        turn_id=turn_id,
+                        kind="step",
+                        title="执行异常",
+                        status="failed",
+                        summary=error_message,
+                    )
+                    self._publish(
+                        sid,
+                        "error",
+                        {"turn_id": turn_id, "message": error_message},
+                    )
+
+                now_mono = time.monotonic()
+                if now_mono - last_persist >= 0.3:
+                    self.ledgers.save(sid, session_root, ledger)
+                    last_persist = now_mono
+
+            active_ref = self._active_turns.get(sid)
+            if active_ref is not None and active_ref.cancel_requested:
+                final_status = "cancelled"
+            elif had_error:
+                final_status = "failed"
+            else:
+                final_status = "completed"
+
+        except asyncio.CancelledError:
+            final_status = "cancelled"
+            log.info("fingpt_external_turn_cancelled", session_id=sid, turn_id=turn_id)
+        except Exception as exc:  # noqa: BLE001 - background turn boundary
+            final_status = "failed"
+            error_message = str(exc)[:1000] or type(exc).__name__
+            log.warning(
+                "fingpt_external_turn_failed",
+                session_id=sid,
+                turn_id=turn_id,
+                error_type=type(exc).__name__,
+            )
+            upsert_step(
+                ledger,
+                step_id=f"error-{turn_id}",
+                turn_id=turn_id,
+                kind="step",
+                title="执行失败",
+                status="failed",
+                summary=error_message,
+            )
+            self._publish(sid, "error", {"turn_id": turn_id, "message": error_message})
+        finally:
+            if ctx.mcp_config is not None:
+                ctx.mcp_config.cleanup()
+
+            # Scan final workspace artifacts so partial or completed outputs are always preserved.
+            _scan_workspace_diff()
+            ledger["workspace_files"] = ws.list_files()
+
+            # Mark unfinished steps cleanly without deleting partial progress.
+            for step in ledger["steps"]:
+                if step.get("turn_id") == turn_id and step.get("status") == "running":
+                    step["status"] = "cancelled" if final_status == "cancelled" else "failed"
+            if final_status in {"cancelled", "failed"}:
+                for p in ledger["plan"]:
+                    if p.get("turn_id") == turn_id and p.get("status") == "in_progress":
+                        p["status"] = "failed"
+
+            duration_ms = max(0, int((time.monotonic() - started_mono) * 1000))
+            turn_meta["status"] = final_status
+            turn_meta["duration_ms"] = duration_ms
+            turn_meta["token_usage"] = copy.deepcopy(token_usage)
+            _update_turn_record()
+
+            final_text = (
+                final_answer_override
+                if final_answer_override is not None
+                else "".join(answer_chunks)
+            )
+            msg = _assistant_msg()
+            if msg is not None:
+                msg["text"] = final_text
+                msg["streaming"] = False
+                msg["turn_meta"] = copy.deepcopy(turn_meta)
+
+            if final_status == "completed":
+                ledger["last_executed_harness_id"] = ctx.harness_id
+
+            self.ledgers.save(sid, session_root, ledger)
+            row = self.store.session(sid)
+            row["status"] = final_status
+            row["updated_at"] = time.time()
+            self.store.save()
+
+            self._active_turns.pop(sid, None)
+            self._publish(sid, "turn_meta", copy.deepcopy(turn_meta))
+            self._publish(
+                sid,
+                "turn_end",
+                {
+                    "session_id": sid,
+                    "turn_id": turn_id,
+                    "status": final_status,
+                    "error": error_message,
+                    "turn_meta": copy.deepcopy(turn_meta),
+                },
+            )
+            self._publish_snapshot(sid)
+
+    async def stop_turn(self, sid: str) -> dict[str, Any]:
+        """Stop active turn cleanly (SIGTERM -> SIGKILL process group) while preserving partial artifacts."""
+        self._check_access()
+        self._assert_external_session_row(sid)
+        active = self._active_turns.get(sid)
+        if active is None or active.task.done():
+            snap = self.detail(sid)
+            return {
+                "session_id": sid,
+                "stopped": False,
+                "status": snap["status"],
+                "session": snap,
+            }
+
+        active.cancel_requested = True
+        await active.adapter.stop(grace_seconds=self.stop_grace_seconds)
+        if not active.task.done():
+            active.task.cancel()
+        try:
+            await asyncio.wait_for(
+                asyncio.shield(active.task), timeout=self.stop_grace_seconds + 3.0
+            )
+        except (asyncio.CancelledError, TimeoutError):
+            pass
+
+        snap = self.detail(sid)
+        return {
+            "session_id": sid,
+            "stopped": True,
+            "status": snap["status"],
+            "session": snap,
+        }
+
+    async def subscribe_events(
+        self,
+        sid: str,
+        *,
+        is_disconnected: Callable[[], Any] | None = None,
+        heartbeat_seconds: float = 15.0,
+    ) -> AsyncIterator[tuple[str, dict[str, Any] | None]]:
+        """Async generator yielding ('snapshot', detail), granular events, or ('heartbeat', None)."""
+        self._check_access()
+        self._assert_external_session_row(sid)
+        queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue(maxsize=256)
+        self._subscribers.setdefault(sid, set()).add(queue)
+        try:
+            yield ("snapshot", self.detail(sid))
+            while True:
+                if is_disconnected is not None and await is_disconnected():
+                    break
+                try:
+                    event_name, payload = await asyncio.wait_for(
+                        queue.get(),
+                        timeout=heartbeat_seconds,
+                    )
+                    yield (event_name, payload)
+                except TimeoutError:
+                    yield ("heartbeat", None)
+        finally:
+            subs = self._subscribers.get(sid)
+            if subs is not None:
+                subs.discard(queue)
+                if not subs:
+                    self._subscribers.pop(sid, None)
+
+    async def close(self) -> None:
+        """Terminate all running external harness subprocess groups cleanly on shutdown."""
+        running = list(self._active_turns.values())
+        for item in running:
+            await item.adapter.stop(grace_seconds=1.0)
+            if not item.task.done():
+                item.task.cancel()
+        if running:
+            await asyncio.gather(*(item.task for item in running), return_exceptions=True)
+        self._active_turns.clear()
