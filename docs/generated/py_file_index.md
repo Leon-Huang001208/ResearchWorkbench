@@ -34092,6 +34092,7 @@ Imports:
 - `pathlib`
 - `posixpath`
 - `re`
+- `shlex`
 - `shutil`
 - `signal`
 - `stat`
@@ -34131,6 +34132,8 @@ Functions:
   - Only accept the original exact WeKnora runner and its independently pinned log.
 - `_backrefs_controller`
   - An exact0 controller return code never supplies a missing worker wait.
+- `_cancel_events`
+- `_cancel_proof`
 - `_legacy_proof`
 - `_verify_legacy_checkpoint`
   - Recheck the frozen legacy inventory and independent evidence before destructive steps.

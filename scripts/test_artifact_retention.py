@@ -10,6 +10,7 @@ import logging
 import os
 import posixpath
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -633,6 +634,144 @@ def _backrefs_controller(record: dict, proof: Path, controller: Path, digest: st
     return {"controller": controller_id, "commands": command_id, "checkoutHead": head}
 
 
+# One audited controller cancellation. No caller-supplied replacement digests.
+_CANCEL_SESSION = "83a4e9f9-6fec-48a0-b6d6-c2b1acff0396"
+_CANCEL_BASE = Path.home() / ".t3/userdata/providers/antigravity"
+_CANCEL_LINES = (1739, 1748, 1749, 1752)
+_CANCEL_EVENTS = "0a00d488ab5fbcfb11a18b1fefcacea368fc87a6ca80c8026c2cfe973d107e11"
+_CANCEL_LOG = "cf21edfdb41009b8b41fe6c510ad6ee28968957ae20bd761da844833ab0068d6"
+_CANCEL_FILES = {
+    "commands.txt": "cca5189b86759791da070936a7954db61fb39329236411d4275cdf6293ead2b3",
+    "exits.jsonl": "7b3780696bd15ab1a5e227e9c128aa0b666039942817e3c727269c3521ecd373",
+    "risk-002.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "risk-002.stdout": "010e1bf149bf34edd39e5e4c080b9046e21f319b96ef309b62d2650fd40f60e9",
+    "risk-002.stderr": "f3889f1a4b86c8a4c6e5ce915326cad1cec4c2c4b3d5785c06bb536c1e58ad7d",
+}
+_CANCEL_LEASE = "24a86ee3588a9bacba56a4033072b030ac7d56ff2d89d3e87ee61c42b378b6c2"
+
+
+def _cancel_events(controller: Path) -> str:
+    directory = controller.parent.parent
+    if (
+        controller != directory / "tasks/task-17031.log"
+        or directory.parts[-4:]
+        != ("antigravity-acp", "brain", _CANCEL_SESSION, ".system_generated")
+        or directory.parents[4] != _CANCEL_BASE
+        or _evidence(controller, directory)["sha256"] != _CANCEL_LOG
+    ):
+        raise RetentionError("cancel_controller_identity")
+    transcript = directory / "logs/transcript_full.jsonl"
+    _evidence(transcript, directory)
+    # The full launch script, kill request, completed acknowledgement and SYSTEM
+    # cancellation event are byte-pinned in order. Later turns can append freely.
+    digest = hashlib.sha256()
+    with transcript.open("rb") as stream:
+        for number, line in enumerate(stream, 1):
+            if number in _CANCEL_LINES:
+                digest.update(line)
+            if number == _CANCEL_LINES[-1]:
+                break
+        else:
+            raise RetentionError("cancel_events_missing")
+    if digest.hexdigest() != _CANCEL_EVENTS:
+        raise RetentionError("cancel_events_changed")
+    return digest.hexdigest()
+
+
+def _cancel_proof(record: dict, proof: Path, controller: Path, digest: str) -> dict:
+    task = record["taskId"]
+    head = _checkout_git("rev-parse", "HEAD")
+    common = Path(_checkout_git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+    gitdir = Path(_checkout_git("rev-parse", "--absolute-git-dir"))
+    if (
+        task != "risk-merge-1224"
+        or record["candidate"] != "9116e734a77d001cd2501ad40dfb5f291e9fa5ee"
+        or record["batchId"] != "risk-002"
+        or record["exactCheckout"] is not True
+        or digest != _CANCEL_LOG
+        or not SHA.fullmatch(head)
+        or _checkout_identity(head) != Path.cwd()
+        or Path.cwd().name != task
+        or _checkout_git("branch", "--show-current") != f"codex/{task}"
+        or gitdir != common / "worktrees" / task
+        or (gitdir / "gitdir").read_text().strip() != str(Path.cwd() / ".git")
+    ):
+        raise RetentionError("cancel_checkout_identity")
+    _checkout_git("merge-base", "--is-ancestor", record["candidate"], head)
+    initial = {
+        key: record[key]
+        for key in (
+            "schemaVersion",
+            "taskId",
+            "candidate",
+            "root",
+            "parent",
+            "parentDevice",
+            "parentInode",
+            "uid",
+            "device",
+            "inode",
+            "nonce",
+            "batchId",
+            "nodeIds",
+            "exactCheckout",
+        )
+    }
+    initial.update(history=record["history"][:1], status="active")
+    if hashlib.sha256(
+        json.dumps(initial, sort_keys=True).encode()
+    ).hexdigest() != _CANCEL_LEASE or (record["status"] == "active" and record != initial):
+        raise RetentionError("cancel_lease_changed")
+    events = _cancel_events(controller)
+    _require_absent_result(proof / "risk-002.xml")
+    _require_absent_result(proof / "risk-002.result.json")
+    for name, expected in _CANCEL_FILES.items():
+        if _evidence(proof / name, proof)["sha256"] != expected:
+            raise RetentionError("cancel_files_changed")
+    # commands.txt binds the full argv including Python, mode, receipt and ordered selectors.
+    argv = shlex.split((proof / "commands.txt").read_text().splitlines()[-1])
+    expected_args = [
+        "scripts/test_artifact_retention.py",
+        "run",
+        "--mode",
+        "exact",
+        "--task-id",
+        task,
+        "--parent",
+        record["parent"],
+        "--candidate",
+        record["candidate"],
+        "--batch-id",
+        "risk-002",
+        "--receipt",
+        "logs/risk/accept/risk-002-lease.json",
+        "--python",
+        argv[0],
+    ]
+    for node in record["nodeIds"]:
+        expected_args.extend(["--node-id", node])
+    if (
+        argv[1:] != expected_args
+        or _collected_node_ids(proof / "risk-002.stdout") != record["nodeIds"]
+    ):
+        raise RetentionError("interrupted_selection")
+    return {
+        "controller": {"path": str(controller), "sha256": digest},
+        "controllerTask": f"{_CANCEL_SESSION}/task-17031",
+        "controllerStatus": "cancelled",
+        "controllerExitCode": None,
+        "checkoutHead": head,
+        "commands": dict(_CANCEL_FILES),
+        "eventsSha256": events,
+        "initialLeaseSha256": _CANCEL_LEASE,
+        "outputHashes": {
+            "stdout": _CANCEL_FILES["risk-002.stdout"],
+            "stderr": _CANCEL_FILES["risk-002.stderr"],
+            "junit": None,
+        },
+    }
+
+
 def _legacy_proof(
     record: dict,
     proof: Path,
@@ -640,6 +779,10 @@ def _legacy_proof(
     controller_log: Path | None = None,
     controller_sha256: str | None = None,
 ) -> dict:
+    if record["batchId"] == "risk-002":
+        if controller_log is None or controller_sha256 is None:
+            raise RetentionError("interrupted_controller_required")
+        return _cancel_proof(record, proof, controller_log, controller_sha256)
     if record["batchId"] == "exact0" or record["batchId"].startswith("research-weknora-"):
         if controller_log is None or controller_sha256 is None:
             raise RetentionError("interrupted_controller_required")
@@ -668,8 +811,15 @@ def _verify_legacy_checkpoint(
     receipt: Path, record: dict, path: Path, *, allow_removed: bool = False
 ) -> None:
     """Recheck the frozen legacy inventory and independent evidence before destructive steps."""
-    _assert_contents(path, record, allow_removed=allow_removed)
     batch = record["batchId"]
+    if batch == "risk-002" and allow_removed:
+        try:
+            (path / "owner.json").lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            _owner(record, path)
+    _assert_contents(path, record, allow_removed=allow_removed)
     proof = receipt.parent
     outputs = {
         key: proof / f"{batch}.{ext}"
@@ -703,12 +853,15 @@ def retire_interrupted(
     if not callable(globals().get("recover_interrupted")):
         raise RetentionError("managed_recovery_unavailable")
     receipt, parent = receipt.absolute(), parent.absolute()
+    cancelled = batch_id == "risk-002"
     proof = Path.cwd() / "logs" / task_id / ("exact" if batch_id == "exact0" else candidate)
+    if cancelled:
+        proof = Path.cwd() / "logs/risk/accept"
     if (
         not TASK_ID.fullmatch(task_id)
         or not SHA.fullmatch(candidate)
         or not re.fullmatch(
-            r"(?:exact0|web-[0-9]{3,6}-[0-9]{1,20}|research-weknora-(?:0|[1-9][0-9]{0,5})-[0-9]{19})",
+            r"(?:risk-002|exact0|web-[0-9]{3,6}-[0-9]{1,20}|research-weknora-(?:0|[1-9][0-9]{0,5})-[0-9]{19})",
             batch_id,
         )
         or receipt != proof / f"{batch_id}-lease.json"
@@ -768,26 +921,53 @@ def retire_interrupted(
                 raise RetentionError("interrupted_state")
         _require_stopped(root, batch_id, tuple(outputs.values()))
         evidence = _legacy_proof(record, proof, outputs, controller_log, controller_sha256)
-        reason = "interrupted_missing_result"
+        reason = "controller_cancelled" if cancelled else "interrupted_missing_result"
         failure = {
             "outcome": "failed",
             "actualExitCode": None,
             "failureReason": reason,
-            "junitMissing": False,
+            "junitMissing": cancelled,
             "outputHashes": evidence["outputHashes"],
             "legacyFailure": evidence,
         }
+        if (
+            cancelled
+            and record["status"] != "active"
+            and set(record["contents"]["entries"]) != {".", "owner.json"}
+        ):
+            raise RetentionError("cancel_owner_only")
         if record["status"] == "active":
-            if _usage_bytes(root) <= MAX_ACTIVE_ROOT_BYTES or _load(receipt) != record:
+            if (not cancelled and _usage_bytes(root) <= MAX_ACTIVE_ROOT_BYTES) or _load(
+                receipt
+            ) != record:
                 raise RetentionError("interruption_unproven")
             _owner(record, root)
             _require_absent_result(result)
+            record_before_scan = record.copy()
+            if cancelled and set(root.iterdir()) != {root / "owner.json"}:
+                raise RetentionError("cancel_owner_only")
             record["contents"] = _scan(root, record["device"])
             if (
                 "scope" in evidence
                 and record["contents"]["logicalBytes"] != evidence["observedLogicalFileBytes"]
             ):
                 raise RetentionError("root_contents_changed")
+            if cancelled and set(record["contents"]["entries"]) != {".", "owner.json"}:
+                raise RetentionError("cancel_owner_only")
+            if cancelled:
+                _require_stopped(
+                    root,
+                    batch_id,
+                    (*outputs.values(), receipt, result, *(proof / name for name in _CANCEL_FILES)),
+                )
+                if (
+                    evidence
+                    != _legacy_proof(
+                        record_before_scan, proof, outputs, controller_log, controller_sha256
+                    )
+                    or _load(receipt) != record_before_scan
+                ):
+                    raise RetentionError("interrupted_evidence_changed")
             record.update(failure)
             _phase(receipt, record, "failed")
         elif (
@@ -802,7 +982,7 @@ def retire_interrupted(
             or (
                 record["status"] != "failed"
                 and record.get("failure")
-                != {"reason": reason, "exitCode": None, "junitPresent": True}
+                != {"reason": reason, "exitCode": None, "junitPresent": not cancelled}
             )
         ):
             raise RetentionError("interrupted_state")
@@ -813,6 +993,12 @@ def retire_interrupted(
 
         def busy(path: Path) -> bool:
             _require_absent_result(result)
+            if cancelled:
+                _require_stopped(
+                    root,
+                    batch_id,
+                    (*outputs.values(), receipt, result, *(proof / name for name in _CANCEL_FILES)),
+                )
             return _has_open_files(path, *outputs.values())
 
         return _retire_root_under_lock(
@@ -1336,6 +1522,7 @@ def _retire_root_under_lock(
         raise RetentionError("sealed_evidence_changed")
 
     legacy = "legacyFailure" in record
+    cancelled = legacy and record["batchId"] == "risk-002"
     checker = open_files or _has_open_files
     if record["status"] == "sealed":
         _owner(record, root)
@@ -1361,6 +1548,8 @@ def _retire_root_under_lock(
     ):
         raise RetentionError("quarantine_identity")
     target = quarantine / root.name
+    if cancelled and (root.is_symlink() or target.is_symlink()):
+        raise RetentionError("quarantine_transition")
     if record["status"] == "intent":
         if root.exists() and not target.exists():
             _owner(record, root)
@@ -1386,7 +1575,7 @@ def _retire_root_under_lock(
             _assert_contents(target, record, allow_removed=False)
         _phase(receipt, record, "quarantined")
 
-    if root.exists():
+    if root.exists() or (cancelled and root.is_symlink()):
         raise RetentionError("root_reappeared")
     if target.exists():
         if record["status"] == "delete_intent":
@@ -1420,12 +1609,43 @@ def _retire_root_under_lock(
                 _verify_legacy_checkpoint(receipt, record, target, allow_removed=resuming_delete)
             elif not failed:
                 _assert_contents(target, record, allow_removed=True)
-            shutil.rmtree(root.name, dir_fd=quarantine_fd)
+            if cancelled:
+                if root.exists() or root.is_symlink():
+                    raise RetentionError("root_reappeared")
+                # Never recursively remove files that appeared after the final inventory.
+                fd = os.open(
+                    root.name, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY, dir_fd=quarantine_fd
+                )
+                try:
+                    info = os.fstat(fd)
+                    if (info.st_dev, info.st_ino) != (record["device"], record["inode"]):
+                        raise RetentionError("quarantine_identity")
+                    names = os.listdir(fd)
+                    if names == ["owner.json"]:
+                        _owner(record, target)
+                        marker = os.stat("owner.json", dir_fd=fd, follow_symlinks=False)
+                        entry = record["contents"]["entries"]["owner.json"]
+                        if (marker.st_dev, marker.st_ino, marker.st_nlink) != (
+                            entry["device"],
+                            entry["inode"],
+                            1,
+                        ):
+                            raise RetentionError("root_identity")
+                        os.unlink("owner.json", dir_fd=fd)
+                    elif names or not resuming_delete:
+                        raise RetentionError("cancel_owner_only")
+                finally:
+                    os.close(fd)
+                os.rmdir(root.name, dir_fd=quarantine_fd)
+            else:
+                shutil.rmtree(root.name, dir_fd=quarantine_fd)
             os.fsync(quarantine_fd)
         finally:
             os.close(quarantine_fd)
-    elif record["status"] != "delete_intent":
+    elif cancelled or record["status"] != "delete_intent":
         raise RetentionError("quarantine_missing")
+    if cancelled and (root.exists() or root.is_symlink()):
+        raise RetentionError("root_reappeared")
     quarantine.rmdir()
     record["freeAfter"] = _free(parent)
     record["physicalReclaimedBytes"] = record["freeAfter"] - record["freeBefore"]
@@ -1516,7 +1736,7 @@ def main() -> int:
                         "status": record["status"],
                         "outcome": "failed",
                         "testExitCode": None,
-                        "controllerExitCode": 1,
+                        "controllerExitCode": record["legacyFailure"]["controllerExitCode"],
                         "physicalReclaimedBytes": record["physicalReclaimedBytes"],
                     }
                 )

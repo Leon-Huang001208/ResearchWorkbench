@@ -64,6 +64,14 @@ Research 的 `research-weknora-偏移-纳秒时间戳` 批次沿用上述命令�
 
 根外原 lease 在隔离前保存 `outcome=failed`、`failure.reason=interrupted_missing_result`、`failure.exitCode=null`、控制器退出码 1 及输出摘要。即使 XML 全过，worker 退出码仍未知，不补造结果。命令退出码为 1，输出 `status=retired` 表示已回收，`status=blocked` 表示保留现场，均不能认证测试通过。
 
+### 已核实的控制器取消
+
+仅 `risk-merge-1224` 原候选 `9116e734a77d001cd2501ad40dfb5f291e9fa5ee` 的 `risk-002` 适用。依赖受管 `recover-interrupted` 实现，未集成时保持 `managed_recovery_unavailable`。从登记的干净原树调用已集成的 `retire-interrupted`，指定原任务、原候选、批次、`--parent /private/var/tmp`、`--receipt logs/risk/accept/risk-002-lease.json`，并传原会话 `--controller-log` 绝对路径及其 `--controller-sha256`。当前 HEAD 必须包含原候选。
+
+工具固定核对 task-17031 的原始日志和同会话完整转录中的启动、取消请求、控制器返回与系统通知，逐字节校验原命令清单、退出记录和输出，复核有序收集列表及初始租约。事后摘要无效。锁内检查进程、占用和所有权，要求仅有 `owner.json`，JUnit、原生结果和暂存件均缺失。隔离及删除前重复核验，禁止递归删除。仅在已有删除意图、隔离目标仍在且身份匹配时允许续接。标记仍在须重新核对原始归属，标记已移除时仅接受空目录。隔离目标丢失、原路径重现或出现悬空链接均停止，保留未确认状态。检查不通过保留现场。
+
+根外保留 `outcome=failed`、`failureReason=controller_cancelled`、`junitMissing=true` 和原始证据摘要。控制器与测试退出码均为 `null`，命令返回 1。不得凭取消记录验收，原任务需独立重测。
+
 ## 最终日志选择
 
 运行中的夹具可能正常删除已经完成的子目录。容量遍历仅容忍登记根内子路径的

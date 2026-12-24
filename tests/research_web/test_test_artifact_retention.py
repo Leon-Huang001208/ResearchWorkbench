@@ -2,6 +2,7 @@
 
 import errno
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -744,7 +745,7 @@ def test_research_interrupted_requires_original_proof(research_interruption, mon
         assert receipt.read_bytes() == original
 
 
-def test_interrupted_cli_never_certifies_worker(interrupted_batch, monkeypatch, capsys):
+def test_interrupted_cli_never_certifies_worker(interrupted_batch, monkeypatch):
     root, receipt, kwargs = interrupted_batch
     junit, stdout, stderr, result = [
         receipt.parent / f"web-060-12345.{ext}"
@@ -770,8 +771,10 @@ def test_interrupted_cli_never_certifies_worker(interrupted_batch, monkeypatch, 
             kwargs["batch_id"],
         ],
     )
+    output_stream = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", output_stream)
     assert retention.main() == 1
-    output = json.loads(capsys.readouterr().out)
+    output = json.loads(output_stream.getvalue())
     assert output["status"] == "retired" and output["outcome"] == "failed"
     assert output["testExitCode"] is None
     summary = json.loads(receipt.read_text())
@@ -1478,3 +1481,259 @@ def test_backrefs_rejects_unproven_interruption(backrefs_interruption, monkeypat
     with pytest.raises(RetentionError):
         retention.retire_interrupted(receipt, **kwargs)
     assert root.exists() and json.loads(receipt.read_text())["status"] != "retired"
+
+
+@pytest.fixture
+def cancelled_batch(tmp_path, monkeypatch):
+    import shlex
+
+    task = "risk-merge-1224"
+    sha = "9116e734a77d001cd2501ad40dfb5f291e9fa5ee"
+    cwd = tmp_path / task
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
+    proof = cwd / "logs/risk/accept"
+    receipt = proof / "risk-002-lease.json"
+    parent = tmp_path / "roots"
+    nodes = ["tests/unit/test_ci_scope.py::test_example[one two]"]
+    kwargs = {"task_id": task, "candidate": sha, "batch_id": "risk-002"}
+    gitdir = tmp_path / "worktrees" / task
+    gitdir.mkdir(parents=True)
+    (gitdir / "gitdir").write_text(str(cwd / ".git"))
+
+    def git(*args):
+        return {
+            ("rev-parse", "HEAD"): sha,
+            ("rev-parse", "--show-toplevel"): str(cwd),
+            ("status", "--porcelain=v1", "--untracked-files=all"): "",
+            ("rev-parse", "--path-format=absolute", "--git-common-dir"): str(tmp_path),
+            ("rev-parse", "--absolute-git-dir"): str(gitdir),
+            ("branch", "--show-current"): "codex/" + task,
+            ("merge-base", "--is-ancestor", sha, sha): "",
+        }[args]
+
+    monkeypatch.setattr(retention, "_checkout_git", git)
+    monkeypatch.setattr(retention, "_has_open_files", lambda *a: False)
+    monkeypatch.setattr(
+        retention.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 1, b"", b"")
+    )
+    root = product_create_root(parent, receipt, node_ids=nodes, _exact_checkout=True, **kwargs)
+
+    def sha256(data):
+        return hashlib.sha256(data).hexdigest()
+
+    monkeypatch.setattr(
+        retention,
+        "_CANCEL_LEASE",
+        sha256(json.dumps(json.loads(receipt.read_text()), sort_keys=True).encode()),
+    )
+    directory = (
+        tmp_path
+        / "provider/antigravity-acp/brain"
+        / retention._CANCEL_SESSION
+        / ".system_generated"
+    )
+    log = directory / "tasks/task-17031.log"
+    transcript = directory / "logs/transcript_full.jsonl"
+    for file in (log, transcript):
+        file.parent.mkdir(parents=True)
+    log.write_bytes(b"risk-002.log /python\n")
+    transcript.write_bytes(b"launch\nkill\nack\nsystem\n")
+    monkeypatch.setattr(retention, "_CANCEL_BASE", tmp_path)
+    monkeypatch.setattr(retention, "_CANCEL_LINES", (1, 2, 3, 4))
+    monkeypatch.setattr(retention, "_CANCEL_EVENTS", sha256(transcript.read_bytes()))
+    monkeypatch.setattr(retention, "_CANCEL_LOG", sha256(log.read_bytes()))
+    cmd = [
+        "/python",
+        "scripts/test_artifact_retention.py",
+        "run",
+        "--mode",
+        "exact",
+        "--task-id",
+        task,
+        "--parent",
+        str(parent),
+        "--candidate",
+        sha,
+        "--batch-id",
+        "risk-002",
+        "--receipt",
+        str(receipt.relative_to(cwd)),
+        "--python",
+        "/python",
+        "--node-id",
+        *nodes,
+    ]
+    (proof / "commands.txt").write_text(shlex.join(cmd) + "\n")
+    (proof / "exits.jsonl").write_text('["risk-001.log",0,1]\n')
+    (proof / "risk-002.stdout").write_bytes(
+        retention.COLLECTION_PREFIX + json.dumps(nodes).encode() + b"\n"
+    )
+    for name in ("risk-002.stderr", "risk-002.log"):
+        (proof / name).touch()
+    monkeypatch.setattr(
+        retention,
+        "_CANCEL_FILES",
+        {name: sha256((proof / name).read_bytes()) for name in retention._CANCEL_FILES},
+    )
+    kwargs.update(parent=parent, controller_log=log, controller_sha256=retention._CANCEL_LOG)
+    return root, receipt, kwargs, transcript
+
+
+def test_cancelled_failure_only(cancelled_batch, monkeypatch):
+    root, receipt, kw, transcript = cancelled_batch
+    with transcript.open("a") as stream:
+        stream.write("later turn\n")
+    args = ["retention", "retire-interrupted", "--receipt", str(receipt)]
+    for key, value in kw.items():
+        args.extend(["--" + key.replace("_", "-"), str(value)])
+    monkeypatch.setattr(sys, "argv", args)
+    output_stream = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", output_stream)
+    assert retention.main() == 1
+    report = json.loads(output_stream.getvalue())
+    assert report["controllerExitCode"] is report["testExitCode"] is None
+    assert report["status"] == "retired" and report["outcome"] == "failed"
+    record = json.loads(receipt.read_text())
+    assert record["failure"] == {
+        "reason": "controller_cancelled",
+        "exitCode": None,
+        "junitPresent": False,
+    }
+    assert record["junitMissing"] and not root.exists()
+    assert record["actualExitCode"] is record["batchResult"] is None
+    assert "waitedWorker" not in record and "junitCounts" not in record
+    frozen = record["legacyFailure"]
+    assert frozen["controllerStatus"] == "cancelled" and frozen["controllerExitCode"] is None
+    assert frozen["eventsSha256"] == retention._CANCEL_EVENTS
+    assert frozen["initialLeaseSha256"] == retention._CANCEL_LEASE
+    assert frozen["commands"] == retention._CANCEL_FILES
+    assert frozen["controller"]["sha256"] == retention._CANCEL_LOG
+    assert retention.retire_interrupted(receipt, **kw) == record
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "launch",
+        "forged_digest",
+        "kill",
+        "ack",
+        "system",
+        "summary",
+        "command",
+        "exit",
+        "xml",
+        "tmp",
+        "extra",
+        "owner",
+        "busy",
+        "process",
+        "candidate",
+        "log",
+        "selection",
+        "lock",
+    ],
+)
+def test_cancelled_rejects_unproven(cancelled_batch, monkeypatch, change):
+    root, receipt, kw, transcript = cancelled_batch
+    before = receipt.read_bytes()
+    proof = receipt.parent
+    if change in ("launch", "kill", "ack", "system"):
+        transcript.write_text(transcript.read_text().replace(change, "other"))
+    elif change == "forged_digest":
+        kw["controller_log"].write_bytes(b"forged")
+        kw["controller_sha256"] = hashlib.sha256(b"forged").hexdigest()
+    elif change == "summary":
+        (proof / "interrupted.txt").write_text("cancelled")
+        transcript.unlink()
+    elif change == "log":
+        kw["controller_log"].write_text("cancelled")
+    elif change == "candidate":
+        kw["candidate"] = "c" * 40
+    elif change == "extra":
+        (root / "active").mkdir()
+    elif change == "owner":
+        (root / "owner.json").write_text("{}")
+    elif change == "busy":
+        monkeypatch.setattr(retention, "_has_open_files", lambda *a: True)
+    elif change == "process":
+        monkeypatch.setattr(
+            retention.subprocess,
+            "run",
+            lambda *a, **k: subprocess.CompletedProcess(a, 0, b"123", b""),
+        )
+    elif change == "lock":
+        with retention._task_lock(kw["parent"], kw["task_id"]), pytest.raises(RetentionError):
+            retention.retire_interrupted(receipt, **kw)
+        assert root.exists() and receipt.read_bytes() == before
+        return
+    else:
+        name = {
+            "command": "commands.txt",
+            "exit": "exits.jsonl",
+            "xml": "risk-002.xml",
+            "tmp": "risk-002.result.json.tmp",
+            "selection": "risk-002.stdout",
+        }[change]
+        (proof / name).write_text("changed")
+    with pytest.raises(RetentionError):
+        retention.retire_interrupted(receipt, **kw)
+    assert root.exists() and receipt.read_bytes() == before
+
+
+def test_cancelled_checkpoint(cancelled_batch, monkeypatch):
+    root, receipt, kw, transcript = cancelled_batch
+    phase = retention._phase
+
+    def mutate(path, record, status):
+        phase(path, record, status)
+        if status == "delete_intent":
+            transcript.write_text("changed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(retention, "_phase", mutate)
+        with pytest.raises(RetentionError):
+            retention.retire_interrupted(receipt, **kw)
+    record = json.loads(receipt.read_text())
+    assert (Path(record["quarantine"]) / root.name / "owner.json").is_file()
+    transcript.write_bytes(b"launch\nkill\nack\nsystem\n")
+    assert retention.retire_interrupted(receipt, **kw)["outcome"] == "failed"
+
+
+@pytest.mark.parametrize("change", ["forged_owner", "moved", "dangling", "removed_marker"])
+def test_cancelled_delete_reentry(cancelled_batch, monkeypatch, change):
+    root, receipt, kw, _ = cancelled_batch
+    phase = retention._phase
+
+    def interrupt(path, record, status):
+        phase(path, record, status)
+        if status == "delete_intent":
+            raise InterruptedError("before unlink")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(retention, "_phase", interrupt)
+        with pytest.raises(InterruptedError):
+            retention.retire_interrupted(receipt, **kw)
+    record = json.loads(receipt.read_text())
+    target = Path(record["quarantine"]) / root.name
+    marker = target / "owner.json"
+    if change == "removed_marker":
+        marker.unlink()
+        result = retention.retire_interrupted(receipt, **kw)
+        assert result["status"] == "retired" and result["outcome"] == "failed"
+        return
+    if change == "forged_owner":
+        marker.write_text("{}")
+        record["contents"] = retention._scan(target, record["device"])
+        receipt.write_text(json.dumps(record))
+    elif change == "moved":
+        target = target.rename(target.parent.parent / "moved")
+    else:
+        root.symlink_to(root.parent / "absent")
+    before = receipt.read_bytes()
+    with pytest.raises(
+        RetentionError, match="root_identity|quarantine_missing|quarantine_transition"
+    ):
+        retention.retire_interrupted(receipt, **kw)
+    assert (target / "owner.json").is_file() and receipt.read_bytes() == before
