@@ -542,6 +542,9 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
   const extSettingsSrc = readText('app/research_web/ui_frontend/src/ExternalHarnessesSettings.tsx');
   assert.match(extSettingsSrc, /<StateView variant="loading" layout="detail"/);
   assert.doesNotMatch(extSettingsSrc, /正在扫描本机外置 Harness/);
+  assert.doesNotMatch(extSettingsSrc, /rwb-sp-group-desc/);
+  const terminalCss = readText('app/research_web/ui_frontend/src/styles/fingpt-terminal.css');
+  assert.match(terminalCss, /select\.fg-model\s*\{[^}]*overflow:\s*hidden/s);
 
   if (!fs.existsSync(shellDistEntry)) {
     if (process.env.RWB_REQUIRE_SHELL_DIST === '1') assert.fail('build-ui required');

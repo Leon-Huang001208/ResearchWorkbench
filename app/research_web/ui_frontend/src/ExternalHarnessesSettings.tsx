@@ -450,12 +450,7 @@ export function ExternalHarnessesSettings({
   return (
     <div className="rwb-sp-group" data-external-harnesses-settings="">
       <div className="rwb-sp-group-header">
-        <div>
-          <h2 className="rwb-sp-group-title">FinGPT 外置 Harness 底座</h2>
-          <p className="rwb-sp-group-desc">
-            自动发现本机 Codex、Claude Code、Antigravity、外部 DSH 与自定义 CLI，与 FinGPT 分组秒切选择器实时共享。
-          </p>
-        </div>
+        <h2 className="rwb-sp-group-title">FinGPT 外置 Harness 底座</h2>
         <div className="rwb-action-row">
           <RefreshButton loading={refreshing} aria-label="重新扫描外置 Harness" onClick={() => void load(true)} />
           {!editing && (
@@ -466,6 +461,9 @@ export function ExternalHarnessesSettings({
           )}
         </div>
       </div>
+      <span className="rwb-sp-row-desc">
+        自动发现本机 Codex、Claude Code、Antigravity、外部 DSH 与自定义 CLI，与 FinGPT 分组秒切选择器共享。
+      </span>
 
       {error && <StatusBanner tone="danger">{error}</StatusBanner>}
 

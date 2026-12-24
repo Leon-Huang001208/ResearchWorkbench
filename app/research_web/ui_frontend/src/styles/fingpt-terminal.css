@@ -160,7 +160,7 @@
 }
 .fg-input #fingpt-question::placeholder { color: var(--muted); opacity: 1; }
 .fg-bar { padding-top: var(--space-2-5); gap: var(--space-1); }
-.fg-bar .rwb-select { width: auto; max-width: 12rem; font-size: var(--text-sm); }
+.fg-bar .rwb-select { width: auto; max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); }
 .fg-chips { margin-bottom: var(--space-2); }
 .fg-chips .rwb-button { max-width: 100%; white-space: normal; }
 .fg-mobile { display: none; }
@@ -588,7 +588,10 @@
   border-color:transparent; box-shadow:none; color:var(--text); font-size:var(--text-sm);
 }
 #app .app-shell #main .fg-terminal select.fg-mode { flex:none; }
-#app .app-shell #main .fg-bar select.fg-model { color:var(--muted); white-space:nowrap; text-overflow:ellipsis; }
+#app .app-shell #main .fg-bar select.fg-model {
+  flex:0 1 auto; min-width:0; max-width:min(22rem, 55%);
+  overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--muted);
+}
 #app .app-shell #main .fg-terminal :is(select.fg-mode,select.fg-model):enabled:hover { background-color:var(--hover); }
 #app .app-shell #main .fg-terminal :is(select.fg-mode,select.fg-model,summary):focus-visible { outline:2px solid var(--focus); }
 .fg-bar > .rwb-button { flex:none; }
