@@ -157,9 +157,11 @@ def assess(payload, grants, scope):
             }
         )
     statuses = {report["status"] for report in reports}
-    blind_present = any(split == "blind" for _, split in groups)
+    scenarios = {scenario for scenario, _ in groups}
+    blind_scenarios = {scenario for scenario, split in groups if split == "blind"}
+    missing_blind = sorted(scenarios - blind_scenarios)
     outcome = "COMPARED"
-    if "PENDING" in statuses or not blind_present:
+    if "PENDING" in statuses or missing_blind:
         outcome = "PENDING"
     if "BLOCKED" in statuses or any(unassigned.values()):
         outcome = "BLOCKED"
@@ -167,7 +169,8 @@ def assess(payload, grants, scope):
         "status": outcome,
         "baseline": old["revision"],
         "candidate": new["revision"],
-        "blind_present": blind_present,
+        "blind_present": bool(blind_scenarios),
+        "missing_blind_scenarios": missing_blind,
         "unassigned_confirmed": unassigned,
         "groups": reports,
     }

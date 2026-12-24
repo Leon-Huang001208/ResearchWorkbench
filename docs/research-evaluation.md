@@ -19,4 +19,6 @@ python -c 'import json,runpy; print(json.dumps(runpy.run_path("tests/scripts/tes
 
 ## 结果
 
+`blind_present` 表示目录中至少有一组盲测。`missing_blind_scenarios` 按名称列出缺少盲测样本的场景。例如周报有盲测、日报只有固定样本时，保留各组对照结果，整体为 `PENDING`。已确认硬错误仍优先阻断。
+
 退出码 0 `COMPARED` 仅表示对照完成。退出码 1 `BLOCKED` 表示受影响流程有已确认硬错误，优先于待核验。退出码 2 `PENDING` 表示缺盲测、缺证据或仍待核验。退出码 3 `REJECTED` 表示输入或授权不合格，不能据此交付。此命令不执行发布或部署，既有检查、权限和独立评审继续生效。

@@ -129,6 +129,25 @@ class EvaluationTests(unittest.TestCase):
         data["candidate"]["receipt"] = data["baseline"]["receipt"]
         self.invoke(data, 2)
 
+    def test_blind_coverage_is_per_scenario(self):
+        data = example()
+        data["samples"][0]["scenario"] = "daily"
+        report = self.invoke(data, 2)
+        self.assertTrue(report["blind_present"])
+        self.assertEqual(report["missing_blind_scenarios"], ["daily"])
+        self.assertTrue(all(group["count"] == 1 for group in report["groups"]))
+        data["candidate"]["observations"][0]["checks"]["future_data"] = "confirmed"
+        self.assertEqual(self.invoke(data, 1)["missing_blind_scenarios"], ["daily"])
+
+    def test_blind_coverage_complete_across_scenarios(self):
+        data = example()
+        key = {"family": "daily", "digest": "c" * 64}
+        data["samples"].append(dict(data["samples"][1], scenario="daily", **key))
+        for side in ("baseline", "candidate"):
+            rows = data[side]["observations"]
+            rows.append(dict(rows[1], **key))
+        self.assertEqual(self.invoke(data, 0)["missing_blind_scenarios"], [])
+
     def test_mismatched_version_and_missing_blind(self):
         data = example()
         data["baseline"]["observations"][0]["version"] = "other"
