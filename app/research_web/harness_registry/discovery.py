@@ -63,6 +63,28 @@ _SECRET_FILENAME_TOKENS: tuple[str, ...] = (
     "auth",
     "cookie",
 )
+_REASONING_LABEL_MAP: dict[str, str] = {
+    "none": "Off",
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "xhigh": "Extra",
+    "max": "Max",
+    "ultra": "Ultra",
+    "persistent": "Persistent",
+}
+_AGY_LEVEL_ORDER: tuple[str, ...] = ("low", "medium", "high", "xhigh")
+_AGY_SUFFIX_RE = re.compile(r"^(?P<base>.+)-(?P<level>low|medium|high|xhigh)$", re.IGNORECASE)
+_AGY_LABEL_SUFFIX_RE = re.compile(
+    r"\s*\((?:Low|Medium|High|XHigh|Extra(?:\s+High)?)\)\s*$", re.IGNORECASE
+)
+_CLAUDE_EFFORT_LEVELS: list[dict[str, str]] = [
+    {"id": "low", "label": "Low"},
+    {"id": "medium", "label": "Medium"},
+    {"id": "high", "label": "High"},
+    {"id": "max", "label": "Max"},
+]
+_CLAUDE_EFFORT_IDS: frozenset[str] = frozenset(item["id"] for item in _CLAUDE_EFFORT_LEVELS)
 
 
 def clear_model_discovery_cache() -> None:
@@ -280,34 +302,138 @@ def _empty_discovery() -> dict[str, Any]:
         "default_model": "",
         "models": [],
         "model_labels": {},
+        "model_reasoning_levels": {},
+        "model_default_reasoning": {},
         "source": "",
     }
 
 
-def _extract_codex_catalog_entries(raw: Any) -> tuple[list[str], dict[str, str]]:
+def _reasoning_label(effort_id: str) -> str:
+    cleaned = str(effort_id or "").strip().lower()
+    return _REASONING_LABEL_MAP.get(cleaned, cleaned.capitalize() if cleaned else "")
+
+
+def _fold_agy_variants(
+    raw_models: list[str],
+    raw_labels: dict[str, str],
+) -> tuple[list[str], dict[str, str], dict[str, list[dict[str, str]]], dict[str, str]]:
+    """Fold Antigravity `-low/-medium/-high/-xhigh` variants under their base model."""
+    base_order: list[str] = []
+    labels: dict[str, str] = {}
+    variant_map: dict[str, dict[str, str]] = {}
+
+    for mid in dedupe_models(raw_models):
+        raw_lbl = str(raw_labels.get(mid) or "").strip()
+        match = _AGY_SUFFIX_RE.match(mid)
+        if match:
+            base = match.group("base").strip()
+            level = match.group("level").lower()
+            if base not in variant_map:
+                variant_map[base] = {}
+                base_order.append(base)
+            variant_map[base][level] = mid
+            if raw_lbl and base not in labels:
+                stripped = _AGY_LABEL_SUFFIX_RE.sub("", raw_lbl).strip()
+                if stripped:
+                    labels[base] = stripped
+        else:
+            if mid not in variant_map and mid not in base_order:
+                base_order.append(mid)
+            if raw_lbl and mid not in labels:
+                labels[mid] = raw_lbl
+
+    reasoning_levels: dict[str, list[dict[str, str]]] = {}
+    default_reasoning: dict[str, str] = {}
+    for base, level_to_mid in variant_map.items():
+        ordered = [
+            {"id": lvl, "label": _reasoning_label(lvl), "model_id": level_to_mid[lvl]}
+            for lvl in _AGY_LEVEL_ORDER
+            if lvl in level_to_mid
+        ]
+        if ordered:
+            reasoning_levels[base] = ordered
+            level_ids = [item["id"] for item in ordered]
+            if "high" in level_ids:
+                default_reasoning[base] = "high"
+            elif "medium" in level_ids:
+                default_reasoning[base] = "medium"
+            else:
+                default_reasoning[base] = level_ids[0]
+
+    return dedupe_models(base_order), labels, reasoning_levels, default_reasoning
+
+
+def _extract_codex_catalog_entries(
+    raw: Any,
+) -> tuple[
+    list[str],
+    dict[str, str],
+    dict[str, list[dict[str, str]]],
+    dict[str, str],
+    dict[str, list[dict[str, str]]],
+    dict[str, str],
+]:
     models_raw = raw.get("models") if isinstance(raw, dict) else raw
     if not isinstance(models_raw, list):
-        return [], {}
+        return [], {}, {}, {}, {}, {}
     models: list[str] = []
     labels: dict[str, str] = {}
+    visible_levels: dict[str, list[dict[str, str]]] = {}
+    visible_defaults: dict[str, str] = {}
+    all_levels: dict[str, list[dict[str, str]]] = {}
+    all_defaults: dict[str, str] = {}
     for entry in models_raw:
         if not isinstance(entry, dict):
             continue
-        if str(entry.get("visibility") or "").strip().lower() == "hide":
-            continue
         slug = str(entry.get("slug") or entry.get("id") or "").strip()
         if not slug:
+            continue
+        raw_levels = entry.get("supported_reasoning_levels")
+        parsed_levels: list[dict[str, str]] = []
+        seen_lvls: set[str] = set()
+        if isinstance(raw_levels, list):
+            for lvl in raw_levels:
+                if isinstance(lvl, str):
+                    effort = lvl.strip().lower()
+                elif isinstance(lvl, dict):
+                    effort = str(lvl.get("effort") or lvl.get("id") or "").strip().lower()
+                else:
+                    continue
+                if not effort or effort in seen_lvls:
+                    continue
+                seen_lvls.add(effort)
+                parsed_levels.append({"id": effort, "label": _reasoning_label(effort)})
+        raw_def = str(entry.get("default_reasoning_level") or "").strip().lower()
+        if parsed_levels:
+            all_levels[slug] = parsed_levels
+            if raw_def and raw_def in seen_lvls:
+                all_defaults[slug] = raw_def
+            else:
+                all_defaults[slug] = parsed_levels[0]["id"]
+
+        if str(entry.get("visibility") or "").strip().lower() == "hide":
             continue
         models.append(slug)
         display = str(entry.get("display_name") or entry.get("displayName") or "").strip()
         if display:
             labels[slug] = display
-    return dedupe_models(models), labels
+        if parsed_levels:
+            visible_levels[slug] = parsed_levels
+            visible_defaults[slug] = all_defaults[slug]
+    return (
+        dedupe_models(models),
+        labels,
+        visible_levels,
+        visible_defaults,
+        all_levels,
+        all_defaults,
+    )
 
 
 def _discover_codex_models(home: Path) -> dict[str, Any]:
     codex_dir = home / ".codex"
     default_model = ""
+    configured_effort = ""
     catalog_path: Path | None = None
     source = ""
 
@@ -322,6 +448,9 @@ def _discover_codex_models(home: Path) -> dict[str, Any]:
             if isinstance(raw_model, str) and raw_model.strip():
                 default_model = raw_model.strip()
                 source = "codex_config"
+            raw_effort = parsed.get("model_reasoning_effort")
+            if isinstance(raw_effort, str) and raw_effort.strip():
+                configured_effort = raw_effort.strip().lower()
             raw_catalog = parsed.get("model_catalog_json")
             if isinstance(raw_catalog, str) and raw_catalog.strip():
                 candidate = Path(raw_catalog).expanduser()
@@ -330,30 +459,76 @@ def _discover_codex_models(home: Path) -> dict[str, Any]:
 
     models: list[str] = []
     labels: dict[str, str] = {}
+    reasoning_levels: dict[str, list[dict[str, str]]] = {}
+    default_reasoning: dict[str, str] = {}
+    all_levels: dict[str, list[dict[str, str]]] = {}
+    all_defaults: dict[str, str] = {}
 
     if catalog_path is not None:
-        cat_models, cat_labels = _extract_codex_catalog_entries(_read_bounded_json(catalog_path))
+        (
+            cat_models,
+            cat_labels,
+            cat_levels,
+            cat_defaults,
+            cat_all_levels,
+            cat_all_defaults,
+        ) = _extract_codex_catalog_entries(_read_bounded_json(catalog_path))
         if cat_models:
             models = cat_models
             labels = cat_labels
+            reasoning_levels = cat_levels
+            default_reasoning = cat_defaults
+            all_levels = cat_all_levels
+            all_defaults = cat_all_defaults
             source = "codex_model_catalog"
 
     if not models:
-        cache_models, cache_labels = _extract_codex_catalog_entries(
-            _read_bounded_json(codex_dir / "models_cache.json")
-        )
+        (
+            cache_models,
+            cache_labels,
+            cache_levels,
+            cache_defaults,
+            cache_all_levels,
+            cache_all_defaults,
+        ) = _extract_codex_catalog_entries(_read_bounded_json(codex_dir / "models_cache.json"))
         if cache_models:
             models = cache_models
             labels = cache_labels
+            reasoning_levels = cache_levels
+            default_reasoning = cache_defaults
+            all_levels = cache_all_levels
+            all_defaults = cache_all_defaults
             source = source or "codex_models_cache"
 
     if default_model:
         models = dedupe_models([default_model, *models])
+        # Attach reasoning levels for default_model (including `codex/<slug>` aliases)
+        if default_model not in reasoning_levels:
+            alias_slug = default_model.split("/", 1)[1] if "/" in default_model else default_model
+            inherited = all_levels.get(default_model) or all_levels.get(alias_slug)
+            if inherited:
+                reasoning_levels[default_model] = inherited
+                valid_ids = {item["id"] for item in inherited}
+                if configured_effort and configured_effort in valid_ids:
+                    default_reasoning[default_model] = configured_effort
+                else:
+                    default_reasoning[default_model] = (
+                        all_defaults.get(default_model)
+                        or all_defaults.get(alias_slug)
+                        or inherited[0]["id"]
+                    )
+
+    if configured_effort:
+        for mid, lvls in reasoning_levels.items():
+            if mid == default_model and any(item["id"] == configured_effort for item in lvls):
+                default_reasoning[mid] = configured_effort
 
     return {
         "default_model": default_model,
         "models": models,
         "model_labels": labels,
+        "model_reasoning_levels": reasoning_levels,
+        "model_default_reasoning": default_reasoning,
         "source": source,
     }
 
@@ -361,6 +536,7 @@ def _discover_codex_models(home: Path) -> dict[str, Any]:
 def _discover_claude_models(home: Path) -> dict[str, Any]:
     claude_dir = home / ".claude"
     default_model = ""
+    configured_effort = ""
     models: list[str] = []
     labels: dict[str, str] = {}
     source = ""
@@ -375,6 +551,14 @@ def _discover_claude_models(home: Path) -> dict[str, Any]:
                 default_model = raw_model.strip()
             models.append(raw_model.strip())
             source = source or f"claude_{filename}"
+
+        raw_effort = data.get("effortLevel")
+        if (
+            not configured_effort
+            and isinstance(raw_effort, str)
+            and raw_effort.strip().lower() in _CLAUDE_EFFORT_IDS
+        ):
+            configured_effort = raw_effort.strip().lower()
 
         env_raw = data.get("env")
         if isinstance(env_raw, dict):
@@ -397,10 +581,15 @@ def _discover_claude_models(home: Path) -> dict[str, Any]:
                     source = source or f"claude_{filename}"
 
     deduped = dedupe_models([*([default_model] if default_model else []), *models])
+    default_effort = configured_effort or "medium"
+    reasoning_levels = {mid: copy.deepcopy(_CLAUDE_EFFORT_LEVELS) for mid in deduped}
+    default_reasoning = {mid: default_effort for mid in deduped}
     return {
         "default_model": default_model,
         "models": deduped,
         "model_labels": labels,
+        "model_reasoning_levels": reasoning_levels,
+        "model_default_reasoning": default_reasoning,
         "source": source,
     }
 
@@ -425,8 +614,8 @@ def _discover_agy_models_cli(resolved_bin: str) -> dict[str, Any]:
     if proc.returncode != 0 or not (proc.stdout or "").strip():
         return _empty_discovery()
 
-    models: list[str] = []
-    labels: dict[str, str] = {}
+    raw_models: list[str] = []
+    raw_labels: dict[str, str] = {}
     for raw_line in proc.stdout.splitlines():
         line = raw_line.strip()
         if not line:
@@ -442,16 +631,20 @@ def _discover_agy_models_cli(resolved_bin: str) -> dict[str, Any]:
         # Filter out obvious header/usage lines if any
         if not model_id or model_id.lower() in {"usage:", "models:", "id", "model"}:
             continue
-        models.append(model_id)
+        raw_models.append(model_id)
         if display:
-            labels[model_id] = display
+            raw_labels[model_id] = display
 
-    deduped = dedupe_models(models)
+    folded_models, folded_labels, reasoning_levels, default_reasoning = _fold_agy_variants(
+        raw_models, raw_labels
+    )
     return {
         "default_model": "",
-        "models": deduped,
-        "model_labels": labels,
-        "source": "agy_cli" if deduped else "",
+        "models": folded_models,
+        "model_labels": folded_labels,
+        "model_reasoning_levels": reasoning_levels,
+        "model_default_reasoning": default_reasoning,
+        "source": "agy_cli" if folded_models else "",
     }
 
 
@@ -807,13 +1000,23 @@ def discover_harness_models(
             return result
 
         # Non-blocking path for GET /api/research/harnesses:
-        # 1) Return fresh disk cache if available
+        # 1) Return fresh disk cache if available (folding legacy ungrouped agy entries seamlessly)
         cached_disk_result: dict[str, Any] | None = None
         if isinstance(disk_cache, dict) and disk_cache.get("models"):
+            disk_models = dedupe_models(disk_cache.get("models"))
+            disk_labels = dict(disk_cache.get("model_labels") or {})
+            disk_levels = dict(disk_cache.get("model_reasoning_levels") or {})
+            disk_def_r = dict(disk_cache.get("model_default_reasoning") or {})
+            if not disk_levels and any(_AGY_SUFFIX_RE.match(m) for m in disk_models):
+                disk_models, disk_labels, disk_levels, disk_def_r = _fold_agy_variants(
+                    disk_models, disk_labels
+                )
             cached_disk_result = {
                 "default_model": str(disk_cache.get("default_model") or ""),
-                "models": dedupe_models(disk_cache.get("models")),
-                "model_labels": dict(disk_cache.get("model_labels") or {}),
+                "models": disk_models,
+                "model_labels": disk_labels,
+                "model_reasoning_levels": disk_levels,
+                "model_default_reasoning": disk_def_r,
                 "source": str(disk_cache.get("source") or "agy_cli"),
             }
             if (time.time() - float(disk_cache.get("discovered_at") or 0.0)) < ttl_seconds:

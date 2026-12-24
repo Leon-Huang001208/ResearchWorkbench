@@ -137,6 +137,7 @@ def _default_registry_doc() -> dict[str, Any]:
             "harness_id": "",
             "model": "",
             "mode": "quick",
+            "reasoning_effort": "",
             "updated_at": 0.0,
         },
     }
@@ -179,6 +180,8 @@ class HarnessRegistryStore:
                 "default_model": str(result.get("default_model") or ""),
                 "models": dedupe_models(result.get("models")),
                 "model_labels": dict(result.get("model_labels") or {}),
+                "model_reasoning_levels": copy.deepcopy(result.get("model_reasoning_levels") or {}),
+                "model_default_reasoning": dict(result.get("model_default_reasoning") or {}),
                 "source": str(result.get("source") or ""),
                 "version": str(result.get("version") or existing.get("version") or ""),
                 "discovered_at": time.time(),
@@ -235,6 +238,7 @@ class HarnessRegistryStore:
         pref.setdefault("harness_id", "")
         pref.setdefault("model", "")
         pref.setdefault("mode", "quick")
+        pref.setdefault("reasoning_effort", "")
         pref.setdefault("updated_at", 0.0)
         data["preference"] = pref
         return data
@@ -377,6 +381,8 @@ def _public_profile(
     disc_default = str((discovered or {}).get("default_model") or "").strip()
     disc_models = dedupe_models((discovered or {}).get("models"))
     disc_labels = dict((discovered or {}).get("model_labels") or {})
+    disc_reasoning_levels = dict((discovered or {}).get("model_reasoning_levels") or {})
+    disc_default_reasoning = dict((discovered or {}).get("model_default_reasoning") or {})
     disc_source = str((discovered or {}).get("source") or "").strip()
 
     explicit_default = str(item.get("default_model") or item.get("model") or "").strip()
@@ -436,6 +442,10 @@ def _public_profile(
         )
         if custom_or_disc_label:
             effective_labels[mid] = custom_or_disc_label
+        levels_for_mid = copy.deepcopy(disc_reasoning_levels.get(mid) or [])
+        default_effort = str(disc_default_reasoning.get(mid) or "").strip()
+        if not levels_for_mid:
+            default_effort = ""
         model_entries.append(
             {
                 "id": mid,
@@ -444,6 +454,8 @@ def _public_profile(
                 "enabled": mid not in hidden_set,
                 "favorite": mid in favorite_set,
                 "order": pos,
+                "reasoning_levels": levels_for_mid,
+                "default_reasoning_effort": default_effort,
             }
         )
 
@@ -591,6 +603,75 @@ def _public_profile(
     return item
 
 
+def _resolve_model_and_effort(
+    profile: dict[str, Any],
+    requested_model: str,
+    requested_effort: str = "",
+) -> tuple[str, str, str]:
+    """Resolve `(concrete_model_id, base_model_id, reasoning_effort)` for a profile.
+
+    - If `requested_model` matches a base model with `reasoning_levels`:
+      * Uses `requested_effort` (if valid) else `default_reasoning_effort`.
+      * If the matched level defines `model_id` (e.g. Antigravity's `gemini-4-neon-high`),
+        returns `(level["model_id"], base_id, level["id"])`.
+      * Otherwise (e.g. Codex / Claude), returns `(base_id, base_id, effort)`.
+    - Backward compatibility: if `requested_model` directly matches a variant's `model_id`
+      (e.g. caller passed `"gemini-4-neon-high"` directly), resolves cleanly to
+      `(variant_id, base_id, level_id)`.
+    """
+    model_str = str(requested_model or "").strip()
+    effort_str = str(requested_effort or "").strip().lower()
+    entries = profile.get("model_entries") or []
+    if not model_str:
+        return "", "", effort_str
+
+    # 1. Exact base model match
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.get("id") != model_str:
+            continue
+        levels = entry.get("reasoning_levels") or []
+        if not levels:
+            return model_str, model_str, effort_str
+        by_lvl = {
+            str(lvl.get("id") or "").strip().lower(): lvl
+            for lvl in levels
+            if isinstance(lvl, dict) and lvl.get("id")
+        }
+        chosen_effort = (
+            effort_str
+            if effort_str and effort_str in by_lvl
+            else str(entry.get("default_reasoning_effort") or "").strip().lower()
+        )
+        matched = by_lvl.get(chosen_effort)
+        if matched is None and not effort_str and levels:
+            matched = levels[0]
+            chosen_effort = str(matched.get("id") or "").strip().lower()
+        if matched is not None:
+            variant_id = str(matched.get("model_id") or "").strip()
+            if variant_id:
+                return variant_id, model_str, chosen_effort
+            return model_str, model_str, chosen_effort
+        return model_str, model_str, effort_str
+
+    # 2. Backward-compatible raw variant model_id match (e.g. `gemini-4-neon-high`)
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        base_id = str(entry.get("id") or "").strip()
+        for lvl in entry.get("reasoning_levels") or []:
+            if not isinstance(lvl, dict):
+                continue
+            variant_id = str(lvl.get("model_id") or "").strip()
+            if variant_id and variant_id == model_str:
+                lvl_id = str(lvl.get("id") or "").strip().lower()
+                # If caller also supplied an explicit different effort for this base, honor it
+                if effort_str and effort_str != lvl_id:
+                    return _resolve_model_and_effort(profile, base_id, effort_str)
+                return variant_id, base_id, lvl_id
+
+    return model_str, model_str, effort_str
+
+
 def _to_report_profile(profile: dict[str, Any]) -> dict[str, Any]:
     """Project a shared harness profile to the legacy Reports agent schema."""
     item = copy.deepcopy(profile)
@@ -702,6 +783,7 @@ class HarnessRegistryService:
         pref = dict(reg.get("preference") or {})
         saved_id = str(pref.get("harness_id") or "").strip()
         saved_model = str(pref.get("model") or "").strip()
+        saved_effort = str(pref.get("reasoning_effort") or "").strip().lower()
         saved_mode: HarnessMode = (
             pref.get("mode") if pref.get("mode") in {"quick", "deep", "agent"} else "quick"
         )
@@ -712,11 +794,20 @@ class HarnessRegistryService:
         if selected is not None:
             effective_id = selected["id"]
             effective_model = saved_model or str(selected.get("default_model") or "")
+            _concrete, _base, effective_effort = _resolve_model_and_effort(
+                selected, effective_model, saved_effort
+            )
         else:
             first_ready = next((it for it in fingpt_items if it.get("available")), None)
             fallback = first_ready or (fingpt_items[0] if fingpt_items else None)
             effective_id = str(fallback["id"]) if fallback else ""
             effective_model = str(fallback.get("default_model") or "") if fallback else ""
+            if fallback is not None:
+                _concrete, _base, effective_effort = _resolve_model_and_effort(
+                    fallback, effective_model, ""
+                )
+            else:
+                effective_effort = ""
 
         return {
             "allowed": True,
@@ -724,8 +815,10 @@ class HarnessRegistryService:
             "harness_id": saved_id,
             "model": saved_model,
             "mode": saved_mode,
+            "reasoning_effort": saved_effort,
             "effective_harness_id": effective_id,
             "effective_model": effective_model,
+            "effective_reasoning_effort": effective_effort,
             "updated_at": updated_at,
         }
 
@@ -809,6 +902,7 @@ class HarnessRegistryService:
         model: str | None = None,
         *,
         mode: HarnessMode | None = None,
+        reasoning_effort: str | None = None,
         enforce_access: bool = True,
     ) -> dict[str, Any]:
         """Lightweight millisecond preference update — completely decoupled from configure_model."""
@@ -838,6 +932,8 @@ class HarnessRegistryService:
                 if mode not in {"quick", "deep", "agent"}:
                     raise HarnessRegistryError("不支持的研究模式", "invalid_harness_mode", 422)
                 pref["mode"] = mode
+            if reasoning_effort is not None:
+                pref["reasoning_effort"] = str(reasoning_effort).strip().lower()
             pref["updated_at"] = time.time()
             reg["preference"] = pref
             self.store.save_registry(reg)
@@ -846,6 +942,7 @@ class HarnessRegistryService:
                 harness_id=pref.get("harness_id", ""),
                 model=pref.get("model", ""),
                 mode=pref.get("mode", "quick"),
+                reasoning_effort=pref.get("reasoning_effort", ""),
             )
             return self._effective_preference(items, reg)
 
@@ -864,6 +961,7 @@ class HarnessRegistryService:
             parsed.harness_id,
             parsed.model,
             mode=parsed.mode,
+            reasoning_effort=parsed.reasoning_effort,
             enforce_access=enforce_access,
         )
 
@@ -1324,6 +1422,7 @@ class HarnessRegistryService:
             if pref.get("harness_id") == harness_id:
                 pref["harness_id"] = ""
                 pref["model"] = ""
+                pref["reasoning_effort"] = ""
                 pref["updated_at"] = time.time()
                 reg["preference"] = pref
             self.store.save_secret(f"{harness_id}:api_key", "")
@@ -1383,6 +1482,7 @@ class HarnessRegistryService:
         harness_id: str | None = None,
         model: str | None = None,
         *,
+        reasoning_effort: str | None = None,
         require_ready: bool = True,
     ) -> ResolvedHarnessSpec:
         """Resolve an authorized, FinGPT-eligible external harness spec for execution."""
@@ -1431,11 +1531,27 @@ class HarnessRegistryService:
 
         explicit_model = str(model or "").strip()
         if explicit_model:
-            resolved_model = explicit_model
+            requested_model = explicit_model
         elif effective_id == pref.get("harness_id") and pref.get("model"):
-            resolved_model = str(pref["model"])
+            requested_model = str(pref["model"])
         else:
-            resolved_model = str(profile.get("default_model") or "")
+            requested_model = str(profile.get("default_model") or "")
+
+        explicit_effort = str(reasoning_effort or "").strip().lower()
+        if explicit_effort:
+            requested_effort = explicit_effort
+        elif (
+            effective_id == pref.get("harness_id")
+            and (not explicit_model or explicit_model == pref.get("model"))
+            and pref.get("reasoning_effort")
+        ):
+            requested_effort = str(pref["reasoning_effort"]).strip().lower()
+        else:
+            requested_effort = ""
+
+        resolved_model, resolved_base_model, resolved_effort = _resolve_model_and_effort(
+            profile, requested_model, requested_effort
+        )
 
         transport = profile.get("transport") or (
             infer_external_dsh_transport(profile) if profile["kind"] == "external_dsh" else "cli"
@@ -1458,6 +1574,8 @@ class HarnessRegistryService:
             endpoint_url=str(profile.get("endpoint_url") or ""),
             transport=transport,
             model=resolved_model,
+            base_model=resolved_base_model,
+            reasoning_effort=resolved_effort,
             model_flag=str(profile.get("model_flag") or "--model"),
             timeout_seconds=int(profile.get("timeout_seconds") or 150),
             headers=dict(profile.get("headers") or {}),

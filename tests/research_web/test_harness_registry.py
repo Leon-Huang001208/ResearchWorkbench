@@ -351,8 +351,8 @@ def test_dynamic_local_model_discovery_and_zero_secret_leakage(
     probe_agy = client.post("/api/research/harnesses/builtin-agy/probe")
     assert probe_agy.status_code == 200, probe_agy.text
     agy_item = probe_agy.json()["item"]
-    assert agy_item["models"] == ["gemini-4-neon-high", "claude-opus-5-5-high"]
-    assert agy_item["model_labels"]["gemini-4-neon-high"] == "Gemini Neon (High)"
+    assert agy_item["models"] == ["gemini-4-neon", "claude-opus-5-5"]
+    assert agy_item["model_labels"]["gemini-4-neon"] == "Gemini Neon"
     assert agy_item["model_discovery_source"] == "agy_cli"
 
     # Full listing returns real discovered models for every installed CLI with zero secret leakage
@@ -386,7 +386,7 @@ def test_dynamic_local_model_discovery_and_zero_secret_leakage(
         "claude-haiku-5-5",
         "claude-fable-5",
     ]
-    assert by_id["builtin-agy"]["models"] == ["gemini-4-neon-high", "claude-opus-5-5-high"]
+    assert by_id["builtin-agy"]["models"] == ["gemini-4-neon", "claude-opus-5-5"]
     assert by_id["builtin-opencode"]["default_model"] == "volcengine-plan/glm-5.1"
     assert by_id["builtin-opencode"]["models"] == [
         "volcengine-plan/glm-5.1",
@@ -1006,3 +1006,198 @@ def test_per_model_visibility_ordering_favorites_custom_labels_and_provider_togg
     assert reloaded["models"] == ["custom/fin-pro", "model-b", "model-c"]
     assert reloaded["hidden_model_count"] == 1
     assert reloaded["enabled_model_count"] == 3
+
+
+def test_reasoning_level_variant_folding_resolution_and_preference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_home = tmp_path / "rl-home"
+    fake_bin = tmp_path / "rl-bin"
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(discovery, "EXTRA_BIN_DIRS", (fake_bin,))
+
+    # 1) Mock `agy` returning 4 variants of gemini-4-neon, 3 of claude-opus-5-5, + 1 standalone orchestrator
+    agy_bin = fake_bin / "agy"
+    agy_bin.parent.mkdir(parents=True, exist_ok=True)
+    agy_bin.write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        "if len(sys.argv) > 1 and sys.argv[1] == 'models':\n"
+        "    for line in [\n"
+        "        'gemini-4-neon-high\\tGemini Neon (High)',\n"
+        "        'gemini-4-neon-xhigh\\tGemini Neon (XHigh)',\n"
+        "        'gemini-4-neon-medium\\tGemini Neon (Medium)',\n"
+        "        'gemini-4-neon-low\\tGemini Neon (Low)',\n"
+        "        'gemini-pro-orchestrator\\tOrchestrator (Carbon)',\n"
+        "        'claude-opus-5-5-low\\tClaude Opus 5.5 (Low)',\n"
+        "        'claude-opus-5-5-medium\\tClaude Opus 5.5 (Medium)',\n"
+        "        'claude-opus-5-5-high\\tClaude Opus 5.5 (High)',\n"
+        "    ]:\n"
+        "        print(line)\n"
+        "else:\n"
+        "    print('1.6.3')\n",
+        encoding="utf-8",
+    )
+    agy_bin.chmod(agy_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    # 2) Mock `codex` with real supported_reasoning_levels in catalog + config.toml effort
+    _make_executable(fake_bin / "codex", "codex-cli 0.180.0")
+    codex_dir = fake_home / ".codex"
+    codex_dir.mkdir(parents=True, exist_ok=True)
+    catalog_file = codex_dir / "catalog.json"
+    catalog_file.write_text(
+        json.dumps(
+            {
+                "models": [
+                    {
+                        "slug": "gpt-6.3-astra",
+                        "display_name": "GPT-6.3-Astra",
+                        "visibility": "list",
+                        "default_reasoning_level": "medium",
+                        "supported_reasoning_levels": [
+                            {"effort": "low"},
+                            {"effort": "medium"},
+                            {"effort": "high"},
+                            {"effort": "xhigh"},
+                        ],
+                    },
+                    {
+                        "slug": "codex/gpt-6.3-astra",
+                        "display_name": "GPT-6.3-Astra",
+                        "visibility": "hide",
+                        "default_reasoning_level": "medium",
+                        "supported_reasoning_levels": [
+                            {"effort": "low"},
+                            {"effort": "medium"},
+                            {"effort": "high"},
+                            {"effort": "xhigh"},
+                        ],
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    (codex_dir / "config.toml").write_text(
+        f'model = "codex/gpt-6.3-astra"\n'
+        'model_reasoning_effort = "high"\n'
+        f'model_catalog_json = "{catalog_file}"\n',
+        encoding="utf-8",
+    )
+
+    # 3) Mock `claude` with effortLevel in settings.json
+    _make_executable(fake_bin / "claude", "2.1.357 (Claude Code)")
+    claude_dir = fake_home / ".claude"
+    claude_dir.mkdir(parents=True, exist_ok=True)
+    (claude_dir / "settings.json").write_text(
+        json.dumps(
+            {
+                "effortLevel": "low",
+                "env": {"ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    client, svc = _make_harness_app(tmp_path)
+
+    # Probe agy -> folds 8 raw lines into 3 base models
+    probe_res = client.post("/api/research/harnesses/builtin-agy/probe")
+    assert probe_res.status_code == 200, probe_res.text
+    agy_item = probe_res.json()["item"]
+    assert agy_item["models"] == ["gemini-4-neon", "gemini-pro-orchestrator", "claude-opus-5-5"]
+    entries = {e["id"]: e for e in agy_item["model_entries"]}
+    assert entries["gemini-4-neon"]["label"] == "Gemini Neon"
+    assert entries["gemini-4-neon"]["default_reasoning_effort"] == "high"
+    assert entries["gemini-4-neon"]["reasoning_levels"] == [
+        {"id": "low", "label": "Low", "model_id": "gemini-4-neon-low"},
+        {"id": "medium", "label": "Medium", "model_id": "gemini-4-neon-medium"},
+        {"id": "high", "label": "High", "model_id": "gemini-4-neon-high"},
+        {"id": "xhigh", "label": "Extra", "model_id": "gemini-4-neon-xhigh"},
+    ]
+    assert entries["gemini-pro-orchestrator"]["reasoning_levels"] == []
+    assert entries["gemini-pro-orchestrator"]["default_reasoning_effort"] == ""
+    assert [lvl["id"] for lvl in entries["claude-opus-5-5"]["reasoning_levels"]] == [
+        "low",
+        "medium",
+        "high",
+    ]
+
+    # Resolve (base_model, reasoning_effort) -> concrete variant model_id for agy
+    spec_xhigh = svc.resolve_for_fingpt("builtin-agy", "gemini-4-neon", reasoning_effort="xhigh")
+    assert spec_xhigh.model == "gemini-4-neon-xhigh"
+    assert spec_xhigh.base_model == "gemini-4-neon"
+    assert spec_xhigh.reasoning_effort == "xhigh"
+
+    # Default reasoning effort used when omitted
+    spec_def = svc.resolve_for_fingpt("builtin-agy", "gemini-4-neon")
+    assert spec_def.model == "gemini-4-neon-high"
+    assert spec_def.base_model == "gemini-4-neon"
+    assert spec_def.reasoning_effort == "high"
+
+    # Backward compat: raw variant ID passed directly resolves cleanly
+    spec_raw = svc.resolve_for_fingpt("builtin-agy", "gemini-4-neon-low")
+    assert spec_raw.model == "gemini-4-neon-low"
+    assert spec_raw.base_model == "gemini-4-neon"
+    assert spec_raw.reasoning_effort == "low"
+
+    # Hiding / starring / reordering acts on the whole base model
+    upd_agy = client.put(
+        "/api/research/harnesses/builtin-agy",
+        json={
+            "hidden_models": ["gemini-4-neon"],
+            "favorite_models": ["claude-opus-5-5"],
+            "model_order": ["claude-opus-5-5", "gemini-pro-orchestrator"],
+        },
+    )
+    assert upd_agy.status_code == 200
+    assert upd_agy.json()["item"]["models"] == ["claude-opus-5-5", "gemini-pro-orchestrator"]
+    assert upd_agy.json()["item"]["hidden_model_count"] == 1
+
+    # Codex & Claude reasoning levels (flag-based, no separate model_id)
+    codex_item = client.get("/api/research/harnesses/builtin-codex").json()
+    codex_entries = {e["id"]: e for e in codex_item["model_entries"]}
+    assert [lvl["id"] for lvl in codex_entries["gpt-6.3-astra"]["reasoning_levels"]] == [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+    ]
+    assert codex_entries["gpt-6.3-astra"]["reasoning_levels"][3]["label"] == "Extra"
+    assert codex_entries["codex/gpt-6.3-astra"]["default_reasoning_effort"] == "high"
+
+    spec_codex = svc.resolve_for_fingpt("builtin-codex", "gpt-6.3-astra", reasoning_effort="xhigh")
+    assert spec_codex.model == "gpt-6.3-astra"
+    assert spec_codex.base_model == "gpt-6.3-astra"
+    assert spec_codex.reasoning_effort == "xhigh"
+
+    claude_item = client.get("/api/research/harnesses/builtin-claude").json()
+    claude_entries = {e["id"]: e for e in claude_item["model_entries"]}
+    assert [lvl["id"] for lvl in claude_entries["claude-sonnet-5"]["reasoning_levels"]] == [
+        "low",
+        "medium",
+        "high",
+        "max",
+    ]
+    assert claude_entries["claude-sonnet-5"]["default_reasoning_effort"] == "low"
+
+    # Preference persists reasoning_effort and feeds resolve_for_fingpt(None, None)
+    pref_res = client.put(
+        "/api/research/harnesses/preference",
+        json={
+            "harness_id": "builtin-agy",
+            "model": "claude-opus-5-5",
+            "reasoning_effort": "medium",
+        },
+    )
+    assert pref_res.status_code == 200, pref_res.text
+    pref = pref_res.json()
+    assert pref["reasoning_effort"] == "medium"
+    assert pref["effective_reasoning_effort"] == "medium"
+
+    spec_from_pref = HarnessRegistryService(tmp_path / "state").resolve_for_fingpt()
+    assert spec_from_pref.harness_id == "builtin-agy"
+    assert spec_from_pref.model == "claude-opus-5-5-medium"
+    assert spec_from_pref.base_model == "claude-opus-5-5"
+    assert spec_from_pref.reasoning_effort == "medium"
