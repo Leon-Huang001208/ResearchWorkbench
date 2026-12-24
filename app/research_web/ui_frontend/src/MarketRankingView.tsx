@@ -1,7 +1,7 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TightSelect } from './components';
+import { ShellIcon } from './icons';
 import {
-  CompactPulse,
   CompactStatus,
   EmptyAction,
   HoldingBadge,
@@ -35,10 +35,14 @@ type SortDir = 'desc' | 'asc';
 type OverseasMarket = 'hk' | 'us';
 
 const MIN_AMOUNT_OPTIONS: ReadonlyArray<readonly [string, string]> = [
-  ['0', '成交额'],
+  ['0', '不限'],
   ['100000000', '≥1亿'],
   ['500000000', '≥5亿'],
 ];
+
+const A_SHARE_SCOPE_OPTIONS: ReadonlyArray<readonly [string, string]> = SCOPE_OPTIONS.map(
+  (opt) => [opt.id, opt.label] as const,
+);
 
 const FALLBACK_HK_POOL: ReadonlyArray<{ symbol: string; name: string; sector: string }> = [
   { symbol: '00700.HK', name: '腾讯控股', sector: '科技互联网' },
@@ -144,7 +148,6 @@ export interface MarketRankingViewProps {
 
 export const MarketRankingView = memo(function MarketRankingView({
   allQuotes,
-  limitUpRows,
   holdingsBySymbol,
   watchedSet,
   previewSymbol,
@@ -164,10 +167,13 @@ export const MarketRankingView = memo(function MarketRankingView({
 }: MarketRankingViewProps) {
   const [mode, setMode] = useState<'grid' | 'heatmap'>('grid');
   const [scope, setScope] = useState<string>('all');
+  const [lastAShareScope, setLastAShareScope] = useState<string>('all');
   const [excludeSt, setExcludeSt] = useState(true);
   const [excludeNew, setExcludeNew] = useState(false);
   const [focusOnly, setFocusOnly] = useState(false);
   const [minAmountStr, setMinAmountStr] = useState('0');
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterWrapRef = useRef<HTMLDivElement | null>(null);
   const [expandId, setExpandId] = useState('');
   const [expandSort, setExpandSort] = useState<{ key: string; dir: SortDir } | null>(null);
   const [sizeBy, setSizeBy] = useState<'total_market_cap' | 'amount'>('total_market_cap');
@@ -216,11 +222,37 @@ export const MarketRankingView = memo(function MarketRankingView({
     return () => document.removeEventListener('mousedown', onOutside);
   }, [searchOpen]);
 
+  useEffect(() => {
+    if (!filterOpen) return;
+    const onOutside = (ev: MouseEvent) => {
+      if (filterWrapRef.current && !filterWrapRef.current.contains(ev.target as Node)) {
+        setFilterOpen(false);
+      }
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setFilterOpen(false);
+    };
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [filterOpen]);
+
   const handleScopeChange = useCallback((nextScope: string) => {
     setScope(nextScope);
+    if (nextScope !== 'hk' && nextScope !== 'us') {
+      setLastAShareScope(nextScope);
+    } else {
+      setFilterOpen(false);
+    }
     setExpandId('');
     setExpandSort(null);
   }, []);
+
+  const activeFilterCount = (excludeSt ? 1 : 0) + (excludeNew ? 1 : 0) + (minAmount > 0 ? 1 : 0);
+  const hasNonDefaultFilters = !excludeSt || excludeNew || minAmount > 0;
 
   const handleExpandSort = useCallback((colKey: string) => {
     setExpandSort((prev) =>
@@ -444,21 +476,22 @@ export const MarketRankingView = memo(function MarketRankingView({
     <section className="rwb-mkt-card is-ranking-shell">
       <div className="rwb-mkt-rank-toolbar is-sticky-bar">
         <div className="rwb-mkt-rank-tb-left">
-          <div className="rwb-mkt-scope-bar" role="group" aria-label="板块与市场范围筛选">
-            {SCOPE_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                className={`rwb-mkt-scope-btn${scope === opt.id ? ' is-active' : ''}`}
-                data-mkt-ranking-scope={opt.id}
-                onClick={() => handleScopeChange(opt.id)}
-              >
-                {opt.label}
-              </button>
-            ))}
-            <span className="rwb-mkt-vsep rwb-mkt-scope-sep" aria-hidden="true" />
+          <div className="rwb-mkt-scope-bar" role="tablist" aria-label="市场切换">
             <button
               type="button"
+              role="tab"
+              aria-selected={!isOverseas}
+              className={`rwb-mkt-scope-btn${!isOverseas ? ' is-active' : ''}`}
+              data-mkt-ranking-market="cn"
+              data-mkt-ranking-scope={isOverseas ? lastAShareScope : scope}
+              onClick={() => handleScopeChange(lastAShareScope)}
+            >
+              A股
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={scope === 'hk'}
               className={`rwb-mkt-scope-btn${scope === 'hk' ? ' is-active' : ''}`}
               data-mkt-ranking-scope="hk"
               onClick={() => handleScopeChange('hk')}
@@ -467,6 +500,8 @@ export const MarketRankingView = memo(function MarketRankingView({
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={scope === 'us'}
               className={`rwb-mkt-scope-btn${scope === 'us' ? ' is-active' : ''}`}
               data-mkt-ranking-scope="us"
               onClick={() => handleScopeChange('us')}
@@ -474,7 +509,19 @@ export const MarketRankingView = memo(function MarketRankingView({
               美股精选
             </button>
           </div>
-          {!isOverseas ? <CompactPulse allQuotes={allQuotes} limitUpRows={limitUpRows} /> : null}
+          {!isOverseas ? (
+            <>
+              <span className="rwb-mkt-vsep" aria-hidden="true" />
+              <TightSelect
+                label="A股板块范围"
+                value={scope}
+                options={A_SHARE_SCOPE_OPTIONS}
+                className="rwb-mkt-scope-tight-select"
+                selectDataAttr={{ 'data-mkt-ranking-scope-select': scope }}
+                onChange={handleScopeChange}
+              />
+            </>
+          ) : null}
         </div>
 
         <div className="rwb-mkt-controls">
@@ -562,46 +609,112 @@ export const MarketRankingView = memo(function MarketRankingView({
                   热图
                 </button>
               </div>
-              <div className="rwb-mkt-rank-filters" role="group" aria-label="快捷筛选">
+              <button
+                type="button"
+                className={`rwb-mkt-flag-btn${focusOnly ? ' is-active' : ''}`}
+                data-mkt-ranking-focus=""
+                aria-pressed={focusOnly}
+                data-tooltip="只看活跃持仓与自选标的（未开启时仍自动高亮）"
+                onClick={() => setFocusOnly((v) => !v)}
+              >
+                持仓/自选
+              </button>
+              <div
+                ref={filterWrapRef}
+                className={`rwb-mkt-filter-wrap${filterOpen ? ' is-open' : ''}`}
+              >
                 <button
                   type="button"
-                  className={`rwb-mkt-flag-btn${excludeSt ? ' is-active' : ''}`}
-                  data-mkt-ranking-nost=""
-                  aria-pressed={excludeSt}
-                  data-tooltip="剔除 ST 与 *ST 风险警示股"
-                  onClick={() => setExcludeSt((v) => !v)}
+                  className={`rwb-mkt-filter-trigger${hasNonDefaultFilters ? ' has-active' : ''}`}
+                  data-mkt-ranking-filter-btn=""
+                  aria-expanded={filterOpen}
+                  aria-haspopup="true"
+                  onClick={() => setFilterOpen((v) => !v)}
                 >
-                  去ST
+                  <span>筛选</span>
+                  {activeFilterCount > 0 ? (
+                    <em className="rwb-mkt-filter-cnt">{activeFilterCount}</em>
+                  ) : null}
+                  <ShellIcon name="chevron" className="rwb-mkt-filter-chevron" />
                 </button>
-                <button
-                  type="button"
-                  className={`rwb-mkt-flag-btn${excludeNew ? ' is-active' : ''}`}
-                  data-mkt-ranking-nonew=""
-                  aria-pressed={excludeNew}
-                  data-tooltip="剔除上市不足 60 个自然日的次新股"
-                  onClick={() => setExcludeNew((v) => !v)}
+                <div
+                  className="rwb-mkt-filter-pop"
+                  role="region"
+                  aria-label="榜单筛选条件"
+                  aria-hidden={!filterOpen}
+                  data-mkt-ranking-filter-pop=""
                 >
-                  去次新
-                </button>
-                <button
-                  type="button"
-                  className={`rwb-mkt-flag-btn${focusOnly ? ' is-active' : ''}`}
-                  data-mkt-ranking-focus=""
-                  aria-pressed={focusOnly}
-                  data-tooltip="只看活跃持仓与自选标的（未开启时仍自动高亮）"
-                  onClick={() => setFocusOnly((v) => !v)}
-                >
-                  持仓/自选
-                </button>
+                  <div className="rwb-mkt-filter-head">
+                    <span>榜单筛选</span>
+                    {hasNonDefaultFilters ? (
+                      <button
+                        type="button"
+                        className="rwb-mkt-filter-reset"
+                        tabIndex={filterOpen ? 0 : -1}
+                        onClick={() => {
+                          setExcludeSt(true);
+                          setExcludeNew(false);
+                          setMinAmountStr('0');
+                        }}
+                      >
+                        恢复默认
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="rwb-mkt-filter-group">
+                    <button
+                      type="button"
+                      className={`rwb-mkt-filter-opt${excludeSt ? ' is-active' : ''}`}
+                      data-mkt-ranking-nost=""
+                      aria-pressed={excludeSt}
+                      tabIndex={filterOpen ? 0 : -1}
+                      onClick={() => setExcludeSt((v) => !v)}
+                    >
+                      <span className="rwb-mkt-filter-opt-copy">
+                        <strong>去ST</strong>
+                        <small>剔除 ST / *ST 风险警示股</small>
+                      </span>
+                      <span className="rwb-mkt-filter-check" aria-hidden="true">
+                        {excludeSt ? <ShellIcon name="check" /> : null}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`rwb-mkt-filter-opt${excludeNew ? ' is-active' : ''}`}
+                      data-mkt-ranking-nonew=""
+                      aria-pressed={excludeNew}
+                      tabIndex={filterOpen ? 0 : -1}
+                      onClick={() => setExcludeNew((v) => !v)}
+                    >
+                      <span className="rwb-mkt-filter-opt-copy">
+                        <strong>去次新</strong>
+                        <small>剔除上市不足 60 个自然日</small>
+                      </span>
+                      <span className="rwb-mkt-filter-check" aria-hidden="true">
+                        {excludeNew ? <ShellIcon name="check" /> : null}
+                      </span>
+                    </button>
+                  </div>
+                  <div className="rwb-mkt-filter-amount">
+                    <span className="rwb-mkt-filter-lbl">成交额门槛</span>
+                    <div className="rwb-mkt-filter-pills" role="group" aria-label="成交额门槛">
+                      {MIN_AMOUNT_OPTIONS.map(([val, lbl]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          className={`rwb-mkt-filter-pill${minAmountStr === val ? ' is-active' : ''}`}
+                          data-mkt-ranking-min-amount={val}
+                          aria-pressed={minAmountStr === val}
+                          tabIndex={filterOpen ? 0 : -1}
+                          onClick={() => setMinAmountStr(val)}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
               </div>
-              <TightSelect
-                label="成交额门槛"
-                value={minAmountStr}
-                options={MIN_AMOUNT_OPTIONS}
-                className="rwb-mkt-scope-tight-select"
-                selectDataAttr={{ 'data-mkt-ranking-min-amount': minAmountStr }}
-                onChange={setMinAmountStr}
-              />
             </>
           ) : (
             <div className="rwb-mkt-seg" role="group" aria-label="港美精选视图">
