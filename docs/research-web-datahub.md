@@ -30,6 +30,8 @@ Host 调用 `datahub.readiness.query_readiness(actor=..., scope=..., source_id=.
 
 验证只表明该能力近期有成功样本，不保证全部数据集、市场、历史覆盖或时点真实性。历史日线多口径、北交所缺口及分段来源仍须分别核对。
 
+> **2026-12-24 情报模块 27 路实时媒体源、美债拍卖日程与知丘公众号契约修复**：在 `app/research_web/datahub/external_sources.json` 新增 3 源 4 路公开只读媒体源（`ext_gelonghui/live-flash`、`ext_gov_cn/latest-policy`、`ext_gov_cn/news`、`ext_hkex/news-releases`）并补齐 `ext_wallstreetcn/global-articles` 端点，使 `EXTERNAL_SOURCES` 增至 76、连接中心清单行增至 86（同步下线资讯中心 5 路噪音/熔断/403 源）；财经日历复用既有 `ext_treasury/upcoming`（2026-12-24 macOS 本机实测 HTTP 200，失败优雅降级）；修复 `opinions.py` 与 `research_insights.py` 无关键词读取知丘公众号/晨报时的参数契约，统一经 `query_external_dataset("zhiqiu_wechat", ...)` 执行。
+
 > **2026-12-22 资讯中心 25 路外部媒体源与专题看板 4 路外部接口全量登记**：在 `app/research_web/datahub/external_sources.json` 新增 12 个外部媒体源（`ext_cnbc`、`ext_marketwatch`、`ext_wsj`、`ext_ft`、`ext_investing`、`ext_bbc`、`ext_ecb`、`ext_bea`、`ext_eia`、`ext_boj`、`ext_nvidia`、`ext_sogou_weixin`）与 4 个专题看板公开数据源（`ext_gold_api`、`ext_noaa_enso`、`ext_sge`、`ext_naver_finance`），并在既有 `ext_cls`、`ext_jin10`、`ext_bls` 与 `ext_eastmoney`（`global-quotes` / `global-kline`）补齐端点，使 `EXTERNAL_SOURCES` 由 57 增至 73、连接中心总清单行由 67 增至 83；所有外部来源均统一经 DataHub 单一清单登记并在设置页「数据源 → 已整理外部来源」自动可见。
 
 ## FinGPT 工具与来源
