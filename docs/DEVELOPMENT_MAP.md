@@ -4,7 +4,7 @@
 
 ## FinGPT 新版问答
 
-页面从 `ui_frontend/src/FinGPTTerminal.tsx` 和 `ui/fingpt-terminal.mjs` 进入。AlphaDesk 逻辑在 `qa_worker/` 与 `qa_execution.py`，原生 DSH 会话的准入和公开事件在 `fingpt_terminal.py`、`fingpt_live.py`。配方由 `fingpt_skills.py` 映射到 DataHub，见 [问答说明](research-web-ai-qa.md)。验证包含 `test_fingpt_terminal.py`、QA worker 协议和 shell 组件测试。
+入口 `FinGPTTerminal.tsx` / `fingpt-terminal.mjs`，含 AlphaDesk（`qa_worker/`）与外置 Harness（`harness_registry/`、`fingpt_harness/`，含 M1–M3 注册表、4 Tab、导出、沉淀、SSE 续传/纠偏与本地 `/mcp/harness`），见[问答说明](research-web-ai-qa.md)与[复核](../.ai/reports/2026-12-24-fingpt-harness-m1-m2-m3.md)。
 
 ## 本地验收选路与 Node 合批
 

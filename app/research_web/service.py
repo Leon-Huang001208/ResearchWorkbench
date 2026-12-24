@@ -45,7 +45,9 @@ from .datahub.task_contracts import TASKS, _tool_implemented_sources
 from .delivery import FINAL, Delivery, expected_formats
 from .discovery.service import DiscoveryService
 from .discovery.tracking import DiscoveryTracking
+from .fingpt_harness import FinGPTHarnessOrchestrator
 from .frameworks import FrameworkService
+from .harness_registry import HarnessRegistryService
 from .integrations import IntegrationCoordinator
 from .local_integrations import LocalIntegrationManager
 from .logic import LogicService
@@ -446,6 +448,13 @@ class ResearchService(ModelProfilesMixin):
         self.frameworks.scheduler.gold.datahub = self.datahub
         self.frameworks.scheduler.dollar.datahub = self.datahub
         self.logic = LogicService(self, store.root / "logic")
+        self.harness_registry = HarnessRegistryService(store.root, service=self)
+        self.fingpt_harness = FinGPTHarnessOrchestrator(
+            store,
+            harness_registry=self.harness_registry,
+            research_service=self,
+            service_only=self.service_only,
+        )
         self.report_studio = ReportStudio(self)
         self.report_workflows = ReportWorkflowManager(self)
         self.delivery_channels = DeliveryChannelStore(
@@ -748,6 +757,7 @@ class ResearchService(ModelProfilesMixin):
         await self.frameworks.close()
         await self.mcp_runtime.close()
         await self.mcp_registry.close()
+        await self.fingpt_harness.close()
         await self.qa.close()
         await self.datahub.close()
         if self.pump:
@@ -1553,7 +1563,10 @@ class ResearchService(ModelProfilesMixin):
                 row["fingpt_terminal"] = True
             sid = row["id"]
             if (
-                (fingpt_engine == "alphadesk" or (qa_execution.enabled(self) and not fingpt_terminal))
+                (
+                    fingpt_engine == "alphadesk"
+                    or (qa_execution.enabled(self) and not fingpt_terminal)
+                )
                 and mode == "fingpt"
                 and row.get("research_mode") != "specialist"
             ):
@@ -1724,12 +1737,29 @@ class ResearchService(ModelProfilesMixin):
             return self.summary(row)
 
     @staticmethod
+    def _is_external_harness_row(row) -> bool:
+        return isinstance(row, dict) and (
+            row.get("session_family") == "external_harness"
+            or row.get("execution_engine") == "external_harness"
+        )
+
+    @staticmethod
     def summary(row):
         result = {
             key: row[key]
             for key in ("id", "mode", "title", "workspace_id", "status", "model", "updated_at")
         }
-        if row.get("fingpt_terminal"):
+        if ResearchService._is_external_harness_row(row):
+            result.update(
+                fingpt_terminal=bool(row.get("fingpt_terminal", True)),
+                session_family="external_harness",
+                execution_engine="external_harness",
+            )
+            if row.get("harness_id"):
+                result["harness_id"] = row["harness_id"]
+            if row.get("harness_name"):
+                result["harness_name"] = row["harness_name"]
+        elif row.get("fingpt_terminal"):
             result.update(fingpt_terminal=True, execution_engine="dsh")
         if qa_execution.owns(row):
             result["execution_engine"] = qa_execution.ENGINE
@@ -1932,6 +1962,7 @@ class ResearchService(ModelProfilesMixin):
             and (mode is None or row["mode"] == mode)
             and not qa_execution.retired(self, row)
             and not qa_execution.owns(row)
+            and not ResearchService._is_external_harness_row(row)
         )
         if len(scope_ids) > 10000:
             raise StoreError("正文搜索会话范围超过上限", "session_search_scope_exceeded", 422)
@@ -2054,16 +2085,26 @@ class ResearchService(ModelProfilesMixin):
             if not row.get("data_only")
             and not row.get("mcp_data_grant_id")
             and not qa_execution.retired(self, row)
+            and not (view == "active" and ResearchService._is_external_harness_row(row))
         ]
         active_rows = [
-            row for row in rows if row.get("deleted_at") is None and not qa_execution.owns(row)
+            row
+            for row in rows
+            if row.get("deleted_at") is None
+            and not qa_execution.owns(row)
+            and not ResearchService._is_external_harness_row(row)
         ]
         native = await self.client.rpc("session.list", {}) if active_rows else {"items": []}
         running = {item["sessionId"]: item["running"] for item in native["items"]}
         semaphore = asyncio.Semaphore(SUBAGENT_LIST_CONCURRENCY)
 
         async def children_for(row):
-            if row.get("deleted_at") is not None or not row["created"] or qa_execution.owns(row):
+            if (
+                row.get("deleted_at") is not None
+                or not row["created"]
+                or qa_execution.owns(row)
+                or ResearchService._is_external_harness_row(row)
+            ):
                 return {"entries": []}
             async with semaphore:
                 try:
@@ -2089,6 +2130,7 @@ class ResearchService(ModelProfilesMixin):
             if row.get("deleted_at") is None
             and row["created"]
             and not qa_execution.owns(row)
+            and not ResearchService._is_external_harness_row(row)
             and not running.get(row["id"])
             and not children.get("warning")
             and not any(child.get("activity") == "running" for child in children["entries"])
@@ -2131,6 +2173,11 @@ class ResearchService(ModelProfilesMixin):
             if row.get("deleted_at") is not None:
                 results.append(result)
                 continue
+            if ResearchService._is_external_harness_row(row):
+                if self.fingpt_harness.has_active_turn(row["id"]):
+                    result["status"] = "running"
+                results.append(result)
+                continue
             if qa_execution.owns(row):
                 result["status"] = self.qa.status(row["id"])
                 if row.get("fingpt_terminal") and result["status"] == "running":
@@ -2169,6 +2216,10 @@ class ResearchService(ModelProfilesMixin):
                 raise StoreError("旧 FinGPT 会话已退役", "fingpt_retired", 410)
             if row.get("deleted_at") is not None:
                 return self.summary(row)
+            if ResearchService._is_external_harness_row(row):
+                if self.fingpt_harness.has_active_turn(sid):
+                    raise StoreError("会话仍在运行", "session_busy", 409)
+                return self.summary(self.store.soft_delete(sid))
             if qa_execution.owns(row):
                 if sid in self.qa.tasks:
                     raise StoreError("会话仍在运行", "session_busy", 409)
@@ -2248,7 +2299,9 @@ class ResearchService(ModelProfilesMixin):
         await self.asset_workspace.history_jobs.cancel_session(sid)
         if qa_execution.retired(self, row):
             raise StoreError("旧 FinGPT 会话已退役", "fingpt_retired", 410)
-        if qa_execution.owns(row) and row.get("native_deleted_at") is None:
+        if (qa_execution.owns(row) or ResearchService._is_external_harness_row(row)) and row.get(
+            "native_deleted_at"
+        ) is None:
             row["native_deleted_at"] = time.time()
             self.qa.cache.pop(sid, None)
             self.store.save()
@@ -2922,15 +2975,19 @@ class ResearchService(ModelProfilesMixin):
         }
 
     async def detail(self, sid):
+        row = self.store.session(sid)
+        if ResearchService._is_external_harness_row(row):
+            from .fingpt_harness import require_external_harness_access
+
+            require_external_harness_access(service_only=self.service_only)
+            return self.fingpt_harness.detail(sid)
         if self.service_only:
-            row = self.store.session(sid)
             return {
                 **project([]),
                 **self._external_history_summary(row),
                 "files": self.store.files(sid, read_only=True),
                 "datasets": self.datahub.summaries(sid),
             }
-        row = self.store.session(sid)
         if qa_execution.retired(self, row):
             raise StoreError("旧 FinGPT 会话已退役", "fingpt_retired", 410)
         from .scenario_handoffs import trusted_context
@@ -3318,7 +3375,11 @@ class ResearchService(ModelProfilesMixin):
             desk = bool(alpha and row.get("fingpt_terminal") and not self.service_only)
             if desk_skill is not None and not desk:
                 raise StoreError("请在 FinGPT 新研究中使用 AlphaDesk 技能", "desk_skill_scope", 422)
-            if alpha and ((not desk and not qa_execution.enabled(self)) or tabbit_tabs or tabbit_live_confirmed):
+            if alpha and (
+                (not desk and not qa_execution.enabled(self))
+                or tabbit_tabs
+                or tabbit_live_confirmed
+            ):
                 raise StoreError("当前问答不支持此执行范围", "qa_scope_unavailable", 409)
             if row.get("purpose") == "discovery_research" and (
                 row.get("discovery_creation_state") != "ready"
@@ -3861,8 +3922,8 @@ class ResearchService(ModelProfilesMixin):
                     self.store.directory(sid),
                 )
             capability_snapshots = (
-                [selection] if selection else []
-            ) if desk else await self._snapshot_catalog(sid)
+                ([selection] if selection else []) if desk else await self._snapshot_catalog(sid)
+            )
             if row.get("fingpt_terminal") and not desk:
                 await self._wait_for_terminal_events()
             tabbit_markers = await self.tabbit.live_markers(

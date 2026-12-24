@@ -522,7 +522,32 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_local_data_bridge.py",
         ),
     ),
-    ("app/research_web/knowledge_backend/", ("test_weknora_", "test_fingpt_identity.py")),
+    (
+        "app/research_web/knowledge_backend/",
+        ("test_weknora_", "test_fingpt_identity.py", "test_fingpt_m2_history_and_library.py"),
+    ),
+    (
+        "app/research_web/harness_registry/",
+        (
+            "test_harness_registry.py",
+            "test_fingpt_harness_m1.py",
+            "test_report_external_agents_and_preview.py",
+            "test_report_workflow_external_harness.py",
+        ),
+    ),
+    (
+        "app/research_web/fingpt_harness/",
+        (
+            "test_fingpt_100_resilience_and_audit.py",
+            "test_fingpt_harness_m1.py",
+            "test_fingpt_m2_history_and_library.py",
+            "test_fingpt_m2_workspace_and_notes.py",
+            "test_fingpt_m3_exports.py",
+            "test_fingpt_m3_linkages.py",
+            "test_harness_registry.py",
+            "test_fingpt_terminal.py",
+        ),
+    ),
     ("deploy/weknora/", ("test_weknora_",)),
     (
         "app/research_web/report_workflows/",
@@ -531,6 +556,8 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_automation_schedule.py",
             "test_datahub_wind_api.py",
             "test_datahub_wind_excel_weekly.py",
+            "test_fingpt_m2_history_and_library.py",
+            "test_fingpt_m3_linkages.py",
             "test_legacy_weekly_monitoring.py",
             "test_model_provider_upgrade.py",
             "test_trial_retirement.py",
@@ -568,6 +595,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "test_automation_",
             "test_datahub_warehouse.py",
+            "test_fingpt_m3_linkages.py",
             "test_research_bots.py",
             "test_api.py",
             "test_capabilities_admission.py",

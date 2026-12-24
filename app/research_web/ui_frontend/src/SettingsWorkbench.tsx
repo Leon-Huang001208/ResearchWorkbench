@@ -29,6 +29,7 @@ import { UsersManagementTab } from './UsersManagementTab';
 import { SecurityAuditTab } from './SecurityAuditTab';
 import { PluginsSettingsTab } from './PluginsSettingsTab';
 import { ExternalAgentsManager } from './ReportExternalAgentsModal';
+import { ExternalHarnessesSettings } from './ExternalHarnessesSettings';
 import type {
   AccountGovernancePermissions,
   OperationsWorkspaceProps,
@@ -9267,7 +9268,7 @@ export function SettingsWorkbench({
 
           <div className="rwb-sp-settings-scroll" ref={scrollContainerRef}>
             <div className="rwb-sp-settings-content">
-              {activeMeta?.description && !['appearance', 'general', 'account', 'users', 'security', 'data', 'knowledge', 'channels', 'chart', 'local', 'hot', 'model', 'operations', 'plugins', 'progress', 'legacy'].includes(activeId) ? (
+              {activeMeta?.description && !['appearance', 'general', 'account', 'users', 'security', 'data', 'knowledge', 'channels', 'chart', 'local', 'hot', 'model', 'operations', 'agents', 'plugins', 'progress', 'legacy'].includes(activeId) ? (
                 <p className="rwb-sp-section-intro">{activeMeta.description}</p>
               ) : null}
 
@@ -9448,8 +9449,15 @@ export function SettingsWorkbench({
               ) : null}
 
               {activeId === 'agents' ? (
-                <div className="rwb-sp-group" data-settings-agents-group="">
-                  <ExternalAgentsManager api="/api/research" />
+                <div className="rwb-settings-stack" data-settings-agents-group="">
+                  <ExternalHarnessesSettings
+                    api="/api/research"
+                    fallback={
+                      <div className="rwb-sp-group">
+                        <ExternalAgentsManager api="/api/research" />
+                      </div>
+                    }
+                  />
                 </div>
               ) : null}
 

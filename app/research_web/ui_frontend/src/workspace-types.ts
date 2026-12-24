@@ -11,6 +11,11 @@ export interface WorkspaceOption {
   label: string;
   description?: string;
   disabled?: boolean;
+  disabledReason?: string;
+  group?: string;
+  family?: 'external_harness' | 'builtin';
+  harnessId?: string;
+  statusLabel?: string;
   meta?: string;
 }
 
@@ -202,6 +207,70 @@ export interface FinGPTRecipeCard {
   tag?: string;
 }
 
+export interface HarnessPickerReasoningLevel {
+  id: string;
+  label: string;
+  modelId?: string;
+}
+
+export interface HarnessPickerModelItem {
+  id: string;
+  label: string;
+  favorite?: boolean;
+  custom?: boolean;
+  reasoningLevels: HarnessPickerReasoningLevel[];
+  defaultReasoningEffort: string;
+}
+
+export interface HarnessPickerProviderItem {
+  id: string;
+  name: string;
+  shortLabel: string;
+  status: string;
+  statusLabel: string;
+  available: boolean;
+  defaultModel: string;
+  disabled?: boolean;
+  disabledReason?: string;
+  models: HarnessPickerModelItem[];
+}
+
+export interface HarnessPickerFavoriteItem {
+  harnessId: string;
+  harnessName: string;
+  harnessShortLabel?: string;
+  modelId: string;
+  modelLabel: string;
+  reasoningLevels: HarnessPickerReasoningLevel[];
+  defaultReasoningEffort: string;
+  disabled?: boolean;
+  disabledReason?: string;
+}
+
+export interface HarnessPickerData {
+  sessionFamily: 'external_harness' | 'builtin' | null;
+  externalDisabled: boolean;
+  builtinDisabled: boolean;
+  providers: HarnessPickerProviderItem[];
+  favorites: HarnessPickerFavoriteItem[];
+  builtinOptions: Array<{
+    value: string;
+    label: string;
+    disabled?: boolean;
+    disabledReason?: string;
+  }>;
+  active: {
+    kind: 'external_harness' | 'builtin' | 'local';
+    harnessId: string;
+    harnessName: string;
+    modelId: string;
+    modelLabel: string;
+    reasoningEffort: string;
+    reasoningLabel: string;
+    triggerLabel: string;
+  };
+}
+
 export interface FinGPTWorkspaceProps {
   terminal?: import('./FinGPTTerminal').TerminalModel;
   page: 'fingpt' | 'qa' | 'specialist' | 'claw';
@@ -217,6 +286,7 @@ export interface FinGPTWorkspaceProps {
   historyDrawer?: [boolean, (open: boolean) => void];
   workNotesOpen?: boolean;
   referenceHost?: HTMLDivElement | null;
+  requestedResearchTab?: { tab: 'sources' | 'activity' | 'files' | 'notes'; seq: number } | null;
   contextExpanded?: boolean;
   canUpgrade?: boolean;
   upgradeDisabled?: boolean;
@@ -231,6 +301,9 @@ export interface FinGPTWorkspaceProps {
   composerKey?: string;
   model: string;
   modelOptions: (WorkspaceOption & { group?: string })[];
+  sessionFamily?: 'external_harness' | 'builtin' | null;
+  harnessesAllowed?: boolean;
+  harnessPickerData?: HarnessPickerData | null;
   researchDepth: string;
   researchDepthOptions: WorkspaceOption[];
   researchAsOf: string;
