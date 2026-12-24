@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const shellDistEntry = path.join(rootDir, 'app/research_web/ui/shell-dist/shell.js');
 
 import {
   createFingptM2Client,
@@ -529,7 +535,14 @@ test('projectHarnessSession projects M2 input_files, artifact_files, dual notes,
   assert.deepEqual(proj.qualitySummary.gaps, ['缺少 2026Q4 预收款明细']);
 });
 
-test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave/excerpt, 3-tab material modal, drag/paste & enhanced history', async () => {
+test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave/excerpt, 3-tab material modal, drag/paste & enhanced history', async (t) => {
+  if (!fs.existsSync(shellDistEntry)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${shellDistEntry}`);
+    }
+    t.skip('shell-dist/shell.js is not built in pre-build unit lane');
+    return;
+  }
   const env = await createDomEnv();
   try {
     const shell = await import('../../app/research_web/ui/shell-dist/shell.js');
@@ -968,6 +981,12 @@ test('FinGPT #177 polish: multi-turn activity switcher, real CSV/PNG inline prev
   assert.equal(deduped[2].accessedAt, '2026-12-24T11:00:00Z');
 
   // 2. Live DOM test with real createFingptM2Client + 2-turn Codex -> Claude session
+  if (!fs.existsSync(shellDistEntry)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${shellDistEntry}`);
+    }
+    return;
+  }
   const env = await createDomEnv();
   try {
     const shell = await import('../../app/research_web/ui/shell-dist/shell.js');

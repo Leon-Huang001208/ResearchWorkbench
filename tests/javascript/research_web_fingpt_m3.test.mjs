@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const shellDistEntry = path.join(rootDir, 'app/research_web/ui/shell-dist/shell.js');
 
 import {
   applyHarnessEvent,
@@ -515,7 +521,14 @@ test('linkifyTickersInMarkdown auto-links real tickers safely and skips code blo
   assert.equal(refreshFlag, false, 'Cold-load harnesses catalog must pass refresh=false');
 });
 
-test('FinGPTTerminal M3 UI: unified Export & Deliver modal, Notes save-to-KB, ticker links, and inbound ?symbol prefill', async () => {
+test('FinGPTTerminal M3 UI: unified Export & Deliver modal, Notes save-to-KB, ticker links, and inbound ?symbol prefill', async (t) => {
+  if (!fs.existsSync(shellDistEntry)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${shellDistEntry}`);
+    }
+    t.skip('shell-dist/shell.js is not built in pre-build unit lane');
+    return;
+  }
   const env = createDomEnv('#/fingpt?symbol=600519.SH&view=ask');
   const origCreateObjectURL = URL.createObjectURL;
   const origRevokeObjectURL = URL.revokeObjectURL;
@@ -865,6 +878,12 @@ test('FinGPT 100/100 Sprint (#183): SSE after_seq reconnect/dedup, mid-run Steer
   assert.equal(pickerSunset.builtinOptions.length, 0);
 
   // 5. DOM UI verification: running Steer button, Figure Audit Bar (放大原图/查看数据/查看脚本 -> fullscreen modal), [S1] highlight & sunset picker
+  if (!fs.existsSync(shellDistEntry)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${shellDistEntry}`);
+    }
+    return;
+  }
   const env = createDomEnv('#/fingpt?view=ask&session=ext-100&harness=1');
   try {
     const shell = await import('../../app/research_web/ui/shell-dist/shell.js');
