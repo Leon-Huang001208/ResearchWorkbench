@@ -3021,12 +3021,11 @@ async function showRoute() {
   if (ticket !== pageGeneration) return;
   if (eventResearch.isActiveRoute()) await eventResearch.activate();
   if (page === 'intel') {
-    if (route.intelTab === 'timeline') { /* Event lab owns this tab. */ }
-    else if (route.intelTab === 'discovery') await discoveryController.activate();
-    else if (route.intelTab === 'hot') await hotController.activate(route);
-    else if (route.intelTab === 'signals') await dossierController.activate(route);
-
-    else if (route.intelTab !== 'search') await intelController.activate(route.intelTab);
+    const t = route.intelTab;
+    if (t === 'discovery') await discoveryController.activate();
+    else if (t === 'hot') await hotController.activate(route);
+    else if (t === 'signals') await dossierController.activate(route);
+    else if (!['timeline', 'search', 'chain'].includes(t)) await intelController.activate(t);
   }
   if (ticket === pageGeneration && pendingMCPMarketTabFocus) {
     const expected = pendingMCPMarketTabFocus;
