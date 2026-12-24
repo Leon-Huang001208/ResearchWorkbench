@@ -23,7 +23,7 @@ type TurnTokenUsage = {
   inputTokens?:number|null; outputTokens?:number|null; cacheReadTokens?:number|null; totalTokens?:number|null;
 };
 type TurnMeta = {
-  turnId?:string; harnessId?:string; harnessName?:string; model?:string; reasoningEffort?:string; mode?:string; status?:string;
+  turnId?:string; harnessId?:string; harnessName?:string; model?:string; reasoningEffort?:string; transportUsed?:string; mode?:string; status?:string;
   resumedNative?:boolean; handoffApplied?:boolean; durationMs?:number|null; tokenUsage?:TurnTokenUsage|null;
 };
 type WorkspaceFile = {
@@ -184,14 +184,28 @@ function formatMetaTokens(usage?:TurnTokenUsage|null) {
   return total!==null?fmt(total):'--';
 }
 
+function formatTurnTransport(transport?:string) {
+  const key=String(transport || '').trim().toLowerCase();
+  if(key==='acp')return 'ACP';
+  if(key==='cli')return 'CLI';
+  if(key==='http')return 'HTTP';
+  if(key==='ws')return 'WS';
+  return '';
+}
+
 function TurnMetaBar({meta}:{meta?:TurnMeta}) {
   if(!meta)return null;
   const harness=meta.harnessName || meta.harnessId || '外置 Harness';
   const model=meta.model || '默认模型';
+  const transport=formatTurnTransport(meta.transportUsed);
   return <div className="fg-turn-meta" data-turn-meta="">
     <span>{harness}</span>
     <span aria-hidden="true">·</span>
-    <span>{meta.reasoningEffort ? `${model} (${meta.reasoningEffort})` : model}</span>
+    <span>{meta.reasoningEffort ? `${model} · ${meta.reasoningEffort}` : model}</span>
+    {transport && <>
+      <span aria-hidden="true">·</span>
+      <span data-turn-transport={meta.transportUsed}>{transport}</span>
+    </>}
     <span aria-hidden="true">·</span>
     <span>耗时 <span className="is-num">{formatMetaDuration(meta.durationMs)}</span></span>
     <span aria-hidden="true">·</span>

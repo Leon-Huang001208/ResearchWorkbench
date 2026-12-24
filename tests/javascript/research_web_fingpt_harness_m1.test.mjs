@@ -50,6 +50,9 @@ const sampleHarnesses = () => ({
       available: true,
       status: 'ready',
       executable_path: '/opt/homebrew/bin/codex',
+      effective_transport: 'cli',
+      preferred_transport: 'auto',
+      supports_acp: false,
       default_model: 'gpt-5.4',
       models: ['gpt-5.4', 'o3-pro'],
     },
@@ -64,6 +67,9 @@ const sampleHarnesses = () => ({
       available: true,
       status: 'ready',
       executable_path: '/Users/leon/.local/bin/claude',
+      effective_transport: 'cli',
+      preferred_transport: 'auto',
+      supports_acp: false,
       default_model: 'claude-sonnet-4-6',
       models: ['claude-sonnet-4-6', 'claude-opus-4-6'],
     },
@@ -77,6 +83,11 @@ const sampleHarnesses = () => ({
       fingpt_supported: true,
       available: false,
       status: 'not_installed',
+      supports_acp: true,
+      acp_command: 'agy',
+      acp_args: ['acp'],
+      preferred_transport: 'auto',
+      effective_transport: 'acp',
       default_model: '',
       models: [],
     },
@@ -174,6 +185,7 @@ const sampleExternalDetail = (overrides = {}) => ({
         harness_id: 'builtin-codex',
         harness_name: 'Codex',
         model: 'gpt-5.4',
+        transport_used: 'acp',
         mode: 'agent',
         status: 'completed',
         resumed_native: false,
@@ -193,6 +205,7 @@ const sampleExternalDetail = (overrides = {}) => ({
         harness_id: 'builtin-claude',
         harness_name: 'Claude Code',
         model: 'claude-sonnet-4-6',
+        transport_used: 'cli',
         mode: 'agent',
         status: 'completed',
         resumed_native: false,
@@ -818,11 +831,13 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.ok(wsSection.querySelector('a[download="dcf_check.py"]'));
     assert.ok(wsSection.querySelector('a[download="valuation_chart.png"]'));
 
-    // 5. Per-turn metadata bars (real tokens + '--' fallback when unavailable)
+    // 5. Per-turn metadata bars (real tokens + '--' fallback + ACP/CLI transport_used)
     const metas = container.querySelectorAll('[data-turn-meta]');
     assert.equal(metas.length, 2);
-    assert.match(metas[0].textContent, /Codex.*gpt-5\.4.*耗时 12\.4s.*Token 1,200 \/ 480/);
-    assert.match(metas[1].textContent, /Claude Code.*claude-sonnet-4-6.*耗时 8\.3s.*Token --.*跨底座接续/);
+    assert.equal(metas[0].querySelector('[data-turn-transport="acp"]').textContent, 'ACP');
+    assert.equal(metas[1].querySelector('[data-turn-transport="cli"]').textContent, 'CLI');
+    assert.match(metas[0].textContent, /Codex.*gpt-5\.4.*ACP.*耗时 12\.4s.*Token 1,200 \/ 480/);
+    assert.match(metas[1].textContent, /Claude Code.*claude-sonnet-4-6.*CLI.*耗时 8\.3s.*Token --.*跨底座接续/);
 
     // 6. Cancelled turn preserves partial artifacts and renders retry button
     const cancelledDetail = sampleExternalDetail({ status: 'cancelled' });
@@ -934,9 +949,10 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.ok(settingsHost.querySelector('[data-harness-row="custom-my-cli"] [data-provider-icon="custom"]'));
     assert.ok(settingsHost.querySelector('[data-harness-row="builtin-workbuddy"]'));
 
-    // Default selected provider (Codex) renders enabled & hidden model lists in right detail pane
+    // Default selected provider (Codex) renders enabled & hidden model lists + CLI transport badge in right detail pane
     assert.equal(settingsHost.querySelector('[data-harness-detail]').getAttribute('data-harness-detail'), 'builtin-codex');
     assert.equal(settingsHost.querySelector('[data-harness-scope="fingpt"]').textContent, 'FinGPT · 报告');
+    assert.equal(settingsHost.querySelector('[data-harness-transport="cli"]').textContent, 'CLI');
     assert.ok(settingsHost.querySelector('[data-enabled-models] [data-model-row="gpt-5.4"]'));
     assert.equal(
       settingsHost.querySelector('[data-enabled-models] [data-model-row="gpt-5.4"] [data-reasoning-count="4"]').textContent,
@@ -995,6 +1011,30 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.doesNotMatch(wbDetail.textContent, /设为 FinGPT 默认/);
     assert.match(wbDetail.textContent, /桌面端应用仅用于报告工作流/);
 
+    // Select Antigravity -> shows ACP transport badge & ACP fields in config modal
+    settingsHost.querySelector('[data-harness-row="builtin-agy"] .rwb-hm-provider-select').click();
+    await flush();
+    assert.equal(settingsHost.querySelector('[data-harness-transport="acp"]').textContent, 'ACP');
+    const editAgyBtn = findBtn(settingsHost, '配置 Antigravity');
+    assert.ok(editAgyBtn);
+    editAgyBtn.click();
+    await flush();
+    const agyEditor = settingsHost.querySelector('[data-harness-editor]');
+    assert.ok(agyEditor);
+    assert.match(agyEditor.textContent, /传输通道/);
+    assert.match(agyEditor.textContent, /ACP 命令/);
+    assert.match(agyEditor.textContent, /ACP 参数（每行一项）/);
+    const saveAgyBtn = settingsHost.querySelectorAll('button').find((b) => b.textContent.trim() === '保存');
+    assert.ok(saveAgyBtn);
+    saveAgyBtn.click();
+    await flush();
+    const putAgy = requests.find((r) => r.url.endsWith('/harnesses/builtin-agy') && r.method === 'PUT');
+    assert.ok(putAgy);
+    assert.equal(putAgy.body.preferred_transport, 'auto');
+    assert.equal(putAgy.body.acp_command, 'agy');
+    assert.deepEqual(putAgy.body.acp_args, ['acp']);
+    assert.equal(Object.hasOwn(putAgy.body, 'kind'), false, 'PUT /harnesses/{id} must omit kind');
+
     // Select DeepSeek Harness (dsh) & open config GlassModal editor -> save omits kind
     settingsHost.querySelector('[data-harness-row="builtin-external-dsh"] .rwb-hm-provider-select').click();
     await flush();
@@ -1012,6 +1052,7 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     await flush();
     const putDsh = requests.find((r) => r.url.endsWith('/harnesses/builtin-external-dsh') && r.method === 'PUT');
     assert.ok(putDsh);
+    assert.equal(putDsh.body.preferred_transport, 'auto');
     assert.equal(Object.hasOwn(putDsh.body, 'kind'), false, 'PUT /harnesses/{id} must omit kind');
 
     // Select custom CLI & delete

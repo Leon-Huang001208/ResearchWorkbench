@@ -23,6 +23,8 @@ export interface ExternalHarnessProbe {
   latency_ms?: number;
   message?: string;
   checked_at?: number | string;
+  effective_transport?: string;
+  acp_command?: string;
 }
 
 export interface ExternalHarnessReasoningLevel {
@@ -63,7 +65,13 @@ export interface ExternalHarnessSpec {
   args?: string[];
   input_mode?: 'arg' | 'stdin' | string;
   endpoint_url?: string;
-  transport?: 'cli' | 'http' | 'ws' | string;
+  transport?: 'cli' | 'acp' | 'http' | 'ws' | string;
+  supports_acp?: boolean;
+  acp_command?: string;
+  acp_args?: string[];
+  preferred_transport?: 'auto' | 'acp' | 'cli' | 'http' | 'ws' | string;
+  effective_transport?: 'acp' | 'cli' | 'http' | 'ws' | string;
+  resolved_acp_command?: string;
   default_model?: string;
   model?: string;
   models?: Array<string | { id?: string; name?: string }>;
@@ -112,7 +120,10 @@ interface ProviderDraft {
   fingpt_supported: boolean;
   command: string;
   argsText: string;
-  transport: 'cli' | 'http' | 'ws';
+  transport: 'cli' | 'acp' | 'http' | 'ws';
+  preferred_transport: 'auto' | 'acp' | 'cli' | 'http' | 'ws';
+  acp_command: string;
+  acpArgsText: string;
   endpoint_url: string;
   default_model: string;
   model_flag: string;
@@ -140,11 +151,26 @@ const STATUS_LABELS: Record<string, { label: string; short: string; tone: 'succe
   error: { label: '不可用', short: '不可用', tone: 'danger' },
 };
 
-const TRANSPORT_OPTIONS: ReadonlyArray<readonly [string, string]> = [
-  ['cli', '本地 CLI 命令'],
-  ['http', 'HTTP / SSE 端点'],
-  ['ws', 'WebSocket 端点'],
+const PREFERRED_TRANSPORT_OPTIONS: ReadonlyArray<readonly [string, string]> = [
+  ['auto', '自动（优先 ACP）'],
+  ['acp', '仅 ACP'],
+  ['cli', '仅 CLI'],
+  ['http', 'HTTP/SSE'],
 ];
+
+const PREFERRED_TRANSPORT_OPTIONS_WITH_WS: ReadonlyArray<readonly [string, string]> = [
+  ...PREFERRED_TRANSPORT_OPTIONS,
+  ['ws', 'WebSocket'],
+];
+
+function transportBadgeLabel(transport?: string): string {
+  const key = String(transport || '').trim().toLowerCase();
+  if (key === 'acp') return 'ACP';
+  if (key === 'cli') return 'CLI';
+  if (key === 'http') return 'HTTP';
+  if (key === 'ws') return 'WS';
+  return '';
+}
 
 function statusInfo(item: ExternalHarnessSpec) {
   if (item.enabled === false) return STATUS_LABELS.disabled;
@@ -242,6 +268,9 @@ function emptyCustomProviderDraft(): ProviderDraft {
     command: '',
     argsText: '-p\n{prompt}',
     transport: 'cli',
+    preferred_transport: 'auto',
+    acp_command: '',
+    acpArgsText: '',
     endpoint_url: '',
     default_model: '',
     model_flag: '--model',
@@ -252,8 +281,11 @@ function emptyCustomProviderDraft(): ProviderDraft {
 
 function draftFromProvider(item: ExternalHarnessSpec): ProviderDraft {
   const transportRaw = String(item.transport || (item.endpoint_url ? 'http' : 'cli')).toLowerCase();
-  const transport: 'cli' | 'http' | 'ws' =
-    transportRaw === 'http' || transportRaw === 'ws' ? transportRaw : 'cli';
+  const transport: 'cli' | 'acp' | 'http' | 'ws' =
+    transportRaw === 'acp' || transportRaw === 'http' || transportRaw === 'ws' ? transportRaw : 'cli';
+  const prefRaw = String(item.preferred_transport || 'auto').toLowerCase();
+  const preferred_transport: 'auto' | 'acp' | 'cli' | 'http' | 'ws' =
+    prefRaw === 'acp' || prefRaw === 'cli' || prefRaw === 'http' || prefRaw === 'ws' ? prefRaw : 'auto';
   return {
     isNew: false,
     id: item.id,
@@ -263,6 +295,9 @@ function draftFromProvider(item: ExternalHarnessSpec): ProviderDraft {
     command: item.command || '',
     argsText: Array.isArray(item.args) ? item.args.join('\n') : '',
     transport,
+    preferred_transport,
+    acp_command: item.acp_command || '',
+    acpArgsText: Array.isArray(item.acp_args) ? item.acp_args.join('\n') : '',
     endpoint_url: item.endpoint_url || '',
     default_model: item.default_model || item.model || '',
     model_flag: item.model_flag ?? '--model',
@@ -667,6 +702,17 @@ export function ExternalHarnessesSettings({
         .split('\n')
         .map((line) => line.trim())
         .filter(Boolean);
+      const acp_args = editing.acpArgsText
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const acp_command = editing.acp_command.trim();
+      const nextTransport: 'cli' | 'acp' | 'http' | 'ws' =
+        editing.preferred_transport === 'auto'
+          ? editing.endpoint_url.trim() && (editing.transport === 'http' || editing.transport === 'ws')
+            ? editing.transport
+            : 'cli'
+          : editing.preferred_transport;
       const isCliOrDsh =
         editing.isNew ||
         editing.kind === 'local_cli' ||
@@ -679,7 +725,10 @@ export function ExternalHarnessesSettings({
           ? {
               command: editing.command.trim(),
               args,
-              transport: editing.transport,
+              transport: nextTransport,
+              preferred_transport: editing.preferred_transport,
+              acp_command,
+              acp_args,
               endpoint_url: editing.endpoint_url.trim(),
               model_flag: editing.model_flag.trim(),
             }
@@ -813,6 +862,16 @@ export function ExternalHarnessesSettings({
     ? selectedItem.endpoint_url || selectedItem.executable_path || selectedItem.resolved_command || selectedItem.command || ''
     : '';
   const selectedProbe = selectedItem ? probes[selectedItem.id] || selectedItem.last_probe || null : null;
+  const selectedEffectiveTransport = selectedItem
+    ? String(
+        selectedProbe?.effective_transport ||
+          selectedItem.effective_transport ||
+          (selectedItem.kind !== 'desktop_app' ? selectedItem.transport || '' : ''),
+      )
+        .trim()
+        .toLowerCase()
+    : '';
+  const selectedTransportLabel = transportBadgeLabel(selectedEffectiveTransport);
   const isReportsOnlyDesktop = Boolean(
     selectedItem && !selectedFingptOk && selectedItem.kind === 'desktop_app' && selectedEntries.length === 0,
   );
@@ -894,6 +953,15 @@ export function ExternalHarnessesSettings({
                       >
                         {selectedStatus.label}
                       </Badge>
+                      {selectedTransportLabel && (
+                        <Badge
+                          size="sm"
+                          tone="neutral"
+                          data-harness-transport={selectedEffectiveTransport}
+                        >
+                          {selectedTransportLabel}
+                        </Badge>
+                      )}
                       {selectedIsDefault && (
                         <Badge size="sm" tone="info">
                           FinGPT 默认
@@ -1230,7 +1298,10 @@ export function ExternalHarnessesSettings({
                 size="sm"
                 variant="primary"
                 pending={saving}
-                disabled={!editing.name.trim() || (editing.isNew && !editing.command.trim())}
+                disabled={
+                  !editing.name.trim() ||
+                  (editing.isNew && !editing.command.trim() && !editing.acp_command.trim())
+                }
                 onClick={() => void handleSaveProvider()}
               >
                 保存
@@ -1269,39 +1340,91 @@ export function ExternalHarnessesSettings({
               </Field>
             </div>
 
-            {isExternalDsh && (
+            {showCliFields && (
               <div className="rwb-report-form-grid">
-                <Field label="连接方式">
+                <Field label="传输通道">
                   {(attrs) => (
                     <TightSelect
                       id={attrs.id}
-                      name="transport"
-                      label="连接方式"
-                      value={editing.transport}
-                      options={TRANSPORT_OPTIONS}
-                      onChange={(val) =>
-                        setEditing({ ...editing, transport: val as 'cli' | 'http' | 'ws' })
+                      name="preferred_transport"
+                      label="传输通道"
+                      value={editing.preferred_transport}
+                      options={
+                        isExternalDsh || editing.preferred_transport === 'ws'
+                          ? PREFERRED_TRANSPORT_OPTIONS_WITH_WS
+                          : PREFERRED_TRANSPORT_OPTIONS
                       }
+                      onChange={(val) => {
+                        const pref = val as 'auto' | 'acp' | 'cli' | 'http' | 'ws';
+                        setEditing({
+                          ...editing,
+                          preferred_transport: pref,
+                          transport: pref === 'auto' ? editing.transport : pref,
+                        });
+                      }}
                     />
                   )}
                 </Field>
-                <Field label="DeepSeek Harness (dsh) 端点 URL">
-                  {(attrs) => (
-                    <input
-                      {...attrs}
-                      className="rwb-harness-input"
-                      value={editing.endpoint_url}
-                      placeholder="http://127.0.0.1:4096"
-                      onChange={(e) => setEditing({ ...editing, endpoint_url: e.target.value })}
-                    />
-                  )}
-                </Field>
+                {isExternalDsh || editing.preferred_transport === 'http' || editing.preferred_transport === 'ws' ? (
+                  <Field label={isExternalDsh ? 'DeepSeek Harness (dsh) 端点 URL' : 'HTTP/SSE 端点 URL'}>
+                    {(attrs) => (
+                      <input
+                        {...attrs}
+                        className="rwb-harness-input"
+                        value={editing.endpoint_url}
+                        placeholder="http://127.0.0.1:4096"
+                        onChange={(e) => setEditing({ ...editing, endpoint_url: e.target.value })}
+                      />
+                    )}
+                  </Field>
+                ) : (
+                  <Field label="ACP 命令">
+                    {(attrs) => (
+                      <input
+                        {...attrs}
+                        className="rwb-harness-input"
+                        value={editing.acp_command}
+                        placeholder="如 agy、opencode、hermes-acp"
+                        onChange={(e) => setEditing({ ...editing, acp_command: e.target.value })}
+                      />
+                    )}
+                  </Field>
+                )}
               </div>
+            )}
+
+            {showCliFields && (isExternalDsh || editing.preferred_transport === 'http' || editing.preferred_transport === 'ws') && (
+              <Field label="ACP 命令（可选）">
+                {(attrs) => (
+                  <input
+                    {...attrs}
+                    className="rwb-harness-input"
+                    value={editing.acp_command}
+                    placeholder="如 agy、opencode、hermes-acp"
+                    onChange={(e) => setEditing({ ...editing, acp_command: e.target.value })}
+                  />
+                )}
+              </Field>
+            )}
+
+            {showCliFields && (
+              <Field label="ACP 参数（每行一项）">
+                {(attrs) => (
+                  <textarea
+                    {...attrs}
+                    className="rwb-harness-textarea rwb-harness-textarea--mono"
+                    rows={2}
+                    value={editing.acpArgsText}
+                    placeholder="acp"
+                    onChange={(e) => setEditing({ ...editing, acpArgsText: e.target.value })}
+                  />
+                )}
+              </Field>
             )}
 
             {showCliFields && (
               <div className="rwb-report-form-grid">
-                <Field label="CLI 命令" required={editing.isNew}>
+                <Field label="CLI 命令" required={editing.isNew && !editing.acp_command.trim()}>
                   {(attrs) => (
                     <input
                       {...attrs}
