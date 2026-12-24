@@ -12,6 +12,8 @@ from .access import (
 )
 from .discovery import (
     EXTRA_BIN_DIRS,
+    clear_model_discovery_cache,
+    discover_harness_models,
     infer_external_dsh_transport,
     probe_profile,
     resolve_executable,
@@ -106,8 +108,10 @@ __all__ = [
     "SaveHarnessRequest",
     "UpdateHarnessRequest",
     "UpdatePreferenceRequest",
+    "clear_model_discovery_cache",
     "create_router",
     "dedupe_models",
+    "discover_harness_models",
     "external_harness_access_status",
     "get_registry_service",
     "infer_external_dsh_transport",

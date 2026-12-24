@@ -54,11 +54,17 @@ class _NativeStub:
 
 
 @pytest.fixture(autouse=True)
-def _clean_env(monkeypatch):
+def _clean_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("RWB_TENANT_MODE", raising=False)
     monkeypatch.delenv("RWB_TENANT_PRIMARY", raising=False)
     monkeypatch.delenv("RWB_EXTERNAL_HARNESS_DISABLED", raising=False)
     monkeypatch.delenv("RWB_EXTERNAL_HARNESS_ENABLED", raising=False)
+    empty_home = tmp_path / "empty-home"
+    empty_home.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HOME", str(empty_home))
+    discovery.clear_model_discovery_cache()
+    yield
+    discovery.clear_model_discovery_cache()
 
 
 def _make_harness_app(tmp_path: Path) -> tuple[TestClient, HarnessRegistryService]:
@@ -135,6 +141,233 @@ def test_builtin_catalog_first_class_and_workbuddy_exclusion(tmp_path: Path) -> 
     assert all_by_id["builtin-claude-desktop"]["fingpt_supported"] is False
     assert all_by_id["builtin-ollama"]["fingpt_supported"] is False
     assert len(BUILTIN_HARNESSES) == len(all_by_id)
+
+
+def test_zero_hardcoded_fake_models_on_clean_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Even when CLIs are installed, an empty $HOME with no local config/cache
+    # MUST return models == [] and default_model == "" (zero fabricated defaults).
+    fake_bin = tmp_path / "clean-bin"
+    for name in ("codex", "claude", "opencode", "openclaw", "hermes-agent"):
+        _make_executable(fake_bin / name, f"{name} 1.0.0")
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(discovery, "EXTRA_BIN_DIRS", (fake_bin,))
+
+    client, _svc = _make_harness_app(tmp_path)
+    res = client.get("/api/research/harnesses?scope=all")
+    assert res.status_code == 200, res.text
+
+    stale_fakes = {
+        "gpt-5.4",
+        "gpt-5.3-codex",
+        "o3",
+        "o4-mini",
+        "claude-sonnet-4-6",
+        "claude-opus-4-6",
+        "claude-haiku-4-5",
+        "gemini-2.5-pro",
+        "gemini-2.5-flash",
+    }
+    for item in res.json()["items"]:
+        assert item["models"] == [], f"{item['id']} leaked hardcoded models: {item['models']}"
+        assert item["default_model"] == ""
+        assert stale_fakes.isdisjoint(set(item["models"]))
+
+
+def test_dynamic_local_model_discovery_and_zero_secret_leakage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_home = tmp_path / "user-home"
+    fake_bin = tmp_path / "user-bin"
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(discovery, "EXTRA_BIN_DIRS", (fake_bin,))
+
+    # Install mock CLI executables
+    for name in ("codex", "claude", "opencode", "openclaw", "hermes-agent"):
+        _make_executable(fake_bin / name, f"{name} 2.0.0")
+
+    # Mock `agy` supporting both `--version` and `models`
+    agy_bin = fake_bin / "agy"
+    agy_bin.parent.mkdir(parents=True, exist_ok=True)
+    agy_bin.write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        "if len(sys.argv) > 1 and sys.argv[1] == 'models':\n"
+        "    print('gemini-4-neon-high\\tGemini Neon (High)')\n"
+        "    print('claude-opus-5-5-high\\tClaude Opus 5.5 (High)')\n"
+        "else:\n"
+        "    print('agy 1.6.3')\n",
+        encoding="utf-8",
+    )
+    agy_bin.chmod(agy_bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    # 1) Codex config.toml + model_catalog_json (hiding visibility="hide")
+    codex_dir = fake_home / ".codex"
+    codex_dir.mkdir(parents=True, exist_ok=True)
+    catalog_file = codex_dir / "custom-models.json"
+    catalog_file.write_text(
+        json.dumps(
+            {
+                "models": [
+                    {
+                        "slug": "gpt-6.3-astra",
+                        "display_name": "GPT-6.3-Astra",
+                        "visibility": "list",
+                    },
+                    {"slug": "gpt-6.2-sol", "display_name": "GPT-6.2-Sol", "visibility": "list"},
+                    {"slug": "secret-hidden", "display_name": "Hidden", "visibility": "hide"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    (codex_dir / "config.toml").write_text(
+        f'model = "codex/gpt-6.3-astra"\n'
+        f'model_catalog_json = "{catalog_file}"\n'
+        "[model_providers.custom]\n"
+        'api_key = "sk-do-not-leak-codex"\n',
+        encoding="utf-8",
+    )
+
+    # 2) Claude settings.json with allowlisted model env vars + decoy API secrets
+    claude_dir = fake_home / ".claude"
+    claude_dir.mkdir(parents=True, exist_ok=True)
+    (claude_dir / "settings.json").write_text(
+        json.dumps(
+            {
+                "env": {
+                    "ANTHROPIC_API_KEY": "sk-do-not-leak-claude",
+                    "ANTHROPIC_AUTH_TOKEN": "tok-do-not-leak-claude",
+                    "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5",
+                    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5",
+                    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-5-5",
+                },
+                "modelSettings": {
+                    "claude-fable-5": {"autoCompactWindow": "auto"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # 3) OpenCode config with decoy key
+    opencode_dir = fake_home / ".config" / "opencode"
+    opencode_dir.mkdir(parents=True, exist_ok=True)
+    (opencode_dir / "opencode.json").write_text(
+        json.dumps(
+            {
+                "model": "volcengine-plan/glm-5.1",
+                "provider": {
+                    "volcengine-plan": {
+                        "options": {"apiKey": "sk-do-not-leak-opencode"},
+                        "models": {
+                            "glm-5.1": {"name": "GLM 5.1"},
+                            "kimi-k2.6": {"name": "Kimi K2.6"},
+                        },
+                    },
+                    "deepseek": {"models": {"deepseek-flash": {}}},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # 4) OpenClaw config
+    openclaw_dir = fake_home / ".openclaw"
+    openclaw_dir.mkdir(parents=True, exist_ok=True)
+    (openclaw_dir / "openclaw.json").write_text(
+        json.dumps(
+            {
+                "gateway": {"token": "tok-do-not-leak-openclaw"},
+                "agents": {
+                    "defaults": {
+                        "model": {"primary": "volcengine-plan/doubao-seed-2.0-lite"},
+                        "models": {
+                            "volcengine-plan/doubao-seed-2.0-lite": {},
+                            "volcengine-plan/doubao-seed-2.0-pro": {},
+                        },
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # 5) Hermes config.yaml
+    hermes_dir = fake_home / ".hermes"
+    hermes_dir.mkdir(parents=True, exist_ok=True)
+    (hermes_dir / "config.yaml").write_text(
+        "model:\n"
+        "  default: anthropic/claude-opus-4.6\n"
+        "  api_key: sk-do-not-leak-hermes\n"
+        "fallback_models:\n"
+        "  - deepseek/deepseek-v4\n",
+        encoding="utf-8",
+    )
+
+    client, _svc = _make_harness_app(tmp_path)
+
+    # Probe agy to populate real CLI models synchronously & persist disk cache
+    probe_agy = client.post("/api/research/harnesses/builtin-agy/probe")
+    assert probe_agy.status_code == 200, probe_agy.text
+    agy_item = probe_agy.json()["item"]
+    assert agy_item["models"] == ["gemini-4-neon-high", "claude-opus-5-5-high"]
+    assert agy_item["model_labels"]["gemini-4-neon-high"] == "Gemini Neon (High)"
+    assert agy_item["model_discovery_source"] == "agy_cli"
+
+    # Full listing returns real discovered models for every installed CLI with zero secret leakage
+    res = client.get("/api/research/harnesses?fingpt_only=true")
+    assert res.status_code == 200, res.text
+    raw_text = res.text
+    assert "do-not-leak" not in raw_text
+
+    by_id = {it["id"]: it for it in res.json()["items"]}
+    assert by_id["builtin-codex"]["default_model"] == "codex/gpt-6.3-astra"
+    assert by_id["builtin-codex"]["models"] == [
+        "codex/gpt-6.3-astra",
+        "gpt-6.3-astra",
+        "gpt-6.2-sol",
+    ]
+    assert "secret-hidden" not in by_id["builtin-codex"]["models"]
+
+    assert by_id["builtin-claude"]["models"] == [
+        "claude-sonnet-5",
+        "claude-opus-5",
+        "claude-haiku-5-5",
+        "claude-fable-5",
+    ]
+    assert by_id["builtin-agy"]["models"] == ["gemini-4-neon-high", "claude-opus-5-5-high"]
+    assert by_id["builtin-opencode"]["default_model"] == "volcengine-plan/glm-5.1"
+    assert by_id["builtin-opencode"]["models"] == [
+        "volcengine-plan/glm-5.1",
+        "volcengine-plan/kimi-k2.6",
+        "deepseek/deepseek-flash",
+    ]
+    assert by_id["builtin-openclaw"]["default_model"] == "volcengine-plan/doubao-seed-2.0-lite"
+    assert by_id["builtin-openclaw"]["models"] == [
+        "volcengine-plan/doubao-seed-2.0-lite",
+        "volcengine-plan/doubao-seed-2.0-pro",
+    ]
+    assert by_id["builtin-hermes"]["default_model"] == "anthropic/claude-opus-4.6"
+    assert by_id["builtin-hermes"]["models"] == [
+        "anthropic/claude-opus-4.6",
+        "deepseek/deepseek-v4",
+    ]
+
+    # Adding user custom_models merges with discovered models without overwriting them
+    upd = client.put(
+        "/api/research/harnesses/builtin-codex",
+        json={"custom_models": ["my-custom-codex-model"]},
+    )
+    assert upd.status_code == 200
+    assert upd.json()["item"]["models"] == [
+        "codex/gpt-6.3-astra",
+        "gpt-6.3-astra",
+        "gpt-6.2-sol",
+        "my-custom-codex-model",
+    ]
 
 
 def test_discovery_extra_bin_dirs_and_missing_binary_graceful(
