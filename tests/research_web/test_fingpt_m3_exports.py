@@ -455,3 +455,186 @@ def test_export_security_guards_traversal_symlink_ssrf_tenant_and_openapi(
                 assert str(
                     param.get("description") or ""
                 ).strip(), f"Missing OpenAPI description on {method.upper()} {path_str} param {param.get('name')}"
+
+
+def test_real_ledger_text_field_export_workspace_pruning_venv_path_and_web_gap_suppression(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression test for #170 live E2E findings (P0 text export, P1 lib flood + 1-pass detail + venv PATH, P2 web gap)."""
+    import os
+    import sys
+
+    from app.research_web.fingpt_harness.adapters.base import AdapterContext, build_child_env
+    from app.research_web.fingpt_harness.events import compute_quality_summary, upsert_step
+    from app.research_web.fingpt_harness.workspace import mode_permission_policy
+
+    store = Store(tmp_path / "sessions_real")
+    orch = FinGPTHarnessOrchestrator(store, harness_registry=_FakeRegistry())
+    created = orch.create_session(
+        harness_id="codex",
+        model="gpt-5.4",
+        mode="agent",
+        title="真实实测会话导出与工作区过滤验证",
+    )
+    sid = created["id"]
+    ws = orch._workspace(sid)
+    session_root = store.directory(sid)
+
+    # Seed legitimate artifacts + noisy pip-installed dependency tree under artifacts/lib/
+    (ws.root / "artifacts" / "valuation_comparison.png").write_bytes(_make_png_bytes())
+    (ws.root / "artifacts" / "valuation_metrics.csv").write_text(
+        "ticker,pe\n300750.SZ,18.2\n", encoding="utf-8"
+    )
+    (ws.root / "artifacts" / "report.md").write_text("# 估值草稿\n\n核心观察。", encoding="utf-8")
+    (ws.root / "artifacts" / "lib" / "PIL").mkdir(parents=True)
+    (ws.root / "artifacts" / "lib" / "PIL" / "_imaging.cpython-312-darwin.so").write_bytes(b"\x00")
+    (ws.root / "artifacts" / "lib" / "matplotlib-3.10.0.dist-info").mkdir(parents=True)
+    (ws.root / "artifacts" / "lib" / "matplotlib-3.10.0.dist-info" / "METADATA").write_text(
+        "x", encoding="utf-8"
+    )
+    (ws.root / "artifacts" / "temp.cpython-312.so").write_bytes(b"\x00")
+    (ws.root / "artifacts" / "cache.pyc").write_bytes(b"\x00")
+
+    # Seed real ledger schema using `text` (NOT `content`) + 1 web source + 1 empty failed web_search step
+    ledger = empty_ledger()
+    tid = "turn-real-001"
+    ledger["turns"].append(
+        {
+            "turn_id": tid,
+            "harness_id": "codex",
+            "harness_name": "Codex CLI",
+            "model": "gpt-5.4",
+            "mode": "agent",
+            "status": "completed",
+            "duration_ms": 9500,
+            "token_usage": {"input_tokens": 1200, "output_tokens": 450, "total_tokens": 1650},
+        }
+    )
+    ledger["messages"].extend(
+        [
+            {
+                "id": "u1",
+                "role": "user",
+                "turn_id": tid,
+                "text": "对比宁德时代与比亚迪 2026 年估值",
+            },
+            {
+                "id": "a1",
+                "role": "assistant",
+                "turn_id": tid,
+                "text": (
+                    "# 估值对比报告\n\n"
+                    "> **核心结论**：宁德时代 PE 18.2x 具备较高安全边际 [S1]。\n\n"
+                    "![估值对比图](artifacts/valuation_comparison.png)\n"
+                ),
+            },
+        ]
+    )
+    append_source(
+        ledger,
+        turn_id=tid,
+        source_kind="web",
+        title="锂电行业估值对比来源",
+        url="https://example.org/valuation",
+    )
+    upsert_step(
+        ledger,
+        step_id="item_17",
+        turn_id=tid,
+        kind="tool_call",
+        title="联网搜索",
+        tool_name="web_search",
+        status="failed",
+        summary="",
+        result_summary="",
+    )
+    orch.ledgers.save(sid, session_root, ledger)
+
+    # P1(a): workspace excludes artifacts/lib/**, *.dist-info, *.so, *.pyc
+    all_files, _inputs, artifacts = ws.list_partitioned_files()
+    rel_paths = {f["path"] for f in all_files}
+    assert rel_paths == {
+        "artifacts/valuation_comparison.png",
+        "artifacts/valuation_metrics.csv",
+        "artifacts/report.md",
+    }
+    assert len(artifacts) == 3
+
+    # P1(b): detail() scans workspace only ONCE (not 3-4 times)
+    walk_calls = 0
+    orig_iter = ws._iter_workspace_files
+
+    def _counting_iter() -> list[Any]:
+        nonlocal walk_calls
+        walk_calls += 1
+        return orig_iter()
+
+    monkeypatch.setattr(ws, "_iter_workspace_files", _counting_iter)
+    monkeypatch.setattr(orch, "_workspace", lambda _sid: ws)
+    detail = orch.detail(sid)
+    assert walk_calls == 1, f"Expected 1 workspace scan in detail(), got {walk_calls}"
+    assert len(detail["artifact_files"]) == 3
+
+    # P2: generic empty failed web_search suppressed when web_count > 0
+    assert detail["quality_summary"]["web_count"] == 1
+    assert detail["quality_summary"]["gaps"] == []
+
+    # Verify real failed step WITH detail is still surfaced
+    upsert_step(
+        ledger,
+        step_id="item_18",
+        turn_id=tid,
+        kind="tool_call",
+        title="联网搜索",
+        tool_name="web_search",
+        status="failed",
+        result_summary="429 rate limited",
+    )
+    qs_with_detail = compute_quality_summary(ledger, all_files)
+    assert any("429 rate limited" in g for g in qs_with_detail["gaps"])
+
+    # P0: Export DOCX/PDF/ZIP without explicit markdown succeeds from real `text` ledger
+    app = FastAPI()
+    app.state.research = SimpleNamespace(store=store, fingpt_harness=orch, service_only=False)
+    app.include_router(create_fingpt_export_router(lambda _req: orch))
+    client = TestClient(app)
+
+    for fmt in ("docx", "pdf", "zip"):
+        resp = client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/export",
+            json={"format": fmt, "scope": "report"},
+        )
+        assert resp.status_code == 200, f"{fmt} failed: {resp.text}"
+        if fmt == "docx":
+            with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+                doc_xml = zf.read("word/document.xml").decode("utf-8")
+                assert "估值对比报告" in doc_xml
+                assert "对比宁德时代与比亚迪 2026 年估值" in doc_xml
+                assert any(n.startswith("word/media/") for n in zf.namelist())
+        elif fmt == "pdf":
+            assert resp.content.startswith(b"%PDF-")
+        elif fmt == "zip":
+            with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+                manifest = json.loads(zf.read("sources-manifest.json").decode("utf-8"))
+                assert manifest["research_question"] == "对比宁德时代与比亚迪 2026 年估值"
+                assert "charts/valuation_comparison.png" in zf.namelist()
+                assert "data/valuation_metrics.csv" in zf.namelist()
+
+    # P1(c): build_child_env prepends current Python venv bin dir to PATH without resolving symlink
+    ctx = AdapterContext(
+        session_id=sid,
+        turn_id=tid,
+        harness_id="codex",
+        harness_name="Codex CLI",
+        adapter_type="codex",
+        model="gpt-5.4",
+        mode="agent",
+        prompt="hi",
+        system_instructions="",
+        workspace_dir=ws.root,
+        policy=mode_permission_policy("agent"),
+    )
+    child_env = build_child_env(ctx)
+    first_path = child_env["PATH"].split(os.pathsep)[0]
+    assert first_path == str(Path(sys.executable).parent)

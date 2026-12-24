@@ -56,7 +56,29 @@ ALLOWED_UPLOAD_EXTENSIONS = frozenset(
     }
 )
 _MANIFEST_LOCK = threading.RLock()
-IGNORED_NAMES = frozenset({".DS_Store", "__pycache__", ".git", ".pytest_cache", ".venv"})
+IGNORED_NAMES = frozenset(
+    {
+        ".DS_Store",
+        "__pycache__",
+        ".git",
+        ".pytest_cache",
+        ".venv",
+        "venv",
+        "lib",
+        "lib64",
+        "site-packages",
+        "dist-packages",
+        "node_modules",
+        ".cache",
+        ".matplotlib",
+        ".mypy_cache",
+        ".ruff_cache",
+    }
+)
+IGNORED_DIR_SUFFIXES = (".dist-info", ".egg-info", ".egg")
+IGNORED_EXTENSIONS = frozenset(
+    {".so", ".dylib", ".dll", ".pyd", ".pyc", ".pyo", ".pyi", ".whl", ".o", ".a"}
+)
 TEXT_PREVIEW_EXTENSIONS = frozenset(
     {
         ".md",
@@ -241,10 +263,15 @@ class SessionWorkspace:
                 for d in dirnames
                 if d not in IGNORED_NAMES
                 and not d.startswith(".")
+                and not d.lower().endswith(IGNORED_DIR_SUFFIXES)
                 and not _is_reparse_or_symlink(current_dir / d)
             )
             for fname in sorted(filenames):
-                if fname in IGNORED_NAMES or fname.startswith("."):
+                if (
+                    fname in IGNORED_NAMES
+                    or fname.startswith(".")
+                    or Path(fname).suffix.lower() in IGNORED_EXTENSIONS
+                ):
                     continue
                 candidate = current_dir / fname
                 if _is_reparse_or_symlink(candidate):
@@ -424,14 +451,25 @@ class SessionWorkspace:
             entry["title"] = base_item["name"]
         return entry
 
-    def list_input_files(self) -> list[dict[str, Any]]:
+    def list_partitioned_files(
+        self,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        """Scan workspace once and return (all_files, input_files, artifact_files)."""
+        all_files = self.list_files()
         manifest = self._load_input_manifest()
-        items = [
-            self._input_file_entry(item, manifest)
-            for item in self.list_files()
-            if item["category"] in INPUT_CATEGORIES
-        ]
-        return items
+        input_files: list[dict[str, Any]] = []
+        artifact_files: list[dict[str, Any]] = []
+        for item in all_files:
+            cat = item["category"]
+            if cat in INPUT_CATEGORIES:
+                input_files.append(self._input_file_entry(item, manifest))
+            elif cat == "artifacts":
+                artifact_files.append(item)
+        return all_files, input_files, artifact_files
+
+    def list_input_files(self) -> list[dict[str, Any]]:
+        _, input_files, _ = self.list_partitioned_files()
+        return input_files
 
     def list_artifact_files(self) -> list[dict[str, Any]]:
         return [item for item in self.list_files() if item["category"] == "artifacts"]

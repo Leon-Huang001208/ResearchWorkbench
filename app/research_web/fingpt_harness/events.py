@@ -567,8 +567,19 @@ def compute_quality_summary(
     for step in ledger.get("steps", []):
         if not isinstance(step, dict) or step.get("status") != "failed":
             continue
+        tool_name = str(step.get("tool_name") or "").strip().lower()
         title = str(step.get("title") or step.get("tool_name") or "工具调用").strip()
         detail = str(step.get("result_summary") or step.get("summary") or "").strip()
+        if (
+            web_count > 0
+            and not detail
+            and (
+                "web_search" in tool_name
+                or tool_name in {"web", "search"}
+                or title in {"联网搜索", "web_search", "Web Search"}
+            )
+        ):
+            continue
         msg = f"{title}：{detail[:120]}" if detail else f"{title} 未取得结果"
         if msg not in seen_gaps:
             seen_gaps.add(msg)

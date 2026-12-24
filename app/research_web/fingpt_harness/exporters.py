@@ -521,14 +521,17 @@ def build_export_context(
                 raise HarnessRuntimeError("未找到指定研究轮次", "turn_not_found", 404)
         else:
             for msg in reversed(messages):
-                if msg.get("role") == "assistant" and str(msg.get("content") or "").strip():
+                body_text = str(msg.get("text") or msg.get("content") or "").strip()
+                if msg.get("role") == "assistant" and body_text:
                     target_msg = msg
                     break
 
         if target_msg is not None:
             selected_turn_id = str(target_msg.get("turn_id") or "") or selected_turn_id
             if not resolved_markdown:
-                resolved_markdown = str(target_msg.get("content") or "").strip()
+                resolved_markdown = str(
+                    target_msg.get("text") or target_msg.get("content") or ""
+                ).strip()
             selected_turn_meta = (
                 target_msg.get("turn_meta")
                 if isinstance(target_msg.get("turn_meta"), dict)
@@ -540,7 +543,7 @@ def build_export_context(
                     (selected_turn_id and msg.get("turn_id") == selected_turn_id)
                     or not research_question
                 ):
-                    research_question = str(msg.get("content") or "").strip()
+                    research_question = str(msg.get("text") or msg.get("content") or "").strip()
                     if selected_turn_id and msg.get("turn_id") == selected_turn_id:
                         break
         elif selected_turn_id:

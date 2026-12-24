@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import signal
+import sys
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -98,7 +99,16 @@ class AdapterContext:
 
 def build_child_env(ctx: AdapterContext) -> dict[str, str]:
     env = dict(os.environ)
-    env["PATH"] = build_search_path()
+    base_path = build_search_path()
+    # Do NOT call .resolve() on sys.executable: venv bin/python symlinks to base Python.
+    py_bin_dir = str(Path(sys.executable).parent) if sys.executable else ""
+    if py_bin_dir:
+        existing_parts = [p for p in base_path.split(os.pathsep) if p and p != py_bin_dir]
+        env["PATH"] = os.pathsep.join([py_bin_dir, *existing_parts])
+        if sys.prefix != sys.base_prefix and not env.get("VIRTUAL_ENV"):
+            env["VIRTUAL_ENV"] = sys.prefix
+    else:
+        env["PATH"] = base_path
     env["PYTHONUNBUFFERED"] = "1"
     env["RWB_FINGPT_MODE"] = ctx.mode
     env["RWB_FINGPT_WORKSPACE"] = str(ctx.workspace_dir)

@@ -813,11 +813,9 @@ class FinGPTHarnessOrchestrator:
         ledger = self.ledgers.load(sid, session_root)
         active = self._active_turns.get(sid)
         active_turn_id = active.turn_id if active and not active.task.done() else None
-        all_files = ws.list_files()
-        input_files = ws.list_input_files()
-        artifact_files = ws.list_artifact_files()
+        all_files, input_files, artifact_files = ws.list_partitioned_files()
         user_notes = self.notes.load(sid, session_root)
-        ai_notes = project_ai_notes(ledger, ws)
+        ai_notes = project_ai_notes(ledger, ws, artifact_files=artifact_files)
         organization = self._session_organization(sid, row)
         return project_session_detail(
             row,

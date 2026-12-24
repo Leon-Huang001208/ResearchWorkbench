@@ -175,6 +175,8 @@ class SessionNotesStore:
 def project_ai_notes(
     ledger: dict[str, Any],
     workspace: Any = None,
+    *,
+    artifact_files: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Project read-only AI process notes from workspace markdown drafts and turn thinking/research steps."""
     notes: list[dict[str, Any]] = []
@@ -189,8 +191,13 @@ def project_ai_notes(
     }
 
     # 1) Markdown artifacts generated in workspace/artifacts/
-    if workspace is not None and callable(getattr(workspace, "list_artifact_files", None)):
-        for item in workspace.list_artifact_files():
+    if workspace is not None and (
+        artifact_files is not None or callable(getattr(workspace, "list_artifact_files", None))
+    ):
+        resolved_artifacts = (
+            artifact_files if artifact_files is not None else workspace.list_artifact_files()
+        )
+        for item in resolved_artifacts:
             rel = str(item.get("path") or "")
             if not rel.lower().endswith((".md", ".markdown")):
                 continue
