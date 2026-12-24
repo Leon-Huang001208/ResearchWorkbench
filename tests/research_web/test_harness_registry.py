@@ -1329,3 +1329,41 @@ def test_acp_transport_auto_resolution_override_custom_and_probe(
     assert custom_spec.effective_transport == "acp"
     assert custom_spec.resolved_acp_command == str(bridge_bin)
     assert custom_spec.acp_args == ["--mode", "stdio"]
+
+
+def test_mutations_honor_scope_all_and_include_disabled_query_params(tmp_path: Path) -> None:
+    client, _svc = _make_harness_app(tmp_path)
+    reports_only_ids = {"builtin-workbuddy", "builtin-claude-desktop", "builtin-ollama"}
+
+    # PUT ?scope=all&include_disabled=true preserves all Reports-only items & disabled Hermes
+    put_res = client.put(
+        "/api/research/harnesses/builtin-hermes?scope=all&include_disabled=true",
+        json={"enabled": False},
+    )
+    assert put_res.status_code == 200, put_res.text
+    put_data = put_res.json()
+    assert put_data["scope"] == "all"
+    put_ids = {it["id"] for it in put_data["items"]}
+    assert reports_only_ids.issubset(put_ids)
+    assert "builtin-hermes" in put_ids
+    assert put_data["item"]["enabled"] is False
+
+    # POST ?scope=all&include_disabled=true also preserves Reports-only items
+    custom_bin = _make_executable(tmp_path / "bin" / "scope-cli", "scope-cli 1.0")
+    post_res = client.post(
+        "/api/research/harnesses?scope=all&include_disabled=true",
+        json={"name": "Scope Test CLI", "kind": "local_cli", "command": str(custom_bin)},
+    )
+    assert post_res.status_code == 201, post_res.text
+    post_data = post_res.json()
+    cid = post_data["item"]["id"]
+    assert post_data["scope"] == "all"
+    assert reports_only_ids.issubset({it["id"] for it in post_data["items"]})
+
+    # DELETE ?scope=all&include_disabled=true preserves Reports-only items
+    del_res = client.delete(f"/api/research/harnesses/{cid}?scope=all&include_disabled=true")
+    assert del_res.status_code == 200, del_res.text
+    del_data = del_res.json()
+    assert del_data["scope"] == "all"
+    assert reports_only_ids.issubset({it["id"] for it in del_data["items"]})
+    assert cid not in {it["id"] for it in del_data["items"]}
