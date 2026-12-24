@@ -638,3 +638,204 @@ def test_real_ledger_text_field_export_workspace_pruning_venv_path_and_web_gap_s
     child_env = build_child_env(ctx)
     first_path = child_env["PATH"].split(os.pathsep)[0]
     assert first_path == str(Path(sys.executable).parent)
+
+
+def test_source_dedup_log_pruning_and_institutional_cover_question_formatting(
+    tmp_path: Path,
+) -> None:
+    """Regression test for #177 Track 2: web source dedup, *.log pruning, & clean DOCX/PDF cover text."""
+    from app.research_web.fingpt_harness.events import deduplicate_sources
+    from app.research_web.fingpt_harness.exporters import format_cover_question
+
+    # 1. Web source deduplication (tracking URLs + mirror subdomains sharing exact title/domain)
+    raw_sources = [
+        {
+            "id": "S1",
+            "source_kind": "web",
+            "title": "贵州茅台(600519)市盈率|估值|基本面 - 理杏仁",
+            "provider": "www.lixinger.com",
+            "url": "https://WWW.LIXINGER.COM/equity/600519/pe-ttm/?utm_source=search&from=pc#top",
+            "accessed_at": "2026-12-24T09:00:00Z",
+            "excerpt": "PE-TTM 23.1x",
+        },
+        {
+            "id": "S2",
+            "source_kind": "web",
+            "title": "贵州茅台(600519)市盈率|估值|基本面 - 理杏仁",
+            "provider": "www.lixinger.com",
+            "url": "https://www.lixinger.com/equity/600519/pe-ttm?spm=abc.1",
+            "accessed_at": "2026-12-24T09:05:00Z",
+            "excerpt": "PE-TTM 23.1x，近五年分位 18.4%，股息率 3.2%",
+        },
+        {
+            "id": "S3",
+            "source_kind": "web",
+            "title": "贵州茅台(600519)_股票行情，行情首页_中财网",
+            "provider": "quote.cfi.cn",
+            "url": "https://quote.cfi.cn/quote.aspx?stockcode=600519",
+            "accessed_at": "2026-12-24T09:01:00Z",
+            "excerpt": "昨收:1535.84",
+        },
+        {
+            "id": "S4",
+            "source_kind": "web",
+            "title": "贵州茅台(600519)_股票行情，行情首页_中财网",
+            "provider": "gg.cfi.cn",
+            "url": "https://gg.cfi.cn/quote1243_600519.html",
+            "accessed_at": "2026-12-24T09:02:00Z",
+            "excerpt": "今开:1529.57 最高:1538.00 昨收:1535.84 市盈率:23.19倍",
+        },
+        {
+            "id": "S5",
+            "source_kind": "web",
+            "title": "贵州茅台(600519)_股票行情，行情首页_中财网",
+            "provider": "quoteimg.cfi.cn",
+            "url": "https://quoteimg.cfi.cn/600519.html",
+            "accessed_at": "2026-12-24T09:03:00Z",
+            "excerpt": "短摘要",
+        },
+        {
+            "id": "S6",
+            "source_kind": "web",
+            "title": "贵州茅台(600519)市净率|估值|基本面 - 理杏仁",
+            "provider": "www.lixinger.com",
+            "url": "https://www.lixinger.com/equity/600519/pb",
+            "accessed_at": "2026-12-24T09:04:00Z",
+            "excerpt": "PB 6.7x",
+        },
+        {
+            "id": "S7",
+            "source_kind": "datahub",
+            "title": "贵州茅台财务快照 Q3",
+            "dataset_id": "ds_q3_600519",
+            "provider": "DataHub",
+        },
+        {
+            "id": "S8",
+            "source_kind": "datahub",
+            "title": "宁德时代财务快照 Q3",
+            "dataset_id": "ds_q3_300750",
+            "provider": "DataHub",
+        },
+        {
+            "id": "S9",
+            "source_kind": "document",
+            "title": "茅台三季报.pdf",
+            "provider": "Workspace",
+        },
+        {
+            "id": "S10",
+            "source_kind": "document",
+            "title": "宁德三季报.pdf",
+            "provider": "Workspace",
+        },
+    ]
+    deduped = deduplicate_sources(raw_sources)
+    assert [s["id"] for s in deduped] == ["S1", "S3", "S6", "S7", "S8", "S9", "S10"]
+    assert deduped[0]["visit_count"] == 2
+    assert "股息率" in deduped[0]["excerpt"]
+    assert deduped[0]["accessed_at"] == "2026-12-24T09:05:00Z"
+    assert deduped[1]["visit_count"] == 3
+    assert "市盈率:23.19倍" in deduped[1]["excerpt"]
+    assert deduped[1]["accessed_at"] == "2026-12-24T09:03:00Z"
+    assert deduped[2]["visit_count"] == 1
+
+    # 2. Institutional cover question formatting: strips Markdown & never breaks mid-number/paren
+    long_md_prompt = (
+        "请以机构投研分析师视角，在 Agent 模式下完成对 **贵州茅台（600519.SH）** 与 "
+        "**宁德时代（300750.SZ）** 的核心财务对比与估值复盘，并严格完成以下交付：\n"
+        "1. 制定 4 步可验收的任务拆解计划；\n"
+        "2. 核实最新行情、PE/PB 估值与 ROE 等核心指标（含 600519.SH 与 300750.SZ 历史分位对比）；\n"
+        "3. 在工作区 `artifacts/` 目录下编写脚本 `artifacts/analyze_comparison.py` 并生成 [对比图表](artifacts/chart.png)。"
+    )
+    formatted = format_cover_question(long_md_prompt, max_chars=120)
+    assert "**" not in formatted
+    assert "`" not in formatted
+    assert "\n" not in formatted
+    assert formatted.endswith("…")
+    assert len(formatted) <= 121
+    assert formatted.count("（") == formatted.count("）")
+    assert "（含 600" not in formatted
+
+    # 3. End-to-end session detail + *.log pruning + DOCX/PDF cover text verification
+    store = Store(tmp_path / "sessions_polish99")
+    orch = FinGPTHarnessOrchestrator(store, harness_registry=_FakeRegistry())
+    created = orch.create_session(
+        harness_id="codex",
+        model="gpt-5.4",
+        mode="agent",
+        title="贵州茅台与宁德时代估值对比",
+    )
+    sid = created["id"]
+    ws = orch._workspace(sid)
+    session_root = store.directory(sid)
+
+    (ws.root / "artifacts" / "install.log").write_text(
+        "Collecting matplotlib...\n", encoding="utf-8"
+    )
+    (ws.root / "artifacts" / "report.md").write_text("# 估值对比\n\n摘要。", encoding="utf-8")
+    (ws.root / "artifacts" / "metrics.csv").write_text(
+        "symbol,pe\n600519.SH,23.1\n", encoding="utf-8"
+    )
+
+    ledger = empty_ledger()
+    tid = "turn-p99-1"
+    ledger["turns"].append(
+        {
+            "turn_id": tid,
+            "harness_id": "codex",
+            "harness_name": "Codex CLI",
+            "model": "gpt-5.4",
+            "mode": "agent",
+            "status": "completed",
+            "duration_ms": 5000,
+        }
+    )
+    ledger["messages"].extend(
+        [
+            {"id": "u1", "role": "user", "turn_id": tid, "text": long_md_prompt},
+            {
+                "id": "a1",
+                "role": "assistant",
+                "turn_id": tid,
+                "text": "# 对比研报\n\n核心结论 [S1]。",
+            },
+        ]
+    )
+    ledger["sources"] = raw_sources
+    orch.ledgers.save(sid, session_root, ledger)
+
+    detail = orch.detail(sid)
+    artifact_names = {f["name"] for f in detail["artifact_files"]}
+    assert "install.log" not in artifact_names
+    assert artifact_names == {"report.md", "metrics.csv"}
+    assert detail["quality_summary"]["web_count"] == 3
+    assert len(detail["sources"]) == 7
+
+    app = FastAPI()
+    app.state.research = SimpleNamespace(store=store, fingpt_harness=orch, service_only=False)
+    app.include_router(create_fingpt_export_router(lambda _req: orch))
+    client = TestClient(app)
+
+    r_docx = client.post(
+        f"/api/research/fingpt-harness/sessions/{sid}/export",
+        json={"format": "docx", "scope": "report"},
+    )
+    assert r_docx.status_code == 200
+    assert r_docx.headers["x-fingpt-export-sources"] == "7"
+    with zipfile.ZipFile(io.BytesIO(r_docx.content)) as zf:
+        xml = zf.read("word/document.xml").decode("utf-8")
+        assert "**贵州茅台" not in xml
+        assert "`artifacts/" not in xml
+        assert "贵州茅台（600519.SH）" in xml
+
+    r_pdf = client.post(
+        f"/api/research/fingpt-harness/sessions/{sid}/export",
+        json={"format": "pdf", "scope": "report"},
+    )
+    assert r_pdf.status_code == 200
+    with pdfplumber.open(io.BytesIO(r_pdf.content)) as pdf:
+        p1_text = pdf.pages[0].extract_text() or ""
+        assert "**" not in p1_text
+        assert "`" not in p1_text
+        assert "贵州茅台（600519.SH）" in p1_text
