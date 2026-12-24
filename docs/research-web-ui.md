@@ -1296,3 +1296,7 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 ### 自动化事件组件
 
 `AutomationEvents` 为无参数命名导出，供计划页在 Hot 提示与表单之间挂载。展开后按页读取五条事件，显示来源、对象、修订、登记时间、触发路径、循环或层数拦截及独立订阅结果。仅失败项可显式提交当前尝试次数，202 表示等待领取。状态冲突需刷新核对。列表和重试均在页面提供账号时携带 `X-RWB-Page-User`。收到 401 时提示刷新，不自动重试。
+
+### 专题内嵌页子路径前缀适配
+
+专题看板（`TopicsWorkspace.tsx`）、主线图谱（`LogicThemesView.tsx`）及旧版框架桥接（`simulation-bridge.mjs`、`embedded.mjs`）在拼接 `/frameworks-embed/` iframe 地址时统一读取并校验 `globalThis.__RWB_BASE_PATH__`，确保通过反向代理子路径（如 `/rwb`）访问正式版时不丢失前缀。

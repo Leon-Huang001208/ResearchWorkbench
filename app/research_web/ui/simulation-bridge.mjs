@@ -291,8 +291,11 @@ function buildFrameworksModel({ route, frameworkState = {}, frameworkBot = {}, f
     const fw = rawData.framework;
     const snap = rawData.snapshot || {};
     const native = isNativeFramework(fw.slug);
+    const rawBase = typeof globalThis.__RWB_BASE_PATH__ === 'string' ? globalThis.__RWB_BASE_PATH__ : '';
+    const basePrefix = /^(\/[a-z0-9][a-z0-9_-]{0,31}){1,4}$/.test(rawBase) ? rawBase : '';
     const defaultEmbed = `/frameworks-embed/${encodeURIComponent(fw.slug)}/`;
-    const safeEmbedUrl = sanitizeUrl(fw.display?.url || defaultEmbed) || defaultEmbed;
+    const rawEmbedUrl = sanitizeUrl(fw.display?.url || defaultEmbed) || defaultEmbed;
+    const safeEmbedUrl = rawEmbedUrl.startsWith('/frameworks-embed/') ? `${basePrefix}${rawEmbedUrl}` : rawEmbedUrl;
     const revision = safeText(snap.revision || '');
     detail = {
       slug: safeText(fw.slug),
