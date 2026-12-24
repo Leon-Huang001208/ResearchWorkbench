@@ -48,6 +48,10 @@ class AntigravityAdapter(HarnessAdapter):
         ]
         if ctx.model:
             argv.extend(["--model", ctx.model])
+        if ctx.reasoning_effort and not ctx.model.lower().endswith(
+            f"-{ctx.reasoning_effort.lower()}"
+        ):
+            argv.extend(["--effort", ctx.reasoning_effort])
         if ctx.policy.agy_mode:
             argv.extend(["--mode", ctx.policy.agy_mode])
         if ctx.resume_session_id:

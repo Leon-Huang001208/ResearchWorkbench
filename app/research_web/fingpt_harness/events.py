@@ -226,6 +226,18 @@ class AdapterEvent:
             object.__setattr__(self, "at", time.time())
 
 
+_REASONING_EFFORT_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}\Z")
+
+
+def normalize_reasoning_effort(raw: Any) -> str:
+    if not isinstance(raw, str):
+        return ""
+    cleaned = raw.strip().lower()
+    if not cleaned or not _REASONING_EFFORT_RE.fullmatch(cleaned):
+        return ""
+    return cleaned
+
+
 def build_turn_meta(
     *,
     turn_id: str,
@@ -234,6 +246,7 @@ def build_turn_meta(
     model: str,
     mode: str,
     status: str,
+    reasoning_effort: str = "",
     resumed_native: bool = False,
     handoff_applied: bool = False,
     duration_ms: int | None = None,
@@ -244,6 +257,7 @@ def build_turn_meta(
         "harness_id": harness_id,
         "harness_name": harness_name,
         "model": model,
+        "reasoning_effort": normalize_reasoning_effort(reasoning_effort),
         "mode": mode,
         "status": status,
         "resumed_native": bool(resumed_native),
@@ -517,6 +531,7 @@ def project_session_summary(
         "harness_id": row.get("harness_id") or "",
         "harness_name": row.get("harness_name") or row.get("harness_id") or "",
         "model": row.get("model") or "",
+        "reasoning_effort": normalize_reasoning_effort(row.get("reasoning_effort")),
         "mode": row.get("research_mode") or row.get("harness_mode") or "quick",
         "status": row.get("status") or "idle",
         "turn_count": len(turns),
@@ -560,6 +575,7 @@ def project_session_detail(
         "harness_id": row.get("harness_id") or "",
         "harness_name": row.get("harness_name") or row.get("harness_id") or "",
         "model": row.get("model") or "",
+        "reasoning_effort": normalize_reasoning_effort(row.get("reasoning_effort")),
         "mode": row.get("research_mode") or row.get("harness_mode") or "quick",
         "status": status,
         "active_turn_id": active_turn_id,

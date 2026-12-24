@@ -1300,3 +1300,165 @@ async def test_external_dsh_real_headless_flags_patch_and_session_resume(tmp_pat
     assert list(control_dir.glob("dsh-patch-*.yml")) == []
 
     await orch.close()
+
+
+@pytest.mark.asyncio
+async def test_reasoning_effort_persistence_switch_turn_meta_and_cli_argv(tmp_path: Path) -> None:
+    """Verify reasoning_effort persists across session create/switch/turns, records in turn_meta, and maps to CLI flags/variants for Codex, Claude Code, and Antigravity."""
+    codex_log = tmp_path / "codex_effort.jsonl"
+    claude_log = tmp_path / "claude_effort.jsonl"
+    agy_log = tmp_path / "agy_effort.jsonl"
+
+    fake_codex = _write_exec_script(
+        tmp_path / "fake_codex_effort.py",
+        f"""
+        import json, sys
+        from pathlib import Path
+        _ = sys.stdin.read()
+        Path({str(codex_log)!r}).write_text(json.dumps({{"argv": sys.argv[1:]}}), encoding="utf-8")
+        print(json.dumps({{"type": "item.completed", "item": {{"id": "m", "type": "agent_message", "text": "codex high ok"}}}}), flush=True)
+        """,
+    )
+    fake_claude = _write_exec_script(
+        tmp_path / "fake_claude_effort.py",
+        f"""
+        import json, sys
+        from pathlib import Path
+        _ = sys.stdin.read()
+        Path({str(claude_log)!r}).write_text(json.dumps({{"argv": sys.argv[1:]}}), encoding="utf-8")
+        print(json.dumps({{"type": "result", "session_id": "c-eff-1", "result": "claude max ok"}}), flush=True)
+        """,
+    )
+    fake_agy = _write_exec_script(
+        tmp_path / "fake_agy_effort.py",
+        f"""
+        import json, sys
+        from pathlib import Path
+        _ = sys.stdin.read()
+        Path({str(agy_log)!r}).write_text(json.dumps({{"argv": sys.argv[1:]}}), encoding="utf-8")
+        print(json.dumps({{"type": "result", "text": "agy neon high ok"}}), flush=True)
+        """,
+    )
+
+    specs = {
+        "builtin-codex": {
+            "id": "builtin-codex",
+            "name": "Codex CLI",
+            "kind": "local_cli",
+            "adapter_type": "codex",
+            "command": str(fake_codex),
+            "executable_path": str(fake_codex),
+            "default_model": "gpt-6.3-astra",
+            "available": True,
+            "fingpt_supported": True,
+        },
+        "builtin-claude": {
+            "id": "builtin-claude",
+            "name": "Claude Code",
+            "kind": "local_cli",
+            "adapter_type": "claude_code",
+            "command": str(fake_claude),
+            "executable_path": str(fake_claude),
+            "default_model": "claude-opus-5",
+            "available": True,
+            "fingpt_supported": True,
+        },
+        "builtin-agy": {
+            "id": "builtin-agy",
+            "name": "Antigravity (agy)",
+            "kind": "local_cli",
+            "adapter_type": "antigravity",
+            "command": str(fake_agy),
+            "executable_path": str(fake_agy),
+            "default_model": "gemini-4-neon",
+            "model_entries": [
+                {
+                    "id": "gemini-4-neon",
+                    "label": "Gemini Neon",
+                    "reasoning_levels": [
+                        {"id": "low", "label": "Low", "model_id": "gemini-4-neon-low"},
+                        {"id": "high", "label": "High", "model_id": "gemini-4-neon-high"},
+                    ],
+                }
+            ],
+            "available": True,
+            "fingpt_supported": True,
+        },
+    }
+    app, _, orch, _ = _make_test_app(tmp_path, specs)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # 1) Create session with reasoning_effort="high" on Codex
+        r_create = await client.post(
+            "/api/research/fingpt-harness/sessions",
+            json={
+                "harness_id": "builtin-codex",
+                "model": "gpt-6.3-astra",
+                "reasoning_effort": "high",
+                "mode": "deep",
+            },
+        )
+        assert r_create.status_code == 201
+        created = r_create.json()
+        sid = created["id"]
+        assert created["reasoning_effort"] == "high"
+
+        r_t1 = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/turns",
+            json={"prompt": "Codex 深度思考测试"},
+        )
+        assert r_t1.status_code == 202
+        d1 = await _wait_for_turn_finish(orch, sid)
+        assert d1["reasoning_effort"] == "high"
+        assert d1["turns"][0]["reasoning_effort"] == "high"
+        codex_argv = json.loads(codex_log.read_text(encoding="utf-8"))["argv"]
+        assert "-c" in codex_argv
+        assert 'model_reasoning_effort="high"' in codex_argv
+
+        # 2) Switch session to Claude Code with reasoning_effort="max"
+        r_sw = await client.put(
+            f"/api/research/fingpt-harness/sessions/{sid}/harness",
+            json={
+                "harness_id": "builtin-claude",
+                "model": "claude-opus-5",
+                "reasoning_effort": "max",
+            },
+        )
+        assert r_sw.status_code == 200
+        assert r_sw.json()["reasoning_effort"] == "max"
+
+        r_t2 = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/turns",
+            json={"prompt": "Claude max effort 测试"},
+        )
+        assert r_t2.status_code == 202
+        d2 = await _wait_for_turn_finish(orch, sid)
+        assert d2["turns"][1]["reasoning_effort"] == "max"
+        claude_argv = json.loads(claude_log.read_text(encoding="utf-8"))["argv"]
+        assert "--effort" in claude_argv and claude_argv[claude_argv.index("--effort") + 1] == "max"
+
+        # 3) Turn with Antigravity base model + reasoning_effort="high" -> resolves variant model_id `gemini-4-neon-high`
+        r_t3 = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/turns",
+            json={
+                "prompt": "Antigravity Neon High 测试",
+                "harness_id": "builtin-agy",
+                "model": "gemini-4-neon",
+                "reasoning_effort": "high",
+            },
+        )
+        assert r_t3.status_code == 202
+        d3 = await _wait_for_turn_finish(orch, sid)
+        assert d3["reasoning_effort"] == "high"
+        assert d3["model"] == "gemini-4-neon-high"
+        assert d3["turns"][2]["model"] == "gemini-4-neon-high"
+        assert d3["turns"][2]["reasoning_effort"] == "high"
+        agy_argv = json.loads(agy_log.read_text(encoding="utf-8"))["argv"]
+        assert (
+            "--model" in agy_argv
+            and agy_argv[agy_argv.index("--model") + 1] == "gemini-4-neon-high"
+        )
+        assert "--effort" not in agy_argv
+
+    await orch.close()

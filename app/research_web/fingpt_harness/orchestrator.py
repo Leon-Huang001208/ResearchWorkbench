@@ -28,6 +28,7 @@ from .events import (
     empty_token_usage,
     merge_token_usage,
     normalize_plan_items,
+    normalize_reasoning_effort,
     project_session_detail,
     project_session_summary,
     upsert_step,
@@ -351,9 +352,11 @@ class FinGPTHarnessOrchestrator:
         harness_id: str,
         *,
         model: str | None = None,
+        reasoning_effort: str | None = None,
         require_ready: bool = False,
     ) -> dict[str, Any]:
         cleaned = str(harness_id or "").strip()
+        clean_effort = normalize_reasoning_effort(reasoning_effort)
         if not cleaned:
             raise HarnessRuntimeError("请指定外置 Harness", "invalid_harness_id", 422)
         if is_builtin_engine_id(cleaned):
@@ -376,7 +379,15 @@ class FinGPTHarnessOrchestrator:
             getter = getattr(self.harness_registry, "get_harness", None)
             if callable(resolver):
                 try:
-                    resolved = resolver(cleaned, model=model, require_ready=require_ready)
+                    try:
+                        resolved = resolver(
+                            cleaned,
+                            model=model,
+                            reasoning_effort=clean_effort,
+                            require_ready=require_ready,
+                        )
+                    except TypeError:
+                        resolved = resolver(cleaned, model=model, require_ready=require_ready)
                     spec_dict = self._coerce_spec(resolved)
                 except Exception as exc:
                     if isinstance(exc, HarnessRuntimeError):
@@ -428,12 +439,34 @@ class FinGPTHarnessOrchestrator:
                     503,
                 )
 
-        effective_model = (
-            str(model).strip()
-            if isinstance(model, str) and model.strip()
-            else str(spec_dict.get("model") or spec_dict.get("default_model") or "").strip()
-        )
+        spec_model = str(spec_dict.get("model") or "").strip()
+        spec_effort = normalize_reasoning_effort(spec_dict.get("reasoning_effort"))
+        effective_effort = spec_effort or clean_effort
+        if spec_model:
+            effective_model = spec_model
+        elif isinstance(model, str) and model.strip():
+            effective_model = model.strip()
+        else:
+            effective_model = str(spec_dict.get("default_model") or "").strip()
+
+        # If model_entries defines explicit per-level model_id (e.g. agy variants) and resolver
+        # did not already map it, map (base_model, reasoning_effort) -> variant model_id.
+        if effective_model and effective_effort:
+            for entry in spec_dict.get("model_entries") or []:
+                if not isinstance(entry, dict) or entry.get("id") != effective_model:
+                    continue
+                for level in entry.get("reasoning_levels") or []:
+                    if (
+                        isinstance(level, dict)
+                        and normalize_reasoning_effort(level.get("id")) == effective_effort
+                        and isinstance(level.get("model_id"), str)
+                        and level["model_id"].strip()
+                    ):
+                        effective_model = level["model_id"].strip()
+                        break
+
         spec_dict["effective_model"] = effective_model
+        spec_dict["effective_reasoning_effort"] = effective_effort
         return spec_dict
 
     @staticmethod
@@ -517,6 +550,7 @@ class FinGPTHarnessOrchestrator:
         *,
         harness_id: str,
         model: str | None = None,
+        reasoning_effort: str | None = None,
         mode: str = "quick",
         title: str | None = None,
         as_of: str | None = None,
@@ -524,7 +558,12 @@ class FinGPTHarnessOrchestrator:
         self._check_access()
         if mode not in VALID_MODES:
             raise HarnessRuntimeError(f"不支持的研究模式：{mode}", "invalid_research_mode", 422)
-        spec = self._resolve_harness_spec(harness_id, model=model, require_ready=False)
+        spec = self._resolve_harness_spec(
+            harness_id,
+            model=model,
+            reasoning_effort=reasoning_effort,
+            require_ready=False,
+        )
         clean_title = (title or "外置 Harness 研究").strip()[:120] or "外置 Harness 研究"
         row = self.store.create("fingpt", clean_title)
         now = time.time()
@@ -536,6 +575,7 @@ class FinGPTHarnessOrchestrator:
             harness_id=spec["id"],
             harness_name=spec.get("name") or spec["id"],
             model=spec["effective_model"],
+            reasoning_effort=spec["effective_reasoning_effort"],
             research_mode=mode,
             harness_mode=mode,
             as_of=as_of,
@@ -552,6 +592,7 @@ class FinGPTHarnessOrchestrator:
             session_id=sid,
             harness_id=spec["id"],
             model=spec["effective_model"],
+            reasoning_effort=spec["effective_reasoning_effort"],
             mode=mode,
         )
         return project_session_detail(row, ledger, ws.list_files(), active_turn_id=None)
@@ -562,6 +603,7 @@ class FinGPTHarnessOrchestrator:
         *,
         harness_id: str,
         model: str | None = None,
+        reasoning_effort: str | None = None,
         mode: str | None = None,
     ) -> dict[str, Any]:
         """Instant millisecond session harness/model switch; never scans history or blocks on other sessions."""
@@ -569,11 +611,17 @@ class FinGPTHarnessOrchestrator:
         row = self._assert_external_session_row(sid)
         if mode is not None and mode not in VALID_MODES:
             raise HarnessRuntimeError(f"不支持的研究模式：{mode}", "invalid_research_mode", 422)
-        spec = self._resolve_harness_spec(harness_id, model=model, require_ready=False)
+        spec = self._resolve_harness_spec(
+            harness_id,
+            model=model,
+            reasoning_effort=reasoning_effort,
+            require_ready=False,
+        )
 
         row["harness_id"] = spec["id"]
         row["harness_name"] = spec.get("name") or spec["id"]
         row["model"] = spec["effective_model"]
+        row["reasoning_effort"] = spec["effective_reasoning_effort"]
         if mode is not None:
             row["research_mode"] = mode
             row["harness_mode"] = mode
@@ -585,10 +633,17 @@ class FinGPTHarnessOrchestrator:
             getattr(self.harness_registry, "set_preference", None)
         ):
             try:
-                self.harness_registry.set_preference(
-                    spec["id"],
-                    model=spec["effective_model"] or None,
-                )
+                try:
+                    self.harness_registry.set_preference(
+                        spec["id"],
+                        model=spec["effective_model"] or None,
+                        reasoning_effort=spec["effective_reasoning_effort"],
+                    )
+                except TypeError:
+                    self.harness_registry.set_preference(
+                        spec["id"],
+                        model=spec["effective_model"] or None,
+                    )
             except Exception as exc:  # noqa: BLE001 - preference sync must not block session switch
                 log.warning(
                     "fingpt_harness_preference_sync_failed",
@@ -601,6 +656,7 @@ class FinGPTHarnessOrchestrator:
             session_id=sid,
             harness_id=spec["id"],
             model=spec["effective_model"],
+            reasoning_effort=spec["effective_reasoning_effort"],
             mode=row.get("research_mode"),
         )
         return self._publish_snapshot(sid)
@@ -685,6 +741,7 @@ class FinGPTHarnessOrchestrator:
         prompt: str,
         harness_id: str | None = None,
         model: str | None = None,
+        reasoning_effort: str | None = None,
         mode: str | None = None,
         as_of: str | None = None,
         include_work_notes: bool = False,
@@ -709,7 +766,15 @@ class FinGPTHarnessOrchestrator:
 
         target_harness_id = harness_id or row.get("harness_id") or ""
         target_model = model if model is not None else row.get("model")
-        spec = self._resolve_harness_spec(target_harness_id, model=target_model, require_ready=True)
+        target_effort = (
+            reasoning_effort if reasoning_effort is not None else row.get("reasoning_effort")
+        )
+        spec = self._resolve_harness_spec(
+            target_harness_id,
+            model=target_model,
+            reasoning_effort=target_effort,
+            require_ready=True,
+        )
         policy = mode_permission_policy(effective_mode)
         adapter = self._adapter_factory(spec)
 
@@ -717,6 +782,7 @@ class FinGPTHarnessOrchestrator:
         row["harness_id"] = spec["id"]
         row["harness_name"] = spec.get("name") or spec["id"]
         row["model"] = spec["effective_model"]
+        row["reasoning_effort"] = spec["effective_reasoning_effort"]
         row["research_mode"] = effective_mode
         row["harness_mode"] = effective_mode
         if as_of is not None:
@@ -791,6 +857,7 @@ class FinGPTHarnessOrchestrator:
             harness_id=spec["id"],
             harness_name=spec.get("name") or spec["id"],
             model=spec["effective_model"],
+            reasoning_effort=spec["effective_reasoning_effort"],
             mode=effective_mode,
             status="running",
             resumed_native=resumed_native,
@@ -835,6 +902,7 @@ class FinGPTHarnessOrchestrator:
             harness_name=spec.get("name") or spec["id"],
             adapter_type=spec["adapter_type"],
             model=spec["effective_model"],
+            reasoning_effort=spec["effective_reasoning_effort"],
             mode=effective_mode,
             prompt=composed_prompt,
             system_instructions=system_instructions,
