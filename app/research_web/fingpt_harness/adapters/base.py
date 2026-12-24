@@ -84,6 +84,11 @@ class AdapterContext:
     model_flag: str = "--model"
     endpoint_url: str = ""
     transport: str = "cli"
+    preferred_transport: str = "auto"
+    effective_transport: str = "cli"
+    acp_command: str = ""
+    acp_args: list[str] = field(default_factory=list)
+    resolved_acp_command: str = ""
     headers: dict[str, str] = field(default_factory=dict)
     auth_token: str | None = None
     timeout_seconds: float = 600.0

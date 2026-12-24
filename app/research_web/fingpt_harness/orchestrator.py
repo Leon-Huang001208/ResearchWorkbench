@@ -16,7 +16,15 @@ from core.observability import get_logger
 
 from ..store import Store
 from ..tenant_policy import local_data_bridge_required
-from .adapters import AdapterContext, HarnessAdapter, get_adapter, resolve_binary
+from .adapters import (
+    AcpAdapter,
+    AcpHandshakeError,
+    AcpProcessPool,
+    AdapterContext,
+    HarnessAdapter,
+    get_adapter,
+    resolve_binary,
+)
 from .events import (
     BUILTIN_ENGINE_IDS,
     SESSION_FAMILY_EXTERNAL,
@@ -82,6 +90,10 @@ _DEFAULT_FALLBACK_HARNESSES: dict[str, dict[str, Any]] = {
         "fingpt_supported": True,
         "command": "agy",
         "args": ["-p", "--output-format", "stream-json"],
+        "supports_acp": True,
+        "acp_command": "agy",
+        "acp_args": ["acp"],
+        "preferred_transport": "auto",
         "input_mode": "stdin",
         "default_model": "",
         "models": [],
@@ -114,6 +126,10 @@ _DEFAULT_FALLBACK_HARNESSES: dict[str, dict[str, Any]] = {
         "fingpt_supported": True,
         "command": "opencode",
         "args": ["run", "{prompt}"],
+        "supports_acp": True,
+        "acp_command": "opencode",
+        "acp_args": ["acp"],
+        "preferred_transport": "auto",
         "input_mode": "arg",
         "default_model": "",
         "models": [],
@@ -144,6 +160,10 @@ _DEFAULT_FALLBACK_HARNESSES: dict[str, dict[str, Any]] = {
         "fingpt_supported": True,
         "command": "hermes-agent",
         "args": ["-q", "{prompt}"],
+        "supports_acp": True,
+        "acp_command": "hermes-acp",
+        "acp_args": [],
+        "preferred_transport": "auto",
         "input_mode": "arg",
         "default_model": "",
         "models": [],
@@ -331,6 +351,7 @@ class FinGPTHarnessOrchestrator:
         self.service_only = service_only
         self.stop_grace_seconds = stop_grace_seconds
         self.ledgers = SessionLedgerStore()
+        self.acp_pool = AcpProcessPool()
         self._active_turns: dict[str, _ActiveTurn] = {}
         self._subscribers: dict[str, set[asyncio.Queue[tuple[str, dict[str, Any]]]]] = {}
 
@@ -467,6 +488,33 @@ class FinGPTHarnessOrchestrator:
 
         spec_dict["effective_model"] = effective_model
         spec_dict["effective_reasoning_effort"] = effective_effort
+
+        preferred_transport = str(spec_dict.get("preferred_transport") or "auto").strip().lower()
+        acp_command = str(spec_dict.get("acp_command") or "").strip()
+        resolved_acp = str(spec_dict.get("resolved_acp_command") or "").strip()
+        if not resolved_acp and acp_command:
+            resolved_acp = resolve_binary(acp_command) or ""
+        supports_acp = bool(spec_dict.get("supports_acp") or acp_command)
+        explicit_effective = str(spec_dict.get("effective_transport") or "").strip().lower()
+        if explicit_effective in {"acp", "cli", "http", "ws"}:
+            effective_transport = explicit_effective
+        elif preferred_transport == "acp" or (
+            preferred_transport == "auto" and supports_acp and resolved_acp
+        ):
+            effective_transport = "acp"
+        elif str(spec_dict.get("transport") or "").lower() == "http" or (
+            spec_dict.get("endpoint_url") and not spec_dict.get("command")
+        ):
+            effective_transport = "http"
+        else:
+            effective_transport = "cli"
+
+        spec_dict["supports_acp"] = supports_acp
+        spec_dict["acp_command"] = acp_command
+        spec_dict["acp_args"] = list(spec_dict.get("acp_args") or [])
+        spec_dict["resolved_acp_command"] = resolved_acp
+        spec_dict["preferred_transport"] = preferred_transport
+        spec_dict["effective_transport"] = effective_transport
         return spec_dict
 
     @staticmethod
@@ -776,7 +824,17 @@ class FinGPTHarnessOrchestrator:
             require_ready=True,
         )
         policy = mode_permission_policy(effective_mode)
-        adapter = self._adapter_factory(spec)
+        effective_transport = str(spec.get("effective_transport") or "cli").lower()
+        preferred_transport = str(spec.get("preferred_transport") or "auto").lower()
+        fallback_adapter: HarnessAdapter | None = None
+        if effective_transport == "acp":
+            adapter: HarnessAdapter = AcpAdapter(pool=self.acp_pool)
+            transport_used = "acp"
+            if preferred_transport == "auto":
+                fallback_adapter = self._adapter_factory(spec)
+        else:
+            adapter = self._adapter_factory(spec)
+            transport_used = "http" if effective_transport == "http" else "cli"
 
         # Update session active binding immediately.
         row["harness_id"] = spec["id"]
@@ -807,14 +865,21 @@ class FinGPTHarnessOrchestrator:
         native_map = ledger.get("native_sessions") or {}
         candidate_native_id = native_map.get(spec["id"])
         has_prior_turns = bool(ledger.get("turns"))
+        acp_pool_alive = transport_used == "acp" and self.acp_pool.has_alive((sid, spec["id"]))
 
         if (
             last_harness_id == spec["id"]
-            and isinstance(candidate_native_id, str)
-            and candidate_native_id.strip()
+            and (
+                acp_pool_alive
+                or (isinstance(candidate_native_id, str) and candidate_native_id.strip())
+            )
             and adapter.supports_native_resume
         ):
-            resume_session_id: str | None = candidate_native_id.strip()
+            resume_session_id: str | None = (
+                candidate_native_id.strip()
+                if isinstance(candidate_native_id, str) and candidate_native_id.strip()
+                else None
+            )
             resumed_native = True
             handoff_applied = False
             composed_prompt = clean_prompt
@@ -858,6 +923,7 @@ class FinGPTHarnessOrchestrator:
             harness_name=spec.get("name") or spec["id"],
             model=spec["effective_model"],
             reasoning_effort=spec["effective_reasoning_effort"],
+            transport_used=transport_used,
             mode=effective_mode,
             status="running",
             resumed_native=resumed_native,
@@ -921,6 +987,11 @@ class FinGPTHarnessOrchestrator:
             ),
             endpoint_url=str(spec.get("endpoint_url") or ""),
             transport=str(spec.get("transport") or "cli"),
+            preferred_transport=preferred_transport,
+            effective_transport=effective_transport,
+            acp_command=str(spec.get("acp_command") or ""),
+            acp_args=list(spec.get("acp_args") or []),
+            resolved_acp_command=str(spec.get("resolved_acp_command") or ""),
             headers=dict(spec.get("headers") or {}),
             auth_token=spec.get("auth_token"),
             timeout_seconds=float(spec.get("timeout_seconds") or 600.0),
@@ -928,7 +999,14 @@ class FinGPTHarnessOrchestrator:
         )
 
         task = asyncio.create_task(
-            self._run_turn(sid, turn_id, adapter, ctx, turn_meta),
+            self._run_turn(
+                sid,
+                turn_id,
+                adapter,
+                ctx,
+                turn_meta,
+                fallback_adapter=fallback_adapter,
+            ),
             name=f"fingpt-harness-{sid[:8]}-{turn_id}",
         )
         self._active_turns[sid] = _ActiveTurn(
@@ -965,6 +1043,8 @@ class FinGPTHarnessOrchestrator:
         adapter: HarnessAdapter,
         ctx: AdapterContext,
         turn_meta: dict[str, Any],
+        *,
+        fallback_adapter: HarnessAdapter | None = None,
     ) -> None:
         session_root = self.store.directory(sid)
         ws = self._workspace(sid)
@@ -978,6 +1058,7 @@ class FinGPTHarnessOrchestrator:
         had_error = False
         error_message: str | None = None
         final_status = "completed"
+        emitted_visible_output = False
 
         def _assistant_msg() -> dict[str, Any] | None:
             for msg in reversed(ledger["messages"]):
@@ -1001,8 +1082,9 @@ class FinGPTHarnessOrchestrator:
             for item in changed:
                 self._publish(sid, "workspace_file", item)
 
-        try:
-            async for ev in adapter.stream_turn(ctx):
+        async def _consume(active_adapter: HarnessAdapter) -> None:
+            nonlocal last_persist, final_answer_override, token_usage, had_error, error_message, emitted_visible_output
+            async for ev in active_adapter.stream_turn(ctx):
                 kind = ev.kind
                 data = ev.data
 
@@ -1014,6 +1096,7 @@ class FinGPTHarnessOrchestrator:
                 elif kind == "plan":
                     items = normalize_plan_items(data.get("items"), turn_id=turn_id)
                     if items:
+                        emitted_visible_output = True
                         # Keep prior turns' plans untouched; replace current turn's plan snapshot.
                         ledger["plan"] = [
                             p for p in ledger.get("plan", []) if p.get("turn_id") != turn_id
@@ -1023,6 +1106,7 @@ class FinGPTHarnessOrchestrator:
                         self._publish_snapshot(sid)
 
                 elif kind in {"thinking", "thinking_delta"}:
+                    emitted_visible_output = True
                     step = upsert_step(
                         ledger,
                         step_id=str(data.get("id") or f"thinking-{turn_id}"),
@@ -1039,6 +1123,7 @@ class FinGPTHarnessOrchestrator:
                     self._publish(sid, "thinking", copy.deepcopy(step))
 
                 elif kind == "tool_call":
+                    emitted_visible_output = True
                     tool_name = str(data.get("tool_name") or "tool")
                     step = upsert_step(
                         ledger,
@@ -1053,6 +1138,7 @@ class FinGPTHarnessOrchestrator:
                     self._publish(sid, "tool_call", copy.deepcopy(step))
 
                 elif kind == "tool_result":
+                    emitted_visible_output = True
                     tool_name = str(data.get("tool_name") or "tool")
                     result_val = data.get("result")
                     extracted = extract_sources_from_tool_result(
@@ -1094,6 +1180,7 @@ class FinGPTHarnessOrchestrator:
                     self._publish_snapshot(sid)
 
                 elif kind == "source":
+                    emitted_visible_output = True
                     src = append_source(
                         ledger,
                         turn_id=turn_id,
@@ -1116,6 +1203,7 @@ class FinGPTHarnessOrchestrator:
                 elif kind == "answer_delta":
                     chunk = str(data.get("text") or "")
                     if chunk:
+                        emitted_visible_output = True
                         answer_chunks.append(chunk)
                         msg = _assistant_msg()
                         if msg is not None:
@@ -1125,6 +1213,7 @@ class FinGPTHarnessOrchestrator:
                 elif kind == "answer_final":
                     text = str(data.get("text") or "")
                     if text:
+                        emitted_visible_output = True
                         final_answer_override = text
                         msg = _assistant_msg()
                         if msg is not None:
@@ -1163,6 +1252,32 @@ class FinGPTHarnessOrchestrator:
                 if now_mono - last_persist >= 0.3:
                     self.ledgers.save(sid, session_root, ledger)
                     last_persist = now_mono
+
+        try:
+            try:
+                await _consume(adapter)
+            except AcpHandshakeError as exc:
+                if (
+                    fallback_adapter is not None
+                    and ctx.preferred_transport == "auto"
+                    and not emitted_visible_output
+                ):
+                    log.warning(
+                        "fingpt_acp_fallback_to_cli",
+                        session_id=sid,
+                        turn_id=turn_id,
+                        harness_id=ctx.harness_id,
+                        reason=str(exc)[:300],
+                    )
+                    turn_meta["transport_used"] = "cli"
+                    _update_turn_record()
+                    self._publish(sid, "turn_meta", copy.deepcopy(turn_meta))
+                    active_ref = self._active_turns.get(sid)
+                    if active_ref is not None:
+                        active_ref.adapter = fallback_adapter
+                    await _consume(fallback_adapter)
+                else:
+                    raise
 
             active_ref = self._active_turns.get(sid)
             if active_ref is not None and active_ref.cancel_requested:
@@ -1327,3 +1442,4 @@ class FinGPTHarnessOrchestrator:
         if running:
             await asyncio.gather(*(item.task for item in running), return_exceptions=True)
         self._active_turns.clear()
+        await self.acp_pool.close_all()

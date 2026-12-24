@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .acp import AcpAdapter, AcpHandshakeError, AcpProcessPool
 from .antigravity import AntigravityAdapter
 from .base import AdapterContext, HarnessAdapter, resolve_binary, terminate_process_group
 from .claude_code import ClaudeCodeAdapter
@@ -12,6 +13,7 @@ from .external_dsh import ExternalDSHAdapter
 from .generic_cli import GenericCLIAdapter
 
 ADAPTER_CLASSES: dict[str, type[HarnessAdapter]] = {
+    "acp": AcpAdapter,
     "codex": CodexAdapter,
     "claude_code": ClaudeCodeAdapter,
     "claude": ClaudeCodeAdapter,
@@ -50,6 +52,9 @@ def get_adapter(adapter_type_or_spec: str | dict[str, Any]) -> HarnessAdapter:
 
 __all__ = [
     "ADAPTER_CLASSES",
+    "AcpAdapter",
+    "AcpHandshakeError",
+    "AcpProcessPool",
     "AdapterContext",
     "AntigravityAdapter",
     "ClaudeCodeAdapter",

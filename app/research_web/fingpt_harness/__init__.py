@@ -2,6 +2,9 @@
 
 from .adapters import (
     ADAPTER_CLASSES,
+    AcpAdapter,
+    AcpHandshakeError,
+    AcpProcessPool,
     AdapterContext,
     AntigravityAdapter,
     ClaudeCodeAdapter,
@@ -56,6 +59,9 @@ __all__ = [
     "SESSION_FAMILY_BUILTIN",
     "SESSION_FAMILY_EXTERNAL",
     "VALID_MODES",
+    "AcpAdapter",
+    "AcpHandshakeError",
+    "AcpProcessPool",
     "AdapterContext",
     "AdapterEvent",
     "AntigravityAdapter",
