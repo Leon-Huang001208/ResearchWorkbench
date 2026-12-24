@@ -154,13 +154,20 @@ export function resolveSessionFamily(detail) {
 }
 
 export function emptyHarnessesCatalog() {
-  return { allowed: false, access_allowed: false, items: [], preference: null };
+  return { allowed: false, access_allowed: false, legacy_engines_enabled: true, items: [], preference: null };
 }
 
 export function applyHarnessesCatalog({ catalog, state, data, loadCatalog }) {
   const allowed = data?.allowed !== false && data?.access_allowed !== false;
   catalog.harnesses = allowed
-    ? { ...data, allowed: true, access_allowed: true, items: asArray(data?.items), preference: data?.preference || null }
+    ? {
+        ...data,
+        allowed: true,
+        access_allowed: true,
+        legacy_engines_enabled: data?.legacy_engines_enabled !== false,
+        items: asArray(data?.items),
+        preference: data?.preference || null,
+      }
     : emptyHarnessesCatalog();
   if (allowed && !state.route.sessionId && state.selectedHarnessId === undefined) {
     const pref = data?.preference || {};
@@ -277,6 +284,7 @@ function providerShortLabel(item) {
 export function buildHarnessPickerData({ catalog = {}, state = {}, detail = null, page = 'fingpt', modelOptions = [] } = {}) {
   if (page !== 'fingpt' || !harnessesAuthorized(catalog)) return null;
   const sessionFamily = resolveSessionFamily(detail);
+  const legacyEnginesEnabled = catalog?.harnesses?.legacy_engines_enabled !== false;
   const externalDisabled = sessionFamily === 'builtin';
   const builtinDisabled = sessionFamily === 'external_harness';
   const harnessItems = asArray(catalog.harnesses.items).filter(isHarnessAllowedForFinGPT);
@@ -382,14 +390,17 @@ export function buildHarnessPickerData({ catalog = {}, state = {}, detail = null
     });
   }
 
-  const builtinOptions = asArray(modelOptions)
-    .filter((opt) => opt.family === 'builtin')
-    .map((opt) => ({
-      value: opt.value,
-      label: opt.label,
-      disabled: Boolean(opt.disabled || builtinDisabled),
-      disabledReason: opt.disabledReason || (builtinDisabled ? EXTERNAL_TO_BUILTIN_TOOLTIP : undefined),
-    }));
+  const builtinOptions =
+    legacyEnginesEnabled || sessionFamily === 'builtin'
+      ? asArray(modelOptions)
+          .filter((opt) => opt.family === 'builtin')
+          .map((opt) => ({
+            value: opt.value,
+            label: opt.label,
+            disabled: Boolean(opt.disabled || builtinDisabled),
+            disabledReason: opt.disabledReason || (builtinDisabled ? EXTERNAL_TO_BUILTIN_TOOLTIP : undefined),
+          }))
+      : [];
 
   // Resolve concise trigger summary
   let activeProvider = providers.find((p) => p.id === activeHarnessId) || null;
@@ -419,6 +430,7 @@ export function buildHarnessPickerData({ catalog = {}, state = {}, detail = null
 
   return {
     sessionFamily,
+    legacyEnginesEnabled,
     externalDisabled,
     builtinDisabled,
     providers,
@@ -529,6 +541,7 @@ export function buildGroupedComposerModelOptions({ catalog = {}, state = {}, det
   }
 
   const modelOptions = [];
+  const legacyEnginesEnabled = catalog?.harnesses?.legacy_engines_enabled !== false;
   const externalDisabled = sessionFamily === 'builtin';
   const builtinDisabled = sessionFamily === 'external_harness';
 
@@ -603,7 +616,8 @@ export function buildGroupedComposerModelOptions({ catalog = {}, state = {}, det
       modelOptions.find((opt) => opt.family === 'external_harness' && opt.harnessId === desiredHarnessId) || null;
   }
 
-  // Group 2: Legacy Built-in (Transitional)
+  // Group 2: Legacy Built-in (Transitional — omitted when legacy_engines_enabled === false on non-legacy sessions)
+  const includeLegacyBuiltins = legacyEnginesEnabled || sessionFamily === 'builtin';
   const activeProfile =
     profiles.find(
       (item) =>
@@ -638,39 +652,41 @@ export function buildGroupedComposerModelOptions({ catalog = {}, state = {}, det
     disabledReason: builtinDisabled ? EXTERNAL_TO_BUILTIN_TOOLTIP : undefined,
     family: 'builtin',
   };
-  modelOptions.push(alphaOption, dshOption);
+  if (includeLegacyBuiltins) {
+    modelOptions.push(alphaOption, dshOption);
 
-  // Also include additional built-in model profiles so users on built-in sessions can switch models
-  for (const item of profiles) {
-    if (activeProfile && item.id === activeProfile.id) continue;
-    const needsKey = item.credential_required !== false && item.credential_mode !== 'none';
-    const credReason = item.uncertain
-      ? '提交结果未知'
-      : !needsKey || item.credential_configured === true
-        ? ''
-        : item.credential_configured === false
-          ? '未配置凭据'
-          : '凭据状态未知';
-    const disabledReason = builtinDisabled ? EXTERNAL_TO_BUILTIN_TOOLTIP : credReason || undefined;
-    const option = {
-      value: encodeBuiltinModelValue({ engine: activeEngine, profileId: item.id, model: item.model }),
-      group: BUILTIN_LEGACY_GROUP_LABEL,
-      label: credReason ? `内置 ${item.model} · ${item.name || item.provider}（${credReason}）` : `内置 ${item.model} · ${item.name || item.provider}`,
-      disabled: Boolean(disabledReason),
-      disabledReason,
-      family: 'builtin',
-    };
-    modelOptions.push(option);
+    // Also include additional built-in model profiles so users on built-in sessions can switch models
+    for (const item of profiles) {
+      if (activeProfile && item.id === activeProfile.id) continue;
+      const needsKey = item.credential_required !== false && item.credential_mode !== 'none';
+      const credReason = item.uncertain
+        ? '提交结果未知'
+        : !needsKey || item.credential_configured === true
+          ? ''
+          : item.credential_configured === false
+            ? '未配置凭据'
+            : '凭据状态未知';
+      const disabledReason = builtinDisabled ? EXTERNAL_TO_BUILTIN_TOOLTIP : credReason || undefined;
+      const option = {
+        value: encodeBuiltinModelValue({ engine: activeEngine, profileId: item.id, model: item.model }),
+        group: BUILTIN_LEGACY_GROUP_LABEL,
+        label: credReason ? `内置 ${item.model} · ${item.name || item.provider}（${credReason}）` : `内置 ${item.model} · ${item.name || item.provider}`,
+        disabled: Boolean(disabledReason),
+        disabledReason,
+        family: 'builtin',
+      };
+      modelOptions.push(option);
+    }
   }
 
   if (!matchedOption) {
-    if (sessionFamily === 'builtin' || state?.selectedHarnessId === '') {
+    if (includeLegacyBuiltins && (sessionFamily === 'builtin' || state?.selectedHarnessId === '')) {
       matchedOption = activeEngine === 'dsh' ? dshOption : alphaOption;
     } else {
       matchedOption =
         modelOptions.find((opt) => opt.family === 'external_harness' && opt.meta === 'ready') ||
         modelOptions.find((opt) => opt.family === 'external_harness') ||
-        alphaOption;
+        (includeLegacyBuiltins ? alphaOption : null);
     }
   }
 
@@ -679,6 +695,7 @@ export function buildGroupedComposerModelOptions({ catalog = {}, state = {}, det
     modelOptions,
     sessionFamily,
     harnessesAllowed: true,
+    legacyEnginesEnabled,
   };
 }
 
@@ -978,8 +995,18 @@ export function applyHarnessEvent(detail, eventType, payload) {
   if (eventType === 'snapshot') return payload;
   if (!detail) return detail;
 
+  const incomingSeq =
+    typeof payload.seq === 'number' && Number.isFinite(payload.seq) && payload.seq > 0
+      ? Math.trunc(payload.seq)
+      : 0;
+  const currentSeq = Number(detail.last_event_seq) || 0;
+  if (incomingSeq > 0 && incomingSeq <= currentSeq) {
+    return detail;
+  }
+
   const next = {
     ...detail,
+    ...(incomingSeq > 0 ? { last_event_seq: incomingSeq } : {}),
     messages: [...asArray(detail.messages)],
     plan: [...asArray(detail.plan)],
     sources: [...asArray(detail.sources)],
@@ -1018,10 +1045,21 @@ export function applyHarnessEvent(detail, eventType, payload) {
     return next;
   }
 
-  if (eventType === 'tool_call' || eventType === 'thinking' || eventType === 'step') {
+  if (eventType === 'tool_call' || eventType === 'thinking' || eventType === 'step' || eventType === 'steered') {
     const step = {
       ...payload,
-      kind: payload.kind || (eventType === 'thinking' ? 'thinking' : eventType === 'tool_call' ? 'tool_call' : 'step'),
+      kind:
+        payload.kind ||
+        (eventType === 'thinking'
+          ? 'thinking'
+          : eventType === 'tool_call'
+            ? 'tool_call'
+            : 'step'),
+      title:
+        payload.title ||
+        (eventType === 'steered' ? '研究方向已纠偏' : payload.tool_name || '执行步骤'),
+      summary: payload.summary || (eventType === 'steered' ? safeText(payload.instruction) : undefined),
+      status: payload.status || 'completed',
       turn_id: payload.turn_id || next.active_turn_id,
     };
     const idx = step.id ? next.steps.findIndex((s) => s.id === step.id) : -1;
@@ -1053,9 +1091,10 @@ export function applyHarnessEvent(detail, eventType, payload) {
     return next;
   }
 
-  if (eventType === 'turn_meta' || eventType === 'turn_end') {
+  if (eventType === 'turn_meta' || eventType === 'turn_end' || eventType === 'done' || eventType === 'cancelled') {
     const meta = payload.turn_meta || payload;
     const turnId = safeText(meta.turn_id || payload.turn_id || next.active_turn_id);
+    const isTerminal = eventType === 'turn_end' || eventType === 'done' || eventType === 'cancelled';
     if (turnId) {
       const tIdx = next.turns.findIndex((t) => t.turn_id === turnId);
       if (tIdx >= 0) next.turns[tIdx] = { ...next.turns[tIdx], ...meta };
@@ -1066,12 +1105,12 @@ export function applyHarnessEvent(detail, eventType, payload) {
         next.messages[mIdx] = {
           ...next.messages[mIdx],
           turn_meta: { ...(next.messages[mIdx].turn_meta || {}), ...meta },
-          streaming: eventType === 'turn_end' ? false : next.messages[mIdx].streaming,
+          streaming: isTerminal ? false : next.messages[mIdx].streaming,
         };
       }
     }
-    if (eventType === 'turn_end') {
-      next.status = safeText(payload.status || meta.status || 'completed');
+    if (isTerminal) {
+      next.status = safeText(payload.status || meta.status || (eventType === 'cancelled' ? 'cancelled' : 'completed'));
       next.active_turn_id = null;
       next.can_cancel = false;
     }
@@ -1271,6 +1310,18 @@ function projectTurnMeta(raw, fallbackDetail) {
 }
 
 function projectWorkspaceFileItem(f) {
+  const rawLineage = f.lineage && typeof f.lineage === 'object' ? f.lineage : null;
+  const scriptPath = safeText(rawLineage?.script_path || rawLineage?.scriptPath).trim();
+  const dataPaths = asArray(rawLineage?.data_paths || rawLineage?.dataPaths)
+    .map((p) => safeText(p).trim())
+    .filter(Boolean);
+  const lineage =
+    scriptPath || dataPaths.length
+      ? {
+          ...(scriptPath ? { scriptPath } : {}),
+          ...(dataPaths.length ? { dataPaths } : {}),
+        }
+      : undefined;
   return {
     path: safeText(f.path || f.name),
     name: safeText(f.name || f.path),
@@ -1286,6 +1337,7 @@ function projectWorkspaceFileItem(f) {
     version: safeText(f.version || ''),
     sha256: safeText(f.sha256 || ''),
     title: safeText(f.title || f.name || f.path),
+    ...(lineage ? { lineage } : {}),
   };
 }
 
@@ -1510,6 +1562,8 @@ export function projectHarnessSession(detail, answerFeedback) {
     qualitySummary,
     turns: rounds,
     current: latestRound,
+    lastEventSeq: Number(detail.last_event_seq) || 0,
+    activeTurnId: safeText(detail.active_turn_id || ''),
   };
 }
 
@@ -2216,5 +2270,328 @@ export function createFingptM3Client(apiBase = '/api/research/fingpt-harness', f
       });
       return parseJsonResponse(res, '生成定期跟踪预填参数失败');
     },
+
+    steerTurn(sessionId, opts = {}) {
+      return steerHarnessTurn(sessionId, { ...opts, apiBase: base, fetcher });
+    },
+
+    resumeStream(sessionId, opts = {}) {
+      return connectResumableHarnessStream(sessionId, { ...opts, apiBase: base, fetcher });
+    },
   };
+}
+
+const TERMINAL_SSE_EVENTS = new Set(['done', 'turn_end', 'cancelled', 'error']);
+
+/**
+ * Parse complete SSE event frames from a rolling text buffer.
+ * Returns `{ events, remainder }`.
+ */
+export function parseSseFrames(buffer) {
+  const normalized = safeText(buffer).replace(/\r\n/g, '\n');
+  const blocks = normalized.split('\n\n');
+  const remainder = blocks.pop() ?? '';
+  const events = [];
+  for (const block of blocks) {
+    if (!block.trim()) continue;
+    let eventType = 'message';
+    let idStr = '';
+    const dataLines = [];
+    for (const line of block.split('\n')) {
+      if (!line || line.startsWith(':')) continue;
+      const colonIdx = line.indexOf(':');
+      const field = colonIdx >= 0 ? line.slice(0, colonIdx).trim() : line.trim();
+      const val = colonIdx >= 0 ? line.slice(colonIdx + 1).replace(/^ /, '') : '';
+      if (field === 'event') eventType = val || 'message';
+      else if (field === 'id') idStr = val;
+      else if (field === 'data') dataLines.push(val);
+    }
+    if (!dataLines.length) continue;
+    const rawData = dataLines.join('\n');
+    let payload;
+    try {
+      payload = JSON.parse(rawData);
+    } catch {
+      payload = { text: rawData };
+    }
+    const seqCandidate = Number(payload?.seq ?? idStr);
+    const seq = Number.isFinite(seqCandidate) && seqCandidate > 0 ? Math.trunc(seqCandidate) : 0;
+    events.push({ eventType, payload, seq });
+  }
+  return { events, remainder };
+}
+
+async function consumeSseResponse(res, { lastSeq, onEvent, signal }) {
+  let currentSeq = Number(lastSeq) || 0;
+  let terminalEvent = null;
+
+  const dispatchFrame = (frame) => {
+    if (frame.seq > 0 && frame.seq <= currentSeq) return;
+    if (frame.seq > currentSeq) currentSeq = frame.seq;
+    onEvent?.(frame.eventType, frame.payload, frame.seq);
+    if (TERMINAL_SSE_EVENTS.has(frame.eventType)) {
+      terminalEvent = { eventType: frame.eventType, payload: frame.payload, lastSeq: currentSeq };
+    }
+  };
+
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    try {
+      while (true) {
+        if (signal?.aborted) break;
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += typeof value === 'string' ? value : decoder.decode(value, { stream: true });
+        const parsed = parseSseFrames(buffer);
+        buffer = parsed.remainder;
+        for (const frame of parsed.events) dispatchFrame(frame);
+        if (terminalEvent) break;
+      }
+      if (!signal?.aborted) {
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+          const tail = parseSseFrames(`${buffer}\n\n`);
+          for (const frame of tail.events) dispatchFrame(frame);
+        }
+      }
+    } finally {
+      try {
+        await reader.cancel();
+      } catch {
+        // Ignore reader cleanup errors on already-closed streams
+      }
+    }
+  } else if (typeof res.text === 'function') {
+    const rawText = await res.text();
+    const parsed = parseSseFrames(`${rawText}\n\n`);
+    for (const frame of parsed.events) dispatchFrame(frame);
+  }
+
+  return { lastSeq: currentSeq, terminalEvent };
+}
+
+/**
+ * Connect to `GET /api/research/fingpt-harness/sessions/{sid}/stream?after_seq=<N>`
+ * with automatic exponential-backoff reconnect & sequence deduplication.
+ */
+export function connectResumableHarnessStream(
+  sessionId,
+  {
+    afterSeq = 0,
+    turnId = '',
+    apiBase = '/api/research/fingpt-harness',
+    fetcher = globalThis.fetch,
+    onEvent = () => {},
+    onDone = () => {},
+    onError = () => {},
+    maxRetries = 4,
+    retryDelayMs = 800,
+    signal: externalSignal,
+  } = {},
+) {
+  const base = safeText(apiBase || '/api/research/fingpt-harness').replace(/\/+$/, '');
+  let lastSeq = Math.max(0, Number(afterSeq) || 0);
+  let closed = false;
+  let retryTimer = null;
+  let activeController = null;
+
+  const invokeFetch = (url, options = {}) => {
+    const fn = fetcher || globalThis.fetch;
+    if (typeof fn !== 'function') {
+      return Promise.reject(new Error('网络请求客户端不可用。'));
+    }
+    return fn === globalThis.fetch
+      ? globalThis.fetch(url, { credentials: 'same-origin', ...options })
+      : fn(url, { credentials: 'same-origin', ...options });
+  };
+
+  const close = () => {
+    closed = true;
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    activeController?.abort();
+    activeController = null;
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      closed = true;
+      return { close, getLastSeq: () => lastSeq };
+    }
+    externalSignal.addEventListener('abort', close, { once: true });
+  }
+
+  const runLoop = async (attempt = 0) => {
+    if (closed) return;
+    activeController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const params = new URLSearchParams();
+    params.set('after_seq', String(lastSeq));
+    if (turnId) params.set('turn_id', safeText(turnId));
+    const url = `${base}/sessions/${encodeURIComponent(sessionId)}/stream?${params.toString()}`;
+
+    try {
+      const res = await invokeFetch(url, {
+        method: 'GET',
+        headers: { Accept: 'text/event-stream' },
+        ...(activeController ? { signal: activeController.signal } : {}),
+      });
+      if (!res.ok) {
+        const err = new Error(`恢复流式会话失败（HTTP ${res.status}）`);
+        err.status = res.status;
+        if (res.status === 401 || res.status === 403 || res.status === 404) {
+          closed = true;
+          onError(err);
+          return;
+        }
+        throw err;
+      }
+
+      const result = await consumeSseResponse(res, {
+        lastSeq,
+        onEvent,
+        signal: activeController?.signal,
+      });
+      lastSeq = result.lastSeq;
+
+      if (closed) return;
+      if (result.terminalEvent) {
+        closed = true;
+        onDone(result.terminalEvent);
+        return;
+      }
+      // Stream closed prematurely without a terminal event -> reconnect from lastSeq
+      if (attempt < maxRetries) {
+        const delay = Math.max(0, retryDelayMs * (attempt + 1));
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          void runLoop(attempt + 1);
+        }, delay);
+        return;
+      }
+      onDone({ eventType: 'done', payload: {}, lastSeq });
+    } catch (err) {
+      if (closed || (err instanceof Error && err.name === 'AbortError')) return;
+      if (attempt < maxRetries) {
+        const delay = Math.max(0, retryDelayMs * (attempt + 1));
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          void runLoop(attempt + 1);
+        }, delay);
+        return;
+      }
+      closed = true;
+      onError(err);
+    }
+  };
+
+  void runLoop(0);
+  return { close, getLastSeq: () => lastSeq };
+}
+
+/**
+ * Send a mid-run steering instruction (`POST /api/research/fingpt-harness/sessions/{sid}/steer`)
+ * and consume the returned SSE continuation stream (auto-resuming via `/stream?after_seq=` on drop).
+ */
+export async function steerHarnessTurn(
+  sessionId,
+  {
+    instruction,
+    mode,
+    harnessId,
+    model,
+    reasoningEffort,
+    asOf,
+    selectedInputFiles,
+    apiBase = '/api/research/fingpt-harness',
+    fetcher = globalThis.fetch,
+    onEvent = () => {},
+    onDone = () => {},
+    signal,
+  } = {},
+) {
+  const cleanInstruction = safeText(instruction).trim();
+  if (!cleanInstruction) {
+    throw new Error('请输入纠偏或补充要求。');
+  }
+  const base = safeText(apiBase || '/api/research/fingpt-harness').replace(/\/+$/, '');
+  const fn = fetcher || globalThis.fetch;
+  if (typeof fn !== 'function') {
+    throw new Error('网络请求客户端不可用。');
+  }
+  const body = {
+    instruction: cleanInstruction,
+    ...(mode ? { mode } : {}),
+    ...(harnessId ? { harness_id: harnessId } : {}),
+    ...(model ? { model } : {}),
+    ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+    ...(asOf ? { as_of: asOf } : {}),
+    ...(Array.isArray(selectedInputFiles) ? { selected_input_files: selectedInputFiles } : {}),
+  };
+  const opts = {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      'X-Research-User-Action': '?1',
+    },
+    body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
+  };
+  const url = `${base}/sessions/${encodeURIComponent(sessionId)}/steer`;
+  const res = fn === globalThis.fetch ? await globalThis.fetch(url, opts) : await fn(url, opts);
+
+  if (!res.ok) {
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    const detail = data?.detail || data?.message || data?.error || `纠偏请求失败（HTTP ${res.status}）`;
+    const err = new Error(typeof detail === 'string' ? detail : `纠偏请求失败（HTTP ${res.status}）`);
+    err.status = res.status;
+    err.payload = data;
+    throw err;
+  }
+
+  const contentType = safeText(res.headers?.get?.('content-type') || '').toLowerCase();
+  if (contentType.includes('application/json') && typeof res.json === 'function') {
+    const data = await res.json();
+    const seq = Number(data?.last_event_seq ?? data?.seq ?? 0) || 0;
+    onDone({ eventType: 'done', payload: data || {}, lastSeq: seq });
+    return { lastSeq: seq, status: safeText(data?.status || 'completed') };
+  }
+
+  const result = await consumeSseResponse(res, { lastSeq: 0, onEvent, signal });
+  if (result.terminalEvent || signal?.aborted) {
+    if (result.terminalEvent) onDone(result.terminalEvent);
+    return {
+      lastSeq: result.lastSeq,
+      status: safeText(result.terminalEvent?.payload?.status || result.terminalEvent?.eventType || 'completed'),
+    };
+  }
+
+  // If the steer SSE stream dropped before terminal event, resume via GET /stream?after_seq=
+  return new Promise((resolve, reject) => {
+    connectResumableHarnessStream(sessionId, {
+      afterSeq: result.lastSeq,
+      apiBase: base,
+      fetcher: fn,
+      onEvent,
+      onDone: (finalEvt) => {
+        onDone(finalEvt);
+        resolve({
+          lastSeq: finalEvt?.lastSeq ?? result.lastSeq,
+          status: safeText(finalEvt?.payload?.status || finalEvt?.eventType || 'completed'),
+        });
+      },
+      onError: (err) => reject(err),
+      signal,
+    });
+  });
 }

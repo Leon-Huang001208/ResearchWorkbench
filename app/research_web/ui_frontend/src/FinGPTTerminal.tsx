@@ -3,7 +3,7 @@ import { takePrompt } from './terminal-handoff';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Badge, Button, GlassModal, notifyToast, SegmentedControl, Select } from './components';
 import { FinGPTModelPicker } from './FinGPTModelPicker';
-import { FinGPTResearchPanel } from './FinGPTResearchPanel';
+import { FinGPTFilePreviewModal, FinGPTResearchPanel } from './FinGPTResearchPanel';
 import { FinGPTMaterialModal } from './FinGPTMaterialModal';
 import { FinGPTHistorySidebar } from './FinGPTHistorySidebar';
 import { FinGPTExportModal } from './FinGPTExportModal';
@@ -11,7 +11,7 @@ import { linkifyTickersInMarkdown, parseInboundFinGPTParams, resolveFinGPTWorksp
 import { ShellIcon } from './icons';
 import { wordDocument } from './FinGPTWord';
 import { exportImage, exportName, printReport, reportTitle, type ResearchExport } from './FinGPTExport';
-import { SafeMarkdown, sanitizeHref } from './workspace-utils';
+import { SafeMarkdown, sanitizeHref, type SafeMarkdownFigureInfo } from './workspace-utils';
 import type { FinGPTWorkspaceProps } from './workspace-types';
 import type {
   AiNoteItem,
@@ -421,17 +421,195 @@ function groupedSources(sources:Source[],steps:Step[],agent:boolean,question:str
   return groups;
 }
 
-function Markdown({text,sources,open,sessionId}:{text:string;sources:Source[];open:(index:number)=>void;sessionId?:string}) {
+function parseStreamFrames(buffer: string) {
+  const normalized = buffer.replace(/\r\n/g, '\n');
+  const blocks = normalized.split('\n\n');
+  const remainder = blocks.pop() ?? '';
+  const events: Array<{ eventType: string; payload: Record<string, unknown>; seq: number }> = [];
+  for (const block of blocks) {
+    if (!block.trim()) continue;
+    let eventType = 'message';
+    let idStr = '';
+    const dataLines: string[] = [];
+    for (const line of block.split('\n')) {
+      if (!line || line.startsWith(':')) continue;
+      const idx = line.indexOf(':');
+      const field = idx >= 0 ? line.slice(0, idx).trim() : line.trim();
+      const val = idx >= 0 ? line.slice(idx + 1).replace(/^ /, '') : '';
+      if (field === 'event') eventType = val || 'message';
+      else if (field === 'id') idStr = val;
+      else if (field === 'data') dataLines.push(val);
+    }
+    if (!dataLines.length) continue;
+    const raw = dataLines.join('\n');
+    let payload: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(raw);
+      payload = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : { text: raw };
+    } catch {
+      payload = { text: raw };
+    }
+    const seqNum = Number(payload.seq ?? idStr);
+    const seq = Number.isFinite(seqNum) && seqNum > 0 ? Math.trunc(seqNum) : 0;
+    events.push({ eventType, payload, seq });
+  }
+  return { events, remainder };
+}
+
+const TERMINAL_STREAM_TYPES = new Set(['done', 'turn_end', 'cancelled', 'error']);
+
+async function consumeStreamBody(
+  res: Response,
+  opts: {
+    lastSeq: number;
+    onEvent?: (eventType: string, payload: Record<string, unknown>, seq: number) => void;
+    signal?: AbortSignal;
+  },
+) {
+  let currentSeq = opts.lastSeq;
+  let terminal: { eventType: string; payload: Record<string, unknown>; lastSeq: number } | null = null;
+  const emit = (frame: { eventType: string; payload: Record<string, unknown>; seq: number }) => {
+    if (frame.seq > 0 && frame.seq <= currentSeq) return;
+    if (frame.seq > currentSeq) currentSeq = frame.seq;
+    opts.onEvent?.(frame.eventType, frame.payload, frame.seq);
+    if (TERMINAL_STREAM_TYPES.has(frame.eventType)) {
+      terminal = { eventType: frame.eventType, payload: frame.payload, lastSeq: currentSeq };
+    }
+  };
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    try {
+      while (true) {
+        if (opts.signal?.aborted) break;
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += typeof value === 'string' ? value : decoder.decode(value, { stream: true });
+        const parsed = parseStreamFrames(buffer);
+        buffer = parsed.remainder;
+        for (const frame of parsed.events) emit(frame);
+        if (terminal) break;
+      }
+      if (!opts.signal?.aborted) {
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+          for (const frame of parseStreamFrames(`${buffer}\n\n`).events) emit(frame);
+        }
+      }
+    } finally {
+      try { await reader.cancel(); } catch { /* ignore */ }
+    }
+  } else if (typeof res.text === 'function') {
+    const raw = await res.text();
+    for (const frame of parseStreamFrames(`${raw}\n\n`).events) emit(frame);
+  }
+  return { lastSeq: currentSeq, terminal };
+}
+
+function buildWorkspaceFileLookup(
+  rawPath: string,
+  resolvedHref: string | undefined,
+  files: WorkspaceFile[],
+  sessionId?: string,
+): WorkspaceFile {
+  const normalized = rawPath.replace(/^\.\//, '');
+  const matched = files.find(
+    (f) => f.path === normalized || (resolvedHref && f.previewUrl === resolvedHref) || f.name === normalized.split('/').pop(),
+  );
+  if (matched) return matched;
+  const name = normalized.split('/').pop() || normalized;
+  const previewUrl = resolvedHref || resolveFinGPTWorkspaceHref(normalized, sessionId) || '';
+  return {
+    path: normalized,
+    name,
+    category: normalized.startsWith('uploads/') ? 'uploads' : normalized.startsWith('references/') ? 'references' : 'artifacts',
+    previewUrl,
+    downloadUrl: previewUrl ? `${previewUrl}${previewUrl.includes('?') ? '&' : '?'}download=1` : '',
+  };
+}
+
+function Markdown({
+  text,
+  sources,
+  open,
+  sessionId,
+  workspaceFiles,
+  onOpenAuditFile,
+}: {
+  text:string;
+  sources:Source[];
+  open:(index:number)=>void;
+  sessionId?:string;
+  workspaceFiles?:WorkspaceFile[];
+  onOpenAuditFile?:(file:WorkspaceFile)=>void;
+}) {
   const withCitations = text.replace(new RegExp(citationPattern.source+String.raw`(?!\()`, 'g'),(token:string,id:string)=>{
     const index = sources.findIndex((s,i)=>s.id===id || 'S'+sourceNumber(s,i)===id || (s.datasetId && 'dataset:'+s.datasetId===id));
     if(index<0)return token; const n=sourceNumber(sources[index],index);return '['+n+'](#fg-source-'+n+')';
   });
   const content = linkifyTickersInMarkdown(withCitations);
   const resolveWorkspace = (raw:string) => resolveFinGPTWorkspaceHref(raw, sessionId);
+  const allFiles = workspaceFiles || [];
+
+  const handleFigureClick = onOpenAuditFile
+    ? (fig: SafeMarkdownFigureInfo) => {
+        onOpenAuditFile(buildWorkspaceFileLookup(fig.rawSrc, fig.resolvedSrc, allFiles, sessionId));
+      }
+    : undefined;
+
+  const renderFigureFooter = onOpenAuditFile
+    ? (fig: SafeMarkdownFigureInfo) => {
+        const matched = buildWorkspaceFileLookup(fig.rawSrc, fig.resolvedSrc, allFiles, sessionId);
+        const dataPath = matched.lineage?.dataPaths?.[0];
+        const scriptPath = matched.lineage?.scriptPath;
+        return (
+          <div className="fg-figure-audit" data-figure-audit="">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="fg-figure-audit-btn"
+              data-figure-action="zoom"
+              onClick={() => onOpenAuditFile(matched)}
+            >
+              <ShellIcon name="maximize" />
+              放大原图
+            </Button>
+            {dataPath && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="fg-figure-audit-btn"
+                data-figure-action="data"
+                data-lineage-path={dataPath}
+                onClick={() => onOpenAuditFile(buildWorkspaceFileLookup(dataPath, undefined, allFiles, sessionId))}
+              >
+                <ShellIcon name="table" />
+                查看数据
+              </Button>
+            )}
+            {scriptPath && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="fg-figure-audit-btn"
+                data-figure-action="script"
+                data-lineage-path={scriptPath}
+                onClick={() => onOpenAuditFile(buildWorkspaceFileLookup(scriptPath, undefined, allFiles, sessionId))}
+              >
+                <ShellIcon name="code" />
+                查看脚本
+              </Button>
+            )}
+          </div>
+        );
+      }
+    : undefined;
+
   return <div className="fg-body" onClick={event=>{
     const href=(event.target as HTMLElement).closest('a')?.getAttribute('href');
     if(href?.startsWith('#fg-source-')) {event.preventDefault(); open(Number(href.slice(11)));}
-  }}><SafeMarkdown content={content} resolveHref={resolveWorkspace} resolveImageSrc={resolveWorkspace}/></div>;
+  }}><SafeMarkdown content={content} resolveHref={resolveWorkspace} resolveImageSrc={resolveWorkspace} onFigureClick={handleFigureClick} renderFigureFooter={renderFigureFooter}/></div>;
 }
 
 function NoteFile({name,body,refs,open}:{name:string;body:string;refs:Source[];open:(n:number)=>void}){
@@ -504,6 +682,9 @@ export function FinGPTTerminal(p:FormProps) {
   const [m2Tab,setM2Tab]=useState<ResearchPanelTabId>('sources');
   const [materialModalOpen,setMaterialModalOpen]=useState(false);
   const [composerDragging,setComposerDragging]=useState(false);
+  const [auditPreviewFile,setAuditPreviewFile]=useState<WorkspaceFile | null>(null);
+  const [steering,setSteering]=useState(false);
+  const lastEventSeqRef=useRef<Map<string,number>>(new Map());
   const workspace=t.openReferences ? (p.workNotesOpen?'notes':'refs') : localDesk;
   const [hideDesk,setHideDesk]=useState(false);
   const m2Enabled=Boolean(p.harnessesAllowed || t.sessionFamily==='external_harness' || t.m2);
@@ -596,6 +777,7 @@ export function FinGPTTerminal(p:FormProps) {
   const workspaceFiles=record?[]:(t.workspaceFiles || []);
   const inputFiles=record?[]:(t.inputFiles || []);
   const artifactFiles=record?[]:(t.artifactFiles || []);
+  const allAuditFiles=[...artifactFiles, ...inputFiles, ...workspaceFiles];
   const activeInputs=inputFiles.filter(f=>f.includedInTurn!==false);
   const hasM2Artifacts=Boolean(refs.length || notes.length || workspaceFiles.length || inputFiles.length || artifactFiles.length || (t.aiNotes?.length) || (t.userNotes?.content?.trim()) || (currentRound?.plan?.length) || t.plan.length || grouped || record);
   const deskOpen=!sharedDesk && !home && !hideDesk && !narrow && (m2Enabled ? hasM2Artifacts : !!(refs.length || notes.length || workspaceFiles.length || grouped || record));
@@ -643,6 +825,153 @@ export function FinGPTTerminal(p:FormProps) {
     if(!t.m2 || !p.sessionId)return;
     await t.m2.excerptToNotes(payload);
     notifyToast('已摘录到我的研究笔记');
+  }
+  const canSteer = Boolean(t.sessionFamily === 'external_harness' && p.sessionId && (running || t.canStop || p.busy));
+  const m3Ref = useRef(t.m3);
+  m3Ref.current = t.m3;
+  const reopenRef = useRef(t.reopen);
+  reopenRef.current = t.reopen;
+
+  // Auto-reconnect & resume live SSE stream when reloading/opening a running external-harness session
+  useEffect(() => {
+    const sid = p.sessionId;
+    if (!sid || t.sessionFamily !== 'external_harness' || !t.running) return;
+    const afterSeq = lastEventSeqRef.current.get(sid) || 0;
+    const abort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    let activeHandle: { close: () => void; getLastSeq: () => number } | null = null;
+    let closed = false;
+
+    const handleEvent = (_eventType: string, payload: Record<string, unknown>, seq: number) => {
+      if (seq > 0) {
+        const prev = lastEventSeqRef.current.get(sid) || 0;
+        if (seq > prev) lastEventSeqRef.current.set(sid, seq);
+      }
+      if (_eventType === 'steered' && typeof payload.instruction === 'string') {
+        notifyToast('已收到纠偏指令，正在续写…');
+      }
+    };
+    const handleDone = (finalEvt?: { lastSeq?: number }) => {
+      if (finalEvt?.lastSeq) {
+        const prev = lastEventSeqRef.current.get(sid) || 0;
+        if (finalEvt.lastSeq > prev) lastEventSeqRef.current.set(sid, finalEvt.lastSeq);
+      }
+      if (!closed) void reopenRef.current?.();
+    };
+
+    if (m3Ref.current?.resumeStream) {
+      activeHandle = m3Ref.current.resumeStream({
+        afterSeq,
+        onEvent: handleEvent,
+        onDone: handleDone,
+        signal: abort?.signal,
+      });
+    } else if (typeof globalThis.fetch === 'function') {
+      const connectDirect = async (attempt = 0) => {
+        if (closed || abort?.signal.aborted) return;
+        const seqNow = lastEventSeqRef.current.get(sid) || 0;
+        try {
+          const res = await globalThis.fetch(
+            `/api/research/fingpt-harness/sessions/${encodeURIComponent(sid)}/stream?after_seq=${seqNow}`,
+            {
+              method: 'GET',
+              credentials: 'same-origin',
+              headers: { Accept: 'text/event-stream' },
+              ...(abort ? { signal: abort.signal } : {}),
+            },
+          );
+          if (!res.ok) return;
+          const out = await consumeStreamBody(res, {
+            lastSeq: seqNow,
+            onEvent: handleEvent,
+            signal: abort?.signal,
+          });
+          if (out.lastSeq > seqNow) lastEventSeqRef.current.set(sid, out.lastSeq);
+          if (closed || abort?.signal.aborted) return;
+          if (out.terminal) {
+            handleDone(out.terminal);
+          } else if (attempt < 3) {
+            window.setTimeout(() => void connectDirect(attempt + 1), 800 * (attempt + 1));
+          }
+        } catch {
+          if (!closed && !abort?.signal.aborted && attempt < 3) {
+            window.setTimeout(() => void connectDirect(attempt + 1), 800 * (attempt + 1));
+          }
+        }
+      };
+      void connectDirect(0);
+    }
+
+    return () => {
+      closed = true;
+      abort?.abort();
+      activeHandle?.close();
+    };
+  }, [p.sessionId, t.sessionFamily, t.running]);
+
+  async function submitSteer(instructionText = draft) {
+    const clean = instructionText.trim();
+    const sid = p.sessionId;
+    if (!canSteer || !clean || steering || !sid) return;
+    setSteering(true);
+    setProblem('');
+    const prevDraft = draft;
+    setDraft('');
+    t.setDraft('');
+    notifyToast('已发送纠偏指令，正在衔接续写…');
+    try {
+      const onEvent = (_eventType: string, _payload: Record<string, unknown>, seq: number) => {
+        if (seq > 0) {
+          const prev = lastEventSeqRef.current.get(sid) || 0;
+          if (seq > prev) lastEventSeqRef.current.set(sid, seq);
+        }
+      };
+      if (m3Ref.current?.steerTurn) {
+        await m3Ref.current.steerTurn({
+          instruction: clean,
+          mode: readMode,
+          asOf: p.researchAsOf || undefined,
+          onEvent,
+        });
+      } else {
+        const res = await globalThis.fetch(
+          `/api/research/fingpt-harness/sessions/${encodeURIComponent(sid)}/steer`,
+          {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'text/event-stream',
+              'X-Research-User-Action': '?1',
+            },
+            body: JSON.stringify({
+              instruction: clean,
+              ...(readMode ? { mode: readMode } : {}),
+              ...(p.researchAsOf ? { as_of: p.researchAsOf } : {}),
+            }),
+          },
+        );
+        if (!res.ok) {
+          let errMsg = `纠偏请求失败（HTTP ${res.status}）`;
+          try {
+            const payload = await res.json();
+            if (typeof payload?.detail === 'string') errMsg = payload.detail;
+            else if (typeof payload?.message === 'string') errMsg = payload.message;
+          } catch { /* ignore */ }
+          throw new Error(errMsg);
+        }
+        const out = await consumeStreamBody(res, { lastSeq: 0, onEvent });
+        if (out.lastSeq > (lastEventSeqRef.current.get(sid) || 0)) {
+          lastEventSeqRef.current.set(sid, out.lastSeq);
+        }
+      }
+      await reopenRef.current?.();
+    } catch (err) {
+      setDraft(prevDraft);
+      t.setDraft(prevDraft);
+      failed(err);
+    } finally {
+      setSteering(false);
+    }
   }
   const enabled=!pending && !p.busy && !t.running && !p.loading && !loading;
   const picked=[...t.toolIds,...t.methodIds,p.selectedSkill].filter(Boolean);
@@ -805,10 +1134,13 @@ export function FinGPTTerminal(p:FormProps) {
       const node=document.getElementById('fg-source-'+focus);
       node?.scrollIntoView({block:'center'});node?.focus({preventScroll:true});
     });return ()=>cancelAnimationFrame(frame);
-  },[focus,panel,workspace,hideDesk,pinned,p.referenceHost]);
+  },[focus,panel,workspace,hideDesk,pinned,p.referenceHost,m2Tab]);
   function source(n:number,turnId?:number){
-    setPinned(turnId);
+    if(!m2Enabled)setPinned(turnId);
     showSidebar('refs');setFocus(n);
+    if(sharedDesk && p.researchSpaceOpen===false){
+      document.querySelector<HTMLButtonElement>('.fg-space-toggle')?.click();
+    }
     if(focus===n)document.getElementById('fg-source-'+n)?.scrollIntoView({block:'center'});
   }
   async function fetchFor(name:string,task:(signal:AbortSignal)=>Promise<void>){
@@ -1038,11 +1370,13 @@ export function FinGPTTerminal(p:FormProps) {
           {p.researchAsOf && <Button size="sm" onClick={()=>p.onResearchAsOfChange?.('')}>{p.researchAsOf}<ShellIcon name="close"/></Button>}
         </div>:null}
       <textarea ref={input} id="fingpt-question" aria-label="输入问题" rows={docked?1:home?3:2} value={draft}
-        placeholder={local?'输入资产名称、股票代码，或试试「什么是 ETF？」':mode.value==='agent'?'描述研究目标、比较对象和交付要求…':mode.value==='deep'?'输入研究标的、时间范围和需要核实的问题…':'输入公司、股票代码或研究问题…'}
+        placeholder={canSteer?'运行中，可输入补充要求随时纠偏…':local?'输入资产名称、股票代码，或试试「什么是 ETF？」':mode.value==='agent'?'描述研究目标、比较对象和交付要求…':mode.value==='deep'?'输入研究标的、时间范围和需要核实的问题…':'输入公司、股票代码或研究问题…'}
         onChange={event=>{setDraft(event.target.value);t.setDraft(event.target.value);}}
         onPaste={handleComposerPaste}
         onKeyDown={event=>{if(event.key==='Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode!==229){
-          event.preventDefault();event.stopPropagation();submit();
+          event.preventDefault();event.stopPropagation();
+          if(canSteer && draft.trim())void submitSteer();
+          else submit();
         }}}/>
       <div className="fg-row fg-bar">
         {add}
@@ -1080,6 +1414,21 @@ export function FinGPTTerminal(p:FormProps) {
           const files=Array.from(e.target.files||[]);e.target.value='';if(files.length)void run(()=>t.upload(files));
         }}/>
         {home && !headerMode && layout==='focus' && modeToggle}
+        {canSteer && draft.trim() && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="fg-steer-btn"
+            data-steer-turn="true"
+            aria-label="纠偏"
+            data-tooltip="中断并按新要求无缝续写"
+            disabled={steering}
+            pending={steering}
+            onClick={() => void submitSteer()}
+          >
+            纠偏
+          </Button>
+        )}
         {t.canStop ? <Button variant="primary" aria-label="停止" data-tooltip="停止" disabled={p.busy} onClick={()=>void run(t.cancel)}><ShellIcon name="stop"/>{!docked && '停止'}</Button> :
           <Button variant="primary" aria-label={local?'检索':'发送'} data-tooltip={local?'检索':'发送'} disabled={!draft.trim() || !enabled || t.errorReading} onClick={()=>submit()}>{docked?<ShellIcon name="arrowUp"/>:<>{local?'检索':'发送'}<ShellIcon name="send"/></>}</Button>}
       </div>
@@ -1194,7 +1543,7 @@ export function FinGPTTerminal(p:FormProps) {
     const report:ResearchExport={markdown:text,question,sources:round?.sources||refs,
       model:record?'本地检索':t.model};
     const display=!streaming && round?.status==='completed' ? splitSources(text,round.sources).text : text;
-    const body=<Markdown text={display} sources={report.sources} sessionId={p.sessionId} open={n=>source(n,round?.id)}/>;
+    const body=<Markdown text={display} sources={report.sources} sessionId={p.sessionId} workspaceFiles={allAuditFiles} onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} open={n=>source(n,round?.id)}/>;
     if(!(round?.mode?round.mode==='agent':agent))return body;
     const title=reportTitle(report);
     const incomplete=round ? !['completed','running'].includes(round.status) :
@@ -1321,7 +1670,7 @@ export function FinGPTTerminal(p:FormProps) {
         <div className="fg-row fg-reader-actions"><Button size="sm" variant="ghost" onClick={()=>openExport(full.report)}>
           <ShellIcon name="download"/>导出
         </Button></div>
-        <Markdown text={full.report.markdown} sources={full.report.sources} sessionId={p.sessionId} open={n=>{setFull(undefined);source(n,full.roundId);}}/>
+        <Markdown text={full.report.markdown} sources={full.report.sources} sessionId={p.sessionId} workspaceFiles={allAuditFiles} onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} open={n=>{setFull(undefined);source(n,full.roundId);}}/>
       </>}
     </GlassModal>
     {m2Enabled && t.m3 && p.sessionId ? (
@@ -1347,6 +1696,12 @@ export function FinGPTTerminal(p:FormProps) {
         </div>}
       </GlassModal>
     )}
+    <FinGPTFilePreviewModal
+      file={auditPreviewFile}
+      sessionId={p.sessionId}
+      m2={t.m2}
+      onClose={() => setAuditPreviewFile(null)}
+    />
     <FinGPTMaterialModal
       open={materialModalOpen}
       onClose={()=>setMaterialModalOpen(false)}

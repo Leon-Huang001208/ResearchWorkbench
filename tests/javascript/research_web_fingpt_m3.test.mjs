@@ -2,12 +2,17 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  applyHarnessEvent,
+  buildGroupedComposerModelOptions,
+  buildHarnessPickerData,
+  connectResumableHarnessStream,
   createFingptM3Client,
   fetchCatalogEntry,
   linkifyTickersInMarkdown,
   parseContentDispositionFilename,
   parseInboundFinGPTParams,
   resolveFinGPTWorkspaceHref,
+  steerHarnessTurn,
 } from '../../app/research_web/ui/fingpt-harness-client.mjs';
 import { terminalModel } from '../../app/research_web/ui/fingpt-terminal.mjs';
 import { fingptWorkspaceModel, primaryRailModel, topbarModel } from '../../app/research_web/ui/shell-bridge.mjs';
@@ -636,7 +641,9 @@ test('FinGPTTerminal M3 UI: unified Export & Deliver modal, Notes save-to-KB, ti
     };
     const state = { route, detail, draft: '', selectedHarnessId: 'builtin-codex', selectedHarnessModel: 'gpt-5.4', researchMode: 'deep', toolIds: [], methodIds: [], expectedFormats: null };
     const terminal = terminalModel({
-      api: {},
+      api: {
+        datasetRows: async (_sid, dsId) => ({ items: [{ dataset_id: dsId, asset: '600519.SH', price: 1526.75 }] }),
+      },
       controller: { state, setDraft() {}, cancel: async () => {} },
       catalog: { ...catalog, harnessSessions: [detail] },
       safeLog() {},
@@ -711,6 +718,399 @@ test('FinGPTTerminal M3 UI: unified Export & Deliver modal, Notes save-to-KB, ti
   } finally {
     URL.createObjectURL = origCreateObjectURL;
     URL.revokeObjectURL = origRevokeObjectURL;
+    env.cleanup();
+  }
+});
+
+test('FinGPT 100/100 Sprint (#183): SSE after_seq reconnect/dedup, mid-run Steer API + UI button, Figure Audit Bar + [S1] highlight, and legacyEnginesEnabled=false', async () => {
+  // 1. SSE sequence dedup in applyHarnessEvent
+  let snap = {
+    id: 'ext-100',
+    session_family: 'external_harness',
+    status: 'running',
+    active_turn_id: 't1',
+    last_event_seq: 1,
+    messages: [{ id: 'a1', turn_id: 't1', role: 'assistant', text: 'A', streaming: true }],
+    plan: [],
+    sources: [],
+    steps: [],
+    workspace_files: [],
+    turns: [],
+  };
+  // Duplicate seq=1 must be ignored
+  snap = applyHarnessEvent(snap, 'delta', { seq: 1, turn_id: 't1', delta: 'DUP' });
+  assert.equal(snap.messages[0].text, 'A');
+  // seq=2 appends cleanly
+  snap = applyHarnessEvent(snap, 'delta', { seq: 2, turn_id: 't1', delta: 'B' });
+  assert.equal(snap.messages[0].text, 'AB');
+  assert.equal(snap.last_event_seq, 2);
+  // steered + done events
+  snap = applyHarnessEvent(snap, 'steered', { seq: 3, turn_id: 't2', instruction: '补充现金流敏感性' });
+  assert.equal(snap.steps.length, 1);
+  assert.match(snap.steps[0].title, /纠偏/);
+  snap = applyHarnessEvent(snap, 'done', { seq: 4, turn_id: 't1', status: 'completed' });
+  assert.equal(snap.status, 'completed');
+  assert.equal(snap.messages[0].streaming, false);
+
+  // 2. Resumable SSE stream reconnects with ?after_seq=<lastSeq> on premature drop without duplicating events
+  const streamUrls = [];
+  const receivedEvents = [];
+  let streamAttempt = 0;
+  await new Promise((resolve, reject) => {
+    connectResumableHarnessStream('ext-100', {
+      afterSeq: 1,
+      retryDelayMs: 5,
+      maxRetries: 2,
+      fetcher: async (url) => {
+        streamUrls.push(url);
+        streamAttempt += 1;
+        if (streamAttempt === 1) {
+          // Drops prematurely after seq=2 without done event
+          return {
+            ok: true,
+            status: 200,
+            async text() {
+              return [
+                'event: delta\nid: 1\ndata: {"seq":1,"delta":"OLD"}\n\n',
+                'event: delta\nid: 2\ndata: {"seq":2,"delta":"FIRST"}\n\n',
+              ].join('');
+            },
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return [
+              'event: delta\nid: 2\ndata: {"seq":2,"delta":"DUP"}\n\n',
+              'event: delta\nid: 3\ndata: {"seq":3,"delta":"SECOND"}\n\n',
+              'event: done\nid: 4\ndata: {"seq":4,"status":"completed"}\n\n',
+            ].join('');
+          },
+        };
+      },
+      onEvent: (eventType, payload, seq) => receivedEvents.push({ eventType, payload, seq }),
+      onDone: () => resolve(),
+      onError: reject,
+    });
+  });
+  assert.equal(streamUrls.length, 2, 'Should automatically reconnect after premature stream close');
+  assert.match(streamUrls[0], /\/sessions\/ext-100\/stream\?after_seq=1/);
+  assert.match(streamUrls[1], /\/sessions\/ext-100\/stream\?after_seq=2/);
+  assert.deepEqual(
+    receivedEvents.map((e) => [e.eventType, e.seq]),
+    [['delta', 2], ['delta', 3], ['done', 4]],
+    'Duplicate seq=1 and seq=2 must be skipped cleanly',
+  );
+
+  // 3. steerHarnessTurn sends POST /steer with X-Research-User-Action and parses SSE continuation stream
+  const steerRequests = [];
+  const steerEvents = [];
+  const steerRes = await steerHarnessTurn('ext-100', {
+    instruction: '重点对比自由现金流与分红率',
+    mode: 'agent',
+    fetcher: async (url, init) => {
+      steerRequests.push({ url, method: init.method, headers: init.headers, body: JSON.parse(init.body) });
+      return {
+        ok: true,
+        status: 200,
+        headers: new Map([['content-type', 'text/event-stream']]),
+        async text() {
+          return [
+            'event: steered\nid: 10\ndata: {"seq":10,"instruction":"重点对比自由现金流与分红率"}\n\n',
+            'event: delta\nid: 11\ndata: {"seq":11,"delta":"已按要求补充自由现金流对比"}\n\n',
+            'event: done\nid: 12\ndata: {"seq":12,"status":"completed"}\n\n',
+          ].join('');
+        },
+      };
+    },
+    onEvent: (type, _p, seq) => steerEvents.push([type, seq]),
+  });
+  assert.equal(steerRequests[0].method, 'POST');
+  assert.match(steerRequests[0].url, /\/sessions\/ext-100\/steer$/);
+  assert.equal(steerRequests[0].headers['X-Research-User-Action'], '?1');
+  assert.equal(steerRequests[0].body.instruction, '重点对比自由现金流与分红率');
+  assert.equal(steerRes.lastSeq, 12);
+  assert.deepEqual(steerEvents, [['steered', 10], ['delta', 11], ['done', 12]]);
+
+  // 4. legacy_engines_enabled = false omits transitional built-in group in options & picker data
+  const sunsetCatalog = {
+    harnesses: {
+      allowed: true,
+      legacy_engines_enabled: false,
+      items: [
+        {
+          id: 'builtin-codex',
+          name: 'Codex CLI',
+          available: true,
+          status: 'ready',
+          default_model: 'ds/flash-fast',
+          model_entries: [{ id: 'ds/flash-fast', label: 'DeepSeek Flash', enabled: true }],
+        },
+      ],
+      preference: { effective_harness_id: 'builtin-codex', effective_model: 'ds/flash-fast' },
+    },
+    modelProfiles: [{ id: 'p1', name: 'DeepSeek', provider: 'deepseek', model: 'deepseek-r1', active: true, credential_configured: true }],
+    runtime: { connected: true, model: 'deepseek-r1', provider: 'deepseek' },
+  };
+  const groupedSunset = buildGroupedComposerModelOptions({ catalog: sunsetCatalog, state: {}, detail: null, page: 'fingpt' });
+  assert.equal(groupedSunset.legacyEnginesEnabled, false);
+  assert.equal(groupedSunset.modelOptions.some((o) => o.family === 'builtin'), false, 'Built-in options must be omitted when legacy_engines_enabled=false');
+  const pickerSunset = buildHarnessPickerData({ catalog: sunsetCatalog, state: {}, detail: null, page: 'fingpt', modelOptions: groupedSunset.modelOptions });
+  assert.equal(pickerSunset.legacyEnginesEnabled, false);
+  assert.equal(pickerSunset.builtinOptions.length, 0);
+
+  // 5. DOM UI verification: running Steer button, Figure Audit Bar (放大原图/查看数据/查看脚本 -> fullscreen modal), [S1] highlight & sunset picker
+  const env = createDomEnv('#/fingpt?view=ask&session=ext-100&harness=1');
+  try {
+    const shell = await import('../../app/research_web/ui/shell-dist/shell.js');
+    const container = env.doc.createElement('div');
+    env.doc.body.appendChild(container);
+    const wb = shell.createWorkbench(container);
+
+    const previewedPaths = [];
+    const uiSteerCalls = [];
+    const mockM2 = {
+      uploadFiles: async () => ({ uploaded: [], inputFiles: [] }),
+      toggleInputInclusion: async () => ({ item: null, inputFiles: [] }),
+      deleteInputFile: async () => ({ removed: '', inputFiles: [] }),
+      searchKnowledge: async () => [],
+      searchReports: async () => [],
+      addReference: async () => ({ item: null, inputFiles: [] }),
+      previewFile: async (relPath) => {
+        previewedPaths.push(relPath);
+        if (relPath.endsWith('.csv')) {
+          return {
+            path: relPath,
+            name: 'valuation_metrics.csv',
+            kind: 'table',
+            mimeType: 'text/csv',
+            previewUrl: `/api/research/fingpt-harness/sessions/ext-100/files/${relPath}`,
+            downloadUrl: `/api/research/fingpt-harness/sessions/ext-100/files/${relPath}?download=1`,
+            columns: ['ticker', 'pe_ttm'],
+            rows: [['600519.SH', '23.23']],
+            totalRows: 1,
+            truncated: false,
+            sheetNames: [],
+            activeSheet: '',
+          };
+        }
+        if (relPath.endsWith('.py')) {
+          return {
+            path: relPath,
+            name: 'analyze_comparison.py',
+            kind: 'text',
+            mimeType: 'text/x-python',
+            previewUrl: `/api/research/fingpt-harness/sessions/ext-100/files/${relPath}`,
+            downloadUrl: `/api/research/fingpt-harness/sessions/ext-100/files/${relPath}?download=1`,
+            text: 'import matplotlib.pyplot as plt\nprint("600519.SH")',
+            truncated: false,
+          };
+        }
+        return {
+          path: relPath,
+          name: 'valuation_comparison.png',
+          kind: 'image',
+          mimeType: 'image/png',
+          previewUrl: `/api/research/fingpt-harness/sessions/ext-100/files/${relPath}`,
+          downloadUrl: `/api/research/fingpt-harness/sessions/ext-100/files/${relPath}?download=1`,
+        };
+      },
+      getNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      saveNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      excerptToNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      notesExportUrl: () => '',
+      listFolders: async () => [],
+      createFolder: async () => ({ item: null, items: [] }),
+      renameFolder: async () => ({ item: null, items: [] }),
+      deleteFolder: async () => ({ deleted: '', unboundSessionIds: [], items: [] }),
+      updateOrganization: async () => ({ sessionId: 'ext-100', title: '', organization: { pinned: false, archived: false, folderId: null } }),
+      searchSessions: async () => ({ total: 0, items: [] }),
+    };
+
+    const route = { page: 'fingpt', terminal: true, sessionId: 'ext-100' };
+    const detail = {
+      id: 'ext-100',
+      title: '茅台估值审计',
+      session_family: 'external_harness',
+      harness_id: 'builtin-codex',
+      harness_name: 'Codex CLI',
+      model: 'ds/flash-fast',
+      mode: 'agent',
+      status: 'running',
+      active_turn_id: 't1',
+      can_cancel: true,
+      sources: [
+        { id: 'S1', title: '茅台估值数据', source_kind: 'datahub', provider: 'wind', dataset_id: 'ds-1', turn_id: 't1' },
+      ],
+      artifact_files: [
+        {
+          path: 'artifacts/valuation_comparison.png',
+          name: 'valuation_comparison.png',
+          category: 'artifacts',
+          mime_type: 'image/png',
+          preview_url: '/api/research/fingpt-harness/sessions/ext-100/files/artifacts/valuation_comparison.png',
+          download_url: '/api/research/fingpt-harness/sessions/ext-100/files/artifacts/valuation_comparison.png?download=1',
+          lineage: {
+            script_path: 'artifacts/analyze_comparison.py',
+            data_paths: ['artifacts/valuation_metrics.csv'],
+          },
+        },
+        {
+          path: 'artifacts/valuation_metrics.csv',
+          name: 'valuation_metrics.csv',
+          category: 'artifacts',
+          mime_type: 'text/csv',
+          preview_url: '/api/research/fingpt-harness/sessions/ext-100/files/artifacts/valuation_metrics.csv',
+          download_url: '/api/research/fingpt-harness/sessions/ext-100/files/artifacts/valuation_metrics.csv?download=1',
+        },
+        {
+          path: 'artifacts/analyze_comparison.py',
+          name: 'analyze_comparison.py',
+          category: 'artifacts',
+          mime_type: 'text/x-python',
+          preview_url: '/api/research/fingpt-harness/sessions/ext-100/files/artifacts/analyze_comparison.py',
+          download_url: '/api/research/fingpt-harness/sessions/ext-100/files/artifacts/analyze_comparison.py?download=1',
+        },
+      ],
+      workspace_files: [],
+      user_notes: { content: '', inject_to_context: true, updated_at: 0 },
+      ai_notes: [],
+      turns: [{ turn_id: 't1', harness_id: 'builtin-codex', harness_name: 'Codex CLI', model: 'ds/flash-fast', status: 'running' }],
+      messages: [
+        { id: 'u1', role: 'user', text: '分析 600519.SH', turn_id: 't1' },
+        {
+          id: 'a1',
+          role: 'assistant',
+          text: '核心结论见 **600519.SH** 财报快照 [S1]。\n\n![估值与财务对比](artifacts/valuation_comparison.png)',
+          turn_id: 't1',
+        },
+      ],
+    };
+
+    const state = {
+      route,
+      detail,
+      draft: '请补充自由现金流敏感性',
+      selectedHarnessId: 'builtin-codex',
+      selectedHarnessModel: 'ds/flash-fast',
+      researchMode: 'agent',
+      toolIds: [],
+      methodIds: [],
+      expectedFormats: null,
+    };
+    const fullCatalog = { ...sunsetCatalog, harnessSessions: [detail], sessions: [], capabilities: [], tools: [] };
+    const terminal = terminalModel({
+      api: {
+        datasetRows: async (_sid, dsId) => ({ items: [{ dataset_id: dsId, asset: '600519.SH', price: 1526.75 }] }),
+      },
+      controller: { state, setDraft() {}, cancel: async () => {} },
+      catalog: fullCatalog,
+      safeLog() {},
+      answerFeedback: new Map(),
+      showRoute: async () => {},
+    });
+    terminal.m2 = mockM2;
+    let resumeCalled = false;
+    terminal.m3 = {
+      ...terminal.m3,
+      resumeStream: (opts) => {
+        resumeCalled = true;
+        return { close() {}, getLastSeq: () => opts?.afterSeq || 0 };
+      },
+      steerTurn: async (payload) => {
+        uiSteerCalls.push(payload);
+        return { lastSeq: 15, status: 'completed' };
+      },
+    };
+    terminal.skills = async () => [];
+
+    wb.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route }),
+      rail: primaryRailModel({ route }),
+      page: '',
+      fingpt: fingptWorkspaceModel({ state, route, detail, catalog: fullCatalog, terminal }),
+    });
+    await flush(100);
+
+    // 5a. Auto-resume SSE triggered for running external-harness session
+    assert.equal(resumeCalled, true, 'Opening a running external-harness session must trigger SSE auto-resume');
+
+    // 5b. Composer stays editable with steer placeholder & compact 纠偏 button beside Stop button
+    const textarea = container.querySelector('#fingpt-question');
+    assert.equal(textarea.getAttribute('placeholder'), '运行中，可输入补充要求随时纠偏…');
+    const steerBtn = container.querySelector('[data-steer-turn="true"]');
+    assert.ok(steerBtn, 'Compact 纠偏 button must render beside Stop button while running with non-empty draft');
+    steerBtn.click();
+    await flush(80);
+    assert.equal(uiSteerCalls.length, 1);
+    assert.equal(uiSteerCalls[0].instruction, '请补充自由现金流敏感性');
+
+    // 5c. Inline Figure Audit Bar renders 放大原图, 查看数据, 查看脚本 and opens fullscreen modal for CSV & PY
+    const auditBar = container.querySelector('[data-figure-audit]');
+    assert.ok(auditBar, 'Inline chart must render institutional audit strip');
+    assert.ok(auditBar.querySelector('[data-figure-action="zoom"]'));
+    const dataBtn = auditBar.querySelector('[data-figure-action="data"]');
+    const scriptBtn = auditBar.querySelector('[data-figure-action="script"]');
+    assert.ok(dataBtn);
+    assert.ok(scriptBtn);
+    dataBtn.click();
+    await flush(80);
+    assert.ok(previewedPaths.includes('artifacts/valuation_metrics.csv'));
+    const csvModal = container.querySelector('.fg-file-preview-modal[open]');
+    assert.ok(csvModal);
+    assert.match(csvModal.textContent, /600519\.SH/);
+    scriptBtn.click();
+    await flush(80);
+    assert.ok(previewedPaths.includes('artifacts/analyze_comparison.py'));
+    assert.match(container.querySelector('.fg-file-preview-modal[open]').textContent, /matplotlib/);
+
+    // 5d. Clicking [S1] citation switches to 来源 and highlights [data-source-index="1"]; bold **600519.SH** renders as clickable link inside <strong> (#185)
+    const boldTickerLink = container.querySelector('.fg-assistant strong a[href="#/assets?asset=600519.SH&view=overview"]');
+    assert.ok(boldTickerLink, 'Bold **600519.SH** must render as clickable link inside <strong> without raw markdown brackets');
+    assert.equal(boldTickerLink.textContent, '600519.SH');
+    const mcpRows = await terminal.queryRows('ds-1');
+    assert.equal(mcpRows[0].price, 1526.75, 'queryRows must allow DataHub dataset_id stored on d.sources (#185)');
+
+    const citationLink = container.querySelector('.fg-assistant a[href="#fg-source-1"]');
+    assert.ok(citationLink);
+    citationLink.click();
+    await flush(60);
+    const sourceCard = container.querySelector('[data-source-index="1"]');
+    assert.ok(sourceCard, 'Source card must carry data-source-index attribute');
+    assert.equal(sourceCard.getAttribute('data-active'), 'true');
+
+    // 5e. Model Picker hides transitional built-in rail tab when legacyEnginesEnabled=false
+    const pickerTrigger = container.querySelector('.fg-picker-trigger');
+    assert.ok(pickerTrigger);
+    pickerTrigger.removeAttribute('disabled');
+    pickerTrigger.disabled = false;
+    // Render idle home state to open picker cleanly
+    const idleDetail = { ...detail, status: 'completed', active_turn_id: null, can_cancel: false };
+    const idleState = { ...state, detail: idleDetail, draft: '' };
+    const idleTerminal = terminalModel({
+      api: {},
+      controller: { state: idleState, setDraft() {}, cancel: async () => {} },
+      catalog: { ...fullCatalog, harnessSessions: [idleDetail] },
+      safeLog() {},
+      answerFeedback: new Map(),
+    });
+    idleTerminal.skills = async () => [];
+    wb.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route }),
+      rail: primaryRailModel({ route }),
+      page: '',
+      fingpt: fingptWorkspaceModel({ state: idleState, route, detail: idleDetail, catalog: fullCatalog, terminal: idleTerminal }),
+    });
+    await flush(80);
+    container.querySelector('.fg-picker-trigger').click();
+    await flush(60);
+    assert.equal(container.querySelector('[data-rail-tab="builtin"]'), null, 'Transitional built-in rail tab must be hidden when legacyEnginesEnabled=false');
+
+    wb.unmount?.();
+  } finally {
     env.cleanup();
   }
 });

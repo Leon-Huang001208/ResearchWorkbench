@@ -38,7 +38,7 @@ export function FinGPTModelPicker({
   boundaryHint,
   onSelect,
 }: {
-  data: HarnessPickerData;
+  data: HarnessPickerData & { legacyEnginesEnabled?: boolean };
   local: boolean;
   currentValue: string;
   disabled?: boolean;
@@ -46,6 +46,7 @@ export function FinGPTModelPicker({
   boundaryHint?: string;
   onSelect: (value: string) => void;
 }) {
+  const showBuiltinTab = data.legacyEnginesEnabled !== false || data.sessionFamily === 'builtin';
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [railTab, setRailTab] = useState<string>('');
@@ -68,7 +69,7 @@ export function FinGPTModelPicker({
     }
 
     setQuery('');
-    if (local || data.active.kind === 'builtin' || data.externalDisabled) {
+    if (showBuiltinTab && (local || data.active.kind === 'builtin' || data.externalDisabled)) {
       setRailTab(BUILTIN_TAB);
       setPreviewed(null);
     } else {
@@ -76,7 +77,7 @@ export function FinGPTModelPicker({
         data.providers.find((p) => p.id === data.active.harnessId) ||
         data.providers.find((p) => p.available) ||
         data.providers[0];
-      setRailTab(targetProvider?.id || BUILTIN_TAB);
+      setRailTab(targetProvider?.id || (showBuiltinTab ? BUILTIN_TAB : FAVORITES_TAB));
       const targetModel =
         targetProvider?.models.find((m) => m.id === data.active.modelId) ||
         targetProvider?.models[0] ||
@@ -376,25 +377,29 @@ export function FinGPTModelPicker({
               })}
             </div>
 
-            <div className="fg-picker-rail-sep" aria-hidden="true" />
+            {showBuiltinTab && (
+              <>
+                <div className="fg-picker-rail-sep" aria-hidden="true" />
 
-            <button
-              type="button"
-              role="tab"
-              className="fg-picker-rail-btn"
-              aria-selected={railTab === BUILTIN_TAB}
-              aria-label="过渡内置引擎"
-              data-tooltip={data.builtinDisabled ? data.builtinOptions[0]?.disabledReason : '过渡内置 · 即将下线'}
-              data-rail-tab="builtin"
-              disabled={data.builtinDisabled}
-              title={data.builtinDisabled ? data.builtinOptions[0]?.disabledReason : undefined}
-              onClick={() => {
-                setRailTab(BUILTIN_TAB);
-                setPreviewed(null);
-              }}
-            >
-              <ProviderIcon id="__builtin__" size={18} className="fg-picker-rail-icon" />
-            </button>
+                <button
+                  type="button"
+                  role="tab"
+                  className="fg-picker-rail-btn"
+                  aria-selected={railTab === BUILTIN_TAB}
+                  aria-label="过渡内置引擎"
+                  data-tooltip={data.builtinDisabled ? data.builtinOptions[0]?.disabledReason : '过渡内置 · 即将下线'}
+                  data-rail-tab="builtin"
+                  disabled={data.builtinDisabled}
+                  title={data.builtinDisabled ? data.builtinOptions[0]?.disabledReason : undefined}
+                  onClick={() => {
+                    setRailTab(BUILTIN_TAB);
+                    setPreviewed(null);
+                  }}
+                >
+                  <ProviderIcon id="__builtin__" size={18} className="fg-picker-rail-icon" />
+                </button>
+              </>
+            )}
 
             <a
               className="fg-picker-rail-btn fg-picker-rail-settings"

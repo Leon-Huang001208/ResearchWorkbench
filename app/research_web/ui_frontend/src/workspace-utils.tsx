@@ -76,6 +76,7 @@ function renderInlineMarkdown(
   keyPrefix: string,
   resolveHref?: (raw: string) => string | null | undefined,
   resolveImageSrc?: (raw: string) => string | null | undefined,
+  depth = 0,
 ): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
   const tokenRe = /(!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*)/g;
@@ -139,9 +140,17 @@ function renderInlineMarkdown(
         </code>,
       );
     } else if (match[7] !== undefined) {
-      nodes.push(<strong key={key}>{match[7]}</strong>);
+      nodes.push(
+        <strong key={key}>
+          {depth < 3 ? renderInlineMarkdown(match[7], `${key}-b`, resolveHref, resolveImageSrc, depth + 1) : match[7]}
+        </strong>,
+      );
     } else if (match[8] !== undefined) {
-      nodes.push(<em key={key}>{match[8]}</em>);
+      nodes.push(
+        <em key={key}>
+          {depth < 3 ? renderInlineMarkdown(match[8], `${key}-i`, resolveHref, resolveImageSrc, depth + 1) : match[8]}
+        </em>,
+      );
     }
     lastIndex = tokenRe.lastIndex;
   }
@@ -177,12 +186,20 @@ function isBlockStarter(line: string): boolean {
   );
 }
 
+export interface SafeMarkdownFigureInfo {
+  rawSrc: string;
+  resolvedSrc: string;
+  alt: string;
+}
+
 export interface SafeMarkdownProps {
   content?: string | null;
   markdown?: string | null;
   className?: string;
   resolveHref?: (raw: string) => string | null | undefined;
   resolveImageSrc?: (raw: string) => string | null | undefined;
+  onFigureClick?: (figure: SafeMarkdownFigureInfo) => void;
+  renderFigureFooter?: (figure: SafeMarkdownFigureInfo) => React.ReactNode;
 }
 
 export function SafeMarkdown({
@@ -191,6 +208,8 @@ export function SafeMarkdown({
   className,
   resolveHref,
   resolveImageSrc,
+  onFigureClick,
+  renderFigureFooter,
 }: SafeMarkdownProps) {
   const source = String(content ?? markdown ?? '');
   if (!source.trim()) return null;
@@ -228,10 +247,32 @@ export function SafeMarkdown({
       const resolved = imgResolver ? imgResolver(standaloneImage[2]) : standaloneImage[2];
       const safeSrc = sanitizeImageSrc(resolved);
       if (safeSrc) {
+        const figInfo: SafeMarkdownFigureInfo = {
+          rawSrc: standaloneImage[2],
+          resolvedSrc: safeSrc,
+          alt: standaloneImage[1],
+        };
+        const footer = renderFigureFooter?.(figInfo);
         blocks.push(
-          <figure key={bKey} className="rwb-md-figure">
-            <img className="rwb-md-img" src={safeSrc} alt={standaloneImage[1]} loading="lazy" />
-            {standaloneImage[1] ? <figcaption>{standaloneImage[1]}</figcaption> : null}
+          <figure key={bKey} className="rwb-md-figure" data-figure-src={standaloneImage[2]}>
+            {onFigureClick ? (
+              <button
+                type="button"
+                className="rwb-md-figure-trigger"
+                aria-label={`放大查看 ${standaloneImage[1] || '图表'}`}
+                onClick={() => onFigureClick(figInfo)}
+              >
+                <img className="rwb-md-img" src={safeSrc} alt={standaloneImage[1]} loading="lazy" />
+              </button>
+            ) : (
+              <img className="rwb-md-img" src={safeSrc} alt={standaloneImage[1]} loading="lazy" />
+            )}
+            {(standaloneImage[1] || footer) ? (
+              <figcaption>
+                {standaloneImage[1] ? <span className="rwb-md-figure-caption">{standaloneImage[1]}</span> : null}
+                {footer}
+              </figcaption>
+            ) : null}
           </figure>,
         );
       } else {

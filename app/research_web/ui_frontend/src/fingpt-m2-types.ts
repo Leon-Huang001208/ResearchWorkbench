@@ -72,6 +72,11 @@ export interface ResearchTurnActivity {
   turnMeta?: ResearchTurnMeta;
 }
 
+export interface WorkspaceFileLineage {
+  scriptPath?: string;
+  dataPaths?: string[];
+}
+
 export interface WorkspaceFileItem {
   path: string;
   name: string;
@@ -87,6 +92,7 @@ export interface WorkspaceFileItem {
   version?: string;
   sha256?: string;
   title?: string;
+  lineage?: WorkspaceFileLineage;
 }
 
 export interface UserNotesState {
@@ -310,4 +316,24 @@ export interface FinGPTM3Api {
     prompt?: string;
     scheduleKind?: 'daily' | 'weekly' | 'monthly' | 'once';
   }) => Promise<AutomationPrefillPayload>;
+  steerTurn?: (payload: {
+    instruction: string;
+    mode?: string;
+    harnessId?: string;
+    model?: string;
+    reasoningEffort?: string;
+    asOf?: string;
+    selectedInputFiles?: string[];
+    onEvent?: (eventType: string, payload: Record<string, unknown>, seq: number) => void;
+    onDone?: (finalEvent?: { eventType: string; payload: Record<string, unknown>; lastSeq: number }) => void;
+    signal?: AbortSignal;
+  }) => Promise<{ lastSeq: number; status: string }>;
+  resumeStream?: (opts?: {
+    afterSeq?: number;
+    turnId?: string;
+    onEvent?: (eventType: string, payload: Record<string, unknown>, seq: number) => void;
+    onDone?: (finalEvent?: { eventType: string; payload: Record<string, unknown>; lastSeq: number }) => void;
+    onError?: (err: unknown) => void;
+    signal?: AbortSignal;
+  }) => { close: () => void; getLastSeq: () => number };
 }
