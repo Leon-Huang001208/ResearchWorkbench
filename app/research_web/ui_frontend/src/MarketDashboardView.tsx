@@ -1,5 +1,5 @@
 import React, { memo, useMemo, useState } from 'react';
-import { RefreshButton } from './components';
+import { RefreshButton, TightSelect } from './components';
 import { ShellIcon } from './icons';
 import {
   AnyRow,
@@ -662,6 +662,11 @@ const CrossAssetTapeSection = memo(function CrossAssetTapeSection({
   );
 });
 
+const BREADTH_SCOPE_OPTIONS: ReadonlyArray<readonly [string, string]> = SCOPE_OPTIONS.map((opt) => [
+  opt.id,
+  opt.label,
+]);
+
 const BreadthCard = memo(function BreadthCard({
   allQuotes,
   limitUpRows,
@@ -727,22 +732,14 @@ const BreadthCard = memo(function BreadthCard({
             </span>
           ) : null}
         </div>
-        <label className="rwb-mkt-scope-select-wrap">
-          <select
-            className="rwb-mkt-scope-select"
-            aria-label="板块范围筛选"
-            data-mkt-breadth-scope={scope}
-            value={scope}
-            onChange={(ev) => setScope(ev.target.value)}
-          >
-            {SCOPE_OPTIONS.map((opt) => (
-              <option key={opt.id} value={opt.id}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-          <ShellIcon name="chevronDown" className="ui-icon" />
-        </label>
+        <TightSelect
+          label="板块范围筛选"
+          value={scope}
+          options={BREADTH_SCOPE_OPTIONS}
+          className="rwb-mkt-scope-tight-select"
+          selectDataAttr={{ 'data-mkt-breadth-scope': scope }}
+          onChange={setScope}
+        />
       </div>
       <div className="rwb-mkt-kpi-strip">
         <div className="rwb-mkt-kpi-cell">
