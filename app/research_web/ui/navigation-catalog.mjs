@@ -36,6 +36,12 @@ export const intelTabs = [
   ['timeline', '财经日历'],
 ];
 
+export const intelPrimaryTabs = [
+  ['discovery', '实时资讯', '#/intel/discovery'],
+  ['search', '研究洞察', '#/intel/search'],
+  ['timeline', '财经日历', '#/intel/timeline'],
+];
+
 export const assetTabs = [
   ['assets', '全市场看盘', '#/assets'],
 ];

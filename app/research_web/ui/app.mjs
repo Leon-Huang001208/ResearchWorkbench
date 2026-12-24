@@ -3022,7 +3022,7 @@ async function showRoute() {
   if (eventResearch.isActiveRoute()) await eventResearch.activate();
   if (page === 'intel') {
     if (route.intelTab === 'timeline') { /* Event lab owns this tab. */ }
-    else if (route.intelTab === 'discovery') await discoveryController.activate();
+    else if (route.intelTab === 'discovery') await discoveryController.activateWatchlists();
     else if (route.intelTab === 'hot') await hotController.activate(route);
     else if (route.intelTab === 'signals') await dossierController.activate(route);
 

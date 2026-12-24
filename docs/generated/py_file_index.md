@@ -8212,6 +8212,8 @@ Module docstring:
 Imports:
 - `__future__`
 - `asyncio`
+- `collections`
+- `collections.abc`
 - `core.observability`
 - `dataclasses`
 - `datahub.external_sources`
@@ -8226,6 +8228,7 @@ Imports:
 - `pathlib`
 - `re`
 - `sources`
+- `sqlite3`
 - `store`
 - `time`
 - `typing`
@@ -8236,9 +8239,11 @@ Imports:
 
 Classes:
 - `MediaFeedSpec`
+- `_CompiledAssetRule`
+- `_CompiledThemeRule`
 - `_AccountNewsCenter`
-  - Per-account 48h cache and SWR refresh coordinator for the News Center.
-  - methods: __init__, _trim_store, _load_cache, _save_cache, _rebuild_snapshot, _fetch_feed, _fetch_sogou_weixin, refresh, _schedule_background_refresh, get_feed
+  - Per-account 48h cache, SWR refresh coordinator, and async headline translator.
+  - methods: __init__, _trim_store, _apply_cached_translation, _load_cache, _save_cache, _collect_context, _rebuild_snapshot, _collect_untranslated_batch, _schedule_headline_translation, _fetch_feed, refresh, _schedule_background_refresh, _needs_rebuild, get_feed
 - `NewsCenterService`
   - Account-scoped coordinator for the multi-source News Center.
   - methods: __init__, _for_research, get_feed
@@ -8253,12 +8258,48 @@ Functions:
 - `_norm_title`
 - `_bigrams`
 - `_endpoint_url`
+- `_canonical_symbol`
+- `_is_english_text`
 - `parse_rss_xml`
   - Parse RSS 2.0 / RDF / Atom feeds safely without external entity expansion.
+- `_safe_json_loads`
+- `_sqlite_table_exists`
+- `_load_dim_asset_names`
+  - Read ``symbol -> name`` map read-only from WorkDisk PIT lake ``dim_assets`` (mtime-cached).
+- `_load_active_holdings`
+  - Read active (OPEN) holdings read-only from WorkDisk PIT lake ``trade_decision_journal``.
+- `_load_watchlist_items`
+  - Extract current user's watchlist items from ``research.store`` (zero I/O).
+- `_load_active_logic_themes`
+  - Read active Logic OS themes and linked entity aliases read-only from ``logic.sqlite3``.
+- `_is_blocked_short_name`
+- `_add_theme_term`
+- `_company_name_aliases`
+  - Return exact company full name and safe unambiguous stripped short name(s).
+- `_compile_asset_rule`
+- `_clean_inline_company_name`
+  - Strip leading narrative/verb/punctuation prefixes from an inline name before ``(code)``.
+- `_extract_inline_asset_names`
+  - Extract deterministic ``symbol -> company name`` pairs from patterns like ``伟明环保(603568.SH)``.
+- `_extract_explicit_symbols`
+  - Deterministically extract explicit A/HK/US securities mentioned in text.
+- `_rule_matches_text`
+- `_compile_theme_rule`
+- `_match_logic_themes`
+- `_annotate_events_context`
+  - Deterministically attach holding, watchlist, asset, name, and Logic OS theme matches.
+- `_resolve_lightweight_model`
+  - Resolve user's configured lightweight chat-completions endpoint without raising.
+- `_strip_json_fences`
+- `_call_chat_json`
+- `_translate_headline_batch_via_llm`
+  - Translate ``{item_id: english_headline}`` into Chinese headlines; returns ``None`` if unconfigured.
+- `translate_event_body`
+  - On-demand fulltext translation helper for the News Center reader drawer.
 - `build_events`
   - Cluster items by inverted-bigram Jaccard similarity (>=0.45, 12h window) and score heat.
 - `build_snapshot`
-  - Project clustered events, top hot cards, 6h category trend, 24h words, digest and source health.
+  - Project clustered events, top hot cards, 6h category trend, 24h words, digest, and stats.
 - `_fetch_text`
 - `_fetch_json`
 - `registered_media_sources`
@@ -8363,6 +8404,7 @@ Classes:
 - `RegisteredFeed`
 - `TrackRun`
 - `ResearchDocQaRequest`
+- `NewsCenterTranslateRequest`
 
 Functions:
 - `_research`
@@ -8376,6 +8418,8 @@ Functions:
 - `research_chart_excel`
 - `feed`
 - `news_center`
+- `news_center_translate`
+  - 按需翻译单条海外资讯标题与正文，需携带 `X-Research-User-Action: ?1`，缺少或无效时返回 403。
 - `opinions`
 - `opinion_detail`
 - `prepare`

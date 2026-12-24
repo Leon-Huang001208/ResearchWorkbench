@@ -4133,6 +4133,13 @@
       "prefix": "/api/research/discovery"
     },
     {
+      "method": "POST",
+      "path": "/api/research/discovery/news-center/translate",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/news-center/translate",
+      "prefix": "/api/research/discovery"
+    },
+    {
       "method": "GET",
       "path": "/api/research/discovery/opinions",
       "source": "app/research_web/discovery/routes.py",

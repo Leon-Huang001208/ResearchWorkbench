@@ -512,7 +512,7 @@ def test_one_snapshot_preserves_all_operation_anchors():
         for method, path in headers:
             snapshot_ops.add(f"{method} {path}")
 
-    assert len(operations) == 648
+    assert len(operations) == 649
     assert snapshot_ops == live_ops
     for route in (
         "PUT /api/research/report-runs/{run_id}/citations",
@@ -547,10 +547,10 @@ def test_one_snapshot_preserves_all_operation_anchors():
     for requirement in ("X-Research-User-Action: ?1", "Content-Length", "64 KiB"):
         assert requirement in section.split("\n### ", 1)[0]
     assert snapshot["summary"] == {
-        "operations": 648,
+        "operations": 649,
         "parameters": live_params,
         "named_response_schemas": 9,
-        "untyped_response_operations": 639,
+        "untyped_response_operations": 640,
     }
     datahub_domain = next(d for d in snapshot["domains"] if d["slug"] == "datahub")
     for route in (
@@ -562,7 +562,7 @@ def test_one_snapshot_preserves_all_operation_anchors():
     assert operations == document("api-manual.html").operations
     api_manual = (ARTIFACTS / "api-manual.html").read_text()
     assert (
-        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 639 个操作的响应结构尚未登记"
+        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 640 个操作的响应结构尚未登记"
         in api_manual
     )
 

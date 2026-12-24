@@ -813,16 +813,27 @@ test('strategy-hub.mjs and shell-bridge.mjs handle macro/cockpit/journal/etf loa
   adapter.cancel();
 });
 
-test('Settings legacy archive includes 4 retired strategy entries and Intel/MarketWorkspace decouple legacy links/cards', () => {
+test('Settings legacy archive includes retired strategy & intel entries and Intel/MarketWorkspace decouple legacy links/cards', () => {
   const settingsTsx = readText('app/research_web/ui_frontend/src/SettingsWorkbench.tsx');
   assert.ok(settingsTsx.includes('旧版策略与实验研究'));
   assert.ok(settingsTsx.includes("href: '#/simulation/etf-legacy'"));
   assert.ok(settingsTsx.includes("href: '#/simulation/strategies'"));
   assert.ok(settingsTsx.includes("href: '#/simulation/events'"));
   assert.ok(settingsTsx.includes("href: '#/simulation/scores'"));
+  assert.ok(settingsTsx.includes('旧版情报与热点研究'));
+  assert.ok(settingsTsx.includes("href: '#/intel/hot'"));
+  assert.ok(settingsTsx.includes("href: '#/intel/signals'"));
 
-  const intelTsx = readText('app/research_web/ui_frontend/src/IntelWorkspace.tsx');
-  assert.equal(intelTsx.includes('#/simulation/events'), false, 'IntelWorkspace must remove obsolete #/simulation/events link');
+  const intelTsx = [
+    'app/research_web/ui_frontend/src/IntelWorkspace.tsx',
+    'app/research_web/ui_frontend/src/IntelNewsWorkspace.tsx',
+    'app/research_web/ui_frontend/src/IntelResearchWorkspace.tsx',
+    'app/research_web/ui_frontend/src/IntelCalendarWorkspace.tsx',
+    'app/research_web/ui_frontend/src/IntelLegacyViews.tsx',
+  ]
+    .map((rel) => readText(rel))
+    .join('\n');
+  assert.equal(intelTsx.includes('#/simulation/events'), false, 'Intel workspaces must remove obsolete #/simulation/events link');
 
   const marketTsx = readText('app/research_web/ui_frontend/src/MarketWorkspace.tsx');
   assert.equal(marketTsx.includes('SixCycleCard'), false, 'MarketWorkspace must decouple SixCycleCard');

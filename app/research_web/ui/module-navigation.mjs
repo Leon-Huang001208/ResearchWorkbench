@@ -1,4 +1,4 @@
-import { PRIMARY_NAVIGATION, QA_NAVIGATION, settingsSections, intelTabs, assetTabs, activeAssetTab, marketTabs, logicTabs, simulationTabs, topicsTabs } from './navigation-catalog.mjs';
+import { PRIMARY_NAVIGATION, QA_NAVIGATION, settingsSections, intelPrimaryTabs, intelTabs, assetTabs, activeAssetTab, marketTabs, logicTabs, simulationTabs, topicsTabs } from './navigation-catalog.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { icon, hasIcon } from './icons.mjs';
 import { safeLog } from './core.mjs';
@@ -51,18 +51,14 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     rows = assetTabs.map(row => [...row]);
     selected = activeAssetTab(route);
   } else if (key === 'intel') {
-    const base = [
-      ['discovery', '实时资讯', '#/intel/discovery'],
-      ['search', '研究洞察', '#/intel/search'],
-      ...intelTabs.map(([id, label]) => [id, label, `#/intel/${id}`]),
-    ];
-    if (hotReady || route.intelTab === 'hot' || route.section === 'hot') {
-      base.splice(1, 0, ['hot', '热点洞察', '#/intel/hot']);
+    const base = intelPrimaryTabs.map(row => [...row]);
+    if (route.intelTab === 'hot' || route.section === 'hot') {
+      base.push(['hot', '旧版热点洞察', '#/intel/hot']);
     }
     if (route.intelTab === 'signals') {
-      base.push(['signals', '机会与风险', '#/intel/signals']);
+      base.push(['signals', '旧版机会与风险', '#/intel/signals']);
     }
-    if (aihotReady || route.page === 'aihot') {
+    if (route.page === 'aihot') {
       base.push(['aihot', 'AI 资讯', '#/aihot/daily']);
     }
     rows = base;

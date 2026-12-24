@@ -9508,6 +9508,38 @@ export function SettingsWorkbench({
 
                   <div className="rwb-sp-group">
                     <div className="rwb-sp-group-header">
+                      <h2 className="rwb-sp-group-title">旧版情报与热点研究</h2>
+                    </div>
+                    <div className="rwb-sp-card">
+                      {[
+                        {
+                          title: '旧版热点洞察',
+                          desc: '原情报二级导航中的热点洞察与本地 Hot 事件工作区；精华已拆入实时资讯（AI 日报/当前高热）、逻辑主线图谱与策略轮动，保留历史路由与数据回看。',
+                          href: '#/intel/hot',
+                        },
+                        {
+                          title: '旧版机会与风险',
+                          desc: '原情报模块下的机会与风险信号/档案视图，已统一收编至「逻辑 → 标的库」，保留兼容直达。',
+                          href: '#/intel/signals',
+                        },
+                      ].map((entry) => (
+                        <div className="rwb-sp-row" key={entry.href}>
+                          <div className="rwb-sp-row-copy">
+                            <span className="rwb-sp-row-title">{entry.title}</span>
+                            <span className="rwb-sp-row-desc">{entry.desc}</span>
+                          </div>
+                          <div className="rwb-sp-row-control">
+                            <a className="rwb-button" href={entry.href}>
+                              打开归档
+                            </a>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="rwb-sp-group">
+                    <div className="rwb-sp-group-header">
                       <h2 className="rwb-sp-group-title">旧版策略与实验研究</h2>
                     </div>
                     <div className="rwb-sp-card">

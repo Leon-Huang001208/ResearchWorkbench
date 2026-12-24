@@ -1,12 +1,23 @@
 # 数据源清单
 
-## 资讯中心 25 路外部媒体源（2026-12-22，macOS 本机）
+## 资讯中心 27 路外部媒体源（2026-12-24，macOS 本机）
 
-资讯中心（`GET /api/research/discovery/news-center`、`app/research_web/discovery/news_center.py`）全部 25 路实时快讯与官方/财经 RSS 来源均统一登记于 [external_sources.json](../app/research_web/datahub/external_sources.json)（总计 69 个外部来源，设置 → 数据源 → 已整理外部来源自动可见），抓取层仅按 DataHub 登记端点发起只读 HTTPS 请求，不接受任意 URL，不绕过反爬/验证页。
+资讯中心（`GET /api/research/discovery/news-center`、`app/research_web/discovery/news_center.py`）全部 27 路实时快讯与官方/财经 RSS/JSON 来源均统一登记于 [external_sources.json](../app/research_web/datahub/external_sources.json)（总计 76 个外部来源，设置 → 数据源 → 已整理外部来源自动可见），抓取层仅按 DataHub 登记端点发起只读 HTTPS 请求，不接受任意 URL，不绕过反爬/验证页。
 
-- **新增登记 12 源（12 路，`businessDomain: "financial_docs"`）**：`ext_cnbc`、`ext_marketwatch`、`ext_wsj`、`ext_ft`、`ext_investing`、`ext_bbc`、`ext_ecb`、`ext_bea`、`ext_eia`、`ext_boj`、`ext_nvidia`、`ext_sogou_weixin`（触发微信验证页时自动熔断 2 小时，仅如实汇报状态）。
-- **既有来源复用与端点补全（10 源 13 路）**：`ext_cls`（补齐 `roll-list`，含电报/热榜 2 路）、`ext_wallstreetcn`（仅使用 `api-one-wscn.awtmt.com`，禁用退役主机，含快讯/热榜 2 路）、`ext_jin10`（补齐 `flash-list`，含快讯/精选 2 路）、`ext_bls`（补齐官方 RSS），以及既有 `ext_eastmoney`、`ext_ths`、`ext_sina`、`ext_coindesk`、`ext_cointelegraph`、`ext_fed`。
-- **macOS 本机实测核验（2026-12-22）**：并发直连 25 路来源中 **22/25 在线**，单次聚合 399 条事件 / 477 条原始快讯；3 路公开上游返回真实限流/拒绝（`ext_coindesk` `HTTP 429`、`ext_bls` `HTTP 403`、`ext_eia` `HTTP 403`），前端信源状态栏均按简短 `HTTP <code>` 如实展示，不伪报在线。
+- **2026-12-24 Phase 1 下线清理（5 路移出资讯中心，DataHub 历史登记保留）**：
+  - 移除加密噪音与验证码熔断源：`ext_coindesk`、`ext_cointelegraph`、`ext_sogou_weixin`（同步取消左侧 `加密` 与 `公众号` 分类）；
+  - 本机复测 `ext_bls/rss`（`bls.gov/feed/bls_latest.rss`）与 `ext_eia/rss`（`eia.gov/rss/todayinenergy.xml`）均持续返回 `HTTP 403`，已移出资讯中心抓取列表。
+- **2026-12-24 macOS 本机实测新增与复用（7 路，全部 HTTP 200 无 WAF）**：
+  - 新增登记 3 源 4 路：`ext_gelonghui/live-flash`（格隆汇 7×24 JSON，实测 15 条）、`ext_gov_cn/latest-policy`（中国政府网最新政策 JSON，实测 1,122 条）与 `ext_gov_cn/news`（中国政府网要闻 JSON，实测 400 条）、`ext_hkex/news-releases`（港交所官方新闻稿 RSS，实测 50 条）；
+  - 既有来源补全与复用 3 路：`ext_wallstreetcn/global-articles`（华尔街见闻全球深度要闻 `information-flow?channel=global&accept=article&limit=20`，实测 24 条）、`ext_fed_text/fed_speeches`（美联储官员讲话 RSS，实测 15 条）、`ext_fed_text/fed_press_monetary`（FOMC 货币政策声明 RSS，实测 15 条）。
+- **2026-12-24 实测跳过项（诚实记录，不硬爬、不伪报在线）**：
+  - 智通财经（`www/m/api.zhitongcaijing.com`）与证监会（`csrc.gov.cn`）本机直连 `ConnectError`，未上架；
+  - 央行（`pbc.gov.cn`）、国家统计局（`stats.gov.cn`）、深交所（`szse.cn`）仅返回 HTML 无干净公开 JSON/RSS，上交所（`query.sse.com.cn`）返回空列表且 RSS 404，均跳过，依靠财联社/华尔街见闻/金十/格隆汇秒级转发 + 规则高亮归类为 `政策·监管`；
+  - 欧央行讲话（`ecb.europa.eu/rss/speeches.{xml,html}`）返回 `HTTP 404`，保留既有在线的 `ext_ecb/rss`（`press.html`，实测 15 条）。
+
+### 历史基线：资讯中心 25 路外部媒体源（2026-12-22，macOS 本机）
+
+- **2026-12-22 原始登记与实测**：新增登记 12 源（`ext_cnbc`、`ext_marketwatch`、`ext_wsj`、`ext_ft`、`ext_investing`、`ext_bbc`、`ext_ecb`、`ext_bea`、`ext_eia`、`ext_boj`、`ext_nvidia`、`ext_sogou_weixin`）及复用 10 源 13 路；实测 22/25 在线，3 路公开上游返回限流/拒绝（`ext_coindesk` `HTTP 429`、`ext_bls` `HTTP 403`、`ext_eia` `HTTP 403`）。
 
 ## FinGPT 与 AlphaDesk 数据对照（2026-12-22，macOS 本机）
 

@@ -1802,6 +1802,12 @@
           "id": "popular",
           "url": "https://api-one-wscn.awtmt.com/apiv1/content/information-flow?channel=most-read&accept=article&limit=20&action=upglide",
           "method": "GET"
+        },
+        {
+          "id": "global-articles",
+          "url": "https://api-one-wscn.awtmt.com/apiv1/content/information-flow?channel=global&accept=article&limit=20",
+          "method": "GET",
+          "businessDomain": "financial_docs"
         }
       ]
     },
@@ -2829,6 +2835,66 @@
       ],
       "notes": [
         "免密钥韩国股市公开页，仅作韩股半导体产业链映射参考与 Yahoo Finance 兜底。"
+      ]
+    },
+    {
+      "id": "gelonghui",
+      "name": "格隆汇",
+      "category": "新闻",
+      "purpose": "A 股与港美股 7x24 实时快讯",
+      "status": "code_integrated_live_verified",
+      "endpoints": [
+        {
+          "id": "live-flash",
+          "url": "https://www.gelonghui.com/api/live-channels/all/lives/v4?category=all&limit=20",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "2026-12-24 macOS 本机实测 HTTP 200 公开只读 JSON 快讯接口，纳入实时资讯中心聚合。"
+      ]
+    },
+    {
+      "id": "gov-cn",
+      "name": "中国政府网",
+      "category": "宏观数据/新闻",
+      "purpose": "国务院最新政策文件与权威要闻公开 JSON 接口",
+      "status": "code_integrated_live_verified",
+      "endpoints": [
+        {
+          "id": "latest-policy",
+          "url": "https://www.gov.cn/zhengce/zuixin/ZUIXINZHENGCE.json",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        },
+        {
+          "id": "news",
+          "url": "https://www.gov.cn/yaowen/liebiao/YAOWENLIEBIAO.json",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "2026-12-24 macOS 本机实测 HTTP 200 免密钥、无 WAF 公开 JSON 政策接口，纳入实时资讯中心一手政策聚合。"
+      ]
+    },
+    {
+      "id": "hkex",
+      "name": "香港交易所",
+      "category": "宏观数据/新闻",
+      "purpose": "香港交易所官方新闻稿与市场规则更新 RSS",
+      "status": "code_integrated_live_verified",
+      "endpoints": [
+        {
+          "id": "news-releases",
+          "url": "https://www.hkex.com.hk/Services/RSS-Feeds/News-Releases?sc_lang=zh-HK",
+          "method": "GET",
+          "businessDomain": "financial_docs"
+        }
+      ],
+      "notes": [
+        "2026-12-24 macOS 本机实测 HTTP 200 免密钥港交所官方 RSS，补充港股市场一手官方动态。"
       ]
     }
   ],
