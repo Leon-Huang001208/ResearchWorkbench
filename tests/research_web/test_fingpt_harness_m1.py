@@ -1111,8 +1111,31 @@ async def test_external_harness_sessions_isolated_from_legacy_dsh_rpcs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify detail/list/rename/delete/permanent-delete and require_model_profiles_idle skip DSH RPCs for external harness sessions."""
+    import keyring
+
+    from app.research_web import credential_backend
+    from app.research_web import service as service_mod
     from app.research_web.main import create_app
     from app.research_web.service import ResearchService
+
+    # Isolate OS keyring so headless Linux CI runners without a system keyring never fail on MCP key setup.
+    mem_secrets: dict[tuple[str, str], str] = {}
+
+    class _MemoryCredentials:
+        def get_password(self, svc: str, account: str) -> str | None:
+            return mem_secrets.get((svc, account))
+
+        def set_password(self, svc: str, account: str, password: str) -> None:
+            mem_secrets[(svc, account)] = password
+
+        def delete_password(self, svc: str, account: str) -> None:
+            mem_secrets.pop((svc, account), None)
+
+    monkeypatch.setattr(service_mod, "default_credential_backend", _MemoryCredentials)
+    monkeypatch.setattr(credential_backend, "default_credential_backend", _MemoryCredentials)
+    monkeypatch.setattr(keyring, "get_password", lambda s, a: mem_secrets.get((s, a)))
+    monkeypatch.setattr(keyring, "set_password", lambda s, a, v: mem_secrets.__setitem__((s, a), v))
+    monkeypatch.setattr(keyring, "delete_password", lambda s, a: mem_secrets.pop((s, a), None))
 
     rpc_calls: list[tuple[str, dict[str, Any]]] = []
 

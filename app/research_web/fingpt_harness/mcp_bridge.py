@@ -31,36 +31,20 @@ from ..datahub.task_contracts import (
     business_directory,
     describe_business_tool,
 )
-from ..mcp_facade.harness import (
-    DEFAULT_PROTOCOL,
-    HARNESS_PATH,
-    HARNESS_REQUEST_BYTES,
-    HARNESS_RESPONSE_BYTES,
-    HARNESS_TOOL_DEFINITIONS,
-    HARNESS_TOOL_NAMES,
-    SUPPORTED_PROTOCOLS,
-)
-from ..mcp_facade.pit_routes import PIT_TOOLS, validate_arguments
-from ..mcp_facade.tools import CONDITIONAL_DEFAULT_FIELDS
 from ..store import StoreError
 from ..tenant_policy import enabled as tenant_mode_enabled
 from .events import append_source, sanitize_url, utc_now_iso
 
 log = get_logger(__name__)
 
+HARNESS_PATH = "/mcp/harness"
 MCP_SERVER_NAME = "rwb-datahub"
 MCP_TOKEN_ENV_VAR = "RWB_MCP_HARNESS_TOKEN"
 DEFAULT_TURN_TOKEN_TTL_SECONDS = 1800.0
 _TURN_TOKEN_PREFIX = "rwb_turn_"
 
-_DATAHUB_TOOL_NAMES = frozenset(TASKS.keys()) | frozenset(
+_PIT_TOOL_NAMES = frozenset(
     {
-        "rwb_datahub_browse_domains",
-        "rwb_datahub_describe_tool",
-        "rwb_datahub_catalog",
-        "rwb_datahub_execute_tool",
-        "rwb_datahub_status",
-        "rwb_datahub_cancel",
         "rwb_pit_allocate",
         "rwb_pit_diagnose_stock",
         "rwb_pit_query_stock_waves",
@@ -69,16 +53,51 @@ _DATAHUB_TOOL_NAMES = frozenset(TASKS.keys()) | frozenset(
         "rwb_pit_wisdom_audit",
         "rwb_pit_dynamic_frameworks",
         "rwb_pit_quant_factors",
-        "list_skills",
-        "get_skill_guide",
     }
+)
+
+_DATAHUB_TOOL_NAMES = (
+    frozenset(TASKS.keys())
+    | _PIT_TOOL_NAMES
+    | frozenset(
+        {
+            "rwb_datahub_browse_domains",
+            "rwb_datahub_describe_tool",
+            "rwb_datahub_catalog",
+            "rwb_datahub_execute_tool",
+            "rwb_datahub_status",
+            "rwb_datahub_cancel",
+            "list_skills",
+            "get_skill_guide",
+        }
+    )
 )
 
 _DATA_RECORDING_TOOLS = (
     frozenset(TASKS.keys())
-    | frozenset(PIT_TOOLS.keys())
+    | _PIT_TOOL_NAMES
     | frozenset({"rwb_datahub_execute_tool", "rwb_datahub_status"})
 )
+
+
+def _load_mcp_harness_facade() -> Any:
+    """Lazy-load mcp_facade.harness so importing main.py on Windows never triggers mcp.server.stdio (fcntl)."""
+    from ..mcp_facade import harness as mcp_harness_facade
+
+    return mcp_harness_facade
+
+
+def _load_pit_facade() -> Any:
+    from ..mcp_facade import pit_routes as mcp_pit_routes
+
+    return mcp_pit_routes
+
+
+def _load_conditional_default_fields() -> dict[str, Any]:
+    from ..mcp_facade.tools import CONDITIONAL_DEFAULT_FIELDS
+
+    return CONDITIONAL_DEFAULT_FIELDS
+
 
 _WEB_TOOL_PATTERN = re.compile(
     r"(?:^|[._:/-])(web_search|websearch|web_fetch|webfetch|search_web|read_url|google_search|bing_search|tavily|bocha)(?:$|[._:/-])",
@@ -642,9 +661,10 @@ def _rpc_error(req_id: Any, code: int, message: str) -> dict[str, Any]:
 
 
 def _negotiate_protocol(requested: Any) -> str:
-    if isinstance(requested, str) and requested in SUPPORTED_PROTOCOLS:
+    facade = _load_mcp_harness_facade()
+    if isinstance(requested, str) and requested in facade.SUPPORTED_PROTOCOLS:
         return requested
-    return DEFAULT_PROTOCOL
+    return str(facade.DEFAULT_PROTOCOL)
 
 
 def _extract_bearer(request: Request) -> str | None:
@@ -690,7 +710,7 @@ async def _execute_local_datahub_tool(
         raise StoreError("DataHub 服务未就绪", "datahub_unavailable", 503)
 
     cleaned = dict(arguments)
-    conditional_field = CONDITIONAL_DEFAULT_FIELDS.get(tool_name)
+    conditional_field = _load_conditional_default_fields().get(tool_name)
     if conditional_field is not None and cleaned.get(conditional_field) is None:
         cleaned.pop(conditional_field, None)
     task_spec = TASKS[tool_name]
@@ -874,9 +894,10 @@ async def _dispatch_local_tool_call(
     elif tool_name == "get_skill_guide":
         return _get_local_skill_guide(research, arguments)
 
-    elif tool_name in PIT_TOOLS:
-        validate_arguments(tool_name, arguments)
-        raw_pit = await asyncio.to_thread(PIT_TOOLS[tool_name], **arguments)
+    elif tool_name in _load_pit_facade().PIT_TOOLS:
+        pit_facade = _load_pit_facade()
+        pit_facade.validate_arguments(tool_name, arguments)
+        raw_pit = await asyncio.to_thread(pit_facade.PIT_TOOLS[tool_name], **arguments)
         payload = {
             **(raw_pit if isinstance(raw_pit, dict) else {"result": raw_pit}),
             "tool_name": tool_name,
@@ -980,11 +1001,12 @@ def create_local_mcp_harness_router(
             return _rpc_result(req_id, {})
 
         if method == "tools/list":
+            facade = _load_mcp_harness_facade()
             directory = business_directory(list(TASKS))
             return _rpc_result(
                 req_id,
                 {
-                    "tools": HARNESS_TOOL_DEFINITIONS,
+                    "tools": facade.HARNESS_TOOL_DEFINITIONS,
                     "_meta": {
                         "rwb.business_directory_format": directory["format"],
                         "rwb.business_domains": directory["domains"],
@@ -993,9 +1015,10 @@ def create_local_mcp_harness_router(
             )
 
         if method == "tools/call":
+            facade = _load_mcp_harness_facade()
             tool_name = params.get("name")
             tool_args = params.get("arguments")
-            if not isinstance(tool_name, str) or tool_name not in HARNESS_TOOL_NAMES:
+            if not isinstance(tool_name, str) or tool_name not in facade.HARNESS_TOOL_NAMES:
                 return _rpc_error(req_id, -32601, "tool_not_found")
             if tool_args is None:
                 tool_args = {}
@@ -1066,8 +1089,9 @@ def create_local_mcp_harness_router(
                 headers={"Allow": "POST"},
             )
 
+        facade = _load_mcp_harness_facade()
         body = await request.body()
-        if len(body) > HARNESS_REQUEST_BYTES:
+        if len(body) > facade.HARNESS_REQUEST_BYTES:
             return JSONResponse({"error": {"code": "request_too_large"}}, status_code=413)
         try:
             parsed = json.loads(body.decode("utf-8"))
@@ -1095,7 +1119,7 @@ def create_local_mcp_harness_router(
                 out, ensure_ascii=False, separators=(",", ":"), default=str
             ).encode("utf-8")
 
-        if len(encoded) > HARNESS_RESPONSE_BYTES:
+        if len(encoded) > facade.HARNESS_RESPONSE_BYTES:
             log.warning("local_mcp_harness_response_too_large", size=len(encoded))
             return JSONResponse(
                 _rpc_error(
