@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, GlassModal, notifyToast, Select, ToggleSwitch } from './components';
 import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from './icons';
+import { smoothScrollToBottom, syncScrollEdgeFade } from './FinGPTHistorySidebar';
 import { FileTypeIcon } from './FileTypeIcon';
 import { SafeMarkdown, sanitizeHref } from './workspace-utils';
 import { resolveFinGPTWorkspaceHref } from './fingpt-ticker-links';
@@ -1697,6 +1698,76 @@ export function FinGPTResearchPanel({
 
   const mdExportHref = m2 && sessionId ? sanitizeHref(m2.notesExportUrl('md')) : undefined;
   const docxExportHref = m2 && sessionId ? sanitizeHref(m2.notesExportUrl('docx')) : undefined;
+  const panelScrollRef = useRef<HTMLDivElement>(null);
+  const [panelAway, setPanelAway] = useState(false);
+  const panelProgrammaticScrollRef = useRef(false);
+  const panelLastScrollTopRef = useRef(0);
+  const panelTouchStartYRef = useRef(0);
+  const panelScrollTimerRef = useRef<number | null>(null);
+
+  const releasePanelAutoFollow = () => {
+    panelProgrammaticScrollRef.current = false;
+    if (panelScrollTimerRef.current !== null) {
+      globalThis.clearTimeout(panelScrollTimerRef.current);
+      panelScrollTimerRef.current = null;
+    }
+  };
+
+  const handlePanelScroll = (el: HTMLDivElement) => {
+    syncScrollEdgeFade(el);
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    const nearBottom = maxScroll - el.scrollTop < 80;
+    if (nearBottom) {
+      releasePanelAutoFollow();
+      setPanelAway(false);
+    } else if (!panelProgrammaticScrollRef.current) {
+      setPanelAway(true);
+    } else if (el.scrollTop < panelLastScrollTopRef.current - 2) {
+      releasePanelAutoFollow();
+      setPanelAway(true);
+    }
+    panelLastScrollTopRef.current = el.scrollTop;
+  };
+
+  const handlePanelScrollToBottom = () => {
+    const el = panelScrollRef.current;
+    if (!el) return;
+    panelProgrammaticScrollRef.current = true;
+    panelLastScrollTopRef.current = el.scrollTop;
+    setPanelAway(false);
+    smoothScrollToBottom(el);
+    if (panelScrollTimerRef.current !== null) {
+      globalThis.clearTimeout(panelScrollTimerRef.current);
+      panelScrollTimerRef.current = null;
+    }
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (maxScroll - el.scrollTop < 80) {
+      panelProgrammaticScrollRef.current = false;
+      syncScrollEdgeFade(el);
+      return;
+    }
+    panelScrollTimerRef.current = globalThis.setTimeout(() => {
+      panelProgrammaticScrollRef.current = false;
+      panelScrollTimerRef.current = null;
+      if (panelScrollRef.current) handlePanelScroll(panelScrollRef.current);
+    }, 1200) as unknown as number;
+  };
+
+  useLayoutEffect(() => {
+    const el = panelScrollRef.current;
+    if (!el) return;
+    syncScrollEdgeFade(el);
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (maxScroll - el.scrollTop < 80) setPanelAway(false);
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      syncScrollEdgeFade(el);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [activeTab, Boolean(drillFile), drillLoading, sources.length, steps.length, workspaceFiles.length, aiNotes.length]);
+
+  useEffect(() => () => releasePanelAutoFollow(), []);
 
   return (
     <div className="fg-desk-content fg-m2-panel" key={sessionKey} data-m2-panel="true">
@@ -1773,7 +1844,21 @@ export function FinGPTResearchPanel({
               </Button>
             </div>
           </div>
-          <div className="fg-desk-scroll fg-drill-body">
+          <div
+            className="fg-desk-scroll fg-drill-body"
+            ref={panelScrollRef}
+            onWheel={(e) => {
+              if (e.deltaY < 0) releasePanelAutoFollow();
+            }}
+            onTouchStart={(e) => {
+              panelTouchStartYRef.current = e.touches?.[0]?.clientY ?? 0;
+            }}
+            onTouchMove={(e) => {
+              const curY = e.touches?.[0]?.clientY;
+              if (curY === undefined || curY > panelTouchStartYRef.current) releasePanelAutoFollow();
+            }}
+            onScroll={(e) => handlePanelScroll(e.currentTarget)}
+          >
             {drillLoading && <p className="fg-empty" role="status">正在读取 {drillFile.name}…</p>}
             {drillError && <p role="alert" className="fg-error">{drillError}</p>}
             {!drillLoading && drillData && (
@@ -1895,7 +1980,21 @@ export function FinGPTResearchPanel({
           </div>
         </div>
       ) : (
-      <div className="fg-desk-scroll fg-m2-panel-body">
+      <div
+        className="fg-desk-scroll fg-m2-panel-body"
+        ref={panelScrollRef}
+        onWheel={(e) => {
+          if (e.deltaY < 0) releasePanelAutoFollow();
+        }}
+        onTouchStart={(e) => {
+          panelTouchStartYRef.current = e.touches?.[0]?.clientY ?? 0;
+        }}
+        onTouchMove={(e) => {
+          const curY = e.touches?.[0]?.clientY;
+          if (curY === undefined || curY > panelTouchStartYRef.current) releasePanelAutoFollow();
+        }}
+        onScroll={(e) => handlePanelScroll(e.currentTarget)}
+      >
         {/* TAB 1: Sources & Evidence */}
         <section
           role="tabpanel"
@@ -2664,6 +2763,21 @@ export function FinGPTResearchPanel({
         </section>
       </div>
       )}
+
+      <Button
+        size="sm"
+        variant="ghost"
+        className="fg-bottom"
+        data-scroll-bottom-pill="research"
+        data-visible={panelAway ? 'true' : 'false'}
+        aria-label="滚动到底部"
+        aria-hidden={!panelAway}
+        tabIndex={panelAway ? 0 : -1}
+        onClick={handlePanelScrollToBottom}
+      >
+        <ShellIcon name="chevronDown" />
+        <span>滚动到底部</span>
+      </Button>
 
       {/* Fullscreen File Preview Modal (GlassModal size="xl") */}
       <GlassModal

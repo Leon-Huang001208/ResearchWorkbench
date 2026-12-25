@@ -50,7 +50,40 @@ __all__ = [
     "SETTINGS_KNOWLEDGE_ROUTE",
     "FinGPTLinkageService",
     "dispatch_completion_notification",
+    "has_configured_delivery_channels",
 ]
+
+
+def _resolve_delivery_channel_store(research_service: Any) -> Any:
+    """Resolve the active DeliveryChannelStore with fallback to `research_service.delivery_channels`."""
+    if research_service is None:
+        return None
+    automations = getattr(research_service, "automations", None)
+    if automations is not None:
+        store = getattr(automations, "channels", None) or getattr(
+            automations, "channel_store", None
+        )
+        if store is not None:
+            return store
+    return getattr(research_service, "delivery_channels", None)
+
+
+def has_configured_delivery_channels(research_service: Any) -> bool:
+    """Return True iff at least one enabled & configured external delivery channel exists (fast, fail-safe)."""
+    channel_store = _resolve_delivery_channel_store(research_service)
+    if channel_store is None or not callable(getattr(channel_store, "list", None)):
+        return False
+    try:
+        listed = channel_store.list()
+        raw_items = listed.get("items") if isinstance(listed, dict) else []
+        for row in raw_items or []:
+            if not isinstance(row, dict) or not row.get("id"):
+                continue
+            if row.get("enabled", True) is not False and bool(row.get("configured", False)):
+                return True
+    except Exception as exc:  # noqa: BLE001 - fail-safe for session detail projection
+        log.debug("fingpt_delivery_channels_check_failed", error_type=type(exc).__name__)
+    return False
 
 
 def _utc_iso(ts: float | None = None) -> str:
@@ -320,12 +353,7 @@ class FinGPTLinkageService:
                 log.debug("fingpt_linkage_targets_knowledge_failed", error_type=type(exc).__name__)
 
         delivery_channels: list[dict[str, Any]] = []
-        automations = getattr(research_service, "automations", None) if research_service else None
-        channel_store = (
-            getattr(automations, "channels", None) or getattr(automations, "channel_store", None)
-            if automations is not None
-            else None
-        )
+        channel_store = _resolve_delivery_channel_store(research_service)
         if channel_store is not None and callable(getattr(channel_store, "list", None)):
             try:
                 listed = channel_store.list()
@@ -617,12 +645,7 @@ class FinGPTLinkageService:
                 "当前会话暂无可投递的研究摘要内容", "empty_delivery_summary", 422
             )
 
-        automations = getattr(research_service, "automations", None) if research_service else None
-        channel_store = (
-            getattr(automations, "channels", None) or getattr(automations, "channel_store", None)
-            if automations is not None
-            else None
-        )
+        channel_store = _resolve_delivery_channel_store(research_service)
         if channel_store is None:
             raise HarnessRuntimeError(
                 "交付中心渠道服务未就绪", "delivery_channels_unavailable", 503
@@ -1008,12 +1031,7 @@ async def dispatch_completion_notification(
             "results": [],
         }
 
-    automations = getattr(research_service, "automations", None) if research_service else None
-    channel_store = (
-        getattr(automations, "channels", None) or getattr(automations, "channel_store", None)
-        if automations is not None
-        else None
-    )
+    channel_store = _resolve_delivery_channel_store(research_service)
     if channel_store is None:
         log.warning(
             "fingpt_completion_notify_channels_unavailable",

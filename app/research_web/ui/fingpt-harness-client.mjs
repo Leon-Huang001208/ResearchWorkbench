@@ -114,7 +114,7 @@ export function computeAsOfPresets(now = new Date()) {
 export function cleanHarnessDisplayName(name) {
   const raw = safeText(name).trim();
   if (!raw) return '';
-  return raw.replace(/\s*\((?:agy|dsh)\)\s*$/i, '').trim();
+  return raw.replace(/\s*\((?:agy|dsh)\)(?=\s*(?:·|$))/gi, '').trim();
 }
 
 export function formatCliErrorInfo(rawError) {
@@ -572,14 +572,18 @@ export function buildHarnessPickerData({ catalog = {}, state = {}, detail = null
         }
       }
     } else {
+      const levelsMap = item.model_reasoning_levels && typeof item.model_reasoning_levels === 'object' ? item.model_reasoning_levels : {};
+      const defaultsMap = item.model_default_reasoning && typeof item.model_default_reasoning === 'object' ? item.model_default_reasoning : {};
       for (const m of harnessModelsFor(item)) {
+        const reasoningLevels = normalizeReasoningLevels(levelsMap[m.id]);
+        const defaultReasoningEffort = safeText(defaultsMap[m.id] || reasoningLevels[0]?.id || '').trim();
         models.push({
           id: m.id,
           label: m.label,
           favorite: asArray(item.favorite_models).includes(m.id),
           custom: asArray(item.custom_models).includes(m.id),
-          reasoningLevels: [],
-          defaultReasoningEffort: '',
+          reasoningLevels,
+          defaultReasoningEffort,
         });
       }
     }
@@ -2033,6 +2037,7 @@ export function projectHarnessSession(detail, answerFeedback) {
       deepResearch: false,
       notifyOnComplete: false,
       notifyChannelIds: [],
+      hasConfiguredDeliveryChannels: undefined,
       organization: { pinned: false, archived: false, folderId: null },
       qualitySummary: { sourceCount: 0, datahubCount: 0, webCount: 0, documentCount: 0, gaps: [] },
       turns: [],
@@ -2067,6 +2072,10 @@ export function projectHarnessSession(detail, answerFeedback) {
       : ['deep', 'agent'].includes(safeText(detail.mode || detail.research_mode).toLowerCase());
   const notifyOnComplete = Boolean(detail.notify_on_complete);
   const notifyChannelIds = asArray(detail.notify_channel_ids).map((id) => safeText(id).trim()).filter(Boolean);
+  const hasConfiguredDeliveryChannels =
+    typeof detail.has_configured_delivery_channels === 'boolean'
+      ? detail.has_configured_delivery_channels
+      : undefined;
   const organization = projectOrganization(detail.organization);
   const dedupChanged = allSources.length !== rawProjectedSources.length;
   const qualitySummary = dedupChanged
@@ -2236,6 +2245,7 @@ export function projectHarnessSession(detail, answerFeedback) {
     deepResearch,
     notifyOnComplete,
     notifyChannelIds,
+    hasConfiguredDeliveryChannels,
     organization,
     qualitySummary,
     turns: rounds,
@@ -2968,6 +2978,7 @@ export function createFingptM3Client(apiBase = '/api/research/fingpt-harness', f
           name: safeText(ch.name || ch.id),
           kind: safeText(ch.kind || ''),
           enabled: ch.enabled !== false,
+          ...(typeof ch.configured === 'boolean' ? { configured: ch.configured } : {}),
         })),
         reportProjects: asArray(data.report_projects).map((p) => ({
           id: safeText(p.id),

@@ -608,7 +608,7 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
 export function cleanHarnessDisplayName(name?: string | null): string {
   const raw = String(name || '').trim();
   if (!raw) return '';
-  return raw.replace(/\s*\((?:agy|dsh)\)\s*$/i, '').trim();
+  return raw.replace(/\s*\((?:agy|dsh)\)(?=\s*(?:·|$))/gi, '').trim();
 }
 
 export function hasShellIcon(name: string): boolean {

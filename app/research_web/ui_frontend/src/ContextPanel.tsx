@@ -4,7 +4,6 @@ import type {
   DeliveryChannelTarget,
   ResearchPanelTabId,
   ResearchTurnMeta,
-  SessionFolderItem,
 } from './fingpt-m2-types';
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Badge, notifyToast, Select, ToggleSwitch } from './components';
@@ -50,12 +49,6 @@ export const CONTEXT_TABS: ReadonlyArray<readonly [ContextTabId, string]> = [
   ['files', '文件'],
 ];
 
-const MODE_LABELS: Record<string, string> = {
-  quick: '快速问答',
-  deep: '研究模式',
-  agent: 'Agent 模式',
-};
-
 const COLLAB_BRANCH_STATUS_LABELS: Record<string, string> = {
   running: '工作中',
   in_progress: '工作中',
@@ -87,31 +80,59 @@ function formatInspectorDuration(ms?: number | null): string {
   if (ms < 1000) return `${Math.round(ms)}ms`;
   const sec = ms / 1000;
   if (sec < 60) return `${sec.toFixed(1)}s`;
-  const m = Math.floor(sec / 60);
-  const rem = Math.round(sec % 60);
+  const totalSec = Math.round(sec);
+  const m = Math.floor(totalSec / 60);
+  const rem = totalSec % 60;
   return rem > 0 ? `${m}m ${rem}s` : `${m}m`;
 }
 
-function formatInspectorTokens(usage?: ResearchTurnMeta['tokenUsage']): { main: string; cacheRate: string } {
-  if (!usage) return { main: '', cacheRate: '' };
-  const input = typeof usage.inputTokens === 'number' && Number.isFinite(usage.inputTokens) ? usage.inputTokens : null;
-  const output = typeof usage.outputTokens === 'number' && Number.isFinite(usage.outputTokens) ? usage.outputTokens : null;
-  const total = typeof usage.totalTokens === 'number' && Number.isFinite(usage.totalTokens) ? usage.totalTokens : null;
-  const cache = typeof usage.cacheReadTokens === 'number' && Number.isFinite(usage.cacheReadTokens) ? usage.cacheReadTokens : null;
-  const fmt = (n: number) => n.toLocaleString('en-US');
-  let main = '';
-  if (input !== null || output !== null) {
-    main = `${input !== null ? fmt(input) : '--'} / ${output !== null ? fmt(output) : '--'}`;
-  } else if (total !== null) {
-    main = fmt(total);
+function formatCompactTokens(totalTokens?: number | null): string {
+  if (typeof totalTokens !== 'number' || !Number.isFinite(totalTokens) || totalTokens <= 0) return '';
+  if (totalTokens >= 1_000_000) {
+    const val = totalTokens >= 10_000_000 ? Math.round(totalTokens / 1_000_000) : Number((totalTokens / 1_000_000).toFixed(1));
+    return `${val}M tok`;
   }
-  const cacheRate =
-    cache !== null && cache > 0 && input !== null && input > 0
-      ? `${Math.min(100, Math.round((cache / (input + cache)) * 100))}%`
-      : cache !== null && cache > 0
-        ? fmt(cache)
-        : '';
-  return { main, cacheRate };
+  if (totalTokens >= 1_000) {
+    const val = totalTokens >= 100_000 ? Math.round(totalTokens / 1_000) : Number((totalTokens / 1_000).toFixed(1));
+    return `${val}K tok`;
+  }
+  return `${Math.round(totalTokens)} tok`;
+}
+
+function extractUsageTotalTokens(usage?: ResearchTurnMeta['tokenUsage']): number {
+  if (!usage) return 0;
+  if (typeof usage.totalTokens === 'number' && Number.isFinite(usage.totalTokens) && usage.totalTokens > 0) {
+    return usage.totalTokens;
+  }
+  const input = typeof usage.inputTokens === 'number' && Number.isFinite(usage.inputTokens) && usage.inputTokens > 0 ? usage.inputTokens : 0;
+  const output = typeof usage.outputTokens === 'number' && Number.isFinite(usage.outputTokens) && usage.outputTokens > 0 ? usage.outputTokens : 0;
+  return input + output;
+}
+
+function aggregateInspectorMetrics(rows: Array<{ round: number; meta: ResearchTurnMeta }>, running: boolean): string {
+  if (running) return '工作中';
+  let totalDurationMs = 0;
+  let hasDuration = false;
+  let totalTokens = 0;
+  for (const { meta } of rows) {
+    if (typeof meta.durationMs === 'number' && Number.isFinite(meta.durationMs) && meta.durationMs >= 0) {
+      totalDurationMs += meta.durationMs;
+      hasDuration = true;
+    }
+    const turnTok = extractUsageTotalTokens(meta.tokenUsage);
+    if (turnTok > 0) {
+      totalTokens += turnTok;
+    } else if (meta.collaborationMeta?.branches?.length) {
+      for (const b of meta.collaborationMeta.branches) {
+        totalTokens += extractUsageTotalTokens(b.usage);
+      }
+    }
+  }
+  const parts = [
+    hasDuration ? formatInspectorDuration(totalDurationMs) : '',
+    totalTokens > 0 ? formatCompactTokens(totalTokens) : '',
+  ].filter(Boolean);
+  return parts.join(' · ');
 }
 
 export function ContextPanel({
@@ -130,13 +151,11 @@ export function ContextPanel({
     terminal?.status === 'completed' ? '已完成' : study?.sessionId ? '已保存' : '新研究';
   const [choosing, setChoosing] = useState(false);
   const [editingAsOf, setEditingAsOf] = useState(false);
-  const [inspectorFolders, setInspectorFolders] = useState<SessionFolderItem[]>([]);
   const [deliveryChannels, setDeliveryChannels] = useState<DeliveryChannelTarget[]>([]);
   const [channelsLoaded, setChannelsLoaded] = useState(false);
   const [notifyEnabled, setNotifyEnabled] = useState(Boolean(terminal?.notifyOnComplete));
   const [notifyChannelIds, setNotifyChannelIds] = useState<string[]>(terminal?.notifyChannelIds || []);
   const [orgBusy, setOrgBusy] = useState(false);
-  const foldersLoadedSessionRef = useRef<string>('');
   const notifyKey = `${study?.sessionId || ''}:${Boolean(terminal?.notifyOnComplete)}:${(terminal?.notifyChannelIds || []).join(',')}`;
   useEffect(() => {
     setNotifyEnabled(Boolean(terminal?.notifyOnComplete));
@@ -345,10 +364,19 @@ export function ContextPanel({
             <button type="button" className="rwb-topbar-nav-btn" aria-label="会话概览" data-tooltip="会话概览"
               popoverTarget={summaryId}
               onClick={() => {
-                const sid = study?.sessionId || '';
-                if (m2FinGPT && terminal.m2 && foldersLoadedSessionRef.current !== `${sid}:loaded`) {
-                  foldersLoadedSessionRef.current = `${sid}:loaded`;
-                  void terminal.m2.listFolders().then((items) => setInspectorFolders(items)).catch(() => {});
+                if (m2FinGPT && terminal.m3?.listLinkageTargets) {
+                  void terminal.m3
+                    .listLinkageTargets()
+                    .then((res) => {
+                      const usable = (res.deliveryChannels || []).filter(
+                        (ch) => ch.enabled !== false && ch.configured !== false,
+                      );
+                      setDeliveryChannels(usable);
+                      setChannelsLoaded(true);
+                    })
+                    .catch(() => {
+                      setChannelsLoaded(true);
+                    });
                 }
               }}><ShellIcon name="panelSummary"/></button>
             {m2FinGPT ? (() => {
@@ -379,62 +407,21 @@ export function ContextPanel({
             lastMeta?.harnessName || (pickerActive?.kind === 'external_harness' ? pickerActive.harnessName : '') || '',
           );
           const activeModelLabel = lastMeta?.model || (pickerActive?.kind === 'external_harness' ? pickerActive.modelLabel : '') || study?.sessionModel || cleanHarnessDisplayName(terminal.model) || '未选择';
-          const activeEffort = lastMeta?.reasoningEffort || (pickerActive?.kind === 'external_harness' ? pickerActive.reasoningLabel : '') || '';
-          const activeTransport = lastMeta?.transportUsed ? lastMeta.transportUsed.toUpperCase() : '';
-          const durationLabel = !terminal.running ? formatInspectorDuration(lastMeta?.durationMs) : '';
-          const tokenInfo = !terminal.running ? formatInspectorTokens(lastMeta?.tokenUsage) : { main: '', cacheRate: '' };
 
-          const modeKey = study?.researchDepth || terminal.lastMode || terminal.desk?.mode || 'quick';
-          const modeLabel = MODE_LABELS[modeKey] || modeKey;
           const asOfValue = study?.researchAsOf || terminal.mountedCapabilities?.asOf || '';
-          const mcpModules = terminal.mountedCapabilities?.mcpModules?.length
-            ? terminal.mountedCapabilities.mcpModules.filter((m) => m.enabled)
-            : [
-                { id: 'datahub', label: 'DataHub', enabled: true },
-                { id: 'pit', label: 'PIT', enabled: true },
-                { id: 'knowledge', label: '知识库', enabled: true },
-                { id: 'intel', label: '情报', enabled: true },
-              ];
-          const mountedSkills = [
-            ...(terminal.mountedCapabilities?.pinnedSkills || []),
-            ...(terminal.mountedCapabilities?.activeSkills || []),
-          ].filter((item, idx, arr) => arr.findIndex((x) => x.id === item.id) === idx);
-
-          const qs = terminal.qualitySummary;
-          const datahubCount = qs?.datahubCount ?? terminal.sources.filter((s) => s.sourceKind === 'datahub').length;
-          const webCount = qs?.webCount ?? terminal.sources.filter((s) => s.sourceKind === 'web').length;
-          const docCount = qs?.documentCount ?? terminal.sources.filter((s) => s.sourceKind === 'document').length;
-          const caliberParts = [
-            datahubCount > 0 ? `DataHub ${datahubCount}` : '',
-            webCount > 0 ? `网页 ${webCount}` : '',
-            docCount > 0 ? `文档 ${docCount}` : '',
-          ].filter(Boolean);
-          const gaps = qs?.gaps || [];
-          const org = terminal.organization || { pinned: false, archived: false, folderId: null };
+          const pinnedSkills = (terminal.mountedCapabilities?.pinnedSkills || []).filter(
+            (item, idx, arr) => arr.findIndex((x) => x.id === item.id) === idx,
+          );
           const sid = study?.sessionId || '';
-
-          async function handleFolderChange(nextFolderId: string) {
-            if (!terminal?.m2 || !sid || orgBusy) return;
-            setOrgBusy(true);
-            try {
-              await terminal.m2.updateOrganization(sid, { folderId: nextFolderId || '' });
-              notifyToast(nextFolderId ? '已更新专题归类' : '已移出专题');
-            } finally {
-              setOrgBusy(false);
-            }
-          }
-
-          async function handleArchiveToggle() {
-            if (!terminal?.m2 || !sid || orgBusy) return;
-            setOrgBusy(true);
-            try {
-              await terminal.m2.updateOrganization(sid, { archived: !org.archived });
-              notifyToast(org.archived ? '已恢复会话' : '已归档会话');
-              summary.current?.hidePopover?.();
-            } finally {
-              setOrgBusy(false);
-            }
-          }
+          const usableChannels = deliveryChannels.filter((ch) => ch.enabled !== false && ch.configured !== false);
+          const showNotifyRow = Boolean(
+            terminal.m2 &&
+              sid &&
+              (notifyEnabled ||
+                (channelsLoaded
+                  ? usableChannels.length > 0
+                  : terminal.hasConfiguredDeliveryChannels === true)),
+          );
 
           async function handleAsOfUpdate(nextAsOf: string) {
             study?.onResearchAsOfChange?.(nextAsOf);
@@ -449,15 +436,29 @@ export function ContextPanel({
             setEditingAsOf(false);
           }
 
+          async function handleRemovePinnedSkill(skillId: string) {
+            if (!terminal?.m2?.updateContext || !sid || orgBusy) return;
+            const remaining = pinnedSkills.filter((sk) => sk.id !== skillId).map((sk) => sk.id);
+            setOrgBusy(true);
+            try {
+              await terminal.m2.updateContext({ pinnedSkills: remaining });
+              notifyToast('已移除固定技能');
+            } finally {
+              setOrgBusy(false);
+            }
+          }
+
           async function ensureChannelsLoaded(): Promise<DeliveryChannelTarget[]> {
-            if (channelsLoaded) return deliveryChannels;
+            if (channelsLoaded) return usableChannels;
             if (!terminal?.m3?.listLinkageTargets) return [];
             try {
               const res = await terminal.m3.listLinkageTargets();
-              const enabledChs = (res.deliveryChannels || []).filter((ch) => ch.enabled !== false);
-              setDeliveryChannels(enabledChs);
+              const usable = (res.deliveryChannels || []).filter(
+                (ch) => ch.enabled !== false && ch.configured !== false,
+              );
+              setDeliveryChannels(usable);
               setChannelsLoaded(true);
-              return enabledChs;
+              return usable;
             } catch {
               setChannelsLoaded(true);
               return [];
@@ -518,40 +519,17 @@ export function ContextPanel({
                     model: activeModelLabel,
                     status: terminal.running ? 'running' : terminal.status || 'completed',
                     durationMs: lastMeta?.durationMs ?? null,
+                    tokenUsage: lastMeta?.tokenUsage ?? null,
                   } as ResearchTurnMeta,
                 }]
               : [];
 
-          const runtimeUsageText = terminal.running
-            ? '工作中'
-            : [
-                durationLabel ? `耗时 ${durationLabel}` : '',
-                tokenInfo.main ? `Token ${tokenInfo.main}` : '',
-                tokenInfo.cacheRate ? `缓存 ${tokenInfo.cacheRate}` : '',
-              ].filter(Boolean).join(' · ');
+          const summaryMetricsText = aggregateInspectorMetrics(turnRosterRows, Boolean(terminal.running));
 
           return (
             <section popover="auto" ref={summary} id={summaryId} className="fg-overview fg-overview-m2 fg-session-inspector" aria-label="会话概览" data-session-inspector="true">
-              {/* Section 1: Runtime & Session Controls (T3 Code flat icon rows) */}
-              <div className="fg-inspector-section" data-inspector-block="engine">
-                <div className="fg-inspector-row fg-inspector-row-head">
-                  <ProviderIcon id={activeHarnessId || '__builtin__'} size={16} className="fg-inspector-icon" />
-                  <span className="fg-inspector-row-main">
-                    {[activeHarnessName, activeModelLabel].filter(Boolean).join(' · ')}
-                  </span>
-                  <span className="fg-inspector-row-trail">
-                    {[activeEffort, activeTransport].filter(Boolean).join(' · ') || status}
-                  </span>
-                </div>
-
-                {runtimeUsageText && (
-                  <div className="fg-inspector-row" data-inspector-usage="true">
-                    <ShellIcon name="clock" className="ui-icon fg-inspector-icon" />
-                    <span className="fg-inspector-row-main is-num">{runtimeUsageText}</span>
-                    {modeLabel && <span className="fg-inspector-row-trail">{modeLabel}</span>}
-                  </div>
-                )}
-
+              {/* Section 1: Minimalist Core Config (Research As-Of + Conditional Complete Notification + Dynamic Pinned Skills) */}
+              <div className="fg-inspector-section" data-inspector-block="config">
                 {editingAsOf ? (
                   <div className="fg-inspector-row fg-inspector-row-edit" data-inspector-asof-editor="true">
                     <ShellIcon name="calendar" className="ui-icon fg-inspector-icon" />
@@ -596,24 +574,8 @@ export function ContextPanel({
                   </button>
                 )}
 
-                {terminal.m2 && sid && (
+                {showNotifyRow && (
                   <>
-                    <label className="fg-inspector-row fg-inspector-row-select">
-                      <ShellIcon name="folder" className="ui-icon fg-inspector-icon" />
-                      <span className="fg-inspector-row-prefix">所属专题</span>
-                      <Select
-                        aria-label="专题归类"
-                        className="fg-inspector-folder-select"
-                        value={org.folderId || ''}
-                        disabled={orgBusy}
-                        onChange={(e) => void handleFolderChange(e.target.value)}
-                      >
-                        <option value="">未归类</option>
-                        {inspectorFolders.map((f) => (
-                          <option key={f.id} value={f.id}>{f.name}</option>
-                        ))}
-                      </Select>
-                    </label>
                     <div className="fg-inspector-row fg-inspector-row-notify" data-inspector-notify="true">
                       <ShellIcon name="bell" className="ui-icon fg-inspector-icon" />
                       <span className="fg-inspector-row-main">完成通知</span>
@@ -627,7 +589,7 @@ export function ContextPanel({
                     </div>
                     {notifyEnabled && (
                       <div className="fg-inspector-row fg-inspector-row-sub" data-inspector-notify-channel="true">
-                        {deliveryChannels.length > 0 ? (
+                        {usableChannels.length > 0 ? (
                           <Select
                             aria-label="选择完成通知渠道"
                             className="fg-inspector-folder-select"
@@ -636,7 +598,7 @@ export function ContextPanel({
                             onChange={(e) => void handleNotifyChannelSelect(e.target.value)}
                           >
                             <option value="">请选择交付渠道…</option>
-                            {deliveryChannels.map((ch) => (
+                            {usableChannels.map((ch) => (
                               <option key={ch.id} value={ch.id}>{ch.name}</option>
                             ))}
                           </Select>
@@ -647,79 +609,36 @@ export function ContextPanel({
                         )}
                       </div>
                     )}
-                    <button
-                      type="button"
-                      className="fg-inspector-row fg-inspector-row-action"
-                      disabled={orgBusy}
-                      data-inspector-archive="true"
-                      onClick={() => void handleArchiveToggle()}
-                    >
-                      <ShellIcon name="archive" className="ui-icon fg-inspector-icon" />
-                      <span className="fg-inspector-row-main">{org.archived ? '取消归档会话' : '归档会话'}</span>
-                    </button>
                   </>
                 )}
-              </div>
 
-              {/* Section 2: Mounted Capabilities & Skills */}
-              <div className="fg-inspector-section" data-inspector-block="context">
-                {mcpModules.length > 0 && (
-                  <div className="fg-inspector-row" data-inspector-mcp="true">
-                    <ShellIcon name="database" className="ui-icon fg-inspector-icon" />
-                    <span className="fg-inspector-row-main">
-                      工作台 MCP · {mcpModules.map((m) => m.label).join(' · ')}
-                    </span>
-                  </div>
-                )}
-
-                {mountedSkills.length > 0 ? (
-                  <button
-                    type="button"
-                    className="fg-inspector-row fg-inspector-row-action"
-                    data-inspector-skills="true"
-                    onClick={() => {
-                      summary.current?.hidePopover?.();
-                      window.dispatchEvent(new CustomEvent('rwb:fingpt-open-skill-picker'));
-                    }}
-                  >
+                {pinnedSkills.length > 0 && (
+                  <div className="fg-inspector-row fg-inspector-row-pinned-skills" data-inspector-pinned-skills="true">
                     <ShellIcon name="zap" className="ui-icon fg-inspector-icon" />
-                    <span className="fg-inspector-row-main">
-                      生效技能 · {mountedSkills.map((sk) => sk.name).join('、')}
+                    <span className="fg-inspector-row-main fg-inspector-pinned-list">
+                      {pinnedSkills.map((sk) => (
+                        <span key={sk.id} className="fg-inspector-pinned-pill" data-pinned-skill={sk.id}>
+                          <span>{sk.name}</span>
+                          {terminal.m2?.updateContext && sid && (
+                            <button
+                              type="button"
+                              className="fg-inspector-pinned-remove"
+                              aria-label={`移除固定技能 ${sk.name}`}
+                              data-remove-pinned-skill={sk.id}
+                              disabled={orgBusy}
+                              onClick={() => void handleRemovePinnedSkill(sk.id)}
+                            >
+                              <ShellIcon name="close" />
+                            </button>
+                          )}
+                        </span>
+                      ))}
                     </span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="fg-inspector-row fg-inspector-row-action"
-                    data-inspector-add-skill="true"
-                    onClick={() => {
-                      summary.current?.hidePopover?.();
-                      window.dispatchEvent(new CustomEvent('rwb:fingpt-open-skill-picker'));
-                    }}
-                  >
-                    <ShellIcon name="zap" className="ui-icon fg-inspector-icon" />
-                    <span className="fg-inspector-row-main">+ 挂载投研技能</span>
-                  </button>
-                )}
-
-                {caliberParts.length > 0 && (
-                  <div className="fg-inspector-row" data-inspector-caliber="true">
-                    <ShellIcon name="globe" className="ui-icon fg-inspector-icon" />
-                    <span className="fg-inspector-row-main is-num">
-                      来源口径 · {caliberParts.join(' · ')}
-                    </span>
-                  </div>
-                )}
-
-                {gaps.length > 0 && (
-                  <div className="fg-inspector-row fg-inspector-row-warn" role="status">
-                    <ShellIcon name="warning" className="ui-icon fg-inspector-icon" />
-                    <span className="fg-inspector-row-main">{gaps.join('；')}</span>
                   </div>
                 )}
               </div>
 
-              {/* Section 3: Turns & Multi-Harness Collaborator Roster (T3 Code 会话关系 list) */}
+              {/* Section 2: Turns & Multi-Harness Collaborator Roster (T3 Code 会话关系) */}
               {turnRosterRows.length > 0 && (() => {
                 const totalCollaborators = turnRosterRows.reduce(
                   (acc, row) => acc + (row.meta.collaborationMeta?.branches?.length || 0),
@@ -728,10 +647,14 @@ export function ContextPanel({
                 return (
                 <div className="fg-inspector-section" data-inspector-block="turns">
                   <div className="fg-inspector-section-title">
-                    <span>轮次与协作</span>
-                    <span className="is-num">
-                      共 {turnRosterRows.length} 轮{totalCollaborators > 0 ? ` · ${totalCollaborators} 协作者` : ''}
+                    <span className="fg-inspector-section-heading">
+                      轮次与协作 · 共 {turnRosterRows.length} 轮{totalCollaborators > 0 ? ` · ${totalCollaborators} 协作者` : ''}
                     </span>
+                    {summaryMetricsText && (
+                      <span className="fg-inspector-section-metrics is-num" data-inspector-summary-metrics="true">
+                        {summaryMetricsText}
+                      </span>
+                    )}
                   </div>
                   <div className="fg-inspector-turn-roster" data-inspector-turns="true">
                     {turnRosterRows.map(({ round, meta }) => {
