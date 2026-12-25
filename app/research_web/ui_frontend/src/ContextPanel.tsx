@@ -610,7 +610,7 @@ export function ContextPanel({
                           </Select>
                         ) : (
                           <span className="fg-inspector-row-trail">
-                            暂无可用渠道，<a href="#/settings/delivery">去配置</a>
+                            暂无可用渠道，<a href="#/settings/channels">去配置</a>
                           </span>
                         )}
                       </div>

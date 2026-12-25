@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   createFingptM2Client,
@@ -796,10 +796,17 @@ test('V2-M2 client helpers project todo/notes/sources/notify, parse chartSpec, f
   assert.equal(typeof m3Client.resumeTurn, 'function');
 });
 
-test('V2-M2 mounted UI: Selection Floating Bar, Focus Quote Chip, Interactive SVG Chart, AlphaEngine 4-Item UX', async () => {
+test('V2-M2 mounted UI: Selection Floating Bar, Focus Quote Chip, Interactive SVG Chart, AlphaEngine 4-Item UX', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built in pre-build unit lane');
+    return;
+  }
   const env = createDomEnv();
   try {
-    const shell = await import(`${SHELL_DIST_ENTRY}?v2m2_ui=${Date.now()}`);
+    const shell = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?v2m2_ui=${Date.now()}`);
     const wb = shell.createWorkbench(env.root);
     const { mockM2, mockM3, calls } = makeMockApis();
     const sentCalls = [];
@@ -1012,10 +1019,17 @@ test('V2-M2 mounted UI: Selection Floating Bar, Focus Quote Chip, Interactive SV
   }
 });
 
-test('V2-M2 mounted UI: Concurrency indicators, Unread Done banner, Session Inspector Notify toggle, Checkpoint Resume & 30-item Progressive Batching', async () => {
+test('V2-M2 mounted UI: Concurrency indicators, Unread Done banner, Session Inspector Notify toggle, Checkpoint Resume & 30-item Progressive Batching', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built in pre-build unit lane');
+    return;
+  }
   const env = createDomEnv();
   try {
-    const shell = await import(`${SHELL_DIST_ENTRY}?v2m2_conc=${Date.now()}`);
+    const shell = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?v2m2_conc=${Date.now()}`);
     const wb = shell.createWorkbench(env.root);
     const { mockM2, mockM3, calls } = makeMockApis();
 
