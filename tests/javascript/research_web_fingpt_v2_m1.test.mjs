@@ -987,15 +987,14 @@ test('V2-M1 FinGPT UI: T3 interleaved timeline, zero .fg-runbar/TurnMetaBar, tra
     const inspector = container.querySelector('[data-session-inspector="true"]');
     assert.ok(inspector, 'Session Inspector renders in active session');
     assert.equal(inspector.querySelectorAll('[data-overview-tab]').length, 0, 'Zero redundant 4-tab buttons in Session Inspector');
-    assert.match(inspector.textContent, /Antigravity · gemini-3-pro/);
-    assert.match(inspector.textContent, /37\.5s/);
-    assert.match(inspector.textContent, /4,000 \/ 1,200/);
-    assert.match(inspector.textContent, /缓存 20%/);
+    assert.ok(inspector.querySelector('[data-inspector-block="config"]'), 'Minimal 2-section Inspector renders config section');
+    assert.ok(inspector.querySelector('[data-inspector-block="turns"]'), 'Minimal 2-section Inspector renders turns section');
+    assert.equal(inspector.querySelector('[data-inspector-mcp="true"]'), null, 'V3-M3 removes static 工作台 MCP row');
+    assert.equal(inspector.querySelector('[data-inspector-caliber="true"]'), null, 'V3-M3 removes duplicate 来源口径 row');
     assert.match(inspector.textContent, /研究时点 · 2025-12-31/);
-    assert.match(inspector.textContent, /工作台 MCP · DataHub · PIT · 知识库 · 情报日历/);
-    assert.match(inspector.textContent, /生效技能 · 赛思·克拉曼视角/);
-    assert.match(inspector.textContent, /来源口径 · DataHub 1 · 网页 1 · 文档 1/);
-    assert.match(inspector.textContent, /轮次与协作.*共 2 轮/s);
+    assert.match(inspector.textContent, /赛思·克拉曼视角/);
+    assert.match(inspector.textContent, /轮次与协作 · 共 2 轮/);
+    assert.match(inspector.textContent, /5m 10s · 27\.4K tok/);
     assert.match(inspector.textContent, /第 1 轮 · Codex.*4m 32s/);
     assert.match(inspector.textContent, /第 2 轮 · Antigravity.*37\.5s/);
     assert.doesNotMatch(inspector.textContent, /\(agy\)|\(dsh\)/i, 'Clean brand names must NEVER leak (agy) or (dsh)');
@@ -1106,9 +1105,10 @@ test('V2-M1 FinGPT UI: T3 interleaved timeline, zero .fg-runbar/TurnMetaBar, tra
     const liveHeader = container.querySelector('.fg-trail-v2 .fg-tl-header');
     assert.equal(liveHeader.getAttribute('aria-expanded'), 'true', 'Running timeline is expanded by default');
     assert.match(liveHeader.textContent, /正在工作 · \d{2}:\d{2}/);
-    const liveUsage = container.querySelector('[data-inspector-usage="true"]');
-    assert.ok(liveUsage);
-    assert.doesNotMatch(liveUsage.textContent, /--/, 'Running inspector must NEVER show -- token/duration placeholder');
+    const liveMetrics = container.querySelector('[data-inspector-summary-metrics="true"]');
+    assert.ok(liveMetrics, 'Running inspector renders live summary metrics in Section 2 header');
+    assert.match(liveMetrics.textContent, /工作中/);
+    assert.doesNotMatch(liveMetrics.textContent, /--/, 'Running inspector must NEVER show -- token/duration placeholder');
 
     // 5. Chinese CLI error banner with direct #/settings/agents link
     const errorDetail = sampleV2Detail({

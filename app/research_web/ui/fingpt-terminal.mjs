@@ -443,6 +443,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     deepResearch: harnessProj?.deepResearch ?? (s.researchMode === 'deep' || s.researchMode === 'agent'),
     notifyOnComplete: Boolean(harnessProj?.notifyOnComplete),
     notifyChannelIds: harnessProj?.notifyChannelIds || [],
+    hasConfiguredDeliveryChannels: harnessProj?.hasConfiguredDeliveryChannels,
     organization: harnessProj?.organization || { pinned: false, archived: false, folderId: null },
     qualitySummary: harnessProj?.qualitySummary || { sourceCount: sources.length, datahubCount: 0, webCount: 0, documentCount: 0, gaps: [] },
     m2,
