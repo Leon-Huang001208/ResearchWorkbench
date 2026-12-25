@@ -135,6 +135,24 @@ def merge_token_usage(
     return merged
 
 
+def sum_token_usage(*usages: dict[str, int | None] | None) -> dict[str, int | None]:
+    """Sum real token usage dicts across multiple runs (e.g. collaboration stages) without fabricating values."""
+    total = empty_token_usage()
+    for raw in usages:
+        norm = normalize_token_usage(raw)
+        for key in ("input_tokens", "output_tokens", "cache_read_tokens", "total_tokens"):
+            val = norm[key]
+            if val is not None:
+                total[key] = (total[key] or 0) + val
+    if (
+        total["total_tokens"] is None
+        and total["input_tokens"] is not None
+        and total["output_tokens"] is not None
+    ):
+        total["total_tokens"] = total["input_tokens"] + total["output_tokens"]
+    return total
+
+
 def normalize_plan_status(raw: Any) -> PlanStatus:
     text = str(raw or "").strip().lower()
     if text in {"completed", "done", "success", "finished"}:
@@ -1039,6 +1057,54 @@ def normalize_reasoning_effort(raw: Any) -> str:
     return cleaned
 
 
+VALID_TURN_KINDS = ("standard", "cross_review", "collaboration")
+
+
+def _attach_attribution(
+    target: dict[str, Any],
+    *,
+    collab_branch_id: str | None = None,
+    agent_label: str | None = None,
+    harness_id: str | None = None,
+    model_id: str | None = None,
+) -> dict[str, Any]:
+    if collab_branch_id and str(collab_branch_id).strip():
+        target["collab_branch_id"] = str(collab_branch_id).strip()[:120]
+    if agent_label and str(agent_label).strip():
+        target["agent_label"] = str(agent_label).strip()[:160]
+    if harness_id and str(harness_id).strip():
+        target["harness_id"] = str(harness_id).strip()[:120]
+    if model_id and str(model_id).strip():
+        target["model_id"] = str(model_id).strip()[:160]
+    return target
+
+
+def apply_file_attributions(
+    files: list[dict[str, Any]],
+    attributions: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """Overlay persisted agent/branch attributions onto workspace file payloads without mutating inputs."""
+    if not isinstance(attributions, dict) or not attributions:
+        return copy.deepcopy(files)
+    result: list[dict[str, Any]] = []
+    for item in files:
+        if not isinstance(item, dict):
+            continue
+        copied = copy.deepcopy(item)
+        rel = str(copied.get("path") or "")
+        meta = attributions.get(rel)
+        if isinstance(meta, dict):
+            _attach_attribution(
+                copied,
+                collab_branch_id=meta.get("collab_branch_id"),
+                agent_label=meta.get("agent_label"),
+                harness_id=meta.get("harness_id"),
+                model_id=meta.get("model_id"),
+            )
+        result.append(copied)
+    return result
+
+
 def build_turn_meta(
     *,
     turn_id: str,
@@ -1053,12 +1119,19 @@ def build_turn_meta(
     handoff_applied: bool = False,
     duration_ms: int | None = None,
     token_usage: dict[str, int | None] | None = None,
+    turn_kind: str = "standard",
+    cross_review_meta: dict[str, Any] | None = None,
+    collaboration_meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     clean_transport = str(transport_used or "").strip().lower()
     if clean_transport not in {"acp", "cli", "http"}:
         clean_transport = ""
-    return {
+    clean_kind = str(turn_kind or "standard").strip().lower()
+    if clean_kind not in VALID_TURN_KINDS:
+        clean_kind = "standard"
+    meta: dict[str, Any] = {
         "turn_id": turn_id,
+        "turn_kind": clean_kind,
         "harness_id": harness_id,
         "harness_name": normalize_harness_display_name(harness_name),
         "model": model,
@@ -1071,6 +1144,11 @@ def build_turn_meta(
         "duration_ms": _safe_int(duration_ms),
         "token_usage": normalize_token_usage(token_usage),
     }
+    if isinstance(cross_review_meta, dict):
+        meta["cross_review_meta"] = copy.deepcopy(cross_review_meta)
+    if isinstance(collaboration_meta, dict):
+        meta["collaboration_meta"] = copy.deepcopy(collaboration_meta)
+    return meta
 
 
 def workspace_file_payload(
@@ -1083,6 +1161,10 @@ def workspace_file_payload(
     mime_type: str,
     modified_at: float,
     op: str | None = None,
+    collab_branch_id: str | None = None,
+    agent_label: str | None = None,
+    harness_id: str | None = None,
+    model_id: str | None = None,
 ) -> dict[str, Any]:
     encoded_path = quote(rel_path, safe="/")
     base_url = f"/api/research/fingpt-harness/sessions/{sid}/files/{encoded_path}"
@@ -1101,6 +1183,13 @@ def workspace_file_payload(
         payload["preview_kind"] = "chart_json"
     if op:
         payload["op"] = op
+    _attach_attribution(
+        payload,
+        collab_branch_id=collab_branch_id,
+        agent_label=agent_label,
+        harness_id=harness_id,
+        model_id=model_id,
+    )
     return payload
 
 
@@ -1112,6 +1201,7 @@ def empty_ledger() -> dict[str, Any]:
         "next_source_number": 1,
         "next_timeline_seq": 1,
         "auto_skills": {},
+        "file_attributions": {},
         "notify_on_complete": False,
         "notify_channel_ids": [],
         "messages": [],
@@ -1222,6 +1312,10 @@ def append_source(
     query_group: str | None = None,
     institution: str | None = None,
     source_date: str | None = None,
+    collab_branch_id: str | None = None,
+    agent_label: str | None = None,
+    harness_id: str | None = None,
+    model_id: str | None = None,
 ) -> dict[str, Any]:
     """Register or deduplicate a numbered [S1]..[Sn] source with strict source_kind separation."""
     clean_url = sanitize_url(url)
@@ -1291,6 +1385,13 @@ def append_source(
         item["institution"] = str(institution).strip()[:80]
     if source_date and str(source_date).strip():
         item["source_date"] = str(source_date).strip()[:32]
+    _attach_attribution(
+        item,
+        collab_branch_id=collab_branch_id,
+        agent_label=agent_label,
+        harness_id=harness_id,
+        model_id=model_id,
+    )
     _enrich_source_metadata(item)
     ledger["sources"].append(item)
     return item
@@ -1310,6 +1411,10 @@ def upsert_step(
     result_summary: str | None = None,
     source_ids: list[str] | None = None,
     duration_ms: int | None = None,
+    collab_branch_id: str | None = None,
+    agent_label: str | None = None,
+    harness_id: str | None = None,
+    model_id: str | None = None,
 ) -> dict[str, Any]:
     """Create or update a collapsible step/thinking/tool_call entry in the ledger."""
     safe_args = activity_value(arguments) if arguments is not None else None
@@ -1342,6 +1447,13 @@ def upsert_step(
                 existing["source_ids"] = merged_ids
             if duration_ms is not None:
                 existing["duration_ms"] = _safe_int(duration_ms)
+            _attach_attribution(
+                existing,
+                collab_branch_id=collab_branch_id,
+                agent_label=agent_label,
+                harness_id=harness_id,
+                model_id=model_id,
+            )
             return existing
 
     entry = {
@@ -1357,6 +1469,13 @@ def upsert_step(
         "source_ids": clean_sids,
         "duration_ms": _safe_int(duration_ms),
     }
+    _attach_attribution(
+        entry,
+        collab_branch_id=collab_branch_id,
+        agent_label=agent_label,
+        harness_id=harness_id,
+        model_id=model_id,
+    )
     ledger["steps"].append(entry)
     return entry
 
@@ -1377,6 +1496,10 @@ def upsert_timeline_item(
     skill_name: str | None = None,
     duration_ms: int | None = None,
     append_summary: bool = False,
+    collab_branch_id: str | None = None,
+    agent_label: str | None = None,
+    harness_id: str | None = None,
+    model_id: str | None = None,
 ) -> dict[str, Any]:
     """Create or update an ordered interleaved timeline entry in the session ledger."""
     timeline = ledger.setdefault("timeline", [])
@@ -1408,6 +1531,13 @@ def upsert_timeline_item(
                 existing["skill_name"] = clean_skill_name
             if duration_ms is not None:
                 existing["duration_ms"] = _safe_int(duration_ms)
+            _attach_attribution(
+                existing,
+                collab_branch_id=collab_branch_id,
+                agent_label=agent_label,
+                harness_id=harness_id,
+                model_id=model_id,
+            )
             return existing
 
     seq = int(ledger.get("next_timeline_seq") or (len(timeline) + 1))
@@ -1428,6 +1558,13 @@ def upsert_timeline_item(
         "duration_ms": _safe_int(duration_ms),
         "created_at": utc_now_iso(),
     }
+    _attach_attribution(
+        entry,
+        collab_branch_id=collab_branch_id,
+        agent_label=agent_label,
+        harness_id=harness_id,
+        model_id=model_id,
+    )
     timeline.append(entry)
     return entry
 
@@ -1639,6 +1776,28 @@ def project_session_detail(
         t_copy = copy.deepcopy(raw_t)
         if t_copy.get("harness_name"):
             t_copy["harness_name"] = normalize_harness_display_name(t_copy["harness_name"])
+        raw_tk = str(t_copy.get("turn_kind") or "standard").strip().lower()
+        t_copy["turn_kind"] = raw_tk if raw_tk in VALID_TURN_KINDS else "standard"
+        if isinstance(t_copy.get("cross_review_meta"), dict):
+            crm = t_copy["cross_review_meta"]
+            if crm.get("target_harness_name"):
+                crm["target_harness_name"] = normalize_harness_display_name(
+                    crm["target_harness_name"]
+                )
+            if crm.get("reviewer_harness_name"):
+                crm["reviewer_harness_name"] = normalize_harness_display_name(
+                    crm["reviewer_harness_name"]
+                )
+        if isinstance(t_copy.get("collaboration_meta"), dict):
+            cm = t_copy["collaboration_meta"]
+            if isinstance(cm.get("lead"), dict) and cm["lead"].get("harness_name"):
+                cm["lead"]["harness_name"] = normalize_harness_display_name(
+                    cm["lead"]["harness_name"]
+                )
+            if isinstance(cm.get("branches"), list):
+                for br in cm["branches"]:
+                    if isinstance(br, dict) and br.get("harness_name"):
+                        br["harness_name"] = normalize_harness_display_name(br["harness_name"])
         tid = str(t_copy["turn_id"])
         t_timeline = timeline_by_turn.get(tid)
         if not t_timeline:
@@ -1661,10 +1820,21 @@ def project_session_detail(
         tid = item.get("turn_id")
         if item.get("role") == "assistant":
             if tid and tid in turns_by_id:
-                item["turn_meta"] = copy.deepcopy(turns_by_id[tid])
+                turn_rec = turns_by_id[tid]
+                item["turn_meta"] = copy.deepcopy(turn_rec)
+                item["turn_kind"] = turn_rec.get("turn_kind", "standard")
+                if isinstance(turn_rec.get("cross_review_meta"), dict):
+                    item["cross_review_meta"] = copy.deepcopy(turn_rec["cross_review_meta"])
+                if isinstance(turn_rec.get("collaboration_meta"), dict):
+                    item["collaboration_meta"] = copy.deepcopy(turn_rec["collaboration_meta"])
             if not item.get("streaming") and deduped_sources and isinstance(item.get("text"), str):
                 item["text"] = align_report_citations(item["text"], deduped_sources)
         messages.append(item)
+
+    file_attributions = (
+        ledger.get("file_attributions") if isinstance(ledger.get("file_attributions"), dict) else {}
+    )
+    attributed_workspace_files = apply_file_attributions(workspace_files, file_attributions)
 
     resolved_inputs = (
         copy.deepcopy(input_files)
@@ -1678,18 +1848,21 @@ def project_session_detail(
                     or ("upload" if f.get("category") == "uploads" else "knowledge")
                 ),
             }
-            for f in workspace_files
+            for f in attributed_workspace_files
             if isinstance(f, dict) and f.get("category") in {"uploads", "references"}
         ]
     )
-    resolved_artifacts = (
-        copy.deepcopy(artifact_files)
-        if artifact_files is not None
-        else [
-            copy.deepcopy(f)
-            for f in workspace_files
-            if isinstance(f, dict) and f.get("category") == "artifacts"
-        ]
+    resolved_artifacts = apply_file_attributions(
+        (
+            artifact_files
+            if artifact_files is not None
+            else [
+                f
+                for f in attributed_workspace_files
+                if isinstance(f, dict) and f.get("category") == "artifacts"
+            ]
+        ),
+        file_attributions,
     )
     resolved_user_notes = (
         copy.deepcopy(user_notes)
@@ -1759,7 +1932,7 @@ def project_session_detail(
         "sources": deduped_sources,
         "steps": copy.deepcopy(raw_steps),
         "timeline": all_timeline,
-        "workspace_files": copy.deepcopy(workspace_files),
+        "workspace_files": attributed_workspace_files,
         "input_files": resolved_inputs,
         "artifact_files": resolved_artifacts,
         "user_notes": resolved_user_notes,
