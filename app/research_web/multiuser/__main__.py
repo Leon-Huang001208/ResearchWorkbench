@@ -322,7 +322,6 @@ def _doctor(arguments: argparse.Namespace, root: Path) -> int:
     from research_workbench_entrypoint.knowledge_configuration import knowledge_origin
 
     from ..mcp_facade.config import resident_execution
-    from ..qa_assets import qa_assets_diagnostic
     from ..research_bot_diagnostics import configuration_status, diagnostic
     from ..shell_assets import shell_assets_diagnostic
     from .fingpt_config import diagnostic as fingpt_diagnostic
@@ -385,14 +384,13 @@ def _doctor(arguments: argparse.Namespace, root: Path) -> int:
             "modules": modules,
         },
         "runtime": "not_checked",
-        "execution_mode": "external" if service_only else "embedded",
+        "execution_mode": "external" if service_only else "external_harness",
         "research_bot": diagnostic(
             configuration_status(
                 service_only=service_only, tenant_mode=True, automation_enabled=False
             )
         ),
         "model": "not_checked",
-        "ai_qa": qa_assets_diagnostic(Path(__file__).resolve().parents[1]),
         "shell_frontend": shell_assets_diagnostic(Path(__file__).resolve().parents[1]),
         "fingpt_workspace": fingpt_diagnostic(root),
         "mcp_readonly": mcp,

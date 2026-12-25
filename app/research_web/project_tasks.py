@@ -92,12 +92,9 @@ class ProjectTasks:
         return new
 
     def session(self, sid):
-        from .qa_execution import retired
         from .scenario_handoffs import trusted_context
 
         session = self.store.session(sid)
-        if retired(self.research, session):
-            raise StoreError("旧 FinGPT 会话已退役", "fingpt_retired", 410)
         trusted_context(
             self.research,
             sid,

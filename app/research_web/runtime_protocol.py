@@ -1,8 +1,7 @@
-"""Abstract runtime client protocol decoupling ResearchService from DSH wire details (Phase 7 4D).
+"""Abstract runtime client protocol for ResearchService.
 
-Both `DSHClient` (embedded DSH runtime) and `ExternalExecutionClient` (service-only boundary)
-conform to `ResearchRuntimeClient`, allowing future Host-native or alternative runtimes to
-plug into `ResearchService` without subclassing `DSHClient`.
+Both `ExternalHarnessRuntimeClient` (local primary external-harness mode) and
+`ExternalExecutionClient` (service-only boundary) conform to `ResearchRuntimeClient`.
 """
 
 from __future__ import annotations

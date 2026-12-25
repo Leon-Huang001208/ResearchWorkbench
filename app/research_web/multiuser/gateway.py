@@ -3126,8 +3126,6 @@ def create_gateway(
         html = source.replace('src="/static/app.mjs"', 'src="/server-static/session.mjs"')
         return HTMLResponse(_apply_html_base(html, prefix))
 
-    from ..qa_assets import qa_assets_root
-
     class _ProtectedUIStaticFiles(StaticFiles):
         async def get_response(self, path: str, scope):
             if shell_assets.is_shell_dist_static_path(path):
@@ -3137,20 +3135,6 @@ def create_gateway(
     primary_ui = getattr(pool, "primary_ui", UI)
     current_static = _ProtectedUIStaticFiles(directory=UI)
     primary_static = _ProtectedUIStaticFiles(directory=primary_ui)
-    current_qa = qa_assets_root(UI.parent)
-    primary_qa = qa_assets_root(primary_ui.parent)
-
-    @app.get("/static/qa-dist/{name}")
-    async def qa_static(name: str, request: Request):
-        if name not in {"qa.js", "qa.css", "build.json", "THIRD_PARTY_LICENSES.md"}:
-            return error("not_found", 404)
-        user = getattr(request.state, "user", None)
-        root = (
-            primary_qa if user and user.id == getattr(pool, "primary_user_id", None) else current_qa
-        )
-        if root is None:
-            return error("qa_assets_unavailable", 503)
-        return FileResponse(root / name)
 
     shell_media_types = {
         "shell.js": "application/javascript",

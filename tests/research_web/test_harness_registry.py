@@ -1415,17 +1415,13 @@ def test_legacy_engines_sunset_flag_exposed_on_harnesses_list(
     monkeypatch.delenv("RWB_FINGPT_LEGACY_ENGINES_ENABLED", raising=False)
     res_default = client.get("/api/research/harnesses")
     assert res_default.status_code == 200
-    assert res_default.json()["legacy_engines_enabled"] is True
+    assert res_default.json()["legacy_engines_enabled"] is False
 
-    monkeypatch.setenv("RWB_FINGPT_LEGACY_ENGINES_ENABLED", "false")
-    res_false = client.get("/api/research/harnesses")
-    assert res_false.status_code == 200
-    assert res_false.json()["legacy_engines_enabled"] is False
-
-    monkeypatch.setenv("RWB_FINGPT_LEGACY_ENGINES_ENABLED", "0")
-    res_zero = client.get("/api/research/harnesses")
-    assert res_zero.status_code == 200
-    assert res_zero.json()["legacy_engines_enabled"] is False
+    # Legacy built-in engines are permanently removed even if the old env var is set.
+    monkeypatch.setenv("RWB_FINGPT_LEGACY_ENGINES_ENABLED", "true")
+    res_true = client.get("/api/research/harnesses")
+    assert res_true.status_code == 200
+    assert res_true.json()["legacy_engines_enabled"] is False
 
 
 @pytest.mark.asyncio

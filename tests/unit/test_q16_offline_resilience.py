@@ -1,11 +1,11 @@
-"""Regression tests for Original Question 16 (center / model / DSH disconnect resilience).
+"""Regression tests for Original Question 16 (offline / zero-DSH resilience).
 
 Verifies three concrete offline / disconnected scenarios:
-1. Local full instance with unreachable DSH runtime (``DSHClient("http://127.0.0.1:1")``),
-   no model API keys, and no central gateway:
+1. Local primary instance in pure external-harness mode (``ExternalHarnessRuntimeClient``),
+   no model API keys, no built-in 3081 DSH, and no central gateway:
    - Local UI shell and deterministic read endpoints remain available without hanging
      on center authentication or model/DSH availability.
-   - ``/api/research/runtime`` explicitly surfaces disconnected status instead of crashing.
+   - ``/api/research/runtime`` reports pure external harness readiness without 3081.
 2. ``service_only`` mode (``ExternalExecutionClient``):
    - Local UI shell loads (HTTP 200) while embedded AI session creation fails closed with
      ``403 embedded_research_disabled``.
@@ -19,7 +19,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app.research_web.client import DSHClient, ExternalExecutionClient
+from app.research_web.client import ExternalExecutionClient, ExternalHarnessRuntimeClient
 from app.research_web.main import create_app
 from app.research_web.service import ResearchService
 from app.research_web.store import Store
@@ -29,12 +29,10 @@ from core.symbols import normalize_a_share_symbol
 from core.units import to_percent_by_unit_scale
 
 
-def test_q16_local_instance_stays_usable_when_dsh_and_center_unreachable(tmp_path: Path) -> None:
-    """With DSH unreachable and no center gateway/model keys, local reads stay responsive."""
+def test_q16_local_instance_stays_usable_when_center_and_models_offline(tmp_path: Path) -> None:
+    """With no built-in DSH, no center gateway, and no model keys, local reads stay responsive."""
     store = Store(tmp_path / "rwb-local-offline")
-    # Port 1 on loopback is immediately refused (fast fail, no network hang)
-    client_stub = DSHClient("http://127.0.0.1:1", auth_cookie="offline-test")
-    service = ResearchService(client_stub, store)
+    service = ResearchService(ExternalHarnessRuntimeClient(), store)
     app = create_app(service=service)
 
     with TestClient(app) as client:
@@ -55,14 +53,16 @@ def test_q16_local_instance_stays_usable_when_dsh_and_center_unreachable(tmp_pat
                 resp.status_code == 200
             ), f"{path} failed with {resp.status_code}: {resp.text[:200]}"
 
-        # 3. Runtime status explicitly surfaces disconnected / unhealthy runtime rather than 500
+        # 3. Runtime status reports pure external harness readiness cleanly without 3081 DSH
         rt_resp = client.get("/api/research/runtime")
-        assert rt_resp.status_code in (200, 503)
-        if rt_resp.status_code == 200:
-            rt_payload = rt_resp.json()
-            assert rt_payload.get("connected") is False or rt_payload.get("ok") is False
+        assert rt_resp.status_code == 200
+        rt_payload = rt_resp.json()
+        assert rt_payload.get("execution_mode") == "external_harness"
+        assert rt_payload.get("connected") is True
+        assert rt_payload.get("health_check_passed") is True
+        assert rt_payload.get("legacy_engines_enabled") is False
 
-        # 4. PIT cockpit deterministic endpoints never 500 on missing DSH/center
+        # 4. PIT cockpit deterministic endpoints never 500 on missing center
         for pit_path in (
             "/api/research/pit-cockpit/overview",
             "/api/research/pit-cockpit/factors",

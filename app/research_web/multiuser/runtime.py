@@ -1,4 +1,4 @@
-"""Bounded, privately authenticated Web/DSH pairs owned by this server process."""
+"""Bounded, privately authenticated Web backends owned by this server process."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ import http.client
 import json
 import math
 import os
-import re
 import secrets
 import signal
 import socket
@@ -30,10 +29,8 @@ import httpx
 
 from core.observability import get_logger
 
-from .. import PINNED_DSH_COMMIT
-from ..process_spec import build_process_specs, build_web_process_spec
+from ..process_spec import build_web_process_spec
 from ..qa_acceptance import ROOT_ENV as QA_ACCEPTANCE_ROOT_ENV
-from ..runtime_auth import RuntimeAuthFileError, read_runtime_auth_record
 from ..tenant_policy import GATEWAY_HEADER
 
 log = get_logger(__name__)
@@ -93,18 +90,6 @@ class _Instance:
     generation: str = field(default_factory=lambda: uuid4().hex)
     last_activity_mono: float = field(default_factory=time.monotonic)
     last_activity_wall: float = field(default_factory=time.time)
-    auth_before_spawn: tuple[int, ...] | None = field(default=None, repr=False)
-
-
-def _auth_stamp(path: Path) -> tuple[int, ...] | None:
-    """Observation only. Never substitute metadata for credential validation."""
-    try:
-        item = path.lstat()
-    except FileNotFoundError:
-        return ()
-    except OSError:
-        return None
-    return item.st_dev, item.st_ino, item.st_ctime_ns
 
 
 def _directory(path: Path, *, create=True) -> None:
@@ -245,7 +230,9 @@ async def _probe_backend(backend: Backend) -> bool:
                 and result.get("owned_runtime") is False
                 and result.get("connected") is False
             )
-        return result.get("owned_runtime") is True and result.get("connected") is True
+        return (
+            result.get("execution_mode") == "external_harness" and result.get("connected") is True
+        ) or (result.get("owned_runtime") is True and result.get("connected") is True)
     except (httpx.HTTPError, ValueError, TypeError):
         return False
 
@@ -295,8 +282,6 @@ class RuntimePool:
             if not config.service_only:
                 raise RuntimeErrorSafe("runtime_configuration_invalid", 400)
             config.primary_storage.assert_held()
-        if not config.service_only:
-            required_paths += (config.source, config.node)
         if any(value is None or not Path(value).is_absolute() for value in required_paths):
             raise RuntimeErrorSafe("runtime_configuration_invalid", 400)
         self.config, self.instance = config, uuid4().hex
@@ -475,17 +460,9 @@ class RuntimePool:
             "PDF_MARKDOWN_DIR": str(root / "markdown"),
             "PDF_RAW_TEXT_DIR": str(root / "raw_text"),
             "RESEARCH_WEB_INTERNAL_URL": f"http://127.0.0.1:{web_port}",
-            **(
-                {"RWB_TENANT_SERVICE_ONLY": "1"}
-                if runtime_port is None
-                else {
-                    "RESEARCH_RUNTIME_URL": f"http://127.0.0.1:{runtime_port}",
-                    "RESEARCH_RUNTIME_AUTH": str(state / "auth.json"),
-                }
-            ),
+            **({"RWB_TENANT_SERVICE_ONLY": "1"} if self.config.service_only else {}),
             "RWB_RUNTIME_STATE": str(state),
             "RWB_TENANT_MODE": "1",
-            **({"RWB_ALPHADESK_QA": "1"} if self.config.alphadesk_qa else {}),
             **(
                 {QA_ACCEPTANCE_ROOT_ENV: os.environ[QA_ACCEPTANCE_ROOT_ENV]}
                 if QA_ACCEPTANCE_ROOT_ENV in os.environ
@@ -766,10 +743,9 @@ class RuntimePool:
                     not isinstance(owner, dict)
                     or entry.user != user
                     or entry.backend.service_only != service_only
-                    or len(entry.children) != (1 if service_only else 2)
+                    or len(entry.children) != 1
                     or entry.backend.generation != entry.generation
-                    or entry.backend.runtime_pid
-                    != (None if service_only else entry.children[0].pid)
+                    or entry.backend.runtime_pid is not None
                     or owner.get("execution_mode") != ("external" if service_only else None)
                     or owner.get("instance") != self.instance
                     or owner.get("user") != user
@@ -818,12 +794,9 @@ class RuntimePool:
             ):
                 _directory(path)
             sockets.append(_reserve_web_port(root))
-            if not self.config.service_only:
-                sockets.append(_reserve_port())
             web_port = sockets[0].getsockname()[1]
             if primary is not None and web_port != primary.web_port:
                 raise RuntimeErrorSafe("primary_storage_web_port_changed")
-            runtime_port = sockets[1].getsockname()[1] if len(sockets) == 2 else None
             entry = _Instance(
                 user,
                 state,
@@ -842,7 +815,7 @@ class RuntimePool:
                 root,
                 state,
                 web_port,
-                runtime_port,
+                None,
                 credentials_root=credentials_root,
                 is_primary=primary is not None,
             )
@@ -855,40 +828,18 @@ class RuntimePool:
             )
             self._audit(user, "runtime_starting")
             deadline = time.monotonic() + START_TIMEOUT
-            if runtime_port is not None:
-                source, node = self.config.source, self.config.node
-                if source is None or node is None:
-                    raise RuntimeErrorSafe("runtime_configuration_invalid", 400)
-                specs = build_process_specs(
-                    python=self.config.python,
-                    node=node,
-                    project_root=self.config.project,
-                    data_root=root,
-                    runtime_source=source,
-                    state_root=state,
-                    web_host="127.0.0.1",
-                    web_port=web_port,
-                    runtime_port=runtime_port,
-                )
-                sockets[1].close()
-                entry.auth_before_spawn = _auth_stamp(state / "auth.json")
-                entry.children.append(self._spawn(specs.runtime.command, environment))
-                entry.backend = Backend(
-                    entry.backend.url, entry.backend.key, entry.generation, entry.children[0].pid
-                )
-                self._record(entry)
-                await self._wait_runtime(entry, runtime_port, root, deadline)
-                web = specs.web
-            else:
-                web = build_web_process_spec(
-                    python=self.config.python,
-                    project_root=self.config.project,
-                    web_host="127.0.0.1",
-                    web_port=web_port,
-                )
-                entry.backend = Backend(
-                    entry.backend.url, entry.backend.key, entry.generation, service_only=True
-                )
+            web = build_web_process_spec(
+                python=self.config.python,
+                project_root=self.config.project,
+                web_host="127.0.0.1",
+                web_port=web_port,
+            )
+            entry.backend = Backend(
+                entry.backend.url,
+                entry.backend.key,
+                entry.generation,
+                service_only=self.config.service_only,
+            )
             sockets[0].close()
             if primary is not None:
                 entry.children.append(
@@ -953,72 +904,6 @@ class RuntimePool:
             **({"pass_fds": pass_fds} if pass_fds else {}),
         )
 
-    async def _wait_runtime(self, entry: _Instance, port: int, root: Path, deadline: float) -> None:
-        while time.monotonic() < deadline:
-            if entry.children[0].poll() is not None:
-                raise RuntimeErrorSafe("runtime_process_exited")
-            try:
-                auth = entry.state / "auth.json"
-                before = _auth_stamp(auth)
-                record = read_runtime_auth_record(auth)
-                expected = {
-                    "authority": f"127.0.0.1:{port}",
-                    "cwd": str(root / "runtime/work"),
-                    "source_commit": PINNED_DSH_COMMIT,
-                    "pid": entry.children[0].pid,
-                }
-                mismatches = [
-                    key
-                    for key, value in expected.items()
-                    if not isinstance(record, dict) or record.get(key) != value
-                ]
-                if mismatches:
-                    observation = "unknown"
-                    if before and entry.auth_before_spawn is not None:
-                        after = _auth_stamp(auth)
-                        if after is not None:
-                            if before != after:
-                                observation = "changed_during_read"
-                            elif before == entry.auth_before_spawn:
-                                observation = "preexisting_unchanged"
-                            else:
-                                observation = "changed_since_spawn"
-                    log.warning(
-                        "multiuser_runtime_auth_identity_invalid",
-                        fields=mismatches,
-                        publication=observation,
-                    )
-                    raise RuntimeErrorSafe("runtime_auth_identity_invalid")
-                if (
-                    isinstance(record.get("version"), str)
-                    and isinstance(record.get("cookie"), str)
-                    and record["cookie"].startswith("dsh-auth-")
-                ):
-                    return
-                token = record.get("bootstrap_token")
-                if isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
-                    cookie = await asyncio.to_thread(_exchange_auth, port, token)
-                    if cookie is not None:
-                        # Recheck the exact source bytes and owned PID before the
-                        # private bootstrap record is atomically replaced.
-                        if (
-                            read_runtime_auth_record(entry.state / "auth.json") != record
-                            or entry.children[0].poll() is not None
-                        ):
-                            raise RuntimeErrorSafe("runtime_auth_identity_invalid")
-                        final = {
-                            key: value for key, value in record.items() if key != "bootstrap_token"
-                        }
-                        final["cookie"] = cookie
-                        temporary = entry.state / f".auth-{self.instance}.tmp"
-                        _create_private(temporary, json.dumps(final).encode())
-                        os.replace(temporary, entry.state / "auth.json")
-                        return
-            except (OSError, ValueError, RuntimeAuthFileError):
-                pass  # Auth publication is polled only during this bounded owned start.
-            await asyncio.sleep(0.1)
-        raise RuntimeErrorSafe("runtime_start_timeout")
-
     async def _wait_backend(self, entry: _Instance, deadline: float) -> None:
         while time.monotonic() < deadline:
             if any(child.poll() is not None for child in entry.children):
@@ -1068,14 +953,6 @@ class RuntimePool:
         key = entry.state / "gateway.key"
         if key.exists() and _read_private(key).decode("ascii") == entry.backend.key:
             key.unlink()
-        auth = entry.state / "auth.json"
-        if not entry.backend.service_only and auth.exists():
-            record = read_runtime_auth_record(auth)
-            if not isinstance(record, dict) or record.get("pid") not in {
-                child.pid for child in entry.children
-            }:
-                raise RuntimeErrorSafe("runtime_auth_identity_invalid")
-            auth.unlink()
         owner.unlink()
         self._audit(entry.user, "runtime_stopped")
 
@@ -1100,244 +977,13 @@ class RuntimePool:
                 entry.last_activity_mono = time.monotonic()
                 entry.last_activity_wall = time.time()
 
-    def _restart_identity(self, entry):
-        self._assert_pool()
-        owner = json.loads(_read_private(entry.state / "owner.json"))
-        if (
-            owner.get("instance") != self.instance
-            or owner.get("user") != entry.user
-            or owner.get("generation") != entry.generation
-            or owner.get("pids") != [child.pid for child in entry.children]
-            or _read_private(entry.state / "gateway.key").decode("ascii") != entry.backend.key
-            or len(entry.children) != 2
-            or any(child.poll() is not None for child in entry.children)
-        ):
-            raise RuntimeErrorSafe("runtime_restart_identity_unknown", 409)
-        auth = read_runtime_auth_record(entry.state / "auth.json")
-        if (
-            auth.get("pid") != entry.children[0].pid
-            or auth.get("source_commit") != PINNED_DSH_COMMIT
-        ):
-            raise RuntimeErrorSafe("runtime_restart_identity_unknown", 409)
-        return auth
-
-    async def _plugin_control(self, entry, action, body):
-        from ..plugins.proof import sign
-
-        path = f"/api/research/internal/plugin-runtime/{action}"
-        raw = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
-        headers = sign(entry.backend.key, "POST", path, raw, entry.user, "manager")
-        headers.update(
-            {
-                GATEWAY_HEADER: entry.backend.key,
-                "Origin": entry.backend.url,
-                "Content-Type": "application/json",
-            }
-        )
-        async with httpx.AsyncClient(timeout=30, follow_redirects=False, trust_env=False) as client:
-            response = await client.post(entry.backend.url + path, content=raw, headers=headers)
-        if response.status_code != 200 or len(response.content) > 65536:
-            raise RuntimeErrorSafe("runtime_restart_callback_unverified", 409)
-        value = response.json()
-        if not isinstance(value, dict):
-            raise RuntimeErrorSafe("runtime_restart_callback_unverified", 409)
-        return value
-
-    async def _replace_dsh(self, entry, auth, *, allow_missing_auth=False):
-        """Only the Pool's verified, idle DSH child; the Web child stays alive."""
-        root = self.config.root / "users" / entry.user / "research-web"
-        runtime_port = urlsplit("http://" + auth["authority"]).port
-        web_port = urlsplit(entry.backend.url).port
-        if runtime_port is None or web_port is None:
-            raise RuntimeErrorSafe("runtime_restart_identity_unknown", 409)
-        source, node = self.config.source, self.config.node
-        if source is None or node is None:
-            raise RuntimeErrorSafe("runtime_restart_identity_unknown", 409)
-        old = entry.children[0]
-        owner = json.loads(_read_private(entry.state / "owner.json"))
-        if (
-            owner.get("instance") != self.instance
-            or owner.get("generation") != entry.generation
-            or owner.get("pids") != [child.pid for child in entry.children]
-            or _read_private(entry.state / "gateway.key").decode("ascii") != entry.backend.key
-        ):
-            raise RuntimeErrorSafe("runtime_restart_identity_unknown", 409)
-        await self._stop_child(old)
-        if not _group_retired(old.pid):
-            raise RuntimeErrorSafe("runtime_restart_retirement_unknown", 409)
-        auth_path = entry.state / "auth.json"
-        if auth_path.exists() or auth_path.is_symlink():
-            current_auth = read_runtime_auth_record(auth_path)
-            if current_auth.get("pid") != old.pid:
-                raise RuntimeErrorSafe("runtime_auth_identity_invalid", 409)
-            auth_path.unlink()
-        elif not allow_missing_auth:
-            raise RuntimeErrorSafe("runtime_auth_identity_invalid", 409)
-        specs = build_process_specs(
-            python=self.config.python,
-            node=node,
-            project_root=self.config.project,
-            data_root=root,
-            runtime_source=source,
-            state_root=entry.state,
-            web_host="127.0.0.1",
-            web_port=web_port,
-            runtime_port=runtime_port,
-        )
-        credentials_root = self.config.root / "users" / entry.user / "credentials"
-        _directory(credentials_root)
-        environment = self._environment(
-            root, entry.state, web_port, runtime_port, credentials_root=credentials_root
-        )
-        environment.update(
-            RWB_TENANT_GENERATION=entry.generation,
-            RWB_TENANT_MANAGER_INSTANCE=self.instance,
-            RWB_TENANT_USER=entry.user,
-        )
-        entry.auth_before_spawn = _auth_stamp(entry.state / "auth.json")
-        entry.children[0] = self._spawn(specs.runtime.command, environment)
-        entry.backend = Backend(
-            entry.backend.url, entry.backend.key, entry.generation, entry.children[0].pid
-        )
-        self._record(entry)
-        deadline = time.monotonic() + START_TIMEOUT
-        await self._wait_runtime(entry, runtime_port, root, deadline)
-        await self._wait_plugin_guard(entry, root, deadline)
-        return entry.children[0].pid
-
-    async def _wait_plugin_guard(self, entry, root, deadline):
-        path = root / "plugins/guard-state.json"
-        while time.monotonic() < deadline:
-            if entry.children[0].poll() is not None:
-                raise RuntimeErrorSafe("runtime_process_exited")
-            try:
-                value = json.loads(_read_private(path))
-                if (
-                    value.get("pid") == entry.children[0].pid
-                    and value.get("freeze_supported") is True
-                ):
-                    return
-            except (OSError, ValueError, RuntimeErrorSafe):
-                pass  # Only this newly spawned, owned DSH is polled until deadline.
-            await asyncio.sleep(0.05)
-        raise RuntimeErrorSafe("runtime_plugin_guard_unverified", 409)
-
     async def restart_runtime(
         self, user_id: str, expected: Backend, transaction_id: str | None = None
     ):
-        """Freeze births, attest full idleness, replace own DSH, then commit.
-
-        A missing/active/ambiguous participant is deferred without sending signals.
-        Unknown recovery retains the fence and durable evidence for the operator.
-        """
-        if self.config.service_only:
-            return {"status": "deferred", "reason": "embedded_research_disabled"}
-        user = self._user(user_id)
-        operation = transaction_id or uuid4().hex
-        async with self._lock:
-            cache_key = (user, expected.generation, operation)
-            if cache_key in self._restart_results:
-                return dict(self._restart_results[cache_key])
-            entry = self._instances.get(user)
-            if entry is None or entry.backend != expected or user in self._plugin_frozen:
-                return {"status": "unknown", "reason": "runtime_generation_changed"}
-            if self._request_tickets.get(user):
-                return {"status": "deferred", "reason": "requests_inflight"}
-            try:
-                auth = self._restart_identity(entry)
-            except (OSError, ValueError, RuntimeErrorSafe, RuntimeAuthFileError):
-                return {"status": "unknown", "reason": "runtime_identity_unverified"}
-            self._plugin_frozen.add(user)
-        body = {
-            "generation": entry.generation,
-            "manager_instance": self.instance,
-            "freeze_id": uuid4().hex,
-            "dsh_pid": entry.children[0].pid,
-            "new_dsh_pid": None,
-            "transaction_id": transaction_id,
-        }
-        journal = entry.state / "plugin-restart.json"
-        from ..plugins.service import _atomic
-
-        frozen, stopped, completed, rolled_back = False, False, False, False
-        try:
-            _atomic(journal, {"state": "freezing", **body})
-            # The request can take effect even if its HTTP acknowledgement is
-            # lost. From this boundary onward the backend may already be fenced.
-            frozen = True
-            reply = await self._plugin_control(entry, "freeze", body)
-            if (
-                reply.get("status") != "ready"
-                or reply.get("freeze_id") != body["freeze_id"]
-                or reply.get("dsh_pid") != body["dsh_pid"]
-            ):
-                if reply.get("status") == "deferred":
-                    frozen = False
-                    _atomic(journal, {"state": "deferred", **body})
-                    return {"status": "deferred", "reason": reply.get("reason", "backend_not_idle")}
-                raise RuntimeErrorSafe("runtime_restart_callback_unverified", 409)
-            self._restart_identity(entry)  # PID/key/owner rechecked after awaited callback.
-            _atomic(journal, {"state": "restarting", **body})
-            stopped = True
-            body["new_dsh_pid"] = await self._replace_dsh(entry, auth)
-            reply = await self._plugin_control(entry, "commit", body)
-            if reply.get("status") != "ready":
-                raise RuntimeErrorSafe("runtime_restart_commit_unverified", 409)
-            released = await self._plugin_control(entry, "unfreeze", body)
-            if released.get("status") != "ready":
-                raise RuntimeErrorSafe("runtime_restart_unfreeze_unverified", 409)
-            frozen = False
-            completed = True
-            result = {
-                "status": "ready",
-                "transaction_id": transaction_id,
-                "generation": entry.generation,
-                "runtime_pid": entry.children[0].pid,
-            }
-            _atomic(journal, {"state": "committed", **body})
-            self._restart_results[cache_key] = result
-            self._audit(user, "plugin_runtime_restarted")
-            return result
-        except BaseException as exc:
-            log.warning("tenant_plugin_restart_failed", error_type=type(exc).__name__)
-            if frozen:
-                try:
-                    rollback_reply = await self._plugin_control(entry, "rollback", body)
-                    if rollback_reply.get("status") != "rolled_back":
-                        raise RuntimeErrorSafe("runtime_restart_rollback_unverified", 409)
-                    if stopped:
-                        # The same owned slot remains fenced; rollback restores
-                        # active bindings before a replacement is allowed to run.
-                        body["new_dsh_pid"] = await self._replace_dsh(
-                            entry, auth, allow_missing_auth=True
-                        )
-                    released = await self._plugin_control(entry, "unfreeze", body)
-                    if released.get("status") != "ready":
-                        raise RuntimeErrorSafe("runtime_restart_unfreeze_unverified", 409)
-                    frozen = False
-                    rolled_back = True
-                    _atomic(journal, {"state": "rolled_back", **body})
-                except BaseException as recovery:  # noqa: BLE001
-                    log.error(
-                        "tenant_plugin_restart_recovery_unknown", error_type=type(recovery).__name__
-                    )
-                    _atomic(journal, {"state": "unknown", **body})
-            if isinstance(exc, asyncio.CancelledError):
-                raise
-            if frozen:
-                return {"status": "unknown", "reason": "restart_recovery_required"}
-            if completed:
-                return {"status": "unknown", "reason": "restart_receipt_unavailable"}
-            return {
-                "status": "deferred",
-                "reason": "restart_rolled_back" if rolled_back else "restart_not_started",
-            }
-        finally:
-            if not frozen:
-                async with self._lock:
-                    self._plugin_frozen.discard(user)
-            if not completed:
-                self._audit(user, "plugin_runtime_restart_deferred")
+        """Built-in DSH child runtime has been removed; no DSH restart is required."""
+        del user_id, expected, transaction_id
+        reason = "embedded_research_disabled" if self.config.service_only else "builtin_dsh_removed"
+        return {"status": "deferred", "reason": reason}
 
     def runtime_snapshots(self) -> dict[str, dict]:
         now_mono = time.monotonic()

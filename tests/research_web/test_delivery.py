@@ -5,12 +5,11 @@ import sys
 import zipfile
 from pathlib import Path
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 from test_api import NativeFixture
 
-from app.research_web.client import DSHClient
+from app.research_web.client import RuntimeFailure
 from app.research_web.main import create_app
 from app.research_web.service import ResearchService
 from app.research_web.store import Store
@@ -398,7 +397,9 @@ def test_plain_chat_does_not_invoke_parser(delivery_api, monkeypatch):
     assert detail(delivery_api)["delivery"]["status"] == "not_required"
 
 
-def test_restart_restores_exact_receipt_and_unknown_admission_from_native_history(delivery_api):
+def test_restart_restores_exact_receipt_and_unknown_admission_from_native_history(
+    delivery_api, monkeypatch
+):
     _, native, service, sid = delivery_api
     native.fail_prompt = True
     assert submit(delivery_api, ["md"]).status_code == 503
@@ -410,6 +411,11 @@ def test_restart_restores_exact_receipt_and_unknown_admission_from_native_histor
 
     native.history = history
     restored = ResearchService(native, Store(service.store.root))
+    monkeypatch.setattr(
+        restored,
+        "purge_legacy_builtin_sessions",
+        lambda: {"deleted_sessions": 0, "deleted_orphan_dirs": 0},
+    )
     with TestClient(create_app(restored)) as after_restart:
         restored.connected = {"mux", "host"}
         state = after_restart.get(f"/api/research/sessions/{sid}").json()
@@ -441,40 +447,25 @@ def test_running_child_prevents_finalization_after_parent_ends(delivery_api, chi
     assert submit(delivery_api, ["md"]).status_code == 202
     finish(delivery_api)
     original = native.rpc
-    adapter = DSHClient("http://127.0.0.1:13190", transport=httpx.MockTransport(lambda _: None))
-    child_directory = service.store.directory(sid) / "subagents" / "child"
-    child_directory.mkdir(parents=True)
-    wire_calls = []
-
-    async def wire(endpoint, payload):
-        wire_calls.append((endpoint, payload))
-        assert endpoint == "session/list"
-        return {
-            "items": [
-                {
-                    "sessionId": sid,
-                    "directory": str(service.store.directory(sid)),
-                    "running": False,
-                    "projections": {
-                        "values": {"subagentCatalog": [{"id": "child", "mode": child_mode}]}
-                    },
-                },
-                {
-                    "sessionId": "child",
-                    "parentSessionId": sid,
-                    "origin": "subagent",
-                    "directory": str(child_directory),
-                    "running": True,
-                },
-            ]
-        }
-
-    adapter._rpc_wire = wire
+    subagent_list_calls = []
 
     async def rpc(method, payload):
         if method == "subagent.list":
             assert payload["parentSessionId"] == sid
-            return await adapter.rpc(method, payload)
+            subagent_list_calls.append(dict(payload))
+            if child_mode == "unknown" and not payload.get("activityOnly"):
+                raise RuntimeFailure("子会话模式未知", "protocol_error")
+            return {
+                "parentAvailable": True,
+                "entries": [
+                    {
+                        "kind": "child",
+                        "id": "child",
+                        "mode": child_mode,
+                        "activity": "running",
+                    }
+                ],
+            }
         if method == "subagent.history":
             assert child_mode == "continuable"
             assert payload["parentSessionId"] == sid
@@ -483,20 +474,17 @@ def test_running_child_prevents_finalization_after_parent_ends(delivery_api, chi
         return await original(method, payload)
 
     native.rpc = rpc
-    try:
-        state = detail(delivery_api)
-        assert state["delivery"]["status"] == "pending"
-        assert state["subagents"][0]["status"] == "running"
-        assert state["execution_restricted"] is (child_mode == "unknown")
-        response = submit(delivery_api, [], key="delivery-two")
-        expected_code = "session_busy" if child_mode == "continuable" else "protocol_error"
-        assert response.status_code == (409 if child_mode == "continuable" else 503)
-        assert response.json()["error"]["code"] == expected_code
-        assert len([call for call in native.calls if call[0] == "session.prompt"]) == 1
-        assert service.store.session(sid)["delivery_key"] == "delivery-one"
-        assert wire_calls
-    finally:
-        asyncio.run(adapter.http.aclose())
+    state = detail(delivery_api)
+    assert state["delivery"]["status"] == "pending"
+    assert state["subagents"][0]["status"] == "running"
+    assert state["execution_restricted"] is (child_mode == "unknown")
+    response = submit(delivery_api, [], key="delivery-two")
+    expected_code = "session_busy" if child_mode == "continuable" else "protocol_error"
+    assert response.status_code == (409 if child_mode == "continuable" else 503)
+    assert response.json()["error"]["code"] == expected_code
+    assert len([call for call in native.calls if call[0] == "session.prompt"]) == 1
+    assert service.store.session(sid)["delivery_key"] == "delivery-one"
+    assert subagent_list_calls
 
 
 def test_verifier_failure_is_not_success_and_is_not_retried_implicitly(delivery_api, monkeypatch):
