@@ -335,6 +335,18 @@ master
 
 一个并行任务对应一个明确 branch，原则上对应一个独立 worktree。合并后仅在确认提交已进入 `master`、worktree 没有未归并修改且没有进程占用时，才移除该 worktree 和失效短期分支。2026-10-07已启用master保护：PR、最新基线和Actions check（app15368）强制通过，管理员也受约束；平台条件门继续由任务回执校验。禁止强推/删除主线及未解决讨论由远端保护执行；各平台条件 CI 与真机证据仍是项目任务合同，不能宣称全部被远端无条件强制。
 
+## 本地交付快检
+
+[快检、分级复用与合并顺序](delivery-preflight.md)。先查失败和受影响用例，再正式验收。
+
+## 存量任务迁移
+
+按[单工作树 PR](../AGENTS.md#单工作树-pr)核对原登记、依赖和目录身份。未绑定的独立冻结成员在主仓执行，随后用 `--queue` 核对 `singleIds` 和 `pending`。
+
+```bash
+node scripts/git_safety.mjs delivery --project "$PWD" --backup-root /Volumes/WorkDisk/Data/RWB/git-safety --task-id "$TASK" --single --candidate "$FROZEN_SHA"
+```
+
 ## 多窗口批量集成
 
 仅明确共用一个 PR 的模块从最新主线分别 `--start`，指定集成窗口。以下冻结和计时只适用于显式 `--ready` 成员。独立窗口直接提 PR，无须排队。
@@ -716,7 +728,7 @@ node scripts/summarize_verification_delivery.mjs --project . \
 ## 现行 CI 门禁分层与分片调度（2026-12-01 更新）
 
 - `Research Web Checks`（`.github/workflows/research-web-checks.yml`）在 PR 上由 `scripts/ci_scope.py` 输出 `mode`、`lanes`、`targeted_tests`、`unit_tests`、`run_js`、`run_editorial` 与 `fetch_fixtures`，自动分类为 `docs_only`（纯文档/报告/索引，含退役说明 `docs/desktop_packaging.md`）、`js_only`（纯前端 JS/编辑引擎 JS/前端测试；`app/research_web/ui/**/*.css` 变更走 `scoped` 运行 `test_static_delivery.py` 与 JS）、`scoped`（按改动精确映射到 `primary` 单个作业，最多 45 个 Web 模块 + 对应 unit/JS）或 `full`（共享核心/能力目录/DataHub/服务管理/CI 自身/安装链/高风险变更或无法读取差异，触发四路 LPT 加权分片全量回归）。`checks` 汇总作业在所有 PR 总是上报，并对 `docs_only` 以外的任何跳过或失败门严格 fail-closed；`master` `push` 与 `workflow_dispatch` 始终执行 `full`。（原桌面专属 `skip` 模式与 `desktop-{verify,release}.yml` 已于 2026-12-03 Phase 4 退役移除。）
-- 完整与定界 Python 回归由 `scripts/select_ci_pytest_shard.py`（LPT 权重分片 + AST 类/函数拆分重模块，内含 277 个 Linux-safe `FULL_CI_SELECTORS`，并在 `EXCLUDED_CI_MODULES` 显式登记 macOS 原生、Docker live 与基线排除模块）与 `scripts/run_ci_pytest_partitions.py`（按 CPU 动态扩展多 worker，上限 16）执行，单 `contracts` 作业超时收紧至 25 分钟；各 workflow 对非 `master` 分支启用 `cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}`。
+- 完整与定界 Python 回归由 `scripts/select_ci_pytest_shard.py`（LPT 权重分片 + AST 类/函数拆分重模块，`FULL_CI_SELECTORS` 含成果中心等 331 个模块，并在 `EXCLUDED_CI_MODULES` 显式登记 macOS 原生、Docker live 与基线排除模块）与 `scripts/run_ci_pytest_partitions.py`（按 CPU 动态扩展多 worker，上限 16）执行，单 `contracts` 作业超时收紧至 25 分钟；各 workflow 对非 `master` 分支启用 `cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}`。
 - `Research Web Bootstrap`（`.github/workflows/research-web-bootstrap.yml`）在 PR 阶段收窄 `paths:` 到安装、CLI、共享运行时、DSH、Native 集成、内置投资大师打包资产（因构建轮校验 `skills/investor-perspectives` 32 份指令与参考材料）与自身工作流路径，并经 `steps.cache-policy.outputs`（`use_cache` / `dsh_commit`）为普通 PR 启用 pip/pnpm/DSH 键控缓存；`master` `push`（不设 `paths:` 过滤）、`workflow_dispatch` 默认以及修改 `setup-web.sh`/`scripts/setup_web.py`/`runtimes/research_web.json`/`requirements/web.lock`/`vendor/cjpy/**` 的 PR 保持 `use_cache=false` 无缓存干净安装。
 
 所有聚焦 `tests/research_web/` 的 Python catalog 必须带 `--confcutdir=tests/research_web`，与 GitHub

@@ -1,5 +1,7 @@
 # DataHub 研究数据仓库内核
 
+`validate_daily` 按账号、空间、数据集、交易日与事实版本记录比对结果。数值冲突写入否定回执，不可比的输入不产生新回执。
+
 `require_read_access` 按当前主体与范围复核读取权限，无需重新读取事实。授权检查遇到 `MarketStoreCancelled` 时原样传播取消。普通策略异常仍拒绝访问，两者均不继续读取。
 
 `WarehouseBridge.read` 在组装完时点或普通查询结果后，再用原主体和范围复核 `read` 与 `export`。行渲染或来源元数据生成期间任一权限失效，整次读取以 `warehouse_access_denied` 失败。DataHub 将其作为 `warehouse_read_rejected` 处理，不返回数据行或冻结原件，也不触发供应商补查。复核不再次冻结数据。后续打开报告证据仍须独立检查当前权限。

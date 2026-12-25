@@ -153,6 +153,7 @@ DEFAULTS: dict[str, str] = {
 
 # (location, name, path prefix, description). More specific prefixes first.
 PREFIX_OVERRIDES: tuple[tuple[str, str, str, str], ...] = (
+    ("path", "draft_id", "/api/research/strategy-experiments/", "策略实验工作草稿 ID"),
     (
         "query",
         "status",

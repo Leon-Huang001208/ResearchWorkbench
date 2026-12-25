@@ -5,6 +5,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import re
 import stat
 from pathlib import Path
 
@@ -52,6 +53,15 @@ _BLOCKED = (
     "/api/research/report-runs",
     "/api/research/report-workflows",
 )
+
+
+def report_handoff_route(method: str, path: str) -> bool:
+    prefix = "/api/research/report-runs/"
+    return (method, path) in {
+        ("POST", prefix + "handoffs/preview"),
+        ("POST", prefix + "handoffs/drafts"),
+        ("GET", prefix + "handoffs/drafts"),
+    } or (method == "GET" and re.fullmatch(prefix + r"[0-9a-f]{32}/handoff", path) is not None)
 
 
 def enabled() -> bool:
@@ -135,6 +145,7 @@ async def check_request(request) -> JSONResponse | None:
             path
             in {
                 "/api/research/internal/pit/read",
+                "/api/research/internal/system-impact",
                 "/api/research/internal/plugin-runtime/freeze",
                 "/api/research/internal/plugin-runtime/unfreeze",
                 "/api/research/internal/plugin-runtime/commit",
@@ -190,6 +201,19 @@ async def check_request(request) -> JSONResponse | None:
             return _denied("tenant_backend_auth_denied")
     except (OSError, ValueError, UnicodeError, TypeError):
         return _denied("tenant_backend_auth_denied")
+    if report_handoff_route(request.method, path):
+        from .report_handoff_bridge import attach
+
+        actor = os.environ.get("RWB_TENANT_USER", "").strip()
+        if (
+            actor
+            and os.environ.get("RWB_TENANT_PRIMARY") == "1"
+            and os.environ.get("RWB_TENANT_SERVICE_ONLY") == "1"
+            and await attach(request, actor)
+        ):
+            request.state.report_primary_actor = actor
+            return None
+        return _denied()
     if any(path == item or path.startswith(item + "/") for item in _BLOCKED):
         return _denied()
     if any(

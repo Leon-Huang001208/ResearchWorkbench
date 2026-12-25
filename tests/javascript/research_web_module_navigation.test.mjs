@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { legacyRouteTarget, parseRoute } from '../../app/research_web/ui/core.mjs';
+import { createDeliverySourceOpener, legacyRouteTarget, parseRoute } from '../../app/research_web/ui/core.mjs';
 import { PRIMARY_NAVIGATION, moduleKey, secondaryEntries, createModulePreferences, renderModuleSidebar, closesSecondaryDrawer, focusModuleSelection, trapSecondaryFocus } from '../../app/research_web/ui/module-navigation.mjs';
 import { icon, hasIcon } from '../../app/research_web/ui/icons.mjs';
 
@@ -80,17 +80,31 @@ test('secondary focus wraps without making the persistent primary part of the tr
   pane.ownerDocument.activeElement=first;trapSecondaryFocus({key:'Tab',shiftKey:true,preventDefault(){}},{querySelector:()=>pane});assert.equal(focused,'last');
 });
 
-test('Research Bot is removed from primary rail while secondary intel hides unconfigured external services', async () => {
+test('Research Bot is removed from primary rail while Intel secondary nav exposes 4 canonical seats (incl. 产业图谱) and preserves archived direct routes', async () => {
   const { renderPrimaryRail } = await import('../../app/research_web/ui/shell.mjs');
   const route = parseRoute('#/research-bots');
   assert.doesNotMatch(renderPrimaryRail({ route }), /href="#\/research-bots"/);
+  const expectedIntel = [
+    ['discovery', '实时资讯', '#/intel/discovery'],
+    ['search', '研究洞察', '#/intel/search'],
+    ['chain', '产业图谱', '#/intel/chain'],
+    ['timeline', '财经日历', '#/intel/timeline'],
+  ];
   const intelDefault = secondaryEntries(parseRoute('#/intel/discovery'));
+  assert.deepEqual(intelDefault.map(x => [x.id, x.label, x.href]), expectedIntel);
   assert.equal(intelDefault.some(x => x.id === 'hot'), false);
   assert.equal(intelDefault.some(x => x.id === 'aihot'), false);
   assert.equal(intelDefault.some(x => x.id === 'events'), false);
   const intelEnabled = secondaryEntries(parseRoute('#/intel/discovery'), { hotReady: true, aihotReady: true });
-  assert.equal(intelEnabled.some(x => x.id === 'hot'), true);
-  assert.equal(intelEnabled.some(x => x.id === 'aihot'), true);
+  assert.deepEqual(intelEnabled.map(x => [x.id, x.label, x.href]), expectedIntel);
+
+  // Archived routes remain directly reachable and active in secondary nav when navigated directly.
+  const hotDirect = secondaryEntries(parseRoute('#/intel/hot'));
+  assert.equal(hotDirect.some(x => x.id === 'hot' && x.active), true);
+  const signalsDirect = secondaryEntries(parseRoute('#/intel/signals'));
+  assert.equal(signalsDirect.some(x => x.id === 'signals' && x.active), true);
+  const aihotDirect = secondaryEntries(parseRoute('#/aihot/daily'));
+  assert.equal(aihotDirect.some(x => x.id === 'aihot' && x.active), true);
 });
 
 test('strategy module exposes 5 canonical seats with macro default while preserving legacy archive routes', () => {
@@ -123,4 +137,48 @@ test('strategy module exposes 5 canonical seats with macro default while preserv
     const active = secondaryEntries(route).filter(item => item.active);
     assert.deepEqual(active.map(item => item.id), [legacyView]);
   }
+});
+
+test('delivery opens only visible active sessions on the original page and account', async () => {
+  const original = { page: 'delivery', generation: 1, accountId: 'user' };
+  assert.equal(parseRoute('#/delivery').page, 'delivery');
+  assert.equal(PRIMARY_NAVIGATION.find(x => x.page === 'delivery').glyph, 'archive');
+  const source = { kind: 'session', id: 'a&b' };
+  let context = original;
+  const destinations = [];
+  const open = createDeliverySourceOpener({
+    current: () => context, navigate: hash => destinations.push(hash),
+    api: { sessions: async view => {
+      assert.equal(view, 'active');
+      return { items: [{ id: 'hidden', mode: 'claw' }, { id: source.id, mode: 'fingpt', research_mode: 'specialist' }] };
+    } },
+    visibleSessions: rows => rows.filter(row => row.id !== 'hidden'),
+  });
+  await open(source);
+  for (const id of ['hidden', 'missing']) await assert.rejects(open({ ...source, id }), /来源不可用/);
+  for (const change of [{ accountId: 'other' }, { generation: 2 }, { page: 'market' }]) {
+    const pending = open(source);
+    context = { ...original, ...change };
+    await assert.rejects(pending, /页面已变更/);
+    context = original;
+  }
+  assert.deepEqual(destinations, ['#/specialist?session=a%26b']);
+});
+
+test('delivery requires permission and opens the precise production run', async () => {
+  const source = { kind: 'report', workflow: 'weekly-1', id: 'ab'.repeat(16) };
+  const destinations = [];
+  let allowed = false;
+  const open = createDeliverySourceOpener({
+    current: () => ({ page: 'delivery', generation: 1, accountId: 'user' }),
+    reportsAllowed: () => allowed, navigate: hash => destinations.push(hash),
+  });
+  await assert.rejects(open(source), /来源不可用/);
+  allowed = true;
+  for (const change of [{ workflow: '../other' }, { id: 'ab' }, { id: 'x'.repeat(32) }]) {
+    await assert.rejects(open({ ...source, ...change }), /来源不可用/);
+  }
+  await open(source);
+  assert.deepEqual(destinations, [`#/reports/weekly-1?tab=production&run=${source.id}`]);
+  assert.equal(parseRoute(destinations[0]).reportRunId, source.id);
 });

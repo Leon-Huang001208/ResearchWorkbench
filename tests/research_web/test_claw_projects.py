@@ -18,6 +18,170 @@ def projects(tmp_path):
     )
 
 
+def test_resume_rechecks_references_and_never_redelivers(projects):
+    from uuid import uuid4
+
+    from app.research_web.project_plans import Plan, ProjectPlan
+    from app.research_web.project_tasks import ProjectTasks, TaskDraft
+
+    pid = projects.create("长期")["id"]
+    sid = projects.store.create("claw", "私有会话标题")["id"]
+    projects.move(sid, pid)
+    source = projects.store.create("claw", "受限来源")["id"]
+    projects.move(source, pid)
+    path = projects.store.directory(source) / "inputs" / "evidence.txt"
+    path.write_text("initial")
+    file = projects.detail(pid)["files"][0]
+    tasks = ProjectTasks(projects.research)
+    grant, key, receipt = (str(uuid4()) for _ in range(3))
+    tasks.create(
+        TaskDraft(
+            request_id=key,
+            session_id=sid,
+            project_id=pid,
+            goal="私有委托",
+            as_of="today",
+            deliverable="摘要",
+            grant_id=grant,
+            files=[{"session_id": source, "file_id": file["id"], "sha256": file["sha256"]}],
+        )
+    )
+    tasks.claim(key, grant)
+    plan = ProjectPlan(projects.research, "claw", pid)
+    draft = Plan(
+        revision=0,
+        owner="甲",
+        goal="核实假设",
+        milestones=["复核"],
+        todos=["跟进"],
+        sessions=[sid],
+        tasks=[key],
+    )
+    assert plan.save(draft)["revision"] == 1
+    assert "核实假设" not in str(projects.list())
+    assert plan.read()["receipts"] == [{"id": key, "status": "claimed"}]
+    tasks.submit(key, grant, receipt, "私有结果")
+    projects.research.store = Store(projects.store.root)
+    plan = ProjectPlan(projects.research, "claw", pid)
+    before = projects.research.store.index.read_bytes()
+    recovered = plan.read()
+    assert recovered["receipts"] == [{"id": key, "status": "received", "submission_id": receipt}]
+    assert "私有" not in str(recovered) and grant not in str(recovered)
+    assert plan.read() == recovered and projects.research.store.index.read_bytes() == before
+    with pytest.raises(StoreError) as conflict:
+        plan.save(draft)
+    assert conflict.value.status == 409
+    path.write_text("changed")
+    assert plan.read()["sessions"] == [sid] and not plan.read()["receipts"]
+    path.write_text("initial")
+    assert plan.read() == recovered
+    projects.research.store.soft_delete(sid)
+    hidden = plan.read()
+    assert hidden["needs_review"] and not hidden["sessions"] and not hidden["receipts"]
+    assert sid not in str(hidden) and key not in str(hidden)
+    with pytest.raises(StoreError):
+        plan.save(draft.model_copy(update={"owner": "乙", "revision": 1}))
+    assert plan.read()["owner"] == "甲"
+
+
+def test_resume_revalidates_frozen_experiment(projects):
+    from pydantic import ValidationError
+
+    from app.research_web.project_plans import Plan, ProjectPlan
+
+    pid = projects.create("研究")["id"]
+    ref = {"experiment_id": "exp_" + "1" * 16, "frozen_version": "v1:" + "a" * 64}
+    draft = Plan(revision=0, owner="甲", goal="检验", experiments=[ref])
+    with pytest.raises(ValidationError):
+        Plan.model_validate({**draft.model_dump(), "principal": "伪造"})
+    with pytest.raises(StoreError):
+        ProjectPlan(projects.research, "claw", "default").save(draft)
+    calls = []
+
+    def check(item):
+        calls.append(item.model_dump())
+        return len(calls) <= 2
+
+    plan = ProjectPlan(projects.research, "claw", pid, check)
+    assert plan.save(draft)["experiments"] == [ref]
+    assert not plan.read()["needs_review"]
+    result = plan.read()
+    assert result["needs_review"] and ref["experiment_id"] not in str(result)
+    with pytest.raises(StoreError):
+        plan.save(draft.model_copy(update={"owner": "乙", "revision": 1}))
+    assert calls == [ref] * 4
+
+
+def test_resume_rollback_and_mode_isolation(projects, monkeypatch):
+    from app.research_web.project_plans import Plan, ProjectPlan
+
+    pid = projects.create("研究")["id"]
+    plan = ProjectPlan(projects.research, "claw", pid)
+    draft = Plan(revision=0, owner="甲", goal="检验")
+    with pytest.raises(StoreError):
+        ProjectPlan(projects.research, "fingpt", pid).read()
+    assert plan.read() == {"revision": 0}
+
+    def fail():
+        raise OSError("write failed")
+
+    monkeypatch.setattr(projects.store, "save", fail)
+    with pytest.raises(StoreError) as error:
+        plan.save(draft)
+    assert error.value.status == 500 and plan.read() == {"revision": 0}
+
+
+def test_resume_http_uses_current_server_principal(projects, monkeypatch):
+    import asyncio
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.research_web import project_plans
+    from app.research_web.project_task_routes import router
+
+    app = FastAPI()
+    app.state.research = projects.research
+    projects.research.lock = asyncio.Lock()
+    app.include_router(router)
+    pid = projects.create("研究")["id"]
+    url = f"/api/research/projects/{pid}/plan?mode=claw"
+    actor = "alice"
+    ref = {"experiment_id": "exp_" + "1" * 16, "frozen_version": "v1:" + "c" * 64}
+
+    @app.middleware("http")
+    async def identify(request, call_next):
+        request.state.user = actor
+        return await call_next(request)
+
+    def verify(store, *, principal, experiment_id, frozen_version, revocation_check):
+        assert revocation_check(principal) and not revocation_check("other")
+        assert store is projects.store
+        return SimpleNamespace(
+            visible=principal == "alice",
+            valid=True,
+            integrity_ok=True,
+            experiment_id=experiment_id,
+            frozen_version=frozen_version,
+            title="受限实验",
+        )
+
+    api = SimpleNamespace(
+        resolve_authorized_principal=lambda request: request.state.user,
+        _resolve_store=lambda request: request.app.state.research.store,
+        verify_experiment_access=verify,
+    )
+    monkeypatch.setattr(project_plans, "import_module", lambda *args: api)
+    with TestClient(app) as client:
+        body = {"revision": 0, "owner": "甲", "goal": "核实", "experiments": [ref]}
+        assert client.put(url, json={**body, "principal": "alice"}).status_code == 422
+        response = client.put(url, json=body)
+        assert response.json()["experiments"] == [ref] and "受限实验" not in response.text
+        actor = "bob"
+        hidden = client.get(url, headers={"X-RWB-Tenant-User": "alice"}).json()
+        assert hidden["needs_review"] and ref["experiment_id"] not in str(hidden)
+
+
 def test_legacy_sessions_default_and_archiving_preserves_members(projects):
     store = projects.store
     old = store.create("claw", "旧研究")
@@ -157,6 +321,99 @@ def test_external_project_task_scope_and_receipt(projects):
         reopened.claim(key, grant)
 
 
+@pytest.mark.parametrize("manual", [False, True])
+@pytest.mark.parametrize("decision", [None, "accepted", "rejected"])
+def test_receipt_requires_current_source_access(projects, manual, decision):
+    from uuid import uuid4
+
+    from app.research_web.project_tasks import ManualResult, ProjectTasks, Review, TaskDraft
+
+    store = projects.store
+    source, target = [store.create("claw", label)["id"] for label in ("来源", "委托")]
+    (store.directory(source) / "outputs" / "report.md").write_bytes(b"approved")
+    item = projects.detail("default")["files"][0]
+    ref = projects.reference(target, source, item["id"], item["sha256"])
+    tasks = ProjectTasks(projects.research)
+    key, grant, receipt = (str(uuid4()) for _ in range(3))
+    draft = TaskDraft(
+        request_id=key,
+        session_id=target,
+        project_id="default",
+        goal="核对",
+        as_of="今日",
+        deliverable="摘要",
+        grant_id=None if manual else grant,
+        files=[{"session_id": target, "file_id": ref["id"], "sha256": item["sha256"]}],
+    )
+    tasks.create(draft)
+    if manual:
+        tasks.manual_package(key)
+    else:
+        tasks.claim(key, grant)
+
+    def submit(text):
+        if manual:
+            return tasks.manual_result(key, ManualResult(submission_id=receipt, result=text))
+        return tasks.submit(key, grant, receipt, text)
+
+    original = submit("成果")
+    if decision:
+        tasks.review(key, Review(submission_id=receipt, decision=decision))
+    before = tasks.rows[key].copy()
+    store.soft_delete(source)
+    for text in ("成果", "不同成果"):
+        with pytest.raises(StoreError) as error:
+            submit(text)
+        assert error.value.code == "session_deleted"
+    with pytest.raises(StoreError) as error:
+        tasks.create(draft)
+    assert error.value.code == "session_deleted"
+    if decision:
+        with pytest.raises(StoreError) as error:
+            tasks.review(key, Review(submission_id=receipt, decision=decision))
+        assert error.value.code == "session_deleted"
+    store.restore(source)
+    assert tasks.create(draft) == before
+    if decision:
+        assert tasks.review(key, Review(submission_id=receipt, decision=decision)) == before
+    assert submit("成果") == original
+    assert tasks.rows[key] == before
+
+
+def test_project_replay_requires_active_project_without_files(projects):
+    from uuid import uuid4
+
+    from app.research_web.project_tasks import ProjectTasks, Review, TaskDraft
+
+    tasks = ProjectTasks(projects.research)
+    project = projects.create("研究")
+    sid = projects.store.create("claw", "委托")["id"]
+    projects.move(sid, project["id"])
+    key, grant, receipt = (str(uuid4()) for _ in range(3))
+    draft = TaskDraft(
+        request_id=key,
+        session_id=sid,
+        project_id=project["id"],
+        goal="核对",
+        as_of="今天",
+        deliverable="摘要",
+        grant_id=grant,
+    )
+    tasks.create(draft)
+    tasks.claim(key, grant)
+    tasks.submit(key, grant, receipt, "成果")
+    decision = Review(submission_id=receipt, decision="accepted")
+    before = tasks.review(key, decision)
+    projects.update(project["id"], archived=True)
+    for retry in (lambda: tasks.create(draft), lambda: tasks.review(key, decision)):
+        with pytest.raises(StoreError) as error:
+            retry()
+        assert error.value.code == "project_archived"
+    projects.update(project["id"], archived=False)
+    assert tasks.create(draft) == tasks.review(key, decision) == before
+    assert len(tasks.rows[key]["events"]) == 4
+
+
 def test_external_project_task_wait_cancel_and_save_failure(projects, monkeypatch):
     from uuid import uuid4
 
@@ -193,6 +450,7 @@ def test_external_project_task_wait_cancel_and_save_failure(projects, monkeypatc
     )
     with pytest.raises(StoreError):
         tasks.claim(row["id"], grant)
+    assert not tasks.queue(grant)
     tasks.cancel(row["id"])
     assert not tasks.queue(grant)
     store.soft_delete(sid)
@@ -235,10 +493,12 @@ def test_handoff_rechecks_delivery_and_retirement(projects, manual, monkeypatch)
     row = store.session(source)
     row["delivery_key"] = "active"
     store.data["receipts"][source + ":active"] = {"research_contract": True}
+    assert not tasks.queue(grant)
     with pytest.raises(StoreError, match="受控报告"):
         claim()
     del store.data["receipts"][source + ":active"]
     row["files"][item["id"]] = "outputs/report-versions/old.txt"
+    assert not tasks.queue(grant)
     with pytest.raises(StoreError, match="受控报告"):
         claim()
     row["files"][item["id"]] = "outputs/chosen.txt"
@@ -309,6 +569,7 @@ def test_handoff_rechecks_reference_chain(projects, manual):
     del receipts[origin + ":active"]
     tasks.create(draft)
     receipts[origin + ":active"] = {"research_contract": True}
+    assert not tasks.queue(grant)
     with pytest.raises(StoreError, match="受控报告"):
         claim()
     del receipts[origin + ":active"]
@@ -368,3 +629,151 @@ def test_task_response_rechecks_session_after_deletion(projects, operation):
     assert tasks.rows[key] == before
     store.restore(sid)
     assert request() == before
+
+
+@pytest.mark.parametrize("loss", ["source", "archive", "move"])
+@pytest.mark.parametrize("operation", ["history", "reject", "revoke"])
+def test_project_task_web_visibility(tmp_path, loss, operation):
+    import asyncio
+    from uuid import uuid4
+
+    from fastapi import FastAPI
+    from fastapi.responses import JSONResponse
+    from fastapi.testclient import TestClient
+
+    from app.research_web.project_task_routes import router
+    from app.research_web.project_tasks import ProjectTasks, TaskDraft
+
+    store = Store(tmp_path)
+    service = SimpleNamespace(
+        store=store,
+        lock=asyncio.Lock(),
+        service_only=False,
+        datahub=SimpleNamespace(summaries=lambda sid: []),
+    )
+    app = FastAPI()
+    app.state.research = service
+    app.include_router(router)
+
+    @app.exception_handler(StoreError)
+    async def handle(request, exc):
+        return JSONResponse({"code": exc.code}, status_code=exc.status)
+
+    projects = ClawProjects(service)
+    tasks = ProjectTasks(service)
+    source, target = [store.create("claw", label)["id"] for label in ("来源", "委托")]
+    project = projects.create("研究")["id"]
+    for sid in (source, target):
+        projects.move(sid, project)
+    (store.directory(source) / "outputs" / "report.md").write_bytes(b"approved")
+    item = projects.detail(project)["files"][0]
+    ref = projects.reference(target, source, item["id"], item["sha256"])
+    key, grant, receipt, other = (str(uuid4()) for _ in range(4))
+    draft = TaskDraft(
+        request_id=key,
+        session_id=target,
+        project_id=project,
+        goal="原始委托",
+        as_of="今日",
+        deliverable="摘要",
+        grant_id=grant,
+        files=[{"session_id": target, "file_id": ref["id"], "sha256": item["sha256"]}],
+    )
+    tasks.create(draft)
+    tasks.create(draft.model_copy(update={"request_id": other, "goal": "独立委托", "files": []}))
+    tasks.claim(key, grant)
+    if operation != "revoke":
+        tasks.submit(key, grant, receipt, "原始成果")
+    root = "/api/research/project-tasks"
+    review = f"{root}/{key}/review"
+    decision = {"submission_id": receipt, "decision": "rejected"}
+    with TestClient(app) as client:
+
+        def history():
+            response = client.get(root, params={"session_id": target})
+            assert response.status_code == 200
+            return {row["id"]: row for row in response.json()["items"]}
+
+        original = history()[key]
+        assert original["goal"] == "原始委托" and "fingerprint" not in original
+        if operation != "revoke":
+            assert original["result"] == "原始成果"
+        if loss == "source":
+            store.soft_delete(source)
+        elif loss == "archive":
+            projects.update(project, archived=True)
+        else:
+            projects.move(target, "default")
+        if operation == "history":
+            assert set(history()) == ({other} if loss == "source" else set())
+        else:
+            if operation == "revoke":
+                response = client.post(f"{root}/{key}/revoke")
+                with pytest.raises(StoreError):
+                    tasks.submit(key, grant, receipt, "迟到成果")
+            else:
+                assert (
+                    client.post(review, json={**decision, "submission_id": other}).status_code
+                    == 409
+                )
+                assert (
+                    400
+                    <= client.post(review, json={**decision, "decision": "accepted"}).status_code
+                    < 500
+                )
+                assert tasks.rows[key]["status"] == "received"
+                response = client.post(review, json=decision)
+            assert response.status_code == 200
+            assert response.json() == {
+                "id": key,
+                "status": "revoked" if operation == "revoke" else "rejected",
+                "files": [],
+                "goal": "",
+                "as_of": "",
+                "deliverable": "",
+                "grant_id": None,
+            }
+            if operation == "reject":
+                assert 400 <= client.post(review, json=decision).status_code < 500
+            assert key not in history()
+        if loss == "source":
+            store.restore(source)
+        elif loss == "archive":
+            projects.update(project, archived=False)
+        else:
+            projects.move(target, project)
+        restored = history()[key]
+        if operation == "revoke":
+            assert restored["status"] == "revoked" and restored["grant_id"] is None
+            assert client.post(f"{root}/{key}/revoke").status_code == 409
+            with pytest.raises(StoreError):
+                tasks.submit(key, grant, receipt, "迟到成果")
+        elif operation == "reject":
+            assert restored["status"] == "rejected"
+            assert client.post(review, json=decision).json() == restored
+        else:
+            assert restored == original
+            assert client.post(review, json=decision).json()["result"] == "原始成果"
+        saved = Store(store.root).data[tasks.key][key]
+        assert saved.get("result") == original.get("result") and saved["files"] == original["files"]
+        assert saved["goal"] == original["goal"]
+        ending = ["revoked"] if operation == "revoke" else ["received", "rejected"]
+        assert [e["status"] for e in saved["events"]] == ["waiting", "claimed", *ending]
+        assert client.post(f"{root}/{other}/revoke").json()["goal"] == "独立委托"
+        store.soft_delete(target)
+        assert client.get(root, params={"session_id": target}).json() == {"code": "session_deleted"}
+
+
+def test_visibility_propagates_store_failure(tmp_path, monkeypatch):
+    from app.research_web.project_tasks import ProjectTasks
+
+    store = Store(tmp_path)
+    tasks = ProjectTasks(SimpleNamespace(store=store))
+
+    def unavailable(row):
+        raise StoreError("服务不可用", "store_unavailable", 503)
+
+    monkeypatch.setattr(tasks, "_check_access", unavailable)
+    with pytest.raises(StoreError) as error:
+        tasks.can_disclose({})
+    assert error.value.status == 503

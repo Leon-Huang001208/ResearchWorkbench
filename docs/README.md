@@ -80,6 +80,7 @@ Research Web 当前安装说明区分 Native 与 Docker：两者复用产品数�
 - [飞书交付证据核对](super-agent/feishu-auto-delivery.md)：任务、输入、候选、原 PR／CI 与结果通知的关联；格式和能力分别核对。
 - [Chief 结果核对与原操作恢复](super-agent/chief-daily-result-recovery.md)：找回原结果、确认当前候选与 CI、对账原操作并按实际状态接续。
 - [Agent 工作流](AGENT_WORKFLOW.md)：GitHub/master/短期分支、Mac 开发、Windows 验证、worktree、Platform-aware Minimal Acceptance 和交付证据。
+- [本地交付快检](delivery-preflight.md) 说明已知失败复查、构建缓存复用与正式验收的边界。
 - [最小验收规划兼容入口](../.claude/commands/verify-task.md)：仅把 Claude 命令转交给项目只读规划器；规则真源仍是 `.agents/verification-policy.json`。
 - [共享验收内核接入回执](../.ai/reports/2026-09-29-leon-verification-shared-runtime.md)：受管 runtime 版本、兼容验证与未运行外部门。
 - [参考入口](REFERENCE.md)：当前 CLI、API Atlas、生成索引与兼容平台参考。

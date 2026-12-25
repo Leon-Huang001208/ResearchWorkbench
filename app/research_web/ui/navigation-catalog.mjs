@@ -7,6 +7,7 @@ export const PRIMARY_NAVIGATION = [
   { page: 'frameworks', glyph: 'network', title: '逻辑', href: '#/frameworks' },
   { page: 'simulation', glyph: 'flask', title: '策略', href: '#/simulation/macro' },
   { page: 'reports', glyph: 'document', title: '报告', href: '#/reports' },
+  { page: 'delivery', glyph: 'archive', title: '成果', href: '#/delivery' },
   { page: 'topics', glyph: 'layers', title: '专题', href: '#/topics' },
   { page: 'skills', glyph: 'grid', title: '能力', href: '#/skills' },
 ];
@@ -34,6 +35,13 @@ export const settingsSections = Object.freeze([
 
 export const intelTabs = [
   ['timeline', '财经日历'],
+];
+
+export const intelPrimaryTabs = [
+  ['discovery', '实时资讯', '#/intel/discovery'],
+  ['search', '研究洞察', '#/intel/search'],
+  ['chain', '产业图谱', '#/intel/chain'],
+  ['timeline', '财经日历', '#/intel/timeline'],
 ];
 
 export const assetTabs = [

@@ -1,0 +1,9 @@
+.delivery-center { max-width: 64rem; margin: auto; padding: var(--space-4); overflow-wrap: anywhere; }
+.delivery-center :is(form, .delivery-filters, li) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.delivery-center form { align-items: end; }
+.delivery-center .rwb-field, .delivery-center li > div { flex: 1 1 16rem; min-width: 0; }
+.delivery-center input { width: 100%; height: var(--space-8); border: 0; border-radius: var(--radius-md); background: color-mix(in srgb, var(--text) 4.8%, transparent); color: var(--text); padding-inline: var(--space-3); }
+.delivery-center .delivery-filters { justify-content: space-between; margin-block: var(--space-4); }
+.delivery-center ul { list-style: none; padding: 0; }
+.delivery-center li { padding-block: var(--space-3); }
+.delivery-center p { color: var(--muted); margin: var(--space-1) 0; }

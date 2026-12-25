@@ -1,0 +1,180 @@
+"""Live, tenant-local delivery index. No persisted search results or file URLs."""
+
+import hashlib
+from copy import deepcopy
+from pathlib import PurePosixPath
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
+
+from core.observability import get_logger
+
+from . import qa_execution, tenant_policy
+from .delivery import FORMATS
+from .report_workflows.collaboration_acl import evaluate_run_access
+from .scenario_handoffs import trusted_context
+from .store import StoreError
+
+log = get_logger(__name__)
+router = APIRouter(prefix="/api/research/delivery-center")
+
+
+def _report(service, session):
+    if tenant_policy.enabled():
+        return None
+    binding = session["report_workflow"]
+    manager = service.report_workflows
+    principal = manager.require_weekly_owner()["id"]
+    if not principal.strip():
+        return None
+    with manager.catalog._exclusive():
+        run = deepcopy(manager.catalog.data["runs"].get(binding["run_id"]))
+    if (
+        not run
+        or run.get("session_id") != session["id"]
+        or run["workflow_id"] != binding["workflow_id"]
+    ):
+        return None
+    # The ACL evaluator normally builds excerpts. This index needs metadata only.
+    original = run
+    run = {**run, "artifacts": []}
+    collab = dict(run.get("collaboration") or {})
+    collab["grants"] = [
+        g for g in collab.get("grants", []) if not g.get("section_ref") and not g.get("filename")
+    ]
+    run["collaboration"] = collab
+
+    def allowed(scope):
+        return evaluate_run_access(
+            manager, run, principal_id=principal, resource_scope=scope, action="read"
+        )["allowed"]
+
+    if not allowed("report_body"):
+        return None
+    return manager.runtime.public_run(original), allowed("workbook")
+
+
+def _files(store, session, delivery, workbook):
+    files = []
+    for item in delivery.get("files", []):
+        fmt = item["format"]
+        if fmt not in FORMATS or (fmt == "xlsx" and not workbook):
+            continue
+        fid = item["id"]
+        path = session["files"].get(fid)
+        if not path or path != item.get("path") or PurePosixPath(path).parts[:1] != ("outputs",):
+            continue
+        if PurePosixPath(path).suffix.lower() != f".{fmt}":
+            continue
+        try:
+            stream, name = store.open_file(session["id"], fid)
+            with stream:
+                raw = stream.read(16 * 1024 * 1024 + 1)
+            if len(raw) > 16 * 1024 * 1024 or hashlib.sha256(raw).hexdigest() != item.get("sha256"):
+                continue
+        except (StoreError, OSError):
+            log.warning("delivery_center_file_unavailable")
+            continue
+        files.append(
+            {"id": fid, "name": name, "format": fmt, "verified": item.get("valid") is True}
+        )
+    return files
+
+
+def _rows(service, task_id=None):
+    store = service.store
+    for key, receipt in list(store.data["receipts"].items()):
+        delivery = receipt.get("delivery")
+        if (
+            not delivery
+            or not delivery.get("required_formats")
+            or (task_id and delivery.get("task_id") != task_id)
+        ):
+            continue
+        sid = key.partition(":")[0]
+        try:
+            session = store.session(sid)
+            if (
+                session.get("data_only")
+                or session.get("mcp_data_grant_id")
+                or qa_execution.retired(service, session)
+            ):
+                continue
+            trusted_context(service, sid, check_capabilities=False, read_only=service.service_only)
+            source = {"kind": "session", "id": sid}
+            workbook = True
+            finalized = False
+            if "report_workflow" in session:
+                report = _report(service, session)
+                if not report:
+                    continue
+                run, workbook = report
+                source = {"kind": "report", "id": run["id"], "workflow": run["workflow_id"]}
+                finalized = (
+                    run.get("finalization_status") == "finalized"
+                    and session.get("delivery_key") == key.partition(":")[2]
+                )
+            files = _files(store, session, delivery, workbook)
+            valid = {item["format"] for item in files if item["verified"]}
+            required = [
+                fmt
+                for fmt in delivery["required_formats"]
+                if fmt in FORMATS and (workbook or fmt != "xlsx")
+            ]
+            if not required and not files:
+                continue
+            missing = [fmt for fmt in required if fmt not in valid]
+            yield {
+                "id": delivery["task_id"],
+                "title": session["title"],
+                "source": source,
+                "updated": delivery.get("checked_at") or session["updated_at"],
+                "files": files,
+                "missing": missing,
+                "finalized": finalized and not missing and delivery.get("status") == "completed",
+                "pending": delivery.get("status") == "pending",
+            }
+        except (StoreError, OSError, KeyError, TypeError, ValueError) as exc:
+            log.warning("delivery_center_source_excluded", error_type=type(exc).__name__)
+
+
+@router.get("")
+def search(
+    request: Request,
+    response: Response,
+    q: str = Query("", max_length=128),
+    view: Literal["tasks", "files"] = Query("tasks", description="按任务或单件文件展示成果"),
+    status: Literal["all", "draft", "final", "missing"] = Query(
+        "all", description="筛选全部、草稿、定稿或缺件成果"
+    ),
+):
+    """按当前账号的来源权限检索任务或单件成果，不提供下载地址。"""
+    response.headers["Cache-Control"] = "private, no-store"
+    query = q.strip().casefold()
+    items = []
+    for row in _rows(request.app.state.research):
+        if status == "missing" and not row["missing"]:
+            continue
+        if status in ("draft", "final") and row["finalized"] != (status == "final"):
+            continue
+        matches = query in " ".join([row["title"], *row["source"].values()]).casefold()
+        files = [f for f in row["files"] if matches or query in f["name"].casefold()]
+        if view == "files":
+            items.extend({**row, "files": [file]} for file in files)
+        elif matches or files:
+            items.append(row)
+    return {"items": sorted(items, key=lambda row: row["updated"], reverse=True)}
+
+
+@router.get("/{task_id}")
+def resolve(
+    task_id: Annotated[str, Path(description="待复核来源的成果任务 ID")],
+    request: Request,
+    response: Response,
+):
+    """回跳前重新核验来源。任务不存在或已撤权时统一返回 404。"""
+    response.headers["Cache-Control"] = "private, no-store"
+    row = next(_rows(request.app.state.research, task_id), None) if task_id else None
+    if not row:
+        raise HTTPException(404, "成果已不可访问", headers={"Cache-Control": "no-store"})
+    return row
