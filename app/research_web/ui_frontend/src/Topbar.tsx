@@ -1,9 +1,20 @@
 import { marketLabel, overseasIndices, rankCandidates } from './asset-candidates';
 import type { AssetSearchItem } from './workspace-types';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Button, Field, GlassModal, SecretInput, StatusBanner, notifyToast } from './components';
+import { Badge, Button, Field, GlassModal, SecretInput, StatusBanner, notifyToast } from './components';
 import { ShellIcon } from './icons';
 import { getPageGuideShortcuts, resolvePageGuide } from './page-guide-catalog';
+import { AvatarPrefsPopover } from './AvatarPrefsPopover';
+import type { RailAccountSummary } from './PrimaryRail';
+import { GLOBAL_INBOX_COUNT_EVENT, GLOBAL_INBOX_TOGGLE_EVENT } from './GlobalInboxDrawer';
+import {
+  clearSafeReturnAnchor,
+  evaluateSafeReturn,
+  readSafeReturnAnchor,
+  SAFE_RETURN_CHANGE_EVENT,
+  type SafeReturnAnchor,
+  type SafeReturnDecision,
+} from './safe-return';
 
 interface AppNavHistoryState {
   entries: string[];
@@ -108,6 +119,9 @@ export interface TopbarProps {
   contextOpen?: boolean;
   settingsActive?: boolean;
   showManagement?: boolean;
+  account?: RailAccountSummary | null;
+  inboxActionCount?: number;
+  onOpenInbox?: () => void;
   runtimeStatus: { label: string; tone: 'warning' | 'danger'; title: string } | null;
   searchResults: SearchResultsModel;
 }
@@ -342,6 +356,7 @@ const QUICK_COMMANDS: Array<{
   icon: string;
   keywords: string;
 }> = [
+  { id: 'today', label: '今日总览', group: '总览', href: '#/today', icon: 'calendar', keywords: '今日 总览 待办 晨会 延迟 审批 启动页' },
   { id: 'fingpt', label: 'FinGPT', group: '研究', href: '#/fingpt?view=ask', icon: 'chat', keywords: 'AI 问答 搜索 研究 Agent 数据 查询' },
   { id: 'market-dashboard', label: '市场全景', group: '市场', href: '#/market', icon: 'gauge', keywords: '市场 全景 全球指数 广度 规模风向标 大盘' },
   { id: 'market-ranking', label: '综合排名', group: '市场', href: '#/market?view=ranking', icon: 'candles', keywords: '综合排名 九宫格 涨跌幅 5分钟 换手率 个股热图 成交额' },
@@ -380,6 +395,9 @@ export function Topbar({
   hasSidebarControl = true,
   onToggleResearchHistory,
   contextOpen = false,
+  account = null,
+  inboxActionCount,
+  onOpenInbox,
   runtimeStatus,
   searchResults,
   settingsActive,
@@ -399,6 +417,61 @@ export function Topbar({
     typeof window !== 'undefined' ? window.location?.hash || '' : '',
   );
   const [guideOpen, setGuideOpen] = useState(false);
+  const [liveInboxCount, setLiveInboxCount] = useState<number>(() => inboxActionCount || 0);
+  const [safeReturnAnchor, setSafeReturnAnchor] = useState<SafeReturnAnchor | null>(() => readSafeReturnAnchor());
+  const [returnDiffDecision, setReturnDiffDecision] = useState<SafeReturnDecision | null>(null);
+
+  useEffect(() => {
+    if (typeof inboxActionCount === 'number') setLiveInboxCount(inboxActionCount);
+  }, [inboxActionCount]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onCount = (event: Event) => {
+      const detail = (event as CustomEvent<{ actionableCount?: number }>).detail;
+      if (typeof detail?.actionableCount === 'number') {
+        setLiveInboxCount(detail.actionableCount);
+      }
+    };
+    const onSafeReturn = () => setSafeReturnAnchor(readSafeReturnAnchor());
+    window.addEventListener(GLOBAL_INBOX_COUNT_EVENT, onCount);
+    window.addEventListener(SAFE_RETURN_CHANGE_EVENT, onSafeReturn);
+    return () => {
+      window.removeEventListener(GLOBAL_INBOX_COUNT_EVENT, onCount);
+      window.removeEventListener(SAFE_RETURN_CHANGE_EVENT, onSafeReturn);
+    };
+  }, []);
+
+  const handleToggleInbox = () => {
+    if (onOpenInbox) {
+      onOpenInbox();
+      return;
+    }
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      window.dispatchEvent(new CustomEvent(GLOBAL_INBOX_TOGGLE_EVENT, { detail: { toggle: true } }));
+    }
+  };
+
+  const handleSafeReturnClick = () => {
+    if (!safeReturnAnchor) return;
+    const liveVersionHash =
+      (globalThis as { __RWB_LIVE_DOC_VERSIONS__?: Record<string, string> }).__RWB_LIVE_DOC_VERSIONS__?.[
+        safeReturnAnchor.documentId
+      ] || safeReturnAnchor.versionHash;
+    const decision = evaluateSafeReturn(safeReturnAnchor, { versionHash: liveVersionHash });
+    if (decision.requiresDiffReview) {
+      setReturnDiffDecision(decision);
+      return;
+    }
+    clearSafeReturnAnchor();
+    if (typeof window !== 'undefined' && window.location) {
+      window.location.hash = decision.returnHref;
+    }
+  };
+
+  const showSafeReturn = Boolean(
+    safeReturnAnchor && (settingsActive || /^#\/settings(\/|\?|$)/.test(currentHash)),
+  );
 
   const pageGuide = useMemo(
     () => resolvePageGuide(currentHash, breadcrumb),
@@ -967,6 +1040,18 @@ export function Topbar({
       </div>
 
       <div className="topbar-right">
+        {showSafeReturn && safeReturnAnchor ? (
+          <button
+            type="button"
+            className="rwb-topbar-safe-return-btn"
+            data-safe-return-trigger=""
+            title={`安全返回 ${safeReturnAnchor.sourceLabel || safeReturnAnchor.documentId}（段落 ${safeReturnAnchor.paragraphId}）`}
+            onClick={handleSafeReturnClick}
+          >
+            <ShellIcon name="arrowLeft" />
+            <span>返回原段落</span>
+          </button>
+        ) : null}
         {hasContextControl ? (
           <Button
             size="sm"
@@ -988,18 +1073,84 @@ export function Topbar({
             {runtimeStatus.label}
           </a>
         ) : null}
+        <button
+          type="button"
+          className="rwb-topbar-nav-btn rwb-topbar-inbox-btn"
+          data-global-inbox-trigger=""
+          aria-label={`全局待办与提醒${liveInboxCount > 0 ? `（${liveInboxCount} 项待处理）` : ''}`}
+          data-tooltip="全局待办与提醒"
+          title="全局待办与提醒"
+          onClick={handleToggleInbox}
+        >
+          <ShellIcon name="bell" />
+          {liveInboxCount > 0 ? (
+            <span className="rwb-topbar-inbox-count" data-inbox-badge-count="">
+              {liveInboxCount}
+            </span>
+          ) : null}
+        </button>
         <div className="navigation-footer rwb-topbar-footer">
           <a
             href="#/settings/general"
             className={`rwb-topbar-nav-btn rwb-topbar-settings-btn rail-link rail-settings${settingsActive ? ' is-active active' : ''}`}
-            title="设置"
+            title="管理中心与设置"
             aria-label="设置"
             aria-current={settingsActive ? 'page' : undefined}
           >
             <ShellIcon name="settings" />
           </a>
+          <AvatarPrefsPopover account={account} />
         </div>
       </div>
+      <GlassModal
+        open={Boolean(returnDiffDecision)}
+        onClose={() => setReturnDiffDecision(null)}
+        size="md"
+        title={(
+          <span className="rwb-shared-diff-title-row">
+            <span>返回前版本差异确认</span>
+            <Badge tone="warning">版本已更新</Badge>
+          </span>
+        )}
+        footer={(
+          <div className="rwb-action-row">
+            <Button size="sm" variant="ghost" onClick={() => setReturnDiffDecision(null)}>
+              留在此页
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              data-safe-return-open-diff=""
+              onClick={() => {
+                if (!returnDiffDecision) return;
+                const href = returnDiffDecision.returnHref;
+                setReturnDiffDecision(null);
+                clearSafeReturnAnchor();
+                if (typeof window !== 'undefined' && window.location) {
+                  window.location.hash = href;
+                }
+              }}
+            >
+              带着草稿前往对比
+            </Button>
+          </div>
+        )}
+      >
+        {returnDiffDecision ? (
+          <div className="rwb-shared-diff-body" data-safe-return-diff-modal="">
+            <StatusBanner tone="warning" title="未保存内容受保护">
+              {returnDiffDecision.reason}
+            </StatusBanner>
+            <div className="rwb-shared-diff-meta">
+              <Badge tone="neutral">文档 {returnDiffDecision.documentId}</Badge>
+              <Badge tone="neutral">段落 {returnDiffDecision.paragraphId}</Badge>
+            </div>
+            <p className="rwb-muted-sm">
+              离开时版本：{returnDiffDecision.baseVersionHash} · 当前最新版本：{returnDiffDecision.currentVersionHash}
+            </p>
+          </div>
+        ) : null}
+      </GlassModal>
       <GlassModal
         open={guideOpen}
         onClose={() => setGuideOpen(false)}

@@ -10,7 +10,12 @@ from uuid import uuid4
 import pytest
 
 from app.research_web.claw_projects import ClawProjects
-from app.research_web.navigation import Navigation
+from app.research_web.navigation import (
+    OPTIONAL_WORKSPACE_ROUTES,
+    Navigation,
+    purge_revoked_references,
+    resolve_startup_route,
+)
 from app.research_web.store import Store, StoreError
 
 
@@ -311,7 +316,7 @@ def test_visibility_is_rechecked_before_collecting_titles_and_files(workspace, m
 
 @pytest.mark.parametrize(
     ("mode", "code", "status"),
-    [("claw", "scenario_handoff_unready", 409), ("fingpt", "fingpt_retired", 410)],
+    [("claw", "scenario_handoff_unready", 409), ("fingpt", "scenario_handoff_unready", 409)],
 )
 def test_move_rechecks_session_before_saving(workspace, monkeypatch, mode, code, status):
     from app.research_web.claw_routes import ProjectMove, move_session
@@ -320,11 +325,8 @@ def test_move_rechecks_session_before_saving(workspace, monkeypatch, mode, code,
     store = service.store
     project = ClawProjects(service, mode).create("目标项目")
     sid = store.create(mode, "受限会话")["id"]
-    if mode == "claw":
-        store.session(sid)["scenario_handoff_id"] = str(uuid4())
-        store.save()
-    else:
-        monkeypatch.setenv("RWB_ALPHADESK_QA", "1")
+    store.session(sid)["scenario_handoff_id"] = str(uuid4())
+    store.save()
     before = copy.deepcopy(store.data)
     disk_before = store.index.read_bytes()
     save = Mock(wraps=store.save)
@@ -408,3 +410,70 @@ def test_moved_origin_blocks_reference_chain(workspace):
         workspace.reference(target, middle, ref["id"], item["sha256"])
     assert error.value.code == "reference_unavailable"
     assert not store.files(target)
+
+
+def test_optional_today_route_and_startup_priority():
+    assert any(
+        item["page"] == "today" and item["href"] == "#/today" and item["optional"] is True
+        for item in OPTIONAL_WORKSPACE_ROUTES
+    )
+    # 1. Valid deep link beats restore_last and default_home
+    deep = resolve_startup_route(
+        initial_hash="#/frameworks/themes",
+        startup_mode="restore_last",
+        default_home="#/today",
+        restore_last_view=True,
+        last_visited_route="#/reports/weekly-1",
+    )
+    assert deep["source"] == "deep_link"
+    assert deep["target_hash"] == "#/frameworks/themes"
+
+    # 2. Restore last view requires passing permission re-check
+    restored = resolve_startup_route(
+        startup_mode="restore_last",
+        default_home="#/today",
+        restore_last_view=True,
+        last_visited_route="#/reports/weekly-1",
+        can_access_route=lambda href: href == "#/reports/weekly-1",
+    )
+    assert restored["source"] == "restore_last"
+    assert restored["target_hash"] == "#/reports/weekly-1"
+
+    # Revoked last view falls back safely to optional Today default
+    revoked = resolve_startup_route(
+        startup_mode="restore_last",
+        default_home="#/today",
+        restore_last_view=True,
+        last_visited_route="#/reports/secret-1",
+        can_access_route=lambda href: href != "#/reports/secret-1",
+    )
+    assert revoked["source"] == "today"
+    assert revoked["target_hash"] == "#/today"
+    assert revoked["denied_fallback"] is True
+
+
+def test_purge_revoked_references_scrubs_titles_hints_and_recent():
+    payload = {
+        "pinned_favorites": [
+            {"id": "f1", "label": "涉密标的", "href": "#/frameworks/entities/secret-ent"},
+            {"id": "f2", "label": "市场全景", "href": "#/market"},
+        ],
+        "recent_items": [
+            {"resource_id": "revoked-rep", "label": "已撤权周报", "href": "#/reports/revoked-rep"},
+            {"resource_id": "ok-rep", "label": "公开周报", "href": "#/reports/ok-rep"},
+        ],
+        "search_hints": [
+            {
+                "resource_id": "revoked-sess",
+                "label": "涉密搜索提示",
+                "href": "#/fingpt?session=revoked-sess",
+            },
+        ],
+        "last_visited_route": "#/reports/revoked-rep",
+    }
+    cleaned = purge_revoked_references(payload, allowed_ids=["ok-rep"])
+    assert cleaned["purged_count"] == 4
+    assert [item["href"] for item in cleaned["pinned_favorites"]] == ["#/market"]
+    assert [item["resource_id"] for item in cleaned["recent_items"]] == ["ok-rep"]
+    assert cleaned["search_hints"] == []
+    assert cleaned["last_visited_route"] is None

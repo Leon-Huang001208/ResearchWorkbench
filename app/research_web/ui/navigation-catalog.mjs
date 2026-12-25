@@ -12,6 +12,57 @@ export const PRIMARY_NAVIGATION = [
   { page: 'skills', glyph: 'grid', title: '能力', href: '#/skills' },
 ];
 
+/**
+ * R30.1C Primary IA consolidation metadata (backwards-compatible with PRIMARY_NAVIGATION):
+ * 6 persistent core business workspaces + Capabilities + unified Management entry
+ * + optional Today overview + pinable shortcuts.
+ */
+export const PRIMARY_IA_GROUPS = Object.freeze({
+  coreBusinessPages: Object.freeze(['market', 'assets', 'intel', 'frameworks', 'simulation', 'reports']),
+  extendedBusinessPages: Object.freeze(['fingpt', 'delivery', 'topics']),
+  capabilitiesPage: 'skills',
+  managementEntry: Object.freeze({
+    page: 'settings',
+    title: '管理中心',
+    href: '#/settings/general',
+    icon: 'settings',
+    routes: Object.freeze([
+      { id: 'general', label: '管理概览', href: '#/settings/general', icon: 'slidersHorizontal' },
+      { id: 'data', label: '数据源与质量', href: '#/settings/data', icon: 'database' },
+      { id: 'channels', label: '通知渠道', href: '#/settings/channels', icon: 'send' },
+      { id: 'operations', label: '运行与用量', href: '#/settings/operations', icon: 'gauge' },
+      { id: 'model', label: '模型服务', href: '#/settings/model', icon: 'cpu' },
+    ]),
+  }),
+});
+
+export const OPTIONAL_WORKSPACE_ROUTES = Object.freeze([
+  Object.freeze({
+    page: 'today',
+    glyph: 'calendarClock',
+    title: '今日',
+    label: '今日总览',
+    href: '#/today',
+    optional: true,
+  }),
+]);
+
+export const PINNABLE_SHORTCUT_CATALOG = Object.freeze([
+  Object.freeze({ id: 'today', label: '今日总览', href: '#/today', icon: 'calendar', category: 'business' }),
+  Object.freeze({ id: 'market', label: '市场全景', href: '#/market', icon: 'navMarket', category: 'business' }),
+  Object.freeze({ id: 'assets', label: '自选终端', href: '#/assets', icon: 'navAssets', category: 'business' }),
+  Object.freeze({ id: 'intel-discovery', label: '实时资讯', href: '#/intel/discovery', icon: 'navIntel', category: 'business' }),
+  Object.freeze({ id: 'frameworks', label: '今日裁决', href: '#/frameworks', icon: 'navLogic', category: 'business' }),
+  Object.freeze({ id: 'simulation-journal', label: '持仓与风控', href: '#/simulation/journal', icon: 'listChecks', category: 'business' }),
+  Object.freeze({ id: 'reports', label: '报告工作台', href: '#/reports', icon: 'navReports', category: 'business' }),
+  Object.freeze({ id: 'skills', label: '能力中心', href: '#/skills', icon: 'navCapability', category: 'capability' }),
+  Object.freeze({ id: 'mgmt-data', label: '数据源与质量', href: '#/settings/data', icon: 'database', category: 'management' }),
+  Object.freeze({ id: 'mgmt-channels', label: '通知渠道', href: '#/settings/channels', icon: 'send', category: 'management' }),
+  Object.freeze({ id: 'mgmt-operations', label: '运行与用量', href: '#/settings/operations', icon: 'gauge', category: 'management' }),
+  Object.freeze({ id: 'mgmt-model', label: '模型服务', href: '#/settings/model', icon: 'cpu', category: 'management' }),
+  Object.freeze({ id: 'mgmt-general', label: '管理中心', href: '#/settings/general', icon: 'settings', category: 'management' }),
+]);
+
 export const QA_NAVIGATION = [];
 
 export const settingsSections = Object.freeze([

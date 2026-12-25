@@ -3755,6 +3755,28 @@ export interface OverlaysHostProps {
     busy?: boolean;
     error?: string;
   } | null;
+  globalInbox?: {
+    open?: boolean;
+    events?: Array<{
+      id: string;
+      kind: 'data_delay' | 'retry_failure' | 'approval' | 'research_todo' | 'notice';
+      title: string;
+      summary?: string;
+      rootCauseKey?: string;
+      status: 'pending' | 'retrying' | 'resolved' | 'succeeded' | 'dismissed';
+      read?: boolean;
+      timestamp: string;
+      attemptNumber?: number;
+      targetHref?: string;
+      resourceId?: string;
+      impactedItems?: string[];
+      ownerLabel?: string;
+      dependencyUnknown?: boolean;
+    }>;
+    canAccessRoute?: (href: string, resourceId?: string) => boolean;
+    onClose?: () => void;
+    onNavigate?: (href: string) => void;
+  } | null;
   sessionMenu?: {
     open: boolean;
     sessionId: string;

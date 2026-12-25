@@ -6,6 +6,7 @@ import './styles/pit-cockpit.css';
 import './styles/strategy-workspace.css';
 import './styles/logic-os.css';
 import './styles/fingpt-terminal.css';
+import './styles/p2-ia-nav-prefs.css';
 
 export { createWorkbench } from './workbench';
 export type { WorkbenchProps } from './workbench';
@@ -162,6 +163,90 @@ export { OfficeAddinApp } from './office-addin/OfficeAddinApp';
 export { OperationsWorkspace } from './OperationsWorkspace';
 export { ProgressWorkspace } from './ProgressWorkspace';
 export { AccountHistoryWorkspace } from './AccountHistoryWorkspace';
+export { AvatarPrefsPopover, type AvatarPrefsPopoverProps } from './AvatarPrefsPopover';
+export {
+  TodayWorkspace,
+  type TodayActionItem,
+  type TodayApprovalItem,
+  type TodayDataImpactItem,
+  type TodayWorkspaceProps,
+} from './TodayWorkspace';
+export {
+  GlobalInboxDrawer,
+  aggregateInboxItems,
+  resolveInboxDeepLink,
+  GLOBAL_INBOX_TOGGLE_EVENT,
+  GLOBAL_INBOX_COUNT_EVENT,
+  type AggregatedInboxItem,
+  type AggregatedInboxState,
+  type GlobalInboxDrawerProps,
+  type InboxAttemptRecord,
+  type InboxEventKind,
+  type InboxEventStatus,
+  type RawInboxEvent,
+} from './GlobalInboxDrawer';
+export {
+  SharedConfigDiffModal,
+  computeConfigDiffs,
+  planConfigApplyPolicy,
+  CONFIG_LIFECYCLE_META,
+  type ConfigApplyPolicyPlan,
+  type ConfigDiffEntry,
+  type ConfigLifecycleState,
+  type SharedConfigDiffModalProps,
+} from './SharedConfigDiffModal';
+export {
+  ACCOUNT_PREFS_PREFIX,
+  DEVICE_LAYOUT_PREFIX,
+  DEVICE_ID_KEY,
+  LEGACY_RECENT_VISITS_KEY,
+  PREFS_CHANGE_EVENT,
+  DEFAULT_HOME_CHOICES,
+  PINNABLE_SHORTCUT_PRESETS,
+  defaultAccountPreferences,
+  defaultDeviceLayoutState,
+  extractResourceIdFromHref,
+  isValidAppRouteHash,
+  mergeAccountPrefsWithConflict,
+  normalizeRouteHashValue,
+  purgeRevokedReferences,
+  readAccountPreferences,
+  readDeviceLayoutState,
+  resolveCurrentAccountId,
+  resolveCurrentDeviceId,
+  resolveStartupRoute,
+  saveAccountPreferences,
+  saveDeviceLayoutState,
+  togglePinnedFavorite,
+  type AccountPreferences,
+  type AccountPrefsMergeResult,
+  type DeviceLayoutState,
+  type DraftLocationMarker,
+  type NamedViewItem,
+  type PersonalDisplayPrefs,
+  type PinnedFavoriteItem,
+  type PurgeRevokedResult,
+  type RecentReferenceItem,
+  type SearchHintItem,
+  type StartupMode,
+  type StartupPreference,
+  type StartupResolutionInput,
+  type StartupResolutionResult,
+  type StorageLike,
+} from './device-prefs';
+export {
+  SAFE_RETURN_STORAGE_KEY,
+  SAFE_RETURN_CHANGE_EVENT,
+  buildReturnHref,
+  clearSafeReturnAnchor,
+  evaluateSafeReturn,
+  jumpToManagementWithReturnAnchor,
+  readSafeReturnAnchor,
+  saveSafeReturnAnchor,
+  type CurrentDocumentSnapshot,
+  type SafeReturnAnchor,
+  type SafeReturnDecision,
+} from './safe-return';
 export { OverlaysHost } from './OverlaysHost';
 export {
   DataTable,
