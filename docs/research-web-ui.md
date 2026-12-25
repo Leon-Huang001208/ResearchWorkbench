@@ -399,6 +399,15 @@ DataHub响应新增data_success及仓库/实际尝试元数据，前台必须区
 
 最后核对：2026-10-22。本轮实现与实际浏览器、安装CI、常驻部署分别记录，见[任务报告](../.ai/reports/test_report_asset_interaction_data_20261022.md)。
 
+## 管理中心信息架构、个人偏好与全局待办（R30，2026-12-26）
+
+- **一级导航收束与固定常用项（R30.1C）**：`PrimaryRail.tsx` 与 `navigation-catalog.mjs` 在完全保留既有 `PRIMARY_NAVIGATION` 路由兼容的基础上，提供 6 个核心业务工作区、能力中心、统一管理中心入口（`#/settings/general` 及数据源/渠道/运行/模型子入口）和账号同步的可固定常用项（支持固定任意业务或管理视图）。
+- **个人偏好与共享配置拆分（R30.2B / R30.7C）**：`Topbar.tsx` 挂载 `AvatarPrefsPopover.tsx`，标注「仅当前个人账号生效」，提供即时生效的个人可逆偏好（主题外观、图表涨跌色、字号密度、启动视图）；团队与系统共享配置通过 `SharedConfigDiffModal.tsx` 先展示变更前后差异、影响范围与 `saved` / `pending` / `active` / `failed` 生命周期状态，且绝不强制重启正在运行的任务。
+- **启动优先级与可选今日总览（R30.3C）**：新增可选视图 `#/today`（`TodayWorkspace.tsx`），启动解析按「有效深链接 → 核权后恢复上次视图 → 个人默认首页/今日页」顺序执行。
+- **安全返回原段落（R30.5C）**：`safe-return.ts` 记录 `{ route, documentId, paragraphId, versionHash, hasUnsavedDraft }`，返回前先比对 `versionHash`，版本变更时提示差异对比，绝不静默覆盖未保存草稿。
+- **行动归并全局待办（R30.6B）**：`GlobalInboxDrawer.tsx` 由顶栏触发、经 `OverlaysHost.tsx` 挂载；同根因延迟重试归并为单条待办并保留全部尝试记录，独立审批分项列示，待处理行动与已读/历史独立，深链接经核权后跳转。
+- **账号与设备偏好分离及撤权清理（R30.8C）**：`device-prefs.ts` 与 `navigation.py` 区分账号同步偏好与本机布局状态，并通过 `purgeRevokedReferences` 即时清除已撤权资源标题、搜索提示、最近访问与收藏引用。
+
 `#/assets?asset=<证券>&asset_type=stock` 保留证券身份。页头只有一个沪深北A股搜索框，支持代码、名称、简拼和键盘选择；候选来自当前账号完整目录，冷启动、旧缓存、未授权与失败分别显示。更多菜单收纳自选、研究交接等操作，页面不展示资产类型／来源参数表单；旧观察和手工API保持兼容。主图、筹码及右侧指标保留为行情区域，图下概览／财务／资金与交易／股东／新闻／公告／研究资料是真实页签，只呈现当前专题，不再跳到同一长页中的卡片。旧`view`和`#/workbench/assets`地址兼容映射到对应页签。宏观占位移除；基金数据仍有独立入口，不扩展本轮A股搜索支持范围。
 
 选中尚无观察的证券时，先创建概览，再启动近期2自然年的规范前复权历史任务，默认可见120条，不要求先填查询参数。已有观察先展示快照；概览取overview／valuation，财务取financials／valuation，资金与交易取activity／margin，股东取holders／holder_details，研究资料取research／industry／events。新缺失的资金／两融无显式日期时按上海时区持久化近60日范围，events由保存的截止日或当日派生60日业务区间；财务仍按报告期读取。普通区块15分钟内复用相同来源及范围，过期后台更新时保留旧值，失败可逐块重试；新闻与公告走独立入口。同资产切页保留历史行引用和图表实例，只局部更新专题；证券或账号切换取消旧读取并隔离迟到结果。

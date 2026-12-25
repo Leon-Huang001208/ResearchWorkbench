@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "合入 Phase P1 生产接线跨模块 E2E 旅程回归（tests/research_web/test_p1_production_e2e_journeys.py，CI 分片 359→360）并修复 ResearchWarehouse.prepare 对已入仓多年交易日历（如 R9 茅台 5 年日线）被 1464 天在线拉取上限误拦的缺陷，未改变公开安装脚本、启动命令与依赖锁文件。",
-  "reason": "本批仅新增 6 条生产接线跨模块 E2E 验收测试、同步 CI 分片/权重/范围映射并修复 ResearchWarehouse.prepare 的已存日历读取顺序，无新依赖、无新运行节点、无公开安装入口变化，README 无需改动。"
+  "summary": "在前端 React 壳层实现第 30 轮 IA 导航收束、个人偏好与共享配置拆分、可选 #/today 今日总览、安全返回原段落、行动归并全局待办抽屉、共享配置差异预览弹窗与账号/设备偏好分离（含撤权即时清理），未改变公开安装脚本、启动命令与依赖锁文件。",
+  "reason": "本批改动全部位于前端壳层 UI 与导航辅助模块（零新增依赖、零安装入口或运行端口变更），README 无需改动。"
 }
