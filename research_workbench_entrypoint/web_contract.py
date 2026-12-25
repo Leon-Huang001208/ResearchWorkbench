@@ -441,13 +441,9 @@ def listener_argv_is_foreign(
         return False
     markers = (
         "app.research_web.main",
-        "app.research_web.launch_runtime",
         "research_workbench_entrypoint.web_launch",
         "app/research_web/main.py",
-        "app/research_web/launch_runtime.py",
         "research_workbench_entrypoint/web_launch.py",
-        "apps/cli/lib/bin.js",
-        "apps/cli/src/bin.ts",
     )
     return not any(marker in argument.replace("\\", "/") for argument in argv for marker in markers)
 

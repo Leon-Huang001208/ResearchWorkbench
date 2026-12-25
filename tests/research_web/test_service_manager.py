@@ -7,15 +7,12 @@ import socket
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
 import pytest
 
-from app.research_web import PINNED_DSH_COMMIT
 from app.research_web import lifecycle_lock as lifecycle_lock_module
-from app.research_web import runtime_auth as runtime_auth_module
 from app.research_web import service_diagnostics as service_diagnostics_module
 from app.research_web import service_manager as service_manager_module
 from app.research_web.lifecycle_lock import LifecycleLock, LifecycleLockError
@@ -39,32 +36,6 @@ def isolated_os_native_candidate(tmp_path, monkeypatch):
         "_standard_native_data_root",
         lambda: tmp_path / "os-user/.research-workbench/research-web",
     )
-
-
-def test_runtime_bootstrap_token_uses_private_control_not_normal_log(tmp_path):
-    manager = WebServiceManager(
-        project_root=tmp_path, data_root=tmp_path / "research-web", runtime_port=13081
-    )
-    manager.log_root.mkdir(parents=True, exist_ok=True)
-    token = "x" * 43
-    (manager.log_root / "runtime.log").write_text(
-        f"dsh web: http://127.0.0.1:13081/?token={token}\n"
-    )
-    assert manager._runtime_launch_token() is None
-    path = manager._runtime_auth_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(
-            {
-                "authority": "127.0.0.1:13081",
-                "cwd": str((manager.data_root / "runtime/work").resolve()),
-                "source_commit": service_manager_module.PINNED_COMMIT,
-                "bootstrap_token": token,
-            }
-        )
-    )
-    path.chmod(0o600)
-    assert bool(manager._runtime_launch_token() == token)
 
 
 def _test_pid_exists(pid: int) -> bool:
@@ -167,13 +138,12 @@ def test_native_doctor_adds_mode_without_changing_previous_payload(manager, monk
         "schema_version": 1,
         "ok": True,
         "issues": [],
-        **{key: {"ready": True} for key in ("python", "node", "cjpy", "dsh", "data")},
+        **{key: {"ready": True} for key in ("python", "node", "cjpy", "data")},
     }
-    probes = tuple(
+    probes = (
         ServiceProbe(
-            role, port, "missing", "missing", "unknown", "closed", "not_run", False, None, ()
-        )
-        for role, port in (("runtime", 3081), ("web", 8088))
+            "web", 8088, "missing", "missing", "unknown", "closed", "not_run", False, None, ()
+        ),
     )
     monkeypatch.setattr(manager, "_installation_diagnosis", lambda: previous)
     monkeypatch.setattr(manager, "_service_probes", lambda: probes)
@@ -183,7 +153,14 @@ def test_native_doctor_adds_mode_without_changing_previous_payload(manager, monk
     assert report["capabilities"] == platform_capabilities("native")
     assert report["installation_ok"] and not report["product_ready"]
     assert report["services"] == {probe.role: probe.public() for probe in probes}
-    assert all(report[key] == previous[key] for key in ("python", "node", "cjpy", "dsh", "data"))
+    assert all(report[key] == previous[key] for key in ("python", "node", "cjpy", "data"))
+    assert isinstance(report["external_harnesses"], dict)
+    assert {
+        "status",
+        "non_blocking",
+        "ready_count",
+        "ready_providers",
+    } <= set(report["external_harnesses"])
 
 
 def test_weekly_doctor_never_certifies_vendor_or_report_from_dependency_readiness(
@@ -257,9 +234,8 @@ def test_doctor_web_access_unavailable_is_unknown(manager, monkeypatch):
 def test_doctor_projects_research_bot_configuration_from_running_host(
     manager, monkeypatch, configuration, expected
 ):
-    probes = tuple(
-        ServiceProbe(role, port, "valid", "alive", "owned", "listening", "passed", True, 123, ())
-        for role, port in (("runtime", 3081), ("web", 8088))
+    probes = (
+        ServiceProbe("web", 8088, "valid", "alive", "owned", "listening", "passed", True, 123, ()),
     )
     monkeypatch.setattr(manager, "_installation_diagnosis", lambda: {"ok": True, "issues": []})
     monkeypatch.setattr(manager, "_service_probes", lambda: probes)
@@ -304,9 +280,6 @@ def test_native_logs_tail_and_secret_line_redaction(manager, monkeypatch):
     manager.log_root.mkdir(parents=True, mode=0o700)
     _prepare_log_ownership(manager, monkeypatch)
     (manager.log_root / "web.log").write_text("old\nready\nCookie: fake-secret\nlatest\n")
-    (manager.log_root / "runtime.log").write_text(
-        "dsh web: http://127.0.0.1:3081/?token=fake-secret\n"
-    )
     (manager.log_root / "unrelated.log").write_text("must-not-read")
     assert manager.logs(tail=3) == 0
     output = output_stream.getvalue()
@@ -388,8 +361,7 @@ def test_native_redacted_output_stays_bounded(manager, monkeypatch):
     monkeypatch.setattr(sys, "stdout", output)
     _prepare_log_ownership(manager, monkeypatch)
     manager.log_root.mkdir(parents=True, mode=0o700)
-    for role in ("runtime", "web"):
-        (manager.log_root / f"{role}.log").write_text("token\n" * 10000)
+    (manager.log_root / "web.log").write_text("token\n" * 10000)
     assert manager.logs(tail=10000) == 0
     assert len(output.getvalue().encode()) <= 65536
 
@@ -428,30 +400,8 @@ def test_native_logs_valid_state_ignores_foreign_docker_state(manager, monkeypat
     docker.mkdir(mode=0o700)
     (docker / "web.json").write_text("foreign malformed state")
     assert manager.logs() == 0
-    assert output.getvalue() == "ready\nready\n"
+    assert output.getvalue() == "ready\n"
     assert (manager.run_root / "web.json").exists()
-
-
-def test_native_logs_insertion_after_ownership_check_refuses_all_output(manager, monkeypatch):
-    output = io.StringIO()
-    monkeypatch.setattr(sys, "stdout", output)
-    monkeypatch.setattr(manager, "_pid_exists", lambda pid: False)
-    manager.run_root.mkdir(parents=True, mode=0o700)
-    manager.log_root.mkdir(mode=0o700)
-    manager._write_state(manager._processes()[0], 123456)
-    (manager.log_root / "runtime.log").write_text("owned-ready\n")
-    original = manager._validate_log_ownership
-
-    def insert_unowned():
-        proof = original()
-        (manager.log_root / "web.log").write_text("unowned-content\n")
-        return proof
-
-    monkeypatch.setattr(manager, "_validate_log_ownership", insert_unowned)
-    with pytest.raises(ServiceManagerError, match="native_logs_ownership_unknown"):
-        manager.logs()
-    assert output.getvalue() == ""
-    assert not (manager.run_root / "web.json").exists()
 
 
 @pytest.mark.parametrize("mutation", ["state", "file", "vanish"])
@@ -467,18 +417,19 @@ def test_native_logs_recheck_state_and_file_before_any_output(manager, monkeypat
     original = os.open
 
     def mutate_before_second_read(name, flags, *args, **kwargs):
+        fd = original(name, flags, *args, **kwargs)
         if str(name).endswith("web.log"):
             if mutation == "state":
-                (manager.run_root / "runtime.json").unlink()
+                (manager.run_root / "web.json").unlink()
             elif mutation == "vanish":
                 (manager.log_root / "web.log").unlink()
             else:
-                (manager.log_root / "runtime.log").unlink()
-                (manager.log_root / "runtime.log").write_text("replacement\n")
-        return original(name, flags, *args, **kwargs)
+                (manager.log_root / "web.log").unlink()
+                (manager.log_root / "web.log").write_text("replacement\n")
+        return fd
 
     monkeypatch.setattr(os, "open", mutate_before_second_read)
-    with pytest.raises(ServiceManagerError, match="native_logs_(ownership_unknown|changed)"):
+    with pytest.raises(ServiceManagerError, match="native_logs_(ownership_unknown|changed|unsafe)"):
         manager.logs()
     assert output.getvalue() == ""
 
@@ -744,30 +695,9 @@ def test_shared_process_specs_preserve_native_commands_and_are_immutable(manager
 
     specs = build_process_specs(
         python=manager.python,
-        node=manager.node,
         project_root=manager.project_root,
-        data_root=manager.data_root,
-        runtime_source=manager.runtime_source,
-        state_root=manager.data_root / "runtime",
         web_host="127.0.0.1",
         web_port=8088,
-        runtime_port=3081,
-    )
-    assert specs.runtime.command == (
-        manager.python,
-        "-m",
-        "app.research_web.launch_runtime",
-        "--source",
-        str(manager.runtime_source),
-        "--data",
-        str(manager.data_root),
-        "--node",
-        manager.node,
-        "--port",
-        "3081",
-        "--datahub-url",
-        "http://127.0.0.1:8088",
-        "--research-tools",
     )
     assert specs.web.command == (
         manager.python,
@@ -781,36 +711,21 @@ def test_shared_process_specs_preserve_native_commands_and_are_immutable(manager
         "--port",
         "8088",
     )
-    assert (specs.runtime, specs.web) == manager._processes()
-    assert specs.runtime_state_root == manager.data_root / "runtime"
+    assert (specs.web,) == manager._processes()
     with pytest.raises(FrozenInstanceError):
         specs.web.port = 9999
-    with pytest.raises(FrozenInstanceError):
-        specs.runtime_state_root = Path("/other")
 
 
-def test_shared_container_specs_change_only_state_and_web_host(manager):
+def test_shared_container_specs_change_only_web_host(manager):
     from app.research_web.process_spec import build_process_specs
 
     options = {
         "python": manager.python,
-        "node": manager.node,
         "project_root": manager.project_root,
-        "data_root": manager.data_root,
-        "runtime_source": manager.runtime_source,
         "web_port": 18088,
-        "runtime_port": 13081,
     }
-    native = build_process_specs(
-        **options, state_root=manager.data_root / "runtime", web_host="127.0.0.1"
-    )
-    container = build_process_specs(**options, state_root=Path("/state"), web_host="0.0.0.0")
-    assert container.runtime.command == native.runtime.command + ("--state", "/state")
-    assert container.runtime.signature == (
-        native.runtime.signature[0],
-        "/state/overlay.yml",
-        "13081",
-    )
+    native = build_process_specs(**options, web_host="127.0.0.1")
+    container = build_process_specs(**options, web_host="0.0.0.0")
     assert container.web.command == tuple(
         "0.0.0.0" if part == "127.0.0.1" else part for part in native.web.command
     )
@@ -820,7 +735,7 @@ def test_shared_container_specs_change_only_state_and_web_host(manager):
 @pytest.mark.parametrize(
     "unsafe", ["writable", "symlink", "ancestor_symlink", "ancestor_writable", "file"]
 )
-@pytest.mark.parametrize("operation", ["prepare", "read_auth", "write_auth", "spawn", "build_lock"])
+@pytest.mark.parametrize("operation", ["prepare", "spawn"])
 def test_manager_rejects_unsafe_state_before_file_access(manager, monkeypatch, unsafe, operation):
     if os.name == "nt" and unsafe != "file":
         pytest.skip("POSIX mode and symlink fixtures; Windows semantics tested separately")
@@ -844,16 +759,9 @@ def test_manager_rejects_unsafe_state_before_file_access(manager, monkeypatch, u
     else:
         state.write_text("not a directory")
     manager.runtime_state_root = state
-    (manager.runtime_source / "package.json").write_text('{"version":"test"}')
     accesses = []
     original_open = Path.open
     original_unlink = Path.unlink
-    original_os_open = os.open
-
-    def checked_os_open(path, *args, **kwargs):
-        if str(path) == "build-lock.json":
-            pytest.fail("build lock accessed before rejecting unsafe directory")
-        return original_os_open(path, *args, **kwargs)
 
     def checked_open(path, *args, **kwargs):
         if path.parent == state:
@@ -869,47 +777,26 @@ def test_manager_rejects_unsafe_state_before_file_access(manager, monkeypatch, u
 
     monkeypatch.setattr(Path, "open", checked_open)
     monkeypatch.setattr(Path, "unlink", checked_unlink)
-    monkeypatch.setattr(os, "open", checked_os_open)
-    monkeypatch.setattr(
-        service_manager_module,
-        "read_runtime_auth_record",
-        lambda _path: pytest.fail("auth reader reached unsafe state"),
-    )
-    if operation == "read_auth":
-        assert manager._read_runtime_auth() is None
-    elif operation == "build_lock":
-        assert not manager._runtime_build_lock_matches(
-            {"closure_sha256": "a" * 64, "closure_files": 3}
-        )
-    else:
-        with pytest.raises(ServiceManagerError):
-            if operation == "prepare":
-                manager._prepare_private_directories()
-            elif operation == "write_auth":
-                manager._write_runtime_auth("dsh-auth-test=value")
-            else:
-                manager._spawn(manager._processes()[0])
+    with pytest.raises(ServiceManagerError):
+        if operation == "prepare":
+            manager._prepare_private_directories()
+        else:
+            manager._spawn(manager._processes()[0])
     assert not accesses
 
 
-def test_manager_explicit_state_keeps_native_ownership_and_persistent_work(manager, monkeypatch):
+def test_manager_explicit_state_keeps_native_ownership(manager, monkeypatch):
     state = manager.project_root / "state"
     isolated = WebServiceManager(
         project_root=manager.project_root,
         data_root=manager.data_root,
-        runtime_source=manager.runtime_source,
         runtime_state_root=state,
         python=manager.python,
         node=manager.node,
     )
     isolated._prepare_private_directories()
-    (manager.runtime_source / "package.json").write_text('{"version":"test"}')
-    record = isolated._write_runtime_auth("dsh-auth-test=value")
     assert isolated.run_root == manager.run_root
     assert isolated.log_root == manager.log_root
-    assert isolated._runtime_auth_path() == state / "auth.json"
-    assert record["cwd"] == str((manager.data_root / "runtime/work").resolve())
-    assert isolated._read_runtime_auth() == record
     captured = {}
 
     def popen(command, **options):
@@ -918,18 +805,8 @@ def test_manager_explicit_state_keeps_native_ownership_and_persistent_work(manag
 
     monkeypatch.setattr(service_manager_module.subprocess, "Popen", popen)
     monkeypatch.setattr(isolated, "_write_state", lambda *_args: None)
-    isolated._spawn(isolated._processes()[1])
-    assert captured["env"]["RESEARCH_RUNTIME_AUTH"] == str(state / "auth.json")
-    assert isolated._processes()[0].signature[1] == str(state / "overlay.yml")
-    lock = {
-        "source_commit": service_manager_module.PINNED_COMMIT,
-        "closure_sha256": "a" * 64,
-        "closure_files": 3,
-        "mode": "build",
-    }
-    (state / "build-lock.json").write_text(json.dumps(lock))
-    (state / "build-lock.json").chmod(0o600)
-    assert isolated._runtime_build_lock_matches(lock)
+    isolated._spawn(isolated._processes()[0])
+    assert captured["env"]["RESEARCH_WEB_INTERNAL_URL"] == "http://127.0.0.1:8088"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Legacy POSIX directory permissions")
@@ -944,68 +821,42 @@ def test_legacy_native_state_reads_preserve_permissions(manager, monkeypatch, la
     state.chmod(0o755)
     if layout == "public_parent":
         manager.data_root.chmod(0o755)
-    auth = {
-        "authority": "127.0.0.1:3081",
-        "cookie": "dsh-auth-test=value",
-        "cwd": str((manager.data_root / "runtime/work").resolve()),
-        "source_commit": service_manager_module.PINNED_COMMIT,
-        "version": "test",
-    }
-    lock = {
-        "source_commit": service_manager_module.PINNED_COMMIT,
-        "closure_sha256": "a" * 64,
-        "closure_files": 3,
-        "mode": "build",
-    }
-    for name, record in (("auth.json", auth), ("build-lock.json", lock)):
-        (state / name).write_text(json.dumps(record))
-        (state / name).chmod(0o600)
     monkeypatch.setattr(os, "chmod", lambda *_args, **_kwargs: pytest.fail("read path chmod"))
     monkeypatch.setattr(Path, "chmod", lambda *_args, **_kwargs: pytest.fail("read path chmod"))
     if layout == "legacy_native":
         manager._prepare_private_directories()
-        assert manager._read_runtime_auth() == auth
-        assert manager._runtime_build_lock_matches(lock)
-        assert manager._processes()[0].command[-1] == "--research-tools"
         assert state.stat().st_mode & 0o777 == 0o755
     else:
         with pytest.raises(ServiceManagerError):
             manager._prepare_private_directories()
-        assert manager._read_runtime_auth() is None
-        assert not manager._runtime_build_lock_matches(lock)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Legacy POSIX directory permissions")
-def test_legacy_native_state_supports_owned_start_stop_and_auth_write(manager, monkeypatch):
+def test_legacy_native_state_supports_owned_start_stop(manager, monkeypatch):
     manager._prepare_private_directories()
     state = manager.data_root / "runtime"
     state.mkdir(mode=0o755)
     state.chmod(0o755)
-    (manager.runtime_source / "package.json").write_text('{"version":"test"}')
-    record = manager._write_runtime_auth("dsh-auth-test=value")
-    assert manager._read_runtime_auth() == record
-    runtime = manager._processes()[0]
+    web = manager._processes()[0]
     monkeypatch.setattr(
         service_manager_module.subprocess,
         "Popen",
         lambda *_args, **_kwargs: type("Process", (), {"pid": 4321})(),
     )
     monkeypatch.setattr(manager, "_write_state", lambda *_args: None)
-    assert manager._spawn(runtime) == 4321
-    manager._write_runtime_auth("dsh-auth-test=value")
+    assert manager._spawn(web) == 4321
     owned = ServiceProbe(
-        "runtime", 3081, "valid", "alive", "owned", "listening", "passed", True, 4321, ()
+        "web", 8088, "valid", "alive", "owned", "listening", "passed", True, 4321, ()
     )
     absent = ServiceProbe(
-        "runtime", 3081, "stale", "missing", "unknown", "closed", "not_run", False, None, ()
+        "web", 8088, "stale", "missing", "unknown", "closed", "not_run", False, None, ()
     )
     observations = iter((owned, owned, absent))
     monkeypatch.setattr(manager, "_probe_service", lambda _process: next(observations))
     monkeypatch.setattr(manager, "_remove_exact_state", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(manager, "_terminate_pid", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(manager, "_pid_exists", lambda _pid: False)
-    assert manager._stop_one(runtime)
-    assert not manager._runtime_auth_path().exists()
+    assert manager._stop_one(web)
     assert state.stat().st_mode & 0o777 == 0o755
 
 
@@ -1424,31 +1275,12 @@ def _service_probe(
     )
 
 
-def _write_syntactically_valid_runtime_auth(manager: WebServiceManager) -> Path:
-    path = manager._runtime_auth_path()
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path.write_text(
-        json.dumps(
-            {
-                "authority": f"127.0.0.1:{manager.runtime_port}",
-                "cookie": "dsh-auth-stale=value",
-                "cwd": str((manager.data_root / "runtime/work").resolve()),
-                "source_commit": service_manager_module.PINNED_COMMIT,
-                "version": "0.1.3-alpha.2",
-            }
-        ),
-        encoding="utf-8",
-    )
-    path.chmod(0o600)
-    return path
-
-
 def test_service_manager_error_exposes_safe_code_role_and_string():
-    error = ServiceManagerError("safe message", code="runtime_process_exited", role="runtime")
+    error = ServiceManagerError("safe message", code="web_process_exited", role="web")
 
     assert str(error) == "safe message"
-    assert error.code == "runtime_process_exited"
-    assert error.role == "runtime"
+    assert error.code == "web_process_exited"
+    assert error.role == "web"
 
 
 def test_service_manager_passes_product_private_root_to_lifecycle_lock(manager, monkeypatch):
@@ -1475,7 +1307,6 @@ def test_service_manager_passes_product_private_root_to_lifecycle_lock(manager, 
 
 def test_start_ready_owned_stack_is_idempotent_and_preserves_pids(manager, monkeypatch):
     probes = {
-        "runtime": _service_probe("runtime", pid=101),
         "web": _service_probe("web", pid=202),
     }
     monkeypatch.setattr(manager, "_installation_diagnosis", lambda: {"ok": True, "issues": []})
@@ -1488,17 +1319,20 @@ def test_start_ready_owned_stack_is_idempotent_and_preserves_pids(manager, monke
 
     result = manager.start(open_browser=False)
 
-    assert result["services"]["runtime"]["pid"] == 101
+    assert set(result["services"]) == {"web"}
     assert result["services"]["web"]["pid"] == 202
 
 
 def test_start_removes_dead_stale_state_then_spawns(manager, monkeypatch):
-    runtime, web = manager._processes()
+    monkeypatch.setattr(
+        service_manager_module, "listener_pids", lambda _port: ListenerFact("closed", (), None)
+    )
+    (web,) = manager._processes()
     manager._prepare_private_directories()
-    manager._write_state(runtime, 101)
+    manager._write_state(web, 101)
     probes = {
-        "runtime": _service_probe(
-            "runtime",
+        "web": _service_probe(
+            "web",
             state="stale",
             process="missing",
             ownership="unknown",
@@ -1506,12 +1340,10 @@ def test_start_removes_dead_stale_state_then_spawns(manager, monkeypatch):
             protocol="not_run",
             ready=False,
             pid=None,
-            issues=("runtime_state_stale",),
+            issues=("web_state_stale",),
         ),
-        "web": _service_probe("web", pid=202),
     }
     spawned: list[str] = []
-    monkeypatch.setattr(manager, "_installation_diagnosis", lambda: {"ok": True, "issues": []})
     monkeypatch.setattr(manager, "_probe_service", lambda process: probes[process.role])
 
     def spawn(process):
@@ -1521,90 +1353,25 @@ def test_start_removes_dead_stale_state_then_spawns(manager, monkeypatch):
 
     monkeypatch.setattr(manager, "_spawn", spawn)
 
-    manager.start(open_browser=False)
+    manager._start_locked(diagnosis={"ok": True, "issues": []}, open_browser=False)
 
-    assert spawned == [runtime.role]
-    assert not manager._state_path(runtime.role).exists()
-    assert probes[web.role].pid == 202
-
-
-@pytest.mark.parametrize("state_kind", ["missing", "invalid"])
-def test_start_clears_exact_stale_runtime_auth_after_safe_normalization(
-    manager, monkeypatch, state_kind
-):
-    runtime, _web = manager._processes()
-    manager._prepare_private_directories()
-    auth = _write_syntactically_valid_runtime_auth(manager)
-    if state_kind == "invalid":
-        state_path = manager._state_path(runtime.role)
-        state_path.write_text("{invalid", encoding="utf-8")
-        state_path.chmod(0o600)
-    probes = {
-        "runtime": _service_probe(
-            "runtime",
-            state=state_kind,
-            process="missing" if state_kind == "missing" else "inaccessible",
-            ownership="unknown",
-            port_state="closed",
-            protocol="not_run",
-            ready=False,
-            pid=None,
-            issues=() if state_kind == "missing" else ("runtime_state_invalid",),
-        ),
-        "web": _service_probe("web", pid=202),
-    }
-    monkeypatch.setattr(manager, "_installation_diagnosis", lambda: {"ok": True, "issues": []})
-    monkeypatch.setattr(manager, "_probe_service", lambda process: probes[process.role])
-
-    def spawn_and_wait(process):
-        assert process.role == "runtime"
-        assert not auth.exists()
-        probes[process.role] = _service_probe(process.role, pid=303)
-        return 303
-
-    monkeypatch.setattr(manager, "_spawn_and_wait", spawn_and_wait)
-
-    manager.start(open_browser=False)
-
-    assert not auth.exists()
-
-
-def test_start_unsafe_runtime_never_clears_existing_auth(manager, monkeypatch):
-    manager._prepare_private_directories()
-    auth = _write_syntactically_valid_runtime_auth(manager)
-    blocked = _service_probe(
-        "runtime",
-        ownership="foreign",
-        protocol="not_run",
-        ready=False,
-        pid=None,
-        issues=("runtime_pid_foreign", "runtime_port_in_use_unknown"),
-    )
-    monkeypatch.setattr(manager, "_installation_diagnosis", lambda: {"ok": True, "issues": []})
-    monkeypatch.setattr(
-        manager,
-        "_probe_service",
-        lambda process: blocked if process.role == "runtime" else _service_probe("web", pid=202),
-    )
-
-    with pytest.raises(ServiceManagerError):
-        manager.start(open_browser=False)
-
-    assert auth.exists()
+    assert spawned == [web.role]
+    assert not manager._state_path(web.role).exists()
+    assert probes[web.role].pid == 303
 
 
 def test_start_quarantines_invalid_closed_state_and_replaces_prior_copy(manager, monkeypatch):
-    runtime, _web = manager._processes()
+    (web,) = manager._processes()
     manager._prepare_private_directories()
-    state_path = manager._state_path(runtime.role)
+    state_path = manager._state_path(web.role)
     state_path.write_text("{new-invalid", encoding="utf-8")
     state_path.chmod(0o600)
-    quarantine = manager.run_root / "runtime.invalid.json"
+    quarantine = manager.run_root / "web.invalid.json"
     quarantine.write_text("old-invalid", encoding="utf-8")
     quarantine.chmod(0o600)
     probes = {
-        "runtime": _service_probe(
-            "runtime",
+        "web": _service_probe(
+            "web",
             state="invalid",
             process="inaccessible",
             ownership="unknown",
@@ -1612,9 +1379,8 @@ def test_start_quarantines_invalid_closed_state_and_replaces_prior_copy(manager,
             protocol="not_run",
             ready=False,
             pid=None,
-            issues=("runtime_state_invalid",),
+            issues=("web_state_invalid",),
         ),
-        "web": _service_probe("web", pid=202),
     }
     monkeypatch.setattr(manager, "_installation_diagnosis", lambda: {"ok": True, "issues": []})
     monkeypatch.setattr(manager, "_probe_service", lambda process: probes[process.role])
@@ -1630,13 +1396,13 @@ def test_start_quarantines_invalid_closed_state_and_replaces_prior_copy(manager,
     assert not state_path.exists()
     assert quarantine.read_text(encoding="utf-8") == "{new-invalid"
     assert quarantine.stat().st_mode & 0o777 == 0o600
-    assert not list(manager.run_root.glob("runtime.invalid-*.json"))
+    assert not list(manager.run_root.glob("web.invalid-*.json"))
 
 
 def test_quarantine_skips_directory_fsync_on_windows_model(manager, monkeypatch):
-    runtime = manager._processes()[0]
+    web = manager._processes()[0]
     manager._prepare_private_directories()
-    source = manager._state_path(runtime.role)
+    source = manager._state_path(web.role)
     source.write_text("{invalid", encoding="utf-8")
     source.chmod(0o600)
     observed: list[str] = []
@@ -1646,34 +1412,32 @@ def test_quarantine_skips_directory_fsync_on_windows_model(manager, monkeypatch)
         lambda _path, *, platform_name=None: observed.append(str(platform_name)),
     )
 
-    manager._quarantine_invalid_state(runtime, platform_name="nt")
+    manager._quarantine_invalid_state(web, platform_name="nt")
 
     assert observed == ["nt"]
 
 
 def test_repeated_quarantine_retains_only_one_fixed_diagnostic(manager):
-    runtime = manager._processes()[0]
+    web = manager._processes()[0]
     manager._prepare_private_directories()
-    source = manager._state_path(runtime.role)
+    source = manager._state_path(web.role)
 
     source.write_text("first-invalid", encoding="utf-8")
     source.chmod(0o600)
-    manager._quarantine_invalid_state(runtime)
+    manager._quarantine_invalid_state(web)
     source.write_text("second-invalid", encoding="utf-8")
     source.chmod(0o600)
-    manager._quarantine_invalid_state(runtime)
+    manager._quarantine_invalid_state(web)
 
     entries = [path.name for path in manager.run_root.iterdir()]
-    assert entries == ["runtime.invalid.json"]
-    assert (manager.run_root / "runtime.invalid.json").read_text(encoding="utf-8") == (
-        "second-invalid"
-    )
+    assert entries == ["web.invalid.json"]
+    assert (manager.run_root / "web.invalid.json").read_text(encoding="utf-8") == "second-invalid"
 
 
 def test_quarantine_fsync_failure_leaves_no_uuid_staging_residue(manager, monkeypatch):
-    runtime = manager._processes()[0]
+    web = manager._processes()[0]
     manager._prepare_private_directories()
-    source = manager._state_path(runtime.role)
+    source = manager._state_path(web.role)
     source.write_text("new-invalid", encoding="utf-8")
     source.chmod(0o600)
     monkeypatch.setattr(
@@ -1684,17 +1448,17 @@ def test_quarantine_fsync_failure_leaves_no_uuid_staging_residue(manager, monkey
     )
 
     with pytest.raises(ServiceManagerError):
-        manager._quarantine_invalid_state(runtime)
+        manager._quarantine_invalid_state(web)
 
     entries = [path.name for path in manager.run_root.iterdir()]
-    assert entries == ["runtime.invalid.json"]
+    assert entries == ["web.invalid.json"]
 
 
 @pytest.mark.parametrize(
     "probe",
     [
         _service_probe(
-            "runtime",
+            "web",
             state="invalid",
             process="alive",
             ownership="unknown",
@@ -1702,10 +1466,10 @@ def test_quarantine_fsync_failure_leaves_no_uuid_staging_residue(manager, monkey
             protocol="not_run",
             ready=False,
             pid=None,
-            issues=("runtime_state_invalid_live_pid",),
+            issues=("web_state_invalid_live_pid",),
         ),
         _service_probe(
-            "runtime",
+            "web",
             state="invalid",
             process="inaccessible",
             ownership="unknown",
@@ -1713,36 +1477,32 @@ def test_quarantine_fsync_failure_leaves_no_uuid_staging_residue(manager, monkey
             protocol="not_run",
             ready=False,
             pid=None,
-            issues=("runtime_state_invalid_port_listening",),
+            issues=("web_state_invalid_port_listening",),
         ),
         _service_probe(
-            "runtime",
+            "web",
             process="alive",
             ownership="foreign",
             ready=False,
             pid=None,
             protocol="not_run",
-            issues=("runtime_pid_foreign", "runtime_port_in_use_unknown"),
+            issues=("web_pid_foreign", "web_port_in_use_unknown"),
         ),
         _service_probe(
-            "runtime",
+            "web",
             process="alive",
             ownership="foreign",
             ready=False,
             pid=None,
             protocol="not_run",
-            issues=("runtime_port_owner_mismatch",),
+            issues=("web_port_owner_mismatch",),
         ),
     ],
     ids=["invalid-live", "invalid-listener", "foreign-pid", "listener-mismatch"],
 )
 def test_start_refuses_unsafe_probe_without_killing_or_spawning(manager, monkeypatch, probe):
     monkeypatch.setattr(manager, "_installation_diagnosis", lambda: {"ok": True, "issues": []})
-    monkeypatch.setattr(
-        manager,
-        "_probe_service",
-        lambda process: probe if process.role == "runtime" else _service_probe("web", pid=202),
-    )
+    monkeypatch.setattr(manager, "_probe_service", lambda _process: probe)
     monkeypatch.setattr(
         manager,
         "_terminate_pid",
@@ -1759,101 +1519,11 @@ def test_start_refuses_unsafe_probe_without_killing_or_spawning(manager, monkeyp
 
     assert captured.value.code in probe.issues
     assert captured.value.code in str(captured.value)
-    assert captured.value.role == "runtime"
-
-
-def test_start_rebuilds_owned_unhealthy_runtime_stack_in_dependency_order(manager, monkeypatch):
-    probes = {
-        "runtime": _service_probe(
-            "runtime",
-            protocol="failed",
-            ready=False,
-            pid=101,
-            issues=("runtime_health_failed",),
-        ),
-        "web": _service_probe("web", pid=202),
-    }
-    events: list[str] = []
-    monkeypatch.setattr(manager, "_installation_diagnosis", lambda: {"ok": True, "issues": []})
-    monkeypatch.setattr(manager, "_probe_service", lambda process: probes[process.role])
-    monkeypatch.setattr(manager, "_active_research_read_only", lambda _probe: [])
-
-    def stop_owned(process, _probe):
-        events.append(f"stop:{process.role}")
-        probes[process.role] = _service_probe(
-            process.role,
-            state="missing",
-            process="missing",
-            ownership="unknown",
-            port_state="closed",
-            protocol="not_run",
-            ready=False,
-            pid=None,
-        )
-        return True
-
-    def spawn(process):
-        events.append(f"spawn:{process.role}")
-        probes[process.role] = _service_probe(
-            process.role, pid=303 if process.role == "runtime" else 404
-        )
-        return probes[process.role].pid
-
-    monkeypatch.setattr(manager, "_stop_owned_probe", stop_owned)
-    monkeypatch.setattr(manager, "_spawn", spawn)
-
-    manager.start(open_browser=False)
-
-    assert events == ["stop:web", "stop:runtime", "spawn:runtime", "spawn:web"]
-
-
-@pytest.mark.parametrize("activity", ["running", "unverified"])
-def test_start_never_stops_owned_runtime_when_research_may_be_active(
-    manager, monkeypatch, activity
-):
-    probes = {
-        "runtime": _service_probe(
-            "runtime",
-            protocol="failed",
-            ready=False,
-            pid=101,
-            issues=("runtime_health_failed",),
-        ),
-        "web": _service_probe("web", pid=202),
-    }
-    monkeypatch.setattr(manager, "_installation_diagnosis", lambda: {"ok": True, "issues": []})
-    monkeypatch.setattr(manager, "_probe_service", lambda process: probes[process.role])
-    monkeypatch.setattr(
-        manager,
-        "_stop_owned_probe",
-        lambda *_args: pytest.fail("start must preserve possibly active research"),
-    )
-    monkeypatch.setattr(
-        manager,
-        "_spawn_and_wait",
-        lambda *_args: pytest.fail("start must not replace possibly active research"),
-    )
-
-    def activity_check(_probe):
-        if activity == "running":
-            return ["session-1"]
-        raise ServiceManagerError(
-            "active_research_unverified", code="active_research_unverified", role="runtime"
-        )
-
-    monkeypatch.setattr(manager, "_active_research_read_only", activity_check)
-
-    with pytest.raises(ServiceManagerError) as captured:
-        manager.start(open_browser=False)
-
-    assert captured.value.code == (
-        "active_research" if activity == "running" else "active_research_unverified"
-    )
+    assert captured.value.role == "web"
 
 
 def test_start_rebuilds_only_owned_unhealthy_web(manager, monkeypatch):
     probes = {
-        "runtime": _service_probe("runtime", pid=101),
         "web": _service_probe(
             "web",
             protocol="failed",
@@ -1894,12 +1564,12 @@ def test_start_rebuilds_only_owned_unhealthy_web(manager, monkeypatch):
 
 
 def test_wait_for_ready_reports_confirmed_early_exit_without_sleep(manager, monkeypatch):
-    runtime = manager._processes()[0]
+    web = manager._processes()[0]
     monkeypatch.setattr(
         manager,
         "_probe_service",
         lambda _process: _service_probe(
-            "runtime",
+            "web",
             state="stale",
             process="missing",
             ownership="unknown",
@@ -1907,7 +1577,7 @@ def test_wait_for_ready_reports_confirmed_early_exit_without_sleep(manager, monk
             protocol="not_run",
             ready=False,
             pid=None,
-            issues=("runtime_state_stale",),
+            issues=("web_state_stale",),
         ),
     )
     monkeypatch.setattr(
@@ -1917,40 +1587,38 @@ def test_wait_for_ready_reports_confirmed_early_exit_without_sleep(manager, monk
     )
 
     with pytest.raises(ServiceManagerError) as captured:
-        manager._wait_for_ready(runtime, 303, timeout=35)
+        manager._wait_for_ready(web, 303, timeout=35)
 
-    assert captured.value.code == "runtime_process_exited"
-    assert captured.value.role == "runtime"
+    assert captured.value.code == "web_process_exited"
+    assert captured.value.role == "web"
 
 
 def test_wait_for_ready_allows_spawned_launcher_before_port_listens(manager, monkeypatch):
-    runtime = manager._processes()[0]
+    web = manager._processes()[0]
     probes = iter(
         [
             _service_probe(
-                "runtime",
+                "web",
                 ownership="foreign",
                 port_state="closed",
                 protocol="not_run",
                 ready=False,
                 pid=None,
-                issues=("runtime_pid_foreign",),
+                issues=("web_pid_foreign",),
             ),
-            _service_probe("runtime", pid=303),
+            _service_probe("web", pid=303),
         ]
     )
     monkeypatch.setattr(manager, "_probe_service", lambda _process: next(probes))
     monkeypatch.setattr(
         manager,
         "_probe_state",
-        lambda _process: service_manager_module._StateFact(
-            "valid", 303, runtime.signature, (), 100.0
-        ),
+        lambda _process: service_manager_module._StateFact("valid", 303, web.signature, (), 100.0),
     )
     monkeypatch.setattr(
         service_manager_module,
         "probe_process",
-        lambda _pid: ProcessFact("alive", "launcher", None, runtime.command, 100.0),
+        lambda _pid: ProcessFact("alive", "launcher", None, web.command, 100.0),
     )
     monkeypatch.setattr(
         service_manager_module,
@@ -1959,16 +1627,16 @@ def test_wait_for_ready_allows_spawned_launcher_before_port_listens(manager, mon
     )
     monkeypatch.setattr(service_manager_module.time, "sleep", lambda _seconds: None)
 
-    assert manager._wait_for_ready(runtime, 303, timeout=1).ready is True
+    assert manager._wait_for_ready(web, 303, timeout=1).ready is True
 
 
 def test_wait_for_ready_rejects_unrelated_pid_during_startup(manager, monkeypatch):
-    runtime = manager._processes()[0]
+    web = manager._processes()[0]
     monkeypatch.setattr(
         manager,
         "_probe_service",
         lambda _process: _service_probe(
-            "runtime",
+            "web",
             ownership="foreign",
             port_state="closed",
             protocol="not_run",
@@ -1979,9 +1647,7 @@ def test_wait_for_ready_rejects_unrelated_pid_during_startup(manager, monkeypatc
     monkeypatch.setattr(
         manager,
         "_probe_state",
-        lambda _process: service_manager_module._StateFact(
-            "valid", 303, runtime.signature, (), 100.0
-        ),
+        lambda _process: service_manager_module._StateFact("valid", 303, web.signature, (), 100.0),
     )
     monkeypatch.setattr(
         service_manager_module,
@@ -1995,9 +1661,9 @@ def test_wait_for_ready_rejects_unrelated_pid_during_startup(manager, monkeypatc
     )
 
     with pytest.raises(ServiceManagerError) as captured:
-        manager._wait_for_ready(runtime, 303, timeout=1)
+        manager._wait_for_ready(web, 303, timeout=1)
 
-    assert captured.value.code == "runtime_process_exited"
+    assert captured.value.code == "web_process_exited"
 
 
 @pytest.mark.parametrize(
@@ -2011,12 +1677,12 @@ def test_wait_for_ready_rejects_unrelated_pid_during_startup(manager, monkeypatc
 def test_wait_for_ready_rejects_unverified_spawned_identity(
     manager, monkeypatch, started_at, listener
 ):
-    runtime = manager._processes()[0]
+    web = manager._processes()[0]
     monkeypatch.setattr(
         manager,
         "_probe_service",
         lambda _process: _service_probe(
-            "runtime",
+            "web",
             ownership="unknown",
             port_state=listener.state,
             protocol="not_run",
@@ -2027,25 +1693,23 @@ def test_wait_for_ready_rejects_unverified_spawned_identity(
     monkeypatch.setattr(
         manager,
         "_probe_state",
-        lambda _process: service_manager_module._StateFact(
-            "valid", 303, runtime.signature, (), 100.0
-        ),
+        lambda _process: service_manager_module._StateFact("valid", 303, web.signature, (), 100.0),
     )
     monkeypatch.setattr(
         service_manager_module,
         "probe_process",
-        lambda _pid: ProcessFact("alive", "launcher", None, runtime.command, started_at),
+        lambda _pid: ProcessFact("alive", "launcher", None, web.command, started_at),
     )
     monkeypatch.setattr(service_manager_module, "listener_pids", lambda _port: listener)
 
     with pytest.raises(ServiceManagerError) as captured:
-        manager._wait_for_ready(runtime, 303, timeout=1)
+        manager._wait_for_ready(web, 303, timeout=1)
 
-    assert captured.value.code == "runtime_process_exited"
+    assert captured.value.code == "web_process_exited"
 
 
 def test_wait_for_ready_times_out_with_last_stable_issue(manager, monkeypatch):
-    runtime = manager._processes()[0]
+    web = manager._processes()[0]
     ticks = iter([0.0, 0.0, 0.2])
     monkeypatch.setattr(service_manager_module.time, "monotonic", lambda: next(ticks))
     monkeypatch.setattr(service_manager_module.time, "sleep", lambda _seconds: None)
@@ -2053,51 +1717,25 @@ def test_wait_for_ready_times_out_with_last_stable_issue(manager, monkeypatch):
         manager,
         "_probe_service",
         lambda _process: _service_probe(
-            "runtime",
+            "web",
             port_state="closed",
             protocol="not_run",
             ready=False,
             pid=303,
-            issues=("runtime_port_closed",),
+            issues=("web_port_closed",),
         ),
     )
 
     with pytest.raises(ServiceManagerError) as captured:
-        manager._wait_for_ready(runtime, 303, timeout=0.1)
+        manager._wait_for_ready(web, 303, timeout=0.1)
 
-    assert captured.value.code == "runtime_health_timeout"
-    assert captured.value.role == "runtime"
-    assert "runtime_port_closed" in str(captured.value)
-
-
-def test_wait_for_ready_bootstraps_runtime_auth_before_authoritative_ready(manager, monkeypatch):
-    runtime = manager._processes()[0]
-    probes = iter(
-        [
-            _service_probe(
-                "runtime",
-                protocol="failed",
-                ready=False,
-                pid=303,
-                issues=("runtime_health_failed",),
-            ),
-            _service_probe("runtime", pid=303),
-        ]
-    )
-    bootstrapped: list[bool] = []
-    monkeypatch.setattr(manager, "_probe_service", lambda _process: next(probes))
-    monkeypatch.setattr(manager, "_runtime_sessions", lambda: bootstrapped.append(True) or [])
-    monkeypatch.setattr(service_manager_module.time, "sleep", lambda _seconds: None)
-
-    result = manager._wait_for_ready(runtime, 303, timeout=1)
-
-    assert result.ready is True
-    assert bootstrapped == [True]
+    assert captured.value.code == "web_health_timeout"
+    assert captured.value.role == "web"
+    assert "web_port_closed" in str(captured.value)
 
 
 def test_start_rollback_targets_only_process_spawned_by_this_invocation(manager, monkeypatch):
     probes = {
-        "runtime": _service_probe("runtime", pid=101),
         "web": _service_probe(
             "web",
             state="missing",
@@ -2115,9 +1753,7 @@ def test_start_rollback_targets_only_process_spawned_by_this_invocation(manager,
     monkeypatch.setattr(manager, "_spawn", lambda _process: 303)
 
     def wait_for_ready(process, pid, *, timeout):
-        if process.role == "web":
-            raise ServiceManagerError("web timeout", code="web_health_timeout", role="web")
-        return _service_probe("runtime", pid=pid)
+        raise ServiceManagerError("web timeout", code="web_health_timeout", role="web")
 
     monkeypatch.setattr(manager, "_wait_for_ready", wait_for_ready)
     monkeypatch.setattr(
@@ -2134,7 +1770,7 @@ def test_start_rollback_targets_only_process_spawned_by_this_invocation(manager,
 
 
 def test_spawn_and_wait_rolls_back_its_exact_spawn_on_wait_failure(manager, monkeypatch):
-    runtime = manager._processes()[0]
+    web = manager._processes()[0]
     rolled_back: list[tuple[str, int]] = []
     monkeypatch.setattr(manager, "_spawn", lambda _process: 303)
     monkeypatch.setattr(
@@ -2142,9 +1778,9 @@ def test_spawn_and_wait_rolls_back_its_exact_spawn_on_wait_failure(manager, monk
         "_wait_for_ready",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
             ServiceManagerError(
-                "runtime timeout",
-                code="runtime_health_timeout",
-                role="runtime",
+                "web timeout",
+                code="web_health_timeout",
+                role="web",
             )
         ),
     )
@@ -2155,15 +1791,14 @@ def test_spawn_and_wait_rolls_back_its_exact_spawn_on_wait_failure(manager, monk
     )
 
     with pytest.raises(ServiceManagerError) as captured:
-        manager._spawn_and_wait(runtime)
+        manager._spawn_and_wait(web)
 
-    assert captured.value.code == "runtime_health_timeout"
-    assert rolled_back == [("runtime", 303)]
+    assert captured.value.code == "web_health_timeout"
+    assert rolled_back == [("web", 303)]
 
 
-def test_stop_orders_web_before_runtime_and_returns_final_facts(manager, monkeypatch):
+def test_stop_stops_web_and_returns_final_facts(manager, monkeypatch):
     probes = {
-        "runtime": _service_probe("runtime", pid=101),
         "web": _service_probe("web", pid=202),
     }
     stopped: list[str] = []
@@ -2187,73 +1822,34 @@ def test_stop_orders_web_before_runtime_and_returns_final_facts(manager, monkeyp
 
     result = manager.stop()
 
-    assert stopped == ["web", "runtime"]
-    assert result["services"]["runtime"]["running"] is False
+    assert stopped == ["web"]
+    assert set(result["services"]) == {"web"}
     assert result["services"]["web"]["running"] is False
 
 
-def test_stop_cleans_dead_stale_state_without_removing_runtime_auth(manager, monkeypatch):
-    runtime = manager._processes()[0]
+def test_stop_cleans_dead_stale_state(manager, monkeypatch):
+    web = manager._processes()[0]
     manager._prepare_private_directories()
-    manager._write_state(runtime, 101)
-    auth = manager._runtime_auth_path()
-    auth.parent.mkdir(parents=True, exist_ok=True)
-    auth.write_text("retained", encoding="utf-8")
+    manager._write_state(web, 101)
 
-    def probe(process):
-        if process.role == "runtime":
-            return _service_probe(
-                "runtime",
-                state="stale",
-                process="missing",
-                ownership="unknown",
-                port_state="closed",
-                protocol="not_run",
-                ready=False,
-                pid=None,
-                issues=("runtime_state_stale",),
-            )
+    def probe(_process):
         return _service_probe(
             "web",
-            state="missing",
+            state="stale",
             process="missing",
             ownership="unknown",
             port_state="closed",
             protocol="not_run",
             ready=False,
             pid=None,
+            issues=("web_state_stale",),
         )
 
     monkeypatch.setattr(manager, "_probe_service", probe)
 
     manager.stop()
 
-    assert not manager._state_path(runtime.role).exists()
-    assert auth.read_text(encoding="utf-8") == "retained"
-
-
-def test_runtime_rebuild_reports_coded_auth_cleanup_failure(manager):
-    runtime = manager._processes()[0]
-    manager._prepare_private_directories()
-    manager._write_state(runtime, 101)
-    auth = manager._runtime_auth_path()
-    auth.mkdir(parents=True)
-    stale = _service_probe(
-        "runtime",
-        state="stale",
-        process="missing",
-        ownership="unknown",
-        port_state="closed",
-        protocol="not_run",
-        ready=False,
-        pid=None,
-        issues=("runtime_state_stale",),
-    )
-
-    with pytest.raises(ServiceManagerError) as captured:
-        manager._normalize_absent_probe(runtime, stale, clear_runtime_auth=True)
-
-    assert captured.value.code == "runtime_ownership_unverified"
+    assert not manager._state_path(web.role).exists()
 
 
 def test_restart_holds_one_lock_without_calling_public_lifecycle_methods(manager, monkeypatch):
@@ -2269,10 +1865,8 @@ def test_restart_holds_one_lock_without_calling_public_lifecycle_methods(manager
 
     monkeypatch.setattr(manager, "_lifecycle_lock", Lock)
     monkeypatch.setattr(manager, "_installation_diagnosis", lambda: {"ok": True, "issues": []})
-    monkeypatch.setattr(
-        manager, "_service_probes", lambda: (_service_probe("runtime"), _service_probe("web"))
-    )
-    monkeypatch.setattr(manager, "_active_research_read_only", lambda _probe: [])
+    monkeypatch.setattr(manager, "_service_probes", lambda: (_service_probe("web"),))
+    monkeypatch.setattr(manager, "_web_research_active_read_only", lambda _probe: False)
     monkeypatch.setattr(manager, "stop", lambda: pytest.fail("restart must not call public stop"))
     monkeypatch.setattr(
         manager, "start", lambda **_kwargs: pytest.fail("restart must not call public start")
@@ -2286,228 +1880,13 @@ def test_restart_holds_one_lock_without_calling_public_lifecycle_methods(manager
 
 def test_restart_active_research_guard_runs_before_stop(manager, monkeypatch):
     monkeypatch.setattr(manager, "_installation_diagnosis", lambda: {"ok": True, "issues": []})
-    monkeypatch.setattr(
-        manager, "_service_probes", lambda: (_service_probe("runtime"), _service_probe("web"))
-    )
-    monkeypatch.setattr(manager, "_active_research_read_only", lambda _probe: ["session-1"])
+    monkeypatch.setattr(manager, "_service_probes", lambda: (_service_probe("web"),))
+    monkeypatch.setattr(manager, "_web_research_active_read_only", lambda _probe: True)
     monkeypatch.setattr(manager, "_stop_locked", lambda: pytest.fail("guard must run first"))
 
-    with pytest.raises(ServiceManagerError, match="活动研究"):
+    with pytest.raises(ServiceManagerError) as captured:
         manager.restart(force=False, open_browser=False)
-
-
-@pytest.mark.parametrize("method_name", ["restart", "restart_runtime"])
-@pytest.mark.parametrize(
-    ("case", "probe"),
-    [
-        (
-            "port-closed",
-            _service_probe(
-                "runtime",
-                port_state="closed",
-                protocol="not_run",
-                ready=False,
-                pid=101,
-                issues=("runtime_port_closed",),
-            ),
-        ),
-        (
-            "port-unknown",
-            _service_probe(
-                "runtime",
-                port_state="unknown",
-                protocol="not_run",
-                ready=False,
-                pid=101,
-                issues=("runtime_listener_probe_failed",),
-            ),
-        ),
-        (
-            "listener-mismatch",
-            _service_probe(
-                "runtime",
-                protocol="not_run",
-                ready=False,
-                pid=101,
-                issues=("runtime_port_owner_mismatch",),
-            ),
-        ),
-        (
-            "listener-unverified",
-            _service_probe(
-                "runtime",
-                protocol="not_run",
-                ready=False,
-                pid=101,
-                issues=("runtime_listener_probe_failed",),
-            ),
-        ),
-        (
-            "auth-missing",
-            _service_probe(
-                "runtime",
-                protocol="failed",
-                ready=False,
-                pid=101,
-                issues=("runtime_health_failed",),
-            ),
-        ),
-    ],
-)
-def test_nonforce_restart_never_bootstraps_auth_when_activity_is_unverified(
-    manager, monkeypatch, method_name, case, probe
-):
-    monkeypatch.setattr(manager, "_installation_diagnosis", lambda: {"ok": True, "issues": []})
-    if method_name == "restart":
-        monkeypatch.setattr(
-            manager,
-            "_service_probes",
-            lambda: (probe, _service_probe("web", pid=202)),
-        )
-        monkeypatch.setattr(
-            manager,
-            "_stop_locked",
-            lambda: pytest.fail("an unverified restart must not stop services"),
-        )
-    else:
-        monkeypatch.setattr(manager, "_probe_service", lambda _process: probe)
-        monkeypatch.setattr(
-            manager,
-            "_stop_owned_probe",
-            lambda *_args: pytest.fail("an unverified restart must not stop Runtime"),
-        )
-    monkeypatch.setattr(
-        manager,
-        "_read_runtime_auth",
-        (
-            (lambda: None)
-            if case == "auth-missing"
-            else lambda: pytest.fail("unsafe listener facts must not reach auth")
-        ),
-    )
-    monkeypatch.setattr(
-        manager,
-        "_runtime_sessions",
-        lambda: pytest.fail("restart guards must not bootstrap Runtime auth"),
-    )
-    monkeypatch.setattr(
-        manager,
-        "_runtime_launch_token",
-        lambda: pytest.fail("restart guards must not read launch tokens"),
-    )
-    monkeypatch.setattr(
-        manager,
-        "_exchange_runtime_cookie",
-        lambda _token: pytest.fail("restart guards must not exchange cookies"),
-    )
-    monkeypatch.setattr(
-        manager,
-        "_write_runtime_auth",
-        lambda _cookie: pytest.fail("restart guards must not write auth"),
-    )
-
-    with pytest.raises(ServiceManagerError) as captured:
-        if method_name == "restart":
-            manager.restart(force=False, open_browser=False)
-        else:
-            manager.restart_runtime(force=False)
-
-    assert captured.value.code == "active_research_unverified"
-    assert "--force" in str(captured.value)
-
-
-def test_read_only_restart_activity_check_uses_existing_authenticated_session_only(
-    manager, monkeypatch
-):
-    runtime = _service_probe("runtime", pid=101)
-    auth = {"cookie": "dsh-auth-test=value"}
-    monkeypatch.setattr(manager, "_read_runtime_auth", lambda: auth)
-    monkeypatch.setattr(
-        manager,
-        "_runtime_sessions_authenticated",
-        lambda observed: (
-            [
-                {"sessionId": "idle", "running": False},
-                {"sessionId": "running", "running": True},
-            ]
-            if observed is auth
-            else pytest.fail("the exact existing auth record must be reused")
-        ),
-    )
-    monkeypatch.setattr(
-        manager,
-        "_runtime_sessions",
-        lambda: pytest.fail("the read-only guard must not use auth bootstrap"),
-    )
-    monkeypatch.setattr(
-        manager,
-        "_write_runtime_auth",
-        lambda _cookie: pytest.fail("the read-only guard must not write auth"),
-    )
-
-    assert manager._active_research_read_only(runtime) == ["running"]
-
-
-def test_read_only_restart_activity_check_maps_probe_failure_to_stable_refusal(
-    manager, monkeypatch
-):
-    runtime = _service_probe("runtime", pid=101)
-    monkeypatch.setattr(
-        manager,
-        "_read_runtime_auth",
-        lambda: {"cookie": "dsh-auth-test=value"},
-    )
-    monkeypatch.setattr(
-        manager,
-        "_runtime_sessions_authenticated",
-        lambda _auth: (_ for _ in ()).throw(OSError("private transport detail")),
-    )
-
-    with pytest.raises(ServiceManagerError) as captured:
-        manager._active_research_read_only(runtime)
-
-    assert captured.value.code == "active_research_unverified"
-    assert "private transport detail" not in str(captured.value)
-    assert "--force" in str(captured.value)
-
-
-def test_restart_runtime_stops_and_rebuilds_only_owned_runtime(manager, monkeypatch):
-    probes = {
-        "runtime": _service_probe("runtime", pid=101),
-        "web": _service_probe("web", pid=202),
-    }
-    events: list[str] = []
-    monkeypatch.setattr(manager, "_installation_diagnosis", lambda: {"ok": True, "issues": []})
-    monkeypatch.setattr(manager, "_probe_service", lambda process: probes[process.role])
-    monkeypatch.setattr(manager, "_active_research_read_only", lambda _probe: [])
-
-    def stop_owned(process, _probe):
-        events.append(f"stop:{process.role}")
-        probes[process.role] = _service_probe(
-            process.role,
-            state="missing",
-            process="missing",
-            ownership="unknown",
-            port_state="closed",
-            protocol="not_run",
-            ready=False,
-            pid=None,
-        )
-        return True
-
-    def spawn(process):
-        events.append(f"spawn:{process.role}")
-        probes[process.role] = _service_probe(process.role, pid=303)
-        return 303
-
-    monkeypatch.setattr(manager, "_stop_owned_probe", stop_owned)
-    monkeypatch.setattr(manager, "_spawn", spawn)
-
-    result = manager.restart_runtime(force=False)
-
-    assert events == ["stop:runtime", "spawn:runtime"]
-    assert probes["web"].pid == 202
-    assert result == {"running": True, "healthy": True, "pid": 303, "port": 3081}
+    assert captured.value.code == "active_research"
 
 
 def test_lifecycle_lock_contention_maps_to_coded_service_error(manager):
@@ -2532,8 +1911,8 @@ def test_internal_probe_facts_stay_private_to_service_manager():
 
 def test_service_probe_public_is_safe_and_compatible():
     probe = ServiceProbe(
-        role="runtime",
-        port=3081,
+        role="web",
+        port=8088,
         state="valid",
         process="alive",
         ownership="foreign",
@@ -2541,10 +1920,10 @@ def test_service_probe_public_is_safe_and_compatible():
         protocol="not_run",
         ready=False,
         pid=4321,
-        issues=("runtime_pid_foreign",),
+        issues=("web_pid_foreign",),
     )
 
-    assert probe.public(log="/safe/runtime.log") == {
+    assert probe.public(log="/safe/web.log") == {
         "state": "valid",
         "process": "alive",
         "ownership": "foreign",
@@ -2554,16 +1933,14 @@ def test_service_probe_public_is_safe_and_compatible():
         "running": False,
         "healthy": False,
         "pid": None,
-        "port": 3081,
-        "issues": ["runtime_pid_foreign"],
-        "log": "/safe/runtime.log",
+        "port": 8088,
+        "issues": ["web_pid_foreign"],
+        "log": "/safe/web.log",
     }
 
 
 @pytest.fixture
 def manager(tmp_path: Path) -> WebServiceManager:
-    source = tmp_path / "dsh"
-    source.mkdir()
     python = tmp_path / "python"
     node = tmp_path / "node"
     python.touch()
@@ -2577,13 +1954,14 @@ def manager(tmp_path: Path) -> WebServiceManager:
     return WebServiceManager(
         project_root=tmp_path,
         data_root=tmp_path / "data" / "research-web",
-        runtime_source=source,
         python=str(python),
         node=str(node),
     )
 
 
-def _valid_state(manager: WebServiceManager, role: str, pid: int = 4321) -> tuple[object, Path]:
+def _valid_state(
+    manager: WebServiceManager, role: str = "web", pid: int = 4321
+) -> tuple[object, Path]:
     manager._prepare_private_directories()
     process = next(item for item in manager._processes() if item.role == role)
     manager._write_state(process, pid)
@@ -2601,10 +1979,10 @@ def test_status_exposes_full_fact_chain(manager, monkeypatch):
             process="alive",
             ownership="owned",
             port_state="listening",
-            protocol="passed" if process.role == "runtime" else "failed",
-            ready=process.role == "runtime",
-            pid=101 if process.role == "runtime" else 202,
-            issues=() if process.role == "runtime" else ("web_runtime_api_failed",),
+            protocol="failed",
+            ready=False,
+            pid=202,
+            issues=("web_runtime_api_failed",),
         ),
     )
 
@@ -2612,56 +1990,43 @@ def test_status_exposes_full_fact_chain(manager, monkeypatch):
 
     assert status["product_ready"] is False
     assert status["warnings"] == []
-    assert status["services"]["runtime"]["ready"] is True
+    assert set(status["services"]) == {"web"}
     assert status["services"]["web"]["running"] is True
     assert status["services"]["web"]["healthy"] is False
     assert status["services"]["web"]["issues"] == ["web_runtime_api_failed"]
-    assert status["services"]["runtime"]["log"].endswith("runtime.log")
+    assert status["services"]["web"]["log"].endswith("web.log")
 
 
-def test_doctor_keeps_other_service_when_one_state_is_invalid(manager, monkeypatch):
+def test_doctor_reports_invalid_web_state_without_running_model_diagnosis(manager, monkeypatch):
     monkeypatch.setattr(service_manager_module.os, "environ", {})
     monkeypatch.setattr(
         manager,
         "_model_diagnosis",
         lambda: pytest.fail("model diagnosis must not run before product readiness"),
     )
-    probes = iter(
-        [
-            ServiceProbe(
-                "runtime",
-                3081,
-                "invalid",
-                "inaccessible",
-                "unknown",
-                "closed",
-                "not_run",
-                False,
-                None,
-                ("runtime_state_invalid",),
-            ),
-            ServiceProbe(
-                "web",
-                8088,
-                "valid",
-                "alive",
-                "owned",
-                "listening",
-                "passed",
-                True,
-                222,
-                (),
-            ),
-        ]
+    monkeypatch.setattr(
+        manager,
+        "_probe_service",
+        lambda _process: ServiceProbe(
+            "web",
+            8088,
+            "invalid",
+            "inaccessible",
+            "unknown",
+            "closed",
+            "not_run",
+            False,
+            None,
+            ("web_state_invalid",),
+        ),
     )
-    monkeypatch.setattr(manager, "_probe_service", lambda _process: next(probes))
     monkeypatch.setattr(
         manager,
         "_installation_diagnosis",
         lambda: {
             "schema_version": 1,
             "ok": True,
-            "issues": ["shared_issue", "runtime_state_invalid"],
+            "issues": ["shared_issue", "web_state_invalid"],
         },
     )
 
@@ -2672,15 +2037,14 @@ def test_doctor_keeps_other_service_when_one_state_is_invalid(manager, monkeypat
     assert report["installation_ok"] is True
     assert report["product_ready"] is False
     assert report["model_ready"] is False
-    assert report["issues"] == ["shared_issue", "runtime_state_invalid"]
+    assert report["issues"] == ["shared_issue", "web_state_invalid"]
     assert report["warnings"] == []
-    assert report["services"]["runtime"]["issues"] == ["runtime_state_invalid"]
-    assert report["services"]["web"]["ready"] is True
+    assert report["services"]["web"]["issues"] == ["web_state_invalid"]
     assert "log" not in report["services"]["web"]
 
 
 def test_probe_valid_owned_listener_passes_protocol_without_mutation(manager, monkeypatch):
-    process, state_path = _valid_state(manager, "runtime")
+    process, state_path = _valid_state(manager, "web")
     before = state_path.read_bytes()
     state = json.loads(before)
     monkeypatch.setattr(
@@ -2703,8 +2067,8 @@ def test_probe_valid_owned_listener_passes_protocol_without_mutation(manager, mo
     probe = manager._probe_service(process)
 
     assert probe == ServiceProbe(
-        "runtime",
-        3081,
+        "web",
+        8088,
         "valid",
         "alive",
         "owned",
@@ -2718,7 +2082,7 @@ def test_probe_valid_owned_listener_passes_protocol_without_mutation(manager, mo
 
 
 def test_probe_dead_pid_is_stale_and_does_not_unlink_state(manager, monkeypatch):
-    process, state_path = _valid_state(manager, "runtime")
+    process, state_path = _valid_state(manager, "web")
     monkeypatch.setattr(
         service_manager_module,
         "probe_process",
@@ -2735,12 +2099,12 @@ def test_probe_dead_pid_is_stale_and_does_not_unlink_state(manager, monkeypatch)
     assert probe.ownership == "unknown"
     assert probe.protocol == "not_run"
     assert probe.ready is False
-    assert "runtime_state_stale" in probe.issues
+    assert "web_state_stale" in probe.issues
     assert state_path.exists()
 
 
 def test_status_does_not_remove_stale_state(manager, monkeypatch):
-    _process, state_path = _valid_state(manager, "runtime")
+    _process, state_path = _valid_state(manager, "web")
     monkeypatch.setattr(
         service_manager_module,
         "probe_process",
@@ -2752,36 +2116,8 @@ def test_status_does_not_remove_stale_state(manager, monkeypatch):
 
     status = manager.status()
 
-    assert status["services"]["runtime"]["state"] == "stale"
-    assert status["services"]["web"]["state"] == "missing"
+    assert status["services"]["web"]["state"] == "stale"
     assert state_path.exists()
-
-
-def test_runtime_probe_never_regenerates_missing_auth(manager, monkeypatch):
-    process, state_path = _valid_state(manager, "runtime")
-    state = json.loads(state_path.read_text(encoding="utf-8"))
-    monkeypatch.setattr(
-        service_manager_module,
-        "probe_process",
-        lambda _pid: _authoritative_process_fact(process, state),
-    )
-    monkeypatch.setattr(
-        service_manager_module,
-        "listener_pids",
-        lambda _port: ListenerFact("listening", (int(state["pid"]),), None),
-    )
-    monkeypatch.setattr(manager, "_read_runtime_auth", lambda: None)
-    monkeypatch.setattr(
-        manager,
-        "_write_runtime_auth",
-        lambda _cookie: pytest.fail("read-only probe must not write auth"),
-    )
-
-    probe = manager._probe_service(process)
-
-    assert probe.protocol == "failed"
-    assert probe.ready is False
-    assert probe.issues == ("runtime_health_failed",)
 
 
 def _authoritative_process_fact(process, state: dict[str, object]) -> ProcessFact:
@@ -2795,7 +2131,7 @@ def _authoritative_process_fact(process, state: dict[str, object]) -> ProcessFac
 
 
 def test_probe_rejects_same_signature_pid_reuse_by_start_identity(manager, monkeypatch):
-    process, state_path = _valid_state(manager, "runtime")
+    process, state_path = _valid_state(manager, "web")
     state = json.loads(state_path.read_text(encoding="utf-8"))
     monkeypatch.setattr(
         service_manager_module,
@@ -2824,14 +2160,14 @@ def test_probe_rejects_same_signature_pid_reuse_by_start_identity(manager, monke
     assert probe.process == "alive"
     assert probe.ownership == "foreign"
     assert probe.ready is False
-    assert probe.issues == ("runtime_pid_reused", "runtime_port_in_use_unknown")
+    assert probe.issues == ("web_pid_reused", "web_port_in_use_unknown")
 
 
-@pytest.mark.parametrize("colliding_port", ["13081", "prefix-3081-suffix"])
+@pytest.mark.parametrize("colliding_port", ["18088", "prefix-8088-suffix"])
 def test_probe_rejects_numeric_and_embedded_signature_token_collisions(
     manager, monkeypatch, colliding_port
 ):
-    process, state_path = _valid_state(manager, "runtime")
+    process, state_path = _valid_state(manager, "web")
     state = json.loads(state_path.read_text(encoding="utf-8"))
     argv = tuple(
         colliding_port if item == str(process.port) else item for item in process.signature
@@ -2851,7 +2187,7 @@ def test_probe_rejects_numeric_and_embedded_signature_token_collisions(
 
     assert probe.ownership == "foreign"
     assert probe.ready is False
-    assert "runtime_pid_foreign" in probe.issues
+    assert "web_pid_foreign" in probe.issues
 
 
 def test_probe_owns_exact_spaced_signature_tokens(manager, tmp_path, monkeypatch):
@@ -2861,7 +2197,6 @@ def test_probe_owns_exact_spaced_signature_tokens(manager, tmp_path, monkeypatch
     spaced = WebServiceManager(
         project_root=project_root,
         data_root=data_root,
-        runtime_source=manager.runtime_source,
         python=manager.python,
         node=manager.node,
     )
@@ -2891,7 +2226,7 @@ def test_probe_owns_exact_spaced_signature_tokens(manager, tmp_path, monkeypatch
 
 
 def test_probe_requires_owned_pid_to_be_the_exact_listener(manager, monkeypatch):
-    process, state_path = _valid_state(manager, "runtime")
+    process, state_path = _valid_state(manager, "web")
     state = json.loads(state_path.read_text(encoding="utf-8"))
     monkeypatch.setattr(
         service_manager_module,
@@ -2914,11 +2249,11 @@ def test_probe_requires_owned_pid_to_be_the_exact_listener(manager, monkeypatch)
     assert probe.process == "alive"
     assert probe.ownership == "foreign"
     assert probe.ready is False
-    assert probe.issues == ("runtime_port_owner_mismatch",)
+    assert probe.issues == ("web_port_owner_mismatch",)
 
 
 def test_probe_listener_failure_preserves_process_facts_as_unknown(manager, monkeypatch):
-    process, state_path = _valid_state(manager, "runtime")
+    process, state_path = _valid_state(manager, "web")
     state = json.loads(state_path.read_text(encoding="utf-8"))
     monkeypatch.setattr(
         service_manager_module,
@@ -2938,12 +2273,12 @@ def test_probe_listener_failure_preserves_process_facts_as_unknown(manager, monk
     assert probe.ownership == "unknown"
     assert probe.port_state == "unknown"
     assert probe.protocol == "not_run"
-    assert probe.issues == ("runtime_listener_probe_failed",)
+    assert probe.issues == ("web_listener_probe_failed",)
 
 
 @pytest.mark.parametrize("stage", ["state", "process", "listener", "protocol"])
 def test_probe_stage_errors_preserve_already_observed_facts(manager, monkeypatch, stage):
-    process, state_path = _valid_state(manager, "runtime")
+    process, state_path = _valid_state(manager, "web")
     state = json.loads(state_path.read_text(encoding="utf-8"))
     if stage == "state":
         monkeypatch.setattr(
@@ -2996,16 +2331,12 @@ def test_probe_stage_errors_preserve_already_observed_facts(manager, monkeypatch
         assert probe.port_state == "listening"
         assert probe.protocol == "failed"
     assert probe.ready is False
-    assert any(issue.startswith("runtime_") for issue in probe.issues)
+    assert any(issue.startswith("web_") for issue in probe.issues)
 
 
-def test_status_keeps_other_service_when_one_probe_stage_errors(manager, monkeypatch):
-    original = manager._probe_state
-
-    def state_probe(process):
-        if process.role == "runtime":
-            raise OSError("private detail")
-        return original(process)
+def test_status_reports_safe_issue_when_state_probe_errors(manager, monkeypatch):
+    def state_probe(_process):
+        raise OSError("private detail")
 
     monkeypatch.setattr(manager, "_probe_state", state_probe)
     monkeypatch.setattr(
@@ -3014,10 +2345,8 @@ def test_status_keeps_other_service_when_one_probe_stage_errors(manager, monkeyp
 
     status = manager.status()
 
-    assert status["services"]["runtime"]["state"] == "invalid"
-    assert status["services"]["runtime"]["issues"] == ["runtime_state_probe_failed"]
-    assert status["services"]["web"]["state"] == "missing"
-    assert status["services"]["web"]["issues"] == []
+    assert status["services"]["web"]["state"] == "invalid"
+    assert status["services"]["web"]["issues"] == ["web_state_probe_failed"]
     assert "private detail" not in json.dumps(status)
 
 
@@ -3034,26 +2363,26 @@ def test_status_keeps_other_service_when_one_probe_stage_errors(manager, monkeyp
             ),
             "alive",
             "foreign",
-            "runtime_pid_foreign",
+            "web_pid_foreign",
         ),
         (
             ProcessFact("alive", None, None),
             "inaccessible",
             "unknown",
-            "runtime_process_inaccessible",
+            "web_process_inaccessible",
         ),
         (
             ProcessFact("inaccessible", None, "process_access_denied"),
             "inaccessible",
             "unknown",
-            "runtime_process_inaccessible",
+            "web_process_inaccessible",
         ),
     ],
 )
 def test_probe_distinguishes_foreign_and_unknown_processes(
     manager, monkeypatch, process_fact, expected_process, ownership, issue
 ):
-    process, _state_path = _valid_state(manager, "runtime")
+    process, _state_path = _valid_state(manager, "web")
     monkeypatch.setattr(service_manager_module, "probe_process", lambda _pid: process_fact)
     monkeypatch.setattr(
         service_manager_module, "listener_pids", lambda _port: ListenerFact("closed", (), None)
@@ -3081,7 +2410,7 @@ def test_probe_listener_without_owned_service_is_not_ready(manager, monkeypatch)
     assert probe.port_state == "listening"
     assert probe.protocol == "not_run"
     assert probe.ready is False
-    assert probe.issues == ("runtime_port_in_use_unknown",)
+    assert probe.issues == ("web_port_in_use_unknown",)
 
 
 @pytest.mark.parametrize(
@@ -3094,7 +2423,7 @@ def test_probe_listener_without_owned_service_is_not_ready(manager, monkeypatch)
         lambda state: json.dumps({**state, "signature": ["wrong"]}),
         lambda state: json.dumps({**state, "project_root": "/wrong"}),
         lambda state: json.dumps({**state, "data_root": "/wrong"}),
-        lambda state: json.dumps({**state, "role": "web"}),
+        lambda state: json.dumps({**state, "role": "runtime"}),
         lambda state: json.dumps({**state, "port": 9999}),
         lambda state: json.dumps({**state, "started_at": 10**500}),
         lambda state: "[" * 1100 + "0" + "]" * 1100,
@@ -3116,7 +2445,7 @@ def test_probe_listener_without_owned_service_is_not_ready(manager, monkeypatch)
     ],
 )
 def test_probe_rejects_adversarial_state_without_throwing_or_mutating(manager, monkeypatch, mutate):
-    process, state_path = _valid_state(manager, "runtime")
+    process, state_path = _valid_state(manager, "web")
     state = json.loads(state_path.read_text(encoding="utf-8"))
     state_path.write_text(mutate(state), encoding="utf-8")
     before = state_path.read_bytes()
@@ -3133,7 +2462,7 @@ def test_probe_rejects_adversarial_state_without_throwing_or_mutating(manager, m
     assert probe.state == "invalid"
     assert probe.process in {"inaccessible", "missing"}
     assert probe.ownership == "unknown"
-    assert probe.issues == ("runtime_state_invalid",)
+    assert probe.issues == ("web_state_invalid",)
     assert state_path.read_bytes() == before
 
 
@@ -3144,7 +2473,6 @@ import sys
 
 import app.research_web.service_manager
 
-assert "app.research_web.launch_runtime" not in sys.modules
 assert "app.research_web.capabilities.packages" not in sys.modules
 assert "app.research_web.mcp_runtime.routes" not in sys.modules
 """
@@ -3160,50 +2488,27 @@ assert "app.research_web.mcp_runtime.routes" not in sys.modules
     assert completed.returncode == 0, completed.stderr or completed.stdout
 
 
-def test_process_contract_uses_brand_neutral_runtime_and_fixed_ports(manager):
-    runtime, web = manager._processes()
-    assert runtime.port == 3081
+def test_process_contract_uses_brand_neutral_web_and_fixed_port(manager):
+    (web,) = manager._processes()
     assert web.port == 8088
-    assert "app.research_web.launch_runtime" in runtime.command
     assert "app.research_web.main:app" in web.command
-    assert runtime.signature == (
-        str(manager.runtime_source / "apps/cli/lib/bin.js"),
-        str(manager.data_root / "runtime/overlay.yml"),
-        "3081",
-    )
-    assert not any(part.startswith("af" + "_") for item in (runtime, web) for part in item.command)
+    assert not any(part.startswith("af" + "_") for part in web.command)
 
 
 def test_process_contract_supports_isolated_staging_ports(manager):
     staged = WebServiceManager(
         project_root=manager.project_root,
         data_root=manager.data_root,
-        runtime_source=manager.runtime_source,
         python=manager.python,
         node=manager.node,
         web_port=18088,
-        runtime_port=13081,
     )
 
-    runtime, web = staged._processes()
+    (web,) = staged._processes()
 
-    assert runtime.port == 13081
     assert web.port == 18088
-    assert runtime.command[runtime.command.index("--port") + 1] == "13081"
-    assert runtime.command[runtime.command.index("--datahub-url") + 1] == ("http://127.0.0.1:18088")
     assert web.command[-1] == "18088"
     assert staged.web_url == "http://127.0.0.1:18088/#/fingpt"
-
-
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS /tmp is a system alias")
-def test_runtime_signature_canonicalizes_system_alias_above_data_root():
-    with tempfile.TemporaryDirectory(prefix="rwb-signature-", dir="/var/tmp") as directory:
-        manager = WebServiceManager(data_root=Path(directory) / "research-web")
-        runtime, _web = manager._processes()
-
-        assert runtime.signature[1] == str(
-            (manager.data_root / "runtime" / "overlay.yml").resolve()
-        )
 
 
 def test_spawn_exports_the_exact_private_web_origin_for_mcp_callbacks(manager, monkeypatch):
@@ -3222,7 +2527,7 @@ def test_spawn_exports_the_exact_private_web_origin_for_mcp_callbacks(manager, m
     monkeypatch.setattr(manager, "_write_state", lambda *_args: None)
 
     manager._prepare_private_directories()
-    manager._spawn(manager._processes()[1])
+    manager._spawn(manager._processes()[0])
 
     assert captured["env"]["RESEARCH_WEB_INTERNAL_URL"] == "http://127.0.0.1:8088"
     assert "ALL_PROXY" not in captured["env"]
@@ -3256,7 +2561,7 @@ def test_spawn_state_write_failure_terminates_and_reaps_exact_posix_child(manage
     )
 
     with pytest.raises(ServiceManagerError) as captured:
-        manager._spawn(manager._processes()[1])
+        manager._spawn(manager._processes()[0])
 
     assert captured.value.code == "web_state_write_failed"
     assert signals == [(4321, signal.SIGTERM)]
@@ -3312,22 +2617,6 @@ def test_failed_spawn_cleanup_uses_exact_windows_child_handle(manager):
     manager._terminate_failed_spawn(Child(), platform_name="nt")
 
     assert events == ["terminate", "wait:2", "kill", "wait:2"]
-
-
-def test_default_runtime_source_is_project_private(tmp_path, monkeypatch):
-    monkeypatch.delenv("RESEARCH_DSH_SOURCE", raising=False)
-    data_root = tmp_path / ".research-workbench" / "research-web"
-    resolved = WebServiceManager(project_root=tmp_path, data_root=data_root)
-    assert (
-        resolved.runtime_source
-        == (
-            tmp_path
-            / ".research-workbench"
-            / "runtime"
-            / "dsh"
-            / service_manager_module.PINNED_COMMIT
-        ).resolve()
-    )
 
 
 def test_configured_node_binary_precedes_path_lookup(tmp_path, monkeypatch):
@@ -3504,14 +2793,14 @@ def test_posix_zombie_is_not_treated_as_a_live_owned_process(manager, monkeypatc
     assert manager._pid_exists(4321, platform_name="posix") is False
 
 
-def test_start_is_idempotent_and_waits_for_both_services(manager, monkeypatch):
+def test_start_is_idempotent_and_waits_for_web_service(manager, monkeypatch):
     monkeypatch.setattr(
         service_manager_module, "listener_pids", lambda port: ListenerFact("closed", (), None)
     )
     manager._prepare_private_directories()
     probes = {
-        role: _service_probe(
-            role,
+        "web": _service_probe(
+            "web",
             state="missing",
             process="missing",
             ownership="unknown",
@@ -3519,8 +2808,7 @@ def test_start_is_idempotent_and_waits_for_both_services(manager, monkeypatch):
             protocol="not_run",
             ready=False,
             pid=None,
-        )
-        for role in ("runtime", "web")
+        ),
     }
     spawned = []
     monkeypatch.setattr(manager, "_installation_diagnosis", lambda: {"ok": True, "issues": []})
@@ -3535,22 +2823,7 @@ def test_start_is_idempotent_and_waits_for_both_services(manager, monkeypatch):
     monkeypatch.setattr(manager, "_spawn", spawn)
     manager.start(open_browser=False)
     manager.start(open_browser=False)
-    assert spawned == ["runtime", "web"]
-
-
-def test_resident_fingpt_cannot_restart_outside_its_operator_context(manager, monkeypatch):
-    revision = "f" * 40
-    manifest = {"status": "installed", "code_commit": revision, "alphadesk_qa": True}
-    monkeypatch.setattr(manager, "_read_install_manifest", lambda: manifest)
-    monkeypatch.delenv("RESEARCH_RESIDENT_HOME", raising=False)
-    monkeypatch.delenv("RESEARCH_RESIDENT_REVISION", raising=False)
-    for operation in (manager.start, manager.restart):
-        with pytest.raises(ServiceManagerError) as error:
-            operation(open_browser=False)
-        assert error.value.code == "resident_qa_operator_required"
-    monkeypatch.setenv("RESEARCH_RESIDENT_HOME", str(manager.data_root.parent / "resident"))
-    monkeypatch.setenv("RESEARCH_RESIDENT_REVISION", revision)
-    manager._require_resident_qa_operator(manifest)
+    assert spawned == ["web"]
 
 
 def test_start_fails_fast_when_web_installation_is_not_ready(manager, monkeypatch):
@@ -3567,8 +2840,6 @@ def test_start_fails_fast_when_web_installation_is_not_ready(manager, monkeypatc
             "web_lock_sha256": lock_sha,
             "cjpy_version": service_manager_module.CJPY_VERSION,
             "cjpy_sha256": service_manager_module.CJPY_SHA256,
-            "dsh_commit": service_manager_module.PINNED_COMMIT,
-            "dsh_closure_sha256": "closure-ok",
         },
     )
     monkeypatch.setattr(
@@ -3576,22 +2847,7 @@ def test_start_fails_fast_when_web_installation_is_not_ready(manager, monkeypatc
         "_installed_package_versions",
         lambda: {"cjpy": None, "requests": "2.33.0", "urllib3": "2.5.0"},
     )
-    monkeypatch.setattr(
-        manager,
-        "_dsh_build_status",
-        lambda: {
-            "commit": service_manager_module.PINNED_COMMIT,
-            "closure_sha256": "closure-ok",
-            "closure_files": 11084,
-            "ready": True,
-        },
-    )
     monkeypatch.setattr(manager, "_executable_version", lambda _path: "safe-version")
-    monkeypatch.setattr(
-        manager,
-        "_runtime_healthy",
-        lambda: pytest.fail("installation preflight must not contact Runtime"),
-    )
     monkeypatch.setattr(
         manager,
         "_web_healthy",
@@ -3620,8 +2876,8 @@ def test_start_rolls_back_only_new_processes(manager, monkeypatch):
     )
     manager._prepare_private_directories()
     probes = {
-        role: _service_probe(
-            role,
+        "web": _service_probe(
+            "web",
             state="missing",
             process="missing",
             ownership="unknown",
@@ -3629,8 +2885,7 @@ def test_start_rolls_back_only_new_processes(manager, monkeypatch):
             protocol="not_run",
             ready=False,
             pid=None,
-        )
-        for role in ("runtime", "web")
+        ),
     }
     stopped: list[str] = []
     monkeypatch.setattr(
@@ -3638,7 +2893,7 @@ def test_start_rolls_back_only_new_processes(manager, monkeypatch):
         "probe_process",
         lambda pid: (
             ProcessFact("missing", None, None)
-            if len(stopped) == 2
+            if len(stopped) == 1
             else ProcessFact("alive", None, None, ("fixture-child",), 123.0)
         ),
     )
@@ -3647,9 +2902,7 @@ def test_start_rolls_back_only_new_processes(manager, monkeypatch):
     monkeypatch.setattr(manager, "_spawn", lambda _process: 123)
 
     def wait_for_ready(process, pid, *, timeout):
-        if process.role == "web":
-            raise ServiceManagerError("Web timeout", code="web_health_timeout", role="web")
-        return _service_probe(process.role, pid=pid)
+        raise ServiceManagerError("Web timeout", code="web_health_timeout", role="web")
 
     monkeypatch.setattr(manager, "_wait_for_ready", wait_for_ready)
     monkeypatch.setattr(
@@ -3660,7 +2913,7 @@ def test_start_rolls_back_only_new_processes(manager, monkeypatch):
     with pytest.raises(ServiceManagerError) as captured:
         manager.start(open_browser=False)
     assert captured.value.code == "web_health_timeout"
-    assert stopped == ["web", "runtime"]
+    assert stopped == ["web"]
 
 
 def test_restart_refuses_active_research_without_force(manager, monkeypatch):
@@ -3669,67 +2922,12 @@ def test_restart_refuses_active_research_without_force(manager, monkeypatch):
     monkeypatch.setattr(
         manager,
         "_service_probes",
-        lambda: (_service_probe("runtime", pid=123), _service_probe("web", pid=456)),
+        lambda: (_service_probe("web", pid=456),),
     )
-    monkeypatch.setattr(manager, "_active_research_read_only", lambda _probe: ["session-1"])
-    with pytest.raises(ServiceManagerError, match="活动研究"):
+    monkeypatch.setattr(manager, "_web_research_active_read_only", lambda _probe: True)
+    with pytest.raises(ServiceManagerError) as captured:
         manager.restart(force=False, open_browser=False)
-
-
-def test_restart_runtime_keeps_web_online_and_waits_for_owned_runtime(manager, monkeypatch):
-    manager._prepare_private_directories()
-    runtime, web = manager._processes()
-    probes = {
-        "runtime": _service_probe("runtime", pid=101),
-        "web": _service_probe("web", pid=202),
-    }
-    stopped: list[str] = []
-    spawned: list[str] = []
-
-    monkeypatch.setattr(manager, "_installation_diagnosis", lambda: {"ok": True, "issues": []})
-    monkeypatch.setattr(manager, "_probe_service", lambda process: probes[process.role])
-    monkeypatch.setattr(manager, "_active_research_read_only", lambda _probe: [])
-
-    def stop_one(process, _probe):
-        stopped.append(process.role)
-        probes[process.role] = _service_probe(
-            process.role,
-            state="missing",
-            process="missing",
-            ownership="unknown",
-            port_state="closed",
-            protocol="not_run",
-            ready=False,
-            pid=None,
-        )
-        return True
-
-    def spawn(process):
-        spawned.append(process.role)
-        probes[process.role] = _service_probe(process.role, pid=303)
-        return 303
-
-    monkeypatch.setattr(manager, "_stop_owned_probe", stop_one)
-    monkeypatch.setattr(manager, "_spawn", spawn)
-
-    result = manager.restart_runtime(force=False)
-
-    assert stopped == [runtime.role]
-    assert spawned == [runtime.role]
-    assert probes[web.role].pid == 202
-    assert result == {"running": True, "healthy": True, "pid": 303, "port": 3081}
-
-
-def test_restart_runtime_refuses_active_research_without_force(manager, monkeypatch):
-    manager._prepare_private_directories()
-    monkeypatch.setattr(manager, "_installation_diagnosis", lambda: {"ok": True, "issues": []})
-    monkeypatch.setattr(
-        manager, "_probe_service", lambda process: _service_probe(process.role, pid=123)
-    )
-    monkeypatch.setattr(manager, "_active_research_read_only", lambda _probe: ["session-1"])
-
-    with pytest.raises(ServiceManagerError, match="活动研究"):
-        manager.restart_runtime(force=False)
+    assert captured.value.code == "active_research"
 
 
 def test_stop_never_targets_unowned_process(manager, monkeypatch):
@@ -3755,7 +2953,7 @@ def test_stop_never_targets_unowned_process(manager, monkeypatch):
 
 
 def test_stop_waits_for_dead_pid_listener_to_close(manager, monkeypatch):
-    web = manager._processes()[1]
+    web = manager._processes()[0]
     initial = _service_probe("web", pid=202)
     transition = _service_probe(
         "web",
@@ -3794,7 +2992,7 @@ def test_stop_waits_for_dead_pid_listener_to_close(manager, monkeypatch):
 def test_stop_waits_for_verified_pid_when_listener_probe_is_temporarily_unknown(
     manager, monkeypatch
 ):
-    web = manager._processes()[1]
+    web = manager._processes()[0]
     initial = _service_probe("web", pid=202)
     pending = _service_probe(
         "web",
@@ -3825,7 +3023,7 @@ def test_stop_waits_for_verified_pid_when_listener_probe_is_temporarily_unknown(
 
 
 def test_stop_waits_for_unreadable_signalled_pid_without_force_kill(manager, monkeypatch):
-    web = manager._processes()[1]
+    web = manager._processes()[0]
     initial = _service_probe("web", pid=202)
     pending = _service_probe(
         "web",
@@ -3871,7 +3069,7 @@ def test_stop_waits_for_unreadable_signalled_pid_without_force_kill(manager, mon
 
 
 def test_stop_transition_rejects_foreign_listener(manager, monkeypatch):
-    web = manager._processes()[1]
+    web = manager._processes()[0]
     stale = _service_probe(
         "web",
         state="stale",
@@ -3895,19 +3093,6 @@ def test_status_formatter_is_concise():
     value = {
         "url": "http://127.0.0.1:8088/#/fingpt",
         "services": {
-            "runtime": {
-                "state": "valid",
-                "process": "alive",
-                "ownership": "owned",
-                "port_state": "listening",
-                "protocol": "passed",
-                "ready": True,
-                "running": True,
-                "healthy": True,
-                "pid": 10,
-                "port": 3081,
-                "issues": [],
-            },
             "web": {
                 "state": "missing",
                 "process": "missing",
@@ -3924,11 +3109,10 @@ def test_status_formatter_is_concise():
         },
     }
     rendered = format_status(value)
-    assert "runtime: healthy" in rendered
     assert "web: stopped" in rendered
-    assert "state=valid" in rendered
-    assert "ownership=owned" in rendered
-    assert "protocol=passed" in rendered
+    assert "state=missing" in rendered
+    assert "ownership=unknown" in rendered
+    assert "protocol=not_run" in rendered
     assert "web_state_missing" in rendered
     assert "8088/#/fingpt" in rendered
 
@@ -3961,8 +3145,6 @@ def test_doctor_output_is_safe_and_reports_the_installation_contract(manager, mo
                 "web_lock_sha256": lock_sha,
                 "cjpy_version": "0.5.2",
                 "cjpy_sha256": "d8c6820a718ae5f79061b54815473dd3ecd3be73cd808634fbac5bc1c385bd94",
-                "dsh_commit": service_manager_module.PINNED_COMMIT,
-                "dsh_closure_sha256": "closure-ok",
                 "CJ_KEY": "must-never-escape",
             }
         ),
@@ -3980,42 +3162,14 @@ def test_doctor_output_is_safe_and_reports_the_installation_contract(manager, mo
     )
     monkeypatch.setattr(
         manager,
-        "_dsh_build_status",
-        lambda: {
-            "commit": service_manager_module.PINNED_COMMIT,
-            "closure_sha256": "closure-ok",
-            "closure_files": 11084,
-            "ready": True,
-        },
-    )
-    monkeypatch.setattr(
-        manager,
         "_service_probes",
         lambda: (
-            ServiceProbe(
-                "runtime", 3081, "valid", "alive", "owned", "listening", "passed", True, 111, ()
-            ),
             ServiceProbe(
                 "web", 8088, "valid", "alive", "owned", "listening", "passed", True, 222, ()
             ),
         ),
     )
-    runtime_lock = manager.data_root / "runtime" / "build-lock.json"
-    # The installer protects data; the legacy runtime parent may remain 0755.
     manager.data_root.mkdir(parents=True, mode=0o700)
-    runtime_lock.parent.mkdir(parents=True)
-    runtime_lock.write_text(
-        json.dumps(
-            {
-                "source_commit": service_manager_module.PINNED_COMMIT,
-                "closure_sha256": "closure-ok",
-                "closure_files": 11084,
-                "mode": "build",
-            }
-        ),
-        encoding="utf-8",
-    )
-    runtime_lock.chmod(0o600)
 
     report = manager.doctor()
     serialized = json.dumps(report, ensure_ascii=False)
@@ -4027,10 +3181,17 @@ def test_doctor_output_is_safe_and_reports_the_installation_contract(manager, mo
     assert report["installation_ok"] is True
     assert report["product_ready"] is True
     assert report["model_ready"] is False
+    assert set(report["services"]) == {"web"}
     assert report["services"]["web"]["port"] == 8088
     assert report["services"]["web"]["running"] is True
     assert report["services"]["web"]["healthy"] is True
     assert "log" not in report["services"]["web"]
+    assert {
+        "status",
+        "non_blocking",
+        "ready_count",
+        "ready_providers",
+    } <= set(report["external_harnesses"])
     assert str(manager.project_root) not in serialized
     assert "must-never-escape" not in serialized
     rendered = format_doctor_status(report)
@@ -4038,178 +3199,7 @@ def test_doctor_output_is_safe_and_reports_the_installation_contract(manager, mo
     assert "Product: ready" in rendered
     assert "Model: not ready" in rendered
     assert "CJPY: 0.5.2" in rendered
-    assert "DSH: ready" in rendered
-
-    runtime_lock.write_text(
-        json.dumps(
-            {
-                "source_commit": service_manager_module.PINNED_COMMIT,
-                "closure_sha256": "stale-closure",
-                "closure_files": 11084,
-                "mode": "build",
-            }
-        ),
-        encoding="utf-8",
-    )
-    stale = manager.doctor()
-    assert stale["ok"] is False
-    assert "dsh_runtime_lock_mismatch" in stale["issues"]
-
-
-def test_dsh_build_status_uses_the_private_install_attestation(manager, monkeypatch):
-    monkeypatch.setattr(
-        service_manager_module.subprocess,
-        "check_output",
-        lambda *_args, **_kwargs: service_manager_module.PINNED_COMMIT,
-    )
-    monkeypatch.setattr(
-        service_manager_module,
-        "calculate_build_closure",
-        lambda _source: ("local-closure", 11084),
-    )
-    monkeypatch.setattr(
-        manager,
-        "_read_install_manifest",
-        lambda: {
-            "schema_version": 1,
-            "dsh_commit": service_manager_module.PINNED_COMMIT,
-            "dsh_closure_sha256": "local-closure",
-            "dsh_closure_files": 11084,
-        },
-    )
-    (manager.runtime_source / "apps" / "cli" / "lib").mkdir(parents=True)
-    (manager.runtime_source / "apps" / "cli" / "lib" / "bin.js").touch()
-
-    assert manager._dsh_build_status()["ready"] is True
-
-    monkeypatch.setattr(
-        service_manager_module,
-        "calculate_build_closure",
-        lambda _source: ("tampered-closure", 11084),
-    )
-    assert manager._dsh_build_status()["ready"] is False
-
-
-@pytest.mark.skipif(os.name == "nt", reason="symlink creation is not guaranteed on Windows CI")
-def test_runtime_build_lock_reader_rejects_a_linked_runtime_directory(manager):
-    manager._prepare_private_directories()
-    external = manager.project_root / "external-runtime"
-    external.mkdir()
-    (external / "build-lock.json").write_text(
-        json.dumps(
-            {
-                "source_commit": service_manager_module.PINNED_COMMIT,
-                "closure_sha256": "closure-ok",
-                "closure_files": 11084,
-                "mode": "build",
-            }
-        ),
-        encoding="utf-8",
-    )
-    (manager.data_root / "runtime").symlink_to(external, target_is_directory=True)
-
-    assert (
-        manager._runtime_build_lock_matches(
-            {"closure_sha256": "closure-ok", "closure_files": 11084}
-        )
-        is False
-    )
-
-
-@pytest.mark.skipif(os.name == "nt", reason="symlink creation is not guaranteed on Windows CI")
-def test_runtime_build_lock_reader_rejects_a_linked_data_parent(manager):
-    external_parent = manager.project_root / "external-data"
-    runtime = external_parent / manager.data_root.name / "runtime"
-    runtime.mkdir(parents=True)
-    lock = runtime / "build-lock.json"
-    lock.write_text(
-        json.dumps(
-            {
-                "source_commit": service_manager_module.PINNED_COMMIT,
-                "closure_sha256": "closure-ok",
-                "closure_files": 11084,
-                "mode": "build",
-            }
-        ),
-        encoding="utf-8",
-    )
-    lock.chmod(0o600)
-    manager.data_root.parent.rmdir()
-    manager.data_root.parent.symlink_to(external_parent, target_is_directory=True)
-
-    assert (
-        manager._runtime_build_lock_matches(
-            {"closure_sha256": "closure-ok", "closure_files": 11084}
-        )
-        is False
-    )
-
-
-@pytest.mark.skipif(os.name == "nt", reason="symlink creation is not guaranteed on Windows CI")
-def test_runtime_build_lock_reader_rejects_a_preexisting_data_parent_alias(tmp_path):
-    external_parent = tmp_path / "external-data"
-    runtime = external_parent / "research-web" / "runtime"
-    runtime.mkdir(parents=True)
-    lock = runtime / "build-lock.json"
-    lock.write_text(
-        json.dumps(
-            {
-                "source_commit": service_manager_module.PINNED_COMMIT,
-                "closure_sha256": "closure-ok",
-                "closure_files": 11084,
-                "mode": "build",
-            }
-        ),
-        encoding="utf-8",
-    )
-    lock.chmod(0o600)
-    alias = tmp_path / "data-alias"
-    alias.symlink_to(external_parent, target_is_directory=True)
-    source = tmp_path / "dsh"
-    source.mkdir()
-    python = tmp_path / "python"
-    python.touch()
-    node = tmp_path / "node"
-    node.touch()
-    manager = WebServiceManager(
-        project_root=tmp_path,
-        data_root=alias / "research-web",
-        runtime_source=source,
-        python=str(python),
-        node=str(node),
-    )
-
-    assert (
-        manager._runtime_build_lock_matches(
-            {"closure_sha256": "closure-ok", "closure_files": 11084}
-        )
-        is False
-    )
-
-
-def test_runtime_build_lock_reader_requires_an_integer_file_count(manager):
-    manager._prepare_private_directories()
-    runtime = manager.data_root / "runtime"
-    runtime.mkdir()
-    (runtime / "build-lock.json").write_text(
-        json.dumps(
-            {
-                "source_commit": service_manager_module.PINNED_COMMIT,
-                "closure_sha256": "closure-ok",
-                "closure_files": 11084.0,
-                "mode": "build",
-            }
-        ),
-        encoding="utf-8",
-    )
-    (runtime / "build-lock.json").chmod(0o600)
-
-    assert (
-        manager._runtime_build_lock_matches(
-            {"closure_sha256": "closure-ok", "closure_files": 11084}
-        )
-        is False
-    )
+    assert "External harnesses:" in rendered
 
 
 def test_package_version_probe_preserves_present_packages_when_one_is_missing(manager, monkeypatch):
@@ -4226,222 +3216,6 @@ def test_package_version_probe_preserves_present_packages_when_one_is_missing(ma
         "requests": "2.34.2",
         "urllib3": "2.8.0",
     }
-
-
-def test_runtime_health_exchanges_cookie_and_writes_private_auth(manager, monkeypatch):
-    manager._prepare_private_directories()
-    (manager.runtime_source / "package.json").write_text(
-        json.dumps({"version": "0.1.3-alpha.2"}), encoding="utf-8"
-    )
-    monkeypatch.setattr(manager, "_runtime_launch_token", lambda: "t" * 43)
-    monkeypatch.setattr(manager, "_exchange_runtime_cookie", lambda token: "dsh-auth-test=value")
-    requests = []
-
-    def request(port, method, path, payload=None, extra_headers=None):
-        requests.append((port, method, path, payload, extra_headers))
-        return {
-            "type": "server-response",
-            "rpcId": payload["rpcId"],
-            "result": {"ok": True, "value": {"items": []}},
-        }
-
-    monkeypatch.setattr(manager, "_json_request", request)
-
-    assert manager._runtime_healthy() is True
-    auth_path = manager._runtime_auth_path()
-    assert auth_path.stat().st_mode & 0o777 == 0o600
-    auth = json.loads(auth_path.read_text(encoding="utf-8"))
-    assert auth["cookie"] == "dsh-auth-test=value"
-    assert auth["authority"] == "127.0.0.1:3081"
-    assert requests[0][0:3] == (3081, "POST", "/api/session/list")
-    assert requests[0][3]["payload"] == {"args": {"_request": {}}}
-    assert requests[0][4] == {"Cookie": "dsh-auth-test=value"}
-
-
-def test_runtime_sessions_returns_authoritative_session_list(manager, monkeypatch):
-    monkeypatch.setattr(
-        manager,
-        "_read_runtime_auth",
-        lambda: {"cookie": "dsh-auth-test=value"},
-    )
-    requests = []
-
-    def request(port, method, path, payload=None, extra_headers=None):
-        requests.append((port, method, path, payload, extra_headers))
-        return {
-            "type": "server-response",
-            "rpcId": payload["rpcId"],
-            "result": {
-                "ok": True,
-                "value": {
-                    "items": [
-                        {"sessionId": "idle-parent", "running": False},
-                        {"sessionId": "running-child", "running": True},
-                    ]
-                },
-            },
-        }
-
-    monkeypatch.setattr(manager, "_json_request", request)
-
-    assert manager._runtime_sessions() == [
-        {"sessionId": "idle-parent", "running": False},
-        {"sessionId": "running-child", "running": True},
-    ]
-    assert requests[0][0:3] == (3081, "POST", "/api/session/list")
-    assert requests[0][3]["type"] == "client-request"
-    assert requests[0][3]["method"] == "session/list"
-    assert requests[0][3]["payload"] == {"args": {"_request": {}}}
-    assert requests[0][4] == {"Cookie": "dsh-auth-test=value"}
-
-
-@pytest.mark.parametrize(
-    "response",
-    [
-        {
-            "type": "client-response",
-            "rpcId": None,
-            "result": {"ok": True, "value": {"items": []}},
-        },
-        {
-            "type": "server-response",
-            "rpcId": "mismatched",
-            "result": {"ok": True, "value": {"items": []}},
-        },
-        {
-            "type": "server-response",
-            "rpcId": None,
-            "result": {"ok": False, "value": {"items": []}},
-        },
-        {"type": "server-response", "rpcId": None, "result": []},
-        {
-            "type": "server-response",
-            "rpcId": None,
-            "result": {"ok": True},
-        },
-        {
-            "type": "server-response",
-            "rpcId": None,
-            "result": {"ok": True, "value": []},
-        },
-        {
-            "type": "server-response",
-            "rpcId": None,
-            "result": {"ok": True, "value": {}},
-        },
-        {
-            "type": "server-response",
-            "rpcId": None,
-            "result": {"ok": True, "value": {"items": {}}},
-        },
-    ],
-)
-def test_runtime_sessions_rejects_invalid_protocol_response(manager, monkeypatch, response):
-    monkeypatch.setattr(
-        manager,
-        "_read_runtime_auth",
-        lambda: {"cookie": "dsh-auth-test=value"},
-    )
-
-    def request(_port, _method, _path, payload=None, _extra_headers=None):
-        value = dict(response)
-        if value.get("rpcId") is None:
-            value["rpcId"] = payload["rpcId"]
-        return value
-
-    monkeypatch.setattr(manager, "_json_request", request)
-
-    with pytest.raises(ServiceManagerError, match="DSH 会话状态响应无效"):
-        manager._runtime_sessions()
-    assert manager._runtime_healthy() is False
-    with pytest.raises(ServiceManagerError) as captured:
-        manager._active_research()
-    assert str(captured.value) == "无法核对活动研究；未执行重启，可显式使用 --force"
-
-
-@pytest.mark.parametrize(
-    "items",
-    [
-        [None],
-        [{}],
-        [{"sessionId": "", "running": False}],
-        [{"sessionId": "x", "running": "yes"}],
-    ],
-)
-def test_runtime_sessions_rejects_invalid_session_items(manager, monkeypatch, items):
-    monkeypatch.setattr(
-        manager,
-        "_read_runtime_auth",
-        lambda: {"cookie": "dsh-auth-test=value"},
-    )
-
-    def request(_port, _method, _path, payload=None, _extra_headers=None):
-        return {
-            "type": "server-response",
-            "rpcId": payload["rpcId"],
-            "result": {"ok": True, "value": {"items": items}},
-        }
-
-    monkeypatch.setattr(manager, "_json_request", request)
-
-    with pytest.raises(ServiceManagerError, match="DSH 会话状态响应无效"):
-        manager._runtime_sessions()
-    assert manager._runtime_healthy() is False
-    with pytest.raises(ServiceManagerError) as captured:
-        manager._active_research()
-    assert str(captured.value) == "无法核对活动研究；未执行重启，可显式使用 --force"
-
-
-def test_runtime_sessions_fails_closed_when_auth_is_unavailable(manager, monkeypatch):
-    monkeypatch.setattr(manager, "_read_runtime_auth", lambda: None)
-    monkeypatch.setattr(manager, "_runtime_launch_token", lambda: None)
-    monkeypatch.setattr(
-        manager,
-        "_json_request",
-        lambda *_args, **_kwargs: pytest.fail("request must not run without auth"),
-    )
-
-    with pytest.raises(ServiceManagerError, match="DSH 认证不可用"):
-        manager._runtime_sessions()
-
-
-@pytest.mark.parametrize(
-    "package_content",
-    [None, b"{", b"{}", b"[]", b"\xff"],
-    ids=["missing", "malformed-json", "missing-version", "wrong-type", "invalid-utf8"],
-)
-def test_runtime_auth_regeneration_fails_closed_for_invalid_package_metadata(
-    manager, monkeypatch, package_content
-):
-    manager._prepare_private_directories()
-    if package_content is not None:
-        (manager.runtime_source / "package.json").write_bytes(package_content)
-    monkeypatch.setattr(manager, "_runtime_launch_token", lambda: "t" * 43)
-    monkeypatch.setattr(manager, "_exchange_runtime_cookie", lambda _token: "dsh-auth-test=value")
-
-    assert manager._runtime_healthy() is False
-    with pytest.raises(ServiceManagerError) as captured:
-        manager._active_research()
-    assert str(captured.value) == "无法核对活动研究；未执行重启，可显式使用 --force"
-
-
-def test_runtime_auth_regeneration_fails_closed_when_tempfile_creation_fails(manager, monkeypatch):
-    manager._prepare_private_directories()
-    (manager.runtime_source / "package.json").write_text(
-        json.dumps({"version": "0.1.3-alpha.2"}), encoding="utf-8"
-    )
-    monkeypatch.setattr(manager, "_runtime_launch_token", lambda: "t" * 43)
-    monkeypatch.setattr(manager, "_exchange_runtime_cookie", lambda _token: "dsh-auth-test=value")
-
-    def fail_mkstemp(*_args, **_kwargs):
-        raise OSError("tempfile unavailable")
-
-    monkeypatch.setattr(service_manager_module.tempfile, "mkstemp", fail_mkstemp)
-
-    assert manager._runtime_healthy() is False
-    with pytest.raises(ServiceManagerError) as captured:
-        manager._active_research()
-    assert str(captured.value) == "无法核对活动研究；未执行重启，可显式使用 --force"
 
 
 class _FakeHttpResponse:
@@ -4898,13 +3672,13 @@ def virtual_native_listener_facts(monkeypatch, request):
     ["closed", "unknown", "listening_inaccessible"],
     indirect=True,
 )
-def test_start_waits_for_runtime_readiness_before_web_spawn_and_browser(
+def test_start_waits_for_web_readiness_before_browser(
     manager, monkeypatch, virtual_native_listener_facts
 ):
     processes = {process.role: process for process in manager._processes()}
     probes = {
-        role: _service_probe(
-            role,
+        "web": _service_probe(
+            "web",
             state="missing",
             process="missing",
             ownership="unknown",
@@ -4912,8 +3686,7 @@ def test_start_waits_for_runtime_readiness_before_web_spawn_and_browser(
             protocol="not_run",
             ready=False,
             pid=None,
-        )
-        for role in ("runtime", "web")
+        ),
     }
     events = []
     monkeypatch.setattr(manager, "_installation_diagnosis", lambda: {"ok": True, "issues": []})
@@ -4921,11 +3694,7 @@ def test_start_waits_for_runtime_readiness_before_web_spawn_and_browser(
 
     def spawn_and_wait(process):
         events.append(f"spawn:{process.role}")
-        if process.role == "web":
-            assert probes["runtime"].ready is True
-        probes[process.role] = _service_probe(
-            process.role, pid=101 if process.role == "runtime" else 202
-        )
+        probes[process.role] = _service_probe(process.role, pid=202)
         events.append(f"ready:{process.role}")
         return probes[process.role].pid
 
@@ -4974,14 +3743,12 @@ def test_start_waits_for_runtime_readiness_before_web_spawn_and_browser(
 
     assert result["product_ready"] is True
     assert events == [
-        "spawn:runtime",
-        "ready:runtime",
         "spawn:web",
         "ready:web",
         "status:final",
         f"browser:{manager.web_url}",
     ]
-    assert processes["runtime"].role == "runtime"
+    assert processes["web"].role == "web"
 
 
 @pytest.mark.parametrize(
@@ -4998,8 +3765,8 @@ def test_browser_open_failure_is_a_nonblocking_warning_without_rollback(
     manager, monkeypatch, browser_result
 ):
     probes = {
-        role: _service_probe(
-            role,
+        "web": _service_probe(
+            "web",
             state="missing",
             process="missing",
             ownership="unknown",
@@ -5007,8 +3774,7 @@ def test_browser_open_failure_is_a_nonblocking_warning_without_rollback(
             protocol="not_run",
             ready=False,
             pid=None,
-        )
-        for role in ("runtime", "web")
+        ),
     }
     spawned = []
     monkeypatch.setattr(
@@ -5018,7 +3784,7 @@ def test_browser_open_failure_is_a_nonblocking_warning_without_rollback(
     )
 
     def spawn_and_wait(process):
-        pid = 101 if process.role == "runtime" else 202
+        pid = 202
         spawned.append((process.role, pid))
         probes[process.role] = _service_probe(process.role, pid=pid)
         return pid
@@ -5053,7 +3819,7 @@ def test_browser_open_failure_is_a_nonblocking_warning_without_rollback(
     assert result["product_ready"] is True
     assert result["warnings"] == ["browser_open_failed"]
     assert result["url"] == manager.web_url
-    assert spawned == [("runtime", 101), ("web", 202)]
+    assert spawned == [("web", 202)]
 
 
 def test_no_open_never_calls_browser_and_adds_no_warning(manager, monkeypatch):
@@ -5393,105 +4159,6 @@ def test_status_formatter_prints_warnings_and_copyable_url():
     assert "url: http://127.0.0.1:8088/#/fingpt" in rendered
 
 
-def test_runtime_auth_regeneration_preserves_service_manager_fail_closed_contract(
-    manager, monkeypatch
-):
-    monkeypatch.setattr(manager, "_read_runtime_auth", lambda: None)
-    monkeypatch.setattr(manager, "_runtime_launch_token", lambda: "t" * 43)
-    monkeypatch.setattr(manager, "_exchange_runtime_cookie", lambda _token: "dsh-auth-test=value")
-
-    def fail_write(_cookie):
-        raise ServiceManagerError("无法写入 DSH 认证控制文件")
-
-    monkeypatch.setattr(manager, "_write_runtime_auth", fail_write)
-
-    assert manager._runtime_healthy() is False
-    with pytest.raises(ServiceManagerError) as captured:
-        manager._active_research()
-    assert str(captured.value) == "无法核对活动研究；未执行重启，可显式使用 --force"
-
-
-def test_runtime_healthy_reuses_runtime_sessions(manager, monkeypatch):
-    calls = []
-    monkeypatch.setattr(manager, "_runtime_sessions", lambda: calls.append(True) or [])
-
-    assert manager._runtime_healthy() is True
-    assert calls == [True]
-
-    def fail():
-        raise ServiceManagerError("DSH 会话状态响应无效")
-
-    monkeypatch.setattr(manager, "_runtime_sessions", fail)
-    assert manager._runtime_healthy() is False
-
-
-def test_active_research_uses_all_authoritative_runtime_sessions(manager, monkeypatch):
-    monkeypatch.setattr(
-        manager,
-        "_runtime_sessions",
-        lambda: [
-            {"sessionId": "idle-parent", "running": False},
-            {"sessionId": "running-child", "running": True},
-            {"sessionId": "unknown-running", "running": True},
-        ],
-    )
-
-    assert manager._active_research() == ["running-child", "unknown-running"]
-
-
-def test_runtime_auth_fails_closed_for_foreign_authority(manager):
-    manager._prepare_private_directories()
-    auth_path = manager._runtime_auth_path()
-    auth_path.parent.mkdir(parents=True, exist_ok=True)
-    auth_path.write_text(
-        json.dumps(
-            {
-                "authority": "127.0.0.1:9999",
-                "cookie": "dsh-auth-test=value",
-                "cwd": str((manager.data_root / "runtime/work").resolve()),
-                "source_commit": "48504f07f217f9fd45a4f6d8fca4b1ed35c2d4b0",
-                "version": "0.1.3-alpha.2",
-            }
-        ),
-        encoding="utf-8",
-    )
-    auth_path.chmod(0o600)
-
-    assert manager._read_runtime_auth() is None
-
-
-def test_windows_runtime_auth_reader_does_not_apply_posix_group_mode_bits(manager, monkeypatch):
-    manager._prepare_private_directories()
-    auth_path = manager._runtime_auth_path()
-    auth_path.parent.mkdir(parents=True, exist_ok=True)
-    if os.name == "nt":
-        from research_workbench_entrypoint._win_acl import protect_windows_private_path
-
-        protect_windows_private_path(auth_path.parent, is_dir=True)
-    auth_path.write_text(
-        json.dumps(
-            {
-                "authority": "127.0.0.1:3081",
-                "cookie": "dsh-auth-test=value",
-                "cwd": str((manager.data_root / "runtime/work").resolve()),
-                "source_commit": PINNED_DSH_COMMIT,
-                "version": "0.1.3-alpha.2",
-            }
-        ),
-        encoding="utf-8",
-    )
-    auth_path.chmod(0o644)
-    with monkeypatch.context() as patcher:
-        patcher.setattr(
-            service_manager_module,
-            "read_runtime_auth_record",
-            lambda path: runtime_auth_module.read_runtime_auth_record(path, platform_name="nt"),
-        )
-        auth = manager._read_runtime_auth()
-
-    assert auth["cookie"] == "dsh-auth-test=value"
-
-
 def test_windows_graceful_taskkill_failure_allows_forced_escalation(manager, monkeypatch):
     captured = []
 
@@ -5532,12 +4199,13 @@ def test_persisted_endpoints_drive_readonly_native_status(manager):
     from research_workbench_entrypoint.runtime_endpoints import EndpointStore
 
     store = EndpointStore(manager.data_root.parent)
-    store.publish("native", 48211, 48212, expected=None)
+    store.publish("native", 48211, expected=None)
     before = store.path.read_bytes()
     restored = WebServiceManager(project_root=manager.project_root, data_root=manager.data_root)
     report = restored.status()
     assert report["url"] == "http://127.0.0.1:48211/#/fingpt"
-    assert report["services"]["runtime"]["port"] == 48212
+    assert set(report["services"]) == {"web"}
+    assert report["services"]["web"]["port"] == 48211
     assert store.path.read_bytes() == before
     assert not restored.data_root.exists()
 
@@ -5547,7 +4215,7 @@ def test_corrupt_endpoint_metadata_never_falls_back_native(manager, action):
     from research_workbench_entrypoint.runtime_endpoints import EndpointStore
 
     store = EndpointStore(manager.data_root.parent)
-    store.publish("native", 48211, 48212, expected=None)
+    store.publish("native", 48211, expected=None)
     store.path.write_text('{"schema_version": 999, "records": {}}')
     with pytest.raises(ServiceManagerError, match="endpoint_schema"):
         getattr(
@@ -5604,7 +4272,7 @@ def test_native_start_avoids_busy_preferred_and_preserves_control_tokens(
         origin = f"http://127.0.0.1:{preferred}"
         old = [load_control(manager.data_root, origin), load_mcp(manager.data_root, origin)]
         manager.endpoint_snapshot = EndpointStore(manager.data_root.parent).publish(
-            "native", preferred, manager.runtime_port, expected=None
+            "native", preferred, expected=None
         )
         monkeypatch.setattr(manager, "_require_installation_ready", lambda: {"ok": True})
 
@@ -5643,20 +4311,18 @@ def test_native_explicit_busy_port_does_not_fallback(manager, monkeypatch):
 
 
 def test_native_legacy_nondefault_state_is_restored_without_endpoint_write(manager, monkeypatch):
-    manager.web_port, manager.runtime_port = 48231, 48232
+    manager.web_port = 48231
     manager._prepare_private_directories()
     for process in manager._processes():
         manager._write_state(process, 123456789)
     restored = WebServiceManager(
         project_root=manager.project_root,
         data_root=manager.data_root,
-        runtime_source=manager.runtime_source,
         python=manager.python,
         node=manager.node,
     )
     report = restored.status()
     assert report["services"]["web"]["port"] == 48231
-    assert report["services"]["runtime"]["port"] == 48232
     assert not restored.endpoint_store.path.exists()
 
 
@@ -5743,7 +4409,7 @@ def test_native_commit_failure_restores_successful_endpoints_and_control_bytes(
         (manager.data_root / ".control" / name).read_bytes()
         for name in ("datahub.json", "mcp-runtime.json")
     ]
-    previous = manager.endpoint_store.publish("native", 8088, 3081, expected=None)
+    previous = manager.endpoint_store.publish("native", 8088, expected=None)
     manager.endpoint_snapshot = previous
     manager.requested_web_port = 48261
     monkeypatch.setattr(manager, "_require_installation_ready", lambda: {"ok": True})
@@ -5756,7 +4422,8 @@ def test_native_commit_failure_restores_successful_endpoints_and_control_bytes(
     with pytest.raises(ServiceManagerError, match="control_origin_recovery_unverified"):
         manager.start(open_browser=False)
     restored = manager.endpoint_store.read("native")
-    assert (restored.web_port, restored.runtime_port) == (8088, 3081)
+    assert restored.web_port == 8088
+    assert restored.runtime_port is None
     assert restored.revision != previous.revision
     assert [
         (manager.data_root / ".control" / name).read_bytes()
@@ -5766,7 +4433,7 @@ def test_native_commit_failure_restores_successful_endpoints_and_control_bytes(
 
 def test_native_stop_accepts_foreign_listener_only_after_exact_old_pid_exit(manager, monkeypatch):
     manager._prepare_private_directories()
-    web = manager._processes()[1]
+    web = manager._processes()[0]
     manager._write_state(web, 123456789)
     initial = _service_probe("web", pid=123456789)
     stopped = _service_probe(
@@ -5879,7 +4546,7 @@ def test_fix3_other_checkout_env_writer_is_not_proven_foreign(manager, monkeypat
         "8088",
     )
     if explicit:
-        manager.web_port, manager.runtime_port = 18088, 13081
+        manager.web_port = 18088
     monkeypatch.setattr(
         service_manager_module,
         "listener_pids",
@@ -5899,7 +4566,7 @@ def test_fix3_other_checkout_env_writer_is_not_proven_foreign(manager, monkeypat
 
 def test_fix3_bind_retry_cannot_assume_other_checkout_writer_uses_other_data(manager, monkeypatch):
     manager._prepare_private_directories()
-    web = manager._processes()[1]
+    web = manager._processes()[0]
     path = manager.log_root / "web.log"
     path.write_text("EADDRINUSE")
     identity = path.stat()
@@ -5927,7 +4594,7 @@ def test_fix3_bind_retry_cannot_assume_other_checkout_writer_uses_other_data(man
 def test_fix3_fresh_root_proof_is_scoped_and_identity_bound(manager, monkeypatch, root_state):
     if root_state == "existing":
         manager._prepare_private_directories()
-    argv = ("node", "/other/checkout/apps/cli/lib/bin.js", "--config", "/other/state/overlay.yml")
+    argv = ("python", "-m", "uvicorn", "app.research_web.main:app", "--app-dir", "/other/checkout")
     monkeypatch.setattr(
         service_manager_module,
         "listener_pids",
@@ -6014,7 +4681,7 @@ def test_fix4_fresh_failure_restores_only_with_exact_recovery_proof(manager, mon
 
     def failure(**kwargs):
         assert manager._fresh_root_identity is None
-        kwargs["owned_attempt"].append((manager._processes()[1], 999888))
+        kwargs["owned_attempt"].append((manager._processes()[0], 999888))
         mutated_bytes.extend(
             (manager.data_root / ".control" / name).read_bytes()
             for name in ("datahub.json", "mcp-runtime.json")
@@ -6064,7 +4731,7 @@ def test_fix4_fresh_failure_restores_only_with_exact_recovery_proof(manager, mon
 def test_fix4_failing_spawn_keeps_exact_pid_in_attempt_record(manager, monkeypatch):
     attempt = []
     manager._active_spawn_attempt = attempt
-    process = manager._processes()[1]
+    process = manager._processes()[0]
     monkeypatch.setattr(manager, "_spawn", lambda process: 999888)
     monkeypatch.setattr(
         manager,
@@ -6172,13 +4839,12 @@ def test_doctor_reports_shell_frontend_readiness_and_preserves_web_markers(manag
         "schema_version": 1,
         "ok": True,
         "issues": [],
-        **{key: {"ready": True} for key in ("python", "node", "cjpy", "dsh", "data")},
+        **{key: {"ready": True} for key in ("python", "node", "cjpy", "data")},
     }
-    probes = tuple(
+    probes = (
         ServiceProbe(
-            role, port, "missing", "missing", "unknown", "closed", "not_run", False, None, ()
-        )
-        for role, port in (("runtime", 3081), ("web", 8088))
+            "web", 8088, "missing", "missing", "unknown", "closed", "not_run", False, None, ()
+        ),
     )
     monkeypatch.setattr(manager, "_installation_diagnosis", lambda: previous)
     monkeypatch.setattr(manager, "_service_probes", lambda: probes)

@@ -619,9 +619,9 @@ class DockerRuntime:
         except EndpointError as error:
             raise ControlError(error.code) from error
         self.ports = (
-            (self.endpoint_snapshot.web_port, 3081)
+            (self.endpoint_snapshot.web_port,)
             if self.endpoint_snapshot
-            else ports or (8088, 3081)
+            else (int(ports[0]),) if ports else (8088,)
         )
         self.store = RuntimeModeStore(self.home)
         self._created_container = None
@@ -822,7 +822,6 @@ class DockerRuntime:
             "web_lock_sha256",
             "cjpy_version",
             "cjpy_sha256",
-            "dsh_commit",
             "compose_sha256",
             "installed_at",
         }
@@ -857,7 +856,6 @@ class DockerRuntime:
             ("web_lock_sha256", 64),
             ("compose_sha256", 64),
             ("cjpy_sha256", 64),
-            ("dsh_commit", 40),
         ):
             if not isinstance(value.get(key), str) or not re.fullmatch(
                 rf"[a-f0-9]{{{length}}}", value[key]
@@ -874,7 +872,6 @@ class DockerRuntime:
             "node_major": contract.node_major,
             "cjpy_version": contract.cjpy_version,
             "cjpy_sha256": contract.cjpy_sha256,
-            "dsh_commit": contract.dsh_commit,
         }
         try:
             expected.update(
@@ -1168,7 +1165,7 @@ class DockerRuntime:
                 or self._root_identity(self.home.lstat()) != proof["parent_identity"]
             ):
                 return False
-            for role in ("web", "runtime"):
+            for role in ("web",):
                 try:
                     (self.home / "run" / (role + ".json")).lstat()
                 except FileNotFoundError:
@@ -1235,7 +1232,7 @@ class DockerRuntime:
         _validate_posix_private_directory(os.fstat(parent))
         facts = {
             port: self._fresh_listener_fact(port)
-            for port in dict.fromkeys((*native_ports, *self.ports, 8088, 3081))
+            for port in dict.fromkeys((*native_ports, *self.ports, 8088))
         }
         if any(value is None for value in facts.values()):
             return False
@@ -1305,7 +1302,7 @@ class DockerRuntime:
             if not proof.permits(self, self._foreign_scope, self._lifecycle_lease, port, listener):
                 proof._invalidate()
                 return False
-            for role in ("web", "runtime"):
+            for role in ("web",):
                 try:
                     (self.home / "run" / (role + ".json")).lstat()
                 except FileNotFoundError:
@@ -1404,7 +1401,7 @@ class DockerRuntime:
                 actual_port = int(raw_port)
                 if not 1 <= actual_port <= 65535 or str(actual_port) != raw_port:
                     raise ControlError("docker_ports_mismatch")
-                self.ports = actual_port, 3081
+                self.ports = (actual_port,)
             expected = {"8088/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(self.ports[0])}]}
             if (container["running"] or bindings) and bindings != expected:
                 raise ControlError("docker_ports_mismatch")
@@ -1418,8 +1415,7 @@ class DockerRuntime:
             url=f"http://127.0.0.1:{self.ports[0]}/#/fingpt",
             container_state=containers[0]["state"] if containers else "absent",
             services={
-                role: {"running": running, "healthy": healthy, "pid": None, "port": port}
-                for role, port in (("web", self.ports[0]), ("runtime", self.ports[1]))
+                "web": {"running": running, "healthy": healthy, "pid": None, "port": self.ports[0]}
             },
         )
 
@@ -1446,7 +1442,7 @@ class DockerRuntime:
             "compose": {"ready": False},
             "container": {"state": "unknown", "ownership_id": None},
             "image": {"ready": False, "id": None},
-            "ports": {"web": self.ports[0], "runtime": self.ports[1], "verified": False},
+            "ports": {"web": self.ports[0], "verified": False},
             "volumes": {
                 "verified": False,
                 "data": "bind",
@@ -1458,15 +1454,8 @@ class DockerRuntime:
             "python": {"applicable": False},
             "node": {"applicable": False},
             "cjpy": {"applicable": False},
-            "dsh": {
-                "ready": False,
-                "build_verified": False,
-                "commit": None,
-                "host_applicable": False,
-            },
             "services": {
-                role: {"running": False, "healthy": False, "pid": None, "port": port}
-                for role, port in (("web", self.ports[0]), ("runtime", self.ports[1]))
+                "web": {"running": False, "healthy": False, "pid": None, "port": self.ports[0]}
             },
             "capabilities": platform_capabilities("docker"),
         }
@@ -1480,14 +1469,8 @@ class DockerRuntime:
             containers = self._containers()
             self._match_image(containers, image["id"])
             status = self._status(containers)
-            facts["ports"].update(web=self.ports[0], runtime=3081)
+            facts["ports"].update(web=self.ports[0])
             facts["services"] = status["services"]
-            facts["dsh"] = {
-                "ready": status["services"]["runtime"]["healthy"],
-                "build_verified": True,
-                "commit": self._manifest()["dsh_commit"],
-                "host_applicable": False,
-            }
             facts["container"] = {
                 "state": status["container_state"],
                 "ownership_id": (
@@ -1651,7 +1634,7 @@ class DockerRuntime:
             )
             if containers and selected != self.ports[0]:
                 raise ControlError("docker_stopped_port_conflict")
-            self.ports = selected, 3081
+            self.ports = (selected,)
             if self._fresh_root is not None:
                 if not self._fresh_root["allocating"] or not self._fresh_root_proven():
                     raise ControlError("docker_fresh_root_unverified")

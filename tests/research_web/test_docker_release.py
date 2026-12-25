@@ -22,31 +22,26 @@ def test_frozen_format_inventory_uses_existing_repository_sources():
     assert all((root / name).is_file() for name in release.FORMAT_SOURCES)
 
 
-def test_release_uses_canonical_dsh_and_seals_hot_migrations():
+def test_release_uses_canonical_runtime_contract_and_seals_format_sources():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[2]
     runtime = json.loads((root / "runtimes/research_web.json").read_text())
-    assert release.CONTRACT["dsh"] == runtime["dsh"]["commit"]
+    assert runtime["schema_version"] == 1
+    assert "dsh" not in runtime
+    assert "dsh" not in release.CONTRACT
     inventory = release.format_source_hashes(root)
-    migrations = sorted((root / "services/hot/migrations").glob("*.sql"))
-    assert migrations
-    assert all(str(p.relative_to(root)) in inventory for p in migrations)
-    assert "services/hot/package.json" in inventory
+    assert set(inventory) == set(release.FORMAT_SOURCES)
 
 
-def test_hot_format_inventory_refuses_missing_or_changed_migrations(tmp_path):
+def test_format_inventory_refuses_missing_or_changed_sources(tmp_path):
     for name in release.FORMAT_SOURCES:
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("fixture")
-    with pytest.raises(Refusal, match="release_hot_format_inventory_missing"):
-        release.format_source_hashes(tmp_path)
-    migration = tmp_path / "services/hot/migrations/0001-test.sql"
-    migration.parent.mkdir(parents=True)
-    migration.write_text("SELECT 1;")
     first = release.format_source_hashes(tmp_path)
-    migration.write_text("SELECT 2;")
+    target = tmp_path / release.FORMAT_SOURCES[0]
+    target.write_text("fixture-changed")
     second = release.format_source_hashes(tmp_path)
     old = {
         "platform": "linux/arm64",
@@ -55,13 +50,16 @@ def test_hot_format_inventory_refuses_missing_or_changed_migrations(tmp_path):
     }
     with pytest.raises(Refusal, match="release_format_compatibility_unknown"):
         release.check_compatibility(old, {**old, "format_source_hashes": second})
+    target.unlink()
+    with pytest.raises(Refusal, match="artifact_alias_or_missing"):
+        release.format_source_hashes(tmp_path)
 
 
 def test_sealed_runtime_contract_rejects_invalid_or_alias_input(tmp_path):
     contract = tmp_path / "runtime-contract.json"
-    contract.write_text(json.dumps({"dsh": {"commit": release.CONTRACT["dsh"]}}))
-    assert release.load_runtime_contract(contract)["dsh"]["commit"] == release.CONTRACT["dsh"]
-    contract.write_text(json.dumps({"dsh": {"commit": "unknown"}}))
+    contract.write_text(json.dumps({"schema_version": 1}))
+    assert release.load_runtime_contract(contract)["schema_version"] == 1
+    contract.write_text(json.dumps({"schema_version": 2}))
     with pytest.raises(Refusal, match="release_runtime_contract_invalid"):
         release.load_runtime_contract(contract)
     alias = tmp_path / "alias.json"
@@ -104,19 +102,18 @@ def test_sealed_controller_reads_its_own_runtime_contract_without_project_import
     assert "release_runtime_contract_invalid" in missing.stderr
 
 
-def test_frozen_image_contains_current_hot_payload_without_starting_it():
+def test_frozen_image_excludes_removed_dsh_qa_and_hot_stages():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[2]
     dockerfile = (root / "docker/Dockerfile.release").read_text()
-    assert "FROM node-runtime AS hot-builder" in dockerfile
-    assert "COPY services/hot/migrations ./migrations" in dockerfile
-    assert "COPY --from=hot-builder /opt/rwb/services/hot /opt/rwb/services/hot" in dockerfile
-    assert "FROM node-runtime AS qa-builder" in dockerfile
-    assert "COPY --from=qa-builder /opt/rwb/qa-dist app/research_web/ui/qa-dist" in dockerfile
-    assert "qa_build_manifest" in dockerfile
-    assert "assert qa_assets_root(root / 'app/research_web') is not None" in dockerfile
-    assert "npm ci --omit=dev --ignore-scripts" in dockerfile
+    assert "FROM node-runtime AS shell-builder" in dockerfile
+    assert (
+        "COPY --from=shell-builder /opt/rwb/shell-dist app/research_web/ui/shell-dist" in dockerfile
+    )
+    assert "shell_assets_root" in dockerfile
+    for removed in ("hot-builder", "qa-builder", "stage_dsh", "/opt/dsh", "RWB_DSH_STAGED"):
+        assert removed not in dockerfile
 
 
 def test_archive_freeze_restores_public_source_directory_traversal(tmp_path):
@@ -273,13 +270,12 @@ def test_seal_distinguishes_daemon_identity_from_config_digest(tmp_path, monkeyp
     store = release.ReleaseStore(tmp_path, "/admin", "/worktree")
     path = tmp_path / "releases/r1"
     path.mkdir(parents=True)
-    for name in ("source", "control", "dsh"):
+    for name in ("source", "control"):
         (path / name).mkdir()
     prepared = {
         "release_id": "r1",
         "frozen_tree_hash": release.tree_hash(path / "source"),
         "controller_hash": release.tree_hash(path / "control"),
-        "dsh_payload_hash": release.tree_hash(path / "dsh"),
     }
     (path / "prepared.json").write_text(json.dumps(prepared))
     config, image = "sha256:" + "a" * 64, "sha256:" + "b" * 64

@@ -677,9 +677,7 @@ def test_fix2_docker_only_healthy_start_reuses_verified_container_with_real_list
     controller.data_dir.mkdir(mode=0o700)
     # A valid prior Native endpoint fixture isolates this genuine generic
     # listener from unrelated host product writers whose roots are unknown.
-    controller.endpoint_store.publish(
-        "native", controller.ports[0], controller.ports[1], expected=None
-    )
+    controller.endpoint_store.publish("native", controller.ports[0], expected=None)
     owned(controller, runner)
     identity = runner.container["id"]
     listener = socket.socket()
@@ -744,9 +742,7 @@ def test_fix2_docker_only_start_keeps_real_host3081_and_refuses_unknown_product(
 def test_fix2_managed_docker_mapping_mismatch_cannot_be_adopted(runtime):
     controller, runner, _ = runtime
     controller.data_dir.mkdir(mode=0o700)
-    controller.endpoint_store.publish(
-        "native", controller.ports[0], controller.ports[1], expected=None
-    )
+    controller.endpoint_store.publish("native", controller.ports[0], expected=None)
     owned(controller, runner)
     runner.container["ports"]["8088/tcp"][0]["HostPort"] = str(controller.ports[0] + 1)
     report = controller.start(open_browser=False)
@@ -773,7 +769,7 @@ def foreign_native_pair(runtime, monkeypatch):
     records.mkdir(mode=0o700)
     states = {}
     processes = {}
-    for role in ("web", "runtime"):
+    for role in ("web",):
         state = _service_state(controller.project_root, candidate, role)
         path = records / (role + ".json")
         path.write_text(json.dumps(state))
@@ -857,11 +853,11 @@ def test_foreign_private_pair_refuses_incomplete_or_unknown(
     elif change == "unsafe-mode":
         candidate.chmod(0o755)
     elif change == "missing-role":
-        (candidate.parent / "run/runtime.json").unlink()
+        (candidate.parent / "run/web.json").unlink()
     elif change == "malformed":
-        (candidate.parent / "run/runtime.json").write_text("{}")
+        (candidate.parent / "run/web.json").write_text("{}")
     elif change == "fifo":
-        path = candidate.parent / "run/runtime.json"
+        path = candidate.parent / "run/web.json"
         path.unlink()
         os.mkfifo(path, 0o600)
     elif change == "extra-listener":
@@ -964,7 +960,7 @@ def test_restart_unknown_pair_refuses_before_stopping_healthy_docker(runtime, fo
     candidate, _states, _processes = foreign_native_pair
     assert controller.start(open_browser=False)["ok"]
     identity = runner.container["id"]
-    (candidate.parent / "run/runtime.json").unlink()
+    (candidate.parent / "run/web.json").unlink()
     calls = len(runner.calls)
     report = controller.restart(force=True, open_browser=False)
     assert report["issues"] == ["runtime_ownership_unknown"]
@@ -988,15 +984,13 @@ def test_foreign_pair_normal_native_bridge_uses_existing_manager_reader(
 
     def bridge(argv, **kwargs):
         calls.append(argv)
-        report = bootstrap._native_probe(
-            argv[-5], Path(argv[-4]), Path(argv[-3]), (int(argv[-2]), int(argv[-1]))
-        )
+        report = bootstrap._native_probe(argv[-4], Path(argv[-3]), Path(argv[-2]), int(argv[-1]))
         return subprocess.CompletedProcess(argv, 0, json.dumps(report), "")
 
     native = bootstrap.NativeRuntime(controller.project_root, controller.home, runner=bridge)
     report = native.status()
     assert report["ok"] and all(not service["running"] for service in report["services"].values())
-    assert calls and native._foreign_ports == {8088, 3081}
+    assert calls and native._foreign_ports == {8088}
     with service_manager.WebServiceManager(
         project_root=controller.project_root, data_root=controller.data_dir
     )._lifecycle_lock():
@@ -1036,7 +1030,6 @@ def test_installed_native_switch_uses_pair_reader_preflight_and_mode_cas(
     node = controller.project_root / "fixture-node"
     node.write_text("fixture executable fact")
     monkeypatch.setenv("RESEARCH_NODE_BINARY", str(node))
-    closure = "fixture-verified-closure"
     manifest = {
         "schema_version": 1,
         "status": "installed",
@@ -1049,28 +1042,10 @@ def test_installed_native_switch_uses_pair_reader_preflight_and_mode_cas(
         ),
         "cjpy_version": service_manager.CJPY_VERSION,
         "cjpy_sha256": service_manager.CJPY_SHA256,
-        "dsh_commit": service_manager.PINNED_COMMIT,
-        "dsh_closure_sha256": closure,
     }
     path = controller.home / "install/manifest.json"
     path.write_text(json.dumps(manifest))
     path.chmod(0o600)
-    build_lock = controller.data_dir / "runtime/build-lock.json"
-    build_lock.parent.mkdir(mode=0o700)
-    build_lock.write_text(
-        json.dumps(
-            {
-                "source_commit": service_manager.PINNED_COMMIT,
-                "closure_sha256": closure,
-                "closure_files": 17,
-                "mode": "build",
-            }
-        )
-    )
-    build_lock.chmod(0o600)
-    # Only underlying installed-package, Node-version and accepted DSH asset
-    # facts are fixtures. The actual manager combines manifest/lock/marker and
-    # validates build-lock.json; neither preflight nor Native.status is mocked.
     monkeypatch.setattr(
         service_manager.WebServiceManager,
         "_installed_package_versions",
@@ -1087,23 +1062,11 @@ def test_installed_native_switch_uses_pair_reader_preflight_and_mode_cas(
             lambda executable: "v24.19.0" if executable == str(node) else "Python 3.12.13"
         ),
     )
-    monkeypatch.setattr(
-        service_manager.WebServiceManager,
-        "_dsh_build_status",
-        lambda _self: {
-            "commit": service_manager.PINNED_COMMIT,
-            "ready": True,
-            "closure_sha256": closure,
-            "closure_files": 17,
-        },
-    )
     events = []
 
     def bridge(argv, **kwargs):
-        operation = argv[-5]
-        report = bootstrap._native_probe(
-            operation, Path(argv[-4]), Path(argv[-3]), (int(argv[-2]), int(argv[-1]))
-        )
+        operation = argv[-4]
+        report = bootstrap._native_probe(operation, Path(argv[-3]), Path(argv[-2]), int(argv[-1]))
         events.append((operation, report["ok"]))
         return subprocess.CompletedProcess(argv, 0, json.dumps(report), "")
 
@@ -1191,9 +1154,7 @@ def test_owned_bridge_child_facts_cannot_authorize_changed_parent(
     monkeypatch.setattr(service_manager, "probe_process", web_bootstrap.probe_process)
 
     def bridge(argv, **kwargs):
-        report = bootstrap._native_probe(
-            argv[-5], Path(argv[-4]), Path(argv[-3]), (int(argv[-2]), int(argv[-1]))
-        )
+        report = bootstrap._native_probe(argv[-4], Path(argv[-3]), Path(argv[-2]), int(argv[-1]))
         assert report["ok"]
         if change == "root":
             candidate.rename(candidate.with_name("old-root"))
@@ -1368,9 +1329,8 @@ def foreign_spawn_scope(runtime, foreign_native_pair, monkeypatch):
         project_root=controller.project_root,
         data_root=controller.data_dir,
         web_port=controller.ports[0],
-        runtime_port=controller.ports[1],
     )
-    process = manager._processes()[1]
+    process = manager._processes()[0]
     listeners = {}
     original_listener = web_bootstrap.listener_pids
 
@@ -1554,7 +1514,7 @@ def test_foreign_unknown_target_slot_removal_does_not_restore_manager_capability
 
     manager, process, child, _processes, _listeners = foreign_spawn_scope
     manager._spawn_and_wait(process)
-    unknown = manager._state_path("runtime")
+    unknown = manager._state_path("web")
     unknown.write_text("{}")
     unknown.chmod(0o600)
     with pytest.raises(ServiceManagerError, match="runtime_ownership_unknown"):
@@ -1579,7 +1539,7 @@ def test_foreign_unknown_target_slot_removal_does_not_restore_docker_rollback(
     def check():
         assert controller.start(open_browser=False)["ok"]
         assert controller._created_container is not None
-        unknown = controller.home / "run/runtime.json"
+        unknown = controller.home / "run/web.json"
         unknown.write_text("{}")
         unknown.chmod(0o600)
         assert not controller._foreign_safe()
@@ -1602,7 +1562,7 @@ def test_foreign_target_slot_io_failure_never_restores_same_scope(
     controller, runner, _ = runtime
     original = Path.lstat
     failing = {"enabled": False}
-    target = controller.home / "run/runtime.json"
+    target = controller.home / "run/web.json"
 
     def lstat(path):
         if path == target and failing["enabled"]:
@@ -1773,9 +1733,8 @@ def test_docker_doctor_allowlisted_health_and_capabilities(runtime):
     assert report["cjpy"]["applicable"] is False
     assert report["capabilities"]["office"]["status"] == "unavailable_in_docker"
     assert report["capabilities"] == platform_capabilities("docker")
-    assert report["services"]["runtime"]["pid"] is None
-    assert report["dsh"]["ready"] is True
-    assert report["dsh"]["build_verified"] is True
+    assert set(report["services"]) == {"web"}
+    assert report["services"]["web"]["pid"] is None
     raw = json.dumps(report)
     assert str(controller.home) not in raw and str(controller.project_root) not in raw
     assert record.installation_id not in raw
@@ -1836,7 +1795,7 @@ def test_start_waits_for_delayed_health(runtime, monkeypatch, native_backoff):
 
     controller.runner = launch
     report = controller.start(open_browser=False)
-    assert report["ok"] and report["services"]["runtime"]["healthy"]
+    assert report["ok"] and report["services"]["web"]["healthy"]
     assert sleeps == [0.25]
     up_options = next(options for argv, options in runner.calls if "up" in argv)
     assert up_options["env"]["RWB_IMAGE"] == "sha256:" + "b" * 64
@@ -1890,7 +1849,6 @@ def test_start_late_failure_rolls_back_only_verified_new_container(
         ("large", "docker_manifest_invalid"),
         ("lock", "docker_build_contract_mismatch"),
         ("compose", "docker_build_contract_mismatch"),
-        ("dsh", "docker_build_contract_mismatch"),
     ],
 )
 def test_accepted_manifest_fails_closed(runtime, mutation, code):
@@ -1904,15 +1862,11 @@ def test_accepted_manifest_fails_closed(runtime, mutation, code):
         other = path.with_name("other.json")
         path.rename(other)
         path.symlink_to(other) if mutation == "symlink" else os.link(other, path)
-    elif mutation in ("lock", "compose"):
+    else:
         (
             controller.project_root
             / ("requirements/web.lock" if mutation == "lock" else "compose.yaml")
         ).write_text("changed")
-    else:
-        value = json.loads(path.read_text())
-        value["dsh_commit"] = "0" * 40
-        path.write_text(json.dumps(value))
     assert controller.start(open_browser=False)["issues"] == [code]
     assert not any("up" in argv for argv, _ in runner.calls)
 
@@ -2364,8 +2318,9 @@ def test_status_safe_shape_and_stop_exact_id(runtime):
     owned(controller, runner)
     result = controller.status()
     assert result["ok"]
+    assert set(result["services"]) == {"web"}
     assert result["services"]["web"]["pid"] is None
-    assert result["services"]["runtime"]["running"]
+    assert result["services"]["web"]["running"]
     assert "mounts" not in json.dumps(result)
     assert controller.stop()["ok"]
     stop = next(argv for argv, _ in runner.calls if argv[1] == "stop")
@@ -2448,7 +2403,7 @@ def test_switch_does_not_stop_foreign_web_listener_for_isolated_root(runtime):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
-        controller.ports = (listener.getsockname()[1], controller.ports[1])
+        controller.ports = (listener.getsockname()[1],)
         native = Native()
         result = switch_runtime(store, "docker", controller, native, stop_current=True)
         assert result["ok"]
@@ -2766,13 +2721,12 @@ def test_native_probe_preserves_stale_state_and_refuses_foreign_before_stop(
         project_root=tmp_path,
         data_root=home / "research-web",
         web_port=available_ports[0],
-        runtime_port=available_ports[1],
     )
     for process in manager._processes():
         manager._write_state(process, 123456)
     monkeypatch.setattr(WebServiceManager, "_pid_exists", staticmethod(lambda pid: False))
     original = (run / "web.json").read_bytes()
-    assert _native_probe("status", tmp_path, home, available_ports)["ok"]
+    assert _native_probe("status", tmp_path, home, available_ports[0])["ok"]
     assert (run / "web.json").read_bytes() == original
     value = json.loads(original)
     value["project_root"] = "/foreign"
@@ -2782,7 +2736,7 @@ def test_native_probe_preserves_stale_state_and_refuses_foreign_before_stop(
     from research_workbench_entrypoint.docker_runtime import ControlError
 
     with pytest.raises(ControlError, match="runtime_ownership_unknown"):
-        _native_probe("stop", tmp_path, home, available_ports)
+        _native_probe("stop", tmp_path, home, available_ports[0])
     assert not stopped
 
 
@@ -2879,11 +2833,9 @@ def test_native_bridge_subprocess_with_temporary_home_does_not_write(tmp_path, a
         else:
             assert report["ok"], report
         if report["ok"]:
-            assert all(
-                report["services"][role]["port"] == port
-                and report["services"][role]["running"] is False
-                for role, port in zip(("web", "runtime"), available_ports)
-            )
+            assert set(report["services"]) == {"web"}
+            assert report["services"]["web"]["port"] == available_ports[0]
+            assert report["services"]["web"]["running"] is False
     assert not home.exists()
 
 
@@ -3167,14 +3119,6 @@ def test_bounded_runner_cleanup_error_is_visible_with_original_interrupt(
     assert "runtime_process_tree_cleanup_failed" in caplog.text
 
 
-def test_docker_free_port_check_ignores_host_runtime_listener(runtime):
-    controller, _runner, _record = runtime
-    with socket.socket() as foreign:
-        foreign.bind(("127.0.0.1", controller.ports[1]))
-        foreign.listen()
-        controller._ports_free()
-
-
 def test_docker_status_restores_persisted_web_endpoint(runtime):
     from research_workbench_entrypoint.docker_runtime import DockerRuntime
     from research_workbench_entrypoint.runtime_endpoints import EndpointStore
@@ -3186,7 +3130,8 @@ def test_docker_status_restores_persisted_web_endpoint(runtime):
     restored = DockerRuntime(controller.project_root, controller.home, runner=runner)
     report = restored.status()
     assert report["url"] == "http://127.0.0.1:48213/#/fingpt"
-    assert report["services"]["runtime"]["port"] == 3081
+    assert set(report["services"]) == {"web"}
+    assert report["services"]["web"]["port"] == 48213
     assert store.path.read_bytes() == before
 
 
@@ -3578,19 +3523,6 @@ def test_docker_stop_legacy_mapping_waits_for_actual_dynamic_host_port(runtime):
         assert not any(argv[1] == "rm" for argv, _ in runner.calls)
 
 
-def test_docker_stop_does_not_wait_for_unpublished_runtime_port(runtime):
-    controller, runner, _ = runtime
-    owned(controller, runner)
-    with socket.socket() as foreign:
-        foreign.bind(("127.0.0.1", controller.ports[1]))
-        foreign.listen()
-        report = controller.stop(wait_timeout=0)
-        assert report["ok"], report
-        assert not runner.container["running"]
-        assert foreign.getsockname()[1] == controller.ports[1]
-        assert not any(argv[1] == "rm" for argv, _ in runner.calls)
-
-
 def test_docker_stop_keeps_foreign_listener_and_refuses_unreleased_host_port(runtime):
     controller, runner, _ = runtime
     owned(controller, runner)
@@ -3682,7 +3614,6 @@ def test_native_docker_native_control_roundtrip_preserves_both_tokens(runtime, m
             project_root=controller.project_root,
             data_root=controller.data_dir,
             web_port=native_ports[0],
-            runtime_port=native_ports[1],
         )
         monkeypatch.setattr(
             manager,

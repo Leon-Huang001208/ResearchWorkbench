@@ -42,10 +42,6 @@ class ResearchWebRuntimeContract:
     node_docker_image: str
     cjpy_version: str
     cjpy_sha256: str
-    dsh_remote: str
-    dsh_commit: str
-    dsh_pnpm: str
-    dsh_closure_files: int
 
 
 def _fail(suffix: str) -> NoReturn:
@@ -195,34 +191,29 @@ def _exact_object(value: object, keys: set[str]) -> dict[str, Any]:
 
 
 def _validate(value: object) -> ResearchWebRuntimeContract:
-    root = _exact_object(value, {"schema_version", "python", "node", "cjpy", "dsh"})
+    root = _exact_object(value, {"schema_version", "python", "node", "cjpy"})
     python = _exact_object(root["python"], {"major", "minor", "docker_image"})
     node = _exact_object(root["node"], {"major", "minimum_minor", "docker_image"})
     cjpy = _exact_object(root["cjpy"], {"version", "sha256"})
-    dsh = _exact_object(root["dsh"], {"remote", "commit", "pnpm", "closure_files"})
     integers = (
         root["schema_version"],
         python["major"],
         python["minor"],
         node["major"],
         node["minimum_minor"],
-        dsh["closure_files"],
     )
     strings = (
         python["docker_image"],
         node["docker_image"],
         cjpy["version"],
         cjpy["sha256"],
-        dsh["remote"],
-        dsh["commit"],
-        dsh["pnpm"],
     )
     if any(type(item) is not int for item in integers) or any(
         type(item) is not str for item in strings
     ):
         _fail("type")
     # Supported schema/engine families are validation policy, not release pins.
-    if integers[:5] != (1, 3, 12, 24, 0):
+    if integers != (1, 3, 12, 24, 0):
         _fail("unsupported")
     version = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
     patterns = (
@@ -236,16 +227,8 @@ def _validate(value: object) -> ResearchWebRuntimeContract:
         ),
         (cjpy["version"], version),
         (cjpy["sha256"], r"[a-f0-9]{64}"),
-        (dsh["commit"], r"[a-f0-9]{40}"),
-        (dsh["pnpm"], version),
-        (
-            dsh["remote"],
-            r"https://github\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9_.-]*\.git",
-        ),
     )
-    if dsh["closure_files"] <= 0 or any(
-        re.fullmatch(pattern, item) is None for item, pattern in patterns
-    ):
+    if any(re.fullmatch(pattern, item) is None for item, pattern in patterns):
         _fail("value")
     return ResearchWebRuntimeContract(
         python["major"],
@@ -256,10 +239,6 @@ def _validate(value: object) -> ResearchWebRuntimeContract:
         node["docker_image"],
         cjpy["version"],
         cjpy["sha256"],
-        dsh["remote"],
-        dsh["commit"],
-        dsh["pnpm"],
-        dsh["closure_files"],
     )
 
 
