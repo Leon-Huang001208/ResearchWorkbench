@@ -1346,3 +1346,120 @@ def test_business_economic_series_routes_us_fred_through_frozen_snapshot(gateway
     assert result["result"]["items"][0]["DFF"] == "5.33"
     assert len(calls) == 1
     assert "id=DFF" in calls[0]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "period",
+        "number",
+        "status",
+        "before",
+        "late",
+        "valid",
+        "expiry_before",
+        "expiry_late",
+        "legacy_omitted",
+    ],
+)
+def test_fixed_report_submission_contract(gateway, monkeypatch, change):
+    from app.research_web.report_workflow_routes import router as reports
+    from app.research_web.report_workflows.manager import ReportWorkflowManager
+
+    env = gateway
+    manager = env.service.report_workflows
+    manager.harness.quick_create_workflow(
+        workflow_id="test-report", name="合成研究任务", delivery_formats=["md"], manager=manager
+    )
+    token = grant(env.store, env.user).access_token
+    record = env.store.verify_access(token, resource=env.store.resource)
+    host_app = FastAPI()
+    host_app.state.research = env.service
+    host_app.include_router(reports)
+    upstream = httpx.AsyncClient(transport=httpx.ASGITransport(app=host_app), trust_env=False)
+    monkeypatch.setattr(env.datahub, "client", upstream)
+    mode = None
+    sent = []
+    request = env.datahub._request
+
+    def revoke():
+        if change in ("expiry_before", "expiry_late"):
+            monkeypatch.setattr(env.store.accounts, "_now", lambda: record.expires_at)
+        else:
+            env.store.revoke_grant(record.grant_id, user_id=env.user.id)
+
+    async def resolve(uid):
+        assert uid == env.user.id
+        if mode in ("before", "expiry_before"):
+            revoke()
+        return SimpleNamespace(url="http://127.0.0.1:9999", key=None)
+
+    async def receive(*args, **kwargs):
+        result = await request(*args, **kwargs)
+        if not mode:
+            return result
+        sent.append(result["receipt"].copy())
+        if mode == "period":
+            result["run"]["id"] = prior
+        elif mode == "number":
+            result["receipt"]["submission_id"] = "part-1"
+        elif mode == "status":
+            result["receipt"]["status"] = "approved"
+        elif mode in ("late", "expiry_late"):
+            revoke()
+        return result
+
+    monkeypatch.setattr(env.datahub.pool, "backend_for_readonly", resolve)
+    monkeypatch.setattr(env.datahub, "_request", receive)
+
+    def claim(period):
+        key = manager.harness.create_dispatched_run("test-report", period_label=period)["run"]["id"]
+        reply = content(mcp(env, token, "claim_report_run", workflow_id="test-report", run_id=key))
+        assert reply["run"]["id"] == key
+        return key
+
+    def submit(key, part, text):
+        kwargs = {"run_id": key, "filename": "r.md", "content": text, "append": True}
+        if part is not None:
+            kwargs["submission_id"] = part
+        return mcp(env, token, "submit_report_run_artifact", **kwargs)
+
+    try:
+        prior = claim("2026-01")
+        part_prior = None if change == "legacy_omitted" else "part-2"
+        assert content(submit(prior, part_prior, "X"))["receipt"]["replayed"] is False
+        current = claim("2026-02")
+        assert prior != current
+        part_first = None if change == "legacy_omitted" else "part-1"
+        assert content(submit(current, part_first, "A"))["receipt"]["replayed"] is False
+        mode = change
+        part_second = None if change == "legacy_omitted" else "part-2"
+        reply = submit(current, part_second, "B")
+        mode = None
+        assert len(sent) == (0 if change in ("before", "expiry_before") else 1)
+        if change in ("valid", "legacy_omitted"):
+            assert content(reply)["receipt"] == {
+                "submission_id": None if change == "legacy_omitted" else "part-2",
+                "replayed": False,
+                "status": "received",
+            }
+        else:
+            assert reply.get("isError") and not reply.get("structuredContent")
+            code = (
+                "access_denied"
+                if change in ("late", "before", "expiry_late", "expiry_before")
+                else "report_receipt_invalid"
+            )
+            assert code in reply["content"][0]["text"]
+            assert current not in str(reply) and prior not in str(reply)
+        host_app.state.research = SimpleNamespace(store=env.service.store)
+        reopened = ReportWorkflowManager(host_app.state.research)
+        host_app.state.research.report_workflows = reopened
+        if change not in ("before", "late", "expiry_before", "expiry_late", "legacy_omitted"):
+            assert content(submit(current, "part-2", "B"))["receipt"]["replayed"] is True
+        assert reopened.harness.artifact_file(prior, "r.md")[0].read_bytes() == b"X"
+        assert reopened.harness.artifact_file(current, "r.md")[0].read_bytes() == (
+            b"A" if change in ("before", "expiry_before") else b"AB"
+        )
+    finally:
+        env.client.portal.call(upstream.aclose)

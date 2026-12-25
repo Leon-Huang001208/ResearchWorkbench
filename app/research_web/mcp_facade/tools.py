@@ -553,6 +553,7 @@ def register_tools(server, store, backend, datahub=None):
             append=append,
             mark_ready_for_review=mark_ready_for_review,
             submission_id=submission_id,
+            recheck=lambda: principal(query=True, configured=True),
             configured=True,
         )
 

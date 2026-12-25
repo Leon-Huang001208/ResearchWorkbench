@@ -3,6 +3,8 @@
 import hashlib
 import json
 import re
+from collections.abc import Callable
+from pathlib import PurePosixPath
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -15,7 +17,7 @@ from ..datahub.contracts import BusinessQuery
 from ..datahub.public_data import PUBLIC_DATA_SOURCES, public_data_query  # noqa: F401
 from ..multiuser.runtime import RuntimeErrorSafe
 from .config import MATERIAL_BYTES
-from .models import CONFIGURED_DATA_SCOPE, has_data_scope
+from .models import CONFIGURED_DATA_SCOPE, TokenRecord, has_data_scope
 from .read_policy import HEADER, VERSION
 
 log = get_logger(__name__)
@@ -653,6 +655,7 @@ class DataHubBackend(FrozenBackend):
         append: bool = False,
         mark_ready_for_review: bool = False,
         submission_id: str | None = None,
+        recheck: Callable[[], TokenRecord] | None = None,
     ) -> dict:
         """Upload/append a produced report file (utf-8 or base64) to a claimed report run."""
         if CONFIGURED_DATA_SCOPE not in record.scopes:
@@ -671,6 +674,8 @@ class DataHubBackend(FrozenBackend):
         if format_hint is not None:
             body["format_hint"] = str(format_hint).strip()[:32]
         backend = await self._backend(record.user_id)
+        if recheck is not None and recheck() != record:
+            raise ReadError("access_denied")
         result = await self._request(
             backend,
             "POST",
@@ -678,6 +683,25 @@ class DataHubBackend(FrozenBackend):
             body=body,
             report_grant=record.grant_id,
         )
+        if submission_id is not None:
+            receipt = result.get("receipt")
+            run = result.get("run")
+            artifact = result.get("artifact")
+            # The report service stores only the basename, including for Windows paths.
+            name = PurePosixPath(str(body["filename"]).replace("\\", "/")).name.strip()
+            if (
+                not isinstance(receipt, dict)
+                or set(receipt) != {"submission_id", "status", "replayed"}
+                or receipt["submission_id"] != submission_id
+                or receipt["status"] != "received"
+                or not isinstance(receipt["replayed"], bool)
+                or not isinstance(run, dict)
+                or run.get("id") != clean_run
+                or not isinstance(artifact, dict)
+                or artifact.get("name") != name
+            ):
+                log.warning("mcp_report_receipt_invalid", run_id=clean_run)
+                raise ReadError("report_receipt_invalid")
         log.info(
             "mcp_report_run_artifact_submitted",
             run_id=clean_run,

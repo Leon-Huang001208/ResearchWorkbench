@@ -137,6 +137,7 @@
     "tests/research_web/test_capabilities_safety.py": 23.91,
     "tests/research_web/test_capability_catalog_fixture_clone.py": 27.71,
     "tests/research_web/test_capability_data_readiness.py": 0.5,
+    "tests/research_web/test_capability_published_links.py": 2.0,
     "tests/research_web/test_capture_file_alias.py": 5.33,
     "tests/research_web/test_cashflow_warehouse_integration.py": 0.031,
     "tests/research_web/test_cjpy_asset_data.py": 0.141,
@@ -452,6 +453,7 @@
     "tests/research_web/test_wind_recovery_activity.py": 5.564,
     "tests/research_web/test_windows_fcntl_compat.py": 2.0,
     "tests/research_web/test_workbench_operations.py": 6.58,
+    "tests/research_web/test_workflow_task_conflict.py": 8.0,
     "tests/research_web/test_zhiqiu_provider.py": 0.5
   }
 }
