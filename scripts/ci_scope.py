@@ -408,6 +408,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "test_mcp_facade",
             "test_mcp_harness_pit_tools.py",
+            "test_fingpt_v2_m1_mcp_and_skills.py",
             "test_v2_lake_dq_and_readthrough.py",
             "test_v2_track_d_skills_mcp_and_ops.py",
             "test_mcp_skills_and_telemetry.py",
@@ -531,6 +532,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "test_harness_registry.py",
             "test_fingpt_harness_m1.py",
+            "test_fingpt_v2_m1_mcp_and_skills.py",
             "test_report_external_agents_and_preview.py",
             "test_report_workflow_external_harness.py",
         ),
@@ -544,6 +546,8 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_fingpt_m2_workspace_and_notes.py",
             "test_fingpt_m3_exports.py",
             "test_fingpt_m3_linkages.py",
+            "test_fingpt_v2_m1_mcp_and_skills.py",
+            "test_fingpt_v2_m1_timeline.py",
             "test_harness_registry.py",
             "test_fingpt_terminal.py",
         ),

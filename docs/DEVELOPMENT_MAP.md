@@ -1,5 +1,9 @@
 # Research Workbench Development Map
 
+## FinGPT V2-M1：MCP 稳定直调、交错时间线与 Skill 编排（2026-12-25）
+
+- `fingpt_harness/{mcp_bridge,events,workspace,orchestrator,routes,exporters}.py`、`mcp_facade/harness.py`、`harness_registry/{models,store}.py` 与 `adapters/*` 落地参数校验精确明细与静默时段降级引导、5 项知识库/研报库/Skill 附属文件只读 MCP 工具、有序交错 `timeline`（`narration`/`action`/`system_milestone`/`final_answer`）与 `mounted_capabilities`、显式 `/` Skill 注入与工作区只读映射、来源净化、中文化 CLI 错误与干净品牌名（`Antigravity`/`DeepSeek Harness`）；前端更新见[前端文档](research-web-ui.md)，完整复核见[V2-M1 复核](../.ai/reports/2026-12-25-fingpt-v2-m1.md)。回归登记为 `test_fingpt_v2_m1_mcp_and_skills.py`、`test_fingpt_v2_m1_timeline.py` 与 `research_web_fingpt_v2_m1.test.mjs`。
+
 ## 项目访问复核与滚动 ROE 回放（2026-12-23）
 
 - `app/research_web/claw_projects.py` 检查成员与引用链，`mcp_facade/harness.py` 复查个人委托令牌，`service.py` 的 `capability_readiness` 检查绑定技能。对应回归见 `tests/research_web/` 中的 `test_navigation.py`、`test_mcp_facade_harness.py`、`test_capabilities_admission.py`。

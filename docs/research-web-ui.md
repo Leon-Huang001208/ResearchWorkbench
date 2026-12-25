@@ -42,6 +42,8 @@ FinGPT 模型菜单按设置中的服务商名称分组，勾选当前选择，�
 
 > **2026-12-24 FinGPT 外置 Harness 壳层、4 Tab 研究空间、统一导出与长程交互（M1–M3 + 100/100）**：在 `FinGPTTerminal.tsx`、`FinGPTModelPicker.tsx`、`FinGPTResearchPanel.tsx`、`FinGPTHistorySidebar.tsx`、`FinGPTMaterialModal.tsx`、`FinGPTExportModal.tsx`、`ExternalHarnessesSettings.tsx`、`ContextPanel.tsx`、`ReportsWorkspace.tsx`、`SkillsWorkspace.tsx` 与 `fingpt-harness-client.mjs` 中完成收口：输入区统一为模式选择器 + 3 栏磨砂底座/模型与思考深度秒切选择器（乐观切换、外置与过渡内置隔离）；右侧研究空间无损收口为「来源 / 活动 / 文件 / 笔记」4 Tab（支持多轮活动切换、内嵌图表审计条与全屏预览、CSV/图片内联预览、双层笔记与上下文开关、3 Tab 材料选材弹窗与剪贴板粘贴）；左侧历史支持全文/标的搜索、归档切换与专题文件夹；统一导出与沉淀弹窗打通后端 `.docx`/A4 `.pdf`/`.zip` 下载及知识库、交付渠道、报告草稿（`rwb.reports.logic_draft_handoff.v1`）与只读 Automation 预填（`rwb.automation.fingpt_prefill.v1`，绝不自动提交）；支持 SSE `after_seq` 断线续传、运行中「纠偏」与正文标的自动链接（`#/assets?asset=...&view=overview`），`app.mjs <= 256 KiB` 且零新增 Token 违规。
 
+> **2026-12-25 FinGPT V2-M1 T3 交错时间线、无重复会话检查器与 `/` 技能编排**：移除冗余 `.fg-runbar` 与回答底部 `TurnMetaBar`（仅保留极简动作图标），落地「一边执行、一边说明」交错式时间线（实时计时折叠头、阶段旁白与连续同类动作聚合、真实工具名与 Skill 名透传、文末重复 URL/交付清单自动收拢）；「会话概览」重塑为 3 段扁平行 T3 会话检查器（执行引擎与真实用量、工作台 MCP/Skills 挂载与口径、`轮次与协作` 列表，仅在会话页显示），移除右侧研究空间顶栏冗余「展开全屏」按钮；输入框新增 `/` 与 `+` 投研技能选择器（可关闭/可锁定芯片）及 `+` 研究时点（`as_of`）选择器，全站统一 `Antigravity` / `DeepSeek Harness` 品牌名与中文 CLI 错误指引；回归见 `tests/javascript/research_web_fingpt_v2_m1.test.mjs`。
+
 ## FinGPT 问答与研究工作台
 
 FinGPT 快速问答汇总成功、失败和未确认的调用次数。展开检索记录可查看每次耗时和失败原因，包括数据源繁忙、超时、调用达到上限和请求被拒。旧会话保留当时记录的错误码。本地检索的日线默认截止到上海时区前一日，盘中价格另查报价。

@@ -40,7 +40,9 @@
         "tests/research_web/test_fingpt_m2_workspace_and_notes.py",
         "tests/research_web/test_fingpt_m3_exports.py",
         "tests/research_web/test_fingpt_m3_linkages.py",
-        "tests/research_web/test_fingpt_100_resilience_and_audit.py"
+        "tests/research_web/test_fingpt_100_resilience_and_audit.py",
+        "tests/research_web/test_fingpt_v2_m1_mcp_and_skills.py",
+        "tests/research_web/test_fingpt_v2_m1_timeline.py"
       ]
     },
     {
@@ -9208,6 +9210,20 @@
       "path": "/api/research/harnesses/{harness_id}/probe",
       "source": "app/research_web/harness_registry/routes.py",
       "declaredPath": "/api/research/harnesses/{harness_id}/probe",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/fingpt-harness/skills",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/skills",
+      "prefix": ""
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/context",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/context",
       "prefix": ""
     }
   ],

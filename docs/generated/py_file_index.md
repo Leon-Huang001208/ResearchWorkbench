@@ -10113,6 +10113,7 @@ Imports:
 - `mcp_bridge`
 - `os`
 - `pathlib`
+- `re`
 - `shutil`
 - `signal`
 - `sys`
@@ -10136,6 +10137,10 @@ Functions:
   - Send SIGTERM -> grace wait -> SIGKILL to the entire POSIX process group (zero orphans).
 - `read_stderr_tail`
 - `parse_json_line`
+- `_sanitize_error_snippet`
+- `translate_cli_error`
+  - Translate raw CLI/adapter errors into structured `(code, chinese_message)` with `#/settings/agents` guidance.
+- `make_cli_error_event`
 - `usage_event_if_present`
 
 
@@ -10245,6 +10250,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `ast`
 - `copy`
 - `core.observability`
 - `dataclasses`
@@ -10291,8 +10297,24 @@ Functions:
 - `_web_title_domain_key`
 - `_merge_web_source`
 - `_source_citation_index`
+- `normalize_harness_display_name`
+  - Remove legacy '(agy)' / '(dsh)' parenthetical abbreviations from unmodified default labels.
+- `strip_mcp_tool_prefix`
+- `is_meta_discovery_tool`
+- `unwrap_tool_call`
+  - Unwrap MCP prefix and `rwb_datahub_execute_tool` wrapper to expose the real inner tool & args.
+- `format_tool_summary`
+  - Build a crisp single-line summary like `search_assets · 中际旭创` or `调用技能 · 赛思·克拉曼视角`.
+- `extract_skill_identity`
+  - Extract (skill_id, skill_name) from skill tool invocations or results.
+- `classify_tool_timeline_kind`
+  - Map an unwrapped tool name onto the locked V2-M1 timeline `kind` taxonomy.
+- `is_meta_or_error_source`
+  - Return True if a source entry came from a meta/discovery tool or failed/error tool response.
+- `unwrap_mcp_error_message`
+  - Extract a clean, human-readable Chinese error reason from raw MCP CallToolResult envelopes or dicts.
 - `deduplicate_sources`
-  - Deduplicate web sources by normalized URL or identical (title, registrable_domain), preserving order & visit_count.
+  - Purify meta/error sources and deduplicate web sources by canonical URL or (title, domain).
 - `align_report_citations`
   - Append matching [S<n>] tags after inline links/bare URLs matching captured sources (skip code & images).
 - `normalize_reasoning_effort`
@@ -10303,11 +10325,15 @@ Functions:
   - Register or deduplicate a numbered [S1]..[Sn] source with strict source_kind separation.
 - `upsert_step`
   - Create or update a collapsible step/thinking/tool_call entry in the ledger.
+- `upsert_timeline_item`
+  - Create or update an ordered interleaved timeline entry in the session ledger.
+- `_synthesize_legacy_timeline_for_turn`
+  - Project clean timeline entries from historical turns that only persisted `steps`.
 - `project_session_summary`
 - `compute_quality_summary`
-  - Compute source caliber breakdown and detected gaps for the 4-Tab Sources & Evidence header.
+  - Compute source caliber breakdown and clean deduplicated Chinese warnings (no raw MCP dict leaks).
 - `project_session_detail`
-  - Project the unified SessionDetail JSON contract across M1 5-artifact + M2 4-tab structures.
+  - Project the unified SessionDetail JSON contract across M1-M3 + V2-M1 timeline & capabilities.
 
 
 ## `app/research_web/fingpt_harness/export_routes.py`
@@ -10618,7 +10644,9 @@ Imports:
 - `fastapi.responses`
 - `hashlib`
 - `hmac`
+- `io`
 - `json`
+- `library_picker`
 - `os`
 - `pathlib`
 - `pydantic`
@@ -10632,8 +10660,13 @@ Imports:
 - `typing`
 - `urllib.parse`
 - `uuid`
+- `xml.etree.ElementTree`
+- `zipfile`
 
 Classes:
+- `MCPToolError`
+  - Structured MCP tool error carrying actionable field/schema/fallback details.
+  - methods: __init__
 - `TurnTokenRecord`
   - Short-lived, per-turn in-memory authorization record for local /mcp/harness.
 - `LocalMCPTokenRegistry`
@@ -10647,6 +10680,8 @@ Classes:
   - methods: __init__, resolve_endpoint_url, resolve_scoped_token, prepare_turn_config
 
 Functions:
+- `validate_skill_asset_path`
+  - Strictly validate a relative POSIX companion asset path inside a skill package.
 - `_load_mcp_harness_facade`
   - Lazy-load mcp_facade.harness so importing main.py on Windows never triggers mcp.server.stdio (fcntl).
 - `_load_pit_facade`
@@ -10654,14 +10689,22 @@ Functions:
 - `set_observed_local_origin`
   - Record the active loopback origin (e.g. http://127.0.0.1:18088) observed by single-user main.py.
 - `get_observed_local_origin`
+- `is_meta_discovery_tool`
+- `is_document_library_tool`
 - `is_datahub_tool`
 - `is_web_search_tool`
 - `canonical_tool_name`
+- `unwrap_execute_tool_name`
+  - Unwrap rwb_datahub_execute_tool(tool_name=..., arguments=...) to the real business tool.
 - `default_token_registry`
 - `_try_parse_json`
 - `_unwrap_mcp_payload`
   - Unwrap MCP CallToolResult envelopes (`structuredContent`/`structured_content`/`content[].text`).
 - `_build_datahub_excerpt`
+- `_is_error_tool_result`
+  - Return True when a tool call failed, returned an error envelope, or is unconfigured.
+- `_extract_document_sources`
+  - Record Knowledge Base / Report Library hits into the ledger as source_kind='document'.
 - `extract_sources_from_tool_result`
   - Extract and record DataHub vs Web vs Document sources from a tool result.
 - `_rpc_result`
@@ -10670,9 +10713,27 @@ Functions:
 - `_extract_bearer`
 - `_local_mcp_access_allowed`
 - `_summarize_tool_title`
+- `_concise_tool_schema`
+  - Build a compact parameter schema summary from describe_business_tool for LLM self-correction.
+- `_build_fallback_guidance`
+  - Return explicit non-retry fallback instructions for quiet_hours, invalid_date_range, and outages.
+- `_validate_business_tool_args`
+  - Pre-validate DataHub business tool arguments and raise actionable MCPToolError on failure.
 - `_execute_local_datahub_tool`
+- `_decode_skill_file_bytes`
+- `_collect_skill_companion_files`
+  - Collect all non-SKILL.md companion files from a skill's published version (or draft fallback).
 - `_list_local_skills`
+- `_resolve_local_skill_item`
 - `_get_local_skill_guide`
+- `_read_local_skill_asset`
+- `_extract_bounded_text_from_bytes`
+  - Decode bounded UTF-8 text from document bytes (supporting .docx XML cleanly).
+- `_knowledge_is_configured`
+- `_search_local_knowledge`
+- `_read_local_knowledge_doc`
+- `_search_local_report_library`
+- `_read_local_report_artifact`
 - `_dispatch_local_tool_call`
 - `create_local_mcp_harness_router`
   - Create the controlled single-user `/mcp/harness` Streamable HTTP router for main.py.
@@ -10750,7 +10811,7 @@ Classes:
 - `_ActiveTurn`
 - `FinGPTHarnessOrchestrator`
   - Manages external-harness FinGPT sessions, instant switching, handoff, and streaming turns.
-  - methods: __init__, get_history_store, get_library_picker, _check_access, _resolve_harness_spec, _coerce_spec, _assert_external_session_row, _workspace, _get_event_stream, _last_event_seq, _prune_event_buffers, _publish, _publish_snapshot, has_active_turn, list_sessions, create_session, switch_harness, _session_organization, detail, list_workspace_files, read_workspace_file_preview, structured_preview, upload_files, set_input_included, remove_input, add_library_reference, get_notes, update_notes, append_note_excerpt, export_notes, resolve_workspace_file, record_mcp_datahub_call, start_turn, _run_turn, stop_turn, steer_turn, stream_session_events, subscribe_events, close
+  - methods: __init__, get_history_store, get_library_picker, _check_access, _resolve_harness_spec, _coerce_spec, _assert_external_session_row, _workspace, _get_event_stream, _last_event_seq, _prune_event_buffers, _publish, _publish_snapshot, has_active_turn, list_sessions, create_session, _normalize_skill_id_list, list_available_skills, _resolve_skill_records, _lookup_skill_name, _build_mounted_capabilities, update_context, switch_harness, _session_organization, detail, list_workspace_files, read_workspace_file_preview, structured_preview, upload_files, set_input_included, remove_input, add_library_reference, get_notes, update_notes, append_note_excerpt, export_notes, resolve_workspace_file, record_mcp_datahub_call, start_turn, _run_turn, stop_turn, steer_turn, stream_session_events, subscribe_events, close
 
 Functions:
 - `is_external_harness_allowed`
@@ -10758,7 +10819,7 @@ Functions:
 - `require_external_harness_access`
 - `is_builtin_engine_id`
 - `build_mode_instructions`
-  - Build mode-specific FinGPT research instructions (DataHub-first + web search explicitly allowed).
+  - Build mode-specific FinGPT research instructions (Scheme A priority + direct 48 tools + interleaved narration).
 - `build_included_inputs_manifest`
   - Format included workspace uploads & frozen library references for prompt injection.
 - `build_handoff_prompt`
@@ -10791,6 +10852,8 @@ Classes:
 - `SwitchSessionHarnessRequest`
 - `StartTurnRequest`
 - `SteerTurnRequest`
+- `UpdateContextRequest`
+  - methods: _empty_as_of_to_none
 - `ToggleInputRequest`
 - `AddLibraryReferenceRequest`
 - `UpdateNotesRequest`
@@ -10831,7 +10894,7 @@ Classes:
 - `ModePermissionPolicy`
 - `SessionWorkspace`
   - Isolated <session_root>/workspace/{uploads,references,artifacts} manager.
-  - methods: __init__, ensure_layout, resolve_safe_path, _iter_workspace_files, snapshot, compute_artifact_lineage, list_files, diff_since, read_preview, file_sha256, _manifest_path, _load_input_manifest, _save_input_manifest, _input_file_entry, list_partitioned_files, list_input_files, list_artifact_files, included_input_files, save_upload, register_reference_metadata, set_input_included, remove_input
+  - methods: __init__, ensure_layout, resolve_safe_path, _iter_workspace_files, snapshot, compute_artifact_lineage, list_files, diff_since, read_preview, file_sha256, _manifest_path, _load_input_manifest, _save_input_manifest, _input_file_entry, list_partitioned_files, list_input_files, list_artifact_files, included_input_files, save_upload, register_reference_metadata, set_input_included, remove_input, sync_skill_assets
 
 Functions:
 - `mode_permission_policy`
@@ -14727,6 +14790,8 @@ Classes:
 
 Functions:
 - `_resolve_harness_rate_limit_per_min`
+- `validate_skill_asset_path`
+  - Validate and normalize a strictly relative POSIX companion asset path inside a skill package.
 - `_hash_pat`
 - `_clean_label`
 - `sanitize_client_hint`

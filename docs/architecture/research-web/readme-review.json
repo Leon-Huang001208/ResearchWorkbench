@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "补齐历史事实双时点选版（RecordedFacts）、历史证据授权回归及知识库普通会话撤权/同步状态/停用文档防重放校验，并与已合入的 DailyHost、protect_evidence 及仓库读写复核保持一致；项目可见性、个人连接与工作流准入增加授权复核，Analytics 增加滚动 ROE 回放。",
-  "reason": "沿用既有公开安装入口（./setup-web.sh、setup-web.cmd）、知识库接口、账号存储与内部数据读取契约，上述复核沿用已有权限，ROE 仅接收调用方选定的合并报表，不新增外部依赖、公共路由或启动步骤，README 无需改动。"
+  "summary": "复核 FinGPT V2-M1（MCP 精确校验与知识库/研报库/Skill 只读工具扩展、T3 交错式工作时间线、无重复会话检查器与 `/` 技能编排），沿用既有安装入口、单进程 Web 启动方式与依赖锁文件，与 README 说明一致。",
+  "reason": "未新增 Python/Node 外部依赖或更改公开安装脚本、启动命令与顶层目录布局；新增 2 条内部受控外置 Harness 路由与 5 项只读 MCP 工具已同步更新问答说明、前端文档、MCP 说明、接口清单与文档中心。"
 }
