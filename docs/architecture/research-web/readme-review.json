@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "复核 Capabilities R25（已发布工作流有序步骤绑定与子 Skill 发布记录校验、任务规划与查询准入 `linked_version_conflict` 复核、`capability_readiness` 缺键保护）与 Harness R24（`submit_report_run_artifact` 转交前实时 OAuth 复核与 `report_receipt_invalid` 严格回执/期次/文件名校验，兼容旧未编号调用），并已合并最新 origin/master（5b209e14c，FinGPT V2-M3），沿用既有安装入口、启动命令与依赖锁文件。",
+  "summary": "复核 Capabilities R25（已发布工作流有序步骤绑定与子 Skill 发布记录校验、任务规划与查询准入 `linked_version_conflict` 复核、`capability_readiness` 缺键保护）与 Harness R24（`submit_report_run_artifact` 转交前实时 OAuth 复核与 `report_receipt_invalid` 严格回执/期次/文件名校验，兼容旧未编号调用），并已合并最新 origin/master（599bfe394，含 PR #623），沿用既有安装入口、启动命令与依赖锁文件。",
   "reason": "未新增 Python/Node 外部依赖或更改公开安装脚本、启动命令与顶层目录布局；仅加固既有工作流绑定与固定报告入站 MCP 收件契约，并同步更新 `docs/research-web-workflow-links.md`、`docs/architecture/research-web/02-research-runtime.md` 与 `docs/research-web-mcp-facade.md`，README 无需改动。"
 }

@@ -1,8 +1,8 @@
 # Research Workbench Development Map
 
-## Capabilities R25 步骤绑定守卫与 Harness R24 收件复核（2026-12-25）
+## Capabilities R25 与 Harness R24（2026-12-25）
 
-- `capabilities/catalog.py` 与 `service.py` 加固已发布工作流有序步骤绑定与运行中任务准入（见[Workflow 已发布组合](research-web-workflow-links.md)）；`mcp_facade/{backend,tools}.py` 为 `submit_report_run_artifact` 增加转交前实时授权复核与 `report_receipt_invalid` 校验（见[入站 MCP](research-web-mcp-facade.md)）；复核见[R24/R25 复核](../.ai/reports/2026-12-25-p0-r24-r25-caps.md)。新增 `test_capability_published_links.py`、`test_workflow_task_conflict.py` 已登记至 355 项 CI 分片清单。
+- `catalog.py`/`service.py` 加固已发布工作流步骤绑定（[Workflow 组合](research-web-workflow-links.md)）；`mcp_facade/{backend,tools}.py` 增转交前授权复核与 `report_receipt_invalid`（[MCP](research-web-mcp-facade.md)）；[复核](../.ai/reports/2026-12-25-p0-r24-r25-caps.md)；358 项分片。
 
 ## FinGPT V2-M3：多底座交叉复核与 Agent 多底座协同（2026-12-25）
 
@@ -1127,3 +1127,6 @@ OpenBB 首类 SDK 来源复用既有 DataHub 子进程边界：`providers_openbb
 <!-- sync-note 2026-12-13-track-c-p1: Track C Phase C1 升级 `app/research_web/llm_wiki/`（新增 `graph_schema.py`、`graph_vault.py`、`wiki_index.py`，保留 `vault.py` V1 兼容）为 2 层浅目录/稳定 `node_id`/双区 Era+Snapshot/1-Hop+周度单向 DAG/`wiki_index.sqlite` 双轨索引内核；升级 `app/research_web/research_skills/`（扩展 `kb_classify.py` 至 31 申万一级与 1-Hop 路由，新增本地零云端 `mineru_pdf_intake.py` 与跨平台 `meeting_minutes_intake.py`）；新增 `research_engine/knowledge/pdf_batch_intake.py` 离线 L0 批量转档与去重索引流水线；配套单测为 `tests/research_web/test_research_wiki_v2.py` 与 `tests/unit/test_pdf_batch_intake.py`。 -->
 
 <!-- sync-note 2026-12-21-reports-studio: 新增 `agent_executors.py`、`document_preview.py`、`ReportNavShell.tsx`、`ReportExternalAgentsModal.tsx` 及对应回归 `test_report_external_agents_and_preview.py`（已登记分片 324 -> 325）。 -->
+
+- 2026-12-25（R34 Evidence & Lineage Trio）：新增 `test_datahub_correction_evidence.py`、`test_datahub_correction_registry.py`、`test_weknora_report_citations.py` 并登记至 `scripts/select_ci_pytest_shard.py`（353 → 356）、`scripts/ci_pytest_weights.json` 与 `scripts/ci_scope.py`。
+<!-- architecture-review {"group":"verification-workflow","structure":"unchanged","reason":"在既有 Research Web CI 分片、权重与作用域映射中登记 3 个 R34 离线测试模块，未改变工作流拓扑或门禁边界。","diagrams":[]} -->
