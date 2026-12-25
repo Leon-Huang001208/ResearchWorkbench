@@ -999,3 +999,4 @@ DataHub 七域目录重构沿用原 MCP/DataHub 精确 lane：新 `scripts/mcp_d
 <!-- sync-note 2026-12-21-reports-studio: 登记 `tests/research_web/test_report_external_agents_and_preview.py` 至既有 CI 分片与精确范围，不改变工作流拓扑或隔离规则。 -->
 
 <!-- sync-note 2026-12-21-logic-os-phase1: 登记 `tests/research_web/test_logic_os_backend.py` 至既有 4 路分片清单（`325 -> 326`）、权重表与 `ci_scope.py`，不改变 CI 作业拓扑或平台派发规则。 -->
+<!-- sync-note 2026-12-25-p3-exec: 登记 `test_p3_storage_sched_compat.py`（`358 -> 359`）至分片与权重表。 -->
