@@ -20,7 +20,7 @@ import fastapi
 
 from core.observability import get_logger
 
-from . import pit_lake
+from .datahub import pit_facade
 
 log = get_logger(__name__)
 
@@ -290,12 +290,12 @@ def read_lake_anchors(*, before_date: str | None = None) -> dict[str, Any]:
     the tenant is not granted local lake access, or the SQLite file is unavailable.
     """
     try:
-        root = pit_lake.select_root()
-        db_path = root / pit_lake.DB
+        root = pit_facade.select_root()
+        db_path = root / pit_facade.DB
         if not db_path.is_file():
             return _empty_lake_anchors()
-        conn = pit_lake.open_readonly(db_path)
-    except pit_lake.LakeDenied:
+        conn = pit_facade.open_readonly(db_path)
+    except pit_facade.LakeDenied:
         log.info("market_lake_anchors_denied")
         return _empty_lake_anchors()
     except (sqlite3.Error, OSError) as exc:

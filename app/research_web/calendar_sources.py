@@ -19,7 +19,6 @@ import threading
 import time
 import urllib.error
 import urllib.parse
-import urllib.request
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -271,15 +270,14 @@ def _clean_val(raw: Any) -> str | None:
 
 
 def _fetch_json_sync(url: str, *, timeout: float = _HTTP_TIMEOUT) -> Any:
-    parsed = urllib.parse.urlparse(url)
-    if parsed.scheme != "https" or parsed.hostname not in _ALLOWED_HOSTS:
-        raise ValueError(f"calendar_host_not_allowed:{parsed.hostname}")
-    req = urllib.request.Request(
-        url, headers={"User-Agent": _USER_AGENT, "Accept": "application/json"}
+    from .datahub.pit_facade import fetch_calendar_json
+
+    return fetch_calendar_json(
+        url,
+        allowed_hosts=_ALLOWED_HOSTS,
+        user_agent=_USER_AGENT,
+        timeout=timeout,
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read().decode("utf-8-sig", errors="ignore")
-    return json.loads(raw)
 
 
 def _cache_dir_from_research(research: Any) -> Path:
