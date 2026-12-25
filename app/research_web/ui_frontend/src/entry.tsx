@@ -44,6 +44,20 @@ export {
   type DataHubTriageBannerProps,
 } from './datahub-center/DataHubTriageBanner';
 export {
+  OnboardingWorkspacePanel,
+  type OnboardingDefaultApproval,
+  type OnboardingDecisionItem,
+  type OnboardingDocProvenance,
+  type OnboardingDriftAlertItem,
+  type OnboardingEquivalenceData,
+  type OnboardingLayerGate,
+  type OnboardingMappingItem,
+  type OnboardingState,
+  type OnboardingTaskItem,
+  type OnboardingVerificationData,
+  type OnboardingWorkspacePanelProps,
+} from './datahub-center/OnboardingWorkspacePanel';
+export {
   MultiSourceComparePanel,
   type MultiSourceComparePanelProps,
 } from './datahub-center/MultiSourceComparePanel';

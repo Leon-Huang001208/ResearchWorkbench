@@ -6,7 +6,7 @@
 
 ## HTTP API 的覆盖范围
 
-[HTTP API](../../../outputs/research-web-architecture/reference-api.html)从同一份已发布的 OpenAPI 快照生成。目前收录 768 个操作（含 3 条 `local_store` 路由与 UI Phase 2 接口）、850 个业务参数说明和 9 个已登记的命名 `$ref` 2xx 成功响应结构（其余 759 个操作的响应 schema 尚未登记）。[数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-datahub-tools.html)完整收录 10 个业务域共 48 个工具及 10 个 `rwb_*` MCP 协议配套工具契约；原 `/api/research/intel/*`、旧 `/api/research/market/*` 取数接口与旧版 raw 查询工具已下线。旧版 API Manual 仍可按原地址和接口锚点访问。
+[HTTP API](../../../outputs/research-web-architecture/reference-api.html)从同一份已发布的 OpenAPI 快照生成。目前收录 777 个操作（含 3 条 `local_store` 路由与 UI Phase 2 接口）、860 个业务参数说明和 9 个已登记的命名 `$ref` 2xx 成功响应结构（其余 768 个操作的响应 schema 尚未登记）。[数据工具（DataHub Tools）](../../../outputs/research-web-architecture/reference-datahub-tools.html)完整收录 10 个业务域共 48 个工具及 10 个 `rwb_*` MCP 协议配套工具契约；原 `/api/research/intel/*`、旧 `/api/research/market/*` 取数接口与旧版 raw 查询工具已下线。旧版 API Manual 仍可按原地址和接口锚点访问。
 
 <a id="正在开发的接口"></a>
 
