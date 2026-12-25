@@ -455,6 +455,11 @@ class ReportCorrectionImpactCases:
         self, tmp_path: Path
     ) -> None:
         app, service = _make_app(tmp_path / "state")
+        app.state.report_principal_resolver = lambda _req: {
+            "principal_id": "owner_default",
+            "is_admin": True,
+            "is_primary": True,
+        }
         headers = {"X-Research-User-Action": "?1"}
         with TestClient(app) as client:
             run_id, _wf_id, info = _create_three_para_draft(

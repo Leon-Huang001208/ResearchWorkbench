@@ -7,6 +7,7 @@ export const PRIMARY_NAVIGATION = [
   { page: 'frameworks', glyph: 'network', title: '逻辑', href: '#/frameworks' },
   { page: 'simulation', glyph: 'flask', title: '策略', href: '#/simulation/macro' },
   { page: 'reports', glyph: 'document', title: '报告', href: '#/reports' },
+  { page: 'delivery', glyph: 'archive', title: '成果', href: '#/delivery' },
   { page: 'topics', glyph: 'layers', title: '专题', href: '#/topics' },
   { page: 'skills', glyph: 'grid', title: '能力', href: '#/skills' },
 ];
@@ -17,7 +18,6 @@ export const settingsSections = Object.freeze([
   { id: 'general', label: '通用', group: '', icon: 'slidersHorizontal', eyebrow: 'GENERAL', description: '管理本机运行状态、项目文档入口与账号授权。' },
   { id: 'appearance', label: '外观', group: '', icon: 'palette', eyebrow: 'APPEARANCE', description: '自定义主题模式、玻璃质感、界面密度、字体缩放与动效偏好。' },
   { id: 'chart', label: '图表偏好', group: '', icon: 'candles', eyebrow: 'CHART PREFERENCES', description: '管理资产 K 线默认副图、指标计算参数与筹码分布估算参数。' },
-  { id: 'system', label: '管理中心', group: '', icon: 'activity', eyebrow: 'MANAGEMENT', description: '查看当前账号可见的受影响任务、已确认原因和可用操作。', accountOnly: true },
   { id: 'users', label: '用户管理', group: '', icon: 'user', eyebrow: 'USER MANAGEMENT', description: '邀请用户，并管理账号和研究实例。', adminOnly: true },
   { id: 'security', label: '安全与审计', group: '', icon: 'shield', eyebrow: 'SECURITY & AUDIT', description: '查看封禁、异常登录与审计事件。', adminOnly: true },
   { id: 'data', label: '数据源', group: '连接与数据', icon: 'database', eyebrow: 'DATA CONNECTIONS', description: '管理专业数据源、API 数据源与公开来源。', refreshable: true },
@@ -35,6 +35,13 @@ export const settingsSections = Object.freeze([
 
 export const intelTabs = [
   ['timeline', '财经日历'],
+];
+
+export const intelPrimaryTabs = [
+  ['discovery', '实时资讯', '#/intel/discovery'],
+  ['search', '研究洞察', '#/intel/search'],
+  ['chain', '产业图谱', '#/intel/chain'],
+  ['timeline', '财经日历', '#/intel/timeline'],
 ];
 
 export const assetTabs = [

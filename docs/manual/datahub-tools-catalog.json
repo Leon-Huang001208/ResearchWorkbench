@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "source_revision": "f57c275aca10f5a9d34b18e4813f12f428dba495",
+  "source_revision": "83512bd9ebb5a0338f9dd166eac7fe92c9fdea2b",
   "summary": {
     "domains": 10,
     "tools": 48
@@ -72,13 +72,15 @@
             "eastmoney_market",
             "ext_gjresearch",
             "ext_sina",
+            "ext_tencent",
             "tinysoft",
             "wind"
           ],
           "public_sources": [
             "akshare",
             "eastmoney_market",
-            "ext_sina"
+            "ext_sina",
+            "ext_tencent"
           ],
           "credential_sources": [
             "ext_gjresearch",

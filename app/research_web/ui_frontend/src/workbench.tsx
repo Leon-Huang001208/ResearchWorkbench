@@ -15,6 +15,7 @@ import { MarketWorkspace } from './MarketWorkspace';
 import { OperationsWorkspace } from './OperationsWorkspace';
 import { OverlaysHost } from './OverlaysHost';
 import { ProgressWorkspace } from './ProgressWorkspace';
+import { DeliveryCenter } from './DeliveryCenter';
 import { ReportsWorkspace } from './ReportsWorkspace';
 import { TopicsWorkspace, type TopicsWorkspaceProps } from './TopicsWorkspace';
 import { SettingsWorkbench, type SettingsWorkbenchProps } from './SettingsWorkbench';
@@ -78,6 +79,7 @@ export interface WorkbenchProps {
   strategyEtf?: StrategyEtfSimWorkspaceProps | null;
   simulation?: SimulationWorkspaceComponentProps | null;
   skills?: SkillsWorkspaceComponentProps | null;
+  delivery?: Parameters<typeof DeliveryCenter>[0] | null;
   reports?: ReportsWorkspaceProps | null;
   topics?: TopicsWorkspaceProps | null;
   operations?: OperationsWorkspaceProps | null;
@@ -119,15 +121,37 @@ function normalizeSidebar(sidebar: WorkbenchProps['sidebar']): SecondarySidebarP
   return sidebar;
 }
 
+const FINGPT_PANEL_WIDTH_KEY = 'rwb.fingpt.panel_width';
+
+function readStoredPanelWidth(): number | null {
+  try {
+    const raw = globalThis.localStorage?.getItem(FINGPT_PANEL_WIDTH_KEY);
+    const num = raw ? Number(raw) : NaN;
+    return Number.isFinite(num) && num >= 264 && num <= 960 ? Math.round(num) : null;
+  } catch {
+    return null;
+  }
+}
+
 // Keep the handle mounted on the main column even when the panel is closed.
 function ResearchSplitter({ open }: { open: boolean }) {
   const handle = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; x: number; width: number; preferred: number | null; moved: boolean } | null>(null);
-  const [preferred, setPreferred] = useState<number | null>(null);
+  const [preferred, setPreferred] = useState<number | null>(() => readStoredPanelWidth());
   const [defaultWidth, setDefaultWidth] = useState(400);
   const [limit, setLimit] = useState(600);
   const widthLimit = (available:number) => Math.max(264, Math.min(960, Math.floor(available - 752)));
   const width = Math.min(preferred ?? defaultWidth, limit);
+  const persistPreferred = (nextWidth: number | null) => {
+    setPreferred(nextWidth);
+    if (nextWidth !== null) {
+      try {
+        globalThis.localStorage?.setItem(FINGPT_PANEL_WIDTH_KEY, String(Math.round(nextWidth)));
+      } catch {
+        /* ignore storage errors */
+      }
+    }
+  };
   useLayoutEffect(() => {
     const shell = handle.current?.parentElement;
     if (!shell || typeof ResizeObserver === 'undefined') return;
@@ -149,8 +173,8 @@ function ResearchSplitter({ open }: { open: boolean }) {
   }
   function resize(next: number) {
     const visible = next > (open ? 120 : 148);
-    if (visible) setPreferred(Math.max(264, Math.min(limit, next)));
-    else if (drag.current) setPreferred(drag.current.preferred);
+    if (visible) persistPreferred(Math.max(264, Math.min(limit, next)));
+    else if (drag.current) persistPreferred(drag.current.preferred);
     if (visible !== open) toggle();
   }
   return <div ref={handle} className="fg-space-splitter" role="separator" tabIndex={0}
@@ -265,6 +289,7 @@ function Workbench({
   strategyEtf = null,
   simulation = null,
   skills = null,
+  delivery = null,
   reports = null,
   topics = null,
   operations = null,
@@ -297,6 +322,7 @@ function Workbench({
       strategyEtf ||
       simulation ||
       skills ||
+      delivery ||
       reports ||
       topics ||
       operations ||
@@ -335,9 +361,10 @@ function Workbench({
     return () => screen.removeEventListener('change', update);
   }, [reactFinGPT]);
   const [referenceHost, setReferenceHost] = useState<HTMLDivElement | null>(null);
-  const sharedDesk = reactFinGPT && fingpt?.terminal?.openReferences;
+  const [requestedResearchTab, setRequestedResearchTab] = useState<{ tab: 'sources' | 'activity' | 'files' | 'notes'; seq: number } | null>(null);
+  const sharedDesk = Boolean(reactFinGPT && fingpt?.terminal?.openReferences);
 
-  const researchHistory = Boolean(sharedDesk && !settings);
+  const researchHistory = sharedDesk;
   const contextProps: ContextPanelProps | null = normalizeContext(context) ?? (researchHistory ? {
     mobileOpen: historyMobile && !!topbarProps.contextOpen, badgeLabel: 'FINGPT',
     terminalTabs: ['references'], selectedTab: 'references', panelHtml: '', showLauncher: !fingpt?.sessionId,
@@ -345,7 +372,7 @@ function Workbench({
   const hideLeft = researchHistory && !historyMobile && historyCollapsed;
   const nonSettingsMain = reactFinGPT && fingpt ? (
     <div className="page-content" key="rwb-fingpt-page">
-      <FinGPTWorkspace {...fingpt} historyDrawer={historyDrawer} workNotesOpen={contextProps?.selectedTab === 'workNotes'} referenceHost={referenceHost} researchSpaceOpen={topbarProps.contextOpen} notices={[...notices, ...(fingpt.notices || [])]} />
+      <FinGPTWorkspace {...fingpt} historyDrawer={historyDrawer} workNotesOpen={contextProps?.selectedTab === 'workNotes'} referenceHost={referenceHost} requestedResearchTab={requestedResearchTab} researchSpaceOpen={topbarProps.contextOpen} notices={[...notices, ...(fingpt.notices || [])]} />
     </div>
   ) : market ? (
     <div className="page-content" key="rwb-market-page">
@@ -390,6 +417,10 @@ function Workbench({
     <div className="page-content" key="rwb-skills-page">
       <SkillsWorkspace {...skills} notices={[...notices, ...(skills.notices || [])]} />
     </div>
+  ) : delivery ? (
+    <div className="page-content" key="rwb-delivery-page" data-rwb-react-delivery="1">
+      <DeliveryCenter {...delivery} />
+    </div>
   ) : reports ? (
     <div className="page-content" key="rwb-reports-page">
       <ReportsWorkspace {...reports} notices={[...notices, ...(reports.notices || [])]} />
@@ -425,11 +456,17 @@ function Workbench({
   );
 
   const lastBackgroundRef = useRef<{
+    className: string;
     topbarProps: TopbarProps;
     sidebarProps: SecondarySidebarProps | null;
     rail: PrimaryRailProps;
     main: React.ReactNode;
     hash: string;
+    hideLeft: boolean;
+    sharedDesk: boolean;
+    researchHistory: boolean;
+    contextProps: ContextPanelProps | null;
+    fingpt: FinGPTWorkspaceProps | null;
   } | null>(null);
 
   if (!settings) {
@@ -444,35 +481,45 @@ function Workbench({
       }
     }
     lastBackgroundRef.current = {
+      className,
       topbarProps,
       sidebarProps,
       rail,
       main: nonSettingsMain,
       hash: savedHash,
+      hideLeft,
+      sharedDesk,
+      researchHistory,
+      contextProps,
+      fingpt,
     };
   }
 
-  const effectiveTopbar = settings && lastBackgroundRef.current ? lastBackgroundRef.current.topbarProps : topbarProps;
-  const effectiveSidebar = settings && lastBackgroundRef.current ? lastBackgroundRef.current.sidebarProps : sidebarProps;
-  const effectiveRail: PrimaryRailProps =
-    settings && lastBackgroundRef.current
-      ? { ...lastBackgroundRef.current.rail, page: rail.page }
-      : rail;
+  const bg = settings ? lastBackgroundRef.current : null;
+  const effectiveClassName = bg ? bg.className : className;
+  const effectiveTopbar = bg ? bg.topbarProps : topbarProps;
+  const effectiveSidebar = bg ? bg.sidebarProps : sidebarProps;
+  const effectiveRail: PrimaryRailProps = bg ? { ...bg.rail, page: rail.page } : rail;
+  const effectiveHideLeft = bg ? bg.hideLeft : hideLeft;
+  const effectiveSharedDesk = bg ? bg.sharedDesk : sharedDesk;
+  const effectiveResearchHistory = bg ? bg.researchHistory : researchHistory;
+  const effectiveContextProps = bg ? bg.contextProps : contextProps;
+  const effectiveFingpt = bg ? bg.fingpt : fingpt;
   const showConversationSidebar = Boolean(effectiveSidebar && effectiveSidebar.mode === 'conversation');
 
   return (
     <>
       <div
-        className={`${className} rwb-single-sidebar-shell ${hideLeft ? 'sidebar-collapsed fg-history-hidden' : ''}`.trim()}
+        className={`${effectiveClassName} rwb-single-sidebar-shell ${effectiveHideLeft ? 'sidebar-collapsed fg-history-hidden' : ''}`.trim()}
         data-shell-marker="rwb-shell-ready"
       >
         <Topbar
           {...effectiveTopbar}
-          hasContextControl={!sharedDesk && effectiveTopbar.hasContextControl}
+          hasContextControl={!effectiveSharedDesk && effectiveTopbar.hasContextControl}
           hasSidebarControl={true}
-          showManagement={Boolean(rail.account)}
-          secondaryOpen={researchHistory ? (historyMobile ? historyDrawer[0] : !historyCollapsed) : effectiveTopbar.secondaryOpen}
-          onToggleResearchHistory={researchHistory ? () => {
+          showManagement={Boolean(effectiveRail.account)}
+          secondaryOpen={effectiveResearchHistory ? (historyMobile ? historyDrawer[0] : !historyCollapsed) : effectiveTopbar.secondaryOpen}
+          onToggleResearchHistory={effectiveResearchHistory ? () => {
             if (historyMobile) historyDrawer[1](open => !open);
             else setHistoryCollapsed(collapsed => !collapsed);
           } : undefined}
@@ -485,22 +532,19 @@ function Workbench({
           ) : null}
         </div>
         <main id="main" tabIndex={-1}>
+          {settings ? (lastBackgroundRef.current?.main ?? null) : nonSettingsMain}
           {settings ? (
-            <>
-              {lastBackgroundRef.current?.main ?? null}
-              <div className="page-content" key="rwb-settings-page">
-                {noticesHtml ? <LegacyMarkup markup={noticesHtml} /> : null}
-                <SettingsWorkbench {...settings} />
-              </div>
-            </>
-          ) : (
-            nonSettingsMain
-          )}
+            <div className="page-content rwb-settings-modal-host" key="rwb-settings-page">
+              {noticesHtml ? <LegacyMarkup markup={noticesHtml} /> : null}
+              <SettingsWorkbench {...settings} />
+            </div>
+          ) : null}
         </main>
-        {sharedDesk && <ResearchSplitter open={!!topbarProps.contextOpen} />}
-        {contextProps ? <ContextPanel {...contextProps} spaceOpen={!!topbarProps.contextOpen}
-          study={researchHistory && fingpt ? fingpt : undefined}
-          referenceHost={sharedDesk ? setReferenceHost : undefined} /> : null}
+        {effectiveSharedDesk && <ResearchSplitter open={!!effectiveTopbar.contextOpen} />}
+        {effectiveContextProps ? <ContextPanel {...effectiveContextProps} spaceOpen={!!effectiveTopbar.contextOpen}
+          study={effectiveResearchHistory && effectiveFingpt ? effectiveFingpt : undefined}
+          referenceHost={effectiveSharedDesk ? setReferenceHost : undefined}
+          onOpenResearchTab={effectiveSharedDesk ? (tab) => setRequestedResearchTab((prev) => ({ tab, seq: (prev?.seq || 0) + 1 })) : undefined} /> : null}
       </div>
       {backdropOpen ? (
         <button

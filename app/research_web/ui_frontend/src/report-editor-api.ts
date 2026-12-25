@@ -1091,7 +1091,11 @@ export interface DeliveryExecutionTargetResult {
   channel: DeliveryChannelType;
   content_profile: DeliveryContentProfileType;
   formats: string[];
-  status: 'delivered' | 'failed' | 'blocked_acl' | 'blocked_not_finalized';
+  status: 'delivered' | 'registered' | 'failed' | 'blocked_acl' | 'blocked_not_finalized'
+    | 'missing' | 'changed' | 'expired' | 'reapproval' | 'paused' | 'unknown' | 'accepted';
+  manifest?: { finalized: boolean; files: Array<{ name: string; sha256: string }> } | null;
+  attempts?: Array<{ id: string; message: string }>;
+
   attempt_count: number;
   delivered_files: Array<{ name: string; sha256: string }>;
   message: string;
@@ -1106,8 +1110,8 @@ export interface DeliveryExecutionRecord {
   period: string;
   plan_id: string;
   plan_name: string;
-  status: 'complete' | 'partial' | 'failed';
-  counts: { total: number; delivered: number; failed: number; blocked: number };
+  status: 'complete' | 'partial' | 'failed' | 'registered';
+  counts: { total: number; registered: number; delivered: number; failed: number; blocked: number };
   results: DeliveryExecutionTargetResult[];
   retry_count: number;
   note: string;
@@ -1130,6 +1134,7 @@ export interface WorkflowDeliveryPlansResponse {
 }
 
 export interface RunDeliveriesResponse {
+  latest_finalized_run_id: string | null;
   run_id: string;
   workflow_id: string;
   executions: DeliveryExecutionRecord[];

@@ -111,6 +111,7 @@ def phase3_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     service = NS(
         store=store,
+        report_owner_authorizer=lambda: {"id": "owner_a", "role": "admin", "enabled": True},
         delivery_channels=delivery_channels,
         logic=NS(store=logic_store),
         asset_workspace=NS(list_observations=list),
@@ -521,10 +522,21 @@ def test_delivery_channels_dry_run_preview_transport_dispatch_and_selective_retr
     assert prev_acl.json()["targets"][0]["status"] == "blocked_acl"
     assert sent_events == []
 
-    # 3. Finalize run -> execute real transport -> feishu succeeds, wecom fails (partial)
+    # 3. Finalize run via editor submit + approve -> execute real transport -> feishu succeeds, wecom fails (partial)
     with phase3_app.manager.catalog._exclusive():
-        phase3_app.manager.catalog.data["runs"][run_id]["finalization_status"] = "finalized"
-        phase3_app.manager.catalog._save()
+        ed_versions = (
+            phase3_app.manager.catalog.data["runs"][run_id].get("editor", {}).get("versions") or {}
+        )
+        revs = {n: v[-1]["sha"] for n, v in ed_versions.items()}
+    sub = client.post(f"/api/research/report-runs/{run_id}/editor/submit", json=revs)
+    assert sub.status_code == 200
+    assert (
+        client.post(
+            f"/api/research/report-runs/{run_id}/review",
+            json={"decision": "approve", "expected_updated_at": sub.json()["updated"]},
+        ).status_code
+        == 200
+    )
 
     ex = client.post(
         f"/api/research/report-runs/{run_id}/deliveries/execute",

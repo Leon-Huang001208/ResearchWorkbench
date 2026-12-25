@@ -305,6 +305,7 @@ export function parseDraftHandoffRaw(raw: string | null): LogicDraftHandoffPaylo
     if (!parsed || typeof parsed !== 'object') return null;
     const source = parsed.source ? String(parsed.source) : undefined;
     const isStrategy = source === 'strategy_workbench';
+    const isFinGPT = source === 'fingpt_harness';
     const title = String(parsed.title || '').trim();
     const markdown = String(parsed.markdown ?? parsed.content ?? '').trim();
     if (!title && !markdown) return null;
@@ -315,7 +316,13 @@ export function parseDraftHandoffRaw(raw: string | null): LogicDraftHandoffPaylo
       source_run_id: parsed.source_run_id ? String(parsed.source_run_id) : undefined,
       source_version: parsed.source_version ? String(parsed.source_version) : undefined,
       source_route: parsed.source_route ? String(parsed.source_route) : undefined,
-      title: title || (isStrategy ? '来自策略工作台的配置周报草稿' : '来自 Logic OS 的研报草稿'),
+      title:
+        title ||
+        (isFinGPT
+          ? '来自 FinGPT 的研究报告草稿'
+          : isStrategy
+            ? '来自策略工作台的配置周报草稿'
+            : '来自 Logic OS 的研报草稿'),
       target_kind: parsed.target_kind ? String(parsed.target_kind) : undefined,
       target_id: parsed.target_id ? String(parsed.target_id) : undefined,
       symbol: parsed.symbol ? String(parsed.symbol) : undefined,
@@ -392,6 +399,9 @@ export function summarizeLogicDraft(draft: LogicDraftHandoffPayload): string {
     .find((line) => line.length >= 6 && line !== draft.title);
   if (firstBodyLine) {
     parts.push(firstBodyLine.length > 90 ? `${firstBodyLine.slice(0, 90)}…` : firstBodyLine);
+  }
+  if (draft.source === 'fingpt_harness') {
+    return parts.join(' · ') || '已从 FinGPT 带入研究报告草稿，可直接预览、复制或保存为正式报告草稿。';
   }
   if (draft.source === 'strategy_workbench') {
     return parts.join(' · ') || '已从策略工作台带入配置周报草稿，可直接预览、复制或保存为正式报告草稿。';

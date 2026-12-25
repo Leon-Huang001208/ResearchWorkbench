@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import json
 import os
 import smtplib
@@ -23,9 +24,12 @@ from pydantic import BaseModel, Field
 
 from core.observability import get_logger
 
+from .. import qa_execution
 from ..automation.delivery import BeforeSendError
 from ..automation.models import AutomationError
 from ..automation.transport import DeliveryTransport
+from ..scenario_handoffs import trusted_context
+from ..store import StoreError
 from . import collaboration_acl, quality_gates
 from .delivery_submission import Submission, digest, submission_key
 from .models import WorkflowError
@@ -119,6 +123,8 @@ class DeliveryTargetSpec(BaseModel):
     formats: list[str] = Field(default_factory=list, max_length=8)
     destination: str = Field(default="", max_length=240)
     require_finalized: bool | None = None
+    group_id: str = Field(default="", max_length=64)
+    expires_at: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     version_mode: Literal["pinned_version", "latest_finalized"] = "pinned_version"
 
 
@@ -202,9 +208,21 @@ def _save_store(manager, payload: dict[str, Any]) -> None:
 
 def _normalize_target(spec: DeliveryTargetSpec, idx: int) -> dict[str, Any]:
     profile = PROFILE_BY_ID[spec.content_profile]
-    fmts = [f.lower().strip() for f in spec.formats if f.lower().strip() in DELIVERY_FORMATS]
-    if not fmts:
-        fmts = list(profile["default_formats"])
+    fmts = [f.strip().lower() for f in spec.formats] or list(profile["default_formats"])
+    if (
+        not spec.recipient.strip()
+        or not spec.label.strip()
+        or len(set(fmts)) != len(fmts)
+        or not set(fmts).issubset(DELIVERY_FORMATS)
+        or (spec.content_profile == "customer_final_pdf" and fmts != ["pdf"])
+        or (spec.content_profile == "full_with_workbook" and not {"docx", "xlsx"}.issubset(fmts))
+        or (spec.content_profile != "full_with_workbook" and "xlsx" in fmts)
+        or (spec.content_profile == "executive_summary" and not set(fmts).issubset({"md", "html"}))
+        or (spec.version_mode == "latest_finalized" and spec.channel != "personal_library")
+    ):
+        raise WorkflowError(
+            "请核对收件人、内容范围、固定版本和必需格式", "delivery_scope_invalid", 422
+        )
     return {
         "id": spec.id.strip() or f"tgt_{idx + 1}_{uuid.uuid4().hex[:6]}",
         "label": spec.label.strip(),
@@ -214,11 +232,9 @@ def _normalize_target(spec: DeliveryTargetSpec, idx: int) -> dict[str, Any]:
         "content_profile": spec.content_profile,
         "formats": fmts,
         "destination": spec.destination.strip(),
-        "require_finalized": (
-            bool(spec.require_finalized)
-            if spec.require_finalized is not None
-            else bool(profile["require_finalized"])
-        ),
+        "require_finalized": bool(spec.require_finalized or profile["require_finalized"]),
+        "group_id": spec.group_id.strip(),
+        "expires_at": spec.expires_at,
         "version_mode": spec.version_mode,
     }
 
@@ -416,8 +432,16 @@ def _catalog_payload() -> dict[str, Any]:
     }
 
 
+def _plan_owner(manager, workflow_id):
+    principal = manager.require_weekly_owner()["id"]
+    if collaboration_acl._policy_for_workflow(manager, workflow_id)["owner_id"] != principal:
+        raise WorkflowError("仅报告所有者可管理交付方案", "delivery_owner_required", 403)
+    return principal
+
+
 def list_workflow_delivery_plans(workflow_id: str, request: Request) -> dict[str, Any]:
     manager = _manager(request)
+    _plan_owner(manager, workflow_id)
     if workflow_id not in manager.catalog.data.get("workflows", {}):
         raise WorkflowError("报告项目不存在", "workflow_not_found", 404)
     with _STORE_LOCK:
@@ -433,11 +457,13 @@ def save_workflow_delivery_plan(
     workflow_id: str, body: SaveDeliveryPlanRequest, request: Request
 ) -> dict[str, Any]:
     manager = _manager(request)
+    _plan_owner(manager, workflow_id)
     if workflow_id not in manager.catalog.data.get("workflows", {}):
         raise WorkflowError("报告项目不存在", "workflow_not_found", 404)
     now = time.time()
     pid = body.plan_id.strip() or f"dplan_{uuid.uuid4().hex[:10]}"
     targets = [_normalize_target(t, idx) for idx, t in enumerate(body.targets)]
+    _validate_ids(targets)
     plan = {
         "id": pid,
         "workflow_id": workflow_id,
@@ -451,6 +477,8 @@ def save_workflow_delivery_plan(
     with _STORE_LOCK:
         store = _load_store(manager)
         prev = store["plans"].get(pid)
+        if prev and prev.get("workflow_id") != workflow_id:
+            raise WorkflowError("交付方案不存在", "delivery_plan_not_found", 404)
         plan["created_at"] = prev.get("created_at", now) if isinstance(prev, dict) else now
         store["plans"][pid] = plan
         _save_store(manager, store)
@@ -467,6 +495,7 @@ def delete_workflow_delivery_plan(
     workflow_id: str, plan_id: str, request: Request
 ) -> dict[str, Any]:
     manager = _manager(request)
+    _plan_owner(manager, workflow_id)
     with _STORE_LOCK:
         store = _load_store(manager)
         target = store["plans"].get(plan_id)
@@ -476,6 +505,17 @@ def delete_workflow_delivery_plan(
         _save_store(manager, store)
     log.info("report_delivery_plan_deleted", workflow_id=workflow_id, plan_id=plan_id)
     return {"workflow_id": workflow_id, "deleted": plan_id}
+
+
+def _validate_ids(targets):
+    if not targets or len({t["id"] for t in targets}) != len(targets):
+        raise WorkflowError("交付目标为空或标识重复", "delivery_target_invalid", 422)
+
+
+def _digest(value):
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, ensure_ascii=False).encode()
+    ).hexdigest()
 
 
 def _match_run_artifacts(row: dict[str, Any], formats: list[str]) -> list[dict[str, str]]:
@@ -497,187 +537,315 @@ def _match_run_artifacts(row: dict[str, Any], formats: list[str]) -> list[dict[s
     return matched
 
 
-def _dispatch_single_target(
+def _authorized(manager, row, principal, target=None):
+    clean = copy.deepcopy(row)
+    clean["artifacts"] = []
+    collab = clean.get("collaboration") or {}
+    collab["grants"] = [
+        g for g in collab.get("grants", []) if not g.get("section_ref") and not g.get("filename")
+    ]
+    clean["collaboration"] = collab
+    checks = [("read", "report_body")]
+    if target:
+        action = CHANNEL_BY_ID[target["channel"]]["default_action"]
+        scope = (
+            "customer_pdf" if target["content_profile"] == "customer_final_pdf" else "report_body"
+        )
+        checks.append((action, scope))
+        if "xlsx" in target["formats"]:
+            checks.extend(
+                [("read", "workbook"), ("workbook_use", "workbook"), (action, "workbook")]
+            )
+    return all(
+        collaboration_acl.evaluate_run_access(
+            manager, clean, principal_id=principal, action=a, resource_scope=s
+        )["allowed"]
+        for a, s in checks
+    )
+
+
+def _source(manager, run_id, claimed=""):
+    row = manager.catalog.data["runs"].get(run_id)
+    principal = manager.require_weekly_owner()["id"]
+    if (
+        not row
+        or row.get("status") == "cancelled"
+        or not principal
+        or (claimed and claimed != principal)
+        or not _authorized(manager, row, principal)
+    ):
+        raise WorkflowError("当前账号无权查看交付记录", "delivery_access_denied", 403)
+    if row.get("session_id"):
+        service = manager.service
+        session = service.store.session(row["session_id"])
+        binding = session.get("report_workflow") or {}
+        if (
+            session.get("data_only")
+            or session.get("mcp_data_grant_id")
+            or qa_execution.retired(service, session)
+            or binding.get("run_id") != run_id
+            or binding.get("workflow_id") != row["workflow_id"]
+        ):
+            raise WorkflowError("交付来源不可用", "delivery_source_invalid", 403)
+        trusted_context(
+            service, row["session_id"], check_capabilities=False, read_only=service.service_only
+        )
+    return row, principal
+
+
+def _verify_file(manager, row, item):
+    name = item["name"]
+    if Path(name).name != name or not item.get("valid", True):
+        return False
+    if row.get("session_id") and item.get("id") and not row.get("editor"):
+        store = manager.service.store
+        session = store.session(row["session_id"])
+        if (
+            (session.get("report_workflow") or {}).get("run_id") != row["id"]
+            or session.get("files", {}).get(item["id"]) != item.get("path")
+            or not str(item.get("path")).startswith("outputs/")
+        ):
+            return False
+        stream, actual = store.open_file(row["session_id"], item["id"])
+    else:
+        path, _ = manager.harness.artifact_file(row["id"], name)
+        root = manager.catalog.run_path(row["id"]) / "outputs"
+        if root.is_symlink() or path != root / name or path.stat().st_nlink != 1:
+            return False
+        stream, actual = path.open("rb"), path.name
+    with stream:
+        sha = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(65536), b""):
+            sha.update(chunk)
+    versions = ((row.get("editor") or {}).get("versions") or {}).get(name, [])
+    return (
+        actual == name
+        and sha.hexdigest() == item.get("sha256")
+        and (not versions or versions[-1]["sha"] == sha.hexdigest())
+    )
+
+
+def _approved_at(row):
+    binding = row.get("external_finalization_binding") or row.get("finalization_binding") or {}
+    return binding.get("finalized_at") or row.get("finalized_at") or 0
+
+
+def _latest(manager, row, principal):
+    candidates = sorted(
+        (
+            r
+            for r in manager.catalog.data["runs"].values()
+            if r.get("workflow_id") == row["workflow_id"]
+            and r.get("period_label") == row.get("period_label")
+            and r.get("finalization_status") == "finalized"
+        ),
+        key=_approved_at,
+        reverse=True,
+    )
+    for r in candidates:
+        try:
+            _source(manager, r["id"], principal)
+            if manager.runtime.public_run(r).get("finalization_status") == "finalized":
+                return r["id"]
+        except StoreError:
+            continue
+    return None
+
+
+def _check(manager, row, principal, target, require_final, now):
+    if not _authorized(manager, row, principal, target):
+        return "blocked_acl", "来源权限不足，请复核授权", None
+    if target.get("expires_at") is not None and now >= target["expires_at"]:
+        return "expired", "目标期限已过，请重新审批", None
+    final = row.get("finalization_status") == "finalized"
+    if row.get("finalization_status") == "invalidated" or (
+        final and manager.runtime.public_run(row).get("finalization_status") != "finalized"
+    ):
+        return "changed", "批准版本已失效，请重新定稿", None
+    if (
+        final
+        and target["version_mode"] == "latest_finalized"
+        and _latest(manager, row, principal) != row["id"]
+    ):
+        return "changed", "已有更新定稿，请从报告历史打开最新版", None
+    external = target["channel"] in ("email", "feishu", "wecom")
+    if not final and (
+        external
+        or require_final
+        or target["require_finalized"]
+        or target["version_mode"] == "latest_finalized"
+    ):
+        return "blocked_not_finalized", "请先完成定稿", None
+    files = []
+    missing = []
+    missing_formats = []
+    for fmt in target["formats"]:
+        matches = [
+            a
+            for a in row.get("artifacts", [])
+            if Path(a.get("name", "")).suffix.lower() == "." + fmt
+        ]
+        if len(matches) > 1:
+            return "reapproval", f"存在多个 {fmt.upper()} 附件，请明确唯一原件后重新审批", None
+        if not matches:
+            missing_formats.append(fmt)
+            missing.append(f"请补齐 {fmt.upper()} 附件")
+            continue
+        item = matches[0]
+        try:
+            if not _verify_file(manager, row, item):
+                return "changed", f"{fmt.upper()} 内容或来源已变化，请重新核验", None
+        except (OSError, StoreError) as exc:
+            log.warning("delivery_file_unavailable", error_type=type(exc).__name__)
+            missing.append(f"{fmt.upper()} 无法读取，请检查来源")
+            if not item.get("sha256"):
+                return "reapproval", f"{fmt.upper()} 无法核对原件摘要，请重新审批", None
+        files.append({"name": item["name"], "sha256": item["sha256"]})
+    binding = row.get("external_finalization_binding") or row.get("finalization_binding") or {}
+    manifest = {
+        "run_id": row["id"],
+        "period": row.get("period_label"),
+        "finalized": final,
+        "approved_at": binding.get("finalized_at") or row.get("finalized_at"),
+        "approval_digest": _digest(binding),
+        "files": files,
+        "scope_digest": _digest(target),
+        "principal": principal,
+    }
+    if missing:
+        manifest["missing_formats"] = missing_formats
+        return "missing", "；".join(missing), manifest
+    if external:
+        return "reapproval", "待确认实际收件范围与来源外发许可，已暂停", manifest
+    return "registered", "已登记，送达待核实", manifest
+
+
+def _summary(ex):
+    results = ex["results"]
+    counts = {
+        s: sum(r["status"] == s for r in results) for s in ("delivered", "registered", "failed")
+    }
+    counts["blocked"] = len(results) - sum(counts.values())
+    counts["total"] = len(results)
+    ex["counts"] = counts
+    if results and counts["delivered"] == len(results):
+        ex["status"] = "complete"
+    elif results and counts["registered"] == len(results):
+        ex["status"] = "registered"
+    elif counts["delivered"] or counts["registered"]:
+        ex["status"] = "partial"
+    else:
+        ex["status"] = "failed"
+
+
+def _dispatch_outbound_target(
     manager,
     row: dict[str, Any],
+    principal: str,
     target: dict[str, Any],
     *,
-    plan_require_finalized: bool,
-    principal_id: str,
-    principal_groups: list[str],
-    is_admin: bool,
+    require_final: bool,
     fail_ids: set[str],
     now: float,
-    previous_attempts: int = 0,
-    channel_store: Any = None,
-    transport: Any = None,
-    workflow_name: str = "",
-) -> dict[str, Any]:
+    channel_store: Any,
+    transport: Any,
+    workflow_name: str,
+) -> tuple[str, str, dict[str, Any] | None, bool, list[dict[str, str]], float | None]:
     tid = target["id"]
-    attempts = previous_attempts + 1
     channel_info = CHANNEL_BY_ID.get(target["channel"], DELIVERY_CHANNELS[0])
     profile_info = PROFILE_BY_ID.get(target["content_profile"], CONTENT_PROFILES[3])
-    must_be_final = bool(plan_require_finalized or target.get("require_finalized"))
-    is_finalized = str(row.get("finalization_status") or "") == "finalized"
+    if not _authorized(manager, row, principal, target):
+        return "blocked_acl", "来源权限不足，请复核授权", None, False, [], None
+    if target.get("expires_at") is not None and now >= target["expires_at"]:
+        return "expired", "目标期限已过，请重新审批", None, False, [], None
+    final = row.get("finalization_status") == "finalized"
+    if row.get("finalization_status") == "invalidated" or (
+        final and manager.runtime.public_run(row).get("finalization_status") != "finalized"
+    ):
+        return "changed", "批准版本已失效，请重新定稿", None, False, [], None
+    must_be_final = bool(require_final or target.get("require_finalized"))
+    if must_be_final and not final:
+        return "blocked_not_finalized", "请先完成定稿", None, False, [], None
     files = _match_run_artifacts(row, list(target.get("formats") or []))
-
-    # 1. Finalization guard
-    if must_be_final and not is_finalized:
-        return {
-            "target_id": tid,
-            "label": target["label"],
-            "recipient": target["recipient"],
-            "channel": target["channel"],
-            "channel_id": str(target.get("channel_id") or ""),
-            "content_profile": target["content_profile"],
-            "formats": list(target.get("formats") or []),
-            "status": "blocked_not_finalized",
-            "attempt_count": attempts,
-            "delivered_files": [],
-            "message": "该交付目标要求已定稿正式版本，当前期次尚未定稿",
-            "last_attempt_at": now,
-            "delivered_at": None,
-        }
-
-    # 2. 4A ACL check when principal_id is supplied
-    if principal_id.strip():
-        required_action = (
-            "workbook_use"
-            if target["content_profile"] == "full_with_workbook"
-            else channel_info["default_action"]
-        )
-        resource_scope = str(profile_info["default_scope"])
-        acl = collaboration_acl.evaluate_run_access(
-            manager,
-            row,
-            principal_id=principal_id.strip(),
-            principal_groups=principal_groups,
-            is_admin=is_admin,
-            action=required_action,
-            resource_scope=resource_scope,
-        )
-        if not acl["allowed"]:
-            return {
-                "target_id": tid,
-                "label": target["label"],
-                "recipient": target["recipient"],
-                "channel": target["channel"],
-                "channel_id": str(target.get("channel_id") or ""),
-                "content_profile": target["content_profile"],
-                "formats": list(target.get("formats") or []),
-                "status": "blocked_acl",
-                "attempt_count": attempts,
-                "delivered_files": [],
-                "message": f"权限校验未通过（需要 {resource_scope}:{required_action}）：{acl['reason']}",
-                "last_attempt_at": now,
-                "delivered_at": None,
-            }
-
-    # 3. Simulated/upstream transport failure path for reproducible partial-retry testing
+    binding = row.get("external_finalization_binding") or row.get("finalization_binding") or {}
+    manifest = {
+        "run_id": row["id"],
+        "period": row.get("period_label"),
+        "finalized": final,
+        "approved_at": binding.get("finalized_at") or row.get("finalized_at"),
+        "approval_digest": _digest(binding),
+        "files": files,
+        "scope_digest": _digest(target),
+        "principal": principal,
+    }
     if tid in fail_ids:
-        return {
-            "target_id": tid,
-            "label": target["label"],
-            "recipient": target["recipient"],
-            "channel": target["channel"],
-            "channel_id": str(target.get("channel_id") or ""),
-            "content_profile": target["content_profile"],
-            "formats": list(target.get("formats") or []),
-            "status": "failed",
-            "attempt_count": attempts,
-            "delivered_files": [],
-            "message": f"渠道 {channel_info['label']} 投递失败，可单独重试该未成功目标",
-            "last_attempt_at": now,
-            "delivered_at": None,
-        }
-
-    # 4. Real DeliveryTransport dispatch when outbound target explicitly binds a channel_id
-    explicit_channel_id = str(target.get("channel_id") or "").strip()
-    transport_used = False
-    if target["channel"] in _OUTBOUND_CHANNELS and explicit_channel_id:
-        if channel_store is None:
-            return {
-                "target_id": tid,
-                "label": target["label"],
-                "recipient": target["recipient"],
-                "channel": target["channel"],
-                "channel_id": explicit_channel_id,
-                "content_profile": target["content_profile"],
-                "formats": list(target.get("formats") or []),
-                "status": "failed",
-                "attempt_count": attempts,
-                "delivered_files": [],
-                "message": "工作台投递渠道存储未就绪，可配置后单独重试该目标",
-                "last_attempt_at": now,
-                "delivered_at": None,
-            }
-        channel_row, _ch_name = _resolve_store_channel(channel_store, target)
-        if channel_row is None:
-            return {
-                "target_id": tid,
-                "label": target["label"],
-                "recipient": target["recipient"],
-                "channel": target["channel"],
-                "channel_id": explicit_channel_id,
-                "content_profile": target["content_profile"],
-                "formats": list(target.get("formats") or []),
-                "status": "failed",
-                "attempt_count": attempts,
-                "delivered_files": [],
-                "message": "所选投递渠道未配置或已停用，请检查渠道配置后重试该目标",
-                "last_attempt_at": now,
-                "delivered_at": None,
-            }
-        active_transport = transport if transport is not None else DeliveryTransport(channel_store)
-        event = {
-            "event_id": f"report-dlv-{uuid.uuid4().hex}",
-            "kind": "report_delivery",
-            "status": "delivered",
-            "run_id": str(row.get("id") or ""),
-            "workflow_id": str(row.get("workflow_id") or ""),
-            "period": str(row.get("period_label") or ""),
-            "summary": _build_outbound_message_preview(
-                row, workflow_name or str(row.get("workflow_id") or ""), target, files
-            ),
-            "files": files,
-        }
-        try:
-            _run_transport_send(active_transport, channel_row, event)
-            transport_used = True
-        except (
-            AutomationError,
-            BeforeSendError,
-            httpx.HTTPError,
-            smtplib.SMTPException,
-            OSError,
-            TimeoutError,
-            ssl.SSLError,
-            RuntimeError,
-        ) as exc:
-            log.warning(
-                "report_delivery_transport_failed",
-                run_id=str(row.get("id") or ""),
-                target_id=tid,
-                channel_kind=str(channel_row.get("kind") or ""),
-                error_type=type(exc).__name__,
-            )
-            return {
-                "target_id": tid,
-                "label": target["label"],
-                "recipient": target["recipient"],
-                "channel": target["channel"],
-                "channel_id": explicit_channel_id,
-                "content_profile": target["content_profile"],
-                "formats": list(target.get("formats") or []),
-                "status": "failed",
-                "attempt_count": attempts,
-                "delivered_files": [],
-                "message": f"渠道「{channel_row.get('name') or channel_info['label']}」真实投递失败，可单独重试该目标",
-                "last_attempt_at": now,
-                "delivered_at": None,
-            }
-
-    # 5. Success: record immutable delivery audit in 4A (preserved even after share revocation)
+        return (
+            "failed",
+            f"渠道 {channel_info['label']} 投递失败，可单独重试该未成功目标",
+            manifest,
+            False,
+            [],
+            None,
+        )
+    if channel_store is None:
+        return (
+            "failed",
+            "工作台投递渠道存储未就绪，可配置后单独重试该目标",
+            manifest,
+            False,
+            [],
+            None,
+        )
+    channel_row, _ch_name = _resolve_store_channel(channel_store, target)
+    if channel_row is None:
+        return (
+            "failed",
+            "所选投递渠道未配置或已停用，请检查渠道配置后重试该目标",
+            manifest,
+            False,
+            [],
+            None,
+        )
+    active_transport = transport if transport is not None else DeliveryTransport(channel_store)
+    event = {
+        "event_id": f"report-dlv-{uuid.uuid4().hex}",
+        "kind": "report_delivery",
+        "status": "delivered",
+        "run_id": str(row.get("id") or ""),
+        "workflow_id": str(row.get("workflow_id") or ""),
+        "period": str(row.get("period_label") or ""),
+        "summary": _build_outbound_message_preview(
+            row, workflow_name or str(row.get("workflow_id") or ""), target, files
+        ),
+        "files": files,
+    }
+    try:
+        _run_transport_send(active_transport, channel_row, event)
+    except (
+        AutomationError,
+        BeforeSendError,
+        httpx.HTTPError,
+        smtplib.SMTPException,
+        OSError,
+        TimeoutError,
+        ssl.SSLError,
+        RuntimeError,
+    ) as exc:
+        log.warning(
+            "report_delivery_transport_failed",
+            run_id=str(row.get("id") or ""),
+            target_id=tid,
+            channel_kind=str(channel_row.get("kind") or ""),
+            error_type=type(exc).__name__,
+        )
+        return (
+            "failed",
+            f"渠道「{channel_row.get('name') or channel_info['label']}」真实投递失败，可单独重试该目标",
+            manifest,
+            False,
+            [],
+            None,
+        )
     primary_file = files[0]["name"] if files else "report.docx"
     primary_rev = files[0]["sha256"] if files else ""
     collaboration_acl.record_delivery_audit(
@@ -689,59 +857,178 @@ def _dispatch_single_target(
         revision=primary_rev,
         note=f"{target['label']}（{profile_info['label']}）",
     )
-    return {
-        "target_id": tid,
-        "label": target["label"],
-        "recipient": target["recipient"],
-        "channel": target["channel"],
-        "channel_id": explicit_channel_id,
-        "transport_dispatched": transport_used,
-        "content_profile": target["content_profile"],
-        "formats": list(target.get("formats") or []),
-        "status": "delivered",
-        "attempt_count": attempts,
-        "delivered_files": files,
-        "message": f"已通过{channel_info['label']}交付给「{target['recipient']}」（{len(files)} 个文件，版本 {primary_rev or 'current'}）",
-        "last_attempt_at": now,
-        "delivered_at": now,
-    }
+    return (
+        "delivered",
+        f"已通过{channel_info['label']}交付给「{target['recipient']}」（{len(files)} 个文件，版本 {primary_rev or 'current'}）",
+        manifest,
+        True,
+        files,
+        now,
+    )
 
 
-def _summarize_execution(results: list[dict[str, Any]]) -> tuple[str, dict[str, int]]:
-    counts = {
-        "total": len(results),
-        "delivered": sum(1 for r in results if r["status"] == "delivered"),
-        "failed": sum(1 for r in results if r["status"] == "failed"),
-        "blocked": sum(
-            1 for r in results if r["status"] in {"blocked_acl", "blocked_not_finalized"}
-        ),
-    }
-    if counts["delivered"] == counts["total"] and counts["total"] > 0:
-        return "complete", counts
-    if counts["delivered"] > 0:
-        return "partial", counts
-    return "failed", counts
+def _evaluate(
+    manager,
+    row,
+    principal,
+    ex,
+    plan,
+    fail_ids,
+    now,
+    *,
+    channel_store: Any = None,
+    transport: Any = None,
+    workflow_name: str = "",
+):
+    previous = {r["target_id"]: r for r in ex["results"]}
+    pending = {}
+    paused = set()
+    for t in ex["targets_snapshot"]:
+        tid = t["id"]
+        old = previous.get(tid, {})
+        if old and old["status"] not in ("missing", "failed", "paused", "blocked_not_finalized"):
+            if old["status"] not in ("registered", "delivered"):
+                paused.add(t.get("group_id"))
+            continue
+        explicit_outbound = t["channel"] in _OUTBOUND_CHANNELS and bool(
+            str(t.get("channel_id") or "").strip()
+        )
+        transport_used = False
+        delivered_files: list[dict[str, str]] = []
+        delivered_at: float | None = None
+        if explicit_outbound:
+            status, message, manifest, transport_used, delivered_files, delivered_at = (
+                _dispatch_outbound_target(
+                    manager,
+                    row,
+                    principal,
+                    t,
+                    require_final=ex["plan_require_finalized"],
+                    fail_ids=fail_ids,
+                    now=now,
+                    channel_store=channel_store,
+                    transport=transport,
+                    workflow_name=workflow_name,
+                )
+            )
+        else:
+            status, message, manifest = _check(
+                manager, row, principal, t, ex["plan_require_finalized"], now
+            )
+        if ex["plan_id"] and (
+            not plan
+            or plan["workflow_id"] != row["workflow_id"]
+            or plan["require_finalized"] != ex["plan_require_finalized"]
+            or t not in plan["targets"]
+            or (
+                t.get("group_id")
+                and [x for x in plan["targets"] if x.get("group_id") == t["group_id"]]
+                != [x for x in ex["targets_snapshot"] if x.get("group_id") == t["group_id"]]
+            )
+        ):
+            status, message = "reapproval", "方案、收件范围或组合已变化，请重新审批"
+        pinned = old.get("manifest")
+        if not explicit_outbound and status not in ("blocked_acl", "expired"):
+            if old.get("status") == "missing" and "missing_formats" not in (pinned or {}):
+                status, message = "reapproval", "缺件记录缺少原版本证据，请重新审批"
+                manifest = None
+            elif pinned and pinned != manifest:
+                # Only new formats may be added. Keep earlier attempts immutable.
+                supplement = (
+                    old["status"] == "missing"
+                    and manifest is not None
+                    and {
+                        **manifest,
+                        "files": pinned["files"],
+                        "missing_formats": pinned["missing_formats"],
+                    }
+                    == pinned
+                    and all(item in manifest["files"] for item in pinned["files"])
+                )
+                if not supplement:
+                    status, message = "changed", "原版本不可用，禁止改用新版本"
+                    manifest = pinned
+        if status == "registered" and tid in fail_ids:
+            status, message = "failed", "模拟登记失败，未发送"
+        if status not in ("registered", "delivered"):
+            paused.add(t.get("group_id"))
+        pending[tid] = {
+            **t,
+            "target_id": tid,
+            "status": status,
+            "message": message,
+            "manifest": manifest or pinned,
+            "transport_dispatched": transport_used,
+            "attempt_count": old.get("attempt_count", 0) + 1,
+            "last_attempt_at": now,
+            "delivered_at": delivered_at,
+            "delivered_files": delivered_files,
+        }
+    for tid, r in pending.items():
+        if r.get("group_id") and r["group_id"] in paused and r["status"] == "registered":
+            r.update(status="paused", message="等待同组目标全部通过核验")
+        attempt = {k: r[k] for k in ("status", "message", "last_attempt_at", "manifest")}
+        attempt["id"] = uuid.uuid4().hex
+        r["attempts"] = [*previous.get(tid, {}).get("attempts", []), attempt]
+        previous[tid] = r
+    ex["results"] = list(previous.values())
+    _summary(ex)
+    return list(pending)
+
+
+def _visible(manager, row, principal, ex):
+    if ex.get("principal") not in (None, principal):
+        return False
+    if not ex.get("targets_snapshot"):
+        return False
+    if (not ex.get("principal") or ex.get("plan_id")) and collaboration_acl._policy_for_workflow(
+        manager, row["workflow_id"]
+    )["owner_id"] != principal:
+        return False
+    return all(_authorized(manager, row, principal, t) for t in ex["targets_snapshot"])
 
 
 def list_run_deliveries(run_id: str, request: Request) -> dict[str, Any]:
     manager = _manager(request)
-    with manager.catalog._exclusive():
-        row = manager.catalog.data.get("runs", {}).get(run_id)
-        if row is None:
-            raise WorkflowError("报告运行不存在", "run_not_found", 404)
-        workflow_id = str(row["workflow_id"])
-    with _STORE_LOCK:
-        store = _load_store(manager)
-        executions = [
-            copy.deepcopy(ex) for ex in store["executions"].values() if ex.get("run_id") == run_id
-        ]
-    executions.sort(key=lambda e: float(e.get("updated_at") or 0.0), reverse=True)
-    return {
-        "run_id": run_id,
-        "workflow_id": workflow_id,
-        "executions": executions,
-        **_catalog_payload(),
-    }
+    with manager.catalog._exclusive(), _STORE_LOCK:
+        row, principal = _source(manager, run_id)
+        executions = []
+        for ex in _load_store(manager)["executions"].values():
+            if ex.get("run_id") != run_id or not _visible(manager, row, principal, ex):
+                continue
+            targets = {t["id"]: t for t in ex["targets_snapshot"]}
+            for r in ex["results"]:
+                if r["status"] == "delivered" and not r.get("attempts"):
+                    r.update(
+                        status="registered",
+                        message="已登记，送达待核实",
+                        delivered_at=None,
+                        delivered_files=[],
+                    )
+                if r.get("manifest") and r["status"] == "registered":
+                    state, msg, current = _check(
+                        manager,
+                        row,
+                        principal,
+                        targets[r["target_id"]],
+                        ex["plan_require_finalized"],
+                        time.time(),
+                    )
+                    if state != "registered" or current != r["manifest"]:
+                        r.update(
+                            status="expired" if state == "expired" else "changed",
+                            message=msg if state != "registered" else "原批准版本已更正",
+                        )
+            _summary(ex)
+            executions.append(ex)
+        executions.sort(key=lambda e: e["updated_at"], reverse=True)
+        return {
+            "run_id": run_id,
+            "workflow_id": row["workflow_id"],
+            "executions": executions,
+            "latest_finalized_run_id": _latest(manager, row, principal),
+            **_catalog_payload(),
+        }
 
 
 def _submission(manager, row, request, body, plan, execution=None):
@@ -864,6 +1151,20 @@ def preview_run_delivery(
     }
 
 
+def _recheck_registered_manifests(manager, row, principal, ex, now: float) -> None:
+    targets = {t["id"]: t for t in (ex.get("targets_snapshot") or [])}
+    for r in ex.get("results") or []:
+        if r.get("manifest") and r.get("status") == "registered":
+            target = targets.get(r["target_id"])
+            if target is None:
+                continue
+            state, _, current = _check(
+                manager, row, principal, target, bool(ex.get("plan_require_finalized")), now
+            )
+            if state != "registered" or current != r["manifest"]:
+                raise WorkflowError("批准版本已变化，请重新核验", "delivery_version_changed", 409)
+
+
 def execute_run_delivery(
     run_id: str, body: ExecuteDeliveryRequest, request: Request
 ) -> dict[str, Any]:
@@ -874,211 +1175,141 @@ def execute_run_delivery(
     research = getattr(request.app.state, "research", None)
     channel_store = getattr(research, "delivery_channels", None) if research is not None else None
     custom_transport = getattr(request.app.state, "report_delivery_transport", None)
-    now = time.time()
-    fail_ids = {fid.strip() for fid in body.fail_target_ids if fid and fid.strip()}
-
     with manager.catalog._exclusive(), _STORE_LOCK:
-        row = manager.catalog.data.get("runs", {}).get(run_id)
-        if row is None:
-            raise WorkflowError("报告运行不存在", "run_not_found", 404)
-        workflow_id = str(row["workflow_id"])
-        wf_row = manager.catalog.data.get("workflows", {}).get(workflow_id) or {}
-        workflow_name = str(wf_row.get("name") or workflow_id)
-        period = str(row.get("period_label") or "")
-
-        plan_name = "临时交付"
-        plan_require_finalized = False
-        resolved_targets: list[dict[str, Any]] = []
+        row, principal = _source(manager, run_id, body.principal_id)
+        now = time.time()
+        wf_row = manager.catalog.data.get("workflows", {}).get(str(row["workflow_id"])) or {}
+        workflow_name = str(wf_row.get("name") or row["workflow_id"])
         store = _load_store(manager)
-        plan = store["plans"].get(body.plan_id.strip())
+        pid = body.plan_id.strip()
+        plan = store["plans"].get(pid)
         submission, binding = _submission(manager, row, request, body, plan)
         if submission:
             previous = submission.lookup(store, run_id)
             if previous:
+                _recheck_registered_manifests(manager, row, principal, previous, now)
                 log.info("report_delivery_replayed", run_id=run_id)
                 return {"run_id": run_id, "execution": previous, "replayed": True}
-        if body.plan_id.strip():
-            if not isinstance(plan, dict) or plan.get("workflow_id") != workflow_id:
-                raise WorkflowError("指定的交付方案不存在", "delivery_plan_not_found", 404)
-            plan_name = str(plan.get("name") or body.plan_id)
-            plan_require_finalized = bool(plan.get("require_finalized", False))
-            resolved_targets = [copy.deepcopy(t) for t in (plan.get("targets") or [])]
-        elif body.targets:
-            resolved_targets = [_normalize_target(t, i) for i, t in enumerate(body.targets)]
-        else:
-            raise WorkflowError(
-                "请选择已保存的交付方案或提供交付目标", "delivery_targets_required", 422
-            )
-
-        results = [
-            _dispatch_single_target(
-                manager,
-                row,
-                tgt,
-                plan_require_finalized=plan_require_finalized,
-                principal_id=body.principal_id,
-                principal_groups=body.principal_groups,
-                is_admin=body.is_admin,
-                fail_ids=fail_ids,
-                now=now,
-                channel_store=channel_store,
-                transport=custom_transport,
-                workflow_name=workflow_name,
-            )
-            for tgt in resolved_targets
-        ]
-        overall, counts = _summarize_execution(results)
-        row["delivery_status"] = "complete" if overall == "complete" else "incomplete"
-        if isinstance(row.get("quality_gates"), dict):
-            row["quality_gates"]["six_states"] = quality_gates.compute_six_states(row)
-        row["updated_at"] = now
-        manager.catalog._save()
-
-        delivery_id = f"dlv_{uuid.uuid4().hex[:10]}"
-        execution = {
-            "id": delivery_id,
+        if pid:
+            _plan_owner(manager, row["workflow_id"])
+        if pid and (not plan or plan["workflow_id"] != row["workflow_id"]):
+            raise WorkflowError("指定的交付方案不存在", "delivery_plan_not_found", 404)
+        specs = [DeliveryTargetSpec(**t) for t in plan["targets"]] if plan else body.targets
+        targets = [_normalize_target(t, i) for i, t in enumerate(specs)]
+        if plan:
+            plan["targets"] = targets
+        _validate_ids(targets)
+        ex = {
+            "id": "deliv_" + uuid.uuid4().hex,
             "run_id": run_id,
-            "workflow_id": workflow_id,
-            "period": period,
-            "plan_id": body.plan_id.strip(),
-            "plan_name": plan_name,
-            "plan_require_finalized": plan_require_finalized,
-            "status": overall,
-            "counts": counts,
-            "targets_snapshot": resolved_targets,
-            "results": results,
+            "principal": principal,
+            "workflow_id": row["workflow_id"],
+            "period": row.get("period_label", ""),
+            "plan_id": pid,
+            "plan_name": plan["name"] if plan else "临时交付",
+            "plan_require_finalized": bool(plan and plan["require_finalized"]),
+            "targets_snapshot": targets,
+            "results": [],
             "retry_count": 0,
             "note": body.note.strip(),
             "created_at": now,
             "updated_at": now,
         }
+        _evaluate(
+            manager,
+            row,
+            principal,
+            ex,
+            plan,
+            set(body.fail_target_ids),
+            now,
+            channel_store=channel_store,
+            transport=custom_transport,
+            workflow_name=workflow_name,
+        )
+        if ex["counts"].get("delivered", 0) > 0:
+            row["delivery_status"] = "complete" if ex["status"] == "complete" else "incomplete"
+            if isinstance(row.get("quality_gates"), dict):
+                row["quality_gates"]["six_states"] = quality_gates.compute_six_states(row)
+            row["updated_at"] = now
+            manager.catalog._save()
         if submission:
-            execution["submission_binding"] = binding
-            submission.record(store, execution)
-        store["executions"][delivery_id] = execution
+            ex["submission_binding"] = binding
+            submission.record(store, ex)
+        store["executions"][ex["id"]] = ex
         _save_store(manager, store)
-
-    log.info(
-        "report_run_delivery_executed",
-        run_id=run_id,
-        delivery_id=delivery_id,
-        status=overall,
-        delivered=counts["delivered"],
-        total=counts["total"],
-    )
-    return {"run_id": run_id, "execution": execution}
+        log.info("report_delivery_checked", run_id=run_id, status=ex["status"])
+        return {"run_id": run_id, "execution": ex}
 
 
 def retry_failed_delivery_targets(
     run_id: str, delivery_id: str, body: RetryDeliveryRequest, request: Request
 ) -> dict[str, Any]:
-    """Item 24: retry ONLY non-delivered targets without re-sending already succeeded ones."""
     manager = _manager(request)
     research = getattr(request.app.state, "research", None)
     channel_store = getattr(research, "delivery_channels", None) if research is not None else None
     custom_transport = getattr(request.app.state, "report_delivery_transport", None)
-    now = time.time()
-    fail_ids = {fid.strip() for fid in body.fail_target_ids if fid and fid.strip()}
-
     with manager.catalog._exclusive(), _STORE_LOCK:
+        row, principal = _source(manager, run_id, body.principal_id)
         store = _load_store(manager)
-        existing = store["executions"].get(delivery_id)
-        if not isinstance(existing, dict) or existing.get("run_id") != run_id:
+        ex = store["executions"].get(delivery_id)
+        if not ex or ex.get("run_id") != run_id or not _visible(manager, row, principal, ex):
             raise WorkflowError("交付执行记录不存在", "delivery_execution_not_found", 404)
-        execution = copy.deepcopy(existing)
-
-        targets_by_id = {t["id"]: t for t in (execution.get("targets_snapshot") or [])}
-        retried_ids: list[str] = []
-        skipped_delivered_ids: list[str] = []
-
-        row = manager.catalog.data.get("runs", {}).get(run_id)
-        if row is None:
-            raise WorkflowError("报告运行不存在", "run_not_found", 404)
+        if not ex.get("principal"):
+            raise WorkflowError("历史登记缺少版本证据，请重新审批", "delivery_legacy", 409)
+        now = time.time()
         wf_row = manager.catalog.data.get("workflows", {}).get(str(row["workflow_id"])) or {}
         workflow_name = str(wf_row.get("name") or row["workflow_id"])
-        plan = store["plans"].get(execution.get("plan_id"))
-        submission, _ = _submission(manager, row, request, body, plan, execution)
-        replay = bool(submission and submission.lookup(store, run_id, delivery_id))
-        if replay or (submission and all(r["status"] == "delivered" for r in execution["results"])):
-            if submission and not replay:
-                submission.record(store, execution)
-                _save_store(manager, store)
+        plan = store["plans"].get(ex.get("plan_id"))
+        submission, _ = _submission(manager, row, request, body, plan, ex)
+        if submission and submission.lookup(store, run_id, delivery_id):
+            _recheck_registered_manifests(manager, row, principal, ex, now)
             log.info(
                 "report_delivery_retry_skipped",
                 run_id=run_id,
                 delivery_id=delivery_id,
-                replayed=replay,
+                replayed=True,
             )
             return {
                 "run_id": run_id,
-                "execution": execution,
+                "execution": ex,
                 "retried_target_ids": [],
                 "skipped_delivered_ids": [
-                    r["target_id"] for r in execution["results"] if r["status"] == "delivered"
+                    r["target_id"] for r in ex["results"] if r["status"] == "delivered"
                 ],
-                "replayed": replay,
+                "replayed": True,
             }
-        updated_results: list[dict[str, Any]] = []
-        for prev in execution.get("results") or []:
-            tid = str(prev.get("target_id") or "")
-            if prev.get("status") == "delivered":
-                skipped_delivered_ids.append(tid)
-                updated_results.append(prev)
-                continue
-            spec = targets_by_id.get(tid)
-            if spec is None:
-                updated_results.append(prev)
-                continue
-            retried_ids.append(tid)
-            updated_results.append(
-                _dispatch_single_target(
-                    manager,
-                    row,
-                    spec,
-                    plan_require_finalized=bool(execution.get("plan_require_finalized", False)),
-                    principal_id=body.principal_id,
-                    principal_groups=body.principal_groups,
-                    is_admin=body.is_admin,
-                    fail_ids=fail_ids,
-                    now=now,
-                    previous_attempts=int(prev.get("attempt_count") or 1),
-                    channel_store=channel_store,
-                    transport=custom_transport,
-                    workflow_name=workflow_name,
-                )
-            )
-
-        overall, counts = _summarize_execution(updated_results)
-        row["delivery_status"] = "complete" if overall == "complete" else "incomplete"
-        if isinstance(row.get("quality_gates"), dict):
-            row["quality_gates"]["six_states"] = quality_gates.compute_six_states(row)
-        row["updated_at"] = now
-        manager.catalog._save()
-
-        execution["results"] = updated_results
-        execution["status"] = overall
-        execution["counts"] = counts
-        execution["retry_count"] = int(execution.get("retry_count") or 0) + 1
-        execution["last_retried_target_ids"] = retried_ids
-        execution["last_skipped_delivered_ids"] = skipped_delivered_ids
-        execution["updated_at"] = now
-
-        if submission:
-            submission.record(store, execution)
-        store["executions"][delivery_id] = execution
-        _save_store(manager, store)
-
-    log.info(
-        "report_run_delivery_retried",
-        run_id=run_id,
-        delivery_id=delivery_id,
-        retried=len(retried_ids),
-        skipped_delivered=len(skipped_delivered_ids),
-        status=overall,
-    )
-    return {
-        "run_id": run_id,
-        "execution": execution,
-        "retried_target_ids": retried_ids,
-        "skipped_delivered_ids": skipped_delivered_ids,
-    }
+        skipped_delivered = [r["target_id"] for r in ex["results"] if r["status"] == "delivered"]
+        ids = _evaluate(
+            manager,
+            row,
+            principal,
+            ex,
+            plan,
+            set(body.fail_target_ids),
+            now,
+            channel_store=channel_store,
+            transport=custom_transport,
+            workflow_name=workflow_name,
+        )
+        if ex["counts"].get("delivered", 0) > 0:
+            row["delivery_status"] = "complete" if ex["status"] == "complete" else "incomplete"
+            if isinstance(row.get("quality_gates"), dict):
+                row["quality_gates"]["six_states"] = quality_gates.compute_six_states(row)
+            row["updated_at"] = now
+            manager.catalog._save()
+        if ids:
+            ex.update(retry_count=ex["retry_count"] + 1, updated_at=now)
+            if submission:
+                submission.record(store, ex)
+            _save_store(manager, store)
+        elif submission:
+            submission.record(store, ex)
+            _save_store(manager, store)
+        log.info("report_delivery_rechecked", run_id=run_id, targets=len(ids))
+        return {
+            "run_id": run_id,
+            "execution": ex,
+            "retried_target_ids": ids,
+            "skipped_delivered_ids": skipped_delivered,
+        }

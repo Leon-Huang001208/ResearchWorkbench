@@ -1,5 +1,7 @@
 # Research Web DataHub
 
+> **2026-12-24 市场模块公开行情扩展**：`get_index_quote` 新增 `global-extended-v1`（含 `STAR_ALL`/`HXC`）与 `macro-tape-v1`（含 `FTSE_A50`/`USDCNH`/`COMEXGC`/`DXY`）；`get_stock_board` 新增东财 4 个情绪复盘池（`broken_limit_pool`、`limit_down_pool`、`prev_limit_up_pool`、`daily_billboard`）；`get_stock_quote` 新增 `view="tencent_overseas"` 批量获取港股/美股精选行情，全部复用既有外部源注册表与超时熔断契约。
+
 ## 按截止时点只读查询就绪状态
 
 <!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"在 DataHub 内复用 MarketStore 的授权读取和受信回执，不改变路由、存储结构或权限边界。","diagrams":[]} -->
@@ -29,6 +31,8 @@ Host 调用 `datahub.readiness.query_readiness(actor=..., scope=..., source_id=.
 `connections` 列出 `connection_ref`、`status` 和 `available`。单连接使用 `default`，多账号用来源和配置项 ID 的摘要作关联标识，不返回账号名。知丘按实际命中账号归属。缺少可信匹配的池级结果只留在 `execution_evidence`（引用为空），不推断首个账号成功。状态区分 `unconfigured`、`unverified`、`success`、`empty`、`partial`、`failed`。来源级探测、目录和缓存均不能验证具体能力。改配使整个来源旧证据失效，探测幂等键也按配置隔离。授权复核失败或最长 300 秒过期后须重新取数。
 
 验证只表明该能力近期有成功样本，不保证全部数据集、市场、历史覆盖或时点真实性。历史日线多口径、北交所缺口及分段来源仍须分别核对。
+
+> **2026-12-24 情报模块 27 路实时媒体源、美债拍卖日程与知丘公众号契约修复**：在 `app/research_web/datahub/external_sources.json` 新增 3 源 4 路公开只读媒体源（`ext_gelonghui/live-flash`、`ext_gov_cn/latest-policy`、`ext_gov_cn/news`、`ext_hkex/news-releases`）并补齐 `ext_wallstreetcn/global-articles` 端点，使 `EXTERNAL_SOURCES` 增至 76、连接中心清单行增至 86（同步下线资讯中心 5 路噪音/熔断/403 源）；财经日历复用既有 `ext_treasury/upcoming`（2026-12-24 macOS 本机实测 HTTP 200，失败优雅降级）；修复 `opinions.py` 与 `research_insights.py` 无关键词读取知丘公众号/晨报时的参数契约，统一经 `query_external_dataset("zhiqiu_wechat", ...)` 执行。
 
 > **2026-12-22 资讯中心 25 路外部媒体源与专题看板 4 路外部接口全量登记**：在 `app/research_web/datahub/external_sources.json` 新增 12 个外部媒体源（`ext_cnbc`、`ext_marketwatch`、`ext_wsj`、`ext_ft`、`ext_investing`、`ext_bbc`、`ext_ecb`、`ext_bea`、`ext_eia`、`ext_boj`、`ext_nvidia`、`ext_sogou_weixin`）与 4 个专题看板公开数据源（`ext_gold_api`、`ext_noaa_enso`、`ext_sge`、`ext_naver_finance`），并在既有 `ext_cls`、`ext_jin10`、`ext_bls` 与 `ext_eastmoney`（`global-quotes` / `global-kline`）补齐端点，使 `EXTERNAL_SOURCES` 由 57 增至 73、连接中心总清单行由 67 增至 83；所有外部来源均统一经 DataHub 单一清单登记并在设置页「数据源 → 已整理外部来源」自动可见。
 
@@ -361,6 +365,8 @@ Native 和 Docker 复用 16 项业务能力、64 个来源条目、Broker 动态
 `ResearchWorkbench.DataHub.<canonical-data-home-sha256>` 实例服务命名空间：Native 默认存于宿主 keyring，Docker 仅存于
 显式配置的受检私有凭据目录；模式切换不迁移秘密。容器内缺少宿主 Wind/Office 驱动、GUI 或
 已登录会话时，不能把 Native 的旧探测结果当作 Docker 当前可调用证明。
+
+`datahub/evidence_access.py`（`protect_evidence`）在 Host 侧按当前授权与单调 generation 包装 `BoundReadiness` 的 `capture`/`validation` 证据读取；`datahub/daily_host.py`（`DailyHost`、`DailyReader`、`daily_provider`）提供账号内双源日频显式签发（`issue`）与只读 `Automation` 绑定，进程内保存回执与参考记录并在重查时提供精确参考修订摘要。
 
 DataHub是`app/research_web/datahub/`内的FastAPI进程模块，不是新守护进程、调度器或全局行情数据库。
 DSH仍是唯一研究引擎；Web只读资料，原生插件通过受控回环桥接查询同一DataHub。已配置且可用的来源自动执行，不逐次确认。
@@ -983,3 +989,13 @@ Host 使用 `datahub.corroboration.compare_daily(primary, reference, target_peri
 调用方必须按账号提供可信快照和逐条授权函数 `authorized(evidence)`，确认该时点身份目录覆盖后才传 `covered=True`。禁止从客户端接收这些参数。`matched` 仅表示唯一命中主体，`issuances` 仅列出两端有可见标识且关系证据也获准的发行事实，`related` 给出对端标识。空关系不证明没有发行关系。同名多主体或一券多发行人返回 `ambiguous`，不展开关系。`no_match` 仅表示授权可见范围内无命中。缺覆盖、无可见记录或权限读取失败时返回 `insufficient_evidence`。
 
 合成示例见 `tests/research_web/test_datahub_catalog.py` 的 `TestSubjectIdentity`。本阶段仅提供解析函数，未接入生产主数据快照、自动供数或 Knowledge 路由。现有证券候选、名称相同、上市区间和研究假设均不能充当发行证据。
+
+## 按事实版本读取验证回执
+
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"沿用 Host 认证上下文、MarketStore 授权读取和 DataHub 单期就绪查询。验证历史仅在进程内由服务端持有，未新增路由、持久化表或外部访问。","diagrams":[]} -->
+
+在 `datahub.readiness_receipts` 中，Host 按认证上下文调用 `bind_readiness(actor=..., scope=..., dataset=..., service=..., authorize=..., receipts=history.read)`，通过返回对象的 `query(target_period=..., as_of=...)` 调用单期查询。Automation 可将此对象作为 `reader` 传给 `check_readiness`，同时注入 `datahub.readiness.query_readiness`。主体、配置、数据集、服务及回执都不得从任务参数绑定。`authorize(actor, scope, dataset)` 必须在每次调用时核对当前账号或共享权限、来源资格及配置，仅明确返回 `True` 才放行。绑定层在事实和回执读取前后核对授权。单期查询还在每次读取完成后调用 `reader.service.require_read_access(actor, scope)`，仅接受绑定主体与范围，再依次复核绑定授权、底层仓库读权限、绑定授权。任一层撤权即阻断，取消信号原样传递，无需重读事实。
+
+`ReceiptHistory` 由 Host 可信验证器持有。验证器对实际核验的整组事实构造 `EvidenceKey` 并调用 `history.record(ReadinessEvidence(...))`。回执包含采集时间、原件引用、验证时间、验证引用、规则版本和明确的通过或拒绝结论。服务端在收到时记录 UTC 时间。其他受信读取器须按完整键返回 `tuple[RecordedValidation, ...]`，含截止时可见的完整历史。只接受采集时间不晚于验证时间、验证时间不晚于登记时间的记录。迟到回执不能补写过去的就绪状态。复验按登记时间选择，后续拒绝阻止放行，冲突或倒序验证拒绝使用。进程内登记发现时钟回退或历史冲突后，该键在本实例中停止提供回执，避免继续使用旧的通过结论。
+
+历史按主体、来源与配置范围、数据集、目标日和事实版本隔离。进程重启后内存历史丢失，缺证保持阻断。当前没有生产验证器接入或跨进程存储。日历、入库、连接探测、复合行情行和模型提供的结论均不能充当验证凭证。

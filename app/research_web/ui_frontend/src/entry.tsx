@@ -34,6 +34,13 @@ export type {
 export { CONTEXT_TABS, ContextPanel } from './ContextPanel';
 export type { ContextPanelProps, ContextTabId } from './ContextPanel';
 export { SettingsWorkbench } from './SettingsWorkbench';
+export { ExternalHarnessesSettings } from './ExternalHarnessesSettings';
+export type {
+  ExternalHarnessPreference,
+  ExternalHarnessProbe,
+  ExternalHarnessSpec,
+  ExternalHarnessesResponse,
+} from './ExternalHarnessesSettings';
 export { PluginsSettingsTab } from './PluginsSettingsTab';
 export type { PluginsSettingsTabProps, PluginWorkspaceUser } from './PluginsSettingsTab';
 export type {
@@ -50,8 +57,13 @@ export type {
   TabbitInstanceInfo,
   TabbitStatusData,
 } from './SettingsWorkbench';
-export { ShellIcon, hasShellIcon } from './icons';
+export { ShellIcon, hasShellIcon, ProviderIcon, resolveProviderBrand } from './icons';
 export { FinGPTWorkspace } from './FinGPTWorkspace';
+export { FinGPTResearchPanel, type FinGPTResearchPanelProps } from './FinGPTResearchPanel';
+export { FinGPTMaterialModal, type FinGPTMaterialModalProps } from './FinGPTMaterialModal';
+export { FinGPTHistorySidebar, type FinGPTHistorySidebarProps } from './FinGPTHistorySidebar';
+export { FinGPTExportModal, type FinGPTExportModalProps } from './FinGPTExportModal';
+export { linkifyTickersInMarkdown, parseInboundFinGPTParams } from './fingpt-ticker-links';
 export { MarketWorkspace } from './MarketWorkspace';
 export { PitCockpitWorkspace, type PitCockpitWorkspaceProps } from './PitCockpitWorkspace';
 export { StrategyMacroWorkspace, type StrategyMacroWorkspaceProps } from './StrategyMacroWorkspace';
@@ -93,6 +105,7 @@ export {
   type SimulationWorkspaceComponentProps,
 } from './SimulationWorkspace';
 export { SkillsWorkspace, type SkillsWorkspaceComponentProps } from './SkillsWorkspace';
+export { DeliveryCenter } from './DeliveryCenter';
 export { ReportsWorkspace } from './ReportsWorkspace';
 export { mountOfficeAddin, type OfficeAddinHandle } from './office-addin/main';
 export { OfficeAddinApp } from './office-addin/OfficeAddinApp';

@@ -774,7 +774,12 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
       aria-label="研报工作空间"
     >
       {/* Single edge-to-edge top bar (Zero 220px left tree — aligned with Market & Intel) */}
-      <header className="rwb-rep-top-bar" data-report-top-bar="" aria-label="报告顶栏">
+      <header
+        className="rwb-rep-top-bar rwb-sticky-page-head"
+        data-report-top-bar=""
+        data-report-nav-shell=""
+        aria-label="报告顶栏"
+      >
         <div className="rwb-rep-top-left">
           <Tabs
             label="报告视图"

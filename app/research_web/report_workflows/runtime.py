@@ -56,7 +56,14 @@ def _public_metadata(value):
         return {
             key: _public_metadata(item)
             for key, item in value.items()
-            if key not in {"source_path", "stored_path"}
+            if key
+            not in {
+                "source_path",
+                "stored_path",
+                "source_handoff",
+                "source_citations",
+                "handoff_pending",
+            }
         }
     if isinstance(value, list):
         return [_public_metadata(item) for item in value]
@@ -323,6 +330,9 @@ class ReportWorkflowRuntime:
 
     def public_run(self, row: dict) -> dict:
         row = copy.deepcopy(row)
+        if row.pop("source_handoff", None) is not None:
+            row.get("editor", {}).pop("creation", None)
+        row.pop("handoff_pending", None)
         row.pop("source_citations", None)
         if row.get("execution_mode") == "external_harness":
             row.pop("claim_grant", None)

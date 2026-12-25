@@ -165,7 +165,7 @@ function nextVerticalIndex(key: string, count: number, current: number): number 
   return null;
 }
 
-async function defaultFetchSearchAssets(
+export async function defaultFetchSearchAssets(
   query: string,
   options?: { signal?: AbortSignal; limit?: number },
 ): Promise<AssetSearchResponse> {
