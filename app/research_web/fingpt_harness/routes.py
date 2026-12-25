@@ -43,6 +43,14 @@ class SwitchSessionHarnessRequest(BaseModel):
     mode: Literal["quick", "deep", "agent"] | None = None
 
 
+class FocusSelectionPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(..., min_length=1, max_length=8000)
+    heading: str | None = Field(default=None, max_length=240)
+    turn_id: str | None = Field(default=None, max_length=120)
+
+
 class StartTurnRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -57,6 +65,7 @@ class StartTurnRequest(BaseModel):
     work_notes: str | None = Field(default=None, max_length=20000)
     selected_skills: list[str] = Field(default_factory=list, max_length=10)
     pinned_skills: list[str] | None = Field(default=None, max_length=10)
+    focus_selection: FocusSelectionPayload | None = None
 
 
 class SteerTurnRequest(BaseModel):
@@ -70,6 +79,18 @@ class SteerTurnRequest(BaseModel):
     as_of: date | None = None
     selected_input_files: list[str] | None = Field(default=None, max_length=50)
     selected_skills: list[str] | None = Field(default=None, max_length=10)
+    focus_selection: FocusSelectionPayload | None = None
+
+
+class ResumeTurnRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    harness_id: str | None = Field(default=None, max_length=120)
+    model: str | None = Field(default=None, max_length=160)
+    reasoning_effort: str | None = Field(default=None, max_length=32)
+    mode: Literal["quick", "deep", "agent"] | None = None
+    instruction: str | None = Field(default=None, max_length=4000)
+    selected_skills: list[str] | None = Field(default=None, max_length=10)
 
 
 class UpdateContextRequest(BaseModel):
@@ -78,6 +99,8 @@ class UpdateContextRequest(BaseModel):
     pinned_skills: list[str] | None = Field(default=None, max_length=10)
     as_of: date | None = None
     clear_as_of: bool = False
+    notify_on_complete: bool | None = None
+    notify_channel_ids: list[str] | None = Field(default=None, max_length=10)
 
     @field_validator("as_of", mode="before")
     @classmethod
@@ -375,6 +398,12 @@ def create_router(
                 pinned_skills=body.pinned_skills if "pinned_skills" in fields_set else None,
                 as_of=body.as_of.isoformat() if body.as_of is not None else None,
                 clear_as_of=body.clear_as_of or ("as_of" in fields_set and body.as_of is None),
+                notify_on_complete=(
+                    body.notify_on_complete if "notify_on_complete" in fields_set else None
+                ),
+                notify_channel_ids=(
+                    body.notify_channel_ids if "notify_channel_ids" in fields_set else None
+                ),
             )
         except StoreError as exc:
             return _error_response(exc)
@@ -417,6 +446,9 @@ def create_router(
                 work_notes=body.work_notes,
                 selected_skills=body.selected_skills,
                 pinned_skills=body.pinned_skills,
+                focus_selection=(
+                    body.focus_selection.model_dump() if body.focus_selection is not None else None
+                ),
             )
             return JSONResponse(result, status_code=202)
         except StoreError as exc:
@@ -451,6 +483,9 @@ def create_router(
                 as_of=body.as_of.isoformat() if body.as_of else None,
                 selected_input_files=body.selected_input_files,
                 selected_skills=body.selected_skills,
+                focus_selection=(
+                    body.focus_selection.model_dump() if body.focus_selection is not None else None
+                ),
             )
         except StoreError as exc:
             return _error_response(exc)
@@ -480,6 +515,59 @@ def create_router(
 
         return StreamingResponse(
             steer_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @api.post("/api/research/fingpt-harness/sessions/{sid}/resume")
+    async def resume_turn(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        request: Request,
+        body: ResumeTurnRequest | None = None,
+    ):
+        payload = body or ResumeTurnRequest()
+        try:
+            orch = _guard_and_orchestrator(request)
+            new_turn_id, start_after_seq = await orch.resume_turn(
+                sid,
+                harness_id=payload.harness_id,
+                model=payload.model,
+                reasoning_effort=payload.reasoning_effort,
+                mode=payload.mode,
+                instruction=payload.instruction,
+                selected_skills=payload.selected_skills,
+            )
+        except StoreError as exc:
+            return _error_response(exc)
+
+        async def resume_stream():
+            try:
+                async for event_name, payload in orch.stream_session_events(
+                    sid,
+                    after_seq=start_after_seq,
+                    turn_id=new_turn_id,
+                    is_disconnected=request.is_disconnected,
+                ):
+                    if event_name == "heartbeat":
+                        yield ": heartbeat\n\n"
+                    else:
+                        seq = payload.get("seq") if isinstance(payload, dict) else None
+                        encoded = json.dumps(payload, ensure_ascii=False)
+                        prefix = f"id: {seq}\n" if seq is not None else ""
+                        yield f"{prefix}event: {event_name}\ndata: {encoded}\n\n"
+            except StoreError as exc:
+                log.warning("fingpt_harness_resume_sse_error", session_id=sid, code=exc.code)
+                err_json = json.dumps(
+                    {"code": exc.code, "message": str(exc)},
+                    ensure_ascii=False,
+                )
+                yield f"event: error\ndata: {err_json}\n\n"
+
+        return StreamingResponse(
+            resume_stream(),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-store",

@@ -695,6 +695,205 @@ def unwrap_mcp_error_message(raw_text: Any) -> str:
     return first_line[:120]
 
 
+def normalize_focus_selection(raw: Any) -> dict[str, Any] | None:
+    """Validate and normalize a partial follow-up focus selection payload."""
+    if not isinstance(raw, dict):
+        return None
+    text = str(raw.get("text") or "").strip()
+    if not text:
+        return None
+    heading_raw = raw.get("heading")
+    heading = (
+        str(heading_raw).strip()[:240]
+        if isinstance(heading_raw, str) and heading_raw.strip()
+        else None
+    )
+    turn_id_raw = raw.get("turn_id")
+    turn_id = (
+        str(turn_id_raw).strip()[:120]
+        if isinstance(turn_id_raw, str) and turn_id_raw.strip()
+        else None
+    )
+    return {
+        "text": text[:8000],
+        "heading": heading,
+        "turn_id": turn_id,
+    }
+
+
+_INSTITUTION_KEYWORD_MAP: tuple[tuple[str, str], ...] = (
+    ("知丘", "知丘公众号"),
+    ("tinysoft", "天软"),
+    ("天软", "天软"),
+    ("lixinger", "理杏仁"),
+    ("理杏仁", "理杏仁"),
+    ("eastmoney", "东方财富"),
+    ("东方财富", "东方财富"),
+    ("sina.com", "新浪财经"),
+    ("finance.sina", "新浪财经"),
+    ("新浪财经", "新浪财经"),
+    ("新浪", "新浪财经"),
+    ("cfi.cn", "中财网"),
+    ("中财网", "中财网"),
+    ("cls.cn", "财联社"),
+    ("财联社", "财联社"),
+    ("cnstock", "中证网"),
+    ("中证网", "中证网"),
+    ("cninfo", "巨潮资讯"),
+    ("巨潮", "巨潮资讯"),
+    ("mp.weixin.qq.com", "微信公众号"),
+    ("wechat", "微信公众号"),
+    ("weixin", "微信公众号"),
+    ("sse.com.cn", "上交所"),
+    ("szse.cn", "深交所"),
+    ("wind", "Wind"),
+    ("tushare", "Tushare"),
+    ("akshare", "AKShare"),
+    ("baostock", "BaoStock"),
+    ("yfinance", "Yahoo Finance"),
+    ("yahoo", "Yahoo Finance"),
+    ("bloomberg", "Bloomberg"),
+    ("reuters", "Reuters"),
+    ("sec.gov", "SEC"),
+    ("report_library", "内部研报库"),
+    ("研报库", "内部研报库"),
+    ("knowledge", "私有知识库"),
+    ("知识库", "私有知识库"),
+    ("weknora", "私有知识库"),
+)
+
+_ISO_DATE_RE = re.compile(r"(?<!\d)(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})(?!\d)")
+_COMPACT_DATE_RE = re.compile(r"\b(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])\b")
+_TOOL_QUERY_HINT_KEYS = (
+    "query",
+    "q",
+    "keyword",
+    "symbol",
+    "symbols",
+    "asset",
+    "code",
+    "index",
+    "feed",
+    "scope",
+    "topic",
+)
+
+
+def _normalize_institution(src: dict[str, Any]) -> str:
+    explicit = str(src.get("institution") or "").strip()
+    if explicit:
+        return explicit[:80]
+    kind = str(src.get("source_kind") or "document").lower()
+    provider = str(src.get("provider") or "").strip()
+    url = str(src.get("url") or "").strip()
+    title = str(src.get("title") or "").strip()
+    host = ""
+    if url:
+        try:
+            host = (urlsplit(url).hostname or "").lower()
+        except ValueError:
+            host = ""
+    haystack = f"{provider} {host} {title}".lower()
+    for token, label in _INSTITUTION_KEYWORD_MAP:
+        if token in haystack:
+            return label
+    if provider and provider.lower() not in {"web", "datahub", "workspace", "unknown"}:
+        return provider[:80]
+    if host:
+        clean_host = host.removeprefix("www.")
+        return clean_host[:80]
+    if kind == "datahub":
+        return "DataHub"
+    if kind == "web":
+        return "外部网页"
+    return "工作区文档"
+
+
+def _extract_source_date(src: dict[str, Any]) -> str | None:
+    for field_name in (
+        "source_date",
+        "as_of",
+        "published_at",
+        "date",
+        "title",
+        "excerpt",
+        "accessed_at",
+    ):
+        raw = src.get(field_name)
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        m = _ISO_DATE_RE.search(raw)
+        if m:
+            y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            if 1 <= mo <= 12 and 1 <= d <= 31:
+                return f"{y:04d}-{mo:02d}-{d:02d}"
+        if field_name in {"source_date", "as_of", "published_at", "date"}:
+            cm = _COMPACT_DATE_RE.search(raw)
+            if cm:
+                return f"{cm.group(1)}-{cm.group(2)}-{cm.group(3)}"
+    return None
+
+
+def format_source_query_group(tool_name: str, arguments: Any = None) -> str:
+    """Format a concise AlphaEngine query_group label from a tool name and its primary search intent."""
+    inner_name, inner_args = unwrap_tool_call(tool_name, arguments)
+    base = strip_mcp_tool_prefix(inner_name).lower()
+    label = _FRIENDLY_TOOL_LABELS.get(base) or inner_name or "数据检索"
+    hint = ""
+    if isinstance(inner_args, dict):
+        for key in _TOOL_QUERY_HINT_KEYS:
+            val = inner_args.get(key)
+            if isinstance(val, list) and val:
+                hint = "、".join(str(x).strip() for x in val[:2] if str(x).strip())
+                break
+            if isinstance(val, str) and val.strip():
+                hint = val.strip()
+                break
+    if hint:
+        return f"{label} · {hint[:48]}"[:80]
+    return label[:80]
+
+
+def _derive_query_group(src: dict[str, Any]) -> str:
+    explicit = str(src.get("query_group") or "").strip()
+    if explicit:
+        return explicit[:80]
+    kind = str(src.get("source_kind") or "document").lower()
+    raw_tool = str(src.get("tool_name") or "").strip()
+    dataset_id = str(src.get("dataset_id") or "").strip()
+    if raw_tool:
+        base = strip_mcp_tool_prefix(raw_tool).lower()
+        label = _FRIENDLY_TOOL_LABELS.get(base) or raw_tool
+        return label[:80]
+    if dataset_id and ":" in dataset_id:
+        prefix = strip_mcp_tool_prefix(dataset_id.split(":", 1)[0]).lower()
+        if prefix in _FRIENDLY_TOOL_LABELS:
+            return _FRIENDLY_TOOL_LABELS[prefix][:80]
+    title = str(src.get("title") or "").strip()
+    if kind == "datahub":
+        for tool_key, label in _FRIENDLY_TOOL_LABELS.items():
+            if tool_key in title.lower():
+                return label[:80]
+        return "DataHub 机构数据"
+    if kind == "web":
+        inst = _normalize_institution(src)
+        return f"外部联网检索 · {inst}"[:80] if inst and inst != "外部网页" else "外部联网检索"
+    provider = str(src.get("provider") or "").lower()
+    if "knowledge" in provider or "知识库" in provider:
+        return "私有知识库检索"
+    if "report" in provider or "研报" in provider:
+        return "内部研报库检索"
+    return "会话文档与材料"
+
+
+def _enrich_source_metadata(item: dict[str, Any]) -> dict[str, Any]:
+    """Attach additive AlphaEngine source grouping fields (query_group, institution, source_date)."""
+    item["query_group"] = _derive_query_group(item)
+    item["institution"] = _normalize_institution(item)
+    item["source_date"] = _extract_source_date(item)
+    return item
+
+
 def deduplicate_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Purify meta/error sources and deduplicate web sources by canonical URL or (title, domain)."""
     result: list[dict[str, Any]] = []
@@ -735,6 +934,7 @@ def deduplicate_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     for idx, entry in enumerate(result, start=1):
         entry["citation_index"] = _source_citation_index(entry, idx)
+        _enrich_source_metadata(entry)
     return result
 
 
@@ -896,6 +1096,9 @@ def workspace_file_payload(
         "preview_url": base_url,
         "download_url": f"{base_url}?download=1",
     }
+    if rel_path.lower().endswith(".chart.json"):
+        payload["kind"] = "chart"
+        payload["preview_kind"] = "chart_json"
     if op:
         payload["op"] = op
     return payload
@@ -909,6 +1112,8 @@ def empty_ledger() -> dict[str, Any]:
         "next_source_number": 1,
         "next_timeline_seq": 1,
         "auto_skills": {},
+        "notify_on_complete": False,
+        "notify_channel_ids": [],
         "messages": [],
         "plan": [],
         "sources": [],
@@ -1014,6 +1219,9 @@ def append_source(
     url: str | None = None,
     accessed_at: str | None = None,
     excerpt: str | None = None,
+    query_group: str | None = None,
+    institution: str | None = None,
+    source_date: str | None = None,
 ) -> dict[str, Any]:
     """Register or deduplicate a numbered [S1]..[Sn] source with strict source_kind separation."""
     clean_url = sanitize_url(url)
@@ -1077,6 +1285,13 @@ def append_source(
         "turn_id": turn_id,
         "visit_count": 1,
     }
+    if query_group and str(query_group).strip():
+        item["query_group"] = str(query_group).strip()[:80]
+    if institution and str(institution).strip():
+        item["institution"] = str(institution).strip()[:80]
+    if source_date and str(source_date).strip():
+        item["source_date"] = str(source_date).strip()[:32]
+    _enrich_source_metadata(item)
     ledger["sources"].append(item)
     return item
 
@@ -1393,6 +1608,8 @@ def project_session_detail(
     artifact_files: list[dict[str, Any]] | None = None,
     user_notes: dict[str, Any] | None = None,
     ai_notes: list[dict[str, Any]] | None = None,
+    todo_progress: dict[str, Any] | None = None,
+    ai_note_groups: list[dict[str, Any]] | None = None,
     organization: dict[str, Any] | None = None,
     mounted_capabilities: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -1480,6 +1697,18 @@ def project_session_detail(
         else {"content": "", "inject_to_context": False, "updated_at": 0.0}
     )
     resolved_ai_notes = copy.deepcopy(ai_notes) if isinstance(ai_notes, list) else []
+    resolved_todo_progress = (
+        copy.deepcopy(todo_progress) if isinstance(todo_progress, dict) else None
+    )
+    resolved_ai_note_groups = (
+        copy.deepcopy(ai_note_groups) if isinstance(ai_note_groups, list) else []
+    )
+    resolved_notify_channels = [
+        str(c).strip()
+        for c in (ledger.get("notify_channel_ids") or [])
+        if isinstance(c, str) and str(c).strip()
+    ][:10]
+    resolved_notify_on_complete = bool(ledger.get("notify_on_complete", False))
     resolved_org = (
         copy.deepcopy(organization)
         if isinstance(organization, dict)
@@ -1535,6 +1764,10 @@ def project_session_detail(
         "artifact_files": resolved_artifacts,
         "user_notes": resolved_user_notes,
         "ai_notes": resolved_ai_notes,
+        "todo_progress": resolved_todo_progress,
+        "ai_note_groups": resolved_ai_note_groups,
+        "notify_on_complete": resolved_notify_on_complete,
+        "notify_channel_ids": resolved_notify_channels,
         "organization": resolved_org,
         "mounted_capabilities": resolved_caps,
         "quality_summary": compute_quality_summary(ledger, workspace_files),
