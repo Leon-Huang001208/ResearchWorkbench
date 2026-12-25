@@ -245,6 +245,7 @@
         "app/research_web/automation/handoff.py": 1,
         "app/research_web/automation/readiness.py": 2,
         "app/research_web/automation/service.py": 3,
+        "app/research_web/host_wiring.py": 1,
         "app/research_web/market_scoring/native_inputs.py": 1
       },
       "reason": "Non-DataHub business modules must not introduce new direct market_store imports; route reads/writes through DataHub facades (R10/R11/R21)."

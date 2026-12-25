@@ -128,6 +128,8 @@ class DeliveryTargetSpec(BaseModel):
     group_id: str = Field(default="", max_length=64)
     expires_at: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     version_mode: Literal["pinned_version", "latest_finalized"] = "pinned_version"
+    execution_scope: Literal["personal", "team"] | None = None
+    source_license: str = Field(default="", max_length=120)
 
 
 class SaveDeliveryPlanRequest(BaseModel):
@@ -136,6 +138,7 @@ class SaveDeliveryPlanRequest(BaseModel):
     description: str = Field(default="", max_length=400)
     schedule_hint: str = Field(default="定稿后手动或自动触发", max_length=120)
     require_finalized: bool = False
+    execution_scope: Literal["personal", "team"] | None = None
     targets: list[DeliveryTargetSpec] = Field(..., min_length=1, max_length=20)
 
 
@@ -148,6 +151,13 @@ class ExecuteDeliveryRequest(BaseModel):
     fail_target_ids: list[str] = Field(default_factory=list, max_length=20)
     note: str = Field(default="", max_length=400)
     dry_run: bool = False
+    execution_scope: Literal["personal", "team"] | None = None
+    approver_id: str = Field(default="", max_length=80)
+    approval_expires_at: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    source_license: str = Field(default="", max_length=120)
+    team_id: str = Field(default="", max_length=80)
+    project_id: str = Field(default="", max_length=80)
+    handoff_revision: int | None = Field(default=None, ge=0)
 
 
 class RetryDeliveryRequest(BaseModel):
@@ -156,6 +166,8 @@ class RetryDeliveryRequest(BaseModel):
     is_admin: bool = False
     fail_target_ids: list[str] = Field(default_factory=list, max_length=20)
     note: str = Field(default="仅重试未成功交付目标", max_length=400)
+    source_license: str = Field(default="", max_length=120)
+    targets_override: list[DeliveryTargetSpec] | None = None
 
 
 _STORE_LOCK = threading.Lock()
@@ -225,7 +237,7 @@ def _normalize_target(spec: DeliveryTargetSpec, idx: int) -> dict[str, Any]:
         raise WorkflowError(
             "请核对收件人、内容范围、固定版本和必需格式", "delivery_scope_invalid", 422
         )
-    return {
+    normalized: dict[str, Any] = {
         "id": spec.id.strip() or f"tgt_{idx + 1}_{uuid.uuid4().hex[:6]}",
         "label": spec.label.strip(),
         "recipient": spec.recipient.strip(),
@@ -239,6 +251,11 @@ def _normalize_target(spec: DeliveryTargetSpec, idx: int) -> dict[str, Any]:
         "expires_at": spec.expires_at,
         "version_mode": spec.version_mode,
     }
+    if spec.execution_scope is not None:
+        normalized["execution_scope"] = spec.execution_scope
+    if spec.source_license.strip():
+        normalized["source_license"] = spec.source_license.strip()
+    return normalized
 
 
 def list_available_channels(service: Any) -> dict[str, Any]:
@@ -654,7 +671,7 @@ def _latest(manager, row, principal):
     return None
 
 
-def _check(manager, row, principal, target, require_final, now):
+def _check(manager, row, principal, target, require_final, now, *, manifest_principal=None):
     if not _authorized(manager, row, principal, target):
         return "blocked_acl", "来源权限不足，请复核授权", None
     if target.get("expires_at") is not None and now >= target["expires_at"]:
@@ -712,7 +729,7 @@ def _check(manager, row, principal, target, require_final, now):
         "approval_digest": _digest(binding),
         "files": files,
         "scope_digest": _digest(target),
-        "principal": principal,
+        "principal": manifest_principal or principal,
     }
     if missing:
         manifest["missing_formats"] = missing_formats
@@ -756,6 +773,7 @@ def _dispatch_outbound_target(
     channel_store: Any,
     transport: Any,
     workflow_name: str,
+    manifest_principal: str | None = None,
 ) -> tuple[str, str, dict[str, Any] | None, bool, list[dict[str, str]], float | None]:
     tid = target["id"]
     channel_info = CHANNEL_BY_ID.get(target["channel"], DELIVERY_CHANNELS[0])
@@ -782,7 +800,7 @@ def _dispatch_outbound_target(
         "approval_digest": _digest(binding),
         "files": files,
         "scope_digest": _digest(target),
-        "principal": principal,
+        "principal": manifest_principal or principal,
     }
     if tid in fail_ids:
         return (
@@ -889,6 +907,12 @@ def _evaluate(
     previous = {r["target_id"]: r for r in ex["results"]}
     pending = {}
     paused = set()
+    is_team_handoff = (
+        principal != ex.get("principal")
+        and isinstance(ex.get("approval_record"), dict)
+        and ex["approval_record"].get("execution_scope") == "team"
+    )
+    pinned_principal = ex.get("principal") if is_team_handoff else None
     for t in ex["targets_snapshot"]:
         tid = t["id"]
         old = previous.get(tid, {})
@@ -915,11 +939,18 @@ def _evaluate(
                     channel_store=channel_store,
                     transport=transport,
                     workflow_name=workflow_name,
+                    manifest_principal=pinned_principal,
                 )
             )
         else:
             status, message, manifest = _check(
-                manager, row, principal, t, ex["plan_require_finalized"], now
+                manager,
+                row,
+                principal,
+                t,
+                ex["plan_require_finalized"],
+                now,
+                manifest_principal=pinned_principal,
             )
         if ex["plan_id"] and (
             not plan
@@ -975,6 +1006,8 @@ def _evaluate(
             r.update(status="paused", message="等待同组目标全部通过核验")
         attempt = {k: r[k] for k in ("status", "message", "last_attempt_at", "manifest")}
         attempt["id"] = uuid.uuid4().hex
+        if is_team_handoff:
+            attempt["executed_by"] = principal
         r["attempts"] = [*previous.get(tid, {}).get("attempts", []), attempt]
         previous[tid] = r
     ex["results"] = list(previous.values())
@@ -982,11 +1015,178 @@ def _evaluate(
     return list(pending)
 
 
+def _approval_snapshot(
+    row: dict[str, Any],
+    *,
+    principal: str,
+    targets: list[dict[str, Any]],
+    execution_scope: str | None,
+    approver_id: str,
+    approval_expires_at: float | None,
+    source_license: str,
+    team_id: str,
+    project_id: str,
+    handoff_revision: int | None,
+) -> dict[str, Any]:
+    binding = row.get("external_finalization_binding") or row.get("finalization_binding") or {}
+    artifact_digests = [
+        {"name": str(a.get("name") or ""), "sha256": str(a.get("sha256") or "")}
+        for a in (row.get("artifacts") or [])
+        if isinstance(a, dict)
+    ]
+    return {
+        "execution_scope": execution_scope,
+        "approver_id": approver_id.strip() or principal,
+        "original_actor": principal,
+        "finalization_status": str(row.get("finalization_status") or ""),
+        "approval_digest": _digest(binding),
+        "artifacts_digest": _digest(artifact_digests),
+        "source_license": source_license.strip(),
+        "expires_at": approval_expires_at,
+        "team_id": team_id.strip(),
+        "project_id": project_id.strip(),
+        "handoff_revision": handoff_revision,
+        "targets_fingerprint": [
+            {
+                "id": t["id"],
+                "recipient": t["recipient"],
+                "channel": t["channel"],
+                "channel_id": t.get("channel_id", ""),
+                "content_profile": t["content_profile"],
+                "formats": list(t.get("formats") or []),
+                "destination": t.get("destination", ""),
+                "source_license": str(t.get("source_license") or ""),
+                "expires_at": t.get("expires_at"),
+            }
+            for t in targets
+        ],
+    }
+
+
+def verify_team_approval_continuity(
+    manager,
+    row: dict[str, Any],
+    execution: dict[str, Any],
+    *,
+    actor_id: str,
+    current_targets: list[dict[str, Any]] | None = None,
+    current_license: str | None = None,
+    now: float | None = None,
+    handoff_authority: Any = None,
+) -> dict[str, Any]:
+    """Enforce R33.3: team approval carries over only when scope, terms, actor, and approver hold."""
+    ts = time.time() if now is None else float(now)
+    record = execution.get("approval_record")
+    original_actor = str(execution.get("principal") or "").strip()
+    actor = str(actor_id or "").strip()
+    actor_changed = bool(actor and original_actor and actor != original_actor)
+
+    if not isinstance(record, dict):
+        if actor_changed:
+            return {"allowed": False, "reason": "legacy_approval_missing_scope"}
+        return {"allowed": True, "reason": "same_actor_legacy"}
+
+    scope = record.get("execution_scope")
+    if scope not in ("team", "personal"):
+        if actor_changed:
+            return {"allowed": False, "reason": "legacy_approval_missing_scope"}
+        return {"allowed": True, "reason": "same_actor_unscoped"}
+
+    if scope == "personal" and actor_changed:
+        return {"allowed": False, "reason": "personal_approval_non_transferable"}
+
+    expires_at = record.get("expires_at")
+    if expires_at is not None and ts >= float(expires_at):
+        return {"allowed": False, "reason": "approval_expired"}
+
+    # Verify version, finalization status, and content digests are unchanged.
+    binding = row.get("external_finalization_binding") or row.get("finalization_binding") or {}
+    artifact_digests = [
+        {"name": str(a.get("name") or ""), "sha256": str(a.get("sha256") or "")}
+        for a in (row.get("artifacts") or [])
+        if isinstance(a, dict)
+    ]
+    if (
+        str(row.get("finalization_status") or "") != str(record.get("finalization_status") or "")
+        or _digest(binding) != record.get("approval_digest")
+        or _digest(artifact_digests) != record.get("artifacts_digest")
+    ):
+        return {"allowed": False, "reason": "content_or_version_changed"}
+
+    # Verify source license unchanged.
+    recorded_license = str(record.get("source_license") or "")
+    if (
+        current_license is not None
+        and current_license.strip()
+        and current_license.strip() != recorded_license
+    ):
+        return {"allowed": False, "reason": "source_license_changed"}
+
+    # Verify targets (recipient, channel, content, license, expiry) unchanged.
+    recorded_targets = record.get("targets_fingerprint") or []
+    candidate_targets = (
+        current_targets if current_targets is not None else execution.get("targets_snapshot") or []
+    )
+    if len(candidate_targets) != len(recorded_targets):
+        return {"allowed": False, "reason": "target_set_changed"}
+    for orig, cur in zip(recorded_targets, candidate_targets, strict=True):
+        if cur.get("recipient") != orig.get("recipient"):
+            return {"allowed": False, "reason": "recipient_changed"}
+        if (cur.get("channel"), cur.get("channel_id", "")) != (
+            orig.get("channel"),
+            orig.get("channel_id", ""),
+        ):
+            return {"allowed": False, "reason": "channel_changed"}
+        if (
+            cur.get("content_profile") != orig.get("content_profile")
+            or list(cur.get("formats") or []) != list(orig.get("formats") or [])
+            or cur.get("destination", "") != orig.get("destination", "")
+        ):
+            return {"allowed": False, "reason": "content_scope_changed"}
+        if str(cur.get("source_license") or "") != str(orig.get("source_license") or ""):
+            return {"allowed": False, "reason": "source_license_changed"}
+        if cur.get("expires_at") != orig.get("expires_at"):
+            return {"allowed": False, "reason": "expiry_changed"}
+        if cur.get("expires_at") is not None and ts >= float(cur["expires_at"]):
+            return {"allowed": False, "reason": "target_expired"}
+
+    # Verify new actor has live ACL authorization for every target.
+    if not actor or not all(_authorized(manager, row, actor, t) for t in candidate_targets):
+        return {"allowed": False, "reason": "actor_unauthorized"}
+
+    # Re-check approver validity and TeamHandoff assignment through Host handoff_authority.
+    authority = (
+        handoff_authority
+        if handoff_authority is not None
+        else getattr(manager, "handoff_authority", None)
+        or getattr(getattr(manager, "service", None), "handoff_authority", None)
+    )
+    approver_id = str(record.get("approver_id") or "").strip()
+    if authority is not None and callable(getattr(authority, "verify_delivery_approval", None)):
+        ok, reason = authority.verify_delivery_approval(
+            actor_id=actor,
+            approver_id=approver_id,
+            team_id=str(record.get("team_id") or ""),
+            project_id=str(record.get("project_id") or ""),
+            kind="report_workflow",
+            object_id=str(row.get("workflow_id") or ""),
+            version=str(row.get("version") or row.get("id") or ""),
+            handoff_revision=record.get("handoff_revision"),
+        )
+        if not ok:
+            return {"allowed": False, "reason": reason}
+
+    return {"allowed": True, "reason": "team_approval_continuous" if actor_changed else "approved"}
+
+
 def _visible(manager, row, principal, ex):
-    if ex.get("principal") not in (None, principal):
-        return False
     if not ex.get("targets_snapshot"):
         return False
+    if ex.get("principal") not in (None, principal):
+        record = ex.get("approval_record")
+        if not (isinstance(record, dict) and record.get("execution_scope") == "team"):
+            return False
+        return all(_authorized(manager, row, principal, t) for t in ex["targets_snapshot"])
     if (not ex.get("principal") or ex.get("plan_id")) and collaboration_acl._policy_for_workflow(
         manager, row["workflow_id"]
     )["owner_id"] != principal:
@@ -1017,6 +1217,15 @@ def _live_execution(manager, row, principal, execution, now, hold):
     ex = copy.deepcopy(execution)
     targets = {t["id"]: t for t in ex["targets_snapshot"]}
     paused = set()
+    pinned_principal = (
+        ex.get("principal")
+        if (
+            principal != ex.get("principal")
+            and isinstance(ex.get("approval_record"), dict)
+            and ex["approval_record"].get("execution_scope") == "team"
+        )
+        else None
+    )
     for result in ex["results"]:
         result.pop("reason_code", None)
         if result["status"] == "delivered" and not result.get("attempts"):
@@ -1042,6 +1251,7 @@ def _live_execution(manager, row, principal, execution, now, hold):
                 targets[result["target_id"]],
                 ex["plan_require_finalized"],
                 now,
+                manifest_principal=pinned_principal,
             )
             if state != "registered" or current != result.get("manifest"):
                 result.update(
@@ -1297,6 +1507,31 @@ def execute_run_delivery(
             "created_at": now,
             "updated_at": now,
         }
+        has_approval_meta = any(
+            (
+                body.execution_scope is not None,
+                bool(body.approver_id.strip()),
+                body.approval_expires_at is not None,
+                bool(body.source_license.strip()),
+                bool(body.team_id.strip()),
+                bool(body.project_id.strip()),
+                body.handoff_revision is not None,
+            )
+        )
+        if has_approval_meta:
+            ex["execution_scope"] = body.execution_scope
+            ex["approval_record"] = _approval_snapshot(
+                row,
+                principal=principal,
+                targets=targets,
+                execution_scope=body.execution_scope,
+                approver_id=body.approver_id,
+                approval_expires_at=body.approval_expires_at,
+                source_license=body.source_license,
+                team_id=body.team_id,
+                project_id=body.project_id,
+                handoff_revision=body.handoff_revision,
+            )
         _evaluate(
             manager,
             row,
@@ -1339,11 +1574,40 @@ def retry_failed_delivery_targets(
         _require_open(manager, row)
         store = _load_store(manager)
         ex = store["executions"].get(delivery_id)
-        if not ex or ex.get("run_id") != run_id or not _visible(manager, row, principal, ex):
+        if not ex or ex.get("run_id") != run_id:
             raise WorkflowError("交付执行记录不存在", "delivery_execution_not_found", 404)
         if not ex.get("principal"):
             raise WorkflowError("历史登记缺少版本证据，请重新审批", "delivery_legacy", 409)
         now = time.time()
+        candidate_targets = (
+            [_normalize_target(t, i) for i, t in enumerate(body.targets_override)]
+            if body.targets_override is not None
+            else None
+        )
+        if principal != ex.get("principal") or ex.get("approval_record") is not None:
+            continuity = verify_team_approval_continuity(
+                manager,
+                row,
+                ex,
+                actor_id=principal,
+                current_targets=candidate_targets,
+                current_license=body.source_license or None,
+                now=now,
+            )
+            if not continuity["allowed"]:
+                log.warning(
+                    "report_delivery_reapproval_required",
+                    run_id=run_id,
+                    delivery_id=delivery_id,
+                    reason=continuity["reason"],
+                )
+                raise WorkflowError(
+                    f"原审批不可延续（{continuity['reason']}），请重新审批",
+                    "delivery_reapproval_required",
+                    409,
+                )
+        if not _visible(manager, row, principal, ex):
+            raise WorkflowError("交付执行记录不存在", "delivery_execution_not_found", 404)
         wf_row = manager.catalog.data.get("workflows", {}).get(str(row["workflow_id"])) or {}
         workflow_name = str(wf_row.get("name") or row["workflow_id"])
         plan = store["plans"].get(ex.get("plan_id"))

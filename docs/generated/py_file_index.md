@@ -12133,6 +12133,60 @@ Functions:
   - Project a shared harness profile to the legacy Reports agent schema.
 
 
+## `app/research_web/host_wiring.py`
+
+Module docstring:
+> Production Host wiring for DailyHost, TeamHandoff (R33.3), CorrectionResolver (R34), and System Inventory.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `automation`
+- `automation.correction_window`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datahub.correction_evidence`
+- `datahub.correction_registry`
+- `datahub.corroboration`
+- `datahub.daily_host`
+- `datahub.readiness_receipts`
+- `datetime`
+- `hashlib`
+- `json`
+- `knowledge_backend.report_citations`
+- `market_store`
+- `multiuser`
+- `multiuser.quota`
+- `multiuser.team_handoff`
+- `pathlib`
+- `report_workflows`
+- `report_workflows.delivery_window`
+- `store`
+- `threading`
+- `time`
+- `typing`
+
+Classes:
+- `ProductionDailyReadinessHost`
+  - Live warehouse/DataHub-backed DailyHost registry for Automation readiness checks.
+  - methods: __init__, _actor, _capture_warehouse_digest, generation, bump_generation, set_denied, _build_host, seed_observation, issue, register_plan, resolve
+- `ProductionHandoffAuthority`
+  - Production TeamHandoff + R33.3 approval continuity authority wired into Host & Delivery.
+  - methods: __init__, current_actor, set_actor, register_project, grant_permission, revoke_actor, is_actor_revoked, bind_plan_handoff, _directory, _permission, _mark_handoff, __call__, verify_delivery_approval
+- `ProductionCorrectionHost`
+  - Real R34 CorrectionResolver + CorrectionRegistry + Lineage + Knowledge + Sealing chain.
+  - methods: __init__, _live_actor, _authorize_window_action, set_actor_denied, set_approval_revoked, authorize_reviewer, register_fact, register_correction, withdraw_correction, bind_citation_record, bind_citation_lineage, bind_drawdown_trace, register_binding, record_attempt_proof, _frozen_bindings, _active_corrections, _lookup_receipt, _authorize_action, _verify_knowledge_citation, load_correction_evidence, observe_correction
+- `ProductionInventoryStore`
+  - Server-owned immutable publication store backing multiuser/system_inventory.py.
+  - methods: __init__, publish, revoke, has_publication, authorize, reader
+
+Functions:
+- `_canonical_digest`
+- `_resolve_live_actor`
+  - Resolve authenticated account/owner identity without accepting request claims.
+
+
 ## `app/research_web/hot_documents.py`
 
 Module docstring:
@@ -17329,19 +17383,29 @@ Functions:
 ## `app/research_web/multiuser/system_routes.py`
 
 Module docstring:
-> Administrator-only, observational System gateway endpoint.
+> Administrator-only, observational System gateway endpoints.
 
 Imports:
 - `core.observability`
 - `data_bridge`
 - `fastapi`
 - `fastapi.responses`
+- `host_wiring`
+- `system_business`
 - `system_diagnostics`
+- `system_impact`
+- `system_observation`
+- `system_retention`
 - `time`
 
 Functions:
+- `configure`
+  - Mount production ServiceProbe, BusinessSnapshot, and SystemInventory readers on gateway.
 - `_observe`
+- `_require_admin`
 - `system_diagnostics`
+- `system_business`
+- `system_inventory`
 
 
 ## `app/research_web/multiuser/system_versions_routes.py`
@@ -19351,6 +19415,9 @@ Functions:
 - `_summary`
 - `_dispatch_outbound_target`
 - `_evaluate`
+- `_approval_snapshot`
+- `verify_team_approval_continuity`
+  - Enforce R33.3: team approval carries over only when scope, terms, actor, and approver hold.
 - `_visible`
 - `_hold`
 - `_require_open`
@@ -24483,6 +24550,8 @@ Functions:
 - `_size`
 - `_warehouse`
 - `_services`
+- `collect_service_probes`
+  - Build real, read-only ServiceProbe facts without opening tenant files or spawning backends.
 - `snapshot_reader`
   - read must recheck permissions and supply fresh, authorized facts per request.
 - `gateway_snapshot_reader`
