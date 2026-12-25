@@ -15176,7 +15176,7 @@ Imports:
 - `dossier_signal_routes`
 - `dossiers.routes`
 - `event_datahub_bridge`
-- ... 67 more
+- ... 69 more
 
 Classes:
 - `NewSession`
@@ -18494,6 +18494,266 @@ Functions:
 - `storage`
 - `storage_cleanup`
 - `summary`
+
+
+## `app/research_web/p3_platform/__init__.py`
+
+Module docstring:
+> Phase P3 platform depth package (R23.5, R25.5, R26.5, R32).
+
+Imports:
+- `__future__`
+- `pathlib`
+- `typing`
+
+Classes:
+- `PlatformV3Error`
+  - Structured domain error for P3 platform operations.
+  - methods: __init__
+- `PlatformV3Service`
+  - Lazy facade unifying R23.5, R25.5, R26.5, and R32 controllers.
+  - methods: __init__, knowledge, capabilities, scheduler, cutover
+
+
+## `app/research_web/p3_platform/capabilities_depth.py`
+
+Module docstring:
+> R25.5 Capabilities Depth: L0-L4 industry coverage map, framework inheritance, skill wizard.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `datetime`
+- `hashlib`
+- `json`
+- `os`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `typing`
+
+Classes:
+- `IndustryCoverageMap`
+  - L0-L4 full-industry coverage map with coverage metrics and prioritized gap ranking.
+  - methods: __init__, _connect, _load_all, upsert_industry, get_map
+- `FrameworkInheritanceResolver`
+  - Resolves base -> industry -> segment/company frameworks with full conflict disclosure.
+  - methods: resolve, _resolve_chain
+- `LocalSkillOnboardingWizard`
+  - Validates local Skill directories for admission without executing any scripts.
+  - methods: evaluate_directory, _build_report
+- `CapabilitiesDepthService`
+  - Facade for R25.5 Capabilities Depth modules (zero I/O in ``__init__``).
+  - methods: __init__
+
+Functions:
+- `_parse_skill_frontmatter`
+  - Deterministic YAML-subset frontmatter parser (zero external deps).
+
+
+## `app/research_web/p3_platform/cutover_shadow.py`
+
+Module docstring:
+> R32 Isolated Shadow-Comparison Runner, Cutover Handover & Per-Module Read-Only Fallback.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `copy`
+- `core.observability`
+- `datetime`
+- `hashlib`
+- `json`
+- `math`
+- `pathlib`
+- `sqlite3`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `ShadowComparisonRunner`
+  - Executes or compares legacy vs candidate outputs in an isolated read-only context.
+  - methods: run, compare_outputs
+- `CutoverHandoverManager`
+  - Manages structured cutover readiness checklists, rollback anchors, and operator sign-off.
+  - methods: __init__, _connect, _evaluate_readiness, upsert_handover, get_handover, sign_off
+- `ModuleFallbackController`
+  - Per-module mode switch (active / read_only_fallback / paused) with audit trail.
+  - methods: __init__, _connect, get_mode, set_mode, check_operation, require_write_allowed
+- `CutoverControlService`
+  - Facade for R32 shadow comparison, handover checklist, and per-module fallback.
+  - methods: __init__
+
+Functions:
+- `_iso_now`
+- `_is_real_number`
+- `_canonical_sha256`
+
+
+## `app/research_web/p3_platform/knowledge_depth.py`
+
+Module docstring:
+> R23.5 Knowledge Depth: deep parsers, temporal relation graph, forecast eval, scoped memory.
+
+Imports:
+- `__future__`
+- `base64`
+- `collections`
+- `core.observability`
+- `datetime`
+- `io`
+- `json`
+- `math`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `typing`
+- `uuid`
+- `xml.etree`
+- `zipfile`
+
+Classes:
+- `ExcelFormulaParserAdapter`
+  - Deterministic Excel formula, cached value, and cell-dependency extractor.
+  - methods: parse
+- `OcrPageBlockAdapter`
+  - Structured OCR page-block ingestion with coordinate provenance and uncertainty gating.
+  - methods: parse
+- `AsrTranscriptAdapter`
+  - Structured ASR transcript ingestion with speaker/timecode spans and review flags.
+  - methods: parse
+- `DeepParserRegistry`
+  - Deterministic registry of deep knowledge parsers.
+  - methods: __init__, register, list_adapters, parse
+- `TemporalRelationGraph`
+  - Lazy SQLite temporal entity-relation history graph with PIT ``as_of`` queries.
+  - methods: __init__, _connect, add_edge, supersede_edge, query_as_of
+- `ReportForecastEvaluator`
+  - Evaluates report forecasts (target price, EPS, revenue, margin) against realized actuals.
+  - methods: evaluate
+- `ScopedMemoryStore`
+  - Lazy SQLite long-term research memory with personal/team isolation and revocation scrubbing.
+  - methods: __init__, _connect, store_memory, query_memories, revoke
+- `KnowledgeDepthService`
+  - Facade for R23.5 Knowledge Depth capabilities (zero I/O in ``__init__``).
+  - methods: __init__
+
+Functions:
+- `_parse_utc`
+- `_iso_utc`
+- `_col_to_idx`
+- `_idx_to_col`
+- `_canonical_cell`
+- `extract_formula_references`
+  - Extract raw and expanded canonical ``Sheet!Cell`` references from an Excel formula.
+- `_detect_graph_cycles`
+- `_coerce_xml_value`
+- `_parse_xlsx_stdlib_xml`
+  - Zero-dependency OOXML fallback extracting formulas and cached values.
+- `_parse_xlsx_openpyxl`
+- `_ms_to_timecode`
+- `_aggregate_forecast_rows`
+
+
+## `app/research_web/p3_platform/routes.py`
+
+Module docstring:
+> FastAPI routes for Phase P3 platform depth at ``/api/research/platform-v3/*``.
+
+Imports:
+- `__future__`
+- `fastapi`
+- `pathlib`
+- `pydantic`
+- `typing`
+
+Classes:
+- `_StrictModel`
+- `DeepParseRequest`
+- `GraphEdgeCreate`
+- `ForecastEvaluateRequest`
+- `ScopedMemoryCreate`
+- `MemoryRevokeRequest`
+- `IndustryCoverageUpsert`
+- `FrameworkResolveRequest`
+- `SkillOnboardRequest`
+- `NodeRegisterRequest`
+- `RouteTaskRequest`
+- `ShadowCompareRequest`
+- `HandoverUpsertRequest`
+- `HandoverSignoffRequest`
+- `FallbackModeRequest`
+
+Functions:
+- `_platform`
+- `list_deep_parsers`
+  - 列出已注册的深度解析适配器（Excel 公式依赖、OCR 页区块、ASR 转录）。
+- `run_deep_parser`
+  - 执行确定性深度解析（需 X-Research-User-Action: ?1 且请求体 ≤ 64 KiB）。
+- `add_graph_edge`
+  - 写入时序实体关系边（受 knowledge 只读回退开关约束，需 X-Research-User-Action: ?1 且 ≤ 64 KiB）。
+- `query_graph_as_of`
+  - 按 PIT ``as_of`` 时点查询有效的实体关系历史图谱（在只读回退期间仍保持读取连续性）。
+- `evaluate_report_forecasts`
+  - 评估研报历史预测（目标价/EPS/营收/毛利率）与实际披露值的偏差、MAE/MAPE、命中率及归因。
+- `store_scoped_memory`
+  - 写入分作用域长期研究记忆（个人/团队隔离；临时讨论禁止落库；需 X-Research-User-Action: ?1）。
+- `query_scoped_memories`
+  - 按权限查询长期研究记忆（强制隔离个人/团队范围并排除已撤权用户或文档）。
+- `revoke_scoped_memory`
+  - 撤销指定用户/文档/条目的长期记忆访问权并立即清除匹配记录。
+- `get_industry_coverage_map`
+  - 获取 L0-L4 全行业研究能力覆盖地图、覆盖率指标与按优先级排序的缺口清单。
+- `upsert_industry_coverage`
+  - 登记或更新单个行业的 L0-L4 研究能力覆盖项。
+- `resolve_framework_inheritance`
+  - 解析通用框架 -> 行业覆盖 -> 分部/公司适配，完整披露继承、替换、排除、并列与冲突。
+- `onboard_local_skill`
+  - 校验本地 Skill 目录（frontmatter、资产上限、路径穿越拦截、敏感凭据扫描与权限声明）。
+- `list_scheduler_nodes`
+  - 查看多设备调度平面已登记宿主节点及其心跳鲜活度与负载。
+- `register_scheduler_node`
+  - 登记或续约宿主节点及其能力标签（受 scheduler 只读回退开关约束）。
+- `route_scheduler_task`
+  - 按能力与心跳路由任务；当所需专属平台能力离线时严格 fail-closed 返回 host_capability_unavailable。
+- `run_shadow_compare`
+  - 执行隔离只读影子对照，输出字段级差异、数值容差校验、延迟差与通过门禁结论。
+- `upsert_cutover_handover`
+  - 登记或更新模块切换交接清单与就绪门禁状态。
+- `get_cutover_handover`
+  - 读取切换交接清单的就绪检查与签字记录。
+- `signoff_cutover_handover`
+  - 操作人显式签字放行切换；未满足就绪门禁或存在未知外部回执时返回 409。
+- `get_module_fallback`
+  - 查询指定模块的当前运行模式（active / read_only_fallback / paused）与审计轨迹。
+- `set_module_fallback`
+  - 切换单个模块的运行模式（read_only_fallback 立即阻断写入并保全历史只读连续性）。
+
+
+## `app/research_web/p3_platform/scheduler_router.py`
+
+Module docstring:
+> R26.5 Unified Scheduler Plane & Multi-Device Capability Router (fail-closed).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `datetime`
+- `json`
+- `pathlib`
+- `sqlite3`
+- `typing`
+- `uuid`
+
+Classes:
+- `SchedulerCapabilityRouter`
+  - Unified multi-device control plane and fail-closed capability router.
+  - methods: __init__, _connect, register_node, list_nodes, route_task
+
+Functions:
+- `_parse_utc`
+- `_iso_utc`
 
 
 ## `app/research_web/pit_cockpit_routes.py`

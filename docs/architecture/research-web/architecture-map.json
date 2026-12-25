@@ -296,7 +296,8 @@
         "app/research_web/delivery_center.py",
         "app/research_web/analytics_splits.py",
         "app/research_web/strategy_experiment_access.py",
-        "app/research_web/host_wiring.py"
+        "app/research_web/host_wiring.py",
+        "app/research_web/p3_platform/"
       ],
       "documents": [
         "docs/architecture/research-web/01-system.md",
@@ -347,7 +348,8 @@
         "tests/research_web/test_report_calculations.py",
         "tests/research_web/test_delivery_center.py",
         "tests/research_web/test_strategy_validation_engine.py",
-        "tests/research_web/test_report_revision.py"
+        "tests/research_web/test_report_revision.py",
+        "tests/research_web/test_p3_knowledge_caps_cutover.py"
       ]
     },
     {
@@ -9745,6 +9747,153 @@
       "source": "app/research_web/datahub/governance_routes.py",
       "declaredPath": "/quality/reconcile-gaps",
       "prefix": "/api/research/datahub/governance"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/platform-v3/knowledge/parsers",
+      "source": "app/research_web/p3_platform/routes.py",
+      "declaredPath": "/knowledge/parsers",
+      "prefix": "/api/research/platform-v3"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/platform-v3/knowledge/parse",
+      "source": "app/research_web/p3_platform/routes.py",
+      "declaredPath": "/knowledge/parse",
+      "prefix": "/api/research/platform-v3"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/platform-v3/knowledge/graph/edges",
+      "source": "app/research_web/p3_platform/routes.py",
+      "declaredPath": "/knowledge/graph/edges",
+      "prefix": "/api/research/platform-v3"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/platform-v3/knowledge/graph/query",
+      "source": "app/research_web/p3_platform/routes.py",
+      "declaredPath": "/knowledge/graph/query",
+      "prefix": "/api/research/platform-v3"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/platform-v3/knowledge/forecasts/evaluate",
+      "source": "app/research_web/p3_platform/routes.py",
+      "declaredPath": "/knowledge/forecasts/evaluate",
+      "prefix": "/api/research/platform-v3"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/platform-v3/knowledge/memories",
+      "source": "app/research_web/p3_platform/routes.py",
+      "declaredPath": "/knowledge/memories",
+      "prefix": "/api/research/platform-v3"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/platform-v3/knowledge/memories",
+      "source": "app/research_web/p3_platform/routes.py",
+      "declaredPath": "/knowledge/memories",
+      "prefix": "/api/research/platform-v3"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/platform-v3/knowledge/memories/revoke",
+      "source": "app/research_web/p3_platform/routes.py",
+      "declaredPath": "/knowledge/memories/revoke",
+      "prefix": "/api/research/platform-v3"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/platform-v3/capabilities/industry-map",
+      "source": "app/research_web/p3_platform/routes.py",
+      "declaredPath": "/capabilities/industry-map",
+      "prefix": "/api/research/platform-v3"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/platform-v3/capabilities/industry-map/upsert",
+      "source": "app/research_web/p3_platform/routes.py",
+      "declaredPath": "/capabilities/industry-map/upsert",
+      "prefix": "/api/research/platform-v3"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/platform-v3/capabilities/frameworks/resolve",
+      "source": "app/research_web/p3_platform/routes.py",
+      "declaredPath": "/capabilities/frameworks/resolve",
+      "prefix": "/api/research/platform-v3"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/platform-v3/capabilities/skills/onboard",
+      "source": "app/research_web/p3_platform/routes.py",
+      "declaredPath": "/capabilities/skills/onboard",
+      "prefix": "/api/research/platform-v3"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/platform-v3/scheduler/nodes",
+      "source": "app/research_web/p3_platform/routes.py",
+      "declaredPath": "/scheduler/nodes",
+      "prefix": "/api/research/platform-v3"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/platform-v3/scheduler/nodes",
+      "source": "app/research_web/p3_platform/routes.py",
+      "declaredPath": "/scheduler/nodes",
+      "prefix": "/api/research/platform-v3"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/platform-v3/scheduler/route",
+      "source": "app/research_web/p3_platform/routes.py",
+      "declaredPath": "/scheduler/route",
+      "prefix": "/api/research/platform-v3"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/platform-v3/cutover/shadow-compare",
+      "source": "app/research_web/p3_platform/routes.py",
+      "declaredPath": "/cutover/shadow-compare",
+      "prefix": "/api/research/platform-v3"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/platform-v3/cutover/handovers",
+      "source": "app/research_web/p3_platform/routes.py",
+      "declaredPath": "/cutover/handovers",
+      "prefix": "/api/research/platform-v3"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/platform-v3/cutover/handovers/{handover_id}",
+      "source": "app/research_web/p3_platform/routes.py",
+      "declaredPath": "/cutover/handovers/{handover_id}",
+      "prefix": "/api/research/platform-v3"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/platform-v3/cutover/handovers/{handover_id}/signoff",
+      "source": "app/research_web/p3_platform/routes.py",
+      "declaredPath": "/cutover/handovers/{handover_id}/signoff",
+      "prefix": "/api/research/platform-v3"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/platform-v3/cutover/fallback/{module_id}",
+      "source": "app/research_web/p3_platform/routes.py",
+      "declaredPath": "/cutover/fallback/{module_id}",
+      "prefix": "/api/research/platform-v3"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/platform-v3/cutover/fallback/{module_id}",
+      "source": "app/research_web/p3_platform/routes.py",
+      "declaredPath": "/cutover/fallback/{module_id}",
+      "prefix": "/api/research/platform-v3"
     }
   ],
   "visualReview": "docs/architecture/research-web/visual-review.json",

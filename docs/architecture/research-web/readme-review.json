@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "在最新主线（含 PR #635 FinGPT V3-M2、PR #638 DataHub 执行治理、PR #639 AI 自主接入与 PR #640 FinGPT V3-M3）基础上，落地 Phase P3 DataHub 数据字典/语义主数据/许可与质量治理引擎（R4.2/R6.2/R14/R15/R18）：新增 app/research_web/datahub/governance/* 与 15 条 /api/research/datahub/governance/* 路由（强制 X-Research-User-Action: ?1 + 64 KiB 写保护与 OpenAPI 参数说明），同步 CI 分片至 362 与文档中心操作数至 792。",
-  "reason": "本批改动为纯后端 DataHub 治理子包、HTTP 路由、测试与文档中心同步（零新增 Python/Node 依赖、零安装入口或运行端口变更），README 无需改动。"
+  "summary": "在最新主线（含 PR #635/#640 FinGPT V3-M2/M3、PR #638 DataHub 执行治理、PR #639 AI 自主接入与 PR #637 DataHub 数据字典/语义/质量治理）基础上，完成 Phase P3 收官包 app/research_web/p3_platform/ 与 21 条 /api/research/platform-v3/* 路由（覆盖 R23.5 深度解析/时序图谱/研报预测评估/作用域记忆、R25.5 L0-L4 行业覆盖/框架继承/本地 Skill 准入、R26.5 统一多设备 fail-closed 能力路由、R32 隔离影子对照/切换交接与按模块只读回退），同步 CI 分片至 363 与文档中心操作数至 813；未改变公开安装脚本、启动命令与依赖锁文件。",
+  "reason": "本批改动完全在既有 Research Web 进程内新增懒加载子包与路由（零新增 Python/Node 依赖、零安装入口或运行端口变更），README 无需改动。"
 }
