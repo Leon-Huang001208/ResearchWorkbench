@@ -61,13 +61,10 @@ def stop(signum, frame):
 signal.signal(signal.SIGTERM, stop)
 signal.signal(signal.SIGINT, stop)
 record("start")
-Path(events + ".staged-" + role).write_text(os.environ.get("RWB_DSH_STAGED", "absent"))
 print("service fixture ready", flush=True)
-if mode != "no-cookie-header":
-    print("Cookie: dsh-auth-fixture=private-cookie", flush=True)
+print("Cookie: rwb-session-fixture=private-cookie", flush=True)
 print("cookie cache ready", flush=True)
-if mode != "no-cookie-header" or role == "web":
-    print("retry credential private-cookie", flush=True)
+print("retry credential private-cookie", flush=True)
 print('{"credential":"structured-credential-value"}', flush=True)
 print("retry credential structured-credential-value", flush=True)
 print(os.environ["FIXTURE_SECRET"], flush=True)
@@ -96,57 +93,28 @@ if mode.startswith("detached") and os.fork() == 0:
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args): pass
     def do_GET(self):
-        if role == "web": record("get:" + self.path)
-        if role == "runtime":
-            self.send_response(303)
-            self.send_header("Set-Cookie", "dsh-auth-fixture=private-cookie; HttpOnly")
-            self.end_headers()
-        else:
-            self.send_response(503 if mode == "budget-api-error" and self.path == "/api/research/runtime"
-                               or mode == "budget-root-error" and self.path == "/"
-                               or mode == "budget-static-error" and self.path == "/static/app.mjs" else 200)
-            content_type = "application/json"
-            body = json.dumps({"connected": mode != "unhealthy",
-                               "health_check_passed": mode != "unhealthy"}).encode()
-            if self.path == "/":
-                content_type = "text/html"
-                body = "Research Workbench · Research".encode()
-            elif self.path == "/static/app.mjs":
-                content_type = "text/javascript"
-                body = b"const defaultCatalogNames = [];"
-            self.send_header("Content-Type", content_type)
-            self.end_headers()
-            self.wfile.write(body)
-    def do_POST(self):
-        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        record("probe")
+        record("get:" + self.path)
         if Path(events + ".stall").exists():
             time.sleep(2)
             return
-        ok = self.headers.get("Cookie") == "dsh-auth-fixture=private-cookie"
-        self.send_response(200 if ok and mode != "unhealthy" else 503)
+        self.send_response(503 if mode == "budget-api-error" and self.path == "/api/research/runtime"
+                           or mode == "budget-root-error" and self.path == "/"
+                           or mode == "budget-static-error" and self.path == "/static/app.mjs" else 200)
+        content_type = "application/json"
+        body = json.dumps({"connected": mode != "unhealthy",
+                           "health_check_passed": mode != "unhealthy"}).encode()
+        if self.path == "/":
+            content_type = "text/html"
+            body = "Research Workbench · Research".encode()
+        elif self.path == "/static/app.mjs":
+            content_type = "text/javascript"
+            body = b"const defaultCatalogNames = [];"
+        self.send_header("Content-Type", content_type)
         self.end_headers()
-        self.wfile.write(json.dumps({"type": "server-response", "rpcId": "wrong" if Path(events + ".bad-rpc").exists() else request["rpcId"],
-            "result": {"ok": True, "value": {"items": []}}}).encode())
+        self.wfile.write(body)
 server = http.server.HTTPServer(("127.0.0.1", int(port)), Handler)
 record("listening")
 server.timeout = .03
-if role == "runtime":
-    if mode == "bootstrap-auth":
-        target = Path(os.environ["RESEARCH_RUNTIME_AUTH"])
-        target.write_text(json.dumps({
-            "authority": "127.0.0.1:" + port,
-            "cwd": str((Path(os.environ["RESEARCH_DATA_HOME"]) / "runtime/work").resolve()),
-            "source_commit": "7ecf564f2e09b829240c5553687223bdd1e2df73",
-            "pid": os.getpid(), "version": "fixture", "bootstrap_token": "x" * 43,
-        }))
-        target.chmod(0o600)
-        print("runtime_auth_startup_output_redacted", flush=True)
-    else:
-        print("dsh web: http://127.0.0.1:" + port + "/?token=" + "x" * 43, flush=True)
-        print("retry credential " + "x" * 43, flush=True)
-        print("dsh web: http://127.0.0.1:" + port + "/?token=" + "y" * 43, flush=True)
-        print("old credential " + "x" * 43 + " new credential " + "y" * 43, flush=True)
 spawned = False
 while True:
     if mode.startswith("adopted") and not spawned and Path(events + ".spawn").exists():
@@ -183,14 +151,14 @@ import json, sys
 from pathlib import Path
 from docker import supervisor
 from app.research_web.process_spec import ProcessSpec, WebProcessSpecs
-root, runtime_port, web_port, runtime_mode, web_mode = sys.argv[1:]
+root, web_port, web_mode = sys.argv[1:]
 root = Path(root)
 config = supervisor.SupervisorConfig(data_root=root/"data", state_root=root/"state",
-    project_root=Path.cwd(), runtime_source=root/"source", python=sys.executable,
-    node="unused", runtime_port=int(runtime_port), web_port=int(web_port),
+    project_root=Path.cwd(), python=sys.executable,
+    node="unused", web_port=int(web_port),
     startup_timeout=.9, shutdown_timeout=.35)
 if web_mode.startswith("budget-"):
-    # Real loopback HTTP/auth and production readiness; only elapsed I/O time is
+    # Real loopback HTTP and production readiness; only elapsed I/O time is
     # deterministic. Each successful Web GET costs .14 s on the probe clock.
     from dataclasses import replace
     from types import SimpleNamespace
@@ -216,10 +184,6 @@ if web_mode.startswith("budget-"):
     def timed_probe(config, role, timeout, **kwargs):
         global offset
         if role == "web" and web_mode.endswith("-error"):
-            # Inject HTTP errors only after the fixture listener exists. A cold
-            # process in a CPU-limited container may otherwise lose this one
-            # deterministic probe to connection refusal, exhausting the clock
-            # without exercising the three production GETs under test.
             import time
             listener_deadline = real_monotonic() + 2.0
             while real_monotonic() < listener_deadline:
@@ -244,14 +208,11 @@ if web_mode.startswith("budget-"):
     supervisor._event = event
 def specs(**kwargs):
     assert kwargs["web_host"] == "0.0.0.0"
-    def spec(role, port, mode):
-        command = (sys.executable, str(root/"child.py"), role, str(port), str(root/"events"), mode)
-        if mode == "missing": command = (str(root/"missing-executable"),)
-        return ProcessSpec(role, port, command, ())
-    return WebProcessSpecs(spec("runtime", config.runtime_port, runtime_mode),
-        spec("web", config.web_port, web_mode), config.state_root)
+    command = (sys.executable, str(root/"child.py"), "web", str(config.web_port), str(root/"events"), web_mode)
+    if web_mode == "missing": command = (str(root/"missing-executable"),)
+    return WebProcessSpecs(ProcessSpec("web", config.web_port, command, ()))
 supervisor.build_process_specs = specs
-if sys.platform == "darwin" and (runtime_mode.startswith("adopted") or web_mode.startswith("adopted")):
+if sys.platform == "darwin" and web_mode.startswith("adopted"):
     # macOS cannot adopt these orphans. Model only Linux's PPID observation;
     # keep real child PIDs, sessions, signals and birth identities for cleanup.
     from dataclasses import replace
@@ -312,24 +273,20 @@ def launch(tmp_path):
     root = tmp_path.resolve()
     (root / "data").mkdir(mode=0o700)
     (root / "state").mkdir(mode=0o700)
-    (root / "source").mkdir()
-    (root / "source/package.json").write_text('{"version":"fixture"}')
     (root / "child.py").write_text(CHILD)
     (root / "worker.py").write_text(WORKER)
     processes = []
 
-    def start(runtime="normal", web="normal", state_mode=0o700):
+    def start(web="normal", state_mode=0o700):
         (root / "state").chmod(state_mode)
-        runtime_port, web_port = free_port(), free_port()
+        web_port = free_port()
         proc = subprocess.Popen(
             [
                 sys.executable,
                 "-c",
                 RUNNER,
                 str(root),
-                str(runtime_port),
                 str(web_port),
-                runtime,
                 web,
             ],
             cwd=ROOT,
@@ -339,7 +296,7 @@ def launch(tmp_path):
             text=True,
         )
         processes.append(proc)
-        return proc, root, runtime_port, web_port
+        return proc, root, web_port
 
     yield start
     for proc in processes:
@@ -362,84 +319,56 @@ def started(root, role):
     return any(item[:2] == [role, "start"] for item in events(root))
 
 
-@pytest.mark.parametrize("flag", [None, "", "0", "invalid", "1", "1 "])
-def test_staged_flag_is_exact_and_reaches_only_runtime_child(launch, monkeypatch, flag):
-    if flag is None:
-        monkeypatch.delenv("RWB_DSH_STAGED", raising=False)
-    else:
-        monkeypatch.setenv("RWB_DSH_STAGED", flag)
-    proc, root, _, _ = launch()
-    wait_for(lambda: (root / "events.staged-web").exists() or proc.poll() is not None)
-    assert proc.poll() is None, proc.communicate()[0]
-    proc.terminate()
-    output = proc.communicate(timeout=5)[0]
-    assert proc.returncode == 0, output
-    assert (root / "events.staged-runtime").read_text() == ("1" if flag == "1" else "absent")
-    assert (root / "events.staged-web").read_text() == "absent"
-
-
 @pytest.mark.parametrize("stop_signal", [signal.SIGTERM, signal.SIGINT])
 def test_start_order_signal_cleanup_and_redacted_forwarding(launch, stop_signal):
-    proc, root, _, _ = launch()
-    wait_for(lambda: started(root, "web") or proc.poll() is not None)
+    proc, root, _ = launch()
+    wait_for(
+        lambda: proc.poll() is not None
+        or "health_ready"
+        in "".join(path.read_text() for path in (root / "data/logs").glob("*.log"))
+    )
     assert proc.poll() is None, proc.communicate()[0]
     proc.send_signal(stop_signal)
     output = proc.communicate(timeout=5)[0]
     assert proc.returncode == 0, output
     sequence = [item[:2] for item in events(root)]
-    assert sequence.index(["runtime", "probe"]) < sequence.index(["web", "start"])
-    assert sequence.index(["web", "term"]) < sequence.index(["runtime", "term"])
+    assert ["web", "start"] in sequence
+    assert ["web", "term"] in sequence
     assert "service fixture ready" in output
     assert "cookie cache ready" in output
     assert "retry credential [redacted]" in output
     assert "role" in output and "state" in output and "code" in output
     assert all(
-        value not in output
-        for value in (SECRET, "private-cookie", "x" * 43, "y" * 43, "structured-credential-value")
+        value not in output for value in (SECRET, "private-cookie", "structured-credential-value")
     )
     assert "kill" not in output
-    assert not (root / "state/auth.json").exists()
     persisted = "".join(path.read_text() for path in (root / "data/logs").glob("*.log"))
     assert "service fixture ready" in persisted and "health_ready" in persisted
     assert "cookie cache ready" in persisted
     assert all(
         value not in persisted
-        for value in (SECRET, "private-cookie", "x" * 43, "y" * 43, "structured-credential-value")
+        for value in (SECRET, "private-cookie", "structured-credential-value")
     )
 
 
-def test_auth_record_cookie_redacted_without_prior_cookie_output(launch):
-    proc, root, _, _ = launch(runtime="no-cookie-header", web="no-cookie-header")
-    wait_for(lambda: started(root, "web") or proc.poll() is not None)
-    proc.terminate()
-    output = proc.communicate(timeout=5)[0]
-    assert proc.returncode == 0, output
-    persisted = "".join(path.read_text() for path in (root / "data/logs").glob("*.log"))
-    assert "private-cookie" not in output + persisted
-    assert "cookie cache ready" in output and "retry credential [redacted]" in output
-
-
-@pytest.mark.parametrize("runtime_mode", ["adopted", "adopted-missing", "adopted-invalid"])
-def test_unobserved_adopted_workers_keep_proven_roles_or_cleanup_last(launch, runtime_mode):
+@pytest.mark.parametrize("web_mode", ["adopted", "adopted-missing", "adopted-invalid"])
+def test_unobserved_adopted_workers_keep_proven_roles_or_cleanup_last(launch, web_mode):
     unrelated = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     try:
-        proc, root, _, _ = launch(runtime=runtime_mode, web="adopted")
+        proc, root, _ = launch(web=web_mode)
         wait_for(lambda: started(root, "web") or proc.poll() is not None)
         (root / "events.spawn").touch()
         wait_for(lambda: started(root, "web-worker") or proc.poll() is not None)
-        wait_for(lambda: started(root, "runtime-worker") or proc.poll() is not None)
         assert proc.poll() is None, proc.communicate()[0]
         time.sleep(0.2)
         proc.terminate()
         output = proc.communicate(timeout=6)[0]
-        unknown = runtime_mode != "adopted"
+        unknown = web_mode != "adopted"
         assert proc.returncode == (1 if unknown else 0), output
         terms = {row[0]: row[2] for row in events(root) if row[1] == "term"}
-        assert terms["web-worker"] < terms["runtime"]
-        assert terms["web"] < terms["runtime-worker"]
-        assert terms["web-worker"] < terms["runtime-worker"]
+        assert "web" in terms and "web-worker" in terms
         if unknown:
-            assert terms["runtime"] < terms["runtime-worker"]
+            assert terms["web"] < terms["web-worker"]
             assert "unknown_owned_role" in output
         persisted = "".join(path.read_text() for path in (root / "data/logs").glob("*.log"))
         for path in root.glob("events.role-*"):
@@ -460,12 +389,12 @@ def test_unobserved_adopted_workers_keep_proven_roles_or_cleanup_last(launch, ru
 @pytest.mark.parametrize(
     "raw,expected",
     [
-        (b"RWB_SUPERVISOR_ROLE=runtime\0", "runtime"),
         (b"RWB_SUPERVISOR_ROLE=web\0", "web"),
-        (b"OTHER_ROLE=runtime\0", "unknown"),
-        (b"RWB_SUPERVISOR_ROLE=runtime-extra\0", "unknown"),
-        (b"RWB_SUPERVISOR_ROLE=web\0RWB_SUPERVISOR_ROLE=runtime\0", "unknown"),
-        (b"RWB_SUPERVISOR_ROLE=runtime\0" + b"x" * 65536, "unknown"),
+        (b"RWB_SUPERVISOR_ROLE=runtime\0", "unknown"),
+        (b"OTHER_ROLE=web\0", "unknown"),
+        (b"RWB_SUPERVISOR_ROLE=web-extra\0", "unknown"),
+        (b"RWB_SUPERVISOR_ROLE=web\0RWB_SUPERVISOR_ROLE=web\0", "unknown"),
+        (b"RWB_SUPERVISOR_ROLE=web\0" + b"x" * 65536, "unknown"),
     ],
 )
 def test_adopted_role_uses_only_one_exact_bounded_marker(monkeypatch, raw, expected):
@@ -512,7 +441,7 @@ def test_baseline_direct_child_is_not_adopted_or_signalled(monkeypatch):
 def test_cleans_setsid_descendant_even_after_direct_parent_exit(launch, unexpected, worker_mode):
     unrelated = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     try:
-        proc, root, _, _ = launch(web=worker_mode)
+        proc, root, _ = launch(web=worker_mode)
         wait_for(lambda: started(root, "worker") or proc.poll() is not None)
         assert proc.poll() is None, proc.communicate()[0]
         worker_pid = next(row[3] for row in events(root) if row[:2] == ["worker", "start"])
@@ -539,39 +468,30 @@ def test_cleans_setsid_descendant_even_after_direct_parent_exit(launch, unexpect
 
         wait_for(worker_gone, timeout=2)
         assert unrelated.poll() is None
-        worker_term = next(row[2] for row in events(root) if row[:2] == ["worker", "term"])
-        runtime_term = next(row[2] for row in events(root) if row[:2] == ["runtime", "term"])
-        assert worker_term < runtime_term
     finally:
         unrelated.terminate()
         unrelated.wait(timeout=3)
 
 
-@pytest.mark.parametrize(
-    "runtime,web", [("unhealthy", "normal"), ("normal", "missing"), ("normal", "unhealthy")]
-)
-def test_start_failure_cleans_runtime(launch, runtime, web):
-    proc, root, _, _ = launch(runtime, web)
+@pytest.mark.parametrize("web", ["missing", "unhealthy"])
+def test_start_failure_returns_nonzero_and_cleans_web(launch, web):
+    proc, root, _ = launch(web=web)
     output = proc.communicate(timeout=6)[0]
-    assert proc.returncode != 0
-    assert ["runtime", "term"] in [item[:2] for item in events(root)], output
-    if runtime == "unhealthy":
-        assert not started(root, "web")
+    assert proc.returncode != 0, output
+    if web == "unhealthy":
+        assert ["web", "term"] in [item[:2] for item in events(root)], output
 
 
-@pytest.mark.parametrize("role", ["runtime", "web"])
-def test_unexpected_exit_cleans_sibling(launch, role):
-    proc, root, _, _ = launch()
+def test_unexpected_exit_returns_nonzero(launch):
+    proc, root, _ = launch()
     wait_for(lambda: started(root, "web") or proc.poll() is not None)
-    (root / ("events.exit-" + role)).touch()
+    (root / "events.exit-web").touch()
     output = proc.communicate(timeout=5)[0]
     assert proc.returncode != 0, output
-    sibling = "web" if role == "runtime" else "runtime"
-    assert [sibling, "term"] in [item[:2] for item in events(root)]
 
 
 def test_kill_only_after_grace_period(launch):
-    proc, root, _, _ = launch(web="stubborn")
+    proc, root, _ = launch(web="stubborn")
     wait_for(lambda: started(root, "web") or proc.poll() is not None)
     started_at = time.monotonic()
     proc.terminate()
@@ -581,22 +501,15 @@ def test_kill_only_after_grace_period(launch):
     assert "kill" in output
 
 
-def test_healthcheck_real_authenticated_services_and_read_only_state(launch):
+def test_healthcheck_real_web_service_and_read_only_state(launch):
     from docker.healthcheck import check
 
-    proc, root, runtime_port, web_port = launch()
+    proc, root, web_port = launch()
     wait_for(lambda: started(root, "web") or proc.poll() is not None)
     assert proc.poll() is None, proc.communicate()[0]
-    auth = root / "state/auth.json"
-    before = auth.read_bytes()
-    assert check(root / "state", root / "data", runtime_port, web_port, timeout=0.5) == 0
-    assert auth.read_bytes() == before
-    auth.write_text("{}")
-    assert check(root / "state", root / "data", runtime_port, web_port, timeout=0.5) != 0
-    assert auth.read_text() == "{}"
-    auth.write_bytes(before)
+    assert check(root / "state", root / "data", web_port, timeout=0.5) == 0
     (root / "state").chmod(0o755)
-    assert check(root / "state", root / "data", runtime_port, web_port, timeout=0.5) != 0
+    assert check(root / "state", root / "data", web_port, timeout=0.5) != 0
     (root / "state").chmod(0o700)
 
 
@@ -627,7 +540,7 @@ def test_container_full_page_probe_uses_shared_total_deadline(tmp_path, monkeypa
 
 
 def test_supervisor_web_budget_allows_complete_real_page_readiness(launch):
-    proc, root, _, _ = launch(web="budget-normal")
+    proc, root, _ = launch(web="budget-normal")
     wait_for(lambda: (root / "web-ready").exists() or proc.poll() is not None, timeout=15)
     ready = (root / "web-ready").exists()
     if proc.poll() is None:
@@ -638,15 +551,13 @@ def test_supervisor_web_budget_allows_complete_real_page_readiness(launch):
     paths = [row[1] for row in events(root) if row[0] == "web" and row[1].startswith("get:")]
     assert paths[-3:] == ["get:/api/research/runtime", "get:/", "get:/static/app.mjs"]
     budgets = [json.loads(line) for line in (root / "budgets").read_text().splitlines()]
-    assert all(timeout <= 0.25 for role, timeout in budgets if role == "runtime")
     assert any(timeout == 3.0 for role, timeout in budgets if role == "web")
-    assert ["runtime", "term"] in [row[:2] for row in events(root)]
     assert ["web", "term"] in [row[:2] for row in events(root)]
 
 
 @pytest.mark.parametrize("mode", ["clipped", "api-error", "root-error", "static-error"])
 def test_supervisor_web_budget_deadline_and_page_failures_cleanup(launch, mode):
-    proc, root, _, _ = launch(web="budget-" + mode)
+    proc, root, _ = launch(web="budget-" + mode)
     output = proc.communicate(timeout=15)[0]
     assert proc.returncode == 1, output
     assert not (root / "web-ready").exists()
@@ -658,7 +569,6 @@ def test_supervisor_web_budget_deadline_and_page_failures_cleanup(launch, mode):
     paths = [row[1] for row in events(root) if row[0] == "web" and row[1].startswith("get:")]
     if mode != "clipped":
         assert paths[-3:] == ["get:/api/research/runtime", "get:/", "get:/static/app.mjs"]
-    assert ["runtime", "term"] in [row[:2] for row in events(root)]
     assert ["web", "term"] in [row[:2] for row in events(root)]
     for role, event, _, pid in events(root):
         if event == "start":
@@ -666,29 +576,26 @@ def test_supervisor_web_budget_deadline_and_page_failures_cleanup(launch, mode):
                 os.kill(pid, 0)
 
 
-def test_healthcheck_rejects_bad_rpc_and_bounds_slow_response(launch):
+def test_healthcheck_bounds_slow_response(launch):
     from docker.healthcheck import check
 
-    proc, root, runtime_port, web_port = launch()
+    proc, root, web_port = launch()
     wait_for(lambda: started(root, "web") or proc.poll() is not None)
-    (root / "events.bad-rpc").touch()
-    assert check(root / "state", root / "data", runtime_port, web_port, timeout=0.3) == 1
-    (root / "events.bad-rpc").unlink()
     (root / "events.stall").touch()
     before = time.monotonic()
-    assert check(root / "state", root / "data", runtime_port, web_port, timeout=0.15) == 1
+    assert check(root / "state", root / "data", web_port, timeout=0.15) == 1
     assert time.monotonic() - before < 0.5
 
 
 def test_unsafe_state_never_starts_a_child(launch):
-    proc, root, _, _ = launch(state_mode=0o755)
+    proc, root, _ = launch(state_mode=0o755)
     output = proc.communicate(timeout=5)[0]
     assert proc.returncode != 0, output
     assert events(root) == []
 
 
 def test_shutdown_reaches_process_group_descendants(launch):
-    proc, root, _, _ = launch(web="descendant")
+    proc, root, _ = launch(web="descendant")
     wait_for(lambda: started(root, "worker") or proc.poll() is not None)
     proc.terminate()
     output = proc.communicate(timeout=5)[0]
@@ -705,7 +612,7 @@ def test_reaps_untracked_children_and_preserves_owned_exit_status():
         reaped = set()
 
         def both_reaped():
-            reaped.update(_reap_children({"runtime": first}))
+            reaped.update(_reap_children({"web": first}))
             return reaped == {first.pid, second.pid}
 
         wait_for(both_reaped)
@@ -715,17 +622,6 @@ def test_reaps_untracked_children_and_preserves_owned_exit_status():
     finally:
         first.wait(timeout=3)
         second.wait(timeout=3)
-
-
-def test_shutdown_cleanup_failure_returns_nonzero(launch):
-    proc, root, _, _ = launch(web="unhealthy")
-    wait_for(lambda: started(root, "web") or proc.poll() is not None)
-    (root / "state").chmod(0o755)
-    proc.terminate()
-    output = proc.communicate(timeout=5)[0]
-    assert "auth_cleanup_failed" in output
-    assert proc.returncode != 0, output
-    (root / "state").chmod(0o700)
 
 
 def test_entrypoint_is_only_validation_and_exec():
@@ -758,7 +654,6 @@ def test_private_mount_leaves_are_prepared_before_ownership_and_reused(tmp_path,
         state_root=state_mount / "runtime",
         credential_root=secret_mount / "private",
         project_root=ROOT,
-        runtime_source=root / "source",
         python=sys.executable,
         node="unused",
     )
@@ -803,7 +698,6 @@ def test_unsafe_private_mount_leaf_fails_before_children(tmp_path, monkeypatch, 
         state_root=state,
         credential_root=credential,
         project_root=ROOT,
-        runtime_source=root / "source",
         python=sys.executable,
         node="unused",
     )
@@ -964,13 +858,12 @@ def test_failure_diagnostics_only_include_fixed_fields(error, kind, number, stag
     class Child:
         returncode = 7
 
-    report = supervisor._failure_diagnostics(stage, error, {"runtime": Child()})
+    report = supervisor._failure_diagnostics(stage, error, {"web": Child()})
     assert report == {
         "stage": stage,
         "exception_class": kind,
         "errno": number,
-        "runtime_returncode": 7,
-        "web_returncode": None,
+        "web_returncode": 7,
     }
     assert "fixture-private" not in json.dumps(report)
 
@@ -985,7 +878,6 @@ def test_directory_failure_records_stage_before_starting_children(tmp_path, monk
         data_root=root / "data",
         state_root=state,
         project_root=ROOT,
-        runtime_source=root / "source",
         python=sys.executable,
         node="unused",
     )
@@ -1005,94 +897,9 @@ def test_directory_failure_records_stage_before_starting_children(tmp_path, monk
             "stage": "private_directories",
             "exception_class": "PermissionError",
             "errno": 13,
-            "runtime_returncode": None,
             "web_returncode": None,
         }
     ]
-
-
-@pytest.mark.parametrize(
-    "invalid", [None, "authority", "cwd", "source_commit", "pid", "bootstrap_token"]
-)
-def test_supervisor_reads_only_bound_private_bootstrap_token(tmp_path, invalid):
-    from types import SimpleNamespace
-
-    from app.research_web import PINNED_DSH_COMMIT
-    from docker import supervisor
-
-    root = tmp_path.resolve()
-    state = root / "state"
-    state.mkdir(mode=0o700)
-    config = supervisor.SupervisorConfig(
-        data_root=root / "data",
-        state_root=state,
-        project_root=ROOT,
-        runtime_source=root / "source",
-        python=sys.executable,
-        node="unused",
-    )
-    token = "x" * 43
-    record = {
-        "authority": "127.0.0.1:3081",
-        "cwd": str((config.data_root / "runtime/work").resolve()),
-        "source_commit": PINNED_DSH_COMMIT,
-        "pid": 12345,
-        "bootstrap_token": token,
-    }
-    if invalid is not None:
-        record[invalid] = "fixture-wrong-binding"
-    path = state / "auth.json"
-    path.write_text(json.dumps(record))
-    path.chmod(0o600)
-    output = supervisor.ChildOutput(3081)
-    try:
-        assert output.token is None  # stdout has already been redacted by preload.
-        if invalid:
-            with pytest.raises(RuntimeError, match="runtime_auth_handoff_binding_invalid"):
-                output.remember_bootstrap_auth(config, SimpleNamespace(pid=12345))
-            assert output.token is None
-        else:
-            output.remember_bootstrap_auth(config, SimpleNamespace(pid=12345))
-            assert output.token == token
-            assert token in output.secrets
-    finally:
-        output.selector.close()
-
-
-def test_standalone_health_never_consumes_bootstrap_or_writes_cookie(tmp_path):
-    from docker.healthcheck import ContainerHealth
-
-    root = tmp_path.resolve()
-    state = root / "state"
-    state.mkdir(mode=0o700)
-    path = state / "auth.json"
-    path.write_text(json.dumps({"bootstrap_token": "x" * 43}))
-    path.chmod(0o600)
-    before = path.read_bytes()
-    health = ContainerHealth(
-        timeout=0.2,
-        project_root=ROOT,
-        data_root=root / "data",
-        runtime_source=root / "source",
-        runtime_state_root=state,
-    )
-    assert health._runtime_launch_token() is None
-    assert path.read_bytes() == before
-
-
-def test_real_supervisor_exchanges_private_handoff_after_stdout_redaction(launch):
-    proc, root, _, _ = launch(runtime="bootstrap-auth")
-    wait_for(lambda: started(root, "web") or proc.poll() is not None)
-    assert proc.poll() is None
-    auth = json.loads((root / "state/auth.json").read_text())
-    assert auth["cookie"].startswith("dsh-auth-")
-    assert "bootstrap_token" not in auth
-    proc.terminate()
-    output, _ = proc.communicate(timeout=5)
-    assert proc.returncode == 0
-    assert "x" * 43 not in output
-    assert "?token=" not in output
-    assert "container_bootstrap_auth_loaded" in output
 
 
 @pytest.mark.parametrize("existing", [False, True])
@@ -1133,7 +940,6 @@ def test_readonly_probe_and_prepare_only_never_initialize(tmp_path, monkeypatch)
         data_root=tmp_path,
         state_root=leaf,
         project_root=ROOT,
-        runtime_source=tmp_path,
         python=sys.executable,
         node="unused",
     )
@@ -1150,14 +956,11 @@ def test_readonly_probe_and_prepare_only_never_initialize(tmp_path, monkeypatch)
         def __init__(self, **kwargs):
             pass
 
-        def _runtime_healthy(self):
+        def _web_healthy(self):
             return True
-
-        _web_healthy = _runtime_healthy
 
     monkeypatch.setattr(os, "open", no_create)
     monkeypatch.setattr(supervisor, "ContainerHealth", ReadonlyHealth)
-    assert supervisor.real_probe(config, "runtime", 1)
     assert supervisor.real_probe(config, "web", 1)
     monkeypatch.setattr(supervisor, "prepare_controls", lambda *args: None)
     assert (

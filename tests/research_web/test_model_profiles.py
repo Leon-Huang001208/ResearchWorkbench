@@ -520,15 +520,15 @@ def test_unconfirmed_history_still_blocks_profile_save(profile_api, monkeypatch,
     assert result.json()["error"]["code"] == "model_activity_unknown"
 
 
-def test_active_qa_task_blocks_model_profile_save(profile_api):
+def test_active_running_session_blocks_model_profile_save(profile_api):
     client, service, _, _ = profile_api
-    service.qa.tasks["running-question"] = object()
+    service.running["running-session"] = True
     try:
         result = client.post("/api/research/model-profiles", json=profile_body())
         assert result.status_code == 503
         assert result.json()["error"]["code"] == "model_change_busy"
     finally:
-        service.qa.tasks.clear()
+        service.running.clear()
 
 
 @pytest.mark.parametrize("completed", [True, False])
@@ -552,11 +552,10 @@ def test_real_history_reconciles_stale_profile_activity(profile_api, monkeypatch
 
 
 @pytest.mark.parametrize("activity", ["native", "receipt", "child", "child_unknown"])
-def test_retired_history_preserves_real_activity_gates(profile_api, monkeypatch, activity):
+def test_history_preserves_real_activity_gates(profile_api, monkeypatch, activity):
     client, service, runtime, _ = profile_api
-    monkeypatch.setenv("RWB_ALPHADESK_QA", "1")
-    row = service.store.create("fingpt", "Retired history")
-    row.update(created=True, status="running")
+    row = service.store.create("fingpt", "Active history")
+    row.update(created=True, status="idle")
     if activity == "native":
         runtime.running.add(row["id"])
     elif activity == "receipt":
@@ -626,53 +625,3 @@ def test_switch_blocks_deleted_unresolved_session(profile_api, status):
     assert result.status_code == 503
     assert result.json()["error"]["code"] == "model_activity_unknown"
     assert service.model_profile_registry()["active_id"] == previous
-
-
-@pytest.mark.parametrize("late_activity", [None, "running", "missing_child"])
-def test_switch_reads_one_native_snapshot_per_gate(profile_api, monkeypatch, late_activity):
-    from app.research_web.client import DSHClient
-
-    client, service, runtime, _ = profile_api
-    identity = client.post(
-        "/api/research/model-profiles", json=profile_body(api_key="synthetic-new")
-    ).json()["id"]
-    previous = service.model_profile_registry()["active_id"]
-    parents = [service.store.create("claw", "History") for _ in range(5)]
-    for parent in parents:
-        parent.update(created=True, status="completed")
-
-    class CountingClient(DSHClient):
-        def __init__(self):
-            self.reads = 0
-
-        async def rpc(self, method, payload):
-            if method in {"session.list", "subagent.list"}:
-                return await super().rpc(method, payload)
-            return await runtime.rpc(method, payload)
-
-        async def _rpc_wire(self, endpoint, args):
-            assert endpoint == "session/list"
-            self.reads += 1
-            catalog = []
-            if late_activity == "missing_child" and self.reads > 1:
-                catalog.append({"id": "missing", "mode": "one-shot"})
-            return {
-                "items": [
-                    {
-                        "sessionId": row["id"],
-                        "running": late_activity == "running" and self.reads > 1,
-                        "projections": {"values": {"subagentCatalog": catalog}},
-                    }
-                    for row in parents
-                ]
-            }
-
-    counted = CountingClient()
-    with monkeypatch.context() as patch:
-        patch.setattr(service, "client", counted)
-        result = client.post(f"/api/research/model-profiles/{identity}/activate")
-    assert result.status_code == (503 if late_activity else 200), result.text
-    assert service.model_profile_registry()["active_id"] == (
-        previous if late_activity else identity
-    )
-    assert counted.reads == 2

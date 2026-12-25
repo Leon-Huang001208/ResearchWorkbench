@@ -11,14 +11,13 @@ from typing import Any
 
 from core.observability import get_logger
 
-from .. import RUNTIME_CONTRACT
 from ..datahub.catalog import build_catalog
 from ..datahub.connections import MySQLConnectionStore
 from ..datahub.task_contracts import TASKS, dsh_schema_document, tool_availability_detail
 from .models import CapabilityError
 
 log = get_logger(__name__)
-PIN = RUNTIME_CONTRACT.dsh_commit
+PIN = "external_harness"
 LEGACY_TO_CANONICAL_DEFAULT: dict[str, str] = {
     "datahub_search_assets": "search_assets",
     "datahub_get_trading_calendar": "get_trading_calendar",

@@ -35,8 +35,7 @@ def test_native_public_port_options_reach_lifecycle(monkeypatch, action):
         def start(self, **options):
             return {
                 "services": {
-                    role: {"running": True, "healthy": True, "port": port, "pid": None}
-                    for role, port in (("web", 48001), ("runtime", 48002))
+                    "web": {"running": True, "healthy": True, "port": 48001, "pid": None},
                 },
                 "url": "http://127.0.0.1:48001/#/fingpt",
             }
@@ -44,11 +43,9 @@ def test_native_public_port_options_reach_lifecycle(monkeypatch, action):
         restart = start
 
     monkeypatch.setattr(module, "WebServiceManager", Manager)
-    output = CliRunner().invoke(
-        module.cli, ["web", action, "--web-port", "48001", "--runtime-port", "48002", "--no-open"]
-    )
+    output = CliRunner().invoke(module.cli, ["web", action, "--web-port", "48001", "--no-open"])
     assert output.exit_code == 0, output.output
-    assert ports == [{"web_port": 48001, "runtime_port": 48002}]
+    assert ports == [{"web_port": 48001}]
 
 
 def test_native_status_json_preserves_public_shape_and_hides_paths(monkeypatch):
@@ -59,14 +56,13 @@ def test_native_status_json_preserves_public_shape_and_hides_paths(monkeypatch):
             return {
                 "url": "http://127.0.0.1:8088/#/fingpt",
                 "services": {
-                    role: {
+                    "web": {
                         "running": False,
                         "healthy": False,
                         "pid": None,
-                        "port": port,
+                        "port": 8088,
                         "log": "/private/SECRET.log",
                     }
-                    for role, port in (("web", 8088), ("runtime", 3081))
                 },
             }
 
@@ -468,21 +464,13 @@ def test_web_doctor_supports_safe_json_and_human_output(monkeypatch):
         "python": {"version": "Python 3.12.9", "lock_matches_manifest": True},
         "node": {"version": "v24.8.0"},
         "cjpy": {"version": "0.5.2", "ready": True},
-        "dsh": {"ready": True},
+        "external_harnesses": {
+            "status": "ready",
+            "non_blocking": True,
+            "ready_count": 1,
+            "ready_providers": ["codex"],
+        },
         "services": {
-            "runtime": {
-                "state": "valid",
-                "process": "alive",
-                "ownership": "owned",
-                "port_state": "listening",
-                "protocol": "passed",
-                "ready": True,
-                "port": 3081,
-                "running": True,
-                "healthy": True,
-                "pid": 101,
-                "issues": [],
-            },
             "web": {
                 "state": "invalid",
                 "process": "inaccessible",
@@ -516,7 +504,7 @@ def test_web_doctor_supports_safe_json_and_human_output(monkeypatch):
     assert "Product: not ready" in human_result.output
     assert "Model: not ready" in human_result.output
     assert "CJPY: 0.5.2" in human_result.output
-    assert "DSH: ready" in human_result.output
+    assert "External harnesses: ready" in human_result.output
     assert "issues: web_state_invalid" in human_result.output
     assert "warnings: loopback_proxy_bypass_missing" in human_result.output
 
@@ -533,7 +521,7 @@ def test_web_status_exits_zero_with_safe_service_issues(monkeypatch):
                 "product_ready": False,
                 "warnings": [],
                 "services": {
-                    "runtime": {
+                    "web": {
                         "state": "invalid",
                         "process": "inaccessible",
                         "ownership": "unknown",
@@ -543,22 +531,8 @@ def test_web_status_exits_zero_with_safe_service_issues(monkeypatch):
                         "running": False,
                         "healthy": False,
                         "pid": None,
-                        "port": 3081,
-                        "issues": ["runtime_state_invalid"],
-                        "log": private_path,
-                    },
-                    "web": {
-                        "state": "missing",
-                        "process": "missing",
-                        "ownership": "unknown",
-                        "port_state": "closed",
-                        "protocol": "not_run",
-                        "ready": False,
-                        "running": False,
-                        "healthy": False,
-                        "pid": None,
                         "port": 8088,
-                        "issues": [],
+                        "issues": ["web_state_invalid"],
                         "log": private_path,
                     },
                 },
@@ -569,7 +543,7 @@ def test_web_status_exits_zero_with_safe_service_issues(monkeypatch):
     result = CliRunner().invoke(cli_module.cli, ["web", "status"])
 
     assert result.exit_code == 0, result.output
-    assert "runtime_state_invalid" in result.output
+    assert "web_state_invalid" in result.output
     assert private_path not in result.output
 
 

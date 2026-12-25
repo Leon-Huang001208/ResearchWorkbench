@@ -8,8 +8,7 @@ from uuid import uuid4
 
 from core.observability import get_logger
 
-from . import qa_execution
-from .client import DSHClient, RuntimeFailure
+from .client import RuntimeFailure
 from .delivery import FINAL
 from .model_profile_registry import (
     LEGACY_IDS,
@@ -46,10 +45,7 @@ class ModelProfilesMixin:
                 "此会话绑定的模型连接当前未激活，请切回原连接后继续", "model_profile_changed"
             )
 
-    def _model_activity_reader(self, native):
-        if isinstance(self.client, DSHClient):
-            return self.client._subagent_reader(native)
-
+    def _model_activity_reader(self, _native):
         async def read(parent_id):
             return await self.client.rpc(
                 "subagent.list", {"parentSessionId": parent_id, "activityOnly": True}
@@ -71,7 +67,7 @@ class ModelProfilesMixin:
             )
         ):
             raise RuntimeFailure("研究状态无法确认，暂时不能修改连接", "model_activity_unknown")
-        if any(self.running.values()) or self.qa.tasks:
+        if any(self.running.values()):
             raise RuntimeFailure("研究正在运行，结束后才能修改连接", "model_change_busy")
         if (
             any(row["running"] for row in native["items"])
@@ -94,8 +90,7 @@ class ModelProfilesMixin:
             ):
                 continue
             status = row.get("status")
-            retired = qa_execution.retired(self, row)
-            if not retired and row.get("created") is True and status in {"running", "interrupted"}:
+            if row.get("created") is True and status in {"running", "interrupted"}:
                 if row.get("deleted_at") is not None:
                     raise RuntimeFailure("已删除会话的活动状态尚未确认", "model_activity_unknown")
                 # The index can miss completion while Host is offline. Reuse the
@@ -106,16 +101,12 @@ class ModelProfilesMixin:
                     raise RuntimeFailure("会话历史状态尚未确认", "model_activity_unknown")
                 status = detail.get("status")
                 log.info("research_model_profile_history_reconciled", status=status)
-            if row.get("created") is not True or (
-                not retired
-                and status
-                not in {
-                    "idle",
-                    "completed",
-                    "failed",
-                    "cancelled",
-                }
-            ):
+            if row.get("created") is not True or status not in {
+                "idle",
+                "completed",
+                "failed",
+                "cancelled",
+            }:
                 raise RuntimeFailure("会话活动或恢复状态尚未确认结束", "model_activity_unknown")
             children = await read_children(row["id"])
             if (

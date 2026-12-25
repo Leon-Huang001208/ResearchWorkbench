@@ -1111,9 +1111,7 @@
       "match": {
         "files": [
           "package.json",
-          "pyproject.toml",
-          "services/hot/package-lock.json",
-          "app/research_web/qa_frontend/package-lock.json"
+          "pyproject.toml"
         ],
         "prefixes": [
           "requirements/"
@@ -2089,8 +2087,7 @@
       "match": {
         "files": [],
         "prefixes": [
-          "vendor/cjpy/",
-          "vendor/dsh-tabbit/"
+          "vendor/cjpy/"
         ],
         "segments": [],
         "suffixes": []
@@ -2130,9 +2127,7 @@
       "coupling": "high",
       "match": {
         "files": [
-          "app/cli/main.py",
-          "app/research_web/runtime_auth.py",
-          "app/research_web/launch_runtime.py"
+          "app/cli/main.py"
         ],
         "prefixes": [
           "app/research_web/runtime/"
@@ -2581,8 +2576,6 @@
           "tests/javascript/research_web_appearance.test.mjs",
           "tests/javascript/research_web_phase2_pages.test.mjs",
           "tests/javascript/research_web_project_tasks.test.mjs",
-          "tests/javascript/research_web_qa_ui.test.mjs",
-          "tests/javascript/research_web_qa_worker.test.mjs",
           "tests/javascript/research_web_select_standard.test.mjs",
           "tests/javascript/research_web_settings_m4.test.mjs",
           "tests/javascript/research_web_shell_components.test.mjs",

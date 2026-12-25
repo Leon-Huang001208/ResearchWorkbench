@@ -28,7 +28,7 @@ test('Docker shell installer dispatches before any host interpreter probe', () =
 
 test('every apt stage uses authenticated HTTPS transport and retains archive verification', () => {
   const apt=instructions().filter(line=>line.includes('apt-get update'));
-  assert.equal(apt.length,2);
+  assert.equal(apt.length,1);
   for(const line of apt) {
     assert.match(line,/sed -i .*https:\/\/deb\.debian\.org\//);
     assert.doesNotMatch(line,/Verify-Peer=false|trusted=yes|AllowUnauthenticated|--allow-unauthenticated/);
@@ -41,67 +41,31 @@ test('image bases and stage boundaries match the shared runtime contract', () =>
   assert.ok(lines.includes(`ARG NODE_IMAGE=${contract.node.docker_image}`));
   assert.ok(lines.includes(`ARG PYTHON_IMAGE=${contract.python.docker_image}`));
   assert.deepEqual(lines.filter((line) => line.startsWith('FROM ')), [
-    'FROM ${NODE_IMAGE} AS node-runtime', 'FROM node-runtime AS hot-builder',
-    'FROM node-runtime AS qa-builder', 'FROM node-runtime AS shell-builder',
-    'FROM ${PYTHON_IMAGE} AS python-builder', 'FROM python-builder AS dsh-builder',
+    'FROM ${NODE_IMAGE} AS node-runtime',
+    'FROM node-runtime AS shell-builder',
+    'FROM ${PYTHON_IMAGE} AS python-builder',
     'FROM ${PYTHON_IMAGE} AS runtime',
   ]);
 });
 
-test('AlphaDesk UI is built from the lock and packaged before installing the wheel', () => {
+test('Shell UI is built from the lock and packaged before installing the wheel', () => {
   const file = read('Dockerfile');
-  const qa = file.split('FROM node-runtime AS qa-builder')[1].split(' AS shell-builder')[0];
-  assert.match(qa, /COPY .*qa_frontend\/package-lock\.json .*\nRUN npm ci --ignore-scripts --no-audit --no-fund/);
-  assert.match(qa, /RUN npm --ignore-scripts run build -- --outDir \/opt\/rwb\/qa-dist/);
-  assert.match(file, /COPY --from=qa-builder .*qa-dist[\s\S]+qa_build_manifest\([\s\S]+python -m pip install --no-build-isolation --no-deps \./);
-  assert.match(file, /rm -r app\/research_web\/qa_frontend/);
-  assert.match(read('.dockerignore'), /^app\/research_web\/ui\/qa-dist$/m);
-
   const shell = file.split('FROM node-runtime AS shell-builder')[1].split(' AS python-builder')[0];
   assert.match(shell, /COPY .*ui_frontend\/package-lock\.json .*\nRUN npm ci --ignore-scripts --no-audit --no-fund/);
   assert.match(shell, /RUN npm --ignore-scripts run build -- --outDir \/opt\/rwb\/shell-dist/);
   assert.match(file, /COPY --from=shell-builder .*shell-dist[\s\S]+shell_build_manifest\([\s\S]+python -m pip install --no-build-isolation --no-deps \./);
-  assert.match(file, /rm -r app\/research_web\/qa_frontend app\/research_web\/ui_frontend/);
+  assert.match(file, /rm -r app\/research_web\/ui_frontend/);
   assert.match(read('.dockerignore'), /^app\/research_web\/ui\/shell-dist$/m);
+  assert.doesNotMatch(file, /qa-builder|qa_frontend|qa-dist|dsh-builder|stage_dsh|hot-builder/);
 });
 
-test('builders reuse the hashed Web lock, vendored CJPY and pinned DSH verifier', () => {
+test('builders reuse the hashed Web lock and vendored CJPY verifier', () => {
   const file = read('Dockerfile');
   assert.match(file, /--require-hashes[^\n]*requirements\/web\.lock/);
   assert.match(file, /--no-build-isolation --no-deps \./);
   assert.match(file, /verify_cjpy_bundle\(\)/);
   assert.match(file, /--no-index --no-deps vendor\/cjpy\/0\.5\.2\/cjpy-0\.5\.2-py3-none-any\.whl/);
-  assert.match(file, new RegExp(`corepack pnpm@${contract.dsh.pnpm.replaceAll('.', '\\.')} install --frozen-lockfile`));
-  assert.match(file, /DSH_REMOTE, DSH_COMMIT/);
-  assert.match(file, /RUN python docker\/stage_dsh\.py/);
-  assert.match(read('docker/stage_dsh.py'), /verified = installer\.verify_dsh_source\(source\)[\s\S]*stage_assets\(source, Path\("\/opt\/rwb\/dsh-runtime"\), verified\)/);
-  assert.doesNotMatch(file, /requirements\/docker|git clone .*main|git clone .*master/);
-});
-
-test('DSH builder bounds locked downloads only on its existing pnpm install command', () => {
-  const lines = instructions();
-  const builder = lines.slice(lines.indexOf('FROM python-builder AS dsh-builder') + 1,
-    lines.indexOf('FROM ${PYTHON_IMAGE} AS runtime'));
-  assert.deepEqual(builder.filter(line => line.startsWith('RUN corepack pnpm@'))
-    .map(line => line.replace(/\s+/g, ' ').trim()), [
-    'RUN corepack pnpm@11.7.0 install --frozen-lockfile --network-concurrency=8 --fetch-timeout=120000',
-    'RUN corepack pnpm@11.7.0 run build',
-  ]);
-});
-
-test('DSH builder uses headers from the exact Node binary stage without runtime nodedir', () => {
-  const lines = instructions();
-  const builder = lines.slice(lines.indexOf('FROM python-builder AS dsh-builder') + 1,
-    lines.indexOf('FROM ${PYTHON_IMAGE} AS runtime'));
-  const runtime = lines.slice(lines.indexOf('FROM ${PYTHON_IMAGE} AS runtime') + 1);
-  assert.ok(builder.includes('COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node'));
-  assert.ok(builder.includes('COPY --from=node-runtime /usr/local/include/node /usr/local/include/node'));
-  assert.ok(builder.includes('ENV npm_config_nodedir=/usr/local'));
-  assert.ok(builder.indexOf('ENV npm_config_nodedir=/usr/local') <
-    builder.findIndex(line => line.startsWith('RUN corepack pnpm@')));
-  assert.equal(lines.filter(line => line.includes('/usr/local/include/node')).length, 1);
-  assert.equal(lines.filter(line => line.includes('npm_config_nodedir')).length, 1);
-  assert.ok(runtime.every(line => !line.includes('/usr/local/include/node') && !line.includes('npm_config_nodedir')));
+  assert.doesNotMatch(file, /requirements\/docker|git clone .*main|git clone .*master|stage_dsh|dsh-runtime|\/opt\/dsh/);
 });
 
 test('runtime copies a bounded application set and uses the non-root PID1 supervisor', () => {
@@ -113,16 +77,16 @@ test('runtime copies a bounded application set and uses the non-root PID1 superv
   assert.ok(runtime.includes('EXPOSE 8088'));
   assert.ok(runtime.some((line) => line.startsWith('HEALTHCHECK ') && line.endsWith('["/opt/rwb/venv/bin/python", "/opt/rwb/docker/healthcheck.py"]')));
   const environment = runtime.find((line) => line.startsWith('ENV '));
-  assert.deepEqual([...environment.matchAll(/\bRWB_DSH_STAGED=(\S+)/g)].map((match) => match[1]), ['1']);
+  assert.doesNotMatch(environment, /RWB_DSH_STAGED/);
   for (const field of ['LOG_DIR=/state/logs', 'OBJECT_STORAGE_PATH=/data/research-web/objects', 'PDF_MARKDOWN_DIR=/data/research-web/markdown', 'PDF_RAW_TEXT_DIR=/data/research-web/raw_text', 'RESEARCH_RUN_MODE=web-prod']) {
     assert.ok(environment.includes(field), `import-time settings must stay writable: ${field}`);
   }
   assert.deepEqual(runtime.filter((line) => line.startsWith('COPY ')).map((line) => line.split(/\s+/).slice(-2, -1)[0]), [
-    '/usr/local/bin/node', '/usr/local/lib/node_modules/npm', '/usr/local/lib/node_modules/corepack', '/opt/rwb/venv',
+    '/usr/local/bin/node', '/usr/local/lib/node_modules/npm', '/opt/rwb/venv',
     '/opt/rwb/app', '/opt/rwb/core', '/opt/rwb/data_layer', '/opt/rwb/research_workbench_entrypoint',
-    '/opt/rwb/runtimes', '/opt/rwb/vendor/dsh-tabbit', '/opt/rwb/docker/entrypoint.sh',
+    '/opt/rwb/runtimes', '/opt/rwb/docker/entrypoint.sh',
     '/opt/rwb/docker/supervisor.py', '/opt/rwb/docker/healthcheck.py', '/opt/rwb/pyproject.toml',
-    '/opt/rwb/services/hot', 'outputs/research-web-architecture', 'docker/credential_probe.mjs', '/opt/rwb/dsh-runtime',
+    'outputs/research-web-architecture', 'docker/credential_probe.mjs',
   ]);
   assert.doesNotMatch(read('Dockerfile'), /^COPY \.\s|^(ARG|ENV) .*?(?:KEY|TOKEN|PASSWORD)=/m);
   assert.match(read('docker/entrypoint.sh'), /exec \/opt\/rwb\/venv\/bin\/python \/opt\/rwb\/docker\/supervisor\.py/);
@@ -232,10 +196,7 @@ test('build context denies local state and allows only runtime packaging inputs'
   assert.equal(patterns[0], '**');
   const allowed = patterns.filter((line) => line.startsWith('!'));
   assert.deepEqual(allowed, [
-    '!Dockerfile', '!services/', '!services/hot/', '!services/hot/package.json', '!services/hot/package-lock.json',
-    '!services/hot/*.json', '!services/hot/README.md', '!services/hot/THIRD_PARTY_NOTICES.md',
-    '!services/hot/src/', '!services/hot/src/**', '!services/hot/scripts/', '!services/hot/scripts/**',
-    '!services/hot/migrations/', '!services/hot/migrations/**',
+    '!Dockerfile',
     '!pyproject.toml', '!app/', '!app/__init__.py', '!app/research_web/', '!app/research_web/**',
     '!app/cli/', '!app/cli/**', '!core/', '!core/__init__.py', '!core/settings/', '!core/settings/**',
     '!core/observability/', '!core/observability/**',
@@ -243,7 +204,7 @@ test('build context denies local state and allows only runtime packaging inputs'
     '!data_layer/adapters/ifind/', '!data_layer/adapters/ifind/__init__.py', '!data_layer/adapters/ifind/exceptions.py', '!data_layer/adapters/ifind/http_client.py',
     '!research_workbench_entrypoint/', '!research_workbench_entrypoint/**',
     '!runtimes/', '!runtimes/__init__.py', '!runtimes/research_web.json', '!requirements/', '!requirements/web.lock',
-    '!vendor/', '!vendor/cjpy/', '!vendor/cjpy/**', '!vendor/dsh-tabbit/', '!vendor/dsh-tabbit/**',
+    '!vendor/', '!vendor/cjpy/', '!vendor/cjpy/**',
     '!scripts/', '!scripts/setup_web.py', '!docker/', '!docker/**',
     '!outputs/', '!outputs/research-web-architecture/',
     ...documentNames.map((name) => `!outputs/research-web-architecture/${name}.html`),
@@ -253,9 +214,9 @@ test('build context denies local state and allows only runtime packaging inputs'
   }
 });
 
-test('the final filesystem is import-smoked as non-root and requires staged integrity', () => {
+test('the final filesystem is import-smoked as non-root without built-in DSH', () => {
   const runtime = read('Dockerfile').split('FROM ${PYTHON_IMAGE} AS runtime')[1];
-  assert.match(runtime, /RWB_DSH_STAGED=1/);
+  assert.doesNotMatch(runtime, /RWB_DSH_STAGED|\/opt\/dsh/);
   assert.match(runtime, /USER rwb\nRUN python -I - <<'PY'/);
   assert.match(runtime, /app\.research_web\.main/);
   assert.match(runtime, /data_layer\.adapters\.ifind\.http_client/);
@@ -283,7 +244,7 @@ test('Docker CI validates health, restart, persistence, cleanup and safe evidenc
     'mktemp -d', 'docker compose config --quiet', 'docker compose up -d --no-build --wait --wait-timeout 180',
     'http://127.0.0.1:8088/api/research/runtime', 'docker/healthcheck.py',
     'docker compose restart', 'docker compose down --timeout 35', 'persistent-fixture.txt',
-    'socket.create_connection', '3081', '8088', 'sudo rm -rf -- "$RWB_CI_ROOT"',
+    '8088', 'sudo rm -rf -- "$RWB_CI_ROOT"',
   ]) assert.ok(workflow.includes(fragment), fragment);
   assert.match(workflow, /if: always\(\)/);
   assert.match(workflow, /Scan and redact failure logs\n\s+if: failure\(\)/);
@@ -335,7 +296,7 @@ test('failure evidence drops labelled and unlabelled values before upload', () =
     writeFileSync(join(directory, 'raw', 'runtime.log'), [
       'authorization: Bearer fixture-labelled-private-value',
       'fixture-unlabelled-private-value',
-      'cookie=dsh-auth-local=fixture-cookie-value',
+      'cookie=rwb_session=fixture-cookie-value',
       'health_ready',
       '\u001b[31mtoken=fixture-terminal-value\u001b[0m',
       'MODULE_NOT_FOUND: fixture-private-module-name',
@@ -343,27 +304,19 @@ test('failure evidence drops labelled and unlabelled values before upload', () =
       'supervisor_failed',
       'child_started',
       'private_directories_ready',
-      'owned_dsh_launch',
-      'owned_dsh_launch_failed',
       'TypeError: fixture-private-error-text',
       'ERR_DLOPEN_FAILED: fixture-private-native-path',
       JSON.stringify({event: 'container_startup_failure ' + JSON.stringify({
-        stage: 'runtime_wait', exception_class: 'RuntimeError', errno: null,
-        runtime_returncode: 2, web_returncode: null,
+        stage: 'web_wait', exception_class: 'RuntimeError', errno: null,
+        web_returncode: 2,
       })}),
       '2026-10-06 03:42:37 [error    ] container_startup_failure ' + JSON.stringify({
         stage: 'logging_setup', exception_class: 'ValueError', errno: null,
-        runtime_returncode: null, web_returncode: null,
+        web_returncode: null,
       }),
-      JSON.stringify({event: JSON.stringify({event: 'container_child', role: 'runtime', output:
-        JSON.stringify({event: 'container_startup_failure ' + JSON.stringify({
-          stage: 'launcher_modules', exception_class: 'RuntimeError', errno: null,
-          runtime_returncode: null, web_returncode: null,
-        })}),
-      })}),
       JSON.stringify({event: 'container_startup_failure ' + JSON.stringify({
         stage: 'fixture-private-stage', exception_class: 'fixture-private-error', errno: 13,
-        runtime_returncode: 2, web_returncode: null, detail: 'fixture-private-path',
+        web_returncode: 2, detail: 'fixture-private-path',
       })}),
     ].join('\n'));
     const result = spawnSync(process.env.RWB_TEST_PYTHON || 'python3', ['-c', script], {
@@ -372,9 +325,9 @@ test('failure evidence drops labelled and unlabelled values before upload', () =
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout, '');
     const output = readFileSync(join(directory, 'evidence', 'failure-redacted.log'), 'utf8');
-    assert.doesNotMatch(output, /fixture-|Bearer|dsh-auth|\u001b/);
+    assert.doesNotMatch(output, /fixture-|Bearer|rwb_session|\u001b/);
     const report = JSON.parse(output)['runtime.log'];
-    assert.equal(report.scanned_lines, 18);
+    assert.equal(report.scanned_lines, 15);
     assert.equal(report.sensitive_lines_redacted, 3);
     assert.equal(report.events.health_ready, 1);
     assert.equal(report.events.MODULE_NOT_FOUND, 1);
@@ -382,19 +335,14 @@ test('failure evidence drops labelled and unlabelled values before upload', () =
     assert.equal(report.events.supervisor_failed, 1);
     assert.equal(report.events.child_started, 1);
     assert.equal(report.events.private_directories_ready, 1);
-    assert.equal(report.events.owned_dsh_launch, 1);
-    assert.equal(report.events.owned_dsh_launch_failed, 1);
     assert.equal(report.events.TypeError, 1);
     assert.equal(report.events.ERR_DLOPEN_FAILED, 1);
     assert.deepEqual(report.startup_failures, [{
-      stage: 'runtime_wait', exception_class: 'RuntimeError', errno: null,
-      runtime_returncode: 2, web_returncode: null,
+      stage: 'web_wait', exception_class: 'RuntimeError', errno: null,
+      web_returncode: 2,
     }, {
       stage: 'logging_setup', exception_class: 'ValueError', errno: null,
-      runtime_returncode: null, web_returncode: null,
-    }, {
-      stage: 'launcher_modules', exception_class: 'RuntimeError', errno: null,
-      runtime_returncode: null, web_returncode: null,
+      web_returncode: null,
     }]);
     assert.equal(report.all_raw_lines_omitted, true);
   } finally {
@@ -411,7 +359,7 @@ test('lifecycle failure evidence preserves the exact fixed stage and exit code',
     .split('\n').map(line => line.startsWith('          ') ? line.slice(10) : line).join('\n');
   const phases = ['initial_start', 'initial_health', 'web_connected', 'fixture_write',
     'restart', 'restart_wait', 'restart_health', 'down', 'up', 'up_health',
-    'fixture_read', 'private_port', 'success_evidence'];
+    'fixture_read', 'success_evidence'];
   const directory = mkdtempSync(join(tmpdir(), 'rwb-ci-phase-'));
   const shim = `
     docker() { printf '%s\\n' 'fixture-private-value'; if [ "$phase" = "$RWB_TEST_FAIL_PHASE" ]; then return 37; fi; }

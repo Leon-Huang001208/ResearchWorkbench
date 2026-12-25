@@ -44,11 +44,19 @@ import httpx
 
 from core.observability import get_logger
 
-from .. import qa_model, tenant_policy
+from .. import tenant_policy
 from ..datahub import pit_facade
 from ..datahub.external_sources import EXTERNAL_SOURCES
+from ..model_credentials import execute as execute_model_credential
+from ..model_credentials import resolve_runtime_credential_context
 from ..store import StoreError
 from .sources import safe_url
+
+
+def _resolve_model_credential(root: Path, ref: str) -> Any:
+    resolved_root, backend = resolve_runtime_credential_context(root)
+    return execute_model_credential(resolved_root, {"op": "resolve", "ref": ref}, backend)["value"]
+
 
 log = get_logger(__name__)
 
@@ -1677,7 +1685,9 @@ async def _resolve_lightweight_model(research: Any) -> tuple[str, str, str | Non
         ):
             return None
         try:
-            key = await asyncio.to_thread(qa_model._credential, store_root, "RESEARCH_DSH_API_KEY")
+            key = await asyncio.to_thread(
+                _resolve_model_credential, store_root, "RESEARCH_DSH_API_KEY"
+            )
         except Exception:  # noqa: BLE001 - credential backend details are private
             return None
         if not key:
@@ -1703,7 +1713,7 @@ async def _resolve_lightweight_model(research: Any) -> tuple[str, str, str | Non
                 return None
             try:
                 resolved = await asyncio.to_thread(
-                    qa_model._credential, store_root, "RESEARCH_COMPAT_API_KEY"
+                    _resolve_model_credential, store_root, "RESEARCH_COMPAT_API_KEY"
                 )
             except Exception:  # noqa: BLE001 - credential backend details are private
                 return None

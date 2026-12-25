@@ -20,3 +20,5 @@
 ## 边界
 
 页面默认只读观察，不提供强制停止、服务重启或清库；显式用户确认（`X-Research-User-Action: ?1`）下支持通过 `GET /api/research/operations/storage?include_items=true&min_log_age_hours=24|168|720` 与 `POST /api/research/operations/storage/cleanup` 按严格服务端白名单选择清理可再生缓存、超时旧日志及已结束历史产物，始终保护活跃日志、模板/版本定义、运行中任务与 `DSH 源码`。历史中旧工具名按原生事件原样展示，避免改写审计记录；新任务只使用当前品牌无关工具名。服务状态不把最近成功通信等同于当前健康检查，也不把端口占用等同于受管进程。
+
+> **2026-12-25 V3-M1 去内置化**：`operations.py` 与 `service_manager.py` 仅监测 Web (`8088`) 与非阻塞 `external_harnesses`，移除内置 DSH (`3081`) 进程探针。

@@ -5,7 +5,7 @@ import { renderGlobalResults, renderGlobalSearch } from '../../app/research_web/
 import { createAPI } from '../../app/research_web/ui/core.mjs';
 
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
-const result = id => ({ source: 'native_dsh', items: [{ id, mode: 'claw', title: id, snippet: '原生正文片段' }], has_more: false, unavailable_count: 0 });
+const result = id => ({ source: 'research_web', items: [{ id, mode: 'claw', title: id, snippet: '原生正文片段' }], has_more: false, unavailable_count: 0 });
 const tick = () => new Promise(resolve => setImmediate(resolve));
 test('native search serializes explicit queries and drops superseded or closed results', async () => {
   const first = deferred(), second = deferred(), calls = []; const timers = [];

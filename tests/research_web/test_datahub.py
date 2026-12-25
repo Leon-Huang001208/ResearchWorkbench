@@ -732,83 +732,6 @@ async def test_cancel_before_query_and_dataset_symlink_hardlink_rejection(hub_mo
     await hub.close()
 
 
-def test_launcher_prepares_private_bridge_config_without_secret_environment(tmp_path, monkeypatch):
-    from app.research_web import launch_runtime
-
-    source = tmp_path / "source"
-    cli = source / "apps/cli/lib/bin.js"
-    cli.parent.mkdir(parents=True)
-    cli.write_text("// offline fixture")
-    monkeypatch.setattr(
-        launch_runtime.subprocess,
-        "check_output",
-        lambda *args, **kw: launch_runtime.PINNED_COMMIT,
-    )
-    data = tmp_path / "data"
-    _, env, _ = launch_runtime.prepare(
-        source,
-        data,
-        "/usr/bin/node",
-        3081,
-        research_tools=True,
-        datahub_url="http://127.0.0.1:18088",
-    )
-    control = json.loads((data / ".control/datahub.json").read_text())
-    assert control["url"] == "http://127.0.0.1:18088"
-    assert control["token"] not in str(env)
-    assert (
-        control["token"]
-        not in (data / "runtime/home/.agent-presets/research-web/agent.cordis.yml").read_text()
-    )
-
-
-def test_launcher_keeps_all_business_datahub_tools_registered(tmp_path, monkeypatch):
-    from app.research_web import launch_runtime
-    from app.research_web.datahub.task_contracts import TASKS
-
-    source = tmp_path / "source"
-    cli = source / "apps/cli/lib/bin.js"
-    cli.parent.mkdir(parents=True)
-    cli.write_text("// offline fixture")
-    monkeypatch.setattr(
-        launch_runtime.subprocess,
-        "check_output",
-        lambda *args, **kw: launch_runtime.PINNED_COMMIT,
-    )
-    data = tmp_path / "data"
-    launch_runtime.prepare(source, data, "/usr/bin/node", 3081, research_tools=True)
-
-    preset = (data / "runtime/home/.agent-presets/research-web/agent.cordis.yml").read_text()
-    for tool_id in TASKS:
-        assert tool_id in preset
-
-
-def test_launcher_tool_registration_does_not_read_connection_credentials(tmp_path, monkeypatch):
-    from app.research_web import launch_runtime
-    from app.research_web.datahub.task_contracts import TASKS
-
-    assert launch_runtime.enabled_datahub_tools(tmp_path) == list(TASKS)
-
-
-def test_launcher_datahub_tool_catalog_is_stable_without_provider_state(tmp_path, monkeypatch):
-    from app.research_web import launch_runtime
-
-    source = tmp_path / "source"
-    cli = source / "apps/cli/lib/bin.js"
-    cli.parent.mkdir(parents=True)
-    cli.write_text("// offline fixture")
-    monkeypatch.setattr(
-        launch_runtime.subprocess,
-        "check_output",
-        lambda *args, **kw: launch_runtime.PINNED_COMMIT,
-    )
-    data = tmp_path / "data"
-    launch_runtime.prepare(source, data, "/usr/bin/node", 3081, research_tools=True)
-    preset = (data / "runtime/home/.agent-presets/research-web/agent.cordis.yml").read_text()
-    assert "get_stock_kline" in preset
-    assert "datahub_search_web" not in preset
-
-
 @pytest.mark.asyncio
 async def test_alphadesk_registered_only_named_local_queries(monkeypatch):
     from app.research_web.datahub import providers
@@ -832,17 +755,23 @@ async def test_alphadesk_registered_only_named_local_queries(monkeypatch):
         calls.append(request)
         assert request.url.host == "127.0.0.1" and request.url.port == 3010
         if request.method == "GET":
-            return httpx.Response(200, json={
-                "question": "历史测试",
-                "mode": "agent",
-                "events": [
-                    {"event": "_cot", "data": {"content": "excluded"}},
-                    {"event": "_qa", "data": {"content": "initial"}},
-                    {"event": "update", "data": {"id": "_qa_retract"}},
-                    {"event": "_qa", "data": {"content": "final"}},
-                    {"event": "answer_source", "data": {"content": [{"title": "S1", "url": "javascript:test"}]}},
-                ],
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "question": "历史测试",
+                    "mode": "agent",
+                    "events": [
+                        {"event": "_cot", "data": {"content": "excluded"}},
+                        {"event": "_qa", "data": {"content": "initial"}},
+                        {"event": "update", "data": {"id": "_qa_retract"}},
+                        {"event": "_qa", "data": {"content": "final"}},
+                        {
+                            "event": "answer_source",
+                            "data": {"content": [{"title": "S1", "url": "javascript:test"}]},
+                        },
+                    ],
+                },
+            )
         assert request.url.path == "/api/capabilities/call"
         assert json.loads(request.content) == {
             "name": "search_glossary",
@@ -877,7 +806,11 @@ async def test_alphadesk_registered_only_named_local_queries(monkeypatch):
         query("get_realtime_quote", code="600000"),
         query("search_reports", sort="latest"),
         query("ifind_stock_query", tool="get_stock_summary", query="unbounded"),
-        query("ifind_stock_query", tool="arbitrary_tool", query="300308.SZ 最新估值 ROE 净利率 资产周转率 权益乘数"),
+        query(
+            "ifind_stock_query",
+            tool="arbitrary_tool",
+            query="300308.SZ 最新估值 ROE 净利率 资产周转率 权益乘数",
+        ),
     ):
         assert (await providers.fetch(invalid, transport=transport)).status == "failed"
     monkeypatch.setenv("RWB_TENANT_MODE", "1")

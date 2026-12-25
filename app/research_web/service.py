@@ -14,12 +14,9 @@ from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
-from websockets.exceptions import WebSocketException
-
 from core.observability import get_logger
 from research_workbench_entrypoint.resident.admission import research_admission
 
-from . import PINNED_DSH_COMMIT, qa_execution, qa_model
 from .asset_workspace import AssetWorkspace
 from .automation.channels import DeliveryChannelStore
 from .automation.delivery import DeliveryDispatcher
@@ -36,7 +33,12 @@ from .capabilities.models import CapabilityError, Metadata, Step, data_preflight
 from .capabilities.packages import MAX_COMPRESSED, import_package
 from .capabilities.tools import LEGACY_TO_CANONICAL_DEFAULT, SELECTABLE
 from .claw_projects import ClawProjects
-from .client import DSHClient, ExternalExecutionClient, ResearchRuntimeClient, RuntimeFailure
+from .client import (
+    ExternalExecutionClient,
+    ExternalHarnessRuntimeClient,
+    ResearchRuntimeClient,
+    RuntimeFailure,
+)
 from .credential_backend import default_credential_backend
 from .datahub import DataHub
 from .datahub.broker import Resolution
@@ -79,8 +81,6 @@ from .projection import (
     merge_event_records,
     project,
 )
-from .qa_attachments import ATTACHMENT_EXTENSIONS as QA_ATTACHMENT_EXTENSIONS
-from .qa_attachments import turn_images
 from .report_studio import ReportStudio
 from .report_workflows.manager import ReportWorkflowManager
 from .research_evidence import evidence_index, report_projection
@@ -93,7 +93,6 @@ from .research_quality_service import (
     report_delivery,
     source_context,
 )
-from .service_manager import WebServiceManager
 from .specialists import service as specialist_service
 from .store import Store, StoreError
 from .tabbit import TabbitIntegration
@@ -308,12 +307,48 @@ def _explicit_automation_trial(text, automation, context):
     return True
 
 
+def is_external_harness_row(row: object) -> bool:
+    """Return True iff `row` belongs to an external harness session."""
+    return isinstance(row, dict) and (
+        row.get("session_family") == "external_harness"
+        or row.get("execution_engine") == "external_harness"
+    )
+
+
+def is_legacy_builtin_session_row(row: object) -> bool:
+    """Return True iff `row` is a retired built-in AlphaDesk/DSH chat session."""
+    return (
+        isinstance(row, dict)
+        and row.get("mode") in {"fingpt", "claw"}
+        and not is_external_harness_row(row)
+        and not row.get("data_only")
+        and not row.get("mcp_data_grant_id")
+    )
+
+
+def _safe_remove_session_tree(path: Path) -> bool:
+    """Remove a retired legacy session directory safely without following symlinks."""
+    if not path.exists() or path.is_symlink() or not path.is_dir():
+        return False
+    if (path / "fingpt_harness_ledger.json").exists():
+        return False
+    for entry in sorted(path.rglob("*"), reverse=True):
+        if entry.is_symlink():
+            continue
+        with suppress(OSError):
+            entry.chmod(0o700 if entry.is_dir() else 0o600)
+    with suppress(OSError):
+        path.chmod(0o700)
+    shutil.rmtree(path)
+    return True
+
+
 class ResearchService(ModelProfilesMixin):
     service_only = False
 
     def __init__(
         self,
-        client: DSHClient | ExternalExecutionClient | ResearchRuntimeClient,
+        client: ExternalHarnessRuntimeClient | ExternalExecutionClient | ResearchRuntimeClient,
         store: Store,
         *,
         owned: bool = True,
@@ -361,7 +396,6 @@ class ResearchService(ModelProfilesMixin):
         self.available_event_sources = available_event_sources
         self.expected_cwd = expected_cwd
         self.delivery = Delivery(store, delivery_python)
-        self.qa = qa_execution.QuestionExecution(self)
         self.capabilities = CapabilityCatalog(store.root)
         local_read_enabled = (
             local_reader is not None or os.environ.get("RWB_LOCAL_DATA_READ_ENABLED") == "1"
@@ -624,8 +658,6 @@ class ResearchService(ModelProfilesMixin):
             client_id="research-workbench",
         )
         control = load_mcp_control(self.store.root, internal_url)
-        if self._runtime_manager is None:
-            self._runtime_manager = WebServiceManager(data_root=self.store.root)
         return MCPRuntimeService(
             self.store.root,
             enabled=True,
@@ -644,10 +676,95 @@ class ResearchService(ModelProfilesMixin):
             oauth=oauth,
         )
 
+    def _is_external_harness_client(self) -> bool:
+        return isinstance(self.client, ExternalHarnessRuntimeClient) or bool(
+            getattr(self.client, "is_external_harness_runtime", False)
+        )
+
+    def purge_legacy_builtin_sessions(self) -> dict[str, int]:
+        """Idempotently purge legacy built-in AlphaDesk/DSH chat rows & orphan dirs.
+
+        Strictly preserves external harness sessions, data_only/mcp_data_grant_id rows,
+        private knowledge base, report library, and credentials.
+        """
+        if self.service_only:
+            return {"deleted_sessions": 0, "deleted_orphan_dirs": 0}
+        sessions = self.store.data.get("sessions")
+        if not isinstance(sessions, dict):
+            return {"deleted_sessions": 0, "deleted_orphan_dirs": 0}
+        receipts = self.store.data.get("receipts")
+        legacy_ids = [
+            sid for sid, row in list(sessions.items()) if is_legacy_builtin_session_row(row)
+        ]
+        deleted_sessions = 0
+        sessions_root = self.store.root / "sessions"
+        for sid in legacy_ids:
+            sessions.pop(sid, None)
+            if isinstance(receipts, dict):
+                prefix = f"{sid}:"
+                for key in [
+                    k for k in list(receipts) if isinstance(k, str) and k.startswith(prefix)
+                ]:
+                    receipts.pop(key, None)
+            self.events.pop(sid, None)
+            self.loaded.discard(sid)
+            self.running.pop(sid, None)
+            try:
+                _safe_remove_session_tree(sessions_root / sid)
+            except OSError as exc:
+                log.warning(
+                    "legacy_session_dir_purge_failed",
+                    session_id=sid,
+                    error_type=type(exc).__name__,
+                )
+            deleted_sessions += 1
+
+        referenced_sids: set[str] = set(sessions.keys())
+        for run in (self.store.data.get("report_runs") or {}).values():
+            if isinstance(run, dict) and isinstance(run.get("session_id"), str):
+                referenced_sids.add(run["session_id"])
+
+        deleted_orphan_dirs = 0
+        if sessions_root.is_dir() and not sessions_root.is_symlink():
+            for entry in list(sessions_root.iterdir()):
+                if not entry.is_dir() or entry.is_symlink():
+                    continue
+                if entry.name in referenced_sids:
+                    continue
+                if (entry / "fingpt_harness_ledger.json").exists():
+                    continue
+                if (entry / "inputs" / "datasets").exists():
+                    continue
+                try:
+                    if _safe_remove_session_tree(entry):
+                        deleted_orphan_dirs += 1
+                except OSError as exc:
+                    log.warning(
+                        "legacy_orphan_dir_purge_failed",
+                        session_id=entry.name,
+                        error_type=type(exc).__name__,
+                    )
+
+        if deleted_sessions > 0:
+            self.store.save()
+        if deleted_sessions or deleted_orphan_dirs:
+            log.info(
+                "legacy_builtin_sessions_purged",
+                deleted_sessions=deleted_sessions,
+                deleted_orphan_dirs=deleted_orphan_dirs,
+            )
+        return {
+            "deleted_sessions": deleted_sessions,
+            "deleted_orphan_dirs": deleted_orphan_dirs,
+        }
+
     async def ensure_owned(self):
         if getattr(self, "service_only", False):
             log.warning("embedded_research_disabled")
             raise RuntimeFailure("请使用外部研究宿主", "embedded_research_disabled")
+        if self._is_external_harness_client():
+            self.owned = True
+            return
         if self.expected_cwd is not None:
             info = await self.client.rpc("host.describe", {})
             self.owned = info.get("cwd") == str(self.expected_cwd.resolve())
@@ -661,11 +778,17 @@ class ResearchService(ModelProfilesMixin):
             await self.start_knowledge_sync()
             log.info("research_service_only_started")
             return
+        if self._is_external_harness_client():
+            self.owned = True
+        self.purge_legacy_builtin_sessions()
         await self.maintenance.start_control(self)
         await self.frameworks.start()
         await self.mcp_registry.start()
         await self.mcp_runtime.start()
-        self.pump = asyncio.create_task(self._connect(), name="dsh-events")
+        if not self._is_external_harness_client() and callable(
+            getattr(self.client, "frames", None)
+        ):
+            self.pump = asyncio.create_task(self._connect(), name="dsh-events")
         await self.report_workflows.start()
         if not tenant_mode_enabled() and automation_feature_enabled():
             await self.automations.start()
@@ -799,7 +922,6 @@ class ResearchService(ModelProfilesMixin):
         await self.mcp_runtime.close()
         await self.mcp_registry.close()
         await self.fingpt_harness.close()
-        await self.qa.close()
         await self.datahub.close()
         if self.pump:
             self.pump.cancel()
@@ -870,7 +992,6 @@ class ResearchService(ModelProfilesMixin):
                 raise
             except (
                 OSError,
-                WebSocketException,
                 RuntimeFailure,
                 StoreError,
                 ValueError,
@@ -1040,9 +1161,31 @@ class ResearchService(ModelProfilesMixin):
                 "connected": False,
                 "health_check_passed": True,
                 "owned_runtime": False,
+                "legacy_engines_enabled": False,
                 "credential_configured": None,
                 "code": "embedded_research_disabled",
                 "message": "请使用外部研究宿主",
+            }
+        if self._is_external_harness_client():
+            self.last_runtime_success_at = time.time()
+            return {
+                "execution_mode": "external_harness",
+                "execution_engine": "external_harness",
+                "connected": True,
+                "health_check_passed": True,
+                "owned_runtime": False,
+                "legacy_engines_enabled": False,
+                "provider": "external_harness",
+                "runtime_provider": "external_harness",
+                "model": None,
+                "version": "external-harness",
+                "credential_required": False,
+                "credential_configured": None,
+                "configuration_saved": True,
+                "runtime_applied": True,
+                "configuration_uncertain": False,
+                "last_successful_communication_at": self.last_runtime_success_at,
+                "message": "外置 Harness 模式就绪",
             }
         try:
             info = await self.client.rpc("host.describe", {})
@@ -1075,9 +1218,11 @@ class ResearchService(ModelProfilesMixin):
                     else "model_credential_backend_unavailable"
                 )
             return {
+                "execution_mode": "external_harness",
                 "connected": ready,
                 "health_check_passed": True,
-                "execution_engine": (qa_execution.ENGINE if qa_execution.enabled(self) else "dsh"),
+                "execution_engine": "external_harness",
+                "legacy_engines_enabled": False,
                 "provider": self.default_model["provider"],
                 "runtime_provider": info.get("provider"),
                 "model": self.default_model["model"],
@@ -1575,8 +1720,10 @@ class ResearchService(ModelProfilesMixin):
                 or any(s not in {"datahub", "web", "uploads"} for s in sources)
             ):
                 raise StoreError("资料范围无效")
-            if fingpt_engine and (not fingpt_terminal or fingpt_engine not in {"alphadesk", "dsh"}):
-                raise StoreError("问答引擎与会话不匹配", "terminal_engine_invalid", 422)
+            if fingpt_engine:
+                raise StoreError(
+                    "内置问答引擎已下线，请使用外置 Harness", "builtin_engine_removed", 410
+                )
             if fingpt_terminal and (
                 mode != "fingpt"
                 or research_mode == "specialist"
@@ -1585,7 +1732,9 @@ class ResearchService(ModelProfilesMixin):
                 or self.service_only
             ):
                 log.warning("fingpt_terminal_scope_invalid")
-                raise StoreError("FinGPT 需要 DSH 与 DataHub 会话", "terminal_scope_invalid", 422)
+                raise StoreError(
+                    "FinGPT 需要外置 Harness 与 DataHub 会话", "terminal_scope_invalid", 422
+                )
             row = self.store.create(mode, title or ("Claw 研究" if mode == "claw" else "新研究"))
             row["research_depth"] = research_depth
             if mode == "fingpt":
@@ -1603,15 +1752,13 @@ class ResearchService(ModelProfilesMixin):
             if fingpt_terminal:
                 row["fingpt_terminal"] = True
             sid = row["id"]
-            if (
-                (
-                    fingpt_engine == "alphadesk"
-                    or (qa_execution.enabled(self) and not fingpt_terminal)
+            if self._is_external_harness_client():
+                row.update(
+                    session_family="external_harness",
+                    execution_engine="external_harness",
+                    created=True,
+                    status="idle",
                 )
-                and mode == "fingpt"
-                and row.get("research_mode") != "specialist"
-            ):
-                qa_execution.bind(self, row, selection)
                 self.store.save()
                 self.notify()
                 return self.summary(row)
@@ -1664,7 +1811,7 @@ class ResearchService(ModelProfilesMixin):
             return self.summary(row)
 
     async def ensure_hot_session(self, record: dict):
-        """Reconcile Hot's reserved session after crash/reply loss before any new native create."""
+        """Bind Hot's reserved session directly to an external harness session."""
         await self.ensure_owned()
         origin = {
             "runId": record["runId"],
@@ -1674,57 +1821,7 @@ class ResearchService(ModelProfilesMixin):
         async with self.lock:
             row = self.store.reserve_hot_session(record["sessionId"], record["targetMode"], origin)
             sid = row["id"]
-            if qa_execution.owns(row) or (
-                qa_execution.enabled(self)
-                and row["mode"] == "fingpt"
-                and row.get("hot_creation_state") == "reserved"
-                and not row["created"]
-            ):
-                if not row["created"]:
-                    qa_execution.bind(self, row, self.default_model)
-                    row.update(hot_creation_state="ready", status="idle", updated_at=time.time())
-                    self.store.save()
-                    self.notify()
-                return self.summary(row)
-            if qa_execution.retired(self, row):
-                raise StoreError("旧 FinGPT 会话已退役", "fingpt_retired", 410)
-            native = await self.client.rpc("session.list", {})
-            if (
-                not isinstance(native, dict)
-                or not isinstance(native.get("items"), list)
-                or any(
-                    not isinstance(item, dict) or not isinstance(item.get("sessionId"), str)
-                    for item in native["items"]
-                )
-            ):
-                raise RuntimeFailure("原生会话列表不可核验，未创建", "hot_session_list_invalid")
-            existing = next((item for item in native["items"] if item["sessionId"] == sid), None)
-            phase = row.get("hot_creation_state")
-            if existing:
-                if phase == "reserved" or existing.get("cwd") != str(self.store.directory(sid)):
-                    raise RuntimeFailure("原生会话已存在但无法确认本次归属", "hot_session_foreign")
-                if phase == "ready" and row["created"]:
-                    return self.summary(row)
-            elif phase != "reserved":
-                raise RuntimeFailure(
-                    "会话创建结果仍未知；只查询恢复，不自动重发", "hot_session_outcome_unknown"
-                )
-            if row["model"] is None:
-                row["model_profile_id"] = self.model_profile_identity(
-                    self.default_model["provider"]
-                )
-                row["model"], row["model_provider"] = (
-                    self.default_model["model"],
-                    self.default_model["provider"],
-                )
-                if row["model_provider"] == "openai-compatible":
-                    connection = self.compatible_connection()
-                    row["model_connection_binding"] = {
-                        name: connection[name]
-                        for name in ("base_url", "protocol", "credential_mode")
-                    }
-                self.store.save()
-            if existing is None:
+            if not row.get("created") or not is_external_harness_row(row):
                 destination = self.store.directory(sid) / "resources"
                 from .datahub.security import _is_reparse_point
 
@@ -1736,53 +1833,32 @@ class ResearchService(ModelProfilesMixin):
                     )
                 ):
                     raise StoreError("研究资源目录类型非法")
-                shutil.copytree(
-                    Path(__file__).parent / "resources",
-                    destination,
-                    ignore=shutil.ignore_patterns("__pycache__"),
-                    copy_function=shutil.copy,
-                    dirs_exist_ok=True,
-                )
-                row["hot_creation_state"] = "creating"
-                self.store.save()
-                try:
-                    await self.client.rpc(
-                        "session.create",
-                        {
-                            "sessionId": sid,
-                            "cwd": str(self.store.directory(sid)),
-                            "agentPreset": (
-                                "research-hot-frozen" if row["mode"] == "fingpt" else "research-web"
-                            ),
-                        },
+                resources_src = Path(__file__).parent / "resources"
+                if resources_src.is_dir():
+                    shutil.copytree(
+                        resources_src,
+                        destination,
+                        ignore=shutil.ignore_patterns("__pycache__"),
+                        copy_function=shutil.copy,
+                        dirs_exist_ok=True,
                     )
-                except (RuntimeFailure, asyncio.CancelledError):
-                    row.update(hot_creation_state="outcome_unknown", status="failed")
-                    self.store.save()
-                    log.warning("hot_session_creation_unknown")
-                    raise
-            row.update(created=True, hot_creation_state="configuring")
-            self.store.save()
-            if "model_profile_id" not in row:
-                row["model_profile_id"] = LEGACY_IDS[row["model_provider"]]
-            self.assert_session_model_profile(row)
-            await self.client.rpc(
-                "session.selectModel",
-                {"sessionId": sid, "provider": row["model_provider"], "model": row["model"]},
-            )
-            await self.client.rpc("session.rename", {"sessionId": sid, "title": row["title"]})
-            row.update(hot_creation_state="ready", status="idle", updated_at=time.time())
-            self.store.save()
-            self.notify()
-            log.info("hot_session_reconciled", session_id=sid)
+                row.update(
+                    session_family="external_harness",
+                    execution_engine="external_harness",
+                    fingpt_terminal=True,
+                    created=True,
+                    hot_creation_state="ready",
+                    status="idle",
+                    updated_at=time.time(),
+                )
+                self.store.save()
+                self.notify()
+                log.info("hot_session_reconciled", session_id=sid, engine="external_harness")
             return self.summary(row)
 
     @staticmethod
     def _is_external_harness_row(row) -> bool:
-        return isinstance(row, dict) and (
-            row.get("session_family") == "external_harness"
-            or row.get("execution_engine") == "external_harness"
-        )
+        return is_external_harness_row(row)
 
     @staticmethod
     def summary(row):
@@ -1790,7 +1866,7 @@ class ResearchService(ModelProfilesMixin):
             key: row[key]
             for key in ("id", "mode", "title", "workspace_id", "status", "model", "updated_at")
         }
-        if ResearchService._is_external_harness_row(row):
+        if is_external_harness_row(row):
             result.update(
                 fingpt_terminal=bool(row.get("fingpt_terminal", True)),
                 session_family="external_harness",
@@ -1800,10 +1876,6 @@ class ResearchService(ModelProfilesMixin):
                 result["harness_id"] = row["harness_id"]
             if row.get("harness_name"):
                 result["harness_name"] = row["harness_name"]
-        elif row.get("fingpt_terminal"):
-            result.update(fingpt_terminal=True, execution_engine="dsh")
-        if qa_execution.owns(row):
-            result["execution_engine"] = qa_execution.ENGINE
         result["research_depth"] = row.get("research_depth", "instant")
         if row.get("mode") == "fingpt":
             result["research_mode"] = row.get(
@@ -1981,7 +2053,7 @@ class ResearchService(ModelProfilesMixin):
         return self.automations._public(run)
 
     async def search_sessions(self, query, mode=None):
-        """Project bounded native text matches through this product's session ownership."""
+        """Search owned active external harness sessions (title + local turns; zero DSH RPC)."""
         if (
             not isinstance(query, str)
             or "\x00" in query
@@ -1993,117 +2065,108 @@ class ResearchService(ModelProfilesMixin):
         if not query or len(query.encode("utf-16-le")) // 2 > 500:
             raise StoreError("搜索内容须为 1–500 个 UTF-16 单元", "invalid_request", 422)
         await self.ensure_owned()
-        scope_ids = sorted(
-            sid
-            for sid, row in self.store.data["sessions"].items()
-            if isinstance(row, dict)
-            and row.get("created") is True
-            and row.get("deleted_at") is None
-            and row.get("mode") in {"claw", "fingpt"}
-            and (mode is None or row["mode"] == mode)
-            and not qa_execution.retired(self, row)
-            and not qa_execution.owns(row)
-            and not ResearchService._is_external_harness_row(row)
+
+        from .fingpt_harness.events import SessionLedgerStore
+
+        ledger_store = (
+            getattr(getattr(self, "fingpt_harness", None), "ledger_store", None)
+            or SessionLedgerStore()
         )
-        if len(scope_ids) > 10000:
+        candidates = sorted(
+            (
+                row
+                for row in self.store.data["sessions"].values()
+                if isinstance(row, dict)
+                and is_external_harness_row(row)
+                and row.get("created") is True
+                and row.get("deleted_at") is None
+                and row.get("mode") in {"claw", "fingpt"}
+                and (mode is None or row["mode"] == mode)
+            ),
+            key=lambda row: row.get("updated_at") or 0,
+            reverse=True,
+        )
+        if len(candidates) > 10000:
             raise StoreError("正文搜索会话范围超过上限", "session_search_scope_exceeded", 422)
-        scope_set = set(scope_ids)
-        try:
-            response = await self.client.rpc(
-                "session.search",
-                {"query": query, "sessionIds": scope_ids, "unsupportedSessionPolicy": "report"},
-            )
-        except RuntimeFailure:
-            log.warning("research_session_search_unavailable")
-            raise RuntimeFailure(
-                "原生正文搜索不可用，请稍后重试", "session_search_unavailable"
-            ) from None
 
-        def invalid_response():
-            log.warning("research_session_search_invalid_response")
-            raise RuntimeFailure("原生搜索响应格式无效", "session_search_invalid_response")
-
-        if (
-            not isinstance(response, dict)
-            or set(response) != {"items", "hasMore", "coverage"}
-            or not isinstance(response["items"], list)
-            or len(response["items"]) > 20
-            or type(response["hasMore"]) is not bool
-            or not isinstance(response["coverage"], dict)
-            or set(response["coverage"]) != {"unavailableSessionCount", "unlistedSessionCount"}
-            or type(response["coverage"]["unavailableSessionCount"]) is not int
-            or type(response["coverage"]["unlistedSessionCount"]) is not int
-            or response["coverage"]["unavailableSessionCount"] < 0
-            or response["coverage"]["unlistedSessionCount"] < 0
-            or response["coverage"]["unavailableSessionCount"]
-            + response["coverage"]["unlistedSessionCount"]
-            > len(scope_ids)
-        ):
-            invalid_response()
-        for item in response["items"]:
-            if (
-                not isinstance(item, dict)
-                or set(item) != {"sessionId", "snippet"}
-                or not isinstance(item["sessionId"], str)
-                or not re.fullmatch(r"[A-Za-z0-9_-]{1,255}", item["sessionId"])
-                or not isinstance(item["snippet"], str)
-                or len(item["snippet"]) > 240
-                or "\x00" in item["snippet"]
-                or any(0xD800 <= ord(char) <= 0xDFFF for char in item["snippet"])
-            ):
-                invalid_response()
-        items = []
-        seen = set()
-        for item in response["items"]:
-            sid = item["sessionId"]
-            row = self.store.data["sessions"].get(sid)
-            if (
-                sid not in scope_set
-                or not isinstance(row, dict)
-                or row.get("created") is not True
-                or row.get("deleted_at") is not None
-                or row.get("mode") not in {"claw", "fingpt"}
-                or (mode is not None and row["mode"] != mode)
-                or sid in seen
-            ):
-                continue
-            seen.add(sid)
-            title = row.get("title")
-            title = title if isinstance(title, str) and title.strip() else "未命名会话"
-            items.append(
-                {"id": sid, "title": title, "mode": row["mode"], "snippet": item["snippet"]}
+        def _clean_snippet(raw: str) -> str:
+            cleaned = "".join(
+                ch for ch in raw if ch != "\x00" and not (0xD800 <= ord(ch) <= 0xDFFF)
             )
-        qa_items = []
-        for row in self.store.data["sessions"].values():
-            if not qa_execution.owns(row) or row.get("deleted_at") or mode == "claw":
-                continue
-            for message in reversed(self.qa.ledger(row["id"])["messages"]):
-                content = message["content"]
-                index = content.casefold().find(query.casefold())
-                if index >= 0:
-                    qa_items.append(
-                        {
-                            "id": row["id"],
-                            "title": row["title"],
-                            "mode": row["mode"],
-                            "snippet": content[max(0, index - 30) : index + 180],
-                        }
-                    )
-                    break
-        has_more = len(qa_items) + len(items) > 20
-        items = [*qa_items, *items][:20]
+            return cleaned[:240]
+
+        needle = query.casefold()
+        matches: list[dict] = []
+        unavailable_count = 0
+        for row in candidates:
+            sid = row["id"]
+            title_raw = row.get("title")
+            title = title_raw if isinstance(title_raw, str) and title_raw.strip() else "未命名会话"
+            snippet: str | None = None
+            try:
+                ledger = ledger_store.load(sid, self.store.directory(sid))
+            except (OSError, ValueError, TypeError, StoreError):
+                unavailable_count += 1
+                ledger = None
+            if isinstance(ledger, dict):
+                messages = ledger.get("messages")
+                if isinstance(messages, list):
+                    for message in reversed(messages):
+                        if not isinstance(message, dict):
+                            continue
+                        content = message.get("text")
+                        if not isinstance(content, str):
+                            content = message.get("content")
+                        if not isinstance(content, str):
+                            continue
+                        idx = content.casefold().find(needle)
+                        if idx >= 0:
+                            snippet = _clean_snippet(content[max(0, idx - 30) : idx + 210])
+                            break
+                if snippet is None:
+                    turns = ledger.get("turns")
+                    if isinstance(turns, list):
+                        for turn in reversed(turns):
+                            if not isinstance(turn, dict):
+                                continue
+                            for field_name in ("answer", "final_answer", "prompt"):
+                                content = turn.get(field_name)
+                                if not isinstance(content, str):
+                                    continue
+                                idx = content.casefold().find(needle)
+                                if idx >= 0:
+                                    snippet = _clean_snippet(content[max(0, idx - 30) : idx + 210])
+                                    break
+                            if snippet is not None:
+                                break
+            if snippet is None:
+                idx = title.casefold().find(needle)
+                if idx >= 0:
+                    snippet = _clean_snippet(title)
+            if snippet is not None:
+                matches.append(
+                    {
+                        "id": sid,
+                        "title": title,
+                        "mode": row["mode"],
+                        "snippet": snippet,
+                    }
+                )
+        has_more = len(matches) > 20
+        items = matches[:20]
         log.info("research_session_search_completed", count=len(items))
         return {
             "items": items,
-            "has_more": response["hasMore"] or has_more,
-            "source": "research_web" if qa_execution.enabled(self) else "native_dsh",
-            "unavailable_count": response["coverage"]["unavailableSessionCount"]
-            + response["coverage"]["unlistedSessionCount"],
+            "has_more": has_more,
+            "source": "research_web",
+            "unavailable_count": unavailable_count,
         }
 
     async def list_sessions(self, view="active"):
         if view not in {"active", "deleted", "all"}:
             raise StoreError("未知的会话列表视图", "invalid_session_view", 422)
+        if not self.service_only:
+            self.purge_legacy_builtin_sessions()
         if view in {"deleted", "all"} and not self.service_only:
             await self.purge_expired_sessions()
         rows = sorted(
@@ -2125,127 +2188,18 @@ class ResearchService(ModelProfilesMixin):
             for row in rows
             if not row.get("data_only")
             and not row.get("mcp_data_grant_id")
-            and not qa_execution.retired(self, row)
-            and not (view == "active" and ResearchService._is_external_harness_row(row))
+            and not is_legacy_builtin_session_row(row)
+            and not (view == "active" and is_external_harness_row(row))
         ]
-        active_rows = [
-            row
-            for row in rows
-            if row.get("deleted_at") is None
-            and not qa_execution.owns(row)
-            and not ResearchService._is_external_harness_row(row)
-        ]
-        native = await self.client.rpc("session.list", {}) if active_rows else {"items": []}
-        running = {item["sessionId"]: item["running"] for item in native["items"]}
-        semaphore = asyncio.Semaphore(SUBAGENT_LIST_CONCURRENCY)
-
-        async def children_for(row):
-            if (
-                row.get("deleted_at") is not None
-                or not row["created"]
-                or qa_execution.owns(row)
-                or ResearchService._is_external_harness_row(row)
-            ):
-                return {"entries": []}
-            async with semaphore:
-                try:
-                    return await self.client.rpc(
-                        "subagent.list", {"parentSessionId": row["id"], "activityOnly": True}
-                    )
-                except RuntimeFailure as exc:
-                    log.warning("research_history_row_unavailable", code=exc.code)
-                    return {"entries": [], "warning": "子会话状态无法验证；执行权限保持受限"}
-
-        child_tasks = [asyncio.create_task(children_for(row)) for row in rows]
-        try:
-            children_by_row = await asyncio.gather(*child_tasks)
-        except BaseException:
-            for task in child_tasks:
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(*child_tasks, return_exceptions=True)
-            raise
-        stale_rows = [
-            row
-            for row, children in zip(rows, children_by_row, strict=True)
-            if row.get("deleted_at") is None
-            and row["created"]
-            and not qa_execution.owns(row)
-            and not ResearchService._is_external_harness_row(row)
-            and not running.get(row["id"])
-            and not children.get("warning")
-            and not any(child.get("activity") == "running" for child in children["entries"])
-            and row["status"] == "running"
-        ]
-
-        async def reconcile_detail(row):
-            # Recover completion during BFF downtime from the authoritative log.
-            self.loaded.discard(row["id"])
-            async with semaphore:
-                try:
-                    return await self.detail(row["id"])
-                except (RuntimeFailure, StoreError) as exc:
-                    log.warning("research_history_reconcile_unavailable", code=exc.code)
-                    return {
-                        "status": row["status"],
-                        "history_warning": "会话状态无法验证；保留原记录",
-                    }
-
-        detail_tasks = [asyncio.create_task(reconcile_detail(row)) for row in stale_rows]
-        try:
-            stale_details = await asyncio.gather(*detail_tasks)
-        except BaseException:
-            for task in detail_tasks:
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(*detail_tasks, return_exceptions=True)
-            raise
-        reconciled_statuses = {
-            row["id"]: detail["status"]
-            for row, detail in zip(stale_rows, stale_details, strict=True)
-        }
-        warnings = {
-            row["id"]: detail.get("history_warning")
-            for row, detail in zip(stale_rows, stale_details, strict=True)
-        }
         results = []
-        for row, children in zip(rows, children_by_row, strict=True):
+        for row in rows:
             result = self.summary(row)
-            if row.get("deleted_at") is not None:
-                results.append(result)
-                continue
-            if ResearchService._is_external_harness_row(row):
-                if self.fingpt_harness.has_active_turn(row["id"]):
-                    result["status"] = "running"
-                results.append(result)
-                continue
-            if qa_execution.owns(row):
-                result["status"] = self.qa.status(row["id"])
-                if row.get("fingpt_terminal") and result["status"] == "running":
-                    progress = self.qa.progress(row["id"])
-                    if progress is not None:
-                        result["fingpt_progress"] = progress
-                results.append(result)
-                continue
-            warning = children.get("warning") or warnings.get(row["id"])
-            if warning:
-                result["history_warning"] = warning
-                result["execution_restricted"] = True
-            child_running = any(child.get("activity") == "running" for child in children["entries"])
-            if running.get(row["id"]) or child_running:
+            if (
+                row.get("deleted_at") is None
+                and is_external_harness_row(row)
+                and self.fingpt_harness.has_active_turn(row["id"])
+            ):
                 result["status"] = "running"
-            elif row["id"] in reconciled_statuses:
-                result["status"] = reconciled_statuses[row["id"]]
-            if any(
-                value.get("ownerSessionId", value.get("sessionId")) == row["id"]
-                for value in self.questions.values()
-            ):
-                result["status"] = "waiting_input"
-            elif any(
-                value.get("ownerSessionId", value.get("sessionId")) == row["id"]
-                for value in self.approvals.values()
-            ):
-                result["status"] = "awaiting_approval"
             results.append(result)
         return results
 
@@ -2253,47 +2207,18 @@ class ResearchService(ModelProfilesMixin):
         await self.ensure_owned()
         async with self.lock:
             row = self.store.session(sid, include_deleted=True)
-            if qa_execution.retired(self, row):
-                raise StoreError("旧 FinGPT 会话已退役", "fingpt_retired", 410)
             if row.get("deleted_at") is not None:
                 return self.summary(row)
-            if ResearchService._is_external_harness_row(row):
+            if is_external_harness_row(row):
                 if self.fingpt_harness.has_active_turn(sid):
                     raise StoreError("会话仍在运行", "session_busy", 409)
                 return self.summary(self.store.soft_delete(sid))
-            if qa_execution.owns(row):
-                if sid in self.qa.tasks:
-                    raise StoreError("会话仍在运行", "session_busy", 409)
-                return self.summary(self.store.soft_delete(sid))
-            native = await self.client.rpc("session.list", {})
-            native_running = any(
-                item.get("sessionId") == sid and item.get("running") is True
-                for item in native.get("items", [])
-            )
             current_status = row.get("status", "idle")
-            if current_status in SESSION_DELETE_BLOCKED_STATUSES and not native_running:
-                entries = await self.client.history(sid) if row.get("created") else []
-                current_status = project(entries)["status"]
-                if current_status == "running":
-                    current_status = "interrupted"
-            children = (
-                await self.client.rpc("subagent.list", {"parentSessionId": sid})
-                if row.get("created")
-                else {"entries": []}
-            )
-            child_running = any(
-                child.get("activity") == "running" for child in children.get("entries", [])
-            )
             waiting = any(
                 value.get("ownerSessionId", value.get("sessionId")) == sid
                 for value in [*self.approvals.values(), *self.questions.values()]
             )
-            if (
-                current_status in SESSION_DELETE_BLOCKED_STATUSES
-                or native_running
-                or child_running
-                or waiting
-            ):
+            if current_status in SESSION_DELETE_BLOCKED_STATUSES or waiting:
                 raise StoreError(
                     "会话仍在运行或等待处理，结束当前任务后才能删除",
                     "session_busy",
@@ -2338,13 +2263,10 @@ class ResearchService(ModelProfilesMixin):
         if row.get("deleted_at") is None:
             raise StoreError("会话必须先移至已删除", "session_not_deleted", 409)
         await self.asset_workspace.history_jobs.cancel_session(sid)
-        if qa_execution.retired(self, row):
-            raise StoreError("旧 FinGPT 会话已退役", "fingpt_retired", 410)
-        if (qa_execution.owns(row) or ResearchService._is_external_harness_row(row)) and row.get(
+        if (is_external_harness_row(row) or self._is_external_harness_client()) and row.get(
             "native_deleted_at"
         ) is None:
             row["native_deleted_at"] = time.time()
-            self.qa.cache.pop(sid, None)
             self.store.save()
         if row.get("native_deleted_at") is None:
             try:
@@ -2408,8 +2330,6 @@ class ResearchService(ModelProfilesMixin):
 
     def _model_tools_verified(self, sid: str | None = None) -> bool:
         if self.service_only:
-            return False
-        if PINNED_DSH_COMMIT != "7ecf564f2e09b829240c5553687223bdd1e2df73":
             return False
         model = (
             self.store.session(sid)
@@ -3064,15 +2984,11 @@ class ResearchService(ModelProfilesMixin):
                 "files": self.store.files(sid, read_only=True),
                 "datasets": self.datahub.summaries(sid),
             }
-        if qa_execution.retired(self, row):
-            raise StoreError("旧 FinGPT 会话已退役", "fingpt_retired", 410)
         from .scenario_handoffs import trusted_context
 
         # Session detail includes frozen summaries and quotes. Reuse the same
         # ancestor authorization/integrity boundary as controlled file reads.
         frozen_scenario = trusted_context(self, sid, check_capabilities=False)
-        if qa_execution.owns(row):
-            return await self.qa.detail(sid)
         if not row["created"]:
             raise RuntimeFailure("该会话未成功创建，请新建研究", "session_create_failed")
         observed = self._cancel_observation(sid)
@@ -3445,18 +3361,10 @@ class ResearchService(ModelProfilesMixin):
             if getattr(self, "plugin_runtime_frozen", False):
                 raise StoreError("插件运行时切换中", "plugin_runtime_frozen", 409)
             row = self.store.session(sid)
-            if qa_execution.retired(self, row):
-                raise StoreError("旧 FinGPT 会话已退役", "fingpt_retired", 410)
-            alpha = qa_execution.owns(row)
-            desk = bool(alpha and row.get("fingpt_terminal") and not self.service_only)
-            if desk_skill is not None and not desk:
-                raise StoreError("请在 FinGPT 新研究中使用 AlphaDesk 技能", "desk_skill_scope", 422)
-            if alpha and (
-                (not desk and not qa_execution.enabled(self))
-                or tabbit_tabs
-                or tabbit_live_confirmed
-            ):
-                raise StoreError("当前问答不支持此执行范围", "qa_scope_unavailable", 409)
+            if desk_skill is not None:
+                raise StoreError(
+                    "内置 AlphaDesk 引擎已下线，请使用外置 Harness", "builtin_engine_removed", 410
+                )
             if row.get("purpose") == "discovery_research" and (
                 row.get("discovery_creation_state") != "ready"
             ):
@@ -3588,31 +3496,15 @@ class ResearchService(ModelProfilesMixin):
                 research_mode and row["mode"] != "fingpt"
             ):
                 raise StoreError("不支持的研究模式")
-            if row.get("fingpt_terminal") and chosen_mode not in qa_execution.MODES:
+            if row.get("fingpt_terminal") and chosen_mode not in {"quick", "deep", "agent"}:
                 raise StoreError("请选择快速问答、深度研究或 Agent", "terminal_mode_invalid", 422)
-            if alpha and chosen_mode not in qa_execution.MODES:
-                raise StoreError("请从专业协作入口新建会话", "qa_mode_invalid", 409)
-            if (
-                qa_execution.enabled(self)
-                and row.get("research_mode") == "specialist"
-                and chosen_mode != "specialist"
-            ):
-                raise StoreError("专业协作会话仅支持专业协作", "specialist_mode_required", 409)
             specialist_budget = specialist_service.validate_send(
                 self, sid, chosen_mode, specialist_budget
             )
             depth = "instant" if chosen_mode == "quick" else "deep"
             if not row["created"]:
                 raise StoreError("会话尚未创建")
-            if alpha and self.qa.status(sid) == "interrupted":
-                raise StoreError(
-                    "上轮受理或交付尚未确认，请新建会话", "qa_recovery_unverified", 409
-                )
-            children = (
-                {"entries": []}
-                if alpha
-                else await self.client.rpc("subagent.list", {"parentSessionId": sid})
-            )
+            children = await self.client.rpc("subagent.list", {"parentSessionId": sid})
             if any(child.get("activity") == "running" for child in children["entries"]):
                 raise StoreError("子会话仍在运行，请等待结束", "session_busy", 409)
             source_scope = self.store.session(sid).get(
@@ -3646,7 +3538,7 @@ class ResearchService(ModelProfilesMixin):
             ]
             if approved:
                 await self.plugins.synchronize(approved)
-            if self.plugins.data["active"] and not alpha:
+            if self.plugins.data["active"]:
                 native_plugins = await self.skill_catalog(sid)
                 self.plugins.confirm_native(skill["name"] for skill in native_plugins["skills"])
             # Plugins supply reviewed instructions only; DSH remains the sole
@@ -3788,10 +3680,6 @@ class ResearchService(ModelProfilesMixin):
                 method_policy,
                 user_selected=method_ids,
             )
-            if desk and formats is None:
-                # Desk generates editable Markdown in chat. Only explicit formats start
-                # the separate file-delivery contract.
-                defaults = []
             if formats is None and defaults is None and depth == "deep":
                 from .resources.research_report import required_report_formats
 
@@ -3900,24 +3788,21 @@ class ResearchService(ModelProfilesMixin):
                         else "capability_data_unavailable"
                     )
                     raise CapabilityError("能力所需数据或模型工具范围未满足；草稿保留", code, 409)
-            connection = await qa_model.connection(self, row) if alpha else None
-            if not alpha:
-                await self._require_model_credentials(provider)
-                if row.get("fingpt_terminal"):
-                    await self._wait_for_terminal_events()
-                if self.connected != {"mux", "host"}:
-                    raise RuntimeFailure("DSH 事件未连接，暂不提交问题")
+            await self._require_model_credentials(provider)
+            if row.get("fingpt_terminal"):
+                await self._wait_for_terminal_events()
+            if self.connected != {"mux", "host"}:
+                raise RuntimeFailure("研究执行通道未连接，暂不提交问题")
             current = await self.detail(sid)
-            if knowledge_scope_id is not None and current["messages"]:
+            if knowledge_scope_id is not None and current.get("messages"):
                 raise StoreError("资料范围需要全新研究会话", "knowledge_session_not_fresh", 409)
-            native = {"items": []} if alpha else await self.client.rpc("session.list", {})
-            busy = current["can_cancel"] or any(
+            native = await self.client.rpc("session.list", {})
+            busy = current.get("can_cancel", False) or any(
                 item["sessionId"] == sid and item["running"] for item in native["items"]
             )
+            current_delivery = current.get("delivery")
             if busy or (
-                current["delivery"]
-                and current["delivery"]["status"] not in FINAL
-                and not weekly_resume
+                current_delivery and current_delivery["status"] not in FINAL and not weekly_resume
             ):
                 raise RuntimeFailure(
                     "上一任务或子 Agent 尚未结束，或交付/受理结果未确认；请先等待并刷新，不要重复提交",
@@ -3927,26 +3812,9 @@ class ResearchService(ModelProfilesMixin):
                 self.store.file_path(sid, fid).relative_to(self.store.directory(sid)).as_posix()
                 for fid in attachments
             ]
-            if alpha and attachments:
-                from .research_web_sources import upload_evidence_files
-
-                permitted = {
-                    item["id"]
-                    for item in upload_evidence_files(self.store, sid, self.store.files(sid))
-                    if item.get("kind") == "inputs"
-                }
-                if not set(attachments).issubset(permitted):
-                    raise StoreError("附件不是本轮可用的上传资料", "qa_attachment_scope", 403)
             images = []
             image_bytes = 0
-            qa_images = []
             attachment_files = list(zip(attachments, files, strict=True))
-            if alpha and attachment_files:
-                if any(Path(name).suffix.lower() not in QA_ATTACHMENT_EXTENSIONS for name in files):
-                    raise StoreError("不支持的问答附件格式", "qa_attachment_format_invalid", 422)
-                qa_images = await asyncio.to_thread(
-                    turn_images, self.store, sid, attachment_files, connection
-                )
             media = {
                 ".png": "image/png",
                 ".jpg": "image/jpeg",
@@ -3954,7 +3822,7 @@ class ResearchService(ModelProfilesMixin):
                 ".webp": "image/webp",
                 ".gif": "image/gif",
             }
-            for fid, filename in [] if alpha else attachment_files:
+            for fid, filename in attachment_files:
                 mime = media.get(Path(filename).suffix.lower())
                 if mime:
                     stream, name = self.store.open_file(sid, fid)
@@ -3972,7 +3840,7 @@ class ResearchService(ModelProfilesMixin):
                         }
                     )
             native_skill = selection["native_name"] if selection else skill_id
-            if not alpha and (native_skill or methods or scenario_selections or bot_selections):
+            if native_skill or methods or scenario_selections or bot_selections:
                 skills = await self.skill_catalog(sid)
                 discovered = {skill["name"] for skill in skills["skills"]}
                 if (
@@ -3984,7 +3852,7 @@ class ResearchService(ModelProfilesMixin):
                     )
                 ):
                     raise CapabilityError(
-                        "能力或方法未由 DSH 原生发现；请等待目录观察，旧实例需空闲后更新启动配置",
+                        "能力或方法未由运行时原生发现；请等待目录观察，旧实例需空闲后更新启动配置",
                         "native_discovery_pending",
                         409,
                     )
@@ -3997,10 +3865,8 @@ class ResearchService(ModelProfilesMixin):
                     self.capabilities.selection(method["method_id"]),
                     self.store.directory(sid),
                 )
-            capability_snapshots = (
-                ([selection] if selection else []) if desk else await self._snapshot_catalog(sid)
-            )
-            if row.get("fingpt_terminal") and not desk:
+            capability_snapshots = await self._snapshot_catalog(sid)
+            if row.get("fingpt_terminal"):
                 await self._wait_for_terminal_events()
             tabbit_markers = await self.tabbit.live_markers(
                 sid,
@@ -4042,7 +3908,6 @@ class ResearchService(ModelProfilesMixin):
                 weekly_context
                 or discovery_context
                 or scenario_context
-                or alpha
                 or (row["mode"] == "fingpt" and row.get("purpose") in {None, "research"})
             ):
                 try:
@@ -4100,30 +3965,6 @@ class ResearchService(ModelProfilesMixin):
                         "research_contract_preflight_failed",
                         409,
                     ) from None
-            framework_text = None
-            if alpha:
-                self.qa.check_admission(sid)
-                resources = [
-                    (self.store.directory(sid) / item["resource_path"] / "SKILL.md")
-                    for item in [*scenario_selections, *([selection] if selection else [])]
-                ]
-                method_specs = [item.get("method_spec") for item in methods]
-                framework = {
-                    "contract": contract,
-                    "attachments": list(attachments),
-                    "approved_methods": method_specs,
-                    "instructions": [path.read_text(encoding="utf-8") for path in resources],
-                }
-                framework_text = json.dumps(framework, ensure_ascii=False)
-                wire_framework = json.dumps(
-                    {"name": "RWB 本轮研究合同", "text": framework_text},
-                    ensure_ascii=False,
-                    separators=(",", ":"),
-                )
-                if len(wire_framework.encode("utf-16-le")) // 2 > 32000:
-                    raise StoreError(
-                        "冻结要求和能力资料超过问答上下文限制", "qa_framework_limit", 422
-                    )
             if not frozen_weekly_receipt and not self.store.reserve(
                 sid,
                 key,
@@ -4141,10 +3982,9 @@ class ResearchService(ModelProfilesMixin):
             self.store.receipt(sid, key)["capability_catalog"] = capability_snapshots
             if scenario_selections:
                 self.store.receipt(sid, key)["scenario_required_capabilities"] = scenario_selections
-                if not alpha:
-                    self.store.receipt(sid, key)["scenario_discovered_capabilities"] = [
-                        item["native_name"] for item in scenario_selections
-                    ]
+                self.store.receipt(sid, key)["scenario_discovered_capabilities"] = [
+                    item["native_name"] for item in scenario_selections
+                ]
                 self.store.receipt(sid, key)["scenario_readiness"] = scenario_readiness
             if _research_bot_run_id is not None:
                 self.store.receipt(sid, key)["research_bot_capabilities"] = bot_selections
@@ -4161,25 +4001,6 @@ class ResearchService(ModelProfilesMixin):
                 self.store.receipt(sid, key)["methods"] = methods
                 self.store.receipt(sid, key)["method_trace_start"] = method_trace_start
             self.store.save()
-            if alpha:
-                receipt = self.store.receipt(sid, key)
-                receipt["qa_capability_inputs"] = scenario_selections
-                receipt["qa_tool_scope"] = list(tool_ids)
-                if desk:
-                    receipt["desk_skill"] = desk_skill
-                    receipt["desk_question"] = text
-                receipt["qa_attachment_ids"] = list(attachments)
-                self.store.save()
-                return await self.qa.start(
-                    sid,
-                    key,
-                    text,
-                    chosen_mode,
-                    framework_text,
-                    attachments,
-                    connection,
-                    qa_images,
-                )
             if weekly_scope:
                 weekly_runtime._update_run(_weekly_run_id, research_submission_state="prepared")
             prompt = text
@@ -4636,11 +4457,12 @@ class ResearchService(ModelProfilesMixin):
         return True
 
     async def _restart_mcp_runtime(self, _bindings):
-        """Restart only the owned DSH process; Research Web remains online."""
+        """Built-in DSH has been removed; external harnesses pick up MCP bindings directly."""
 
-        if self._runtime_manager is None:
-            raise RuntimeError("mcp_runtime_manager_unavailable")
-        await asyncio.to_thread(self._runtime_manager.restart_runtime)
+        if self._runtime_manager is not None and callable(
+            getattr(self._runtime_manager, "restart_runtime", None)
+        ):
+            await asyncio.to_thread(self._runtime_manager.restart_runtime)
         return True
 
     async def change_capability(self, cid, action, version=None):
@@ -4802,11 +4624,8 @@ class ResearchService(ModelProfilesMixin):
     async def cancel(self, sid):
         await self.ensure_owned()
         row = self.store.session(sid)
-        if qa_execution.retired(self, row):
-            raise StoreError("旧 FinGPT 会话已退役", "fingpt_retired", 410)
-        if qa_execution.owns(row):
-            async with self.lock:
-                return await self.qa.cancel(sid)
+        if is_external_harness_row(row):
+            return await self.fingpt_harness.cancel_turn(sid)
         self.plugins.cancel_hook(sid)
         async with self.lock:
             specialist_service.cancel_requested(self, sid)

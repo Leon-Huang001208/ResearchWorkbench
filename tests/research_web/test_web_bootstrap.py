@@ -138,7 +138,7 @@ def test_doctor_json_classifies_broken_python_without_disclosing_paths(
     assert report["model_ready"] is False
     assert report["issues"] == [expected]
     assert "warnings" in report
-    assert set(report["services"]) == {"runtime", "web"}
+    assert set(report["services"]) == {"web"}
     assert str(tmp_path) not in stdout
     assert stderr == ""
 
@@ -161,11 +161,11 @@ def test_bootstrap_readonly_uses_saved_nondefault_endpoints(tmp_path):
     home = tmp_path / "home"
     home.mkdir(mode=0o700)
     store = EndpointStore(home)
-    store.publish("native", 48215, 48216, expected=None)
+    store.publish("native", 48215, expected=None)
     before = store.path.read_bytes()
     facts = bootstrap_service_facts(tmp_path, home / "research-web")
+    assert set(facts) == {"web"}
     assert facts["web"]["port"] == 48215
-    assert facts["runtime"]["port"] == 48216
     assert store.path.read_bytes() == before
     assert not (home / "research-web").exists()
 
@@ -236,51 +236,26 @@ def test_bootstrap_allowlist_commands_are_read_only_and_exit_zero_with_issues(
     assert stderr == ""
 
 
-def _service_state(project_root: Path, data_home: Path, role: str) -> dict[str, object]:
-    if role == "runtime":
-        source = data_home.parent / "runtime" / "dsh" / "pinned"
-        command = [
-            "/python",
-            "-m",
-            "app.research_web.launch_runtime",
-            "--source",
-            str(source),
-            "--data",
-            str(data_home),
-            "--node",
-            "/node",
-            "--port",
-            "3081",
-            "--datahub-url",
-            "http://127.0.0.1:8088",
-            "--research-tools",
-        ]
-        signature = [
-            str(source / "apps/cli/lib/bin.js"),
-            str(data_home / "runtime/overlay.yml"),
-            "3081",
-        ]
-        port = 3081
-    else:
-        command = [
-            "/python",
-            "-m",
-            "uvicorn",
-            "app.research_web.main:app",
-            "--app-dir",
-            str(project_root),
-            "--host",
-            "127.0.0.1",
-            "--port",
-            "8088",
-        ]
-        signature = ["app.research_web.main:app", str(project_root), "8088"]
-        port = 8088
+def _service_state(project_root: Path, data_home: Path, role: str = "web") -> dict[str, object]:
+    command = [
+        "/python",
+        "-m",
+        "uvicorn",
+        "app.research_web.main:app",
+        "--app-dir",
+        str(project_root),
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8088",
+    ]
+    signature = ["app.research_web.main:app", str(project_root), "8088"]
+    port = 8088
     payload = json.dumps(command, ensure_ascii=False, separators=(",", ":"))
     return {
         "version": 1,
         "role": role,
-        "pid": 4242 if role == "runtime" else 4343,
+        "pid": 4343,
         "port": port,
         "started_at": 1.0,
         "project_root": str(project_root.resolve()),
@@ -431,35 +406,22 @@ def test_service_facts_keep_state_process_ownership_port_and_protocol_separate(
     project_root = tmp_path / "checkout"
     project_root.mkdir()
     data_home = tmp_path / "private" / "research-web"
-    runtime = _write_state(project_root, data_home, "runtime")
     web = _write_state(project_root, data_home, "web")
 
     def process(pid: int) -> ProcessFact:
-        state = runtime if pid == runtime["pid"] else web
-        return ProcessFact("alive", " ".join(state["signature"]), None)
+        assert pid == web["pid"]
+        return ProcessFact("alive", " ".join(web["signature"]), None)
 
     monkeypatch.setattr(web_bootstrap, "probe_process", process)
     monkeypatch.setattr(
         web_bootstrap,
         "listener_pids",
-        lambda port: ListenerFact("listening", (4242 if port == 3081 else 4343,), None),
+        lambda _port: ListenerFact("listening", (4343,), None),
     )
 
     services = web_bootstrap.bootstrap_service_facts(project_root, data_home)
 
-    assert services["runtime"] == {
-        "state": "valid",
-        "process": "alive",
-        "ownership": "unknown",
-        "port_state": "listening",
-        "protocol": "not_run",
-        "ready": False,
-        "running": False,
-        "healthy": False,
-        "pid": None,
-        "port": 3081,
-        "issues": ["runtime_ownership_unverified", "runtime_port_in_use_unknown"],
-    }
+    assert set(services) == {"web"}
     assert services["web"] == {
         "state": "valid",
         "process": "alive",
@@ -873,46 +835,47 @@ def test_service_facts_distinguish_dead_foreign_and_listener_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     data_home = tmp_path / "private" / "research-web"
-    runtime = _write_state(tmp_path, data_home, "runtime")
     web = _write_state(tmp_path, data_home, "web")
 
-    def process(pid: int) -> ProcessFact:
-        if pid == runtime["pid"]:
-            return ProcessFact("missing", None, None)
-        return ProcessFact(
+    monkeypatch.setattr(
+        web_bootstrap,
+        "probe_process",
+        lambda _pid: ProcessFact("missing", None, None),
+    )
+    monkeypatch.setattr(
+        web_bootstrap,
+        "listener_pids",
+        lambda _port: ListenerFact("listening", (4242,), None),
+    )
+    dead = web_bootstrap.bootstrap_service_facts(tmp_path, data_home)["web"]
+    assert dead["process"] == "missing"
+    assert dead["ownership"] == "unknown"
+    assert dead["port_state"] == "listening"
+    assert dead["running"] is False
+    assert dead["issues"] == ["web_process_missing", "web_port_in_use_unknown"]
+
+    monkeypatch.setattr(
+        web_bootstrap,
+        "probe_process",
+        lambda _pid: ProcessFact(
             "alive",
             "python unrelated.py",
             None,
             ("python", "unrelated.py"),
             float(web["started_at"]),
-        )
-
-    monkeypatch.setattr(web_bootstrap, "probe_process", process)
+        ),
+    )
     monkeypatch.setattr(
         web_bootstrap,
         "listener_pids",
-        lambda port: (
-            ListenerFact("listening", (4242,), None)
-            if port == 3081
-            else ListenerFact("closed", (), None)
-        ),
+        lambda _port: ListenerFact("closed", (), None),
     )
-
-    services = web_bootstrap.bootstrap_service_facts(tmp_path, data_home)
-
-    assert services["runtime"]["process"] == "missing"
-    assert services["runtime"]["ownership"] == "unknown"
-    assert services["runtime"]["port_state"] == "listening"
-    assert services["runtime"]["running"] is False
-    assert services["runtime"]["issues"] == [
-        "runtime_process_missing",
-        "runtime_port_in_use_unknown",
-    ]
-    assert services["web"]["process"] == "alive"
-    assert services["web"]["ownership"] == "foreign"
-    assert services["web"]["pid"] is None
-    assert services["web"]["running"] is False
-    assert services["web"]["issues"] == ["web_process_foreign"]
+    foreign = web_bootstrap.bootstrap_service_facts(tmp_path, data_home)["web"]
+    assert foreign["process"] == "alive"
+    assert foreign["ownership"] == "foreign"
+    assert foreign["pid"] is None
+    assert foreign["running"] is False
+    assert foreign["issues"] == ["web_process_foreign"]
 
 
 def test_listener_without_state_is_never_reported_healthy(
@@ -928,17 +891,17 @@ def test_listener_without_state_is_never_reported_healthy(
         tmp_path, tmp_path / "private" / "research-web"
     )
 
-    for service in services.values():
-        assert service["state"] == "missing"
-        assert service["process"] == "missing"
-        assert service["ownership"] == "unknown"
-        assert service["port_state"] == "listening"
-        assert service["ready"] is False
-        assert service["running"] is False
-        assert service["healthy"] is False
-        assert service["pid"] is None
-        role = "runtime" if service["port"] == 3081 else "web"
-        assert service["issues"] == [f"{role}_port_in_use_unknown"]
+    assert set(services) == {"web"}
+    service = services["web"]
+    assert service["state"] == "missing"
+    assert service["process"] == "missing"
+    assert service["ownership"] == "unknown"
+    assert service["port_state"] == "listening"
+    assert service["ready"] is False
+    assert service["running"] is False
+    assert service["healthy"] is False
+    assert service["pid"] is None
+    assert service["issues"] == ["web_port_in_use_unknown"]
 
 
 def test_bootstrap_diagnostics_never_unlink_kill_or_create_state(

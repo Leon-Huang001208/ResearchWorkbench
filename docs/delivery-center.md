@@ -7,3 +7,5 @@
 模块测试见 `tests/research_web/test_delivery_center.py`。共享注册、导航、浏览器验收和安装 CI 在父任务进行。
 
 在 `main.py` 的 `create_app` 路由注册区使用 `app.include_router(router)`，在 `ui_frontend/src/entry.tsx` 导出组件，在 `ui/core.mjs` 和 `ui/navigation-catalog.mjs` 注册页面，由 `ui/app.mjs` 传参。会话从当前账号活动会话列表按 id 查找，调用 `researchSessionPage(session)` 生成 `#/{page}?session={id}`。报告在 `canUseReportWorkflows` 通过后进入 `#/reports/{workflow}?tab=production&run={id}`，参数需编码。身份不一致或会话不存在则拒绝打开并刷新。禁止用浏览器指定的报告主体替代后端身份。
+
+> **2026-12-25 V3-M1 去内置化**：`delivery_center.py` 移除已删除的 `qa_execution.retired` 依赖，交付中心沿用外置 Harness 与冻结产物边界。

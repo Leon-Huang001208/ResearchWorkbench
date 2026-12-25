@@ -78,7 +78,6 @@ test('Bootstrap workflow preserves manual use_cache toggle, branch-scoped concur
 test('Bootstrap cache policy honors workflow_dispatch use_cache and keeps master push uncached', () => {
   const manualUncached = runCachePolicy({ eventName: 'workflow_dispatch', dispatchCache: 'false' });
   assert.equal(manualUncached.use_cache, 'false');
-  assert.match(manualUncached.dsh_commit, /^[0-9a-f]{40}$/);
 
   const manualCached = runCachePolicy({ eventName: 'workflow_dispatch', dispatchCache: 'true' });
   assert.equal(manualCached.use_cache, 'true');

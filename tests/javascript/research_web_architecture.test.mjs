@@ -433,11 +433,11 @@ test('dual-runtime production paths and deployment branches have current archite
     'runtimes/research_web.json', 'research_workbench_entrypoint/runtime_mode.py',
     'research_workbench_entrypoint/docker_runtime.py', 'research_workbench_entrypoint/bootstrap.py',
     'app/research_web/runtime_contract.py', 'app/research_web/process_spec.py',
-    'app/research_web/runtime_state.py', 'app/research_web/staged_runtime.py',
+    'app/research_web/runtime_state.py',
     'app/research_web/credential_backend.py', 'research_workbench_entrypoint/__init__.py',
     'scripts/setup_web.py', 'app/cli/main.py', 'rwb', 'rwb.cmd',
     'setup-web.sh', 'setup-web.cmd',
-    'docker/entrypoint.sh', 'docker/stage_dsh.py', 'docker/supervisor.py',
+    'docker/entrypoint.sh', 'docker/supervisor.py',
     'docker/healthcheck.py', 'Dockerfile', 'compose.yaml', '.dockerignore',
   ]) assert.ok(mappedSources.has(sourcePath), `unmapped source: ${sourcePath}`);
   const deployment = JSON.parse(fs.readFileSync(path.join(root, 'docs/architecture/research-web/diagrams/01-deployment.json'), 'utf8'));

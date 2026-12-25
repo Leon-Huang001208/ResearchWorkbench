@@ -48,12 +48,17 @@ def test_endpoint_store_rejects_invalid_port(tmp_path, value):
     assert store.read("docker") is None
 
 
-@pytest.mark.parametrize(
-    "mode,runtime", [("native", None), ("native", 18088), ("docker", 13081), ("other", None)]
-)
+@pytest.mark.parametrize("mode,runtime", [("native", 18088), ("docker", 13081), ("other", None)])
 def test_invalid_mode_pair(store, mode, runtime):
     with pytest.raises(EndpointError):
         store.publish(mode, web_port=18088, runtime_port=runtime, expected=None)
+
+
+def test_native_mode_allows_web_only_endpoint(store):
+    published = store.publish("native", web_port=18088, runtime_port=None, expected=None)
+    assert published.web_port == 18088
+    assert published.runtime_port is None
+    assert store.read("native") == published
 
 
 def test_compare_and_swap_rejects_stale_and_preserves_other_mode(store):

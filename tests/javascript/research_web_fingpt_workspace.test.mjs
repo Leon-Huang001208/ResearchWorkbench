@@ -39,7 +39,7 @@ test('unbound identity points to the actual knowledge settings route', async () 
 });
 
 test('new conversations enter native workspace while scoped financial handoffs keep their session', async () => {
-  const { isNativeFinGPTEntry, fingptReplacement } = await import('../../app/research_web/ui/qa-navigation.mjs');
+  const { isNativeFinGPTEntry } = await import('../../app/research_web/ui/fingpt-workspace.mjs');
   assert.equal(isNativeFinGPTEntry({ page: 'fingpt' }, true), true);
   assert.equal(isNativeFinGPTEntry({ page: 'qa' }, true), true);
   assert.equal(isNativeFinGPTEntry({ page: 'qa', sessionId: 'frozen-financial-task' }, true), false);
@@ -47,12 +47,11 @@ test('new conversations enter native workspace while scoped financial handoffs k
   assert.equal(isNativeFinGPTEntry({ page: 'claw' }, true), false);
   assert.equal(isNativeFinGPTEntry({ page: 'fingpt', projectId: 'financial-project' }, true), false);
   assert.equal(isNativeFinGPTEntry({ page: 'fingpt', clawView: 'projects' }, true), false);
-  assert.equal(fingptReplacement({ mode: 'fingpt', execution_engine: 'alphadesk' }, 'frozen-financial-task'), '#/qa?session=frozen-financial-task');
 });
 
 test('actual URL parsing keeps project-scoped research and defaults native', async () => {
   const { parseRoute } = await import('../../app/research_web/ui/core.mjs');
-  const { isNativeFinGPTEntry } = await import('../../app/research_web/ui/qa-navigation.mjs');
+  const { isNativeFinGPTEntry } = await import('../../app/research_web/ui/fingpt-workspace.mjs');
   const id = 'project-' + 'a'.repeat(32);
   assert.equal(isNativeFinGPTEntry(parseRoute('#/fingpt'), true), true);
   assert.equal(isNativeFinGPTEntry(parseRoute('#/qa'), true), true);

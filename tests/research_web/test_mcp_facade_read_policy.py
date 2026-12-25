@@ -200,10 +200,9 @@ async def test_actual_runtime_readonly_lookup_never_starts_or_mutates(tmp_path, 
         state = pool.config.root / "users" / user / "state"
         state.mkdir(mode=0o700, parents=True)
         generation = "a" * 32
-        child = SimpleNamespace(pid=101, poll=lambda: None)
         web = SimpleNamespace(pid=102, poll=lambda: None)
-        backend = Backend("http://127.0.0.1:19999", "synthetic-key", generation, child.pid)
-        entry = _Instance(user, state, backend, [child, web], generation)
+        backend = Backend("http://127.0.0.1:19999", "synthetic-key", generation)
+        entry = _Instance(user, state, backend, [web], generation)
         pool._instances[user] = entry
         pool._record(entry, create=True)
         before = hashes()
@@ -215,10 +214,10 @@ async def test_actual_runtime_readonly_lookup_never_starts_or_mutates(tmp_path, 
         with pytest.raises(RuntimeErrorSafe, match="runtime_restart_deferred"):
             await pool.backend_for_readonly(user)
         pool._plugin_frozen.clear()
-        child.poll = lambda: 1
+        web.poll = lambda: 1
         with pytest.raises(RuntimeErrorSafe, match="runtime_process_exited"):
             await pool.backend_for_readonly(user)
-        child.poll = lambda: None
+        web.poll = lambda: None
         owner = json.loads((state / "owner.json").read_bytes())
         owner["user"] = str(uuid4())
         (state / "owner.json").write_text(json.dumps(owner))

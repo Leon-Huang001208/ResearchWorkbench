@@ -55,12 +55,19 @@ class EndpointSnapshot:
 
 
 def _record(mode: str, value: object) -> EndpointSnapshot:
-    keys = {"web_port", "revision"} | ({"runtime_port"} if mode == "native" else set())
-    if type(value) is not dict or set(value) != keys:
+    base_keys = {"web_port", "revision"}
+    if type(value) is not dict:
+        _fail("endpoint_schema")
+    keys = set(value)
+    if mode == "native":
+        if keys not in (base_keys, base_keys | {"runtime_port"}):
+            _fail("endpoint_schema")
+    elif keys != base_keys:
         _fail("endpoint_schema")
     web = _port(value["web_port"])
-    runtime = _port(value["runtime_port"]) if mode == "native" else None
-    if runtime == web:
+    raw_runtime = value.get("runtime_port") if mode == "native" else None
+    runtime = _port(raw_runtime) if raw_runtime is not None else None
+    if runtime is not None and runtime == web:
         _fail("endpoint_invalid_pair")
     revision = value["revision"]
     if type(revision) is not str or re.fullmatch(r"[a-f0-9]{32}", revision) is None:
@@ -130,12 +137,10 @@ class EndpointStore:
         try:
             _mode(mode)
             _port(web_port)
-            if mode == "native":
+            if runtime_port is not None:
                 _port(runtime_port)
-                if runtime_port == web_port:
+                if mode != "native" or runtime_port == web_port:
                     _fail("endpoint_invalid_pair")
-            elif runtime_port is not None:
-                _fail("endpoint_invalid_pair")
             self._validate_path()
             with self._lock._write_lock(strict_parent=True):
                 records, identity = self._load()
@@ -146,7 +151,7 @@ class EndpointStore:
                 values = {}
                 for key, record in records.items():
                     values[key] = {"web_port": record.web_port, "revision": record.revision}
-                    if key == "native":
+                    if key == "native" and record.runtime_port is not None:
                         values[key]["runtime_port"] = record.runtime_port
                 raw = json.dumps({"schema_version": 1, "records": values}).encode()
                 writer = (
@@ -200,7 +205,11 @@ class EndpointStore:
                     key: {
                         "web_port": item.web_port,
                         "revision": item.revision,
-                        **({"runtime_port": item.runtime_port} if key == "native" else {}),
+                        **(
+                            {"runtime_port": item.runtime_port}
+                            if key == "native" and item.runtime_port is not None
+                            else {}
+                        ),
                     }
                     for key, item in records.items()
                 }

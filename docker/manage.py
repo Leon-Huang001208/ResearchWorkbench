@@ -170,10 +170,15 @@ class Manager:
                     and container["State"].get("Running") is False
                     and container["State"].get("Status") in {"created", "exited"}
                     and container["Image"] == record["image"]
-                    and old_image["Config"].get("Labels", {}).get(PREFIX + "model-credentials") is None
-                    and set(mounts) == {"/data/research-web", "/state/logs", "/run/rwb-secrets", "/cache"}
+                    and old_image["Config"].get("Labels", {}).get(PREFIX + "model-credentials")
+                    is None
+                    and set(mounts)
+                    == {"/data/research-web", "/state/logs", "/run/rwb-secrets", "/cache"}
                     and isinstance(environment, list)
-                    and all(isinstance(value, str) and not value.startswith("RWB_MODEL_") for value in environment)
+                    and all(
+                        isinstance(value, str) and not value.startswith("RWB_MODEL_")
+                        for value in environment
+                    )
                 )
                 if not legacy:
                     raise Refusal("model_master_mount_mismatch")
@@ -213,7 +218,8 @@ class Manager:
                 raise Refusal("instance_registration_mismatch")
             self.verify_resources(record)
             if subnet and {
-                item.get("Subnet") for item in inspect("network", record["network"])["IPAM"]["Config"]
+                item.get("Subnet")
+                for item in inspect("network", record["network"])["IPAM"]["Config"]
             } != {subnet}:
                 raise Refusal("registration_subnet_mismatch")
             if record["container_id"]:
@@ -286,8 +292,14 @@ class Manager:
             for volume in volumes.values():
                 command("docker", "volume", "create", *label_args, volume)
         if not resume or name not in existing_networks:
-            command("docker", "network", "create", *label_args,
-                    *(("--subnet", subnet) if subnet else ()), name)
+            command(
+                "docker",
+                "network",
+                "create",
+                *label_args,
+                *(("--subnet", subnet) if subnet else ()),
+                name,
+            )
         # A fixed, bounded root initializer only for new owned volumes; no socket/source.
         mounts = [
             part
@@ -322,9 +334,10 @@ class Manager:
             "-c",
             (
                 'for dir in /init/*; do contents=$(find "$dir" -mindepth 1 -maxdepth 1 -print -quit) || exit 1; if [ -n "$contents" ]; then '
-                'echo registration_volumes_not_empty; exit 0; fi; done; '
+                "echo registration_volumes_not_empty; exit 0; fi; done; "
                 "chown 10001:10001 /init/* && chmod 700 /init/*"
-                if resume else "chown 10001:10001 /init/* && chmod 700 /init/*"
+                if resume
+                else "chown 10001:10001 /init/* && chmod 700 /init/*"
             ),
         )
         if initialized == "registration_volumes_not_empty":
@@ -348,9 +361,6 @@ class Manager:
             .get("Labels", {})
             .get("org.opencontainers.image.revision"),
             "registration_source_sha": source,
-            "dsh_commit": json.loads(
-                (Path(self.worktree) / "runtimes/research_web.json").read_text()
-            )["dsh"]["commit"],
             "container_id": None,
             "projection": None,
             "purpose": getattr(arguments, "purpose", None),
@@ -513,7 +523,6 @@ class Manager:
                 "instance",
                 "image",
                 "source_sha",
-                "dsh_commit",
                 "worktree",
                 "volumes",
                 "network",
@@ -567,7 +576,9 @@ class Manager:
         if not re.fullmatch(r"[a-z][a-z0-9-]{0,95}", task):
             raise Refusal("completed_task_required")
         if not record.get("container_id") or expected != (
-            record["container_id"], record["image"], record["source_sha"]
+            record["container_id"],
+            record["image"],
+            record["source_sha"],
         ):
             raise Refusal("stage_release_identity_mismatch")
         original = self.read("stage", record["instance"])
@@ -578,7 +589,10 @@ class Manager:
         for _ in range(2):
             container = self.owned(record)
             state = container["State"]
-            if state.get("Running") is not False or state.get("Status") not in {"exited", "created"}:
+            if state.get("Running") is not False or state.get("Status") not in {
+                "exited",
+                "created",
+            }:
                 raise Refusal("stage_release_requires_stopped_container")
             for volume in record["volumes"].values():
                 users = command("docker", "ps", "-aq", "--no-trunc", "--filter", f"volume={volume}")
@@ -599,24 +613,45 @@ class Manager:
                 raise Refusal("stage_release_archive_mismatch")
         else:
             atomic_json(archive, original)
-        if json.loads(archive.read_text()) != original or self.read("stage", record["instance"]) != original:
+        if (
+            json.loads(archive.read_text()) != original
+            or self.read("stage", record["instance"]) != original
+        ):
             raise Refusal("stage_release_archive_or_ledger_changed")
         # Recheck live identity immediately before committing the ledger update.
         if self.owned(record)["State"].get("Running") is not False:
             raise Refusal("stage_release_requires_stopped_container")
-        record = dict(record, retired=True, reservation_release={
-            "completed_task": task, "archive": archive.name,
-            "container_and_volumes_preserved": True,
-        })
+        record = dict(
+            record,
+            retired=True,
+            reservation_release={
+                "completed_task": task,
+                "archive": archive.name,
+                "container_and_volumes_preserved": True,
+            },
+        )
         atomic_json(self.path("stage", record["instance"]), record)
-        LOG.info("stage_reservation_released instance=%s completed_task=%s", record["instance"], task)
-        return {"retired": True, "container_id": record["container_id"],
-                "archive": archive.name, "container_and_volumes_preserved": True}
+        LOG.info(
+            "stage_reservation_released instance=%s completed_task=%s", record["instance"], task
+        )
+        return {
+            "retired": True,
+            "container_id": record["container_id"],
+            "archive": archive.name,
+            "container_and_volumes_preserved": True,
+        }
 
     def owner_handoff(
-        self, record: dict, expected: tuple[str, str, str], *,
-        expected_record_sha256: str, audit_name: str, expected_audit_sha256: str,
-        authorization: str, apply: bool = False, expected_plan_sha256: str | None = None,
+        self,
+        record: dict,
+        expected: tuple[str, str, str],
+        *,
+        expected_record_sha256: str,
+        audit_name: str,
+        expected_audit_sha256: str,
+        authorization: str,
+        apply: bool = False,
+        expected_plan_sha256: str | None = None,
     ) -> dict:
         """Preview or retire a stage reservation under the outer operation lock."""
         if record["environment"] != "stage":
@@ -648,17 +683,27 @@ class Manager:
             raise Refusal("stage_handoff_audit_digest_mismatch")
         audit = json.loads(audit_raw)
         binding = {
-            "instance": record["instance"], "container_id": expected[0],
-            "image": expected[1], "source_sha": expected[2],
+            "instance": record["instance"],
+            "container_id": expected[0],
+            "image": expected[1],
+            "source_sha": expected[2],
             "ledger_sha256": expected_record_sha256,
-            "registration_task_status": "unknown", "business_status": "INCOMPLETE",
+            "registration_task_status": "unknown",
+            "business_status": "INCOMPLETE",
         }
-        if not isinstance(audit, dict) or any(audit.get(key) != value for key, value in binding.items()):
+        if not isinstance(audit, dict) or any(
+            audit.get(key) != value for key, value in binding.items()
+        ):
             raise Refusal("stage_handoff_audit_binding_mismatch")
         plan = dict(
-            binding, action="owner_handoff", schema=1, authorization=authorization,
-            audit_name=audit_name, audit_sha256=expected_audit_sha256,
-            reservation_bytes=record["memory"], volumes=record["volumes"],
+            binding,
+            action="owner_handoff",
+            schema=1,
+            authorization=authorization,
+            audit_name=audit_name,
+            audit_sha256=expected_audit_sha256,
+            reservation_bytes=record["memory"],
+            volumes=record["volumes"],
             container_and_volumes_preserved=True,
         )
         plan_sha256 = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
@@ -693,7 +738,9 @@ class Manager:
             raise Refusal("stage_handoff_evidence_changed")
         handoff = dict(plan, plan_sha256=plan_sha256, archive=archive.name, audit=audit)
         atomic_json(path, dict(record, retired=True, reservation_handoff=handoff))
-        LOG.info("stage_owner_handoff instance=%s authorization=%s", record["instance"], authorization)
+        LOG.info(
+            "stage_owner_handoff instance=%s authorization=%s", record["instance"], authorization
+        )
         return dict(result, status="applied", applied=True, archive=archive.name)
 
     def verify_handoff_stopped(self, record: dict) -> None:
@@ -1022,26 +1069,43 @@ def main() -> int:
     parser.add_argument("--expected-plan-sha256")
     arguments, extra = parser.parse_known_args()
     arguments.command = extra
-    release_options = (arguments.expected_container, arguments.expected_image,
-                       arguments.expected_source, arguments.completed_task)
+    release_options = (
+        arguments.expected_container,
+        arguments.expected_image,
+        arguments.expected_source,
+        arguments.completed_task,
+    )
     if arguments.action == "release-reservation":
         if not all(release_options):
             parser.error("release_identity_and_completed_task_required")
     elif arguments.action == "owner-handoff":
-        if not all(release_options[:3]) or not all((
-            arguments.expected_record_sha256, arguments.handoff_audit,
-            arguments.expected_audit_sha256, arguments.owner_authorization,
-        )) or arguments.completed_task:
+        if (
+            not all(release_options[:3])
+            or not all(
+                (
+                    arguments.expected_record_sha256,
+                    arguments.handoff_audit,
+                    arguments.expected_audit_sha256,
+                    arguments.owner_authorization,
+                )
+            )
+            or arguments.completed_task
+        ):
             parser.error("handoff_identity_audit_and_authorization_required")
         if arguments.apply != bool(arguments.expected_plan_sha256):
             parser.error("handoff_apply_requires_plan_digest")
     elif any(release_options):
         parser.error("release_options_only")
-    if arguments.action != "owner-handoff" and any((
-        arguments.expected_record_sha256, arguments.handoff_audit,
-        arguments.expected_audit_sha256, arguments.owner_authorization,
-        arguments.apply, arguments.expected_plan_sha256,
-    )):
+    if arguments.action != "owner-handoff" and any(
+        (
+            arguments.expected_record_sha256,
+            arguments.handoff_audit,
+            arguments.expected_audit_sha256,
+            arguments.owner_authorization,
+            arguments.apply,
+            arguments.expected_plan_sha256,
+        )
+    ):
         parser.error("handoff_options_only")
     if arguments.purpose and (arguments.action != "register" or arguments.environment != "prod"):
         parser.error("purpose_is_prod_registration_only")
@@ -1135,11 +1199,13 @@ def main() -> int:
             output = manager.release_stage(record, release_options[:3], arguments.completed_task)
         elif arguments.action == "owner-handoff":
             output = manager.owner_handoff(
-                record, release_options[:3],
+                record,
+                release_options[:3],
                 expected_record_sha256=arguments.expected_record_sha256,
                 audit_name=arguments.handoff_audit,
                 expected_audit_sha256=arguments.expected_audit_sha256,
-                authorization=arguments.owner_authorization, apply=arguments.apply,
+                authorization=arguments.owner_authorization,
+                apply=arguments.apply,
                 expected_plan_sha256=arguments.expected_plan_sha256,
             )
         elif arguments.action == "replace-image":

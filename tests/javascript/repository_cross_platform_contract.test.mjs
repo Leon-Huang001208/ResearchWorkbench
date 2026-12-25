@@ -56,7 +56,6 @@ test("portable text families have explicit stable line endings", () => {
 test("vendored hash-sensitive trees remain byte stable", () => {
   const files = [
     "vendor/cjpy/0.5.2/manifest.json",
-    "vendor/dsh-tabbit/0.3.4/manifest.json",
   ];
   const values = attributes(files);
   for (const file of files) {
