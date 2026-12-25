@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, GlassModal, notifyToast, Select, ToggleSwitch } from './components';
-import { cleanHarnessDisplayName, ShellIcon } from './icons';
+import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from './icons';
 import { SafeMarkdown, sanitizeHref } from './workspace-utils';
 import { resolveFinGPTWorkspaceHref } from './fingpt-ticker-links';
 import { FinGPTInteractiveChart, parseInteractiveChartSpec } from './FinGPTInteractiveChart';
@@ -128,6 +128,52 @@ function shortHarnessLabel(meta?: ResearchTurnMeta): string {
   if (/openclaw/i.test(raw)) return 'OpenClaw';
   if (/hermes/i.test(raw)) return 'Hermes';
   return raw.slice(0, 14);
+}
+
+export function compactAgentBadgeLabel(
+  agentLabel?: string,
+  harnessId?: string,
+  collabBranchId?: string,
+): { display: string; full: string } {
+  const full = cleanHarnessDisplayName(agentLabel || '') || (collabBranchId ? `分支 ${collabBranchId}` : '');
+  const idLow = (harnessId || '').trim().toLowerCase();
+  let short = '';
+  if (idLow === 'builtin-claude' || /claude/i.test(idLow)) short = 'Claude Code';
+  else if (idLow === 'builtin-codex' || /codex/i.test(idLow)) short = 'Codex CLI';
+  else if (idLow === 'builtin-agy' || /antigravity|\bagy\b/i.test(idLow)) short = 'Antigravity';
+  else if (idLow === 'builtin-external-dsh' || /deepseek|\bdsh\b/i.test(idLow)) short = 'DeepSeek Harness';
+  else if (idLow === 'builtin-opencode' || /opencode/i.test(idLow)) short = 'OpenCode';
+  else if (idLow === 'builtin-openclaw' || /openclaw/i.test(idLow)) short = 'OpenClaw';
+  else if (idLow === 'builtin-hermes' || /hermes/i.test(idLow)) short = 'Hermes';
+  if (!short && full) {
+    const segments = full.split('·').map((seg) => cleanHarnessDisplayName(seg.trim())).filter(Boolean);
+    short = segments.length > 1 ? segments[segments.length - 1] : full;
+  }
+  return { display: short || full, full: full || short };
+}
+
+function AgentAttributionBadge({
+  agentLabel,
+  harnessId,
+  collabBranchId,
+}: {
+  agentLabel?: string;
+  harnessId?: string;
+  collabBranchId?: string;
+}) {
+  const { display, full } = compactAgentBadgeLabel(agentLabel, harnessId, collabBranchId);
+  if (!display) return null;
+  return (
+    <span
+      className="fg-agent-attr-badge"
+      data-agent-attribution={full}
+      data-collab-branch-id={collabBranchId || undefined}
+      title={full}
+    >
+      {harnessId && <ProviderIcon id={harnessId} size={12} className="fg-agent-attr-icon" />}
+      <span>{display}</span>
+    </span>
+  );
 }
 
 function parseInlineCsvPreview(text: string, file: WorkspaceFileItem, maxRows = 50): FilePreviewResponse {
@@ -339,6 +385,7 @@ function PanelSourceItem({
             )}
           </strong>
           {kindBadge}
+          <AgentAttributionBadge agentLabel={item.agentLabel} harnessId={item.harnessId} collabBranchId={item.collabBranchId} />
           <div className="fg-source-actions fg-hover-actions">
             {item.datasetId && queryRows && (
               <Button
@@ -646,6 +693,7 @@ function PanelStepRow({ step }: { step: ResearchStep }) {
         <ShellIcon name={isRunning ? 'loaderDashed' : visual.icon} />
         {visual.verb && <span className="fg-panel-step-verb">{visual.verb}</span>}
         <span className="fg-panel-step-title">{visual.cleanTitle}</span>
+        <AgentAttributionBadge agentLabel={step.agentLabel} harnessId={step.harnessId} collabBranchId={step.collabBranchId} />
         {step.ms !== undefined && <span className="fg-panel-step-ms is-num">{formatDuration(step.ms)}</span>}
         <ShellIcon name={expanded ? 'chevronUp' : 'chevronDown'} />
       </button>
@@ -820,6 +868,7 @@ function WorkspaceFileRowItem({
             <small className="fg-file-row-meta">
               <span>{(isInput && file.sourceType ? SOURCE_TYPE_LABELS[file.sourceType] : null) || CATEGORY_LABELS[file.category] || file.category}</span>
               {formatFileSize(file.sizeBytes) && <span className="is-num">{formatFileSize(file.sizeBytes)}</span>}
+              <AgentAttributionBadge agentLabel={file.agentLabel} harnessId={file.harnessId} collabBranchId={file.collabBranchId} />
             </small>
           </span>
         </button>
@@ -1998,8 +2047,10 @@ export function FinGPTResearchPanel({
                         >
                           <div className="fg-activity-round-title">
                             <ShellIcon name={collapsed ? 'chevronRight' : 'chevronDown'} />
-                            <strong>第 {turn.roundNumber} 轮</strong>
-                            <span>{meta?.harnessName || meta?.harnessId || '外置 Harness'}</span>
+                            <strong>{meta?.turnKind === 'cross_review' ? '独立复核' : `第 ${turn.roundNumber} 轮`}</strong>
+                            <span>{cleanHarnessDisplayName(meta?.harnessName || meta?.harnessId || '') || '外置 Harness'}</span>
+                            {meta?.turnKind === 'cross_review' && <Badge size="sm" tone="neutral">{meta.crossReviewMeta?.perspectiveLabel || '交叉复核'}</Badge>}
+                            {meta?.turnKind === 'collaboration' && <Badge size="sm" tone="neutral">多底座协同</Badge>}
                             {meta?.handoffApplied && <Badge size="sm" tone="neutral">跨底座接续</Badge>}
                             <span className="fg-activity-round-count is-num">{count} 步</span>
                           </div>

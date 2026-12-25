@@ -1,5 +1,9 @@
 # Research Workbench Development Map
 
+## FinGPT V2-M3：多底座交叉复核与 Agent 多底座协同（2026-12-25）
+
+- 新增 `fingpt_harness/{cross_review,collaboration}.py`，扩展 `orchestrator.py`/`routes.py`/`events.py`/`workspace.py` 落地 `POST .../cross-review`（独立 `cross_review` 轮次、零篡改原稿）与 `POST .../turns` Agent 显式 `collaboration` 三阶段并行编排、分支归属及 `/stop` 全进程组清理；前端见[前端文档](research-web-ui.md)，复核见[V2-M3 复核](../.ai/reports/2026-12-25-fingpt-v2-m3.md)。回归：`test_fingpt_v2_m3_{cross_review,collaboration}.py`、`research_web_fingpt_v2_m3.test.mjs`。
+
 ## FinGPT V2-M2：划词局部追问、交互活图、AlphaEngine 阅读与断点续跑（2026-12-25）
 
 - 新增 `fingpt_harness/chart_spec.py`（`.chart.json` 安全校验与 `Pillow` `1200×640` 静态图兜底），扩展 `exporters.py`（DOCX/PDF/ZIP 嵌入）、`linkages.py`（显式完成通知）、`events.py`（来源 `query_group`/`institution`/`source_date` 与 `.chart.json` 投影）、`notes.py`/`workspace.py`（`todo.md` 进度与 `ai_note_groups`）、`orchestrator.py`/`routes.py`（`focus_selection`、`POST .../resume`、`notify_on_complete`）；前端见[前端文档](research-web-ui.md)，复核见[V2-M2 复核](../.ai/reports/2026-12-25-fingpt-v2-m2.md)。回归：`test_fingpt_v2_m2_charts_and_notify.py`、`test_fingpt_v2_m2_resume_and_notes.py`、`research_web_fingpt_v2_m2.test.mjs`。
@@ -1119,3 +1123,4 @@ OpenBB 首类 SDK 来源复用既有 DataHub 子进程边界：`providers_openbb
 <!-- sync-note 2026-12-13-track-c-p1: Track C Phase C1 升级 `app/research_web/llm_wiki/`（新增 `graph_schema.py`、`graph_vault.py`、`wiki_index.py`，保留 `vault.py` V1 兼容）为 2 层浅目录/稳定 `node_id`/双区 Era+Snapshot/1-Hop+周度单向 DAG/`wiki_index.sqlite` 双轨索引内核；升级 `app/research_web/research_skills/`（扩展 `kb_classify.py` 至 31 申万一级与 1-Hop 路由，新增本地零云端 `mineru_pdf_intake.py` 与跨平台 `meeting_minutes_intake.py`）；新增 `research_engine/knowledge/pdf_batch_intake.py` 离线 L0 批量转档与去重索引流水线；配套单测为 `tests/research_web/test_research_wiki_v2.py` 与 `tests/unit/test_pdf_batch_intake.py`。 -->
 
 <!-- sync-note 2026-12-21-reports-studio: 新增 `agent_executors.py`、`document_preview.py`、`ReportNavShell.tsx`、`ReportExternalAgentsModal.tsx` 及对应回归 `test_report_external_agents_and_preview.py`（已登记分片 324 -> 325）。 -->
+<!-- sync-note 2026-12-25-p0-r34-delivery: 整合 R34 交付封存与自动化更正窗口（`delivery_window.py`、`delivery_formats.py`、`attempt_dispatcher.py`、`attempt_history.py` 及 `ReportAuthority`），回归并入既有分片并同步 `scripts/ci_scope.py` 映射。 -->

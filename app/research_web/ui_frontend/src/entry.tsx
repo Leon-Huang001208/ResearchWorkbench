@@ -63,6 +63,13 @@ export { FinGPTResearchPanel, type FinGPTResearchPanelProps } from './FinGPTRese
 export { FinGPTMaterialModal, type FinGPTMaterialModalProps } from './FinGPTMaterialModal';
 export { FinGPTHistorySidebar, type FinGPTHistorySidebarProps } from './FinGPTHistorySidebar';
 export { FinGPTExportModal, type FinGPTExportModalProps } from './FinGPTExportModal';
+export {
+  FinGPTCrossReviewModal,
+  CROSS_REVIEW_PERSPECTIVE_OPTIONS,
+  pickSuggestedReviewer,
+  type FinGPTCrossReviewModalProps,
+  type FinGPTCrossReviewSubmitPayload,
+} from './FinGPTCrossReviewModal';
 export { linkifyTickersInMarkdown, parseInboundFinGPTParams } from './fingpt-ticker-links';
 export { MarketWorkspace } from './MarketWorkspace';
 export { PitCockpitWorkspace, type PitCockpitWorkspaceProps } from './PitCockpitWorkspace';
