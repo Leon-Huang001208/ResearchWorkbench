@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "合入 P0 Batch 4（Strategy R29.5 观察池权威重放与落盘前双次撤权复核、Intel/Logic R29/R32 候选-主张-条件检查-人工复核闭环与单调 check_seq、Market/Asset R32 multiuser/watchlist_pit 服务端 PIT 选股恢复及漂移拒绝回归），已合并最新 origin/master（547c5338e，含 PR #623/#625/#626），未改变公开安装脚本、启动命令与依赖锁文件。",
-  "reason": "本批改动仅扩展既有策略实验、Logic 情报主张条件复核与团队观察池 PIT 选股的服务端能力及测试，同步更新安全/运行说明、Python 文件索引与 CI 分片登记（358 -> 359），README 无需改动。"
+  "summary": "完成 P1 宿主生产装配（DailyHost、TeamHandoff 与 R33.3 团队审批延续、R34 CorrectionResolver/Registry/Lineage/Sealing 全链、ServiceProbe 与网关 system_inventory/system_business 挂载），未改变公开安装脚本、启动命令或依赖锁文件。",
+  "reason": "本轮仅将既有已实现的 DailyHost、TeamHandoff、CorrectionResolver、ServiceProbe 与系统业务/清单读取器接入 ResearchService、delivery_plans 与多用户网关默认启动链并补齐集成测试，README 无需改动。"
 }

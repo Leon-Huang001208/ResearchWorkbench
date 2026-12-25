@@ -272,3 +272,66 @@ def test_service_host_binding(pair, tmp_path):
     assert provider(p.uid, 2, due) is None
     reader, period = provider(p.uid, 1, due)
     assert reader.query(target_period=period, as_of=p.clock.now).status == "ready"
+
+
+def test_default_production_daily_host_wiring(tmp_path):
+    """ResearchService wires a real DailyHost + readiness_provider by default (no test injection)."""
+    from datetime import UTC
+
+    from app.research_web.datahub.daily_host import DailyHost, DailyReader
+    from app.research_web.service import ResearchService
+    from app.research_web.store import Store
+
+    service = ResearchService(
+        SimpleNamespace(supports_embedded_execution=False),
+        Store(tmp_path / "prod-daily"),
+        owned=False,
+        local_sync=SimpleNamespace(),
+    )
+    assert isinstance(service.daily_host, DailyHost)
+    assert callable(service.automations.readiness_provider)
+
+    now = datetime.now(UTC)
+    period = now.date()
+    # Unbound plan fails closed (returns None -> blocked/missing_authority).
+    assert service.automations.readiness_provider("unbound-plan", 1, now) is None
+
+    # Register a plan on the live ProductionDailyReadinessHost, seed independent primary + reference.
+    service.daily_readiness_host.register_plan("daily-plan", version=1)
+    reader_before, resolved_period = service.automations.readiness_provider("daily-plan", 1, now)
+    assert isinstance(reader_before, DailyReader)
+    assert resolved_period == period
+    assert reader_before.query(target_period=period, as_of=now).status == "pending"
+
+    captured = now - timedelta(seconds=5)
+    service.daily_readiness_host.seed_observation(
+        period=period,
+        source_role="primary",
+        value=3250.5,
+        revision="rev-2026-12-25",
+        upstream="baostock",
+        captured_at=captured,
+    )
+    service.daily_readiness_host.seed_observation(
+        period=period,
+        source_role="reference",
+        value=3250.5,
+        revision="rev-2026-12-25",
+        upstream="akshare",
+        captured_at=captured,
+    )
+    receipt = service.daily_readiness_host.issue(period)
+    assert receipt.conflicts == ()
+
+    reader_after, _ = service.automations.readiness_provider("daily-plan", 1, now)
+    check_at = datetime.now(UTC) + timedelta(seconds=1)
+    assert reader_after.query(target_period=period, as_of=check_at).status == "ready"
+    assert reader_after.reference_revision(receipt.validation_ref)
+
+    # Warehouse identity change advances generation automatically and invalidates prior readers.
+    service.datahub.warehouse.capture_identity = lambda: {
+        "id": "a" * 32,
+        "owner": "new",
+        "enabled": True,
+    }
+    assert reader_after.query(target_period=period, as_of=check_at).status == "blocked"

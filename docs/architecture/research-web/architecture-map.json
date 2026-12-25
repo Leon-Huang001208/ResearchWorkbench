@@ -311,7 +311,8 @@
         "app/research_web/analytics_catalog.py",
         "app/research_web/delivery_center.py",
         "app/research_web/analytics_splits.py",
-        "app/research_web/strategy_experiment_access.py"
+        "app/research_web/strategy_experiment_access.py",
+        "app/research_web/host_wiring.py"
       ],
       "documents": [
         "docs/architecture/research-web/01-system.md",
@@ -8299,9 +8300,23 @@
     },
     {
       "method": "GET",
+      "path": "/api/server/system/business",
+      "source": "app/research_web/multiuser/system_routes.py",
+      "declaredPath": "/business",
+      "prefix": "/api/server/system"
+    },
+    {
+      "method": "GET",
       "path": "/api/server/system/diagnostics",
       "source": "app/research_web/multiuser/system_routes.py",
       "declaredPath": "/diagnostics",
+      "prefix": "/api/server/system"
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/system/inventory",
+      "source": "app/research_web/multiuser/system_routes.py",
+      "declaredPath": "/inventory",
       "prefix": "/api/server/system"
     },
     {

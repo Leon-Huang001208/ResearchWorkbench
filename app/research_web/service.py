@@ -330,6 +330,7 @@ class ResearchService(ModelProfilesMixin):
         local_reader=None,
         local_sync=None,
         daily_readiness_resolver=None,
+        handoff_authority=None,
     ):
         self.client, self.store, self.owned = client, store, owned
         self.service_only = not getattr(
@@ -462,20 +463,48 @@ class ResearchService(ModelProfilesMixin):
         self.delivery_channels = DeliveryChannelStore(
             store, keyring_backend=delivery_keyring_backend
         )
-        readiness_provider = None
-        if daily_readiness_resolver is not None:
-            from .datahub.daily_host import daily_provider
-
-            readiness_provider = daily_provider(daily_readiness_resolver)
         from .automation.correction_window import production_window
+        from .datahub.daily_host import daily_provider
+        from .host_wiring import (
+            ProductionCorrectionHost,
+            ProductionDailyReadinessHost,
+            ProductionHandoffAuthority,
+        )
+
+        self.daily_readiness_host = ProductionDailyReadinessHost(self)
+        self.daily_host = self.daily_readiness_host.default_host
+        readiness_provider = daily_provider(
+            daily_readiness_resolver
+            if daily_readiness_resolver is not None
+            else self.daily_readiness_host.resolve
+        )
+        self.production_handoff = ProductionHandoffAuthority(self)
+        self.team_handoff = self.production_handoff.team_handoff
+        self.handoff_authority = (
+            handoff_authority if handoff_authority is not None else self.production_handoff
+        )
+        self.report_workflows.handoff_authority = self.handoff_authority
+        self.production_correction_host = ProductionCorrectionHost(self)
+        self.correction_registry = self.production_correction_host.registry
+        self.correction_windows = self.production_correction_host.windows
+        self.correction_resolver = self.production_correction_host.resolver
+        self.report_workflows.correction_windows = self.correction_windows
+        effective_report_authority = (
+            report_authority
+            if report_authority is not None
+            else self.production_correction_host.report_authority
+        )
 
         self.automations = AutomationService(
             store,
             research=self,
             channel_store=self.delivery_channels,
+            handoff_authority=self.handoff_authority,
             readiness_provider=readiness_provider,
             require_report_window=True,
-            correction_window=production_window(store, self.report_workflows, report_authority),
+            correction_window=production_window(
+                store, self.report_workflows, effective_report_authority
+            ),
             dispatcher=DeliveryDispatcher(transport=DeliveryTransport(self.delivery_channels)),
         )
         from .event_timeline.scheduler import CollectionScheduler

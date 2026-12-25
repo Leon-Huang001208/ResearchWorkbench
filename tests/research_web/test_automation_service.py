@@ -1679,3 +1679,299 @@ async def test_ordinary_unsent_revision(tmp_path, changed):
         assert (
             restored.list_runs()["items"][0]["delivery_failure_code"] == "delivery_target_changed"
         )
+
+
+def test_default_production_r34_correction_resolver_wiring(tmp_path, monkeypatch):
+    """ResearchService wires real CorrectionResolver/Registry/Lineage/Sealing on startup (R34)."""
+    import hashlib
+    import json
+    import time
+    from datetime import date, timedelta
+    from types import SimpleNamespace
+
+    from app.research_web import analytics_impact
+    from app.research_web.automation.correction_window import Binding, CorrectionWindow
+    from app.research_web.datahub.correction_evidence import TrustedCorrection
+    from app.research_web.datahub.correction_registry import CorrectionRegistry, source_id
+    from app.research_web.market_store import DatasetIdentity, Fact, RawOriginal, StoreScope
+    from app.research_web.report_workflows import correction_impact, delivery_window
+    from app.research_web.report_workflows.correction_scope import CorrectionResolver
+    from app.research_web.report_workflows.delivery_access import DeliveryLinks, Retention
+    from app.research_web.report_workflows.models import WorkflowError
+    from app.research_web.service import ResearchService
+
+    service = ResearchService(
+        SimpleNamespace(supports_embedded_execution=False),
+        Store(tmp_path / "prod-r34"),
+        owned=False,
+        local_sync=SimpleNamespace(),
+    )
+    service.report_owner_authorizer = lambda: {"id": "owner-1", "role": "admin", "enabled": True}
+    # Rebuild production correction host with deterministic owner id to verify default wiring.
+    assert isinstance(service.correction_registry, CorrectionRegistry)
+    assert isinstance(service.correction_windows, delivery_window.CorrectionWindows)
+    assert isinstance(service.correction_resolver, CorrectionResolver)
+    assert isinstance(service.automations.correction_window, CorrectionWindow)
+
+    # Set up finalized report with canonical JSON + pinned PDF artifact.
+    sid = "c" * 36
+    run_id = "a" * 32
+    exec_id = "exec-r34-1"
+    channel_id = "mail-ch"
+    now = time.time()
+    canonical_bytes = b'{"margin": 0.31}'
+    version_sha = hashlib.sha256(canonical_bytes).hexdigest()
+    pdf_bytes = b"%PDF-1.4\nMorning Brief\n"
+    pdf_sha = hashlib.sha256(pdf_bytes).hexdigest()
+    approval_binding = {
+        "canonical_sha256": version_sha,
+        "artifacts": [{"name": "morning.pdf", "sha256": pdf_sha}],
+    }
+    approval_digest = hashlib.sha256(
+        json.dumps(approval_binding, sort_keys=True, ensure_ascii=False, allow_nan=False).encode()
+    ).hexdigest()
+
+    service.store.data["sessions"][sid] = {"id": sid}
+    out_dir = service.store.directory(sid) / "outputs"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "research-report.json").write_bytes(canonical_bytes)
+    (out_dir / "morning.pdf").write_bytes(pdf_bytes)
+
+    catalog = service.report_workflows.catalog
+    with catalog._exclusive():
+        catalog.data["runs"][run_id] = {
+            "id": run_id,
+            "session_id": sid,
+            "owner_id": "owner-1",
+            "trigger": "automation",
+            "workflow_id": "morning-brief",
+            "version": 1,
+            "status": "completed",
+            "execution_mode": "native",
+            "execution_purpose": "formal",
+            "finalization_status": "finalized",
+            "finalization_binding": approval_binding,
+            "artifacts": [{"name": "morning.pdf", "sha256": pdf_sha, "valid": True}],
+            "collaboration": {
+                "grants": [
+                    {
+                        "id": "grant-b",
+                        "principal_type": "user",
+                        "principal_id": "reader-b",
+                        "status": "active",
+                        "resource_scope": "customer_pdf",
+                        "version_mode": "pinned_version",
+                        "filename": "morning.pdf",
+                        "pinned_revision": pdf_sha,
+                        "actions": ["read", "download"],
+                    }
+                ]
+            },
+        }
+        catalog._save()
+
+    service.store.data["automation_runs"][exec_id] = {
+        "id": exec_id,
+        "automation_id": "auto-r34",
+        "definition_version": 1,
+        "definition_snapshot": {
+            "target": {"kind": "report_workflow", "id": "morning-brief", "version": 1}
+        },
+        "research_status": "completed",
+        "report_run_id": run_id,
+        "session_id": sid,
+        "delivery_targets": {channel_id: "rev-ch-1"},
+        "delivery_receipts": {},
+    }
+    service.store.save()
+
+    host = service.production_correction_host
+    actor = host.report_authority.actor
+    # Align owner_id with the resolved default actor.
+    with catalog._exclusive():
+        catalog.data["runs"][run_id]["owner_id"] = actor
+        catalog._save()
+    service.report_owner_authorizer = lambda: {"id": actor, "role": "admin", "enabled": True}
+
+    binding = Binding(
+        principal_id=actor,
+        run_id=run_id,
+        version_sha256=version_sha,
+        approval_digest=approval_digest,
+        account=host.account,
+        execution_id=exec_id,
+        target_id="tgt-c",
+        channel_id=channel_id,
+        revision="rev-ch-1",
+        opens_at=now - 60,
+        closes_at=now + 300,
+        expires_at=now + 900,
+        grace_until=now + 600,
+        required="accepted",
+    )
+    host.register_binding(binding)
+
+    # Issue a controlled link for reader-b BEFORE the correction arrives.
+    monkeypatch.setattr(service.report_workflows.runtime, "public_run", lambda r: dict(r))
+    links = DeliveryLinks(
+        service.report_workflows,
+        lambda _r, _p, _f: Retention(original=now + 3600, summary=now + 3600, audit=now + 3600),
+    )
+    token = links.issue(run_id, "grant-b", "reader-b", now + 1800)
+    assert links.download(token, "reader-b") == pdf_bytes
+
+    # Seed old (31%) and corrected (13%) DataHub facts plus an unrelated FX fact.
+    scope = StoreScope(actor, "personal-research-v1", "wind", "d" * 64)
+    ds_margin = DatasetIdentity(
+        "fundamentals",
+        "600519.SH",
+        "CN",
+        "quarterly",
+        "ratio",
+        "none",
+        "raw",
+        "e" * 64,
+        ("gross_margin",),
+    )
+    ds_fx = DatasetIdentity(
+        "macro", "USDCNY", "CN", "daily", "rate", "none", "raw", "f" * 64, ("fx",)
+    )
+    t0 = datetime.now(UTC) - timedelta(minutes=10)
+    t1 = datetime.now(UTC) - timedelta(minutes=5)
+    raw_old = RawOriginal(b"margin=0.31")
+    raw_new = RawOriginal(b"margin=0.13")
+    raw_fx = RawOriginal(b"usdcny=7.20")
+    old_rec = host.register_fact(
+        scope,
+        ds_margin,
+        Fact("gross_margin", date(2026, 9, 30), "quarterly", "0.31", t0, t0, "v1", raw_old.sha256),
+        raw_old,
+        t0,
+    )
+    new_rec = host.register_fact(
+        scope,
+        ds_margin,
+        Fact("gross_margin", date(2026, 9, 30), "quarterly", "0.13", t1, t1, "v2", raw_new.sha256),
+        raw_new,
+        t1,
+    )
+    fx_rec = host.register_fact(
+        scope,
+        ds_fx,
+        Fact("fx", date(2026, 12, 24), "daily", "7.20", t0, t0, "fx-v1", raw_fx.sha256),
+        raw_fx,
+        t0,
+    )
+    corr_event = TrustedCorrection("corr-gm-1", old_rec, new_rec, t1)
+    host.register_correction(scope, corr_event)
+    corrected_sid = source_id(old_rec)
+
+    # Case 1: Direct citation hit -> Automation pauses (hold) AND controlled link is sealed (403).
+    cit_store = correction_impact._load_store(service.report_workflows)
+    cit_store.setdefault("citations", {})[run_id] = [
+        {
+            "citation_id": "cit-gm",
+            "source_kind": "datahub",
+            "source_id": corrected_sid,
+            "source_version": "v1",
+            "target_kind": "table",
+        }
+    ]
+    correction_impact._save_store(service.report_workflows, cit_store)
+    host.bind_citation_record(run_id, "cit-gm", old_rec)
+
+    observed = host.observe_correction(
+        run_id,
+        "corr-gm-1",
+        source_kind="datahub",
+        source_id=corrected_sid,
+        old_version="v1",
+    )
+    assert pdf_sha in observed["sealed_revisions"]
+    assert service.automations.correction_window.check(exec_id, channel_id)["action"] == "hold"
+    with pytest.raises(WorkflowError) as sealed_err:
+        links.download(token, "reader-b")
+    assert sealed_err.value.code == "delivery_link_unavailable"
+
+    # Case 2: Derived Analytics lineage hit -> still holds via analytics_impact.citation_lineage.
+    cit_store["citations"][run_id] = [
+        {
+            "citation_id": "cit-derived",
+            "source_kind": "analytics",
+            "source_id": "score-1",
+            "source_version": "s1",
+            "target_kind": "chart",
+        }
+    ]
+    correction_impact._save_store(service.report_workflows, cit_store)
+    ctx = analytics_impact.CalculationContext("personal", t1, "cn", snapshot="snap-1")
+    root_in = analytics_impact.BoundInput(
+        analytics_impact.Dependency(
+            ctx, analytics_impact.CalculationKey("600519.SH", "2026Q3", "score", "v1", "pit")
+        ),
+        ("analytics", "score-1", "s1"),
+    )
+    leaf_in = analytics_impact.BoundInput(
+        analytics_impact.Dependency(
+            ctx, analytics_impact.CalculationKey("600519.SH", "2026Q3", "margin", "v1", "pit")
+        ),
+        ("datahub", corrected_sid, "v1"),
+    )
+    host.bind_citation_lineage(
+        run_id,
+        "cit-derived",
+        root_in,
+        {
+            root_in: analytics_impact.InputProof((leaf_in,), complete=True, leaf=False),
+            leaf_in: analytics_impact.InputProof((), complete=True, leaf=True),
+        },
+        ctx,
+    )
+    assert service.automations.correction_window.check(exec_id, channel_id)["action"] == "hold"
+
+    # Case 3: Unverified Knowledge citation fails closed -> hold.
+    cit_store["citations"][run_id] = [
+        {
+            "citation_id": "cit-kb",
+            "source_kind": "knowledge_evidence",
+            "source_id": "a" * 64 + ":" + "b" * 64,
+            "source_version": "k1",
+            "target_kind": "paragraph",
+        }
+    ]
+    correction_impact._save_store(service.report_workflows, cit_store)
+    assert service.automations.correction_window.check(exec_id, channel_id)["action"] == "hold"
+
+    # Case 4: Proven unrelated citation (FX only) -> auto-resume ("eligible") when approval active & within window!
+    cit_store["citations"][run_id] = [
+        {
+            "citation_id": "cit-fx",
+            "source_kind": "datahub",
+            "source_id": source_id(fx_rec),
+            "source_version": "fx-v1",
+            "target_kind": "paragraph",
+        }
+    ]
+    correction_impact._save_store(service.report_workflows, cit_store)
+    host.bind_citation_record(run_id, "cit-fx", fx_rec)
+    assert service.automations.correction_window.check(exec_id, channel_id)["action"] == "eligible"
+
+    # Reviewing controlled link as "minor" moves it from sealed to notice-readable.
+    state_after, seq_after = service.correction_windows.review_window(
+        run_id, pdf_sha, "corr-gm-1", impact="minor", basis="仅排版脚注更正", expected_sequence=1
+    )
+    assert state_after == "notice"
+    banner, notice_seq = links.notice(token, "reader-b")
+    assert banner == delivery_window.NOTICE and notice_seq == seq_after
+    assert links.download(token, "reader-b", shown_sequence=notice_seq) == pdf_bytes
+
+    # Case 5: Grace-window expiry & approval revocation -> "manual" (never auto-extending).
+    expired_binding = binding.model_copy(
+        update={"opens_at": now - 900, "closes_at": now - 300, "grace_until": now - 60}
+    )
+    host.register_binding(expired_binding)
+    assert service.automations.correction_window.check(exec_id, channel_id)["action"] == "manual"
+
+    host.register_binding(binding)
+    host.set_approval_revoked(approval_digest, True)
+    assert service.automations.correction_window.check(exec_id, channel_id)["action"] == "manual"
