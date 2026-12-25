@@ -49,6 +49,7 @@ __all__ = [
     "REPORT_DRAFT_STORAGE_KEY",
     "SETTINGS_KNOWLEDGE_ROUTE",
     "FinGPTLinkageService",
+    "dispatch_completion_notification",
 ]
 
 
@@ -940,3 +941,262 @@ class FinGPTLinkageService:
             "storage_key": AUTOMATION_PREFILL_STORAGE_KEY,
             "target_route": AUTOMATION_PREFILL_ROUTE,
         }
+
+    @staticmethod
+    async def dispatch_completion_notification(
+        research_service: Any,
+        *,
+        session_id: str,
+        title: str,
+        summary: str = "",
+        status: str = "completed",
+        channel_ids: list[str] | tuple[str, ...] = (),
+        harness_name: str = "",
+        model: str = "",
+        transport_factory: Callable[[Any], Any] | None = None,
+    ) -> dict[str, Any]:
+        """Explicit opt-in session completion notification delegating to module-level dispatcher."""
+        return await dispatch_completion_notification(
+            research_service,
+            session_id=session_id,
+            title=title,
+            summary=summary,
+            status=status,
+            channel_ids=channel_ids,
+            harness_name=harness_name,
+            model=model,
+            transport_factory=transport_factory,
+        )
+
+
+_COMPLETION_STATUS_LABELS: dict[str, str] = {
+    "completed": "已完成",
+    "failed": "执行失败",
+    "error": "执行失败",
+    "stopped": "已中断",
+    "interrupted": "已中断",
+}
+
+
+async def dispatch_completion_notification(
+    research_service: Any,
+    *,
+    session_id: str,
+    title: str,
+    summary: str = "",
+    status: str = "completed",
+    channel_ids: list[str] | tuple[str, ...] = (),
+    harness_name: str = "",
+    model: str = "",
+    transport_factory: Callable[[Any], Any] | None = None,
+) -> dict[str, Any]:
+    """Dispatch explicit opt-in completion notification to Delivery channels without ever raising."""
+    unique_ids = list(
+        dict.fromkeys(str(cid).strip() for cid in (channel_ids or ()) if str(cid).strip())
+    )[:10]
+    clean_sid = str(session_id or "").strip()
+    session_url = f"#/fingpt?view=ask&session={clean_sid}&harness=1"
+    if not unique_ids:
+        return {
+            "ok": False,
+            "skipped": True,
+            "reason": "no_channels",
+            "session_id": clean_sid,
+            "session_url": session_url,
+            "sent": 0,
+            "total": 0,
+            "results": [],
+        }
+
+    automations = getattr(research_service, "automations", None) if research_service else None
+    channel_store = (
+        getattr(automations, "channels", None) or getattr(automations, "channel_store", None)
+        if automations is not None
+        else None
+    )
+    if channel_store is None:
+        log.warning(
+            "fingpt_completion_notify_channels_unavailable",
+            session_id=clean_sid,
+            channel_count=len(unique_ids),
+        )
+        return {
+            "ok": False,
+            "skipped": True,
+            "reason": "delivery_channels_unavailable",
+            "session_id": clean_sid,
+            "session_url": session_url,
+            "sent": 0,
+            "total": 0,
+            "results": [],
+        }
+
+    try:
+        transport = (
+            transport_factory(channel_store)
+            if transport_factory is not None
+            else DeliveryTransport(channel_store)
+        )
+    except Exception as exc:  # noqa: BLE001 - never raise into turn runner
+        log.warning(
+            "fingpt_completion_notify_transport_init_failed",
+            session_id=clean_sid,
+            error_type=type(exc).__name__,
+        )
+        return {
+            "ok": False,
+            "skipped": True,
+            "reason": "delivery_transport_unavailable",
+            "session_id": clean_sid,
+            "session_url": session_url,
+            "sent": 0,
+            "total": 0,
+            "results": [],
+        }
+
+    now = time.time()
+    sent_at_iso = _utc_iso(now)
+    clean_title = str(title or "FinGPT 研究任务").strip()[:120] or "FinGPT 研究任务"
+    norm_status = str(status or "completed").strip().lower() or "completed"
+    status_label = _COMPLETION_STATUS_LABELS.get(norm_status, "已结束")
+    concise_summary = (
+        _build_summary(summary, max_len=600) or f"研究任务「{clean_title}」{status_label}。"
+    )
+    clean_harness = str(harness_name or "").strip()[:80]
+    clean_model = str(model or "").strip()[:120]
+    engine_line = (
+        f"\n底座：{clean_harness}" + (f" / {clean_model}" if clean_model else "")
+        if clean_harness or clean_model
+        else ""
+    )
+
+    event: dict[str, Any] = {
+        "event_id": f"fingpt-done-{uuid.uuid4().hex}",
+        "event_type": (
+            "fingpt.session.completed" if norm_status == "completed" else "fingpt.session.finished"
+        ),
+        "status": norm_status,
+        "source": "fingpt_harness",
+        "session_id": clean_sid,
+        "title": clean_title,
+        "summary": (
+            f"【FinGPT 研究{status_label}】{clean_title}\n"
+            f"{concise_summary}{engine_line}\n"
+            f"查看详情：{session_url}"
+        ),
+        "session_url": session_url,
+        "harness_name": clean_harness,
+        "model": clean_model,
+        "sent_at": sent_at_iso,
+    }
+
+    results: list[dict[str, Any]] = []
+    for cid in unique_ids:
+        try:
+            channel = channel_store.get(cid)
+        except (StoreError, AutomationError) as exc:
+            results.append(
+                {
+                    "channel_id": cid,
+                    "channel_name": "",
+                    "kind": "",
+                    "status": "failed",
+                    "error_code": exc.code or "delivery_channel_not_found",
+                }
+            )
+            continue
+        except Exception as exc:  # noqa: BLE001 - never raise into turn runner
+            log.warning(
+                "fingpt_completion_notify_channel_lookup_failed",
+                session_id=clean_sid,
+                error_type=type(exc).__name__,
+            )
+            results.append(
+                {
+                    "channel_id": cid,
+                    "channel_name": "",
+                    "kind": "",
+                    "status": "failed",
+                    "error_code": "delivery_channel_lookup_failed",
+                }
+            )
+            continue
+
+        ch_name = str(channel.get("name") or cid)
+        ch_kind = str(channel.get("kind") or "")
+        if not channel.get("enabled", True):
+            results.append(
+                {
+                    "channel_id": cid,
+                    "channel_name": ch_name,
+                    "kind": ch_kind,
+                    "status": "failed",
+                    "error_code": "delivery_channel_disabled",
+                }
+            )
+            continue
+
+        try:
+            await transport(channel, event)
+            results.append(
+                {
+                    "channel_id": cid,
+                    "channel_name": ch_name,
+                    "kind": ch_kind,
+                    "status": "sent",
+                    "error_code": None,
+                }
+            )
+        except (StoreError, AutomationError) as exc:
+            log.warning(
+                "fingpt_completion_notify_channel_failed",
+                session_id=clean_sid,
+                channel_kind=ch_kind,
+                error_code=exc.code,
+            )
+            results.append(
+                {
+                    "channel_id": cid,
+                    "channel_name": ch_name,
+                    "kind": ch_kind,
+                    "status": "failed",
+                    "error_code": exc.code or "delivery_failed",
+                }
+            )
+        except Exception as exc:  # noqa: BLE001 - redact raw transport details & never raise
+            log.warning(
+                "fingpt_completion_notify_channel_failed",
+                session_id=clean_sid,
+                channel_kind=ch_kind,
+                error_type=type(exc).__name__,
+            )
+            results.append(
+                {
+                    "channel_id": cid,
+                    "channel_name": ch_name,
+                    "kind": ch_kind,
+                    "status": "failed",
+                    "error_code": "delivery_failed",
+                }
+            )
+
+    sent_count = sum(1 for item in results if item["status"] == "sent")
+    all_ok = bool(results) and sent_count == len(results)
+    log.info(
+        "fingpt_completion_notify_finished",
+        session_id=clean_sid,
+        status=norm_status,
+        ok=all_ok,
+        sent=sent_count,
+        total=len(results),
+    )
+    return {
+        "ok": all_ok,
+        "skipped": False,
+        "session_id": clean_sid,
+        "session_url": session_url,
+        "sent": sent_count,
+        "total": len(results),
+        "results": results,
+        "sent_at": now,
+    }
