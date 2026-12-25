@@ -494,7 +494,7 @@
 .fg-terminal[data-home=false] .fg-head .rwb-button { margin-left:auto; }
 .fg-terminal[data-home=false] .fg-input { padding:var(--space-2-5); }
 #app .app-shell #main .fg-input #fingpt-question:focus { outline:none; box-shadow:none; }
-.fg-user { background:var(--action); color:var(--on-action); max-width:88%; padding:var(--space-2-5) var(--space-4); font-size:var(--text-md); }
+.fg-user { display:block; background:var(--action); color:var(--on-action); max-width:min(88%, 100%); word-break:break-word; padding:var(--space-2-5) var(--space-4); font-size:var(--text-md); }
 .fg-main .fg-feed { padding:var(--space-5) 0; }
 .fg-trail,.fg-assistant,.fg-recording {
   min-width:0; font-size:var(--text-md); line-height:var(--leading-relaxed); margin-bottom:var(--space-6);
@@ -569,9 +569,12 @@
 .fg-desk-title { flex-wrap:nowrap; }
 .fg-terminal[data-home=false] .fg-compose { padding-top:var(--space-3); }
 .fg-source-body strong { font-size:var(--text-sm); font-weight:var(--weight-normal); line-height:1.5; }
-.fg-report { margin:var(--space-2-5) 0; }
-.fg-report header { padding-block:var(--space-2); flex-wrap:wrap; }
-.fg-report header strong { flex:1; }
+.fg-report { margin:var(--space-2-5) 0; min-width:0; }
+.fg-report > header { padding-block:var(--space-2); flex-wrap:nowrap; align-items:center; gap:var(--space-2); min-width:0; }
+.fg-report > header > .ui-icon { flex:none; }
+.fg-report > header strong { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.fg-report > header small,
+.fg-report > header .rwb-button { flex:none; white-space:nowrap; }
 .fg-report .fg-body table { font-size:var(--text-sm); }
 @media (max-width:74rem) {
   .fg-main .fg-controls { flex-wrap:wrap; }
@@ -696,15 +699,6 @@
   border-color:color-mix(in srgb,var(--text) 16%,transparent);
 }
 :root[data-theme=light] .fg-terminal[data-layout=dock] #fingpt-question { min-height:var(--space-10); }
-:root[data-theme=light] #app .app-shell #main .fg-terminal[data-layout=dock] .fg-bar > .rwb-button:last-child {
-  border-radius:var(--radius-pill); background:var(--text); color:var(--surface);
-}
-:root[data-theme=light] #app .app-shell #main .fg-terminal[data-layout=dock] .fg-bar > .rwb-button:last-child:disabled {
-  background:color-mix(in srgb,var(--text) 12%,var(--surface)); color:var(--muted); opacity:1;
-}
-:root[data-theme=light] #app .app-shell #main .fg-terminal[data-layout=dock] .fg-bar > .rwb-button:last-child:enabled:hover {
-  background:color-mix(in srgb,var(--text) 85%,var(--surface));
-}
 .fg-terminal[data-layout=dock] .fg-bar { border:0; padding-top:var(--space-1); }
 #app .app-shell #main .fg-terminal[data-layout=dock] .fg-model { margin-inline-start:auto; }
 .fg-terminal[data-layout=dock] .fg-bar > .rwb-button:last-child { margin:0; }
@@ -4485,6 +4479,14 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.fg-bg-complete-link > strong {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.fg-bg-complete-banner > .ui-icon,
+.fg-bg-complete-banner > .rwb-button {
+  flex-shrink: 0;
+}
 
 /* 8. Session Inspector Completion Notification Row */
 .fg-inspector-row-notify {
@@ -5201,19 +5203,31 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   display: inline;
   white-space: pre-wrap;
 }
-/* High-contrast inline token restoration inside sent user bubbles (.fg-user) */
+/* Translucent high-contrast inline token restoration inside sent user bubbles (.fg-user) */
 .fg-user .fg-inline-token {
-  padding: 1px var(--space-1-5);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  padding: 1px var(--space-1);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--on-action) 10%, transparent);
+}
+.fg-user .fg-inline-token--skill {
+  color: var(--fg-user-token-skill);
+}
+.fg-user .fg-inline-token--ticker {
+  color: var(--fg-user-token-ticker);
+}
+.fg-user .fg-inline-token--asof {
+  color: var(--fg-user-token-asof);
+}
+.fg-user .fg-inline-token--plan {
+  color: var(--fg-user-token-plan);
 }
 .fg-user .fg-inline-token--file,
 .fg-user .fg-inline-token--knowledge,
 .fg-user .fg-inline-token--report {
-  color: var(--text);
+  color: var(--on-action);
 }
-:root[data-theme='dark'] .fg-user .fg-inline-token {
-  background: color-mix(in srgb, var(--canvas) 88%, transparent);
+.fg-user .fg-inline-token-code {
+  opacity: 0.85;
 }
 
 .fg-asof-inline-error {
@@ -5313,23 +5327,37 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
     transform var(--duration-fast) var(--ease-standard);
 }
 #app .app-shell #main .fg-terminal .fg-bar > .fg-send-btn.rwb-button[data-send-state='ready'],
-#app .app-shell #main .fg-terminal .fg-bar > .fg-send-btn.rwb-button[data-send-state='queue'] {
+#app .app-shell #main .fg-terminal .fg-bar > .fg-send-btn.rwb-button[data-send-state='queue'],
+:root[data-theme='light'] #app .app-shell #main .fg-terminal[data-layout='dock'] .fg-bar > .fg-send-btn.rwb-button[data-send-state='ready'],
+:root[data-theme='light'] #app .app-shell #main .fg-terminal[data-layout='dock'] .fg-bar > .fg-send-btn.rwb-button[data-send-state='queue'],
+:root[data-theme='dark'] #app .app-shell #main .fg-terminal[data-layout='dock'] .fg-bar > .fg-send-btn.rwb-button[data-send-state='ready'],
+:root[data-theme='dark'] #app .app-shell #main .fg-terminal[data-layout='dock'] .fg-bar > .fg-send-btn.rwb-button[data-send-state='queue'] {
   background: var(--fg-send-bg);
   color: var(--fg-send-fg);
   border: 1px solid transparent;
 }
 #app .app-shell #main .fg-terminal .fg-bar > .fg-send-btn.rwb-button[data-send-state='ready']:hover:not(:disabled),
-#app .app-shell #main .fg-terminal .fg-bar > .fg-send-btn.rwb-button[data-send-state='queue']:hover:not(:disabled) {
+#app .app-shell #main .fg-terminal .fg-bar > .fg-send-btn.rwb-button[data-send-state='queue']:hover:not(:disabled),
+:root[data-theme='light'] #app .app-shell #main .fg-terminal[data-layout='dock'] .fg-bar > .fg-send-btn.rwb-button[data-send-state='ready']:hover:not(:disabled),
+:root[data-theme='light'] #app .app-shell #main .fg-terminal[data-layout='dock'] .fg-bar > .fg-send-btn.rwb-button[data-send-state='queue']:hover:not(:disabled),
+:root[data-theme='dark'] #app .app-shell #main .fg-terminal[data-layout='dock'] .fg-bar > .fg-send-btn.rwb-button[data-send-state='ready']:hover:not(:disabled),
+:root[data-theme='dark'] #app .app-shell #main .fg-terminal[data-layout='dock'] .fg-bar > .fg-send-btn.rwb-button[data-send-state='queue']:hover:not(:disabled) {
   background: var(--fg-send-hover);
 }
 #app .app-shell #main .fg-terminal .fg-bar > .fg-send-btn.rwb-button[data-send-state='empty'],
-#app .app-shell #main .fg-terminal .fg-bar > .fg-send-btn.rwb-button[data-send-state='empty']:disabled {
+#app .app-shell #main .fg-terminal .fg-bar > .fg-send-btn.rwb-button[data-send-state='empty']:disabled,
+:root[data-theme='light'] #app .app-shell #main .fg-terminal[data-layout='dock'] .fg-bar > .fg-send-btn.rwb-button[data-send-state='empty'],
+:root[data-theme='light'] #app .app-shell #main .fg-terminal[data-layout='dock'] .fg-bar > .fg-send-btn.rwb-button[data-send-state='empty']:disabled,
+:root[data-theme='dark'] #app .app-shell #main .fg-terminal[data-layout='dock'] .fg-bar > .fg-send-btn.rwb-button[data-send-state='empty'],
+:root[data-theme='dark'] #app .app-shell #main .fg-terminal[data-layout='dock'] .fg-bar > .fg-send-btn.rwb-button[data-send-state='empty']:disabled {
   background: var(--fg-send-empty-bg);
   color: var(--fg-send-empty-fg);
   border: 1px solid var(--fg-send-empty-border);
   opacity: 1;
 }
-#app .app-shell #main .fg-terminal .fg-bar > .fg-send-btn.rwb-button[data-send-state='stop'] {
+#app .app-shell #main .fg-terminal .fg-bar > .fg-send-btn.rwb-button[data-send-state='stop'],
+:root[data-theme='light'] #app .app-shell #main .fg-terminal[data-layout='dock'] .fg-bar > .fg-send-btn.rwb-button[data-send-state='stop'],
+:root[data-theme='dark'] #app .app-shell #main .fg-terminal[data-layout='dock'] .fg-bar > .fg-send-btn.rwb-button[data-send-state='stop'] {
   background: var(--fg-send-stop-bg);
   color: var(--fg-send-stop-fg);
   border: 1px solid transparent;

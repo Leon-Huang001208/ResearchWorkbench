@@ -3328,7 +3328,7 @@ export function FinGPTTerminal(p:FormProps) {
       !record && ['blocked','cancelled','failed','interrupted','incomplete'].includes(t.status);
     const blocked=streaming || incomplete;
     return <section className="fg-report">
-      <header className="fg-row"><ShellIcon name="document"/><strong>{title}</strong>
+      <header className="fg-row"><ShellIcon name="document"/><strong data-tooltip={title}>{title}</strong>
         <small>{incomplete?'未完成的草稿':blocked?'撰写中':'最终报告'}</small>
         <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>setFull({report,roundId:round?.id})}><ShellIcon name="maximize"/>全屏</Button>
         <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>download(new Blob([text],{type:'text/markdown;charset=utf-8'}),exportName(report)+'.md')}><ShellIcon name="download"/>Markdown</Button>
