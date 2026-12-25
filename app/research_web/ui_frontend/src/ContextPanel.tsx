@@ -376,7 +376,7 @@ export function ContextPanel({
           const pickerActive = study?.harnessPickerData?.active;
           const activeHarnessId = lastMeta?.harnessId || (pickerActive?.kind === 'external_harness' ? pickerActive.harnessId : '') || '';
           const activeHarnessName = cleanHarnessDisplayName(
-            lastMeta?.harnessName || (pickerActive?.kind === 'external_harness' ? pickerActive.harnessName : '') || (terminal.sessionFamily === 'builtin' ? '过渡内置' : ''),
+            lastMeta?.harnessName || (pickerActive?.kind === 'external_harness' ? pickerActive.harnessName : '') || '',
           );
           const activeModelLabel = lastMeta?.model || (pickerActive?.kind === 'external_harness' ? pickerActive.modelLabel : '') || study?.sessionModel || cleanHarnessDisplayName(terminal.model) || '未选择';
           const activeEffort = lastMeta?.reasoningEffort || (pickerActive?.kind === 'external_harness' ? pickerActive.reasoningLabel : '') || '';

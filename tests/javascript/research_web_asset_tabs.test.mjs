@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isNativeFinGPTEntry } from '../../app/research_web/ui/qa-navigation.mjs';
+import { isNativeFinGPTEntry } from '../../app/research_web/ui/fingpt-workspace.mjs';
 import { readFile } from 'node:fs/promises';
 import * as workspace from '../../app/research_web/ui/asset-workspace.mjs';
 import * as navigation from '../../app/research_web/ui/asset-navigation.mjs';

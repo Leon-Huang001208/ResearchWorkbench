@@ -3,7 +3,7 @@
  */
 import { renderProjectEditor } from './conversation-navigation.mjs';
 import { projectMenuPosition, renderSessionMenu, sessionMenuPosition } from './conversation-menus.mjs';
-import { researchSessionPage } from './qa-navigation.mjs';
+import { researchSessionPage } from './core.mjs';
 import {
   documentCreationPayload,
   documentEditValue,

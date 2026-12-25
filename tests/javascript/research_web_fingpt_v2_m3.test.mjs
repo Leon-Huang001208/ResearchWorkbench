@@ -405,7 +405,7 @@ function sampleHarnesses() {
   return {
     allowed: true,
     access_allowed: true,
-    legacy_engines_enabled: true,
+    legacy_engines_enabled: false,
     preference: {
       harness_id: 'builtin-codex',
       model: 'gpt-5.4',

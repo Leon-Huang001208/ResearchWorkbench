@@ -1,15 +1,13 @@
 /** FinGPT uses the same authenticated API as the rest of the workbench. */
 import { executeDataTool } from './datahub-client.mjs';
-import { isRunning, sessionHash, terminalEngineFor } from './core.mjs';
-import { deskHealthReady } from './qa-mount.mjs';
+import { isRunning, sessionHash } from './core.mjs';
 import {
-  BUILTIN_TO_EXTERNAL_TOOLTIP,
-  EXTERNAL_TO_BUILTIN_TOOLTIP,
   applyHarnessEvent,
   cleanHarnessDisplayName,
   createFingptM2Client,
   createFingptM3Client,
   harnessesAuthorized,
+  isHarnessAllowedForFinGPT,
   normalizeCollaborationPayload,
   projectHarnessSession,
   resolveSessionFamily,
@@ -161,125 +159,19 @@ export function actionTrail(detail,tools,sources) {
   return sorted;
 }
 
-// Fold each AlphaDesk turn independently. S1 belongs to that turn, not the
-// current ordering of the session's dataset list.
-export function projectDesk(detail,tools,feedback) {
-  const messages=[], steps=[], turns=[];
-  let turn;
-  const byDataset=new Map(list(detail.datasets).map(d=>[d.dataset_id,d]));
-  function addSources(rows){
-    for(const row of list(rows)){
-      if(!/^S[1-9]\d*$/.test(row.id)||turn.sources.some(s=>s.id===row.id))continue;
-      const did=row.evidence_id?.startsWith('dataset:')?row.evidence_id.slice(8):undefined;
-      const ds=byDataset.get(did);
-      turn.sources.push({...row,datasetId:ds?.dataset_id, provider:row.provider || ds?.provider,
-        asof:row.asof || ds?.as_of || ds?.retrieved_at, count:ds?.row_count, cached:ds?.cache_hit,
-        channel:ds?.source==='ext_alphadesk'?'AlphaDesk 补充':ds?'DataHub':'参考资料'});
-    }
-  }
-  for(const e of list(detail.qa_events)) {
-    const a=e.data || {},value=a.content,subId=String(a.sub_id || '');
-    if(e.event==='question'){
-      turn={id:e.seq,mode:a.mode,plan:[],notes:[],sources:[],steps:[],answer:'',suggestions:[],stage:'准备研究',skill:'',status:'running'};
-      turns.push(turn);
-      messages.push({id:'user-'+e.seq,seq:e.seq,role:'user',text:label(value),turn});
-      continue;
-    }
-    if(!turn)continue;
-    const put=(item)=>{const step={seq:e.seq,subId,status:'completed',...item};steps.push(step);turn.steps.push(step);};
-    if(e.event==='_qa')turn.answer+=label(value);
-    if(e.event==='error')turn.error=label(a.message);
-    if(e.event==='step_start'){
-      turn.stage=label(value);
-      const entry=turn.plan.find(x=>x.subId===subId);
-      if(entry && a.id==='sub_question_start')entry.status='in_progress';
-    }
-    if(e.event==='tool_call'){
-      const name=a.tool_name;
-      const readable=tools.find(t=>t.id===name)?.name?.split(' · ')[0] || name;
-      put({kind:'tool',callId:a.tool_call_id,name,title:readable,group:a.group,args:JSON.stringify(a.args||{}),status:'running'});
-    }
-    if(e.event==='tool_call_result'){
-      addSources(a.sources);
-      const entry=turn.steps.find(x=>x.callId===a.tool_call_id);
-      if(entry)Object.assign(entry,{endSeq:e.seq,status:a.ok?'completed':'failed',ms:a.ms,detail:a.summary,
-        sourceIds:list(a.source_ids),reason:a.ok?'':({desk_asset_ambiguous:'名称无法匹配',data_row_too_large:'单条数据过大',data_empty:'无匹配记录',
-          timeout:'超时',deadline:'超时',provider_timeout:'超时',data_query_deadline:'超时',
-          provider_busy:'数据源繁忙',vendor_busy:'数据源繁忙',datahub_busy:'数据源繁忙',vendor_unreachable:'数据源连接失败',
-          data_source_unavailable:'来源不可用',data_capability_unavailable:'暂不可用',data_pit_unavailable:'无该时点数据',
-          qa_tool_budget_exhausted:'本轮调用已达上限',qa_tool_rejected:'请求被拒'})[a.code] || '缺少可用结果'});
-    }
-    if(e.event==='answer_source')addSources(value);
-    if(e.event==='update')switch(a.id){
-      case '_qa_retract':turn.answer='';break;
-      case 'phase_gap':put({kind:'review',status:'failed',title:label(value)});break;
-      case 'skill':turn.skill=value.name;put({kind:'file',title:'研究技能 · '+value.name});break;
-      case 'calculation':put({kind:'file',title:'计算组合绩效',detail:JSON.stringify(value,null,2)});break;
-      case 'intro':put({kind:'summary',title:'研究计划',detail:label(value)});break;
-      case 'plans':
-      case 'sub_question_list':turn.plan=list(value).map(item=>({subId:String(item.id),title:item.question,status:'pending'}));break;
-      case 'sub_question_start':{const item=turn.plan.find(x=>x.subId===subId);if(item)item.status='in_progress';break;}
-      case 'sub_question_done':{
-        const item=turn.plan.find(x=>x.subId===subId);
-        if(item)item.status='completed';
-        if(!turn.notes.some(n=>n.subId===subId)){
-          turn.notes.push({seq:e.seq,subId,title:item?.title || '研究笔记',body:label(value)});
-          put({kind:'note',title:item?.title || '研究笔记',detail:label(value)});
-        }break;
-      }
-      case 'work_note':turn.notes.push({seq:e.seq,subId,title:value.title,body:value.body});put({kind:'note',title:value.title,detail:value.body});break;
-      case 'file_op':{
-        const name=label(value?.name);
-        const title=/^todo-\d+\.md$/.test(name)?'todo.md':
-          /^研究笔记-\d+\.md$/.test(name)?(turn.plan.find(x=>x.subId===subId)?.title.split(/[：:，,（(。]/)[0]?.slice(0,18) || '研究笔记')+'.md':name;
-        put({kind:'file',title:(value?.op==='create'?'新建 ':'更新 ')+title,detail:name});
-        break;
-      }
-      case 'report_writing_plan':put({kind:'review',title:'写作计划',detail:list(value.sections).map(s=>s.title).join(' / ')});break;
-      case 'reflection':put({kind:'review',title:value?.sufficient?'复核通过':'复核发现待补充项',detail:list(value?.gaps).join('\n')});break;
-      case 'progress':turn.pct=value?.pct;turn.stage=label(value?.text);break;
-      case 'summary':put({kind:'summary',title:'研究小结',detail:label(value)});break;
-      case 'suggestions':turn.suggestions=list(value);break;
-      case '_final':turn.duration=value?.elapsed_ms;break;
-    }
-    if(e.event==='task_end')turn.status=a.status;
-  }
-  for(let i=turns.length-1;i>=0;i--){
-    const current=turns[i];
-    if(current.status==='running' && (i<turns.length-1 || (detail.status && !isRunning(detail.status) && !detail.can_cancel))){
-      current.status='interrupted';
-    }
-    if(current.status!=='running'){
-      for(const step of current.steps)if(step.status==='running')Object.assign(step,{status:'failed',reason:'未确认完成'});
-      for(const item of current.plan)if(item.status==='in_progress')item.status='interrupted';
-    }
-    current.sources.sort((a,b)=>Number(a.id.slice(1))-Number(b.id.slice(1)));
-    if(current.answer){
-      const id='desk-answer-'+(detail.id || 'local')+'-'+current.id;
-      messages.splice(i+1,0,{id,seq:current.id+.5,role:'assistant',text:current.answer,turn:current,
-        feedback:feedback?.get(id),streaming:current.status==='running'});
-    }
-  }
-  return {turns,messages,steps,current:turn};
-}
-
 // Replay a completed turn in recorded sequence. The compact ledger stores
 // ordering, not a wall clock. Reuse the final answer after any retractions.
 export function recordedStudy(detail, tools=[]) {
   const unavailable = () => {throw new Error('当前研究没有可回放的完整回答。');};
   if (!detail?.fingpt_terminal || detail.deleted_at || isRunning(detail.status) || detail.can_cancel) unavailable();
-  const desk = detail.execution_engine === 'alphadesk';
-  const projection = desk ? projectDesk(detail,tools) : null;
-  const round = projection?.turns.findLast(t=>t.status==='completed' && t.answer.trim());
-  if (desk && !round) unavailable();
-  const messages = projection?.messages || list(detail.messages);
-  const user = messages.findLast(m=>m.role==='user' && (!desk || m.turn===round));
+  const messages = list(detail.messages);
+  const user = messages.findLast(m=>m.role==='user');
   if (!user) unavailable();
-  const answer = round?.answer ?? messages.findLast(m=>m.role==='assistant' && m.seq>user.seq && !m.streaming)?.text;
-  if (!answer?.trim() || (!desk && ['cancelled','blocked','failed','interrupted'].includes(detail.status))) unavailable();
-  const sources = round?.sources ?? projectSources(detail);
-  const steps = round?.steps ?? actionTrail(detail,tools,sources).filter(s=>s.seq>user.seq);
-  const plan = round?.plan ?? list(detail.research_plan?.items).map(item=>({title:item.content}));
+  const answer = messages.findLast(m=>m.role==='assistant' && m.seq>user.seq && !m.streaming)?.text;
+  if (!answer?.trim() || ['cancelled','blocked','failed','interrupted'].includes(detail.status)) unavailable();
+  const sources = projectSources(detail);
+  const steps = actionTrail(detail,tools,sources).filter(s=>s.seq>user.seq);
+  const plan = list(detail.research_plan?.items).map(item=>({title:item.content}));
   const timeline = [];
   for (const step of steps) {
     if (step.callId && step.endSeq) {
@@ -287,31 +179,21 @@ export function recordedStudy(detail, tools=[]) {
     }
     timeline.push({...step,seq:step.endSeq ?? step.seq});
   }
-  const notes = (round?.notes || []).map(n=>({...n}));
-  if(round) {
-    for (const e of list(detail.qa_events)) {
-      if(e.seq<=round.id) continue;
-      if(e.event==='task_end' || e.event==='question') break;
-      const a=e.data || {};
-      if(e.event==='update' && a.id==='progress')timeline.push({seq:e.seq,kind:'progress',title:a.content.text,pct:a.content.pct});
-      if(e.event==='update' && a.id==='sub_question_done')timeline.push({seq:e.seq,kind:'plan',title:'子问题 '+a.sub_id+' 已完成',subId:String(a.sub_id)});
-    }
-  }
+  const notes = [];
   timeline.sort((a,b)=>a.seq-b.seq);
   for(const [i,step] of timeline.entries()){
     step.at=Math.floor(80*i/Math.max(1,timeline.length));
-    for(const n of notes)if(n.seq===step.seq)n.at=step.at;
   }
   // Reveal only the saved, public reply. Never replay discarded drafts.
   const chars=Array.from(answer);
   const stride=Math.max(1,Math.ceil(chars.length/10));
   for(let i=0;i<chars.length;i+=stride)timeline.push({kind:'answer',at:80+Math.floor(20*i/chars.length),detail:chars.slice(i,i+stride).join('')});
-  return {sessionId:detail.id,mode:round?.mode || detail.research_mode,question:user.text,answer,steps,
-    sources,notes,suggestions:round?.suggestions || [],questions:plan.map(p=>p.title),timeline};
+  return {sessionId:detail.id,mode:detail.research_mode,question:user.text,answer,steps,
+    sources,notes,suggestions:[],questions:plan.map(p=>p.title),timeline};
 }
 
-export function terminalModel({api, catalog, controller, researchBots, loadCatalog, ensureSession, openReferences,
-  showRoute, render, uploadFiles, sendBlockReason, safeLog, answerFeedback}) {
+export function terminalModel({api, catalog, controller, researchBots, loadCatalog, openReferences,
+  showRoute, render, uploadFiles, safeLog, answerFeedback}) {
   const s = controller.state;
   const d = s.detail || {};
   const sid = d.id;
@@ -321,20 +203,22 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
   const enabled = list(catalog.capabilities).filter(c => c.enabled && Number.isInteger(c.version));
   const tools = list(catalog.tools).filter(t => t.selectable && t.id !== 'web_search');
   const session = () => {
-    if (!sid || s.detail?.id !== sid || (!s.detail.fingpt_terminal && s.detail.session_family !== 'external_harness')) throw new Error('研究会话已切换，请重新打开。');
+    if (!sid || s.detail?.id !== sid) throw new Error('研究会话已切换，请重新打开。');
     return sid;
   };
   const change = callback => { callback(); render(); };
   const read = (dataset, args, signal) => readTerminalData(api, 'query_external_dataset', localDataset(dataset, args), signal);
   const harnessProj = isExternalSession ? projectHarnessSession(d, answerFeedback) : null;
-  const desk = !isExternalSession && d.execution_engine==='alphadesk'?projectDesk(d,tools,answerFeedback):null;
-  const sources = harnessProj?.sources ?? desk?.current?.sources ?? projectSources(d);
-  const actions = harnessProj?.steps ?? desk?.steps ?? actionTrail(d,tools,sources);
+  const sources = harnessProj?.sources ?? projectSources(d);
+  const actions = harnessProj?.steps ?? actionTrail(d,tools,sources);
   const toolSources=new Map(tools.flatMap(tool=>list(tool.source_bindings).map(item=>[item.source_id,item.source_name])));
-  for (const source of (harnessProj ? harnessProj.sources : desk ? desk.turns.flatMap(turn=>turn.sources) : sources))source.provider=toolSources.get(source.provider)||source.provider;
+  for (const source of sources) source.provider=toolSources.get(source.provider)||source.provider;
   const validReport = d.research_quality?.status !== 'invalid' && ['checked','passed','incomplete'].includes(d.research_report?.quality);
   const harnessesAllowed = harnessesAuthorized(catalog);
-  const isExternalSelected = isExternalSession || (!sid && Boolean(s.selectedHarnessId) && harnessesAllowed);
+  const readyHarnessItems = harnessesAllowed
+    ? list(catalog?.harnesses?.items).filter(item => isHarnessAllowedForFinGPT(item) && Boolean(item.available) && String(item.status || 'ready').toLowerCase() === 'ready')
+    : [];
+  const hasReadyExternalHarness = readyHarnessItems.length > 0;
   const m2Api = harnessesAllowed || isExternalSession ? createFingptM2Client() : null;
   const m3Api = harnessesAllowed || isExternalSession ? createFingptM3Client() : null;
   const externalHistory = list(catalog.harnessSessions).filter(t => !t.deleted_at).map(t => {
@@ -355,29 +239,9 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
       href: sessionHash({ ...t, session_family: 'external_harness' }),
     };
   });
-  const externalIds = new Set(externalHistory.map((item) => item.id));
-  const builtinHistory = list(catalog.sessions).filter(
-    t => t.fingpt_terminal && !t.deleted_at && t.session_family !== 'external_harness' && t.execution_engine !== 'external_harness' && !externalIds.has(t.id),
-  ).map(t => {
-    const active=t.id===sid;
-    const status=active?d.status:t.status;
-    const running=isRunning(status) || Boolean(active && d.can_cancel);
-    const pct=active?desk?.current?.pct:t.fingpt_progress;
-    const org = active ? (d.organization || {}) : (t.organization || {});
-    return {id:t.id,title:t.title,mode:active?d.research_mode:t.research_mode,
-      model:t.model,running,status,sessionFamily:'builtin',progress:running && Number.isInteger(pct) && pct>=0 && pct<=100?pct:undefined,
-      pinned: Boolean(org.pinned ?? t.pinned),
-      archived: Boolean(org.archived ?? t.archived),
-      folderId: (org.folder_id ?? t.folder_id) || null,
-      time:Number(t.updated_at)||Date.parse(t.updated_at)/1000,href:sessionHash(t)};
-  });
-  const mergedHistory = [...externalHistory, ...builtinHistory].sort((a, b) => (b.time || 0) - (a.time || 0));
+  const mergedHistory = [...externalHistory].sort((a, b) => (b.time || 0) - (a.time || 0));
   const sessionFamily = resolveSessionFamily(d);
-  const boundaryHint = sessionFamily === 'external_harness'
-    ? EXTERNAL_TO_BUILTIN_TOOLTIP
-    : sessionFamily === 'builtin'
-      ? BUILTIN_TO_EXTERNAL_TOOLTIP
-      : '';
+  const boundaryHint = '';
   const ensureExternalSession = async (fallbackTitle = '新研究') => {
     if (sid && isExternalSession) return sid;
     const harnessId = s.selectedHarnessId || d.harness_id || catalog?.harnesses?.preference?.effective_harness_id || catalog?.harnesses?.preference?.harness_id;
@@ -564,7 +428,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     sessionFamily,
     boundaryHint,
     mountedCapabilities: harnessProj?.mountedCapabilities,
-    turns: harnessProj?.turns || desk?.turns || [],
+    turns: harnessProj?.turns || [],
     workspaceFiles: harnessProj?.workspaceFiles || [],
     inputFiles: harnessProj?.inputFiles || [],
     artifactFiles: harnessProj?.artifactFiles || [],
@@ -578,22 +442,22 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     qualitySummary: harnessProj?.qualitySummary || { sourceCount: sources.length, datahubCount: 0, webCount: 0, documentCount: 0, gaps: [] },
     m2,
     m3,
-    engine: isExternalSession ? 'external_harness' : (d.execution_engine || s.terminalEngine || 'alphadesk'),
-    model: isExternalSession ? [cleanHarnessDisplayName(d.harness_name || d.harness_id), d.model].filter(Boolean).join(' · ') : (d.model || ''),
-    recipe:s.deskSkill || undefined,
-    options:(engine,recipe)=>controller.setTerminalOptions(engine,recipe),
-    desk: harnessProj?.current || desk?.current,
+    engine: 'external_harness',
+    model: [cleanHarnessDisplayName(d.harness_name || d.harness_id), d.model].filter(Boolean).join(' · ') || d.model || '',
+    recipe: undefined,
+    options: () => controller.setTerminalOptions(),
+    desk: harnessProj?.current,
     lastMode: d.mode || d.research_mode || '',
-    ready: isExternalSelected || deskHealthReady(catalog.runtime) || (catalog.runtime?.connected === true && catalog.runtime.credential_configured !== false),
-    runError: harnessProj ? label(d.error) : (desk?.current?.error || label(d.error) || ({blocked:'该轮任务被中止，已保留成功取得的数据。请新建研究重试。',failed:'本次执行未成功，请检查模型和工具状态。',interrupted:'本轮连接中断，已保留研究记录。',incomplete:'本轮内容未生成完，可继续追问。'})[d.status] || ''),
-    duration: Number(harnessProj?.current?.duration || desk?.current?.duration || d.duration_ms || 0), skillName:label(desk?.current?.skill || d.capability?.id),
+    ready: Boolean(isExternalSession || hasReadyExternalHarness),
+    runError: label(d.error),
+    duration: Number(harnessProj?.current?.duration || d.duration_ms || 0), skillName: label(d.capability?.id),
     running: isRunning(d.status) || Boolean(d.can_cancel) || Boolean(isExternalSession && d.active_turn_id),
     status: d.status, canStop: Boolean(d.can_cancel || isRunning(d.status) || (isExternalSession && d.active_turn_id)),
     history: mergedHistory,
     refreshHistory:()=>loadCatalog(harnessesAuthorized(catalog) ? ['sessions', 'harnessSessions'] : ['sessions']),
     loading: Boolean(s.loading || (s.route.sessionId && s.detail?.id !== s.route.sessionId && !s.error)),
     sources, steps:actions, errorReading: Boolean(s.route.sessionId && !s.loading && !s.detail),
-    messages: harnessProj?.messages || desk?.messages || list(d.messages).filter(m=>m.text && (m.role==='user'||m.role==='assistant')).map(m=>({
+    messages: harnessProj?.messages || list(d.messages).filter(m=>m.text && (m.role==='user'||m.role==='assistant')).map(m=>({
       id:m.id,seq:m.seq,role:m.role,text:m.text,streaming:m.streaming,
       feedback:answerFeedback.get(m.id),intermediate:actions.some(a=>a.kind==='summary' && m.seq===a.seq),
     })),
@@ -612,7 +476,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
       const result = await api.datasetRows(id,datasetId,...page);
       return result.items;
     },
-    plan: harnessProj?.plan || desk?.current?.plan || (d.research_plan?.status === 'available' ? list(d.research_plan.items).map(t=>({title:t.content,status:t.status})) : []),
+    plan: harnessProj?.plan || (d.research_plan?.status === 'available' ? list(d.research_plan.items).map(t=>({title:t.content,status:t.status})) : []),
     notes: validReport ? list(d.research_report.notes).map(n => label(n.text)).filter(Boolean) : [],
     report: validReport ? list(d.research_report.sections).map(n => [label(n.title),label(n.text || n.content)].filter(Boolean).join('\n')).join('\n\n') : '',
     quality: d.research_quality?.status,
@@ -656,87 +520,76 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     async send(text, sendOpts = {}) {
       if (s.route.page!=='fingpt' || !s.route.terminal || (sid && sid!==s.detail?.id)) throw new Error('会话已切换，未发送。');
       if (!text.trim()) return;
-      if (isExternalSelected) {
-        const harnessId = s.selectedHarnessId || d.harness_id;
-        const model = s.selectedHarnessModel || d.model || undefined;
-        const reasoningEffort = s.selectedReasoningEffort || d.reasoning_effort || undefined;
-        const mode = s.researchMode || 'quick';
-        const asOf = (sendOpts?.asOf !== undefined ? sendOpts.asOf : s.researchAsOf) || undefined;
-        const selectedSkills = Array.isArray(sendOpts?.selectedSkills) && sendOpts.selectedSkills.length
-          ? sendOpts.selectedSkills
-          : undefined;
-        const pinnedSkills = Array.isArray(sendOpts?.pinnedSkills) && sendOpts.pinnedSkills.length
-          ? sendOpts.pinnedSkills
-          : undefined;
-        const rawFocus = sendOpts?.focusSelection;
-        const focusSelection = rawFocus && typeof rawFocus === 'object' && String(rawFocus.text || '').trim()
-          ? {
-              text: String(rawFocus.text).trim().slice(0, 8000),
-              ...(rawFocus.heading ? { heading: String(rawFocus.heading).trim() } : {}),
-              ...(rawFocus.turnId || rawFocus.turn_id ? { turn_id: String(rawFocus.turnId || rawFocus.turn_id).trim() } : {}),
-            }
-          : undefined;
-        const collaboration = normalizeCollaborationPayload(sendOpts?.collaboration, mode);
-        if (!harnessId) throw new Error('请先选择一个外置 Harness。');
-        let targetId = sid;
-        if (!targetId) {
-          const title = Array.from(text.trim().replace(/\s+/g, ' ')).slice(0, 55).join('');
-          const created = await api.createFingptHarnessSession({
-            title,
-            harness_id: harnessId,
-            model,
-            reasoning_effort: reasoningEffort,
-            mode,
-            as_of: asOf,
-            ...(pinnedSkills ? { pinned_skills: pinnedSkills } : {}),
-          });
-          if (!created?.id) throw new Error('创建外置 Harness 会话失败。');
-          targetId = created.id;
-          history.pushState(null, '', sessionHash({ ...created, session_family: 'external_harness' }));
-          await showRoute();
+      const fallbackReady = readyHarnessItems[0];
+      const harnessId = s.selectedHarnessId || d.harness_id || catalog?.harnesses?.preference?.effective_harness_id || catalog?.harnesses?.preference?.harness_id || fallbackReady?.id;
+      const model = s.selectedHarnessModel || d.model || catalog?.harnesses?.preference?.effective_model || catalog?.harnesses?.preference?.model || fallbackReady?.default_model || undefined;
+      const reasoningEffort = s.selectedReasoningEffort || d.reasoning_effort || catalog?.harnesses?.preference?.reasoning_effort || undefined;
+      const mode = s.researchMode || 'quick';
+      const asOf = (sendOpts?.asOf !== undefined ? sendOpts.asOf : s.researchAsOf) || undefined;
+      const selectedSkills = Array.isArray(sendOpts?.selectedSkills) && sendOpts.selectedSkills.length
+        ? sendOpts.selectedSkills
+        : undefined;
+      const pinnedSkills = Array.isArray(sendOpts?.pinnedSkills) && sendOpts.pinnedSkills.length
+        ? sendOpts.pinnedSkills
+        : undefined;
+      const rawFocus = sendOpts?.focusSelection;
+      const focusSelection = rawFocus && typeof rawFocus === 'object' && String(rawFocus.text || '').trim()
+        ? {
+            text: String(rawFocus.text).trim().slice(0, 8000),
+            ...(rawFocus.heading ? { heading: String(rawFocus.heading).trim() } : {}),
+            ...(rawFocus.turnId || rawFocus.turn_id ? { turn_id: String(rawFocus.turnId || rawFocus.turn_id).trim() } : {}),
+          }
+        : undefined;
+      const collaboration = normalizeCollaborationPayload(sendOpts?.collaboration, mode);
+      if (!harnessId) {
+        throw new Error('暂无已就绪的外部 Agent，请前往「设置 → 外部 Agent」完成配置。');
+      }
+      let targetId = sid;
+      if (!targetId) {
+        if (typeof api?.createFingptHarnessSession !== 'function') {
+          throw new Error('暂无已就绪的外部 Agent，请前往「设置 → 外部 Agent」完成配置。');
         }
-        const turnRes = await api.sendFingptHarnessTurn(targetId, {
-          prompt: text.trim(),
+        const title = Array.from(text.trim().replace(/\s+/g, ' ')).slice(0, 55).join('');
+        const created = await api.createFingptHarnessSession({
+          title,
           harness_id: harnessId,
           model,
           reasoning_effort: reasoningEffort,
           mode,
           as_of: asOf,
-          ...(selectedSkills ? { selected_skills: selectedSkills } : {}),
           ...(pinnedSkills ? { pinned_skills: pinnedSkills } : {}),
-          ...(focusSelection ? { focus_selection: focusSelection } : {}),
-          ...(collaboration ? { collaboration } : {}),
-          ...(s.attachments?.length ? { attachments: s.attachments.map(a => a.id) } : {}),
         });
-        controller.setDraft('');
-        if (turnRes?.session && s.route.sessionId === targetId) {
-          s.detail = turnRes.session;
-          render();
-        } else {
-          await controller.refresh();
-        }
-        void loadCatalog(['harnessSessions']);
-        return;
+        if (!created?.id) throw new Error('创建外置 Harness 会话失败。');
+        targetId = created.id;
+        history.pushState(null, '', sessionHash({ ...created, session_family: 'external_harness' }));
+        await showRoute();
       }
-      const intended = terminalEngineFor(s);
-      const deskSkill = s.deskSkill;
-      const reason = sendBlockReason(intended);
-      if (reason) throw new Error(reason);
-      controller.setDraft(text);
-      if (!await ensureSession(intended)) throw new Error(s.error || '无法打开研究，请从左侧新建研究。');
-      if (!s.detail?.fingpt_terminal || s.detail.execution_engine!==intended ||
-          s.route.sessionId!==s.detail.id || (sid && sid !== s.detail.id)) throw new Error('会话已切换，未发送。');
-      if (s.draft!==text || JSON.stringify(s.deskSkill)!==JSON.stringify(deskSkill)) {
-        throw new Error('草稿已更新，请确认最新问题后发送。');
+      const turnRes = await api.sendFingptHarnessTurn(targetId, {
+        prompt: text.trim(),
+        harness_id: harnessId,
+        model,
+        reasoning_effort: reasoningEffort,
+        mode,
+        as_of: asOf,
+        ...(selectedSkills ? { selected_skills: selectedSkills } : {}),
+        ...(pinnedSkills ? { pinned_skills: pinnedSkills } : {}),
+        ...(focusSelection ? { focus_selection: focusSelection } : {}),
+        ...(collaboration ? { collaboration } : {}),
+        ...(s.attachments?.length ? { attachments: s.attachments.map(a => a.id) } : {}),
+      });
+      controller.setDraft('');
+      if (turnRes?.session && s.route.sessionId === targetId) {
+        s.detail = turnRes.session;
+        render();
+      } else {
+        await controller.refresh();
       }
-      await controller.send(deskSkill);
-      if (s.error) throw new Error(s.error);
-      await loadCatalog(['sessions']);
+      void loadCatalog(['harnessSessions']);
     },
     reopen: showRoute,
     cancel: () => controller.cancel(),
     upload: async (files) => {
-      if (isExternalSelected && m2) {
+      if (m2) {
         await m2.uploadFiles(files);
         return;
       }
@@ -747,7 +600,6 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
       history.pushState(null,'','#/fingpt?view=ask');
       await showRoute();
       if (!s.route.terminal || s.route.sessionId) return;
-      controller.setTerminalOptions('alphadesk');
       controller.setDraft(''); controller.setCapability(null); controller.setTools([]);
       controller.setMethods([]); controller.setFormats(null); controller.setResearchAsOf('');
       controller.setResearchMode('quick'); render();
@@ -766,7 +618,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
       if (kind === 'tool') {
         if (!tools.some(t=>t.id===id)) throw new Error('当前工具不可选。');
         const next = s.toolIds.includes(id) ? s.toolIds.filter(i=>i!==id) : [...s.toolIds,id];
-        if (next.length>3) throw new Error('每轮最多指定 3 个优先工具，其他工具仍由 DSH 按需调用。');
+        if (next.length>3) throw new Error('每轮最多指定 3 个优先工具，其他工具仍由外部 Agent 按需调用。');
         change(()=>controller.setTools(next));
       } else if (kind === 'method' && s.methodIds.includes(id)) {
         change(()=>controller.setMethods(s.methodIds.filter(i=>i!==id)));
