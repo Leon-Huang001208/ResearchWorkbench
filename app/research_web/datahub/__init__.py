@@ -1838,6 +1838,109 @@ class DataHub:
         self._record_tool_telemetry(tool_name, started_monotonic=started, result=outcome)
         return outcome
 
+    async def execute_owned_latest_cls_news(
+        self,
+        sid: str,
+        call_id: str,
+        parameters: dict[str, Any],
+    ):
+        """Compile owned latest CLS news via registered `get_financial_news` tool contract."""
+        from .task_contracts import business_query
+
+        started = self._monotonic()
+        payload = dict(parameters)
+        if "request_id" not in payload:
+            payload["request_id"] = re.sub(r"[^A-Za-z0-9_.:-]", "_", str(call_id))[:64] or "cls"
+        try:
+            _, compiled = business_query("get_financial_news", payload)
+        except ValueError as exc:
+            raise StoreError("CLS最新快照参数非法", "owned_news_arguments_invalid", 422) from exc
+        query = compiled.model_copy(
+            update={
+                "source": "cls",
+                "allow_fallback": False,
+                "purpose": "research",
+                "quality": "strict",
+                "limit_before_search": True,
+                "parameters": dict(parameters),
+            }
+        )
+        try:
+            outcome = await self.query(sid, call_id, query)
+        except StoreError as exc:
+            self._record_tool_telemetry(
+                "get_financial_news", started_monotonic=started, error_code=exc.code
+            )
+            raise
+        self._record_tool_telemetry("get_financial_news", started_monotonic=started, result=outcome)
+        return outcome
+
+    async def execute_internal_business_query(
+        self,
+        sid: str,
+        call_id: str,
+        query: BusinessQuery,
+    ):
+        """Validate a legacy internal BusinessQuery against DataHub catalog & record tool telemetry."""
+        from .pit_facade import resolve_registered_tool_for_query
+
+        started = self._monotonic()
+        registered_capabilities = {row["id"] for row in self.catalog().get("capabilities", [])}
+        if query.capability not in registered_capabilities:
+            log.warning(
+                "datahub_internal_query_unregistered_capability",
+                capability=query.capability,
+                source=query.source,
+            )
+            raise StoreError(
+                "内部查询能力未在 DataHub 注册",
+                "unregistered_business_query_capability",
+                422,
+            )
+        resolved_tool = resolve_registered_tool_for_query(query)
+        log.info(
+            "datahub_internal_business_query",
+            capability=query.capability,
+            source=query.source,
+            resolved_tool=resolved_tool or "",
+        )
+        try:
+            outcome = await self.query(sid, call_id, query)
+        except StoreError as exc:
+            if resolved_tool:
+                self._record_tool_telemetry(
+                    resolved_tool, started_monotonic=started, error_code=exc.code
+                )
+            raise
+        if resolved_tool:
+            self._record_tool_telemetry(resolved_tool, started_monotonic=started, result=outcome)
+        return outcome
+
+    async def execute_registered_feed(
+        self,
+        sid: str,
+        call_id: str,
+        *,
+        source: str,
+        dataset: str = "news",
+        refresh: bool = True,
+    ):
+        """Acquire a registered external RSS/feed snapshot through DataHub governance."""
+        registered_bindings = {
+            (row["capability_id"], row["source_id"]) for row in self.catalog().get("bindings", [])
+        }
+        if ("external_data", source) not in registered_bindings:
+            log.warning("datahub_registered_feed_unregistered_source", source=source)
+            raise StoreError("外部订阅来源未在 DataHub 注册", "data_source_unavailable", 422)
+        query = BusinessQuery(
+            capability="external_data",
+            source=source,
+            parameters={"dataset": dataset},
+            refresh=refresh,
+            allow_fallback=False,
+        )
+        return await self.execute_internal_business_query(sid, call_id, query)
+
     async def query_system(
         self,
         scope_key: str,

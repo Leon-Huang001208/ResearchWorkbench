@@ -16,7 +16,6 @@ from typing import Any
 
 from core.observability import get_logger
 
-from . import pit_lake
 from .calendar_sources import (
     CalendarUserStore,
     _cache_dir_from_research,
@@ -31,6 +30,7 @@ from .calendar_sources import (
     fetch_treasury_auctions,
     market_mechanics_event_items,
 )
+from .datahub import pit_facade
 from .discovery.sources import safe_url, string
 
 log = get_logger(__name__)
@@ -721,14 +721,14 @@ def _load_active_holding_sets(
     bare_codes: set[str] = set()
     names_by_code: dict[str, str] = {}
     try:
-        resolved = db_path if db_path is not None else (pit_lake.select_root() / pit_lake.DB)
-    except (pit_lake.LakeDenied, OSError):
+        resolved = db_path if db_path is not None else (pit_facade.select_root() / pit_facade.DB)
+    except (pit_facade.LakeDenied, OSError):
         return full_codes, bare_codes, names_by_code
     if not resolved.is_file():
         return full_codes, bare_codes, names_by_code
     try:
-        conn = pit_lake.open_readonly(resolved)
-    except (pit_lake.LakeDenied, sqlite3.Error, OSError):
+        conn = pit_facade.open_readonly(resolved)
+    except (pit_facade.LakeDenied, sqlite3.Error, OSError):
         return full_codes, bare_codes, names_by_code
     try:
         if not _sqlite_table_exists(conn, "trade_decision_journal"):
@@ -1091,15 +1091,15 @@ def get_macro_historical_trend(
     series_id, series_name, unit = matched
 
     try:
-        resolved = db_path if db_path is not None else (pit_lake.select_root() / pit_lake.DB)
-    except (pit_lake.LakeDenied, OSError):
+        resolved = db_path if db_path is not None else (pit_facade.select_root() / pit_facade.DB)
+    except (pit_facade.LakeDenied, OSError):
         return empty
     if not resolved.is_file():
         return empty
 
     try:
-        conn = pit_lake.open_readonly(resolved)
-    except (pit_lake.LakeDenied, sqlite3.Error, OSError):
+        conn = pit_facade.open_readonly(resolved)
+    except (pit_facade.LakeDenied, sqlite3.Error, OSError):
         return empty
     try:
         if not _sqlite_table_exists(conn, "macro_series_pit"):

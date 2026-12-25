@@ -21,7 +21,7 @@ from typing import Any
 
 from core.observability import get_logger
 
-from .. import pit_lake
+from ..datahub import pit_facade
 from .models import normalize_logic_symbol
 
 log = get_logger(__name__)
@@ -151,19 +151,19 @@ class LogicPitBridge:
 
     def _open_lake_ro(self) -> tuple[sqlite3.Connection | None, str | None]:
         try:
-            root = pit_lake.select_root()
-        except pit_lake.LakeDenied:
+            root = pit_facade.select_root()
+        except pit_facade.LakeDenied:
             log.warning("logic_pit_lake_denied")
             return None, "pit_lake_forbidden"
-        db_path = root / pit_lake.DB
+        db_path = root / pit_facade.DB
         if not self._verify_workdisk_ro(db_path):
             return None, "workdisk_unavailable"
         if not db_path.is_file():
             return None, "pit_lake_not_found"
         try:
-            conn = pit_lake.open_readonly(db_path)
+            conn = pit_facade.open_readonly(db_path)
             return conn, None
-        except (pit_lake.LakeDenied, sqlite3.Error, OSError) as exc:
+        except (pit_facade.LakeDenied, sqlite3.Error, OSError) as exc:
             log.warning("logic_pit_open_failed", error_type=type(exc).__name__)
             return None, "pit_lake_read_error"
 

@@ -222,6 +222,33 @@
         "research_engine/quant/paper_reproduction.py": 1
       },
       "reason": "Prevent net-new cross-layer imports from research_engine/ into app/research_web/; migrate shared logic into core/."
+    },
+    {
+      "id": "web_no_direct_pit_lake_bypass",
+      "kind": "hard_deny",
+      "sourcePrefixes": ["app/research_web/"],
+      "excludedPrefixes": ["app/research_web/datahub/"],
+      "excludedFiles": ["app/research_web/pit_lake.py"],
+      "forbiddenTargets": ["app.research_web.pit_lake"],
+      "reason": "Non-DataHub Research Web modules must access the PIT lake via app.research_web.datahub.pit_facade instead of importing app.research_web.pit_lake directly (R10/R11/R21)."
+    },
+    {
+      "id": "web_no_direct_market_store_bypass",
+      "kind": "ratchet",
+      "sourcePrefixes": ["app/research_web/"],
+      "excludedPrefixes": ["app/research_web/datahub/", "app/research_web/market_store/"],
+      "forbiddenTargets": ["app.research_web.market_store"],
+      "allowlist": {
+        "app/research_web/automation/attempt_dispatcher.py": 1,
+        "app/research_web/automation/conditions.py": 1,
+        "app/research_web/automation/delivery.py": 1,
+        "app/research_web/automation/handoff.py": 1,
+        "app/research_web/automation/readiness.py": 2,
+        "app/research_web/automation/service.py": 3,
+        "app/research_web/host_wiring.py": 1,
+        "app/research_web/market_scoring/native_inputs.py": 1
+      },
+      "reason": "Non-DataHub business modules must not introduce new direct market_store imports; route reads/writes through DataHub facades (R10/R11/R21)."
     }
   ]
 }

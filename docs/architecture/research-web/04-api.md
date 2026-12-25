@@ -1344,3 +1344,7 @@ F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时�
 ## 团队项目交接
 
 团队交接由 `multiuser/team_handoff_routes.py` 挂载于独立网关 `/api/server/team-handoff/*`（`POST /projects/{team_id}/{project_id}/checklist`、`GET /projects/{team_id}/{project_id}/{inventory,pending}`、`POST /projects/{team_id}/{project_id}/items/{kind}/{object_id}/{offer,accept,decline}` 与 `GET .../assignment`），内部复用 `TeamHandoff` 的 `inventory`、`decide` 与 `read_assignment`。仅团队管理员或项目负责人可发起清单与指派，自动剔除私人笔记；决定须携带当前修订号，竞争领取时旧修订返回 409。
+
+## 内部取数门面收口（2026-12-25）
+
+`POST /api/research/internal/data/business-query` 不再在路由层直接拼接原始 `BusinessQuery`：`OwnedLatestClsNews` 经 `DataHub.execute_owned_latest_cls_news` 按注册工具 `get_financial_news` 编译并记录遥测，`InternalBusinessQuery` 经 `DataHub.execute_internal_business_query` 校验 DataHub 已注册能力目录并解析规范工具名（未注册能力返回 422），未新增或变更公开 HTTP 路由。

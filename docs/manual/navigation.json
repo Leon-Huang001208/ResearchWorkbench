@@ -1,22 +1,103 @@
 {
   "version": "2026.12",
-  "source_revision": "5faef0d924cf0b7f5d03cc0a0ceffeeefa9a6a2c",
-  "groups": ["快速开始", "使用指南", "参考手册", "系统架构", "安装与排错"],
+  "source_revision": "027ca1bedcfcb89c168e1bcdf3737053fd4765bd",
+  "groups": [
+    "快速开始",
+    "使用指南",
+    "参考手册",
+    "系统架构",
+    "安装与排错"
+  ],
   "pages": [
-    {"slug":"getting-started","title":"用一份资料完成第一次研究","group":"快速开始","summary":"在研究会话里解读一份资料，检查结论和引用的依据。"},
-    {"slug":"guide-data","title":"确认当前账号能用哪些数据","group":"使用指南","summary":"查看数据目录，核对所需来源和权限。"},
-    {"slug":"guide-skills","title":"把一个研究技能加入草稿","group":"使用指南","summary":"在能力中心找到适合任务的技能，核对输入和工具。"},
-    {"slug":"guide-mcp","title":"连接 MCP 客户端并读取已授权资料","group":"使用指南","summary":"完成连接、授权和工具发现，并读取一份已授权资料。"},
-    {"slug":"reference-api","title":"HTTP API","group":"参考手册","summary":"按 18 个业务域查 454 个 HTTP 操作、433 个参数说明和已登记响应结构。"},
-    {"slug":"reference-data","title":"数据字段与口径","group":"参考手册","summary":"查字段含义、单位、四态可用性、数据时点和缺失原因。"},
-    {"slug":"reference-data-sources","title":"数据源清单","group":"参考手册","summary":"查行情和文本来源、覆盖范围、选源及维护规则。"},
-    {"slug":"reference-skills","title":"Skills（研究技能）","group":"参考手册","summary":"按类别查 99 项内置能力（85 项 Skill 含 33 位投资大师、4 项 Workflow、10 项 Method）与使用条件。"},
-    {"slug":"reference-datahub-tools","title":"数据工具（DataHub Tools）","group":"参考手册","summary":"HTTP API、MCP（/mcp）、内部 DSH Agent 与 ./rwb data CLI 四通道共用同一 10 域 73 工具契约，另有 10 个 rwb_* MCP 协议配套工具。"},
-    {"slug":"glossary","title":"术语表","group":"参考手册","summary":"查 DataHub、mcp_registry/runtime/facade、三套授权机制、Skill/Workflow/Method/Tool、Artifact/Dossier/Local Store 等术语。"},
-    {"slug":"architecture-guide","title":"研究请求如何执行","group":"系统架构","summary":"顺着研究、数据与权限流程查看组件分工和源码位置。"},
-    {"slug":"design-weknora-datahub","title":"DataHub 工具与技能层设计","group":"系统架构","summary":"按工具、数据口径、执行架构和核验步骤找到专题文档。"},
-    {"slug":"operations-guide","title":"安装 RWB 并检查运行状态","group":"安装与排错","summary":"选择平台安装入口，打开工作台并检查运行状态。"},
-    {"slug":"troubleshooting","title":"常见问题排查","group":"安装与排错","summary":"按症状检查登录、数据来源、查询结果和 MCP 授权。"},
-    {"slug":"documentation-version","title":"文档版本与覆盖范围","group":"安装与排错","summary":"查看当前文档覆盖的功能、接口契约和更新说明。"}
+    {
+      "slug": "getting-started",
+      "title": "用一份资料完成第一次研究",
+      "group": "快速开始",
+      "summary": "在研究会话里解读一份资料，检查结论和引用的依据。"
+    },
+    {
+      "slug": "guide-data",
+      "title": "确认当前账号能用哪些数据",
+      "group": "使用指南",
+      "summary": "查看数据目录，核对所需来源和权限。"
+    },
+    {
+      "slug": "guide-skills",
+      "title": "把一个研究技能加入草稿",
+      "group": "使用指南",
+      "summary": "在能力中心找到适合任务的技能，核对输入和工具。"
+    },
+    {
+      "slug": "guide-mcp",
+      "title": "连接 MCP 客户端并读取已授权资料",
+      "group": "使用指南",
+      "summary": "完成连接、授权和工具发现，并读取一份已授权资料。"
+    },
+    {
+      "slug": "reference-api",
+      "title": "HTTP API",
+      "group": "参考手册",
+      "summary": "按 18 个业务域查 752 个 HTTP 操作、843 个参数说明和已登记响应结构。"
+    },
+    {
+      "slug": "reference-data",
+      "title": "数据字段与口径",
+      "group": "参考手册",
+      "summary": "查字段含义、单位、四态可用性、数据时点和缺失原因。"
+    },
+    {
+      "slug": "reference-data-sources",
+      "title": "数据源清单",
+      "group": "参考手册",
+      "summary": "查行情和文本来源、覆盖范围、选源及维护规则。"
+    },
+    {
+      "slug": "reference-skills",
+      "title": "Skills（研究技能）",
+      "group": "参考手册",
+      "summary": "按类别查 179 项内置能力（165 项 Skill 含 33 位投资大师、4 项 Workflow、10 项 Method）与使用条件。"
+    },
+    {
+      "slug": "reference-datahub-tools",
+      "title": "数据工具（DataHub Tools）",
+      "group": "参考手册",
+      "summary": "HTTP API、MCP（/mcp）、内部 DSH Agent 与 ./rwb data CLI 四通道共用同一 10 域 48 工具契约，另有 10 个 rwb_* MCP 协议配套工具。"
+    },
+    {
+      "slug": "glossary",
+      "title": "术语表",
+      "group": "参考手册",
+      "summary": "查 DataHub、mcp_registry/runtime/facade、三套授权机制、Skill/Workflow/Method/Tool、Artifact/Dossier/Local Store 等术语。"
+    },
+    {
+      "slug": "architecture-guide",
+      "title": "研究请求如何执行",
+      "group": "系统架构",
+      "summary": "顺着研究、数据与权限流程查看组件分工和源码位置。"
+    },
+    {
+      "slug": "design-weknora-datahub",
+      "title": "DataHub 工具与技能层设计",
+      "group": "系统架构",
+      "summary": "按工具、数据口径、执行架构和核验步骤找到专题文档。"
+    },
+    {
+      "slug": "operations-guide",
+      "title": "安装 RWB 并检查运行状态",
+      "group": "安装与排错",
+      "summary": "选择平台安装入口，打开工作台并检查运行状态。"
+    },
+    {
+      "slug": "troubleshooting",
+      "title": "常见问题排查",
+      "group": "安装与排错",
+      "summary": "按症状检查登录、数据来源、查询结果和 MCP 授权。"
+    },
+    {
+      "slug": "documentation-version",
+      "title": "文档版本与覆盖范围",
+      "group": "安装与排错",
+      "summary": "查看当前文档覆盖的功能、接口契约和更新说明。"
+    }
   ]
 }

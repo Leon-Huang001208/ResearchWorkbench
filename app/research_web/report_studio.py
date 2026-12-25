@@ -356,6 +356,8 @@ class ReportStudio:
         return "allowed", None
 
     async def _prepare_data(self, run: dict, session_id: str, recipe: list[dict]) -> bool:
+        from .datahub.pit_facade import build_registered_tool_call_for_recipe
+
         missing = []
         for index, item in enumerate(recipe):
             decision, reason = self._preauthorization(item)
@@ -368,18 +370,30 @@ class ReportStudio:
                 )
                 self.store.save()
                 return False
+            call_id = f"report-{run['id']}-dataset-{index + 1}"
             try:
-                result = await self.service.datahub.query(
-                    session_id,
-                    f"report-{run['id']}-dataset-{index + 1}",
-                    BusinessQuery(
-                        capability=item["capability"],
-                        source=item["source"],
-                        allow_fallback=False,
-                        parameters=item["parameters"],
-                        refresh=item["refresh"],
-                    ),
-                )
+                tool_call = build_registered_tool_call_for_recipe(item)
+                if tool_call is not None:
+                    tool_name, tool_args, overrides = tool_call
+                    result = await self.service.datahub.execute_tool(
+                        session_id,
+                        call_id,
+                        tool_name,
+                        tool_args,
+                        overrides=overrides,
+                    )
+                else:
+                    result = await self.service.datahub.execute_internal_business_query(
+                        session_id,
+                        call_id,
+                        BusinessQuery(
+                            capability=item["capability"],
+                            source=item["source"],
+                            allow_fallback=False,
+                            parameters=item["parameters"],
+                            refresh=item["refresh"],
+                        ),
+                    )
             except (StoreError, OSError, ValueError, TypeError) as exc:
                 log.warning(
                     "report_data_preparation_failed",

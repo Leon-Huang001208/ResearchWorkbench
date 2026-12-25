@@ -1246,3 +1246,7 @@ AlphaDesk 回合正文与事件写入账号会话下的 `.control/qa.json`。冻
 ## 团队项目交接
 
 团队交接由 Host 指定受保护的共享 SQLite 文件。`decisions` 按团队、项目、事项种类、对象与版本构成的键和修订号追加事件。同一修订只能提交一次，原作者与接手人分开记录。
+
+## DataHub PIT 湖与外部取数统一门面（2026-12-25）
+
+非 DataHub 业务模块（`mcp_facade/pit_research_bridge.py`、`logic/pit_bridge.py`、`pit_cockpit_routes.py`、`calendar_sources.py`、`calendar_insights.py`、`market_brief.py`、`discovery/news_center.py`、`report_workflows/{periodic_refresh,research_sources}.py`）统一经 `app/research_web/datahub/pit_facade.py` 只读访问本地 PIT 湖与受限日历公开源（非主租户显式拒绝外部直连），`discovery/service.py` 改走 DataHub `execute_registered_feed` 门面，`report_studio.py` 改走 DataHub 注册工具 `execute_tool` 门面；`docs/architecture/research-web/layer-boundaries.json` 新增 `web_no_direct_pit_lake_bypass`（hard_deny）与 `web_no_direct_market_store_bypass`（ratchet）由 `scripts/check_layer_boundaries.py` 强制校验。

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "合入 P1 Public Routes（基于含 PR #629 P1 宿主生产装配的最新 origin/master）：新增统一 Analytics HTTP 路由（analytics_routes.py）、交付生命周期只读核验/追踪/更正/通知路由、多用户网关团队交接 RBAC 路由（team_handoff_routes.py）、策略实验/验证访问控制接线（strategy_experiment_access）与 DataHub recorded_facts 仓库血缘接线，未改变公开安装脚本、启动命令与依赖锁文件。",
-  "reason": "本批改动仅暴露既有领域模块的 FastAPI 生产路由与服务端权限/血缘接线并已合入最新主线，同步更新文档中心、API 清单、Python 文件索引与既有领域测试（CI 分片维持 359），README 无需改动。"
+  "summary": "合入 P1 Public Routes（已合并含 PR #627 与 PR #629 的最新 origin/master）：新增统一 Analytics HTTP 路由（analytics_routes.py）、交付生命周期只读核验/追踪/更正/通知路由、多用户网关团队交接 RBAC 路由（team_handoff_routes.py）、策略实验/验证访问控制接线（strategy_experiment_access）与 DataHub recorded_facts 仓库血缘接线，未改变公开安装脚本、启动命令与依赖锁文件。",
+  "reason": "本批改动仅暴露既有领域模块的 FastAPI 生产路由与服务端权限/血缘接线并已合入最新主线，同步更新文档中心、navigation.json、API 清单、Python 文件索引与既有领域测试（CI 分片维持 359），README 无需改动。"
 }

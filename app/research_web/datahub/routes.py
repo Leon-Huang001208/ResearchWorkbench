@@ -19,7 +19,6 @@ from .connections import (
     canonical_source_id,
 )
 from .contracts import (
-    BusinessQuery,
     InternalBusinessQuery,
     InternalCancel,
     ToolExecutionRequest,
@@ -580,26 +579,17 @@ async def business_query(
 ):
     service = request.app.state.research
     await service.ensure_owned()
-    query = body.query if isinstance(body, InternalBusinessQuery) else None
+    owned_cls_params: dict[str, Any] | None = None
     if isinstance(body, OwnedLatestClsNews):
         from ..scenarios.native_argument_adapters import ArgumentAdapterError, adapt_query_news
 
         try:
-            parameters = adapt_query_news(body.arguments)
+            owned_cls_params = adapt_query_news(body.arguments)
         except ArgumentAdapterError as exc:
             raise StoreError("CLS最新快照参数非法", "owned_news_arguments_invalid", 422) from exc
         admission = service.native_admission(body.session_id, tool_name="rwb_query_latest_cls_news")
         if not admission["admitted"]:
             raise StoreError("CLS最新快照尚未获准", "data_source_unavailable", 409)
-        query = BusinessQuery(
-            capability="search_news",
-            source="cls",
-            allow_fallback=False,
-            purpose="research",
-            quality="strict",
-            limit_before_search=True,
-            parameters=parameters,
-        )
     try:
         if isinstance(body, InternalToolQuery):
             overrides: dict[str, Any] = {}
@@ -616,8 +606,18 @@ async def business_query(
                 body.arguments,
                 overrides=overrides or None,
             )
+        elif isinstance(body, OwnedLatestClsNews):
+            result = await service.datahub.execute_owned_latest_cls_news(
+                body.session_id,
+                body.call_id,
+                owned_cls_params or {},
+            )
         else:
-            result = await service.datahub.query(body.session_id, body.call_id, query)
+            result = await service.datahub.execute_internal_business_query(
+                body.session_id,
+                body.call_id,
+                body.query,
+            )
         if service.store.session(body.session_id).get("report_workflow", {}).get("quality_policy"):
             from ..report_workflows.evidence import refresh_weekly_news_evidence
             from ..research_quality_service import latest_receipt, write_business_snapshot
