@@ -75,6 +75,7 @@ from .events import (
     validate_as_of_date,
 )
 from .file_preview import structured_file_preview
+from .linkages import has_configured_delivery_channels
 from .mcp_bridge import (
     HarnessMCPBridge,
     extract_sources_from_tool_result,
@@ -1416,6 +1417,7 @@ class FinGPTHarnessOrchestrator:
         )
         organization = self._session_organization(sid, row)
         mounted_capabilities = self._build_mounted_capabilities(row, ledger)
+        has_delivery_channels = has_configured_delivery_channels(self._research_service)
         return project_session_detail(
             row,
             ledger,
@@ -1431,6 +1433,7 @@ class FinGPTHarnessOrchestrator:
             ai_note_groups=ai_note_groups,
             organization=organization,
             mounted_capabilities=mounted_capabilities,
+            has_configured_delivery_channels=has_delivery_channels,
         )
 
     def list_workspace_files(self, sid: str) -> list[dict[str, Any]]:

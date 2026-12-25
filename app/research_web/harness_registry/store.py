@@ -721,9 +721,12 @@ def _resolve_model_and_effort(
             for lvl in levels
             if isinstance(lvl, dict) and lvl.get("id")
         }
+        normalized_effort = effort_str
+        if normalized_effort == "none" and "none" not in by_lvl and "off" in by_lvl:
+            normalized_effort = "off"
         chosen_effort = (
-            effort_str
-            if effort_str and effort_str in by_lvl
+            normalized_effort
+            if normalized_effort and normalized_effort in by_lvl
             else str(entry.get("default_reasoning_effort") or "").strip().lower()
         )
         matched = by_lvl.get(chosen_effort)
