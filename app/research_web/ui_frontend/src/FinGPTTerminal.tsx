@@ -9,6 +9,21 @@ import { FinGPTMaterialModal } from './FinGPTMaterialModal';
 import { FinGPTHistorySidebar } from './FinGPTHistorySidebar';
 import { FinGPTExportModal } from './FinGPTExportModal';
 import { FinGPTCrossReviewModal, type FinGPTCrossReviewSubmitPayload } from './FinGPTCrossReviewModal';
+import { FileTypeIcon } from './FileTypeIcon';
+import {
+  FinGPTRichComposer,
+  findInvalidAsOfError,
+  getAsOfPresets,
+  InlineTokenFlow,
+  InlineTokenGlyph,
+  normalizeSegments,
+  parseAsOfDate,
+  serializeComposerSegments,
+  type ActiveTrigger,
+  type AsOfPreset,
+  type ComposerSegment,
+  type FinGPTRichComposerHandle,
+} from './FinGPTRichComposer';
 import { linkifyTickersInMarkdown, parseInboundFinGPTParams, resolveFinGPTWorkspaceHref } from './fingpt-ticker-links';
 import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from './icons';
 import { wordDocument } from './FinGPTWord';
@@ -27,14 +42,19 @@ import type {
   FinGPTM3Api,
   FinGPTSkillItem,
   FocusSelection,
+  InlineTokenPayload,
+  MentionsResponse,
   MountedCapabilities,
   QualitySummary,
+  ReferencedMaterialPayload,
+  ReferencedTickerPayload,
   ResearchPanelTabId,
   ResearchStudyItem,
   ResearchTimelineItem,
   ResearchTurnActivity,
   SessionOrganization,
   TodoProgress,
+  TodoTreeTopic,
   UserNotesState,
   WorkspaceFileItem,
 } from './fingpt-m2-types';
@@ -67,7 +87,7 @@ type SkillField={type:string;description?:string;enum?:string[];default?:unknown
 type DeskSkill={execution?:string;id:string;name:string;desc:string;mode:string;category:string;available:boolean;inputSchema:{properties:Record<string,SkillField>;required?:string[]};steps:{tool:string}[]};
 type SkillChoice={id:string;arguments:Record<string,unknown>};
 type ResearchRound={id:number;roundNumber?:number;turnId?:string;question?:string;mode:string;status:string;plan:Step[];steps:Step[];timeline?:ResearchTimelineItem[];sources:Source[];notes:Note[];pct?:number;stage:string;duration?:number;suggestions:string[];skill?:string;answer:string;turnMeta?:TurnMeta};
-type Turn = {turn?:ResearchRound;turnMeta?:TurnMeta;turnKind?:string;crossReviewMeta?:CrossReviewMeta;collaborationMeta?:CollaborationMeta;id:string;seq?:number;role:string;text:string;streaming?:boolean;feedback?:string;intermediate?:boolean};
+type Turn = {turn?:ResearchRound;turnMeta?:TurnMeta;turnKind?:string;crossReviewMeta?:CrossReviewMeta;collaborationMeta?:CollaborationMeta;inlineTokens?:InlineTokenPayload[];id:string;seq?:number;role:string;text:string;streaming?:boolean;feedback?:string;intermediate?:boolean};
 type Answer = {
   local?:boolean;sessionId?:string;mode?:string;
   question:string; answer:string; sources:Source[]; steps:Step[]; questions:string[];
@@ -89,7 +109,9 @@ export interface TerminalModel {
   userNotes?:UserNotesState;
   aiNotes?:AiNoteItem[];
   todoProgress?:TodoProgress | null;
+  todoTree?:TodoTreeTopic[];
   aiNoteGroups?:AiNoteGroup[];
+  deepResearch?:boolean;
   notifyOnComplete?:boolean;
   notifyChannelIds?:string[];
   organization?:SessionOrganization;
@@ -111,7 +133,18 @@ export interface TerminalModel {
   summarize:(question:string,result:DataResult)=>Answer;
   lookup:(question:string,signal:AbortSignal)=>Promise<DataResult>;
   query:(name:string,args:Record<string,unknown>,signal:AbortSignal)=>Promise<DataResult>;
-  send:(question:string,opts?:{selectedSkills?:string[];pinnedSkills?:string[];asOf?:string;focusSelection?:FocusSelection;collaboration?:CollaborationConfig})=>Promise<void>; cancel:()=>Promise<void>; reset:()=>Promise<void>;
+  send:(question:string,opts?:{
+    deepResearch?:boolean;
+    planFirst?:boolean;
+    selectedSkills?:string[];
+    pinnedSkills?:string[];
+    referencedTickers?:ReferencedTickerPayload[];
+    referencedMaterials?:ReferencedMaterialPayload[];
+    inlineTokens?:InlineTokenPayload[];
+    asOf?:string;
+    focusSelection?:FocusSelection;
+    collaboration?:CollaborationConfig;
+  })=>Promise<void>; cancel:()=>Promise<void>; reset:()=>Promise<void>;
   prefill:(text:string,replace?:boolean)=>'blocked'|'confirm'|'applied';
   setDraft:(text:string)=>void; upload:(files:File[])=>Promise<void>; remove:(id:string)=>void;
   rename:(id:string,title:string)=>Promise<void>; trash:(id:string)=>Promise<void>;
@@ -121,14 +154,115 @@ export interface TerminalModel {
 }
 
 const SLASH_COMMANDS: ReadonlyArray<{ id: string; command: string; description: string }> = [
+  { id: 'deep', command: '/deep', description: '开启或关闭「深度研究」两级树状工作流' },
+  { id: 'plan', command: '/plan', description: '本轮先出研究提纲确认再执行' },
+  { id: 'collab', command: '/collab', description: '开启或配置多底座协同' },
   { id: 'model', command: '/model', description: '切换当前会话使用的底座与模型' },
-  { id: 'mode', command: '/mode', description: '切换快速问答 / 研究模式 / Agent 模式' },
   { id: 'asof', command: '/asof', description: '设定历史研究时点（PIT 回溯）' },
-  { id: 'skill', command: '/skill', description: '搜索并挂载投研技能' },
   { id: 'attach', command: '/attach', description: '上传本地文件或引用知识库/研报库材料' },
   { id: 'export', command: '/export', description: '打开导出与沉淀弹层' },
   { id: 'clear', command: '/clear', description: '新建一条空白研究会话' },
 ];
+
+type MentionRowItem =
+  | {
+      rowKind: 'ticker';
+      key: string;
+      title: string;
+      subtitle: string;
+      groupLabel: '标的';
+      token: InlineTokenPayload;
+    }
+  | {
+      rowKind: 'session_file' | 'knowledge' | 'report';
+      key: string;
+      title: string;
+      subtitle: string;
+      groupLabel: '会话文件' | '知识库' | '研报库';
+      fileName: string;
+      format?: string;
+      sourceType?: string;
+      token: InlineTokenPayload;
+    };
+
+function buildOrderedMentionRows(mentions: MentionsResponse | null, query: string): MentionRowItem[] {
+  if (!mentions) return [];
+  const tickerRows: MentionRowItem[] = mentions.tickers.map((item) => ({
+    rowKind: 'ticker',
+    key: `ticker:${item.symbol}`,
+    title: item.name || item.symbol,
+    subtitle: item.subtitle || [item.symbol, item.market].filter(Boolean).join(' · '),
+    groupLabel: '标的',
+    token: {
+      kind: 'ticker',
+      id: item.symbol,
+      symbol: item.symbol,
+      label: item.name || item.symbol,
+      ...(item.market ? { market: item.market } : {}),
+    },
+  }));
+  const fileRows: MentionRowItem[] = mentions.sessionFiles.map((item) => {
+    const ext = item.name.includes('.') ? item.name.split('.').pop()?.toLowerCase() : undefined;
+    return {
+      rowKind: 'session_file',
+      key: `file:${item.path}`,
+      title: item.title || item.name,
+      subtitle: item.subtitle || item.path,
+      groupLabel: '会话文件',
+      fileName: item.name || item.path,
+      sourceType: 'session_file',
+      token: {
+        kind: 'file',
+        id: item.path,
+        path: item.path,
+        label: item.name || item.title,
+        ...(ext ? { ext } : {}),
+        source_type: 'session_file',
+      },
+    };
+  });
+  const knowledgeRows: MentionRowItem[] = mentions.knowledge.map((item) => ({
+    rowKind: 'knowledge',
+    key: `knowledge:${item.id}`,
+    title: item.title,
+    subtitle: item.subtitle || item.kbName || '',
+    groupLabel: '知识库',
+    fileName: item.title,
+    format: item.format,
+    sourceType: 'knowledge',
+    token: {
+      kind: 'knowledge',
+      id: item.sourceId || item.id,
+      label: item.title,
+      ...(item.format ? { ext: item.format } : {}),
+      ...(item.version ? { version: item.version } : {}),
+      source_type: 'knowledge',
+    },
+  }));
+  const reportRows: MentionRowItem[] = mentions.reports.map((item) => ({
+    rowKind: 'report',
+    key: `report:${item.id}`,
+    title: item.title,
+    subtitle: item.subtitle || item.periodLabel || '',
+    groupLabel: '研报库',
+    fileName: item.title,
+    format: item.format,
+    sourceType: 'report',
+    token: {
+      kind: 'report',
+      id: item.sourceId || item.id,
+      label: item.title,
+      ...(item.format ? { ext: item.format } : {}),
+      ...(item.version ? { version: item.version } : {}),
+      source_type: 'report',
+    },
+  }));
+
+  if (query.trim().length > 0 && tickerRows.length > 0) {
+    return [...tickerRows, ...fileRows, ...knowledgeRows, ...reportRows];
+  }
+  return [...fileRows, ...knowledgeRows, ...reportRows, ...tickerRows];
+}
 
 function skillBadgeMeta(sk: FinGPTSkillItem): { icon: string; label: string } {
   const raw = `${sk.instituteGroup || ''} ${sk.instituteGroupName || ''} ${sk.category || ''} ${sk.id}`.toLowerCase();
@@ -142,23 +276,31 @@ function FinGPTAutocompleteList({
   mode,
   loading,
   query,
+  mentions,
   skills,
   commands,
+  asOfPresets,
   selectedSkillIds,
   activeIndex,
   onHoverIndex,
+  onPickMention,
   onPickSkill,
+  onPickAsOfPreset,
   onRunCommand,
 }: {
-  mode: 'skill' | 'slash';
+  mode: 'mention' | 'skill' | 'slash' | 'asof';
   loading: boolean;
   query: string;
+  mentions: MentionRowItem[];
   skills: FinGPTSkillItem[];
   commands: ReadonlyArray<{ id: string; command: string; description: string }>;
+  asOfPresets: AsOfPreset[];
   selectedSkillIds: Set<string>;
   activeIndex: number;
   onHoverIndex: (idx: number) => void;
+  onPickMention: (item: MentionRowItem) => void;
   onPickSkill: (skill: FinGPTSkillItem) => void;
+  onPickAsOfPreset: (preset: AsOfPreset) => void;
   onRunCommand: (cmdId: string) => void;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
@@ -167,17 +309,72 @@ function FinGPTAutocompleteList({
     activeEl?.scrollIntoView?.({ block: 'nearest' });
   }, [activeIndex, mode, query]);
 
+  const ariaLabel =
+    mode === 'mention'
+      ? '引用标的、文件、知识库或研报'
+      : mode === 'skill'
+        ? '选择投研技能'
+        : mode === 'asof'
+          ? '选择历史研究时点'
+          : '快捷指令';
+
   return (
     <div
       ref={listRef}
       className="fg-ac-popover"
       role="listbox"
-      aria-label={mode === 'skill' ? '选择投研技能' : '快捷指令'}
+      aria-label={ariaLabel}
       data-autocomplete-popover={mode}
+      data-mention-popover={mode === 'mention' ? 'true' : undefined}
       data-skill-popover={mode === 'skill' ? 'true' : undefined}
       data-slash-popover={mode === 'slash' ? 'true' : undefined}
+      data-asof-presets-popover={mode === 'asof' ? 'true' : undefined}
     >
-      {mode === 'skill' ? (
+      {mode === 'mention' ? (
+        loading && mentions.length === 0 ? (
+          <p className="fg-ac-empty">正在检索标的与投研资料…</p>
+        ) : mentions.length === 0 ? (
+          <p className="fg-ac-empty">{query ? `未找到匹配「${query}」的标的或资料` : '暂无可引用的会话文件或资料'}</p>
+        ) : (
+          mentions.map((item, idx) => {
+            const active = idx === activeIndex;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                role="option"
+                aria-selected={active}
+                className="fg-ac-row"
+                data-ac-index={idx}
+                data-mention-option={item.key}
+                data-mention-kind={item.rowKind}
+                data-active={active ? 'true' : undefined}
+                onMouseEnter={() => onHoverIndex(idx)}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onPickMention(item)}
+              >
+                <span className="fg-ac-lead-icon" data-mention-icon={item.rowKind}>
+                  {item.rowKind === 'ticker' ? (
+                    <InlineTokenGlyph token={item.token} size={15} />
+                  ) : (
+                    <FileTypeIcon
+                      name={item.fileName}
+                      format={item.format}
+                      sourceType={item.sourceType}
+                      size={15}
+                    />
+                  )}
+                </span>
+                <span className="fg-ac-title">{item.title}</span>
+                {item.subtitle && <span className="fg-ac-desc is-num">{item.subtitle}</span>}
+                <span className="fg-ac-badge" data-mention-badge={item.groupLabel}>
+                  <span>{item.groupLabel}</span>
+                </span>
+              </button>
+            );
+          })
+        )
+      ) : mode === 'skill' ? (
         loading ? (
           <p className="fg-ac-empty">正在读取投研技能目录…</p>
         ) : skills.length === 0 ? (
@@ -202,6 +399,9 @@ function FinGPTAutocompleteList({
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => onPickSkill(sk)}
               >
+                <span className="fg-ac-lead-icon fg-ac-lead-icon--skill">
+                  <InlineTokenGlyph token={{ kind: 'skill', id: sk.id, label: sk.name }} size={14} />
+                </span>
                 <span className="fg-ac-title">{sk.name || sk.id}</span>
                 {sk.description && <span className="fg-ac-desc">{sk.description}</span>}
                 <span className="fg-ac-badge" data-skill-badge={badge.label}>
@@ -212,6 +412,35 @@ function FinGPTAutocompleteList({
             );
           })
         )
+      ) : mode === 'asof' ? (
+        <>
+          {asOfPresets.map((preset, idx) => {
+            const active = idx === activeIndex;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                role="option"
+                aria-selected={active}
+                className="fg-ac-row"
+                data-ac-index={idx}
+                data-asof-preset={preset.date}
+                data-active={active ? 'true' : undefined}
+                onMouseEnter={() => onHoverIndex(idx)}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onPickAsOfPreset(preset)}
+              >
+                <span className="fg-ac-lead-icon fg-ac-lead-icon--asof">
+                  <InlineTokenGlyph token={{ kind: 'asof', date: preset.date, label: preset.label }} size={14} />
+                </span>
+                <span className="fg-ac-title">{preset.name}</span>
+                <span className="fg-ac-desc is-num">{preset.date}</span>
+                <span className="fg-ac-badge">历史时点</span>
+              </button>
+            );
+          })}
+          <p className="fg-ac-hint">支持直接输入 YYYY-MM-DD / YYYYMMDD / YYYY/MM/DD（合法历史日期自动成块）</p>
+        </>
       ) : commands.length === 0 ? (
         <p className="fg-ac-empty">未找到匹配指令</p>
       ) : (
@@ -242,12 +471,11 @@ function FinGPTAutocompleteList({
 }
 
 const researchModes = [
-  {value:'quick', label:'快速问答'},
-  {value:'deep', label:'研究模式'},
-  {value:'agent', label:'Agent 模式'},
+  {value:'quick', label:'常规对话'},
+  {value:'deep', label:'深度研究'},
+  {value:'agent', label:'深度研究'},
 ];
 const labels:Record<string,string> = {completed:'已完成',done:'已完成',success:'已完成',failed:'失败',running:'执行中',in_progress:'执行中',pending:'待处理',cancelled:'已停止',passed:'核验通过',incomplete:'有待核实',invalid:'检查未通过',unavailable:'不可用',limited:'受限',available:'可用',credential_required:'需要授权',blocked_config:'待配置'};
-const formats = ['md','html','docx','xlsx','pptx','png','pdf'];
 const errorText = (err:unknown)=>err instanceof Error ? err.message : '操作未完成，请重试。';
 function sourceNumber(s:Source,i:number) {
   return /^S[1-9]\d*$/.test(s.id)?Number(s.id.slice(1)):i+1;
@@ -827,12 +1055,106 @@ function CollaborationTimelineTrack({meta}:{meta:CollaborationMeta}) {
   );
 }
 
-function ResearchTrail({steps,plan,timeline,collaborationMeta,running,agent,stage,startedAt,completedAt,m2Mode=false,durationMs}:{
-  steps:Step[];plan:Step[];timeline?:ResearchTimelineItem[];collaborationMeta?:CollaborationMeta;running:boolean;agent:boolean;stage?:string;startedAt?:string;completedAt?:string;m2Mode?:boolean;durationMs?:number
+function TodoTreeStreamCard({
+  tree,
+  running,
+  onOpenNotes,
+}: {
+  tree: TodoTreeTopic[];
+  running: boolean;
+  onOpenNotes?: () => void;
+}) {
+  const [collapsedTopics, setCollapsedTopics] = useState<Record<string, boolean>>({});
+  if (!tree.length) return null;
+  const totalCount = tree.reduce((acc, topic) => acc + (topic.totalCount || topic.children.length || 1), 0);
+  const completedCount = tree.reduce((acc, topic) => acc + (topic.completedCount || 0), 0);
+  const pct = Math.min(100, Math.round((completedCount / Math.max(1, totalCount)) * 100));
+
+  return (
+    <div className="fg-stream-todo-tree" data-todo-tree-stream="true">
+      <div className="fg-stream-todo-head">
+        <FileTypeIcon name="todo.md" size={14} />
+        <span className="fg-stream-todo-title">两级研究进度</span>
+        <span className="fg-stream-todo-count is-num">{completedCount}/{totalCount}</span>
+        {onOpenNotes && (
+          <button type="button" className="fg-stream-todo-open" onClick={onOpenNotes}>
+            查看笔记
+            <ShellIcon name="chevronRight" />
+          </button>
+        )}
+      </div>
+      <div className="fg-todo-bar-track" aria-hidden="true">
+        <div className="fg-todo-bar-fill" style={{ width: `${pct}%` }} />
+      </div>
+      <ul className="fg-stream-todo-topics">
+        {tree.map((topic) => {
+          const isCollapsed = Boolean(collapsedTopics[topic.id]);
+          const inProgress = !topic.done && running && topic.completedCount > 0;
+          return (
+            <li
+              key={topic.id}
+              className="fg-stream-todo-topic"
+              data-todo-topic={topic.id}
+              data-done={topic.done ? 'true' : 'false'}
+            >
+              <button
+                type="button"
+                className="fg-stream-todo-topic-btn"
+                aria-expanded={!isCollapsed}
+                onClick={() => setCollapsedTopics((prev) => ({ ...prev, [topic.id]: !isCollapsed }))}
+              >
+                <ShellIcon name={isCollapsed ? 'chevronRight' : 'chevronDown'} className="ui-icon fg-stream-todo-chev" />
+                <ShellIcon
+                  name={topic.done ? 'checkCircle' : inProgress ? 'loaderDashed' : 'completedCircle'}
+                  className="ui-icon fg-stream-todo-status"
+                />
+                <span className="fg-todo-tree-num is-num">{topic.number}.</span>
+                <span className="fg-stream-todo-topic-title">{topic.title}</span>
+                <span className="fg-todo-tree-ratio is-num">
+                  {topic.completedCount}/{topic.totalCount}
+                </span>
+              </button>
+              {!isCollapsed && topic.children.length > 0 && (
+                <ul className="fg-stream-todo-children">
+                  {topic.children.map((child) => (
+                    <li
+                      key={child.id}
+                      className="fg-stream-todo-child"
+                      data-todo-subitem={child.id}
+                      data-done={child.done ? 'true' : 'false'}
+                    >
+                      <ShellIcon name={child.done ? 'checkCircle' : 'completedCircle'} />
+                      <span className="fg-todo-tree-num is-num">{child.number}</span>
+                      <span className="fg-stream-todo-child-title">{child.title}</span>
+                      {child.notePath && onOpenNotes && (
+                        <button
+                          type="button"
+                          className="fg-todo-note-link"
+                          data-stream-subnote={child.notePath}
+                          onClick={onOpenNotes}
+                        >
+                          <FileTypeIcon name={child.notePath} size={12} />
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function ResearchTrail({steps,plan,timeline,todoTree,collaborationMeta,running,agent,stage,startedAt,completedAt,m2Mode=false,durationMs,onOpenNotes}:{
+  steps:Step[];plan:Step[];timeline?:ResearchTimelineItem[];todoTree?:TodoTreeTopic[];collaborationMeta?:CollaborationMeta;running:boolean;agent:boolean;stage?:string;startedAt?:string;completedAt?:string;m2Mode?:boolean;durationMs?:number;onOpenNotes?:()=>void
 }) {
   const [expand,setExpand]=useState<boolean|null>(null);
   const hasCollab=Boolean(collaborationMeta?.enabled);
-  const expanded=expand??(m2Mode?(running || hasCollab):(agent||running));
+  const hasTodoTree=Boolean(todoTree && todoTree.length>0);
+  const expanded=expand??(m2Mode?(running || hasCollab || hasTodoTree):(agent||running));
   const [elapsedSec,setElapsedSec]=useState<number>(() => {
     if(startedAt){
       const startMs=Date.parse(startedAt);
@@ -855,7 +1177,7 @@ function ResearchTrail({steps,plan,timeline,collaborationMeta,running,agent,stag
     : [];
   const tlBlocks=m2Mode ? groupTimelineBlocks(rawTimeline) : [];
   useLayoutEffect(()=>{const el=body.current;if(el&&end.current)el.scrollTop=el.scrollHeight;},[steps.length,rawTimeline.length,expanded]);
-  if(!steps.length && !running && !plan.length && !tlBlocks.length && !hasCollab)return null;
+  if(!steps.length && !running && !plan.length && !tlBlocks.length && !hasCollab && !hasTodoTree)return null;
 
   // M2 V2-M1 T3 Code「一边执行、一边说明」Interleaved Timeline
   if(m2Mode){
@@ -880,8 +1202,9 @@ function ResearchTrail({steps,plan,timeline,collaborationMeta,running,agent,stag
         {!running && doneClock && <time className="fg-tl-ts is-num">{doneClock}</time>}
       </div>
       {expanded && <div className="fg-think-body fg-tl-body" ref={body} onScroll={e=>{const el=e.currentTarget;end.current=el.scrollTop+el.clientHeight>=el.scrollHeight-36;}}>
+        {hasTodoTree && todoTree && <TodoTreeStreamCard tree={todoTree} running={running} onOpenNotes={onOpenNotes}/>}
         {hasCollab && collaborationMeta && <CollaborationTimelineTrack meta={collaborationMeta}/>}
-        {!tlBlocks.length && !plan.length && !hasCollab && running && <div className="fg-tl-narration">{stage || '正在理解研究需求并准备工具…'}</div>}
+        {!tlBlocks.length && !plan.length && !hasCollab && !hasTodoTree && running && <div className="fg-tl-narration">{stage || '正在理解研究需求并准备工具…'}</div>}
         {plan.length>0 && <div className="fg-tl-plan">
           {plan.map((p,i)=><div className="fg-task-q" key={p.subId || i} data-status={p.status}>
             <span>{p.status==='completed'?<ShellIcon name="check"/>:p.status==='failed'?<ShellIcon name="errorCircle"/>:p.status==='interrupted'||p.status==='cancelled'?<ShellIcon name="stop"/>:p.status==='in_progress'?<ShellIcon name="loaderDashed"/>:<ShellIcon name="clock"/>}</span>
@@ -1255,7 +1578,14 @@ export function FinGPTTerminal(p:FormProps) {
   const addMenu=useRef<HTMLDivElement>(null);
   const menuId=React.useId();
   const [prefill,setPrefill]=useState('');
-  const [draft,setDraft]=useState(p.draft);
+  const [composerSegments,setComposerSegments]=useState<ComposerSegment[]>(() =>
+    p.draft ? [{kind:'text',text:p.draft}] : [],
+  );
+  const serializedComposer=serializeComposerSegments(composerSegments);
+  const draft=serializedComposer.plainText;
+  const setPlainDraft=(nextText:string)=>{
+    setComposerSegments(nextText ? [{kind:'text',text:nextText}] : []);
+  };
   const [panel,setPanel]=useState('');
   const [localDesk,setWorkspace]=useState('refs');
   const [m2Tab,setM2Tab]=useState<ResearchPanelTabId>('sources');
@@ -1268,14 +1598,20 @@ export function FinGPTTerminal(p:FormProps) {
   const [focusSelection,setFocusSelection]=useState<FocusSelection | null>(null);
   const [selectionBar,setSelectionBar]=useState<{text:string;heading?:string;turnId?:string;top:number;left:number} | null>(null);
   const mainContainerRef=useRef<HTMLDivElement>(null);
-  const [selectedSkills,setSelectedSkills]=useState<FinGPTSkillItem[]>([]);
   const [pinnedSkillIds,setPinnedSkillIds]=useState<string[]>([]);
-  const [acMode,setAcMode]=useState<'skill'|'slash'|null>(null);
+  const [acMode,setAcMode]=useState<'mention'|'skill'|'slash'|'asof'|null>(null);
   const [acQuery,setAcQuery]=useState('');
   const [acIndex,setAcIndex]=useState(0);
+  const [activeTrigger,setActiveTrigger]=useState<ActiveTrigger | null>(null);
   const [skillCatalog,setSkillCatalog]=useState<FinGPTSkillItem[]>([]);
   const [skillCatalogLoading,setSkillCatalogLoading]=useState(false);
+  const [mentionData,setMentionData]=useState<MentionsResponse | null>(null);
+  const [mentionLoading,setMentionLoading]=useState(false);
+  const mentionAbortRef=useRef<AbortController | null>(null);
+  const mentionTimerRef=useRef<number | null>(null);
   const [asOfPickerOpen,setAsOfPickerOpen]=useState(false);
+  const [asOfError,setAsOfError]=useState('');
+  const [deepResearchOverride,setDeepResearchOverride]=useState<boolean | null>(null);
   const [collabEnabled,setCollabEnabled]=useState(false);
   const [collabWorkers,setCollabWorkers]=useState<CollaborationWorkerSelection[]>([]);
   const [collabPickerOpen,setCollabPickerOpen]=useState(false);
@@ -1289,6 +1625,15 @@ export function FinGPTTerminal(p:FormProps) {
   const m2Enabled=Boolean(p.harnessesAllowed || t.sessionFamily==='external_harness' || t.m2);
   const m2ApiRef=useRef(t.m2);
   m2ApiRef.current=t.m2;
+  const propDeepResearch=p.researchDepth==='agent' || p.researchDepth==='deep';
+  const deepResearch=deepResearchOverride!==null ? deepResearchOverride : propDeepResearch;
+  useEffect(()=>{setDeepResearchOverride(null);},[p.researchDepth,p.sessionId]);
+  const toggleDeepResearch=(next?:boolean)=>{
+    const target=typeof next==='boolean' ? next : !deepResearch;
+    setLocal(false);
+    setDeepResearchOverride(target);
+    p.onResearchDepthChange?.(target ? 'agent' : 'quick');
+  };
   const mountedPinnedKey=(t.mountedCapabilities?.pinnedSkills || []).map(s=>s.id).join(',');
   useEffect(()=>{
     if(!mountedPinnedKey){
@@ -1297,13 +1642,6 @@ export function FinGPTTerminal(p:FormProps) {
     }
     const items=t.mountedCapabilities?.pinnedSkills || [];
     setPinnedSkillIds(items.map(s=>s.id));
-    setSelectedSkills(prev=>{
-      const byId=new Map(prev.map(s=>[s.id,s]));
-      for(const it of items){
-        if(!byId.has(it.id))byId.set(it.id,{id:it.id,name:it.name});
-      }
-      return [...byId.values()];
-    });
   },[p.sessionId,mountedPinnedKey]);
   const ensureSkillCatalogLoaded=()=>{
     const api=m2ApiRef.current;
@@ -1314,6 +1652,50 @@ export function FinGPTTerminal(p:FormProps) {
       .catch(()=>{})
       .finally(()=>setSkillCatalogLoading(false));
   };
+  const buildLocalFallbackMentions=(query:string):MentionsResponse=>{
+    const q=query.trim().toLowerCase();
+    const files=(t.workspaceFiles || []).filter(f=>!q || (f.name+f.path+(f.title||'')).toLowerCase().includes(q)).slice(0,8);
+    return {
+      query,
+      tickers:[],
+      sessionFiles:files.map(f=>({
+        kind:'session_file',
+        id:f.path,
+        path:f.path,
+        name:f.name,
+        title:f.title || f.name,
+        category:f.category,
+        sizeBytes:f.sizeBytes,
+        subtitle:f.path,
+      })),
+      knowledge:[],
+      reports:[],
+    };
+  };
+  const fetchMentionsDebounced=(query:string)=>{
+    if(mentionTimerRef.current){window.clearTimeout(mentionTimerRef.current);mentionTimerRef.current=null;}
+    mentionAbortRef.current?.abort();
+    const api=m2ApiRef.current;
+    if(!api?.searchMentions){
+      setMentionData(buildLocalFallbackMentions(query));
+      setMentionLoading(false);
+      return;
+    }
+    setMentionLoading(true);
+    const runFetch=()=>{
+      const abort=typeof AbortController!=='undefined' ? new AbortController() : null;
+      mentionAbortRef.current=abort;
+      void api.searchMentions!(query,{sessionId:p.sessionId,limit:8,signal:abort?.signal})
+        .then(res=>{if(!abort?.signal.aborted)setMentionData(res);})
+        .catch(()=>{if(!abort?.signal.aborted)setMentionData(buildLocalFallbackMentions(query));})
+        .finally(()=>{if(!abort?.signal.aborted)setMentionLoading(false);});
+    };
+    mentionTimerRef.current=window.setTimeout(runFetch,120);
+  };
+  useEffect(()=>()=>{
+    if(mentionTimerRef.current)window.clearTimeout(mentionTimerRef.current);
+    mentionAbortRef.current?.abort();
+  },[]);
   const openSkillAutocomplete=(insertDollar=false,initialQuery='')=>{
     setAsOfPickerOpen(false);
     setAcMode('skill');
@@ -1321,26 +1703,27 @@ export function FinGPTTerminal(p:FormProps) {
     setAcIndex(0);
     ensureSkillCatalogLoaded();
     if(insertDollar){
-      const nextVal=!draft ? '$' : /\s$/.test(draft) ? `${draft}$` : `${draft} $`;
-      setDraft(nextVal);
-      t.setDraft(nextVal);
-      requestAnimationFrame(()=>input.current?.focus());
+      setComposerSegments(prev=>{
+        const next=normalizeSegments([...prev,{kind:'text',text:prev.length?' $':'$'}]);
+        t.setDraft(serializeComposerSegments(next).plainText);
+        return next;
+      });
+      requestAnimationFrame(()=>composerRef.current?.focus());
     }
   };
-  const draftRef=useRef(draft);
-  draftRef.current=draft;
   useEffect(()=>{
     const handler=()=>{
-      const cur=draftRef.current;
-      const nextVal=!cur ? '$' : /\s$/.test(cur) ? `${cur}$` : `${cur} $`;
-      setDraft(nextVal);
-      t.setDraft(nextVal);
+      setComposerSegments(prev=>{
+        const next=normalizeSegments([...prev,{kind:'text',text:prev.length?' $':'$'}]);
+        t.setDraft(serializeComposerSegments(next).plainText);
+        return next;
+      });
       setAsOfPickerOpen(false);
       setAcMode('skill');
       setAcQuery('');
       setAcIndex(0);
       ensureSkillCatalogLoaded();
-      requestAnimationFrame(()=>input.current?.focus());
+      requestAnimationFrame(()=>composerRef.current?.focus());
     };
     window.addEventListener('rwb:fingpt-open-skill-picker',handler);
     return ()=>window.removeEventListener('rwb:fingpt-open-skill-picker',handler);
@@ -1410,7 +1793,7 @@ export function FinGPTTerminal(p:FormProps) {
   const [args,setArgs]=useState('{}');
   const [domains,setDomains]=useState<Domain[]>([]);
   const terminal=useRef<HTMLDivElement>(null);
-  const input=useRef<HTMLTextAreaElement>(null);
+  const composerRef=useRef<FinGPTRichComposerHandle>(null);
   const attach=useRef<HTMLInputElement>(null);
   const request=useRef<AbortController | null>(null);
   const feed=useRef<HTMLDivElement>(null);
@@ -1667,7 +2050,7 @@ export function FinGPTTerminal(p:FormProps) {
           if (seq > prev) lastEventSeqRef.current.set(sid, seq);
         }
       };
-      const activeSkillIds = selectedSkills.map((s) => s.id);
+      const activeSkillIds = serializedComposer.selectedSkills;
       if (m3Ref.current?.resumeTurn) {
         await m3Ref.current.resumeTurn({
           harnessId: opts?.harnessId,
@@ -1790,15 +2173,21 @@ export function FinGPTTerminal(p:FormProps) {
     }
   }
 
-  async function submitSteer(instructionText = draft) {
+  async function submitSteer(instructionText = serializedComposer.prompt || draft) {
     const clean = instructionText.trim();
     const sid = p.sessionId;
     if (!canSteer || !clean || steering || !sid) return;
+    const invalidErr = findInvalidAsOfError(composerSegments);
+    if (invalidErr) {
+      setAsOfError(invalidErr);
+      return;
+    }
     setSteering(true);
     setProblem('');
-    const prevDraft = draft;
+    setAsOfError('');
+    const prevSegments = composerSegments;
     const prevFocus = focusSelection;
-    setDraft('');
+    setComposerSegments([]);
     t.setDraft('');
     setFocusSelection(null);
     notifyToast('已发送纠偏指令，正在衔接续写…');
@@ -1809,12 +2198,13 @@ export function FinGPTTerminal(p:FormProps) {
           if (seq > prev) lastEventSeqRef.current.set(sid, seq);
         }
       };
-      const activeSkillIds=selectedSkills.map(s=>s.id);
+      const activeSkillIds = serializedComposer.selectedSkills;
+      const effectiveAsOf = serializedComposer.asOfDate || p.researchAsOf || undefined;
       if (m3Ref.current?.steerTurn) {
         await m3Ref.current.steerTurn({
           instruction: clean,
-          mode: readMode,
-          asOf: p.researchAsOf || undefined,
+          mode: deepResearch ? 'agent' : 'quick',
+          asOf: effectiveAsOf,
           ...(activeSkillIds.length ? { selectedSkills: activeSkillIds } : {}),
           ...(prevFocus ? { focusSelection: prevFocus } : {}),
           onEvent,
@@ -1832,8 +2222,8 @@ export function FinGPTTerminal(p:FormProps) {
             },
             body: JSON.stringify({
               instruction: clean,
-              ...(readMode ? { mode: readMode } : {}),
-              ...(p.researchAsOf ? { as_of: p.researchAsOf } : {}),
+              mode: deepResearch ? 'agent' : 'quick',
+              ...(effectiveAsOf ? { as_of: effectiveAsOf } : {}),
               ...(activeSkillIds.length ? { selected_skills: activeSkillIds } : {}),
               ...(prevFocus
                 ? {
@@ -1863,8 +2253,8 @@ export function FinGPTTerminal(p:FormProps) {
       }
       await reopenRef.current?.();
     } catch (err) {
-      setDraft(prevDraft);
-      t.setDraft(prevDraft);
+      setComposerSegments(prevSegments);
+      t.setDraft(serializeComposerSegments(prevSegments).plainText);
       if (prevFocus) setFocusSelection(prevFocus);
       failed(err);
     } finally {
@@ -1880,8 +2270,6 @@ export function FinGPTTerminal(p:FormProps) {
     if(!modelGroups.has(group))modelGroups.set(group,[]);
     modelGroups.get(group)?.push(option);
   }
-
-  const controls=researchModes.map(({value,label})=>({value,label}));
 
   const functions=[...t.tools,...t.capabilities];
   const openExport=(report:ResearchExport,turnId?:string)=>{setExportError('');setDownloadTurnId(turnId);setDownloadReport(report);};
@@ -1911,13 +2299,13 @@ export function FinGPTTerminal(p:FormProps) {
   }
   function fill(text:string,append=false) {
     const next=append && draft.trim() && draft.trim()!==text ? draft.trim()+'\n\n'+text : text;
-    setDraft(next);t.setDraft(next);
-    requestAnimationFrame(()=>{input.current?.focus();});
+    setPlainDraft(next);t.setDraft(next);
+    requestAnimationFrame(()=>{composerRef.current?.focus();});
   }
   function startNew(){
-    setPinned(undefined);setLocal(false);
+    setPinned(undefined);setLocal(false);setAsOfError('');
     dismiss();setRecord(undefined);setPending('');setSide(false);
-    void run(async()=>{await t.reset();setDraft('');});
+    void run(async()=>{await t.reset();setComposerSegments([]);});
   }
   useEffect(()=>{
     const media=window.matchMedia('(max-width: 74rem)');
@@ -1930,13 +2318,13 @@ export function FinGPTTerminal(p:FormProps) {
     window.addEventListener('resize',closeMenu);
     return ()=>window.removeEventListener('resize',closeMenu);
   },[]);
-  useLayoutEffect(()=>{setDraft(p.draft);},[p.draft,p.sessionId]);
+  useLayoutEffect(()=>{setPlainDraft(p.draft);},[p.draft,p.sessionId]);
   function applyPrefill(prompt:string,replace=false) {
     const result=t.prefill(prompt,replace);
     if(result!=='applied'){setPrefill(prompt);return;}
     setPrefill('');setPinned(undefined);setLocal(false);setRecord(undefined);
-    setDraft(prompt);
-    requestAnimationFrame(()=>{input.current?.focus();});
+    setPlainDraft(prompt);
+    requestAnimationFrame(()=>{composerRef.current?.focus();});
   }
   const lastInboundHashRef = useRef('');
   useEffect(()=>{
@@ -2047,8 +2435,20 @@ export function FinGPTTerminal(p:FormProps) {
     try {await task(abort.signal);} catch(err){if(!abort.signal.aborted)failed(err);}
     finally{if(request.current===abort)setLoading(false);}
   }
-  function submit(question=draft) {
-    if(!enabled || t.errorReading || !question.trim())return;
+  function submit(overrideQuestion?:string) {
+    const currentSegs = overrideQuestion !== undefined ? [{kind:'text' as const,text:overrideQuestion}] : composerSegments;
+    const serialized = serializeComposerSegments(currentSegs);
+    const question = (overrideQuestion !== undefined ? overrideQuestion : serialized.prompt).trim();
+    if(overrideQuestion === undefined){
+      const invalidErr = findInvalidAsOfError(currentSegs);
+      if(invalidErr){
+        setAsOfError(invalidErr);
+        return;
+      }
+      if(asOfError) return;
+    }
+    if(!enabled || t.errorReading || !question)return;
+    setAsOfError('');
     if(local) {
       void fetchFor('lookup',async signal=>{
         const result=await t.lookup(question,signal);
@@ -2064,25 +2464,33 @@ export function FinGPTTerminal(p:FormProps) {
       if(!t.ready)throw new Error('请先配置工作台模型，或选择「本地检索」直接查 DataHub。');
       setPending(question);setHideDesk(false);setWorkspace('refs');
       setPinned(undefined);
-      const sendSkillIds=selectedSkills.map(s=>s.id);
+      const sendSkillIds=Array.from(new Set([...serialized.selectedSkills,...pinnedSkillIds]));
       const currentFocus=focusSelection;
+      const effectiveAsOf=serialized.asOfDate || p.researchAsOf || undefined;
       const activeCollab:CollaborationConfig | undefined=
-        m2Enabled && readMode==='agent' && collabEnabled && collabWorkers.length>0
+        m2Enabled && !local && collabEnabled && collabWorkers.length>0
           ? {enabled:true,workers:collabWorkers.slice(0,2)}
           : undefined;
+      const hasRichTokens=serialized.inlineTokens.some(tok=>tok.kind!=='text');
       try {
-        if(m2Enabled && (sendSkillIds.length || pinnedSkillIds.length || p.researchAsOf || currentFocus || activeCollab)){
+        if(m2Enabled){
           await t.send(question,{
+            deepResearch,
+            ...(serialized.planFirst?{planFirst:true}:{}),
             ...(sendSkillIds.length?{selectedSkills:sendSkillIds}:{}),
             ...(pinnedSkillIds.length?{pinnedSkills:pinnedSkillIds}:{}),
-            ...(p.researchAsOf?{asOf:p.researchAsOf}:{}),
+            ...(serialized.referencedTickers.length?{referencedTickers:serialized.referencedTickers}:{}),
+            ...(serialized.referencedMaterials.length?{referencedMaterials:serialized.referencedMaterials}:{}),
+            ...(hasRichTokens?{inlineTokens:serialized.inlineTokens}:{}),
+            ...(effectiveAsOf?{asOf:effectiveAsOf}:{}),
             ...(currentFocus?{focusSelection:currentFocus}:{}),
             ...(activeCollab?{collaboration:activeCollab}:{}),
           });
         }else{
           await t.send(question);
         }
-        setSelectedSkills(prev=>prev.filter(s=>pinnedSkillIds.includes(s.id)));
+        setComposerSegments([]);
+        t.setDraft('');
         if(currentFocus)setFocusSelection(null);
       }
       finally{setPending('');}
@@ -2204,14 +2612,22 @@ export function FinGPTTerminal(p:FormProps) {
     </div>
   </div>;
   const message=<div role="alert" className="fg-error">{problem}</div>;
-  const modeToggle=<Select className="fg-mode" aria-label="问答模式" value={readMode}
-    disabled={!enabled || Boolean(record) || !p.onResearchDepthChange}
-    onChange={e=>{setLocal(false);p.onResearchDepthChange?.(e.target.value);}}>
-    {controls.map(x=><option key={x.value} value={x.value}>{x.label}</option>)}
-  </Select>;
+  const deepResearchToggle=<button
+    type="button"
+    className="fg-deep-toggle"
+    data-deep-research-toggle="true"
+    aria-pressed={deepResearch}
+    data-active={deepResearch ? 'true' : undefined}
+    disabled={!enabled || Boolean(record)}
+    data-tooltip={deepResearch ? '深度研究已开启（两级树状 todo.md 协议），点击关闭' : '开启深度研究（两级树状拆解、逐问取证与终稿研报）'}
+    onClick={()=>toggleDeepResearch()}
+  >
+    <ShellIcon name="spark" className="ui-icon fg-deep-toggle-icon"/>
+    <span>深度研究</span>
+  </button>;
   const readyCollabProviders=(p.harnessPickerData?.providers || []).filter(prov=>prov.available && !prov.disabled);
-  const isAgentCollabAvailable=Boolean(m2Enabled && !local && readMode==='agent');
-  const activeCollabWorkers=isAgentCollabAvailable && collabEnabled ? collabWorkers : [];
+  const isCollabAvailable=Boolean(m2Enabled && !local);
+  const activeCollabWorkers=isCollabAvailable && collabEnabled ? collabWorkers : [];
   const toggleCollabWorker=(prov:{id:string;name:string;defaultModel?:string;models?:Array<{id:string}>})=>{
     const cleanName=cleanHarnessDisplayName(prov.name) || prov.id;
     const defaultModel=prov.defaultModel || prov.models?.[0]?.id || undefined;
@@ -2243,7 +2659,7 @@ export function FinGPTTerminal(p:FormProps) {
     }
   };
   const add=<>
-    <Button variant="ghost" size="sm" className="fg-add" aria-label="添加与设置" data-tooltip="添加与设置"
+    <Button variant="ghost" size="sm" className="fg-add" aria-label="添加材料与协同" data-tooltip="添加材料与协同"
       disabled={!enabled} popoverTarget={menuId} aria-controls={menuId} onClick={e=>{
         const box=e.currentTarget.getBoundingClientRect();
         const style=addMenu.current!.style;
@@ -2254,42 +2670,26 @@ export function FinGPTTerminal(p:FormProps) {
         style.bottom=above?(window.innerHeight-box.top+4)+'px':'auto';
         style.maxHeight=Math.max(0,(above?box.top:below)-12)+'px';
       }}><ShellIcon name="plus"/></Button>
-    <div id={menuId} ref={addMenu} popover="auto" className="fg-add-menu" role="group" aria-label="添加与设置">
-      <Button variant="ghost" disabled={!enabled || local} data-tooltip={local?'本地检索不支持附件':undefined}
+    <div id={menuId} ref={addMenu} popover="auto" className="fg-add-menu" role="group" aria-label="添加材料与协同">
+      <Button variant="ghost" disabled={!enabled || local} data-add-material="true" data-tooltip={local?'本地检索不支持附件':undefined}
         onClick={()=>{
           addMenu.current?.hidePopover();
           if(m2Enabled)setMaterialModalOpen(true);
           else attach.current?.click();
-        }}><ShellIcon name="paperclip"/>{m2Enabled?'添加材料':'上传资料'}{docked && <small>{m2Enabled?'本地上传、知识库与研报':'文件与图片'}</small>}</Button>
-      {m2Enabled && <>
-        <Button variant="ghost" disabled={!enabled || local} data-add-skill="true"
-          onClick={()=>{
-            addMenu.current?.hidePopover();
-            openSkillAutocomplete(true,'');
-          }}><ShellIcon name="zap"/>选择投研技能{docked && <small>输入 $ 也可快速搜索技能</small>}</Button>
-        <Button variant="ghost" disabled={!enabled || local} data-add-asof="true"
-          onClick={()=>{
-            addMenu.current?.hidePopover();
-            setAcMode(null);
-            setCollabPickerOpen(false);
-            setAsOfPickerOpen(true);
-          }}><ShellIcon name="calendar"/>设定研究时点 (as_of){docked && <small>{p.researchAsOf ? `当前 ${p.researchAsOf}` : '限定历史截止日期'}</small>}</Button>
-        {isAgentCollabAvailable && (
-          <Button variant="ghost" disabled={!enabled} data-add-collab="true"
-            onClick={()=>{
-              addMenu.current?.hidePopover();
-              setAcMode(null);
-              setAsOfPickerOpen(false);
-              setCollabPickerOpen(true);
-            }}><ShellIcon name="network"/>多底座协同{docked && <small>{collabEnabled && collabWorkers.length ? `已开启 · ${collabWorkers.length} 协作者` : '默认关闭，显式开启并行分工'}</small>}</Button>
-        )}
-      </>}
-      {!m2Enabled && <>
-        <Button variant="ghost" disabled={!enabled} onClick={()=>{addMenu.current?.hidePopover();menu();}}><ShellIcon name="layers"/>工具与方法{docked && <small>选择 DataHub 工具或研究方法</small>}</Button>
-        <Button variant="ghost" disabled={!enabled} onClick={()=>{addMenu.current?.hidePopover();menu('desk');}}><ShellIcon name="spark"/>AlphaDesk 技能{docked && <small>配置研究任务</small>}</Button>
-      </>}
-      <Button variant="ghost" disabled={!enabled} onClick={()=>{addMenu.current?.hidePopover();openPanel('settings');}}><ShellIcon name="slidersHorizontal"/>研究设置{docked && <small>截止日期与交付格式</small>}</Button>
-      {!m2Enabled && p.delegation}
+        }}><ShellIcon name="paperclip"/><span>添加材料</span></Button>
+      <Button variant="ghost" disabled={!enabled || local} data-add-collab="true"
+        onClick={()=>{
+          addMenu.current?.hidePopover();
+          setAcMode(null);
+          setAsOfPickerOpen(false);
+          setCollabPickerOpen(true);
+        }}>
+        <ShellIcon name="network"/>
+        <span>多底座协同</span>
+        <span className="fg-add-menu-state" data-active={collabEnabled && collabWorkers.length>0 ? 'true' : undefined}>
+          {collabEnabled && collabWorkers.length>0 ? `${collabWorkers.length} 协作者` : '关'}
+        </span>
+      </Button>
     </div>
   </>;
   const handleComposerDrop=(event:React.DragEvent<HTMLDivElement>)=>{
@@ -2304,70 +2704,80 @@ export function FinGPTTerminal(p:FormProps) {
       });
     }
   };
-  const handleComposerPaste=(event:React.ClipboardEvent<HTMLTextAreaElement>)=>{
-    if(!enabled || local)return;
-    const items=Array.from(event.clipboardData?.items || []);
-    const pastedFiles:File[]=[];
-    for(const item of items){
-      if(item.kind==='file'){
-        const file=item.getAsFile();
-        if(file)pastedFiles.push(file);
-      }
-    }
-    if(!pastedFiles.length && event.clipboardData?.files?.length){
-      pastedFiles.push(...Array.from(event.clipboardData.files));
-    }
-    if(pastedFiles.length){
-      event.preventDefault();
-      void run(async()=>{
-        await t.upload(pastedFiles);
-        notifyToast(`已粘贴上传 ${pastedFiles.length} 份文件`);
-      });
-    }
+  const handlePasteFiles=(pastedFiles:File[])=>{
+    if(!enabled || local || !pastedFiles.length)return;
+    void run(async()=>{
+      await t.upload(pastedFiles);
+      notifyToast(`已粘贴上传 ${pastedFiles.length} 份文件`);
+    });
   };
-  const handlePickSkill=(skill:FinGPTSkillItem)=>{
-    setSelectedSkills(prev=>prev.some(s=>s.id===skill.id)?prev:[...prev,skill]);
-    const stripped=draft.replace(/(?:^|\s)\$[^\s]*$/,(match)=>match.startsWith(' ')?' ':'').replace(/\s+$/,'');
-    setDraft(stripped);
-    t.setDraft(stripped);
+  const handlePickMention=(item:MentionRowItem)=>{
+    composerRef.current?.insertToken(item.token,activeTrigger);
     setAcMode(null);
+    setActiveTrigger(null);
     setAcQuery('');
     setAcIndex(0);
-    requestAnimationFrame(()=>input.current?.focus());
+  };
+  const handlePickSkill=(skill:FinGPTSkillItem)=>{
+    composerRef.current?.insertToken(
+      {kind:'skill',id:skill.id,label:skill.name || skill.id},
+      activeTrigger,
+    );
+    setAcMode(null);
+    setActiveTrigger(null);
+    setAcQuery('');
+    setAcIndex(0);
+  };
+  const handlePickAsOfPreset=(preset:AsOfPreset)=>{
+    composerRef.current?.insertToken(
+      {kind:'asof',id:preset.date,date:preset.date,label:preset.label},
+      activeTrigger,
+    );
+    setAsOfError('');
+    setAcMode(null);
+    setActiveTrigger(null);
+    setAcQuery('');
+    setAcIndex(0);
+    handleAsOfPick(preset.date);
   };
   const handleRunSlashCommand=(cmdId:string)=>{
     setAcMode(null);
+    setActiveTrigger(null);
     setAcQuery('');
     setAcIndex(0);
-    if(cmdId==='skill'){
-      setDraft('$');
-      t.setDraft('$');
-      setAsOfPickerOpen(false);
-      setAcMode('skill');
-      ensureSkillCatalogLoaded();
-      requestAnimationFrame(()=>input.current?.focus());
+    if(cmdId==='plan'){
+      composerRef.current?.insertToken({kind:'plan',id:'plan',label:'/plan'},activeTrigger);
       return;
     }
-    setDraft('');
+    if(cmdId==='asof'){
+      setComposerSegments(prev=>{
+        const cleaned=prev.map(seg=>seg.kind==='text'?{...seg,text:(seg.text||'').replace(/^\s*\/[^\s]*$/,'')}:seg);
+        return normalizeSegments([...cleaned,{kind:'text',text:'/asof '}]);
+      });
+      setAsOfPickerOpen(false);
+      setAcMode('asof');
+      setAcQuery('');
+      setAcIndex(0);
+      requestAnimationFrame(()=>composerRef.current?.focus());
+      return;
+    }
+    setComposerSegments([]);
     t.setDraft('');
+    if(cmdId==='deep'){
+      const next=!deepResearch;
+      toggleDeepResearch(next);
+      notifyToast(next ? '已开启「深度研究」模式' : '已关闭「深度研究」，恢复常规对话');
+      requestAnimationFrame(()=>composerRef.current?.focus());
+      return;
+    }
+    if(cmdId==='collab'){
+      setCollabPickerOpen(true);
+      return;
+    }
     if(cmdId==='model'){
       const trigger=composerAnchorRef.current?.querySelector<HTMLButtonElement>('.fg-picker-trigger');
       if(trigger)trigger.click();
       else composerAnchorRef.current?.querySelector<HTMLSelectElement>('.fg-model')?.focus();
-      return;
-    }
-    if(cmdId==='mode'){
-      const order=['quick','deep','agent'];
-      const next=order[(order.indexOf(readMode)+1)%order.length];
-      const nextLabel=researchModes.find(m=>m.value===next)?.label || next;
-      setLocal(false);
-      p.onResearchDepthChange?.(next);
-      notifyToast(`已切换至「${nextLabel}」`);
-      requestAnimationFrame(()=>input.current?.focus());
-      return;
-    }
-    if(cmdId==='asof'){
-      setAsOfPickerOpen(true);
       return;
     }
     if(cmdId==='attach'){
@@ -2391,28 +2801,16 @@ export function FinGPTTerminal(p:FormProps) {
       startNew();
     }
   };
-  const handleTogglePinSkill=(skill:FinGPTSkillItem)=>{
-    const isPinned=pinnedSkillIds.includes(skill.id);
-    const nextPinned=isPinned ? pinnedSkillIds.filter(id=>id!==skill.id) : [...pinnedSkillIds,skill.id];
-    setPinnedSkillIds(nextPinned);
-    if(t.m2?.updateContext && p.sessionId){
-      void run(async()=>{
-        await t.m2!.updateContext!({pinnedSkills:nextPinned});
-        notifyToast(isPinned?`已取消固定「${skill.name}」`:`已将「${skill.name}」固定到本会话`);
-      });
-    }
-  };
-  const handleRemoveSkill=(skillId:string)=>{
-    setSelectedSkills(prev=>prev.filter(s=>s.id!==skillId));
-    if(pinnedSkillIds.includes(skillId)){
-      const nextPinned=pinnedSkillIds.filter(id=>id!==skillId);
-      setPinnedSkillIds(nextPinned);
-      if(t.m2?.updateContext && p.sessionId){
-        void run(async()=>{await t.m2!.updateContext!({pinnedSkills:nextPinned});});
-      }
-    }
-  };
   const handleAsOfPick=(nextDate:string)=>{
+    if(nextDate){
+      const parsed=parseAsOfDate(nextDate);
+      if(!parsed.ok){
+        setAsOfError(parsed.error);
+        return;
+      }
+      nextDate=parsed.date;
+      setAsOfError('');
+    }
     p.onResearchAsOfChange?.(nextDate);
     if(t.m2?.updateContext && p.sessionId){
       void run(async()=>{
@@ -2422,6 +2820,8 @@ export function FinGPTTerminal(p:FormProps) {
     if(nextDate)setAsOfPickerOpen(false);
   };
   const normalizedAcQuery=acQuery.trim().toLowerCase();
+  const orderedMentionRows=buildOrderedMentionRows(mentionData,acQuery);
+  const asOfPresets=getAsOfPresets();
   const filteredSkills=skillCatalog.filter(sk=>
     !normalizedAcQuery ||
     sk.name.toLowerCase().includes(normalizedAcQuery) ||
@@ -2436,11 +2836,23 @@ export function FinGPTTerminal(p:FormProps) {
     cmd.command.includes(normalizedAcQuery) ||
     cmd.description.toLowerCase().includes(normalizedAcQuery),
   );
-  const selectedSkillIdSet=new Set(selectedSkills.map(s=>s.id));
-  const activeAcCount=acMode==='skill'?filteredSkills.length:acMode==='slash'?filteredSlashCommands.length:0;
+  const selectedSkillIdSet=new Set(serializedComposer.selectedSkills);
+  const activeAcCount=
+    acMode==='mention'?orderedMentionRows.length
+      : acMode==='skill'?filteredSkills.length
+        : acMode==='asof'?asOfPresets.length
+          : acMode==='slash'?filteredSlashCommands.length
+            : 0;
   const clampedAcIndex=activeAcCount>0?Math.min(acIndex,activeAcCount-1):0;
   const readyExternalProviders=(p.harnessPickerData?.providers || []).filter(prov=>prov.available && !prov.disabled);
   const noExternalHarnessReady=Boolean(!local && !p.loading && !t.running && p.harnessesAllowed && readyExternalProviders.length===0);
+  const hasInlineAsOfToken=composerSegments.some(seg=>seg.kind==='asof');
+  const hasSendableInput=Boolean(serializedComposer.hasContent && !asOfError);
+  const composerPlaceholder=canSteer
+    ? '运行中，可输入补充要求随时纠偏…'
+    : local
+      ? '输入资产名称、股票代码，或试试「什么是 ETF？」'
+      : '想问什么都可以。@ 引用文件，$ 使用技能，/ 输入命令';
   const composer=<div ref={composerAnchorRef} className="fg-compose" data-dropzone="" data-paste-support="" data-dragging={composerDragging}
     onDragOver={e=>{if(!enabled || local)return;e.preventDefault();if(!composerDragging)setComposerDragging(true);}}
     onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node | null))setComposerDragging(false);}}
@@ -2461,14 +2873,18 @@ export function FinGPTTerminal(p:FormProps) {
     {m2Enabled && acMode && (
       <FinGPTAutocompleteList
         mode={acMode}
-        loading={skillCatalogLoading}
+        loading={acMode==='mention'?mentionLoading:skillCatalogLoading}
         query={acQuery}
+        mentions={orderedMentionRows}
         skills={filteredSkills}
         commands={filteredSlashCommands}
+        asOfPresets={asOfPresets}
         selectedSkillIds={selectedSkillIdSet}
         activeIndex={clampedAcIndex}
         onHoverIndex={setAcIndex}
+        onPickMention={handlePickMention}
         onPickSkill={handlePickSkill}
+        onPickAsOfPreset={handlePickAsOfPreset}
         onRunCommand={handleRunSlashCommand}
       />
     )}
@@ -2493,7 +2909,7 @@ export function FinGPTTerminal(p:FormProps) {
         </div>
       </div>
     )}
-    {isAgentCollabAvailable && collabPickerOpen && (
+    {isCollabAvailable && collabPickerOpen && (
       <div className="fg-collab-popover" role="dialog" aria-label="多底座协同配置" data-collab-popover="true">
         <div className="fg-collab-popover-head">
           <div className="fg-collab-popover-title">
@@ -2514,7 +2930,7 @@ export function FinGPTTerminal(p:FormProps) {
           </div>
         </div>
         <p className="fg-collab-popover-hint">
-          默认关闭，仅在 Agent 模式下显式开启生效。选择 1–2 个已就绪协作者与主底座并行分工并汇总。
+          默认关闭，显式开启后选择 1–2 个已就绪协作者与主底座并行分工并汇总（可与深度研究叠加）。
         </p>
         {readyCollabProviders.length===0 ? (
           <p className="fg-collab-popover-empty">暂无已就绪的外置 Harness，请前往 <a href="#/settings/agents">外部 Agent 设置</a> 配置。</p>
@@ -2553,7 +2969,7 @@ export function FinGPTTerminal(p:FormProps) {
         )}
       </div>
     )}
-    <div className="fg-input">
+    <div className="fg-input" data-asof-invalid={asOfError ? 'true' : undefined}>
       {focusSelection && (
         <div className="fg-focus-chip" data-focus-selection-chip="true">
           <ShellIcon name="spark" />
@@ -2571,9 +2987,8 @@ export function FinGPTTerminal(p:FormProps) {
           </button>
         </div>
       )}
-      {(recipe || picked.length>0 || selectedSkills.length>0 || activeCollabWorkers.length>0 || p.attachments?.length || activeInputs.length>0 || t.formats || p.researchAsOf) ?
+      {(activeCollabWorkers.length>0 || p.attachments?.length || activeInputs.length>0 || (p.researchAsOf && !hasInlineAsOfToken)) ?
         <div className="fg-row fg-chips">
-          {recipe && <Button size="sm" disabled={!!pending || p.busy} onClick={()=>void run(()=>t.options(t.engine))}>{allSkills.find(item=>item.id===recipe.id)?.name || recipe.id}<ShellIcon name="close"/></Button>}
           {activeCollabWorkers.length>0 && (
             <span className="fg-skill-chip fg-collab-chip" data-collab-chip="true">
               <button
@@ -2599,66 +3014,62 @@ export function FinGPTTerminal(p:FormProps) {
               </button>
             </span>
           )}
-          {selectedSkills.map(sk=>{
-            const isPinned=pinnedSkillIds.includes(sk.id);
-            return (
-              <span key={sk.id} className="fg-skill-chip" data-skill-chip={sk.id} data-pinned={isPinned?'true':undefined}>
-                <ShellIcon name="zap"/>
-                <span className="fg-skill-chip-name">{sk.name}</span>
-                <button
-                  type="button"
-                  className="fg-chip-icon-btn"
-                  data-skill-pin={sk.id}
-                  aria-label={isPinned?`取消固定 ${sk.name}`:`固定 ${sk.name} 到本会话`}
-                  aria-pressed={isPinned}
-                  data-tooltip={isPinned?'已固定本会话，点击取消':'固定到本会话后续轮次'}
-                  onClick={()=>handleTogglePinSkill(sk)}
-                >
-                  <ShellIcon name="pin"/>
-                </button>
-                <button
-                  type="button"
-                  className="fg-chip-icon-btn"
-                  data-skill-remove={sk.id}
-                  aria-label={`移除技能 ${sk.name}`}
-                  onClick={()=>handleRemoveSkill(sk.id)}
-                >
-                  <ShellIcon name="close"/>
-                </button>
-              </span>
-            );
-          })}
-          {picked.map(id=>{const item=functions.find(f=>f.id===id);return item?<Button size="sm" key={id} onClick={()=>chooseTool(item.id,item.kind || 'tool')}>{item.name}<ShellIcon name="close"/></Button>:null;})}
           {activeInputs.map(f=><Button key={f.path} size="sm" data-input-chip={f.path} onClick={()=>{
             if(t.m2)void run(async()=>{await t.m2!.deleteInputFile(f.path);});
             else showSidebar('files');
-          }}><ShellIcon name="paperclip"/>{f.title || f.name}<ShellIcon name="close"/></Button>)}
-          {p.attachments?.map(a=><Button key={a.id} size="sm" onClick={()=>t.remove(a.id)}>{a.name}<ShellIcon name="close"/></Button>)}
-          {t.formats && <Button size="sm" onClick={()=>t.format(null)}>{t.formats.join(' / ').toUpperCase() || '仅对话'}<ShellIcon name="close"/></Button>}
-          {p.researchAsOf && <Button size="sm" data-asof-chip="true" onClick={()=>handleAsOfPick('')}><ShellIcon name="calendar"/>研究时点 {p.researchAsOf}<ShellIcon name="close"/></Button>}
+          }}><FileTypeIcon name={f.name} mimeType={f.mimeType} sourceType={f.sourceType} size={13}/>{f.title || f.name}<ShellIcon name="close"/></Button>)}
+          {p.attachments?.map(a=><Button key={a.id} size="sm" onClick={()=>t.remove(a.id)}><FileTypeIcon name={a.name} size={13}/>{a.name}<ShellIcon name="close"/></Button>)}
+          {p.researchAsOf && !hasInlineAsOfToken && (
+            <Button size="sm" className="fg-asof-chip" data-asof-chip="true" onClick={()=>handleAsOfPick('')}>
+              <InlineTokenGlyph token={{kind:'asof',date:p.researchAsOf}} size={13}/>
+              <span>截至 {p.researchAsOf}</span>
+              <ShellIcon name="close"/>
+            </Button>
+          )}
         </div>:null}
-      <textarea ref={input} id="fingpt-question" aria-label="输入问题" rows={docked?1:home?3:2} value={draft}
-        placeholder={canSteer?'运行中，可输入补充要求随时纠偏…':local?'输入资产名称、股票代码，或试试「什么是 ETF？」':mode.value==='agent'?'描述研究目标、比较对象和交付要求，$ 挂载技能，/ 执行指令…':mode.value==='deep'?'输入研究标的、时间范围和需要核实的问题，$ 挂载技能，/ 执行指令…':'输入公司、股票代码或研究问题，$ 挂载技能，/ 执行指令…'}
-        onChange={event=>{
-          const nextVal=event.target.value;
-          setDraft(nextVal);t.setDraft(nextVal);
-          if(m2Enabled && !local){
-            const dollarMatch=nextVal.match(/(?:^|\s)\$([^\s]*)$/);
-            const slashMatch=!dollarMatch ? nextVal.match(/^\s*\/([^\s]*)$/) : null;
-            if(dollarMatch){
-              openSkillAutocomplete(false,dollarMatch[1] || '');
-            }else if(slashMatch){
-              setAsOfPickerOpen(false);
-              setAcMode('slash');
-              setAcQuery(slashMatch[1] || '');
-              setAcIndex(0);
-            }else if(acMode){
-              setAcMode(null);
-              setAcQuery('');
-            }
+      <FinGPTRichComposer
+        ref={composerRef}
+        segments={composerSegments}
+        placeholder={composerPlaceholder}
+        disabled={Boolean(t.errorReading)}
+        onSegmentsChange={(nextSegs, meta)=>{
+          setComposerSegments(nextSegs);
+          t.setDraft(serializeComposerSegments(nextSegs).plainText);
+          if(meta.convertedAsOfDate){
+            setAsOfError('');
+            setAcMode(null);
+            setActiveTrigger(null);
+            handleAsOfPick(meta.convertedAsOfDate);
+            return;
+          }
+          if(meta.liveAsOfError){
+            setAsOfError(meta.liveAsOfError);
+          }else if(asOfError && !findInvalidAsOfError(nextSegs)){
+            setAsOfError('');
+          }
+          if(!m2Enabled || local){
+            if(acMode){setAcMode(null);setActiveTrigger(null);setAcQuery('');}
+            return;
+          }
+          if(meta.trigger){
+            setAsOfPickerOpen(false);
+            setActiveTrigger(meta.trigger);
+            setAcMode(meta.trigger.kind);
+            setAcQuery(meta.trigger.query);
+            setAcIndex(0);
+            if(meta.trigger.kind==='skill')ensureSkillCatalogLoaded();
+            else if(meta.trigger.kind==='mention')fetchMentionsDebounced(meta.trigger.query);
+          }else if(acMode){
+            setAcMode(null);
+            setActiveTrigger(null);
+            setAcQuery('');
           }
         }}
-        onPaste={handleComposerPaste}
+        onAsOfTokenRemoved={()=>{
+          setAsOfError('');
+          handleAsOfPick('');
+        }}
+        onPasteFiles={handlePasteFiles}
         onKeyDown={event=>{
           if(acMode && activeAcCount>0){
             if(event.key==='ArrowDown'){
@@ -2671,30 +3082,39 @@ export function FinGPTTerminal(p:FormProps) {
               setAcIndex(prev=>(prev-1+activeAcCount)%activeAcCount);
               return;
             }
-            if((event.key==='Enter' || event.key==='Tab') && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode!==229){
+            if((event.key==='Enter' || event.key==='Tab') && !event.shiftKey){
               event.preventDefault();event.stopPropagation();
-              if(acMode==='skill' && filteredSkills[clampedAcIndex]){
+              if(acMode==='mention' && orderedMentionRows[clampedAcIndex]){
+                handlePickMention(orderedMentionRows[clampedAcIndex]);
+              }else if(acMode==='skill' && filteredSkills[clampedAcIndex]){
                 handlePickSkill(filteredSkills[clampedAcIndex]);
+              }else if(acMode==='asof' && asOfPresets[clampedAcIndex]){
+                handlePickAsOfPreset(asOfPresets[clampedAcIndex]);
               }else if(acMode==='slash' && filteredSlashCommands[clampedAcIndex]){
                 handleRunSlashCommand(filteredSlashCommands[clampedAcIndex].id);
               }
               return;
             }
           }
-          if(event.key==='Escape' && (acMode || asOfPickerOpen)){
+          if(event.key==='Escape' && (acMode || asOfPickerOpen || collabPickerOpen)){
             event.preventDefault();event.stopPropagation();
-            setAcMode(null);setAsOfPickerOpen(false);
-            return;
+            setAcMode(null);setActiveTrigger(null);setAsOfPickerOpen(false);setCollabPickerOpen(false);
           }
-          if(event.key==='Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode!==229){
-            event.preventDefault();event.stopPropagation();
-            if(canSteer && draft.trim())void submitSteer();
-            else submit();
-          }
-        }}/>
+        }}
+        onSubmit={()=>{
+          if(canSteer && serializedComposer.hasContent)void submitSteer();
+          else submit();
+        }}
+      />
+      {asOfError && (
+        <div className="fg-asof-inline-error" role="alert" data-asof-error="true">
+          <ShellIcon name="warning"/>
+          <span>{asOfError}</span>
+        </div>
+      )}
       <div className="fg-row fg-bar">
         {add}
-        {(!home || layout!=='focus' || headerMode) && modeToggle}
+        {deepResearchToggle}
         {p.harnessesAllowed && p.harnessPickerData ? (
           <FinGPTModelPicker
             data={p.harnessPickerData}
@@ -2727,24 +3147,47 @@ export function FinGPTTerminal(p:FormProps) {
         <input hidden type="file" ref={attach} multiple onChange={e=>{
           const files=Array.from(e.target.files||[]);e.target.value='';if(files.length)void run(()=>t.upload(files));
         }}/>
-        {home && !headerMode && layout==='focus' && modeToggle}
-        {canSteer && draft.trim() && (
+        {canSteer && hasSendableInput && (
           <Button
             variant="ghost"
             size="sm"
-            className="fg-steer-btn"
+            className="fg-send-btn fg-steer-btn"
             data-steer-turn="true"
+            data-send-state="queue"
             aria-label="纠偏"
             data-tooltip="中断并按新要求无缝续写"
             disabled={steering}
             pending={steering}
             onClick={() => void submitSteer()}
           >
-            纠偏
+            <ShellIcon name="arrowUp"/>
           </Button>
         )}
-        {t.canStop ? <Button variant="primary" aria-label="停止" data-tooltip="停止" disabled={p.busy} onClick={()=>void run(t.cancel)}><ShellIcon name="stop"/>{!docked && '停止'}</Button> :
-          <Button variant="primary" aria-label={local?'检索':'发送'} data-tooltip={local?'检索':'发送'} disabled={!draft.trim() || !enabled || t.errorReading} onClick={()=>submit()}>{docked?<ShellIcon name="arrowUp"/>:<>{local?'检索':'发送'}<ShellIcon name="send"/></>}</Button>}
+        {t.canStop ? (
+          <Button
+            variant="primary"
+            className="fg-send-btn"
+            data-send-state="stop"
+            aria-label="停止"
+            data-tooltip="停止"
+            disabled={p.busy}
+            onClick={()=>void run(t.cancel)}
+          >
+            <ShellIcon name="stop"/>
+          </Button>
+        ) : (
+          <Button
+            variant="primary"
+            className="fg-send-btn"
+            data-send-state={hasSendableInput && enabled && !t.errorReading ? 'ready' : 'empty'}
+            aria-label={local?'检索':'发送'}
+            data-tooltip={asOfError || (local?'检索':'发送')}
+            disabled={!hasSendableInput || !enabled || t.errorReading}
+            onClick={()=>submit()}
+          >
+            <ShellIcon name="arrowUp"/>
+          </Button>
+        )}
       </div>
     </div>
     {!panel && problem && message}
@@ -2780,6 +3223,7 @@ export function FinGPTTerminal(p:FormProps) {
       userNotes={t.userNotes || {content:'',injectToContext:true,updatedAt:0}}
       aiNotes={t.aiNotes || []}
       todoProgress={t.todoProgress}
+      todoTree={t.todoTree}
       aiNoteGroups={t.aiNoteGroups}
       legacyNotes={notes}
       qualitySummary={t.qualitySummary}
@@ -2895,11 +3339,13 @@ export function FinGPTTerminal(p:FormProps) {
         const next=t.messages.slice(i+1).find(x=>x.role==='user');
         const thisTurn=latest===m && (!pending || pending===m.text);
         const actionRows=prevSteps(m.seq??-1,next?.seq??Infinity);
-        return <React.Fragment key={m.id}><article className="fg-msg fg-user">{m.text}</article>
+        const turnTodoTree=thisTurn ? (t.todoTree && t.todoTree.length ? t.todoTree : t.todoProgress?.tree) : undefined;
+        return <React.Fragment key={m.id}><article className="fg-msg fg-user"><InlineTokenFlow tokens={m.inlineTokens} fallbackText={m.text}/></article>
           <ResearchTrail
             steps={m.turn?.steps||actionRows}
             plan={m.turn?.plan||(thisTurn?t.plan:[])}
             timeline={m.turn?.timeline}
+            todoTree={turnTodoTree}
             collaborationMeta={m.turn?.turnMeta?.collaborationMeta}
             agent={m.turn?m.turn.mode==='agent':agent}
             m2Mode={m2Enabled}
@@ -2908,6 +3354,7 @@ export function FinGPTTerminal(p:FormProps) {
             completedAt={m.turn?.turnMeta?.completedAt}
             stage={m.turn?.stage}
             running={thisTurn && running}
+            onOpenNotes={()=>showSidebar('notes')}
           />
         </React.Fragment>;
       }
@@ -3235,7 +3682,7 @@ export function FinGPTTerminal(p:FormProps) {
                 ...(selectionBar.turnId ? { turnId: selectionBar.turnId } : {}),
               });
               setSelectionBar(null);
-              requestAnimationFrame(() => input.current?.focus());
+              requestAnimationFrame(() => composerRef.current?.focus());
             }}
           >
             <ShellIcon name="spark" />
@@ -3363,7 +3810,7 @@ export function FinGPTTerminal(p:FormProps) {
     />
     <GlassModal open={side} title="研究任务" drawer onClose={()=>setSide(false)}>{side && history}</GlassModal>
     <GlassModal open={Boolean(panel)} size="lg" drawer={panel==='detail'} onClose={dismiss}
-      title={({manage:'管理研究',trash:'删除研究',tools:'工具与技能',settings:'研究设置',detail:'研究详情',lookup:'DataHub 检索',} as Record<string,string>)[panel] || 'FinGPT'}>
+      title={({manage:'管理研究',trash:'删除研究',tools:'工具与技能',detail:'研究详情',lookup:'DataHub 检索',} as Record<string,string>)[panel] || 'FinGPT'}>
       <div className="fg-dialog">
         {problem && message}
         {loading && <p role="status">正在读取 DataHub…</p>}
@@ -3378,27 +3825,6 @@ export function FinGPTTerminal(p:FormProps) {
           <p>将「{selected.title}」移到回收站？</p>
           <div className="fg-row"><Button onClick={dismiss}>取消</Button><Button variant="danger" onClick={()=>void run(async()=>{await t.trash(selected.id);dismiss();})}>删除</Button></div>
         </>}
-        {panel==='settings' && <div className="fg-settings-dialog">
-          <p className="fg-settings-hint">底座与模型可在输入框右侧选择器随时切换；外置 Harness 会话支持会话内即时切换其他外置底座。</p>
-          <label className="fg-settings-field">
-            <span>研究截止日期 (As-Of)</span>
-            <input type="date" className="rwb-input" value={p.researchAsOf} onChange={e=>p.onResearchAsOfChange?.(e.target.value)}/>
-          </label>
-          <div className="fg-settings-section">
-            <h3>交付格式</h3>
-            <div className="fg-row">
-              <Button size="sm" pressed={t.formats===null} onClick={()=>t.format(null)}>自动</Button>
-              <Button size="sm" pressed={t.formats?.length===0} onClick={()=>t.format([])}>仅对话</Button>
-              {formats.map(f=><Button key={f} size="sm" disabled={Boolean(t.formats && t.formats.length>=5 && !t.formats.includes(f))} pressed={t.formats?.includes(f)} onClick={()=>t.format(t.formats?.includes(f)?t.formats.filter(x=>x!==f):[...(t.formats||[]),f])}>{f.toUpperCase()}</Button>)}
-            </div>
-          </div>
-          <div className="fg-settings-links">
-            <a href="#/settings/agents">外置 Harness 设置</a>
-            <a href="#/settings/model">模型设置</a>
-            <a href="#/settings/data">数据源设置</a>
-            <a href="#/skills">能力中心</a>
-          </div>
-        </div>}
         {panel==='tools' && <>
           <SegmentedControl label="能力类型" hideLegend value={view} onChange={v=>{setView(v);setSearch('');setDirect('');setEditing(undefined);setProblem('');}}
             options={[{value:'desk',label:'AlphaDesk · '+allSkills.length},{value:'tool',label:'工具 · '+t.tools.length},{value:'skill',label:'技能'},{value:'method',label:'方法'},{value:'apps',label:'工作台'}]}/>
