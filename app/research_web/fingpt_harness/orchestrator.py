@@ -60,14 +60,19 @@ from .events import (
     merge_token_usage,
     normalize_focus_selection,
     normalize_harness_display_name,
+    normalize_inline_tokens,
     normalize_plan_items,
     normalize_reasoning_effort,
+    normalize_referenced_materials,
+    normalize_referenced_tickers,
     project_session_detail,
     project_session_summary,
+    resolve_mode_and_deep_research,
     unwrap_mcp_error_message,
     unwrap_tool_call,
     upsert_step,
     upsert_timeline_item,
+    validate_as_of_date,
 )
 from .file_preview import structured_file_preview
 from .mcp_bridge import (
@@ -242,29 +247,38 @@ def build_mode_instructions(
     workspace_dir: Path,
     as_of: str | None = None,
     explicit_skills_block: str = "",
+    deep_research: bool | None = None,
+    plan_first: bool = False,
 ) -> str:
-    """Build mode-specific FinGPT research instructions (Scheme A priority + direct 48 tools + interleaved narration)."""
+    """Build adaptive V3-M2 FinGPT instructions (free Agent by default vs 2-level AlphaEngine Deep Research & /plan)."""
     policy = mode_permission_policy(mode)
-    mode_rules = {
-        "quick": (
-            "当前模式：快速问答 (quick)。\n"
-            "- 先给直接、可验证的核心结论，控制检索轮次，迅速交付并附 2-3 条追问建议。\n"
-            "- 偏向只读取数与联网检索，不要运行重型脚本或生成大量中间文件。"
-        ),
-        "deep": (
-            "当前模式：研究模式 (deep)。\n"
-            "- 先拆分子问题，核对多口径数据与反例，形成结构化研究报告（核心结论 / 关键证据 / 情景推演 / 主要风险 / 后续观察指标）。\n"
-            "- 允许在会话工作区 `artifacts/` 内编写 Python 验算脚本、数据表（.csv）、可视化图表（.png/.svg）或交互式图表规格（`artifacts/*.chart.json`，支持 line/bar/dual_axis/area/scatter 并以 `![标题](artifacts/xxx.chart.json)` 内嵌）。\n"
-            "- 如未指定投研技能，可按需通过 `list_skills` / `get_skill_guide` / `read_skill_asset` 调用工作台投研方法与大师视角。"
-        ),
-        "agent": (
-            "当前模式：Agent 模式 (agent)。\n"
-            "- 先输出 3-7 项可验收的 Plan/Todo 清单，并在会话工作区维护 `artifacts/todo.md`（使用 `- [ ]` / `- [x]` 复选框按子任务标题动态更新完成进度）。\n"
-            "- 按子任务将阶段性调研拆解与关键证据沉淀为 `artifacts/note_<专题>.md`（附 `[S1]` 等行内编号引用），充分利用 `artifacts/` 进行 Python 深度验算、数据表（.csv）、静态图（.png）或交互式图表规格（`artifacts/*.chart.json`）。\n"
+    is_deep = bool(deep_research) if deep_research is not None else policy.mode in {"deep", "agent"}
+
+    if plan_first:
+        mode_rules = (
+            "当前指令：先出研究提纲确认模式（`/plan`）。\n"
+            "- 本轮仅执行轻量只读核查（可调用少量只读 DataHub、知识库或工作区文件确认核心口径与数据可得性），**严禁立即撰写完整研报、批量编写脚本或生成大量产物文件**。\n"
+            "- 请直接输出结构化研究提纲：拟拆解的一级主专题与二级具体小问（`1.` / `1.1`）、拟调用的数据源与口径假设、关键待确认问题，并在结尾明确询问用户确认或补充后再正式启动执行。"
+        )
+    elif is_deep:
+        mode_rules = (
+            "当前模式：深度研究模式（`deep_research=true`，AlphaEngine 两级树状加强协议）。\n"
+            "- **第一步（强制两级树状拆解）**：先将研究课题拆解为 **一级主专题（3–6 项：`1.` `2.` `3.` …）× 二级具体小问（每专题 2–5 问：`1.1` `1.2` `1.3` …）**，按严格两级缩进复选框写入 `artifacts/todo.md`：\n"
+            "  ```markdown\n"
+            "  - [ ] 1. 主专题名称\n"
+            "    - [ ] 1.1 具体子问题 A\n"
+            "    - [ ] 1.2 具体子问题 B\n"
+            "  ```\n"
+            "- **第二步（逐小问取证、验算与过程笔记沉淀）**：围绕每个二级小问调用工作台 DataHub 精确数据、私有知识库/研报库、Python 量化验算（`.py`/`.csv`）与交互式活图表（`artifacts/*.chart.json`，支持 line/bar/dual_axis/area/scatter 并以 `![标题](artifacts/xxx.chart.json)` 内嵌），将各子问题调研证据与 `[S1]` 行内编号沉淀为过程笔记写入 `artifacts/notes/`（如 `artifacts/notes/1.1_<子主题>.md`），每完成一小问立即在 `artifacts/todo.md` 实时勾选 `[x]`（子问全部完成后自动勾选一级专题）。\n"
             "- 如未指定投研技能，可按需通过 `list_skills` / `get_skill_guide` / `read_skill_asset` 调用工作台投研方法与大师视角。\n"
-            "- 交付前执行自我复核，明确补查数据缺口与矛盾点，最终输出机构级深度研报。"
-        ),
-    }[policy.mode]
+            "- **第三步（终稿综合）**：交付前执行自我复核，明确补查数据缺口与矛盾点，基于全部过程笔记与数据产物综合产出机构级完整深度研报。"
+        )
+    else:
+        mode_rules = (
+            "当前模式：常态自由智能 Agent（`deep_research=false`）。\n"
+            "- 先给直接、可验证的核心结论，根据问题复杂度直接调用工作台 DataHub MCP 或联网检索快速直出结果（支持快评、核指标、小对比与单点验算）。\n"
+            "- **严禁为简单或中等问答强行创建 `artifacts/todo.md` 任务流水线、冗余过程笔记或不必要的重型写盘脚本**，保持回复高效、精准、克制。"
+        )
 
     as_of_clause = (
         f"\n- 历史研究时点约束（PIT as_of）：{as_of}。所有行情、财报与事件分析严禁使用晚于 {as_of} 的未来信息。"
@@ -287,6 +301,51 @@ def build_mode_instructions(
         f"{as_of_clause}"
         f"{skills_clause}"
     )
+
+
+def build_referenced_tickers_block(tickers: list[dict[str, Any]]) -> str:
+    """Format explicit `@` anchored securities with exact standard codes for direct DataHub calls."""
+    if not tickers:
+        return ""
+    lines = [
+        "【本轮用户通过 @ 显式锚定的标准证券标的（请直接使用以下精确证券代码调用 DataHub 工具，无需猜测简称）】"
+    ]
+    for item in tickers[:20]:
+        symbol = str(item.get("symbol") or "").strip()
+        if not symbol:
+            continue
+        name = str(item.get("name") or "").strip()
+        market = str(item.get("market") or "").strip()
+        asset_type = str(item.get("asset_type") or "").strip()
+        parts = [f"标准代码：`{symbol}`"]
+        if name:
+            parts.insert(0, name)
+        if market:
+            parts.append(f"市场：{market}")
+        if asset_type:
+            parts.append(f"类型：{asset_type}")
+        lines.append("- " + " | ".join(parts))
+    return "\n".join(lines) if len(lines) > 1 else ""
+
+
+def build_referenced_materials_block(materials: list[dict[str, Any]]) -> str:
+    """Format explicit `@` referenced workspace files / frozen knowledge & report materials."""
+    if not materials:
+        return ""
+    lines = [
+        "【本轮用户通过 @ 显式引用的研究资料（均已只读挂载至当前会话工作区，请优先精读核验）】"
+    ]
+    for item in materials[:20]:
+        rel = str(item.get("path") or "").strip()
+        title = str(item.get("title") or rel)
+        stype = str(item.get("source_type") or "session_file")
+        extra_bits = [f"来源类型={stype}"]
+        if item.get("source_id"):
+            extra_bits.append(f"source_id={item['source_id']}")
+        if item.get("version"):
+            extra_bits.append(f"version={item['version']}")
+        lines.append(f"- `{rel}` · {title}（{', '.join(extra_bits)}）")
+    return "\n".join(lines) if len(lines) > 1 else ""
 
 
 def build_focus_selection_block(focus_selection: dict[str, Any] | None) -> str:
@@ -885,14 +944,20 @@ class FinGPTHarnessOrchestrator:
         harness_id: str,
         model: str | None = None,
         reasoning_effort: str | None = None,
-        mode: str = "quick",
+        mode: str | None = None,
+        deep_research: bool | None = None,
         title: str | None = None,
         as_of: str | None = None,
         pinned_skills: list[str] | None = None,
     ) -> dict[str, Any]:
         self._check_access()
-        if mode not in VALID_MODES:
-            raise HarnessRuntimeError(f"不支持的研究模式：{mode}", "invalid_research_mode", 422)
+        validated_as_of = validate_as_of_date(as_of)
+        resolved_mode, resolved_deep = resolve_mode_and_deep_research(
+            mode,
+            deep_research,
+            default_mode="quick",
+            default_deep=False,
+        )
         spec = self._resolve_harness_spec(
             harness_id,
             model=model,
@@ -912,9 +977,10 @@ class FinGPTHarnessOrchestrator:
             harness_name=normalize_harness_display_name(spec.get("name") or spec["id"]),
             model=spec["effective_model"],
             reasoning_effort=spec["effective_reasoning_effort"],
-            research_mode=mode,
-            harness_mode=mode,
-            as_of=as_of,
+            research_mode=resolved_mode,
+            harness_mode=resolved_mode,
+            deep_research=resolved_deep,
+            as_of=validated_as_of,
             pinned_skills=clean_pinned,
             created_at=now,
             updated_at=now,
@@ -930,7 +996,8 @@ class FinGPTHarnessOrchestrator:
             harness_id=spec["id"],
             model=spec["effective_model"],
             reasoning_effort=spec["effective_reasoning_effort"],
-            mode=mode,
+            mode=resolved_mode,
+            deep_research=resolved_deep,
             pinned_skill_count=len(clean_pinned),
         )
         return self.detail(sid)
@@ -1187,12 +1254,15 @@ class FinGPTHarnessOrchestrator:
         """Update session-level pinned skills, historical as_of research date, and explicit completion notifications."""
         self._check_access()
         row = self._assert_external_session_row(sid)
+        validated_as_of = (
+            validate_as_of_date(as_of) if (not clear_as_of and as_of is not None) else None
+        )
         if pinned_skills is not None:
             row["pinned_skills"] = self._normalize_skill_id_list(pinned_skills)
         if clear_as_of:
             row["as_of"] = None
         elif as_of is not None:
-            row["as_of"] = as_of
+            row["as_of"] = validated_as_of
 
         if notify_on_complete is not None or notify_channel_ids is not None:
             session_root = self.store.directory(sid)
@@ -1231,12 +1301,22 @@ class FinGPTHarnessOrchestrator:
         model: str | None = None,
         reasoning_effort: str | None = None,
         mode: str | None = None,
+        deep_research: bool | None = None,
     ) -> dict[str, Any]:
         """Instant millisecond session harness/model switch; never scans history or blocks on other sessions."""
         self._check_access()
         row = self._assert_external_session_row(sid)
-        if mode is not None and mode not in VALID_MODES:
-            raise HarnessRuntimeError(f"不支持的研究模式：{mode}", "invalid_research_mode", 422)
+        resolved_mode: str | None = None
+        resolved_deep: bool | None = None
+        if mode is not None or deep_research is not None:
+            resolved_mode, resolved_deep = resolve_mode_and_deep_research(
+                mode,
+                deep_research,
+                default_mode=str(row.get("research_mode") or "quick"),
+                default_deep=(
+                    row.get("deep_research") if isinstance(row.get("deep_research"), bool) else None
+                ),
+            )
         spec = self._resolve_harness_spec(
             harness_id,
             model=model,
@@ -1248,9 +1328,10 @@ class FinGPTHarnessOrchestrator:
         row["harness_name"] = normalize_harness_display_name(spec.get("name") or spec["id"])
         row["model"] = spec["effective_model"]
         row["reasoning_effort"] = spec["effective_reasoning_effort"]
-        if mode is not None:
-            row["research_mode"] = mode
-            row["harness_mode"] = mode
+        if resolved_mode is not None:
+            row["research_mode"] = resolved_mode
+            row["harness_mode"] = resolved_mode
+            row["deep_research"] = bool(resolved_deep)
         row["updated_at"] = time.time()
         self.store.save()
 
@@ -1322,6 +1403,11 @@ class FinGPTHarnessOrchestrator:
         user_notes = self.notes.load(sid, session_root)
         ai_notes = project_ai_notes(ledger, ws, artifact_files=artifact_files)
         todo_progress = parse_workspace_todo(ws, all_files=all_files)
+        todo_tree = (
+            todo_progress.get("tree", [])
+            if isinstance(todo_progress, dict) and isinstance(todo_progress.get("tree"), list)
+            else []
+        )
         ai_note_groups = project_ai_note_groups(
             ledger,
             ws,
@@ -1341,6 +1427,7 @@ class FinGPTHarnessOrchestrator:
             user_notes=user_notes,
             ai_notes=ai_notes,
             todo_progress=todo_progress,
+            todo_tree=todo_tree,
             ai_note_groups=ai_note_groups,
             organization=organization,
             mounted_capabilities=mounted_capabilities,
@@ -1475,10 +1562,16 @@ class FinGPTHarnessOrchestrator:
         ledger = self.ledgers.load(sid, session_root)
         all_files, _, artifact_files = ws.list_partitioned_files()
         todo_progress = parse_workspace_todo(ws, all_files=all_files)
+        todo_tree = (
+            todo_progress.get("tree", [])
+            if isinstance(todo_progress, dict) and isinstance(todo_progress.get("tree"), list)
+            else []
+        )
         return {
             "user_notes": self.notes.load(sid, session_root),
             "ai_notes": project_ai_notes(ledger, ws, artifact_files=artifact_files),
             "todo_progress": todo_progress,
+            "todo_tree": todo_tree,
             "ai_note_groups": project_ai_note_groups(
                 ledger, ws, artifact_files=artifact_files, todo_progress=todo_progress
             ),
@@ -1504,11 +1597,17 @@ class FinGPTHarnessOrchestrator:
         ledger = self.ledgers.load(sid, session_root)
         all_files, _, artifact_files = ws.list_partitioned_files()
         todo_progress = parse_workspace_todo(ws, all_files=all_files)
+        todo_tree = (
+            todo_progress.get("tree", [])
+            if isinstance(todo_progress, dict) and isinstance(todo_progress.get("tree"), list)
+            else []
+        )
         self._publish_snapshot(sid)
         return {
             "user_notes": user_notes,
             "ai_notes": project_ai_notes(ledger, ws, artifact_files=artifact_files),
             "todo_progress": todo_progress,
+            "todo_tree": todo_tree,
             "ai_note_groups": project_ai_note_groups(
                 ledger, ws, artifact_files=artifact_files, todo_progress=todo_progress
             ),
@@ -1536,11 +1635,17 @@ class FinGPTHarnessOrchestrator:
         ledger = self.ledgers.load(sid, session_root)
         all_files, _, artifact_files = ws.list_partitioned_files()
         todo_progress = parse_workspace_todo(ws, all_files=all_files)
+        todo_tree = (
+            todo_progress.get("tree", [])
+            if isinstance(todo_progress, dict) and isinstance(todo_progress.get("tree"), list)
+            else []
+        )
         self._publish_snapshot(sid)
         return {
             "user_notes": user_notes,
             "ai_notes": project_ai_notes(ledger, ws, artifact_files=artifact_files),
             "todo_progress": todo_progress,
+            "todo_tree": todo_tree,
             "ai_note_groups": project_ai_note_groups(
                 ledger, ws, artifact_files=artifact_files, todo_progress=todo_progress
             ),
@@ -1661,6 +1766,8 @@ class FinGPTHarnessOrchestrator:
         model: str | None = None,
         reasoning_effort: str | None = None,
         mode: str | None = None,
+        deep_research: bool | None = None,
+        plan_first: bool = False,
         as_of: str | None = None,
         include_work_notes: bool = False,
         work_notes: str | None = None,
@@ -1668,6 +1775,10 @@ class FinGPTHarnessOrchestrator:
         pinned_skills: list[str] | None = None,
         focus_selection: dict[str, Any] | None = None,
         collaboration: dict[str, Any] | None = None,
+        referenced_tickers: list[dict[str, Any]] | None = None,
+        referenced_materials: list[dict[str, Any]] | None = None,
+        inline_tokens: list[dict[str, Any]] | None = None,
+        request: Any = None,
         force_handoff: bool = False,
         steering_prefix: str | None = None,
     ) -> dict[str, Any]:
@@ -1677,16 +1788,21 @@ class FinGPTHarnessOrchestrator:
         if not clean_prompt:
             raise HarnessRuntimeError("问题不能为空", "empty_prompt", 422)
 
+        validated_as_of = validate_as_of_date(as_of)
+
         row = self._assert_external_session_row(sid)
         existing = self._active_turns.get(sid)
         if existing is not None and not existing.task.done():
             raise HarnessRuntimeError("当前会话已有运行中的轮次", "session_busy", 409)
 
-        effective_mode = mode or row.get("research_mode") or "quick"
-        if effective_mode not in VALID_MODES:
-            raise HarnessRuntimeError(
-                f"不支持的研究模式：{effective_mode}", "invalid_research_mode", 422
-            )
+        effective_mode, effective_deep = resolve_mode_and_deep_research(
+            mode,
+            deep_research,
+            default_mode=str(row.get("research_mode") or "quick"),
+            default_deep=(
+                row.get("deep_research") if isinstance(row.get("deep_research"), bool) else None
+            ),
+        )
 
         # Strictly validate explicit multi-harness collaboration BEFORE modifying session state.
         resolved_collab_workers = validate_collaboration_config(
@@ -1706,6 +1822,62 @@ class FinGPTHarnessOrchestrator:
             reasoning_effort=target_effort,
             require_ready=True,
         )
+
+        # Validate & attach referenced materials BEFORE switching session to running.
+        norm_tickers = normalize_referenced_tickers(referenced_tickers)
+        norm_materials = normalize_referenced_materials(referenced_materials)
+        norm_inline_tokens = normalize_inline_tokens(inline_tokens)
+
+        session_root = self.store.directory(sid)
+        ws = self._workspace(sid)
+        attached_materials: list[dict[str, Any]] = []
+        if norm_materials:
+            trusted_root = ws.root.resolve(strict=True)
+            for mat in norm_materials:
+                stype = mat["source_type"]
+                if stype == "session_file":
+                    rel_raw = str(mat.get("path") or mat.get("id") or "").strip()
+                    target = ws.resolve_safe_path(rel_raw, must_exist=True)
+                    rel_posix = target.relative_to(trusted_root).as_posix()
+                    attached_materials.append(
+                        {
+                            "source_type": "session_file",
+                            "path": rel_posix,
+                            "title": str(mat.get("title") or target.name),
+                            "provider": "Workspace",
+                            "source_id": mat["id"],
+                        }
+                    )
+                else:
+                    req_app = getattr(request, "app", None)
+                    req_state = getattr(req_app, "state", None) if req_app is not None else None
+                    req_research = (
+                        getattr(req_state, "research", None) if req_state is not None else None
+                    )
+                    picker = self.get_library_picker(
+                        research_service=self._research_service or req_research
+                    )
+                    frozen = await picker.freeze_reference_to_workspace(
+                        ws,
+                        source_type=stype,
+                        source_id=mat["id"],
+                        version=mat.get("version"),
+                        title=mat.get("title"),
+                        request=request,
+                    )
+                    reg_item = ws.register_reference_metadata(frozen)
+                    attached_materials.append(
+                        {
+                            "source_type": stype,
+                            "path": reg_item["path"],
+                            "title": str(reg_item.get("title") or mat.get("title") or mat["id"]),
+                            "provider": "私有知识库" if stype == "knowledge" else "内部研报库",
+                            "source_id": mat["id"],
+                            "version": str(reg_item.get("version") or mat.get("version") or ""),
+                            "workspace_item": reg_item,
+                        }
+                    )
+
         policy = mode_permission_policy(effective_mode)
         effective_transport = str(spec.get("effective_transport") or "cli").lower()
         preferred_transport = str(spec.get("preferred_transport") or "auto").lower()
@@ -1733,19 +1905,18 @@ class FinGPTHarnessOrchestrator:
         row["reasoning_effort"] = spec["effective_reasoning_effort"]
         row["research_mode"] = effective_mode
         row["harness_mode"] = effective_mode
-        if as_of is not None:
-            row["as_of"] = as_of
+        row["deep_research"] = effective_deep
+        if validated_as_of is not None:
+            row["as_of"] = validated_as_of
         if pinned_skills is not None:
             row["pinned_skills"] = self._normalize_skill_id_list(pinned_skills)
-        effective_as_of = as_of if as_of is not None else row.get("as_of")
+        effective_as_of = validated_as_of if validated_as_of is not None else row.get("as_of")
         if row.get("title") in {"", "外置 Harness 研究", "新研究会话"}:
             row["title"] = clean_prompt.splitlines()[0][:60]
         row["status"] = "running"
         row["updated_at"] = time.time()
         self.store.save()
 
-        session_root = self.store.directory(sid)
-        ws = self._workspace(sid)
         session_pinned = self._normalize_skill_id_list(row.get("pinned_skills"))
         turn_selected = self._normalize_skill_id_list(selected_skills)
         combined_skill_ids = self._normalize_skill_id_list([*session_pinned, *turn_selected])
@@ -1868,10 +2039,26 @@ class FinGPTHarnessOrchestrator:
 
         norm_focus = normalize_focus_selection(focus_selection)
         focus_block = build_focus_selection_block(norm_focus)
-        if focus_block:
-            composed_prompt = f"{focus_block}\n\n{composed_prompt}"
+        tickers_block = build_referenced_tickers_block(norm_tickers)
+        materials_block = build_referenced_materials_block(attached_materials)
+        prefix_blocks = [b for b in (tickers_block, materials_block, focus_block) if b]
+        if prefix_blocks:
+            composed_prompt = "\n\n".join([*prefix_blocks, composed_prompt])
 
-        # Explicit Agent-mode Multi-Harness Collaboration path
+        for mat_entry in attached_materials:
+            if isinstance(mat_entry.get("workspace_item"), dict):
+                self._publish(sid, "workspace_file", copy.deepcopy(mat_entry["workspace_item"]))
+            src_doc = append_source(
+                ledger,
+                turn_id=turn_id,
+                source_kind="document",
+                title=mat_entry["title"],
+                provider=mat_entry["provider"],
+                excerpt=f"引用材料：{mat_entry['path']}",
+            )
+            self._publish(sid, "source", copy.deepcopy(src_doc))
+
+        # Explicit multi-harness Collaboration path
         if resolved_collab_workers is not None:
             collaboration_meta = build_initial_collaboration_meta(spec, resolved_collab_workers)
             turn_meta = build_turn_meta(
@@ -1882,6 +2069,8 @@ class FinGPTHarnessOrchestrator:
                 reasoning_effort=spec["effective_reasoning_effort"],
                 transport_used=transport_used,
                 mode=effective_mode,
+                deep_research=effective_deep,
+                plan_first=bool(plan_first),
                 status="running",
                 resumed_native=False,
                 handoff_applied=handoff_applied,
@@ -1894,6 +2083,8 @@ class FinGPTHarnessOrchestrator:
                 turn_meta["active_skills"] = copy.deepcopy(active_skills_meta)
             if norm_focus is not None:
                 turn_meta["focus_selection"] = copy.deepcopy(norm_focus)
+            if norm_tickers:
+                turn_meta["referenced_tickers"] = copy.deepcopy(norm_tickers)
             ledger["turns"].append(turn_meta)
             for sk_meta in active_skills_meta:
                 upsert_timeline_item(
@@ -1923,6 +2114,8 @@ class FinGPTHarnessOrchestrator:
             }
             if norm_focus is not None:
                 user_msg_entry["focus_selection"] = copy.deepcopy(norm_focus)
+            if norm_inline_tokens:
+                user_msg_entry["inline_tokens"] = copy.deepcopy(norm_inline_tokens)
             ledger["messages"].append(user_msg_entry)
             ledger["messages"].append(
                 {
@@ -1951,6 +2144,7 @@ class FinGPTHarnessOrchestrator:
                     collaboration_meta=collaboration_meta,
                     effective_as_of=effective_as_of,
                     explicit_skills_block=explicit_skills_block,
+                    deep_research=effective_deep,
                 ),
                 name=f"fingpt-collab-{sid[:8]}-{turn_id}",
             )
@@ -1968,6 +2162,7 @@ class FinGPTHarnessOrchestrator:
                 session_id=sid,
                 turn_id=turn_id,
                 lead_harness_id=spec["id"],
+                deep_research=effective_deep,
                 worker_ids=[w["spec"]["id"] for w in resolved_collab_workers],
             )
             return {
@@ -1982,6 +2177,8 @@ class FinGPTHarnessOrchestrator:
             workspace_dir=ws.root,
             as_of=effective_as_of,
             explicit_skills_block=explicit_skills_block,
+            deep_research=effective_deep,
+            plan_first=bool(plan_first),
         )
 
         # Record user message, placeholder assistant message, and running turn_meta immediately.
@@ -1993,6 +2190,8 @@ class FinGPTHarnessOrchestrator:
             reasoning_effort=spec["effective_reasoning_effort"],
             transport_used=transport_used,
             mode=effective_mode,
+            deep_research=effective_deep,
+            plan_first=bool(plan_first),
             status="running",
             resumed_native=resumed_native,
             handoff_applied=handoff_applied,
@@ -2003,6 +2202,8 @@ class FinGPTHarnessOrchestrator:
             turn_meta["active_skills"] = copy.deepcopy(active_skills_meta)
         if norm_focus is not None:
             turn_meta["focus_selection"] = copy.deepcopy(norm_focus)
+        if norm_tickers:
+            turn_meta["referenced_tickers"] = copy.deepcopy(norm_tickers)
         ledger["turns"].append(turn_meta)
         if handoff_applied:
             upsert_timeline_item(
@@ -2042,6 +2243,8 @@ class FinGPTHarnessOrchestrator:
         }
         if norm_focus is not None:
             user_msg_entry["focus_selection"] = copy.deepcopy(norm_focus)
+        if norm_inline_tokens:
+            user_msg_entry["inline_tokens"] = copy.deepcopy(norm_inline_tokens)
         ledger["messages"].append(user_msg_entry)
         ledger["messages"].append(
             {
@@ -2954,6 +3157,7 @@ class FinGPTHarnessOrchestrator:
         *,
         instruction: str,
         mode: str | None = None,
+        deep_research: bool | None = None,
         harness_id: str | None = None,
         model: str | None = None,
         reasoning_effort: str | None = None,
@@ -2968,6 +3172,7 @@ class FinGPTHarnessOrchestrator:
         clean_instruction = str(instruction or "").strip()
         if not clean_instruction:
             raise HarnessRuntimeError("纠偏指令不能为空", "empty_steer_instruction", 422)
+        validated_as_of = validate_as_of_date(as_of)
 
         prev_active = self._active_turns.get(sid)
         interrupted_turn_id = (
@@ -3052,7 +3257,8 @@ class FinGPTHarnessOrchestrator:
             model=model,
             reasoning_effort=reasoning_effort,
             mode=mode,
-            as_of=as_of,
+            deep_research=deep_research,
+            as_of=validated_as_of,
             selected_skills=selected_skills,
             focus_selection=focus_selection,
             force_handoff=True,
@@ -3075,6 +3281,7 @@ class FinGPTHarnessOrchestrator:
         model: str | None = None,
         reasoning_effort: str | None = None,
         mode: str | None = None,
+        deep_research: bool | None = None,
         instruction: str | None = None,
         selected_skills: list[str] | None = None,
     ) -> tuple[str, int]:
@@ -3150,6 +3357,7 @@ class FinGPTHarnessOrchestrator:
             model=target_spec["effective_model"] or None,
             reasoning_effort=target_spec["effective_reasoning_effort"] or None,
             mode=mode,
+            deep_research=deep_research,
             selected_skills=selected_skills,
             force_handoff=True,
             steering_prefix=checkpoint_prefix,

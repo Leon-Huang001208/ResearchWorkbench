@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "在 DataHub 域新增存储许可策略与 fail-closed 写回分类（R4.2）、全局标准数据字典与 L0-L5 来源成熟度状态机（R14）、研究对象主数据表/跨源可逆语义映射/多市场交易日历核验/自然语言歧义显式披露（R15）、10 维场景质量评分与异常错误分离及全市场缺口分级修复引擎（R6.2/R18），并挂载 15 条 /api/research/datahub/governance/* HTTP 路由与 OpenAPI 参数说明；未改变公开安装脚本、启动命令或依赖锁文件。",
+  "summary": "在最新主线（含 PR #635 FinGPT V3-M2、PR #638 DataHub 执行治理与 PR #639 AI 自主接入）基础上，合并落地 Phase P3 DataHub 数据字典/语义主数据/许可与质量治理引擎（R4.2/R6.2/R14/R15/R18）：新增 app/research_web/datahub/governance/* 与 15 条 /api/research/datahub/governance/* 路由（强制 X-Research-User-Action: ?1 + 64 KiB 写保护与 OpenAPI 参数说明），同步 CI 分片至 361 与文档中心操作数至 792。",
   "reason": "本批改动为纯后端 DataHub 治理子包、HTTP 路由、测试与文档中心同步（零新增 Python/Node 依赖、零安装入口或运行端口变更），README 无需改动。"
 }

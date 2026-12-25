@@ -271,6 +271,10 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_event_datahub_bridge.py",
         "tests/research_web/test_event_api.py",
     ),
+    "app/research_web/datahub/onboarding_routes.py": (
+        "tests/research_web/test_p3_ai_onboarding.py",
+        "tests/research_web/test_api_parameter_docs.py",
+    ),
     "app/research_web/fingpt_retirement.py": (
         "tests/research_web/test_fingpt_retirement.py",
         "tests/research_web/test_fingpt_identity.py",
@@ -576,6 +580,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_fingpt_v2_m2_resume_and_notes.py",
             "test_fingpt_v2_m3_collaboration.py",
             "test_fingpt_v2_m3_cross_review.py",
+            "test_fingpt_v3_m2_deep_research_and_mentions.py",
             "test_harness_registry.py",
             "test_fingpt_terminal.py",
             "test_session_search.py",
