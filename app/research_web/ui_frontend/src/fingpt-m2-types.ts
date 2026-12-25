@@ -137,11 +137,30 @@ export interface TodoProgressItem {
   group: string;
 }
 
+export interface TodoTreeChild {
+  id: string;
+  number: string;
+  title: string;
+  done: boolean;
+  notePath?: string;
+}
+
+export interface TodoTreeTopic {
+  id: string;
+  number: string;
+  title: string;
+  done: boolean;
+  completedCount: number;
+  totalCount: number;
+  children: TodoTreeChild[];
+}
+
 export interface TodoProgress {
   path: string;
   total: number;
   completed: number;
   items: TodoProgressItem[];
+  tree?: TodoTreeTopic[];
 }
 
 export interface AiNoteGroupFile {
@@ -154,9 +173,104 @@ export interface AiNoteGroupFile {
 
 export interface AiNoteGroup {
   id: string;
+  number?: string;
   title: string;
+  done?: boolean;
+  completedCount?: number;
+  totalCount?: number;
   todoItems: TodoProgressItem[];
   notes: AiNoteGroupFile[];
+}
+
+export type InlineTokenKind =
+  | 'text'
+  | 'skill'
+  | 'ticker'
+  | 'file'
+  | 'knowledge'
+  | 'report'
+  | 'asof'
+  | 'plan';
+
+export interface InlineTokenPayload {
+  kind: InlineTokenKind;
+  text?: string;
+  id?: string;
+  label?: string;
+  symbol?: string;
+  market?: string;
+  path?: string;
+  ext?: string;
+  source_type?: string;
+  date?: string;
+  version?: string;
+}
+
+export interface ReferencedTickerPayload {
+  symbol: string;
+  name?: string;
+  market?: string;
+  asset_type?: string;
+}
+
+export interface ReferencedMaterialPayload {
+  source_type: 'session_file' | 'knowledge' | 'report';
+  id: string;
+  title?: string;
+  path?: string;
+  version?: string;
+}
+
+export interface MentionTickerItem {
+  kind: 'ticker';
+  id: string;
+  symbol: string;
+  code: string;
+  name: string;
+  market?: string;
+  assetType?: string;
+  subtitle?: string;
+}
+
+export interface MentionSessionFileItem {
+  kind: 'session_file';
+  id: string;
+  path: string;
+  name: string;
+  title: string;
+  category?: string;
+  sizeBytes?: number | null;
+  subtitle?: string;
+}
+
+export interface MentionKnowledgeItem {
+  kind: 'knowledge';
+  id: string;
+  sourceId: string;
+  title: string;
+  version?: string;
+  kbName?: string;
+  format?: string;
+  subtitle?: string;
+}
+
+export interface MentionReportItem {
+  kind: 'report';
+  id: string;
+  sourceId: string;
+  title: string;
+  version?: string;
+  periodLabel?: string;
+  format?: string;
+  subtitle?: string;
+}
+
+export interface MentionsResponse {
+  query: string;
+  tickers: MentionTickerItem[];
+  sessionFiles: MentionSessionFileItem[];
+  knowledge: MentionKnowledgeItem[];
+  reports: MentionReportItem[];
 }
 
 export interface ResearchStep {
@@ -439,6 +553,7 @@ export interface FinGPTM2Api {
   updateOrganization: (sessionId: string, payload: { title?: string; pinned?: boolean; archived?: boolean; folderId?: string | null }) => Promise<{ sessionId: string; title: string; organization: SessionOrganization }>;
   searchSessions: (opts?: { q?: string; status?: string; mode?: string; folderId?: string; limit?: number }) => Promise<{ total: number; items: ResearchStudyItem[] }>;
   listSkills?: (query?: string) => Promise<FinGPTSkillItem[]>;
+  searchMentions?: (query?: string, opts?: { sessionId?: string; limit?: number; signal?: AbortSignal }) => Promise<MentionsResponse>;
   updateContext?: (payload: {
     pinnedSkills?: string[];
     asOf?: string;
@@ -600,9 +715,14 @@ export interface FinGPTM3Api {
     model?: string;
     reasoningEffort?: string;
     mode?: string;
+    deepResearch?: boolean;
+    planFirst?: boolean;
     asOf?: string;
     selectedSkills?: string[];
     pinnedSkills?: string[];
+    referencedTickers?: ReferencedTickerPayload[];
+    referencedMaterials?: ReferencedMaterialPayload[];
+    inlineTokens?: InlineTokenPayload[];
     focusSelection?: FocusSelection;
     attachments?: string[];
     collaboration?: CollaborationConfig;

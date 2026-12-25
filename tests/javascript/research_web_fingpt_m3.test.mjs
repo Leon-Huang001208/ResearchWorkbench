@@ -1071,7 +1071,10 @@ test('FinGPT 100/100 Sprint (#183): SSE after_seq reconnect/dedup, mid-run Steer
 
     // 5b. Composer stays editable with steer placeholder & compact 纠偏 button beside Stop button
     const textarea = container.querySelector('#fingpt-question');
-    assert.equal(textarea.getAttribute('placeholder'), '运行中，可输入补充要求随时纠偏…');
+    assert.equal(
+      textarea.getAttribute('data-placeholder') || textarea.getAttribute('placeholder'),
+      '运行中，可输入补充要求随时纠偏…',
+    );
     const steerBtn = container.querySelector('[data-steer-turn="true"]');
     assert.ok(steerBtn, 'Compact 纠偏 button must render beside Stop button while running with non-empty draft');
     steerBtn.click();

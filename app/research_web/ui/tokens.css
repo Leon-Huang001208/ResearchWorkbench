@@ -136,6 +136,54 @@
   --color-wash-strong: #e4e4e7;
   --color-wash-border: #d4d4d8;
   --color-selected-wash: #e4e4e7;
+
+  /* FinGPT V3-M2 inline atomic token colors (Light) */
+  --fg-token-skill: #7c3aed;
+  --fg-token-ticker: #dc2626;
+  --fg-token-asof: #b45309;
+  --fg-token-plan: #0369a1;
+
+  /* FinGPT V3-M2 circular send / stop / queue button colors (Light) */
+  --fg-send-bg: #2563eb;
+  --fg-send-hover: #1d4ed8;
+  --fg-send-fg: #ffffff;
+  --fg-send-empty-bg: color-mix(in srgb, var(--text) 9%, var(--surface));
+  --fg-send-empty-border: color-mix(in srgb, var(--text) 20%, transparent);
+  --fg-send-empty-fg: color-mix(in srgb, var(--text) 56%, var(--surface));
+  --fg-send-stop-bg: var(--text);
+  --fg-send-stop-fg: var(--surface);
+  --fg-deep-active-bg: color-mix(in srgb, var(--fg-send-bg) 12%, var(--surface));
+  --fg-deep-active-border: color-mix(in srgb, var(--fg-send-bg) 42%, transparent);
+  --fg-deep-active-fg: #1d4ed8;
+
+  /* FinGPT V3-M2 T3 Code FileTypeIcon semantic palette (Light) */
+  --fti-py-blue: #3776ab;
+  --fti-py-yellow: #d99b00;
+  --fti-md: #16a34a;
+  --fti-excel: #15803d;
+  --fti-json: #d97706;
+  --fti-chart: #2563eb;
+  --fti-yaml: #dc2626;
+  --fti-js-bg: #fef08a;
+  --fti-js-fg: #854d0e;
+  --fti-ts-bg: #dbeafe;
+  --fti-ts-fg: #1d4ed8;
+  --fti-react: #0284c7;
+  --fti-css-bg: #ede9fe;
+  --fti-css-fg: #6d28d9;
+  --fti-html-bg: #ffedd5;
+  --fti-html-fg: #c2410c;
+  --fti-agent: #52525b;
+  --fti-pdf: #b91c1c;
+  --fti-word: #1d4ed8;
+  --fti-ppt: #c2410c;
+  --fti-image: #0891b2;
+  --fti-sql: #7c3aed;
+  --fti-shell: #3f3f46;
+  --fti-zip: #a16207;
+  --fti-knowledge: #2563eb;
+  --fti-report: #b45309;
+  --fti-default: var(--muted);
 }
 
 :root {
@@ -211,6 +259,54 @@
     0 3px 8px -2px color-mix(in oklab, black 42%, transparent),
     0 18px 42px -6px color-mix(in oklab, black 65%, transparent);
   --glass-filter: blur(var(--rwb-glass-blur, 16px)) saturate(220%) brightness(1.06);
+
+  /* FinGPT V3-M2 inline atomic token colors (Dark) */
+  --fg-token-skill: #a78bfa;
+  --fg-token-ticker: #f87171;
+  --fg-token-asof: #f59e0b;
+  --fg-token-plan: #38bdf8;
+
+  /* FinGPT V3-M2 circular send / stop / queue button colors (Dark) */
+  --fg-send-bg: #3b82f6;
+  --fg-send-hover: #60a5fa;
+  --fg-send-fg: #ffffff;
+  --fg-send-empty-bg: color-mix(in srgb, var(--text) 14%, var(--surface));
+  --fg-send-empty-border: color-mix(in srgb, var(--text) 28%, transparent);
+  --fg-send-empty-fg: color-mix(in srgb, var(--text) 72%, var(--surface));
+  --fg-send-stop-bg: var(--text);
+  --fg-send-stop-fg: var(--surface);
+  --fg-deep-active-bg: color-mix(in srgb, var(--fg-send-bg) 22%, var(--surface));
+  --fg-deep-active-border: color-mix(in srgb, var(--fg-send-bg) 52%, transparent);
+  --fg-deep-active-fg: #93c5fd;
+
+  /* FinGPT V3-M2 T3 Code FileTypeIcon semantic palette (Dark) */
+  --fti-py-blue: #60a5fa;
+  --fti-py-yellow: #facc15;
+  --fti-md: #4ade80;
+  --fti-excel: #34d399;
+  --fti-json: #fbbf24;
+  --fti-chart: #60a5fa;
+  --fti-yaml: #f87171;
+  --fti-js-bg: color-mix(in srgb, #facc15 24%, var(--surface));
+  --fti-js-fg: #fde047;
+  --fti-ts-bg: color-mix(in srgb, #60a5fa 24%, var(--surface));
+  --fti-ts-fg: #93c5fd;
+  --fti-react: #38bdf8;
+  --fti-css-bg: color-mix(in srgb, #a78bfa 24%, var(--surface));
+  --fti-css-fg: #c4b5fd;
+  --fti-html-bg: color-mix(in srgb, #fb923c 24%, var(--surface));
+  --fti-html-fg: #fdba74;
+  --fti-agent: #a1a1aa;
+  --fti-pdf: #f87171;
+  --fti-word: #60a5fa;
+  --fti-ppt: #fb923c;
+  --fti-image: #22d3ee;
+  --fti-sql: #c084fc;
+  --fti-shell: #d4d4d8;
+  --fti-zip: #fbbf24;
+  --fti-knowledge: #60a5fa;
+  --fti-report: #fbbf24;
+  --fti-default: var(--muted);
 }
 
 :root[data-market-color='intl'] {
