@@ -30,6 +30,7 @@ import { SecurityAuditTab } from './SecurityAuditTab';
 import { PluginsSettingsTab } from './PluginsSettingsTab';
 import { ExternalAgentsManager } from './ReportExternalAgentsModal';
 import { ExternalHarnessesSettings } from './ExternalHarnessesSettings';
+import { DataHubCenterWorkspace } from './datahub-center/DataHubCenterWorkspace';
 import type {
   AccountGovernancePermissions,
   OperationsWorkspaceProps,
@@ -9339,35 +9340,42 @@ export function SettingsWorkbench({
 
               {activeId === 'data' ? (
                 <div className="rwb-settings-stack" data-settings-data-group="">
-                  {account && !account.primary ? (
-                    <UnifiedBridgeDataSourcesView
-                      key={account.username || 'tenant'}
-                      mcpEnabled={account.mcp_readonly_enabled !== false}
-                    />
-                  ) : connections?.sources ? (
-                    <DataSourcesSettingsTab
-                      connections={connections}
-                      selectedConnectionId={selectedConnectionId}
-                      connectionDetailOpen={connectionDetailOpen}
-                      selectedConnectionConfiguration={selectedConnectionConfiguration}
-                      busy={busy}
-                      onSaveConnectionSilent={onSaveConnectionSilent}
-                      onRemoveConnection={onRemoveConnection}
-                      topSlot={
-                        account ? (
-                          <LocalBridgeStatusBar
-                            key={account.username || 'admin'}
-                            required={false}
-                            mcpEnabled={account.mcp_readonly_enabled !== false}
-                            setupOpen={adminBridgeSetupOpen}
-                            onSetupOpenChange={setAdminBridgeSetupOpen}
-                          />
-                        ) : undefined
-                      }
-                    />
-                  ) : (
-                    <StateView variant="loading" layout="cards" title="正在读取数据源连接…" />
-                  )}
+                  <DataHubCenterWorkspace
+                    initialModule="sources"
+                    account={account}
+                    connectionsSources={connections?.sources}
+                    sourcesContent={
+                      account && !account.primary ? (
+                        <UnifiedBridgeDataSourcesView
+                          key={account.username || 'tenant'}
+                          mcpEnabled={account.mcp_readonly_enabled !== false}
+                        />
+                      ) : connections?.sources ? (
+                        <DataSourcesSettingsTab
+                          connections={connections}
+                          selectedConnectionId={selectedConnectionId}
+                          connectionDetailOpen={connectionDetailOpen}
+                          selectedConnectionConfiguration={selectedConnectionConfiguration}
+                          busy={busy}
+                          onSaveConnectionSilent={onSaveConnectionSilent}
+                          onRemoveConnection={onRemoveConnection}
+                          topSlot={
+                            account ? (
+                              <LocalBridgeStatusBar
+                                key={account.username || 'admin'}
+                                required={false}
+                                mcpEnabled={account.mcp_readonly_enabled !== false}
+                                setupOpen={adminBridgeSetupOpen}
+                                onSetupOpenChange={setAdminBridgeSetupOpen}
+                              />
+                            ) : undefined
+                          }
+                        />
+                      ) : (
+                        <StateView variant="loading" layout="cards" title="正在读取数据源连接…" />
+                      )
+                    }
+                  />
                 </div>
               ) : null}
 

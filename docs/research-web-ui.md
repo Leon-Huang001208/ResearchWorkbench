@@ -46,6 +46,8 @@ FinGPT 模型菜单按设置中的服务商名称分组，勾选当前选择，�
 
 > **2026-12-25 FinGPT V2-M2 划词局部追问、SVG 交互活图、AlphaEngine 钻取阅读与并发托管**：新增 `FinGPTInteractiveChart.tsx`（纯 React+SVG 支持 `line`/`bar`/`dual_axis`/`area`/`scatter` 悬停十字准线读数、图例开关、亮/暗主题与审计条）；研报正文划词浮条提供「局部追问」（顶部引用条透传 `focus_selection`）与「摘录到笔记」；右侧研究空间新增钻取式沉浸阅读（`< 文件名` 返回）、`todo.md` 勾选进度条与分专题笔记折叠分组、来源「按主题/列表」视图及正文左下角极简研究厚度胶囊；左侧历史支持多会话并发运行态与未读完成态、跨页完成轻提示、会话检查器「完成通知」显式开关、中断态一键「从断点续跑 / 切换底座续跑」与大列表分批渲染；回归见 `tests/javascript/research_web_fingpt_v2_m2.test.mjs`。
 
+> **2026-12-26 DataHub 八模块统一管理中心（R8，`#/settings/data`）**：在 `ui_frontend/src/datahub-center/` 与 `styles/datahub-center.css` 新增 DataHub 统一管理中心并无损挂载至 `SettingsWorkbench.tsx` 的「数据源」页签（默认保持 `sources` 视图兼容既有连接编辑与本机桥接）：涵盖「概览（下游影响优先 + 依赖图未知显式标 `unknown`）」「数据源连接（零密钥泄露凭据就绪、限额与支持域）」「数据目录（默认研究对象 8 大类视角 + 一键切换数据来源视角 + 四态可用性 + 多源并排对比预览 `MultiSourceComparePanel`）」「本地仓库（已存数据集、快照 SHA-256、P1 `recorded_facts` 血缘元数据与占用诊断）」「同步任务（计划、状态、聚合重试与不中断在途任务的安全暂停披露）」「数据质量（真实错误与市场异动分流 + `datahub/correction_registry` 更正事件）」「选源与路由策略（保存前强制 Before/After 差异确认预览）」「审计日志（只读时间线）」，顶部配 `DataHubTriageBanner` 声明自然语言/FinGPT 与页面共用角色权限边界并提供四级通知分诊（阻断/待处理/提示/归档历史）。0 新增裸 `px`/色值债，回归见 `tests/javascript/research_web_p2_datahub_center.test.mjs`。
+
 > **2026-12-25 FinGPT V2-M3 多底座交叉复核与 Agent 显式多底座协同**：在已完成回答的 `…` 菜单内新增「交叉复核」入口（底部零新增常驻图标）与 `FinGPTCrossReviewModal.tsx`（亮/暗 Token、自动推荐异构外置底座、三视角单选），对话流渲染独立 **`独立复核 · <底座/模型>`** 专项卡（不篡改原报告）；仅在 `Agent` 模式 `+` 菜单提供默认关闭的「多底座协同」1–2 协作者选择器与输入框可关闭芯片，交错时间线呈现三阶段并行轨道与分支失败透明提示；`FinGPTResearchPanel.tsx` 三栏展示协作者/复核归属徽标，`ContextPanel.tsx` 第 3 段「轮次与协作」平铺呈现独立复核与各协作者实时状态与耗时；`app.mjs` 未修改（保持 `<= 256 KiB`），0 新增 CSS Token 违规，回归见 `tests/javascript/research_web_fingpt_v2_m3.test.mjs`。
 
 ## FinGPT 问答与研究工作台
