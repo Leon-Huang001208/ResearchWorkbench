@@ -1,5 +1,7 @@
 # DataHub 研究数据仓库内核
 
+`ResearchWarehouse.prepare` 先复核内存缓存与已入仓的本地交易日历（`_stored_calendar`），再对在线 `akshare` 交易日历回退施加 `<= 1464` 天单次拉取窗口上限；由此已完整入仓的多年历史日线（如 R9 贵州茅台 `600519.SH` 5 年日线）在 HTTP 资产页与正式 DataHub `get_stock_kline` 工具双入口均可直接命中仓库并输出一致的 `recorded_facts` 血缘，不放松在线供应商窗口限制。
+
 `validate_daily` 按账号、空间、数据集、交易日与事实版本记录比对结果。数值冲突写入否定回执，不可比的输入不产生新回执。
 
 `require_read_access` 按当前主体与范围复核读取权限，无需重新读取事实。授权检查遇到 `MarketStoreCancelled` 时原样传播取消。普通策略异常仍拒绝访问，两者均不继续读取。
