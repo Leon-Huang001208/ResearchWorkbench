@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "复核 R34 Evidence & Lineage Trio（DataHub 单条来源更正证据与 SQLite 首次可见性/撤回登记层、Analytics 历史评分复算与派生结论血缘追溯、Knowledge 报告引用实时核验适配器），全部为既有域内受控只读 Python 合同与离线回归测试，未改变用户安装或启动方式。",
+  "summary": "复核 R34 Evidence & Lineage Trio（DataHub 单条来源更正证据与 SQLite 首次可见性/撤回登记层、Analytics 历史评分复算与派生结论血缘追溯、Knowledge 报告引用实时核验适配器），基于最新 origin/master（5b209e14c，含 FinGPT V2-M3）；全部为既有域内受控只读 Python 合同与离线回归测试，未改变用户安装或启动方式。",
   "reason": "未新增 Python/Node 外部依赖、公开 HTTP 路由、安装脚本、启动命令或顶层目录布局；同步更新 DataHub/Event Research/WeKnora 专项文档、报告引用核验说明、文档门户索引与 Python 文件索引，根 README 无需改动。"
 }

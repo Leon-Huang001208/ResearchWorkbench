@@ -51,6 +51,33 @@ class FocusSelectionPayload(BaseModel):
     turn_id: str | None = Field(default=None, max_length=120)
 
 
+class CollaborationWorkerPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    harness_id: str = Field(..., min_length=1, max_length=120)
+    model: str | None = Field(default=None, max_length=160)
+    reasoning_effort: str | None = Field(default=None, max_length=32)
+    role: str | None = Field(default=None, max_length=120)
+
+
+class CollaborationConfigPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    workers: list[CollaborationWorkerPayload] = Field(default_factory=list, max_length=4)
+
+
+class CrossReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    target_turn_id: str | None = Field(default=None, max_length=120)
+    reviewer_harness_id: str = Field(..., min_length=1, max_length=120)
+    reviewer_model: str | None = Field(default=None, max_length=160)
+    reviewer_reasoning_effort: str | None = Field(default=None, max_length=32)
+    perspective: Literal["data_audit", "red_team", "comprehensive"] = "comprehensive"
+    instructions: str | None = Field(default=None, max_length=4000)
+
+
 class StartTurnRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -66,6 +93,7 @@ class StartTurnRequest(BaseModel):
     selected_skills: list[str] = Field(default_factory=list, max_length=10)
     pinned_skills: list[str] | None = Field(default=None, max_length=10)
     focus_selection: FocusSelectionPayload | None = None
+    collaboration: CollaborationConfigPayload | None = None
 
 
 class SteerTurnRequest(BaseModel):
@@ -449,10 +477,65 @@ def create_router(
                 focus_selection=(
                     body.focus_selection.model_dump() if body.focus_selection is not None else None
                 ),
+                collaboration=(
+                    body.collaboration.model_dump() if body.collaboration is not None else None
+                ),
             )
             return JSONResponse(result, status_code=202)
         except StoreError as exc:
             return _error_response(exc)
+
+    @api.post("/api/research/fingpt-harness/sessions/{sid}/cross-review")
+    async def cross_review_turn(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        body: CrossReviewRequest,
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            new_turn_id, start_after_seq = await orch.start_cross_review(
+                sid,
+                target_turn_id=body.target_turn_id,
+                reviewer_harness_id=body.reviewer_harness_id,
+                reviewer_model=body.reviewer_model,
+                reviewer_reasoning_effort=body.reviewer_reasoning_effort,
+                perspective=body.perspective,
+                instructions=body.instructions,
+            )
+        except StoreError as exc:
+            return _error_response(exc)
+
+        async def review_stream():
+            try:
+                async for event_name, payload in orch.stream_session_events(
+                    sid,
+                    after_seq=start_after_seq,
+                    turn_id=new_turn_id,
+                    is_disconnected=request.is_disconnected,
+                ):
+                    if event_name == "heartbeat":
+                        yield ": heartbeat\n\n"
+                    else:
+                        seq = payload.get("seq") if isinstance(payload, dict) else None
+                        encoded = json.dumps(payload, ensure_ascii=False)
+                        prefix = f"id: {seq}\n" if seq is not None else ""
+                        yield f"{prefix}event: {event_name}\ndata: {encoded}\n\n"
+            except StoreError as exc:
+                log.warning("fingpt_harness_cross_review_sse_error", session_id=sid, code=exc.code)
+                err_json = json.dumps(
+                    {"code": exc.code, "message": str(exc)},
+                    ensure_ascii=False,
+                )
+                yield f"event: error\ndata: {err_json}\n\n"
+
+        return StreamingResponse(
+            review_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Accel-Buffering": "no",
+            },
+        )
 
     @api.post("/api/research/fingpt-harness/sessions/{sid}/stop")
     async def stop_turn(
