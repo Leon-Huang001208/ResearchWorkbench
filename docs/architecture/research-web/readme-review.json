@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "合入 Phase P1 生产接线跨模块 E2E 旅程回归（tests/research_web/test_p1_production_e2e_journeys.py，CI 分片 359→360）并修复 ResearchWarehouse.prepare 对已入仓多年交易日历（如 R9 茅台 5 年日线）被 1464 天在线拉取上限误拦的缺陷，未改变公开安装脚本、启动命令与依赖锁文件。",
-  "reason": "本批仅新增 6 条生产接线跨模块 E2E 验收测试、同步 CI 分片/权重/范围映射并修复 ResearchWarehouse.prepare 的已存日历读取顺序，无新依赖、无新运行节点、无公开安装入口变化，README 无需改动。"
+  "summary": "在管理中心（SystemWorkspace.tsx 与 management/* 模块化面板）落地 R28.5/R30.4 业务影响优先与存储/恢复/版本/设备路由、R33 团队交接与审批延续、R31.8 分角色评测待办及 R22/R22.5 Analytics 契约与审计界面，复用现有 #/settings/system 入口与 P1 生产后端接口，无新依赖或安装入口变更。",
+  "reason": "本次改动仅位于 app/research_web/ui_frontend/src/、tests/javascript/ 与前端模块文档，未改动公开安装脚本、启动命令、运行节点或依赖锁文件，README 无需改动。"
 }
