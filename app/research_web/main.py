@@ -1316,7 +1316,14 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
 
     @app.get("/api/research/models")
     async def models(request: Request):
-        result = await svc(request).client.rpc("llm.models", {})
+        service = svc(request)
+        if not getattr(service.client, "supports_embedded_execution", False):
+            return {
+                "groups": [],
+                "failures": [],
+                "execution_engine": "external_harness",
+            }
+        result = await service.client.rpc("llm.models", {})
         return {
             "groups": [{**group, "provider": group["id"]} for group in result["groups"]],
             "failures": result["failures"],
