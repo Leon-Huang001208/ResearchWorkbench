@@ -10249,6 +10249,7 @@ Imports:
 - `linkage_routes`
 - `linkages`
 - `mcp_bridge`
+- `mentions`
 - `notes`
 - `orchestrator`
 - `routes`
@@ -10555,7 +10556,7 @@ Imports:
 Functions:
 - `_slugify_branch_token`
 - `validate_collaboration_config`
-  - Strictly validate explicit Agent-mode collaboration config; returns resolved worker entries or None if off.
+  - Strictly validate explicit multi-harness collaboration config; allowed whenever explicitly opted in.
 - `build_initial_collaboration_meta`
   - Create initial Contract-B `collaboration_meta` structure with deterministic slug-safe branch IDs.
 - `_try_parse_json_object`
@@ -10640,6 +10641,16 @@ Classes:
   - methods: __init__, _path, load, save, invalidate
 
 Functions:
+- `validate_as_of_date`
+  - Strictly validate historical PIT `as_of` date (YYYY-MM-DD, not in the future). Never silently falls back.
+- `resolve_mode_and_deep_research`
+  - Resolve backward-compatible (mode, deep_research) pair per V3-M2 Contract Lock.
+- `normalize_referenced_tickers`
+  - Validate & deduplicate structured `@` ticker anchors (max 20).
+- `normalize_referenced_materials`
+  - Validate & deduplicate structured `@` material references (max 20).
+- `normalize_inline_tokens`
+  - Normalize ordered inline composer tokens for user message persistence & restoration (max 120).
 - `utc_now_iso`
 - `_safe_int`
 - `empty_token_usage`
@@ -11120,6 +11131,31 @@ Functions:
   - Create the controlled single-user `/mcp/harness` Streamable HTTP router for main.py.
 
 
+## `app/research_web/fingpt_harness/mentions.py`
+
+Module docstring:
+> Unified `@` Mentions search service for FinGPT V3-M2 (tickers, session files, knowledge, reports).
+
+Imports:
+- `__future__`
+- `asset_directory`
+- `asyncio`
+- `core.observability`
+- `store`
+- `typing`
+
+Functions:
+- `_clamp_limit`
+- `_format_ticker_item`
+- `_score_fallback_ticker`
+- `search_tickers_for_mentions`
+  - Search tickers via MarketDirectory when available, with compact offline benchmark fallback.
+- `search_session_files_for_mentions`
+  - List matching files in the specified external-harness session workspace (empty on missing/invalid sid).
+- `search_mentions`
+  - Unified `@` mentions search across tickers, session files, private knowledge, and internal reports.
+
+
 ## `app/research_web/fingpt_harness/notes.py`
 
 Module docstring:
@@ -11152,14 +11188,22 @@ Functions:
 - `empty_user_notes`
 - `project_ai_notes`
   - Project read-only AI process notes from workspace markdown drafts and turn thinking/research steps.
+- `_split_top_number`
+- `_split_sub_number`
+- `_finalize_todo_tree`
+- `parse_todo_tree`
+  - Parse 2-level hierarchical todo.md (Level-1 topics x Level-2 sub-questions) with parent rollup.
+- `_match_number_in_filename`
+- `attach_notes_to_todo_tree`
+  - Link workspace markdown process notes to matching Level-2 sub-questions (`note_path`).
 - `parse_todo_markdown`
-  - Parse Markdown checkbox tasks from todo.md into structured todo_progress.
+  - Parse Markdown checkbox tasks from todo.md into backward-compatible todo_progress + 2-level tree.
 - `parse_workspace_todo`
   - Locate artifacts/todo.md (or root todo.md) in the session workspace and parse checklist progress.
 - `_note_keywords`
 - `_extract_markdown_title`
 - `project_ai_note_groups`
-  - Group workspace .md process notes and todo.md items into subtask-aligned collapsible groups.
+  - Group workspace .md process notes and todo.md items under Level-1 todo_tree topics.
 - `_safe_export_stem`
 - `_build_minimal_docx_stdlib`
   - Pure-stdlib valid OOXML .docx fallback when python-docx is unavailable.
@@ -11212,7 +11256,11 @@ Functions:
 - `require_external_harness_access`
 - `is_builtin_engine_id`
 - `build_mode_instructions`
-  - Build mode-specific FinGPT research instructions (Scheme A priority + direct 48 tools + interleaved narration).
+  - Build adaptive V3-M2 FinGPT instructions (free Agent by default vs 2-level AlphaEngine Deep Research & /plan).
+- `build_referenced_tickers_block`
+  - Format explicit `@` anchored securities with exact standard codes for direct DataHub calls.
+- `build_referenced_materials_block`
+  - Format explicit `@` referenced workspace files / frozen knowledge & report materials.
 - `build_focus_selection_block`
   - Format a targeted partial-revision contract for a user-selected report excerpt.
 - `build_checkpoint_resume_prefix`
@@ -11237,6 +11285,7 @@ Imports:
 - `fastapi`
 - `fastapi.responses`
 - `json`
+- `mentions`
 - `orchestrator`
 - `pydantic`
 - `store`
@@ -11248,6 +11297,9 @@ Classes:
 - `CreateHarnessSessionRequest`
 - `SwitchSessionHarnessRequest`
 - `FocusSelectionPayload`
+- `ReferencedTickerPayload`
+- `ReferencedMaterialPayload`
+- `InlineTokenPayload`
 - `CollaborationWorkerPayload`
 - `CollaborationConfigPayload`
 - `CrossReviewRequest`

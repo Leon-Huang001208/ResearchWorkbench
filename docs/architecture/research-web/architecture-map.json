@@ -9061,6 +9061,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/fingpt-harness/mentions",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/mentions",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
       "path": "/api/research/fingpt-harness/sessions",
       "source": "app/research_web/fingpt_harness/routes.py",
       "declaredPath": "/api/research/fingpt-harness/sessions",

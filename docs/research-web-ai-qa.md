@@ -92,3 +92,8 @@ Research Web 的 FinGPT 使用迁入的 AlphaDesk React 问答组件及 Node 研
 
 - **内置引擎完全卸载**：删除 `app/research_web/qa_worker/`、`qa_frontend/`、`qa_bridge.py`、`qa_execution.py`、`qa_model.py`、`qa_tools.py`、`qa_assets.py`、`ui/qa-mount.mjs`、`ui/qa-navigation.mjs`，以及内置 DSH (`3081`) 运行时与打包链（`vendor/dsh-tabbit/`、`runtimes/dsh/`、`services/hot/`、`docker/stage_dsh.py`、`scripts/dsh/`、`launch_runtime.py`、`staged_runtime.py`、`runtime_auth.py`）。
 - **100% 纯外置 Harness 驱动**：移除 `RWB_FINGPT_LEGACY_ENGINES_ENABLED` 与前端 `过渡内置` 分区；`discovery/handoff.py`、`service.py`、`search_sessions`（`source="research_web"`）与单进程 `8088` 启动/体检链彻底解耦至外置 Harness；新增幂等 `purge_legacy_builtin_sessions()` 仅清理老内置聊天会话，严格保留外置 Harness 会话、`AlphaDeskNewsCenter.tsx`、`datahub/providers_alphadesk.py`、`external_dsh.py`、知识库、研报库与凭据。
+
+## V3-M2 单键深度研究两级树状工作流、统一 `@` 提及检索与行内原子标签（2026-12-25）
+
+- **单键 `deep_research` 与 `/plan` 协议**：`orchestrator.py`、`routes.py` 与 `collaboration.py` 新增 `deep_research`（平滑兼容旧 `quick`/`deep`/`agent`）与 `plan_first`；常态（`deep_research=False`）直出回答且禁止无故强建 `artifacts/todo.md`，开启（`deep_research=True`）硬触发两级树状 `artifacts/todo.md` 拆解→逐小问取证沉淀 `artifacts/notes/`→终稿综合；放松多底座协同为随时显式可选（默认仍关闭），叠加深度研究时按一级专题并行分工。
+- **两级 `todo_tree` 与统一 `@` 提及接口**：`notes.py` 解析两级缩进/编号 `todo.md` 生成 `todo_tree`（自动上卷父项完成态并关联子问 `note_path` 及一级专题 `ai_note_groups`）；新增 `mentions.py` 与 `GET /api/research/fingpt-harness/mentions`（主管理员 `403` 守卫）统一检索标的（`MarketDirectory` + 离线兜底）、会话文件、私有知识库与内部研报库；`POST .../turns` 注入 `referenced_tickers`/`referenced_materials`（记为 `source_kind="document"`）、持久化用户消息 `inline_tokens`，并对无效/未来 `as_of` 返回 `422 invalid_as_of_date`。回归位于 `tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py`。
