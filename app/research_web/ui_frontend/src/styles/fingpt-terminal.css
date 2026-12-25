@@ -3452,13 +3452,28 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 #app .fg-overview.fg-session-inspector {
   width: min(21rem, calc(100vw - var(--space-6)));
   padding: var(--space-1-5);
-  display: flex;
-  flex-direction: column;
   gap: 0;
   background: color-mix(in srgb, var(--surface) 96%, transparent);
   backdrop-filter: blur(var(--rwb-glass-blur, var(--space-4))) saturate(var(--rwb-glass-sat, 180%));
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
+}
+#app .fg-overview.fg-session-inspector:not(:popover-open) {
+  display: none;
+}
+#app .fg-overview.fg-session-inspector:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+#app .fg-overview.fg-session-inspector :is(span, strong) {
+  padding: 0;
+}
+#app .fg-overview.fg-session-inspector .fg-inspector-row-main {
+  display: block;
+}
+#app .fg-overview.fg-session-inspector .fg-inspector-row-trail,
+#app .fg-overview.fg-session-inspector .fg-inspector-row-prefix {
+  display: inline;
 }
 .fg-inspector-section {
   display: flex;
