@@ -1142,3 +1142,9 @@ FinGPT 完整前端只接收固定 client 的短期一次性身份交换，真�
 - 自动化报告暂停时，检查原执行和渠道的尝试记录，再由交付责任方核实。不得补造批准或重发。验证覆盖缺服务、错账号、撤权、原文变化、错尝试与连续重启。
 
 冻结明细和回执证据由可信上游保存。本地只随尝试保存绑定摘要和意图时间。查证时两次读取都须匹配原摘要，证明起始时间不得早于意图。HTTPS 连接建立后、写入业务请求前回到所属事件循环复核授权。原渠道达到要求等级才继续下一渠道，汇总仍保留待核实状态，重启不重发。
+
+## P1 公开路由权限与非外发边界（2026-12-25）
+
+- `strategy_experiments.py`、`strategy_validation/routes.py` 与 `project_plans.py` 统一经 `strategy_experiment_access.py` 复核可信租户主体、网关密钥与实时撤权，拒绝未认证、越权或畸形 `RWB_TENANT_MODE`。
+- `multiuser/team_handoff_routes.py` 强制校验登录会话、`X-RWB-Page-User`、团队分组与指定接收人身份，私人笔记在入库前剔除且永不出现在团队盘点或待办列表中。
+- `delivery_center.py` 与 `report_workflow_routes.py` 新接的 `presend-verify`、`tracking`、`correction-plan` 与 `notifications/summary` 仅执行只读校验与聚合建议（`dispatched=false`），绝不触发外部投递。

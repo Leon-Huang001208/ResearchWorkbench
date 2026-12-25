@@ -1389,3 +1389,67 @@ def test_postgres_cutoff_before_ranking(revisions, case):
             old.ingested_at,
             old.ingested_at,
         )
+
+
+def test_warehouse_bridge_wires_recorded_facts_provenance_and_pit_isolation():
+    from app.research_web.datahub.warehouse import WarehouseBinding, WarehouseBridge
+
+    scope = StoreScope("alice", "personal", "wind", "c" * 64)
+    dataset = DatasetIdentity(
+        "market_bars",
+        "600519.SH",
+        "CN",
+        "daily",
+        "CNY",
+        "none",
+        "raw",
+        "d" * 64,
+        ("close",),
+    )
+    backend = InMemoryMarketStore(emit_events=False)
+    allowed = {"read": True, "export": True}
+    service = MarketStoreService(
+        backend,
+        lambda actor, req, action: actor == "alice" and req == scope and allowed.get(action, True),
+    )
+    raw_v1 = RawOriginal(b'{"close": 100.0}')
+    raw_v2 = RawOriginal(b'{"close": 105.0}')
+    t1 = datetime(2026, 1, 2, 9, 0, tzinfo=UTC)
+    t2 = datetime(2026, 1, 2, 12, 0, tzinfo=UTC)
+    f_v1 = Fact("close", date(2026, 1, 2), "2026-01-02", "100.0", t1, t1, "rev1", raw_v1.sha256)
+    f_v2 = Fact("close", date(2026, 1, 2), "2026-01-02", "105.0", t1, t2, "rev2", raw_v2.sha256)
+    service.commit_batch("alice", scope, dataset, Batch((f_v1,), (raw_v1,)))
+    service.commit_batch("alice", scope, dataset, Batch((f_v2,), (raw_v2,)))
+
+    binding = WarehouseBinding(
+        actor="alice",
+        scope=scope,
+        dataset=dataset,
+        expected_dates=(date(2026, 1, 2),),
+        normalize=lambda *_args: None,
+    )
+    bridge = WarehouseBridge(service, lambda *_args: binding)
+
+    # 1. PIT query at t1 carries RecordedFacts provenance with ONLY rev1 (not later-ingested rev2)
+    q_t1 = BusinessQuery(
+        capability="market_bars",
+        parameters={"asset": "600519.SH", "start_date": "2026-01-02", "end_date": "2026-01-02"},
+        as_of=t1,
+    )
+    hit_t1 = bridge.read(q_t1, "wind", "c" * 64)
+    assert hit_t1 is not None
+    rec_meta = hit_t1.metadata["recorded_facts"]
+    assert rec_meta["engine"] == "recorded_facts_v1"
+    assert rec_meta["verified_periods"] == ["2026-01-02"]
+    assert rec_meta["verified_fact_count"] == 1
+    assert rec_meta["fact_identities"] == [f_v1.identity]
+    assert rec_meta["latest_ingested_at"] == t1.isoformat()
+    assert rec_meta["dataset_version"] == service.version("alice", scope, dataset)
+
+    # 2. Direct single-period read_recorded_facts sees rev2 at t2 and denies when grant revoked
+    rr_t2 = bridge.read_recorded_facts(q_t1, "wind", "c" * 64, as_of=t2)
+    assert rr_t2 is not None and rr_t2.facts == (f_v2,)
+
+    allowed["read"] = False
+    with pytest.raises(MarketStoreError, match="warehouse_access_denied"):
+        bridge.read_recorded_facts(q_t1, "wind", "c" * 64, as_of=t2)

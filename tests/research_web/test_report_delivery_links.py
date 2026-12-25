@@ -610,3 +610,239 @@ class TestCorrectionLinks:
         assert client.get(url, headers={header: key}).content == pdf
         session[0] = "two"
         assert client.get(url, headers={header: key}).status_code == 403
+
+
+def test_report_run_delivery_lifecycle_wired_routes_non_dispatching(tmp_path):
+    import hashlib
+    import json
+    import time
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.responses import JSONResponse
+    from fastapi.testclient import TestClient
+
+    from app.research_web.report_workflow_routes import router as report_workflow_router
+    from app.research_web.report_workflows.models import WorkflowError
+    from app.research_web.store import Store
+
+    app = FastAPI()
+    run_id = "run_2026_w1"
+    run_dir = tmp_path / "runs" / run_id
+    (run_dir / "outputs").mkdir(parents=True)
+    pdf_bytes = b"%PDF-1.7\n1 0 obj<<>>endobj\n%%EOF\n"
+    pdf_sha = hashlib.sha256(pdf_bytes).hexdigest()
+    (run_dir / "outputs" / "client.pdf").write_bytes(pdf_bytes)
+
+    plan_target = {
+        "id": "tgt_client",
+        "channel": "email",
+        "content_profile": "customer_final_pdf",
+        "version_mode": "pinned_version",
+        "formats": ["pdf"],
+        "require_finalized": True,
+        "expires_at": time.time() + 3600,
+    }
+    scope_digest = hashlib.sha256(
+        json.dumps(plan_target, sort_keys=True, ensure_ascii=False, allow_nan=False).encode()
+    ).hexdigest()
+    binding = {"artifacts": [{"name": "client.pdf", "sha256": pdf_sha}]}
+    approval_digest = hashlib.sha256(
+        json.dumps(binding, sort_keys=True, ensure_ascii=False, allow_nan=False).encode()
+    ).hexdigest()
+    event = {
+        "event_id": "automation-event-exec_1",
+        "attachments": [{"name": "client.pdf", "sha256": pdf_sha}],
+    }
+    event_sha = hashlib.sha256(
+        json.dumps(
+            event, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+        ).encode()
+    ).hexdigest()
+    run_record = {
+        "id": run_id,
+        "workflow_id": "wf_weekly",
+        "status": "completed",
+        "finalization_status": "finalized",
+        "execution_mode": "native",
+        "execution_purpose": "formal",
+        "session_id": "sess_1",
+        "finalization_binding": binding,
+        "artifacts": [{"name": "client.pdf", "sha256": pdf_sha}],
+    }
+    catalog = SimpleNamespace(
+        data={"runs": {run_id: run_record}, "correction_windows": {}},
+        root=tmp_path / "catalog",
+        _exclusive=nullcontext,
+        run_path=lambda rid: tmp_path / "runs" / rid,
+    )
+    manager = SimpleNamespace(catalog=catalog, require_weekly_owner=lambda: {"id": "owner"})
+    app.state.research = SimpleNamespace(
+        store=Store(tmp_path / "store"), service_only=False, report_workflows=manager
+    )
+
+    @app.exception_handler(WorkflowError)
+    async def _wf_err(_request, exc):
+        return JSONResponse(
+            {"error": {"code": exc.code, "message": str(exc)}}, status_code=exc.status
+        )
+
+    app.include_router(report_workflow_router)
+    client = TestClient(app)
+
+    scope = {
+        "account": "acct_1",
+        "execution_id": "exec_1",
+        "target_id": "tgt_client",
+        "channel_id": "ch_email",
+        "revision": "rev_1",
+        "members": ["client@example.com"],
+        "sources": {"wind": "allow"},
+        "license_digest": "a" * 64,
+        "event_sha256": event_sha,
+        "required": "delivered",
+        "expires_at": plan_target["expires_at"],
+        "manifest": {
+            "principal": "owner",
+            "run_id": run_id,
+            "period": "2026-W01",
+            "finalized": True,
+            "approved_at": time.time() - 10,
+            "scope_digest": scope_digest,
+            "approval_digest": approval_digest,
+            "files": [{"name": "client.pdf", "sha256": pdf_sha}],
+        },
+    }
+    execution = {
+        "id": "exec_1",
+        "report_run_id": run_id,
+        "research_status": "completed",
+        "delivery_event_sha256": event_sha,
+        "delivery_targets": {
+            "ch_email": {
+                "account": "acct_1",
+                "target_id": "tgt_client",
+                "revision": "rev_1",
+                "status": "pending",
+                "attempts": [],
+            }
+        },
+    }
+
+    now = time.time()
+    approve_resp = client.post(
+        f"/api/research/report-runs/{run_id}/deliveries/tracking",
+        json={"mode": "approve", "scope": scope, "now": now},
+    )
+    assert approve_resp.status_code == 200, approve_resp.text
+    approval = approve_resp.json()["approval"]
+    assert approve_resp.json()["dispatched"] is False
+
+    presend_ok = client.post(
+        f"/api/research/report-runs/{run_id}/deliveries/presend-verify",
+        json={
+            "filename": "client.pdf",
+            "approval": approval,
+            "scope": scope,
+            "execution": execution,
+            "event": event,
+            "plan_target": plan_target,
+        },
+    )
+    assert presend_ok.status_code == 200, presend_ok.text
+    assert presend_ok.json()["state"] == "ready"
+    assert presend_ok.json()["ready"] is True
+    assert presend_ok.json()["bytes_verified"] is True
+    assert presend_ok.json()["sha256"] == pdf_sha
+    assert presend_ok.json()["dispatched"] is False
+
+    (run_dir / "outputs" / "client.pdf").write_bytes(b"%PDF-1.7\ntampered\n%%EOF\n")
+    presend_tampered = client.post(
+        f"/api/research/report-runs/{run_id}/deliveries/presend-verify",
+        json={
+            "filename": "client.pdf",
+            "approval": approval,
+            "scope": scope,
+            "execution": execution,
+            "event": event,
+            "plan_target": plan_target,
+        },
+    )
+    assert presend_tampered.status_code == 200, presend_tampered.text
+    assert presend_tampered.json()["state"] == "blocked"
+    assert presend_tampered.json()["ready"] is False
+
+    corr_resp = client.post(
+        f"/api/research/report-runs/{run_id}/deliveries/correction-plan",
+        json={
+            "before": {
+                "account": "acct_1",
+                "workflow": "wf_weekly",
+                "period": "2026-W01",
+                "run_id": run_id,
+                "approval_digest": "1" * 64,
+                "blocks": {"summary": "2" * 64, "old_chart": "3" * 64},
+                "original": "available",
+            },
+            "after": {
+                "account": "acct_1",
+                "workflow": "wf_weekly",
+                "period": "2026-W01",
+                "run_id": "run_2026_w1_rev2",
+                "approval_digest": "4" * 64,
+                "blocks": {"summary": "5" * 64, "new_table": "6" * 64},
+                "original": "available",
+            },
+            "history": [
+                {
+                    "account": "acct_1",
+                    "target_id": "tgt_client",
+                    "run_id": run_id,
+                    "approval_digest": "1" * 64,
+                    "medium": "attachment",
+                    "evidence": "delivered",
+                }
+            ],
+            "decisions": {},
+        },
+    )
+    assert corr_resp.status_code == 200, corr_resp.text
+    cdata = corr_resp.json()
+    assert cdata["added"] == ["new_table"]
+    assert cdata["removed"] == ["old_chart"]
+    assert cdata["changed"] == ["summary"]
+    assert cdata["outstanding"] == ["tgt_client"]
+    assert cdata["dispatched"] is False
+
+    notif_batch = {
+        "account": "acct_1",
+        "recipient": "owner",
+        "scope_digest": "b" * 64,
+        "window_id": "win_1",
+        "quiet": False,
+        "channels": {"feishu": "failed_before_send", "email": "available"},
+        "preferences": {
+            "weekly_report": {
+                "urgent": {"mode": "immediate", "primary": "feishu", "fallback": "email"}
+            }
+        },
+        "matches": [
+            {
+                "event_id": "evt_1",
+                "revision": "rev_1",
+                "topic": "weekly_report",
+                "urgency": "urgent",
+                "rule_id": "r1",
+                "task_id": "t1",
+                "status": "ready",
+            },
+        ],
+    }
+    run_notif = client.post(
+        f"/api/research/report-runs/{run_id}/deliveries/notifications/summary",
+        json={"batch": notif_batch},
+    )
+    assert run_notif.status_code == 200, run_notif.text
+    assert run_notif.json()["count"] == 1
+    assert run_notif.json()["dispatched"] is False

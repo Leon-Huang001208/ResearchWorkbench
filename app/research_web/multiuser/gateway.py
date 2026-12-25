@@ -98,6 +98,8 @@ from .system_recovery_routes import router as recovery_router
 from .system_retention_routes import router as retention_router
 from .system_routes import router as system_router
 from .system_versions_routes import router as versions_router
+from .team_handoff_routes import configure as configure_team_handoff
+from .team_handoff_routes import router as team_handoff_router
 from .watchlist_runs import configure as configure_watchlist_runs
 from .watchlist_runs import router as watchlist_runs_router
 
@@ -723,6 +725,8 @@ def create_gateway(
     app.include_router(retention_router)
     configure_watchlist_runs(app, accounts, watchlists_store)
     app.include_router(watchlist_runs_router)
+    configure_team_handoff(app, accounts)
+    app.include_router(team_handoff_router)
     check_handoff, forward_handoff = report_handoff_bridge.handlers(
         accounts, pool, app.state.watchlist_runs
     )

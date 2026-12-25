@@ -840,3 +840,73 @@ def test_r29_5_r29_8_review_regressions_edge_cases(tmp_path, monkeypatch):
     except StoreError as exc:
         assert exc.status == 503
         assert exc.code == "experiment_check_failed"
+
+
+def test_strategy_validation_enforces_strategy_experiment_access(tmp_path, monkeypatch):
+    import os
+
+    from app.research_web import strategy_experiment_access as access
+
+    root = tmp_path / "tenant_store"
+    root.mkdir()
+    app = FastAPI()
+    app.state.research = SimpleNamespace(store=SimpleNamespace(root=root))
+    revoked = {"flag": False}
+    app.state.strategy_principal_revocation_check = lambda _p: not revoked["flag"]
+    app.include_router(router)
+    client = TestClient(app)
+
+    # 1. Invalid RWB_TENANT_MODE fails closed on strategy-validation
+    monkeypatch.setenv("RWB_TENANT_MODE", "bogus")
+    bad_val = client.get(BASE)
+    assert bad_val.status_code == 403
+    assert bad_val.json()["error"]["code"] == "tenant_mode_invalid"
+
+    # 2. Tenant mode requires live gateway key on strategy-validation reads and writes
+    key_file = tmp_path / "gw.key"
+    key_value = "a" * 64
+    key_file.write_text(key_value, encoding="utf-8")
+    os.chmod(key_file, 0o600)
+    monkeypatch.setenv("RWB_TENANT_MODE", "1")
+    monkeypatch.setenv("RWB_TENANT_GATEWAY_KEY_FILE", str(key_file))
+    monkeypatch.setenv("RWB_TENANT_USER", "alice")
+    monkeypatch.setenv("RWB_TENANT_WORKSPACE", "research")
+
+    denied_read = client.get(BASE)
+    assert denied_read.status_code == 403
+    assert denied_read.json()["error"]["code"] == "tenant_backend_auth_denied"
+
+    denied_write = client.post(
+        BASE + "/runs",
+        headers={**RUN_HEADERS, "Content-Type": "application/json"},
+        content=b"{}",
+    )
+    assert denied_write.status_code == 403
+    assert denied_write.json()["error"]["code"] == "tenant_backend_auth_denied"
+
+    ok_read = client.get(BASE, headers={"X-RWB-Tenant-Gateway-Key": key_value})
+    assert ok_read.status_code == 200, ok_read.text
+
+    # 3. Cross-owner restriction denies unauthorized subject on strategy-validation
+    app.state.strategy_validation_owner_subject = "bob"
+    cross_owner = client.get(BASE, headers={"X-RWB-Tenant-Gateway-Key": key_value})
+    assert cross_owner.status_code == 403
+    assert cross_owner.json()["error"]["code"] == "strategy_access_denied"
+    app.state.strategy_validation_owner_subject = "alice"
+
+    # 4. Revocation callback blocks strategy-validation endpoints
+    revoked["flag"] = True
+    revoked_val = client.get(BASE, headers={"X-RWB-Tenant-Gateway-Key": key_value})
+    assert revoked_val.status_code == 403
+    assert revoked_val.json()["error"]["code"] == "principal_revoked"
+    revoked["flag"] = False
+
+    assert (
+        access.resolve_trusted_tenant_principal(
+            SimpleNamespace(
+                headers={"X-RWB-Tenant-Gateway-Key": key_value},
+                state=SimpleNamespace(),
+            )  # type: ignore[arg-type]
+        ).subject
+        == "alice"
+    )

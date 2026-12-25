@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import re
 import time
+from contextlib import suppress
 from copy import deepcopy
 from io import BytesIO
 from pathlib import PurePosixPath
@@ -20,7 +21,11 @@ from .report_workflows import (
     collaboration_acl,
     correction_impact,
     delivery_access,
+    delivery_corrections,
+    delivery_notifications,
     delivery_plans,
+    delivery_presend,
+    delivery_tracking,
     delivery_window,
     document_preview,
     draft_handoff,
@@ -1697,6 +1702,215 @@ def report_run_deliveries_retry_failed(
     request: Request,
 ):
     return delivery_plans.retry_failed_delivery_targets(run_id, delivery_id, body, request)
+
+
+class DeliveryPresendVerifyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    filename: str = Field(min_length=5, max_length=160, description="待发送的已定稿 PDF 文件名")
+    approval: dict[str, Any] = Field(description="已冻结审批快照")
+    scope: dict[str, Any] = Field(description="目标投递范围与定稿清单")
+    execution: dict[str, Any] = Field(description="当前交付执行记录")
+    event: dict[str, Any] = Field(description="自动化触发事件载荷")
+    plan_target: dict[str, Any] = Field(description="交付方案目标配置")
+    attempt_id: str | None = Field(default=None, max_length=128, description="重试对应的原尝试 ID")
+    authorized: bool = Field(default=True, description="当前主体验证后的发送授权状态")
+    group_ready: bool = Field(default=True, description="同组交付依赖是否已全部就绪")
+
+
+class DeliveryTrackingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    mode: Literal["approve", "assess", "track"] = Field(
+        default="track",
+        description="核验模式：approve 冻结范围、assess 对比变更、track 评估送达证据",
+    )
+    scope: dict[str, Any] = Field(description="目标交付范围与定稿清单")
+    approval: dict[str, Any] | None = Field(default=None, description="已冻结审批快照")
+    execution: dict[str, Any] | None = Field(default=None, description="交付执行记录")
+    execution_id: str | None = Field(default=None, max_length=128, description="执行记录 ID")
+    now: float | None = Field(default=None, gt=0, description="核验时间戳（秒），省略取当前时间")
+
+
+class DeliveryCorrectionPlanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    before: dict[str, Any] = Field(description="原已交付版本元数据")
+    after: dict[str, Any] = Field(description="新更正版本元数据")
+    history: list[dict[str, Any]] = Field(description="历史受影响交付暴露记录")
+    decisions: dict[str, Any] = Field(default_factory=dict, description="各目标替代交付评审决策")
+    executions: dict[str, Any] | None = Field(default=None, description="新版替代执行证据")
+    execution_ids: dict[str, str] | None = Field(
+        default=None, description="各目标对应的新版执行 ID"
+    )
+    now: float | None = Field(default=None, gt=0, description="核验时间戳（秒）")
+
+
+class DeliveryNotificationSummaryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    batch: dict[str, Any] = Field(description="已授权账号、接收人与时间窗内的事件匹配批次")
+
+
+def _read_staged_pdf(manager: Any, run_id: str, filename: str) -> bytes:
+    if not filename.lower().endswith(".pdf") or any(
+        c in filename for c in ("/", "\\", "\x00", "..")
+    ):
+        raise WorkflowError("非法 PDF 产物文件名", "delivery_presend_invalid", 400)
+    run_root = manager.catalog.run_path(run_id).resolve()
+    candidates = [run_root / "outputs" / filename, run_root / filename]
+    harness = getattr(manager, "harness", None)
+    if harness is not None and hasattr(harness, "artifact_file"):
+        with suppress(WorkflowError, OSError, KeyError, ValueError):
+            path, _ = harness.artifact_file(run_id, filename)
+            candidates.insert(0, path)
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve()
+            if (
+                not candidate.is_symlink()
+                and resolved.is_relative_to(run_root)
+                and resolved.is_file()
+            ):
+                data = resolved.read_bytes()
+                if len(data) <= 32 * 1024 * 1024:
+                    return data
+        except OSError:
+            continue
+    raise WorkflowError("未找到待核验的已定稿 PDF 产物", "delivery_artifact_not_found", 404)
+
+
+@router.post("/report-runs/{run_id}/deliveries/presend-verify")
+def report_run_deliveries_presend_verify(
+    run_id: RunPathId,
+    body: DeliveryPresendVerifyRequest,
+    request: Request,
+):
+    """发送前对固定客户 PDF 执行更正窗、字节哈希、定稿绑定与送达状态同步核验（绝不执行实际外发）。"""
+    manager = request.app.state.research.report_workflows
+    with manager.catalog._exclusive():
+        run = deepcopy(manager.catalog.data["runs"].get(run_id))
+    if not isinstance(run, dict):
+        raise WorkflowError("报告运行记录不存在", "report_run_not_found", 404)
+    manifest = body.scope.get("manifest") if isinstance(body.scope, dict) else None
+    if not isinstance(manifest, dict) or manifest.get("run_id") != run_id:
+        raise WorkflowError("核验清单与当前报告期次不匹配", "delivery_presend_mismatch", 409)
+
+    def resolve_live() -> delivery_presend.LiveDelivery:
+        current_run = deepcopy(manager.catalog.data["runs"].get(run_id))
+        if not isinstance(current_run, dict):
+            raise WorkflowError("报告运行记录已不可用", "report_run_not_found", 404)
+        return delivery_presend.LiveDelivery(
+            scope=deepcopy(body.scope),
+            execution=deepcopy(body.execution),
+            report=current_run,
+            authorized=body.authorized,
+            group_ready=body.group_ready,
+            plan_target=deepcopy(body.plan_target),
+        )
+
+    def read_pdf() -> bytes:
+        return _read_staged_pdf(manager, run_id, body.filename)
+
+    state, verified_bytes = delivery_presend.prepare_pdf(
+        manager,
+        body.approval,
+        body.event,
+        body.filename,
+        attempt_id=body.attempt_id,
+        resolve=resolve_live,
+        read=read_pdf,
+    )
+    return {
+        "run_id": run_id,
+        "filename": body.filename,
+        "state": state,
+        "ready": state == "ready",
+        "bytes_verified": verified_bytes is not None,
+        "sha256": (
+            hashlib.sha256(verified_bytes).hexdigest() if verified_bytes is not None else None
+        ),
+        "dispatched": False,
+    }
+
+
+@router.post("/report-runs/{run_id}/deliveries/tracking")
+def report_run_deliveries_tracking(
+    run_id: RunPathId,
+    body: DeliveryTrackingRequest,
+    request: Request,
+):
+    """基于本期报告核验交付审批范围、变更项及目标渠道送达证据（只读建议，绝不执行外发）。"""
+    manager = request.app.state.research.report_workflows
+    with manager.catalog._exclusive():
+        if run_id not in manager.catalog.data["runs"]:
+            raise WorkflowError("报告运行记录不存在", "report_run_not_found", 404)
+    manifest = body.scope.get("manifest") if isinstance(body.scope, dict) else None
+    if not isinstance(manifest, dict) or manifest.get("run_id") != run_id:
+        raise WorkflowError("交付范围与当前报告期次不匹配", "delivery_scope_invalid", 409)
+    now = body.now if body.now is not None else time.time()
+    if body.mode == "approve":
+        return {
+            "run_id": run_id,
+            "mode": "approve",
+            "approval": delivery_tracking.approve(body.scope, now),
+            "dispatched": False,
+        }
+    if body.mode == "assess":
+        return {
+            "run_id": run_id,
+            "mode": "assess",
+            **delivery_tracking.assess(body.approval or {}, body.scope, now),
+            "dispatched": False,
+        }
+    result = delivery_tracking.track(
+        body.approval or {},
+        body.scope,
+        body.execution or {},
+        body.execution_id or "",
+        now,
+    )
+    return {"run_id": run_id, "mode": "track", **result, "dispatched": False}
+
+
+@router.post("/report-runs/{run_id}/deliveries/correction-plan")
+def report_run_deliveries_correction_plan(
+    run_id: RunPathId,
+    body: DeliveryCorrectionPlanRequest,
+    request: Request,
+):
+    """对比旧版与更正版报告内容及受影响暴露目标，生成补发/撤权处置计划（绝不执行外发）。"""
+    manager = request.app.state.research.report_workflows
+    with manager.catalog._exclusive():
+        if run_id not in manager.catalog.data["runs"]:
+            raise WorkflowError("报告运行记录不存在", "report_run_not_found", 404)
+    if body.before.get("run_id") != run_id and body.after.get("run_id") != run_id:
+        raise WorkflowError("更正版本与当前报告期次不匹配", "correction_mismatch", 409)
+    plan = delivery_corrections.correction_plan(
+        body.before,
+        body.after,
+        body.history,
+        body.decisions,
+        executions=body.executions,
+        execution_ids=body.execution_ids,
+        now=body.now,
+    )
+    return {**plan, "dispatched": False}
+
+
+@router.post("/report-runs/{run_id}/deliveries/notifications/summary")
+def report_run_deliveries_notifications_summary(
+    run_id: RunPathId,
+    body: DeliveryNotificationSummaryRequest,
+    request: Request,
+):
+    """投影本期报告相关的通知聚合分组（纯只读摘要，绝不执行外发）。"""
+    manager = request.app.state.research.report_workflows
+    with manager.catalog._exclusive():
+        if run_id not in manager.catalog.data["runs"]:
+            raise WorkflowError("报告运行记录不存在", "report_run_not_found", 404)
+    groups = delivery_notifications.notification_groups(body.batch)
+    return {"run_id": run_id, "groups": groups, "count": len(groups), "dispatched": False}
 
 
 AgentProfilePathId = Annotated[str, Path(description="外部 Agent 配置 ID")]
