@@ -1336,9 +1336,13 @@ def compute_quality_summary(
             unwrap_tool_call(raw_tool, step.get("arguments")) if raw_tool else ("", None)
         )
         tool_low = inner_tool.lower()
-        if is_meta_discovery_tool(tool_low):
-            continue
         raw_title = str(step.get("title") or inner_tool or "工具调用").strip()
+        if (
+            is_meta_discovery_tool(tool_low)
+            or classify_tool_timeline_kind(inner_tool or raw_title) == "command"
+            or raw_title.lower() in {"shell", "bash", "exec", "command", "terminal", "命令执行"}
+        ):
+            continue
         raw_detail = str(step.get("result_summary") or step.get("summary") or "").strip()
         if (
             web_count > 0

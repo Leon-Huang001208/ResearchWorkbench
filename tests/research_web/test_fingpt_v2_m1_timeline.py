@@ -204,6 +204,39 @@ def test_quality_warnings_unwrap_mcp_dict_and_purify_historical_sources() -> Non
         status="failed",
         result_summary="ignored meta error",
     )
+    # Local shell/exec/bash subcommand failures must NOT pollute data-gap warnings
+    upsert_step(
+        ledger,
+        step_id="s4",
+        turn_id=tid,
+        kind="tool_call",
+        title="shell",
+        tool_name="shell",
+        arguments={"command": "/usr/bin/qlmanage -t -s 800 chart.svg"},
+        status="failed",
+        result_summary="/usr/bin/qlmanage: exit code 1",
+    )
+    upsert_step(
+        ledger,
+        step_id="s5",
+        turn_id=tid,
+        kind="tool_call",
+        title="bash",
+        tool_name="bash",
+        arguments={"command": "python3 -c 'print(PE median)'"},
+        status="failed",
+        result_summary="PE median stderr noise",
+    )
+    upsert_step(
+        ledger,
+        step_id="s6",
+        turn_id=tid,
+        kind="tool_call",
+        title="exec_command",
+        tool_name="exec_command",
+        status="failed",
+        result_summary="command failed",
+    )
 
     # Historical ledger containing meta/discovery tools and error records in sources
     ledger["sources"] = [
