@@ -303,7 +303,14 @@ class ExternalDSHAdapter(HarnessAdapter):
             args_work.extend(["--approval-policy", "never"])
         if ctx.resume_session_id and "--session-id" not in args_work:
             args_work.extend(["--session-id", ctx.resume_session_id])
-        if ctx.model and ctx.model_flag and ctx.model_flag not in args_work:
+        # Real `dsh` headless rejects `--model` (uses `--patch` YAML); only honor explicit non-`--model` custom flags.
+        if (
+            patch_path is None
+            and ctx.model
+            and ctx.model_flag
+            and ctx.model_flag != "--model"
+            and ctx.model_flag not in args_work
+        ):
             args_work.extend([ctx.model_flag, ctx.model])
 
         if not prompt_in_args:
@@ -543,6 +550,25 @@ class ExternalDSHAdapter(HarnessAdapter):
                         )
                     )
                 return events
+            reason_obj = data.get("reason") if isinstance(data.get("reason"), dict) else None
+            if reason_obj is not None and str(reason_obj.get("kind") or "").strip().lower() in {
+                "error",
+                "aborted",
+            }:
+                raw_err = reason_obj.get("error") or reason_obj.get("failure")
+                err_dict = raw_err if isinstance(raw_err, dict) else {}
+                err_code = str(err_dict.get("code") or data.get("code") or "").strip()
+                err_text = str(
+                    err_dict.get("message")
+                    or (raw_err if isinstance(raw_err, str) else "")
+                    or reason_obj.get("message")
+                    or data.get("message")
+                    or data.get("error")
+                    or ""
+                ).strip()
+                combined = ": ".join(part for part in (err_code, err_text) if part)
+                events.append(make_cli_error_event(combined, harness_name="DeepSeek Harness"))
+                return events
             text = str(data.get("text") or data.get("result") or data.get("content") or "")
             if text:
                 events.append(
@@ -551,7 +577,9 @@ class ExternalDSHAdapter(HarnessAdapter):
             return events
 
         if etype == "error":
-            msg = str(data.get("message") or data.get("error") or "")
+            err_code = str(data.get("code") or payload.get("code") or "").strip()
+            err_text = str(data.get("message") or data.get("error") or "").strip()
+            msg = ": ".join(part for part in (err_code, err_text) if part)
             events.append(make_cli_error_event(msg, harness_name="DeepSeek Harness"))
         return events
 
@@ -652,7 +680,7 @@ class ExternalDSHAdapter(HarnessAdapter):
             binary
             and _is_dsh_headless_invocation(binary, raw_args)
             and (ctx.model or ctx.reasoning_effort)
-            and not ctx.model_flag
+            and (not ctx.model_flag or ctx.model_flag == "--model")
             and "--patch" not in raw_args
         ):
             fb_provider = ""
@@ -669,6 +697,7 @@ class ExternalDSHAdapter(HarnessAdapter):
             )
 
         proc: asyncio.subprocess.Process | None = None
+        saw_error_event = False
         try:
             argv, send_stdin = self.build_command(ctx, patch_path=patch_path)
             env = build_child_env(ctx)
@@ -697,6 +726,8 @@ class ExternalDSHAdapter(HarnessAdapter):
                 parsed = parse_json_line(raw_line)
                 if parsed is not None:
                     for ev in self.parse_event(parsed):
+                        if ev.kind == "error":
+                            saw_error_event = True
                         yield ev
                 else:
                     plain = raw_line.decode("utf-8", errors="replace")
@@ -704,7 +735,7 @@ class ExternalDSHAdapter(HarnessAdapter):
                         yield AdapterEvent("answer_delta", {"text": plain})
 
             rc = await proc.wait()
-            if rc != 0:
+            if rc != 0 and not saw_error_event:
                 stderr_tail = await read_stderr_tail(proc)
                 log.warning("fingpt_external_dsh_cli_nonzero", returncode=rc)
                 yield make_cli_error_event(

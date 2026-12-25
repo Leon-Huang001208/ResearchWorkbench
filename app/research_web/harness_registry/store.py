@@ -1775,7 +1775,11 @@ class HarnessRegistryService:
             model=resolved_model,
             base_model=resolved_base_model,
             reasoning_effort=resolved_effort,
-            model_flag=str(profile.get("model_flag") or "--model"),
+            model_flag=(
+                str(profile["model_flag"])
+                if "model_flag" in profile and profile["model_flag"] is not None
+                else "--model"
+            ),
             timeout_seconds=int(profile.get("timeout_seconds") or 150),
             headers=dict(profile.get("headers") or {}),
             auth_token=token,
