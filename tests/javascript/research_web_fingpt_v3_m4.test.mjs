@@ -1,0 +1,1281 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import {
+  createFingptM2Client,
+  projectHarnessSession,
+} from '../../app/research_web/ui/fingpt-harness-client.mjs';
+import { terminalModel } from '../../app/research_web/ui/fingpt-terminal.mjs';
+import {
+  fingptWorkspaceModel,
+  primaryRailModel,
+  topbarModel,
+} from '../../app/research_web/ui/shell-bridge.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const SHELL_DIST_ENTRY = path.join(ROOT, 'app/research_web/ui/shell-dist/shell.js');
+
+const flush = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function createDomEnv() {
+  const listenersSymbol = Symbol('listeners');
+
+  function matchSimpleSelector(el, sel) {
+    if (!el || el.nodeType !== 1) return false;
+    let rem = sel.trim();
+    if (!rem) return true;
+    const tagMatch = rem.match(/^[a-zA-Z0-9_-]+/);
+    if (tagMatch) {
+      if (el.tagName.toLowerCase() !== tagMatch[0].toLowerCase()) return false;
+      rem = rem.slice(tagMatch[0].length);
+    }
+    while (rem.length > 0) {
+      if (rem[0] === '#') {
+        const m = rem.match(/^#([a-zA-Z0-9_-]+)/);
+        if (!m || el.id !== m[1]) return false;
+        rem = rem.slice(m[0].length);
+      } else if (rem[0] === '.') {
+        const m = rem.match(/^\.([a-zA-Z0-9_-]+)/);
+        if (!m) return false;
+        const classes = String(el.getAttribute('class') || '').split(/\s+/).filter(Boolean);
+        if (!classes.includes(m[1])) return false;
+        rem = rem.slice(m[0].length);
+      } else if (rem[0] === '[') {
+        const m = rem.match(/^\[([a-zA-Z0-9_-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\]/);
+        if (!m) return false;
+        const attrVal = el.getAttribute(m[1]);
+        if (attrVal === null) return false;
+        const expected = m[2] ?? m[3] ?? m[4];
+        if (expected !== undefined && attrVal !== expected) return false;
+        rem = rem.slice(m[0].length);
+      } else {
+        break;
+      }
+    }
+    return true;
+  }
+
+  function splitSelectorTokens(sel) {
+    const tokens = [];
+    let current = '';
+    let bracketDepth = 0;
+    for (let i = 0; i < sel.length; i += 1) {
+      const ch = sel[i];
+      if (ch === '[') bracketDepth += 1;
+      else if (ch === ']' && bracketDepth > 0) bracketDepth -= 1;
+      if (bracketDepth === 0 && ch === '>') {
+        if (current.trim()) tokens.push(current.trim());
+        tokens.push('>');
+        current = '';
+      } else if (bracketDepth === 0 && /\s/.test(ch)) {
+        if (current.trim()) tokens.push(current.trim());
+        current = '';
+      } else {
+        current += ch;
+      }
+    }
+    if (current.trim()) tokens.push(current.trim());
+    return tokens;
+  }
+
+  function matchSelector(el, selectorGroup) {
+    return selectorGroup.split(',').map((s) => s.trim()).some((sel) => {
+      const tokens = splitSelectorTokens(sel);
+      if (tokens.length === 1) return matchSimpleSelector(el, tokens[0]);
+      if (!matchSimpleSelector(el, tokens.at(-1))) return false;
+      let cur = el;
+      for (let i = tokens.length - 2; i >= 0; i -= 1) {
+        if (tokens[i] === '>') {
+          i -= 1;
+          if (!cur.parentNode || !matchSimpleSelector(cur.parentNode, tokens[i])) return false;
+          cur = cur.parentNode;
+          continue;
+        }
+        let p = cur.parentNode;
+        while (p && !matchSimpleSelector(p, tokens[i])) p = p.parentNode;
+        if (!p) return false;
+        cur = p;
+      }
+      return true;
+    });
+  }
+
+  class DomEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.bubbles = Boolean(init.bubbles);
+      this.cancelable = Boolean(init.cancelable);
+      this.defaultPrevented = false;
+      this.target = null;
+      this.currentTarget = null;
+      this.key = init.key || '';
+      this.clientX = init.clientX ?? 0;
+      this.clientY = init.clientY ?? 0;
+      this.deltaY = init.deltaY ?? 0;
+      this.touches = init.touches;
+      this.detail = init.detail;
+      this.isComposing = Boolean(init.isComposing);
+      this.shiftKey = Boolean(init.shiftKey);
+      this.ctrlKey = Boolean(init.ctrlKey);
+      this.altKey = Boolean(init.altKey);
+      this.metaKey = Boolean(init.metaKey);
+    }
+    preventDefault() {
+      if (this.cancelable) this.defaultPrevented = true;
+    }
+    stopPropagation() {
+      this._stopped = true;
+    }
+  }
+
+  class DomNode {
+    constructor(nodeType, ownerDocument) {
+      this.nodeType = nodeType;
+      this.ownerDocument = ownerDocument;
+      this.parentNode = null;
+      this.childNodes = [];
+      this[listenersSymbol] = new Map();
+    }
+    get firstChild() { return this.childNodes[0] || null; }
+    get lastChild() { return this.childNodes.at(-1) || null; }
+    get nextSibling() {
+      if (!this.parentNode) return null;
+      const idx = this.parentNode.childNodes.indexOf(this);
+      return idx >= 0 ? this.parentNode.childNodes[idx + 1] || null : null;
+    }
+    get previousSibling() {
+      if (!this.parentNode) return null;
+      const idx = this.parentNode.childNodes.indexOf(this);
+      return idx > 0 ? this.parentNode.childNodes[idx - 1] || null : null;
+    }
+    get isConnected() {
+      let cur = this;
+      while (cur) {
+        if (cur === this.ownerDocument || cur === this.ownerDocument?.documentElement) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    }
+    appendChild(child) {
+      if (child.nodeType === 11) {
+        while (child.childNodes.length) this.appendChild(child.childNodes[0]);
+        return child;
+      }
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      this.childNodes.push(child);
+      return child;
+    }
+    insertBefore(child, ref) {
+      if (!ref) return this.appendChild(child);
+      if (child.nodeType === 11) {
+        while (child.childNodes.length) this.insertBefore(child.childNodes[0], ref);
+        return child;
+      }
+      if (child.parentNode) child.parentNode.removeChild(child);
+      const idx = this.childNodes.indexOf(ref);
+      child.parentNode = this;
+      if (idx < 0) this.childNodes.push(child);
+      else this.childNodes.splice(idx, 0, child);
+      return child;
+    }
+    removeChild(child) {
+      const idx = this.childNodes.indexOf(child);
+      if (idx >= 0) {
+        this.childNodes.splice(idx, 1);
+        child.parentNode = null;
+      }
+      return child;
+    }
+    remove() {
+      if (this.parentNode) this.parentNode.removeChild(this);
+    }
+    contains(other) {
+      let cur = other;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    }
+    addEventListener(type, fn, opts) {
+      const capture = typeof opts === 'boolean' ? opts : Boolean(opts?.capture);
+      if (capture) return;
+      const list = this[listenersSymbol].get(type) || [];
+      if (!list.includes(fn)) list.push(fn);
+      this[listenersSymbol].set(type, list);
+    }
+    removeEventListener(type, fn, opts) {
+      const capture = typeof opts === 'boolean' ? opts : Boolean(opts?.capture);
+      if (capture) return;
+      const list = this[listenersSymbol].get(type) || [];
+      this[listenersSymbol].set(type, list.filter((entry) => entry !== fn));
+    }
+    dispatchEvent(event) {
+      if (!event.target) event.target = this;
+      let cur = this;
+      while (cur) {
+        event.currentTarget = cur;
+        for (const fn of [...(cur[listenersSymbol]?.get(event.type) || [])]) {
+          fn.call(cur, event);
+        }
+        if (event._stopped || !event.bubbles) break;
+        cur = cur.parentNode;
+      }
+      if (!event._stopped && event.bubbles && this.ownerDocument && cur !== this.ownerDocument) {
+        event.currentTarget = this.ownerDocument;
+        for (const fn of [...(this.ownerDocument[listenersSymbol]?.get(event.type) || [])]) {
+          fn.call(this.ownerDocument, event);
+        }
+      }
+      return !event.defaultPrevented;
+    }
+  }
+
+  class DomText extends DomNode {
+    constructor(data, doc) {
+      super(3, doc);
+      this._data = String(data ?? '');
+    }
+    get nodeValue() { return this._data; }
+    set nodeValue(v) { this._data = String(v ?? ''); }
+    get data() { return this._data; }
+    set data(v) { this._data = String(v ?? ''); }
+    get textContent() { return this._data; }
+    set textContent(v) { this._data = String(v ?? ''); }
+  }
+
+  class DomElement extends DomNode {
+    constructor(tagName, doc, ns = null) {
+      super(1, doc);
+      this.tagName = ns ? tagName : tagName.toUpperCase();
+      this.nodeName = this.tagName;
+      this.namespaceURI = ns;
+      this._attrs = new Map();
+      this.style = {
+        setProperty(k, v) { this[k] = v; },
+        removeProperty(k) { delete this[k]; },
+      };
+      this.dataset = {};
+      this.scrollTop = 0;
+      this.scrollHeight = 0;
+      this.clientHeight = 0;
+      this.scrollLeft = 0;
+      this.clientWidth = 600;
+      this.offsetWidth = 200;
+      this.offsetLeft = 0;
+      this.offsetTop = 0;
+      this._value = '';
+      this._checked = false;
+      this.oninput = null;
+    }
+    get id() { return this._attrs.get('id') || ''; }
+    set id(v) { this.setAttribute('id', String(v ?? '')); }
+    get type() { return this._attrs.get('type') || ''; }
+    set type(v) { this.setAttribute('type', String(v ?? '')); }
+    get className() { return this._attrs.get('class') || ''; }
+    set className(v) { this.setAttribute('class', String(v ?? '')); }
+    get classList() {
+      const self = this;
+      const getSet = () => new Set(String(self.className || '').split(/\s+/).filter(Boolean));
+      const commit = (s) => { self.className = [...s].join(' '); };
+      return {
+        add(...xs) { const s = getSet(); xs.forEach((x) => s.add(x)); commit(s); },
+        remove(...xs) { const s = getSet(); xs.forEach((x) => s.delete(x)); commit(s); },
+        contains(x) { return getSet().has(x); },
+        toggle(x, force) {
+          const s = getSet();
+          const on = force === undefined ? !s.has(x) : Boolean(force);
+          if (on) s.add(x); else s.delete(x);
+          commit(s);
+          return on;
+        },
+      };
+    }
+    get value() { return this._value; }
+    set value(v) { this._value = String(v ?? ''); }
+    get checked() { return this._checked; }
+    set checked(v) { this._checked = Boolean(v); }
+    get disabled() { return this._attrs.has('disabled'); }
+    set disabled(v) { if (v) this._attrs.set('disabled', ''); else this._attrs.delete('disabled'); }
+    get hidden() { return this._attrs.has('hidden'); }
+    set hidden(v) { if (v) this._attrs.set('hidden', ''); else this._attrs.delete('hidden'); }
+    get rowSpan() { return Number(this._attrs.get('rowspan') || 1); }
+    set rowSpan(v) { this.setAttribute('rowspan', String(v)); }
+    get colSpan() { return Number(this._attrs.get('colspan') || 1); }
+    set colSpan(v) { this.setAttribute('colspan', String(v)); }
+    get textContent() { return this.childNodes.map((c) => c.textContent).join(''); }
+    set textContent(v) {
+      this.childNodes.forEach((c) => { c.parentNode = null; });
+      this.childNodes = [];
+      if (v !== '' && v != null) this.appendChild(new DomText(v, this.ownerDocument));
+    }
+    get innerHTML() { return this.textContent; }
+    set innerHTML(v) { this.textContent = String(v ?? ''); }
+    get children() { return this.childNodes.filter((c) => c.nodeType === 1); }
+    get options() { return this.querySelectorAll('option'); }
+    get attributes() { return Array.from(this._attrs, ([name, value]) => ({ name, value })); }
+    setAttribute(name, value) {
+      const k = name.toLowerCase();
+      this._attrs.set(k, String(value));
+      if (k === 'value') this._value = String(value);
+      if (k === 'checked') this._checked = true;
+      if (k.startsWith('data-')) {
+        const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+        this.dataset[camel] = String(value);
+      }
+    }
+    getAttribute(name) {
+      const k = name.toLowerCase();
+      return this._attrs.has(k) ? this._attrs.get(k) : null;
+    }
+    hasAttribute(name) { return this._attrs.has(name.toLowerCase()); }
+    removeAttribute(name) { this._attrs.delete(name.toLowerCase()); }
+    getBoundingClientRect() {
+      return { top: 0, left: 0, right: 720, bottom: 320, width: 720, height: 320 };
+    }
+    focus() { if (this.ownerDocument) this.ownerDocument.activeElement = this; }
+    blur() {}
+    scrollIntoView() {}
+    scrollTo(arg1, arg2) {
+      const opts = typeof arg1 === 'object' && arg1 !== null ? arg1 : { left: arg1, top: arg2 };
+      if (typeof opts.top === 'number') this.scrollTop = opts.top;
+    }
+    showModal() { this.open = true; this.setAttribute('open', ''); }
+    close() { this.open = false; this.removeAttribute('open'); }
+    showPopover() {}
+    hidePopover() {}
+    click() {
+      if (this.disabled) return;
+      if (this.tagName === 'INPUT' && this.getAttribute('type') === 'checkbox') {
+        this._checked = !this._checked;
+      }
+      this.dispatchEvent(new DomEvent('click', { bubbles: true, cancelable: true }));
+      if (this.tagName === 'INPUT' && this.getAttribute('type') === 'checkbox') {
+        this.dispatchEvent(new DomEvent('change', { bubbles: true }));
+      }
+    }
+    closest(sel) {
+      let cur = this;
+      while (cur && cur.nodeType === 1) {
+        if (matchSelector(cur, sel)) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    }
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (n) => {
+        for (const c of n.childNodes) {
+          if (c.nodeType === 1) {
+            if (matchSelector(c, sel)) out.push(c);
+            walk(c);
+          }
+        }
+      };
+      walk(this);
+      return out;
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  }
+
+  class DomDocument extends DomNode {
+    constructor() {
+      super(9, null);
+      this.ownerDocument = this;
+      this.documentElement = new DomElement('html', this);
+      this.head = new DomElement('head', this);
+      this.body = new DomElement('body', this);
+      this.documentElement.appendChild(this.head);
+      this.documentElement.appendChild(this.body);
+      this.activeElement = this.body;
+      this.oninput = null;
+    }
+    createElement(tag) { return new DomElement(tag, this); }
+    createElementNS(ns, tag) { return new DomElement(tag, this, ns); }
+    createTextNode(text) { return new DomText(text, this); }
+    createDocumentFragment() { return new DomNode(11, this); }
+    getElementById(id) { return this.documentElement.querySelector(`#${id}`); }
+    querySelector(sel) { return this.documentElement.querySelector(sel); }
+    querySelectorAll(sel) { return this.documentElement.querySelectorAll(sel); }
+  }
+
+  const doc = new DomDocument();
+  const root = doc.createElement('div');
+  root.id = 'app';
+  doc.body.appendChild(root);
+
+  const clipboardWrites = [];
+  const winListeners = new Map();
+  const activeTimers = new Set();
+  const nativeSetTimeout = globalThis.setTimeout.bind(globalThis);
+  const nativeClearTimeout = globalThis.clearTimeout.bind(globalThis);
+  const trackedSetTimeout = (fn, ms, ...args) => {
+    const id = nativeSetTimeout(() => {
+      activeTimers.delete(id);
+      fn(...args);
+    }, ms);
+    activeTimers.add(id);
+    return id;
+  };
+  const trackedClearTimeout = (id) => {
+    activeTimers.delete(id);
+    nativeClearTimeout(id);
+  };
+  const win = {
+    document: doc,
+    innerWidth: 1440,
+    innerHeight: 900,
+    location: { hash: '#/fingpt', href: 'http://localhost:18088/#/fingpt' },
+    navigator: {
+      clipboard: {
+        writeText: async (text) => {
+          clipboardWrites.push(String(text));
+        },
+      },
+    },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    getSelection: () => null,
+    requestAnimationFrame: (cb) => trackedSetTimeout(() => cb(Date.now()), 0),
+    cancelAnimationFrame: (id) => trackedClearTimeout(id),
+    setTimeout: trackedSetTimeout,
+    clearTimeout: trackedClearTimeout,
+    addEventListener(type, fn) {
+      const list = winListeners.get(type) || [];
+      list.push(fn);
+      winListeners.set(type, list);
+    },
+    removeEventListener(type, fn) {
+      const list = winListeners.get(type) || [];
+      winListeners.set(type, list.filter((f) => f !== fn));
+    },
+    dispatchEvent(event) {
+      for (const fn of [...(winListeners.get(event.type) || [])]) fn.call(win, event);
+      return true;
+    },
+    Event: DomEvent,
+    CustomEvent: DomEvent,
+    MouseEvent: DomEvent,
+    KeyboardEvent: DomEvent,
+    HTMLElement: DomElement,
+    HTMLInputElement: DomElement,
+    HTMLTextAreaElement: DomElement,
+    HTMLSelectElement: DomElement,
+    HTMLButtonElement: DomElement,
+    HTMLIFrameElement: DomElement,
+    Element: DomElement,
+    Node: DomNode,
+    SVGElement: DomElement,
+  };
+  doc.defaultView = win;
+
+  const saved = new Map();
+  const setGlobal = (key, value) => {
+    if (!saved.has(key)) saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  };
+  setGlobal('window', win);
+  setGlobal('document', doc);
+  setGlobal('navigator', win.navigator);
+  setGlobal('Node', DomNode);
+  setGlobal('Element', DomElement);
+  setGlobal('HTMLElement', DomElement);
+  setGlobal('HTMLInputElement', DomElement);
+  setGlobal('HTMLTextAreaElement', DomElement);
+  setGlobal('HTMLSelectElement', DomElement);
+  setGlobal('HTMLButtonElement', DomElement);
+  setGlobal('HTMLIFrameElement', DomElement);
+  setGlobal('SVGElement', DomElement);
+  setGlobal('Event', DomEvent);
+  setGlobal('CustomEvent', DomEvent);
+  setGlobal('MouseEvent', DomEvent);
+  setGlobal('KeyboardEvent', DomEvent);
+  setGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  setGlobal('setTimeout', trackedSetTimeout);
+  setGlobal('clearTimeout', trackedClearTimeout);
+  setGlobal('requestAnimationFrame', win.requestAnimationFrame);
+  setGlobal('cancelAnimationFrame', win.cancelAnimationFrame);
+  setGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+
+  return {
+    doc,
+    win,
+    root,
+    DomEvent,
+    clipboardWrites,
+    restore() {
+      for (const id of activeTimers) nativeClearTimeout(id);
+      activeTimers.clear();
+      for (const [key, desc] of saved.entries()) {
+        if (desc) Object.defineProperty(globalThis, key, desc);
+        else delete globalThis[key];
+      }
+    },
+  };
+}
+
+function makeDenseNavSeries(count = 1000) {
+  const categories = [];
+  const strat = [];
+  const bench = [];
+  const start = new Date(2022, 0, 4);
+  for (let i = 0; i < count; i += 1) {
+    const dt = new Date(start.getTime() + i * 86400000);
+    categories.push(dt.toISOString().slice(0, 10));
+    strat.push(Number((1 + i * 0.0011 + Math.sin(i / 24) * 0.04).toFixed(4)));
+    bench.push(Number((1 + i * 0.00032 + Math.cos(i / 31) * 0.03).toFixed(4)));
+  }
+  return { categories, strat, bench };
+}
+
+function makeSampleChartV2() {
+  const dense = makeDenseNavSeries(1000);
+  return {
+    version: 2,
+    title: '宏观择时策略净值与信号监控',
+    subtitle: '2022–2026 日频回测与阈值信号',
+    default_view: 'post_release',
+    footnote: '注：日频净值含双边千分之二交易成本；-0.05 为风险退出阈值。',
+    views: [
+      {
+        id: 'post_release',
+        label: '发布后',
+        type: 'line',
+        x_axis: { categories: dense.categories },
+        y_axis: { unit: '净值' },
+        series: [
+          { name: '纯宏观', badge: '114.28%', data: dense.strat },
+          { name: '沪深300', badge: '32.10%', data: dense.bench },
+        ],
+        reference_lines: [
+          { value: 1.0, label: '基准线 1.00', style: 'dashed' },
+        ],
+      },
+      {
+        id: 'score',
+        label: '得分',
+        type: 'bar',
+        show_data_labels: true,
+        x_axis: { categories: ['2024Q1', '2024Q2', '2024Q3', '2024Q4', '2025Q1', '2025Q2'] },
+        y_axis: { unit: '得分' },
+        series: [
+          { name: '综合得分', badge: '+0.42', data: [-0.08, 0.12, 0.35, -0.02, 0.28, 0.42] },
+        ],
+        reference_lines: [
+          { value: -0.05, label: '退出阈值 -0.05', style: 'dashed' },
+        ],
+      },
+      {
+        id: 'cpi_impact',
+        label: 'CPI 影响',
+        type: 'line',
+        x_axis: { categories: ['T-2', 'T-1', 'T0', 'T+1', 'T+2'] },
+        y_axis: { unit: '%' },
+        series: [
+          {
+            name: '超额收益',
+            badge: '+4.80%',
+            data: [0.5, 1.2, 2.8, 3.9, 4.8],
+            data_labels: [null, null, '拐点 2.8%', null, '+4.8%'],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function makeSampleXlsxPreview(sheet = '总览看板') {
+  if (sheet === '月度明细') {
+    return {
+      path: 'artifacts/raw/weights.xlsx',
+      name: 'weights.xlsx',
+      kind: 'table',
+      tableFormat: 'xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      sizeBytes: 38912,
+      previewUrl: '/api/research/fingpt-harness/sessions/s-v3m4/files/artifacts/raw/weights.xlsx',
+      downloadUrl: '/api/research/fingpt-harness/sessions/s-v3m4/files/artifacts/raw/weights.xlsx?download=1',
+      columns: ['月份', '纯宏观收益', '基准收益'],
+      rows: [['2025-01', '+3.42%', '+1.10%'], ['2025-02', '+2.88%', '-0.45%']],
+      totalRows: 24,
+      totalCols: 3,
+      truncated: false,
+      sheetNames: ['总览看板', '月度明细', '行业权重'],
+      sheetCount: 3,
+      activeSheet: '月度明细',
+      grid: {
+        rowCount: 3,
+        colCount: 3,
+        totalRows: 24,
+        totalCols: 3,
+        truncatedRows: false,
+        truncatedCols: false,
+        columnWidths: [110, 120, 120],
+        rowHeights: [28, 24, 24],
+        mergedCells: [],
+        rows: [
+          [
+            { v: '月份', bold: true, bg: '#1F4E79', fg: '#FFFFFF', align: 'center' },
+            { v: '纯宏观收益', bold: true, bg: '#1F4E79', fg: '#FFFFFF', align: 'right' },
+            { v: '基准收益', bold: true, bg: '#1F4E79', fg: '#FFFFFF', align: 'right' },
+          ],
+          [
+            { v: '2025-01', align: 'center' },
+            { v: '+3.42%', isNum: true, align: 'right' },
+            { v: '+1.10%', isNum: true, align: 'right' },
+          ],
+          [
+            { v: '2025-02', align: 'center' },
+            { v: '+2.88%', isNum: true, align: 'right' },
+            { v: '-0.45%', isNum: true, align: 'right' },
+          ],
+        ],
+      },
+    };
+  }
+  return {
+    path: 'artifacts/raw/weights.xlsx',
+    name: 'weights.xlsx',
+    kind: 'table',
+    tableFormat: 'xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    sizeBytes: 38912,
+    previewUrl: '/api/research/fingpt-harness/sessions/s-v3m4/files/artifacts/raw/weights.xlsx',
+    downloadUrl: '/api/research/fingpt-harness/sessions/s-v3m4/files/artifacts/raw/weights.xlsx?download=1',
+    columns: ['指标', '策略值', '基准值'],
+    rows: [['年化收益', '18.6%', '6.2%'], ['夏普比率', '1.92', '0.54']],
+    totalRows: 42,
+    totalCols: 3,
+    truncated: false,
+    sheetNames: ['总览看板', '月度明细', '行业权重'],
+    sheetCount: 3,
+    activeSheet: '总览看板',
+    grid: {
+      rowCount: 4,
+      colCount: 3,
+      totalRows: 42,
+      totalCols: 3,
+      truncatedRows: false,
+      truncatedCols: false,
+      columnWidths: [140, 120, 120],
+      rowHeights: [32, 26, 24, 24],
+      mergedCells: [{ r: 0, c: 0, rowSpan: 1, colSpan: 3 }],
+      rows: [
+        [
+          { v: '宏观轮动策略 KPI 看板', bold: true, bg: '#1F4E79', fg: '#FFFFFF', align: 'center' },
+          { v: '' },
+          { v: '' },
+        ],
+        [
+          { v: '指标', bold: true, bg: '#E8EEF5', fg: '#111114' },
+          { v: '策略值', bold: true, bg: '#E8EEF5', fg: '#111114', align: 'right' },
+          { v: '基准值', bold: true, bg: '#E8EEF5', fg: '#111114', align: 'right' },
+        ],
+        [
+          { v: '年化收益' },
+          { v: '18.6%', bold: true, isNum: true, bg: '#FFF2CC', align: 'right' },
+          { v: '6.2%', isNum: true, align: 'right' },
+        ],
+        [
+          { v: '夏普比率' },
+          { v: '1.92', isNum: true, align: 'right' },
+          { v: '0.54', isNum: true, align: 'right' },
+        ],
+      ],
+    },
+  };
+}
+
+function makeSampleCsvPreview() {
+  return {
+    path: 'artifacts/raw/summary.csv',
+    name: 'summary.csv',
+    kind: 'table',
+    tableFormat: 'csv',
+    mimeType: 'text/csv',
+    sizeBytes: 2048,
+    previewUrl: '/api/research/fingpt-harness/sessions/s-v3m4/files/artifacts/raw/summary.csv',
+    downloadUrl: '/api/research/fingpt-harness/sessions/s-v3m4/files/artifacts/raw/summary.csv?download=1',
+    columns: ['代码', '行业', '权重', '收益'],
+    headers: ['代码', '行业', '权重', '收益'],
+    rows: [
+      ['600519.SH', '食品饮料', '18.5%', '+12.4%'],
+      ['300750.SZ', '电力设备', '15.2%', '+9.8%'],
+      ['601318.SH', '非银金融', '12.0%', '-1.3%'],
+    ],
+    totalRows: 3,
+    totalCols: 4,
+    truncated: false,
+    sheetNames: [],
+    activeSheet: '',
+    rawText: '代码,行业,权重,收益\n600519.SH,食品饮料,18.5%,+12.4%\n300750.SZ,电力设备,15.2%,+9.8%\n601318.SH,非银金融,12.0%,-1.3%',
+    rawTruncated: false,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 1. Pure Client Tests (ALWAYS run, even on clean checkouts without shell-dist)
+// ---------------------------------------------------------------------------
+
+test('V3-M4 client: previewFile projects xlsx styled grid, csv raw_text, chart v2 views, and listFiles normalizes paths', async () => {
+  const fetchedUrls = [];
+  const fakeFetch = async (url) => {
+    fetchedUrls.push(String(url));
+    if (String(url).includes('/files/artifacts/raw/weights.xlsx/preview')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            path: 'artifacts/raw/weights.xlsx',
+            name: 'weights.xlsx',
+            kind: 'table',
+            table_format: 'xlsx',
+            mime_type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            size_bytes: 38912,
+            columns: ['指标', '策略值'],
+            rows: [['年化收益', '18.6%']],
+            total_rows: 42,
+            total_cols: 2,
+            truncated: false,
+            truncated_cols: false,
+            sheet_names: ['总览看板', '月度明细'],
+            sheet_count: 2,
+            active_sheet: '总览看板',
+            grid: {
+              row_count: 2,
+              col_count: 2,
+              total_rows: 42,
+              total_cols: 2,
+              truncated_rows: false,
+              truncated_cols: false,
+              column_widths: [140, 120],
+              row_heights: [30, null],
+              merged_cells: [{ r: 0, c: 0, row_span: 1, col_span: 2 }],
+              rows: [
+                [{ v: 'KPI 看板', bold: true, bg: '#1F4E79', fg: '#FFFFFF', align: 'center' }, { v: '' }],
+                [{ v: '年化收益' }, { v: '18.6%', is_num: true, num_fmt: '0.0%' }],
+              ],
+            },
+          };
+        },
+      };
+    }
+    if (String(url).includes('/files/artifacts/raw/summary.csv/preview')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            path: 'artifacts/raw/summary.csv',
+            name: 'summary.csv',
+            kind: 'table',
+            table_format: 'csv',
+            size_bytes: 2048,
+            columns: ['代码', '收益'],
+            headers: ['代码', '收益'],
+            rows: [['600519.SH', '+12.4%']],
+            total_rows: 1,
+            total_cols: 2,
+            raw_text: '代码,收益\n600519.SH,+12.4%',
+            raw_truncated: false,
+          };
+        },
+      };
+    }
+    if (String(url).includes('/files/artifacts/nav.chart.json/preview')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            path: 'artifacts/nav.chart.json',
+            name: 'nav.chart.json',
+            kind: 'text',
+            text: JSON.stringify({
+              version: 2,
+              title: '多视图净值',
+              views: [{ id: 'v1', label: '得分', series: [{ name: 'S1', data: [1, 2] }] }],
+            }),
+          };
+        },
+      };
+    }
+    if (String(url).endsWith('/sessions/s-1/files')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            items: [
+              { path: 'artifacts/notes/macro_report.md', name: 'macro_report.md', category: 'artifacts', size_bytes: 4096 },
+              { path: 'artifacts/raw/weights.xlsx', name: 'weights.xlsx', category: 'artifacts', size_bytes: 38912 },
+            ],
+          };
+        },
+      };
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+
+  const m2 = createFingptM2Client('/api/research/fingpt-harness', fakeFetch);
+
+  const xlsx = await m2.previewFile('s-1', 'artifacts/raw/weights.xlsx', { sheet: '总览看板', maxRows: 200, maxCols: 60 });
+  assert.ok(fetchedUrls[0].includes('sheet=%E6%80%BB%E8%A7%88%E7%9C%8B%E6%9D%BF'));
+  assert.ok(fetchedUrls[0].includes('max_rows=200'));
+  assert.ok(fetchedUrls[0].includes('max_cols=60'));
+  assert.equal(xlsx.kind, 'table');
+  assert.equal(xlsx.tableFormat, 'xlsx');
+  assert.equal(xlsx.sheetCount, 2);
+  assert.equal(xlsx.grid.rowCount, 2);
+  assert.deepEqual(xlsx.grid.mergedCells, [{ r: 0, c: 0, rowSpan: 1, colSpan: 2 }]);
+  assert.equal(xlsx.grid.rows[0][0].bg, '#1F4E79');
+  assert.equal(xlsx.grid.rows[1][1].isNum, true);
+  assert.equal(xlsx.grid.rows[1][1].numFmt, '0.0%');
+
+  const csv = await m2.previewFile('s-1', 'artifacts/raw/summary.csv');
+  assert.equal(csv.tableFormat, 'csv');
+  assert.deepEqual(csv.headers, ['代码', '收益']);
+  assert.equal(csv.rawText, '代码,收益\n600519.SH,+12.4%');
+  assert.equal(csv.rawTruncated, false);
+
+  const chart = await m2.previewFile('s-1', 'artifacts/nav.chart.json');
+  assert.equal(chart.kind, 'chart');
+  assert.equal(chart.chartSpec.views.length, 1);
+
+  const files = await m2.listFiles('s-1');
+  assert.equal(files.length, 2);
+  assert.equal(files[0].path, 'artifacts/notes/macro_report.md');
+  assert.equal(files[1].sizeBytes, 38912);
+});
+
+// ---------------------------------------------------------------------------
+// 2. Mounted UI Tests (Guarded for pre-build CI checkouts without shell-dist)
+// ---------------------------------------------------------------------------
+
+test('V3-M4 mounted UI: chart v2 multi-view/badges/reflines/1000pt-NAV, in-body links, table copy, file tree, multi-file tabs, styled xlsx & pro csv', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built in pre-build unit lane');
+    return;
+  }
+
+  const env = createDomEnv();
+  let wb = null;
+  try {
+    const shell = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?v3m4=${Date.now()}`);
+    const chartV2 = makeSampleChartV2();
+    const previewCalls = [];
+    let listFilesCalls = 0;
+
+    const initialWorkspaceFiles = [
+      { path: 'uploads/brief.pdf', name: 'brief.pdf', category: 'uploads', size_bytes: 14200, included_in_turn: true },
+      { path: 'artifacts/notes/macro_report.md', name: 'macro_report.md', category: 'artifacts', size_bytes: 3400 },
+      { path: 'artifacts/raw/weights.xlsx', name: 'weights.xlsx', category: 'artifacts', size_bytes: 38912 },
+      { path: 'artifacts/raw/summary.csv', name: 'summary.csv', category: 'artifacts', size_bytes: 2048 },
+      { path: 'artifacts/review/audit.md', name: 'audit.md', category: 'artifacts', size_bytes: 1200 },
+      { path: 'artifacts/nav.chart.json', name: 'nav.chart.json', category: 'artifacts', size_bytes: 18000 },
+    ];
+
+    const answerMd = [
+      '## 核心结论',
+      '',
+      '详见 [宏观策略研报](artifacts/notes/macro_report.md)、[行业权重表](artifacts/raw/weights.xlsx) 与 [回测明细](artifacts/raw/summary.csv)，数据口径参考 [Wind 官网](https://www.wind.com.cn)。',
+      '',
+      '![宏观择时净值](artifacts/nav.chart.json)',
+      '',
+      '| 策略 | 年化收益 | 最大回撤 | 夏普比率 |',
+      '| --- | --- | --- | --- |',
+      '| 纯宏观 | +18.60% | -8.42% | 1.92 |',
+      '| 沪深300 | +6.20% | -24.15% | 0.54 |',
+    ].join('\n');
+
+    const rawSession = {
+      id: 's-v3m4',
+      title: '宏观择时策略复盘',
+      session_family: 'external_harness',
+      harness_id: 'builtin-codex',
+      harness_name: 'Codex CLI',
+      model: 'gpt-5.3-codex',
+      mode: 'deep',
+      status: 'completed',
+      fingpt_terminal: true,
+      input_files: [initialWorkspaceFiles[0]],
+      artifact_files: initialWorkspaceFiles.slice(1),
+      workspace_files: initialWorkspaceFiles,
+      sources: [
+        { id: 'S1', title: 'DataHub 宏观指标库', source_kind: 'datahub', provider: 'datahub' },
+      ],
+      turns: [
+        {
+          id: 'turn-1',
+          turn_id: 'turn-1',
+          round_number: 1,
+          question: '复盘宏观择时策略并输出多视图活图与底表',
+          mode: 'deep',
+          status: 'completed',
+          answer: answerMd,
+          sources: [
+            { id: 'S1', title: 'DataHub 宏观指标库', source_kind: 'datahub', provider: 'datahub' },
+          ],
+          turn_meta: {
+            turn_id: 'turn-1',
+            harness_id: 'builtin-codex',
+            harness_name: 'Codex CLI',
+            model: 'gpt-5.3-codex',
+            duration_ms: 12400,
+          },
+        },
+      ],
+      messages: [
+        { id: 'u1', role: 'user', text: '复盘宏观择时策略并输出多视图活图与底表', turn_id: 'turn-1' },
+        { id: 'a1', role: 'assistant', text: answerMd, turn_id: 'turn-1' },
+      ],
+      plan: [],
+      steps: [],
+    };
+
+    const projected = projectHarnessSession(rawSession);
+    const catalog = {
+      harnesses: {
+        allowed: true,
+        access_allowed: true,
+        items: [
+          {
+            id: 'builtin-codex',
+            name: 'Codex CLI',
+            available: true,
+            status: 'ready',
+            model_entries: [{ id: 'gpt-5.3-codex', label: 'GPT-5.3 Codex', enabled: true }],
+          },
+        ],
+        preference: { effective_harness_id: 'builtin-codex', effective_model: 'gpt-5.3-codex' },
+      },
+      harnessSessions: [rawSession],
+      sessions: [],
+      tools: [],
+      capabilities: [],
+      modelProfiles: [],
+      models: [],
+      runtime: { connected: true, credential_configured: true },
+    };
+
+    const route = { page: 'fingpt', terminal: true, sessionId: 's-v3m4' };
+    const state = {
+      route,
+      detail: rawSession,
+      draft: '',
+      busy: false,
+      running: false,
+      researchMode: 'deep',
+      researchAsOf: '',
+      selectedHarnessId: 'builtin-codex',
+      selectedHarnessModel: 'gpt-5.3-codex',
+      selectedReasoningEffort: '',
+      toolIds: [],
+      methodIds: [],
+    };
+
+    const mockM2 = {
+      previewFile: async (relPath, opts = {}) => {
+        previewCalls.push({ sid: 's-v3m4', relPath, sheet: opts.sheet || '' });
+        if (relPath === 'artifacts/nav.chart.json') {
+          return {
+            path: relPath,
+            name: 'nav.chart.json',
+            kind: 'chart',
+            mimeType: 'application/json',
+            previewUrl: `/api/research/fingpt-harness/sessions/s-v3m4/files/${relPath}`,
+            downloadUrl: `/api/research/fingpt-harness/sessions/s-v3m4/files/${relPath}?download=1`,
+            chartSpec: chartV2,
+          };
+        }
+        if (relPath === 'artifacts/raw/weights.xlsx') {
+          return makeSampleXlsxPreview(opts.sheet || '总览看板');
+        }
+        if (relPath === 'artifacts/raw/summary.csv') {
+          return makeSampleCsvPreview();
+        }
+        if (relPath === 'artifacts/notes/macro_report.md') {
+          return {
+            path: relPath,
+            name: 'macro_report.md',
+            kind: 'text',
+            mimeType: 'text/markdown',
+            sizeBytes: 3400,
+            previewUrl: `/api/research/fingpt-harness/sessions/s-v3m4/files/${relPath}`,
+            downloadUrl: `/api/research/fingpt-harness/sessions/s-v3m4/files/${relPath}?download=1`,
+            text: '# 宏观策略研报\n\n参见 [底表汇总](artifacts/raw/summary.csv)。',
+          };
+        }
+        return {
+          path: relPath,
+          name: relPath.split('/').pop(),
+          kind: 'text',
+          mimeType: 'text/plain',
+          previewUrl: '',
+          downloadUrl: '',
+          text: 'ok',
+        };
+      },
+      listFiles: async () => {
+        listFilesCalls += 1;
+        return [
+          ...projected.workspaceFiles,
+          {
+            path: 'artifacts/collab/worker_summary.md',
+            name: 'worker_summary.md',
+            category: 'artifacts',
+            sizeBytes: 980,
+          },
+        ];
+      },
+      uploadFiles: async () => ({ uploaded: [], inputFiles: projected.inputFiles }),
+      toggleInputInclusion: async () => ({ item: null, inputFiles: projected.inputFiles }),
+      deleteInputFile: async () => ({ removed: '', inputFiles: projected.inputFiles }),
+      searchKnowledge: async () => [],
+      searchReports: async () => [],
+      addReference: async () => ({ item: null, inputFiles: projected.inputFiles }),
+      getNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      saveNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      excerptToNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      notesExportUrl: () => '',
+      listFolders: async () => [],
+      createFolder: async () => ({ item: null, items: [] }),
+      renameFolder: async () => ({ item: null, items: [] }),
+      deleteFolder: async () => ({ deleted: '', unboundSessionIds: [], items: [] }),
+      updateOrganization: async () => ({ sessionId: 's-v3m4', title: '', organization: { pinned: false, archived: false, folderId: null } }),
+      searchSessions: async () => ({ total: 0, items: [] }),
+      listSkills: async () => [],
+      searchMentions: async () => ({ query: '', tickers: [], sessionFiles: [], knowledge: [], reports: [] }),
+      updateContext: async () => ({}),
+    };
+
+    const term = terminalModel({
+      api: {},
+      controller: {
+        state,
+        setDraft() {},
+        cancel: async () => {},
+        setModel() {},
+      },
+      catalog,
+      safeLog() {},
+      answerFeedback: new Map(),
+    });
+    term.skills = async () => [];
+    term.methods = async () => [];
+    term.m2 = mockM2;
+
+    wb = shell.createWorkbench(env.root);
+    const ws = fingptWorkspaceModel({ state, route, detail: rawSession, catalog, terminal: term });
+    wb.paint({
+      className: 'app-shell context-open',
+      topbar: topbarModel({ route, contextOpen: true }),
+      rail: primaryRailModel({ route }),
+      page: '',
+      context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+      fingpt: ws,
+    });
+    await flush(120);
+
+    // ---- 1. `.chart.json` v2 Multi-View Interactive Chart ----
+    const chartEl = env.root.querySelector('[data-interactive-chart="true"]');
+    assert.ok(chartEl, 'v2 .chart.json should render interactive chart');
+    assert.equal(chartEl.getAttribute('data-active-view'), 'post_release');
+
+    const viewsBar = chartEl.querySelector('[data-chart-views="true"]');
+    assert.ok(viewsBar, 'multi-view switcher bar must render');
+    const viewBtns = viewsBar.querySelectorAll('[data-chart-view-id]');
+    assert.equal(viewBtns.length, 3, 'should render 3 view buttons');
+
+    // Inline legend metric badge
+    assert.ok(chartEl.querySelector('[data-chart-badge="114.28%"]'), 'should render inline legend badge 114.28%');
+    assert.ok(chartEl.querySelector('[data-chart-badge="32.10%"]'), 'should render inline legend badge 32.10%');
+
+    // Reference line on default view
+    assert.ok(chartEl.querySelector('[data-reference-line="1"]'), 'should render horizontal dashed reference line');
+
+    // Footnote
+    const footnoteEl = chartEl.querySelector('[data-chart-footnote="true"]');
+    assert.ok(footnoteEl && /退出阈值/.test(footnoteEl.textContent), 'should render chart footnote');
+
+    // High-density 1,000-point daily NAV: zero <circle> DOM bloat before hover, hover shows dot + crosshair + tooltip
+    const svgEl = chartEl.querySelector('svg.fg-ichart-svg');
+    assert.ok(svgEl);
+    assert.equal(svgEl.querySelectorAll('circle').length, 0, '1000-point dense NAV must NOT render 1000 <circle> DOM nodes');
+    svgEl.dispatchEvent(new env.DomEvent('mousemove', { bubbles: true, clientX: 320, clientY: 140 }));
+    await flush(40);
+    assert.ok(chartEl.querySelector('[data-chart-crosshair="true"]'), 'hover crosshair renders on dense NAV');
+    assert.ok(svgEl.querySelector('[data-chart-hover-dot="true"]'), 'single active hover dot renders on dense NAV');
+    assert.ok(chartEl.querySelector('[data-chart-tooltip="true"]'), 'floating tooltip renders on dense NAV');
+
+    // Switch to `得分` view -> bar chart with -0.05 exit threshold reference line + data_labels
+    viewsBar.querySelector('[data-chart-view-id="score"]').click();
+    await flush(40);
+    assert.equal(chartEl.getAttribute('data-active-view'), 'score');
+    assert.equal(chartEl.getAttribute('data-chart-type'), 'bar');
+    assert.ok(chartEl.querySelector('[data-reference-line="-0.05"]'), 'score view renders -0.05 exit threshold line');
+    assert.ok(chartEl.querySelectorAll('[data-chart-data-label="true"]').length >= 4, 'score view renders data_labels');
+    assert.ok(chartEl.querySelector('[data-chart-badge="+0.42"]'), 'score view renders updated legend badge');
+
+    // Switch to `CPI 影响` view -> custom sparse data_labels array
+    viewsBar.querySelector('[data-chart-view-id="cpi_impact"]').click();
+    await flush(40);
+    assert.equal(chartEl.getAttribute('data-active-view'), 'cpi_impact');
+    const cpiLabels = Array.from(chartEl.querySelectorAll('[data-chart-data-label="true"]')).map((n) => n.textContent);
+    assert.deepEqual(cpiLabels, ['拐点 2.8%', '+4.8%']);
+
+    // ---- 2. Markdown Table Right-Aligned Numeric Columns & One-Click Copy ----
+    const mdTableWrap = env.root.querySelector('[data-md-table-wrap="true"]');
+    assert.ok(mdTableWrap, 'Markdown table wrapper must render');
+    const numericCells = mdTableWrap.querySelectorAll('td.is-num');
+    assert.ok(numericCells.length >= 6, 'numeric columns must receive .is-num class');
+    const copyTableBtn = mdTableWrap.querySelector('[data-md-table-copy="true"]');
+    assert.ok(copyTableBtn, 'Markdown table copy button must render');
+    copyTableBtn.click();
+    await flush(40);
+    assert.equal(copyTableBtn.getAttribute('data-copied'), 'true');
+    assert.match(copyTableBtn.textContent, /已复制/);
+    assert.ok(env.clipboardWrites.some((t) => t.includes('纯宏观\t+18.60%\t-8.42%\t1.92')), 'clean TSV copied to clipboard');
+
+    // ---- 3. In-Body Workspace File Links -> Open Right Panel Tab & Styled Excel Viewer ----
+    const mdLinkBtn = env.root.querySelector('[data-workspace-file-link="artifacts/notes/macro_report.md"]');
+    const xlsxLinkBtn = env.root.querySelector('[data-workspace-file-link="artifacts/raw/weights.xlsx"]');
+    assert.ok(mdLinkBtn && mdLinkBtn.querySelector('[data-file-type-icon="markdown"]'), 'in-body .md link renders FileTypeIcon');
+    assert.ok(xlsxLinkBtn && xlsxLinkBtn.querySelector('[data-file-type-icon="spreadsheet"]'), 'in-body .xlsx link renders FileTypeIcon');
+    // External link stays a normal anchor
+    const extLink = env.root.querySelector('a.rwb-md-link[href="https://www.wind.com.cn"]');
+    assert.ok(extLink, 'external URL remains normal anchor');
+
+    // Click in-body `.xlsx` link -> opens right panel in Multi-File Tab Bar with styled Excel viewer
+    xlsxLinkBtn.click();
+    await flush(80);
+    const tabsBar = env.root.querySelector('[data-file-tabs-bar="true"]');
+    assert.ok(tabsBar, 'Multi-File Tab Bar renders when file is opened');
+    assert.ok(tabsBar.querySelector('[data-file-tab="artifacts/raw/weights.xlsx"][data-active="true"]'));
+
+    // ---- 4. Styled Multi-Sheet `.xlsx` Excel Viewer ----
+    const xlsxViewer = env.root.querySelector('[data-spreadsheet-viewer="true"][data-spreadsheet-kind="xlsx"]');
+    assert.ok(xlsxViewer, 'styled Excel viewer must render for .xlsx');
+    assert.ok(xlsxViewer.querySelector('[data-excel-col="A"]'), 'Excel A column header renders');
+    assert.ok(xlsxViewer.querySelector('[data-excel-col="C"]'), 'Excel C column header renders');
+    assert.ok(xlsxViewer.querySelector('[data-excel-row="1"]'), 'Excel row 1 header renders');
+    const mergedCell = xlsxViewer.querySelector('[data-merged="1x3"]');
+    assert.ok(mergedCell, 'merged cell with colSpan=3 renders');
+    assert.equal(mergedCell.getAttribute('colspan'), '3');
+    assert.equal(mergedCell.getAttribute('data-cell-bg'), '#1F4E79');
+    assert.match(xlsxViewer.querySelector('[data-sheet-summary="true"]').textContent, /3 个工作表 · 38\.0 KB/);
+
+    // Bottom multi-sheet tab bar switching
+    const sheetTabs = xlsxViewer.querySelector('[data-sheet-tabs="true"]');
+    assert.ok(sheetTabs, 'bottom multi-sheet tab bar renders');
+    const sheet2Btn = sheetTabs.querySelector('[data-sheet-tab="月度明细"]');
+    assert.ok(sheet2Btn);
+    sheet2Btn.click();
+    await flush(80);
+    assert.ok(previewCalls.some((c) => c.relPath === 'artifacts/raw/weights.xlsx' && c.sheet === '月度明细'));
+    assert.match(env.root.querySelector('[data-spreadsheet-kind="xlsx"]').textContent, /2025-01/);
+
+    // ---- 5. Open Second & Third Files in Multi-File Tab Bar + Pro `.csv` Viewer ----
+    const csvLinkBtn = env.root.querySelector('[data-workspace-file-link="artifacts/raw/summary.csv"]');
+    csvLinkBtn.click();
+    await flush(80);
+    const csvViewer = env.root.querySelector('[data-spreadsheet-viewer="true"][data-spreadsheet-kind="csv"]');
+    assert.ok(csvViewer, 'pro CSV viewer renders for .csv');
+    assert.match(csvViewer.querySelector('[data-sheet-summary="true"]').textContent, /3 行 · 4 列 · 2\.0 KB/);
+    assert.ok(csvViewer.querySelector('[data-csv-row="1"]'), 'CSV viewer renders row numbers');
+    assert.equal(csvViewer.getAttribute('data-csv-mode'), 'table');
+
+    // Toggle CSV </> Table <-> Raw source view
+    const csvToggleBtn = csvViewer.querySelector('[data-csv-mode-toggle="true"]');
+    assert.ok(csvToggleBtn);
+    csvToggleBtn.click();
+    await flush(40);
+    assert.equal(csvViewer.getAttribute('data-csv-mode'), 'raw');
+    const rawPre = csvViewer.querySelector('[data-csv-raw="true"]');
+    assert.ok(rawPre && rawPre.textContent.includes('600519.SH,食品饮料,18.5%,+12.4%'));
+    csvToggleBtn.click();
+    await flush(40);
+    assert.equal(csvViewer.getAttribute('data-csv-mode'), 'table');
+
+    // Copy CSV
+    const csvCopyBtn = csvViewer.querySelector('[data-sheet-copy="true"]');
+    csvCopyBtn.click();
+    await flush(40);
+    assert.equal(csvCopyBtn.getAttribute('data-copied'), 'true');
+
+    // Open `.md` file too -> now 3 file tabs open side-by-side!
+    mdLinkBtn.click();
+    await flush(80);
+    const openTabs = env.root.querySelectorAll('[data-file-tabs-bar="true"] .fg-file-tab');
+    assert.equal(openTabs.length, 3, 'should hold 3 open file tabs simultaneously');
+
+    // Close `macro_report.md` tab -> cleanly switches to remaining tab
+    env.root.querySelector('[data-file-tab-close="artifacts/notes/macro_report.md"]').click();
+    await flush(40);
+    assert.equal(env.root.querySelectorAll('[data-file-tabs-bar="true"] .fg-file-tab').length, 2);
+
+    // ---- 6. Collapsible File Tree: Fold/Expand, Live Search & Refresh ----
+    env.root.querySelector('[data-file-tab="__tree__"]').click();
+    await flush(40);
+    assert.equal(Boolean(env.root.querySelector('[data-drill-reader="true"]')), false, 'clicking [文件] returns to file tree');
+    const treeEl = env.root.querySelector('[data-file-tree="true"]');
+    assert.ok(treeEl, 'collapsible file tree renders');
+
+    const rawDirBtn = treeEl.querySelector('[data-tree-dir="artifacts/raw"]');
+    assert.ok(rawDirBtn);
+    assert.equal(rawDirBtn.getAttribute('aria-expanded'), 'true');
+    rawDirBtn.click();
+    await flush(30);
+    assert.equal(rawDirBtn.getAttribute('aria-expanded'), 'false');
+    assert.equal(Boolean(treeEl.querySelector('[data-workspace-file="artifacts/raw/weights.xlsx"]')), false, 'collapsing folder hides its files');
+    rawDirBtn.click();
+    await flush(30);
+    assert.ok(treeEl.querySelector('[data-workspace-file="artifacts/raw/weights.xlsx"]'), 'expanding folder restores its files');
+
+    // Collapse all / expand all toggle button
+    const toggleAllBtn = env.root.querySelector('[data-file-tree-toggle-all="true"]');
+    assert.ok(toggleAllBtn);
+    toggleAllBtn.click();
+    await flush(30);
+    assert.equal(toggleAllBtn.getAttribute('data-all-collapsed'), 'true');
+    assert.equal(Boolean(treeEl.querySelector('[data-workspace-file="artifacts/raw/weights.xlsx"]')), false);
+    toggleAllBtn.click();
+    await flush(30);
+    assert.equal(toggleAllBtn.getAttribute('data-all-collapsed'), 'false');
+    assert.ok(treeEl.querySelector('[data-workspace-file="artifacts/raw/weights.xlsx"]'));
+
+    // Live search filter
+    const searchInput = env.root.querySelector('[data-file-tree-search="true"]');
+    assert.ok(searchInput);
+    searchInput._value = 'audit';
+    searchInput.dispatchEvent(new env.DomEvent('input', { bubbles: true }));
+    searchInput.dispatchEvent(new env.DomEvent('change', { bubbles: true }));
+    await flush(40);
+    assert.ok(env.root.querySelector('[data-workspace-file="artifacts/review/audit.md"]'), 'matching file stays visible');
+    assert.equal(Boolean(env.root.querySelector('[data-workspace-file="artifacts/raw/weights.xlsx"]')), false, 'non-matching file filtered out');
+    searchInput._value = '';
+    searchInput.dispatchEvent(new env.DomEvent('input', { bubbles: true }));
+    searchInput.dispatchEvent(new env.DomEvent('change', { bubbles: true }));
+    await flush(40);
+
+    // Refresh button calls m2.listFiles() and renders newly added file in collab folder
+    const refreshBtn = env.root.querySelector('[data-file-tree-refresh="true"]');
+    assert.ok(refreshBtn);
+    refreshBtn.click();
+    await flush(60);
+    assert.equal(listFilesCalls, 1, 'refresh button invokes m2.listFiles()');
+    assert.ok(env.root.querySelector('[data-workspace-file="artifacts/collab/worker_summary.md"]'), 'refreshed tree displays newly discovered file');
+
+  } finally {
+    wb?.unmount?.();
+    env.restore();
+  }
+});
