@@ -1402,3 +1402,48 @@ def test_legacy_automation_research_scope_idempotent_replay_preserves_pre_phase2
     )
     assert followup_replay.status_code == 202
     assert len([call for call in native.calls if call[0] == "session.prompt"]) == 1
+
+
+def test_workflow_readiness_tracks_bound_skill_authorization_and_runtime(api, monkeypatch):
+    client, native, service = api
+    monkeypatch.setattr(service, "_model_tools_verified", lambda sid: True)
+    cid = create(client)["id"]
+    service.capabilities.publish(cid)
+    workflow = candidate(name="组合准入", slug="approval-flow")
+    workflow.update(
+        kind="workflow",
+        instructions="",
+        steps=[{"title": "研究步骤", "instruction": "使用技能", "skill_id": cid}] * 2,
+    )
+    flow = create(client, workflow)["id"]
+    service.capabilities.publish(flow)
+    assert service.capability_readiness(flow)["admitted"]
+    monkeypatch.setattr(service.plugins, "manages_capability", lambda key: key == cid)
+    monkeypatch.setattr(service.plugins, "capability_authorized", lambda key: False)
+    scope = service.capability_readiness(flow)
+    assert not scope["admitted"] and scope["status"] == "unavailable"
+    assert scope["missing"] == [{"code": "plugin_approval_revoked"}]
+    discovery(native, service)
+    sid = client.post("/api/research/sessions", json={}).json()["id"]
+    response = client.post(
+        f"/api/research/sessions/{sid}/messages",
+        json={"text": "验证工作流", "capability_id": flow, "expected_formats": []},
+        headers={"Idempotency-Key": "workflow-revoked-child"},
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "capability_data_unavailable"
+    assert not any(method == "session.prompt" for method, _ in native.calls)
+    assert f"{sid}:workflow-revoked-child" not in service.store.data["receipts"]
+    monkeypatch.setattr(service.plugins, "capability_authorized", lambda key: True)
+    assert service.capability_readiness(flow)["admitted"]
+    pack = "research-pack-earnings-preview"
+    workflow["steps"] = [{"title": "研究步骤", "instruction": "使用研究包", "skill_id": pack}]
+    assert (
+        client.patch(f"/api/research/capabilities/{flow}/draft", json=workflow).status_code == 200
+    )
+    service.capabilities.publish(flow)
+    row = service.capabilities.row(pack)
+    row["runtime_binding"] = {"status": "blocked", "code": "pack_runtime_resource_changed"}
+    scope = service.capability_readiness(flow)
+    assert not scope["admitted"]
+    assert {"code": "pack_runtime_resource_changed"} in scope["missing"]

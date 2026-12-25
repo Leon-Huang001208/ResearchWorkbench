@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "报告模块 Phase 1-3（双页导航与 1 跳文档工作室、跨模块只读素材汇稿与 R29 落稿、原生 Microsoft Office Add-in 与 A4 修订阅读器、三路定期刷新、零 LLM 规则核验、R29/R34 更正中心、真渠道 dry_run 推送与 Logic OS 观点回流），并与 origin/master（3e88ea7ad）交付版本核验/FinGPT 汇稿/历史证据授权对齐。",
+  "summary": "报告模块 Phase 1-3（双页导航与 1 跳文档工作室、跨模块只读素材汇稿与 R29 落稿、原生 Microsoft Office Add-in 与 A4 修订阅读器、三路定期刷新、零 LLM 规则核验、R29/R34 更正中心、真渠道 dry_run 推送与 Logic OS 观点回流），并与 origin/master（202d39473）交付版本核验/FinGPT 汇稿/历史证据与项目准入复核/ROE 回放对齐。",
   "reason": "仅扩展既有研报工作空间前端与后端 API（零新增 npm/Python 依赖、零改动公开安装入口 ./setup-web.sh 与 setup-web.cmd），用户可见说明已同步至 docs/research-web-ui.md 与 API 图谱，README 无需改动。"
 }

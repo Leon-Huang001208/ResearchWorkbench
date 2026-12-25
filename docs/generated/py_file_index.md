@@ -3347,6 +3347,34 @@ Functions:
   - Keep caller period order and gaps. Never silently fall back across definitions.
 
 
+## `app/research_web/analytics_roe.py`
+
+Module docstring:
+> Run the existing consolidated parent-profit TTM definition on pinned filings.
+
+Imports:
+- `collections.abc`
+- `core`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `decimal`
+- `hashlib`
+- `json`
+- `pathlib`
+- `zoneinfo`
+
+Classes:
+- `FilingAmount`
+- `RollingROE`
+  - methods: replay
+
+Functions:
+- `_utc`
+- `trace_roe`
+  - Accept only the exact window of authorized, previously selected consolidated revisions.
+
+
 ## `app/research_web/analytics_score_replay.py`
 
 Module docstring:
@@ -5121,13 +5149,14 @@ Imports:
 - `mimetypes`
 - `os`
 - `pathlib`
+- `re`
 - `store`
 - `time`
 - `uuid`
 
 Classes:
 - `ClawProjects`
-  - methods: __init__, _projects, get, members, list, _save_projects, _name, create, update, move, detail, reference
+  - methods: __init__, _projects, get, _visible, _check_reference, members, list, _save_projects, _name, create, update, move, detail, reference
 
 
 ## `app/research_web/claw_routes.py`
