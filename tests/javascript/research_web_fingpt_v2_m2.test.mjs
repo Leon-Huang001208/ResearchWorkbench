@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -1179,4 +1180,22 @@ test('V2-M2 mounted UI: Concurrency indicators, Unread Done banner, Session Insp
   } finally {
     env.restore();
   }
+});
+
+test('V2-M2 CSS regression: chart palette tokens bind to defined --chart-s1..s6 (never undefined --info/--success) and tooltip list clears markdown bullets', () => {
+  const cssPath = path.join(ROOT, 'app/research_web/ui_frontend/src/styles/fingpt-terminal.css');
+  const tokensPath = path.join(ROOT, 'app/research_web/ui/tokens.css');
+  const css = fs.readFileSync(cssPath, 'utf8');
+  const tokens = fs.readFileSync(tokensPath, 'utf8');
+
+  for (let i = 1; i <= 6; i += 1) {
+    assert.match(tokens, new RegExp(`--chart-s${i}\\s*:`), `tokens.css must define --chart-s${i}`);
+    const propMatch = css.match(new RegExp(`--fg-chart-c${i}\\s*:([^;]+);`));
+    assert.ok(propMatch, `fingpt-terminal.css must define --fg-chart-c${i}`);
+    assert.doesNotMatch(propMatch[1], /var\(--(?:info|success)\)/, `--fg-chart-c${i} must not reference undefined --info/--success`);
+    assert.match(propMatch[1], /var\(--chart-s[1-6]\)/, `--fg-chart-c${i} must reference calibrated --chart-s* token`);
+  }
+
+  assert.doesNotMatch(css, /--fg-chart-c[1-6]\s*:[^;]*var\(--(?:info|success)\)/);
+  assert.match(css, /\.fg-ichart-tooltip-list[\s\S]*?list-style:\s*none;/);
 });

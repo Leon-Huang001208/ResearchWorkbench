@@ -3803,21 +3803,21 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
  * ========================================================================== */
 
 :root {
-  --fg-chart-c1: var(--accent);
-  --fg-chart-c2: var(--info);
-  --fg-chart-c3: var(--success);
-  --fg-chart-c4: var(--warning);
-  --fg-chart-c5: color-mix(in srgb, var(--accent) 62%, var(--info));
-  --fg-chart-c6: color-mix(in srgb, var(--muted) 72%, var(--text));
+  --fg-chart-c1: var(--chart-s2);
+  --fg-chart-c2: var(--chart-s4);
+  --fg-chart-c3: var(--chart-s3);
+  --fg-chart-c4: var(--chart-s5);
+  --fg-chart-c5: var(--chart-s6);
+  --fg-chart-c6: var(--chart-s1);
 }
 
 :root[data-theme='dark'] {
-  --fg-chart-c1: color-mix(in srgb, var(--accent) 88%, var(--text));
-  --fg-chart-c2: color-mix(in srgb, var(--info) 88%, var(--text));
-  --fg-chart-c3: color-mix(in srgb, var(--success) 88%, var(--text));
-  --fg-chart-c4: color-mix(in srgb, var(--warning) 88%, var(--text));
-  --fg-chart-c5: color-mix(in srgb, var(--accent) 58%, var(--info));
-  --fg-chart-c6: color-mix(in srgb, var(--muted) 80%, var(--text));
+  --fg-chart-c1: color-mix(in srgb, var(--chart-s2) 86%, var(--text));
+  --fg-chart-c2: color-mix(in srgb, var(--chart-s4) 86%, var(--text));
+  --fg-chart-c3: color-mix(in srgb, var(--chart-s3) 86%, var(--text));
+  --fg-chart-c4: color-mix(in srgb, var(--chart-s5) 86%, var(--text));
+  --fg-chart-c5: color-mix(in srgb, var(--chart-s6) 86%, var(--text));
+  --fg-chart-c6: color-mix(in srgb, var(--chart-s1) 86%, var(--text));
 }
 
 /* 1. Interactive SVG Chart Component */
@@ -3952,10 +3952,23 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   color: var(--text);
   font-weight: var(--weight-semibold);
 }
-.fg-ichart-tooltip-row {
+.fg-ichart-tooltip .fg-ichart-tooltip-list,
+.fg-body .fg-ichart-tooltip ul.fg-ichart-tooltip-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.fg-ichart-tooltip-row,
+.fg-body .fg-ichart-tooltip li.fg-ichart-tooltip-row {
   display: flex;
   align-items: center;
   gap: var(--space-1-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
   color: var(--muted);
 }
 .fg-ichart-tooltip-row > span:nth-child(2) {
