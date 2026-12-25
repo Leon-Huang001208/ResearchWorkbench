@@ -2449,6 +2449,9 @@ class ResearchService(ModelProfilesMixin):
             ) and not self.plugins.capability_authorized(ref["id"]):
                 raise CapabilityError("此插件版本已被明确撤权", "plugin_approval_revoked", 409)
             record = row["versions"][str(ref["version"])]
+            if self.capabilities._published_children(row, record) is None:
+                log.warning("research_task_binding_invalid", capability_id=ref["id"])
+                raise CapabilityError("任务绑定与已发布步骤不一致", "linked_version_conflict", 409)
             records.append({**record, "id": ref["id"]})
             pending.extend(record["bindings"])
         return records
@@ -2840,7 +2843,18 @@ class ResearchService(ModelProfilesMixin):
         refs = list(refs)
         if not refs:
             return  # Non-AI product queries retain their existing DataHub authorization.
-        records = self._effective_records(refs)
+        try:
+            records = self._effective_records(refs)
+        except CapabilityError as exc:
+            if exc.code == "linked_version_conflict":
+                receipt["capability_readiness"] = {
+                    "status": "unavailable",
+                    "admitted": False,
+                    "missing": [{"code": exc.code}],
+                    "omitted_sections": [],
+                }
+                self.store.save()
+            raise
         catalog = self.datahub.admission_catalog()
         for ref in refs:
             scope = self.capabilities.data_readiness(ref["id"], catalog)
@@ -2946,6 +2960,10 @@ class ResearchService(ModelProfilesMixin):
         """Admission scope is separate from model credentials and inference success."""
         catalog = self.datahub.catalog() if data_catalog is None else data_catalog
         scope = self.capabilities.data_readiness(cid, catalog)
+        if any(item["code"] == "linked_version_conflict" for item in scope["missing"]):
+            # Invalid bindings must not be traversed again for tool or plugin readiness.
+            scope["model_tools"] = "verified" if self._model_tools_verified(sid) else "unverified"
+            return scope
         if self.service_only:
             scope.update(status="unavailable", admitted=False, model_tools="unverified")
             scope["missing"].append({"code": "embedded_research_disabled"})
@@ -2955,10 +2973,15 @@ class ResearchService(ModelProfilesMixin):
 
         record = row["versions"].get(str(row["version"]))
         members = {cid: row}
-        for binding in (record or row.get("draft") or {}).get("bindings", []):
+        raw_bindings = (record or row.get("draft") or {}).get("bindings")
+        for binding in raw_bindings if isinstance(raw_bindings, list) else []:
+            if not isinstance(binding, dict) or not isinstance(binding.get("id"), str):
+                continue
             if binding["id"] not in members:
+                if binding["id"] not in self.capabilities.data["items"]:
+                    continue
                 child = self.capabilities.row(binding["id"])
-                if child["version"] == binding["version"] and child["status"] == "enabled":
+                if child["version"] == binding.get("version") and child["status"] == "enabled":
                     members[binding["id"]] = child
         for key, member in members.items():
             runtime = member.get("runtime_binding", {})
@@ -2972,7 +2995,7 @@ class ResearchService(ModelProfilesMixin):
             and not verified
             and (
                 record["metadata"].get("required_tools")
-                or record["bindings"]
+                or record.get("bindings")
                 or (
                     row["kind"] == "workflow"
                     and any(step.get("tools") for step in record.get("steps", []))

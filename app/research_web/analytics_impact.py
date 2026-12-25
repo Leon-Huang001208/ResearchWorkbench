@@ -107,3 +107,80 @@ def revision_impact(
     except ValueError:
         log.warning("analytics_impact_rejected")
         raise
+
+
+# Host-issued (source_kind, source_id, source_version), separate from formula version.
+SourceRef = tuple[str, str, str]
+
+
+@dataclass(frozen=True)
+class BoundInput:
+    dependency: Dependency
+    source: SourceRef
+
+
+@dataclass(frozen=True)
+class InputProof:
+    inputs: tuple[BoundInput, ...]
+    complete: bool
+    leaf: bool = False
+
+
+@dataclass(frozen=True)
+class CitationLineage:
+    upstream: tuple[SourceRef, ...] | None
+    complete: bool
+
+
+def _bound(item: BoundInput, context: CalculationContext) -> bool:
+    return (
+        isinstance(item, BoundInput)
+        and isinstance(item.dependency, Dependency)
+        and item.dependency.context == context
+        and isinstance(item.dependency.key, CalculationKey)
+        and isinstance(item.source, tuple)
+        and len(item.source) == 3
+        and _valid(*item.source)
+    )
+
+
+def citation_lineage(
+    root: BoundInput,
+    proofs: Mapping[BoundInput, InputProof],
+    *,
+    context: CalculationContext,
+) -> CitationLineage:
+    """Read one authorized snapshot. Preserve known hits even across incomplete branches."""
+    if context.snapshot is None or not _bound(root, context):
+        log.warning("analytics_citation_binding_invalid")
+        return CitationLineage(None, False)
+    pending = [root]
+    seen: set[BoundInput] = set()
+    sources: set[SourceRef] = set()
+    sorter: TopologicalSorter[BoundInput] = TopologicalSorter()
+    complete = True
+    while pending:
+        node = pending.pop()
+        if node in seen:
+            continue
+        seen.add(node)
+        proof = proofs.get(node)
+        if not isinstance(proof, InputProof) or not isinstance(proof.inputs, tuple):
+            complete = False
+            continue
+        if proof.complete is not True or proof.leaf is not (len(proof.inputs) == 0):
+            complete = False
+        for parent in proof.inputs:
+            if not _bound(parent, context):
+                complete = False
+                continue
+            sources.add(parent.source)
+            sorter.add(node, parent)
+            pending.append(parent)
+    try:
+        sorter.prepare()
+    except CycleError:
+        complete = False
+    if not complete:
+        log.warning("analytics_citation_lineage_incomplete")
+    return CitationLineage(tuple(sorted(sources)) if sources or complete else None, complete)

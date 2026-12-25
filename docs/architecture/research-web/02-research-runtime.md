@@ -759,6 +759,8 @@ Tabbit 配置和 Runtime 锁文件固定按 UTF-8 读写。POSIX 继续使用文
 
 ## 提交与流式
 
+工作流绑定失效时，任务规划保留 `linked_version_conflict` 和不可用状态。新请求在登记前拒绝。运行中任务展开能力图前复核发布步骤与绑定，原生预检不改回执，数据查询将版本冲突写入当前任务的 `capability_readiness` 后停止，保留已生成的资料和冻结快照。恢复后按当前绑定重新准入，既有失败记录由后续实际加载结果更新。
+
 1. `POST /api/research/sessions` 创建真实 DSH 会话和产品归属目录。
 2. `POST /api/research/sessions/{sid}/messages` 必须带 `Idempotency-Key`。BFF 先检查连接、运行中任务、附件归属、能力、交付要求和 Tabbit 实时引用；存在标签页时完成再次校验与单次提取后，才由兼容桥调用原生 `session/prompt`，每次请求生成独立 `requestId`。
 3. HTTP 202 只表示受理。传输超时不是模型执行超时，且不能自动重发可能已受理的问题。

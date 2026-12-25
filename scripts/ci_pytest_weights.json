@@ -137,6 +137,7 @@
     "tests/research_web/test_capabilities_safety.py": 23.91,
     "tests/research_web/test_capability_catalog_fixture_clone.py": 27.71,
     "tests/research_web/test_capability_data_readiness.py": 0.5,
+    "tests/research_web/test_capability_published_links.py": 2.0,
     "tests/research_web/test_capture_file_alias.py": 5.33,
     "tests/research_web/test_cashflow_warehouse_integration.py": 0.031,
     "tests/research_web/test_cjpy_asset_data.py": 0.141,
@@ -150,6 +151,8 @@
     "tests/research_web/test_datahub_broker.py": 0.087,
     "tests/research_web/test_datahub_catalog.py": 13.543,
     "tests/research_web/test_datahub_cjpy.py": 3.193,
+    "tests/research_web/test_datahub_correction_evidence.py": 0.1,
+    "tests/research_web/test_datahub_correction_registry.py": 0.15,
     "tests/research_web/test_datahub_execution_health.py": 0.231,
     "tests/research_web/test_datahub_finance_mcp.py": 0.022,
     "tests/research_web/test_datahub_financial_time_contract.py": 0.078,
@@ -438,6 +441,7 @@
     "tests/research_web/test_weknora_integrity.py": 0.383,
     "tests/research_web/test_weknora_kb_settings_patch.py": 0.018,
     "tests/research_web/test_weknora_plain_text.py": 0.012,
+    "tests/research_web/test_weknora_report_citations.py": 0.8,
     "tests/research_web/test_weknora_retrieval_profile.py": 0.071,
     "tests/research_web/test_weknora_service.py": 0.158,
     "tests/research_web/test_weknora_sync.py": 1.071,
@@ -449,6 +453,7 @@
     "tests/research_web/test_wind_recovery_activity.py": 5.564,
     "tests/research_web/test_windows_fcntl_compat.py": 2.0,
     "tests/research_web/test_workbench_operations.py": 6.58,
+    "tests/research_web/test_workflow_task_conflict.py": 8.0,
     "tests/research_web/test_zhiqiu_provider.py": 0.5
   }
 }

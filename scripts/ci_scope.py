@@ -322,6 +322,7 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_model_profiles.py",
     ),
     "app/research_web/report_workflow_routes.py": (
+        "tests/research_web/test_mcp_facade_datahub.py",
         "tests/research_web/test_report_delivery_links.py",
         "tests/research_web/test_report_external_agents_and_preview.py",
         "tests/research_web/test_report_phase1_sources.py",
@@ -568,13 +569,16 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "test_report_",
             "test_automation_schedule.py",
+            "test_datahub_correction_registry.py",
             "test_datahub_wind_api.py",
             "test_datahub_wind_excel_weekly.py",
             "test_fingpt_m2_history_and_library.py",
             "test_fingpt_m3_linkages.py",
             "test_legacy_weekly_monitoring.py",
+            "test_mcp_facade_datahub.py",
             "test_model_provider_upgrade.py",
             "test_trial_retirement.py",
+            "test_weknora_report_citations.py",
         ),
     ),
     (
