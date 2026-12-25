@@ -329,9 +329,9 @@ test('grouped selector builds External Harness and Transitional Built-in groups 
   // Ready harness with models but no default_model also offers '<name>（默认）' (model="")
   assert.ok(extOptions.some((o) => o.label === 'OpenCode（默认）' && o.value === encodeExternalHarnessValue('builtin-opencode', '')));
   assert.ok(extOptions.some((o) => o.label === 'OpenCode · local-a'));
-  // Non-ready harnesses append clear status suffix
+  // Non-ready harnesses append clear status suffix (clean brand names, zero parenthetical (agy)/(dsh))
   assert.ok(extOptions.some((o) => o.label === 'Antigravity（未安装）'));
-  assert.ok(extOptions.some((o) => o.label === 'DeepSeek Harness (dsh)（待配置）'));
+  assert.ok(extOptions.some((o) => o.label === 'DeepSeek Harness（待配置）'));
   // No redundant '（就绪）' on ready composer options
   assert.equal(extOptions.some((o) => o.label.includes('（就绪）')), false);
   // Disabled providers and hidden models are strictly excluded; model_entries order & friendly labels are preserved
@@ -852,13 +852,9 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.ok(wsSection.querySelector('a[download="dcf_check.py"]'));
     assert.ok(wsSection.querySelector('a[download="valuation_chart.png"]'));
 
-    // 5. Per-turn metadata bars (real tokens + '--' fallback + ACP/CLI transport_used)
-    const metas = container.querySelectorAll('[data-turn-meta]');
-    assert.equal(metas.length, 2);
-    assert.equal(metas[0].querySelector('[data-turn-transport="acp"]').textContent, 'ACP');
-    assert.equal(metas[1].querySelector('[data-turn-transport="cli"]').textContent, 'CLI');
-    assert.match(metas[0].textContent, /Codex.*gpt-5\.4.*ACP.*耗时 12\.4s.*Token 1,200 \/ 480/);
-    assert.match(metas[1].textContent, /Claude Code.*claude-sonnet-4-6.*CLI.*耗时 8\.3s.*Token --.*跨底座接续/);
+    // 5. V2-M1: Answer footers stay clean (minimal icon actions only, ZERO long TurnMetaBar text under answers)
+    assert.equal(container.querySelectorAll('[data-turn-meta]').length, 0);
+    assert.equal(container.querySelectorAll('.fg-answer-footer .fg-actions').length, 2);
 
     // 6. Cancelled turn preserves partial artifacts and renders retry button
     const cancelledDetail = sampleExternalDetail({ status: 'cancelled' });
