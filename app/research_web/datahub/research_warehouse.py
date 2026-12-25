@@ -363,7 +363,6 @@ class ResearchWarehouse:
             or query.parameters.get("adjustment") != "none"
             or query.parameters.get("asset_type") != "stock"
             or query.parameters.get("frequency") not in {"daily", "1d", "day"}
-            or (end - start).days > 1464
             or start < date(1990, 12, 19)
         ):
             return
@@ -395,8 +394,10 @@ class ResearchWarehouse:
         if calendar is not None:
             self._calendars = [*self._calendars[-15:], calendar]
             return
-        if query.as_of is not None or (
-            query.source not in {"auto", "akshare"} and not query.allow_fallback
+        if (
+            query.as_of is not None
+            or (end - start).days > 1464
+            or (query.source not in {"auto", "akshare"} and not query.allow_fallback)
         ):
             return
         from .providers_akshare import fetch
