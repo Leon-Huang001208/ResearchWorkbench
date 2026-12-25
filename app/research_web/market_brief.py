@@ -22,6 +22,9 @@ from core.observability import get_logger
 
 from .datahub import pit_facade
 
+# Backward-compatible attribute alias for callers/tests patching `market_brief.pit_lake`.
+pit_lake = pit_facade
+
 log = get_logger(__name__)
 
 _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
