@@ -270,7 +270,7 @@ def build_mode_instructions(
             "    - [ ] 1.1 具体子问题 A\n"
             "    - [ ] 1.2 具体子问题 B\n"
             "  ```\n"
-            "- **第二步（逐小问取证、验算与过程笔记沉淀）**：围绕每个二级小问调用工作台 DataHub 精确数据、私有知识库/研报库、Python 量化验算（`.py`/`.csv`）与交互式活图表（`artifacts/*.chart.json`，支持 line/bar/dual_axis/area/scatter 并以 `![标题](artifacts/xxx.chart.json)` 内嵌），将各子问题调研证据与 `[S1]` 行内编号沉淀为过程笔记写入 `artifacts/notes/`（如 `artifacts/notes/1.1_<子主题>.md`），每完成一小问立即在 `artifacts/todo.md` 实时勾选 `[x]`（子问全部完成后自动勾选一级专题）。\n"
+            "- **第二步（逐小问取证、验算与过程笔记沉淀）**：围绕每个二级小问调用工作台 DataHub 精确数据、私有知识库/研报库、Python 量化验算（`.py`/`.csv`/多工作表配色 `.xlsx`）与交互式活图表（`artifacts/*.chart.json` v2，支持 line/bar/dual_axis/area/scatter、多视图 `views`/`default_view`、水平阈值参考线 `reference_lines`、图例指标 `series[].badge`、拐点 `data_labels`、`footnote` 及最多 2,500 点高频净值曲线，以 `![标题](artifacts/xxx.chart.json)` 内嵌），将各子问题调研证据与 `[S1]` 行内编号沉淀为过程笔记写入 `artifacts/notes/`（如 `artifacts/notes/1.1_<子主题>.md`），每完成一小问立即在 `artifacts/todo.md` 实时勾选 `[x]`（子问全部完成后自动勾选一级专题）。\n"
             "- 如未指定投研技能，可按需通过 `list_skills` / `get_skill_guide` / `read_skill_asset` 调用工作台投研方法与大师视角。\n"
             "- **第三步（终稿综合）**：交付前执行自我复核，明确补查数据缺口与矛盾点，基于全部过程笔记与数据产物综合产出机构级完整深度研报。"
         )
@@ -296,7 +296,7 @@ def build_mode_instructions(
         "- 请直接调用具名强类型业务工具（如 `search_assets`、`get_stock_quote`、`get_stock_financials`、`get_stock_valuation`、`get_intel_feed`、`get_economic_calendar`、`search_knowledge`、`search_report_library` 等），避免绕行黑盒包装器 `rwb_datahub_execute_tool`。\n"
         "- 若某工具返回参数校验明细，请按返回的字段约束 1 次修正后重调；若返回静默时段（`quiet_hours`）或口径受限，禁止原地反复重试，请改用兼容口径、其他工具或联网补充。\n"
         "- 「一边执行、一边说明」：在每组工具调用或研究阶段之间，用 1–2 句简洁人话向用户说明当前进展与下一步计划。\n"
-        "- 明确允许使用联网搜索补充公开新闻、政策、海外资料与实时资讯；正文只需行内简洁引用（如 `[S1]`）与内嵌图表（`![标题](artifacts/...)`）。\n"
+        "- 明确允许使用联网搜索补充公开新闻、政策、海外资料与实时资讯；正文只需行内简洁引用（如 `[S1]`）、内嵌交互活图表（`![标题](artifacts/xxx.chart.json)`，支持 v2 `views`/`reference_lines`/`series[].badge`/`footnote`）及可点击产物直链（如 `[底表数据](artifacts/summary.csv)`、`[估值模型](artifacts/model.xlsx)`，点击将直接在右侧研究空间以 Tab 原样预览）。\n"
         "- **禁止在报告末尾重复罗列「外部网页来源（非 DataHub）」裸 URL 清单或「交付文件 / 产物清单」路径表**——右侧「研究空间」已统一托管全部来源链接与工作区文件，保持研报正文收尾干净纯粹。\n"
         f"- 严守工作区隔离边界：所有读写与脚本执行仅限当前会话工作目录 `{workspace_dir}`（uploads/、references/、artifacts/），禁止读取宿主主仓库源码、系统凭据或其他会话目录。"
         f"{as_of_clause}"
@@ -1457,6 +1457,7 @@ class FinGPTHarnessOrchestrator:
         *,
         sheet: str | None = None,
         max_rows: int = 200,
+        max_cols: int = 50,
     ) -> dict[str, Any]:
         self._check_access()
         self._assert_external_session_row(sid)
@@ -1465,6 +1466,7 @@ class FinGPTHarnessOrchestrator:
             rel_path,
             sheet=sheet,
             max_rows=max_rows,
+            max_cols=max_cols,
         )
         if (
             str(preview.get("path") or rel_path).lower().endswith(".chart.json")

@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import uuid4
@@ -190,6 +191,59 @@ def _categorize_rel_path(rel_posix: str) -> str:
     if head in WORKSPACE_SUBDIRS:
         return head
     return "artifacts"
+
+
+def _file_extension(name: str) -> str:
+    lower = name.lower()
+    if lower.endswith(".chart.json"):
+        return ".chart.json"
+    return PurePosixPath(lower).suffix
+
+
+def _classify_file_kind(name: str) -> str:
+    ext = _file_extension(name)
+    if ext == ".chart.json":
+        return "chart"
+    if ext in {".xlsx", ".xlsm", ".xls", ".csv", ".tsv"}:
+        return "spreadsheet"
+    if ext in {".md", ".markdown"}:
+        return "markdown"
+    if ext in IMAGE_PREVIEW_EXTENSIONS:
+        return "image"
+    if ext == ".pdf":
+        return "pdf"
+    if ext in {
+        ".py",
+        ".js",
+        ".mjs",
+        ".cjs",
+        ".ts",
+        ".tsx",
+        ".jsx",
+        ".css",
+        ".scss",
+        ".html",
+        ".htm",
+        ".sql",
+        ".sh",
+    }:
+        return "code"
+    if ext in {".json", ".yaml", ".yml", ".toml", ".xml"}:
+        return "config"
+    if ext in {".docx", ".doc", ".pptx", ".ppt", ".txt"}:
+        return "document"
+    return "binary"
+
+
+def _format_utc_iso(timestamp: float) -> str:
+    return datetime.fromtimestamp(float(timestamp), tz=UTC).isoformat().replace("+00:00", "Z")
+
+
+def _enrich_file_metadata(payload: dict[str, Any], name: str, modified_at: float) -> dict[str, Any]:
+    payload["updated_at"] = _format_utc_iso(modified_at)
+    payload["extension"] = _file_extension(name)
+    payload["file_kind"] = _classify_file_kind(name)
+    return payload
 
 
 class SessionWorkspace:
@@ -403,14 +457,18 @@ class SessionWorkspace:
         items: list[dict[str, Any]] = []
         for rel, path, info in self._iter_workspace_files():
             items.append(
-                workspace_file_payload(
-                    self.session_id,
-                    rel_path=rel,
-                    name=path.name,
-                    category=_categorize_rel_path(rel),
-                    size_bytes=info.st_size,
-                    mime_type=_guess_mime(path),
-                    modified_at=info.st_mtime,
+                _enrich_file_metadata(
+                    workspace_file_payload(
+                        self.session_id,
+                        rel_path=rel,
+                        name=path.name,
+                        category=_categorize_rel_path(rel),
+                        size_bytes=info.st_size,
+                        mime_type=_guess_mime(path),
+                        modified_at=info.st_mtime,
+                    ),
+                    path.name,
+                    info.st_mtime,
                 )
             )
         items.sort(key=lambda item: (item["category"], -item["modified_at"], item["path"]))
@@ -435,15 +493,19 @@ class SessionWorkspace:
             else:
                 continue
             changed.append(
-                workspace_file_payload(
-                    self.session_id,
-                    rel_path=rel,
-                    name=path.name,
-                    category=_categorize_rel_path(rel),
-                    size_bytes=info.st_size,
-                    mime_type=_guess_mime(path),
-                    modified_at=info.st_mtime,
-                    op=op,
+                _enrich_file_metadata(
+                    workspace_file_payload(
+                        self.session_id,
+                        rel_path=rel,
+                        name=path.name,
+                        category=_categorize_rel_path(rel),
+                        size_bytes=info.st_size,
+                        mime_type=_guess_mime(path),
+                        modified_at=info.st_mtime,
+                        op=op,
+                    ),
+                    path.name,
+                    info.st_mtime,
                 )
             )
         return changed
@@ -454,26 +516,36 @@ class SessionWorkspace:
         mime = _guess_mime(target)
         ext = target.suffix.lower()
         rel_posix = target.relative_to(self.root.resolve(strict=True)).as_posix()
-        base = workspace_file_payload(
-            self.session_id,
-            rel_path=rel_posix,
-            name=target.name,
-            category=_categorize_rel_path(rel_posix),
-            size_bytes=info.st_size,
-            mime_type=mime,
-            modified_at=info.st_mtime,
+        base = _enrich_file_metadata(
+            workspace_file_payload(
+                self.session_id,
+                rel_path=rel_posix,
+                name=target.name,
+                category=_categorize_rel_path(rel_posix),
+                size_bytes=info.st_size,
+                mime_type=mime,
+                modified_at=info.st_mtime,
+            ),
+            target.name,
+            info.st_mtime,
         )
         if rel_posix.lower().endswith(".chart.json"):
+            from .chart_spec import CHART_SPEC_MAX_BYTES, validate_chart_spec
+
+            chart_limit = max(max_bytes, CHART_SPEC_MAX_BYTES)
             with target.open("rb") as stream:
-                raw = stream.read(max_bytes + 1)
-            truncated = len(raw) > max_bytes
-            text = raw[:max_bytes].decode("utf-8", errors="replace")
+                raw = stream.read(chart_limit + 1)
+            truncated = len(raw) > chart_limit
+            text = raw[:chart_limit].decode("utf-8", errors="replace")
             chart_spec: dict[str, Any] | None = None
             if not truncated:
                 try:
                     parsed = json.loads(text)
                     if isinstance(parsed, dict):
-                        chart_spec = parsed
+                        try:
+                            chart_spec = validate_chart_spec(parsed)
+                        except Exception:  # noqa: BLE001
+                            chart_spec = parsed
                 except ValueError:
                     chart_spec = None
             return {

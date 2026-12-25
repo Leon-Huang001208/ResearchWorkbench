@@ -1,4 +1,4 @@
-"""Safe interactive chart spec validator and pure-Python Pillow HD PNG renderer for FinGPT V2-M2."""
+"""Safe interactive chart spec validator (v1 + v2 multi-view) and pure-Python Pillow HD PNG renderer."""
 
 from __future__ import annotations
 
@@ -15,9 +15,11 @@ from core.observability import get_logger
 log = get_logger(__name__)
 
 CHART_SPEC_SUFFIX = ".chart.json"
-CHART_SPEC_MAX_BYTES = 1 * 1024 * 1024  # 1 MiB
+CHART_SPEC_MAX_BYTES = 2 * 1024 * 1024  # 2 MiB
 CHART_SPEC_MAX_SERIES = 12
-CHART_SPEC_MAX_POINTS = 500
+CHART_SPEC_MAX_POINTS = 2500
+CHART_SPEC_MAX_VIEWS = 8
+CHART_SPEC_MAX_REF_LINES = 8
 CHART_DEFAULT_WIDTH = 1200
 CHART_DEFAULT_HEIGHT = 640
 
@@ -25,6 +27,7 @@ ChartType = Literal["line", "bar", "dual_axis", "area", "scatter"]
 SeriesType = Literal["line", "bar", "area", "scatter"]
 SUPPORTED_CHART_TYPES: frozenset[str] = frozenset({"line", "bar", "dual_axis", "area", "scatter"})
 SUPPORTED_SERIES_TYPES: frozenset[str] = frozenset({"line", "bar", "area", "scatter"})
+SUPPORTED_REF_LINE_STYLES: frozenset[str] = frozenset({"dashed", "solid"})
 
 # Institutional research chart palette (distinct, colorblind-friendly, crisp on white).
 DEFAULT_PALETTE: tuple[tuple[int, int, int], ...] = (
@@ -51,13 +54,16 @@ __all__ = [
     "CHART_DEFAULT_WIDTH",
     "CHART_SPEC_MAX_BYTES",
     "CHART_SPEC_MAX_POINTS",
+    "CHART_SPEC_MAX_REF_LINES",
     "CHART_SPEC_MAX_SERIES",
+    "CHART_SPEC_MAX_VIEWS",
     "CHART_SPEC_SUFFIX",
     "SUPPORTED_CHART_TYPES",
     "ChartSpecError",
     "is_chart_spec_path",
     "parse_chart_spec",
     "render_chart_png",
+    "resolve_chart_view",
     "validate_chart_spec",
 ]
 
@@ -100,36 +106,49 @@ def _coerce_finite_float(value: Any) -> float | None:
     return None
 
 
-def _normalize_axis(raw: Any) -> dict[str, Any]:
-    if not isinstance(raw, dict):
-        return {"label": "", "unit": ""}
+def _normalize_axis(raw: Any, *, label_alias: Any = None) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        label = _clean_text(raw.get("label"), max_len=80) or _clean_text(label_alias, max_len=80)
+        unit = _clean_text(raw.get("unit"), max_len=24)
+        return {"label": label, "unit": unit}
     return {
-        "label": _clean_text(raw.get("label"), max_len=80),
-        "unit": _clean_text(raw.get("unit"), max_len=24),
+        "label": _clean_text(label_alias, max_len=80),
+        "unit": "",
     }
 
 
-def _normalize_x_axis(raw: Any) -> dict[str, Any]:
-    if not isinstance(raw, dict):
-        return {"label": "", "categories": []}
-    raw_cats = raw.get("categories")
+def _normalize_categories(raw_cats: Any) -> list[str | float]:
     categories: list[str | float] = []
-    if isinstance(raw_cats, list):
-        if len(raw_cats) > CHART_SPEC_MAX_POINTS:
-            raise ChartSpecError(
-                f"x_axis.categories 超过最大点数上限 ({CHART_SPEC_MAX_POINTS})",
-                "chart_too_many_points",
-            )
-        for item in raw_cats:
-            if isinstance(item, bool):
-                categories.append(str(item))
-            elif isinstance(item, (int, float)) and math.isfinite(float(item)):
-                categories.append(item)
-            else:
-                categories.append(_clean_text(item, max_len=48))
+    if not isinstance(raw_cats, list):
+        return categories
+    if len(raw_cats) > CHART_SPEC_MAX_POINTS:
+        raise ChartSpecError(
+            f"x_axis.categories 超过最大点数上限 ({CHART_SPEC_MAX_POINTS})",
+            "chart_too_many_points",
+        )
+    for item in raw_cats:
+        if isinstance(item, bool):
+            categories.append(str(item))
+        elif isinstance(item, (int, float)) and math.isfinite(float(item)):
+            categories.append(item)
+        else:
+            categories.append(_clean_text(item, max_len=48))
+    return categories
+
+
+def _normalize_x_axis(raw: Any, *, categories_alias: Any = None) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        label = _clean_text(raw.get("label"), max_len=80)
+        raw_cats = raw.get("categories")
+        if not isinstance(raw_cats, list) and isinstance(categories_alias, list):
+            raw_cats = categories_alias
+        return {
+            "label": label,
+            "categories": _normalize_categories(raw_cats),
+        }
     return {
-        "label": _clean_text(raw.get("label"), max_len=80),
-        "categories": categories,
+        "label": "",
+        "categories": _normalize_categories(categories_alias),
     }
 
 
@@ -170,30 +189,67 @@ def _normalize_point(
     return None
 
 
-def validate_chart_spec(raw: Any) -> dict[str, Any]:
-    """Validate and normalize a decoded `.chart.json` dict into canonical bounded form."""
-    if not isinstance(raw, dict):
-        raise ChartSpecError("图表规格必须是 JSON 对象", "invalid_chart_spec")
+def _normalize_data_labels(raw: Any) -> bool | list[str | None] | None:
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, list):
+        if len(raw) > CHART_SPEC_MAX_POINTS:
+            raise ChartSpecError(
+                f"data_labels 数量超过最大点数上限 ({CHART_SPEC_MAX_POINTS})",
+                "chart_too_many_points",
+            )
+        labels: list[str | None] = []
+        for item in raw:
+            if item is None or isinstance(item, bool):
+                labels.append(None)
+            elif isinstance(item, (int, float)):
+                num = float(item)
+                labels.append(f"{num:g}" if math.isfinite(num) else None)
+            else:
+                cleaned = _clean_text(item, max_len=24)
+                labels.append(cleaned or None)
+        return labels
+    return None
 
-    version = raw.get("version", 1)
-    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
-        version = 1
 
-    chart_type = str(raw.get("type") or "line").strip().lower()
-    if chart_type not in SUPPORTED_CHART_TYPES:
+def _normalize_reference_lines(raw: Any) -> list[dict[str, Any]]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        return []
+    if len(raw) > CHART_SPEC_MAX_REF_LINES:
         raise ChartSpecError(
-            f"不支持的图表类型：{chart_type}（允许：{', '.join(sorted(SUPPORTED_CHART_TYPES))}）",
-            "unsupported_chart_type",
+            f"reference_lines 数量超过上限 ({CHART_SPEC_MAX_REF_LINES})",
+            "chart_too_many_reference_lines",
         )
+    out: list[dict[str, Any]] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        val = _coerce_finite_float(entry.get("value"))
+        if val is None:
+            continue
+        axis_raw = str(entry.get("axis") or "left").strip().lower()
+        axis = "right" if axis_raw == "right" else "left"
+        style_raw = str(entry.get("style") or "dashed").strip().lower()
+        style = style_raw if style_raw in SUPPORTED_REF_LINE_STYLES else "dashed"
+        item: dict[str, Any] = {
+            "value": val,
+            "axis": axis,
+            "style": style,
+        }
+        label = _clean_text(entry.get("label"), max_len=64)
+        if label:
+            item["label"] = label
+        out.append(item)
+    return out
 
-    title = _clean_text(raw.get("title"), max_len=160, default="数据分析图表")
-    subtitle = _clean_text(raw.get("subtitle"), max_len=200)
-    source_note = _clean_text(raw.get("source_note"), max_len=240)
-    x_axis = _normalize_x_axis(raw.get("x_axis"))
-    y_axis = _normalize_axis(raw.get("y_axis"))
-    y_axis_right = _normalize_axis(raw.get("y_axis_right"))
 
-    raw_series = raw.get("series")
+def _normalize_series_list(
+    raw_series: Any,
+    *,
+    chart_type: str,
+) -> tuple[list[dict[str, Any]], int, bool]:
     if not isinstance(raw_series, list) or not raw_series:
         raise ChartSpecError("图表规格缺少有效的 series 数据系列", "missing_chart_series")
     if len(raw_series) > CHART_SPEC_MAX_SERIES:
@@ -204,6 +260,7 @@ def validate_chart_spec(raw: Any) -> dict[str, Any]:
 
     normalized_series: list[dict[str, Any]] = []
     max_data_len = 0
+    has_v2_features = False
     for idx, entry in enumerate(raw_series):
         if not isinstance(entry, dict):
             continue
@@ -228,33 +285,283 @@ def validate_chart_spec(raw: Any) -> dict[str, Any]:
             stype = chart_type
         points = [_normalize_point(pt, chart_type=stype) for pt in raw_data]
         max_data_len = max(max_data_len, len(points))
-        normalized_series.append(
-            {
-                "name": series_name,
-                "data": points,
-                "axis": axis,
-                "unit": unit,
-                "type": stype,
-            }
-        )
+
+        ser_out: dict[str, Any] = {
+            "name": series_name,
+            "data": points,
+            "axis": axis,
+            "unit": unit,
+            "type": stype,
+        }
+        badge = _clean_text(entry.get("badge"), max_len=32)
+        if badge:
+            ser_out["badge"] = badge
+            has_v2_features = True
+        data_labels = _normalize_data_labels(entry.get("data_labels"))
+        if data_labels is not None:
+            ser_out["data_labels"] = data_labels
+            has_v2_features = True
+        normalized_series.append(ser_out)
 
     if not normalized_series:
         raise ChartSpecError("图表规格中没有可渲染的有效数据系列", "empty_chart_series")
 
-    # Auto-synthesize ordinal categories when non-scatter chart omits x_axis.categories
-    if chart_type != "scatter" and not x_axis["categories"] and max_data_len > 0:
-        x_axis["categories"] = [str(i + 1) for i in range(max_data_len)]
+    return normalized_series, max_data_len, has_v2_features
 
-    return {
+
+def _normalize_chart_type(raw_type: Any, *, default: str = "line") -> str:
+    chart_type = str(raw_type or default).strip().lower()
+    if chart_type not in SUPPORTED_CHART_TYPES:
+        raise ChartSpecError(
+            f"不支持的图表类型：{chart_type}（允许：{', '.join(sorted(SUPPORTED_CHART_TYPES))}）",
+            "unsupported_chart_type",
+        )
+    return chart_type
+
+
+def validate_chart_spec(raw: Any) -> dict[str, Any]:
+    """Validate and normalize a decoded `.chart.json` v1/v2 dict into canonical bounded form."""
+    if not isinstance(raw, dict):
+        raise ChartSpecError("图表规格必须是 JSON 对象", "invalid_chart_spec")
+
+    raw_version = raw.get("version", 1)
+    if isinstance(raw_version, bool) or not isinstance(raw_version, int) or raw_version < 1:
+        version = 1
+    else:
+        version = 2 if raw_version >= 2 else 1
+
+    title = _clean_text(raw.get("title"), max_len=160, default="数据分析图表")
+    subtitle = _clean_text(raw.get("subtitle"), max_len=200)
+    source_note = _clean_text(raw.get("source_note"), max_len=240)
+    footnote = _clean_text(raw.get("footnote"), max_len=320)
+    show_data_labels = bool(raw.get("show_data_labels", False))
+    top_ref_lines = _normalize_reference_lines(raw.get("reference_lines"))
+
+    has_v2_features = bool(
+        footnote
+        or show_data_labels
+        or top_ref_lines
+        or raw.get("views") is not None
+        or raw.get("default_view") is not None
+    )
+
+    top_type_raw = raw.get("type") or raw.get("chart_type")
+    top_x_axis = _normalize_x_axis(raw.get("x_axis"), categories_alias=raw.get("categories"))
+    top_y_axis = _normalize_axis(raw.get("y_axis"), label_alias=raw.get("y_label"))
+    top_y_axis_right = _normalize_axis(raw.get("y_axis_right"), label_alias=raw.get("y2_label"))
+
+    # Optional v2 multi-view array
+    raw_views = raw.get("views")
+    normalized_views: list[dict[str, Any]] = []
+    if raw_views is not None:
+        if not isinstance(raw_views, list) or not raw_views:
+            raise ChartSpecError("图表规格 views 必须是非空数组", "invalid_chart_views")
+        if len(raw_views) > CHART_SPEC_MAX_VIEWS:
+            raise ChartSpecError(
+                f"图表视图数量超过上限 ({CHART_SPEC_MAX_VIEWS})",
+                "chart_too_many_views",
+            )
+        seen_ids: set[str] = set()
+        for v_idx, v_raw in enumerate(raw_views):
+            if not isinstance(v_raw, dict):
+                continue
+            vid = _clean_text(v_raw.get("id"), max_len=48, default=f"view_{v_idx + 1}")
+            if vid in seen_ids:
+                vid = f"{vid}_{v_idx + 1}"
+            seen_ids.add(vid)
+            vlabel = _clean_text(v_raw.get("label"), max_len=48, default=vid)
+            vtype = _normalize_chart_type(
+                v_raw.get("type") or v_raw.get("chart_type") or top_type_raw or "line"
+            )
+            vx_axis = _normalize_x_axis(
+                v_raw.get("x_axis"),
+                categories_alias=v_raw.get("categories"),
+            )
+            if not vx_axis["categories"] and top_x_axis["categories"]:
+                vx_axis["categories"] = list(top_x_axis["categories"])
+            if not vx_axis["label"] and top_x_axis["label"]:
+                vx_axis["label"] = top_x_axis["label"]
+
+            vy_axis = _normalize_axis(v_raw.get("y_axis"), label_alias=v_raw.get("y_label"))
+            if not vy_axis["label"] and top_y_axis["label"]:
+                vy_axis["label"] = top_y_axis["label"]
+            if not vy_axis["unit"] and top_y_axis["unit"]:
+                vy_axis["unit"] = top_y_axis["unit"]
+
+            vy_right = _normalize_axis(v_raw.get("y_axis_right"), label_alias=v_raw.get("y2_label"))
+            if not vy_right["label"] and top_y_axis_right["label"]:
+                vy_right["label"] = top_y_axis_right["label"]
+            if not vy_right["unit"] and top_y_axis_right["unit"]:
+                vy_right["unit"] = top_y_axis_right["unit"]
+
+            v_series, v_max_len, v_ser_v2 = _normalize_series_list(
+                v_raw.get("series"),
+                chart_type=vtype,
+            )
+            if v_ser_v2:
+                has_v2_features = True
+            if vtype != "scatter" and not vx_axis["categories"] and v_max_len > 0:
+                vx_axis["categories"] = [str(i + 1) for i in range(v_max_len)]
+
+            v_ref_lines = _normalize_reference_lines(
+                v_raw.get("reference_lines") if "reference_lines" in v_raw else top_ref_lines
+            )
+            v_subtitle = _clean_text(v_raw.get("subtitle"), max_len=200)
+            v_footnote = _clean_text(v_raw.get("footnote"), max_len=320)
+            v_source_note = _clean_text(v_raw.get("source_note"), max_len=240)
+            v_show_labels = (
+                bool(v_raw["show_data_labels"]) if "show_data_labels" in v_raw else show_data_labels
+            )
+
+            view_obj: dict[str, Any] = {
+                "id": vid,
+                "label": vlabel,
+                "type": vtype,
+                "x_axis": vx_axis,
+                "y_axis": vy_axis,
+                "y_axis_right": vy_right,
+                "series": v_series,
+                "reference_lines": v_ref_lines,
+                "show_data_labels": v_show_labels,
+            }
+            if v_subtitle:
+                view_obj["subtitle"] = v_subtitle
+            if v_footnote:
+                view_obj["footnote"] = v_footnote
+            if v_source_note:
+                view_obj["source_note"] = v_source_note
+            normalized_views.append(view_obj)
+
+        if not normalized_views:
+            raise ChartSpecError("图表规格 views 中没有可渲染的有效视图", "invalid_chart_views")
+
+    default_view_id: str | None = None
+    default_view_obj: dict[str, Any] | None = None
+    if normalized_views:
+        requested_default = _clean_text(raw.get("default_view"), max_len=48)
+        for v in normalized_views:
+            if v["id"] == requested_default:
+                default_view_obj = v
+                break
+        if default_view_obj is None:
+            default_view_obj = normalized_views[0]
+        default_view_id = default_view_obj["id"]
+
+    # Normalize top-level series (or backfill from default view when views-only v2 spec omits top-level series)
+    raw_top_series = raw.get("series")
+    if isinstance(raw_top_series, list) and raw_top_series:
+        chart_type = _normalize_chart_type(
+            top_type_raw or (default_view_obj["type"] if default_view_obj else "line")
+        )
+        normalized_series, max_data_len, ser_v2 = _normalize_series_list(
+            raw_top_series,
+            chart_type=chart_type,
+        )
+        if ser_v2:
+            has_v2_features = True
+        if chart_type != "scatter" and not top_x_axis["categories"] and max_data_len > 0:
+            top_x_axis["categories"] = [str(i + 1) for i in range(max_data_len)]
+        effective_ref_lines = top_ref_lines
+    elif default_view_obj is not None:
+        chart_type = default_view_obj["type"]
+        top_x_axis = {
+            "label": default_view_obj["x_axis"]["label"],
+            "categories": list(default_view_obj["x_axis"]["categories"]),
+        }
+        top_y_axis = dict(default_view_obj["y_axis"])
+        top_y_axis_right = dict(default_view_obj["y_axis_right"])
+        normalized_series = list(default_view_obj["series"])
+        effective_ref_lines = list(default_view_obj["reference_lines"])
+        if not subtitle and default_view_obj.get("subtitle"):
+            subtitle = default_view_obj["subtitle"]
+        if not footnote and default_view_obj.get("footnote"):
+            footnote = default_view_obj["footnote"]
+        if not source_note and default_view_obj.get("source_note"):
+            source_note = default_view_obj["source_note"]
+    else:
+        # Validate top-level chart type first to preserve v1 error code ordering (`unsupported_chart_type` before `missing_chart_series`)
+        _normalize_chart_type(top_type_raw or "line")
+        raise ChartSpecError("图表规格缺少有效的 series 数据系列", "missing_chart_series")
+
+    if has_v2_features and version < 2:
+        version = 2
+
+    out: dict[str, Any] = {
         "version": version,
         "type": chart_type,
         "title": title,
         "subtitle": subtitle,
-        "x_axis": x_axis,
-        "y_axis": y_axis,
-        "y_axis_right": y_axis_right,
+        "x_axis": top_x_axis,
+        "y_axis": top_y_axis,
+        "y_axis_right": top_y_axis_right,
         "series": normalized_series,
         "source_note": source_note,
+        "footnote": footnote,
+        "show_data_labels": show_data_labels,
+        "reference_lines": effective_ref_lines,
+    }
+    if normalized_views:
+        out["views"] = normalized_views
+        out["default_view"] = default_view_id
+    return out
+
+
+def resolve_chart_view(
+    spec: dict[str, Any],
+    *,
+    view_id: str | None = None,
+) -> dict[str, Any]:
+    """Resolve the active single-view rendering payload from a normalized v1/v2 chart spec."""
+    views = spec.get("views")
+    if isinstance(views, list) and views:
+        target_id = str(view_id or spec.get("default_view") or "").strip()
+        chosen = None
+        for view in views:
+            if isinstance(view, dict) and view.get("id") == target_id:
+                chosen = view
+                break
+        if chosen is None:
+            chosen = views[0]
+        return {
+            "type": chosen.get("type") or spec.get("type") or "line",
+            "title": spec.get("title") or "数据分析图表",
+            "subtitle": chosen.get("subtitle") or spec.get("subtitle") or "",
+            "source_note": chosen.get("source_note") or spec.get("source_note") or "",
+            "footnote": chosen.get("footnote") or spec.get("footnote") or "",
+            "show_data_labels": bool(
+                chosen.get("show_data_labels", spec.get("show_data_labels", False))
+            ),
+            "x_axis": chosen.get("x_axis") or spec.get("x_axis") or {"label": "", "categories": []},
+            "y_axis": chosen.get("y_axis") or spec.get("y_axis") or {"label": "", "unit": ""},
+            "y_axis_right": chosen.get("y_axis_right")
+            or spec.get("y_axis_right")
+            or {"label": "", "unit": ""},
+            "series": chosen.get("series") or spec.get("series") or [],
+            "reference_lines": (
+                chosen.get("reference_lines")
+                if isinstance(chosen.get("reference_lines"), list)
+                else (spec.get("reference_lines") or [])
+            ),
+            "active_view_id": chosen.get("id"),
+            "active_view_label": chosen.get("label") or chosen.get("id") or "",
+            "view_count": len(views),
+        }
+
+    return {
+        "type": spec.get("type") or "line",
+        "title": spec.get("title") or "数据分析图表",
+        "subtitle": spec.get("subtitle") or "",
+        "source_note": spec.get("source_note") or "",
+        "footnote": spec.get("footnote") or "",
+        "show_data_labels": bool(spec.get("show_data_labels", False)),
+        "x_axis": spec.get("x_axis") or {"label": "", "categories": []},
+        "y_axis": spec.get("y_axis") or {"label": "", "unit": ""},
+        "y_axis_right": spec.get("y_axis_right") or {"label": "", "unit": ""},
+        "series": spec.get("series") or [],
+        "reference_lines": spec.get("reference_lines") or [],
+        "active_view_id": None,
+        "active_view_label": "",
+        "view_count": 1,
     }
 
 
@@ -407,14 +714,86 @@ def _extract_scatter_xy(pt: Any, fallback_x: float) -> tuple[float, float, str] 
     return None
 
 
+def _draw_horizontal_dashed_line(
+    draw: ImageDraw.ImageDraw,
+    x0: float,
+    x1: float,
+    y: float,
+    *,
+    fill: tuple[int, int, int, int],
+    width: int,
+    dash_len: float,
+    gap_len: float,
+) -> None:
+    cur = x0
+    step = dash_len + gap_len
+    while cur < x1:
+        end = min(cur + dash_len, x1)
+        draw.line((cur, y, end, y), fill=fill, width=width)
+        cur += step
+
+
+def _pick_data_label_indices(
+    ser: dict[str, Any],
+    *,
+    n_cats: int,
+    show_data_labels: bool,
+) -> dict[int, str]:
+    """Determine bounded {index: text} data labels for a categorical series."""
+    raw_dl = ser.get("data_labels")
+    data = ser.get("data") or []
+    limit = min(n_cats, len(data))
+    if isinstance(raw_dl, list):
+        out: dict[int, str] = {}
+        for idx in range(min(limit, len(raw_dl))):
+            lbl = raw_dl[idx]
+            if lbl and _extract_numeric_y(data[idx]) is not None:
+                out[idx] = str(lbl)[:24]
+                if len(out) >= 24:
+                    break
+        return out
+
+    enabled = raw_dl is True or (show_data_labels and raw_dl is not False)
+    if not enabled:
+        return {}
+
+    numeric_pts: list[tuple[int, float]] = []
+    for idx in range(limit):
+        yv = _extract_numeric_y(data[idx])
+        if yv is not None:
+            numeric_pts.append((idx, yv))
+    if not numeric_pts:
+        return {}
+
+    if len(numeric_pts) <= 14:
+        return {idx: _format_tick(yv) for idx, yv in numeric_pts}
+
+    # For dense series, label key inflection/boundary points: first, min, max, last
+    first_idx, first_val = numeric_pts[0]
+    last_idx, last_val = numeric_pts[-1]
+    min_idx, min_val = min(numeric_pts, key=lambda item: item[1])
+    max_idx, max_val = max(numeric_pts, key=lambda item: item[1])
+    key_pts: dict[int, str] = {}
+    for idx, yv in (
+        (first_idx, first_val),
+        (min_idx, min_val),
+        (max_idx, max_val),
+        (last_idx, last_val),
+    ):
+        key_pts[idx] = _format_tick(yv)
+    return key_pts
+
+
 def render_chart_png(
     spec_or_raw: dict[str, Any] | bytes | str,
     *,
     width: int = CHART_DEFAULT_WIDTH,
     height: int = CHART_DEFAULT_HEIGHT,
+    view_id: str | None = None,
 ) -> bytes:
-    """Render a validated `.chart.json` spec to crisp high-resolution PNG bytes using Pillow."""
-    spec = parse_chart_spec(spec_or_raw)
+    """Render a validated `.chart.json` v1/v2 spec (or specific view) to crisp HD PNG bytes."""
+    full_spec = parse_chart_spec(spec_or_raw)
+    spec = resolve_chart_view(full_spec, view_id=view_id)
     out_w = max(480, min(2400, int(width)))
     out_h = max(300, min(1600, int(height)))
     scale = 2
@@ -438,6 +817,8 @@ def render_chart_png(
     grid_color = (226, 232, 240, 255)
     axis_color = (148, 163, 184, 255)
     border_color = (226, 232, 240, 255)
+    ref_line_color = (220, 38, 38, 195)
+    pill_bg = (241, 245, 249, 255)
 
     # Outer frame
     draw.rectangle((scale, scale, w - scale - 1, h - scale - 1), outline=border_color, width=scale)
@@ -445,9 +826,28 @@ def render_chart_png(
     pad_x = 36 * scale
     cursor_y = 24 * scale
 
-    # Title
+    # Title (+ subtle active view pill on top-right for multi-view specs)
     draw.text((pad_x, cursor_y), spec["title"], font=font_title, fill=ink_primary)
     _, title_h = _text_size(draw, spec["title"], font_title)
+    if spec.get("view_count", 1) > 1 and spec.get("active_view_label"):
+        v_tag = str(spec["active_view_label"])
+        vw, vh = _text_size(draw, v_tag, font_sub)
+        pill_pad_x = 10 * scale
+        pill_pad_y = 4 * scale
+        rx1 = w - pad_x
+        rx0 = rx1 - vw - pill_pad_x * 2
+        ry0 = cursor_y + max(0, (title_h - vh) // 2 - pill_pad_y)
+        ry1 = ry0 + vh + pill_pad_y * 2
+        draw.rounded_rectangle(
+            (rx0, ry0, rx1, ry1),
+            radius=6 * scale,
+            fill=pill_bg,
+            outline=border_color,
+            width=scale,
+        )
+        draw.text(
+            (rx0 + pill_pad_x, ry0 + pill_pad_y - scale), v_tag, font=font_sub, fill=ink_muted
+        )
     cursor_y += title_h + 6 * scale
 
     # Subtitle
@@ -456,15 +856,19 @@ def render_chart_png(
         _, sub_h = _text_size(draw, spec["subtitle"], font_sub)
         cursor_y += sub_h + 8 * scale
 
-    # Legend (horizontal wrapping)
+    # Legend (horizontal wrapping, with inline v2 `badge` metric suffix)
     series_list = spec["series"]
     leg_x = pad_x
     leg_row_h = 20 * scale
     for idx, ser in enumerate(series_list):
         color = DEFAULT_PALETTE[idx % len(DEFAULT_PALETTE)]
         label = ser["name"] + (f" ({ser['unit']})" if ser.get("unit") else "")
+        badge = str(ser.get("badge") or "").strip()
         tw, th = _text_size(draw, label, font_legend)
-        item_w = 24 * scale + tw + 18 * scale
+        bw = 0
+        if badge:
+            bw, _ = _text_size(draw, badge, font_legend)
+        item_w = 24 * scale + tw + (bw + 8 * scale if badge else 0) + 18 * scale
         if leg_x + item_w > w - pad_x and leg_x > pad_x:
             leg_x = pad_x
             cursor_y += leg_row_h
@@ -491,14 +895,23 @@ def render_chart_png(
                 outline=(*color, 255),
                 width=2 * scale,
             )
-        draw.text(
-            (leg_x + 22 * scale, cy - th // 2 - scale), label, font=font_legend, fill=ink_primary
-        )
+        text_x = leg_x + 22 * scale
+        draw.text((text_x, cy - th // 2 - scale), label, font=font_legend, fill=ink_primary)
+        if badge:
+            draw.text(
+                (text_x + tw + 6 * scale, cy - th // 2 - scale),
+                badge,
+                font=font_legend,
+                fill=(*color, 255),
+            )
         leg_x += item_w
     cursor_y += leg_row_h + 12 * scale
 
-    # Determine axes & margins
-    has_right_axis = any(s.get("axis") == "right" for s in series_list)
+    # Determine axes & margins (include reference line values so thresholds stay visible inside plot)
+    reference_lines: list[dict[str, Any]] = list(spec.get("reference_lines") or [])
+    has_right_axis = any(s.get("axis") == "right" for s in series_list) or any(
+        r.get("axis") == "right" for r in reference_lines
+    )
     left_vals: list[float] = []
     right_vals: list[float] = []
     left_has_bar = False
@@ -515,14 +928,24 @@ def render_chart_png(
             if yv is not None:
                 target.append(yv)
 
+    for ref in reference_lines:
+        r_val = _coerce_finite_float(ref.get("value"))
+        if r_val is None:
+            continue
+        if ref.get("axis") == "right":
+            right_vals.append(r_val)
+        else:
+            left_vals.append(r_val)
+
     y_left_lo, y_left_hi, y_left_ticks = _nice_range(left_vals, include_zero=left_has_bar)
     y_right_lo, y_right_hi, y_right_ticks = (
         _nice_range(right_vals, include_zero=right_has_bar) if has_right_axis else (0.0, 1.0, [])
     )
 
+    footer_text = str(spec.get("footnote") or spec.get("source_note") or "").strip()
     left_margin = 84 * scale
     right_margin = (84 if has_right_axis else 36) * scale
-    footer_h = (34 if spec["source_note"] else 18) * scale
+    footer_h = (34 if footer_text else 18) * scale
     x_axis_h = (46 if spec["x_axis"].get("label") else 32) * scale
 
     plot_left = left_margin
@@ -667,7 +1090,7 @@ def render_chart_png(
                 return plot_left + (cat_idx + 0.5) * slot_w
             return plot_left + (cat_idx / max(1, n_cats - 1)) * plot_w
 
-        # X-axis category ticks (auto-thinned to avoid overlap)
+        # X-axis category ticks (auto-thinned cleanly for dense daily series)
         max_labels = max(2, int(plot_w / (95 * scale)))
         step_x = max(1, math.ceil(n_cats / max_labels))
         for ci in range(0, n_cats, step_x):
@@ -678,6 +1101,8 @@ def render_chart_png(
             tx = max(plot_left, min(plot_right - tw, px - tw / 2))
             draw.text((tx, plot_bottom + 8 * scale), label, font=font_axis, fill=ink_muted)
 
+        show_labels_global = bool(spec.get("show_data_labels", False))
+
         # 1) Draw bar series first (grouped side-by-side)
         if bar_series:
             n_bars = len(bar_series)
@@ -687,6 +1112,9 @@ def render_chart_png(
                 color = DEFAULT_PALETTE[orig_idx % len(DEFAULT_PALETTE)]
                 axis = ser.get("axis", "left")
                 zero_y = max(plot_top, min(plot_bottom, _map_y(0.0, axis)))
+                label_map = _pick_data_label_indices(
+                    ser, n_cats=n_cats, show_data_labels=show_labels_global
+                )
                 for ci in range(min(n_cats, len(ser["data"]))):
                     yv = _extract_numeric_y(ser["data"][ci])
                     if yv is None:
@@ -700,8 +1128,14 @@ def render_chart_png(
                         radius=min(3 * scale, max(1, int(single_w / 4))),
                         fill=(*color, 215),
                     )
+                    lbl = label_map.get(ci)
+                    if lbl:
+                        ltw, lth = _text_size(draw, lbl, font_pt)
+                        lx = max(plot_left, min(plot_right - ltw, cx + single_w / 2 - ltw / 2))
+                        ly = max(plot_top, top_y - lth - 4 * scale)
+                        odraw.text((lx, ly), lbl, font=font_pt, fill=ink_primary)
 
-        # 2) Draw area & line series on top
+        # 2) Draw area & line series on top (fast curve rendering for dense 500-2,500+ daily NAV series)
         for orig_idx, ser in enumerate(series_list):
             if ser["type"] not in {"line", "area"}:
                 continue
@@ -726,8 +1160,11 @@ def render_chart_png(
                     poly = [(seg[0][0], base_y), *seg, (seg[-1][0], base_y)]
                     odraw.polygon(poly, fill=(*color, 46))
                 if len(seg) >= 2:
-                    odraw.line(seg, fill=(*color, 255), width=int(2.5 * scale), joint="curve")
-                # Markers when point count is readable
+                    if len(seg) > 80:
+                        odraw.line(seg, fill=(*color, 255), width=int(2.2 * scale))
+                    else:
+                        odraw.line(seg, fill=(*color, 255), width=int(2.5 * scale), joint="curve")
+                # Markers only when point count is readable (skip for dense series)
                 if n_cats <= 36:
                     mr = 3.5 * scale
                     for px, py in seg:
@@ -737,6 +1174,65 @@ def render_chart_png(
                             outline=(*color, 255),
                             width=2 * scale,
                         )
+
+            label_map = _pick_data_label_indices(
+                ser, n_cats=n_cats, show_data_labels=show_labels_global
+            )
+            for ci, lbl in label_map.items():
+                yv = _extract_numeric_y(ser["data"][ci])
+                if yv is None:
+                    continue
+                px = _cat_x(ci)
+                py = _map_y(yv, axis)
+                ltw, lth = _text_size(draw, lbl, font_pt)
+                lx = max(plot_left + 2 * scale, min(plot_right - ltw - 2 * scale, px - ltw / 2))
+                ly = max(plot_top + 2 * scale, py - lth - 7 * scale)
+                odraw.rounded_rectangle(
+                    (lx - 3 * scale, ly - scale, lx + ltw + 3 * scale, ly + lth + 2 * scale),
+                    radius=3 * scale,
+                    fill=(255, 255, 255, 215),
+                )
+                odraw.text((lx, ly), lbl, font=font_pt, fill=(*color, 255))
+
+    # 3) Draw v2 horizontal reference threshold lines on top so they stay legible
+    for ref in reference_lines:
+        r_val = _coerce_finite_float(ref.get("value"))
+        if r_val is None:
+            continue
+        r_axis = str(ref.get("axis") or "left")
+        py = _map_y(r_val, r_axis)
+        if py < plot_top - 2 * scale or py > plot_bottom + 2 * scale:
+            continue
+        if ref.get("style") == "solid":
+            odraw.line(
+                (plot_left, py, plot_right, py),
+                fill=ref_line_color,
+                width=int(1.6 * scale),
+            )
+        else:
+            _draw_horizontal_dashed_line(
+                odraw,
+                plot_left,
+                plot_right,
+                py,
+                fill=ref_line_color,
+                width=int(1.6 * scale),
+                dash_len=8.0 * scale,
+                gap_len=5.0 * scale,
+            )
+        r_label = str(ref.get("label") or "").strip()
+        if r_label:
+            rtw, rth = _text_size(draw, r_label, font_pt)
+            rx = max(plot_left + 6 * scale, plot_right - rtw - 8 * scale)
+            ry = max(plot_top + 2 * scale, py - rth - 5 * scale)
+            odraw.rounded_rectangle(
+                (rx - 4 * scale, ry - 2 * scale, rx + rtw + 4 * scale, ry + rth + 2 * scale),
+                radius=3 * scale,
+                fill=(255, 255, 255, 230),
+                outline=(220, 38, 38, 90),
+                width=scale,
+            )
+            odraw.text((rx, ry), r_label, font=font_pt, fill=ref_line_color)
 
     # X-axis title
     x_label = spec["x_axis"].get("label") or ""
@@ -749,11 +1245,11 @@ def render_chart_png(
             fill=ink_muted,
         )
 
-    # Source footnote
-    if spec["source_note"]:
+    # Footnote / source_note
+    if footer_text:
         draw.text(
             (pad_x, h - footer_h + 6 * scale),
-            spec["source_note"],
+            footer_text,
             font=font_foot,
             fill=ink_muted,
         )

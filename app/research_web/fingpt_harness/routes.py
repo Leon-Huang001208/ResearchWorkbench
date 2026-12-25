@@ -957,27 +957,93 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
+    @api.get("/api/research/fingpt-harness/sessions/{sid}/file-preview")
+    async def preview_file_by_query(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        path: Annotated[
+            str,
+            Query(
+                min_length=1,
+                max_length=512,
+                description="会话工作区内的相对文件路径",
+            ),
+        ],
+        request: Request,
+        sheet: Annotated[
+            str | None,
+            Query(
+                max_length=120,
+                description="Excel 工作簿的指定工作表名（可选，默认首表）",
+            ),
+        ] = None,
+        max_rows: Annotated[
+            int,
+            Query(
+                ge=1,
+                le=500,
+                description="CSV/Excel 表格预览返回的最大数据行数",
+            ),
+        ] = 200,
+        max_cols: Annotated[
+            int,
+            Query(
+                ge=1,
+                le=100,
+                description="CSV/Excel 表格预览返回的最大列数",
+            ),
+        ] = 50,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return orch.structured_preview(
+                sid,
+                path,
+                sheet=sheet,
+                max_rows=max_rows,
+                max_cols=max_cols,
+            )
+        except StoreError as exc:
+            return _error_response(exc)
+
     # IMPORTANT: `/preview` route MUST precede the catch-all `/files/{rel_path:path}` route!
     @api.get("/api/research/fingpt-harness/sessions/{sid}/files/{rel_path:path}/preview")
     async def preview_file_structured(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
         rel_path: Annotated[str, Path(description="会话工作区内的相对文件路径")],
         request: Request,
-        sheet: str | None = Query(
-            default=None,
-            max_length=120,
-            description="Excel 工作簿的指定工作表名（可选，默认首表）",
-        ),
-        max_rows: int = Query(
-            default=200,
-            ge=1,
-            le=500,
-            description="CSV/Excel 表格预览返回的最大数据行数",
-        ),
+        sheet: Annotated[
+            str | None,
+            Query(
+                max_length=120,
+                description="Excel 工作簿的指定工作表名（可选，默认首表）",
+            ),
+        ] = None,
+        max_rows: Annotated[
+            int,
+            Query(
+                ge=1,
+                le=500,
+                description="CSV/Excel 表格预览返回的最大数据行数",
+            ),
+        ] = 200,
+        max_cols: Annotated[
+            int,
+            Query(
+                ge=1,
+                le=100,
+                description="CSV/Excel 表格预览返回的最大列数",
+            ),
+        ] = 50,
     ):
         try:
             orch = _guard_and_orchestrator(request)
-            return orch.structured_preview(sid, rel_path, sheet=sheet, max_rows=max_rows)
+            return orch.structured_preview(
+                sid,
+                rel_path,
+                sheet=sheet,
+                max_rows=max_rows,
+                max_cols=max_cols,
+            )
         except StoreError as exc:
             return _error_response(exc)
 
