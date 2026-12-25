@@ -556,3 +556,49 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* AI Autonomous Onboarding Workspace (R1 / R2 / R19) — 100% design-token compliant */
+.rwb-onb-root {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.rwb-onb-layout {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.rwb-onb-task-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rwb-onb-gate-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rwb-onb-gate-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  min-width: 0;
+}
+
+.rwb-onb-check-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text);
+  cursor: pointer;
+}

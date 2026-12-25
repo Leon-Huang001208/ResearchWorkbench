@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "FinGPT V3-M3 补齐 DeepSeek Harness (dsh) 思考档位发现（off/low/high/max，默认 high）与 Cordis --patch YAML 真实透传，重构会话概览为两段极简布局（按需显示完成通知、归档/专题回归左侧历史栏菜单、紧凑总耗时与 Token 缩写），升级对话流与研究空间为平滑「⌄ 滚动到底部」胶囊并增加溢出感知上下边缘渐变淡出，并合入主线 PR #638（P3 执行治理）同步 CI 分片至 360。",
+  "summary": "FinGPT V3-M3 补齐 DeepSeek Harness (dsh) 思考档位发现（off/low/high/max，默认 high）与 Cordis --patch YAML 真实透传，重构会话概览为两段极简布局（按需显示完成通知、归档/专题回归左侧历史栏菜单、紧凑总耗时与 Token 缩写），升级对话流与研究空间为平滑「⌄ 滚动到底部」胶囊并增加溢出感知上下边缘渐变淡出，并合入最新主线 PR #638（P3 执行治理）与 PR #639（P3 AI 自主数据源接入）同步 CI 分片至 361。",
   "reason": "对外入口仍保持 ./setup-web.sh、setup-web.cmd 与 rwb web start/doctor，未新增外部依赖、HTTP 路由或改变仓库顶层定位，详细说明已在 docs/research-web-ai-qa.md 与 docs/research-web-ui.md 同步，README 无需改动。"
 }

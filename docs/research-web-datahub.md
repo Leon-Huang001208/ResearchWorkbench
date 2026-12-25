@@ -1025,3 +1025,12 @@ Host 使用 `datahub.corroboration.compare_daily(primary, reference, target_peri
 - **R11 工具双主版本与影响分析（`tool_versioning.py`）**：支持 `v1`/`v2` 主版本并行路由、弃用/日落元数据与下游报告/策略/工作流破坏性变更迁移清单生成。
 - **R16 统一逻辑清单与 30/90/365 天存储预测（`version_manifest.py`）**：对账 SQLite、Catalog 与 DuckDB/Parquet 快照生成 SHA-256 逻辑清单并检出跨库漂移；线性/EWMA 预测触发阈值时自动发出 `auto_pause_low_tier` 暂停 B/C 而保护 S/A。
 - **R17 跨域 DAG 规划、干跑预估、Singleflight 与 12 资源调度（`query_scheduler.py`）**：跨域拓扑 DAG 分波、零副作用干跑成本预估、按租户/权限隔离的并发单飞合并，以及 12 资源 `interactive > scheduled > backfill` 抗饥饿年龄提权与合同配额硬上限。回归见 `tests/research_web/test_p3_storage_sched_compat.py`。
+
+## AI 自主数据源接入与维护引擎（R1 / R2 / R19）
+
+`app/research_web/datahub/onboarding/` 提供自包含的 AI 自主数据源接入引擎（零新增依赖、零 `core.contracts.*` 顶层导入、严格惰性 SQLite 初始化）：
+
+- `discovery_triage.py`：候选来源发现、能力查重增益与许可/费用/存储/再分发权利自动分诊（`auto_proceed` / `partial_pause_decision_queue` / `blocked`，严禁自动接纳付费、受限或未知许可源，合并重复待决事项）。
+- `doc_mapping.py`：带精确出处（`doc_url`/`section`/`extracted_at`/`excerpt_hash`）的文档解析、外部文档提示注入中和、候选语义映射与金标样本等价性核验（含 100x/10000x 单位量级错配检测）。
+- `admission.py` & `drift_monitor.py`：按 `reuse -> declarative_config -> adapter -> hot_pluggable_plugin` 规划最小实现层级，执行 L1–L4 分层准入门（通过 L4 立即参与适用场景自动选源且不设强制观察期，不改长期默认源），并持续监测结构破坏、缺失字段、空值/延迟/量级漂移。
+- `workspace.py` & `onboarding_routes.py`：挂载于 `/api/research/datahub/onboarding/*` 的可断点恢复工作区，所有写操作强制 `X-Research-User-Action: ?1` 与 `<= 64 KiB` 限制；晋升长期默认源须显式用户批准（含审批人与理由），未经批准或自动晋升一律返回 `403`/`409`。回归见 `tests/research_web/test_p3_ai_onboarding.py`。

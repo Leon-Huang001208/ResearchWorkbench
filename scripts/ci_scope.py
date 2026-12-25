@@ -270,6 +270,10 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_event_datahub_bridge.py",
         "tests/research_web/test_event_api.py",
     ),
+    "app/research_web/datahub/onboarding_routes.py": (
+        "tests/research_web/test_p3_ai_onboarding.py",
+        "tests/research_web/test_api_parameter_docs.py",
+    ),
     "app/research_web/fingpt_retirement.py": (
         "tests/research_web/test_fingpt_retirement.py",
         "tests/research_web/test_fingpt_identity.py",
