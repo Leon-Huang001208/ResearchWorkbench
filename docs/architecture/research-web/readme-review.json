@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "合入 Phase P2 R8 DataHub 八模块统一管理中心前端组件（ui_frontend/src/datahub-center/ 与 styles/datahub-center.css）并挂载至设置页数据源视图，复用既有 DataHub/LocalStore/Warehouse 路由，未改变公开安装脚本、启动命令与依赖锁文件。",
+  "summary": "合入 Phase P2 R8 DataHub 八模块统一管理中心前端组件（ui_frontend/src/datahub-center/ 与 styles/datahub-center.css）并挂载至设置页数据源视图，复用既有 DataHub/LocalStore/Warehouse 路由，保留已合入的 PR #632 管理中心改动，未改变公开安装脚本、启动命令与依赖锁文件。",
   "reason": "本批仅新增 React 前端管理中心视图、设计令牌样式及 Node 契约回归测试，无新依赖、无新运行节点、无公开安装入口变化，README 无需改动。"
 }
