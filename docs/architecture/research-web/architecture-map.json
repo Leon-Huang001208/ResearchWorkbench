@@ -71,6 +71,7 @@
         "tests/research_web/test_mcp_facade_lifecycle.py",
         "tests/research_web/test_mcp_facade_config.py",
         "tests/research_web/test_mcp_facade_datahub.py",
+        "tests/research_web/test_mcp_facade_harness.py",
         "tests/research_web/test_mcp_harness_pit_tools.py"
       ]
     },
@@ -343,6 +344,7 @@
         "tests/research_web/test_intel.py",
         "tests/research_web/test_hot_session_recovery.py",
         "tests/research_web/test_claw_projects.py",
+        "tests/research_web/test_navigation.py",
         "tests/research_web/test_aihot.py",
         "tests/research_web/test_market_service.py",
         "tests/research_web/test_market_financial_calendar.py",
@@ -1275,6 +1277,7 @@
         "app/research_web/event_studies/",
         "app/research_web/analytics_drawdown.py",
         "app/research_web/analytics_history.py",
+        "app/research_web/analytics_roe.py",
         "app/research_web/analytics_comparison.py",
         "app/research_web/analytics_factors.py",
         "app/research_web/analytics_impact.py",
@@ -1305,6 +1308,7 @@
       ],
       "tests": [
         "tests/research_web/test_event_api.py",
+        "tests/research_web/test_datahub_financial_time_contract.py",
         "tests/research_web/test_event_datahub_bridge.py",
         "tests/research_web/test_event_studies.py",
         "tests/research_web/test_event_studies_events.py",

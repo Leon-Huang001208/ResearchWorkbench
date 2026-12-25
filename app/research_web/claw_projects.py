@@ -4,6 +4,7 @@ import copy
 import hashlib
 import mimetypes
 import os
+import re
 import time
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
@@ -48,6 +49,50 @@ class ClawProjects:
             raise StoreError("研究项目不存在", "project_not_found", 404)
         return dict(self._projects()[project_id])
 
+    def _visible(self, sid):
+        from .project_tasks import ProjectTasks
+
+        try:
+            ProjectTasks(self.research).session(sid)
+        except StoreError as exc:
+            if exc.status >= 500:
+                raise
+            log.warning("project_member_unavailable", code=exc.code)
+            return False
+        return True
+
+    def _check_reference(self, source, file_id):
+        from .project_tasks import ProjectTasks
+
+        project_id = source.get("project_id", "default")
+        seen = set()
+        while True:
+            key = (source["id"], file_id)
+            refs = source.get("file_references", {})
+            if key in seen or not isinstance(refs, dict):
+                raise StoreError("引用来源无法确认", "reference_unavailable", 409)
+            seen.add(key)
+            if file_id not in refs and not re.fullmatch(
+                r"inputs/reference-[0-9a-f]{32}\.[^/]+", source["files"].get(file_id, "")
+            ):
+                return
+            ref = refs.get(file_id)
+            if (
+                not isinstance(ref, dict)
+                or ref.get("id") != file_id
+                or not isinstance(ref.get("source_session_id"), str)
+                or not isinstance(ref.get("source_file_id"), str)
+            ):
+                raise StoreError("引用来源无法确认", "reference_unavailable", 409)
+            source = ProjectTasks(self.research).session(ref["source_session_id"])
+            file_id = ref["source_file_id"]
+            if (
+                source["mode"] != self.mode
+                or source.get("project_id", "default") != project_id
+                or file_id not in source["files"]
+            ):
+                raise StoreError("引用来源已变化", "reference_unavailable", 409)
+
     def members(self, project_id):
         self.get(project_id)
         return [
@@ -56,6 +101,7 @@ class ClawProjects:
             if row.get("mode") == self.mode
             and row.get("deleted_at") is None
             and row.get("project_id", "default") == project_id
+            and self._visible(row["id"])
         ]
 
     def list(self):
@@ -146,6 +192,13 @@ class ClawProjects:
         for row in members:
             origin = {"session_id": row["id"], "session_title": row["title"]}
             for item in self.store.files(row["id"]):
+                try:
+                    self._check_reference(row, item["id"])
+                except StoreError as exc:
+                    if exc.status >= 500:
+                        raise
+                    log.warning("project_reference_unavailable", code=exc.code)
+                    continue
                 stream, _ = self.store.open_file(row["id"], item["id"])
                 with stream:
                     digest = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -170,7 +223,10 @@ class ClawProjects:
         }
 
     def reference(self, target_sid, source_sid, file_id, expected_sha256):
-        target, source = self.store.session(target_sid), self.store.session(source_sid)
+        from .project_tasks import ProjectTasks
+
+        tasks = ProjectTasks(self.research)
+        target, source = tasks.session(target_sid), tasks.session(source_sid)
         project_id = target.get("project_id", "default")
         if (
             source["mode"] != self.mode
@@ -192,6 +248,7 @@ class ClawProjects:
             )
         if source_file_identifier(source, source["files"].get(file_id, "")):
             raise StoreError("网页材料必须保持原来源身份交接", "dossier_evidence_alias_denied", 403)
+        self._check_reference(source, file_id)
         stream, source_name = self.store.open_file(source_sid, file_id)
         suffix = Path(source_name).suffix.lower()
         if suffix not in REFERENCE_EXTENSIONS:

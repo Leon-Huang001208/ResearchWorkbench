@@ -2948,10 +2948,18 @@ class ResearchService(ModelProfilesMixin):
         row = self.capabilities.row(cid)
         from .capabilities.pack_relocation import PACK_IDS
 
-        if cid in PACK_IDS and row.get("runtime_binding", {}).get("status") == "blocked":
-            scope.update(status="unverified", admitted=False)
-            scope["missing"].append({"code": row["runtime_binding"]["code"]})
         record = row["versions"].get(str(row["version"]))
+        members = {cid: row}
+        for binding in (record or row.get("draft") or {}).get("bindings", []):
+            if binding["id"] not in members:
+                child = self.capabilities.row(binding["id"])
+                if child["version"] == binding["version"] and child["status"] == "enabled":
+                    members[binding["id"]] = child
+        for key, member in members.items():
+            runtime = member.get("runtime_binding", {})
+            if key in PACK_IDS and runtime.get("status") == "blocked":
+                scope.update(status="unverified", admitted=False)
+                scope["missing"].append({"code": runtime["code"]})
         verified = self._model_tools_verified(sid)
         scope["model_tools"] = "verified" if verified else "unverified"
         if (
@@ -2969,7 +2977,11 @@ class ResearchService(ModelProfilesMixin):
             if scope["status"] != "unavailable":
                 scope.update(status="unverified", admitted=False)
             scope["missing"].append({"code": "model_tool_capability_unverified"})
-        if self.plugins.manages_capability(cid) and not self.plugins.capability_authorized(cid):
+        if any(
+            self.plugins.manages_capability(key) and not self.plugins.capability_authorized(key)
+            for key in members
+        ):
+            log.warning("capability_readiness_plugin_revoked", capability_id=cid)
             scope.update(status="unavailable", admitted=False)
             scope["missing"].append({"code": "plugin_approval_revoked"})
         return scope

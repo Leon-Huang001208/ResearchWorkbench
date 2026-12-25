@@ -1,14 +1,12 @@
 # Research Workbench 架构总览
 
-## 研究实验与报告交接
+## 项目访问、研究实验与报告交接
 
-指标目录校验版本单位，策略锁定实验，报告交接经网关回环复核主管理员与观察池，账号观测只读；见[接口清单](architecture/research-web/04-api.md)。
+项目聚合与附件转引复查会话权限，Harness 复核委托令牌，工作流准入覆盖绑定技能；Analytics 复用 `core.roe_history.calculate_roe` 冻结选版输入供同范围滚动 ROE 回放。指标目录校验单位，策略锁定实验，报告交接经回环复核主管理员与观察池，账号观测只读；见[接口清单](architecture/research-web/04-api.md)。
 
 ## 跟踪异常、情报主张与日程证据
 
-[管理中心](research-web-system-impact.md)由网关读取已运行的个人租户。租户在当前跟踪定义及授权范围内筛选快照，网关复核会话和角色后仅投影获准字段。管理员的技术诊断独立加载。
-
-[主张写入](../app/research_web/logic/discovery-claims.md)沿用当前账号写锁，先提交 Logic SQLite，再关联 Discovery 待办。两步之间中断时，原请求通过权限和版本复核后可补写关联。[日程](research-web-datahub.md)按来源区分采集与解析时间，两者均不能证明事实已发布。
+[管理中心](research-web-system-impact.md)由网关读运行中个人租户并仅投影授权字段，技术诊断独立加载。[主张写入](../app/research_web/logic/discovery-claims.md)持写锁先写 Logic SQLite 再关联 Discovery 待办，中断可经权限与版本复核补写；[日程](research-web-datahub.md)区分采集与解析时间，均不证明已发布。
 
 ## 策略模块四席位重构 Phase 1A/2/3（2026-12-22）
 
