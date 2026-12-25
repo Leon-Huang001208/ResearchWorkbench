@@ -38,6 +38,15 @@ export function contrastInkForHex(bgHex: string): string {
   return luma < 142 ? '#f4f4f5' : '#111114';
 }
 
+export function shouldDeferFgToThemeText(fgHex: string): boolean {
+  const r = parseInt(fgHex.slice(1, 3), 16);
+  const g = parseInt(fgHex.slice(3, 5), 16);
+  const b = parseInt(fgHex.slice(5, 7), 16);
+  const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+  const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+  return (luma < 96 && chroma < 28) || (luma > 210 && chroma < 28);
+}
+
 function formatByteSize(bytes?: number | null): string {
   if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '';
   if (bytes < 1024) return `${bytes} B`;
@@ -345,7 +354,7 @@ export function FinGPTSpreadsheetViewer({
                         if (bgHex) {
                           cellStyle.backgroundColor = bgHex;
                           cellStyle.color = fgHex || contrastInkForHex(bgHex);
-                        } else if (fgHex) {
+                        } else if (fgHex && !shouldDeferFgToThemeText(fgHex)) {
                           cellStyle.color = fgHex;
                         }
                         if (cell.bold) cellStyle.fontWeight = 600;
