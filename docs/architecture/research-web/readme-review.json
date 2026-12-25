@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "新增账号内双源日频签发宿主（DailyHost）与 Host 侧证据授权包装（protect_evidence），在 ResearchService 与 AutomationService 接入可选 daily_readiness_resolver 与参考事实修订摘要重查；项目可见性、个人连接与工作流准入增加授权复核，Analytics 增加滚动 ROE 回放。",
-  "reason": "沿用既有公开安装入口（./setup-web.sh、setup-web.cmd）、账号存储与 Automation 调度接口，上述复核沿用已有权限，ROE 仅接收调用方选定的合并报表，不新增外部依赖、公共路由或启动步骤，README 无需改动。"
+  "summary": "补齐历史事实双时点选版（RecordedFacts）、历史证据授权回归及知识库普通会话撤权/同步状态/停用文档防重放校验，并与已合入的 DailyHost、protect_evidence 及仓库读写复核保持一致；项目可见性、个人连接与工作流准入增加授权复核，Analytics 增加滚动 ROE 回放。",
+  "reason": "沿用既有公开安装入口（./setup-web.sh、setup-web.cmd）、知识库接口、账号存储与内部数据读取契约，上述复核沿用已有权限，ROE 仅接收调用方选定的合并报表，不新增外部依赖、公共路由或启动步骤，README 无需改动。"
 }
