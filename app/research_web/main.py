@@ -1632,6 +1632,9 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             raise StoreError("上传目录非法")
         if len(files) > 20:
             raise StoreError("每次最多上传 20 个文件")
+        from .report_workflow_routes import upload_principal
+
+        uploader = upload_principal(request)
         saved = set()
         for upload in files:
             name = Path(upload.filename or "").name
@@ -1646,6 +1649,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
                 raise StoreError("不支持的附件格式")
             safe_name = re.sub(r"[^\w.\-\u4e00-\u9fff]", "_", name)[:160]
             path = root / f"{uuid4().hex[:12]}-{safe_name}"
+            digest = hashlib.sha256()
             size = 0
             try:
                 with path.open("xb") as output:
@@ -1655,6 +1659,16 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
                         if size > 30 * 1024 * 1024:
                             raise StoreError("单文件超过 30 MB")
                         output.write(chunk)
+                        digest.update(chunk)
+                if uploader and uploader == upload_principal(request):
+                    relative = "inputs/" + path.name
+                    fid = hashlib.sha256(relative.encode()).hexdigest()[:24]
+                    row.setdefault("upload_receipts", {})[fid] = {
+                        "session_id": sid,
+                        "path": relative,
+                        "sha256": digest.hexdigest(),
+                        "principal": uploader,
+                    }
                 saved.add(path.name)
             except Exception:
                 path.unlink(missing_ok=True)
@@ -1706,7 +1720,9 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
                 raise StoreError("本轮报告尚未完成交付核验", "qa_report_unverified", 409)
             if (detail.get("research_quality") or {}).get("status") == "invalid":
                 raise StoreError("报告完整性检查未通过，暂不能交付", "research_report_invalid", 409)
-        stream, name = svc(request).store.open_file(sid, fid)
+        from .report_workflow_routes import open_session_file
+
+        stream, name = open_session_file(request, service, sid, fid, relative, action)
         if relative.startswith("outputs/report-versions/"):
             from .research_quality_service import archive_digest
 
@@ -1744,6 +1760,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             media_type=media_type,
             headers={
                 **({HEADER: VERSION} if readonly else {}),
+                "Cache-Control": "private, no-store",
                 "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'",
                 "X-Content-Type-Options": "nosniff",
                 "Content-Disposition": f"{'attachment' if action == 'download' else 'inline'}; filename*=utf-8''{quote(name)}",

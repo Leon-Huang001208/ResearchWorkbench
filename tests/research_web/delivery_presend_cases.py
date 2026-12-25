@@ -151,3 +151,51 @@ class DeliveryPresendCases:
             json.dumps(live.plan_target, sort_keys=True).encode()
         ).hexdigest()
         assert run() == "blocked"
+
+    def test_prepared_bytes_and_original_receipt(self, case, tmp_path):
+        import time
+        from types import SimpleNamespace
+
+        from app.research_web.report_workflows import ReportWorkflowService
+        from app.research_web.report_workflows.delivery_presend import prepare_pdf
+        from app.research_web.report_workflows.delivery_tracking import approve, track
+
+        _, live, dest, event = case
+        now = time.time()
+        live.scope.update(
+            members=["recipient"],
+            sources={"source": "allow"},
+            license_digest="f" * 64,
+            required="delivered",
+            expires_at=now + 3600,
+        )
+        live.scope["manifest"].update(principal="sender", approved_at=now - 2)
+        approval = approve(live.scope, now - 1)
+        manager = SimpleNamespace(catalog=ReportWorkflowService(tmp_path))
+        original = b"%PDF-1.7\nfixture"
+
+        def prepare(read, resolve=lambda: live, attempt_id=None):
+            return prepare_pdf(
+                manager,
+                approval,
+                event,
+                "approved.pdf",
+                attempt_id=attempt_id,
+                resolve=resolve,
+                read=read,
+            )
+
+        copies = iter([original, bytes(bytearray(original))])
+        state, data = prepare(lambda: next(copies))
+        assert state == "ready" and data is original and next(copies, None) is None
+        copies = iter([original, b"%PDF-new"])
+        assert prepare(lambda: next(copies)) == ("blocked", None)
+        snapshots = iter([live, live, replace(live, authorized=False)])
+        assert prepare(lambda: original, lambda: next(snapshots)) == ("blocked", None)
+        dest.update(
+            status="accepted",
+            attempts=[{"id": "old", "status": "accepted", "started_at": now, "finished_at": now}],
+        )
+        result = track(approval, live.scope, live.execution, "E", time.time())
+        assert result["evidence"] == "accepted" and not result["complete"]
+        assert prepare(lambda: original, attempt_id="old") == ("verify", None)

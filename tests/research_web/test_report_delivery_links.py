@@ -276,3 +276,337 @@ class TestDeliveryPresend(DeliveryPresendCases):
 
 class TestDeliveryTracking(DeliveryTrackingCases):
     """Track each target without disclosing other recipients."""
+
+
+class TestCorrectionLinks:
+    """Controlled PDF link sealing, minor-notice reading, and concurrent revocation."""
+
+    delivery = DeliveryAccessCases.delivery
+
+    @staticmethod
+    def _client_for(d, shown):
+        from fastapi import FastAPI
+        from fastapi.responses import JSONResponse
+        from fastapi.testclient import TestClient
+
+        from app.research_web import report_workflow_routes as routes
+        from app.research_web.store import StoreError
+
+        app = FastAPI()
+        app.include_router(routes.router)
+        app.state.research = d.manager.runtime.service
+        app.state.delivery_session_valid = lambda *_: True
+        app.state.report_principal_resolver = lambda *_: {"principal_id": "reader"}
+        app.state.delivery_retention_resolver = d.links.resolve
+        app.state.delivery_notice_sequence = lambda req, actor, key: shown.get((actor, key), 0)
+
+        @app.exception_handler(StoreError)
+        async def fail(req, e):
+            return JSONResponse({"code": e.code}, status_code=e.status)
+
+        return TestClient(app)
+
+    @staticmethod
+    def _minor(w, run_id, rev, event, n):
+        return w.review_window(
+            run_id, rev, event, impact="minor", basis="format", expected_sequence=n
+        )
+
+    @staticmethod
+    def _consts():
+        from tests.research_web.delivery_access_cases import NAME, PDF, RUN, grant
+
+        rev = hashlib.sha256(PDF).hexdigest()
+        url = f"/api/research/report-runs/{RUN}/artifacts/{NAME}"
+        return NAME, PDF, RUN, grant, rev, url, "X-RWB-Delivery-Link"
+
+    def test_concurrent_read(self, delivery, monkeypatch):
+        from concurrent.futures import ThreadPoolExecutor
+
+        from app.research_web.report_workflows import collaboration_acl as acl
+        from app.research_web.report_workflows import weekly_quality
+        from app.research_web.report_workflows.delivery_window import CorrectionWindows
+
+        _, pdf, run_id, grant, rev, url, header = self._consts()
+        for change in ("seal", "revoke", "notice"):
+            d = delivery
+            w = CorrectionWindows(d.manager, lambda *_: "reviewer")
+            gid = grant(d)
+            key = d.links.issue(run_id, gid, "reader", d.deadline)
+            _, seq = w.open_window(run_id, rev, f"first-{change}", basis="changed")
+            assert self._minor(w, run_id, rev, f"first-{change}", seq) == ("notice", seq + 1)
+            target_seq = seq + 1
+            shown = {}
+            client = self._client_for(d, shown)
+            headers = {header: key}
+            assert (
+                client.get(f"{url}?shown_sequence={target_seq}", headers=headers).status_code == 403
+            )
+            shown["reader", key] = target_seq
+            assert client.get(url, headers=headers).content == pdf
+            original = weekly_quality._read
+            completed = []
+
+            def change_state(ch=change, g=gid, ctx=d, win=w, state=shown, done=completed):
+                if ch == "revoke":
+                    acl.revoke_share_grant(run_id, g, acl.RevokeShareGrantRequest(), ctx.request)
+                elif ch == "seal":
+                    win.open_window(run_id, rev, f"second-{ch}", basis="changed")
+                else:
+                    state.clear()
+                done.append(ch)
+
+            with ThreadPoolExecutor(max_workers=1) as pool:
+
+                def read(*a, _orig=original, _pool=pool, _fn=change_state, **kw):
+                    body = _orig(*a, **kw)
+                    _pool.submit(_fn).result(timeout=5)
+                    return body
+
+                monkeypatch.setattr(weekly_quality, "_read", read)
+                response = client.get(url + "/preview", headers=headers)
+                monkeypatch.setattr(weekly_quality, "_read", original)
+                assert completed == [change]
+                assert response.status_code == 403 and pdf not in response.content
+            if change == "seal":
+                _, cur = w.review_window(
+                    run_id,
+                    rev,
+                    f"second-{change}",
+                    impact="minor",
+                    basis="ok",
+                    expected_sequence=target_seq + 1,
+                )
+                assert cur == target_seq + 2
+
+    def test_protected_without_live_link(self, delivery):
+        from app.research_web.report_workflows.delivery_window import CorrectionWindows
+
+        _, pdf, run_id, grant, rev, url, _ = self._consts()
+        d = delivery
+        c = d.manager.catalog
+        key = d.links.issue(run_id, grant(d), "reader", d.deadline)
+        CorrectionWindows(d.manager, lambda *_: "reviewer").open_window(
+            run_id, rev, "first", basis="changed"
+        )
+        with c._exclusive():
+            c.data["delivery_links"].pop(key)
+            c._save()
+        client = self._client_for(d, {})
+        for suffix in ("", "/preview", "?preview=true"):
+            response = client.get(url + suffix)
+            assert response.status_code == 403 and pdf not in response.content
+
+    def test_protected_before_link_issued(self, delivery):
+        from app.research_web.report_workflows.delivery_window import CorrectionWindows
+
+        _, pdf, run_id, _, rev, url, _ = self._consts()
+        d = delivery
+        CorrectionWindows(d.manager, lambda *_: "reviewer").open_window(
+            run_id, rev, "first", basis="changed"
+        )
+        client = self._client_for(d, {})
+        for suffix in ("", "/preview", "?preview=true"):
+            response = client.get(url + suffix)
+            assert response.status_code == 403 and pdf not in response.content
+
+    def test_multi_pdf(self, delivery):
+        import pytest
+
+        from app.research_web.report_workflows import WorkflowError
+        from app.research_web.report_workflows.delivery_window import CorrectionWindows
+
+        name, pdf, run_id, grant, rev, url, header = self._consts()
+        d = delivery
+        c = d.manager.catalog
+        w = CorrectionWindows(d.manager, lambda *_: "reviewer")
+        second = pdf + b" appendix"
+        digest = hashlib.sha256(second).hexdigest()
+        d.path.with_name("other.pdf").write_bytes(second)
+        with c._exclusive():
+            row = c.data["runs"][run_id]
+            files = row["artifacts"] + [{"name": "other.pdf", "sha256": digest}]
+            row.update(artifacts=files, external_finalization_binding={"artifacts": files})
+            c._save()
+        key = d.links.issue(run_id, grant(d), "reader", d.deadline)
+        other = d.links.issue(run_id, grant(d, filename="other.pdf"), "reader", d.deadline)
+        w.open_window(run_id, rev, "first", basis="changed")
+        with pytest.raises(WorkflowError):
+            d.links.download(other, "reader")
+        assert self._minor(w, run_id, rev, "first", 1) == ("notice", 2)
+        w.open_window(run_id, digest, "second", basis="changed")
+        with pytest.raises(WorkflowError):
+            d.links.download(key, "reader", shown_sequence=2)
+        assert self._minor(w, run_id, digest, "second", 3) == ("notice", 4)
+        client = self._client_for(d, {("reader", key): 4})
+        assert client.get(url, headers={header: key}).content == pdf
+        assert (
+            client.get(url.replace(name, "other.pdf"), headers={header: other}).status_code == 403
+        )
+        assert d.links.download(other, "reader", shown_sequence=4) == second
+
+    def test_changed_finalization(self, delivery):
+        import pytest
+
+        from app.research_web.report_workflows import WorkflowError
+        from app.research_web.report_workflows.delivery_window import (
+            CorrectionWindows,
+            window_state,
+        )
+
+        name, pdf, run_id, grant, rev, _, _ = self._consts()
+        d = delivery
+        c = d.manager.catalog
+        key = d.links.issue(run_id, grant(d), "reader", d.deadline)
+        w = CorrectionWindows(d.manager, lambda *_: "reviewer")
+        w.open_window(run_id, rev, "first", basis="changed")
+        self._minor(w, run_id, rev, "first", 1)
+        data = pdf + b"changed"
+        d.path.write_bytes(data)
+        digest = hashlib.sha256(data).hexdigest()
+        with c._exclusive():
+            files = [{"name": name, "sha256": digest}]
+            c.data["runs"][run_id].update(
+                artifacts=files,
+                external_finalization_binding={"artifacts": files, "approval": "changed"},
+            )
+            c._save()
+            assert window_state(c, run_id, digest) == ("sealed", 2)
+        with pytest.raises(WorkflowError):
+            d.links.download(key, "reader", shown_sequence=2)
+        with pytest.raises(WorkflowError):
+            d.links.issue(run_id, grant(d), "reader", d.deadline)
+
+    def test_new_run(self, delivery):
+        from copy import deepcopy
+
+        from app.research_web.report_workflows import collaboration_acl as acl
+        from app.research_web.report_workflows.delivery_window import CorrectionWindows
+
+        name, pdf, run_id, grant, rev, url, header = self._consts()
+        d = delivery
+        c = d.manager.catalog
+        new = "b" * 32
+        data = pdf + b" changed"
+        f = c.root / "runs" / new / "outputs" / name
+        f.parent.mkdir(parents=True)
+        f.write_bytes(data)
+        with c._exclusive():
+            row = deepcopy(c.data["runs"][run_id])
+            files = [{"name": name, "sha256": hashlib.sha256(data).hexdigest()}]
+            row.update(
+                id=new,
+                revision_of=run_id,
+                editor={"source": run_id},
+                trigger="correction_revision",
+                artifacts=files,
+                external_finalization_binding={"artifacts": files},
+            )
+            c.data["runs"][new] = row
+            c._save()
+        gid = grant(d)
+        old = d.links.issue(run_id, gid, "reader", d.deadline)
+        CorrectionWindows(d.manager, lambda *_: "reviewer").open_window(
+            run_id, rev, "first", basis="changed"
+        )
+        body = acl.CreateShareGrantRequest(
+            principal_type="user",
+            principal_id="reader",
+            filename=name,
+            actions=["read", "download"],
+        )
+        fresh = d.links.issue(
+            new, acl.create_share_grant(new, body, d.request)["grant"]["id"], "reader", d.deadline
+        )
+        client = self._client_for(d, {})
+        new_url = url.replace(run_id, new)
+        assert client.get(new_url, headers={header: old}).status_code == 403
+        assert client.get(url, headers={header: fresh}).status_code == 403
+        acl.revoke_share_grant(run_id, gid, acl.RevokeShareGrantRequest(), d.request)
+        assert client.get(new_url, headers={header: fresh}).content == data
+        assert client.get(url, headers={header: old}).status_code == 403
+
+    def test_http_revoke_same_loop(self, delivery, monkeypatch):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        from app.research_web.report_workflows import weekly_quality
+
+        _, pdf, run_id, grant, _, url, header = self._consts()
+        for suffix in ("", "/preview"):
+            d = delivery
+            gid = grant(d)
+            key = d.links.issue(run_id, gid, "reader", d.deadline)
+            started = Event()
+            committed = Event()
+            original = weekly_quality._read
+
+            def read(*args, _orig=original, _started=started, _committed=committed, **kwargs):
+                data = _orig(*args, **kwargs)
+                _started.set()
+                assert _committed.wait(4), "revoke request delayed by PDF read"
+                return data
+
+            monkeypatch.setattr(weekly_quality, "_read", read)
+            with self._client_for(d, {}) as client, ThreadPoolExecutor(max_workers=1) as pool:
+                pending = pool.submit(client.get, url + suffix, headers={header: key})
+                assert started.wait(4)
+                try:
+                    response = client.post(
+                        f"/api/research/report-runs/{run_id}/shares/{gid}/revoke", json={}
+                    )
+                    assert (
+                        response.status_code == 200
+                        and response.json()["grant"]["status"] == "revoked"
+                    )
+                finally:
+                    committed.set()
+                result = pending.result(timeout=5)
+                monkeypatch.setattr(weekly_quality, "_read", original)
+                assert result.status_code == 403 and pdf not in result.content
+
+    def test_no_window_reissue(self, delivery):
+        import pytest
+
+        from app.research_web.report_workflows import WorkflowError
+        from app.research_web.report_workflows.delivery_window import window_state
+
+        name, pdf, run_id, grant, _, _, _ = self._consts()
+        d = delivery
+        key = d.links.issue(run_id, grant(d), "reader", d.deadline)
+        c = d.manager.catalog
+        data = pdf + b" updated"
+        d.path.write_bytes(data)
+        digest = hashlib.sha256(data).hexdigest()
+        with c._exclusive():
+            c.data["delivery_links"].pop(key)
+            files = [{"name": name, "sha256": digest}]
+            c.data["runs"][run_id].update(
+                artifacts=files,
+                external_finalization_binding={"artifacts": files, "approval": "new"},
+            )
+            c._save()
+        gid = grant(d)
+        with pytest.raises(WorkflowError):
+            d.links.issue(run_id, gid, "reader", d.deadline)
+        with c._exclusive():
+            assert window_state(c, run_id, digest) == ("sealed", 0)
+
+    def test_notice_session(self, delivery):
+        from app.research_web.report_workflows.delivery_window import CorrectionWindows
+
+        _, pdf, run_id, grant, rev, url, header = self._consts()
+        d = delivery
+        key = d.links.issue(run_id, grant(d), "reader", d.deadline)
+        w = CorrectionWindows(d.manager, lambda *_: "reviewer")
+        w.open_window(run_id, rev, "first", basis="changed")
+        self._minor(w, run_id, rev, "first", 1)
+        client = self._client_for(d, {})
+        session = ["one"]
+        shown = {("one", "reader", key): 2}
+        client.app.state.delivery_notice_sequence = lambda req, actor, k: shown.get(
+            (session[0], actor, k), 0
+        )
+        assert client.get(url, headers={header: key}).content == pdf
+        session[0] = "two"
+        assert client.get(url, headers={header: key}).status_code == 403

@@ -324,6 +324,7 @@ class ResearchService(ModelProfilesMixin):
         mcp_keyring_backend=None,
         runtime_manager=None,
         delivery_keyring_backend=None,
+        report_authority=None,
         auto_probe_on_start: bool = False,
         market_store_bridge=None,
         local_reader=None,
@@ -466,11 +467,15 @@ class ResearchService(ModelProfilesMixin):
             from .datahub.daily_host import daily_provider
 
             readiness_provider = daily_provider(daily_readiness_resolver)
+        from .automation.correction_window import production_window
+
         self.automations = AutomationService(
             store,
             research=self,
             channel_store=self.delivery_channels,
             readiness_provider=readiness_provider,
+            require_report_window=True,
+            correction_window=production_window(store, self.report_workflows, report_authority),
             dispatcher=DeliveryDispatcher(transport=DeliveryTransport(self.delivery_channels)),
         )
         from .event_timeline.scheduler import CollectionScheduler

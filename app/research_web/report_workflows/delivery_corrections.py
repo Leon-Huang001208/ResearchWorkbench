@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from core.observability import get_logger
 
+from .delivery_tracking import track
 from .models import WorkflowError
 
 log = get_logger(__name__)
@@ -61,6 +62,36 @@ class Replacement(_Row):
     completed: bool = False
 
 
+class ReplacementExecution(_Row):
+    approval: dict
+    scope: dict
+    execution: dict
+    automatic: bool = False
+
+
+def _execution_action(item, new, target_id, expected_id, now):
+    if item is None:
+        return "verify"
+    scope = item.scope
+    review = track(item.approval, scope, item.execution, expected_id, now)
+    if review["state"] != "unchanged":
+        return review["state"]
+    manifest = scope["manifest"]
+    if (
+        scope["account"] != new.account
+        or scope["target_id"] != target_id
+        or manifest["run_id"] != new.run_id
+        or manifest["approval_digest"] != new.approval_digest
+        or manifest.get("period") not in (None, new.period)
+    ):
+        return "blocked"
+    if review["complete"]:
+        return "completed"
+    if review["action"] == "retry_original":
+        return "retry_original" if item.automatic else "manual"
+    return "verify"
+
+
 def _copy_state(row):
     if row.medium == "link" and row.downloaded is False:
         return "未记录下载，其他副本无法核实"
@@ -71,11 +102,28 @@ def _copy_state(row):
     return "外部副本无法确认撤回"
 
 
-def correction_plan(before: dict, after: dict, history: list[dict], decisions: dict) -> dict:
+def correction_plan(
+    before: dict,
+    after: dict,
+    history: list[dict],
+    decisions: dict,
+    *,
+    executions: dict | None = None,
+    execution_ids: dict[str, str] | None = None,
+    now: float | None = None,
+) -> dict:
     """Inputs must be server-filtered to one current principal and one report series."""
     if not isinstance(history, list) or not isinstance(decisions, dict):
         raise WorkflowError("更正记录无法核验", "correction_invalid", 409)
+    if (executions is not None or execution_ids is not None) and (
+        not isinstance(executions, dict)
+        or not isinstance(execution_ids, dict)
+        or now is None
+        or decisions
+    ):
+        raise WorkflowError("新版执行证据必须独立核验", "correction_invalid", 409)
     try:
+        runs = {k: ReplacementExecution.model_validate(v) for k, v in (executions or {}).items()}
         old = Version.model_validate(before)
         new = Version.model_validate(after)
         rows = [Exposure.model_validate(row) for row in history]
@@ -106,7 +154,11 @@ def correction_plan(before: dict, after: dict, history: list[dict], decisions: d
             continue
         check = checks.get(row.target_id)
         action = "reapproval"
-        if check and (check.account, check.target_id, check.run_id, check.approval_digest) == (
+        if executions is not None and execution_ids is not None:
+            action = _execution_action(
+                runs.get(row.target_id), new, row.target_id, execution_ids.get(row.target_id), now
+            )
+        elif check and (check.account, check.target_id, check.run_id, check.approval_digest) == (
             new.account,
             row.target_id,
             new.run_id,
@@ -123,7 +175,7 @@ def correction_plan(before: dict, after: dict, history: list[dict], decisions: d
                 action = "unavailable"
             elif row.evidence in ("unknown", "sending") and row.downloaded is not True:
                 action = "verify"
-        if row.group_id and action not in ("completed", "eligible"):
+        if row.group_id and action not in ("completed", "eligible", "retry_original"):
             paused.add(row.group_id)
         affected.append(
             {
@@ -136,7 +188,7 @@ def correction_plan(before: dict, after: dict, history: list[dict], decisions: d
             }
         )
     for item in affected:
-        if item["action"] == "eligible" and item["group_id"] in paused:
+        if item["action"] in ("eligible", "retry_original") and item["group_id"] in paused:
             item["action"] = "paused"
     return {
         "before": old.run_id,
