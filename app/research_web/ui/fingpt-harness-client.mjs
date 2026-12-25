@@ -15,6 +15,44 @@ export const BUILTIN_TO_EXTERNAL_TOOLTIP = '过渡内置会话与外置不互通
 export const EXTERNAL_HARNESS_GROUP_LABEL = '外置 Harness';
 export const BUILTIN_LEGACY_GROUP_LABEL = '过渡内置 · 即将下线';
 
+export const CROSS_REVIEW_PERSPECTIVES = Object.freeze([
+  { id: 'data_audit', label: '数据口径与数字核验' },
+  { id: 'red_team', label: '反方质疑与逻辑漏洞' },
+  { id: 'comprehensive', label: '综合独立复核' },
+]);
+
+export function crossReviewPerspectiveLabel(perspective) {
+  const key = safeText(perspective).trim().toLowerCase();
+  const matched = CROSS_REVIEW_PERSPECTIVES.find((p) => p.id === key);
+  return matched ? matched.label : '综合独立复核';
+}
+
+export function normalizeCollaborationPayload(collaboration, mode = 'agent') {
+  if (!collaboration || typeof collaboration !== 'object') return undefined;
+  if (collaboration.enabled !== true) return undefined;
+  if (mode && safeText(mode).trim().toLowerCase() !== 'agent') return undefined;
+  const seen = new Set();
+  const workers = [];
+  for (const raw of asArray(collaboration.workers)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const harnessId = safeText(raw.harness_id ?? raw.harnessId).trim();
+    if (!harnessId || seen.has(harnessId)) continue;
+    seen.add(harnessId);
+    const model = safeText(raw.model ?? raw.model_id ?? raw.modelId).trim();
+    const effort = safeText(raw.reasoning_effort ?? raw.reasoningEffort).trim();
+    const role = safeText(raw.role).trim();
+    workers.push({
+      harness_id: harnessId,
+      ...(model ? { model } : {}),
+      ...(effort ? { reasoning_effort: effort } : {}),
+      ...(role ? { role } : {}),
+    });
+    if (workers.length >= 2) break;
+  }
+  if (!workers.length) return undefined;
+  return { enabled: true, workers };
+}
+
 export function cleanHarnessDisplayName(name) {
   const raw = safeText(name).trim();
   if (!raw) return '';
@@ -1245,13 +1283,91 @@ export function applyHarnessEvent(detail, eventType, payload) {
       const cur = next.messages[idx];
       next.messages[idx] = { ...cur, text: safeText(cur.text || cur.content) + chunk, streaming: true };
     } else {
+      const turnRecord = turnId ? next.turns.find((t) => (t.turn_id || t.id) === turnId) : null;
       next.messages.push({
         id: `assistant-${turnId || next.messages.length + 1}`,
         turn_id: turnId,
         role: 'assistant',
         text: chunk,
         streaming: true,
+        ...(turnRecord?.turn_kind ? { turn_kind: turnRecord.turn_kind } : {}),
+        ...(turnRecord?.cross_review_meta ? { cross_review_meta: turnRecord.cross_review_meta } : {}),
+        ...(turnRecord?.collaboration_meta ? { collaboration_meta: turnRecord.collaboration_meta } : {}),
       });
+    }
+    return next;
+  }
+
+  if (eventType === 'collab_plan' || eventType === 'collab_branch_status' || eventType === 'collab_synthesis') {
+    const turnId = safeText(payload.turn_id || next.active_turn_id);
+    const ensureCollabTurn = () => {
+      if (!turnId) return -1;
+      const existingIdx = next.turns.findIndex((t) => (t.turn_id || t.id) === turnId);
+      if (existingIdx >= 0) return existingIdx;
+      next.turns.push({
+        turn_id: turnId,
+        turn_kind: 'collaboration',
+        status: 'running',
+        collaboration_meta: { enabled: true, stage: 'plan', branches: [] },
+      });
+      return next.turns.length - 1;
+    };
+    const tIdx = ensureCollabTurn();
+    if (tIdx >= 0) {
+      const curTurn = next.turns[tIdx];
+      const prevCollab =
+        curTurn.collaboration_meta && typeof curTurn.collaboration_meta === 'object'
+          ? { ...curTurn.collaboration_meta, branches: [...asArray(curTurn.collaboration_meta.branches)] }
+          : { enabled: true, stage: 'plan', branches: [] };
+      if (eventType === 'collab_plan') {
+        prevCollab.enabled = true;
+        prevCollab.stage = safeText(payload.stage || 'plan');
+        if (payload.lead && typeof payload.lead === 'object') prevCollab.lead = { ...(prevCollab.lead || {}), ...payload.lead };
+        if (Array.isArray(payload.branches)) prevCollab.branches = [...payload.branches];
+      } else if (eventType === 'collab_branch_status') {
+        prevCollab.enabled = true;
+        prevCollab.stage = safeText(payload.stage || prevCollab.stage || 'workers');
+        const branch = payload.branch && typeof payload.branch === 'object' ? payload.branch : payload;
+        const bId = safeText(branch.collab_branch_id || branch.collabBranchId);
+        if (bId) {
+          const bIdx = prevCollab.branches.findIndex(
+            (b) => safeText(b?.collab_branch_id || b?.collabBranchId) === bId,
+          );
+          if (bIdx >= 0) prevCollab.branches[bIdx] = { ...prevCollab.branches[bIdx], ...branch };
+          else prevCollab.branches.push(branch);
+        }
+      } else if (eventType === 'collab_synthesis') {
+        prevCollab.enabled = true;
+        prevCollab.stage = safeText(payload.stage || 'synthesis');
+        prevCollab.synthesis_status = safeText(payload.status || 'running');
+        if (Array.isArray(payload.failed_branches)) prevCollab.failed_branches = [...payload.failed_branches];
+        if (payload.lead_elapsed_ms !== undefined || payload.lead_usage !== undefined || payload.status) {
+          prevCollab.lead = {
+            ...(prevCollab.lead || {}),
+            ...(payload.status ? { status: payload.status } : {}),
+            ...(payload.lead_elapsed_ms !== undefined ? { elapsed_ms: payload.lead_elapsed_ms } : {}),
+            ...(payload.lead_usage !== undefined ? { usage: payload.lead_usage } : {}),
+          };
+        }
+      }
+      next.turns[tIdx] = {
+        ...curTurn,
+        turn_kind: 'collaboration',
+        collaboration_meta: prevCollab,
+      };
+      const mIdx = next.messages.findIndex((m) => m.role === 'assistant' && m.turn_id === turnId);
+      if (mIdx >= 0) {
+        next.messages[mIdx] = {
+          ...next.messages[mIdx],
+          turn_kind: 'collaboration',
+          collaboration_meta: prevCollab,
+          turn_meta: {
+            ...(next.messages[mIdx].turn_meta || {}),
+            turn_kind: 'collaboration',
+            collaboration_meta: prevCollab,
+          },
+        };
+      }
     }
     return next;
   }
@@ -1315,17 +1431,37 @@ export function applyHarnessEvent(detail, eventType, payload) {
     const turnId = safeText(meta.turn_id || payload.turn_id || next.active_turn_id);
     const isTerminal = eventType === 'turn_end' || eventType === 'done' || eventType === 'cancelled';
     if (turnId) {
-      const tIdx = next.turns.findIndex((t) => t.turn_id === turnId);
-      if (tIdx >= 0) next.turns[tIdx] = { ...next.turns[tIdx], ...meta };
-      else next.turns.push({ ...meta, turn_id: turnId });
+      const tIdx = next.turns.findIndex((t) => (t.turn_id || t.id) === turnId);
+      const mergedTurnMeta = {
+        ...meta,
+        ...(payload.turn_kind ? { turn_kind: payload.turn_kind } : {}),
+        ...(payload.cross_review_meta ? { cross_review_meta: payload.cross_review_meta } : {}),
+        ...(payload.collaboration_meta ? { collaboration_meta: payload.collaboration_meta } : {}),
+      };
+      if (tIdx >= 0) next.turns[tIdx] = { ...next.turns[tIdx], ...mergedTurnMeta };
+      else next.turns.push({ ...mergedTurnMeta, turn_id: turnId });
 
       const mIdx = next.messages.findIndex((m) => m.role === 'assistant' && m.turn_id === turnId);
       if (mIdx >= 0) {
         next.messages[mIdx] = {
           ...next.messages[mIdx],
-          turn_meta: { ...(next.messages[mIdx].turn_meta || {}), ...meta },
+          ...(mergedTurnMeta.turn_kind ? { turn_kind: mergedTurnMeta.turn_kind } : {}),
+          ...(mergedTurnMeta.cross_review_meta ? { cross_review_meta: mergedTurnMeta.cross_review_meta } : {}),
+          ...(mergedTurnMeta.collaboration_meta ? { collaboration_meta: mergedTurnMeta.collaboration_meta } : {}),
+          turn_meta: { ...(next.messages[mIdx].turn_meta || {}), ...mergedTurnMeta },
           streaming: isTerminal ? false : next.messages[mIdx].streaming,
         };
+      } else if (!isTerminal && mergedTurnMeta.turn_kind === 'cross_review') {
+        next.messages.push({
+          id: `assistant-${turnId}`,
+          turn_id: turnId,
+          role: 'assistant',
+          text: '',
+          streaming: true,
+          turn_kind: 'cross_review',
+          ...(mergedTurnMeta.cross_review_meta ? { cross_review_meta: mergedTurnMeta.cross_review_meta } : {}),
+          turn_meta: mergedTurnMeta,
+        });
       }
     }
     if (isTerminal) {
@@ -1367,6 +1503,10 @@ function projectSingleSource(raw, index) {
     channel: sourceKindLabel(sourceKind),
     turnId: raw.turn_id || undefined,
     visitCount,
+    ...(raw.collab_branch_id || raw.collabBranchId ? { collabBranchId: safeText(raw.collab_branch_id || raw.collabBranchId) } : {}),
+    ...(raw.agent_label || raw.agentLabel ? { agentLabel: cleanHarnessDisplayName(raw.agent_label || raw.agentLabel) } : {}),
+    ...(raw.harness_id || raw.harnessId ? { harnessId: safeText(raw.harness_id || raw.harnessId) } : {}),
+    ...(raw.model_id || raw.modelId ? { modelId: safeText(raw.model_id || raw.modelId) } : {}),
   };
 }
 
@@ -1515,6 +1655,10 @@ function projectSingleStep(raw, index) {
     sourceIds: asArray(raw.source_ids).map(String),
     ms: typeof raw.duration_ms === 'number' ? raw.duration_ms : undefined,
     turnId: raw.turn_id || undefined,
+    ...(raw.collab_branch_id || raw.collabBranchId ? { collabBranchId: safeText(raw.collab_branch_id || raw.collabBranchId) } : {}),
+    ...(raw.agent_label || raw.agentLabel ? { agentLabel: cleanHarnessDisplayName(raw.agent_label || raw.agentLabel) } : {}),
+    ...(raw.harness_id || raw.harnessId ? { harnessId: safeText(raw.harness_id || raw.harnessId) } : {}),
+    ...(raw.model_id || raw.modelId ? { modelId: safeText(raw.model_id || raw.modelId) } : {}),
   };
 }
 
@@ -1533,7 +1677,7 @@ function projectTimelineItem(raw, index, fallbackTurnId = '') {
     rawType ||
     (kind === 'narration'
       ? 'narration'
-      : kind === 'compaction' || kind === 'handoff' || kind === 'steer'
+      : kind === 'compaction' || kind === 'handoff' || kind === 'steer' || kind === 'collab_plan' || kind === 'collab_synthesis'
         ? 'system_milestone'
         : kind === 'final_answer'
           ? 'final_answer'
@@ -1570,6 +1714,10 @@ function projectTimelineItem(raw, index, fallbackTurnId = '') {
         ? raw.durationMs
         : undefined,
     createdAt: safeText(raw.created_at || raw.createdAt || '') || undefined,
+    ...(raw.collab_branch_id || raw.collabBranchId ? { collabBranchId: safeText(raw.collab_branch_id || raw.collabBranchId) } : {}),
+    ...(raw.agent_label || raw.agentLabel ? { agentLabel: cleanHarnessDisplayName(raw.agent_label || raw.agentLabel) } : {}),
+    ...(raw.harness_id || raw.harnessId ? { harnessId: safeText(raw.harness_id || raw.harnessId) } : {}),
+    ...(raw.model_id || raw.modelId ? { modelId: safeText(raw.model_id || raw.modelId) } : {}),
   };
 }
 
@@ -1622,32 +1770,132 @@ function projectMountedCapabilities(raw, detail) {
   };
 }
 
+function projectTokenUsage(rawUsage) {
+  if (!rawUsage || typeof rawUsage !== 'object') return null;
+  return {
+    inputTokens: typeof rawUsage.input_tokens === 'number' ? rawUsage.input_tokens : typeof rawUsage.inputTokens === 'number' ? rawUsage.inputTokens : null,
+    outputTokens: typeof rawUsage.output_tokens === 'number' ? rawUsage.output_tokens : typeof rawUsage.outputTokens === 'number' ? rawUsage.outputTokens : null,
+    cacheReadTokens: typeof rawUsage.cache_read_tokens === 'number' ? rawUsage.cache_read_tokens : typeof rawUsage.cacheReadTokens === 'number' ? rawUsage.cacheReadTokens : null,
+    totalTokens: typeof rawUsage.total_tokens === 'number' ? rawUsage.total_tokens : typeof rawUsage.totalTokens === 'number' ? rawUsage.totalTokens : null,
+  };
+}
+
+function projectCrossReviewMeta(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const reviewerHarnessId = safeText(raw.reviewer_harness_id ?? raw.reviewerHarnessId).trim();
+  const perspective = safeText(raw.perspective || 'comprehensive').trim() || 'comprehensive';
+  const rawTargetName = safeText(raw.target_harness_name ?? raw.targetHarnessName ?? raw.target_harness_id ?? raw.targetHarnessId);
+  const rawReviewerName = safeText(raw.reviewer_harness_name ?? raw.reviewerHarnessName ?? reviewerHarnessId);
+  return {
+    targetTurnId: safeText(raw.target_turn_id ?? raw.targetTurnId) || undefined,
+    targetHarnessId: safeText(raw.target_harness_id ?? raw.targetHarnessId) || undefined,
+    targetHarnessName: cleanHarnessDisplayName(rawTargetName) || rawTargetName || undefined,
+    targetModel: safeText(raw.target_model ?? raw.targetModel) || undefined,
+    reviewerHarnessId,
+    reviewerHarnessName: cleanHarnessDisplayName(rawReviewerName) || rawReviewerName || undefined,
+    reviewerModel: safeText(raw.reviewer_model ?? raw.reviewerModel) || undefined,
+    perspective,
+    perspectiveLabel: safeText(raw.perspective_label ?? raw.perspectiveLabel) || crossReviewPerspectiveLabel(perspective),
+    instructions: safeText(raw.instructions) || undefined,
+  };
+}
+
+function projectCollabBranch(raw, index = 0) {
+  if (!raw || typeof raw !== 'object') return null;
+  const harnessId = safeText(raw.harness_id ?? raw.harnessId).trim();
+  const rawHarnessName = safeText(raw.harness_name ?? raw.harnessName ?? harnessId);
+  const cleanName = cleanHarnessDisplayName(rawHarnessName) || rawHarnessName;
+  const elapsedRaw = raw.elapsed_ms ?? raw.elapsedMs ?? raw.duration_ms ?? raw.durationMs;
+  return {
+    collabBranchId: safeText(raw.collab_branch_id ?? raw.collabBranchId ?? `branch-${index + 1}`),
+    agentLabel: cleanHarnessDisplayName(raw.agent_label ?? raw.agentLabel) || cleanName || undefined,
+    role: safeText(raw.role) || undefined,
+    taskTitle: safeText(raw.task_title ?? raw.taskTitle) || undefined,
+    harnessId,
+    harnessName: cleanName || undefined,
+    modelId: safeText(raw.model_id ?? raw.modelId ?? raw.model) || undefined,
+    status: safeText(raw.status || 'pending').toLowerCase(),
+    elapsedMs: typeof elapsedRaw === 'number' && Number.isFinite(elapsedRaw) ? elapsedRaw : null,
+    usage: projectTokenUsage(raw.usage ?? raw.token_usage ?? raw.tokenUsage),
+    error: safeText(raw.error) || undefined,
+    artifactDir: safeText(raw.artifact_dir ?? raw.artifactDir) || undefined,
+    artifactPaths: asArray(raw.artifact_paths ?? raw.artifactPaths).map((p) => safeText(p)).filter(Boolean),
+    summaryExcerpt: safeText(raw.summary_excerpt ?? raw.summaryExcerpt) || undefined,
+  };
+}
+
+function projectCollaborationMeta(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const rawLead = raw.lead && typeof raw.lead === 'object' ? raw.lead : null;
+  const leadElapsed = rawLead ? (rawLead.elapsed_ms ?? rawLead.elapsedMs ?? rawLead.duration_ms) : undefined;
+  const rawLeadName = rawLead ? safeText(rawLead.harness_name ?? rawLead.harnessName ?? rawLead.harness_id ?? rawLead.harnessId) : '';
+  const branches = asArray(raw.branches).map(projectCollabBranch).filter(Boolean);
+  return {
+    enabled: raw.enabled !== false,
+    stage: safeText(raw.stage || 'plan') || undefined,
+    ...(rawLead
+      ? {
+          lead: {
+            harnessId: safeText(rawLead.harness_id ?? rawLead.harnessId) || undefined,
+            harnessName: cleanHarnessDisplayName(rawLeadName) || rawLeadName || undefined,
+            modelId: safeText(rawLead.model_id ?? rawLead.modelId ?? rawLead.model) || undefined,
+            status: safeText(rawLead.status) || undefined,
+            elapsedMs: typeof leadElapsed === 'number' && Number.isFinite(leadElapsed) ? leadElapsed : null,
+            usage: projectTokenUsage(rawLead.usage ?? rawLead.token_usage ?? rawLead.tokenUsage),
+          },
+        }
+      : {}),
+    branches,
+    synthesisStatus: safeText(raw.synthesis_status ?? raw.synthesisStatus) || undefined,
+    failedBranches: asArray(raw.failed_branches ?? raw.failedBranches).map((id) => safeText(id)).filter(Boolean),
+  };
+}
+
 function projectTurnMeta(raw, fallbackDetail) {
   if (!raw || typeof raw !== 'object') return undefined;
-  const usage = raw.token_usage && typeof raw.token_usage === 'object' ? raw.token_usage : null;
-  const rawHarnessName = safeText(raw.harness_name || fallbackDetail?.harness_name || raw.harness_id || '');
+  const usage = raw.token_usage ?? raw.tokenUsage ?? null;
+  const crossReviewMeta = projectCrossReviewMeta(raw.cross_review_meta ?? raw.crossReviewMeta);
+  const collaborationMeta = projectCollaborationMeta(raw.collaboration_meta ?? raw.collaborationMeta);
+  const turnKind =
+    safeText(raw.turn_kind ?? raw.turnKind).trim() ||
+    (crossReviewMeta ? 'cross_review' : collaborationMeta?.enabled ? 'collaboration' : 'standard');
+  const rawHarnessName = safeText(
+    (turnKind === 'cross_review' ? crossReviewMeta?.reviewerHarnessName : '') ||
+      raw.harness_name ||
+      fallbackDetail?.harness_name ||
+      raw.harness_id ||
+      '',
+  );
+  const durationRaw = raw.duration_ms ?? raw.durationMs ?? raw.elapsed_ms ?? raw.elapsedMs;
   return {
-    turnId: safeText(raw.turn_id || ''),
-    harnessId: safeText(raw.harness_id || fallbackDetail?.harness_id || ''),
+    turnId: safeText(raw.turn_id || raw.turnId || ''),
+    turnKind,
+    harnessId: safeText(
+      (turnKind === 'cross_review' ? crossReviewMeta?.reviewerHarnessId : '') ||
+        raw.harness_id ||
+        raw.harnessId ||
+        fallbackDetail?.harness_id ||
+        '',
+    ),
     harnessName: cleanHarnessDisplayName(rawHarnessName) || rawHarnessName,
-    model: safeText(raw.model || fallbackDetail?.model || ''),
-    reasoningEffort: safeText(raw.reasoning_effort || fallbackDetail?.reasoning_effort || ''),
+    model: safeText(
+      (turnKind === 'cross_review' ? crossReviewMeta?.reviewerModel : '') ||
+        raw.model ||
+        fallbackDetail?.model ||
+        '',
+    ),
+    reasoningEffort: safeText(raw.reasoning_effort || raw.reasoningEffort || fallbackDetail?.reasoning_effort || ''),
     transportUsed: safeText(raw.transport_used || raw.transportUsed || '').toLowerCase(),
     mode: safeText(raw.mode || fallbackDetail?.mode || ''),
     status: safeText(raw.status || ''),
-    resumedNative: Boolean(raw.resumed_native),
-    handoffApplied: Boolean(raw.handoff_applied),
-    durationMs: typeof raw.duration_ms === 'number' && Number.isFinite(raw.duration_ms) ? raw.duration_ms : null,
-    startedAt: safeText(raw.started_at || raw.created_at || '') || undefined,
-    completedAt: safeText(raw.completed_at || raw.finished_at || raw.updated_at || '') || undefined,
-    tokenUsage: usage
-      ? {
-          inputTokens: typeof usage.input_tokens === 'number' ? usage.input_tokens : null,
-          outputTokens: typeof usage.output_tokens === 'number' ? usage.output_tokens : null,
-          cacheReadTokens: typeof usage.cache_read_tokens === 'number' ? usage.cache_read_tokens : null,
-          totalTokens: typeof usage.total_tokens === 'number' ? usage.total_tokens : null,
-        }
-      : null,
+    resumedNative: Boolean(raw.resumed_native ?? raw.resumedNative),
+    handoffApplied: Boolean(raw.handoff_applied ?? raw.handoffApplied),
+    durationMs: typeof durationRaw === 'number' && Number.isFinite(durationRaw) ? durationRaw : null,
+    startedAt: safeText(raw.started_at || raw.startedAt || raw.created_at || '') || undefined,
+    completedAt: safeText(raw.completed_at || raw.completedAt || raw.finished_at || raw.updated_at || '') || undefined,
+    tokenUsage: projectTokenUsage(usage),
+    ...(crossReviewMeta ? { crossReviewMeta } : {}),
+    ...(collaborationMeta ? { collaborationMeta } : {}),
   };
 }
 
@@ -1680,6 +1928,10 @@ function projectWorkspaceFileItem(f) {
     sha256: safeText(f.sha256 || ''),
     title: safeText(f.title || f.name || f.path),
     ...(lineage ? { lineage } : {}),
+    ...(f.collab_branch_id || f.collabBranchId ? { collabBranchId: safeText(f.collab_branch_id || f.collabBranchId) } : {}),
+    ...(f.agent_label || f.agentLabel ? { agentLabel: cleanHarnessDisplayName(f.agent_label || f.agentLabel) } : {}),
+    ...(f.harness_id || f.harnessId ? { harnessId: safeText(f.harness_id || f.harnessId) } : {}),
+    ...(f.model_id || f.modelId ? { modelId: safeText(f.model_id || f.modelId) } : {}),
   };
 }
 
@@ -1868,11 +2120,13 @@ export function projectHarnessSession(detail, answerFeedback) {
       )
     : projectQualitySummary(detail.quality_summary, allSources);
 
+  const rawTurnById = new Map();
   const turnMetaById = new Map();
   const turnTimelineById = new Map();
   for (const t of asArray(detail.turns)) {
     const id = safeText(t.turn_id || t.id);
     if (!id) continue;
+    rawTurnById.set(id, t);
     turnMetaById.set(id, projectTurnMeta(t, detail));
     if (Array.isArray(t.timeline) && t.timeline.length) {
       turnTimelineById.set(
@@ -1935,18 +2189,29 @@ export function projectHarnessSession(detail, answerFeedback) {
     const text = safeText(msg.text ?? msg.content);
     const msgTurnId = safeText(msg.turn_id || (role === 'user' ? `t-${i + 1}` : activeTurnId));
     if (role === 'user') activeTurnId = msgTurnId;
-    const round = getOrCreateRound(msgTurnId, msg.turn_meta);
+    const mergedRawMeta =
+      role === 'assistant'
+        ? {
+            ...(rawTurnById.get(msgTurnId) || {}),
+            ...(msg.turn_meta && typeof msg.turn_meta === 'object' ? msg.turn_meta : {}),
+            ...(msg.turn_kind ? { turn_kind: msg.turn_kind } : {}),
+            ...(msg.cross_review_meta ? { cross_review_meta: msg.cross_review_meta } : {}),
+            ...(msg.collaboration_meta ? { collaboration_meta: msg.collaboration_meta } : {}),
+          }
+        : msg.turn_meta;
+    const round = getOrCreateRound(msgTurnId, mergedRawMeta);
     if (role === 'user' && !round.question) {
       round.question = text;
     }
     if (role === 'assistant') {
       round.answer = text;
-      if (msg.turn_meta) {
-        round.turnMeta = projectTurnMeta(msg.turn_meta, detail);
+      if (mergedRawMeta && Object.keys(mergedRawMeta).length > 0) {
+        round.turnMeta = projectTurnMeta(mergedRawMeta, detail);
         if (round.turnMeta?.status) round.status = round.turnMeta.status;
       }
     }
     const id = safeText(msg.id || `${role}-${i + 1}`);
+    const turnKind = role === 'assistant' ? (round.turnMeta?.turnKind || safeText(msg.turn_kind || 'standard')) : undefined;
     messages.push({
       id,
       seq: i + 1,
@@ -1956,6 +2221,9 @@ export function projectHarnessSession(detail, answerFeedback) {
       feedback: answerFeedback?.get?.(id),
       turn: round,
       turnMeta: role === 'assistant' ? round.turnMeta : undefined,
+      ...(turnKind ? { turnKind } : {}),
+      ...(role === 'assistant' && round.turnMeta?.crossReviewMeta ? { crossReviewMeta: round.turnMeta.crossReviewMeta } : {}),
+      ...(role === 'assistant' && round.turnMeta?.collaborationMeta ? { collaborationMeta: round.turnMeta.collaborationMeta } : {}),
     });
   }
 
@@ -2776,6 +3044,14 @@ export function createFingptM3Client(apiBase = '/api/research/fingpt-harness', f
     resumeStream(sessionId, opts = {}) {
       return connectResumableHarnessStream(sessionId, { ...opts, apiBase: base, fetcher });
     },
+
+    startCrossReviewStream(sessionId, opts = {}) {
+      return startCrossReviewStream(sessionId, { ...opts, apiBase: base, fetcher });
+    },
+
+    startTurnStream(sessionId, opts = {}) {
+      return startTurnStream(sessionId, { ...opts, apiBase: base, fetcher });
+    },
   };
 }
 
@@ -3177,6 +3453,237 @@ export async function resumeHarnessTurn(
     const seq = Number(data?.last_event_seq ?? data?.seq ?? 0) || 0;
     onDone({ eventType: 'done', payload: data || {}, lastSeq: seq });
     return { lastSeq: seq, status: safeText(data?.status || 'completed') };
+  }
+
+  const result = await consumeSseResponse(res, { lastSeq: 0, onEvent, signal });
+  if (result.terminalEvent || signal?.aborted) {
+    if (result.terminalEvent) onDone(result.terminalEvent);
+    return {
+      lastSeq: result.lastSeq,
+      status: safeText(result.terminalEvent?.payload?.status || result.terminalEvent?.eventType || 'completed'),
+    };
+  }
+
+  return new Promise((resolve, reject) => {
+    connectResumableHarnessStream(sessionId, {
+      afterSeq: result.lastSeq,
+      apiBase: base,
+      fetcher: fn,
+      onEvent,
+      onDone: (finalEvt) => {
+        onDone(finalEvt);
+        resolve({
+          lastSeq: finalEvt?.lastSeq ?? result.lastSeq,
+          status: safeText(finalEvt?.payload?.status || finalEvt?.eventType || 'completed'),
+        });
+      },
+      onError: (err) => reject(err),
+      signal,
+    });
+  });
+}
+
+/**
+ * Start a one-click Cross-Review / Red-Team SSE run
+ * (`POST /api/research/fingpt-harness/sessions/{sid}/cross-review`).
+ * Appends an independent `cross_review` turn without mutating the target turn.
+ */
+export async function startCrossReviewStream(
+  sessionId,
+  {
+    targetTurnId,
+    reviewerHarnessId,
+    reviewerModel,
+    reviewerReasoningEffort,
+    perspective = 'comprehensive',
+    instructions,
+    apiBase = '/api/research/fingpt-harness',
+    fetcher = globalThis.fetch,
+    onEvent = () => {},
+    onDone = () => {},
+    signal,
+  } = {},
+) {
+  const cleanReviewerId = safeText(reviewerHarnessId).trim();
+  if (!cleanReviewerId) {
+    throw new Error('请选择一个已就绪的外置复核底座。');
+  }
+  const base = safeText(apiBase || '/api/research/fingpt-harness').replace(/\/+$/, '');
+  const fn = fetcher || globalThis.fetch;
+  if (typeof fn !== 'function') {
+    throw new Error('网络请求客户端不可用。');
+  }
+  const validPerspective = ['data_audit', 'red_team', 'comprehensive'].includes(safeText(perspective).trim())
+    ? safeText(perspective).trim()
+    : 'comprehensive';
+  const cleanTargetTurnId = safeText(targetTurnId).trim();
+  const cleanModel = safeText(reviewerModel).trim();
+  const cleanEffort = safeText(reviewerReasoningEffort).trim();
+  const cleanInstructions = safeText(instructions).trim();
+  const body = {
+    reviewer_harness_id: cleanReviewerId,
+    perspective: validPerspective,
+    ...(cleanTargetTurnId ? { target_turn_id: cleanTargetTurnId } : {}),
+    ...(cleanModel ? { reviewer_model: cleanModel } : {}),
+    ...(cleanEffort ? { reviewer_reasoning_effort: cleanEffort } : {}),
+    ...(cleanInstructions ? { instructions: cleanInstructions.slice(0, 4000) } : {}),
+  };
+  const opts = {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      'X-Research-User-Action': '?1',
+    },
+    body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
+  };
+  const url = `${base}/sessions/${encodeURIComponent(sessionId)}/cross-review`;
+  const res = fn === globalThis.fetch ? await globalThis.fetch(url, opts) : await fn(url, opts);
+
+  if (!res.ok) {
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    const detail = data?.detail || data?.message || data?.error || `交叉复核请求失败（HTTP ${res.status}）`;
+    const err = new Error(typeof detail === 'string' ? detail : `交叉复核请求失败（HTTP ${res.status}）`);
+    err.status = res.status;
+    err.payload = data;
+    throw err;
+  }
+
+  const contentType = safeText(res.headers?.get?.('content-type') || '').toLowerCase();
+  if (contentType.includes('application/json') && typeof res.json === 'function') {
+    const data = await res.json();
+    const seq = Number(data?.last_event_seq ?? data?.seq ?? 0) || 0;
+    onDone({ eventType: 'done', payload: data || {}, lastSeq: seq });
+    return { lastSeq: seq, status: safeText(data?.status || 'completed') };
+  }
+
+  const result = await consumeSseResponse(res, { lastSeq: 0, onEvent, signal });
+  if (result.terminalEvent || signal?.aborted) {
+    if (result.terminalEvent) onDone(result.terminalEvent);
+    return {
+      lastSeq: result.lastSeq,
+      status: safeText(result.terminalEvent?.payload?.status || result.terminalEvent?.eventType || 'completed'),
+    };
+  }
+
+  return new Promise((resolve, reject) => {
+    connectResumableHarnessStream(sessionId, {
+      afterSeq: result.lastSeq,
+      apiBase: base,
+      fetcher: fn,
+      onEvent,
+      onDone: (finalEvt) => {
+        onDone(finalEvt);
+        resolve({
+          lastSeq: finalEvt?.lastSeq ?? result.lastSeq,
+          status: safeText(finalEvt?.payload?.status || finalEvt?.eventType || 'completed'),
+        });
+      },
+      onError: (err) => reject(err),
+      signal,
+    });
+  });
+}
+
+/**
+ * Submit a FinGPT external-harness turn (`POST /api/research/fingpt-harness/sessions/{sid}/turns`),
+ * supporting Agent-mode explicit multi-harness `collaboration` opt-in payload.
+ */
+export async function startTurnStream(
+  sessionId,
+  {
+    prompt,
+    harnessId,
+    model,
+    reasoningEffort,
+    mode = 'quick',
+    asOf,
+    selectedSkills,
+    pinnedSkills,
+    focusSelection,
+    attachments,
+    collaboration,
+    apiBase = '/api/research/fingpt-harness',
+    fetcher = globalThis.fetch,
+    onEvent = () => {},
+    onDone = () => {},
+    signal,
+  } = {},
+) {
+  const cleanPrompt = safeText(prompt).trim();
+  if (!cleanPrompt) {
+    throw new Error('请输入研究问题。');
+  }
+  const base = safeText(apiBase || '/api/research/fingpt-harness').replace(/\/+$/, '');
+  const fn = fetcher || globalThis.fetch;
+  if (typeof fn !== 'function') {
+    throw new Error('网络请求客户端不可用。');
+  }
+  const focusPayload =
+    focusSelection && typeof focusSelection === 'object' && safeText(focusSelection.text).trim()
+      ? {
+          text: safeText(focusSelection.text).trim().slice(0, 8000),
+          ...(focusSelection.heading ? { heading: safeText(focusSelection.heading).trim() } : {}),
+          ...(focusSelection.turnId || focusSelection.turn_id
+            ? { turn_id: safeText(focusSelection.turnId || focusSelection.turn_id).trim() }
+            : {}),
+        }
+      : undefined;
+  const normalizedCollab = normalizeCollaborationPayload(collaboration, mode);
+  const body = {
+    prompt: cleanPrompt,
+    ...(harnessId ? { harness_id: safeText(harnessId).trim() } : {}),
+    ...(model ? { model: safeText(model).trim() } : {}),
+    ...(reasoningEffort ? { reasoning_effort: safeText(reasoningEffort).trim() } : {}),
+    ...(mode ? { mode: safeText(mode).trim() } : {}),
+    ...(asOf ? { as_of: safeText(asOf).trim() } : {}),
+    ...(Array.isArray(selectedSkills) && selectedSkills.length ? { selected_skills: selectedSkills } : {}),
+    ...(Array.isArray(pinnedSkills) && pinnedSkills.length ? { pinned_skills: pinnedSkills } : {}),
+    ...(focusPayload ? { focus_selection: focusPayload } : {}),
+    ...(Array.isArray(attachments) && attachments.length ? { attachments } : {}),
+    ...(normalizedCollab ? { collaboration: normalizedCollab } : {}),
+  };
+  const opts = {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream, application/json',
+      'X-Research-User-Action': '?1',
+    },
+    body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
+  };
+  const url = `${base}/sessions/${encodeURIComponent(sessionId)}/turns`;
+  const res = fn === globalThis.fetch ? await globalThis.fetch(url, opts) : await fn(url, opts);
+
+  if (!res.ok) {
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    const detail = data?.detail || data?.message || data?.error || `发送研究请求失败（HTTP ${res.status}）`;
+    const err = new Error(typeof detail === 'string' ? detail : `发送研究请求失败（HTTP ${res.status}）`);
+    err.status = res.status;
+    err.payload = data;
+    throw err;
+  }
+
+  const contentType = safeText(res.headers?.get?.('content-type') || '').toLowerCase();
+  if (contentType.includes('application/json') && typeof res.json === 'function') {
+    const data = await res.json();
+    const seq = Number(data?.last_event_seq ?? data?.seq ?? 0) || 0;
+    onDone({ eventType: 'done', payload: data || {}, lastSeq: seq });
+    return { lastSeq: seq, status: safeText(data?.status || 'running'), session: data?.session || data };
   }
 
   const result = await consumeSseResponse(res, { lastSeq: 0, onEvent, signal });

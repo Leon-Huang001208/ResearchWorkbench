@@ -798,7 +798,12 @@ export function createAPI({ fetcher = globalThis.fetch.bind(globalThis), EventSo
       source.addEventListener('snapshot', (event) => {
         try { handlers.snapshot(JSON.parse(event.data)); } catch { handlers.error('外置 Harness 事件格式异常，请刷新会话。'); }
       });
-      for (const kind of ['delta', 'plan', 'tool_call', 'source', 'thinking', 'workspace_file', 'turn_meta', 'turn_end', 'error']) {
+      for (const kind of [
+        'delta', 'plan', 'tool_call', 'source', 'thinking', 'step', 'steered',
+        'timeline', 'narration', 'workspace_file', 'turn_meta', 'turn_end',
+        'done', 'cancelled', 'error',
+        'collab_plan', 'collab_branch_status', 'collab_synthesis',
+      ]) {
         source.addEventListener(kind, (event) => {
           try { handlers.event?.(kind, JSON.parse(event.data)); } catch { /* ignore malformed granular frame */ }
         });

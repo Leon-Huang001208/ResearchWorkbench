@@ -1,15 +1,16 @@
 import { createPortal } from 'react-dom';
 import { takePrompt } from './terminal-handoff';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Badge, Button, GlassModal, notifyToast, SegmentedControl, Select } from './components';
+import { Badge, Button, GlassModal, notifyToast, SegmentedControl, Select, ToggleSwitch } from './components';
 import { FinGPTModelPicker } from './FinGPTModelPicker';
 import { FinGPTInteractiveChartLoader } from './FinGPTInteractiveChart';
 import { classifyStepVisual, FinGPTFilePreviewModal, FinGPTResearchPanel, unwrapStepDisplay } from './FinGPTResearchPanel';
 import { FinGPTMaterialModal } from './FinGPTMaterialModal';
 import { FinGPTHistorySidebar } from './FinGPTHistorySidebar';
 import { FinGPTExportModal } from './FinGPTExportModal';
+import { FinGPTCrossReviewModal, type FinGPTCrossReviewSubmitPayload } from './FinGPTCrossReviewModal';
 import { linkifyTickersInMarkdown, parseInboundFinGPTParams, resolveFinGPTWorkspaceHref } from './fingpt-ticker-links';
-import { ShellIcon } from './icons';
+import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from './icons';
 import { wordDocument } from './FinGPTWord';
 import { exportImage, exportName, printReport, reportTitle, type ResearchExport } from './FinGPTExport';
 import { SafeMarkdown, sanitizeHref, type SafeMarkdownFigureInfo } from './workspace-utils';
@@ -17,6 +18,11 @@ import type { FinGPTWorkspaceProps } from './workspace-types';
 import type {
   AiNoteGroup,
   AiNoteItem,
+  CollaborationBranchState,
+  CollaborationConfig,
+  CollaborationMeta,
+  CollaborationWorkerSelection,
+  CrossReviewMeta,
   FinGPTM2Api,
   FinGPTM3Api,
   FinGPTSkillItem,
@@ -37,19 +43,22 @@ type Source = {
   id:string; title:string; url?:string; provider?:string; asof?:string;
   accessedAt?:string; sourceKind?:'datahub'|'web'|'document'; turnId?:string;
   excerpt?:string; channel?:string; datasetId?:string; row_offset?:number; cached?:boolean; count?:number; visitCount?:number;
+  collabBranchId?:string; agentLabel?:string; harnessId?:string; modelId?:string;
 };
 type Step = {
   title:string; detail?:string; args?:string; status:string; kind?:string; name?:string;
   innerToolName?:string; skillId?:string; skillName?:string;
   sourceIds?:string[]; callId?:string; at?:number; ms?:number; subId?:string;
   seq?:number; reason?:string; hint?:string; group?:string; pct?:number; turnId?:string;
+  collabBranchId?:string; agentLabel?:string; harnessId?:string; modelId?:string;
 };
 type TurnTokenUsage = {
   inputTokens?:number|null; outputTokens?:number|null; cacheReadTokens?:number|null; totalTokens?:number|null;
 };
 type TurnMeta = {
-  turnId?:string; harnessId?:string; harnessName?:string; model?:string; reasoningEffort?:string; transportUsed?:string; mode?:string; status?:string;
+  turnId?:string; turnKind?:string; harnessId?:string; harnessName?:string; model?:string; reasoningEffort?:string; transportUsed?:string; mode?:string; status?:string;
   resumedNative?:boolean; handoffApplied?:boolean; durationMs?:number|null; startedAt?:string; completedAt?:string; tokenUsage?:TurnTokenUsage|null;
+  crossReviewMeta?:CrossReviewMeta; collaborationMeta?:CollaborationMeta;
 };
 type WorkspaceFile = WorkspaceFileItem;
 type Study = ResearchStudyItem;
@@ -58,7 +67,7 @@ type SkillField={type:string;description?:string;enum?:string[];default?:unknown
 type DeskSkill={execution?:string;id:string;name:string;desc:string;mode:string;category:string;available:boolean;inputSchema:{properties:Record<string,SkillField>;required?:string[]};steps:{tool:string}[]};
 type SkillChoice={id:string;arguments:Record<string,unknown>};
 type ResearchRound={id:number;roundNumber?:number;turnId?:string;question?:string;mode:string;status:string;plan:Step[];steps:Step[];timeline?:ResearchTimelineItem[];sources:Source[];notes:Note[];pct?:number;stage:string;duration?:number;suggestions:string[];skill?:string;answer:string;turnMeta?:TurnMeta};
-type Turn = {turn?:ResearchRound;turnMeta?:TurnMeta;id:string;seq?:number;role:string;text:string;streaming?:boolean;feedback?:string;intermediate?:boolean};
+type Turn = {turn?:ResearchRound;turnMeta?:TurnMeta;turnKind?:string;crossReviewMeta?:CrossReviewMeta;collaborationMeta?:CollaborationMeta;id:string;seq?:number;role:string;text:string;streaming?:boolean;feedback?:string;intermediate?:boolean};
 type Answer = {
   local?:boolean;sessionId?:string;mode?:string;
   question:string; answer:string; sources:Source[]; steps:Step[]; questions:string[];
@@ -102,7 +111,7 @@ export interface TerminalModel {
   summarize:(question:string,result:DataResult)=>Answer;
   lookup:(question:string,signal:AbortSignal)=>Promise<DataResult>;
   query:(name:string,args:Record<string,unknown>,signal:AbortSignal)=>Promise<DataResult>;
-  send:(question:string,opts?:{selectedSkills?:string[];pinnedSkills?:string[];asOf?:string;focusSelection?:FocusSelection})=>Promise<void>; cancel:()=>Promise<void>; reset:()=>Promise<void>;
+  send:(question:string,opts?:{selectedSkills?:string[];pinnedSkills?:string[];asOf?:string;focusSelection?:FocusSelection;collaboration?:CollaborationConfig})=>Promise<void>; cancel:()=>Promise<void>; reset:()=>Promise<void>;
   prefill:(text:string,replace?:boolean)=>'blocked'|'confirm'|'applied';
   setDraft:(text:string)=>void; upload:(files:File[])=>Promise<void>; remove:(id:string)=>void;
   rename:(id:string,title:string)=>Promise<void>; trash:(id:string)=>Promise<void>;
@@ -361,6 +370,28 @@ function formatMetaDuration(durationMs?:number|null) {
   return durationMs<1000?`${Math.round(durationMs)}ms`:`${(durationMs/1000).toFixed(1)}s`;
 }
 
+function formatMetaTokensSummary(usage?:TurnTokenUsage|null) {
+  if(!usage)return '';
+  const input=typeof usage.inputTokens==='number' && Number.isFinite(usage.inputTokens) ? usage.inputTokens : null;
+  const output=typeof usage.outputTokens==='number' && Number.isFinite(usage.outputTokens) ? usage.outputTokens : null;
+  const total=typeof usage.totalTokens==='number' && Number.isFinite(usage.totalTokens) ? usage.totalTokens : null;
+  const fmt=(n:number)=>n.toLocaleString('en-US');
+  if(input!==null || output!==null){
+    return `Token ${input!==null?fmt(input):'--'} / ${output!==null?fmt(output):'--'}`;
+  }
+  if(total!==null)return `Token ${fmt(total)}`;
+  return '';
+}
+
+function collabBranchStateBadge(status?:string):{label:string;tone:'neutral'|'success'|'warning'|'danger'} {
+  const key=(status || 'pending').toLowerCase();
+  if(key==='running' || key==='in_progress')return {label:'工作中',tone:'neutral'};
+  if(key==='completed' || key==='done')return {label:'已完成',tone:'success'};
+  if(key==='failed')return {label:'失败降级',tone:'danger'};
+  if(key==='cancelled')return {label:'已停止',tone:'warning'};
+  return {label:'等待中',tone:'neutral'};
+}
+
 function formatWorkedDuration(durationMs?:number|null) {
   if(typeof durationMs!=='number' || !Number.isFinite(durationMs) || durationMs<=0)return '';
   const totalSec=Math.max(1,Math.round(durationMs/1000));
@@ -512,6 +543,12 @@ function StepLine({step:s,m2Mode=false}:{step:Step;m2Mode?:boolean}) {
         {m2Mode && visual.verb && <span>{visual.verb}</span>}<span className="fg-step-query">{displayQuery}</span>
       </>}
       {s.reason && s.reason!=='未确认完成' && <span className="fg-reason">{s.reason}</span>}
+      {(s.agentLabel || s.collabBranchId) && (
+        <span className="fg-branch-badge" data-branch-badge={s.agentLabel || s.collabBranchId}>
+          {s.harnessId && <ProviderIcon id={s.harnessId} size={12} />}
+          <span>{cleanHarnessDisplayName(s.agentLabel || '') || s.collabBranchId}</span>
+        </span>
+      )}
       {(s.kind==='tool' || s.kind==='step') && durationLabel(s.ms) && <span className="fg-elapsed">{durationLabel(s.ms)}</span>}
     </Button>
     {expanded && <div className="fg-detail">
@@ -563,6 +600,10 @@ function timelineItemToStep(item:ResearchTimelineItem):Step {
     detail:item.detail,
     ms:item.durationMs,
     turnId:item.turnId,
+    collabBranchId:item.collabBranchId,
+    agentLabel:item.agentLabel,
+    harnessId:item.harnessId,
+    modelId:item.modelId,
   };
 }
 
@@ -589,6 +630,10 @@ function stepToTimelineItem(s:Step,idx:number):ResearchTimelineItem {
     detail:s.detail,
     args:s.args,
     durationMs:s.ms,
+    collabBranchId:s.collabBranchId,
+    agentLabel:s.agentLabel,
+    harnessId:s.harnessId,
+    modelId:s.modelId,
   };
 }
 
@@ -630,7 +675,7 @@ function groupTimelineBlocks(items:ResearchTimelineItem[]):TimelineRenderBlock[]
       }
       continue;
     }
-    if(item.type==='system_milestone' || ['compaction','handoff','steer'].includes((item.kind||'').toLowerCase())){
+    if(item.type==='system_milestone' || ['compaction','handoff','steer','collab_plan','collab_synthesis'].includes((item.kind||'').toLowerCase())){
       flushPending();
       blocks.push({type:'milestone',key:item.id,item});
       continue;
@@ -697,11 +742,94 @@ function TimelineActionGroup({category,items}:{category:TimelineGroupCategory;it
   </div>;
 }
 
-function ResearchTrail({steps,plan,timeline,running,agent,stage,startedAt,completedAt,m2Mode=false,durationMs}:{
-  steps:Step[];plan:Step[];timeline?:ResearchTimelineItem[];running:boolean;agent:boolean;stage?:string;startedAt?:string;completedAt?:string;m2Mode?:boolean;durationMs?:number
+function CollaborationTimelineTrack({meta}:{meta:CollaborationMeta}) {
+  const leadName=cleanHarnessDisplayName(meta.lead?.harnessName || meta.lead?.harnessId || '') || '主底座';
+  const leadId=meta.lead?.harnessId || '__builtin__';
+  const branches:CollaborationBranchState[]=meta.branches || [];
+  const failedBranches=branches.filter(b=>b.status==='failed');
+  const failedIds=meta.failedBranches?.length ? meta.failedBranches : failedBranches.map(b=>b.collabBranchId);
+  const showSynthesis=Boolean(
+    meta.stage==='synthesis' ||
+    meta.stage==='completed' ||
+    meta.synthesisStatus,
+  );
+  const synthStatus=(meta.synthesisStatus || (meta.stage==='completed' ? 'completed' : 'running')).toLowerCase();
+  const synthLabel=synthStatus==='completed'
+    ? (failedIds.length>0 ? `已完成汇总（已披露 ${failedIds.length} 路失败降级）` : '已完成主底座汇总')
+    : synthStatus==='failed'
+      ? '汇总失败'
+      : synthStatus==='cancelled'
+        ? '汇总已停止'
+        : '主底座正在汇总各分支结论…';
+  return (
+    <div className="fg-collab-track" data-collab-timeline="true" data-collab-stage={meta.stage || 'plan'}>
+      <div className="fg-collab-stage-row" data-collab-milestone="plan">
+        <ShellIcon name="network" className="ui-icon fg-collab-stage-icon" />
+        <ProviderIcon id={leadId} size={14} />
+        <span className="fg-collab-stage-title">主底座拆解 · {leadName}</span>
+        {branches.length>0 && <span className="fg-collab-stage-meta is-num">派发 {branches.length} 路并行</span>}
+      </div>
+
+      {branches.length>0 && (
+        <div className="fg-collab-branches">
+          {branches.map((branch)=>{
+            const st=collabBranchStateBadge(branch.status);
+            const cleanName=cleanHarnessDisplayName(branch.harnessName || branch.agentLabel || branch.harnessId) || '协作者';
+            const durText=typeof branch.elapsedMs==='number' && Number.isFinite(branch.elapsedMs) ? formatMetaDuration(branch.elapsedMs) : '';
+            const tokText=formatMetaTokensSummary(branch.usage);
+            const isRunning=branch.status==='running' || branch.status==='in_progress';
+            return (
+              <div
+                key={branch.collabBranchId}
+                className="fg-collab-branch-row"
+                data-collab-branch={branch.collabBranchId}
+                data-branch-status={branch.status}
+              >
+                <div className="fg-collab-branch-main">
+                  <ProviderIcon id={branch.harnessId || '__builtin__'} size={14} className="fg-collab-branch-icon" />
+                  <span className="fg-collab-branch-name">{branch.agentLabel || cleanName}</span>
+                  {(branch.taskTitle || branch.role) && (
+                    <span className="fg-collab-branch-task">{branch.taskTitle || branch.role}</span>
+                  )}
+                  <span className="fg-collab-branch-right">
+                    {isRunning && <ShellIcon name="loaderDashed" className="ui-icon fg-collab-spin" />}
+                    <Badge size="sm" tone={st.tone} data-branch-state-badge={branch.status}>{st.label}</Badge>
+                    {durText && <span className="fg-collab-branch-metric is-num">{durText}</span>}
+                    {tokText && <span className="fg-collab-branch-metric is-num">{tokText}</span>}
+                  </span>
+                </div>
+                {branch.status==='failed' && branch.error && (
+                  <div className="fg-collab-branch-error" role="status" data-branch-error="true">
+                    <ShellIcon name="warning" />
+                    <span>分支失败降级：{branch.error}</span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {showSynthesis && (
+        <div className="fg-collab-stage-row fg-collab-synthesis-row" data-collab-milestone="synthesis" data-synthesis-status={synthStatus}>
+          <ShellIcon name={synthStatus==='running' ? 'loaderDashed' : 'layers'} className="ui-icon fg-collab-stage-icon" />
+          <ProviderIcon id={leadId} size={14} />
+          <span className="fg-collab-stage-title">{synthLabel}</span>
+          {typeof meta.lead?.elapsedMs==='number' && Number.isFinite(meta.lead.elapsedMs) && (
+            <span className="fg-collab-stage-meta is-num">{formatMetaDuration(meta.lead.elapsedMs)}</span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ResearchTrail({steps,plan,timeline,collaborationMeta,running,agent,stage,startedAt,completedAt,m2Mode=false,durationMs}:{
+  steps:Step[];plan:Step[];timeline?:ResearchTimelineItem[];collaborationMeta?:CollaborationMeta;running:boolean;agent:boolean;stage?:string;startedAt?:string;completedAt?:string;m2Mode?:boolean;durationMs?:number
 }) {
   const [expand,setExpand]=useState<boolean|null>(null);
-  const expanded=expand??(m2Mode?running:(agent||running));
+  const hasCollab=Boolean(collaborationMeta?.enabled);
+  const expanded=expand??(m2Mode?(running || hasCollab):(agent||running));
   const [elapsedSec,setElapsedSec]=useState<number>(() => {
     if(startedAt){
       const startMs=Date.parse(startedAt);
@@ -724,30 +852,33 @@ function ResearchTrail({steps,plan,timeline,running,agent,stage,startedAt,comple
     : [];
   const tlBlocks=m2Mode ? groupTimelineBlocks(rawTimeline) : [];
   useLayoutEffect(()=>{const el=body.current;if(el&&end.current)el.scrollTop=el.scrollHeight;},[steps.length,rawTimeline.length,expanded]);
-  if(!steps.length && !running && !plan.length && !tlBlocks.length)return null;
+  if(!steps.length && !running && !plan.length && !tlBlocks.length && !hasCollab)return null;
 
   // M2 V2-M1 T3 Code「一边执行、一边说明」Interleaved Timeline
   if(m2Mode){
     const workedText=formatWorkedDuration(durationMs);
     const doneClock=formatCompletedClock(completedAt);
     const headerText=running
-      ? `正在工作 · ${formatLiveTimer(elapsedSec)}`
+      ? `${hasCollab ? '多底座协同工作中' : '正在工作'} · ${formatLiveTimer(elapsedSec)}`
       : workedText
-        ? `工作了 ${workedText}`
+        ? `${hasCollab ? '多底座协同 · ' : ''}工作了 ${workedText}`
         : rawTimeline.length>0
           ? `已执行 ${rawTimeline.length} 项操作`
-          : '执行过程';
-    return <section className="fg-trail fg-trail-v2" aria-label="研究过程" data-agent={agent} data-active={running}>
+          : hasCollab
+            ? '多底座协同过程'
+            : '执行过程';
+    return <section className="fg-trail fg-trail-v2" aria-label="研究过程" data-agent={agent} data-active={running} data-collab={hasCollab ? 'true' : undefined}>
       <div className="fg-tl-header-row">
         <Button variant="ghost" className="fg-think fg-tl-header" size="sm" aria-expanded={expanded} onClick={()=>setExpand(!expanded)}>
-          <ShellIcon name={running?'loaderDashed':'hammer'}/>
+          <ShellIcon name={running?'loaderDashed':hasCollab?'network':'hammer'}/>
           <span className="is-num">{headerText}</span>
           <ShellIcon name={expanded?'chevronUp':'chevronDown'}/>
         </Button>
         {!running && doneClock && <time className="fg-tl-ts is-num">{doneClock}</time>}
       </div>
       {expanded && <div className="fg-think-body fg-tl-body" ref={body} onScroll={e=>{const el=e.currentTarget;end.current=el.scrollTop+el.clientHeight>=el.scrollHeight-36;}}>
-        {!tlBlocks.length && !plan.length && running && <div className="fg-tl-narration">{stage || '正在理解研究需求并准备工具…'}</div>}
+        {hasCollab && collaborationMeta && <CollaborationTimelineTrack meta={collaborationMeta}/>}
+        {!tlBlocks.length && !plan.length && !hasCollab && running && <div className="fg-tl-narration">{stage || '正在理解研究需求并准备工具…'}</div>}
         {plan.length>0 && <div className="fg-tl-plan">
           {plan.map((p,i)=><div className="fg-task-q" key={p.subId || i} data-status={p.status}>
             <span>{p.status==='completed'?<ShellIcon name="check"/>:p.status==='failed'?<ShellIcon name="errorCircle"/>:p.status==='interrupted'||p.status==='cancelled'?<ShellIcon name="stop"/>:p.status==='in_progress'?<ShellIcon name="loaderDashed"/>:<ShellIcon name="clock"/>}</span>
@@ -760,8 +891,8 @@ function ResearchTrail({steps,plan,timeline,running,agent,stage,startedAt,comple
           }
           if(block.type==='milestone'){
             const kind=(block.item.kind || '').toLowerCase();
-            const mIcon=kind==='compaction'?'arrowUpDown':'refresh';
-            const mLabel=block.item.summary || (kind==='compaction'?'上下文已压缩':kind==='handoff'?'已跨底座接续':'已收到纠偏指令');
+            const mIcon=kind==='compaction'?'arrowUpDown':kind==='collab_plan'?'network':kind==='collab_synthesis'?'layers':'refresh';
+            const mLabel=block.item.summary || (kind==='compaction'?'上下文已压缩':kind==='handoff'?'已跨底座接续':kind==='collab_plan'?'主底座已拆解协同子任务':kind==='collab_synthesis'?'主底座正在汇总协同结论':'已收到纠偏指令');
             return <div key={block.key} className="fg-tl-milestone" data-timeline-kind={kind || 'milestone'}>
               <ShellIcon name={mIcon}/>
               <span>{mLabel}</span>
@@ -1142,6 +1273,12 @@ export function FinGPTTerminal(p:FormProps) {
   const [skillCatalog,setSkillCatalog]=useState<FinGPTSkillItem[]>([]);
   const [skillCatalogLoading,setSkillCatalogLoading]=useState(false);
   const [asOfPickerOpen,setAsOfPickerOpen]=useState(false);
+  const [collabEnabled,setCollabEnabled]=useState(false);
+  const [collabWorkers,setCollabWorkers]=useState<CollaborationWorkerSelection[]>([]);
+  const [collabPickerOpen,setCollabPickerOpen]=useState(false);
+  const [crossReviewTarget,setCrossReviewTarget]=useState<{turnId?:string;harnessId?:string;harnessName?:string;model?:string} | null>(null);
+  const [crossReviewing,setCrossReviewing]=useState(false);
+  const [crossReviewError,setCrossReviewError]=useState('');
   const composerAnchorRef=useRef<HTMLDivElement>(null);
   const lastEventSeqRef=useRef<Map<string,number>>(new Map());
   const workspace=t.openReferences ? (p.workNotesOpen?'notes':'refs') : localDesk;
@@ -1206,12 +1343,13 @@ export function FinGPTTerminal(p:FormProps) {
     return ()=>window.removeEventListener('rwb:fingpt-open-skill-picker',handler);
   },[skillCatalog.length]);
   useEffect(()=>{
-    if(!acMode && !asOfPickerOpen && !selectionBar && !resumeSwitchOpen)return;
+    if(!acMode && !asOfPickerOpen && !collabPickerOpen && !selectionBar && !resumeSwitchOpen)return;
     const onDown=(event:MouseEvent)=>{
       const target=event.target as HTMLElement | null;
       if(composerAnchorRef.current && target && !composerAnchorRef.current.contains(target)){
         setAcMode(null);
         setAsOfPickerOpen(false);
+        setCollabPickerOpen(false);
       }
       if(selectionBar && target && !target.closest?.('[data-selection-toolbar="true"]')){
         setSelectionBar(null);
@@ -1225,6 +1363,7 @@ export function FinGPTTerminal(p:FormProps) {
         event.stopPropagation();
         setAcMode(null);
         setAsOfPickerOpen(false);
+        setCollabPickerOpen(false);
         setSelectionBar(null);
         setResumeSwitchOpen(false);
       }
@@ -1235,7 +1374,7 @@ export function FinGPTTerminal(p:FormProps) {
       document.removeEventListener('mousedown',onDown);
       document.removeEventListener('keydown',onKey,true);
     };
-  },[acMode,asOfPickerOpen,selectionBar,resumeSwitchOpen]);
+  },[acMode,asOfPickerOpen,collabPickerOpen,selectionBar,resumeSwitchOpen]);
   const [narrow,setNarrow]=useState(()=>window.matchMedia('(max-width: 74rem)').matches);
   const [pending,setPending]=useState('');
   const [methods,setMethods]=useState<DeskSkill[]>([]);
@@ -1577,6 +1716,77 @@ export function FinGPTTerminal(p:FormProps) {
     }
   }
 
+  async function submitCrossReview(payload: FinGPTCrossReviewSubmitPayload) {
+    const sid = p.sessionId;
+    if (!sid || crossReviewing || running || t.sessionFamily !== 'external_harness') return;
+    setCrossReviewing(true);
+    setCrossReviewError('');
+    setProblem('');
+    try {
+      const onEvent = (_eventType: string, _payload: Record<string, unknown>, seq: number) => {
+        if (seq > 0) {
+          const prev = lastEventSeqRef.current.get(sid) || 0;
+          if (seq > prev) lastEventSeqRef.current.set(sid, seq);
+        }
+      };
+      setCrossReviewTarget(null);
+      notifyToast('已发起独立交叉复核…');
+      if (m3Ref.current?.startCrossReviewStream) {
+        await m3Ref.current.startCrossReviewStream({
+          targetTurnId: payload.targetTurnId,
+          reviewerHarnessId: payload.reviewerHarnessId,
+          reviewerModel: payload.reviewerModel,
+          reviewerReasoningEffort: payload.reviewerReasoningEffort,
+          perspective: payload.perspective,
+          instructions: payload.instructions,
+          onEvent,
+        });
+      } else {
+        const res = await globalThis.fetch(
+          `/api/research/fingpt-harness/sessions/${encodeURIComponent(sid)}/cross-review`,
+          {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'text/event-stream',
+              'X-Research-User-Action': '?1',
+            },
+            body: JSON.stringify({
+              reviewer_harness_id: payload.reviewerHarnessId,
+              perspective: payload.perspective,
+              ...(payload.targetTurnId ? { target_turn_id: payload.targetTurnId } : {}),
+              ...(payload.reviewerModel ? { reviewer_model: payload.reviewerModel } : {}),
+              ...(payload.reviewerReasoningEffort ? { reviewer_reasoning_effort: payload.reviewerReasoningEffort } : {}),
+              ...(payload.instructions ? { instructions: payload.instructions } : {}),
+            }),
+          },
+        );
+        if (!res.ok) {
+          let errMsg = `交叉复核请求失败（HTTP ${res.status}）`;
+          try {
+            const errPayload = await res.json();
+            if (typeof errPayload?.detail === 'string') errMsg = errPayload.detail;
+            else if (typeof errPayload?.message === 'string') errMsg = errPayload.message;
+          } catch { /* ignore */ }
+          throw new Error(errMsg);
+        }
+        const out = await consumeStreamBody(res, { lastSeq: 0, onEvent });
+        if (out.lastSeq > (lastEventSeqRef.current.get(sid) || 0)) {
+          lastEventSeqRef.current.set(sid, out.lastSeq);
+        }
+      }
+      await reopenRef.current?.();
+      notifyToast('独立交叉复核已完成');
+    } catch (err) {
+      const msg = errorText(err);
+      setCrossReviewError(msg);
+      failed(err);
+    } finally {
+      setCrossReviewing(false);
+    }
+  }
+
   async function submitSteer(instructionText = draft) {
     const clean = instructionText.trim();
     const sid = p.sessionId;
@@ -1787,7 +1997,7 @@ export function FinGPTTerminal(p:FormProps) {
     return ()=>abort.abort();
   },[panel,view,methodRetry,p.accountNamespace]);
   const allSkills=[...skills,...methods];
-  useEffect(()=>{follow.current=true;setFull(undefined);setDownloadReport(undefined);setRecord(undefined);setPinned(undefined);setHideDesk(false);setWorkspace('refs');setM2Tab('sources');setSide(false);setFocusSelection(null);setSelectionBar(null);setResumeSwitchOpen(false);dismiss();return ()=>request.current?.abort();},[p.sessionId]);
+  useEffect(()=>{follow.current=true;setFull(undefined);setDownloadReport(undefined);setRecord(undefined);setPinned(undefined);setHideDesk(false);setWorkspace('refs');setM2Tab('sources');setSide(false);setFocusSelection(null);setSelectionBar(null);setResumeSwitchOpen(false);setCollabPickerOpen(false);setCrossReviewTarget(null);setCrossReviewError('');dismiss();return ()=>request.current?.abort();},[p.sessionId]);
   useEffect(()=>{
     if(!p.requestedResearchTab)return;
     setM2Tab(p.requestedResearchTab.tab);
@@ -1853,13 +2063,18 @@ export function FinGPTTerminal(p:FormProps) {
       setPinned(undefined);
       const sendSkillIds=selectedSkills.map(s=>s.id);
       const currentFocus=focusSelection;
+      const activeCollab:CollaborationConfig | undefined=
+        m2Enabled && readMode==='agent' && collabEnabled && collabWorkers.length>0
+          ? {enabled:true,workers:collabWorkers.slice(0,2)}
+          : undefined;
       try {
-        if(m2Enabled && (sendSkillIds.length || pinnedSkillIds.length || p.researchAsOf || currentFocus)){
+        if(m2Enabled && (sendSkillIds.length || pinnedSkillIds.length || p.researchAsOf || currentFocus || activeCollab)){
           await t.send(question,{
             ...(sendSkillIds.length?{selectedSkills:sendSkillIds}:{}),
             ...(pinnedSkillIds.length?{pinnedSkills:pinnedSkillIds}:{}),
             ...(p.researchAsOf?{asOf:p.researchAsOf}:{}),
             ...(currentFocus?{focusSelection:currentFocus}:{}),
+            ...(activeCollab?{collaboration:activeCollab}:{}),
           });
         }else{
           await t.send(question);
@@ -1991,6 +2206,39 @@ export function FinGPTTerminal(p:FormProps) {
     onChange={e=>{setLocal(false);p.onResearchDepthChange?.(e.target.value);}}>
     {controls.map(x=><option key={x.value} value={x.value}>{x.label}</option>)}
   </Select>;
+  const readyCollabProviders=(p.harnessPickerData?.providers || []).filter(prov=>prov.available && !prov.disabled);
+  const isAgentCollabAvailable=Boolean(m2Enabled && !local && readMode==='agent');
+  const activeCollabWorkers=isAgentCollabAvailable && collabEnabled ? collabWorkers : [];
+  const toggleCollabWorker=(prov:{id:string;name:string;defaultModel?:string;models?:Array<{id:string}>})=>{
+    const cleanName=cleanHarnessDisplayName(prov.name) || prov.id;
+    const defaultModel=prov.defaultModel || prov.models?.[0]?.id || undefined;
+    setCollabWorkers(prev=>{
+      const exists=prev.some(w=>w.harnessId===prov.id);
+      if(exists){
+        const next=prev.filter(w=>w.harnessId!==prov.id);
+        if(!next.length)setCollabEnabled(false);
+        return next;
+      }
+      if(prev.length>=2){
+        notifyToast('最多选择 2 个协作者底座');
+        return prev;
+      }
+      setCollabEnabled(true);
+      return [...prev,{harnessId:prov.id,harnessName:cleanName,...(defaultModel?{model:defaultModel}:{})}];
+    });
+  };
+  const toggleCollabEnabled=(next:boolean)=>{
+    setCollabEnabled(next);
+    if(next && collabWorkers.length===0){
+      const activeLeadId=p.harnessPickerData?.active?.harnessId || '';
+      const suggested=readyCollabProviders.find(prov=>prov.id!==activeLeadId) || readyCollabProviders[0];
+      if(suggested){
+        const cleanName=cleanHarnessDisplayName(suggested.name) || suggested.id;
+        const defaultModel=suggested.defaultModel || suggested.models?.[0]?.id || undefined;
+        setCollabWorkers([{harnessId:suggested.id,harnessName:cleanName,...(defaultModel?{model:defaultModel}:{})}]);
+      }
+    }
+  };
   const add=<>
     <Button variant="ghost" size="sm" className="fg-add" aria-label="添加与设置" data-tooltip="添加与设置"
       disabled={!enabled} popoverTarget={menuId} aria-controls={menuId} onClick={e=>{
@@ -2020,8 +2268,18 @@ export function FinGPTTerminal(p:FormProps) {
           onClick={()=>{
             addMenu.current?.hidePopover();
             setAcMode(null);
+            setCollabPickerOpen(false);
             setAsOfPickerOpen(true);
           }}><ShellIcon name="calendar"/>设定研究时点 (as_of){docked && <small>{p.researchAsOf ? `当前 ${p.researchAsOf}` : '限定历史截止日期'}</small>}</Button>
+        {isAgentCollabAvailable && (
+          <Button variant="ghost" disabled={!enabled} data-add-collab="true"
+            onClick={()=>{
+              addMenu.current?.hidePopover();
+              setAcMode(null);
+              setAsOfPickerOpen(false);
+              setCollabPickerOpen(true);
+            }}><ShellIcon name="network"/>多底座协同{docked && <small>{collabEnabled && collabWorkers.length ? `已开启 · ${collabWorkers.length} 协作者` : '默认关闭，显式开启并行分工'}</small>}</Button>
+        )}
       </>}
       {!m2Enabled && <>
         <Button variant="ghost" disabled={!enabled} onClick={()=>{addMenu.current?.hidePopover();menu();}}><ShellIcon name="layers"/>工具与方法{docked && <small>选择 DataHub 工具或研究方法</small>}</Button>
@@ -2218,6 +2476,66 @@ export function FinGPTTerminal(p:FormProps) {
         </div>
       </div>
     )}
+    {isAgentCollabAvailable && collabPickerOpen && (
+      <div className="fg-collab-popover" role="dialog" aria-label="多底座协同配置" data-collab-popover="true">
+        <div className="fg-collab-popover-head">
+          <div className="fg-collab-popover-title">
+            <ShellIcon name="network"/>
+            <strong>多底座协同</strong>
+            <span className="fg-collab-popover-count is-num">{collabWorkers.length}/2</span>
+          </div>
+          <div className="fg-collab-popover-controls">
+            <ToggleSwitch
+              label=""
+              aria-label="开启多底座协同"
+              checked={collabEnabled}
+              onChange={(e)=>toggleCollabEnabled(e.target.checked)}
+            />
+            <Button size="sm" variant="ghost" aria-label="关闭多底座协同设置" onClick={()=>setCollabPickerOpen(false)}>
+              <ShellIcon name="close"/>
+            </Button>
+          </div>
+        </div>
+        <p className="fg-collab-popover-hint">
+          默认关闭，仅在 Agent 模式下显式开启生效。选择 1–2 个已就绪协作者与主底座并行分工并汇总。
+        </p>
+        {readyCollabProviders.length===0 ? (
+          <p className="fg-collab-popover-empty">暂无已就绪的外置 Harness，请前往 <a href="#/settings/agents">外部 Agent 设置</a> 配置。</p>
+        ) : (
+          <div className="fg-collab-worker-list" role="group" aria-label="选择协作者底座">
+            {readyCollabProviders.map((prov)=>{
+              const checked=collabWorkers.some(w=>w.harnessId===prov.id);
+              const cleanName=cleanHarnessDisplayName(prov.name) || prov.id;
+              const isLead=p.harnessPickerData?.active?.harnessId===prov.id;
+              return (
+                <button
+                  key={prov.id}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={checked}
+                  className={`fg-collab-worker-row ${checked ? 'is-active' : ''}`.trim()}
+                  data-collab-worker-option={prov.id}
+                  data-selected={checked ? 'true' : undefined}
+                  onClick={()=>toggleCollabWorker(prov)}
+                >
+                  <ProviderIcon id={prov.id} size={16} className="fg-collab-worker-icon"/>
+                  <span className="fg-collab-worker-copy">
+                    <span className="fg-collab-worker-name">{cleanName}</span>
+                    <small>{isLead ? '当前主底座（可兼任分路）' : prov.defaultModel || prov.models?.[0]?.label || '默认模型'}</small>
+                  </span>
+                  <span className="fg-collab-worker-check" aria-hidden="true">
+                    {checked && <ShellIcon name="check"/>}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {collabEnabled && collabWorkers.length===0 && (
+          <small className="fg-collab-popover-warn" role="status">请至少选择 1 个协作者底座，否则将按单底座执行。</small>
+        )}
+      </div>
+    )}
     <div className="fg-input">
       {focusSelection && (
         <div className="fg-focus-chip" data-focus-selection-chip="true">
@@ -2236,9 +2554,34 @@ export function FinGPTTerminal(p:FormProps) {
           </button>
         </div>
       )}
-      {(recipe || picked.length>0 || selectedSkills.length>0 || p.attachments?.length || activeInputs.length>0 || t.formats || p.researchAsOf) ?
+      {(recipe || picked.length>0 || selectedSkills.length>0 || activeCollabWorkers.length>0 || p.attachments?.length || activeInputs.length>0 || t.formats || p.researchAsOf) ?
         <div className="fg-row fg-chips">
           {recipe && <Button size="sm" disabled={!!pending || p.busy} onClick={()=>void run(()=>t.options(t.engine))}>{allSkills.find(item=>item.id===recipe.id)?.name || recipe.id}<ShellIcon name="close"/></Button>}
+          {activeCollabWorkers.length>0 && (
+            <span className="fg-skill-chip fg-collab-chip" data-collab-chip="true">
+              <button
+                type="button"
+                className="fg-collab-chip-trigger"
+                data-collab-chip-edit="true"
+                aria-label="编辑多底座协同配置"
+                onClick={()=>setCollabPickerOpen(v=>!v)}
+              >
+                <ShellIcon name="network"/>
+                <span className="fg-skill-chip-name">
+                  多底座协同 · {activeCollabWorkers.map(w=>`+${cleanHarnessDisplayName(w.harnessName || w.harnessId)}`).join(' ')}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="fg-chip-icon-btn"
+                data-collab-clear="true"
+                aria-label="关闭多底座协同"
+                onClick={()=>{setCollabEnabled(false);setCollabPickerOpen(false);}}
+              >
+                <ShellIcon name="close"/>
+              </button>
+            </span>
+          )}
           {selectedSkills.map(sk=>{
             const isPinned=pinnedSkillIds.includes(sk.id);
             return (
@@ -2529,7 +2872,8 @@ export function FinGPTTerminal(p:FormProps) {
       </div>
     )}
     {t.messages.map((m,i)=>{
-      if(m.intermediate || !m.text)return null;
+      const isCrossReviewRow=(m.turnKind || m.turnMeta?.turnKind || m.turn?.turnMeta?.turnKind)==='cross_review' || Boolean(m.crossReviewMeta || m.turnMeta?.crossReviewMeta);
+      if(m.intermediate || (!m.text && !(isCrossReviewRow && m.streaming)))return null;
       if(m.role==='user'){
         const next=t.messages.slice(i+1).find(x=>x.role==='user');
         const thisTurn=latest===m && (!pending || pending===m.text);
@@ -2539,6 +2883,7 @@ export function FinGPTTerminal(p:FormProps) {
             steps={m.turn?.steps||actionRows}
             plan={m.turn?.plan||(thisTurn?t.plan:[])}
             timeline={m.turn?.timeline}
+            collaborationMeta={m.turn?.turnMeta?.collaborationMeta}
             agent={m.turn?m.turn.mode==='agent':agent}
             m2Mode={m2Enabled}
             durationMs={m.turn?.turnMeta?.durationMs ?? m.turn?.duration}
@@ -2551,6 +2896,8 @@ export function FinGPTTerminal(p:FormProps) {
       }
       const question=t.messages.slice(0,i).reverse().find(x=>x.role==='user')?.text || currentQuestion;
       const turnMeta=m.turnMeta || m.turn?.turnMeta;
+      const isCrossReview=(m.turnKind || turnMeta?.turnKind)==='cross_review' || Boolean(m.crossReviewMeta || turnMeta?.crossReviewMeta);
+      const crossMeta=m.crossReviewMeta || turnMeta?.crossReviewMeta;
       const showActions=!m.streaming && !running && (m.turn?m.turn.status==='completed':!t.runError && t.status!=='cancelled');
       const isLastMsg=i===t.messages.length-1;
       const turnSourcesCount=m.turn?.sources?.length || (isLastMsg ? refs.length : 0);
@@ -2565,9 +2912,125 @@ export function FinGPTTerminal(p:FormProps) {
         }
         if(tab==='refs' && deskScroll.current)deskScroll.current.scrollTop=0;
       };
+      if(isCrossReview){
+        const reviewerId=crossMeta?.reviewerHarnessId || turnMeta?.harnessId || '__builtin__';
+        const reviewerName=cleanHarnessDisplayName(crossMeta?.reviewerHarnessName || turnMeta?.harnessName || reviewerId) || '独立复核';
+        const reviewerModel=crossMeta?.reviewerModel || turnMeta?.model || '';
+        const perspective=crossMeta?.perspective || 'comprehensive';
+        const perspectiveLabel=crossMeta?.perspectiveLabel || ({data_audit:'数据口径与数字核验',red_team:'反方质疑与逻辑漏洞',comprehensive:'综合独立复核'}[perspective] || '综合独立复核');
+        const targetName=cleanHarnessDisplayName(crossMeta?.targetHarnessName || crossMeta?.targetHarnessId || '');
+        const durSummary=!m.streaming && typeof turnMeta?.durationMs==='number' && Number.isFinite(turnMeta.durationMs) ? formatMetaDuration(turnMeta.durationMs) : '';
+        const tokSummary=!m.streaming ? formatMetaTokensSummary(turnMeta?.tokenUsage) : '';
+        const reviewMetrics=[durSummary,tokSummary].filter(Boolean).join(' · ');
+        const reviewSources=m.turn?.sources?.length ? m.turn.sources : refs;
+        const reviewReport:ResearchExport={
+          markdown:m.text,
+          question:`独立复核 · ${reviewerName}（${perspectiveLabel}）`,
+          sources:reviewSources,
+          model:[reviewerName,reviewerModel].filter(Boolean).join(' · '),
+        };
+        return <React.Fragment key={m.id}>
+          {((m.turn?.timeline?.length || m.turn?.steps?.length || m.streaming) ? (
+            <ResearchTrail
+              steps={m.turn?.steps || []}
+              plan={m.turn?.plan || []}
+              timeline={m.turn?.timeline}
+              agent={false}
+              m2Mode={m2Enabled}
+              durationMs={turnMeta?.durationMs ?? m.turn?.duration}
+              startedAt={turnMeta?.startedAt}
+              completedAt={turnMeta?.completedAt}
+              stage="正在执行独立交叉复核…"
+              running={Boolean(m.streaming)}
+            />
+          ) : null)}
+          <article
+            className="fg-msg fg-assistant fg-cross-review-wrap"
+            data-turn-kind="cross_review"
+            onMouseUp={e=>captureReportSelection(e.target as HTMLElement | null, turnMeta?.turnId || m.turn?.turnId || m.id)}
+            onKeyUp={e=>captureReportSelection(e.target as HTMLElement | null, turnMeta?.turnId || m.turn?.turnId || m.id)}
+          >
+            <section className="fg-cross-review-card" data-cross-review-card="true" data-perspective={perspective}>
+              <header className="fg-cross-review-head">
+                <div className="fg-cross-review-title-row">
+                  <ProviderIcon id={reviewerId} size={16} className="fg-cross-review-icon" />
+                  <strong className="fg-cross-review-title">
+                    独立复核 · {reviewerName}{reviewerModel ? ` · ${reviewerModel}` : ''}
+                  </strong>
+                  <Badge size="sm" tone="neutral" className="fg-cross-review-pill" data-cross-review-perspective={perspective}>
+                    {perspectiveLabel}
+                  </Badge>
+                </div>
+                <div className="fg-cross-review-meta-row">
+                  {targetName && (
+                    <span className="fg-cross-review-target">核验对象：{targetName}{crossMeta?.targetModel ? ` (${crossMeta.targetModel})` : ''} · 原稿未修改</span>
+                  )}
+                  {reviewMetrics && <span className="fg-cross-review-metrics is-num" data-cross-review-metrics="true">{reviewMetrics}</span>}
+                </div>
+              </header>
+              <div className="fg-cross-review-body">
+                {m.text ? (
+                  <Markdown
+                    text={m.text}
+                    sources={reviewSources}
+                    sessionId={p.sessionId}
+                    workspaceFiles={allAuditFiles}
+                    m2={t.m2}
+                    onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined}
+                    open={n=>source(n,m.turn?.id)}
+                  />
+                ) : (
+                  <p className="fg-empty-inline">正在独立重读原报告、来源与工作区产物…</p>
+                )}
+              </div>
+              {showActions && (
+                <footer className="fg-cross-review-foot">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label="复制复核结论"
+                    data-tooltip="复制复核结论"
+                    onClick={()=>void run(async()=>{await navigator.clipboard.writeText(m.text);notifyToast('已复制复核结论');})}
+                  >
+                    <ShellIcon name="copy"/>复制
+                  </Button>
+                  {m2Enabled && t.m2 && p.sessionId && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label="摘录复核结论到笔记"
+                      data-tooltip="摘录到笔记"
+                      onClick={()=>void run(()=>handleExcerptToNotes({text:m.text,sourceLabel:`独立复核 · ${reviewerName}（${perspectiveLabel}）`,sourceId:m.id}))}
+                    >
+                      <ShellIcon name="bookmark"/>摘录到笔记
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label="导出复核报告"
+                    data-tooltip="导出"
+                    onClick={()=>openExport(reviewReport,turnMeta?.turnId || m.turn?.turnId)}
+                  >
+                    <ShellIcon name="download"/>导出
+                  </Button>
+                </footer>
+              )}
+            </section>
+          </article>
+        </React.Fragment>;
+      }
+      const canCrossReview=Boolean(
+        m2Enabled &&
+        t.sessionFamily==='external_harness' &&
+        p.sessionId &&
+        showActions &&
+        !crossReviewing,
+      );
       return <article
         key={m.id}
         className="fg-msg fg-assistant"
+        data-turn-kind={turnMeta?.turnKind || 'standard'}
         onMouseUp={e=>captureReportSelection(e.target as HTMLElement | null, turnMeta?.turnId || m.turn?.turnId || m.id)}
         onKeyUp={e=>captureReportSelection(e.target as HTMLElement | null, turnMeta?.turnId || m.turn?.turnId || m.id)}
       >
@@ -2604,6 +3067,15 @@ export function FinGPTTerminal(p:FormProps) {
           <AnswerActions t={t} onExport={(r)=>openExport(r,turnMeta?.turnId || m.turn?.turnId)} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
             busy={!enabled} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
             onExcerpt={m2Enabled && t.m2 && p.sessionId ? ()=>handleExcerptToNotes({text:m.text,sourceLabel:`回答 · ${question.slice(0,28)}`,sourceId:m.id}) : undefined}
+            onCrossReview={canCrossReview ? ()=>{
+              setCrossReviewError('');
+              setCrossReviewTarget({
+                turnId:turnMeta?.turnId || m.turn?.turnId,
+                harnessId:turnMeta?.harnessId || p.harnessPickerData?.active?.harnessId,
+                harnessName:turnMeta?.harnessName || p.harnessPickerData?.active?.harnessName,
+                model:turnMeta?.model || p.harnessPickerData?.active?.modelLabel,
+              });
+            } : undefined}
             run={run}/>
         </div>}
         {!m2Enabled && !m.streaming && !running && !!m.turn?.sources?.length && <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setPinned(m.turn?.id);showSidebar('refs');if(deskScroll.current)deskScroll.current.scrollTop=0;}}>来源 {m.turn.sources.length}{!sharedDesk && !!m.turn.notes.length && ` · ${m.turn.notes.length} 篇笔记`}</Button>}
@@ -2847,6 +3319,18 @@ export function FinGPTTerminal(p:FormProps) {
         </div>}
       </GlassModal>
     )}
+    <FinGPTCrossReviewModal
+      open={Boolean(crossReviewTarget)}
+      targetTurnId={crossReviewTarget?.turnId}
+      targetHarnessId={crossReviewTarget?.harnessId}
+      targetHarnessName={crossReviewTarget?.harnessName}
+      targetModel={crossReviewTarget?.model}
+      providers={p.harnessPickerData?.providers || []}
+      busy={crossReviewing}
+      error={crossReviewError}
+      onClose={()=>{setCrossReviewTarget(null);setCrossReviewError('');}}
+      onSubmit={submitCrossReview}
+    />
     <FinGPTFilePreviewModal
       file={auditPreviewFile}
       sessionId={p.sessionId}
@@ -2975,11 +3459,12 @@ function reportWithSources({question,markdown,sources}:ResearchExport){
   return [question,markdown,...citations].join('\n\n');
 }
 
-function AnswerActions({t,question,text,sources,sessionId,retry,onExcerpt,run,busy,origin,onExport}:{
+function AnswerActions({t,question,text,sources,sessionId,retry,onExcerpt,onCrossReview,run,busy,origin,onExport}:{
   onExport:(report:ResearchExport)=>void;
   t:TerminalModel;question:string;text:string;sources:Source[];sessionId?:string;origin?:string;
   retry?:()=>void;
   onExcerpt?:()=>Promise<void>;
+  onCrossReview?:()=>void;
   run:(f:()=>Promise<void>|void)=>Promise<void>;busy:boolean;
 }) {
   const [expanded,setExpanded]=useState(false);
@@ -3003,6 +3488,20 @@ function AnswerActions({t,question,text,sources,sessionId,retry,onExcerpt,run,bu
     <Button size="sm" variant="ghost" aria-label="更多回答操作" data-tooltip="更多回答操作"
       aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}><ShellIcon name="more"/></Button>
     {expanded && <>
+      {onCrossReview && !busy && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="fg-more-cross-review"
+          aria-label="交叉复核"
+          data-tooltip="由另一外置底座独立核验本轮结论"
+          data-answer-cross-review="true"
+          onClick={()=>{collapse();onCrossReview();}}
+        >
+          <ShellIcon name="shield"/>
+          <span>交叉复核</span>
+        </Button>
+      )}
       {action('share','分享含出处的回答',async()=>{
         if(navigator.share)await navigator.share({title:question,text:body});
         else {await navigator.clipboard.writeText(body);notifyToast('已复制回答与来源');}
