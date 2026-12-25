@@ -146,6 +146,8 @@ DEFAULTS: dict[str, str] = {
     "path:theme_id": "热点主线或发现主题 ID",
     "query:theme_id": "发现主题 ID",
     "query:theme_slug": "按关联主线 slug 筛选硬事件时间窗",
+    "query:tier": "更新等级筛选（S、A、B、C）",
+    "query:tool_id": "DataHub 业务工具 ID 筛选",
     "query:type": "证据类型：dataset、file、source",
     "query:verdict": "按标的定性分层筛选（core_alpha、beta_flawed、event_only、high_risk_blocked、unrated）",
     "query:version": "版本号",
@@ -153,6 +155,12 @@ DEFAULTS: dict[str, str] = {
 
 # (location, name, path prefix, description). More specific prefixes first.
 PREFIX_OVERRIDES: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "path",
+        "approval_id",
+        "/api/research/datahub/execution/",
+        "DataHub 超额纳入更新计划的审批单 ID",
+    ),
     ("path", "draft_id", "/api/research/strategy-experiments/", "策略实验工作草稿 ID"),
     (
         "query",

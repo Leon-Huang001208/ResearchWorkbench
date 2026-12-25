@@ -6089,6 +6089,296 @@ Functions:
   - Keep BoundReadiness and its original conflict checks and store policy intact.
 
 
+## `app/research_web/datahub/execution/__init__.py`
+
+Module docstring:
+> DataHub execution governance package (R5, R7, R11, R16, R17).
+
+Imports:
+- `__future__`
+- `pathlib`
+- `query_scheduler`
+- `routing_lifecycle`
+- `tier_policy`
+- `tool_versioning`
+- `typing`
+- `version_manifest`
+
+Classes:
+- `DataHubExecutionFacade`
+  - Unified lazy facade over R5/R7/R11/R16/R17 execution governance managers.
+  - methods: __init__, status
+
+
+## `app/research_web/datahub/execution/query_scheduler.py`
+
+Module docstring:
+> R17 multi-domain query planner, dry-run cost estimator, singleflight & 12-resource scheduler.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections`
+- `collections.abc`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `hashlib`
+- `json`
+- `math`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `QuerySchedulerError`
+  - Structured error raised by R17 planner, cost estimator, or 12-resource scheduler.
+  - methods: __init__
+- `_InFlightCall`
+  - methods: __init__
+- `SingleflightCoalescer`
+  - Concurrency-safe singleflight deduplicator returning immutable deep-copied results.
+  - methods: __init__, execute_sync, execute_async, stats
+- `VendorContractQuota`
+  - Contract-level call ceiling for a vendor/contract pair.
+  - methods: remaining_total, available_for_lane, to_dict
+- `ScheduledTask`
+  - Unit of work queued in the 12-resource unified scheduler.
+  - methods: to_dict
+- `UnifiedResourceScheduler`
+  - 12-resource scheduler with priority lanes, anti-starvation age-promotion & contract quotas.
+  - methods: __init__, configure_resource_limit, configure_contract_quota, _effective_lane, submit_task, dequeue_next, complete_task, snapshot_status
+
+Functions:
+- `plan_multi_domain_query`
+  - Decompose a multi-domain research request into a topologically ordered execution DAG.
+- `estimate_query_cost`
+  - Pure dry-run cost estimator (zero upstream fetches, zero backfill side effects).
+- `build_singleflight_key`
+  - Build a permission-isolated canonical coalescing key.
+
+
+## `app/research_web/datahub/execution/routing_lifecycle.py`
+
+Module docstring:
+> R7 declarative onboarding, dynamic L4+ auto-routing, retirement approval & anti-rotation optimizer.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `json`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `threading`
+- `typing`
+
+Classes:
+- `RoutingLifecycleError`
+  - Structured error raised by R7 onboarding, routing, retirement, or cost optimizer.
+  - methods: __init__
+- `LicensedConnection`
+  - One isolated licensed connection seat for a vendor source.
+- `ConnectionOptimizationPolicy`
+  - Policy parameters for multi-connection cost optimization.
+- `DownstreamDependent`
+  - Active consumer relying on a source before retirement.
+- `DynamicSourceRouter`
+  - Declarative source registry, L4+ auto-router, retirement gate & connection optimizer.
+  - methods: __init__, _ensure_initialized, _connect, _persist_source, _persist_dependent, _persist_retirement, register_source_spec, set_domain_default, register_downstream_dependent, pause_capability, select_route, request_or_execute_retirement, snapshot_summary
+
+Functions:
+- `_find_plaintext_secret_paths`
+- `validate_declarative_source_spec`
+  - Validate a declarative plugin/source manifest without executing untrusted code.
+- `optimize_connection_selection`
+  - Select the lowest-cost authorized licensed connection while forbidding rotation bypass.
+
+
+## `app/research_web/datahub/execution/tier_policy.py`
+
+Module docstring:
+> R5.1 / R5.2 S/A/B/C 4-tier update policy and quota-bounded AI auto-enrollment.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `json`
+- `pathlib`
+- `sqlite3`
+- `threading`
+- `typing`
+- `uuid`
+
+Classes:
+- `TierPolicyError`
+  - Structured error raised on invalid tier policy or enrollment state transitions.
+  - methods: __init__
+- `TierSpec`
+  - Declarative specification for one DataHub update & retention tier.
+  - methods: to_dict
+- `EnrollmentQuotaBudget`
+  - Global resource ceilings governing AI autonomous dataset enrollment.
+  - methods: remaining_storage_mb, remaining_daily_api_calls, remaining_monthly_cost_cny, to_dict
+- `AutoEnrollmentCandidate`
+  - Candidate dataset proposed by AI or user for ongoing tiered update.
+- `TierPolicyManager`
+  - Manages S/A/B/C tier policies, quota budgets, and bounded AI auto-enrollment.
+  - methods: __init__, _ensure_initialized, _connect, _persist_budget, _persist_enrolled, _persist_approval, _tier_usage, list_tier_policies, get_budget, update_budget, _check_constraints, _commit_enrollment, propose_auto_enrollment, review_approval, list_enrolled_datasets, list_approvals, snapshot_summary
+
+
+## `app/research_web/datahub/execution/tool_versioning.py`
+
+Module docstring:
+> R11 tool major-versioning (tool_version), dual-major compatibility & impact analyzer.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `json`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `threading`
+- `typing`
+
+Classes:
+- `ToolVersioningError`
+  - Structured error raised by R11 tool versioning and migration governance.
+  - methods: __init__
+- `DeprecationMetadata`
+  - Lifecycle deprecation and sunset notice for a major tool version.
+  - methods: to_dict
+- `ToolVersionContract`
+  - Major-versioned DataHub business tool contract.
+  - methods: to_dict
+- `DependentConsumer`
+  - Registered downstream report, strategy, workflow, skill, or external caller.
+  - methods: to_dict
+- `ToolVersionRegistry`
+  - Concurrent major-version tool registry, dual-major router & impact analyzer.
+  - methods: __init__, _ensure_initialized, _connect, _persist_contract, _persist_dependent, register_contract, deprecate_version, register_dependent, list_contracts, resolve_tool_invocation, analyze_major_bump_impact, retire_version, snapshot_summary
+
+Functions:
+- `_seed_contracts`
+
+
+## `app/research_web/datahub/execution/version_manifest.py`
+
+Module docstring:
+> R16 unified logical version manifest reconciliation & 30/90/365d storage growth forecaster.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `hashlib`
+- `json`
+- `math`
+- `pathlib`
+- `sqlite3`
+- `threading`
+- `typing`
+
+Classes:
+- `VersionManifestError`
+  - Structured error raised by R16 manifest reconciliation or storage forecasting.
+  - methods: __init__
+- `StoreSnapshotState`
+  - Observed state of one physical store participating in a logical dataset.
+  - methods: to_dict
+- `StorageObservation`
+  - One dated storage measurement in MiB.
+- `VersionManifestManager`
+  - Reconciles SQLite, Catalog, and DuckDB/Parquet snapshots into checksummed manifests.
+  - methods: __init__, _ensure_initialized, _connect, _persist_manifest, reconcile_manifest, get_latest_manifest, list_manifests, snapshot_summary
+
+Functions:
+- `compute_manifest_checksum`
+  - Deterministic SHA-256 checksum across all reconciled store states.
+- `forecast_storage_growth`
+  - Compute 30/90/365-day linear/EWMA storage growth forecast and auto-pause directives.
+- `observation_from_dict`
+- `snapshot_state_from_dict`
+- `manifest_state_to_dict`
+
+
+## `app/research_web/datahub/execution_routes.py`
+
+Module docstring:
+> HTTP routes for DataHub execution governance (R5, R7, R11, R16, R17).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `execution`
+- `fastapi`
+- `pydantic`
+- `store`
+- `typing`
+
+Classes:
+- `StrictBody`
+- `TierEnrollRequest`
+- `TierApprovalReviewRequest`
+- `SourceSpecValidateRequest`
+- `ConnectionSpecPayload`
+- `RoutingSelectRequest`
+- `SourceRetireRequest`
+- `ToolVersionMutateRequest`
+- `ToolImpactAnalysisRequest`
+- `StoreStatePayload`
+- `ManifestReconcileRequest`
+- `StorageObservationPayload`
+- `StorageForecastRequest`
+- `PlannerRequest`
+- `SchedulerTaskRequest`
+
+Functions:
+- `_facade`
+- `_require_user_action`
+- `_to_store_error`
+- `execution_status`
+  - 查看 DataHub 执行治理（分级更新、L4 路由、工具版本、清单与 12 资源调度）总览。
+- `list_tiers`
+  - 查看 S/A/B/C 四级更新策略、配额预算、已纳入数据集与待审批队列。
+- `propose_tier_enrollment`
+  - 提议将数据集纳入 S/A/B/C 更新计划；限额内自动纳入，超额进入用户审批队列。
+- `review_tier_approval`
+  - 审批或拒绝超预算的数据集更新纳入申请。
+- `validate_source_spec`
+  - 校验声明式数据源/插件清单（禁止明文凭据），可选注册至动态路由器。
+- `select_dynamic_route`
+  - 执行 L4+ 动态选源与多连接成本优化；严禁通过轮换账号规避限流。
+- `retire_source`
+  - 检查下游依赖并提交或执行数据源退役审批，保留历史血缘记录。
+- `list_tool_versions`
+  - 查询 DataHub 双主版本工具契约与已登记下游依赖。
+- `mutate_tool_versions`
+  - 登记/弃用/退役工具主版本或登记下游调用方依赖。
+- `analyze_tool_impact`
+  - 执行工具双主版本路由解析或跨主版本升级的下游影响与迁移分析。
+- `reconcile_logical_manifest`
+  - 对账 SQLite 元数据、目录修订与 DuckDB/Parquet 快照并生成统一校验和清单。
+- `storage_growth_forecast`
+  - 预测 30/90/365 天存储增长并在超阈值时自动发出低级别（B/C）暂停指令，保护 S/A 核心数据。
+- `plan_and_estimate_query`
+  - 生成跨域 DAG 查询计划并执行干跑成本预估（零实际取数与零补数副作用）。
+- `scheduler_status`
+  - 查看 12 类资源调度队列、并发槽位、合同配额与 Singleflight 合并统计。
+- `scheduler_task_action`
+  - 提交、出队、完成 12 资源调度任务或配置合同配额与并发上限。
+
+
 ## `app/research_web/datahub/external_sources.py`
 
 Module docstring:
@@ -14313,6 +14603,7 @@ Imports:
 - `contextlib`
 - `core.observability`
 - `credential_backend`
+- `datahub.execution_routes`
 - `datahub.external_sources`
 - `datahub.routes`
 - `datetime`
@@ -14324,8 +14615,7 @@ Imports:
 - `event_datahub_bridge`
 - `event_studies.routes`
 - `event_timeline.routes`
-- `fastapi`
-- ... 64 more
+- ... 65 more
 
 Classes:
 - `NewSession`

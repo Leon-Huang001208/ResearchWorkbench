@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "在最新主线（PR #630 V3-M1、PR #632 与 PR #633 均已合入）基础上落地 Phase P2 第 30 轮前端 IA 导航收束、个人偏好与共享配置拆分、可选 #/today 今日总览、安全返回原段落、行动归并全局待办抽屉、共享配置差异预览弹窗与账号/设备偏好分离（含撤权即时清理），未改变公开安装脚本、启动命令与依赖锁文件。",
-  "reason": "本批改动全部位于前端 React 壳层 UI 与导航辅助模块（零新增依赖、零安装入口或运行端口变更），README 无需改动。"
+  "summary": "新增 DataHub P3 执行治理包 app/research_web/datahub/execution/（R5 四级更新与限额内 AI 自动纳入、R7 声明式规格校验/L4+ 动态选源/退役依赖门禁/防轮换绕过成本优化、R11 双主版本工具契约与下游影响迁移分析、R16 统一逻辑版本清单对账与 30/90/365 天存储增长自动暂停、R17 跨域 DAG 规划/干跑预估/Singleflight 与 12 资源抗饥饿调度）及 /api/research/datahub/execution/* 路由（统一接入 X-Research-User-Action: ?1 与 64 KiB 写保护）；未新增依赖、端口或安装入口。",
+  "reason": "本批改动仅在现有 Research Web DataHub 后端扩展执行治理 API 与懒初始化 SQLite 持久化，不改变公开安装脚本、启动命令、运行端口或依赖锁文件，README 无需改动。"
 }

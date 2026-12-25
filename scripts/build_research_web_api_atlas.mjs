@@ -24,7 +24,7 @@ export function category(api) {
   if (route.includes('/mcp/')) return 'MCP Registry';
   if (route.includes('/report-workflows') || route.includes('/report-runs')) return '报告 Workflow';
   if (route.includes('/assets/') || route.includes('/watchlists') || route.includes('/asset-')) return '资产观察';
-  if (route.includes('/data/') || route.includes('/datasets') || route.includes('/handoffs') || route.includes('/artifacts')) return 'DataHub 与交接';
+  if (route.includes('/data/') || route.includes('/datahub/') || route.includes('/datasets') || route.includes('/handoffs') || route.includes('/artifacts')) return 'DataHub 与交接';
   if (route.includes('/capabilities') || route.includes('/skills') || route.includes('/tools') || route.includes('/workflows')) return '能力中心';
   if (route.includes('/operations')) return '运行与用量';
   if (route.includes('/documentation')) return '架构文档';
