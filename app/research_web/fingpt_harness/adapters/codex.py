@@ -14,6 +14,7 @@ from .base import (
     AdapterContext,
     HarnessAdapter,
     build_child_env,
+    make_cli_error_event,
     parse_json_line,
     read_stderr_tail,
     resolve_binary,
@@ -109,9 +110,15 @@ class CodexAdapter(HarnessAdapter):
             msg = (
                 err.get("message")
                 if isinstance(err, dict)
-                else str(payload.get("message") or err or "Codex 执行失败")
+                else str(payload.get("message") or err or "")
             )
-            events.append(AdapterEvent("error", {"message": str(msg)[:1000]}))
+            events.append(make_cli_error_event(str(msg), harness_name="Codex CLI"))
+            return events
+
+        if etype in {"narration", "commentary"}:
+            text = str(payload.get("text") or payload.get("content") or "")
+            if text.strip():
+                events.append(AdapterEvent("narration", {"text": text}))
             return events
 
         if etype in {"item.started", "item.updated", "item.completed"}:
@@ -124,9 +131,17 @@ class CodexAdapter(HarnessAdapter):
 
             if itype in {"agent_message", "message"}:
                 text = str(item.get("text") or item.get("content") or "")
+                phase = str(item.get("phase") or payload.get("phase") or "").strip().lower()
+                is_narration = phase in {"commentary", "narration", "preamble", "progress"} or bool(
+                    item.get("is_narration")
+                )
                 if text:
-                    kind = "answer_final" if completed else "answer_delta"
-                    events.append(AdapterEvent(kind, {"text": text}))
+                    if is_narration:
+                        if completed:
+                            events.append(AdapterEvent("narration", {"text": text}))
+                    else:
+                        kind = "answer_final" if completed else "answer_delta"
+                        events.append(AdapterEvent(kind, {"text": text}))
                 return events
 
             if itype == "reasoning":
@@ -341,9 +356,10 @@ class CodexAdapter(HarnessAdapter):
             if rc != 0:
                 stderr_tail = await read_stderr_tail(proc)
                 log.warning("fingpt_codex_nonzero_exit", returncode=rc)
-                yield AdapterEvent(
-                    "error",
-                    {"message": stderr_tail or f"Codex CLI 退出码 {rc}"},
+                yield make_cli_error_event(
+                    stderr_tail,
+                    harness_name=ctx.harness_name or "Codex CLI",
+                    returncode=rc,
                 )
         finally:
             await terminate_process_group(proc, grace_seconds=ctx.stop_grace_seconds)

@@ -14,6 +14,7 @@ from .base import (
     AdapterContext,
     HarnessAdapter,
     build_child_env,
+    make_cli_error_event,
     parse_json_line,
     read_stderr_tail,
     resolve_binary,
@@ -100,6 +101,12 @@ class ClaudeCodeAdapter(HarnessAdapter):
                     )
             return events
 
+        if etype in {"narration", "commentary"}:
+            text = str(payload.get("text") or payload.get("content") or "")
+            if text.strip():
+                events.append(AdapterEvent("narration", {"text": text}))
+            return events
+
         if etype == "assistant":
             message = payload.get("message")
             if not isinstance(message, dict):
@@ -110,6 +117,9 @@ class ClaudeCodeAdapter(HarnessAdapter):
                     events.append(usage_ev)
             content = message.get("content")
             if isinstance(content, list):
+                has_tool_use = any(
+                    isinstance(b, dict) and str(b.get("type") or "") == "tool_use" for b in content
+                )
                 for idx, block in enumerate(content):
                     if not isinstance(block, dict):
                         continue
@@ -130,8 +140,11 @@ class ClaudeCodeAdapter(HarnessAdapter):
                             )
                     elif btype == "text":
                         text = str(block.get("text") or "")
-                        if text and not saw_deltas[0]:
-                            events.append(AdapterEvent("answer_delta", {"text": text}))
+                        if text:
+                            if has_tool_use:
+                                events.append(AdapterEvent("narration", {"text": text}))
+                            elif not saw_deltas[0]:
+                                events.append(AdapterEvent("answer_delta", {"text": text}))
                     elif btype == "tool_use":
                         call_id = str(block.get("id") or f"claude-tool-{idx}")
                         name = str(block.get("name") or "tool")
@@ -153,6 +166,8 @@ class ClaudeCodeAdapter(HarnessAdapter):
                                     },
                                 )
                             )
+                if has_tool_use:
+                    saw_deltas[0] = False
             return events
 
         if etype == "user":
@@ -202,9 +217,9 @@ class ClaudeCodeAdapter(HarnessAdapter):
                 events.append(usage_ev)
             if payload.get("is_error"):
                 events.append(
-                    AdapterEvent(
-                        "error",
-                        {"message": str(payload.get("result") or "Claude Code 执行失败")[:1000]},
+                    make_cli_error_event(
+                        str(payload.get("result") or ""),
+                        harness_name="Claude Code",
                     )
                 )
             elif isinstance(payload.get("result"), str) and payload["result"].strip():
@@ -216,9 +231,9 @@ class ClaudeCodeAdapter(HarnessAdapter):
             msg = (
                 err.get("message")
                 if isinstance(err, dict)
-                else str(payload.get("message") or err or "Claude Code 错误")
+                else str(payload.get("message") or err or "")
             )
-            events.append(AdapterEvent("error", {"message": str(msg)[:1000]}))
+            events.append(make_cli_error_event(str(msg), harness_name="Claude Code"))
         return events
 
     async def stream_turn(self, ctx: AdapterContext) -> AsyncIterator[AdapterEvent]:
@@ -257,9 +272,10 @@ class ClaudeCodeAdapter(HarnessAdapter):
             if rc != 0:
                 stderr_tail = await read_stderr_tail(proc)
                 log.warning("fingpt_claude_nonzero_exit", returncode=rc)
-                yield AdapterEvent(
-                    "error",
-                    {"message": stderr_tail or f"Claude Code CLI 退出码 {rc}"},
+                yield make_cli_error_event(
+                    stderr_tail,
+                    harness_name=ctx.harness_name or "Claude Code",
+                    returncode=rc,
                 )
         finally:
             await terminate_process_group(proc, grace_seconds=ctx.stop_grace_seconds)

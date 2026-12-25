@@ -2110,7 +2110,7 @@ async def test_local_mcp_harness_auth_guards_datahub_execution_and_turn_revocati
                 "jsonrpc": "2.0",
                 "id": 3,
                 "method": "tools/call",
-                "params": {"name": "get_stock_quote", "arguments": {"asset": "600519.SH"}},
+                "params": {"name": "get_stock_quote", "arguments": {"assets": ["600519.SH"]}},
             },
         )
         assert r_call.status_code == 200
@@ -2120,7 +2120,7 @@ async def test_local_mcp_harness_auth_guards_datahub_execution_and_turn_revocati
         assert structured["dataset_id"] == "ds-600519-quote"
         assert structured["columns"] == ["symbol", "name", "close", "pct_chg"]
         assert structured["rows"][0]["symbol"] == "600519.SH"
-        assert executed_calls == [(sid, "get_stock_quote", {"asset": "600519.SH"})]
+        assert executed_calls == [(sid, "get_stock_quote", {"assets": ["600519.SH"]})]
 
         # Host-side interceptor recorded real source_kind="datahub" into session ledger!
         detail = orch.detail(sid)

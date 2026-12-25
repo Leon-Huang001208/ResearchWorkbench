@@ -167,7 +167,7 @@ BUILTIN_HARNESSES: list[dict[str, Any]] = [
     },
     {
         "id": "builtin-agy",
-        "name": "Antigravity (agy)",
+        "name": "Antigravity",
         "kind": "local_cli",
         "adapter_type": "antigravity",
         "tier": "first_class",
@@ -199,7 +199,7 @@ BUILTIN_HARNESSES: list[dict[str, Any]] = [
     },
     {
         "id": "builtin-external-dsh",
-        "name": "DeepSeek Harness (dsh)",
+        "name": "DeepSeek Harness",
         "kind": "external_dsh",
         "adapter_type": "external_dsh",
         "tier": "first_class",
@@ -208,7 +208,7 @@ BUILTIN_HARNESSES: list[dict[str, Any]] = [
         "fingpt_supported": True,
         "reports_supported": False,
         "is_managed_builtin_dsh": False,
-        "description": "本机已安装的 DeepSeek Harness (dsh) CLI 或自定义 HTTP/WS 实例（明确区别于 RWB 内置托管 DSH）",
+        "description": "本机已安装的 DeepSeek Harness CLI 或自定义 HTTP/WS 实例（明确区别于 RWB 内置托管 DSH）",
         "command": "dsh",
         "args": ["--profile", "headless", "--json", "-"],
         "input_mode": "stdin",
