@@ -577,6 +577,7 @@ export interface DeliveryChannelTarget {
   name: string;
   kind: string;
   enabled: boolean;
+  configured?: boolean;
 }
 
 export interface ReportProjectTarget {

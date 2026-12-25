@@ -139,14 +139,15 @@ export function FinGPTModelPicker({
       disabledReason?: string;
     }> = [];
     for (const provider of data.providers) {
+      const cleanProvName = cleanHarnessDisplayName(provider.name);
       if (!provider.models.length) {
-        if (provider.name.toLowerCase().includes(normalizedQuery)) {
+        if (cleanProvName.toLowerCase().includes(normalizedQuery) || provider.name.toLowerCase().includes(normalizedQuery)) {
           results.push({
             key: `${provider.id}::default`,
             harnessId: provider.id,
-            harnessName: provider.name,
+            harnessName: cleanProvName,
             modelId: '',
-            modelLabel: `${provider.name}（跟随 CLI 默认）`,
+            modelLabel: `${cleanProvName}（跟随 CLI 默认）`,
             reasoningLevels: [],
             defaultReasoningEffort: '',
             disabled: provider.disabled,
@@ -159,12 +160,13 @@ export function FinGPTModelPicker({
         if (
           m.label.toLowerCase().includes(normalizedQuery) ||
           m.id.toLowerCase().includes(normalizedQuery) ||
+          cleanProvName.toLowerCase().includes(normalizedQuery) ||
           provider.name.toLowerCase().includes(normalizedQuery)
         ) {
           results.push({
             key: `${provider.id}::${m.id}`,
             harnessId: provider.id,
-            harnessName: provider.name,
+            harnessName: cleanProvName,
             modelId: m.id,
             modelLabel: m.label,
             reasoningLevels: m.reasoningLevels || [],
@@ -403,10 +405,10 @@ export function FinGPTModelPicker({
                     renderModelRow({
                       key: `fav::${fav.harnessId}::${fav.modelId}`,
                       harnessId: fav.harnessId,
-                      harnessName: fav.harnessName,
+                      harnessName: cleanHarnessDisplayName(fav.harnessName),
                       modelId: fav.modelId,
                       modelLabel: fav.modelLabel,
-                      subtitle: fav.harnessShortLabel || fav.harnessName,
+                      subtitle: cleanHarnessDisplayName(fav.harnessShortLabel || fav.harnessName),
                       reasoningLevels: fav.reasoningLevels || [],
                       defaultReasoningEffort: fav.defaultReasoningEffort || '',
                       disabled: fav.disabled,

@@ -1,10 +1,54 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, GlassModal, notifyToast, Select } from './components';
 import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from './icons';
 import type { FinGPTM2Api, ResearchStudyItem, SessionFolderItem } from './fingpt-m2-types';
 
 const HISTORY_BATCH_SIZE = 30;
 const UNREAD_DONE_STORAGE_KEY = 'rwb_fingpt_unread_done_v2';
+
+export function shouldUseReducedMotion(): boolean {
+  if (typeof document !== 'undefined' && document.documentElement?.getAttribute('data-motion') === 'reduced') {
+    return true;
+  }
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    try {
+      return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function smoothScrollToBottom(el: HTMLElement | null): ScrollBehavior {
+  const behavior: ScrollBehavior = shouldUseReducedMotion() ? 'auto' : 'smooth';
+  if (!el) return behavior;
+  if (typeof el.scrollTo === 'function') {
+    el.scrollTo({ top: el.scrollHeight, behavior });
+  } else {
+    el.scrollTop = el.scrollHeight;
+  }
+  return behavior;
+}
+
+export function syncScrollEdgeFade(el: HTMLElement | null, threshold = 4): { top: boolean; bottom: boolean } {
+  if (!el) return { top: false, bottom: false };
+  const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+  const canScroll = maxScroll > threshold;
+  const fadeTop = canScroll && el.scrollTop > threshold;
+  const fadeBottom = canScroll && maxScroll - el.scrollTop > threshold;
+  if (fadeTop) {
+    if (el.getAttribute('data-fade-top') !== 'true') el.setAttribute('data-fade-top', 'true');
+  } else if (el.hasAttribute('data-fade-top')) {
+    el.removeAttribute('data-fade-top');
+  }
+  if (fadeBottom) {
+    if (el.getAttribute('data-fade-bottom') !== 'true') el.setAttribute('data-fade-bottom', 'true');
+  } else if (el.hasAttribute('data-fade-bottom')) {
+    el.removeAttribute('data-fade-bottom');
+  }
+  return { top: fadeTop, bottom: fadeBottom };
+}
 
 function loadUnreadDoneIds(): string[] {
   try {
@@ -125,6 +169,7 @@ export function FinGPTHistorySidebar({
   const [unreadDoneIds, setUnreadDoneIds] = useState<string[]>(() => loadUnreadDoneIds());
   const [bgCompletedBanner, setBgCompletedBanner] = useState<ResearchStudyItem | null>(null);
   const prevRunningIdsRef = useRef<Set<string>>(new Set());
+  const historyListRef = useRef<HTMLDivElement>(null);
 
   // Clear unread-done state when opening that session
   useEffect(() => {
@@ -405,6 +450,16 @@ export function FinGPTHistorySidebar({
   }
 
   const unreadDoneSet = useMemo(() => new Set(unreadDoneIds), [unreadDoneIds]);
+
+  useLayoutEffect(() => {
+    const el = historyListRef.current;
+    if (!el) return;
+    syncScrollEdgeFade(el);
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => syncScrollEdgeFade(el));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [effectiveItems.length, query, showArchived, selectedFolderId, historyLimit]);
 
   function renderStudyRow(item: ResearchStudyItem) {
     const modelText = conciseModelLabel(item);
@@ -718,7 +773,11 @@ export function FinGPTHistorySidebar({
         </div>
       )}
 
-      <div className="fg-history-list">
+      <div
+        className="fg-history-list"
+        ref={historyListRef}
+        onScroll={(e) => syncScrollEdgeFade(e.currentTarget)}
+      >
         {searching && <p role="status">正在检索…</p>}
         {!searching && effectiveItems.length === 0 && (
           <p>{query.trim() || hasActiveFilter ? '无匹配研究记录' : '暂无研究记录'}</p>
@@ -856,10 +915,10 @@ export function FinGPTHistorySidebar({
 
                 {m2 && (
                   <>
-                    <label className="fg-manage-field">
-                      <span>专题文件夹</span>
+                    <label className="fg-manage-field" data-sidebar-manage-folder="true">
+                      <span>所属专题</span>
                       <Select
-                        aria-label="选择专题文件夹"
+                        aria-label="选择所属专题"
                         value={managing.folderId || ''}
                         disabled={manageBusy}
                         onChange={(e) => void updateOrg(managing, { folderId: e.target.value || '' })}
@@ -884,11 +943,12 @@ export function FinGPTHistorySidebar({
                       <Button
                         size="sm"
                         variant="ghost"
+                        data-sidebar-manage-archive="true"
                         disabled={manageBusy}
                         onClick={() => void updateOrg(managing, { archived: !managing.archived })}
                       >
                         <ShellIcon name="archive" />
-                        {managing.archived ? '恢复归档' : '归档研究'}
+                        {managing.archived ? '恢复归档' : '归档会话'}
                       </Button>
                     </div>
                   </>
