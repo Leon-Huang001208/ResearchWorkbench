@@ -1,10 +1,11 @@
 """Explicit promotion of authorized Discovery tasks in the current account."""
 
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import UTC, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from core.observability import get_logger
 
@@ -15,12 +16,15 @@ log = get_logger(__name__)
 TABLE = "discovery_candidates"
 
 
-class DiscoveryClaim(BaseModel):
+class _TaskRef(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
     event_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,160}$")
     group_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     task_id: str = Field(pattern=r"^[a-f0-9]{32}$")
     version: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class DiscoveryClaim(_TaskRef):
     target_id: str = Field(min_length=1, max_length=64)
     title: str = Field(min_length=1, max_length=240)
     body: str = Field(min_length=1, max_length=8000)
@@ -37,14 +41,22 @@ def _published(value):
 
 
 def _current(store, body):
-    event = store.data.get(TABLE, {}).get(body.event_id)
-    group = next((g for g in (event or {}).get("groups", []) if g["id"] == body.group_id), None)
+    table = store.data.get(TABLE)
+    event = table.get(body.event_id) if isinstance(table, dict) else None
+    groups = event.get("groups") if isinstance(event, dict) else None
+    if not isinstance(groups, list):
+        groups = []
+    matches = [g for g in groups if isinstance(g, dict) and g.get("id") == body.group_id]
+    group = matches[0] if len(matches) == 1 else None
     if not group or group.get("authorized") is not True:
         raise StoreError("未授权该情报待办", "discovery_claim_denied", 403)
     task = group.get("task") or {}
     sources = group.get("sources") or []
     if (
-        event.get("event_id") != body.event_id
+        not isinstance(task, dict)
+        or not isinstance(sources, list)
+        or not all(isinstance(s, dict) and isinstance(s.get("title"), str) for s in sources)
+        or event.get("event_id") != body.event_id
         or task.get("id") != body.task_id
         or task.get("status") != "open"
         or task.get("rule") != "verified_archive_v1"
@@ -69,6 +81,37 @@ def _current(store, body):
     ):
         _conflict()
     return event, task, sources
+
+
+@contextmanager
+def condition_guard(account, claim_id):
+    """Acquire the account lock before SQLite, just as promotion does."""
+    if not claim_id.startswith("intel_"):
+        yield None
+        return
+    if account is None:
+        raise StoreError("无法核对情报授权", "discovery_claim_denied", 403)
+    with account.write_lock:
+
+        def validate(snapshot):
+            origin = snapshot.get("_discovery") if isinstance(snapshot, dict) else None
+            if not isinstance(origin, dict):
+                _conflict()
+            try:
+                ref = _TaskRef.model_validate({k: origin.get(k) for k in _TaskRef.model_fields})
+            except ValidationError:
+                _conflict()
+            event, task, sources = _current(account, ref)
+            if (
+                claim_id != "intel_" + ref.task_id
+                or task.get("claim_id") != claim_id
+                or origin.get("rule") != task["rule"]
+                or origin.get("sources") != sources
+                or origin.get("first_public_at") != event["first_public_at"]
+            ):
+                _conflict()
+
+        yield validate
 
 
 def promote(logic, body):

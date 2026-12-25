@@ -1,5 +1,7 @@
 # 安全边界与验证方法
 
+> **2026-12-25 P0 Batch 4 观察池重放、情报复核与 PIT 选股安全边界**：`strategy_experiments.py` 对携带 `parameters.watchlist_execution_id` 的创建与修订执行市场权威重放（`purpose="experiment"`、恒定时间 `execution_id`/`actor_id`/`member_version` 比对与样本身份防冒充）并在锁内落盘前二次复核撤权，缺失解析器 fail-closed 返回 503；`logic/{discovery_claims,adjudication,service,storage}.py` 对 `intel_` 主张条件检查与人工复核实施先账号写锁后 SQLite 事务的 `condition_guard`、PIT 取数版本/单调 `check_seq` 防并发乱序覆盖，以及失效关联待复核观察的 `decision=archive_invalid` 归档退出；`multiuser/watchlist_pit.py` 仅从已冻结团队执行（`freeze=False`）执行首次写入胜出的个股 PIT 选择与恢复，拒绝同 `execution_id` 选股漂移、数据集/作用域漂移、最新/部分回退及读中撤权。
+
 验证知识库撤权时，在远端请求返回前收回会话资料权限或停用同步，确认没有新命中、固定副本或冻结记录。验证历史事实时，分别撤回采集与验证权限，检查任一拒绝都无法复用较早的通过回执。
 
 计划的 `owner` 仅作标签，实验访问权取自当前请求。恢复时重新检查会话、任务附件来源链与实验版本。知识库的摘录读取和原件下载分别验证当前上游权限。留存预览要求管理员及唯一匹配的页面身份，在读取前后复核同一会话、账号、角色和强制改密状态。清单越权返回 403，禁止回退到配额缓存。

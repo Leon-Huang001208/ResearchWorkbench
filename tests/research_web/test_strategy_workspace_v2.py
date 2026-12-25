@@ -3208,3 +3208,380 @@ def test_r29_5_c_review_regressions_pit_ordering_rollback_compare_and_storage_sa
 
     # Verify unused store fixture remains valid
     assert store.list_runs(principal)
+
+
+def test_r29_5_watchlist_replay_wrong_key_pool_swap_revocation_revision_and_compat(
+    tmp_path: Path,
+) -> None:
+    from datetime import UTC, datetime
+
+    from app.research_web import strategy_experiments as exp
+    from app.research_web.multiuser import watchlist_runs as wl_runs
+    from app.research_web.multiuser.accounts import AccountStore
+    from app.research_web.shared_watchlists import SharedWatchlistsStore
+
+    clock_state = {"t": 1797900000.0}
+    acct_root = tmp_path / "gateway-accounts"
+    accounts = AccountStore(acct_root, clock=lambda: clock_state["t"])
+    admin = accounts.create_user("admin", "AdminPass#2026", role="admin")
+    alice = accounts.create_user("alice", "AlicePass#2026", role="user")
+    accounts.update_user_governance(alice.id, user_group="equity")
+    alice_token, _ = accounts.login("alice", "AlicePass#2026")
+
+    pools = SharedWatchlistsStore(acct_root / "shared", clock=lambda: clock_state["t"])
+    pool_a = pools.create_watchlist(
+        name="宽基核心池A",
+        symbols=[
+            {"symbol": "510300.SH", "name": "沪深300ETF", "note": "核心"},
+            {"symbol": "510500.SH", "name": "中证500ETF", "note": "均衡"},
+        ],
+        target_groups=["equity"],
+        created_by=admin.id,
+    )
+    pool_b = pools.create_watchlist(
+        name="创业板增强池B",
+        symbols=[
+            {"symbol": "510300.SH", "name": "沪深300ETF", "note": "核心"},
+            {"symbol": "159915.SZ", "name": "创业板ETF", "note": "成长"},
+        ],
+        target_groups=["equity"],
+        created_by=admin.id,
+    )
+    runs = wl_runs.WatchlistRuns(accounts, pools)
+    RunKey = wl_runs.RunKey
+
+    def sample_from_market(record: dict[str, Any], *, pool_name: str) -> dict[str, Any]:
+        frozen_iso = (
+            datetime.fromtimestamp(float(record["frozen_at"]), tz=UTC)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
+        return {
+            "source_pool_id": record["pool_id"],
+            "pool_name": pool_name,
+            "pool_version": record["member_version"],
+            "frozen_at": frozen_iso,
+            "members": [
+                {
+                    "symbol": item["symbol"],
+                    "name": item.get("name", ""),
+                    "note": item.get("note", ""),
+                }
+                for item in record["symbols"]
+            ],
+        }
+
+    def make_payload(sample: dict[str, Any], *, parameters: dict[str, Any]) -> dict[str, Any]:
+        payload = _base_r29_5_payload(sample)
+        payload["parameters"] = parameters
+        payload["intervals"] = [payload["intervals"][0]]
+        return payload
+
+    # Freeze real authoritative market executions
+    rec_a1 = runs.run(
+        alice_token,
+        alice.id,
+        pool_a["id"],
+        RunKey(purpose="experiment", execution_id="exec-wed-001"),
+        freeze=True,
+    )
+    rec_a1_twin = runs.run(
+        alice_token,
+        alice.id,
+        pool_a["id"],
+        RunKey(purpose="experiment", execution_id="exec-wed-twin-002"),
+        freeze=True,
+    )
+    rec_report = runs.run(
+        alice_token,
+        alice.id,
+        pool_a["id"],
+        RunKey(purpose="report", execution_id="exec-report-only"),
+        freeze=True,
+    )
+    assert rec_report["purpose"] == "report"
+
+    clock_state["t"] += 3600.0
+    rec_b1 = runs.run(
+        alice_token,
+        alice.id,
+        pool_b["id"],
+        RunKey(purpose="experiment", execution_id="exec-thu-pool-b"),
+        freeze=True,
+    )
+
+    sample_a1 = sample_from_market(rec_a1, pool_name=pool_a["name"])
+    sample_b1 = sample_from_market(rec_b1, pool_name=pool_b["name"])
+
+    replay_hook: dict[str, Any] = {
+        "calls": 0,
+        "revoke_on_second": False,
+        "override_record": None,
+    }
+
+    def request_watchlist_resolver(request, *, principal, pool_id, purpose, execution_id):
+        replay_hook["calls"] += 1
+        assert purpose == "experiment"
+        if replay_hook["revoke_on_second"] and replay_hook["calls"] == 2:
+            accounts.update_user_governance(alice.id, user_group="fixed_income")
+        if replay_hook["override_record"] is not None:
+            return replay_hook["override_record"]
+        req_token = request.cookies.get("rwb_session", "")
+        return runs.run(
+            req_token,
+            principal.subject,
+            pool_id,
+            RunKey(purpose=purpose, execution_id=execution_id),
+            freeze=False,
+        )
+
+    store = exp.StrategyExperimentStore(tmp_path / "exp-store", clock=lambda: clock_state["t"])
+    principal_alice = exp.AuthorizedPrincipal(
+        subject=alice.id, workspace_id="research", granted_by="service_local"
+    )
+    app = FastAPI()
+    app.state.strategy_experiments_store = store
+    app.state.strategy_watchlist_execution_resolver = request_watchlist_resolver
+
+    @app.middleware("http")
+    async def inject_principal(request, call_next):
+        request.state.strategy_principal = principal_alice
+        return await call_next(request)
+
+    app.include_router(exp.router)
+    client = TestClient(app)
+    client.cookies.set("rwb_session", alice_token)
+    act = {"X-Research-User-Action": "?1"}
+
+    # 1. Legitimate watchlist-backed formal experiment succeeds and double-checks before write
+    ok_resp = client.post(
+        "/api/research/strategy-experiments/runs",
+        headers=act,
+        json=make_payload(
+            sample_a1,
+            parameters={"horizon_days": 20, "watchlist_execution_id": "exec-wed-001"},
+        ),
+    )
+    assert ok_resp.status_code == 201, ok_resp.text
+    wed_run = ok_resp.json()
+    assert wed_run["locked_inputs"]["parameters"]["watchlist_execution_id"] == "exec-wed-001"
+    assert wed_run["locked_inputs"]["sample"]["pool_version"] == rec_a1["member_version"]
+    assert replay_hook["calls"] == 2
+
+    # 2. Wrong key: invalid format (422), null (422), unknown (404), report-purpose (404/409)
+    for bad_key in ("bad key with spaces", None):
+        resp = client.post(
+            "/api/research/strategy-experiments/runs",
+            headers=act,
+            json=make_payload(sample_a1, parameters={"watchlist_execution_id": bad_key}),
+        )
+        assert resp.status_code == 422
+        assert resp.json()["error"]["code"] == "watchlist_execution_id_invalid"
+
+    for missing_key in ("exec-does-not-exist", "exec-report-only"):
+        resp = client.post(
+            "/api/research/strategy-experiments/runs",
+            headers=act,
+            json=make_payload(sample_a1, parameters={"watchlist_execution_id": missing_key}),
+        )
+        assert resp.status_code == 404
+        assert resp.json()["error"]["code"] == "watchlist_execution_not_found"
+
+    replay_hook["override_record"] = rec_report
+    bad_purpose = client.post(
+        "/api/research/strategy-experiments/runs",
+        headers=act,
+        json=make_payload(sample_a1, parameters={"watchlist_execution_id": "exec-report-only"}),
+    )
+    assert bad_purpose.status_code == 409
+    assert bad_purpose.json()["error"]["code"] == "watchlist_execution_mismatch"
+    replay_hook["override_record"] = None
+
+    # 3. Pool swap / sample tamper rejection
+    swap_pool = client.post(
+        "/api/research/strategy-experiments/runs",
+        headers=act,
+        json=make_payload(sample_b1, parameters={"watchlist_execution_id": "exec-wed-001"}),
+    )
+    assert swap_pool.status_code == 404
+    assert swap_pool.json()["error"]["code"] == "watchlist_execution_not_found"
+
+    replay_hook["override_record"] = rec_a1
+    swap_pool_record = client.post(
+        "/api/research/strategy-experiments/runs",
+        headers=act,
+        json=make_payload(sample_b1, parameters={"watchlist_execution_id": "exec-wed-001"}),
+    )
+    assert swap_pool_record.status_code == 409
+    assert swap_pool_record.json()["error"]["code"] == "watchlist_pool_mismatch"
+    replay_hook["override_record"] = None
+
+    tampered_sample = json.loads(json.dumps(sample_a1))
+    tampered_sample["members"][0]["weight"] = 0.6
+    tampered_resp = client.post(
+        "/api/research/strategy-experiments/runs",
+        headers=act,
+        json=make_payload(tampered_sample, parameters={"watchlist_execution_id": "exec-wed-001"}),
+    )
+    assert tampered_resp.status_code == 409
+    assert tampered_resp.json()["error"]["code"] == "watchlist_sample_mismatch"
+
+    # 4. Mid-flight revocation between pre-check and pre-persist + revoked session
+    runs_before = len(store.list_runs(principal_alice))
+    replay_hook["calls"] = 0
+    replay_hook["revoke_on_second"] = True
+    mid_rev = client.post(
+        "/api/research/strategy-experiments/runs",
+        headers=act,
+        json=make_payload(sample_a1, parameters={"watchlist_execution_id": "exec-wed-001"}),
+    )
+    assert mid_rev.status_code in {403, 404}
+    assert len(store.list_runs(principal_alice)) == runs_before
+    replay_hook["revoke_on_second"] = False
+    accounts.update_user_governance(alice.id, user_group="equity")
+
+    client.cookies.set("rwb_session", "revoked-session-token")
+    revoked_resp = client.post(
+        "/api/research/strategy-experiments/runs",
+        headers=act,
+        json=make_payload(sample_a1, parameters={"watchlist_execution_id": "exec-wed-001"}),
+    )
+    assert revoked_resp.status_code == 403
+    assert revoked_resp.json()["error"]["code"] == "watchlist_authorization_revoked"
+    client.cookies.set("rwb_session", alice_token)
+
+    # 5. Revision anti-impersonation & legitimate pool switch
+    drop_key = client.post(
+        f"/api/research/strategy-experiments/runs/{wed_run['run_id']}/revise",
+        headers=act,
+        json={"revision_note": "缺键冒充", "parameters": {"horizon_days": 60}},
+    )
+    assert drop_key.status_code == 422
+    assert drop_key.json()["error"]["code"] == "watchlist_execution_id_required"
+
+    impersonate_inherited = client.post(
+        f"/api/research/strategy-experiments/runs/{wed_run['run_id']}/revise",
+        headers=act,
+        json={
+            "revision_note": "换键冒充继承样本",
+            "parameters": {"horizon_days": 60, "watchlist_execution_id": "exec-wed-twin-002"},
+        },
+    )
+    assert impersonate_inherited.status_code == 409
+    assert impersonate_inherited.json()["error"]["code"] == "watchlist_execution_impersonation"
+
+    sample_a1_twin = sample_from_market(rec_a1_twin, pool_name=pool_a["name"])
+    impersonate_same_sample = client.post(
+        f"/api/research/strategy-experiments/runs/{wed_run['run_id']}/revise",
+        headers=act,
+        json={
+            "revision_note": "换键冒充同四元组原样本",
+            "sample": sample_a1_twin,
+            "parameters": {"horizon_days": 60, "watchlist_execution_id": "exec-wed-twin-002"},
+        },
+    )
+    assert impersonate_same_sample.status_code == 409
+    assert impersonate_same_sample.json()["error"]["code"] == "watchlist_execution_impersonation"
+
+    same_key_swap = client.post(
+        f"/api/research/strategy-experiments/runs/{wed_run['run_id']}/revise",
+        headers=act,
+        json={
+            "revision_note": "沿用旧键换池",
+            "sample": sample_b1,
+            "parameters": {"horizon_days": 60, "watchlist_execution_id": "exec-wed-001"},
+        },
+    )
+    assert same_key_swap.status_code in {404, 409}
+
+    rev_same_wl = client.post(
+        f"/api/research/strategy-experiments/runs/{wed_run['run_id']}/revise",
+        headers=act,
+        json={
+            "revision_note": "沿用周三观察池执行，仅调参",
+            "parameters": {"horizon_days": 60, "watchlist_execution_id": "exec-wed-001"},
+        },
+    )
+    assert rev_same_wl.status_code == 201, rev_same_wl.text
+
+    rev_new_wl = client.post(
+        f"/api/research/strategy-experiments/runs/{wed_run['run_id']}/revise",
+        headers=act,
+        json={
+            "revision_note": "切换至池B并绑定新冻结执行键",
+            "sample": sample_b1,
+            "parameters": {"horizon_days": 60, "watchlist_execution_id": "exec-thu-pool-b"},
+        },
+    )
+    assert rev_new_wl.status_code == 201, rev_new_wl.text
+    cmp_body = client.get(
+        "/api/research/strategy-experiments/compare",
+        params={"base_run_id": wed_run["run_id"], "target_run_id": rev_new_wl.json()["run_id"]},
+    ).json()
+    assert cmp_body["input_diffs"]["sample"]["source_pool_changed"] is True
+    assert cmp_body["input_diffs"]["parameters"]["changed"]["watchlist_execution_id"] == {
+        "base": "exec-wed-001",
+        "target": "exec-thu-pool-b",
+    }
+
+    # 6. Missing resolver fails closed for watchlist runs, while non-watchlist & historical reads stay intact
+    app.state.strategy_watchlist_execution_resolver = None
+    no_resolver = client.post(
+        "/api/research/strategy-experiments/runs",
+        headers=act,
+        json=make_payload(sample_a1, parameters={"watchlist_execution_id": "exec-wed-001"}),
+    )
+    assert no_resolver.status_code == 503
+    assert no_resolver.json()["error"]["code"] == "watchlist_resolver_unavailable"
+
+    non_wl_sample = {
+        "source_pool_id": "custom_manual_list",
+        "pool_name": "手工自选样本",
+        "pool_version": "manual-v1",
+        "frozen_at": "2026-12-23T07:00:00Z",
+        "members": [{"symbol": "510300.SH", "name": "沪深300ETF", "note": ""}],
+    }
+    non_wl_run = client.post(
+        "/api/research/strategy-experiments/runs",
+        headers=act,
+        json=make_payload(non_wl_sample, parameters={"horizon_days": 20}),
+    )
+    assert non_wl_run.status_code == 201, non_wl_run.text
+    non_wl_id = non_wl_run.json()["run_id"]
+    non_wl_rev = client.post(
+        f"/api/research/strategy-experiments/runs/{non_wl_id}/revise",
+        headers=act,
+        json={"revision_note": "非观察池调参", "parameters": {"horizon_days": 40}},
+    )
+    assert non_wl_rev.status_code == 201, non_wl_rev.text
+
+    app.state.strategy_watchlist_execution_resolver = request_watchlist_resolver
+    attach_impersonate = client.post(
+        f"/api/research/strategy-experiments/runs/{non_wl_id}/revise",
+        headers=act,
+        json={
+            "revision_note": "事后给非观察池样本贴观察池键",
+            "parameters": {"horizon_days": 40, "watchlist_execution_id": "exec-wed-001"},
+        },
+    )
+    assert attach_impersonate.status_code == 409
+    assert attach_impersonate.json()["error"]["code"] == "watchlist_execution_impersonation"
+
+    app.state.strategy_watchlist_execution_resolver = None
+    assert (
+        client.get(f"/api/research/strategy-experiments/runs/{wed_run['run_id']}").status_code
+        == 200
+    )
+    assert (
+        client.post(
+            f"/api/research/strategy-experiments/runs/{wed_run['run_id']}/replay", headers=act
+        ).status_code
+        == 200
+    )
+    verdict = exp.verify_experiment_access(
+        store,
+        principal=principal_alice,
+        experiment_id=non_wl_id,
+        frozen_version=non_wl_run.json()["frozen_version"],
+    )
+    assert verdict.visible is True and verdict.valid is True

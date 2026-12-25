@@ -84,6 +84,13 @@ _SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
 _PRINCIPAL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,127}$")
 _FROZEN_VERSION_RE = re.compile(r"^v[1-9][0-9]{0,8}:[a-f0-9]{64}$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# Match Market `multiuser.watchlist_runs.RunKey.execution_id` without importing optional gateway.
+WATCHLIST_EXECUTION_PARAM = "watchlist_execution_id"
+WATCHLIST_EXECUTION_PURPOSE: Literal["experiment"] = "experiment"
+_WATCHLIST_EXECUTION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+
+WatchlistReplayFn = Callable[..., Mapping[str, Any]]
+WatchlistExecutionResolver = Callable[..., Mapping[str, Any]]
 
 Key = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,95}$")]
 Sha256Hex = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -688,6 +695,311 @@ def freeze_watchlist_sample(
         pool_version=pool_version.strip(),
         frozen_at=frozen_iso,
         members=members,
+    )
+
+
+def _market_watchlist_digest(value: Any) -> str:
+    """Match `multiuser.watchlist_runs._digest` without importing the optional gateway."""
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+
+
+def _validate_watchlist_execution_id(raw: Any) -> str:
+    if (
+        not isinstance(raw, str)
+        or not raw.isascii()
+        or not _WATCHLIST_EXECUTION_ID_RE.fullmatch(raw)
+    ):
+        log.warning("strategy_experiment_watchlist_execution_id_invalid")
+        raise StrategyExperimentError(
+            "watchlist_execution_id_invalid",
+            422,
+            "parameters.watchlist_execution_id must match Market RunKey execution_id format",
+        )
+    return raw
+
+
+def _parse_market_frozen_at(raw: Any) -> str:
+    if isinstance(raw, bool):
+        raise StrategyExperimentError(
+            "watchlist_execution_mismatch", 409, "Invalid market frozen_at timestamp"
+        )
+    if isinstance(raw, (int, float)):
+        val = float(raw)
+        if not math.isfinite(val) or val < 0:
+            raise StrategyExperimentError(
+                "watchlist_execution_mismatch", 409, "Invalid market frozen_at timestamp"
+            )
+        return _format_utc(datetime.fromtimestamp(val, tz=UTC))
+    if isinstance(raw, (str, datetime)):
+        try:
+            return _format_utc(_parse_utc_instant(raw, field_name="market_frozen_at"))
+        except (TypeError, ValueError) as exc:
+            raise StrategyExperimentError(
+                "watchlist_execution_mismatch", 409, "Invalid market frozen_at timestamp"
+            ) from exc
+    raise StrategyExperimentError(
+        "watchlist_execution_mismatch", 409, "Invalid market frozen_at timestamp"
+    )
+
+
+def rebuild_authoritative_watchlist_sample(
+    record: Mapping[str, Any],
+    *,
+    principal: AuthorizedPrincipal,
+    expected_pool_id: str,
+    expected_execution_id: str,
+    fallback_pool_name: str,
+) -> FrozenSampleSpec:
+    """Validate an authoritative Market `experiment` watchlist replay record and rebuild `FrozenSampleSpec`."""
+    if not isinstance(record, Mapping):
+        raise StrategyExperimentError(
+            "watchlist_execution_mismatch", 409, "Invalid market watchlist execution payload"
+        )
+
+    purpose = record.get("purpose")
+    if purpose != WATCHLIST_EXECUTION_PURPOSE:
+        log.warning("strategy_experiment_watchlist_purpose_mismatch")
+        raise StrategyExperimentError(
+            "watchlist_execution_mismatch",
+            409,
+            "Market watchlist execution purpose must be 'experiment'",
+        )
+
+    rec_exec_id = record.get("execution_id")
+    if (
+        not isinstance(rec_exec_id, str)
+        or not rec_exec_id.isascii()
+        or not hmac.compare_digest(rec_exec_id, expected_execution_id)
+    ):
+        log.warning("strategy_experiment_watchlist_execution_id_mismatch")
+        raise StrategyExperimentError(
+            "watchlist_execution_mismatch",
+            409,
+            "Market watchlist execution_id does not match requested watchlist_execution_id",
+        )
+
+    rec_actor = record.get("actor_id")
+    if (
+        not isinstance(rec_actor, str)
+        or not rec_actor.isascii()
+        or not principal.subject.isascii()
+        or not hmac.compare_digest(rec_actor, principal.subject)
+    ):
+        log.warning("strategy_experiment_watchlist_actor_mismatch")
+        raise StrategyExperimentError(
+            "watchlist_authorization_revoked",
+            403,
+            "Market watchlist execution actor does not match authorized principal",
+        )
+
+    rec_pool_id = record.get("pool_id")
+    if not isinstance(rec_pool_id, str) or rec_pool_id != expected_pool_id:
+        log.warning("strategy_experiment_watchlist_pool_mismatch")
+        raise StrategyExperimentError(
+            "watchlist_pool_mismatch",
+            409,
+            "Market watchlist execution pool_id does not match sample.source_pool_id",
+        )
+
+    raw_symbols = record.get("symbols")
+    if not isinstance(raw_symbols, list) or not raw_symbols:
+        raise StrategyExperimentError(
+            "watchlist_execution_mismatch", 409, "Market watchlist execution has no symbols"
+        )
+
+    canonical_market_symbols: list[dict[str, str]] = []
+    rebuilt_members: list[SampleMember] = []
+    seen_symbols: set[str] = set()
+    for entry in raw_symbols:
+        if not isinstance(entry, Mapping):
+            raise StrategyExperimentError(
+                "watchlist_execution_mismatch", 409, "Invalid symbol entry in market execution"
+            )
+        raw_sym = entry.get("symbol")
+        raw_name = entry.get("name", "")
+        raw_note = entry.get("note", "")
+        if (
+            not isinstance(raw_sym, str)
+            or not isinstance(raw_name, str)
+            or not isinstance(raw_note, str)
+        ):
+            raise StrategyExperimentError(
+                "watchlist_execution_mismatch", 409, "Invalid symbol metadata in market execution"
+            )
+        sym = raw_sym.strip().upper()
+        name = raw_name.strip()
+        note = raw_note.strip()
+        if not sym or sym in seen_symbols:
+            raise StrategyExperimentError(
+                "watchlist_execution_mismatch", 409, "Duplicate or empty symbol in market execution"
+            )
+        seen_symbols.add(sym)
+        canonical_market_symbols.append({"symbol": sym, "name": name, "note": note})
+        try:
+            rebuilt_members.append(SampleMember(symbol=sym, name=name, note=note, weight=None))
+        except Exception as exc:
+            raise StrategyExperimentError(
+                "watchlist_execution_mismatch", 409, "Invalid symbol in market execution"
+            ) from exc
+
+    rec_member_version = record.get("member_version")
+    expected_member_version = _market_watchlist_digest(canonical_market_symbols)
+    if (
+        not isinstance(rec_member_version, str)
+        or not _SHA256_RE.fullmatch(rec_member_version)
+        or not hmac.compare_digest(rec_member_version, expected_member_version)
+    ):
+        log.warning("strategy_experiment_watchlist_member_version_mismatch")
+        raise StrategyExperimentError(
+            "watchlist_execution_mismatch",
+            409,
+            "Market watchlist execution member_version digest verification failed",
+        )
+
+    frozen_iso = _parse_market_frozen_at(record.get("frozen_at"))
+    raw_pool_name = record.get("pool_name")
+    pool_name = (
+        raw_pool_name.strip()
+        if isinstance(raw_pool_name, str) and raw_pool_name.strip()
+        else fallback_pool_name
+    )
+    try:
+        return FrozenSampleSpec(
+            source_pool_id=rec_pool_id,
+            pool_name=pool_name,
+            pool_version=rec_member_version,
+            frozen_at=frozen_iso,
+            members=rebuilt_members,
+        )
+    except Exception as exc:
+        raise StrategyExperimentError(
+            "watchlist_execution_mismatch", 409, "Failed to rebuild authoritative watchlist sample"
+        ) from exc
+
+
+def _invoke_watchlist_replay(
+    watchlist_resolver: WatchlistReplayFn | None,
+    *,
+    principal: AuthorizedPrincipal,
+    pool_id: str,
+    execution_id: str,
+) -> Mapping[str, Any]:
+    if watchlist_resolver is None:
+        log.warning("strategy_experiment_watchlist_resolver_unavailable")
+        raise StrategyExperimentError(
+            "watchlist_resolver_unavailable",
+            503,
+            "Authorized market watchlist execution resolver is not configured",
+        )
+    try:
+        return watchlist_resolver(
+            principal=principal,
+            pool_id=pool_id,
+            purpose=WATCHLIST_EXECUTION_PURPOSE,
+            execution_id=execution_id,
+        )
+    except StrategyExperimentError:
+        raise
+    except Exception as exc:
+        status = getattr(exc, "status", None)
+        code = str(getattr(exc, "code", "") or "")
+        if status in {401, 403} or code in {
+            "login_required",
+            "principal_revoked",
+            "watchlist_authorization_revoked",
+            "watchlist_access_denied",
+        }:
+            log.warning(
+                "strategy_experiment_watchlist_authorization_revoked",
+                code=code or type(exc).__name__,
+            )
+            raise StrategyExperimentError(
+                "watchlist_authorization_revoked",
+                403,
+                "Market watchlist execution authorization denied or revoked",
+            ) from exc
+        if status == 404 or code in {"watchlist_run_not_found", "shared_watchlist_not_found"}:
+            log.warning(
+                "strategy_experiment_watchlist_execution_not_found",
+                code=code or type(exc).__name__,
+            )
+            raise StrategyExperimentError(
+                "watchlist_execution_not_found",
+                404,
+                "Market watchlist execution was not found",
+            ) from exc
+        if status == 409:
+            raise StrategyExperimentError(
+                "watchlist_execution_mismatch",
+                409,
+                "Market watchlist execution conflict",
+            ) from exc
+        if status == 422:
+            raise StrategyExperimentError(
+                "watchlist_execution_id_invalid",
+                422,
+                "Invalid market watchlist execution reference",
+            ) from exc
+        log.error(
+            "strategy_experiment_watchlist_replay_failed",
+            error_type=type(exc).__name__,
+        )
+        raise StrategyExperimentError(
+            "watchlist_replay_unavailable",
+            503,
+            "Market watchlist replay is unavailable",
+        ) from exc
+
+
+def _verify_watchlist_sample_against_market(
+    *,
+    principal: AuthorizedPrincipal,
+    sample: FrozenSampleSpec,
+    execution_id: str,
+    watchlist_resolver: WatchlistReplayFn | None,
+) -> FrozenSampleSpec:
+    record = _invoke_watchlist_replay(
+        watchlist_resolver,
+        principal=principal,
+        pool_id=sample.source_pool_id,
+        execution_id=execution_id,
+    )
+    authoritative = rebuild_authoritative_watchlist_sample(
+        record,
+        principal=principal,
+        expected_pool_id=sample.source_pool_id,
+        expected_execution_id=execution_id,
+        fallback_pool_name=sample.pool_name,
+    )
+    if authoritative.source_pool_id != sample.source_pool_id:
+        raise StrategyExperimentError(
+            "watchlist_pool_mismatch",
+            409,
+            "Sample source_pool_id does not match authoritative market execution",
+        )
+    if (
+        authoritative.pool_version != sample.pool_version
+        or authoritative.frozen_at != sample.frozen_at
+        or authoritative.membership_sha256 != sample.membership_sha256
+        or authoritative.members != sample.members
+    ):
+        log.warning("strategy_experiment_watchlist_sample_mismatch")
+        raise StrategyExperimentError(
+            "watchlist_sample_mismatch",
+            409,
+            "Submitted sample does not match authoritative replayed market watchlist snapshot",
+        )
+    return authoritative
+
+
+def _sample_identity_tuple(sample_dict: Mapping[str, Any]) -> tuple[str, str, str, str]:
+    return (
+        str(sample_dict.get("source_pool_id") or ""),
+        str(sample_dict.get("pool_version") or ""),
+        str(sample_dict.get("frozen_at") or ""),
+        str(sample_dict.get("membership_sha256") or ""),
     )
 
 
@@ -1866,6 +2178,7 @@ class StrategyExperimentStore:
         revision_note: str | None,
         idempotency_scope: str | None,
         idempotency_key: str | None,
+        before_persist_check: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         manifest = _build_canonical_manifest(request)
         manifest_sha = _sha256_canonical(manifest)
@@ -1909,6 +2222,9 @@ class StrategyExperimentStore:
         run_id = f"exp_{uuid.uuid4().hex[:16]}"
         frozen_version = f"v{run_sequence}:{manifest_sha}"
         now = _utc_now_iso(self.clock)
+
+        if before_persist_check is not None:
+            before_persist_check()
 
         record = {
             "run_id": run_id,
@@ -1958,25 +2274,51 @@ class StrategyExperimentStore:
         request: FormalExperimentCreateRequest,
         *,
         idempotency_key: str | None = None,
+        watchlist_resolver: WatchlistReplayFn | None = None,
     ) -> dict[str, Any]:
         principal = self._check_principal(principal)
+        effective_request = request
+        before_persist_check: Callable[[], None] | None = None
+        if WATCHLIST_EXECUTION_PARAM in request.parameters:
+            execution_id = _validate_watchlist_execution_id(
+                request.parameters[WATCHLIST_EXECUTION_PARAM]
+            )
+            authoritative = _verify_watchlist_sample_against_market(
+                principal=principal,
+                sample=request.sample,
+                execution_id=execution_id,
+                watchlist_resolver=watchlist_resolver,
+            )
+            effective_request = request.model_copy(update={"sample": authoritative})
+
+            def _recheck_watchlist_before_persist() -> None:
+                _verify_watchlist_sample_against_market(
+                    principal=principal,
+                    sample=authoritative,
+                    execution_id=execution_id,
+                    watchlist_resolver=watchlist_resolver,
+                )
+
+            before_persist_check = _recheck_watchlist_before_persist
+
         with self._lock:
             state = self._load_locked()
             self._enforce_store_tenant_binding(state, principal)
-            if request.draft_id is not None:
-                draft = state["drafts"].get(request.draft_id)
+            if effective_request.draft_id is not None:
+                draft = state["drafts"].get(effective_request.draft_id)
                 if not draft or not self._owns(draft, principal):
                     raise StrategyExperimentError("strategy_draft_not_found", 404)
             return self._create_run_locked(
                 state,
                 principal=principal,
-                request=request,
+                request=effective_request,
                 parent_run_id=None,
                 root_run_id=None,
                 run_sequence=1,
                 revision_note=None,
                 idempotency_scope="create_run",
                 idempotency_key=idempotency_key,
+                before_persist_check=before_persist_check,
             )
 
     def list_runs(
@@ -2041,6 +2383,7 @@ class StrategyExperimentStore:
         revision: FormalExperimentRevisionRequest,
         *,
         idempotency_key: str | None = None,
+        watchlist_resolver: WatchlistReplayFn | None = None,
     ) -> dict[str, Any]:
         """Create a brand-new immutable experiment linked to `base_run_id`, leaving `base_run` untouched."""
         principal = self._check_principal(principal)
@@ -2120,6 +2463,99 @@ class StrategyExperimentStore:
             except Exception as exc:
                 raise StrategyExperimentError("strategy_revision_invalid", 422, str(exc)) from exc
 
+            base_has_wl = WATCHLIST_EXECUTION_PARAM in base_in["parameters"]
+            merged_has_wl = WATCHLIST_EXECUTION_PARAM in new_req.parameters
+            before_persist_check: Callable[[], None] | None = None
+
+            if base_has_wl:
+                if not merged_has_wl or new_req.parameters.get(WATCHLIST_EXECUTION_PARAM) is None:
+                    log.warning(
+                        "strategy_experiment_revision_missing_watchlist_execution_id",
+                        base_run_id=base_run_id,
+                    )
+                    raise StrategyExperimentError(
+                        "watchlist_execution_id_required",
+                        422,
+                        "Revising a watchlist-backed experiment cannot drop watchlist_execution_id",
+                    )
+                merged_exec_id = _validate_watchlist_execution_id(
+                    new_req.parameters[WATCHLIST_EXECUTION_PARAM]
+                )
+                base_exec_id = _validate_watchlist_execution_id(
+                    base_in["parameters"][WATCHLIST_EXECUTION_PARAM]
+                )
+                switching_execution = not hmac.compare_digest(merged_exec_id, base_exec_id)
+                if switching_execution and revision.sample is None:
+                    log.warning(
+                        "strategy_experiment_revision_impersonation_denied",
+                        base_run_id=base_run_id,
+                    )
+                    raise StrategyExperimentError(
+                        "watchlist_execution_impersonation",
+                        409,
+                        "Cannot substitute another watchlist_execution_id for the inherited sample",
+                    )
+                authoritative = _verify_watchlist_sample_against_market(
+                    principal=principal,
+                    sample=new_req.sample,
+                    execution_id=merged_exec_id,
+                    watchlist_resolver=watchlist_resolver,
+                )
+                if switching_execution and _sample_identity_tuple(
+                    authoritative.model_dump()
+                ) == _sample_identity_tuple(base_in["sample"]):
+                    log.warning(
+                        "strategy_experiment_revision_impersonation_denied",
+                        base_run_id=base_run_id,
+                    )
+                    raise StrategyExperimentError(
+                        "watchlist_execution_impersonation",
+                        409,
+                        "Cannot impersonate the original frozen sample with another watchlist_execution_id",
+                    )
+                new_req = new_req.model_copy(update={"sample": authoritative})
+
+                def _recheck_revised_watchlist() -> None:
+                    _verify_watchlist_sample_against_market(
+                        principal=principal,
+                        sample=authoritative,
+                        execution_id=merged_exec_id,
+                        watchlist_resolver=watchlist_resolver,
+                    )
+
+                before_persist_check = _recheck_revised_watchlist
+            elif merged_has_wl:
+                merged_exec_id = _validate_watchlist_execution_id(
+                    new_req.parameters[WATCHLIST_EXECUTION_PARAM]
+                )
+                if revision.sample is None:
+                    log.warning(
+                        "strategy_experiment_revision_impersonation_denied",
+                        base_run_id=base_run_id,
+                    )
+                    raise StrategyExperimentError(
+                        "watchlist_execution_impersonation",
+                        409,
+                        "Cannot attach a watchlist_execution_id without providing its frozen sample",
+                    )
+                authoritative = _verify_watchlist_sample_against_market(
+                    principal=principal,
+                    sample=new_req.sample,
+                    execution_id=merged_exec_id,
+                    watchlist_resolver=watchlist_resolver,
+                )
+                new_req = new_req.model_copy(update={"sample": authoritative})
+
+                def _recheck_attached_watchlist() -> None:
+                    _verify_watchlist_sample_against_market(
+                        principal=principal,
+                        sample=authoritative,
+                        execution_id=merged_exec_id,
+                        watchlist_resolver=watchlist_resolver,
+                    )
+
+                before_persist_check = _recheck_attached_watchlist
+
             lineage_runs = [
                 r
                 for r in state["runs"].values()
@@ -2136,6 +2572,7 @@ class StrategyExperimentStore:
                 revision_note=revision.revision_note,
                 idempotency_scope=f"revise:{base_run_id}",
                 idempotency_key=idempotency_key,
+                before_persist_check=before_persist_check,
             )
 
     def compare_runs(
@@ -2392,6 +2829,30 @@ def _resolve_store(request: Request) -> StrategyExperimentStore:
         return cached
 
 
+def _resolve_watchlist_replay_fn(request: Request) -> WatchlistReplayFn | None:
+    """Bind the app-configured authorized request-scoped read-only market resolver to `request`."""
+    resolver = getattr(request.app.state, "strategy_watchlist_execution_resolver", None)
+    if not callable(resolver):
+        return None
+
+    def _bound(
+        *,
+        principal: AuthorizedPrincipal,
+        pool_id: str,
+        purpose: Literal["experiment"],
+        execution_id: str,
+    ) -> Mapping[str, Any]:
+        return resolver(
+            request,
+            principal=principal,
+            pool_id=pool_id,
+            purpose=purpose,
+            execution_id=execution_id,
+        )
+
+    return _bound
+
+
 def _require_user_action(header_value: str | None) -> None:
     if header_value != "?1":
         raise StrategyExperimentError(
@@ -2502,7 +2963,12 @@ def create_run_endpoint(
         _require_user_action(x_research_user_action)
         principal = resolve_authorized_principal(request)
         store = _resolve_store(request)
-        return store.create_run(principal, payload, idempotency_key=idempotency_key)
+        return store.create_run(
+            principal,
+            payload,
+            idempotency_key=idempotency_key,
+            watchlist_resolver=_resolve_watchlist_replay_fn(request),
+        )
     except StrategyExperimentError as exc:
         return _error_response(exc)
 
@@ -2556,7 +3022,13 @@ def revise_run_endpoint(
         _require_user_action(x_research_user_action)
         principal = resolve_authorized_principal(request)
         store = _resolve_store(request)
-        return store.revise_and_rerun(principal, run_id, payload, idempotency_key=idempotency_key)
+        return store.revise_and_rerun(
+            principal,
+            run_id,
+            payload,
+            idempotency_key=idempotency_key,
+            watchlist_resolver=_resolve_watchlist_replay_fn(request),
+        )
     except StrategyExperimentError as exc:
         return _error_response(exc)
 

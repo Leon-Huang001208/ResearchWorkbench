@@ -361,6 +361,7 @@ FULL_CI_SELECTORS: tuple[str, ...] = (
     "tests/research_web/test_warehouse_diagnostics.py",
     "tests/research_web/test_watchlist_delete.py",
     "tests/research_web/test_watchlist_import.py",
+    "tests/research_web/test_watchlist_pit.py",
     "tests/research_web/test_weknora_api.py",
     "tests/research_web/test_weknora_candidate.py",
     "tests/research_web/test_weknora_cli.py",

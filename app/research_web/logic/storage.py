@@ -30,6 +30,7 @@ from core.observability import get_logger
 
 from ..store import StoreError
 from . import adjudication
+from .discovery_claims import condition_guard
 from .models import normalize_logic_symbol
 
 log = get_logger(__name__)
@@ -444,7 +445,8 @@ def starter_themes_payload(now_iso: str) -> list[dict[str, Any]]:
 class LogicStore:
     """Thread-safe, cross-process locked SQLite WAL store for Logic OS."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, account=None) -> None:
+        self._account = account
         self.root = Path(root)
         self.db_path = self.root / "logic.sqlite3"
         self.lock_path = self.root / ".logic.lock"
@@ -1657,13 +1659,59 @@ class LogicStore:
         with self.write_tx() as conn:
             return self._insert_claim_in_tx(conn, data)
 
+    def condition_target(self, claim_id):
+        with condition_guard(self._account, claim_id) as validate, self.read_conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM ordinary_claims WHERE id=? AND target_kind='entity'",
+                (claim_id,),
+            ).fetchone()
+            if row and validate:
+                validate(_loads(row["metrics_snapshot_json"], {}))
+            return (
+                (row["target_id"], adjudication.version(self._serialize_claim(row)))
+                if row
+                else None
+            )
+
     def update_claim(
-        self, claim_id: str, updates: dict[str, Any], *, observed=None, review=None
+        self,
+        claim_id: str,
+        updates: dict[str, Any],
+        *,
+        observed=None,
+        review=None,
+        observation_version=None,
     ) -> dict[str, Any]:
-        with self.write_tx() as conn:
+        checking = observed is not None or review is not None
+        with (
+            condition_guard(self._account, claim_id if checking else "") as validate,
+            self.write_tx() as conn,
+        ):
             row = conn.execute("SELECT * FROM ordinary_claims WHERE id = ?", (claim_id,)).fetchone()
             if row is None:
                 raise StoreError("命题不存在", "logic_claim_not_found", 404)
+            archive = review is not None and review.decision == "archive_invalid"
+            if validate:
+                try:
+                    validate(_loads(row["metrics_snapshot_json"], {}))
+                except StoreError as exc:
+                    if not archive or exc.code not in (
+                        "discovery_claim_denied",
+                        "discovery_claim_conflict",
+                    ):
+                        raise
+                else:
+                    if archive:
+                        raise StoreError("当前情报关联仍有效", "logic_review_conflict", 409)
+            elif archive:
+                raise StoreError("仅可归档失效情报观察", "logic_review_conflict", 409)
+            if observed is not None and (observation_version is not None or validate):
+                current = self._serialize_claim(row)
+                if observation_version != adjudication.version(current):
+                    state = current.get("condition") or {}
+                    if not state.get("invalidated") and state.get("observation") == observed:
+                        return current
+                    raise StoreError("取数期间主张已变化，请重新检查", "logic_review_conflict", 409)
             if row["mixed_group"] and {"resolution_note", "conflict_resolved"}.intersection(
                 updates
             ):

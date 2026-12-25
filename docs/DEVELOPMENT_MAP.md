@@ -1,5 +1,9 @@
 # Research Workbench Development Map
 
+## P0 Batch 4：观察池重放、情报复核与团队 PIT 选股（2026-12-25）
+
+- `strategy_experiments.py` 接入 `watchlist_execution_id` 权威重放与双次撤权复核；`logic/{adjudication,discovery_claims,service,storage}.py` 落地 `intel_` 复核闭环、`archive_invalid` 与单调 `check_seq`；新增 `multiuser/watchlist_pit.py` 与 `test_watchlist_pit.py`（359 项分片）；见[复核](../.ai/reports/2026-12-25-p0-r29-r32-journeys.md)。
+
 ## Capabilities R25 与 Harness R24（2026-12-25）
 
 - `catalog.py`/`service.py` 加固已发布工作流步骤绑定（[Workflow 组合](research-web-workflow-links.md)）；`mcp_facade/{backend,tools}.py` 增转交前授权复核与 `report_receipt_invalid`（[MCP](research-web-mcp-facade.md)）；[复核](../.ai/reports/2026-12-25-p0-r24-r25-caps.md)；358 项分片。
@@ -1122,11 +1126,6 @@ OpenBB 首类 SDK 来源复用既有 DataHub 子进程边界：`providers_openbb
 <!-- sync-note -->
 > **2026-12-03（GJ-Research Phase 1–4）：在 `app/research_web/` 新增 `finboard`、`llm_wiki`、`model_updater`、`research_skills`、`framework_evolution` 与 `quant_audit` 六个子模块并登记于 `architecture-map.json`。**
 > **2026-12-07（连接器/技能库/MCP/自选股升级）：登记 `test_mcp_skills_and_telemetry.py` 与 `test_watchlist_delete.py` 至 `scripts/select_ci_pytest_shard.py` 与 `scripts/ci_scope.py`，同步补齐 `app/research_web/api_parameter_docs.py` 的 `path:asset` 参数文档。**
-<!-- sync-note 2026-12-10: DataHub 业务工具体系收敛为 10 域 47 规范工具（移除全部 qa_only/planned 占位），接入华源金工 MySQL、国盛金工 GSDatabase 与知丘 31 数据集多账号池，同步更新运行时 schema、Skills、文档中心 `reference-datahub-tools` 及客户端工具名引用，架构拓扑保持不变。 -->
-<!-- sync-note 2026-12-13: 将新增 9 份多用户/共享测试登记至 `scripts/select_ci_pytest_shard.py`（304 → 313）并补齐 `scripts/ci_scope.py` 映射；同步定义 `tokens.css` 的 `--font-sans` 令牌与 `calendar_sources.py` 架构归属。 -->
-<!-- sync-note 2026-12-13-track-c-p1: Track C Phase C1 升级 `app/research_web/llm_wiki/`（新增 `graph_schema.py`、`graph_vault.py`、`wiki_index.py`，保留 `vault.py` V1 兼容）为 2 层浅目录/稳定 `node_id`/双区 Era+Snapshot/1-Hop+周度单向 DAG/`wiki_index.sqlite` 双轨索引内核；升级 `app/research_web/research_skills/`（扩展 `kb_classify.py` 至 31 申万一级与 1-Hop 路由，新增本地零云端 `mineru_pdf_intake.py` 与跨平台 `meeting_minutes_intake.py`）；新增 `research_engine/knowledge/pdf_batch_intake.py` 离线 L0 批量转档与去重索引流水线；配套单测为 `tests/research_web/test_research_wiki_v2.py` 与 `tests/unit/test_pdf_batch_intake.py`。 -->
-
-<!-- sync-note 2026-12-21-reports-studio: 新增 `agent_executors.py`、`document_preview.py`、`ReportNavShell.tsx`、`ReportExternalAgentsModal.tsx` 及对应回归 `test_report_external_agents_and_preview.py`（已登记分片 324 -> 325）。 -->
 - 2026-12-25（R34 Evidence & Lineage Trio）：新增 `test_datahub_correction_evidence.py`、`test_datahub_correction_registry.py`、`test_weknora_report_citations.py` 并登记至 `scripts/select_ci_pytest_shard.py`（353 → 356）、`scripts/ci_pytest_weights.json` 与 `scripts/ci_scope.py`。
 <!-- architecture-review {"group":"verification-workflow","structure":"unchanged","reason":"在既有 Research Web CI 分片、权重与作用域映射中登记 3 个 R34 离线测试模块，未改变工作流拓扑或门禁边界。","diagrams":[]} -->
 <!-- sync-note 2026-12-25-r34-delivery: 整合 R34 交付封存与更正窗口，回归并入既有分片并更新 ci_scope。 -->

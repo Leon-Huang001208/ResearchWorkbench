@@ -431,6 +431,7 @@
     "tests/research_web/test_warehouse_diagnostics.py": 0.022,
     "tests/research_web/test_watchlist_delete.py": 1.85,
     "tests/research_web/test_watchlist_import.py": 775.767,
+    "tests/research_web/test_watchlist_pit.py": 1.0,
     "tests/research_web/test_weknora_api.py": 115.351,
     "tests/research_web/test_weknora_candidate.py": 0.1,
     "tests/research_web/test_weknora_cli.py": 0.097,

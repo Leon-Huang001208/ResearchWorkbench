@@ -1725,10 +1725,51 @@ def test_rollback_atomicity_and_corrupt_ledger_fail_closed(tmp_path: Path, monke
 def test_real_experiment_handoff_rechecks_frozen_source_and_actor(tmp_path, monkeypatch):
     from test_strategy_workspace_v2 import _base_r29_5_payload
 
-    from app.research_web.strategy_experiments import AuthorizedPrincipal
+    from app.research_web.strategy_experiments import (
+        AuthorizedPrincipal,
+        StrategyExperimentError,
+        _market_watchlist_digest,
+    )
 
     app = create_app(ResearchService(_NativeStub(), Store(tmp_path / "state")))
     principal = {}
+    market_symbols = [
+        {"symbol": "510300.SH", "name": "", "note": ""},
+        {"symbol": "510500.SH", "name": "", "note": ""},
+    ]
+    member_version = _market_watchlist_digest(market_symbols)
+    first_key = "A._:-" + "1" * 123
+    second_key = "b"
+    market_executions = {
+        first_key: {
+            "purpose": "experiment",
+            "execution_id": first_key,
+            "actor_id": "alice",
+            "pool_id": "pool",
+            "pool_name": "ETF",
+            "symbols": market_symbols,
+            "member_version": member_version,
+            "frozen_at": "2026-12-23T07:00:00Z",
+        },
+        second_key: {
+            "purpose": "experiment",
+            "execution_id": second_key,
+            "actor_id": "alice",
+            "pool_id": "pool",
+            "pool_name": "ETF",
+            "symbols": market_symbols,
+            "member_version": member_version,
+            "frozen_at": "2026-12-23T08:00:00Z",
+        },
+    }
+
+    def resolve_watchlist(request, *, principal, pool_id, purpose, execution_id):
+        rec = market_executions.get(execution_id)
+        if rec is None or rec["pool_id"] != pool_id or rec["purpose"] != purpose:
+            raise StrategyExperimentError("watchlist_execution_not_found", 404)
+        return rec
+
+    app.state.strategy_watchlist_execution_resolver = resolve_watchlist
 
     @app.middleware("http")
     async def verified_context(request, call_next):
@@ -1747,15 +1788,13 @@ def test_real_experiment_handoff_rechecks_frozen_source_and_actor(tmp_path, monk
         sample = {
             "source_pool_id": "pool",
             "pool_name": "ETF",
-            "pool_version": "w1",
+            "pool_version": member_version,
             "frozen_at": "2026-12-23T07:00:00Z",
             "members": [{"symbol": "510300.SH"}, {"symbol": "510500.SH"}],
         }
         experiment = _base_r29_5_payload(sample)
         legacy = client.post(runs, json=experiment)
         assert legacy.status_code == 201
-        first_key = "A._:-" + "1" * 123
-        second_key = "b"
         experiment["parameters"]["watchlist_execution_id"] = first_key
         created = client.post(runs, json=experiment)
         assert created.status_code == 201, created.text
@@ -1763,7 +1802,7 @@ def test_real_experiment_handoff_rechecks_frozen_source_and_actor(tmp_path, monk
         sample = run["locked_inputs"]["sample"]
         snapshot = {
             "pool_id": "pool",
-            "snapshot_id": "w1",
+            "snapshot_id": member_version,
             "as_of": sample["frozen_at"],
             "members": [m["symbol"] for m in sample["members"]],
             "snapshot_sha256": sample["membership_sha256"],
@@ -1794,7 +1833,18 @@ def test_real_experiment_handoff_rechecks_frozen_source_and_actor(tmp_path, monk
         snapshot["execution_id"] = first_key
         app.state.report_pool_snapshot_checker = lambda **kw: False
         assert client.post(base + "/preview", json=body).status_code == 403
-        executions = {key: dict(snapshot, execution_id=key) for key in (first_key, second_key)}
+        second_sample_payload = {
+            "source_pool_id": "pool",
+            "pool_name": "ETF",
+            "pool_version": member_version,
+            "frozen_at": "2026-12-23T08:00:00Z",
+            "members": [{"symbol": "510300.SH"}, {"symbol": "510500.SH"}],
+        }
+        second_snapshot = dict(snapshot, as_of="2026-12-23T08:00:00Z", execution_id=second_key)
+        executions = {
+            first_key: dict(snapshot, execution_id=first_key),
+            second_key: second_snapshot,
+        }
 
         def verify_execution(*, principal, snapshot):
             frozen = executions.get(snapshot.get("execution_id"))
@@ -1806,35 +1856,36 @@ def test_real_experiment_handoff_rechecks_frozen_source_and_actor(tmp_path, monk
 
         app.state.report_pool_snapshot_checker = verify_execution
 
-        def reference(record, key):
+        def reference(record, key, snap=None):
+            base_snap = snap if snap is not None else snapshot
             return body | {
                 "source_run_id": record["run_id"],
                 "source_version": record["frozen_version"],
-                "frozen_pool_snapshot": dict(snapshot, execution_id=key),
+                "frozen_pool_snapshot": dict(base_snap, execution_id=key),
             }
 
-        def revise(key):
-            revision = client.post(
-                runs + "/" + run["run_id"] + "/revise",
-                json={
-                    "revision_note": "更新观察池执行号",
-                    "parameters": experiment["parameters"] | {"watchlist_execution_id": key},
-                },
-            )
-            assert revision.status_code == 201, revision.text
-            revised = revision.json()
-            assert revised["locked_inputs"]["sample"] == sample
-            return revised
-
-        revised = revise(second_key)
+        revision = client.post(
+            runs + "/" + run["run_id"] + "/revise",
+            json={
+                "revision_note": "更新观察池执行号",
+                "sample": second_sample_payload,
+                "parameters": experiment["parameters"] | {"watchlist_execution_id": second_key},
+            },
+        )
+        assert revision.status_code == 201, revision.text
+        revised = revision.json()
+        assert revised["locked_inputs"]["sample"]["frozen_at"] == "2026-12-23T08:00:00Z"
         assert client.get(runs + "/" + legacy.json()["run_id"]).status_code == 200
         assert (
-            client.post(base + "/preview", json=reference(revised, second_key)).status_code == 200
+            client.post(
+                base + "/preview", json=reference(revised, second_key, second_snapshot)
+            ).status_code
+            == 200
         )
         assert client.post(base + "/preview", json=body).status_code == 200
         denied = [
             reference(run, second_key),
-            reference(revised, first_key),
+            reference(revised, first_key, second_snapshot),
             reference(legacy.json(), first_key),
         ]
         outcomes = [client.post(base + "/preview", json=entry).status_code for entry in denied]
@@ -1843,10 +1894,22 @@ def test_real_experiment_handoff_rechecks_frozen_source_and_actor(tmp_path, monk
             assert client.post(base + "/drafts", json=entry).status_code == 403
         app.state.report_pool_snapshot_checker = lambda **kw: True
         for key in ("a" * 129, "-invalid", "abc/def", "含中文"):
-            assert (
-                client.post(base + "/preview", json=reference(revise(key), key)).status_code == 403
+            bad_rev = client.post(
+                runs + "/" + run["run_id"] + "/revise",
+                json={
+                    "revision_note": "非法执行号",
+                    "sample": second_sample_payload,
+                    "parameters": experiment["parameters"] | {"watchlist_execution_id": key},
+                },
             )
-        assert client.post(base + "/preview", json=reference(revised, " b ")).status_code == 403
+            assert bad_rev.status_code == 422
+            assert bad_rev.json()["error"]["code"] == "watchlist_execution_id_invalid"
+        assert (
+            client.post(
+                base + "/preview", json=reference(revised, " b ", second_snapshot)
+            ).status_code
+            == 403
+        )
         app.state.report_pool_snapshot_checker = verify_execution
         saved = client.post(base + "/drafts", json=body)
         assert saved.status_code == 201, saved.text
@@ -2237,9 +2300,29 @@ def test_experiment_read_and_preview_recheck_after_store_lock(tmp_path, monkeypa
 
     from test_strategy_workspace_v2 import _base_r29_5_payload
 
-    from app.research_web.strategy_experiments import AuthorizedPrincipal
+    from app.research_web.strategy_experiments import (
+        AuthorizedPrincipal,
+        _market_watchlist_digest,
+    )
 
     app, _ = _make_app(tmp_path / "state", source_checker=lambda **kw: True)
+    race_symbols = [
+        {"symbol": "510300.SH", "name": "", "note": ""},
+        {"symbol": "510500.SH", "name": "", "note": ""},
+    ]
+    race_member_version = _market_watchlist_digest(race_symbols)
+    app.state.strategy_watchlist_execution_resolver = (
+        lambda request, *, principal, pool_id, purpose, execution_id: {
+            "purpose": purpose,
+            "execution_id": execution_id,
+            "actor_id": principal.subject,
+            "pool_id": pool_id,
+            "pool_name": "ETF",
+            "symbols": race_symbols,
+            "member_version": race_member_version,
+            "frozen_at": "2026-12-23T07:00:00Z",
+        }
+    )
 
     @app.middleware("http")
     async def verified_context(request, call_next):
@@ -2254,7 +2337,7 @@ def test_experiment_read_and_preview_recheck_after_store_lock(tmp_path, monkeypa
             {
                 "source_pool_id": "pool",
                 "pool_name": "ETF",
-                "pool_version": "w1",
+                "pool_version": race_member_version,
                 "frozen_at": "2026-12-23T07:00:00Z",
                 "members": [{"symbol": "510300.SH"}, {"symbol": "510500.SH"}],
             }
@@ -2272,7 +2355,7 @@ def test_experiment_read_and_preview_recheck_after_store_lock(tmp_path, monkeypa
             "summary": "仅限有权成员",
             "frozen_pool_snapshot": {
                 "pool_id": "pool",
-                "snapshot_id": "w1",
+                "snapshot_id": race_member_version,
                 "as_of": sample["frozen_at"],
                 "members": [m["symbol"] for m in sample["members"]],
                 "snapshot_sha256": sample["membership_sha256"],

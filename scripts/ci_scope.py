@@ -300,6 +300,15 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_fingpt_identity.py",
         "tests/research_web/test_fingpt_proxy.py",
     ),
+    "app/research_web/multiuser/watchlist_pit.py": (
+        "tests/research_web/test_watchlist_pit.py",
+        "tests/research_web/test_team_watchlists_and_groups.py",
+    ),
+    "app/research_web/strategy_experiments.py": (
+        "tests/research_web/test_strategy_workspace_v2.py",
+        "tests/research_web/test_report_workflow_external_harness.py",
+        "tests/research_web/test_multiuser_gateway.py",
+    ),
     "app/research_web/maintenance.py": (
         "tests/research_web/test_docker_release.py",
         "tests/research_web/test_protocol.py",
@@ -507,6 +516,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "test_logic_os_backend.py",
             "test_logic_os_phase2.py",
+            "test_discovery_routes.py",
             "test_frameworks.py",
             "test_dossiers.py",
             "test_report_phase1_sources.py",

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "复核 P0 Batch 2 R34 交付封存与自动化更正窗口（受控 PDF 链接封存与轻微更正提示、补件实时复核与缺件原因码、自动化报告发前核验与原尝试查证），并已合并最新 origin/master（84a2150c0，含 PR #623/#625），沿用既有安装入口、单进程 Web 启动方式与依赖锁文件。",
-  "reason": "未新增 Python/Node 外部依赖或更改公开安装脚本、启动命令、顶层目录布局或公开路由数量；受控链接封存、交付中心缺件原因码、服务端 ReportAuthority 与既有测试分片映射均复用现有入口并同步更新安全/交付文档及 Python 索引，README 无需改动。"
+  "summary": "合入 P0 Batch 4（Strategy R29.5 观察池权威重放与落盘前双次撤权复核、Intel/Logic R29/R32 候选-主张-条件检查-人工复核闭环与单调 check_seq、Market/Asset R32 multiuser/watchlist_pit 服务端 PIT 选股恢复及漂移拒绝回归），已合并最新 origin/master（547c5338e，含 PR #623/#625/#626），未改变公开安装脚本、启动命令与依赖锁文件。",
+  "reason": "本批改动仅扩展既有策略实验、Logic 情报主张条件复核与团队观察池 PIT 选股的服务端能力及测试，同步更新安全/运行说明、Python 文件索引与 CI 分片登记（358 -> 359），README 无需改动。"
 }
