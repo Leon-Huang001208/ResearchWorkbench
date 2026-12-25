@@ -1015,3 +1015,12 @@ Host 使用 `datahub.corroboration.compare_daily(primary, reference, target_peri
 `app.research_web.datahub.correction_evidence` 提供 `SourceRecord`、`TrustedCorrection`、`CorrectionMatch` 与 `match_correction`，供 Host 按当前主体、受信更正台账和冻结引用记录核对单条来源更正影响（`matched`/`unrelated`/`unknown`），并以 UTC 统一比较记录时间、截止时间与版本时序，防止同本地时区 DST 回拨折叠造成提前可见。
 
 `app.research_web.datahub.correction_registry` 提供 `CorrectionRegistry` 与 `VerifiedCorrection`，在 Host 传入的账号私有 SQLite 路径上登记更正事件摘要、首次可见 UTC 时间（取观测时刻与 `recorded_at` 较晚者）及永久撤回/冲突阻断状态；每次决策重读并复核权限与最新台账，`None` 一律视为未知，不替代报告整篇批准或外发授权。离线回归见 `tests/research_web/test_datahub_correction_evidence.py` 与 `tests/research_web/test_datahub_correction_registry.py`。
+
+## AI 自主数据源接入与维护引擎（R1 / R2 / R19）
+
+`app/research_web/datahub/onboarding/` 提供自包含的 AI 自主数据源接入引擎（零新增依赖、零 `core.contracts.*` 顶层导入、严格惰性 SQLite 初始化）：
+
+- `discovery_triage.py`：候选来源发现、能力查重增益与许可/费用/存储/再分发权利自动分诊（`auto_proceed` / `partial_pause_decision_queue` / `blocked`，严禁自动接纳付费、受限或未知许可源，合并重复待决事项）。
+- `doc_mapping.py`：带精确出处（`doc_url`/`section`/`extracted_at`/`excerpt_hash`）的文档解析、外部文档提示注入中和、候选语义映射与金标样本等价性核验（含 100x/10000x 单位量级错配检测）。
+- `admission.py` & `drift_monitor.py`：按 `reuse -> declarative_config -> adapter -> hot_pluggable_plugin` 规划最小实现层级，执行 L1–L4 分层准入门（通过 L4 立即参与适用场景自动选源且不设强制观察期，不改长期默认源），并持续监测结构破坏、缺失字段、空值/延迟/量级漂移。
+- `workspace.py` & `onboarding_routes.py`：挂载于 `/api/research/datahub/onboarding/*` 的可断点恢复工作区，所有写操作强制 `X-Research-User-Action: ?1` 与 `<= 64 KiB` 限制；晋升长期默认源须显式用户批准（含审批人与理由），未经批准或自动晋升一律返回 `403`/`409`。回归见 `tests/research_web/test_p3_ai_onboarding.py`。

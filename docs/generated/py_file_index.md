@@ -6302,6 +6302,254 @@ Classes:
   - methods: __init__, _identity, _recheck, _metadata, indices
 
 
+## `app/research_web/datahub/onboarding/__init__.py`
+
+Module docstring:
+> AI Autonomous Data-Source Onboarding package (R1, R2, R19).
+
+Imports:
+- `admission`
+- `discovery_triage`
+- `doc_mapping`
+- `drift_monitor`
+- `workspace`
+
+
+## `app/research_web/datahub/onboarding/admission.py`
+
+Module docstring:
+> Tiered implementation planner and L1-L4 layered verification/admission gates (R19 Q4/Q5, R7 Q2).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `doc_mapping`
+- `typing`
+
+Classes:
+- `ImplementationPlan`
+  - Minimal-maintenance implementation tier selection and blueprint.
+  - methods: to_dict
+- `LayerGateResult`
+  - Evaluation result of one verification gate layer (L1/L2/L3/L4).
+  - methods: to_dict
+- `LayeredVerificationReport`
+  - Full L1-L4 layered verification and admission report for one capability.
+  - methods: to_dict
+
+Functions:
+- `plan_implementation_tier`
+  - Select the lowest-maintenance implementation tier satisfying protocol constraints.
+- `evaluate_layered_gates`
+  - Evaluate L1 (schema) -> L2 (contract) -> L3 (semantic equivalence) -> L4 (admission).
+
+
+## `app/research_web/datahub/onboarding/discovery_triage.py`
+
+Module docstring:
+> Discovery, capability deduplication, and license/cost/rights auto-triage (R1, R2, R19).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `hashlib`
+- `typing`
+
+Classes:
+- `CapabilityOffering`
+  - One business capability offered by a candidate data source.
+- `CandidateSourceSpec`
+  - Normalized candidate source specification entering discovery & triage.
+- `DecisionQueueItem`
+  - Consolidated user decision item for authorization, license, cost, or rights gaps.
+  - methods: to_dict
+- `CapabilityAssessment`
+  - Capability-level deduplication, value gain, and proceedability assessment.
+  - methods: to_dict
+- `TriageResult`
+  - Deterministic auto-triage verdict for a candidate source.
+  - methods: to_dict
+- `ResearchGapReport`
+  - Active discovery gap analysis from a user research need against existing DataHub catalog.
+  - methods: to_dict
+
+Functions:
+- `_normalize_enum`
+- `_decision_id`
+- `_classify_capability_value`
+- `triage_candidate_source`
+  - Evaluate license, cost, storage/redistribution rights, and capability gain.
+- `analyze_research_gap`
+  - Identify uncovered capabilities for a research question and triage candidate sources.
+
+
+## `app/research_web/datahub/onboarding/doc_mapping.py`
+
+Module docstring:
+> Structured doc parsing with provenance, semantic mapping, and golden equivalence (R19 Q2/Q3).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `hashlib`
+- `json`
+- `math`
+- `re`
+- `typing`
+
+Classes:
+- `DocProvenance`
+  - Exact citation record tying a parsed claim back to its source documentation.
+  - methods: to_dict
+- `ParsedFieldSpec`
+  - One field extracted from a supplier's structured documentation.
+  - methods: to_dict
+- `ParsedDocSpec`
+  - Structured API/doc parse output with provenance and untrusted-doc safety flags.
+  - methods: to_dict
+- `CandidateFieldMapping`
+  - Candidate semantic mapping from a supplier field to a canonical research field.
+  - methods: to_dict
+- `EquivalenceReport`
+  - Golden reference equivalence verification report for mapped candidate rows.
+  - methods: to_dict
+
+Functions:
+- `_now_iso`
+- `compute_excerpt_hash`
+  - Compute canonical SHA-256 hex digest of a documentation excerpt.
+- `_scan_untrusted_doc_text`
+- `parse_doc_spec`
+  - Parse a structured API/doc specification and record provenance for every claim.
+- `propose_semantic_mappings`
+  - Propose candidate semantic field mappings to canonical DataHub fields.
+- `_is_numeric`
+- `_detect_scale_ratio`
+- `verify_equivalence`
+  - Verify candidate samples (after applying proposed mappings) against golden samples.
+
+
+## `app/research_web/datahub/onboarding/drift_monitor.py`
+
+Module docstring:
+> Ongoing drift monitor for onboarded DataHub sources (R19 Q7).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `hashlib`
+- `typing`
+
+Classes:
+- `DriftAlert`
+  - Structured drift alert raised by the ongoing monitor.
+  - methods: to_dict
+- `DriftCheckReport`
+  - Result of one drift monitoring evaluation cycle.
+  - methods: to_dict
+
+Functions:
+- `_now_iso`
+- `_alert_id`
+- `check_drift`
+  - Compare observed runtime/probe telemetry against the admitted baseline.
+
+
+## `app/research_web/datahub/onboarding/workspace.py`
+
+Module docstring:
+> Lazy SQLite-backed resumable Onboarding Workspace & explicit default-source approval (R1/R2/R19).
+
+Imports:
+- `__future__`
+- `admission`
+- `contextlib`
+- `core.observability`
+- `datetime`
+- `discovery_triage`
+- `doc_mapping`
+- `drift_monitor`
+- `hashlib`
+- `json`
+- `os`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `typing`
+- `uuid`
+
+Classes:
+- `OnboardingError`
+  - Structured domain error mapped cleanly to HTTP 4xx responses.
+  - methods: __init__
+- `OnboardingWorkspace`
+  - Lazy SQLite-backed resumable state machine for AI autonomous data-source onboarding.
+  - methods: __init__, db_path, _ensure_initialized, _tx, _record_step, _hydrate_task, list_tasks, get_task, discover_and_triage, resolve_decision, resume_task, run_doc_mapping_and_equivalence, run_plan_and_l4_verification, run_drift_check, promote_default_source
+
+Functions:
+- `_now_iso`
+- `_redact`
+- `_digest_obj`
+
+
+## `app/research_web/datahub/onboarding_routes.py`
+
+Module docstring:
+> HTTP routes for AI Autonomous Data-Source Onboarding (R1, R2, R19).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `fastapi`
+- `fastapi.responses`
+- `onboarding.discovery_triage`
+- `onboarding.workspace`
+- `pathlib`
+- `pydantic`
+- `starlette.concurrency`
+- `typing`
+
+Classes:
+- `_StrictModel`
+- `CapabilityOfferingInput`
+- `DiscoverTaskRequest`
+- `ResolveDecisionRequest`
+- `MappingAndEquivalenceRequest`
+- `VerifyL4Request`
+- `DriftCheckRequest`
+- `PromoteDefaultRequest`
+
+Functions:
+- `_error`
+- `_enforce_write_guard`
+- `_workspace`
+- `_catalog_capability_ids`
+- `list_onboarding_tasks`
+  - 列出 AI 数据源自主接入工作区任务（惰性只读，未落库时返回空列表）。
+- `create_onboarding_task`
+  - 登记候选数据源并执行许可/费用/存储与再分发权利自动分诊。
+- `get_onboarding_task`
+  - 查看单个数据源接入任务的完整状态、待决队列、文档出处、L1-L4 准入与漂移告警。
+- `resolve_onboarding_decision`
+  - 处理待决队列中的许可/费用/授权/存储权利决策项。
+- `resume_onboarding_task`
+  - 从检查点恢复中断或暂停的接入任务，自动跳过已完成步骤而不重复执行。
+- `map_and_verify_equivalence`
+  - 解析文档并记录精确出处、生成候选语义字段映射并执行金标样本等价性核验。
+- `plan_and_verify_l4`
+  - 选择最低维护成本实现层级并执行 L1-L4 分层准入验证。
+- `run_onboarding_drift_check`
+  - 执行持续漂移巡检（结构变更、缺失字段、空值飙升、延迟飙升与单位量级突变）。
+- `promote_onboarding_default_source`
+  - 提交或显式审批将已通过 L4 的来源晋升为长期默认数据源（禁止未经批准的自动晋升）。
+
+
 ## `app/research_web/datahub/overseas_index_identity.py`
 
 Module docstring:
@@ -14314,6 +14562,7 @@ Imports:
 - `core.observability`
 - `credential_backend`
 - `datahub.external_sources`
+- `datahub.onboarding_routes`
 - `datahub.routes`
 - `datetime`
 - `delivery_center`
@@ -14324,8 +14573,7 @@ Imports:
 - `event_datahub_bridge`
 - `event_studies.routes`
 - `event_timeline.routes`
-- `fastapi`
-- ... 64 more
+- ... 65 more
 
 Classes:
 - `NewSession`

@@ -4045,6 +4045,69 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/datahub/onboarding/tasks",
+      "source": "app/research_web/datahub/onboarding_routes.py",
+      "declaredPath": "/tasks",
+      "prefix": "/api/research/datahub/onboarding"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/datahub/onboarding/tasks",
+      "source": "app/research_web/datahub/onboarding_routes.py",
+      "declaredPath": "/tasks",
+      "prefix": "/api/research/datahub/onboarding"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/datahub/onboarding/tasks/{task_id}",
+      "source": "app/research_web/datahub/onboarding_routes.py",
+      "declaredPath": "/tasks/{task_id}",
+      "prefix": "/api/research/datahub/onboarding"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/datahub/onboarding/tasks/{task_id}/decisions/{decision_id}",
+      "source": "app/research_web/datahub/onboarding_routes.py",
+      "declaredPath": "/tasks/{task_id}/decisions/{decision_id}",
+      "prefix": "/api/research/datahub/onboarding"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/datahub/onboarding/tasks/{task_id}/resume",
+      "source": "app/research_web/datahub/onboarding_routes.py",
+      "declaredPath": "/tasks/{task_id}/resume",
+      "prefix": "/api/research/datahub/onboarding"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/datahub/onboarding/tasks/{task_id}/mapping",
+      "source": "app/research_web/datahub/onboarding_routes.py",
+      "declaredPath": "/tasks/{task_id}/mapping",
+      "prefix": "/api/research/datahub/onboarding"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/datahub/onboarding/tasks/{task_id}/verify",
+      "source": "app/research_web/datahub/onboarding_routes.py",
+      "declaredPath": "/tasks/{task_id}/verify",
+      "prefix": "/api/research/datahub/onboarding"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/datahub/onboarding/tasks/{task_id}/drift-check",
+      "source": "app/research_web/datahub/onboarding_routes.py",
+      "declaredPath": "/tasks/{task_id}/drift-check",
+      "prefix": "/api/research/datahub/onboarding"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/datahub/onboarding/tasks/{task_id}/promote-default",
+      "source": "app/research_web/datahub/onboarding_routes.py",
+      "declaredPath": "/tasks/{task_id}/promote-default",
+      "prefix": "/api/research/datahub/onboarding"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/data/system/{scope_key}/datasets/{did}/files/{name}",
       "source": "app/research_web/datahub/routes.py",
       "declaredPath": "/data/system/{scope_key}/datasets/{did}/files/{name}",

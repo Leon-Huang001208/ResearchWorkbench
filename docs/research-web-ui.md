@@ -1345,3 +1345,5 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 专题看板（`TopicsWorkspace.tsx`）、主线图谱（`LogicThemesView.tsx`）及旧版框架桥接（`simulation-bridge.mjs`、`embedded.mjs`）在拼接 `/frameworks-embed/` iframe 地址时统一读取并校验 `globalThis.__RWB_BASE_PATH__`，确保通过反向代理子路径（如 `/rwb`）访问正式版时不丢失前缀。
 
 > **2026-12-25 V3-M1 去内置化**：删除 `qa-mount.mjs`、`qa-navigation.mjs` 与 `FinGPTModelPicker.tsx` 中的 `过渡内置` 分区，`#/qa` 重定向至 `#/fingpt?view=ask`；零外置 Harness 时展示指向 `#/settings/agents` 的极简引导，保留 `AlphaDeskNewsCenter.tsx` 并保持 `app.mjs <= 256 KiB`。
+
+> **2026-12-26 P3 AI 自主数据源接入工作区（R1/R2/R19）**：新增 `app/research_web/ui_frontend/src/datahub-center/OnboardingWorkspacePanel.tsx`（100% 遵循 `UI_STANDARDS.md` 零裸 `px > 3`、零 `#hex`、零圆点），以独立可展开工作区挂载于 `DataHubCenterWorkspace.tsx`（完整保留既有八大模块页签），提供待决队列审批卡、文档出处与金标等价比对表、L1–L4 准入门徽章、漂移告警列表、断点恢复及长期默认源显式审批表单，离线测试见 `tests/javascript/research_web_p3_ai_onboarding.test.mjs`。

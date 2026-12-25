@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "在最新主线（PR #630 V3-M1、PR #632 与 PR #633 均已合入）基础上落地 Phase P2 第 30 轮前端 IA 导航收束、个人偏好与共享配置拆分、可选 #/today 今日总览、安全返回原段落、行动归并全局待办抽屉、共享配置差异预览弹窗与账号/设备偏好分离（含撤权即时清理），未改变公开安装脚本、启动命令与依赖锁文件。",
-  "reason": "本批改动全部位于前端 React 壳层 UI 与导航辅助模块（零新增依赖、零安装入口或运行端口变更），README 无需改动。"
+  "summary": "Phase P3 收口 R1/R2/R19 AI 自主数据源接入引擎与工作区：新增自包含包 app/research_web/datahub/onboarding/*、HTTP 路由 /api/research/datahub/onboarding/*（带 X-Research-User-Action: ?1 与 64 KiB 写保护及全量 OpenAPI 参数说明）、惰性 SQLite 可断点恢复状态机与长期默认源显式审批门禁，并在 DataHubCenterWorkspace 中挂载 OnboardingWorkspacePanel.tsx；未改变公开安装脚本、启动命令或依赖锁文件。",
+  "reason": "本批改动零新增 Python/Node 依赖，未变更公开安装入口（setup-web.sh/setup_web.py）、运行端口或顶层快速开始流程，README 无需改动。"
 }

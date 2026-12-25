@@ -39,6 +39,7 @@ DEFAULTS: dict[str, str] = {
     "path:cid": "能力 ID",
     "path:claim_id": "逻辑命题或证伪项 ID",
     "path:dataset_id": "本地数据存储数据集 ID",
+    "path:decision_id": "AI 数据源接入待决事项 ID",
     "path:did": "数据集 ID",
     "path:digest": "插件内容摘要（安装标识）",
     "path:dossier_id": "研究档案 ID",
@@ -86,6 +87,7 @@ DEFAULTS: dict[str, str] = {
     "path:source_session_id": "来源研究会话 ID",
     "path:story_id": "AI 资讯故事 ID",
     "path:study_id": "事件研究 ID",
+    "path:task_id": "AI 数据源自主接入任务 ID",
     "path:tool_name": "统一 DataHub 业务工具名称",
     "path:track_id": "发现跟踪任务 ID",
     "path:verification_id": "本机集成验证 ID",
@@ -363,6 +365,18 @@ PREFIX_OVERRIDES: tuple[tuple[str, str, str, str], ...] = (
         "Idempotency-Key",
         "/api/research/delivery-channels/",
         "可选客户端幂等键（8-128位字母数字或 _.:-）；同渠道重放返回既有回执，键冲突返回 409，格式非法返回 400",
+    ),
+    (
+        "query",
+        "state",
+        "/api/research/datahub/onboarding/",
+        "按接入状态机阶段筛选：discovered、triaged、paused_for_decision、mapped、verified_l4、awaiting_default_approval、promoted 或 rejected",
+    ),
+    (
+        "query",
+        "limit",
+        "/api/research/datahub/onboarding/",
+        "返回接入任务条数上限（1–200，默认 50）",
     ),
 )
 
