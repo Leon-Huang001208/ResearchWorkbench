@@ -147,8 +147,7 @@ class WarehouseBridge:
                 row["asset"] = context.dataset.asset
                 if context.render is None and "adjustment" in query.parameters:
                     row.setdefault("adjustment", query.parameters["adjustment"])
-        log.info("datahub_warehouse_hit", source=source, rows=len(rows))
-        return Result(
+        result = Result(
             rows=rows,
             raw=[frozen.export()],
             source_url=context.source_url,
@@ -169,6 +168,11 @@ class WarehouseBridge:
                 "historical_point_in_time": query.as_of is not None,
             },
         )
+        # Host callbacks can outlive either grant. Check both before releasing rows and originals.
+        self.service.require_read_access(context.actor, context.scope)
+        self.service.require_export_access(context.actor, context.scope)
+        log.info("datahub_warehouse_hit", source=source, rows=len(rows))
+        return result
 
     def ingest(
         self, query: BusinessQuery, source: str, configuration_digest: str, result: Result

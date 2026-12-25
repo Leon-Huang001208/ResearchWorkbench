@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "新增账号内双源日频签发宿主（DailyHost）与 Host 侧证据授权包装（protect_evidence），并在 ResearchService 与 AutomationService 接入可选 daily_readiness_resolver 与参考事实修订摘要重查。",
-  "reason": "沿用既有公开安装入口（./setup-web.sh、setup-web.cmd）、账号存储与 Automation 调度接口，不新增外部依赖、公共路由或启动步骤，README 无需改动。"
+  "summary": "在仓库桥返回数据行与冻结原件前复核当前读取权与导出权，并覆盖渲染和来源元数据回调期间的撤权场景。",
+  "reason": "该复核位于仓库内部取证边界，沿用既有公开安装入口（./setup-web.sh、setup-web.cmd）、账号存储与公开功能，不新增外部依赖、公共路由或启动步骤，README 无需改动。"
 }

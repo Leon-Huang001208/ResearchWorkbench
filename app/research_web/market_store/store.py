@@ -327,6 +327,10 @@ class MarketStoreService:
         """Recheck the current policy without fetching the facts again."""
         self._check(actor, scope, "read")
 
+    def require_export_access(self, actor, scope):
+        """Recheck permission to return originals without freezing a second version."""
+        self._check(actor, scope, "export")
+
     def read_range(self, actor, scope, dataset, start, end, *, as_of=None):
         self.require_read_access(actor, scope)
         return self._store.read_range(scope, dataset, start, end, as_of=as_of)
@@ -344,7 +348,7 @@ class MarketStoreService:
         return self._store.version(scope, dataset)
 
     def freeze(self, actor, scope, dataset, start, end, *, as_of=None):
-        self._check(actor, scope, "export")
+        self.require_export_access(actor, scope)
         return self._store.freeze(scope, dataset, start, end, as_of=as_of)
 
     def export_restore(self, actor, scope, content):
