@@ -1319,7 +1319,9 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     @app.get("/api/research/models")
     async def models(request: Request):
         service = svc(request)
-        if not getattr(service.client, "supports_embedded_execution", False):
+        if getattr(service.client, "is_external_harness_runtime", False) or not getattr(
+            service.client, "supports_embedded_execution", False
+        ):
             return {
                 "groups": [],
                 "failures": [],

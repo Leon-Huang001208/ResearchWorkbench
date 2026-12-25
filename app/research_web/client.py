@@ -73,6 +73,8 @@ class ExternalHarnessRuntimeClient:
             return {"entries": []}
         if method == "credentials.describe":
             return {"credentials": {}}
+        if method == "llm.models":
+            return {"groups": [], "failures": []}
         return await self._reject_legacy_rpc(method, payload)
 
     async def history(self, _sid: str) -> list[dict]:
