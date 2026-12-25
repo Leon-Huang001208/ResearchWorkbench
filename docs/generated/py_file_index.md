@@ -10990,6 +10990,7 @@ Imports:
 - `re`
 - `tempfile`
 - `typing`
+- `yaml`
 
 Classes:
 - `ExternalDSHAdapter`
@@ -10997,6 +10998,13 @@ Classes:
   - methods: _use_http, build_command, parse_event, _stream_http, _stream_cli, stream_turn
 
 Functions:
+- `_normalize_dsh_reasoning_effort`
+  - Validate and normalize `reasoning_effort` for DeepSeek Harness (`dsh`).
+- `_extract_dsh_profile_name`
+- `_find_agent_default_model_in_cordis`
+  - Recursively locate `agent-default-model.config.{provider,model}` in parsed Cordis YAML.
+- `_resolve_dsh_profile_defaults`
+  - Read `(provider, model)` from non-secret Cordis YAML overlays without spawning a subprocess.
 - `_dsh_permission_preset`
 - `_is_dsh_headless_invocation`
 - `_write_model_patch_file`
@@ -11546,6 +11554,10 @@ Classes:
   - methods: __init__, list_targets, save_to_knowledge, send_to_delivery, handoff_report_project, build_automation_prefill, dispatch_completion_notification
 
 Functions:
+- `_resolve_delivery_channel_store`
+  - Resolve the active DeliveryChannelStore with fallback to `research_service.delivery_channels`.
+- `has_configured_delivery_channels`
+  - Return True iff at least one enabled & configured external delivery channel exists (fast, fail-safe).
 - `_utc_iso`
 - `_safe_slug`
 - `_extract_symbols`
@@ -11769,6 +11781,7 @@ Imports:
 - `events`
 - `file_preview`
 - `json`
+- `linkages`
 - `mcp_bridge`
 - `notes`
 - `os`
@@ -12684,8 +12697,16 @@ Functions:
 - `_discover_opencode_models`
 - `_discover_openclaw_models`
 - `_discover_hermes_models`
+- `_dsh_base_model_id`
+- `_is_dsh_official_model`
+- `_dsh_levels_payload`
+- `_normalize_dsh_effort_id`
+- `_parse_dsh_declared_reasoning_efforts`
+  - Parse explicit Cordis `reasoningEfforts` (`false`, dict, or list) into `(explicit, levels)`.
+- `_is_thinking_disabled`
+- `_pick_dsh_default_effort`
 - `_extract_dsh_cordis_models`
-  - Extract default_model and model catalog from non-secret DSH Cordis YAML plugin entries.
+  - Extract default_model, models, labels, default_effort, and reasoning metadata from DSH Cordis YAML entries.
 - `_discover_dsh_models`
   - Discover real non-secret models configured for DeepSeek Harness (dsh).
 - `_identify_discovery_kind`

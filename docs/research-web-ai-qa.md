@@ -97,3 +97,8 @@ Research Web 的 FinGPT 使用迁入的 AlphaDesk React 问答组件及 Node 研
 
 - **单键 `deep_research` 与 `/plan` 协议**：`orchestrator.py`、`routes.py` 与 `collaboration.py` 新增 `deep_research`（平滑兼容旧 `quick`/`deep`/`agent`）与 `plan_first`；常态（`deep_research=False`）直出回答且禁止无故强建 `artifacts/todo.md`，开启（`deep_research=True`）硬触发两级树状 `artifacts/todo.md` 拆解→逐小问取证沉淀 `artifacts/notes/`→终稿综合；放松多底座协同为随时显式可选（默认仍关闭），叠加深度研究时按一级专题并行分工。
 - **两级 `todo_tree` 与统一 `@` 提及接口**：`notes.py` 解析两级缩进/编号 `todo.md` 生成 `todo_tree`（自动上卷父项完成态并关联子问 `note_path` 及一级专题 `ai_note_groups`）；新增 `mentions.py` 与 `GET /api/research/fingpt-harness/mentions`（主管理员 `403` 守卫）统一检索标的（`MarketDirectory` + 离线兜底）、会话文件、私有知识库与内部研报库；`POST .../turns` 注入 `referenced_tickers`/`referenced_materials`（记为 `source_kind="document"`）、持久化用户消息 `inline_tokens`，并对无效/未来 `as_of` 返回 `422 invalid_as_of_date`。回归位于 `tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py`。
+
+## V3-M3 DeepSeek 思考档位透传、会话概览瘦身与滚动体验升级（2026-12-25）
+
+- **DeepSeek Harness (`dsh`) 思考档位发现与 Cordis Patch 透传**：`harness_registry/discovery.py`（`_extract_dsh_cordis_models` / `_discover_dsh_models`）解析 Cordis `reasoningEfforts` 与默认 `reasoningEffort`，并为官方模型（`deepseek-flash` / `deepseek-v4-pro`）按实测合法枚举补齐 `["off", "low", "high", "max"]`（默认 `"high"`，严禁写入非法 `"medium"`）；`harness_registry/store.py` 将旧值 `"none"` 兼容映射为 `"off"`；`fingpt_harness/adapters/external_dsh.py` 在 `ctx.model or ctx.reasoning_effort` 时生成 0600 临时 Cordis `--patch` YAML（显式写入 `"off"` 并保留 profile `provider`/`model`，同时支持 HTTP 模式透传 `reasoning_effort`）。
+- **按需「完成通知」信号**：`fingpt_harness/{events,orchestrator,linkages}.py` 在会话详情投影 fast fail-safe `has_configured_delivery_channels` 布尔字段（统一兼容 `research_service.delivery_channels` 回退），供前端「会话概览」在未配置可用外部交付渠道时自动隐藏 `完成通知` 行。回归位于 `tests/research_web/test_fingpt_v3_m3_dsh_reasoning.py`。

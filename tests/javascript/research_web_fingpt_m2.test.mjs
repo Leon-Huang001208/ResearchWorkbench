@@ -923,11 +923,12 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     assert.ok(overview, 'Redesigned M2 会话概览 Session Inspector renders in sharedDesk mode');
     assert.equal(overview.querySelectorAll('[data-overview-tab]').length, 0, 'Session Inspector must NOT duplicate 4 research-space quick-jump buttons');
     assert.equal(container.querySelector('.fg-space-wide'), null, 'Research Space header must NOT render redundant maximize button');
-    assert.match(overview.textContent, /Codex.*gpt-5\.4/);
-    assert.match(overview.textContent, /ACP/);
+    assert.ok(overview.querySelector('[data-inspector-block="config"]'), 'Minimal 2-section Inspector renders config section');
+    assert.ok(overview.querySelector('[data-inspector-asof="true"]'), 'Inspector renders 研究时点 row');
+    assert.equal(overview.querySelector('[data-inspector-mcp="true"]'), null, 'V3-M3 Inspector removes static MCP row');
     assert.match(overview.textContent, /5\.2s/);
-    assert.match(overview.textContent, /900 \/ 320/);
-    assert.ok(overview.querySelector('[data-inspector-mcp="true"]'), 'Inspector renders mounted MCP modules row');
+    assert.match(overview.textContent, /1\.2K tok/);
+    assert.match(overview.textContent, /第 1 轮 · Codex/);
     assert.ok(overview.querySelector('[data-inspector-turns="true"]'), 'Inspector renders turns/harness roster section');
 
     // 8. Smart auto-hide on empty home

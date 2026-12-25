@@ -542,8 +542,62 @@
 .fg-runbar progress { display:block; width:100%; margin-top:var(--space-1); height:3px; accent-color:var(--accent); }
 .fg-runbar > svg { color:var(--accent); }
 .fg-main,.fg-desk-content { position:relative; }
-#app .app-shell #main .fg-bottom { position:absolute; z-index:1; bottom:9rem; align-self:center; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-pill); }
-#app .app-shell #main .fg-desk .fg-bottom { bottom:var(--space-3); }
+#app .app-shell .fg-bottom {
+  position:absolute;
+  left:50%;
+  bottom:var(--space-3);
+  z-index:var(--z-raised);
+  display:inline-flex;
+  align-items:center;
+  gap:var(--space-1);
+  height:var(--space-7);
+  min-height:var(--space-7);
+  padding:0 var(--space-3);
+  border:1px solid var(--line);
+  border-radius:var(--radius-pill);
+  background:color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter:blur(var(--rwb-glass-blur, var(--space-4))) saturate(var(--rwb-glass-sat, 180%));
+  box-shadow:var(--shadow-md);
+  color:var(--text);
+  font-size:var(--text-xs);
+  font-weight:var(--weight-medium);
+  white-space:nowrap;
+  visibility:hidden;
+  opacity:0;
+  pointer-events:none;
+  transform:translate3d(-50%, var(--space-2), 0);
+  transition:
+    opacity var(--duration-base) var(--ease-standard),
+    transform var(--duration-base) var(--ease-standard),
+    visibility var(--duration-base) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+#app .app-shell .fg-bottom[data-visible='true'] {
+  visibility:visible;
+  opacity:1;
+  pointer-events:auto;
+  transform:translate3d(-50%, 0, 0);
+}
+#app .app-shell .fg-bottom:hover {
+  background:var(--surface);
+  border-color:var(--control-line);
+}
+#app .app-shell .fg-bottom .ui-icon {
+  width:var(--space-3-5);
+  height:var(--space-3-5);
+  color:var(--muted);
+}
+:root[data-motion='reduced'] #app .app-shell .fg-bottom {
+  transition:none;
+  transform:translate3d(-50%, 0, 0);
+}
+@media (prefers-reduced-motion: reduce) {
+  #app .app-shell .fg-bottom {
+    transition:none;
+    transform:translate3d(-50%, 0, 0);
+  }
+}
 .fg-desk { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-md); }
 .fg-desk .fg-desk-content { gap:0; padding:0; }
 .fg-desk .fg-desk-title { padding:var(--space-3) var(--space-3-5) var(--space-2); }
@@ -952,7 +1006,7 @@
   display: inline-flex;
   align-items: center;
   min-width: 0;
-  max-width: min(22rem, 55%);
+  max-width: min(24rem, 62%);
   flex: 0 1 auto;
 }
 #app .app-shell #main .fg-terminal[data-layout=dock] .fg-picker-wrap {
@@ -3443,9 +3497,9 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   }
 }
 
-/* 2. T3 Code Flat-Row Session Inspector Popover (Zero Nested Cards) */
+/* 2. T3 Code Minimalist 2-Section Session Inspector Popover (Zero Nested Cards) */
 #app .fg-overview.fg-session-inspector {
-  width: min(21rem, calc(100vw - var(--space-6)));
+  width: min(23.5rem, calc(100vw - var(--space-6)));
   padding: var(--space-1-5);
   gap: 0;
   background: color-mix(in srgb, var(--surface) 96%, transparent);
@@ -3471,9 +3525,6 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   display: inline;
   white-space: nowrap;
   flex-shrink: 0;
-}
-#app .fg-overview.fg-session-inspector .fg-inspector-row-warn .fg-inspector-row-main {
-  white-space: normal;
 }
 #app .fg-overview.fg-session-inspector .fg-inspector-row-trail,
 #app .fg-overview.fg-session-inspector .fg-inspector-row-prefix {
@@ -3503,6 +3554,58 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   padding: var(--space-1) var(--space-2) var(--space-0-5);
   font-size: var(--text-xs);
   color: var(--muted);
+  white-space: nowrap;
+}
+.fg-inspector-section-heading {
+  min-width: 0;
+  white-space: nowrap;
+}
+.fg-inspector-section-metrics {
+  flex: none;
+  margin-inline-start: auto;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.fg-inspector-row-pinned-skills {
+  align-items: flex-start;
+}
+#app .fg-overview.fg-session-inspector .fg-inspector-pinned-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  white-space: normal;
+  overflow: visible;
+}
+#app .fg-overview.fg-session-inspector .fg-inspector-pinned-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 1px var(--space-1-5);
+  border-radius: var(--radius-xs);
+  background: var(--hover);
+  color: var(--fg-token-skill);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+}
+.fg-inspector-pinned-remove {
+  display: inline-grid;
+  place-items: center;
+  width: var(--space-3-5);
+  height: var(--space-3-5);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.fg-inspector-pinned-remove:hover {
+  background: var(--line);
+  color: var(--text);
+}
+.fg-inspector-pinned-remove .ui-icon {
+  width: var(--space-2-5);
+  height: var(--space-2-5);
 }
 .fg-inspector-row {
   display: flex;
@@ -5582,4 +5685,61 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   flex: none;
   display: inline-block;
   vertical-align: middle;
+}
+
+/* ============================================================================
+ * FinGPT V3-M3 — Overflow-Aware Soft Edge Fade on Scroll Containers
+ * ========================================================================== */
+.fg-feed,
+.fg-history-list,
+.fg-desk-scroll {
+  --fg-fade-size: var(--space-4);
+  scroll-padding-block: var(--fg-fade-size);
+}
+.fg-feed {
+  --fg-fade-size: var(--space-6);
+}
+:is(.fg-feed, .fg-history-list, .fg-desk-scroll)[data-fade-top='true']:not([data-fade-bottom='true']) {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    var(--text) var(--fg-fade-size),
+    var(--text) 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    var(--text) var(--fg-fade-size),
+    var(--text) 100%
+  );
+}
+:is(.fg-feed, .fg-history-list, .fg-desk-scroll)[data-fade-bottom='true']:not([data-fade-top='true']) {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    var(--text) 0,
+    var(--text) calc(100% - var(--fg-fade-size)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    var(--text) 0,
+    var(--text) calc(100% - var(--fg-fade-size)),
+    transparent 100%
+  );
+}
+:is(.fg-feed, .fg-history-list, .fg-desk-scroll)[data-fade-top='true'][data-fade-bottom='true'] {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    var(--text) var(--fg-fade-size),
+    var(--text) calc(100% - var(--fg-fade-size)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    var(--text) var(--fg-fade-size),
+    var(--text) calc(100% - var(--fg-fade-size)),
+    transparent 100%
+  );
 }

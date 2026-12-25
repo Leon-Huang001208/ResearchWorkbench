@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import yaml
 
 from core.observability import get_logger
 
@@ -33,6 +34,125 @@ from .base import (
 log = get_logger(__name__)
 
 _SAFE_MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,160}\Z")
+_SAFE_EFFORT_RE = re.compile(r"^[a-z0-9_-]{1,24}\Z")
+_SAFE_PROFILE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}\Z")
+_YAML_JS_TAG_RE = re.compile(r"!!js(?:/[a-zA-Z0-9_-]+)?\s+")
+_MAX_CORDIS_YAML_BYTES = 2 * 1024 * 1024
+_DSH_VALID_EFFORTS: frozenset[str] = frozenset(
+    {"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+)
+# Verified against `@deepseek-ai/dsh-llm-deepseek` (dsh 0.3.0-rc.4):
+# official DeepSeek models reject `"medium"` with `UNSUPPORTED_REASONING_EFFORT`.
+_DSH_OFFICIAL_MODEL_IDS: frozenset[str] = frozenset({"deepseek-flash", "deepseek-v4-pro"})
+_DSH_OFFICIAL_EFFORTS: frozenset[str] = frozenset({"off", "low", "high", "max"})
+
+
+def _normalize_dsh_reasoning_effort(raw_effort: Any, *, model_name: str = "") -> str:
+    """Validate and normalize `reasoning_effort` for DeepSeek Harness (`dsh`)."""
+    cleaned = str(raw_effort or "").strip().lower()
+    if not cleaned:
+        return ""
+    if cleaned == "none":
+        cleaned = "off"
+    if not _SAFE_EFFORT_RE.fullmatch(cleaned) or cleaned not in _DSH_VALID_EFFORTS:
+        return ""
+    base_model = (
+        model_name.split("/", 1)[1].strip().lower()
+        if "/" in model_name
+        else model_name.strip().lower()
+    )
+    if base_model in _DSH_OFFICIAL_MODEL_IDS and cleaned not in _DSH_OFFICIAL_EFFORTS:
+        return ""
+    return cleaned
+
+
+def _extract_dsh_profile_name(args: list[str]) -> str:
+    for idx, token in enumerate(args):
+        if token == "--profile" and idx + 1 < len(args):
+            cand = str(args[idx + 1] or "").strip()
+            if _SAFE_PROFILE_RE.fullmatch(cand):
+                return cand
+    return "headless"
+
+
+def _find_agent_default_model_in_cordis(node: Any) -> tuple[str, str]:
+    """Recursively locate `agent-default-model.config.{provider,model}` in parsed Cordis YAML."""
+    provider = ""
+    model_name = ""
+    if isinstance(node, list):
+        for item in node:
+            p, m = _find_agent_default_model_in_cordis(item)
+            if p:
+                provider = p
+            if m:
+                model_name = m
+        return provider, model_name
+    if isinstance(node, dict):
+        eid = str(node.get("id") or "").strip().lower()
+        ename = str(node.get("name") or "").strip().lower()
+        cfg = node.get("config")
+        if (eid == "agent-default-model" or "agent-default-model" in ename) and isinstance(
+            cfg, dict
+        ):
+            raw_p = str(cfg.get("provider") or "").strip()
+            raw_m = str(cfg.get("model") or "").strip()
+            if raw_p and _SAFE_MODEL_RE.fullmatch(raw_p):
+                provider = raw_p
+            if raw_m and _SAFE_MODEL_RE.fullmatch(raw_m):
+                model_name = raw_m
+        nested = node.get("insert")
+        if isinstance(nested, list):
+            p, m = _find_agent_default_model_in_cordis(nested)
+            if p and not provider:
+                provider = p
+            if m and not model_name:
+                model_name = m
+    return provider, model_name
+
+
+def _resolve_dsh_profile_defaults(binary: str, profile_name: str = "headless") -> tuple[str, str]:
+    """Read `(provider, model)` from non-secret Cordis YAML overlays without spawning a subprocess.
+
+    Cordis `--patch` replaces `agent-default-model.config` wholesale, and `@deepseek-ai/dsh-agent-default-model`
+    requires both `provider` and `model`; preserving the active profile's configured values prevents
+    startup `ValidationError` when patching `model` or `reasoningEffort`.
+    """
+    if not _SAFE_PROFILE_RE.fullmatch(profile_name):
+        return "", ""
+
+    env_dsh_home = os.environ.get("DSH_HOME", "").strip()
+    dsh_home = Path(env_dsh_home).expanduser() if env_dsh_home else (Path.home() / ".dsh")
+    candidates: list[Path] = []
+    profile_dir = dsh_home / "profiles" / profile_name
+    if profile_dir.is_dir():
+        for fname in ("cordis.patch.yml", "cordis.patch.yaml", "cordis.yml", "cordis.yaml"):
+            candidates.append(profile_dir / fname)
+
+    if binary:
+        with contextlib.suppress(OSError):
+            pkg_root = Path(binary).resolve().parent.parent
+            candidates.append(
+                pkg_root / "node_modules" / "@deepseek-ai" / "dsh-base" / "cordis.patch.yml"
+            )
+
+    provider = ""
+    model_name = ""
+    for path in candidates:
+        if provider and model_name:
+            break
+        try:
+            if not path.is_file() or path.stat().st_size > _MAX_CORDIS_YAML_BYTES:
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            parsed = yaml.safe_load(_YAML_JS_TAG_RE.sub("", text))
+        except (OSError, yaml.YAMLError):
+            continue
+        p, m = _find_agent_default_model_in_cordis(parsed)
+        if p and not provider:
+            provider = p
+        if m and not model_name:
+            model_name = m
+    return provider, model_name
 
 
 def _dsh_permission_preset(ctx: AdapterContext) -> str:
@@ -47,24 +167,53 @@ def _is_dsh_headless_invocation(binary: str, args: list[str]) -> bool:
     return Path(binary).name.lower() == "dsh"
 
 
-def _write_model_patch_file(ctx: AdapterContext) -> Path | None:
+def _write_model_patch_file(
+    ctx: AdapterContext,
+    *,
+    fallback_provider: str = "",
+    fallback_model: str = "",
+) -> Path | None:
     """Create a private 0600 Cordis --patch YAML overriding agent-default-model for `dsh headless`."""
     raw_model = str(ctx.model or "").strip()
-    if not raw_model or not _SAFE_MODEL_RE.fullmatch(raw_model):
-        return None
     provider = ""
-    if "/" in raw_model:
-        provider, model_name = raw_model.split("/", 1)
-        if not provider or not model_name:
+    model_name = ""
+    if raw_model:
+        if not _SAFE_MODEL_RE.fullmatch(raw_model):
             return None
-    else:
-        model_name = raw_model
+        if "/" in raw_model:
+            provider, model_name = raw_model.split("/", 1)
+            if not provider or not model_name:
+                return None
+        else:
+            model_name = raw_model
+
+    clean_fb_provider = str(fallback_provider or "").strip()
+    clean_fb_model = str(fallback_model or "").strip()
+    if not provider and clean_fb_provider and _SAFE_MODEL_RE.fullmatch(clean_fb_provider):
+        provider = clean_fb_provider
+    if not model_name and clean_fb_model and _SAFE_MODEL_RE.fullmatch(clean_fb_model):
+        model_name = clean_fb_model
+
+    effort = _normalize_dsh_reasoning_effort(
+        ctx.reasoning_effort,
+        model_name=model_name or raw_model,
+    )
+    if not raw_model and not effort:
+        return None
+
+    config_lines: list[str] = []
+    if provider:
+        config_lines.append(f"    provider: {json.dumps(provider)}\n")
+    if model_name:
+        config_lines.append(f"    model: {json.dumps(model_name)}\n")
+    if effort:
+        # Must emit `"off"` explicitly — omitting `reasoningEffort` falls back to `"high"` in `dsh`.
+        config_lines.append(f"    reasoningEffort: {json.dumps(effort)}\n")
+    if not config_lines:
+        return None
+
     control_dir = ctx.workspace_dir.parent / ".control"
     control_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    # Preserve the profile's configured provider (e.g. Aliyun DeepSeek) when no `provider/` prefix is specified.
-    config_lines = [f"    model: {json.dumps(model_name)}\n"]
-    if provider:
-        config_lines.insert(0, f"    provider: {json.dumps(provider)}\n")
     yaml_body = "- id: agent-default-model\n  config:\n" + "".join(config_lines)
     fd, tmp_name = tempfile.mkstemp(
         prefix=f"dsh-patch-{ctx.turn_id[:12]}-",
@@ -154,7 +303,14 @@ class ExternalDSHAdapter(HarnessAdapter):
             args_work.extend(["--approval-policy", "never"])
         if ctx.resume_session_id and "--session-id" not in args_work:
             args_work.extend(["--session-id", ctx.resume_session_id])
-        if ctx.model and ctx.model_flag and ctx.model_flag not in args_work:
+        # Real `dsh` headless rejects `--model` (uses `--patch` YAML); only honor explicit non-`--model` custom flags.
+        if (
+            patch_path is None
+            and ctx.model
+            and ctx.model_flag
+            and ctx.model_flag != "--model"
+            and ctx.model_flag not in args_work
+        ):
             args_work.extend([ctx.model_flag, ctx.model])
 
         if not prompt_in_args:
@@ -394,6 +550,25 @@ class ExternalDSHAdapter(HarnessAdapter):
                         )
                     )
                 return events
+            reason_obj = data.get("reason") if isinstance(data.get("reason"), dict) else None
+            if reason_obj is not None and str(reason_obj.get("kind") or "").strip().lower() in {
+                "error",
+                "aborted",
+            }:
+                raw_err = reason_obj.get("error") or reason_obj.get("failure")
+                err_dict = raw_err if isinstance(raw_err, dict) else {}
+                err_code = str(err_dict.get("code") or data.get("code") or "").strip()
+                err_text = str(
+                    err_dict.get("message")
+                    or (raw_err if isinstance(raw_err, str) else "")
+                    or reason_obj.get("message")
+                    or data.get("message")
+                    or data.get("error")
+                    or ""
+                ).strip()
+                combined = ": ".join(part for part in (err_code, err_text) if part)
+                events.append(make_cli_error_event(combined, harness_name="DeepSeek Harness"))
+                return events
             text = str(data.get("text") or data.get("result") or data.get("content") or "")
             if text:
                 events.append(
@@ -402,7 +577,9 @@ class ExternalDSHAdapter(HarnessAdapter):
             return events
 
         if etype == "error":
-            msg = str(data.get("message") or data.get("error") or "")
+            err_code = str(data.get("code") or payload.get("code") or "").strip()
+            err_text = str(data.get("message") or data.get("error") or "").strip()
+            msg = ": ".join(part for part in (err_code, err_text) if part)
             events.append(make_cli_error_event(msg, harness_name="DeepSeek Harness"))
         return events
 
@@ -425,6 +602,9 @@ class ExternalDSHAdapter(HarnessAdapter):
             "workspace_dir": str(ctx.workspace_dir),
             "stream": True,
         }
+        effort = _normalize_dsh_reasoning_effort(ctx.reasoning_effort, model_name=ctx.model)
+        if effort:
+            body["reasoning_effort"] = effort
         if ctx.mcp_config is not None:
             mcp_headers = dict(ctx.mcp_config.headers)
             mcp_token = ctx.mcp_config.env.get("RWB_MCP_HARNESS_TOKEN")
@@ -495,16 +675,29 @@ class ExternalDSHAdapter(HarnessAdapter):
     async def _stream_cli(self, ctx: AdapterContext) -> AsyncIterator[AdapterEvent]:
         binary = resolve_binary(ctx.command or "dsh", fallback_executable=ctx.executable_path)
         patch_path: Path | None = None
+        raw_args = list(ctx.args or [])
         if (
             binary
-            and _is_dsh_headless_invocation(binary, list(ctx.args or []))
-            and ctx.model
-            and not ctx.model_flag
-            and "--patch" not in (ctx.args or [])
+            and _is_dsh_headless_invocation(binary, raw_args)
+            and (ctx.model or ctx.reasoning_effort)
+            and (not ctx.model_flag or ctx.model_flag == "--model")
+            and "--patch" not in raw_args
         ):
-            patch_path = _write_model_patch_file(ctx)
+            fb_provider = ""
+            fb_model = ""
+            needs_provider = "/" not in str(ctx.model or "").strip()
+            needs_model = not str(ctx.model or "").strip()
+            if needs_provider or needs_model:
+                profile_name = _extract_dsh_profile_name(raw_args)
+                fb_provider, fb_model = _resolve_dsh_profile_defaults(binary, profile_name)
+            patch_path = _write_model_patch_file(
+                ctx,
+                fallback_provider=fb_provider,
+                fallback_model=fb_model,
+            )
 
         proc: asyncio.subprocess.Process | None = None
+        saw_error_event = False
         try:
             argv, send_stdin = self.build_command(ctx, patch_path=patch_path)
             env = build_child_env(ctx)
@@ -533,6 +726,8 @@ class ExternalDSHAdapter(HarnessAdapter):
                 parsed = parse_json_line(raw_line)
                 if parsed is not None:
                     for ev in self.parse_event(parsed):
+                        if ev.kind == "error":
+                            saw_error_event = True
                         yield ev
                 else:
                     plain = raw_line.decode("utf-8", errors="replace")
@@ -540,7 +735,7 @@ class ExternalDSHAdapter(HarnessAdapter):
                         yield AdapterEvent("answer_delta", {"text": plain})
 
             rc = await proc.wait()
-            if rc != 0:
+            if rc != 0 and not saw_error_event:
                 stderr_tail = await read_stderr_tail(proc)
                 log.warning("fingpt_external_dsh_cli_nonzero", returncode=rc)
                 yield make_cli_error_event(

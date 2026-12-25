@@ -64,7 +64,9 @@ _SECRET_FILENAME_TOKENS: tuple[str, ...] = (
     "cookie",
 )
 _REASONING_LABEL_MAP: dict[str, str] = {
+    "off": "Off",
     "none": "Off",
+    "minimal": "Minimal",
     "low": "Low",
     "medium": "Medium",
     "high": "High",
@@ -73,6 +75,18 @@ _REASONING_LABEL_MAP: dict[str, str] = {
     "ultra": "Ultra",
     "persistent": "Persistent",
 }
+_DSH_THINKING_LEVEL_ORDER: tuple[str, ...] = (
+    "off",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+)
+_DSH_THINKING_LEVEL_SET: frozenset[str] = frozenset(_DSH_THINKING_LEVEL_ORDER)
+_DSH_OFFICIAL_REASONING_LEVELS: tuple[str, ...] = ("off", "low", "high", "max")
+_DSH_OFFICIAL_MODEL_IDS: frozenset[str] = frozenset({"deepseek-flash", "deepseek-v4-pro"})
 _AGY_LEVEL_ORDER: tuple[str, ...] = ("low", "medium", "high", "xhigh")
 _AGY_SUFFIX_RE = re.compile(r"^(?P<base>.+)-(?P<level>low|medium|high|xhigh)$", re.IGNORECASE)
 _AGY_LABEL_SUFFIX_RE = re.compile(
@@ -806,15 +820,180 @@ def _discover_hermes_models(home: Path) -> dict[str, Any]:
     }
 
 
+def _dsh_base_model_id(model_id: str) -> str:
+    cleaned = str(model_id or "").strip()
+    if "/" in cleaned:
+        cleaned = cleaned.split("/", 1)[1].strip()
+    return cleaned.lower()
+
+
+def _is_dsh_official_model(model_id: str) -> bool:
+    return _dsh_base_model_id(model_id) in _DSH_OFFICIAL_MODEL_IDS
+
+
+def _dsh_levels_payload(level_ids: Any) -> list[dict[str, str]]:
+    present = {
+        str(lvl or "").strip().lower() for lvl in (level_ids or ()) if str(lvl or "").strip()
+    }
+    return [
+        {"id": lvl, "label": _reasoning_label(lvl)}
+        for lvl in _DSH_THINKING_LEVEL_ORDER
+        if lvl in present
+    ]
+
+
+def _normalize_dsh_effort_id(raw: Any) -> str:
+    cleaned = str(raw or "").strip().lower()
+    if cleaned == "none":
+        cleaned = "off"
+    return cleaned if cleaned in _DSH_THINKING_LEVEL_SET else ""
+
+
+def _parse_dsh_declared_reasoning_efforts(raw: Any) -> tuple[bool, list[dict[str, str]]]:
+    """Parse explicit Cordis `reasoningEfforts` (`false`, dict, or list) into `(explicit, levels)`."""
+    if raw is False:
+        return True, []
+    if isinstance(raw, dict):
+        keys = [_normalize_dsh_effort_id(k) for k in raw]
+        levels = _dsh_levels_payload([k for k in keys if k])
+        return (True, levels) if levels else (False, [])
+    if isinstance(raw, list):
+        parsed: list[str] = []
+        for item in raw:
+            if isinstance(item, str):
+                norm = _normalize_dsh_effort_id(item)
+            elif isinstance(item, dict):
+                norm = _normalize_dsh_effort_id(item.get("id") or item.get("effort"))
+            else:
+                norm = ""
+            if norm:
+                parsed.append(norm)
+        levels = _dsh_levels_payload(parsed)
+        return (True, levels) if levels else (False, [])
+    return False, []
+
+
+def _is_thinking_disabled(value: Any) -> bool:
+    if value is False:
+        return True
+    return isinstance(value, str) and value.strip().lower() in {"disabled", "off", "false"}
+
+
+def _pick_dsh_default_effort(
+    levels: list[dict[str, str]],
+    *candidates: str,
+    prefer_high: bool = False,
+) -> str:
+    if not levels:
+        return ""
+    valid_ids = [item["id"] for item in levels]
+    valid_set = set(valid_ids)
+    for cand in candidates:
+        norm = _normalize_dsh_effort_id(cand)
+        if norm and norm in valid_set:
+            return norm
+    if prefer_high and "high" in valid_set:
+        return "high"
+    return valid_ids[0]
+
+
 def _extract_dsh_cordis_models(
     entries: Any,
-) -> tuple[str, list[str], dict[str, str]]:
-    """Extract default_model and model catalog from non-secret DSH Cordis YAML plugin entries."""
+) -> tuple[
+    str,
+    list[str],
+    dict[str, str],
+    str,
+    dict[str, list[dict[str, str]]],
+    dict[str, str],
+]:
+    """Extract default_model, models, labels, default_effort, and reasoning metadata from DSH Cordis YAML entries."""
     if not isinstance(entries, list):
-        return "", [], {}
+        return "", [], {}, "", {}, {}
     default_model = ""
+    default_effort = ""
     models: list[str] = []
     labels: dict[str, str] = {}
+    model_reasoning_levels: dict[str, list[dict[str, str]]] = {}
+    model_default_reasoning: dict[str, str] = {}
+    official_thinking_disabled = False
+    official_plugin_effort = ""
+
+    def _consume_model_list(
+        raw_models: Any,
+        *,
+        provider_prefix: str = "",
+        plugin_thinking_disabled: bool = False,
+        plugin_effort: str = "",
+    ) -> None:
+        if not isinstance(raw_models, list):
+            return
+        for item in raw_models:
+            if isinstance(item, str) and item.strip():
+                raw_mid = item.strip()
+                mid = (
+                    raw_mid
+                    if (not provider_prefix or "/" in raw_mid)
+                    else f"{provider_prefix}/{raw_mid}"
+                )
+                models.append(mid)
+                if _is_dsh_official_model(mid) and mid not in model_reasoning_levels:
+                    if plugin_thinking_disabled:
+                        model_reasoning_levels[mid] = _dsh_levels_payload(("off",))
+                        model_default_reasoning[mid] = "off"
+                    else:
+                        lvls = _dsh_levels_payload(_DSH_OFFICIAL_REASONING_LEVELS)
+                        model_reasoning_levels[mid] = lvls
+                        model_default_reasoning[mid] = _pick_dsh_default_effort(
+                            lvls, plugin_effort, prefer_high=True
+                        )
+            elif isinstance(item, dict):
+                raw_mid = str(item.get("id") or item.get("slug") or "").strip()
+                if not raw_mid:
+                    continue
+                mid = (
+                    raw_mid
+                    if (not provider_prefix or "/" in raw_mid)
+                    else f"{provider_prefix}/{raw_mid}"
+                )
+                models.append(mid)
+                display = str(item.get("name") or item.get("displayName") or "").strip()
+                if display:
+                    labels[mid] = display
+                raw_efforts = (
+                    item["reasoningEfforts"]
+                    if "reasoningEfforts" in item
+                    else item.get("reasoning_efforts")
+                )
+                explicit, parsed_levels = _parse_dsh_declared_reasoning_efforts(raw_efforts)
+                item_default = _normalize_dsh_effort_id(
+                    item.get("defaultReasoningEffort")
+                    or item.get("reasoningEffort")
+                    or item.get("effortDefault")
+                    or item.get("default_reasoning_effort")
+                )
+                if explicit:
+                    model_reasoning_levels[mid] = parsed_levels
+                    if parsed_levels:
+                        model_default_reasoning[mid] = _pick_dsh_default_effort(
+                            parsed_levels,
+                            item_default,
+                            plugin_effort,
+                            prefer_high=_is_dsh_official_model(mid),
+                        )
+                    else:
+                        model_default_reasoning.pop(mid, None)
+                elif _is_dsh_official_model(mid) and mid not in model_reasoning_levels:
+                    if plugin_thinking_disabled:
+                        model_reasoning_levels[mid] = _dsh_levels_payload(("off",))
+                        model_default_reasoning[mid] = "off"
+                    else:
+                        lvls = _dsh_levels_payload(_DSH_OFFICIAL_REASONING_LEVELS)
+                        model_reasoning_levels[mid] = lvls
+                        model_default_reasoning[mid] = _pick_dsh_default_effort(
+                            lvls, item_default, plugin_effort, prefer_high=True
+                        )
+
     for entry in entries:
         if not isinstance(entry, dict):
             continue
@@ -827,20 +1006,72 @@ def _extract_dsh_cordis_models(
             raw_default = cfg.get("model")
             if isinstance(raw_default, str) and raw_default.strip():
                 default_model = raw_default.strip()
-        raw_models = cfg.get("models")
-        if isinstance(raw_models, list):
-            for item in raw_models:
-                if isinstance(item, str) and item.strip():
-                    models.append(item.strip())
-                elif isinstance(item, dict):
-                    mid = str(item.get("id") or item.get("slug") or "").strip()
-                    if not mid:
-                        continue
-                    models.append(mid)
-                    display = str(item.get("name") or item.get("displayName") or "").strip()
-                    if display:
-                        labels[mid] = display
-    return default_model, dedupe_models(models), labels
+            raw_eff = _normalize_dsh_effort_id(cfg.get("reasoningEffort"))
+            if raw_eff:
+                default_effort = raw_eff
+
+        is_deepseek_plugin = "deepseek" in eid or "deepseek" in ename
+        plugin_thinking_disabled = _is_thinking_disabled(cfg.get("thinking"))
+        plugin_effort = _normalize_dsh_effort_id(cfg.get("reasoningEffort") or cfg.get("reasoning"))
+        if is_deepseek_plugin:
+            if plugin_thinking_disabled:
+                official_thinking_disabled = True
+            if plugin_effort:
+                official_plugin_effort = plugin_effort
+
+        _consume_model_list(
+            cfg.get("models"),
+            plugin_thinking_disabled=plugin_thinking_disabled,
+            plugin_effort=plugin_effort,
+        )
+
+        providers = cfg.get("providers")
+        if isinstance(providers, dict):
+            for prov_id, prov_cfg in providers.items():
+                if not isinstance(prov_cfg, dict):
+                    continue
+                clean_prov = str(prov_id or "").strip()
+                prov_disabled = _is_thinking_disabled(prov_cfg.get("thinking"))
+                prov_effort = _normalize_dsh_effort_id(
+                    prov_cfg.get("reasoningEffort") or prov_cfg.get("reasoning")
+                )
+                _consume_model_list(
+                    prov_cfg.get("models"),
+                    provider_prefix=clean_prov,
+                    plugin_thinking_disabled=prov_disabled,
+                    plugin_effort=prov_effort,
+                )
+
+    deduped = dedupe_models(models)
+    candidate_ids = dedupe_models([*([default_model] if default_model else []), *deduped])
+    for mid in candidate_ids:
+        if mid not in model_reasoning_levels and _is_dsh_official_model(mid):
+            if official_thinking_disabled:
+                model_reasoning_levels[mid] = _dsh_levels_payload(("off",))
+                model_default_reasoning[mid] = "off"
+            else:
+                lvls = _dsh_levels_payload(_DSH_OFFICIAL_REASONING_LEVELS)
+                model_reasoning_levels[mid] = lvls
+                model_default_reasoning[mid] = _pick_dsh_default_effort(
+                    lvls,
+                    default_effort if mid == default_model else "",
+                    official_plugin_effort,
+                    prefer_high=True,
+                )
+
+    if default_model and default_effort and default_model in model_reasoning_levels:
+        lvls = model_reasoning_levels[default_model]
+        if any(item["id"] == default_effort for item in lvls):
+            model_default_reasoning[default_model] = default_effort
+
+    return (
+        default_model,
+        deduped,
+        labels,
+        default_effort,
+        model_reasoning_levels,
+        model_default_reasoning,
+    )
 
 
 def _discover_dsh_models(home: Path, resolved_bin: str = "") -> dict[str, Any]:
@@ -854,9 +1085,38 @@ def _discover_dsh_models(home: Path, resolved_bin: str = "") -> dict[str, Any]:
     dsh_home = Path(env_dsh_home).expanduser() if env_dsh_home else (home / ".dsh")
 
     default_model = ""
+    default_effort = ""
     models: list[str] = []
     labels: dict[str, str] = {}
+    model_reasoning_levels: dict[str, list[dict[str, str]]] = {}
+    model_default_reasoning: dict[str, str] = {}
     source = ""
+
+    def _merge_extracted(extracted: tuple[Any, ...], src_name: str) -> None:
+        nonlocal default_model, default_effort, source
+        (
+            p_default,
+            p_models,
+            p_labels,
+            p_effort,
+            p_levels,
+            p_def_reasoning,
+        ) = extracted
+        if p_default and not default_model:
+            default_model = p_default
+            source = source or src_name
+        if p_effort and not default_effort:
+            default_effort = p_effort
+        if p_models:
+            models.extend(p_models)
+            labels.update({k: v for k, v in p_labels.items() if k not in labels})
+            source = source or src_name
+        for mid, lvls in p_levels.items():
+            if mid not in model_reasoning_levels:
+                model_reasoning_levels[mid] = lvls
+        for mid, eff in p_def_reasoning.items():
+            if mid not in model_default_reasoning and model_reasoning_levels.get(mid):
+                model_default_reasoning[mid] = eff
 
     profiles_dir = dsh_home / "profiles"
     if profiles_dir.is_dir():
@@ -881,14 +1141,7 @@ def _discover_dsh_models(home: Path, resolved_bin: str = "") -> dict[str, Any]:
                     parsed = yaml.safe_load(sanitized)
                 except yaml.YAMLError:
                     continue
-                p_default, p_models, p_labels = _extract_dsh_cordis_models(parsed)
-                if p_default and not default_model:
-                    default_model = p_default
-                    source = source or "dsh_profiles"
-                if p_models:
-                    models.extend(p_models)
-                    labels.update({k: v for k, v in p_labels.items() if k not in labels})
-                    source = source or "dsh_profiles"
+                _merge_extracted(_extract_dsh_cordis_models(parsed), "dsh_profiles")
 
     # Also read composed headless defaults via `dsh --profile headless --dump-config` (~80ms)
     # when `default_model` or `models` is still missing and binary is available.
@@ -897,6 +1150,7 @@ def _discover_dsh_models(home: Path, resolved_bin: str = "") -> dict[str, Any]:
             proc = subprocess.run(
                 [resolved_bin, "--profile", "headless", "--dump-config"],
                 check=False,
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 timeout=4,
@@ -906,22 +1160,32 @@ def _discover_dsh_models(home: Path, resolved_bin: str = "") -> dict[str, Any]:
             if proc.returncode == 0 and (proc.stdout or "").strip():
                 sanitized = _YAML_JS_TAG_RE.sub("", proc.stdout)
                 parsed = yaml.safe_load(sanitized)
-                c_default, c_models, c_labels = _extract_dsh_cordis_models(parsed)
-                if c_default and not default_model:
-                    default_model = c_default
-                    source = source or "dsh_dump_config"
-                if c_models:
-                    models.extend(c_models)
-                    labels.update({k: v for k, v in c_labels.items() if k not in labels})
-                    source = source or "dsh_dump_config"
+                _merge_extracted(_extract_dsh_cordis_models(parsed), "dsh_dump_config")
         except (OSError, subprocess.SubprocessError, yaml.YAMLError) as exc:
             log.debug("dsh_dump_config_discovery_skipped", error_type=type(exc).__name__)
 
     deduped = dedupe_models([*([default_model] if default_model else []), *models])
+    for mid in deduped:
+        if mid not in model_reasoning_levels and _is_dsh_official_model(mid):
+            lvls = _dsh_levels_payload(_DSH_OFFICIAL_REASONING_LEVELS)
+            model_reasoning_levels[mid] = lvls
+            model_default_reasoning[mid] = _pick_dsh_default_effort(
+                lvls,
+                default_effort if mid == default_model else "",
+                prefer_high=True,
+            )
+
+    if default_model and default_effort and default_model in model_reasoning_levels:
+        lvls = model_reasoning_levels[default_model]
+        if any(item["id"] == default_effort for item in lvls):
+            model_default_reasoning[default_model] = default_effort
+
     return {
         "default_model": default_model,
         "models": deduped,
         "model_labels": labels,
+        "model_reasoning_levels": model_reasoning_levels,
+        "model_default_reasoning": model_default_reasoning,
         "source": source if deduped else "",
     }
 

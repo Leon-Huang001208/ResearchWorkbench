@@ -6,7 +6,7 @@ import { FinGPTModelPicker } from './FinGPTModelPicker';
 import { FinGPTInteractiveChartLoader } from './FinGPTInteractiveChart';
 import { classifyStepVisual, compactAgentBadgeLabel, FinGPTFilePreviewModal, FinGPTResearchPanel, unwrapStepDisplay } from './FinGPTResearchPanel';
 import { FinGPTMaterialModal } from './FinGPTMaterialModal';
-import { FinGPTHistorySidebar } from './FinGPTHistorySidebar';
+import { FinGPTHistorySidebar, smoothScrollToBottom, syncScrollEdgeFade } from './FinGPTHistorySidebar';
 import { FinGPTExportModal } from './FinGPTExportModal';
 import { FinGPTCrossReviewModal, type FinGPTCrossReviewSubmitPayload } from './FinGPTCrossReviewModal';
 import { FileTypeIcon } from './FileTypeIcon';
@@ -114,6 +114,7 @@ export interface TerminalModel {
   deepResearch?:boolean;
   notifyOnComplete?:boolean;
   notifyChannelIds?:string[];
+  hasConfiguredDeliveryChannels?:boolean;
   organization?:SessionOrganization;
   qualitySummary?:QualitySummary;
   m2?:FinGPTM2Api;
@@ -1847,6 +1848,112 @@ export function FinGPTTerminal(p:FormProps) {
   const [deskAway,setDeskAway]=useState(false);
   const deskScroll=useRef<HTMLDivElement>(null);
   const notesScroll=useRef(true);
+  const feedProgrammaticScroll=useRef(false);
+  const feedLastScrollTop=useRef(0);
+  const feedTouchStartY=useRef(0);
+  const feedScrollTimer=useRef<number|null>(null);
+  const deskProgrammaticScroll=useRef(false);
+  const deskLastScrollTop=useRef(0);
+  const deskTouchStartY=useRef(0);
+  const deskScrollTimer=useRef<number|null>(null);
+
+  const releaseFeedAutoFollow=()=>{
+    feedProgrammaticScroll.current=false;
+    follow.current=false;
+    if(feedScrollTimer.current!==null){
+      globalThis.clearTimeout(feedScrollTimer.current);
+      feedScrollTimer.current=null;
+    }
+  };
+
+  const releaseDeskAutoFollow=()=>{
+    deskProgrammaticScroll.current=false;
+    notesScroll.current=false;
+    if(deskScrollTimer.current!==null){
+      globalThis.clearTimeout(deskScrollTimer.current);
+      deskScrollTimer.current=null;
+    }
+  };
+
+  const handleFeedScroll=(n:HTMLDivElement)=>{
+    trackQuestion(n);
+    syncScrollEdgeFade(n);
+    const nearBottom=n.scrollHeight-n.scrollTop-n.clientHeight<80;
+    if(nearBottom){
+      feedProgrammaticScroll.current=false;
+      if(feedScrollTimer.current!==null){globalThis.clearTimeout(feedScrollTimer.current);feedScrollTimer.current=null;}
+      follow.current=true;
+      setAway(false);
+    }else if(!feedProgrammaticScroll.current){
+      follow.current=false;
+      setAway(true);
+    }else if(n.scrollTop<feedLastScrollTop.current-2){
+      releaseFeedAutoFollow();
+      setAway(true);
+    }
+    feedLastScrollTop.current=n.scrollTop;
+  };
+
+  const handleFeedScrollToBottom=()=>{
+    const el=feed.current;
+    if(!el)return;
+    feedProgrammaticScroll.current=true;
+    feedLastScrollTop.current=el.scrollTop;
+    follow.current=true;
+    setAway(false);
+    smoothScrollToBottom(el);
+    if(feedScrollTimer.current!==null){globalThis.clearTimeout(feedScrollTimer.current);feedScrollTimer.current=null;}
+    if(el.scrollHeight-el.scrollTop-el.clientHeight<80){
+      feedProgrammaticScroll.current=false;
+      syncScrollEdgeFade(el);
+      return;
+    }
+    feedScrollTimer.current=globalThis.setTimeout(()=>{
+      feedProgrammaticScroll.current=false;
+      feedScrollTimer.current=null;
+      if(feed.current)handleFeedScroll(feed.current);
+    },1200) as unknown as number;
+  };
+
+  const handleDeskScroll=(el:HTMLDivElement)=>{
+    syncScrollEdgeFade(el);
+    const nearBottom=el.scrollHeight-el.clientHeight-el.scrollTop<65;
+    if(nearBottom){
+      deskProgrammaticScroll.current=false;
+      if(deskScrollTimer.current!==null){globalThis.clearTimeout(deskScrollTimer.current);deskScrollTimer.current=null;}
+      notesScroll.current=true;
+      setDeskAway(false);
+    }else if(!deskProgrammaticScroll.current){
+      notesScroll.current=false;
+      setDeskAway(true);
+    }else if(el.scrollTop<deskLastScrollTop.current-2){
+      releaseDeskAutoFollow();
+      setDeskAway(true);
+    }
+    deskLastScrollTop.current=el.scrollTop;
+  };
+
+  const handleDeskScrollToBottom=()=>{
+    const el=deskScroll.current;
+    if(!el)return;
+    deskProgrammaticScroll.current=true;
+    deskLastScrollTop.current=el.scrollTop;
+    notesScroll.current=true;
+    setDeskAway(false);
+    setFocus(0);
+    smoothScrollToBottom(el);
+    if(deskScrollTimer.current!==null){globalThis.clearTimeout(deskScrollTimer.current);deskScrollTimer.current=null;}
+    if(el.scrollHeight-el.clientHeight-el.scrollTop<65){
+      deskProgrammaticScroll.current=false;
+      syncScrollEdgeFade(el);
+      return;
+    }
+    deskScrollTimer.current=globalThis.setTimeout(()=>{
+      deskProgrammaticScroll.current=false;
+      deskScrollTimer.current=null;
+      if(deskScroll.current)handleDeskScroll(deskScroll.current);
+    },1200) as unknown as number;
+  };
   const [full,setFull]=useState<{report:ResearchExport;roundId?:number}>();
   const [downloadReport,setDownloadReport]=useState<ResearchExport>();
   const [downloadTurnId,setDownloadTurnId]=useState<string|undefined>();
@@ -2411,22 +2518,32 @@ export function FinGPTTerminal(p:FormProps) {
   useLayoutEffect(()=>{
     const el=feed.current;
     if(!el)return;
-    if(follow.current)el.scrollTop=el.scrollHeight;
+    if(follow.current && !feedProgrammaticScroll.current)el.scrollTop=el.scrollHeight;
     trackQuestion(el);
+    syncScrollEdgeFade(el);
   },[p.messages,t.steps.length,t.desk?.answer.length,record,questions.length]);
   useLayoutEffect(()=>{
     const el=feed.current;
-    if(!el || typeof ResizeObserver==='undefined')return;
+    if(!el)return;
+    syncScrollEdgeFade(el);
+    if(typeof ResizeObserver==='undefined')return;
     const observer=new ResizeObserver(()=>{
-      if(follow.current)el.scrollTop=el.scrollHeight;
+      if(follow.current && !feedProgrammaticScroll.current)el.scrollTop=el.scrollHeight;
+      syncScrollEdgeFade(el);
     });
     observer.observe(el);
     return ()=>observer.disconnect();
   },[home]);
   useLayoutEffect(()=>{
     const el=deskScroll.current;
-    if(el && notesScroll.current && !focus && running)el.scrollTop=el.scrollHeight;
+    if(!el)return;
+    if(notesScroll.current && !deskProgrammaticScroll.current && !focus && running)el.scrollTop=el.scrollHeight;
+    syncScrollEdgeFade(el);
   },[refs.length,notes.length,running,workspace,focus]);
+  useEffect(()=>()=>{
+    if(feedScrollTimer.current!==null)globalThis.clearTimeout(feedScrollTimer.current);
+    if(deskScrollTimer.current!==null)globalThis.clearTimeout(deskScrollTimer.current);
+  },[]);
   useEffect(()=>{
     if(!focus)return;
     const frame=requestAnimationFrame(()=>{
@@ -3262,7 +3379,15 @@ export function FinGPTTerminal(p:FormProps) {
         {workspace==='refs'?'工作笔记':'返回来源'}
       </Button>}
     </div>}
-    <div className="fg-desk-scroll" key={workspace} ref={deskScroll} onScroll={e=>{const el=e.currentTarget;notesScroll.current=el.scrollHeight-el.clientHeight-el.scrollTop<65;setDeskAway(!notesScroll.current);}}>
+    <div
+      className="fg-desk-scroll"
+      key={workspace}
+      ref={deskScroll}
+      onWheel={e=>{if(e.deltaY<0)releaseDeskAutoFollow();}}
+      onTouchStart={e=>{deskTouchStartY.current=e.touches?.[0]?.clientY??0;}}
+      onTouchMove={e=>{const curY=e.touches?.[0]?.clientY;if(curY===undefined||curY>deskTouchStartY.current)releaseDeskAutoFollow();}}
+      onScroll={e=>handleDeskScroll(e.currentTarget)}
+    >
       {workspace==='refs' || (!sharedDesk && !hasWorkNotes)?<>
         {refs.length===0 && !fileItems.length && !workspaceFiles.length && <p className="fg-empty">{running?'正在收集资料…':'本轮暂无参考文件'}</p>}
         {referenceGroups.filter(group=>group.items.length).map((group,i)=><div key={i} className="fg-group">
@@ -3301,7 +3426,20 @@ export function FinGPTTerminal(p:FormProps) {
         {(!record && t.report) && <Markdown text={t.report} sources={refs} open={source}/>}
       </>}
     </div>
-    {deskAway && <Button size="sm" variant="ghost" className="fg-bottom" onClick={()=>{notesScroll.current=true;setDeskAway(false);setFocus(0);if(deskScroll.current)deskScroll.current.scrollTop=deskScroll.current.scrollHeight;}}>回到底部</Button>}
+    <Button
+      size="sm"
+      variant="ghost"
+      className="fg-bottom"
+      data-scroll-bottom-pill="desk"
+      data-visible={deskAway ? 'true' : 'false'}
+      aria-label="滚动到底部"
+      aria-hidden={!deskAway}
+      tabIndex={deskAway ? 0 : -1}
+      onClick={handleDeskScrollToBottom}
+    >
+      <ShellIcon name="chevronDown" />
+      <span>滚动到底部</span>
+    </Button>
   </div>;
   const exitLookup=(q='')=>{
     setRecord(undefined);setOutput(undefined);dismiss();setPinned(undefined);
@@ -3742,12 +3880,31 @@ export function FinGPTTerminal(p:FormProps) {
               aria-current={index===activeQuestion?'location':undefined} onClick={()=>jumpQuestion(index)}/>;
           })}
         </nav>}
-        <div className="fg-feed" ref={feed} onWheel={e=>{if(e.deltaY<0)follow.current=false;}}
-          onTouchMove={()=>{follow.current=false;}} onScroll={e=>{const n=e.currentTarget;trackQuestion(n);follow.current=n.scrollHeight-n.scrollTop-n.clientHeight<80;setAway(!follow.current);}}>
+        <div
+          className="fg-feed"
+          ref={feed}
+          onWheel={e=>{if(e.deltaY<0)releaseFeedAutoFollow();}}
+          onTouchStart={e=>{feedTouchStartY.current=e.touches?.[0]?.clientY??0;}}
+          onTouchMove={e=>{const curY=e.touches?.[0]?.clientY;if(curY===undefined||curY>feedTouchStartY.current)releaseFeedAutoFollow();}}
+          onScroll={e=>handleFeedScroll(e.currentTarget)}
+        >
           {record ? lookupFeed:realFeed}
         </div>
+        <Button
+          className="fg-bottom"
+          size="sm"
+          variant="ghost"
+          data-scroll-bottom-pill="feed"
+          data-visible={away ? 'true' : 'false'}
+          aria-label="滚动到底部"
+          aria-hidden={!away}
+          tabIndex={away ? 0 : -1}
+          onClick={handleFeedScrollToBottom}
+        >
+          <ShellIcon name="chevronDown"/>
+          <span>滚动到底部</span>
+        </Button>
         </div>
-        {away && <Button className="fg-bottom" size="sm" variant="ghost" onClick={()=>{follow.current=true;setAway(false);if(feed.current)feed.current.scrollTop=feed.current.scrollHeight;}}><ShellIcon name="arrowDown"/>回到底部</Button>}
         {record?.local?<div className="fg-row fg-controls">
           <Button variant="ghost" onClick={()=>openPanel('lookup')}>查看原始数据</Button>
           <Button variant="ghost" onClick={()=>exitLookup()}>返回提问</Button>
