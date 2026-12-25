@@ -18,9 +18,12 @@ from .report_workflows import (
     draft_handoff,
     editor,
     knowledge_views,
+    office_companion,
     orchestration,
+    periodic_refresh,
     production_control,
     quality_gates,
+    quality_rules_check,
     smart_templates,
     smart_update,
 )
@@ -407,6 +410,11 @@ async def save_report_workflow_schedule(workflow_id: str, body: WorkflowSchedule
     )
 
 
+@router.get("/report-runs/delivery-channels")
+def report_delivery_channels_list(request: Request):
+    return delivery_plans.list_available_channels_route(request)
+
+
 @router.get("/report-runs/{run_id}")
 async def report_run(run_id: str, request: Request):
     runtime = request.app.state.research.report_workflows.runtime
@@ -573,8 +581,20 @@ def report_editor_periods(request: Request):
 
 
 @router.get("/report-runs/editor/sources")
-def report_editor_sources(request: Request):
-    return editor.sources(request)
+def report_editor_sources(
+    request: Request,
+    kind: str | None = Query(
+        default=None,
+        max_length=120,
+        description="可选来源类别筛选（单个或逗号分隔，如 fingpt,logic,market,intel,strategy）",
+    ),
+    q: str = Query(
+        default="",
+        max_length=200,
+        description="可选关键词检索（匹配标题、摘要、来源模块与元数据）",
+    ),
+):
+    return editor.sources(request, kind=kind, q=q)
 
 
 @router.post("/report-runs/editor/create", status_code=201)
@@ -1322,6 +1342,15 @@ def report_run_deliveries_list(
     return delivery_plans.list_run_deliveries(run_id, request)
 
 
+@router.post("/report-runs/{run_id}/deliveries/preview")
+def report_run_deliveries_preview(
+    run_id: RunPathId,
+    body: delivery_plans.ExecuteDeliveryRequest,
+    request: Request,
+):
+    return delivery_plans.preview_run_delivery(run_id, body, request)
+
+
 @router.post("/report-runs/{run_id}/deliveries/execute", status_code=201)
 def report_run_deliveries_execute(
     run_id: RunPathId,
@@ -1470,6 +1499,71 @@ def report_editor_preview_page(
     return document_preview.preview_page_response(run_id, filename, page_no, request)
 
 
+@router.get("/office-addin/bootstrap")
+def office_addin_bootstrap(request: Request):
+    return office_companion.bootstrap(request)
+
+
+@router.get("/office-addin/manifest.xml")
+def office_addin_manifest(
+    request: Request,
+    origin: str | None = Query(
+        default=None,
+        max_length=240,
+        description="可选 HTTPS 或 localhost 源地址，用于生成 Office 插件清单",
+    ),
+):
+    return office_companion.manifest_response(request, origin=origin)
+
+
+@router.get("/office-addin/threads/{doc_key}")
+def office_addin_thread_get(
+    doc_key: Annotated[str, Path(description="Office 文档或报告期次对话键")],
+    request: Request,
+):
+    return office_companion.get_thread(doc_key, request)
+
+
+@router.delete(
+    "/office-addin/threads/{doc_key}",
+    description="清空指定文档的 Office/Web AI 助手对话线程。须携带 `X-Research-User-Action: ?1`。",
+)
+def office_addin_thread_clear(
+    doc_key: Annotated[str, Path(description="Office 文档或报告期次对话键")],
+    request: Request,
+):
+    return office_companion.clear_thread(doc_key, request)
+
+
+@router.post("/office-addin/stream")
+def office_addin_stream(body: office_companion.OfficeStreamRequest, request: Request):
+    return office_companion.stream_route(body, request)
+
+
+@router.post(
+    "/report-runs/{run_id}/companion/apply-operations",
+    description="将 Web 阅读器内采纳的 Word 修订操作写回本期 .docx 原稿。须携带 `X-Research-User-Action: ?1`。",
+)
+def report_run_companion_apply_operations(
+    run_id: RunPathId,
+    body: office_companion.ApplyWebOperationsRequest,
+    request: Request,
+):
+    return office_companion.apply_web_operations(run_id, body, request)
+
+
+@router.post(
+    "/report-runs/{run_id}/open-in-office",
+    description="在 macOS 上用本机 Microsoft Word / Excel / PowerPoint 打开本期 Office 产物。须携带 `X-Research-User-Action: ?1`。",
+)
+def report_run_open_in_office(
+    run_id: RunPathId,
+    body: office_companion.OpenInOfficeRequest,
+    request: Request,
+):
+    return office_companion.open_in_office(run_id, body, request)
+
+
 @router.get("/report-runs/{run_id}/citations")
 def report_run_citations_get(run_id: RunPathId, request: Request):
     return correction_impact.get_run_citations_route(run_id, request)
@@ -1514,3 +1608,44 @@ def report_run_corrections_apply(
     request: Request,
 ):
     return correction_impact.apply_run_correction_route(run_id, body, request)
+
+
+@router.get("/report-runs/{run_id}/refresh-status")
+def report_run_refresh_status(run_id: RunPathId, request: Request):
+    return periodic_refresh.get_refresh_status_route(run_id, request)
+
+
+@router.post(
+    "/report-runs/{run_id}/refresh-data",
+    description="触发三路定期报告数据刷新（Mac 原生 DataHub/PIT 快照 / Excel 上传引导 / Wind 平台诚实探针）。须携带 `X-Research-User-Action: ?1`。",
+)
+def report_run_refresh_data(
+    run_id: RunPathId,
+    body: periodic_refresh.TriggerPeriodicRefreshRequest,
+    request: Request,
+):
+    return periodic_refresh.trigger_periodic_refresh_route(run_id, body, request)
+
+
+@router.post(
+    "/report-runs/{run_id}/rules-check",
+    description="执行零 LLM 确定性规则核验（数字、单位、期间、引用与来源多样性）。须携带 `X-Research-User-Action: ?1`。",
+)
+def report_run_rules_check(
+    run_id: RunPathId,
+    request: Request,
+    body: quality_rules_check.RulesCheckRequest | None = None,
+):
+    return quality_rules_check.run_rules_check_route(run_id, request, body)
+
+
+@router.post(
+    "/report-runs/{run_id}/viewpoints/sync-logic",
+    description="将已定稿报告的核心观点同步至 Logic OS。须携带 `X-Research-User-Action: ?1`。",
+)
+def report_run_viewpoints_sync_logic(
+    run_id: RunPathId,
+    request: Request,
+    body: knowledge_views.SyncViewpointsToLogicRequest | None = None,
+):
+    return knowledge_views.sync_viewpoints_to_logic_route(run_id, request, body)

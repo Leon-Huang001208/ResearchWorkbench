@@ -30,18 +30,36 @@ export interface EditorLayoutPrefs {
   rightCollapsed: boolean;
 }
 
+export type ResearchSourceKind =
+  | 'fingpt'
+  | 'logic'
+  | 'market'
+  | 'intel'
+  | 'strategy'
+  | 'observation'
+  | 'dossier'
+  | 'strategy_run'
+  | 'framework'
+  | string;
+
 export interface ResearchSourceItem {
-  kind: 'observation' | 'dossier' | 'strategy_run' | 'framework';
+  kind: ResearchSourceKind;
   kind_label: string;
   id: string;
   title: string;
   summary: string;
   updated_at?: number;
+  source_module?: string;
+  source_kind?: string;
+  meta?: Record<string, unknown>;
+  citation_hint?: string | Record<string, unknown>;
 }
 
 export interface ResearchSourcesResponse {
   items: ResearchSourceItem[];
   counts: Record<string, number>;
+  total?: number;
+  filters?: { kind: string | null; q: string };
 }
 
 export type TemplateScope = 'full' | 'section' | 'block';
@@ -723,9 +741,15 @@ export async function reportRequest<T>(url: string, options: RequestInit = {}): 
           ? '稿件版本已变化，请重新核对'
           : `报告请求失败，HTTP ${response.status}`),
     );
-    throw Object.assign(error, { code: errObj?.code });
+    throw Object.assign(error, { code: errObj?.code, status: response.status });
   }
   return result as T;
+}
+
+export function isRouteNotMountedError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const status = (err as { status?: unknown }).status;
+  return status === 404 || status === 405 || status === 501;
 }
 
 export async function fileDigest(file: File) {
@@ -1025,6 +1049,8 @@ export type DeliveryChannelType =
   | 'knowledge_base'
   | 'feishu'
   | 'wecom'
+  | 'dingtalk'
+  | 'webhook'
   | 'email';
 
 export type DeliveryContentProfileType =
@@ -1038,6 +1064,7 @@ export interface DeliveryTargetRecord {
   label: string;
   recipient: string;
   channel: DeliveryChannelType;
+  channel_id?: string;
   content_profile: DeliveryContentProfileType;
   formats: string[];
   destination: string;
@@ -1122,14 +1149,20 @@ export interface RunDeliveriesResponse {
   formats: string[];
 }
 
+export const HARNESS_SETTINGS_HREF = '#/settings';
+
 export type ExternalAgentKind = 'local_cli' | 'desktop_app' | 'webhook' | 'openai_compatible' | 'mcp';
+export type SharedHarnessKind = ExternalAgentKind | 'external_dsh';
 
 export interface ExternalAgentProfile {
   id: string;
   name: string;
   kind: ExternalAgentKind;
+  harness_kind?: SharedHarnessKind;
   builtin?: boolean;
   description?: string;
+  adapter_type?: string;
+  tier?: string;
   command?: string;
   args?: string[];
   input_mode?: 'arg' | 'stdin';
@@ -1137,6 +1170,8 @@ export interface ExternalAgentProfile {
   url_scheme?: string;
   mcp_config_path?: string;
   model?: string;
+  default_model?: string;
+  available_models?: string[];
   model_flag?: string;
   working_dir?: string;
   url?: string;
@@ -1149,6 +1184,8 @@ export interface ExternalAgentProfile {
   enabled?: boolean;
   resolved_command?: string;
   has_secret?: boolean;
+  supports_streaming?: boolean;
+  source_registry?: 'shared_harnesses' | 'legacy_report_agents';
   available: boolean;
   status: 'ready' | 'missing_binary' | 'needs_config' | 'unreachable';
   status_label: string;
@@ -1227,9 +1264,436 @@ export interface DocumentPreviewStatus {
   duration_ms?: number;
 }
 
-export function fetchExternalAgents(api: string, workflowId = '') {
-  const qs = workflowId ? `?workflow_id=${encodeURIComponent(workflowId)}` : '';
-  return reportRequest<ExternalAgentsResponse>(`${api}/report-agents${qs}`);
+interface SharedHarnessRawItem {
+  id?: string;
+  name?: string;
+  kind?: string;
+  builtin?: boolean;
+  description?: string;
+  adapter_type?: string;
+  tier?: string;
+  command?: string;
+  args?: string[];
+  input_mode?: 'arg' | 'stdin';
+  app_path?: string;
+  url_scheme?: string;
+  mcp_config_path?: string;
+  model?: string;
+  default_model?: string;
+  available_models?: string[];
+  model_flag?: string;
+  working_dir?: string;
+  url?: string;
+  base_url?: string;
+  endpoint_url?: string;
+  transport?: string;
+  effective_transport?: string;
+  api_key_env?: string;
+  auth_env?: string;
+  system_prompt?: string;
+  headers?: Record<string, string>;
+  timeout_seconds?: number;
+  enabled?: boolean;
+  resolved_command?: string;
+  executable_path?: string;
+  has_secret?: boolean;
+  supports_streaming?: boolean;
+  available?: boolean;
+  status?: string;
+  status_label?: string;
+}
+
+interface SharedHarnessesResponse {
+  items?: SharedHarnessRawItem[];
+  default_agent_id?: string;
+  workflow_default_agent_id?: string;
+  effective_default_agent_id?: string;
+  preference?: { harness_id?: string; model?: string };
+}
+
+function mapSharedHarnessStatus(status?: string): ExternalAgentProfile['status'] {
+  if (status === 'ready') return 'ready';
+  if (status === 'unconfigured' || status === 'needs_config') return 'needs_config';
+  if (status === 'not_installed' || status === 'disabled' || status === 'missing_binary') {
+    return 'missing_binary';
+  }
+  return 'unreachable';
+}
+
+function normalizeSharedHarnessKind(
+  kind?: string,
+  transport?: string,
+): { kind: ExternalAgentKind; harnessKind: SharedHarnessKind } {
+  if (kind === 'external_dsh') {
+    const isRemote = transport === 'http' || transport === 'ws';
+    return { kind: isRemote ? 'webhook' : 'local_cli', harnessKind: 'external_dsh' };
+  }
+  if (
+    kind === 'local_cli' ||
+    kind === 'desktop_app' ||
+    kind === 'webhook' ||
+    kind === 'openai_compatible' ||
+    kind === 'mcp'
+  ) {
+    return { kind, harnessKind: kind };
+  }
+  return { kind: 'local_cli', harnessKind: 'local_cli' };
+}
+
+export function normalizeSharedHarnessesResponse(
+  raw: SharedHarnessesResponse,
+): ExternalAgentsResponse {
+  const sourceItems = Array.isArray(raw.items) ? raw.items : [];
+  const items: ExternalAgentProfile[] = [];
+  for (const entry of sourceItems) {
+    if (!entry || typeof entry !== 'object') continue;
+    if (entry.kind === 'desktop_app') continue;
+    const { kind, harnessKind } = normalizeSharedHarnessKind(
+      entry.kind,
+      entry.effective_transport || entry.transport,
+    );
+    const id = String(entry.id || '').trim();
+    if (!id) continue;
+    const status = mapSharedHarnessStatus(entry.status);
+    const available = typeof entry.available === 'boolean' ? entry.available : status === 'ready';
+    const model = String(entry.model || entry.default_model || '').trim();
+    items.push({
+      id,
+      name: String(entry.name || id),
+      kind,
+      harness_kind: harnessKind,
+      builtin: entry.builtin,
+      description: entry.description,
+      adapter_type: entry.adapter_type,
+      tier: entry.tier,
+      command: entry.command,
+      args: Array.isArray(entry.args) ? entry.args : undefined,
+      input_mode: entry.input_mode,
+      app_path: entry.app_path,
+      url_scheme: entry.url_scheme,
+      mcp_config_path: entry.mcp_config_path,
+      model,
+      default_model: String(entry.default_model || model),
+      available_models: Array.isArray(entry.available_models) ? entry.available_models : undefined,
+      model_flag: entry.model_flag,
+      working_dir: entry.working_dir,
+      url: entry.url || entry.endpoint_url,
+      base_url: entry.base_url || entry.endpoint_url,
+      api_key_env: entry.api_key_env,
+      auth_env: entry.auth_env,
+      system_prompt: entry.system_prompt,
+      headers: entry.headers,
+      timeout_seconds: entry.timeout_seconds,
+      enabled: entry.enabled,
+      resolved_command: entry.resolved_command || entry.executable_path,
+      has_secret: entry.has_secret,
+      supports_streaming: entry.supports_streaming,
+      source_registry: 'shared_harnesses',
+      available,
+      status,
+      status_label: String(entry.status_label || (available ? '已就绪' : '待配置')),
+    });
+  }
+
+  const validIds = new Set(items.map((item) => item.id));
+  const preferredId = String(
+    raw.preference?.harness_id || raw.effective_default_agent_id || raw.default_agent_id || '',
+  ).trim();
+  const defaultAgentId = preferredId && validIds.has(preferredId) ? preferredId : '';
+  const workflowDefaultId =
+    raw.workflow_default_agent_id && validIds.has(raw.workflow_default_agent_id)
+      ? raw.workflow_default_agent_id
+      : '';
+  const firstReady = items.find((item) => item.available)?.id || items[0]?.id || '';
+  const effectiveDefaultId = workflowDefaultId || defaultAgentId || firstReady;
+  const readyCount = items.filter((item) => item.available).length;
+
+  return {
+    items,
+    default_agent_id: defaultAgentId,
+    workflow_default_agent_id: workflowDefaultId,
+    effective_default_agent_id: effectiveDefaultId,
+    ready_count: readyCount,
+  };
+}
+
+export async function fetchExternalAgents(
+  api: string,
+  workflowId = '',
+): Promise<ExternalAgentsResponse> {
+  try {
+    const shared = await reportRequest<SharedHarnessesResponse>(`${api}/harnesses?scope=reports`);
+    return normalizeSharedHarnessesResponse(shared);
+  } catch (err) {
+    if (!isRouteNotMountedError(err)) {
+      throw err;
+    }
+    const qs = workflowId ? `?workflow_id=${encodeURIComponent(workflowId)}` : '';
+    return reportRequest<ExternalAgentsResponse>(`${api}/report-agents${qs}`);
+  }
+}
+
+export function fetchResearchSources(
+  api: string,
+  params?: { kind?: string; q?: string },
+  signal?: AbortSignal,
+): Promise<ResearchSourcesResponse> {
+  const query = new URLSearchParams();
+  if (params?.kind && params.kind !== 'all') query.set('kind', params.kind);
+  if (params?.q && params.q.trim()) query.set('q', params.q.trim());
+  const qs = query.toString();
+  return reportRequest<ResearchSourcesResponse>(
+    `${api}/report-runs/editor/sources${qs ? `?${qs}` : ''}`,
+    { signal },
+  );
+}
+
+export type HandoffSourceKind =
+  | 'strategy_run'
+  | 'pit_cockpit'
+  | 'logic_thesis'
+  | 'experiment'
+  | 'dossier'
+  | 'observation'
+  | 'framework';
+
+export interface FrozenPoolSnapshotInput {
+  pool_id: string;
+  snapshot_id: string;
+  as_of: string;
+  members: string[];
+  snapshot_sha256?: string;
+  source_contract?: 'watchlist_run_snapshot' | 'market_pool_snapshot';
+  execution_id?: string;
+}
+
+export interface HandoffEvidenceRefInput {
+  evidence_id: string;
+  origin_kind:
+    | 'knowledge_original'
+    | 'datahub_capture'
+    | 'strategy_artifact'
+    | 'dossier_attachment';
+  source_kind?: string;
+  source_ref?: string;
+  capture_ref?: string;
+  sha256?: string;
+  as_of?: string;
+  label?: string;
+  as_knowledge_original?: boolean;
+}
+
+export interface HandoffDeclaredGap {
+  code: string;
+  detail: string;
+  severity?: 'info' | 'warning' | 'blocking';
+  message?: string;
+}
+
+export interface HandoffCitationInput {
+  source_kind?: string;
+  source_id: string;
+  source_version?: string;
+  source_label?: string;
+  metric_key?: string;
+  captured_value?: string;
+  captured_unit?: string;
+  captured_at?: string;
+  target_kind?: 'paragraph' | 'chart' | 'table' | 'judgment' | 'report_level';
+}
+
+export interface HandoffSectionInput {
+  id?: string;
+  heading: string;
+  markdown?: string;
+  body?: string;
+  citations?: HandoffCitationInput[];
+}
+
+export interface DraftHandoffPayload {
+  source_kind: HandoffSourceKind;
+  source_run_id: string;
+  source_version?: string;
+  source_snapshot_ref?: string;
+  source_title?: string;
+  source_route?: string;
+  request_id?: string;
+  save_as_new?: boolean;
+  workflow_id?: string | null;
+  space_type?: ReportSpaceType;
+  title?: string;
+  period?: string;
+  summary?: string;
+  markdown?: string;
+  sections?: HandoffSectionInput[];
+  citations?: HandoffCitationInput[];
+  universe_version?: string;
+  frozen_pool_snapshot?: FrozenPoolSnapshotInput | null;
+  evidence_refs?: HandoffEvidenceRefInput[];
+  declared_gaps?: HandoffDeclaredGap[];
+  claim_versions?: string[];
+  data_as_of?: string;
+  expected_account_id?: string | null;
+}
+
+export interface HandoffNormalizedSection {
+  id: string;
+  heading: string;
+  text: string;
+  citations?: HandoffCitationInput[];
+}
+
+export interface HandoffEvidenceItem {
+  evidence_id: string;
+  origin_kind: string;
+  source_kind?: string;
+  source_ref?: string;
+  capture_ref?: string;
+  sha256?: string;
+  as_of?: string;
+  label?: string;
+}
+
+export interface HandoffProvenance {
+  source_kind: string;
+  source_run_id: string;
+  source_version?: string;
+  source_snapshot_ref?: string;
+  source_route?: string;
+  universe_version?: string;
+  frozen_pool_snapshot?: FrozenPoolSnapshotInput | null;
+  knowledge_originals?: HandoffEvidenceItem[];
+  datahub_captures?: HandoffEvidenceItem[];
+  other_evidence?: HandoffEvidenceItem[];
+  claim_versions?: string[];
+  data_as_of?: string;
+}
+
+export interface ReportHandoffPreviewResponse {
+  preview_id: string;
+  persisted: false;
+  in_formal_report_list: false;
+  approved: boolean;
+  sent: boolean;
+  auto_delivery_triggered: boolean;
+  account_id?: string;
+  title: string;
+  period: string;
+  workflow_id?: string | null;
+  sections: HandoffNormalizedSection[];
+  markdown_preview: string;
+  provenance: HandoffProvenance;
+  has_gaps: boolean;
+  gaps: HandoffDeclaredGap[];
+  generated_at?: number;
+  fallback_local?: boolean;
+}
+
+export interface ReportHandoffDraftResponse {
+  draft_id: string;
+  run_id: string;
+  workflow_id: string;
+  period: string;
+  title: string;
+  status: string;
+  finalization_status: string;
+  delivery_status: string;
+  approved: boolean;
+  sent: boolean;
+  auto_delivery_triggered: boolean;
+  persisted: boolean;
+  in_formal_report_list: boolean;
+  created: boolean;
+  idempotent_replay: boolean;
+  editor_url: string;
+  source_handoff?: HandoffProvenance & {
+    draft_id?: string;
+    workflow_id?: string;
+    request_id?: string;
+    save_as_new?: boolean;
+    source_title?: string;
+    title?: string;
+    created_at?: number;
+  };
+  has_gaps: boolean;
+  gaps: HandoffDeclaredGap[];
+  citations_count?: number;
+  updated_at?: number;
+}
+
+export interface ReportHandoffDraftListResponse {
+  items: ReportHandoffDraftResponse[];
+  total?: number;
+}
+
+export function previewReportHandoff(
+  api: string,
+  payload: DraftHandoffPayload,
+  signal?: AbortSignal,
+): Promise<ReportHandoffPreviewResponse> {
+  return reportRequest<ReportHandoffPreviewResponse>(`${api}/report-runs/handoffs/preview`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+    signal,
+  });
+}
+
+export function createReportHandoffDraft(
+  api: string,
+  payload: DraftHandoffPayload,
+  options?: { idempotencyKey?: string; signal?: AbortSignal },
+): Promise<ReportHandoffDraftResponse> {
+  const key = (options?.idempotencyKey || payload.request_id || '').trim();
+  const headers: Record<string, string> = {
+    'X-Research-User-Action': '?1',
+  };
+  if (key) {
+    headers['Idempotency-Key'] = key;
+  }
+  const bodyPayload: DraftHandoffPayload = key
+    ? { ...payload, request_id: payload.request_id || key }
+    : payload;
+  return reportRequest<ReportHandoffDraftResponse>(`${api}/report-runs/handoffs/drafts`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(bodyPayload),
+    signal: options?.signal,
+  });
+}
+
+export function listReportHandoffDrafts(
+  api: string,
+  params?: {
+    request_id?: string;
+    source_kind?: string;
+    source_run_id?: string;
+    limit?: number;
+  },
+  signal?: AbortSignal,
+): Promise<ReportHandoffDraftListResponse> {
+  const query = new URLSearchParams();
+  if (params?.request_id) query.set('request_id', params.request_id);
+  if (params?.source_kind) query.set('source_kind', params.source_kind);
+  if (params?.source_run_id) query.set('source_run_id', params.source_run_id);
+  if (typeof params?.limit === 'number' && Number.isFinite(params.limit)) {
+    query.set('limit', String(params.limit));
+  }
+  const qs = query.toString();
+  return reportRequest<ReportHandoffDraftListResponse>(
+    `${api}/report-runs/handoffs/drafts${qs ? `?${qs}` : ''}`,
+    { signal },
+  );
+}
+
+export function getReportRunHandoff(
+  api: string,
+  runId: string,
+  signal?: AbortSignal,
+): Promise<ReportHandoffDraftResponse> {
+  return reportRequest<ReportHandoffDraftResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/handoff`,
+    { signal },
+  );
 }
 
 export function saveExternalAgent(api: string, payload: Record<string, unknown>) {
@@ -1328,5 +1792,957 @@ export function openRunInEditor(api: string, runId: string) {
   return reportRequest<Period>(
     `${api}/report-runs/${encodeURIComponent(runId)}/editor/open`,
     { method: 'POST' },
+  );
+}
+
+// ============================================================================
+// Phase 2 (Scheme 1): Unified Office Native Add-in & Web Reader Companion APIs
+// ============================================================================
+
+export type OfficeHostKind = 'word' | 'excel' | 'powerpoint' | 'web_preview';
+
+export interface OfficeBootstrapHarness {
+  id: string;
+  name: string;
+  kind: string;
+  model: string;
+  available: boolean;
+  enabled: boolean;
+  is_default: boolean;
+}
+
+export interface OfficeBootstrapStyleRule {
+  id: string;
+  title: string;
+  category: string;
+  instruction: string;
+  status: string;
+}
+
+export interface OfficeBootstrapRun {
+  id: string;
+  workflow: string;
+  workflow_name: string;
+  period: string;
+  status: string;
+  artifacts: string[];
+}
+
+export interface OfficeHostCapabilities {
+  platform: string;
+  macos_office_available: boolean;
+  installed_apps: string[];
+  sideload_manifest_url: string;
+  sideload_command: string;
+}
+
+export interface OfficeBootstrapResponse {
+  harnesses: OfficeBootstrapHarness[];
+  default_harness_id: string;
+  style_rules: OfficeBootstrapStyleRule[];
+  confirmed_rules_count: number;
+  active_runs: OfficeBootstrapRun[];
+  host_capabilities: OfficeHostCapabilities;
+}
+
+export interface OfficeDiffSegment {
+  op: 'eq' | 'del' | 'ins';
+  text: string;
+}
+
+export interface CompanionNumericIssue {
+  category: string;
+  severity: string;
+  description: string;
+  original_value?: string;
+  proposed_value?: string;
+  suggested_fix?: string;
+}
+
+export interface CompanionNumericCheck {
+  status: 'consistent' | 'changed' | 'warning';
+  original_numbers: string[];
+  proposed_numbers: string[];
+  issues: CompanionNumericIssue[];
+  checked_at: number;
+}
+
+export interface WordReplaceParagraphOp {
+  op_id: string;
+  kind: 'word_replace_paragraph';
+  target_index: number;
+  object_id?: string | null;
+  original_text: string;
+  new_text: string;
+  use_track_changes: true;
+  reason: string;
+  diff_segments: OfficeDiffSegment[];
+  numeric_check?: CompanionNumericCheck;
+}
+
+export interface WordInsertAfterOp {
+  op_id: string;
+  kind: 'word_insert_after';
+  target_index: number;
+  object_id?: string | null;
+  new_text: string;
+  style?: string;
+  use_track_changes: true;
+  reason: string;
+  numeric_check?: CompanionNumericCheck;
+}
+
+export interface WordAddCommentOp {
+  op_id: string;
+  kind: 'word_add_comment';
+  target_index: number;
+  object_id?: string | null;
+  anchor_text: string;
+  comment_text: string;
+  reason: string;
+}
+
+export interface ExcelSetValuesOp {
+  op_id: string;
+  kind: 'excel_set_values';
+  sheet_name: string;
+  address: string;
+  values: unknown[][];
+  reason: string;
+  numeric_check?: CompanionNumericCheck;
+}
+
+export interface ExcelAddNoteOp {
+  op_id: string;
+  kind: 'excel_add_note';
+  sheet_name: string;
+  address: string;
+  note_text: string;
+  reason: string;
+}
+
+export interface PptReplaceTextOp {
+  op_id: string;
+  kind: 'ppt_replace_text';
+  slide_index: number;
+  shape_id: string;
+  original_text: string;
+  new_text: string;
+  reason: string;
+  numeric_check?: CompanionNumericCheck;
+}
+
+export type OfficeOperation =
+  | WordReplaceParagraphOp
+  | WordInsertAfterOp
+  | WordAddCommentOp
+  | ExcelSetValuesOp
+  | ExcelAddNoteOp
+  | PptReplaceTextOp;
+
+export interface OfficeCompanionStepEvent {
+  turn_id: string;
+  stage: string;
+  label: string;
+  detail?: string;
+  at: number;
+}
+
+export interface OfficeCompanionTurn {
+  turn_id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  host?: OfficeHostKind;
+  harness_id?: string;
+  model?: string;
+  duration_ms?: number;
+  token_usage?: Record<string, number> | null;
+  steps?: OfficeCompanionStepEvent[];
+  operations?: OfficeOperation[];
+  numeric_check?: CompanionNumericCheck | null;
+  created_at: number;
+}
+
+export interface OfficeThreadResponse {
+  doc_key: string;
+  turns: OfficeCompanionTurn[];
+  confirmed_rules_count: number;
+  updated_at: number;
+}
+
+export interface OfficeDocumentContext {
+  title?: string;
+  paragraphs?: Array<{ index: number; object_id?: string | null; text: string }>;
+  tables?: Array<{ index: number; rows: string[][] }>;
+  excel_sheet?: {
+    name: string;
+    address?: string;
+    values?: unknown[][];
+    formulas?: unknown[][];
+  };
+  ppt_slide?: {
+    slide_index: number;
+    shapes: Array<{ shape_id: string; text: string }>;
+  };
+}
+
+export interface OfficeSelectionPayload {
+  text?: string;
+  location?: string;
+  object_id?: string | null;
+  paragraph_index?: number | null;
+}
+
+export interface OfficeCompanionStreamRequest {
+  host: OfficeHostKind;
+  doc_key: string;
+  run_id?: string | null;
+  instruction: string;
+  harness_id?: string;
+  model?: string;
+  selection?: OfficeSelectionPayload | null;
+  document_context?: OfficeDocumentContext | null;
+  attach_run_workbook?: boolean;
+}
+
+export interface OfficeCompanionStreamCallbacks {
+  onStep?: (ev: OfficeCompanionStepEvent) => void;
+  onDelta?: (ev: { turn_id: string; text: string }) => void;
+  onOperations?: (ev: {
+    turn_id: string;
+    operations: OfficeOperation[];
+    numeric_check: CompanionNumericCheck;
+  }) => void;
+  onDone?: (ev: { turn_id: string; turn: OfficeCompanionTurn; thread_length: number }) => void;
+  onError?: (ev: { turn_id?: string; code: string; message: string }) => void;
+}
+
+export interface ApplyWebCompanionOperationItem {
+  op_id: string;
+  kind: 'word_replace_paragraph' | 'word_insert_after';
+  object_id?: string | null;
+  target_index?: number | null;
+  new_text: string;
+}
+
+export interface ApplyWebCompanionOperationsRequest {
+  filename?: string | null;
+  expected_revision?: string | null;
+  doc_key?: string | null;
+  turn_id?: string | null;
+  operations: ApplyWebCompanionOperationItem[];
+}
+
+export interface ApplyWebCompanionOperationsResponse {
+  run_id: string;
+  filename: string;
+  revision: string;
+  applied_op_ids: string[];
+  applied_count: number;
+  run: Period;
+}
+
+export interface OpenRunInOfficeResponse {
+  ok: boolean;
+  app: 'Microsoft Word' | 'Microsoft Excel' | 'Microsoft PowerPoint' | string;
+  filename: string;
+  launched: boolean;
+}
+
+export function fetchOfficeBootstrap(
+  api: string,
+  signal?: AbortSignal,
+): Promise<OfficeBootstrapResponse> {
+  return reportRequest<OfficeBootstrapResponse>(`${api}/office-addin/bootstrap`, { signal });
+}
+
+export function fetchOfficeThread(
+  api: string,
+  docKey: string,
+  signal?: AbortSignal,
+): Promise<OfficeThreadResponse> {
+  return reportRequest<OfficeThreadResponse>(
+    `${api}/office-addin/threads/${encodeURIComponent(docKey)}`,
+    { signal },
+  );
+}
+
+export function clearOfficeThread(
+  api: string,
+  docKey: string,
+): Promise<{ doc_key: string; cleared: boolean }> {
+  return reportRequest<{ doc_key: string; cleared: boolean }>(
+    `${api}/office-addin/threads/${encodeURIComponent(docKey)}`,
+    {
+      method: 'DELETE',
+      headers: { 'X-Research-User-Action': '?1' },
+    },
+  );
+}
+
+function dispatchOfficeSseFrame(frame: string, callbacks: OfficeCompanionStreamCallbacks): void {
+  const lines = frame.split(/\r?\n/);
+  let eventName = 'message';
+  const dataLines: string[] = [];
+  for (const rawLine of lines) {
+    if (!rawLine || rawLine.startsWith(':')) continue;
+    if (rawLine.startsWith('event:')) {
+      eventName = rawLine.slice(6).trim();
+    } else if (rawLine.startsWith('data:')) {
+      dataLines.push(rawLine.slice(5).trimStart());
+    }
+  }
+  if (!dataLines.length) return;
+  const rawData = dataLines.join('\n').trim();
+  if (!rawData || rawData === '[DONE]') return;
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(rawData) as Record<string, unknown>;
+  } catch {
+    return;
+  }
+  if (eventName === 'step') {
+    callbacks.onStep?.(parsed as unknown as OfficeCompanionStepEvent);
+  } else if (eventName === 'delta') {
+    callbacks.onDelta?.(parsed as unknown as { turn_id: string; text: string });
+  } else if (eventName === 'operations') {
+    callbacks.onOperations?.(
+      parsed as unknown as {
+        turn_id: string;
+        operations: OfficeOperation[];
+        numeric_check: CompanionNumericCheck;
+      },
+    );
+  } else if (eventName === 'done') {
+    callbacks.onDone?.(
+      parsed as unknown as { turn_id: string; turn: OfficeCompanionTurn; thread_length: number },
+    );
+  } else if (eventName === 'error') {
+    callbacks.onError?.(
+      parsed as unknown as { turn_id?: string; code: string; message: string },
+    );
+  }
+}
+
+export async function streamOfficeCompanion(
+  api: string,
+  payload: OfficeCompanionStreamRequest,
+  callbacks: OfficeCompanionStreamCallbacks,
+  signal?: AbortSignal,
+): Promise<void> {
+  const headers = new Headers({
+    Accept: 'text/event-stream',
+    'Content-Type': 'application/json',
+    'X-Research-User-Action': '?1',
+  });
+  const user = (globalThis as { __RWB_USER_ID__?: string }).__RWB_USER_ID__;
+  if (user) headers.set('X-RWB-Page-User', user);
+
+  const response = await fetch(`${api}/office-addin/stream`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+    credentials: 'same-origin',
+    cache: 'no-store',
+    signal,
+  });
+
+  if (!response.ok) {
+    const rawText = await response.text().catch(() => '');
+    let errMessage = `AI 助手请求失败（HTTP ${response.status}）`;
+    let errCode = 'office_companion_stream_error';
+    if (rawText.trim()) {
+      try {
+        const parsed = JSON.parse(rawText) as {
+          error?: { message?: string; code?: string };
+          message?: string;
+          detail?: string;
+        };
+        errMessage = parsed.error?.message || parsed.message || parsed.detail || errMessage;
+        errCode = parsed.error?.code || errCode;
+      } catch {
+        // Keep HTTP fallback message.
+      }
+    }
+    callbacks.onError?.({ code: errCode, message: errMessage });
+    throw Object.assign(new Error(errMessage), { code: errCode, status: response.status });
+  }
+
+  if (!response.body) {
+    const fullText = await response.text();
+    for (const chunk of fullText.split(/\r?\n\r?\n/)) {
+      if (chunk.trim()) dispatchOfficeSseFrame(chunk, callbacks);
+    }
+    return;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split(/\r?\n\r?\n/);
+      buffer = parts.pop() || '';
+      for (const frame of parts) {
+        if (frame.trim()) dispatchOfficeSseFrame(frame, callbacks);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      dispatchOfficeSseFrame(buffer, callbacks);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export function applyWebCompanionOperations(
+  api: string,
+  runId: string,
+  payload: ApplyWebCompanionOperationsRequest,
+): Promise<ApplyWebCompanionOperationsResponse> {
+  return reportRequest<ApplyWebCompanionOperationsResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/companion/apply-operations`,
+    {
+      method: 'POST',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function openRunInOffice(
+  api: string,
+  runId: string,
+  filename?: string | null,
+): Promise<OpenRunInOfficeResponse> {
+  return reportRequest<OpenRunInOfficeResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/open-in-office`,
+    {
+      method: 'POST',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify({ filename: filename || null }),
+    },
+  );
+}
+
+export function getOfficeManifestUrl(api: string, origin?: string): string {
+  const qs = origin ? `?origin=${encodeURIComponent(origin)}` : '';
+  return `${api}/office-addin/manifest.xml${qs}`;
+}
+
+// ============================================================================
+// Phase 3: R29/R34 Citations & Corrections, 3-Route Refresh, Zero-LLM Rules
+// Check, Delivery Dry-Run/Channels & Logic OS Viewpoint Sync
+// ============================================================================
+
+export type CitationTargetKind = 'paragraph' | 'chart' | 'table' | 'judgment' | 'report_level';
+
+export interface RunCitationRecord {
+  citation_id: string;
+  filename: string;
+  object_id: string;
+  target_kind: CitationTargetKind;
+  section_label: string;
+  source_kind: string;
+  source_id: string;
+  source_version: string;
+  source_label: string;
+  metric_key: string;
+  captured_value: string;
+  captured_unit: string;
+  captured_at: string;
+  status?: string;
+  updated_at?: number;
+}
+
+export interface RunCitationInput {
+  citation_id?: string;
+  filename?: string;
+  object_id?: string;
+  target_kind?: CitationTargetKind;
+  section_label?: string;
+  source_kind: string;
+  source_id: string;
+  source_version?: string;
+  source_label?: string;
+  metric_key?: string;
+  captured_value?: string;
+  captured_unit?: string;
+  captured_at?: string;
+}
+
+export interface RunCitationsResponse {
+  run_id: string;
+  workflow_id?: string;
+  count: number;
+  citations: RunCitationRecord[];
+}
+
+export interface CorrectionEventInput {
+  correction_id?: string;
+  source_kind: string;
+  source_id: string;
+  source_label?: string;
+  old_version?: string;
+  new_version?: string;
+  old_value?: string;
+  new_value?: string;
+  diff_summary?: string;
+  affected_keys?: string[];
+  unlocalizable?: boolean;
+  occurred_at?: string;
+  run_ids?: string[];
+}
+
+export interface CorrectionImpactTarget {
+  target_id: string;
+  citation_id: string;
+  filename: string;
+  object_id: string;
+  target_kind: CitationTargetKind;
+  section_label: string;
+  locator: string;
+  metric_key: string;
+  current_text: string;
+  old_value: string;
+  new_value: string;
+  old_version: string;
+  new_version: string;
+  diff_source: string;
+  diff_summary: string;
+  suggested_text: string;
+  sign_flipped: boolean;
+  direction_flips: string[];
+  revision: string;
+}
+
+export interface CorrectionImpactAnalysis {
+  analysis_id: string;
+  correction_id: string;
+  run_id: string;
+  workflow_id: string;
+  period: string;
+  title: string;
+  status: string;
+  finalization_status: string;
+  is_finalized: boolean;
+  requires_new_version: boolean;
+  original_finalized_preserved: boolean;
+  source_kind: string;
+  source_id: string;
+  old_version: string;
+  new_version: string;
+  old_value: string;
+  new_value: string;
+  diff_source: string;
+  diff_summary: string;
+  impact_scope: 'localized' | 'whole_report_review_required';
+  whole_report_review_required: boolean;
+  unaffected_sections_confirmed: boolean;
+  unlocalizable_reasons: string[];
+  review_warning: string;
+  affected_count: number;
+  targets: CorrectionImpactTarget[];
+  correction_notice_sent: boolean;
+  auto_delivery_triggered: boolean;
+  analyzed_at: number;
+}
+
+export interface CorrectionAnalyzeResponse {
+  correction_id: string;
+  source_kind: string;
+  source_id: string;
+  old_version: string;
+  new_version: string;
+  affected_run_count: number;
+  impacts: CorrectionImpactAnalysis[];
+  correction_notice_sent: boolean;
+  auto_delivery_triggered: boolean;
+}
+
+export interface ApplyCorrectionPayload {
+  analysis_id: string;
+  selected_target_ids: string[];
+  overrides?: Record<string, string>;
+  expected_revision?: string | null;
+  expected_revisions?: Record<string, string>;
+  new_period?: string;
+  acknowledge_whole_report_review?: boolean;
+  revision_notes?: string;
+}
+
+export interface CorrectionNoticeHandoff {
+  notice_candidate_id: string;
+  status: string;
+  auto_sent: boolean;
+  requires_separate_delivery_auth: boolean;
+  correction_id: string;
+  analysis_id: string;
+  original_run_id: string;
+  target_run_id: string;
+  created_new_version: boolean;
+  diff_source: string;
+  updated_target_ids: string[];
+  skipped_target_ids: string[];
+  whole_report_review_required: boolean;
+  created_at: number;
+}
+
+export interface ApplyCorrectionResponse {
+  original_run_id: string;
+  target_run_id: string;
+  workflow_id: string;
+  created_new_version: boolean;
+  original_finalized_preserved: boolean;
+  status: string;
+  finalization_status: string;
+  delivery_status: string;
+  requires_recheck: boolean;
+  requires_reapproval: boolean;
+  applied_target_ids: string[];
+  skipped_target_ids: string[];
+  applied_details: Array<Record<string, unknown>>;
+  preserved_annotations_count: number;
+  whole_report_review_required: boolean;
+  unaffected_sections_confirmed: boolean;
+  correction_notice_sent: boolean;
+  auto_delivery_triggered: boolean;
+  correction_notice_handoff: CorrectionNoticeHandoff;
+}
+
+export type PeriodicRefreshRouteId = 'datahub_pit' | 'excel_upload' | 'wind_excel';
+
+export interface PeriodicRefreshRouteInfo {
+  id: PeriodicRefreshRouteId;
+  label: string;
+  available: boolean;
+  status: 'ready' | 'degraded' | 'platform_unavailable' | string;
+  reason: string;
+  mac_native: boolean;
+  pit_available?: boolean;
+  market_cache_available?: boolean;
+  attached_workbooks?: string[];
+  last_snapshot_sha256?: string;
+  last_refreshed_at?: number;
+}
+
+export interface PeriodicRefreshAutomationSummary {
+  combine_mode: string;
+  trigger_conditions_count: number;
+  trigger_labels: string[];
+  correction_window_active: boolean;
+  correction_window_reason: string;
+  pending_signals_count: number;
+  dependency_status: 'ready' | 'waiting' | 'blocked_correction_window' | string;
+}
+
+export interface PeriodicRefreshStatusResponse {
+  run_id: string;
+  workflow_id: string;
+  period: string;
+  host_platform: string;
+  routes: PeriodicRefreshRouteInfo[];
+  automation_summary: PeriodicRefreshAutomationSummary;
+  last_refresh: {
+    route: string;
+    snapshot_sha256: string;
+    refreshed_at: number;
+    metrics_count: number;
+  } | null;
+}
+
+export interface TriggerPeriodicRefreshRequest {
+  route: PeriodicRefreshRouteId;
+  workbook?: string;
+}
+
+export interface PeriodicRefreshMetricItem {
+  key: string;
+  label: string;
+  value: unknown;
+  unit: string;
+  as_of: string;
+  source: string;
+}
+
+export interface TriggerPeriodicRefreshResponse {
+  ok: boolean;
+  run_id: string;
+  route: PeriodicRefreshRouteId;
+  snapshot_file?: string;
+  snapshot_sha256?: string;
+  refreshed_at?: number;
+  metrics_count?: number;
+  metrics?: PeriodicRefreshMetricItem[];
+  sources?: string[];
+  degraded?: boolean;
+  degraded_reason?: string;
+  attached_workbooks?: string[];
+  smart_update_ready?: boolean;
+  smart_update_hint?: string;
+}
+
+export interface DeterministicRulesIssue {
+  issue_id: string;
+  category:
+    | 'fabricated_number'
+    | 'unit_mismatch'
+    | 'period_mismatch'
+    | 'orphan_or_low_precision_citation'
+    | 'source_diversity_warning'
+    | string;
+  severity: 'blocker' | 'warning' | 'info' | string;
+  object_id: string;
+  location: string;
+  description: string;
+  snippet: string;
+  suggested_fix: string;
+}
+
+export interface DeterministicRulesCheckResponse {
+  run_id: string;
+  filename?: string;
+  checked_at: number;
+  citation_coverage: number;
+  numeric_consistency_rate: number;
+  total_numbers_checked?: number;
+  matched_numbers_count?: number;
+  bound_citations_count?: number;
+  issue_count: number;
+  blocker_count: number;
+  warning_count: number;
+  issues: DeterministicRulesIssue[];
+  summary: string;
+}
+
+export interface ConfiguredDeliveryChannel {
+  id: string;
+  name: string;
+  kind: string;
+  delivery_channel: 'feishu' | 'wecom' | 'dingtalk' | 'webhook' | 'email';
+  enabled: boolean;
+  configured: boolean;
+}
+
+export interface ConfiguredDeliveryChannelsResponse {
+  items: ConfiguredDeliveryChannel[];
+  total: number;
+}
+
+export interface DeliveryPreviewTargetItem {
+  target_id: string;
+  label: string;
+  recipient: string;
+  channel: string;
+  channel_id?: string;
+  channel_name?: string;
+  content_profile: string;
+  content_profile_label?: string;
+  formats: string[];
+  status: 'ready' | 'blocked_acl' | 'blocked_unfinalized' | 'channel_unconfigured' | string;
+  reason: string;
+  files: Array<{ name: string; sha256: string }>;
+  message_preview: string;
+}
+
+export interface DeliveryPreviewRequest {
+  plan_id?: string;
+  targets?: Array<Partial<DeliveryTargetRecord> & { channel: DeliveryChannelType }>;
+  principal_id?: string;
+  principal_groups?: string[];
+  is_admin?: boolean;
+  note?: string;
+  dry_run?: true;
+}
+
+export interface DeliveryPreviewResponse {
+  run_id: string;
+  workflow_id: string;
+  period: string;
+  dry_run: true;
+  plan_id: string;
+  plan_name: string;
+  finalization_status: string;
+  can_execute: boolean;
+  counts: {
+    total: number;
+    ready: number;
+    blocked_acl: number;
+    blocked_unfinalized: number;
+    channel_unconfigured: number;
+  };
+  targets: DeliveryPreviewTargetItem[];
+}
+
+export interface SyncedViewpointItem {
+  viewpoint_id: string;
+  claim_id: string;
+  target_kind: string;
+  target_id: string;
+  title: string;
+  stance: string;
+  classification: string;
+  already_synced: boolean;
+}
+
+export interface SyncViewpointsToLogicResponse {
+  run_id: string;
+  workflow_id: string;
+  period: string;
+  logic_available: boolean;
+  synced_count: number;
+  skipped_count: number;
+  synced_at: number;
+  items: SyncedViewpointItem[];
+  message: string;
+}
+
+export function fetchRunCitations(
+  api: string,
+  runId: string,
+  signal?: AbortSignal,
+): Promise<RunCitationsResponse> {
+  return reportRequest<RunCitationsResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/citations`,
+    { signal },
+  );
+}
+
+export function saveRunCitations(
+  api: string,
+  runId: string,
+  citations: RunCitationInput[],
+  replaceAll = true,
+): Promise<RunCitationsResponse> {
+  return reportRequest<RunCitationsResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/citations`,
+    {
+      method: 'PUT',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify({ citations, replace_all: replaceAll }),
+    },
+  );
+}
+
+export function analyzeGlobalCorrections(
+  api: string,
+  event: CorrectionEventInput,
+): Promise<CorrectionAnalyzeResponse> {
+  return reportRequest<CorrectionAnalyzeResponse>(`${api}/report-runs/corrections/analyze`, {
+    method: 'POST',
+    body: JSON.stringify(event),
+  });
+}
+
+export function analyzeRunCorrection(
+  api: string,
+  runId: string,
+  event: CorrectionEventInput,
+): Promise<CorrectionAnalyzeResponse> {
+  return reportRequest<CorrectionAnalyzeResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/corrections/analyze`,
+    {
+      method: 'POST',
+      body: JSON.stringify(event),
+    },
+  );
+}
+
+export function applyRunCorrection(
+  api: string,
+  runId: string,
+  payload: ApplyCorrectionPayload,
+): Promise<ApplyCorrectionResponse> {
+  return reportRequest<ApplyCorrectionResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/corrections/apply`,
+    {
+      method: 'POST',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function fetchRefreshStatus(
+  api: string,
+  runId: string,
+  signal?: AbortSignal,
+): Promise<PeriodicRefreshStatusResponse> {
+  return reportRequest<PeriodicRefreshStatusResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/refresh-status`,
+    { signal },
+  );
+}
+
+export function triggerPeriodicRefresh(
+  api: string,
+  runId: string,
+  payload: TriggerPeriodicRefreshRequest,
+): Promise<TriggerPeriodicRefreshResponse> {
+  return reportRequest<TriggerPeriodicRefreshResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/refresh-data`,
+    {
+      method: 'POST',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function runDeterministicRulesCheck(
+  api: string,
+  runId: string,
+  options?: { filename?: string; workbook?: string },
+): Promise<DeterministicRulesCheckResponse> {
+  return reportRequest<DeterministicRulesCheckResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/rules-check`,
+    {
+      method: 'POST',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify(options || {}),
+    },
+  );
+}
+
+export function fetchDeliveryChannels(
+  api: string,
+  signal?: AbortSignal,
+): Promise<ConfiguredDeliveryChannelsResponse> {
+  return reportRequest<ConfiguredDeliveryChannelsResponse>(
+    `${api}/report-runs/delivery-channels`,
+    { signal },
+  );
+}
+
+export function previewDeliveryExecution(
+  api: string,
+  runId: string,
+  payload: DeliveryPreviewRequest,
+): Promise<DeliveryPreviewResponse> {
+  return reportRequest<DeliveryPreviewResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/deliveries/preview`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, dry_run: true }),
+    },
+  );
+}
+
+export function syncRunViewpointsToLogic(
+  api: string,
+  runId: string,
+  options?: { theme_slug?: string },
+): Promise<SyncViewpointsToLogicResponse> {
+  return reportRequest<SyncViewpointsToLogicResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/viewpoints/sync-logic`,
+    {
+      method: 'POST',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify(options || {}),
+    },
   );
 }

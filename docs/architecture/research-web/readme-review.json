@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "补齐历史事实双时点选版（RecordedFacts）、历史证据授权回归及知识库普通会话撤权/同步状态/停用文档防重放校验，并与已合入的 DailyHost、protect_evidence 及仓库读写复核保持一致；项目可见性、个人连接与工作流准入增加授权复核，Analytics 增加滚动 ROE 回放。",
-  "reason": "沿用既有公开安装入口（./setup-web.sh、setup-web.cmd）、知识库接口、账号存储与内部数据读取契约，上述复核沿用已有权限，ROE 仅接收调用方选定的合并报表，不新增外部依赖、公共路由或启动步骤，README 无需改动。"
+  "summary": "报告模块 Phase 1-3（双页导航与 1 跳文档工作室、跨模块只读素材汇稿与 R29 落稿、原生 Microsoft Office Add-in 与 A4 修订阅读器、三路定期刷新、零 LLM 规则核验、R29/R34 更正中心、真渠道 dry_run 推送与 Logic OS 观点回流），并与 origin/master（202d39473）交付版本核验/FinGPT 汇稿/历史证据与项目准入复核/ROE 回放对齐。",
+  "reason": "仅扩展既有研报工作空间前端与后端 API（零新增 npm/Python 依赖、零改动公开安装入口 ./setup-web.sh 与 setup-web.cmd），用户可见说明已同步至 docs/research-web-ui.md 与 API 图谱，README 无需改动。"
 }

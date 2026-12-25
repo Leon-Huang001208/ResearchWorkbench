@@ -38,10 +38,11 @@ test('Phase 2C style rules panel and editor smart-update review integrate proper
     new URL('app/research_web/ui_frontend/src/ReportsWorkspace.tsx', root),
     'utf8',
   );
-  const editorSrc = await readFile(
-    new URL('app/research_web/ui_frontend/src/ReportEditor.tsx', root),
-    'utf8',
-  );
+  const editorSrc = [
+    await readFile(new URL('app/research_web/ui_frontend/src/ReportEditor.tsx', root), 'utf8'),
+    await readFile(new URL('app/research_web/ui_frontend/src/reports/editor/ReportReaderCanvas.tsx', root), 'utf8'),
+    await readFile(new URL('app/research_web/ui_frontend/src/reports/editor/ReportClaudeSidebar.tsx', root), 'utf8'),
+  ].join('\n');
 
   assert.match(rulesSrc, /\/report-style-rules/);
   assert.match(rulesSrc, /propose_from_diff/);

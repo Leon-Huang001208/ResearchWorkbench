@@ -1305,6 +1305,22 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 
 `AutomationEvents` 为无参数命名导出，供计划页在 Hot 提示与表单之间挂载。展开后按页读取五条事件，显示来源、对象、修订、登记时间、触发路径、循环或层数拦截及独立订阅结果。仅失败项可显式提交当前尝试次数，202 表示等待领取。状态冲突需刷新核对。列表和重试均在页面提供账号时携带 `X-RWB-Page-User`。收到 401 时提示刷新，不自动重试。
 
+### 报告模块 Phase 1 极简双页架构、1 跳工作室与跨模块汇稿（2026-12-24）
+
+- 移除报告页 220px 二级左树，统一收敛为与市场/情报一致的顶部双页导航（`报告`｜`资产`）：`报告` 页以单行等高三列文档流统一承载个人报告、定期系列（带轻量 `定期` 标记）与团队/本机来源切换，提供状态筛选（`全部 / 待处理 / 定期 / 已定稿`）、搜索与单一主动作 `+ 新建报告`；`资产` 页收口为 `模板与规则`（智能模板 / 团队模板 / 写作规则）与 `观点复盘` 两项子视图。
+- 消除中间系列详情页，点击任意报告或定期系列 **1 跳直达文档工作室（`ReportEditor`）**；定期系列在工作室顶栏直接提供期次下拉切换（`TightSelect`）与 `⚙ 流程与治理` 侧滑抽屉（收纳当期与派发、流程规范与 6 组高级治理面板，按需展开）；移除 `ReportDesk.tsx` 重复外部 Agent 管理弹窗入口，统一对接共享外置 Harness（`fetchExternalAgents` 优先读取 `GET /api/research/harnesses?scope=reports` 并过滤 `desktop_app`，404 时平滑回退 `/api/research/report-agents`），并在列表行以 `BG-3` 纯文字语义透出 `更正待复核` / `引用失效`。
+- `ReportsWorkspace.tsx` 拆解为薄状态壳并抽离 `reports/{ReportSeriesView,ReportSeriesSettingsDrawer,ReportLibraryViews,ReportHandoffInboxModal,report-workspace-helpers}`；`ReportCreateModal.tsx` 收敛为 3 起点弹窗（`起草与汇稿`｜`上传原稿`｜`新建定期`）并抽离 `reports/create/{ResearchSourcePicker,TemplateHistoryPicker}`，支持全站 9 类只读素材筛选汇稿；`ReportHandoffInboxModal` 承接跨模块 R29 两段式预览落稿（`X-Research-User-Action: ?1` + 稳定 `request_id`，永不自动定稿或外发，404 时自动本地预览并回退既有新建流程）。
+
+### 报告模块 Phase 2 原生 Office 插件与极简 A4 阅读器（2026-12-24）
+
+- **Microsoft Office 原生插件（`/office-addin/`，零新增 npm 依赖）**：在 `src/entry.tsx` 导出 `mountOfficeAddin` 并通过静态页 `app/research_web/ui/office-addin.html` + `office-addin-boot.mjs`（保持 `shell-dist` 产物集合与 CSP 校验不变）提供 Word / Excel / PowerPoint 统一 Office.js 侧栏（`src/office-addin/{office-host-bridge.ts,OfficeAddinApp.tsx}`，支持 Word 自动开启原生修订/批注、Excel 选区写回与 PPT 文本框替换，浏览器预览自动降级为 `?host=word|excel|powerpoint` Mock 宿主），配套 `scripts/office_addin_sideload.py` 一键安装/卸载 macOS `wef` 清单。
+- **Web 端极简 A4 阅读器与内联修订（`ReportEditor.tsx` 2,244 → 284 行）**：抽离 `reports/editor/{ReportReaderCanvas,ReportClaudeSidebar}`，纸面零裸输入框与冗余按钮，支持红删绿增内联 Track Changes（`✓ 接受 / ✕ 拒绝` + 顶栏 `全部接受 | 全部拒绝`）、锚定页边批注、一键「在 Word/Excel/PPT 中打开」及「配置插件」引导弹窗；右侧 `ReportClaudeSidebar` 收敛为纯净对话流 + 定位卡 + 底部内嵌 Harness 选择器。
+
+### 报告模块 Phase 3 三路定期刷新、R29/R34 更正中心与真渠道 `dry_run` 推送（2026-12-24）
+
+- **R29/R34 引用管理、来源更正中心与零 LLM 规则核验**：新增 `reports/ReportCorrectionCenterModal.tsx`（支持从 `待处理` 发起全局更正扫描或从工作室发起单期分析，清晰区分 `localized` 差异/方向翻转勾选覆盖与 `whole_report_review_required` 整篇警示，定稿期次自动派生 `revision_of` 新修订期次并呈现 `correction_notice_handoff` 提示且绝不自动外发）及 `reports/editor/ReportCitationRulesPanel.tsx`（嵌入工作室 `审阅` 抽屉顶部，提供 1 键零 LLM 规则核验、问题定位/交给 AI 修正与来源引用绑定管理；`AI 助手` 保持纯粹）。
+- **三路定期刷新与 `dry_run` 真渠道交付闭环**：在 `ReportSeriesView.tsx` 治理抽屉「当期与派发」新增紧凑三路刷新卡（Mac 原生 DataHub/PIT 快照 SHA-256、Excel 智能更新引导、Wind Excel 诚实平台状态与单行触发/更正窗口摘要）；在 `ReportDeliveryPlanPanel.tsx` 接入工作台已配置飞书/企微/钉钉/Webhook/邮件渠道、升级为 `预览推送（dry_run）→ 确认真实推送 → 仅重试失败目标` 两段式流程，并新增已定稿「同步观点至 Logic OS」入口。全部样式严守 `UI_STANDARDS.md` Design Tokens（0 新增 `#hex`、`0` 新增 `barePx > 3`、`0` 内联 `style={{}}`）。
+
 ### 专题内嵌页子路径前缀适配
 
 专题看板（`TopicsWorkspace.tsx`）、主线图谱（`LogicThemesView.tsx`）及旧版框架桥接（`simulation-bridge.mjs`、`embedded.mjs`）在拼接 `/frameworks-embed/` iframe 地址时统一读取并校验 `globalThis.__RWB_BASE_PATH__`，确保通过反向代理子路径（如 `/rwb`）访问正式版时不丢失前缀。

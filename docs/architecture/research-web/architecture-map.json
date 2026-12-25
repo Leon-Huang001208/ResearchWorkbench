@@ -3251,6 +3251,20 @@
     },
     {
       "method": "GET",
+      "path": "/office-addin",
+      "source": "app/research_web/main.py",
+      "declaredPath": "/office-addin",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/office-addin/",
+      "source": "app/research_web/main.py",
+      "declaredPath": "/office-addin/",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
       "path": "/",
       "source": "app/research_web/multiuser/gateway.py",
       "declaredPath": "/",
@@ -8855,6 +8869,55 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/office-addin/bootstrap",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/office-addin/bootstrap",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/office-addin/manifest.xml",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/office-addin/manifest.xml",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/office-addin/threads/{doc_key}",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/office-addin/threads/{doc_key}",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/research/office-addin/threads/{doc_key}",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/office-addin/threads/{doc_key}",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/office-addin/stream",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/office-addin/stream",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/companion/apply-operations",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/companion/apply-operations",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/open-in-office",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/open-in-office",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/report-runs/{run_id}/citations",
       "source": "app/research_web/report_workflow_routes.py",
       "declaredPath": "/report-runs/{run_id}/citations",
@@ -8886,6 +8949,48 @@
       "path": "/api/research/report-runs/{run_id}/corrections/apply",
       "source": "app/research_web/report_workflow_routes.py",
       "declaredPath": "/report-runs/{run_id}/corrections/apply",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-runs/delivery-channels",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/delivery-channels",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/deliveries/preview",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/deliveries/preview",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-runs/{run_id}/refresh-status",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/refresh-status",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/refresh-data",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/refresh-data",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/rules-check",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/rules-check",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/viewpoints/sync-logic",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/viewpoints/sync-logic",
       "prefix": "/api/research"
     },
     {

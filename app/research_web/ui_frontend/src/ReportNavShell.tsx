@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Button, notifyToast } from './components';
+import { notifyToast } from './components';
 import { ShellIcon } from './icons';
 import type { ReportProjectSummary } from './workspace-types';
 import type { Period } from './report-editor-api';
@@ -28,13 +28,31 @@ interface ReportNavShellProps {
   children: ReactNode;
 }
 
-function seriesStatusHint(item: ReportProjectSummary): string {
-  const st = String(item.latestRun?.status || '').toLowerCase();
-  if (st === 'awaiting_review') return '待审';
-  if (st === 'running' || st === 'dispatched' || st === 'preparing_data') return '进行中';
-  if (st === 'failed' || st === 'blocked_data') return '待处理';
-  if (!item.currentVersion) return '草稿';
-  return '';
+interface SeriesNavHint {
+  text: string;
+  tone?: 'warning' | 'danger';
+  kind?: 'invalidated' | 'correction_review';
+}
+
+function seriesStatusHint(item: ReportProjectSummary): SeriesNavHint | null {
+  const latest = item.latestRun;
+  const st = String(latest?.status || '').toLowerCase();
+  const fin = String(latest?.finalizationStatus || '').toLowerCase();
+  if (fin === 'invalidated' || st === 'citation_invalid') {
+    return { text: '引用失效', tone: 'danger', kind: 'invalidated' };
+  }
+  if (
+    st === 'correction_review' ||
+    st === 'whole_report_review_required' ||
+    st === 'correction_pending'
+  ) {
+    return { text: '更正待复核', tone: 'warning', kind: 'correction_review' };
+  }
+  if (st === 'awaiting_review') return { text: '待审' };
+  if (st === 'running' || st === 'dispatched' || st === 'preparing_data') return { text: '进行中' };
+  if (st === 'failed' || st === 'blocked_data') return { text: '待处理' };
+  if (!item.currentVersion) return { text: '草稿' };
+  return null;
 }
 
 export function ReportNavShell({
@@ -43,7 +61,6 @@ export function ReportNavShell({
   allCount,
   todoCount,
   allowed = true,
-  base,
   onSelectNav,
   onOpenCreate,
   onQuickCreateSeries,
@@ -127,6 +144,7 @@ export function ReportNavShell({
                       <button
                         type="button"
                         className="rwb-rn-head-add"
+                        data-create-report-workflow=""
                         aria-label="新建定期系列"
                         data-tooltip="新建固定报告系列"
                         onClick={() => setAddingSeries((v) => !v)}
@@ -177,7 +195,14 @@ export function ReportNavShell({
                         <span className="rwb-rn-label" data-tooltip={item.name}>
                           {item.name}
                         </span>
-                        {hint && <span className="rwb-rn-hint">{hint}</span>}
+                        {hint && (
+                          <span
+                            className={`rwb-rn-hint${hint.tone ? ` is-${hint.tone}` : ''}`}
+                            data-report-correction-hint={hint.kind}
+                          >
+                            {hint.text}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -257,7 +282,19 @@ export function ReportNavShell({
               </div>
             </nav>
 
-
+            {allowed && (
+              <div className="rwb-rn-foot">
+                <a
+                  className="rwb-rn-item rwb-rn-settings-link"
+                  href="#/settings/agents"
+                  data-report-harness-settings=""
+                  data-tooltip="前往「设置 → 外置 Harness」统一配置"
+                >
+                  <ShellIcon name="sliders" />
+                  <span className="rwb-rn-label">设置 · 外置 Harness</span>
+                </a>
+              </div>
+            )}
           </>
         )}
       </aside>

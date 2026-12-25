@@ -693,9 +693,18 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             and request.headers.get("sec-fetch-mode") == "navigate"
             and request.headers.get("sec-fetch-dest") == "document"
         )
-        if not (entry_navigation or public_document_navigation or oauth_callback_navigation) and (
-            (origin and origin != own) or request.headers.get("sec-fetch-site") == "cross-site"
-        ):
+        office_addin_navigation = (
+            request.url.path in {"/office-addin", "/office-addin/"}
+            and request.method == "GET"
+            and request.headers.get("sec-fetch-mode") == "navigate"
+            and origin in {None, own}
+        )
+        if not (
+            entry_navigation
+            or public_document_navigation
+            or oauth_callback_navigation
+            or office_addin_navigation
+        ) and ((origin and origin != own) or request.headers.get("sec-fetch-site") == "cross-site"):
             return JSONResponse(
                 {"error": {"code": "origin_denied", "message": "跨站请求被拒绝"}}, status_code=403
             )
@@ -840,9 +849,14 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
         documentation_response = documentation_path and response.status_code == 200
         # Vendored framework apps have a route-scoped same-origin iframe policy.
         embed_response = request.url.path.startswith("/frameworks-embed/")
+        office_addin_response = request.url.path in {"/office-addin", "/office-addin/"}
         if embed_response:
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; frame-ancestors 'self'"
+            )
+        elif office_addin_response:
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; script-src 'self' https://appsforoffice.microsoft.com https://ajax.aspnetcdn.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self' https://appsforoffice.microsoft.com; frame-src 'self'; object-src 'none'; frame-ancestors 'self' https://*.office.com https://*.office365.com https://*.officeapps.live.com"
             )
         elif "/preview" not in request.url.path and not documentation_response:
             response.headers["Content-Security-Policy"] = (
@@ -1793,6 +1807,14 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
 
     if UI.exists():
         app.mount("/static", _ProtectedUIStaticFiles(directory=UI), name="static")
+
+    @app.get("/office-addin")
+    @app.get("/office-addin/", include_in_schema=False)
+    async def office_addin_page():
+        target = UI / "office-addin.html"
+        if not target.is_file():
+            return JSONResponse({"error": {"code": "office_addin_unavailable"}}, status_code=404)
+        return FileResponse(target)
 
     @app.get("/")
     async def index():

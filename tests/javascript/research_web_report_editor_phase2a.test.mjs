@@ -23,7 +23,11 @@ test('Phase 2A unified report creation modal covers all five creation modes and 
 });
 
 test('Phase 2A report editor supports three layout modes, side pane toggles, and per-scenario persistence', async () => {
-  const editorSrc = await readFile(new URL('app/research_web/ui_frontend/src/ReportEditor.tsx', root), 'utf8');
+  const editorSrc = [
+    await readFile(new URL('app/research_web/ui_frontend/src/ReportEditor.tsx', root), 'utf8'),
+    await readFile(new URL('app/research_web/ui_frontend/src/reports/editor/ReportReaderCanvas.tsx', root), 'utf8'),
+    await readFile(new URL('app/research_web/ui_frontend/src/reports/editor/ReportClaudeSidebar.tsx', root), 'utf8'),
+  ].join('\n');
   const apiSrc = await readFile(new URL('app/research_web/ui_frontend/src/report-editor-api.ts', root), 'utf8');
   const cssSrc = await readFile(new URL('app/research_web/ui_frontend/src/styles/report-editor.css', root), 'utf8');
 
@@ -100,7 +104,10 @@ test('Phase 2A layout preference storage isolates scenarios and accounts cleanly
 });
 
 test('Phase 2A templates view exposes direct creation entry with preset template', async () => {
-  const wsSrc = await readFile(new URL('app/research_web/ui_frontend/src/ReportsWorkspace.tsx', root), 'utf8');
+  const wsSrc = [
+    await readFile(new URL('app/research_web/ui_frontend/src/ReportsWorkspace.tsx', root), 'utf8'),
+    await readFile(new URL('app/research_web/ui_frontend/src/reports/ReportLibraryViews.tsx', root), 'utf8'),
+  ].join('\n');
   const deskSrc = await readFile(new URL('app/research_web/ui_frontend/src/ReportDesk.tsx', root), 'utf8');
   assert.match(wsSrc, /ReportCreateModal/);
   assert.match(wsSrc, /以此创建/);

@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 
 from core.observability import get_logger
 
-from . import collaboration_acl
+from . import collaboration_acl, correction_impact
 from .models import WorkflowError
 from .office_edits import OfficeDocument
 
@@ -111,6 +111,10 @@ class VerifyViewpointRequest(BaseModel):
     review_note: str = Field(default="", max_length=500)
     verified_by: str = Field(default="复盘研究员", max_length=80)
     correction_note: str = Field(default="", max_length=400)
+
+
+class SyncViewpointsToLogicRequest(BaseModel):
+    theme_slug: str = Field(default="", max_length=120)
 
 
 _STORE_LOCK = threading.Lock()
@@ -979,3 +983,327 @@ def verify_viewpoint(
         attribution=body.attribution,
     )
     return {"viewpoint": updated}
+
+
+def _infer_viewpoint_stance(text: str) -> str:
+    bull = ("净流入", "超配", "看多", "回暖", "走强", "上涨", "净申购", "改善", "扩张")
+    bear = ("净流出", "低配", "看空", "承压", "放缓", "转弱", "下跌", "净赎回", "收缩", "回落")
+    if any(k in text for k in bull) and not any(k in text for k in bear):
+        return "bullish"
+    if any(k in text for k in bear) and not any(k in text for k in bull):
+        return "bearish"
+    return "neutral"
+
+
+def _extract_run_viewpoints_for_sync(
+    manager, row: dict[str, Any], workflow_name: str
+) -> list[dict[str, Any]]:
+    """Collect stored viewpoints for a run, or extract on the fly from its primary document."""
+    run_id = str(row["id"])
+    with _STORE_LOCK:
+        store = _load_store(manager)
+        existing = [
+            copy.deepcopy(v) for v in store["viewpoints"].values() if v.get("run_id") == run_id
+        ]
+    if existing:
+        return existing
+
+    target_file = next(
+        (
+            str(a["name"])
+            for a in (row.get("artifacts") or [])
+            if isinstance(a, dict)
+            and str(a.get("name", "")).lower().endswith((".docx", ".md", ".markdown"))
+        ),
+        "",
+    )
+    fpath = _locate_run_file(manager, run_id, target_file) if target_file else None
+    if fpath is None:
+        return []
+    raw = fpath.read_bytes()
+    doc = OfficeDocument(target_file, raw)
+    extracted: list[dict[str, Any]] = []
+    fallback_paras: list[tuple[str, str]] = []
+    for obj in doc.items.values():
+        if obj.get("kind") != "text":
+            continue
+        val = str(obj.get("value") or "").strip()
+        if len(val) < 8:
+            continue
+        oid = str(obj.get("id") or "")
+        group = str(obj.get("group") or workflow_name)
+        fallback_paras.append((oid, val))
+        cand = _extract_viewpoint_candidate(val, default_symbols=[], section_title=group)
+        if cand is not None:
+            extracted.append(
+                {
+                    "id": f"vp_sync_{hashlib.sha256(f'{run_id}:{oid}'.encode()).hexdigest()[:10]}",
+                    "quote": cand["quote"],
+                    "symbols": cand["symbols"],
+                    "metric": cand["metric"],
+                    "benchmark": cand["benchmark"],
+                    "time_window": cand["time_window"],
+                    "classification": cand["classification"],
+                }
+            )
+    if not extracted:
+        for oid, val in fallback_paras[:3]:
+            extracted.append(
+                {
+                    "id": f"vp_sync_{hashlib.sha256(f'{run_id}:{oid}'.encode()).hexdigest()[:10]}",
+                    "quote": val[:600],
+                    "symbols": [],
+                    "metric": workflow_name,
+                    "benchmark": "",
+                    "time_window": "",
+                    "classification": "qualitative_pending",
+                }
+            )
+    return extracted[:12]
+
+
+def _resolve_logic_store(service: Any) -> Any | None:
+    if service is None:
+        return None
+    logic_svc = getattr(service, "logic", None)
+    if logic_svc is None:
+        return None
+    store = getattr(logic_svc, "store", None) or getattr(logic_svc, "storage", None)
+    if store is not None and hasattr(store, "create_claim"):
+        return store
+    if hasattr(logic_svc, "create_claim"):
+        return logic_svc
+    return None
+
+
+def sync_viewpoints_to_logic(
+    manager,
+    run_id: str,
+    *,
+    principal: correction_impact.PrincipalContext,
+    service: Any = None,
+    theme_slug: str = "",
+) -> dict[str, Any]:
+    """Feedback finalized report viewpoints into Logic OS claims (graceful when Logic OS unmounted)."""
+    correction_impact.enforce_report_write_boundary(principal)
+    now = time.time()
+
+    with manager.catalog._exclusive():
+        row = manager.catalog.data.get("runs", {}).get(run_id)
+        if row is None:
+            raise WorkflowError("报告运行不存在", "run_not_found", 404)
+        acl = collaboration_acl.evaluate_run_access(
+            manager,
+            row,
+            principal_id=principal.principal_id,
+            principal_groups=list(principal.principal_groups),
+            is_admin=principal.is_admin,
+            action="read",
+            resource_scope="report_body",
+        )
+        if not acl.get("allowed"):
+            raise WorkflowError("当前账号无权同步该报告观点", "report_access_denied", 403)
+        if str(row.get("finalization_status") or "") != "finalized":
+            raise WorkflowError(
+                "仅已正式定稿的报告可将观点同步至 Logic OS",
+                "run_not_finalized",
+                409,
+            )
+        workflow_id = str(row["workflow_id"])
+        wf_row = manager.catalog.data.get("workflows", {}).get(workflow_id) or {}
+        workflow_name = str(wf_row.get("name") or workflow_id)
+        period = str(row.get("period_label") or "")
+        row_copy = copy.deepcopy(row)
+
+    viewpoints = _extract_run_viewpoints_for_sync(manager, row_copy, workflow_name)
+    logic_store = _resolve_logic_store(service)
+    if logic_store is None:
+        log.info(
+            "report_viewpoints_logic_sync_unmounted",
+            run_id=run_id,
+            candidate_count=len(viewpoints),
+        )
+        return {
+            "run_id": run_id,
+            "workflow_id": workflow_id,
+            "period": period,
+            "logic_available": False,
+            "synced_count": 0,
+            "skipped_count": len(viewpoints),
+            "synced_at": now,
+            "items": [],
+            "message": "Logic OS 未挂载或未就绪，本次未写入外部逻辑库",
+        }
+
+    # Resolve target theme / entity lookup in Logic OS
+    entities_by_symbol: dict[str, str] = {}
+    default_theme_slug = ""
+    try:
+        if hasattr(logic_store, "list_entities"):
+            for ent in logic_store.list_entities(include_archived=False) or []:
+                if isinstance(ent, dict) and ent.get("symbol") and ent.get("id"):
+                    entities_by_symbol[str(ent["symbol"]).upper()] = str(ent["id"])
+        themes = (
+            logic_store.list_themes(include_archived=False)
+            if hasattr(logic_store, "list_themes")
+            else []
+        )
+        theme_slugs = [
+            str(t["slug"]) for t in (themes or []) if isinstance(t, dict) and t.get("slug")
+        ]
+        req_slug = theme_slug.strip()
+        if req_slug and req_slug in theme_slugs:
+            default_theme_slug = req_slug
+        elif theme_slugs:
+            default_theme_slug = theme_slugs[0]
+        elif hasattr(logic_store, "create_theme"):
+            created_theme = logic_store.create_theme(
+                {
+                    "slug": req_slug or "report-viewpoints",
+                    "name": "研报定稿观点沉淀",
+                    "domain": "strategy",
+                    "question": "跟踪定稿研报沉淀的核心判断与证伪条件",
+                }
+            )
+            default_theme_slug = str(created_theme.get("slug") or "report-viewpoints")
+        else:
+            default_theme_slug = req_slug or "report-viewpoints"
+    except Exception as exc:  # noqa: BLE001
+        log.warning("report_viewpoints_logic_target_failed", error_type=type(exc).__name__)
+        return {
+            "run_id": run_id,
+            "workflow_id": workflow_id,
+            "period": period,
+            "logic_available": False,
+            "synced_count": 0,
+            "skipped_count": len(viewpoints),
+            "synced_at": now,
+            "items": [],
+            "message": "Logic OS 目标解析失败，已安全降级",
+        }
+
+    synced_items: list[dict[str, Any]] = []
+    synced_count = 0
+    skipped_count = 0
+
+    with _STORE_LOCK:
+        kb_store = _load_store(manager)
+        sync_map = kb_store.setdefault("logic_syncs", {}).setdefault(run_id, {})
+
+        for vp in viewpoints:
+            vp_id = str(vp.get("id") or "")
+            quote = str(vp.get("latest_quote") or vp.get("quote") or "").strip()
+            if not quote:
+                continue
+            stance = _infer_viewpoint_stance(quote)
+            classification = str(vp.get("classification") or "qualitative_pending")
+
+            prev_sync = sync_map.get(vp_id)
+            if isinstance(prev_sync, dict) and prev_sync.get("claim_id"):
+                skipped_count += 1
+                synced_items.append(
+                    {
+                        "viewpoint_id": vp_id,
+                        "claim_id": str(prev_sync["claim_id"]),
+                        "target_kind": str(prev_sync.get("target_kind") or "theme"),
+                        "target_id": str(prev_sync.get("target_id") or default_theme_slug),
+                        "title": str(prev_sync.get("title") or quote[:120]),
+                        "stance": stance,
+                        "classification": classification,
+                        "already_synced": True,
+                    }
+                )
+                continue
+
+            target_kind = "theme"
+            target_id = default_theme_slug
+            for sym in vp.get("symbols") or []:
+                ent_id = entities_by_symbol.get(str(sym).upper())
+                if ent_id:
+                    target_kind = "entity"
+                    target_id = ent_id
+                    break
+
+            claim_payload = {
+                "target_kind": target_kind,
+                "target_id": target_id,
+                "claim_kind": "thesis",
+                "evidence_tier": "L1",
+                "stance": stance,
+                "title": quote[:120],
+                "body": quote,
+                "verify_metric": str(vp.get("metric") or vp.get("benchmark") or "")[:160],
+                "source_label": f"{workflow_name} · {period}".strip(" ·"),
+                "source_type": "internal_report",
+                "metrics_snapshot": {
+                    "run_id": run_id,
+                    "workflow_id": workflow_id,
+                    "period": period,
+                    "viewpoint_id": vp_id,
+                    "classification": classification,
+                    "time_window": str(vp.get("time_window") or ""),
+                    "benchmark": str(vp.get("benchmark") or ""),
+                },
+            }
+            created = logic_store.create_claim(claim_payload)
+            claim_id = str(created.get("id") or "")
+            entry = {
+                "viewpoint_id": vp_id,
+                "claim_id": claim_id,
+                "target_kind": target_kind,
+                "target_id": target_id,
+                "title": quote[:120],
+                "stance": stance,
+                "classification": classification,
+                "already_synced": False,
+            }
+            sync_map[vp_id] = {**entry, "synced_at": now}
+            synced_items.append(entry)
+            synced_count += 1
+
+        _save_store(manager, kb_store)
+
+    log.info(
+        "report_viewpoints_synced_to_logic",
+        run_id=run_id,
+        synced_count=synced_count,
+        skipped_count=skipped_count,
+    )
+    msg = (
+        f"已同步 {synced_count} 条定稿观点至 Logic OS"
+        if synced_count > 0
+        else (
+            f"该期 {skipped_count} 条观点已同步至 Logic OS（无重复写入）"
+            if skipped_count > 0
+            else "当前定稿未提取到可同步观点"
+        )
+    )
+    return {
+        "run_id": run_id,
+        "workflow_id": workflow_id,
+        "period": period,
+        "logic_available": True,
+        "synced_count": synced_count,
+        "skipped_count": skipped_count,
+        "synced_at": now,
+        "items": synced_items,
+        "message": msg,
+    }
+
+
+def sync_viewpoints_to_logic_route(
+    run_id: str,
+    request: Request,
+    body: SyncViewpointsToLogicRequest | None = None,
+) -> dict[str, Any]:
+    correction_impact.require_explicit_user_action(request)
+    manager = _manager(request)
+    research = getattr(request.app.state, "research", None)
+    principal = correction_impact.resolve_request_principal(request)
+    return sync_viewpoints_to_logic(
+        manager,
+        run_id,
+        principal=principal,
+        service=research,
+        theme_slug=(body.theme_slug if body is not None else ""),
+    )
