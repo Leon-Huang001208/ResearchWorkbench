@@ -9,6 +9,7 @@ import {
   createFingptM2Client,
   createFingptM3Client,
   harnessesAuthorized,
+  normalizeCollaborationPayload,
   projectHarnessSession,
   resolveSessionFamily,
 } from './fingpt-harness-client.mjs';
@@ -518,6 +519,8 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     steerTurn: (payload) => m3Api.steerTurn(session(), payload),
     resumeTurn: (payload) => m3Api.resumeTurn(session(), payload),
     resumeStream: (opts) => m3Api.resumeStream(session(), opts),
+    startCrossReviewStream: (payload) => m3Api.startCrossReviewStream(session(), payload),
+    startTurnStream: (payload) => m3Api.startTurnStream(session(), payload),
   } : undefined;
   return {
     openReferences,
@@ -636,6 +639,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
               ...(rawFocus.turnId || rawFocus.turn_id ? { turn_id: String(rawFocus.turnId || rawFocus.turn_id).trim() } : {}),
             }
           : undefined;
+        const collaboration = normalizeCollaborationPayload(sendOpts?.collaboration, mode);
         if (!harnessId) throw new Error('请先选择一个外置 Harness。');
         let targetId = sid;
         if (!targetId) {
@@ -664,6 +668,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
           ...(selectedSkills ? { selected_skills: selectedSkills } : {}),
           ...(pinnedSkills ? { pinned_skills: pinnedSkills } : {}),
           ...(focusSelection ? { focus_selection: focusSelection } : {}),
+          ...(collaboration ? { collaboration } : {}),
           ...(s.attachments?.length ? { attachments: s.attachments.map(a => a.id) } : {}),
         });
         controller.setDraft('');

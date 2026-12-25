@@ -19,6 +19,71 @@ export interface ResearchSource {
   cached?: boolean;
   count?: number;
   visitCount?: number;
+  collabBranchId?: string;
+  agentLabel?: string;
+  harnessId?: string;
+  modelId?: string;
+}
+
+export type CrossReviewPerspective = 'data_audit' | 'red_team' | 'comprehensive';
+
+export interface CrossReviewMeta {
+  targetTurnId?: string;
+  targetHarnessId?: string;
+  targetHarnessName?: string;
+  targetModel?: string;
+  reviewerHarnessId: string;
+  reviewerHarnessName?: string;
+  reviewerModel?: string;
+  perspective: CrossReviewPerspective | string;
+  perspectiveLabel?: string;
+  instructions?: string;
+}
+
+export interface CollaborationWorkerSelection {
+  harnessId: string;
+  harnessName?: string;
+  model?: string;
+  reasoningEffort?: string;
+  role?: string;
+}
+
+export interface CollaborationConfig {
+  enabled: boolean;
+  workers: CollaborationWorkerSelection[];
+}
+
+export interface CollaborationBranchState {
+  collabBranchId: string;
+  agentLabel?: string;
+  role?: string;
+  taskTitle?: string;
+  harnessId: string;
+  harnessName?: string;
+  modelId?: string;
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | string;
+  elapsedMs?: number | null;
+  usage?: ResearchTurnTokenUsage | null;
+  error?: string;
+  artifactDir?: string;
+  artifactPaths?: string[];
+  summaryExcerpt?: string;
+}
+
+export interface CollaborationMeta {
+  enabled: boolean;
+  stage?: 'plan' | 'workers' | 'synthesis' | 'completed' | 'failed' | 'cancelled' | string;
+  lead?: {
+    harnessId?: string;
+    harnessName?: string;
+    modelId?: string;
+    status?: string;
+    elapsedMs?: number | null;
+    usage?: ResearchTurnTokenUsage | null;
+  };
+  branches: CollaborationBranchState[];
+  synthesisStatus?: string;
+  failedBranches?: string[];
 }
 
 export interface FocusSelection {
@@ -115,6 +180,10 @@ export interface ResearchStep {
   group?: string;
   pct?: number;
   turnId?: string;
+  collabBranchId?: string;
+  agentLabel?: string;
+  harnessId?: string;
+  modelId?: string;
 }
 
 export interface ResearchTimelineItem {
@@ -134,6 +203,8 @@ export interface ResearchTimelineItem {
     | 'compaction'
     | 'handoff'
     | 'steer'
+    | 'collab_plan'
+    | 'collab_synthesis'
     | 'final_answer'
     | string;
   toolName?: string;
@@ -146,6 +217,10 @@ export interface ResearchTimelineItem {
   args?: string;
   durationMs?: number;
   createdAt?: string;
+  collabBranchId?: string;
+  agentLabel?: string;
+  harnessId?: string;
+  modelId?: string;
 }
 
 export interface MountedMcpModule {
@@ -187,6 +262,7 @@ export interface ResearchTurnTokenUsage {
 
 export interface ResearchTurnMeta {
   turnId?: string;
+  turnKind?: 'standard' | 'cross_review' | 'collaboration' | string;
   harnessId?: string;
   harnessName?: string;
   model?: string;
@@ -200,6 +276,8 @@ export interface ResearchTurnMeta {
   startedAt?: string;
   completedAt?: string;
   tokenUsage?: ResearchTurnTokenUsage | null;
+  crossReviewMeta?: CrossReviewMeta;
+  collaborationMeta?: CollaborationMeta;
 }
 
 export interface ResearchTurnActivity {
@@ -236,6 +314,10 @@ export interface WorkspaceFileItem {
   sha256?: string;
   title?: string;
   lineage?: WorkspaceFileLineage;
+  collabBranchId?: string;
+  agentLabel?: string;
+  harnessId?: string;
+  modelId?: string;
 }
 
 export interface UserNotesState {
@@ -501,4 +583,31 @@ export interface FinGPTM3Api {
     onError?: (err: unknown) => void;
     signal?: AbortSignal;
   }) => { close: () => void; getLastSeq: () => number };
+  startCrossReviewStream?: (payload: {
+    targetTurnId?: string;
+    reviewerHarnessId: string;
+    reviewerModel?: string;
+    reviewerReasoningEffort?: string;
+    perspective?: CrossReviewPerspective;
+    instructions?: string;
+    onEvent?: (eventType: string, payload: Record<string, unknown>, seq: number) => void;
+    onDone?: (finalEvent?: { eventType: string; payload: Record<string, unknown>; lastSeq: number }) => void;
+    signal?: AbortSignal;
+  }) => Promise<{ lastSeq: number; status: string }>;
+  startTurnStream?: (payload: {
+    prompt: string;
+    harnessId?: string;
+    model?: string;
+    reasoningEffort?: string;
+    mode?: string;
+    asOf?: string;
+    selectedSkills?: string[];
+    pinnedSkills?: string[];
+    focusSelection?: FocusSelection;
+    attachments?: string[];
+    collaboration?: CollaborationConfig;
+    onEvent?: (eventType: string, payload: Record<string, unknown>, seq: number) => void;
+    onDone?: (finalEvent?: { eventType: string; payload: Record<string, unknown>; lastSeq: number }) => void;
+    signal?: AbortSignal;
+  }) => Promise<{ lastSeq: number; status: string; session?: Record<string, unknown> }>;
 }
