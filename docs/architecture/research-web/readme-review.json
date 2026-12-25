@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "补齐历史事实双时点选版（RecordedFacts）、历史证据授权回归及知识库普通会话撤权/同步状态/停用文档防重放校验，并与已合入的 DailyHost 与 protect_evidence 保持一致。",
+  "summary": "补齐历史事实双时点选版（RecordedFacts）、历史证据授权回归及知识库普通会话撤权/同步状态/停用文档防重放校验，并与已合入的 DailyHost、protect_evidence 及仓库读写复核保持一致。",
   "reason": "沿用既有公开安装入口（./setup-web.sh、setup-web.cmd）、知识库接口、账号存储与内部数据读取契约，不新增外部依赖、公共路由或启动步骤，README 无需改动。"
 }

@@ -14542,7 +14542,7 @@ Classes:
   - methods: __init__, _get, history, commit_batch, version, watermark, read_range, find_gaps, freeze, export_restore
 - `MarketStoreService`
   - Trusted Host boundary. Authorization callback required on every operation.
-  - methods: __init__, _check, require_read_access, read_range, find_gaps, commit_batch, version, freeze, export_restore, merge_snapshots
+  - methods: __init__, _check, require_read_access, require_export_access, read_range, find_gaps, commit_batch, version, freeze, export_restore, merge_snapshots
 
 
 ## `app/research_web/mcp_facade/__init__.py`

@@ -286,6 +286,44 @@ class WarehouseBridgeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.bridge.read(self.query, "wind", "a" * 64)
 
+    def test_frozen_result_requires_live_read_and_export_after_callbacks(self):
+        self.bridge.ingest(
+            self.query,
+            "wind",
+            "a" * 64,
+            Result(
+                status="complete",
+                rows=[{"date": day.isoformat(), "close": 1} for day in self.expected],
+            ),
+        )
+        binding = self.bridge.binding(self.query, "wind", "a" * 64)
+
+        past = self.query.model_copy(
+            update={"as_of": datetime(2026, 1, 7, tzinfo=UTC), "purpose": "backtest"}
+        )
+
+        def assert_revoked(denied, callback, query):
+            revoked = set()
+
+            def revoke(batch):
+                revoked.add(denied)
+                if callback == "render":
+                    return [{"close": fact.value} for fact in batch.facts]
+                return {}
+
+            self.bridge.binding = lambda *_: replace(binding, **{callback: revoke})
+            self.bridge.service = MarketStoreService(
+                self.backend, lambda actor, scope, action: action not in revoked
+            )
+            with self.assertRaisesRegex(MarketStoreError, "warehouse_access_denied"):
+                self.bridge.read(query, "wind", "a" * 64)
+            self.assertEqual(revoked, {denied})
+
+        for denied in ("read", "export"):
+            for callback, query in (("render", self.query), ("source_metadata", past)):
+                with self.subTest(denied=denied, callback=callback):
+                    assert_revoked(denied, callback, query)
+
     def test_configuration_change_and_unknown_pit_cannot_bypass_policy(self):
         with self.assertRaises(ValueError):
             self.bridge.read(self.query, "wind", "c" * 64)
@@ -553,7 +591,17 @@ class DataHubWarehouseTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(second["provider_metadata"]["warehouse_hit"])
                     self.assertTrue(history["provider_metadata"]["historical_point_in_time"])
                     self.assertEqual(calls, ["wind"])
-                    fixture.allowed = False
+                    binding = fixture.bridge.binding(as_of, "wind", "a" * 64)
+
+                    def revoke(_batch):
+                        fixture.allowed = False
+                        return {}
+
+                    fixture.bridge.binding = lambda *_: replace(binding, source_metadata=revoke)
+                    with self.assertRaises(StoreError) as denied:
+                        await hub.query(sid, "revoked-during-read", as_of)
+                    self.assertEqual(denied.exception.code, "warehouse_read_rejected")
+                    self.assertFalse(fixture.allowed)
                     with self.assertRaises(StoreError):
                         await hub.query(sid, "revoked", fixture.query)
                     self.assertEqual(calls, ["wind"])
