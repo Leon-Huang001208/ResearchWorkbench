@@ -1036,14 +1036,14 @@ test('V2-M1 FinGPT UI: T3 interleaved timeline, zero .fg-runbar/TurnMetaBar, tra
     await flush(60);
     assert.equal(container.querySelector('[data-autocomplete-popover="skill"]'), null, 'Enter closes skill autocomplete');
     assert.equal(sentCalls.length, 0, 'Enter inside autocomplete commits item without submitting message');
-    assert.equal(textarea.value, '', 'Selecting $ skill strips $token from composer');
-    assert.ok(container.querySelector('[data-skill-chip="paul-tudor-jones-perspective"]'), 'Selected skill attaches as removable chip');
-    container.querySelector('[data-skill-pin="paul-tudor-jones-perspective"]').click();
-    await flush(60);
-    assert.ok(contextPatches.some((p) => Array.isArray(p.pinnedSkills) && p.pinnedSkills.includes('paul-tudor-jones-perspective')));
-    assert.ok(container.querySelector('[data-asof-chip="true"]'), 'Configured as_of renders removable chip');
+    assert.ok(
+      textarea.querySelector('[data-inline-token="skill"][data-token-id="paul-tudor-jones-perspective"]'),
+      'Selecting $ skill inserts borderless inline atomic token inside composer',
+    );
+    assert.equal(container.querySelector('[data-skill-chip]'), null, 'Clunky top gray skill chip bar removed in V3-M2');
+    assert.ok(container.querySelector('[data-asof-chip="true"]'), 'Configured session as_of renders removable chip when not inline');
 
-    // 3b. Typing `/` opens Slash Commands autocomplete (`/model`, `/mode`, `/asof`, `/skill`, `/attach`, `/export`, `/clear`)
+    // 3b. Typing `/` opens V3 Slash Commands autocomplete (NO /mode)
     textarea._value = '/';
     textarea.dispatchEvent(new env.Event('input', { bubbles: true }));
     textarea.dispatchEvent(new env.Event('change', { bubbles: true }));
@@ -1052,9 +1052,9 @@ test('V2-M1 FinGPT UI: T3 interleaved timeline, zero .fg-runbar/TurnMetaBar, tra
     assert.ok(slashPopover, 'Typing / opens upward Slash Commands autocomplete popover');
     assert.equal(slashPopover.querySelector('input'), null, 'Slash Commands popover has zero inner search box');
     const slashCmds = Array.from(slashPopover.querySelectorAll('[data-slash-option]'), (b) => b.getAttribute('data-slash-option'));
-    assert.deepEqual(slashCmds, ['model', 'mode', 'asof', 'skill', 'attach', 'export', 'clear']);
+    assert.deepEqual(slashCmds, ['deep', 'plan', 'collab', 'model', 'asof', 'attach', 'export', 'clear']);
 
-    // Filter `/as` -> `/asof` -> Enter opens as_of date popover
+    // Filter `/as` -> `/asof` -> Enter opens `/asof` presets popover
     textarea._value = '/as';
     textarea.dispatchEvent(new env.Event('input', { bubbles: true }));
     textarea.dispatchEvent(new env.Event('change', { bubbles: true }));
@@ -1065,7 +1065,10 @@ test('V2-M1 FinGPT UI: T3 interleaved timeline, zero .fg-runbar/TurnMetaBar, tra
     enterSlash.keyCode = 13;
     textarea.dispatchEvent(enterSlash);
     await flush(60);
-    assert.ok(container.querySelector('[data-asof-popover="true"]'), '/asof command opens as_of date picker popover');
+    assert.ok(
+      container.querySelector('[data-asof-presets-popover="true"]') || container.querySelector('[data-asof-popover="true"]'),
+      '/asof command opens historical date presets popover',
+    );
 
     // Submit a question -> forwards selectedSkills, pinnedSkills & asOf
     textarea._value = '继续评估回撤保护位';

@@ -248,6 +248,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     const model = s.selectedHarnessModel || d.model || catalog?.harnesses?.preference?.effective_model || catalog?.harnesses?.preference?.model || undefined;
     const reasoningEffort = s.selectedReasoningEffort || d.reasoning_effort || catalog?.harnesses?.preference?.reasoning_effort || undefined;
     const mode = s.researchMode || 'quick';
+    const deepResearch = mode === 'deep' || mode === 'agent';
     const asOf = s.researchAsOf || undefined;
     if (!harnessId || typeof api?.createFingptHarnessSession !== 'function') {
       throw new Error('请先选择一个外置 Harness。');
@@ -258,6 +259,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
       model,
       reasoning_effort: reasoningEffort,
       mode,
+      deep_research: deepResearch,
       as_of: asOf,
     });
     if (!created?.id) throw new Error('创建外置 Harness 会话失败。');
@@ -362,6 +364,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     },
     searchSessions: (opts) => m2Api.searchSessions(opts),
     listSkills: (q) => m2Api.listSkills(q),
+    searchMentions: (q, opts = {}) => m2Api.searchMentions(q, { sessionId: sid || opts.sessionId, limit: opts.limit, signal: opts.signal }),
     updateContext: async (payload) => {
       const targetId = session();
       const updated = await m2Api.updateContext(targetId, payload);
@@ -435,7 +438,9 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     userNotes: harnessProj?.userNotes || { content: '', injectToContext: true, updatedAt: 0 },
     aiNotes: harnessProj?.aiNotes || [],
     todoProgress: harnessProj?.todoProgress || null,
+    todoTree: harnessProj?.todoTree || [],
     aiNoteGroups: harnessProj?.aiNoteGroups || [],
+    deepResearch: harnessProj?.deepResearch ?? (s.researchMode === 'deep' || s.researchMode === 'agent'),
     notifyOnComplete: Boolean(harnessProj?.notifyOnComplete),
     notifyChannelIds: harnessProj?.notifyChannelIds || [],
     organization: harnessProj?.organization || { pinned: false, archived: false, folderId: null },
@@ -524,13 +529,27 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
       const harnessId = s.selectedHarnessId || d.harness_id || catalog?.harnesses?.preference?.effective_harness_id || catalog?.harnesses?.preference?.harness_id || fallbackReady?.id;
       const model = s.selectedHarnessModel || d.model || catalog?.harnesses?.preference?.effective_model || catalog?.harnesses?.preference?.model || fallbackReady?.default_model || undefined;
       const reasoningEffort = s.selectedReasoningEffort || d.reasoning_effort || catalog?.harnesses?.preference?.reasoning_effort || undefined;
-      const mode = s.researchMode || 'quick';
+      const deepResearch =
+        typeof sendOpts?.deepResearch === 'boolean'
+          ? sendOpts.deepResearch
+          : s.researchMode === 'deep' || s.researchMode === 'agent';
+      const mode = deepResearch ? 'agent' : 'quick';
+      const planFirst = Boolean(sendOpts?.planFirst);
       const asOf = (sendOpts?.asOf !== undefined ? sendOpts.asOf : s.researchAsOf) || undefined;
       const selectedSkills = Array.isArray(sendOpts?.selectedSkills) && sendOpts.selectedSkills.length
         ? sendOpts.selectedSkills
         : undefined;
       const pinnedSkills = Array.isArray(sendOpts?.pinnedSkills) && sendOpts.pinnedSkills.length
         ? sendOpts.pinnedSkills
+        : undefined;
+      const referencedTickers = Array.isArray(sendOpts?.referencedTickers) && sendOpts.referencedTickers.length
+        ? sendOpts.referencedTickers.slice(0, 20)
+        : undefined;
+      const referencedMaterials = Array.isArray(sendOpts?.referencedMaterials) && sendOpts.referencedMaterials.length
+        ? sendOpts.referencedMaterials.slice(0, 20)
+        : undefined;
+      const inlineTokens = Array.isArray(sendOpts?.inlineTokens) && sendOpts.inlineTokens.length
+        ? sendOpts.inlineTokens.slice(0, 120)
         : undefined;
       const rawFocus = sendOpts?.focusSelection;
       const focusSelection = rawFocus && typeof rawFocus === 'object' && String(rawFocus.text || '').trim()
@@ -540,7 +559,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
             ...(rawFocus.turnId || rawFocus.turn_id ? { turn_id: String(rawFocus.turnId || rawFocus.turn_id).trim() } : {}),
           }
         : undefined;
-      const collaboration = normalizeCollaborationPayload(sendOpts?.collaboration, mode);
+      const collaboration = normalizeCollaborationPayload(sendOpts?.collaboration);
       if (!harnessId) {
         throw new Error('暂无已就绪的外部 Agent，请前往「设置 → 外部 Agent」完成配置。');
       }
@@ -556,6 +575,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
           model,
           reasoning_effort: reasoningEffort,
           mode,
+          deep_research: deepResearch,
           as_of: asOf,
           ...(pinnedSkills ? { pinned_skills: pinnedSkills } : {}),
         });
@@ -570,9 +590,14 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
         model,
         reasoning_effort: reasoningEffort,
         mode,
+        deep_research: deepResearch,
+        ...(planFirst ? { plan_first: true } : {}),
         as_of: asOf,
         ...(selectedSkills ? { selected_skills: selectedSkills } : {}),
         ...(pinnedSkills ? { pinned_skills: pinnedSkills } : {}),
+        ...(referencedTickers ? { referenced_tickers: referencedTickers } : {}),
+        ...(referencedMaterials ? { referenced_materials: referencedMaterials } : {}),
+        ...(inlineTokens ? { inline_tokens: inlineTokens } : {}),
         ...(focusSelection ? { focus_selection: focusSelection } : {}),
         ...(collaboration ? { collaboration } : {}),
         ...(s.attachments?.length ? { attachments: s.attachments.map(a => a.id) } : {}),
