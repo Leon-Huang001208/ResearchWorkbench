@@ -41,7 +41,9 @@ from .capabilities.routes import router as capabilities_router
 from .claw_routes import router as claw_router
 from .client import DSHClient, ExternalExecutionClient, RuntimeFailure
 from .credential_backend import default_credential_backend
+from .datahub.external_sources import dev_local_request
 from .datahub.routes import router as datahub_router
+from .delivery_center import router as delivery_center_router
 from .discovery.routes import router as discovery_router
 from .documentation import DOCUMENT_NAMES
 from .documentation import router as documentation_router
@@ -50,8 +52,14 @@ from .dossiers.routes import router as dossiers_router
 from .event_datahub_bridge import router as event_sources_router
 from .event_studies.routes import router as event_studies_router
 from .event_timeline.routes import router as events_router
+from .fingpt_harness.export_routes import router as fingpt_harness_export_router
+from .fingpt_harness.linkage_routes import router as fingpt_harness_linkage_router
+from .fingpt_harness.mcp_bridge import router as local_mcp_harness_router
+from .fingpt_harness.mcp_bridge import set_observed_local_origin
+from .fingpt_harness.routes import router as fingpt_harness_router
 from .frameworks.base import FrameworkError
 from .frameworks.routes import router as frameworks_router
+from .harness_registry.routes import router as harness_registry_router
 from .hot_routes import private_router as hot_private_router
 from .hot_routes import router as hot_router
 from .hot_service import HotWebError, HotWebService
@@ -87,6 +95,7 @@ from .service import ResearchService
 from .specialists.contracts import Budget as SpecialistBudget
 from .specialists.routes import router as specialists_router
 from .store import Store, StoreError
+from .strategy_experiments import router as strategy_experiments_router
 from .strategy_validation.routes import active as strategy_validation_active
 from .strategy_validation.routes import router as strategy_validation_router
 from .tabbit import TabbitError
@@ -115,6 +124,8 @@ UPLOAD_EXTENSIONS = {
 
 
 class NewSession(BaseModel):
+    fingpt_terminal: bool = Field(default=False, strict=True)
+    fingpt_engine: Literal["dsh", "alphadesk"] | None = None
     mode: Literal["fingpt", "claw"] = "fingpt"
     research_depth: Literal["instant", "deep"] = "instant"
     research_mode: Literal["quick", "deep", "agent", "specialist"] | None = None
@@ -137,7 +148,14 @@ class TabbitTabRef(BaseModel):
     instance_id: str = Field(pattern=r"^[A-F0-9]{16}$")
 
 
+class DeskSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: str = Field(pattern=r"^[a-zA-Z0-9._-]{1,120}$")
+    arguments: dict[str, object] = Field(default_factory=dict, max_length=12)
+
+
 class Prompt(BaseModel):
+    desk_skill: DeskSelection | None = None
     knowledge_scope_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     dossier_handoff_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     text: str = Field(min_length=1, max_length=100000)
@@ -553,6 +571,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     app.include_router(aihot_router)
     app.include_router(ai_news_router)
     app.include_router(datahub_router)
+    app.include_router(delivery_center_router)
     app.include_router(local_store_router)
     app.include_router(knowledge_router)
     app.include_router(dossier_signal_router)
@@ -589,6 +608,13 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     app.include_router(operations_router)
     app.include_router(portfolio_decisions_router)
     app.include_router(strategy_validation_router)
+    app.include_router(strategy_experiments_router)
+    app.include_router(harness_registry_router)
+    app.include_router(fingpt_harness_router)
+    app.include_router(fingpt_harness_export_router)
+    app.include_router(fingpt_harness_linkage_router)
+    if not service_only:
+        app.include_router(local_mcp_harness_router)
     app.include_router(report_workflow_router)
     # Legacy report-project paths remain readable, but the versioned Workflow
     # runtime owns overlapping /report-runs paths.
@@ -633,6 +659,12 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             log.warning("research_web_private_transport_denied")
             return JSONResponse({"error": {"code": "private_transport_denied"}}, status_code=400)
         own = private_origin if remote_host else f"{request.url.scheme}://{host}"
+        if (
+            not remote_host
+            and request.url.hostname in {"127.0.0.1", "localhost"}
+            and request.url.port
+        ):
+            set_observed_local_origin(f"http://127.0.0.1:{request.url.port}")
         # A user-activated top-level GET may load only the static app shell.
         # Fetch Metadata is browser-controlled; API/resource/iframe requests and
         # explicit foreign Origins never inherit this navigation exception.
@@ -753,6 +785,31 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
                 if ticket:
                     active.plugin_inflight -= 1
 
+        # The owner may run a private dev preview alongside the local UI. Never
+        # attribute a proxied, MCP or tenant request to a loopback browser.
+        direct_preview = (
+            os.environ.get("RWB_DEV_PREVIEW") == "1"
+            and not remote_host
+            and not tenant_mode_enabled()
+            and request.client is not None
+            and request.client.host in {"127.0.0.1", "::1"}
+            and request.url.hostname in {"127.0.0.1", "localhost", "::1"}
+            and request.url.scheme == "http"
+            and not any(
+                k in request.headers
+                for k in ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto")
+            )
+            and (
+                request.url.path
+                in {
+                    "/api/research/data/catalog",
+                    "/api/research/data/tools/query_external_dataset/execute",
+                }
+                or re.fullmatch(r"/api/research/sessions/[a-f0-9-]{36}/messages", request.url.path)
+                is not None
+            )
+        )
+        request_token = dev_local_request.set(bool(direct_preview))
         try:
             # Internal plugin callbacks remain authenticated above and must not
             # deadlock startup while the updater holds the exclusive fence.
@@ -770,6 +827,8 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
                 status_code=503,
                 headers={"Retry-After": "5"},
             )
+        finally:
+            dev_local_request.reset(request_token)
         if (
             entry_navigation
             and request.headers.get("sec-fetch-site") == "cross-site"
@@ -1346,6 +1405,8 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             research_depth=body.research_depth,
             research_mode=body.research_mode,
             source_scope=body.source_scope,
+            **({"fingpt_terminal": True} if body.fingpt_terminal else {}),
+            **({"fingpt_engine": body.fingpt_engine} if body.fingpt_engine else {}),
         )
 
     @app.post("/api/research/sessions/search")
@@ -1375,7 +1436,10 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
         service = svc(request)
         await service.ensure_owned()
         row = service.store.session(sid)
-        if row.get("execution_engine") != "alphadesk":
+        if (
+            row.get("execution_engine") not in {"alphadesk", "external_harness"}
+            and row.get("session_family") != "external_harness"
+        ):
             await service.client.rpc("session.rename", {"sessionId": sid, "title": body.title})
         row["title"] = body.title
         service.store.save()
@@ -1415,6 +1479,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             capability_version=body.capability_version,
             tool_ids=body.tool_ids,
             method_ids=body.method_ids,
+            **({"desk_skill": body.desk_skill.model_dump()} if body.desk_skill else {}),
             tabbit_tabs=[item.model_dump() for item in body.tabbit_tabs],
             tabbit_live_confirmed=body.tabbit_live_confirmed,
             research_mode=body.research_mode,
@@ -1507,24 +1572,34 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             changed = asyncio.Event()
             service.listeners.add(changed)
             previous = None
+            from .fingpt_live import observe
+
             try:
-                while not await request.is_disconnected():
-                    changed.clear()
-                    try:
-                        detail = await service.detail(sid)
-                        payload = json.dumps(detail, ensure_ascii=False)
-                        if payload != previous:
-                            yield f"event: snapshot\ndata: {payload}\n\n"
-                            previous = payload
-                    except RuntimeFailure as exc:
-                        yield "event: runtime_error\ndata: " + json.dumps(
-                            {"message": str(exc)}, ensure_ascii=False
-                        ) + "\n\n"
-                    try:
-                        await asyncio.wait_for(changed.wait(), timeout=5)
-                        await asyncio.sleep(0.12)
-                    except TimeoutError:
-                        yield ": heartbeat\n\n"
+                async with observe(service, sid, changed) as live:
+                    while not await request.is_disconnected():
+                        changed.clear()
+                        try:
+                            detail = await service.detail(sid)
+                            live.overlay(detail)
+                            payload = json.dumps(detail, ensure_ascii=False)
+                            if payload != previous:
+                                yield f"event: snapshot\ndata: {payload}\n\n"
+                                previous = payload
+                        except StoreError as exc:
+                            log.warning("research_session_stream_unavailable", code=exc.code)
+                            yield "event: runtime_error\ndata: " + json.dumps(
+                                {"message": str(exc)}, ensure_ascii=False
+                            ) + "\n\n"
+                            break
+                        except RuntimeFailure as exc:
+                            yield "event: runtime_error\ndata: " + json.dumps(
+                                {"message": str(exc)}, ensure_ascii=False
+                            ) + "\n\n"
+                        try:
+                            await asyncio.wait_for(changed.wait(), timeout=5)
+                            await asyncio.sleep(0.12)
+                        except TimeoutError:
+                            yield ": heartbeat\n\n"
             finally:
                 service.listeners.discard(changed)
 

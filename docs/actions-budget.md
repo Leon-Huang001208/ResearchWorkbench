@@ -1,5 +1,15 @@
 # GitHub Actions 免费额度治理
 
+成果交付中心将离线用例 `tests/research_web/test_delivery_center.py` 纳入 `FULL_CI_SELECTORS`，全量模块由 341 增至 342。双源日频 Host 另将离线用例 `tests/research_web/test_datahub_daily_host.py` 纳入 `FULL_CI_SELECTORS`（343 → 344）及 `scripts/ci_scope.py` 的 `app/research_web/automation/` 范围。沿用四路加权分片和默认缺权估算，保持现有工作流、执行器、作业时限与配额门槛。
+
+主线刷新时按[合同复用条件](delivery-preflight.md#主线更新与分级复用)减少重复分片。scope 只读查询 Actions，保留当前 PR 两项必需检查和所有主线、手动、平台任务。
+
+2026-12-24 自动化调度新增取消结果与仓库就绪检查。`market_` 定向测试已达 45 个模块，`app/research_web/market_store/` 下的 `__init__.py` 和 `operation.py` 变更升至四路全量，覆盖调度测试。仅改这两处时，合同作业的合计时限由 25 增至 100 个 runner 分钟。其余行情存储路径保持原范围。`automation/` 定向测试补入 `test_datahub_warehouse.py`，从 13 增至 14 个模块，仍走单路。每个作业的 25 分钟时限及工作流配置保持不变。
+
+本地 Node 合批只减少同一候选的重复文件执行。新增路径继续保留 `project-constraints`，涉及代码与测试的新增规则还会选中 `research-web-checks`。本地计时不抵扣 Actions 用量，PR 和主线工作流的触发、分片及配额核对方式保持不变。
+
+> **2026-12-24 市场模块 Phase 1 & 2 分片登记**：登记 `test_market_phase1_backend.py` 与 `test_market_phase2_backend.py`（全量模块 `330 → 332`）并同步配额治理测试，不改工作流拓扑或时限。
+
 > **2026-12-21 策略模块 Phase 1A 分片登记**：向 `scripts/select_ci_pytest_shard.py`、`scripts/ci_pytest_weights.json` 与 `scripts/ci_scope.py` 登记 `tests/research_web/test_strategy_workspace_v2.py`（全量模块 `327 → 328`），并同步 `tests/javascript/actions_quota_governance.test.mjs`，不改变工作流拓扑、runner 或作业时限。
 
 > **2026-12-19 `research_engine/ops/` 测试导入登记修复**：向 `scripts/ci_scope.py` 的 `research_engine/ops/` 精确范围补齐 `test_v3_feishu_ws_and_p0_queue.py`（主线 `b4357a0b` 已引入直接导入），恢复 `test_ci_scope.py` 门禁通过；不修改工作流、job、runner 或依赖。
@@ -817,3 +827,5 @@ A 股 MCP 工具拆分新增的八个参考页登记在 `documentation_paths()`�
 > **2026-12-13（V2 Track D M5+M6）：`scripts/select_ci_pytest_shard.py` 登记新增 `tests/research_web/test_v2_track_d_skills_mcp_and_ops.py`（`FULL_CI_SELECTORS` 318 → 319），`scripts/ci_scope.py` 补充量化/框架/运维模块映射，全部新增单测支持 `RWB_RESEARCH_LAKE_ROOT=/dev/null/no-workdisk` 离线秒跑，复用既有 4 路分片拓扑，不新增 job、runner、依赖或超时。**
 
 > **2026-12-21（研报文档工作室、开放外部 Agent 与 PDF 预览）：向 `scripts/select_ci_pytest_shard.py`、`scripts/ci_pytest_weights.json`（12.0s）与 `scripts/ci_scope.py` 登记 `tests/research_web/test_report_external_agents_and_preview.py`（`FULL_CI_SELECTORS` 324 → 325），不新增 job、runner、依赖或超时。**
+
+> **2026-12-22（FinGPT 问答分支）** 在现有四路检查中登记 `test_fingpt_terminal.py`，模块数由 328 增至 329。终端测试暂估 1 秒，四个新增 API 用例各预留 15 秒，含私网隔离与快讯引用续写回归。取值来自本机工作树回归并留余量，尚无该分支 CI 耗时。未新增 workflow、job、runner、超时或依赖。原有本机、私网、Docker 和 Windows 条件不变。

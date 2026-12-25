@@ -25,7 +25,7 @@ from .models import (
     merge_snapshots,
     parse_batch,
 )
-from .operation import checkpoint, record_committed
+from .operation import MarketStoreCancelled, checkpoint, record_committed
 
 log = get_logger(__name__)
 
@@ -315,14 +315,20 @@ class MarketStoreService:
     def _check(self, actor, scope, action):
         try:
             permitted = self._authorize(actor, scope, action) is True
+        except MarketStoreCancelled:
+            raise
         except Exception:  # noqa: BLE001 - untrusted policy callbacks fail closed.
             log.warning("market_store_authorization_failed")
             raise MarketStoreError("warehouse_access_denied") from None
         if not permitted:
             raise MarketStoreError("warehouse_access_denied")
 
-    def read_range(self, actor, scope, dataset, start, end, *, as_of=None):
+    def require_read_access(self, actor, scope):
+        """Recheck the current policy without fetching the facts again."""
         self._check(actor, scope, "read")
+
+    def read_range(self, actor, scope, dataset, start, end, *, as_of=None):
+        self.require_read_access(actor, scope)
         return self._store.read_range(scope, dataset, start, end, as_of=as_of)
 
     def find_gaps(self, actor, scope, dataset, expected_dates, *, as_of=None):

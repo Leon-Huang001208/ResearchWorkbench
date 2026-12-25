@@ -46,6 +46,7 @@ COPY app/cli app/cli
 COPY core/__init__.py core/__init__.py
 COPY core/settings core/settings
 COPY core/observability core/observability
+COPY core/roe_history.py core/units.py core/
 COPY data_layer/__init__.py data_layer/__init__.py
 COPY data_layer/adapters/__init__.py data_layer/adapters/__init__.py
 COPY data_layer/adapters/ifind/__init__.py data_layer/adapters/ifind/exceptions.py data_layer/adapters/ifind/http_client.py data_layer/adapters/ifind/

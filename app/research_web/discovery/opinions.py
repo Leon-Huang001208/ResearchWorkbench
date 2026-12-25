@@ -52,7 +52,7 @@ DETAIL_KIND_MAP: dict[str, str] = {
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
 _STOCK_CODE_RE = re.compile(
-    r"^(?:\d{6}(?:\.(?:SH|SZ|BJ))?|\d{4,5}(?:\.HK)?|[A-Z][A-Z0-9.-]{0,11}(?:\.US)?)$"
+    r"^(?:\d{6}(?:\.(?:SH|SZ|BJ))?|\d{1,5}\.HK|\d{4,5}|[A-Z][A-Z0-9.-]{0,11}(?:\.US)?)$"
 )
 _CN_6DIGIT_RE = re.compile(r"^\d{6}$")
 _DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -561,15 +561,33 @@ class DiscoveryOpinionsCache:
                     )
                     return [], type(exc).__name__
 
-            # Sequential calls respect ZhiQiuAccountPool single-account op_lock serialization
-            wx_rows, wx_err = await _fetch("search_wechat_articles", {"view": "news", "limit": 24})
+            # Sequential calls respect ZhiQiuAccountPool single-account op_lock serialization.
+            # Unfiltered latest feeds route through query_external_dataset so strict
+            # task_contracts validators (which require query/asset/report_id on search tools)
+            # are never violated.
+            wx_rows, wx_err = await _fetch(
+                "query_external_dataset",
+                {
+                    "source": "zhiqiu_wechat",
+                    "dataset": "news",
+                    "arguments_json": {"limit": 24},
+                },
+            )
             mt_rows, mt_err = await _fetch(
-                "get_earnings_transcript",
-                {"source": "zhiqiu", "view": "meeting", "limit": 15},
+                "query_external_dataset",
+                {
+                    "source": "zhiqiu_transcript",
+                    "dataset": "meeting",
+                    "arguments_json": {"limit": 15},
+                },
             )
             rp_rows, rp_err = await _fetch(
-                "search_research_reports",
-                {"source": "zhiqiu", "limit": 12},
+                "query_external_dataset",
+                {
+                    "source": "zhiqiu_reports",
+                    "dataset": "report",
+                    "arguments_json": {"limit": 12},
+                },
             )
             fx_rows: list[dict[str, Any]] = []
             fx_err: str | None = None

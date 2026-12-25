@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .delivery import signed_webhook
+from .delivery import BeforeSendError, signed_webhook
 from .models import AutomationError
 
 OUTBOUND_TIMEOUT_SECONDS = 10.0
@@ -227,6 +227,13 @@ class PinnedHTTPSTransport(httpx.AsyncBaseTransport):
         headers = {k: v for k, v in request.headers.items() if k.lower() != "host"}
         conn = _PinnedHTTPSConnection(self.ascii_host, self.pinned_ip, self.port, self.timeout)
         try:
+            try:
+                conn.connect()
+            except (OSError, http.client.HTTPException) as exc:
+                raise BeforeSendError("outbound_connect_failed") from exc
+            check = request.extensions.get("automation_before_business")
+            if check is not None:
+                check()
             conn.request(request.method, path, body=request.content, headers=headers)
             response = conn.getresponse()
             body = response.read(MAX_RESPONSE_BYTES + 1)[:MAX_RESPONSE_BYTES]
@@ -238,7 +245,7 @@ class PinnedHTTPSTransport(httpx.AsyncBaseTransport):
         except TimeoutError as exc:
             raise httpx.TimeoutException("outbound_transport_timeout", request=request) from exc
         except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
-            raise httpx.ConnectError("outbound_transport_failed", request=request) from exc
+            raise httpx.ReadError("outbound_transport_failed", request=request) from exc
         finally:
             conn.close()
 
@@ -275,14 +282,46 @@ class DeliveryTransport:
         _ensure_http_client_log_filter()
 
     async def __call__(self, channel: dict, event: dict) -> None:
-        configuration = self.channels.configuration(channel["id"])
+        await self.deliver_guarded(channel, event, None)
+
+    async def deliver_guarded(self, channel: dict, event: dict, before_business) -> None:
+        read = getattr(self.channels, "configuration_for", None)
+        configuration = read(channel) if read else self.channels.configuration(channel["id"])
+        loop = asyncio.get_running_loop()
+        owner = asyncio.current_task()
+
+        def authorize():
+            if owner is not None and (owner.done() or owner.cancelling()):
+                raise asyncio.CancelledError
+            if before_business is not None:
+                before_business()
+            elif hasattr(self.channels, "get"):
+                current = self.channels.get(channel["id"])
+                if current.get("configuration_revision") != channel.get("configuration_revision"):
+                    raise AutomationError("交付目标版本已变更", "delivery_target_changed", 409)
+
+        async def authorize_on_loop():
+            authorize()
+
+        def check_in_worker():
+            future = asyncio.run_coroutine_threadsafe(authorize_on_loop(), loop)
+            future.result(timeout=OUTBOUND_TIMEOUT_SECONDS)
+
         if channel["kind"] == "smtp":
-            await asyncio.to_thread(self._smtp, configuration, event)
+            await asyncio.to_thread(self._smtp, configuration, event, check_in_worker)
             return
+
+        def business_extensions(transport):
+            # Only pinned HTTPS runs request() in a worker. The token POST has no guard.
+            if isinstance(transport, PinnedHTTPSTransport):
+                return {"automation_before_business": check_in_worker}
+            authorize()
+            return {}
+
         if channel["kind"] == "feishu_app":
-            await self._feishu_app(configuration, event)
+            await self._feishu_app(configuration, event, business_extensions)
             return
-        await self._webhook(channel["kind"], configuration, event)
+        await self._webhook(channel["kind"], configuration, event, business_extensions)
 
     @staticmethod
     def _message(event: dict) -> str:
@@ -293,7 +332,9 @@ class DeliveryTransport:
             values.append(str(event["session_url"]))
         return "\n\n".join(values)
 
-    async def _webhook(self, kind: str, configuration: dict, event: dict) -> None:
+    async def _webhook(
+        self, kind: str, configuration: dict, event: dict, business_extensions=None
+    ) -> None:
         endpoint = configuration.get("endpoint")
         if not endpoint:
             raise AutomationError("交付地址未配置", "delivery_channel_unconfigured", 409)
@@ -342,14 +383,17 @@ class DeliveryTransport:
                 timeout=httpx.Timeout(OUTBOUND_TIMEOUT_SECONDS, connect=5.0),
             ) as client:
                 response = await client.post(
-                    endpoint, content=body.encode("utf-8"), headers=headers
+                    endpoint,
+                    content=body.encode("utf-8"),
+                    headers=headers,
+                    extensions=business_extensions(transport) if business_extensions else {},
                 )
         finally:
             _DELIVERY_SUPPRESS_HTTP_CLIENT_LOGS.reset(token)
         if response.status_code >= 300:
             raise AutomationError("投递渠道测试发送失败", "delivery_channel_test_failed", 502)
 
-    async def _feishu_app(self, configuration: dict, event: dict) -> None:
+    async def _feishu_app(self, configuration: dict, event: dict, business_extensions) -> None:
         app_id = str(configuration.get("app_id") or "").strip()
         app_secret = str(configuration.get("secret") or "").strip()
         receive_id = str(configuration.get("receive_id") or "").strip()
@@ -407,6 +451,7 @@ class DeliveryTransport:
 
                 msg_resp = await client.post(
                     messages_url,
+                    extensions=business_extensions(transport),
                     params={"receive_id_type": receive_id_type},
                     headers={"Authorization": f"Bearer {tenant_token}"},
                     json={
@@ -429,7 +474,7 @@ class DeliveryTransport:
         if int(msg_payload.get("code", -1)) != 0:
             raise AutomationError("投递渠道测试发送失败", "delivery_channel_test_failed", 502)
 
-    def _smtp(self, configuration: dict, event: dict) -> None:
+    def _smtp(self, configuration: dict, event: dict, check_after_login) -> None:
         smtp_host = configuration.get("smtp_host")
         smtp_port = configuration.get("smtp_port")
         if not smtp_host or smtp_port is None:
@@ -457,4 +502,6 @@ class DeliveryTransport:
             secret = configuration.get("secret")
             if username and secret:
                 smtp.login(username, secret)
-            smtp.send_message(message)
+            check_after_login()
+            if smtp.send_message(message):
+                raise AutomationError("部分收件人被拒收，需人工核实", "smtp_partial_refusal", 409)

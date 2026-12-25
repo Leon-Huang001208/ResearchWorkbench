@@ -1,12 +1,36 @@
 """Real HTTP contracts for authenticated per-user request routing."""
 
+import asyncio
+import errno
+import json
+from copy import deepcopy
+from dataclasses import replace
+from datetime import date, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, call
+
 import httpx
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.research_web.multiuser.accounts import AccountStore
+from app.research_web.multiuser.accounts import Account, AccountStore
+from app.research_web.multiuser.data_bridge import (
+    LocalDataBridgeBroker,
+    _DeviceBridgeState,
+    _PendingJob,
+)
 from app.research_web.multiuser.gateway import create_gateway
+from app.research_web.multiuser.system_retention_routes import router as retention_router
+from app.research_web.multiuser.system_routes import router
+from app.research_web.operations import storage_projection
+from app.research_web.system_diagnostics import diagnose
+from app.research_web.system_impact import ImpactSource, management_impact
+from app.research_web.system_retention import Asset, Inventory, RetentionSource, retention_preview
 from tests.research_web import test_event_api
+from tests.research_web.system_device_cases import SystemDeviceCases
+from tests.research_web.system_recovery_cases import SystemRecoveryCases
+from tests.research_web.system_versions_cases import SystemVersionsCases
 
 host_event_api = test_event_api.event_api
 
@@ -51,6 +75,15 @@ def server(tmp_path):
                 text="<p>untrusted</p>",
                 headers={"Content-Security-Policy": "sandbox; default-src 'none'"},
             )
+        if request.url.path == "/frameworks-embed/fund-track-selection/":
+            return httpx.Response(
+                200,
+                text='<script src="/frameworks-embed/fund-track-selection/assets/index.js"></script>',
+                headers={
+                    "Content-Type": "text/html; charset=utf-8",
+                    "Content-Security-Policy": "script-src 'self' 'unsafe-inline'; frame-ancestors 'self'",
+                },
+            )
         if request.url.path.startswith("/frameworks-embed/"):
             return httpx.Response(
                 200,
@@ -94,6 +127,41 @@ def login(browser, username="alice", password="a safe alice password"):
     if response.status_code == 200:
         browser.headers["X-RWB-Page-User"] = response.json()["user"]["id"]
     return response
+
+
+@pytest.mark.parametrize("name", ["recovery", "versions"])
+def test_system_preview_rechecks_session_before_response(server, name):
+    from app.research_web.system_recovery import RecoverySource, Target
+    from app.research_web.system_versions import VersionSource
+
+    browser, store, pool, (admin, alice, _), forwarded = server
+    path = f"/api/server/system/{name}"
+    assert browser.get(path).status_code == 401
+    assert login(browser).status_code == 200
+    assert browser.get(path).status_code == 403
+    assert login(browser, "admin", "a safe admin password").status_code == 200
+    assert browser.get(path, headers={"X-RWB-Page-User": alice.id}).status_code == 401
+    assert browser.get(path, params={"rwb_user": [admin.id, alice.id]}).status_code == 401
+    assert browser.get(path).status_code == 503
+    token = browser.cookies["rwb_session"]
+    revoke = False
+
+    async def source(user_id):
+        assert user_id == admin.id
+        if revoke:
+            store.logout(token)
+        if name == "versions":
+            return VersionSource(user_id, "research", [], lambda *_: True, lambda *_: None)
+        return RecoverySource(Target(user_id, "research", "module", "dossiers", "v1"))
+
+    setattr(browser.app.state, f"system_{name}_source", source)
+    response = browser.get(path)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert ("items" if name == "versions" else "needs_review") in response.json()
+    revoke = True
+    denied = browser.get(path)
+    assert denied.status_code == 401 and denied.json()["error"]["code"] == "account_changed"
+    assert not pool.users and not forwarded
 
 
 @pytest.fixture
@@ -240,6 +308,7 @@ def test_report_workflows_require_attached_primary_admin_not_browser_role(server
         ).status_code
         == 403
     )
+    assert browser.get("/api/research/report-runs/handoffs/drafts").status_code == 403
     assert not forwarded
     assert not pool.users
     assert login(browser, "admin", "a safe admin password").status_code == 200
@@ -932,6 +1001,20 @@ def test_gateway_supports_forwarded_subpath_prefix_and_rejects_invalid_prefixes(
     assert 'href="/rwb/static/styles.css"' in index_resp.text
     assert 'src="/rwb/server-static/session.mjs"' in index_resp.text
 
+    embed_prefixed = browser.get(
+        "/frameworks-embed/fund-track-selection/",
+        headers={**prefixed_headers, "Cookie": f"rwb_session={token}"},
+    )
+    assert embed_prefixed.status_code == 200
+    assert 'src="/rwb/frameworks-embed/fund-track-selection/assets/index.js"' in embed_prefixed.text
+
+    embed_root = browser.get(
+        "/frameworks-embed/fund-track-selection/",
+        headers={"Cookie": f"rwb_session={token}"},
+    )
+    assert embed_root.status_code == 200
+    assert 'src="/frameworks-embed/fund-track-selection/assets/index.js"' in embed_root.text
+
     # Invalid / unsafe prefixes fail closed to root path.
     for bad_prefix in ("//evil.com", "/../escape", "/RWB", '/rwb"onload=x'):
         bad_auth = browser.get(
@@ -1036,3 +1119,1134 @@ def test_q19_gateway_three_device_sessions_and_bridge_isolation(server):
     admin_ids = {item["session_id"] for item in admin_sess.json()["items"]}
     assert mini_item["session_id"] not in admin_ids
     assert iphone_item["session_id"] not in admin_ids
+
+
+TEMP = Asset("private", "temporary", 10, True, True, True, True, True, True)
+NOW = Inventory("a", "private", date(2026, 12, 22), (TEMP,))
+
+
+def preview(*assets, budget=None):
+    return retention_preview("a", RetentionSource(replace(NOW, assets=assets, cache_budget=budget)))
+
+
+def test_retention_protection():
+    assert preview(TEMP)["temporary_candidate_bytes"] == 10
+    for key in (
+        "owner_verified",
+        "unreferenced",
+        "idle",
+        "completed",
+        "rebuildable",
+        "policy_allows",
+    ):
+        for value in (False, None, 1):
+            assert preview(replace(TEMP, **{key: value}))["protected_bytes"] == 10
+    for kind in ("original", "report", "history", "unknown", "log", "failure", "dataset"):
+        assert preview(replace(TEMP, kind=kind))["protected_bytes"] == 10
+
+
+def test_retention_budget():
+    cache = replace(TEMP, key="cache", kind="cache")
+    for limit in (None, 10, 11):
+        assert preview(cache, budget=limit)["protected_bytes"] == 10
+    result = preview(cache, TEMP, replace(cache, key="index", kind="index"), budget=9)
+    assert result["cache_excess_bytes"] == 1 and result["review_bytes"] == 20
+    assert result["temporary_candidate_bytes"] == 10 and result["protected_bytes"] == 0
+    for assets in ((TEMP, TEMP), (replace(TEMP, size=True),), (replace(TEMP, size=-1),)):
+        with pytest.raises(ValueError):
+            preview(*assets)
+
+
+def test_retention_history():
+    old = replace(NOW, day=NOW.day - timedelta(days=7), assets=(replace(TEMP, size=13),))
+    empty = replace(NOW, day=NOW.day - timedelta(days=90), assets=())
+    assert retention_preview("a", RetentionSource(NOW, (old, empty)))["growth_bytes"] == {
+        "7": -3,
+        "30": None,
+        "90": 10,
+    }
+    for row in (replace(old, tenant_id="b"), replace(old, scope="else")):
+        with pytest.raises(PermissionError):
+            retention_preview("a", RetentionSource(NOW, (row,)))
+    with pytest.raises(ValueError):
+        retention_preview("a", RetentionSource(NOW, (old, old)))
+
+
+def test_retention_projection(tmp_path):
+    root = tmp_path / "private"
+    cache = root / "market-cache" / "private"
+    report = root / "report-projects" / "private"
+    for p in (cache, report):
+        p.parent.mkdir(parents=True)
+        p.write_bytes(b"keep")
+    ops = storage_projection(SimpleNamespace(store=SimpleNamespace(root=root)))
+    assert ops["cleanable"]["reclaimable_bytes"] == 4
+    usage = {
+        "originals_bytes": 5,
+        "partitions_bytes": 0,
+        "catalog_bytes": 1,
+        "staging_bytes": 2,
+        "total_bytes": 8,
+    }
+    source = RetentionSource(replace(NOW, assets=()), operations=ops, disk_usage=usage)
+    result = retention_preview("a", source)
+    assert result["estimates"]["operations"]["report_projects"] == 4
+    assert result["estimates"]["warehouse"]["staging_bytes"] == 2
+    assert result["temporary_candidate_bytes"] == 0 and "private" not in json.dumps(result)
+    assert cache.read_bytes() == report.read_bytes() == b"keep"
+    with pytest.raises(ValueError):
+        retention_preview("a", replace(source, disk_usage={**usage, "total_bytes": 0}))
+
+
+def test_retention_route():
+    app = FastAPI()
+    app.include_router(retention_router)
+    user = Account("a", "private", "user", True)
+
+    @app.middleware("http")
+    async def auth(request, call_next):
+        request.state.user = user
+        return await call_next(request)
+
+    read = AsyncMock(
+        side_effect=[
+            RetentionSource(NOW),
+            PermissionError("private"),
+            RetentionSource(replace(NOW, tenant_id="b")),
+            None,
+        ]
+    )
+    app.state.system_retention_source = read
+    url = "/api/server/system/retention"
+    headers = {"X-RWB-Page-User": "a"}
+    with TestClient(app) as client:
+        assert client.get(url, headers=headers).status_code == 403
+        user = replace(user, role="admin")
+        assert client.get(url).status_code == 401
+        assert client.get(url + "?rwb_user=b&rwb_user=a", headers=headers).status_code == 401
+        assert client.get(url, headers=list(headers.items()) * 2).status_code == 401
+        read.assert_not_awaited()
+        for code in (200, 403, 403, 503):
+            response = client.get(url, headers=headers)
+            assert response.status_code == code and response.headers["cache-control"] == "no-store"
+            assert "private" not in response.text
+        assert client.post(url, headers=headers).status_code == 405
+    assert read.await_count == 4
+
+
+def test_retention_authenticated_gateway(server):
+    browser, _, pool, (admin, _, _), forwarded = server
+    url = "/api/server/system/retention"
+    assert browser.get(url).status_code == 401
+    assert login(browser).status_code == 200
+    assert browser.get(url).status_code == 403
+    assert login(browser, "admin", "a safe admin password").status_code == 200
+    assert browser.get(url).status_code == 503
+    read = AsyncMock(return_value=RetentionSource(replace(NOW, tenant_id=admin.id)))
+    browser.app.state.system_retention_source = read
+    response = browser.get(url)
+    assert response.status_code == 200 and response.json()["temporary_candidate_bytes"] == 10
+    assert response.headers["cache-control"] == "no-store"
+    read.assert_awaited_once_with(admin.id)
+    assert not pool.users and not forwarded
+
+
+def test_retention_gateway_session_revoked(server):
+    browser, accounts, pool, (admin, _, _), forwarded = server
+    assert login(browser, "admin", "a safe admin password").status_code == 200
+
+    async def read(user_id):
+        assert user_id == admin.id
+        accounts.revoke_all_sessions(user_id)
+        return RetentionSource(replace(NOW, tenant_id=user_id))
+
+    browser.app.state.system_retention_source = read
+    response = browser.get("/api/server/system/retention")
+    assert response.status_code == 401 and "inventory_bytes" not in response.text
+    assert not pool.users and not forwarded
+
+
+def test_retention_gateway_password_change(server):
+    browser, accounts, _, (admin, _, _), _ = server
+    assert login(browser, "admin", "a safe admin password").status_code == 200
+
+    async def read(user_id):
+        accounts.update_user_governance(user_id, must_change_password=True)
+        return RetentionSource(replace(NOW, tenant_id=user_id))
+
+    source = AsyncMock(side_effect=read)
+    browser.app.state.system_retention_source = source
+    for _ in range(2):
+        response = browser.get("/api/server/system/retention")
+        assert response.status_code == 403 and "inventory_bytes" not in response.text
+    source.assert_awaited_once_with(admin.id)
+
+
+def test_retention_gateway_disabled(server):
+    browser, accounts, _, _, _ = server
+    accounts.create_user("second", "a safe secondary password", role="admin")
+    assert login(browser, "admin", "a safe admin password").status_code == 200
+
+    async def read(user_id):
+        accounts.set_enabled(user_id, False)
+        return RetentionSource(replace(NOW, tenant_id=user_id))
+
+    browser.app.state.system_retention_source = read
+    response = browser.get("/api/server/system/retention")
+    assert response.status_code == 401 and "inventory_bytes" not in response.text
+
+
+def test_retention_gateway_admin_role_changed(server, monkeypatch):
+    browser, accounts, _, _, _ = server
+    assert login(browser, "admin", "a safe admin password").status_code == 200
+    authenticate = accounts.authenticate
+
+    async def read(user_id):
+        def demoted(token, **kwargs):
+            return replace(authenticate(token, **kwargs), role="user")
+
+        monkeypatch.setattr(accounts, "authenticate", demoted)
+        return RetentionSource(replace(NOW, tenant_id=user_id))
+
+    browser.app.state.system_retention_source = read
+    response = browser.get("/api/server/system/retention")
+    assert response.status_code == 401 and "inventory_bytes" not in response.text
+
+
+def test_retention_gateway_cached_estimate(server, tmp_path, monkeypatch):
+    from app.research_web.multiuser import quota
+
+    browser, accounts, pool, (admin, alice, _), forwarded = server
+    pool.root = tmp_path
+    tracker = browser.app.state.quota_tracker
+    url = "/api/server/system/retention"
+    assert login(browser, "admin", "a safe admin password").status_code == 200
+    accounts.update_user_governance(admin.id, quota_bytes=100 * 1024**2)
+
+    def forbid_scan(root):
+        pytest.fail("preview must not scan storage")
+
+    def prime(user_id, size):
+        with monkeypatch.context() as context:
+            context.setattr(quota, "_scan_directory_bytes", lambda root: size)
+            tracker.get_used_bytes(user_id, pool, use_cache=False)
+
+    monkeypatch.setattr(quota, "_scan_directory_bytes", forbid_scan)
+    prime(alice.id, 999)
+    assert browser.get(url).status_code == 503
+    prime(admin.id, 0)
+    assert browser.get(url).status_code == 503
+    prime(admin.id, 123)
+    response = browser.get(url)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["estimates"]["account"] == {
+        "storage_used_bytes": 123,
+        "storage_quota_bytes": 100 * 1024**2,
+    }
+    assert data["inventory_bytes"] is None and data["temporary_candidate_bytes"] is None
+    assert all(value is None for value in data["growth_bytes"].values())
+    assert admin.id not in response.text and str(tmp_path) not in response.text
+    pool.root = tmp_path / "other"
+    assert browser.get(url).status_code == 503
+    pool.root = tmp_path
+    browser.app.state.system_retention_source = AsyncMock(return_value=None)
+    assert browser.get(url).status_code == 503
+    browser.app.state.system_retention_source = AsyncMock(side_effect=PermissionError)
+    assert browser.get(url).status_code == 403
+    del browser.app.state.system_retention_source
+    with monkeypatch.context() as clock:
+        clock.setattr(quota, "time", SimpleNamespace(monotonic=lambda: float("inf")))
+        assert browser.get(url).status_code == 503
+    assert not pool.users and not forwarded
+
+
+def test_primary_admin_gateway_to_real_handoff_host(host_event_api, tmp_path, monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.research_web import report_handoff_bridge as bridge
+    from app.research_web.multiuser.gateway import COOKIE
+
+    host, _, _ = host_event_api
+    monkeypatch.setenv("RWB_DATA_BRIDGE_URL", "http://127.0.0.1:19998")
+    monkeypatch.setenv("RWB_DATA_BRIDGE_HOST", "localhost")
+    accounts = AccountStore(tmp_path / "gateway")
+    admin = accounts.create_user("admin", "a safe admin password", role="admin")
+    pool = Pool()
+    pool.primary_user_id = admin.id
+    pool.service_only = True
+    pool.verify_tenant_key = lambda uid, k: uid == admin.id and k == admin.id
+    key = tmp_path.resolve() / "gateway-key"
+    key.write_text(admin.id, encoding="ascii")
+    key.chmod(0o600)
+
+    async def backend_for(user_id):
+        return SimpleNamespace(url="http://127.0.0.1:19999", key=user_id, service_only=True)
+
+    pool.backend_for = backend_for
+    for name, value in {
+        "MODE": "1",
+        "USER": admin.id,
+        "PRIMARY": "1",
+        "SERVICE_ONLY": "1",
+        "GATEWAY_KEY_FILE": str(key),
+    }.items():
+        monkeypatch.setenv("RWB_TENANT_" + name, value)
+    host.app.state.report_source_access_checker = (
+        lambda **kw: kw["principal"].principal_id == admin.id
+    )
+    upstream = httpx.AsyncClient(transport=httpx.ASGITransport(app=host.app))
+    gateway = create_gateway(accounts, pool, origin="http://localhost", upstream=upstream)
+    base = "/api/research/report-runs/handoffs"
+    seen = []
+
+    def send(url, headers, body):
+        assert url == "http://127.0.0.1:19998"
+
+        async def check():
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=gateway), base_url=url
+            ) as internal:
+                res = await internal.post(bridge.CHECK_PATH, headers=headers, content=body)
+                return res.status_code == 200 and res.json() == {"allowed": True}
+
+        seen.append((url, headers, body))
+        return asyncio.run(check())
+
+    monkeypatch.setattr(bridge, "_post", send)
+    with TestClient(gateway, base_url="http://localhost") as browser:
+        assert login(browser, "admin", "a safe admin password").status_code == 200
+        browser.headers.update({"Origin": "http://localhost", "X-Research-User-Action": "?1"})
+        browser.headers.update(
+            {bridge.REQUEST_HEADER: "B" * 43, "X-RWB-Verified-Report-Actor": "invalid"}
+        )
+        body = {
+            "source_kind": "strategy_run",
+            "source_run_id": "r1",
+            "request_id": "r1",
+            "summary": "summary",
+        }
+        response = browser.post(base + "/preview", json=body)
+        assert response.status_code == 200, response.text
+        _assert_handoff_delivery(
+            browser, pool, accounts, upstream, base + "/preview", body, monkeypatch
+        )
+        saved = browser.post(base + "/drafts", json=body)
+        assert saved.status_code == 201, saved.text
+        assert browser.get(base + "/drafts?request_id=r1").status_code == 200
+        assert (
+            browser.get(
+                "/api/research/report-runs/" + saved.json()["draft_id"] + "/handoff"
+            ).status_code
+            == 200
+        )
+        run_path = "/api/research/report-runs/" + saved.json()["draft_id"]
+        assert saved.json()["draft_id"] in saved.json()["editor_url"]
+        assert browser.get("/api/research/report-runs/editor/periods").status_code == 403
+        assert browser.post(run_path + "/editor/open").status_code == 403
+        assert browser.get(run_path + "/editor/report.docx").status_code == 403
+        assert browser.get(base + "/preview").status_code == 403
+        assert browser.get("/api/research/report-runs").status_code == 403
+        assert (
+            host.get(
+                base + "/drafts?request_id=r1", headers={"X-RWB-Tenant-Gateway-Key": admin.id}
+            ).status_code
+            == 403
+        )
+        assert seen and all(
+            h[bridge.REQUEST_HEADER] != "B" * 43 and browser.cookies[COOKIE] not in str((h, data))
+            for _, h, data in seen
+        )
+        assert not send(*seen[-1])
+        monkeypatch.delenv("RWB_DATA_BRIDGE_URL")
+        assert browser.get(base + "/drafts?request_id=r1").status_code == 403
+        monkeypatch.setenv("RWB_DATA_BRIDGE_URL", "http://127.0.0.1:19998")
+        _assert_experiment_handoff(browser, gateway, host, admin, tmp_path, base)
+        monkeypatch.setenv("RWB_TENANT_PRIMARY", "0")
+        assert browser.get(base + "/drafts?request_id=r1").status_code == 403
+
+
+def _assert_experiment_handoff(browser, gateway, host, admin, tmp_path, base):
+    from datetime import UTC, datetime
+
+    from app.research_web import strategy_experiments as strategy
+    from app.research_web.multiuser.gateway import COOKIE
+    from app.research_web.multiuser.watchlist_runs import RunKey
+    from tests.research_web.test_strategy_workspace_v2 import _base_r29_5_payload
+
+    pools = gateway.state.shared_watchlists
+    pools.clock = datetime(2026, 12, 23, 7, tzinfo=UTC).timestamp
+    pid = pools.create_watchlist(
+        name="test", symbols=["510500.SH", "510300.SH"], target_groups=["team"]
+    )["id"]
+    for key, purpose in [("two", "experiment"), ("three", "report"), ("one", "experiment")]:
+        row = gateway.state.watchlist_runs.run(
+            browser.cookies[COOKIE],
+            admin.id,
+            pid,
+            RunKey(purpose=purpose, execution_id=key),
+            freeze=True,
+        )
+    sample = strategy.freeze_watchlist_sample(
+        {"id": pid, "name": pid, "symbols": row["symbols"]},
+        pool_version=row["member_version"],
+        frozen_at=datetime.fromtimestamp(row["frozen_at"], UTC),
+    )
+    snap = {
+        "pool_id": pid,
+        "snapshot_id": sample.pool_version,
+        "as_of": sample.frozen_at,
+        "members": [m.symbol for m in sample.members],
+        "snapshot_sha256": sample.membership_sha256,
+        "source_contract": "watchlist_run_snapshot",
+        "execution_id": "one",
+    }
+    store = strategy.StrategyExperimentStore(tmp_path / "experiments")
+    host.app.state.strategy_experiments_store = store
+    payload = _base_r29_5_payload(sample.model_dump(mode="json"))
+    payload["parameters"]["watchlist_execution_id"] = "one"
+    exp = store.create_run(
+        strategy.AuthorizedPrincipal(subject=admin.id),
+        strategy.FormalExperimentCreateRequest(**payload),
+    )
+    body = {
+        "source_kind": "experiment",
+        "source_run_id": exp["run_id"],
+        "source_version": exp["frozen_version"],
+        "request_id": "exp1",
+        "summary": "sample",
+        "frozen_pool_snapshot": snap,
+    }
+    preview = browser.post(base + "/preview", json=body)
+    assert preview.status_code == 200, preview.text
+    for delta in [
+        {"execution_id": "two"},
+        {"execution_id": "three"},
+        {"execution_id": "absent"},
+        {"members": ["OTHER"]},
+    ]:
+        assert (
+            browser.post(
+                base + "/preview", json=dict(body, frozen_pool_snapshot=dict(snap, **delta))
+            ).status_code
+            == 403
+        )
+    saved = browser.post(base + "/drafts", json=body)
+    assert saved.status_code == 201, saved.text
+    paths = [
+        base + "/drafts?request_id=exp1",
+        "/api/research/report-runs/" + saved.json()["draft_id"] + "/handoff",
+    ]
+    for path in paths:
+        assert browser.get(path).status_code == 200
+    pools.delete_watchlist(pid)
+    for path in paths:
+        assert browser.get(path).status_code == 403
+
+
+def test_handoff_lifecycle(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace as NS
+
+    from app.research_web import report_handoff_bridge as bridge
+
+    async def exercise():
+        now = 0
+        monkeypatch.setattr(bridge, "time", NS(monotonic=lambda: now))
+        actor = NS(id="alice", role="admin")
+        governance = {"must_change_password": False}
+        sessions = {"original": actor}
+        accounts = NS(authenticate=sessions.get, get_user_governance=lambda _: governance)
+        backend = NS(service_only=True, key="first")
+        pool = NS(
+            primary_user_id=actor.id,
+            service_only=True,
+            verify_tenant_key=lambda uid, key: key == backend.key,
+        )
+        gateway = FastAPI()
+        callback, forward = bridge.handlers(accounts, pool, None)
+        gateway.post(bridge.CHECK_PATH)(callback)
+        assert not vars(gateway.state)["_state"]
+        transport = httpx.ASGITransport(app=gateway)
+        path = "/api/research/report-runs/handoffs/drafts"
+        async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as internal:
+
+            async def check(ticket, nonce, *, claim=False, headers=None, binding=None):
+                h = {
+                    bridge.REQUEST_HEADER: ticket,
+                    bridge.GATEWAY_HEADER: backend.key,
+                    "X-RWB-Tenant-User": "alice",
+                }
+                h.update(headers or {})
+                response = await internal.post(
+                    bridge.CHECK_PATH,
+                    headers=h,
+                    json={
+                        "claim": claim,
+                        "challenge": nonce,
+                        "binding": binding or bridge._binding("GET", path, b"", b""),
+                        "snapshot": None,
+                    },
+                )
+                assert response.status_code in (200, 403)
+                return response.status_code == 200
+
+            async def begin(nonce):
+                ready = asyncio.Event()
+                disconnect = asyncio.Event()
+                release = asyncio.Event()
+                outbound = httpx.Request("GET", "http://localhost" + path)
+
+                async def send(req, **kwargs):
+                    assert "original" not in str(req.headers)
+                    ready.set()
+                    await release.wait()
+                    return httpx.Response(200, json={})
+
+                async def receive():
+                    await disconnect.wait()
+                    return {"type": "http.disconnect"}
+
+                task = asyncio.create_task(
+                    forward(
+                        NS(send=send), outbound, NS(receive=receive), "alice", "original", backend
+                    )
+                )
+                await asyncio.wait_for(ready.wait(), 2)
+                ticket = outbound.headers[bridge.REQUEST_HEADER]
+                assert not await check(ticket, nonce, claim=True, binding="different")
+                assert await check(ticket, nonce, claim=True)
+                assert not await check(ticket, nonce, claim=True)
+                return ticket, task, disconnect, release
+
+            a, b = "a" * 43, "b" * 43
+            first, t1, _, release = await begin(a)
+            second, t2, disconnect, _ = await begin(b)
+            assert first != second and await check(first, a) and await check(second, b)
+            assert not await check(first, b) and not await check(second, a)
+            for header in [
+                {"X-RWB-Tenant-User": "other"},
+                {bridge.GATEWAY_HEADER: "wrong"},
+                {"Cookie": "x=1"},
+                {"Origin": "http://localhost"},
+                {"X-Forwarded-For": "127.0.0.1"},
+            ]:
+                assert not await check(first, a, headers=header)
+            for obj, key, value in [
+                (actor, "role", "member"),
+                (actor, "id", "other"),
+                (pool, "primary_user_id", "other"),
+                (pool, "service_only", False),
+                (backend, "service_only", False),
+            ]:
+                old = getattr(obj, key)
+                setattr(obj, key, value)
+                assert not await check(first, a)
+                setattr(obj, key, old)
+            governance["must_change_password"] = True
+            assert not await check(first, a)
+            governance["must_change_password"] = False
+            disconnect.set()
+            with pytest.raises(httpx.RequestError):
+                await t2
+            assert not await check(second, b) and await check(first, a)
+            third, t3, _, _ = await begin(b)
+            t3.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await t3
+            assert not await check(third, b)
+            backend.key = "rotated"
+            assert not await check(first, a) and not await check(
+                first, a, headers={bridge.GATEWAY_HEADER: "first"}
+            )
+            release.set()
+            assert (await t1).status_code == 403
+            fourth, t4, _, finish = await begin(a)
+            sessions.clear()
+            assert not await check(fourth, a)
+            finish.set()
+            assert (await t4).status_code == 403
+            sessions["original"] = actor
+            assert not await check(fourth, a)
+            fifth, t5, _, finish = await begin(a)
+            now = 61
+            assert not await check(fifth, a)
+            finish.set()
+            assert (await t5).status_code == 403
+
+    asyncio.run(exercise())
+
+
+def _assert_handoff_delivery(browser, pool, accounts, client, path, body, monkeypatch):
+    import asyncio
+    from dataclasses import replace
+
+    original = client.send
+    primary = pool.primary_user_id
+    auth = accounts.authenticate
+    governance = accounts.get_user_governance
+    counts = {"started": 0, "finished": 0, "closed": 0}
+    revoked = set()
+    outcomes = {}
+
+    async def start(uid, backend):
+        assert uid == primary and backend.key == uid
+        counts["started"] += 1
+        return "test-ticket"
+
+    async def finish(uid, ticket):
+        assert uid == primary and ticket == "test-ticket"
+        counts["finished"] += 1
+        if mode == "finish":
+            pool.primary_user_id = "other"
+
+    class Late(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            await asyncio.sleep(0)
+            revoked.add(mode)
+            if mode == "primary":
+                pool.primary_user_id = "other"
+            yield b'{"private":"sensitive"}'
+
+        async def aclose(self):
+            counts["closed"] += 1
+
+    async def delayed(req, **kwargs):
+        if mode == "exception":
+            raise ValueError("synthetic send failure")
+        if mode in {"Idempotency-Key", "X-Research-User-Action"}:
+            req.headers[mode] = "changed"
+            return await original(req, **kwargs)
+        response = await original(req, **kwargs)
+        assert response.status_code == 200
+        await response.aclose()
+        return httpx.Response(200, stream=Late(), headers={"content-type": "application/json"})
+
+    with monkeypatch.context() as m:
+        m.setattr(pool, "request_started", start, raising=False)
+        m.setattr(pool, "request_finished", finish, raising=False)
+        m.setattr(client, "send", delayed)
+        m.setattr(
+            accounts,
+            "authenticate",
+            lambda token: replace(auth(token), role="member") if "role" in revoked else auth(token),
+        )
+        m.setattr(
+            accounts,
+            "get_user_governance",
+            lambda uid: (
+                {**governance(uid), "must_change_password": True}
+                if "password" in revoked
+                else governance(uid)
+            ),
+        )
+        m.setattr(
+            pool,
+            "verify_tenant_key",
+            lambda uid, k: uid == k == primary and "rotation" not in revoked,
+        )
+        for mode in (
+            "role",
+            "password",
+            "primary",
+            "rotation",
+            "finish",
+            "ok",
+            "Idempotency-Key",
+            "X-Research-User-Action",
+        ):
+            revoked.clear()
+            try:
+                res = browser.post(path, json=body)
+                outcomes[mode] = (res.status_code, b"sensitive" in res.content)
+            finally:
+                pool.primary_user_id = primary
+        mode = "exception"
+        with pytest.raises(ValueError, match="synthetic send failure"):
+            browser.post(path, json=body)
+        for name in ("Idempotency-Key", "X-Research-User-Action"):
+            assert browser.post(
+                path, json=body, headers=[(name, "a"), (name, "b")]
+            ).status_code in {400, 403}
+        assert counts == {"started": 9, "finished": 9, "closed": 6}
+        assert outcomes.pop("ok") == (200, True)
+        assert all(v == (403, False) for v in outcomes.values()), outcomes
+
+
+def test_handoff_cancel_during_cleanup():
+    import asyncio
+    from types import SimpleNamespace as NS
+
+    from app.research_web import report_handoff_bridge as bridge
+
+    async def exercise(stage):
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        calls = []
+
+        async def pause(name):
+            if name == stage:
+                entered.set()
+                await release.wait()
+
+        async def start(actor, backend):
+            calls.append("start")
+            return "runtime"
+
+        async def finish(actor, ticket):
+            assert actor == "alice" and ticket == "runtime"
+            await pause("finish")
+            calls.append("finish")
+
+        async def receive():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await pause("gather")
+
+        class Delayed(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                await pause("body")
+                yield b"{}"
+
+            async def aclose(self):
+                await pause("close")
+                calls.append("close")
+
+        async def send(req, **kwargs):
+            return httpx.Response(200, stream=Delayed())
+
+        pool = NS(request_started=start, request_finished=finish)
+        _, forward = bridge.handlers(None, pool, None)
+        outbound = httpx.Request(
+            "POST", "http://localhost/api/research/report-runs/handoffs/preview"
+        )
+        task = asyncio.create_task(
+            forward(NS(send=send), outbound, NS(receive=receive), "alice", "session", NS(key="key"))
+        )
+        await asyncio.wait_for(entered.wait(), 2)
+        task.cancel()
+        await asyncio.sleep(0)
+        task.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 2)
+        assert bridge.REQUEST_HEADER not in outbound.headers
+        assert calls == ["start", "close", "finish"]
+
+    for stage in ("body", "gather", "close", "finish"):
+        asyncio.run(exercise(stage))
+
+
+@pytest.mark.parametrize(
+    ("result", "status"),
+    [
+        pytest.param(PermissionError("observation_denied"), 403, id="observation-scope"),
+        pytest.param(PermissionError("impact_scope_denied"), 403, id="impact-scope"),
+        pytest.param(PermissionError("private"), 403, id="impact-revoked"),
+        pytest.param(OSError("private"), 503, id="io"),
+        pytest.param(RuntimeError("private"), 503, id="runtime"),
+        pytest.param(ValueError("private"), 503, id="value"),
+        pytest.param({"environment": "testing"}, 200, id="environment-only"),
+        pytest.param(PermissionError(errno.EACCES, "private"), 503, id="filesystem"),
+    ],
+)
+def test_system_diagnostic_snapshot(result, status):
+    app = FastAPI()
+    app.include_router(router)
+    app.state.data_bridge = LocalDataBridgeBroker()
+    reader = AsyncMock(side_effect=[result])
+    app.state.system_snapshot = reader
+
+    @app.middleware("http")
+    async def session(request, call_next):
+        request.state.user = SimpleNamespace(id="current", role="admin")
+        return await call_next(request)
+
+    with TestClient(app) as client:
+        response = client.get("/api/server/system/diagnostics")
+    reader.assert_awaited_once_with("current")
+    assert response.headers["cache-control"] == "no-store"
+    assert response.status_code == status, response.status_code
+    if status == 200:
+        assert response.json()["facts"]["environment"] == "testing"
+    else:
+        assert response.json() == {
+            "code": "access_denied" if status == 403 else "diagnostics_unavailable"
+        }
+
+
+def test_gateway_system_diagnostics(server):
+    browser, accounts, _, (_, alice, _), forwarded = server
+    url = "/api/server/system/diagnostics"
+    assert browser.get(url).status_code == 401
+    assert login(browser).status_code == 200
+    assert browser.get(url).status_code == 403
+    assert login(browser, "admin", "a safe admin password").status_code == 200
+    assert browser.get(url, headers={"X-RWB-Page-User": alice.id}).status_code == 401
+    assert browser.get(url, params={"rwb_user": alice.id}).status_code == 401
+    result = browser.get(url)
+    assert result.status_code == 200
+    assert "no-store" in result.headers["cache-control"]
+    assert {"environment", "storage", "business"} <= set(result.json()["unknown"])
+    admin_id = accounts.authenticate(browser.cookies["rwb_session"]).id
+    assert browser.get(url, params={"rwb_user": [alice.id, admin_id]}).status_code == 401
+    headers = [("X-RWB-Page-User", admin_id), ("X-RWB-Page-User", alice.id)]
+    assert browser.get(url, headers=headers).status_code == 401
+
+    async def require_change(user_id):
+        accounts.update_user_governance(user_id, must_change_password=True)
+        return {"environment": "production"}
+
+    browser.app.state.system_snapshot = require_change
+    blocked = browser.get(url)
+    assert blocked.status_code == 403 and "production" not in blocked.text
+    browser.app.state.system_snapshot = AsyncMock()
+    assert browser.get(url).status_code == 403
+    browser.app.state.system_snapshot.assert_not_awaited()
+    accounts.update_user_governance(admin_id, must_change_password=False)
+
+    async def revoke_during_snapshot(user_id):
+        accounts.logout(browser.cookies["rwb_session"])
+        return {"environment": "production"}
+
+    browser.app.state.system_snapshot = revoke_during_snapshot
+    denied = browser.get(url)
+    assert denied.status_code == 401 and "production" not in denied.text
+    assert browser.get(url).status_code == 401
+    assert not forwarded
+
+
+URL = "/api/server/system/diagnostics"
+
+
+def test_device_states_require_separate_evidence():
+    trusted = {"grant": "approved", "capable": True, "busy": False, "maintenance": False}
+    changes = [
+        {},
+        {"capable": False},
+        {"busy": True},
+        {},
+        {"maintenance": True},
+        {"grant": "pending"},
+        {"grant": "revoked", "maintenance": True},
+        {"grant": None},
+        {"busy": 1},
+    ]
+    devices = [
+        {"client_id": str(i), "connected": i != 3, "grant": "approved", "capable": True}
+        for i in range(len(changes))
+    ]
+    result = diagnose(
+        {"connected": True, "devices": devices},
+        {"assessments": {str(i): trusted | change for i, change in enumerate(changes)}},
+    )
+    assert [d["state"] for d in result["devices"]] == [
+        "available",
+        "restricted",
+        "busy",
+        "offline",
+        "maintenance",
+        "pending",
+        "revoked",
+        "unknown",
+        "unknown",
+    ]
+    assert diagnose({"devices": devices}, {})["devices"][0]["state"] == "unknown"
+
+
+def test_zones_require_identity_before_reporting_capacity():
+    base = {"free_bytes": 3, "reserve_bytes": 4, "mounted": True, "identity_verified": True}
+    zones = diagnose(
+        {},
+        {
+            "storage": {
+                "cache": base,
+                "warehouse": base | {"mounted": False},
+                "core": base | {"identity_verified": False},
+                "logs": base | {"identity_verified": 1},
+                "backup": base | {"free_bytes": 4},
+            }
+        },
+    )["storage"]
+    assert zones["cache"] == {"state": "low_space", "free_bytes": 3}
+    assert zones["warehouse"] == {"state": "offline", "free_bytes": None}
+    assert zones["core"] == {"state": "mismatch", "free_bytes": None}
+    assert zones["logs"]["state"] == "unknown"
+    assert zones["backup"]["state"] == "verified"
+
+
+def test_explicit_dependencies_only_and_unknown_is_not_failure():
+    result = diagnose(
+        {"connected": False},
+        {
+            "services": {"scheduler": {"ready": False}},
+            "business": {
+                "dataset": {
+                    "state": "delayed",
+                    "count": 36,
+                    "depends_on": ["bridge", "service.connector"],
+                },
+                "report": {"state": "waiting", "depends_on": ["service.scheduler"]},
+                "history": {"state": "accessible", "depends_on": []},
+            },
+        },
+    )
+    assert result["health"] == "attention"
+    assert result["impact"][0] == {
+        "kind": "dataset",
+        "count": 36,
+        "observed": "delayed",
+        "possible_blockers": ["bridge"],
+    }
+    assert result["impact"][1]["possible_blockers"] == ["service.scheduler"]
+    assert result["impact"][2]["possible_blockers"] == []
+    assert "business.dataset" in result["unknown"]
+    assert "business.history" not in result["unknown"]
+
+
+def test_missing_evidence_and_environment():
+    assert diagnose({}, {})["health"] == "unknown"
+    for env in ("testing", "production", "development", "sandbox"):
+        report = diagnose(
+            {"connected": True, "devices": [{"client_id": "a", "connected": True}]},
+            {
+                "environment": env,
+                "assessments": {
+                    "a": {"grant": "approved", "capable": True, "maintenance": False, "busy": False}
+                },
+                "storage": {"core": {"mounted": True, "identity_verified": True}},
+                "services": {"runtime": {"ready": True}, "web": {"ready": True}},
+                "business": {"history": {"state": "accessible", "depends_on": ["storage.core"]}},
+            },
+        )
+        assert report["health"] == "healthy"
+        assert report["facts"]["environment"] == env
+
+
+def test_private_fields_and_malformed_data_never_echo():
+    secret = "private.invalid/path?token=hidden"
+    report = diagnose(
+        {
+            "devices": [
+                None,
+                {
+                    "client_id": secret,
+                    "device_name": secret,
+                    "host_platform": secret,
+                    "disk_free_bytes": True,
+                },
+            ]
+        },
+        {
+            "environment": secret,
+            "storage": {secret: {}, "core": []},
+            "services": {"web": {"ready": "false", "log": secret}},
+            "business": {"report": {"state": secret, "count": False, "depends_on": [[secret]]}},
+        },
+    )
+    assert secret not in json.dumps(report)
+    assert report["impact"][0]["count"] is None
+    assert report["facts"]["service.web"] == "unknown"
+
+
+def test_gateway_scope_and_redaction(monkeypatch):
+    app = FastAPI()
+    broker = LocalDataBridgeBroker()
+    state = broker._state_unlocked("current")
+    stale = _DeviceBridgeState(client_id="private-name", connected=True, last_seen_monotonic=-1000)
+    prune = Mock(side_effect=AssertionError("must not prune"))
+    monkeypatch.setattr(broker, "_prune_expired_unlocked", prune)
+    state.active_personal_client_id = stale.client_id
+    state.devices[stale.client_id] = stale
+    app.state.data_bridge = broker
+    snapshot = AsyncMock(return_value={"environment": "testing"})
+    app.state.system_snapshot = snapshot
+    app.include_router(router)
+
+    @app.middleware("http")
+    async def session(request, call_next):
+        role = request.headers.get("x-test-role")
+        request.state.user = SimpleNamespace(id="current", role=role) if role else None
+        return await call_next(request)
+
+    with asyncio.Runner() as runner, TestClient(app) as client:
+        job = _PendingJob("pending", {"capability": "fixture"}, runner.get_loop().create_future())
+        stale.queue.append(job)
+        before = vars(stale).copy()
+        assert client.get(URL).status_code == 401
+        assert client.get(URL, headers={"x-test-role": "member"}).status_code == 403
+        assert (
+            client.get(URL + "?rwb_user=other", headers={"x-test-role": "admin"}).status_code == 401
+        )
+        snapshot.assert_not_awaited()
+        assert client.post(URL).status_code == 405
+        response = client.get(URL + "?user_id=other", headers={"x-test-role": "admin"})
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        assert "private-name" not in response.text
+        assert response.json()["devices"][0]["state"] == "offline"
+        repeat = client.get(URL, headers={"x-test-role": "admin"})
+        assert repeat.json() == response.json()
+        prune.assert_not_called()
+        assert vars(stale) == before and state.devices[stale.client_id] is stale
+        assert state.active_personal_client_id == stale.client_id
+        assert list(stale.queue) == [job] and not stale.in_flight
+        assert (
+            not job.future.done() and not job.confirmed and job.query == {"capability": "fixture"}
+        )
+        assert set(broker._users) == {"current"}
+        assert snapshot.await_args_list == [call("current"), call("current")]
+        snapshot.side_effect = OSError("private-name")
+        error = client.get(URL, headers={"x-test-role": "admin"})
+        assert error.status_code == 503 and error.json() == {"code": "diagnostics_unavailable"}
+
+
+def test_business_device_link_survives_reordering_and_rejects_ambiguity():
+    device = {"client_id": "private-client", "connected": True}
+    snapshot = {
+        "assessments": {"private-client": {"grant": "revoked"}},
+        "business": {
+            "analysis": {"client_id": "private-client", "state": "waiting", "depends_on": []}
+        },
+    }
+    result = diagnose({"connected": True, "devices": [{}, device]}, snapshot)
+    assert result["impact"][0]["possible_blockers"] == ["device.1"]
+    assert "private-client" not in json.dumps(result)
+    ambiguous = diagnose({"devices": [device, device]}, snapshot)
+    assert ambiguous["impact"][0]["possible_blockers"] == []
+    assert "business.analysis" in ambiguous["unknown"]
+
+
+# Management impact permissions and read-only actions.
+USER = Account("a", "alice", "user", True)
+ADMIN = replace(USER, role="admin")
+
+
+def _impact_source():
+    run = {
+        "id": "r",
+        "research_status": "failed",
+        "failure_code": "report_failed",
+        "report_run_id": "p",
+        "definition_snapshot": {"target": {"id": "w", "kind": "report_workflow", "version": 1}},
+        "delivery_attempts": 0,
+        "summary": "private",
+    }
+    report = {"id": "p", "workflow_id": "w", "version": 1, "status": "failed"}
+    return ImpactSource("a", {"r": run}, {"p": report}, lambda *args: True, lambda key: "Alice")
+
+
+def test_current_scope_and_revocation():
+    data = _impact_source()
+    for account in (replace(USER, enabled=False), replace(ADMIN, id="b"), None):
+        with pytest.raises(PermissionError):
+            management_impact(account, data)
+    permissions = {("a", "run", "r", "read")}
+    data = replace(
+        data, permits=lambda *args: args in permissions, responsible=lambda key: pytest.fail()
+    )
+    for account in (USER, ADMIN):
+        (row,) = management_impact(account, data)["tasks"]
+        assert row["actions"] == [] and row["responsible"] is None and "technical" not in row
+        assert row["reason"] == "unknown"
+    permissions.clear()
+    assert management_impact(ADMIN, data) == {"tasks": []}
+
+
+def test_admin_drill_down_and_no_write():
+    data = _impact_source()
+    before = deepcopy(data)
+    (row,) = management_impact(USER, data)["tasks"]
+    assert row == {
+        "run_id": "r",
+        "stage": "research",
+        "status": "failed",
+        "reason": "report_failed",
+        "responsible": "Alice",
+        "actions": ["view_report", "retry"],
+    }
+    (admin,) = management_impact(ADMIN, data)["tasks"]
+    assert admin.pop("technical") == {"report_link_verified": True, "delivery_attempts": 0}
+    assert admin == row and before == data
+
+
+def test_incomplete_or_unrelated_evidence():
+    for patch in ({"id": "other"}, {"workflow_id": "other"}, {"version": 2}, {"version": True}):
+        data = _impact_source()
+        data.reports["p"].update(patch)
+        (row,) = management_impact(USER, data)["tasks"]
+        assert row["reason"] == "unknown" and row["actions"] == ["retry"]
+    data = _impact_source()
+    data.runs["r"]["failure_code"] = "private"
+    assert management_impact(USER, data)["tasks"][0]["reason"] == "unknown"
+
+
+def test_delivery_not_research_and_no_implicit_retry():
+    data = _impact_source()
+    data.runs["r"].update(
+        research_status="completed",
+        delivery_status="failed",
+        delivery_failure_code="service_stopped",
+    )
+    (row,) = management_impact(USER, data)["tasks"]
+    assert (
+        row["stage"] == "delivery"
+        and row["reason"] == "service_stopped"
+        and "retry" not in row["actions"]
+    )
+    data.runs["r"]["delivery_status"] = "delivered"
+    assert management_impact(USER, data)["tasks"] == []
+
+
+def test_gateway_rechecks_scope_and_permissions():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.research_web.multiuser.system_impact_routes import router
+
+    app = FastAPI()
+    app.include_router(router)
+    account = USER
+    data = _impact_source()
+    calls = []
+
+    @app.middleware("http")
+    async def identify(request, call_next):
+        request.state.user = account
+        return await call_next(request)
+
+    async def read(key):
+        calls.append(key)
+        return data
+
+    url = "/api/server/system/impact"
+    with TestClient(app, headers={"X-RWB-Page-User": "a"}) as client:
+        assert client.get(url).status_code == 503
+        app.state.system_impact_source = read
+        assert client.get(url + "?rwb_user=b&rwb_user=a").status_code == 401
+        assert client.get(url, headers={"X-RWB-Page-User": "b"}).status_code == 401
+        assert calls == []
+        result = client.get(url + "?is_admin=true")
+        assert result.headers["cache-control"] == "no-store" and "technical" not in result.text
+        account = ADMIN
+        assert "technical" in client.get(url).json()["tasks"][0]
+        data = replace(data, permits=lambda *args: False)
+        assert client.get(url).json() == {"tasks": []}
+        data = replace(data, tenant_id="b")
+        assert client.get(url).status_code == 403
+        account = None
+        assert client.get(url).status_code == 401
+        assert calls == ["a"] * 4
+
+
+class TestSystemDevice(SystemDeviceCases):
+    """Recheck device grants when the connection changes."""
+
+
+class TestSystemRecovery(SystemRecoveryCases):
+    """Require current recovery evidence for each protected resource."""
+
+
+class TestSystemVersions(SystemVersionsCases):
+    """Bind scheduled work to the exact approved version."""

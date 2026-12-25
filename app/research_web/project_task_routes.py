@@ -1,7 +1,11 @@
 """Web ownership and gateway-only access to external research tasks."""
 
-from fastapi import APIRouter, Request
+from typing import Literal
 
+from fastapi import APIRouter, Request
+from starlette.concurrency import run_in_threadpool
+
+from .project_plans import Plan, ProjectPlan, verify_experiment
 from .project_tasks import (
     Assignment,
     Identifier,
@@ -35,14 +39,15 @@ def _web(row):
 async def history(request: Request, session_id: Identifier):
     service = request.app.state.research
     async with service.lock:
-        session = ProjectTasks(service).session(session_id)
+        tasks = ProjectTasks(service)
+        session = tasks.session(session_id)
         return {
             "project_id": session.get("project_id", "default"),
             "mode": session["mode"],
             "items": [
                 _web(row)
-                for row in ProjectTasks(service).rows.values()
-                if row["session_id"] == session_id
+                for row in tasks.rows.values()
+                if row["session_id"] == session_id and tasks.can_disclose(row)
             ],
         }
 
@@ -116,3 +121,21 @@ async def manual_result(request: Request, key: Identifier, body: ManualResult):
     service = request.app.state.research
     async with service.lock:
         return ProjectTasks(service).manual_result(key, body)
+
+
+def _plan(request, mode, project_id):
+    return ProjectPlan(
+        request.app.state.research, mode, project_id, lambda ref: verify_experiment(request, ref)
+    )
+
+
+@router.get("/projects/{project_id}/plan")
+async def resume(request: Request, project_id: str, mode: Literal["claw", "fingpt"]):
+    async with request.app.state.research.lock:
+        return await run_in_threadpool(_plan(request, mode, project_id).read)
+
+
+@router.put("/projects/{project_id}/plan")
+async def save_plan(request: Request, project_id: str, mode: Literal["claw", "fingpt"], body: Plan):
+    async with request.app.state.research.lock:
+        return await run_in_threadpool(_plan(request, mode, project_id).save, body)

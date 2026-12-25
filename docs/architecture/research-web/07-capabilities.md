@@ -1,5 +1,9 @@
 # 能力包、版本与原生调用
 
+只获章节或单文件授权的工具不能扫描整期引用。读取报告正文的权限不包含查看引用原件的权限。报告工具应通过专用接口核对来源，来源服务缺失时不得根据请求中的所有者或历史授权放行。
+
+数据依赖预检忽略未实现的绑定。同源记录合并前逐条核对五项就绪字段的布尔类型，整数 0 和 1 均不接受。任一记录无效、来源状态冲突或数据集声明格式错误时，该绑定不能证明就绪。调用前仍需核验实际访问权限。
+
 外部委托只交付目标、时点、成果要求及勾选文件。文件内容不能授予技能或工具权限。
 
 工具清单按工具 ID 读取映射，条目缺失或格式错误时使用空元数据。远程 MCP 计划不能作为受管离线 Python 目标。场景包继续校验持仓与风险分析的证券范围。
@@ -315,6 +319,8 @@ Claw 首页直接展示同一目录中的已启用 Workflow（含自建），Fin
 
 ## 具体报告 Workflow
 
+[定稿更正影响判定](../../research-web-report-correction-scope.md) 提供 `hit`、`excluded`、`unknown` 三态。仅完整排除可进入后续授权检查，函数本身不执行放行或发送。
+
 华安ETF周报可显式准备`huaan-etf-weekly-v1`生产合同继任版本：保留模板和业务口径，以私有
 DataHub同源API候选、冻结事实、原DSH研究和Host质量门完成原版式交付。首期仅附接主管理员可用，
 每周五15:30开始，数据最多落后各市场一个已结束交易日；其他租户profile保持拒绝。
@@ -333,6 +339,8 @@ Claw 首页和能力中心 Workflow 页从 `GET /api/research/report-workflows` 
 MCP 市场、MCP Runtime 与 Automation 默认启用后仍是 Tool/Workflow 内的独立二级入口，不与 Skill、Tool、Workflow、数据四类卡片混排。默认启用不会自动安装、授权、迁移旧日程或发送研究。
 
 ## 设置闭环阶段3：当前能力范围
+
+同一数据要求有多个候选来源时，任一来源完整满足即可。都未满足时依次报告待探测、语义待核实、状态未知、语义不等价或无可用依赖。来源状态冲突和非列表数据集不作为可用证据。
 
 Metadata增加严格data_requirements：能力/dataset、硬/可选、频率、复权、历史时点、单位/币种及省略章节。仅fund-evaluation（公开NAV有限评价）、industry-research（公开快讯+可选财务）、chanlun（Wind前复权日线+独立比较回执）声明本轮合同；精确原始builtin才发布继任版本，保留历史/自定义草稿，chanlun新版本仍disabled待独立证据。旧数据依赖声明不足保留unverified，不推断注册工具代表专业数据可用。
 
@@ -404,7 +412,11 @@ WeKnora 只读客户端发现既有四项工具，当前授权所选材料决定
 
 `list_skills` 与 `get_skill_guide` 共用账户内能力目录。既有 `id` 在同一账户内标识一项能力，`version` 为当前发布版本，`source` 保留登记来源。跨分类只返回一次。`catalog_visibility=public` 仍要求账户读取范围、启用、已发布和适用的插件批准。插件批准必须同时匹配包、能力 ID 和当前发布版本，旧批准不能覆盖重发版本。插件变更未完成或仅有草稿绑定时不外显。重新启用时，首次发布失败的草稿须与批准包生成的规范化内容一致。差异项保留草稿并提示 `plugin_draft_changed`，其他独立组件仍可启用。外部读取也逐项核对已发布快照与归档，防止历史错误绑定复用批准。内部方法、工作流、未批准插件及停用项不开放。发布不确定时停止读取。管理接口默认行为保持不变。
 
+组合多项技能时，可把各自 `list_skills` 返回的 `version` 作为 `get_skill_guide` 的 `expected_version`（正整数）。省略时仍读取当前发布版。账户范围不足返回 `access_denied`，不再公开或失去插件批准返回 `skill_not_found`。仅在技能仍可见时比较版本，漂移返回 `skill_version_conflict`，不返回正文或参考资料。客户端应重新列出技能并复核组合，接口不提供历史版本下载或多技能原子快照。
+
 `query` 可用普通关键词，也可用空格连接多个条件，例如 `chain:算力链 task:资本开支` 或 `industry:801010.SI method:行业周期`。`domain` 取研究院分部和组名，`object` 取原分类，`industry` 取申万一级名称与代码，`chain` 取已标注链条，`method` 取方法名称或行业周期共用框架，`task` 取场景。未登记维度留空。旧 `scope` 和 `institute_group` 筛选继续生效。大目录优先按条件发现，响应仍受 MCP 传输上限约束。
+
+例如，`tool:search_announcements readiness:unavailable` 查找声明该工具且当前不可用的技能。`package:demo-pkg` 按 Python 分发包名匹配 `Demo_Pkg>=1.2`，忽略版本约束。`data:financials dataset:annual` 要求同一条数据声明同时匹配能力与数据集。各条件同时生效，标识符和状态忽略大小写并按完整值匹配，空值不命中。旧目录未提供就绪信息时按 `readiness:unverified` 查询。
 
 `required_tools`、`dependencies`、`data_requirements` 是声明。`readiness` 汇总本机工具登记、Python 包版本、数据预检和已知运行绑定阻断，缺项见 `missing`。允许阅读不代表已授权执行，也不证明外部客户端具备依赖。指南只读发布版正文和参考索引，`include_references=true` 附带可解码的 UTF-8 参考正文。二进制只列路径，超出传输上限报错。RWB 不安装依赖、不读取个人 Skill 目录、不代替外部 Harness 选择和运行方法。
 

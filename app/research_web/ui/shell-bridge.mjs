@@ -6,6 +6,7 @@ import {
   recentNavigationSessions,
 } from './conversation-navigation.mjs';
 import { isRunning, sessionHash } from './core.mjs';
+import { buildGroupedComposerModelOptions, buildHarnessPickerData } from './fingpt-harness-client.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { moduleKey, moduleTitle, secondaryEntries } from './module-navigation.mjs';
 import { researchSessionPage } from './qa-navigation.mjs';
@@ -410,26 +411,63 @@ export function sidebarModel({
 
 export function contextPanelModel({
   detail,
+  terminalEntry = false,
   selectedTab = 'activity',
+  onTabFallback,
   mobileOpen = false,
   selectedPreview = null,
   busy = false,
   workflow = null,
   researchStage = null,
 } = {}) {
-  if (!detail) return null;
-  const panelHtml = ['plan', 'evidence', 'notes', 'report'].includes(selectedTab)
+  if (!detail) return terminalEntry ? {
+    mobileOpen: Boolean(mobileOpen), badgeLabel: 'FINGPT', terminalTabs: ['references'],
+    selectedTab: 'references', panelHtml: '', showLauncher: selectedTab === null,
+  } : null;
+  const delivery = detail.delivery;
+  const skipDelivery = detail.fingpt_terminal && (delivery?.status === 'not_required' ||
+    (delivery?.status === 'verification_failed' && detail.status === 'failed')) &&
+    !delivery.required_formats?.length && !delivery.files?.length && !detail.files?.length;
+  const report = detail.research_report;
+  const reportIssues = [...asArray(report?.issues), ...asArray(detail.research_quality?.issues)];
+  const hasReport = report?.sections?.length || report?.presentation?.length || detail.research_report_versions?.length ||
+    reportIssues.some(issue => issue !== 'report_missing') || detail.research_quality?.status === 'invalid';
+  const hasActivity = detail.activities?.length || detail.subagents?.length || workflow || detail.capability ||
+    (delivery && !skipDelivery);
+  const hasWorkNotes = detail.fingpt_terminal && asArray(detail.qa_events).some(event =>
+    event?.event === 'update' && (['work_note', 'sub_question_done'].includes(event.data?.id) ||
+      (['plans', 'sub_question_list'].includes(event.data?.id) && asArray(event.data.content).length)));
+  const terminalTabs = detail.fingpt_terminal ? [
+    'references',
+    ...(hasWorkNotes ? ['workNotes'] : []),
+    ...(hasActivity ? ['activity'] : []),
+    ...(['available','invalid'].includes(detail.research_plan?.status) || detail.plan || detail.plan_error ? ['plan'] : []),
+    ...(detail.research_sources?.length ? ['evidence'] : []),
+    ...(report?.notes?.length ? ['notes'] : []),
+    ...(hasReport ? ['report'] : []),
+    ...(detail.datasets?.length ? ['datasets'] : []),
+    ...(detail.files?.length || delivery?.required_formats?.length || delivery?.files?.length ? ['files'] : []),
+  ] : undefined;
+  const showLauncher = Boolean(terminalTabs && selectedTab === null);
+  if (showLauncher) selectedTab = 'references';
+  if (terminalTabs && !terminalTabs.includes(selectedTab)) {
+    selectedTab = 'references';
+    onTabFallback?.(selectedTab);
+  }
+  const panelHtml = ['references', 'workNotes'].includes(selectedTab) ? '' : ['plan', 'evidence', 'notes', 'report'].includes(selectedTab)
     ? renderResearchPanel(detail, selectedTab, researchStage)
     : selectedTab === 'datasets'
-      ? renderDatasets(detail?.id, detail?.datasets) ||
+      ? renderDatasets(detail?.id, detail?.datasets, { compact: Boolean(terminalTabs) }) ||
         '<p class="muted small context-empty">本会话暂无研究资料。</p>'
       : selectedTab === 'files'
-        ? `<section class="context-section"><div class="section-heading"><h3>文件</h3>${detail ? `<button class="text-button" data-refresh-files ${busy ? 'disabled' : ''}>刷新</button>` : ''}</div>${renderFiles(detail?.files || [], selectedPreview, { blockReportExports: detail.research_quality?.status === 'invalid' })}</section>`
-        : `${renderLockedWorkflowSummary(detail)}${renderDelivery(detail?.delivery)}${renderWorkflowPlan(workflow || detail.capability)}${renderActivities(detail)}`;
+        ? `<section class="context-section"><div class="section-heading"><h3>${terminalTabs ? `会话文件 <span class="count">${detail.files?.length || 0}</span>` : '文件'}</h3>${detail ? `<button class="text-button" data-refresh-files ${busy ? 'disabled' : ''}>刷新</button>` : ''}</div>${renderFiles(detail?.files || [], selectedPreview, { compact: Boolean(terminalTabs), blockReportExports: detail.research_quality?.status === 'invalid' })}</section>`
+        : `${renderLockedWorkflowSummary(detail)}${skipDelivery ? '' : renderDelivery(delivery)}${renderWorkflowPlan(workflow || detail.capability)}${renderActivities(detail)}`;
   const badgeLabel = SESSION_BADGE_LABELS[researchSessionPage(detail)] || 'FINGPT';
   return {
     mobileOpen: Boolean(mobileOpen),
     badgeLabel,
+    terminalTabs,
+    ...(showLauncher ? { showLauncher } : {}),
     selectedTab,
     panelHtml,
   };
@@ -474,6 +512,7 @@ export function workspaceNoticesModel({ error = '', visibleErrors = [], success 
 }
 
 export function fingptWorkspaceModel({
+  terminal = undefined,
   page = 'fingpt',
   accountNamespace = 'single-user',
   route = {},
@@ -508,7 +547,7 @@ export function fingptWorkspaceModel({
   onRemoveAttachment = undefined,
   onConfirmSpecialist = undefined,
 } = {}) {
-  const sessionId = safeText(detail?.id || state.activeSessionId || '');
+  const sessionId = safeText(detail?.id || route?.sessionId || state.route?.sessionId || state.activeSessionId || '');
   const sessionTitle = safeText(detail?.title || state.activeSessionTitle || '');
   const rawSessions = asArray(catalog?.sessions).length ? asArray(catalog.sessions) : asArray(state.sessions);
   const sessions = rawSessions.map((s) => ({
@@ -584,34 +623,11 @@ export function fingptWorkspaceModel({
     };
   });
 
-  const rawModelInput = asArray(catalog?.models).length ? asArray(catalog.models) : asArray(state.models);
-  const modelOptions = [];
-  for (const entry of rawModelInput) {
-    if (entry && typeof entry === 'object' && Array.isArray(entry.models)) {
-      for (const m of entry.models) {
-        const modelId = safeText(typeof m === 'string' ? m : m?.id || m?.name || m?.value);
-        if (!modelId) continue;
-        modelOptions.push({
-          value: JSON.stringify({ provider: entry.provider || 'default', model: modelId }),
-          label: safeText(typeof m === 'string' ? m : m?.name || m?.label || modelId),
-          disabled: Boolean(m?.disabled),
-        });
-      }
-    } else if (entry) {
-      modelOptions.push({
-        value: safeText(typeof entry === 'string' ? entry : entry?.id || entry?.value || entry?.name),
-        label: safeText(typeof entry === 'string' ? entry : entry?.label || entry?.name || entry?.id),
-        disabled: Boolean(entry?.disabled),
-      });
-    }
-  }
   const activeRuntimeModel = safeText(catalog?.runtime?.model || state.model || '');
-  const matchedModelOption = modelOptions.find(
-    (opt) => opt.value === activeRuntimeModel || opt.label === activeRuntimeModel || opt.value.includes(`"model":"${activeRuntimeModel}"`),
-  );
-  if (!modelOptions.length) {
-    modelOptions.push({ value: activeRuntimeModel || 'default', label: activeRuntimeModel || '默认模型' });
-  }
+  const groupedModels = buildGroupedComposerModelOptions({ catalog, state, detail, page });
+  const modelOptions = groupedModels.modelOptions;
+  const resolvedModelValue = groupedModels.model;
+  const harnessPickerData = buildHarnessPickerData({ catalog, state, detail, page, modelOptions });
 
   const resolvedQuickSkills = asArray(quickSkills).length
     ? asArray(quickSkills)
@@ -754,6 +770,7 @@ export function fingptWorkspaceModel({
     accountNamespace: safeText(accountNamespace || 'single-user'),
     routeHash: safeText(route?.raw || ''),
     title: pageTitle,
+    terminal,
     subtitle: safeText(state.sessionSubtitle || ''),
     notices,
     sessionId,
@@ -767,7 +784,7 @@ export function fingptWorkspaceModel({
     messages,
     streaming,
     busy: Boolean(state.busy || state.stopping),
-    loading: Boolean(state.loading || state.loadingSession),
+    loading: Boolean(state.loading || state.loadingSession || (sessionId && detail?.id !== sessionId && !state.sessionError)),
     error: state.sessionError
       ? safeText(state.sessionError)
       : route?.sessionId && !detail && !state.loading
@@ -775,8 +792,11 @@ export function fingptWorkspaceModel({
         : null,
     draft: safeText(state.draft || ''),
     composerKey: safeText(accountNamespace || 'single-user'),
-    model: safeText(matchedModelOption?.value || modelOptions[0]?.value || 'default'),
+    model: safeText(resolvedModelValue || modelOptions[0]?.value || 'default'),
     modelOptions,
+    sessionFamily: groupedModels.sessionFamily,
+    harnessesAllowed: groupedModels.harnessesAllowed,
+    harnessPickerData,
     researchDepth: resolvedResearchMode,
     researchDepthOptions,
     researchAsOf: safeText(state.researchAsOf || ''),

@@ -203,6 +203,16 @@ class StorageQuotaTracker:
             self._cache[user_id] = (time.monotonic() + self._ttl, total, target)
         return total
 
+    def cached_usage_estimate(self, user_id: str, pool: Any) -> int | None:
+        """Never scan on a miss. A failed measurement can also produce zero."""
+        target = resolve_user_storage_dir(pool, user_id)
+        with self._lock:
+            cached = self._cache.get(user_id)
+            if target is None or cached is None or cached[2] != target:
+                return None
+            expires, size, _ = cached
+            return size if time.monotonic() < expires and size > 0 else None
+
     def get_used_bytes(self, user_id: str, pool: Any, *, use_cache: bool = True) -> int:
         target = resolve_user_storage_dir(pool, user_id)
         with self._lock:

@@ -1,8 +1,12 @@
 # Research Workbench 架构总览
 
-## 项目访问复核与滚动 ROE 回放（2026-12-23）
+## 项目访问、研究实验与报告交接
 
-项目聚合和附件转引复用会话访问检查，Harness 在租户后端就绪后复查委托令牌，工作流准入覆盖绑定技能。Analytics 复用 `core.roe_history.calculate_roe` 计算合并报表滚动 ROE，冻结已授权的选版输入和实现摘要供同范围回放。调用方负责选版和每次回放授权。
+项目聚合与附件转引复查会话权限，Harness 复核委托令牌，工作流准入覆盖绑定技能；Analytics 复用 `core.roe_history.calculate_roe` 冻结选版输入供同范围滚动 ROE 回放。指标目录校验单位，策略锁定实验，报告交接经回环复核主管理员与观察池，账号观测只读；见[接口清单](architecture/research-web/04-api.md)。
+
+## 跟踪异常、情报主张与日程证据
+
+[管理中心](research-web-system-impact.md)由网关读运行中个人租户并仅投影授权字段，技术诊断独立加载。[主张写入](../app/research_web/logic/discovery-claims.md)持写锁先写 Logic SQLite 再关联 Discovery 待办，中断可经权限与版本复核补写；[日程](research-web-datahub.md)区分采集与解析时间，均不证明已发布。
 
 ## 策略模块四席位重构 Phase 1A/2/3（2026-12-22）
 

@@ -37,6 +37,72 @@ def test_independent_projects_membership_moves_and_legacy_key(research):
     assert error.value.code == "reference_project_mismatch"
 
 
+@pytest.mark.parametrize("operation", ["get", "pin", "move"])
+@pytest.mark.parametrize("mode", ["claw", "fingpt"])
+def test_revoked_session_navigation_and_move(research, mode, operation):
+    import asyncio
+    import hashlib
+    import json
+    from uuid import uuid4
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.research_web.claw_routes import router
+
+    store = research.store
+    research.service_only = False
+    research.lock = asyncio.Lock()
+    notifications = []
+    research.notify = lambda: notifications.append(True)
+    destination = ClawProjects(research, mode).create("目标")["id"]
+    sid = store.create(mode, "受限研究")["id"]
+    other = store.create(mode, "公开研究")["id"]
+    handoff = str(uuid4())
+    context = {"source_scope": ["uploads"], "references": [], "scenario": {"contract": {}}}
+    raw = json.dumps({"context": context}).encode()
+    path = store.directory(sid) / "inputs" / "context.json"
+    path.write_bytes(raw)
+    store.session(sid).update(scenario_handoff_id=handoff, source_scope=["uploads"])
+    store.data["handoffs"][handoff] = {
+        "state": "prepared",
+        "session_id": sid,
+        "scenario_context": context,
+        "copied": [],
+        "context_file": {"path": "inputs/context.json", "sha256": hashlib.sha256(raw).hexdigest()},
+    }
+    pins = [{"kind": "session", "id": key} for key in (sid, other)]
+    nav = Navigation(research, mode)
+    assert nav.update(revision=0, pinned=pins, project_order=[])["pinned"] == pins
+    store.session(sid)["source_scope"] = []
+    store.save()
+    before = copy.deepcopy(store.data)
+    disk = store.index.read_bytes()
+    app = FastAPI()
+    app.state.research = research
+    app.include_router(router)
+    url = f"/api/research/navigation/{mode}"
+    with TestClient(app) as client:
+        if operation == "get":
+            assert client.get(url).json()["pinned"] == pins[1:]
+        elif operation == "pin":
+            with pytest.raises(StoreError) as error:
+                client.patch(url, json={"revision": 1, "pinned": pins, "project_order": []})
+            assert error.value.code == "invalid_navigation"
+        else:
+            with pytest.raises(StoreError) as error:
+                client.put(
+                    f"/api/research/sessions/{sid}/project", json={"project_id": destination}
+                )
+            assert error.value.code == "scenario_scope_changed"
+    assert not notifications
+    assert store.data == before and store.index.read_bytes() == disk
+    assert path.read_bytes() == raw
+    store.session(sid)["source_scope"] = ["uploads"]
+    assert nav.get()["pinned"] == pins
+    assert ClawProjects(research, mode).move(sid, destination)["project_id"] == destination
+
+
 def test_navigation_persistence_mode_isolation_and_reorder(research):
     nav = Navigation(research, "fingpt")
     session = research.store.create("fingpt", "研究")

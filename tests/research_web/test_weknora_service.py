@@ -245,7 +245,15 @@ async def test_freeze_survives_upstream_deletion_and_is_idempotent(knowledge):
     scope = await service.create_scope(approved())
     body = models.Freeze(scope_id=scope["id"], chunks={"d1": ["c1"]})
     evidence = await service.freeze(body)
-    assert (await service.freeze(body))["id"] == evidence["id"]
+    assert evidence["historical_eligible"] is False
+    manifest = (
+        service.store.root / "knowledge-backend" / "evidence" / evidence["id"] / "manifest.json"
+    )
+    original = manifest.read_bytes()
+    assert b'"historical_eligible"' not in original
+    assert hashlib.sha256(original).hexdigest() == evidence["id"]
+    assert await service.freeze(body) == evidence
+    assert manifest.read_bytes() == original
     upstream.active = False
     restored = KnowledgeStore(service.store.root)
     assert (
@@ -347,3 +355,200 @@ async def test_failed_old_credential_retirement_is_explicit_and_recoverable(know
     assert status["configured"] is True
     assert status["credential_cleanup_pending"] is True
     assert service.store.binding()["retained_credentials"] == [old_ref]
+
+
+@pytest.fixture
+async def team(knowledge):
+    from app.research_web.knowledge_backend.service import KnowledgeTeamItems
+
+    service, upstream, _ = knowledge
+    scope = await service.create_scope(approved())
+    frozen = await service.freeze(models.Freeze(scope_id=scope["id"], chunks={"d1": ["c1"]}))
+    source = {
+        k: frozen["documents"][0][k] for k in ("document_id", "kb_id", "sha256", "chunks_sha256")
+    }
+    request = {"actor_id": "alice", "team_id": "research", "project_id": "weekly"}
+    item = {
+        "team_id": "research",
+        "project_id": "weekly",
+        "kind": "knowledge_evidence",
+        "object_id": "report-ref",
+        "version": frozen["id"],
+        "author_id": "alice",
+        "owner_id": "alice",
+        "visibility": "team",
+        "sources": [source],
+    }
+    index = dict(
+        **request, origin=service.origin, workspace_id="101", user_id="user-a", items=[item]
+    )
+
+    def lookup(**query):
+        assert query == request
+        return index
+
+    adapter = KnowledgeTeamItems(service, lookup)
+    return adapter, request, index, upstream
+
+
+@pytest.mark.asyncio
+async def test_team_handoff_keeps_original_credit_and_never_lists_private_data(
+    team, monkeypatch, tmp_path
+):
+    adapter, request, index, upstream = team
+    service = adapter.service
+    item = index["items"][0]
+    expected = {k: v for k, v in item.items() if k not in ("sources", "visibility")}
+    original = service.store.read("evidence", item["version"])
+    assert await adapter.list_team_items(**request) == [expected]
+    reader = Upstream()
+    reader.user = "user-b"
+    adapter.service = KnowledgeService(
+        Store(tmp_path / "owner-b"),
+        credentials=Credentials(),
+        client_factory=reader.factory,
+        origin=service.origin,
+    )
+    await adapter.service.bind("user-jwt-b", "101")
+    upstream.active = False
+    monkeypatch.setattr(
+        adapter.service.store, "records", lambda *_: pytest.fail("private enumeration")
+    )
+    monkeypatch.setattr(adapter.service.store, "read", lambda *_: pytest.fail("private read"))
+    request["actor_id"] = index["actor_id"] = "bob"
+    index["user_id"] = reader.user
+    item["owner_id"] = None
+    assert await adapter.list_team_items(**request) == [{**expected, "owner_id": None}]
+    item["owner_id"] = "bob"
+    assert await adapter.list_team_items(**request) == [{**expected, "owner_id": "bob"}]
+    assert service.store.read("evidence", item["version"]) == original
+    assert original["user_id"] == "user-a"
+    index["items"] = []
+    assert await adapter.list_team_items(**request) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "field", ["actor_id", "team_id", "project_id", "origin", "user_id", "workspace_id"]
+)
+async def test_team_rejects_unrelated_binding(team, field):
+    adapter, request, index, upstream = team
+    index[field] = "someone-else"
+    upstream.calls.clear()
+    with pytest.raises(StoreError) as error:
+        await adapter.list_team_items(**request)
+    assert error.value.status == 403 and upstream.calls == ["identity"]
+
+
+@pytest.mark.asyncio
+async def test_team_missing_or_invalid_index_is_not_an_empty_inventory(team):
+    adapter, request, index, _ = team
+
+    def unavailable(**query):
+        raise RuntimeError("private summary")
+
+    for provider in [
+        None,
+        unavailable,
+        lambda **kwargs: None,
+        lambda **kwargs: {
+            **index,
+            "items": [{"visibility": "private", "title": "private summary"}],
+        },
+    ]:
+        adapter.index = provider
+        with pytest.raises(StoreError) as error:
+            await adapter.list_team_items(**request)
+        assert error.value.status == 503 and "private summary" not in str(error.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "loss",
+    [
+        "account",
+        "library",
+        "project",
+        "document",
+        "download",
+        "version",
+        "mid_download",
+        "mid_version",
+        "mid_chunks",
+    ],
+)
+async def test_team_revocation_before_or_during_read(team, loss, monkeypatch):
+    adapter, request, index, upstream = team
+    baseline = await adapter.list_team_items(**request)
+    assert len(baseline) == 1
+    chunks = upstream.chunks
+    document = upstream.document
+
+    async def disabled(identifier):
+        return {**await document(identifier), "enable_status": "disabled", "title": "private title"}
+
+    async def revoked():
+        return []
+
+    async def read(identifier):
+        result = await chunks(identifier)
+        if loss == "mid_download":
+            upstream.download_allowed = False
+        elif loss == "mid_version":
+            upstream.original_bytes = b"replacement"
+        elif loss == "mid_chunks":
+            upstream.hit["content"] = "private replacement"
+        elif loss == "account":
+            upstream.active = False
+        elif loss == "library":
+            monkeypatch.setattr(upstream, "knowledge_bases", revoked)
+        elif loss == "project":
+            index["items"].clear()
+        elif loss == "document":
+            monkeypatch.setattr(upstream, "document", disabled)
+        return result
+
+    monkeypatch.setattr(upstream, "chunks", read)
+    if loss == "download":
+        upstream.download_allowed = False
+    if loss == "version":
+        upstream.original_bytes = b"replacement"
+    if loss in ("account", "project"):
+        with pytest.raises(StoreError) as error:
+            await adapter.list_team_items(**request)
+        assert error.value.status == (403 if loss == "account" else 409)
+        assert all(
+            s not in str(error.value)
+            for s in ["Source", "A cited paragraph", "private summary", "report-ref"]
+        )
+    else:
+        assert await adapter.list_team_items(**request) == []
+        assert await adapter.list_team_items(**request) == []
+
+
+@pytest.mark.asyncio
+async def test_team_rechecks_earlier_item_after_last_read(team, monkeypatch):
+    from app.research_web.knowledge_backend.service import chunk_fingerprint
+
+    adapter, request, index, upstream = team
+    second = copy.deepcopy(index["items"][0])
+    second["object_id"] = "second"
+    hit = {**upstream.hit, "document_id": "d2"}
+    second["sources"][0].update(document_id="d2", chunks_sha256=chunk_fingerprint([hit]))
+    index["items"].append(second)
+    document = upstream.document
+
+    async def changed(identifier):
+        if identifier == "d1":
+            raise StoreError("private title", "weknora_scope_denied", 403)
+        return await document(identifier)
+
+    async def chunks(identifier):
+        if identifier == "d2":
+            monkeypatch.setattr(upstream, "document", changed)
+            return [hit]
+        return [upstream.hit]
+
+    monkeypatch.setattr(upstream, "chunks", chunks)
+    result = await adapter.list_team_items(**request)
+    assert [item["object_id"] for item in result] == ["second"]

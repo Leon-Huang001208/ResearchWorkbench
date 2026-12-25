@@ -1,11 +1,14 @@
 /* Shared presentation metadata; routes and permissions remain authoritative. */
 export const PRIMARY_NAVIGATION = [
+  { page: 'fingpt', glyph: 'chat', title: '问答', name: 'FinGPT', href: '#/fingpt?view=ask' },
   { page: 'market', glyph: 'globe', title: '市场', href: '#/market' },
   { page: 'assets', glyph: 'candles', title: '资产', href: '#/assets' },
   { page: 'intel', glyph: 'radar', title: '情报', href: '#/intel/discovery' },
   { page: 'frameworks', glyph: 'network', title: '逻辑', href: '#/frameworks' },
   { page: 'simulation', glyph: 'flask', title: '策略', href: '#/simulation/macro' },
   { page: 'reports', glyph: 'document', title: '报告', href: '#/reports' },
+  { page: 'delivery', glyph: 'archive', title: '成果', href: '#/delivery' },
+  { page: 'topics', glyph: 'layers', title: '专题', href: '#/topics' },
   { page: 'skills', glyph: 'grid', title: '能力', href: '#/skills' },
 ];
 
@@ -32,6 +35,13 @@ export const settingsSections = Object.freeze([
 
 export const intelTabs = [
   ['timeline', '财经日历'],
+];
+
+export const intelPrimaryTabs = [
+  ['discovery', '实时资讯', '#/intel/discovery'],
+  ['search', '研究洞察', '#/intel/search'],
+  ['chain', '产业图谱', '#/intel/chain'],
+  ['timeline', '财经日历', '#/intel/timeline'],
 ];
 
 export const assetTabs = [
@@ -63,4 +73,9 @@ export const simulationTabs = [
   ['cockpit', '框架与轮动', '#/simulation/cockpit'],
   ['journal', '持仓与风控', '#/simulation/journal'],
   ['etf', 'ETF 组合模拟', '#/simulation/etf'],
+  ['methods', '方法论', '#/simulation/methods'],
+];
+
+export const topicsTabs = [
+  ['embeds', '研究看板', '#/topics'],
 ];

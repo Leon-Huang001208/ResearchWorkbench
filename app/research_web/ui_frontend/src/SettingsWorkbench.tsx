@@ -22,12 +22,14 @@ import {
   type BridgeStatusData,
 } from './AccountHistoryWorkspace';
 import { LocalBridgeReportsDirCard, LocalBridgeStatusBar } from './LocalBridgeStatusBar';
+import { SystemWorkspace } from './SystemWorkspace';
 import { OperationsWorkspace } from './OperationsWorkspace';
 import { ProgressWorkspace } from './ProgressWorkspace';
 import { UsersManagementTab } from './UsersManagementTab';
 import { SecurityAuditTab } from './SecurityAuditTab';
 import { PluginsSettingsTab } from './PluginsSettingsTab';
 import { ExternalAgentsManager } from './ReportExternalAgentsModal';
+import { ExternalHarnessesSettings } from './ExternalHarnessesSettings';
 import type {
   AccountGovernancePermissions,
   OperationsWorkspaceProps,
@@ -50,6 +52,7 @@ export type SettingsSectionId =
   | 'channels'
   | 'hot'
   | 'docs'
+  | 'system'
   | 'operations'
   | 'plugins'
   | 'progress'
@@ -62,6 +65,7 @@ export interface SettingsSectionMeta {
   icon?: string;
   eyebrow: string;
   description: string;
+  accountOnly?: boolean;
   adminOnly?: boolean;
   refreshable?: boolean;
 }
@@ -202,6 +206,7 @@ export interface SettingsWorkbenchProps {
   section: SettingsSectionId;
   sections: SettingsSectionMeta[];
   account: {
+    id?: string;
     username?: string;
     role?: string;
     primary?: boolean;
@@ -8880,7 +8885,7 @@ export function SettingsWorkbench({
   progressProps,
 }: SettingsWorkbenchProps) {
   const visibleSections = sections.filter(
-    (item) => item.id !== 'docs' && (!item.adminOnly || account?.role === 'admin'),
+    (item) => item.id !== 'docs' && (!item.accountOnly || account?.id) && (!item.adminOnly || account?.role === 'admin'),
   );
   const normalizedSection = section === 'docs' ? 'general' : section;
   const isAccountSection = normalizedSection === 'account' && Boolean(account);
@@ -9027,6 +9032,7 @@ export function SettingsWorkbench({
     general: '默认首页 应用内通知 删除前确认 工作台 偏好 授权 home notice',
     appearance: '主题 浅色 深色 暗黑 跟随系统 预设 玫瑰 鸢尾 森林 海洋 暖橙 磨砂 玻璃 透明度 对比度 字体 等宽数字 涨跌配色 红涨绿跌 theme dark light font contrast',
     chart: 'k线 图表 副图 技术指标 macd kdj rsi boll ma ema wr cci atr obv 筹码分布 方案 预设 candle indicator chip',
+    system: '业务影响 受影响任务 故障 责任人 跟踪 交付 system',
     users: '用户 账号 成员 权限 令牌 邮箱 批量 导入 强退 删除 租户 users',
     security: '安全 审计 封禁 ip 解封 锁定 登录 失败 限流 扫描 调用 排行 audit security',
     data: '数据源 wind 万得 天软 tinysoft 同花顺 ifind 华安 国金 道乐 tikhub 中金 中国证券网 上海证券报 cnstock 公开来源 akshare 东财 新浪 腾讯 宏观 央行 行情 基金 商品 api key',
@@ -9262,7 +9268,7 @@ export function SettingsWorkbench({
 
           <div className="rwb-sp-settings-scroll" ref={scrollContainerRef}>
             <div className="rwb-sp-settings-content">
-              {activeMeta?.description && !['appearance', 'general', 'account', 'users', 'security', 'data', 'knowledge', 'channels', 'chart', 'local', 'hot', 'model', 'operations', 'plugins', 'progress', 'legacy'].includes(activeId) ? (
+              {activeMeta?.description && !['appearance', 'general', 'account', 'users', 'security', 'data', 'knowledge', 'channels', 'chart', 'local', 'hot', 'model', 'operations', 'agents', 'plugins', 'progress', 'legacy'].includes(activeId) ? (
                 <p className="rwb-sp-section-intro">{activeMeta.description}</p>
               ) : null}
 
@@ -9292,6 +9298,10 @@ export function SettingsWorkbench({
 
               {activeId === 'account' && account ? (
                 <AccountSettingsTab account={account} />
+              ) : null}
+
+              {activeId === 'system' && account?.id ? (
+                <SystemWorkspace userId={account.id} admin={account.role === 'admin'} />
               ) : null}
 
               {activeId === 'users' ? (
@@ -9439,8 +9449,15 @@ export function SettingsWorkbench({
               ) : null}
 
               {activeId === 'agents' ? (
-                <div className="rwb-sp-group" data-settings-agents-group="">
-                  <ExternalAgentsManager api="/api/research" />
+                <div className="rwb-settings-stack" data-settings-agents-group="">
+                  <ExternalHarnessesSettings
+                    api="/api/research"
+                    fallback={
+                      <div className="rwb-sp-group">
+                        <ExternalAgentsManager api="/api/research" />
+                      </div>
+                    }
+                  />
                 </div>
               ) : null}
 
@@ -9486,9 +9503,41 @@ export function SettingsWorkbench({
                           href: '#/claw?view=projects',
                         },
                         {
-                          title: '历史研究与回收站',
-                          desc: '集中浏览、搜索或恢复过往 FinGPT 与 Claw 会话记录。',
-                          href: '#/history',
+                          title: '会话回收站',
+                          desc: '恢复已删除的 FinGPT 与 Claw 会话。',
+                          href: '#/history?view=deleted',
+                        },
+                      ].map((entry) => (
+                        <div className="rwb-sp-row" key={entry.href}>
+                          <div className="rwb-sp-row-copy">
+                            <span className="rwb-sp-row-title">{entry.title}</span>
+                            <span className="rwb-sp-row-desc">{entry.desc}</span>
+                          </div>
+                          <div className="rwb-sp-row-control">
+                            <a className="rwb-button" href={entry.href}>
+                              打开归档
+                            </a>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="rwb-sp-group">
+                    <div className="rwb-sp-group-header">
+                      <h2 className="rwb-sp-group-title">旧版情报与热点研究</h2>
+                    </div>
+                    <div className="rwb-sp-card">
+                      {[
+                        {
+                          title: '旧版热点洞察',
+                          desc: '原情报二级导航中的热点洞察与本地 Hot 事件工作区；精华已拆入实时资讯（AI 日报/当前高热）、逻辑主线图谱与策略轮动，保留历史路由与数据回看。',
+                          href: '#/intel/hot',
+                        },
+                        {
+                          title: '旧版机会与风险',
+                          desc: '原情报模块下的机会与风险信号/档案视图，已统一收编至「逻辑 → 标的库」，保留兼容直达。',
+                          href: '#/intel/signals',
                         },
                       ].map((entry) => (
                         <div className="rwb-sp-row" key={entry.href}>

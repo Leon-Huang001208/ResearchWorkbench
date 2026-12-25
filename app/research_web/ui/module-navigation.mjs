@@ -1,4 +1,4 @@
-import { PRIMARY_NAVIGATION, QA_NAVIGATION, settingsSections, intelTabs, assetTabs, activeAssetTab, marketTabs, logicTabs, simulationTabs } from './navigation-catalog.mjs';
+import { PRIMARY_NAVIGATION, QA_NAVIGATION, settingsSections, intelPrimaryTabs, intelTabs, assetTabs, activeAssetTab, marketTabs, logicTabs, simulationTabs, topicsTabs } from './navigation-catalog.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { icon, hasIcon } from './icons.mjs';
 import { safeLog } from './core.mjs';
@@ -13,6 +13,7 @@ if (new Set(primaryGlyphs).size !== primaryGlyphs.length || primaryGlyphs.some(n
 }
 
 export function moduleKey(route = {}) {
+  if (['qa', 'specialist'].includes(route.page)) return 'fingpt';
   if (route.page === 'skills' && route.capabilityView === 'plans') return 'skills';
   if (route.page === 'aihot') return 'intel';
   if (route.page === 'operations' || route.page === 'progress') return 'settings';
@@ -21,6 +22,7 @@ export function moduleKey(route = {}) {
 }
 export function moduleTitle(route) {
   const key = moduleKey(route);
+  if (key === 'fingpt') return 'FinGPT';
   return [...PRIMARY_NAVIGATION, ...QA_NAVIGATION].find(item => item.page === key)?.title || ({progress:'研发进展',settings:'设置',operations:'运行与用量',account:'账号',history:'研究历史'})[key] || '导航';
 }
 
@@ -29,7 +31,7 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
   let rows = [], selected = '';
   if (route.page === 'progress' || key === 'settings') {
     const settingsRows = settingsSections
-      .filter(s => !s.adminOnly || account?.role === 'admin')
+      .filter(s => (!s.accountOnly || account) && (!s.adminOnly || account?.role === 'admin'))
       .map(s => [s.id, s.label, `#/settings/${s.id}`, s.group || '', s.icon || 'settings']);
     const requested = route.page === 'progress'
       ? 'progress'
@@ -49,18 +51,14 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     rows = assetTabs.map(row => [...row]);
     selected = activeAssetTab(route);
   } else if (key === 'intel') {
-    const base = [
-      ['discovery', '实时资讯', '#/intel/discovery'],
-      ['search', '研究洞察', '#/intel/search'],
-      ...intelTabs.map(([id, label]) => [id, label, `#/intel/${id}`]),
-    ];
-    if (hotReady || route.intelTab === 'hot' || route.section === 'hot') {
-      base.splice(1, 0, ['hot', '热点洞察', '#/intel/hot']);
+    const base = intelPrimaryTabs.map(row => [...row]);
+    if (route.intelTab === 'hot' || route.section === 'hot') {
+      base.push(['hot', '旧版热点洞察', '#/intel/hot']);
     }
     if (route.intelTab === 'signals') {
-      base.push(['signals', '机会与风险', '#/intel/signals']);
+      base.push(['signals', '旧版机会与风险', '#/intel/signals']);
     }
-    if (aihotReady || route.page === 'aihot') {
+    if (route.page === 'aihot') {
       base.push(['aihot', 'AI 资讯', '#/aihot/daily']);
     }
     rows = base;
@@ -88,6 +86,9 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     rows = [['desk', '工作台', '#/reports'], ['workflows', '固定报告', '#/reports?view=workflows'],
       ['library', '报告库', '#/reports?view=library'], ['templates', '模板库', '#/reports?view=templates']];
     selected = ['local', 'team'].includes(route.reportView) ? 'library' : route.reportView || 'desk';
+  } else if (key === 'topics') {
+    rows = topicsTabs.map(row => [...row]);
+    selected = route.topicSection || 'embeds';
   } else if (key === 'skills') {
     const kind = route.capabilityKind || 'skill', view = route.capabilityView || 'library';
     rows = [['skill','技能'],['connector','连接器'],['plugin','插件']].map(([id,label])=>[id,label,`#/skills?kind=${id}`]);

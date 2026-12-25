@@ -18,6 +18,8 @@ const KNOWN_PAGES = new Set([
   'specialist',
   'claw',
   'reports',
+  'delivery',
+  'topics',
   'market',
   'assets',
   'simulation',
@@ -136,6 +138,8 @@ function expectedGuideIdForHref(href) {
   const params = new URLSearchParams(rawQuery);
   const view = (params.get('view') || '').toLowerCase();
   const kind = (params.get('kind') || '').toLowerCase();
+  if (p === 'fingpt' && view === 'ask') return 'fingpt-terminal';
+  if (p === 'history' && params.get('mode') === 'fingpt') return 'fingpt-history';
   if (p === 'market') {
     if (view === 'ranking') return 'market-ranking';
     if (view === 'sectors') return 'market-sectors';
@@ -149,6 +153,7 @@ function expectedGuideIdForHref(href) {
   if (p === 'intel/discovery') return 'intel-discovery';
   if (p === 'intel/hot') return 'intel-hot';
   if (p === 'intel/search') return 'intel-search';
+  if (p === 'intel/chain') return 'intel-chain';
   if (p === 'intel/timeline') return 'intel-timeline';
   if (p === 'frameworks') return 'frameworks';
   if (p === 'frameworks/themes') return 'frameworks-themes';
@@ -157,11 +162,14 @@ function expectedGuideIdForHref(href) {
   if (p === 'simulation/macro') return 'simulation-macro';
   if (p === 'simulation/journal') return 'simulation-journal';
   if (p === 'simulation/etf') return 'simulation-etf';
+  if (p === 'simulation/methods') return 'simulation-methods';
   if (p === 'simulation/etf-legacy') return 'simulation-etf-legacy';
   if (p === 'simulation/strategies') return 'simulation-strategies';
   if (p === 'simulation/events') return 'simulation-events';
   if (p === 'simulation/scores') return 'simulation-scores';
   if (p === 'reports') return 'reports';
+  if (p === 'delivery') return 'delivery';
+  if (p === 'topics') return 'topics';
   if (p === 'skills') return kind === 'connector' ? 'skills-connector' : 'skills';
   return '';
 }
