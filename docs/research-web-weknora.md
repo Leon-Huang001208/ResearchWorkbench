@@ -219,3 +219,9 @@ python scripts/weknora_candidate.py benchmark /explicit/gold.json /explicit/actu
 ## FinGPT 完整应用接管
 
 首批通过原多用户网关的固定原生 OIDC/userinfo 登录桥，将 FinGPT 接到完整 WeKnora 工作台。用户只登录 RWB，继续使用原绑定的 WeKnora 身份；Claw 本批不替换。Cookie 代理边界、原 MCP 独立授权以及不备份的旧聊天删除顺序见[完整工作台合同](research-web-fingpt-workspace.md)。源码、隔离真实浏览器、必要 CI 和生产部署分别报告，不以配置启用声明所有模型和金融质量通过。
+
+## 报告引用的实时核验（R34）
+
+<!-- architecture-review {"group":"knowledge-backend","structure":"unchanged","reason":"在 knowledge_backend 内新增只读报告引用核验器 report_citations.py，复用现有 KnowledgeService 授权、冻结清单与双轮字节/分块校验，未新增路由、存储或外部依赖。","diagrams":[]} -->
+
+`app.research_web.knowledge_backend.report_citations` 提供 `knowledge_source_id` 与 `KnowledgeCitationChecker`，供报告宿主按当前认证主体逐请求复核冻结清单与精确摘录定位（`source_kind="knowledge_evidence"`、129 字符 `evidence_id:excerpt_sha256`）。同时覆盖批准范围与当前研究两条通道，在读取前后校验身份、库权限、发布版本、两轮原件与分块指纹，撤权、缺件或换版均 fail-closed 拒绝；接入边界见 [报告引用的 Knowledge 实时核验](knowledge-report-citations.md)，离线回归见 `tests/research_web/test_weknora_report_citations.py`。

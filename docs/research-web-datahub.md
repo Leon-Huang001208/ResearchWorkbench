@@ -1007,3 +1007,11 @@ Host 使用 `datahub.corroboration.compare_daily(primary, reference, target_peri
 `ReceiptHistory` 由 Host 可信验证器持有。验证器对实际核验的整组事实构造 `EvidenceKey` 并调用 `history.record(ReadinessEvidence(...))`。回执包含采集时间、原件引用、验证时间、验证引用、规则版本和明确的通过或拒绝结论。服务端在收到时记录 UTC 时间。其他受信读取器须按完整键返回 `tuple[RecordedValidation, ...]`，含截止时可见的完整历史。只接受采集时间不晚于验证时间、验证时间不晚于登记时间的记录。迟到回执不能补写过去的就绪状态。复验按登记时间选择，后续拒绝阻止放行，冲突或倒序验证拒绝使用。进程内登记发现时钟回退或历史冲突后，该键在本实例中停止提供回执，避免继续使用旧的通过结论。
 
 历史按主体、来源与配置范围、数据集、目标日和事实版本隔离。进程重启后内存历史丢失，缺证保持阻断。当前没有生产验证器接入或跨进程存储。日历、入库、连接探测、复合行情行和模型提供的结论均不能充当验证凭证。
+
+## 单条来源更正证据与可见性登记（R34）
+
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"在 DataHub 域内新增只读更正核对与 Host 私有 SQLite 可见性登记模块，复用 MarketStoreService 授权读取与 UTC 时序比较，未新增路由、外部依赖或跨层写入。","diagrams":[]} -->
+
+`app.research_web.datahub.correction_evidence` 提供 `SourceRecord`、`TrustedCorrection`、`CorrectionMatch` 与 `match_correction`，供 Host 按当前主体、受信更正台账和冻结引用记录核对单条来源更正影响（`matched`/`unrelated`/`unknown`），并以 UTC 统一比较记录时间、截止时间与版本时序，防止同本地时区 DST 回拨折叠造成提前可见。
+
+`app.research_web.datahub.correction_registry` 提供 `CorrectionRegistry` 与 `VerifiedCorrection`，在 Host 传入的账号私有 SQLite 路径上登记更正事件摘要、首次可见 UTC 时间（取观测时刻与 `recorded_at` 较晚者）及永久撤回/冲突阻断状态；每次决策重读并复核权限与最新台账，`None` 一律视为未知，不替代报告整篇批准或外发授权。离线回归见 `tests/research_web/test_datahub_correction_evidence.py` 与 `tests/research_web/test_datahub_correction_registry.py`。

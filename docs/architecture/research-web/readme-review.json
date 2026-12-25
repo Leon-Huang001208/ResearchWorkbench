@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "复核 FinGPT V2-M1/V2-M2（MCP 精确校验与知识库/研报库/Skill 只读工具扩展、T3 交错式工作时间线、无重复会话检查器、`$`/`/` 向上补全、划词局部追问、SVG 交互活图与 Pillow 导出保底、AlphaEngine 钻取阅读与断点续跑），沿用既有安装入口、单进程 Web 启动方式与依赖锁文件，并与最新 origin/master（dd7b1d452）报告 Phase 1-3 对齐。",
-  "reason": "未新增 Python/Node 外部依赖或更改公开安装脚本、启动命令与顶层目录布局；新增 3 条内部受控外置 Harness 路由与 5 项只读 MCP 工具已同步更新问答说明、前端文档、MCP 说明、接口清单与文档中心，README 无需改动。"
+  "summary": "复核 R34 Evidence & Lineage Trio（DataHub 单条来源更正证据与 SQLite 首次可见性/撤回登记层、Analytics 历史评分复算与派生结论血缘追溯、Knowledge 报告引用实时核验适配器），全部为既有域内受控只读 Python 合同与离线回归测试，未改变用户安装或启动方式。",
+  "reason": "未新增 Python/Node 外部依赖、公开 HTTP 路由、安装脚本、启动命令或顶层目录布局；同步更新 DataHub/Event Research/WeKnora 专项文档、报告引用核验说明、文档门户索引与 Python 文件索引，根 README 无需改动。"
 }

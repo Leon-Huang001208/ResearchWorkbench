@@ -408,3 +408,229 @@ def test_replay_uses_selected_missing_policy_without_reference_or_scenario():
         result = trace.replay(scope="desk")
         assert result["current"]["score"] == score
         assert result["period_change"] is result["weight_sensitivity"] is None
+
+
+def _history_readers():
+    from datetime import UTC, datetime, timedelta
+
+    body = ScorePreview.model_validate(score_preview_request())
+    trace = replay.trace_score(body, scope="desk")
+    cutoff = datetime(2026, 7, 1, tzinfo=UTC)
+    record = replay.HistoricalScore(trace, cutoff + timedelta(minutes=1), cutoff)
+    inputs = {}
+    for snapshot in (body.current, body.previous):
+        for obs in snapshot.observations:
+            key = replay.ScoreInputKey(
+                "desk",
+                body.subject_type,
+                body.subject,
+                snapshot.period,
+                obs.metric_id,
+                obs.metric_version,
+                obs.source_ref,
+                obs.input_version,
+                obs.unit,
+            )
+            known = cutoff if obs.metric_id == "growth" else cutoff - timedelta(seconds=1)
+            inputs[key] = replay.ScoreEvidence(key, obs.value, cutoff - timedelta(days=1), known)
+    grants = {("desk", trace.digest)}
+    kwargs = {
+        "scope": "desk",
+        "digest": trace.digest,
+        "authorize": lambda s, d: (s, d) in grants,
+        "read_record": lambda s, d: record,
+        "read_input": inputs.get,
+    }
+    return record, inputs, grants, kwargs
+
+
+def test_historical_score_rechecks_access_before_read_and_release(monkeypatch):
+    from unittest.mock import Mock
+
+    record, inputs, grants, kwargs = _history_readers()
+    read = Mock(wraps=kwargs["read_record"])
+    kwargs["read_record"] = read
+    result = replay.replay_historical_score(**kwargs)
+    assert result == json.loads(record.trace.result)
+    assert result["current"]["score"] == 65 and result["period_change"]["score_delta"] == 15
+    assert result["historical_eligibility"] == result["research_validity"] == "unverified"
+    grants.clear()
+    with pytest.raises(PermissionError):
+        replay.replay_historical_score(**kwargs)
+    assert read.call_count == 1
+    grants.add(("desk", record.trace.digest))
+    allowed_inputs = set(inputs)
+    previous = next(k for k in allowed_inputs if k.period == "2026Q1")
+    kwargs["authorize"] = lambda s, d: (s, d) in grants and allowed_inputs.issuperset(inputs)
+    preview = replay.analytics_scores.preview_score
+
+    def revoke(body):
+        allowed_inputs.remove(previous)
+        return preview(body)
+
+    monkeypatch.setattr(replay.analytics_scores, "preview_score", revoke)
+    with pytest.raises(PermissionError):
+        replay.replay_historical_score(**kwargs)
+    assert ("desk", record.trace.digest) in grants and previous not in allowed_inputs
+
+
+def test_historical_score_rejects_late_replaced_or_revoked_previous_input(monkeypatch):
+    from datetime import timedelta
+    from unittest.mock import Mock
+
+    record, inputs, grants, kwargs = _history_readers()
+    preview = Mock(side_effect=AssertionError("must not compute"))
+    monkeypatch.setattr(replay.analytics_scores, "preview_score", preview)
+    key = next(k for k in inputs if k.period == "2026Q1" and k.metric_id == "risk")
+    original = inputs[key]
+    for wrong in (
+        None,
+        replace(original, value=0),
+        *(replace(original, key=replace(key, **{field: "other"})) for field in vars(key)),
+    ):
+        inputs[key] = wrong
+        with pytest.raises(ValueError, match="input_mismatch"):
+            replay.replay_historical_score(**kwargs)
+    for late in (
+        None,
+        record.latest_input_at + timedelta(microseconds=1),
+        original.published_at - timedelta(seconds=1),
+    ):
+        inputs[key] = replace(original, known_at=late)
+        with pytest.raises(ValueError, match="time_invalid"):
+            replay.replay_historical_score(**kwargs)
+    inputs[key] = original
+
+    def denied(k):
+        if k == key:
+            raise PermissionError("revoked")
+        return inputs[k]
+
+    with pytest.raises(PermissionError):
+        replay.replay_historical_score(**{**kwargs, "read_input": denied})
+    for field in ("scope", "digest"):
+        grants.add(("other", record.trace.digest) if field == "scope" else ("desk", "other"))
+        with pytest.raises(ValueError, match="unavailable"):
+            replay.replay_historical_score(**{**kwargs, field: "other"})
+    preview.assert_not_called()
+
+
+def _conclusion_case():
+    from app.research_web.analytics_impact import (
+        BoundInput,
+        CalculationContext,
+        CalculationKey,
+        Dependency,
+        InputProof,
+    )
+
+    record, inputs, grants, kwargs = _history_readers()
+    ctx = CalculationContext("desk", record.signal_at, "sample", "approval-1")
+
+    def node(operation, version, kind="analytics"):
+        key = CalculationKey("sample", "2026Q2", operation, "v2", "pct")
+        return BoundInput(Dependency(ctx, key), (kind, operation, version))
+
+    root = node("conclusion", "approved")
+    rank = node("rank", "rank-1")
+    score = node("quality", record.trace.digest)
+    raw = node("profit", "raw-1", "data")
+    graph = {
+        root: InputProof((rank,), True),
+        rank: InputProof((score,), True),
+        raw: InputProof((), True, True),
+    }
+
+    def proof(item):
+        assert item != score
+        if item.source[:2] == ("formula", "2026Q1/growth"):
+            if item.source[2] != "2026Q1":
+                return None
+            return InputProof((raw,), True)
+        if item.source[0] == "formula":
+            return InputProof((), True, True)
+        return graph.get(item)
+
+    kwargs.pop("scope")
+    kwargs.pop("digest")
+    kwargs.update(
+        root=root,
+        score=score,
+        context=ctx,
+        read_proof=proof,
+        source_for=lambda k: ("formula", f"{k.period}/{k.metric_id}"),
+    )
+    return kwargs, record, inputs, grants, graph, raw
+
+
+def test_conclusion_uses_frozen_formula_inputs_even_when_new_version_exists():
+    from app.research_web.analytics_impact import InputProof
+
+    args, record, inputs, _, graph, raw = _conclusion_case()
+    baseline = replay.score_conclusion_lineage(**args)
+    old = ("formula", "2026Q1/growth", "2026Q1")
+    assert baseline.complete and old in baseline.upstream and raw.source in baseline.upstream
+    assert len(baseline.upstream) == 7
+    newer = replace(raw, source=(*raw.source[:2], "raw-2"))
+    graph[newer] = InputProof((), True, True)
+    graph[args["score"]] = InputProof((newer,), True)
+    assert replay.score_conclusion_lineage(**args) == baseline
+    del graph[raw]
+    partial = replay.score_conclusion_lineage(**args)
+    assert (
+        not partial.complete
+        and raw.source in partial.upstream
+        and newer.source not in partial.upstream
+    )
+    graph[raw] = InputProof((), True, True)
+    assert replay.score_conclusion_lineage(**args) == baseline
+    assert record.trace.replay(scope="desk")["current"]["score"] == 65 and len(inputs) == 4
+
+
+def test_conclusion_missing_clock_or_proof_preserves_only_known_hits():
+    from datetime import timedelta
+
+    args, record, inputs, _, graph, raw = _conclusion_case()
+    key = next(k for k in inputs if k.period == "2026Q1" and k.metric_id == "growth")
+    evidence = inputs.pop(key)
+    for value in (
+        None,
+        replace(evidence, known_at=None),
+        replace(evidence, known_at=record.latest_input_at + timedelta(microseconds=1)),
+        replace(evidence, key=replace(key, input_version="new")),
+    ):
+        inputs[key] = value
+        partial = replay.score_conclusion_lineage(**args)
+        assert not partial.complete and raw.source in partial.upstream
+    inputs[key] = evidence
+    for changes in (
+        {"read_record": lambda *_: None},
+        {"source_for": lambda _: None},
+        {"source_for": lambda _: ("formula", "duplicate")},
+    ):
+        assert not replay.score_conclusion_lineage(**{**args, **changes}).complete
+    with pytest.raises(PermissionError):
+        replay.score_conclusion_lineage(
+            **{**args, "score": replace(args["score"], source=("analytics", "quality", "wrong"))}
+        )
+    del graph[args["root"]]
+    assert replay.score_conclusion_lineage(**args).upstream is None
+
+
+def test_conclusion_revocation_never_returns_partial_sources():
+    from unittest.mock import Mock
+
+    args, _, _, grants, _, raw = _conclusion_case()
+    read = Mock(wraps=args["read_proof"])
+
+    def revoke(node):
+        if node == raw:
+            grants.clear()
+        return read(node)
+
+    with pytest.raises(PermissionError):
+        replay.score_conclusion_lineage(**{**args, "read_proof": revoke})
+    read.reset_mock()
+    with pytest.raises(PermissionError):
+        replay.score_conclusion_lineage(**{**args, "read_proof": read})
+    read.assert_not_called()

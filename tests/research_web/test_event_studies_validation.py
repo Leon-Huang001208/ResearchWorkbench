@@ -178,6 +178,52 @@ class HistoryReviewTests(unittest.TestCase):
         self.assertEqual(result.findings[0].observed_at, latest.astimezone(UTC))
         self.assertEqual(result.status, "future_information")
 
+    def test_version_binding_uses_only_named_inputs_and_absolute_instants(self):
+        earlier = self.signal - timedelta(seconds=1)
+        row = Observation("annual@0", earlier, earlier.astimezone(UTC))
+        step = Calculation("fit", earlier, ("annual@0",))
+        trade = Execution(self.signal, self.signal, True, True, True)
+        result = review_history(self.signal, [row, self.prior, row], [step], trade)
+        self.assertEqual(result.findings, ())
+        self.assertFalse(result.formal_backtest_eligible)
+        bound = replace(step, input_revisions=("annual@1", "annual@2"))
+        issues = review_history(self.signal, [row, self.prior], [bound], trade).findings
+        self.assertEqual(
+            [(i.reference, i.input_revision, i.reason) for i in issues],
+            [("fit", "annual@1", "after_latest_input"), ("fit", "annual@2", "revision_missing")],
+        )
+
+    def test_inverted_clock_and_conflicting_versions_cannot_hide_future_inputs(self):
+        later = self.signal + timedelta(microseconds=1)
+        row = Observation("annual@2", later, self.signal)
+        step = Calculation("normalize", self.signal, ("annual@2",))
+        result = review_history(self.signal, [row], [step])
+        self.assertEqual(result.status, "future_information")
+        self.assertEqual(
+            [i.reason for i in result.findings[:-1]],
+            ["future_information", "before_publication", "invalid_input_clock"],
+        )
+        inverted = replace(row, published_at=self.signal, known_at=self.prior.published_at)
+        self.assertEqual(
+            review_history(self.signal, [inverted], [self.rolling]).findings[0].reason,
+            "before_publication",
+        )
+        for rows, refs, reason in (
+            (
+                [self.prior, replace(self.prior, known_at=self.prior.published_at)],
+                (self.prior.revision,),
+                "ambiguous_revision",
+            ),
+            ([row, inverted], (row.revision,), "ambiguous_revision"),
+            ([inverted, row], (row.revision,), "ambiguous_revision"),
+            ([replace(row, known_at=None)], (row.revision,), "invalid_input_clock"),
+            ([row], (), "no_evidence"),
+        ):
+            result = review_history(self.signal, rows, [replace(step, input_revisions=refs)])
+            self.assertEqual(
+                [i.reason for i in result.findings if i.stage == "calculation"], [reason]
+            )
+
     def test_missing_or_naive_evidence_never_certifies_history(self):
         naive = self.signal.replace(tzinfo=None)
         with self.assertRaisesRegex(ValueError, "signal_timezone_required"):
@@ -322,6 +368,76 @@ def key(subject, year, operation, context=CTX):
     return Dependency(
         context, CalculationKey(subject, str(year), operation, "v1", "consolidated", parameters)
     )
+
+
+def _citation_inputs():
+    from app.research_web.analytics_impact import BoundInput, InputProof
+
+    ctx = replace(CTX, snapshot="approved-7")
+    score = BoundInput(key("B", 2025, "score", ctx), ("analytics", "score-B", "s1"))
+    rank = BoundInput(key("sector", 2025, "rank", ctx), ("analytics", "rank", "r1"))
+    old = BoundInput(key("A", 2025, "profit", ctx), ("data", "issuer/A/2025/profit", "v1"))
+    return (
+        ctx,
+        score,
+        rank,
+        old,
+        {
+            score: InputProof((rank,), True),
+            rank: InputProof((old,), True),
+            old: InputProof((), True, leaf=True),
+        },
+    )
+
+
+def test_citation_lineage_tracks_source_version_through_peer_ranking():
+    from app.research_web.analytics_impact import InputProof, citation_lineage
+
+    ctx, score, rank, old, graph = _citation_inputs()
+    trace = citation_lineage(score, graph, context=ctx)
+    assert trace.complete and trace.upstream == (rank.source, old.source)
+    assert citation_lineage(old, graph, context=ctx).upstream == ()
+    new = replace(old, source=(*old.source[:2], "v2"))
+    revised = replace(rank, source=(*rank.source[:2], "r2"))
+    latest = replace(score, source=(*score.source[:2], "s2"))
+    graph.update(
+        {latest: InputProof((revised,), True), revised: InputProof((new,), True), new: graph[old]}
+    )
+    current = citation_lineage(latest, graph, context=ctx)
+    assert current.complete and current.upstream == (revised.source, new.source)
+    assert citation_lineage(score, graph, context=ctx) == trace
+    del graph[rank]
+    broken = citation_lineage(score, graph, context=ctx)
+    assert not broken.complete and broken.upstream == (rank.source,)
+
+
+def test_citation_lineage_never_excludes_on_partial_or_foreign_evidence():
+    from app.research_web.analytics_impact import InputProof, citation_lineage
+
+    ctx, score, rank, old, graph = _citation_inputs()
+    other = replace(ctx, scope="other")
+    foreign = replace(
+        old, dependency=replace(old.dependency, context=other), source=("data", "private", "v1")
+    )
+    blank = replace(old, source=(*old.source[:2], ""))
+    for proof in (
+        InputProof((), True),
+        InputProof((score,), True),
+        InputProof((old,), False),
+        InputProof((foreign,), True),
+        InputProof((blank,), True),
+        InputProof((old,), True, leaf=True),
+    ):
+        result = citation_lineage(score, {**graph, rank: proof}, context=ctx)
+        assert not result.complete and foreign.source not in result.upstream
+    partial = citation_lineage(
+        score, {**graph, rank: InputProof((old, foreign), True)}, context=ctx
+    )
+    assert not partial.complete and partial.upstream == (rank.source, old.source)
+    for context in (other, replace(ctx, snapshot=None), replace(ctx, snapshot="approved-8")):
+        result = citation_lineage(score, graph, context=context)
+        assert not result.complete and result.upstream is None
+    assert citation_lineage(score, {}, context=ctx).upstream is None
 
 
 def test_profit_revision_affects_three_windows_and_both_companies_scores():

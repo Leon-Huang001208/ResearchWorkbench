@@ -89,3 +89,9 @@ Automation 心跳；失败/未知采集暂停，不在重启时自动重发未�
 
 <!-- sync-note 2026-12-13: 财经日历统一至情报时间线（`#/intel/timeline`），新增多源抓取模块 `calendar_sources.py`、周/月视图及账户级书签与自定义事件端点，不改变既有 EventLab 冻结研究与评分资格边界。 -->
 <!-- sync-note 2026-12-24: 情报模块 Phase 2 升级 `calendar_sources.py`、`calendar_insights.py` 与 `event_timeline/routes.py`：新增纯规则交易机制关键日（A 股期指/ETF 期权交割日、美股四巫日、港股通南向休市窗口、主流指数调样窗口）、中国月度宏观/ECB/BoJ 与 `ext_treasury/upcoming` 美债拍卖日程、只读持仓股（`trade_decision_journal`）防踩雷高亮、Logic OS `logic_event_windows` 逻辑节点投影、WorkDisk PIT 湖 `macro_series_pit` 近 6 期历史趋势、近 48h `news-center-cache.json` 关联快讯及 `POST /api/research/events/calendar-push`（强制 `X-Research-User-Action: ?1`，支持 `dry_run` 预览与复用既有 `delivery_channels` 推送）；新增离线回归 `tests/research_web/test_calendar_insights_phase2.py`。 -->
+
+## 冻结评分复算与派生结论血缘追溯（R34）
+
+`analytics_history.review_history` 扩展计算步骤的 `input_revisions` 与披露/获知先后校验（`before_publication`、`after_latest_input`、`ambiguous_revision`、`revision_missing`、`invalid_input_clock`）。`analytics_impact` 新增 `BoundInput`、`InputProof`、`CitationLineage` 与 `citation_lineage`，按批准快照内有界证明追溯衍生引用上游并在缺证或环路时保留已知命中但不允许排除。
+
+`analytics_score_replay` 新增 `ScoreInputKey`、`ScoreEvidence`、`HistoricalScore`、`replay_historical_score` 与 `score_conclusion_lineage`：读取前与发布前逐次复核当前主体授权，按冻结请求中的当期与上期原始输入重建评分边与来源版本，拒绝新版静默替代与部分撤权降级；结果保持只读，不授予回测或交付资格。回归用例见 `tests/research_web/test_event_api.py` 与 `tests/research_web/test_event_studies_validation.py`。

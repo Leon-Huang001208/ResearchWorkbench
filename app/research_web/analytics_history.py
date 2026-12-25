@@ -25,6 +25,7 @@ class Calculation:
 
     operation: str
     latest_input_at: datetime | None
+    input_revisions: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class Finding:
     field: str
     reason: str
     observed_at: datetime | None = None
+    input_revision: str | None = None
 
 
 @dataclass(frozen=True)
@@ -84,26 +86,61 @@ def review_history(
 
     def check_input(
         stage: Literal["data", "calculation"], ref: str, field: str, value: datetime | None
-    ) -> None:
+    ) -> datetime | None:
         instant = _utc(value)
         if instant is None:
             issues.append(Finding(stage, ref, field, "unknown_time"))
         elif instant > signal:
             issues.append(Finding(stage, ref, field, "future_information", instant))
 
+        return instant
+
+    clocks: dict[str, set[tuple[datetime | None, datetime | None]]] = {}
     if not observations:
         issues.append(Finding("data", "", "observations", "no_evidence"))
     for row in observations:
         if not row.revision.strip():
             issues.append(Finding("data", "", "revision", "no_evidence"))
-        check_input("data", row.revision, "published_at", row.published_at)
-        check_input("data", row.revision, "known_at", row.known_at)
+        published = check_input("data", row.revision, "published_at", row.published_at)
+        known = check_input("data", row.revision, "known_at", row.known_at)
+        if published is not None and known is not None and known < published:
+            issues.append(Finding("data", row.revision, "known_at", "before_publication", known))
+        if row.revision.strip():
+            clocks.setdefault(row.revision, set()).add((published, known))
     if not calculations:
         issues.append(Finding("calculation", "", "calculations", "no_evidence"))
     for step in calculations:
         if not step.operation.strip():
             issues.append(Finding("calculation", "", "operation", "no_evidence"))
-        check_input("calculation", step.operation, "latest_input_at", step.latest_input_at)
+        latest = check_input("calculation", step.operation, "latest_input_at", step.latest_input_at)
+        if step.input_revisions is None:
+            continue
+        if not isinstance(step.input_revisions, tuple) or not step.input_revisions:
+            issues.append(Finding("calculation", step.operation, "input_revisions", "no_evidence"))
+            continue
+        for revision in step.input_revisions:
+            matches = clocks.get(revision) if isinstance(revision, str) else None
+            if not matches:
+                reason = "revision_missing"
+            elif len(matches) != 1:
+                reason = "ambiguous_revision"
+            else:
+                published, known = next(iter(matches))
+                if published is None or known is None or known < published:
+                    reason = "invalid_input_clock"
+                elif latest is not None and known > latest:
+                    reason = "after_latest_input"
+                else:
+                    continue
+            issues.append(
+                Finding(
+                    "calculation",
+                    step.operation,
+                    "input_revisions",
+                    reason,
+                    input_revision=revision if isinstance(revision, str) else None,
+                )
+            )
 
     if execution is None:
         issues.append(Finding("execution", "", "execution", "no_evidence"))
