@@ -7804,6 +7804,30 @@ Functions:
 - `bind_readiness`
 
 
+## `app/research_web/datahub/recorded_facts.py`
+
+Module docstring:
+> Single-period readiness view. Bind behind MarketStoreService with current read grants.
+
+Imports:
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `market_store`
+- `market_store.models`
+- `market_store.operation`
+- `market_store.postgres`
+
+Classes:
+- `RecordedFacts`
+  - methods: read_range
+
+Functions:
+- `recorded_postgres_facts`
+  - Use the caller's read-only repeatable-read snapshot, also for original lookups.
+- `_select`
+
+
 ## `app/research_web/datahub/reference_version.py`
 
 Module docstring:

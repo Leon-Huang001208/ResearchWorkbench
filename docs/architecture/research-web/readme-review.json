@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "在仓库桥返回数据行与冻结原件前复核当前读取权与导出权，并覆盖渲染和来源元数据回调期间的撤权场景。",
-  "reason": "该复核位于仓库内部取证边界，沿用既有公开安装入口（./setup-web.sh、setup-web.cmd）、账号存储与公开功能，不新增外部依赖、公共路由或启动步骤，README 无需改动。"
+  "summary": "补齐历史事实双时点选版（RecordedFacts）、历史证据授权回归及知识库普通会话撤权/同步状态/停用文档防重放校验，并与已合入的 DailyHost、protect_evidence 及仓库读写复核保持一致。",
+  "reason": "沿用既有公开安装入口（./setup-web.sh、setup-web.cmd）、知识库接口、账号存储与内部数据读取契约，不新增外部依赖、公共路由或启动步骤，README 无需改动。"
 }

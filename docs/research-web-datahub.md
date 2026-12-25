@@ -4,6 +4,12 @@
 
 > **2026-12-24 市场模块公开行情扩展**：`get_index_quote` 新增 `global-extended-v1`（含 `STAR_ALL`/`HXC`）与 `macro-tape-v1`（含 `FTSE_A50`/`USDCNH`/`COMEXGC`/`DXY`）；`get_stock_board` 新增东财 4 个情绪复盘池（`broken_limit_pool`、`limit_down_pool`、`prev_limit_up_pool`、`daily_billboard`）；`get_stock_quote` 新增 `view="tencent_overseas"` 批量获取港股/美股精选行情，全部复用既有外部源注册表与超时熔断契约。
 
+## 历史事实与当前证据权限
+
+单期就绪查询可通过 `RecordedFacts` 同时按发布时间和入仓时间筛选。假设一项更正标注周一发布，周三才入仓，重放周二时仍选当时已入仓的版本。双源核验需要在同一只读快照中读取事实与原件。
+
+Host 通过 `protect_evidence` 包装就绪读取器。历史截止时间决定可见版本，当前授权决定能否使用。即使采集与验证引用相同，也分别检查两个角色。读取器固定绑定时的权限代次，最终仓库访问复核后再次校验。权限代次变化后，Host 必须按新授权重新绑定。检查期间权限代次改变或任一角色失去授权时，拒绝读取，禁止退回较早的通过回执。接入方仍需提供真实授权策略、单调递增的权限代次和历史记录。本接口不启动生产调度。
+
 ## 按截止时点只读查询就绪状态
 
 <!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"在 DataHub 内复用 MarketStore 的授权读取和受信回执，不改变路由、存储结构或权限边界。","diagrams":[]} -->
