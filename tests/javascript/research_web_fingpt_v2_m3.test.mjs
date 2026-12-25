@@ -1302,10 +1302,15 @@ test('V2-M3 mounted UI: Agent-Mode Multi-Harness opt-in, composer chip, timeline
     assert.ok(collabRow2 && collabRow2.textContent.includes('Antigravity') && collabRow2.textContent.includes('失败 · 4.2s'), 'Inspector must show failed collaborator state & elapsed');
     assert.ok(!inspectorTurns.textContent.includes('(agy)'), 'Inspector must never show (agy) suffix');
 
-    // 6. Research Panel (`来源`, `活动`, `文件`) shows subtle branch/agent attribution badges
-    assert.ok(env.root.querySelector('[data-panel-view="sources"] [data-agent-attribution]'), 'Sources tab must show worker branch attribution badge');
-    assert.ok(env.root.querySelector('[data-panel-view="activity"] [data-agent-attribution]'), 'Activity tab must show worker branch attribution badge');
-    assert.ok(env.root.querySelector('[data-panel-view="files"] [data-agent-attribution]'), 'Files tab must show worker branch attribution badge');
+    // 6. Research Panel (`来源`, `活动`, `文件`) shows crisp non-truncated branch/agent attribution badges with full title tooltip
+    const srcAttr = env.root.querySelector('[data-panel-view="sources"] [data-agent-attribution]');
+    const actAttr = env.root.querySelector('[data-panel-view="activity"] [data-agent-attribution]');
+    const fileAttr = env.root.querySelector('[data-panel-view="files"] [data-agent-attribution]');
+    assert.ok(srcAttr, 'Sources tab must show worker branch attribution badge');
+    assert.ok(actAttr, 'Activity tab must show worker branch attribution badge');
+    assert.ok(fileAttr, 'Files tab must show worker branch attribution badge');
+    assert.equal(srcAttr.textContent.trim(), 'Claude Code', 'Compact attribution badge must show crisp short harness name without truncation');
+    assert.ok(srcAttr.getAttribute('title')?.includes('财务核验'), 'Full agent_label must be preserved in badge title tooltip');
 
     wb.destroy?.();
   } finally {
@@ -1321,6 +1326,8 @@ test('V2-M3 hard gates: app.mjs stays <= 262,144 bytes and M3 CSS/TSX contain ze
   const m3Section = css.slice(css.indexOf('FinGPT V2-M3'));
   assert.ok(m3Section.length > 200, 'V2-M3 CSS section must exist');
   assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(m3Section), false, 'V2-M3 CSS must contain zero bare #hex colors');
+  assert.ok(css.includes('.fg-session-title > span { white-space:nowrap; flex-shrink:0; }'), 'FinGPT topbar crumb must keep nowrap/flex-shrink:0');
+  assert.ok(css.includes('#app .fg-overview.fg-session-inspector .fg-inspector-row-main > span'), 'Session Inspector inline spans (e.g. 研究时点) must stay inline nowrap');
 
   const modalSrc = fs.readFileSync(path.join(ROOT, 'app/research_web/ui_frontend/src/FinGPTCrossReviewModal.tsx'), 'utf8');
   assert.equal(/\(agy\)|\(dsh\)/i.test(modalSrc), false, 'FinGPTCrossReviewModal must never hardcode (agy)/(dsh) suffixes');

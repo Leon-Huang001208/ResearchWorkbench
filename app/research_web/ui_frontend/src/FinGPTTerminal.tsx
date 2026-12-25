@@ -4,7 +4,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Badge, Button, GlassModal, notifyToast, SegmentedControl, Select, ToggleSwitch } from './components';
 import { FinGPTModelPicker } from './FinGPTModelPicker';
 import { FinGPTInteractiveChartLoader } from './FinGPTInteractiveChart';
-import { classifyStepVisual, FinGPTFilePreviewModal, FinGPTResearchPanel, unwrapStepDisplay } from './FinGPTResearchPanel';
+import { classifyStepVisual, compactAgentBadgeLabel, FinGPTFilePreviewModal, FinGPTResearchPanel, unwrapStepDisplay } from './FinGPTResearchPanel';
 import { FinGPTMaterialModal } from './FinGPTMaterialModal';
 import { FinGPTHistorySidebar } from './FinGPTHistorySidebar';
 import { FinGPTExportModal } from './FinGPTExportModal';
@@ -543,12 +543,15 @@ function StepLine({step:s,m2Mode=false}:{step:Step;m2Mode?:boolean}) {
         {m2Mode && visual.verb && <span>{visual.verb}</span>}<span className="fg-step-query">{displayQuery}</span>
       </>}
       {s.reason && s.reason!=='未确认完成' && <span className="fg-reason">{s.reason}</span>}
-      {(s.agentLabel || s.collabBranchId) && (
-        <span className="fg-branch-badge" data-branch-badge={s.agentLabel || s.collabBranchId}>
-          {s.harnessId && <ProviderIcon id={s.harnessId} size={12} />}
-          <span>{cleanHarnessDisplayName(s.agentLabel || '') || s.collabBranchId}</span>
-        </span>
-      )}
+      {(s.agentLabel || s.collabBranchId) && (() => {
+        const { display, full } = compactAgentBadgeLabel(s.agentLabel, s.harnessId, s.collabBranchId);
+        return display ? (
+          <span className="fg-branch-badge" data-branch-badge={full} title={full}>
+            {s.harnessId && <ProviderIcon id={s.harnessId} size={12} />}
+            <span>{display}</span>
+          </span>
+        ) : null;
+      })()}
       {(s.kind==='tool' || s.kind==='step') && durationLabel(s.ms) && <span className="fg-elapsed">{durationLabel(s.ms)}</span>}
     </Button>
     {expanded && <div className="fg-detail">

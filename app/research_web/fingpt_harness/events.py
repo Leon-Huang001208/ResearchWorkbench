@@ -1662,6 +1662,56 @@ def project_session_summary(
     }
 
 
+_NON_DATA_GAP_TOOLS = frozenset(
+    {
+        "read",
+        "read_file",
+        "view_file",
+        "cat",
+        "open_file",
+        "write",
+        "write_file",
+        "write_to_file",
+        "edit",
+        "edit_file",
+        "replace_file_content",
+        "multi_replace_file_content",
+        "apply_patch",
+        "patch",
+        "notebookedit",
+        "glob",
+        "grep",
+        "ripgrep",
+        "find_by_name",
+        "grep_search",
+        "list_dir",
+        "ls",
+        "find",
+        "shell",
+        "bash",
+        "exec",
+        "command",
+        "terminal",
+        "run_command",
+        "run_shell_command",
+        "todo",
+        "todowrite",
+        "todoread",
+        "task",
+        "agent",
+        "reasoning",
+        "thought",
+        "thinking",
+        "plan",
+        "命令执行",
+        "思考过程",
+        "推理思考",
+        "读取文件",
+        "写入文件",
+    }
+)
+
+
 def compute_quality_summary(
     ledger: dict[str, Any],
     workspace_files: list[dict[str, Any]] | None = None,
@@ -1683,16 +1733,22 @@ def compute_quality_summary(
     for step in ledger.get("steps", []):
         if not isinstance(step, dict) or step.get("status") != "failed":
             continue
+        step_kind = str(step.get("kind") or "").strip().lower()
+        if step_kind == "thinking":
+            continue
         raw_tool = step.get("tool_name")
         inner_tool, _ = (
             unwrap_tool_call(raw_tool, step.get("arguments")) if raw_tool else ("", None)
         )
         tool_low = inner_tool.lower()
         raw_title = str(step.get("title") or inner_tool or "工具调用").strip()
+        title_low = raw_title.lower()
         if (
             is_meta_discovery_tool(tool_low)
-            or classify_tool_timeline_kind(inner_tool or raw_title) == "command"
-            or raw_title.lower() in {"shell", "bash", "exec", "command", "terminal", "命令执行"}
+            or tool_low in _NON_DATA_GAP_TOOLS
+            or title_low in _NON_DATA_GAP_TOOLS
+            or classify_tool_timeline_kind(inner_tool or raw_title)
+            in {"command", "file_read", "file_write", "thinking", "skill"}
         ):
             continue
         raw_detail = str(step.get("result_summary") or step.get("summary") or "").strip()

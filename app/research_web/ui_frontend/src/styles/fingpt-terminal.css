@@ -334,6 +334,7 @@
   display:flex; align-items:center; gap:var(--space-2); flex:none; height:var(--fg-header-height);
   margin-right:calc(2 * var(--space-8)); color:var(--muted); font-size:var(--text-sm);
 }
+.fg-session-title > span { white-space:nowrap; flex-shrink:0; }
 .fg-session-title strong { min-width:0; overflow:hidden; white-space:nowrap; color:var(--text); font-weight:var(--weight-medium); }
 .fg-session-title strong[data-overflow] { mask-image:linear-gradient(to right,black max(0%,100% - 3rem),transparent); }
 .fg-top-tools {
@@ -3470,10 +3471,21 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 }
 #app .fg-overview.fg-session-inspector .fg-inspector-row-main {
   display: block;
+  white-space: nowrap;
+}
+#app .fg-overview.fg-session-inspector .fg-inspector-row-main > span {
+  display: inline;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+#app .fg-overview.fg-session-inspector .fg-inspector-row-warn .fg-inspector-row-main {
+  white-space: normal;
 }
 #app .fg-overview.fg-session-inspector .fg-inspector-row-trail,
 #app .fg-overview.fg-session-inspector .fg-inspector-row-prefix {
   display: inline;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .fg-inspector-section {
   display: flex;
@@ -5001,7 +5013,6 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  max-width: 11rem;
   padding: 0 var(--space-1-5);
   border-radius: var(--radius-sm);
   background: var(--hover);
@@ -5009,8 +5020,7 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   font-size: var(--text-2xs);
   font-weight: var(--weight-medium);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex-shrink: 0;
   flex: none;
 }
 .fg-agent-attr-icon {

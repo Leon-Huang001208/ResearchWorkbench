@@ -704,3 +704,70 @@ async def test_collaboration_unified_stop_terminates_all_parallel_child_process_
         ev_names = [name for _, name, _ in sse]
         assert "cancelled" in ev_names
         assert "done" in ev_names
+
+
+def test_compute_quality_summary_filters_local_and_thinking_noise() -> None:
+    """Session Inspector gaps must exclude failed local file/reasoning steps and keep real data gaps."""
+    from app.research_web.fingpt_harness.events import compute_quality_summary
+
+    ledger = {
+        "sources": [],
+        "steps": [
+            {
+                "id": "s-think",
+                "kind": "thinking",
+                "title": "思考过程",
+                "status": "failed",
+                "summary": "interrupted mid-thought",
+            },
+            {
+                "id": "s-read",
+                "kind": "tool_call",
+                "tool_name": "Read",
+                "title": "Read",
+                "status": "failed",
+                "result_summary": "File does not exist: artifacts/missing.csv",
+            },
+            {
+                "id": "s-write",
+                "kind": "tool_call",
+                "tool_name": "write_file",
+                "title": "Write",
+                "status": "failed",
+                "result_summary": "permission denied",
+            },
+            {
+                "id": "s-grep",
+                "kind": "tool_call",
+                "tool_name": "Grep",
+                "title": "Grep",
+                "status": "failed",
+                "result_summary": "no matches",
+            },
+            {
+                "id": "s-ls",
+                "kind": "tool_call",
+                "tool_name": "list_dir",
+                "title": "list_dir",
+                "status": "failed",
+                "result_summary": "not found",
+            },
+            {
+                "id": "s-datahub",
+                "kind": "tool_call",
+                "tool_name": "get_stock_financials",
+                "title": "get_stock_financials",
+                "status": "failed",
+                "result_summary": "quiet_hours: 数据源处于静默时段",
+            },
+        ],
+    }
+
+    summary = compute_quality_summary(ledger, [])
+    gaps_text = " ; ".join(summary["gaps"])
+    assert "思考过程" not in gaps_text
+    assert "Read" not in gaps_text
+    assert "Write" not in gaps_text
+    assert "Grep" not in gaps_text
+    assert "list_dir" not in gaps_text
+    assert "财务报表" in gaps_text and "数据源处于静默时段" in gaps_text

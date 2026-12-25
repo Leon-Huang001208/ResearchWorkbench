@@ -130,6 +130,28 @@ function shortHarnessLabel(meta?: ResearchTurnMeta): string {
   return raw.slice(0, 14);
 }
 
+export function compactAgentBadgeLabel(
+  agentLabel?: string,
+  harnessId?: string,
+  collabBranchId?: string,
+): { display: string; full: string } {
+  const full = cleanHarnessDisplayName(agentLabel || '') || (collabBranchId ? `分支 ${collabBranchId}` : '');
+  const idLow = (harnessId || '').trim().toLowerCase();
+  let short = '';
+  if (idLow === 'builtin-claude' || /claude/i.test(idLow)) short = 'Claude Code';
+  else if (idLow === 'builtin-codex' || /codex/i.test(idLow)) short = 'Codex CLI';
+  else if (idLow === 'builtin-agy' || /antigravity|\bagy\b/i.test(idLow)) short = 'Antigravity';
+  else if (idLow === 'builtin-external-dsh' || /deepseek|\bdsh\b/i.test(idLow)) short = 'DeepSeek Harness';
+  else if (idLow === 'builtin-opencode' || /opencode/i.test(idLow)) short = 'OpenCode';
+  else if (idLow === 'builtin-openclaw' || /openclaw/i.test(idLow)) short = 'OpenClaw';
+  else if (idLow === 'builtin-hermes' || /hermes/i.test(idLow)) short = 'Hermes';
+  if (!short && full) {
+    const segments = full.split('·').map((seg) => cleanHarnessDisplayName(seg.trim())).filter(Boolean);
+    short = segments.length > 1 ? segments[segments.length - 1] : full;
+  }
+  return { display: short || full, full: full || short };
+}
+
 function AgentAttributionBadge({
   agentLabel,
   harnessId,
@@ -139,17 +161,17 @@ function AgentAttributionBadge({
   harnessId?: string;
   collabBranchId?: string;
 }) {
-  const text = cleanHarnessDisplayName(agentLabel || '') || (collabBranchId ? `分支 ${collabBranchId}` : '');
-  if (!text) return null;
+  const { display, full } = compactAgentBadgeLabel(agentLabel, harnessId, collabBranchId);
+  if (!display) return null;
   return (
     <span
       className="fg-agent-attr-badge"
-      data-agent-attribution={text}
+      data-agent-attribution={full}
       data-collab-branch-id={collabBranchId || undefined}
-      title={text}
+      title={full}
     >
       {harnessId && <ProviderIcon id={harnessId} size={12} className="fg-agent-attr-icon" />}
-      <span>{text}</span>
+      <span>{display}</span>
     </span>
   );
 }
