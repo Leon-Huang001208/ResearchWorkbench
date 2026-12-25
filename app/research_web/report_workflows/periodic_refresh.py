@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.observability import get_logger
 
-from .. import pit_lake
+from ..datahub import pit_facade
 from . import collaboration_acl, correction_impact, production_control
 from .models import WorkflowError
 
@@ -104,14 +104,14 @@ def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
 def _probe_pit_lake() -> tuple[bool, Path | None, str]:
     """Read-only probe of WorkDisk PIT lake without importing research_engine."""
     try:
-        root = pit_lake.select_root()
-        db_path = root / pit_lake.DB
+        root = pit_facade.select_root()
+        db_path = root / pit_facade.DB
         if not db_path.is_file():
             return False, None, "PIT 湖数据库未挂载或尚未初始化"
-        with pit_lake.open_readonly(db_path) as conn:
+        with pit_facade.open_readonly(db_path) as conn:
             conn.execute("SELECT 1").fetchone()
         return True, db_path, ""
-    except (pit_lake.LakeDenied, sqlite3.Error, OSError, ValueError) as exc:
+    except (pit_facade.LakeDenied, sqlite3.Error, OSError, ValueError) as exc:
         log.debug("report_periodic_refresh_pit_unavailable", error_type=type(exc).__name__)
         return False, None, "外接 PIT 湖当前未挂载或不可读，已自动降级"
 
@@ -265,7 +265,7 @@ def _collect_pit_metrics(db_path: Path) -> tuple[list[dict[str, Any]], list[str]
     metrics: list[dict[str, Any]] = []
     sources: list[str] = []
     try:
-        with pit_lake.open_readonly(db_path) as conn:
+        with pit_facade.open_readonly(db_path) as conn:
             if _table_exists(conn, "market_regime_daily"):
                 reg = conn.execute(
                     "SELECT * FROM market_regime_daily ORDER BY trade_date DESC LIMIT 1"

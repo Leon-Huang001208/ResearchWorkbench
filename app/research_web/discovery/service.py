@@ -199,23 +199,17 @@ class DiscoveryService:
 
     async def registered_feed(self, sid, horizon="short", *, dataset_id=None):
         """Preview an owned archive, or acquire the registered feed through DataHub."""
-        from ..datahub.contracts import BusinessQuery
-
         if horizon not in {"short", "medium", "long"}:
             raise DiscoveryError("发现期限参数非法", "discovery_horizon_invalid", 422)
         self.store.session(sid)
         archived = dataset_id is not None
         if dataset_id is None:
-            result = await self.research.datahub.query(
+            result = await self.research.datahub.execute_registered_feed(
                 sid,
                 "fed-rss:" + str(uuid4()),
-                BusinessQuery(
-                    capability="external_data",
-                    source=fed.SOURCE,
-                    parameters={"dataset": "news"},
-                    refresh=True,
-                    allow_fallback=False,
-                ),
+                source=fed.SOURCE,
+                dataset="news",
+                refresh=True,
             )
             dataset_id = result["dataset_id"]
         value, source = fed.snapshot(self.research, sid, dataset_id, horizon)

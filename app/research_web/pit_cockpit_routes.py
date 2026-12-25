@@ -39,8 +39,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from core.observability import get_logger
 
-from . import pit_lake
 from .analytics_drawdown import MAX_DRAWDOWN
+from .datahub import pit_facade
+
+# Backward-compatible attribute alias for tests patching `pit_cockpit_routes.pit_lake`.
+pit_lake = pit_facade
 
 log = get_logger(__name__)
 

@@ -4551,6 +4551,7 @@ Imports:
 - `calendar_sources`
 - `copy`
 - `core.observability`
+- `datahub`
 - `datetime`
 - `discovery.sources`
 - `json`
@@ -4625,7 +4626,6 @@ Imports:
 - `typing`
 - `urllib.error`
 - `urllib.parse`
-- `urllib.request`
 - `uuid`
 
 Classes:
@@ -5474,7 +5474,7 @@ Imports:
 
 Classes:
 - `DataHub`
-  - methods: __init__, _storage, authenticate, _latest_probes, admission_catalog, catalog, _connection_refs, _account_ref, _record_execution_health, _latest_execution_health, _check_execution_budget, _fetch_with_execution_health, connection_center, directory_fingerprint, asset_directory, _asset_directory, source_configuration_digest, catalog_capability, catalog_source, _probe_source_descriptor, start_probe, _start_probe, _probe, add_probe_listener, _notify_probe_listeners, _mark_probe_terminal, _prune_probes_locked, probe, run_probe, restore_probe_statuses, detail, summaries, copy_for_upgrade, copy_selected, list, rows, short, _local_authorization_query, _authorize_query, _can_plan_wind_gaps, _warehouse_read, _local_store_read, _stitch_local_gaps, _execute_business, _record_tool_telemetry, get_tool_telemetry, execute_tool, query_system, _is_preopen_empty_market_quotes, _is_preopen_empty_sector_flows, _read_snapshot_rows, _last_valid_session_path, _save_last_valid_market_session, _load_last_valid_market_session, _market_history_authorized, _apply_market_preopen_session_policy, _fallback_previous_market_snapshot, _cached_system_index_snapshot, query, _wait_query, collect_report_weekly, _report_weekly_run_context, register_report_weekly_inputs, _query, cancel, close
+  - methods: __init__, _storage, authenticate, _latest_probes, admission_catalog, catalog, _connection_refs, _account_ref, _record_execution_health, _latest_execution_health, _check_execution_budget, _fetch_with_execution_health, connection_center, directory_fingerprint, asset_directory, _asset_directory, source_configuration_digest, catalog_capability, catalog_source, _probe_source_descriptor, start_probe, _start_probe, _probe, add_probe_listener, _notify_probe_listeners, _mark_probe_terminal, _prune_probes_locked, probe, run_probe, restore_probe_statuses, detail, summaries, copy_for_upgrade, copy_selected, list, rows, short, _local_authorization_query, _authorize_query, _can_plan_wind_gaps, _warehouse_read, _local_store_read, _stitch_local_gaps, _execute_business, _record_tool_telemetry, get_tool_telemetry, execute_tool, execute_owned_latest_cls_news, execute_internal_business_query, execute_registered_feed, query_system, _is_preopen_empty_market_quotes, _is_preopen_empty_sector_flows, _read_snapshot_rows, _last_valid_session_path, _save_last_valid_market_session, _load_last_valid_market_session, _market_history_authorized, _apply_market_preopen_session_policy, _fallback_previous_market_snapshot, _cached_system_index_snapshot, query, _wait_query, collect_report_weekly, _report_weekly_run_context, register_report_weekly_inputs, _query, cancel, close
 
 Functions:
 - `summarize_large_result`
@@ -6283,6 +6283,44 @@ Functions:
   - Dispatch before generic GJ fetch. All network reads reuse its data_query guards.
 - `hsi_catalog_comparison`
   - Reproduce HK-listed candidate sets. Never promote name matches to live mappings.
+
+
+## `app/research_web/datahub/pit_facade.py`
+
+Module docstring:
+> Formal DataHub read-only PIT lake, external calendar fetch, and legacy query facade.
+
+Imports:
+- `__future__`
+- `contracts`
+- `core.observability`
+- `json`
+- `pathlib`
+- `sqlite3`
+- `typing`
+- `urllib.error`
+- `urllib.parse`
+- `urllib.request`
+
+Functions:
+- `private_home`
+  - Return the manager-owned tenant private home if non-primary tenant isolation is active.
+- `check_private_path`
+  - Validate that `path` respects tenant private-home confinement (no symlinks/escapes).
+- `select_root`
+  - Resolve the active PIT lake root directory through DataHub governance.
+- `resolve_lake_db_path`
+  - Return `(lake_root, sqlite_db_path)` through DataHub governance.
+- `open_readonly`
+  - Open the PIT lake SQLite file strictly in `mode=ro` with audit logging on denial/error.
+- `open_pit_read_connection`
+  - Resolve and open the PIT lake in read-only mode, returning `None` if absent.
+- `fetch_calendar_json`
+  - Fetch bounded public calendar JSON through DataHub with tenant & host allowlist guards.
+- `resolve_registered_tool_for_query`
+  - Map a `BusinessQuery` to its canonical registered DataHub tool name.
+- `build_registered_tool_call_for_recipe`
+  - Convert a report recipe entry into `(tool_name, arguments, overrides)` when representable.
 
 
 ## `app/research_web/datahub/planning.py`
@@ -8768,6 +8806,7 @@ Imports:
 - `collections.abc`
 - `core.observability`
 - `dataclasses`
+- `datahub`
 - `datahub.external_sources`
 - `datetime`
 - `email.utils`
@@ -14062,6 +14101,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `core.observability`
+- `datahub`
 - `json`
 - `math`
 - `models`
@@ -14400,6 +14440,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `core.observability`
+- `datahub`
 - `datetime`
 - `fastapi`
 - `math`
@@ -15334,6 +15375,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `core.observability`
+- `datahub`
 - `functools`
 - `json`
 - `pathlib`
@@ -17564,6 +17606,7 @@ Imports:
 - `collections.abc`
 - `contextlib`
 - `core.observability`
+- `datahub`
 - `datetime`
 - `errno`
 - `fastapi`
@@ -20248,6 +20291,7 @@ Imports:
 - `__future__`
 - `contextlib`
 - `core.observability`
+- `datahub`
 - `fastapi`
 - `hashlib`
 - `importlib.util`
@@ -20473,6 +20517,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `core.observability`
+- `datahub`
 - `datetime`
 - `fastapi`
 - `json`
@@ -36355,6 +36400,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `ast`
 - `base64`
 - `documentation_markdown`
 - `html`
@@ -36397,6 +36443,16 @@ Functions:
   - Build docs/manual/datahub-tools-catalog.json from datahub domain and task contracts.
 - `sync_skill_reference_readiness`
   - Sync initial_status and data_readiness into docs/manual/skill-reference.md.
+- `_count_mcp_protocol_tools`
+- `_skill_summary_counts`
+- `_live_skill_entries`
+- `expected_navigation_summaries`
+- `_expected_reference_api_clause`
+- `_expected_doc_version_clauses`
+- `sync_navigation_and_summary_pages`
+  - Synchronize live counts in docs/manual/navigation.json and summary markdown pages.
+- `check`
+  - Verify docs/manual/navigation.json and checked-in SSOT summaries match live code.
 - `sync`
   - Synchronize checked-in SSOT JSON and readiness snapshots from live application code.
 

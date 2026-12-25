@@ -40,7 +40,7 @@ HTTP 分域、单页兼容版及 API Atlas 从「HTTP API」子目录进入。
 作为上线能力；交接边界和迁移映射见 [迁移清单](manual/migration.md)。
 
 API Manual 通过固定白名单 `api-manual.html` 发布，架构阅读页和 HTTP API 侧栏提供入口。
-该静态手册包含 454 个操作（含 `local_store` 3 条路由与 UI Phase 2 新增路由）、433 个业务参数说明与 9 个已登记命名 `$ref` 2xx 响应结构（其余 445 个操作的响应 schema 尚未登记），来源绑定最新已审源码。
+该静态手册操作数、参数数与响应结构覆盖范围均由 `scripts/documentation_center.py --sync` 从实时 `create_app().openapi()`、`DOMAINS`/`TASKS` 与 `seed_packages()` 动态同步至 `docs/manual/navigation.json`、`docs/manual/api-reference.json`、`docs/manual/pages/reference-api.md` 及 `docs/manual/pages/documentation-version.md`，并由 `--check` 与 `tests/research_web/test_documentation_center.py` 强制防漂移；同时执行 R31.7 `member`/`admin` 角色及撤权更正可执行文档示例验证。
 沿用登录鉴权、文档导航 Cookie 与隔离 CSP；搜索在本页运行，不读取业务数据。
 
 「参考手册 → 数据源清单」由 [数据源业务目录](manual/data-sources-catalog.json) 与 [数据源清单](DATA_SOURCES.md) 联合生成 `reference-data-sources.html`：业务目录提供状态芯片（全部／直接可用／需配置凭据／需本机客户端／受限待核验／已停用纯参考）、11 类业务分类芯片、纯离线 DOM 关键词筛选与 5 字段卡片（默认折叠 `<details class="ds-legacy-group">` 遗留与纯参考来源），维护规则继续从 `docs/DATA_SOURCES.md` 单源同步，页内锚点保留，仓库相对链接转成 GitHub 对应文件链接；使用指南和数据字段参考均直接链接到文档中心的清单页。

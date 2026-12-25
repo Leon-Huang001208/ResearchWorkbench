@@ -14,7 +14,7 @@ from fastapi import Request
 
 from core.observability import get_logger
 
-from .. import pit_lake
+from ..datahub import pit_facade
 from ..logic.storage import LogicStore
 from ..store import StoreError
 from ..strategy_validation.storage import StrategyStore
@@ -1400,16 +1400,16 @@ def _collect_strategy_pit_sources(*, include_content: bool) -> list[dict[str, An
     """
     items: list[dict[str, Any]] = []
     try:
-        lake_root = pit_lake.select_root()
-        db_path = lake_root / pit_lake.DB
+        lake_root = pit_facade.select_root()
+        db_path = lake_root / pit_facade.DB
         if not db_path.is_file():
             return []
-    except (pit_lake.LakeDenied, OSError, ValueError) as exc:
+    except (pit_facade.LakeDenied, OSError, ValueError) as exc:
         log.debug("report_sources_strategy_pit_unavailable", error_type=type(exc).__name__)
         return []
 
     try:
-        with pit_lake.open_readonly(db_path) as conn:
+        with pit_facade.open_readonly(db_path) as conn:
             # 1. PIT Cockpit Overview (Five-State Soil + Allocation Weights %)
             if _table_exists(conn, "market_regime_daily"):
                 reg = conn.execute(
@@ -1765,7 +1765,7 @@ def _collect_strategy_pit_sources(*, include_content: bool) -> list[dict[str, An
                             content_markdown=content_md,
                         )
                     )
-    except (pit_lake.LakeDenied, sqlite3.Error, OSError, ValueError, TypeError) as exc:
+    except (pit_facade.LakeDenied, sqlite3.Error, OSError, ValueError, TypeError) as exc:
         log.warning("report_sources_strategy_pit_read_failed", error_type=type(exc).__name__)
         return []
 

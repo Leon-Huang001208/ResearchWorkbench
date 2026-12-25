@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import base64
 import html
 import json
@@ -1593,7 +1594,8 @@ def _openapi_render_domain(slug, title, ops, schemas):
                 "",
                 (
                     "- 认证：指定的 Harness 授权连接（通过 `/mcp/harness` 调用）"
-                    if (method, path) in {
+                    if (method, path)
+                    in {
                         ("GET", "/api/research/project-tasks/queue"),
                         ("POST", "/api/research/project-tasks/claim"),
                         ("POST", "/api/research/project-tasks/submit"),
@@ -1883,6 +1885,243 @@ def sync_skill_reference_readiness(root):
     return len(entries)
 
 
+def _count_mcp_protocol_tools(root):
+    source = ast.parse((root / "app/research_web/mcp_facade/tools.py").read_text(encoding="utf-8"))
+    names = {
+        node.name
+        for node in ast.walk(source)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name.startswith("rwb_")
+    }
+    return len(names)
+
+
+def _skill_summary_counts(entries):
+    skill_count = sum(1 for entry in entries.values() if entry.get("kind") == "skill")
+    workflow_count = sum(1 for entry in entries.values() if entry.get("kind") == "workflow")
+    method_count = sum(1 for entry in entries.values() if entry.get("kind") == "method")
+    master_count = sum(
+        1
+        for entry in entries.values()
+        if entry.get("kind") == "skill" and str(entry.get("category") or "").startswith("投资大师")
+    )
+    return {
+        "total": len(entries),
+        "skills": skill_count,
+        "masters": master_count,
+        "workflows": workflow_count,
+        "methods": method_count,
+    }
+
+
+def _live_skill_entries(root):
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    from app.research_web.capabilities.seeds import seed_packages
+
+    entries = {}
+    for cid, package in seed_packages():
+        metadata = package["metadata"]
+        entries[cid] = {
+            "kind": package["kind"],
+            "category": metadata.get("category", ""),
+        }
+    return entries
+
+
+def expected_navigation_summaries(api_snapshot, tools_catalog, skill_counts, protocol_tool_count):
+    api_summary = api_snapshot["summary"]
+    tools_summary = tools_catalog["summary"]
+    return {
+        "reference-api": (
+            f"按 {len(api_snapshot['domains'])} 个业务域查 {api_summary['operations']} 个 HTTP 操作、"
+            f"{api_summary['parameters']} 个参数说明和已登记响应结构。"
+        ),
+        "reference-skills": (
+            f"按类别查 {skill_counts['total']} 项内置能力（{skill_counts['skills']} 项 Skill 含 "
+            f"{skill_counts['masters']} 位投资大师、{skill_counts['workflows']} 项 Workflow、"
+            f"{skill_counts['methods']} 项 Method）与使用条件。"
+        ),
+        "reference-datahub-tools": (
+            f"HTTP API、MCP（/mcp）、内部 DSH Agent 与 ./rwb data CLI 四通道共用同一 "
+            f"{tools_summary['domains']} 域 {tools_summary['tools']} 工具契约，"
+            f"另有 {protocol_tool_count} 个 rwb_* MCP 协议配套工具。"
+        ),
+    }
+
+
+def _expected_reference_api_clause(api_summary):
+    return (
+        f"当前覆盖 {api_summary['operations']} 个操作（含 `local_store` 的 "
+        "`/api/research/data/local-store/{status,datasets/{dataset_id}/gaps,sync}` "
+        f"三条路由与 UI Phase 2 新增接口）、{api_summary['parameters']} 个业务参数说明和 "
+        f"{api_summary['named_response_schemas']} 个已登记命名 `$ref` 2xx 成功响应结构"
+        f"（其余 {api_summary['untyped_response_operations']} 个操作的响应 schema 尚未登记）。"
+    )
+
+
+def _expected_doc_version_clauses(api_summary, tools_summary, protocol_tool_count):
+    api_clause = (
+        f"目前收录 {api_summary['operations']} 个操作（含 3 条 `local_store` 路由与 UI Phase 2 接口）、"
+        f"{api_summary['parameters']} 个业务参数说明和 {api_summary['named_response_schemas']} 个已登记的命名 "
+        f"`$ref` 2xx 成功响应结构（其余 {api_summary['untyped_response_operations']} 个操作的响应 schema 尚未登记）。"
+    )
+    tools_clause = (
+        f"完整收录 {tools_summary['domains']} 个业务域共 {tools_summary['tools']} 个工具及 "
+        f"{protocol_tool_count} 个 `rwb_*` MCP 协议配套工具契约；"
+    )
+    return api_clause, tools_clause
+
+
+def sync_navigation_and_summary_pages(
+    root, *, api_snapshot, tools_catalog, skill_counts, protocol_tool_count
+):
+    """Synchronize live counts in docs/manual/navigation.json and summary markdown pages."""
+    nav_path = root / "docs/manual/navigation.json"
+    navigation = json.loads(nav_path.read_text(encoding="utf-8"))
+    navigation["source_revision"] = api_snapshot["source_revision"]
+    expected = expected_navigation_summaries(
+        api_snapshot, tools_catalog, skill_counts, protocol_tool_count
+    )
+    for page in navigation.get("pages", []):
+        slug = page.get("slug")
+        if slug in expected:
+            page["summary"] = expected[slug]
+    nav_path.write_text(
+        json.dumps(navigation, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+    api_summary = api_snapshot["summary"]
+    tools_summary = tools_catalog["summary"]
+
+    ref_api_path = root / "docs/manual/pages/reference-api.md"
+    ref_api_md = ref_api_path.read_text(encoding="utf-8")
+    new_ref_clause = _expected_reference_api_clause(api_summary)
+    updated_ref_md, n_ref = re.subn(
+        r"当前覆盖 \d+ 个操作（含 `local_store` 的 "
+        r"`/api/research/data/local-store/\{status,datasets/\{dataset_id\}/gaps,sync\}` "
+        r"三条路由与 UI Phase 2 新增接口）、\d+ 个业务参数说明和 \d+ 个已登记命名 `\$ref` 2xx 成功响应结构"
+        r"（其余 \d+ 个操作的响应 schema 尚未登记）。",
+        new_ref_clause,
+        ref_api_md,
+        count=1,
+    )
+    if n_ref != 1:
+        raise ValueError(
+            "Unable to locate API count summary clause in docs/manual/pages/reference-api.md"
+        )
+    ref_api_path.write_text(updated_ref_md, encoding="utf-8")
+
+    doc_ver_path = root / "docs/manual/pages/documentation-version.md"
+    doc_ver_md = doc_ver_path.read_text(encoding="utf-8")
+    new_ver_api, new_ver_tools = _expected_doc_version_clauses(
+        api_summary, tools_summary, protocol_tool_count
+    )
+    updated_ver_md, n_ver_api = re.subn(
+        r"目前收录 \d+ 个操作（含 3 条 `local_store` 路由与 UI Phase 2 接口）、"
+        r"\d+ 个业务参数说明和 \d+ 个已登记的命名 `\$ref` 2xx 成功响应结构"
+        r"（其余 \d+ 个操作的响应 schema 尚未登记）。",
+        new_ver_api,
+        doc_ver_md,
+        count=1,
+    )
+    updated_ver_md, n_ver_tools = re.subn(
+        r"完整收录 \d+ 个业务域共 \d+ 个工具及 \d+ 个 `rwb_\*` MCP 协议配套工具契约；",
+        new_ver_tools,
+        updated_ver_md,
+        count=1,
+    )
+    if n_ver_api != 1 or n_ver_tools != 1:
+        raise ValueError(
+            "Unable to locate count summary clauses in docs/manual/pages/documentation-version.md"
+        )
+    doc_ver_path.write_text(updated_ver_md, encoding="utf-8")
+    return expected
+
+
+def check(root):
+    """Verify docs/manual/navigation.json and checked-in SSOT summaries match live code."""
+    api_snapshot = generate_api_reference_snapshot(root)
+    tools_catalog = generate_datahub_tools_catalog(root)
+    skill_counts = _skill_summary_counts(_live_skill_entries(root))
+    protocol_tool_count = _count_mcp_protocol_tools(root)
+
+    drifts = []
+    expected_nav = expected_navigation_summaries(
+        api_snapshot, tools_catalog, skill_counts, protocol_tool_count
+    )
+    navigation = json.loads((root / "docs/manual/navigation.json").read_text(encoding="utf-8"))
+    nav_by_slug = {page["slug"]: page for page in navigation.get("pages", [])}
+    for slug, expected_summary in expected_nav.items():
+        actual_summary = (nav_by_slug.get(slug) or {}).get("summary")
+        if actual_summary != expected_summary:
+            drifts.append(
+                {
+                    "file": "docs/manual/navigation.json",
+                    "slug": slug,
+                    "expected": expected_summary,
+                    "actual": actual_summary,
+                }
+            )
+
+    checked_api = json.loads((root / "docs/manual/api-reference.json").read_text(encoding="utf-8"))
+    if checked_api.get("summary") != api_snapshot["summary"]:
+        drifts.append(
+            {
+                "file": "docs/manual/api-reference.json",
+                "field": "summary",
+                "expected": api_snapshot["summary"],
+                "actual": checked_api.get("summary"),
+            }
+        )
+
+    checked_tools = json.loads(
+        (root / "docs/manual/datahub-tools-catalog.json").read_text(encoding="utf-8")
+    )
+    if checked_tools.get("summary") != tools_catalog["summary"]:
+        drifts.append(
+            {
+                "file": "docs/manual/datahub-tools-catalog.json",
+                "field": "summary",
+                "expected": tools_catalog["summary"],
+                "actual": checked_tools.get("summary"),
+            }
+        )
+
+    ref_api_md = (root / "docs/manual/pages/reference-api.md").read_text(encoding="utf-8")
+    expected_ref_clause = _expected_reference_api_clause(api_snapshot["summary"])
+    if expected_ref_clause not in ref_api_md:
+        drifts.append(
+            {
+                "file": "docs/manual/pages/reference-api.md",
+                "expected": expected_ref_clause,
+            }
+        )
+
+    doc_ver_md = (root / "docs/manual/pages/documentation-version.md").read_text(encoding="utf-8")
+    expected_ver_api, expected_ver_tools = _expected_doc_version_clauses(
+        api_snapshot["summary"], tools_catalog["summary"], protocol_tool_count
+    )
+    for label, clause in (("api_summary", expected_ver_api), ("tools_summary", expected_ver_tools)):
+        if clause not in doc_ver_md:
+            drifts.append(
+                {
+                    "file": "docs/manual/pages/documentation-version.md",
+                    "field": label,
+                    "expected": clause,
+                }
+            )
+
+    return {
+        "ok": not drifts,
+        "drifts": drifts,
+        "api_summary": api_snapshot["summary"],
+        "tools_summary": tools_catalog["summary"],
+        "skills": skill_counts,
+        "mcp_protocol_tools": protocol_tool_count,
+    }
+
+
 def sync(root):
     """Synchronize checked-in SSOT JSON and readiness snapshots from live application code."""
     if str(root) not in sys.path:
@@ -1905,18 +2144,30 @@ def sync(root):
     )
 
     skill_count = sync_skill_reference_readiness(root)
+    skill_counts = _skill_summary_counts(_live_skill_entries(root))
+    protocol_tool_count = _count_mcp_protocol_tools(root)
+    nav_summaries = sync_navigation_and_summary_pages(
+        root,
+        api_snapshot=api_snapshot,
+        tools_catalog=tools_catalog,
+        skill_counts=skill_counts,
+        protocol_tool_count=protocol_tool_count,
+    )
     log.info(
         "documentation_ssot_synced",
         operations=api_snapshot["summary"]["operations"],
         parameters=api_snapshot["summary"]["parameters"],
         tools=tools_catalog["summary"]["tools"],
         skills=skill_count,
+        mcp_protocol_tools=protocol_tool_count,
     )
     return {
         "ok": True,
         "api_summary": api_snapshot["summary"],
         "tools_summary": tools_catalog["summary"],
         "skills": skill_count,
+        "mcp_protocol_tools": protocol_tool_count,
+        "navigation_summaries": nav_summaries,
     }
 
 
@@ -1925,6 +2176,12 @@ if __name__ == "__main__":
         if len(sys.argv) >= 2 and sys.argv[1] == "--sync":
             target_root = Path(sys.argv[2] if len(sys.argv) > 2 else ".").resolve()
             print(json.dumps(sync(target_root), ensure_ascii=False))
+        elif len(sys.argv) >= 2 and sys.argv[1] == "--check":
+            target_root = Path(sys.argv[2] if len(sys.argv) > 2 else ".").resolve()
+            report = check(target_root)
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            if not report["ok"]:
+                raise SystemExit(1)
         else:
             print(
                 json.dumps(

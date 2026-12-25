@@ -172,7 +172,9 @@ def test_calendar_user_store_bookmarks_and_custom_events(tmp_path: Path):
     research = SimpleNamespace(store=SimpleNamespace(data_dir=tmp_path))
     user_store = CalendarUserStore()
 
-    res_on = user_store.toggle_bookmark(research, item_id="m1", snapshot={"title": "CPI", "date": "2026-12-11"})
+    res_on = user_store.toggle_bookmark(
+        research, item_id="m1", snapshot={"title": "CPI", "date": "2026-12-11"}
+    )
     assert res_on["bookmarked"] is True
     bm_ids, custom = user_store.read_state(research)
     assert "m1" in bm_ids
@@ -201,3 +203,23 @@ def test_calendar_user_store_bookmarks_and_custom_events(tmp_path: Path):
 
     res_off = user_store.toggle_bookmark(research, item_id="m1")
     assert res_off["bookmarked"] is False
+
+
+def test_calendar_fetch_routes_through_datahub_facade_and_blocks_non_primary_tenant(
+    monkeypatch,
+):
+    import pytest
+
+    from app.research_web.calendar_sources import _fetch_json_sync
+
+    monkeypatch.setenv("RWB_TENANT_MODE", "1")
+    monkeypatch.setenv("RWB_TENANT_PRIMARY", "0")
+    with pytest.raises(
+        PermissionError, match="calendar_external_fetch_denied_in_non_primary_tenant"
+    ):
+        _fetch_json_sync("https://finance.pae.baidu.com/api/financecalendar")
+
+    monkeypatch.delenv("RWB_TENANT_MODE", raising=False)
+    monkeypatch.delenv("RWB_TENANT_PRIMARY", raising=False)
+    with pytest.raises(ValueError, match="calendar_host_not_allowed"):
+        _fetch_json_sync("https://evil.example.com/calendar")

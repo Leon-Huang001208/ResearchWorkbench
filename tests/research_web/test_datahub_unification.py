@@ -1434,3 +1434,59 @@ async def test_warehouse_calendar_fetch_for_permitted_source(tmp_path, monkeypat
     )
     fetch.assert_awaited_once()
     assert fetch.await_args.args[0].source == "akshare"
+
+
+def test_internal_business_query_validates_capability_and_records_tool_telemetry(
+    tmp_path, monkeypatch
+):
+    from unittest.mock import AsyncMock
+
+    from app.research_web.datahub.contracts import BusinessQuery
+
+    service = ResearchService(NativeFixture(), Store(tmp_path))
+    monkeypatch.setattr(
+        service.datahub,
+        "query",
+        AsyncMock(
+            return_value={
+                "status": "complete",
+                "data_success": True,
+                "source": "cls",
+                "row_count": 1,
+            }
+        ),
+    )
+    with TestClient(create_app(service)) as client:
+        sid = client.post("/api/research/sessions", json={}).json()["id"]
+        headers = {"X-Research-Data-Key": service.datahub.control["token"]}
+
+        ok = client.post(
+            "/api/research/internal/data/business-query",
+            headers=headers,
+            json={
+                "session_id": sid,
+                "call_id": "legacy-fund-nav",
+                "query": BusinessQuery(
+                    capability="fund_data",
+                    parameters={"dataset": "nav", "code": "000001"},
+                ).model_dump(),
+            },
+        )
+        assert ok.status_code == 200, ok.text
+        assert "get_fund_kline" in service.datahub.get_tool_telemetry()
+
+        # Unregistered capability is rejected fail-closed at DataHub boundary.
+        bad = client.post(
+            "/api/research/internal/data/business-query",
+            headers=headers,
+            json={
+                "session_id": sid,
+                "call_id": "bad-cap",
+                "query": {
+                    "capability": "raw_bypass_storage",
+                    "source": "auto",
+                    "parameters": {},
+                },
+            },
+        )
+        assert bad.status_code == 422

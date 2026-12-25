@@ -98,19 +98,14 @@ def test_migration_dry_run_then_apply_deduplicates_and_quarantines(api, tmp_path
         "huaan-etf-compass",
         "ai-weekly",
     }
-    assert (
-        next(item for item in rows if item["id"] == "ai-weekly")["status"]
-        == "needs_attention"
-    )
+    assert next(item for item in rows if item["id"] == "ai-weekly")["status"] == "needs_attention"
     project = client.get("/api/research/report-projects/huaan-etf-weekly").json()
     assert project["status"] == "ready"
     assert all(
         "source_path" not in item and "stored_path" not in item
         for item in project["versions"][0]["files"]
     )
-    internal = service.store.data["report_projects"]["huaan-etf-weekly"]["versions"][
-        "1"
-    ]
+    internal = service.store.data["report_projects"]["huaan-etf-weekly"]["versions"]["1"]
     assert all(Path(item["stored_path"]).exists() for item in internal["files"])
 
 
@@ -145,9 +140,7 @@ def test_version_is_immutable_and_active_run_locks_version(api):
     )
     assert blocked.status_code == 409
     assert (
-        client.get("/api/research/report-projects/weekly-demo/versions").json()[
-            "items"
-        ][0]
+        client.get("/api/research/report-projects/weekly-demo/versions").json()["items"][0]
         == original
     )
     assert (
@@ -201,9 +194,7 @@ def test_version_rejects_unfixed_data_source_and_prepares_shared_snapshot(api):
 
     sid = service.store.create("claw", "data preparation")["id"]
     project = service.store.data["report_projects"]["data-weekly"]
-    run = service.report_studio._new_run(
-        "prepared", project, "manual", "preparing_data"
-    )
+    run = service.report_studio._new_run("prepared", project, "manual", "preparing_data")
     service.report_studio._preauthorization = lambda item: ("allowed", None)
     service.datahub.query = AsyncMock(
         return_value={
@@ -298,9 +289,7 @@ def test_scheduler_catches_up_only_the_latest_due_run(api):
     asyncio.run(service.report_studio.tick(now))
     asyncio.run(service.report_studio.tick(now))
 
-    service.report_studio.start_run.assert_awaited_once_with(
-        "catchup-weekly", trigger="schedule"
-    )
+    service.report_studio.start_run.assert_awaited_once_with("catchup-weekly", trigger="schedule")
     schedule = service.report_studio.schedule("catchup-weekly")
     assert schedule["last_triggered_at"] == now.isoformat()
     assert datetime.fromisoformat(schedule["next_run_at"]) > now
@@ -337,9 +326,7 @@ def test_report_artifacts_hide_preview_cache_and_paginate(api):
         )
     service.store.save()
 
-    first = client.get(
-        "/api/research/report-projects/artifact-weekly/artifacts?offset=0&limit=2"
-    )
+    first = client.get("/api/research/report-projects/artifact-weekly/artifacts?offset=0&limit=2")
     assert first.status_code == 200
     body = first.json()
     assert body["total"] == 3
@@ -355,6 +342,43 @@ def test_report_artifacts_hide_preview_cache_and_paginate(api):
         "/api/research/report-projects/artifact-weekly/artifacts?offset=2&limit=2"
     ).json()
     assert second["total"] == 3
-    assert [item["path"] for item in second["items"]] == [
-        "generated/report.html"
+    assert [item["path"] for item in second["items"]] == ["generated/report.html"]
+
+
+def test_prepare_data_routes_recipe_through_datahub_execute_tool(api):
+    _, service = api
+    sid = service.store.create("claw", "tool route")["id"]
+    run = {
+        "id": "tool-route-run",
+        "dataset_ids": [],
+        "status": "preparing_data",
+        "updated_at": 0,
+    }
+    recipe = [
+        {
+            "id": "weekly-news",
+            "capability": "search_news",
+            "source": "cls",
+            "allow_fallback": False,
+            "parameters": {"query": "ETF", "limit": 10},
+            "refresh": True,
+            "required": True,
+            "allow_partial": False,
+        }
     ]
+    service.report_studio._preauthorization = lambda item: ("allowed", None)
+    service.datahub.execute_tool = AsyncMock(
+        return_value={
+            "dataset_id": "00000000-0000-0000-0000-000000000009",
+            "status": "complete",
+        }
+    )
+    assert asyncio.run(service.report_studio._prepare_data(run, sid, recipe)) is True
+    service.datahub.execute_tool.assert_awaited_once_with(
+        sid,
+        "report-tool-route-run-dataset-1",
+        "get_financial_news",
+        {"query": "ETF", "limit": 10},
+        overrides={"source": "cls", "allow_fallback": False, "refresh": True},
+    )
+    assert run["dataset_ids"] == ["00000000-0000-0000-0000-000000000009"]
