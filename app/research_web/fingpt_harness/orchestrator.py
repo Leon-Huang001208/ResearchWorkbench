@@ -27,6 +27,19 @@ from .adapters import (
     get_adapter,
     resolve_binary,
 )
+from .collaboration import (
+    build_initial_collaboration_meta,
+    run_collaboration_turn,
+    validate_collaboration_config,
+)
+from .cross_review import (
+    build_cross_review_instructions,
+    build_cross_review_meta,
+    build_cross_review_prompt,
+    normalize_cross_review_perspective,
+    resolve_cross_review_target,
+    run_cross_review_turn,
+)
 from .events import (
     BUILTIN_ENGINE_IDS,
     SESSION_FAMILY_EXTERNAL,
@@ -35,6 +48,7 @@ from .events import (
     SessionLedgerStore,
     align_report_citations,
     append_source,
+    apply_file_attributions,
     build_turn_meta,
     classify_tool_timeline_kind,
     deduplicate_sources,
@@ -493,10 +507,27 @@ class _ActiveTurn:
     session_id: str
     turn_id: str
     harness_id: str
-    adapter: HarnessAdapter
+    adapter: HarnessAdapter | None
     task: asyncio.Task[None]
     cancel_requested: bool = False
     started_monotonic: float = field(default_factory=time.monotonic)
+    sub_adapters: list[HarnessAdapter] = field(default_factory=list)
+    sub_tasks: list[asyncio.Task[Any]] = field(default_factory=list)
+
+    def register_adapter(self, adapter: HarnessAdapter) -> None:
+        if adapter is not None and adapter is not self.adapter and adapter not in self.sub_adapters:
+            self.sub_adapters.append(adapter)
+
+    def register_task(self, task: asyncio.Task[Any]) -> None:
+        if task is not None and task is not self.task and task not in self.sub_tasks:
+            self.sub_tasks.append(task)
+
+    def all_adapters(self) -> list[HarnessAdapter]:
+        seen: list[HarnessAdapter] = []
+        for ad in (self.adapter, *self.sub_adapters):
+            if ad is not None and ad not in seen:
+                seen.append(ad)
+        return seen
 
 
 class FinGPTHarnessOrchestrator:
@@ -1318,7 +1349,11 @@ class FinGPTHarnessOrchestrator:
     def list_workspace_files(self, sid: str) -> list[dict[str, Any]]:
         self._check_access()
         self._assert_external_session_row(sid)
-        return self._workspace(sid).list_files()
+        ledger = self.ledgers.load(sid, self.store.directory(sid))
+        return apply_file_attributions(
+            self._workspace(sid).list_files(),
+            ledger.get("file_attributions"),
+        )
 
     def read_workspace_file_preview(self, sid: str, rel_path: str) -> dict[str, Any]:
         self._check_access()
@@ -1632,6 +1667,7 @@ class FinGPTHarnessOrchestrator:
         selected_skills: list[str] | None = None,
         pinned_skills: list[str] | None = None,
         focus_selection: dict[str, Any] | None = None,
+        collaboration: dict[str, Any] | None = None,
         force_handoff: bool = False,
         steering_prefix: str | None = None,
     ) -> dict[str, Any]:
@@ -1652,6 +1688,13 @@ class FinGPTHarnessOrchestrator:
                 f"不支持的研究模式：{effective_mode}", "invalid_research_mode", 422
             )
 
+        # Strictly validate explicit multi-harness collaboration BEFORE modifying session state.
+        resolved_collab_workers = validate_collaboration_config(
+            collaboration,
+            effective_mode=effective_mode,
+            resolve_harness_spec=self._resolve_harness_spec,
+        )
+
         target_harness_id = harness_id or row.get("harness_id") or ""
         target_model = model if model is not None else row.get("model")
         target_effort = (
@@ -1667,8 +1710,15 @@ class FinGPTHarnessOrchestrator:
         effective_transport = str(spec.get("effective_transport") or "cli").lower()
         preferred_transport = str(spec.get("preferred_transport") or "auto").lower()
         fallback_adapter: HarnessAdapter | None = None
-        if effective_transport == "acp":
-            adapter: HarnessAdapter = AcpAdapter(pool=self.acp_pool)
+        if resolved_collab_workers is not None:
+            adapter = None
+            transport_used = (
+                "acp"
+                if effective_transport == "acp"
+                else ("http" if effective_transport == "http" else "cli")
+            )
+        elif effective_transport == "acp":
+            adapter = AcpAdapter(pool=self.acp_pool)
             transport_used = "acp"
             if preferred_transport == "auto":
                 fallback_adapter = self._adapter_factory(spec)
@@ -1757,7 +1807,9 @@ class FinGPTHarnessOrchestrator:
         acp_pool_alive = transport_used == "acp" and self.acp_pool.has_alive((sid, spec["id"]))
 
         if (
-            not force_handoff
+            resolved_collab_workers is None
+            and adapter is not None
+            and not force_handoff
             and last_harness_id == spec["id"]
             and (
                 acp_pool_alive
@@ -1818,6 +1870,112 @@ class FinGPTHarnessOrchestrator:
         focus_block = build_focus_selection_block(norm_focus)
         if focus_block:
             composed_prompt = f"{focus_block}\n\n{composed_prompt}"
+
+        # Explicit Agent-mode Multi-Harness Collaboration path
+        if resolved_collab_workers is not None:
+            collaboration_meta = build_initial_collaboration_meta(spec, resolved_collab_workers)
+            turn_meta = build_turn_meta(
+                turn_id=turn_id,
+                harness_id=spec["id"],
+                harness_name=spec.get("name") or spec["id"],
+                model=spec["effective_model"],
+                reasoning_effort=spec["effective_reasoning_effort"],
+                transport_used=transport_used,
+                mode=effective_mode,
+                status="running",
+                resumed_native=False,
+                handoff_applied=handoff_applied,
+                duration_ms=None,
+                token_usage=empty_token_usage(),
+                turn_kind="collaboration",
+                collaboration_meta=collaboration_meta,
+            )
+            if active_skills_meta:
+                turn_meta["active_skills"] = copy.deepcopy(active_skills_meta)
+            if norm_focus is not None:
+                turn_meta["focus_selection"] = copy.deepcopy(norm_focus)
+            ledger["turns"].append(turn_meta)
+            for sk_meta in active_skills_meta:
+                upsert_timeline_item(
+                    ledger,
+                    item_id=f"tl-skill-{turn_id}-{sk_meta['id']}",
+                    turn_id=turn_id,
+                    item_type="action",
+                    kind="skill",
+                    status="completed",
+                    summary=f"调用技能 · {sk_meta['name']}",
+                    detail=(
+                        f"已挂载配套参考文件：{', '.join(sk_meta['asset_paths'])}"
+                        if sk_meta.get("asset_paths")
+                        else "已注入技能指令契约"
+                    ),
+                    tool_name="get_skill_guide",
+                    inner_tool_name="get_skill_guide",
+                    skill_id=sk_meta["id"],
+                    skill_name=sk_meta["name"],
+                )
+            user_msg_entry: dict[str, Any] = {
+                "id": f"user-{turn_id}",
+                "turn_id": turn_id,
+                "role": "user",
+                "text": clean_prompt,
+                "created_at": now,
+            }
+            if norm_focus is not None:
+                user_msg_entry["focus_selection"] = copy.deepcopy(norm_focus)
+            ledger["messages"].append(user_msg_entry)
+            ledger["messages"].append(
+                {
+                    "id": f"assistant-{turn_id}",
+                    "turn_id": turn_id,
+                    "role": "assistant",
+                    "text": "",
+                    "streaming": True,
+                    "turn_kind": "collaboration",
+                    "collaboration_meta": copy.deepcopy(collaboration_meta),
+                    "created_at": now,
+                }
+            )
+            self.ledgers.save(sid, session_root, ledger)
+
+            task = asyncio.create_task(
+                run_collaboration_turn(
+                    self,
+                    sid=sid,
+                    turn_id=turn_id,
+                    user_prompt=clean_prompt,
+                    base_context_prompt=composed_prompt,
+                    lead_spec=spec,
+                    resolved_workers=resolved_collab_workers,
+                    turn_meta=turn_meta,
+                    collaboration_meta=collaboration_meta,
+                    effective_as_of=effective_as_of,
+                    explicit_skills_block=explicit_skills_block,
+                ),
+                name=f"fingpt-collab-{sid[:8]}-{turn_id}",
+            )
+            self._active_turns[sid] = _ActiveTurn(
+                session_id=sid,
+                turn_id=turn_id,
+                harness_id=spec["id"],
+                adapter=None,
+                task=task,
+            )
+            detail_snapshot = self._publish_snapshot(sid)
+            self._publish(sid, "turn_meta", copy.deepcopy(turn_meta))
+            log.info(
+                "fingpt_collab_turn_started",
+                session_id=sid,
+                turn_id=turn_id,
+                lead_harness_id=spec["id"],
+                worker_ids=[w["spec"]["id"] for w in resolved_collab_workers],
+            )
+            return {
+                "session_id": sid,
+                "turn_id": turn_id,
+                "status": "running",
+                "session": detail_snapshot,
+            }
 
         system_instructions = build_mode_instructions(
             effective_mode,
@@ -1942,6 +2100,7 @@ class FinGPTHarnessOrchestrator:
             stop_grace_seconds=self.stop_grace_seconds,
         )
 
+        assert adapter is not None
         task = asyncio.create_task(
             self._run_turn(
                 sid,
@@ -2529,8 +2688,227 @@ class FinGPTHarnessOrchestrator:
                 error_type=type(exc).__name__,
             )
 
+    async def start_cross_review(
+        self,
+        sid: str,
+        *,
+        target_turn_id: str | None = None,
+        reviewer_harness_id: str,
+        reviewer_model: str | None = None,
+        reviewer_reasoning_effort: str | None = None,
+        perspective: str = "comprehensive",
+        instructions: str | None = None,
+    ) -> tuple[str, int]:
+        """Start an independent one-click Cross-Review / Red-Team turn without mutating prior turns."""
+        self._check_access()
+        row = self._assert_external_session_row(sid)
+        existing = self._active_turns.get(sid)
+        if existing is not None and not existing.task.done():
+            raise HarnessRuntimeError("当前会话已有运行中的轮次", "session_busy", 409)
+
+        persp_key, persp_label, persp_focus = normalize_cross_review_perspective(perspective)
+        reviewer_spec = self._resolve_harness_spec(
+            reviewer_harness_id,
+            model=reviewer_model,
+            reasoning_effort=reviewer_reasoning_effort,
+            require_ready=True,
+        )
+
+        session_root = self.store.directory(sid)
+        ws = self._workspace(sid)
+        ledger = self.ledgers.load(sid, session_root)
+        target_turn, target_msg = resolve_cross_review_target(
+            ledger,
+            target_turn_id=target_turn_id,
+        )
+        target_report_text = str(target_msg.get("text") or "").strip()
+
+        effective_transport = str(reviewer_spec.get("effective_transport") or "cli").lower()
+        preferred_transport = str(reviewer_spec.get("preferred_transport") or "auto").lower()
+        fallback_adapter: HarnessAdapter | None = None
+        if effective_transport == "acp":
+            adapter: HarnessAdapter = AcpAdapter(pool=self.acp_pool)
+            transport_used = "acp"
+            if preferred_transport == "auto":
+                fallback_adapter = self._adapter_factory(reviewer_spec)
+        else:
+            adapter = self._adapter_factory(reviewer_spec)
+            transport_used = "http" if effective_transport == "http" else "cli"
+
+        turn_id = f"review-{uuid4().hex[:12]}"
+        review_artifact_dir = f"artifacts/review/{turn_id}"
+        ws.ensure_artifact_subdir(review_artifact_dir)
+
+        reviewer_name = normalize_harness_display_name(
+            reviewer_spec.get("name") or reviewer_spec["id"]
+        )
+        agent_label = f"独立复核 · {reviewer_name}"
+        cross_review_meta = build_cross_review_meta(
+            target_turn=target_turn,
+            reviewer_spec=reviewer_spec,
+            perspective=persp_key,
+            perspective_label=persp_label,
+            instructions=instructions,
+        )
+        effective_mode = str(row.get("research_mode") or "deep")
+        if effective_mode not in VALID_MODES:
+            effective_mode = "deep"
+        effective_as_of = row.get("as_of")
+        all_files = ws.list_files()
+
+        review_instructions = build_cross_review_instructions(
+            workspace_dir=ws.root,
+            review_artifact_dir=review_artifact_dir,
+            perspective_label=persp_label,
+            perspective_focus=persp_focus,
+            as_of=effective_as_of,
+        )
+        review_prompt = build_cross_review_prompt(
+            target_turn=target_turn,
+            target_report_text=target_report_text,
+            sources=ledger.get("sources", []),
+            workspace_files=all_files,
+            perspective_label=persp_label,
+            perspective_focus=persp_focus,
+            review_artifact_dir=review_artifact_dir,
+            instructions=instructions,
+            as_of=effective_as_of,
+        )
+
+        now = time.time()
+        turn_meta = build_turn_meta(
+            turn_id=turn_id,
+            harness_id=reviewer_spec["id"],
+            harness_name=reviewer_name,
+            model=reviewer_spec["effective_model"],
+            reasoning_effort=reviewer_spec["effective_reasoning_effort"],
+            transport_used=transport_used,
+            mode=effective_mode,
+            status="running",
+            resumed_native=False,
+            handoff_applied=True,
+            duration_ms=None,
+            token_usage=empty_token_usage(),
+            turn_kind="cross_review",
+            cross_review_meta=cross_review_meta,
+        )
+        # Append ONLY new turn + independent assistant message (NO user bubble, ZERO mutation to target turn).
+        ledger["turns"].append(turn_meta)
+        ledger["messages"].append(
+            {
+                "id": f"assistant-{turn_id}",
+                "turn_id": turn_id,
+                "role": "assistant",
+                "text": "",
+                "streaming": True,
+                "turn_kind": "cross_review",
+                "cross_review_meta": copy.deepcopy(cross_review_meta),
+                "created_at": now,
+            }
+        )
+        review_milestone = upsert_timeline_item(
+            ledger,
+            item_id=f"tl-review-start-{turn_id}",
+            turn_id=turn_id,
+            item_type="system_milestone",
+            kind="cross_review",
+            status="info",
+            summary=f"启动{agent_label}（{persp_label}）",
+            detail=(str(instructions or "").strip()[:600] or None),
+            agent_label=agent_label,
+            harness_id=reviewer_spec["id"],
+            model_id=reviewer_spec["effective_model"],
+        )
+        self.ledgers.save(sid, session_root, ledger)
+
+        # Keep row["harness_id"] / row["model"] intact so primary session binding is never overwritten.
+        row["status"] = "running"
+        row["updated_at"] = now
+        self.store.save()
+
+        mcp_config = self.mcp_bridge.prepare_turn_config(
+            session_root=session_root,
+            session_id=sid,
+            turn_id=turn_id,
+            harness_id=reviewer_spec["id"],
+            as_of=effective_as_of,
+        )
+        ctx = AdapterContext(
+            session_id=sid,
+            turn_id=turn_id,
+            harness_id=reviewer_spec["id"],
+            harness_name=reviewer_name,
+            adapter_type=reviewer_spec["adapter_type"],
+            model=reviewer_spec["effective_model"],
+            reasoning_effort=reviewer_spec["effective_reasoning_effort"],
+            mode="deep",
+            prompt=review_prompt,
+            system_instructions=review_instructions,
+            workspace_dir=ws.root,
+            policy=mode_permission_policy("deep"),
+            mcp_config=mcp_config,
+            resume_session_id=None,
+            command=str(reviewer_spec.get("command") or ""),
+            executable_path=str(reviewer_spec.get("executable_path") or ""),
+            args=list(reviewer_spec.get("args") or []),
+            input_mode=str(reviewer_spec.get("input_mode") or "stdin"),
+            model_flag=(
+                str(reviewer_spec["model_flag"])
+                if "model_flag" in reviewer_spec and reviewer_spec["model_flag"] is not None
+                else "--model"
+            ),
+            endpoint_url=str(reviewer_spec.get("endpoint_url") or ""),
+            transport=str(reviewer_spec.get("transport") or "cli"),
+            preferred_transport=preferred_transport,
+            effective_transport=effective_transport,
+            acp_command=str(reviewer_spec.get("acp_command") or ""),
+            acp_args=list(reviewer_spec.get("acp_args") or []),
+            resolved_acp_command=str(reviewer_spec.get("resolved_acp_command") or ""),
+            headers=dict(reviewer_spec.get("headers") or {}),
+            auth_token=reviewer_spec.get("auth_token"),
+            timeout_seconds=float(reviewer_spec.get("timeout_seconds") or 600.0),
+            stop_grace_seconds=self.stop_grace_seconds,
+        )
+
+        # Capture watermark BEFORE publishing turn_meta so SSE first packet is turn_meta.
+        start_after_seq = self._last_event_seq(sid)
+        self._publish(sid, "turn_meta", copy.deepcopy(turn_meta))
+        self._publish(sid, "timeline", copy.deepcopy(review_milestone))
+
+        task = asyncio.create_task(
+            run_cross_review_turn(
+                self,
+                sid=sid,
+                turn_id=turn_id,
+                adapter=adapter,
+                ctx=ctx,
+                turn_meta=turn_meta,
+                cross_review_meta=cross_review_meta,
+                agent_label=agent_label,
+                fallback_adapter=fallback_adapter,
+            ),
+            name=f"fingpt-cross-review-{sid[:8]}-{turn_id}",
+        )
+        self._active_turns[sid] = _ActiveTurn(
+            session_id=sid,
+            turn_id=turn_id,
+            harness_id=reviewer_spec["id"],
+            adapter=adapter,
+            task=task,
+        )
+        self._publish_snapshot(sid)
+        log.info(
+            "fingpt_cross_review_started",
+            session_id=sid,
+            turn_id=turn_id,
+            target_turn_id=target_turn["turn_id"],
+            reviewer_harness_id=reviewer_spec["id"],
+            perspective=persp_key,
+        )
+        return turn_id, start_after_seq
+
     async def stop_turn(self, sid: str) -> dict[str, Any]:
-        """Stop active turn cleanly (SIGTERM -> SIGKILL process group) while preserving partial artifacts."""
+        """Stop active turn cleanly (SIGTERM -> SIGKILL all process groups) while preserving partial artifacts."""
         self._check_access()
         self._assert_external_session_row(sid)
         active = self._active_turns.get(sid)
@@ -2544,7 +2922,15 @@ class FinGPTHarnessOrchestrator:
             }
 
         active.cancel_requested = True
-        await active.adapter.stop(grace_seconds=self.stop_grace_seconds)
+        adapters = active.all_adapters()
+        if adapters:
+            await asyncio.gather(
+                *(ad.stop(grace_seconds=self.stop_grace_seconds) for ad in adapters),
+                return_exceptions=True,
+            )
+        for sub_task in list(active.sub_tasks):
+            if not sub_task.done():
+                sub_task.cancel()
         if not active.task.done():
             active.task.cancel()
         try:
@@ -2931,7 +3317,16 @@ class FinGPTHarnessOrchestrator:
         """Terminate all running external harness subprocess groups cleanly on shutdown."""
         running = list(self._active_turns.values())
         for item in running:
-            await item.adapter.stop(grace_seconds=1.0)
+            item.cancel_requested = True
+            adapters = item.all_adapters()
+            if adapters:
+                await asyncio.gather(
+                    *(ad.stop(grace_seconds=1.0) for ad in adapters),
+                    return_exceptions=True,
+                )
+            for sub_task in list(item.sub_tasks):
+                if not sub_task.done():
+                    sub_task.cancel()
             if not item.task.done():
                 item.task.cancel()
         if running:

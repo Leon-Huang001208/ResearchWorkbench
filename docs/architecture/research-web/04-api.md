@@ -119,6 +119,8 @@ sequenceDiagram
 
 > **2026-12-25 FinGPT V2-M2 扩展路由**：`fingpt_harness/routes.py` 新增 `POST /api/research/fingpt-harness/sessions/{sid}/resume`（主管理员/单用户 `403` 守卫、`ResumeTurnRequest` `extra="forbid"`，支持同底座或切底座断点续跑并返回单调 `seq` SSE 流）；`POST .../turns` 与 `POST .../steer` 扩展可选 `focus_selection`；`PATCH .../context` 扩展默认关闭的 `notify_on_complete` / `notify_channel_ids`；`GET .../sessions/{sid}` 补充 `todo_progress`、`ai_note_groups`、来源 `query_group`/`institution`/`source_date` 与通知配置。
 
+> **2026-12-25 FinGPT V2-M3 多底座交叉复核与 Agent 协同路由**：`fingpt_harness/routes.py` 新增 `POST /api/research/fingpt-harness/sessions/{sid}/cross-review`（主管理员/单用户 `403 external_harness_forbidden`、`CrossReviewRequest` `extra="forbid"`、三视角 `data_audit`/`red_team`/`comprehensive` 与单调 `seq` SSE 流，追加独立 `turn_kind="cross_review"` 轮次且零篡改原报告）；`POST .../turns` 扩展默认关闭的可选 `collaboration`（`enabled` + 1–2 个已就绪外置 `workers`，非 `agent` 模式传 `enabled=true` 返回 `422 collaboration_requires_agent_mode`），流式推送 `collab_plan`、`collab_branch_status`、`collab_synthesis` 及分支归属字段（`collab_branch_id`/`agent_label`/`harness_id`/`model_id`），`/stop` 同步终止主/协作者全部子进程组。
+
 > **2026-12-14 V3 Wave 2 · Track V3-B 接口不变说明**：仅在 `app/research_web/pit_cockpit_routes.py` 同步 V3 分类衰减阈值（`defensive_shield` vs `equity_offensive`）与双档 Meta-Regime（`right_side_high_beta`/`aggressive` vs `steady_balanced`/`balanced`）只读投影兼容，保持纯标准库 `mode=ro`、零 `research_engine` 导入及既有 `/api/research/pit-cockpit/*` 7 条端点与 OpenAPI 契约完全不变。
 
 > **2026-12-13 Track C Phase C2 接口不变说明**：本轮仅在 `FrameworkService` 增加内部领域方法 `live_charts()` / `refresh_live_charts()`，并在独立子模块扩展 Python API（统一仓适配、四大报告引擎、热文件夹/Bot 摄入、活图表与底稿模板闭环），未新增或修改任何公开 HTTP 路由或 OpenAPI 契约。

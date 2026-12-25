@@ -1,6 +1,12 @@
 import type { FinGPTWorkspaceProps } from './workspace-types';
-import type { DeliveryChannelTarget, ResearchPanelTabId, ResearchTurnMeta, SessionFolderItem } from './fingpt-m2-types';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import type {
+  CollaborationBranchState,
+  DeliveryChannelTarget,
+  ResearchPanelTabId,
+  ResearchTurnMeta,
+  SessionFolderItem,
+} from './fingpt-m2-types';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Badge, notifyToast, Select, ToggleSwitch } from './components';
 import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from './icons';
 
@@ -49,6 +55,32 @@ const MODE_LABELS: Record<string, string> = {
   deep: '研究模式',
   agent: 'Agent 模式',
 };
+
+const COLLAB_BRANCH_STATUS_LABELS: Record<string, string> = {
+  running: '工作中',
+  in_progress: '工作中',
+  pending: '等待中',
+  queued: '等待中',
+  completed: '已完成',
+  done: '已完成',
+  failed: '失败',
+  cancelled: '已停止',
+};
+
+function collabStatusLabel(status?: string): string {
+  const key = (status || 'pending').toLowerCase();
+  return COLLAB_BRANCH_STATUS_LABELS[key] || status || '等待中';
+}
+
+function formatCollabBranchTrail(branch: CollaborationBranchState): string {
+  const st = (branch.status || 'pending').toLowerCase();
+  const stateLabel = collabStatusLabel(st);
+  if (st === 'running' || st === 'in_progress' || st === 'pending' || st === 'queued') {
+    return stateLabel;
+  }
+  const dur = formatInspectorDuration(branch.elapsedMs);
+  return dur ? `${stateLabel} · ${dur}` : stateLabel;
+}
 
 function formatInspectorDuration(ms?: number | null): string {
   if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '';
@@ -687,34 +719,92 @@ export function ContextPanel({
                 )}
               </div>
 
-              {/* Section 3: Turns / Harness Roster (T3 Code 会话关系 list) */}
-              {turnRosterRows.length > 0 && (
+              {/* Section 3: Turns & Multi-Harness Collaborator Roster (T3 Code 会话关系 list) */}
+              {turnRosterRows.length > 0 && (() => {
+                const totalCollaborators = turnRosterRows.reduce(
+                  (acc, row) => acc + (row.meta.collaborationMeta?.branches?.length || 0),
+                  0,
+                );
+                return (
                 <div className="fg-inspector-section" data-inspector-block="turns">
                   <div className="fg-inspector-section-title">
                     <span>轮次与协作</span>
-                    <span className="is-num">共 {turnRosterRows.length} 轮</span>
+                    <span className="is-num">
+                      共 {turnRosterRows.length} 轮{totalCollaborators > 0 ? ` · ${totalCollaborators} 协作者` : ''}
+                    </span>
                   </div>
                   <div className="fg-inspector-turn-roster" data-inspector-turns="true">
                     {turnRosterRows.map(({ round, meta }) => {
                       const isTurnRunning = meta.status === 'running' || meta.status === 'in_progress';
                       const dur = !isTurnRunning ? formatInspectorDuration(meta.durationMs) : '';
+                      const turnKind = meta.turnKind || (meta.crossReviewMeta ? 'cross_review' : meta.collaborationMeta?.enabled ? 'collaboration' : 'standard');
+                      const isCrossReview = turnKind === 'cross_review';
+                      const isCollab = turnKind === 'collaboration' && Boolean(meta.collaborationMeta?.branches?.length);
                       const trailText = isTurnRunning
                         ? '工作中'
                         : dur || (meta.status === 'cancelled' ? '已停止' : meta.status === 'failed' ? '失败' : '已完成');
-                      const hName = cleanHarnessDisplayName(meta.harnessName || meta.harnessId || '') || '外置 Harness';
+                      const hName = cleanHarnessDisplayName(
+                        (isCrossReview ? meta.crossReviewMeta?.reviewerHarnessName : '') ||
+                          meta.harnessName ||
+                          meta.harnessId ||
+                          '',
+                      ) || '外置 Harness';
+                      const hId = (isCrossReview ? meta.crossReviewMeta?.reviewerHarnessId : '') || meta.harnessId || '__builtin__';
+                      const perspectiveShort = isCrossReview
+                        ? meta.crossReviewMeta?.perspectiveLabel || '独立复核'
+                        : '';
+                      const branches = meta.collaborationMeta?.branches || [];
                       return (
-                        <div key={meta.turnId || round} className="fg-inspector-row fg-inspector-turn-row">
-                          <ProviderIcon id={meta.harnessId || '__builtin__'} size={16} className="fg-inspector-icon" />
-                          <span className="fg-inspector-row-main">
-                            第 {round} 轮 · {hName}
-                          </span>
-                          <span className="fg-inspector-row-trail is-num">{trailText}</span>
-                        </div>
+                        <React.Fragment key={meta.turnId || round}>
+                          <div
+                            className="fg-inspector-row fg-inspector-turn-row"
+                            data-inspector-turn-kind={turnKind}
+                            data-inspector-turn-id={meta.turnId || String(round)}
+                          >
+                            <ProviderIcon id={hId} size={16} className="fg-inspector-icon" />
+                            <span className="fg-inspector-row-main">
+                              {isCrossReview
+                                ? `独立复核 · ${hName}`
+                                : isCollab
+                                  ? `第 ${round} 轮 · ${hName}（主底座）`
+                                  : `第 ${round} 轮 · ${hName}`}
+                              {perspectiveShort && <small className="fg-inspector-turn-sub"> · {perspectiveShort}</small>}
+                            </span>
+                            <span className="fg-inspector-row-trail is-num" data-turn-status={meta.status || 'completed'}>
+                              {trailText}
+                            </span>
+                          </div>
+                          {branches.map((branch) => {
+                            const bName = cleanHarnessDisplayName(branch.harnessName || branch.agentLabel || branch.harnessId) || '协作者';
+                            const bRole = branch.role || branch.taskTitle || '';
+                            return (
+                              <div
+                                key={`${meta.turnId || round}-${branch.collabBranchId}`}
+                                className="fg-inspector-row fg-inspector-collab-row"
+                                data-inspector-collaborator={branch.collabBranchId}
+                                data-collab-status={branch.status}
+                              >
+                                <ProviderIcon id={branch.harnessId || '__builtin__'} size={14} className="fg-inspector-icon" />
+                                <span className="fg-inspector-row-main">
+                                  {bName}
+                                  {bRole && <small className="fg-inspector-turn-sub"> · {bRole}</small>}
+                                </span>
+                                <span
+                                  className={`fg-inspector-row-trail is-num ${branch.status === 'failed' ? 'fg-inspector-trail-danger' : ''}`.trim()}
+                                  data-collab-trail-status={branch.status}
+                                >
+                                  {formatCollabBranchTrail(branch)}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </React.Fragment>
                       );
                     })}
                   </div>
                 </div>
-              )}
+                );
+              })()}
             </section>
           );
         })() : (

@@ -5,10 +5,12 @@ import { deskHealthReady } from './qa-mount.mjs';
 import {
   BUILTIN_TO_EXTERNAL_TOOLTIP,
   EXTERNAL_TO_BUILTIN_TOOLTIP,
+  applyHarnessEvent,
   cleanHarnessDisplayName,
   createFingptM2Client,
   createFingptM3Client,
   harnessesAuthorized,
+  normalizeCollaborationPayload,
   projectHarnessSession,
   resolveSessionFamily,
 } from './fingpt-harness-client.mjs';
@@ -518,6 +520,44 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     steerTurn: (payload) => m3Api.steerTurn(session(), payload),
     resumeTurn: (payload) => m3Api.resumeTurn(session(), payload),
     resumeStream: (opts) => m3Api.resumeStream(session(), opts),
+    startCrossReviewStream: async (payload = {}) => {
+      const targetId = session();
+      const userOnEvent = payload?.onEvent;
+      const userOnDone = payload?.onDone;
+      const prevStatus = s.detail?.id === targetId ? s.detail.status : null;
+      const prevCanCancel = s.detail?.id === targetId ? s.detail.can_cancel : false;
+      if (s.detail && s.detail.id === targetId) {
+        s.detail = { ...s.detail, status: 'running', can_cancel: true };
+        render();
+      }
+      try {
+        return await m3Api.startCrossReviewStream(targetId, {
+          ...payload,
+          onEvent: (eventType, eventPayload, seq) => {
+            if (s.detail && s.detail.id === targetId && eventPayload && typeof eventPayload === 'object') {
+              s.detail = applyHarnessEvent(s.detail, eventType, eventPayload);
+              if (!['done', 'turn_end', 'cancelled', 'error'].includes(eventType)) {
+                s.detail.status = 'running';
+                s.detail.can_cancel = true;
+              }
+              render();
+            }
+            userOnEvent?.(eventType, eventPayload, seq);
+          },
+          onDone: (finalEvt) => {
+            void loadCatalog(['harnessSessions']);
+            userOnDone?.(finalEvt);
+          },
+        });
+      } catch (err) {
+        if (s.detail && s.detail.id === targetId && prevStatus !== null) {
+          s.detail = { ...s.detail, status: prevStatus, can_cancel: prevCanCancel };
+          render();
+        }
+        throw err;
+      }
+    },
+    startTurnStream: (payload) => m3Api.startTurnStream(session(), payload),
   } : undefined;
   return {
     openReferences,
@@ -636,6 +676,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
               ...(rawFocus.turnId || rawFocus.turn_id ? { turn_id: String(rawFocus.turnId || rawFocus.turn_id).trim() } : {}),
             }
           : undefined;
+        const collaboration = normalizeCollaborationPayload(sendOpts?.collaboration, mode);
         if (!harnessId) throw new Error('请先选择一个外置 Harness。');
         let targetId = sid;
         if (!targetId) {
@@ -664,6 +705,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
           ...(selectedSkills ? { selected_skills: selectedSkills } : {}),
           ...(pinnedSkills ? { pinned_skills: pinnedSkills } : {}),
           ...(focusSelection ? { focus_selection: focusSelection } : {}),
+          ...(collaboration ? { collaboration } : {}),
           ...(s.attachments?.length ? { attachments: s.attachments.map(a => a.id) } : {}),
         });
         controller.setDraft('');

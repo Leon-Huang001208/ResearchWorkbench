@@ -10285,6 +10285,80 @@ Functions:
   - Render a validated `.chart.json` spec to crisp high-resolution PNG bytes using Pillow.
 
 
+## `app/research_web/fingpt_harness/collaboration.py`
+
+Module docstring:
+> Agent-Mode Explicit Multi-Harness Collaboration (3-Stage Lead Plan -> Parallel Workers -> Lead Synthesis).
+
+Imports:
+- `__future__`
+- `adapters`
+- `asyncio`
+- `collections.abc`
+- `copy`
+- `core.observability`
+- `events`
+- `json`
+- `mcp_bridge`
+- `pathlib`
+- `re`
+- `time`
+- `typing`
+- `uuid`
+- `workspace`
+
+Functions:
+- `_slugify_branch_token`
+- `validate_collaboration_config`
+  - Strictly validate explicit Agent-mode collaboration config; returns resolved worker entries or None if off.
+- `build_initial_collaboration_meta`
+  - Create initial Contract-B `collaboration_meta` structure with deterministic slug-safe branch IDs.
+- `_try_parse_json_object`
+- `apply_lead_plan_to_branches`
+  - Parse Lead's structured JSON subtask plan onto branches, with 100% deterministic fallback.
+- `build_lead_plan_instructions`
+- `build_lead_plan_prompt`
+- `build_worker_instructions`
+- `build_worker_prompt`
+- `build_lead_synthesis_instructions`
+- `build_lead_synthesis_prompt`
+- `ensure_failed_branch_disclosure`
+  - Guarantee failed branches are transparently disclosed in the final report (never silently swallowed).
+- `_make_adapter_for_spec`
+- `_build_adapter_ctx`
+- `run_collaboration_turn`
+  - Execute the 3-stage explicit multi-harness collaboration pipeline.
+
+
+## `app/research_web/fingpt_harness/cross_review.py`
+
+Module docstring:
+> One-click Cross-Review / Red-Team execution for FinGPT V2-M3.
+
+Imports:
+- `__future__`
+- `adapters`
+- `asyncio`
+- `copy`
+- `core.observability`
+- `events`
+- `mcp_bridge`
+- `pathlib`
+- `time`
+- `typing`
+- `uuid`
+
+Functions:
+- `normalize_cross_review_perspective`
+- `resolve_cross_review_target`
+  - Locate the read-only target turn and assistant report message for independent cross-review.
+- `build_cross_review_meta`
+- `build_cross_review_instructions`
+- `build_cross_review_prompt`
+- `run_cross_review_turn`
+  - Execute an independent cross-review turn without mutating any prior turn or report.
+
+
 ## `app/research_web/fingpt_harness/events.py`
 
 Module docstring:
@@ -10329,6 +10403,8 @@ Functions:
   - Extract strictly real numeric token counts reported by an adapter; never fabricate.
 - `merge_token_usage`
   - Merge a newer real usage report onto an existing one without fabricating values.
+- `sum_token_usage`
+  - Sum real token usage dicts across multiple runs (e.g. collaboration stages) without fabricating values.
 - `normalize_plan_status`
 - `normalize_plan_items`
 - `normalize_source_kind`
@@ -10369,6 +10445,9 @@ Functions:
 - `align_report_citations`
   - Append matching [S<n>] tags after inline links/bare URLs matching captured sources (skip code & images).
 - `normalize_reasoning_effort`
+- `_attach_attribution`
+- `apply_file_attributions`
+  - Overlay persisted agent/branch attributions onto workspace file payloads without mutating inputs.
 - `build_turn_meta`
 - `workspace_file_payload`
 - `empty_ledger`
@@ -10853,10 +10932,12 @@ Imports:
 - `__future__`
 - `adapters`
 - `asyncio`
+- `collaboration`
 - `collections`
 - `collections.abc`
 - `copy`
 - `core.observability`
+- `cross_review`
 - `dataclasses`
 - `events`
 - `file_preview`
@@ -10875,9 +10956,10 @@ Imports:
 Classes:
 - `_SessionEventStream`
 - `_ActiveTurn`
+  - methods: register_adapter, register_task, all_adapters
 - `FinGPTHarnessOrchestrator`
   - Manages external-harness FinGPT sessions, instant switching, handoff, and streaming turns.
-  - methods: __init__, get_history_store, get_library_picker, _check_access, _resolve_harness_spec, _coerce_spec, _assert_external_session_row, _workspace, _get_event_stream, _last_event_seq, _prune_event_buffers, _publish, _publish_snapshot, has_active_turn, list_sessions, create_session, _normalize_skill_id_list, list_available_skills, _resolve_skill_records, _lookup_skill_name, _build_mounted_capabilities, update_context, switch_harness, _session_organization, detail, list_workspace_files, read_workspace_file_preview, structured_preview, upload_files, set_input_included, remove_input, add_library_reference, get_notes, update_notes, append_note_excerpt, export_notes, resolve_workspace_file, record_mcp_datahub_call, start_turn, _run_turn, _maybe_dispatch_completion_notification, stop_turn, steer_turn, resume_turn, stream_session_events, subscribe_events, close
+  - methods: __init__, get_history_store, get_library_picker, _check_access, _resolve_harness_spec, _coerce_spec, _assert_external_session_row, _workspace, _get_event_stream, _last_event_seq, _prune_event_buffers, _publish, _publish_snapshot, has_active_turn, list_sessions, create_session, _normalize_skill_id_list, list_available_skills, _resolve_skill_records, _lookup_skill_name, _build_mounted_capabilities, update_context, switch_harness, _session_organization, detail, list_workspace_files, read_workspace_file_preview, structured_preview, upload_files, set_input_included, remove_input, add_library_reference, get_notes, update_notes, append_note_excerpt, export_notes, resolve_workspace_file, record_mcp_datahub_call, start_turn, _run_turn, _maybe_dispatch_completion_notification, start_cross_review, stop_turn, steer_turn, resume_turn, stream_session_events, subscribe_events, close
 
 Functions:
 - `is_external_harness_allowed`
@@ -10921,6 +11003,9 @@ Classes:
 - `CreateHarnessSessionRequest`
 - `SwitchSessionHarnessRequest`
 - `FocusSelectionPayload`
+- `CollaborationWorkerPayload`
+- `CollaborationConfigPayload`
+- `CrossReviewRequest`
 - `StartTurnRequest`
 - `SteerTurnRequest`
 - `ResumeTurnRequest`
@@ -10966,7 +11051,7 @@ Classes:
 - `ModePermissionPolicy`
 - `SessionWorkspace`
   - Isolated <session_root>/workspace/{uploads,references,artifacts} manager.
-  - methods: __init__, ensure_layout, resolve_safe_path, _iter_workspace_files, snapshot, compute_artifact_lineage, list_files, diff_since, read_preview, file_sha256, _manifest_path, _load_input_manifest, _save_input_manifest, _input_file_entry, list_partitioned_files, list_input_files, list_artifact_files, included_input_files, save_upload, register_reference_metadata, set_input_included, remove_input, sync_skill_assets
+  - methods: __init__, ensure_layout, ensure_artifact_subdir, resolve_safe_path, _iter_workspace_files, snapshot, compute_artifact_lineage, list_files, diff_since, read_preview, file_sha256, _manifest_path, _load_input_manifest, _save_input_manifest, _input_file_entry, list_partitioned_files, list_input_files, list_artifact_files, included_input_files, save_upload, register_reference_metadata, set_input_included, remove_input, sync_skill_assets
 
 Functions:
 - `mode_permission_policy`

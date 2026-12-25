@@ -2,7 +2,11 @@
 
 ## Capabilities R25 步骤绑定守卫与 Harness R24 收件复核（2026-12-25）
 
-- `capabilities/catalog.py` 与 `service.py` 加固已发布工作流有序步骤绑定与运行中任务准入（见[Workflow 已发布组合](research-web-workflow-links.md)）；`mcp_facade/{backend,tools}.py` 为 `submit_report_run_artifact` 增加转交前实时授权复核与 `report_receipt_invalid` 校验（见[入站 MCP](research-web-mcp-facade.md)）；复核见[R24/R25 复核](../.ai/reports/2026-12-25-p0-r24-r25-caps.md)。新增 `test_capability_published_links.py`、`test_workflow_task_conflict.py` 已登记至 353 项 CI 分片清单。
+- `capabilities/catalog.py` 与 `service.py` 加固已发布工作流有序步骤绑定与运行中任务准入（见[Workflow 已发布组合](research-web-workflow-links.md)）；`mcp_facade/{backend,tools}.py` 为 `submit_report_run_artifact` 增加转交前实时授权复核与 `report_receipt_invalid` 校验（见[入站 MCP](research-web-mcp-facade.md)）；复核见[R24/R25 复核](../.ai/reports/2026-12-25-p0-r24-r25-caps.md)。新增 `test_capability_published_links.py`、`test_workflow_task_conflict.py` 已登记至 355 项 CI 分片清单。
+
+## FinGPT V2-M3：多底座交叉复核与 Agent 多底座协同（2026-12-25）
+
+- 新增 `fingpt_harness/{cross_review,collaboration}.py`，扩展 `orchestrator.py`/`routes.py`/`events.py`/`workspace.py` 落地 `POST .../cross-review`（独立 `cross_review` 轮次、零篡改原稿）与 `POST .../turns` Agent 显式 `collaboration` 三阶段并行编排、分支归属及 `/stop` 全进程组清理；前端见[前端文档](research-web-ui.md)，复核见[V2-M3 复核](../.ai/reports/2026-12-25-fingpt-v2-m3.md)。回归：`test_fingpt_v2_m3_{cross_review,collaboration}.py`、`research_web_fingpt_v2_m3.test.mjs`。
 
 ## FinGPT V2-M2：划词局部追问、交互活图、AlphaEngine 阅读与断点续跑（2026-12-25）
 
