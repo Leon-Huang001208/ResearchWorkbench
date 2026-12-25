@@ -2259,3 +2259,143 @@ class TestSystemRecovery(SystemRecoveryCases):
 
 class TestSystemVersions(SystemVersionsCases):
     """Bind scheduled work to the exact approved version."""
+
+
+def test_default_gateway_mounts_service_probes_business_and_inventory(tmp_path):
+    """create_gateway wires real ServiceProbes, business_snapshot_reader, and inventory_reader by default."""
+    import time
+
+    from app.research_web.multiuser import system_inventory as inv
+    from app.research_web.system_impact import ImpactSource
+
+    accounts = AccountStore(tmp_path / "gw-prod")
+    admin = accounts.create_user("admin", "a safe admin password", role="admin")
+    alice = accounts.create_user("alice", "a safe alice password")
+
+    class ProdPool(Pool):
+        def __init__(self, root, primary_uid):
+            super().__init__()
+            self.root = root
+            self.primary_user_id = primary_uid
+
+    pool = ProdPool(tmp_path / "gw-prod", admin.id)
+    app = create_gateway(accounts, pool, origin="http://localhost")
+    assert callable(app.state.system_snapshot)
+    assert callable(app.state.system_business_snapshot)
+    assert callable(app.state.system_inventory_source)
+    assert app.state.system_inventory_store is not None
+    assert callable(app.state.system_retention_source)
+
+    with TestClient(app, base_url="http://localhost") as browser:
+        # Unauthenticated & non-admin blocked on /business and /inventory.
+        for path in ("/api/server/system/business", "/api/server/system/inventory"):
+            assert browser.get(path).status_code == 401
+        assert login(browser, "alice", "a safe alice password").status_code == 200
+        for path in ("/api/server/system/business", "/api/server/system/inventory"):
+            assert browser.get(path).status_code == 403
+
+        assert login(browser, "admin", "a safe admin password").status_code == 200
+
+        # Real default ServiceProbes are populated for primary admin (never empty probes=()).
+        diag = browser.get("/api/server/system/diagnostics")
+        assert diag.status_code == 200 and "no-store" in diag.headers["cache-control"]
+        facts = diag.json()["facts"]
+        assert facts["service.web"] == "ready"
+        assert facts["service.connector"] == "ready"
+        assert facts["service.runtime"] in ("ready", "not_ready")
+        assert facts["service.scheduler"] in ("ready", "not_ready")
+        assert facts["service.knowledge"] in ("ready", "not_ready")
+
+        # Business endpoint reflects real management_impact projection when impact source returns tasks.
+        impact_run = {
+            "id": "run-biz-1",
+            "automation_id": "auto-1",
+            "definition_version": 1,
+            "research_status": "failed",
+            "failure_code": "service_stopped",
+            "delivery_status": "pending",
+        }
+
+        async def live_impact(uid):
+            return ImpactSource(
+                uid,
+                {"run-biz-1": impact_run},
+                {},
+                lambda actor, kind, key, action: actor == uid
+                and kind == "run"
+                and key == "run-biz-1",
+                lambda _: None,
+            )
+
+        from app.research_web.system_business import business_snapshot_reader
+
+        app.state.system_business_snapshot = business_snapshot_reader(
+            accounts, app.state.system_base_snapshot, live_impact, management_impact
+        )
+        app.state.system_snapshot = app.state.system_business_snapshot
+
+        biz = browser.get("/api/server/system/business")
+        assert biz.status_code == 200 and "no-store" in biz.headers["cache-control"]
+        biz_data = biz.json()
+        assert biz_data["read_only"] is True
+        assert biz_data["services"]["web"] == {"ready": True}
+        assert biz_data["business"]["automation"] == {"count": 1, "state": "failed"}
+
+        # Inventory endpoint fails closed (503) before any immutable publication exists.
+        assert browser.get("/api/server/system/inventory").status_code == 503
+
+        # Publish an authorized immutable inventory publication -> /inventory and /retention both serve it!
+        today = date(2026, 12, 25)
+        user_dir = pool.root / "users" / admin.id
+        grant = inv.Grant(
+            user_id=admin.id,
+            root=user_dir,
+            workspace="default",
+            volume="local",
+            version="v1",
+            revision="rev-1",
+            day=today,
+            objects=frozenset({(today, "cache-1"), (today, "orig-1")}),
+        )
+        row = Inventory(
+            tenant_id=admin.id,
+            scope=grant.scope,
+            day=today,
+            assets=(
+                Asset("cache-1", "cache", 4096, True, True, True, True, True, True),
+                Asset("orig-1", "original", 8192),
+            ),
+            cache_budget=1024,
+        )
+        pub = inv.Publication(
+            grant=grant,
+            expires_at=time.time() + 3600,
+            current=inv.Sample(row, 2, 12288, True),
+        )
+        app.state.system_inventory_store.publish(admin.id, pub)
+
+        inv_resp = browser.get("/api/server/system/inventory")
+        assert inv_resp.status_code == 200 and "no-store" in inv_resp.headers["cache-control"]
+        inv_data = inv_resp.json()
+        assert inv_data["inventory_bytes"] == 12288
+        assert inv_data["cache_excess_bytes"] == 3072
+        assert inv_data["review_bytes"] == 4096
+        assert inv_data["protected_bytes"] == 8192
+
+        ret_resp = browser.get("/api/server/system/retention")
+        assert ret_resp.status_code == 200
+        assert ret_resp.json()["inventory_bytes"] == 12288
+
+        # Cross-identity header mismatch rejected (401).
+        assert (
+            browser.get(
+                "/api/server/system/inventory", headers={"X-RWB-Page-User": alice.id}
+            ).status_code
+            == 401
+        )
+        assert (
+            browser.get(
+                "/api/server/system/business", headers={"X-RWB-Page-User": alice.id}
+            ).status_code
+            == 401
+        )

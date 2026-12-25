@@ -96,6 +96,7 @@ from .system_impact_routes import configure as configure_system_impact
 from .system_impact_routes import router as system_impact_router
 from .system_recovery_routes import router as recovery_router
 from .system_retention_routes import router as retention_router
+from .system_routes import configure as configure_system_routes
 from .system_routes import router as system_router
 from .system_versions_routes import router as versions_router
 from .team_handoff_routes import configure as configure_team_handoff
@@ -720,6 +721,7 @@ def create_gateway(
 
     configure_system_impact(app, pool, client)
     app.include_router(system_impact_router)
+    configure_system_routes(app, accounts, pool, impact_source=app.state.system_impact_source)
     configure_plugins(app, accounts, pool, client)
     app.include_router(plugin_router)
     app.include_router(retention_router)
@@ -1094,7 +1096,9 @@ def create_gateway(
                     if news_admin:
                         log.info("multiuser_ai_news_control_admitted", user_id=fresh.id)
             system_read = request.url.path in {
+                "/api/server/system/business",
                 "/api/server/system/diagnostics",
+                "/api/server/system/inventory",
                 "/api/server/system/recovery",
                 "/api/server/system/retention",
                 "/api/server/system/versions",

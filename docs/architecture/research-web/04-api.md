@@ -20,7 +20,7 @@
 
 研究服务提供引用读取与绑定、全局和单期更正分析、应用更正五项操作。独立网关另提供 GET `/api/server/system/recovery` 和 `/api/server/system/versions`，不计入研究服务的 OpenAPI 操作数。
 
-`GET /api/server/system/diagnostics` 限网关管理员，仅返回当前账号的只读诊断，响应禁止缓存。快照提供方拒绝业务访问时返回 403 `access_denied`，带系统错误号的文件权限故障及其他 I/O 异常返回 503 `diagnostics_unavailable`。两类错误只返回 `code`，见[快照约定](../../research-web-system-diagnostics.md)。`POST /api/research/knowledge/read` 的 `mode=reuse` 要求 `X-Research-User-Action: ?1`，接受当前会话和 1 至 8 个证据标识。内部数据接口不开放复用。
+`GET /api/server/system/diagnostics` 限网关管理员，仅返回当前账号的只读诊断，响应禁止缓存。快照提供方拒绝业务访问时返回 403 `access_denied`，带系统错误号的文件权限故障及其他 I/O 异常返回 503 `diagnostics_unavailable`。两类错误只返回 `code`，见[快照约定](../../research-web-system-diagnostics.md)。网关同时挂载管理员只读的 `GET /api/server/system/business`（由 `business_snapshot_reader` 聚合服务探针与业务影响摘要）与 `GET /api/server/system/inventory`（由 `inventory_reader` 校验不可变清单发布并输出只读留存预览，未发布或过期返回 503），均受会话与角色前后双检约束且不计入研究服务 OpenAPI。研究服务启动默认装配真实 `DailyHost`、`TeamHandoff`（及 `delivery_plans` R33.3 团队审批延续复核）与 R34 `CorrectionResolver` 证据/封存链。`POST /api/research/knowledge/read` 的 `mode=reuse` 要求 `X-Research-User-Action: ?1`，接受当前会话和 1 至 8 个证据标识。内部数据接口不开放复用。
 
 团队观察池以 `POST /api/server/team-watchlists/{pool_id}/runs` 冻结本次执行成员，以 `GET /api/server/team-watchlists/{pool_id}/runs/{purpose}/{execution_id}` 重读。两者都复核当前账号及分组。见[执行与资产笔记](../../research-web-market-runs.md)。
 
