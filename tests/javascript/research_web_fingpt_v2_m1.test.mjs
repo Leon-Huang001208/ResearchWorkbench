@@ -1003,22 +1003,69 @@ test('V2-M1 FinGPT UI: T3 interleaved timeline, zero .fg-runbar/TurnMetaBar, tra
     // History sidebar also strips (agy)
     assert.doesNotMatch(container.querySelector('.fg-m2-history').textContent, /\(agy\)/i);
 
-    // 3. `/` Explicit Skill Picker + Pin + Send forwarding + `as_of` chip
+    // 3. T3 Code `$` Skills upward single-line autocomplete (filtering, ArrowDown + Enter, right badge, ZERO duplicate inner search box) + Pin + Send + `/` Slash Commands
     const textarea = container.querySelector('#fingpt-question');
-    textarea._value = '/琼斯';
+    // 3a. Typing `$` opens upward single-line Skills autocomplete with zero inner <input>
+    textarea._value = '$';
     textarea.dispatchEvent(new env.Event('input', { bubbles: true }));
     textarea.dispatchEvent(new env.Event('change', { bubbles: true }));
     await flush(80);
-    const skillPopover = container.querySelector('[data-skill-popover="true"]');
-    assert.ok(skillPopover, 'Typing / opens Skill picker popover');
-    assert.match(skillPopover.textContent, /保罗·都铎·琼斯视角/);
-    skillPopover.querySelector('[data-skill-option="paul-tudor-jones-perspective"]').click();
+    const skillPopover = container.querySelector('[data-autocomplete-popover="skill"]');
+    assert.ok(skillPopover, 'Typing $ opens upward single-line Skill autocomplete popover');
+    assert.equal(skillPopover.querySelector('input'), null, 'T3 Code autocomplete must NOT have duplicate inner search box');
+    const skillRows = skillPopover.querySelectorAll('.fg-ac-row[data-skill-option]');
+    assert.equal(skillRows.length, 2);
+    assert.equal(skillRows[0].getAttribute('data-active'), 'true', 'First row highlighted by default');
+    assert.ok(skillRows[0].querySelector('.fg-ac-badge'), 'Skill row displays right-side category badge');
+    assert.match(skillRows[0].querySelector('.fg-ac-badge').textContent, /投资大师/);
+
+    // ArrowDown highlights second skill (`保罗·都铎·琼斯视角`), Enter commits it and strips `$`
+    const arrowDown = new env.Event('keydown', { bubbles: true, cancelable: true });
+    arrowDown.key = 'ArrowDown';
+    textarea.dispatchEvent(arrowDown);
+    await flush(40);
+    assert.equal(
+      container.querySelector('[data-skill-option="paul-tudor-jones-perspective"]').getAttribute('data-active'),
+      'true',
+      'ArrowDown moves highlight to second skill row',
+    );
+    const enterKey = new env.Event('keydown', { bubbles: true, cancelable: true });
+    enterKey.key = 'Enter';
+    enterKey.keyCode = 13;
+    textarea.dispatchEvent(enterKey);
     await flush(60);
+    assert.equal(container.querySelector('[data-autocomplete-popover="skill"]'), null, 'Enter closes skill autocomplete');
+    assert.equal(sentCalls.length, 0, 'Enter inside autocomplete commits item without submitting message');
+    assert.equal(textarea.value, '', 'Selecting $ skill strips $token from composer');
     assert.ok(container.querySelector('[data-skill-chip="paul-tudor-jones-perspective"]'), 'Selected skill attaches as removable chip');
     container.querySelector('[data-skill-pin="paul-tudor-jones-perspective"]').click();
     await flush(60);
     assert.ok(contextPatches.some((p) => Array.isArray(p.pinnedSkills) && p.pinnedSkills.includes('paul-tudor-jones-perspective')));
     assert.ok(container.querySelector('[data-asof-chip="true"]'), 'Configured as_of renders removable chip');
+
+    // 3b. Typing `/` opens Slash Commands autocomplete (`/model`, `/mode`, `/asof`, `/skill`, `/attach`, `/export`, `/clear`)
+    textarea._value = '/';
+    textarea.dispatchEvent(new env.Event('input', { bubbles: true }));
+    textarea.dispatchEvent(new env.Event('change', { bubbles: true }));
+    await flush(60);
+    const slashPopover = container.querySelector('[data-autocomplete-popover="slash"]');
+    assert.ok(slashPopover, 'Typing / opens upward Slash Commands autocomplete popover');
+    assert.equal(slashPopover.querySelector('input'), null, 'Slash Commands popover has zero inner search box');
+    const slashCmds = Array.from(slashPopover.querySelectorAll('[data-slash-option]'), (b) => b.getAttribute('data-slash-option'));
+    assert.deepEqual(slashCmds, ['model', 'mode', 'asof', 'skill', 'attach', 'export', 'clear']);
+
+    // Filter `/as` -> `/asof` -> Enter opens as_of date popover
+    textarea._value = '/as';
+    textarea.dispatchEvent(new env.Event('input', { bubbles: true }));
+    textarea.dispatchEvent(new env.Event('change', { bubbles: true }));
+    await flush(40);
+    assert.equal(container.querySelectorAll('[data-slash-option]').length, 1);
+    const enterSlash = new env.Event('keydown', { bubbles: true, cancelable: true });
+    enterSlash.key = 'Enter';
+    enterSlash.keyCode = 13;
+    textarea.dispatchEvent(enterSlash);
+    await flush(60);
+    assert.ok(container.querySelector('[data-asof-popover="true"]'), '/asof command opens as_of date picker popover');
 
     // Submit a question -> forwards selectedSkills, pinnedSkills & asOf
     textarea._value = '继续评估回撤保护位';

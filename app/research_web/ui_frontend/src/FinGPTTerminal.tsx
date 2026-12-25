@@ -103,6 +103,127 @@ export interface TerminalModel {
   track:(q:string)=>void; log:(event:string)=>void;
 }
 
+const SLASH_COMMANDS: ReadonlyArray<{ id: string; command: string; description: string }> = [
+  { id: 'model', command: '/model', description: '切换当前会话使用的底座与模型' },
+  { id: 'mode', command: '/mode', description: '切换快速问答 / 研究模式 / Agent 模式' },
+  { id: 'asof', command: '/asof', description: '设定历史研究时点（PIT 回溯）' },
+  { id: 'skill', command: '/skill', description: '搜索并挂载投研技能' },
+  { id: 'attach', command: '/attach', description: '上传本地文件或引用知识库/研报库材料' },
+  { id: 'export', command: '/export', description: '打开导出与沉淀弹层' },
+  { id: 'clear', command: '/clear', description: '新建一条空白研究会话' },
+];
+
+function skillBadgeMeta(sk: FinGPTSkillItem): { icon: string; label: string } {
+  const raw = `${sk.instituteGroup || ''} ${sk.instituteGroupName || ''} ${sk.category || ''} ${sk.id}`.toLowerCase();
+  if (/investor|perspective|大师|视角/.test(raw)) return { icon: 'user', label: '投资大师' };
+  if (/personal|custom|user|个人/.test(raw)) return { icon: 'spark', label: '个人技能' };
+  if (/system|workflow|ops|tool|系统|流程/.test(raw)) return { icon: 'slidersHorizontal', label: '系统技能' };
+  return { icon: 'bookOpen', label: '投研技能' };
+}
+
+function FinGPTAutocompleteList({
+  mode,
+  loading,
+  query,
+  skills,
+  commands,
+  selectedSkillIds,
+  activeIndex,
+  onHoverIndex,
+  onPickSkill,
+  onRunCommand,
+}: {
+  mode: 'skill' | 'slash';
+  loading: boolean;
+  query: string;
+  skills: FinGPTSkillItem[];
+  commands: ReadonlyArray<{ id: string; command: string; description: string }>;
+  selectedSkillIds: Set<string>;
+  activeIndex: number;
+  onHoverIndex: (idx: number) => void;
+  onPickSkill: (skill: FinGPTSkillItem) => void;
+  onRunCommand: (cmdId: string) => void;
+}) {
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const activeEl = listRef.current?.querySelector<HTMLElement>('[data-active="true"]');
+    activeEl?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeIndex, mode, query]);
+
+  return (
+    <div
+      ref={listRef}
+      className="fg-ac-popover"
+      role="listbox"
+      aria-label={mode === 'skill' ? '选择投研技能' : '快捷指令'}
+      data-autocomplete-popover={mode}
+      data-skill-popover={mode === 'skill' ? 'true' : undefined}
+      data-slash-popover={mode === 'slash' ? 'true' : undefined}
+    >
+      {mode === 'skill' ? (
+        loading ? (
+          <p className="fg-ac-empty">正在读取投研技能目录…</p>
+        ) : skills.length === 0 ? (
+          <p className="fg-ac-empty">{query ? `未找到匹配「${query}」的技能` : '暂无可用投研技能'}</p>
+        ) : (
+          skills.map((sk, idx) => {
+            const active = idx === activeIndex;
+            const chosen = selectedSkillIds.has(sk.id);
+            const badge = skillBadgeMeta(sk);
+            return (
+              <button
+                key={sk.id}
+                type="button"
+                role="option"
+                aria-selected={active}
+                className="fg-ac-row"
+                data-ac-index={idx}
+                data-skill-option={sk.id}
+                data-active={active ? 'true' : undefined}
+                data-selected={chosen ? 'true' : undefined}
+                onMouseEnter={() => onHoverIndex(idx)}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onPickSkill(sk)}
+              >
+                <span className="fg-ac-title">{sk.name || sk.id}</span>
+                {sk.description && <span className="fg-ac-desc">{sk.description}</span>}
+                <span className="fg-ac-badge" data-skill-badge={badge.label}>
+                  <ShellIcon name={badge.icon} />
+                  <span>{badge.label}</span>
+                </span>
+              </button>
+            );
+          })
+        )
+      ) : commands.length === 0 ? (
+        <p className="fg-ac-empty">未找到匹配指令</p>
+      ) : (
+        commands.map((cmd, idx) => {
+          const active = idx === activeIndex;
+          return (
+            <button
+              key={cmd.id}
+              type="button"
+              role="option"
+              aria-selected={active}
+              className="fg-ac-row"
+              data-ac-index={idx}
+              data-slash-option={cmd.id}
+              data-active={active ? 'true' : undefined}
+              onMouseEnter={() => onHoverIndex(idx)}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onRunCommand(cmd.id)}
+            >
+              <span className="fg-ac-title">{cmd.command}</span>
+              <span className="fg-ac-desc">{cmd.description}</span>
+            </button>
+          );
+        })
+      )}
+    </div>
+  );
+}
+
 const researchModes = [
   {value:'quick', label:'快速问答'},
   {value:'deep', label:'研究模式'},
@@ -979,11 +1100,11 @@ export function FinGPTTerminal(p:FormProps) {
   const [steering,setSteering]=useState(false);
   const [selectedSkills,setSelectedSkills]=useState<FinGPTSkillItem[]>([]);
   const [pinnedSkillIds,setPinnedSkillIds]=useState<string[]>([]);
-  const [skillPickerOpen,setSkillPickerOpen]=useState(false);
-  const [skillQuery,setSkillQuery]=useState('');
+  const [acMode,setAcMode]=useState<'skill'|'slash'|null>(null);
+  const [acQuery,setAcQuery]=useState('');
+  const [acIndex,setAcIndex]=useState(0);
   const [skillCatalog,setSkillCatalog]=useState<FinGPTSkillItem[]>([]);
   const [skillCatalogLoading,setSkillCatalogLoading]=useState(false);
-  const [skillFromSlash,setSkillFromSlash]=useState(false);
   const [asOfPickerOpen,setAsOfPickerOpen]=useState(false);
   const composerAnchorRef=useRef<HTMLDivElement>(null);
   const lastEventSeqRef=useRef<Map<string,number>>(new Map());
@@ -1008,11 +1129,7 @@ export function FinGPTTerminal(p:FormProps) {
       return [...byId.values()];
     });
   },[p.sessionId,mountedPinnedKey]);
-  const openSkillPicker=(fromSlash=false,initialQuery='')=>{
-    setSkillFromSlash(fromSlash);
-    setSkillQuery(initialQuery);
-    setAsOfPickerOpen(false);
-    setSkillPickerOpen(true);
+  const ensureSkillCatalogLoaded=()=>{
     const api=m2ApiRef.current;
     if(!api?.listSkills || skillCatalog.length>0)return;
     setSkillCatalogLoading(true);
@@ -1021,23 +1138,49 @@ export function FinGPTTerminal(p:FormProps) {
       .catch(()=>{})
       .finally(()=>setSkillCatalogLoading(false));
   };
+  const openSkillAutocomplete=(insertDollar=false,initialQuery='')=>{
+    setAsOfPickerOpen(false);
+    setAcMode('skill');
+    setAcQuery(initialQuery);
+    setAcIndex(0);
+    ensureSkillCatalogLoaded();
+    if(insertDollar){
+      const nextVal=!draft ? '$' : /\s$/.test(draft) ? `${draft}$` : `${draft} $`;
+      setDraft(nextVal);
+      t.setDraft(nextVal);
+      requestAnimationFrame(()=>input.current?.focus());
+    }
+  };
+  const draftRef=useRef(draft);
+  draftRef.current=draft;
   useEffect(()=>{
-    const handler=()=>openSkillPicker(false,'');
+    const handler=()=>{
+      const cur=draftRef.current;
+      const nextVal=!cur ? '$' : /\s$/.test(cur) ? `${cur}$` : `${cur} $`;
+      setDraft(nextVal);
+      t.setDraft(nextVal);
+      setAsOfPickerOpen(false);
+      setAcMode('skill');
+      setAcQuery('');
+      setAcIndex(0);
+      ensureSkillCatalogLoaded();
+      requestAnimationFrame(()=>input.current?.focus());
+    };
     window.addEventListener('rwb:fingpt-open-skill-picker',handler);
     return ()=>window.removeEventListener('rwb:fingpt-open-skill-picker',handler);
   },[skillCatalog.length]);
   useEffect(()=>{
-    if(!skillPickerOpen && !asOfPickerOpen)return;
+    if(!acMode && !asOfPickerOpen)return;
     const onDown=(event:MouseEvent)=>{
       if(composerAnchorRef.current && !composerAnchorRef.current.contains(event.target as Node)){
-        setSkillPickerOpen(false);
+        setAcMode(null);
         setAsOfPickerOpen(false);
       }
     };
     const onKey=(event:KeyboardEvent)=>{
       if(event.key==='Escape'){
         event.stopPropagation();
-        setSkillPickerOpen(false);
+        setAcMode(null);
         setAsOfPickerOpen(false);
       }
     };
@@ -1047,7 +1190,7 @@ export function FinGPTTerminal(p:FormProps) {
       document.removeEventListener('mousedown',onDown);
       document.removeEventListener('keydown',onKey,true);
     };
-  },[skillPickerOpen,asOfPickerOpen]);
+  },[acMode,asOfPickerOpen]);
   const [narrow,setNarrow]=useState(()=>window.matchMedia('(max-width: 74rem)').matches);
   const [pending,setPending]=useState('');
   const [methods,setMethods]=useState<DeskSkill[]>([]);
@@ -1690,12 +1833,12 @@ export function FinGPTTerminal(p:FormProps) {
         <Button variant="ghost" disabled={!enabled || local} data-add-skill="true"
           onClick={()=>{
             addMenu.current?.hidePopover();
-            openSkillPicker(false,'');
-          }}><ShellIcon name="zap"/>选择投研技能{docked && <small>输入 / 也可快速搜索技能</small>}</Button>
+            openSkillAutocomplete(true,'');
+          }}><ShellIcon name="zap"/>选择投研技能{docked && <small>输入 $ 也可快速搜索技能</small>}</Button>
         <Button variant="ghost" disabled={!enabled || local} data-add-asof="true"
           onClick={()=>{
             addMenu.current?.hidePopover();
-            setSkillPickerOpen(false);
+            setAcMode(null);
             setAsOfPickerOpen(true);
           }}><ShellIcon name="calendar"/>设定研究时点 (as_of){docked && <small>{p.researchAsOf ? `当前 ${p.researchAsOf}` : '限定历史截止日期'}</small>}</Button>
       </>}
@@ -1742,15 +1885,69 @@ export function FinGPTTerminal(p:FormProps) {
   };
   const handlePickSkill=(skill:FinGPTSkillItem)=>{
     setSelectedSkills(prev=>prev.some(s=>s.id===skill.id)?prev:[...prev,skill]);
-    if(skillFromSlash){
-      const stripped=draft.replace(/(?:^|\s)\/[^\s]*$/,'').trimStart();
-      setDraft(stripped);
-      t.setDraft(stripped);
-    }
-    setSkillPickerOpen(false);
-    setSkillFromSlash(false);
-    setSkillQuery('');
+    const stripped=draft.replace(/(?:^|\s)\$[^\s]*$/,(match)=>match.startsWith(' ')?' ':'').replace(/\s+$/,'');
+    setDraft(stripped);
+    t.setDraft(stripped);
+    setAcMode(null);
+    setAcQuery('');
+    setAcIndex(0);
     requestAnimationFrame(()=>input.current?.focus());
+  };
+  const handleRunSlashCommand=(cmdId:string)=>{
+    setAcMode(null);
+    setAcQuery('');
+    setAcIndex(0);
+    if(cmdId==='skill'){
+      setDraft('$');
+      t.setDraft('$');
+      setAsOfPickerOpen(false);
+      setAcMode('skill');
+      ensureSkillCatalogLoaded();
+      requestAnimationFrame(()=>input.current?.focus());
+      return;
+    }
+    setDraft('');
+    t.setDraft('');
+    if(cmdId==='model'){
+      const trigger=composerAnchorRef.current?.querySelector<HTMLButtonElement>('.fg-picker-trigger');
+      if(trigger)trigger.click();
+      else composerAnchorRef.current?.querySelector<HTMLSelectElement>('.fg-model')?.focus();
+      return;
+    }
+    if(cmdId==='mode'){
+      const order=['quick','deep','agent'];
+      const next=order[(order.indexOf(readMode)+1)%order.length];
+      const nextLabel=researchModes.find(m=>m.value===next)?.label || next;
+      setLocal(false);
+      p.onResearchDepthChange?.(next);
+      notifyToast(`已切换至「${nextLabel}」`);
+      requestAnimationFrame(()=>input.current?.focus());
+      return;
+    }
+    if(cmdId==='asof'){
+      setAsOfPickerOpen(true);
+      return;
+    }
+    if(cmdId==='attach'){
+      if(m2Enabled)setMaterialModalOpen(true);
+      else attach.current?.click();
+      return;
+    }
+    if(cmdId==='export'){
+      const latestAns=record?.answer || currentRound?.answer || t.messages.filter(m=>m.role==='assistant' && m.text).at(-1)?.text || '';
+      if(!latestAns){
+        notifyToast('当前会话暂无可导出的报告');
+        return;
+      }
+      openExport(
+        {markdown:latestAns,question:currentQuestion,sources:currentRound?.sources||refs,model:record?'本地检索':t.model},
+        currentRound?.turnId,
+      );
+      return;
+    }
+    if(cmdId==='clear'){
+      startNew();
+    }
   };
   const handleTogglePinSkill=(skill:FinGPTSkillItem)=>{
     const isPinned=pinnedSkillIds.includes(skill.id);
@@ -1782,77 +1979,42 @@ export function FinGPTTerminal(p:FormProps) {
     }
     if(nextDate)setAsOfPickerOpen(false);
   };
-  const normalizedSkillQuery=skillQuery.trim().toLowerCase();
+  const normalizedAcQuery=acQuery.trim().toLowerCase();
   const filteredSkills=skillCatalog.filter(sk=>
-    !normalizedSkillQuery ||
-    sk.name.toLowerCase().includes(normalizedSkillQuery) ||
-    sk.id.toLowerCase().includes(normalizedSkillQuery) ||
-    (sk.description || '').toLowerCase().includes(normalizedSkillQuery) ||
-    (sk.category || '').toLowerCase().includes(normalizedSkillQuery),
+    !normalizedAcQuery ||
+    sk.name.toLowerCase().includes(normalizedAcQuery) ||
+    sk.id.toLowerCase().includes(normalizedAcQuery) ||
+    (sk.description || '').toLowerCase().includes(normalizedAcQuery) ||
+    (sk.category || '').toLowerCase().includes(normalizedAcQuery) ||
+    (sk.instituteGroupName || '').toLowerCase().includes(normalizedAcQuery),
   );
-  const groupedSkillList=Array.from(
-    filteredSkills.reduce((map,sk)=>{
-      const cat=sk.category || sk.instituteGroupName || '投研技能';
-      if(!map.has(cat))map.set(cat,[]);
-      map.get(cat)!.push(sk);
-      return map;
-    },new Map<string,FinGPTSkillItem[]>()),
+  const filteredSlashCommands=SLASH_COMMANDS.filter(cmd=>
+    !normalizedAcQuery ||
+    cmd.id.includes(normalizedAcQuery) ||
+    cmd.command.includes(normalizedAcQuery) ||
+    cmd.description.toLowerCase().includes(normalizedAcQuery),
   );
+  const selectedSkillIdSet=new Set(selectedSkills.map(s=>s.id));
+  const activeAcCount=acMode==='skill'?filteredSkills.length:acMode==='slash'?filteredSlashCommands.length:0;
+  const clampedAcIndex=activeAcCount>0?Math.min(acIndex,activeAcCount-1):0;
   const composer=<div ref={composerAnchorRef} className="fg-compose" data-dropzone="" data-paste-support="" data-dragging={composerDragging}
     onDragOver={e=>{if(!enabled || local)return;e.preventDefault();if(!composerDragging)setComposerDragging(true);}}
     onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node | null))setComposerDragging(false);}}
     onDrop={handleComposerDrop}>
     {composerDragging && <div className="fg-drop-overlay" aria-live="polite"><ShellIcon name="upload"/><span>松开即可上传到当前研究</span></div>}
-    {m2Enabled && skillPickerOpen && (
-      <div className="fg-skill-popover" role="dialog" aria-label="选择投研技能" data-skill-popover="true">
-        <div className="fg-skill-popover-head">
-          <ShellIcon name="zap"/>
-          <input
-            type="search"
-            className="fg-skill-search"
-            aria-label="搜索投研技能"
-            placeholder="搜索投研技能名称或视角…"
-            value={skillQuery}
-            onChange={e=>setSkillQuery(e.target.value)}
-          />
-          <Button size="sm" variant="ghost" aria-label="关闭技能选择器" onClick={()=>setSkillPickerOpen(false)}>
-            <ShellIcon name="close"/>
-          </Button>
-        </div>
-        <div className="fg-skill-popover-body">
-          {skillCatalogLoading ? (
-            <p className="fg-skill-empty">正在读取投研技能目录…</p>
-          ) : groupedSkillList.length===0 ? (
-            <p className="fg-skill-empty">{normalizedSkillQuery?'无匹配的投研技能':'暂无可用投研技能'}</p>
-          ) : (
-            groupedSkillList.map(([cat,items])=>(
-              <div key={cat} className="fg-skill-group">
-                <div className="fg-skill-group-title">{cat}</div>
-                {items.map(sk=>{
-                  const chosen=selectedSkills.some(x=>x.id===sk.id);
-                  return (
-                    <button
-                      key={sk.id}
-                      type="button"
-                      className="fg-skill-option"
-                      data-skill-option={sk.id}
-                      data-selected={chosen || undefined}
-                      onClick={()=>handlePickSkill(sk)}
-                    >
-                      <ShellIcon name="zap"/>
-                      <span className="fg-skill-option-copy">
-                        <strong>{sk.name}</strong>
-                        {sk.description && <small>{sk.description}</small>}
-                      </span>
-                      {chosen && <ShellIcon name="check" className="ui-icon fg-skill-check"/>}
-                    </button>
-                  );
-                })}
-              </div>
-            ))
-          )}
-        </div>
-      </div>
+    {m2Enabled && acMode && (
+      <FinGPTAutocompleteList
+        mode={acMode}
+        loading={skillCatalogLoading}
+        query={acQuery}
+        skills={filteredSkills}
+        commands={filteredSlashCommands}
+        selectedSkillIds={selectedSkillIdSet}
+        activeIndex={clampedAcIndex}
+        onHoverIndex={setAcIndex}
+        onPickSkill={handlePickSkill}
+        onRunCommand={handleRunSlashCommand}
+      />
     )}
     {m2Enabled && asOfPickerOpen && (
       <div className="fg-asof-popover" role="dialog" aria-label="设定研究时点" data-asof-popover="true">
@@ -1918,25 +2080,52 @@ export function FinGPTTerminal(p:FormProps) {
           {p.researchAsOf && <Button size="sm" data-asof-chip="true" onClick={()=>handleAsOfPick('')}><ShellIcon name="calendar"/>研究时点 {p.researchAsOf}<ShellIcon name="close"/></Button>}
         </div>:null}
       <textarea ref={input} id="fingpt-question" aria-label="输入问题" rows={docked?1:home?3:2} value={draft}
-        placeholder={canSteer?'运行中，可输入补充要求随时纠偏…':local?'输入资产名称、股票代码，或试试「什么是 ETF？」':mode.value==='agent'?'描述研究目标、比较对象和交付要求…':mode.value==='deep'?'输入研究标的、时间范围和需要核实的问题…':'输入公司、股票代码或研究问题，输入 / 选择投研技能…'}
+        placeholder={canSteer?'运行中，可输入补充要求随时纠偏…':local?'输入资产名称、股票代码，或试试「什么是 ETF？」':mode.value==='agent'?'描述研究目标、比较对象和交付要求，$ 挂载技能，/ 执行指令…':mode.value==='deep'?'输入研究标的、时间范围和需要核实的问题，$ 挂载技能，/ 执行指令…':'输入公司、股票代码或研究问题，$ 挂载技能，/ 执行指令…'}
         onChange={event=>{
           const nextVal=event.target.value;
           setDraft(nextVal);t.setDraft(nextVal);
           if(m2Enabled && !local){
-            const slashMatch=nextVal.match(/(?:^|\s)\/([^\s]*)$/);
-            if(slashMatch){
-              openSkillPicker(true,slashMatch[1] || '');
-            }else if(skillFromSlash && skillPickerOpen){
-              setSkillPickerOpen(false);
-              setSkillFromSlash(false);
+            const dollarMatch=nextVal.match(/(?:^|\s)\$([^\s]*)$/);
+            const slashMatch=!dollarMatch ? nextVal.match(/^\s*\/([^\s]*)$/) : null;
+            if(dollarMatch){
+              openSkillAutocomplete(false,dollarMatch[1] || '');
+            }else if(slashMatch){
+              setAsOfPickerOpen(false);
+              setAcMode('slash');
+              setAcQuery(slashMatch[1] || '');
+              setAcIndex(0);
+            }else if(acMode){
+              setAcMode(null);
+              setAcQuery('');
             }
           }
         }}
         onPaste={handleComposerPaste}
         onKeyDown={event=>{
-          if(event.key==='Escape' && (skillPickerOpen || asOfPickerOpen)){
+          if(acMode && activeAcCount>0){
+            if(event.key==='ArrowDown'){
+              event.preventDefault();event.stopPropagation();
+              setAcIndex(prev=>(prev+1)%activeAcCount);
+              return;
+            }
+            if(event.key==='ArrowUp'){
+              event.preventDefault();event.stopPropagation();
+              setAcIndex(prev=>(prev-1+activeAcCount)%activeAcCount);
+              return;
+            }
+            if((event.key==='Enter' || event.key==='Tab') && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode!==229){
+              event.preventDefault();event.stopPropagation();
+              if(acMode==='skill' && filteredSkills[clampedAcIndex]){
+                handlePickSkill(filteredSkills[clampedAcIndex]);
+              }else if(acMode==='slash' && filteredSlashCommands[clampedAcIndex]){
+                handleRunSlashCommand(filteredSlashCommands[clampedAcIndex].id);
+              }
+              return;
+            }
+          }
+          if(event.key==='Escape' && (acMode || asOfPickerOpen)){
             event.preventDefault();event.stopPropagation();
-            setSkillPickerOpen(false);setAsOfPickerOpen(false);
+            setAcMode(null);setAsOfPickerOpen(false);
             return;
           }
           if(event.key==='Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode!==229){
