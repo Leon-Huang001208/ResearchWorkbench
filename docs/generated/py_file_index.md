@@ -11038,7 +11038,7 @@ Functions:
 ## `app/research_web/fingpt_harness/chart_spec.py`
 
 Module docstring:
-> Safe interactive chart spec validator and pure-Python Pillow HD PNG renderer for FinGPT V2-M2.
+> Safe interactive chart spec validator (v1 + v2 multi-view) and pure-Python Pillow HD PNG renderer.
 
 Imports:
 - `PIL`
@@ -11061,10 +11061,17 @@ Functions:
 - `_clean_text`
 - `_coerce_finite_float`
 - `_normalize_axis`
+- `_normalize_categories`
 - `_normalize_x_axis`
 - `_normalize_point`
+- `_normalize_data_labels`
+- `_normalize_reference_lines`
+- `_normalize_series_list`
+- `_normalize_chart_type`
 - `validate_chart_spec`
-  - Validate and normalize a decoded `.chart.json` dict into canonical bounded form.
+  - Validate and normalize a decoded `.chart.json` v1/v2 dict into canonical bounded form.
+- `resolve_chart_view`
+  - Resolve the active single-view rendering payload from a normalized v1/v2 chart spec.
 - `parse_chart_spec`
   - Safely parse and validate raw JSON bytes/string or dict into a normalized chart spec.
 - `_load_font`
@@ -11073,8 +11080,11 @@ Functions:
 - `_text_size`
 - `_extract_numeric_y`
 - `_extract_scatter_xy`
+- `_draw_horizontal_dashed_line`
+- `_pick_data_label_indices`
+  - Determine bounded {index: text} data labels for a categorical series.
 - `render_chart_png`
-  - Render a validated `.chart.json` spec to crisp high-resolution PNG bytes using Pillow.
+  - Render a validated `.chart.json` v1/v2 spec (or specific view) to crisp HD PNG bytes.
 
 
 ## `app/research_web/fingpt_harness/collaboration.py`
@@ -11393,24 +11403,14 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `chart_spec`
 - `core.observability`
-- `csv`
-- `events`
-- `io`
-- `pathlib`
+- `spreadsheet_preview`
 - `typing`
 - `urllib.parse`
 - `workspace`
-- `xml.etree`
-- `zipfile`
 
 Functions:
-- `_cell_str`
-- `_decode_csv_bytes`
-- `_preview_csv`
-- `_preview_xlsx_stdlib`
-  - Minimal stdlib XML fallback for .xlsx preview if openpyxl is unavailable.
-- `_preview_xlsx`
 - `structured_file_preview`
   - Return structured JSON preview for a workspace file (image, CSV/XLSX table, text/code, PDF, binary).
 
@@ -11872,6 +11872,53 @@ Functions:
 - `create_router`
 
 
+## `app/research_web/fingpt_harness/spreadsheet_preview.py`
+
+Module docstring:
+> Safe styled multi-sheet `.xlsx`/`.xlsm` and `.csv`/`.tsv` preview helpers for FinGPT V3-M4.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `csv`
+- `datetime`
+- `events`
+- `io`
+- `math`
+- `pathlib`
+- `re`
+- `typing`
+- `xml.etree`
+- `zipfile`
+
+Functions:
+- `clamp_table_bounds`
+  - Clamp requested row/column limits to safe bounded preview windows.
+- `_cell_str`
+- `_format_grid_value`
+  - Format a cell value for institutional spreadsheet display while respecting basic Excel number formats.
+- `_decode_csv_bytes`
+- `_truncate_utf8_text`
+- `preview_csv_spreadsheet`
+  - Parse bounded `.csv`/`.tsv` preview with encoding fallback and bounded raw text for `</>` toggle.
+- `_apply_tint`
+  - Apply OOXML theme color tint (-1.0..1.0) to a 6-digit RGB hex string.
+- `_extract_workbook_theme_palette`
+  - Parse workbook theme XML colors when embedded, falling back to standard Office palette.
+- `_normalize_openpyxl_color`
+  - Safely normalize an openpyxl Color object into `#RRGGBB`, ignoring auto/transparent sentinels.
+- `_normalize_alignment`
+- `_check_xlsx_zip_budget`
+- `_empty_xlsx_payload`
+- `_preview_xlsx_stdlib`
+  - Minimal stdlib XML fallback for `.xlsx` preview if openpyxl is unavailable.
+- `_compute_used_extent`
+  - Compute true (max_row, max_col) extent containing non-empty values, fills, or merged regions.
+- `_estimate_col_width_px`
+- `preview_xlsx_spreadsheet`
+  - Safely parse multi-sheet `.xlsx`/`.xlsm` with styled grid, merges, widths, and legacy table compat.
+
+
 ## `app/research_web/fingpt_harness/workspace.py`
 
 Module docstring:
@@ -11881,6 +11928,7 @@ Imports:
 - `__future__`
 - `core.observability`
 - `dataclasses`
+- `datetime`
 - `events`
 - `hashlib`
 - `json`
@@ -11906,6 +11954,10 @@ Functions:
 - `_is_reparse_or_symlink`
 - `_guess_mime`
 - `_categorize_rel_path`
+- `_file_extension`
+- `_classify_file_kind`
+- `_format_utc_iso`
+- `_enrich_file_metadata`
 
 
 ## `app/research_web/fingpt_live.py`

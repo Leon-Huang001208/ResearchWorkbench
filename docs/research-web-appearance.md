@@ -577,3 +577,5 @@ AI 问答使用 AlphaDesk 的回答、引用和工作笔记组件，嵌入 RWB �
 > **2026-12-25 V3-M2 行内原子标签与圆形主按钮令牌**：`tokens.css` 新增亮/暗双主题语义令牌覆盖 `FileTypeIcon` 扩展名配色、A 股吉庆红标的（`--fg-token-ticker`）、紫色技能、暖琥珀 `/asof` 日历及高辨识度圆形发送/停止按钮（`check_ui_tokens.mjs` 零新增裸 `px > 3` / `#hex`）。
 
 > **2026-12-25 V3-M3 平滑回底胶囊与溢出边缘渐变淡出**：`styles/fingpt-terminal.css` 新增 `⌄ 滚动到底部` 悬浮玻璃胶囊、极简两段会话概览排版与溢出感知 `data-fade-top`/`data-fade-bottom` `mask-image` 渐变羽化，100% 消费既有设计令牌（`check_ui_tokens.mjs` 零新增裸 `px > 3` / `#hex`）。
+
+> **2026-12-25 V3-M4 多视图图表、可折叠文件树与电子表格阅读器令牌**：`styles/fingpt-terminal.css` 新增多视图分段按钮、水平参考线、正文工作区文件直链、Markdown 表格右下角复制按钮、多文件 Tab 栏、可折叠目录树缩进导引线与 `.xlsx`/`.csv` 专业表格样式，100% 消费 `tokens.css` 语义变量（`check_ui_tokens.mjs` 零新增裸 `px > 3` / `#hex`；工作簿单元格配色由后端 JSON 经行内样式自适应对比度渲染）。

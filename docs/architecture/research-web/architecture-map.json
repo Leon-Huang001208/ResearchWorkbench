@@ -5039,6 +5039,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/file-preview",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/file-preview",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
       "path": "/api/research/fingpt-harness/sessions/{sid}/files",
       "source": "app/research_web/fingpt_harness/routes.py",
       "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/files",
