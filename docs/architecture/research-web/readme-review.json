@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "复核 FinGPT V2-M3（一键多底座交叉复核 / 红蓝对抗 `POST /api/research/fingpt-harness/sessions/{sid}/cross-review` 与 Agent 模式显式多底座协同分工汇总 `collaboration` 三阶段流水线、分支全量归账、统一 `/stop` 进程组回收及 `轮次与协作` 会话检查器升级），沿用既有安装入口、单进程 Web 启动方式与依赖锁文件，基于最新 origin/master（fd87526ad）。",
-  "reason": "未新增 Python/Node 外部依赖或更改公开安装脚本、启动命令与顶层目录布局；新增 1 条内部受控外置 Harness 路由与 `turns` 可选协同字段已同步更新问答说明、前端文档、接口清单、架构图谱与文档中心，README 无需改动。"
+  "summary": "复核 R34 Evidence & Lineage Trio（DataHub 单条来源更正证据与 SQLite 首次可见性/撤回登记层、Analytics 历史评分复算与派生结论血缘追溯、Knowledge 报告引用实时核验适配器），基于最新 origin/master（5b209e14c，含 FinGPT V2-M3）；全部为既有域内受控只读 Python 合同与离线回归测试，未改变用户安装或启动方式。",
+  "reason": "未新增 Python/Node 外部依赖、公开 HTTP 路由、安装脚本、启动命令或顶层目录布局；同步更新 DataHub/Event Research/WeKnora 专项文档、报告引用核验说明、文档门户索引与 Python 文件索引，根 README 无需改动。"
 }

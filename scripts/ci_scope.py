@@ -567,6 +567,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "test_report_",
             "test_automation_schedule.py",
+            "test_datahub_correction_registry.py",
             "test_datahub_wind_api.py",
             "test_datahub_wind_excel_weekly.py",
             "test_fingpt_m2_history_and_library.py",
@@ -574,6 +575,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_legacy_weekly_monitoring.py",
             "test_model_provider_upgrade.py",
             "test_trial_retirement.py",
+            "test_weknora_report_citations.py",
         ),
     ),
     (

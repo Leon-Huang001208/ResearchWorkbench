@@ -1123,3 +1123,6 @@ OpenBB 首类 SDK 来源复用既有 DataHub 子进程边界：`providers_openbb
 <!-- sync-note 2026-12-13-track-c-p1: Track C Phase C1 升级 `app/research_web/llm_wiki/`（新增 `graph_schema.py`、`graph_vault.py`、`wiki_index.py`，保留 `vault.py` V1 兼容）为 2 层浅目录/稳定 `node_id`/双区 Era+Snapshot/1-Hop+周度单向 DAG/`wiki_index.sqlite` 双轨索引内核；升级 `app/research_web/research_skills/`（扩展 `kb_classify.py` 至 31 申万一级与 1-Hop 路由，新增本地零云端 `mineru_pdf_intake.py` 与跨平台 `meeting_minutes_intake.py`）；新增 `research_engine/knowledge/pdf_batch_intake.py` 离线 L0 批量转档与去重索引流水线；配套单测为 `tests/research_web/test_research_wiki_v2.py` 与 `tests/unit/test_pdf_batch_intake.py`。 -->
 
 <!-- sync-note 2026-12-21-reports-studio: 新增 `agent_executors.py`、`document_preview.py`、`ReportNavShell.tsx`、`ReportExternalAgentsModal.tsx` 及对应回归 `test_report_external_agents_and_preview.py`（已登记分片 324 -> 325）。 -->
+
+- 2026-12-25（R34 Evidence & Lineage Trio）：新增 `test_datahub_correction_evidence.py`、`test_datahub_correction_registry.py`、`test_weknora_report_citations.py` 并登记至 `scripts/select_ci_pytest_shard.py`（353 → 356）、`scripts/ci_pytest_weights.json` 与 `scripts/ci_scope.py`。
+<!-- architecture-review {"group":"verification-workflow","structure":"unchanged","reason":"在既有 Research Web CI 分片、权重与作用域映射中登记 3 个 R34 离线测试模块，未改变工作流拓扑或门禁边界。","diagrams":[]} -->
