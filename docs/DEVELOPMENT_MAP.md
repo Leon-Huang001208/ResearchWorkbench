@@ -1,5 +1,9 @@
 # Research Workbench Development Map
 
+## Capabilities R25 步骤绑定守卫与 Harness R24 收件复核（2026-12-25）
+
+- `capabilities/catalog.py` 与 `service.py` 加固已发布工作流有序步骤绑定与运行中任务准入（见[Workflow 已发布组合](research-web-workflow-links.md)）；`mcp_facade/{backend,tools}.py` 为 `submit_report_run_artifact` 增加转交前实时授权复核与 `report_receipt_invalid` 校验（见[入站 MCP](research-web-mcp-facade.md)）；复核见[R24/R25 复核](../.ai/reports/2026-12-25-p0-r24-r25-caps.md)。新增 `test_capability_published_links.py`、`test_workflow_task_conflict.py` 已登记至 353 项 CI 分片清单。
+
 ## FinGPT V2-M2：划词局部追问、交互活图、AlphaEngine 阅读与断点续跑（2026-12-25）
 
 - 新增 `fingpt_harness/chart_spec.py`（`.chart.json` 安全校验与 `Pillow` `1200×640` 静态图兜底），扩展 `exporters.py`（DOCX/PDF/ZIP 嵌入）、`linkages.py`（显式完成通知）、`events.py`（来源 `query_group`/`institution`/`source_date` 与 `.chart.json` 投影）、`notes.py`/`workspace.py`（`todo.md` 进度与 `ai_note_groups`）、`orchestrator.py`/`routes.py`（`focus_selection`、`POST .../resume`、`notify_on_complete`）；前端见[前端文档](research-web-ui.md)，复核见[V2-M2 复核](../.ai/reports/2026-12-25-fingpt-v2-m2.md)。回归：`test_fingpt_v2_m2_charts_and_notify.py`、`test_fingpt_v2_m2_resume_and_notes.py`、`research_web_fingpt_v2_m2.test.mjs`。

@@ -65,6 +65,7 @@ FULL_CI_SELECTORS: tuple[str, ...] = (
     "tests/research_web/test_capabilities_safety.py",
     "tests/research_web/test_capability_catalog_fixture_clone.py",
     "tests/research_web/test_capability_data_readiness.py",
+    "tests/research_web/test_capability_published_links.py",
     "tests/research_web/test_capture_file_alias.py",
     "tests/research_web/test_cashflow_warehouse_integration.py",
     "tests/research_web/test_cjpy_asset_data.py",
@@ -377,6 +378,7 @@ FULL_CI_SELECTORS: tuple[str, ...] = (
     "tests/research_web/test_wind_recovery_activity.py",
     "tests/research_web/test_windows_fcntl_compat.py",
     "tests/research_web/test_workbench_operations.py",
+    "tests/research_web/test_workflow_task_conflict.py",
     "tests/research_web/test_zhiqiu_provider.py",
 )
 
