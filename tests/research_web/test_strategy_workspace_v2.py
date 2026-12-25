@@ -3585,3 +3585,50 @@ def test_r29_5_watchlist_replay_wrong_key_pool_swap_revocation_revision_and_comp
         frozen_version=non_wl_run.json()["frozen_version"],
     )
     assert verdict.visible is True and verdict.valid is True
+
+
+def test_strategy_experiments_router_delegates_to_strategy_experiment_access(
+    tmp_path: Path, monkeypatch
+):
+    import os
+    from types import SimpleNamespace
+
+    from app.research_web.strategy_experiments import router as experiments_router
+
+    root = tmp_path / "exp_store"
+    root.mkdir()
+    app = FastAPI()
+    app.state.research = SimpleNamespace(store=SimpleNamespace(root=root))
+    revoked = {"flag": False}
+    app.state.strategy_principal_revocation_check = lambda _p: not revoked["flag"]
+    app.include_router(experiments_router)
+    client = TestClient(app)
+
+    monkeypatch.setenv("RWB_TENANT_MODE", "bogus")
+    bad_mode = client.get("/api/research/strategy-experiments/drafts")
+    assert bad_mode.status_code == 403
+    assert bad_mode.json()["error"]["code"] == "tenant_mode_invalid"
+
+    key_file = tmp_path / "gw.key"
+    key_value = "b" * 64
+    key_file.write_text(key_value, encoding="utf-8")
+    os.chmod(key_file, 0o600)
+    monkeypatch.setenv("RWB_TENANT_MODE", "1")
+    monkeypatch.setenv("RWB_TENANT_GATEWAY_KEY_FILE", str(key_file))
+    monkeypatch.setenv("RWB_TENANT_USER", "alice")
+    monkeypatch.setenv("RWB_TENANT_WORKSPACE", "research")
+
+    revoked["flag"] = True
+    revoked_resp = client.get(
+        "/api/research/strategy-experiments/drafts",
+        headers={"X-RWB-Tenant-Gateway-Key": key_value},
+    )
+    assert revoked_resp.status_code == 403
+    assert revoked_resp.json()["error"]["code"] == "principal_revoked"
+
+    revoked["flag"] = False
+    ok_resp = client.get(
+        "/api/research/strategy-experiments/drafts",
+        headers={"X-RWB-Tenant-Gateway-Key": key_value},
+    )
+    assert ok_resp.status_code == 200, ok_resp.text

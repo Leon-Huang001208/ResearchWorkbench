@@ -436,52 +436,23 @@ def resolve_service_principal(
 
 
 def resolve_authorized_principal(request: Request) -> AuthorizedPrincipal:
-    """Resolve the verified server-side principal for HTTP requests; never trusts clients.
+    """Resolve the verified server-side principal via `strategy_experiment_access` (fail-closed)."""
+    from . import strategy_experiment_access
 
-    Important multi-process boundary:
-    - Gateway `request.state.user` does NOT cross processes into tenant backends and is
-      intentionally NOT trusted here.
-    - When `RWB_TENANT_MODE=1`: authenticates `X-RWB-Tenant-Gateway-Key` against the live
-      `RWB_TENANT_GATEWAY_KEY_FILE` and binds strictly to process-level `RWB_TENANT_USER`,
-      `RWB_TENANT_WORKSPACE` (default `"research"`), and `RWB_TENANT_GENERATION`. If
-      `request.state.strategy_principal` is also set in-process, it must match identically.
-    - Outside tenant mode: accepts only an in-process server-injected
-      `request.state.strategy_principal` (`AuthorizedPrincipal`). Missing or malformed state
-      fails closed with 403.
-    - Client query params, JSON bodies, `X-RWB-Page-User`, `X-RWB-Tenant-User`,
-      `X-Workspace-Id`, or delegation headers are never trusted.
-    """
-    injected = getattr(request.state, "strategy_principal", None)
-    if injected is not None and not isinstance(injected, AuthorizedPrincipal):
-        log.warning("strategy_experiment_principal_malformed")
-        raise StrategyExperimentError("principal_unauthenticated", 403, "Authentication required")
-
-    if tenant_policy.enabled():
-        expected_key = _read_tenant_gateway_key_live()
-        provided_key = request.headers.get(tenant_policy.GATEWAY_HEADER, "")
-        if len(provided_key) > 128 or not hmac.compare_digest(provided_key, expected_key):
-            log.warning("strategy_experiment_gateway_key_denied")
-            raise StrategyExperimentError(
-                "tenant_backend_auth_denied",
-                403,
-                "Tenant backend gateway authentication failed",
-            )
-        tenant_user, expected_workspace, expected_generation = _tenant_backend_binding()
-        resolved = AuthorizedPrincipal(
-            subject=tenant_user,
-            workspace_id=expected_workspace,
-            granted_by="tenant_backend",
-            generation=expected_generation,
+    revocation_check = getattr(request.app.state, "strategy_principal_revocation_check", None)
+    try:
+        trusted = strategy_experiment_access.resolve_trusted_tenant_principal(
+            request,
+            revocation_check=revocation_check if callable(revocation_check) else None,
         )
-        if injected is not None:
-            _enforce_tenant_binding(injected)
-        return resolved
-
-    if isinstance(injected, AuthorizedPrincipal):
-        return injected
-
-    log.warning("strategy_experiment_principal_missing")
-    raise StrategyExperimentError("principal_unauthenticated", 403, "Authentication required")
+    except strategy_experiment_access.StrategyAccessError as exc:
+        raise StrategyExperimentError(exc.code, exc.status, exc.message) from exc
+    return AuthorizedPrincipal(
+        subject=trusted.subject,
+        workspace_id=trusted.workspace_id,
+        granted_by=trusted.granted_by,
+        generation=trusted.generation,
+    )
 
 
 @dataclass(frozen=True)
@@ -3049,12 +3020,21 @@ def verify_experiment_access_endpoint(
     try:
         principal = resolve_authorized_principal(request)
         store = _resolve_store(request)
+
+        def _live_recheck(current: AuthorizedPrincipal) -> bool:
+            try:
+                refreshed = resolve_authorized_principal(request)
+            except StrategyExperimentError:
+                return False
+            return refreshed == current
+
         verdict = verify_experiment_access(
             store,
             principal=principal,
             experiment_id=run_id,
             frozen_version=frozen_version,
             require_fully_reproducible=require_fully_reproducible,
+            revocation_check=_live_recheck,
         )
         return verdict.to_dict()
     except StrategyExperimentError as exc:

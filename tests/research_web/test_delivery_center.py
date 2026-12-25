@@ -160,3 +160,130 @@ def test_live_reason_codes(tmp_path):
     check({"pdf": "unverified", "xlsx": "missing"})
     pdf["sha256"] = hashlib.sha256(b"changed").hexdigest()
     check({"xlsx": "missing"})
+
+
+def test_delivery_center_notifications_and_tracking_are_non_dispatching(tmp_path):
+    import json
+    import time
+
+    client, _service = client_for(tmp_path / "dc")
+    pdf_sha = hashlib.sha256(b"%PDF-1.7\n1 0 obj<<>>endobj\n%%EOF\n").hexdigest()
+    plan_target = {
+        "id": "tgt_client",
+        "channel": "email",
+        "content_profile": "customer_final_pdf",
+        "version_mode": "pinned_version",
+        "formats": ["pdf"],
+        "require_finalized": True,
+        "expires_at": time.time() + 3600,
+    }
+    scope_digest = hashlib.sha256(
+        json.dumps(plan_target, sort_keys=True, ensure_ascii=False, allow_nan=False).encode()
+    ).hexdigest()
+    binding = {"artifacts": [{"name": "client.pdf", "sha256": pdf_sha}]}
+    approval_digest = hashlib.sha256(
+        json.dumps(binding, sort_keys=True, ensure_ascii=False, allow_nan=False).encode()
+    ).hexdigest()
+    event_sha = hashlib.sha256(b'{"event_id":"automation-event-exec_1"}').hexdigest()
+    scope = {
+        "account": "acct_1",
+        "execution_id": "exec_1",
+        "target_id": "tgt_client",
+        "channel_id": "ch_email",
+        "revision": "rev_1",
+        "members": ["client@example.com"],
+        "sources": {"wind": "allow"},
+        "license_digest": "a" * 64,
+        "event_sha256": event_sha,
+        "required": "delivered",
+        "expires_at": plan_target["expires_at"],
+        "manifest": {
+            "principal": "owner",
+            "run_id": "run_2026_w1",
+            "period": "2026-W01",
+            "finalized": True,
+            "approved_at": time.time() - 10,
+            "scope_digest": scope_digest,
+            "approval_digest": approval_digest,
+            "files": [{"name": "client.pdf", "sha256": pdf_sha}],
+        },
+    }
+    execution = {
+        "id": "exec_1",
+        "report_run_id": "run_2026_w1",
+        "research_status": "completed",
+        "delivery_event_sha256": event_sha,
+        "delivery_targets": {
+            "ch_email": {
+                "account": "acct_1",
+                "target_id": "tgt_client",
+                "revision": "rev_1",
+                "status": "pending",
+                "attempts": [],
+            }
+        },
+    }
+
+    now = time.time()
+    approved = client.post(
+        URL + "/tracking/status",
+        json={"mode": "approve", "scope": scope, "now": now},
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["dispatched"] is False
+    approval = approved.json()["approval"]
+
+    dc_track = client.post(
+        URL + "/tracking/status",
+        json={
+            "mode": "track",
+            "scope": scope,
+            "approval": approval,
+            "run": execution,
+            "run_id": "exec_1",
+            "now": now + 1,
+        },
+    )
+    assert dc_track.status_code == 200, dc_track.text
+    assert dc_track.json()["state"] == "unchanged"
+    assert dc_track.json()["action"] == "verify"
+    assert dc_track.json()["dispatched"] is False
+
+    notif_batch = {
+        "account": "acct_1",
+        "recipient": "owner",
+        "scope_digest": "b" * 64,
+        "window_id": "win_1",
+        "quiet": False,
+        "channels": {"feishu": "failed_before_send", "email": "available"},
+        "preferences": {
+            "weekly_report": {
+                "urgent": {"mode": "immediate", "primary": "feishu", "fallback": "email"}
+            }
+        },
+        "matches": [
+            {
+                "event_id": "evt_1",
+                "revision": "rev_1",
+                "topic": "weekly_report",
+                "urgency": "urgent",
+                "rule_id": "r1",
+                "task_id": "t1",
+                "status": "ready",
+            },
+            {
+                "event_id": "evt_1",
+                "revision": "rev_1",
+                "topic": "weekly_report",
+                "urgency": "urgent",
+                "rule_id": "r2",
+                "task_id": "t2",
+                "status": "ready",
+            },
+        ],
+    }
+    dc_notif = client.post(URL + "/notifications/summary", json={"batch": notif_batch})
+    assert dc_notif.status_code == 200, dc_notif.text
+    assert dc_notif.json()["count"] == 1
+    assert dc_notif.json()["groups"][0]["channel"] == "email"
+    assert dc_notif.json()["dispatched"] is False

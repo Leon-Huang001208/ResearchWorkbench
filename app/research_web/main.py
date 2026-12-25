@@ -30,6 +30,7 @@ from research_workbench_entrypoint.resident.admission import MaintenanceBusy, ad
 from .ai_news_routes import router as ai_news_router
 from .ai_news_service import create_ai_news_service
 from .aihot_routes import router as aihot_router
+from .analytics_routes import router as analytics_router
 from .analytics_scores import router as analytics_scores_router
 from .api_parameter_docs import install_openapi_parameter_docs
 from .asset_research import router as asset_research_router
@@ -580,6 +581,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     app.include_router(event_sources_router)
     app.include_router(event_studies_router)
     app.include_router(analytics_scores_router)
+    app.include_router(analytics_router)
     app.include_router(market_scores_router)
     app.include_router(asset_router)
     app.include_router(asset_research_router)

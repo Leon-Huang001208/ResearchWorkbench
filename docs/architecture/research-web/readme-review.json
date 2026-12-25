@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "合入 P1 Bypass 收口与文档真实性门禁（R10/R11/R21 DataHub pit_facade 收口与层边界强拦截、R13 navigation.json 与摘要页动态同步及漂移检查、R31.7 member/admin 与撤权更正可执行文档示例验证），已合并最新 origin/master（cec33e463，含 PR #629），未改变公开安装脚本、启动命令与依赖锁文件。",
-  "reason": "本批改动仅在既有 Research Web 内部将直接 PIT 湖与外部日历读取收口至 app/research_web/datahub/pit_facade.py、收紧 /internal/data/business-query 及 report_studio/discovery 工具校验、补充层边界规则与文档中心同步/可执行校验，README 无需改动。"
+  "summary": "合入 P1 Public Routes（已合并含 PR #627 与 PR #629 的最新 origin/master）：新增统一 Analytics HTTP 路由（analytics_routes.py）、交付生命周期只读核验/追踪/更正/通知路由、多用户网关团队交接 RBAC 路由（team_handoff_routes.py）、策略实验/验证访问控制接线（strategy_experiment_access）与 DataHub recorded_facts 仓库血缘接线，未改变公开安装脚本、启动命令与依赖锁文件。",
+  "reason": "本批改动仅暴露既有领域模块的 FastAPI 生产路由与服务端权限/血缘接线并已合入最新主线，同步更新文档中心、navigation.json、API 清单、Python 文件索引与既有领域测试（CI 分片维持 359），README 无需改动。"
 }

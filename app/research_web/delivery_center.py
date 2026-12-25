@@ -1,17 +1,22 @@
 """Live, tenant-local delivery index. No persisted search results or file URLs."""
 
 import hashlib
+import time
 from copy import deepcopy
 from pathlib import PurePosixPath
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from core.observability import get_logger
 
 from . import qa_execution, tenant_policy
 from .delivery import FORMATS
+from .report_workflows import delivery_notifications, delivery_tracking
 from .report_workflows.collaboration_acl import evaluate_run_access
+from .report_workflows.models import WorkflowError
 from .scenario_handoffs import trusted_context
 from .store import StoreError
 
@@ -194,3 +199,72 @@ def resolve(
     if not row:
         raise HTTPException(404, "成果已不可访问", headers={"Cache-Control": "no-store"})
     return row
+
+
+class NotificationSummaryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    batch: dict[str, Any] = Field(description="已由服务端授权的通知批次与个人偏好窗口")
+
+
+class TrackingStatusRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    mode: Literal["approve", "assess", "track"] = Field(
+        default="track",
+        description="核验模式：approve 冻结范围、assess 检测变更、track 评估送达回执建议",
+    )
+    scope: dict[str, Any] = Field(description="当前交付目标范围与定稿清单")
+    approval: dict[str, Any] | None = Field(default=None, description="已冻结审批快照")
+    run: dict[str, Any] | None = Field(default=None, description="交付执行记录")
+    run_id: str | None = Field(default=None, max_length=128, description="执行记录 ID")
+    now: float | None = Field(default=None, gt=0, description="核验时间戳（秒），省略取当前时间")
+
+
+@router.post("/notifications/summary")
+def summarize_notifications(body: NotificationSummaryRequest, response: Response) -> Any:
+    """按主题、紧急程度、静默时段与渠道状态聚合通知分组（纯只读投影，绝不执行外发）。"""
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        groups = delivery_notifications.notification_groups(body.batch)
+        log.info("delivery_center_notifications_projected", group_count=len(groups))
+        return {"groups": groups, "count": len(groups), "dispatched": False}
+    except WorkflowError as exc:
+        return JSONResponse(
+            {"error": {"code": exc.code, "message": str(exc)}},
+            status_code=exc.status,
+            headers={"Cache-Control": "private, no-store"},
+        )
+
+
+@router.post("/tracking/status")
+def evaluate_tracking_status(body: TrackingStatusRequest, response: Response) -> Any:
+    """核验交付范围、审批变更与渠道送达证据，仅返回处置建议，绝不触发实际投递。"""
+    response.headers["Cache-Control"] = "private, no-store"
+    now = body.now if body.now is not None else time.time()
+    try:
+        if body.mode == "approve":
+            frozen = delivery_tracking.approve(body.scope, now)
+            return {"mode": "approve", "approval": frozen, "dispatched": False}
+        if body.mode == "assess":
+            result = delivery_tracking.assess(body.approval or {}, body.scope, now)
+            return {"mode": "assess", **result, "dispatched": False}
+        result = delivery_tracking.track(
+            body.approval or {},
+            body.scope,
+            body.run or {},
+            body.run_id or "",
+            now,
+        )
+        log.info(
+            "delivery_center_tracking_evaluated",
+            state=result["state"],
+            action=result["action"],
+        )
+        return {"mode": "track", **result, "dispatched": False}
+    except WorkflowError as exc:
+        return JSONResponse(
+            {"error": {"code": exc.code, "message": str(exc)}},
+            status_code=exc.status,
+            headers={"Cache-Control": "private, no-store"},
+        )

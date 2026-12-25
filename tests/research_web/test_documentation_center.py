@@ -512,12 +512,28 @@ def test_one_snapshot_preserves_all_operation_anchors():
         for method, path in headers:
             snapshot_ops.add(f"{method} {path}")
 
-    assert len(operations) == 735
+    assert len(operations) == 752
     assert snapshot_ops == live_ops
     assert {
         "GET /api/research/projects/{project_id}/plan",
         "PUT /api/research/projects/{project_id}/plan",
         "GET /api/research/analytics/metrics",
+        "GET /api/research/analytics/metrics/{metric_id}",
+        "POST /api/research/analytics/splits",
+        "POST /api/research/analytics/compare",
+        "POST /api/research/analytics/factors/review",
+        "POST /api/research/analytics/impact",
+        "POST /api/research/analytics/scores/trace",
+        "POST /api/research/analytics/scores/replay",
+        "POST /api/research/analytics/nav-history/drawdown",
+        "POST /api/research/analytics/trials/audit",
+        "POST /api/research/analytics/roe/trace",
+        "POST /api/research/delivery-center/notifications/summary",
+        "POST /api/research/delivery-center/tracking/status",
+        "POST /api/research/report-runs/{run_id}/deliveries/presend-verify",
+        "POST /api/research/report-runs/{run_id}/deliveries/tracking",
+        "POST /api/research/report-runs/{run_id}/deliveries/correction-plan",
+        "POST /api/research/report-runs/{run_id}/deliveries/notifications/summary",
         "GET /api/research/discovery/news-center",
         "POST /api/research/strategy-experiments/runs",
         "POST /api/research/report-runs/handoffs/drafts",
@@ -563,10 +579,10 @@ def test_one_snapshot_preserves_all_operation_anchors():
     for requirement in ("X-Research-User-Action: ?1", "Content-Length", "64 KiB"):
         assert requirement in section.split("\n### ", 1)[0]
     assert snapshot["summary"] == {
-        "operations": 735,
+        "operations": 752,
         "parameters": live_params,
         "named_response_schemas": 9,
-        "untyped_response_operations": 726,
+        "untyped_response_operations": 743,
     }
     datahub_domain = next(d for d in snapshot["domains"] if d["slug"] == "datahub")
     for route in (
@@ -578,7 +594,7 @@ def test_one_snapshot_preserves_all_operation_anchors():
     assert operations == document("api-manual.html").operations
     api_manual = (ARTIFACTS / "api-manual.html").read_text()
     assert (
-        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 726 个操作的响应结构尚未登记"
+        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 743 个操作的响应结构尚未登记"
         in api_manual
     )
 
@@ -1018,7 +1034,7 @@ def test_navigation_json_and_summary_pages_match_live_counts_and_fail_on_drift(
     nav_text = (ROOT / "docs/manual/navigation.json").read_text(encoding="utf-8")
     for stale in ("454 个", "433 个", "99 项", "73 工具"):
         assert stale not in nav_text, stale
-    for live in ("735 个 HTTP 操作", "179 项内置能力", "10 域 48 工具契约"):
+    for live in ("752 个 HTTP 操作", "179 项内置能力", "10 域 48 工具契约"):
         assert live in nav_text, live
 
     # Verify --check catches stale hardcoded counts when navigation.json drifts.

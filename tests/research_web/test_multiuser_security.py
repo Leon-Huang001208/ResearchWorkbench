@@ -932,3 +932,176 @@ def test_handoff_knowledge_interruption_preserves_offer(host, failure):
         "assignee_id": None,
         "revision": 1,
     }
+
+
+def test_team_handoff_gateway_routes_rbac_and_private_note_isolation(tmp_path):
+    accounts = AccountStore(tmp_path / "accounts")
+    admin = accounts.create_user("lead_admin", ADMIN_PW, role="admin")
+    alice = accounts.create_user("alice_author", ALICE_PW, role="user")
+    bob = accounts.create_user("bob_recipient", BOB_PW, role="user")
+    charlie = accounts.create_user("charlie_peer", "CharliePass123!", role="user")
+    outsider = accounts.create_user("outsider_user", "OutsiderPass123!", role="user")
+    accounts.update_user_governance(alice.id, user_group="research-alpha")
+    accounts.update_user_governance(bob.id, user_group="research-alpha")
+    accounts.update_user_governance(charlie.id, user_group="research-alpha")
+    accounts.update_user_governance(outsider.id, user_group="other-team")
+    # Simulate original author Alice already leaving the team (disabled)
+    accounts.set_enabled(alice.id, False)
+
+    pool = _FakePool({}, {})
+    gateway = create_gateway(accounts, pool, origin=ORIGIN)
+
+    def _client_for(username: str, password: str, ip: str) -> tuple[TestClient, str]:
+        c = TestClient(gateway, base_url=ORIGIN)
+        uid = _login(c, username, password, ip=ip)
+        return c, uid
+
+    admin_client, _ = _client_for("lead_admin", ADMIN_PW, "203.0.113.10")
+    bob_client, bob_id = _client_for("bob_recipient", BOB_PW, "203.0.113.11")
+    charlie_client, _ = _client_for("charlie_peer", "CharliePass123!", "203.0.113.12")
+    outsider_client, _ = _client_for("outsider_user", "OutsiderPass123!", "203.0.113.13")
+    anon_client = TestClient(gateway, base_url=ORIGIN)
+
+    base = "/api/server/team-handoff/projects/research-alpha/proj-weekly"
+    post_headers = {"Origin": ORIGIN}
+
+    # 1. Unauthenticated request rejected with 401
+    assert anon_client.get(base + "/inventory").status_code == 401
+
+    # 2. Unauthorized regular user cannot initiate project checklist (403)
+    unauth_create = charlie_client.post(
+        base + "/checklist",
+        headers=post_headers,
+        json={
+            "items": [
+                {
+                    "kind": "report_workflow",
+                    "object_id": "wf-weekly",
+                    "version": "v1",
+                    "author_id": alice.id,
+                    "owner_id": alice.id,
+                    "visibility": "team",
+                    "plan_ids": ["plan-1"],
+                }
+            ]
+        },
+    )
+    assert unauth_create.status_code == 403
+    assert unauth_create.json()["code"] == "handoff_denied"
+
+    # 3. Admin initiates checklist after Alice departed; private notes are strictly stripped & never leak
+    created = admin_client.post(
+        base + "/checklist",
+        headers=post_headers,
+        json={
+            "items": [
+                {
+                    "kind": "report_workflow",
+                    "object_id": "wf-weekly",
+                    "version": "v1",
+                    "author_id": alice.id,
+                    "owner_id": alice.id,
+                    "visibility": "team",
+                    "plan_ids": ["plan-1"],
+                },
+                {
+                    "kind": "private_note",
+                    "object_id": "alice-secret-thesis",
+                    "version": "v1",
+                    "author_id": alice.id,
+                    "owner_id": alice.id,
+                    "visibility": "team",
+                    "plan_ids": [],
+                },
+                {
+                    "kind": "research_note",
+                    "object_id": "alice-private-draft",
+                    "version": "v1",
+                    "author_id": alice.id,
+                    "owner_id": alice.id,
+                    "visibility": "private",
+                    "plan_ids": [],
+                },
+            ]
+        },
+    )
+    assert created.status_code == 201, created.text
+    cdata = created.json()
+    assert cdata["excluded_private_count"] == 2
+    assert len(cdata["items"]) == 1
+    assert cdata["items"][0]["object_id"] == "wf-weekly"
+    assert "alice-secret-thesis" not in created.text
+    assert "alice-private-draft" not in created.text
+
+    # 4. Outsider from another team cannot view inventory or pending items (403)
+    assert outsider_client.get(base + "/inventory").status_code == 403
+    assert outsider_client.get(base + "/pending").status_code == 403
+
+    # 5. Pending lists unassigned item; admin offers specifically to Bob
+    pending_before = bob_client.get(base + "/pending", params={"state": "unassigned"})
+    assert pending_before.status_code == 200
+    assert len(pending_before.json()["items"]) == 1
+    assert pending_before.json()["items"][0]["state"] == "unassigned"
+
+    # Unauthorized peer Charlie cannot offer someone else's item
+    charlie_offer = charlie_client.post(
+        base + "/items/report_workflow/wf-weekly/offer",
+        headers=post_headers,
+        json={"version": "v1", "revision": 0, "candidate_id": bob_id},
+    )
+    assert charlie_offer.status_code == 403
+
+    offer = admin_client.post(
+        base + "/items/report_workflow/wf-weekly/offer",
+        headers=post_headers,
+        json={"version": "v1", "revision": 0, "candidate_id": bob_id},
+    )
+    assert offer.status_code == 200, offer.text
+    assert offer.json()["state"] == "offered"
+    assert offer.json()["candidate_id"] == bob_id
+
+    # 6. Non-designated peer Charlie CANNOT claim Bob's offered item
+    charlie_steal = charlie_client.post(
+        base + "/items/report_workflow/wf-weekly/accept",
+        headers=post_headers,
+        json={"version": "v1", "revision": 1},
+    )
+    assert charlie_steal.status_code in (403, 409)
+
+    # 7. Bob sees item in pending?mine_only=true, declines -> returns to unassigned queue
+    mine = bob_client.get(base + "/pending", params={"state": "offered", "mine_only": "true"})
+    assert mine.status_code == 200
+    assert len(mine.json()["items"]) == 1
+
+    decline = bob_client.post(
+        base + "/items/report_workflow/wf-weekly/decline",
+        headers=post_headers,
+        json={"version": "v1", "revision": 1},
+    )
+    assert decline.status_code == 200, decline.text
+    assert decline.json()["state"] == "unassigned"
+    assert decline.json()["revision"] == 2
+
+    # 8. Admin re-offers to Bob, Bob accepts -> verified assignment & empty pending list
+    reoffer = admin_client.post(
+        base + "/items/report_workflow/wf-weekly/offer",
+        headers=post_headers,
+        json={"version": "v1", "revision": 2, "candidate_id": bob_id},
+    )
+    assert reoffer.status_code == 200
+    accept = bob_client.post(
+        base + "/items/report_workflow/wf-weekly/accept",
+        headers=post_headers,
+        json={"version": "v1", "revision": 3},
+    )
+    assert accept.status_code == 200, accept.text
+    assert accept.json()["state"] == "accepted"
+    assert accept.json()["assignee_id"] == bob_id
+
+    assignment = bob_client.get(
+        base + "/items/report_workflow/wf-weekly/assignment", params={"version": "v1"}
+    )
+    assert assignment.status_code == 200
+    assert assignment.json() == {"state": "accepted", "assignee_id": bob_id, "revision": 4}
+    assert bob_client.get(base + "/pending").json()["items"] == []
+    assert admin.id != bob_id
