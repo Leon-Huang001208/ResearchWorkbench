@@ -89,15 +89,14 @@ def native_environment(project_root: Path, *, minimal: bool = False) -> dict[str
     return env
 
 
-def _native_probe(operation: str, project_root: Path, home: Path, ports: tuple[int, int]) -> dict:
+def _native_probe(operation: str, project_root: Path, home: Path, web_port: int) -> dict:
     """Called only inside the exact Native venv; status never calls mutating status()."""
     from app.research_web.service_manager import ServiceManagerError, WebServiceManager
 
     manager = WebServiceManager(
         project_root=project_root,
         data_root=home / "research-web",
-        web_port=ports[0],
-        runtime_port=ports[1],
+        web_port=web_port,
     )
     if operation == "preflight":
         diagnosis = manager._installation_diagnosis()
@@ -119,7 +118,7 @@ def _native_probe(operation: str, project_root: Path, home: Path, ports: tuple[i
             except ServiceManagerError as exc:
                 raise ControlError("runtime_ownership_unknown") from exc
             services[probe.role] = probe.public()
-        if set(services) != {"web", "runtime"}:
+        if set(services) != {"web"}:
             raise ControlError("runtime_ownership_unknown")
         if (
             all(
@@ -131,7 +130,7 @@ def _native_probe(operation: str, project_root: Path, home: Path, ports: tuple[i
             raise ControlError("runtime_ownership_unknown")
         return services
 
-    services = states()  # Validate both roles before any stop operation.
+    services = states()  # Validate web role before any stop operation.
     if operation == "stop":
         # The Native manager owns locking and final identity revalidation.
         manager.stop()
@@ -142,11 +141,11 @@ def _native_probe(operation: str, project_root: Path, home: Path, ports: tuple[i
 def native_probe_main() -> None:
     """Fixed subprocess entry, returning no exception text or process arguments."""
     try:
-        operation, root, home, web, runtime = sys.argv[1:]
+        operation, root, home, web = sys.argv[1:5]
         if operation not in ("status", "stop", "preflight"):
             raise ControlError("native_probe_failed")
         with contextlib.redirect_stdout(sys.stderr):
-            value = _native_probe(operation, Path(root), Path(home), (int(web), int(runtime)))
+            value = _native_probe(operation, Path(root), Path(home), int(web))
     except Exception:  # noqa: BLE001
         # The subprocess boundary must not expose arbitrary exception text.
         log.warning("native_probe code=runtime_ownership_unknown")
@@ -163,26 +162,26 @@ class NativeRuntime:
         home: Path,
         *,
         runner=run_bounded,
-        ports: tuple[int, int] | None = None,
+        ports: tuple[int, ...] | None = None,
     ):
         self.project_root = project_root
         self.home = home
         self.runner = runner
         self._foreign_ports: set[int] = set()
         self._foreign_hint = None
-        from .web_bootstrap import native_endpoint_ports
+        from .web_bootstrap import native_endpoint_web_port
 
         self.ports = (
-            native_endpoint_ports(Path(project_root), home / "research-web")
+            (native_endpoint_web_port(Path(project_root), home / "research-web"),)
             if ports is None
-            else ports
+            else (int(ports[0]),)
         )
 
     def _missing_ledger_listeners_safe(self, data_root: Path) -> bool:
         """Read-only stdlib ownership proof when the Native environment is absent."""
         try:
             observed_ports = (
-                (*self.ports, 8088, 3081)
+                (*self.ports, 8088)
                 if EndpointStore(self.home).read("native") is None
                 else self.ports
             )
@@ -236,10 +235,9 @@ class NativeRuntime:
             else "python_environment_missing"
         )
         if environment_issue is not None:
-            if operation == "status" and not any(
-                (self.home / "run" / (role + ".json")).exists()
-                or (self.home / "run" / (role + ".json")).is_symlink()
-                for role in ("web", "runtime")
+            if operation == "status" and not (
+                (self.home / "run" / "web.json").exists()
+                or (self.home / "run" / "web.json").is_symlink()
             ):
                 data_root = self.home / "research-web"
                 if data_root.is_symlink() or (
@@ -252,10 +250,7 @@ class NativeRuntime:
                     return result("runtime_ownership_unknown", mode="native")
                 return result(
                     mode="native",
-                    services={
-                        role: {"running": False, "port": port}
-                        for role, port in zip(("web", "runtime"), self.ports)
-                    },
+                    services={"web": {"running": False, "port": self.ports[0]}},
                 )
             return result(
                 (
@@ -270,10 +265,9 @@ class NativeRuntime:
                 mode="native",
             )
         try:
-            absent = operation == "status" and not any(
-                (self.home / "run" / (role + ".json")).exists()
-                or (self.home / "run" / (role + ".json")).is_symlink()
-                for role in ("web", "runtime")
+            absent = operation == "status" and not (
+                (self.home / "run" / "web.json").exists()
+                or (self.home / "run" / "web.json").is_symlink()
             )
             if (
                 absent
@@ -290,7 +284,7 @@ class NativeRuntime:
                     operation,
                     str(self.project_root),
                     str(self.home),
-                    *map(str, self.ports),
+                    str(self.ports[0]),
                 ],
                 cwd=self.project_root,
                 env=native_environment(self.project_root, minimal=True),
@@ -307,10 +301,9 @@ class NativeRuntime:
             if (
                 operation == "status"
                 and value.get("ok") is True
-                and not any(
-                    (self.home / "run" / (role + ".json")).exists()
-                    or (self.home / "run" / (role + ".json")).is_symlink()
-                    for role in ("web", "runtime")
+                and not (
+                    (self.home / "run" / "web.json").exists()
+                    or (self.home / "run" / "web.json").is_symlink()
                 )
                 and not self._missing_ledger_listeners_safe(self.home / "research-web")
             ):
@@ -335,10 +328,13 @@ class NativeRuntime:
 
 def _running(report: dict) -> bool:
     try:
-        values = [report["services"][role]["running"] for role in ("web", "runtime")]
-        if any(type(value) is not bool for value in values):
+        services = report["services"]
+        if not isinstance(services, dict) or "web" not in services:
             raise ValueError
-        return any(values)
+        value = services["web"]["running"]
+        if type(value) is not bool:
+            raise ValueError
+        return value
     except (KeyError, TypeError, ValueError):
         raise ControlError("runtime_ownership_unknown") from None
 

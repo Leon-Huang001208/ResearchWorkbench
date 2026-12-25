@@ -27,14 +27,6 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).absolute().parents[1]))
 
 from app.research_web import RUNTIME_CONTRACT
-from app.research_web.qa_assets import (
-    QA_ASSET_PATH,
-    QA_BUNDLE_FILES,
-    QA_FRONTEND,
-    QA_MANIFEST,
-    qa_build_manifest,
-    qa_source_files,
-)
 from app.research_web.shell_assets import (
     SHELL_ASSET_PATH,
     SHELL_BUNDLE_FILES,
@@ -67,12 +59,6 @@ ENVIRONMENT_MARKER = ".rwb-web-environment.json"
 CJPY_VERSION = RUNTIME_CONTRACT.cjpy_version
 CJPY_WHEEL = f"cjpy-{CJPY_VERSION}-py3-none-any.whl"
 CJPY_SHA256 = RUNTIME_CONTRACT.cjpy_sha256
-DSH_REMOTE = RUNTIME_CONTRACT.dsh_remote
-DSH_COMMIT = RUNTIME_CONTRACT.dsh_commit
-DSH_PNPM = RUNTIME_CONTRACT.dsh_pnpm
-DSH_CLOSURE_FILES = RUNTIME_CONTRACT.dsh_closure_files
-DSH_MARKER = ".rwb-dsh-source.json"
-COREPACK_VERSION = "0.34.0"
 PYPI_INDEX = "https://pypi.org/simple"
 
 
@@ -138,12 +124,10 @@ class SetupWebInstaller:
         npm_executable: Path | None = None,
         platform_name: str | None = None,
         web_port: int | None = None,
-        runtime_port: int | None = None,
         pip_index_url: str | None = None,
     ) -> None:
         self.project_root = Path(project_root).resolve()
         self.web_port = web_port
-        self.runtime_port = runtime_port
         self.pip_index_url = _validate_pip_index_url(pip_index_url)
         configured_data_home = Path(data_home or Path.home() / ".research-workbench").expanduser()
         self.data_home = Path(os.path.abspath(configured_data_home))
@@ -190,8 +174,6 @@ class SetupWebInstaller:
         self.version_reader = version_reader or _command_version
         self.node_version_reader = node_version_reader or _command_version
         self.log = logging.getLogger("research_workbench.setup_web")
-        self.dsh_root = self.data_home / "runtime" / "dsh"
-        self.dsh_source = self.dsh_root / DSH_COMMIT
         self.install_root = self.data_home / "install"
         self.install_manifest = self.install_root / "manifest.json"
 
@@ -808,57 +790,6 @@ class SetupWebInstaller:
             timeout=300,
         )
 
-    def _corepack_prefix(self) -> list[str]:
-        if self.corepack_executable is not None and self.corepack_executable.is_file():
-            return [str(self.corepack_executable)]
-        if self.npm_executable is None or not self.npm_executable.is_file():
-            raise RuntimeError("corepack_unavailable")
-        return [
-            str(self.npm_executable),
-            "exec",
-            "--yes",
-            f"--package=corepack@{COREPACK_VERSION}",
-            "--",
-            "corepack",
-        ]
-
-    def dsh_build_commands(self, source: Path) -> list[list[str]]:
-        """Return the pinned Corepack/pnpm installation and build commands."""
-        del source
-        prefix = self._corepack_prefix()
-        return [
-            [*prefix, f"pnpm@{DSH_PNPM}", "install", "--frozen-lockfile"],
-            [*prefix, f"pnpm@{DSH_PNPM}", "run", "build"],
-        ]
-
-    def prepare_pnpm_shims(self, environment: dict[str, str]) -> dict[str, str]:
-        """Expose a project-private pnpm shim to DSH child build scripts."""
-        directory = self.data_home / "runtime" / "corepack-shims" / DSH_PNPM
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self._reject_alias(directory, "corepack_shim_directory_unsafe")
-        self._run_checked(
-            [
-                *self._corepack_prefix(),
-                "enable",
-                "pnpm",
-                "--install-directory",
-                str(directory),
-            ],
-            cwd=self.project_root,
-            environment=environment,
-            failure_code="corepack_shim_install_failed",
-            timeout=120,
-        )
-        candidates = (directory / "pnpm", directory / "pnpm.cmd")
-        if not any(candidate.is_file() for candidate in candidates):
-            raise RuntimeError("corepack_shim_missing")
-        updated = dict(environment)
-        existing_path = updated.get("PATH", "")
-        updated["PATH"] = (
-            f"{directory}{os.pathsep}{existing_path}" if existing_path else str(directory)
-        )
-        return updated
-
     @staticmethod
     def _environment_python(environment: Path) -> Path:
         if os.name == "nt":
@@ -951,233 +882,6 @@ class SetupWebInstaller:
             )
             raise RuntimeError("virtual_environment_creation_failed") from exc
 
-    @staticmethod
-    def calculate_dsh_closure(source: Path) -> tuple[str, int]:
-        """Calculate the same runtime closure enforced by the DSH launcher."""
-        digest = hashlib.sha256()
-        count = 0
-        for root in (source / "packages", source / "apps" / "cli", source / "vendor"):
-            for path in sorted(root.rglob("*")):
-                if (
-                    path.is_file()
-                    and "node_modules" not in path.parts
-                    and ("lib" in path.parts or path.suffix in {".yml", ".json", ".ts"})
-                ):
-                    digest.update(path.relative_to(source).as_posix().encode())
-                    digest.update(path.read_bytes())
-                    count += 1
-        return digest.hexdigest(), count
-
-    def verify_dsh_source(self, source: Path, *, require_build: bool = True) -> dict[str, object]:
-        """Verify the immutable DSH source identity and its built runtime closure."""
-        source = Path(source)
-        try:
-            self._reject_alias(source, "dsh_source_unsafe")
-            if not source.is_dir():
-                raise RuntimeError("dsh_source_unsafe")
-            source = source.resolve()
-            remote = subprocess.check_output(
-                [str(self.git_executable), "remote", "get-url", "origin"],
-                cwd=source,
-                text=True,
-                timeout=10,
-            ).strip()
-            if remote.rstrip("/") != DSH_REMOTE.rstrip("/"):
-                raise RuntimeError("dsh_remote_mismatch")
-            commit = subprocess.check_output(
-                [str(self.git_executable), "rev-parse", "HEAD"],
-                cwd=source,
-                text=True,
-                timeout=10,
-            ).strip()
-            if commit != DSH_COMMIT:
-                raise RuntimeError("dsh_commit_mismatch")
-            status = subprocess.check_output(
-                [
-                    str(self.git_executable),
-                    *self._git_worktree_options(),
-                    "status",
-                    "--porcelain",
-                    "--untracked-files=no",
-                ],
-                cwd=source,
-                text=True,
-                timeout=15,
-            ).strip()
-            if status:
-                raise RuntimeError("dsh_worktree_modified")
-            package = json.loads((source / "package.json").read_text(encoding="utf-8"))
-            if package.get("packageManager") != f"pnpm@{DSH_PNPM}":
-                raise RuntimeError("dsh_pnpm_mismatch")
-            closure_hash = None
-            closure_files = None
-            if require_build:
-                if not (source / "apps" / "cli" / "lib" / "bin.js").is_file():
-                    raise RuntimeError("dsh_build_missing")
-                closure_hash, closure_files = self.calculate_dsh_closure(source)
-                if closure_files != DSH_CLOSURE_FILES:
-                    raise RuntimeError("dsh_closure_mismatch")
-                marker = source / DSH_MARKER
-                if marker.is_file():
-                    attestation = json.loads(marker.read_text(encoding="utf-8"))
-                    if (
-                        attestation.get("closure_sha256") != closure_hash
-                        or attestation.get("closure_files") != closure_files
-                    ):
-                        raise RuntimeError("dsh_closure_mismatch")
-            return {
-                "commit": commit,
-                "remote": remote,
-                "pnpm": DSH_PNPM,
-                "closure_sha256": closure_hash,
-                "closure_files": closure_files,
-            }
-        except RuntimeError:
-            raise
-        except (
-            OSError,
-            KeyError,
-            TypeError,
-            ValueError,
-            json.JSONDecodeError,
-            subprocess.SubprocessError,
-        ) as exc:
-            self.log.error(
-                "setup_web_dsh_verification_failed",
-                extra={"error_type": type(exc).__name__},
-            )
-            raise RuntimeError("dsh_verification_failed") from exc
-
-    def _owned_dsh_source(self, source: Path) -> bool:
-        marker = source / DSH_MARKER
-        try:
-            self._reject_alias(source, "dsh_source_unsafe")
-            self._reject_alias(marker, "dsh_source_unsafe")
-            value = json.loads(marker.read_text(encoding="utf-8"))
-            return (
-                value.get("schema_version") == 1
-                and value.get("owner") == "research-workbench-web-installer"
-                and value.get("commit") == DSH_COMMIT
-                and value.get("remote") == DSH_REMOTE
-                and isinstance(value.get("closure_sha256"), str)
-                and re.fullmatch(r"[a-f0-9]{64}", value["closure_sha256"]) is not None
-                and value.get("closure_files") == DSH_CLOSURE_FILES
-            )
-        except (OSError, RuntimeError, TypeError, json.JSONDecodeError):
-            return False
-
-    def _publish_dsh_build(self, staging: Path, verified: dict[str, object]) -> dict[str, object]:
-        """Attest and atomically publish one fully verified DSH build."""
-        self._atomic_json(
-            staging / DSH_MARKER,
-            {
-                "schema_version": 1,
-                "owner": "research-workbench-web-installer",
-                "remote": DSH_REMOTE,
-                "commit": DSH_COMMIT,
-                "closure_sha256": verified["closure_sha256"],
-                "closure_files": verified["closure_files"],
-                "installed_at": datetime.now(UTC).isoformat(),
-            },
-        )
-        try:
-            staging.replace(self.dsh_source)
-        except OSError as exc:
-            raise RuntimeError("dsh_publish_failed") from exc
-        return verified
-
-    def _recover_completed_dsh_staging(self) -> dict[str, object] | None:
-        """Publish a prior completed installer staging after full verification."""
-        pattern = re.compile(rf"^\.{DSH_COMMIT}\.staging-[a-f0-9]{{32}}$")
-        try:
-            candidates = sorted(
-                (
-                    path
-                    for path in self.dsh_root.iterdir()
-                    if pattern.fullmatch(path.name) is not None
-                ),
-                key=lambda path: path.stat().st_mtime_ns,
-                reverse=True,
-            )
-        except OSError:
-            return None
-        for candidate in candidates:
-            try:
-                self._reject_alias(candidate, "dsh_source_unsafe")
-                verified = self.verify_dsh_source(candidate)
-                return self._publish_dsh_build(candidate, verified)
-            except RuntimeError:
-                continue
-        return None
-
-    def provision_dsh(self, *, repair: bool = False) -> dict[str, object]:
-        """Clone and build the exact DSH runtime into a versioned private directory."""
-        self.dsh_root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self._reject_alias(self.dsh_root, "dsh_root_unsafe")
-        if self.dsh_source.exists():
-            if not self._owned_dsh_source(self.dsh_source):
-                raise RuntimeError("unowned_dsh_source")
-            try:
-                return self.verify_dsh_source(self.dsh_source)
-            except RuntimeError:
-                if not repair:
-                    raise
-                failed = self.dsh_root / f"{DSH_COMMIT}.failed-{uuid4().hex}"
-                try:
-                    self.dsh_source.replace(failed)
-                except OSError as exc:
-                    raise RuntimeError("dsh_repair_failed") from exc
-
-        recovered = self._recover_completed_dsh_staging()
-        if recovered is not None:
-            return recovered
-
-        staging = self.dsh_root / f".{DSH_COMMIT}.staging-{uuid4().hex}"
-        git_environment = self._subprocess_environment()
-        node_environment = self._node_subprocess_environment()
-        self._run_checked(
-            [
-                str(self.git_executable),
-                *self._git_worktree_options(),
-                "clone",
-                "--filter=blob:none",
-                "--no-checkout",
-                DSH_REMOTE,
-                str(staging),
-            ],
-            cwd=self.dsh_root,
-            environment=git_environment,
-            failure_code="dsh_clone_failed",
-            timeout=600,
-        )
-        self._run_checked(
-            [
-                str(self.git_executable),
-                *self._git_worktree_options(),
-                "-C",
-                str(staging),
-                "checkout",
-                "--detach",
-                DSH_COMMIT,
-            ],
-            cwd=self.dsh_root,
-            environment=git_environment,
-            failure_code="dsh_checkout_failed",
-            timeout=300,
-        )
-        self.verify_dsh_source(staging, require_build=False)
-        node_environment = self.prepare_pnpm_shims(node_environment)
-        for index, command in enumerate(self.dsh_build_commands(staging), 1):
-            self._run_checked(
-                command,
-                cwd=staging,
-                environment=node_environment,
-                failure_code=f"dsh_build_step_{index}_failed",
-                timeout=3600,
-            )
-        verified = self.verify_dsh_source(staging)
-        return self._publish_dsh_build(staging, verified)
-
     def _code_commit(self) -> str | None:
         try:
             value = subprocess.check_output(
@@ -1195,7 +899,6 @@ class SetupWebInstaller:
         self,
         *,
         python_state: dict[str, str],
-        dsh_state: dict[str, object],
         status: str,
     ) -> dict[str, object]:
         """Persist only version and digest evidence in the private data directory."""
@@ -1208,9 +911,6 @@ class SetupWebInstaller:
             "web_lock_sha256": python_state["lock_sha256"],
             "cjpy_version": python_state["cjpy_version"],
             "cjpy_sha256": python_state["cjpy_sha256"],
-            "dsh_commit": dsh_state["commit"],
-            "dsh_closure_sha256": dsh_state["closure_sha256"],
-            "dsh_closure_files": dsh_state["closure_files"],
             "installed_at": datetime.now(UTC).isoformat(),
             "last_diagnosis": "installed",
         }
@@ -1229,28 +929,6 @@ class SetupWebInstaller:
         self._atomic_json(self.install_manifest, manifest)
         return manifest
 
-    def write_runtime_build_lock(self, *, dsh_state: dict[str, object]) -> dict[str, object]:
-        """Publish the verified DSH closure consumed by the runtime launcher."""
-        commit = dsh_state.get("commit")
-        closure_sha256 = dsh_state.get("closure_sha256")
-        closure_files = dsh_state.get("closure_files")
-        if (
-            commit != DSH_COMMIT
-            or not isinstance(closure_sha256, str)
-            or re.fullmatch(r"[a-f0-9]{64}", closure_sha256) is None
-            or type(closure_files) is not int
-            or closure_files != DSH_CLOSURE_FILES
-        ):
-            raise RuntimeError("dsh_runtime_lock_invalid")
-        runtime_lock: dict[str, object] = {
-            "source_commit": commit,
-            "closure_sha256": closure_sha256,
-            "closure_files": closure_files,
-            "mode": "build",
-        }
-        self._write_runtime_lock_json(runtime_lock)
-        return runtime_lock
-
     def _npm_cli_executable(self, missing_code: str) -> Path:
         """Resolve an npm JS entrypoint for `node` (unwrapping Windows `.cmd` shims)."""
         npm = self.npm_executable
@@ -1259,103 +937,6 @@ class SetupWebInstaller:
         if npm is None or not npm.is_file():
             raise RuntimeError(missing_code)
         return npm
-
-    def install_hot_dependencies(self) -> dict[str, str]:
-        """Install only the checked-in optional Hot lock, with lifecycle scripts disabled."""
-        component = self.project_root / "services" / "hot"
-        if not (component / "package.json").is_file():
-            return {"state": "not_included"}
-        if not (component / "package-lock.json").is_file():
-            raise RuntimeError("hot_dependency_lock_missing")
-        npm = self._npm_cli_executable("hot_dependency_lock_missing")
-        self._run_checked(
-            [
-                str(self.node_executable),
-                str(npm),
-                "ci",
-                "--omit=dev",
-                "--ignore-scripts",
-                "--no-audit",
-                "--no-fund",
-            ],
-            cwd=component,
-            environment=self._node_subprocess_environment(),
-            timeout=180,
-            failure_code="hot_dependency_install_failed",
-        )
-        self.log.info("hot_dependencies_installed")
-        return {"state": "installed"}
-
-    def build_qa_assets(self) -> None:
-        """Build the lockfile-pinned UI in a private staging directory before packaging."""
-        component = self.project_root / "app" / "research_web"
-        source = component / QA_FRONTEND
-        target = component / QA_ASSET_PATH
-        self._reject_alias(target.parent, "qa_assets_target_unsafe")
-        self._reject_alias(target, "qa_assets_target_unsafe")
-        if not target.parent.is_dir() or (target.exists() and not target.is_dir()):
-            raise RuntimeError("qa_assets_target_unsafe")
-        npm = self._npm_cli_executable("qa_npm_missing")
-        environment = self._node_subprocess_environment()
-        # Keep staging and destination on the same filesystem for rename and rollback.
-        with tempfile.TemporaryDirectory(prefix=".qa-build-", dir=component) as temporary:
-            staging = Path(temporary)
-            workspace, assets = staging / "source", staging / "assets"
-            try:
-                for path in qa_source_files(source):
-                    destination = workspace / path.relative_to(source)
-                    destination.parent.mkdir(parents=True, exist_ok=True)
-                    self._reject_alias(path, "qa_source_unsafe")
-                    if not path.is_file():
-                        raise ValueError("qa_source_unsafe")
-                    shutil.copyfile(path, destination)
-            except (OSError, ValueError) as exc:
-                self.log.error(
-                    "setup_web_qa_source_invalid", extra={"error_type": type(exc).__name__}
-                )
-                raise RuntimeError("qa_source_invalid") from exc
-            npm_command = [str(self.node_executable), str(npm)]
-            self._run_checked(
-                [*npm_command, "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
-                cwd=workspace,
-                environment=environment,
-                timeout=240,
-                failure_code="qa_dependency_install_failed",
-            )
-            self._run_checked(
-                [*npm_command, "--ignore-scripts", "run", "build", "--", "--outDir", str(assets)],
-                cwd=workspace,
-                environment=environment,
-                timeout=180,
-                failure_code="qa_frontend_build_failed",
-            )
-            try:
-                if {path.name for path in assets.iterdir()} != set(QA_BUNDLE_FILES):
-                    raise ValueError("qa_build_asset_set_invalid")
-                manifest = qa_build_manifest(workspace, assets)
-                if manifest != qa_build_manifest(source, assets):
-                    raise ValueError("qa_source_changed")
-                (assets / QA_MANIFEST).write_text(
-                    json.dumps(manifest, sort_keys=True), encoding="utf-8"
-                )
-            except (OSError, ValueError) as exc:
-                self.log.error(
-                    "setup_web_qa_build_invalid", extra={"error_type": type(exc).__name__}
-                )
-                raise RuntimeError("qa_frontend_build_invalid") from exc
-            previous = staging / "previous"
-            try:
-                if target.exists():
-                    target.replace(previous)
-                assets.replace(target)
-            except OSError as exc:
-                if previous.exists():
-                    previous.replace(target)
-                self.log.error(
-                    "setup_web_qa_publish_failed", extra={"error_type": type(exc).__name__}
-                )
-                raise RuntimeError("qa_frontend_publish_failed") from exc
-        self.log.info("setup_web_qa_assets_built")
 
     def build_shell_assets(self) -> None:
         """Build the lockfile-pinned shell UI in a private staging directory before packaging."""
@@ -1468,7 +1049,7 @@ class SetupWebInstaller:
         return {"state": "installed_disabled"}
 
     def install(self, *, repair: bool = False, start: bool = True) -> dict[str, object]:
-        """Install the Web stack and optionally start both loopback services."""
+        """Install the Web stack and optionally start the loopback Web service."""
         report = self.check()
         report_issues = report.get("issues")
         if not isinstance(report_issues, list) or not all(
@@ -1484,7 +1065,6 @@ class SetupWebInstaller:
         self._prepare_data_home()
         self.write_install_transaction_state()
         environment_python = self.prepare_environment(repair=repair)
-        self.build_qa_assets()
         self.build_shell_assets()
         python_state = self.install_python_dependencies(environment_python)
         self.verify_web_import(environment_python)
@@ -1495,17 +1075,10 @@ class SetupWebInstaller:
                     manager._assert_installation_scope(lease)
 
             check_scope()
-            dsh_state = self.provision_dsh(repair=repair)
-            check_scope()
-            self.write_runtime_build_lock(dsh_state=dsh_state)
-            check_scope()
-            self.install_hot_dependencies()
-            check_scope()
             self.install_ai_news_dependencies()
             check_scope()
             manifest = self.write_install_manifest(
                 python_state=python_state,
-                dsh_state=dsh_state,
                 status="installed",
             )
             check_scope()
@@ -1518,11 +1091,9 @@ class SetupWebInstaller:
         manager = WebServiceManager(
             project_root=self.project_root,
             data_root=self.data_home / "research-web",
-            runtime_source=self.dsh_source,
             python=str(environment_python),
             node=str(self.node_executable),
             web_port=self.web_port,
-            runtime_port=self.runtime_port,
         )
         with manager._installation_start_scope() as lease:
             manifest = complete_runtime(manager, lease)
@@ -1548,7 +1119,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--repair", action="store_true", help="修复安装器拥有的环境")
     parser.add_argument("--no-start", action="store_true", help="安装完成后不启动服务")
     parser.add_argument("--web-port", type=int, default=None, help="显式 Web 回环端口")
-    parser.add_argument("--runtime-port", type=int, default=None, help="仅 Native 的 DSH 回环端口")
     parser.add_argument(
         "--pip-index-url",
         default=None,
@@ -1598,7 +1168,6 @@ def _docker_manifest(project_root: Path, image_id: str) -> dict[str, object]:
         "web_lock_sha256": lock_sha256,
         "cjpy_version": CJPY_VERSION,
         "cjpy_sha256": CJPY_SHA256,
-        "dsh_commit": DSH_COMMIT,
         "compose_sha256": compose_sha256,
         "installed_at": datetime.now(UTC).isoformat(),
     }
@@ -1696,10 +1265,7 @@ class DockerRuntime(_DockerRuntimeController):
                     started = self._start_candidate(manifest)
                     if not started.get("ok"):
                         raise RuntimeError(_docker_issue(started, "docker_start_failed"))
-                    if not all(
-                        started.get("services", {}).get(role, {}).get("healthy") is True
-                        for role in ("web", "runtime")
-                    ):
+                    if started.get("services", {}).get("web", {}).get("healthy") is not True:
                         raise RuntimeError("docker_services_unhealthy")
                 self._publish_selection(store, current, manifest)
             except (OSError, RuntimeError) as error:
@@ -1827,7 +1393,6 @@ class _NativePortOptions(TypedDict, total=False):
     """Only explicitly supplied Native options are forwarded to the installer."""
 
     web_port: int
-    runtime_port: int
     pip_index_url: str
 
 
@@ -1840,24 +1405,18 @@ def _validated_pip_index_url(arguments: argparse.Namespace) -> str | None:
     return _validate_pip_index_url(raw)
 
 
-def _validated_setup_ports(arguments: argparse.Namespace) -> tuple[int | None, int | None]:
+def _validated_setup_ports(arguments: argparse.Namespace) -> int | None:
     web_port = getattr(arguments, "web_port", None)
-    runtime_port = getattr(arguments, "runtime_port", None)
-    for port in (web_port, runtime_port):
-        if port is not None and (type(port) is not int or not 1 <= port <= 65535):
-            raise RuntimeError("endpoint_invalid_port")
-    if arguments.runtime == "docker" and runtime_port is not None:
-        raise RuntimeError("docker_runtime_port_unsupported")
-    if web_port is not None and web_port == runtime_port:
-        raise RuntimeError("endpoint_invalid_pair")
-    return web_port, runtime_port
+    if web_port is not None and (type(web_port) is not int or not 1 <= web_port <= 65535):
+        raise RuntimeError("endpoint_invalid_port")
+    return web_port
 
 
 def install_selected_runtime(
     arguments: argparse.Namespace, *, project_root: Path
 ) -> dict[str, object]:
     data_home = Path.home() / ".research-workbench"
-    web_port, runtime_port = _validated_setup_ports(arguments)
+    web_port = _validated_setup_ports(arguments)
     pip_index_url = _validated_pip_index_url(arguments)
     if arguments.runtime == "docker":
         controller = DockerRuntime(project_root, data_home)
@@ -1873,7 +1432,6 @@ def install_selected_runtime(
             key: value
             for key, value in (
                 ("web_port", web_port),
-                ("runtime_port", runtime_port),
                 ("pip_index_url", pip_index_url),
             )
             if value is not None
@@ -1987,7 +1545,6 @@ def main(argv: list[str] | None = None) -> int:
                     "status": manifest["status"],
                     "code_commit": manifest["code_commit"],
                     "cjpy_version": manifest["cjpy_version"],
-                    "dsh_commit": manifest["dsh_commit"],
                     "started": not arguments.no_start,
                 },
                 ensure_ascii=False,

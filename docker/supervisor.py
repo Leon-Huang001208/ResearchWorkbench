@@ -1,4 +1,4 @@
-"""Foreground container PID 1: DSH-first startup and bounded group shutdown."""
+"""Foreground container PID 1: Research Web startup and bounded group shutdown."""
 
 from __future__ import annotations
 
@@ -20,16 +20,13 @@ from typing import Protocol
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.research_web import PINNED_DSH_COMMIT
 from app.research_web.process_spec import build_process_specs
-from app.research_web.runtime_auth import read_runtime_auth_record
 from app.research_web.runtime_state import (
     RuntimeStateError,
     _identity,
     _validate_directory,
     runtime_state_directory,
 )
-from app.research_web.service_manager import RUNTIME_TOKEN_PATTERN
 from core.observability import get_logger, setup_logging
 from core.settings import settings
 from docker.healthcheck import ContainerHealth
@@ -159,11 +156,9 @@ class SupervisorConfig:
     data_root: Path
     state_root: Path
     project_root: Path
-    runtime_source: Path
     python: str
-    node: str
+    node: str = "/usr/local/bin/node"
     web_port: int = 8088
-    runtime_port: int = 3081
     startup_timeout: float = 35.0
     shutdown_timeout: float = 8.0
     credential_root: Path | None = None
@@ -175,37 +170,31 @@ class HealthProbe(Protocol):
         config: SupervisorConfig,
         role: str,
         timeout: float,
-        *,
-        launch_token: str | None = None,
     ) -> bool: ...
 
 
-def real_probe(config, role, timeout, *, launch_token=None):
+def real_probe(config, role, timeout):
+    del role
     with runtime_state_directory(config.state_root):
         health = ContainerHealth(
             timeout=timeout,
-            launch_token=launch_token,
             data_root=config.data_root,
             runtime_state_root=config.state_root,
-            runtime_source=config.runtime_source,
             project_root=config.project_root,
-            runtime_port=config.runtime_port,
             web_port=config.web_port,
             python=config.python,
             node=config.node,
         )
-        return health._runtime_healthy() if role == "runtime" else health._web_healthy()
+        return health._web_healthy()
 
 
 class ChildOutput:
     """Drain nonblocking pipes without retaining unbounded lines or secret tokens."""
 
-    def __init__(self, runtime_port):
+    def __init__(self):
         self.selector = selectors.DefaultSelector()
         self.buffers = {}
         self.discarding = set()
-        self.token = None
-        self.runtime_port = runtime_port
         self.secrets = [
             value
             for key, value in os.environ.items()
@@ -218,45 +207,6 @@ class ChildOutput:
                 raise RuntimeError("redaction_capacity_exceeded")
             self.secrets.append(value)
 
-    def remember_bootstrap_auth(self, config, child):
-        """Consume only this owned startup's private handoff; never print the token."""
-        try:
-            with runtime_state_directory(config.state_root):
-                value = read_runtime_auth_record(config.state_root / "auth.json")
-        except FileNotFoundError:
-            return
-        except (OSError, ValueError, TypeError, UnicodeDecodeError) as error:
-            log.warning("container_bootstrap_auth_invalid", error_type=type(error).__name__)
-            raise RuntimeError("runtime_auth_handoff_binding_invalid") from error
-        if isinstance(value, dict) and ("cookie" in value or "bootstrap_token" not in value):
-            return  # Normal cookie probes retain their existing strict validation.
-        expected = {
-            "authority": f"127.0.0.1:{config.runtime_port}",
-            "cwd": str((config.data_root / "runtime/work").resolve()),
-            "source_commit": PINNED_DSH_COMMIT,
-            "pid": child.pid,
-        }
-        token = value.get("bootstrap_token") if isinstance(value, dict) else None
-        if (
-            not isinstance(value, dict)
-            or any(value.get(key) != item for key, item in expected.items())
-            or type(value.get("pid")) is not int
-            or not isinstance(token, str)
-            or re.fullmatch(r"[A-Za-z0-9_-]{43}", token) is None
-        ):
-            log.warning("container_bootstrap_auth_invalid")
-            raise RuntimeError("runtime_auth_handoff_binding_invalid")
-        self.remember_secret(token)
-        self.token = token
-        log.info("container_bootstrap_auth_loaded")
-
-    def remember_auth(self, state_root):
-        with runtime_state_directory(state_root):
-            cookie = read_runtime_auth_record(state_root / "auth.json").get("cookie")
-            self.remember_secret(cookie)
-            if isinstance(cookie, str) and "=" in cookie:
-                self.remember_secret(cookie.split("=", 1)[1])
-
     def register(self, child, role):
         os.set_blocking(child.stdout.fileno(), False)
         self.selector.register(child.stdout, selectors.EVENT_READ, role)
@@ -264,15 +214,10 @@ class ChildOutput:
 
     def _line(self, role, raw):
         line = raw.decode("utf-8", errors="replace")
-        match = RUNTIME_TOKEN_PATTERN.search(line)
-        if match and role == "runtime" and int(match[1]) == self.runtime_port:
-            self.token = match[2]
-            self.remember_secret(self.token)
-            return
         # Learn explicit credential fields, then redact values wherever repeated.
         # Plain messages such as "cookie cache ready" do not contain a field.
         for field in re.finditer(
-            r"(?:dsh-auth-[\w-]+|token|credential|password|api[_-]?key|cookie|RWB_SUPERVISOR_ROLE)"
+            r"(?:token|credential|password|api[_-]?key|cookie|RWB_SUPERVISOR_ROLE)"
             r"[\"']?\s*[=:]\s*"
             r"[\"']?([^\s;\"',}]+)",
             line,
@@ -327,7 +272,6 @@ class ChildOutput:
         for key in list(self.selector.get_map().values()):
             key.fileobj.close()
         self.selector.close()
-        self.token = None
         self.secrets.clear()
 
 
@@ -342,11 +286,7 @@ _FAILURE_STAGES = frozenset(
         "config_validation",
         "control_preparation",
         "ownership_init",
-        "auth_reset",
         "process_specs",
-        "runtime_spawn",
-        "runtime_wait",
-        "runtime_probe",
         "web_spawn",
         "web_wait",
         "web_probe",
@@ -381,7 +321,6 @@ def _failure_diagnostics(stage, error, children):
         "stage": stage if stage in _FAILURE_STAGES else "unknown",
         "exception_class": name if name in _FAILURE_CLASSES else "Other",
         "errno": number if type(number) is int and 0 <= number <= 4095 else None,
-        "runtime_returncode": returncode("runtime"),
         "web_returncode": returncode("web"),
     }
 
@@ -420,7 +359,7 @@ def _adopted_role(pid, identity):
         current = _process_snapshot().get(pid)
         if current is None or current.birth != identity.birth:
             return "unknown"
-        if len(markers) == 1 and markers[0] in {b"runtime", b"web"}:
+        if len(markers) == 1 and markers[0] == b"web":
             return markers[0].decode("ascii")
     except OSError:
         pass
@@ -620,9 +559,9 @@ def _stop(child, role, timeout, output, children, ownership):
 
 
 def run(config: SupervisorConfig, *, probe: HealthProbe = real_probe) -> int:
-    """Own both process groups until external shutdown or a nonzero failure."""
+    """Own the Research Web process group until external shutdown or a nonzero failure."""
     children: dict[str, subprocess.Popen[bytes]] = {}
-    output = ChildOutput(config.runtime_port)
+    output = ChildOutput()
     requested = False
     status = 1
     previous = {}
@@ -637,7 +576,7 @@ def run(config: SupervisorConfig, *, probe: HealthProbe = real_probe) -> int:
         for signum in (signal.SIGTERM, signal.SIGINT):
             previous[signum] = signal.signal(signum, shutdown)
         # Persistent bind roots can be presented as root-owned. Create and pin
-        # private children (including the tmpfs state) before auth, probes or spawn;
+        # private children (including the tmpfs state) before probes or spawn;
         # never chmod/chown the mount roots or weaken the shared validator.
         for private_root in (config.state_root, config.credential_root):
             if private_root is not None:
@@ -655,86 +594,63 @@ def run(config: SupervisorConfig, *, probe: HealthProbe = real_probe) -> int:
         prepare_controls(config.data_root, f"http://127.0.0.1:{config.web_port}")
         stage = "ownership_init"
         ownership = _OwnedProcesses()
-        stage = "auth_reset"
-        with runtime_state_directory(config.state_root):
-            (config.state_root / "auth.json").unlink(missing_ok=True)
         stage = "process_specs"
         specs = build_process_specs(
             python=config.python,
-            node=config.node,
             project_root=config.project_root,
-            data_root=config.data_root,
-            runtime_source=config.runtime_source,
-            state_root=config.state_root,
             web_host="0.0.0.0",
             web_port=config.web_port,
-            runtime_port=config.runtime_port,
         )
         environment = {
             **os.environ,
             "RESEARCH_DATA_HOME": str(config.data_root),
-            "RESEARCH_RUNTIME_URL": f"http://127.0.0.1:{config.runtime_port}",
-            "RESEARCH_RUNTIME_AUTH": str(config.state_root / "auth.json"),
-            "RESEARCH_DSH_SOURCE": str(config.runtime_source),
             "RESEARCH_WEB_INTERNAL_URL": f"http://127.0.0.1:{config.web_port}",
             "PYTHONUNBUFFERED": "1",
         }
-        environment.pop("RWB_DSH_STAGED", None)
         if config.credential_root is not None:
             environment["RESEARCH_CREDENTIAL_HOME"] = str(config.credential_root)
-        for spec in (specs.runtime, specs.web):
-            stage = "runtime_spawn" if spec.role == "runtime" else "web_spawn"
+        spec = specs.web
+        stage = "web_spawn"
+        if requested:
+            raise _ExternalShutdown
+        with runtime_state_directory(config.state_root):
+            child_environment = {**environment, ROLE_ENVIRONMENT_KEY: spec.role}
+            output.remember_secret(f"{ROLE_ENVIRONMENT_KEY}={spec.role}")
+            child = subprocess.Popen(
+                spec.command,
+                cwd=config.project_root,
+                env=child_environment,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                close_fds=True,
+            )
+            # Retain cleanup ownership even if the guard's exit recheck fails.
+            children[spec.role] = child
+            ownership.refresh(children)
+        output.register(child, spec.role)
+        _event(spec.role, "starting", "child_started")
+        deadline = time.monotonic() + config.startup_timeout
+        while True:
+            stage = "web_wait"
+            output.drain(0.025)
+            ownership.refresh(children)
+            _reap_children(children)
             if requested:
                 raise _ExternalShutdown
-            if any(child.poll() is not None for child in children.values()):
+            if any(item.poll() is not None for item in children.values()):
                 raise RuntimeError("child exited")
-            with runtime_state_directory(config.state_root):
-                child_environment = {**environment, ROLE_ENVIRONMENT_KEY: spec.role}
-                if spec.role == "runtime" and os.environ.get("RWB_DSH_STAGED") == "1":
-                    child_environment["RWB_DSH_STAGED"] = "1"
-                output.remember_secret(f"{ROLE_ENVIRONMENT_KEY}={spec.role}")
-                child = subprocess.Popen(
-                    spec.command,
-                    cwd=config.project_root,
-                    env=child_environment,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                    close_fds=True,
-                )
-                # Retain cleanup ownership even if the guard's exit recheck fails.
-                children[spec.role] = child
-                ownership.refresh(children)
-            output.register(child, spec.role)
-            _event(spec.role, "starting", "child_started")
-            deadline = time.monotonic() + config.startup_timeout
-            while True:
-                stage = "runtime_wait" if spec.role == "runtime" else "web_wait"
-                output.drain(0.025)
-                ownership.refresh(children)
-                _reap_children(children)
-                if requested:
-                    raise _ExternalShutdown
-                if any(item.poll() is not None for item in children.values()):
-                    raise RuntimeError("child exited")
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    _event(spec.role, "failed", "startup_timeout")
-                    raise RuntimeError("startup timeout")
-                stage = "runtime_probe" if spec.role == "runtime" else "web_probe"
-                if spec.role == "runtime" and probe is real_probe and output.token is None:
-                    output.remember_bootstrap_auth(config, child)
-                # Full Web readiness shares one deadline across three requests;
-                # match the standalone healthcheck budget, within startup time.
-                probe_budget = 3.0 if spec.role == "web" else 0.25
-                if probe(
-                    config, spec.role, min(probe_budget, remaining), launch_token=output.token
-                ):
-                    if spec.role == "runtime" and probe is real_probe:
-                        output.remember_auth(config.state_root)
-                    _event(spec.role, "healthy", "health_ready")
-                    break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                _event(spec.role, "failed", "startup_timeout")
+                raise RuntimeError("startup timeout")
+            stage = "web_probe"
+            # Full Web readiness shares one deadline across three requests;
+            # match the standalone healthcheck budget, within startup time.
+            if probe(config, spec.role, min(3.0, remaining)):
+                _event(spec.role, "healthy", "health_ready")
+                break
         stage = "running"
         while not requested:
             output.drain(0.05)
@@ -750,30 +666,20 @@ def run(config: SupervisorConfig, *, probe: HealthProbe = real_probe) -> int:
         _emit_failure_diagnostics(_failure_diagnostics(stage, error, children))
         _event("stack", "failed", "supervisor_failed")
     finally:
-        for role in ("web", "runtime"):
-            if role in children:
-                try:
-                    _stop(
-                        children[role], role, config.shutdown_timeout, output, children, ownership
-                    )
-                except (OSError, RuntimeError, subprocess.SubprocessError):
-                    _event(role, "failed", "cleanup_failed")
-                    status = 1
+        if "web" in children:
+            try:
+                _stop(children["web"], "web", config.shutdown_timeout, output, children, ownership)
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                _event("web", "failed", "cleanup_failed")
+                status = 1
         if ownership is not None:
             try:
-                # Unproven adoptees never participate in Web/DSH role ordering.
                 _stop(None, "unknown", config.shutdown_timeout, output, children, ownership)
                 if ownership.unknown_roles_seen:
                     status = 1
             except (OSError, RuntimeError, subprocess.SubprocessError):
                 _event("unknown", "failed", "cleanup_failed")
                 status = 1
-        try:
-            with runtime_state_directory(config.state_root):
-                (config.state_root / "auth.json").unlink(missing_ok=True)
-        except (OSError, ValueError, RuntimeError):
-            _event("stack", "failed", "auth_cleanup_failed")
-            status = 1
         output.close()
         for child in children.values():
             if child.stdout is not None and not child.stdout.closed:
@@ -816,7 +722,6 @@ def main(argv=()):
                     os.environ.get("RESEARCH_CREDENTIAL_HOME", "/run/rwb-secrets/private")
                 ),
                 project_root=Path("/opt/rwb"),
-                runtime_source=Path("/opt/dsh"),
                 python=sys.executable,
                 node="/usr/local/bin/node",
             )

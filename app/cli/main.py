@@ -32,7 +32,6 @@ class _WebPortOptions(TypedDict, total=False):
     """Only explicitly supplied ports are forwarded to the service manager."""
 
     web_port: int
-    runtime_port: int
 
 
 LEGACY_RESEARCH_DATA_DIR = ".alpha" + "foundry"
@@ -156,7 +155,7 @@ def cli(ctx: click.Context, log_level: str, log_file: str | None) -> None:
 
 @click.group()
 def web() -> None:
-    """管理 Web 与专属 DSH 后台服务。"""
+    """管理 Research Web 后台服务。"""
 
 
 def _run_web_action(
@@ -165,16 +164,11 @@ def _run_web_action(
     force: bool = False,
     open_browser: bool = True,
     web_port: int | None = None,
-    runtime_port: int | None = None,
 ) -> None:
     try:
         options = cast(
             _WebPortOptions,
-            {
-                key: value
-                for key, value in (("web_port", web_port), ("runtime_port", runtime_port))
-                if value is not None
-            },
+            {"web_port": web_port} if web_port is not None else {},
         )
         manager = WebServiceManager(**options)
         if action == "start":
@@ -193,16 +187,15 @@ def _run_web_action(
 @web.command("start")
 @click.option("--no-open", is_flag=True, help="启动后不打开浏览器")
 @click.option("--web-port", type=click.IntRange(1, 65535), default=None)
-@click.option("--runtime-port", type=click.IntRange(1, 65535), default=None)
-def web_start(no_open: bool, web_port: int | None, runtime_port: int | None) -> None:
-    """幂等启动 DSH 和 Web，优先复用已记录的端口。"""
-    _run_web_action("start", open_browser=not no_open, web_port=web_port, runtime_port=runtime_port)
+def web_start(no_open: bool, web_port: int | None) -> None:
+    """幂等启动 Research Web，优先复用已记录的端口。"""
+    _run_web_action("start", open_browser=not no_open, web_port=web_port)
 
 
 @web.command("status")
 @click.option("--json", "json_output", is_flag=True, help="输出安全化 JSON")
 def web_status(json_output: bool = False) -> None:
-    """查看两个项目服务的归属与健康状态。"""
+    """查看项目 Web 服务的归属与健康状态。"""
     if not json_output:
         _run_web_action("status", open_browser=False)
         return
@@ -232,7 +225,7 @@ def web_status(json_output: bool = False) -> None:
                     )
                 }
                 for role, service in status["services"].items()
-                if role in ("web", "runtime")
+                if role == "web"
             },
         }
         port = report["services"].get("web", {}).get("port")
@@ -271,7 +264,7 @@ def web_tabbit_status() -> None:
 @web.command("doctor")
 @click.option("--json", "json_output", is_flag=True, help="输出安全化 JSON")
 def web_doctor(json_output: bool) -> None:
-    """检查 Web 锁、CJPY、Node、DSH、数据目录、端口和服务健康。"""
+    """检查 Web 锁、CJPY、Node、数据目录、外置 Harness、端口和服务健康。"""
     manager = WebServiceManager()
     try:
         with _machine_output_logging(json_output):
@@ -287,7 +280,7 @@ def web_doctor(json_output: bool) -> None:
 
 @web.command("stop")
 def web_stop() -> None:
-    """停止仅属于当前项目的 8088/3081 进程。"""
+    """停止仅属于当前项目的 Web (8088) 进程。"""
     _run_web_action("stop", open_browser=False)
 
 
@@ -295,7 +288,7 @@ def web_stop() -> None:
 @click.option("--tail", type=click.IntRange(0, 10000), default=100, show_default=True)
 @click.option("--follow", is_flag=True, help="跟随日志，最多 300 秒或 64 KiB")
 def web_logs(tail: int, follow: bool) -> None:
-    """读取归属已确认的 Web/DSH 日志；过滤认证信息。"""
+    """读取归属已确认的 Web 日志；过滤认证信息。"""
     try:
         code = WebServiceManager().logs(tail=tail, follow=follow)
     except ServiceManagerError as exc:
@@ -308,15 +301,13 @@ def web_logs(tail: int, follow: bool) -> None:
 @click.option("--force", is_flag=True, help="允许中断活动研究")
 @click.option("--no-open", is_flag=True, help="重启后不打开浏览器")
 @click.option("--web-port", type=click.IntRange(1, 65535), default=None)
-@click.option("--runtime-port", type=click.IntRange(1, 65535), default=None)
-def web_restart(force: bool, no_open: bool, web_port: int | None, runtime_port: int | None) -> None:
+def web_restart(force: bool, no_open: bool, web_port: int | None) -> None:
     """在无活动研究时重启项目服务。"""
     _run_web_action(
         "restart",
         force=force,
         open_browser=not no_open,
         web_port=web_port,
-        runtime_port=runtime_port,
     )
 
 

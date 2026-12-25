@@ -77,15 +77,6 @@ def _mock_staging_toolchain(
         deploy, "_command_version", lambda path: "v24.19.0" if path == node else "3.12.13"
     )
     monkeypatch.setattr(deploy, "_seed_local_caches", lambda home: {})
-    monkeypatch.setattr(
-        deploy,
-        "_provision_or_reuse_dsh",
-        lambda home, installer: {
-            "commit": deploy.DSH_COMMIT,
-            "closure_sha256": "c" * 64,
-            "closure_files": 16098,
-        },
-    )
 
     events: dict[str, list[str]] = {
         "full_installs": [],
@@ -98,11 +89,6 @@ def _mock_staging_toolchain(
         def __init__(self, *, project_root: Path, data_home: Path, **_kwargs: object) -> None:
             self.project_root = project_root.resolve()
             self.data_home = data_home
-            self.dsh_root = data_home / "runtime/dsh"
-            self.dsh_source = self.dsh_root / deploy.DSH_COMMIT
-
-        def build_qa_assets(self) -> None:
-            return None
 
         def build_shell_assets(self) -> None:
             events["shell_builds"].append(self.project_root.name)
@@ -120,9 +106,6 @@ def _mock_staging_toolchain(
             (assets / shell_assets.SHELL_MANIFEST).write_text(
                 json.dumps(manifest, sort_keys=True), encoding="utf-8"
             )
-
-        def install_hot_dependencies(self) -> dict[str, str]:
-            return {"state": "not_included"}
 
         def install_ai_news_dependencies(self) -> dict[str, str]:
             return {"state": "not_included"}
@@ -159,9 +142,6 @@ def _mock_staging_toolchain(
                 "cjpy_version": deploy.CJPY_VERSION,
                 "cjpy_sha256": deploy.CJPY_SHA256,
             }
-
-        def write_runtime_build_lock(self, *, dsh_state: dict[str, object]) -> dict[str, object]:
-            return dict(dsh_state)
 
     import scripts.setup_web as setup_web_mod
 
@@ -592,10 +572,6 @@ def test_service_manager_release_checkout_and_active_restart_guard(
     )
     monkeypatch.delenv("RESEARCH_RESIDENT_HOME", raising=False)
     monkeypatch.delenv("RESEARCH_RESIDENT_REVISION", raising=False)
-    # Must succeed without RESEARCH_RESIDENT_REVISION when operating on active release slot
-    mgr._require_resident_qa_operator(
-        {"status": "installed", "code_commit": rev, "alphadesk_qa": True}
-    )
 
     # Active asset_history_jobs in index.json blocks non-force restart
     (home / "research-web/index.json").write_text(
@@ -606,18 +582,6 @@ def test_service_manager_release_checkout_and_active_restart_guard(
         mgr,
         "_service_probes",
         lambda: (
-            ServiceProbe(
-                "runtime",
-                43081,
-                "missing",
-                "missing",
-                "missing",
-                "closed",
-                "not_run",
-                False,
-                None,
-                (),
-            ),
             ServiceProbe(
                 "web", 48088, "valid", "alive", "owned", "listening", "ready", True, 99999, ()
             ),
@@ -1231,18 +1195,6 @@ def test_service_manager_web_research_active_read_only_and_restart_fail_closed(
     assert mgr._web_research_active_read_only(closed_probe) is False
 
     # 5. restart(force=False) refuses with ServiceManagerError(code="active_research") on malformed index
-    rt_probe = ServiceProbe(
-        role="runtime",
-        port=43081,
-        state="ready",
-        process="running",
-        ownership="owned",
-        port_state="listening",
-        protocol="http_health",
-        ready=True,
-        pid=101,
-        issues=(),
-    )
     web_probe = ServiceProbe(
         role="web",
         port=48088,
@@ -1255,13 +1207,11 @@ def test_service_manager_web_research_active_read_only_and_restart_fail_closed(
         pid=202,
         issues=(),
     )
-    monkeypatch.setattr(mgr, "_require_resident_qa_operator", lambda _m: None)
     monkeypatch.setattr(mgr, "_require_installation_ready", lambda: {"ok": True, "issues": []})
     monkeypatch.setattr(mgr, "_prepare_private_directories", lambda: None)
-    monkeypatch.setattr(mgr, "_service_probes", lambda: (rt_probe, web_probe))
+    monkeypatch.setattr(mgr, "_service_probes", lambda: (web_probe,))
     monkeypatch.setattr(mgr, "_probe_stop_action", lambda _p: "stop")
     monkeypatch.setattr(mgr, "_is_owned_alive", lambda _p: True)
-    monkeypatch.setattr(mgr, "_active_research_read_only", lambda _p: [])
     monkeypatch.setattr(mgr, "_stop_locked", lambda: pytest.fail("restart must not stop when busy"))
 
     for payload in (
@@ -1407,40 +1357,21 @@ def test_deploy_is_resident_busy_detail_dangling_current_and_restore_dsh_commit(
     current.symlink_to(slot)
     assert deploy._is_resident_busy_detail(home, 48088, 43081) == (True, False)
 
-    # 3. `_restore_snapshot_or_reconstruct()` prefers manifest_snapshot dsh commit over DSH_COMMIT
+    # 3. `_restore_snapshot_or_reconstruct()` returns (None, node_bin) without DSH staging
     node = tmp_path / "fake-node"
     node.write_text("#!/bin/sh\necho v24.19.0\n", encoding="utf-8")
     node.chmod(0o755)
     monkeypatch.setattr(deploy, "_discover_node24", lambda _h, _cfg=None: node)
 
-    custom_commit = "e" * 40
-    journal_nested = {
-        "manifest_snapshot": {"schema_version": 1, "dsh": {"commit": custom_commit}},
-        "resident_snapshot": {"version": 1},
-    }
-    dsh_source_nested, _ = deploy._restore_snapshot_or_reconstruct(
-        home, slot, "a" * 40, journal_nested, {}, 48088, 43081, 48089
-    )
-    assert dsh_source_nested == home / "runtime" / "dsh" / custom_commit
-
-    custom_commit_flat = "f" * 40
-    journal_flat = {
-        "manifest_snapshot": {"schema_version": 1, "dsh_commit": custom_commit_flat},
-        "resident_snapshot": {"version": 1},
-    }
-    dsh_source_flat, _ = deploy._restore_snapshot_or_reconstruct(
-        home, slot, "a" * 40, journal_flat, {}, 48088, 43081, 48089
-    )
-    assert dsh_source_flat == home / "runtime" / "dsh" / custom_commit_flat
-
-    journal_fallback = {
+    journal_snapshot = {
         "manifest_snapshot": {"schema_version": 1},
         "resident_snapshot": {"version": 1},
     }
-    dsh_source_default, _ = deploy._restore_snapshot_or_reconstruct(
-        home, slot, "a" * 40, journal_fallback, {}, 48088, 43081, 48089
+    dsh_source, restored_node = deploy._restore_snapshot_or_reconstruct(
+        home, slot, "a" * 40, journal_snapshot, {}, 48088, 43081, 48089
     )
-    assert dsh_source_default == home / "runtime" / "dsh" / deploy.DSH_COMMIT
+    assert dsh_source is None
+    assert restored_node == node
 
 
 def test_transient_datahub_startup_probe_classification_and_web_restart_wait(

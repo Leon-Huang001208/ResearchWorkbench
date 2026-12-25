@@ -1,19 +1,6 @@
 # Default deny; keep build inputs explicit. JSON Compose is not a build input.
 **
 !Dockerfile
-!services/
-!services/hot/
-!services/hot/package.json
-!services/hot/package-lock.json
-!services/hot/*.json
-!services/hot/README.md
-!services/hot/THIRD_PARTY_NOTICES.md
-!services/hot/src/
-!services/hot/src/**
-!services/hot/scripts/
-!services/hot/scripts/**
-!services/hot/migrations/
-!services/hot/migrations/**
 !pyproject.toml
 !app/
 !app/__init__.py
@@ -45,8 +32,6 @@
 !vendor/
 !vendor/cjpy/
 !vendor/cjpy/**
-!vendor/dsh-tabbit/
-!vendor/dsh-tabbit/**
 !scripts/
 !scripts/setup_web.py
 !docker/
@@ -90,8 +75,6 @@
 **/*.pem
 **/*.key
 **/node_modules
-app/research_web/ui/qa-dist
-app/research_web/.qa-build-*
 app/research_web/ui/shell-dist
 app/research_web/.shell-build-*
 **/*.pyc
