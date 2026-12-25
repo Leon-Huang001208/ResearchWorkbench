@@ -1133,3 +1133,4 @@ OpenBB 首类 SDK 来源复用既有 DataHub 子进程边界：`providers_openbb
 - 2026-12-25（R34 Evidence & Lineage Trio）：新增 `test_datahub_correction_evidence.py`、`test_datahub_correction_registry.py`、`test_weknora_report_citations.py` 并登记至 `scripts/select_ci_pytest_shard.py`（353 → 356）、`scripts/ci_pytest_weights.json` 与 `scripts/ci_scope.py`。
 <!-- architecture-review {"group":"verification-workflow","structure":"unchanged","reason":"在既有 Research Web CI 分片、权重与作用域映射中登记 3 个 R34 离线测试模块，未改变工作流拓扑或门禁边界。","diagrams":[]} -->
 <!-- sync-note 2026-12-25-r34-delivery: 整合 R34 交付封存与更正窗口，回归并入既有分片并更新 ci_scope。 -->
+<!-- sync-note 2026-12-26-p3-dict-semantic-quality: 登记 `test_p3_dict_semantic_quality.py`（357→358）至分片、权重与 ci_scope。 -->

@@ -442,7 +442,8 @@
         "tests/research_web/test_local_store_sync.py",
         "tests/research_web/test_local_store_integration.py",
         "tests/research_web/test_local_store_challenger.py",
-        "tests/research_web/test_local_store_acceptance.py"
+        "tests/research_web/test_local_store_acceptance.py",
+        "tests/research_web/test_p3_dict_semantic_quality.py"
       ]
     },
     {
@@ -9464,6 +9465,111 @@
       "source": "app/research_web/multiuser/team_handoff_routes.py",
       "declaredPath": "/projects/{team_id}/{project_id}/items/{kind}/{object_id}/assignment",
       "prefix": "/api/server/team-handoff"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/datahub/governance/storage-license/policies",
+      "source": "app/research_web/datahub/governance_routes.py",
+      "declaredPath": "/storage-license/policies",
+      "prefix": "/api/research/datahub/governance"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/datahub/governance/storage-license/evaluate",
+      "source": "app/research_web/datahub/governance_routes.py",
+      "declaredPath": "/storage-license/evaluate",
+      "prefix": "/api/research/datahub/governance"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/datahub/governance/dictionary/fields",
+      "source": "app/research_web/datahub/governance_routes.py",
+      "declaredPath": "/dictionary/fields",
+      "prefix": "/api/research/datahub/governance"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/datahub/governance/dictionary/fields/{field_code}",
+      "source": "app/research_web/datahub/governance_routes.py",
+      "declaredPath": "/dictionary/fields/{field_code}",
+      "prefix": "/api/research/datahub/governance"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/datahub/governance/maturity",
+      "source": "app/research_web/datahub/governance_routes.py",
+      "declaredPath": "/maturity",
+      "prefix": "/api/research/datahub/governance"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/datahub/governance/maturity/transition",
+      "source": "app/research_web/datahub/governance_routes.py",
+      "declaredPath": "/maturity/transition",
+      "prefix": "/api/research/datahub/governance"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/datahub/governance/subjects/resolve",
+      "source": "app/research_web/datahub/governance_routes.py",
+      "declaredPath": "/subjects/resolve",
+      "prefix": "/api/research/datahub/governance"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/datahub/governance/subjects",
+      "source": "app/research_web/datahub/governance_routes.py",
+      "declaredPath": "/subjects",
+      "prefix": "/api/research/datahub/governance"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/datahub/governance/semantics/convert",
+      "source": "app/research_web/datahub/governance_routes.py",
+      "declaredPath": "/semantics/convert",
+      "prefix": "/api/research/datahub/governance"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/datahub/governance/calendar/verify",
+      "source": "app/research_web/datahub/governance_routes.py",
+      "declaredPath": "/calendar/verify",
+      "prefix": "/api/research/datahub/governance"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/datahub/governance/nl/resolve",
+      "source": "app/research_web/datahub/governance_routes.py",
+      "declaredPath": "/nl/resolve",
+      "prefix": "/api/research/datahub/governance"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/research/datahub/governance/nl/preferences/{user_id}",
+      "source": "app/research_web/datahub/governance_routes.py",
+      "declaredPath": "/nl/preferences/{user_id}",
+      "prefix": "/api/research/datahub/governance"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/datahub/governance/quality/score",
+      "source": "app/research_web/datahub/governance_routes.py",
+      "declaredPath": "/quality/score",
+      "prefix": "/api/research/datahub/governance"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/datahub/governance/quality/classify",
+      "source": "app/research_web/datahub/governance_routes.py",
+      "declaredPath": "/quality/classify",
+      "prefix": "/api/research/datahub/governance"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/datahub/governance/quality/reconcile-gaps",
+      "source": "app/research_web/datahub/governance_routes.py",
+      "declaredPath": "/quality/reconcile-gaps",
+      "prefix": "/api/research/datahub/governance"
     }
   ],
   "visualReview": "docs/architecture/research-web/visual-review.json",

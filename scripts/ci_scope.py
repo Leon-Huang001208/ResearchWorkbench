@@ -261,6 +261,7 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
     "app/research_web/api_parameter_docs.py": (
         "tests/research_web/test_api_parameter_docs.py",
         "tests/research_web/test_documentation.py",
+        "tests/research_web/test_p3_dict_semantic_quality.py",
     ),
     "app/research_web/documentation.py": (
         "tests/research_web/test_documentation.py",

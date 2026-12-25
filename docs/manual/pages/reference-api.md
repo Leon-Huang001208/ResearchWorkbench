@@ -35,5 +35,5 @@
 ## 兼容与覆盖范围
 
 [原单页 API Manual](../../../outputs/research-web-architecture/api-manual.html) 及原操作锚点继续可用；新读者优先使用分域页。
-当前覆盖 752 个操作（含 `local_store` 的 `/api/research/data/local-store/{status,datasets/{dataset_id}/gaps,sync}` 三条路由与 UI Phase 2 新增接口）、843 个业务参数说明和 9 个已登记命名 `$ref` 2xx 成功响应结构（其余 743 个操作的响应 schema 尚未登记）。DataHub 业务组已新增 `/api/research/data/tools`、`/api/research/data/tools/{tool_name}`、`/api/research/data/tools/{tool_name}/execute`、`/api/research/data/system/{scope_key}/*` 与 `/api/research/data/local-store/*` 统一入口；原 `/api/research/intel/*` 路由已删除，旧 `/api/research/market/*` 外部取数接口已下线，仅保留 `GET /api/research/market`（只读采集器静默证人）与 `/api/research/market/portfolios*`。
+当前覆盖 767 个操作（含 `local_store` 的 `/api/research/data/local-store/{status,datasets/{dataset_id}/gaps,sync}` 三条路由与 UI Phase 2 新增接口）、853 个业务参数说明和 9 个已登记命名 `$ref` 2xx 成功响应结构（其余 758 个操作的响应 schema 尚未登记）。DataHub 业务组已新增 `/api/research/data/tools`、`/api/research/data/tools/{tool_name}`、`/api/research/data/tools/{tool_name}/execute`、`/api/research/data/system/{scope_key}/*` 与 `/api/research/data/local-store/*` 统一入口；原 `/api/research/intel/*` 路由已删除，旧 `/api/research/market/*` 外部取数接口已下线，仅保留 `GET /api/research/market`（只读采集器静默证人）与 `/api/research/market/portfolios*`。
 接口返回结构缺口与功能是否可用是不同问题；是否可用还要核对账号和来源条件。

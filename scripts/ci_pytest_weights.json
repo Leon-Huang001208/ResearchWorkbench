@@ -318,6 +318,7 @@
     "tests/research_web/test_owned_method_execution.py": 38.06,
     "tests/research_web/test_owned_method_preparation.py": 58.5,
     "tests/research_web/test_p1_production_e2e_journeys.py": 17.0,
+    "tests/research_web/test_p3_dict_semantic_quality.py": 2.0,
     "tests/research_web/test_pack_dependency_closure.py": 0.5,
     "tests/research_web/test_pack_execution_host.py": 101.39,
     "tests/research_web/test_pack_format_profile.py": 0.5,
