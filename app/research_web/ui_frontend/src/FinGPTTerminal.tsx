@@ -2039,9 +2039,6 @@ export function FinGPTTerminal(p:FormProps) {
   };
   const openWorkspaceFileInPanel=(file:WorkspaceFile)=>{
     showSidebar('files');
-    if(sharedDesk && p.researchSpaceOpen===false){
-      document.querySelector<HTMLButtonElement>('.fg-space-toggle')?.click();
-    }
     setRequestedPanelFile({file,nonce:Date.now()+Math.random()});
   };
   async function handleExcerptToNotes(payload:{text:string;sourceLabel?:string;sourceId?:string}) {

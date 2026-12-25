@@ -1279,3 +1279,179 @@ test('V3-M4 mounted UI: chart v2 multi-view/badges/reflines/1000pt-NAV, in-body 
     env.restore();
   }
 });
+
+test('V3-M4 regression: in-body file link opens shared Research Space once via openReferences without double-toggling .fg-space-toggle', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built in pre-build unit lane');
+    return;
+  }
+
+  const env = createDomEnv();
+  try {
+    const shell = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?v3m4_toggle=${Date.now()}`);
+    let spaceOpen = false;
+    let openRefCalls = 0;
+    let toggleClicks = 0;
+
+    const rawSession = {
+      id: 's-v3m4-toggle',
+      title: '面板防双击回归',
+      session_family: 'external_harness',
+      harness_id: 'builtin-codex',
+      harness_name: 'Codex CLI',
+      model: 'gpt-5.3-codex',
+      mode: 'deep',
+      status: 'completed',
+      fingpt_terminal: true,
+      input_files: [],
+      artifact_files: [
+        { path: 'artifacts/notes/report.md', name: 'report.md', category: 'artifacts', size_bytes: 512 },
+      ],
+      workspace_files: [
+        { path: 'artifacts/notes/report.md', name: 'report.md', category: 'artifacts', size_bytes: 512 },
+      ],
+      sources: [],
+      turns: [
+        {
+          id: 'turn-1',
+          turn_id: 'turn-1',
+          round_number: 1,
+          question: '测试链接打开右侧栏',
+          mode: 'deep',
+          status: 'completed',
+          answer: '请查看 [研报正文](artifacts/notes/report.md)。',
+          sources: [],
+        },
+      ],
+      messages: [
+        { id: 'u1', role: 'user', text: '测试链接打开右侧栏', turn_id: 'turn-1' },
+        { id: 'a1', role: 'assistant', text: '请查看 [研报正文](artifacts/notes/report.md)。', turn_id: 'turn-1' },
+      ],
+      plan: [],
+      steps: [],
+    };
+
+    const catalog = {
+      harnesses: {
+        allowed: true,
+        access_allowed: true,
+        items: [
+          {
+            id: 'builtin-codex',
+            name: 'Codex CLI',
+            available: true,
+            status: 'ready',
+            model_entries: [{ id: 'gpt-5.3-codex', label: 'GPT-5.3 Codex', enabled: true }],
+          },
+        ],
+        preference: { effective_harness_id: 'builtin-codex', effective_model: 'gpt-5.3-codex' },
+      },
+      harnessSessions: [rawSession],
+      sessions: [],
+      tools: [],
+      capabilities: [],
+      modelProfiles: [],
+      models: [],
+      runtime: { connected: true, credential_configured: true },
+    };
+
+    const route = { page: 'fingpt', terminal: true, sessionId: 's-v3m4-toggle' };
+    const state = {
+      route,
+      detail: rawSession,
+      draft: '',
+      busy: false,
+      running: false,
+      researchMode: 'deep',
+      researchAsOf: '',
+      selectedHarnessId: 'builtin-codex',
+      selectedHarnessModel: 'gpt-5.3-codex',
+      selectedReasoningEffort: '',
+      toolIds: [],
+      methodIds: [],
+    };
+
+    const term = terminalModel({
+      api: {},
+      controller: { state, setDraft() {}, cancel: async () => {}, setModel() {} },
+      catalog,
+      safeLog() {},
+      answerFeedback: new Map(),
+      openReferences: () => {
+        openRefCalls += 1;
+        spaceOpen = true;
+      },
+    });
+    term.skills = async () => [];
+    term.methods = async () => [];
+    term.m2 = {
+      previewFile: async (relPath) => ({
+        path: relPath,
+        name: 'report.md',
+        kind: 'text',
+        mimeType: 'text/markdown',
+        previewUrl: '',
+        downloadUrl: '',
+        text: '# 研报正文',
+      }),
+      listFiles: async () => [],
+      uploadFiles: async () => ({ uploaded: [], inputFiles: [] }),
+      toggleInputInclusion: async () => ({ item: null, inputFiles: [] }),
+      deleteInputFile: async () => ({ removed: '', inputFiles: [] }),
+      searchKnowledge: async () => [],
+      searchReports: async () => [],
+      addReference: async () => ({ item: null, inputFiles: [] }),
+      getNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      saveNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      excerptToNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      notesExportUrl: () => '',
+      listFolders: async () => [],
+      createFolder: async () => ({ item: null, items: [] }),
+      renameFolder: async () => ({ item: null, items: [] }),
+      deleteFolder: async () => ({ deleted: '', unboundSessionIds: [], items: [] }),
+      updateOrganization: async () => ({ sessionId: 's-v3m4-toggle', title: '', organization: { pinned: false, archived: false, folderId: null } }),
+      searchSessions: async () => ({ total: 0, items: [] }),
+      listSkills: async () => [],
+      searchMentions: async () => ({ query: '', tickers: [], sessionFiles: [], knowledge: [], reports: [] }),
+      updateContext: async () => ({}),
+    };
+
+    const wb = shell.createWorkbench(env.root);
+    const ws = fingptWorkspaceModel({ state, route, detail: rawSession, catalog, terminal: term });
+    ws.researchSpaceOpen = false;
+    wb.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route, contextOpen: false }),
+      rail: primaryRailModel({ route }),
+      page: '',
+      context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+      fingpt: ws,
+    });
+    await flush(60);
+
+    // Mount a simulated shell `.fg-space-toggle` button mirroring app.mjs toggle behavior
+    const toggleBtn = env.doc.createElement('button');
+    toggleBtn.className = 'fg-space-toggle';
+    toggleBtn.setAttribute('aria-expanded', 'false');
+    toggleBtn.addEventListener('click', () => {
+      toggleClicks += 1;
+      spaceOpen = !spaceOpen;
+      toggleBtn.setAttribute('aria-expanded', String(spaceOpen));
+    });
+    env.root.appendChild(toggleBtn);
+
+    const link = env.root.querySelector('[data-workspace-file-link="artifacts/notes/report.md"]');
+    assert.ok(link, 'in-body workspace file link must render');
+    link.click();
+    await flush(60);
+
+    assert.equal(openRefCalls, 1, 'openReferences must be called once to open shared Research Space');
+    assert.equal(toggleClicks, 0, '.fg-space-toggle must NOT be double-clicked back to closed');
+    assert.equal(spaceOpen, true, 'shared Research Space must remain open after clicking in-body file link');
+  } finally {
+    env.restore();
+  }
+});
