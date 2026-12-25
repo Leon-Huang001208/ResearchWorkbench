@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "FinGPT V3-M2 上线单键「深度研究」两级树状 AlphaEngine 工作流、统一 @ 提及检索接口（GET /api/research/fingpt-harness/mentions）、零依赖行内原子标签输入器（FinGPTRichComposer + FileTypeIcon）与 T3 Code 高辨识度圆形主按钮，放松多底座协同为随时显式可选，同步 CI 分片至 358 与文档中心操作数至 753。",
+  "summary": "FinGPT V3-M2 上线单键「深度研究」两级树状 AlphaEngine 工作流、统一 @ 提及检索接口（GET /api/research/fingpt-harness/mentions）、零依赖行内原子标签输入器（FinGPTRichComposer + FileTypeIcon）与 T3 Code 高辨识度圆形主按钮，放松多底座协同为随时显式可选，同步 CI 分片至 358 与文档中心操作数至 753，并合入最新主线 PR #633（Phase P2 R8 DataHub 八模块统一管理中心）。",
   "reason": "对外入口仍保持 ./setup-web.sh、setup-web.cmd 与 rwb web start/doctor，未新增外部依赖或改变仓库顶层定位，详细说明已在 docs/research-web-ai-qa.md、docs/research-web-ui.md 与 docs/architecture/research-web/04-api.md 同步，README 无需改动。"
 }
