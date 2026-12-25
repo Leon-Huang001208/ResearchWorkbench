@@ -1509,6 +1509,15 @@ def _assert_experiment_handoff(browser, gateway, host, admin, tmp_path, base):
     exp = store.create_run(
         strategy.AuthorizedPrincipal(subject=admin.id),
         strategy.FormalExperimentCreateRequest(**payload),
+        watchlist_resolver=lambda *, principal, pool_id, purpose, execution_id: (
+            gateway.state.watchlist_runs.run(
+                browser.cookies[COOKIE],
+                principal.subject,
+                pool_id,
+                RunKey(purpose=purpose, execution_id=execution_id),
+                freeze=False,
+            )
+        ),
     )
     body = {
         "source_kind": "experiment",

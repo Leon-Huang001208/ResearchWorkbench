@@ -189,7 +189,7 @@ class LogicService:
 
     def __init__(self, research: Any, root: Path) -> None:
         self.research = research
-        self.store = LogicStore(root)
+        self.store = LogicStore(root, account=getattr(research, "store", None))
         self.pit = LogicPitBridge(research)
         self._boot_lock = threading.RLock()
         self._bootstrapped = False
@@ -777,19 +777,37 @@ class LogicService:
         if entity is None:
             raise StoreError("标的不存在", "logic_entity_not_found", 404)
 
-        layer1 = self.pit.get_layer1_forensic(entity["symbol"])
         claims = self.store.list_claims(target_kind="entity", target_id=entity["id"])
+        layer1 = self.pit.get_layer1_forensic(entity["symbol"])
 
-        if body.auto_update_entity:
-            for claim in claims:
-                if claim["verify_metric"] == adjudication.RULE and claim["status"] != "dismissed":
+        eligible = []
+        for claim in claims:
+            try:
+                if (
+                    body.auto_update_entity
+                    and claim["verify_metric"] == adjudication.RULE
+                    and claim["status"] != "dismissed"
+                ):
                     self.store.update_claim(
-                        claim["id"], {}, observed=adjudication.observation(layer1)
+                        claim["id"],
+                        {},
+                        observed=adjudication.observation(layer1),
+                        observation_version=adjudication.version(claim),
                     )
+                elif claim["id"].startswith("intel_") and not self.store.condition_target(
+                    claim["id"]
+                ):
+                    continue
+            except StoreError as exc:
+                if exc.code not in ("discovery_claim_denied", "discovery_claim_conflict"):
+                    raise
+                log.info("logic_scan_skipped_discovery_claim", code=exc.code)
+                continue
+            eligible.append(claim)
 
         # Combine entity's existing claims + user extra_text + explicit hard_clauses for Layer-2 scan
         corpus_parts = [body.extra_text, "\n".join(body.hard_clauses)]
-        for c in claims:
+        for c in eligible:
             corpus_parts.append(f"{c['title']} {c['body']}")
         combined_text = "\n".join(p for p in corpus_parts if p)
         detected_clauses = detect_hard_clauses(combined_text)
@@ -957,16 +975,14 @@ class LogicService:
         )
 
     def check_condition(self, claim_id):
-        with self.store.read_conn() as conn:
-            row = conn.execute(
-                "SELECT target_id FROM ordinary_claims WHERE id=? AND target_kind='entity'",
-                (claim_id,),
-            ).fetchone()
-        entity = self.store.get_entity(row["target_id"]) if row else None
+        target = self.store.condition_target(claim_id)
+        entity = self.store.get_entity(target[0]) if target else None
         if not entity:
             raise StoreError("未找到标的主张", "logic_claim_not_found", 404)
         layer = self.pit.get_layer1_forensic(entity["symbol"])
-        return self.store.update_claim(claim_id, {}, observed=adjudication.observation(layer))
+        return self.store.update_claim(
+            claim_id, {}, observed=adjudication.observation(layer), observation_version=target[1]
+        )
 
     def create_claim(self, body: ClaimCreate) -> dict[str, Any]:
         self.ensure_bootstrapped()

@@ -9,3 +9,5 @@
 用户确认后，服务端 `promote_asset_note` 用当前账号的 Store 和 Logic，传入服务端空间、同步授权回调和实时解析器。授权须覆盖当前账号、空间、笔记和提升操作。已有链接时先核冻结引用，再调用 `access_asset_claim` 校验内容和目标，目标缺失拒绝重建。无链接时调用 `create_asset_claim` 处理首次创建和回写丢失，去重依据为账号库、空间和笔记 ID。资产侧 `asset_claim_links` 分空间保存引用，不在旧笔记列表暴露。缺少真实授权映射时保持待匹配。网关直接挂载冻结和重放路由。写入主张前，Logic 必须能按证券代码解析到已存在的实体。资产回写丢失时用原笔记和范围重试，保留主张后续编辑。实验和报告各自负责核验执行权限并消费冻结成员。
 
 提升主张仅可经服务端 `access_asset_claim` 按当前空间、原笔记与实时映射重验后读取或编辑。普通 Logic 页面、统计和派生流程不使用提升主张，撤权和旧绑定缺失均拒绝访问。具体接口及历史派生数据处理见 [Logic 说明](../app/research_web/logic/README.md)。
+
+`multiuser/watchlist_pit.py` 的 `WatchlistPIT` 与 `StockPick` 基于已有团队观察池冻结执行（`freeze=False`）执行服务端个股 PIT 选择与恢复。`select` 校验成员、时区化 `as_of <= frozen_at`、已匹配 `security` 级 `AssetRef`、精确日频未复权 `WarehouseBinding` 与仓库读/导出权限，以首次原子写入（first-writer-wins）持久化 `stock-<identity>.json` 并返回不透明摘要；同一 `execution_id` 下更换标的或漂移时点返回 `409 selection_conflict`。`resume` 仅从原冻结成员与摘要恢复 PIT 完整数据，严禁回退到最新或部分行；池撤权、执行撤权、映射变更、数据集或作用域漂移及读中撤权均 fail-closed 拒绝。

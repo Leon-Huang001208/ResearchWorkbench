@@ -447,3 +447,323 @@ def test_candidate_schedule_and_incomplete_evidence_disallow_upgrade(discovery_a
         and group["task"] is None
     )
     assert client.post(path + "/event_one/actions", headers=ACTION, json=body).status_code == 409
+
+
+@pytest.fixture
+def promoted_intel(discovery_api, monkeypatch):
+    client, _, service = discovery_api
+    selection = {
+        k: v for k, v in prepare_body(client).items() if k in ("feed_id", "theme_id", "horizon")
+    }
+    article = dict(ARTICLE, published_at=1680000000)
+
+    async def reader(path, params=None):
+        event = dict(
+            EVENT, first_public_at=1680000000, verification={"closed_loop": True, "blockers": []}
+        )
+        return {"event": event, "articles": [article]}
+
+    service.discovery.reader = reader
+
+    def post(path, payload=None, status=200):
+        response = client.post("/api/research/" + path, json=payload, headers=ACTION)
+        assert response.status_code == status, response.text
+        return response.json()
+
+    candidates = "discovery/candidates"
+    row = post(candidates, selection)
+
+    def act(row, action):
+        return post(
+            candidates + "/event_one/actions",
+            {
+                "expected_revision": row["revision"],
+                "group_id": row["groups"][0]["id"],
+                "action": action,
+            },
+        )
+
+    row = act(row, "authorize")
+    group = row["groups"][0]
+    entity = service.logic.store.ensure_entity("600519.SH")
+    request = {
+        "event_id": "event_one",
+        "group_id": group["id"],
+        "task_id": group["task"]["id"],
+        "version": row["version"],
+        "target_id": entity["id"],
+        "title": "毛利率",
+        "body": "原判断",
+        "verify_metric": "gross_margin_two_increases",
+    }
+    claim = post("logic/discovery-claims", request)
+    path = "logic/claims/" + claim["id"]
+    periods = {
+        day: {
+            "gross_margin_pct": value,
+            "margin_source": "pit",
+            "margin_available_at": "2025-12-01",
+        }
+        for day, value in [("2025-03-31", 10), ("2025-06-30", 11), ("2025-09-30", 12)]
+    }
+    monkeypatch.setattr(
+        service.logic.pit,
+        "get_layer1_forensic",
+        lambda _: {"available": True, "financial_periods": periods},
+    )
+    return (
+        post,
+        path,
+        request,
+        periods,
+        article,
+        lambda: post(candidates, selection),
+        act,
+        service.logic,
+    )
+
+
+def test_intel_condition_repeat_and_review(promoted_intel):
+    post, path, request, periods, _, refresh, _, logic = promoted_intel
+    linked = refresh()
+    first = post(path + "/condition")
+    assert first["needs_review"] and first["condition"]["observation"]["result"] == "met"
+    review = {
+        "expected_version": first["review_version"],
+        "decision": "maintain",
+        "reason": "核对来源",
+    }
+    assert not post(path + "/review", review)["needs_review"]
+    post(path + "/review", review, 409)
+    assert not post(path + "/condition")["needs_review"]
+    assert refresh() == linked
+    periods["2025-09-30"]["gross_margin_pct"] = 9
+    changed = post(path + "/condition")
+    assert changed["needs_review"] and changed["condition"]["observation"]["result"] == "unmet"
+    assert changed["body"] == "原判断"
+    post(path + "/review", review, 409)
+    revised = post(
+        path + "/review",
+        dict(
+            review,
+            expected_version=changed["review_version"],
+            decision="revise",
+            revised_body="修订判断",
+        ),
+    )
+    replay = post("logic/discovery-claims", request)
+    assert replay == revised and replay["body"] == "修订判断" and not replay["needs_review"]
+    assert len(replay["condition"]["history"]) == 2 and len(logic.store.list_claims()) == 1
+    assert replay["metrics_snapshot"]["_discovery"] == first["metrics_snapshot"]["_discovery"]
+
+
+def test_intel_revocation_and_replacement(promoted_intel, monkeypatch):
+    post, path, request, periods, _, refresh, act, logic = promoted_intel
+    first = post(path + "/condition")
+    review = {
+        "expected_version": first["review_version"],
+        "decision": "withdraw",
+        "reason": "核对来源",
+    }
+    revoked = act(refresh(), "revoke")
+    post(path + "/review", review, 403)
+    with monkeypatch.context() as patch:
+        patch.setattr(logic.pit, "get_layer1_forensic", lambda _: pytest.fail("revoked PIT read"))
+        post(path + "/condition", status=403)
+    periods["2025-09-30"]["gross_margin_pct"] = 9
+    post("logic/entities/" + request["target_id"] + "/forensic-scan", {})
+    assert logic.store.list_claims() == [first]
+    replacement = act(revoked, "authorize")
+    assert replacement["groups"][0]["task"]["id"] != request["task_id"]
+    post(path + "/review", review, 409)
+    post(path + "/condition", status=409)
+    assert logic.store.list_claims() == [first]
+
+
+def test_intel_archive_change_during_condition(promoted_intel, monkeypatch):
+    from app.research_web.store import StoreError
+
+    post, path, _, _, article, refresh, _, logic = promoted_intel
+    first = post(path + "/condition")
+
+    def correct(_):
+        article["content"] = "归档更正"
+        assert refresh()["groups"][0]["task"]["status"] == "needs_review"
+        return {"available": False}
+
+    monkeypatch.setattr(logic.pit, "get_layer1_forensic", correct)
+    with pytest.raises(StoreError) as error:
+        logic.check_condition(first["id"])
+    assert error.value.code == "discovery_claim_conflict"
+    post(
+        path + "/review",
+        {"expected_version": first["review_version"], "decision": "maintain", "reason": "旧观察"},
+        409,
+    )
+    assert logic.store.list_claims() == [first]
+
+
+@pytest.mark.parametrize("replace_task", [False, True])
+def test_intel_archive_invalid_pending(promoted_intel, discovery_api, replace_task):
+    client, _, _ = discovery_api
+    post, path, _, periods, _, refresh, act, _ = promoted_intel
+    first = post(path + "/condition")
+    review = {
+        "expected_version": first["review_version"],
+        "decision": "maintain",
+        "reason": "核对原件",
+    }
+    prior = post(path + "/review", review)
+    periods["2025-09-30"]["gross_margin_pct"] = 9
+    pending = post(path + "/condition")
+    archive = {
+        "expected_version": pending["review_version"],
+        "decision": "archive_invalid",
+        "reason": "旧关联已失效",
+    }
+    post(path + "/review", archive, 409)
+    revoked = act(refresh(), "revoke")
+    if replace_task:
+        act(revoked, "authorize")
+    post(path + "/review", dict(archive, expected_version=first["review_version"]), 409)
+    post(path + "/review", dict(archive, revised_body="非法修订"), 422)
+    url = "/api/research/" + path
+    assert client.patch(url, json={"body": "未退出"}, headers=ACTION).status_code == 409
+    closed = post(path + "/review", archive)
+    assert (
+        not closed["needs_review"]
+        and closed["condition"]["history"] == prior["condition"]["history"]
+    )
+    assert (
+        closed["condition"]["archived_invalid"][-1]["observation"]
+        == pending["condition"]["observation"]
+    )
+    assert closed["condition"]["archived_invalid"][-1]["reason"] == archive["reason"]
+    for field in ("status", "status_reason", "body", "title", "stance"):
+        assert closed[field] == pending[field]
+    post(path + "/review", archive, 409)
+    changed = client.patch(url, json={"body": "后续人工修订"}, headers=ACTION)
+    assert changed.status_code == 200 and changed.json()["body"] == "后续人工修订"
+    assert changed.json()["condition"] == closed["condition"]
+
+
+def test_intel_link_recovery_reopens_same_observation(promoted_intel, monkeypatch):
+    post, path, request, _, _, _, _, logic = promoted_intel
+    first = post(path + "/condition")
+    archive = {
+        "expected_version": first["review_version"],
+        "decision": "archive_invalid",
+        "reason": "关联待恢复",
+    }
+    task = logic.research.store.data["discovery_candidates"]["event_one"]["groups"][0]["task"]
+    with monkeypatch.context() as patch:
+        patch.delitem(task, "claim_id")
+        post(path + "/condition", status=409)
+        assert post(path + "/review", archive)["condition"]["invalidated"]
+    reopened = post(path + "/condition")
+    assert reopened["needs_review"] and reopened["review_version"] != first["review_version"]
+    assert reopened["condition"]["observation"] == first["condition"]["observation"]
+    assert len(reopened["condition"]["archived_invalid"]) == 1
+    ordinary = logic.store.create_claim(
+        {
+            "target_kind": "entity",
+            "target_id": request["target_id"],
+            "title": "独立判断",
+            "body": "原文",
+            "verify_metric": request["verify_metric"],
+        }
+    )
+    other = "logic/claims/" + ordinary["id"]
+    current = post(other + "/condition")
+    post(other + "/review", dict(archive, expected_version=current["review_version"]), 409)
+    assert post(other + "/condition") == current
+
+
+@pytest.mark.parametrize("scan", [False, True])
+def test_intel_out_of_order_condition(promoted_intel, monkeypatch, scan):
+    from app.research_web.logic.models import ForensicScanRequest
+    from app.research_web.store import StoreError
+
+    _, path, _, periods, _, _, _, logic = promoted_intel
+    claim_id = path.split("/")[-1]
+    read = logic.pit.get_layer1_forensic
+    latest = []
+
+    def delayed(symbol):
+        old = copy.deepcopy(read(symbol))
+        monkeypatch.setattr(logic.pit, "get_layer1_forensic", read)
+        periods["2025-09-30"]["gross_margin_pct"] = 9
+        latest.append(logic.check_condition(claim_id))
+        return old
+
+    monkeypatch.setattr(logic.pit, "get_layer1_forensic", delayed)
+    with pytest.raises(StoreError) as error:
+        if scan:
+            logic.forensic_scan("600519.SH", ForensicScanRequest())
+        else:
+            logic.check_condition(claim_id)
+    assert error.value.code == "logic_review_conflict"
+    assert latest[0]["condition"]["observation"]["result"] == "unmet"
+    assert logic.store.list_claims() == latest
+
+
+def test_candidate_claim_condition_review_journey(promoted_intel, monkeypatch):
+    from app.research_web.logic import storage as logic_storage
+
+    post, path, request, periods, _, refresh, _, logic = promoted_intel
+    # Freeze clock to verify monotonic check_seq advances review_version even within one tick
+    monkeypatch.setattr(logic_storage, "utc_now_iso", lambda: "2026-12-24T08:00:00+00:00")
+    first = post(path + "/condition")
+    assert first["needs_review"] and first["condition"]["check_seq"] == 1
+    assert first["condition"]["observation"]["result"] == "met"
+
+    # Unchanged observation does not bump check_seq or reopen after review
+    maintained = post(
+        path + "/review",
+        {
+            "expected_version": first["review_version"],
+            "decision": "maintain",
+            "reason": "初审通过",
+        },
+    )
+    assert not maintained["needs_review"] and maintained["condition"]["check_seq"] == 1
+    repeated = post(path + "/condition")
+    assert repeated == maintained
+
+    # Changed PIT observation bumps check_seq to 2 under identical timestamp
+    periods["2025-09-30"]["gross_margin_pct"] = 9
+    second = post(path + "/condition")
+    assert second["needs_review"] and second["condition"]["check_seq"] == 2
+    assert second["review_version"] != first["review_version"]
+
+    # Temporary link loss -> archive_invalid records check_seq=2 -> recovery reopens at check_seq=3
+    task = logic.research.store.data["discovery_candidates"]["event_one"]["groups"][0]["task"]
+    with monkeypatch.context() as patch:
+        patch.delitem(task, "claim_id")
+        archived = post(
+            path + "/review",
+            {
+                "expected_version": second["review_version"],
+                "decision": "archive_invalid",
+                "reason": "回写暂断，先归档待复核观察",
+            },
+        )
+        assert not archived["needs_review"]
+        assert archived["condition"]["archived_invalid"][-1]["check_seq"] == 2
+    reopened = post(path + "/condition")
+    assert reopened["needs_review"] and reopened["condition"]["check_seq"] == 3
+    assert reopened["review_version"] != second["review_version"]
+
+    # Final manual revision closes review and idempotent candidate promotion replay returns latest
+    revised = post(
+        path + "/review",
+        {
+            "expected_version": reopened["review_version"],
+            "decision": "revise",
+            "reason": "复查后修订",
+            "revised_body": "修订后的研究判断",
+        },
+    )
+    assert not revised["needs_review"] and revised["body"] == "修订后的研究判断"
+    assert post("logic/discovery-claims", request) == revised
+    assert refresh()["groups"][0]["task"]["claim_id"] == revised["id"]

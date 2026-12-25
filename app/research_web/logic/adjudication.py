@@ -22,7 +22,7 @@ STATE_KEY = "_rwb_logic_condition_v1"
 class Review(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
     expected_version: str = Field(pattern="^[a-f0-9]{64}$")
-    decision: Literal["maintain", "revise", "withdraw"]
+    decision: Literal["maintain", "revise", "withdraw", "archive_invalid"]
     reason: str = Field(min_length=1, max_length=1000)
     revised_body: str | None = Field(default=None, min_length=1, max_length=8000)
 
@@ -203,11 +203,13 @@ def condition_state(snapshot):
     if not isinstance(state, dict):
         return None
     obs = state.get("observation")
+    seq = state.get("check_seq")
     if (
         type(state.get("pending")) is not bool
         or not isinstance(state.get("history"), list)
         or not isinstance(state.get("superseded", []), list)
         or not isinstance(state.get("checked_at"), str)
+        or (seq is not None and (type(seq) is not int or seq < 1))
         or not isinstance(obs, dict)
         or obs.get("rule") != RULE
         or obs.get("result") not in ("met", "unmet", "insufficient")
@@ -242,6 +244,19 @@ def transition(claim, observed, review, now):
             raise StoreError("复核版本已变化", "logic_review_conflict", 409)
         if (review.decision == "revise") != (review.revised_body is not None):
             raise StoreError("修订时须提交新正文", "logic_review_invalid", 422)
+        if review.decision == "archive_invalid":
+            archived_entry = {
+                "at": now,
+                "reason": review.reason,
+                "checked_at": state["checked_at"],
+                "observation": state["observation"],
+                "previous_body": claim["body"],
+            }
+            if "check_seq" in state:
+                archived_entry["check_seq"] = state["check_seq"]
+            state.setdefault("archived_invalid", []).append(archived_entry)
+            state.update(pending=False, invalidated=True)
+            return {}
         state["history"].append(
             {
                 "at": now,
@@ -265,11 +280,20 @@ def transition(claim, observed, review, now):
             or claim["status"] == "dismissed"
         ):
             raise StoreError("主张未启用此条件", "logic_condition_invalid", 409)
-        if state.get("observation") == observed:
+        if not state.pop("invalidated", False) and state.get("observation") == observed:
             return None
         if state.get("pending"):
-            state.setdefault("superseded", []).append(
-                {"checked_at": state["checked_at"], "observation": state["observation"]}
-            )
-        state.update(observation=observed, pending=True, checked_at=now)
+            superseded_entry = {
+                "checked_at": state["checked_at"],
+                "observation": state["observation"],
+            }
+            if "check_seq" in state:
+                superseded_entry["check_seq"] = state["check_seq"]
+            state.setdefault("superseded", []).append(superseded_entry)
+        state.update(
+            observation=observed,
+            pending=True,
+            checked_at=now,
+            check_seq=state.get("check_seq", 0) + 1,
+        )
     return updates

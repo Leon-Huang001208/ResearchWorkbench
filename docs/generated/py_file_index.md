@@ -13604,6 +13604,7 @@ Module docstring:
 > Explicit promotion of authorized Discovery tasks in the current account.
 
 Imports:
+- `contextlib`
 - `copy`
 - `core.observability`
 - `datetime`
@@ -13613,12 +13614,15 @@ Imports:
 - `typing`
 
 Classes:
+- `_TaskRef`
 - `DiscoveryClaim`
 
 Functions:
 - `_conflict`
 - `_published`
 - `_current`
+- `condition_guard`
+  - Acquire the account lock before SQLite, just as promotion does.
 - `promote`
 
 
@@ -13937,6 +13941,7 @@ Imports:
 - `contextlib`
 - `core.observability`
 - `datetime`
+- `discovery_claims`
 - `errno`
 - `hashlib`
 - `json`
@@ -13953,7 +13958,7 @@ Imports:
 Classes:
 - `LogicStore`
   - Thread-safe, cross-process locked SQLite WAL store for Logic OS.
-  - methods: __init__, _ensure_dir, _file_lock, _open_conn, _init_schema, read_conn, write_tx, bootstrap, _serialize_theme, _legacy_targets, _serialize_entity, _serialize_claim, _serialize_intake, _serialize_source, _serialize_event, list_themes, get_theme, create_theme, update_theme, _find_entity_row, get_entity, list_entities, create_entity, ensure_entity, update_entity, upsert_resonance, _upsert_source_in_tx, list_sources, _insert_claim_in_tx, create_claim, update_claim, _update_claim_in_tx, list_claims, find_opposite_open_claims, save_intake_batch, get_intake_batch, list_intake_batches, find_intake_by_sha256, get_latest_intake_for_symbol, update_intake_proposed_items, commit_intake_batch, list_events, create_event, update_event, save_radar_snapshot, get_latest_radar_snapshot, _serialize_journal_link, upsert_journal_link, list_journal_links, update_journal_link_attribution, update_source_credit_metrics
+  - methods: __init__, _ensure_dir, _file_lock, _open_conn, _init_schema, read_conn, write_tx, bootstrap, _serialize_theme, _legacy_targets, _serialize_entity, _serialize_claim, _serialize_intake, _serialize_source, _serialize_event, list_themes, get_theme, create_theme, update_theme, _find_entity_row, get_entity, list_entities, create_entity, ensure_entity, update_entity, upsert_resonance, _upsert_source_in_tx, list_sources, _insert_claim_in_tx, create_claim, condition_target, update_claim, _update_claim_in_tx, list_claims, find_opposite_open_claims, save_intake_batch, get_intake_batch, list_intake_batches, find_intake_by_sha256, get_latest_intake_for_symbol, update_intake_proposed_items, commit_intake_batch, list_events, create_event, update_event, save_radar_snapshot, get_latest_radar_snapshot, _serialize_journal_link, upsert_journal_link, list_journal_links, update_journal_link_attribution, update_source_credit_metrics
 
 Functions:
 - `utc_now_iso`
@@ -17102,6 +17107,30 @@ Functions:
 - `_call`
 - `_key`
 - `_public`
+
+
+## `app/research_web/multiuser/watchlist_pit.py`
+
+Module docstring:
+> Server-only selection from an existing team run. Never create a run on recovery.
+
+Imports:
+- `asset_scope`
+- `core.observability`
+- `datahub.contracts`
+- `datahub.providers`
+- `datahub.warehouse`
+- `datetime`
+- `json`
+- `pydantic`
+- `shared_watchlists`
+- `watchlist_runs`
+
+Classes:
+- `StockPick`
+- `WatchlistPIT`
+  - Bind only trusted host callbacks. The gateway session never leaves WatchlistRuns.
+  - methods: __init__, _context, select, _path, _load, resume
 
 
 ## `app/research_web/multiuser/watchlist_runs.py`
@@ -23762,6 +23791,15 @@ Functions:
   - Compute canonical SHA-256 over sorted frozen sample members.
 - `freeze_watchlist_sample`
   - Freeze a Market `SharedWatchlistsStore` pool dict into an immutable `FrozenSampleSpec`.
+- `_market_watchlist_digest`
+  - Match `multiuser.watchlist_runs._digest` without importing the optional gateway.
+- `_validate_watchlist_execution_id`
+- `_parse_market_frozen_at`
+- `rebuild_authoritative_watchlist_sample`
+  - Validate an authoritative Market `experiment` watchlist replay record and rebuild `FrozenSampleSpec`.
+- `_invoke_watchlist_replay`
+- `_verify_watchlist_sample_against_market`
+- `_sample_identity_tuple`
 - `_build_canonical_manifest`
   - Build deterministic canonical representation of the 6 locked inputs + frozen intervals.
 - `_dedupe_latest_observations`
@@ -23778,6 +23816,8 @@ Functions:
 - `verify_experiment_access`
   - Public server-side verification entrypoint for Harness R29.8 and downstream services.
 - `_resolve_store`
+- `_resolve_watchlist_replay_fn`
+  - Bind the app-configured authorized request-scoped read-only market resolver to `request`.
 - `_require_user_action`
 - `_error_response`
 - `list_drafts_endpoint`

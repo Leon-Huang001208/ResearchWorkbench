@@ -1,5 +1,9 @@
 # Research Workbench Development Map
 
+## P0 Batch 4：观察池权威重放、情报复核闭环与团队 PIT 选股（2026-12-25）
+
+- `strategy_experiments.py` 接入 `watchlist_execution_id` 权威重放、防冒充修订与落盘前双次撤权复核（回归位于 `test_strategy_workspace_v2.py`、`test_multiuser_gateway.py`、`test_report_workflow_external_harness.py`）；`logic/{adjudication,discovery_claims,service,storage}.py` 落地 `intel_` 候选-主张-条件检查-人工复核全链路、`archive_invalid` 归档退出与单调 `check_seq`（回归见 `test_discovery_routes.py`）；新增 `multiuser/watchlist_pit.py` 与 `tests/research_web/test_watchlist_pit.py`（登记至 `select_ci_pytest_shard.py` `351 → 352`、`ci_pytest_weights.json`、`ci_scope.py`）。复核见 [P0 Batch 4 复核](../.ai/reports/2026-12-25-p0-r29-r32-journeys.md)。
+
 ## FinGPT V2-M2：划词局部追问、交互活图、AlphaEngine 阅读与断点续跑（2026-12-25）
 
 - 新增 `fingpt_harness/chart_spec.py`（`.chart.json` 安全校验与 `Pillow` `1200×640` 静态图兜底），扩展 `exporters.py`（DOCX/PDF/ZIP 嵌入）、`linkages.py`（显式完成通知）、`events.py`（来源 `query_group`/`institution`/`source_date` 与 `.chart.json` 投影）、`notes.py`/`workspace.py`（`todo.md` 进度与 `ai_note_groups`）、`orchestrator.py`/`routes.py`（`focus_selection`、`POST .../resume`、`notify_on_complete`）；前端见[前端文档](research-web-ui.md)，复核见[V2-M2 复核](../.ai/reports/2026-12-25-fingpt-v2-m2.md)。回归：`test_fingpt_v2_m2_charts_and_notify.py`、`test_fingpt_v2_m2_resume_and_notes.py`、`research_web_fingpt_v2_m2.test.mjs`。
