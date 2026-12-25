@@ -3,7 +3,6 @@
 import asyncio
 import logging
 import sys
-import time
 from functools import cache
 from shutil import copytree
 
@@ -564,7 +563,12 @@ def test_tabbit_settings_validate_dependency_and_report_restart(api):
 
 def test_session_soft_delete_restore_is_recoverable_and_never_archives_native_history(api):
     client, native, service = api
-    created = client.post("/api/research/sessions", json={}).json()
+    created = service.fingpt_harness.create_session(
+        harness_id="builtin-codex",
+        model="gpt-5.4",
+        mode="quick",
+        title="可恢复外置会话",
+    )
     sid = created["id"]
     artifact = service.store.directory(sid) / "outputs" / "retained.md"
     artifact.write_text("保留的研究产物", encoding="utf-8")
@@ -572,7 +576,6 @@ def test_session_soft_delete_restore_is_recoverable_and_never_archives_native_hi
     deleted = client.delete(f"/api/research/sessions/{sid}")
     assert deleted.status_code == 200
     assert deleted.json()["deleted_at"]
-    assert sid not in {item["id"] for item in client.get("/api/research/sessions").json()["items"]}
     deleted_items = client.get("/api/research/sessions?view=deleted").json()["items"]
     assert [item["id"] for item in deleted_items] == [sid]
     assert deleted_items[0]["mode"] == "fingpt"
@@ -588,7 +591,8 @@ def test_session_soft_delete_restore_is_recoverable_and_never_archives_native_hi
     restored = client.post(f"/api/research/sessions/{sid}/restore")
     assert restored.status_code == 200
     assert "deleted_at" not in restored.json()
-    assert sid in {item["id"] for item in client.get("/api/research/sessions").json()["items"]}
+    all_items = client.get("/api/research/sessions?view=all").json()["items"]
+    assert sid in {item["id"] for item in all_items}
     assert client.get(f"/api/research/sessions/{sid}").status_code == 200
     assert artifact.read_text(encoding="utf-8") == "保留的研究产物"
     assert client.post(f"/api/research/sessions/{sid}/restore").status_code == 200
@@ -610,19 +614,6 @@ def test_session_soft_delete_rejects_busy_and_unknown_sessions(api):
     assert unknown.status_code == 400
     assert unknown.json()["error"]["code"] == "invalid_resource"
     assert client.get("/api/research/sessions?view=unknown").status_code == 422
-
-
-def test_session_soft_delete_reconciles_stale_cached_running_state(api):
-    client, _, service = api
-    sid = client.post("/api/research/sessions", json={}).json()["id"]
-    service.store.data["sessions"][sid]["status"] = "running"
-    service.store.save()
-
-    response = client.delete(f"/api/research/sessions/{sid}")
-
-    assert response.status_code == 200
-    assert response.json()["deleted_at"]
-    assert response.json()["status"] == "idle"
 
 
 def test_deleted_session_can_be_permanently_deleted_with_native_confirmation(api):
@@ -1320,299 +1311,6 @@ def test_child_activity_comes_from_native_parent_scoped_history(api):
     assert detail["activities"][0]["agent_id"] == "child-1"
 
 
-def test_active_child_keeps_parent_stoppable_in_detail_and_history(api):
-    client, native, service = api
-    sid = client.post("/api/research/sessions", json={"mode": "claw"}).json()["id"]
-    service.store.session(sid)["status"] = "completed"
-    original = native.rpc
-
-    async def child_rpc(method, payload):
-        if method == "subagent.list":
-            return {
-                "entries": [
-                    {
-                        "kind": "child",
-                        "id": "active-child",
-                        "mode": "continuable",
-                        "label": "分析",
-                        "activity": "running",
-                    }
-                ]
-            }
-        if method == "subagent.history":
-            return {"events": [], "hasMore": False}
-        return await original(method, payload)
-
-    native.rpc = child_rpc
-    assert client.get(f"/api/research/sessions/{sid}").json()["status"] == "running"
-    assert client.get("/api/research/sessions").json()["items"][0]["status"] == "running"
-
-
-def test_session_list_bounds_child_queries_and_preserves_store_order(api):
-    client, native, service = api
-    session_ids = []
-    for index in range(50):
-        row = service.store.create("fingpt", f"研究 {index}")
-        row["created"] = True
-        row["status"] = "idle"
-        row["updated_at"] = index
-        session_ids.append(row["id"])
-    not_created = service.store.create("fingpt", "未创建研究")
-    not_created["updated_at"] = 50
-    deleted = service.store.create("fingpt", "已删除研究")
-    deleted["created"] = True
-    deleted["updated_at"] = 51
-    deleted["deleted_at"] = time.time()
-    target = session_ids[24]
-    service.store.session(target)["status"] = "completed"
-    service.store.save()
-
-    original = native.rpc
-    active = 0
-    max_active = 0
-    queried_parents = []
-
-    async def bounded_rpc(method, payload):
-        nonlocal active, max_active
-        if method == "session.list":
-            return {"items": []}
-        if method == "subagent.list":
-            queried_parents.append(payload["parentSessionId"])
-            active += 1
-            max_active = max(max_active, active)
-            try:
-                await asyncio.sleep(0.01)
-                entries = (
-                    [{"id": "child", "activity": "running"}]
-                    if payload["parentSessionId"] == target
-                    else []
-                )
-                return {"entries": entries}
-            finally:
-                active -= 1
-        return await original(method, payload)
-
-    native.rpc = bounded_rpc
-    response = client.get("/api/research/sessions?view=all")
-
-    assert response.status_code == 200, response.text
-    items = response.json()["items"]
-    assert [item["id"] for item in items] == [
-        deleted["id"],
-        not_created["id"],
-        *reversed(session_ids),
-    ]
-    assert next(item for item in items if item["id"] == target)["status"] == "running"
-    assert all(item["status"] == "idle" for item in items if item["id"] != target)
-    assert sorted(queried_parents) == sorted(session_ids)
-    assert not_created["id"] not in queried_parents
-    assert deleted["id"] not in queried_parents
-    assert 1 < max_active <= 8
-
-
-@pytest.mark.asyncio
-async def test_session_list_reconciles_only_created_idle_stale_running_rows(
-    seeded_store, monkeypatch
-):
-    native = NativeFixture()
-    service = ResearchService(native, seeded_store)
-    uncreated = service.store.create("fingpt", "未创建但缓存运行")
-    native_running = service.store.create("fingpt", "原生仍在运行")
-    child_running = service.store.create("fingpt", "子任务仍在运行")
-    eligible = service.store.create("fingpt", "应恢复的陈旧运行会话")
-    rows = [uncreated, native_running, child_running, eligible]
-    for index, row in enumerate(rows):
-        row["status"] = "running"
-        row["updated_at"] = index
-    for row in (native_running, child_running, eligible):
-        row["created"] = True
-    service.store.save()
-
-    original = native.rpc
-
-    async def eligibility_rpc(method, payload):
-        if method == "session.list":
-            return {"items": [{"sessionId": native_running["id"], "running": True}]}
-        if method == "subagent.list":
-            entries = (
-                [{"id": "active-child", "activity": "running"}]
-                if payload["parentSessionId"] == child_running["id"]
-                else []
-            )
-            return {"entries": entries}
-        return await original(method, payload)
-
-    detail_calls = []
-
-    async def tracked_detail(sid):
-        detail_calls.append(sid)
-        if sid == uncreated["id"]:
-            raise RuntimeFailure("该会话未成功创建，请新建研究", "session_create_failed")
-        return {"status": "completed"}
-
-    native.rpc = eligibility_rpc
-    monkeypatch.setattr(service, "detail", tracked_detail)
-    items = await service.list_sessions()
-
-    assert [item["id"] for item in items] == [row["id"] for row in reversed(rows)]
-    statuses = {item["id"]: item["status"] for item in items}
-    assert statuses[uncreated["id"]] == "running"
-    assert statuses[native_running["id"]] == "running"
-    assert statuses[child_running["id"]] == "running"
-    assert statuses[eligible["id"]] == "completed"
-    assert uncreated["id"] not in detail_calls
-    assert native_running["id"] not in detail_calls
-    assert child_running["id"] not in detail_calls
-    assert detail_calls == [eligible["id"]]
-
-
-@pytest.mark.asyncio
-async def test_session_list_reconciles_stale_running_details_concurrently_in_order(
-    seeded_store, monkeypatch
-):
-    native = NativeFixture()
-    service = ResearchService(native, seeded_store)
-    session_ids = []
-    terminal_statuses = {}
-    for index in range(10):
-        row = service.store.create("fingpt", f"陈旧运行会话 {index}")
-        row["created"] = True
-        row["status"] = "running"
-        row["updated_at"] = index
-        session_ids.append(row["id"])
-        terminal_statuses[row["id"]] = "completed" if index % 2 == 0 else "failed"
-    service.store.save()
-
-    active = 0
-    max_active = 0
-    finished = set()
-    delay_seconds = 0.04
-
-    async def delayed_detail(sid):
-        nonlocal active, max_active
-        active += 1
-        max_active = max(max_active, active)
-        try:
-            await asyncio.sleep(delay_seconds)
-            return {"status": terminal_statuses[sid]}
-        finally:
-            active -= 1
-            finished.add(sid)
-
-    monkeypatch.setattr(service, "detail", delayed_detail)
-    started = time.monotonic()
-    items = await service.list_sessions()
-    elapsed = time.monotonic() - started
-
-    concurrency_ok = 1 < max_active <= 8
-    duration_ok = elapsed < delay_seconds * 6
-    assert concurrency_ok and duration_ok, (
-        f"max_active={max_active}, elapsed={elapsed:.3f}s, " f"limit={delay_seconds * 6:.3f}s"
-    )
-    assert 1 < max_active <= 8
-    assert [item["id"] for item in items] == list(reversed(session_ids))
-    assert [item["status"] for item in items] == [
-        terminal_statuses[sid] for sid in reversed(session_ids)
-    ]
-    assert active == 0
-    assert finished == set(session_ids)
-
-
-@pytest.mark.asyncio
-async def test_session_list_isolates_stale_detail_reconciliation_failure(seeded_store, monkeypatch):
-    native = NativeFixture()
-    service = ResearchService(native, seeded_store)
-    rows = [service.store.create("fingpt", f"陈旧运行会话 {index}") for index in range(10)]
-    for index, row in enumerate(rows):
-        row["created"] = True
-        row["status"] = "running"
-        row["updated_at"] = index
-    service.store.save()
-
-    failed_sid = rows[-1]["id"]
-    active = 0
-    started = set()
-    completed = set()
-    cancelled = set()
-
-    async def failing_detail(sid):
-        nonlocal active
-        active += 1
-        started.add(sid)
-        try:
-            if sid == failed_sid:
-                await asyncio.sleep(0.01)
-                raise RuntimeFailure("detail reconciliation failed", "detail_reconciliation_failed")
-            await asyncio.sleep(0.2)
-            completed.add(sid)
-            return {"status": "completed"}
-        except asyncio.CancelledError:
-            cancelled.add(sid)
-            raise
-        finally:
-            active -= 1
-
-    monkeypatch.setattr(service, "detail", failing_detail)
-    summaries = await service.list_sessions()
-    assert next(row for row in summaries if row["id"] == failed_sid)["history_warning"]
-    active_after_failure = active
-    completed_after_failure = set(completed)
-    await asyncio.sleep(0.3)
-
-    assert len(started) > 1
-    assert active_after_failure == 0
-    assert completed_after_failure == {row["id"] for row in rows} - {failed_sid}
-    assert active == 0
-    assert completed == completed_after_failure
-    assert cancelled == set()
-
-
-def test_session_list_isolates_slow_child_lookup_failure(api):
-    client, native, service = api
-    rows = [service.store.create("fingpt", f"研究 {index}") for index in range(20)]
-    for index, row in enumerate(rows):
-        row["created"] = True
-        row["updated_at"] = index
-    service.store.save()
-    failed_parent = rows[-1]["id"]
-    original = native.rpc
-    active = 0
-    completed = []
-
-    async def failing_rpc(method, payload):
-        nonlocal active
-        if method == "session.list":
-            return {"items": []}
-        if method == "subagent.list":
-            parent_id = payload["parentSessionId"]
-            active += 1
-            try:
-                if parent_id == failed_parent:
-                    await asyncio.sleep(0.01)
-                    raise RuntimeFailure("child lookup failed", "child_lookup_failed")
-                await asyncio.sleep(0.1)
-                completed.append(parent_id)
-                return {"entries": []}
-            finally:
-                active -= 1
-        return await original(method, payload)
-
-    native.rpc = failing_rpc
-    response = client.get("/api/research/sessions")
-    active_after_response = active
-    completed_after_response = list(completed)
-    time.sleep(0.4)
-
-    assert response.status_code == 200
-    summaries = response.json()["items"]
-    assert len(summaries) == len(rows)
-    assert next(row for row in summaries if row["id"] == failed_parent)["history_warning"]
-    assert active_after_response == 0
-    assert set(completed_after_response) == {row["id"] for row in rows} - {failed_parent}
-    assert active == 0
-    assert completed == completed_after_response
-
-
 @pytest.mark.asyncio
 async def test_model_configuration_serializes_with_session_creation(tmp_path):
     native = NativeFixture()
@@ -2297,49 +1995,6 @@ async def test_runtime_reports_docker_encrypted_storage_without_returning_key(tm
     assert "synthetic-must-not-be-returned" not in str(result)
 
 
-def test_fingpt_terminal_uses_dsh_with_all_datahub_tools(api, monkeypatch):
-    from app.research_web.datahub.task_contracts import TASKS
-
-    client, native, service = api
-    monkeypatch.setenv("RWB_ALPHADESK_QA", "1")
-    payload = {
-        "mode": "fingpt",
-        "source_scope": ["datahub", "uploads"],
-        "fingpt_terminal": True,
-        "research_mode": "quick",
-    }
-    for patch in (
-        {"mode": "claw", "research_mode": None},
-        {"source_scope": ["web", "datahub"]},
-        {"source_scope": ["uploads"]},
-    ):
-        assert client.post("/api/research/sessions", json={**payload, **patch}).status_code == 422
-    result = client.post("/api/research/sessions", json=payload)
-    assert result.status_code == 201, result.text
-    row = result.json()
-    sid = row["id"]
-    assert row["execution_engine"] == "dsh" and row["fingpt_terminal"] is True
-    assert Store(service.store.root).session(sid)["fingpt_terminal"] is True
-    assert client.get(f"/api/research/sessions/{sid}").json()["fingpt_terminal"] is True
-    admission = service.native_admission(sid, tool_name="agent_step")
-    assert admission["admitted"]
-    allowed = set(admission["visible_tools"])
-    assert set(TASKS) <= allowed
-    assert {"skill", "subagent", "research_read_knowledge", "query_external_dataset"} <= allowed
-    for excluded in ("web_search", "web_fetch", "tabbit_browser", "mcp__unregistered", "specialist_run"):
-        assert excluded not in allowed
-        assert not service.native_admission(sid, tool_name=excluded)["admitted"]
-    response = client.post(
-        f"/api/research/sessions/{sid}/messages",
-        json={"text": "核对上市公告", "tool_ids": ["search_announcements"]},
-        headers={"Idempotency-Key": "fingpt-terminal-turn"},
-    )
-    assert response.status_code == 202, response.text
-    prompts = [msg["content"][0]["text"] for method, msg in native.calls if method == "session.prompt"]
-    assert len(prompts) == 1
-    assert "FinGPT 搜索终端" in prompts[0] and "search_announcements" in prompts[0]
-
-
 def test_fingpt_locked_sources_deny_online_search_and_dataset_reuse(api, monkeypatch):
     client, _, service = api
     created = client.post(
@@ -2395,38 +2050,6 @@ def test_deep_options_survive_reload_and_require_verified_tool_model(api, monkey
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "deep_research_tools_unverified"
     assert not any(call[0] == "session.prompt" for call in native.calls)
-
-
-@pytest.mark.asyncio
-async def test_claw_history_failure_isolated_and_unknown_child_never_read(tmp_path):
-    native = NativeFixture()
-    service = ResearchService(native, Store(tmp_path))
-    service.connected = {"mux", "host"}
-    parent = await service.create("claw", "可读父对话")
-    other = await service.create("claw", "目录异常")
-    original = native.rpc
-
-    async def catalog(method, payload):
-        if method == "subagent.list":
-            assert payload.get("activityOnly") is True
-            if payload["parentSessionId"] == other["id"]:
-                raise RuntimeFailure("目录异常", "protocol_error")
-            return {
-                "entries": [
-                    {"id": "old-child", "kind": "child", "mode": "unknown", "activity": "inactive"}
-                ]
-            }
-        if method == "subagent.history":
-            raise AssertionError("未知模式不得读取子会话")
-        return await original(method, payload)
-
-    native.rpc = catalog
-    summaries = await service.list_sessions()
-    assert len(summaries) == 2
-    assert next(row for row in summaries if row["id"] == other["id"])["history_warning"]
-    detail = await service.detail(parent["id"])
-    assert detail["subagents"][0]["status"] == "unavailable"
-    assert detail["subagents"][0]["mode"] == "unknown"
 
 
 @pytest.mark.asyncio
@@ -2887,43 +2510,6 @@ async def test_native_question_answer_supersedes_earlier_trial_request(
         assert not runs
 
 
-@pytest.mark.parametrize("running", [False, True])
-def test_history_read_keeps_unknown_child_mode_without_guessing_execution(api, running):
-    client, native, _ = api
-    sid = client.post("/api/research/sessions", json={"mode": "fingpt"}).json()["id"]
-    original = native.rpc
-
-    async def historical(method, payload):
-        if method == "subagent.list":
-            if payload.get("activityOnly") is not True:
-                raise RuntimeFailure("原生子会话状态未知", "protocol_error")
-            return {
-                "entries": [
-                    {
-                        "id": "historical-child",
-                        "kind": "child",
-                        "mode": "unknown",
-                        "activity": "running" if running else "inactive",
-                    }
-                ]
-            }
-        if method == "subagent.history":
-            pytest.fail("unknown mode must never be guessed to open child history")
-        return await original(method, payload)
-
-    native.rpc = historical
-    listing = client.get("/api/research/sessions")
-    assert listing.status_code == 200, listing.text
-    row = next(row for row in listing.json()["items"] if row["id"] == sid)
-    assert (row["status"] == "running") is running
-    detail = client.get(f"/api/research/sessions/{sid}")
-    assert detail.status_code == 200, detail.text
-    assert detail.json()["can_cancel"] is running
-    child = detail.json()["subagents"][0]
-    assert child["status"] == ("running" if running else "unavailable")
-    assert "模式未知" in child["error"]
-
-
 @pytest.mark.asyncio
 async def test_legacy_automation_detail_keeps_existing_context_contract(tmp_path):
     service = ResearchService(NativeFixture(), Store(tmp_path))
@@ -2969,34 +2555,6 @@ def test_named_human_trial_prompt_directs_run_without_repeated_confirmation(api)
     assert "需要澄清或邀请试跑就直接调用 ask_user_question" in prompt
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["claw", "fingpt"])
-async def test_pending_native_question_overrides_running_summary_without_opening_session(
-    tmp_path, mode
-):
-    native = NativeFixture()
-    service = ResearchService(native, Store(tmp_path))
-    first = await service.create(mode, "等待回答")
-    other = await service.create(mode, "正在执行")
-    native.running.update([first["id"], other["id"]])
-    service.questions["native-question"] = {
-        "sessionId": "native-child",
-        "ownerSessionId": first["id"],
-        "questions": [{"id": "parameter", "question": "研究参数？", "options": []}],
-    }
-    rows = {row["id"]: row for row in await service.list_sessions()}
-    assert rows[first["id"]]["status"] == "waiting_input"
-    assert rows[other["id"]]["status"] == "running"
-    service.connected = {"host", "mux"}
-    detail = await service.detail(first["id"])
-    assert detail["status"] == "waiting_input"
-    assert detail["questions"][0]["items"][0]["id"] == "parameter"
-    assert detail["can_cancel"] is True
-    service.questions.clear()
-    rows = {row["id"]: row for row in await service.list_sessions()}
-    assert rows[first["id"]]["status"] == "running"
-
-
 def test_bot_native_session_rejects_public_followup(api):
     client, _native, service = api
     sid = client.post("/api/research/sessions", json={"mode": "claw"}).json()["id"]
@@ -3028,11 +2586,17 @@ def test_bot_mutations_require_explicit_action_and_owned_runtime(api):
     assert service.automations.list(research_bot=True)["items"] == []
 
 
-def test_data_only_and_mcp_contexts_are_hidden_without_hiding_financial_tasks(api):
+def test_data_only_and_mcp_contexts_are_hidden_and_legacy_sessions_purged(api):
     client, _, service = api
-    claw = service.store.create("claw", "Claw business task")
-    financial = service.store.create("fingpt", "Scoped financial research")
+    claw = service.store.create("claw", "Claw legacy task")
+    financial = service.store.create("fingpt", "Legacy alphadesk research")
     financial["execution_engine"] = "alphadesk"
+    external = service.fingpt_harness.create_session(
+        harness_id="builtin-codex",
+        model="gpt-5.4",
+        mode="quick",
+        title="External harness session",
+    )
     retained = service.store.create("fingpt", "Retained data")
     retained["data_only"] = True
     mcp = service.store.create("fingpt", "MCP data context")
@@ -3040,104 +2604,13 @@ def test_data_only_and_mcp_contexts_are_hidden_without_hiding_financial_tasks(ap
     service.store.save()
     response = client.get("/api/research/sessions")
     assert response.status_code == 200
-    assert {row["id"] for row in response.json()["items"]} == {claw["id"], financial["id"]}
-
-
-def test_fingpt_desk_bff_uses_real_worker_and_datahub_library(api, monkeypatch):
-    """Keep the mounted app, Node worker, DataHub and snapshots real. Supply test model frames."""
-    import json
-
-    from app.research_web import qa_model
-
-    client, native, service = api
-    seen = []
-    monkeypatch.delenv("RWB_ALPHADESK_QA", raising=False)
-
-    async def connection(_service, _row):
-        return "offline", "test", None, "test"
-
-    async def stream(_client, _connection, params, emit):
-        seen.append(params)
-        system = params["messages"][0]["content"]
-        if "调度官" in system:
-            return {
-                "content": json.dumps({
-                    "title":"离线样例",
-                    "sub_questions":[{"question":f"问题{i}", "tools":[]} for i in range(3)]
-                }),
-                "toolCalls":[],
-            }
-        if "复核员" in system:
-            return {"content":'{"sufficient":true,"gaps":[]}',"toolCalls":[]}
-        if "一个子问题" in system:
-            if params.get("phase")=="note" and "当前子问题：问题1" in str(params["messages"]):
-                import httpx
-                raise httpx.ReadTimeout("offline phase test")
-            return {"content":"这是核对后的测试笔记。","toolCalls":[]}
-        if "制定写作计划" in system:
-            return {"content":'{"sections":[{"title":"核心观点"}]}',"toolCalls":[]}
-        if "快速问答" in system:
-            assert "annualizedVolatility" in str(params["messages"])
-            assert not params.get("tools")
-        text="# 本轮结论\n\n## 一、核心观点\n\n可读的正文。"
-        await emit(text)
-        return {"content":text,"toolCalls":[]}
-
-    monkeypatch.setattr(qa_model,"connection",connection)
-    monkeypatch.setattr(qa_model,"stream_model",stream)
-    created = client.post("/api/research/sessions",json={
-        "mode":"fingpt","source_scope":["datahub","uploads"],"fingpt_terminal":True,
-        "fingpt_engine":"alphadesk","title":"测试研究",
-    })
-    assert created.status_code==201,created.text
-    sid=created.json()["id"]
-    assert created.json()["execution_engine"]=="alphadesk"
-    path=f"/api/research/sessions/{sid}"
-    for i, mode in enumerate(("quick","deep","agent")):
-        payload={"text":f"离线分析第{i+1}轮","research_mode":mode}
-        if i==0:
-            payload["desk_skill"]={"id":"portfolio-check","arguments":{"returns":[0.1,-0.02,0.01],"periods":252}}
-        headers={"Idempotency-Key":f"desk-smoke-{mode}"}
-        response=client.post(path+"/messages",json=payload,headers=headers)
-        assert response.status_code==202,response.text
-        for _ in range(120):
-            detail=client.get(path).json()
-            if detail.get("status")!="running":
-                break
-            time.sleep(.05)
-        assert detail["status"]=="completed",str(detail.get("qa_events",[])[-2:])[:300]
-        assert detail["messages"][-1]["text"].endswith("可读的正文。")
-        assert len(detail["messages"])==2*(i+1)
-        assert detail["delivery"]["status"]=="not_required"
-        if i==0:
-            assert any(e["data"].get("id")=="calculation" for e in detail["qa_events"])
-            assert "annualizedVolatility" in str(seen[-1])
-        if i==1:
-            assert any(e["data"].get("id")=="report_writing_plan" for e in detail["qa_events"])
-        if i==2:
-            assert [e["data"].get("id") for e in detail["qa_events"]].count("work_note")==3
-            assert [e["data"].get("id") for e in detail["qa_events"]].count("phase_gap")==2
-            assert "未形成完整笔记" in str(seen[-1])
-            artifact_names = {
-                e["data"]["content"]["name"]
-                for e in detail["qa_events"] if e["data"].get("id")=="file_op"
-            }
-            assert {"研究笔记-1.md","研究笔记-2.md","研究笔记-3.md","最终报告.md","todo-3.md"}<=artifact_names
-            archive = service.store.directory(sid) / ".control"
-            files = list(archive.glob("FinGPT-*/最终报告.md"))
-            assert len(files)==1 and files[0].read_text().endswith("可读的正文。")
-            assert (files[0].parent/"todo-3.md").read_text().count("[x]")==3
-            assert not any(item["name"] in artifact_names for item in detail["files"])
-        count=len(seen)
-        assert client.post(path+"/messages",json=payload,headers=headers).status_code==202
-        assert len(seen)==count
-    assert not any(m=="session.prompt" for m,_ in native.calls)
-    service.qa.cache.clear()
-    assert len(client.get(path).json()["messages"])==6
-    assert client.delete(path).status_code==200
-    assert client.get(path).status_code==410
-    assert client.post(path+"/restore",json={}).status_code==200
-    assert client.get(path).json()["execution_engine"]=="alphadesk"
+    assert response.json()["items"] == []
+    # Legacy built-in rows are purged, while external harness & data/MCP rows are preserved
+    assert claw["id"] not in service.store.data["sessions"]
+    assert financial["id"] not in service.store.data["sessions"]
+    assert external["id"] in service.store.data["sessions"]
+    assert retained["id"] in service.store.data["sessions"]
+    assert mcp["id"] in service.store.data["sessions"]
 
 
 def test_fingpt_private_preview_keeps_supplement_local(tmp_path, monkeypatch):
@@ -3165,101 +2638,3 @@ def test_fingpt_private_preview_keeps_supplement_local(tmp_path, monkeypatch):
         monkeypatch.delenv("RWB_DEV_PREVIEW")
         assert not allowed(client, local)
     assert not local_research_allowed()
-
-
-def test_fingpt_agent_reaches_real_datahub_and_completes_a_continued_report(api, monkeypatch):
-    """Exercise session to worker, SSE parser, DataHub and files with two offline upstreams."""
-    import json
-
-    import httpx
-
-    from app.research_web import qa_model
-
-    client, _, service = api
-    sources_seen = []
-    phases = []
-
-    def data_transport(req):
-        assert req.url.host == "www.cls.cn"
-        sources_seen.append(req.url.params["name"])
-        return httpx.Response(200, json={
-            "errno": 0, "data": {"roll_data": [
-                {"id": 12, "ctime": 1788326831, "title": "离线样本一", "content": "测试行业第一条记录"},
-                {"id": 13, "ctime": 1788326832, "content": "测试行业第二条记录"},
-            ]},
-        })
-
-    def response(delta, reason="stop"):
-        payload = {"choices": [{"delta": delta, "finish_reason": reason}]}
-        return httpx.Response(200, text="data: " + json.dumps(payload) + "\n\ndata: [DONE]\n\n")
-
-    def model_transport(req):
-        body = json.loads(req.content)
-        messages = body["messages"]
-        system = messages[0]["content"]
-        if "调度官" in system:
-            phases.append("plan")
-            return response({"content": json.dumps({"title":"测试行业",
-                "sub_questions":[{"question": q, "tools":["get_financial_news"]} for q in ("资料检索","口径","风险")]})})
-        if "一个子问题" in system:
-            if any(m["role"] == "tool" for m in messages):
-                rows = json.loads(next(m["content"] for m in messages if m["role"]=="tool"))
-                assert [x["row_offset"] for x in rows["来源"]] == [0, 1]
-                phases.append("evidence")
-                return response({"content": "第二条快讯为工作笔记提供依据 [S2]。"})
-            if "当前子问题：资料检索" in str(messages):
-                phases.append("lookup")
-                return response({"tool_calls": [{
-                    "type": "function", "index": 0, "id": "call_1",
-                    "function": {"name": "get_financial_news", "arguments": json.dumps({"limit": 2})},
-                }]}, "tool_calls")
-            return response({"content":"按本轮条件保留缺口。"})
-        if "复核员" in system:
-            phases.append("review")
-            return response({"content": '{"sufficient":true}'})
-        assert "[S2]" in str(messages)
-        assert not body.get("tools")
-        if "上一段报告" in messages[-1]["content"]:
-            phases.append("continuation")
-            return response({"content":"\n\n## 二、风险因素提示\n样本有限。\n\n## 三、来源\n- [S2] 对应第二条快讯。"})
-        phases.append("report")
-        return response({"content":"<think>hidden-fixture</think># 测试研究报告\n\n## 一、核心观点\n核对了第二条资料 [S2]。"},"length")
-
-    async def model_connection(*_):
-        return "https://model.example.test/chat/completions", "fixture", None, "openai-compatible"
-
-    service.datahub.transport = httpx.MockTransport(data_transport)
-    monkeypatch.setattr(qa_model, "connection", model_connection)
-    monkeypatch.setattr(qa_model, "model_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(model_transport)))
-    created = client.post("/api/research/sessions", json={
-        "mode":"fingpt", "research_mode":"agent", "source_scope":["datahub","uploads"],
-        "fingpt_terminal":True, "fingpt_engine":"alphadesk",
-    })
-    assert created.status_code == 201
-    sid = created.json()["id"]
-    path = f"/api/research/sessions/{sid}"
-    res = client.post(path+"/messages", json={"text":"AI应用的前景如何", "research_mode":"agent"},
-                      headers={"Idempotency-Key":"agent-document-check"})
-    assert res.status_code == 202
-    for _ in range(120):
-        detail = client.get(path).json()
-        if detail["status"] != "running":
-            break
-        time.sleep(0.05)
-    assert detail["status"] == "completed", (phases, detail.get("qa_events", [])[-2:])
-    assert phases == ["plan","lookup","evidence","review","report","continuation"]
-    assert sources_seen == ["telegraphList"]
-    assert "hidden-fixture" not in json.dumps(detail)
-    refs = next(e["data"]["content"] for e in detail["qa_events"] if e["event"]=="answer_source")
-    assert [row["id"] for row in refs] == ["S1", "S2"]
-    assert refs[1]["title"] == "测试行业第二条记录"
-    assert refs[1]["url"] == "https://www.cls.cn/detail/13"
-    dataset = refs[1]["evidence_id"].removeprefix("dataset:")
-    snapshot = client.get(f"{path}/datasets/{dataset}/rows?offset=1&limit=1").json()
-    assert snapshot["items"][0]["content"] == refs[1]["title"]
-    answer = detail["messages"][-1]["text"]
-    assert answer.startswith("# 测试研究报告") and answer.endswith("对应第二条快讯。")
-    archive = service.store.directory(sid) / ".control"
-    report, = archive.glob("FinGPT-*/最终报告.md")
-    assert report.read_text() == answer
-    assert len(list(report.parent.glob("研究笔记-*.md"))) == 3

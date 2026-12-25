@@ -293,7 +293,6 @@ async def test_tracking_refreshes_approved_event_after_it_leaves_discovery_ranki
 @pytest.mark.asyncio
 async def test_prepared_request_public_projection_survives_host_rebuild_without_new_identity(setup):
     research, service, _ = setup
-    research.client.lose_create = "present"
     body = await request(service)
     first = await service.prepare(body)
     rebuilt = DiscoveryService(research, reader=service.reader)
@@ -308,11 +307,14 @@ async def test_prepared_request_public_projection_survives_host_rebuild_without_
         "target_mode",
         "question",
     }
-    assert recovered["state"] == "session_configuration_required"
+    assert recovered["state"] == "snapshot_ready"
     assert recovered["session_id"] == first["session_id"]
     assert recovered["context_sha256"] == first["context_sha256"]
+    row = research.store.session(first["session_id"])
+    assert row["session_family"] == "external_harness"
+    assert row["execution_engine"] == "external_harness"
     assert await rebuilt.prepare(Prepare.model_validate(recovered["prepare_request"]))
-    assert sum(method == "session.create" for method, _ in research.client.calls) == 1
+    assert research.client.calls == []
 
 
 @pytest.mark.asyncio
@@ -442,7 +444,7 @@ async def test_private_tracking_refresh_does_not_replace_home_feed_or_invent_old
     recovered = await service.get_handoff(prepared["handoff_id"])
     assert "prepare_request" not in recovered
     assert recovered["session_id"] == prepared["session_id"]
-    assert sum(method == "session.create" for method, _ in research.client.calls) == 1
+    assert research.client.calls == []
 
 
 @pytest.mark.asyncio
@@ -554,37 +556,39 @@ async def test_duplicate_prepare_uses_same_identity_and_different_body_conflicts
     with pytest.raises(DiscoveryError) as error:
         await service.prepare(body.model_copy(update={"question": "另一问题"}))
     assert error.value.code == "discovery_request_conflict"
-    assert len([method for method, _ in research.client.calls if method == "session.create"]) == 1
+    assert research.client.calls == []
     assert len([path for path, _ in state["calls"] if "/events/" in path]) == 1
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("lost", ["absent", "present"])
-async def test_lost_creation_receipt_never_recreates_and_get_only_observes(setup, lost):
+async def test_external_harness_handoff_get_only_observes_and_executes_without_dsh_rpc(setup):
     research, service, _ = setup
-    research.client.lose_create = lost
     prepared = await service.prepare(await request(service))
-    assert prepared["state"] == "session_outcome_unknown"
-    before = len(research.client.calls)
+    assert prepared["state"] == "snapshot_ready"
+    row = research.store.session(prepared["session_id"])
+    assert row["session_family"] == "external_harness"
+    assert row["execution_engine"] == "external_harness"
     result = await service.get_handoff(prepared["handoff_id"])
-    assert result["state"] == (
-        "session_outcome_unknown" if lost == "absent" else "session_configuration_required"
-    )
-    assert [method for method, _ in research.client.calls[before:]] == ["session.list"]
+    assert result["state"] == "snapshot_ready"
+    assert research.client.calls == []
     await service.execute(prepared["handoff_id"], str(uuid4()))
-    assert len([method for method, _ in research.client.calls if method == "session.create"]) == 1
-    assert len(research.send_calls) == (0 if lost == "absent" else 1)
+    assert research.client.calls == []
+    assert len(research.send_calls) == 1
 
 
 @pytest.mark.asyncio
-async def test_foreign_native_cwd_and_mutated_context_fail_closed(setup):
+async def test_foreign_origin_and_mutated_context_fail_closed(setup):
     research, service, _ = setup
-    research.client.lose_create = "present"
     prepared = await service.prepare(await request(service))
-    research.client.native[prepared["session_id"]]["cwd"] = "/somewhere/else"
+    row = research.store.session(prepared["session_id"])
+    row["discovery_origin"] = {"handoff_id": "foreign", "selection_sha256": "bad"}
     with pytest.raises(DiscoveryError) as error:
         await service.get_handoff(prepared["handoff_id"])
     assert error.value.code == "discovery_session_foreign"
+    row["discovery_origin"] = {
+        "handoff_id": prepared["handoff_id"],
+        "selection_sha256": service._record(prepared["handoff_id"])["selection_sha256"],
+    }
     path = research.store.directory(prepared["session_id"]) / "inputs/discovery-context.json"
     path.write_text("{}")
     with pytest.raises(DiscoveryError) as error:
@@ -710,20 +714,17 @@ async def test_execute_passes_only_host_bound_approved_tools(setup):
 
 
 @pytest.mark.asyncio
-async def test_read_only_native_list_outage_recovers_existing_ready_identity(setup, monkeypatch):
+async def test_read_only_handoff_get_succeeds_even_when_legacy_rpc_unavailable(setup, monkeypatch):
     research, service, _ = setup
     prepared = await service.prepare(await request(service))
-    original = research.client.rpc
 
     async def unavailable(method, params):
         raise RuntimeFailure("fixture list timeout")
 
     monkeypatch.setattr(research.client, "rpc", unavailable)
-    assert (await service.get_handoff(prepared["handoff_id"]))["state"] == "session_outcome_unknown"
-    monkeypatch.setattr(research.client, "rpc", original)
     recovered = await service.get_handoff(prepared["handoff_id"])
     assert recovered["state"] == "snapshot_ready" and "code" not in recovered
-    assert len([method for method, _ in research.client.calls if method == "session.create"]) == 1
+    assert research.client.calls == []
 
 
 @pytest.fixture

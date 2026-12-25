@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 from typing import Any, Literal
 
@@ -62,12 +61,6 @@ class HarnessAccessDenied(HarnessRegistryError):
         status: int = 403,
     ) -> None:
         super().__init__(message, code, status)
-
-
-def is_legacy_engines_enabled() -> bool:
-    """Return False when RWB_FINGPT_LEGACY_ENGINES_ENABLED explicitly disables legacy built-in engines."""
-    raw = os.environ.get("RWB_FINGPT_LEGACY_ENGINES_ENABLED", "true").strip().lower()
-    return raw not in {"0", "false", "no", "off"}
 
 
 def is_fingpt_excluded(

@@ -39,7 +39,7 @@ from .automation.routes import router as automation_router
 from .capabilities.models import CapabilityError
 from .capabilities.routes import router as capabilities_router
 from .claw_routes import router as claw_router
-from .client import DSHClient, ExternalExecutionClient, RuntimeFailure
+from .client import ExternalExecutionClient, ExternalHarnessRuntimeClient, RuntimeFailure
 from .credential_backend import default_credential_backend
 from .datahub.external_sources import dev_local_request
 from .datahub.routes import router as datahub_router
@@ -500,14 +500,10 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     async def lifespan(app):
         setup_logging()
         active = service or ResearchService(
-            (
-                ExternalExecutionClient()
-                if service_only
-                else DSHClient(os.environ.get("RESEARCH_RUNTIME_URL", "http://127.0.0.1:3081"))
-            ),
+            ExternalExecutionClient() if service_only else ExternalHarnessRuntimeClient(),
             Store(ROOT),
-            owned=False,
-            expected_cwd=ROOT / "runtime" / "work",
+            owned=not service_only,
+            expected_cwd=None,
             auto_probe_on_start=not tenant_mode_enabled(),
         )
         app.state.research = active
@@ -522,7 +518,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
         await active.start()
         log.info(
             "research_web_started",
-            engine="external" if getattr(active, "service_only", False) else "dsh",
+            engine="external" if getattr(active, "service_only", False) else "external_harness",
             legacy_services=False,
             web_access=access["mode"],
         )
@@ -710,17 +706,6 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             )
 
         async def dispatch():
-            from .qa_execution import retired
-
-            match = re.match(r"/api/research/sessions/([a-f0-9-]{36})(?:/|$)", request.url.path)
-            if match:
-                active = request.app.state.research
-                row = active.store.data["sessions"].get(match[1])
-                if row and retired(active, row):
-                    return JSONResponse(
-                        {"error": {"code": "fingpt_retired", "message": "旧 FinGPT 会话已退役"}},
-                        status_code=410,
-                    )
             if service_only and not _service_only_route_allowed(request.method, request.url.path):
                 log.warning("embedded_research_route_denied", method=request.method)
                 return JSONResponse(
@@ -881,8 +866,6 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
 
     @app.get("/api/research/resident")
     async def resident_status(request: Request):
-        from .qa_execution import enabled as alphadesk_qa_enabled
-
         research = getattr(request.app.state, "research", None)
         data_root = getattr(getattr(research, "store", None), "root", None)
         if data_root is None and "RESEARCH_DATA_HOME" in os.environ:
@@ -928,13 +911,6 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
                     revision = out
             except (OSError, subprocess.SubprocessError):
                 pass
-        qa_enabled = research is not None and alphadesk_qa_enabled(research)
-        if research is not None and setting and not qa_enabled:
-            service_cfg = _read_private_json_dict(Path(setting) / "service.json")
-            if service_cfg.get("alphadesk_qa") is True and not getattr(
-                research, "service_only", False
-            ):
-                qa_enabled = True
         active = None
         activity = None
         if research is not None:
@@ -1052,7 +1028,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
                 (
                     "research_tasks",
                     lambda: any(research.running.values())
-                    or (qa_enabled and bool(research.qa.tasks)),
+                    or bool(getattr(research.fingpt_harness, "_active_turns", None)),
                 ),
                 ("approvals", lambda: bool(research.approvals)),
                 ("questions", lambda: bool(research.questions)),
@@ -1145,8 +1121,6 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             ),
             "active": active,
         }
-        if setting and qa_enabled:
-            result["alphadesk_qa"] = True
         if activity is not None:
             result["activity_witness"] = activity
             if (
@@ -1785,17 +1759,6 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
         app.mount(
             "/frameworks-embed", StaticFiles(directory=EMBEDS, html=True), name="frameworks-embed"
         )
-
-    from .qa_assets import qa_assets_root
-
-    qa_root = qa_assets_root(UI.parent)
-    if qa_root:
-        app.mount("/static/qa-dist", StaticFiles(directory=qa_root), name="qa-static")
-    else:
-
-        @app.get("/static/qa-dist/{name:path}")
-        async def unavailable_qa_asset(name: str):
-            return JSONResponse({"error": {"code": "qa_assets_unavailable"}}, status_code=503)
 
     from . import shell_assets
 

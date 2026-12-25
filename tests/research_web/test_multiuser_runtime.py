@@ -144,7 +144,7 @@ async def test_fake_children_own_listener_ports_until_stopped(tmp_path, fake_pro
     try:
         await pool.backend_for(user)
         ports = [int(child.command[child.command.index("--port") + 1]) for child in fake_processes]
-        assert len(ports) == 2 and len(set(ports)) == 2
+        assert len(ports) == 1
         for port in ports:
             with socket.socket() as contender, pytest.raises(OSError):
                 contender.bind(("127.0.0.1", port))
@@ -199,7 +199,6 @@ def fake_processes(monkeypatch):
         child.code = 0
 
     monkeypatch.setattr(runtime.subprocess, "Popen", spawn)
-    monkeypatch.setattr(runtime.RuntimePool, "_wait_runtime", ready)
     monkeypatch.setattr(runtime.RuntimePool, "_wait_backend", ready)
     monkeypatch.setattr(runtime.RuntimePool, "_stop_child", staticmethod(stop))
     try:
@@ -246,7 +245,7 @@ async def test_two_users_isolate_processes_secrets_paths_capacity(
         with pytest.raises(runtime.RuntimeErrorSafe) as full:
             await pool.backend_for(str(uuid4()))
         assert full.value.code == "runtime_capacity_exceeded" and full.value.status == 503
-        assert len(fake_processes) == 4
+        assert len(fake_processes) == 2
         for child in fake_processes:
             env = child.kwargs["env"]
             assert "OPENAI_API_KEY" not in env and "RESEARCH_WEB_PRIVATE_ORIGIN" not in env
@@ -267,8 +266,8 @@ async def test_two_users_isolate_processes_secrets_paths_capacity(
             "never-inherit" not in item.read_text() for item in (tmp_path / "server/logs").iterdir()
         )
         await pool.stop(first)
-        assert all(child.code == 0 for child in fake_processes[:2])
-        assert all(child.code is None for child in fake_processes[2:])
+        assert fake_processes[0].code == 0
+        assert fake_processes[1].code is None
     finally:
         await pool.close()
 
@@ -327,7 +326,7 @@ async def test_discovery_restore_only_registered_consented_owners_and_defers_cap
         assert users[3] not in pool.discovery_restoration
         assert pool.discovery_restoration[users[2]]["status"] == "deferred_capacity"
         assert result["items"][-1]["code"] == "runtime_capacity_exceeded"
-        assert len(fake_processes) == 4
+        assert len(fake_processes) == 2
     finally:
         await pool.close()
 
@@ -392,97 +391,8 @@ async def test_start_failure_cleans_only_created_children_and_can_retry(
     try:
         with pytest.raises(runtime.RuntimeErrorSafe, match="runtime_start_failed"):
             await pool.backend_for(uid)
-        assert len(fake_processes) == 2 and all(child.code == 0 for child in fake_processes)
+        assert len(fake_processes) == 1 and all(child.code == 0 for child in fake_processes)
         assert not (pool.config.root / "users" / uid / "state/owner.json").exists()
-    finally:
-        await pool.close()
-
-
-_real_runtime_wait = runtime.RuntimePool._wait_runtime
-
-
-@pytest.mark.asyncio
-async def test_failed_start_cleanup_isolated(tmp_path, fake_processes, monkeypatch):
-    from dataclasses import replace
-
-    pool = runtime.RuntimePool(
-        replace(
-            config(tmp_path), max_instances=1, idle_timeout_seconds=1, evict_lru_on_capacity=True
-        )
-    )
-    uid = str(uuid4())
-    state = pool.config.root / "users" / uid / "state"
-    failed = []
-    diagnostics = []
-    monkeypatch.setattr(runtime.log, "warning", lambda event, **kw: diagnostics.append(kw))
-
-    async def mismatch(entry, *args):
-        failed.append(entry)
-        runtime._create_private(state / "auth.json", b'{"pid":-1}')
-        await _real_runtime_wait(pool, entry, *args)
-
-    monkeypatch.setattr(pool, "_wait_runtime", mismatch)
-    with pytest.raises(runtime.RuntimeErrorSafe, match="runtime_auth_identity_invalid"):
-        await pool.backend_for(uid)
-    owner = (state / "owner.json").read_bytes()
-    assert fake_processes[0].code == 0
-    assert diagnostics == [
-        {
-            "fields": ["authority", "cwd", "source_commit", "pid"],
-            "publication": "changed_since_spawn",
-        }
-    ]
-    for acquire in (pool.backend_for, pool.backend_for_readonly, pool.hibernate_user):
-        with pytest.raises(runtime.RuntimeErrorSafe, match="runtime_start_cleanup_pending"):
-            await acquire(uid)
-    assert not pool.verify_tenant_key(uid, failed[0].backend.key)
-    assert pool.runtime_snapshots()[uid]["runtime_status"] == "cleanup_pending"
-    failed[0].last_activity_mono -= 10
-    assert await pool.sweep_idle() == []
-    with pytest.raises(runtime.RuntimeErrorSafe, match="runtime_capacity_exceeded"):
-        await pool.backend_for(str(uuid4()))
-    with pytest.raises(runtime.RuntimeErrorSafe, match="runtime_shutdown_incomplete"):
-        await pool.close()
-    assert len(fake_processes) == 1
-    assert (state / "owner.json").read_bytes() == owner
-    assert (state / "auth.json").read_bytes() == b'{"pid":-1}'
-    with pytest.raises(runtime.RuntimeErrorSafe, match="runtime_pool_locked"):
-        runtime.RuntimePool(pool.config)
-    # A successful retry uses the original owned stop path, never a new backend.
-    (state / "auth.json").unlink()
-    await pool.close()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("publication", ["preexisting_unchanged", "changed_during_read", "unknown"])
-async def test_auth_mismatch_reports_only_field_names(tmp_path, monkeypatch, publication):
-    pool = runtime.RuntimePool(config(tmp_path))
-    entry = runtime._Instance(str(uuid4()), tmp_path, runtime.Backend("unused", ""), [Child(())])
-    entry.auth_before_spawn = (1, 2, 3)
-    stamps = iter(
-        [
-            (1, 2, 3),
-            {"preexisting_unchanged": (1, 2, 3), "changed_during_read": (4, 5, 6), "unknown": None}[
-                publication
-            ],
-        ]
-    )
-    monkeypatch.setattr(runtime, "_auth_stamp", lambda path: next(stamps))
-    diagnostics = []
-    monkeypatch.setattr(runtime.log, "warning", lambda event, **kw: diagnostics.append(kw))
-    fresh = {
-        "pid": entry.children[0].pid,
-        "authority": "127.0.0.1:12345",
-        "cwd": str(tmp_path / "runtime/work"),
-        "source_commit": runtime.PINNED_DSH_COMMIT,
-    }
-    records = [dict(fresh, pid=-1), fresh]
-    monkeypatch.setattr(runtime, "read_runtime_auth_record", lambda path: records.pop(0))
-    try:
-        with pytest.raises(runtime.RuntimeErrorSafe, match="runtime_auth_identity_invalid"):
-            await pool._wait_runtime(entry, 12345, tmp_path, runtime.time.monotonic() + 2)
-        assert records == [fresh]
-        assert diagnostics == [{"fields": ["pid"], "publication": publication}]
     finally:
         await pool.close()
 
@@ -521,7 +431,7 @@ async def test_cancelled_start_blocks_key_during_cleanup_and_can_retry(
         await startup
     with pytest.raises(runtime.RuntimeErrorSafe, match="runtime_start_cleanup_pending"):
         await pool.backend_for(uid)
-    assert len(fake_processes) == 2
+    assert len(fake_processes) == 1
     monkeypatch.setattr(pool, "_stop_child", original_stop)
     monkeypatch.setattr(pool, "_wait_backend", original_wait)
     try:
@@ -727,7 +637,7 @@ async def test_cancelled_start_retires_created_children(tmp_path, fake_processes
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert len(fake_processes) == 2 and all(child.code == 0 for child in fake_processes)
+    assert len(fake_processes) == 1 and all(child.code == 0 for child in fake_processes)
     assert not pool._instances
     await pool.close()
 
@@ -762,70 +672,6 @@ async def test_failed_stop_preserves_owner_and_lock_for_retry(
         runtime.RuntimePool(pool.config)
     monkeypatch.setattr(pool, "_stop_child", original)
     await pool.close()
-
-
-def test_tenant_launcher_forces_private_home_and_disables_host_plugins(tmp_path, monkeypatch):
-    from app.research_web import launch_runtime
-
-    source = tmp_path / "source"
-    (source / "apps/cli/lib").mkdir(parents=True)
-    (source / "apps/cli/lib/bin.js").write_text("// fixture")
-    data = tmp_path / "data"
-    monkeypatch.setenv("RWB_TENANT_MODE", "1")
-    monkeypatch.setenv("RESEARCH_MCP_RUNTIME_ENABLED", "1")
-    monkeypatch.setattr(
-        launch_runtime.subprocess, "check_output", lambda *_a, **_k: launch_runtime.PINNED_COMMIT
-    )
-    _, env, _ = launch_runtime.prepare(source, data, "/node", 13081)
-    overlay = (data / "runtime/overlay.yml").read_text()
-    assert env["HOME"] == str(data / "runtime/home")
-    assert "tenantMode: true" in overlay and "tabbitBrowserEnabled: false" in overlay
-    assert "tabbitWebFetchEnabled: false" in overlay
-    assert launch_runtime.load_mcp_runtime_bindings(data) == []
-
-
-@pytest.mark.asyncio
-async def test_owned_bootstrap_auth_exchange_replaces_token_without_logging(tmp_path):
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *_):
-            pass
-
-        def do_GET(self):
-            self.send_response(303 if self.path == "/?token=" + "t" * 43 else 403)
-            self.send_header("Set-Cookie", "dsh-auth-fixture=secret; HttpOnly")
-            self.end_headers()
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    pool = runtime.RuntimePool(config(tmp_path))
-    try:
-        state = pool.config.root / "state"
-        state.mkdir(mode=0o700)
-        root = pool.config.root / "data"
-        child = Child(("fixture",))
-        port = server.server_address[1]
-        record = {
-            "authority": f"127.0.0.1:{port}",
-            "cwd": str(root / "runtime/work"),
-            "source_commit": runtime.PINNED_DSH_COMMIT,
-            "pid": child.pid,
-            "version": "fixture",
-            "bootstrap_token": "t" * 43,
-        }
-        runtime._create_private(state / "auth.json", json.dumps(record).encode())
-        entry = runtime._Instance(
-            str(uuid4()), state, runtime.Backend("http://unused", "g" * 43), [child]
-        )
-        await pool._wait_runtime(entry, port, root, runtime.time.monotonic() + 3)
-        final = json.loads((state / "auth.json").read_text())
-        assert final["cookie"] == "dsh-auth-fixture=secret" and "bootstrap_token" not in final
-        assert (state / "auth.json").stat().st_mode & 0o777 == 0o600
-    finally:
-        await pool.close()
-        server.shutdown()
-        thread.join(2)
-        server.server_close()
 
 
 @pytest.mark.asyncio
