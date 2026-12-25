@@ -6507,6 +6507,246 @@ Functions:
 - `fetch_index_data`
 
 
+## `app/research_web/datahub/governance/__init__.py`
+
+Module docstring:
+> DataHub governance package: storage licensing (R4.2), data dictionary & L0-L5 maturity (R14), semantic master-data & calendars & NL disclosure (R15), and 10-D quality & gap reconciliation (R6.2/R18).
+
+Imports:
+- `__future__`
+- `data_dictionary`
+- `pathlib`
+- `quality_engine`
+- `semantic_master`
+- `storage_license`
+
+Classes:
+- `GovernanceFacade`
+  - Unified lazy-initialized facade bundling all DataHub governance engines.
+  - methods: __init__
+
+
+## `app/research_web/datahub/governance/data_dictionary.py`
+
+Module docstring:
+> Global Standard Data Dictionary and L0-L5 Source Maturity State Machine (R14).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `json`
+- `pathlib`
+- `sqlite3`
+- `typing`
+
+Classes:
+- `DataDictionaryError`
+  - Raised when a dictionary lookup or registration violates contract rules.
+  - methods: __init__
+- `MaturityTransitionError`
+  - Raised when an L0-L5 maturity transition fails gate or ordering checks.
+  - methods: __init__
+- `DictionaryField`
+  - Canonical field specification in the global Standard Data Dictionary.
+  - methods: __post_init__, to_dict
+- `StandardDataDictionary`
+  - Global Standard Data Dictionary supporting domain-specific extensions.
+  - methods: __init__, get, require, list_fields, register_extension, lookup_alias
+- `MaturityRecord`
+  - Persisted maturity state for a single (source_id, capability_id) pair.
+  - methods: to_dict
+- `SourceMaturityStateMachine`
+  - L0 -> L1 -> L2 -> L3 -> L4 -> L5 source capability maturity state machine (lazy SQLite).
+  - methods: __init__, _ensure_schema, _row_to_record, get_state, list_states, _save, _validate_gate_prerequisites, transition
+
+
+## `app/research_web/datahub/governance/quality_engine.py`
+
+Module docstring:
+> 10-Dimension Scenario Quality Scorer, Anomaly vs Error Classifier & Full-Universe Gap Reconciliation Engine (R6.2 & R18).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `math`
+- `semantic_master`
+- `typing`
+
+Classes:
+- `QualityGovernanceError`
+  - Raised on invalid quality scoring, classification, or gap reconciliation inputs.
+  - methods: __init__
+- `ScenarioPreset`
+- `ScenarioQualityScorer`
+  - 10-dimension weighted scenario quality scorer enforcing hard gates & unverified separation.
+  - methods: score
+- `BarObservation`
+  - Single OHLCV market bar observation for anomaly-vs-error separation.
+- `AnomalyErrorClassifier`
+  - Separates genuine extreme market anomalies from structural/impossible data errors.
+  - methods: classify_bar
+- `UniverseMember`
+- `GapItem`
+  - methods: to_dict
+- `GapReconciliationEngine`
+  - Detects & reconciles full-universe gaps with tiered auto-repair (NEVER invents synthetic prices).
+  - methods: __init__, reconcile
+
+
+## `app/research_web/datahub/governance/semantic_master.py`
+
+Module docstring:
+> Production Subject Master-Data, Cross-Provider Semantic Mapping, Multi-Market Calendar Verifier & NL Ambiguity Resolver (R15).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `decimal`
+- `json`
+- `pathlib`
+- `sqlite3`
+- `typing`
+- `zoneinfo`
+
+Classes:
+- `SemanticGovernanceError`
+  - Raised on invalid master-data, mapping, calendar, or NL resolution requests.
+  - methods: __init__
+- `SubjectRecord`
+  - Canonical entity/security master record with cross-provider aliases & history.
+  - methods: to_dict
+- `SubjectIdentityRegistry`
+  - Production subject_identity registry with lazy SQLite persistence (ZERO I/O in __init__).
+  - methods: __init__, _ensure_schema, _load_db_records, _all_records, register_subject, record_rename, mark_delisted, resolve
+- `SemanticFieldMapping`
+  - Explicit reversible cross-provider semantic mapping specification.
+  - methods: to_dict
+- `SemanticMappingRegistry`
+  - Registry executing reversible cross-provider semantic conversions with provenance.
+  - methods: __init__, list_mappings, get_mapping, convert
+- `TradingCalendarVerifier`
+  - Deterministic multi-market calendar verifier (CN A/BSE, HK half-day/typhoon, US DST, CN futures night T+1).
+  - methods: _tz_for_market, _holidays, _half_days, is_trading_day, next_trading_day, expected_trading_dates, verify_timestamp
+- `AmbiguityDisclosure`
+  - Explicit disclosure of how a financial NL ambiguity was resolved (never silent).
+  - methods: to_dict
+- `NLAmbiguityResolver`
+  - Resolves financial NL query ambiguities with mandatory disclosure & lazy-SQLite user preferences.
+  - methods: __init__, _ensure_schema, get_preferences, set_preference, resolve
+
+Functions:
+- `_to_decimal`
+
+
+## `app/research_web/datahub/governance/storage_license.py`
+
+Module docstring:
+> Per-provider/endpoint storage license policy table and fail-closed write-back evaluator (R4.2).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `pathlib`
+- `sqlite3`
+- `typing`
+
+Classes:
+- `StorageLicenseError`
+  - Raised when a storage license policy or write-back request is invalid.
+  - methods: __init__
+- `StorageLicensePolicy`
+  - Canonical storage and redistribution contract for one provider endpoint.
+  - methods: __post_init__, to_dict
+- `WriteBackDecision`
+  - Deterministic fail-closed classification for an incoming dataset write-back.
+  - methods: to_dict
+- `StorageLicenseRegistry`
+  - Lazy-SQLite backed per-provider/endpoint storage license policy registry.
+  - methods: __init__, _ensure_schema, _load_db_overrides, upsert_policy, _effective_policies, list_policies, resolve_policy, evaluate_write_back
+
+Functions:
+- `_clean_key`
+
+
+## `app/research_web/datahub/governance_routes.py`
+
+Module docstring:
+> Production HTTP routes for DataHub governance (R4.2, R6.2, R14, R15, R18).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `datetime`
+- `fastapi`
+- `fastapi.responses`
+- `governance`
+- `pydantic`
+- `typing`
+
+Classes:
+- `_StrictModel`
+- `EvaluateWriteBackRequest`
+- `MaturityTransitionRequest`
+- `RegisterSubjectRequest`
+- `SemanticConvertRequest`
+- `VerifyCalendarRequest`
+- `ResolveNLAmbiguityRequest`
+- `SetNLPreferenceRequest`
+- `QualityScoreRequest`
+- `ClassifyBarRequest`
+- `UniverseMemberInput`
+- `ReconcileGapsRequest`
+
+Functions:
+- `_error`
+- `_facade`
+- `list_storage_license_policies`
+  - 列出按供应商/接口粒度的存储与分发许可策略表。
+- `evaluate_storage_write_back`
+  - 按存储许可与质量门自动分类写回动作；未知或禁止存储时严格 fail-closed 拒绝。
+- `list_dictionary_fields`
+  - 列出或按域/别名检索全局标准数据字典字段定义。
+- `get_dictionary_field`
+  - 按精确 field_code 获取全局标准数据字典定义及非等价警示。
+- `list_source_maturity`
+  - 按来源与能力查看 L0-L5 成熟度状态机记录。
+- `transition_source_maturity`
+  - 推进或降级 L0-L5 来源能力成熟度；禁止跳级，L5 须已达 L4 且获明确用户批准。
+- `resolve_subject_identity`
+  - 跨 Wind/Tushare/AKShare/Tinysoft/OpenBB 别名与更名/退市历史解析规范研究对象 ID。
+- `register_subject_identity`
+  - 登记或更新研究对象主数据记录及跨供应商别名。
+- `convert_semantic_value`
+  - 执行跨供应商字段语义映射与可逆单位/量纲/币种换算并输出血缘公式。
+- `verify_market_calendar`
+  - 核验多市场交易日历与时段（A股/北交所、港股半日市与台风、美股夏令时、期货夜盘 T+1 归属）。
+- `resolve_nl_ambiguity`
+  - 解析自然语言金融查询歧义并返回结构化显式口径披露（永不静默猜测）。
+- `set_nl_preference`
+  - 保存单用户长期自然语言语义偏好（后续每次解析仍强制显式披露）。
+- `score_scenario_quality`
+  - 按 10 维权重与场景硬门槛评估来源能力质量，严格区分未验证/门槛失败/低质量。
+- `classify_anomaly_or_error`
+  - 区分真实市场异动（如 20%/30% 涨跌停或停牌）与真实数据错误（如负成交量或最高价低于最低价）。
+- `reconcile_universe_gaps`
+  - 全市场应有范围对账并生成分级自动修复计划（Tier1->Tier2->Tier3，严禁合成伪造价格）。
+
+
 ## `app/research_web/datahub/harness_reader.py`
 
 Module docstring:
@@ -14926,6 +15166,7 @@ Imports:
 - `credential_backend`
 - `datahub.execution_routes`
 - `datahub.external_sources`
+- `datahub.governance_routes`
 - `datahub.onboarding_routes`
 - `datahub.routes`
 - `datetime`
@@ -14935,8 +15176,7 @@ Imports:
 - `dossier_signal_routes`
 - `dossiers.routes`
 - `event_datahub_bridge`
-- `event_studies.routes`
-- ... 66 more
+- ... 67 more
 
 Classes:
 - `NewSession`

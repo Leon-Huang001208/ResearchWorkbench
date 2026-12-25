@@ -1331,6 +1331,8 @@ F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时�
 
 > **2026-12-22（策略模块 Phase 3）：在 `app/research_web/pit_cockpit_routes.py` 纯标准库边界内无损扩展 `POST /api/research/pit-cockpit/etf-backtest`（`mode: "static" | "regime_dynamic"` 严格 T-1 零前视五态土壤动态择时与静态基准对比）及 `GET /etf-universe`（识别 `adjustment_factors` 为 `adj_qfq` 且清除未复权告警），并新增 3 条端点：`GET /api/research/pit-cockpit/alerts`（纯只读确定性止损/排雷/Logic OS/五日土壤切换预警与脱敏渠道元数据，零 LLM、零密钥泄露）、`POST /api/research/pit-cockpit/alerts/push`（强制 `X-Research-User-Action: ?1`，支持 `dry_run` Markdown 预览或经既有 `DeliveryChannelStore`/`DeliveryTransport` 外发，未配置诚实返回 `channel_not_configured`）及 `POST /api/research/pit-cockpit/handoff/report-draft`（HTTP 201，强制 `X-Research-User-Action: ?1`，聚合宏观/框架/持仓与可选 ETF 回测快照生成 `source: "strategy_workbench"` 配置周报草稿）。**
 
+> **2026-12-26（Phase P3 DataHub 治理：R4.2 / R6.2 / R14 / R15 / R18）：新增独立路由模块 `app/research_web/datahub/governance_routes.py` 并挂载至 `main.py`，暴露 15 条 `/api/research/datahub/governance/*` 端点（存储许可策略与 fail-closed 写回评估、全局 7 域标准数据字典查询、L0–L5 来源成熟度查询与门禁推进、研究对象主数据跨源解析与登记、跨源可逆语义换算、多市场日历核验、自然语言歧义显式披露与用户偏好设置、10 维场景质量评分、异常/错误分离及全市场缺口分级修复）；全部写操作纳入 `main.py` 统一 `X-Research-User-Action: ?1` 与 `<= 64 KiB` 写边界，OpenAPI 参数说明已全部登记至 `api_parameter_docs.py` 并同步 `architecture-map.json` 与 `api-reference.json`。**
+
 固定报告 `submit_report_run_artifact` 支持可选 `submission_id`。同一运行内重试同一分块返回原摘要，复用标识提交不同内容返回 `submission_conflict`。
 
 `CorrectionResolver.resolve(report, correction_id)` 为内部调用。Host 从鉴权上下文提供操作者并向服务端取证，不开放提交判定或引用清单的 HTTP 接口。
