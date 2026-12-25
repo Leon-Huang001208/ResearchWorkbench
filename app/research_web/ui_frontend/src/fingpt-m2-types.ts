@@ -5,6 +5,9 @@ export interface ResearchSource {
   title: string;
   url?: string;
   provider?: string;
+  institution?: string;
+  sourceDate?: string;
+  queryGroup?: string;
   asof?: string;
   accessedAt?: string;
   sourceKind?: 'datahub' | 'web' | 'document';
@@ -16,6 +19,79 @@ export interface ResearchSource {
   cached?: boolean;
   count?: number;
   visitCount?: number;
+}
+
+export interface FocusSelection {
+  text: string;
+  heading?: string | null;
+  turnId?: string | null;
+}
+
+export interface ChartDataPointObject {
+  x: number | string;
+  y: number | null;
+  label?: string;
+}
+
+export type ChartDataPoint = number | null | ChartDataPointObject | [number | string, number | null];
+
+export interface ChartSeriesSpec {
+  name: string;
+  data: ChartDataPoint[];
+  axis?: 'left' | 'right';
+  unit?: string;
+  type?: 'line' | 'bar' | 'area' | 'scatter';
+}
+
+export interface InteractiveChartSpec {
+  version?: number;
+  type: 'line' | 'bar' | 'dual_axis' | 'area' | 'scatter';
+  title: string;
+  subtitle?: string;
+  x_axis?: {
+    label?: string;
+    categories?: Array<string | number>;
+  };
+  y_axis?: {
+    label?: string;
+    unit?: string;
+  };
+  y_axis_right?: {
+    label?: string;
+    unit?: string;
+  };
+  series: ChartSeriesSpec[];
+  source_note?: string;
+}
+
+export interface TodoProgressItem {
+  id: string;
+  text: string;
+  checked: boolean;
+  level: number;
+  group: string;
+}
+
+export interface TodoProgress {
+  path: string;
+  total: number;
+  completed: number;
+  items: TodoProgressItem[];
+}
+
+export interface AiNoteGroupFile {
+  path: string;
+  name: string;
+  title: string;
+  previewUrl?: string;
+  sizeBytes?: number | null;
+}
+
+export interface AiNoteGroup {
+  id: string;
+  title: string;
+  todoItems: TodoProgressItem[];
+  notes: AiNoteGroupFile[];
 }
 
 export interface ResearchStep {
@@ -219,7 +295,7 @@ export interface LibraryReportItem {
 export interface FilePreviewResponse {
   path: string;
   name: string;
-  kind: 'image' | 'table' | 'text' | 'pdf' | 'binary' | string;
+  kind: 'image' | 'table' | 'text' | 'pdf' | 'chart' | 'binary' | string;
   mimeType: string;
   sizeBytes?: number | null;
   previewUrl: string;
@@ -231,6 +307,7 @@ export interface FilePreviewResponse {
   totalRows?: number;
   sheetNames?: string[];
   activeSheet?: string;
+  chartSpec?: InteractiveChartSpec | null;
 }
 
 export interface SessionFolderItem {
@@ -280,7 +357,13 @@ export interface FinGPTM2Api {
   updateOrganization: (sessionId: string, payload: { title?: string; pinned?: boolean; archived?: boolean; folderId?: string | null }) => Promise<{ sessionId: string; title: string; organization: SessionOrganization }>;
   searchSessions: (opts?: { q?: string; status?: string; mode?: string; folderId?: string; limit?: number }) => Promise<{ total: number; items: ResearchStudyItem[] }>;
   listSkills?: (query?: string) => Promise<FinGPTSkillItem[]>;
-  updateContext?: (payload: { pinnedSkills?: string[]; asOf?: string; clearAsOf?: boolean }) => Promise<Record<string, unknown>>;
+  updateContext?: (payload: {
+    pinnedSkills?: string[];
+    asOf?: string;
+    clearAsOf?: boolean;
+    notifyOnComplete?: boolean;
+    notifyChannelIds?: string[];
+  }) => Promise<Record<string, unknown>>;
 }
 
 export interface ServerExportResult {
@@ -393,7 +476,19 @@ export interface FinGPTM3Api {
     reasoningEffort?: string;
     asOf?: string;
     selectedSkills?: string[];
+    focusSelection?: FocusSelection;
     selectedInputFiles?: string[];
+    onEvent?: (eventType: string, payload: Record<string, unknown>, seq: number) => void;
+    onDone?: (finalEvent?: { eventType: string; payload: Record<string, unknown>; lastSeq: number }) => void;
+    signal?: AbortSignal;
+  }) => Promise<{ lastSeq: number; status: string }>;
+  resumeTurn?: (payload?: {
+    harnessId?: string;
+    model?: string;
+    reasoningEffort?: string;
+    mode?: string;
+    instruction?: string;
+    selectedSkills?: string[];
     onEvent?: (eventType: string, payload: Record<string, unknown>, seq: number) => void;
     onDone?: (finalEvent?: { eventType: string; payload: Record<string, unknown>; lastSeq: number }) => void;
     signal?: AbortSignal;
