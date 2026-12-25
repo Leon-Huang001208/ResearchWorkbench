@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "V3-M1 全仓彻底下线并删除内置 AlphaDesk QA 与内置 DSH (3081) 运行时（及 services/hot/），收敛为单进程 Web (8088) + 100% 纯外置 Harness 架构，并同步合入最新主线 P1 生产接线 E2E（CI 分片 357）与 ResearchWarehouse 1464 天存储日历修复。",
-  "reason": "对外入口仍保持 ./setup-web.sh、setup-web.cmd 与 rwb web start/doctor，未新增外部依赖或改变仓库顶层定位，详细说明已在 docs/research-web-installation.md 与 docs/research-web-ai-qa.md 同步，README 无需改动。"
+  "summary": "V3-M1 全仓彻底下线并删除内置 AlphaDesk QA 与内置 DSH (3081) 运行时（及 services/hot/），收敛为单进程 Web (8088) + 100% 纯外置 Harness 架构，并同步合入最新主线 P1 生产接线 E2E（CI 分片 357）与 PR #632 管理中心 SystemWorkspace 模块化面板。",
+  "reason": "对外入口仍保持 ./setup-web.sh、setup-web.cmd 与 rwb web start/doctor，未新增外部依赖或改变仓库顶层定位，详细说明已在 docs/research-web-installation.md、docs/research-web-ai-qa.md 与 docs/research-web-ui.md 同步，README 无需改动。"
 }
