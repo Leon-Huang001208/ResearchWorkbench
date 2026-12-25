@@ -3390,7 +3390,6 @@ Imports:
 - `__future__`
 - `analytics_catalog`
 - `analytics_comparison`
-- `analytics_factors`
 - `analytics_history`
 - `analytics_impact`
 - `analytics_navhistory`
@@ -3400,7 +3399,6 @@ Imports:
 - `analytics_scores`
 - `analytics_splits`
 - `analytics_trials`
-- `core.contracts.factors`
 - `core.observability`
 - `dataclasses`
 - `datetime`
@@ -3420,6 +3418,7 @@ Classes:
 - `_BoundSelectedValue`
 - `CompareValuesRequest`
 - `SeriesChangesRequest`
+- `FactorDefinitionInput`
 - `FactorPairInput`
 - `FactorReviewRequest`
 - `CalculationContextInput`
@@ -17472,7 +17471,7 @@ Classes:
 - `DecisionRequest`
 - `TeamHandoffService`
   - Server-side project handoff store + RBAC binding wrapping `TeamHandoff`.
-  - methods: __init__, _dir_db, _user_or_none, _in_team, _load_items, _can_initiate, _engine_for, create_checklist, inventory, pending, decide, read_assignment
+  - methods: __init__, _ensure_dir_schema, _dir_db, _user_or_none, _in_team, _load_items, _can_initiate, _engine_for, create_checklist, inventory, pending, decide, read_assignment
 
 Functions:
 - `_no_store`

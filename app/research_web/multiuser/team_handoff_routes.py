@@ -85,31 +85,37 @@ class TeamHandoffService:
 
     def __init__(self, accounts: AccountStore, root: pathlib.Path | None = None):
         self.accounts = accounts
-        shared_root = pathlib.Path(root) if root is not None else (accounts.root / "shared")
-        shared_root.mkdir(parents=True, exist_ok=True)
-        self.directory_path = shared_root / "team-handoff-projects.sqlite3"
-        self.decisions_path = shared_root / "team-handoff-decisions.sqlite3"
-        with self._dir_db(write=True) as db:
-            db.execute("""CREATE TABLE IF NOT EXISTS project_items (
-                    team_id TEXT NOT NULL,
-                    project_id TEXT NOT NULL,
-                    kind TEXT NOT NULL,
-                    object_id TEXT NOT NULL,
-                    version TEXT NOT NULL,
-                    author_id TEXT NOT NULL,
-                    owner_id TEXT,
-                    plan_ids TEXT NOT NULL,
-                    PRIMARY KEY (team_id, project_id, kind, object_id)
-                )""")
-            db.execute("""CREATE TABLE IF NOT EXISTS marked_plans (
-                    plan_id TEXT PRIMARY KEY
-                )""")
+        # Keep construction side-effect free: never touch `accounts.root / "shared"` until needed.
+        self.shared_root = pathlib.Path(root) if root is not None else (accounts.root / "shared")
+        self.directory_path = self.shared_root / "team-handoff-projects.sqlite3"
+        self.decisions_path = self.shared_root / "team-handoff-decisions.sqlite3"
+
+    @staticmethod
+    def _ensure_dir_schema(db: sqlite3.Connection) -> None:
+        db.execute("""CREATE TABLE IF NOT EXISTS project_items (
+                team_id TEXT NOT NULL,
+                project_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                object_id TEXT NOT NULL,
+                version TEXT NOT NULL,
+                author_id TEXT NOT NULL,
+                owner_id TEXT,
+                plan_ids TEXT NOT NULL,
+                PRIMARY KEY (team_id, project_id, kind, object_id)
+            )""")
+        db.execute("""CREATE TABLE IF NOT EXISTS marked_plans (
+                plan_id TEXT PRIMARY KEY
+            )""")
 
     @contextmanager
     def _dir_db(self, *, write: bool = False):
         try:
+            if write:
+                self.shared_root.mkdir(parents=True, exist_ok=True)
             with closing(sqlite3.connect(self.directory_path)) as db, db:
                 db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                if write:
+                    self._ensure_dir_schema(db)
                 yield db
         except (sqlite3.Error, OSError, json.JSONDecodeError) as exc:
             log.error("team_handoff_directory_failed", error_type=type(exc).__name__)
@@ -132,6 +138,8 @@ class TeamHandoffService:
         return gov.get("user_group") == team_id
 
     def _load_items(self, team_id: str, project_id: str) -> list[dict[str, Any]]:
+        if not self.directory_path.exists():
+            return []
         with self._dir_db() as db:
             rows = db.execute(
                 """SELECT team_id, project_id, kind, object_id, version, author_id, owner_id, plan_ids
@@ -281,6 +289,8 @@ class TeamHandoffService:
     ) -> list[dict[str, Any]]:
         if not self._in_team(actor, team_id):
             raise StoreError("无权查看该团队项目的交接清单", "handoff_denied", 403)
+        if not self.directory_path.exists():
+            return []
         engine = self._engine_for(actor)
         return await engine.inventory(actor_id=actor.id, team_id=team_id, project_id=project_id)
 
@@ -315,6 +325,8 @@ class TeamHandoffService:
     ) -> dict[str, Any]:
         if not self._in_team(actor, team_id):
             raise StoreError("无权操作该团队交接项", "handoff_denied", 403)
+        if not self.directory_path.exists():
+            raise StoreError("请刷新交接清单", "handoff_changed", 409)
         engine = self._engine_for(actor)
         result = await engine.decide(
             actor_id=actor.id,
@@ -349,6 +361,8 @@ class TeamHandoffService:
     ) -> dict[str, Any]:
         if not self._in_team(actor, team_id):
             raise StoreError("无权查看该团队交接归属", "handoff_denied", 403)
+        if not self.directory_path.exists():
+            raise StoreError("请刷新交接清单", "handoff_changed", 409)
         engine = self._engine_for(actor)
         return engine.read_assignment(
             actor_id=actor.id,

@@ -11,12 +11,10 @@ from fastapi import APIRouter, Path, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from core.contracts.factors import FactorDefinition
 from core.observability import get_logger
 
 from .analytics_catalog import resolve_metric
 from .analytics_comparison import compare_values, series_changes
-from .analytics_factors import FactorPair, review_factor
 from .analytics_history import Observation
 from .analytics_impact import CalculationContext, CalculationKey, Dependency, revision_impact
 from .analytics_navhistory import historical_drawdown
@@ -265,6 +263,32 @@ def series_changes_endpoint(body: SeriesChangesRequest) -> Any:
 # ---------------------------------------------------------------------------
 
 
+class FactorDefinitionInput(_StrictModel):
+    factor_id: _Label
+    name: _Label
+    category: Literal[
+        "value",
+        "quality",
+        "growth",
+        "momentum",
+        "reversal",
+        "risk",
+        "liquidity",
+        "flow",
+        "sentiment",
+        "crowding",
+        "event",
+        "narrative",
+        "timing",
+    ]
+    direction: Literal["positive", "negative", "neutral"] = "positive"
+    description: str = ""
+    version: _Label = "v1"
+    horizon_days: int | None = Field(default=None, ge=1)
+    refresh_frequency: str = "1d"
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
 class FactorPairInput(_StrictModel):
     subject: _Label
     value: float | None = None
@@ -276,7 +300,7 @@ class FactorPairInput(_StrictModel):
 
 
 class FactorReviewRequest(_StrictModel):
-    definition: FactorDefinition
+    definition: FactorDefinitionInput
     rows: list[FactorPairInput] = Field(min_length=1, max_length=512)
     purpose: Literal["forward_return", "risk_exposure"]
     sample_version: _Label
@@ -291,6 +315,14 @@ def review_factor_endpoint(body: FactorReviewRequest) -> Any:
     必须发送 `X-Research-User-Action: ?1` 与明确 `Content-Length`（<= 64 KiB）。
     """
     try:
+        from core.contracts.factors import FactorDefinition
+
+        from .analytics_factors import FactorPair, review_factor
+    except ModuleNotFoundError:
+        log.warning("analytics_factor_contracts_unavailable")
+        return _error("factor_contracts_unavailable", "因子检验契约模块在当前镜像不可用", 503)
+    try:
+        definition = FactorDefinition.model_validate(body.definition.model_dump())
         pairs = [
             FactorPair(
                 subject=row.subject,
@@ -304,7 +336,7 @@ def review_factor_endpoint(body: FactorReviewRequest) -> Any:
             for row in body.rows
         ]
         review = review_factor(
-            body.definition,
+            definition,
             pairs,
             purpose=body.purpose,
             sample_version=body.sample_version,
