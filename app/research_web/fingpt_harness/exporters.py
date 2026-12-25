@@ -20,7 +20,11 @@ from PIL import Image as PILImage
 
 from core.observability import get_logger
 
-from .events import HarnessRuntimeError, deduplicate_sources
+from .events import (
+    HarnessRuntimeError,
+    deduplicate_sources,
+    normalize_harness_display_name,
+)
 from .orchestrator import FinGPTHarnessOrchestrator
 from .workspace import SessionWorkspace
 
@@ -671,7 +675,9 @@ def build_export_context(
 
     meta = selected_turn_meta or {}
     harness_id = str(meta.get("harness_id") or detail.get("harness_id") or "")
-    harness_name = str(meta.get("harness_name") or detail.get("harness_name") or harness_id)
+    harness_name = normalize_harness_display_name(
+        meta.get("harness_name") or detail.get("harness_name") or harness_id
+    )
     model = str(meta.get("model") or detail.get("model") or "")
     reasoning_effort = meta.get("reasoning_effort") or detail.get("reasoning_effort")
     mode = str(meta.get("mode") or detail.get("mode") or "quick")
