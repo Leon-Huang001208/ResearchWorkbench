@@ -1156,7 +1156,8 @@ def test_refresh_blocks_date_older_than_dynamic_max_age(tmp_path: Path):
     assert result.code == "required_date_stale"
 
 
-def test_refresh_worker_writes_hashed_manifest(tmp_path: Path):
+def test_refresh_worker_writes_hashed_manifest(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(workbook_module, "_GLOBAL_EXCEL_LOCK_PATH", tmp_path / "excel.lock")
     source = tmp_path / "source.xlsx"
     refreshed = _xlsx({"A1": ('WSD("x")', "ready")})
     source.write_bytes(_xlsx({"A1": ('WSD("x")', "old")}))
@@ -1170,23 +1171,21 @@ def test_refresh_worker_writes_hashed_manifest(tmp_path: Path):
         timeout_seconds=90,
     )
     service = WorkbookRefreshService(providers={"wind_excel": provider})
-    results = []
-    threads = [
-        threading.Thread(
-            target=lambda index=i: results.append(
-                service.refresh(source, tmp_path / f"run-{index}", policy)
-            )
-        )
-        for i in range(2)
-    ]
+    results: list[WorkbookRefreshResult | None] = [None, None]
+
+    def run_refresh(index: int) -> None:
+        results[index] = service.refresh(source, tmp_path / f"run-{index}", policy)
+
+    threads = [threading.Thread(target=run_refresh, args=(i,)) for i in range(2)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
 
-    assert all(result.status == "ready" for result in results)
+    assert all(result is not None and result.status == "ready" for result in results)
     assert provider.calls == []
     for index, result in enumerate(results):
+        assert result is not None
         manifest = json.loads((tmp_path / f"run-{index}" / result.manifest_path).read_text())
         assert manifest["output_sha256"] == result.resource.sha256
 
