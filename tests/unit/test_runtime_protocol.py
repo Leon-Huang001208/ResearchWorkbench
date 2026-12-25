@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import ast
+import sys
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from app.research_web.client import ExternalExecutionClient, ExternalHarnessRuntimeClient
 from app.research_web.runtime_protocol import ResearchRuntimeClient, RuntimeCapabilities
@@ -65,7 +68,28 @@ def test_builtin_clients_and_fake_conform_to_runtime_protocol() -> None:
 
 def test_research_service_honors_protocol_capability_and_keeps_local_primary_authorized(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    values: dict[tuple[str, str], str] = {}
+
+    class _MemoryCredentials:
+        def get_password(self, service: str, account: str) -> str | None:
+            return values.get((service, account))
+
+        def set_password(self, service: str, account: str, password: str) -> None:
+            values[(service, account)] = password
+
+        def delete_password(self, service: str, account: str) -> None:
+            values.pop((service, account), None)
+
+    for module in list(sys.modules.values()):
+        if (
+            module
+            and getattr(module, "__name__", "").startswith("app.research_web")
+            and hasattr(module, "default_credential_backend")
+        ):
+            monkeypatch.setattr(module, "default_credential_backend", _MemoryCredentials)
+
     store_local = Store(tmp_path / "local")
     svc_local = ResearchService(ExternalHarnessRuntimeClient(), store_local)
     assert svc_local.service_only is False
