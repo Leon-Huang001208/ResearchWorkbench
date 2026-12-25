@@ -11,6 +11,7 @@ import os
 import re
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tarfile
@@ -325,14 +326,31 @@ def assert_owned_listener(port, child):
         raise ComparisonError("comparison_listener_not_owned")
 
 
+def _read_auth_record(path: Path) -> dict:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or (info.st_mode & 0o077) != 0:
+            raise ComparisonError("comparison_auth_invalid")
+        with os.fdopen(fd, "r", encoding="utf-8") as handle:
+            fd = -1
+            payload = json.load(handle)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+    if not isinstance(payload, dict):
+        raise ComparisonError("comparison_auth_invalid")
+    return payload
+
+
 def complete_auth(root, group, child, exchange=None, data_root=None):
     from app.research_web.multiuser.runtime import _exchange_auth
-    from app.research_web.runtime_auth import read_runtime_auth_record
 
     assert_owned_listener(13081, child)
     data = data_root or group_data(root, group)
     path = data / "runtime/auth.json"
-    record = read_runtime_auth_record(path)
+    record = _read_auth_record(path)
     pin = read(root / "sources/current/runtimes/research_web.json")["dsh"]["commit"]
     expected = {
         "authority": "127.0.0.1:13081",
@@ -357,7 +375,7 @@ def complete_auth(root, group, child, exchange=None, data_root=None):
         or any(c in cookie for c in "\r\n")
     ):
         raise ComparisonError("comparison_auth_invalid")
-    if read_runtime_auth_record(path) != record or child.poll() is not None:
+    if _read_auth_record(path) != record or child.poll() is not None:
         raise ComparisonError("comparison_auth_identity_changed")
     assert_owned_listener(13081, child)
     final = {k: v for k, v in record.items() if k != "bootstrap_token"}

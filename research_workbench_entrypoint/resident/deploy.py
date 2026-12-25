@@ -57,7 +57,6 @@ LOCAL_DATA_READ_ENV = "RWB_LOCAL_DATA_READ_ENABLED"
 CJPY_VERSION = RUNTIME_CONTRACT.cjpy_version
 CJPY_WHEEL = f"cjpy-{CJPY_VERSION}-py3-none-any.whl"
 CJPY_SHA256 = RUNTIME_CONTRACT.cjpy_sha256
-DSH_COMMIT = RUNTIME_CONTRACT.dsh_commit
 
 
 def default_research_home() -> Path:
@@ -625,16 +624,17 @@ def _sync_runtime_configs(
     web_lock_sha256: str,
     cjpy_version: str,
     cjpy_sha256: str,
-    dsh_state: dict[str, Any],
     python_version: str,
     node_version: str,
     node_bin: Path,
-    dsh_source: Path,
     service_cfg: dict[str, Any],
     web_port: int,
     runtime_port: int,
     gateway_port: int,
+    dsh_state: dict[str, Any] | None = None,
+    dsh_source: Path | None = None,
 ) -> None:
+    del dsh_state, dsh_source
     slot_resolved = slot.resolve(strict=True)
     data_root = home / "research-web"
     private_root(data_root)
@@ -643,7 +643,6 @@ def _sync_runtime_configs(
 
     weknora_origin = service_cfg.get("weknora_origin")
     weknora_oauth_origin = service_cfg.get("weknora_oauth_origin")
-    alphadesk_qa = bool(service_cfg.get("alphadesk_qa", True))
 
     manifest: dict[str, Any] = {
         "schema_version": 1,
@@ -654,12 +653,8 @@ def _sync_runtime_configs(
         "web_lock_sha256": web_lock_sha256,
         "cjpy_version": cjpy_version,
         "cjpy_sha256": cjpy_sha256,
-        "dsh_commit": dsh_state["commit"],
-        "dsh_closure_sha256": dsh_state["closure_sha256"],
-        "dsh_closure_files": dsh_state["closure_files"],
         "installed_at": datetime.now(UTC).isoformat(),
         "last_diagnosis": "installed",
-        "alphadesk_qa": alphadesk_qa,
     }
     if isinstance(weknora_origin, str) and weknora_origin.strip():
         manifest["weknora_origin"] = weknora_origin.strip()
@@ -673,11 +668,9 @@ def _sync_runtime_configs(
         "revision": revision,
         "project": str(slot_resolved),
         "port": gateway_port,
-        "source": str(dsh_source),
         "node": str(node_bin),
         "origin": service_cfg.get("origin") or f"http://127.0.0.1:{gateway_port}",
         "service_only": bool(service_cfg.get("service_only", False)),
-        "alphadesk_qa": alphadesk_qa,
         "mcp_readonly_enabled": bool(service_cfg.get("mcp_readonly_enabled", False)),
         "max_additional_instances": int(service_cfg.get("max_additional_instances", 2)),
     }
@@ -1001,7 +994,7 @@ def _stop_web_and_runtime(
 def _start_web_and_runtime(
     home: Path,
     slot: Path,
-    dsh_source: Path,
+    dsh_source: Path | None,
     node_bin: Path,
     web_port: int,
     runtime_port: int,
@@ -1010,6 +1003,7 @@ def _start_web_and_runtime(
     openbb_python: str | None = None,
     local_data_read_enabled: bool | None = None,
 ) -> None:
+    del dsh_source, runtime_port
     slot_resolved = slot.resolve(strict=True)
     py = slot_resolved / ".venv/bin/python"
     if not py.is_file():
@@ -1017,7 +1011,7 @@ def _start_web_and_runtime(
     script = (
         "from pathlib import Path\n"
         "from app.research_web.service_manager import WebServiceManager\n"
-        f"m = WebServiceManager(project_root=Path({str(slot_resolved)!r}), data_root=Path({str(home / 'research-web')!r}), runtime_source=Path({str(dsh_source)!r}), python={str(py)!r}, node={str(node_bin)!r}, web_port={web_port}, runtime_port={runtime_port})\n"
+        f"m = WebServiceManager(project_root=Path({str(slot_resolved)!r}), data_root=Path({str(home / 'research-web')!r}), python={str(py)!r}, node={str(node_bin)!r}, web_port={web_port})\n"
         "m.start(open_browser=False)\n"
     )
     env = os.environ.copy()
@@ -1272,37 +1266,6 @@ def _slot_revision(slot: Path) -> str | None:
     return None
 
 
-def _provision_or_reuse_dsh(home: Path, installer: Any) -> dict[str, Any]:
-    if installer.dsh_source.exists() and installer._owned_dsh_source(installer.dsh_source):
-        try:
-            return installer.verify_dsh_source(installer.dsh_source)
-        except RuntimeError:
-            log.debug("resident_existing_dsh_unverified_reprovisioning")
-    candidates: list[Path] = []
-    env_cache = os.environ.get("RWB_DSH_CACHE")
-    if env_cache:
-        candidates.append(Path(env_cache).expanduser())
-    real_home = _resolve_real_user_home()
-    if real_home is not None:
-        candidates.append(real_home / ".research-workbench/runtime/dsh" / DSH_COMMIT)
-    for cand in candidates:
-        if not cand.is_dir() or cand.is_symlink():
-            continue
-        if cand.resolve() == installer.dsh_source.resolve():
-            continue
-        if not (cand / "apps/cli/lib/bin.js").is_file():
-            continue
-        private_root(installer.dsh_root)
-        staging = installer.dsh_root / f".{DSH_COMMIT}.staging-{uuid4().hex}"
-        try:
-            _copy_dir_fast(cand, staging)
-            verified = installer.verify_dsh_source(staging)
-            return installer._publish_dsh_build(staging, verified)
-        except Exception:  # noqa: BLE001
-            shutil.rmtree(staging, ignore_errors=True)
-    return installer.provision_dsh()
-
-
 def _verify_ci_for_revision(source: Path, target_sha: str) -> None:
     gh = shutil.which("gh") or "/opt/homebrew/bin/gh"
     if not os.access(gh, os.X_OK):
@@ -1473,22 +1436,10 @@ def _reconstruct_configs_for_slot(
     web_port: int,
     runtime_port: int,
     gateway_port: int,
-) -> tuple[Path, Path]:
-    from scripts.setup_web import SetupWebInstaller
-
+) -> tuple[Path | None, Path]:
     slot_resolved = slot.resolve(strict=True)
     py = _discover_python312(slot_resolved / ".venv/bin/python")
     node_bin = _discover_node24(home, service_cfg)
-    installer = SetupWebInstaller(
-        project_root=slot_resolved,
-        data_home=home,
-        python_executable=py,
-        node_executable=node_bin,
-        web_port=web_port,
-        runtime_port=runtime_port,
-    )
-    dsh_state = _provision_or_reuse_dsh(home, installer)
-    installer.write_runtime_build_lock(dsh_state=dsh_state)
     lock_sha = _sha256_file(slot_resolved / "requirements/web.lock")
     py_ver = (
         _command_version(py) or f"{RUNTIME_CONTRACT.python_major}.{RUNTIME_CONTRACT.python_minor}"
@@ -1501,17 +1452,15 @@ def _reconstruct_configs_for_slot(
         web_lock_sha256=lock_sha,
         cjpy_version=CJPY_VERSION,
         cjpy_sha256=CJPY_SHA256,
-        dsh_state=dsh_state,
         python_version=py_ver,
         node_version=node_ver,
         node_bin=node_bin,
-        dsh_source=installer.dsh_source,
         service_cfg=service_cfg,
         web_port=web_port,
         runtime_port=runtime_port,
         gateway_port=gateway_port,
     )
-    return installer.dsh_source, node_bin
+    return None, node_bin
 
 
 def _refresh_snapshot_binding_devices(
@@ -1596,7 +1545,7 @@ def _restore_snapshot_or_reconstruct(
     web_port: int,
     runtime_port: int,
     gateway_port: int,
-) -> tuple[Path, Path]:
+) -> tuple[Path | None, Path]:
     if isinstance(journal.get("manifest_snapshot"), dict) and isinstance(
         journal.get("resident_snapshot"), dict
     ):
@@ -1610,22 +1559,7 @@ def _restore_snapshot_or_reconstruct(
         if isinstance(journal.get("endpoints_snapshot"), dict):
             _atomic_json(home / "install" / "endpoints.json", journal["endpoints_snapshot"])
         node_bin = _discover_node24(home, service_cfg)
-        manifest_snap = journal["manifest_snapshot"]
-        dsh_obj = manifest_snap.get("dsh")
-        raw_dsh_commit = (
-            dsh_obj.get("commit") if isinstance(dsh_obj, dict) and dsh_obj.get("commit") else None
-        ) or manifest_snap.get("dsh_commit")
-        dsh_commit = (
-            raw_dsh_commit.strip()
-            if isinstance(raw_dsh_commit, str)
-            and raw_dsh_commit.strip()
-            and "/" not in raw_dsh_commit
-            and "\\" not in raw_dsh_commit
-            and raw_dsh_commit.strip() not in {".", ".."}
-            else DSH_COMMIT
-        )
-        dsh_source = home / "runtime" / "dsh" / dsh_commit
-        return dsh_source, node_bin
+        return None, node_bin
     return _reconstruct_configs_for_slot(
         home,
         prev_slot,
@@ -1920,7 +1854,6 @@ def deploy(
                 python_executable=py312,
                 node_executable=node_bin,
                 web_port=w_port,
-                runtime_port=r_port,
             )
 
             new_lock_sha = _sha256_file(slot_resolved / "requirements/web.lock")
@@ -1956,17 +1889,14 @@ def deploy(
                     can_fast_reuse = False
 
             def _prepare_node_assets() -> None:
-                installer.build_qa_assets()
                 if hasattr(installer, "build_shell_assets"):
                     installer.build_shell_assets()
-                installer.install_hot_dependencies()
                 installer.install_ai_news_dependencies()
 
             prepared_env_py: Path | None = None
             preinstalled_py_state: dict[str, str] | None = None
-            with ThreadPoolExecutor(max_workers=3) as pool:
+            with ThreadPoolExecutor(max_workers=2) as pool:
                 node_future = pool.submit(_prepare_node_assets)
-                dsh_future = pool.submit(_provision_or_reuse_dsh, home, installer)
 
                 def _prepare_and_install_python() -> tuple[Path, dict[str, str] | None]:
                     env_py_local = installer.prepare_environment()
@@ -1981,10 +1911,8 @@ def deploy(
 
                 env_future = None if can_fast_reuse else pool.submit(_prepare_and_install_python)
                 node_future.result()
-                dsh_state = dsh_future.result()
                 if env_future is not None:
                     prepared_env_py, preinstalled_py_state = env_future.result()
-            installer.write_runtime_build_lock(dsh_state=dsh_state)
 
             venv_reused = False
             install_mode = "full_install"
@@ -2078,7 +2006,6 @@ def deploy(
                 "web_lock_sha256": new_lock_sha,
                 "cjpy_version": bundle["version"],
                 "cjpy_sha256": bundle["sha256"],
-                "dsh_commit": dsh_state["commit"],
                 "install_mode": install_mode,
                 "created_at": datetime.now(UTC).isoformat(),
             }
@@ -2199,18 +2126,16 @@ def deploy(
                     web_lock_sha256=new_lock_sha,
                     cjpy_version=bundle["version"],
                     cjpy_sha256=bundle["sha256"],
-                    dsh_state=dsh_state,
                     python_version=py_ver,
                     node_version=node_ver,
                     node_bin=node_bin,
-                    dsh_source=installer.dsh_source,
                     service_cfg=service_cfg,
                     web_port=w_port,
                     runtime_port=r_port,
                     gateway_port=g_port,
                 )
                 _start_web_and_runtime(
-                    home, slot_resolved, installer.dsh_source, node_bin, w_port, r_port, target_sha
+                    home, slot_resolved, None, node_bin, w_port, r_port, target_sha
                 )
                 _start_gateway(
                     home,

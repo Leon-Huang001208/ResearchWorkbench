@@ -129,7 +129,7 @@ jobs:
           trap 'status=$?; printf "{\"phase\":\"%s\",\"exit_code\":%s}\n" "$phase" "$status" > "$RWB_CI_ROOT/evidence/runtime-stage.json"; exit "$status"' EXIT
           {
             docker compose up -d --no-build --wait --wait-timeout 180
-            # Reuses authenticated DSH 3081 sessions and connected Web 8088 probes.
+            # Reuses Web 8088 health probes.
             phase=initial_health
             docker compose exec -T research-web python /opt/rwb/docker/healthcheck.py
             phase=web_connected
@@ -150,18 +150,6 @@ jobs:
             docker compose exec -T research-web python /opt/rwb/docker/healthcheck.py
             phase=fixture_read
             docker compose exec -T research-web python -c 'from pathlib import Path; assert Path("/data/research-web/persistent-fixture.txt").read_text() == "rwb-ci-nonsecret-fixture\n"'
-            phase=private_port
-            # DSH must remain private to the container network namespace.
-            python3 - <<'PY'
-          import socket
-          try:
-              connection = socket.create_connection(("127.0.0.1", 3081), timeout=1)
-          except ConnectionRefusedError:
-              pass
-          else:
-              connection.close()
-              raise SystemExit("private_runtime_port_exposed")
-          PY
           } > "$RWB_CI_ROOT/raw/runtime.log" 2>&1
           phase=success_evidence
           python3 - <<'PY'
@@ -170,8 +158,8 @@ jobs:
           evidence = Path(os.environ["RWB_CI_ROOT"]) / "evidence"
           evidence.joinpath("health.json").write_text(json.dumps({
               "platform": os.environ["DOCKER_DEFAULT_PLATFORM"],
-              "web_8088_connected": True, "dsh_3081_authenticated": True,
-              "restart": True, "down_up_persistence": True, "host_dsh_port_private": True,
+              "web_8088_connected": True,
+              "restart": True, "down_up_persistence": True,
           }) + "\n")
           PY
 
@@ -187,10 +175,9 @@ jobs:
           test -z "$containers"
           python3 - <<'PY'
           import socket
-          for port in (8088, 3081):
-              with socket.socket() as listener:
-                  listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                  listener.bind(("127.0.0.1", port))
+          with socket.socket() as listener:
+              listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+              listener.bind(("127.0.0.1", 8088))
           PY
           test "$log_status" -eq 0
 
@@ -206,26 +193,21 @@ jobs:
           # Fail closed: no raw line is copied, including unlabelled unknown values.
           # Only fixed diagnostic categories and aggregate counts can leave the runner.
           categories = ("health_ready", "health_failed", "probe_failed", "probe_timeout",
-                        "docker_dsh_source_verified", "docker_final_image_import_smoke_passed",
+                        "docker_final_image_import_smoke_passed",
                         "private_directories_ready", "child_started", "supervisor_failed",
                         "startup_timeout", "unexpected_child_exit", "cleanup_failed",
-                        "unknown_owned_role", "auth_cleanup_failed",
+                        "unknown_owned_role",
                         "MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND", "ModuleNotFoundError",
                         "PermissionError", "EACCES", "EROFS", "runtime_state_unsafe",
-                        "owned_dsh_launch", "owned_dsh_launch_failed",
-                        "research_runtime_readiness_failed", "staged_runtime_verification_failed",
                         "TypeError", "KeyError", "AttributeError", "ImportError",
                         "ERR_DLOPEN_FAILED", "ERR_PACKAGE_PATH_NOT_EXPORTED",
                         "ENOENT", "EADDRINUSE", "SQLITE_CANTOPEN", "OperationalError", "ServiceNotFoundError")
-          stages = {"private_directories", "logging_setup", "config_validation", "ownership_init", "auth_reset",
-                    "process_specs", "runtime_spawn", "runtime_wait", "runtime_probe",
-                    "web_spawn", "web_wait", "web_probe", "running", "unknown",
-                    "launcher_node", "launcher_prepare", "launcher_modules", "launcher_tabbit_package",
-                    "launcher_tabbit_adapter", "launcher_config", "launcher_exec"}
+          stages = {"private_directories", "logging_setup", "config_validation", "ownership_init",
+                    "process_specs", "web_spawn", "web_wait", "web_probe", "running", "unknown"}
           classes = {"RuntimeStateError", "PermissionError", "FileNotFoundError", "ProcessLookupError",
                      "OSError", "ValueError", "RuntimeError", "StoreError", "TimeoutExpired",
                      "CalledProcessError", "SubprocessError", "Other"}
-          fields = {"stage", "exception_class", "errno", "runtime_returncode", "web_returncode"}
+          fields = {"stage", "exception_class", "errno", "web_returncode"}
           def startup_record(line):
               try:
                   prefix = "container_startup_failure "
@@ -234,16 +216,6 @@ jobs:
                   except ValueError:
                       outer = None
                   event = outer.get("event") if type(outer) is dict else None
-                  if type(event) is str and not event.startswith(prefix):
-                      try:
-                          forwarded = json.loads(event)
-                      except ValueError:
-                          forwarded = None
-                      if (type(forwarded) is dict and forwarded.get("event") == "container_child"
-                              and forwarded.get("role") == "runtime"
-                              and type(forwarded.get("output")) is str):
-                          launcher = json.loads(forwarded["output"])
-                          event = launcher.get("event") if type(launcher) is dict else None
                   if type(event) is str and event.startswith(prefix):
                       payload = event[len(prefix):]
                   elif outer is None and line.count(prefix) == 1:
@@ -255,7 +227,7 @@ jobs:
                       return None
                   if value["stage"] not in stages or value["exception_class"] not in classes:
                       return None
-                  for key, low, high in (("errno", 0, 4095), ("runtime_returncode", -255, 255), ("web_returncode", -255, 255)):
+                  for key, low, high in (("errno", 0, 4095), ("web_returncode", -255, 255)):
                       number = value[key]
                       if number is not None and (type(number) is not int or not low <= number <= high):
                           return None
@@ -275,9 +247,7 @@ jobs:
                   "sensitive_lines_redacted": sum(bool(SECRET_PATTERN.search(line)) for line in lines),
                   "all_raw_lines_omitted": True,
                   "startup_failures": [value for line in lines if (value := startup_record(line)) is not None][:16],
-                  "events": {event: sum(
-                      bool(re.search(r"\bowned_dsh_launch\b", line)) if event == "owned_dsh_launch"
-                      else event in line for line in lines) for event in categories},
+                  "events": {event: sum(event in line for line in lines) for event in categories},
               }
           output = json.dumps(report, sort_keys=True) + "\n"
           assert not SECRET_PATTERN.search(output)

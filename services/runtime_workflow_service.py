@@ -19,7 +19,6 @@ from core.observability import get_logger
 from data_layer.repositories.runtime_workflow_repository import (
     RuntimeWorkflowRepository,
 )
-from runtimes.dsh.adapter import DSHAdapter
 from services.daily_market_commentary_spec import (
     DailyMarketCommentarySpec,
     load_daily_market_commentary_spec,
@@ -98,7 +97,9 @@ class RuntimeWorkflowService:
             self._repository.append_events(result.events)
             self._repository.replace_evidence(run_id, result.evidence)
             self._repository.append_result_artifact(result)
-            self._repository.update_status(run_id, result.status, error_message=result.error_message)
+            self._repository.update_status(
+                run_id, result.status, error_message=result.error_message
+            )
         except Exception as exc:
             logger.exception(
                 "runtime workflow execution failed",
@@ -202,24 +203,13 @@ class RuntimeWorkflowService:
 
 def default_runtime_registry() -> RuntimeRegistry:
     registry = RuntimeRegistry()
-    bridge_enabled = (
-        DSHAdapter.from_environment(
-            descriptor=RuntimeDescriptor(
-                runtime_id="dsh-local",
-                display_name="DSH local adapter",
-                protocol_version="alphafoundry.io/v1",
-                capabilities=RuntimeCapabilities(),
-            )
-        )
-        is not None
-    )
     dsh_descriptor = RuntimeDescriptor(
         runtime_id="dsh-local",
         display_name="DSH local adapter",
         protocol_version="alphafoundry.io/v1",
         capabilities=RuntimeCapabilities(
             tool_calling=True,
-            skills=bridge_enabled,
+            skills=False,
             workflow=False,
             streaming=True,
             cancellation=True,
@@ -249,10 +239,9 @@ def default_runtime_registry() -> RuntimeRegistry:
 def default_runtime_adapters(
     registry: RuntimeRegistry,
 ) -> dict[str, MarketCommentarySkillRuntime]:
-    """Load only explicitly configured real runtimes; never fall back to a fixture."""
-    dsh_descriptor = registry.get("dsh-local")
-    adapter = DSHAdapter.from_environment(descriptor=dsh_descriptor)
-    return {adapter.descriptor.runtime_id: adapter} if adapter is not None else {}
+    """Built-in DSH adapter was retired in V3-M1; return no implicit adapters."""
+    _ = registry
+    return {}
 
 
 def tools_from_inputs(inputs: dict[str, Any]):

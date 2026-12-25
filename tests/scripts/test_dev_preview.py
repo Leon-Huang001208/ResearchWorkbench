@@ -12,9 +12,7 @@ import socket
 import stat
 import subprocess
 import sys
-import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -26,29 +24,24 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from app.research_web import runtime_auth, shell_assets
+from app.research_web import shell_assets
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PY = REPO_ROOT / "scripts" / "dev_preview.py"
 SCRIPT_SH = REPO_ROOT / "scripts" / "dev_preview.sh"
 PROD_HOME = Path.home() / ".research-workbench"
-PROD_PORTS = (8088, 3081, 8089)
+PROD_PORTS = (8088, 8089)
 
 
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-
-
-def _two_free_ports() -> tuple[int, int]:
-    first = _free_port()
-    while first in PROD_PORTS:
-        first = _free_port()
-    second = _free_port()
-    while second == first or second in PROD_PORTS:
-        second = _free_port()
-    return first, second
+        port = int(sock.getsockname()[1])
+    while port in PROD_PORTS:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = int(sock.getsockname()[1])
+    return port
 
 
 def _run_cli(
@@ -134,15 +127,13 @@ class TestPathIsolationGuard:
         symlink_home = base / "symlink-dev-home"
         symlink_home.symlink_to(real_home)
 
-        web_port, runtime_port = _two_free_ports()
+        web_port = _free_port()
         result = _run_cli(
             "doctor",
             "--home",
             str(symlink_home),
             "--web-port",
             str(web_port),
-            "--runtime-port",
-            str(runtime_port),
             "--json",
         )
         assert result.returncode != 0
@@ -155,15 +146,13 @@ class TestPathIsolationGuard:
         target.mkdir(mode=0o700)
         (dev_home / "credentials").symlink_to(target)
 
-        web_port, runtime_port = _two_free_ports()
+        web_port = _free_port()
         result = _run_cli(
             "doctor",
             "--home",
             str(dev_home),
             "--web-port",
             str(web_port),
-            "--runtime-port",
-            str(runtime_port),
             "--json",
         )
         assert result.returncode != 0
@@ -180,15 +169,13 @@ class TestPathIsolationGuard:
             assert not candidate.is_symlink()
             assert stat.S_IMODE(candidate.stat().st_mode) == 0o700
 
-        web_port, runtime_port = _two_free_ports()
+        web_port = _free_port()
         result = _run_cli(
             "status",
             "--home",
             str(resolved),
             "--web-port",
             str(web_port),
-            "--runtime-port",
-            str(runtime_port),
             "--json",
         )
         payload = json.loads(result.stdout)
@@ -197,37 +184,16 @@ class TestPathIsolationGuard:
 
 
 class TestPortIsolationGuard:
-    """Reject production ports (8088, 3081, 8089), colliding ports, and out-of-range ports."""
+    """Reject production ports (8088, 8089) and out-of-range ports."""
 
     @pytest.mark.parametrize("prod_port", PROD_PORTS)
     def test_rejects_production_web_port(self, tmp_path: Path, prod_port: int) -> None:
         dev_home = tmp_path.resolve() / "dev-home"
-        runtime_port = _free_port()
         result = _run_cli(
             "status",
             "--home",
             str(dev_home),
             "--web-port",
-            str(prod_port),
-            "--runtime-port",
-            str(runtime_port),
-            "--json",
-        )
-        assert result.returncode != 0
-        payload = json.loads(result.stdout)
-        assert payload["error"]["code"] == "port_collides_with_prod"
-
-    @pytest.mark.parametrize("prod_port", PROD_PORTS)
-    def test_rejects_production_runtime_port(self, tmp_path: Path, prod_port: int) -> None:
-        dev_home = tmp_path.resolve() / "dev-home"
-        web_port = _free_port()
-        result = _run_cli(
-            "status",
-            "--home",
-            str(dev_home),
-            "--web-port",
-            str(web_port),
-            "--runtime-port",
             str(prod_port),
             "--json",
         )
@@ -235,32 +201,14 @@ class TestPortIsolationGuard:
         payload = json.loads(result.stdout)
         assert payload["error"]["code"] == "port_collides_with_prod"
 
-    def test_rejects_equal_web_and_runtime_ports_and_doctor_reports_collision(
-        self, tmp_path: Path
-    ) -> None:
+    def test_doctor_reports_prod_port_collision(self, tmp_path: Path) -> None:
         dev_home = tmp_path.resolve() / "dev-home"
-        port = _free_port()
-        result = _run_cli(
-            "status",
-            "--home",
-            str(dev_home),
-            "--web-port",
-            str(port),
-            "--runtime-port",
-            str(port),
-            "--json",
-        )
-        assert result.returncode != 0
-        assert json.loads(result.stdout)["error"]["code"] == "port_collision"
-
         doc_res = _run_cli(
             "doctor",
             "--home",
             str(dev_home),
             "--web-port",
             "8088",
-            "--runtime-port",
-            str(port),
             "--json",
         )
         assert doc_res.returncode != 0
@@ -270,29 +218,15 @@ class TestPortIsolationGuard:
     @pytest.mark.parametrize("bad_port", [0, 65536, -1])
     def test_rejects_invalid_port_numbers(self, tmp_path: Path, bad_port: int) -> None:
         dev_home = tmp_path.resolve() / "dev-home"
-        good_port = _free_port()
         res_web = _run_cli(
             "status",
             "--home",
             str(dev_home),
             "--web-port",
             str(bad_port),
-            "--runtime-port",
-            str(good_port),
-            "--json",
-        )
-        res_runtime = _run_cli(
-            "status",
-            "--home",
-            str(dev_home),
-            "--web-port",
-            str(good_port),
-            "--runtime-port",
-            str(bad_port),
             "--json",
         )
         assert res_web.returncode != 0
-        assert res_runtime.returncode != 0
 
 
 class TestRegressionGuards:
@@ -441,11 +375,9 @@ class TestRegressionGuards:
         assert parsed.command == "_watch"
         assert parsed.python == sys.executable
 
-        dsh_source = tmp_path.resolve() / "dsh"
-        dsh_source.mkdir(mode=0o700)
         node_bin = tmp_path.resolve() / "node"
         target_python = Path(sys.executable).absolute()
-        web_port, runtime_port = _two_free_ports()
+        web_port = _free_port()
 
         spawned_calls: list[tuple[list[str], dict[str, str]]] = []
         fake_pid_counter = 91000
@@ -460,9 +392,6 @@ class TestRegressionGuards:
 
         monkeypatch.setattr(mod, "resolve_dev_python", lambda _p: target_python)
         monkeypatch.setattr(mod, "resolve_node24", lambda: (node_bin, "24.19.0"))
-        monkeypatch.setattr(mod, "resolve_or_provision_dsh", lambda *a, **kw: dsh_source)
-        monkeypatch.setattr(mod, "_pinned_dsh_commit", lambda: "a" * 40)
-        monkeypatch.setattr(mod, "wait_and_exchange_runtime_auth", lambda *a, **kw: {})
         monkeypatch.setattr(mod, "_wait_for_web_ready", lambda *a, **kw: {"ready": True})
         monkeypatch.setattr(mod, "_spawn_logged_process", fake_spawn)
         monkeypatch.setattr(mod.os, "getpgid", lambda pid: pid)
@@ -470,10 +399,7 @@ class TestRegressionGuards:
         args = SimpleNamespace(
             home=str(dev_home),
             web_port=web_port,
-            runtime_port=runtime_port,
             python=sys.executable,
-            dsh_source=None,
-            provision_dsh=False,
             foreground=False,
             no_watch=False,
             no_build_ui=True,
@@ -502,127 +428,20 @@ class TestEnvironmentIsolationBuilder:
         dev_home = (tmp_path / "dev-home").resolve()
         dev_home.mkdir(mode=0o700)
         paths = mod.build_dev_paths(dev_home)
-        dsh_source = tmp_path.resolve() / "dsh"
         monkeypatch.setenv("RESEARCH_CONFIG_FILE", str(REPO_ROOT / ".env"))
 
         env = mod.build_dev_env(
             paths,
             web_port=18999,
-            runtime_port=13999,
-            dsh_source=dsh_source,
         )
         assert env["RESEARCH_HOME"] == str(dev_home)
         assert env["RESEARCH_DATA_HOME"] == str(dev_home / "research-web")
         assert env["RESEARCH_CREDENTIAL_HOME"] == str(dev_home / "credentials")
         assert env["LOG_DIR"] == str(dev_home / "logs")
         assert env["RESEARCH_WEB_INTERNAL_URL"] == "http://127.0.0.1:18999"
-        assert env["RESEARCH_RUNTIME_URL"] == "http://127.0.0.1:13999"
+        assert "RESEARCH_RUNTIME_URL" not in env
         assert env["RESEARCH_RUN_MODE"] == "web-prod"
         assert "RESEARCH_CONFIG_FILE" not in env
-
-
-class TestBootstrapTokenExchange:
-    """Verify DSH bootstrap_token -> cookie exchange and atomic 0o600 auth.json rewrite."""
-
-    @staticmethod
-    def _start_stub(status: int, set_cookie: str | None) -> tuple[ThreadingHTTPServer, list[str]]:
-        seen_paths: list[str] = []
-
-        class Handler(BaseHTTPRequestHandler):
-            def do_GET(self) -> None:
-                seen_paths.append(self.path)
-                self.send_response(status)
-                if status in (301, 302, 303, 307, 308):
-                    self.send_header("Location", "/")
-                if set_cookie is not None:
-                    self.send_header("Set-Cookie", set_cookie)
-                self.end_headers()
-
-            def log_message(self, format: str, *args: Any) -> None:
-                return None
-
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        return server, seen_paths
-
-    def test_exchanges_bootstrap_token_for_cookie_atomically(self, tmp_path: Path) -> None:
-        mod = _load_dev_preview()
-        base = tmp_path.resolve()
-        server, seen_paths = self._start_stub(303, "dsh-auth-test=abc; Path=/; HttpOnly")
-        dummy_proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"])
-        try:
-            port = server.server_address[1]
-            state_dir = base / "runtime"
-            work_dir = state_dir / "work"
-            work_dir.mkdir(parents=True, mode=0o700)
-            dsh_source = base / "dsh"
-            dsh_source.mkdir(mode=0o700)
-            (dsh_source / "package.json").write_text(
-                json.dumps({"name": "dsh", "version": "0.4.2"}), encoding="utf-8"
-            )
-            auth_path = state_dir / "auth.json"
-            token = "A" * 43
-            commit = "a" * 40
-            initial = {
-                "authority": f"127.0.0.1:{port}",
-                "bootstrap_token": token,
-                "cwd": str(work_dir.resolve()),
-                "source_commit": commit,
-            }
-            auth_path.write_text(json.dumps(initial), encoding="utf-8")
-            os.chmod(auth_path, 0o600)
-
-            written = mod.wait_and_exchange_runtime_auth(
-                runtime_proc=dummy_proc,
-                auth_path=auth_path,
-                runtime_port=port,
-                expected_cwd=work_dir,
-                dsh_source=dsh_source,
-                pinned_commit=commit,
-                timeout=5.0,
-            )
-
-            assert seen_paths == [f"/?token={token}"]
-            assert stat.S_IMODE(auth_path.stat().st_mode) == 0o600
-            record = runtime_auth.read_runtime_auth_record(auth_path)
-            assert record == written
-            assert set(record.keys()) == {"authority", "cookie", "cwd", "source_commit", "version"}
-            assert "bootstrap_token" not in record
-            assert record["cookie"] == "dsh-auth-test=abc"
-            assert record["authority"] == f"127.0.0.1:{port}"
-            assert record["cwd"] == str(work_dir.resolve())
-            assert record["source_commit"] == commit
-            assert record["version"] == "0.4.2"
-        finally:
-            dummy_proc.terminate()
-            dummy_proc.wait(timeout=5)
-            server.shutdown()
-            server.server_close()
-
-    @pytest.mark.parametrize(
-        ("status", "cookie_header"),
-        [
-            (200, "dsh-auth-test=abc; Path=/"),
-            (302, "dsh-auth-test=abc; Path=/"),
-            (401, None),
-            (303, None),
-            (303, "session=not-dsh-auth; Path=/"),
-        ],
-    )
-    def test_fails_closed_on_non_303_or_missing_cookie(
-        self, tmp_path: Path, status: int, cookie_header: str | None
-    ) -> None:
-        mod = _load_dev_preview()
-        server, _ = self._start_stub(status, cookie_header)
-        try:
-            port = server.server_address[1]
-            token = "B" * 43
-            with pytest.raises(mod.DevPreviewError):
-                mod.exchange_bootstrap_token_for_cookie(runtime_port=port, bootstrap_token=token)
-        finally:
-            server.shutdown()
-            server.server_close()
 
 
 class TestDevPreviewMiddleware:
@@ -688,7 +507,6 @@ class TestDevPreviewMiddleware:
         return mod.DevPreviewMiddleware(
             spy_inner,
             web_port=18999,
-            runtime_port=13999,
             dev_home=tmp_path.resolve() / "dev-home",
         )
 
@@ -763,7 +581,7 @@ class TestDevPreviewMiddleware:
         assert int(response.headers["content-length"]) == len(response.content)
         data = response.json()
         assert data["dev_preview"] is True
-        assert data["dev_ports"] == {"web": 18999, "runtime": 13999}
+        assert data["dev_ports"] == {"web": 18999}
         assert data["dev_home"] == str(tmp_path.resolve() / "dev-home")
 
     def test_non_matching_route_passes_through_unmodified(self, tmp_path: Path) -> None:
@@ -979,15 +797,13 @@ class TestProcessStateAndCLI:
 
     def test_status_json_on_unstarted_isolated_home(self, tmp_path: Path) -> None:
         dev_home = tmp_path.resolve() / "dev-home"
-        web_port, runtime_port = _two_free_ports()
+        web_port = _free_port()
         res = _run_cli(
             "status",
             "--home",
             str(dev_home),
             "--web-port",
             str(web_port),
-            "--runtime-port",
-            str(runtime_port),
             "--json",
         )
         payload = json.loads(res.stdout)
@@ -1002,7 +818,7 @@ class TestProcessStateAndCLI:
         dev_home.mkdir(mode=0o700)
         run_dir = dev_home / "run"
         run_dir.mkdir(mode=0o700)
-        web_port, runtime_port = _two_free_ports()
+        web_port = _free_port()
 
         # 1. Dead PID -> stale dev-preview.json cleaned by stop
         dead_proc = subprocess.Popen([sys.executable, "-c", "pass"])
@@ -1013,7 +829,6 @@ class TestProcessStateAndCLI:
                 {
                     "dev_home": str(dev_home),
                     "web_port": web_port,
-                    "runtime_port": runtime_port,
                     "processes": {
                         "web": {
                             "pid": dead_proc.pid,
@@ -1041,7 +856,6 @@ class TestProcessStateAndCLI:
                     {
                         "dev_home": str(dev_home),
                         "web_port": web_port,
-                        "runtime_port": runtime_port,
                         "processes": {
                             "web": {
                                 "pid": unrelated.pid,
@@ -1096,7 +910,6 @@ class TestProcessStateAndCLI:
                     {
                         "dev_home": str(dev_home),
                         "web_port": web_port,
-                        "runtime_port": runtime_port,
                         "processes": {
                             "web": {
                                 "pid": owned_pid,
@@ -1198,7 +1011,6 @@ class TestDevPrivateOriginAndEnv:
         dev_home = (tmp_path / "dev-home").resolve()
         dev_home.mkdir(mode=0o700)
         paths = mod.build_dev_paths(dev_home)
-        dsh_source = tmp_path.resolve() / "dsh"
         inherited = {
             "RESEARCH_WEB_PRIVATE_ORIGIN": "https://legacy.tail947973.ts.net",
             "RWB_DEV_PREVIEW_PRIVATE_ORIGIN": "https://stale.tail947973.ts.net:18088",
@@ -1207,8 +1019,6 @@ class TestDevPrivateOriginAndEnv:
         env_enabled = mod.build_dev_env(
             paths,
             web_port=18088,
-            runtime_port=13081,
-            dsh_source=dsh_source,
             private_origin="https://mac-mini.tail947973.ts.net:18088",
             base_env=inherited,
         )
@@ -1221,8 +1031,6 @@ class TestDevPrivateOriginAndEnv:
         env_port443 = mod.build_dev_env(
             paths,
             web_port=18088,
-            runtime_port=13081,
-            dsh_source=dsh_source,
             private_origin="https://mac-mini.tail947973.ts.net:443",
             base_env=inherited,
         )
@@ -1233,8 +1041,6 @@ class TestDevPrivateOriginAndEnv:
             env_disabled = mod.build_dev_env(
                 paths,
                 web_port=18088,
-                runtime_port=13081,
-                dsh_source=dsh_source,
                 private_origin=disabled,
                 base_env=inherited,
             )
@@ -1282,11 +1088,9 @@ class TestDevPrivateOriginAndEnv:
     ) -> None:
         mod = _load_dev_preview()
         dev_home = tmp_path.resolve() / "dev-home"
-        dsh_source = tmp_path.resolve() / "dsh"
-        dsh_source.mkdir(mode=0o700)
         node_bin = tmp_path.resolve() / "node"
         target_python = Path(sys.executable).absolute()
-        web_port, runtime_port = _two_free_ports()
+        web_port = _free_port()
 
         monkeypatch.setenv("RESEARCH_WEB_PRIVATE_ORIGIN", "https://prod.tail947973.ts.net")
         spawned_calls: list[tuple[list[str], dict[str, str]]] = []
@@ -1302,9 +1106,6 @@ class TestDevPrivateOriginAndEnv:
 
         monkeypatch.setattr(mod, "resolve_dev_python", lambda _p: target_python)
         monkeypatch.setattr(mod, "resolve_node24", lambda: (node_bin, "24.19.0"))
-        monkeypatch.setattr(mod, "resolve_or_provision_dsh", lambda *a, **kw: dsh_source)
-        monkeypatch.setattr(mod, "_pinned_dsh_commit", lambda: "a" * 40)
-        monkeypatch.setattr(mod, "wait_and_exchange_runtime_auth", lambda *a, **kw: {})
         monkeypatch.setattr(mod, "_wait_for_web_ready", lambda *a, **kw: {"ready": True})
         monkeypatch.setattr(mod, "_spawn_logged_process", fake_spawn)
         monkeypatch.setattr(mod.os, "getpgid", lambda pid: pid)
@@ -1312,11 +1113,8 @@ class TestDevPrivateOriginAndEnv:
         args = SimpleNamespace(
             home=str(dev_home),
             web_port=web_port,
-            runtime_port=runtime_port,
             private_origin="https://mac-mini.tail947973.ts.net:18088",
             python=sys.executable,
-            dsh_source=None,
-            provision_dsh=False,
             foreground=False,
             no_watch=False,
             no_build_ui=True,
@@ -1328,7 +1126,7 @@ class TestDevPrivateOriginAndEnv:
 
         state = json.loads((dev_home / "run" / "dev-preview.json").read_text(encoding="utf-8"))
         assert state["private_origin"] == "https://mac-mini.tail947973.ts.net:18088"
-        assert len(spawned_calls) == 3
+        assert len(spawned_calls) == 2
         for _cmd, env in spawned_calls:
             assert "RESEARCH_WEB_PRIVATE_ORIGIN" not in env
             assert (
@@ -1345,11 +1143,9 @@ class TestDevPrivateOriginAndEnv:
         """Prevent uvicorn from rewriting loopback peer scope['client'] via X-Forwarded-For."""
         mod = _load_dev_preview()
         dev_home = tmp_path.resolve() / "dev-home"
-        dsh_source = tmp_path.resolve() / "dsh"
-        dsh_source.mkdir(mode=0o700)
         node_bin = tmp_path.resolve() / "node"
         target_python = Path(sys.executable).absolute()
-        web_port, runtime_port = _two_free_ports()
+        web_port = _free_port()
 
         spawned_cmds: list[list[str]] = []
         fake_pid = 93000
@@ -1364,9 +1160,6 @@ class TestDevPrivateOriginAndEnv:
 
         monkeypatch.setattr(mod, "resolve_dev_python", lambda _p: target_python)
         monkeypatch.setattr(mod, "resolve_node24", lambda: (node_bin, "24.19.0"))
-        monkeypatch.setattr(mod, "resolve_or_provision_dsh", lambda *a, **kw: dsh_source)
-        monkeypatch.setattr(mod, "_pinned_dsh_commit", lambda: "a" * 40)
-        monkeypatch.setattr(mod, "wait_and_exchange_runtime_auth", lambda *a, **kw: {})
         monkeypatch.setattr(mod, "_wait_for_web_ready", lambda *a, **kw: {"ready": True})
         monkeypatch.setattr(mod, "_spawn_logged_process", fake_spawn)
         monkeypatch.setattr(mod.os, "getpgid", lambda pid: pid)
@@ -1374,11 +1167,8 @@ class TestDevPrivateOriginAndEnv:
         args = SimpleNamespace(
             home=str(dev_home),
             web_port=web_port,
-            runtime_port=runtime_port,
             private_origin=None,
             python=sys.executable,
-            dsh_source=None,
-            provision_dsh=False,
             foreground=False,
             no_watch=True,
             no_build_ui=True,
@@ -1397,14 +1187,13 @@ class TestDevPrivateOriginAndEnv:
         run_dir = dev_home / "run"
         run_dir.mkdir(parents=True, mode=0o700)
         os.chmod(dev_home, 0o700)
-        web_port, runtime_port = _two_free_ports()
+        web_port = _free_port()
 
         (run_dir / "dev-preview.json").write_text(
             json.dumps(
                 {
                     "dev_home": str(dev_home),
                     "web_port": web_port,
-                    "runtime_port": runtime_port,
                     "private_origin": "https://mac-mini.tail947973.ts.net:18088",
                     "processes": {},
                 }
@@ -1419,8 +1208,6 @@ class TestDevPrivateOriginAndEnv:
             str(dev_home),
             "--web-port",
             str(web_port),
-            "--runtime-port",
-            str(runtime_port),
             "--json",
             env={"RWB_DEV_PREVIEW_PRIVATE_ORIGIN": ""},
         )
@@ -1435,8 +1222,6 @@ class TestDevPrivateOriginAndEnv:
             str(dev_home),
             "--web-port",
             str(web_port),
-            "--runtime-port",
-            str(runtime_port),
             "--json",
             env={"RWB_DEV_PREVIEW_PRIVATE_ORIGIN": "https://env-node.tail947973.ts.net:18443"},
         )
@@ -1451,8 +1236,6 @@ class TestDevPrivateOriginAndEnv:
             str(dev_home),
             "--web-port",
             str(web_port),
-            "--runtime-port",
-            str(runtime_port),
             "--private-origin",
             "https://cli-node.tail947973.ts.net:443",
             "--json",
@@ -1467,8 +1250,6 @@ class TestDevPrivateOriginAndEnv:
             str(dev_home),
             "--web-port",
             str(web_port),
-            "--runtime-port",
-            str(runtime_port),
             "--private-origin",
             "",
             "--json",
@@ -1478,7 +1259,7 @@ class TestDevPrivateOriginAndEnv:
 
     def test_cmd_doctor_validates_private_origin_from_cli_and_env(self, tmp_path: Path) -> None:
         dev_home = tmp_path.resolve() / "dev-home"
-        web_port, runtime_port = _two_free_ports()
+        web_port = _free_port()
 
         # Without CLI flag or env -> private_origin check and private_url omitted
         clean_env = os.environ.copy()
@@ -1492,8 +1273,6 @@ class TestDevPrivateOriginAndEnv:
                 str(dev_home),
                 "--web-port",
                 str(web_port),
-                "--runtime-port",
-                str(runtime_port),
                 "--python",
                 sys.executable,
                 "--json",
@@ -1516,8 +1295,6 @@ class TestDevPrivateOriginAndEnv:
             str(dev_home),
             "--web-port",
             str(web_port),
-            "--runtime-port",
-            str(runtime_port),
             "--python",
             sys.executable,
             "--private-origin",
@@ -1539,8 +1316,6 @@ class TestDevPrivateOriginAndEnv:
             str(dev_home),
             "--web-port",
             str(web_port),
-            "--runtime-port",
-            str(runtime_port),
             "--python",
             sys.executable,
             "--json",
@@ -1560,8 +1335,6 @@ class TestDevPrivateOriginAndEnv:
             str(dev_home),
             "--web-port",
             str(web_port),
-            "--runtime-port",
-            str(runtime_port),
             "--python",
             sys.executable,
             "--private-origin",
@@ -1584,7 +1357,6 @@ class TestDevPrivateOriginAndEnv:
         dev_home.mkdir(mode=0o700)
         monkeypatch.setenv("RWB_DEV_PREVIEW_HOME", str(dev_home))
         monkeypatch.setenv("RWB_DEV_PREVIEW_WEB_PORT", "18088")
-        monkeypatch.setenv("RWB_DEV_PREVIEW_RUNTIME_PORT", "13081")
         monkeypatch.setenv(
             "RWB_DEV_PREVIEW_PRIVATE_ORIGIN", "https://mac-mini.tail947973.ts.net:18088"
         )
@@ -1745,7 +1517,6 @@ class TestDevPreviewTailscaleMiddleware:
         return mod.DevPreviewMiddleware(
             spy_inner,
             web_port=18088,
-            runtime_port=13081,
             dev_home=tmp_path.resolve() / "dev-home",
             private_origin=private_origin,
         )

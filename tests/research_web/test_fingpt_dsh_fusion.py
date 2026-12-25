@@ -337,20 +337,22 @@ def test_quality_ingress_authentication_and_contract_is_host_owned(tmp_path):
 
     native = NativeFixture()
     service = ResearchService(native, Store(tmp_path / "data"))
-    sid = service.store.create("fingpt", "研究")["id"]
-    row = service.store.session(sid)
-    row.update(created=True, delivery_key="request-key")
-    receipt = {"delivery": service.delivery.begin(sid, "request-key", []), "status": "accepted"}
-    service.store.data["receipts"][f"{sid}:request-key"] = receipt
-    prepare_contract(service, sid, receipt, "原始研究要求", ["利润", "风险"], "2026-10-16", "deep")
-    contract = receipt["research_contract"]
-    assert [r["text"] for r in contract["requirements"]] == ["利润", "风险"]
-    result = quality_result(service, sid, receipt, [], [])
-    assert result["status"] == "incomplete"
-    assert "report_missing" in result["issues"]
-    # Loading a view does not consume a supplementary research opportunity.
-    assert result["repair_count"] == 0
     with TestClient(create_app(service), base_url="http://127.0.0.1") as client:
+        sid = service.store.create("fingpt", "研究")["id"]
+        row = service.store.session(sid)
+        row.update(created=True, delivery_key="request-key")
+        receipt = {"delivery": service.delivery.begin(sid, "request-key", []), "status": "accepted"}
+        service.store.data["receipts"][f"{sid}:request-key"] = receipt
+        prepare_contract(
+            service, sid, receipt, "原始研究要求", ["利润", "风险"], "2026-10-16", "deep"
+        )
+        contract = receipt["research_contract"]
+        assert [r["text"] for r in contract["requirements"]] == ["利润", "风险"]
+        result = quality_result(service, sid, receipt, [], [])
+        assert result["status"] == "incomplete"
+        assert "report_missing" in result["issues"]
+        # Loading a view does not consume a supplementary research opportunity.
+        assert result["repair_count"] == 0
         path = "/api/research/internal/data/research-quality"
         assert client.post(path, json={"session_id": sid, "operation": "check"}).status_code == 403
         response = client.post(

@@ -23,7 +23,7 @@ from research_workbench_entrypoint.web_contract import (
     classify_python_environment,
     node_version_issue,
 )
-from scripts.setup_web import DSH_COMMIT, DSH_REMOTE, SetupWebInstaller
+from scripts.setup_web import SetupWebInstaller
 
 
 @pytest.fixture(autouse=True)
@@ -412,10 +412,8 @@ def test_missing_root_status_or_external_real_lease_is_not_fresh_authority(
 def test_setup_public_explicit_port_options():
     from scripts.setup_web import build_parser
 
-    options = build_parser().parse_args(
-        ["--web-port", "48001", "--runtime-port", "48002", "--no-start"]
-    )
-    assert (options.web_port, options.runtime_port) == (48001, 48002)
+    options = build_parser().parse_args(["--web-port", "48001", "--no-start"])
+    assert options.web_port == 48001
     assert options.no_start is True
 
 
@@ -494,30 +492,13 @@ def test_public_docker_setup_preserves_safe_cli_proxy_at_real_popen_boundary(tmp
     )
 
 
-def test_docker_check_only_rejects_runtime_port_before_external_probe(tmp_path, monkeypatch):
-    from scripts import setup_web
-
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(
-        setup_web.DockerRuntime,
-        "preflight",
-        lambda *args, **kwargs: pytest.fail("unsupported flag must fail before Docker probe"),
-    )
-    errors = StringIO()
-    with redirect_stderr(errors):
-        assert (
-            setup_web.main(["--runtime", "docker", "--runtime-port", "13081", "--check-only"]) == 1
-        )
-    assert "docker_runtime_port_unsupported" in errors.getvalue()
-
-
 def _allow_idle_runtime_selection(monkeypatch: pytest.MonkeyPatch) -> None:
     from research_workbench_entrypoint.bootstrap import NativeRuntime
     from scripts import setup_web
 
     idle = {
         "ok": True,
-        "services": {"web": {"running": False}, "runtime": {"running": False}},
+        "services": {"web": {"running": False}},
     }
     monkeypatch.setattr(
         setup_web._DockerRuntimeController, "preflight", lambda _self, **_kwargs: idle
@@ -890,7 +871,6 @@ def test_no_argument_main_keeps_native_json_shape(
                 "status": "installed",
                 "code_commit": "a" * 40,
                 "cjpy_version": "0.5.2",
-                "dsh_commit": DSH_COMMIT,
             }
 
     monkeypatch.setattr(setup_web, "SetupWebInstaller", RecordingNative)
@@ -901,7 +881,6 @@ def test_no_argument_main_keeps_native_json_shape(
         "status": "installed",
         "code_commit": "a" * 40,
         "cjpy_version": "0.5.2",
-        "dsh_commit": DSH_COMMIT,
         "started": True,
     }
 
@@ -980,7 +959,7 @@ def test_candidate_install_failure_preserves_accepted_image(tmp_path, monkeypatc
         "_start_candidate",
         lambda manifest: {
             "ok": True,
-            "services": {role: {"healthy": failure != "unhealthy"} for role in ("web", "runtime")},
+            "services": {"web": {"healthy": failure != "unhealthy"}},
         },
     )
     rolled_back = []
@@ -1030,10 +1009,6 @@ def test_runtime_constants_share_the_machine_contract() -> None:
     assert setup_web.CJPY_VERSION == contract.cjpy_version
     assert setup_web.CJPY_WHEEL == f"cjpy-{contract.cjpy_version}-py3-none-any.whl"
     assert setup_web.CJPY_SHA256 == contract.cjpy_sha256
-    assert setup_web.DSH_REMOTE == contract.dsh_remote
-    assert setup_web.DSH_COMMIT == contract.dsh_commit
-    assert setup_web.DSH_PNPM == contract.dsh_pnpm
-    assert setup_web.DSH_CLOSURE_FILES == contract.dsh_closure_files
     assert setup_web.RUNTIME_CONTRACT == contract
     assert SetupWebInstaller._node_supported("v22.19.0")
     assert SetupWebInstaller._node_supported("v24.0.0")
@@ -1117,7 +1092,6 @@ def test_fix5_public_entry_reexecs_only_exact_owned_native_environment(tmp_path,
             "status": "installed",
             "code_commit": "a" * 40,
             "cjpy_version": "0.5.2",
-            "dsh_commit": DSH_COMMIT,
             "image_id": "sha256:" + "b" * 64,
         },
     )
@@ -1155,7 +1129,6 @@ def test_fix5_public_entry_reexecs_only_exact_owned_native_environment(tmp_path,
 def test_fix5_public_native_install_retains_real_creation_scope(tmp_path, monkeypatch, change):
     from app.research_web import service_manager as sm
     from research_workbench_entrypoint.web_contract import ListenerFact, ProcessFact
-    from scripts.setup_web import DSH_CLOSURE_FILES
 
     installer = _installer_for_check(tmp_path / "checkout", tmp_path / "data")
     installer.project_root.mkdir(mode=0o700)
@@ -1166,7 +1139,7 @@ def test_fix5_public_native_install_retains_real_creation_scope(tmp_path, monkey
         _mkdir_private(installer.data_home, parents=True)
         _mkdir_private(data_root, parents=True)
     managers = []
-    provisioned = []
+    verified = []
     mutable = {"changed": False}
     original_prepare = sm.WebServiceManager._prepare_private_directories
 
@@ -1175,12 +1148,10 @@ def test_fix5_public_native_install_retains_real_creation_scope(tmp_path, monkey
         if self not in managers:
             managers.append(self)
 
-    def provision(**kwargs):
-        provisioned.append(True)
+    def install_ai_news():
+        verified.append(True)
         if change != "no-start":
-            assert (
-                managers
-            ), "manager must create the root under its actual lease before DSH/buildlock"
+            assert managers, "manager must create the root under its actual lease"
             manager = managers[0]
             assert manager._lifecycle_lease is not None
             manager._lifecycle_lease.assert_held()
@@ -1190,15 +1161,9 @@ def test_fix5_public_native_install_retains_real_creation_scope(tmp_path, monkey
                 _mkdir_private(data_root)
             if change == "listener":
                 mutable["changed"] = True
-        installer.dsh_source.mkdir(parents=True, mode=0o700)
-        return {
-            "closure_sha256": "b" * 64,
-            "closure_files": DSH_CLOSURE_FILES,
-            "commit": DSH_COMMIT,
-        }
+        return {"state": "not_included"}
 
     def gate(self):
-        assert (self.runtime_state_root / "build-lock.json").is_file()
         return {"ok": True}
 
     def healthy(self, **kwargs):
@@ -1208,7 +1173,6 @@ def test_fix5_public_native_install_retains_real_creation_scope(tmp_path, monkey
 
     monkeypatch.setattr(installer, "check", lambda: {"ok": True, "issues": []})
     monkeypatch.setattr(installer, "prepare_environment", lambda **kwargs: Path(sys.executable))
-    monkeypatch.setattr(installer, "build_qa_assets", lambda: None)
     monkeypatch.setattr(installer, "build_shell_assets", lambda: None)
     monkeypatch.setattr(
         installer,
@@ -1216,7 +1180,7 @@ def test_fix5_public_native_install_retains_real_creation_scope(tmp_path, monkey
         lambda python: {"lock_sha256": "lock", "cjpy_sha256": "wheel", "cjpy_version": "0.5.2"},
     )
     monkeypatch.setattr(installer, "verify_web_import", lambda python: None)
-    monkeypatch.setattr(installer, "provision_dsh", provision)
+    monkeypatch.setattr(installer, "install_ai_news_dependencies", install_ai_news)
     monkeypatch.setattr(sm.WebServiceManager, "_prepare_private_directories", prepare)
     monkeypatch.setattr(sm.WebServiceManager, "_require_installation_ready", gate)
     monkeypatch.setattr(sm.WebServiceManager, "_start_locked", healthy)
@@ -1254,11 +1218,19 @@ def test_fix5_public_native_install_retains_real_creation_scope(tmp_path, monkey
         monkeypatch.setattr(
             sm.WebServiceManager,
             "_service_probes",
-            lambda self: tuple(
+            lambda self: (
                 ServiceProbe(
-                    role, port, "valid", "alive", "owned", "listening", "ready", True, 999888, ()
-                )
-                for role, port in (("web", self.web_port), ("runtime", self.runtime_port))
+                    "web",
+                    self.web_port,
+                    "valid",
+                    "alive",
+                    "owned",
+                    "listening",
+                    "ready",
+                    True,
+                    999888,
+                    (),
+                ),
             ),
         )
     if change == "lease":
@@ -1278,9 +1250,7 @@ def test_fix5_public_native_install_retains_real_creation_scope(tmp_path, monkey
         )
         assert caught.value.code == expected
         if change == "existing":
-            assert not provisioned
-        if change in {"root", "listener"}:
-            assert not (data_root / "runtime/build-lock.json").exists()
+            assert not verified
         if change == "health":
             assert not (data_root / ".control/origin-transaction.json").exists()
             assert (
@@ -1294,10 +1264,13 @@ def test_fix5_public_native_install_retains_real_creation_scope(tmp_path, monkey
         assert managers[0]._fresh_root_identity is None
     if change == "no-start":
         assert not managers
-        with pytest.raises(sm.ServiceManagerError, match="runtime_ownership_unknown"):
+        assert not data_root.exists()
+        assert (
             sm.WebServiceManager(project_root=installer.project_root, data_root=data_root).start(
                 open_browser=False
-            )
+            )["product_ready"]
+            is True
+        )
 
 
 def test_installer_prefers_configured_node_over_path(
@@ -1446,47 +1419,6 @@ def test_web_import_readiness_uses_the_project_source_with_a_bounded_probe(
     assert recorded["failure_code"] == "python_web_import_failed"
     assert recorded["timeout"] == 300
     assert "PYTHONPATH" not in recorded["environment"]
-
-
-def test_dsh_verifier_rejects_a_repository_at_the_wrong_commit(tmp_path: Path) -> None:
-    source = tmp_path / "dsh"
-    source.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=source, check=True)
-    subprocess.run(
-        [
-            "git",
-            "remote",
-            "add",
-            "origin",
-            "https://github.com/Leon-Huang001208/deepseek-harness.git",
-        ],
-        cwd=source,
-        check=True,
-    )
-    (source / "package.json").write_text('{"packageManager":"pnpm@11.7.0"}', encoding="utf-8")
-    subprocess.run(["git", "add", "package.json"], cwd=source, check=True)
-    subprocess.run(
-        [
-            "git",
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.invalid",
-            "commit",
-            "-qm",
-            "fixture",
-        ],
-        cwd=source,
-        check=True,
-    )
-    installer = SetupWebInstaller(project_root=tmp_path)
-
-    try:
-        installer.verify_dsh_source(source, require_build=False)
-    except RuntimeError as exc:
-        assert str(exc) == "dsh_commit_mismatch"
-    else:
-        raise AssertionError("wrong DSH commit was accepted")
 
 
 def test_installer_creates_and_reuses_only_its_owned_virtual_environment(
@@ -1702,50 +1634,7 @@ def test_repository_exposes_mac_windows_and_cross_platform_setup_entrypoints() -
     assert "RWB_BOOTSTRAP_PYTHON_ISSUE" in windows_cli
     assert "exit /b %errorlevel%" not in windows
     assert windows.count("if errorlevel 1 exit /b 1") == 2
-    assert "/vendor/dsh-tabbit/0.3.4/** -text" in attributes
     assert "*.lock text eol=lf" in attributes
-
-
-def test_private_corepack_shim_is_added_to_the_child_build_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    corepack = tmp_path / "corepack"
-    corepack.write_text("fixture", encoding="utf-8")
-    installer = SetupWebInstaller(
-        project_root=tmp_path,
-        data_home=tmp_path / "private-data",
-        corepack_executable=corepack,
-    )
-    recorded: dict[str, object] = {}
-
-    def fake_run_checked(command, *, cwd, environment, failure_code, timeout):
-        recorded.update(
-            command=command,
-            cwd=cwd,
-            environment=environment,
-            failure_code=failure_code,
-            timeout=timeout,
-        )
-        shim_directory = Path(command[-1])
-        shim_directory.mkdir(parents=True, exist_ok=True)
-        (shim_directory / ("pnpm.cmd" if os.name == "nt" else "pnpm")).write_text(
-            "fixture", encoding="utf-8"
-        )
-
-    monkeypatch.setattr(installer, "_run_checked", fake_run_checked)
-
-    environment = installer.prepare_pnpm_shims({"PATH": "original-path"})
-
-    shim_directory = installer.data_home / "runtime" / "corepack-shims" / "11.7.0"
-    assert recorded["command"] == [
-        str(corepack.resolve()),
-        "enable",
-        "pnpm",
-        "--install-directory",
-        str(shim_directory),
-    ]
-    assert recorded["failure_code"] == "corepack_shim_install_failed"
-    assert environment["PATH"] == f"{shim_directory}{os.pathsep}original-path"
 
 
 @pytest.mark.parametrize(
@@ -1998,17 +1887,6 @@ def test_cjpy_bundle_rejects_a_modified_manifest_file(tmp_path: Path) -> None:
         SetupWebInstaller(project_root=project_root).verify_cjpy_bundle()
 
 
-@pytest.mark.skipif(os.name == "nt", reason="symlink creation is not guaranteed on Windows CI")
-def test_dsh_verifier_rejects_the_source_path_symlink_before_resolving_it(tmp_path: Path) -> None:
-    target = tmp_path / "real-source"
-    target.mkdir()
-    alias = tmp_path / "source-alias"
-    alias.symlink_to(target, target_is_directory=True)
-
-    with pytest.raises(RuntimeError, match="^dsh_source_unsafe$"):
-        SetupWebInstaller(project_root=tmp_path).verify_dsh_source(alias, require_build=False)
-
-
 def test_install_manifest_is_an_allowlist_and_never_serializes_secrets(tmp_path: Path) -> None:
     installer = SetupWebInstaller(
         project_root=tmp_path,
@@ -2027,12 +1905,6 @@ def test_install_manifest_is_an_allowlist_and_never_serializes_secrets(tmp_path:
             "cjpy_sha256": "wheel",
             "CJ_KEY": "must-not-escape",
         },
-        dsh_state={
-            "commit": "commit",
-            "closure_sha256": "closure",
-            "closure_files": 16098,
-            "secret": "must-not-escape",
-        },
         status="installed",
     )
     serialized = installer.install_manifest.read_text(encoding="utf-8")
@@ -2046,9 +1918,6 @@ def test_install_manifest_is_an_allowlist_and_never_serializes_secrets(tmp_path:
         "web_lock_sha256",
         "cjpy_version",
         "cjpy_sha256",
-        "dsh_commit",
-        "dsh_closure_sha256",
-        "dsh_closure_files",
         "installed_at",
         "last_diagnosis",
     }
@@ -2078,7 +1947,6 @@ def test_install_invalidates_a_stale_manifest_before_web_import_failure(
     monkeypatch.setattr(installer, "check", lambda: {"ok": True, "issues": []})
     monkeypatch.setattr(installer, "_code_commit", lambda: "a" * 40)
     monkeypatch.setattr(installer, "prepare_environment", lambda repair=False: environment_python)
-    monkeypatch.setattr(installer, "build_qa_assets", lambda: None)
     monkeypatch.setattr(installer, "build_shell_assets", lambda: None)
     monkeypatch.setattr(
         installer,
@@ -2094,11 +1962,6 @@ def test_install_invalidates_a_stale_manifest_before_web_import_failure(
         "verify_web_import",
         lambda _python: (_ for _ in ()).throw(RuntimeError("python_web_import_failed")),
     )
-    monkeypatch.setattr(
-        installer,
-        "provision_dsh",
-        lambda repair=False: (_ for _ in ()).throw(AssertionError("DSH must not be provisioned")),
-    )
 
     with pytest.raises(RuntimeError, match="^python_web_import_failed$"):
         installer.install(start=False)
@@ -2112,381 +1975,6 @@ def test_install_invalidates_a_stale_manifest_before_web_import_failure(
         "last_diagnosis": "installing",
     }
     assert "sentinel" not in manifest
-
-
-def test_install_refreshes_runtime_build_lock_from_verified_dsh_state(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    installer = SetupWebInstaller(
-        project_root=tmp_path / "checkout",
-        data_home=tmp_path / "data",
-        python_executable=Path(sys.executable),
-        node_executable=Path(sys.executable),
-        git_executable=Path(shutil.which("git") or sys.executable),
-        version_reader=lambda _path: "3.12.9",
-        node_version_reader=lambda _path: "v24.8.0",
-    )
-    environment_python = tmp_path / "checkout/.venv/bin/python"
-    web_imports: list[Path] = []
-    dsh_state = {
-        "commit": DSH_COMMIT,
-        "remote": DSH_REMOTE,
-        "pnpm": "11.7.0",
-        "closure_sha256": "b" * 64,
-        "closure_files": 16098,
-    }
-    monkeypatch.setattr(installer, "check", lambda: {"ok": True, "issues": []})
-    monkeypatch.setattr(installer, "prepare_environment", lambda repair=False: environment_python)
-    monkeypatch.setattr(installer, "build_qa_assets", lambda: None)
-    monkeypatch.setattr(installer, "build_shell_assets", lambda: None)
-    monkeypatch.setattr(
-        installer,
-        "install_python_dependencies",
-        lambda _python: {
-            "lock_sha256": "lock",
-            "cjpy_version": "0.5.2",
-            "cjpy_sha256": "wheel",
-        },
-    )
-    monkeypatch.setattr(installer, "verify_web_import", web_imports.append)
-    monkeypatch.setattr(installer, "provision_dsh", lambda repair=False: dsh_state)
-    runtime_lock = installer.data_home / "research-web/runtime/build-lock.json"
-    _mkdir_private(installer.data_home, parents=True)
-    _mkdir_private(runtime_lock.parent, parents=True)
-    runtime_lock.write_text('{"closure_sha256":"stale"}', encoding="utf-8")
-    runtime_lock.chmod(0o600)
-
-    installer.install(start=False)
-
-    assert web_imports == [environment_python]
-    assert json.loads(runtime_lock.read_text(encoding="utf-8")) == {
-        "source_commit": DSH_COMMIT,
-        "closure_sha256": "b" * 64,
-        "closure_files": 16098,
-        "mode": "build",
-    }
-    if os.name != "nt":
-        assert runtime_lock.stat().st_mode & 0o777 == 0o600
-
-
-@pytest.mark.skipif(os.name == "nt", reason="symlink creation is not guaranteed on Windows CI")
-def test_runtime_build_lock_writer_rejects_a_linked_runtime_directory(
-    tmp_path: Path,
-) -> None:
-    installer = SetupWebInstaller(project_root=tmp_path, data_home=tmp_path / "data")
-    research_web = installer.data_home / "research-web"
-    research_web.mkdir(parents=True)
-    external = tmp_path / "external"
-    external.mkdir()
-    (research_web / "runtime").symlink_to(external, target_is_directory=True)
-
-    with pytest.raises(RuntimeError, match="^runtime_build_lock_unsafe$"):
-        installer.write_runtime_build_lock(
-            dsh_state={
-                "commit": DSH_COMMIT,
-                "closure_sha256": "b" * 64,
-                "closure_files": 16098,
-            }
-        )
-
-    assert not (external / "build-lock.json").exists()
-
-
-@pytest.mark.skipif(os.name == "nt", reason="symlink creation is not guaranteed on Windows CI")
-def test_runtime_build_lock_writer_rejects_a_preexisting_data_home_alias(
-    tmp_path: Path,
-) -> None:
-    external = tmp_path / "external-data"
-    external.mkdir()
-    alias = tmp_path / "data-alias"
-    alias.symlink_to(external, target_is_directory=True)
-    installer = SetupWebInstaller(project_root=tmp_path, data_home=alias)
-
-    with pytest.raises(RuntimeError, match="^runtime_build_lock_unsafe$"):
-        installer.write_runtime_build_lock(
-            dsh_state={
-                "commit": DSH_COMMIT,
-                "closure_sha256": "b" * 64,
-                "closure_files": 16098,
-            }
-        )
-
-    assert not (external / "research-web/runtime/build-lock.json").exists()
-
-
-@pytest.mark.skipif(os.name == "nt", reason="POSIX private modes do not model Windows ACLs")
-def test_runtime_build_lock_writer_makes_the_owned_data_home_private(
-    tmp_path: Path,
-) -> None:
-    data_home = tmp_path / "data"
-    data_home.mkdir(mode=0o755)
-    installer = SetupWebInstaller(project_root=tmp_path, data_home=data_home)
-
-    installer.write_runtime_build_lock(
-        dsh_state={
-            "commit": DSH_COMMIT,
-            "closure_sha256": "b" * 64,
-            "closure_files": 16098,
-        }
-    )
-
-    assert data_home.stat().st_mode & 0o777 == 0o700
-
-
-def test_runtime_build_lock_writer_requires_an_integer_file_count(tmp_path: Path) -> None:
-    installer = SetupWebInstaller(project_root=tmp_path, data_home=tmp_path / "data")
-
-    with pytest.raises(RuntimeError, match="^dsh_runtime_lock_invalid$"):
-        installer.write_runtime_build_lock(
-            dsh_state={
-                "commit": DSH_COMMIT,
-                "closure_sha256": "b" * 64,
-                "closure_files": 16098.0,
-            }
-        )
-
-
-def test_owned_dsh_source_requires_a_well_formed_local_closure_attestation(
-    tmp_path: Path,
-) -> None:
-    source = tmp_path / "data" / "runtime" / "dsh" / ("7ecf564f2e09b829240c5553687223bdd1e2df73")
-    source.mkdir(parents=True)
-    marker = source / ".rwb-dsh-source.json"
-    marker.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "owner": "research-workbench-web-installer",
-                "remote": "https://github.com/Leon-Huang001208/deepseek-harness.git",
-                "commit": "7ecf564f2e09b829240c5553687223bdd1e2df73",
-                "closure_sha256": "a" * 64,
-                "closure_files": 16098,
-            }
-        ),
-        encoding="utf-8",
-    )
-    installer = SetupWebInstaller(project_root=tmp_path, data_home=tmp_path / "data")
-
-    assert installer._owned_dsh_source(source) is True
-
-    value = json.loads(marker.read_text(encoding="utf-8"))
-    value["closure_sha256"] = "not-a-digest"
-    marker.write_text(json.dumps(value), encoding="utf-8")
-    assert installer._owned_dsh_source(source) is False
-
-
-def test_provision_dsh_recovers_a_completed_installer_staging_directory(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    installer = SetupWebInstaller(project_root=tmp_path, data_home=tmp_path / "data")
-    staging = installer.dsh_root / (
-        ".7ecf564f2e09b829240c5553687223bdd1e2df73.staging-" "0123456789abcdef0123456789abcdef"
-    )
-    staging.mkdir(parents=True)
-    verified = {
-        "commit": "7ecf564f2e09b829240c5553687223bdd1e2df73",
-        "remote": "https://github.com/Leon-Huang001208/deepseek-harness.git",
-        "pnpm": "11.7.0",
-        "closure_sha256": "b" * 64,
-        "closure_files": 16098,
-    }
-    monkeypatch.setattr(installer, "verify_dsh_source", lambda _source: verified)
-
-    result = installer.provision_dsh()
-
-    assert result == verified
-    assert installer.dsh_source.is_dir()
-    marker = json.loads((installer.dsh_source / ".rwb-dsh-source.json").read_text(encoding="utf-8"))
-    assert marker["closure_sha256"] == "b" * 64
-    assert marker["closure_files"] == 16098
-
-
-def test_dsh_checkout_enables_git_long_paths_for_windows_compatible_source(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    installer = SetupWebInstaller(
-        project_root=tmp_path,
-        data_home=tmp_path / "data",
-        platform_name="nt",
-    )
-    commands: list[list[str]] = []
-    verified = {
-        "commit": "7ecf564f2e09b829240c5553687223bdd1e2df73",
-        "remote": "https://github.com/Leon-Huang001208/deepseek-harness.git",
-        "pnpm": "11.7.0",
-        "closure_sha256": "b" * 64,
-        "closure_files": 16098,
-    }
-
-    def record(command, **_kwargs):
-        commands.append(command)
-
-    monkeypatch.setattr(installer, "_run_checked", record)
-    monkeypatch.setattr(installer, "verify_dsh_source", lambda *_args, **_kwargs: verified)
-    monkeypatch.setattr(installer, "prepare_pnpm_shims", lambda environment: environment)
-    monkeypatch.setattr(installer, "dsh_build_commands", lambda _source: [])
-    monkeypatch.setattr(installer, "_publish_dsh_build", lambda _source, state: state)
-
-    assert installer.provision_dsh() == verified
-
-    git_commands = [command for command in commands if command[0] == str(installer.git_executable)]
-    assert len(git_commands) == 2
-    expected_options = [
-        "-c",
-        "core.longpaths=true",
-        "-c",
-        "core.symlinks=false",
-        "-c",
-        "core.autocrlf=false",
-        "-c",
-        "core.eol=lf",
-    ]
-    assert all(command[1:9] == expected_options for command in git_commands)
-
-
-def test_windows_dsh_verification_uses_the_checkout_worktree_semantics(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    source = tmp_path / "dsh"
-    source.mkdir()
-    (source / "package.json").write_text('{"packageManager":"pnpm@11.7.0"}', encoding="utf-8")
-    installer = SetupWebInstaller(
-        project_root=tmp_path,
-        data_home=tmp_path / "data",
-        platform_name="nt",
-    )
-    commands: list[list[str]] = []
-
-    def check_output(command, **_kwargs):
-        commands.append(command)
-        if "get-url" in command:
-            return DSH_REMOTE
-        if "rev-parse" in command:
-            return DSH_COMMIT
-        return ""
-
-    monkeypatch.setattr(subprocess, "check_output", check_output)
-
-    installer.verify_dsh_source(source, require_build=False)
-
-    status = next(command for command in commands if "status" in command)
-    assert status[1:9] == [
-        "-c",
-        "core.longpaths=true",
-        "-c",
-        "core.symlinks=false",
-        "-c",
-        "core.autocrlf=false",
-        "-c",
-        "core.eol=lf",
-    ]
-
-
-def test_hot_install_uses_locked_node_and_disables_scripts(tmp_path, monkeypatch):
-    from scripts.setup_web import SetupWebInstaller
-
-    project = tmp_path / "project"
-    component = project / "services/hot"
-    component.mkdir(parents=True)
-    (component / "package.json").write_text("{}")
-    (component / "package-lock.json").write_text("{}")
-    node = tmp_path / "node"
-    node.write_text("node fixture")
-    npm = tmp_path / "npm.js"
-    npm.write_text("npm fixture")
-    installer = SetupWebInstaller(
-        project_root=project, data_home=tmp_path / "data", node_executable=node, npm_executable=npm
-    )
-    calls = []
-    monkeypatch.setenv("SECRET_CANARY", "must-not-be-inherited")
-    monkeypatch.setattr(
-        installer, "_run_checked", lambda command, **kwargs: calls.append((command, kwargs))
-    )
-    assert installer.install_hot_dependencies()["state"] == "installed"
-    command, options = calls[0]
-    assert command[:3] == [str(node.resolve()), str(npm.resolve()), "ci"]
-    assert "--ignore-scripts" in command and "--omit=dev" in command
-    assert "SECRET_CANARY" not in options["environment"]
-    assert options["cwd"] == component and options["timeout"] == 180
-
-
-def test_qa_build_uses_locked_node_and_keeps_previous_assets_after_failure(tmp_path, monkeypatch):
-    from app.research_web.qa_assets import qa_assets_root
-
-    component = tmp_path / "app/research_web"
-    source = component / "qa_frontend"
-    source.mkdir(parents=True)
-    (component / "ui").mkdir()
-    for name in ("package.json", "package-lock.json"):
-        (source / name).write_text("{}", encoding="utf-8")
-    (source / ".npmrc").write_text("private npm configuration", encoding="utf-8")
-    node = tmp_path / "node"
-    npm = tmp_path / "npm-cli.js"
-    node.touch()
-    npm.touch()
-    installer = SetupWebInstaller(
-        project_root=tmp_path, data_home=tmp_path / "data", node_executable=node, npm_executable=npm
-    )
-    monkeypatch.setenv("SECRET_CANARY", "must-not-be-inherited")
-    calls = []
-
-    def build(command, *, cwd, environment, **kwargs):
-        calls.append(command)
-        assert "SECRET_CANARY" not in environment
-        assert cwd != source
-        assert not (cwd / ".npmrc").exists()
-        assert (cwd / "package-lock.json").is_file()
-        if "--outDir" in command:
-            output = Path(command[-1])
-            output.mkdir()
-            (output / "qa.js").write_text("export default 1", encoding="utf-8")
-            (output / "qa.css").write_text(".qa { display: block }", encoding="utf-8")
-            (output / "THIRD_PARTY_LICENSES.md").write_text("Notices", encoding="utf-8")
-
-    monkeypatch.setattr(installer, "_run_checked", build)
-    installer.build_qa_assets()
-    assets = component / "ui/qa-dist"
-    assert qa_assets_root(component) == assets
-    assert calls[0] == [str(node), str(npm), "ci", "--ignore-scripts", "--no-audit", "--no-fund"]
-    assert calls[1][2:-1] == ["--ignore-scripts", "run", "build", "--", "--outDir"]
-
-    monkeypatch.setattr(installer, "_run_checked", lambda *args, **kwargs: None)
-    with pytest.raises(RuntimeError, match="^qa_frontend_build_invalid$"):
-        installer.build_qa_assets()
-    assert qa_assets_root(component) == assets
-    assert not list(component.glob(".qa-build-*"))
-
-
-def test_qa_wheel_fallback_requires_matching_source_and_untampered_assets(tmp_path, monkeypatch):
-    from app.research_web import qa_assets
-
-    component = tmp_path / "checkout/app/research_web"
-    source = component / qa_assets.QA_FRONTEND
-    source.mkdir(parents=True)
-    for name in ("package.json", "package-lock.json"):
-        (source / name).write_text("{}", encoding="utf-8")
-    wheel_root = tmp_path / "wheel/app/research_web"
-    assets = wheel_root / qa_assets.QA_ASSET_PATH
-    assets.mkdir(parents=True)
-    for name in qa_assets.QA_BUNDLE_FILES:
-        (assets / name).write_text(name, encoding="utf-8")
-    (assets / qa_assets.QA_MANIFEST).write_text(
-        json.dumps(qa_assets.qa_build_manifest(source, assets)), encoding="utf-8"
-    )
-    monkeypatch.setattr(
-        qa_assets, "distribution", lambda name: SimpleNamespace(locate_file=lambda _: assets)
-    )
-    assert qa_assets.qa_assets_root(wheel_root) == assets
-    assert qa_assets.qa_assets_root(component) == assets
-    (source / "package-lock.json").write_text('{"lockfileVersion":3}', encoding="utf-8")
-    assert qa_assets.qa_assets_root(component) is None
-    (assets / "qa.js").write_text("tampered", encoding="utf-8")
-    assert qa_assets.qa_assets_root(wheel_root) is None
-    assert qa_assets.qa_assets_diagnostic(component) == {
-        "status": "assets_missing_or_invalid",
-        "assets_ready": False,
-        "model_acceptance": "NOT_RUN",
-    }
 
 
 def test_shell_build_uses_locked_node_and_keeps_previous_assets_after_failure(
@@ -2662,7 +2150,7 @@ def test_install_selected_runtime_forwards_pip_index_url(
     assert "pip_index_url" not in captured[-1]
 
 
-def test_hot_and_ai_news_resolve_windows_npm_cmd_to_npm_cli_js(
+def test_ai_news_resolves_windows_npm_cmd_to_npm_cli_js(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     node_dir = tmp_path / "nodejs"
@@ -2676,11 +2164,6 @@ def test_hot_and_ai_news_resolve_windows_npm_cmd_to_npm_cli_js(
     npm_cli.write_text("console.log('npm');\n", encoding="utf-8")
 
     project_root = tmp_path / "repo"
-    hot_dir = project_root / "services" / "hot"
-    hot_dir.mkdir(parents=True)
-    (hot_dir / "package.json").write_text('{"name":"hot"}\n', encoding="utf-8")
-    (hot_dir / "package-lock.json").write_text('{"lockfileVersion":3}\n', encoding="utf-8")
-
     ai_news_dir = project_root / "services" / "ai_news"
     vendor_dir = ai_news_dir / "vendor" / "aihot"
     vendor_dir.mkdir(parents=True)
@@ -2713,15 +2196,11 @@ def test_hot_and_ai_news_resolve_windows_npm_cmd_to_npm_cli_js(
         installer, "_run_checked", lambda command, **_kwargs: calls.append(list(command))
     )
 
-    assert installer.install_hot_dependencies() == {"state": "installed"}
     assert installer.install_ai_news_dependencies() == {"state": "installed_disabled"}
-    assert len(calls) == 2
+    assert len(calls) == 1
     assert calls[0][:3] == [str(node_exe.resolve()), str(npm_cli.resolve()), "ci"]
-    assert calls[1][:3] == [str(node_exe.resolve()), str(npm_cli.resolve()), "ci"]
 
     # Fail closed if npm-cli.js is missing alongside npm.cmd
     npm_cli.unlink()
-    with pytest.raises(RuntimeError, match="hot_dependency_lock_missing"):
-        installer.install_hot_dependencies()
     with pytest.raises(RuntimeError, match="ai_news_dependency_lock_missing"):
         installer.install_ai_news_dependencies()

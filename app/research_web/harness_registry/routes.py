@@ -12,7 +12,6 @@ from .models import (
     SaveHarnessRequest,
     UpdateHarnessRequest,
     UpdatePreferenceRequest,
-    is_legacy_engines_enabled,
 )
 from .store import HarnessRegistryService
 
@@ -80,7 +79,7 @@ def create_router(
             include_disabled=include_disabled,
             enforce_access=True,
         )
-        return {**payload, "legacy_engines_enabled": is_legacy_engines_enabled()}
+        return {**payload, "legacy_engines_enabled": False}
 
     @router.get("/api/research/harnesses/preference")
     def get_harness_preference(request: Request):

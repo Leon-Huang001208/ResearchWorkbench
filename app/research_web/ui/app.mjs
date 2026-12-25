@@ -1,17 +1,15 @@
 import { trapTabFocus } from './focus-trap.mjs';
 import { applyConnectionWorkspaceFilters, forgetConfigurationSecrets } from './connection-workspace.mjs';
-import { nativeFinGPT, renderFinGPT, mountFinGPT, paintFinGPTShell } from './fingpt-workspace.mjs';
-import { createQAMount, paintQAPage, qaRetryBlockReason, qaSendBlockReason, renderQAHistory, renderQAPage } from './qa-mount.mjs';
+import { isNativeFinGPTEntry, nativeFinGPT, renderFinGPT, mountFinGPT, paintFinGPTShell } from './fingpt-workspace.mjs';
 import { terminalModel } from './fingpt-terminal.mjs';
 import { applyHarnessesCatalog, bindHarnessesCatalogSync, createOptimisticModelSwitcher, emptyHarnessesCatalog, fetchCatalogEntry, handleHarnessesCatalogError } from './fingpt-harness-client.mjs';
-import { qaEnabled, isQASession, isSpecialistSession, researchSessionPage, fingptReplacement, visibleResearchSessions, isNativeFinGPTEntry } from './qa-navigation.mjs';
 import { moduleKey, renderModuleSidebar, createModulePreferences, trapSecondaryFocus, closesSecondaryDrawer, focusModuleSelection } from './module-navigation.mjs';
 import { renderSpecialistPanel, handleSpecialistBudgetChange } from './specialist-panel.mjs';
 import { closedComposerMenu, openComposerMenu, composerMenuRows, composerMenuKey, composerSlashQuery, consumeComposerSlash, nextComposerFormats } from './composer-menu.mjs';
 import { sessionMenuPosition } from './conversation-menus.mjs';
 import { createConversationNavigation } from './conversation-navigation.mjs';
 import { captureQuestionForm, actionQuestion, collectQuestionGroup, questionStateKey } from './questionnaire.mjs';
-import { createAPI, createController, parseRoute, legacyRouteTarget, isDataWorkspaceRoute, isRunning, safeLog, collectQuestionAnswers, reconcileSessionSummary, sessionHash, buildDeliveryWorkspaceModel, routeDocumentTitle, waitForDataProbe, waitForIntegrationBatch, waitForLocalIntegrationProbe, waitForLocalIntegrationVerification } from './core.mjs';
+import { createAPI, createController, parseRoute, legacyRouteTarget, isDataWorkspaceRoute, isRunning, researchSessionPage, sessionRetryBlockReason, sessionSendBlockReason, safeLog, collectQuestionAnswers, reconcileSessionSummary, sessionHash, buildDeliveryWorkspaceModel, routeDocumentTitle, waitForDataProbe, waitForIntegrationBatch, waitForLocalIntegrationProbe, waitForLocalIntegrationVerification } from './core.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { createWarehousePanel } from './research-warehouse.mjs';
 import { mountKnowledgeSettings } from './knowledge-settings.mjs';
@@ -29,7 +27,7 @@ import { createAssetForms } from './asset-forms.mjs';
 import { createAutomationForms } from './automation-forms.mjs';
 import { createSessionSearch } from './session-search.mjs';
 import { downloadAnswer } from './answer-actions.mjs';
-import { empty, isClawWelcome, renderClawWelcome, renderConversation, copyResearchText, renderHistory } from './views.mjs';
+import { empty, isClawWelcome, renderClawWelcome, renderConversation, copyResearchText, renderHistory, renderHistoryPage } from './views.mjs';
 import { icon } from './icons.mjs';
 import { renderReportWorkspace, reportHref } from './report-workspace.mjs';
 import { createReportOperations, createReportPageController } from './report-operations.mjs';
@@ -173,9 +171,9 @@ const workbench = await importWorkbenchShell().then(async ({ createWorkbench }) 
   safeLog('workbench_shell_unavailable');
   return null;
 });
-const qaMount = createQAMount({ document });
-const qaActive = () => qaEnabled(catalog.runtime);
-const visibleSessions = (sessions = catalog.sessions) => visibleResearchSessions(sessions, qaActive());
+const qaActive = () => false;
+const isSpecialistSession = session => session?.mode === 'fingpt' && session?.research_mode === 'specialist';
+const visibleSessions = (sessions = catalog.sessions) => sessions;
 const progress = createProgressWorkspace({root, route:()=>state.route, notify:render, logger:safeLog});
 const confirmDialog = createConfirmDialog();
 if (globalThis.window) {
@@ -484,7 +482,7 @@ const dossierController = createDossierController({ api, onChange: () => { if (i
   dossierDraftOpening = openingToken;
   let prepared = false;
   try {
-    const destination = result.mode === 'fingpt' && qaActive() ? 'qa' : result.mode;
+    const destination = result.mode;
     history.pushState(null, '', `#/${destination}`);
     const ticket = pageGeneration + 1;
     await showRoute();
@@ -983,8 +981,8 @@ function closeConnectionDrawer(workbench, { restoreFocus = true } = {}) {
   return true;
 }
 
-const sendBlockReason = engine => qaSendBlockReason({ dossierDraftOpening, state, catalog, engine });
-const retryBlockReason = () => qaRetryBlockReason({ dossierDraftOpening, state, catalog });
+const sendBlockReason = () => sessionSendBlockReason({ dossierDraftOpening, state, catalog });
+const retryBlockReason = () => sessionRetryBlockReason({ dossierDraftOpening, state, catalog });
 
 function composer() {
   const disabled = dossierDraftOpening || state.busy || state.loading || Boolean(state.route.sessionId && !state.detail);
@@ -1001,13 +999,7 @@ function landing() {
   return `<div class="landing fingpt-landing"><div class="greeting"><h1>从一个问题，开始研究。</h1><p class="landing-subtitle">读懂资料，比较公司，探索行业。</p></div>${renderResearchRecipes({ busy: state.busy })}${composer()}${renderQuickSkills(catalog.capabilities, { page: state.route.page, category: quickCategory })}</div>`;
 }
 
-function qaPage() {
-  return renderQAPage({ state, contextExpanded: false, composer, renderResearchAttention });
-}
 
-function paintQA() {
-  paintQAPage({ root, mount: qaMount, state, catalog, controller, document, render, loadCatalog });
-}
 
 function researchPage() {
   if (state.loading) return `<div class="loading-state" role="status">正在读取会话…</div>`;
@@ -1517,7 +1509,6 @@ function mainPage() {
   if (isDossierRoute(state.route)) return renderDossiers(dossierController.state);
   if (state.route.page === 'account') return renderAccountProfile(globalThis.__RWB_ACCOUNT__);
   if (state.route.page === 'claw') return clawActions.mainPage();
-  if (state.route.page === 'qa') return qaPage();
   if (state.route.page === 'specialist') return researchPage();
   if (state.route.page === 'fingpt') return isNativeFinGPTEntry(state.route) ? renderFinGPT() : state.route.clawView === 'projects' ? clawActions.mainPage() : researchPage();
   if (state.route.page === 'settings') return settingsPage();
@@ -1527,7 +1518,7 @@ function mainPage() {
   if (state.route.page === 'intel') return state.route.intelTab === 'discovery' ? renderDiscovery(discoveryController.state) : state.route.intelTab === 'hot' ? renderHotWorkspace(hotController.state) : renderIntel(intelController.state);
   if (state.route.page === 'aihot') return renderAihot(aihotController.state);
   if (state.route.page === 'progress') return progress.render();
-  if (state.route.page === 'history') return renderQAHistory(state.route, visibleSessions(state.route.historyView === 'deleted' ? catalog.deletedSessions : catalog.sessions), historyFilter, qaActive(), renderHistory);
+  if (state.route.page === 'history') return renderHistoryPage(state.route, visibleSessions(state.route.historyView === 'deleted' ? catalog.deletedSessions : catalog.sessions), historyFilter);
   return capabilityPage();
 }
 
@@ -1563,9 +1554,8 @@ function capabilityPage() {
 
 function buildSidebarModel() {
   if (state.route.page === 'fingpt' && (state.route.terminal || state.detail?.fingpt_terminal)) return { mode:'hidden' };
-  const specialist = state.route.page === 'specialist';
-  const qaSessions = ['qa', 'specialist'].includes(state.route.page)
-    ? catalog.sessions.filter(specialist ? isSpecialistSession : isQASession)
+  const qaSessions = state.route.page === 'specialist'
+    ? catalog.sessions.filter(isSpecialistSession)
     : [];
   return {
     ...sidebarModel({
@@ -1593,10 +1583,9 @@ function buildSidebarModel() {
 
 function sidebar() {
   if (isNativeFinGPTEntry(state.route)) return '';
-  if (['qa', 'specialist'].includes(state.route.page)) {
-    const specialist = state.route.page === 'specialist';
-    const title = specialist ? '专业协作' : 'FinGPT';
-    const sessions = catalog.sessions.filter(specialist ? isSpecialistSession : isQASession);
+  if (state.route.page === 'specialist') {
+    const title = '专业协作';
+    const sessions = catalog.sessions.filter(isSpecialistSession);
     const selected = state.route.sessionId;
     return `<aside id="module-secondary-navigation" class="sidebar secondary-sidebar module-sidebar ${sidebarCollapsed ? 'collapsed' : ''} ${sidebarOpen ? 'mobile-open' : ''}" aria-label="${title}历史" ${sidebarCollapsed && !sidebarOpen ? 'inert aria-hidden="true"' : ''}><header class="sidebar-top"><h2>${title}</h2><button type="button" class="icon-button sidebar-collapse" data-collapse-sidebar aria-label="收起二级导航">${icon('sidebar')}</button></header><nav class="module-links qa-history"><a href="#/${state.route.page}">新建研究</a>${sessions.map(item => `<a href="${sessionHash(item)}"${selected === item.id ? ' aria-current="page"' : ''}>${e(item.title || '未命名研究')}</a>`).join('') || '<p class="small muted">暂无历史研究</p>'}</nav></aside>`;
   }
@@ -2201,7 +2190,6 @@ function render() {
     const markup = `<div class="${className}">${topbar}<div class="navigation-column">${renderPrimaryRail(rail)}${secondary}</div><main id="main" tabindex="-1"><div class="page-content">${page}</div></main>${context}</div>${backdrop}${overlays}`;
     paintFinGPTShell(root, markup, preserveFinGPT);
   })();
-  paintQA();
   if (isNativeFinGPTEntry(state.route)) void mountFinGPT(root);
   const promptNode = root.querySelector('#prompt');
   if (workbench && promptNode && !composingInput) {
@@ -2798,26 +2786,9 @@ async function showRoute() {
     history.replaceState(null, '', '#/settings/general');
     requestedRoute = parseRoute(location.hash);
   }
-  if (!requestedRoute.terminal && nativeFinGPT() && requestedRoute.page === 'fingpt' && requestedRoute.projectId && requestedRoute.clawView !== 'projects') {
-    history.replaceState(null, '', `#/qa?project=${encodeURIComponent(requestedRoute.projectId)}`);
-    requestedRoute = parseRoute(location.hash);
-  }
-  if (!requestedRoute.terminal && requestedRoute.page === 'fingpt' && qaActive() && (!nativeFinGPT() || requestedRoute.sessionId)) {
-    const originalHash = location.hash;
+  if (requestedRoute.page === 'qa') {
     const id = requestedRoute.sessionId;
-    let session = visibleSessions().find(item => item.id === id);
-    if (id && !session) {
-      try { session = await api.detail(id); }
-      catch (error) {
-        if (error.status !== 410 && error.status !== 404) safeLog('qa_legacy_route_lookup_failed', { status: error.code || 'request_failed' });
-      }
-    }
-    if (location.hash !== originalHash) return;
-    history.replaceState(null, '', fingptReplacement(session, id));
-    requestedRoute = parseRoute(location.hash);
-  } else if (['qa', 'specialist'].includes(requestedRoute.page) && catalog.runtime && !qaActive()) {
-    const id = requestedRoute.page === 'specialist' ? requestedRoute.sessionId : null;
-    history.replaceState(null, '', `#/fingpt${id ? `?session=${encodeURIComponent(id)}` : ''}`);
+    history.replaceState(null, '', id ? `#/fingpt?session=${encodeURIComponent(id)}&view=ask&harness=1` : '#/fingpt?view=ask');
     requestedRoute = parseRoute(location.hash);
   }
   if (isNativeFinGPTEntry(requestedRoute)) {
@@ -2953,10 +2924,6 @@ async function showRoute() {
     void loadCatalog(state.route.page === 'fingpt' ? ['modelProfiles', 'harnesses', 'harnessSessions'] : ['modelProfiles']);
   }
   if (isNativeFinGPTEntry(state.route)) { render(); return; }
-  if (qaActive() && ['qa', 'specialist'].includes(state.route.page) && state.detail && researchSessionPage(state.detail) !== state.route.page) {
-    history.replaceState(null, '', fingptReplacement(state.detail, state.detail.id));
-    return showRoute();
-  }
   if (state.route.page === 'progress') return progress.open();
   if (state.route.settingsSectionFallback) safeLog('settings_section_fallback');
   if (['fingpt', 'claw', 'qa', 'specialist'].includes(state.route.page)) researchDraftRoute = { ...state.route };
@@ -4291,7 +4258,7 @@ root.addEventListener('click', async (event) => {
   if ('clearCapability' in data) { controller.setCapability(null); render(); }
   if ('removeTool' in data) { controller.setTools(state.toolIds.filter(id => id !== data.removeTool)); render(); }
   if ('removeMethod' in data) { controller.setMethods(state.methodIds.filter(id => id !== data.removeMethod)); render(); }
-  if ('new' in data) { history.pushState(null, '', `#/${state.route.page === 'claw' ? 'claw' : state.route.page === 'specialist' ? 'specialist' : state.route.terminal ? 'fingpt?view=ask' : qaActive() ? 'qa' : 'fingpt'}`); await showRoute(); controller.setDraft(''); render(); document.querySelector('#prompt')?.focus(); }
+  if ('new' in data) { history.pushState(null, '', `#/${state.route.page === 'claw' ? 'claw' : state.route.page === 'specialist' ? 'specialist' : state.route.terminal ? 'fingpt?view=ask' : 'fingpt'}`); await showRoute(); controller.setDraft(''); render(); document.querySelector('#prompt')?.focus(); }
   if ('refresh' in data) {
     success = '';
     state.error = '';
@@ -4379,7 +4346,7 @@ root.addEventListener('click', async (event) => {
         context,
       }, crypto.randomUUID());
       if (!current()) return;
-      const destination = result.mode === 'fingpt' && qaActive() ? 'qa' : result.mode;
+      const destination = result.mode;
       history.pushState(null, '', `#/${destination}?session=${encodeURIComponent(result.session_id)}`);
       const targetTicket = pageGeneration + 1;
       await showRoute();

@@ -5,11 +5,10 @@ import {
   orderedProjects,
   recentNavigationSessions,
 } from './conversation-navigation.mjs';
-import { isRunning, sessionHash } from './core.mjs';
+import { isRunning, researchSessionPage, sessionHash } from './core.mjs';
 import { buildGroupedComposerModelOptions, buildHarnessPickerData } from './fingpt-harness-client.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { moduleKey, moduleTitle, secondaryEntries } from './module-navigation.mjs';
-import { researchSessionPage } from './qa-navigation.mjs';
 import { renderWorkflowPlan } from './capabilities.mjs';
 import { renderResearchPanel } from './research-report.mjs';
 import {
@@ -2186,8 +2185,8 @@ export function createPhase3ModelBuilders(ctx) {
         context: { section, source: manifest.query.source, parameters: manifest.query.parameters, requested_at: manifest.retrieved_at, as_of: manifest.as_of },
       }, crypto.randomUUID());
       if (!current()) return;
-      const destination = result.mode === 'fingpt' && qaActive() ? 'qa' : result.mode;
-      ctx.history.pushState(null, '', `#/${destination}?session=${encodeURIComponent(result.session_id)}`);
+      const destination = result.mode === 'claw' ? 'claw' : 'fingpt';
+      ctx.history.pushState(null, '', `#/${destination}?session=${encodeURIComponent(result.session_id)}${destination === 'fingpt' ? '&view=ask&harness=1' : ''}`);
       const targetTicket = getPageGeneration() + 1;
       await showRoute();
       if (getPageGeneration() !== targetTicket || state.route.page !== destination || state.route.sessionId !== result.session_id) return;

@@ -5,7 +5,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { parseRoute } from '../../app/research_web/ui/core.mjs';
-import { isNativeFinGPTEntry } from '../../app/research_web/ui/qa-navigation.mjs';
+import { isNativeFinGPTEntry } from '../../app/research_web/ui/fingpt-workspace.mjs';
 import { primaryRailModel } from '../../app/research_web/ui/shell.mjs';
 import {
   assetWorkspaceModel,
@@ -1385,42 +1385,32 @@ test('MarketWorkspace and AssetWorkspace block unsafe hrefs (//, javascript:, da
   }
 });
 
-test('FinGPT selects the active saved connection by id and keeps unavailable profiles visible', () => {
+test('FinGPT uses pure external harnesses and never leaks retired built-in model profiles', () => {
   const runtime = {provider:'openai-compatible', model:'flash-fast'};
   const models = [{provider:'deepseek-official', models:[{id:'fast', name:'Fast'}, {id:'pro'}]}];
   const base = {...runtime, credential_required:true, credential_configured:true};
   const modelProfiles = [
     {...base, id:'other', name:'Other'}, {...base, id:'live', name:'Live', active:true},
     {...base, id:'missing', model:'missing-key', credential_configured:false},
-    {...base, id:'unknown', model:'unknown-key', credential_configured:null},
-    {...base, id:'free', model:'free-model', credential_required:false, credential_configured:null},
-    {...base, id:'official', model:'fast', provider:'deepseek-official'},
   ];
-  const fg = fingptWorkspaceModel({catalog:{runtime, models, modelProfiles}});
-  assert.deepEqual(JSON.parse(fg.model), {profileId:'live'});
-  const saved = id => fg.modelOptions.find(o => o.value === JSON.stringify({profileId:id}));
-  assert.notEqual(saved('other').label, saved('live').label);
-  assert.equal(saved('missing').disabled, true);
-  assert.match(saved('missing').label, /未配置凭据/);
-  assert.equal(saved('unknown').disabled, true);
-  assert.equal(saved('free').disabled, false);
-  assert.ok(saved('official'));
-  assert.equal(fg.modelOptions.length, modelProfiles.length);
-  assert.equal(saved('live').group, 'Live');
-  assert.equal(saved('official').label, 'Fast');
-  const unknown = fingptWorkspaceModel({catalog:{models,modelProfiles:[modelProfiles[0]]}});
-  assert.equal(unknown.model,'runtime-current');
-  assert.equal(unknown.modelOptions[0].disabled,true);
-  const failed = fingptWorkspaceModel({catalog:{runtime,models,errors:{modelProfiles:'unavailable'}}});
-  assert.deepEqual(failed.modelOptions.map(o=>o.value),['runtime-current']);
-  assert.equal(failed.modelOptions[0].disabled,true);
-  for (const configured of [true,false]) {
-    const current = fingptWorkspaceModel({catalog:{runtime:{...runtime,connected:true,credential_configured:configured},errors:{modelProfiles:'unavailable'}}});
-    assert.equal(current.model,'runtime-current');
-    assert.equal(current.modelOptions[0].disabled,!configured);
-  }
-  const fallback = fingptWorkspaceModel({catalog:{runtime, models}});
-  assert.equal(fallback.modelOptions.find(o => o.value === fallback.model)?.label, 'flash-fast');
+  const unauthorized = fingptWorkspaceModel({catalog:{runtime, models, modelProfiles}});
+  assert.equal(unauthorized.harnessesAllowed, false);
+  assert.deepEqual(unauthorized.modelOptions, []);
+  const harnesses = {
+    allowed: true,
+    access_allowed: true,
+    preference: { effective_harness_id: 'builtin-codex', effective_model: 'gpt-5.4' },
+    items: [
+      { id: 'builtin-codex', name: 'Codex', enabled: true, available: true, status: 'ready', default_model: 'gpt-5.4', models: ['gpt-5.4', 'o3-pro'] },
+      { id: 'builtin-external-dsh', name: 'DeepSeek Harness (dsh)', enabled: true, available: false, status: 'needs_config', default_model: 'ds/flash', models: ['ds/flash'] },
+    ],
+  };
+  const fg = fingptWorkspaceModel({catalog:{runtime, models, modelProfiles, harnesses}});
+  assert.equal(fg.harnessesAllowed, true);
+  assert.deepEqual(JSON.parse(fg.model), { kind: 'external_harness', harnessId: 'builtin-codex', model: 'gpt-5.4' });
+  assert.equal(fg.modelOptions.some(o => o.family === 'builtin'), false);
+  assert.equal(fg.harnessPickerData.builtinOptions.length, 0);
+  assert.equal(fg.harnessPickerData.legacyEnginesEnabled, false);
 });
 
 test('FinGPT failed text answers omit unrelated file verification only when no files were requested',()=>{

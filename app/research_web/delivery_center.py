@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.observability import get_logger
 
-from . import qa_execution, tenant_policy
+from . import tenant_policy
 from .delivery import FORMATS
 from .report_workflows import delivery_notifications, delivery_tracking
 from .report_workflows.collaboration_acl import evaluate_run_access
@@ -114,11 +114,7 @@ def _rows(service, task_id=None):
         sid = key.partition(":")[0]
         try:
             session = store.session(sid)
-            if (
-                session.get("data_only")
-                or session.get("mcp_data_grant_id")
-                or qa_execution.retired(service, session)
-            ):
+            if session.get("data_only") or session.get("mcp_data_grant_id"):
                 continue
             trusted_context(service, sid, check_capabilities=False, read_only=service.service_only)
             source = {"kind": "session", "id": sid}

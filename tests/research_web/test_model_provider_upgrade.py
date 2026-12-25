@@ -4971,10 +4971,7 @@ def test_weekly_bridge_crash_boundaries_preserve_and_retry(weekly_bridge, monkey
 def test_weekly_native_catalog_strict_real_client_protocol(monkeypatch, case):
     import asyncio
 
-    import httpx
-
     import app.research_web.client as client_module
-    from app.research_web.client import DSHClient
 
     rows = [
         {
@@ -5012,27 +5009,30 @@ def test_weekly_native_catalog_strict_real_client_protocol(monkeypatch, case):
         rows[1]["parentSessionId"] = "other"
     calls = []
 
-    def transport(request):
-        calls.append(request.url.path)
-        assert request.url.path in {"/api/session/list", "/api/session/projections"}
-        incoming = json.loads(request.content)
-        value = {"values": {}} if request.url.path.endswith("projections") else {"items": rows}
-        if case == "missing-list":
-            value = {}
-        return httpx.Response(
-            200,
-            json={
-                "type": "server-response",
-                "rpcId": incoming["rpcId"],
-                "result": {"ok": True, "value": value},
-            },
-        )
+    class _FakeCatalogClient:
+        async def __aenter__(self):
+            return self
 
-    monkeypatch.setattr(
-        client_module,
-        "DSHClient",
-        lambda url, **kwargs: DSHClient(url, transport=httpx.MockTransport(transport)),
-    )
+        async def __aexit__(self, *_exc):
+            return None
+
+        async def rpc(self, method, payload):
+            calls.append(method)
+            if method == "session.list":
+                return {} if case == "missing-list" else {"items": rows}
+            if method == "subagent.list":
+                parent = next(r for r in rows if r["sessionId"] == payload["parentSessionId"])
+                catalog = parent.get("projections", {}).get("values", {}).get("subagentCatalog")
+                if not isinstance(catalog, list):
+                    return {}
+                return {
+                    "entries": [
+                        {"kind": "child", "activity": "inactive", **entry} for entry in catalog
+                    ]
+                }
+            raise AssertionError(f"unexpected rpc: {method}")
+
+    monkeypatch.setattr(client_module, "ExternalHarnessRuntimeClient", _FakeCatalogClient)
     manager = SimpleNamespace(runtime_port=3081, _runtime_auth_path=lambda: Path("/unused"))
     with pytest.raises((upgrade.UpdateBlocked, WorkflowError, ValueError, OSError, RuntimeFailure)):
         asyncio.run(upgrade._weekly_native_catalog_idle(manager))
@@ -5057,10 +5057,7 @@ def test_weekly_flags_rejected_for_old_modes_before_operate(tmp_path, monkeypatc
 def test_weekly_native_inactive_catalog_real_client_positive(monkeypatch, historical):
     import asyncio
 
-    import httpx
-
     import app.research_web.client as client_module
-    from app.research_web.client import DSHClient
 
     rows = [
         {
@@ -5077,32 +5074,38 @@ def test_weekly_native_inactive_catalog_real_client_positive(monkeypatch, histor
         {"sessionId": "child", "running": False, "origin": "subagent", "parentSessionId": "parent"},
     ]
     calls = []
-
-    def respond(request):
-        calls.append(request.url.path)
-        assert request.url.path == "/api/session/list"
-        incoming = json.loads(request.content)
-        return httpx.Response(
-            200,
-            json={
-                "type": "server-response",
-                "rpcId": incoming["rpcId"],
-                "result": {"ok": True, "value": {"items": rows}},
-            },
-        )
-
     clients = []
 
-    def client(url, **kwargs):
-        result = DSHClient(url, transport=httpx.MockTransport(respond))
-        clients.append(result)
-        return result
+    class _FakeCatalogClient:
+        def __init__(self):
+            self.closed = False
+            clients.append(self)
 
-    monkeypatch.setattr(client_module, "DSHClient", client)
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            self.closed = True
+
+        async def rpc(self, method, payload):
+            calls.append(method)
+            if method == "session.list":
+                return {"items": rows}
+            if method == "subagent.list":
+                parent = next(r for r in rows if r["sessionId"] == payload["parentSessionId"])
+                catalog = parent.get("projections", {}).get("values", {}).get("subagentCatalog", [])
+                return {
+                    "entries": [
+                        {"kind": "child", "activity": "inactive", **entry} for entry in catalog
+                    ]
+                }
+            raise AssertionError(f"unexpected rpc: {method}")
+
+    monkeypatch.setattr(client_module, "ExternalHarnessRuntimeClient", _FakeCatalogClient)
     manager = SimpleNamespace(runtime_port=3081, _runtime_auth_path=lambda: Path("/unused"))
     asyncio.run(upgrade._weekly_native_catalog_idle(manager))
     assert len(calls) == 2
-    assert clients[0].http.is_closed
+    assert clients[0].closed
 
 
 def test_weekly_native_unknown_before_intent_is_zero_change(weekly_bridge, monkeypatch):

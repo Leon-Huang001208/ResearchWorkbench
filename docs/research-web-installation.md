@@ -1,5 +1,11 @@
 # Research Web Native / Docker 安装与运行
 
+> **2026-12-25 V3-M1 全仓去内置化安装合同更新（纯 `8088` + 外置 Harness）**：
+> - 彻底移除内置 AlphaDesk QA（`qa_frontend` / `qa_worker` / `qa-dist` / `ai_qa`）、内置 DSH（`3081` 进程托管、`runtimes/research_web.json` 的 `dsh` 字段、`provision_dsh`、`docker/stage_dsh.py`、`scripts/dsh/`、`vendor/dsh-tabbit/`）及本地 `services/hot` Node 依赖安装。
+> - 公开入口 `./setup-web.sh`、`setup-web.cmd` 与 `python scripts/setup_web.py` 保持从干净 checkout 一键安装：创建受管 `.venv`（Python 3.12 + `requirements/web.lock` 哈希校验 + 离线 `cjpy`）、使用 Node 24 构建 `app/research_web/ui/shell-dist/`（随 wheel 打包）、按需安装可选 `services/ai_news` 依赖，并仅管理 `8088` 回环 Web 服务（无 `3081` 或 `qa_worker`）。
+> - `rwb web doctor --json` 与 `rwb web status --json` 仅报告 `services.web`（不再要求 `services.runtime`、`dsh` 或 `ai_qa`），并新增非阻塞只读字段 `external_harnesses`（统计本机已就绪的外置 Harness CLI 数量与名称，不泄漏可执行路径或凭据）。
+> - `.github/workflows/research-web-bootstrap.yml`（`macos-15`）移除固定 DSH 构建/缓存、`qa-dist` 校验与 `services/hot` 检查，验证干净安装、`shell-dist` 逐字节核对、`8088` 健康、`rwb web doctor --json`（`services == {"web"}`）、`ai_news` / `mcp_readonly` / `knowledge_backend` 与 `/api/research/sessions/search`（`source == "research_web"`）。
+
 知识库普通会话需要启用同步并获准访问当前库。安装后若已有引用却看不到正文，请先核对同步开关、文档启用状态和会话权限。离线列表仅展示通用标题，重新安装不会恢复已撤销的授权。
 
 [存储留存预览](research-web-system-retention.md)复用私网网关管理员登录，无新增安装步骤。默认仅可读取当前账号仍有效的配额用量估计，缺少有效估计及清单时返回 503。知识证据读取仍需有效的 WeKnora 绑定，安装成功不代表具有原件下载权限。

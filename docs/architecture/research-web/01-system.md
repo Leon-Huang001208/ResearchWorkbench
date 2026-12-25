@@ -850,3 +850,5 @@ AI 问答候选在现有 Host 内管理账号、证据和回执，通过私有�
 ## 团队项目交接
 
 `TeamHandoff` 只处理可信目录明确发布到团队项目的事项。Host 注入当前主体与权限查询，个人空间不会自动进入项目清单。
+
+> **2026-12-25 V3-M1 去内置化**：全仓移除内置 AlphaDesk QA、`3081` 内置 DSH 运行时与本地 `services/hot/`，系统收敛为单进程 Web (`8088`) + 100% 纯外置 Harness 驱动（保留 `AlphaDeskNewsCenter.tsx`、`providers_alphadesk.py` 与 `external_dsh.py`）。

@@ -30,6 +30,7 @@ import { SecurityAuditTab } from './SecurityAuditTab';
 import { PluginsSettingsTab } from './PluginsSettingsTab';
 import { ExternalAgentsManager } from './ReportExternalAgentsModal';
 import { ExternalHarnessesSettings } from './ExternalHarnessesSettings';
+import { DataHubCenterWorkspace } from './datahub-center/DataHubCenterWorkspace';
 import type {
   AccountGovernancePermissions,
   OperationsWorkspaceProps,
@@ -9041,7 +9042,7 @@ export function SettingsWorkbench({
     local: '本机 应用 excel word powerpoint ppt office chrome edge tabbit 浏览器 自动化 wps obsidian notion bloomberg 富途',
     hot: '热点 事件 新闻 采集 后台 引擎 ai研判 频率 保留 时区',
     model: '模型 服务商 deepseek openai gpt minimax 阿里云 api key llm',
-    operations: '运行 用量 服务状态 健康 端口 web dsh 8088 3081 datahub 快照 缓存 本地存储 磁盘 日志',
+    operations: '运行 用量 服务状态 健康 端口 web 8088 datahub 快照 缓存 本地存储 磁盘 日志',
     agents: '外部 Agent agent harness mcp codex claude cursor antigravity 接入 探测 webhook',
     plugins: '插件 沙箱 zip 扩展 权限 审批 指纹 plugin sandbox',
     progress: '研发 进展 里程碑 更新日志 changelog 版本',
@@ -9339,35 +9340,42 @@ export function SettingsWorkbench({
 
               {activeId === 'data' ? (
                 <div className="rwb-settings-stack" data-settings-data-group="">
-                  {account && !account.primary ? (
-                    <UnifiedBridgeDataSourcesView
-                      key={account.username || 'tenant'}
-                      mcpEnabled={account.mcp_readonly_enabled !== false}
-                    />
-                  ) : connections?.sources ? (
-                    <DataSourcesSettingsTab
-                      connections={connections}
-                      selectedConnectionId={selectedConnectionId}
-                      connectionDetailOpen={connectionDetailOpen}
-                      selectedConnectionConfiguration={selectedConnectionConfiguration}
-                      busy={busy}
-                      onSaveConnectionSilent={onSaveConnectionSilent}
-                      onRemoveConnection={onRemoveConnection}
-                      topSlot={
-                        account ? (
-                          <LocalBridgeStatusBar
-                            key={account.username || 'admin'}
-                            required={false}
-                            mcpEnabled={account.mcp_readonly_enabled !== false}
-                            setupOpen={adminBridgeSetupOpen}
-                            onSetupOpenChange={setAdminBridgeSetupOpen}
-                          />
-                        ) : undefined
-                      }
-                    />
-                  ) : (
-                    <StateView variant="loading" layout="cards" title="正在读取数据源连接…" />
-                  )}
+                  <DataHubCenterWorkspace
+                    initialModule="sources"
+                    account={account}
+                    connectionsSources={connections?.sources}
+                    sourcesContent={
+                      account && !account.primary ? (
+                        <UnifiedBridgeDataSourcesView
+                          key={account.username || 'tenant'}
+                          mcpEnabled={account.mcp_readonly_enabled !== false}
+                        />
+                      ) : connections?.sources ? (
+                        <DataSourcesSettingsTab
+                          connections={connections}
+                          selectedConnectionId={selectedConnectionId}
+                          connectionDetailOpen={connectionDetailOpen}
+                          selectedConnectionConfiguration={selectedConnectionConfiguration}
+                          busy={busy}
+                          onSaveConnectionSilent={onSaveConnectionSilent}
+                          onRemoveConnection={onRemoveConnection}
+                          topSlot={
+                            account ? (
+                              <LocalBridgeStatusBar
+                                key={account.username || 'admin'}
+                                required={false}
+                                mcpEnabled={account.mcp_readonly_enabled !== false}
+                                setupOpen={adminBridgeSetupOpen}
+                                onSetupOpenChange={setAdminBridgeSetupOpen}
+                              />
+                            ) : undefined
+                          }
+                        />
+                      ) : (
+                        <StateView variant="loading" layout="cards" title="正在读取数据源连接…" />
+                      )
+                    }
+                  />
                 </div>
               ) : null}
 

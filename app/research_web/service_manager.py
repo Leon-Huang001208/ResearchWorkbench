@@ -22,7 +22,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
-from uuid import uuid4
 
 from core.observability import get_logger
 from research_workbench_entrypoint.platform_capabilities import platform_capabilities
@@ -45,24 +44,18 @@ from research_workbench_entrypoint.web_contract import (
     signature_matches_argv,
 )
 
-from . import PINNED_DSH_COMMIT, RUNTIME_CONTRACT
+from . import RUNTIME_CONTRACT
 from .control_origin import ControlOriginError, ControlOriginTransaction
 from .lifecycle_lock import LifecycleLock, LifecycleLockError, _fsync_directory
 from .process_spec import ProcessSpec, build_process_specs
 from .research_bot_diagnostics import diagnostic as research_bot_diagnostic
-from .runtime_auth import read_runtime_auth_record
 from .runtime_state import RuntimeStateError, runtime_state_directory
 from .service_diagnostics import ServiceProbe
 
 log = get_logger(__name__)
-PINNED_COMMIT = PINNED_DSH_COMMIT
 
 WEB_PORT = 8088
-RUNTIME_PORT = 3081
 WEB_URL = f"http://127.0.0.1:{WEB_PORT}/#/fingpt"
-RUNTIME_TOKEN_PATTERN = re.compile(
-    r"dsh web: http://127\.0\.0\.1:(\d+)/\?token=([A-Za-z0-9_-]{43})"
-)
 CJPY_VERSION = RUNTIME_CONTRACT.cjpy_version
 CJPY_SHA256 = RUNTIME_CONTRACT.cjpy_sha256
 ENVIRONMENT_MARKER = ".rwb-web-environment.json"
@@ -85,13 +78,6 @@ STATE_KEYS = {
 }
 
 
-def calculate_build_closure(source: Path) -> tuple[str, int]:
-    """Load the expensive DSH build scanner only for installation diagnosis."""
-    from .launch_runtime import calculate_build_closure as calculate
-
-    return calculate(source)
-
-
 class ServiceManagerError(RuntimeError):
     """Safe CLI-facing service lifecycle failure."""
 
@@ -103,7 +89,7 @@ class ServiceManagerError(RuntimeError):
         role: str | None = None,
     ) -> None:
         self.code = code if re.fullmatch(r"[a-z][a-z0-9_]{0,95}", code) else "service_manager_error"
-        self.role = role if role in {None, "runtime", "web"} else None
+        self.role = role if role in {None, "web"} else None
         self.safe_message = message
         super().__init__(self.safe_message)
 
@@ -235,16 +221,10 @@ class WebServiceManager:
         self.runtime_state_root = Path(
             os.path.abspath(runtime_state_root or self.data_root / "runtime")
         )
-        configured_source = os.environ.get("RESEARCH_DSH_SOURCE")
-        self.runtime_source = (
-            runtime_source
-            or (Path(configured_source).expanduser() if configured_source else None)
-            or self.data_root.parent / "runtime" / "dsh" / PINNED_COMMIT
-        ).resolve()
+        del runtime_source, runtime_port
         self.python = python or sys.executable
         self.node = self._resolve_node_executable(node)
         self.requested_web_port = web_port
-        self.requested_runtime_port = runtime_port
         self.endpoint_store = EndpointStore(self.data_root.parent)
         self._endpoint_error = None
         try:
@@ -256,11 +236,6 @@ class WebServiceManager:
             self.endpoint_snapshot.web_port
             if self.endpoint_snapshot
             else WEB_PORT if web_port is None else web_port
-        )
-        self.runtime_port = (
-            cast(int, self.endpoint_snapshot.runtime_port)
-            if self.endpoint_snapshot
-            else RUNTIME_PORT if runtime_port is None else runtime_port
         )
         self.web_url = f"http://127.0.0.1:{self.web_port}/#/fingpt"
         self.run_root = self.data_root.parent / "run"
@@ -277,18 +252,11 @@ class WebServiceManager:
         self._recovering_attempt = None
         self._active_spawn_attempt = None
         self._installation_root_identity = None
-        if (
-            self.endpoint_snapshot is None
-            and self._endpoint_error is None
-            and web_port is None
-            and runtime_port is None
-        ):
-            from research_workbench_entrypoint.web_bootstrap import native_endpoint_ports
+        if self.endpoint_snapshot is None and self._endpoint_error is None and web_port is None:
+            from research_workbench_entrypoint.web_bootstrap import native_endpoint_web_port
 
             try:
-                self.web_port, self.runtime_port = native_endpoint_ports(
-                    self.project_root, self.data_root
-                )
+                self.web_port = native_endpoint_web_port(self.project_root, self.data_root)
                 self.web_url = f"http://127.0.0.1:{self.web_port}/#/fingpt"
             except EndpointError as exc:
                 self._endpoint_error = exc.code
@@ -325,19 +293,14 @@ class WebServiceManager:
             message = messages.get(exc.code, "另一项服务生命周期操作正在进行")
             raise ServiceManagerError(f"{exc.code}: {message}", code=exc.code) from exc
 
-    def _processes(self) -> tuple[ManagedProcess, ManagedProcess]:
+    def _processes(self) -> tuple[ManagedProcess, ...]:
         specs = build_process_specs(
             python=self.python,
-            node=self.node,
             project_root=self.project_root,
-            data_root=self.data_root,
-            runtime_source=self.runtime_source,
-            state_root=self.runtime_state_root,
             web_host="127.0.0.1",
             web_port=self.web_port,
-            runtime_port=self.runtime_port,
         )
-        return specs.runtime, specs.web
+        return (specs.web,)
 
     def _prepare_private_directories(self, *, track_creation: bool = False) -> None:
         try:
@@ -392,9 +355,6 @@ class WebServiceManager:
 
     def _state_path(self, role: str) -> Path:
         return self.run_root / f"{role}.json"
-
-    def _runtime_auth_path(self) -> Path:
-        return self.runtime_state_root / "auth.json"
 
     @staticmethod
     def _fingerprint(command: tuple[str, ...] | list[str]) -> str:
@@ -612,19 +572,9 @@ class WebServiceManager:
             return state, _ProcessFact("alive", "foreign", None, (f"{role}_pid_reused",))
         return state, _ProcessFact("alive", "owned", state.pid, ())
 
-    def _runtime_protocol_healthy(self) -> bool:
-        """Run session/list only with an existing authenticated runtime record."""
-        auth = self._read_runtime_auth()
-        if auth is None:
-            return False
-        try:
-            self._runtime_sessions_authenticated(auth)
-            return True
-        except ServiceManagerError:
-            return False
-
-    def _protocol_health(self, process: ManagedProcess) -> bool | _WebReadiness:
-        return self._runtime_protocol_healthy() if process.role == "runtime" else self._web_ready()
+    def _protocol_health(self, process: ManagedProcess) -> _WebReadiness:
+        del process
+        return self._web_ready()
 
     def _probe_service(self, process: ManagedProcess) -> ServiceProbe:
         """Build the ordered state-to-protocol fact chain for one service."""
@@ -701,11 +651,7 @@ class WebServiceManager:
                     if isinstance(health, _WebReadiness):
                         issues.extend(health.issues)
                     else:
-                        issues.append(
-                            "runtime_health_failed"
-                            if process.role == "runtime"
-                            else "web_runtime_api_failed"
-                        )
+                        issues.append("web_runtime_api_failed")
             except (OSError, TypeError, ValueError, ServiceManagerError):
                 protocol = "failed"
                 issues.append(f"{process.role}_protocol_probe_failed")
@@ -939,179 +885,6 @@ class WebServiceManager:
                 else:
                     raise ServiceManagerError("本地服务尚未就绪") from exc
 
-    def _read_runtime_auth(self) -> dict[str, str] | None:
-        path = self._runtime_auth_path()
-        try:
-            with runtime_state_directory(self.runtime_state_root, native_data_root=self.data_root):
-                value = read_runtime_auth_record(path)
-            expected = {
-                "authority": f"127.0.0.1:{self.runtime_port}",
-                "cwd": str((self.data_root / "runtime/work").resolve()),
-                "source_commit": PINNED_COMMIT,
-            }
-            if isinstance(value, dict) and "bootstrap_token" in value and "cookie" not in value:
-                return None
-            if (
-                not isinstance(value, dict)
-                or any(value.get(key) != item for key, item in expected.items())
-                or not isinstance(value.get("cookie"), str)
-                or not value["cookie"].startswith("dsh-auth-")
-                or "\r" in value["cookie"]
-                or "\n" in value["cookie"]
-                or len(value["cookie"]) > 4096
-                or not isinstance(value.get("version"), str)
-            ):
-                raise ValueError("invalid runtime auth record")
-            return {key: str(item) for key, item in value.items()}
-        except FileNotFoundError:
-            return None
-        except (OSError, TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError):
-            log.warning("research_runtime_auth_invalid")
-            return None
-
-    def _runtime_launch_token(self) -> str | None:
-        try:
-            value = read_runtime_auth_record(self._runtime_auth_path())
-            expected = {
-                "authority": f"127.0.0.1:{self.runtime_port}",
-                "cwd": str((self.data_root / "runtime/work").resolve()),
-                "source_commit": PINNED_COMMIT,
-            }
-            if not isinstance(value, dict) or any(
-                value.get(key) != item for key, item in expected.items()
-            ):
-                return None
-            token = value.get("bootstrap_token")
-            return (
-                token
-                if isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9_-]{43}", token)
-                else None
-            )
-        except (OSError, ValueError, TypeError, UnicodeDecodeError):
-            return None
-
-    def _exchange_runtime_cookie(self, token: str) -> str | None:
-        connection = http.client.HTTPConnection("127.0.0.1", self.runtime_port, timeout=2)
-        try:
-            connection.request("GET", f"/?token={token}")
-            response = connection.getresponse()
-            response.read(4096)
-            raw = response.getheader("Set-Cookie")
-            if response.status != 303 or raw is None:
-                return None
-            cookie = raw.split(";", 1)[0]
-            if (
-                not cookie.startswith("dsh-auth-")
-                or "\r" in cookie
-                or "\n" in cookie
-                or len(cookie) > 4096
-            ):
-                return None
-            return cookie
-        except (OSError, http.client.HTTPException):
-            return None
-        finally:
-            connection.close()
-
-    def _write_runtime_auth(self, cookie: str) -> dict[str, str]:
-        self._assert_foreign_observation()
-        try:
-            with runtime_state_directory(
-                self.runtime_state_root, create=True, native_data_root=self.data_root
-            ):
-                return self._write_runtime_auth_record(cookie)
-        except (OSError, RuntimeStateError) as exc:
-            raise ServiceManagerError("无法写入 DSH 认证控制文件") from exc
-
-    def _write_runtime_auth_record(self, cookie: str) -> dict[str, str]:
-        name: str | None = None
-        try:
-            runtime = self.runtime_state_root
-            package = json.loads((self.runtime_source / "package.json").read_text(encoding="utf-8"))
-            value = {
-                "authority": f"127.0.0.1:{self.runtime_port}",
-                "cookie": cookie,
-                "cwd": str((self.data_root / "runtime/work").resolve()),
-                "source_commit": PINNED_COMMIT,
-                "version": str(package["version"]),
-            }
-            fd, name = tempfile.mkstemp(prefix="auth-", dir=runtime)
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                json.dump(value, stream, ensure_ascii=False, indent=2)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.chmod(name, 0o600)
-            os.replace(name, self._runtime_auth_path())
-        except (
-            OSError,
-            json.JSONDecodeError,
-            KeyError,
-            TypeError,
-            ValueError,
-            UnicodeDecodeError,
-            ServiceManagerError,
-        ) as exc:
-            if name is not None:
-                try:
-                    Path(name).unlink(missing_ok=True)
-                except OSError:
-                    log.warning("research_runtime_auth_temp_cleanup_failed")
-            raise ServiceManagerError("无法写入 DSH 认证控制文件") from exc
-        return value
-
-    def _runtime_sessions_authenticated(self, auth: dict[str, str]) -> list[dict[str, Any]]:
-        """Read authoritative sessions using an already validated auth record."""
-        rpc_id = str(uuid4())
-        value = self._json_request(
-            self.runtime_port,
-            "POST",
-            "/api/session/list",
-            {
-                "type": "client-request",
-                "rpcId": rpc_id,
-                "method": "session/list",
-                "payload": {"args": {"_request": {}}},
-            },
-            {"Cookie": auth["cookie"]},
-        )
-        result = value.get("result")
-        if (
-            value.get("type") != "server-response"
-            or value.get("rpcId") != rpc_id
-            or not isinstance(result, dict)
-            or result.get("ok") is not True
-            or not isinstance(result.get("value"), dict)
-            or not isinstance(result["value"].get("items"), list)
-        ):
-            raise ServiceManagerError("DSH 会话状态响应无效")
-        items = result["value"]["items"]
-        for item in items:
-            if (
-                not isinstance(item, dict)
-                or not isinstance(item.get("sessionId"), str)
-                or not item["sessionId"]
-                or not isinstance(item.get("running"), bool)
-            ):
-                raise ServiceManagerError("DSH 会话状态响应无效")
-        return items
-
-    def _runtime_sessions(self) -> list[dict[str, Any]]:
-        auth = self._read_runtime_auth()
-        if auth is None:
-            token = self._runtime_launch_token()
-            cookie = self._exchange_runtime_cookie(token) if token else None
-            if cookie is None:
-                raise ServiceManagerError("DSH 认证不可用")
-            auth = self._write_runtime_auth(cookie)
-        return self._runtime_sessions_authenticated(auth)
-
-    def _runtime_healthy(self) -> bool:
-        try:
-            self._runtime_sessions()
-            return True
-        except ServiceManagerError:
-            return False
-
     @staticmethod
     def _media_type(value: str | None) -> str:
         return (value or "").split(";", 1)[0].strip().lower()
@@ -1273,16 +1046,6 @@ class WebServiceManager:
                     raise ServiceManagerError(
                         "资料服务地址配置无效", code="knowledge_origin_invalid", role="web"
                     ) from None
-            qa_enabled = (
-                service_cfg["alphadesk_qa"]
-                if "alphadesk_qa" in service_cfg
-                else manifest.get("alphadesk_qa")
-            )
-            if qa_enabled is True and (manifest.get("status") == "installed" or bool(service_cfg)):
-                self._require_resident_qa_operator(manifest)
-                environment["RWB_ALPHADESK_QA"] = "1"
-            elif qa_enabled is False or environment.get("RESEARCH_RESIDENT_HOME"):
-                environment.pop("RWB_ALPHADESK_QA", None)
             if service_cfg or (self.data_root.parent / "current").is_symlink():
                 environment.setdefault(
                     "RESEARCH_RESIDENT_HOME", str(self.data_root.parent / "resident")
@@ -1339,9 +1102,6 @@ class WebServiceManager:
         environment.update(
             {
                 "RESEARCH_DATA_HOME": str(self.data_root),
-                "RESEARCH_RUNTIME_URL": f"http://127.0.0.1:{self.runtime_port}",
-                "RESEARCH_RUNTIME_AUTH": str(self._runtime_auth_path()),
-                "RESEARCH_DSH_SOURCE": str(self.runtime_source),
                 "RESEARCH_WEB_INTERNAL_URL": f"http://127.0.0.1:{self.web_port}",
                 "PYTHONUNBUFFERED": "1",
             }
@@ -1349,35 +1109,6 @@ class WebServiceManager:
         spawn_command: tuple[str, ...] | list[str] = process.command
         spawn_cwd = self.project_root
         spawn_env = environment
-        if os.name == "nt" and process.role == "runtime":
-            # Windows has no in-place execve; prepare DSH here and spawn node.exe directly
-            # so child.pid matches the actual listener PID and runtime signature.
-            from .launch_runtime import prepare_dsh_launch
-            from .store import StoreError
-
-            try:
-                spawn_command, spawn_env, spawn_cwd = prepare_dsh_launch(
-                    source=self.runtime_source,
-                    data=self.data_root,
-                    node=self.node,
-                    port=self.runtime_port,
-                    research_tools=True,
-                    datahub_url=f"http://127.0.0.1:{self.web_port}",
-                    state_root=self.runtime_state_root,
-                )
-            except (
-                OSError,
-                ValueError,
-                RuntimeError,
-                StoreError,
-                subprocess.SubprocessError,
-            ) as exc:
-                log.error("research_service_start_failed", role=process.role)
-                raise ServiceManagerError(
-                    f"{process.role}_process_exited: 无法启动 {process.role} 服务",
-                    code=f"{process.role}_process_exited",
-                    role=process.role,
-                ) from exc
         popen_kwargs: dict[str, Any] = {
             "cwd": spawn_cwd,
             "env": spawn_env,
@@ -1445,17 +1176,11 @@ class WebServiceManager:
 
     def _require_installation_ready(self) -> dict[str, Any]:
         """Run the read-only installation gate before any lifecycle mutation."""
-        if not self.runtime_source.is_dir():
-            raise ServiceManagerError(
-                "DSH 源码目录不存在；请设置 RESEARCH_DSH_SOURCE",
-                code="dsh_source_missing",
-                role="runtime",
-            )
         if not Path(self.python).exists() or not Path(self.node).exists():
             raise ServiceManagerError(
                 "Python 或 Node.js 可执行文件不存在",
                 code="runtime_executable_missing",
-                role="runtime",
+                role="web",
             )
         diagnosis = self._installation_diagnosis()
         if not diagnosis.get("ok"):
@@ -1610,15 +1335,12 @@ class WebServiceManager:
         *,
         clear_runtime_auth: bool = False,
     ) -> None:
+        del clear_runtime_auth
         self._assert_foreign_observation()
         if probe.state == "missing":
-            if process.role == "runtime" and clear_runtime_auth:
-                self._clear_runtime_auth()
             return
         if probe.state == "invalid":
             self._quarantine_invalid_state(process)
-            if process.role == "runtime" and clear_runtime_auth:
-                self._clear_runtime_auth()
             return
         if probe.state == "stale":
             state = self._probe_state(process)
@@ -1629,41 +1351,7 @@ class WebServiceManager:
                     role=process.role,
                 )
             self._remove_exact_state(process, expected_pid=state.pid)
-            if process.role == "runtime" and clear_runtime_auth:
-                self._clear_runtime_auth()
             log.info("research_service_stale_state_removed", role=process.role, pid=state.pid)
-
-    def _clear_runtime_auth(self) -> None:
-        """Remove only the exact private Runtime auth file."""
-        self._assert_foreign_observation()
-        path = self._runtime_auth_path()
-        try:
-            before = path.lstat()
-        except FileNotFoundError:
-            return
-        try:
-            reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
-            if (
-                path.is_symlink()
-                or bool(getattr(before, "st_file_attributes", 0) & reparse_flag)
-                or not stat.S_ISREG(before.st_mode)
-                or before.st_nlink != 1
-            ):
-                raise OSError("unsafe runtime auth identity")
-            after = path.lstat()
-            if (before.st_dev, before.st_ino, before.st_size) != (
-                after.st_dev,
-                after.st_ino,
-                after.st_size,
-            ):
-                raise OSError("runtime auth changed")
-            path.unlink()
-        except OSError as exc:
-            raise ServiceManagerError(
-                "Runtime 认证状态无法安全清理",
-                code="runtime_ownership_unverified",
-                role="runtime",
-            ) from exc
 
     def _spawned_process_pending(self, process: ManagedProcess, pid: int) -> bool:
         """Allow the exact new launcher to finish exec/bind before ownership is final."""
@@ -1720,15 +1408,6 @@ class WebServiceManager:
                     code=f"{process.role}_process_exited",
                     role=process.role,
                 )
-            if (
-                process.role == "runtime"
-                and probe.port_state == "listening"
-                and probe.protocol == "failed"
-            ):
-                try:
-                    self._runtime_sessions()
-                except ServiceManagerError:
-                    pass
             if probe.issues:
                 last_issue = probe.issues[-1]
             if time.monotonic() >= deadline:
@@ -1954,8 +1633,6 @@ class WebServiceManager:
                     role=process.role,
                 )
         self._remove_exact_state(process, expected_pid=pid)
-        if process.role == "runtime":
-            self._clear_runtime_auth()
         log.info("research_service_stopped", role=process.role, pid=pid)
         return True
 
@@ -2096,45 +1773,17 @@ class WebServiceManager:
     ) -> dict[str, Any]:
         if not diagnosis.get("ok"):
             raise ServiceManagerError("Web 安装未就绪", code="installation_not_ready")
-        runtime, web = self._processes()
-        probes = {item.role: self._probe_service(item) for item in (runtime, web)}
-        actions = {role: self._probe_action(probe) for role, probe in probes.items()}
+        (web,) = self._processes()
+        probe = self._probe_service(web)
+        action = self._probe_action(probe)
         spawned: list[tuple[ManagedProcess, int]] = []
         try:
-            if actions["runtime"] == "owned_unhealthy":
-                active = self._active_research_read_only(probes["runtime"])
-                if active:
-                    raise ServiceManagerError(
-                        f"存在 {len(active)} 个活动研究，拒绝自动重建 Runtime；"
-                        "确需中断时使用 rwb web restart --force",
-                        code="active_research",
-                        role="runtime",
-                    )
-                if actions["web"] in {"ready", "owned_unhealthy"}:
-                    self._stop_owned_probe(web, probes["web"])
-                    actions["web"] = "missing"
-                else:
-                    self._normalize_absent_probe(web, probes["web"])
-                    actions["web"] = "missing"
-                self._stop_owned_probe(runtime, probes["runtime"])
-                actions["runtime"] = "missing"
-            elif actions["web"] == "owned_unhealthy":
-                self._stop_owned_probe(web, probes["web"])
-                actions["web"] = "missing"
+            if action == "owned_unhealthy":
+                self._stop_owned_probe(web, probe)
+                action = "missing"
 
-            if actions["runtime"] != "ready":
-                self._normalize_absent_probe(
-                    runtime,
-                    probes["runtime"],
-                    clear_runtime_auth=True,
-                )
-                runtime_pid = self._spawn_and_wait(runtime)
-                spawned.append((runtime, runtime_pid))
-                if owned_attempt is not None and (runtime, runtime_pid) not in owned_attempt:
-                    owned_attempt.append((runtime, runtime_pid))
-
-            if actions["web"] != "ready":
-                self._normalize_absent_probe(web, probes["web"])
+            if action != "ready":
+                self._normalize_absent_probe(web, probe)
                 web_pid = self._spawn_and_wait(web)
                 spawned.append((web, web_pid))
                 if owned_attempt is not None and (web, web_pid) not in owned_attempt:
@@ -2157,16 +1806,14 @@ class WebServiceManager:
             role = None
             code = "product_not_ready"
             if isinstance(services, dict):
-                for candidate in ("runtime", "web"):
-                    service = services.get(candidate)
-                    if isinstance(service, dict) and service.get("ready") is not True:
-                        role = candidate
-                        issues = service.get("issues")
-                        if isinstance(issues, list) and issues and isinstance(issues[0], str):
-                            code = issues[0]
-                        else:
-                            code = f"{candidate}_health_failed"
-                        break
+                service = services.get("web")
+                if isinstance(service, dict) and service.get("ready") is not True:
+                    role = "web"
+                    issues = service.get("issues")
+                    if isinstance(issues, list) and issues and isinstance(issues[0], str):
+                        code = issues[0]
+                    else:
+                        code = "web_health_failed"
             log.error("research_web_final_readiness_failed", role=role, code=code)
             raise ServiceManagerError(
                 f"{code}: Research Web 最终就绪检查失败；运行 rwb web doctor --json 查看服务状态",
@@ -2190,7 +1837,6 @@ class WebServiceManager:
         return status
 
     def start(self, *, open_browser: bool = True) -> dict[str, Any]:
-        self._require_resident_qa_operator(self._read_install_manifest())
         diagnosis = self._require_installation_ready()
         with self._lifecycle_lock():
             try:
@@ -2301,12 +1947,12 @@ class WebServiceManager:
         for process in self._processes():
             if not self._absent_listener_safe(process):
                 return False
-            if self.endpoint_snapshot is None:
-                legacy_port = WEB_PORT if process.role == "web" else RUNTIME_PORT
-                if legacy_port != process.port and not self._absent_listener_safe(
-                    process, port=legacy_port
-                ):
-                    return False
+            if (
+                self.endpoint_snapshot is None
+                and WEB_PORT != process.port
+                and not self._absent_listener_safe(process, port=WEB_PORT)
+            ):
+                return False
         if self._fresh_root_proven():
             return self._capture_fresh_recovery()
         return True
@@ -2347,7 +1993,7 @@ class WebServiceManager:
             return False
         ports = {process.port for process in self._processes()}
         if self.endpoint_snapshot is None:
-            ports.update((WEB_PORT, RUNTIME_PORT))
+            ports.add(WEB_PORT)
         ports.update(before)
         for port in ports:
             fact = self._listener_recovery_fact(port)
@@ -2549,14 +2195,9 @@ class WebServiceManager:
             try:
                 return self._start_endpoint_attempt(diagnosis=diagnosis, open_browser=open_browser)
             except ServiceManagerError as exc:
-                if exc.code not in {"web_bind_race", "runtime_bind_race"} or getattr(
-                    exc, "recovery_issues", ()
-                ):
+                if exc.code != "web_bind_race" or getattr(exc, "recovery_issues", ()):
                     raise
-                explicit = (
-                    self.requested_web_port if exc.role == "web" else self.requested_runtime_port
-                )
-                if explicit is not None:
+                if self.requested_web_port is not None:
                     raise ServiceManagerError(
                         "endpoint_port_in_use", code="endpoint_port_in_use", role=exc.role
                     ) from exc
@@ -2568,16 +2209,10 @@ class WebServiceManager:
         """Allocate only after ownership checks, and publish only after readiness."""
         if not self._other_runtime_quiescent():
             raise ServiceManagerError("runtime_other_running", code="runtime_other_running")
-        for requested in (self.requested_web_port, self.requested_runtime_port):
-            if requested is not None and (
-                type(requested) is not int or not 1 <= requested <= 65535
-            ):
-                raise ServiceManagerError("endpoint_invalid_port", code="endpoint_invalid_port")
-        if (
-            self.requested_web_port is not None
-            and self.requested_web_port == self.requested_runtime_port
+        if self.requested_web_port is not None and (
+            type(self.requested_web_port) is not int or not 1 <= self.requested_web_port <= 65535
         ):
-            raise ServiceManagerError("endpoint_invalid_pair", code="endpoint_invalid_pair")
+            raise ServiceManagerError("endpoint_invalid_port", code="endpoint_invalid_port")
         try:
             if self.endpoint_store.read("native") != self.endpoint_snapshot:
                 raise ServiceManagerError("endpoint_conflict", code="endpoint_conflict")
@@ -2588,19 +2223,14 @@ class WebServiceManager:
             probe.process != "missing" or probe.state not in {"missing", "stale"}
             for probe in probes
         ):
-            if (
-                self.requested_web_port is not None and self.requested_web_port != self.web_port
-            ) or (
-                self.requested_runtime_port is not None
-                and self.requested_runtime_port != self.runtime_port
-            ):
+            if self.requested_web_port is not None and self.requested_web_port != self.web_port:
                 raise ServiceManagerError(
                     "endpoint_running_conflict", code="endpoint_running_conflict"
                 )
             return self._start_locked(diagnosis=diagnosis, open_browser=open_browser)
         if not self._native_quiescent():
             raise ServiceManagerError("runtime_ownership_unknown", code="runtime_ownership_unknown")
-        previous_ports = self.web_port, self.runtime_port
+        previous_web_port = self.web_port
         previous_endpoint = self.endpoint_snapshot
         published_endpoint = None
         transaction = None
@@ -2612,11 +2242,6 @@ class WebServiceManager:
             web = select_port(
                 self.requested_web_port or self.web_port,
                 explicit=self.requested_web_port is not None,
-            )
-            runtime = select_port(
-                self.requested_runtime_port or self.runtime_port,
-                explicit=self.requested_runtime_port is not None,
-                excluded=(web,),
             )
             # Remove only dead, exactly matching old records before changing specs.
             for process in self._processes():
@@ -2648,7 +2273,7 @@ class WebServiceManager:
                     raise ControlOriginError("control_origin_unverified")
                 if previous_origin not in {
                     "http://127.0.0.1:8088",
-                    f"http://127.0.0.1:{previous_ports[0]}",
+                    f"http://127.0.0.1:{previous_web_port}",
                 }:
                     raise ServiceManagerError(
                         "control_origin_unverified", code="control_origin_unverified"
@@ -2667,7 +2292,7 @@ class WebServiceManager:
                 raise ServiceManagerError(
                     "control_origin_prepare_failed", code="control_origin_prepare_failed"
                 ) from exc
-            self.web_port, self.runtime_port = web, runtime
+            self.web_port = web
             self.web_url = f"http://127.0.0.1:{web}/#/fingpt"
             transaction = ControlOriginTransaction(
                 self.data_root,
@@ -2688,7 +2313,7 @@ class WebServiceManager:
             if report.get("product_ready") is not True:
                 raise ServiceManagerError("product_not_ready", code="product_not_ready")
             self.endpoint_snapshot = self.endpoint_store.publish(
-                "native", web, runtime, expected=self.endpoint_snapshot
+                "native", web, expected=self.endpoint_snapshot
             )
             published_endpoint = self.endpoint_snapshot
             transaction.commit()
@@ -2756,60 +2381,8 @@ class WebServiceManager:
             else:
                 self._fresh_recovery = None
             if not completed:
-                self.web_port, self.runtime_port = previous_ports
+                self.web_port = previous_web_port
                 self.web_url = f"http://127.0.0.1:{self.web_port}/#/fingpt"
-
-    def _active_research(self) -> list[str]:
-        try:
-            items = self._runtime_sessions()
-            return [item["sessionId"] for item in items if item["running"]]
-        except ServiceManagerError as exc:
-            raise ServiceManagerError("无法核对活动研究；未执行重启，可显式使用 --force") from exc
-
-    def _active_research_read_only(self, probe: ServiceProbe) -> list[str]:
-        """Check activity with existing auth only; never bootstrap credentials."""
-        unsafe_issues = {
-            f"{probe.role}_state_invalid_live_pid",
-            f"{probe.role}_state_invalid_port_listening",
-            f"{probe.role}_pid_foreign",
-            f"{probe.role}_pid_reused",
-            f"{probe.role}_ownership_unverified",
-            f"{probe.role}_port_in_use_unknown",
-            f"{probe.role}_port_owner_mismatch",
-            f"{probe.role}_process_identity_unavailable",
-            f"{probe.role}_process_inaccessible",
-            f"{probe.role}_listener_probe_failed",
-        }
-        if (
-            not self._is_owned_alive(probe)
-            or probe.port_state != "listening"
-            or probe.pid is None
-            or any(issue in unsafe_issues for issue in probe.issues)
-        ):
-            raise ServiceManagerError(
-                "active_research_unverified: 无法只读核对活动研究；"
-                "未执行重启，确需中断时使用 --force",
-                code="active_research_unverified",
-                role="runtime",
-            )
-        auth = self._read_runtime_auth()
-        if auth is None:
-            raise ServiceManagerError(
-                "active_research_unverified: 无法只读核对活动研究；"
-                "未执行重启，确需中断时使用 --force",
-                code="active_research_unverified",
-                role="runtime",
-            )
-        try:
-            items = self._runtime_sessions_authenticated(auth)
-        except (OSError, TypeError, ValueError, ServiceManagerError) as exc:
-            raise ServiceManagerError(
-                "active_research_unverified: 无法只读核对活动研究；"
-                "未执行重启，确需中断时使用 --force",
-                code="active_research_unverified",
-                role="runtime",
-            ) from exc
-        return [item["sessionId"] for item in items if item["running"]]
 
     def _stop_one(self, process: ManagedProcess) -> bool:
         """Compatibility wrapper using the authoritative probe chain."""
@@ -2821,25 +2394,18 @@ class WebServiceManager:
         return False
 
     def _stop_locked(self) -> dict[str, Any]:
-        runtime, web = self._processes()
-        probes = {item.role: self._probe_service(item) for item in (runtime, web)}
-        actions = {role: self._probe_stop_action(probe) for role, probe in probes.items()}
-        for process in (web, runtime):
-            action = actions[process.role]
-            if action in {"ready", "owned_unhealthy"}:
-                self._stop_owned_probe(process, probes[process.role])
-            elif (
-                probes[process.role].state == "missing"
-                and probes[process.role].process == "missing"
-            ):
-                continue
-            elif action == "stale" and probes[process.role].port_state == "listening":
-                state = self._probe_state(process)
-                self._remove_exact_state(process, expected_pid=cast(int, state.pid))
-                if process.role == "runtime":
-                    self._clear_runtime_auth()
-            else:
-                self._normalize_absent_probe(process, probes[process.role])
+        (web,) = self._processes()
+        probe = self._probe_service(web)
+        action = self._probe_stop_action(probe)
+        if action in {"ready", "owned_unhealthy"}:
+            self._stop_owned_probe(web, probe)
+        elif probe.state == "missing" and probe.process == "missing":
+            pass
+        elif action == "stale" and probe.port_state == "listening":
+            state = self._probe_state(web)
+            self._remove_exact_state(web, expected_pid=cast(int, state.pid))
+        else:
+            self._normalize_absent_probe(web, probe)
         return self.status()
 
     def _probe_stop_action(self, probe):
@@ -2858,22 +2424,12 @@ class WebServiceManager:
             return self._stop_locked()
 
     def restart(self, *, force: bool = False, open_browser: bool = True) -> dict[str, Any]:
-        self._require_resident_qa_operator(self._read_install_manifest())
         diagnosis = self._require_installation_ready()
         with self._lifecycle_lock():
             self._prepare_private_directories()
             probes = self._service_probes()
             for probe in probes:
                 self._probe_stop_action(probe)
-            runtime_probe = next(probe for probe in probes if probe.role == "runtime")
-            if self._is_owned_alive(runtime_probe) and not force:
-                active = self._active_research_read_only(runtime_probe)
-                if active:
-                    raise ServiceManagerError(
-                        f"存在 {len(active)} 个活动研究，拒绝重启；确需中断时使用 --force",
-                        code="active_research",
-                        role="runtime",
-                    )
             web_probe = next((probe for probe in probes if probe.role == "web"), None)
             if (
                 web_probe is not None
@@ -2887,51 +2443,10 @@ class WebServiceManager:
                     role="web",
                 )
             self._stop_locked()
-            if runtime_probe.state == "stale":
-                self._clear_runtime_auth()
             return self._start_with_endpoints(diagnosis=diagnosis, open_browser=open_browser)
 
-    def restart_runtime(self, *, force: bool = False) -> dict[str, Any]:
-        """Restart only the owned DSH process while keeping Research Web online."""
-
-        self._require_installation_ready()
-        with self._lifecycle_lock():
-            self._prepare_private_directories()
-            runtime, _web = self._processes()
-            probe = self._probe_service(runtime)
-            action = self._probe_action(probe)
-            if action in {"ready", "owned_unhealthy"} and not force:
-                active = self._active_research_read_only(probe)
-                if active:
-                    raise ServiceManagerError(
-                        f"存在 {len(active)} 个活动研究，拒绝重启 Runtime；确需中断时使用 --force",
-                        code="active_research",
-                        role="runtime",
-                    )
-            if action in {"ready", "owned_unhealthy"}:
-                self._stop_owned_probe(runtime, probe)
-            else:
-                self._normalize_absent_probe(runtime, probe, clear_runtime_auth=True)
-            pid: int | None = None
-            try:
-                pid = self._spawn_and_wait(runtime)
-            except Exception:
-                if pid is not None:
-                    try:
-                        self._rollback_spawned(runtime, pid)
-                    except ServiceManagerError:
-                        log.error("research_runtime_restart_cleanup_failed")
-                raise
-            log.info("research_runtime_restarted", pid=pid)
-            return {
-                "running": True,
-                "healthy": True,
-                "pid": pid,
-                "port": runtime.port,
-            }
-
     def status(self) -> dict[str, Any]:
-        """Return independent, read-only facts for both product services."""
+        """Return independent, read-only facts for the Research Web service."""
         probes = self._service_probes()
         return {
             "url": self.web_url,
@@ -3177,6 +2692,11 @@ class WebServiceManager:
                 public_running = True
         return has_datahub_task or public_running
 
+    def _active_research_read_only(self, probe: ServiceProbe) -> list[str]:
+        """Built-in DSH runtime has been removed; no built-in runtime sessions exist."""
+        del probe
+        return []
+
     def _web_research_active_read_only(self, probe: ServiceProbe) -> bool:
         index_path = self.data_root / "index.json"
         try:
@@ -3241,177 +2761,6 @@ class WebServiceManager:
                 return True
         return False
 
-    def _require_resident_qa_operator(self, manifest: dict[str, Any]) -> None:
-        service_cfg = self._read_resident_service_config()
-        qa_enabled = (
-            service_cfg["alphadesk_qa"]
-            if "alphadesk_qa" in service_cfg
-            else manifest.get("alphadesk_qa")
-        )
-        if qa_enabled is not True or (manifest.get("status") != "installed" and not service_cfg):
-            return
-        expected_home = str(self.data_root.parent / "resident")
-        expected_rev = manifest.get("code_commit")
-        env_home = os.environ.get("RESEARCH_RESIDENT_HOME")
-        env_rev = os.environ.get("RESEARCH_RESIDENT_REVISION")
-        if env_home is not None or env_rev is not None:
-            if env_home is not None and env_home != expected_home:
-                raise ServiceManagerError(
-                    "常驻 FinGPT 由受管发布事务维护",
-                    code="resident_qa_operator_required",
-                    role="web",
-                )
-            if env_rev is not None and env_rev != expected_rev:
-                raise ServiceManagerError(
-                    "常驻 FinGPT 由受管发布事务维护",
-                    code="resident_qa_operator_required",
-                    role="web",
-                )
-            if env_home == expected_home and env_rev == expected_rev:
-                return
-        if isinstance(expected_rev, str) and self._is_active_release_checkout(
-            expected_rev, service_cfg
-        ):
-            return
-        raise ServiceManagerError(
-            "常驻 FinGPT 由受管发布事务维护", code="resident_qa_operator_required", role="web"
-        )
-
-    def _runtime_build_lock_matches(self, dsh: dict[str, Any]) -> bool:
-        try:
-            with runtime_state_directory(self.runtime_state_root, native_data_root=self.data_root):
-                return self._read_runtime_build_lock_matches(dsh)
-        except (OSError, RuntimeStateError):
-            return False
-
-    def _read_runtime_build_lock_matches(self, dsh: dict[str, Any]) -> bool:
-        expected_sha256 = dsh.get("closure_sha256")
-        expected_files = dsh.get("closure_files")
-        if not isinstance(expected_sha256, str) or type(expected_files) is not int:
-            return False
-        path = self.runtime_state_root / "build-lock.json"
-        try:
-            if os.name == "nt":
-                trusted_root = self.runtime_state_root.parent.resolve(strict=True)
-                for directory in (
-                    self.runtime_state_root.parent.parent,
-                    self.runtime_state_root.parent,
-                    self.runtime_state_root,
-                ):
-                    identity = directory.lstat()
-                    if _is_unsafe_private_directory(
-                        directory, identity, platform_name="nt"
-                    ) or not directory.resolve(strict=True).is_relative_to(trusted_root.parent):
-                        return False
-                before = path.lstat()
-                reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
-                if (
-                    path.is_symlink()
-                    or bool(getattr(before, "st_file_attributes", 0) & reparse_flag)
-                    or not stat.S_ISREG(before.st_mode)
-                    or before.st_nlink != 1
-                    or before.st_size > 64 * 1024
-                ):
-                    return False
-                with path.open("rb") as stream:
-                    opened = os.fstat(stream.fileno())
-                    raw = stream.read(64 * 1024 + 1)
-                after = path.lstat()
-                identities = {
-                    (item.st_dev, item.st_ino, item.st_size) for item in (before, opened, after)
-                }
-                if len(identities) != 1 or len(raw) > 64 * 1024:
-                    return False
-            else:
-                parent = os.open(
-                    self.runtime_state_root.parent.parent,
-                    os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                )
-                try:
-                    root = os.open(
-                        self.runtime_state_root.parent.name or ".",
-                        os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                        dir_fd=parent,
-                    )
-                    try:
-                        runtime = os.open(
-                            self.runtime_state_root.name,
-                            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                            dir_fd=root,
-                        )
-                        try:
-                            handle = os.open(
-                                "build-lock.json",
-                                os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
-                                dir_fd=runtime,
-                            )
-                            try:
-                                identity = os.fstat(handle)
-                                if (
-                                    not stat.S_ISREG(identity.st_mode)
-                                    or identity.st_nlink != 1
-                                    or identity.st_size > 64 * 1024
-                                    or bool(identity.st_mode & 0o077)
-                                ):
-                                    return False
-                                raw = os.read(handle, 64 * 1024 + 1)
-                            finally:
-                                os.close(handle)
-                        finally:
-                            os.close(runtime)
-                    finally:
-                        os.close(root)
-                finally:
-                    os.close(parent)
-            if len(raw) > 64 * 1024:
-                return False
-            value = json.loads(raw.decode("utf-8"))
-            return (
-                isinstance(value, dict)
-                and set(value) == {"source_commit", "closure_sha256", "closure_files", "mode"}
-                and type(value.get("closure_files")) is int
-                and value
-                == {
-                    "source_commit": PINNED_COMMIT,
-                    "closure_sha256": expected_sha256,
-                    "closure_files": expected_files,
-                    "mode": "build",
-                }
-            )
-        except (OSError, TypeError, ValueError, json.JSONDecodeError):
-            return False
-
-    def _dsh_build_status(self) -> dict[str, Any]:
-        try:
-            commit = subprocess.check_output(
-                ["git", "rev-parse", "HEAD"],
-                cwd=self.runtime_source,
-                text=True,
-                timeout=10,
-            ).strip()
-            closure_sha256, closure_files = calculate_build_closure(self.runtime_source)
-            manifest = self._read_install_manifest()
-            ready = (
-                commit == PINNED_COMMIT
-                and manifest.get("dsh_commit") == commit
-                and manifest.get("dsh_closure_sha256") == closure_sha256
-                and manifest.get("dsh_closure_files") == closure_files
-                and (self.runtime_source / "apps/cli/lib/bin.js").is_file()
-            )
-            return {
-                "commit": commit,
-                "closure_sha256": closure_sha256,
-                "closure_files": closure_files,
-                "ready": ready,
-            }
-        except (OSError, subprocess.SubprocessError):
-            return {
-                "commit": None,
-                "closure_sha256": None,
-                "closure_files": None,
-                "ready": False,
-            }
-
     def _installation_diagnosis(self) -> dict[str, Any]:
         """Return installation facts without probing or mutating service health."""
         manifest = self._read_install_manifest()
@@ -3421,7 +2770,6 @@ class WebServiceManager:
         except OSError:
             lock_sha256 = None
         package_versions = self._installed_package_versions()
-        dsh = self._dsh_build_status()
         environment_owned = (self.project_root / ".venv" / ENVIRONMENT_MARKER).is_file()
         lock_matches = bool(lock_sha256 and manifest.get("web_lock_sha256") == lock_sha256)
         cjpy_ready = (
@@ -3431,12 +2779,6 @@ class WebServiceManager:
             and manifest.get("cjpy_version") == CJPY_VERSION
             and manifest.get("cjpy_sha256") == CJPY_SHA256
         )
-        dsh_ready = bool(
-            dsh.get("ready")
-            and manifest.get("dsh_commit") == PINNED_COMMIT
-            and manifest.get("dsh_closure_sha256") == dsh.get("closure_sha256")
-        )
-        runtime_lock_matches = bool(dsh_ready and self._runtime_build_lock_matches(dsh))
         node_version, node_issue = self._node_diagnosis()
         issues = []
         for ready, code in (
@@ -3444,8 +2786,6 @@ class WebServiceManager:
             (environment_owned, "environment_not_owned"),
             (lock_matches, "web_lock_mismatch"),
             (cjpy_ready, "cjpy_not_ready"),
-            (dsh_ready, "dsh_not_ready"),
-            (runtime_lock_matches, "dsh_runtime_lock_mismatch"),
         ):
             if not ready:
                 issues.append(code)
@@ -3469,14 +2809,35 @@ class WebServiceManager:
                 "urllib3": package_versions.get("urllib3"),
                 "ready": cjpy_ready,
             },
-            "dsh": {
-                "commit": dsh.get("commit"),
-                "closure_sha256": dsh.get("closure_sha256"),
-                "closure_files": dsh.get("closure_files"),
-                "ready": dsh_ready,
-                "runtime_lock_matches": runtime_lock_matches,
-            },
             "data": {"ready": self.data_root.is_dir()},
+        }
+
+    @staticmethod
+    def _external_harnesses_diagnostic() -> dict[str, Any]:
+        """Non-blocking, path-free external harness CLI detection summary."""
+        candidates = (
+            ("codex", "codex"),
+            ("claude_code", "claude"),
+            ("antigravity", "agy"),
+            ("external_dsh", "dsh"),
+            ("opencode", "opencode"),
+            ("openclaw", "openclaw"),
+            ("hermes", "hermes"),
+        )
+        ready_providers: list[str] = []
+        try:
+            from .harness_registry.discovery import resolve_executable
+
+            for provider_id, binary in candidates:
+                if resolve_executable(binary) is not None:
+                    ready_providers.append(provider_id)
+        except (ImportError, OSError, RuntimeError, ValueError):
+            log.warning("external_harnesses_diagnostic_failed")
+        return {
+            "status": "ready" if ready_providers else "none_detected",
+            "ready_count": len(ready_providers),
+            "ready_providers": ready_providers,
+            "non_blocking": True,
         }
 
     def _model_diagnosis(self) -> tuple[bool, tuple[str, ...]]:
@@ -3542,7 +2903,6 @@ class WebServiceManager:
         from .event_diagnostics import event_diagnostic
         from .knowledge_backend.diagnostics import knowledge_diagnostic
         from .mcp_runtime.managed_sandbox import POLICY_VERSION, available
-        from .qa_assets import qa_assets_diagnostic
         from .shell_assets import shell_assets_diagnostic
         from .warehouse_diagnostics import warehouse_diagnostic
 
@@ -3613,7 +2973,11 @@ class WebServiceManager:
             "office_auto_verification": office_auto,
             "weekly_report": self._weekly_report_diagnostic(),
             "ai_news": self._ai_news_diagnostic(),
-            "ai_qa": qa_assets_diagnostic(self.project_root / "app/research_web"),
+            "external_harnesses": (
+                self._external_harnesses_diagnostic()
+                if hasattr(self, "_external_harnesses_diagnostic")
+                else {"status": "not_checked", "ready_count": 0, "ready_providers": []}
+            ),
             "shell_frontend": shell_assets_diagnostic(self.project_root / "app/research_web"),
             "research_warehouse": warehouse_diagnostic(self.data_root),
             "event_research": event_diagnostic(self.data_root),
@@ -3736,7 +3100,7 @@ class WebServiceManager:
                         runtime_state_directory(self.log_root),
                         pin(self.log_root / "web.log", node_only=True) as parent,
                     ):
-                        for role in ("runtime", "web"):
+                        for role in ("web",):
                             path = self.log_root / f"{role}.log"
                             name = str(path) if parent is None else path.name
                             try:
@@ -3843,7 +3207,7 @@ class WebServiceManager:
 
 def format_status(status: dict[str, Any]) -> str:
     lines = []
-    for role in ("runtime", "web"):
+    for role in ("web",):
         item = status["services"][role]
         if item.get("ready") or item.get("healthy"):
             summary = "healthy"
@@ -3894,6 +3258,8 @@ def format_tabbit_status(status: dict[str, Any]) -> str:
 
 def format_doctor_status(status: dict[str, Any]) -> str:
     """Render the safe doctor projection for a terminal."""
+    harnesses = status.get("external_harnesses", {})
+    ready_harnesses = harnesses.get("ready_providers", []) if isinstance(harnesses, dict) else []
     lines = [
         "Installation: "
         + ("ready" if status.get("installation_ok", status.get("ok")) else "needs attention"),
@@ -3905,23 +3271,22 @@ def format_doctor_status(status: dict[str, Any]) -> str:
         + ("verified" if status.get("python", {}).get("lock_matches_manifest") else "invalid"),
         f"CJPY: {status.get('cjpy', {}).get('version') or 'missing'}",
         f"Node: {status.get('node', {}).get('version') or 'missing'}",
-        f"DSH: {'ready' if status.get('dsh', {}).get('ready') else 'invalid'}",
-        f"AI Q&A: {status.get('ai_qa', {}).get('status', 'unknown')}",
+        "External harnesses: "
+        + (f"ready ({', '.join(ready_harnesses)})" if ready_harnesses else "none detected"),
         f"Shell UI: {status.get('shell_frontend', {}).get('status', 'unknown')}",
     ]
     research_bot = status.get("research_bot", {})
     lines.append(f"Research Bot configuration: {research_bot.get('configuration', 'unknown')}")
-    for role, label in (("runtime", "Runtime"), ("web", "Web")):
-        item = status.get("services", {}).get(role, {})
-        lines.append(
-            f"{label} {item.get('port', 3081 if role == 'runtime' else 8088)}: "
-            f"{'healthy' if item.get('ready', item.get('healthy')) else 'not ready'} "
-            f"(state={item.get('state', 'unknown')}, "
-            f"process={item.get('process', 'unknown')}, "
-            f"ownership={item.get('ownership', 'unknown')}, "
-            f"port={item.get('port_state', 'unknown')}, "
-            f"protocol={item.get('protocol', 'not_run')})"
-        )
+    item = status.get("services", {}).get("web", {})
+    lines.append(
+        f"Web {item.get('port', 8088)}: "
+        f"{'healthy' if item.get('ready', item.get('healthy')) else 'not ready'} "
+        f"(state={item.get('state', 'unknown')}, "
+        f"process={item.get('process', 'unknown')}, "
+        f"ownership={item.get('ownership', 'unknown')}, "
+        f"port={item.get('port_state', 'unknown')}, "
+        f"protocol={item.get('protocol', 'not_run')})"
+    )
     lines.extend(
         [
             "issues: " + (", ".join(status.get("issues", [])) or "none"),

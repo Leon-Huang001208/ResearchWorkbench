@@ -14,7 +14,7 @@ export function createSessionSearch({ search, notify = () => {}, logger = () => 
     try {
       const result = await search(query, mode);
       if (ticket !== generation) return;
-      if (result?.source !== 'native_dsh' || !Array.isArray(result.items) || result.items.length > 20 || typeof result.has_more !== 'boolean' || !Number.isSafeInteger(result.unavailable_count) || result.unavailable_count < 0 || result.items.some(row => typeof row?.id !== 'string' || !row.id || row.mode !== mode || typeof row.title !== 'string' || typeof row.snippet !== 'string' || [...row.snippet].length > 240)) throw new Error('invalid_search_response');
+      if (result?.source !== 'research_web' || !Array.isArray(result.items) || result.items.length > 20 || typeof result.has_more !== 'boolean' || !Number.isSafeInteger(result.unavailable_count) || result.unavailable_count < 0 || result.items.some(row => typeof row?.id !== 'string' || !row.id || row.mode !== mode || typeof row.title !== 'string' || typeof row.snippet !== 'string' || [...row.snippet].length > 240)) throw new Error('invalid_search_response');
       Object.assign(state, { items: result.items, has_more: result.has_more, unavailable_count: result.unavailable_count });
       logger('native_session_search_finished');
     } catch {

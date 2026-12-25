@@ -407,7 +407,6 @@ export function FinGPTHistorySidebar({
   const unreadDoneSet = useMemo(() => new Set(unreadDoneIds), [unreadDoneIds]);
 
   function renderStudyRow(item: ResearchStudyItem) {
-    const isExternal = item.sessionFamily === 'external_harness';
     const modelText = conciseModelLabel(item);
     const folderLabel = !selectedFolderId && item.folderId ? folderNameById.get(item.folderId) : undefined;
     const isUnreadDone = !item.running && item.id !== currentSessionId && unreadDoneSet.has(item.id);
@@ -416,7 +415,7 @@ export function FinGPTHistorySidebar({
         className="fg-study"
         key={item.id}
         data-selected={item.id === currentSessionId}
-        data-session-family={item.sessionFamily || 'builtin'}
+        data-session-family={item.sessionFamily || 'external_harness'}
         data-running={item.running ? 'true' : undefined}
         data-unread-done={isUnreadDone ? 'true' : undefined}
       >
@@ -455,15 +454,11 @@ export function FinGPTHistorySidebar({
             )}
           </span>
           <small className="fg-history-meta">
-            {isExternal ? (
-              <ProviderIcon
-                id={item.harnessId || item.harnessName || 'custom'}
-                size={12}
-                className="fg-history-provider-icon"
-              />
-            ) : (
-              <span className="fg-family-tag" data-family="builtin">过渡内置</span>
-            )}
+            <ProviderIcon
+              id={item.harnessId || item.harnessName || 'custom'}
+              size={12}
+              className="fg-history-provider-icon"
+            />
             {modelText && <span className="fg-history-model" data-tooltip={modelText}>{modelText}</span>}
             {folderLabel && <span className="fg-history-folder-pill">{folderLabel}</span>}
           </small>

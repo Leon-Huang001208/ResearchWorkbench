@@ -749,7 +749,6 @@ def test_dev_preview_m5_local_reports_and_mcp_connectivity(tmp_path: Path):
     middleware = DevPreviewMiddleware(
         _noop_app,
         web_port=18088,
-        runtime_port=13081,
         dev_home=tmp_path,
     )
 

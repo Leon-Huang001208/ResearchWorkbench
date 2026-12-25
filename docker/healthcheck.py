@@ -1,4 +1,4 @@
-"""Bounded authenticated container probes; standalone checks never write state."""
+"""Bounded container probes; standalone checks never write state."""
 
 from __future__ import annotations
 
@@ -24,28 +24,25 @@ MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 
 
 class ContainerHealth(WebServiceManager):
-    """Reuse Native auth/session validation, with no Native lifecycle operations.
+    """Reuse Native Web health validation, with no Native lifecycle operations.
 
-    A launch token is supplied only by the supervisor. Without one, inherited
-    session validation cannot exchange credentials or write an auth record.
     Network I/O has one total deadline, including headers and streamed bodies.
     """
 
-    def __init__(self, *, timeout: float, launch_token: str | None = None, **kwargs):
+    def __init__(self, *, timeout: float, **kwargs):
         super().__init__(**kwargs)
         self.deadline = time.monotonic() + timeout
-        self.launch_token = launch_token
-
-    def _runtime_launch_token(self):
-        return self.launch_token
 
     def _request(self, port, method, path, payload=None, headers=None):
         async def request():
             async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as client:
                 # HTTP debug/INFO logs include URLs and headers. These private
                 # synchronous probes expose only our stable status event.
-                network_logs = [logging.getLogger(name) for name in logging.Logger.manager.loggerDict
-                                if name == "httpx" or name.startswith("httpcore")]
+                network_logs = [
+                    logging.getLogger(name)
+                    for name in logging.Logger.manager.loggerDict
+                    if name == "httpx" or name.startswith("httpcore")
+                ]
                 previous = [(logger, logger.disabled) for logger in network_logs]
                 for logger, _ in previous:
                     logger.disabled = True
@@ -64,7 +61,7 @@ class ContainerHealth(WebServiceManager):
                         logger.disabled = disabled
 
         async def bounded():
-            return await asyncio.wait_for(request(), max(.001, self.deadline - time.monotonic()))
+            return await asyncio.wait_for(request(), max(0.001, self.deadline - time.monotonic()))
 
         try:
             if time.monotonic() >= self.deadline:
@@ -96,30 +93,18 @@ class ContainerHealth(WebServiceManager):
             log.warning("container_health", code="probe_invalid_response")
             raise ServiceManagerError("probe_invalid_response") from exc
 
-    def _exchange_runtime_cookie(self, token):
-        # Same token exchange contract as Native, using this probe's total budget.
-        try:
-            status, headers, _ = self._request(self.runtime_port, "GET", f"/?token={token}")
-            cookie = headers.get("Set-Cookie", "").split(";", 1)[0]
-            if (
-                status == 303 and cookie.startswith("dsh-auth-")
-                and "\r" not in cookie and "\n" not in cookie and len(cookie) <= 4096
-            ):
-                return cookie
-        except ServiceManagerError:
-            return None
-        return None
 
-
-def check(state_root: Path, data_root: Path, runtime_port=3081, web_port=8088, *, timeout=3.0):
-    """Return zero only for authenticated DSH sessions and a connected Web Host."""
+def check(state_root: Path, data_root: Path, web_port=8088, *, timeout=3.0):
+    """Return zero only for a connected, healthy Research Web Host."""
     try:
         with runtime_state_directory(state_root):
             probe = ContainerHealth(
-                timeout=timeout, data_root=data_root, runtime_state_root=state_root,
-                runtime_port=runtime_port, web_port=web_port,
+                timeout=timeout,
+                data_root=data_root,
+                runtime_state_root=state_root,
+                web_port=web_port,
             )
-            if probe._runtime_healthy() and probe._web_healthy():
+            if probe._web_healthy():
                 return 0
     except (OSError, ValueError, RuntimeError):
         pass  # CLI exposes only a stable failure code, never auth/path/response data.

@@ -60,7 +60,7 @@ Research Web 的 FinGPT 使用迁入的 AlphaDesk React 问答组件及 Node 研
 
 验收期间，未核价的 DataHub 新查询、发现预览与资料刷新冻结、以及尚未留存正文的公开网页读取在发出外部请求前拒绝。已有 DataHub 查询回执、冻结资料和已留存网页仍按原有权限和完整性校验读取。
 
-[前端迁移说明](../app/research_web/qa_frontend/README.md) · [执行器协议](../app/research_web/qa_worker/README.md) · [受管发布合同](research-web-gateway-upgrade.md)
+[受管发布合同](research-web-gateway-upgrade.md)（原 `qa_frontend` 与 `qa_worker` 已于 2026-12-25 V3-M1 彻底移除）
 
 ## 完整工作台替换后的数据上下文
 
@@ -88,7 +88,7 @@ Research Web 的 FinGPT 使用迁入的 AlphaDesk React 问答组件及 Node 研
 - **交互式图表（`*.chart.json`）与导出保底**：新增 `fingpt_harness/chart_spec.py` 校验 `line`/`bar`/`dual_axis`/`area`/`scatter` 规格并以纯 Python `Pillow`（内置 `NotoSansSC-Regular.ttf`）生成 `1200×640` 高清 PNG；`exporters.py` 导出 `.docx`/A4 `.pdf`/`.zip` 时优先复用同名 PNG，缺失时按 `.chart.json` 内存渲染嵌入；`workspace.py` 支持 `.chart.json` 血缘与安全 JSON 预览。
 - **AlphaEngine 产物组织与显式完成通知**：`notes.py` 解析 `todo.md` 为 `todo_progress` 并生成 `ai_note_groups`（兼容 `ai_notes`）；`events.py` 为来源补充 `query_group`/`institution`/`source_date`；`PATCH /sessions/{sid}/context` 新增默认关闭的 `notify_on_complete`/`notify_channel_ids`，仅显式启用且非空时由 `linkages.py::dispatch_completion_notification` 复用既有交付渠道异步投递。回归位于 `tests/research_web/test_fingpt_v2_m2_charts_and_notify.py` 与 `tests/research_web/test_fingpt_v2_m2_resume_and_notes.py`。
 
-## V2-M3 多底座交叉复核与 Agent 显式多底座协同（2026-12-25）
+## V3-M1 全仓彻底去内置化（2026-12-25）
 
-- **一键交叉复核 / 红蓝对抗（`cross_review.py` + `POST /sessions/{sid}/cross-review`）**：支持 `data_audit`（数据口径与数字核验）、`red_team`（反方质疑与逻辑漏洞）与 `comprehensive`（综合独立复核）三视角及可选 `instructions`；只读喂入原报告正文、去重权威来源与工作区产物路径（复核产物隔离写入 `artifacts/review/<turn_id>/`），追加独立 `turn_kind="cross_review"` 轮次与 `cross_review_meta`，绝不篡改原报告与原会话主底座绑定，全程真实归账耗时/Token 与 `agent_label`/`harness_id`/`model_id`，支持 `/stream` 续连与 `/stop` 终止。
-- **Agent 模式显式多底座协同（`collaboration.py` + `POST /sessions/{sid}/turns`）**：默认关闭，仅在 `mode=="agent"` 且显式传入 `collaboration.enabled=true` 及 1–2 个已就绪外置 `workers` 时触发（非 `agent` 模式返回 `422 collaboration_requires_agent_mode`，拒绝内置引擎）；经由 Lead Plan（含确定性兜底）→ `asyncio` 并行 Worker（`artifacts/collab/<branch_id>/` 隔离写入、推送 `collab_plan`/`collab_branch_status` 及分支归属字段，单分支失败透明记录不吞错）→ Lead Synthesis（推送 `collab_synthesis` 并显式披露失败分支）三阶段交付；`_ActiveTurn` 统一追踪主/协作者全部适配器与任务，`/stop` 同步终止全部子进程组。回归位于 `tests/research_web/test_fingpt_v2_m3_cross_review.py` 与 `tests/research_web/test_fingpt_v2_m3_collaboration.py`。
+- **内置引擎完全卸载**：删除 `app/research_web/qa_worker/`、`qa_frontend/`、`qa_bridge.py`、`qa_execution.py`、`qa_model.py`、`qa_tools.py`、`qa_assets.py`、`ui/qa-mount.mjs`、`ui/qa-navigation.mjs`，以及内置 DSH (`3081`) 运行时与打包链（`vendor/dsh-tabbit/`、`runtimes/dsh/`、`services/hot/`、`docker/stage_dsh.py`、`scripts/dsh/`、`launch_runtime.py`、`staged_runtime.py`、`runtime_auth.py`）。
+- **100% 纯外置 Harness 驱动**：移除 `RWB_FINGPT_LEGACY_ENGINES_ENABLED` 与前端 `过渡内置` 分区；`discovery/handoff.py`、`service.py`、`search_sessions`（`source="research_web"`）与单进程 `8088` 启动/体检链彻底解耦至外置 Harness；新增幂等 `purge_legacy_builtin_sessions()` 仅清理老内置聊天会话，严格保留外置 Harness 会话、`AlphaDeskNewsCenter.tsx`、`datahub/providers_alphadesk.py`、`external_dsh.py`、知识库、研报库与凭据。

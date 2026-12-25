@@ -2,6 +2,7 @@
 import { safeLog } from './core.mjs';
 
 export const nativeFinGPT = () => globalThis.__RWB_FINGPT_WORKSPACE__ === true;
+export const isNativeFinGPTEntry = (route, enabled = globalThis.__RWB_FINGPT_WORKSPACE__ === true) => enabled && !route.terminal && ['fingpt', 'qa'].includes(route.page) && !route.sessionId && (!route.projectId || route.projectId === 'default') && route.clawView !== 'projects';
 export const renderFinGPT = () => '<section class="fingpt-native" aria-label="FinGPT"><div data-fingpt-workspace role="status">正在打开 FinGPT 工作台…</div></section>';
 let frame, loading;
 

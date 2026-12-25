@@ -24,7 +24,6 @@ from pydantic import BaseModel, Field
 
 from core.observability import get_logger
 
-from .. import qa_execution
 from ..automation.delivery import BeforeSendError
 from ..automation.models import AutomationError
 from ..automation.transport import DeliveryTransport
@@ -601,7 +600,6 @@ def _source(manager, run_id, claimed=""):
         if (
             session.get("data_only")
             or session.get("mcp_data_grant_id")
-            or qa_execution.retired(service, session)
             or binding.get("run_id") != run_id
             or binding.get("workflow_id") != row["workflow_id"]
         ):

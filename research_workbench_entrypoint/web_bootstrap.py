@@ -32,7 +32,6 @@ STATE_LIMIT_BYTES = CONTROL_JSON_MAX_BYTES
 MAX_PID = (2**31) - 1
 MAX_STARTED_AT = 253_402_300_799
 MAX_STRING_BYTES = 4096
-RUNTIME_PORT = 3081
 WEB_PORT = 8088
 PYTHON_ISSUES = {
     "python_environment_missing",
@@ -110,7 +109,7 @@ class _ForeignNativeLedger:
             raise ValueError("foreign_native_ledger_unverified")
         self.nodes = []
         self.ancestors = {}
-        for role in ("web", "runtime"):
+        for role in ("web",):
             try:
                 (self.target.parent / "run" / (role + ".json")).lstat()
             except FileNotFoundError:
@@ -126,7 +125,7 @@ class _ForeignNativeLedger:
             scope.callback(os.close, descriptor)
             _validate_posix_private_directory(identity)
             self.nodes.append((root, descriptor, self._identity(identity)))
-        for role in ("web", "runtime"):
+        for role in ("web",):
             path = self.candidate.parent / "run" / (role + ".json")
             parent = scope.enter_context(_pin_posix_parents(path, node_only=True))
             _validate_posix_private_directory(os.fstat(parent))
@@ -156,7 +155,7 @@ class _ForeignNativeLedger:
     def _facts(self):
         """Reuse the exact private reader and service validator, with exact PID sets."""
         values = {}
-        for role in ("web", "runtime"):
+        for role in ("web",):
             fact = read_private_json(
                 self.candidate.parent / "run" / (role + ".json"),
                 trusted_root=self.candidate.parent,
@@ -212,7 +211,7 @@ class _ForeignNativeLedger:
             pids.append(pid)
             processes[pid] = process
             listeners[service["port"]] = listener
-        if len(set(pids)) != 2 or len(listeners) != 2:
+        if len(set(pids)) != 1 or len(listeners) != 1:
             return None
         return values, services, processes, listeners
 
@@ -371,22 +370,10 @@ def _expected_signature(
     port: int | None = None,
     web_port: int = WEB_PORT,
 ) -> list[str] | None:
-    selected_port = port if port is not None else (RUNTIME_PORT if role == "runtime" else WEB_PORT)
-    if role == "runtime":
-        source = _argument(command, "--source")
-        if (
-            source is None
-            or _argument(command, "--data") != str(data_home)
-            or _argument(command, "--port") != str(selected_port)
-            or _argument(command, "--datahub-url") != f"http://127.0.0.1:{web_port}"
-            or "app.research_web.launch_runtime" not in command
-        ):
-            return None
-        return [
-            str(Path(source) / "apps/cli/lib/bin.js"),
-            str((data_home / "runtime/overlay.yml").resolve()),
-            str(selected_port),
-        ]
+    del data_home, web_port
+    if role != "web":
+        return None
+    selected_port = port if port is not None else WEB_PORT
     if (
         _argument(command, "--app-dir") != str(project_root)
         or _argument(command, "--host") != "127.0.0.1"
@@ -582,16 +569,8 @@ def bootstrap_service_facts(
         _absolute(Path(data_home)) if data_home is not None else _data_home(os.environ)
     )
     read_facts: dict[str, PrivateJsonFact] = {}
-    web_port, runtime_port = native_endpoint_ports(root, selected_data_home, read_facts=read_facts)
+    web_port = native_endpoint_web_port(root, selected_data_home, read_facts=read_facts)
     return {
-        "runtime": _service_fact(
-            role="runtime",
-            port=runtime_port,
-            project_root=root,
-            data_home=selected_data_home,
-            web_port=web_port,
-            raw_fact=read_facts.get("runtime"),
-        ),
         "web": _service_fact(
             role="web",
             port=web_port,
@@ -602,10 +581,8 @@ def bootstrap_service_facts(
     }
 
 
-def native_endpoint_ports(
-    project_root: Path, data_home: Path, *, read_facts=None
-) -> tuple[int, int]:
-    """Read saved ports or mutually consistent private legacy state, without writes."""
+def native_endpoint_web_port(project_root: Path, data_home: Path, *, read_facts=None) -> int:
+    """Read saved Native web port or private state, without writes."""
     store = EndpointStore(data_home.parent)
     try:
         store.path.lstat()
@@ -614,56 +591,37 @@ def native_endpoint_ports(
     else:
         saved = store.read("native")
     if saved:
-        # EndpointStore validates that native records always contain both ports.
-        return saved.web_port, cast(int, saved.runtime_port)
-    values = {}
-    ports = {"web": WEB_PORT, "runtime": RUNTIME_PORT}
-    for role in ("web", "runtime"):
-        fact = read_private_json(
-            data_home.parent / "run" / f"{role}.json",
-            trusted_root=data_home.parent,
-            max_bytes=STATE_LIMIT_BYTES,
-        )
-        if read_facts is not None:
-            read_facts[role] = fact
-        if fact.state == "missing":
-            continue
-        if fact.state != "valid" or type(fact.value) is not dict:
-            return WEB_PORT, RUNTIME_PORT  # Individual state probes retain the refusal.
-        port = fact.value.get("port")
-        if type(port) is not int or not 1 <= port <= 65535:
-            return WEB_PORT, RUNTIME_PORT
-        ports[role] = port
-        values[role] = fact.value
-    if "runtime" in values and "web" not in values:
-        from urllib.parse import urlsplit
-
-        command = _safe_string_list(values["runtime"].get("command"), limit=64)
-        try:
-            origin = urlsplit(_argument(command, "--datahub-url") or "") if command else None
-            if (
-                origin is not None
-                and origin.scheme == "http"
-                and origin.hostname == "127.0.0.1"
-                and origin.port
-            ):
-                ports["web"] = origin.port
-        except ValueError:
-            return WEB_PORT, RUNTIME_PORT
-    if ports["web"] == ports["runtime"] or any(
+        return saved.web_port
+    fact = read_private_json(
+        data_home.parent / "run" / "web.json",
+        trusted_root=data_home.parent,
+        max_bytes=STATE_LIMIT_BYTES,
+    )
+    if read_facts is not None:
+        read_facts["web"] = fact
+    if fact.state != "valid" or type(fact.value) is not dict:
+        return WEB_PORT
+    port = fact.value.get("port")
+    if type(port) is not int or not 1 <= port <= 65535:
+        return WEB_PORT
+    if (
         _valid_state(
-            value,
-            role=role,
-            port=ports[role],
+            fact.value,
+            role="web",
+            port=port,
             project_root=project_root,
             data_home=data_home,
-            web_port=ports["web"],
+            web_port=port,
         )
         is None
-        for role, value in values.items()
     ):
-        return WEB_PORT, RUNTIME_PORT
-    return ports["web"], ports["runtime"]
+        return WEB_PORT
+    return port
+
+
+def native_endpoint_ports(project_root: Path, data_home: Path, *, read_facts=None) -> tuple[int]:
+    """Compatibility helper returning the Native web port tuple."""
+    return (native_endpoint_web_port(project_root, data_home, read_facts=read_facts),)
 
 
 def _python_issue(project_root: Path, environment: Mapping[str, str]) -> str:
@@ -696,7 +654,7 @@ def format_status(status: Mapping[str, Any]) -> str:
     """Render the safe bootstrap status without paths or process commands."""
     lines = []
     services = status.get("services", {})
-    for role in ("runtime", "web"):
+    for role in ("web",):
         item = services.get(role, {})
         lines.append(
             f"{role}: {'ready' if item.get('ready') else 'not ready'} "

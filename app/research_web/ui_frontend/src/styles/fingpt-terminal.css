@@ -5060,3 +5060,46 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 :root[data-theme='dark'] .fg-collab-worker-row.is-active {
   background: color-mix(in srgb, var(--accent) 14%, var(--surface));
 }
+
+/* V3-M1: Minimalist zero-external-harness empty-state guide */
+.fg-no-harness-guide {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-3);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+.fg-no-harness-copy {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--muted);
+}
+.fg-no-harness-copy strong {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+.fg-no-harness-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--accent);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.fg-no-harness-link:hover {
+  text-decoration: underline;
+}
+.fg-no-harness-link:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}

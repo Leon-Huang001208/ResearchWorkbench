@@ -35,6 +35,49 @@ export type {
 export { CONTEXT_TABS, ContextPanel } from './ContextPanel';
 export type { ContextPanelProps, ContextTabId } from './ContextPanel';
 export { SettingsWorkbench } from './SettingsWorkbench';
+export {
+  DataHubCenterWorkspace,
+  type DataHubCenterWorkspaceProps,
+} from './datahub-center/DataHubCenterWorkspace';
+export {
+  DataHubTriageBanner,
+  type DataHubTriageBannerProps,
+} from './datahub-center/DataHubTriageBanner';
+export {
+  MultiSourceComparePanel,
+  type MultiSourceComparePanelProps,
+} from './datahub-center/MultiSourceComparePanel';
+export {
+  DATAHUB_MODULES,
+  RESEARCH_OBJECT_CATEGORIES,
+  aggregateSyncJobs,
+  buildDefaultRoutingPolicies,
+  buildImpactSummary,
+  buildResearchObjectView,
+  buildSourceCatalogView,
+  buildSourceComparisonSnapshots,
+  buildTriageNotifications,
+  classifyQualityIssues,
+  computeRoutingDiff,
+  sanitizeSecretDisplay,
+} from './datahub-center/model';
+export type {
+  AuditLogEntry,
+  CatalogResponseData,
+  CorrectionRegistryEvent,
+  DataHubCenterInitialData,
+  DataHubModuleId,
+  DataHubNotificationItem,
+  LocalStoreGapItem,
+  LocalStoreStatusData,
+  NotificationSeverity,
+  QualityIssueItem,
+  ResearchObjectCategoryId,
+  RoutingDiffEntry,
+  RoutingPolicyRule,
+  ToolsDirectoryResponseData,
+  WarehouseStatusData,
+} from './datahub-center/types';
 export { ExternalHarnessesSettings } from './ExternalHarnessesSettings';
 export type {
   ExternalHarnessPreference,

@@ -5,16 +5,12 @@ import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
-  BUILTIN_LEGACY_GROUP_LABEL,
-  BUILTIN_TO_EXTERNAL_TOOLTIP,
   EXTERNAL_HARNESS_GROUP_LABEL,
-  EXTERNAL_TO_BUILTIN_TOOLTIP,
   applyHarnessEvent,
   bindHarnessesCatalogSync,
   buildGroupedComposerModelOptions,
   buildHarnessPickerData,
   createOptimisticModelSwitcher,
-  encodeBuiltinModelValue,
   encodeExternalHarnessValue,
   formatTurnDuration,
   formatTurnTokens,
@@ -316,7 +312,8 @@ test('grouped selector builds External Harness and Transitional Built-in groups 
   assert.equal(home.sessionFamily, null);
 
   const extOptions = home.modelOptions.filter((o) => o.group === EXTERNAL_HARNESS_GROUP_LABEL);
-  const builtinOptions = home.modelOptions.filter((o) => o.group === BUILTIN_LEGACY_GROUP_LABEL);
+  const builtinOptions = home.modelOptions.filter((o) => o.family === 'builtin');
+  assert.equal(builtinOptions.length, 0, 'V3-M1 removes built-in AlphaDesk/DSH model options completely');
   assert.ok(extOptions.length >= 6);
   // Ready harnesses with discovered models omit redundant '（就绪）' suffix
   assert.ok(extOptions.some((o) => o.label === 'Codex · gpt-5.4'));
@@ -386,11 +383,9 @@ test('grouped selector builds External Harness and Transitional Built-in groups 
   for (const opt of home.modelOptions) {
     assert.doesNotMatch(opt.label, /[●•🟢🟡🔴⚪✓]/);
   }
-  assert.ok(builtinOptions.some((o) => o.label.startsWith('内置 AlphaDesk')));
-  assert.ok(builtinOptions.some((o) => o.label.startsWith('内置 DSH')));
-  // On home screen, both groups are selectable
+  // On home screen, all external harness options are selectable and zero built-in engines remain
   assert.equal(extOptions.every((o) => !o.disabled), true);
-  assert.equal(builtinOptions.slice(0, 2).every((o) => !o.disabled), true);
+  assert.equal(home.legacyEnginesEnabled, false);
 
   // Non-primary / unauthorized account hides external harnesses completely
   const restricted = buildGroupedComposerModelOptions({
@@ -404,10 +399,9 @@ test('grouped selector builds External Harness and Transitional Built-in groups 
   assert.equal(restricted.modelOptions.some((o) => o.family === 'external_harness'), false);
 });
 
-test('external-only switching boundary disables built-in options in external sessions and disables external options in built-in sessions with exact tooltips', () => {
+test('pure-external FinGPT omits built-in options and allows external <-> external switching', () => {
   const catalog = sampleCatalog();
 
-  // 1. Inside an external-harness session: external <-> external enabled, built-in disabled with tooltip
   const inExternal = buildGroupedComposerModelOptions({
     catalog,
     state: { selectedHarnessId: 'builtin-codex', selectedHarnessModel: 'gpt-5.4' },
@@ -418,20 +412,12 @@ test('external-only switching boundary disables built-in options in external ses
   const extInExt = inExternal.modelOptions.filter((o) => o.family === 'external_harness');
   const builtinInExt = inExternal.modelOptions.filter((o) => o.family === 'builtin');
   assert.equal(extInExt.every((o) => !o.disabled), true);
-  assert.equal(builtinInExt.every((o) => o.disabled && o.disabledReason === EXTERNAL_TO_BUILTIN_TOOLTIP), true);
+  assert.equal(builtinInExt.length, 0);
 
-  // 2. Inside a legacy built-in session: external disabled with tooltip, built-in enabled
-  const inBuiltin = buildGroupedComposerModelOptions({
-    catalog,
-    state: { terminalEngine: 'alphadesk' },
-    detail: { id: 'legacy-1', mode: 'fingpt', fingpt_terminal: true, execution_engine: 'alphadesk', messages: [] },
-    page: 'fingpt',
-  });
-  assert.equal(inBuiltin.sessionFamily, 'builtin');
-  const extInBuiltin = inBuiltin.modelOptions.filter((o) => o.family === 'external_harness');
-  const builtinInBuiltin = inBuiltin.modelOptions.filter((o) => o.family === 'builtin');
-  assert.equal(extInBuiltin.every((o) => o.disabled && o.disabledReason === BUILTIN_TO_EXTERNAL_TOOLTIP), true);
-  assert.equal(builtinInBuiltin.some((o) => !o.disabled), true);
+  const picker = buildHarnessPickerData({ catalog, state: {}, detail: sampleExternalDetail(), page: 'fingpt' });
+  assert.equal(picker.legacyEnginesEnabled, false);
+  assert.equal(picker.builtinOptions.length, 0);
+  assert.equal(picker.providers.some((p) => p.id === 'builtin-external-dsh'), true);
 });
 
 test('optimistic instant switch updates UI synchronously (<100ms) with zero state.busy lock, zero loadCatalog, background session isolation, and rollback on failure', async () => {
@@ -540,12 +526,11 @@ test('optimistic instant switch updates UI synchronously (<100ms) with zero stat
     else globalThis.window = prevWin;
   }
 
-  // 2. Boundary guard rejects switching external session to built-in without calling API
+  // 2. Legacy built-in selection payloads are ignored without calling API
   const beforeCalls = apiCalls.length;
-  const blocked = await switcher(encodeBuiltinModelValue({ engine: 'alphadesk', profileId: 'prof-1' }));
+  const blocked = await switcher(JSON.stringify({ kind: 'builtin', engine: 'alphadesk', profileId: 'prof-1' }));
   assert.equal(blocked, false);
   assert.equal(apiCalls.length, beforeCalls);
-  assert.equal(toasts.at(-1).message, EXTERNAL_TO_BUILTIN_TOOLTIP);
 
   // 3. Error rollback restores previous selection and notifies with error toast
   failNext = true;
@@ -559,17 +544,6 @@ test('optimistic instant switch updates UI synchronously (<100ms) with zero stat
   assert.equal(state.selectedHarnessModel, 'claude-sonnet-4-6');
   assert.equal(state.detail.harness_id, 'builtin-claude');
   assert.equal(toasts.at(-1).tone, 'error');
-
-  // 4. Non-blocking legacy built-in switch (never sets state.busy)
-  state.detail = { id: 'legacy-1', mode: 'fingpt', fingpt_terminal: true, execution_engine: 'alphadesk', messages: [] };
-  const builtinBlockedExternal = await switcher(encodeExternalHarnessValue('builtin-codex', 'gpt-5.4'));
-  assert.equal(builtinBlockedExternal, false);
-  assert.equal(toasts.at(-1).message, BUILTIN_TO_EXTERNAL_TOOLTIP);
-
-  const builtinOk = await switcher(encodeBuiltinModelValue({ engine: 'alphadesk', profileId: 'prof-2', model: 'gpt-4.1' }));
-  assert.equal(builtinOk, true);
-  assert.equal(state.busy, false);
-  assert.equal(catalog.runtime.model, 'gpt-4.1');
 });
 
 test('5-artifact projection, SSE reducer, token/duration formatters, and stop partial preservation', async () => {
@@ -657,8 +631,8 @@ test('5-artifact projection, SSE reducer, token/duration formatters, and stop pa
   });
   assert.deepEqual(
     dedupTerminal.history.map((h) => h.id),
-    ['fgh-sess-1', 'legacy-1'],
-    'external_harness session must never render twice in sidebar history',
+    ['fgh-sess-1'],
+    'FinGPT sidebar history shows ONLY external_harness sessions and omits retired legacy built-in sessions',
   );
   await dedupTerminal.rename('fgh-sess-1', '新标题');
   await dedupTerminal.trash('fgh-sess-1');
@@ -803,20 +777,81 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.ok(popover.querySelector('[data-rail-tab="builtin-agy"] [data-provider-icon="antigravity"]'));
     assert.ok(popover.querySelector('[data-rail-tab="builtin-external-dsh"] [data-provider-icon="deepseek"]'));
     assert.ok(popover.querySelector('[data-rail-tab="custom-my-cli"] [data-provider-icon="custom"]'));
-    // Built-in rail tab is disabled with exact tooltip inside external session and uses layers icon
-    const builtinTab = popover.querySelector('[data-rail-tab="builtin"]');
-    assert.ok(builtinTab && builtinTab.hasAttribute('disabled'));
-    assert.ok(builtinTab.querySelector('[data-provider-icon="builtin"]'));
-    assert.equal(builtinTab.textContent.trim(), '', 'Built-in rail button must be icon-only');
-    assert.equal(builtinTab.getAttribute('title'), EXTERNAL_TO_BUILTIN_TOOLTIP);
+    // Built-in rail tab is completely removed in V3-M1
+    assert.equal(popover.querySelector('[data-rail-tab="builtin"]'), null, 'Built-in rail tab must not render in V3-M1');
+    assert.equal(popover.textContent.includes('过渡内置'), false, 'No legacy built-in label in picker');
+
+    // Zero-ready-harness empty-state guide renders a minimalist banner with a valid #/settings/agents link
+    const emptyCatalog = sampleCatalog({
+      harnesses: {
+        allowed: true,
+        access_allowed: true,
+        preference: null,
+        items: [
+          {
+            id: 'builtin-codex',
+            name: 'Codex',
+            enabled: true,
+            fingpt_supported: true,
+            available: false,
+            status: 'not_installed',
+            models: [],
+          },
+        ],
+      },
+      harnessSessions: [],
+    });
+    const emptyRoute = { page: 'fingpt', terminal: true };
+    const emptyState = { route: emptyRoute, detail: null, draft: '', researchMode: 'quick', sourceScope: ['datahub', 'uploads'], toolIds: [], methodIds: [], expectedFormats: null };
+    const emptyTerminal = terminalModel({
+      api: {},
+      controller: { state: emptyState, cancel: async () => {} },
+      catalog: emptyCatalog,
+      safeLog: () => {},
+      answerFeedback: new Map(),
+    });
+    assert.equal(emptyTerminal.ready, false, 'terminal.ready must be false when zero external harnesses are ready');
+    wb.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route: emptyRoute }),
+      rail: primaryRailModel({ route: emptyRoute }),
+      page: '',
+      fingpt: fingptWorkspaceModel({ state: emptyState, route: emptyRoute, detail: null, catalog: emptyCatalog, terminal: emptyTerminal }),
+    });
+    await flush();
+    const emptyGuide = container.querySelector('[data-fingpt-no-harness="true"]');
+    assert.ok(emptyGuide, 'FinGPT must render empty-state guide when zero external harnesses are ready');
+    const guideLink = emptyGuide.querySelector('a[href="#/settings/agents"]');
+    assert.ok(guideLink, 'Zero-harness empty-state guide must link to #/settings/agents');
+
+    // Restore original active study view for subsequent assertions
+    wb.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route }),
+      rail: primaryRailModel({ route }),
+      page: '',
+      fingpt: fingptWorkspaceModel({
+        state,
+        route,
+        detail,
+        catalog,
+        terminal,
+        onModelChange: (val) => modelSelections.push(JSON.parse(val)),
+      }),
+    });
+    await flush();
+    const restoredTrigger = container.querySelector('.fg-picker-trigger');
+    restoredTrigger.click();
+    await flush();
+    const restoredPopover = container.querySelector('.fg-picker-popover');
     // Favorites rail tab & Settings '+' link exist
-    assert.ok(popover.querySelector('[data-rail-tab="favorites"]'));
-    assert.equal(popover.querySelector('.fg-picker-rail-settings').getAttribute('href'), '#/settings/agents');
+    assert.ok(restoredPopover.querySelector('[data-rail-tab="favorites"]'));
+    assert.equal(restoredPopover.querySelector('.fg-picker-rail-settings').getAttribute('href'), '#/settings/agents');
     // Right pane shows Thinking Levels for active model and clicking 'Extra' emits reasoningEffort: 'xhigh'
-    const levelsPane = popover.querySelector('[data-picker-levels]');
+    const levelsPane = restoredPopover.querySelector('[data-picker-levels]');
     assert.ok(levelsPane, 'Thinking Level right pane must appear for models with reasoning_levels');
     assert.match(levelsPane.textContent, /Thinking Level.*Low.*Medium.*High.*Extra/s);
-    popover.querySelector('[data-picker-level="xhigh"]').click();
+    restoredPopover.querySelector('[data-picker-level="xhigh"]').click();
     await flush();
     assert.deepEqual(modelSelections, [{ kind: 'external_harness', harnessId: 'builtin-codex', model: 'gpt-5.4', reasoningEffort: 'xhigh' }]);
     assert.equal(container.querySelector('.fg-picker-popover'), null, 'Popover closes after selecting level');

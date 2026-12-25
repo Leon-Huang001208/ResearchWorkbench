@@ -16,7 +16,6 @@ interface PreviewTarget {
   disabled?: boolean;
 }
 
-const BUILTIN_TAB = '__builtin__';
 const FAVORITES_TAB = '__favorites__';
 
 function encodeExternal(harnessId: string, modelId: string, reasoningEffort?: string) {
@@ -32,7 +31,7 @@ function encodeExternal(harnessId: string, modelId: string, reasoningEffort?: st
 export function FinGPTModelPicker({
   data,
   local,
-  currentValue,
+  currentValue: _currentValue,
   disabled,
   home,
   boundaryHint,
@@ -46,7 +45,6 @@ export function FinGPTModelPicker({
   boundaryHint?: string;
   onSelect: (value: string) => void;
 }) {
-  const showBuiltinTab = data.legacyEnginesEnabled !== false || data.sessionFamily === 'builtin';
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [railTab, setRailTab] = useState<string>('');
@@ -69,33 +67,28 @@ export function FinGPTModelPicker({
     }
 
     setQuery('');
-    if (showBuiltinTab && (local || data.active.kind === 'builtin' || data.externalDisabled)) {
-      setRailTab(BUILTIN_TAB);
-      setPreviewed(null);
-    } else {
-      const targetProvider =
-        data.providers.find((p) => p.id === data.active.harnessId) ||
-        data.providers.find((p) => p.available) ||
-        data.providers[0];
-      setRailTab(targetProvider?.id || (showBuiltinTab ? BUILTIN_TAB : FAVORITES_TAB));
-      const targetModel =
-        targetProvider?.models.find((m) => m.id === data.active.modelId) ||
-        targetProvider?.models[0] ||
-        null;
-      setPreviewed(
-        targetProvider && targetModel
-          ? {
-              harnessId: targetProvider.id,
-              harnessName: targetProvider.name,
-              modelId: targetModel.id,
-              modelLabel: targetModel.label,
-              reasoningLevels: targetModel.reasoningLevels || [],
-              defaultReasoningEffort: targetModel.defaultReasoningEffort || '',
-              disabled: targetProvider.disabled,
-            }
-          : null,
-      );
-    }
+    const targetProvider =
+      data.providers.find((p) => p.id === data.active.harnessId) ||
+      data.providers.find((p) => p.available) ||
+      data.providers[0];
+    setRailTab(targetProvider?.id || FAVORITES_TAB);
+    const targetModel =
+      targetProvider?.models.find((m) => m.id === data.active.modelId) ||
+      targetProvider?.models[0] ||
+      null;
+    setPreviewed(
+      targetProvider && targetModel
+        ? {
+            harnessId: targetProvider.id,
+            harnessName: targetProvider.name,
+            modelId: targetModel.id,
+            modelLabel: targetModel.label,
+            reasoningLevels: targetModel.reasoningLevels || [],
+            defaultReasoningEffort: targetModel.defaultReasoningEffort || '',
+            disabled: targetProvider.disabled,
+          }
+        : null,
+    );
     setOpen(true);
   };
 
@@ -121,17 +114,11 @@ export function FinGPTModelPicker({
     };
   }, [open]);
 
-  const activeBuiltinLabel = useMemo(() => {
-    if (local) return '本地检索';
-    const matched = data.builtinOptions.find((o) => o.value === currentValue);
-    return matched?.label || '过渡内置';
-  }, [currentValue, data.builtinOptions, local]);
-
   const triggerLabel = local
     ? '本地检索'
-    : data.active.kind === 'external_harness' && data.active.triggerLabel
+    : data.active.triggerLabel
       ? cleanHarnessDisplayName(data.active.triggerLabel)
-      : activeBuiltinLabel;
+      : '选择外部 Agent';
 
   const cleanActiveHarnessName = cleanHarnessDisplayName(data.active.harnessName);
   const triggerTooltip = boundaryHint || (cleanActiveHarnessName ? `${cleanActiveHarnessName} · ${triggerLabel}` : triggerLabel);
@@ -206,11 +193,6 @@ export function FinGPTModelPicker({
     setOpen(false);
   };
 
-  const commitBuiltinOrLocal = (val: string) => {
-    onSelect(val);
-    setOpen(false);
-  };
-
   const handleModelClick = (target: PreviewTarget) => {
     if (target.disabled) return;
     const isSame =
@@ -228,7 +210,7 @@ export function FinGPTModelPicker({
     setPreviewed(target);
   };
 
-  const showLevelsPane = Boolean(previewed && previewed.reasoningLevels.length > 0 && railTab !== BUILTIN_TAB);
+  const showLevelsPane = Boolean(previewed && previewed.reasoningLevels.length > 0);
 
   const isSelectedExternal = (harnessId: string, modelId: string) =>
     !local &&
@@ -284,7 +266,7 @@ export function FinGPTModelPicker({
         onClick={() => (open ? setOpen(false) : openPicker())}
       >
         <ProviderIcon
-          id={local ? '__local__' : data.active.kind === 'external_harness' ? data.active.harnessId : '__builtin__'}
+          id={local ? '__local__' : data.active.harnessId || 'custom'}
           size={15}
           className="fg-picker-trigger-icon"
         />
@@ -379,30 +361,6 @@ export function FinGPTModelPicker({
               })}
             </div>
 
-            {showBuiltinTab && (
-              <>
-                <div className="fg-picker-rail-sep" aria-hidden="true" />
-
-                <button
-                  type="button"
-                  role="tab"
-                  className="fg-picker-rail-btn"
-                  aria-selected={railTab === BUILTIN_TAB}
-                  aria-label="过渡内置引擎"
-                  data-tooltip={data.builtinDisabled ? data.builtinOptions[0]?.disabledReason : '过渡内置 · 即将下线'}
-                  data-rail-tab="builtin"
-                  disabled={data.builtinDisabled}
-                  title={data.builtinDisabled ? data.builtinOptions[0]?.disabledReason : undefined}
-                  onClick={() => {
-                    setRailTab(BUILTIN_TAB);
-                    setPreviewed(null);
-                  }}
-                >
-                  <ProviderIcon id="__builtin__" size={18} className="fg-picker-rail-icon" />
-                </button>
-              </>
-            )}
-
             <a
               className="fg-picker-rail-btn fg-picker-rail-settings"
               href="#/settings/agents"
@@ -458,37 +416,6 @@ export function FinGPTModelPicker({
                 ) : (
                   <p className="fg-picker-empty">暂无收藏模型，可在设置中星标常用模型</p>
                 )
-              ) : railTab === BUILTIN_TAB ? (
-                <>
-                  {data.builtinOptions.map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      className="fg-picker-row"
-                      data-picker-builtin={opt.value}
-                      data-active={!local && currentValue === opt.value ? true : undefined}
-                      disabled={opt.disabled}
-                      title={opt.disabledReason || undefined}
-                      onClick={() => commitBuiltinOrLocal(opt.value)}
-                    >
-                      <span className="fg-picker-row-copy">
-                        <span className="fg-picker-row-label">{opt.label}</span>
-                      </span>
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    className="fg-picker-row"
-                    data-picker-local="true"
-                    data-active={local || undefined}
-                    onClick={() => commitBuiltinOrLocal('local')}
-                  >
-                    <span className="fg-picker-row-copy">
-                      <span className="fg-picker-row-label">本地检索</span>
-                      <span className="fg-picker-row-sub">直查 DataHub 快照</span>
-                    </span>
-                  </button>
-                </>
               ) : currentProvider ? (
                 <>
                   <div className="fg-picker-section-head">

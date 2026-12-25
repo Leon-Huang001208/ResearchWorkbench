@@ -1,5 +1,7 @@
 """Delete exclusive old chats while preserving financial and shared artifacts."""
 
+from test_api import isolated_keyring  # noqa: F401
+
 from app.research_web.fingpt_retirement import retire_fingpt_history
 from app.research_web.store import Store
 
@@ -97,17 +99,20 @@ def test_reviewed_cutover_deletes_before_install_and_keeps_deleted_baseline(tmp_
     assert events[-1] == ("install", True)
 
 
-def test_retained_data_contexts_are_not_retired_chat_executions(monkeypatch):
-    from types import SimpleNamespace
+def test_retained_data_contexts_and_external_sessions_are_not_legacy_builtin():
+    from app.research_web.service import is_external_harness_row, is_legacy_builtin_session_row
 
-    from app.research_web import qa_execution
-
-    monkeypatch.setenv("RWB_ALPHADESK_QA", "1")
-    service = SimpleNamespace(service_only=False)
-    row = {"mode": "fingpt", "created": False}
-    assert qa_execution.retired(service, row) is True
-    assert qa_execution.retired(service, {**row, "data_only": True}) is False
-    assert qa_execution.retired(service, {**row, "mcp_data_grant_id": "grant"}) is False
+    legacy_row = {"mode": "fingpt", "created": False}
+    assert is_legacy_builtin_session_row(legacy_row) is True
+    assert is_legacy_builtin_session_row({**legacy_row, "data_only": True}) is False
+    assert is_legacy_builtin_session_row({**legacy_row, "mcp_data_grant_id": "grant"}) is False
+    ext_row = {
+        "mode": "fingpt",
+        "session_family": "external_harness",
+        "execution_engine": "external_harness",
+    }
+    assert is_external_harness_row(ext_row) is True
+    assert is_legacy_builtin_session_row(ext_row) is False
 
 
 def test_cutover_registers_native_oauth_only_in_forward_gateway_config():
@@ -223,3 +228,110 @@ def test_actual_gateway_start_publishes_forward_oauth_config_and_restores_old(
     upgrade.Operations.start_gateway(ops, True)
     assert published[-1] == old
     assert "weknora_oauth_origin" not in old
+
+
+def test_purge_legacy_builtin_sessions_preserves_external_data_knowledge_and_reports(tmp_path):
+    import asyncio
+    import json
+
+    from app.research_web.client import ExternalExecutionClient, ExternalHarnessRuntimeClient
+    from app.research_web.service import ResearchService
+
+    store = Store(tmp_path / "data")
+    # 1. Legacy AlphaDesk & built-in DSH chat sessions -> MUST be purged
+    legacy_alpha = store.create("fingpt", "old alphadesk chat")
+    legacy_alpha.update(created=True, execution_engine="alphadesk")
+    (store.directory(legacy_alpha["id"]) / "outputs/chat.txt").write_text("legacy qa")
+    store.data["receipts"][f"{legacy_alpha['id']}:r1"] = {"status": "accepted"}
+
+    legacy_dsh = store.create("claw", "old builtin dsh")
+    legacy_dsh.update(created=True, execution_engine="dsh")
+    (store.directory(legacy_dsh["id"]) / "outputs/dsh.txt").write_text("legacy dsh")
+
+    # 2. External harness session -> MUST be 100% preserved
+    ext = store.create("fingpt", "external codex session")
+    ext.update(
+        created=True,
+        session_family="external_harness",
+        execution_engine="external_harness",
+        harness_id="builtin-codex",
+    )
+    ext_ledger = store.directory(ext["id"]) / "fingpt_harness_ledger.json"
+    ext_ledger.write_text(json.dumps({"messages": [{"role": "user", "text": "keep me"}]}))
+
+    # 3. data_only and mcp_data_grant_id rows -> MUST be 100% preserved
+    data_only = store.create("fingpt", "retained data")
+    data_only["data_only"] = True
+    mcp_grant = store.create("fingpt", "mcp data grant")
+    mcp_grant["mcp_data_grant_id"] = "grant-1"
+
+    # 4. Private knowledge base & report library dirs -> MUST be 100% preserved
+    kb_file = store.root / "knowledge" / "doc.md"
+    kb_file.parent.mkdir(parents=True)
+    kb_file.write_text("private kb")
+    report_file = store.root / "report-workflows" / "report.md"
+    report_file.parent.mkdir(parents=True)
+    report_file.write_text("formal report")
+
+    # 5. Orphan legacy dir vs orphan external harness dir under sessions/
+    orphan_legacy = store.root / "sessions" / "orphan-legacy-0001"
+    (orphan_legacy / ".control").mkdir(parents=True)
+    (orphan_legacy / ".control" / "qa.json").write_text("{}")
+
+    orphan_ext = store.root / "sessions" / "orphan-ext-0002"
+    orphan_ext.mkdir(parents=True)
+    (orphan_ext / "fingpt_harness_ledger.json").write_text("{}")
+
+    store.save()
+
+    # Service-only mode must NEVER purge or mutate
+    ro_service = ResearchService(ExternalExecutionClient(), store)
+    assert ro_service.purge_legacy_builtin_sessions() == {
+        "deleted_sessions": 0,
+        "deleted_orphan_dirs": 0,
+    }
+    assert legacy_alpha["id"] in store.data["sessions"]
+
+    # Local primary external harness mode purges ONLY legacy built-in sessions & legacy orphans
+    service = ResearchService(ExternalHarnessRuntimeClient(), store)
+    assert service.service_only is False
+    result = service.purge_legacy_builtin_sessions()
+    assert result == {"deleted_sessions": 2, "deleted_orphan_dirs": 1}
+
+    # Purged items are gone
+    assert legacy_alpha["id"] not in store.data["sessions"]
+    assert legacy_dsh["id"] not in store.data["sessions"]
+    assert not (store.root / "sessions" / legacy_alpha["id"]).exists()
+    assert not (store.root / "sessions" / legacy_dsh["id"]).exists()
+    assert not orphan_legacy.exists()
+    assert f"{legacy_alpha['id']}:r1" not in store.data["receipts"]
+
+    # Preserved items are 100% intact
+    assert ext["id"] in store.data["sessions"]
+    assert ext_ledger.exists() and "keep me" in ext_ledger.read_text()
+    assert data_only["id"] in store.data["sessions"]
+    assert mcp_grant["id"] in store.data["sessions"]
+    assert orphan_ext.exists() and (orphan_ext / "fingpt_harness_ledger.json").exists()
+    assert kb_file.read_text() == "private kb"
+    assert report_file.read_text() == "formal report"
+
+    # Idempotent second call
+    assert service.purge_legacy_builtin_sessions() == {
+        "deleted_sessions": 0,
+        "deleted_orphan_dirs": 0,
+    }
+
+    # Verify pure-external runtime() contract without 3081 DSH
+    rt = asyncio.run(service.runtime())
+    assert rt["execution_mode"] == "external_harness"
+    assert rt["execution_engine"] == "external_harness"
+    assert rt["connected"] is True
+    assert rt["health_check_passed"] is True
+    assert rt["owned_runtime"] is False
+    assert rt["legacy_engines_enabled"] is False
+
+    ro_rt = asyncio.run(ro_service.runtime())
+    assert ro_rt["execution_mode"] == "external"
+    assert ro_rt["connected"] is False
+    assert ro_rt["health_check_passed"] is True
+    assert ro_rt["code"] == "embedded_research_disabled"

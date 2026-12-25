@@ -584,3 +584,5 @@ AlphaDesk 问答资源在专用 Node 构建阶段按 lock 生成，打包前核�
 固定 DSH 使用当前 `runtimes/research_web.json`；Hot 锁定依赖与 SQL 文件进入镜像，格式识别只读取源码与迁移身份，不应用 SQL。Hot 状态尚无停写/回滚证明时，发布会明确拒绝，不能用“进程已停止”认证该数据可晋级。
 
 维护控制仅在受管发布镜像启用，通过容器内部 Unix socket 排空，已有研究继续、新后台任务等待。原实例五卷、密钥与当前业务原件保持，不自动替换日常生产；镜像与目标的真实验收结果单列。2026-11-22 正常合入主线后重新验证相关发布/维护合同；此前 #140 构建和历史 r0d/r1a/r2 结果不认证新的 G2B 候选。
+
+> **2026-12-25 V3-M1 去内置化**：删除 `docker/stage_dsh.py`，`Dockerfile`、`docker/Dockerfile.release`、`docker/supervisor.py`、`docker/healthcheck.py` 与 `docker/manage.py` 收敛为单进程 Web (`8088`) 容器，不再构建或托管内置 DSH (`3081`)。

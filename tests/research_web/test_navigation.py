@@ -316,7 +316,7 @@ def test_visibility_is_rechecked_before_collecting_titles_and_files(workspace, m
 
 @pytest.mark.parametrize(
     ("mode", "code", "status"),
-    [("claw", "scenario_handoff_unready", 409), ("fingpt", "fingpt_retired", 410)],
+    [("claw", "scenario_handoff_unready", 409), ("fingpt", "scenario_handoff_unready", 409)],
 )
 def test_move_rechecks_session_before_saving(workspace, monkeypatch, mode, code, status):
     from app.research_web.claw_routes import ProjectMove, move_session
@@ -325,11 +325,8 @@ def test_move_rechecks_session_before_saving(workspace, monkeypatch, mode, code,
     store = service.store
     project = ClawProjects(service, mode).create("目标项目")
     sid = store.create(mode, "受限会话")["id"]
-    if mode == "claw":
-        store.session(sid)["scenario_handoff_id"] = str(uuid4())
-        store.save()
-    else:
-        monkeypatch.setenv("RWB_ALPHADESK_QA", "1")
+    store.session(sid)["scenario_handoff_id"] = str(uuid4())
+    store.save()
     before = copy.deepcopy(store.data)
     disk_before = store.index.read_bytes()
     save = Mock(wraps=store.save)

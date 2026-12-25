@@ -10,7 +10,9 @@
 
 <!-- architecture-review {"group":"ui","structure":"unchanged","reason":"产业图谱通过现有情报路由和 React 工作区呈现，沿用同源静态资源、证券目录查询和资产导航，无新增服务、持久化或进程边界。","diagrams":[]} -->
 
-登录后从顶栏或设置目录进入「管理中心」`#/settings/system`。业务影响只展示个人当前获准的跟踪异常，管理员可展开技术诊断。刷新时保留已有内容，收到拒绝或会话失效后清空。服务不可用与没有异常分别显示。详见[管理中心](research-web-system-impact.md)。
+登录后从顶栏或设置目录进入「管理中心」`#/settings/system`。业务影响优先展示受影响任务/报告、责任人与获准处理动作，因果依赖链不完整时显式标注为「未知 (依赖链不完整)」，管理员可按需展开技术诊断（`/api/server/system/diagnostics`、`/business`），并经独立分区查看存储留存与只读恢复演练（`/retention`、`/inventory`、`/recovery`）、版本锁定与跨设备路由（`/versions`）、团队项目交接与审批延续范围（`/api/server/team-handoff/*`，严格隔离私人材料）、分角色评测与根因归并待办（研究员/负责人/维护者，服务恢复不自动关闭未核对报告待办）以及 Analytics 指标契约与计算审计工作台（`/api/research/analytics/*`，POST 显式携带 `X-Research-User-Action: ?1`）。刷新时保留已有内容，收到拒绝或会话失效后清空。服务不可用与没有异常分别显示。详见[管理中心](research-web-system-impact.md)。
+
+<!-- architecture-review {"group":"ui","structure":"unchanged","reason":"P2 管理中心前端模块（SystemWorkspace 及 management/* 面板与 management-panels.css）复用既有 #/settings/system 路由、React 壳层与 P1 已落地后端只读/显式操作接口，无新增服务、持久化、依赖或进程边界。","diagrams":[]} -->
 
 置顶会话列表按当前模式和项目可访问性过滤。导航版本冲突时刷新后重试，避免覆盖另一个窗口刚调整的顺序。
 
@@ -45,6 +47,8 @@ FinGPT 模型菜单按设置中的服务商名称分组，勾选当前选择，�
 > **2026-12-25 FinGPT V2-M1 T3 交错时间线、无重复会话检查器与 `/` 技能编排**：移除冗余 `.fg-runbar` 与回答底部 `TurnMetaBar`（仅保留极简动作图标），落地「一边执行、一边说明」交错式时间线（实时计时折叠头、阶段旁白与连续同类动作聚合、真实工具名与 Skill 名透传、文末重复 URL/交付清单自动收拢）；「会话概览」重塑为 3 段扁平行 T3 会话检查器（执行引擎与真实用量、工作台 MCP/Skills 挂载与口径、`轮次与协作` 列表，仅在会话页显示），移除右侧研究空间顶栏冗余「展开全屏」按钮；输入框新增 `$` 技能与 `/` 快捷命令向上单行补全及 `+` 研究时点（`as_of`）选择器，全站统一 `Antigravity` / `DeepSeek Harness` 品牌名与中文 CLI 错误指引；回归见 `tests/javascript/research_web_fingpt_v2_m1.test.mjs`。
 
 > **2026-12-25 FinGPT V2-M2 划词局部追问、SVG 交互活图、AlphaEngine 钻取阅读与并发托管**：新增 `FinGPTInteractiveChart.tsx`（纯 React+SVG 支持 `line`/`bar`/`dual_axis`/`area`/`scatter` 悬停十字准线读数、图例开关、亮/暗主题与审计条）；研报正文划词浮条提供「局部追问」（顶部引用条透传 `focus_selection`）与「摘录到笔记」；右侧研究空间新增钻取式沉浸阅读（`< 文件名` 返回）、`todo.md` 勾选进度条与分专题笔记折叠分组、来源「按主题/列表」视图及正文左下角极简研究厚度胶囊；左侧历史支持多会话并发运行态与未读完成态、跨页完成轻提示、会话检查器「完成通知」显式开关、中断态一键「从断点续跑 / 切换底座续跑」与大列表分批渲染；回归见 `tests/javascript/research_web_fingpt_v2_m2.test.mjs`。
+
+> **2026-12-26 DataHub 八模块统一管理中心（R8，`#/settings/data`）**：在 `ui_frontend/src/datahub-center/` 与 `styles/datahub-center.css` 新增 DataHub 统一管理中心并无损挂载至 `SettingsWorkbench.tsx` 的「数据源」页签（默认保持 `sources` 视图兼容既有连接编辑与本机桥接）：涵盖「概览（下游影响优先 + 依赖图未知显式标 `unknown`）」「数据源连接（零密钥泄露凭据就绪、限额与支持域）」「数据目录（默认研究对象 8 大类视角 + 一键切换数据来源视角 + 四态可用性 + 多源并排对比预览 `MultiSourceComparePanel`）」「本地仓库（已存数据集、快照 SHA-256、P1 `recorded_facts` 血缘元数据与占用诊断）」「同步任务（计划、状态、聚合重试与不中断在途任务的安全暂停披露）」「数据质量（真实错误与市场异动分流 + `datahub/correction_registry` 更正事件）」「选源与路由策略（保存前强制 Before/After 差异确认预览）」「审计日志（只读时间线）」，顶部配 `DataHubTriageBanner` 声明自然语言/FinGPT 与页面共用角色权限边界并提供四级通知分诊（阻断/待处理/提示/归档历史）。0 新增裸 `px`/色值债，回归见 `tests/javascript/research_web_p2_datahub_center.test.mjs`。
 
 > **2026-12-25 FinGPT V2-M3 多底座交叉复核与 Agent 显式多底座协同**：在已完成回答的 `…` 菜单内新增「交叉复核」入口（底部零新增常驻图标）与 `FinGPTCrossReviewModal.tsx`（亮/暗 Token、自动推荐异构外置底座、三视角单选），对话流渲染独立 **`独立复核 · <底座/模型>`** 专项卡（不篡改原报告）；仅在 `Agent` 模式 `+` 菜单提供默认关闭的「多底座协同」1–2 协作者选择器与输入框可关闭芯片，交错时间线呈现三阶段并行轨道与分支失败透明提示；`FinGPTResearchPanel.tsx` 三栏展示协作者/复核归属徽标，`ContextPanel.tsx` 第 3 段「轮次与协作」平铺呈现独立复核与各协作者实时状态与耗时；`app.mjs` 未修改（保持 `<= 256 KiB`），0 新增 CSS Token 违规，回归见 `tests/javascript/research_web_fingpt_v2_m3.test.mjs`。
 
@@ -1339,3 +1343,5 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 ### 专题内嵌页子路径前缀适配
 
 专题看板（`TopicsWorkspace.tsx`）、主线图谱（`LogicThemesView.tsx`）及旧版框架桥接（`simulation-bridge.mjs`、`embedded.mjs`）在拼接 `/frameworks-embed/` iframe 地址时统一读取并校验 `globalThis.__RWB_BASE_PATH__`，确保通过反向代理子路径（如 `/rwb`）访问正式版时不丢失前缀。
+
+> **2026-12-25 V3-M1 去内置化**：删除 `qa-mount.mjs`、`qa-navigation.mjs` 与 `FinGPTModelPicker.tsx` 中的 `过渡内置` 分区，`#/qa` 重定向至 `#/fingpt?view=ask`；零外置 Harness 时展示指向 `#/settings/agents` 的极简引导，保留 `AlphaDeskNewsCenter.tsx` 并保持 `app.mjs <= 256 KiB`。
