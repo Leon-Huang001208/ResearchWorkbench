@@ -24,7 +24,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from core.observability import get_logger
 
 from ..store import StoreError
-from ..strategy_validation.storage import StrategyStore
 from .external_harness import (
     MAX_ARTIFACT_BYTES,
     _atomic_write,
@@ -33,6 +32,15 @@ from .external_harness import (
 )
 from .models import WorkflowError
 from .office_edits import EDITABLE_SUFFIXES, OFFICE, OfficeDocument
+from .research_sources import SOURCE_KIND_LABELS as _SOURCE_KIND_LABELS
+from .research_sources import (
+    ResearchSourceKind,
+    collect_research_sources,
+    list_research_sources,
+    resolve_research_sources,
+)
+
+SOURCE_KIND_LABELS = _SOURCE_KIND_LABELS
 
 log = get_logger(__name__)
 
@@ -45,8 +53,8 @@ class StartDraft(BaseModel):
 class ResearchSourceRef(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    kind: Literal["observation", "dossier", "strategy_run", "framework"]
-    id: str = Field(min_length=1, max_length=160)
+    kind: ResearchSourceKind
+    id: str = Field(min_length=1, max_length=240)
 
 
 class CreateDraft(BaseModel):
@@ -107,176 +115,17 @@ def _manager(request):
     return request.app.state.research.report_workflows
 
 
-SOURCE_KIND_LABELS = {
-    "observation": "资产观察",
-    "dossier": "研究档案",
-    "strategy_run": "策略回测",
-    "framework": "研究框架",
-}
-
-
 def _collect_research_sources(request: Request) -> list[dict[str, Any]]:
-    service = request.app.state.research
-    items: list[dict[str, Any]] = []
-    try:
-        for row in service.asset_workspace.list_observations()[:40]:
-            obs_id = str(row.get("id") or "").strip()
-            if not obs_id:
-                continue
-            symbol = str(row.get("asset") or row.get("symbol") or "").strip()
-            name = str(
-                row.get("display_name")
-                or row.get("asset_name")
-                or row.get("name")
-                or symbol
-                or obs_id
-            ).strip()
-            title = f"{name}（{symbol}）" if symbol and symbol not in name else name
-            blocks = row.get("blocks") or {}
-            ready_blocks = [
-                key
-                for key, val in blocks.items()
-                if isinstance(val, dict) and val.get("status") in {"ready", "complete", "ok"}
-            ]
-            summary_parts = [
-                str(row.get("asset_type") or "").strip(),
-                f"已就绪模块：{len(ready_blocks)} 项" if ready_blocks else "",
-                str(row.get("notes") or "").strip()[:180],
-            ]
-            items.append(
-                {
-                    "kind": "observation",
-                    "kind_label": SOURCE_KIND_LABELS["observation"],
-                    "id": obs_id,
-                    "title": title,
-                    "summary": " · ".join(part for part in summary_parts if part) or "资产观察记录",
-                    "updated_at": row.get("updated_at") or 0,
-                }
-            )
-    except (
-        StoreError,
-        OSError,
-        ValueError,
-        TypeError,
-        KeyError,
-        AttributeError,
-        RuntimeError,
-    ) as exc:
-        log.warning("report_sources_observations_unavailable", error_type=type(exc).__name__)
-
-    try:
-        dossiers_result = service.dossiers.list(include_archived=False, limit=40)
-        for row in dossiers_result.get("items") or []:
-            did = str(row.get("id") or "").strip()
-            if not did:
-                continue
-            title = str(row.get("title") or row.get("name") or did).strip()
-            summary = str(row.get("summary") or row.get("thesis") or "").strip()[:240]
-            status = str(row.get("status") or "").strip()
-            meta = " · ".join(part for part in (status, summary) if part)
-            items.append(
-                {
-                    "kind": "dossier",
-                    "kind_label": SOURCE_KIND_LABELS["dossier"],
-                    "id": did,
-                    "title": title,
-                    "summary": meta or "研究档案记录",
-                    "updated_at": row.get("updated_at") or 0,
-                }
-            )
-    except (
-        StoreError,
-        OSError,
-        ValueError,
-        TypeError,
-        KeyError,
-        AttributeError,
-        RuntimeError,
-    ) as exc:
-        log.warning("report_sources_dossiers_unavailable", error_type=type(exc).__name__)
-
-    try:
-        strategy_listing = StrategyStore(service.store.root).list()
-        for row in (strategy_listing.get("runs") or [])[:40]:
-            rid = str(row.get("id") or "").strip()
-            if not rid:
-                continue
-            title = str(
-                row.get("name") or row.get("strategy_name") or f"策略验证 {rid[:8]}"
-            ).strip()
-            metrics = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
-            parts = [
-                str(row.get("status") or "").strip(),
-                (
-                    f"区间 {row.get('start_date')} 至 {row.get('end_date')}"
-                    if row.get("start_date") and row.get("end_date")
-                    else ""
-                ),
-                (
-                    f"年化 {metrics.get('annual_return')}"
-                    if metrics.get("annual_return") is not None
-                    else ""
-                ),
-            ]
-            items.append(
-                {
-                    "kind": "strategy_run",
-                    "kind_label": SOURCE_KIND_LABELS["strategy_run"],
-                    "id": rid,
-                    "title": title,
-                    "summary": " · ".join(part for part in parts if part) or "策略验证回测记录",
-                    "updated_at": row.get("updated_at") or row.get("created_at") or 0,
-                }
-            )
-    except (
-        StoreError,
-        OSError,
-        ValueError,
-        TypeError,
-        KeyError,
-        AttributeError,
-        RuntimeError,
-    ) as exc:
-        log.warning("report_sources_strategy_unavailable", error_type=type(exc).__name__)
-
-    try:
-        catalog = service.frameworks.catalog()
-        for row in (catalog.get("items") or [])[:40]:
-            slug = str(row.get("slug") or row.get("id") or "").strip()
-            if not slug:
-                continue
-            title = str(row.get("title") or row.get("name") or slug).strip()
-            summary = str(row.get("summary") or row.get("description") or "").strip()[:240]
-            items.append(
-                {
-                    "kind": "framework",
-                    "kind_label": SOURCE_KIND_LABELS["framework"],
-                    "id": slug,
-                    "title": title,
-                    "summary": summary or "研究框架快照",
-                    "updated_at": row.get("updated_at") or 0,
-                }
-            )
-    except (
-        StoreError,
-        OSError,
-        ValueError,
-        TypeError,
-        KeyError,
-        AttributeError,
-        RuntimeError,
-    ) as exc:
-        log.warning("report_sources_frameworks_unavailable", error_type=type(exc).__name__)
-
-    return items
+    return collect_research_sources(request, include_content=False)
 
 
-def sources(request: Request) -> dict[str, Any]:
-    items = _collect_research_sources(request)
-    counts = {kind: 0 for kind in SOURCE_KIND_LABELS}
-    for item in items:
-        counts[item["kind"]] = counts.get(item["kind"], 0) + 1
-    return {"items": items, "counts": counts}
+def sources(
+    request: Request,
+    *,
+    kind: str | None = None,
+    q: str = "",
+) -> dict[str, Any]:
+    return list_research_sources(request, kind=kind, q=q)
 
 
 def _slugify_project_id(manager, title: str) -> str:
@@ -363,7 +212,33 @@ def _build_docx_bytes(
         document.add_heading("引用研究成果与依据", level=2)
         for item in research_items or []:
             document.add_heading(f"[{item['kind_label']}] {item['title']}", level=3)
-            document.add_paragraph(item.get("summary") or "已关联来源记录，待补充详细数据与解读。")
+            provenance_parts = [
+                f"来源：{item.get('citation_hint') or item['kind_label']}",
+                f"模块：{item.get('source_module')}" if item.get("source_module") else "",
+            ]
+            item_meta = item.get("meta") if isinstance(item.get("meta"), dict) else {}
+            source_kind = item_meta.get("source_kind")
+            if source_kind == "knowledge_original":
+                provenance_parts.append("来源性质：知识库原件")
+            elif source_kind == "capture_snapshot":
+                provenance_parts.append("来源性质：抓取快照")
+            document.add_paragraph(" ｜ ".join(part for part in provenance_parts if part))
+
+            content_md = str(item.get("content_markdown") or "").strip()
+            if content_md:
+                for raw_line in content_md.splitlines():
+                    line = raw_line.strip()
+                    if not line:
+                        continue
+                    heading_match = re.match(r"^(#{1,4})\s+(.+)$", line)
+                    if heading_match:
+                        document.add_heading(heading_match.group(2).strip(), level=4)
+                    else:
+                        document.add_paragraph(line)
+            else:
+                document.add_paragraph(
+                    item.get("summary") or "已关联来源记录，待补充详细数据与解读。"
+                )
         for heading in sections or ["综合分析与推演", "风险提示与后续跟踪"]:
             clean_heading = heading.strip()
             if clean_heading:
@@ -479,16 +354,7 @@ def create_draft(body: CreateDraft, request: Request) -> dict[str, Any]:
     if body.mode == "research":
         if not body.research_sources:
             raise WorkflowError("请至少选择一项研究成果", "research_sources_required", 422)
-        available = {
-            (item["kind"], item["id"]): item for item in _collect_research_sources(request)
-        }
-        for ref in body.research_sources:
-            matched = available.get((ref.kind, ref.id))
-            if not matched:
-                raise WorkflowError(
-                    "所选研究成果不存在或无权访问，请刷新后重试", "research_source_not_found", 404
-                )
-            resolved_sources.append(matched)
+        resolved_sources = resolve_research_sources(request, body.research_sources)
 
     with manager.catalog._exclusive():
         if body.mode == "history":
@@ -581,6 +447,10 @@ def create_draft(body: CreateDraft, request: Request) -> dict[str, Any]:
                     "kind_label": item["kind_label"],
                     "id": item["id"],
                     "title": item["title"],
+                    "source_module": item.get("source_module", ""),
+                    "citation_hint": item.get("citation_hint", ""),
+                    "updated_at": item.get("updated_at", 0),
+                    "meta": item.get("meta") or {},
                 }
                 for item in resolved_sources
             ],
@@ -1056,6 +926,8 @@ def document(run_id: str, name: str, request: Request):
         "revision": _digest(raw),
         "items": list(model.items.values()),
         "hasFormulas": model.has_formulas,
+        "headers": list(model.headers),
+        "footers": list(model.footers),
     }
 
 

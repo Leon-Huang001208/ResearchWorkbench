@@ -18428,6 +18428,7 @@ Functions:
 - `report_workflow_runs`
 - `report_workflow_schedule`
 - `save_report_workflow_schedule`
+- `report_delivery_channels_list`
 - `report_run`
 - `cancel_report_run`
 - `retry_report_run`
@@ -18512,6 +18513,7 @@ Functions:
 - `report_workflow_delivery_plans_save`
 - `report_workflow_delivery_plans_delete`
 - `report_run_deliveries_list`
+- `report_run_deliveries_preview`
 - `report_run_deliveries_execute`
 - `report_run_deliveries_retry_failed`
 - `report_agents_list`
@@ -18528,11 +18530,22 @@ Functions:
 - `report_editor_preview_render`
 - `report_editor_preview_pdf`
 - `report_editor_preview_page`
+- `office_addin_bootstrap`
+- `office_addin_manifest`
+- `office_addin_thread_get`
+- `office_addin_thread_clear`
+- `office_addin_stream`
+- `report_run_companion_apply_operations`
+- `report_run_open_in_office`
 - `report_run_citations_get`
 - `report_run_citations_upsert`
 - `report_corrections_analyze_all`
 - `report_run_corrections_analyze`
 - `report_run_corrections_apply`
+- `report_run_refresh_status`
+- `report_run_refresh_data`
+- `report_run_rules_check`
+- `report_run_viewpoints_sync_logic`
 
 
 ## `app/research_web/report_workflows/__init__.py`
@@ -18912,18 +18925,26 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `asyncio`
+- `automation.delivery`
+- `automation.models`
+- `automation.transport`
+- `concurrent.futures`
 - `contextlib`
 - `copy`
 - `core.observability`
 - `delivery_submission`
 - `fastapi`
 - `hashlib`
+- `httpx`
 - `json`
 - `models`
 - `os`
 - `pathlib`
 - `pydantic`
 - `scenario_handoffs`
+- `smtplib`
+- `ssl`
 - `store`
 - `tempfile`
 - `threading`
@@ -18943,6 +18964,15 @@ Functions:
 - `_load_store`
 - `_save_store`
 - `_normalize_target`
+- `list_available_channels`
+  - Read-only list of configured DeliveryChannelStore entries (never exposes secrets/endpoints).
+- `list_available_channels_route`
+- `_resolve_store_channel`
+  - Resolve an outbound channel row from DeliveryChannelStore without reading secrets.
+- `_build_outbound_message_preview`
+- `_run_transport_send`
+  - Execute async DeliveryTransport safely from sync route handler without nesting event loops.
+- `_preview_single_target`
 - `_catalog_payload`
 - `_plan_owner`
 - `list_workflow_delivery_plans`
@@ -18950,6 +18980,7 @@ Functions:
 - `delete_workflow_delivery_plan`
 - `_validate_ids`
 - `_digest`
+- `_match_run_artifacts`
 - `_authorized`
 - `_source`
 - `_verify_file`
@@ -18957,10 +18988,13 @@ Functions:
 - `_latest`
 - `_check`
 - `_summary`
+- `_dispatch_outbound_target`
 - `_evaluate`
 - `_visible`
 - `list_run_deliveries`
 - `_submission`
+- `preview_run_delivery`
+  - Read-only dry_run preview checking finalization, ACL, SHA-256 & DeliveryChannelStore without sending.
 - `_recheck_registered_manifests`
 - `execute_run_delivery`
 - `retry_failed_delivery_targets`
@@ -19216,8 +19250,8 @@ Imports:
 - `pathlib`
 - `pydantic`
 - `re`
+- `research_sources`
 - `store`
-- `strategy_validation.storage`
 - `time`
 - `typing`
 - `urllib.parse`
@@ -19391,6 +19425,7 @@ Classes:
 - `IngestRunRequest`
 - `UpdateViewpointRequest`
 - `VerifyViewpointRequest`
+- `SyncViewpointsToLogicRequest`
 
 Functions:
 - `_manager`
@@ -19414,6 +19449,13 @@ Functions:
   - Item 27 acceptance query: find earliest verifiable quote, evidence, verification & corrections.
 - `update_viewpoint`
 - `verify_viewpoint`
+- `_infer_viewpoint_stance`
+- `_extract_run_viewpoints_for_sync`
+  - Collect stored viewpoints for a run, or extract on the fly from its primary document.
+- `_resolve_logic_store`
+- `sync_viewpoints_to_logic`
+  - Feedback finalized report viewpoints into Logic OS claims (graceful when Logic OS unmounted).
+- `sync_viewpoints_to_logic_route`
 
 
 ## `app/research_web/report_workflows/legacy_monitoring.py`
@@ -19575,6 +19617,86 @@ Classes:
   - methods: manifest_path_is_a_logical_reference
 
 
+## `app/research_web/report_workflows/office_companion.py`
+
+Module docstring:
+> Unified Microsoft Office Add-in (Word/Excel/PowerPoint) + Web Reader AI Companion backend.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections.abc`
+- `copy`
+- `core.observability`
+- `difflib`
+- `external_harness`
+- `fastapi`
+- `fastapi.responses`
+- `hashlib`
+- `json`
+- `models`
+- `office_edits`
+- `pathlib`
+- `pydantic`
+- `re`
+- `subprocess`
+- `sys`
+- `threading`
+- `time`
+- `typing`
+- `urllib.parse`
+- `uuid`
+- `xml.sax.saxutils`
+
+Classes:
+- `OfficeSelection`
+- `OfficeStreamRequest`
+- `WebApplyOperationItem`
+- `ApplyWebOperationsRequest`
+- `OpenInOfficeRequest`
+
+Functions:
+- `require_user_action`
+- `_validate_doc_key`
+- `_scrub`
+- `build_diff_segments`
+  - Produce fine-grained inline Track Changes segments (`eq` / `del` / `ins`).
+- `_extract_unit_near`
+- `_extract_period_near`
+- `_extract_numeric_tokens`
+- `_units_match`
+- `_periods_match`
+- `check_proposal_numbers`
+  - Deterministically verify numbers in proposed text against original & workbook evidence.
+- `_aggregate_numeric_checks`
+- `_thread_path`
+- `_load_thread`
+- `_save_thread`
+- `get_thread`
+- `clear_thread`
+- `_discover_harnesses_readonly`
+  - Read-only bridge to shared harness_registry (if present) or agent_executors, excluding desktop_app.
+- `_detect_macos_office_apps`
+- `_request_origin`
+- `bootstrap`
+- `validate_manifest_origin`
+- `render_office_manifest_xml`
+- `manifest_response`
+- `_read_linked_run_context`
+  - Return (workflow_id, docx_paragraphs, workbook_metric_snippets) from a linked run.
+- `_synthesize_operations`
+  - Produce structured OfficeOperation[] and concise reply when offline/deterministic.
+- `_enrich_operations_with_checks`
+- `_sse_frame`
+- `_run_office_stream`
+- `stream_route`
+- `apply_web_operations`
+  - Apply accepted Word operations to a run's .docx via office_edits.py with SHA-256 snapshot.
+- `_launch_macos_office_app`
+- `open_in_office`
+  - Safely launch the run's Office file in native Microsoft Word / Excel / PowerPoint on macOS.
+
+
 ## `app/research_web/report_workflows/office_edits.py`
 
 Module docstring:
@@ -19598,7 +19720,7 @@ Imports:
 
 Classes:
 - `OfficeDocument`
-  - methods: __init__, _add, _markdown, _workbook, _pages, _style, _chart_book, _charts, change, _paragraph, _paragraph_keys, merge_web, _named_coordinates, refresh, render
+  - methods: __init__, _add, _markdown, _workbook, _pages, _headers_footers, _style, _chart_book, _charts, change, _paragraph, _paragraph_keys, merge_web, _named_coordinates, refresh, render
 
 Functions:
 - `_number`
@@ -19694,6 +19816,61 @@ Imports:
 Functions:
 - `resolve_primary_owner`
   - Never initialize a database, accept a browser role, or reuse cached roles.
+
+
+## `app/research_web/report_workflows/periodic_refresh.py`
+
+Module docstring:
+> Phase 3: 3-route periodic data refresh engine (Mac-native DataHub/PIT, Excel upload, honest Wind probe).
+
+Imports:
+- `__future__`
+- `contextlib`
+- `core.observability`
+- `fastapi`
+- `hashlib`
+- `importlib.util`
+- `json`
+- `math`
+- `models`
+- `os`
+- `pathlib`
+- `pydantic`
+- `re`
+- `sqlite3`
+- `sys`
+- `tempfile`
+- `time`
+- `typing`
+
+Classes:
+- `TriggerPeriodicRefreshRequest`
+
+Functions:
+- `_manager_and_service`
+- `_scrub`
+- `_to_float`
+- `_table_exists`
+- `_table_columns`
+- `_probe_pit_lake`
+  - Read-only probe of WorkDisk PIT lake without importing research_engine.
+- `_probe_market_cache`
+  - Read-only probe of cached market overview (zero external network fetches).
+- `_probe_wind_excel`
+  - Honest platform capability check for Wind Excel refresh — never fakes PASS.
+- `_attached_workbooks`
+- `_build_automation_summary`
+  - Read-only summary of production_control triggers & correction window (zero new daemons).
+- `_collect_pit_metrics`
+  - Read-only PIT soil, allocation %, and SW 31 industry snapshot (zero amounts/secrets).
+- `_collect_market_metrics`
+  - Extract read-only market index/breadth metrics from cached overview.
+- `_atomic_write_bytes`
+- `_check_run_access`
+- `get_refresh_status`
+- `trigger_periodic_refresh`
+- `get_refresh_status_route`
+- `trigger_periodic_refresh_route`
 
 
 ## `app/research_web/report_workflows/production_control.py`
@@ -19818,6 +19995,109 @@ Functions:
 - `get_run_review_pack`
 - `create_annotation`
 - `update_annotation`
+
+
+## `app/research_web/report_workflows/quality_rules_check.py`
+
+Module docstring:
+> Phase 3: Zero-LLM deterministic rules check (numeric, unit, period, citation & source diversity).
+
+Imports:
+- `__future__`
+- `collections`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `fastapi`
+- `json`
+- `math`
+- `models`
+- `office_edits`
+- `pathlib`
+- `pydantic`
+- `re`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `RulesCheckRequest`
+- `_EvidenceFact`
+
+Functions:
+- `_parse_numeric_str`
+- `_units_match`
+- `_extract_year`
+- `_extract_quarter`
+- `_extract_span`
+- `_periods_match`
+- `_extract_unit_near`
+- `_extract_period_near`
+- `_extract_numbers_from_text`
+- `_text_overlap`
+- `_find_sentence`
+- `_locate_doc`
+- `_collect_evidence_facts`
+- `_find_closest_fact`
+- `run_deterministic_rules_check`
+  - Run all 5 zero-LLM deterministic quality checks and record summary into run quality snapshot.
+- `run_rules_check_route`
+
+
+## `app/research_web/report_workflows/research_sources.py`
+
+Module docstring:
+> Cross-module read-only research source aggregation for report creation.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `datetime`
+- `fastapi`
+- `json`
+- `logic.storage`
+- `math`
+- `models`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `store`
+- `strategy_validation.storage`
+- `typing`
+
+Functions:
+- `_scrub_text`
+- `_sanitize_meta`
+- `_to_epoch`
+- `_to_float`
+- `_build_item`
+- `_safe_read_text`
+- `_collect_legacy_observations`
+- `_collect_legacy_dossiers`
+- `_collect_legacy_strategy_runs`
+- `_collect_legacy_frameworks`
+- `_collect_fingpt_sources`
+  - Collect read-only FinGPT sessions, conclusions, workspace artifacts, and personal notes.
+- `_collect_logic_sources`
+  - Collect read-only Logic OS active themes and target dossiers.
+- `_collect_market_sources`
+  - Collect read-only cached market snapshot, breadth, and cross-asset summaries.
+- `_collect_intel_sources`
+  - Collect read-only saved/recent insights, news items, and calendar events.
+- `_table_exists`
+- `_table_columns`
+- `_normalize_holding_direction`
+- `_direction_label`
+- `_collect_strategy_pit_sources`
+  - Read-only PIT cockpit soil, SW 31 rotation, and desensitized active holdings.
+- `collect_research_sources`
+  - Aggregate read-only research sources across all workbench modules.
+- `_matches_query`
+- `_parse_kind_filter`
+- `list_research_sources`
+  - Return filtered cross-module research sources and per-kind counts.
+- `resolve_research_sources`
+  - Resolve selected source references into full records with content_markdown.
 
 
 ## `app/research_web/report_workflows/runtime.py`
@@ -36145,6 +36425,32 @@ Functions:
   - Run the full derived state rebuild after re-ingestion.
 - `run_smoke_validation`
   - Run end-to-end smoke validation after recovery.
+- `main`
+
+
+## `scripts/office_addin_sideload.py`
+
+Module docstring:
+> One-command macOS Microsoft Office Add-in sideload CLI (Word / Excel / PowerPoint).
+
+Imports:
+- `__future__`
+- `app.research_web.report_workflows.office_companion`
+- `argparse`
+- `json`
+- `os`
+- `pathlib`
+- `sys`
+- `typing`
+
+Functions:
+- `wef_directory`
+- `_parse_apps`
+- `_assert_safe_dir`
+- `install_manifest`
+- `sideload_status`
+- `uninstall_manifest`
+- `build_parser`
 - `main`
 
 

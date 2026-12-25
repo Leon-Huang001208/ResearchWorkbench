@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Badge, Button, Select, StatusBanner, notifyToast } from './components';
+import { Badge, Button, GlassModal, Select, StatusBanner, notifyToast } from './components';
 import {
+  fetchDeliveryChannels,
+  previewDeliveryExecution,
   reportRequest,
+  syncRunViewpointsToLogic,
+  type ConfiguredDeliveryChannel,
   type DeliveryChannelType,
   type DeliveryContentProfileType,
   type DeliveryPlanRecord,
+  type DeliveryPreviewResponse,
   type RunDeliveriesResponse,
+  type SyncViewpointsToLogicResponse,
   type WorkflowDeliveryPlansResponse,
 } from './report-editor-api';
 
@@ -15,6 +21,18 @@ function apiBase(): string {
   return (idx > 0 ? path.slice(0, idx) : '') + '/api/research';
 }
 
+const PREVIEW_STATUS_META: Record<
+  string,
+  { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' }
+> = {
+  ready: { label: '就绪', tone: 'success' },
+  blocked_acl: { label: '权限拦截', tone: 'danger' },
+  blocked_unfinalized: { label: '未定稿', tone: 'warning' },
+  channel_unconfigured: { label: '渠道未配置', tone: 'warning' },
+};
+
+const OUTBOUND_CHANNELS = new Set<string>(['feishu', 'wecom', 'dingtalk', 'webhook', 'email']);
+
 export function WorkflowDeliveryPlansSection({ workflowId }: { workflowId: string }) {
   return <WorkflowDeliveryPlans key={workflowId} workflowId={workflowId} />;
 }
@@ -22,11 +40,13 @@ export function WorkflowDeliveryPlansSection({ workflowId }: { workflowId: strin
 function WorkflowDeliveryPlans({ workflowId }: { workflowId: string }) {
   const generation = useRef(0);
   const [data, setData] = useState<WorkflowDeliveryPlansResponse | null>(null);
+  const [configuredChannels, setConfiguredChannels] = useState<ConfiguredDeliveryChannel[]>([]);
   const [together, setTogether] = useState(false);
   const [planName, setPlanName] = useState('周五周报标准多目标交付方案');
   const [targetLabel, setTargetLabel] = useState('客户定稿版 PDF 邮件');
   const [recipient, setRecipient] = useState('机构客户组');
   const [channel, setChannel] = useState<DeliveryChannelType>('email');
+  const [selectedChannelId, setSelectedChannelId] = useState('');
   const [profile, setProfile] = useState<DeliveryContentProfileType>('customer_final_pdf');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -37,10 +57,15 @@ function WorkflowDeliveryPlans({ workflowId }: { workflowId: string }) {
     if (!workflowId) return;
     setError('');
     try {
-      const resp = await reportRequest<WorkflowDeliveryPlansResponse>(
-        `${apiBase()}/report-workflows/${encodeURIComponent(workflowId)}/delivery-plans`,
-      );
-      if (request === generation.current) setData(resp);
+      const [resp, chResp] = await Promise.all([
+        reportRequest<WorkflowDeliveryPlansResponse>(
+          `${apiBase()}/report-workflows/${encodeURIComponent(workflowId)}/delivery-plans`,
+        ),
+        fetchDeliveryChannels(apiBase()).catch(() => ({ items: [], total: 0 })),
+      ]);
+      if (request !== generation.current) return;
+      setData(resp);
+      setConfiguredChannels(chResp.items || []);
     } catch (err) {
       if (request !== generation.current) return;
       setError(err instanceof Error ? err.message : '加载交付方案失败');
@@ -52,10 +77,17 @@ function WorkflowDeliveryPlans({ workflowId }: { workflowId: string }) {
     return () => { generation.current += 1; };
   }, [load]);
 
+  const matchingChannels = configuredChannels.filter(
+    (c) => c.delivery_channel === channel && c.enabled,
+  );
+
   async function createStandardPreset() {
     setBusy(true);
     setError('');
     try {
+      const feishuCh = configuredChannels.find(
+        (c) => c.delivery_channel === 'feishu' && c.enabled && c.configured,
+      );
       await reportRequest(
         `${apiBase()}/report-workflows/${encodeURIComponent(workflowId)}/delivery-plans`,
         {
@@ -81,6 +113,7 @@ function WorkflowDeliveryPlans({ workflowId }: { workflowId: string }) {
                 label: '管理层飞书一页摘要',
                 recipient: '管理层群',
                 channel: 'feishu',
+                channel_id: feishuCh?.id || undefined,
                 content_profile: 'executive_summary',
                 formats: ['md', 'html'],
               },
@@ -90,6 +123,7 @@ function WorkflowDeliveryPlans({ workflowId }: { workflowId: string }) {
                 label: targetLabel.trim() || '客户定稿版 PDF',
                 recipient: recipient.trim() || '客户组',
                 channel,
+                channel_id: selectedChannelId || undefined,
                 content_profile: profile,
                 formats: data?.content_profiles.find((p) => p.id === profile)?.default_formats ?? [],
                 require_finalized: true,
@@ -161,7 +195,10 @@ function WorkflowDeliveryPlans({ workflowId }: { workflowId: string }) {
           <Select
             aria-label="交付渠道"
             value={channel}
-            onChange={(e) => setChannel(e.target.value as DeliveryChannelType)}
+            onChange={(e) => {
+              setChannel(e.target.value as DeliveryChannelType);
+              setSelectedChannelId('');
+            }}
           >
             {(data?.channels || []).map((c) => (
               <option key={c.id} value={c.id}>
@@ -169,6 +206,21 @@ function WorkflowDeliveryPlans({ workflowId }: { workflowId: string }) {
               </option>
             ))}
           </Select>
+          {OUTBOUND_CHANNELS.has(channel) && matchingChannels.length > 0 ? (
+            <Select
+              aria-label="已配置推送渠道"
+              value={selectedChannelId}
+              onChange={(e) => setSelectedChannelId(e.target.value)}
+            >
+              <option value="">自动匹配渠道</option>
+              {matchingChannels.map((ch) => (
+                <option key={ch.id} value={ch.id}>
+                  {ch.name}
+                  {ch.configured ? '' : '（未完善）'}
+                </option>
+              ))}
+            </Select>
+          ) : null}
           <Select
             aria-label="交付内容子集"
             value={profile}
@@ -228,8 +280,14 @@ export function RunDeliveryExecutionSection({
   workflowId: string;
 }) {
   const [plans, setPlans] = useState<DeliveryPlanRecord[]>([]);
+  const [configuredChannels, setConfiguredChannels] = useState<ConfiguredDeliveryChannel[]>([]);
   const [selectedPlanId, setSelectedPlanId] = useState('');
   const [data, setData] = useState<RunDeliveriesResponse | null>(null);
+  const [preview, setPreview] = useState<DeliveryPreviewResponse | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [syncingLogic, setSyncingLogic] = useState(false);
+  const [logicSyncResult, setLogicSyncResult] = useState<SyncViewpointsToLogicResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -240,17 +298,21 @@ export function RunDeliveryExecutionSection({
     setError('');
     if (!runId || !workflowId) return;
     try {
-      const [plansResp, delivResp] = await Promise.all([
+      const [plansResp, delivResp, chResp] = await Promise.all([
         reportRequest<WorkflowDeliveryPlansResponse>(
           `${apiBase()}/report-workflows/${encodeURIComponent(workflowId)}/delivery-plans`,
         ),
         reportRequest<RunDeliveriesResponse>(
           `${apiBase()}/report-runs/${encodeURIComponent(runId)}/deliveries`,
         ),
+        fetchDeliveryChannels(apiBase()).catch(() => ({ items: [], total: 0 })),
       ]);
       if (generation.current !== current || delivResp.run_id !== runId || delivResp.workflow_id !== workflowId) return;
       setPlans(plansResp.plans);
-      setSelectedPlanId((id) => plansResp.plans.some((p) => p.id === id) ? id : plansResp.plans[0]?.id ?? '');
+      setConfiguredChannels(chResp.items || []);
+      setSelectedPlanId((id) =>
+        plansResp.plans.some((p) => p.id === id) ? id : plansResp.plans[0]?.id ?? '',
+      );
       setData(delivResp);
     } catch (err) {
       if (generation.current !== current) return;
@@ -276,31 +338,69 @@ export function RunDeliveryExecutionSection({
     };
   }, [load]);
 
+  function buildExecutionPayload() {
+    if (selectedPlanId) return { plan_id: selectedPlanId };
+    const activeFeishu = configuredChannels.find(
+      (c) => (c.delivery_channel === 'feishu' || c.delivery_channel === 'wecom') && c.enabled,
+    );
+    return {
+      targets: [
+        {
+          id: 'tgt_default_archive',
+          label: '个人报告库归档',
+          recipient: '当前账号',
+          channel: 'personal_library' as DeliveryChannelType,
+          content_profile: 'report_only' as DeliveryContentProfileType,
+        },
+        ...(activeFeishu
+          ? [
+              {
+                id: `tgt_${activeFeishu.id}`,
+                label: `${activeFeishu.name} 摘要推送`,
+                recipient: activeFeishu.name,
+                channel: activeFeishu.delivery_channel as DeliveryChannelType,
+                channel_id: activeFeishu.id,
+                content_profile: 'executive_summary' as DeliveryContentProfileType,
+              },
+            ]
+          : []),
+      ],
+    };
+  }
+
+  async function handlePreviewDelivery() {
+    setPreviewLoading(true);
+    setError('');
+    try {
+      const resp = await previewDeliveryExecution(apiBase(), runId, {
+        ...buildExecutionPayload(),
+        dry_run: true,
+      });
+      setPreview(resp);
+      setPreviewOpen(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '生成交付预览失败');
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
+
   async function executeDelivery() {
     const current = generation.current;
     setBusy(true);
     setError('');
     try {
-      const payload = selectedPlanId
-        ? { plan_id: selectedPlanId }
-        : {
-            targets: [
-              {
-                id: 'tgt_default_archive',
-                label: '个人报告库归档',
-                recipient: '当前账号',
-                channel: 'personal_library',
-                content_profile: 'report_only',
-              },
-            ],
-          };
       await reportRequest(`${apiBase()}/report-runs/${encodeURIComponent(runId)}/deliveries/execute`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Research-User-Action': '?1',
+        },
+        body: JSON.stringify({ ...buildExecutionPayload(), dry_run: false }),
       });
       if (current !== generation.current) return;
-      notifyToast('已完成目标核验，请查看各项结果', { tone: 'info' });
+      setPreviewOpen(false);
+      notifyToast('已完成目标核验并执行交付，请查看各项结果', { tone: 'success' });
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : '执行交付失败');
@@ -318,7 +418,10 @@ export function RunDeliveryExecutionSection({
         `${apiBase()}/report-runs/${encodeURIComponent(runId)}/deliveries/${encodeURIComponent(deliveryId)}/retry-failed`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Research-User-Action': '?1',
+          },
           body: JSON.stringify({ note: '用户触发重新核验可恢复目标' }),
         },
       );
@@ -329,6 +432,25 @@ export function RunDeliveryExecutionSection({
       setError(err instanceof Error ? err.message : '局部重试失败');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleSyncLogic() {
+    setSyncingLogic(true);
+    setError('');
+    try {
+      const res = await syncRunViewpointsToLogic(apiBase(), runId);
+      setLogicSyncResult(res);
+      notifyToast(
+        res.logic_available
+          ? `已同步 ${res.synced_count} 条观点至 Logic OS`
+          : res.message || 'Logic OS 暂未挂载，已记录同步清单',
+        { tone: res.logic_available ? 'success' : 'info' },
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '同步观点至 Logic OS 失败');
+    } finally {
+      setSyncingLogic(false);
     }
   }
 
@@ -350,11 +472,23 @@ export function RunDeliveryExecutionSection({
               ))}
             </Select>
           ) : null}
-          <Button size="sm" variant="primary" pending={busy} disabled={data?.run_id !== runId} onClick={() => void executeDelivery()}>
-            核验并登记
+          <Button
+            size="sm"
+            variant="primary"
+            pending={previewLoading}
+            disabled={busy || data?.run_id !== runId}
+            data-delivery-preview-btn=""
+            onClick={() => void handlePreviewDelivery()}
+          >
+            预览推送
           </Button>
         </div>
       </header>
+      {configuredChannels.length > 0 ? (
+        <p className="rwb-muted-sm">
+          可用推送渠道：{configuredChannels.map((c) => c.name).join(' · ')}
+        </p>
+      ) : null}
       {error ? <StatusBanner tone="danger">{error}</StatusBanner> : null}
       {data?.run_id === runId && data.latest_finalized_run_id && (
         <a href={`#/reports/${encodeURIComponent(workflowId)}?tab=history&run=${encodeURIComponent(data.latest_finalized_run_id)}`}>
@@ -383,7 +517,13 @@ export function RunDeliveryExecutionSection({
                     </Badge>
                   </strong>
                   {hasIncomplete ? (
-                    <Button size="sm" disabled={busy} onClick={() => void retryFailed(ex.id)}>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={busy}
+                      data-delivery-retry-failed=""
+                      onClick={() => void retryFailed(ex.id)}
+                    >
                       重新核验可恢复目标
                     </Button>
                   ) : null}
@@ -421,9 +561,112 @@ export function RunDeliveryExecutionSection({
         </div>
       ) : (
         <p className="rwb-muted-sm">
-          执行交付时将逐目标校验权限与定稿版本 SHA-256；若部分渠道失败，可一键重新核验可恢复目标。
+          先预览逐目标权限、定稿状态与 SHA-256 摘要，确认无误后再核验登记或真实推送；部分失败支持一键重新核验可恢复目标。
         </p>
       )}
+
+      <div className="rwb-deliv-logic-row">
+        <span className="rwb-muted-sm">
+          {logicSyncResult
+            ? `Logic OS 已同步 ${logicSyncResult.synced_count} 条观点${logicSyncResult.skipped_count ? `（跳过 ${logicSyncResult.skipped_count}）` : ''}`
+            : '定稿观点沉淀至 Logic OS 投资逻辑库'}
+        </span>
+        <Button
+          size="sm"
+          variant="ghost"
+          pending={syncingLogic}
+          data-sync-viewpoints-logic=""
+          onClick={() => void handleSyncLogic()}
+        >
+          同步观点至 Logic OS
+        </Button>
+      </div>
+
+      <GlassModal
+        open={previewOpen && Boolean(preview)}
+        title="交付推送预览（dry_run）"
+        size="md"
+        onClose={() => setPreviewOpen(false)}
+        footer={
+          <div className="rwb-action-row">
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setPreviewOpen(false)}>
+              取消
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              pending={busy}
+              disabled={!preview?.can_execute || busy}
+              data-delivery-confirm-push=""
+              onClick={() => void executeDelivery()}
+            >
+              确认推送
+            </Button>
+          </div>
+        }
+      >
+        {preview ? (
+          <div className="rwb-stack-md" data-delivery-preview-modal="">
+            <div className="rwb-deliv-preview-summary">
+              <span>
+                方案 · <strong>{preview.plan_name}</strong> · 定稿状态 {preview.finalization_status}
+              </span>
+              <span>
+                就绪 {preview.counts.ready}/{preview.counts.total}
+                {preview.counts.blocked_acl ? ` · 权限拦截 ${preview.counts.blocked_acl}` : ''}
+                {preview.counts.blocked_unfinalized
+                  ? ` · 未定稿 ${preview.counts.blocked_unfinalized}`
+                  : ''}
+                {preview.counts.channel_unconfigured
+                  ? ` · 未配置渠道 ${preview.counts.channel_unconfigured}`
+                  : ''}
+              </span>
+            </div>
+
+            {!preview.can_execute ? (
+              <StatusBanner tone="warning">
+                当前无可执行的就绪目标，请先完成定稿或检查权限与推送渠道配置。
+              </StatusBanner>
+            ) : null}
+
+            <div className="rwb-deliv-preview-list">
+              {preview.targets.map((tgt) => {
+                const meta = PREVIEW_STATUS_META[tgt.status] || {
+                  label: tgt.status,
+                  tone: 'neutral' as const,
+                };
+                return (
+                  <div key={tgt.target_id} className="rwb-deliv-preview-row">
+                    <div className="rwb-list-row">
+                      <strong>
+                        {tgt.label}（{tgt.channel_name || tgt.channel} · {tgt.recipient}）
+                      </strong>
+                      <Badge size="sm" tone={meta.tone}>
+                        {meta.label}
+                      </Badge>
+                    </div>
+                    <span className="rwb-muted-sm">
+                      内容子集：{tgt.content_profile_label || tgt.content_profile}
+                      {tgt.reason ? ` · ${tgt.reason}` : ''}
+                    </span>
+                    {tgt.files.length > 0 ? (
+                      <span className="rwb-muted-sm rwb-mono-num">
+                        文件校验：
+                        {tgt.files
+                          .map((f) => `${f.name} (${String(f.sha256 || '').slice(0, 10)})`)
+                          .join(' · ')}
+                      </span>
+                    ) : null}
+                    {tgt.message_preview ? (
+                      <pre className="rwb-deliv-preview-msg">{tgt.message_preview}</pre>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+      </GlassModal>
     </section>
   );
 }

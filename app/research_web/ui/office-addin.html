@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <title>Research Workbench · Office 投研助手</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/assets/brand/favicon-32.png">
+  <script src="/static/theme.js"></script>
+  <script async src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <link rel="stylesheet" href="/static/tokens.css">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/appearance.css">
+  <link rel="stylesheet" href="/static/shell-dist/shell.css">
+</head>
+<body>
+  <div id="office-addin-root" class="rwb-oa-root">
+    <div class="boot-state" role="status">正在连接 Research Workbench Office 助手…</div>
+  </div>
+  <noscript>Research Workbench Office 助手需要启用 JavaScript。</noscript>
+  <script type="module" src="/static/office-addin-boot.mjs"></script>
+</body>
+</html>
