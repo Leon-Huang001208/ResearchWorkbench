@@ -6089,6 +6089,296 @@ Functions:
   - Keep BoundReadiness and its original conflict checks and store policy intact.
 
 
+## `app/research_web/datahub/execution/__init__.py`
+
+Module docstring:
+> DataHub execution governance package (R5, R7, R11, R16, R17).
+
+Imports:
+- `__future__`
+- `pathlib`
+- `query_scheduler`
+- `routing_lifecycle`
+- `tier_policy`
+- `tool_versioning`
+- `typing`
+- `version_manifest`
+
+Classes:
+- `DataHubExecutionFacade`
+  - Unified lazy facade over R5/R7/R11/R16/R17 execution governance managers.
+  - methods: __init__, status
+
+
+## `app/research_web/datahub/execution/query_scheduler.py`
+
+Module docstring:
+> R17 multi-domain query planner, dry-run cost estimator, singleflight & 12-resource scheduler.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections`
+- `collections.abc`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `hashlib`
+- `json`
+- `math`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `QuerySchedulerError`
+  - Structured error raised by R17 planner, cost estimator, or 12-resource scheduler.
+  - methods: __init__
+- `_InFlightCall`
+  - methods: __init__
+- `SingleflightCoalescer`
+  - Concurrency-safe singleflight deduplicator returning immutable deep-copied results.
+  - methods: __init__, execute_sync, execute_async, stats
+- `VendorContractQuota`
+  - Contract-level call ceiling for a vendor/contract pair.
+  - methods: remaining_total, available_for_lane, to_dict
+- `ScheduledTask`
+  - Unit of work queued in the 12-resource unified scheduler.
+  - methods: to_dict
+- `UnifiedResourceScheduler`
+  - 12-resource scheduler with priority lanes, anti-starvation age-promotion & contract quotas.
+  - methods: __init__, configure_resource_limit, configure_contract_quota, _effective_lane, submit_task, dequeue_next, complete_task, snapshot_status
+
+Functions:
+- `plan_multi_domain_query`
+  - Decompose a multi-domain research request into a topologically ordered execution DAG.
+- `estimate_query_cost`
+  - Pure dry-run cost estimator (zero upstream fetches, zero backfill side effects).
+- `build_singleflight_key`
+  - Build a permission-isolated canonical coalescing key.
+
+
+## `app/research_web/datahub/execution/routing_lifecycle.py`
+
+Module docstring:
+> R7 declarative onboarding, dynamic L4+ auto-routing, retirement approval & anti-rotation optimizer.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `json`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `threading`
+- `typing`
+
+Classes:
+- `RoutingLifecycleError`
+  - Structured error raised by R7 onboarding, routing, retirement, or cost optimizer.
+  - methods: __init__
+- `LicensedConnection`
+  - One isolated licensed connection seat for a vendor source.
+- `ConnectionOptimizationPolicy`
+  - Policy parameters for multi-connection cost optimization.
+- `DownstreamDependent`
+  - Active consumer relying on a source before retirement.
+- `DynamicSourceRouter`
+  - Declarative source registry, L4+ auto-router, retirement gate & connection optimizer.
+  - methods: __init__, _ensure_initialized, _connect, _persist_source, _persist_dependent, _persist_retirement, register_source_spec, set_domain_default, register_downstream_dependent, pause_capability, select_route, request_or_execute_retirement, snapshot_summary
+
+Functions:
+- `_find_plaintext_secret_paths`
+- `validate_declarative_source_spec`
+  - Validate a declarative plugin/source manifest without executing untrusted code.
+- `optimize_connection_selection`
+  - Select the lowest-cost authorized licensed connection while forbidding rotation bypass.
+
+
+## `app/research_web/datahub/execution/tier_policy.py`
+
+Module docstring:
+> R5.1 / R5.2 S/A/B/C 4-tier update policy and quota-bounded AI auto-enrollment.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `json`
+- `pathlib`
+- `sqlite3`
+- `threading`
+- `typing`
+- `uuid`
+
+Classes:
+- `TierPolicyError`
+  - Structured error raised on invalid tier policy or enrollment state transitions.
+  - methods: __init__
+- `TierSpec`
+  - Declarative specification for one DataHub update & retention tier.
+  - methods: to_dict
+- `EnrollmentQuotaBudget`
+  - Global resource ceilings governing AI autonomous dataset enrollment.
+  - methods: remaining_storage_mb, remaining_daily_api_calls, remaining_monthly_cost_cny, to_dict
+- `AutoEnrollmentCandidate`
+  - Candidate dataset proposed by AI or user for ongoing tiered update.
+- `TierPolicyManager`
+  - Manages S/A/B/C tier policies, quota budgets, and bounded AI auto-enrollment.
+  - methods: __init__, _ensure_initialized, _connect, _persist_budget, _persist_enrolled, _persist_approval, _tier_usage, list_tier_policies, get_budget, update_budget, _check_constraints, _commit_enrollment, propose_auto_enrollment, review_approval, list_enrolled_datasets, list_approvals, snapshot_summary
+
+
+## `app/research_web/datahub/execution/tool_versioning.py`
+
+Module docstring:
+> R11 tool major-versioning (tool_version), dual-major compatibility & impact analyzer.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `json`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `threading`
+- `typing`
+
+Classes:
+- `ToolVersioningError`
+  - Structured error raised by R11 tool versioning and migration governance.
+  - methods: __init__
+- `DeprecationMetadata`
+  - Lifecycle deprecation and sunset notice for a major tool version.
+  - methods: to_dict
+- `ToolVersionContract`
+  - Major-versioned DataHub business tool contract.
+  - methods: to_dict
+- `DependentConsumer`
+  - Registered downstream report, strategy, workflow, skill, or external caller.
+  - methods: to_dict
+- `ToolVersionRegistry`
+  - Concurrent major-version tool registry, dual-major router & impact analyzer.
+  - methods: __init__, _ensure_initialized, _connect, _persist_contract, _persist_dependent, register_contract, deprecate_version, register_dependent, list_contracts, resolve_tool_invocation, analyze_major_bump_impact, retire_version, snapshot_summary
+
+Functions:
+- `_seed_contracts`
+
+
+## `app/research_web/datahub/execution/version_manifest.py`
+
+Module docstring:
+> R16 unified logical version manifest reconciliation & 30/90/365d storage growth forecaster.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `hashlib`
+- `json`
+- `math`
+- `pathlib`
+- `sqlite3`
+- `threading`
+- `typing`
+
+Classes:
+- `VersionManifestError`
+  - Structured error raised by R16 manifest reconciliation or storage forecasting.
+  - methods: __init__
+- `StoreSnapshotState`
+  - Observed state of one physical store participating in a logical dataset.
+  - methods: to_dict
+- `StorageObservation`
+  - One dated storage measurement in MiB.
+- `VersionManifestManager`
+  - Reconciles SQLite, Catalog, and DuckDB/Parquet snapshots into checksummed manifests.
+  - methods: __init__, _ensure_initialized, _connect, _persist_manifest, reconcile_manifest, get_latest_manifest, list_manifests, snapshot_summary
+
+Functions:
+- `compute_manifest_checksum`
+  - Deterministic SHA-256 checksum across all reconciled store states.
+- `forecast_storage_growth`
+  - Compute 30/90/365-day linear/EWMA storage growth forecast and auto-pause directives.
+- `observation_from_dict`
+- `snapshot_state_from_dict`
+- `manifest_state_to_dict`
+
+
+## `app/research_web/datahub/execution_routes.py`
+
+Module docstring:
+> HTTP routes for DataHub execution governance (R5, R7, R11, R16, R17).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `execution`
+- `fastapi`
+- `pydantic`
+- `store`
+- `typing`
+
+Classes:
+- `StrictBody`
+- `TierEnrollRequest`
+- `TierApprovalReviewRequest`
+- `SourceSpecValidateRequest`
+- `ConnectionSpecPayload`
+- `RoutingSelectRequest`
+- `SourceRetireRequest`
+- `ToolVersionMutateRequest`
+- `ToolImpactAnalysisRequest`
+- `StoreStatePayload`
+- `ManifestReconcileRequest`
+- `StorageObservationPayload`
+- `StorageForecastRequest`
+- `PlannerRequest`
+- `SchedulerTaskRequest`
+
+Functions:
+- `_facade`
+- `_require_user_action`
+- `_to_store_error`
+- `execution_status`
+  - 查看 DataHub 执行治理（分级更新、L4 路由、工具版本、清单与 12 资源调度）总览。
+- `list_tiers`
+  - 查看 S/A/B/C 四级更新策略、配额预算、已纳入数据集与待审批队列。
+- `propose_tier_enrollment`
+  - 提议将数据集纳入 S/A/B/C 更新计划；限额内自动纳入，超额进入用户审批队列。
+- `review_tier_approval`
+  - 审批或拒绝超预算的数据集更新纳入申请。
+- `validate_source_spec`
+  - 校验声明式数据源/插件清单（禁止明文凭据），可选注册至动态路由器。
+- `select_dynamic_route`
+  - 执行 L4+ 动态选源与多连接成本优化；严禁通过轮换账号规避限流。
+- `retire_source`
+  - 检查下游依赖并提交或执行数据源退役审批，保留历史血缘记录。
+- `list_tool_versions`
+  - 查询 DataHub 双主版本工具契约与已登记下游依赖。
+- `mutate_tool_versions`
+  - 登记/弃用/退役工具主版本或登记下游调用方依赖。
+- `analyze_tool_impact`
+  - 执行工具双主版本路由解析或跨主版本升级的下游影响与迁移分析。
+- `reconcile_logical_manifest`
+  - 对账 SQLite 元数据、目录修订与 DuckDB/Parquet 快照并生成统一校验和清单。
+- `storage_growth_forecast`
+  - 预测 30/90/365 天存储增长并在超阈值时自动发出低级别（B/C）暂停指令，保护 S/A 核心数据。
+- `plan_and_estimate_query`
+  - 生成跨域 DAG 查询计划并执行干跑成本预估（零实际取数与零补数副作用）。
+- `scheduler_status`
+  - 查看 12 类资源调度队列、并发槽位、合同配额与 Singleflight 合并统计。
+- `scheduler_task_action`
+  - 提交、出队、完成 12 资源调度任务或配置合同配额与并发上限。
+
+
 ## `app/research_web/datahub/external_sources.py`
 
 Module docstring:
@@ -6217,6 +6507,246 @@ Functions:
 - `fetch_index_data`
 
 
+## `app/research_web/datahub/governance/__init__.py`
+
+Module docstring:
+> DataHub governance package: storage licensing (R4.2), data dictionary & L0-L5 maturity (R14), semantic master-data & calendars & NL disclosure (R15), and 10-D quality & gap reconciliation (R6.2/R18).
+
+Imports:
+- `__future__`
+- `data_dictionary`
+- `pathlib`
+- `quality_engine`
+- `semantic_master`
+- `storage_license`
+
+Classes:
+- `GovernanceFacade`
+  - Unified lazy-initialized facade bundling all DataHub governance engines.
+  - methods: __init__
+
+
+## `app/research_web/datahub/governance/data_dictionary.py`
+
+Module docstring:
+> Global Standard Data Dictionary and L0-L5 Source Maturity State Machine (R14).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `json`
+- `pathlib`
+- `sqlite3`
+- `typing`
+
+Classes:
+- `DataDictionaryError`
+  - Raised when a dictionary lookup or registration violates contract rules.
+  - methods: __init__
+- `MaturityTransitionError`
+  - Raised when an L0-L5 maturity transition fails gate or ordering checks.
+  - methods: __init__
+- `DictionaryField`
+  - Canonical field specification in the global Standard Data Dictionary.
+  - methods: __post_init__, to_dict
+- `StandardDataDictionary`
+  - Global Standard Data Dictionary supporting domain-specific extensions.
+  - methods: __init__, get, require, list_fields, register_extension, lookup_alias
+- `MaturityRecord`
+  - Persisted maturity state for a single (source_id, capability_id) pair.
+  - methods: to_dict
+- `SourceMaturityStateMachine`
+  - L0 -> L1 -> L2 -> L3 -> L4 -> L5 source capability maturity state machine (lazy SQLite).
+  - methods: __init__, _ensure_schema, _row_to_record, get_state, list_states, _save, _validate_gate_prerequisites, transition
+
+
+## `app/research_web/datahub/governance/quality_engine.py`
+
+Module docstring:
+> 10-Dimension Scenario Quality Scorer, Anomaly vs Error Classifier & Full-Universe Gap Reconciliation Engine (R6.2 & R18).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `math`
+- `semantic_master`
+- `typing`
+
+Classes:
+- `QualityGovernanceError`
+  - Raised on invalid quality scoring, classification, or gap reconciliation inputs.
+  - methods: __init__
+- `ScenarioPreset`
+- `ScenarioQualityScorer`
+  - 10-dimension weighted scenario quality scorer enforcing hard gates & unverified separation.
+  - methods: score
+- `BarObservation`
+  - Single OHLCV market bar observation for anomaly-vs-error separation.
+- `AnomalyErrorClassifier`
+  - Separates genuine extreme market anomalies from structural/impossible data errors.
+  - methods: classify_bar
+- `UniverseMember`
+- `GapItem`
+  - methods: to_dict
+- `GapReconciliationEngine`
+  - Detects & reconciles full-universe gaps with tiered auto-repair (NEVER invents synthetic prices).
+  - methods: __init__, reconcile
+
+
+## `app/research_web/datahub/governance/semantic_master.py`
+
+Module docstring:
+> Production Subject Master-Data, Cross-Provider Semantic Mapping, Multi-Market Calendar Verifier & NL Ambiguity Resolver (R15).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `decimal`
+- `json`
+- `pathlib`
+- `sqlite3`
+- `typing`
+- `zoneinfo`
+
+Classes:
+- `SemanticGovernanceError`
+  - Raised on invalid master-data, mapping, calendar, or NL resolution requests.
+  - methods: __init__
+- `SubjectRecord`
+  - Canonical entity/security master record with cross-provider aliases & history.
+  - methods: to_dict
+- `SubjectIdentityRegistry`
+  - Production subject_identity registry with lazy SQLite persistence (ZERO I/O in __init__).
+  - methods: __init__, _ensure_schema, _load_db_records, _all_records, register_subject, record_rename, mark_delisted, resolve
+- `SemanticFieldMapping`
+  - Explicit reversible cross-provider semantic mapping specification.
+  - methods: to_dict
+- `SemanticMappingRegistry`
+  - Registry executing reversible cross-provider semantic conversions with provenance.
+  - methods: __init__, list_mappings, get_mapping, convert
+- `TradingCalendarVerifier`
+  - Deterministic multi-market calendar verifier (CN A/BSE, HK half-day/typhoon, US DST, CN futures night T+1).
+  - methods: _tz_for_market, _holidays, _half_days, is_trading_day, next_trading_day, expected_trading_dates, verify_timestamp
+- `AmbiguityDisclosure`
+  - Explicit disclosure of how a financial NL ambiguity was resolved (never silent).
+  - methods: to_dict
+- `NLAmbiguityResolver`
+  - Resolves financial NL query ambiguities with mandatory disclosure & lazy-SQLite user preferences.
+  - methods: __init__, _ensure_schema, get_preferences, set_preference, resolve
+
+Functions:
+- `_to_decimal`
+
+
+## `app/research_web/datahub/governance/storage_license.py`
+
+Module docstring:
+> Per-provider/endpoint storage license policy table and fail-closed write-back evaluator (R4.2).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `pathlib`
+- `sqlite3`
+- `typing`
+
+Classes:
+- `StorageLicenseError`
+  - Raised when a storage license policy or write-back request is invalid.
+  - methods: __init__
+- `StorageLicensePolicy`
+  - Canonical storage and redistribution contract for one provider endpoint.
+  - methods: __post_init__, to_dict
+- `WriteBackDecision`
+  - Deterministic fail-closed classification for an incoming dataset write-back.
+  - methods: to_dict
+- `StorageLicenseRegistry`
+  - Lazy-SQLite backed per-provider/endpoint storage license policy registry.
+  - methods: __init__, _ensure_schema, _load_db_overrides, upsert_policy, _effective_policies, list_policies, resolve_policy, evaluate_write_back
+
+Functions:
+- `_clean_key`
+
+
+## `app/research_web/datahub/governance_routes.py`
+
+Module docstring:
+> Production HTTP routes for DataHub governance (R4.2, R6.2, R14, R15, R18).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `datetime`
+- `fastapi`
+- `fastapi.responses`
+- `governance`
+- `pydantic`
+- `typing`
+
+Classes:
+- `_StrictModel`
+- `EvaluateWriteBackRequest`
+- `MaturityTransitionRequest`
+- `RegisterSubjectRequest`
+- `SemanticConvertRequest`
+- `VerifyCalendarRequest`
+- `ResolveNLAmbiguityRequest`
+- `SetNLPreferenceRequest`
+- `QualityScoreRequest`
+- `ClassifyBarRequest`
+- `UniverseMemberInput`
+- `ReconcileGapsRequest`
+
+Functions:
+- `_error`
+- `_facade`
+- `list_storage_license_policies`
+  - 列出按供应商/接口粒度的存储与分发许可策略表。
+- `evaluate_storage_write_back`
+  - 按存储许可与质量门自动分类写回动作；未知或禁止存储时严格 fail-closed 拒绝。
+- `list_dictionary_fields`
+  - 列出或按域/别名检索全局标准数据字典字段定义。
+- `get_dictionary_field`
+  - 按精确 field_code 获取全局标准数据字典定义及非等价警示。
+- `list_source_maturity`
+  - 按来源与能力查看 L0-L5 成熟度状态机记录。
+- `transition_source_maturity`
+  - 推进或降级 L0-L5 来源能力成熟度；禁止跳级，L5 须已达 L4 且获明确用户批准。
+- `resolve_subject_identity`
+  - 跨 Wind/Tushare/AKShare/Tinysoft/OpenBB 别名与更名/退市历史解析规范研究对象 ID。
+- `register_subject_identity`
+  - 登记或更新研究对象主数据记录及跨供应商别名。
+- `convert_semantic_value`
+  - 执行跨供应商字段语义映射与可逆单位/量纲/币种换算并输出血缘公式。
+- `verify_market_calendar`
+  - 核验多市场交易日历与时段（A股/北交所、港股半日市与台风、美股夏令时、期货夜盘 T+1 归属）。
+- `resolve_nl_ambiguity`
+  - 解析自然语言金融查询歧义并返回结构化显式口径披露（永不静默猜测）。
+- `set_nl_preference`
+  - 保存单用户长期自然语言语义偏好（后续每次解析仍强制显式披露）。
+- `score_scenario_quality`
+  - 按 10 维权重与场景硬门槛评估来源能力质量，严格区分未验证/门槛失败/低质量。
+- `classify_anomaly_or_error`
+  - 区分真实市场异动（如 20%/30% 涨跌停或停牌）与真实数据错误（如负成交量或最高价低于最低价）。
+- `reconcile_universe_gaps`
+  - 全市场应有范围对账并生成分级自动修复计划（Tier1->Tier2->Tier3，严禁合成伪造价格）。
+
+
 ## `app/research_web/datahub/harness_reader.py`
 
 Module docstring:
@@ -6300,6 +6830,254 @@ Imports:
 Classes:
 - `MarketReader`
   - methods: __init__, _identity, _recheck, _metadata, indices
+
+
+## `app/research_web/datahub/onboarding/__init__.py`
+
+Module docstring:
+> AI Autonomous Data-Source Onboarding package (R1, R2, R19).
+
+Imports:
+- `admission`
+- `discovery_triage`
+- `doc_mapping`
+- `drift_monitor`
+- `workspace`
+
+
+## `app/research_web/datahub/onboarding/admission.py`
+
+Module docstring:
+> Tiered implementation planner and L1-L4 layered verification/admission gates (R19 Q4/Q5, R7 Q2).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `doc_mapping`
+- `typing`
+
+Classes:
+- `ImplementationPlan`
+  - Minimal-maintenance implementation tier selection and blueprint.
+  - methods: to_dict
+- `LayerGateResult`
+  - Evaluation result of one verification gate layer (L1/L2/L3/L4).
+  - methods: to_dict
+- `LayeredVerificationReport`
+  - Full L1-L4 layered verification and admission report for one capability.
+  - methods: to_dict
+
+Functions:
+- `plan_implementation_tier`
+  - Select the lowest-maintenance implementation tier satisfying protocol constraints.
+- `evaluate_layered_gates`
+  - Evaluate L1 (schema) -> L2 (contract) -> L3 (semantic equivalence) -> L4 (admission).
+
+
+## `app/research_web/datahub/onboarding/discovery_triage.py`
+
+Module docstring:
+> Discovery, capability deduplication, and license/cost/rights auto-triage (R1, R2, R19).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `hashlib`
+- `typing`
+
+Classes:
+- `CapabilityOffering`
+  - One business capability offered by a candidate data source.
+- `CandidateSourceSpec`
+  - Normalized candidate source specification entering discovery & triage.
+- `DecisionQueueItem`
+  - Consolidated user decision item for authorization, license, cost, or rights gaps.
+  - methods: to_dict
+- `CapabilityAssessment`
+  - Capability-level deduplication, value gain, and proceedability assessment.
+  - methods: to_dict
+- `TriageResult`
+  - Deterministic auto-triage verdict for a candidate source.
+  - methods: to_dict
+- `ResearchGapReport`
+  - Active discovery gap analysis from a user research need against existing DataHub catalog.
+  - methods: to_dict
+
+Functions:
+- `_normalize_enum`
+- `_decision_id`
+- `_classify_capability_value`
+- `triage_candidate_source`
+  - Evaluate license, cost, storage/redistribution rights, and capability gain.
+- `analyze_research_gap`
+  - Identify uncovered capabilities for a research question and triage candidate sources.
+
+
+## `app/research_web/datahub/onboarding/doc_mapping.py`
+
+Module docstring:
+> Structured doc parsing with provenance, semantic mapping, and golden equivalence (R19 Q2/Q3).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `hashlib`
+- `json`
+- `math`
+- `re`
+- `typing`
+
+Classes:
+- `DocProvenance`
+  - Exact citation record tying a parsed claim back to its source documentation.
+  - methods: to_dict
+- `ParsedFieldSpec`
+  - One field extracted from a supplier's structured documentation.
+  - methods: to_dict
+- `ParsedDocSpec`
+  - Structured API/doc parse output with provenance and untrusted-doc safety flags.
+  - methods: to_dict
+- `CandidateFieldMapping`
+  - Candidate semantic mapping from a supplier field to a canonical research field.
+  - methods: to_dict
+- `EquivalenceReport`
+  - Golden reference equivalence verification report for mapped candidate rows.
+  - methods: to_dict
+
+Functions:
+- `_now_iso`
+- `compute_excerpt_hash`
+  - Compute canonical SHA-256 hex digest of a documentation excerpt.
+- `_scan_untrusted_doc_text`
+- `parse_doc_spec`
+  - Parse a structured API/doc specification and record provenance for every claim.
+- `propose_semantic_mappings`
+  - Propose candidate semantic field mappings to canonical DataHub fields.
+- `_is_numeric`
+- `_detect_scale_ratio`
+- `verify_equivalence`
+  - Verify candidate samples (after applying proposed mappings) against golden samples.
+
+
+## `app/research_web/datahub/onboarding/drift_monitor.py`
+
+Module docstring:
+> Ongoing drift monitor for onboarded DataHub sources (R19 Q7).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `hashlib`
+- `typing`
+
+Classes:
+- `DriftAlert`
+  - Structured drift alert raised by the ongoing monitor.
+  - methods: to_dict
+- `DriftCheckReport`
+  - Result of one drift monitoring evaluation cycle.
+  - methods: to_dict
+
+Functions:
+- `_now_iso`
+- `_alert_id`
+- `check_drift`
+  - Compare observed runtime/probe telemetry against the admitted baseline.
+
+
+## `app/research_web/datahub/onboarding/workspace.py`
+
+Module docstring:
+> Lazy SQLite-backed resumable Onboarding Workspace & explicit default-source approval (R1/R2/R19).
+
+Imports:
+- `__future__`
+- `admission`
+- `contextlib`
+- `core.observability`
+- `datetime`
+- `discovery_triage`
+- `doc_mapping`
+- `drift_monitor`
+- `hashlib`
+- `json`
+- `os`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `typing`
+- `uuid`
+
+Classes:
+- `OnboardingError`
+  - Structured domain error mapped cleanly to HTTP 4xx responses.
+  - methods: __init__
+- `OnboardingWorkspace`
+  - Lazy SQLite-backed resumable state machine for AI autonomous data-source onboarding.
+  - methods: __init__, db_path, _ensure_initialized, _tx, _record_step, _hydrate_task, list_tasks, get_task, discover_and_triage, resolve_decision, resume_task, run_doc_mapping_and_equivalence, run_plan_and_l4_verification, run_drift_check, promote_default_source
+
+Functions:
+- `_now_iso`
+- `_redact`
+- `_digest_obj`
+
+
+## `app/research_web/datahub/onboarding_routes.py`
+
+Module docstring:
+> HTTP routes for AI Autonomous Data-Source Onboarding (R1, R2, R19).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `fastapi`
+- `fastapi.responses`
+- `onboarding.discovery_triage`
+- `onboarding.workspace`
+- `pathlib`
+- `pydantic`
+- `starlette.concurrency`
+- `typing`
+
+Classes:
+- `_StrictModel`
+- `CapabilityOfferingInput`
+- `DiscoverTaskRequest`
+- `ResolveDecisionRequest`
+- `MappingAndEquivalenceRequest`
+- `VerifyL4Request`
+- `DriftCheckRequest`
+- `PromoteDefaultRequest`
+
+Functions:
+- `_error`
+- `_enforce_write_guard`
+- `_workspace`
+- `_catalog_capability_ids`
+- `list_onboarding_tasks`
+  - 列出 AI 数据源自主接入工作区任务（惰性只读，未落库时返回空列表）。
+- `create_onboarding_task`
+  - 登记候选数据源并执行许可/费用/存储与再分发权利自动分诊。
+- `get_onboarding_task`
+  - 查看单个数据源接入任务的完整状态、待决队列、文档出处、L1-L4 准入与漂移告警。
+- `resolve_onboarding_decision`
+  - 处理待决队列中的许可/费用/授权/存储权利决策项。
+- `resume_onboarding_task`
+  - 从检查点恢复中断或暂停的接入任务，自动跳过已完成步骤而不重复执行。
+- `map_and_verify_equivalence`
+  - 解析文档并记录精确出处、生成候选语义字段映射并执行金标样本等价性核验。
+- `plan_and_verify_l4`
+  - 选择最低维护成本实现层级并执行 L1-L4 分层准入验证。
+- `run_onboarding_drift_check`
+  - 执行持续漂移巡检（结构变更、缺失字段、空值飙升、延迟飙升与单位量级突变）。
+- `promote_onboarding_default_source`
+  - 提交或显式审批将已通过 L4 的来源晋升为长期默认数据源（禁止未经批准的自动晋升）。
 
 
 ## `app/research_web/datahub/overseas_index_identity.py`
@@ -10249,6 +11027,7 @@ Imports:
 - `linkage_routes`
 - `linkages`
 - `mcp_bridge`
+- `mentions`
 - `notes`
 - `orchestrator`
 - `routes`
@@ -10451,6 +11230,7 @@ Imports:
 - `re`
 - `tempfile`
 - `typing`
+- `yaml`
 
 Classes:
 - `ExternalDSHAdapter`
@@ -10458,6 +11238,13 @@ Classes:
   - methods: _use_http, build_command, parse_event, _stream_http, _stream_cli, stream_turn
 
 Functions:
+- `_normalize_dsh_reasoning_effort`
+  - Validate and normalize `reasoning_effort` for DeepSeek Harness (`dsh`).
+- `_extract_dsh_profile_name`
+- `_find_agent_default_model_in_cordis`
+  - Recursively locate `agent-default-model.config.{provider,model}` in parsed Cordis YAML.
+- `_resolve_dsh_profile_defaults`
+  - Read `(provider, model)` from non-secret Cordis YAML overlays without spawning a subprocess.
 - `_dsh_permission_preset`
 - `_is_dsh_headless_invocation`
 - `_write_model_patch_file`
@@ -10555,7 +11342,7 @@ Imports:
 Functions:
 - `_slugify_branch_token`
 - `validate_collaboration_config`
-  - Strictly validate explicit Agent-mode collaboration config; returns resolved worker entries or None if off.
+  - Strictly validate explicit multi-harness collaboration config; allowed whenever explicitly opted in.
 - `build_initial_collaboration_meta`
   - Create initial Contract-B `collaboration_meta` structure with deterministic slug-safe branch IDs.
 - `_try_parse_json_object`
@@ -10640,6 +11427,16 @@ Classes:
   - methods: __init__, _path, load, save, invalidate
 
 Functions:
+- `validate_as_of_date`
+  - Strictly validate historical PIT `as_of` date (YYYY-MM-DD, not in the future). Never silently falls back.
+- `resolve_mode_and_deep_research`
+  - Resolve backward-compatible (mode, deep_research) pair per V3-M2 Contract Lock.
+- `normalize_referenced_tickers`
+  - Validate & deduplicate structured `@` ticker anchors (max 20).
+- `normalize_referenced_materials`
+  - Validate & deduplicate structured `@` material references (max 20).
+- `normalize_inline_tokens`
+  - Normalize ordered inline composer tokens for user message persistence & restoration (max 120).
 - `utc_now_iso`
 - `_safe_int`
 - `empty_token_usage`
@@ -10997,6 +11794,10 @@ Classes:
   - methods: __init__, list_targets, save_to_knowledge, send_to_delivery, handoff_report_project, build_automation_prefill, dispatch_completion_notification
 
 Functions:
+- `_resolve_delivery_channel_store`
+  - Resolve the active DeliveryChannelStore with fallback to `research_service.delivery_channels`.
+- `has_configured_delivery_channels`
+  - Return True iff at least one enabled & configured external delivery channel exists (fast, fail-safe).
 - `_utc_iso`
 - `_safe_slug`
 - `_extract_symbols`
@@ -11120,6 +11921,31 @@ Functions:
   - Create the controlled single-user `/mcp/harness` Streamable HTTP router for main.py.
 
 
+## `app/research_web/fingpt_harness/mentions.py`
+
+Module docstring:
+> Unified `@` Mentions search service for FinGPT V3-M2 (tickers, session files, knowledge, reports).
+
+Imports:
+- `__future__`
+- `asset_directory`
+- `asyncio`
+- `core.observability`
+- `store`
+- `typing`
+
+Functions:
+- `_clamp_limit`
+- `_format_ticker_item`
+- `_score_fallback_ticker`
+- `search_tickers_for_mentions`
+  - Search tickers via MarketDirectory when available, with compact offline benchmark fallback.
+- `search_session_files_for_mentions`
+  - List matching files in the specified external-harness session workspace (empty on missing/invalid sid).
+- `search_mentions`
+  - Unified `@` mentions search across tickers, session files, private knowledge, and internal reports.
+
+
 ## `app/research_web/fingpt_harness/notes.py`
 
 Module docstring:
@@ -11152,14 +11978,22 @@ Functions:
 - `empty_user_notes`
 - `project_ai_notes`
   - Project read-only AI process notes from workspace markdown drafts and turn thinking/research steps.
+- `_split_top_number`
+- `_split_sub_number`
+- `_finalize_todo_tree`
+- `parse_todo_tree`
+  - Parse 2-level hierarchical todo.md (Level-1 topics x Level-2 sub-questions) with parent rollup.
+- `_match_number_in_filename`
+- `attach_notes_to_todo_tree`
+  - Link workspace markdown process notes to matching Level-2 sub-questions (`note_path`).
 - `parse_todo_markdown`
-  - Parse Markdown checkbox tasks from todo.md into structured todo_progress.
+  - Parse Markdown checkbox tasks from todo.md into backward-compatible todo_progress + 2-level tree.
 - `parse_workspace_todo`
   - Locate artifacts/todo.md (or root todo.md) in the session workspace and parse checklist progress.
 - `_note_keywords`
 - `_extract_markdown_title`
 - `project_ai_note_groups`
-  - Group workspace .md process notes and todo.md items into subtask-aligned collapsible groups.
+  - Group workspace .md process notes and todo.md items under Level-1 todo_tree topics.
 - `_safe_export_stem`
 - `_build_minimal_docx_stdlib`
   - Pure-stdlib valid OOXML .docx fallback when python-docx is unavailable.
@@ -11187,6 +12021,7 @@ Imports:
 - `events`
 - `file_preview`
 - `json`
+- `linkages`
 - `mcp_bridge`
 - `notes`
 - `os`
@@ -11212,7 +12047,11 @@ Functions:
 - `require_external_harness_access`
 - `is_builtin_engine_id`
 - `build_mode_instructions`
-  - Build mode-specific FinGPT research instructions (Scheme A priority + direct 48 tools + interleaved narration).
+  - Build adaptive V3-M2 FinGPT instructions (free Agent by default vs 2-level AlphaEngine Deep Research & /plan).
+- `build_referenced_tickers_block`
+  - Format explicit `@` anchored securities with exact standard codes for direct DataHub calls.
+- `build_referenced_materials_block`
+  - Format explicit `@` referenced workspace files / frozen knowledge & report materials.
 - `build_focus_selection_block`
   - Format a targeted partial-revision contract for a user-selected report excerpt.
 - `build_checkpoint_resume_prefix`
@@ -11237,6 +12076,7 @@ Imports:
 - `fastapi`
 - `fastapi.responses`
 - `json`
+- `mentions`
 - `orchestrator`
 - `pydantic`
 - `store`
@@ -11248,6 +12088,9 @@ Classes:
 - `CreateHarnessSessionRequest`
 - `SwitchSessionHarnessRequest`
 - `FocusSelectionPayload`
+- `ReferencedTickerPayload`
+- `ReferencedMaterialPayload`
+- `InlineTokenPayload`
 - `CollaborationWorkerPayload`
 - `CollaborationConfigPayload`
 - `CrossReviewRequest`
@@ -12094,8 +12937,16 @@ Functions:
 - `_discover_opencode_models`
 - `_discover_openclaw_models`
 - `_discover_hermes_models`
+- `_dsh_base_model_id`
+- `_is_dsh_official_model`
+- `_dsh_levels_payload`
+- `_normalize_dsh_effort_id`
+- `_parse_dsh_declared_reasoning_efforts`
+  - Parse explicit Cordis `reasoningEfforts` (`false`, dict, or list) into `(explicit, levels)`.
+- `_is_thinking_disabled`
+- `_pick_dsh_default_effort`
 - `_extract_dsh_cordis_models`
-  - Extract default_model and model catalog from non-secret DSH Cordis YAML plugin entries.
+  - Extract default_model, models, labels, default_effort, and reasoning metadata from DSH Cordis YAML entries.
 - `_discover_dsh_models`
   - Discover real non-secret models configured for DeepSeek Harness (dsh).
 - `_identify_discovery_kind`
@@ -14313,7 +15164,10 @@ Imports:
 - `contextlib`
 - `core.observability`
 - `credential_backend`
+- `datahub.execution_routes`
 - `datahub.external_sources`
+- `datahub.governance_routes`
+- `datahub.onboarding_routes`
 - `datahub.routes`
 - `datetime`
 - `delivery_center`
@@ -14322,10 +15176,7 @@ Imports:
 - `dossier_signal_routes`
 - `dossiers.routes`
 - `event_datahub_bridge`
-- `event_studies.routes`
-- `event_timeline.routes`
-- `fastapi`
-- ... 66 more
+- ... 69 more
 
 Classes:
 - `NewSession`

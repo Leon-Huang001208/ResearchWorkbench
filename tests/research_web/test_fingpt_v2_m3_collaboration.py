@@ -174,11 +174,11 @@ async def test_collaboration_strict_opt_in_and_mode_gates(
         assert detail_default["turns"][-1]["turn_kind"] == "standard"
         assert "collaboration_meta" not in detail_default["turns"][-1]
 
-        # 2. quick mode + enabled=True -> 422 collaboration_requires_agent_mode
+        # 2. V3-M2 relaxation: quick mode (deep_research=False) + explicit opt-in collaboration -> 202 accepted
         r_quick = await client.post(
             f"/api/research/fingpt-harness/sessions/{sid}/turns",
             json={
-                "prompt": "测试",
+                "prompt": "多底座快评测试",
                 "mode": "quick",
                 "collaboration": {
                     "enabled": True,
@@ -186,14 +186,16 @@ async def test_collaboration_strict_opt_in_and_mode_gates(
                 },
             },
         )
-        assert r_quick.status_code == 422
-        assert r_quick.json()["error"]["code"] == "collaboration_requires_agent_mode"
+        assert r_quick.status_code == 202
+        detail_quick_collab = await _wait_for_idle(orch, sid)
+        assert detail_quick_collab["turns"][-1]["turn_kind"] == "collaboration"
+        assert detail_quick_collab["turns"][-1]["deep_research"] is False
 
-        # 3. deep mode + enabled=True -> 422 collaboration_requires_agent_mode
+        # 3. V3-M2 relaxation: deep mode (deep_research=True) + explicit opt-in collaboration -> 202 accepted
         r_deep = await client.post(
             f"/api/research/fingpt-harness/sessions/{sid}/turns",
             json={
-                "prompt": "测试",
+                "prompt": "多底座深度研究测试",
                 "mode": "deep",
                 "collaboration": {
                     "enabled": True,
@@ -201,8 +203,10 @@ async def test_collaboration_strict_opt_in_and_mode_gates(
                 },
             },
         )
-        assert r_deep.status_code == 422
-        assert r_deep.json()["error"]["code"] == "collaboration_requires_agent_mode"
+        assert r_deep.status_code == 202
+        detail_deep_collab = await _wait_for_idle(orch, sid)
+        assert detail_deep_collab["turns"][-1]["turn_kind"] == "collaboration"
+        assert detail_deep_collab["turns"][-1]["deep_research"] is True
 
         # 4. agent mode + 0 workers or 3 workers -> 422 invalid_collaboration_workers
         for bad_workers in (

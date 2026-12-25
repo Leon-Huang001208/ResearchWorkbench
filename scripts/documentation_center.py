@@ -1395,7 +1395,13 @@ def _api_domain_for_route(route):
         return "report-workflows"
     if "/assets/" in route or "/watchlists" in route or "/asset-" in route:
         return "assets"
-    if "/data/" in route or "/datasets" in route or "/handoffs" in route or "/artifacts" in route:
+    if (
+        "/data/" in route
+        or "/datahub/" in route
+        or "/datasets" in route
+        or "/handoffs" in route
+        or "/artifacts" in route
+    ):
         return "datahub"
     if "/capabilities" in route or "/skills" in route or "/tools" in route or "/workflows" in route:
         return "capabilities"

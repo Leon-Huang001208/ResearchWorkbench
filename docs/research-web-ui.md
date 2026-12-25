@@ -1345,3 +1345,9 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 专题看板（`TopicsWorkspace.tsx`）、主线图谱（`LogicThemesView.tsx`）及旧版框架桥接（`simulation-bridge.mjs`、`embedded.mjs`）在拼接 `/frameworks-embed/` iframe 地址时统一读取并校验 `globalThis.__RWB_BASE_PATH__`，确保通过反向代理子路径（如 `/rwb`）访问正式版时不丢失前缀。
 
 > **2026-12-25 V3-M1 去内置化**：删除 `qa-mount.mjs`、`qa-navigation.mjs` 与 `FinGPTModelPicker.tsx` 中的 `过渡内置` 分区，`#/qa` 重定向至 `#/fingpt?view=ask`；零外置 Harness 时展示指向 `#/settings/agents` 的极简引导，保留 `AlphaDeskNewsCenter.tsx` 并保持 `app.mjs <= 256 KiB`。
+
+> **2026-12-25 V3-M2 深度研究开关与 T3 Code 行内原子标签输入器**：取消三档模式下拉与旧「研究设置」弹窗，左下角收口为 `+`（仅留 `添加材料` / `多底座协同` 两项）+ 单键切换「深度研究」胶囊；新增零依赖 `FinGPTRichComposer.tsx` 与 `FileTypeIcon.tsx`，实现 `@`/`$`/`/` 三元向上补全（带滚动边缘淡出）、A 股红标的 / 紫方块技能 / 专属彩色文件图标 / 暖琥珀 `/asof`（含非法/未来日期实时拦截）与 `/plan` 行内原子标签、中文 IME 安全与用户气泡完整还原，并升级主对话两级折叠 `todo_tree`、右侧 `< todo.md` 树状笔记分组及高辨识度 `32×32` 圆形发送/停止主按钮（`app.mjs` 未修改，保持 `259,501 B <= 256 KiB`）。
+
+> **2026-12-26 P3 AI 自主数据源接入工作区（R1/R2/R19）**：新增 `app/research_web/ui_frontend/src/datahub-center/OnboardingWorkspacePanel.tsx`（100% 遵循 `UI_STANDARDS.md` 零裸 `px > 3`、零 `#hex`、零圆点），以独立可展开工作区挂载于 `DataHubCenterWorkspace.tsx`（完整保留既有八大模块页签），提供待决队列审批卡、文档出处与金标等价比对表、L1–L4 准入门徽章、漂移告警列表、断点恢复及长期默认源显式审批表单，离线测试见 `tests/javascript/research_web_p3_ai_onboarding.test.mjs`。
+
+> **2026-12-25 V3-M3 极简两段会话概览、平滑回底与滚动边缘淡出**：`ContextPanel.tsx` 将右上角「会话概览」瘦身为 2 段极简布局（第 1 段仅留 `研究时点` + 按可用渠道显隐的 `完成通知` + 非空动态 `固定技能`，第 2 段 `轮次与协作` + 紧凑总耗时/缩写 Token 如 `7m 59s · 3.4M tok`；删除静态 MCP、来源口径、重复模型/模式与中途恢复黄条）；`归档会话` 与 `所属专题` 回归左侧 `FinGPTHistorySidebar.tsx` 管理菜单；`FinGPTTerminal.tsx` 与 `FinGPTResearchPanel.tsx` 升级为平滑 `⌄ 滚动到底部` 悬浮胶囊（上划即交权、兼容减动效）并为 `.fg-feed`、`.fg-history-list` 与研究空间滚动区加入溢出感知 `data-fade-top/bottom` CSS `mask-image` 渐变淡出；`FinGPTModelPicker.tsx` 完整支持 `DeepSeek Harness` 思考档位选择与纯净展示名（`app.mjs` 未修改，保持 `259,501 B <= 256 KiB`）。

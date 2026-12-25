@@ -1,6 +1,6 @@
 {
   "version": "2026.12",
-  "source_revision": "55b199787e023d75c8699046a663dd231c8e68f4",
+  "source_revision": "26b3f49f26090a97c69f0efff4900ed60b1697b4",
   "groups": [
     "快速开始",
     "使用指南",
@@ -37,7 +37,7 @@
       "slug": "reference-api",
       "title": "HTTP API",
       "group": "参考手册",
-      "summary": "按 18 个业务域查 773 个 HTTP 操作、862 个参数说明和已登记响应结构。"
+      "summary": "按 18 个业务域查 813 个 HTTP 操作、889 个参数说明和已登记响应结构。"
     },
     {
       "slug": "reference-data",

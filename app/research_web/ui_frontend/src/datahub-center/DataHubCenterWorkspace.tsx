@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { RefreshButton, StateView, StatusBanner, Tabs } from '../components';
+import { Button, RefreshButton, StateView, StatusBanner, Tabs } from '../components';
 import { withBase } from '../AccountHistoryWorkspace';
 import { DataHubTriageBanner } from './DataHubTriageBanner';
+import {
+  OnboardingWorkspacePanel,
+  type OnboardingTaskItem,
+} from './OnboardingWorkspacePanel';
 import {
   DATAHUB_MODULES,
   aggregateSyncJobs,
@@ -58,6 +62,10 @@ export interface DataHubCenterWorkspaceProps {
   disableAutoFetch?: boolean;
   /** Optional custom fetch implementation. */
   fetcher?: typeof fetch;
+  /** Open the AI Autonomous Data-Source Onboarding workspace section initially. */
+  initialOnboardingOpen?: boolean;
+  /** Optional pre-seeded onboarding tasks for deterministic hydration/tests. */
+  initialOnboardingTasks?: OnboardingTaskItem[];
 }
 
 async function safeFetchJson<T>(
@@ -129,8 +137,11 @@ export function DataHubCenterWorkspace({
   initialData,
   disableAutoFetch = false,
   fetcher,
+  initialOnboardingOpen = false,
+  initialOnboardingTasks,
 }: DataHubCenterWorkspaceProps) {
   const [activeModule, setActiveModule] = useState<DataHubModuleId>(initialModule);
+  const [onboardingOpen, setOnboardingOpen] = useState<boolean>(initialOnboardingOpen);
   const [catalog, setCatalog] = useState<CatalogResponseData | null>(
     () => initialData?.catalog ?? seedCatalogFromConnections(connectionsSources),
   );
@@ -476,6 +487,15 @@ export function DataHubCenterWorkspace({
           </p>
         </div>
         <div className="rwb-dhc-head-actions">
+          <Button
+            variant="secondary"
+            size="sm"
+            pressed={onboardingOpen}
+            onClick={() => setOnboardingOpen((prev) => !prev)}
+            data-datahub-toggle-onboarding=""
+          >
+            {onboardingOpen ? '收起 AI 接入工作区' : 'AI 自主接入工作区'}
+          </Button>
           <RefreshButton
             size="sm"
             label="刷新状态"
@@ -565,6 +585,18 @@ export function DataHubCenterWorkspace({
           {activeModule === 'audit' ? <AuditLogModule entries={auditEntries} /> : null}
         </div>
       )}
+
+      {onboardingOpen ? (
+        <div data-datahub-onboarding-host="">
+          <OnboardingWorkspacePanel
+            initialTasks={initialOnboardingTasks}
+            actor={account?.username || 'admin'}
+            disableAutoFetch={disableAutoFetch}
+            fetcher={fetcher}
+            onClose={() => setOnboardingOpen(false)}
+          />
+        </div>
+      ) : null}
     </section>
   );
 }

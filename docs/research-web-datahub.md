@@ -1015,3 +1015,33 @@ Host 使用 `datahub.corroboration.compare_daily(primary, reference, target_peri
 `app.research_web.datahub.correction_evidence` 提供 `SourceRecord`、`TrustedCorrection`、`CorrectionMatch` 与 `match_correction`，供 Host 按当前主体、受信更正台账和冻结引用记录核对单条来源更正影响（`matched`/`unrelated`/`unknown`），并以 UTC 统一比较记录时间、截止时间与版本时序，防止同本地时区 DST 回拨折叠造成提前可见。
 
 `app.research_web.datahub.correction_registry` 提供 `CorrectionRegistry` 与 `VerifiedCorrection`，在 Host 传入的账号私有 SQLite 路径上登记更正事件摘要、首次可见 UTC 时间（取观测时刻与 `recorded_at` 较晚者）及永久撤回/冲突阻断状态；每次决策重读并复核权限与最新台账，`None` 一律视为未知，不替代报告整篇批准或外发授权。离线回归见 `tests/research_web/test_datahub_correction_evidence.py` 与 `tests/research_web/test_datahub_correction_registry.py`。
+
+## 执行治理、存储分级、版本兼容与 12 资源调度（P3：R5 / R7 / R11 / R16 / R17）
+
+`app.research_web.datahub.execution` 以严格懒初始化 SQLite（`__init__` 零文件系统 I/O）与 `app/research_web/datahub/execution_routes.py`（挂载 `/api/research/datahub/execution/*`，写操作统一接入 `X-Research-User-Action: ?1` + 64 KiB 限制）补齐五项执行治理能力：
+
+- **R5 分级更新与限额内 AI 自动纳入（`tier_policy.py`）**：定义 S/A/B/C 四级策略与存储/调用配额上限；`propose_auto_enrollment` 仅在剩余存储、日调用与费用预算全部满足且具备存储许可时自动纳入，超额或需新授权时转入显式用户审批队列。
+- **R7 声明式规格、L4+ 动态路由、退役门禁与防轮换成本优化（`routing_lifecycle.py`）**：校验声明式数据源/插件清单并拒绝明文凭据；仅 L4+ 健康能力自动入池，临时选源不改默认源；退役前强制核对下游依赖并要求用户确认；多连接成本优化严禁账号/凭据轮换规避限流（返回 403 `rotation_bypass_forbidden`）。
+- **R11 工具双主版本与影响分析（`tool_versioning.py`）**：支持 `v1`/`v2` 主版本并行路由、弃用/日落元数据与下游报告/策略/工作流破坏性变更迁移清单生成。
+- **R16 统一逻辑清单与 30/90/365 天存储预测（`version_manifest.py`）**：对账 SQLite、Catalog 与 DuckDB/Parquet 快照生成 SHA-256 逻辑清单并检出跨库漂移；线性/EWMA 预测触发阈值时自动发出 `auto_pause_low_tier` 暂停 B/C 而保护 S/A。
+- **R17 跨域 DAG 规划、干跑预估、Singleflight 与 12 资源调度（`query_scheduler.py`）**：跨域拓扑 DAG 分波、零副作用干跑成本预估、按租户/权限隔离的并发单飞合并，以及 12 资源 `interactive > scheduled > backfill` 抗饥饿年龄提权与合同配额硬上限。回归见 `tests/research_web/test_p3_storage_sched_compat.py`。
+
+## AI 自主数据源接入与维护引擎（R1 / R2 / R19）
+
+`app/research_web/datahub/onboarding/` 提供自包含的 AI 自主数据源接入引擎（零新增依赖、零 `core.contracts.*` 顶层导入、严格惰性 SQLite 初始化）：
+
+- `discovery_triage.py`：候选来源发现、能力查重增益与许可/费用/存储/再分发权利自动分诊（`auto_proceed` / `partial_pause_decision_queue` / `blocked`，严禁自动接纳付费、受限或未知许可源，合并重复待决事项）。
+- `doc_mapping.py`：带精确出处（`doc_url`/`section`/`extracted_at`/`excerpt_hash`）的文档解析、外部文档提示注入中和、候选语义映射与金标样本等价性核验（含 100x/10000x 单位量级错配检测）。
+- `admission.py` & `drift_monitor.py`：按 `reuse -> declarative_config -> adapter -> hot_pluggable_plugin` 规划最小实现层级，执行 L1–L4 分层准入门（通过 L4 立即参与适用场景自动选源且不设强制观察期，不改长期默认源），并持续监测结构破坏、缺失字段、空值/延迟/量级漂移。
+- `workspace.py` & `onboarding_routes.py`：挂载于 `/api/research/datahub/onboarding/*` 的可断点恢复工作区，所有写操作强制 `X-Research-User-Action: ?1` 与 `<= 64 KiB` 限制；晋升长期默认源须显式用户批准（含审批人与理由），未经批准或自动晋升一律返回 `403`/`409`。回归见 `tests/research_web/test_p3_ai_onboarding.py`。
+
+## 数据字典、语义主数据、许可与质量治理引擎（R4.2 / R6.2 / R14 / R15 / R18）
+
+`app.research_web.datahub.governance` 子包提供四组纯标准库、严格惰性 SQLite 初始化（`__init__` 零文件系统 I/O）的数据治理能力，并通过 `app/research_web/datahub/governance_routes.py` 挂载至 `/api/research/datahub/governance/*`（全部写接口强制校验 `X-Research-User-Action: ?1` 与 `<= 64 KiB` 请求体上限）：
+
+1. **存储许可策略表与自动写回分类（R4.2，`storage_license.py`）**：按供应商/接口粒度维护 `storage_class`（`persist_allowed` / `cache_ttl_only` / `pass_through_only` / `prohibited`）、`redistribution_scope`、`max_retention_days` 与 `license_basis`；`evaluate_write_back` 对未知许可或禁止存储严格 fail-closed 拒绝写盘。
+2. **全局标准数据字典与 L0–L5 来源成熟度状态机（R14，`data_dictionary.py`）**：覆盖 `equities`、`financials`、`macro`、`bonds`、`funds`、`announcements`、`events` 七大域标准字段定义及非等价警示；`SourceMaturityStateMachine` 强制 `L0 (candidate) -> L1 (parsed) -> L2 (contract_tested) -> L3 (shadow_verified) -> L4 (admitted) -> L5 (production_default)` 逐级门禁，禁止跳级，L4 即开放适用场景自动选源，L5 须已达 L4 且具备明确用户批准。
+3. **研究对象主数据、跨源可逆语义映射、多市场日历核验与 NL 歧义披露（R15，`semantic_master.py`）**：`SubjectIdentityRegistry` 维护 `subject_identity` 惰性 SQLite 表，跨 Wind/Tushare/AKShare/Tinysoft/OpenBB 别名与更名/退市历史解析规范 ID；`SemanticMappingRegistry` 提供带可逆血缘公式的单位/量纲/币种换算并拒绝相似不等价替换；`TradingCalendarVerifier` 支持 A 股/北交所、港股半日市与台风停市、美股夏令时及中国商品期货夜盘 `T+1` 交易日归属；`NLAmbiguityResolver` 对复权、净利润口径、合并/母公司与周期歧义输出强制显式披露并隔离单用户长期偏好。
+4. **10 维场景质量评分、异常与错误分离及全市场缺口分级修复（R6.2 / R18，`quality_engine.py`）**：`ScenarioQualityScorer` 支持 `intraday_monitor`、`backtest_pit`、`weekly_report`、`fundamental_model` 四类加权场景预设与硬门槛拦截（区分 `verified`/`unverified`/`gate_failed`/`low_quality`）；`AnomalyErrorClassifier` 将 20%/30% 涨跌停与停牌归类为 `market_anomaly` 并保护原值，将负成交量与 `high < low` 等归类为 `data_error`；`GapReconciliationEngine` 按理论/授权/实际三层覆盖与原始分区对账识别目录漏登与北交所 4 日缺口，按 `tier1_idempotent_retry -> tier2_fallback_source -> tier3_manual_escalation` 分级闭环且严禁伪造合成价格。
+
+离线与 HTTP 回归见 `tests/research_web/test_p3_dict_semantic_quality.py`。

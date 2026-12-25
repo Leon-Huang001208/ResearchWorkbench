@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
@@ -29,6 +29,11 @@ BUILTIN_ENGINE_IDS = frozenset({"alphadesk", "dsh", "builtin-alphadesk", "builti
 VALID_MODES = ("quick", "deep", "agent")
 VALID_PLAN_STATUSES = ("pending", "in_progress", "completed", "failed")
 VALID_SOURCE_KINDS = ("datahub", "web", "document")
+VALID_INLINE_TOKEN_KINDS = frozenset(
+    {"text", "skill", "ticker", "file", "knowledge", "report", "asof", "plan"}
+)
+INVALID_AS_OF_MESSAGE = "请输入有效的历史研究时点（YYYY-MM-DD，不能晚于今天）"
+_AS_OF_ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z")
 LEDGER_FILENAME = "fingpt_harness_ledger.json"
 MAX_LEDGER_BYTES = 8 * 1024 * 1024
 
@@ -41,6 +46,177 @@ class HarnessRuntimeError(StoreError):
 
     def __init__(self, message: str, code: str = "harness_runtime_error", status: int = 400):
         super().__init__(message, code, status)
+
+
+def validate_as_of_date(value: Any) -> str | None:
+    """Strictly validate historical PIT `as_of` date (YYYY-MM-DD, not in the future). Never silently falls back."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise HarnessRuntimeError(INVALID_AS_OF_MESSAGE, "invalid_as_of_date", 422)
+    parsed: date
+    if isinstance(value, datetime):
+        parsed = value.date()
+    elif isinstance(value, date):
+        parsed = value
+    elif isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if not _AS_OF_ISO_RE.fullmatch(cleaned):
+            raise HarnessRuntimeError(INVALID_AS_OF_MESSAGE, "invalid_as_of_date", 422)
+        try:
+            parsed = date.fromisoformat(cleaned)
+        except ValueError as exc:
+            raise HarnessRuntimeError(INVALID_AS_OF_MESSAGE, "invalid_as_of_date", 422) from exc
+    else:
+        raise HarnessRuntimeError(INVALID_AS_OF_MESSAGE, "invalid_as_of_date", 422)
+
+    if parsed > date.today():
+        raise HarnessRuntimeError(INVALID_AS_OF_MESSAGE, "invalid_as_of_date", 422)
+    return parsed.isoformat()
+
+
+def resolve_mode_and_deep_research(
+    mode: str | None = None,
+    deep_research: bool | None = None,
+    *,
+    default_mode: str = "quick",
+    default_deep: bool | None = None,
+) -> tuple[str, bool]:
+    """Resolve backward-compatible (mode, deep_research) pair per V3-M2 Contract Lock."""
+    clean_mode: str | None = None
+    if mode is not None:
+        clean_mode = str(mode).strip().lower()
+        if clean_mode not in VALID_MODES:
+            raise HarnessRuntimeError(f"不支持的研究模式：{mode}", "invalid_research_mode", 422)
+
+    if deep_research is True:
+        resolved_mode = clean_mode if clean_mode in {"deep", "agent"} else "agent"
+        return resolved_mode, True
+    if deep_research is False:
+        return "quick", False
+    if clean_mode is not None:
+        return clean_mode, clean_mode in {"deep", "agent"}
+
+    fallback_mode = str(default_mode or "quick").strip().lower()
+    if fallback_mode not in VALID_MODES:
+        fallback_mode = "quick"
+    resolved_deep = (
+        bool(default_deep) if isinstance(default_deep, bool) else fallback_mode in {"deep", "agent"}
+    )
+    if resolved_deep and fallback_mode == "quick":
+        fallback_mode = "agent"
+    if not resolved_deep:
+        fallback_mode = "quick"
+    return fallback_mode, resolved_deep
+
+
+def normalize_referenced_tickers(raw: Any) -> list[dict[str, Any]]:
+    """Validate & deduplicate structured `@` ticker anchors (max 20)."""
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        symbol = str(entry.get("symbol") or "").strip()[:64]
+        if not symbol:
+            continue
+        key = symbol.upper()
+        if key in seen:
+            continue
+        seen.add(key)
+        item: dict[str, Any] = {"symbol": symbol}
+        if isinstance(entry.get("name"), str) and entry["name"].strip():
+            item["name"] = entry["name"].strip()[:120]
+        if isinstance(entry.get("market"), str) and entry["market"].strip():
+            item["market"] = entry["market"].strip().upper()[:32]
+        if isinstance(entry.get("asset_type"), str) and entry["asset_type"].strip():
+            item["asset_type"] = entry["asset_type"].strip().lower()[:32]
+        out.append(item)
+        if len(out) >= 20:
+            break
+    return out
+
+
+def normalize_referenced_materials(raw: Any) -> list[dict[str, Any]]:
+    """Validate & deduplicate structured `@` material references (max 20)."""
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        stype = str(entry.get("source_type") or "").strip().lower()
+        if stype not in {"session_file", "knowledge", "report"}:
+            continue
+        mid = str(entry.get("id") or "").strip()[:256]
+        mpath = str(entry.get("path") or "").strip()[:500]
+        dedup_id = mpath if stype == "session_file" and mpath else mid
+        if not dedup_id:
+            continue
+        key = (stype, dedup_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        item: dict[str, Any] = {
+            "source_type": stype,
+            "id": mid or dedup_id,
+        }
+        if isinstance(entry.get("title"), str) and entry["title"].strip():
+            item["title"] = entry["title"].strip()[:240]
+        if mpath:
+            item["path"] = mpath
+        if isinstance(entry.get("version"), str) and entry["version"].strip():
+            item["version"] = entry["version"].strip()[:128]
+        out.append(item)
+        if len(out) >= 20:
+            break
+    return out
+
+
+_INLINE_TOKEN_LIMITS: dict[str, int] = {
+    "text": 10000,
+    "id": 256,
+    "label": 240,
+    "symbol": 64,
+    "market": 32,
+    "path": 500,
+    "ext": 32,
+    "source_type": 32,
+    "date": 32,
+    "version": 128,
+}
+
+
+def normalize_inline_tokens(raw: Any) -> list[dict[str, Any]]:
+    """Normalize ordered inline composer tokens for user message persistence & restoration (max 120)."""
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        kind = str(entry.get("kind") or "").strip().lower()
+        if kind not in VALID_INLINE_TOKEN_KINDS:
+            continue
+        item: dict[str, Any] = {"kind": kind}
+        for field_name, max_len in _INLINE_TOKEN_LIMITS.items():
+            val = entry.get(field_name)
+            if not isinstance(val, str):
+                continue
+            if field_name == "text":
+                # Preserve whitespace inside text segments between atomic tokens
+                item["text"] = val[:max_len]
+            elif val.strip():
+                item[field_name] = val.strip()[:max_len]
+        out.append(item)
+        if len(out) >= 120:
+            break
+    return out
 
 
 def utc_now_iso() -> str:
@@ -1122,6 +1298,8 @@ def build_turn_meta(
     turn_kind: str = "standard",
     cross_review_meta: dict[str, Any] | None = None,
     collaboration_meta: dict[str, Any] | None = None,
+    deep_research: bool | None = None,
+    plan_first: bool = False,
 ) -> dict[str, Any]:
     clean_transport = str(transport_used or "").strip().lower()
     if clean_transport not in {"acp", "cli", "http"}:
@@ -1129,6 +1307,9 @@ def build_turn_meta(
     clean_kind = str(turn_kind or "standard").strip().lower()
     if clean_kind not in VALID_TURN_KINDS:
         clean_kind = "standard"
+    resolved_deep = (
+        bool(deep_research) if deep_research is not None else str(mode or "") in {"deep", "agent"}
+    )
     meta: dict[str, Any] = {
         "turn_id": turn_id,
         "turn_kind": clean_kind,
@@ -1138,6 +1319,8 @@ def build_turn_meta(
         "reasoning_effort": normalize_reasoning_effort(reasoning_effort),
         "transport_used": clean_transport,
         "mode": mode,
+        "deep_research": resolved_deep,
+        "plan_first": bool(plan_first),
         "status": status,
         "resumed_native": bool(resumed_native),
         "handoff_applied": bool(handoff_applied),
@@ -1643,6 +1826,12 @@ def project_session_summary(
     last_turn = copy.deepcopy(turns[-1]) if turns and isinstance(turns[-1], dict) else None
     if last_turn is not None and last_turn.get("harness_name"):
         last_turn["harness_name"] = normalize_harness_display_name(last_turn["harness_name"])
+    mode = row.get("research_mode") or row.get("harness_mode") or "quick"
+    deep_research = (
+        bool(row["deep_research"])
+        if isinstance(row.get("deep_research"), bool)
+        else mode in {"deep", "agent"}
+    )
     return {
         "id": row["id"],
         "title": row.get("title") or "新研究会话",
@@ -1653,7 +1842,8 @@ def project_session_summary(
         ),
         "model": row.get("model") or "",
         "reasoning_effort": normalize_reasoning_effort(row.get("reasoning_effort")),
-        "mode": row.get("research_mode") or row.get("harness_mode") or "quick",
+        "mode": mode,
+        "deep_research": deep_research,
         "status": row.get("status") or "idle",
         "turn_count": len(turns),
         "last_turn_meta": last_turn,
@@ -1802,9 +1992,11 @@ def project_session_detail(
     user_notes: dict[str, Any] | None = None,
     ai_notes: list[dict[str, Any]] | None = None,
     todo_progress: dict[str, Any] | None = None,
+    todo_tree: list[dict[str, Any]] | None = None,
     ai_note_groups: list[dict[str, Any]] | None = None,
     organization: dict[str, Any] | None = None,
     mounted_capabilities: dict[str, Any] | None = None,
+    has_configured_delivery_channels: bool = False,
 ) -> dict[str, Any]:
     """Project the unified SessionDetail JSON contract across M1-M3 + V2-M1 timeline & capabilities."""
     status = "running" if active_turn_id else (row.get("status") or "idle")
@@ -1929,6 +2121,16 @@ def project_session_detail(
     resolved_todo_progress = (
         copy.deepcopy(todo_progress) if isinstance(todo_progress, dict) else None
     )
+    if isinstance(todo_tree, list):
+        resolved_todo_tree = copy.deepcopy(todo_tree)
+    elif isinstance(resolved_todo_progress, dict) and isinstance(
+        resolved_todo_progress.get("tree"), list
+    ):
+        resolved_todo_tree = copy.deepcopy(resolved_todo_progress["tree"])
+    else:
+        resolved_todo_tree = []
+    if isinstance(resolved_todo_progress, dict):
+        resolved_todo_progress["tree"] = copy.deepcopy(resolved_todo_tree)
     resolved_ai_note_groups = (
         copy.deepcopy(ai_note_groups) if isinstance(ai_note_groups, list) else []
     )
@@ -1965,6 +2167,13 @@ def project_session_detail(
         }
     )
 
+    mode = row.get("research_mode") or row.get("harness_mode") or "quick"
+    deep_research = (
+        bool(row["deep_research"])
+        if isinstance(row.get("deep_research"), bool)
+        else mode in {"deep", "agent"}
+    )
+
     return {
         "id": row["id"],
         "title": row.get("title") or "新研究会话",
@@ -1975,7 +2184,8 @@ def project_session_detail(
         ),
         "model": row.get("model") or "",
         "reasoning_effort": normalize_reasoning_effort(row.get("reasoning_effort")),
-        "mode": row.get("research_mode") or row.get("harness_mode") or "quick",
+        "mode": mode,
+        "deep_research": deep_research,
         "status": status,
         "active_turn_id": active_turn_id,
         "last_event_seq": max(0, int(last_event_seq)),
@@ -1994,9 +2204,11 @@ def project_session_detail(
         "user_notes": resolved_user_notes,
         "ai_notes": resolved_ai_notes,
         "todo_progress": resolved_todo_progress,
+        "todo_tree": resolved_todo_tree,
         "ai_note_groups": resolved_ai_note_groups,
         "notify_on_complete": resolved_notify_on_complete,
         "notify_channel_ids": resolved_notify_channels,
+        "has_configured_delivery_channels": bool(has_configured_delivery_channels),
         "organization": resolved_org,
         "mounted_capabilities": resolved_caps,
         "quality_summary": compute_quality_summary(ledger, workspace_files),

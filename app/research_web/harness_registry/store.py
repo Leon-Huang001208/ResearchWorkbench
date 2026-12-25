@@ -721,9 +721,12 @@ def _resolve_model_and_effort(
             for lvl in levels
             if isinstance(lvl, dict) and lvl.get("id")
         }
+        normalized_effort = effort_str
+        if normalized_effort == "none" and "none" not in by_lvl and "off" in by_lvl:
+            normalized_effort = "off"
         chosen_effort = (
-            effort_str
-            if effort_str and effort_str in by_lvl
+            normalized_effort
+            if normalized_effort and normalized_effort in by_lvl
             else str(entry.get("default_reasoning_effort") or "").strip().lower()
         )
         matched = by_lvl.get(chosen_effort)
@@ -1772,7 +1775,11 @@ class HarnessRegistryService:
             model=resolved_model,
             base_model=resolved_base_model,
             reasoning_effort=resolved_effort,
-            model_flag=str(profile.get("model_flag") or "--model"),
+            model_flag=(
+                str(profile["model_flag"])
+                if "model_flag" in profile and profile["model_flag"] is not None
+                else "--model"
+            ),
             timeout_seconds=int(profile.get("timeout_seconds") or 150),
             headers=dict(profile.get("headers") or {}),
             auth_token=token,

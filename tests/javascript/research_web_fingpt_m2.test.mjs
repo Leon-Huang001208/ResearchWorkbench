@@ -832,13 +832,11 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     await flush(80);
     assert.ok(m2Calls.some(([fn, p]) => fn === 'addReference' && p.sourceType === 'knowledge' && p.sourceId === 'kb-1'));
 
-    // 6. Composer input chip, V2-M1 M2 + menu (4 entries: 添加材料 + 选择投研技能 + 设定研究时点 + 研究设置, zero obsolete AlphaDesk 技能) & Paste upload
+    // 6. Composer input chip, V3-M2 ultra-clean 2-item + menu (添加材料 + 多底座协同, zero legacy 研究设置) & Paste upload
     const addMenuButtons = Array.from(container.querySelectorAll('.fg-add-menu button'), (b) => b.textContent);
-    assert.equal(addMenuButtons.length, 4, 'M2 composer + menu must expose 4 entries (添加材料 + 选择投研技能 + 设定研究时点 + 研究设置)');
+    assert.equal(addMenuButtons.length, 2, 'V3-M2 composer + menu must expose ONLY 2 entries (添加材料 + 多底座协同)');
     assert.match(addMenuButtons[0], /添加材料/);
-    assert.match(addMenuButtons[1], /选择投研技能/);
-    assert.match(addMenuButtons[2], /设定研究时点/);
-    assert.match(addMenuButtons[3], /研究设置/);
+    assert.match(addMenuButtons[1], /多底座协同/);
     assert.ok(container.querySelector('[data-input-chip="uploads/brief.pdf"]'), 'Active input file renders as chip above composer');
     const textarea = container.querySelector('#fingpt-question');
     const pasteEvent = new env.Event('paste', { bubbles: true, cancelable: true });
@@ -925,11 +923,12 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     assert.ok(overview, 'Redesigned M2 会话概览 Session Inspector renders in sharedDesk mode');
     assert.equal(overview.querySelectorAll('[data-overview-tab]').length, 0, 'Session Inspector must NOT duplicate 4 research-space quick-jump buttons');
     assert.equal(container.querySelector('.fg-space-wide'), null, 'Research Space header must NOT render redundant maximize button');
-    assert.match(overview.textContent, /Codex.*gpt-5\.4/);
-    assert.match(overview.textContent, /ACP/);
+    assert.ok(overview.querySelector('[data-inspector-block="config"]'), 'Minimal 2-section Inspector renders config section');
+    assert.ok(overview.querySelector('[data-inspector-asof="true"]'), 'Inspector renders 研究时点 row');
+    assert.equal(overview.querySelector('[data-inspector-mcp="true"]'), null, 'V3-M3 Inspector removes static MCP row');
     assert.match(overview.textContent, /5\.2s/);
-    assert.match(overview.textContent, /900 \/ 320/);
-    assert.ok(overview.querySelector('[data-inspector-mcp="true"]'), 'Inspector renders mounted MCP modules row');
+    assert.match(overview.textContent, /1\.2K tok/);
+    assert.match(overview.textContent, /第 1 轮 · Codex/);
     assert.ok(overview.querySelector('[data-inspector-turns="true"]'), 'Inspector renders turns/harness roster section');
 
     // 8. Smart auto-hide on empty home

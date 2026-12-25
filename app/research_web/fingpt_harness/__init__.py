@@ -29,12 +29,17 @@ from .events import (
     compute_quality_summary,
     empty_token_usage,
     merge_token_usage,
+    normalize_inline_tokens,
     normalize_plan_items,
     normalize_reasoning_effort,
+    normalize_referenced_materials,
+    normalize_referenced_tickers,
     normalize_token_usage,
     project_session_detail,
     project_session_summary,
+    resolve_mode_and_deep_research,
     upsert_step,
+    validate_as_of_date,
 )
 from .export_routes import create_fingpt_export_router
 from .export_routes import router as export_router
@@ -49,7 +54,20 @@ from .mcp_bridge import (
     is_datahub_tool,
     is_web_search_tool,
 )
-from .notes import SessionNotesStore, export_user_notes, project_ai_notes
+from .mentions import (
+    search_mentions,
+    search_session_files_for_mentions,
+    search_tickers_for_mentions,
+)
+from .notes import (
+    SessionNotesStore,
+    attach_notes_to_todo_tree,
+    export_user_notes,
+    parse_todo_markdown,
+    parse_todo_tree,
+    project_ai_note_groups,
+    project_ai_notes,
+)
 from .orchestrator import (
     FinGPTHarnessOrchestrator,
     build_handoff_prompt,
@@ -88,6 +106,7 @@ __all__ = [
     "SessionWorkspace",
     "TurnMCPConfig",
     "append_source",
+    "attach_notes_to_todo_tree",
     "build_handoff_prompt",
     "build_mode_instructions",
     "build_turn_meta",
@@ -107,16 +126,27 @@ __all__ = [
     "linkage_router",
     "merge_token_usage",
     "mode_permission_policy",
+    "normalize_inline_tokens",
     "normalize_plan_items",
     "normalize_reasoning_effort",
+    "normalize_referenced_materials",
+    "normalize_referenced_tickers",
     "normalize_token_usage",
+    "parse_todo_markdown",
+    "parse_todo_tree",
+    "project_ai_note_groups",
     "project_ai_notes",
     "project_session_detail",
     "project_session_summary",
     "require_external_harness_access",
     "resolve_binary",
+    "resolve_mode_and_deep_research",
     "router",
+    "search_mentions",
+    "search_session_files_for_mentions",
+    "search_tickers_for_mentions",
     "structured_file_preview",
     "terminate_process_group",
     "upsert_step",
+    "validate_as_of_date",
 ]

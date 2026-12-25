@@ -755,10 +755,16 @@ test('V2-M3 client contracts: startCrossReviewStream, startTurnStream collaborat
     ['数据口径与数字核验', '反方质疑与逻辑漏洞', '综合独立复核'],
   );
 
-  // 1. Collaboration payload normalizer enforces explicit opt-in, agent-only mode, and 1-2 workers
+  // 1. Collaboration payload normalizer enforces explicit opt-in & 1-2 workers (V3-M2: allowed in any mode when opted in)
   assert.equal(normalizeCollaborationPayload({ enabled: false, workers: [{ harnessId: 'builtin-claude' }] }, 'agent'), undefined);
-  assert.equal(normalizeCollaborationPayload({ enabled: true, workers: [{ harnessId: 'builtin-claude' }] }, 'deep'), undefined);
-  assert.equal(normalizeCollaborationPayload({ enabled: true, workers: [{ harnessId: 'builtin-claude' }] }, 'quick'), undefined);
+  assert.deepEqual(
+    normalizeCollaborationPayload({ enabled: true, workers: [{ harnessId: 'builtin-claude' }] }, 'deep'),
+    { enabled: true, workers: [{ harness_id: 'builtin-claude' }] },
+  );
+  assert.deepEqual(
+    normalizeCollaborationPayload({ enabled: true, workers: [{ harnessId: 'builtin-claude' }] }, 'quick'),
+    { enabled: true, workers: [{ harness_id: 'builtin-claude' }] },
+  );
   assert.equal(normalizeCollaborationPayload({ enabled: true, workers: [] }, 'agent'), undefined);
   assert.deepEqual(
     normalizeCollaborationPayload(
@@ -848,6 +854,7 @@ test('V2-M3 client contracts: startCrossReviewStream, startTurnStream collaborat
     workers: [{ harness_id: 'builtin-claude', model: 'claude-sonnet-4-6' }],
   });
 
+  // V3-M2: startTurnStream includes collaboration whenever explicitly opted in (regardless of mode)
   await startTurnStream('fg_m3', {
     prompt: '普通深度问答',
     harnessId: 'builtin-codex',
@@ -856,7 +863,10 @@ test('V2-M3 client contracts: startCrossReviewStream, startTurnStream collaborat
     fetcher: fakeFetch,
   });
   const deepTurnBody = JSON.parse(calls.at(-1).init.body);
-  assert.equal(deepTurnBody.collaboration, undefined);
+  assert.deepEqual(deepTurnBody.collaboration, {
+    enabled: true,
+    workers: [{ harness_id: 'builtin-claude' }],
+  });
 
   const m3 = createFingptM3Client('/api/research/fingpt-harness', fakeFetch);
   assert.equal(typeof m3.startCrossReviewStream, 'function');
@@ -987,7 +997,10 @@ test('V2-M3 client contracts: startCrossReviewStream, startTurnStream collaborat
   await tmDeep.send('普通深研', {
     collaboration: { enabled: true, workers: [{ harnessId: 'builtin-claude' }] },
   });
-  assert.equal(sentPayloads.at(-1).payload.collaboration, undefined);
+  assert.deepEqual(sentPayloads.at(-1).payload.collaboration, {
+    enabled: true,
+    workers: [{ harness_id: 'builtin-claude' }],
+  });
 });
 
 test('V2-M3 mounted UI: One-Click Cross-Review menu item, modal auto-suggestion, specialist card & Inspector row', async (t) => {
@@ -1251,11 +1264,11 @@ test('V2-M3 mounted UI: Agent-Mode Multi-Harness opt-in, composer chip, timeline
       await flush(120);
     };
 
-    // 1. In `deep` mode, `+` menu must NOT surface `多底座协同`
-    await mountWithMode('deep');
-    assert.equal(env.root.querySelector('[data-add-collab="true"]'), null, 'non-Agent mode must hide 多底座协同');
+    // 1. V3-M2: `+` menu surfaces `多底座协同` anytime (default OFF, zero chip initially)
+    await mountWithMode('quick');
+    assert.ok(env.root.querySelector('[data-add-collab="true"]'), 'V3-M2 + menu exposes 多底座协同 anytime when opted in');
 
-    // 2. In `agent` mode, `+` menu surfaces `多底座协同` (default OFF, zero chip initially)
+    // 2. In `agent`/deep-research mode, `+` menu surfaces `多底座协同` (default OFF, zero chip initially)
     await mountWithMode('agent');
     const collabMenuBtn = env.root.querySelector('[data-add-collab="true"]');
     assert.ok(collabMenuBtn && collabMenuBtn.textContent.includes('多底座协同'), 'Agent mode + menu must show 多底座协同');

@@ -987,15 +987,14 @@ test('V2-M1 FinGPT UI: T3 interleaved timeline, zero .fg-runbar/TurnMetaBar, tra
     const inspector = container.querySelector('[data-session-inspector="true"]');
     assert.ok(inspector, 'Session Inspector renders in active session');
     assert.equal(inspector.querySelectorAll('[data-overview-tab]').length, 0, 'Zero redundant 4-tab buttons in Session Inspector');
-    assert.match(inspector.textContent, /Antigravity · gemini-3-pro/);
-    assert.match(inspector.textContent, /37\.5s/);
-    assert.match(inspector.textContent, /4,000 \/ 1,200/);
-    assert.match(inspector.textContent, /缓存 20%/);
+    assert.ok(inspector.querySelector('[data-inspector-block="config"]'), 'Minimal 2-section Inspector renders config section');
+    assert.ok(inspector.querySelector('[data-inspector-block="turns"]'), 'Minimal 2-section Inspector renders turns section');
+    assert.equal(inspector.querySelector('[data-inspector-mcp="true"]'), null, 'V3-M3 removes static 工作台 MCP row');
+    assert.equal(inspector.querySelector('[data-inspector-caliber="true"]'), null, 'V3-M3 removes duplicate 来源口径 row');
     assert.match(inspector.textContent, /研究时点 · 2025-12-31/);
-    assert.match(inspector.textContent, /工作台 MCP · DataHub · PIT · 知识库 · 情报日历/);
-    assert.match(inspector.textContent, /生效技能 · 赛思·克拉曼视角/);
-    assert.match(inspector.textContent, /来源口径 · DataHub 1 · 网页 1 · 文档 1/);
-    assert.match(inspector.textContent, /轮次与协作.*共 2 轮/s);
+    assert.match(inspector.textContent, /赛思·克拉曼视角/);
+    assert.match(inspector.textContent, /轮次与协作 · 共 2 轮/);
+    assert.match(inspector.textContent, /5m 10s · 27\.4K tok/);
     assert.match(inspector.textContent, /第 1 轮 · Codex.*4m 32s/);
     assert.match(inspector.textContent, /第 2 轮 · Antigravity.*37\.5s/);
     assert.doesNotMatch(inspector.textContent, /\(agy\)|\(dsh\)/i, 'Clean brand names must NEVER leak (agy) or (dsh)');
@@ -1036,14 +1035,14 @@ test('V2-M1 FinGPT UI: T3 interleaved timeline, zero .fg-runbar/TurnMetaBar, tra
     await flush(60);
     assert.equal(container.querySelector('[data-autocomplete-popover="skill"]'), null, 'Enter closes skill autocomplete');
     assert.equal(sentCalls.length, 0, 'Enter inside autocomplete commits item without submitting message');
-    assert.equal(textarea.value, '', 'Selecting $ skill strips $token from composer');
-    assert.ok(container.querySelector('[data-skill-chip="paul-tudor-jones-perspective"]'), 'Selected skill attaches as removable chip');
-    container.querySelector('[data-skill-pin="paul-tudor-jones-perspective"]').click();
-    await flush(60);
-    assert.ok(contextPatches.some((p) => Array.isArray(p.pinnedSkills) && p.pinnedSkills.includes('paul-tudor-jones-perspective')));
-    assert.ok(container.querySelector('[data-asof-chip="true"]'), 'Configured as_of renders removable chip');
+    assert.ok(
+      textarea.querySelector('[data-inline-token="skill"][data-token-id="paul-tudor-jones-perspective"]'),
+      'Selecting $ skill inserts borderless inline atomic token inside composer',
+    );
+    assert.equal(container.querySelector('[data-skill-chip]'), null, 'Clunky top gray skill chip bar removed in V3-M2');
+    assert.ok(container.querySelector('[data-asof-chip="true"]'), 'Configured session as_of renders removable chip when not inline');
 
-    // 3b. Typing `/` opens Slash Commands autocomplete (`/model`, `/mode`, `/asof`, `/skill`, `/attach`, `/export`, `/clear`)
+    // 3b. Typing `/` opens V3 Slash Commands autocomplete (NO /mode)
     textarea._value = '/';
     textarea.dispatchEvent(new env.Event('input', { bubbles: true }));
     textarea.dispatchEvent(new env.Event('change', { bubbles: true }));
@@ -1052,9 +1051,9 @@ test('V2-M1 FinGPT UI: T3 interleaved timeline, zero .fg-runbar/TurnMetaBar, tra
     assert.ok(slashPopover, 'Typing / opens upward Slash Commands autocomplete popover');
     assert.equal(slashPopover.querySelector('input'), null, 'Slash Commands popover has zero inner search box');
     const slashCmds = Array.from(slashPopover.querySelectorAll('[data-slash-option]'), (b) => b.getAttribute('data-slash-option'));
-    assert.deepEqual(slashCmds, ['model', 'mode', 'asof', 'skill', 'attach', 'export', 'clear']);
+    assert.deepEqual(slashCmds, ['deep', 'plan', 'collab', 'model', 'asof', 'attach', 'export', 'clear']);
 
-    // Filter `/as` -> `/asof` -> Enter opens as_of date popover
+    // Filter `/as` -> `/asof` -> Enter opens `/asof` presets popover
     textarea._value = '/as';
     textarea.dispatchEvent(new env.Event('input', { bubbles: true }));
     textarea.dispatchEvent(new env.Event('change', { bubbles: true }));
@@ -1065,7 +1064,10 @@ test('V2-M1 FinGPT UI: T3 interleaved timeline, zero .fg-runbar/TurnMetaBar, tra
     enterSlash.keyCode = 13;
     textarea.dispatchEvent(enterSlash);
     await flush(60);
-    assert.ok(container.querySelector('[data-asof-popover="true"]'), '/asof command opens as_of date picker popover');
+    assert.ok(
+      container.querySelector('[data-asof-presets-popover="true"]') || container.querySelector('[data-asof-popover="true"]'),
+      '/asof command opens historical date presets popover',
+    );
 
     // Submit a question -> forwards selectedSkills, pinnedSkills & asOf
     textarea._value = '继续评估回撤保护位';
@@ -1103,9 +1105,10 @@ test('V2-M1 FinGPT UI: T3 interleaved timeline, zero .fg-runbar/TurnMetaBar, tra
     const liveHeader = container.querySelector('.fg-trail-v2 .fg-tl-header');
     assert.equal(liveHeader.getAttribute('aria-expanded'), 'true', 'Running timeline is expanded by default');
     assert.match(liveHeader.textContent, /正在工作 · \d{2}:\d{2}/);
-    const liveUsage = container.querySelector('[data-inspector-usage="true"]');
-    assert.ok(liveUsage);
-    assert.doesNotMatch(liveUsage.textContent, /--/, 'Running inspector must NEVER show -- token/duration placeholder');
+    const liveMetrics = container.querySelector('[data-inspector-summary-metrics="true"]');
+    assert.ok(liveMetrics, 'Running inspector renders live summary metrics in Section 2 header');
+    assert.match(liveMetrics.textContent, /工作中/);
+    assert.doesNotMatch(liveMetrics.textContent, /--/, 'Running inspector must NEVER show -- token/duration placeholder');
 
     // 5. Chinese CLI error banner with direct #/settings/agents link
     const errorDetail = sampleV2Detail({

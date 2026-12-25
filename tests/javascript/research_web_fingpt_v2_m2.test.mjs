@@ -1077,6 +1077,7 @@ test('V2-M2 mounted UI: Concurrency indicators, Unread Done banner, Session Insp
       status: 'failed',
       error: '执行超时（timeout）',
       sources: manySources,
+      has_configured_delivery_channels: true,
     });
     const state = {
       route,
