@@ -1,5 +1,9 @@
 # Research Workbench Development Map
 
+## P1 Public Routes：分析、交付、团队交接、策略权限与仓库血缘接线（2026-12-25）
+
+- 新增 `analytics_routes.py`（`/api/research/analytics/*` 11 项路由）与 `multiuser/team_handoff_routes.py`（`/api/server/team-handoff/*` R33.1 RBAC 与私人笔记隔离）；`delivery_center.py` 与 `report_workflow_routes.py` 接入 `delivery_{presend,corrections,tracking,notifications}` 非外发核验接口；`strategy_experiments.py`/`strategy_validation/routes.py`/`project_plans.py` 接入 `strategy_experiment_access`；`datahub/{warehouse,research_warehouse}.py` 接入 `recorded_facts` 血缘与单期读取。
+
 ## P0 Batch 4：观察池重放、情报复核与团队 PIT 选股（2026-12-25）
 
 - `strategy_experiments.py` 接入 `watchlist_execution_id` 权威重放与双次撤权复核；`logic/{adjudication,discovery_claims,service,storage}.py` 落地 `intel_` 复核闭环、`archive_invalid` 与单调 `check_seq`；新增 `multiuser/watchlist_pit.py` 与 `test_watchlist_pit.py`（359 项分片）；见[复核](../.ai/reports/2026-12-25-p0-r29-r32-journeys.md)。

@@ -1,6 +1,5 @@
 """Explicit long-term plans in the current account. Reading never dispatches work."""
 
-from importlib import import_module
 from typing import Annotated
 
 from pydantic import Field
@@ -33,33 +32,20 @@ class Plan(Contract):
 
 
 def verify_experiment(request, ref):
+    from . import strategy_experiment_access
+
     try:
-        api = import_module(".strategy_experiments", __package__)
-    except ModuleNotFoundError as exc:
-        if exc.name != f"{__package__}.strategy_experiments":
-            raise
-        log.warning("project_experiment_module_unavailable")
-        return False
-    try:
-        principal = api.resolve_authorized_principal(request)
-        verdict = api.verify_experiment_access(
-            api._resolve_store(request),
-            principal=principal,
-            revocation_check=lambda current: api.resolve_authorized_principal(request) == current,
-            **ref.model_dump(),
+        verdict = strategy_experiment_access.verify_project_experiment_reference(
+            request,
+            experiment_id=ref.experiment_id,
+            frozen_version=ref.frozen_version,
         )
-    except api.StrategyExperimentError as exc:
+    except strategy_experiment_access.StrategyAccessError as exc:
         if exc.status >= 500:
             log.error("project_experiment_check_failed")
             raise StoreError("实验校验暂不可用", "experiment_check_failed", 503) from exc
         return False
-    return (
-        verdict.visible
-        and verdict.valid
-        and verdict.integrity_ok
-        and verdict.experiment_id == ref.experiment_id
-        and verdict.frozen_version == ref.frozen_version
-    )
+    return verdict.allowed
 
 
 class ProjectPlan:

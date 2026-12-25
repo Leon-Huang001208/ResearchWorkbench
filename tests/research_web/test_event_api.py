@@ -634,3 +634,481 @@ def test_conclusion_revocation_never_returns_partial_sources():
     with pytest.raises(PermissionError):
         replay.score_conclusion_lineage(**{**args, "read_proof": read})
     read.assert_not_called()
+
+
+def test_unified_analytics_production_http_routes(tmp_path):
+    from datetime import UTC, date, datetime
+
+    from fastapi.testclient import TestClient
+
+    from app.research_web.analytics_drawdown import MAX_DRAWDOWN
+    from app.research_web.main import create_app
+    from core.roe_history import ROE_TTM_DEFINITION
+
+    client = TestClient(create_app())
+    act = {"X-Research-User-Action": "?1"}
+
+    # 1. Exact metric version resolution
+    ok_metric = client.get(
+        f"/api/research/analytics/metrics/{MAX_DRAWDOWN.metric_id}",
+        params={"version": MAX_DRAWDOWN.version},
+    )
+    assert ok_metric.status_code == 200, ok_metric.text
+    assert ok_metric.json()["metric_id"] == MAX_DRAWDOWN.metric_id
+    missing_metric = client.get(
+        f"/api/research/analytics/metrics/{MAX_DRAWDOWN.metric_id}",
+        params={"version": "9.9.9"},
+    )
+    assert missing_metric.status_code == 404
+
+    # 2. Missing explicit user action header is rejected by main middleware
+    no_act = client.post(
+        "/api/research/analytics/splits",
+        json={
+            "validation_at": "2026-02-01T00:00:00Z",
+            "holdout_at": "2026-03-01T00:00:00Z",
+            "as_of": "2026-04-01T00:00:00Z",
+            "rows": [{"reference": "s1", "signal_at": "2026-01-10T00:00:00Z"}],
+        },
+    )
+    assert no_act.status_code == 403
+    assert no_act.json()["error"]["code"] == "explicit_user_action_required"
+
+    # 3. Splits endpoint partitions train/validation/holdout and excludes leaks
+    split_resp = client.post(
+        "/api/research/analytics/splits",
+        headers=act,
+        json={
+            "validation_at": "2026-02-01T00:00:00Z",
+            "holdout_at": "2026-03-01T00:00:00Z",
+            "as_of": "2026-04-01T00:00:00Z",
+            "rows": [
+                {
+                    "reference": "tr_ok",
+                    "signal_at": "2026-01-05T00:00:00Z",
+                    "latest_input_at": "2026-01-04T00:00:00Z",
+                    "outcome_end": "2026-01-20T00:00:00Z",
+                    "outcome_known_at": "2026-01-21T00:00:00Z",
+                },
+                {
+                    "reference": "tr_leak",
+                    "signal_at": "2026-01-06T00:00:00Z",
+                    "latest_input_at": "2026-01-07T00:00:00Z",
+                    "outcome_end": "2026-01-20T00:00:00Z",
+                    "outcome_known_at": "2026-01-21T00:00:00Z",
+                },
+                {
+                    "reference": "val_ok",
+                    "signal_at": "2026-02-05T00:00:00Z",
+                    "latest_input_at": "2026-02-04T00:00:00Z",
+                    "outcome_end": "2026-02-20T00:00:00Z",
+                    "outcome_known_at": "2026-02-21T00:00:00Z",
+                },
+                {
+                    "reference": "ho_ok",
+                    "signal_at": "2026-03-05T00:00:00Z",
+                    "latest_input_at": "2026-03-04T00:00:00Z",
+                    "outcome_end": "2026-03-20T00:00:00Z",
+                    "outcome_known_at": "2026-03-21T00:00:00Z",
+                },
+            ],
+        },
+    )
+    assert split_resp.status_code == 200, split_resp.text
+    split_data = split_resp.json()
+    assert split_data["train"] == ["tr_ok"]
+    assert split_data["validation"] == ["val_ok"]
+    assert split_data["holdout"] == ["ho_ok"]
+    assert split_data["excluded"] == [{"reference": "tr_leak", "reason": "future_input"}]
+
+    # 4. Compare & series-changes endpoints (including scope mismatch 403)
+    obs_left = {
+        "key": {
+            "scope": "acct-a",
+            "subject": "600519.SH",
+            "metric": "roe",
+            "source_kind": "disclosed",
+            "source": "cninfo",
+        },
+        "period": "2025-12-31",
+        "definition": "roe.ttm.v1",
+        "unit": "ratio",
+        "value": "0.30",
+        "evidence": {
+            "revision": "r1",
+            "published_at": "2026-03-20T00:00:00Z",
+            "known_at": "2026-03-20T01:00:00Z",
+        },
+        "historical_vintage": True,
+    }
+    obs_right = {
+        **obs_left,
+        "key": {**obs_left["key"], "source_kind": "vendor", "source": "wind"},
+        "value": "0.32",
+    }
+    cmp_ok = client.post(
+        "/api/research/analytics/compare",
+        headers=act,
+        json={"scope": "acct-a", "left": obs_left, "right": obs_right},
+    )
+    assert cmp_ok.status_code == 200, cmp_ok.text
+    assert cmp_ok.json()["compatible"] is True
+    assert cmp_ok.json()["delta"] == "0.02"
+
+    cmp_denied = client.post(
+        "/api/research/analytics/compare",
+        headers=act,
+        json={"scope": "acct-b", "left": obs_left, "right": obs_right},
+    )
+    assert cmp_denied.status_code == 403
+
+    obs_next = {**obs_right, "period": "2026-03-31", "definition": "roe.weighted.v2"}
+    series_resp = client.post(
+        "/api/research/analytics/series-changes",
+        headers=act,
+        json={"scope": "acct-a", "rows": [obs_left, obs_next]},
+    )
+    assert series_resp.status_code == 200, series_resp.text
+    assert series_resp.json()["count"] == 1
+    assert "definition" in series_resp.json()["changes"][0]["fields"]
+
+    # 5. Cross-sectional factor review endpoint
+    factor_resp = client.post(
+        "/api/research/analytics/factors/review",
+        headers=act,
+        json={
+            "definition": {
+                "factor_id": "mom_20d",
+                "name": "20日动量",
+                "category": "momentum",
+                "direction": "positive",
+                "version": "v1",
+                "horizon_days": 20,
+            },
+            "purpose": "forward_return",
+            "sample_version": "univ-2026-01",
+            "signal_at": "2026-01-10T00:00:00Z",
+            "evaluated_at": "2026-02-10T00:00:00Z",
+            "rows": [
+                {
+                    "subject": "000001.SZ",
+                    "value": 1.0,
+                    "available_at": "2026-01-09T00:00:00Z",
+                    "target": 0.01,
+                    "target_start": "2026-01-10T00:00:00Z",
+                    "target_end": "2026-01-30T00:00:00Z",
+                    "target_known_at": "2026-01-31T00:00:00Z",
+                },
+                {
+                    "subject": "000002.SZ",
+                    "value": 2.0,
+                    "available_at": "2026-01-09T00:00:00Z",
+                    "target": 0.02,
+                    "target_start": "2026-01-10T00:00:00Z",
+                    "target_end": "2026-01-30T00:00:00Z",
+                    "target_known_at": "2026-01-31T00:00:00Z",
+                },
+                {
+                    "subject": "000003.SZ",
+                    "value": 3.0,
+                    "available_at": "2026-01-09T00:00:00Z",
+                    "target": 0.03,
+                    "target_start": "2026-01-10T00:00:00Z",
+                    "target_end": "2026-01-30T00:00:00Z",
+                    "target_known_at": "2026-01-31T00:00:00Z",
+                },
+                {
+                    "subject": "000004.SZ",
+                    "value": 4.0,
+                    "available_at": "2026-01-11T00:00:00Z",
+                    "target": 0.04,
+                    "target_start": "2026-01-10T00:00:00Z",
+                    "target_end": "2026-01-30T00:00:00Z",
+                    "target_known_at": "2026-01-31T00:00:00Z",
+                },
+            ],
+        },
+    )
+    assert factor_resp.status_code == 200, factor_resp.text
+    fdata = factor_resp.json()
+    assert fdata["sample_size"] == 3
+    assert abs(fdata["ic"] - 1.0) < 1e-9
+    assert fdata["excluded"] == [{"subject": "000004.SZ", "reason": "factor_late"}]
+
+    # 6. Revision impact DAG planning endpoint
+    ctx = {"scope": "acct-a", "as_of": "2026-05-01T00:00:00Z", "universe": "csi300"}
+    n_profit = {
+        "context": ctx,
+        "key": {
+            "subject": "600519.SH",
+            "period": "2025-12-31",
+            "operation": "net_profit",
+            "version": "1.0.0",
+            "basis": "consolidated",
+        },
+    }
+    n_roe = {
+        "context": ctx,
+        "key": {
+            "subject": "600519.SH",
+            "period": "2025-12-31",
+            "operation": "roe_ttm",
+            "version": "1.0.0",
+            "basis": "consolidated",
+        },
+    }
+    impact_resp = client.post(
+        "/api/research/analytics/impact",
+        headers=act,
+        json={
+            "context": ctx,
+            "graph": [
+                {"node": n_profit, "depends_on": []},
+                {"node": n_roe, "depends_on": [n_profit]},
+            ],
+            "changed": [n_profit],
+        },
+    )
+    assert impact_resp.status_code == 200, impact_resp.text
+    assert [row["target"]["operation"] for row in impact_resp.json()["affected"]] == [
+        "net_profit",
+        "roe_ttm",
+    ]
+
+    # 7. Score trace & replay endpoints (plus tamper 409 and scope mismatch 403)
+    preview_body = {
+        "subject": "600519.SH",
+        "subject_type": "company",
+        "method_id": "quality_v1",
+        "version": "1.0.0",
+        "methods": [
+            {
+                "method_id": "quality_v1",
+                "version": "1.0.0",
+                "dimension": "盈利质量",
+                "applies_to": "company",
+                "missing": "require_all",
+                "limitations": "仅研究试算",
+                "components": [
+                    {
+                        "metric_id": "roic",
+                        "metric_version": "1.0.0",
+                        "unit": "ratio",
+                        "weight": 1.0,
+                        "lower": 0.0,
+                        "upper": 0.5,
+                        "direction": "higher",
+                    }
+                ],
+            }
+        ],
+        "current": {
+            "period": "2025-12-31",
+            "observations": [
+                {
+                    "metric_id": "roic",
+                    "metric_version": "1.0.0",
+                    "unit": "ratio",
+                    "value": 0.25,
+                    "source_ref": "cninfo:2025",
+                    "input_version": "v1",
+                }
+            ],
+        },
+    }
+    trace_resp = client.post(
+        "/api/research/analytics/scores/trace",
+        headers=act,
+        json={"scope": "acct-a", "preview": preview_body},
+    )
+    assert trace_resp.status_code == 200, trace_resp.text
+    tr = trace_resp.json()
+    replay_ok = client.post(
+        "/api/research/analytics/scores/replay",
+        headers=act,
+        json={
+            "scope": "acct-a",
+            "trace_scope": tr["scope"],
+            "request": tr["request"],
+            "result": tr["result"],
+            "implementation": tr["implementation"],
+            "digest": tr["digest"],
+        },
+    )
+    assert replay_ok.status_code == 200, replay_ok.text
+    assert replay_ok.json()["verified"] is True
+    assert replay_ok.json()["result"]["current"]["score"] == 50.0
+
+    replay_denied = client.post(
+        "/api/research/analytics/scores/replay",
+        headers=act,
+        json={
+            "scope": "acct-other",
+            "trace_scope": tr["scope"],
+            "request": tr["request"],
+            "result": tr["result"],
+            "implementation": tr["implementation"],
+            "digest": tr["digest"],
+        },
+    )
+    assert replay_denied.status_code == 403
+
+    # 8. Historical NAV drawdown endpoint
+    nav_key = {
+        "scope": "acct-a",
+        "subject": "fund-1",
+        "metric": "nav",
+        "source_kind": "vendor",
+        "source": "wind",
+    }
+    t0 = "2026-01-01T00:00:00+00:00"
+    t1 = "2026-01-02T00:00:00+00:00"
+    t2 = "2026-01-03T00:00:00+00:00"
+    nav_resp = client.post(
+        "/api/research/analytics/nav-history/drawdown",
+        headers=act,
+        json={
+            "scope": "acct-a",
+            "key": nav_key,
+            "basis": "unit_nav",
+            "currency": "CNY",
+            "prior": t0,
+            "window": [t1, t2],
+            "as_of": "2026-01-05T00:00:00Z",
+            "version": "1.0.0",
+            "rows": [
+                {
+                    "key": nav_key,
+                    "period": t0,
+                    "definition": "unit_nav",
+                    "unit": "CNY",
+                    "value": "100",
+                    "evidence": {"revision": "n0", "published_at": t0, "known_at": t0},
+                    "historical_vintage": True,
+                },
+                {
+                    "key": nav_key,
+                    "period": t1,
+                    "definition": "unit_nav",
+                    "unit": "CNY",
+                    "value": "80",
+                    "evidence": {"revision": "n1", "published_at": t1, "known_at": t1},
+                    "historical_vintage": True,
+                },
+                {
+                    "key": nav_key,
+                    "period": t2,
+                    "definition": "unit_nav",
+                    "unit": "CNY",
+                    "value": "90",
+                    "evidence": {"revision": "n2", "published_at": t2, "known_at": t2},
+                    "historical_vintage": True,
+                },
+            ],
+        },
+    )
+    assert nav_resp.status_code == 200, nav_resp.text
+    assert abs(nav_resp.json()["loss_ratio"] - 0.2) < 1e-12
+
+    # 9. Trial family audit endpoint
+    trials_resp = client.post(
+        "/api/research/analytics/trials/audit",
+        headers=act,
+        json={
+            "scope": "acct-a",
+            "family": "mom-grid",
+            "expected": ["t1", "t2"],
+            "records": [
+                {
+                    "scope": "acct-a",
+                    "family": "mom-grid",
+                    "reference": "t1",
+                    "parameters": {"window": "20"},
+                    "benchmark": "csi300",
+                    "cost_model": "cn_15bps",
+                    "outcome": "selected",
+                    "summary": "pass",
+                    "reason": "best_sharpe",
+                    "holdout_uses": ["ho-2025"],
+                },
+                {
+                    "scope": "acct-a",
+                    "family": "mom-grid",
+                    "reference": "t_extra",
+                    "parameters": {"window": "30"},
+                    "benchmark": "csi300",
+                    "cost_model": "cn_15bps",
+                    "outcome": "eliminated",
+                    "summary": "reused",
+                    "reason": "overfit",
+                    "holdout_uses": ["ho-2025"],
+                },
+            ],
+        },
+    )
+    assert trials_resp.status_code == 200, trials_resp.text
+    tdata = trials_resp.json()
+    assert tdata["selected"] == ["t1"]
+    assert tdata["missing"] == ["t2"]
+    assert tdata["unplanned"] == ["t_extra"]
+    assert tdata["reused"] == ["ho-2025"]
+
+    # 10. Consolidated TTM ROE trace endpoint
+    pub = datetime(2026, 4, 20, 8, 0, tzinfo=UTC).isoformat()
+    known = datetime(2026, 4, 20, 9, 0, tzinfo=UTC).isoformat()
+    roe_resp = client.post(
+        "/api/research/analytics/roe/trace",
+        headers=act,
+        json={
+            "definition": ROE_TTM_DEFINITION,
+            "period": date(2025, 12, 31).isoformat(),
+            "as_of": datetime(2026, 5, 1, 0, 0, tzinfo=UTC).isoformat(),
+            "rows": [
+                {
+                    "scope": "acct-a",
+                    "subject": "600519.SH",
+                    "source": "cninfo",
+                    "version_id": "v1",
+                    "business_date": "2024-12-31",
+                    "metric_key": "parent_equity",
+                    "value_num": "100",
+                    "currency": "CNY",
+                    "unit_scale": "yuan",
+                    "statement_basis": "consolidated",
+                    "published_at": pub,
+                    "known_at": known,
+                },
+                {
+                    "scope": "acct-a",
+                    "subject": "600519.SH",
+                    "source": "cninfo",
+                    "version_id": "v2",
+                    "business_date": "2025-12-31",
+                    "metric_key": "parent_equity",
+                    "value_num": "100",
+                    "currency": "CNY",
+                    "unit_scale": "yuan",
+                    "statement_basis": "consolidated",
+                    "published_at": pub,
+                    "known_at": known,
+                },
+                {
+                    "scope": "acct-a",
+                    "subject": "600519.SH",
+                    "source": "cninfo",
+                    "version_id": "v3",
+                    "business_date": "2025-12-31",
+                    "metric_key": "parent_net_profit_ytd",
+                    "value_num": "25",
+                    "currency": "CNY",
+                    "unit_scale": "yuan",
+                    "statement_basis": "consolidated",
+                    "published_at": pub,
+                    "known_at": known,
+                },
+            ],
+        },
+    )
+    assert roe_resp.status_code == 200, roe_resp.text
+    assert abs(roe_resp.json()["ratio"] - 0.25) < 1e-12
+    assert roe_resp.json()["input_count"] == 3

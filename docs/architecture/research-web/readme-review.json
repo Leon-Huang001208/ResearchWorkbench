@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "V3-M1 全仓彻底下线并删除内置 AlphaDesk QA 与内置 DSH (3081) 运行时（及 services/hot/），收敛为单进程 Web (8088) + 100% 纯外置 Harness 架构，同步更新安装脚本、Doctor 体检与 macOS Bootstrap CI。",
+  "summary": "V3-M1 全仓彻底下线并删除内置 AlphaDesk QA 与内置 DSH (3081) 运行时（及 services/hot/），收敛为单进程 Web (8088) + 100% 纯外置 Harness 架构，同步更新安装脚本、Doctor 体检、macOS Bootstrap CI 与最新主线 P1 公开路由文档。",
   "reason": "对外入口仍保持 ./setup-web.sh、setup-web.cmd 与 rwb web start/doctor，未新增外部依赖或改变仓库顶层定位，详细说明已在 docs/research-web-installation.md 与 docs/research-web-ai-qa.md 同步，README 无需改动。"
 }

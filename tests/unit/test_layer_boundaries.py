@@ -104,3 +104,26 @@ def test_dynamic_import_kwargs_relative_and_unknown_kind_fail_closed(tmp_path: P
     )
     with pytest.raises(ValueError, match="Unsupported layer boundary rule kind"):
         check_layer_boundaries(tmp_path, contract_path=bad_contract)
+
+
+def test_direct_pit_lake_and_market_store_bypasses_are_blocked_outside_datahub(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "app/research_web/feature_x").mkdir(parents=True)
+    (tmp_path / "app/research_web/feature_x/bypass.py").write_text(
+        "from app.research_web import pit_lake\n"
+        "from app.research_web.market_store import MarketStoreError\n",
+        encoding="utf-8",
+    )
+    # Allowed inside app/research_web/datahub/
+    (tmp_path / "app/research_web/datahub").mkdir(parents=True)
+    (tmp_path / "app/research_web/datahub/pit_facade.py").write_text(
+        "from .. import pit_lake\n" "from ..market_store import MarketStoreError\n",
+        encoding="utf-8",
+    )
+    report = check_layer_boundaries(tmp_path, contract_path=CONTRACT_PATH)
+    rule_ids = {v["rule"] for v in report["violations"]}
+    violating_paths = {v["path"] for v in report["violations"]}
+    assert "web_no_direct_pit_lake_bypass" in rule_ids
+    assert "web_no_direct_market_store_bypass" in rule_ids
+    assert violating_paths == {"app/research_web/feature_x/bypass.py"}

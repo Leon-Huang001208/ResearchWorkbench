@@ -512,12 +512,28 @@ def test_one_snapshot_preserves_all_operation_anchors():
         for method, path in headers:
             snapshot_ops.add(f"{method} {path}")
 
-    assert len(operations) == 735
+    assert len(operations) == 752
     assert snapshot_ops == live_ops
     assert {
         "GET /api/research/projects/{project_id}/plan",
         "PUT /api/research/projects/{project_id}/plan",
         "GET /api/research/analytics/metrics",
+        "GET /api/research/analytics/metrics/{metric_id}",
+        "POST /api/research/analytics/splits",
+        "POST /api/research/analytics/compare",
+        "POST /api/research/analytics/factors/review",
+        "POST /api/research/analytics/impact",
+        "POST /api/research/analytics/scores/trace",
+        "POST /api/research/analytics/scores/replay",
+        "POST /api/research/analytics/nav-history/drawdown",
+        "POST /api/research/analytics/trials/audit",
+        "POST /api/research/analytics/roe/trace",
+        "POST /api/research/delivery-center/notifications/summary",
+        "POST /api/research/delivery-center/tracking/status",
+        "POST /api/research/report-runs/{run_id}/deliveries/presend-verify",
+        "POST /api/research/report-runs/{run_id}/deliveries/tracking",
+        "POST /api/research/report-runs/{run_id}/deliveries/correction-plan",
+        "POST /api/research/report-runs/{run_id}/deliveries/notifications/summary",
         "GET /api/research/discovery/news-center",
         "POST /api/research/strategy-experiments/runs",
         "POST /api/research/report-runs/handoffs/drafts",
@@ -563,10 +579,10 @@ def test_one_snapshot_preserves_all_operation_anchors():
     for requirement in ("X-Research-User-Action: ?1", "Content-Length", "64 KiB"):
         assert requirement in section.split("\n### ", 1)[0]
     assert snapshot["summary"] == {
-        "operations": 735,
+        "operations": 752,
         "parameters": live_params,
         "named_response_schemas": 9,
-        "untyped_response_operations": 726,
+        "untyped_response_operations": 743,
     }
     datahub_domain = next(d for d in snapshot["domains"] if d["slug"] == "datahub")
     for route in (
@@ -578,7 +594,7 @@ def test_one_snapshot_preserves_all_operation_anchors():
     assert operations == document("api-manual.html").operations
     api_manual = (ARTIFACTS / "api-manual.html").read_text()
     assert (
-        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 726 个操作的响应结构尚未登记"
+        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 743 个操作的响应结构尚未登记"
         in api_manual
     )
 
@@ -998,3 +1014,470 @@ def test_skill_reference_has_no_legacy_datahub_tool_dependencies():
         for step in entry.get("steps", []):
             for tool in step.get("tools", []):
                 assert not tool.startswith("datahub_"), (cid, tool)
+
+
+def test_navigation_json_and_summary_pages_match_live_counts_and_fail_on_drift(
+    tmp_path, monkeypatch
+):
+    """R13: navigation.json & summary pages stay synced with live truth and fail on drift."""
+    import shutil
+
+    scripts_dir = str(ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import documentation_center as doc_center
+
+    report = doc_center.check(ROOT)
+    assert report["ok"] is True, json.dumps(report["drifts"], ensure_ascii=False, indent=2)
+    assert report["drifts"] == []
+
+    nav_text = (ROOT / "docs/manual/navigation.json").read_text(encoding="utf-8")
+    for stale in ("454 个", "433 个", "99 项", "73 工具"):
+        assert stale not in nav_text, stale
+    for live in ("752 个 HTTP 操作", "179 项内置能力", "10 域 48 工具契约"):
+        assert live in nav_text, live
+
+    # Verify --check catches stale hardcoded counts when navigation.json drifts.
+    sandbox = tmp_path / "doc_sandbox"
+    shutil.copytree(ROOT / "docs/manual", sandbox / "docs/manual")
+    tools_dst = sandbox / "app/research_web/mcp_facade/tools.py"
+    tools_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / "app/research_web/mcp_facade/tools.py", tools_dst)
+
+    nav_file = sandbox / "docs/manual/navigation.json"
+    drifted = json.loads(nav_file.read_text(encoding="utf-8"))
+    for page in drifted["pages"]:
+        if page["slug"] == "reference-api":
+            page["summary"] = "按 18 个业务域查 454 个 HTTP 操作、433 个参数说明和已登记响应结构。"
+    nav_file.write_text(json.dumps(drifted, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    live_api = json.loads((ROOT / "docs/manual/api-reference.json").read_text(encoding="utf-8"))
+    live_tools = json.loads(
+        (ROOT / "docs/manual/datahub-tools-catalog.json").read_text(encoding="utf-8")
+    )
+    monkeypatch.setattr(doc_center, "generate_api_reference_snapshot", lambda _r: live_api)
+    monkeypatch.setattr(doc_center, "generate_datahub_tools_catalog", lambda _r: live_tools)
+
+    drift_report = doc_center.check(sandbox)
+    assert drift_report["ok"] is False
+    assert any(
+        d.get("file") == "docs/manual/navigation.json" and d.get("slug") == "reference-api"
+        for d in drift_report["drifts"]
+    )
+
+
+def test_r31_7_executable_doc_examples_member_and_admin_roles(tmp_path):
+    """R31.7: Execute documented manual examples via live gateway as both member and admin."""
+    import asyncio
+    from types import SimpleNamespace
+
+    import httpx
+    from fastapi.testclient import TestClient
+
+    from app.research_web.main import create_app
+    from app.research_web.multiuser.accounts import AccountStore
+    from app.research_web.multiuser.gateway import create_gateway
+    from app.research_web.service import ResearchService
+    from app.research_web.store import Store
+
+    # 1. Extract real documented HTTP paths directly from checked-in manual guides.
+    guide_data = (ROOT / "docs/manual/pages/guide-data.md").read_text(encoding="utf-8")
+    guide_skills = (ROOT / "docs/manual/pages/guide-skills.md").read_text(encoding="utf-8")
+    ref_tools = (ROOT / "docs/manual/pages/reference-datahub-tools.md").read_text(encoding="utf-8")
+
+    data_catalog_match = re.search(r'fetch\("(/api/research/data/catalog)"\)', guide_data)
+    skills_list_match = re.search(
+        r'fetch\("(/api/research/capabilities\?kind=skill)"\)', guide_skills
+    )
+    assert data_catalog_match and skills_list_match
+    assert "/api/research/data/tools" in ref_tools
+    data_catalog_path = data_catalog_match.group(1)
+    skills_list_path = skills_list_match.group(1)
+
+    class _StubNative:
+        async def rpc(self, method, _payload):
+            if method == "host.describe":
+                return {"version": "fixture", "provider": "fixture", "cwd": None}
+            if method == "credentials.describe":
+                return {"credentials": {}}
+            return {"items": [], "entries": [], "skills": [], "accepted": True}
+
+        async def history(self, _sid):
+            return []
+
+        async def close(self):
+            return None
+
+        async def frames(self, _channel):
+            yield {"type": "connected", "channel": _channel}
+            await asyncio.Event().wait()
+
+    class _InProcessPool:
+        async def backend_for(self, user_id):
+            return SimpleNamespace(url="http://127.0.0.1:19999", key=user_id)
+
+        async def stop(self, _user_id):
+            return None
+
+        async def close(self):
+            return None
+
+    class _MemKeyring:
+        def __init__(self):
+            self._data = {}
+
+        def get_password(self, service, account):
+            return self._data.get((service, account))
+
+        def set_password(self, service, account, password):
+            self._data[(service, account)] = password
+
+        def delete_password(self, service, account):
+            self._data.pop((service, account), None)
+
+    backend_service = ResearchService(
+        _StubNative(), Store(tmp_path / "backend"), mcp_keyring_backend=_MemKeyring()
+    )
+    backend_app = create_app(backend_service)
+    accounts = AccountStore(tmp_path / "gateway")
+    accounts.create_user("admin_doc", "a safe admin password", role="admin")
+    accounts.create_user("member_doc", "a safe member password", role="user")
+
+    upstream = httpx.AsyncClient(transport=httpx.ASGITransport(app=backend_app))
+    gateway_app = create_gateway(
+        accounts, _InProcessPool(), origin="http://localhost", upstream=upstream
+    )
+
+    def _login(client, username, password):
+        res = client.post(
+            "/api/server/login",
+            json={"username": username, "password": password},
+            headers={"Origin": "http://localhost"},
+        )
+        assert res.status_code == 200, res.text
+        client.headers["X-RWB-Page-User"] = res.json()["user"]["id"]
+        return res.json()["user"]
+
+    with TestClient(backend_app), TestClient(gateway_app, base_url="http://localhost") as browser:
+        # --- Member role (`user`) execution ---
+        member_user = _login(browser, "member_doc", "a safe member password")
+        assert member_user["role"] == "user"
+
+        cat_res = browser.get(data_catalog_path)
+        assert cat_res.status_code == 200, cat_res.text
+        cat_body = cat_res.json()
+        assert isinstance(cat_body.get("sources"), list) and cat_body["sources"]
+        first_src = cat_body["sources"][0]
+        assert {"id", "name", "readiness"} <= set(first_src)
+        assert {"callable", "allowed", "integration_state"} <= set(first_src["readiness"])
+
+        skills_res = browser.get(skills_list_path)
+        assert skills_res.status_code == 200, skills_res.text
+        skills_items = skills_res.json().get("items") or []
+        assert len(skills_items) >= 100
+        selected = skills_items[0]
+        assert {"id", "name", "category", "status"} <= set(selected)
+        detail_res = browser.get(f"/api/research/capabilities/{selected['id']}")
+        assert detail_res.status_code == 200, detail_res.text
+        assert detail_res.json()["id"] == selected["id"]
+
+        tools_res = browser.get("/api/research/data/tools")
+        assert tools_res.status_code == 200, tools_res.text
+        tools_body = tools_res.json()
+        assert len(tools_body.get("domains") or []) == 10
+
+        # Admin-only endpoints MUST reject member with 403 (zero privilege leak).
+        for admin_path in (
+            "/api/server/users",
+            "/api/server/security/overview",
+            "/api/server/security/alerts",
+        ):
+            denied = browser.get(admin_path)
+            assert denied.status_code == 403, (admin_path, denied.status_code, denied.text)
+
+        # --- Admin role execution ---
+        admin_user = _login(browser, "admin_doc", "a safe admin password")
+        assert admin_user["role"] == "admin"
+
+        assert browser.get(data_catalog_path).status_code == 200
+        assert browser.get(skills_list_path).status_code == 200
+        assert browser.get("/api/research/data/tools").status_code == 200
+
+        users_res = browser.get("/api/server/users")
+        assert users_res.status_code == 200, users_res.text
+        users_payload = users_res.json()
+        users_list = users_payload.get("items") or users_payload.get("users") or []
+        usernames = {u["username"] for u in users_list}
+        assert {"admin_doc", "member_doc"} <= usernames
+
+        sec_res = browser.get("/api/server/security/overview")
+        assert sec_res.status_code == 200, sec_res.text
+
+        alerts_res = browser.get("/api/server/security/alerts")
+        assert alerts_res.status_code == 200, alerts_res.text
+
+
+def test_r31_7_executable_doc_examples_revoked_access_and_correction_provenance(tmp_path):
+    """R31.7: Verify documented correction & revoked-access flows preserve provenance and block reads."""
+    import asyncio
+    import hashlib
+
+    from fastapi.testclient import TestClient
+
+    from app.research_web.main import create_app
+    from app.research_web.service import ResearchService
+    from app.research_web.store import Store
+
+    class _StubNative:
+        async def rpc(self, method, _payload):
+            if method == "host.describe":
+                return {"version": "fixture", "provider": "fixture", "cwd": None}
+            if method == "credentials.describe":
+                return {"credentials": {}}
+            return {"items": [], "entries": [], "skills": [], "accepted": True}
+
+        async def history(self, _sid):
+            return []
+
+        async def close(self):
+            return None
+
+        async def frames(self, _channel):
+            yield {"type": "connected", "channel": _channel}
+            await asyncio.Event().wait()
+
+    principal_box = {"id": "alice_owner", "groups": ("research",), "is_admin": False}
+    revoked = {"flag": False}
+
+    def _source_checker(*, principal, source_kind, source_run_id):
+        if revoked["flag"]:
+            return {"allowed": False, "code": "correction_source_revoked"}
+        return {"allowed": True}
+
+    class _MemKeyring:
+        def __init__(self):
+            self._data = {}
+
+        def get_password(self, service, account):
+            return self._data.get((service, account))
+
+        def set_password(self, service, account, password):
+            self._data[(service, account)] = password
+
+        def delete_password(self, service, account):
+            self._data.pop((service, account), None)
+
+    service = ResearchService(
+        _StubNative(), Store(tmp_path / "correction_state"), mcp_keyring_backend=_MemKeyring()
+    )
+    app = create_app(service)
+    app.state.report_principal_resolver = lambda _req: {
+        "principal_id": principal_box["id"],
+        "principal_groups": list(principal_box["groups"]),
+        "is_admin": bool(principal_box["is_admin"]),
+        "auth_source": "app_resolver",
+    }
+    app.state.report_source_access_checker = _source_checker
+
+    headers = {"X-Research-User-Action": "?1"}
+    with TestClient(app) as client:
+        # Create draft owned by alice_owner
+        created = client.post(
+            "/api/research/report-runs/editor/create",
+            json={
+                "mode": "template",
+                "title": "R31.7 文档可执行校验周报",
+                "period": "2026-W51",
+                "template_title": "周报模板",
+                "template_content": (
+                    "# 一、核心数据\n"
+                    "本期 ETF 净流入 12.5亿元，资金面偏暖。\n"
+                    "# 二、研究结论\n"
+                    "维持高配建议。\n"
+                ),
+            },
+        )
+        assert created.status_code == 201, created.text
+        run_id = created.json()["id"]
+        wf_id = created.json()["workflow"]
+
+        pol = client.put(
+            f"/api/research/report-workflows/{wf_id}/access-policy",
+            json={"space_type": "personal", "owner_id": "alice_owner"},
+        )
+        assert pol.status_code == 200, pol.text
+
+        doc = client.get(f"/api/research/report-runs/{run_id}/editor/report.docx").json()
+        flow_para = next(
+            it for it in doc["items"] if it["kind"] == "text" and "12.5亿元" in it["value"]
+        )
+
+        # Documented requirement in api-reference.json: PUT citations without X-Research-User-Action -> 403.
+        no_hdr = client.put(
+            f"/api/research/report-runs/{run_id}/citations",
+            json={"citations": []},
+        )
+        assert no_hdr.status_code == 403
+
+        cit_res = client.put(
+            f"/api/research/report-runs/{run_id}/citations",
+            json={
+                "citations": [
+                    {
+                        "filename": "report.docx",
+                        "object_id": flow_para["id"],
+                        "target_kind": "paragraph",
+                        "section_label": "一、核心数据",
+                        "source_kind": "data",
+                        "source_id": "etf_flow_series",
+                        "source_version": "2026-12-18T18:00",
+                        "captured_value": "12.5亿元",
+                    }
+                ]
+            },
+            headers=headers,
+        )
+        assert cit_res.status_code == 200, cit_res.text
+
+        # Submit and finalize original Friday report
+        sub = client.post(
+            f"/api/research/report-runs/{run_id}/editor/submit",
+            json={"report.docx": doc["revision"]},
+        )
+        assert sub.status_code == 200, sub.text
+        rev = client.post(
+            f"/api/research/report-runs/{run_id}/review",
+            json={
+                "decision": "approve",
+                "notes": "周五正式定稿",
+                "expected_updated_at": sub.json()["updated"],
+            },
+        )
+        assert rev.status_code == 200, rev.text
+        assert rev.json()["run"]["finalization_status"] == "finalized"
+
+        orig_path, _ = service.report_workflows.harness.artifact_file(run_id, "report.docx")
+        orig_sha = hashlib.sha256(orig_path.read_bytes()).hexdigest()
+
+        # Monday correction arrives -> analyze & apply (must require X-Research-User-Action: ?1)
+        ana = client.post(
+            f"/api/research/report-runs/{run_id}/corrections/analyze",
+            json={
+                "correction_id": "corr_r31_7",
+                "source_kind": "data",
+                "source_id": "etf_flow_series",
+                "old_version": "2026-12-18T18:00",
+                "new_version": "2026-12-21T09:00",
+                "old_value": "12.5亿元",
+                "new_value": "6.0亿元",
+                "diff_summary": "周一交易所修正公告",
+            },
+        )
+        assert ana.status_code == 200, ana.text
+        impact = ana.json()["impacts"][0]
+        assert impact["is_finalized"] is True
+        assert impact["original_finalized_preserved"] is True
+
+        no_hdr_apply = client.post(
+            f"/api/research/report-runs/{run_id}/corrections/apply",
+            json={
+                "analysis_id": impact["analysis_id"],
+                "selected_target_ids": [impact["targets"][0]["target_id"]],
+            },
+        )
+        assert no_hdr_apply.status_code == 403
+
+        applied = client.post(
+            f"/api/research/report-runs/{run_id}/corrections/apply",
+            json={
+                "analysis_id": impact["analysis_id"],
+                "selected_target_ids": [impact["targets"][0]["target_id"]],
+            },
+            headers=headers,
+        )
+        assert applied.status_code == 200, applied.text
+        applied_body = applied.json()
+        assert applied_body["created_new_version"] is True
+        assert applied_body["target_run_id"] != run_id
+        assert applied_body["original_finalized_preserved"] is True
+        assert applied_body["auto_delivery_triggered"] is False
+        # Original Friday report artifact bytes are untouched (traceable provenance).
+        assert hashlib.sha256(orig_path.read_bytes()).hexdigest() == orig_sha
+
+        # Unauthorized member (bob_member) MUST NOT access Alice's personal report or leak title.
+        principal_box.update({"id": "bob_member", "groups": ("other",), "is_admin": False})
+        global_bob = client.post(
+            "/api/research/report-runs/corrections/analyze",
+            json={
+                "source_kind": "data",
+                "source_id": "etf_flow_series",
+                "new_value": "6.0亿元",
+            },
+        )
+        assert global_bob.status_code == 200
+        assert global_bob.json()["affected_run_count"] == 0
+        assert "R31.7 文档可执行校验周报" not in global_bob.text
+        assert run_id not in global_bob.text
+
+        direct_bob = client.post(
+            f"/api/research/report-runs/{run_id}/corrections/analyze",
+            json={"source_kind": "data", "source_id": "etf_flow_series"},
+        )
+        assert direct_bob.status_code == 403
+        assert "R31.7 文档可执行校验周报" not in direct_bob.text
+
+        # Grant bob_member read-only access -> can analyze, CANNOT apply correction (403).
+        principal_box.update({"id": "alice_owner", "groups": ("research",), "is_admin": False})
+        grant = client.post(
+            f"/api/research/report-runs/{run_id}/shares",
+            json={
+                "principal_type": "user",
+                "principal_id": "bob_member",
+                "role_preset": "custom",
+                "actions": ["read"],
+                "resource_scope": "report_body",
+            },
+        )
+        assert grant.status_code == 201, grant.text
+        principal_box.update({"id": "bob_member", "groups": ("other",), "is_admin": False})
+        bob_ana = client.post(
+            f"/api/research/report-runs/{run_id}/corrections/analyze",
+            json={
+                "source_kind": "data",
+                "source_id": "etf_flow_series",
+                "old_value": "12.5亿元",
+                "new_value": "6.0亿元",
+            },
+        )
+        assert bob_ana.status_code == 200
+        bob_apply = client.post(
+            f"/api/research/report-runs/{run_id}/corrections/apply",
+            json={
+                "analysis_id": bob_ana.json()["impacts"][0]["analysis_id"],
+                "selected_target_ids": [bob_ana.json()["impacts"][0]["targets"][0]["target_id"]],
+            },
+            headers=headers,
+        )
+        assert bob_apply.status_code == 403
+        assert bob_apply.json()["error"]["code"] == "report_edit_denied"
+
+        # Revoking source access blocks both analyze and apply fail-closed (403) while original stays intact.
+        principal_box.update({"id": "alice_owner", "groups": ("research",), "is_admin": False})
+        revoked["flag"] = True
+        rev_ana = client.post(
+            f"/api/research/report-runs/{run_id}/corrections/analyze",
+            json={"source_kind": "data", "source_id": "etf_flow_series"},
+        )
+        assert rev_ana.status_code == 403
+        assert "R31.7 文档可执行校验周报" not in rev_ana.text
+        rev_apply = client.post(
+            f"/api/research/report-runs/{run_id}/corrections/apply",
+            json={
+                "analysis_id": impact["analysis_id"],
+                "selected_target_ids": [impact["targets"][0]["target_id"]],
+            },
+            headers=headers,
+        )
+        assert rev_apply.status_code == 403
+        # Owner's original Friday artifact remains intact and traceable.
+        assert hashlib.sha256(orig_path.read_bytes()).hexdigest() == orig_sha

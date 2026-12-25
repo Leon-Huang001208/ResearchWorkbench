@@ -106,13 +106,21 @@ def _matches_target(imported: str, forbidden: str) -> bool:
 
 
 def _iter_rule_files(project_root: Path, rule: dict[str, Any]) -> list[tuple[Path, str]]:
+    excluded_files = {str(p).rstrip("/") for p in rule.get("excludedFiles", [])}
+    excluded_prefixes = tuple(
+        str(p).rstrip("/") + "/" for p in rule.get("excludedPrefixes", []) if str(p).strip()
+    )
+
+    def _is_excluded(rel: str) -> bool:
+        return rel in excluded_files or any(rel.startswith(pref) for pref in excluded_prefixes)
+
     matched: list[tuple[Path, str]] = []
     seen: set[str] = set()
     for rel_file in rule.get("sourceFiles", []):
         candidate = project_root / rel_file
         if candidate.is_file():
             rel = candidate.relative_to(project_root).as_posix()
-            if rel not in seen:
+            if rel not in seen and not _is_excluded(rel):
                 seen.add(rel)
                 matched.append((candidate, rel))
     for prefix in rule.get("sourcePrefixes", []):
@@ -123,7 +131,7 @@ def _iter_rule_files(project_root: Path, rule: dict[str, Any]) -> list[tuple[Pat
             if "__pycache__" in candidate.parts:
                 continue
             rel = candidate.relative_to(project_root).as_posix()
-            if rel not in seen:
+            if rel not in seen and not _is_excluded(rel):
                 seen.add(rel)
                 matched.append((candidate, rel))
     return matched

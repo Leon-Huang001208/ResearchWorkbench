@@ -258,6 +258,7 @@
         "app/research_web/__init__.py",
         "app/research_web/main.py",
         "app/research_web/analytics_scores.py",
+        "app/research_web/analytics_routes.py",
         "app/research_web/api_parameter_docs.py",
         "app/research_web/service.py",
         "app/research_web/service_manager.py",
@@ -9295,6 +9296,174 @@
       "source": "app/research_web/fingpt_harness/routes.py",
       "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/context",
       "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/analytics/metrics/{metric_id}",
+      "source": "app/research_web/analytics_routes.py",
+      "declaredPath": "/metrics/{metric_id}",
+      "prefix": "/api/research/analytics"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/analytics/splits",
+      "source": "app/research_web/analytics_routes.py",
+      "declaredPath": "/splits",
+      "prefix": "/api/research/analytics"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/analytics/compare",
+      "source": "app/research_web/analytics_routes.py",
+      "declaredPath": "/compare",
+      "prefix": "/api/research/analytics"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/analytics/series-changes",
+      "source": "app/research_web/analytics_routes.py",
+      "declaredPath": "/series-changes",
+      "prefix": "/api/research/analytics"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/analytics/factors/review",
+      "source": "app/research_web/analytics_routes.py",
+      "declaredPath": "/factors/review",
+      "prefix": "/api/research/analytics"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/analytics/impact",
+      "source": "app/research_web/analytics_routes.py",
+      "declaredPath": "/impact",
+      "prefix": "/api/research/analytics"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/analytics/scores/trace",
+      "source": "app/research_web/analytics_routes.py",
+      "declaredPath": "/scores/trace",
+      "prefix": "/api/research/analytics"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/analytics/scores/replay",
+      "source": "app/research_web/analytics_routes.py",
+      "declaredPath": "/scores/replay",
+      "prefix": "/api/research/analytics"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/analytics/nav-history/drawdown",
+      "source": "app/research_web/analytics_routes.py",
+      "declaredPath": "/nav-history/drawdown",
+      "prefix": "/api/research/analytics"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/analytics/trials/audit",
+      "source": "app/research_web/analytics_routes.py",
+      "declaredPath": "/trials/audit",
+      "prefix": "/api/research/analytics"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/analytics/roe/trace",
+      "source": "app/research_web/analytics_routes.py",
+      "declaredPath": "/roe/trace",
+      "prefix": "/api/research/analytics"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/delivery-center/notifications/summary",
+      "source": "app/research_web/delivery_center.py",
+      "declaredPath": "/notifications/summary",
+      "prefix": "/api/research/delivery-center"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/delivery-center/tracking/status",
+      "source": "app/research_web/delivery_center.py",
+      "declaredPath": "/tracking/status",
+      "prefix": "/api/research/delivery-center"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/deliveries/presend-verify",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/deliveries/presend-verify",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/deliveries/tracking",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/deliveries/tracking",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/deliveries/correction-plan",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/deliveries/correction-plan",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/deliveries/notifications/summary",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/deliveries/notifications/summary",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/team-handoff/projects/{team_id}/{project_id}/checklist",
+      "source": "app/research_web/multiuser/team_handoff_routes.py",
+      "declaredPath": "/projects/{team_id}/{project_id}/checklist",
+      "prefix": "/api/server/team-handoff"
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/team-handoff/projects/{team_id}/{project_id}/inventory",
+      "source": "app/research_web/multiuser/team_handoff_routes.py",
+      "declaredPath": "/projects/{team_id}/{project_id}/inventory",
+      "prefix": "/api/server/team-handoff"
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/team-handoff/projects/{team_id}/{project_id}/pending",
+      "source": "app/research_web/multiuser/team_handoff_routes.py",
+      "declaredPath": "/projects/{team_id}/{project_id}/pending",
+      "prefix": "/api/server/team-handoff"
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/team-handoff/projects/{team_id}/{project_id}/items/{kind}/{object_id}/offer",
+      "source": "app/research_web/multiuser/team_handoff_routes.py",
+      "declaredPath": "/projects/{team_id}/{project_id}/items/{kind}/{object_id}/offer",
+      "prefix": "/api/server/team-handoff"
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/team-handoff/projects/{team_id}/{project_id}/items/{kind}/{object_id}/accept",
+      "source": "app/research_web/multiuser/team_handoff_routes.py",
+      "declaredPath": "/projects/{team_id}/{project_id}/items/{kind}/{object_id}/accept",
+      "prefix": "/api/server/team-handoff"
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/team-handoff/projects/{team_id}/{project_id}/items/{kind}/{object_id}/decline",
+      "source": "app/research_web/multiuser/team_handoff_routes.py",
+      "declaredPath": "/projects/{team_id}/{project_id}/items/{kind}/{object_id}/decline",
+      "prefix": "/api/server/team-handoff"
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/team-handoff/projects/{team_id}/{project_id}/items/{kind}/{object_id}/assignment",
+      "source": "app/research_web/multiuser/team_handoff_routes.py",
+      "declaredPath": "/projects/{team_id}/{project_id}/items/{kind}/{object_id}/assignment",
+      "prefix": "/api/server/team-handoff"
     }
   ],
   "visualReview": "docs/architecture/research-web/visual-review.json",

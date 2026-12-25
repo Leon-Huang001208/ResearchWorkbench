@@ -44,7 +44,8 @@ import httpx
 
 from core.observability import get_logger
 
-from .. import pit_lake, tenant_policy
+from .. import tenant_policy
+from ..datahub import pit_facade
 from ..datahub.external_sources import EXTERNAL_SOURCES
 from ..model_credentials import execute as execute_model_credential
 from ..model_credentials import resolve_runtime_credential_context
@@ -1068,8 +1069,8 @@ def _sqlite_table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
 def _load_dim_asset_names(*, db_path: Path | None = None) -> dict[str, str]:
     """Read ``symbol -> name`` map read-only from WorkDisk PIT lake ``dim_assets`` (mtime-cached)."""
     try:
-        resolved = db_path if db_path is not None else (pit_lake.select_root() / pit_lake.DB)
-    except (pit_lake.LakeDenied, OSError):
+        resolved = db_path if db_path is not None else (pit_facade.select_root() / pit_facade.DB)
+    except (pit_facade.LakeDenied, OSError):
         return {}
     if not resolved.is_file():
         return {}
@@ -1081,8 +1082,8 @@ def _load_dim_asset_names(*, db_path: Path | None = None) -> dict[str, str]:
     if cached is not None and cached[0] == mtime_ns:
         return cached[1]
     try:
-        conn = pit_lake.open_readonly(resolved)
-    except (pit_lake.LakeDenied, sqlite3.Error, OSError):
+        conn = pit_facade.open_readonly(resolved)
+    except (pit_facade.LakeDenied, sqlite3.Error, OSError):
         return {}
     try:
         if not _sqlite_table_exists(conn, "dim_assets"):
@@ -1109,14 +1110,14 @@ def _load_dim_asset_names(*, db_path: Path | None = None) -> dict[str, str]:
 def _load_active_holdings(*, db_path: Path | None = None) -> list[dict[str, str]]:
     """Read active (OPEN) holdings read-only from WorkDisk PIT lake ``trade_decision_journal``."""
     try:
-        resolved = db_path if db_path is not None else (pit_lake.select_root() / pit_lake.DB)
-    except (pit_lake.LakeDenied, OSError):
+        resolved = db_path if db_path is not None else (pit_facade.select_root() / pit_facade.DB)
+    except (pit_facade.LakeDenied, OSError):
         return []
     if not resolved.is_file():
         return []
     try:
-        conn = pit_lake.open_readonly(resolved)
-    except (pit_lake.LakeDenied, sqlite3.Error, OSError):
+        conn = pit_facade.open_readonly(resolved)
+    except (pit_facade.LakeDenied, sqlite3.Error, OSError):
         return []
     try:
         if not _sqlite_table_exists(conn, "trade_decision_journal"):

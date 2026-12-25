@@ -19,24 +19,24 @@ from typing import Any
 
 from core.observability import get_logger
 
-from .. import pit_lake
+from ..datahub import pit_facade
 
 log = get_logger(__name__)
 
-DEFAULT_PIT_LAKE_ROOT = pit_lake.DEFAULT_ROOT
+DEFAULT_PIT_LAKE_ROOT = pit_facade.DEFAULT_ROOT
 _SYMBOL_RE = re.compile(r"^[0-9A-Za-z._-]{2,20}$")
 _ST_NAME_PREFIX_RE = re.compile(r"^(?:\*?S?ST|退市)", re.IGNORECASE)
 
 
 def resolve_lake_root() -> Path:
-    return pit_lake.select_root()
+    return pit_facade.select_root()
 
 
 def _open_ro(db_path: Path) -> sqlite3.Connection | None:
-    pit_lake.check_private_path(db_path)
+    pit_facade.check_private_path(db_path)
     if not db_path.is_file():
         return None
-    return pit_lake.open_readonly(db_path)
+    return pit_facade.open_readonly(db_path)
 
 
 def _lake_unavailable(detail: str = "pit_lake_not_found") -> dict[str, Any]:
@@ -48,7 +48,7 @@ def _lake_read(func):
     def read(*args, **kwargs):
         try:
             return func(*args, **kwargs)
-        except pit_lake.LakeDenied:
+        except pit_facade.LakeDenied:
             log.warning("pit_lake_denied")
             return _lake_unavailable("pit_lake_forbidden")
         except (sqlite3.Error, OSError) as exc:
@@ -182,7 +182,7 @@ def pit_allocate() -> dict[str, Any]:
     receipt_path = root / "runs" / "latest_pipeline_receipt.json"
     decay = None
     tiers_summary = None
-    if pit_lake.private_home() is None and receipt_path.exists():
+    if pit_facade.private_home() is None and receipt_path.exists():
         try:
             rec = json.loads(receipt_path.read_text(encoding="utf-8"))
             if not isinstance(rec, dict):

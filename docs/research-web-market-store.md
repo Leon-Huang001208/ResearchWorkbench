@@ -310,3 +310,4 @@ FinGPT 隔离验收拒绝未核价的新查询，已冻结的市场资料仍可�
 <!-- sync-note 2026-12-07: 连接器 63 工具文档与在线调试、69 个公开内置技能（含 6 产业 Agent 专属技能）、Inbound MCP 只读技能发现（list_skills/get_skill_guide）、工具路由优先级与进程内最近调用遥测、Harness 多视角组合、设置中心「历史归档」（#/settings/legacy）及自选分组管理接口已同步核对。 -->
 
 - 2026-12-19：本地主仓统一收口至 WorkDisk PIT 研究湖（`a_share_research_lake`）；`MarketStore` 契约与既有测试保持不变。
+- 2026-12-25：`datahub/warehouse.py`（`WarehouseBridge`）与 `datahub/research_warehouse.py`（`ResearchWarehouse`）接入 `datahub/recorded_facts.py`，仓库读命中结果自动附带 `metadata["recorded_facts"]` 修订版本与血缘，并提供单期授权读取入口 `read_recorded_facts`。

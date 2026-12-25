@@ -967,6 +967,22 @@ class ResearchWarehouse:
                 )
             return tuple(anchored)
 
+    def read_recorded_facts(
+        self,
+        query,
+        source,
+        digest,
+        *,
+        period: date | None = None,
+        as_of: datetime | None = None,
+    ):
+        """Read authoritative single-period recorded facts from the enabled personal warehouse."""
+        with self._lock:
+            bridge = self._bridge(query, source, digest)
+            if bridge is None:
+                return None
+            return bridge.read_recorded_facts(query, source, digest, period=period, as_of=as_of)
+
     def ingest(self, query, source, digest, result):
         with self._lock:
             bridge = self._bridge(query, source, digest)

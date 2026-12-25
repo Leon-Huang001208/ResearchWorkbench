@@ -4,7 +4,9 @@
 
 `GET` 和 `PUT /api/research/projects/{project_id}/plan?mode=claw` 分别恢复和保存长期项目计划，模式也可取 `fingpt`。首次写入提供 `revision=0`、`goal` 和 `owner`。`GET /api/server/system/retention` 仅向管理员返回汇总，未配置清单时仅复用当前账号有效的配额用量估计，清单与候选容量为 null，缺少估计时返回 503。知识库冻结回执不含当前研究摘录，读取证据与下载原件分别复核授权。
 
-`GET /api/research/analytics/metrics` 按 category、subject、scenario 交集筛选。评分试算对目录内指标核实版本和单位。`/api/research/strategy-experiments` 提供草稿、正式实验、重放、修订、核验和对比。`/api/research/report-runs/handoffs` 在可信身份下接收实验预览与幂等草稿。详见[来源核验](../../research-web-report-handoff.md)。
+`GET /api/research/analytics/metrics` 按 category、subject、scenario 交集筛选；`GET /api/research/analytics/metrics/{metric_id}?version=...` 按精确版本查询内置契约。`analytics_routes.py` 另暴露 `/api/research/analytics/{splits,compare,series-changes,factors/review,impact,scores/trace,scores/replay,nav-history/drawdown,trials/audit,roe/trace}`，全部写接口须携带 `X-Research-User-Action: ?1` 且不超过 64 KiB。`/api/research/strategy-experiments` 与 `/api/research/strategy-validation` 统一经 `strategy_experiment_access` 复核可信租户主体与撤权状态。`/api/research/report-runs/handoffs` 在可信身份下接收实验预览与幂等草稿。详见[来源核验](../../research-web-report-handoff.md)。
+
+交付中心与报告运行新增 `POST /api/research/delivery-center/{notifications/summary,tracking/status}` 及 `POST /api/research/report-runs/{run_id}/deliveries/{presend-verify,tracking,correction-plan,notifications/summary}`，仅执行发送前 PDF 完整性校验、回执追踪建议、更正影响计划与通知聚合投影，均保持 `dispatched=false` 不触发外发。独立网关新增 `/api/server/team-handoff/projects/{team_id}/{project_id}/{checklist,inventory,pending}` 及单项 `{offer,accept,decline,assignment}` 接口，严格执行团队 RBAC 与私人笔记隔离。DataHub `WarehouseBridge` / `ResearchWarehouse` 读路径接入 `recorded_facts`，在结果元数据 `recorded_facts` 中附带权威修订血缘与版本信息。
 
 主租户经内部 `POST /api/server/internal/report-handoff/check` 认领单次请求并复核原会话，仅允许携带当前实例密钥的本机回环请求。实验交接要求独立的观察池执行 ID 及服务端权威核验。缺少核验返回 403，另存新稿也必须提交稳定请求键。
 
@@ -1341,6 +1343,10 @@ F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时�
 
 ## 团队项目交接
 
-团队交接提供内部 `inventory`、`decide` 和 `read_assignment` 方法，不新增 HTTP 路由。决定须携带当前修订号，竞争领取时旧修订返回 409。
+团队交接由 `multiuser/team_handoff_routes.py` 挂载于独立网关 `/api/server/team-handoff/*`（`POST /projects/{team_id}/{project_id}/checklist`、`GET /projects/{team_id}/{project_id}/{inventory,pending}`、`POST /projects/{team_id}/{project_id}/items/{kind}/{object_id}/{offer,accept,decline}` 与 `GET .../assignment`），内部复用 `TeamHandoff` 的 `inventory`、`decide` 与 `read_assignment`。仅团队管理员或项目负责人可发起清单与指派，自动剔除私人笔记；决定须携带当前修订号，竞争领取时旧修订返回 409。
+
+## 内部取数门面收口（2026-12-25）
+
+`POST /api/research/internal/data/business-query` 不再在路由层直接拼接原始 `BusinessQuery`：`OwnedLatestClsNews` 经 `DataHub.execute_owned_latest_cls_news` 按注册工具 `get_financial_news` 编译并记录遥测，`InternalBusinessQuery` 经 `DataHub.execute_internal_business_query` 校验 DataHub 已注册能力目录并解析规范工具名（未注册能力返回 422），未新增或变更公开 HTTP 路由。
 
 > **2026-12-25 V3-M1 去内置化**：下线 `/static/qa-dist/*` 路由，`/api/research/runtime` 报告 `execution_engine="external_harness"`，`/api/research/sessions/search` 返回 `source="research_web"`（仅检索当前账号活跃外置 Harness 会话），`hot_service.py` 对已下线本地 `services/hot/` 返回 `503 hot_local_runtime_removed`。

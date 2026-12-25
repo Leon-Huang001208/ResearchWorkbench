@@ -3381,6 +3381,90 @@ Functions:
   - Accept only the exact window of authorized, previously selected consolidated revisions.
 
 
+## `app/research_web/analytics_routes.py`
+
+Module docstring:
+> Production HTTP routes for unified Analytics computation & audit modules (R22 / R22.5).
+
+Imports:
+- `__future__`
+- `analytics_catalog`
+- `analytics_comparison`
+- `analytics_history`
+- `analytics_impact`
+- `analytics_navhistory`
+- `analytics_revisions`
+- `analytics_roe`
+- `analytics_score_replay`
+- `analytics_scores`
+- `analytics_splits`
+- `analytics_trials`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `decimal`
+- `fastapi`
+- `fastapi.responses`
+- `pydantic`
+- `typing`
+
+Classes:
+- `_StrictModel`
+- `SampleRowInput`
+- `SplitExperimentRequest`
+- `ObservationInput`
+- `SourceKeyInput`
+- `SelectedValueInput`
+- `_BoundSelectedValue`
+- `CompareValuesRequest`
+- `SeriesChangesRequest`
+- `FactorDefinitionInput`
+- `FactorPairInput`
+- `FactorReviewRequest`
+- `CalculationContextInput`
+- `CalculationKeyInput`
+- `DependencyNodeInput`
+- `DependencyEdgeInput`
+- `RevisionImpactRequest`
+- `ScoreTraceRequest`
+- `ScoreReplayRequest`
+- `NavDrawdownRequest`
+- `TrialRecordInput`
+- `TrialAuditRequest`
+- `FilingAmountInput`
+- `RoeTraceRequest`
+
+Functions:
+- `_error`
+- `_decimal`
+- `get_metric_version`
+  - 按精确版本号查询已注册内置指标契约，绝不隐式推断最新版本。
+- `split_experiment_endpoint`
+  - 按信号与真实结果可得时钟切分训练/验证/留出样本，拒绝未来信息泄漏。
+- `_to_selected_value`
+- `compare_values_endpoint`
+  - 在统一作用域下对照两条已授权观测值的口径与精确差值（right - left）。
+- `series_changes_endpoint`
+  - 按调用顺序检测同一标的指标时间序列上的来源、定义、单位或公式版本变化。
+- `review_factor_endpoint`
+  - 在统一信号与评估时点下检验单期截面因子 IC / Rank IC / 暴露相关性。
+- `_to_context`
+- `_to_dependency`
+- `_serialize_key`
+- `revision_impact_endpoint`
+  - 基于显式指标依赖有向无环图规划数据修订后的最小重算拓扑顺序（只规划不落盘）。
+- `trace_score_endpoint`
+  - 冻结指定评分方法与输入观测，返回可独立验签重放的 ScoreTrace。
+- `replay_score_endpoint`
+  - 在显式授权作用域下校验摘要与实现版本，并确定性重放冻结评分。
+- `historical_drawdown_endpoint`
+  - 按系统可得时钟筛选历史净值版本并生成可重放最大回撤追踪记录。
+- `audit_trials_endpoint`
+  - 对照冻结试验族清单核对所有已记录试验，显式暴露遗漏、计划外尝试与留出集复用。
+- `trace_roe_endpoint`
+  - 在已选合并报表修订窗口上运行滚动归母 TTM ROE 计算并返回可重放指纹。
+
+
 ## `app/research_web/analytics_score_replay.py`
 
 Module docstring:
@@ -4551,6 +4635,7 @@ Imports:
 - `calendar_sources`
 - `copy`
 - `core.observability`
+- `datahub`
 - `datetime`
 - `discovery.sources`
 - `json`
@@ -4625,7 +4710,6 @@ Imports:
 - `typing`
 - `urllib.error`
 - `urllib.parse`
-- `urllib.request`
 - `uuid`
 
 Classes:
@@ -5457,7 +5541,7 @@ Imports:
 
 Classes:
 - `DataHub`
-  - methods: __init__, _storage, authenticate, _latest_probes, admission_catalog, catalog, _connection_refs, _account_ref, _record_execution_health, _latest_execution_health, _check_execution_budget, _fetch_with_execution_health, connection_center, directory_fingerprint, asset_directory, _asset_directory, source_configuration_digest, catalog_capability, catalog_source, _probe_source_descriptor, start_probe, _start_probe, _probe, add_probe_listener, _notify_probe_listeners, _mark_probe_terminal, _prune_probes_locked, probe, run_probe, restore_probe_statuses, detail, summaries, copy_for_upgrade, copy_selected, list, rows, short, _local_authorization_query, _authorize_query, _can_plan_wind_gaps, _warehouse_read, _local_store_read, _stitch_local_gaps, _execute_business, _record_tool_telemetry, get_tool_telemetry, execute_tool, query_system, _is_preopen_empty_market_quotes, _is_preopen_empty_sector_flows, _read_snapshot_rows, _last_valid_session_path, _save_last_valid_market_session, _load_last_valid_market_session, _market_history_authorized, _apply_market_preopen_session_policy, _fallback_previous_market_snapshot, _cached_system_index_snapshot, query, _wait_query, collect_report_weekly, _report_weekly_run_context, register_report_weekly_inputs, _query, cancel, close
+  - methods: __init__, _storage, authenticate, _latest_probes, admission_catalog, catalog, _connection_refs, _account_ref, _record_execution_health, _latest_execution_health, _check_execution_budget, _fetch_with_execution_health, connection_center, directory_fingerprint, asset_directory, _asset_directory, source_configuration_digest, catalog_capability, catalog_source, _probe_source_descriptor, start_probe, _start_probe, _probe, add_probe_listener, _notify_probe_listeners, _mark_probe_terminal, _prune_probes_locked, probe, run_probe, restore_probe_statuses, detail, summaries, copy_for_upgrade, copy_selected, list, rows, short, _local_authorization_query, _authorize_query, _can_plan_wind_gaps, _warehouse_read, _local_store_read, _stitch_local_gaps, _execute_business, _record_tool_telemetry, get_tool_telemetry, execute_tool, execute_owned_latest_cls_news, execute_internal_business_query, execute_registered_feed, query_system, _is_preopen_empty_market_quotes, _is_preopen_empty_sector_flows, _read_snapshot_rows, _last_valid_session_path, _save_last_valid_market_session, _load_last_valid_market_session, _market_history_authorized, _apply_market_preopen_session_policy, _fallback_previous_market_snapshot, _cached_system_index_snapshot, query, _wait_query, collect_report_weekly, _report_weekly_run_context, register_report_weekly_inputs, _query, cancel, close
 
 Functions:
 - `summarize_large_result`
@@ -6266,6 +6350,44 @@ Functions:
   - Dispatch before generic GJ fetch. All network reads reuse its data_query guards.
 - `hsi_catalog_comparison`
   - Reproduce HK-listed candidate sets. Never promote name matches to live mappings.
+
+
+## `app/research_web/datahub/pit_facade.py`
+
+Module docstring:
+> Formal DataHub read-only PIT lake, external calendar fetch, and legacy query facade.
+
+Imports:
+- `__future__`
+- `contracts`
+- `core.observability`
+- `json`
+- `pathlib`
+- `sqlite3`
+- `typing`
+- `urllib.error`
+- `urllib.parse`
+- `urllib.request`
+
+Functions:
+- `private_home`
+  - Return the manager-owned tenant private home if non-primary tenant isolation is active.
+- `check_private_path`
+  - Validate that `path` respects tenant private-home confinement (no symlinks/escapes).
+- `select_root`
+  - Resolve the active PIT lake root directory through DataHub governance.
+- `resolve_lake_db_path`
+  - Return `(lake_root, sqlite_db_path)` through DataHub governance.
+- `open_readonly`
+  - Open the PIT lake SQLite file strictly in `mode=ro` with audit logging on denial/error.
+- `open_pit_read_connection`
+  - Resolve and open the PIT lake in read-only mode, returning `None` if absent.
+- `fetch_calendar_json`
+  - Fetch bounded public calendar JSON through DataHub with tenant & host allowlist guards.
+- `resolve_registered_tool_for_query`
+  - Map a `BusinessQuery` to its canonical registered DataHub tool name.
+- `build_registered_tool_call_for_recipe`
+  - Convert a report recipe entry into `(tool_name, arguments, overrides)` when representable.
 
 
 ## `app/research_web/datahub/planning.py`
@@ -8118,7 +8240,7 @@ Classes:
 - `WarehouseConfiguration`
   - methods: check_endpoint
 - `ResearchWarehouse`
-  - methods: __init__, _profile, owner, capture_identity, _write, _secret, status, save, _postgres, initialize, disable, _calendar_service, _stored_calendar, _save_calendar, prepare, _bridge, _snapshot_series, read, missing_queries, ingest
+  - methods: __init__, _profile, owner, capture_identity, _write, _secret, status, save, _postgres, initialize, disable, _calendar_service, _stored_calendar, _save_calendar, prepare, _bridge, _snapshot_series, read, missing_queries, read_recorded_facts, ingest
 
 
 ## `app/research_web/datahub/routes.py`
@@ -8476,11 +8598,12 @@ Imports:
 - `market_store.models`
 - `planning`
 - `providers`
+- `recorded_facts`
 
 Classes:
 - `WarehouseBinding`
 - `WarehouseBridge`
-  - methods: __init__, _context, _window, missing_queries, read, ingest
+  - methods: __init__, _context, _window, missing_queries, _recorded_facts_metadata, read_recorded_facts, read, ingest
 
 
 ## `app/research_web/datahub/worker_activity.py`
@@ -8540,12 +8663,21 @@ Imports:
 - `core.observability`
 - `delivery`
 - `fastapi`
+- `fastapi.responses`
 - `hashlib`
 - `pathlib`
+- `pydantic`
+- `report_workflows`
 - `report_workflows.collaboration_acl`
+- `report_workflows.models`
 - `scenario_handoffs`
 - `store`
+- `time`
 - `typing`
+
+Classes:
+- `NotificationSummaryRequest`
+- `TrackingStatusRequest`
 
 Functions:
 - `_report`
@@ -8555,6 +8687,10 @@ Functions:
   - 按当前账号的来源权限检索任务或单件成果，不提供下载地址。
 - `resolve`
   - 回跳前重新核验来源。任务不存在或已撤权时统一返回 404。
+- `summarize_notifications`
+  - 按主题、紧急程度、静默时段与渠道状态聚合通知分组（纯只读投影，绝不执行外发）。
+- `evaluate_tracking_status`
+  - 核验交付范围、审批变更与渠道送达证据，仅返回处置建议，绝不触发实际投递。
 
 
 ## `app/research_web/delivery_validation.py`
@@ -8749,6 +8885,7 @@ Imports:
 - `collections.abc`
 - `core.observability`
 - `dataclasses`
+- `datahub`
 - `datahub.external_sources`
 - `datetime`
 - `email.utils`
@@ -13957,6 +14094,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `core.observability`
+- `datahub`
 - `json`
 - `math`
 - `models`
@@ -14160,6 +14298,7 @@ Imports:
 - `ai_news_routes`
 - `ai_news_service`
 - `aihot_routes`
+- `analytics_routes`
 - `analytics_scores`
 - `api_parameter_docs`
 - `asset_research`
@@ -14186,8 +14325,7 @@ Imports:
 - `event_studies.routes`
 - `event_timeline.routes`
 - `fastapi`
-- `fastapi.exceptions`
-- ... 63 more
+- ... 64 more
 
 Classes:
 - `NewSession`
@@ -14295,6 +14433,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `core.observability`
+- `datahub`
 - `datetime`
 - `fastapi`
 - `math`
@@ -15229,6 +15368,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `core.observability`
+- `datahub`
 - `functools`
 - `json`
 - `pathlib`
@@ -16767,7 +16907,7 @@ Imports:
 - `mcp_facade.config`
 - `origin`
 - `os`
-- ... 23 more
+- ... 24 more
 
 Classes:
 - `StrictBody`
@@ -17300,6 +17440,58 @@ Functions:
 - `_public`
 
 
+## `app/research_web/multiuser/team_handoff_routes.py`
+
+Module docstring:
+> Production RBAC HTTP routes for R33.1 project team handoff checklists & decisions.
+
+Imports:
+- `__future__`
+- `accounts`
+- `contextlib`
+- `core.observability`
+- `fastapi`
+- `fastapi.responses`
+- `json`
+- `pathlib`
+- `pydantic`
+- `sqlite3`
+- `store`
+- `team_handoff`
+- `typing`
+
+Classes:
+- `_StrictModel`
+- `ChecklistItemInput`
+- `CreateChecklistRequest`
+- `OfferItemRequest`
+- `DecisionRequest`
+- `TeamHandoffService`
+  - Server-side project handoff store + RBAC binding wrapping `TeamHandoff`.
+  - methods: __init__, _ensure_dir_schema, _dir_db, _user_or_none, _in_team, _load_items, _can_initiate, _engine_for, create_checklist, inventory, pending, decide, read_assignment
+
+Functions:
+- `_no_store`
+- `_authenticated_user`
+- `configure`
+- `_service`
+- `_store_error_response`
+- `create_handoff_checklist`
+  - 创建或更新团队项目交接清单（仅团队管理员或项目负责人可发起，自动剔除私人笔记）。
+- `get_handoff_inventory`
+  - 查询团队项目全部可见交接项及最新状态，绝不暴露私人材料。
+- `list_pending_handoff_items`
+  - 列出未认领、已拒接或待当前接收人确认的交接事项。
+- `offer_handoff_item`
+  - 将指定团队交接项指派给具备执行权限的接收人。
+- `accept_handoff_item`
+  - 由指定接收人逐项确认接手交接项；无权人员或非指定接收人一律拒绝。
+- `decline_handoff_item`
+  - 由指定接收人拒绝接手交接项，事项明确保留在待分配清单中。
+- `read_handoff_assignment`
+  - 实时核验并返回单项交接归属状态及修订号。
+
+
 ## `app/research_web/multiuser/watchlist_pit.py`
 
 Module docstring:
@@ -17455,6 +17647,7 @@ Imports:
 - `collections.abc`
 - `contextlib`
 - `core.observability`
+- `datahub`
 - `datetime`
 - `errno`
 - `fastapi`
@@ -18002,7 +18195,6 @@ Module docstring:
 Imports:
 - `claw_projects`
 - `core.observability`
-- `importlib`
 - `project_tasks`
 - `pydantic`
 - `store`
@@ -18444,6 +18636,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `asyncio`
+- `contextlib`
 - `copy`
 - `fastapi`
 - `fastapi.responses`
@@ -18470,6 +18663,10 @@ Classes:
 - `ReviewRunRequest`
 - `IndependentFile`
   - Host attests an unrelated origin and current access for this exact account request.
+- `DeliveryPresendVerifyRequest`
+- `DeliveryTrackingRequest`
+- `DeliveryCorrectionPlanRequest`
+- `DeliveryNotificationSummaryRequest`
 
 Functions:
 - `_authorize_handoff_content`
@@ -18604,6 +18801,15 @@ Functions:
 - `report_run_deliveries_preview`
 - `report_run_deliveries_execute`
 - `report_run_deliveries_retry_failed`
+- `_read_staged_pdf`
+- `report_run_deliveries_presend_verify`
+  - 发送前对固定客户 PDF 执行更正窗、字节哈希、定稿绑定与送达状态同步核验（绝不执行实际外发）。
+- `report_run_deliveries_tracking`
+  - 基于本期报告核验交付审批范围、变更项及目标渠道送达证据（只读建议，绝不执行外发）。
+- `report_run_deliveries_correction_plan`
+  - 对比旧版与更正版报告内容及受影响暴露目标，生成补发/撤权处置计划（绝不执行外发）。
+- `report_run_deliveries_notifications_summary`
+  - 投影本期报告相关的通知聚合分组（纯只读摘要，绝不执行外发）。
 - `report_agents_list`
 - `report_agents_save`
 - `report_agents_delete`
@@ -19989,6 +20195,7 @@ Imports:
 - `__future__`
 - `contextlib`
 - `core.observability`
+- `datahub`
 - `fastapi`
 - `hashlib`
 - `importlib.util`
@@ -20214,6 +20421,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `core.observability`
+- `datahub`
 - `datetime`
 - `fastapi`
 - `json`
@@ -23872,7 +24080,7 @@ Functions:
 - `resolve_service_principal`
   - Construct a verified server-side `AuthorizedPrincipal` for in-process callers (e.g. Harness R29.8).
 - `resolve_authorized_principal`
-  - Resolve the verified server-side principal for HTTP requests; never trusts clients.
+  - Resolve the verified server-side principal via `strategy_experiment_access` (fail-closed).
 - `compute_sample_membership_sha256`
   - Compute canonical SHA-256 over sorted frozen sample members.
 - `freeze_watchlist_sample`
@@ -24028,6 +24236,7 @@ Imports:
 - `fastapi`
 - `fastapi.responses`
 - `models`
+- `os`
 - `pydantic`
 - `starlette.concurrency`
 - `storage`
@@ -24039,6 +24248,8 @@ Functions:
 - `receive_slot`
 - `_body`
 - `_failure`
+- `_enforce_strategy_access`
+  - Enforce `strategy_experiment_access` principal checks whenever tenant/principal guards are active.
 - `_operation`
 - `list_records`
 - `import_dataset`
@@ -36036,6 +36247,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `ast`
 - `base64`
 - `documentation_markdown`
 - `html`
@@ -36078,6 +36290,16 @@ Functions:
   - Build docs/manual/datahub-tools-catalog.json from datahub domain and task contracts.
 - `sync_skill_reference_readiness`
   - Sync initial_status and data_readiness into docs/manual/skill-reference.md.
+- `_count_mcp_protocol_tools`
+- `_skill_summary_counts`
+- `_live_skill_entries`
+- `expected_navigation_summaries`
+- `_expected_reference_api_clause`
+- `_expected_doc_version_clauses`
+- `sync_navigation_and_summary_pages`
+  - Synchronize live counts in docs/manual/navigation.json and summary markdown pages.
+- `check`
+  - Verify docs/manual/navigation.json and checked-in SSOT summaries match live code.
 - `sync`
   - Synchronize checked-in SSOT JSON and readiness snapshots from live application code.
 

@@ -77,7 +77,7 @@ async def test_raw_daily_history_uses_the_same_contract_as_mcp(tmp_path, source,
         {"asset": "510300.SH", "asset_type": "etf"},
         {"asset": "830099.BJ"},
         {"asset": "BJ830099"},
-        {"end_date": datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()},
+        {"end_date": "__shanghai_today__"},
     ],
 )
 async def test_non_tool_history_keeps_its_existing_path(tmp_path, changes):
@@ -92,6 +92,14 @@ async def test_non_tool_history_keeps_its_existing_path(tmp_path, changes):
     workspace = AssetWorkspace(
         SimpleNamespace(store=store, datahub=SimpleNamespace(query=query), notify=lambda: None)
     )
+    resolved_changes = {
+        key: (
+            datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat()
+            if key == "end_date" and value == "__shanghai_today__"
+            else value
+        )
+        for key, value in changes.items()
+    }
     arguments = {
         "session_id": sid,
         "asset": "600519.SH",
@@ -101,7 +109,7 @@ async def test_non_tool_history_keeps_its_existing_path(tmp_path, changes):
         "start_date": "2026-09-01",
         "end_date": "2026-09-11",
         "adjustment": "none",
-        **changes,
+        **resolved_changes,
     }
     try:
         await workspace.create_observation(ObservationRequest(**arguments), "legacy-history-path")
