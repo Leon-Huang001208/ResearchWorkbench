@@ -956,8 +956,34 @@ test('V2-M1 FinGPT UI: T3 interleaved timeline, zero .fg-runbar/TurnMetaBar, tra
     assert.ok(milestone);
     assert.match(milestone.textContent, /上下文已压缩/);
 
-    // 2. T3 Code Flat-Row Session Inspector + #212 rules
+    // 2. T3 Code Flat-Row Session Inspector + #212 & #221 rules
     assert.equal(container.querySelector('.fg-space-wide'), null, 'Research Space header must NOT show redundant maximize button');
+    assert.equal(
+      container.querySelector('.context-panel').getAttribute('data-wide'),
+      'false',
+      'ContextPanel must keep data-wide="false" so desktop CSS places 会话概览 in the center session header via --fg-overview-edge, never inside 研究空间 header',
+    );
+    const terminalCss = fs.readFileSync(
+      path.join(ROOT, 'app/research_web/ui_frontend/src/styles/fingpt-terminal.css'),
+      'utf8',
+    );
+    const baseInspectorBlock = terminalCss.match(/#app \.fg-overview\.fg-session-inspector\s*\{([^}]*)\}/);
+    assert.ok(baseInspectorBlock, 'Base .fg-session-inspector CSS rule must exist');
+    assert.doesNotMatch(
+      baseInspectorBlock[1],
+      /\bdisplay\s*:/,
+      'Base .fg-session-inspector rule must NEVER set unconditional display (breaks native [popover]:not(:popover-open))',
+    );
+    assert.match(
+      terminalCss,
+      /#app \.fg-overview\.fg-session-inspector:not\(:popover-open\)\s*\{[^}]*display:\s*none;/,
+      'Closed .fg-session-inspector popover must explicitly stay display: none',
+    );
+    assert.match(
+      terminalCss,
+      /#app \.fg-overview\.fg-session-inspector:popover-open\s*\{[^}]*display:\s*flex;/,
+      'Open .fg-session-inspector popover must use display: flex only on :popover-open',
+    );
     const inspector = container.querySelector('[data-session-inspector="true"]');
     assert.ok(inspector, 'Session Inspector renders in active session');
     assert.equal(inspector.querySelectorAll('[data-overview-tab]').length, 0, 'Zero redundant 4-tab buttons in Session Inspector');

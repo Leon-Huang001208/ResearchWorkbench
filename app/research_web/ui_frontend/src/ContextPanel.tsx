@@ -208,6 +208,7 @@ export function ContextPanel({
     <>
     <aside
       className={`context-panel ${mobileOpen ? 'mobile-open' : ''}`.trim()}
+      data-wide={referenceHost ? 'false' : undefined}
       onKeyDown={event => {
         if ((!choosing && !launcher) || event.ctrlKey || event.altKey || event.metaKey || event.nativeEvent.isComposing) return;
         const match = tabs.find(([id]) => panelTools[id][1] === event.key.toUpperCase());
