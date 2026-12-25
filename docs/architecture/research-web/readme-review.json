@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "FinGPT V3-M2 上线单键「深度研究」两级树状 AlphaEngine 工作流、统一 @ 提及检索接口（GET /api/research/fingpt-harness/mentions）、零依赖行内原子标签输入器（FinGPTRichComposer + FileTypeIcon）与 T3 Code 高辨识度圆形主按钮，放松多底座协同为随时显式可选，同步 CI 分片至 358 与文档中心操作数至 753，并完整合入最新主线 PR #633（P2 R8 DataHub 统一管理中心）与 PR #634（P2 IA 导航收束与个人/设备偏好拆分）。",
-  "reason": "对外入口仍保持 ./setup-web.sh、setup-web.cmd 与 rwb web start/doctor，未新增外部依赖或改变仓库顶层定位，详细说明已在 docs/research-web-ai-qa.md、docs/research-web-ui.md 与 docs/architecture/research-web/04-api.md 同步，README 无需改动。"
+  "summary": "FinGPT V3-M3 补齐 DeepSeek Harness (dsh) 思考档位发现（off/low/high/max，默认 high）与 Cordis --patch YAML 真实透传，重构会话概览为两段极简布局（按需显示完成通知、归档/专题回归左侧历史栏菜单、紧凑总耗时与 Token 缩写），升级对话流与研究空间为平滑「⌄ 滚动到底部」胶囊并增加溢出感知上下边缘渐变淡出，同步 CI 分片至 359。",
+  "reason": "对外入口仍保持 ./setup-web.sh、setup-web.cmd 与 rwb web start/doctor，未新增外部依赖、HTTP 路由或改变仓库顶层定位，详细说明已在 docs/research-web-ai-qa.md 与 docs/research-web-ui.md 同步，README 无需改动。"
 }
