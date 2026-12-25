@@ -1,5 +1,7 @@
 """Delete exclusive old chats while preserving financial and shared artifacts."""
 
+from test_api import isolated_keyring  # noqa: F401
+
 from app.research_web.fingpt_retirement import retire_fingpt_history
 from app.research_web.store import Store
 

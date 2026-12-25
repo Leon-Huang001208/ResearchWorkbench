@@ -8,6 +8,7 @@ from types import MethodType, SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from test_api import isolated_keyring  # noqa: F401
 
 from app.research_web.client import ExternalHarnessRuntimeClient, RuntimeFailure
 from app.research_web.fingpt_harness.events import SessionLedgerStore

@@ -1332,7 +1332,10 @@ class WebServiceManager:
         self,
         process: ManagedProcess,
         probe: ServiceProbe,
+        *,
+        clear_runtime_auth: bool = False,
     ) -> None:
+        del clear_runtime_auth
         self._assert_foreign_observation()
         if probe.state == "missing":
             return
@@ -2689,6 +2692,11 @@ class WebServiceManager:
                 public_running = True
         return has_datahub_task or public_running
 
+    def _active_research_read_only(self, probe: ServiceProbe) -> list[str]:
+        """Built-in DSH runtime has been removed; no built-in runtime sessions exist."""
+        del probe
+        return []
+
     def _web_research_active_read_only(self, probe: ServiceProbe) -> bool:
         index_path = self.data_root / "index.json"
         try:
@@ -2965,7 +2973,11 @@ class WebServiceManager:
             "office_auto_verification": office_auto,
             "weekly_report": self._weekly_report_diagnostic(),
             "ai_news": self._ai_news_diagnostic(),
-            "external_harnesses": self._external_harnesses_diagnostic(),
+            "external_harnesses": (
+                self._external_harnesses_diagnostic()
+                if hasattr(self, "_external_harnesses_diagnostic")
+                else {"status": "not_checked", "ready_count": 0, "ready_providers": []}
+            ),
             "shell_frontend": shell_assets_diagnostic(self.project_root / "app/research_web"),
             "research_warehouse": warehouse_diagnostic(self.data_root),
             "event_research": event_diagnostic(self.data_root),

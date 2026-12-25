@@ -1748,19 +1748,39 @@ def test_start_rollback_targets_only_process_spawned_by_this_invocation(manager,
         ),
     }
     rolled_back: list[tuple[str, int]] = []
+    live_pids: set[int] = set()
+    real_probe_process = service_manager_module.probe_process
     monkeypatch.setattr(manager, "_installation_diagnosis", lambda: {"ok": True, "issues": []})
     monkeypatch.setattr(manager, "_probe_service", lambda process: probes[process.role])
-    monkeypatch.setattr(manager, "_spawn", lambda _process: 303)
+
+    def fake_spawn(_process):
+        live_pids.add(303)
+        return 303
+
+    monkeypatch.setattr(manager, "_spawn", fake_spawn)
+    monkeypatch.setattr(
+        service_manager_module,
+        "probe_process",
+        lambda pid: (
+            (
+                ProcessFact("alive", None, None)
+                if pid in live_pids
+                else ProcessFact("missing", None, None)
+            )
+            if pid == 303
+            else real_probe_process(pid)
+        ),
+    )
 
     def wait_for_ready(process, pid, *, timeout):
         raise ServiceManagerError("web timeout", code="web_health_timeout", role="web")
 
+    def rollback_spawned(process, pid):
+        rolled_back.append((process.role, pid))
+        live_pids.discard(pid)
+
     monkeypatch.setattr(manager, "_wait_for_ready", wait_for_ready)
-    monkeypatch.setattr(
-        manager,
-        "_rollback_spawned",
-        lambda process, pid: rolled_back.append((process.role, pid)),
-    )
+    monkeypatch.setattr(manager, "_rollback_spawned", rollback_spawned)
 
     with pytest.raises(ServiceManagerError) as captured:
         manager.start(open_browser=False)

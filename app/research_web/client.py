@@ -44,6 +44,12 @@ class ExternalExecutionClient:
     async def close(self):
         return None
 
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc):
+        await self.close()
+
 
 class ExternalHarnessRuntimeClient:
     """Local primary host client backed exclusively by external harnesses (no built-in 3081 DSH)."""
@@ -96,3 +102,9 @@ class ExternalHarnessRuntimeClient:
 
     async def close(self):
         return None
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc):
+        await self.close()
