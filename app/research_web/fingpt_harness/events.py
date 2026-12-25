@@ -1996,6 +1996,7 @@ def project_session_detail(
     ai_note_groups: list[dict[str, Any]] | None = None,
     organization: dict[str, Any] | None = None,
     mounted_capabilities: dict[str, Any] | None = None,
+    has_configured_delivery_channels: bool = False,
 ) -> dict[str, Any]:
     """Project the unified SessionDetail JSON contract across M1-M3 + V2-M1 timeline & capabilities."""
     status = "running" if active_turn_id else (row.get("status") or "idle")
@@ -2207,6 +2208,7 @@ def project_session_detail(
         "ai_note_groups": resolved_ai_note_groups,
         "notify_on_complete": resolved_notify_on_complete,
         "notify_channel_ids": resolved_notify_channels,
+        "has_configured_delivery_channels": bool(has_configured_delivery_channels),
         "organization": resolved_org,
         "mounted_capabilities": resolved_caps,
         "quality_summary": compute_quality_summary(ledger, workspace_files),
