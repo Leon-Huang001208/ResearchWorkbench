@@ -287,6 +287,27 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
     "app/research_web/multiuser/watchlist_pit.py": (
         "tests/research_web/test_watchlist_pit.py",
         "tests/research_web/test_team_watchlists_and_groups.py",
+        "tests/research_web/test_p1_production_e2e_journeys.py",
+    ),
+    "app/research_web/host_wiring.py": (
+        "tests/research_web/test_automation_handoff.py",
+        "tests/research_web/test_automation_service.py",
+        "tests/research_web/test_datahub_daily_host.py",
+        "tests/research_web/test_multiuser_gateway.py",
+        "tests/research_web/test_report_phase3_automation_delivery.py",
+        "tests/research_web/test_p1_production_e2e_journeys.py",
+    ),
+    "app/research_web/multiuser/team_handoff_routes.py": (
+        "tests/research_web/test_multiuser_security.py",
+        "tests/research_web/test_p1_production_e2e_journeys.py",
+    ),
+    "app/research_web/analytics_routes.py": (
+        "tests/research_web/test_event_api.py",
+        "tests/research_web/test_p1_production_e2e_journeys.py",
+    ),
+    "app/research_web/delivery_center.py": (
+        "tests/research_web/test_delivery_center.py",
+        "tests/research_web/test_p1_production_e2e_journeys.py",
     ),
     "app/research_web/strategy_experiments.py": (
         "tests/research_web/test_strategy_workspace_v2.py",
@@ -484,6 +505,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_research_warehouse_management.py",
             "test_spdr_warehouse_integration.py",
             "test_wgc_warehouse_integration.py",
+            "test_p1_production_e2e_journeys.py",
         ),
     ),
     (
@@ -507,6 +529,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_report_phase3_automation_delivery.py",
             "test_v3_pit_cockpit_ui.py",
             "test_windows_fcntl_compat.py",
+            "test_p1_production_e2e_journeys.py",
         ),
     ),
     (
@@ -573,6 +596,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_model_provider_upgrade.py",
             "test_trial_retirement.py",
             "test_weknora_report_citations.py",
+            "test_p1_production_e2e_journeys.py",
         ),
     ),
     (
@@ -622,6 +646,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_resident_deploy.py",
             "test_store.py",
             "test_trial_retirement.py",
+            "test_p1_production_e2e_journeys.py",
         ),
     ),
     (
