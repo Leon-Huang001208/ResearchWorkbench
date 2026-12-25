@@ -264,6 +264,210 @@ def project_ai_notes(
     return notes
 
 
+_TODO_HEADING_RE = re.compile(r"^#{1,4}\s+(.+?)\s*$")
+_TODO_ITEM_RE = re.compile(r"^(\s*)[-*+]\s+\[([ xX])\]\s+(.+?)\s*$")
+_FIRST_H1_RE = re.compile(r"^#{1,2}\s+(.+?)\s*$", re.MULTILINE)
+_TOKEN_SPLIT_RE = re.compile(r"[^\w\u4e00-\u9fff]+")
+
+
+def parse_todo_markdown(content: str, *, path: str = "artifacts/todo.md") -> dict[str, Any]:
+    """Parse Markdown checkbox tasks from todo.md into structured todo_progress."""
+    current_group = "研究任务"
+    items: list[dict[str, Any]] = []
+    for raw_line in str(content or "").splitlines():
+        heading_match = _TODO_HEADING_RE.match(raw_line.strip())
+        if heading_match:
+            heading_text = heading_match.group(1).strip(" #*")
+            if heading_text:
+                current_group = heading_text[:120]
+            continue
+        item_match = _TODO_ITEM_RE.match(raw_line)
+        if not item_match:
+            continue
+        indent = len(item_match.group(1).replace("\t", "  "))
+        level = min(3, indent // 2)
+        checked = item_match.group(2).lower() == "x"
+        text = item_match.group(3).strip()[:300]
+        if not text:
+            continue
+        items.append(
+            {
+                "id": f"todo-{len(items) + 1}",
+                "text": text,
+                "checked": checked,
+                "level": level,
+                "group": current_group,
+            }
+        )
+        if len(items) >= 200:
+            break
+
+    completed = sum(1 for item in items if item["checked"])
+    return {
+        "path": path,
+        "total": len(items),
+        "completed": completed,
+        "items": items,
+    }
+
+
+def parse_workspace_todo(
+    workspace: Any,
+    *,
+    all_files: list[dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Locate artifacts/todo.md (or root todo.md) in the session workspace and parse checklist progress."""
+    if workspace is None:
+        return None
+    candidates: list[str] = []
+    if all_files is not None:
+        by_lower = {
+            str(f.get("path") or "").lower(): str(f.get("path") or "")
+            for f in all_files
+            if isinstance(f, dict) and f.get("path")
+        }
+        for preferred in ("artifacts/todo.md", "todo.md"):
+            if preferred in by_lower:
+                candidates.append(by_lower[preferred])
+    else:
+        candidates = ["artifacts/todo.md", "todo.md"]
+
+    for rel in candidates:
+        try:
+            target = workspace.resolve_safe_path(rel, must_exist=True)
+            raw = target.read_bytes()[:MAX_AI_NOTE_FILE_BYTES]
+            text = raw.decode("utf-8", errors="replace")
+            return parse_todo_markdown(text, path=rel)
+        except (HarnessRuntimeError, OSError):
+            continue
+    return None
+
+
+def _note_keywords(text: str) -> set[str]:
+    cleaned = str(text or "").lower()
+    raw_tokens = [tok for tok in _TOKEN_SPLIT_RE.split(cleaned) if len(tok) >= 2]
+    tokens: set[str] = set(raw_tokens)
+    for tok in raw_tokens:
+        # Include 2-char CJK bi-grams so Chinese topic titles match filenames/headings reliably.
+        cjk = "".join(ch for ch in tok if "\u4e00" <= ch <= "\u9fff")
+        for idx in range(max(0, len(cjk) - 1)):
+            tokens.add(cjk[idx : idx + 2])
+    return tokens
+
+
+def _extract_markdown_title(workspace: Any, rel: str, fallback_name: str) -> str:
+    try:
+        target = workspace.resolve_safe_path(rel, must_exist=True)
+        raw = target.read_bytes()[:4096]
+        text = raw.decode("utf-8", errors="replace")
+        m = _FIRST_H1_RE.search(text)
+        if m:
+            title = m.group(1).strip(" #*")
+            if title:
+                return title[:120]
+    except (HarnessRuntimeError, OSError):
+        pass
+    return fallback_name
+
+
+def project_ai_note_groups(
+    ledger: dict[str, Any],
+    workspace: Any = None,
+    *,
+    artifact_files: list[dict[str, Any]] | None = None,
+    todo_progress: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Group workspace .md process notes and todo.md items into subtask-aligned collapsible groups."""
+    groups: list[dict[str, Any]] = []
+    group_by_title: dict[str, dict[str, Any]] = {}
+
+    def _ensure_group(title: str) -> dict[str, Any]:
+        clean = str(title or "专题过程笔记").strip()[:120] or "专题过程笔记"
+        existing = group_by_title.get(clean)
+        if existing is not None:
+            return existing
+        entry: dict[str, Any] = {
+            "id": f"group-{len(groups) + 1}",
+            "title": clean,
+            "todo_items": [],
+            "notes": [],
+        }
+        groups.append(entry)
+        group_by_title[clean] = entry
+        return entry
+
+    if isinstance(todo_progress, dict) and isinstance(todo_progress.get("items"), list):
+        for item in todo_progress["items"]:
+            if not isinstance(item, dict):
+                continue
+            grp = _ensure_group(str(item.get("group") or "研究任务"))
+            grp["todo_items"].append(copy.deepcopy(item))
+
+    if not groups:
+        for plan_item in ledger.get("plan", []):
+            if isinstance(plan_item, dict) and str(plan_item.get("title") or "").strip():
+                _ensure_group(str(plan_item["title"]))
+
+    resolved_artifacts: list[dict[str, Any]] = []
+    if artifact_files is not None:
+        resolved_artifacts = [f for f in artifact_files if isinstance(f, dict)]
+    elif workspace is not None and callable(getattr(workspace, "list_artifact_files", None)):
+        resolved_artifacts = workspace.list_artifact_files()
+
+    md_files = [
+        item
+        for item in resolved_artifacts
+        if str(item.get("path") or "").lower().endswith((".md", ".markdown"))
+    ][:MAX_AI_NOTES_COUNT]
+
+    group_tokens = [
+        (
+            grp,
+            _note_keywords(
+                grp["title"] + " " + " ".join(str(ti.get("text") or "") for ti in grp["todo_items"])
+            ),
+        )
+        for grp in groups
+    ]
+
+    for item in md_files:
+        rel = str(item.get("path") or "")
+        name = str(item.get("name") or Path(rel).name)
+        note_title = (
+            _extract_markdown_title(workspace, rel, name) if workspace is not None else name
+        )
+        note_entry = {
+            "path": rel,
+            "name": name,
+            "title": note_title,
+            "preview_url": str(item.get("preview_url") or ""),
+            "size_bytes": max(0, int(item.get("size_bytes") or 0)),
+        }
+
+        if name.lower() == "todo.md":
+            target_grp = groups[0] if groups else _ensure_group("研究计划与进度")
+            target_grp["notes"].insert(0, note_entry)
+            continue
+
+        file_kw = _note_keywords(f"{Path(name).stem} {note_title}")
+        best_grp: dict[str, Any] | None = None
+        best_score = 0
+        for grp, g_kw in group_tokens:
+            overlap = len(file_kw & g_kw)
+            if overlap > best_score:
+                best_score = overlap
+                best_grp = grp
+
+        if best_grp is not None and best_score > 0:
+            best_grp["notes"].append(note_entry)
+        else:
+            fallback_grp = _ensure_group("专题过程笔记")
+            fallback_grp["notes"].append(note_entry)
+
+    # Drop empty plan-only groups that have neither todo_items nor notes.
+    return [g for g in groups if g["todo_items"] or g["notes"]]
+
+
 def _safe_export_stem(title: str) -> str:
     cleaned = re.sub(r"[^\w\u4e00-\u9fff-]+", "_", str(title or "research_notes")).strip("_")
     return (cleaned[:60] or "research_notes") + "_笔记"

@@ -303,13 +303,16 @@ class SessionWorkspace:
         self,
         all_files: list[dict[str, Any]],
     ) -> dict[str, dict[str, Any]]:
-        """Deterministically link image artifacts to generating artifacts/*.py scripts & referenced data files."""
+        """Deterministically link image and .chart.json artifacts to generating artifacts/*.py scripts & data files."""
         image_items = [
             item
             for item in all_files
             if item.get("category") == "artifacts"
-            and PurePosixPath(str(item.get("path") or "")).suffix.lower()
-            in LINEAGE_IMAGE_EXTENSIONS
+            and (
+                PurePosixPath(str(item.get("path") or "")).suffix.lower()
+                in LINEAGE_IMAGE_EXTENSIONS
+                or str(item.get("path") or "").lower().endswith(".chart.json")
+            )
         ]
         if not image_items:
             return {}
@@ -446,6 +449,27 @@ class SessionWorkspace:
             mime_type=mime,
             modified_at=info.st_mtime,
         )
+        if rel_posix.lower().endswith(".chart.json"):
+            with target.open("rb") as stream:
+                raw = stream.read(max_bytes + 1)
+            truncated = len(raw) > max_bytes
+            text = raw[:max_bytes].decode("utf-8", errors="replace")
+            chart_spec: dict[str, Any] | None = None
+            if not truncated:
+                try:
+                    parsed = json.loads(text)
+                    if isinstance(parsed, dict):
+                        chart_spec = parsed
+                except ValueError:
+                    chart_spec = None
+            return {
+                **base,
+                "kind": "chart",
+                "preview_kind": "chart_json",
+                "chart_spec": chart_spec,
+                "content": text,
+                "truncated": truncated,
+            }
         if ext in TEXT_PREVIEW_EXTENSIONS:
             with target.open("rb") as stream:
                 raw = stream.read(max_bytes + 1)

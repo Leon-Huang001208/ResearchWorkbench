@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json
 import os
 import time
 from collections import deque
@@ -39,9 +40,11 @@ from .events import (
     deduplicate_sources,
     empty_token_usage,
     extract_skill_identity,
+    format_source_query_group,
     format_tool_summary,
     is_meta_discovery_tool,
     merge_token_usage,
+    normalize_focus_selection,
     normalize_harness_display_name,
     normalize_plan_items,
     normalize_reasoning_effort,
@@ -58,7 +61,13 @@ from .mcp_bridge import (
     extract_sources_from_tool_result,
     is_datahub_tool,
 )
-from .notes import SessionNotesStore, export_user_notes, project_ai_notes
+from .notes import (
+    SessionNotesStore,
+    export_user_notes,
+    parse_workspace_todo,
+    project_ai_note_groups,
+    project_ai_notes,
+)
 from .workspace import MAX_UPLOAD_FILES, SessionWorkspace, mode_permission_policy
 
 log = get_logger(__name__)
@@ -231,13 +240,13 @@ def build_mode_instructions(
         "deep": (
             "当前模式：研究模式 (deep)。\n"
             "- 先拆分子问题，核对多口径数据与反例，形成结构化研究报告（核心结论 / 关键证据 / 情景推演 / 主要风险 / 后续观察指标）。\n"
-            "- 允许在会话工作区 `artifacts/` 内编写 Python 验算脚本、数据表（.csv）和可视化图表（.png/.svg）。\n"
+            "- 允许在会话工作区 `artifacts/` 内编写 Python 验算脚本、数据表（.csv）、可视化图表（.png/.svg）或交互式图表规格（`artifacts/*.chart.json`，支持 line/bar/dual_axis/area/scatter 并以 `![标题](artifacts/xxx.chart.json)` 内嵌）。\n"
             "- 如未指定投研技能，可按需通过 `list_skills` / `get_skill_guide` / `read_skill_asset` 调用工作台投研方法与大师视角。"
         ),
         "agent": (
             "当前模式：Agent 模式 (agent)。\n"
-            "- 先输出 3-7 项可验收的 Plan/Todo 清单并随着执行实时更新进度状态。\n"
-            "- 充分利用当前会话工作区 `artifacts/` 进行 Python 深度验算、数据清洗、图表绘制与草稿沉淀。\n"
+            "- 先输出 3-7 项可验收的 Plan/Todo 清单，并在会话工作区维护 `artifacts/todo.md`（使用 `- [ ]` / `- [x]` 复选框按子任务标题动态更新完成进度）。\n"
+            "- 按子任务将阶段性调研拆解与关键证据沉淀为 `artifacts/note_<专题>.md`（附 `[S1]` 等行内编号引用），充分利用 `artifacts/` 进行 Python 深度验算、数据表（.csv）、静态图（.png）或交互式图表规格（`artifacts/*.chart.json`）。\n"
             "- 如未指定投研技能，可按需通过 `list_skills` / `get_skill_guide` / `read_skill_asset` 调用工作台投研方法与大师视角。\n"
             "- 交付前执行自我复核，明确补查数据缺口与矛盾点，最终输出机构级深度研报。"
         ),
@@ -264,6 +273,95 @@ def build_mode_instructions(
         f"{as_of_clause}"
         f"{skills_clause}"
     )
+
+
+def build_focus_selection_block(focus_selection: dict[str, Any] | None) -> str:
+    """Format a targeted partial-revision contract for a user-selected report excerpt."""
+    norm = normalize_focus_selection(focus_selection)
+    if norm is None:
+        return ""
+    lines = [
+        "【定向局部追问 / 局部修订契约（Focus Selection）】",
+        "用户已在既有报告中划选以下具体段落，请严格聚焦该选段执行核验、补数、展开或重写，**不要从头重复生成整篇完整报告**：",
+    ]
+    if norm.get("heading"):
+        lines.append(f"- 所属章节：{norm['heading']}")
+    if norm.get("turn_id"):
+        lines.append(f"- 来源轮次：`{norm['turn_id']}`")
+    lines.append("- 划选原文：")
+    for raw_line in str(norm["text"]).splitlines()[:80]:
+        lines.append(f"  > {raw_line}")
+    lines.append(
+        "- 输出要求：直接给出针对上述选段的核验结论、补充数据/计算或修订后的精炼段落，保持与原报告编号引用口径一致。"
+    )
+    return "\n".join(lines)
+
+
+def build_checkpoint_resume_prefix(
+    ledger: dict[str, Any],
+    workspace_files: list[dict[str, Any]],
+    *,
+    todo_progress: dict[str, Any] | None = None,
+    instruction: str | None = None,
+    switched_harness_name: str | None = None,
+) -> str:
+    """Compile a Host checkpoint resume prompt preserving completed steps, sources, files, and unfinished items."""
+    steps = [s for s in ledger.get("steps", []) if isinstance(s, dict)]
+    completed_steps = [
+        s for s in steps if s.get("status") == "completed" and s.get("kind") != "steered"
+    ]
+    interrupted_steps = [s for s in steps if s.get("status") in {"failed", "cancelled", "running"}]
+    sources = deduplicate_sources([s for s in ledger.get("sources", []) if isinstance(s, dict)])
+
+    unchecked_todos: list[str] = []
+    if isinstance(todo_progress, dict):
+        for item in todo_progress.get("items") or []:
+            if isinstance(item, dict) and not item.get("checked") and item.get("text"):
+                grp = str(item.get("group") or "").strip()
+                prefix = f"[{grp}] " if grp else ""
+                unchecked_todos.append(f"{prefix}{item['text']}")
+
+    unfinished_plan: list[str] = []
+    for p in ledger.get("plan", []):
+        if isinstance(p, dict) and p.get("status") in {"pending", "in_progress", "failed"}:
+            title = str(p.get("title") or "").strip()
+            if title:
+                unfinished_plan.append(f"{title}（{p.get('status')}）")
+
+    lines = [
+        "【RWB Host 断点续跑（Checkpoint Resume）指令】",
+        (
+            f"上一轮研究在中断/失败后已切换由 {switched_harness_name} 从断点无缝接续。"
+            if switched_harness_name
+            else "上一轮研究因超时、异常或手动停止而中断，现从最后检查点继续推进。"
+        ),
+        f"- 已落盘进度：已完成步骤 {len(completed_steps)} 项、已采集权威来源 {len(sources)} 份、工作区现有文件 {len(workspace_files)} 个（请直接复用，严禁重复抓取已获取数据）。",
+    ]
+    if completed_steps:
+        highlights = "；".join(
+            str(s.get("title") or s.get("tool_name") or "步骤")[:60] for s in completed_steps[-8:]
+        )
+        lines.append(f"- 最近已完成步骤：{highlights}")
+    if interrupted_steps:
+        failed_highlights = "；".join(
+            str(s.get("title") or s.get("tool_name") or "中断步骤")[:60]
+            for s in interrupted_steps[-5:]
+        )
+        lines.append(f"- 上次中断/待补救点：{failed_highlights}")
+    if unchecked_todos:
+        lines.append("- 待完成的 `todo.md` 清单项（请优先逐项推进并勾选更新）：")
+        for todo_line in unchecked_todos[:15]:
+            lines.append(f"  * [ ] {todo_line}")
+    elif unfinished_plan:
+        lines.append("- 未完成的计划项（请优先推进完成）：")
+        for plan_line in unfinished_plan[:10]:
+            lines.append(f"  * {plan_line}")
+    if workspace_files:
+        file_list = "、".join(f"`{f['path']}`" for f in workspace_files[:15])
+        lines.append(f"- 当前工作区已有产物与材料：{file_list}")
+    if instruction and instruction.strip():
+        lines.append(f"- 用户补充续跑要求：{instruction.strip()}")
+    return "\n".join(lines)
 
 
 def build_included_inputs_manifest(included_inputs: list[dict[str, Any]]) -> str:
@@ -1052,8 +1150,10 @@ class FinGPTHarnessOrchestrator:
         pinned_skills: list[str] | None = None,
         as_of: str | None = None,
         clear_as_of: bool = False,
+        notify_on_complete: bool | None = None,
+        notify_channel_ids: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Update session-level pinned skills and/or historical as_of research date."""
+        """Update session-level pinned skills, historical as_of research date, and explicit completion notifications."""
         self._check_access()
         row = self._assert_external_session_row(sid)
         if pinned_skills is not None:
@@ -1062,6 +1162,25 @@ class FinGPTHarnessOrchestrator:
             row["as_of"] = None
         elif as_of is not None:
             row["as_of"] = as_of
+
+        if notify_on_complete is not None or notify_channel_ids is not None:
+            session_root = self.store.directory(sid)
+            ledger = self.ledgers.load(sid, session_root)
+            if notify_on_complete is not None:
+                ledger["notify_on_complete"] = bool(notify_on_complete)
+            if notify_channel_ids is not None:
+                clean_channels: list[str] = []
+                seen_ch: set[str] = set()
+                for raw_ch in notify_channel_ids:
+                    ch = str(raw_ch or "").strip()
+                    if ch and ch not in seen_ch:
+                        seen_ch.add(ch)
+                        clean_channels.append(ch[:120])
+                        if len(clean_channels) >= 10:
+                            break
+                ledger["notify_channel_ids"] = clean_channels
+            self.ledgers.save(sid, session_root, ledger)
+
         row["updated_at"] = time.time()
         self.store.save()
         log.info(
@@ -1069,6 +1188,7 @@ class FinGPTHarnessOrchestrator:
             session_id=sid,
             pinned_skill_count=len(row.get("pinned_skills") or []),
             has_as_of=bool(row.get("as_of")),
+            notify_on_complete=notify_on_complete,
         )
         return self._publish_snapshot(sid)
 
@@ -1170,6 +1290,13 @@ class FinGPTHarnessOrchestrator:
         all_files, input_files, artifact_files = ws.list_partitioned_files()
         user_notes = self.notes.load(sid, session_root)
         ai_notes = project_ai_notes(ledger, ws, artifact_files=artifact_files)
+        todo_progress = parse_workspace_todo(ws, all_files=all_files)
+        ai_note_groups = project_ai_note_groups(
+            ledger,
+            ws,
+            artifact_files=artifact_files,
+            todo_progress=todo_progress,
+        )
         organization = self._session_organization(sid, row)
         mounted_capabilities = self._build_mounted_capabilities(row, ledger)
         return project_session_detail(
@@ -1182,6 +1309,8 @@ class FinGPTHarnessOrchestrator:
             artifact_files=artifact_files,
             user_notes=user_notes,
             ai_notes=ai_notes,
+            todo_progress=todo_progress,
+            ai_note_groups=ai_note_groups,
             organization=organization,
             mounted_capabilities=mounted_capabilities,
         )
@@ -1206,12 +1335,40 @@ class FinGPTHarnessOrchestrator:
     ) -> dict[str, Any]:
         self._check_access()
         self._assert_external_session_row(sid)
-        return structured_file_preview(
+        preview = structured_file_preview(
             self._workspace(sid),
             rel_path,
             sheet=sheet,
             max_rows=max_rows,
         )
+        if (
+            str(preview.get("path") or rel_path).lower().endswith(".chart.json")
+            and preview.get("kind") == "text"
+            and isinstance(preview.get("text"), str)
+            and not preview.get("truncated")
+        ):
+            parsed_spec: dict[str, Any] | None = None
+            try:
+                raw_obj = json.loads(preview["text"])
+                if isinstance(raw_obj, dict):
+                    try:
+                        from . import chart_spec as chart_spec_mod  # type: ignore[attr-defined]
+
+                        normalizer = getattr(
+                            chart_spec_mod, "validate_chart_spec", None
+                        ) or getattr(chart_spec_mod, "normalize_chart_spec", None)
+                        parsed_spec = normalizer(raw_obj) if callable(normalizer) else raw_obj
+                    except Exception:  # noqa: BLE001
+                        parsed_spec = raw_obj
+            except ValueError:
+                parsed_spec = None
+            preview = {
+                **preview,
+                "kind": "chart",
+                "preview_kind": "chart_json",
+                "chart_spec": parsed_spec,
+            }
+        return preview
 
     def upload_files(self, sid: str, files: list[tuple[str, bytes]]) -> dict[str, Any]:
         self._check_access()
@@ -1281,9 +1438,15 @@ class FinGPTHarnessOrchestrator:
         session_root = self.store.directory(sid)
         ws = self._workspace(sid)
         ledger = self.ledgers.load(sid, session_root)
+        all_files, _, artifact_files = ws.list_partitioned_files()
+        todo_progress = parse_workspace_todo(ws, all_files=all_files)
         return {
             "user_notes": self.notes.load(sid, session_root),
-            "ai_notes": project_ai_notes(ledger, ws),
+            "ai_notes": project_ai_notes(ledger, ws, artifact_files=artifact_files),
+            "todo_progress": todo_progress,
+            "ai_note_groups": project_ai_note_groups(
+                ledger, ws, artifact_files=artifact_files, todo_progress=todo_progress
+            ),
         }
 
     def update_notes(
@@ -1304,10 +1467,16 @@ class FinGPTHarnessOrchestrator:
         )
         ws = self._workspace(sid)
         ledger = self.ledgers.load(sid, session_root)
+        all_files, _, artifact_files = ws.list_partitioned_files()
+        todo_progress = parse_workspace_todo(ws, all_files=all_files)
         self._publish_snapshot(sid)
         return {
             "user_notes": user_notes,
-            "ai_notes": project_ai_notes(ledger, ws),
+            "ai_notes": project_ai_notes(ledger, ws, artifact_files=artifact_files),
+            "todo_progress": todo_progress,
+            "ai_note_groups": project_ai_note_groups(
+                ledger, ws, artifact_files=artifact_files, todo_progress=todo_progress
+            ),
         }
 
     def append_note_excerpt(
@@ -1330,10 +1499,16 @@ class FinGPTHarnessOrchestrator:
         )
         ws = self._workspace(sid)
         ledger = self.ledgers.load(sid, session_root)
+        all_files, _, artifact_files = ws.list_partitioned_files()
+        todo_progress = parse_workspace_todo(ws, all_files=all_files)
         self._publish_snapshot(sid)
         return {
             "user_notes": user_notes,
-            "ai_notes": project_ai_notes(ledger, ws),
+            "ai_notes": project_ai_notes(ledger, ws, artifact_files=artifact_files),
+            "todo_progress": todo_progress,
+            "ai_note_groups": project_ai_note_groups(
+                ledger, ws, artifact_files=artifact_files, todo_progress=todo_progress
+            ),
         }
 
     def export_notes(self, sid: str, *, fmt: str = "md") -> tuple[bytes, str, str]:
@@ -1389,6 +1564,10 @@ class FinGPTHarnessOrchestrator:
                 arguments=inner_args,
                 result=result,
             )
+            q_group = format_source_query_group(inner_tool, inner_args)
+            for src in extracted:
+                if q_group:
+                    src["query_group"] = q_group
 
         summary_label = format_tool_summary(
             inner_tool,
@@ -1452,6 +1631,7 @@ class FinGPTHarnessOrchestrator:
         work_notes: str | None = None,
         selected_skills: list[str] | None = None,
         pinned_skills: list[str] | None = None,
+        focus_selection: dict[str, Any] | None = None,
         force_handoff: bool = False,
         steering_prefix: str | None = None,
     ) -> dict[str, Any]:
@@ -1634,6 +1814,11 @@ class FinGPTHarnessOrchestrator:
                 )
             composed_prompt = "\n\n".join(parts)
 
+        norm_focus = normalize_focus_selection(focus_selection)
+        focus_block = build_focus_selection_block(norm_focus)
+        if focus_block:
+            composed_prompt = f"{focus_block}\n\n{composed_prompt}"
+
         system_instructions = build_mode_instructions(
             effective_mode,
             workspace_dir=ws.root,
@@ -1658,6 +1843,8 @@ class FinGPTHarnessOrchestrator:
         )
         if active_skills_meta:
             turn_meta["active_skills"] = copy.deepcopy(active_skills_meta)
+        if norm_focus is not None:
+            turn_meta["focus_selection"] = copy.deepcopy(norm_focus)
         ledger["turns"].append(turn_meta)
         if handoff_applied:
             upsert_timeline_item(
@@ -1688,15 +1875,16 @@ class FinGPTHarnessOrchestrator:
                 skill_id=sk_meta["id"],
                 skill_name=sk_meta["name"],
             )
-        ledger["messages"].append(
-            {
-                "id": f"user-{turn_id}",
-                "turn_id": turn_id,
-                "role": "user",
-                "text": clean_prompt,
-                "created_at": now,
-            }
-        )
+        user_msg_entry: dict[str, Any] = {
+            "id": f"user-{turn_id}",
+            "turn_id": turn_id,
+            "role": "user",
+            "text": clean_prompt,
+            "created_at": now,
+        }
+        if norm_focus is not None:
+            user_msg_entry["focus_selection"] = copy.deepcopy(norm_focus)
+        ledger["messages"].append(user_msg_entry)
         ledger["messages"].append(
             {
                 "id": f"assistant-{turn_id}",
@@ -2009,7 +2197,10 @@ class FinGPTHarnessOrchestrator:
                             arguments=inner_args,
                             result=result_val,
                         )
+                        q_group = format_source_query_group(inner_tool, inner_args)
                         for src in extracted:
+                            if q_group:
+                                src["query_group"] = q_group
                             self._publish(sid, "source", copy.deepcopy(src))
 
                     raw_summary = (
@@ -2265,7 +2456,78 @@ class FinGPTHarnessOrchestrator:
             }
             self._publish(sid, "turn_end", copy.deepcopy(end_payload))
             self._publish_snapshot(sid)
+            if bool(ledger.get("notify_on_complete", False)) and final_status in {
+                "completed",
+                "failed",
+            }:
+                notify_channels = [
+                    str(c).strip()
+                    for c in (ledger.get("notify_channel_ids") or [])
+                    if isinstance(c, str) and str(c).strip()
+                ]
+                if notify_channels:
+                    await self._maybe_dispatch_completion_notification(
+                        session_id=sid,
+                        title=str(row.get("title") or "FinGPT 研究会话"),
+                        summary=(final_text or error_message or "").strip()[:500],
+                        status=final_status,
+                        channel_ids=notify_channels,
+                        harness_name=str(turn_meta.get("harness_name") or ctx.harness_name),
+                        model=str(turn_meta.get("model") or ctx.model),
+                    )
             self._publish(sid, "done", copy.deepcopy(end_payload))
+
+    async def _maybe_dispatch_completion_notification(
+        self,
+        *,
+        session_id: str,
+        title: str,
+        summary: str,
+        status: str,
+        channel_ids: list[str],
+        harness_name: str,
+        model: str,
+    ) -> None:
+        """Fail-safe lazy completion notification dispatcher; never raises or blocks turn completion."""
+        if not channel_ids:
+            return
+        try:
+            from . import linkages as linkages_mod
+
+            dispatcher = getattr(linkages_mod, "dispatch_completion_notification", None)
+            if not callable(dispatcher):
+                svc_cls = getattr(linkages_mod, "FinGPTLinkageService", None)
+                dispatcher = (
+                    getattr(svc_cls, "dispatch_completion_notification", None)
+                    if svc_cls is not None
+                    else None
+                )
+            if not callable(dispatcher):
+                log.debug(
+                    "fingpt_completion_notify_unavailable",
+                    session_id=session_id,
+                    channel_count=len(channel_ids),
+                )
+                return
+            await asyncio.wait_for(
+                dispatcher(
+                    self._research_service,
+                    session_id=session_id,
+                    title=title,
+                    summary=summary,
+                    status=status,
+                    channel_ids=list(channel_ids),
+                    harness_name=harness_name,
+                    model=model,
+                ),
+                timeout=10.0,
+            )
+        except Exception as exc:  # noqa: BLE001 - notification must never fail turn completion
+            log.warning(
+                "fingpt_completion_notify_failed",
+                session_id=session_id,
+                error_type=type(exc).__name__,
+            )
 
     async def stop_turn(self, sid: str) -> dict[str, Any]:
         """Stop active turn cleanly (SIGTERM -> SIGKILL process group) while preserving partial artifacts."""
@@ -2312,6 +2574,7 @@ class FinGPTHarnessOrchestrator:
         as_of: str | None = None,
         selected_input_files: list[str] | None = None,
         selected_skills: list[str] | None = None,
+        focus_selection: dict[str, Any] | None = None,
     ) -> tuple[str, int]:
         """Interrupt active turn (preserving partial progress/files), record steered step, and start continuation turn."""
         self._check_access()
@@ -2405,6 +2668,7 @@ class FinGPTHarnessOrchestrator:
             mode=mode,
             as_of=as_of,
             selected_skills=selected_skills,
+            focus_selection=focus_selection,
             force_handoff=True,
             steering_prefix="\n".join(steer_lines),
         )
@@ -2414,6 +2678,103 @@ class FinGPTHarnessOrchestrator:
             session_id=sid,
             interrupted_turn_id=interrupted_turn_id,
             new_turn_id=new_turn_id,
+        )
+        return new_turn_id, start_after_seq
+
+    async def resume_turn(
+        self,
+        sid: str,
+        *,
+        harness_id: str | None = None,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
+        mode: str | None = None,
+        instruction: str | None = None,
+        selected_skills: list[str] | None = None,
+    ) -> tuple[str, int]:
+        """Resume an interrupted/failed session from its latest checkpoint (same harness or switched harness)."""
+        self._check_access()
+        row = self._assert_external_session_row(sid)
+        active = self._active_turns.get(sid)
+        if active is not None and not active.task.done():
+            raise HarnessRuntimeError("当前会话仍在运行中，无需断点续跑", "session_busy", 409)
+
+        session_root = self.store.directory(sid)
+        ws = self._workspace(sid)
+        ledger = self.ledgers.load(sid, session_root)
+        all_files = ws.list_files()
+        todo_progress = parse_workspace_todo(ws, all_files=all_files)
+
+        target_hid = harness_id or row.get("harness_id") or ""
+        switched = bool(harness_id and harness_id != row.get("harness_id"))
+        target_spec = self._resolve_harness_spec(
+            target_hid,
+            model=model if model is not None else (None if switched else row.get("model")),
+            reasoning_effort=(
+                reasoning_effort
+                if reasoning_effort is not None
+                else (None if switched else row.get("reasoning_effort"))
+            ),
+            require_ready=True,
+        )
+        target_name = normalize_harness_display_name(target_spec.get("name") or target_spec["id"])
+
+        clean_instruction = str(instruction or "").strip()
+        last_user_prompt = ""
+        for msg in reversed(ledger.get("messages", [])):
+            if isinstance(msg, dict) and msg.get("role") == "user":
+                text = str(msg.get("text") or "").strip()
+                if text:
+                    last_user_prompt = text
+                    break
+        resume_prompt = clean_instruction or (
+            f"请从中断检查点继续完成上述研究任务：{last_user_prompt[:300]}"
+            if last_user_prompt
+            else "请从当前会话检查点继续完成未完成的研究任务并输出完整报告。"
+        )
+
+        checkpoint_prefix = build_checkpoint_resume_prefix(
+            ledger,
+            all_files,
+            todo_progress=todo_progress,
+            instruction=clean_instruction or None,
+            switched_harness_name=target_name if switched else None,
+        )
+
+        start_after_seq = self._last_event_seq(sid)
+        resume_milestone = upsert_timeline_item(
+            ledger,
+            item_id=f"tl-resume-{uuid4().hex[:8]}",
+            turn_id="resume",
+            item_type="system_milestone",
+            kind="resume",
+            status="info",
+            summary=(
+                f"切换底座从断点续跑 · {target_name}" if switched else f"从断点续跑 · {target_name}"
+            ),
+            detail=clean_instruction[:600] if clean_instruction else None,
+        )
+        self.ledgers.save(sid, session_root, ledger)
+        self._publish(sid, "timeline", copy.deepcopy(resume_milestone))
+
+        started = await self.start_turn(
+            sid,
+            prompt=resume_prompt,
+            harness_id=target_spec["id"],
+            model=target_spec["effective_model"] or None,
+            reasoning_effort=target_spec["effective_reasoning_effort"] or None,
+            mode=mode,
+            selected_skills=selected_skills,
+            force_handoff=True,
+            steering_prefix=checkpoint_prefix,
+        )
+        new_turn_id = str(started["turn_id"])
+        log.info(
+            "fingpt_external_turn_resumed",
+            session_id=sid,
+            new_turn_id=new_turn_id,
+            harness_id=target_spec["id"],
+            switched=switched,
         )
         return new_turn_id, start_after_seq
 
