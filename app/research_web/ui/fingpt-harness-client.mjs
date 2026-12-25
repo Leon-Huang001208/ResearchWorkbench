@@ -2401,10 +2401,20 @@ export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', f
       };
     },
 
-    async previewFile(sessionId, relPath, { sheet = '', maxRows = 200, signal } = {}) {
+    async listFiles(sessionId, { signal } = {}) {
+      const res = await runFetch(
+        `${base}/sessions/${encodeURIComponent(sessionId)}/files`,
+        signal ? { signal } : {},
+      );
+      const data = await parseJsonResponse(res, '读取会话文件列表失败');
+      return asArray(data.items ?? data.files ?? data).map(projectWorkspaceFileItem);
+    },
+
+    async previewFile(sessionId, relPath, { sheet = '', maxRows = 200, maxCols = 50, signal } = {}) {
       const params = new URLSearchParams();
       if (sheet) params.set('sheet', sheet);
       if (maxRows) params.set('max_rows', String(maxRows));
+      if (maxCols && maxCols !== 50) params.set('max_cols', String(maxCols));
       const qs = params.toString();
       const res = await runFetch(
         `${base}/sessions/${encodeURIComponent(sessionId)}/files/${encodeRelPath(relPath)}/preview${qs ? `?${qs}` : ''}`,
@@ -2432,16 +2442,59 @@ export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', f
       if (!chartSpec && (/\.chart\.json$/i.test(safeText(data.name || relPath)) || rawKind === 'chart' || rawKind === 'chart_json') && typeof data.text === 'string') {
         try {
           const parsed = JSON.parse(data.text);
-          if (parsed && typeof parsed === 'object' && Array.isArray(parsed.series)) chartSpec = parsed;
+          if (parsed && typeof parsed === 'object' && (Array.isArray(parsed.series) || Array.isArray(parsed.views))) {
+            chartSpec = parsed;
+          }
         } catch {
           chartSpec = null;
         }
       }
+      const rawGrid = data.grid && typeof data.grid === 'object' && !Array.isArray(data.grid) ? data.grid : null;
+      const grid = rawGrid
+        ? {
+            rowCount: Number(rawGrid.row_count ?? rawGrid.rowCount ?? asArray(rawGrid.rows).length) || 0,
+            colCount: Number(rawGrid.col_count ?? rawGrid.colCount ?? 0) || 0,
+            totalRows: Number(rawGrid.total_rows ?? rawGrid.totalRows ?? rawGrid.row_count ?? rawGrid.rowCount ?? 0) || 0,
+            totalCols: Number(rawGrid.total_cols ?? rawGrid.totalCols ?? rawGrid.col_count ?? rawGrid.colCount ?? 0) || 0,
+            truncatedRows: Boolean(rawGrid.truncated_rows ?? rawGrid.truncatedRows),
+            truncatedCols: Boolean(rawGrid.truncated_cols ?? rawGrid.truncatedCols),
+            columnWidths: asArray(rawGrid.column_widths ?? rawGrid.columnWidths).map((w) => Number(w) || 96),
+            rowHeights: asArray(rawGrid.row_heights ?? rawGrid.rowHeights).map((h) => (typeof h === 'number' && Number.isFinite(h) ? h : null)),
+            mergedCells: asArray(rawGrid.merged_cells ?? rawGrid.mergedCells)
+              .map((m) => ({
+                r: Number(m?.r ?? 0),
+                c: Number(m?.c ?? 0),
+                rowSpan: Math.max(1, Number(m?.row_span ?? m?.rowSpan ?? 1)),
+                colSpan: Math.max(1, Number(m?.col_span ?? m?.colSpan ?? 1)),
+              }))
+              .filter((m) => Number.isFinite(m.r) && Number.isFinite(m.c) && (m.rowSpan > 1 || m.colSpan > 1)),
+            rows: asArray(rawGrid.rows).map((r) =>
+              asArray(r).map((cell) => {
+                if (!cell || typeof cell !== 'object') {
+                  return { v: cell == null ? '' : String(cell) };
+                }
+                const align = safeText(cell.align).trim().toLowerCase();
+                return {
+                  v: cell.v == null ? '' : String(cell.v),
+                  ...(cell.bold ? { bold: true } : {}),
+                  ...(cell.italic ? { italic: true } : {}),
+                  ...(cell.fg ? { fg: safeText(cell.fg).trim() } : {}),
+                  ...(cell.bg ? { bg: safeText(cell.bg).trim() } : {}),
+                  ...(align === 'left' || align === 'center' || align === 'right' ? { align } : {}),
+                  ...(cell.num_fmt || cell.numFmt ? { numFmt: safeText(cell.num_fmt ?? cell.numFmt) } : {}),
+                  ...(cell.is_num ?? cell.isNum ? { isNum: true } : {}),
+                };
+              }),
+            ),
+          }
+        : null;
       const inferredKind =
         chartSpec || rawKind === 'chart_json' || rawKind === 'chart'
           ? 'chart'
           : rawKind ||
-            (columns.length || rows.length ? 'table' : typeof data.text === 'string' ? 'text' : 'binary');
+            (grid || columns.length || rows.length ? 'table' : typeof data.text === 'string' ? 'text' : 'binary');
+      const sheetNames = asArray(data.sheet_names ?? data.sheetNames).map(String);
+      const headers = Array.isArray(data.headers) ? data.headers.map(String) : undefined;
       return {
         path: safeText(data.path || relPath),
         name: safeText(data.name || relPath),
@@ -2455,8 +2508,18 @@ export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', f
         columns,
         rows,
         totalRows: typeof data.total_rows === 'number' ? data.total_rows : undefined,
-        sheetNames: asArray(data.sheet_names).map(String),
-        activeSheet: safeText(data.active_sheet || ''),
+        totalCols: typeof data.total_cols === 'number' ? data.total_cols : (grid?.totalCols ?? (columns.length || undefined)),
+        truncatedCols: Boolean(data.truncated_cols ?? data.truncatedCols ?? grid?.truncatedCols),
+        tableFormat: safeText(data.table_format ?? data.tableFormat) || undefined,
+        sheetNames,
+        sheetCount: typeof data.sheet_count === 'number' ? data.sheet_count : (sheetNames.length || undefined),
+        activeSheet: safeText(data.active_sheet ?? data.activeSheet ?? ''),
+        ...(headers ? { headers } : {}),
+        ...(typeof (data.raw_text ?? data.rawText) === 'string' ? { rawText: data.raw_text ?? data.rawText } : {}),
+        ...(data.raw_truncated !== undefined || data.rawTruncated !== undefined
+          ? { rawTruncated: Boolean(data.raw_truncated ?? data.rawTruncated) }
+          : {}),
+        ...(grid ? { grid } : {}),
         ...(chartSpec ? { chartSpec } : {}),
       };
     },

@@ -329,6 +329,24 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
       return res;
     },
     previewFile: (relPath, opts) => m2Api.previewFile(session(), relPath, opts),
+    listFiles: async () => {
+      const targetId = session();
+      const files = await m2Api.listFiles(targetId);
+      if (s.detail && s.detail.id === targetId) {
+        s.detail = {
+          ...s.detail,
+          workspace_files: files.map((f) => ({
+            path: f.path, name: f.name, category: f.category, size_bytes: f.sizeBytes,
+            mime_type: f.mimeType, modified_at: f.modifiedAt, preview_url: f.previewUrl,
+            download_url: f.downloadUrl, included_in_turn: f.includedInTurn,
+            source_type: f.sourceType, source_id: f.sourceId, version: f.version, title: f.title,
+            ...(f.lineage ? { lineage: { script_path: f.lineage.scriptPath, data_paths: f.lineage.dataPaths } } : {}),
+          })),
+        };
+        render();
+      }
+      return files;
+    },
     getNotes: () => m2Api.getNotes(session()),
     saveNotes: async (payload) => {
       const res = await m2Api.saveNotes(session(), payload);
