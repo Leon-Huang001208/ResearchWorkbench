@@ -676,12 +676,12 @@ function makeSampleXlsxPreview(sheet = '总览看板') {
           { v: '基准值', bold: true, bg: '#E8EEF5', fg: '#111114', align: 'right' },
         ],
         [
-          { v: '年化收益' },
+          { v: '年化收益', fg: '#000000' },
           { v: '18.6%', bold: true, isNum: true, bg: '#FFF2CC', align: 'right' },
-          { v: '6.2%', isNum: true, align: 'right' },
+          { v: '6.2%', isNum: true, fg: '#111827', align: 'right' },
         ],
         [
-          { v: '夏普比率' },
+          { v: '夏普比率', fg: '#DC2626' },
           { v: '1.92', isNum: true, align: 'right' },
           { v: '0.54', isNum: true, align: 'right' },
         ],
@@ -1171,6 +1171,15 @@ test('V3-M4 mounted UI: chart v2 multi-view/badges/reflines/1000pt-NAV, in-body 
     assert.ok(mergedCell, 'merged cell with colSpan=3 renders');
     assert.equal(mergedCell.getAttribute('colspan'), '3');
     assert.equal(mergedCell.getAttribute('data-cell-bg'), '#1F4E79');
+    assert.equal(mergedCell.style.color, '#FFFFFF', 'colored banner cell preserves explicit white contrast ink');
+    // Dark Mode contrast regression: uncolored cells with default Excel `#000000` / `#111827` fg must NOT force inline black text
+    const allCells = xlsxViewer.querySelectorAll('td.fg-sheet-cell');
+    const uncoloredDefaultFgCell = allCells.find((td) => td.textContent === '年化收益');
+    const uncoloredSlateFgCell = allCells.find((td) => td.textContent === '6.2%');
+    const uncoloredChromaticCell = allCells.find((td) => td.textContent === '夏普比率');
+    assert.ok(uncoloredDefaultFgCell && !uncoloredDefaultFgCell.style.color, 'uncolored cell with fg:#000000 must defer to var(--text) for Dark Mode contrast');
+    assert.ok(uncoloredSlateFgCell && !uncoloredSlateFgCell.style.color, 'uncolored cell with near-black fg:#111827 must defer to var(--text)');
+    assert.equal(uncoloredChromaticCell?.style.color, '#DC2626', 'uncolored cell with explicit chromatic ink preserves its hue');
     assert.match(xlsxViewer.querySelector('[data-sheet-summary="true"]').textContent, /3 个工作表 · 38\.0 KB/);
 
     // Bottom multi-sheet tab bar switching
