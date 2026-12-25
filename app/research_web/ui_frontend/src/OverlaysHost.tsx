@@ -10,6 +10,7 @@ import {
 import { ShellIcon } from './icons';
 import { sanitizeHref } from './workspace-utils';
 import type { OverlaysHostProps } from './workspace-types';
+import { GLOBAL_INBOX_TOGGLE_EVENT, GlobalInboxDrawer } from './GlobalInboxDrawer';
 import './styles/phase3-ops-overlays.css';
 
 const FOCUSABLE_SELECTOR = [
@@ -1944,6 +1945,41 @@ export function OverlaysHost(props: OverlaysHostProps) {
       <ProjectEditorOverlay props={props} />
       <SessionMenuOverlay props={props} />
       <ScenarioDrawerOverlay props={props} />
+      <GlobalInboxOverlayHost props={props} />
     </div>
+  );
+}
+
+function GlobalInboxOverlayHost({ props }: { props: OverlaysHostProps }) {
+  const [localOpen, setLocalOpen] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onToggle = (event: Event) => {
+      const detail = (event as CustomEvent<{ open?: boolean; toggle?: boolean }>).detail;
+      if (typeof detail?.open === 'boolean') {
+        setLocalOpen(detail.open);
+      } else {
+        setLocalOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener(GLOBAL_INBOX_TOGGLE_EVENT, onToggle);
+    return () => window.removeEventListener(GLOBAL_INBOX_TOGGLE_EVENT, onToggle);
+  }, []);
+
+  const controlledOpen = props.globalInbox?.open;
+  const open = typeof controlledOpen === 'boolean' ? controlledOpen || localOpen : localOpen;
+
+  return (
+    <GlobalInboxDrawer
+      open={open}
+      events={props.globalInbox?.events || []}
+      canAccessRoute={props.globalInbox?.canAccessRoute}
+      onNavigate={props.globalInbox?.onNavigate}
+      onClose={() => {
+        setLocalOpen(false);
+        props.globalInbox?.onClose?.();
+      }}
+    />
   );
 }

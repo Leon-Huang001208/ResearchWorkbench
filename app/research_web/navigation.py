@@ -1,6 +1,8 @@
 """Mode-scoped local navigation metadata, without changing research ownership."""
 
 import copy
+from collections.abc import Callable, Iterable
+from urllib.parse import parse_qs, urlsplit
 
 from core.observability import get_logger
 
@@ -9,6 +11,154 @@ from .project_tasks import ProjectTasks
 from .store import StoreError
 
 log = get_logger(__name__)
+
+OPTIONAL_WORKSPACE_ROUTES: tuple[dict[str, object], ...] = (
+    {
+        "page": "today",
+        "title": "今日",
+        "label": "今日总览",
+        "href": "#/today",
+        "optional": True,
+    },
+)
+
+DEFAULT_STARTUP_ROUTE = "#/market"
+
+
+def _normalize_hash_route(raw: str | None) -> str:
+    text = str(raw or "").strip()
+    if not text or text in {"#", "#/"}:
+        return ""
+    if text.startswith("#/"):
+        return text
+    if text.startswith("/"):
+        return f"#{text}"
+    return f"#/{text.lstrip('#')}"
+
+
+def _extract_resource_id(href: str | None) -> str | None:
+    normalized = _normalize_hash_route(href)
+    if not normalized:
+        return None
+    parsed = urlsplit(normalized[1:])
+    params = parse_qs(parsed.query)
+    for key in ("session", "dossier", "run", "event", "resource", "doc"):
+        values = params.get(key)
+        if values and values[0].strip():
+            return values[0].strip()
+    parts = [part for part in parsed.path.split("/") if part]
+    if len(parts) >= 2 and parts[0] == "reports":
+        return parts[1]
+    if len(parts) >= 3 and parts[0] == "frameworks" and parts[1] in {"entities", "themes"}:
+        return parts[2]
+    return None
+
+
+def resolve_startup_route(
+    *,
+    initial_hash: str = "",
+    startup_mode: str = "default",
+    default_home: str = DEFAULT_STARTUP_ROUTE,
+    restore_last_view: bool = False,
+    last_visited_route: str | None = None,
+    can_access_route: Callable[[str], bool] | None = None,
+) -> dict[str, object]:
+    """R30.3C explicit startup priority: deep link -> permission-checked restore -> default/Today."""
+    checker = can_access_route or (lambda _href: True)
+    denied_fallback = False
+
+    deep = _normalize_hash_route(initial_hash)
+    if deep:
+        try:
+            if checker(deep):
+                return {
+                    "target_hash": deep,
+                    "source": "deep_link",
+                    "permission_checked": True,
+                    "denied_fallback": False,
+                }
+            denied_fallback = True
+        except (StoreError, ValueError, RuntimeError):
+            log.warning("startup_deep_link_permission_check_failed", route=deep)
+            denied_fallback = True
+
+    wants_restore = startup_mode == "restore_last" or bool(restore_last_view)
+    candidate_last = _normalize_hash_route(last_visited_route)
+    if (
+        wants_restore
+        and candidate_last
+        and not candidate_last.startswith(("#/settings", "#/account"))
+    ):
+        try:
+            if checker(candidate_last):
+                return {
+                    "target_hash": candidate_last,
+                    "source": "restore_last",
+                    "permission_checked": True,
+                    "denied_fallback": denied_fallback,
+                }
+            denied_fallback = True
+        except (StoreError, ValueError, RuntimeError):
+            log.warning("startup_restore_permission_check_failed", route=candidate_last)
+            denied_fallback = True
+
+    if (startup_mode == "today" or _normalize_hash_route(default_home) == "#/today") and checker(
+        "#/today"
+    ):
+        return {
+            "target_hash": "#/today",
+            "source": "today",
+            "permission_checked": True,
+            "denied_fallback": denied_fallback,
+        }
+
+    chosen = _normalize_hash_route(default_home) or DEFAULT_STARTUP_ROUTE
+    if not checker(chosen):
+        chosen = DEFAULT_STARTUP_ROUTE
+        denied_fallback = True
+    return {
+        "target_hash": chosen,
+        "source": "today" if chosen == "#/today" else "default_home",
+        "permission_checked": True,
+        "denied_fallback": denied_fallback,
+    }
+
+
+def purge_revoked_references(
+    payload: dict[str, object],
+    allowed_ids: Iterable[str],
+) -> dict[str, object]:
+    """R30.8C scrub revoked titles, search hints, recent items, and favorites without leaking metadata."""
+    allowed = {str(item) for item in allowed_ids}
+    purged_count = 0
+
+    def _keep(item: object) -> bool:
+        nonlocal purged_count
+        if not isinstance(item, dict):
+            return False
+        rid = str(item.get("resource_id") or item.get("resourceId") or "").strip()
+        if not rid:
+            rid = _extract_resource_id(item.get("href")) or ""
+        if rid and rid not in allowed:
+            purged_count += 1
+            return False
+        return True
+
+    result = copy.deepcopy(payload) if isinstance(payload, dict) else {}
+    for key in ("pinned_favorites", "named_views", "recent_items", "search_hints"):
+        entries = result.get(key)
+        if isinstance(entries, list):
+            result[key] = [entry for entry in entries if _keep(entry)]
+    last_route = result.get("last_visited_route")
+    if isinstance(last_route, str):
+        rid = _extract_resource_id(last_route)
+        if rid and rid not in allowed:
+            result["last_visited_route"] = None
+            purged_count += 1
+    result["purged_count"] = purged_count
+    if purged_count > 0:
+        log.info("revoked_navigation_references_purged", purged_count=purged_count)
+    return result
 
 
 class Navigation:

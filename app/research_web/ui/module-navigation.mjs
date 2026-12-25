@@ -23,7 +23,7 @@ export function moduleKey(route = {}) {
 export function moduleTitle(route) {
   const key = moduleKey(route);
   if (key === 'fingpt') return 'FinGPT';
-  return [...PRIMARY_NAVIGATION, ...QA_NAVIGATION].find(item => item.page === key)?.title || ({progress:'研发进展',settings:'设置',operations:'运行与用量',account:'账号',history:'研究历史'})[key] || '导航';
+  return [...PRIMARY_NAVIGATION, ...QA_NAVIGATION].find(item => item.page === key)?.title || ({today:'今日',progress:'研发进展',settings:'设置',operations:'运行与用量',account:'账号',history:'研究历史'})[key] || '导航';
 }
 
 export function secondaryEntries(route = {}, { account = null, canManageNews = true, settingsSection = '', hotReady = false, aihotReady = false } = {}) {
@@ -96,6 +96,9 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     const subviews = kind === 'skill' ? [['mine','我的技能']] : kind === 'connector' ? [['market','添加 MCP'],['connections','连接状态']] : [];
     rows.push(...subviews.map(([id,label])=>[id,label,`#/skills?kind=${kind}&view=${id}`]));
     if (subviews.some(([id])=>id===view)) selected=view;
+  } else if (key === 'today') {
+    rows = [['today', '今日总览', '#/today']];
+    selected = 'today';
   } else if (key === 'history') {
     const mode = ['claw','fingpt'].includes(route.historyMode) ? `mode=${route.historyMode}&` : '';
     rows = [['active','研究',`#/history${mode?'?'+mode.slice(0,-1):''}`],['deleted','已删除',`#/history?${mode}view=deleted`]]; selected=route.historyView || 'active';

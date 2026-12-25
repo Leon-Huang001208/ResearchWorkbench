@@ -17,6 +17,7 @@ import { OverlaysHost } from './OverlaysHost';
 import { ProgressWorkspace } from './ProgressWorkspace';
 import { DeliveryCenter } from './DeliveryCenter';
 import { ReportsWorkspace } from './ReportsWorkspace';
+import { TodayWorkspace, type TodayWorkspaceProps } from './TodayWorkspace';
 import { TopicsWorkspace, type TopicsWorkspaceProps } from './TopicsWorkspace';
 import { SettingsWorkbench, type SettingsWorkbenchProps } from './SettingsWorkbench';
 import {
@@ -85,6 +86,7 @@ export interface WorkbenchProps {
   operations?: OperationsWorkspaceProps | null;
   progress?: ProgressWorkspaceProps | null;
   accountHistory?: AccountHistoryWorkspaceProps | null;
+  today?: TodayWorkspaceProps | null;
   overlaysProps?: OverlaysHostProps | null;
   notices?: WorkspaceNotice[];
   noticesHtml?: string;
@@ -295,6 +297,7 @@ function Workbench({
   operations = null,
   progress = null,
   accountHistory = null,
+  today = null,
   overlaysProps = null,
   notices = [],
   noticesHtml = '',
@@ -309,8 +312,10 @@ function Workbench({
   }
   const settingsHost = appearanceHost.current;
   const reactFinGPT = Boolean(fingpt && !preserveFinGPT);
+  const isTodayView = Boolean(today || rail.page === 'today');
   const reactManaged = Boolean(
     settings ||
+      isTodayView ||
       reactFinGPT ||
       market ||
       assets ||
@@ -447,6 +452,14 @@ function Workbench({
         notices={[...notices, ...(accountHistory.notices || [])]}
       />
     </div>
+  ) : isTodayView ? (
+    <div className="page-content" key="rwb-today-page">
+      <TodayWorkspace
+        {...(today || {})}
+        accountId={today?.accountId || rail.account?.username || undefined}
+        notices={[...notices, ...(today?.notices || [])]}
+      />
+    </div>
   ) : (
     <div
       className="page-content"
@@ -518,6 +531,7 @@ function Workbench({
           hasContextControl={!effectiveSharedDesk && effectiveTopbar.hasContextControl}
           hasSidebarControl={true}
           showManagement={Boolean(effectiveRail.account)}
+          account={effectiveRail.account}
           secondaryOpen={effectiveResearchHistory ? (historyMobile ? historyDrawer[0] : !historyCollapsed) : effectiveTopbar.secondaryOpen}
           onToggleResearchHistory={effectiveResearchHistory ? () => {
             if (historyMobile) historyDrawer[1](open => !open);
@@ -558,7 +572,9 @@ function Workbench({
         <OverlaysHost {...overlaysProps} />
       ) : overlays ? (
         <LegacyMarkup markup={overlays} />
-      ) : null}
+      ) : (
+        <OverlaysHost />
+      )}
       {!settings && appearance && createPortal(<AppearanceSettings {...appearance} />, settingsHost)}
       <HarnessBridgeWidget />
     </>

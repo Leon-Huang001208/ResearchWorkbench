@@ -17608,15 +17608,25 @@ Module docstring:
 
 Imports:
 - `claw_projects`
+- `collections.abc`
 - `copy`
 - `core.observability`
 - `project_tasks`
 - `store`
+- `urllib.parse`
 
 Classes:
 - `Navigation`
   - Callers hold ResearchService.lock for the entire read/update operation.
   - methods: __init__, _live_ids, get, update
+
+Functions:
+- `_normalize_hash_route`
+- `_extract_resource_id`
+- `resolve_startup_route`
+  - R30.3C explicit startup priority: deep link -> permission-checked restore -> default/Today.
+- `purge_revoked_references`
+  - R30.8C scrub revoked titles, search hints, recent items, and favorites without leaking metadata.
 
 
 ## `app/research_web/operations.py`

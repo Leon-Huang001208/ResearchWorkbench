@@ -25,6 +25,21 @@ const COMMON_SHORTCUTS: PageGuideShortcut[] = [
 ];
 
 export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
+  'today': {
+    id: 'today',
+    module: '今日',
+    title: '今日总览',
+    tagline: '可选的晨间投研入口：聚合今日待办研究、数据延迟影响、独立待审批与快捷续接。',
+    modules: [
+      { name: '今日可行动研究项', summary: '快速衔接逻辑裁决、报告工作台、持仓风控与财经日历。' },
+      { name: '数据延迟影响与安全返回', summary: '展示受上游数据延迟影响的交付物，跳转管理中心修复后可安全返回原段落。' },
+      { name: '待审批与快捷续接', summary: '独立列示待审批事项，并呈现跨设备同步的固定常用项与本机最近访问。' },
+    ],
+    steps: [
+      '可在顶部将今日总览设为个人启动页，或保持默认首页/恢复上次视图。',
+      '点击数据延迟项的「去排查」前往数据源管理，完成后可通过顶栏安全返回原上下文。',
+    ],
+  },
   'fingpt-terminal': {
     id: 'fingpt-terminal',
     module: 'FinGPT',
@@ -684,6 +699,7 @@ export function resolvePageGuide(
   const tab = (params.get('tab') || '').toLowerCase();
   const asset = (params.get('asset') || '').trim();
 
+  if (path === 'today') return PAGE_GUIDE_CATALOG['today'];
   if (path === 'fingpt' && view === 'ask') return PAGE_GUIDE_CATALOG['fingpt-terminal'];
   if (!path || path === 'market' || path.startsWith('market/')) {
     if (view === 'ranking' || path === 'market/ranking') return PAGE_GUIDE_CATALOG['market-ranking'];
