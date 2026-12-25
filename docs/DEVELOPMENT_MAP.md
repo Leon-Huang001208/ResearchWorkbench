@@ -1,8 +1,12 @@
 # Research Workbench Development Map
 
-## P0 Batch 4：观察池权威重放、情报复核闭环与团队 PIT 选股（2026-12-25）
+## P0 Batch 4：观察池重放、情报复核与团队 PIT 选股（2026-12-25）
 
-- `strategy_experiments.py` 接入 `watchlist_execution_id` 权威重放、防冒充修订与落盘前双次撤权复核（回归位于 `test_strategy_workspace_v2.py`、`test_multiuser_gateway.py`、`test_report_workflow_external_harness.py`）；`logic/{adjudication,discovery_claims,service,storage}.py` 落地 `intel_` 候选-主张-条件检查-人工复核全链路、`archive_invalid` 归档退出与单调 `check_seq`（回归见 `test_discovery_routes.py`）；新增 `multiuser/watchlist_pit.py` 与 `tests/research_web/test_watchlist_pit.py`（登记至 `select_ci_pytest_shard.py` `351 → 352`、`ci_pytest_weights.json`、`ci_scope.py`）。复核见 [P0 Batch 4 复核](../.ai/reports/2026-12-25-p0-r29-r32-journeys.md)。
+- `strategy_experiments.py` 接入 `watchlist_execution_id` 重放、防冒充与落盘前双次撤权复核；`logic/{adjudication,discovery_claims,service,storage}.py` 落地 `intel_` 复核闭环、`archive_invalid` 与单调 `check_seq`；新增 `multiuser/watchlist_pit.py` 与 `test_watchlist_pit.py`（分片 `353 → 354`）。见[P0 Batch 4 复核](../.ai/reports/2026-12-25-p0-r29-r32-journeys.md)。
+
+## FinGPT V2-M3：多底座交叉复核与 Agent 多底座协同（2026-12-25）
+
+- 新增 `fingpt_harness/{cross_review,collaboration}.py`，扩展 `orchestrator.py`/`routes.py`/`events.py`/`workspace.py` 落地 `POST .../cross-review`（独立 `cross_review` 轮次、零篡改原稿）与 `POST .../turns` Agent 显式 `collaboration` 三阶段并行编排、分支归属及 `/stop` 全进程组清理；前端见[前端文档](research-web-ui.md)，复核见[V2-M3 复核](../.ai/reports/2026-12-25-fingpt-v2-m3.md)。回归：`test_fingpt_v2_m3_{cross_review,collaboration}.py`、`research_web_fingpt_v2_m3.test.mjs`。
 
 ## FinGPT V2-M2：划词局部追问、交互活图、AlphaEngine 阅读与断点续跑（2026-12-25）
 
