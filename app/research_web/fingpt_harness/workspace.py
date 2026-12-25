@@ -725,3 +725,70 @@ class SessionWorkspace:
                 manifest.pop(rel_posix, None)
                 self._save_input_manifest(manifest)
         return rel_posix
+
+    def sync_skill_assets(
+        self,
+        skill_id: str,
+        files: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Copy companion read-only Skill reference files safely into workspace/references/skills/<skill_id>/."""
+        clean_skill = str(skill_id or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,120}", clean_skill) or clean_skill in {".", ".."}:
+            raise HarnessRuntimeError("Skill 标识非法", "workspace_path_denied", 403)
+        self.ensure_layout()
+        synced: list[dict[str, Any]] = []
+        max_skill_files = 30
+        max_skill_file_bytes = 2 * 1024 * 1024  # 2 MiB per reference file
+
+        for entry in files[:max_skill_files]:
+            if not isinstance(entry, dict):
+                continue
+            raw_rel = str(entry.get("path") or "").strip().replace("\\", "/")
+            if not raw_rel or raw_rel.lower() == "skill.md":
+                continue
+            if raw_rel.startswith(("/", "~")) or ".." in PurePosixPath(raw_rel).parts:
+                log.warning(
+                    "fingpt_skill_asset_path_rejected",
+                    session_id=self.session_id,
+                    skill_id=clean_skill,
+                )
+                continue
+            raw_bytes: bytes | None = None
+            if isinstance(entry.get("bytes"), (bytes, bytearray)):
+                raw_bytes = bytes(entry["bytes"])
+            elif isinstance(entry.get("content"), str):
+                raw_bytes = entry["content"].encode("utf-8")
+            if raw_bytes is None or len(raw_bytes) > max_skill_file_bytes:
+                continue
+
+            dest_rel = f"references/skills/{clean_skill}/{raw_rel.lstrip('/')}"
+            try:
+                target = self.resolve_safe_path(dest_rel, must_exist=False)
+            except HarnessRuntimeError:
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            fd, tmp_name = tempfile.mkstemp(prefix=".skill-", dir=target.parent)
+            try:
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(raw_bytes)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.chmod(tmp_name, 0o600)
+                os.replace(tmp_name, target)
+            except OSError as exc:
+                log.warning(
+                    "fingpt_skill_asset_write_failed",
+                    session_id=self.session_id,
+                    skill_id=clean_skill,
+                    error_type=type(exc).__name__,
+                )
+                continue
+            finally:
+                if os.path.exists(tmp_name):
+                    try:
+                        os.unlink(tmp_name)
+                    except OSError:
+                        pass
+            canonical_rel = target.relative_to(self.root.resolve(strict=True)).as_posix()
+            synced.append({"path": canonical_rel, "size_bytes": len(raw_bytes)})
+        return synced

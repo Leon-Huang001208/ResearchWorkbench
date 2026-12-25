@@ -35,14 +35,22 @@ from .events import (
     align_report_citations,
     append_source,
     build_turn_meta,
+    classify_tool_timeline_kind,
     deduplicate_sources,
     empty_token_usage,
+    extract_skill_identity,
+    format_tool_summary,
+    is_meta_discovery_tool,
     merge_token_usage,
+    normalize_harness_display_name,
     normalize_plan_items,
     normalize_reasoning_effort,
     project_session_detail,
     project_session_summary,
+    unwrap_mcp_error_message,
+    unwrap_tool_call,
     upsert_step,
+    upsert_timeline_item,
 )
 from .file_preview import structured_file_preview
 from .mcp_bridge import (
@@ -88,7 +96,7 @@ _DEFAULT_FALLBACK_HARNESSES: dict[str, dict[str, Any]] = {
     },
     "builtin-agy": {
         "id": "builtin-agy",
-        "name": "Antigravity (agy)",
+        "name": "Antigravity",
         "kind": "local_cli",
         "adapter_type": "antigravity",
         "builtin": True,
@@ -107,7 +115,7 @@ _DEFAULT_FALLBACK_HARNESSES: dict[str, dict[str, Any]] = {
     },
     "builtin-external-dsh": {
         "id": "builtin-external-dsh",
-        "name": "DeepSeek Harness (dsh)",
+        "name": "DeepSeek Harness",
         "kind": "external_dsh",
         "adapter_type": "external_dsh",
         "builtin": True,
@@ -210,8 +218,9 @@ def build_mode_instructions(
     *,
     workspace_dir: Path,
     as_of: str | None = None,
+    explicit_skills_block: str = "",
 ) -> str:
-    """Build mode-specific FinGPT research instructions (DataHub-first + web search explicitly allowed)."""
+    """Build mode-specific FinGPT research instructions (Scheme A priority + direct 48 tools + interleaved narration)."""
     policy = mode_permission_policy(mode)
     mode_rules = {
         "quick": (
@@ -222,12 +231,14 @@ def build_mode_instructions(
         "deep": (
             "当前模式：研究模式 (deep)。\n"
             "- 先拆分子问题，核对多口径数据与反例，形成结构化研究报告（核心结论 / 关键证据 / 情景推演 / 主要风险 / 后续观察指标）。\n"
-            "- 允许在会话工作区 `artifacts/` 内编写 Python 验算脚本、数据表（.csv）和可视化图表（.png/.svg）。"
+            "- 允许在会话工作区 `artifacts/` 内编写 Python 验算脚本、数据表（.csv）和可视化图表（.png/.svg）。\n"
+            "- 如未指定投研技能，可按需通过 `list_skills` / `get_skill_guide` / `read_skill_asset` 调用工作台投研方法与大师视角。"
         ),
         "agent": (
             "当前模式：Agent 模式 (agent)。\n"
             "- 先输出 3-7 项可验收的 Plan/Todo 清单并随着执行实时更新进度状态。\n"
             "- 充分利用当前会话工作区 `artifacts/` 进行 Python 深度验算、数据清洗、图表绘制与草稿沉淀。\n"
+            "- 如未指定投研技能，可按需通过 `list_skills` / `get_skill_guide` / `read_skill_asset` 调用工作台投研方法与大师视角。\n"
             "- 交付前执行自我复核，明确补查数据缺口与矛盾点，最终输出机构级深度研报。"
         ),
     }[policy.mode]
@@ -237,15 +248,21 @@ def build_mode_instructions(
         if as_of
         else ""
     )
+    skills_clause = f"\n\n{explicit_skills_block.strip()}" if explicit_skills_block.strip() else ""
 
     return (
         "你是 Research Workbench FinGPT 专业金融投研终端的外置执行底座。\n"
         f"{mode_rules}\n"
-        "数据与来源纪律：\n"
-        "- 金融行情、财报、估值、宏观、公告、研报及 PIT 实证数据必须优先调用已挂载的 `rwb-datahub` MCP 工具（/mcp/harness），严禁伪造未返回的数据。\n"
-        "- 明确允许使用你自带的联网搜索能力补充公开新闻、政策、海外资料与实时资讯；所有联网网页引用必须清晰标注为外部网页来源并附带完整 URL，严禁与 DataHub 机构数据混标。\n"
+        "工具优先级与执行纪律（方案 A：工作台优先、本机叠加）：\n"
+        "- 金融行情、财报、估值、宏观、公告、研报、情报日历、PIT 实证、私有知识库与内部报告库，必须优先调用已挂载的工作台 `rwb-datahub` MCP 工具（/mcp/harness），本机工具与联网搜索作为补充；严禁伪造未返回的数据。\n"
+        "- 请直接调用具名强类型业务工具（如 `search_assets`、`get_stock_quote`、`get_stock_financials`、`get_stock_valuation`、`get_intel_feed`、`get_economic_calendar`、`search_knowledge`、`search_report_library` 等），避免绕行黑盒包装器 `rwb_datahub_execute_tool`。\n"
+        "- 若某工具返回参数校验明细，请按返回的字段约束 1 次修正后重调；若返回静默时段（`quiet_hours`）或口径受限，禁止原地反复重试，请改用兼容口径、其他工具或联网补充。\n"
+        "- 「一边执行、一边说明」：在每组工具调用或研究阶段之间，用 1–2 句简洁人话向用户说明当前进展与下一步计划。\n"
+        "- 明确允许使用联网搜索补充公开新闻、政策、海外资料与实时资讯；正文只需行内简洁引用（如 `[S1]`）与内嵌图表（`![标题](artifacts/...)`）。\n"
+        "- **禁止在报告末尾重复罗列「外部网页来源（非 DataHub）」裸 URL 清单或「交付文件 / 产物清单」路径表**——右侧「研究空间」已统一托管全部来源链接与工作区文件，保持研报正文收尾干净纯粹。\n"
         f"- 严守工作区隔离边界：所有读写与脚本执行仅限当前会话工作目录 `{workspace_dir}`（uploads/、references/、artifacts/），禁止读取宿主主仓库源码、系统凭据或其他会话目录。"
         f"{as_of_clause}"
+        f"{skills_clause}"
     )
 
 
@@ -742,6 +759,7 @@ class FinGPTHarnessOrchestrator:
         mode: str = "quick",
         title: str | None = None,
         as_of: str | None = None,
+        pinned_skills: list[str] | None = None,
     ) -> dict[str, Any]:
         self._check_access()
         if mode not in VALID_MODES:
@@ -753,6 +771,7 @@ class FinGPTHarnessOrchestrator:
             require_ready=False,
         )
         clean_title = (title or "外置 Harness 研究").strip()[:120] or "外置 Harness 研究"
+        clean_pinned = self._normalize_skill_id_list(pinned_skills)
         row = self.store.create("fingpt", clean_title)
         now = time.time()
         row.update(
@@ -761,12 +780,13 @@ class FinGPTHarnessOrchestrator:
             fingpt_terminal=True,
             created=True,
             harness_id=spec["id"],
-            harness_name=spec.get("name") or spec["id"],
+            harness_name=normalize_harness_display_name(spec.get("name") or spec["id"]),
             model=spec["effective_model"],
             reasoning_effort=spec["effective_reasoning_effort"],
             research_mode=mode,
             harness_mode=mode,
             as_of=as_of,
+            pinned_skills=clean_pinned,
             created_at=now,
             updated_at=now,
         )
@@ -782,8 +802,275 @@ class FinGPTHarnessOrchestrator:
             model=spec["effective_model"],
             reasoning_effort=spec["effective_reasoning_effort"],
             mode=mode,
+            pinned_skill_count=len(clean_pinned),
         )
         return self.detail(sid)
+
+    @staticmethod
+    def _normalize_skill_id_list(raw: list[str] | None) -> list[str]:
+        if not raw:
+            return []
+        seen: set[str] = set()
+        out: list[str] = []
+        for item in raw:
+            cleaned = str(item or "").strip()
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                out.append(cleaned[:120])
+            if len(out) >= 10:
+                break
+        return out
+
+    def list_available_skills(self, *, query: str = "") -> list[dict[str, Any]]:
+        """List enabled public skills from the workbench capability catalog for the `/` Skill picker."""
+        self._check_access()
+        research = self._research_service
+        if research is None:
+            return []
+        catalog = getattr(research, "capabilities", None)
+        if catalog is None:
+            return []
+        raw_items: list[dict[str, Any]] = []
+        try:
+            from ..capabilities.discovery import published_skills
+
+            raw_items = list((published_skills(research) or {}).get("items") or [])
+        except Exception as exc:  # noqa: BLE001
+            log.debug("fingpt_published_skills_fallback", error_type=type(exc).__name__)
+            if callable(getattr(catalog, "list", None)):
+                try:
+                    raw_items = [
+                        item
+                        for item in (catalog.list("skill") or {}).get("items", [])
+                        if isinstance(item, dict) and item.get("enabled") is True
+                    ]
+                except Exception as exc2:  # noqa: BLE001
+                    log.warning("fingpt_skills_list_failed", error_type=type(exc2).__name__)
+                    return []
+
+        q_low = str(query or "").strip().lower()
+        results: list[dict[str, Any]] = []
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            sid_val = str(item.get("id") or "").strip()
+            if not sid_val:
+                continue
+            name = str(item.get("name") or sid_val).strip()
+            desc = str(item.get("description") or item.get("summary") or "").strip()
+            category = str(
+                item.get("category") or (item.get("facets") or {}).get("category") or "general"
+            ).strip()
+            inst_group = str(item.get("institute_group") or "").strip()
+            inst_group_name = str(item.get("institute_group_name") or "").strip()
+
+            asset_count = 0
+            try:
+                row = catalog.row(sid_val)
+                ver = str(item.get("version") or row.get("version") or "")
+                ver_rec = (row.get("versions") or {}).get(ver) or {}
+                files = ver_rec.get("files") or []
+                asset_count = sum(
+                    1
+                    for f in files
+                    if isinstance(f, dict)
+                    and str(f.get("path") or "").strip().lower() not in {"", "skill.md"}
+                )
+            except Exception:  # noqa: BLE001
+                asset_count = int(item.get("asset_count") or 0)
+
+            if q_low:
+                haystack = (
+                    f"{sid_val} {name} {desc} {category} {inst_group} {inst_group_name}".lower()
+                )
+                if q_low not in haystack:
+                    continue
+
+            results.append(
+                {
+                    "id": sid_val,
+                    "name": name,
+                    "description": desc[:240],
+                    "category": category,
+                    "institute_group": inst_group,
+                    "institute_group_name": inst_group_name,
+                    "asset_count": asset_count,
+                }
+            )
+        return results
+
+    def _resolve_skill_records(self, skill_ids: list[str]) -> list[dict[str, Any]]:
+        """Resolve full Skill instructions & companion files from workbench capabilities."""
+        clean_ids = self._normalize_skill_id_list(skill_ids)
+        if not clean_ids or self._research_service is None:
+            return []
+        catalog = getattr(self._research_service, "capabilities", None)
+        if catalog is None:
+            return []
+        resolved: list[dict[str, Any]] = []
+        decode_fn = None
+        try:
+            from ..capabilities.storage import decode_file as _decode_file
+
+            decode_fn = _decode_file
+        except ImportError:
+            decode_fn = None
+
+        for skill_id in clean_ids:
+            try:
+                row = catalog.row(skill_id)
+            except Exception as exc:  # noqa: BLE001
+                log.debug(
+                    "fingpt_skill_lookup_skipped",
+                    skill_id=skill_id,
+                    error_type=type(exc).__name__,
+                )
+                continue
+            if not isinstance(row, dict) or row.get("kind") != "skill" or not row.get("enabled"):
+                continue
+            ver_key = str(row.get("version") or "")
+            ver_rec = (row.get("versions") or {}).get(ver_key)
+            if not isinstance(ver_rec, dict):
+                continue
+            instructions = str(ver_rec.get("instructions") or "").strip()
+            name = str(row.get("name") or skill_id).strip()
+            companion_files: list[dict[str, Any]] = []
+            for entry in ver_rec.get("files") or []:
+                if not isinstance(entry, dict):
+                    continue
+                path_str = str(entry.get("path") or "").strip()
+                if not path_str or path_str.lower() == "skill.md":
+                    continue
+                raw_bytes: bytes | None = None
+                if isinstance(entry.get("content"), str):
+                    raw_bytes = entry["content"].encode("utf-8")
+                elif decode_fn is not None:
+                    try:
+                        raw_bytes = decode_fn(entry)
+                    except Exception:  # noqa: BLE001
+                        raw_bytes = None
+                if raw_bytes is not None:
+                    companion_files.append({"path": path_str, "bytes": raw_bytes})
+            resolved.append(
+                {
+                    "id": skill_id,
+                    "name": name,
+                    "instructions": instructions,
+                    "files": companion_files,
+                }
+            )
+        return resolved
+
+    def _lookup_skill_name(self, skill_id: str | None) -> str | None:
+        if not skill_id:
+            return None
+        research = self._research_service
+        catalog = getattr(research, "capabilities", None) if research is not None else None
+        if catalog is None:
+            return None
+        try:
+            row = catalog.row(skill_id)
+            if isinstance(row, dict) and row.get("name"):
+                return str(row["name"]).strip()
+        except Exception:  # noqa: BLE001
+            return None
+        return None
+
+    def _build_mounted_capabilities(
+        self,
+        row: dict[str, Any],
+        ledger: dict[str, Any],
+    ) -> dict[str, Any]:
+        kb_enabled = False
+        research = self._research_service
+        if research is not None:
+            kb = getattr(research, "knowledge", None)
+            if kb is not None and callable(getattr(kb, "status", None)):
+                try:
+                    kb_st = kb.status() or {}
+                    kb_enabled = bool(kb_st.get("enabled") and kb_st.get("configured", True))
+                except Exception:  # noqa: BLE001
+                    kb_enabled = False
+
+        pinned_ids = self._normalize_skill_id_list(row.get("pinned_skills"))
+        pinned_set = set(pinned_ids)
+        pinned_objs = [
+            {"id": sid_val, "name": self._lookup_skill_name(sid_val) or sid_val}
+            for sid_val in pinned_ids
+        ]
+
+        active_by_id: dict[str, dict[str, Any]] = {}
+        for p in pinned_objs:
+            active_by_id[p["id"]] = {
+                "id": p["id"],
+                "name": p["name"],
+                "pinned": True,
+                "source": "explicit",
+            }
+        turns = [t for t in ledger.get("turns", []) if isinstance(t, dict)]
+        if turns:
+            for item in turns[-1].get("active_skills") or []:
+                if not isinstance(item, dict) or not item.get("id"):
+                    continue
+                sk_id = str(item["id"])
+                if sk_id not in active_by_id:
+                    active_by_id[sk_id] = {
+                        "id": sk_id,
+                        "name": str(item.get("name") or self._lookup_skill_name(sk_id) or sk_id),
+                        "pinned": sk_id in pinned_set,
+                        "source": str(item.get("source") or "explicit"),
+                    }
+        auto_map = ledger.get("auto_skills")
+        if isinstance(auto_map, dict):
+            for sk_id, sk_name in auto_map.items():
+                if sk_id not in active_by_id:
+                    active_by_id[sk_id] = {
+                        "id": str(sk_id),
+                        "name": str(sk_name or self._lookup_skill_name(sk_id) or sk_id),
+                        "pinned": str(sk_id) in pinned_set,
+                        "source": "auto",
+                    }
+
+        return {
+            "mcp_modules": [
+                {"id": "datahub", "label": "DataHub", "enabled": True},
+                {"id": "pit", "label": "PIT", "enabled": True},
+                {"id": "knowledge", "label": "知识库", "enabled": kb_enabled},
+                {"id": "reports", "label": "研报库", "enabled": True},
+                {"id": "intel", "label": "情报日历", "enabled": True},
+                {"id": "skills", "label": "Skills", "enabled": True},
+            ],
+            "active_skills": list(active_by_id.values()),
+            "pinned_skills": pinned_objs,
+            "as_of": row.get("as_of"),
+        }
+
+    def update_context(
+        self,
+        sid: str,
+        *,
+        pinned_skills: list[str] | None = None,
+        as_of: str | None = None,
+        clear_as_of: bool = False,
+    ) -> dict[str, Any]:
+        """Update session-level pinned skills and/or historical as_of research date."""
+        self._check_access()
+        row = self._assert_external_session_row(sid)
+        if pinned_skills is not None:
+            row["pinned_skills"] = self._normalize_skill_id_list(pinned_skills)
+        if clear_as_of:
+            row["as_of"] = None
+        elif as_of is not None:
+            row["as_of"] = as_of
+        row["updated_at"] = time.time()
+        self.store.save()
+        log.info(
+            "fingpt_external_context_updated",
+            session_id=sid,
+            pinned_skill_count=len(row.get("pinned_skills") or []),
+            has_as_of=bool(row.get("as_of")),
+        )
+        return self._publish_snapshot(sid)
 
     def switch_harness(
         self,
@@ -807,7 +1094,7 @@ class FinGPTHarnessOrchestrator:
         )
 
         row["harness_id"] = spec["id"]
-        row["harness_name"] = spec.get("name") or spec["id"]
+        row["harness_name"] = normalize_harness_display_name(spec.get("name") or spec["id"])
         row["model"] = spec["effective_model"]
         row["reasoning_effort"] = spec["effective_reasoning_effort"]
         if mode is not None:
@@ -884,6 +1171,7 @@ class FinGPTHarnessOrchestrator:
         user_notes = self.notes.load(sid, session_root)
         ai_notes = project_ai_notes(ledger, ws, artifact_files=artifact_files)
         organization = self._session_organization(sid, row)
+        mounted_capabilities = self._build_mounted_capabilities(row, ledger)
         return project_session_detail(
             row,
             ledger,
@@ -895,6 +1183,7 @@ class FinGPTHarnessOrchestrator:
             user_notes=user_notes,
             ai_notes=ai_notes,
             organization=organization,
+            mounted_capabilities=mounted_capabilities,
         )
 
     def list_workspace_files(self, sid: str) -> list[dict[str, Any]]:
@@ -1074,35 +1363,78 @@ class FinGPTHarnessOrchestrator:
         duration_ms: int | None = None,
         status: str = "completed",
     ) -> list[dict[str, Any]]:
-        """Host-side /mcp/harness DataHub call interceptor hook: records [S1] sources & tool step."""
+        """Host-side /mcp/harness call interceptor: purifies sources, unwraps tools/skills, and updates timeline."""
         self._check_access()
         self._assert_external_session_row(sid)
         session_root = self.store.directory(sid)
         ledger = self.ledgers.load(sid, session_root)
-        extracted = extract_sources_from_tool_result(
-            ledger,
-            turn_id=turn_id,
-            tool_name=tool_name,
-            arguments=arguments,
-            result=result,
+
+        inner_tool, inner_args = unwrap_tool_call(tool_name, arguments)
+        skill_id, skill_name = extract_skill_identity(inner_tool, inner_args, result)
+        if skill_id and not skill_name:
+            skill_name = self._lookup_skill_name(skill_id)
+        if skill_id:
+            ledger.setdefault("auto_skills", {})[skill_id] = skill_name or skill_id
+
+        is_failed = str(status or "").lower() == "failed" or (
+            isinstance(result, dict)
+            and (bool(result.get("isError")) or isinstance(result.get("error"), dict))
+        )
+        extracted: list[dict[str, Any]] = []
+        if not is_failed and not is_meta_discovery_tool(inner_tool):
+            extracted = extract_sources_from_tool_result(
+                ledger,
+                turn_id=turn_id,
+                tool_name=inner_tool,
+                arguments=inner_args,
+                result=result,
+            )
+
+        summary_label = format_tool_summary(
+            inner_tool,
+            inner_args,
+            skill_name=skill_name,
+            skill_id=skill_id,
+        )
+        step_id = f"mcp-{uuid4().hex[:10]}"
+        detail_text = (
+            unwrap_mcp_error_message(result)
+            if is_failed
+            else (str(result)[:1200] if result is not None else None)
         )
         step = upsert_step(
             ledger,
-            step_id=f"mcp-{uuid4().hex[:10]}",
+            step_id=step_id,
             turn_id=turn_id,
             kind="tool_call",
-            title=f"DataHub · {tool_name}",
-            tool_name=tool_name,
-            status=status,
-            arguments=arguments,
-            result_summary=str(result)[:1200] if result is not None else None,
+            title=summary_label,
+            tool_name=inner_tool,
+            status="failed" if is_failed else status,
+            arguments=inner_args,
+            result_summary=detail_text,
             source_ids=[s["id"] for s in extracted],
+            duration_ms=duration_ms,
+        )
+        tl_item = upsert_timeline_item(
+            ledger,
+            item_id=f"tl-{step_id}",
+            turn_id=turn_id,
+            item_type="action",
+            kind=classify_tool_timeline_kind(inner_tool),
+            status="failed" if is_failed else "completed",
+            summary=summary_label,
+            detail=detail_text,
+            tool_name=inner_tool,
+            inner_tool_name=inner_tool,
+            skill_id=skill_id,
+            skill_name=skill_name,
             duration_ms=duration_ms,
         )
         self.ledgers.save(sid, session_root, ledger)
         for src in extracted:
             self._publish(sid, "source", copy.deepcopy(src))
         self._publish(sid, "tool_call", copy.deepcopy(step))
+        self._publish(sid, "timeline", copy.deepcopy(tl_item))
         self._publish_snapshot(sid)
         return extracted
 
@@ -1118,6 +1450,8 @@ class FinGPTHarnessOrchestrator:
         as_of: str | None = None,
         include_work_notes: bool = False,
         work_notes: str | None = None,
+        selected_skills: list[str] | None = None,
+        pinned_skills: list[str] | None = None,
         force_handoff: bool = False,
         steering_prefix: str | None = None,
     ) -> dict[str, Any]:
@@ -1164,13 +1498,15 @@ class FinGPTHarnessOrchestrator:
 
         # Update session active binding immediately.
         row["harness_id"] = spec["id"]
-        row["harness_name"] = spec.get("name") or spec["id"]
+        row["harness_name"] = normalize_harness_display_name(spec.get("name") or spec["id"])
         row["model"] = spec["effective_model"]
         row["reasoning_effort"] = spec["effective_reasoning_effort"]
         row["research_mode"] = effective_mode
         row["harness_mode"] = effective_mode
         if as_of is not None:
             row["as_of"] = as_of
+        if pinned_skills is not None:
+            row["pinned_skills"] = self._normalize_skill_id_list(pinned_skills)
         effective_as_of = as_of if as_of is not None else row.get("as_of")
         if row.get("title") in {"", "外置 Harness 研究", "新研究会话"}:
             row["title"] = clean_prompt.splitlines()[0][:60]
@@ -1180,7 +1516,43 @@ class FinGPTHarnessOrchestrator:
 
         session_root = self.store.directory(sid)
         ws = self._workspace(sid)
-        workspace_files = ws.list_files()
+        session_pinned = self._normalize_skill_id_list(row.get("pinned_skills"))
+        turn_selected = self._normalize_skill_id_list(selected_skills)
+        combined_skill_ids = self._normalize_skill_id_list([*session_pinned, *turn_selected])
+        pinned_set = set(session_pinned)
+        resolved_skills = self._resolve_skill_records(combined_skill_ids)
+        skill_contract_sections: list[str] = []
+        active_skills_meta: list[dict[str, Any]] = []
+        for sk in resolved_skills:
+            synced_assets = ws.sync_skill_assets(sk["id"], sk["files"]) if sk.get("files") else []
+            active_skills_meta.append(
+                {
+                    "id": sk["id"],
+                    "name": sk["name"],
+                    "pinned": sk["id"] in pinned_set,
+                    "source": "explicit",
+                    "asset_paths": [a["path"] for a in synced_assets],
+                }
+            )
+            sec_lines = [f"### 显式投研技能：{sk['name']} ({sk['id']})"]
+            if sk.get("instructions"):
+                sec_lines.append(sk["instructions"][:12000])
+            if synced_assets:
+                asset_list = "\n".join(
+                    f"- `{a['path']}` ({a['size_bytes']} bytes)" for a in synced_assets
+                )
+                sec_lines.append(
+                    f"配套只读参考文件（已映射至当前会话工作区，可直接读取）：\n{asset_list}"
+                )
+            skill_contract_sections.append("\n".join(sec_lines))
+        explicit_skills_block = (
+            "【本轮用户显式指定的投研技能契约 — 请严格遵循以下框架与口径】\n\n"
+            + "\n\n".join(skill_contract_sections)
+            if skill_contract_sections
+            else ""
+        )
+
+        workspace_files, _, _ = ws.list_partitioned_files()
         included_inputs = ws.included_input_files()
         persisted_notes = self.notes.load(sid, session_root)
         effective_work_notes: str | None = None
@@ -1266,6 +1638,7 @@ class FinGPTHarnessOrchestrator:
             effective_mode,
             workspace_dir=ws.root,
             as_of=effective_as_of,
+            explicit_skills_block=explicit_skills_block,
         )
 
         # Record user message, placeholder assistant message, and running turn_meta immediately.
@@ -1283,7 +1656,38 @@ class FinGPTHarnessOrchestrator:
             duration_ms=None,
             token_usage=empty_token_usage(),
         )
+        if active_skills_meta:
+            turn_meta["active_skills"] = copy.deepcopy(active_skills_meta)
         ledger["turns"].append(turn_meta)
+        if handoff_applied:
+            upsert_timeline_item(
+                ledger,
+                item_id=f"tl-handoff-{turn_id}",
+                turn_id=turn_id,
+                item_type="system_milestone",
+                kind="handoff",
+                status="info",
+                summary=f"已由 {normalize_harness_display_name(spec.get('name') or spec['id'])} 接续会话上下文",
+            )
+        for sk_meta in active_skills_meta:
+            upsert_timeline_item(
+                ledger,
+                item_id=f"tl-skill-{turn_id}-{sk_meta['id']}",
+                turn_id=turn_id,
+                item_type="action",
+                kind="skill",
+                status="completed",
+                summary=f"调用技能 · {sk_meta['name']}",
+                detail=(
+                    f"已挂载配套参考文件：{', '.join(sk_meta['asset_paths'])}"
+                    if sk_meta.get("asset_paths")
+                    else "已注入技能指令契约"
+                ),
+                tool_name="get_skill_guide",
+                inner_tool_name="get_skill_guide",
+                skill_id=sk_meta["id"],
+                skill_name=sk_meta["name"],
+            )
         ledger["messages"].append(
             {
                 "id": f"user-{turn_id}",
@@ -1457,11 +1861,53 @@ class FinGPTHarnessOrchestrator:
                         self.ledgers.save(sid, session_root, ledger)
                         self._publish_snapshot(sid)
 
+                elif kind in {"narration", "narration_delta"}:
+                    narration_text = str(data.get("text") or "").strip()
+                    if narration_text:
+                        emitted_visible_output = True
+                        n_id = str(data.get("id") or f"tl-narration-{turn_id}-{uuid4().hex[:6]}")
+                        tl_item = upsert_timeline_item(
+                            ledger,
+                            item_id=n_id,
+                            turn_id=turn_id,
+                            item_type="narration",
+                            kind="narration",
+                            status="info",
+                            summary=narration_text,
+                            append_summary=(kind == "narration_delta"),
+                        )
+                        self._publish(sid, "narration", copy.deepcopy(tl_item))
+                        self._publish(sid, "timeline", copy.deepcopy(tl_item))
+
+                elif kind in {"compaction", "system_milestone"}:
+                    emitted_visible_output = True
+                    m_kind = (
+                        "compaction"
+                        if kind == "compaction"
+                        else str(data.get("kind") or "compaction")
+                    )
+                    m_summary = str(
+                        data.get("summary") or data.get("text") or "上下文已压缩"
+                    ).strip()
+                    tl_item = upsert_timeline_item(
+                        ledger,
+                        item_id=str(data.get("id") or f"tl-milestone-{uuid4().hex[:8]}"),
+                        turn_id=turn_id,
+                        item_type="system_milestone",
+                        kind=m_kind,
+                        status="info",
+                        summary=m_summary,
+                        detail=str(data.get("detail") or "") or None,
+                    )
+                    self._publish(sid, "timeline", copy.deepcopy(tl_item))
+
                 elif kind in {"thinking", "thinking_delta"}:
                     emitted_visible_output = True
+                    thinking_text = str(data.get("text") or "").strip()
+                    step_id = str(data.get("id") or f"thinking-{turn_id}")
                     step = upsert_step(
                         ledger,
-                        step_id=str(data.get("id") or f"thinking-{turn_id}"),
+                        step_id=step_id,
                         turn_id=turn_id,
                         kind="thinking",
                         title=str(data.get("title") or "思考过程"),
@@ -1470,40 +1916,103 @@ class FinGPTHarnessOrchestrator:
                             if kind == "thinking_delta"
                             else str(data.get("status") or "completed")
                         ),
-                        summary=str(data.get("text") or ""),
+                        summary=thinking_text,
                     )
                     self._publish(sid, "thinking", copy.deepcopy(step))
+                    if thinking_text:
+                        tl_item = upsert_timeline_item(
+                            ledger,
+                            item_id=f"tl-{step_id}",
+                            turn_id=turn_id,
+                            item_type="action",
+                            kind="thinking",
+                            status="running" if kind == "thinking_delta" else "completed",
+                            summary=thinking_text[:300],
+                            detail=thinking_text,
+                            append_summary=(kind == "thinking_delta"),
+                        )
+                        self._publish(sid, "timeline", copy.deepcopy(tl_item))
 
                 elif kind == "tool_call":
                     emitted_visible_output = True
-                    tool_name = str(data.get("tool_name") or "tool")
+                    raw_tool = str(data.get("tool_name") or "tool")
+                    inner_tool, inner_args = unwrap_tool_call(raw_tool, data.get("arguments"))
+                    skill_id, skill_name = extract_skill_identity(inner_tool, inner_args)
+                    if skill_id and not skill_name:
+                        skill_name = self._lookup_skill_name(skill_id)
+                    if skill_id:
+                        ledger.setdefault("auto_skills", {})[skill_id] = skill_name or skill_id
+                    call_id = str(data.get("call_id") or f"call-{uuid4().hex[:8]}")
+                    summary_label = format_tool_summary(
+                        inner_tool,
+                        inner_args,
+                        skill_name=skill_name,
+                        skill_id=skill_id,
+                    )
                     step = upsert_step(
                         ledger,
-                        step_id=str(data.get("call_id") or f"call-{uuid4().hex[:8]}"),
+                        step_id=call_id,
                         turn_id=turn_id,
                         kind="tool_call",
-                        title=str(data.get("title") or tool_name),
-                        tool_name=tool_name,
+                        title=summary_label,
+                        tool_name=inner_tool,
                         status="running",
-                        arguments=data.get("arguments"),
+                        arguments=inner_args,
+                    )
+                    tl_item = upsert_timeline_item(
+                        ledger,
+                        item_id=f"tl-{call_id}",
+                        turn_id=turn_id,
+                        item_type="action",
+                        kind=classify_tool_timeline_kind(inner_tool),
+                        status="running",
+                        summary=summary_label,
+                        tool_name=inner_tool,
+                        inner_tool_name=inner_tool,
+                        skill_id=skill_id,
+                        skill_name=skill_name,
                     )
                     self._publish(sid, "tool_call", copy.deepcopy(step))
+                    self._publish(sid, "timeline", copy.deepcopy(tl_item))
 
                 elif kind == "tool_result":
                     emitted_visible_output = True
-                    tool_name = str(data.get("tool_name") or "tool")
+                    raw_tool = str(data.get("tool_name") or "tool")
+                    inner_tool, inner_args = unwrap_tool_call(raw_tool, data.get("arguments"))
                     result_val = data.get("result")
-                    extracted = extract_sources_from_tool_result(
-                        ledger,
-                        turn_id=turn_id,
-                        tool_name=tool_name,
-                        arguments=data.get("arguments"),
-                        result=result_val,
+                    skill_id, skill_name = extract_skill_identity(
+                        inner_tool, inner_args, result_val
                     )
-                    for src in extracted:
-                        self._publish(sid, "source", copy.deepcopy(src))
+                    if skill_id and not skill_name:
+                        skill_name = self._lookup_skill_name(skill_id)
+                    if skill_id:
+                        ledger.setdefault("auto_skills", {})[skill_id] = skill_name or skill_id
 
-                    summary_text = (
+                    raw_status = str(data.get("status") or "completed").lower()
+                    is_failed = (
+                        raw_status == "failed"
+                        or bool(data.get("error"))
+                        or (
+                            isinstance(result_val, dict)
+                            and (
+                                bool(result_val.get("isError"))
+                                or isinstance(result_val.get("error"), dict)
+                            )
+                        )
+                    )
+                    extracted: list[dict[str, Any]] = []
+                    if not is_failed and not is_meta_discovery_tool(inner_tool):
+                        extracted = extract_sources_from_tool_result(
+                            ledger,
+                            turn_id=turn_id,
+                            tool_name=inner_tool,
+                            arguments=inner_args,
+                            result=result_val,
+                        )
+                        for src in extracted:
+                            self._publish(sid, "source", copy.deepcopy(src))
+
+                    raw_summary = (
                         str(data.get("error"))
                         if data.get("error")
                         else (
@@ -1512,21 +2021,47 @@ class FinGPTHarnessOrchestrator:
                             else str(result_val)[:1200] if result_val is not None else ""
                         )
                     )
+                    clean_detail = (
+                        unwrap_mcp_error_message(raw_summary) if is_failed else raw_summary
+                    )
+                    call_id = str(data.get("call_id") or f"call-{inner_tool}")
+                    summary_label = format_tool_summary(
+                        inner_tool,
+                        inner_args,
+                        skill_name=skill_name,
+                        skill_id=skill_id,
+                    )
                     step = upsert_step(
                         ledger,
-                        step_id=str(data.get("call_id") or f"call-{tool_name}"),
+                        step_id=call_id,
                         turn_id=turn_id,
                         kind="tool_call",
-                        title=str(data.get("title") or tool_name),
-                        tool_name=tool_name,
-                        status=str(data.get("status") or "completed"),
-                        arguments=data.get("arguments"),
-                        result_summary=summary_text,
+                        title=summary_label,
+                        tool_name=inner_tool,
+                        status="failed" if is_failed else raw_status,
+                        arguments=inner_args,
+                        result_summary=clean_detail,
                         source_ids=[s["id"] for s in extracted],
                         duration_ms=data.get("duration_ms"),
                     )
+                    tl_item = upsert_timeline_item(
+                        ledger,
+                        item_id=f"tl-{call_id}",
+                        turn_id=turn_id,
+                        item_type="action",
+                        kind=classify_tool_timeline_kind(inner_tool),
+                        status="failed" if is_failed else "completed",
+                        summary=summary_label,
+                        detail=clean_detail or None,
+                        tool_name=inner_tool,
+                        inner_tool_name=inner_tool,
+                        skill_id=skill_id,
+                        skill_name=skill_name,
+                        duration_ms=data.get("duration_ms"),
+                    )
                     self._publish(sid, "tool_call", copy.deepcopy(step))
-                    if not is_datahub_tool(tool_name):
+                    self._publish(sid, "timeline", copy.deepcopy(tl_item))
+                    if not is_datahub_tool(inner_tool):
                         _scan_workspace_diff()
                     self.ledgers.save(sid, session_root, ledger)
                     self._publish_snapshot(sid)
@@ -1697,6 +2232,19 @@ class FinGPTHarnessOrchestrator:
                 msg["streaming"] = False
                 msg["turn_meta"] = copy.deepcopy(turn_meta)
 
+            if final_text:
+                final_tl = upsert_timeline_item(
+                    ledger,
+                    item_id=f"tl-final-{turn_id}",
+                    turn_id=turn_id,
+                    item_type="final_answer",
+                    kind="final_answer",
+                    status="completed" if final_status == "completed" else "failed",
+                    summary=final_text.splitlines()[0][:200],
+                    duration_ms=duration_ms,
+                )
+                self._publish(sid, "timeline", copy.deepcopy(final_tl))
+
             if final_status == "completed":
                 ledger["last_executed_harness_id"] = ctx.harness_id
 
@@ -1763,6 +2311,7 @@ class FinGPTHarnessOrchestrator:
         reasoning_effort: str | None = None,
         as_of: str | None = None,
         selected_input_files: list[str] | None = None,
+        selected_skills: list[str] | None = None,
     ) -> tuple[str, int]:
         """Interrupt active turn (preserving partial progress/files), record steered step, and start continuation turn."""
         self._check_access()
@@ -1801,6 +2350,16 @@ class FinGPTHarnessOrchestrator:
             status="completed",
             summary=clean_instruction[:600],
         )
+        steered_tl = upsert_timeline_item(
+            ledger,
+            item_id=f"tl-{steered_step['id']}",
+            turn_id=interrupted_turn_id or "steer",
+            item_type="system_milestone",
+            kind="steer",
+            status="info",
+            summary=f"中途纠偏：{clean_instruction[:200]}",
+            detail=clean_instruction[:600],
+        )
         self.ledgers.save(sid, session_root, ledger)
         self._publish(
             sid,
@@ -1812,6 +2371,7 @@ class FinGPTHarnessOrchestrator:
                 "step": copy.deepcopy(steered_step),
             },
         )
+        self._publish(sid, "timeline", copy.deepcopy(steered_tl))
 
         # Build concise steering notice referencing preserved partial steps/files.
         partial_steps = [
@@ -1844,6 +2404,7 @@ class FinGPTHarnessOrchestrator:
             reasoning_effort=reasoning_effort,
             mode=mode,
             as_of=as_of,
+            selected_skills=selected_skills,
             force_handoff=True,
             steering_prefix="\n".join(steer_lines),
         )

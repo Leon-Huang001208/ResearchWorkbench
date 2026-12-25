@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Path, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from core.observability import get_logger
 
@@ -31,6 +31,7 @@ class CreateHarnessSessionRequest(BaseModel):
     reasoning_effort: str | None = Field(default=None, max_length=32)
     mode: Literal["quick", "deep", "agent"] = "quick"
     as_of: date | None = None
+    pinned_skills: list[str] = Field(default_factory=list, max_length=10)
 
 
 class SwitchSessionHarnessRequest(BaseModel):
@@ -54,6 +55,8 @@ class StartTurnRequest(BaseModel):
     attachments: list[str] = Field(default_factory=list, max_length=20)
     include_work_notes: bool = False
     work_notes: str | None = Field(default=None, max_length=20000)
+    selected_skills: list[str] = Field(default_factory=list, max_length=10)
+    pinned_skills: list[str] | None = Field(default=None, max_length=10)
 
 
 class SteerTurnRequest(BaseModel):
@@ -66,6 +69,22 @@ class SteerTurnRequest(BaseModel):
     reasoning_effort: str | None = Field(default=None, max_length=32)
     as_of: date | None = None
     selected_input_files: list[str] | None = Field(default=None, max_length=50)
+    selected_skills: list[str] | None = Field(default=None, max_length=10)
+
+
+class UpdateContextRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pinned_skills: list[str] | None = Field(default=None, max_length=10)
+    as_of: date | None = None
+    clear_as_of: bool = False
+
+    @field_validator("as_of", mode="before")
+    @classmethod
+    def _empty_as_of_to_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
 
 class ToggleInputRequest(BaseModel):
@@ -228,6 +247,23 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
+    @api.get("/api/research/fingpt-harness/skills")
+    async def list_skills_for_picker(
+        request: Request,
+        q: Annotated[
+            str,
+            Query(
+                max_length=120,
+                description="按名称、技能 ID、分类或简介检索可用于 FinGPT 的投研技能",
+            ),
+        ] = "",
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return {"items": orch.list_available_skills(query=q)}
+        except StoreError as exc:
+            return _error_response(exc)
+
     @api.get("/api/research/fingpt-harness/sessions")
     async def list_sessions(request: Request):
         try:
@@ -247,6 +283,7 @@ def create_router(
                 mode=body.mode,
                 title=body.title,
                 as_of=body.as_of.isoformat() if body.as_of else None,
+                pinned_skills=body.pinned_skills,
             )
             return JSONResponse(detail, status_code=201)
         except StoreError as exc:
@@ -324,6 +361,24 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
+    @api.patch("/api/research/fingpt-harness/sessions/{sid}/context")
+    async def update_session_context(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        body: UpdateContextRequest,
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            fields_set = body.model_fields_set
+            return orch.update_context(
+                sid,
+                pinned_skills=body.pinned_skills if "pinned_skills" in fields_set else None,
+                as_of=body.as_of.isoformat() if body.as_of is not None else None,
+                clear_as_of=body.clear_as_of or ("as_of" in fields_set and body.as_of is None),
+            )
+        except StoreError as exc:
+            return _error_response(exc)
+
     @api.put("/api/research/fingpt-harness/sessions/{sid}/harness")
     async def switch_session_harness(
         sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
@@ -360,6 +415,8 @@ def create_router(
                 as_of=body.as_of.isoformat() if body.as_of else None,
                 include_work_notes=body.include_work_notes,
                 work_notes=body.work_notes,
+                selected_skills=body.selected_skills,
+                pinned_skills=body.pinned_skills,
             )
             return JSONResponse(result, status_code=202)
         except StoreError as exc:
@@ -393,6 +450,7 @@ def create_router(
                 reasoning_effort=body.reasoning_effort,
                 as_of=body.as_of.isoformat() if body.as_of else None,
                 selected_input_files=body.selected_input_files,
+                selected_skills=body.selected_skills,
             )
         except StoreError as exc:
             return _error_response(exc)
