@@ -9,3 +9,4 @@
 
 <!-- architecture-review {"group":"ui","structure":"unchanged","reason":"在既有报告工作台与工作室抽屉内增量挂载 R29/R34 更正弹窗、规则核验面板、三路刷新卡片及 dry_run 推送确认弹窗，零新增 npm 依赖、独立入口或壳层变更。","diagrams":[]} -->
 <!-- architecture-review {"group":"report-workflows","structure":"unchanged","reason":"在既有 report_workflows 模块内新增 periodic_refresh.py 与 quality_rules_check.py，并在 delivery_plans.py 与 knowledge_views.py 复用既有 DeliveryChannelStore/DeliveryTransport 与 LogicStore，不新增后台守护进程、跨层依赖或新认证边界。","diagrams":[]} -->
+<!-- architecture-review {"group":"verification-workflow","structure":"unchanged","reason":"在既有 FULL_CI_SELECTORS（344→347）、ci_pytest_weights.json 与 ci_scope.py 登记 Reports Phase 1-3 三项离线测试并同步 API 快照（731 ops），不改变 CI 路由或工作流拓扑。","diagrams":[]} -->

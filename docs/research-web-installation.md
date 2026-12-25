@@ -1,5 +1,7 @@
 # Research Web Native / Docker 安装与运行
 
+知识库普通会话需要启用同步并获准访问当前库。安装后若已有引用却看不到正文，请先核对同步开关、文档启用状态和会话权限。离线列表仅展示通用标题，重新安装不会恢复已撤销的授权。
+
 [存储留存预览](research-web-system-retention.md)复用私网网关管理员登录，无新增安装步骤。默认仅可读取当前账号仍有效的配额用量估计，缺少有效估计及清单时返回 503。知识证据读取仍需有效的 WeKnora 绑定，安装成功不代表具有原件下载权限。
 
 已安装的 CLI 可用 `rwb migrate-research-data --help` 查看只读预检参数。准备已获准读取的源副本和清单后，按 [CLI 示例](modules/app_cli.md) 显式传入 `--source`、`--dry-run` 和 `--audit-manifest`。安装时不会自动迁移。

@@ -1809,7 +1809,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
         app.mount("/static", _ProtectedUIStaticFiles(directory=UI), name="static")
 
     @app.get("/office-addin")
-    @app.get("/office-addin/")
+    @app.get("/office-addin/", include_in_schema=False)
     async def office_addin_page():
         target = UI / "office-addin.html"
         if not target.is_file():
