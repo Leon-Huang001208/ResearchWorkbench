@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ProviderIcon, ShellIcon } from './icons';
+import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from './icons';
 import type {
   HarnessPickerData,
   HarnessPickerModelItem,
@@ -130,10 +130,11 @@ export function FinGPTModelPicker({
   const triggerLabel = local
     ? '本地检索'
     : data.active.kind === 'external_harness' && data.active.triggerLabel
-      ? data.active.triggerLabel
+      ? cleanHarnessDisplayName(data.active.triggerLabel)
       : activeBuiltinLabel;
 
-  const triggerTooltip = boundaryHint || (data.active.harnessName ? `${data.active.harnessName} · ${triggerLabel}` : triggerLabel);
+  const cleanActiveHarnessName = cleanHarnessDisplayName(data.active.harnessName);
+  const triggerTooltip = boundaryHint || (cleanActiveHarnessName ? `${cleanActiveHarnessName} · ${triggerLabel}` : triggerLabel);
 
   const normalizedQuery = query.trim().toLowerCase();
 
@@ -333,11 +334,12 @@ export function FinGPTModelPicker({
             <div className="fg-picker-rail-list">
               {data.providers.map((provider) => {
                 const selected = railTab === provider.id;
+                const cleanProvName = cleanHarnessDisplayName(provider.name);
                 const tip = provider.disabledReason
                   ? provider.disabledReason
                   : provider.available
-                    ? provider.name
-                    : `${provider.name}（${provider.statusLabel}）`;
+                    ? cleanProvName
+                    : `${cleanProvName}（${provider.statusLabel}）`;
                 return (
                   <button
                     key={provider.id}
@@ -345,7 +347,7 @@ export function FinGPTModelPicker({
                     role="tab"
                     className="fg-picker-rail-btn"
                     aria-selected={selected}
-                    aria-label={provider.name}
+                    aria-label={cleanProvName}
                     data-tooltip={tip}
                     data-rail-tab={provider.id}
                     disabled={provider.disabled}
@@ -360,7 +362,7 @@ export function FinGPTModelPicker({
                         matched
                           ? {
                               harnessId: provider.id,
-                              harnessName: provider.name,
+                              harnessName: cleanProvName,
                               modelId: matched.id,
                               modelLabel: matched.label,
                               reasoningLevels: matched.reasoningLevels || [],
@@ -490,7 +492,7 @@ export function FinGPTModelPicker({
               ) : currentProvider ? (
                 <>
                   <div className="fg-picker-section-head">
-                    <span>{currentProvider.name}</span>
+                    <span>{cleanHarnessDisplayName(currentProvider.name)}</span>
                     {!currentProvider.available && <span>{currentProvider.statusLabel}</span>}
                   </div>
                   {currentProvider.models.length > 0 ? (
@@ -498,7 +500,7 @@ export function FinGPTModelPicker({
                       renderModelRow({
                         key: `${currentProvider.id}::${m.id}`,
                         harnessId: currentProvider.id,
-                        harnessName: currentProvider.name,
+                        harnessName: cleanHarnessDisplayName(currentProvider.name),
                         modelId: m.id,
                         modelLabel: m.label,
                         reasoningLevels: m.reasoningLevels || [],
@@ -511,9 +513,9 @@ export function FinGPTModelPicker({
                     renderModelRow({
                       key: `${currentProvider.id}::default`,
                       harnessId: currentProvider.id,
-                      harnessName: currentProvider.name,
+                      harnessName: cleanHarnessDisplayName(currentProvider.name),
                       modelId: '',
-                      modelLabel: `${currentProvider.name}（跟随 CLI 默认）`,
+                      modelLabel: `${cleanHarnessDisplayName(currentProvider.name)}（跟随 CLI 默认）`,
                       reasoningLevels: [],
                       defaultReasoningEffort: '',
                       disabled: currentProvider.disabled,

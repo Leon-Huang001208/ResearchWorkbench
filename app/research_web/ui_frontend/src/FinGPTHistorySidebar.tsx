@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, GlassModal, notifyToast, Select } from './components';
-import { ProviderIcon, ShellIcon } from './icons';
+import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from './icons';
 import type { FinGPTM2Api, ResearchStudyItem, SessionFolderItem } from './fingpt-m2-types';
 
 const MATCH_FIELD_LABELS: Record<string, string> = {
@@ -47,10 +47,11 @@ function timeBucket(seconds: number): 'today' | 'week' | 'older' {
 
 function conciseModelLabel(item: ResearchStudyItem): string {
   const raw = (item.model || '').trim();
-  if (!raw) return item.harnessName || '';
+  if (!raw) return cleanHarnessDisplayName(item.harnessName || '');
   return raw
+    .replace(/\s*\((?:agy|dsh)\)/gi, '')
     .replace(/^Codex CLI\s*·\s*/i, 'Codex · ')
-    .replace(/^DeepSeek Harness(?:\s*\(dsh\))?\s*·\s*/i, 'DSH · ');
+    .replace(/^DeepSeek Harness\s*·\s*/i, 'DSH · ');
 }
 
 function errorText(err: unknown): string {

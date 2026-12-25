@@ -3,7 +3,7 @@ import { takePrompt } from './terminal-handoff';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Badge, Button, GlassModal, notifyToast, SegmentedControl, Select } from './components';
 import { FinGPTModelPicker } from './FinGPTModelPicker';
-import { classifyStepVisual, FinGPTFilePreviewModal, FinGPTResearchPanel } from './FinGPTResearchPanel';
+import { classifyStepVisual, FinGPTFilePreviewModal, FinGPTResearchPanel, unwrapStepDisplay } from './FinGPTResearchPanel';
 import { FinGPTMaterialModal } from './FinGPTMaterialModal';
 import { FinGPTHistorySidebar } from './FinGPTHistorySidebar';
 import { FinGPTExportModal } from './FinGPTExportModal';
@@ -17,9 +17,12 @@ import type {
   AiNoteItem,
   FinGPTM2Api,
   FinGPTM3Api,
+  FinGPTSkillItem,
+  MountedCapabilities,
   QualitySummary,
   ResearchPanelTabId,
   ResearchStudyItem,
+  ResearchTimelineItem,
   ResearchTurnActivity,
   SessionOrganization,
   UserNotesState,
@@ -33,6 +36,7 @@ type Source = {
 };
 type Step = {
   title:string; detail?:string; args?:string; status:string; kind?:string; name?:string;
+  innerToolName?:string; skillId?:string; skillName?:string;
   sourceIds?:string[]; callId?:string; at?:number; ms?:number; subId?:string;
   seq?:number; reason?:string; hint?:string; group?:string; pct?:number; turnId?:string;
 };
@@ -41,7 +45,7 @@ type TurnTokenUsage = {
 };
 type TurnMeta = {
   turnId?:string; harnessId?:string; harnessName?:string; model?:string; reasoningEffort?:string; transportUsed?:string; mode?:string; status?:string;
-  resumedNative?:boolean; handoffApplied?:boolean; durationMs?:number|null; tokenUsage?:TurnTokenUsage|null;
+  resumedNative?:boolean; handoffApplied?:boolean; durationMs?:number|null; startedAt?:string; completedAt?:string; tokenUsage?:TurnTokenUsage|null;
 };
 type WorkspaceFile = WorkspaceFileItem;
 type Study = ResearchStudyItem;
@@ -49,7 +53,7 @@ type Note = {title:string;body:string;at?:number;subId?:string};
 type SkillField={type:string;description?:string;enum?:string[];default?:unknown;unit?:string;maxLength?:number;items?:{type:string}};
 type DeskSkill={execution?:string;id:string;name:string;desc:string;mode:string;category:string;available:boolean;inputSchema:{properties:Record<string,SkillField>;required?:string[]};steps:{tool:string}[]};
 type SkillChoice={id:string;arguments:Record<string,unknown>};
-type ResearchRound={id:number;roundNumber?:number;turnId?:string;question?:string;mode:string;status:string;plan:Step[];steps:Step[];sources:Source[];notes:Note[];pct?:number;stage:string;duration?:number;suggestions:string[];skill?:string;answer:string;turnMeta?:TurnMeta};
+type ResearchRound={id:number;roundNumber?:number;turnId?:string;question?:string;mode:string;status:string;plan:Step[];steps:Step[];timeline?:ResearchTimelineItem[];sources:Source[];notes:Note[];pct?:number;stage:string;duration?:number;suggestions:string[];skill?:string;answer:string;turnMeta?:TurnMeta};
 type Turn = {turn?:ResearchRound;turnMeta?:TurnMeta;id:string;seq?:number;role:string;text:string;streaming?:boolean;feedback?:string;intermediate?:boolean};
 type Answer = {
   local?:boolean;sessionId?:string;mode?:string;
@@ -64,6 +68,8 @@ export interface TerminalModel {
   openReferences?:()=>void;
   sessionFamily?:'external_harness'|'builtin'|null;
   boundaryHint?:string;
+  mountedCapabilities?:MountedCapabilities;
+  turns?:ResearchRound[];
   workspaceFiles?:WorkspaceFile[];
   inputFiles?:WorkspaceFile[];
   artifactFiles?:WorkspaceFile[];
@@ -88,7 +94,7 @@ export interface TerminalModel {
   summarize:(question:string,result:DataResult)=>Answer;
   lookup:(question:string,signal:AbortSignal)=>Promise<DataResult>;
   query:(name:string,args:Record<string,unknown>,signal:AbortSignal)=>Promise<DataResult>;
-  send:(question:string)=>Promise<void>; cancel:()=>Promise<void>; reset:()=>Promise<void>;
+  send:(question:string,opts?:{selectedSkills?:string[];pinnedSkills?:string[];asOf?:string})=>Promise<void>; cancel:()=>Promise<void>; reset:()=>Promise<void>;
   prefill:(text:string,replace?:boolean)=>'blocked'|'confirm'|'applied';
   setDraft:(text:string)=>void; upload:(files:File[])=>Promise<void>; remove:(id:string)=>void;
   rename:(id:string,title:string)=>Promise<void>; trash:(id:string)=>Promise<void>;
@@ -111,11 +117,44 @@ function sourceNumber(s:Source,i:number) {
 
 const citationPattern=/\[(S\d+|(?:dataset|file):[^\]\s]+)\]/;
 
-// Only move a complete, numbered bibliography. Keep prose and exports intact.
-function splitSources(text:string,refs:Source[]) {
-  const details=new Map<number,string>();
-  const original={text,details};
+// Only strip complete trailing bibliographies / redundant appendix lists when Research Space already shows them.
+// Keep mid-report prose, code blocks, and raw exports intact.
+function stripTrailingAppendixSections(text:string,hasRefs:boolean,hasFiles:boolean):string {
+  if(!hasRefs && !hasFiles)return text;
   const lines=text.split(/\r?\n/);
+  let inFence=false;
+  const headingIndices:number[]=[];
+  for(let i=0;i<lines.length;i++){
+    if(/^\s*(```|~~~)/.test(lines[i])){inFence=!inFence;continue;}
+    if(!inFence && /^#{1,6}\s+/.test(lines[i]))headingIndices.push(i);
+  }
+  let cutEnd=lines.length;
+  for(let h=headingIndices.length-1;h>=0;h--){
+    const idx=headingIndices[h];
+    const heading=lines[idx].replace(/^#{1,6}\s+/,'').replace(/[：:]\s*$/,'').trim();
+    const isWebAppendix=hasRefs && /^(?:外部网页来源(?:（[^）]*）|\([^)]*\))?|网页来源(?:（[^）]*）|\([^)]*\))?|外部参考链接|参考网页)$/.test(heading);
+    const isFilesAppendix=hasFiles && /^(?:交付文件|产物清单|工作区文件|输出文件|生成文件|附件清单)(?:（[^）]*）|\([^)]*\))?$/.test(heading);
+    if(!isWebAppendix && !isFilesAppendix)break;
+    const bodyLines=lines.slice(idx+1,cutEnd).map(l=>l.trim()).filter(Boolean);
+    if(!bodyLines.length){cutEnd=idx;continue;}
+    const looksLikeList=bodyLines.every(l=>/^([-*+]\s|\d+[.)]\s|\|)/.test(l));
+    const hasUrlsOrFiles=isWebAppendix
+      ? bodyLines.some(l=>/https?:\/\//i.test(l))
+      : bodyLines.some(l=>/\b(?:artifacts|uploads|references)\/|\.(?:png|csv|xlsx?|py|md|pdf|docx|json)\b/i.test(l));
+    if(looksLikeList && hasUrlsOrFiles){
+      cutEnd=idx;
+      continue;
+    }
+    break;
+  }
+  return cutEnd<lines.length ? lines.slice(0,cutEnd).join('\n').trim() : text;
+}
+
+function splitSources(text:string,refs:Source[],hasWorkspaceFiles=false) {
+  const details=new Map<number,string>();
+  const cleanedTail=stripTrailingAppendixSections(text,refs.length>0,hasWorkspaceFiles);
+  const original={text:cleanedTail,details};
+  const lines=cleanedTail.split(/\r?\n/);
   const start=lines.findIndex(line=>/^#{1,6}\s+(来源|来源与证据范围|参考来源|参考资料)\s*[：:]?\s*$/.test(line));
   if(start<0 || lines.slice(0,start).some(line=>/^\s*(```|~~~)/.test(line)))return original;
   const ids=new Set(refs.map(item=>item.id));
@@ -134,7 +173,8 @@ function splitSources(text:string,refs:Source[]) {
     entries.set(n,match[2]);
   }
   if(!entries.size)return original;
-  return {text:[...lines.slice(0,start),'',...lines.slice(end)].join('\n').trim(),details:entries};
+  const withoutBib=[...lines.slice(0,start),'',...lines.slice(end)].join('\n').trim();
+  return {text:stripTrailingAppendixSections(withoutBib,refs.length>0,hasWorkspaceFiles),details:entries};
 }
 
 function SourceCard({item,n,t,focused,historyId,detail}:{detail?:string;item:Source;n:number;t:TerminalModel;focused:boolean;historyId?:string}) {
@@ -192,49 +232,51 @@ function formatMetaDuration(durationMs?:number|null) {
   return durationMs<1000?`${Math.round(durationMs)}ms`:`${(durationMs/1000).toFixed(1)}s`;
 }
 
-function formatMetaTokens(usage?:TurnTokenUsage|null) {
-  if(!usage)return '--';
-  const input=typeof usage.inputTokens==='number' && Number.isFinite(usage.inputTokens)?usage.inputTokens:null;
-  const output=typeof usage.outputTokens==='number' && Number.isFinite(usage.outputTokens)?usage.outputTokens:null;
-  const total=typeof usage.totalTokens==='number' && Number.isFinite(usage.totalTokens)?usage.totalTokens:null;
-  const cache=typeof usage.cacheReadTokens==='number' && Number.isFinite(usage.cacheReadTokens)?usage.cacheReadTokens:null;
-  const fmt=(v:number)=>v.toLocaleString('en-US');
-  if(input!==null || output!==null){
-    const base=`${input!==null?fmt(input):'--'} / ${output!==null?fmt(output):'--'}`;
-    return cache!==null && cache>0 ? `${base} · 缓存 ${fmt(cache)}` : base;
+function formatWorkedDuration(durationMs?:number|null) {
+  if(typeof durationMs!=='number' || !Number.isFinite(durationMs) || durationMs<=0)return '';
+  const totalSec=Math.max(1,Math.round(durationMs/1000));
+  if(totalSec<60)return `${(durationMs/1000).toFixed(1)} 秒`;
+  const mins=Math.floor(totalSec/60);
+  const secs=totalSec%60;
+  return secs>0?`${mins} 分 ${secs} 秒`:`${mins} 分钟`;
+}
+
+function formatLiveTimer(elapsedSec:number) {
+  const safe=Math.max(0,Math.floor(elapsedSec));
+  const mins=String(Math.floor(safe/60)).padStart(2,'0');
+  const secs=String(safe%60).padStart(2,'0');
+  return `${mins}:${secs}`;
+}
+
+function formatCompletedClock(rawTs?:string) {
+  if(!rawTs)return '';
+  const dt=new Date(rawTs);
+  if(Number.isNaN(dt.valueOf()))return '';
+  return dt.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
+}
+
+function formatCliErrorBanner(rawError:string):{title:string;detail:string;raw:string;needsAgentSettings:boolean}|null {
+  const raw=rawError.trim();
+  if(!raw)return null;
+  if(/MISSING_CREDENTIAL|ANTHROPIC_API_KEY|OPENAI_API_KEY|DEEPSEEK_API_KEY|api[_ ]?key.*missing|未配置.*凭据/i.test(raw)){
+    return {title:'外部 Agent 凭据未配置或已失效',detail:'请在「设置 → 外部 Agent」检查 API Key 或重新登录对应 CLI 工具。',raw,needsAgentSettings:true};
   }
-  return total!==null?fmt(total):'--';
-}
-
-function formatTurnTransport(transport?:string) {
-  const key=String(transport || '').trim().toLowerCase();
-  if(key==='acp')return 'ACP';
-  if(key==='cli')return 'CLI';
-  if(key==='http')return 'HTTP';
-  if(key==='ws')return 'WS';
-  return '';
-}
-
-function TurnMetaBar({meta}:{meta?:TurnMeta}) {
-  if(!meta)return null;
-  const harness=meta.harnessName || meta.harnessId || '外置 Harness';
-  const model=meta.model || '默认模型';
-  const transport=formatTurnTransport(meta.transportUsed);
-  return <div className="fg-turn-meta" data-turn-meta="">
-    <span>{harness}</span>
-    <span aria-hidden="true">·</span>
-    <span>{meta.reasoningEffort ? `${model} · ${meta.reasoningEffort}` : model}</span>
-    {transport && <>
-      <span aria-hidden="true">·</span>
-      <span data-turn-transport={meta.transportUsed}>{transport}</span>
-    </>}
-    <span aria-hidden="true">·</span>
-    <span>耗时 <span className="is-num">{formatMetaDuration(meta.durationMs)}</span></span>
-    <span aria-hidden="true">·</span>
-    <span>Token <span className="is-num">{formatMetaTokens(meta.tokenUsage)}</span></span>
-    {meta.handoffApplied && <Badge size="sm" tone="neutral">跨底座接续</Badge>}
-    {!meta.handoffApplied && meta.resumedNative && <Badge size="sm" tone="neutral">原生续接</Badge>}
-  </div>;
+  if(/ENOENT|command not found|missing_binary|not installed|未安装|未检测到.*CLI/i.test(raw)){
+    return {title:'未检测到外部 Agent CLI 可执行文件',detail:'请确认本机已安装对应 CLI，或在「设置 → 外部 Agent」中检查命令路径并重新探测。',raw,needsAgentSettings:true};
+  }
+  if(/HTTP\s*40[13]|unauthorized|authentication|invalid[_ ]?api[_ ]?key|token expired|login required|认证失败|登录已过期/i.test(raw)){
+    return {title:'外部 Agent 认证失效或权限不足',detail:'当前外部 Agent 登录态已过期或无模型权限，请在「设置 → 外部 Agent」重新探测或更新凭据。',raw,needsAgentSettings:true};
+  }
+  if(/HTTP\s*429|rate[_ ]?limit|quota|insufficient_quota|billing|额度不足|限流/i.test(raw)){
+    return {title:'外部 Agent 额度不足或触发限流',detail:'当前模型请求达到限流或配额上限，可切换其他底座/模型后重试本轮。',raw,needsAgentSettings:true};
+  }
+  if(/timeout|timed out|deadline exceeded|执行超时/i.test(raw)){
+    return {title:'外部 Agent 执行超时',detail:'已保留已完成步骤与中间产物，可适当缩小研究范围或直接重试本轮。',raw,needsAgentSettings:false};
+  }
+  if(/ECONNREFUSED|unreachable|connect error|network error|connection reset/i.test(raw)){
+    return {title:'无法连接外部 Agent 服务',detail:'请检查本地服务或网络代理状态，并在「设置 → 外部 Agent」重新探测连接。',raw,needsAgentSettings:true};
+  }
+  return {title:'本轮研究未完成',detail:raw,raw,needsAgentSettings:false};
 }
 
 function workspaceFileIcon(name:string, mime?:string) {
@@ -353,17 +395,259 @@ function StepLine({step:s,m2Mode=false}:{step:Step;m2Mode?:boolean}) {
 function Activity({steps,m2Mode=false}:{steps:Step[];m2Mode?:boolean}) {
   return <div className="fg-steps">{steps.map((s,i)=><StepLine key={s.callId||s.seq||i} step={s} m2Mode={m2Mode}/>)}</div>;
 }
-function ResearchTrail({steps,plan,running,agent,stage,percent,stop,backgroundTask=false,m2Mode=false,durationMs}:{
-  steps:Step[];plan:Step[];running:boolean;agent:boolean;stage?:string;percent?:number;stop?:()=>void;backgroundTask?:boolean;m2Mode?:boolean;durationMs?:number
+const GENERIC_THINKING_RE=/^(?:推理思考|思考过程|思考中|thinking|reasoning|分析中)\.{0,3}$/i;
+
+function isEmptyGenericThinking(item:{kind?:string;title?:string;summary?:string;detail?:string}) {
+  if((item.kind || '').toLowerCase()!=='thinking')return false;
+  const text=(item.summary || item.title || '').trim();
+  const detail=(item.detail || '').trim();
+  if(detail)return false;
+  return !text || GENERIC_THINKING_RE.test(text);
+}
+
+type TimelineGroupCategory='tool'|'command'|'file_write'|'file_read'|'web_search'|'skill'|'thinking';
+
+function timelineActionCategory(item:ResearchTimelineItem):TimelineGroupCategory {
+  const kind=(item.kind || '').toLowerCase();
+  const tool=(item.innerToolName || item.toolName || '').toLowerCase();
+  if(kind==='thinking')return 'thinking';
+  if(kind==='skill' || item.skillId || item.skillName)return 'skill';
+  if(kind==='command' || /^(exec|bash|shell|run_command|execute_command)$/.test(tool))return 'command';
+  if(kind==='file_write' || /^(write|edit|multiedit|write_file|edit_file|create_file|update_file|apply_patch)$/.test(tool))return 'file_write';
+  if(kind==='file_read' || /^(read|read_file|view_file|cat|head|grep|glob|ls|list_dir)$/.test(tool))return 'file_read';
+  if(kind==='web_search' || /web_?search|web_?fetch|tavily|search_web/.test(tool))return 'web_search';
+  return 'tool';
+}
+
+function timelineItemToStep(item:ResearchTimelineItem):Step {
+  return {
+    callId:item.id,
+    seq:item.seq,
+    kind:item.kind==='thinking'?'thinking':item.kind==='skill'?'skill':item.kind==='command'?'command':item.kind==='file_write'?'file_write':item.kind==='file_read'?'file_read':item.kind==='web_search'?'web_search':'tool',
+    name:item.innerToolName || item.toolName || '',
+    innerToolName:item.innerToolName,
+    skillId:item.skillId,
+    skillName:item.skillName,
+    title:item.summary || item.innerToolName || item.toolName || '执行步骤',
+    status:item.status || 'completed',
+    args:item.args,
+    detail:item.detail,
+    ms:item.durationMs,
+    turnId:item.turnId,
+  };
+}
+
+function stepToTimelineItem(s:Step,idx:number):ResearchTimelineItem {
+  const unwrapped=unwrapStepDisplay(s);
+  const rawKind=(s.kind || 'tool').toLowerCase();
+  const kind=rawKind==='thinking'?'thinking'
+    :rawKind==='skill'||unwrapped.skillName?'skill'
+      :rawKind==='file'?'file_write'
+        :rawKind==='tool'?'tool_call'
+          :rawKind;
+  return {
+    id:s.callId || `step-${s.seq || idx+1}`,
+    seq:s.seq || idx+1,
+    turnId:s.turnId,
+    type:'action',
+    kind,
+    toolName:unwrapped.realToolName || s.name,
+    innerToolName:s.innerToolName || unwrapped.realToolName,
+    skillId:s.skillId,
+    skillName:s.skillName || unwrapped.skillName,
+    status:s.status || 'completed',
+    summary:unwrapped.displayLabel || s.title,
+    detail:s.detail,
+    args:s.args,
+    durationMs:s.ms,
+  };
+}
+
+type TimelineRenderBlock=
+  | {type:'narration';key:string;item:ResearchTimelineItem}
+  | {type:'milestone';key:string;item:ResearchTimelineItem}
+  | {type:'single';key:string;item:ResearchTimelineItem}
+  | {type:'group';key:string;category:TimelineGroupCategory;items:ResearchTimelineItem[]};
+
+function groupTimelineBlocks(items:ResearchTimelineItem[]):TimelineRenderBlock[] {
+  const filtered=items.filter(item=>item.type!=='final_answer' && item.kind!=='final_answer' && !isEmptyGenericThinking(item));
+  const blocks:TimelineRenderBlock[]=[];
+  let pendingCategory:TimelineGroupCategory | null=null;
+  let pendingItems:ResearchTimelineItem[]=[];
+
+  const flushPending=()=>{
+    if(!pendingItems.length)return;
+    if(pendingItems.length===1 || pendingCategory==='thinking'){
+      for(const it of pendingItems){
+        blocks.push({type:'single',key:it.id,item:it});
+      }
+    }else if(pendingCategory){
+      blocks.push({
+        type:'group',
+        key:`grp-${pendingItems[0].id}-${pendingItems.length}`,
+        category:pendingCategory,
+        items:[...pendingItems],
+      });
+    }
+    pendingCategory=null;
+    pendingItems=[];
+  };
+
+  for(const item of filtered){
+    if(item.type==='narration' || item.kind==='narration'){
+      flushPending();
+      if(item.summary?.trim()){
+        blocks.push({type:'narration',key:item.id,item});
+      }
+      continue;
+    }
+    if(item.type==='system_milestone' || ['compaction','handoff','steer'].includes((item.kind||'').toLowerCase())){
+      flushPending();
+      blocks.push({type:'milestone',key:item.id,item});
+      continue;
+    }
+    const cat=timelineActionCategory(item);
+    if(cat==='thinking'){
+      flushPending();
+      blocks.push({type:'single',key:item.id,item});
+      continue;
+    }
+    if(pendingCategory===cat){
+      pendingItems.push(item);
+    }else{
+      flushPending();
+      pendingCategory=cat;
+      pendingItems=[item];
+    }
+  }
+  flushPending();
+  return blocks;
+}
+
+function summarizeActionGroup(category:TimelineGroupCategory,items:ResearchTimelineItem[]):{icon:string;label:string} {
+  const count=items.length;
+  const hasRunning=items.some(it=>it.status==='running' || it.status==='in_progress');
+  const names=Array.from(new Set(items.map(it=>it.skillName || it.innerToolName || it.toolName || it.summary).filter(Boolean)));
+  const preview=names.slice(0,2).join('、');
+  if(category==='command'){
+    return {icon:hasRunning?'loaderDashed':'terminal',label:hasRunning?`正在运行命令（${count}）`:`已运行 ${count} 条命令`};
+  }
+  if(category==='file_write'){
+    return {icon:hasRunning?'loaderDashed':'fileEdit',label:hasRunning?`正在写入文件（${count}）`:`已创建/更新 ${count} 个文件`};
+  }
+  if(category==='file_read'){
+    return {icon:hasRunning?'loaderDashed':'eye',label:hasRunning?`正在读取文件（${count}）`:`已读取 ${count} 个文件`};
+  }
+  if(category==='web_search'){
+    return {icon:hasRunning?'loaderDashed':'globe',label:hasRunning?`正在联网搜索（${count}）`:`已联网搜索 ${count} 次`};
+  }
+  if(category==='skill'){
+    return {icon:hasRunning?'loaderDashed':'zap',label:preview?`已调用技能 · ${preview}${names.length>2?` 等 ${count} 项`:''}`:`已调用 ${count} 项技能`};
+  }
+  const hasDatahub=items.some(it=>/rwb_|search_assets|get_stock_|get_index_|search_announcements|search_research_reports|get_financial_news|datahub|pit_/i.test(`${it.innerToolName||''} ${it.toolName||''}`));
+  return {
+    icon:hasRunning?'loaderDashed':hasDatahub?'database':'hammer',
+    label:preview?`已调用 ${preview} 等 ${count} 项工具`:`已调用 ${count} 项工具`,
+  };
+}
+
+function TimelineActionGroup({category,items}:{category:TimelineGroupCategory;items:ResearchTimelineItem[]}) {
+  const [open,setOpen]=useState(false);
+  const {icon,label}=summarizeActionGroup(category,items);
+  const failedCount=items.filter(it=>it.status==='failed').length;
+  return <div className="fg-tl-group" data-tl-group={category} data-open={open || undefined}>
+    <button type="button" className="fg-tl-group-trigger" aria-expanded={open} data-step-icon={icon} onClick={()=>setOpen(v=>!v)}>
+      <ShellIcon name={icon}/>
+      <span className="fg-tl-group-label">{label}</span>
+      {failedCount>0 && <span className="fg-tl-group-fail is-num">{failedCount} 项失败</span>}
+      <ShellIcon name={open?'chevronUp':'chevronDown'} className="ui-icon fg-tl-chevron"/>
+    </button>
+    {open && <div className="fg-tl-group-items">
+      {items.map((item,idx)=><StepLine key={item.id || idx} step={timelineItemToStep(item)} m2Mode/>)}
+    </div>}
+  </div>;
+}
+
+function ResearchTrail({steps,plan,timeline,running,agent,stage,startedAt,completedAt,m2Mode=false,durationMs}:{
+  steps:Step[];plan:Step[];timeline?:ResearchTimelineItem[];running:boolean;agent:boolean;stage?:string;startedAt?:string;completedAt?:string;m2Mode?:boolean;durationMs?:number
 }) {
   const [expand,setExpand]=useState<boolean|null>(null);
   const expanded=expand??(m2Mode?running:(agent||running));
-  const completed=plan.filter(p=>p.status==='completed').length;
-  const progress=percent ?? (plan.length?Math.floor(100*completed/plan.length):undefined);
+  const [elapsedSec,setElapsedSec]=useState<number>(() => {
+    if(startedAt){
+      const startMs=Date.parse(startedAt);
+      if(!Number.isNaN(startMs))return Math.max(0,Math.floor((Date.now()-startMs)/1000));
+    }
+    return 0;
+  });
+  useEffect(()=>{
+    if(!m2Mode || !running)return;
+    const baseMs=startedAt && !Number.isNaN(Date.parse(startedAt)) ? Date.parse(startedAt) : Date.now();
+    const tick=()=>setElapsedSec(Math.max(0,Math.floor((Date.now()-baseMs)/1000)));
+    tick();
+    const timer=globalThis.setInterval(tick,1000);
+    return ()=>globalThis.clearInterval(timer);
+  },[m2Mode,running,startedAt]);
   const body=useRef<HTMLDivElement>(null);
   const end=useRef(true);
-  useLayoutEffect(()=>{const el=body.current;if(el&&end.current)el.scrollTop=el.scrollHeight;},[steps.length,expanded]);
-  if(!steps.length && !running && !plan.length)return null;
+  const rawTimeline=m2Mode
+    ? (timeline && timeline.length ? timeline : steps.filter(s=>s.kind!=='plan' && s.title!=='研究完成').map(stepToTimelineItem))
+    : [];
+  const tlBlocks=m2Mode ? groupTimelineBlocks(rawTimeline) : [];
+  useLayoutEffect(()=>{const el=body.current;if(el&&end.current)el.scrollTop=el.scrollHeight;},[steps.length,rawTimeline.length,expanded]);
+  if(!steps.length && !running && !plan.length && !tlBlocks.length)return null;
+
+  // M2 V2-M1 T3 Code「一边执行、一边说明」Interleaved Timeline
+  if(m2Mode){
+    const workedText=formatWorkedDuration(durationMs);
+    const doneClock=formatCompletedClock(completedAt);
+    const headerText=running
+      ? `正在工作 · ${formatLiveTimer(elapsedSec)}`
+      : workedText
+        ? `工作了 ${workedText}`
+        : rawTimeline.length>0
+          ? `已执行 ${rawTimeline.length} 项操作`
+          : '执行过程';
+    return <section className="fg-trail fg-trail-v2" aria-label="研究过程" data-agent={agent} data-active={running}>
+      <div className="fg-tl-header-row">
+        <Button variant="ghost" className="fg-think fg-tl-header" size="sm" aria-expanded={expanded} onClick={()=>setExpand(!expanded)}>
+          <ShellIcon name={running?'loaderDashed':'hammer'}/>
+          <span className="is-num">{headerText}</span>
+          <ShellIcon name={expanded?'chevronUp':'chevronDown'}/>
+        </Button>
+        {!running && doneClock && <time className="fg-tl-ts is-num">{doneClock}</time>}
+      </div>
+      {expanded && <div className="fg-think-body fg-tl-body" ref={body} onScroll={e=>{const el=e.currentTarget;end.current=el.scrollTop+el.clientHeight>=el.scrollHeight-36;}}>
+        {!tlBlocks.length && !plan.length && running && <div className="fg-tl-narration">{stage || '正在理解研究需求并准备工具…'}</div>}
+        {plan.length>0 && <div className="fg-tl-plan">
+          {plan.map((p,i)=><div className="fg-task-q" key={p.subId || i} data-status={p.status}>
+            <span>{p.status==='completed'?<ShellIcon name="check"/>:p.status==='failed'?<ShellIcon name="errorCircle"/>:p.status==='interrupted'||p.status==='cancelled'?<ShellIcon name="stop"/>:p.status==='in_progress'?<ShellIcon name="loaderDashed"/>:<ShellIcon name="clock"/>}</span>
+            <strong>{p.title}</strong>
+          </div>)}
+        </div>}
+        {tlBlocks.map(block=>{
+          if(block.type==='narration'){
+            return <div key={block.key} className="fg-tl-narration" data-timeline-kind="narration">{block.item.summary}</div>;
+          }
+          if(block.type==='milestone'){
+            const kind=(block.item.kind || '').toLowerCase();
+            const mIcon=kind==='compaction'?'arrowUpDown':'refresh';
+            const mLabel=block.item.summary || (kind==='compaction'?'上下文已压缩':kind==='handoff'?'已跨底座接续':'已收到纠偏指令');
+            return <div key={block.key} className="fg-tl-milestone" data-timeline-kind={kind || 'milestone'}>
+              <ShellIcon name={mIcon}/>
+              <span>{mLabel}</span>
+            </div>;
+          }
+          if(block.type==='group'){
+            return <TimelineActionGroup key={block.key} category={block.category} items={block.items}/>;
+          }
+          return <StepLine key={block.key} step={timelineItemToStep(block.item)} m2Mode/>;
+        })}
+      </div>}
+    </section>;
+  }
+
+  // Legacy AlphaDesk / built-in ResearchTrail (without obsolete .fg-runbar)
   const tools=steps.filter(s=>s.kind==='tool');
   const succeeded=tools.filter(s=>s.status==='completed').length;
   const failed=tools.filter(s=>s.status==='failed' && s.reason!=='未确认完成').length;
@@ -378,8 +662,8 @@ function ResearchTrail({steps,plan,running,agent,stage,percent,stop,backgroundTa
   const durText=typeof durationMs==='number' && Number.isFinite(durationMs) && durationMs>0 ? formatMetaDuration(durationMs) : '';
   return <section className="fg-trail" aria-label="研究过程" data-agent={agent} data-active={running}>
     <Button variant="ghost" className="fg-think" size="sm" aria-expanded={expanded} onClick={()=>setExpand(!expanded)}>
-      <ShellIcon name={running?'loaderDashed':(m2Mode||agent)?'hammer':hasIssue?'search':'checkCircle'}/>
-      {(m2Mode || agent) ? (
+      <ShellIcon name={running?'loaderDashed':agent?'hammer':hasIssue?'search':'checkCircle'}/>
+      {agent ? (
         <>
           {running?'正在执行研究':opCount>0?`已执行 ${opCount} 项操作`:'执行过程'}
           {durText && <span className="is-num">· {durText}</span>}
@@ -397,7 +681,7 @@ function ResearchTrail({steps,plan,running,agent,stage,percent,stop,backgroundTa
     {expanded && <div className="fg-think-body" ref={body} onScroll={e=>{const el=e.currentTarget;end.current=el.scrollTop+el.clientHeight>=el.scrollHeight-36;}}>
       {agent && !steps.length && !plan.length && running && <div className="fg-intro">正在理解您的需求并规划任务…</div>}
       {!agent && !steps.length && running && <div className="fg-intro">{stage || '资料搜集中…'}</div>}
-      {agent && <Activity steps={intro} m2Mode={m2Mode}/>}
+      {agent && <Activity steps={intro} m2Mode={false}/>}
       {plan.map((p,i)=>{
         const matched=items.filter(s=>s.subId===(p.subId||String(i+1)));
         const note=matched.find(s=>s.kind==='note');
@@ -406,19 +690,12 @@ function ResearchTrail({steps,plan,running,agent,stage,percent,stop,backgroundTa
             <span>{p.status==='completed'?<ShellIcon name="check"/>:p.status==='failed'?<ShellIcon name="errorCircle"/>:p.status==='interrupted'||p.status==='cancelled'?<ShellIcon name="stop"/>:p.status==='in_progress'?<ShellIcon name="loaderDashed"/>:<ShellIcon name="clock"/>}</span>
             <strong>{!agent && (i+1)+'. '}{p.title}</strong>
           </div>
-          <div className="fg-task-steps"><Activity steps={matched.filter(s=>s.kind!=='note')} m2Mode={m2Mode}/>
+          <div className="fg-task-steps"><Activity steps={matched.filter(s=>s.kind!=='note')} m2Mode={false}/>
             {note?.detail && <p>{note.detail.replace(/\[S\d+\]|[*#|>]/g,'').replace(/\s+/g,' ').slice(0,90)}…</p>}
           </div>
         </section>;
       })}
-      <Activity steps={agent?other:loose} m2Mode={m2Mode}/>
-    </div>}
-    {agent && running && <div className="fg-runbar" role="status">
-      <ShellIcon name="spinner"/><div><strong>任务运行中 {progress===undefined?'':progress+'%'}</strong>
-      <small>{stage || plan.find(p=>p.status==='in_progress')?.title || steps.at(-1)?.title || '正在拆解任务'}</small>
-      {backgroundTask && <small>任务已在后台执行，可以切换至其他研究</small>}
-      <progress aria-label="任务进度" value={progress} max={100}/></div>
-      {stop && <Button variant="ghost" size="sm" aria-label="停止回答" data-tooltip="停止回答" onClick={stop}><ShellIcon name="stop"/></Button>}
+      <Activity steps={agent?other:loose} m2Mode={false}/>
     </div>}
   </section>;
 }
@@ -700,10 +977,77 @@ export function FinGPTTerminal(p:FormProps) {
   const [composerDragging,setComposerDragging]=useState(false);
   const [auditPreviewFile,setAuditPreviewFile]=useState<WorkspaceFile | null>(null);
   const [steering,setSteering]=useState(false);
+  const [selectedSkills,setSelectedSkills]=useState<FinGPTSkillItem[]>([]);
+  const [pinnedSkillIds,setPinnedSkillIds]=useState<string[]>([]);
+  const [skillPickerOpen,setSkillPickerOpen]=useState(false);
+  const [skillQuery,setSkillQuery]=useState('');
+  const [skillCatalog,setSkillCatalog]=useState<FinGPTSkillItem[]>([]);
+  const [skillCatalogLoading,setSkillCatalogLoading]=useState(false);
+  const [skillFromSlash,setSkillFromSlash]=useState(false);
+  const [asOfPickerOpen,setAsOfPickerOpen]=useState(false);
+  const composerAnchorRef=useRef<HTMLDivElement>(null);
   const lastEventSeqRef=useRef<Map<string,number>>(new Map());
   const workspace=t.openReferences ? (p.workNotesOpen?'notes':'refs') : localDesk;
   const [hideDesk,setHideDesk]=useState(false);
   const m2Enabled=Boolean(p.harnessesAllowed || t.sessionFamily==='external_harness' || t.m2);
+  const m2ApiRef=useRef(t.m2);
+  m2ApiRef.current=t.m2;
+  const mountedPinnedKey=(t.mountedCapabilities?.pinnedSkills || []).map(s=>s.id).join(',');
+  useEffect(()=>{
+    if(!mountedPinnedKey){
+      setPinnedSkillIds([]);
+      return;
+    }
+    const items=t.mountedCapabilities?.pinnedSkills || [];
+    setPinnedSkillIds(items.map(s=>s.id));
+    setSelectedSkills(prev=>{
+      const byId=new Map(prev.map(s=>[s.id,s]));
+      for(const it of items){
+        if(!byId.has(it.id))byId.set(it.id,{id:it.id,name:it.name});
+      }
+      return [...byId.values()];
+    });
+  },[p.sessionId,mountedPinnedKey]);
+  const openSkillPicker=(fromSlash=false,initialQuery='')=>{
+    setSkillFromSlash(fromSlash);
+    setSkillQuery(initialQuery);
+    setAsOfPickerOpen(false);
+    setSkillPickerOpen(true);
+    const api=m2ApiRef.current;
+    if(!api?.listSkills || skillCatalog.length>0)return;
+    setSkillCatalogLoading(true);
+    void api.listSkills('')
+      .then(items=>setSkillCatalog(items))
+      .catch(()=>{})
+      .finally(()=>setSkillCatalogLoading(false));
+  };
+  useEffect(()=>{
+    const handler=()=>openSkillPicker(false,'');
+    window.addEventListener('rwb:fingpt-open-skill-picker',handler);
+    return ()=>window.removeEventListener('rwb:fingpt-open-skill-picker',handler);
+  },[skillCatalog.length]);
+  useEffect(()=>{
+    if(!skillPickerOpen && !asOfPickerOpen)return;
+    const onDown=(event:MouseEvent)=>{
+      if(composerAnchorRef.current && !composerAnchorRef.current.contains(event.target as Node)){
+        setSkillPickerOpen(false);
+        setAsOfPickerOpen(false);
+      }
+    };
+    const onKey=(event:KeyboardEvent)=>{
+      if(event.key==='Escape'){
+        event.stopPropagation();
+        setSkillPickerOpen(false);
+        setAsOfPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown',onDown);
+    document.addEventListener('keydown',onKey,true);
+    return ()=>{
+      document.removeEventListener('mousedown',onDown);
+      document.removeEventListener('keydown',onKey,true);
+    };
+  },[skillPickerOpen,asOfPickerOpen]);
   const [narrow,setNarrow]=useState(()=>window.matchMedia('(max-width: 74rem)').matches);
   const [pending,setPending]=useState('');
   const [methods,setMethods]=useState<DeskSkill[]>([]);
@@ -942,11 +1286,13 @@ export function FinGPTTerminal(p:FormProps) {
           if (seq > prev) lastEventSeqRef.current.set(sid, seq);
         }
       };
+      const activeSkillIds=selectedSkills.map(s=>s.id);
       if (m3Ref.current?.steerTurn) {
         await m3Ref.current.steerTurn({
           instruction: clean,
           mode: readMode,
           asOf: p.researchAsOf || undefined,
+          ...(activeSkillIds.length ? { selectedSkills: activeSkillIds } : {}),
           onEvent,
         });
       } else {
@@ -964,6 +1310,7 @@ export function FinGPTTerminal(p:FormProps) {
               instruction: clean,
               ...(readMode ? { mode: readMode } : {}),
               ...(p.researchAsOf ? { as_of: p.researchAsOf } : {}),
+              ...(activeSkillIds.length ? { selected_skills: activeSkillIds } : {}),
             }),
           },
         );
@@ -1183,7 +1530,19 @@ export function FinGPTTerminal(p:FormProps) {
       if(!t.ready)throw new Error('请先配置工作台模型，或选择「本地检索」直接查 DataHub。');
       setPending(question);setHideDesk(false);setWorkspace('refs');
       setPinned(undefined);
-      try {await t.send(question);}
+      const sendSkillIds=selectedSkills.map(s=>s.id);
+      try {
+        if(m2Enabled && (sendSkillIds.length || pinnedSkillIds.length || p.researchAsOf)){
+          await t.send(question,{
+            ...(sendSkillIds.length?{selectedSkills:sendSkillIds}:{}),
+            ...(pinnedSkillIds.length?{pinnedSkills:pinnedSkillIds}:{}),
+            ...(p.researchAsOf?{asOf:p.researchAsOf}:{}),
+          });
+        }else{
+          await t.send(question);
+        }
+        setSelectedSkills(prev=>prev.filter(s=>pinnedSkillIds.includes(s.id)));
+      }
       finally{setPending('');}
     });
   }
@@ -1327,6 +1686,19 @@ export function FinGPTTerminal(p:FormProps) {
           if(m2Enabled)setMaterialModalOpen(true);
           else attach.current?.click();
         }}><ShellIcon name="paperclip"/>{m2Enabled?'添加材料':'上传资料'}{docked && <small>{m2Enabled?'本地上传、知识库与研报':'文件与图片'}</small>}</Button>
+      {m2Enabled && <>
+        <Button variant="ghost" disabled={!enabled || local} data-add-skill="true"
+          onClick={()=>{
+            addMenu.current?.hidePopover();
+            openSkillPicker(false,'');
+          }}><ShellIcon name="zap"/>选择投研技能{docked && <small>输入 / 也可快速搜索技能</small>}</Button>
+        <Button variant="ghost" disabled={!enabled || local} data-add-asof="true"
+          onClick={()=>{
+            addMenu.current?.hidePopover();
+            setSkillPickerOpen(false);
+            setAsOfPickerOpen(true);
+          }}><ShellIcon name="calendar"/>设定研究时点 (as_of){docked && <small>{p.researchAsOf ? `当前 ${p.researchAsOf}` : '限定历史截止日期'}</small>}</Button>
+      </>}
       {!m2Enabled && <>
         <Button variant="ghost" disabled={!enabled} onClick={()=>{addMenu.current?.hidePopover();menu();}}><ShellIcon name="layers"/>工具与方法{docked && <small>选择 DataHub 工具或研究方法</small>}</Button>
         <Button variant="ghost" disabled={!enabled} onClick={()=>{addMenu.current?.hidePopover();menu('desk');}}><ShellIcon name="spark"/>AlphaDesk 技能{docked && <small>配置研究任务</small>}</Button>
@@ -1368,15 +1740,174 @@ export function FinGPTTerminal(p:FormProps) {
       });
     }
   };
-  const composer=<div className="fg-compose" data-dropzone="" data-paste-support="" data-dragging={composerDragging}
+  const handlePickSkill=(skill:FinGPTSkillItem)=>{
+    setSelectedSkills(prev=>prev.some(s=>s.id===skill.id)?prev:[...prev,skill]);
+    if(skillFromSlash){
+      const stripped=draft.replace(/(?:^|\s)\/[^\s]*$/,'').trimStart();
+      setDraft(stripped);
+      t.setDraft(stripped);
+    }
+    setSkillPickerOpen(false);
+    setSkillFromSlash(false);
+    setSkillQuery('');
+    requestAnimationFrame(()=>input.current?.focus());
+  };
+  const handleTogglePinSkill=(skill:FinGPTSkillItem)=>{
+    const isPinned=pinnedSkillIds.includes(skill.id);
+    const nextPinned=isPinned ? pinnedSkillIds.filter(id=>id!==skill.id) : [...pinnedSkillIds,skill.id];
+    setPinnedSkillIds(nextPinned);
+    if(t.m2?.updateContext && p.sessionId){
+      void run(async()=>{
+        await t.m2!.updateContext!({pinnedSkills:nextPinned});
+        notifyToast(isPinned?`已取消固定「${skill.name}」`:`已将「${skill.name}」固定到本会话`);
+      });
+    }
+  };
+  const handleRemoveSkill=(skillId:string)=>{
+    setSelectedSkills(prev=>prev.filter(s=>s.id!==skillId));
+    if(pinnedSkillIds.includes(skillId)){
+      const nextPinned=pinnedSkillIds.filter(id=>id!==skillId);
+      setPinnedSkillIds(nextPinned);
+      if(t.m2?.updateContext && p.sessionId){
+        void run(async()=>{await t.m2!.updateContext!({pinnedSkills:nextPinned});});
+      }
+    }
+  };
+  const handleAsOfPick=(nextDate:string)=>{
+    p.onResearchAsOfChange?.(nextDate);
+    if(t.m2?.updateContext && p.sessionId){
+      void run(async()=>{
+        await t.m2!.updateContext!(nextDate?{asOf:nextDate}:{clearAsOf:true});
+      });
+    }
+    if(nextDate)setAsOfPickerOpen(false);
+  };
+  const normalizedSkillQuery=skillQuery.trim().toLowerCase();
+  const filteredSkills=skillCatalog.filter(sk=>
+    !normalizedSkillQuery ||
+    sk.name.toLowerCase().includes(normalizedSkillQuery) ||
+    sk.id.toLowerCase().includes(normalizedSkillQuery) ||
+    (sk.description || '').toLowerCase().includes(normalizedSkillQuery) ||
+    (sk.category || '').toLowerCase().includes(normalizedSkillQuery),
+  );
+  const groupedSkillList=Array.from(
+    filteredSkills.reduce((map,sk)=>{
+      const cat=sk.category || sk.instituteGroupName || '投研技能';
+      if(!map.has(cat))map.set(cat,[]);
+      map.get(cat)!.push(sk);
+      return map;
+    },new Map<string,FinGPTSkillItem[]>()),
+  );
+  const composer=<div ref={composerAnchorRef} className="fg-compose" data-dropzone="" data-paste-support="" data-dragging={composerDragging}
     onDragOver={e=>{if(!enabled || local)return;e.preventDefault();if(!composerDragging)setComposerDragging(true);}}
     onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node | null))setComposerDragging(false);}}
     onDrop={handleComposerDrop}>
     {composerDragging && <div className="fg-drop-overlay" aria-live="polite"><ShellIcon name="upload"/><span>松开即可上传到当前研究</span></div>}
+    {m2Enabled && skillPickerOpen && (
+      <div className="fg-skill-popover" role="dialog" aria-label="选择投研技能" data-skill-popover="true">
+        <div className="fg-skill-popover-head">
+          <ShellIcon name="zap"/>
+          <input
+            type="search"
+            className="fg-skill-search"
+            aria-label="搜索投研技能"
+            placeholder="搜索投研技能名称或视角…"
+            value={skillQuery}
+            onChange={e=>setSkillQuery(e.target.value)}
+          />
+          <Button size="sm" variant="ghost" aria-label="关闭技能选择器" onClick={()=>setSkillPickerOpen(false)}>
+            <ShellIcon name="close"/>
+          </Button>
+        </div>
+        <div className="fg-skill-popover-body">
+          {skillCatalogLoading ? (
+            <p className="fg-skill-empty">正在读取投研技能目录…</p>
+          ) : groupedSkillList.length===0 ? (
+            <p className="fg-skill-empty">{normalizedSkillQuery?'无匹配的投研技能':'暂无可用投研技能'}</p>
+          ) : (
+            groupedSkillList.map(([cat,items])=>(
+              <div key={cat} className="fg-skill-group">
+                <div className="fg-skill-group-title">{cat}</div>
+                {items.map(sk=>{
+                  const chosen=selectedSkills.some(x=>x.id===sk.id);
+                  return (
+                    <button
+                      key={sk.id}
+                      type="button"
+                      className="fg-skill-option"
+                      data-skill-option={sk.id}
+                      data-selected={chosen || undefined}
+                      onClick={()=>handlePickSkill(sk)}
+                    >
+                      <ShellIcon name="zap"/>
+                      <span className="fg-skill-option-copy">
+                        <strong>{sk.name}</strong>
+                        {sk.description && <small>{sk.description}</small>}
+                      </span>
+                      {chosen && <ShellIcon name="check" className="ui-icon fg-skill-check"/>}
+                    </button>
+                  );
+                })}
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    )}
+    {m2Enabled && asOfPickerOpen && (
+      <div className="fg-asof-popover" role="dialog" aria-label="设定研究时点" data-asof-popover="true">
+        <div className="fg-asof-popover-row">
+          <ShellIcon name="calendar"/>
+          <span>研究截止时点 (as_of)</span>
+          <input
+            type="date"
+            className="rwb-input fg-asof-input"
+            aria-label="研究时点日期"
+            value={p.researchAsOf}
+            onChange={e=>handleAsOfPick(e.target.value)}
+          />
+          {p.researchAsOf && (
+            <Button size="sm" variant="ghost" onClick={()=>handleAsOfPick('')}>清除</Button>
+          )}
+          <Button size="sm" variant="ghost" aria-label="关闭时点选择" onClick={()=>setAsOfPickerOpen(false)}>
+            <ShellIcon name="close"/>
+          </Button>
+        </div>
+      </div>
+    )}
     <div className="fg-input">
-      {(recipe || picked.length>0 || p.attachments?.length || activeInputs.length>0 || t.formats || p.researchAsOf) ?
+      {(recipe || picked.length>0 || selectedSkills.length>0 || p.attachments?.length || activeInputs.length>0 || t.formats || p.researchAsOf) ?
         <div className="fg-row fg-chips">
           {recipe && <Button size="sm" disabled={!!pending || p.busy} onClick={()=>void run(()=>t.options(t.engine))}>{allSkills.find(item=>item.id===recipe.id)?.name || recipe.id}<ShellIcon name="close"/></Button>}
+          {selectedSkills.map(sk=>{
+            const isPinned=pinnedSkillIds.includes(sk.id);
+            return (
+              <span key={sk.id} className="fg-skill-chip" data-skill-chip={sk.id} data-pinned={isPinned?'true':undefined}>
+                <ShellIcon name="zap"/>
+                <span className="fg-skill-chip-name">{sk.name}</span>
+                <button
+                  type="button"
+                  className="fg-chip-icon-btn"
+                  data-skill-pin={sk.id}
+                  aria-label={isPinned?`取消固定 ${sk.name}`:`固定 ${sk.name} 到本会话`}
+                  aria-pressed={isPinned}
+                  data-tooltip={isPinned?'已固定本会话，点击取消':'固定到本会话后续轮次'}
+                  onClick={()=>handleTogglePinSkill(sk)}
+                >
+                  <ShellIcon name="pin"/>
+                </button>
+                <button
+                  type="button"
+                  className="fg-chip-icon-btn"
+                  data-skill-remove={sk.id}
+                  aria-label={`移除技能 ${sk.name}`}
+                  onClick={()=>handleRemoveSkill(sk.id)}
+                >
+                  <ShellIcon name="close"/>
+                </button>
+              </span>
+            );
+          })}
           {picked.map(id=>{const item=functions.find(f=>f.id===id);return item?<Button size="sm" key={id} onClick={()=>chooseTool(item.id,item.kind || 'tool')}>{item.name}<ShellIcon name="close"/></Button>:null;})}
           {activeInputs.map(f=><Button key={f.path} size="sm" data-input-chip={f.path} onClick={()=>{
             if(t.m2)void run(async()=>{await t.m2!.deleteInputFile(f.path);});
@@ -1384,17 +1915,36 @@ export function FinGPTTerminal(p:FormProps) {
           }}><ShellIcon name="paperclip"/>{f.title || f.name}<ShellIcon name="close"/></Button>)}
           {p.attachments?.map(a=><Button key={a.id} size="sm" onClick={()=>t.remove(a.id)}>{a.name}<ShellIcon name="close"/></Button>)}
           {t.formats && <Button size="sm" onClick={()=>t.format(null)}>{t.formats.join(' / ').toUpperCase() || '仅对话'}<ShellIcon name="close"/></Button>}
-          {p.researchAsOf && <Button size="sm" onClick={()=>p.onResearchAsOfChange?.('')}>{p.researchAsOf}<ShellIcon name="close"/></Button>}
+          {p.researchAsOf && <Button size="sm" data-asof-chip="true" onClick={()=>handleAsOfPick('')}><ShellIcon name="calendar"/>研究时点 {p.researchAsOf}<ShellIcon name="close"/></Button>}
         </div>:null}
       <textarea ref={input} id="fingpt-question" aria-label="输入问题" rows={docked?1:home?3:2} value={draft}
-        placeholder={canSteer?'运行中，可输入补充要求随时纠偏…':local?'输入资产名称、股票代码，或试试「什么是 ETF？」':mode.value==='agent'?'描述研究目标、比较对象和交付要求…':mode.value==='deep'?'输入研究标的、时间范围和需要核实的问题…':'输入公司、股票代码或研究问题…'}
-        onChange={event=>{setDraft(event.target.value);t.setDraft(event.target.value);}}
+        placeholder={canSteer?'运行中，可输入补充要求随时纠偏…':local?'输入资产名称、股票代码，或试试「什么是 ETF？」':mode.value==='agent'?'描述研究目标、比较对象和交付要求…':mode.value==='deep'?'输入研究标的、时间范围和需要核实的问题…':'输入公司、股票代码或研究问题，输入 / 选择投研技能…'}
+        onChange={event=>{
+          const nextVal=event.target.value;
+          setDraft(nextVal);t.setDraft(nextVal);
+          if(m2Enabled && !local){
+            const slashMatch=nextVal.match(/(?:^|\s)\/([^\s]*)$/);
+            if(slashMatch){
+              openSkillPicker(true,slashMatch[1] || '');
+            }else if(skillFromSlash && skillPickerOpen){
+              setSkillPickerOpen(false);
+              setSkillFromSlash(false);
+            }
+          }
+        }}
         onPaste={handleComposerPaste}
-        onKeyDown={event=>{if(event.key==='Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode!==229){
-          event.preventDefault();event.stopPropagation();
-          if(canSteer && draft.trim())void submitSteer();
-          else submit();
-        }}}/>
+        onKeyDown={event=>{
+          if(event.key==='Escape' && (skillPickerOpen || asOfPickerOpen)){
+            event.preventDefault();event.stopPropagation();
+            setSkillPickerOpen(false);setAsOfPickerOpen(false);
+            return;
+          }
+          if(event.key==='Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode!==229){
+            event.preventDefault();event.stopPropagation();
+            if(canSteer && draft.trim())void submitSteer();
+            else submit();
+          }
+        }}/>
       <div className="fg-row fg-bar">
         {add}
         {(!home || layout!=='focus' || headerMode) && modeToggle}
@@ -1454,7 +2004,8 @@ export function FinGPTTerminal(p:FormProps) {
     {p.error && <div className="fg-error">{p.error}</div>}
     {!t.ready && problem && <a href="#/settings/model">打开模型设置</a>}
   </div>;
-  const sourceDetails=splitSources(record?.answer || currentRound?.answer || '',refs).details;
+  const hasWorkspaceFiles=Boolean(allAuditFiles.length || fileItems.length);
+  const sourceDetails=splitSources(record?.answer || currentRound?.answer || '',refs,hasWorkspaceFiles).details;
   const referenceGroups=groupedSources(refs,deskSteps,agent,currentQuestion);
   const hasWorkNotes=visibleNotes>0;
   const desk=m2Enabled ? (
@@ -1559,9 +2110,11 @@ export function FinGPTTerminal(p:FormProps) {
     if(!text)return null;
     const report:ResearchExport={markdown:text,question,sources:round?.sources||refs,
       model:record?'本地检索':t.model};
-    const display=!streaming && round?.status==='completed' ? splitSources(text,round.sources).text : text;
+    const display=!streaming && (!round || round.status==='completed') ? splitSources(text,report.sources,hasWorkspaceFiles).text : text;
     const body=<Markdown text={display} sources={report.sources} sessionId={p.sessionId} workspaceFiles={allAuditFiles} onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} open={n=>source(n,round?.id)}/>;
     if(!(round?.mode?round.mode==='agent':agent))return body;
+    // Never prematurely wrap streaming mid-run text inside a `最终报告 · 撰写中` box when no real report heading/structure exists yet
+    if(streaming && m2Enabled && !/^#{1,3}\s+/m.test(text) && text.trim().length<260)return body;
     const title=reportTitle(report);
     const incomplete=round ? !['completed','running'].includes(round.status) :
       !record && ['blocked','cancelled','failed','interrupted','incomplete'].includes(t.status);
@@ -1578,6 +2131,7 @@ export function FinGPTTerminal(p:FormProps) {
   }
   const prevSteps = (seq:number,next:number) => t.steps.filter(x=>x.seq!==undefined && x.seq>seq && x.seq<next);
   const accessDenied=t.runError.startsWith('模型服务返回 HTTP 403');
+  const cliErrorInfo=!accessDenied && t.runError ? formatCliErrorBanner(t.runError) : null;
   const realFeed=<>
     {sessionLoading && !t.messages.length && !t.errorReading && !t.runError && (
       <div className="fg-session-loading" role="status" data-session-loading="true">
@@ -1592,7 +2146,18 @@ export function FinGPTTerminal(p:FormProps) {
         const thisTurn=latest===m && (!pending || pending===m.text);
         const actionRows=prevSteps(m.seq??-1,next?.seq??Infinity);
         return <React.Fragment key={m.id}><article className="fg-msg fg-user">{m.text}</article>
-          <ResearchTrail steps={m.turn?.steps||actionRows} plan={m.turn?.plan||(thisTurn?t.plan:[])} agent={m.turn?m.turn.mode==='agent':agent} m2Mode={m2Enabled} durationMs={m.turn?.turnMeta?.durationMs ?? m.turn?.duration} stage={m.turn?.stage} percent={m.turn?.pct} backgroundTask={t.running && t.engine==='alphadesk'} running={thisTurn && running} stop={t.canStop?()=>void run(t.cancel):undefined}/>
+          <ResearchTrail
+            steps={m.turn?.steps||actionRows}
+            plan={m.turn?.plan||(thisTurn?t.plan:[])}
+            timeline={m.turn?.timeline}
+            agent={m.turn?m.turn.mode==='agent':agent}
+            m2Mode={m2Enabled}
+            durationMs={m.turn?.turnMeta?.durationMs ?? m.turn?.duration}
+            startedAt={m.turn?.turnMeta?.startedAt}
+            completedAt={m.turn?.turnMeta?.completedAt}
+            stage={m.turn?.stage}
+            running={thisTurn && running}
+          />
         </React.Fragment>;
       }
       const question=t.messages.slice(0,i).reverse().find(x=>x.role==='user')?.text || currentQuestion;
@@ -1600,12 +2165,11 @@ export function FinGPTTerminal(p:FormProps) {
       const showActions=!m.streaming && !running && (m.turn?m.turn.status==='completed':!t.runError && t.status!=='cancelled');
       return <article key={m.id} className="fg-msg fg-assistant">
         {answerBody(m.text,question,m.turn,m.streaming)}
-        {(showActions || turnMeta) && <div className="fg-answer-footer">
-          {showActions && <AnswerActions t={t} onExport={(r)=>openExport(r,turnMeta?.turnId || m.turn?.turnId)} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
+        {showActions && <div className="fg-answer-footer">
+          <AnswerActions t={t} onExport={(r)=>openExport(r,turnMeta?.turnId || m.turn?.turnId)} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
             busy={!enabled} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
             onExcerpt={m2Enabled && t.m2 && p.sessionId ? ()=>handleExcerptToNotes({text:m.text,sourceLabel:`回答 · ${question.slice(0,28)}`,sourceId:m.id}) : undefined}
-            run={run}/>}
-          <TurnMetaBar meta={turnMeta}/>
+            run={run}/>
         </div>}
         {!m.streaming && !running && !!m.turn?.sources?.length && <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setPinned(m.turn?.id);showSidebar('refs');if(deskScroll.current)deskScroll.current.scrollTop=0;}}>来源 {m.turn.sources.length}{!sharedDesk && !!m.turn.notes.length && ` · ${m.turn.notes.length} 篇笔记`}</Button>}
         {!m.streaming && !running && i===t.messages.length-1 && m.turn?.status==='completed' && !!m.turn.suggestions.length &&
@@ -1619,13 +2183,29 @@ export function FinGPTTerminal(p:FormProps) {
       <ResearchTrail steps={latest?[]:t.steps} plan={latest?[]:t.plan} agent={agent} m2Mode={m2Enabled} running stage={pending?'正在提交研究':'正在收集资料'}/>
     </>}
     {!latest && !running && !!t.steps.length && <Activity steps={t.steps} m2Mode={m2Enabled}/>}
-    {t.runError && <div role="alert" className="fg-error fg-run-error">
+    {t.runError && <div role="alert" className="fg-error fg-run-error" data-cli-error={cliErrorInfo?.needsAgentSettings ? 'true' : undefined}>
       {accessDenied ? <><strong>{t.model || '模型'} 请求被拒绝（HTTP 403）</strong>
-        <span>请在<a href="#/settings/model">模型设置</a>中核对服务地址、凭据和模型权限。切换模型后需新建研究。</span></> : t.runError}
-      {!running && latest?.text && <div className="fg-row">
-        {t.sessionFamily==='external_harness' && <Button variant="ghost" size="sm" onClick={()=>submit(latest.text)}><ShellIcon name="refresh"/>重试本轮</Button>}
-        <Button variant="ghost" size="sm" onClick={()=>{setLocal(true);fill(latest.text);}}>改用本地检索</Button>
-      </div>}</div>}
+        <span>请在<a href="#/settings/model">模型设置</a>中核对服务地址、凭据和模型权限。切换模型后需新建研究。</span></>
+        : cliErrorInfo ? <>
+          <strong>{cliErrorInfo.title}</strong>
+          <span>{cliErrorInfo.detail}</span>
+          {cliErrorInfo.raw && cliErrorInfo.raw !== cliErrorInfo.detail && (
+            <details className="fg-cli-error-raw">
+              <summary>查看原始错误详情</summary>
+              <pre>{cliErrorInfo.raw}</pre>
+            </details>
+          )}
+        </>
+        : t.runError}
+      <div className="fg-row">
+        {cliErrorInfo?.needsAgentSettings && (
+          <a className="rwb-button" data-variant="ghost" data-size="sm" href="#/settings/agents" data-cli-error-settings="true">
+            <ShellIcon name="settings"/>前往外部 Agent 设置
+          </a>
+        )}
+        {!running && latest?.text && t.sessionFamily==='external_harness' && <Button variant="ghost" size="sm" onClick={()=>submit(latest.text)}><ShellIcon name="refresh"/>重试本轮</Button>}
+        {!running && latest?.text && <Button variant="ghost" size="sm" onClick={()=>{setLocal(true);fill(latest.text);}}>改用本地检索</Button>}
+      </div></div>}
     {t.errorReading && <div className="fg-row"><Button onClick={()=>void run(t.reopen)}>重新读取</Button><Button onClick={startNew}>新建研究</Button></div>}
     {t.status==='cancelled' && <div className="fg-row fg-cancel-bar" role="status">
       <span>已停止研究 · 已保留中间步骤、来源与工作区文件</span>
@@ -1636,7 +2216,7 @@ export function FinGPTTerminal(p:FormProps) {
   const lookupFeed=record && <>
     <article className="fg-msg fg-user">{record.question}</article>
     <article className="fg-recording">
-      <ResearchTrail steps={record.steps} plan={[]} agent={false} running={false} stage="检索过程" percent={100}/>
+      <ResearchTrail steps={record.steps} plan={[]} agent={false} running={false} stage="检索过程"/>
       {answerBody(record.answer,record.question)}
     </article>
     <AnswerActions t={t} onExport={openExport} question={record.question} origin="本地检索" text={record.answer} sources={record.sources} run={run} busy={!enabled}/>

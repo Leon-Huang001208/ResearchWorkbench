@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, GlassModal, notifyToast, Select, ToggleSwitch } from './components';
-import { ShellIcon } from './icons';
+import { cleanHarnessDisplayName, ShellIcon } from './icons';
 import { SafeMarkdown, sanitizeHref } from './workspace-utils';
 import { resolveFinGPTWorkspaceHref } from './fingpt-ticker-links';
 import type {
@@ -112,16 +112,16 @@ function rowsToCsv(rows: Record<string, unknown>[]): string {
 }
 
 function shortHarnessLabel(meta?: ResearchTurnMeta): string {
-  const raw = String(meta?.harnessName || meta?.harnessId || '').trim();
+  const raw = cleanHarnessDisplayName(meta?.harnessName || meta?.harnessId || '');
   if (!raw) return '外置';
   if (/claude/i.test(raw)) return 'Claude';
   if (/codex/i.test(raw)) return 'Codex';
   if (/antigravity|\bagy\b/i.test(raw)) return 'Antigravity';
-  if (/\bdsh\b|deepseek/i.test(raw)) return 'DSH';
+  if (/\bdsh\b|deepseek/i.test(raw)) return 'DeepSeek Harness';
   if (/opencode/i.test(raw)) return 'OpenCode';
   if (/openclaw/i.test(raw)) return 'OpenClaw';
   if (/hermes/i.test(raw)) return 'Hermes';
-  return raw.slice(0, 12);
+  return raw.slice(0, 14);
 }
 
 function parseInlineCsvPreview(text: string, file: WorkspaceFileItem, maxRows = 50): FilePreviewResponse {
@@ -437,19 +437,106 @@ function PanelSourceItem({
   );
 }
 
+function parseArgsJson(raw?: string): Record<string, unknown> | null {
+  if (!raw || !raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function unwrapStepDisplay(
+  step: Pick<ResearchStep, 'kind' | 'name' | 'innerToolName' | 'skillId' | 'skillName' | 'title' | 'args' | 'hint'>,
+): { realToolName: string; paramHint: string; skillName: string; displayLabel: string } {
+  const argsObj = parseArgsJson(step.args);
+  const rawName = (step.name || '').trim();
+  const strippedRaw = rawName.replace(/^mcp__[a-z0-9_-]+__/i, '');
+  let inner = (step.innerToolName || '').trim();
+  if (!inner && /^rwb_datahub_execute_tool$/i.test(strippedRaw) && argsObj) {
+    inner = String(argsObj.tool_name || argsObj.tool || argsObj.name || '').trim();
+  }
+  const realToolName = (inner || strippedRaw).replace(/^mcp__[a-z0-9_-]+__/i, '');
+  const skillName = (
+    step.skillName ||
+    step.skillId ||
+    (argsObj ? String(argsObj.skill_name || argsObj.skill_id || '') : '')
+  ).trim();
+
+  let paramHint = (step.hint || '').trim();
+  if (!paramHint && argsObj) {
+    const nestedRaw = argsObj.arguments ?? argsObj.arguments_json ?? argsObj.params;
+    const nestedObj =
+      nestedRaw && typeof nestedRaw === 'object' && !Array.isArray(nestedRaw)
+        ? (nestedRaw as Record<string, unknown>)
+        : typeof nestedRaw === 'string'
+          ? parseArgsJson(nestedRaw)
+          : null;
+    const src = nestedObj || argsObj;
+    const val =
+      src.query ??
+      src.keyword ??
+      src.asset ??
+      src.assets ??
+      src.symbol ??
+      src.symbols ??
+      src.code ??
+      src.codes ??
+      src.name ??
+      src.path ??
+      src.file_path ??
+      src.dataset ??
+      src.series ??
+      src.index ??
+      src.metric ??
+      src.command ??
+      '';
+    paramHint = Array.isArray(val) ? val.slice(0, 3).map(String).join('、') : String(val || '').trim().slice(0, 72);
+  }
+
+  const rawTitle = (step.title || '').trim();
+  let displayLabel = rawTitle;
+  if (skillName) {
+    displayLabel = rawTitle && rawTitle.includes(skillName) ? rawTitle : skillName;
+  } else if (
+    realToolName &&
+    (!rawTitle ||
+      rawTitle === rawName ||
+      /rwb_datahub_execute_tool|mcp__rwb-datahub__/i.test(rawTitle))
+  ) {
+    displayLabel = paramHint && paramHint !== realToolName ? `${realToolName} · ${paramHint}` : realToolName;
+  }
+  return { realToolName, paramHint, skillName, displayLabel: displayLabel || realToolName || '执行步骤' };
+}
+
 export function classifyStepVisual(
-  step: Pick<ResearchStep, 'kind' | 'name' | 'title' | 'status' | 'reason'>,
+  step: Pick<ResearchStep, 'kind' | 'name' | 'innerToolName' | 'skillId' | 'skillName' | 'title' | 'args' | 'hint' | 'status' | 'reason'>,
   { legacyAlphaDesk = false }: { legacyAlphaDesk?: boolean } = {},
 ): { icon: string; verb: string; cleanTitle: string } {
   const kind = (step.kind || '').toLowerCase();
-  const name = (step.name || '').trim();
-  const title = (step.title || '').trim();
-  const combined = `${name} ${title}`.toLowerCase();
+  const unwrapped = unwrapStepDisplay(step);
+  const name = unwrapped.realToolName || (step.name || '').trim();
+  const title = unwrapped.displayLabel || (step.title || '').trim();
+  const combined = `${step.name || ''} ${name} ${title}`.toLowerCase();
   const isRunning = step.status === 'running' || step.status === 'in_progress';
   const isFailed = step.status === 'failed';
 
   if (kind === 'thinking') {
     return { icon: 'brain', verb: '', cleanTitle: title || '思考过程' };
+  }
+  if (
+    kind === 'skill' ||
+    Boolean(unwrapped.skillName) ||
+    /^(?:get_skill_guide|read_skill_asset|load_skill|skill)$/i.test(name) ||
+    /调用技能|加载技能/.test(title)
+  ) {
+    const stripped = title.replace(/^(?:已?调用技能|加载研究技能|加载技能)\s*[·:：-]?\s*/, '').trim();
+    return {
+      icon: 'zap',
+      verb: isRunning ? '正在调用技能' : '调用技能',
+      cleanTitle: unwrapped.skillName || stripped || name,
+    };
   }
   if (kind === 'review') {
     return { icon: 'shield', verb: '', cleanTitle: title || '证据核验' };
@@ -457,7 +544,7 @@ export function classifyStepVisual(
   if (/steered|纠偏/.test(combined)) {
     return { icon: 'refresh', verb: '', cleanTitle: title || '研究方向已纠偏' };
   }
-  if (/^(exec|bash|shell|run_command|execute_command)$/i.test(name) || /执行命令|\bbash\b|\bexec\b/.test(combined)) {
+  if (kind === 'command' || /^(exec|bash|shell|run_command|execute_command)$/i.test(name) || /执行命令|\bbash\b|\bexec\b/.test(combined)) {
     const stripped = title.replace(/^执行命令\s*[·:：-]?\s*/, '').trim();
     return {
       icon: 'terminal',
@@ -465,7 +552,7 @@ export function classifyStepVisual(
       cleanTitle: stripped && !/^exec$/i.test(stripped) ? stripped : name || 'exec',
     };
   }
-  if (/^(read|read_file|view_file|cat|head|grep|glob|ls|list_dir)$/i.test(name) || /\bread\b|读取文件/.test(combined)) {
+  if (kind === 'file_read' || /^(read|read_file|view_file|cat|head|grep|glob|ls|list_dir)$/i.test(name) || /\bread\b|读取文件/.test(combined)) {
     const stripped = title.replace(/^(?:已读取|正在读取|读取)\s*[·:：-]?\s*/, '').trim();
     return {
       icon: 'eye',
@@ -475,6 +562,7 @@ export function classifyStepVisual(
   }
   if (
     kind === 'file' ||
+    kind === 'file_write' ||
     /^(write|edit|multiedit|write_file|edit_file|create_file|update_file|apply_patch)$/i.test(name) ||
     /写入文件|编辑文件|创建文件|修改文件/.test(combined)
   ) {
@@ -486,7 +574,7 @@ export function classifyStepVisual(
       cleanTitle: stripped || title || name,
     };
   }
-  if (/web_?search|web_?fetch|联网搜索|tavily|perplexity|search_web/i.test(combined)) {
+  if (kind === 'web_search' || /web_?search|web_?fetch|联网搜索|tavily|perplexity|search_web/i.test(combined)) {
     const stripped = title.replace(/^联网搜索\s*[·:：-]?\s*/, '').trim();
     return {
       icon: 'globe',
@@ -495,7 +583,7 @@ export function classifyStepVisual(
     };
   }
   if (
-    /mcp__rwb-datahub__|rwb_|get_stock_|get_index_|search_announcements|search_research_reports|get_financial_news|query_external_dataset|datahub|pit_/i.test(
+    /mcp__rwb-datahub__|rwb_|search_assets|get_stock_|get_index_|search_announcements|search_research_reports|get_financial_news|query_external_dataset|datahub|pit_/i.test(
       combined,
     )
   ) {
