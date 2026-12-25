@@ -193,7 +193,10 @@ async def test_new_source_parsers_gelonghui_wscn_articles_gov_cn_and_hkex(tmp_pa
 
 
 def test_clustering_half_life_heat_and_snapshot_projection():
-    now_ms = int(time.time() * 1000)
+    from datetime import UTC, datetime
+
+    # Pin midday Asia/Shanghai (14:30 CST) so 3-10 minute offsets never cross 00:00 CST.
+    now_ms = int(datetime(2026, 12, 24, 6, 30, tzinfo=UTC).timestamp() * 1000)
     raw = [
         {
             "id": "cls:1",
