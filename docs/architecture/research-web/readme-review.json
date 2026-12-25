@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "复核 FinGPT V2-M1/V2-M2（MCP 精确校验与知识库/研报库/Skill 只读工具扩展、T3 交错式工作时间线、无重复会话检查器、`$`/`/` 向上补全、划词局部追问、SVG 交互活图与 Pillow 导出保底、AlphaEngine 钻取阅读与断点续跑），沿用既有安装入口、单进程 Web 启动方式与依赖锁文件，并与最新 origin/master（dd7b1d452）报告 Phase 1-3 对齐。",
-  "reason": "未新增 Python/Node 外部依赖或更改公开安装脚本、启动命令与顶层目录布局；新增 3 条内部受控外置 Harness 路由与 5 项只读 MCP 工具已同步更新问答说明、前端文档、MCP 说明、接口清单与文档中心，README 无需改动。"
+  "summary": "复核 FinGPT V2-M3（一键多底座交叉复核 / 红蓝对抗 `POST /api/research/fingpt-harness/sessions/{sid}/cross-review` 与 Agent 模式显式多底座协同分工汇总 `collaboration` 三阶段流水线、分支全量归账、统一 `/stop` 进程组回收及 `轮次与协作` 会话检查器升级），沿用既有安装入口、单进程 Web 启动方式与依赖锁文件，基于最新 origin/master（fd87526ad）。",
+  "reason": "未新增 Python/Node 外部依赖或更改公开安装脚本、启动命令与顶层目录布局；新增 1 条内部受控外置 Harness 路由与 `turns` 可选协同字段已同步更新问答说明、前端文档、接口清单、架构图谱与文档中心，README 无需改动。"
 }

@@ -5,6 +5,7 @@ import { deskHealthReady } from './qa-mount.mjs';
 import {
   BUILTIN_TO_EXTERNAL_TOOLTIP,
   EXTERNAL_TO_BUILTIN_TOOLTIP,
+  applyHarnessEvent,
   cleanHarnessDisplayName,
   createFingptM2Client,
   createFingptM3Client,
@@ -519,7 +520,43 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     steerTurn: (payload) => m3Api.steerTurn(session(), payload),
     resumeTurn: (payload) => m3Api.resumeTurn(session(), payload),
     resumeStream: (opts) => m3Api.resumeStream(session(), opts),
-    startCrossReviewStream: (payload) => m3Api.startCrossReviewStream(session(), payload),
+    startCrossReviewStream: async (payload = {}) => {
+      const targetId = session();
+      const userOnEvent = payload?.onEvent;
+      const userOnDone = payload?.onDone;
+      const prevStatus = s.detail?.id === targetId ? s.detail.status : null;
+      const prevCanCancel = s.detail?.id === targetId ? s.detail.can_cancel : false;
+      if (s.detail && s.detail.id === targetId) {
+        s.detail = { ...s.detail, status: 'running', can_cancel: true };
+        render();
+      }
+      try {
+        return await m3Api.startCrossReviewStream(targetId, {
+          ...payload,
+          onEvent: (eventType, eventPayload, seq) => {
+            if (s.detail && s.detail.id === targetId && eventPayload && typeof eventPayload === 'object') {
+              s.detail = applyHarnessEvent(s.detail, eventType, eventPayload);
+              if (!['done', 'turn_end', 'cancelled', 'error'].includes(eventType)) {
+                s.detail.status = 'running';
+                s.detail.can_cancel = true;
+              }
+              render();
+            }
+            userOnEvent?.(eventType, eventPayload, seq);
+          },
+          onDone: (finalEvt) => {
+            void loadCatalog(['harnessSessions']);
+            userOnDone?.(finalEvt);
+          },
+        });
+      } catch (err) {
+        if (s.detail && s.detail.id === targetId && prevStatus !== null) {
+          s.detail = { ...s.detail, status: prevStatus, can_cancel: prevCanCancel };
+          render();
+        }
+        throw err;
+      }
+    },
     startTurnStream: (payload) => m3Api.startTurnStream(session(), payload),
   } : undefined;
   return {
