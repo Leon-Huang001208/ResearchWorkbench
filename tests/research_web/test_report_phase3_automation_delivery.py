@@ -685,3 +685,226 @@ def test_phase3_modules_have_zero_reserved_log_kwargs_and_zero_forbidden_imports
             ):
                 for kw in node.keywords:
                     assert kw.arg not in reserved, f"Reserved LogRecord kwarg {kw.arg} in {path}"
+
+
+@pytest.mark.asyncio
+async def test_r33_3_team_approval_continuity_production_wiring(tmp_path, monkeypatch):
+    """R33.3 team approval continuity via real ResearchService handoff_authority and delivery_plans."""
+    import hashlib
+    import time
+    from types import SimpleNamespace
+
+    from starlette.datastructures import Headers
+
+    from app.research_web.report_workflows import collaboration_acl, delivery_plans
+    from app.research_web.report_workflows.models import WorkflowError
+    from app.research_web.service import ResearchService
+    from app.research_web.store import Store
+
+    service = ResearchService(
+        SimpleNamespace(supports_embedded_execution=False),
+        Store(tmp_path / "prod-r33-3"),
+        owned=False,
+        local_sync=SimpleNamespace(),
+    )
+    assert service.report_workflows.handoff_authority is service.handoff_authority
+
+    item_key = {
+        "team_id": "team-alpha",
+        "project_id": "proj-weekly",
+        "kind": "report_workflow",
+        "object_id": "wf-weekly",
+        "version": "1",
+    }
+    service.production_handoff.register_project(
+        team_id="team-alpha",
+        project_id="proj-weekly",
+        items=[
+            {
+                **item_key,
+                "visibility": "team",
+                "author_id": "alice",
+                "owner_id": "alice",
+                "plan_ids": [],
+            }
+        ],
+    )
+    service.production_handoff.grant_permission("lead", ["view", "offer", "approve"], **item_key)
+    service.production_handoff.grant_permission("bob", ["view", "accept", "execute"], **item_key)
+
+    service.production_handoff.set_actor("lead")
+    await service.team_handoff.decide(
+        actor_id="lead", decision="offer", revision=0, candidate_id="bob", **item_key
+    )
+    service.production_handoff.set_actor("bob")
+    accepted = await service.team_handoff.decide(
+        actor_id="bob", decision="accept", revision=1, **item_key
+    )
+
+    manager = service.report_workflows
+    run_id = "e" * 32
+    pdf_bytes = b"%PDF-1.4\nR33.3 content\n"
+    pdf_sha = hashlib.sha256(pdf_bytes).hexdigest()
+
+    with manager.catalog._exclusive():
+        manager.catalog.data["workflows"]["wf-weekly"] = {
+            "id": "wf-weekly",
+            "name": "团队周报",
+            "draft_manifest": {"name": "团队周报"},
+            "versions": {"1": {}},
+            "current_version": 1,
+        }
+        manager.catalog.data["runs"][run_id] = {
+            "id": run_id,
+            "workflow_id": "wf-weekly",
+            "version": 1,
+            "period_label": "2026W52",
+            "status": "completed",
+            "execution_mode": "external_harness",
+            "finalization_status": "finalized",
+            "finalized_at": time.time() - 60,
+            "external_finalization_binding": {
+                "finalized_at": time.time() - 60,
+                "artifacts": [{"name": "weekly.pdf", "sha256": pdf_sha}],
+            },
+            "artifacts": [{"name": "weekly.pdf", "sha256": pdf_sha, "valid": True}],
+            "collaboration": {
+                "grants": [
+                    {
+                        "id": "g-bob",
+                        "principal_type": "user",
+                        "principal_id": "bob",
+                        "status": "active",
+                        "resource_scope": "customer_pdf",
+                        "actions": ["read", "download"],
+                    },
+                    {
+                        "id": "g-bob-body",
+                        "principal_type": "user",
+                        "principal_id": "bob",
+                        "status": "active",
+                        "resource_scope": "report_body",
+                        "actions": ["read", "download"],
+                    },
+                ]
+            },
+        }
+        manager.catalog._save()
+
+    run_out = manager.catalog.root / "runs" / run_id / "outputs"
+    run_out.mkdir(parents=True, exist_ok=True)
+    (run_out / "weekly.pdf").write_bytes(pdf_bytes)
+    monkeypatch.setattr(manager.harness, "verify_external_finalization", lambda _row: True)
+
+    acl_store = collaboration_acl._load_store(manager)
+    acl_store["policies"]["wf-weekly"] = {"owner_id": "alice", "space_type": "team"}
+    collaboration_acl._save_store(manager, acl_store)
+    current_user = {"id": "alice", "role": "admin", "enabled": True}
+    service.report_owner_authorizer = lambda: current_user
+    req = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(research=service)),
+        headers=Headers({}),
+    )
+
+    target_a = delivery_plans.DeliveryTargetSpec(
+        id="t-ok",
+        label="归档A",
+        recipient="team-a",
+        channel="personal_library",
+        content_profile="customer_final_pdf",
+        formats=["pdf"],
+        source_license="internal-team-v1",
+        expires_at=time.time() + 3600,
+    )
+    target_b = delivery_plans.DeliveryTargetSpec(
+        id="t-fail",
+        label="归档B",
+        recipient="team-b",
+        channel="personal_library",
+        content_profile="customer_final_pdf",
+        formats=["pdf"],
+        source_license="internal-team-v1",
+        expires_at=time.time() + 3600,
+    )
+
+    team_exec = delivery_plans.execute_run_delivery(
+        run_id,
+        delivery_plans.ExecuteDeliveryRequest(
+            targets=[target_a, target_b],
+            fail_target_ids=["t-fail"],
+            execution_scope="team",
+            approver_id="lead",
+            approval_expires_at=time.time() + 3600,
+            source_license="internal-team-v1",
+            team_id="team-alpha",
+            project_id="proj-weekly",
+            handoff_revision=accepted["revision"],
+        ),
+        req,
+    )["execution"]
+    assert team_exec["execution_scope"] == "team" and team_exec["status"] == "partial"
+
+    personal_exec = delivery_plans.execute_run_delivery(
+        run_id,
+        delivery_plans.ExecuteDeliveryRequest(
+            targets=[target_b],
+            fail_target_ids=["t-fail"],
+            execution_scope="personal",
+            approver_id="lead",
+            source_license="internal-team-v1",
+        ),
+        req,
+    )["execution"]
+    legacy_exec = delivery_plans.execute_run_delivery(
+        run_id,
+        delivery_plans.ExecuteDeliveryRequest(targets=[target_b], fail_target_ids=["t-fail"]),
+        req,
+    )["execution"]
+
+    current_user = {"id": "bob", "role": "admin", "enabled": True}
+
+    with pytest.raises(WorkflowError) as personal_err:
+        delivery_plans.retry_failed_delivery_targets(
+            run_id, personal_exec["id"], delivery_plans.RetryDeliveryRequest(), req
+        )
+    assert personal_err.value.code == "delivery_reapproval_required"
+    assert "personal_approval_non_transferable" in str(personal_err.value)
+
+    with pytest.raises(WorkflowError) as legacy_err:
+        delivery_plans.retry_failed_delivery_targets(
+            run_id, legacy_exec["id"], delivery_plans.RetryDeliveryRequest(), req
+        )
+    assert legacy_err.value.code == "delivery_reapproval_required"
+    assert "legacy_approval_missing_scope" in str(legacy_err.value)
+
+    for mutated, expected_reason in (
+        (target_b.model_copy(update={"recipient": "external-vip"}), "recipient_changed"),
+        (target_b.model_copy(update={"channel": "download_bundle"}), "channel_changed"),
+        (target_b.model_copy(update={"source_license": "public-v2"}), "source_license_changed"),
+        (target_b.model_copy(update={"expires_at": time.time() + 7200}), "expiry_changed"),
+    ):
+        with pytest.raises(WorkflowError) as change_err:
+            delivery_plans.retry_failed_delivery_targets(
+                run_id,
+                team_exec["id"],
+                delivery_plans.RetryDeliveryRequest(targets_override=[target_a, mutated]),
+                req,
+            )
+        assert change_err.value.code == "delivery_reapproval_required"
+        assert expected_reason in str(change_err.value)
+
+    service.production_handoff.revoke_actor("lead")
+    with pytest.raises(WorkflowError) as revoke_err:
+        delivery_plans.retry_failed_delivery_targets(
+            run_id, team_exec["id"], delivery_plans.RetryDeliveryRequest(), req
+        )
+    assert revoke_err.value.code == "delivery_reapproval_required"
+    assert "approver_revoked" in str(revoke_err.value)
+
+    service.production_handoff.grant_permission("lead", ["view", "offer", "approve"], **item_key)
+    retried = delivery_plans.retry_failed_delivery_targets(
+        run_id, team_exec["id"], delivery_plans.RetryDeliveryRequest(), req
+    )
+    assert retried["retried_target_ids"] == ["t-fail"]
+    assert retried["execution"]["principal"] == "alice"
+    assert retried["execution"]["status"] == "registered"

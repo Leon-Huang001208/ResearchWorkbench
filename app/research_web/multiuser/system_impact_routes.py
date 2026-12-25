@@ -17,7 +17,10 @@ def configure(app, pool, client):
     from ..tenant_policy import GATEWAY_HEADER
 
     async def read(user_id):
-        backend = await pool.backend_for_readonly(user_id)
+        backend_for_readonly = getattr(pool, "backend_for_readonly", None)
+        if backend_for_readonly is None:
+            raise RuntimeError("impact_backend_unavailable")
+        backend = await backend_for_readonly(user_id)
         if not backend.key or backend.service_only:
             raise RuntimeError("impact_identity_unavailable")
         ticket = await pool.request_started(user_id, backend)

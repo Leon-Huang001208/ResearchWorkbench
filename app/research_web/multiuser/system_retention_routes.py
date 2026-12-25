@@ -55,7 +55,12 @@ async def retention(request: Request):
         if user.role != "admin":
             raise PermissionError("administrator_required")
         read = getattr(request.app.state, "system_retention_source", None)
-        if read is None:
+        default_store = (
+            getattr(read, "_default_inventory_store", None) if read is not None else None
+        )
+        if read is None or (
+            default_store is not None and not default_store.has_publication(user.id)
+        ):
             result = await asyncio.to_thread(_cached_estimate, request.app.state, user.id)
         else:
             source = await read(user.id)

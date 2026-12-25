@@ -698,3 +698,113 @@ async def test_close_delivery_backoff(tmp_path, mode):
         assert receipts["a"]["actor"] == "successor" and receipts["a"]["approval"] == "fresh"
     if mode == "mixed":
         assert receipts["uncertain"]["status"] == "unknown"
+
+
+async def test_default_production_handoff_authority_wiring(tmp_path):
+    """ResearchService wires real TeamHandoff + handoff_authority on startup (R33.1/R33.2/R33.3)."""
+    import time
+
+    from app.research_web.automation.handoff import Step
+    from app.research_web.multiuser.team_handoff import TeamHandoff
+    from app.research_web.service import ResearchService
+
+    service = ResearchService(
+        SimpleNamespace(supports_embedded_execution=False),
+        Store(tmp_path / "prod-handoff"),
+        owned=False,
+        local_sync=SimpleNamespace(),
+    )
+    assert isinstance(service.team_handoff, TeamHandoff)
+    assert service.automations.handoff_authority is service.handoff_authority
+    assert service.report_workflows.handoff_authority is service.handoff_authority
+
+    cap_sel = service.capabilities.selection("company-research", 1)
+    plan = service.automations.create(
+        automation_body(
+            target_version=1,
+            target_sha256=cap_sel["sha256"],
+            delivery={"channel_ids": [], "include_attachments": False},
+        )
+    )
+    item_key = {
+        "team_id": "team-alpha",
+        "project_id": "proj-weekly",
+        "kind": "report_workflow",
+        "object_id": "wf-weekly",
+        "version": "1",
+    }
+    service.production_handoff.register_project(
+        team_id="team-alpha",
+        project_id="proj-weekly",
+        items=[
+            {
+                **item_key,
+                "visibility": "team",
+                "author_id": "alice",
+                "owner_id": "alice",
+                "plan_ids": [plan["id"]],
+            },
+            # Private note must never enter team inventory.
+            {
+                **item_key,
+                "object_id": "private-note",
+                "visibility": "personal",
+                "author_id": "alice",
+                "owner_id": "alice",
+                "plan_ids": [],
+            },
+        ],
+    )
+    service.production_handoff.grant_permission("lead", ["view", "offer", "approve"], **item_key)
+    service.production_handoff.grant_permission("bob", ["view", "accept", "execute"], **item_key)
+
+    service.production_handoff.set_actor("lead")
+    inventory = await service.team_handoff.inventory(
+        actor_id="lead", team_id="team-alpha", project_id="proj-weekly"
+    )
+    assert [row["object_id"] for row in inventory] == ["wf-weekly"]
+    offered = await service.team_handoff.decide(
+        actor_id="lead", decision="offer", revision=0, candidate_id="bob", **item_key
+    )
+    assert offered["state"] == "offered"
+    assert service.store.data["automations"][plan["id"]].get("team_handoff") is True
+
+    service.production_handoff.set_actor("bob")
+    accepted = await service.team_handoff.decide(
+        actor_id="bob", decision="accept", revision=1, **item_key
+    )
+    assert accepted["state"] == "accepted" and accepted["assignee_id"] == "bob"
+
+    service.production_handoff.bind_plan_handoff(
+        plan["id"],
+        execution_scope="team",
+        independent=True,
+        approver_id="lead",
+        approval_id="appr-team-1",
+        revision=accepted["revision"],
+        expires_at=time.time() + 3600,
+        **item_key,
+    )
+
+    step_send = Step(plan["id"], 1, "run-1", "send", "ch-1", "rev-1", None)
+    grant = service.automations.handoff_authority(step_send)
+    assert grant is not None and grant.authorized is True and grant.approval == "appr-team-1"
+
+    # Revoking the approver must immediately drop send approval continuity.
+    service.production_handoff.revoke_actor("lead")
+    revoked_grant = service.automations.handoff_authority(step_send)
+    assert revoked_grant is not None and revoked_grant.approval is None
+
+    # Personal execution scope must never grant continuous team execution.
+    service.production_handoff.bind_plan_handoff(
+        plan["id"],
+        execution_scope="personal",
+        independent=False,
+        approver_id="lead",
+        approval_id="appr-personal",
+        revision=accepted["revision"],
+        **item_key,
+    )
+    personal_grant = service.automations.handoff_authority(step_send)
+    assert personal_grant is not None and personal_grant.identity == "personal"
+    assert personal_grant.approval is None
