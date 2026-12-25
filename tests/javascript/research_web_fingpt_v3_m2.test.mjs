@@ -762,14 +762,20 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     };
     term.skills = async () => [];
 
-    wb.paint({
-      className: 'app-shell context-open',
-      topbar: topbarModel({ route, contextOpen: true }),
-      rail: primaryRailModel({ route }),
-      page: '',
-      context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
-      fingpt: fingptWorkspaceModel({ route, state, detail, catalog, terminal: term }),
-    });
+    const paintApp = () => {
+      wb.paint({
+        className: 'app-shell context-open',
+        topbar: topbarModel({ route, contextOpen: true }),
+        rail: primaryRailModel({ route }),
+        page: '',
+        context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+        fingpt: fingptWorkspaceModel({ route, state, detail, catalog, terminal: term }),
+      });
+    };
+    const origSetResearchMode = term.m2 ? null : null;
+    void origSetResearchMode;
+
+    paintApp();
     await flush(120);
 
     // 1. Composer layout overhaul: NO 3-mode dropdown, single-click 深度研究 pill, 2-item + menu, exact placeholder, circular send button
@@ -890,6 +896,41 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     assert.equal(env.root.querySelector('[data-asof-error="true"]'), null, 'Valid /asof date clears error');
     assert.ok(editor.querySelector('[data-inline-token="asof"][data-token-date="2024-09-30"]'), 'Valid /asof date turns into amber calendar token');
     assert.ok(contextPatches.some((p) => p.asOf === '2024-09-30'), 'Valid /asof syncs with session context');
+
+    // 7b. Regression (#316): Parent re-renders (e.g. toggling 深度研究 or syncing state.researchAsOf + state.draft) MUST preserve ALL inline atomic tokens!
+    state.researchAsOf = '2024-09-30';
+    state.researchMode = 'agent';
+    paintApp();
+    await flush(60);
+    deepPill.click();
+    state.researchMode = 'quick';
+    paintApp();
+    await flush(60);
+    deepPill.click();
+    state.researchMode = 'agent';
+    paintApp();
+    await flush(60);
+    assert.ok(
+      editor.querySelector('[data-inline-token="ticker"][data-token-symbol="600519.SH"]'),
+      'Parent re-render & 深度研究 toggle MUST preserve inline ticker token',
+    );
+    assert.ok(
+      editor.querySelector('[data-inline-token="skill"][data-token-id="seth-klarman-perspective"]'),
+      'Parent re-render & 深度研究 toggle MUST preserve inline skill token',
+    );
+    assert.ok(
+      editor.querySelector('[data-inline-token="plan"]'),
+      'Parent re-render & 深度研究 toggle MUST preserve inline /plan token',
+    );
+    assert.ok(
+      editor.querySelector('[data-inline-token="asof"][data-token-date="2024-09-30"]'),
+      'Parent re-render & 深度研究 toggle MUST preserve inline amber /asof token',
+    );
+    assert.equal(
+      env.root.querySelector('[data-asof-chip="true"]'),
+      null,
+      'Inline /asof token must NOT trigger duplicate top fallback as_of chip on parent re-render',
+    );
 
     // 8. Chinese IME safety: Enter during compositionstart MUST NOT submit!
     editor._value = '深度分析自由现金流';

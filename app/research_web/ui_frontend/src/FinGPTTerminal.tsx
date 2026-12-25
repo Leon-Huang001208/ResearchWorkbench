@@ -1583,7 +1583,14 @@ export function FinGPTTerminal(p:FormProps) {
   );
   const serializedComposer=serializeComposerSegments(composerSegments);
   const draft=serializedComposer.plainText;
+  const lastSyncedDraftRef=useRef<string>(p.draft);
+  const lastDraftSessionIdRef=useRef<string | undefined>(p.sessionId);
+  const syncDraftToHost=(nextPlainText:string)=>{
+    lastSyncedDraftRef.current=nextPlainText;
+    t.setDraft(nextPlainText);
+  };
   const setPlainDraft=(nextText:string)=>{
+    lastSyncedDraftRef.current=nextText;
     setComposerSegments(nextText ? [{kind:'text',text:nextText}] : []);
   };
   const [panel,setPanel]=useState('');
@@ -1705,7 +1712,7 @@ export function FinGPTTerminal(p:FormProps) {
     if(insertDollar){
       setComposerSegments(prev=>{
         const next=normalizeSegments([...prev,{kind:'text',text:prev.length?' $':'$'}]);
-        t.setDraft(serializeComposerSegments(next).plainText);
+        syncDraftToHost(serializeComposerSegments(next).plainText);
         return next;
       });
       requestAnimationFrame(()=>composerRef.current?.focus());
@@ -1715,7 +1722,7 @@ export function FinGPTTerminal(p:FormProps) {
     const handler=()=>{
       setComposerSegments(prev=>{
         const next=normalizeSegments([...prev,{kind:'text',text:prev.length?' $':'$'}]);
-        t.setDraft(serializeComposerSegments(next).plainText);
+        syncDraftToHost(serializeComposerSegments(next).plainText);
         return next;
       });
       setAsOfPickerOpen(false);
@@ -2188,7 +2195,7 @@ export function FinGPTTerminal(p:FormProps) {
     const prevSegments = composerSegments;
     const prevFocus = focusSelection;
     setComposerSegments([]);
-    t.setDraft('');
+    syncDraftToHost('');
     setFocusSelection(null);
     notifyToast('已发送纠偏指令，正在衔接续写…');
     try {
@@ -2254,7 +2261,7 @@ export function FinGPTTerminal(p:FormProps) {
       await reopenRef.current?.();
     } catch (err) {
       setComposerSegments(prevSegments);
-      t.setDraft(serializeComposerSegments(prevSegments).plainText);
+      syncDraftToHost(serializeComposerSegments(prevSegments).plainText);
       if (prevFocus) setFocusSelection(prevFocus);
       failed(err);
     } finally {
@@ -2299,13 +2306,13 @@ export function FinGPTTerminal(p:FormProps) {
   }
   function fill(text:string,append=false) {
     const next=append && draft.trim() && draft.trim()!==text ? draft.trim()+'\n\n'+text : text;
-    setPlainDraft(next);t.setDraft(next);
+    setPlainDraft(next);syncDraftToHost(next);
     requestAnimationFrame(()=>{composerRef.current?.focus();});
   }
   function startNew(){
     setPinned(undefined);setLocal(false);setAsOfError('');
     dismiss();setRecord(undefined);setPending('');setSide(false);
-    void run(async()=>{await t.reset();setComposerSegments([]);});
+    void run(async()=>{await t.reset();lastSyncedDraftRef.current='';setComposerSegments([]);});
   }
   useEffect(()=>{
     const media=window.matchMedia('(max-width: 74rem)');
@@ -2318,7 +2325,13 @@ export function FinGPTTerminal(p:FormProps) {
     window.addEventListener('resize',closeMenu);
     return ()=>window.removeEventListener('resize',closeMenu);
   },[]);
-  useLayoutEffect(()=>{setPlainDraft(p.draft);},[p.draft,p.sessionId]);
+  useLayoutEffect(()=>{
+    const sessionChanged=p.sessionId!==lastDraftSessionIdRef.current;
+    if(!sessionChanged && p.draft===lastSyncedDraftRef.current)return;
+    lastDraftSessionIdRef.current=p.sessionId;
+    lastSyncedDraftRef.current=p.draft;
+    setPlainDraft(p.draft);
+  },[p.draft,p.sessionId]);
   function applyPrefill(prompt:string,replace=false) {
     const result=t.prefill(prompt,replace);
     if(result!=='applied'){setPrefill(prompt);return;}
@@ -2490,7 +2503,7 @@ export function FinGPTTerminal(p:FormProps) {
           await t.send(question);
         }
         setComposerSegments([]);
-        t.setDraft('');
+        syncDraftToHost('');
         if(currentFocus)setFocusSelection(null);
       }
       finally{setPending('');}
@@ -2752,7 +2765,9 @@ export function FinGPTTerminal(p:FormProps) {
     if(cmdId==='asof'){
       setComposerSegments(prev=>{
         const cleaned=prev.map(seg=>seg.kind==='text'?{...seg,text:(seg.text||'').replace(/^\s*\/[^\s]*$/,'')}:seg);
-        return normalizeSegments([...cleaned,{kind:'text',text:'/asof '}]);
+        const next=normalizeSegments([...cleaned,{kind:'text',text:'/asof '}]);
+        syncDraftToHost(serializeComposerSegments(next).plainText);
+        return next;
       });
       setAsOfPickerOpen(false);
       setAcMode('asof');
@@ -2762,7 +2777,7 @@ export function FinGPTTerminal(p:FormProps) {
       return;
     }
     setComposerSegments([]);
-    t.setDraft('');
+    syncDraftToHost('');
     if(cmdId==='deep'){
       const next=!deepResearch;
       toggleDeepResearch(next);
@@ -3034,7 +3049,7 @@ export function FinGPTTerminal(p:FormProps) {
         disabled={Boolean(t.errorReading)}
         onSegmentsChange={(nextSegs, meta)=>{
           setComposerSegments(nextSegs);
-          t.setDraft(serializeComposerSegments(nextSegs).plainText);
+          syncDraftToHost(serializeComposerSegments(nextSegs).plainText);
           if(meta.convertedAsOfDate){
             setAsOfError('');
             setAcMode(null);
