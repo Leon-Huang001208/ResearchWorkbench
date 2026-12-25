@@ -10243,6 +10243,48 @@ Functions:
 - `ctx_name`
 
 
+## `app/research_web/fingpt_harness/chart_spec.py`
+
+Module docstring:
+> Safe interactive chart spec validator and pure-Python Pillow HD PNG renderer for FinGPT V2-M2.
+
+Imports:
+- `PIL`
+- `__future__`
+- `core.observability`
+- `io`
+- `json`
+- `math`
+- `pathlib`
+- `typing`
+
+Classes:
+- `ChartSpecError`
+  - Raised when an interactive .chart.json specification is invalid or exceeds safety limits.
+  - methods: __init__
+
+Functions:
+- `is_chart_spec_path`
+  - Return True if path ends with `.chart.json` (case-insensitive).
+- `_clean_text`
+- `_coerce_finite_float`
+- `_normalize_axis`
+- `_normalize_x_axis`
+- `_normalize_point`
+- `validate_chart_spec`
+  - Validate and normalize a decoded `.chart.json` dict into canonical bounded form.
+- `parse_chart_spec`
+  - Safely parse and validate raw JSON bytes/string or dict into a normalized chart spec.
+- `_load_font`
+- `_format_tick`
+- `_nice_range`
+- `_text_size`
+- `_extract_numeric_y`
+- `_extract_scatter_xy`
+- `render_chart_png`
+  - Render a validated `.chart.json` spec to crisp high-resolution PNG bytes using Pillow.
+
+
 ## `app/research_web/fingpt_harness/events.py`
 
 Module docstring:
@@ -10313,6 +10355,15 @@ Functions:
   - Return True if a source entry came from a meta/discovery tool or failed/error tool response.
 - `unwrap_mcp_error_message`
   - Extract a clean, human-readable Chinese error reason from raw MCP CallToolResult envelopes or dicts.
+- `normalize_focus_selection`
+  - Validate and normalize a partial follow-up focus selection payload.
+- `_normalize_institution`
+- `_extract_source_date`
+- `format_source_query_group`
+  - Format a concise AlphaEngine query_group label from a tool name and its primary search intent.
+- `_derive_query_group`
+- `_enrich_source_metadata`
+  - Attach additive AlphaEngine source grouping fields (query_group, institution, source_date).
 - `deduplicate_sources`
   - Purify meta/error sources and deduplicate web sources by canonical URL or (title, domain).
 - `align_report_citations`
@@ -10373,6 +10424,7 @@ Module docstring:
 Imports:
 - `PIL`
 - `__future__`
+- `chart_spec`
 - `core.observability`
 - `csv`
 - `dataclasses`
@@ -10409,6 +10461,9 @@ Functions:
   - Normalize a Markdown image target into a workspace-relative path, or None for external URLs.
 - `_load_chart_file`
   - Resolve and validate a chart inside the session workspace (reject traversal/symlinks).
+- `_chart_spec_stem`
+- `_load_chart_spec_file`
+  - Resolve an interactive `.chart.json` spec inside workspace and render a fallback PNG in memory.
 - `_collect_charts`
 - `_serialize_rows_to_csv`
 - `_extract_tabular_from_source`
@@ -10615,7 +10670,7 @@ Imports:
 Classes:
 - `FinGPTLinkageService`
   - Service layer for M3 FinGPT cross-module linkages (Knowledge, Delivery, Reports, Automation).
-  - methods: __init__, list_targets, save_to_knowledge, send_to_delivery, handoff_report_project, build_automation_prefill
+  - methods: __init__, list_targets, save_to_knowledge, send_to_delivery, handoff_report_project, build_automation_prefill, dispatch_completion_notification
 
 Functions:
 - `_utc_iso`
@@ -10625,6 +10680,8 @@ Functions:
 - `_build_summary`
 - `_format_knowledge_markdown`
 - `_resolve_session_snapshot`
+- `dispatch_completion_notification`
+  - Dispatch explicit opt-in completion notification to Delivery channels without ever raising.
 
 
 ## `app/research_web/fingpt_harness/mcp_bridge.py`
@@ -10771,6 +10828,14 @@ Functions:
 - `empty_user_notes`
 - `project_ai_notes`
   - Project read-only AI process notes from workspace markdown drafts and turn thinking/research steps.
+- `parse_todo_markdown`
+  - Parse Markdown checkbox tasks from todo.md into structured todo_progress.
+- `parse_workspace_todo`
+  - Locate artifacts/todo.md (or root todo.md) in the session workspace and parse checklist progress.
+- `_note_keywords`
+- `_extract_markdown_title`
+- `project_ai_note_groups`
+  - Group workspace .md process notes and todo.md items into subtask-aligned collapsible groups.
 - `_safe_export_stem`
 - `_build_minimal_docx_stdlib`
   - Pure-stdlib valid OOXML .docx fallback when python-docx is unavailable.
@@ -10795,6 +10860,7 @@ Imports:
 - `dataclasses`
 - `events`
 - `file_preview`
+- `json`
 - `mcp_bridge`
 - `notes`
 - `os`
@@ -10811,7 +10877,7 @@ Classes:
 - `_ActiveTurn`
 - `FinGPTHarnessOrchestrator`
   - Manages external-harness FinGPT sessions, instant switching, handoff, and streaming turns.
-  - methods: __init__, get_history_store, get_library_picker, _check_access, _resolve_harness_spec, _coerce_spec, _assert_external_session_row, _workspace, _get_event_stream, _last_event_seq, _prune_event_buffers, _publish, _publish_snapshot, has_active_turn, list_sessions, create_session, _normalize_skill_id_list, list_available_skills, _resolve_skill_records, _lookup_skill_name, _build_mounted_capabilities, update_context, switch_harness, _session_organization, detail, list_workspace_files, read_workspace_file_preview, structured_preview, upload_files, set_input_included, remove_input, add_library_reference, get_notes, update_notes, append_note_excerpt, export_notes, resolve_workspace_file, record_mcp_datahub_call, start_turn, _run_turn, stop_turn, steer_turn, stream_session_events, subscribe_events, close
+  - methods: __init__, get_history_store, get_library_picker, _check_access, _resolve_harness_spec, _coerce_spec, _assert_external_session_row, _workspace, _get_event_stream, _last_event_seq, _prune_event_buffers, _publish, _publish_snapshot, has_active_turn, list_sessions, create_session, _normalize_skill_id_list, list_available_skills, _resolve_skill_records, _lookup_skill_name, _build_mounted_capabilities, update_context, switch_harness, _session_organization, detail, list_workspace_files, read_workspace_file_preview, structured_preview, upload_files, set_input_included, remove_input, add_library_reference, get_notes, update_notes, append_note_excerpt, export_notes, resolve_workspace_file, record_mcp_datahub_call, start_turn, _run_turn, _maybe_dispatch_completion_notification, stop_turn, steer_turn, resume_turn, stream_session_events, subscribe_events, close
 
 Functions:
 - `is_external_harness_allowed`
@@ -10820,6 +10886,10 @@ Functions:
 - `is_builtin_engine_id`
 - `build_mode_instructions`
   - Build mode-specific FinGPT research instructions (Scheme A priority + direct 48 tools + interleaved narration).
+- `build_focus_selection_block`
+  - Format a targeted partial-revision contract for a user-selected report excerpt.
+- `build_checkpoint_resume_prefix`
+  - Compile a Host checkpoint resume prompt preserving completed steps, sources, files, and unfinished items.
 - `build_included_inputs_manifest`
   - Format included workspace uploads & frozen library references for prompt injection.
 - `build_handoff_prompt`
@@ -10850,8 +10920,10 @@ Imports:
 Classes:
 - `CreateHarnessSessionRequest`
 - `SwitchSessionHarnessRequest`
+- `FocusSelectionPayload`
 - `StartTurnRequest`
 - `SteerTurnRequest`
+- `ResumeTurnRequest`
 - `UpdateContextRequest`
   - methods: _empty_as_of_to_none
 - `ToggleInputRequest`
