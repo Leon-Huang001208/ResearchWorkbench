@@ -10,7 +10,9 @@
 
 <!-- architecture-review {"group":"ui","structure":"unchanged","reason":"产业图谱通过现有情报路由和 React 工作区呈现，沿用同源静态资源、证券目录查询和资产导航，无新增服务、持久化或进程边界。","diagrams":[]} -->
 
-登录后从顶栏或设置目录进入「管理中心」`#/settings/system`。业务影响只展示个人当前获准的跟踪异常，管理员可展开技术诊断。刷新时保留已有内容，收到拒绝或会话失效后清空。服务不可用与没有异常分别显示。详见[管理中心](research-web-system-impact.md)。
+登录后从顶栏或设置目录进入「管理中心」`#/settings/system`。业务影响优先展示受影响任务/报告、责任人与获准处理动作，因果依赖链不完整时显式标注为「未知 (依赖链不完整)」，管理员可按需展开技术诊断（`/api/server/system/diagnostics`、`/business`），并经独立分区查看存储留存与只读恢复演练（`/retention`、`/inventory`、`/recovery`）、版本锁定与跨设备路由（`/versions`）、团队项目交接与审批延续范围（`/api/server/team-handoff/*`，严格隔离私人材料）、分角色评测与根因归并待办（研究员/负责人/维护者，服务恢复不自动关闭未核对报告待办）以及 Analytics 指标契约与计算审计工作台（`/api/research/analytics/*`，POST 显式携带 `X-Research-User-Action: ?1`）。刷新时保留已有内容，收到拒绝或会话失效后清空。服务不可用与没有异常分别显示。详见[管理中心](research-web-system-impact.md)。
+
+<!-- architecture-review {"group":"ui","structure":"unchanged","reason":"P2 管理中心前端模块（SystemWorkspace 及 management/* 面板与 management-panels.css）复用既有 #/settings/system 路由、React 壳层与 P1 已落地后端只读/显式操作接口，无新增服务、持久化、依赖或进程边界。","diagrams":[]} -->
 
 置顶会话列表按当前模式和项目可访问性过滤。导航版本冲突时刷新后重试，避免覆盖另一个窗口刚调整的顺序。
 
