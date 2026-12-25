@@ -665,7 +665,12 @@ class CapabilityCatalog:
         active = row["versions"].get(str(row["version"]))
         if not active:
             return False
-        for binding in active.get("bindings", []):
+        bindings = active.get("bindings")
+        if not isinstance(bindings, list):
+            return True
+        for binding in bindings:
+            if not isinstance(binding, dict) or not isinstance(binding.get("id"), str):
+                return True
             linked = self.data["items"].get(binding.get("id"))
             if (
                 linked is None
@@ -1522,6 +1527,54 @@ class CapabilityCatalog:
             "publication_uncertain": bool(self.data.get("pending")),
         }
 
+    @staticmethod
+    def _bindings_match(record, expected):
+        # Python compares True and 1.0 equal to 1, but neither is a release number.
+        return (
+            record.get("bindings") == expected
+            and all(type(item["version"]) is int and item["version"] > 0 for item in expected)
+            and all(type(item["version"]) is int for item in record["bindings"])
+        )
+
+    def _linked_skill_release(self, child):
+        version = child["version"]
+        linked = child["versions"].get(str(version))
+        if (
+            not isinstance(linked, dict)
+            or type(linked.get("version")) is not int
+            or linked["version"] != version
+            or not isinstance(linked.get("native_name"), str)
+            or not linked["native_name"]
+            or not self._bindings_match(linked, [])
+        ):
+            log.warning("workflow_skill_release_invalid", capability_id=child["id"])
+            raise CapabilityError("关联 Skill 发布记录无效", "linked_version_conflict", 409)
+        return linked
+
+    def _published_children(self, row, record):
+        if row["kind"] != "workflow":
+            return [] if self._bindings_match(record, []) else None
+        steps = record.get("steps")
+        if not isinstance(steps, list) or not steps:
+            return None
+        expected = []
+        children = []
+        for step in steps:
+            try:
+                cid = Step.model_validate(step).skill_id
+                if not cid:
+                    continue
+                child = self.row(cid)
+                if child["kind"] != "skill" or child["status"] != "enabled":
+                    return None
+                linked = self._linked_skill_release(child)
+            except (ValidationError, CapabilityError):
+                return None
+            version = child["version"]
+            expected.append({"id": cid, "version": version, "native_name": linked["native_name"]})
+            children.append(linked)
+        return children if self._bindings_match(record, expected) else None
+
     def data_readiness(self, cid: str, data_catalog: dict) -> dict:
         """Same current data gate for explicit selection and native discovery."""
         row = self.row(cid)
@@ -1533,17 +1586,18 @@ class CapabilityCatalog:
                 "omitted_sections": [],
             }
         record = row["versions"][str(row["version"])]
+        children = self._published_children(row, record)
+        if children is None:
+            log.warning("published_binding_conflict", capability_id=cid)
+            return {
+                "status": "unavailable",
+                "admitted": False,
+                "missing": [{"code": "linked_version_conflict"}],
+                "omitted_sections": [],
+            }
         members = {cid: record}
-        for binding in record["bindings"]:
-            child = self.row(binding["id"])
-            if child["version"] != binding["version"] or child["status"] != "enabled":
-                return {
-                    "status": "unavailable",
-                    "admitted": False,
-                    "missing": [{"code": "linked_version_conflict"}],
-                    "omitted_sections": [],
-                }
-            members[binding["id"]] = child["versions"][str(binding["version"])]
+        for binding, linked in zip(record["bindings"], children):
+            members[binding["id"]] = linked
         scopes = []
         for member in members.values():
             metadata = member["metadata"]
@@ -1846,7 +1900,7 @@ class CapabilityCatalog:
                         target = self.row(checked.skill_id)
                         if target["kind"] != "skill" or target["status"] != "enabled":
                             raise CapabilityError("关联 Skill 未启用", "linked_skill_unavailable")
-                        linked = target["versions"][str(target["version"])]
+                        linked = self._linked_skill_release(target)
                         if target["id"] not in checked_skills:
                             self._require_comparison_receipt(target["id"], target["version"])
                             child = self.validate("skill", linked)
@@ -2317,7 +2371,7 @@ class CapabilityCatalog:
         checked = self.validate(kind, record)
         if not checked["valid"]:
             raise CapabilityError("能力依赖或工具已不可用", "blocked_dependencies")
-        if checked["bindings"] != record["bindings"]:
+        if not self._bindings_match(record, checked["bindings"]):
             raise CapabilityError(
                 "Workflow 关联版本已变更，需编辑并重新发布", "linked_version_conflict", 409
             )
@@ -2368,7 +2422,9 @@ class CapabilityCatalog:
         row = self.row(cid)
         if row["status"] != "enabled":
             raise CapabilityError("能力未启用", "capability_disabled", 409)
-        if version is not None and version != row["version"]:
+        if version is not None and (
+            type(version) is not int or version <= 0 or version != row["version"]
+        ):
             raise CapabilityError(
                 "只能使用当前启用版本；历史版本需先显式回滚", "version_conflict", 409
             )

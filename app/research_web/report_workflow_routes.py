@@ -3,17 +3,25 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import re
+import time
+from copy import deepcopy
+from io import BytesIO
+from pathlib import PurePosixPath
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Form, Header, Path, Query, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .report_workflows import (
     agent_executors,
     collaboration_acl,
     correction_impact,
+    delivery_access,
     delivery_plans,
+    delivery_window,
     document_preview,
     draft_handoff,
     editor,
@@ -518,12 +526,330 @@ async def ingest_report_run_artifact(run_id: str, body: ArtifactIngestRequest, r
     )
 
 
+def _delivery_denied():
+    return WorkflowError("请通过有效的受控交付链接访问", "delivery_link_unavailable", 403)
+
+
+def _records(data):
+    for key, record in data.get("delivery_protections", {}).items():
+        if not isinstance(record, dict) or delivery_window.protection_id(record) != key:
+            raise _delivery_denied()
+        yield record
+    # Old live entries still block raw reads, but require reissue for controlled access.
+    yield from data.get("delivery_links", {}).values()
+
+
+def _protected_run(data, run_id):
+    linked = {link["run_id"] for link in _records(data)}
+    # The first correction may precede issuance. A window is never a raw-read grant.
+    windows = data.get("delivery_windows", {})
+    if not isinstance(windows, dict):
+        raise _delivery_denied()
+    linked.update(key.partition(":")[0] for key in windows)
+    seen = set()
+    pending = [(run_id, False)]
+    active = set()
+    while pending:
+        current, exiting = pending.pop()
+        if exiting:
+            active.remove(current)
+            continue
+        if current in linked or current in active or (active and current not in data["runs"]):
+            return True
+        if current in seen:
+            continue
+        active.add(current)
+        pending.append((current, True))
+        seen.add(current)
+        row = data["runs"].get(current, {})
+        pending.extend(
+            (x, False)
+            for x in ((row.get("editor") or {}).get("source"), row.get("revision_of"))
+            if x
+        )
+    return False
+
+
+def _guard_editor_preview(request, run_id):
+    catalog = request.app.state.research.report_workflows.catalog
+    with catalog._exclusive():
+        if _protected_run(catalog.data, run_id):
+            actor = draft_handoff.resolve_request_principal(request)
+            draft_handoff.enforce_report_project_write_boundary(actor)
+            valid = getattr(request.app.state, "delivery_session_valid", None)
+            if not callable(valid) or valid(request, actor.principal_id) is not True:
+                raise _delivery_denied()
+
+
+class IndependentFile(BaseModel):
+    """Host attests an unrelated origin and current access for this exact account request."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True, allow_inf_nan=False)
+    principal: str
+    session_id: str
+    file_id: str
+    path: str
+    sha256: str
+    source_run: str = Field(pattern="^[a-f0-9]{32}$")
+    version: str = Field(min_length=1)
+    action: Literal["download", "preview"]
+    expires: float
+
+
+def upload_principal(request):
+    try:
+        actor = draft_handoff.resolve_request_principal(request)
+    except WorkflowError as exc:
+        if exc.code != "handoff_identity_required":
+            raise
+        return None
+    if actor.auth_source == "tenant_gateway" and not actor.is_primary:
+        return None
+    return actor.principal_id
+
+
+def _reject_related(service, data, sid, fid, relative, digest, version=None):
+    files = service.store.session(sid)["files"]
+    if [k for k, v in files.items() if v == relative] != [fid] or files.get(fid) != relative:
+        raise _delivery_denied()
+    for rid, row in data["runs"].items():
+        if (
+            row.get("session_id") == sid
+            and _protected_run(data, rid)
+            and any(item.get("sha256") == digest for item in row.get("artifacts", []))
+        ):
+            raise _delivery_denied()
+    for record in _records(data):
+        if digest == record["revision"] or any(
+            item["sha256"] == digest for item in record.get("archives", [])
+        ):
+            raise _delivery_denied()
+        if record.get("session_id") != sid:
+            continue
+        if relative == "outputs/" + record["filename"] or (
+            version is not None and version == record.get("version")
+        ):
+            raise _delivery_denied()
+        for item in record.get("archives", []):
+            if item["path"] == relative or item["id"] == fid:
+                raise _delivery_denied()
+
+
+def _verify_upload(request, service, data, sid, fid, relative, digest):
+    valid = getattr(request.app.state, "delivery_session_valid", None)
+    principal = upload_principal(request)
+    if (
+        not principal
+        or not callable(valid)
+        or valid(request, principal) is not True
+        or upload_principal(request) != principal
+    ):
+        raise _delivery_denied()
+    session = service.store.session(sid)
+    if (
+        len(PurePosixPath(relative).parts) != 2
+        or "uploads" not in session.get("source_scope", ["uploads"])
+        or hashlib.sha256(relative.encode()).hexdigest()[:24] != fid
+        or session.get("upload_receipts", {}).get(fid)
+        != {"session_id": sid, "path": relative, "sha256": digest, "principal": principal}
+    ):
+        raise _delivery_denied()
+    _reject_related(service, data, sid, fid, relative, digest)
+
+
+def _verify_origin(request, service, data, sid, fid, relative, action, digest):
+    resolver = getattr(request.app.state, "delivery_independent_file", None)
+    valid = getattr(request.app.state, "delivery_session_valid", None)
+    if not callable(resolver) or not callable(valid):
+        raise _delivery_denied()
+    actor = draft_handoff.resolve_request_principal(request)
+    if actor.auth_source == "tenant_gateway" and not actor.is_primary:
+        raise _delivery_denied()
+    if valid(request, actor.principal_id) is not True:
+        raise _delivery_denied()
+    proof = resolver(request, actor, sid, fid, action)
+    if not isinstance(proof, IndependentFile) or proof != resolver(
+        request, actor, sid, fid, action
+    ):
+        raise _delivery_denied()
+    if (
+        valid(request, actor.principal_id) is not True
+        or draft_handoff.resolve_request_principal(request) != actor
+    ):
+        raise _delivery_denied()
+    if (
+        proof.principal,
+        proof.session_id,
+        proof.file_id,
+        proof.path,
+        proof.sha256,
+        proof.action,
+    ) != (actor.principal_id, sid, fid, relative, digest, action) or time.time() >= proof.expires:
+        raise _delivery_denied()
+    source = data["runs"].get(proof.source_run, {})
+    if (
+        source.get("id") != proof.source_run
+        or source.get("session_id") != sid
+        or source.get("status") != "completed"
+        or source.get("finalization_status") != "finalized"
+        or _protected_run(data, proof.source_run)
+    ):
+        raise _delivery_denied()
+    archive = (source.get("finalization_binding") or {}).get("archive") or {}
+    if archive.get("version_id") != proof.version or archive.get("quality_status") != "passed":
+        raise _delivery_denied()
+    _reject_related(service, data, sid, fid, relative, digest, proof.version)
+    if relative.startswith("outputs/report-versions/"):
+        if [
+            (f.get("id"), f.get("sha256"))
+            for f in archive.get("files", [])
+            if f.get("path") == relative
+        ] != [(fid, digest)]:
+            raise _delivery_denied()
+        from .research_quality_service import receipt_archives
+
+        matches = []
+        for key, receipt in service.store.data["receipts"].items():
+            if key.startswith(sid + ":"):
+                for anchor, quality in receipt_archives(receipt):
+                    for item in anchor["files"]:
+                        if relative == "outputs/" + anchor["directory"] + "/" + item["stored_name"]:
+                            matches.append(
+                                (anchor["version_id"], item["sha256"], quality.get("status"))
+                            )
+        if (
+            not re.fullmatch(r"[a-f0-9]{24}-[a-f0-9]{24}-[a-f0-9]{12}", proof.version)
+            or PurePosixPath(relative).parent.as_posix()
+            != "outputs/report-versions/" + proof.version
+            or matches != [(proof.version, digest, "passed")]
+        ):
+            raise _delivery_denied()
+    elif [
+        f.get("sha256")
+        for f in (source.get("finalization_binding") or {}).get("artifacts", [])
+        if f.get("name") == PurePosixPath(relative).name
+    ] != [digest]:
+        raise _delivery_denied()
+
+
+def open_session_file(request, service, sid, fid, relative, action):
+    manager = getattr(service, "report_workflows", None)
+    if manager is None:
+        raise _delivery_denied()
+    with manager.catalog._exclusive():
+        data = manager.catalog.data
+        if service.store.session(sid)["files"].get(fid, "") != relative:
+            raise _delivery_denied()
+        protected = any(r.get("session_id") == sid for r in _records(data)) or any(
+            row.get("session_id") == sid and _protected_run(data, rid)
+            for rid, row in data["runs"].items()
+        )
+        if not protected:
+            return service.store.open_file(sid, fid)
+        is_input = relative.startswith("inputs/")
+        if not is_input and not callable(
+            getattr(request.app.state, "delivery_independent_file", None)
+        ):
+            raise _delivery_denied()
+        stream, name = service.store.open_file(sid, fid)
+        with stream:
+            raw = stream.read(delivery_access.MAX_ARTIFACT_BYTES + 1)
+        if (
+            len(raw) > delivery_access.MAX_ARTIFACT_BYTES
+            or PurePosixPath(relative).as_posix() != relative
+        ):
+            raise _delivery_denied()
+        digest = hashlib.sha256(raw).hexdigest()
+        if is_input:
+            _verify_upload(request, service, data, sid, fid, relative, digest)
+        else:
+            _verify_origin(request, service, data, sid, fid, relative, action, digest)
+        return BytesIO(raw), name
+
+
+def _controlled_pdf(request, run_id, filename, preview):
+    keys = request.headers.getlist("X-RWB-Delivery-Link")
+    manager = request.app.state.research.report_workflows
+    with manager.catalog._exclusive():
+        data = manager.catalog.data
+        links = data.get("delivery_links", {})
+        if not keys:
+            # Revisions do not inherit the original grant or its download URL.
+            if _protected_run(data, run_id):
+                raise _delivery_denied()
+            return None
+        link = links.get(keys[0]) if len(keys) == 1 else None
+        if (
+            not isinstance(link, dict)
+            or link.get("run_id") != run_id
+            or link.get("filename") != filename
+        ):
+            raise _delivery_denied()
+        link = deepcopy(link)
+        resolve = getattr(request.app.state, "delivery_retention_resolver", None)
+        if not callable(resolve):
+            raise _delivery_denied()
+        actor = draft_handoff.resolve_request_principal(request)
+        if actor.auth_source == "tenant_gateway" and not actor.is_primary:
+            raise _delivery_denied()
+        session_valid = getattr(request.app.state, "delivery_session_valid", None)
+        if not callable(session_valid) or session_valid(request, actor.principal_id) is not True:
+            raise _delivery_denied()
+
+        def current_policy(bound_run, principal, name):
+            if (
+                bound_run != run_id
+                or name != filename
+                or principal != actor.principal_id
+                or manager.catalog.data.get("delivery_links", {}).get(keys[0]) != link
+            ):
+                raise _delivery_denied()
+            sid = link.get("session_id")
+            if sid:
+                from .scenario_handoffs import trusted_context
+
+                trusted_context(request.app.state.research, sid, check_capabilities=False)
+            _authorize_source_run(request, bound_run)
+            policy = resolve(bound_run, principal, name)
+            if (
+                draft_handoff.resolve_request_principal(request) != actor
+                or session_valid(request, principal) is not True
+                or (sequence and shown(request, principal, keys[0]) != sequence)
+            ):
+                raise _delivery_denied()
+            return policy
+
+        if manager.catalog.data.get("delivery_links", {}).get(keys[0]) != link:
+            raise _delivery_denied()
+        # Only the authenticated Host can attest a notice shown for this exact session.
+        shown = getattr(request.app.state, "delivery_notice_sequence", None)
+        sequence = shown(request, actor.principal_id, keys[0]) if callable(shown) else 0
+
+    # Allow a revoke or pause to commit between the two locked checks.
+    body = delivery_access.DeliveryLinks(manager, current_policy).download(
+        keys[0], actor.principal_id, shown_sequence=sequence
+    )
+    return Response(
+        body,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": "inline" if preview else "attachment",
+            "Cache-Control": "private, no-store",
+            "Content-Security-Policy": "sandbox; default-src 'none'; frame-ancestors 'self'",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @router.get("/report-runs/{run_id}/artifacts/{filename}/preview")
 async def preview_report_run_artifact(
     run_id: str,
     filename: str,
     request: Request,
 ):
+    controlled = await asyncio.to_thread(_controlled_pdf, request, run_id, filename, True)
+    if controlled is not None:
+        return controlled
     path, media_type = request.app.state.research.report_workflows.harness.artifact_file(
         run_id, filename
     )
@@ -548,6 +874,9 @@ async def download_report_run_artifact(
     request: Request,
     preview: bool = False,
 ):
+    controlled = await asyncio.to_thread(_controlled_pdf, request, run_id, filename, preview)
+    if controlled is not None:
+        return controlled
     path, media_type = request.app.state.research.report_workflows.harness.artifact_file(
         run_id, filename
     )
@@ -1466,6 +1795,7 @@ def report_editor_preview_status(
     filename: PreviewFilenamePath,
     request: Request,
 ):
+    _guard_editor_preview(request, run_id)
     return document_preview.preview_status(run_id, filename, request)
 
 
@@ -1476,6 +1806,7 @@ def report_editor_preview_render(
     request: Request,
     force: bool = Query(default=False, description="是否忽略缓存强制重新渲染 PDF 与分页图"),
 ):
+    _guard_editor_preview(request, run_id)
     return document_preview.render_preview(run_id, filename, request, force=force)
 
 
@@ -1486,6 +1817,7 @@ def report_editor_preview_pdf(
     request: Request,
     download: bool = Query(default=False, description="是否作为附件下载 PDF"),
 ):
+    _guard_editor_preview(request, run_id)
     return document_preview.preview_pdf_response(run_id, filename, request, download=download)
 
 
@@ -1496,6 +1828,7 @@ def report_editor_preview_page(
     page_no: PreviewPageNoPath,
     request: Request,
 ):
+    _guard_editor_preview(request, run_id)
     return document_preview.preview_page_response(run_id, filename, page_no, request)
 
 

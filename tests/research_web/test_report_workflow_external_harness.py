@@ -715,6 +715,62 @@ def test_pending_manual_submission_keeps_owner(tmp_path, monkeypatch):
     assert reopened.artifact_file(key, "r.md")[0].read_bytes() == b"A"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change",
+    [
+        "first",
+        "replay",
+        "missing",
+        "submission",
+        "status",
+        "flag",
+        "extra",
+        "run",
+        "artifact",
+        "no_scope",
+    ],
+)
+async def test_identified_report_receipt(change):
+    record = _make_record(configured=change != "no_scope")
+    backend = DataHubBackend(pool=SimpleNamespace(), client=SimpleNamespace())
+    backend._backend = AsyncMock(return_value=SimpleNamespace())
+    receipt = {"status": "received", "submission_id": "part-2", "replayed": change == "replay"}
+    result = {"run": {"id": "run-1"}, "artifact": {"name": "r.md"}, "receipt": receipt}
+    if change == "missing":
+        del result["receipt"]
+    elif change == "submission":
+        receipt["submission_id"] = "part-1"
+    elif change == "status":
+        receipt["status"] = "approved"
+    elif change == "flag":
+        receipt["replayed"] = 1
+    elif change == "extra":
+        receipt["detail"] = "unexpected"
+    elif change == "run":
+        result["run"] = {"id": "run-2"}
+    elif change == "artifact":
+        result["artifact"] = {"name": "other.md"}
+    backend._request = AsyncMock(return_value=result)
+    call = backend.submit_report_run_artifact(
+        record, "run-1", filename="reports/r.md", content="B", append=True, submission_id="part-2"
+    )
+    if change == "no_scope":
+        with pytest.raises(ReadError, match="^access_denied$"):
+            await call
+        backend._backend.assert_not_awaited()
+        backend._request.assert_not_awaited()
+        return
+    if change in ("first", "replay"):
+        assert await call == result
+    else:
+        with pytest.raises(ReadError, match="^report_receipt_invalid$"):
+            await call
+    backend._request.assert_awaited_once()
+    assert backend._request.await_args.kwargs["report_grant"] == record.grant_id
+    assert backend._request.await_args.kwargs["body"]["submission_id"] == "part-2"
+
+
 # Tests for R29 Q6=C: Report-side idempotent draft intake, retry lookup, and authorization.
 class _NativeStub:
     async def rpc(self, method, _payload):

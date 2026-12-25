@@ -3258,11 +3258,17 @@ Classes:
   - methods: __post_init__
 - `Dependency`
 - `Affected`
+- `BoundInput`
+- `InputProof`
+- `CitationLineage`
 
 Functions:
 - `_valid`
 - `revision_impact`
   - Return each changed input and affected consumer once, producers before consumers.
+- `_bound`
+- `citation_lineage`
+  - Read one authorized snapshot. Preserve known hits even across incomplete branches.
 
 
 ## `app/research_web/analytics_lineage.py`
@@ -3381,8 +3387,12 @@ Module docstring:
 > Request-local replay of an authorized scoring method and its observations.
 
 Imports:
+- `analytics_history`
+- `analytics_impact`
+- `collections.abc`
 - `core.observability`
 - `dataclasses`
+- `datetime`
 - `hashlib`
 - `json`
 - `pathlib`
@@ -3390,6 +3400,9 @@ Imports:
 Classes:
 - `ScoreTrace`
   - methods: replay
+- `ScoreInputKey`
+- `ScoreEvidence`
+- `HistoricalScore`
 
 Functions:
 - `_canonical`
@@ -3397,6 +3410,11 @@ Functions:
 - `_digest`
 - `trace_score`
   - Freeze just the selected method, both periods and the optional weight scenario.
+- `_score_inputs`
+- `replay_historical_score`
+  - Trusted readers authorize exact records. Recheck the entire grant before release.
+- `score_conclusion_lineage`
+  - Trace one approved conclusion through its frozen score, never a replacement score.
 
 
 ## `app/research_web/analytics_scores.py`
@@ -4048,6 +4066,36 @@ Module docstring:
 > Persistent Research Web automations and independent delivery channels.
 
 
+## `app/research_web/automation/attempt_dispatcher.py`
+
+Module docstring:
+> Explicit transport for existing revision-bound attempt histories only.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collections.abc`
+- `core.observability`
+- `httpx`
+- `market_store`
+
+Classes:
+- `AttemptDispatcher`
+  - Retry delivery separately from the immutable research outcome.
+  - methods: __init__, deliver
+
+
+## `app/research_web/automation/attempt_history.py`
+
+Module docstring:
+> Classify persisted delivery evidence without manufacturing receipts or retry intent.
+
+Functions:
+- `history_kind`
+- `resumable`
+- `summarize_delivery`
+
+
 ## `app/research_web/automation/channels.py`
 
 Module docstring:
@@ -4119,24 +4167,38 @@ Module docstring:
 > Account-local correction holds. Only the delivery owner records attempts and sends.
 
 Imports:
+- `collections.abc`
 - `core.observability`
+- `dataclasses`
+- `hashlib`
+- `json`
 - `models`
 - `pydantic`
+- `time`
 - `typing`
 
 Classes:
 - `Report`
 - `Binding`
   - methods: ordered
+- `AttemptProof`
+  - Only the receipt authority may attest an original attempt.
+- `ReportAuthority`
+  - Account-scoped server readers. Nothing here comes from a request body.
 - `Impact`
 - `CorrectionWindow`
   - Trusted Host callbacks only. No user analysis, sender or receipt persistence.
-  - methods: __init__, _save, observe, _impact, sign, _clear, check
+  - methods: __init__, _save, observe, _impact, sign, _clear, check, check_attempt
 
 Functions:
+- `binding_digest`
+- `production_window`
+  - Resolve the actual account, native report and original channel on each use.
 - `_read`
 - `_receipt`
   - Advice for an existing attempt, never permission to retry.
+- `report_window`
+  - Bind trusted execution records and unfiltered evidence to this account's native report.
 
 
 ## `app/research_web/automation/delivery.py`
@@ -4384,6 +4446,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `asyncio`
+- `attempt_history`
 - `collections.abc`
 - `copy`
 - `core.observability`
@@ -4412,9 +4475,11 @@ Imports:
 Classes:
 - `ScheduledReader`
   - Authenticated Host inputs for DataHub's single-period reader, never JSON.
+- `_CorrectionBlocked`
+  - Keep the original obligation pending for authoritative reconciliation.
 - `AutomationService`
   - Keep Automation/Run JSON as the fact source and schedule only next fires.
-  - methods: __init__, _eligible, _require_eligible, _row, _run_row, _notify_research, _persist_native_reference, _checkpoint_report_reference, _public, list, get, list_runs, create, _definition_snapshot, _require_definition_family, resolve_definition, _validate_research_tools, update, delete, enable, disable, _validate_lock, _active_run, _validate_delivery, _new_run, run, _readiness_key, _admission, _save_cancellation, _cancel_readiness_run, _recheck_run, _run_ready, _queue_run, _admit_run, retry, _execute, _delivery_channel, _confirm_delivery, _deliver_target, retry_delivery_target, _deliver, reconcile_handoff, wait_for_idle, _window_due, _tick_ready, tick, _tick_plan, start, arm_collection, _collection_fire, close, _arm, _remove_job, _scheduled_fire, _next_iso, _resolve_target, _legacy_schedule, _simulate_report_schedule, preview_report_schedule_migrations, apply_report_schedule_migrations, _migrate_locked, _resume, _resume_delivery, _deliver_completed, _session_summary, _monitor_session, _monitor_report_run, _bind_mcp, _execute_native
+  - methods: __init__, _eligible, _require_eligible, _row, _run_row, _notify_research, _persist_native_reference, _checkpoint_report_reference, _public, list, get, list_runs, create, _definition_snapshot, _require_definition_family, resolve_definition, _validate_research_tools, update, delete, enable, disable, _validate_lock, _active_run, _validate_delivery, _new_run, run, _readiness_key, _admission, _save_cancellation, _cancel_readiness_run, _recheck_run, _run_ready, _queue_run, _admit_run, retry, _execute, _delivery_channel, _confirm_delivery, _needs_window, _deliver_target, retry_delivery_target, _deliver, retry_delivery, _deliver_attempts, _recover_delivery, record_delivery_receipt, reconcile_handoff, wait_for_idle, _window_due, _tick_ready, tick, _tick_plan, start, arm_collection, _collection_fire, close, _arm, _remove_job, _scheduled_fire, _next_iso, _resolve_target, _legacy_schedule, _simulate_report_schedule, preview_report_schedule_migrations, apply_report_schedule_migrations, _migrate_locked, _resume, _resume_delivery, _deliver_completed, _session_summary, _monitor_session, _monitor_report_run, _bind_mcp, _execute_native
 
 Functions:
 - `_definition_transaction`
@@ -4656,7 +4721,7 @@ Imports:
 
 Classes:
 - `CapabilityCatalog`
-  - methods: __init__, _from_template_clone, _installed_module_distributions, _stock_distribution_projection_supported, _stock_meta_path_resolvers_supported, _project_installed_module_distributions, _metadata_package_path, _replace_script_tool, _contains_legacy_tool, _workflow_bindings_stale, _contains_legacy_datahub_tool, _migrate_datahub_canonical_tools, _migrate_swarm_skill_overhaul, _migrate_legacy_tool_ids, _migrate_data_scope_builtins, _record_script_digest, _migrate_stage2_builtins, _migrate_stage3_builtins, _migrate_known_builtins, _withdraw_native_projections, _audit_enabled_receipt_gates, _pack_read_equivalence_ready, _migrate_pack_runtime_relocations, save, _receipt_key, _sha256_file, _comparison_path, _strict_sha256, _verified_result_digest, _comparison_registrar_key, _verify_registrar_signature, _comparison_results_equal, _verify_comparison_evidence, _validate_comparison_receipt, record_comparison_receipt, comparison_receipt, _require_comparison_receipt, row, assert_consistent, version_path, summary, list, data_readiness, detail, _unique, _draft, matches_package, _create, create, edit, copy, import_bytes, validate, check, _compile, publish, _write_bundle, _activate, _validate_published, transition, _native_projection_ready, selection, snapshot, versions, version_detail, prepare_native_root, snapshot_catalog, export
+  - methods: __init__, _from_template_clone, _installed_module_distributions, _stock_distribution_projection_supported, _stock_meta_path_resolvers_supported, _project_installed_module_distributions, _metadata_package_path, _replace_script_tool, _contains_legacy_tool, _workflow_bindings_stale, _contains_legacy_datahub_tool, _migrate_datahub_canonical_tools, _migrate_swarm_skill_overhaul, _migrate_legacy_tool_ids, _migrate_data_scope_builtins, _record_script_digest, _migrate_stage2_builtins, _migrate_stage3_builtins, _migrate_known_builtins, _withdraw_native_projections, _audit_enabled_receipt_gates, _pack_read_equivalence_ready, _migrate_pack_runtime_relocations, save, _receipt_key, _sha256_file, _comparison_path, _strict_sha256, _verified_result_digest, _comparison_registrar_key, _verify_registrar_signature, _comparison_results_equal, _verify_comparison_evidence, _validate_comparison_receipt, record_comparison_receipt, comparison_receipt, _require_comparison_receipt, row, assert_consistent, version_path, summary, list, _bindings_match, _linked_skill_release, _published_children, data_readiness, detail, _unique, _draft, matches_package, _create, create, edit, copy, import_bytes, validate, check, _compile, publish, _write_bundle, _activate, _validate_published, transition, _native_projection_ready, selection, snapshot, versions, version_detail, prepare_native_root, snapshot_catalog, export
 
 Functions:
 - `_function_fingerprint`
@@ -5733,6 +5798,66 @@ Functions:
   - Shared completed daily-stock contract for asset pages and MCP tools.
 - `stock_quote_query`
   - Shared snapshot contract for asset pages and the ``get_stock_quote`` tool.
+
+
+## `app/research_web/datahub/correction_evidence.py`
+
+Module docstring:
+> Host-only, one verified correction against one frozen source dependency.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `market_store`
+- `market_store.models`
+- `market_store.operation`
+- `typing`
+
+Classes:
+- `SourceRecord`
+  - methods: capture
+- `TrustedCorrection`
+- `CorrectionMatch`
+
+Functions:
+- `_missing`
+- `_verified`
+- `match_correction`
+  - Host supplies authenticated context, verified ledger lookup and frozen citation.
+
+
+## `app/research_web/datahub/correction_registry.py`
+
+Module docstring:
+> Host-only first observation and terminal withdrawal of trusted corrections.
+
+Imports:
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `correction_evidence`
+- `dataclasses`
+- `datetime`
+- `json`
+- `market_store`
+- `market_store.models`
+- `market_store.operation`
+- `pathlib`
+- `sqlite3`
+- `typing`
+
+Classes:
+- `VerifiedCorrection`
+- `CorrectionRegistry`
+  - The Host supplies a private persistent path, clock and current authoritative lookup.
+  - methods: register, withdraw, _write, _read, verify
+
+Functions:
+- `_fingerprint`
+- `source_id`
+  - Same logical ID as the report Host fixture, independent of revision and cutoff.
 
 
 ## `app/research_web/datahub/corroboration.py`
@@ -12510,6 +12635,30 @@ Functions:
 - `parse_text`
 
 
+## `app/research_web/knowledge_backend/report_citations.py`
+
+Module docstring:
+> Live authorization of one pinned Knowledge excerpt for an account-bound report Host.
+
+Imports:
+- `__future__`
+- `anyio`
+- `core.observability`
+- `hashlib`
+- `service`
+- `storage`
+- `store`
+
+Classes:
+- `KnowledgeCitationChecker`
+  - Create per authenticated request with the principal's own KnowledgeService.
+  - methods: __init__, __call__, verify, _check
+
+Functions:
+- `knowledge_source_id`
+  - Bind both the immutable manifest and the exact frozen quote and locator.
+
+
 ## `app/research_web/knowledge_backend/routes.py`
 
 Module docstring:
@@ -14849,6 +14998,7 @@ Module docstring:
 
 Imports:
 - `capabilities.discovery`
+- `collections.abc`
 - `config`
 - `core.observability`
 - `datahub.contracts`
@@ -14858,6 +15008,7 @@ Imports:
 - `json`
 - `models`
 - `multiuser.runtime`
+- `pathlib`
 - `re`
 - `read_policy`
 - `types`
@@ -18488,11 +18639,17 @@ Module docstring:
 Imports:
 - `__future__`
 - `asyncio`
+- `copy`
 - `fastapi`
 - `fastapi.responses`
+- `hashlib`
+- `io`
+- `pathlib`
 - `pydantic`
+- `re`
 - `report_workflows`
 - `report_workflows.models`
+- `time`
 - `typing`
 
 Classes:
@@ -18506,6 +18663,8 @@ Classes:
 - `ExternalStatusUpdateRequest`
 - `ArtifactIngestRequest`
 - `ReviewRunRequest`
+- `IndependentFile`
+  - Host attests an unrelated origin and current access for this exact account request.
 
 Functions:
 - `_authorize_handoff_content`
@@ -18552,6 +18711,16 @@ Functions:
 - `update_report_run_status`
 - `upload_report_run_artifact`
 - `ingest_report_run_artifact`
+- `_delivery_denied`
+- `_records`
+- `_protected_run`
+- `_guard_editor_preview`
+- `upload_principal`
+- `_reject_related`
+- `_verify_upload`
+- `_verify_origin`
+- `open_session_file`
+- `_controlled_pdf`
 - `preview_report_run_artifact`
 - `download_report_run_artifact`
 - `review_report_run`
@@ -18961,11 +19130,13 @@ Imports:
 - `__future__`
 - `collections.abc`
 - `core.observability`
+- `delivery_window`
 - `external_harness`
 - `hashlib`
 - `math`
 - `models`
 - `pydantic`
+- `stat`
 - `store`
 - `time`
 - `uuid`
@@ -18977,10 +19148,12 @@ Classes:
 - `_Link`
 - `DeliveryLinks`
   - Construct with one account's manager and its live source permission resolver.
-  - methods: __init__, _bound_run, _check, issue, download
+  - methods: __init__, _bound_run, _check, issue, _still_active, notice, download
 
 Functions:
 - `_denied`
+- `_identity`
+- `_verified_pdf`
 - `_grant`
 
 
@@ -18992,6 +19165,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `core.observability`
+- `delivery_tracking`
 - `models`
 - `pydantic`
 - `typing`
@@ -19001,11 +19175,39 @@ Classes:
 - `Version`
 - `Exposure`
 - `Replacement`
+- `ReplacementExecution`
 
 Functions:
+- `_execution_action`
 - `_copy_state`
 - `correction_plan`
   - Inputs must be server-filtered to one current principal and one report series.
+
+
+## `app/research_web/report_workflows/delivery_formats.py`
+
+Module docstring:
+> Inspect Host-rendered weekly outputs without disclosing hidden material.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `io`
+- `models`
+- `posixpath`
+- `re`
+- `urllib.parse`
+- `xml.etree`
+- `zipfile`
+
+Functions:
+- `_note_parts`
+- `office_review`
+  - Called after weekly archive size validation. Locations never include cell contents.
+- `html_body`
+- `pdf_body`
+- `external_attachment_issue`
+  - Return a safe target-level reason. A clean scan cannot grant permission.
 
 
 ## `app/research_web/report_workflows/delivery_notifications.py`
@@ -19047,7 +19249,9 @@ Imports:
 - `contextlib`
 - `copy`
 - `core.observability`
+- `delivery_formats`
 - `delivery_submission`
+- `delivery_window`
 - `fastapi`
 - `hashlib`
 - `httpx`
@@ -19105,11 +19309,15 @@ Functions:
 - `_dispatch_outbound_target`
 - `_evaluate`
 - `_visible`
+- `_hold`
+- `_require_open`
+- `_live_execution`
+  - Project current eligibility without rewriting attempts or delivery evidence.
 - `list_run_deliveries`
 - `_submission`
+- `_replay`
 - `preview_run_delivery`
   - Read-only dry_run preview checking finalization, ACL, SHA-256 & DeliveryChannelStore without sending.
-- `_recheck_registered_manifests`
 - `execute_run_delivery`
 - `retry_failed_delivery_targets`
 
@@ -19138,6 +19346,8 @@ Functions:
 - `_matches`
 - `check_pdf`
   - Host holds the execution lock. Read exact staged bytes, then recheck live rights.
+- `prepare_pdf`
+  - Host holds the execution lock. Never retain the catalog lock across file I/O.
 
 
 ## `app/research_web/report_workflows/delivery_submission.py`
@@ -19191,6 +19401,36 @@ Functions:
 - `_evidence`
 - `track`
   - Read one trusted channel in an already authorized account. Return advice only.
+
+
+## `app/research_web/report_workflows/delivery_window.py`
+
+Module docstring:
+> Account-local correction decisions for pinned report PDFs. Host use only.
+
+Imports:
+- `core.observability`
+- `hashlib`
+- `json`
+- `models`
+- `pydantic`
+- `time`
+- `typing`
+
+Classes:
+- `_Decision`
+- `CorrectionWindows`
+  - The Host resolves the actor and checks current report and source rights under lock.
+  - methods: __init__, open_window, review_window, _record
+
+Functions:
+- `_conflict`
+- `protection_record`
+- `protection_id`
+- `_binding`
+- `_history`
+- `window_state`
+  - Read under the caller's catalog lock. Do not expose the audit details to readers.
 
 
 ## `app/research_web/report_workflows/document_preview.py`

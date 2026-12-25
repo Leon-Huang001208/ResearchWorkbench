@@ -112,6 +112,9 @@ def test_report_scope_and_revocation(tmp_path, monkeypatch):
     (row,) = client.get(URL, params={"status": "final"}).json()["items"]
     assert row["source"] == {"id": "run", "kind": "report", "workflow": "weekly"}
     assert [f["format"] for f in row["files"]] == ["pdf"]
+    assert row["missing_reasons"] == {}
+    service.store.data["receipts"][session["id"] + ":key"]["delivery"]["files"][1]["valid"] = False
+    assert "xlsx" not in client.get(f"{URL}/{task}").text
     runtime.public_run = lambda run: {**run, "finalization_status": "invalidated"}
     assert not client.get(URL, params={"status": "final"}).json()["items"]
     assert client.get(f"{URL}/{task}").json()["finalized"] is False
@@ -127,3 +130,33 @@ def test_report_scope_and_revocation(tmp_path, monkeypatch):
     grant["status"] = "active"
     service.report_workflows.require_weekly_owner = lambda: {"id": ""}
     assert not client.get(URL).json()["items"]
+
+
+def test_live_reason_codes(tmp_path):
+    client, service = client_for(tmp_path)
+    session, task = add(service, "检查")
+    data = service.store.data["receipts"][session["id"] + ":key"]["delivery"]
+    pdf, _ = data["files"]
+    pdf.update(reason="private-validation-detail", valid=False)
+    data["reasons"] = ["private-validation-detail"]
+    root = service.store.directory(session["id"]) / "outputs"
+    (root / "行业跟踪.xlsx").unlink()
+
+    def check(expected):
+        response = client.get(URL + "/" + task)
+        assert "private-validation-detail" not in response.text and "outputs/" not in response.text
+        assert response.json()["missing_reasons"] == expected
+        assert client.get(URL).json()["items"][0] == response.json()
+
+    check({"pdf": "validation_failed", "xlsx": "unavailable"})
+    pdf["valid"] = True
+    (root / "行业跟踪.pdf").write_bytes(b"changed")
+    check({"pdf": "content_changed", "xlsx": "unavailable"})
+    data["files"] = [pdf]
+    pdf["path"] = "outputs/other.pdf"
+    check({"pdf": "source_changed", "xlsx": "missing"})
+    pdf["path"] = session["files"][pdf["id"]]
+    pdf.pop("sha256")
+    check({"pdf": "unverified", "xlsx": "missing"})
+    pdf["sha256"] = hashlib.sha256(b"changed").hexdigest()
+    check({"xlsx": "missing"})

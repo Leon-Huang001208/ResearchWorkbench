@@ -147,3 +147,81 @@ def check_pdf(
     ) as exc:
         log.warning("delivery_presend_unavailable", error_type=type(exc).__name__)
         return "blocked"
+
+
+def prepare_pdf(
+    manager,
+    approval: dict,
+    event: dict,
+    filename: str,
+    *,
+    attempt_id: str | None,
+    resolve: Callable[[], LiveDelivery],
+    read: Callable[[], bytes],
+) -> tuple[str, bytes | None]:
+    """Host holds the execution lock. Never retain the catalog lock across file I/O."""
+    from .delivery_tracking import assess, track
+    from .delivery_window import window_state
+
+    catalog = manager.catalog
+    frozen = deepcopy(event)
+    original = deepcopy(approval)
+    try:
+        with catalog._exclusive():
+            initial = deepcopy(resolve())
+            manifest = initial.scope["manifest"]
+            run_id = manifest["run_id"]
+            revision = manifest["files"][0]["sha256"]
+
+            def clear():
+                return window_state(catalog, run_id, revision) == ("clear", 0)
+
+            if not clear() or not _matches(initial, frozen, filename, revision):
+                return "blocked", None
+            review = assess(original, initial.scope, time.time())
+            if review["state"] != "unchanged":
+                return review["state"], None
+        data = read()
+        if type(data) is not bytes or hashlib.sha256(data).hexdigest() != revision:
+            return "blocked", None
+
+        def current():
+            with catalog._exclusive():
+                live = deepcopy(resolve())
+                if live != initial or not clear():
+                    raise ValueError("delivery state changed")
+                return live
+
+        # Reopen the original only for comparison. Dispatch uses the first immutable bytes.
+        def compare_original():
+            latest = read()
+            if type(latest) is not bytes or latest != data:
+                raise ValueError("delivery original changed")
+            return data
+
+        state = check_pdf(
+            original,
+            frozen,
+            filename,
+            attempt_id=attempt_id,
+            resolve=current,
+            read=compare_original,
+            track=track,
+        )
+        with catalog._exclusive():
+            if state == "ready" and resolve() != initial:
+                return "blocked", None
+            if event != frozen or approval != original or not clear():
+                return "blocked", None
+            return state, data if state == "ready" else None
+    except (
+        StoreError,
+        OSError,
+        KeyError,
+        ValueError,
+        TypeError,
+        AttributeError,
+        IndexError,
+    ) as exc:
+        log.warning("delivery_prepare_unavailable", error_type=type(exc).__name__)
+        return "blocked", None

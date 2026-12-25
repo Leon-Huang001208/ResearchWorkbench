@@ -305,7 +305,10 @@ class DeliveryTransport:
 
         def check_in_worker():
             future = asyncio.run_coroutine_threadsafe(authorize_on_loop(), loop)
-            future.result(timeout=OUTBOUND_TIMEOUT_SECONDS)
+            try:
+                future.result(timeout=OUTBOUND_TIMEOUT_SECONDS)
+            finally:
+                future.cancel()
 
         if channel["kind"] == "smtp":
             await asyncio.to_thread(self._smtp, configuration, event, check_in_worker)
