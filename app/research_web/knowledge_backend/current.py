@@ -319,6 +319,7 @@ class CurrentResearch:
                         "time_evidence": None,
                     }
                 )
+            await self._recheck_documents(client, prepared)
             await self._still_authorized(binding)
             self._session(body.session_id)
             self._current_config(binding, kb_id, rows)
@@ -339,9 +340,18 @@ class CurrentResearch:
                 "generated_answer": False,
             }
 
+    async def _recheck_documents(self, client, rows):
+        # A document can be disabled while fetching chunks or original bytes.
+        for doc_id, kb_id in dict.fromkeys((row["document_id"], row["kb_id"]) for row in rows):
+            meta = await client.document(doc_id)
+            if meta["kb_id"] != kb_id:
+                fail("knowledge_library_access_revoked", 403)
+            self._ready(meta)
+
     async def _receipt_status(self, client, row):
         from .service import chunk_fingerprint
 
+        meta = None
         try:
             meta = await client.document(row["document_id"])
             if meta["kb_id"] != row["kb_id"]:
@@ -356,25 +366,68 @@ class CurrentResearch:
                 return "changed"
         except StoreError as exc:
             if exc.code == "weknora_not_found" and exc.status == 404:
-                return "deleted"
+                # Only a metadata 404 confirms deletion. Recheck access on missing content.
+                return "deleted" if meta is None else "changed"
             raise
-        if not any(
-            item["document_id"] == row["document_id"] and item["sha256"] == row["sha256"]
-            for item in self.sync.current_documents()
-        ):
-            return "superseded"
         return "current"
+
+    @staticmethod
+    def _published_status(row, state, published):
+        if state != "current":
+            return state
+        for doc in published:
+            if doc["version"] == row["document_version"] and all(
+                doc[key] == row[key] for key in ("document_id", "kb_id", "sha256", "path")
+            ):
+                return "current"
+        return "superseded"
 
     async def _current_read(self, body):
         client, binding, kb_id = await self._current_authorized(body.session_id)
         row = self._receipt(body.session_id, body.hit_id, binding, kb_id)
         state = await self._receipt_status(client, row)
+        if state != "deleted":
+            # Retain historical observations on reparse or deletion, never on revocation.
+            try:
+                meta = await client.document(row["document_id"])
+            except StoreError as exc:
+                if exc.code != "weknora_not_found" or exc.status != 404:
+                    raise
+                state = "deleted"
+            else:
+                if meta["kb_id"] != kb_id:
+                    fail("knowledge_library_access_revoked", 403)
+                if meta.get("enable_status") != "enabled":
+                    fail("knowledge_document_not_ready", 409)
+                if meta.get("parse_status") != "completed":
+                    state = "changed"
         await self._still_authorized(binding)
         if kb_id not in {item["id"] for item in await client.knowledge_bases()}:
             fail("knowledge_library_access_revoked", 403)
         self._current_config(binding, kb_id)
         self._session(body.session_id)
+        state = self._published_status(row, state, self.sync.current_documents())
         return self._projection(row, source_status=state, content=True)
+
+    async def _recheck_attribution_sources(self, client, checked):
+        from .service import chunk_fingerprint
+
+        # Later relay reads can invalidate an earlier source. Check downloads after chunks.
+        for row in reversed(checked.values()):
+            identifier = row["document_id"]
+            try:
+                chunks = await client.chunks(identifier)
+                raw = await client.original(identifier)
+            except StoreError as exc:
+                if exc.code == "weknora_not_found" and exc.status == 404:
+                    fail("knowledge_current_version_changed")
+                raise
+            if (
+                chunk_fingerprint(chunks) != row["chunks_sha256"]
+                or digest(raw) != row["sha256"]
+                or await self._source_status(client, row, raw) != "current"
+            ):
+                fail("knowledge_current_version_changed")
 
     async def _attribution(self, body):
         async with self.lock:
@@ -394,7 +447,7 @@ class CurrentResearch:
                     fail("knowledge_evidence_identity_mismatch", 403)
                 if not record.get("attributions"):
                     fail("knowledge_attribution_required", 422)
-                for claim in record["attributions"]:
+                for index, claim in enumerate(record["attributions"]):
                     for hit in [claim["hit_id"], *claim["relay_hit_ids"]]:
                         if hit not in record["receipt_ids"]:
                             fail("knowledge_evidence_integrity")
@@ -402,18 +455,23 @@ class CurrentResearch:
                             if len(checked) >= 8:
                                 fail("knowledge_attribution_budget", 413)
                             row = self._receipt(body.session_id, hit, binding, kb_id)
-                            if not any(
-                                all(
-                                    doc[key] == row[key]
-                                    for key in ("document_id", "kb_id", "sha256", "path")
-                                )
-                                and doc["version"] == row["document_version"]
-                                for doc in published
-                            ):
+                            if self._published_status(row, "current", published) != "current":
                                 fail("knowledge_current_version_changed")
                             if await self._receipt_status(client, row) != "current":
                                 fail("knowledge_current_version_changed")
                             checked[hit] = row
+                    citation = {}
+                    if body.cited_hit_id:
+                        citation["claim_index"] = index
+                        if body.cited_hit_id == claim["hit_id"]:
+                            citation["citation_role"] = "original"
+                        elif body.cited_hit_id in claim["relay_hit_ids"]:
+                            citation["citation_role"] = "relay"
+                            citation["relay_position"] = (
+                                claim["relay_hit_ids"].index(body.cited_hit_id) + 1
+                            )
+                        else:
+                            continue
                     row = checked[claim["hit_id"]]
                     relays = []
                     for key in claim["relay_hit_ids"]:
@@ -423,6 +481,7 @@ class CurrentResearch:
                     items.append(
                         {
                             **claim,
+                            **citation,
                             "relays": relays,
                             **self._projection(row, content=True),
                             "evidence_id": identifier,
@@ -431,6 +490,8 @@ class CurrentResearch:
                             "status": "pending_review",
                         }
                     )
+            await self._recheck_documents(client, checked.values())
+            await self._recheck_attribution_sources(client, checked)
             if kb_id not in {item["id"] for item in await client.knowledge_bases()}:
                 fail("knowledge_library_access_revoked", 403)
             await self._still_authorized(binding)
@@ -448,6 +509,24 @@ class CurrentResearch:
                 "formal_report_status": "NOT_ACCEPTED",
             }
 
+    @staticmethod
+    def _frozen_document(row, index):
+        document = {
+            key: row[key]
+            for key in (
+                "document_id",
+                "kb_id",
+                "sha256",
+                "document_version",
+                "title",
+                "chunks_sha256",
+                "available_at",
+                "time_evidence",
+            )
+        }
+        document["document_ref"] = f"doc-{index}"
+        return document
+
     async def _current_freeze(self, body):
         async with self.lock:
             client, binding, kb_id = await self._current_authorized(body.session_id)
@@ -457,26 +536,26 @@ class CurrentResearch:
                 raw = self.sync.snapshot(row["sha256"])
                 if digest(raw) != row["sha256"]:
                     fail("knowledge_evidence_integrity")
-                state = await self._freeze_source_status(client, row, raw)
+                state = await self._source_status(client, row, raw, advisory=True)
                 files[row["sha256"] + ".bin"] = raw
-                documents[(row["document_id"], row["sha256"])] = {
-                    key: row[key]
-                    for key in (
-                        "document_id",
-                        "kb_id",
-                        "sha256",
-                        "document_version",
-                        "title",
-                        "chunks_sha256",
-                        "available_at",
-                        "time_evidence",
-                    )
-                }
+                # Keep publication and parsing identities private to this manifest.
+                identity = (
+                    row["kb_id"],
+                    row["document_id"],
+                    row["document_version"],
+                    row["path"],
+                    row["sha256"],
+                    row["chunks_sha256"],
+                )
+                if identity not in documents:
+                    documents[identity] = self._frozen_document(row, len(documents) + 1)
                 excerpts.append(
                     {
                         **row["chunk"],
+                        "document_ref": documents[identity]["document_ref"],
                         "hit_id": row["id"],
                         "original_sha256": row["sha256"],
+                        "document_version": row["document_version"],
                         "content_sha256": digest(row["chunk"]["content"].encode()),
                         "source_status": state,
                     }
@@ -486,6 +565,11 @@ class CurrentResearch:
                 fail("knowledge_library_access_revoked", 403)
             self._current_config(binding, kb_id)
             self._session(body.session_id)
+            published = self.sync.current_documents()
+            for row, excerpt in zip(receipts, excerpts, strict=True):
+                excerpt["source_status"] = self._published_status(
+                    row, excerpt["source_status"], published
+                )
             return self.store.create(
                 "evidence",
                 {
@@ -515,14 +599,14 @@ class CurrentResearch:
                 files,
             )
 
-    async def _freeze_source_status(self, client, row, raw):
-        """Source observation is advisory; live identity and KB checks remain mandatory."""
+    async def _source_status(self, client, row, raw, *, advisory=False):
+        """Only preservation tolerates unavailable metadata; live identity and KB checks remain mandatory."""
         try:
             meta = await client.document(row["document_id"])
         except StoreError as exc:
             if exc.code == "weknora_not_found" and exc.status == 404:
                 return "deleted"
-            if exc.status in {502, 503, 504}:
+            if advisory and exc.status in {502, 503, 504}:
                 return "unavailable"
             raise
         if meta["kb_id"] != row["kb_id"]:
@@ -533,14 +617,7 @@ class CurrentResearch:
             meta.get("file_hash") and meta["file_hash"] != hashlib.md5(raw).hexdigest()
         ):
             return "changed"
-        return (
-            "current"
-            if any(
-                item["document_id"] == row["document_id"] and item["sha256"] == row["sha256"]
-                for item in self.sync.current_documents()
-            )
-            else "superseded"
-        )
+        return "current"
 
     def registered_sources(self, sid):
         session = self.owner_store.session(sid)

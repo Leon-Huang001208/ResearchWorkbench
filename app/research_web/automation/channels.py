@@ -22,6 +22,7 @@ import keyring.errors
 from core.observability import get_logger
 
 from ..credential_backend import default_credential_backend
+from .delivery import BeforeSendError
 from .models import AutomationError, DeliveryChannelPut
 from .transport import DeliveryTransport
 
@@ -73,8 +74,9 @@ class DeliveryChannelStore:
     _validated_endpoint = staticmethod(_safe_endpoint)
 
     @staticmethod
-    def _account(channel_id: str) -> str:
-        return f"channel:{channel_id}:configuration"
+    def _account(channel_id: str, revision: str | None = None) -> str:
+        base = f"channel:{channel_id}:configuration"
+        return f"{base}:{revision}" if revision else base
 
     @staticmethod
     def _validate_idempotency_key(idempotency_key: str | None) -> str | None:
@@ -113,9 +115,15 @@ class DeliveryChannelStore:
             raise AutomationError("交付渠道不存在", "delivery_channel_not_found", 404) from exc
 
     def configuration(self, channel_id: str) -> dict:
-        self.get(channel_id)
+        return self.configuration_for(self.get(channel_id))
+
+    def configuration_for(self, channel: dict) -> dict:
+        channel_id = channel["id"]
+        revision = channel.get("configuration_revision")
+        if self.get(channel_id).get("configuration_revision") != revision:
+            raise AutomationError("交付目标版本已变更", "delivery_target_changed", 409)
         try:
-            raw = self.keyring.get_password(KEYRING_SERVICE, self._account(channel_id))
+            raw = self.keyring.get_password(KEYRING_SERVICE, self._account(channel_id, revision))
         except Exception as exc:
             log.warning(
                 "delivery_credential_read_failed",
@@ -142,6 +150,16 @@ class DeliveryChannelStore:
             raise AutomationError("交付渠道尚未配置", "delivery_channel_unconfigured", 409)
         return value
 
+    def _retire_account(self, channel_id, account):
+        try:
+            self.keyring.delete_password(KEYRING_SERVICE, account)
+        except Exception as exc:  # noqa: BLE001 - backend cleanup is best effort.
+            log.warning(
+                "delivery_credential_cleanup_failed",
+                channel_id_digest=_channel_digest(channel_id),
+                error_type=type(exc).__name__,
+            )
+
     def put(self, body: DeliveryChannelPut) -> dict:
         channel_id = body.id or f"delivery-{uuid4().hex}"
         existing = self.store.data["delivery_channels"].get(channel_id)
@@ -161,7 +179,8 @@ class DeliveryChannelStore:
                 raise AutomationError(
                     "飞书自建应用 App Secret 未配置", "delivery_channel_unconfigured", 422
                 )
-        account = self._account(channel_id)
+        revision = uuid4().hex
+        account = self._account(channel_id, revision)
         try:
             self.keyring.set_password(
                 KEYRING_SERVICE,
@@ -183,6 +202,7 @@ class DeliveryChannelStore:
             "kind": body.kind,
             "enabled": body.enabled,
             "configured": True,
+            "configuration_revision": revision,
             "credential_ref": {"service": KEYRING_SERVICE, "account": account},
         }
         self.store.data["delivery_channels"][channel_id] = row
@@ -193,26 +213,12 @@ class DeliveryChannelStore:
                 self.store.data["delivery_channels"].pop(channel_id, None)
             else:
                 self.store.data["delivery_channels"][channel_id] = previous_row
-            try:
-                if previous_configuration is None:
-                    self.keyring.delete_password(KEYRING_SERVICE, account)
-                else:
-                    self.keyring.set_password(
-                        KEYRING_SERVICE,
-                        account,
-                        json.dumps(
-                            previous_configuration,
-                            ensure_ascii=False,
-                            separators=(",", ":"),
-                        ),
-                    )
-            except Exception as cleanup_exc:  # noqa: BLE001 - keyring backends vary.
-                log.warning(
-                    "delivery_credential_cleanup_failed",
-                    channel_id_digest=_channel_digest(channel_id),
-                    error_type=type(cleanup_exc).__name__,
-                )
+            self._retire_account(channel_id, account)
             raise
+        if previous_row:
+            self._retire_account(
+                channel_id, self._account(channel_id, previous_row.get("configuration_revision"))
+            )
         log.info(
             "delivery_channel_saved",
             channel_id_digest=_channel_digest(channel_id),
@@ -254,7 +260,7 @@ class DeliveryChannelStore:
             )
             configuration = None
 
-        account = self._account(channel_id)
+        account = self._account(channel_id, existing.get("configuration_revision"))
         try:
             self.keyring.delete_password(KEYRING_SERVICE, account)
         except (keyring.errors.PasswordDeleteError, KeyError):
@@ -375,7 +381,14 @@ class DeliveryChannelStore:
             raise AutomationError(
                 "投递渠道测试发送失败", "delivery_channel_test_failed", 502
             ) from None
-        except (httpx.HTTPError, smtplib.SMTPException, OSError, TimeoutError, ssl.SSLError) as exc:
+        except (
+            BeforeSendError,
+            httpx.HTTPError,
+            smtplib.SMTPException,
+            OSError,
+            TimeoutError,
+            ssl.SSLError,
+        ) as exc:
             log.warning(
                 "delivery_channel_tested",
                 channel_id_digest=_channel_digest(channel_id),

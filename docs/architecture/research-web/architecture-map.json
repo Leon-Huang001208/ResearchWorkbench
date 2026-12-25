@@ -8,6 +8,7 @@
     {
       "id": "alphadesk-qa",
       "sources": [
+        "app/research_web/fingpt_skills.py",
         "app/research_web/qa_acceptance.py",
         "app/research_web/qa_assets.py",
         "app/research_web/qa_attachments.py",
@@ -17,7 +18,9 @@
         "app/research_web/qa_observations.py",
         "app/research_web/qa_tools.py",
         "app/research_web/qa_frontend/",
-        "app/research_web/qa_worker/"
+        "app/research_web/qa_worker/",
+        "app/research_web/fingpt_harness/",
+        "app/research_web/harness_registry/"
       ],
       "documents": [
         "docs/research-web-ai-qa.md"
@@ -26,10 +29,18 @@
         "02-module-dependencies"
       ],
       "tests": [
+        "tests/research_web/test_fingpt_terminal.py",
         "tests/research_web/test_alphadesk_qa.py",
         "tests/research_web/test_alphadesk_qa_formats.py",
         "tests/research_web/test_qa_acceptance_budget.py",
-        "tests/javascript/research_web_qa_worker.test.mjs"
+        "tests/javascript/research_web_qa_worker.test.mjs",
+        "tests/research_web/test_harness_registry.py",
+        "tests/research_web/test_fingpt_harness_m1.py",
+        "tests/research_web/test_fingpt_m2_history_and_library.py",
+        "tests/research_web/test_fingpt_m2_workspace_and_notes.py",
+        "tests/research_web/test_fingpt_m3_exports.py",
+        "tests/research_web/test_fingpt_m3_linkages.py",
+        "tests/research_web/test_fingpt_100_resilience_and_audit.py"
       ]
     },
     {
@@ -247,7 +258,9 @@
         "tests/e2e/research_web_phase3_pages.mjs",
         "tests/javascript/research_web_pit_cockpit.test.mjs",
         "tests/javascript/research_web_logic_os.test.mjs",
-        "tests/javascript/research_web_logic_os_phase2.test.mjs"
+        "tests/javascript/research_web_logic_os_phase2.test.mjs",
+        "app/research_web/ui_frontend/tests/report-schedule-simulation.test.mjs",
+        "app/research_web/ui_frontend/tests/system-diagnostics.test.mjs"
       ]
     },
     {
@@ -278,6 +291,7 @@
         "app/research_web/aihot_content.py",
         "app/research_web/market_service.py",
         "app/research_web/market_routes.py",
+        "app/research_web/market_brief.py",
         "app/research_web/market_financial_calendar.py",
         "app/research_web/warehouse_diagnostics.py",
         "app/research_web/market_analysis.py",
@@ -287,14 +301,20 @@
         "app/research_web/pit_lake.py",
         "app/research_web/specialists/",
         "app/research_web/maintenance.py",
-        "app/research_web/logic/"
+        "app/research_web/logic/",
+        "app/research_web/project_plans.py",
+        "app/research_web/analytics_catalog.py",
+        "app/research_web/delivery_center.py",
+        "app/research_web/analytics_splits.py",
+        "app/research_web/strategy_experiment_access.py"
       ],
       "documents": [
         "docs/architecture/research-web/01-system.md",
         "docs/architecture/research-web/02-research-runtime.md",
         "docs/architecture/research-web/04-api.md",
         "docs/architecture/research-web/05-security-validation.md",
-        "docs/research-web-etf-weekly-production.md"
+        "docs/research-web-etf-weekly-production.md",
+        "docs/delivery-center.md"
       ],
       "diagrams": [
         "01-deployment",
@@ -334,7 +354,11 @@
         "tests/research_web/test_market_indices.py",
         "tests/research_web/test_v3_pit_cockpit_ui.py",
         "tests/research_web/test_logic_os_backend.py",
-        "tests/research_web/test_logic_os_phase2.py"
+        "tests/research_web/test_logic_os_phase2.py",
+        "tests/research_web/test_report_calculations.py",
+        "tests/research_web/test_delivery_center.py",
+        "tests/research_web/test_strategy_validation_engine.py",
+        "tests/research_web/test_report_revision.py"
       ]
     },
     {
@@ -514,6 +538,7 @@
       "sources": [
         "app/research_web/store.py",
         "app/research_web/data_migration.py",
+        "app/research_web/migration_audit.py",
         "app/research_web/delivery.py",
         "app/research_web/delivery_validation.py",
         "app/research_web/resources/",
@@ -570,6 +595,8 @@
     {
       "id": "runtime",
       "sources": [
+        "app/research_web/fingpt_live.py",
+        "app/research_web/fingpt_terminal.py",
         "app/research_web/launch_runtime.py",
         "app/research_web/model_credentials.py",
         "app/research_web/runtime/",
@@ -651,7 +678,8 @@
         "tests/research_web/test_pack_output_schema.py",
         "tests/research_web/test_pack_runtime_identity.py",
         "tests/research_web/test_pack_runtime_relocation.py",
-        "tests/research_web/test_scenario_method_packages.py"
+        "tests/research_web/test_scenario_method_packages.py",
+        "tests/research_web/test_capability_data_readiness.py"
       ]
     },
     {
@@ -679,7 +707,8 @@
         "docs/research-web-etf-weekly-production.md",
         "docs/research-web-etf-weekly-data.md",
         "docs/architecture/research-web/05-security-validation.md",
-        "docs/research-web-installation.md"
+        "docs/research-web-installation.md",
+        "docs/delivery-versions.md"
       ],
       "diagrams": [
         "02-module-dependencies",
@@ -703,7 +732,8 @@
         "tests/research_web/test_report_weekly_admission.py",
         "tests/research_web/test_legacy_weekly_monitoring.py",
         "tests/research_web/test_report_weekly_historical_acceptance.py",
-        "tests/javascript/research_web_reports_workspace.test.mjs"
+        "tests/javascript/research_web_reports_workspace.test.mjs",
+        "tests/research_web/test_report_workflow_external_harness.py"
       ]
     },
     {
@@ -755,7 +785,8 @@
         "app/research_web/scenario_pack_reads.py",
         "app/research_web/scenario_pack_ui.py",
         "app/research_web/scenario_source_selection.py",
-        "app/research_web/asset_scope.py"
+        "app/research_web/asset_scope.py",
+        "app/research_web/asset_identity.py"
       ],
       "documents": [
         "docs/research-web-ui.md",
@@ -1134,9 +1165,18 @@
         "scripts/rwb_data_bridge.py",
         "research_workbench_entrypoint/server.py",
         "research_workbench_entrypoint/knowledge_configuration.py",
-        "app/research_web/fingpt_retirement.py"
+        "app/research_web/fingpt_retirement.py",
+        "app/research_web/system_retention.py",
+        "app/research_web/system_observation.py",
+        "app/research_web/report_handoff_bridge.py",
+        "app/research_web/system_business.py",
+        "app/research_web/system_recovery.py",
+        "app/research_web/system_versions.py",
+        "app/research_web/system_diagnostics.py",
+        "app/research_web/system_impact.py"
       ],
       "documents": [
+        "docs/research-web-system-inventory.md",
         "docs/research-web-ai-news.md",
         "docs/research-web-installation.md",
         "docs/architecture/research-web/01-system.md",
@@ -1144,7 +1184,9 @@
         "docs/architecture/research-web/03-data-files.md",
         "docs/architecture/research-web/04-api.md",
         "docs/architecture/research-web/05-security-validation.md",
-        "docs/research-web-etf-weekly-production.md"
+        "docs/research-web-etf-weekly-production.md",
+        "docs/research-web-system-retention.md",
+        "docs/research-web-system-impact.md"
       ],
       "tests": [
         "tests/research_web/test_multiuser_accounts.py",
@@ -1159,7 +1201,9 @@
         "tests/javascript/research_web_multiuser_policy.test.mjs",
         "tests/research_web/test_multiuser_resident.py",
         "tests/research_web/test_weknora_cli.py",
-        "tests/research_web/test_team_watchlists_and_groups.py"
+        "tests/research_web/test_team_watchlists_and_groups.py",
+        "tests/research_web/test_local_store_integration.py",
+        "tests/research_web/test_multiuser_users_console.py"
       ],
       "diagrams": [
         "01-deployment",
@@ -1190,6 +1234,7 @@
         "tests/research_web/test_discovery.py",
         "tests/research_web/test_discovery_tracking.py",
         "tests/research_web/test_discovery_routes.py",
+        "tests/research_web/test_news_center.py",
         "tests/javascript/research_web_discovery.test.mjs"
       ]
     },
@@ -1224,10 +1269,16 @@
     {
       "id": "event-research",
       "sources": [
+        "app/research_web/analytics_navhistory.py",
+        "app/research_web/analytics_trials.py",
         "app/research_web/event_timeline/",
         "app/research_web/event_studies/",
         "app/research_web/analytics_drawdown.py",
         "app/research_web/analytics_history.py",
+        "app/research_web/analytics_comparison.py",
+        "app/research_web/analytics_factors.py",
+        "app/research_web/analytics_impact.py",
+        "app/research_web/analytics_score_replay.py",
         "app/research_web/market_scoring/",
         "app/research_web/event_host_inputs.py",
         "app/research_web/event_datahub_bridge.py",
@@ -1237,6 +1288,7 @@
         "app/research_web/ui/event-lab-controls.mjs",
         "app/research_web/calendar_insights.py",
         "app/research_web/calendar_sources.py",
+        "app/research_web/analytics_lineage.py",
         "app/research_web/analytics_revisions.py"
       ],
       "documents": [
@@ -1316,7 +1368,8 @@
     {
       "id": "strategy-validation",
       "sources": [
-        "app/research_web/strategy_validation/"
+        "app/research_web/strategy_validation/",
+        "app/research_web/strategy_experiments.py"
       ],
       "documents": [
         "docs/research-web-strategy-validation.md",
@@ -1331,7 +1384,8 @@
         "tests/research_web/test_strategy_validation_engine.py",
         "tests/research_web/test_strategy_validation_api.py",
         "tests/javascript/research_web_strategy_validation.test.mjs",
-        "tests/e2e/research_web_strategy_validation.mjs"
+        "tests/e2e/research_web_strategy_validation.mjs",
+        "tests/research_web/test_strategy_workspace_v2.py"
       ]
     }
   ],
@@ -4068,6 +4122,20 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/delivery-center",
+      "source": "app/research_web/delivery_center.py",
+      "declaredPath": "",
+      "prefix": "/api/research/delivery-center"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/delivery-center/{task_id}",
+      "source": "app/research_web/delivery_center.py",
+      "declaredPath": "/{task_id}",
+      "prefix": "/api/research/delivery-center"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/delivery-channels",
       "source": "app/research_web/automation/routes.py",
       "declaredPath": "/delivery-channels",
@@ -4106,6 +4174,20 @@
       "path": "/api/research/discovery/feed",
       "source": "app/research_web/discovery/routes.py",
       "declaredPath": "/feed",
+      "prefix": "/api/research/discovery"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/discovery/news-center",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/news-center",
+      "prefix": "/api/research/discovery"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/discovery/news-center/translate",
+      "source": "app/research_web/discovery/routes.py",
+      "declaredPath": "/news-center/translate",
       "prefix": "/api/research/discovery"
     },
     {
@@ -4526,6 +4608,27 @@
       "path": "/api/research/events/calendar-custom/{event_id}",
       "source": "app/research_web/event_timeline/routes.py",
       "declaredPath": "/calendar-custom/{event_id}",
+      "prefix": "/api/research/events"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/events/calendar-push",
+      "source": "app/research_web/event_timeline/routes.py",
+      "declaredPath": "/calendar-push",
+      "prefix": "/api/research/events"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/events/calendar-macro-trend",
+      "source": "app/research_web/event_timeline/routes.py",
+      "declaredPath": "/calendar-macro-trend",
+      "prefix": "/api/research/events"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/events/calendar-related-news",
+      "source": "app/research_web/event_timeline/routes.py",
+      "declaredPath": "/calendar-related-news",
       "prefix": "/api/research/events"
     },
     {
@@ -5254,6 +5357,20 @@
       "path": "/api/research/market",
       "source": "app/research_web/market_routes.py",
       "declaredPath": "",
+      "prefix": "/api/research/market"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/market/lake-anchors",
+      "source": "app/research_web/market_routes.py",
+      "declaredPath": "/lake-anchors",
+      "prefix": "/api/research/market"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/market/brief/push",
+      "source": "app/research_web/market_routes.py",
+      "declaredPath": "/brief/push",
       "prefix": "/api/research/market"
     },
     {
@@ -8160,6 +8277,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/server/system/diagnostics",
+      "source": "app/research_web/multiuser/system_routes.py",
+      "declaredPath": "/diagnostics",
+      "prefix": "/api/server/system"
+    },
+    {
+      "method": "GET",
       "path": "/api/server/team-watchlists",
       "source": "app/research_web/multiuser/gateway.py",
       "declaredPath": "/api/server/team-watchlists",
@@ -8516,6 +8640,27 @@
       "declaredPath": "/themes/{slug}"
     },
     {
+      "method": "GET",
+      "path": "/api/server/system/retention",
+      "declaredPath": "/retention",
+      "prefix": "/api/server/system",
+      "source": "app/research_web/multiuser/system_retention_routes.py"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/projects/{project_id}/plan",
+      "declaredPath": "/projects/{project_id}/plan",
+      "prefix": "/api/research",
+      "source": "app/research_web/project_task_routes.py"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/research/projects/{project_id}/plan",
+      "declaredPath": "/projects/{project_id}/plan",
+      "prefix": "/api/research",
+      "source": "app/research_web/project_task_routes.py"
+    },
+    {
       "method": "POST",
       "path": "/api/server/team-watchlists/{pool_id}/runs",
       "source": "app/research_web/multiuser/watchlist_runs.py",
@@ -8563,13 +8708,510 @@
       "source": "app/research_web/logic/routes.py",
       "declaredPath": "/claims/{claim_id}/review",
       "prefix": "/api/research/logic"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/analytics/metrics",
+      "source": "app/research_web/analytics_scores.py",
+      "declaredPath": "/metrics",
+      "prefix": "/api/research/analytics"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/strategy-experiments/drafts",
+      "source": "app/research_web/strategy_experiments.py",
+      "declaredPath": "/drafts",
+      "prefix": "/api/research/strategy-experiments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/strategy-experiments/drafts",
+      "source": "app/research_web/strategy_experiments.py",
+      "declaredPath": "/drafts",
+      "prefix": "/api/research/strategy-experiments"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/strategy-experiments/drafts/{draft_id}",
+      "source": "app/research_web/strategy_experiments.py",
+      "declaredPath": "/drafts/{draft_id}",
+      "prefix": "/api/research/strategy-experiments"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/strategy-experiments/drafts/{draft_id}",
+      "source": "app/research_web/strategy_experiments.py",
+      "declaredPath": "/drafts/{draft_id}",
+      "prefix": "/api/research/strategy-experiments"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/strategy-experiments/runs",
+      "source": "app/research_web/strategy_experiments.py",
+      "declaredPath": "/runs",
+      "prefix": "/api/research/strategy-experiments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/strategy-experiments/runs",
+      "source": "app/research_web/strategy_experiments.py",
+      "declaredPath": "/runs",
+      "prefix": "/api/research/strategy-experiments"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/strategy-experiments/runs/{run_id}",
+      "source": "app/research_web/strategy_experiments.py",
+      "declaredPath": "/runs/{run_id}",
+      "prefix": "/api/research/strategy-experiments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/strategy-experiments/runs/{run_id}/replay",
+      "source": "app/research_web/strategy_experiments.py",
+      "declaredPath": "/runs/{run_id}/replay",
+      "prefix": "/api/research/strategy-experiments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/strategy-experiments/runs/{run_id}/revise",
+      "source": "app/research_web/strategy_experiments.py",
+      "declaredPath": "/runs/{run_id}/revise",
+      "prefix": "/api/research/strategy-experiments"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/strategy-experiments/runs/{run_id}/verify",
+      "source": "app/research_web/strategy_experiments.py",
+      "declaredPath": "/runs/{run_id}/verify",
+      "prefix": "/api/research/strategy-experiments"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/strategy-experiments/compare",
+      "source": "app/research_web/strategy_experiments.py",
+      "declaredPath": "/compare",
+      "prefix": "/api/research/strategy-experiments"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/handoffs/preview",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/handoffs/preview",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/handoffs/drafts",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/handoffs/drafts",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-runs/handoffs/drafts",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/handoffs/drafts",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-runs/{run_id}/handoff",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/handoff",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/server/internal/report-handoff/check",
+      "source": "app/research_web/multiuser/gateway.py",
+      "declaredPath": "/api/server/internal/report-handoff/check",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/system/impact",
+      "source": "app/research_web/multiuser/system_impact_routes.py",
+      "declaredPath": "/impact",
+      "prefix": "/api/server/system"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/internal/system-impact",
+      "source": "app/research_web/automation/routes.py",
+      "declaredPath": "/internal/system-impact",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/logic/discovery-claims",
+      "source": "app/research_web/logic/routes.py",
+      "declaredPath": "/discovery-claims",
+      "prefix": "/api/research/logic"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-runs/{run_id}/citations",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/citations",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/research/report-runs/{run_id}/citations",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/citations",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/corrections/analyze",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/corrections/analyze",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/corrections/analyze",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/corrections/analyze",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/corrections/apply",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/corrections/apply",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/system/recovery",
+      "source": "app/research_web/multiuser/system_recovery_routes.py",
+      "declaredPath": "/recovery",
+      "prefix": "/api/server/system"
+    },
+    {
+      "method": "GET",
+      "path": "/api/server/system/versions",
+      "source": "app/research_web/multiuser/system_versions_routes.py",
+      "declaredPath": "/versions",
+      "prefix": "/api/server/system"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/export",
+      "source": "app/research_web/fingpt_harness/export_routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/export",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/fingpt-harness/linkages/targets",
+      "source": "app/research_web/fingpt_harness/linkage_routes.py",
+      "declaredPath": "/api/research/fingpt-harness/linkages/targets",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/linkages/save-knowledge",
+      "source": "app/research_web/fingpt_harness/linkage_routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/linkages/save-knowledge",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/linkages/send-delivery",
+      "source": "app/research_web/fingpt_harness/linkage_routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/linkages/send-delivery",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/linkages/handoff-report-project",
+      "source": "app/research_web/fingpt_harness/linkage_routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/linkages/handoff-report-project",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/linkages/automation-prefill",
+      "source": "app/research_web/fingpt_harness/linkage_routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/linkages/automation-prefill",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/mcp/harness",
+      "source": "app/research_web/fingpt_harness/mcp_bridge.py",
+      "declaredPath": "/mcp/harness",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/mcp/harness",
+      "source": "app/research_web/fingpt_harness/mcp_bridge.py",
+      "declaredPath": "/mcp/harness",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/fingpt-harness/folders",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/folders",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/fingpt-harness/folders",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/folders",
+      "prefix": ""
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/fingpt-harness/folders/{fid}",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/folders/{fid}",
+      "prefix": ""
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/research/fingpt-harness/folders/{fid}",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/folders/{fid}",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/fingpt-harness/library/knowledge",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/library/knowledge",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/fingpt-harness/library/reports",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/library/reports",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/fingpt-harness/sessions",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/fingpt-harness/sessions",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/fingpt-harness/sessions/search",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/search",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/fingpt-harness/sessions/{sid}",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}",
+      "prefix": ""
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/organization",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/organization",
+      "prefix": ""
+    },
+    {
+      "method": "PUT",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/harness",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/harness",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/turns",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/turns",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/stop",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/stop",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/steer",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/steer",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/stream",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/stream",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/events",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/events",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/uploads",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/uploads",
+      "prefix": ""
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/inputs/{rel_path:path}",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/inputs/{rel_path:path}",
+      "prefix": ""
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/inputs/{rel_path:path}",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/inputs/{rel_path:path}",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/references",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/references",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/files",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/files",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/files/{rel_path:path}/preview",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/files/{rel_path:path}/preview",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/files/{rel_path:path}",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/files/{rel_path:path}",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/notes",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/notes",
+      "prefix": ""
+    },
+    {
+      "method": "PUT",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/notes",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/notes",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/notes/excerpt",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/notes/excerpt",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/notes/export",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/notes/export",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/harnesses",
+      "source": "app/research_web/harness_registry/routes.py",
+      "declaredPath": "/api/research/harnesses",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/harnesses/preference",
+      "source": "app/research_web/harness_registry/routes.py",
+      "declaredPath": "/api/research/harnesses/preference",
+      "prefix": ""
+    },
+    {
+      "method": "PUT",
+      "path": "/api/research/harnesses/preference",
+      "source": "app/research_web/harness_registry/routes.py",
+      "declaredPath": "/api/research/harnesses/preference",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/harnesses/{harness_id}",
+      "source": "app/research_web/harness_registry/routes.py",
+      "declaredPath": "/api/research/harnesses/{harness_id}",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/harnesses",
+      "source": "app/research_web/harness_registry/routes.py",
+      "declaredPath": "/api/research/harnesses",
+      "prefix": ""
+    },
+    {
+      "method": "PUT",
+      "path": "/api/research/harnesses/{harness_id}",
+      "source": "app/research_web/harness_registry/routes.py",
+      "declaredPath": "/api/research/harnesses/{harness_id}",
+      "prefix": ""
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/research/harnesses/{harness_id}",
+      "source": "app/research_web/harness_registry/routes.py",
+      "declaredPath": "/api/research/harnesses/{harness_id}",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/harnesses/{harness_id}/probe",
+      "source": "app/research_web/harness_registry/routes.py",
+      "declaredPath": "/api/research/harnesses/{harness_id}/probe",
+      "prefix": ""
     }
   ],
   "visualReview": "docs/architecture/research-web/visual-review.json",
   "reading": {
     "repository": {
       "url": "https://github.com/Leon-Huang001208/ResearchWorkbench",
-      "revision": "bb84efdab8793470c7f24357af322a8ac6e03c34"
+      "revision": "d6511c8f347b43c6f317bdf033c923a8bcf92511"
     },
     "levels": [
       {

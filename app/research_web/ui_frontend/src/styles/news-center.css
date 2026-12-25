@@ -1,0 +1,855 @@
+/* Realtime News Center & AI News — strictly compliant with UI_STANDARDS.md.
+ * - Inherited --font-sans on all containers, headings, and interactive buttons
+ * - --font-num + tabular-nums on all numeric badges, clocks, counts, and ranks
+ * - Zero bare px > 3, zero bare #hex, zero decorative status dots, zero colored left bars */
+
+.rwb-news-page,
+.rwb-nc,
+.rwb-aihot-mode {
+  font-family: inherit;
+}
+
+.rwb-news-page button,
+.rwb-news-page input,
+.rwb-news-page select,
+.rwb-news-page textarea,
+.rwb-nc button,
+.rwb-aihot-mode button,
+.rwb-nc-rail-item,
+.rwb-nc-side-tab,
+.rwb-nc-action-btn,
+.rwb-nc-word-chip,
+.rwb-news-rank-btn,
+.rwb-news-watch-hit,
+.rwb-intel-mode-btn,
+.rwb-opinion-topic-chip,
+.rwb-news-page .d-text-button {
+  font-family: inherit;
+}
+
+.rwb-nc {
+  min-width: 0;
+  max-width: 100%;
+  display: grid;
+  gap: var(--space-3);
+  color: var(--text);
+}
+
+.rwb-nc *,
+.rwb-nc *::before,
+.rwb-nc *::after {
+  box-sizing: border-box;
+}
+
+/* ── Calibrated Institutional Typography (UI_STANDARDS §2.2) ── */
+.rwb-news-page .rwb-news-card-title {
+  font-family: inherit;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.01em;
+  line-height: var(--leading-snug);
+}
+
+.rwb-news-page .rwb-news-card-excerpt {
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-normal);
+  line-height: var(--leading-normal);
+  margin: 0 0 var(--space-1-5);
+}
+
+.rwb-news-page .rwb-news-side-title {
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.rwb-news-page .rwb-news-clock,
+.rwb-news-page .rwb-wl-subnav-cnt,
+.rwb-news-page .rwb-opinion-topic-chip b,
+.rwb-news-page .rwb-news-rank-num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.rwb-nc-section-meta {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* ── Lightweight 13-Category Institute Left Rail + Main Feed + Right Sidebar ── */
+.rwb-nc-shell {
+  display: grid;
+  grid-template-columns: 9.25rem minmax(0, 1fr) clamp(19.5rem, 22vw, 25rem);
+  gap: 0;
+  align-items: start;
+  min-width: 0;
+}
+
+.rwb-nc-rail {
+  position: sticky;
+  top: 2.625rem;
+  display: grid;
+  gap: var(--space-0-5);
+  min-width: 0;
+  padding: var(--space-3) var(--space-2) var(--space-3) var(--space-3);
+  border-inline-end: 1px solid color-mix(in srgb, var(--line) 48%, transparent);
+}
+
+.rwb-nc-rail-group {
+  margin-top: var(--space-2);
+  padding: var(--space-0-5) var(--space-2);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  line-height: var(--leading-tight);
+}
+
+.rwb-nc-rail-group.is-first {
+  margin-top: 0;
+}
+
+.rwb-nc-rail-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.rwb-nc-rail-item {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1-5);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-normal);
+  line-height: var(--leading-snug);
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--glass-motion-fast) var(--glass-ease),
+    color var(--glass-motion-fast) var(--glass-ease);
+}
+
+.rwb-nc-rail-item:hover {
+  background: var(--color-hover-wash);
+  color: var(--text);
+}
+
+.rwb-nc-rail-item.is-active {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.rwb-nc-rail-item:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rwb-nc-rail-cnt {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.rwb-nc-rail-cnt.is-important {
+  color: var(--color-danger);
+}
+
+@media (max-width: 72rem) {
+  .rwb-nc-shell {
+    grid-template-columns: 9rem minmax(0, 1fr);
+  }
+  .rwb-nc-shell > .rwb-news-sidebar {
+    position: static;
+    grid-column: 1 / -1;
+    border-top: 1px solid var(--line);
+  }
+}
+
+@media (max-width: 56rem) {
+  .rwb-nc-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rwb-nc-rail {
+    position: static;
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: var(--space-2) var(--space-3);
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--line);
+    gap: var(--space-1);
+  }
+  .rwb-nc-rail-group {
+    display: none;
+  }
+  .rwb-nc-rail-item {
+    width: auto;
+    flex-shrink: 0;
+  }
+}
+
+/* ── Subtle Day Divider (only shown when stream crosses calendar days) ── */
+.rwb-nc-day-divider {
+  padding: var(--space-1-5) var(--space-2);
+  margin-block: var(--space-1);
+  border-bottom: 1px solid var(--line);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+/* ── Inline Meta Tags & Cluster Toggle inside rwb-news-card ── */
+.rwb-nc-bucket-btn {
+  border: 0;
+  cursor: pointer;
+  transition: background-color var(--glass-motion-fast) var(--glass-ease);
+}
+
+.rwb-nc-bucket-btn:hover {
+  background: var(--color-hover-wash);
+}
+
+.rwb-nc-tag {
+  display: inline-flex;
+  align-items: baseline;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.rwb-nc-tag.is-rising {
+  color: var(--color-warning);
+  font-weight: var(--weight-semibold);
+}
+
+.rwb-nc-tag.is-src-count {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.rwb-nc-tag.is-translated {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--color-well);
+  color: var(--muted);
+}
+
+.rwb-nc-cluster-toggle {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.rwb-news-card.is-holding-hit {
+  background: color-mix(in srgb, var(--color-danger) 3%, transparent);
+}
+
+.rwb-news-card.is-holding-hit:hover {
+  background: color-mix(in srgb, var(--color-danger) 6%, var(--color-hover-wash));
+}
+
+/* ── Tight Vertical Rhythm on Chipless Cards (actions sit on top meta row) ── */
+.rwb-news-card.is-chipless .rwb-news-card-title:last-child,
+.rwb-news-card.is-chipless .rwb-news-card-excerpt:last-child {
+  margin-block-end: 0;
+}
+
+/* ── Elevated Stock/Asset Pills (clearly clickable to F9, restrained neutral well) ── */
+.rwb-news-page .rwb-news-stock-chip {
+  padding: 1px var(--space-1-5);
+  border-radius: var(--radius-sm);
+  background: var(--color-well);
+  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  color: var(--text);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  transition:
+    background-color var(--glass-motion-fast) var(--glass-ease),
+    border-color var(--glass-motion-fast) var(--glass-ease);
+}
+
+.rwb-news-page .rwb-news-stock-chip:hover {
+  background: var(--color-hover-wash);
+  border-color: var(--control-line);
+  text-decoration: none;
+}
+
+.rwb-news-page .rwb-news-stock-chip.is-holding {
+  background: var(--color-danger-bg);
+  border-color: var(--color-danger-line);
+  color: var(--color-danger);
+  font-weight: var(--weight-semibold);
+}
+
+.rwb-news-page .rwb-news-stock-chip.is-holding:hover {
+  background: color-mix(in srgb, var(--color-danger) 16%, transparent);
+  border-color: var(--color-danger);
+}
+
+.rwb-news-page .rwb-news-stock-chip.is-watch {
+  background: var(--color-selected-wash);
+  border-color: var(--control-line);
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.rwb-news-page .rwb-news-theme-chip {
+  padding: 1px var(--space-1-5);
+  border-radius: var(--radius-sm);
+  background: var(--color-wash);
+  border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  color: var(--text);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+  transition:
+    background-color var(--glass-motion-fast) var(--glass-ease),
+    border-color var(--glass-motion-fast) var(--glass-ease);
+}
+
+.rwb-news-page .rwb-news-theme-chip:hover {
+  background: var(--color-hover-wash);
+  border-color: var(--control-line);
+  text-decoration: none;
+}
+
+.rwb-nc-entity-code {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+/* ── Unified Card Hover Actions (identical across 实时快讯 & AI 资讯) ── */
+.rwb-nc-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
+
+.rwb-nc-card-actions .d-text-button {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.rwb-nc-card-actions .d-text-button:hover {
+  color: var(--text);
+}
+
+.rwb-nc-card-actions .d-text-button.is-primary-text,
+.d-text-button.is-primary-text {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+/* ── Expandable Multi-Source Reports inside Card ── */
+.rwb-nc-more-reports {
+  margin-top: var(--space-2);
+  padding-inline-start: var(--space-3);
+  border-inline-start: 1px solid var(--line);
+  display: grid;
+  gap: var(--space-1);
+}
+
+.rwb-nc-more-report-link {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  color: var(--muted);
+  text-decoration: none;
+  min-width: 0;
+}
+
+.rwb-nc-more-report-link:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.rwb-nc-more-report-time {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.rwb-nc-more-report-src {
+  flex-shrink: 0;
+  font-weight: var(--weight-medium);
+}
+
+.rwb-nc-more-report-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rwb-nc-load-more {
+  width: 100%;
+  padding-block: var(--space-3);
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition:
+    background-color var(--glass-motion-fast) var(--glass-ease),
+    color var(--glass-motion-fast) var(--glass-ease);
+}
+
+.rwb-nc-load-more:hover {
+  background: var(--color-hover-wash);
+  color: var(--text);
+}
+
+/* ── Right Sidebar 2-Tab Switch & Crisp Single-Line Rank Text ── */
+.rwb-nc-side-tabs {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.rwb-nc-side-tab {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-normal);
+  cursor: pointer;
+  transition: color var(--glass-motion-fast) var(--glass-ease);
+}
+
+.rwb-nc-side-tab:hover {
+  color: var(--text);
+}
+
+.rwb-nc-side-tab.is-active {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.rwb-nc-side-tab:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+.rwb-nc-rank-single {
+  -webkit-line-clamp: 1;
+}
+
+/* ── Portfolio Sidebar Role Labels & F9 Code Link ── */
+.rwb-nc-role-holding {
+  flex-shrink: 0;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  color: var(--color-danger);
+}
+
+.rwb-nc-role-watch {
+  flex-shrink: 0;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+.rwb-nc-watch-code {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.rwb-nc-watch-code:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.rwb-news-watch-row.is-active {
+  background: var(--color-selected-wash);
+}
+
+/* ── Reader Drawer Content (inside global GlassModal drawer) ── */
+.rwb-nc-reader {
+  display: grid;
+  gap: var(--space-4);
+  max-inline-size: 48rem;
+}
+
+.rwb-nc-reader-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.rwb-nc-item-notes {
+  color: var(--color-danger);
+  font-weight: var(--weight-medium);
+}
+
+.rwb-nc-reader-en {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.rwb-nc-reader-translated,
+.rwb-nc-reader-original {
+  display: grid;
+  gap: var(--space-1-5);
+}
+
+.rwb-nc-reader-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--muted);
+}
+
+.rwb-nc-reader-body {
+  margin: 0;
+  font-size: var(--text-base);
+  line-height: var(--leading-relaxed);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rwb-nc-reader-subhead {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.rwb-nc-reader-reports {
+  display: grid;
+  gap: var(--space-2);
+  padding-block-start: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.rwb-nc-reader-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+}
+
+.rwb-nc-reader-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.rwb-nc-reader-counter {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  padding-inline: var(--space-1-5);
+}
+
+.rwb-nc-reader-actions-right {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin-inline-start: auto;
+}
+
+.rwb-nc-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--space-6);
+  padding-inline: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--glass-motion-fast) var(--glass-ease),
+    color var(--glass-motion-fast) var(--glass-ease);
+}
+
+.rwb-nc-action-btn:hover {
+  background: var(--color-hover-wash);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.rwb-nc-action-btn svg {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex-shrink: 0;
+}
+
+.rwb-nc-rule-note {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  color: var(--muted);
+}
+
+/* ── AI 资讯 Mode (restrained institutional focus card, quiet dividers, tight density) ── */
+.rwb-aihot-mode {
+  min-width: 0;
+}
+
+.rwb-aihot-mode .rwb-news-main {
+  gap: var(--space-2);
+}
+
+.rwb-aihot-mode .rwb-news-card {
+  padding: var(--space-2-5) var(--space-2);
+}
+
+.rwb-aihot-lead-card {
+  display: grid;
+  gap: var(--space-1-5);
+  padding: var(--space-2) var(--space-2) var(--space-3-5);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color var(--glass-motion-fast) var(--glass-ease);
+}
+
+.rwb-aihot-lead-card:hover {
+  background: color-mix(in srgb, var(--text) 3.5%, transparent);
+}
+
+.rwb-aihot-lead-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.rwb-aihot-lead-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.rwb-aihot-lead-kicker {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.rwb-aihot-lead-title {
+  margin: 0;
+  font-family: inherit;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.012em;
+  line-height: var(--leading-snug);
+  color: var(--text);
+}
+
+.rwb-aihot-lead-summary {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-normal);
+  line-height: var(--leading-normal);
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.rwb-aihot-section {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+}
+
+.rwb-aihot-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1-5) var(--space-2);
+  margin-top: var(--space-1);
+  border-bottom: 1px solid var(--line);
+}
+
+.rwb-aihot-section-title {
+  margin: 0;
+  font-family: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+.rwb-aihot-meta-sep {
+  color: var(--placeholder);
+  font-size: var(--text-xs);
+  user-select: none;
+}
+
+.rwb-aihot-signal-tag {
+  padding: 1px var(--space-1-5);
+  border-radius: var(--radius-xs);
+  background: var(--color-well);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.rwb-aihot-ext-link {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color var(--glass-motion-fast) var(--glass-ease);
+}
+
+.rwb-aihot-ext-link:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Compact 1-line external link row for bare-URL / summaryless items (never a bloated empty card) */
+.rwb-aihot-compact-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--space-9);
+  padding: var(--space-1-5) var(--space-2);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 32%, transparent);
+  cursor: pointer;
+  transition: background-color var(--glass-motion-fast) var(--glass-ease);
+}
+
+.rwb-aihot-compact-row:last-of-type {
+  border-bottom: 0;
+}
+
+.rwb-aihot-compact-row:hover {
+  background: color-mix(in srgb, var(--text) 3.5%, transparent);
+}
+
+.rwb-aihot-compact-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.rwb-aihot-compact-row:hover .rwb-hover-actions,
+.rwb-aihot-compact-row:focus-within .rwb-hover-actions {
+  opacity: 1;
+}
+
+.rwb-aihot-side-meta {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rwb-aihot-story-timeline {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.rwb-aihot-story-step {
+  display: grid;
+  gap: var(--space-1);
+  padding-inline-start: var(--space-3);
+  border-inline-start: 1px solid var(--line);
+}
+
+.rwb-aihot-story-step time {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* ── Touch & Reduced-Motion Compliance ── */
+@media (hover: none) {
+  .rwb-nc .rwb-hover-actions,
+  .rwb-aihot-mode .rwb-hover-actions {
+    opacity: 1;
+  }
+}
+
+@media (pointer: coarse) {
+  .rwb-nc-action-btn,
+  .rwb-nc-side-tab {
+    min-height: var(--space-8);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rwb-nc *,
+  .rwb-aihot-mode * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+:root[data-motion='reduced'] .rwb-nc *,
+:root[data-motion='reduced'] .rwb-aihot-mode * {
+  transition: none !important;
+  animation: none !important;
+}

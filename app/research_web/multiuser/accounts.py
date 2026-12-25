@@ -1181,7 +1181,7 @@ class AccountStore:
         log.info("multiuser_login_accepted", account_id=result[1].id)
         return result
 
-    def authenticate(self, token: str) -> Account | None:
+    def authenticate(self, token: str, *, require_current_password: bool = False) -> Account | None:
         token_hash = self._token_hash(token)
         if token_hash is None:
             return None
@@ -1199,6 +1199,8 @@ class AccountStore:
             raw_expires = row["expires_at"] if "expires_at" in keys else None
             if raw_expires is not None and now >= float(raw_expires):
                 raise AccountError("account_expired", 403, "账号已过期，请联系管理员续期。")
+            if require_current_password and row["must_change_password"]:
+                raise AccountError("password_change_required", 403)
             return _account(row)
 
     def logout(self, token: str) -> None:

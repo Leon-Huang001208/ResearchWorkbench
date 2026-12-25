@@ -111,14 +111,18 @@ async def query(request: Request):
 async def read(request: Request):
     contract = models.CurrentRead | models.Read
     if not request.url.path.startswith(INTERNAL):
-        contract = contract | models.AttributionRead | models.SecurityCandidates
+        contract = (
+            contract | models.AttributionRead | models.SecurityCandidates | models.ResearchReuse
+        )
     value = await body(request, contract)
-    if isinstance(value, (models.AttributionRead, models.SecurityCandidates)):
+    if isinstance(value, (models.AttributionRead, models.SecurityCandidates, models.ResearchReuse)):
         if request.headers.get("X-Research-User-Action") != "?1":
             fail("knowledge_user_action_required", 403)
         if isinstance(value, models.SecurityCandidates):
             directory = request.app.state.research.asset_workspace.directory
             return await service(request).security_candidates(value, directory)
+        if isinstance(value, models.ResearchReuse):
+            return await service(request).reuse(value)
         return await service(request).attribution(value)
     if isinstance(value, models.CurrentRead):
         return await service(request).current_read(
@@ -197,28 +201,35 @@ async def active_scope(host, sid):
     return scope
 
 
-def _preserved_fields(record):
-    # Reading annotations requires a live session and current source authorization.
-    return {key: value for key, value in record.items() if key != "attributions"}
-
-
 @router.post("/api/research/knowledge/freeze")
 async def freeze(request: Request):
     value = await body(request, models.CurrentFreeze | models.Freeze, action=True)
     if isinstance(value, models.CurrentFreeze):
-        return _preserved_fields(await service(request).current_freeze(value))
+        record = await service(request).current_freeze(value)
+        # A successful pin is not permission to read its cached excerpts.
+        return {
+            key: record[key]
+            for key in (
+                "id",
+                "manifest_sha256",
+                "session_id",
+                "historical_eligible",
+                "formal_report_status",
+            )
+        }
     return await service(request).freeze(value)
 
 
 @router.get("/api/research/knowledge/evidence/{identifier}")
-async def evidence(identifier: str, request: Request):
-    return _preserved_fields(service(request).store.read("evidence", identifier))
+async def evidence(identifier: str, request: Request, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    return await service(request).preserved(identifier)
 
 
 @router.get("/api/research/knowledge/evidence/{identifier}/original/{sha}")
 async def original(identifier: str, sha: str, request: Request):
     return Response(
-        service(request).store.original(identifier, sha),
+        await service(request).preserved(identifier, sha),
         media_type="application/octet-stream",
         headers={
             "Content-Disposition": "attachment; filename=original.bin",

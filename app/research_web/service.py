@@ -45,7 +45,9 @@ from .datahub.task_contracts import TASKS, _tool_implemented_sources
 from .delivery import FINAL, Delivery, expected_formats
 from .discovery.service import DiscoveryService
 from .discovery.tracking import DiscoveryTracking
+from .fingpt_harness import FinGPTHarnessOrchestrator
 from .frameworks import FrameworkService
+from .harness_registry import HarnessRegistryService
 from .integrations import IntegrationCoordinator
 from .local_integrations import LocalIntegrationManager
 from .logic import LogicService
@@ -326,6 +328,7 @@ class ResearchService(ModelProfilesMixin):
         market_store_bridge=None,
         local_reader=None,
         local_sync=None,
+        daily_readiness_resolver=None,
     ):
         self.client, self.store, self.owned = client, store, owned
         self.service_only = not getattr(
@@ -446,15 +449,28 @@ class ResearchService(ModelProfilesMixin):
         self.frameworks.scheduler.gold.datahub = self.datahub
         self.frameworks.scheduler.dollar.datahub = self.datahub
         self.logic = LogicService(self, store.root / "logic")
+        self.harness_registry = HarnessRegistryService(store.root, service=self)
+        self.fingpt_harness = FinGPTHarnessOrchestrator(
+            store,
+            harness_registry=self.harness_registry,
+            research_service=self,
+            service_only=self.service_only,
+        )
         self.report_studio = ReportStudio(self)
         self.report_workflows = ReportWorkflowManager(self)
         self.delivery_channels = DeliveryChannelStore(
             store, keyring_backend=delivery_keyring_backend
         )
+        readiness_provider = None
+        if daily_readiness_resolver is not None:
+            from .datahub.daily_host import daily_provider
+
+            readiness_provider = daily_provider(daily_readiness_resolver)
         self.automations = AutomationService(
             store,
             research=self,
             channel_store=self.delivery_channels,
+            readiness_provider=readiness_provider,
             dispatcher=DeliveryDispatcher(transport=DeliveryTransport(self.delivery_channels)),
         )
         from .event_timeline.scheduler import CollectionScheduler
@@ -748,6 +764,7 @@ class ResearchService(ModelProfilesMixin):
         await self.frameworks.close()
         await self.mcp_runtime.close()
         await self.mcp_registry.close()
+        await self.fingpt_harness.close()
         await self.qa.close()
         await self.datahub.close()
         if self.pump:
@@ -773,6 +790,39 @@ class ResearchService(ModelProfilesMixin):
     def notify(self):
         for listener in self.listeners:
             listener.set()
+
+    async def _wait_for_terminal_events(self):
+        """Only wait before reservation. Never resend a potentially accepted turn."""
+        if self.connected == {"mux", "host"}:
+            return
+        if not self.pump or self.pump.done():
+            raise RuntimeFailure("DSH 事件未连接，草稿已保留。", "terminal_events_unavailable")
+        changed = asyncio.Event()
+        self.listeners.add(changed)
+        try:
+            async with asyncio.timeout(7):
+                while self.connected != {"mux", "host"}:
+                    changed.clear()
+                    await changed.wait()
+        except TimeoutError as exc:
+            log.warning("fingpt_terminal_events_unavailable")
+            raise RuntimeFailure(
+                "DSH 正在重新连接，本次未提交，草稿已保留。", "terminal_events_unavailable"
+            ) from exc
+        finally:
+            self.listeners.discard(changed)
+
+    async def _snapshot_catalog(self, sid):
+        # Copying hundreds of files on the event loop can miss both DSH pings.
+        # The caller holds the service lock until the worker finishes, even on cancellation.
+        worker = asyncio.create_task(
+            asyncio.to_thread(self.capabilities.snapshot_catalog, self.store.directory(sid))
+        )
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            await asyncio.gather(worker, return_exceptions=True)
+            raise
 
     async def _connect(self):
         delay = 0.5
@@ -1185,11 +1235,10 @@ class ResearchService(ModelProfilesMixin):
                 raise RuntimeFailure(
                     "研究任务正在运行；请空闲后保存或清除模型凭据", "model_change_busy"
                 )
+            read_children = self._model_activity_reader(native)
             for row in self.store.data["sessions"].values():
                 if row["created"]:
-                    children = await self.client.rpc(
-                        "subagent.list", {"parentSessionId": row["id"], "activityOnly": True}
-                    )
+                    children = await read_children(row["id"])
                     if any(child.get("activity") == "running" for child in children["entries"]):
                         raise RuntimeFailure(
                             "研究子任务正在运行；请空闲后保存或清除模型凭据", "model_change_busy"
@@ -1454,6 +1503,8 @@ class ResearchService(ModelProfilesMixin):
         project_id=None,
         model_selection=None,
         expected_model_profile=None,
+        fingpt_terminal=False,
+        fingpt_engine=None,
     ):
         await self.ensure_owned()
         async with self.lock:
@@ -1490,6 +1541,17 @@ class ResearchService(ModelProfilesMixin):
                 or any(s not in {"datahub", "web", "uploads"} for s in sources)
             ):
                 raise StoreError("资料范围无效")
+            if fingpt_engine and (not fingpt_terminal or fingpt_engine not in {"alphadesk", "dsh"}):
+                raise StoreError("问答引擎与会话不匹配", "terminal_engine_invalid", 422)
+            if fingpt_terminal and (
+                mode != "fingpt"
+                or research_mode == "specialist"
+                or "web" in sources
+                or "datahub" not in sources
+                or self.service_only
+            ):
+                log.warning("fingpt_terminal_scope_invalid")
+                raise StoreError("FinGPT 需要 DSH 与 DataHub 会话", "terminal_scope_invalid", 422)
             row = self.store.create(mode, title or ("Claw 研究" if mode == "claw" else "新研究"))
             row["research_depth"] = research_depth
             if mode == "fingpt":
@@ -1504,9 +1566,14 @@ class ResearchService(ModelProfilesMixin):
                 row["purpose"] = purpose
             if metadata:
                 row.update(metadata)
+            if fingpt_terminal:
+                row["fingpt_terminal"] = True
             sid = row["id"]
             if (
-                qa_execution.enabled(self)
+                (
+                    fingpt_engine == "alphadesk"
+                    or (qa_execution.enabled(self) and not fingpt_terminal)
+                )
                 and mode == "fingpt"
                 and row.get("research_mode") != "specialist"
             ):
@@ -1677,11 +1744,30 @@ class ResearchService(ModelProfilesMixin):
             return self.summary(row)
 
     @staticmethod
+    def _is_external_harness_row(row) -> bool:
+        return isinstance(row, dict) and (
+            row.get("session_family") == "external_harness"
+            or row.get("execution_engine") == "external_harness"
+        )
+
+    @staticmethod
     def summary(row):
         result = {
             key: row[key]
             for key in ("id", "mode", "title", "workspace_id", "status", "model", "updated_at")
         }
+        if ResearchService._is_external_harness_row(row):
+            result.update(
+                fingpt_terminal=bool(row.get("fingpt_terminal", True)),
+                session_family="external_harness",
+                execution_engine="external_harness",
+            )
+            if row.get("harness_id"):
+                result["harness_id"] = row["harness_id"]
+            if row.get("harness_name"):
+                result["harness_name"] = row["harness_name"]
+        elif row.get("fingpt_terminal"):
+            result.update(fingpt_terminal=True, execution_engine="dsh")
         if qa_execution.owns(row):
             result["execution_engine"] = qa_execution.ENGINE
         result["research_depth"] = row.get("research_depth", "instant")
@@ -1883,6 +1969,7 @@ class ResearchService(ModelProfilesMixin):
             and (mode is None or row["mode"] == mode)
             and not qa_execution.retired(self, row)
             and not qa_execution.owns(row)
+            and not ResearchService._is_external_harness_row(row)
         )
         if len(scope_ids) > 10000:
             raise StoreError("正文搜索会话范围超过上限", "session_search_scope_exceeded", 422)
@@ -2005,16 +2092,26 @@ class ResearchService(ModelProfilesMixin):
             if not row.get("data_only")
             and not row.get("mcp_data_grant_id")
             and not qa_execution.retired(self, row)
+            and not (view == "active" and ResearchService._is_external_harness_row(row))
         ]
         active_rows = [
-            row for row in rows if row.get("deleted_at") is None and not qa_execution.owns(row)
+            row
+            for row in rows
+            if row.get("deleted_at") is None
+            and not qa_execution.owns(row)
+            and not ResearchService._is_external_harness_row(row)
         ]
         native = await self.client.rpc("session.list", {}) if active_rows else {"items": []}
         running = {item["sessionId"]: item["running"] for item in native["items"]}
         semaphore = asyncio.Semaphore(SUBAGENT_LIST_CONCURRENCY)
 
         async def children_for(row):
-            if row.get("deleted_at") is not None or not row["created"] or qa_execution.owns(row):
+            if (
+                row.get("deleted_at") is not None
+                or not row["created"]
+                or qa_execution.owns(row)
+                or ResearchService._is_external_harness_row(row)
+            ):
                 return {"entries": []}
             async with semaphore:
                 try:
@@ -2040,6 +2137,7 @@ class ResearchService(ModelProfilesMixin):
             if row.get("deleted_at") is None
             and row["created"]
             and not qa_execution.owns(row)
+            and not ResearchService._is_external_harness_row(row)
             and not running.get(row["id"])
             and not children.get("warning")
             and not any(child.get("activity") == "running" for child in children["entries"])
@@ -2082,8 +2180,17 @@ class ResearchService(ModelProfilesMixin):
             if row.get("deleted_at") is not None:
                 results.append(result)
                 continue
+            if ResearchService._is_external_harness_row(row):
+                if self.fingpt_harness.has_active_turn(row["id"]):
+                    result["status"] = "running"
+                results.append(result)
+                continue
             if qa_execution.owns(row):
                 result["status"] = self.qa.status(row["id"])
+                if row.get("fingpt_terminal") and result["status"] == "running":
+                    progress = self.qa.progress(row["id"])
+                    if progress is not None:
+                        result["fingpt_progress"] = progress
                 results.append(result)
                 continue
             warning = children.get("warning") or warnings.get(row["id"])
@@ -2116,6 +2223,10 @@ class ResearchService(ModelProfilesMixin):
                 raise StoreError("旧 FinGPT 会话已退役", "fingpt_retired", 410)
             if row.get("deleted_at") is not None:
                 return self.summary(row)
+            if ResearchService._is_external_harness_row(row):
+                if self.fingpt_harness.has_active_turn(sid):
+                    raise StoreError("会话仍在运行", "session_busy", 409)
+                return self.summary(self.store.soft_delete(sid))
             if qa_execution.owns(row):
                 if sid in self.qa.tasks:
                     raise StoreError("会话仍在运行", "session_busy", 409)
@@ -2195,7 +2306,9 @@ class ResearchService(ModelProfilesMixin):
         await self.asset_workspace.history_jobs.cancel_session(sid)
         if qa_execution.retired(self, row):
             raise StoreError("旧 FinGPT 会话已退役", "fingpt_retired", 410)
-        if qa_execution.owns(row) and row.get("native_deleted_at") is None:
+        if (qa_execution.owns(row) or ResearchService._is_external_harness_row(row)) and row.get(
+            "native_deleted_at"
+        ) is None:
             row["native_deleted_at"] = time.time()
             self.qa.cache.pop(sid, None)
             self.store.save()
@@ -2533,6 +2646,19 @@ class ResearchService(ModelProfilesMixin):
             if bot_capabilities:
                 tools.append("skill")
             scope["visible_tools"] = list(dict.fromkeys(tools))
+        if self.store.session(sid).get("fingpt_terminal"):
+            from .fingpt_terminal import terminal_tools
+
+            permitted = terminal_tools(TASKS, allowed_sources)
+            if self.store.session(sid).get("dossier_handoff_ids"):
+                permitted.add("research_read_source")
+            if "visible_tools" in scope:
+                permitted.intersection_update(scope["visible_tools"])
+            scope["visible_tools"] = sorted(permitted)
+            if tool_name not in {None, "agent_step"} and tool_name not in permitted:
+                log.warning("fingpt_terminal_tool_outside_scope")
+                scope.update(status="unavailable", admitted=False)
+                scope["missing"].append({"code": "research_source_excluded"})
         web_tools = {
             "web_search",
             "web_fetch",
@@ -2825,11 +2951,23 @@ class ResearchService(ModelProfilesMixin):
         if cid in PACK_IDS and row.get("runtime_binding", {}).get("status") == "blocked":
             scope.update(status="unverified", admitted=False)
             scope["missing"].append({"code": row["runtime_binding"]["code"]})
-        record = row["versions"].get(str(row["version"]), row["draft"])
+        record = row["versions"].get(str(row["version"]))
         verified = self._model_tools_verified(sid)
         scope["model_tools"] = "verified" if verified else "unverified"
-        if (record["metadata"].get("required_tools") or record["bindings"]) and not verified:
-            scope.update(status="unverified", admitted=False)
+        if (
+            record is not None
+            and not verified
+            and (
+                record["metadata"].get("required_tools")
+                or record["bindings"]
+                or (
+                    row["kind"] == "workflow"
+                    and any(step.get("tools") for step in record.get("steps", []))
+                )
+            )
+        ):
+            if scope["status"] != "unavailable":
+                scope.update(status="unverified", admitted=False)
             scope["missing"].append({"code": "model_tool_capability_unverified"})
         if self.plugins.manages_capability(cid) and not self.plugins.capability_authorized(cid):
             scope.update(status="unavailable", admitted=False)
@@ -2844,15 +2982,19 @@ class ResearchService(ModelProfilesMixin):
         }
 
     async def detail(self, sid):
+        row = self.store.session(sid)
+        if ResearchService._is_external_harness_row(row):
+            from .fingpt_harness import require_external_harness_access
+
+            require_external_harness_access(service_only=self.service_only)
+            return self.fingpt_harness.detail(sid)
         if self.service_only:
-            row = self.store.session(sid)
             return {
                 **project([]),
                 **self._external_history_summary(row),
                 "files": self.store.files(sid, read_only=True),
                 "datasets": self.datahub.summaries(sid),
             }
-        row = self.store.session(sid)
         if qa_execution.retired(self, row):
             raise StoreError("旧 FinGPT 会话已退役", "fingpt_retired", 410)
         from .scenario_handoffs import trusted_context
@@ -2893,6 +3035,12 @@ class ResearchService(ModelProfilesMixin):
             merge_event_records(cache, entries)
             self.loaded.add(sid)
         result = {**self.summary(row), **project(list(self.events.get(sid, {}).values()))}
+        if row.get("fingpt_terminal"):
+            result["messages"] = [
+                {k: v for k, v in message.items() if k != "reasoning"}
+                for message in result["messages"]
+                if message.get("text")
+            ]
         result["purpose"] = row.get("purpose", "research")
         result["creation_kind"] = row.get("creation_kind")
         latest_receipt_key = row.get("delivery_key", "")
@@ -3219,6 +3367,7 @@ class ResearchService(ModelProfilesMixin):
         _weekly_run_id=None,
         _weekly_resume=False,
         _research_bot_run_id=None,
+        desk_skill=None,
     ):
         await self.ensure_owned()
         async with self.lock:
@@ -3230,7 +3379,14 @@ class ResearchService(ModelProfilesMixin):
             if qa_execution.retired(self, row):
                 raise StoreError("旧 FinGPT 会话已退役", "fingpt_retired", 410)
             alpha = qa_execution.owns(row)
-            if alpha and (not qa_execution.enabled(self) or tabbit_tabs or tabbit_live_confirmed):
+            desk = bool(alpha and row.get("fingpt_terminal") and not self.service_only)
+            if desk_skill is not None and not desk:
+                raise StoreError("请在 FinGPT 新研究中使用 AlphaDesk 技能", "desk_skill_scope", 422)
+            if alpha and (
+                (not desk and not qa_execution.enabled(self))
+                or tabbit_tabs
+                or tabbit_live_confirmed
+            ):
                 raise StoreError("当前问答不支持此执行范围", "qa_scope_unavailable", 409)
             if row.get("purpose") == "discovery_research" and (
                 row.get("discovery_creation_state") != "ready"
@@ -3363,6 +3519,8 @@ class ResearchService(ModelProfilesMixin):
                 research_mode and row["mode"] != "fingpt"
             ):
                 raise StoreError("不支持的研究模式")
+            if row.get("fingpt_terminal") and chosen_mode not in qa_execution.MODES:
+                raise StoreError("请选择快速问答、深度研究或 Agent", "terminal_mode_invalid", 422)
             if alpha and chosen_mode not in qa_execution.MODES:
                 raise StoreError("请从专业协作入口新建会话", "qa_mode_invalid", 409)
             if (
@@ -3561,6 +3719,10 @@ class ResearchService(ModelProfilesMixin):
                 method_policy,
                 user_selected=method_ids,
             )
+            if desk and formats is None:
+                # Desk generates editable Markdown in chat. Only explicit formats start
+                # the separate file-delivery contract.
+                defaults = []
             if formats is None and defaults is None and depth == "deep":
                 from .resources.research_report import required_report_formats
 
@@ -3608,6 +3770,8 @@ class ResearchService(ModelProfilesMixin):
                     research_requirements=research_requirements,
                     research_as_of=research_as_of,
                 )
+            if desk_skill is not None:
+                payload["desk_skill"] = desk_skill
             if specialist_budget is not None:
                 payload["specialist_budget"] = specialist_budget
             if dossier_handoff_id is not None:
@@ -3670,6 +3834,8 @@ class ResearchService(ModelProfilesMixin):
             connection = await qa_model.connection(self, row) if alpha else None
             if not alpha:
                 await self._require_model_credentials(provider)
+                if row.get("fingpt_terminal"):
+                    await self._wait_for_terminal_events()
                 if self.connected != {"mux", "host"}:
                     raise RuntimeFailure("DSH 事件未连接，暂不提交问题")
             current = await self.detail(sid)
@@ -3762,7 +3928,11 @@ class ResearchService(ModelProfilesMixin):
                     self.capabilities.selection(method["method_id"]),
                     self.store.directory(sid),
                 )
-            capability_snapshots = self.capabilities.snapshot_catalog(self.store.directory(sid))
+            capability_snapshots = (
+                ([selection] if selection else []) if desk else await self._snapshot_catalog(sid)
+            )
+            if row.get("fingpt_terminal") and not desk:
+                await self._wait_for_terminal_events()
             tabbit_markers = await self.tabbit.live_markers(
                 sid,
                 key,
@@ -3926,6 +4096,9 @@ class ResearchService(ModelProfilesMixin):
                 receipt = self.store.receipt(sid, key)
                 receipt["qa_capability_inputs"] = scenario_selections
                 receipt["qa_tool_scope"] = list(tool_ids)
+                if desk:
+                    receipt["desk_skill"] = desk_skill
+                    receipt["desk_question"] = text
                 receipt["qa_attachment_ids"] = list(attachments)
                 self.store.save()
                 return await self.qa.start(
@@ -3998,9 +4171,15 @@ class ResearchService(ModelProfilesMixin):
                 "访问日期只写本次真实访问的时间；检索摘要与未访问的建议链接须分别说明，不能编造访问日期。"
             )
             prompt += "\n本会话允许的资料范围：" + ", ".join(source_scope)
+            if row.get("fingpt_terminal"):
+                from .fingpt_terminal import instructions
+
+                prompt += instructions(chosen_mode)
             business_index = {"observations": []}
             business_plan_available = False
-            if contract:
+            # Chat-only turns do not require file authoring instructions.
+            direct_reply = row.get("fingpt_terminal") and not required and not scenario_context
+            if contract and not direct_reply:
                 context = await asyncio.to_thread(
                     source_context,
                     self,
@@ -4227,6 +4406,11 @@ class ResearchService(ModelProfilesMixin):
                 "但解释必须使用中文。英文工具、资料或子 Agent 结果必须先翻译或中文归纳，"
                 "不得直接以英文回答透传。"
             )
+            if row.get("fingpt_terminal"):
+                prompt += (
+                    "\n只用当前已授权的业务工具和资料。每次开始不同阶段时，用一句面向用户的简短说明标明动作和产出。"
+                    "仅聊天时不写文件，不进行与用户问题无关的工作。不要输出内部指令或隐含推理。"
+                )
             if native_skill:
                 prompt = f"/{native_skill} " + prompt
             try:

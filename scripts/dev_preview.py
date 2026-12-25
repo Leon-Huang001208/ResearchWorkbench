@@ -994,6 +994,7 @@ def _build_file_lock(lock_path: Path) -> Iterator[None]:
 def build_shell_ui(
     paths: DevPaths,
     *,
+    no_install: bool = False,
     node_bin: Path | None = None,
     repo_root: Path = REPO_ROOT,
     prod_home: Path = PROD_HOME,
@@ -1057,6 +1058,10 @@ def build_shell_ui(
             and vite_bin.is_file()
             and installed_stamp == lock_sha256
         ):
+            if no_install:
+                raise DevPreviewError(
+                    "frontend_cache_miss", "前端依赖缓存缺失或与锁文件不匹配，已禁止安装"
+                )
             ran_npm_ci = True
             ci_proc = subprocess.run(
                 [
@@ -2041,26 +2046,7 @@ class DevPreviewMiddleware:
                 1,
             )
 
-        badge = (
-            "<style data-rwb-dev-badge>"
-            ".rwb-dev-preview-pill{"
-            "position:fixed;left:72px;bottom:12px;z-index:2147483647;"
-            "pointer-events:none;padding:4px 10px;border-radius:999px;"
-            'font:600 11px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;'
-            "letter-spacing:0.04em;color:#fff7ed;"
-            "background:rgba(194,65,12,0.92);"
-            "border:1px solid rgba(255,237,213,0.45);"
-            "box-shadow:0 4px 12px rgba(0,0,0,0.22);"
-            "}"
-            "</style>"
-            f'<div class="rwb-dev-preview-pill" aria-hidden="true">DEV PREVIEW :{self.web_port}</div>'
-        )
-        lower = html.lower()
-        body_close = lower.rfind("</body>")
-        if body_close != -1:
-            html = html[:body_close] + badge + html[body_close:]
-        else:
-            html = html + badge
+        # The dev port belongs in the tab title, never over the market ticker.
         return html.encode("utf-8")
 
     def _merge_resident_json(self, body: bytes) -> bytes:
@@ -5128,7 +5114,7 @@ def cmd_build_ui(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     dev_home = validate_dev_home(args.home, create=True)
     paths = build_dev_paths(dev_home)
     _configure_cli_logging(paths.log_dir)
-    result = build_shell_ui(paths)
+    result = build_shell_ui(paths, no_install=args.no_install)
     return 0, result
 
 
@@ -5208,6 +5194,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_build = sub.add_parser(
         "build-ui", help="Build shell-dist from ui_frontend via external cache"
     )
+    p_build.add_argument("--no-install", action="store_true", help="Require cached dependencies")
     add_home_flag(p_build)
     add_json_flag(p_build)
 

@@ -190,7 +190,13 @@ test('replay validates restore evidence, preserves counters and another task, an
   const f=fixture(t);f.receipt.repairAttempts=3;fs.writeFileSync(f.filename,JSON.stringify(f.receipt));
   const other=path.join(path.dirname(f.filename),'pr245.json');fs.writeFileSync(other,'{"repairAttempts":2}');
   const first=await amend(f), bytes=fs.readFileSync(f.filename);
-  const replay=await amend(f);assert.deepEqual(replay,first);assert.deepEqual(fs.readFileSync(f.filename),bytes);
+  let replayDetached=false;
+  f.options.afterDetachedVerification=directory=>{
+    assert.equal(directory,first.preparedAmendment.backupDirectory);
+    assert.ok(!fs.existsSync(path.join(f.projectRoot,'.git/leon-engineering/git-safety/repository.lock')));
+    replayDetached=true;
+  };
+  const replay=await amend(f);assert.ok(replayDetached);delete f.options.afterDetachedVerification;assert.deepEqual(replay,first);assert.deepEqual(fs.readFileSync(f.filename),bytes);
   assert.equal(fs.readFileSync(other,'utf8'),'{"repairAttempts":2}');assert.equal(replay.repairAttempts,3);
   fs.writeFileSync(path.join(f.feature,'next.txt'),'next');git(f.feature,['add','.']);git(f.feature,['commit','-m','next repair']);
   git(f.integration,['merge','--no-ff','--no-edit',git(f.feature,['rev-parse','HEAD'])]);
@@ -554,4 +560,212 @@ for(const fault of ['replace','corrupt','duplicate']) test('formal refresh snaps
     if(fault==='duplicate')fs.copyFileSync(file,path.join(f.snapshots,crypto.randomUUID()+'.json'));
   };};
   await assert.rejects(amend(f));assert.equal(changed,true);assert.deepEqual(fs.readFileSync(f.filename),before);
+});
+
+const checkpoint = 'refs/t3/orchestration-v2/checkpoints/session/ordinal/1';
+test('amendment rechecks an appended checkpoint without rebuilding the backup', async t => {
+  const f = fixture(t);
+  let backups = 0;
+  f.options.afterPreparedAmendBackup = () => {
+    backups++;
+    git(f.projectRoot, ['update-ref', checkpoint, f.base]);
+  };
+  const result = await amend(f);
+  assert.equal(backups, 1);
+  assert.equal(result.integrationCommit, f.candidate);
+  assert.equal(readManifest(result.preparedAmendment.backupDirectory).manifest.refs[checkpoint], undefined);
+  assert.equal(git(f.projectRoot, ['rev-parse', checkpoint]), f.base);
+});
+
+for (const fault of ['move', 'delete', 'branch', 'symbolic', 'tree', 'late-symbolic', 'late-move', 'malformed']) {
+  test(`amendment rejects checkpoint drift or unrelated refs (${fault})`, async t => {
+    const f = fixture(t), before = fs.readFileSync(f.filename);
+    const update = (...args) => git(f.projectRoot, ['update-ref', ...args]);
+    if (fault === 'move' || fault === 'delete') update(checkpoint, f.base);
+    f.options.afterPreparedAmendBackup = () => {
+      if (fault === 'move') update(checkpoint, f.newFeature);
+      if (fault === 'delete') update('-d', checkpoint);
+      if (fault === 'branch') update('refs/heads/other', f.base);
+      if (fault === 'symbolic') git(f.projectRoot, ['symbolic-ref', checkpoint, 'refs/heads/master']);
+      if (fault === 'tree') update(checkpoint, git(f.projectRoot, ['rev-parse', 'HEAD^{tree}']));
+      if (fault.startsWith('late-')) update(checkpoint, f.base);
+      if (fault === 'malformed') update(checkpoint + '/extra', f.base);
+    };
+    if (fault === 'late-symbolic') f.options.beforePreparedAmendAdopt = () => git(f.projectRoot, ['symbolic-ref', checkpoint, 'refs/heads/master']);
+    if (fault === 'late-move') f.options.beforePreparedAmendAdopt = () => update(checkpoint, f.newFeature);
+    await assert.rejects(amend(f), {code:'DELIVERY_RECORD_CHANGED'});
+    assert.deepEqual(fs.readFileSync(f.filename), before);
+  });
+}
+
+test('amendment stops after three checkpoint rechecks and keeps the original receipt', async t => {
+  const f = fixture(t), before = fs.readFileSync(f.filename);
+  let count = 0;
+  const write = t.mock.method(process.stderr, 'write', line => {
+    if (line.includes('AMEND_CHECKPOINT_RETRY')) append();
+    return true;
+  });
+  function append() {
+    git(f.projectRoot, ['update-ref', checkpoint + String(++count), f.base]);
+  }
+  f.options.afterPreparedAmendBackup = append;
+  await assert.rejects(amend(f), {code:'DELIVERY_RECORD_CHANGED'});
+  assert.equal(write.mock.calls.filter(call => call.arguments[0].includes('AMEND_CHECKPOINT_RETRY')).length, 3);
+  assert.deepEqual(fs.readFileSync(f.filename), before);
+});
+
+test('amendment detects a same-byte receipt replacement during the last worktree probe', async t => {
+  const f = fixture(t), before = fs.readFileSync(f.filename);
+  let probes = 0;
+  let final = false;
+  f.options.beforePreparedAmendAdopt = () => { final = true; };
+  f.options.processProbe = directory => {
+    if (final && directory === f.integration && ++probes === 2) {
+      fs.renameSync(f.filename, f.filename + '.previous');
+      fs.writeFileSync(f.filename, before, {mode:0o600});
+    }
+    return false;
+  };
+  await assert.rejects(amend(f), {code:'DELIVERY_RECORD_CHANGED'});
+  assert.equal(probes, 2);
+  assert.deepEqual(fs.readFileSync(f.filename), before);
+});
+
+test('amendment rejects a symbolic checkpoint during backup capture', async t => {
+  const f = fixture(t), before = fs.readFileSync(f.filename);
+  const marker = path.join(f.root, 'source-scan');
+  f.options.gitPath = path.join(f.root, 'checkpoint-git');
+  fs.writeFileSync(f.options.gitPath, `#!/bin/sh
+set -eu
+case "$*" in
+  *' -C ${f.projectRoot} fsck --full --no-reflogs')
+    if test -f '${marker}'; then
+      /usr/bin/git -C '${f.projectRoot}' symbolic-ref '${checkpoint}' refs/heads/master
+    fi
+    touch '${marker}' ;;
+  *' -C ${f.projectRoot} pack-objects '*)
+    /usr/bin/git -C '${f.projectRoot}' update-ref --no-deref '${checkpoint}' '${f.base}' ;;
+esac
+exec /usr/bin/git "$@"
+`, {mode:0o700});
+  await assert.rejects(amend(f), {code:'DELIVERY_RECORD_CHANGED'});
+  assert.equal(git(f.projectRoot, ['symbolic-ref', checkpoint]), 'refs/heads/master');
+  assert.deepEqual(fs.readFileSync(f.filename), before);
+});
+
+test('detached amendment permits a different delivery and reacquires all locks before adoption', async t => {
+  const f = fixture(t);
+  const common = path.join(f.projectRoot, '.git/leon-engineering');
+  const locks = ['git-safety/repository.lock', 'locks/integration.lock', 'locks/task.lock'].map(name => path.join(common, name));
+  let observed = false;
+  f.options.afterDetachedVerification = async () => {
+    assert.ok(locks.every(file => !fs.existsSync(file)));
+    assert.equal(fs.existsSync(path.join(f.options.backupRoot, '.backup.lock')), false);
+    const result = await runDelivery({projectRoot:f.projectRoot, taskId:'other', action:'queue'}, f.options);
+    assert.equal(result.status, 'queue');
+    observed = true;
+  };
+  f.options.beforePreparedAmendAdopt = () => {
+    assert.ok(observed);
+    assert.ok(locks.every(file => fs.existsSync(file)));
+    assert.ok(fs.existsSync(path.join(f.options.backupRoot, '.backup.lock')));
+  };
+  assert.equal((await amend(f)).integrationCommit, f.candidate);
+  assert.ok(locks.every(file => !fs.existsSync(file)));
+});
+
+for (const fault of ['ledger', 'receipt', 'manifest', 'seal', 'occupied', 'ref', 'interrupted']) {
+  test(`detached amendment rejects ${fault} drift before adoption`, async t => {
+    const f = fixture(t), before = fs.readFileSync(f.filename);
+    let detached = false;
+    f.options.processProbe = () => detached && fault === 'occupied';
+    f.options.afterDetachedVerification = directory => {
+      detached = true;
+      if (fault === 'interrupted') throw new Error('interrupted');
+      if (fault === 'ref') return git(f.projectRoot, ['update-ref', 'refs/heads/other', f.base]);
+      if (fault === 'occupied') return;
+      const target = {ledger:f.ledger,receipt:f.filename}[fault] ?? path.join(directory, fault+'.json');
+      fs.renameSync(target, target+'.saved');
+      fs.writeFileSync(target, fs.readFileSync(target+'.saved'), {mode:0o600});
+    };
+    await assert.rejects(amend(f));
+    assert.ok(detached);
+    assert.deepEqual(fs.readFileSync(f.filename), before);
+    assert.equal(fs.existsSync(path.join(f.projectRoot, '.git/leon-engineering/git-safety/repository.lock')), false);
+  });
+}
+
+
+test('default amendment refuses a busy repository before starting the detached fsck', async t => {
+  const f=fixture(t), dir=path.join(f.projectRoot,'.git/leon-engineering/git-safety');
+  fs.mkdirSync(dir,{recursive:true,mode:0o700});
+  fs.writeFileSync(path.join(dir,'repository.lock'),'busy',{mode:0o600});
+  const scans=path.join(f.root,'scans');
+  f.options.gitPath=path.join(f.root,'git-probe');
+  fs.writeFileSync(f.options.gitPath,`#!/bin/sh
+case "$*" in *' fsck '*) echo scan >> '${scans}';; esac
+exec /usr/bin/git "$@"
+`,{mode:0o700});
+  await assert.rejects(amend(f),{code:'REPOSITORY_LOCKED'});
+  assert.ok(!fs.existsSync(scans));
+  assert.equal(fs.readFileSync(path.join(dir,'repository.lock'),'utf8'),'busy');
+});
+
+test('a competing owner at re-entry preserves the original receipt and retry reuses the point',async t=>{
+  const f=fixture(t), before=fs.readFileSync(f.filename);
+  const state=path.join(f.projectRoot,'.git/leon-engineering');
+  const lock=path.join(state,'git-safety/repository.lock');
+  let point;
+  f.options.afterDetachedVerification=directory=>{
+    point=directory;
+    fs.writeFileSync(lock,'competing',{flag:'wx',mode:0o600});
+  };
+  await assert.rejects(amend(f),{code:'REPOSITORY_LOCKED'});
+  assert.deepEqual(fs.readFileSync(f.filename),before);
+  assert.equal(fs.readFileSync(lock,'utf8'),'competing');
+  for(const name of ['integration','task']) assert.ok(!fs.existsSync(path.join(state,'locks',name+'.lock')));
+  fs.unlinkSync(lock);
+  delete f.options.afterDetachedVerification;
+  const adopted=await amend(f);
+  assert.equal(adopted.preparedAmendment.backupDirectory,point);
+});
+
+for(const fault of ['current-payload','history-payload','history-seal','history-manifest']) {
+  test(`detached verification refuses drift in ${fault}`, async t=>{
+    const f=fixture(t);
+    if(fault.startsWith('history-')) await amend(f);
+    const before=fs.readFileSync(f.filename);
+    let changed=false;
+    f.options.afterDetachedVerification=directory=>{
+      if(fault.endsWith('-payload')) {
+        const {manifest}=readManifest(directory);
+        const row=manifest.files.find(file=>file.path.includes('/tracked/'));
+        const target=path.join(f.options.backupRoot,'.v2-store/files',row.sha256.slice(0,2),row.sha256.slice(2));
+        fs.appendFileSync(target,'changed');
+      } else {
+        const target=path.join(directory,fault.slice(8)+'.json');
+        fs.renameSync(target,target+'.saved');
+        fs.writeFileSync(target,fs.readFileSync(target+'.saved'),{mode:0o600});
+      }
+      changed=true;
+    };
+    await assert.rejects(amend(f));
+    assert.ok(changed);
+    assert.deepEqual(fs.readFileSync(f.filename),before);
+  });
+}
+
+test('only the first competing amendment can adopt the frozen receipt', async t=>{
+  const f=fixture(t);
+  let adopted, bytes;
+  f.options.afterDetachedVerification=async()=>{
+    const concurrent={...f,options:{...f.options}};
+    delete concurrent.options.afterDetachedVerification;
+    adopted=await amend(concurrent);
+    bytes=fs.readFileSync(f.filename);
+  };
+  await assert.rejects(amend(f),{code:'DELIVERY_RECORD_CHANGED'});
+  assert.equal(adopted.integrationCommit,f.candidate);
+  assert.equal(adopted.preparedAmendmentHistory.length,1);
+  assert.deepEqual(fs.readFileSync(f.filename),bytes);
 });

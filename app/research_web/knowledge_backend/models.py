@@ -157,6 +157,7 @@ class SecurityCandidates(StrictModel):
 
 
 class AttributionRead(StrictModel):
+    cited_hit_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     relation_at: str | None = Field(default=None, max_length=40)
 
     @field_validator("relation_at")
@@ -165,6 +166,17 @@ class AttributionRead(StrictModel):
         return SourceApproval.aware_time(value) if value is not None else None
 
     mode: Literal["attribution"]
+    session_id: str = Field(pattern=r"^[a-f0-9-]{36}$")
+    evidence_ids: list[str] = Field(min_length=1, max_length=8)
+
+    @field_validator("evidence_ids")
+    @classmethod
+    def distinct(cls, value):
+        return CurrentFreeze.receipt_ids(value)
+
+
+class ResearchReuse(StrictModel):
+    mode: Literal["reuse"]
     session_id: str = Field(pattern=r"^[a-f0-9-]{36}$")
     evidence_ids: list[str] = Field(min_length=1, max_length=8)
 

@@ -495,3 +495,94 @@ async def test_offline_registry_does_not_replay_cached_text_after_remote_revocat
     assert source["id"] == hit["source_id"] and source["sha256"] == hit["sha256"]
     assert "content" not in source and source["title"] != hit["title"]
     assert hit["snippet"] not in str(source)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", [{"version": 2}, {"path": "moved.pdf"}, {"kb_id": "kb2"}])
+async def test_same_bytes_do_not_upgrade_receipts(current, change):
+    service, upstream, sid = current
+    hit = (await service.current_query(models.CurrentQuery(session_id=sid, query="q")))["items"][0]
+    service.sync.rows[0].update(change)
+    result = await service.current_read(models.CurrentRead(session_id=sid, hit_id=hit["hit_id"]))
+    assert result["source_status"] == "superseded"
+    assert "source_superseded" in result["limitations"]
+    assert result["document_version"] == 1
+    frozen = await service.current_freeze(
+        models.CurrentFreeze(session_id=sid, hit_ids=[hit["hit_id"]])
+    )
+    assert frozen["excerpts"][0]["source_status"] == "superseded"
+    assert service.store.original(frozen["id"], hit["sha256"]) == upstream.original_bytes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("freeze", [False, True])
+async def test_recheck_publication_after_final_authorization(current, freeze):
+    service, upstream, sid = current
+    hit = (await service.current_query(models.CurrentQuery(session_id=sid, query="q")))["items"][0]
+    bases = upstream.knowledge_bases
+    calls = 0
+
+    async def replace_on_recheck():
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            service.sync.rows[0]["version"] += 1
+        return await bases()
+
+    upstream.knowledge_bases = replace_on_recheck
+    if freeze:
+        result = await service.current_freeze(
+            models.CurrentFreeze(session_id=sid, hit_ids=[hit["hit_id"]])
+        )
+        row = result["excerpts"][0]
+    else:
+        row = await service.current_read(models.CurrentRead(session_id=sid, hit_id=hit["hit_id"]))
+    assert row["source_status"] == "superseded"
+
+
+@pytest.mark.asyncio
+async def test_freeze_retains_both_versions_of_identical_file(current):
+    service, _, sid = current
+    query = models.CurrentQuery(session_id=sid, query="q")
+    first = (await service.current_query(query))["items"][0]
+    service.sync.rows[0]["version"] += 1
+    second = (await service.current_query(query))["items"][0]
+    frozen = await service.current_freeze(
+        models.CurrentFreeze(session_id=sid, hit_ids=[first["hit_id"], second["hit_id"]])
+    )
+    assert [d["document_version"] for d in frozen["documents"]] == [1, 2]
+    assert [e["document_version"] for e in frozen["excerpts"]] == [1, 2]
+    assert [e["source_status"] for e in frozen["excerpts"]] == ["superseded", "current"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["rename", "reparse", "unchanged"])
+async def test_freeze_distinguishes_publications_and_chunk_manifests(current, change):
+    service, upstream, sid = current
+    query = models.CurrentQuery(session_id=sid, query="q")
+    if change == "unchanged":
+        chunks = [dict(upstream.hit), dict(upstream.hit, chunk_id="c2", chunk_index=1)]
+
+        async def read_chunks(identifier):
+            return copy.deepcopy(chunks)
+
+        upstream.chunks = read_chunks
+    first = (await service.current_query(query))["items"][0]
+    if change == "rename":
+        service.sync.rows[0]["path"] = "renamed.pdf"
+    else:
+        upstream.hit["chunk_id"] = "c2"
+    second = (await service.current_query(query))["items"][0]
+    hits = [first["hit_id"], second["hit_id"]]
+    frozen = await service.current_freeze(models.CurrentFreeze(session_id=sid, hit_ids=hits))
+    documents = frozen["documents"]
+    assert len(documents) == (1 if change == "unchanged" else 2)
+    assert all("path" not in doc for doc in documents)
+    refs = {doc["document_ref"]: doc for doc in documents}
+    assert len(refs) == len(documents)
+    assert len(frozen["excerpts"]) == 2
+    for excerpt in frozen["excerpts"]:
+        receipt = service.store.read("receipts", excerpt["hit_id"])
+        assert refs[excerpt["document_ref"]]["chunks_sha256"] == receipt["chunks_sha256"]
+    assert len({item["document_ref"] for item in frozen["excerpts"]}) == len(documents)
+    assert service.store.original(frozen["id"], first["sha256"]) == upstream.original_bytes

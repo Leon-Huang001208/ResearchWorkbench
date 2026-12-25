@@ -115,18 +115,27 @@ class ProjectTasks:
             raise StoreError("会话所属项目已变化", "project_changed", 409)
         return session
 
-    def _attachment(self, row, item, remaining):
+    def _attachment_chain(self, row, item):
         from .research_web_sources import source_file_identifier
 
         sid, fid = item["session_id"], item["file_id"]
+        chain = []
         seen = set()
-        selected = None
         while True:
             if (sid, fid) in seen:
                 raise StoreError("引用来源循环", "reference_unavailable", 409)
             seen.add((sid, fid))
+            chain.append((sid, fid))
             source = self._project_session(row, sid)
             relative = source["files"].get(fid, "")
+            if not relative:
+                raise StoreError("引用来源无法确认", "reference_unavailable", 409)
+            if PurePosixPath(relative).parts[:2] == ("inputs", "datasets"):
+                raise StoreError(
+                    "数据集须通过来源鉴权入口读取",
+                    "dataset_file_requires_datahub_authorization",
+                    403,
+                )
             if PurePosixPath(relative).parts[:2] == ("inputs", "methods") or source_file_identifier(
                 source, relative
             ):
@@ -141,25 +150,13 @@ class ProjectTasks:
                 parts[:1] == ("outputs",) and receipt.get("research_contract")
             ):
                 raise StoreError("受控报告请通过报告交付流程处理", "controlled_report_denied", 403)
-            try:
-                stream, name = self.store.open_file(sid, fid)
-                with stream:
-                    data = stream.read(remaining + 1)
-            except OSError as exc:
-                raise StoreError("资料无法读取", "reference_unavailable", 409) from exc
-            if len(data) > remaining:
-                raise StoreError("所选资料合计超过 96 KiB", "context_too_large", 413)
-            if hashlib.sha256(data).hexdigest() != item["sha256"]:
-                raise StoreError("资料已变化，请重新选择", "reference_changed", 409)
-            if selected is None:
-                selected = (data, name)
             refs = source.get("file_references", {})
             if not isinstance(refs, dict):
                 raise StoreError("引用来源无法确认", "reference_unavailable", 409)
             if fid not in refs and not re.fullmatch(
                 r"inputs/reference-[0-9a-f]{32}\.[^/]+", relative
             ):
-                return selected
+                return chain
             ref = refs.get(fid)
             if (
                 not isinstance(ref, dict)
@@ -172,11 +169,48 @@ class ProjectTasks:
                 raise StoreError("引用来源无法确认", "reference_unavailable", 409)
             sid, fid = ref["source_session_id"], ref["source_file_id"]
 
-    def _context(self, row):
+    def _attachment(self, row, item, remaining):
+        selected = None
+        for sid, fid in self._attachment_chain(row, item):
+            try:
+                stream, name = self.store.open_file(sid, fid)
+                with stream:
+                    data = stream.read(remaining + 1)
+            except OSError as exc:
+                raise StoreError("资料无法读取", "reference_unavailable", 409) from exc
+            if len(data) > remaining:
+                raise StoreError("所选资料合计超过 96 KiB", "context_too_large", 413)
+            if hashlib.sha256(data).hexdigest() != item["sha256"]:
+                raise StoreError("资料已变化，请重新选择", "reference_changed", 409)
+            if selected is None:
+                selected = (data, name)
+        return selected
+
+    def _check_project(self, row):
         project = ClawProjects(self.research, row["mode"]).get(row["project_id"])
         if project["archived"]:
             raise StoreError("项目已归档", "project_archived", 409)
         self._project_session(row, row["session_id"])
+
+    def _check_access(self, row):
+        # Queue entries and receipts expose metadata only. Check every source
+        # without reopening files or treating a content edit as revocation.
+        self._check_project(row)
+        for item in row["files"]:
+            self._attachment_chain(row, item)
+
+    def can_disclose(self, row):
+        try:
+            self._check_access(row)
+        except StoreError as exc:
+            if not 400 <= exc.status < 500:
+                raise
+            log.debug("project_task_content_hidden", code=exc.code)
+            return False
+        return True
+
+    def _context(self, row):
+        self._check_project(row)
         remaining = 96 * 1024
         files = []
         for item in row["files"]:
@@ -198,6 +232,7 @@ class ProjectTasks:
             row = self.rows[key]
             if row["fingerprint"] != fingerprint:
                 raise StoreError("请求对应其他内容", "task_request_conflict", 409)
+            self._check_access(row)
             return row
         session = self.store.session(draft.session_id)
         row = {**draft.model_dump(), "id": key, "mode": session["mode"], "fingerprint": fingerprint}
@@ -228,21 +263,32 @@ class ProjectTasks:
         row = self._get(key)
         if row["status"] not in ("waiting", "claimed"):
             raise StoreError("任务已结束", "task_conflict", 409)
-        return self._save(row, "revoked", grant_id=None)
+        return self._save_decision(row, "revoked", grant_id=None)
+
+    def _save_decision(self, row, status, **changes):
+        visible = self.can_disclose(row)
+        saved = self._save(row, status, **changes)
+        if visible:
+            return saved
+        return {
+            "id": saved["id"],
+            "status": saved["status"],
+            "goal": "",
+            "as_of": "",
+            "deliverable": "",
+            "grant_id": None,
+            "files": [],
+        }
 
     def queue(self, grant):
-        return [
-            {"id": r["id"], "status": r["status"]}
-            for r in self.rows.values()
-            if grant
-            and r["grant_id"] == grant
-            and r["status"] in ("waiting", "claimed")
-            and all(
-                sid in self.store.data["sessions"]
-                and self.store.data["sessions"][sid].get("deleted_at") is None
-                for sid in [r["session_id"], *(f["session_id"] for f in r["files"])]
-            )
-        ]
+        items = []
+        for row in self.rows.values():
+            if not grant or row["grant_id"] != grant or row["status"] not in ("waiting", "claimed"):
+                continue
+            if not self.can_disclose(row):
+                continue
+            items.append({"id": row["id"], "status": row["status"]})
+        return items
 
     def claim(self, key, grant):
         row = self._owned(key, grant)
@@ -282,6 +328,7 @@ class ProjectTasks:
     def _receive(self, row, submission_id, result):
         key = row["id"]
         if row["status"] in ("received", "accepted", "rejected"):
+            self._check_access(row)
             if row["submission_id"] != submission_id or row["result"] != result:
                 raise StoreError("已收到其他成果", "submission_conflict", 409)
         elif row["status"] == "claimed":
@@ -299,9 +346,10 @@ class ProjectTasks:
         ):
             raise StoreError("成果版本或核验状态已变化", "review_conflict", 409)
         if row["status"] == body.decision:
+            self._check_access(row)
             return row
         if body.decision == "accepted":
             self._context(row)
-        else:
-            self.session(row["session_id"])
-        return self._save(row, body.decision)
+            return self._save(row, body.decision)
+        self.session(row["session_id"])
+        return self._save_decision(row, body.decision)

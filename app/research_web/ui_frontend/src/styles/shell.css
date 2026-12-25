@@ -123,6 +123,7 @@
 
 .rwb-dialog[data-size='sm'] { width: min(24rem, calc(100% - var(--space-6))); }
 .rwb-dialog[data-size='lg'] { width: min(44rem, calc(100% - var(--space-6))); }
+.rwb-dialog[data-size='xl'] { width: min(64rem, calc(100% - var(--space-6))); }
 
 .rwb-dialog::backdrop {
   background: color-mix(in srgb, var(--canvas) 22%, transparent);
@@ -359,7 +360,7 @@
   display: inline-flex;
   flex-shrink: 0;
   inline-size: var(--space-8);
-  block-size: 1.125rem;
+  block-size: calc(var(--space-4) + var(--space-0-5));
 }
 .rwb-toggle input {
   position: absolute;
@@ -3118,7 +3119,7 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
   flex-direction: row;
   padding-bottom: 0;
   background: color-mix(in srgb, var(--hover) 24%, var(--canvas));
-  border-inline-end: 1px solid var(--line);
+  border: 0;
 }
 
 #app .app-shell.rwb-single-sidebar-shell .navigation-column .primary-rail.rwb-icon-dock {
@@ -3130,6 +3131,7 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
   padding: 0;
   margin: 0;
   border: 0;
+  border-inline-end: 1px solid var(--line);
   background: transparent;
   display: flex;
   flex-direction: column;

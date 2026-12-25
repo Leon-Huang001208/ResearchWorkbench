@@ -13,6 +13,7 @@ export function resolveSettingsSection(route = {}, sources = [], account = null)
     return account ? 'account' : 'general';
   }
   const requested = sectionIds.has(route.settingsSection) ? route.settingsSection : 'general';
+  if (!account && settingsSections.some(item => item.id === requested && item.accountOnly)) return 'general';
   if (adminSectionIds.has(requested) && account?.role !== 'admin') return 'general';
   if (!route.legacySettingsConnection || !route.connectionId) return requested;
   const source = sources.find((item) => item?.id === route.connectionId);
@@ -35,7 +36,7 @@ export function settingsRefreshCatalogs(section) {
 }
 
 function renderSettingsNavigation(activeSection, account) {
-  return `<nav class="settings-navigation" aria-label="设置分类"><span class="settings-navigation-label">设置</span>${settingsSections.filter(section=>!section.adminOnly||account?.role==='admin').map((section) => `<a href="#/settings/${section.id}" class="settings-navigation-link ${section.id === activeSection ? 'active' : ''}" ${section.id === activeSection ? 'aria-current="page"' : ''}>${e(section.label)}</a>`).join('')}</nav>`;
+  return `<nav class="settings-navigation" aria-label="设置分类"><span class="settings-navigation-label">设置</span>${settingsSections.filter(section=>(!section.accountOnly||account)&&(!section.adminOnly||account?.role==='admin')).map((section) => `<a href="#/settings/${section.id}" class="settings-navigation-link ${section.id === activeSection ? 'active' : ''}" ${section.id === activeSection ? 'aria-current="page"' : ''}>${e(section.label)}</a>`).join('')}</nav>`;
 }
 
 function renderSettingsHeader(section) {
@@ -126,6 +127,7 @@ function renderSettingsBody(options) {
   if(options.section==='users')return '<div data-account-management-slot></div>';
   if(options.section==='hot')return options.hotHTML || '<p class="muted">热点设置读取中…</p>';
   const { section, runtime, tabbit, tabbitError = '', models, runtimeLabel, busy, modelFailures, connections, integrations, localIntegrations, localVerificationTarget, localCategory, officeConsentConfirmation, selectedConfiguration, migrationOpen, connectionDetailOpen, hash } = options;
+  if (section === 'system') return '<section class="settings-card"><p role="alert">管理中心暂时不可用，请刷新页面。</p></section>';
   if (section === 'model') return '<section data-model-profiles-root><p class="muted" role="status">正在读取模型连接…</p></section>';
   if (section === 'local') {
     const tabbitVisible = !localCategory || ['all', 'browsers'].includes(localCategory);

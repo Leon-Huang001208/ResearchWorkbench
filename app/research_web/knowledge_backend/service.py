@@ -7,8 +7,11 @@ import os
 import time
 from datetime import datetime
 from functools import wraps
+from typing import Annotated, Literal
 from uuid import uuid4
 from zoneinfo import ZoneInfo
+
+from pydantic import Field, StringConstraints
 
 from core.observability import get_logger
 from research_workbench_entrypoint.resident.admission import MaintenanceBusy, admission
@@ -19,6 +22,7 @@ from ..store import StoreError
 from .client import WeKnoraClient
 from .configuration import checked_origin
 from .current import CurrentResearch
+from .models import StrictModel
 from .storage import KnowledgeStore, canonical, digest, fail
 
 log = get_logger(__name__)
@@ -329,6 +333,46 @@ class KnowledgeService(CurrentResearch):
         return result
 
     @bounded
+    async def reuse(self, body):
+        from .models import AttributionRead
+
+        verified = await self._attribution(
+            AttributionRead(
+                mode="attribution", session_id=body.session_id, evidence_ids=body.evidence_ids
+            )
+        )
+        now = datetime.now(ZoneInfo("UTC"))
+        groups = {}
+        for item in verified["items"]:
+            group = groups.setdefault(
+                item["subject"],
+                {
+                    "subject": item["subject"],
+                    "subject_status": "unverified",
+                    "items": [],
+                    "candidate_indices": [],
+                    "challenge_indices": [],
+                },
+            )
+            index = len(group["items"])
+            if item["category"] in ("conclusion", "experience"):
+                group["candidate_indices"].append(index)
+                deadline = item.get("verify_by")
+                item["review_due"] = datetime.fromisoformat(deadline) <= now if deadline else None
+                item["conditions_missing"] = not (item.get("conditions") or "").strip()
+            if item["category"] == "counterevidence" or item["stance"] == "challenges":
+                group["challenge_indices"].append(index)
+            group["items"].append(item)
+        candidates = [group for group in groups.values() if group["candidate_indices"]]
+        log.info("knowledge_reuse_read", groups=len(candidates))
+        return {
+            "groups": candidates,
+            "checked_at": now.isoformat(),
+            "historical_eligible": verified["historical_eligible"],
+            "formal_report_status": verified["formal_report_status"],
+        }
+
+    @bounded
     async def current_freeze(self, body):
         return await self._current_freeze(body)
 
@@ -367,6 +411,66 @@ class KnowledgeService(CurrentResearch):
         if any(scope.get(key) != binding[key] for key in ("user_id", "workspace_id", "origin")):
             fail("knowledge_scope_identity_mismatch", 403)
         return scope
+
+    def _preserved_session(self, record, binding):
+        self._session(record["session_id"])
+        if not self.sync.status().get("enabled"):
+            fail("knowledge_sync_disabled", 409)
+        self._current_config(binding, record["documents"][0]["kb_id"])
+
+    @bounded
+    async def preserved(self, identifier: str, sha: str | None = None):
+        """Authorize the requested representation without changing the frozen record."""
+        async with self.lock:
+            client, binding = await self._authorized()
+            record = self.store.read("evidence", identifier)
+            documents = record["documents"]
+            if not documents or any(
+                record.get(key) != binding[key] for key in ("user_id", "workspace_id")
+            ):
+                fail("knowledge_evidence_identity_mismatch", 403)
+            current = record.get("purpose") == "current_research"
+            libraries = {row["kb_id"] for row in documents}
+            if current:
+                if record.get("origin") != binding["origin"] or len(libraries) != 1:
+                    fail("knowledge_evidence_identity_mismatch", 403)
+                self._preserved_session(record, binding)
+            elif record.get("scope_id"):
+                scope = self._scope(record["scope_id"], binding)
+                if any(row not in scope["documents"] for row in documents):
+                    fail("knowledge_document_outside_scope", 403)
+            else:
+                fail("knowledge_evidence_identity_mismatch", 403)
+
+            selected = [row for row in documents if sha is None or row["sha256"] == sha]
+            if not selected:
+                fail("knowledge_file_not_found", 404)
+            if not libraries <= {item["id"] for item in await client.knowledge_bases()}:
+                fail("knowledge_library_access_revoked", 403)
+            for row in selected:
+                doc_id = row["document_id"]
+                meta = await client.document(doc_id)
+                if meta["kb_id"] != row["kb_id"]:
+                    fail("knowledge_library_access_revoked", 403)
+                self._ready(meta)
+                if sha is None:
+                    if chunk_fingerprint(await client.chunks(doc_id)) != row["chunks_sha256"]:
+                        fail("knowledge_chunks_changed")
+                elif digest(await client.original(doc_id)) != sha:
+                    fail("knowledge_original_changed")
+
+            if not libraries <= {item["id"] for item in await client.knowledge_bases()}:
+                fail("knowledge_library_access_revoked", 403)
+            await self._still_authorized(binding)
+            if current:
+                self._preserved_session(record, binding)
+            log.info("knowledge_preserved_authorized", download=sha is not None)
+            if sha is None:
+                return {key: value for key, value in record.items() if key != "attributions"}
+            raw = self.store.original(identifier, sha)
+            if digest(raw) != sha:
+                fail("knowledge_evidence_integrity")
+            return raw
 
     @bounded
     async def research_scope(self, identifier, as_of=None):
@@ -553,3 +657,139 @@ class KnowledgeService(CurrentResearch):
                 },
                 files,
             )
+
+
+StableId = Annotated[str, StringConstraints(min_length=1, max_length=512, pattern=r"^\S+$")]
+
+
+class TeamEvidenceSource(StrictModel):
+    kb_id: StableId
+    document_id: StableId
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    chunks_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class TeamEvidence(StrictModel):
+    visibility: Literal["team"]
+    kind: Literal["knowledge_evidence"]
+    team_id: StableId
+    project_id: StableId
+    object_id: StableId
+    version: StableId
+    author_id: StableId
+    owner_id: StableId | None
+    sources: list[TeamEvidenceSource] = Field(min_length=1)
+
+
+class TeamEvidenceIndex(StrictModel):
+    actor_id: StableId
+    team_id: StableId
+    project_id: StableId
+    origin: StableId
+    workspace_id: StableId
+    user_id: StableId
+    items: list[TeamEvidence]
+
+
+class KnowledgeTeamItems:
+    """Read only server-published project references with the current actor's client."""
+
+    def __init__(self, service: KnowledgeService, index=None):
+        self.service = service
+        self.index = index
+
+    def _snapshot(self, request, binding):
+        if self.index is None:
+            fail("knowledge_team_index_unavailable", 503)
+        try:
+            raw = self.index(**request)
+            # Validate a fresh copy, never retain a live reference through network reads.
+            snapshot = TeamEvidenceIndex.model_validate(raw) if isinstance(raw, dict) else None
+        except Exception:  # noqa: BLE001 - redact provider errors.
+            snapshot = None
+        if snapshot is None:
+            fail("knowledge_team_index_unavailable", 503)
+        expected = {**request, **{k: binding[k] for k in ("origin", "user_id", "workspace_id")}}
+        if any(getattr(snapshot, k) != v for k, v in expected.items()):
+            fail("knowledge_team_identity_mismatch", 403)
+        if any(
+            (item.team_id, item.project_id) != (snapshot.team_id, snapshot.project_id)
+            for item in snapshot.items
+        ):
+            fail("knowledge_team_index_mismatch", 403)
+        return snapshot.model_copy(deep=True)
+
+    async def _visible(self, client, item, libraries, *, recheck):
+        for source in item.sources:
+            if source.kb_id not in libraries:
+                return False
+            try:
+                meta = await client.document(source.document_id)
+                if meta["kb_id"] != source.kb_id or meta["id"] != source.document_id:
+                    return False
+                self.service._ready(meta)
+                if recheck:
+                    chunks = await client.chunks(source.document_id)
+                    if chunk_fingerprint(chunks) != source.chunks_sha256:
+                        return False
+                    if digest(await client.original(source.document_id)) != source.sha256:
+                        return False
+                    meta = await client.document(source.document_id)
+                    if meta["kb_id"] != source.kb_id or meta["id"] != source.document_id:
+                        return False
+                    self.service._ready(meta)
+                else:
+                    await self.service._verify_document(client, source.model_dump())
+            except StoreError as exc:
+                if exc.status in (403, 404) or exc.code in {
+                    "knowledge_document_not_ready",
+                    "knowledge_original_changed",
+                    "knowledge_chunks_changed",
+                }:
+                    return False
+                raise
+        return True
+
+    @bounded
+    async def list_team_items(self, *, actor_id, team_id, project_id):
+        request = {"actor_id": actor_id, "team_id": team_id, "project_id": project_id}
+        if not all(isinstance(v, str) and v.strip() for v in request.values()):
+            fail("knowledge_team_identity_mismatch", 403)
+        async with self.service.lock:
+            client, binding = await self.service._authorized()
+            snapshot = self._snapshot(request, binding)
+            libraries = {row["id"] for row in await client.knowledge_bases()}
+            candidates = [
+                item
+                for item in snapshot.items
+                if await self._visible(client, item, libraries, recheck=False)
+            ]
+            # A later download can revoke an earlier document in the same list.
+            await self.service._still_authorized(binding)
+            if self._snapshot(request, binding) != snapshot:
+                fail("knowledge_team_index_changed", 409)
+            libraries = {row["id"] for row in await client.knowledge_bases()}
+            visible = [
+                item
+                for item in candidates
+                if await self._visible(client, item, libraries, recheck=True)
+            ]
+            libraries = {row["id"] for row in await client.knowledge_bases()}
+            await self.service._still_authorized(binding)
+            if self._snapshot(request, binding) != snapshot:
+                fail("knowledge_team_index_changed", 409)
+            return [
+                item.model_dump(
+                    include={
+                        "kind",
+                        "team_id",
+                        "project_id",
+                        "object_id",
+                        "version",
+                        "author_id",
+                        "owner_id",
+                    }
+                )
+                for item in visible
+                if all(source.kb_id in libraries for source in item.sources)
+            ]

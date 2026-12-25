@@ -1,0 +1,757 @@
+"""FastAPI routes for FinGPT M1+M2 external harness runtime (`/api/research/fingpt-harness/*`)."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from datetime import date
+from typing import Annotated, Literal
+from urllib.parse import quote
+
+from fastapi import APIRouter, Path, Query, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from core.observability import get_logger
+
+from ..store import StoreError
+from .events import HarnessRuntimeError
+from .orchestrator import FinGPTHarnessOrchestrator, require_external_harness_access
+from .workspace import MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_FILES
+
+log = get_logger(__name__)
+
+
+class CreateHarnessSessionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str | None = Field(default=None, max_length=120)
+    harness_id: str = Field(..., min_length=1, max_length=120)
+    model: str | None = Field(default=None, max_length=160)
+    reasoning_effort: str | None = Field(default=None, max_length=32)
+    mode: Literal["quick", "deep", "agent"] = "quick"
+    as_of: date | None = None
+
+
+class SwitchSessionHarnessRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    harness_id: str = Field(..., min_length=1, max_length=120)
+    model: str | None = Field(default=None, max_length=160)
+    reasoning_effort: str | None = Field(default=None, max_length=32)
+    mode: Literal["quick", "deep", "agent"] | None = None
+
+
+class StartTurnRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    prompt: str = Field(..., min_length=1, max_length=100000)
+    harness_id: str | None = Field(default=None, max_length=120)
+    model: str | None = Field(default=None, max_length=160)
+    reasoning_effort: str | None = Field(default=None, max_length=32)
+    mode: Literal["quick", "deep", "agent"] | None = None
+    as_of: date | None = None
+    attachments: list[str] = Field(default_factory=list, max_length=20)
+    include_work_notes: bool = False
+    work_notes: str | None = Field(default=None, max_length=20000)
+
+
+class SteerTurnRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    instruction: str = Field(..., min_length=1, max_length=4000)
+    mode: Literal["quick", "deep", "agent"] | None = None
+    harness_id: str | None = Field(default=None, max_length=120)
+    model: str | None = Field(default=None, max_length=160)
+    reasoning_effort: str | None = Field(default=None, max_length=32)
+    as_of: date | None = None
+    selected_input_files: list[str] | None = Field(default=None, max_length=50)
+
+
+class ToggleInputRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    included_in_turn: bool
+
+
+class AddLibraryReferenceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    source_type: Literal["knowledge", "report"]
+    source_id: str = Field(..., min_length=1, max_length=256)
+    version: str | None = Field(default=None, max_length=128)
+    title: str | None = Field(default=None, max_length=240)
+
+
+class UpdateNotesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: str | None = Field(default=None, max_length=200000)
+    inject_to_context: bool | None = None
+
+
+class AppendNoteExcerptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(..., min_length=1, max_length=20000)
+    source_label: str | None = Field(default=None, max_length=240)
+    source_id: str | None = Field(default=None, max_length=64)
+
+
+class FolderNameRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(..., min_length=1, max_length=80)
+
+
+class UpdateOrganizationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    pinned: bool | None = None
+    archived: bool | None = None
+    folder_id: str | None = Field(default=None, max_length=80)
+
+
+def _error_response(exc: StoreError) -> JSONResponse:
+    return JSONResponse(
+        {"error": {"code": exc.code, "message": str(exc)}},
+        status_code=exc.status,
+    )
+
+
+def _default_orchestrator_resolver(request: Request) -> FinGPTHarnessOrchestrator:
+    research = getattr(request.app.state, "research", None)
+    if research is None:
+        raise HarnessRuntimeError("研究服务尚未初始化", "service_unavailable", 503)
+    orch = getattr(research, "fingpt_harness", None)
+    if orch is None:
+        orch = FinGPTHarnessOrchestrator(
+            research.store,
+            harness_registry=getattr(research, "harness_registry", None),
+            research_service=research,
+            service_only=bool(getattr(research, "service_only", False)),
+        )
+        research.fingpt_harness = orch
+    elif getattr(orch, "_research_service", None) is None:
+        orch._research_service = research
+    return orch
+
+
+def create_router(
+    orchestrator_resolver: Callable[[Request], FinGPTHarnessOrchestrator] | None = None,
+) -> APIRouter:
+    api = APIRouter(tags=["fingpt-harness"])
+    resolve_orch = orchestrator_resolver or _default_orchestrator_resolver
+
+    def _guard_and_orchestrator(request: Request) -> FinGPTHarnessOrchestrator:
+        research = getattr(request.app.state, "research", None)
+        require_external_harness_access(service_only=bool(getattr(research, "service_only", False)))
+        return resolve_orch(request)
+
+    # ---- Folders & History Search (MUST precede `/sessions/{sid}`) ----
+
+    @api.get("/api/research/fingpt-harness/folders")
+    async def list_folders(request: Request):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return {"items": orch.get_history_store().list_folders()}
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.post("/api/research/fingpt-harness/folders", status_code=201)
+    async def create_folder(body: FolderNameRequest, request: Request):
+        try:
+            orch = _guard_and_orchestrator(request)
+            history = orch.get_history_store()
+            item = history.create_folder(body.name)
+            return JSONResponse({"item": item, "items": history.list_folders()}, status_code=201)
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.patch("/api/research/fingpt-harness/folders/{fid}")
+    async def rename_folder(
+        fid: Annotated[str, Path(description="专题文件夹 ID")],
+        body: FolderNameRequest,
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            history = orch.get_history_store()
+            item = history.rename_folder(fid, body.name)
+            return {"item": item, "items": history.list_folders()}
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.delete("/api/research/fingpt-harness/folders/{fid}")
+    async def delete_folder(
+        fid: Annotated[str, Path(description="要删除的专题文件夹 ID（仅解绑会话，不删除会话）")],
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            history = orch.get_history_store()
+            result = history.delete_folder(fid)
+            return {
+                "deleted": result["deleted"],
+                "unbound_session_ids": result.get("unbound_session_ids", []),
+                "items": history.list_folders(),
+            }
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.get("/api/research/fingpt-harness/library/knowledge")
+    async def search_knowledge_library(
+        request: Request,
+        q: str = Query(default="", max_length=200, description="知识库检索关键词"),
+        limit: int = Query(default=20, ge=1, le=50, description="返回最大文档条数"),
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            research = getattr(request.app.state, "research", None)
+            picker = orch.get_library_picker(research_service=research)
+            return await picker.search_knowledge(q, limit=limit)
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.get("/api/research/fingpt-harness/library/reports")
+    async def search_report_library_route(
+        request: Request,
+        q: str = Query(default="", max_length=200, description="研报与报告库检索关键词"),
+        limit: int = Query(default=20, ge=1, le=50, description="返回最大研报条数"),
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            research = getattr(request.app.state, "research", None)
+            picker = orch.get_library_picker(research_service=research)
+            return picker.search_reports(q, limit=limit, request=request)
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.get("/api/research/fingpt-harness/sessions")
+    async def list_sessions(request: Request):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return {"items": orch.list_sessions()}
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.post("/api/research/fingpt-harness/sessions", status_code=201)
+    async def create_session(body: CreateHarnessSessionRequest, request: Request):
+        try:
+            orch = _guard_and_orchestrator(request)
+            detail = orch.create_session(
+                harness_id=body.harness_id,
+                model=body.model,
+                reasoning_effort=body.reasoning_effort,
+                mode=body.mode,
+                title=body.title,
+                as_of=body.as_of.isoformat() if body.as_of else None,
+            )
+            return JSONResponse(detail, status_code=201)
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.get("/api/research/fingpt-harness/sessions/search")
+    async def search_sessions(
+        request: Request,
+        q: str = Query(
+            default="",
+            max_length=200,
+            description="全文检索关键词（匹配标题、对话正文、来源/标的与附件名）",
+        ),
+        status: Literal["active", "running", "archived", "all"] = Query(
+            default="active",
+            description="会话状态筛选：active / running / archived / all",
+        ),
+        mode: Literal["all", "quick", "deep", "agent"] = Query(
+            default="all",
+            description="研究模式筛选：all / quick / deep / agent",
+        ),
+        folder_id: str | None = Query(
+            default=None,
+            max_length=80,
+            description="按专题文件夹 ID 过滤会话",
+        ),
+        limit: int = Query(default=50, ge=1, le=200, description="返回最大会话条数"),
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return orch.get_history_store().search_sessions(
+                q,
+                status=status,
+                mode=mode,
+                folder_id=folder_id,
+                limit=limit,
+            )
+        except StoreError as exc:
+            return _error_response(exc)
+
+    # ---- Per-Session Endpoints ----
+
+    @api.get("/api/research/fingpt-harness/sessions/{sid}")
+    async def get_session(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return orch.detail(sid)
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.patch("/api/research/fingpt-harness/sessions/{sid}/organization")
+    async def update_session_organization(
+        sid: Annotated[str, Path(description="研究会话 ID")],
+        body: UpdateOrganizationRequest,
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            history = orch.get_history_store()
+            fields_set = body.model_fields_set
+            folder_specified = "folder_id" in fields_set
+            clear_folder = folder_specified and (body.folder_id is None or body.folder_id == "")
+            kwargs: dict[str, object] = {
+                "title": body.title if "title" in fields_set else None,
+                "pinned": body.pinned if "pinned" in fields_set else None,
+                "archived": body.archived if "archived" in fields_set else None,
+                "clear_folder": clear_folder,
+            }
+            if folder_specified and not clear_folder:
+                kwargs["folder_id"] = body.folder_id
+            return history.update_organization(sid, **kwargs)
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.put("/api/research/fingpt-harness/sessions/{sid}/harness")
+    async def switch_session_harness(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        body: SwitchSessionHarnessRequest,
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return orch.switch_harness(
+                sid,
+                harness_id=body.harness_id,
+                model=body.model,
+                reasoning_effort=body.reasoning_effort,
+                mode=body.mode,
+            )
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.post("/api/research/fingpt-harness/sessions/{sid}/turns", status_code=202)
+    async def start_turn(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        body: StartTurnRequest,
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            result = await orch.start_turn(
+                sid,
+                prompt=body.prompt,
+                harness_id=body.harness_id,
+                model=body.model,
+                reasoning_effort=body.reasoning_effort,
+                mode=body.mode,
+                as_of=body.as_of.isoformat() if body.as_of else None,
+                include_work_notes=body.include_work_notes,
+                work_notes=body.work_notes,
+            )
+            return JSONResponse(result, status_code=202)
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.post("/api/research/fingpt-harness/sessions/{sid}/stop")
+    async def stop_turn(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return await orch.stop_turn(sid)
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.post("/api/research/fingpt-harness/sessions/{sid}/steer")
+    async def steer_turn(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        body: SteerTurnRequest,
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            new_turn_id, start_after_seq = await orch.steer_turn(
+                sid,
+                instruction=body.instruction,
+                mode=body.mode,
+                harness_id=body.harness_id,
+                model=body.model,
+                reasoning_effort=body.reasoning_effort,
+                as_of=body.as_of.isoformat() if body.as_of else None,
+                selected_input_files=body.selected_input_files,
+            )
+        except StoreError as exc:
+            return _error_response(exc)
+
+        async def steer_stream():
+            try:
+                async for event_name, payload in orch.stream_session_events(
+                    sid,
+                    after_seq=start_after_seq,
+                    turn_id=new_turn_id,
+                    is_disconnected=request.is_disconnected,
+                ):
+                    if event_name == "heartbeat":
+                        yield ": heartbeat\n\n"
+                    else:
+                        seq = payload.get("seq") if isinstance(payload, dict) else None
+                        encoded = json.dumps(payload, ensure_ascii=False)
+                        prefix = f"id: {seq}\n" if seq is not None else ""
+                        yield f"{prefix}event: {event_name}\ndata: {encoded}\n\n"
+            except StoreError as exc:
+                log.warning("fingpt_harness_steer_sse_error", session_id=sid, code=exc.code)
+                err_json = json.dumps(
+                    {"code": exc.code, "message": str(exc)},
+                    ensure_ascii=False,
+                )
+                yield f"event: error\ndata: {err_json}\n\n"
+
+        return StreamingResponse(
+            steer_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @api.get("/api/research/fingpt-harness/sessions/{sid}/stream")
+    async def stream_session_resumable(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        request: Request,
+        after_seq: Annotated[
+            int,
+            Query(
+                ge=0,
+                description="断点续传起始事件序号（仅回放 seq 大于该值的缓冲事件并接续实时流）",
+            ),
+        ] = 0,
+        turn_id: Annotated[
+            str | None,
+            Query(
+                max_length=120,
+                description="可选，仅回放与订阅指定研究轮次的事件流",
+            ),
+        ] = None,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            orch.detail(sid)
+        except StoreError as exc:
+            return _error_response(exc)
+
+        async def resumable_stream():
+            try:
+                async for event_name, payload in orch.stream_session_events(
+                    sid,
+                    after_seq=after_seq,
+                    turn_id=turn_id,
+                    is_disconnected=request.is_disconnected,
+                ):
+                    if event_name == "heartbeat":
+                        yield ": heartbeat\n\n"
+                    else:
+                        seq = payload.get("seq") if isinstance(payload, dict) else None
+                        encoded = json.dumps(payload, ensure_ascii=False)
+                        prefix = f"id: {seq}\n" if seq is not None else ""
+                        yield f"{prefix}event: {event_name}\ndata: {encoded}\n\n"
+            except StoreError as exc:
+                log.warning("fingpt_harness_resumable_sse_error", session_id=sid, code=exc.code)
+                err_json = json.dumps(
+                    {"code": exc.code, "message": str(exc)},
+                    ensure_ascii=False,
+                )
+                yield f"event: error\ndata: {err_json}\n\n"
+
+        return StreamingResponse(
+            resumable_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @api.get("/api/research/fingpt-harness/sessions/{sid}/events")
+    async def stream_events(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            orch.detail(sid)
+        except StoreError as exc:
+            return _error_response(exc)
+
+        async def event_stream():
+            try:
+                async for event_name, payload in orch.subscribe_events(
+                    sid,
+                    is_disconnected=request.is_disconnected,
+                ):
+                    if event_name == "heartbeat":
+                        yield ": heartbeat\n\n"
+                    else:
+                        seq = payload.get("seq") if isinstance(payload, dict) else None
+                        encoded = json.dumps(payload, ensure_ascii=False)
+                        prefix = f"id: {seq}\n" if seq is not None else ""
+                        yield f"{prefix}event: {event_name}\ndata: {encoded}\n\n"
+            except StoreError as exc:
+                log.warning("fingpt_harness_sse_error", session_id=sid, code=exc.code)
+                err_json = json.dumps(
+                    {"code": exc.code, "message": str(exc)},
+                    ensure_ascii=False,
+                )
+                yield f"event: error\ndata: {err_json}\n\n"
+
+        return StreamingResponse(
+            event_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    # ---- Attachments, Library References & Structured File Preview ----
+
+    @api.post("/api/research/fingpt-harness/sessions/{sid}/uploads", status_code=201)
+    async def upload_session_files(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        files: list[UploadFile],
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            if not files:
+                raise HarnessRuntimeError("请至少选择一个上传文件", "empty_upload", 422)
+            if len(files) > MAX_UPLOAD_FILES:
+                raise HarnessRuntimeError(
+                    f"单次最多上传 {MAX_UPLOAD_FILES} 个文件", "upload_count_limit", 422
+                )
+            payloads: list[tuple[str, bytes]] = []
+            for upload in files:
+                try:
+                    chunks: list[bytes] = []
+                    total = 0
+                    while chunk := await upload.read(1024 * 1024):
+                        total += len(chunk)
+                        if total > MAX_UPLOAD_FILE_BYTES:
+                            raise HarnessRuntimeError(
+                                "单文件大小超过 30 MB 上限", "upload_too_large", 413
+                            )
+                        chunks.append(chunk)
+                    payloads.append((upload.filename or "upload.bin", b"".join(chunks)))
+                finally:
+                    await upload.close()
+            result = orch.upload_files(sid, payloads)
+            return JSONResponse(result, status_code=201)
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.patch("/api/research/fingpt-harness/sessions/{sid}/inputs/{rel_path:path}")
+    async def toggle_input_inclusion(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        rel_path: Annotated[
+            str, Path(description="会话输入材料相对路径（uploads/ 或 references/）")
+        ],
+        body: ToggleInputRequest,
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return orch.set_input_included(sid, rel_path, body.included_in_turn)
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.delete("/api/research/fingpt-harness/sessions/{sid}/inputs/{rel_path:path}")
+    async def delete_input_file(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        rel_path: Annotated[str, Path(description="要移除的会话输入材料相对路径")],
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return orch.remove_input(sid, rel_path)
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.post("/api/research/fingpt-harness/sessions/{sid}/references", status_code=201)
+    async def add_library_reference(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        body: AddLibraryReferenceRequest,
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            research = getattr(request.app.state, "research", None)
+            result = await orch.add_library_reference(
+                sid,
+                source_type=body.source_type,
+                source_id=body.source_id,
+                version=body.version,
+                title=body.title,
+                request=request,
+                research_service=research,
+            )
+            return JSONResponse(result, status_code=201)
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.get("/api/research/fingpt-harness/sessions/{sid}/files")
+    async def list_files(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return {"items": orch.list_workspace_files(sid)}
+        except StoreError as exc:
+            return _error_response(exc)
+
+    # IMPORTANT: `/preview` route MUST precede the catch-all `/files/{rel_path:path}` route!
+    @api.get("/api/research/fingpt-harness/sessions/{sid}/files/{rel_path:path}/preview")
+    async def preview_file_structured(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        rel_path: Annotated[str, Path(description="会话工作区内的相对文件路径")],
+        request: Request,
+        sheet: str | None = Query(
+            default=None,
+            max_length=120,
+            description="Excel 工作簿的指定工作表名（可选，默认首表）",
+        ),
+        max_rows: int = Query(
+            default=200,
+            ge=1,
+            le=500,
+            description="CSV/Excel 表格预览返回的最大数据行数",
+        ),
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return orch.structured_preview(sid, rel_path, sheet=sheet, max_rows=max_rows)
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.get("/api/research/fingpt-harness/sessions/{sid}/files/{rel_path:path}")
+    async def get_file(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        rel_path: Annotated[str, Path(description="会话工作区内的相对文件路径")],
+        request: Request,
+        download: int = Query(
+            default=0,
+            ge=0,
+            le=1,
+            description="设为 1 时以附件形式下载文件，0 为在线预览",
+        ),
+        meta: int = Query(
+            default=0,
+            ge=0,
+            le=1,
+            description="设为 1 且 download=0 时返回文件预览元数据 JSON",
+        ),
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            if meta == 1 and download == 0:
+                return orch.read_workspace_file_preview(sid, rel_path)
+            target = orch.resolve_workspace_file(sid, rel_path)
+            if download == 1:
+                return FileResponse(
+                    target,
+                    filename=target.name,
+                    content_disposition_type="attachment",
+                )
+            return FileResponse(target, content_disposition_type="inline")
+        except StoreError as exc:
+            return _error_response(exc)
+
+    # ---- Dual Work Notes Endpoints ----
+
+    @api.get("/api/research/fingpt-harness/sessions/{sid}/notes")
+    async def get_session_notes(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return orch.get_notes(sid)
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.put("/api/research/fingpt-harness/sessions/{sid}/notes")
+    async def put_session_notes(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        body: UpdateNotesRequest,
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return orch.update_notes(
+                sid,
+                content=body.content,
+                inject_to_context=body.inject_to_context,
+            )
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.post("/api/research/fingpt-harness/sessions/{sid}/notes/excerpt")
+    async def post_note_excerpt(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        body: AppendNoteExcerptRequest,
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            return orch.append_note_excerpt(
+                sid,
+                text=body.text,
+                source_label=body.source_label,
+                source_id=body.source_id,
+            )
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.get("/api/research/fingpt-harness/sessions/{sid}/notes/export")
+    async def export_session_notes(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        request: Request,
+        format: Literal["md", "docx"] = Query(
+            default="md",
+            description="个人研究笔记导出格式：md 或 docx",
+        ),
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            data, media_type, filename = orch.export_notes(sid, fmt=format)
+            encoded = quote(filename)
+            return Response(
+                content=data,
+                media_type=media_type,
+                headers={
+                    "Content-Disposition": (
+                        f"attachment; filename=\"notes.{format}\"; filename*=UTF-8''{encoded}"
+                    )
+                },
+            )
+        except StoreError as exc:
+            return _error_response(exc)
+
+    return api
+
+
+router = create_router()

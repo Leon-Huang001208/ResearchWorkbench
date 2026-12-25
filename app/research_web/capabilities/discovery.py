@@ -3,6 +3,7 @@
 import importlib.metadata
 
 from packaging.requirements import InvalidRequirement, Requirement
+from packaging.utils import InvalidName, canonicalize_name
 
 from core.observability import get_logger
 
@@ -48,13 +49,9 @@ def _visible(service, item):
     )
 
 
-def _dependencies(service, item, tools, data):
-    meta = item["metadata"]
-    scope = service.capabilities.data_readiness(item["id"], data)
-    missing = list(scope["missing"])
-    for tool in meta.get("required_tools", []):
-        if tool not in tools:
-            missing.append({"code": "tool_missing", "tool": tool})
+def package_failures(meta):
+    """Check the declared packages against the current interpreter without importing them."""
+    missing = []
     for spec in meta.get("dependencies", []):
         try:
             req = Requirement(spec)
@@ -67,6 +64,16 @@ def _dependencies(service, item, tools, data):
             missing.append({"code": "dependency_missing", "dependency": spec})
         except (InvalidRequirement, TypeError, ValueError):
             missing.append({"code": "dependency_invalid"})
+    return missing
+
+
+def _dependencies(service, item, tools, data):
+    meta = item["metadata"]
+    scope = service.capabilities.data_readiness(item["id"], data)
+    missing = list(scope["missing"])
+    for tool in meta.get("required_tools", []):
+        if tool not in tools:
+            missing.append({"code": "tool_missing", "tool": tool})
     binding = item.get("runtime_binding", {})
     if binding.get("status") == "blocked":
         missing.append({"code": binding["code"]})
@@ -125,7 +132,25 @@ def public_skill(item):
     )
 
 
+def _requires_package(specs, value):
+    try:
+        name = canonicalize_name(value, validate=True)
+    except InvalidName:
+        return False
+    if not isinstance(specs, list):
+        return False
+    for spec in specs:
+        try:
+            if canonicalize_name(Requirement(spec).name) == name:
+                return True
+        except (InvalidRequirement, TypeError):
+            log.warning("skill_discovery_invalid_dependency")
+    return False
+
+
 def matches(item, query):
+    meta = item.get("metadata") or {}
+    data = meta.get("data_requirements", [])
     labels = item.get("facets", {})
     text = " ".join(
         [str(item.get(k) or "") for k in ("id", "name", "description", "institute_group")]
@@ -133,7 +158,35 @@ def matches(item, query):
     ).casefold()
     for token in query.casefold().split():
         key, sep, value = token.partition(":")
-        if sep and key in labels:
+        if sep and key in ("data", "dataset"):
+            field = "capability" if key == "data" else "dataset"
+            if not value or not isinstance(data, list):
+                return False
+            data = [
+                row
+                for row in data
+                if isinstance(row, dict)
+                and isinstance(row.get(field), str)
+                and row[field].casefold() == value
+            ]
+            if not data:
+                return False
+        elif sep and key == "tool":
+            tools = meta.get("required_tools")
+            if (
+                not value
+                or not isinstance(tools, list)
+                or not any(isinstance(tool, str) and tool.casefold() == value for tool in tools)
+            ):
+                return False
+        elif sep and key == "package":
+            if not _requires_package(meta.get("dependencies", []), value):
+                return False
+        elif sep and key == "readiness":
+            readiness = item.get("readiness", {"status": "unverified"})
+            if not value or not isinstance(readiness, dict) or readiness.get("status") != value:
+                return False
+        elif sep and key in labels:
             if not value or not any(value in label.casefold() for label in labels[key]):
                 return False
         elif token not in text:
