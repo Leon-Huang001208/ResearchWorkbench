@@ -79,19 +79,13 @@ def _slugify_branch_token(raw: str, fallback: str) -> str:
 def validate_collaboration_config(
     collaboration: dict[str, Any] | None,
     *,
-    effective_mode: str,
+    effective_mode: str = "quick",
     resolve_harness_spec: Callable[..., dict[str, Any]],
 ) -> list[dict[str, Any]] | None:
-    """Strictly validate explicit Agent-mode collaboration config; returns resolved worker entries or None if off."""
+    """Strictly validate explicit multi-harness collaboration config; allowed whenever explicitly opted in."""
+    _ = effective_mode
     if not isinstance(collaboration, dict) or not collaboration.get("enabled"):
         return None
-
-    if str(effective_mode or "").strip().lower() != "agent":
-        raise HarnessRuntimeError(
-            "多底座协同仅支持在 Agent 模式下显式开启",
-            "collaboration_requires_agent_mode",
-            422,
-        )
 
     raw_workers = collaboration.get("workers")
     if not isinstance(raw_workers, list) or not (
@@ -315,8 +309,14 @@ def build_lead_plan_instructions(
     *,
     workspace_dir: Path,
     as_of: str | None = None,
+    deep_research: bool = False,
 ) -> str:
     as_of_clause = f"\n- 历史研究时点（PIT as_of）：{as_of}。" if as_of else ""
+    deep_clause = (
+        "\n- **深度研究两级专题分发**：本轮已叠加「深度研究」协议，请将整体研究课题拆分为清晰的**一级主专题（`1.` `2.` `3.` …）**并分配给不同协作者分支并行推进，在每个子任务 `instructions` 中明确该分支需要深入拆解的**二级具体小问（如 `1.1`、`1.2`）**及对应 `artifacts/notes/` 过程笔记产出。"
+        if deep_research
+        else ""
+    )
     return (
         "你是 Research Workbench FinGPT 多底座协同模式下的**主底座规划协调者（Lead Planner）**。\n"
         "- 当前处于 **阶段 1/3（任务拆解 Plan）**：你的唯一任务是将用户研究问题拆解为互不重叠、可并行执行的子任务，分配给下方列出的协作者底座。\n"
@@ -335,6 +335,7 @@ def build_lead_plan_instructions(
         "}\n"
         "```\n"
         f"- 会话工作目录：`{workspace_dir}`（本阶段只读规划）。"
+        f"{deep_clause}"
         f"{as_of_clause}"
     )
 
@@ -373,10 +374,16 @@ def build_worker_instructions(
     branch: dict[str, Any],
     as_of: str | None = None,
     explicit_skills_block: str = "",
+    deep_research: bool = False,
 ) -> str:
     as_of_clause = (
         f"\n- 历史研究时点约束（PIT as_of）：{as_of}。严禁使用晚于 {as_of} 的未来信息。"
         if as_of
+        else ""
+    )
+    deep_clause = (
+        "\n- **深度研究子专题协议**：请将你负责的一级主专题拆解为 2–4 个二级具体小问（如 `1.1`、`1.2`），逐小问调用 DataHub/知识库/Python/交互活图表（`.chart.json`）取证验算，并将过程笔记与数据产物写入你的专属产物目录供主底座汇总。"
+        if deep_research
         else ""
     )
     skills_clause = f"\n\n{explicit_skills_block.strip()}" if explicit_skills_block.strip() else ""
@@ -390,6 +397,7 @@ def build_worker_instructions(
         "- 「一边执行、一边说明」：在关键取数/验算步骤间用 1-2 句简洁中文说明当前进展。\n"
         "- 交付形式：请直接输出本分支的结构化深度研究子报告（含核心发现、量化表格、风险点与行内 `[S1]` 编号引用），供主底座汇总。"
         "不要在文末重复罗列裸 URL 列表或文件路径表。"
+        f"{deep_clause}"
         f"{as_of_clause}"
         f"{skills_clause}"
     )
@@ -417,10 +425,16 @@ def build_lead_synthesis_instructions(
     workspace_dir: Path,
     as_of: str | None = None,
     explicit_skills_block: str = "",
+    deep_research: bool = False,
 ) -> str:
     as_of_clause = (
         f"\n- 历史研究时点约束（PIT as_of）：{as_of}。严禁使用晚于 {as_of} 的未来信息。"
         if as_of
+        else ""
+    )
+    deep_clause = (
+        "\n- **深度研究两级清单收口**：本轮处于「深度研究」协议，请在汇总阶段同步维护 `artifacts/todo.md` 两级树状进度清单（一级主专题 `1.` × 二级小问 `1.1`），确保已完成子项均勾选 `[x]`，并综合全部专题过程笔记与数据图表输出机构级完整研报。"
+        if deep_research
         else ""
     )
     skills_clause = f"\n\n{explicit_skills_block.strip()}" if explicit_skills_block.strip() else ""
@@ -431,6 +445,7 @@ def build_lead_synthesis_instructions(
         "- **单分支失败透明披露铁律**：若有任何协作者分支执行失败，你必须在最终报告中**显式披露失败的协作者名称、失败原因与由此带来的覆盖缺口**，严禁静默掩盖或假装该分支已完成。\n"
         "- 正文使用行内简洁引用（如 `[S1]`）与内嵌图表（`![标题](artifacts/...)`）；**禁止在报告末尾重复罗列「外部网页来源」裸 URL 清单或「交付文件」路径表**。\n"
         f"- 严守工作区隔离边界：仅限访问当前会话工作目录 `{workspace_dir}`。"
+        f"{deep_clause}"
         f"{as_of_clause}"
         f"{skills_clause}"
     )
@@ -627,6 +642,7 @@ async def run_collaboration_turn(
     collaboration_meta: dict[str, Any],
     effective_as_of: str | None = None,
     explicit_skills_block: str = "",
+    deep_research: bool = False,
 ) -> None:
     """Execute the 3-stage explicit multi-harness collaboration pipeline."""
     session_root = orch.store.directory(sid)
@@ -1056,6 +1072,7 @@ async def run_collaboration_turn(
                 system_instructions=build_lead_plan_instructions(
                     workspace_dir=ws.root,
                     as_of=effective_as_of,
+                    deep_research=deep_research,
                 ),
                 workspace_dir=ws.root,
                 mcp_config=plan_mcp,
@@ -1232,6 +1249,7 @@ async def run_collaboration_turn(
                         branch=branch,
                         as_of=effective_as_of,
                         explicit_skills_block=explicit_skills_block,
+                        deep_research=deep_research,
                     ),
                     workspace_dir=ws.root,
                     mcp_config=worker_mcp,
@@ -1445,6 +1463,7 @@ async def run_collaboration_turn(
                     workspace_dir=ws.root,
                     as_of=effective_as_of,
                     explicit_skills_block=explicit_skills_block,
+                    deep_research=deep_research,
                 ),
                 workspace_dir=ws.root,
                 mcp_config=synth_mcp,

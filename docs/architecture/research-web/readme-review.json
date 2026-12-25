@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "在最新主线（PR #630 V3-M1、PR #632 与 PR #633 均已合入）基础上落地 Phase P2 第 30 轮前端 IA 导航收束、个人偏好与共享配置拆分、可选 #/today 今日总览、安全返回原段落、行动归并全局待办抽屉、共享配置差异预览弹窗与账号/设备偏好分离（含撤权即时清理），未改变公开安装脚本、启动命令与依赖锁文件。",
-  "reason": "本批改动全部位于前端 React 壳层 UI 与导航辅助模块（零新增依赖、零安装入口或运行端口变更），README 无需改动。"
+  "summary": "FinGPT V3-M2 上线单键「深度研究」两级树状 AlphaEngine 工作流、统一 @ 提及检索接口（GET /api/research/fingpt-harness/mentions）、零依赖行内原子标签输入器（FinGPTRichComposer + FileTypeIcon）与 T3 Code 高辨识度圆形主按钮，放松多底座协同为随时显式可选，同步 CI 分片至 358 与文档中心操作数至 753，并完整合入最新主线 PR #633（P2 R8 DataHub 统一管理中心）与 PR #634（P2 IA 导航收束与个人/设备偏好拆分）。",
+  "reason": "对外入口仍保持 ./setup-web.sh、setup-web.cmd 与 rwb web start/doctor，未新增外部依赖或改变仓库顶层定位，详细说明已在 docs/research-web-ai-qa.md、docs/research-web-ui.md 与 docs/architecture/research-web/04-api.md 同步，README 无需改动。"
 }

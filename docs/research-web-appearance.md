@@ -573,3 +573,5 @@ AI 问答使用 AlphaDesk 的回答、引用和工作笔记组件，嵌入 RWB �
 <!-- sync-note 2026-12-21-reports-studio: 研报工作台与文档工作室严格遵循 `UI_STANDARDS.md` 令牌（`16px/13px/12px` 三档字阶、零新增裸 `px`/裸色值、`GlassModal`/`Tabs`/`TightSelect`/`ToggleSwitch`/`.rwb-edge-handle` 标准组件）。 -->
 
 > **2026-12-25 V3-M1 去内置化**：FinGPT 零外置 Harness 空状态与纯外置模型选择器完全遵循 `tokens.css` 语义变量（零新增裸 `px > 3` / `#hex`）。
+
+> **2026-12-25 V3-M2 行内原子标签与圆形主按钮令牌**：`tokens.css` 新增亮/暗双主题语义令牌覆盖 `FileTypeIcon` 扩展名配色、A 股吉庆红标的（`--fg-token-ticker`）、紫色技能、暖琥珀 `/asof` 日历及高辨识度圆形发送/停止按钮（`check_ui_tokens.mjs` 零新增裸 `px > 3` / `#hex`）。

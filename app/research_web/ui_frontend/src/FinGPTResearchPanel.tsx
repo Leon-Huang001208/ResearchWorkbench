@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, GlassModal, notifyToast, Select, ToggleSwitch } from './components';
 import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from './icons';
+import { FileTypeIcon } from './FileTypeIcon';
 import { SafeMarkdown, sanitizeHref } from './workspace-utils';
 import { resolveFinGPTWorkspaceHref } from './fingpt-ticker-links';
 import { FinGPTInteractiveChart, parseInteractiveChartSpec } from './FinGPTInteractiveChart';
@@ -17,6 +18,7 @@ import type {
   ResearchTurnActivity,
   ResearchTurnMeta,
   TodoProgress,
+  TodoTreeTopic,
   UserNotesState,
   WorkspaceFileItem,
 } from './fingpt-m2-types';
@@ -268,6 +270,7 @@ export interface FinGPTResearchPanelProps {
   userNotes: UserNotesState;
   aiNotes: AiNoteItem[];
   todoProgress?: TodoProgress | null;
+  todoTree?: TodoTreeTopic[];
   aiNoteGroups?: AiNoteGroup[];
   legacyNotes: { title: string; body: string }[];
   qualitySummary?: QualitySummary;
@@ -860,7 +863,11 @@ function WorkspaceFileRowItem({
             else onFullscreenPreview(file);
           }}
         >
-          <ShellIcon name={loadingInline ? 'spinner' : workspaceFileIcon(file.name, file.mimeType)} />
+          {loadingInline ? (
+            <ShellIcon name="spinner" />
+          ) : (
+            <FileTypeIcon name={file.name} mimeType={file.mimeType} sourceType={file.sourceType} size={15} />
+          )}
           <span className="fg-file-row-copy">
             <span className="fg-workspace-file-name" data-tooltip={file.path}>
               {file.title || file.name}
@@ -1314,6 +1321,7 @@ export function FinGPTResearchPanel({
   userNotes,
   aiNotes,
   todoProgress,
+  todoTree,
   aiNoteGroups,
   legacyNotes,
   qualitySummary,
@@ -1456,6 +1464,22 @@ export function FinGPTResearchPanel({
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     };
   }, []);
+
+  const effectiveTodoTree = useMemo<TodoTreeTopic[]>(
+    () => (todoTree && todoTree.length ? todoTree : todoProgress?.tree || []),
+    [todoTree, todoProgress?.tree],
+  );
+  const effectiveTodoTotals = useMemo(() => {
+    if (effectiveTodoTree.length) {
+      const total = effectiveTodoTree.reduce((acc, topic) => acc + (topic.totalCount || topic.children.length || 1), 0);
+      const completed = effectiveTodoTree.reduce((acc, topic) => acc + (topic.completedCount || 0), 0);
+      return { total, completed };
+    }
+    return {
+      total: todoProgress?.total || 0,
+      completed: todoProgress?.completed || 0,
+    };
+  }, [effectiveTodoTree, todoProgress]);
 
   const effectiveInputs = useMemo(
     () => (inputFiles.length ? inputFiles : workspaceFiles.filter((f) => f.category === 'uploads' || f.category === 'references')),
@@ -1720,6 +1744,7 @@ export function FinGPTResearchPanel({
               onClick={() => setDrillFile(null)}
             >
               <ShellIcon name="chevronLeft" />
+              <FileTypeIcon name={drillFile.name} mimeType={drillFile.mimeType} sourceType={drillFile.sourceType} size={14} />
               <span className="fg-drill-filename">{drillFile.title || drillFile.name}</span>
             </button>
             <div className="fg-drill-actions">
@@ -1784,7 +1809,67 @@ export function FinGPTResearchPanel({
                   </div>
                 )}
                 {drillData.kind === 'text' && (
-                  /\.md$/i.test(drillData.name) ? (
+                  /todo\.md$/i.test(drillData.name) && effectiveTodoTree.length > 0 ? (
+                    <div className="fg-drill-todo-tree" data-drill-todo-tree="true">
+                      <ul className="fg-todo-tree-list">
+                        {effectiveTodoTree.map((topic) => (
+                          <li
+                            key={topic.id}
+                            className="fg-todo-tree-topic"
+                            data-todo-level="1"
+                            data-todo-topic={topic.id}
+                            data-done={topic.done ? 'true' : 'false'}
+                          >
+                            <div className="fg-todo-tree-topic-row">
+                              <ShellIcon name={topic.done ? 'checkCircle' : 'completedCircle'} />
+                              <span className="fg-todo-tree-num is-num">{topic.number}.</span>
+                              <strong className="fg-todo-tree-title">{topic.title}</strong>
+                              <span className="fg-todo-tree-ratio is-num">
+                                {topic.completedCount}/{topic.totalCount}
+                              </span>
+                            </div>
+                            {topic.children.length > 0 && (
+                              <ul className="fg-todo-tree-children">
+                                {topic.children.map((child) => (
+                                  <li
+                                    key={child.id}
+                                    className="fg-todo-check-item fg-todo-tree-child"
+                                    data-todo-level="2"
+                                    data-todo-subitem={child.id}
+                                    data-checked={child.done ? 'true' : 'false'}
+                                    data-done={child.done ? 'true' : 'false'}
+                                  >
+                                    <ShellIcon name={child.done ? 'checkCircle' : 'completedCircle'} />
+                                    <span className="fg-todo-tree-num is-num">{child.number}</span>
+                                    <span className="fg-todo-tree-child-title">{child.title}</span>
+                                    {child.notePath && (
+                                      <button
+                                        type="button"
+                                        className="fg-todo-note-link"
+                                        data-open-subnote={child.notePath}
+                                        onClick={() =>
+                                          void openDrillInReader({
+                                            path: child.notePath!,
+                                            name: child.notePath!.split('/').pop() || 'note.md',
+                                            title: child.title,
+                                            category: 'artifacts',
+                                            previewUrl: resolveFinGPTWorkspaceHref(child.notePath!, sessionId) || '',
+                                          })
+                                        }
+                                      >
+                                        <FileTypeIcon name={child.notePath} size={13} />
+                                        <span>笔记</span>
+                                      </button>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : /\.md$/i.test(drillData.name) ? (
                     <div className="fg-body fg-drill-md">
                       <SafeMarkdown
                         content={drillData.text || ''}
@@ -2273,7 +2358,7 @@ export function FinGPTResearchPanel({
                 {legacyFiles.map((lf) => (
                   <li key={lf.url} className="fg-workspace-file-row">
                     <div className="fg-workspace-file-head">
-                      <ShellIcon name={workspaceFileIcon(lf.name)} />
+                      <FileTypeIcon name={lf.name} size={15} />
                       <span className="fg-workspace-file-name">{lf.name}</span>
                       <a
                         className="rwb-button"
@@ -2381,22 +2466,23 @@ export function FinGPTResearchPanel({
             )}
           </div>
 
-          {todoProgress && todoProgress.total > 0 && (
+          {(effectiveTodoTree.length > 0 || (todoProgress && todoProgress.total > 0)) && (
             <div className="fg-panel-block fg-todo-progress-block" data-todo-progress="true">
               <div className="fg-panel-block-head">
+                <FileTypeIcon name="todo.md" size={14} />
                 <h4>研究进度 · todo.md</h4>
-                <span className="count is-num">{todoProgress.completed}/{todoProgress.total}</span>
+                <span className="count is-num">{effectiveTodoTotals.completed}/{effectiveTodoTotals.total}</span>
                 <Button
                   size="sm"
                   variant="ghost"
                   data-drill-todo="true"
                   onClick={() =>
                     void openDrillInReader({
-                      path: todoProgress.path,
-                      name: todoProgress.path.split('/').pop() || 'todo.md',
+                      path: todoProgress?.path || 'artifacts/todo.md',
+                      name: (todoProgress?.path || 'artifacts/todo.md').split('/').pop() || 'todo.md',
                       category: 'artifacts',
                       title: 'todo.md',
-                      previewUrl: resolveFinGPTWorkspaceHref(todoProgress.path, sessionId) || '',
+                      previewUrl: resolveFinGPTWorkspaceHref(todoProgress?.path || 'artifacts/todo.md', sessionId) || '',
                     })
                   }
                 >
@@ -2407,17 +2493,76 @@ export function FinGPTResearchPanel({
               <div className="fg-todo-bar-track" aria-hidden="true">
                 <div
                   className="fg-todo-bar-fill"
-                  style={{ width: `${Math.min(100, Math.round((todoProgress.completed / Math.max(1, todoProgress.total)) * 100))}%` }}
+                  style={{ width: `${Math.min(100, Math.round((effectiveTodoTotals.completed / Math.max(1, effectiveTodoTotals.total)) * 100))}%` }}
                 />
               </div>
-              <ul className="fg-todo-checklist">
-                {todoProgress.items.map((item) => (
-                  <li key={item.id} className="fg-todo-check-item" data-checked={item.checked ? 'true' : 'false'}>
-                    <ShellIcon name={item.checked ? 'checkCircle' : 'completedCircle'} />
-                    <span>{item.text}</span>
-                  </li>
-                ))}
-              </ul>
+              {effectiveTodoTree.length > 0 ? (
+                <ul className="fg-todo-tree-list" data-todo-tree="true">
+                  {effectiveTodoTree.map((topic) => (
+                    <li
+                      key={topic.id}
+                      className="fg-todo-tree-topic"
+                      data-todo-level="1"
+                      data-todo-topic={topic.id}
+                      data-done={topic.done ? 'true' : 'false'}
+                    >
+                      <div className="fg-todo-tree-topic-row">
+                        <ShellIcon name={topic.done ? 'checkCircle' : 'completedCircle'} />
+                        <span className="fg-todo-tree-num is-num">{topic.number}.</span>
+                        <span className="fg-todo-tree-title">{topic.title}</span>
+                        <span className="fg-todo-tree-ratio is-num">
+                          {topic.completedCount}/{topic.totalCount}
+                        </span>
+                      </div>
+                      {topic.children.length > 0 && (
+                        <ul className="fg-todo-tree-children">
+                          {topic.children.map((child) => (
+                            <li
+                              key={child.id}
+                              className="fg-todo-check-item fg-todo-tree-child"
+                              data-todo-level="2"
+                              data-todo-subitem={child.id}
+                              data-checked={child.done ? 'true' : 'false'}
+                              data-done={child.done ? 'true' : 'false'}
+                            >
+                              <ShellIcon name={child.done ? 'checkCircle' : 'completedCircle'} />
+                              <span className="fg-todo-tree-num is-num">{child.number}</span>
+                              <span className="fg-todo-tree-child-title">{child.title}</span>
+                              {child.notePath && (
+                                <button
+                                  type="button"
+                                  className="fg-todo-note-link"
+                                  data-open-subnote={child.notePath}
+                                  onClick={() =>
+                                    void openDrillInReader({
+                                      path: child.notePath!,
+                                      name: child.notePath!.split('/').pop() || 'note.md',
+                                      title: child.title,
+                                      category: 'artifacts',
+                                      previewUrl: resolveFinGPTWorkspaceHref(child.notePath!, sessionId) || '',
+                                    })
+                                  }
+                                >
+                                  <FileTypeIcon name={child.notePath} size={13} />
+                                </button>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <ul className="fg-todo-checklist">
+                  {(todoProgress?.items || []).map((item) => (
+                    <li key={item.id} className="fg-todo-check-item" data-checked={item.checked ? 'true' : 'false'}>
+                      <ShellIcon name={item.checked ? 'checkCircle' : 'completedCircle'} />
+                      <span>{item.text}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
 
@@ -2430,8 +2575,9 @@ export function FinGPTResearchPanel({
               <div className="fg-note-group-list">
                 {aiNoteGroups.map((grp) => {
                   const collapsed = Boolean(collapsedNoteGroups[grp.id]);
+                  const hasTopicCounts = typeof grp.totalCount === 'number' && grp.totalCount > 0;
                   return (
-                    <section key={grp.id} className="fg-note-group-card" data-note-group={grp.id}>
+                    <section key={grp.id} className="fg-note-group-card" data-note-group={grp.id} data-done={grp.done ? 'true' : undefined}>
                       <button
                         type="button"
                         className="fg-note-group-head"
@@ -2439,8 +2585,10 @@ export function FinGPTResearchPanel({
                         onClick={() => setCollapsedNoteGroups((prev) => ({ ...prev, [grp.id]: !collapsed }))}
                       >
                         <ShellIcon name={collapsed ? 'chevronRight' : 'chevronDown'} />
-                        <span>{grp.title}</span>
-                        <span className="count is-num">{grp.notes.length}</span>
+                        <span>{grp.number ? `${grp.number}. ${grp.title}` : grp.title}</span>
+                        <span className="count is-num">
+                          {hasTopicCounts ? `${grp.completedCount ?? 0}/${grp.totalCount}` : grp.notes.length}
+                        </span>
                       </button>
                       {!collapsed && (
                         <div className="fg-note-group-body">
@@ -2471,7 +2619,7 @@ export function FinGPTResearchPanel({
                                 })
                               }
                             >
-                              <ShellIcon name="fileText" />
+                              <FileTypeIcon name={nf.name} size={14} />
                               <span className="fg-note-group-file-title">{nf.title || nf.name}</span>
                               <ShellIcon name="chevronRight" className="ui-icon fg-note-group-arrow" />
                             </button>

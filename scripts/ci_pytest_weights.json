@@ -230,6 +230,7 @@
     "tests/research_web/test_fingpt_v2_m2_resume_and_notes.py": 4.0,
     "tests/research_web/test_fingpt_v2_m3_collaboration.py": 4.0,
     "tests/research_web/test_fingpt_v2_m3_cross_review.py": 4.0,
+    "tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py": 4.5,
     "tests/research_web/test_fixture_credentials.py": 0.5,
     "tests/research_web/test_frameworks.py": 22.93,
     "tests/research_web/test_gateway_security_shield.py": 1.55,
