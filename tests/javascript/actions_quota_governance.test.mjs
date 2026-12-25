@@ -443,8 +443,6 @@ test('installation changes trigger the GitHub macOS bootstrap gate', () => {
     'scripts/setup_web.py',
     'requirements/web.lock',
     'requirements/desktop.in',
-    'services/hot/package-lock.json',
-    'app/research_web/qa_frontend/package-lock.json',
     'app/research_web/ui_frontend/package-lock.json',
     'app/research_web/shell_assets.py',
     'vendor/cjpy/0.5.2/manifest.json',
@@ -467,7 +465,6 @@ test('reopened platform scope selects Windows verification without automatic dis
     'scripts/setup_web.py',
     'requirements/web.lock',
     'app/research_web/service_manager.py',
-    'app/research_web/runtime_auth.py',
     'app/research_web/runtime/launcher.py',
     'app/research_web/local_integrations/manager.py',
     'tests/research_web/test_local_integrations.py',
@@ -539,7 +536,6 @@ test('macOS bootstrap proves product readiness and browser assets', () => {
 
 test('macOS bootstrap keeps master/install uncached and allows PR layer caches otherwise', () => {
   assert.match(workflows.bootstrap, /Determine bootstrap cache policy/);
-  assert.match(workflows.bootstrap, /bootstrap-dsh-/);
   assert.match(workflows.bootstrap, /bootstrap-pip-/);
   assert.match(workflows.bootstrap, /bootstrap-node-/);
   assert.match(workflows.bootstrap, /"setup-web\.sh"/);
@@ -617,11 +613,11 @@ test('Windows verification executes the public installer and launcher contract',
   assert.match(workflows.windows, /tests\/research_web\/test_setup_web\.py/);
 });
 
-test('Mac clean installation verifies the installed Hot runtime without database or model calls', () => {
+test('Mac clean installation verifies the installed Node runtime without built-in Hot or DSH', () => {
   assert.match(workflows.bootstrap, /node-version: "24\.19\.0"/);
-  assert.match(workflows.bootstrap, /working-directory: services\/hot/);
-  assert.match(workflows.bootstrap, /assertNodeRuntime\(\)/);
-  assert.match(workflows.bootstrap, /"postgres", "pg-boss", "fast-xml-parser"/);
+  assert.doesNotMatch(workflows.bootstrap, /working-directory: services\/hot/);
+  assert.doesNotMatch(workflows.bootstrap, /bootstrap-dsh-/);
+  assert.match(workflows.bootstrap, /rwb web doctor --json/);
 });
 
 test('Research Web Checks selects empty, one focused runner, or four full runners and always reports', () => {
@@ -797,16 +793,15 @@ test('Docker CI is dispatched by the Linux device for an exact commit', () => {
   for (const event of ['pull_request', 'push']) {
     for (const file of [
       'Dockerfile', '.dockerignore', 'compose.yaml', 'docker/supervisor.py',
-      'docker/healthcheck.py', 'docker/stage_dsh.py', 'runtimes/research_web.json',
+      'docker/healthcheck.py', 'runtimes/research_web.json',
       'app/research_web/runtime_contract.py', 'app/research_web/runtime_state.py',
       'app/research_web/process_spec.py', 'app/research_web/__init__.py',
-      'app/research_web/staged_runtime.py', 'app/research_web/runtime_auth.py',
-      'app/research_web/launch_runtime.py', 'app/research_web/service_manager.py',
+      'app/research_web/service_manager.py',
       'research_workbench_entrypoint/docker_runtime.py', 'research_workbench_entrypoint/runtime_mode.py',
       'core/settings/base.py', 'core/observability/logger.py',
       'scripts/setup_web.py', 'setup-web.sh', 'setup-web.cmd', 'rwb', 'rwb.cmd',
       'requirements/web.lock', 'requirements/web.in', 'pyproject.toml',
-      'vendor/cjpy/0.5.2/manifest.json', 'vendor/dsh-tabbit/runtime.mjs',
+      'vendor/cjpy/0.5.2/manifest.json',
       '.agents/verification-policy.json', 'tests/javascript/verification_policy.test.mjs',
       'tests/javascript/actions_quota_governance.test.mjs', 'tests/javascript/docker_runtime_contract.test.mjs',
       '.github/workflows/research-web-docker.yml',
@@ -814,7 +809,7 @@ test('Docker CI is dispatched by the Linux device for an exact commit', () => {
     for (const file of ['docs/README.md', 'docs/actions-budget.md', 'app/research_web/ui/app.mjs', 'app/research_web/frameworks/service.py']) {
       assert.equal(triggersForPath(docker, event, file), false, `${event}: ${file}`);
     }
-    for (const file of ['runtimes/research_web.json', 'app/research_web/runtime_contract.py', 'app/research_web/runtime_state.py', 'app/research_web/staged_runtime.py', 'app/research_web/process_spec.py', 'app/research_web/__init__.py']) {
+    for (const file of ['runtimes/research_web.json', 'app/research_web/runtime_contract.py', 'app/research_web/runtime_state.py', 'app/research_web/process_spec.py', 'app/research_web/__init__.py']) {
       assert.equal(triggersForPath(workflows.bootstrap, event, file), true, `native ${event}: ${file}`);
     }
     assert.equal(triggersForPath(workflows.bootstrap, 'pull_request', 'Dockerfile'), false);
@@ -951,10 +946,10 @@ test('full CI shards cover the entire Linux Research Web selector set once witho
   for (const excluded of ['test_execution_cancel_native.py', 'test_owned_news_native_sdk.py', 'test_docker_resources_live.py']) {
     assert.equal(moduleOwner.has(`tests/research_web/${excluded}`), false, excluded);
   }
-  for (const nativeFile of ['test_execution_cancel_native.py', 'test_owned_news_native_sdk.py']) {
+  for (const nativeFile of ['test_execution_cancel_native.py']) {
     assert.ok(workflows.bootstrap.includes(`tests/research_web/${nativeFile}`), `${nativeFile} must execute on macOS`);
   }
-  assert.equal(moduleOwner.size, 359);
+  assert.equal(moduleOwner.size, 356);
   assert.equal(moduleOwner.get('tests/research_web/test_delivery_center.py').size, 1);
   assert.ok(moduleOwner.has('tests/research_web/test_fingpt_terminal.py'));
   assert.ok(moduleOwner.has('tests/research_web/test_shell_assets.py'));

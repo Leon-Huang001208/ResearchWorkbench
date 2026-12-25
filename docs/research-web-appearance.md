@@ -571,3 +571,5 @@ AI 问答使用 AlphaDesk 的回答、引用和工作笔记组件，嵌入 RWB �
 <!-- architecture-review {"group":"ui","structure":"unchanged","reason":"连接器分类与分组标题仅移除装饰图标，继续复用现有文字、数量、搜索和交互样式，不改变外观模块边界。","diagrams":[]} -->
 
 <!-- sync-note 2026-12-21-reports-studio: 研报工作台与文档工作室严格遵循 `UI_STANDARDS.md` 令牌（`16px/13px/12px` 三档字阶、零新增裸 `px`/裸色值、`GlassModal`/`Tabs`/`TightSelect`/`ToggleSwitch`/`.rwb-edge-handle` 标准组件）。 -->
+
+> **2026-12-25 V3-M1 去内置化**：FinGPT 零外置 Harness 空状态与纯外置模型选择器完全遵循 `tokens.css` 语义变量（零新增裸 `px > 3` / `#hex`）。

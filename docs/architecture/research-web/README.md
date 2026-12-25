@@ -304,3 +304,5 @@ macOS 私网可显式启动仅服务 Host。部署图展示账户 Web 在外部�
 AlphaDesk 的代码迁移、数据归属、启用和验收边界见[AI 问答合同](../../research-web-ai-qa.md)。
 
 2026-11-26 列表键盘导航去重：`list-keynav.mjs` 统一了「Home/End 跳到两端、方向键步进并回卷」规则，能力类型 tab 与 MCP 子视图 tab 已迁移。各自原有的边缘语义（未知值钉在 0 的行为）保持不变，方向键、Home、End 的落点与原实现逐项等价。
+
+> **2026-12-25 V3-M1 去内置化**：架构图与模块索引已同步移除内置 AlphaDesk QA、内置 DSH (`3081`) 与本地 `services/hot/`。

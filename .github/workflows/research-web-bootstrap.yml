@@ -46,6 +46,7 @@ on:
       - "app/research_web/capabilities/pack_resources.py"
       - "app/research_web/capabilities/scenario_method_packages.py"
       - "app/research_web/skills/investor-perspectives/**"
+      - "tests/research_web/test_execution_cancel_native.py"
       - "tests/research_web/test_setup_web.py"
       - "tests/research_web/test_runtime_contract.py"
       - "tests/research_web/test_runtime_mode.py"
@@ -167,6 +168,26 @@ jobs:
       - name: Install Web stack on macOS
         shell: bash
         run: ./setup-web.sh --no-start
+
+      - name: Run Native cancellation contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          .venv/bin/python - <<'PY_NATIVE_TOOLS'
+          import os, re
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          tools = [line for line in Path("requirements/research-test.in").read_text().splitlines() if re.match(r"^pytest(?:-asyncio)?[<>=!]", line)]
+          assert len(tools) == 2
+          (root / "native-sdk-test-tools.in").write_text("\n".join(tools) + "\n")
+          lock = Path("requirements/web.lock").read_text()
+          (root / "native-sdk-runtime-constraints.txt").write_text(re.sub(r"--hash=sha256:[a-f0-9]+", "", lock).replace("\\\n", ""))
+          PY_NATIVE_TOOLS
+          .venv/bin/python -m pip install -c "$RUNNER_TEMP/native-sdk-runtime-constraints.txt" -r "$RUNNER_TEMP/native-sdk-test-tools.in"
+          PYTHON_KEYRING_BACKEND=keyring.backends.fail.Keyring PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest \
+            tests/research_web/test_execution_cancel_native.py \
+            --confcutdir=tests/research_web --basetemp "$RUNNER_TEMP/native-sdk-pytest" \
+            --junitxml "$RUNNER_TEMP/native-sdk-tests.xml" -q
 
       - name: Verify optional editorial engine without initializing a database
         shell: bash

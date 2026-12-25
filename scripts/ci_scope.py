@@ -21,17 +21,6 @@ TEST_PATH = re.compile(r"tests/research_web/test_[a-z0-9_]+\.py")
 UNIT_TEST_PATH = re.compile(r"tests/unit/test_[a-z0-9_]+\.py")
 CSS_PATH = re.compile(r"app/research_web/ui/[a-z0-9_/-]+\.css")
 UI_FRONTEND_SRC_PREFIX = "app/research_web/ui_frontend/src/"
-QA_FRONTEND_SRC_PREFIXES = (
-    "app/research_web/qa_frontend/components/",
-    "app/research_web/qa_frontend/pages/",
-    "app/research_web/qa_frontend/lib/",
-)
-QA_FRONTEND_SRC_FILES = frozenset(
-    {
-        "app/research_web/qa_frontend/entry.tsx",
-        "app/research_web/qa_frontend/qa.css",
-    }
-)
 
 FULL_UNIT_TESTS: tuple[str, ...] = (
     "tests/unit/test_wind_excel_instances.py",
@@ -49,7 +38,6 @@ FULL_UNIT_TESTS: tuple[str, ...] = (
 
 FIXTURE_COMMIT_MODULES: frozenset[str] = frozenset(
     {
-        "tests/research_web/test_alphadesk_qa.py",
         "tests/research_web/test_api.py",
         "tests/research_web/test_discovery_routes.py",
         "tests/research_web/test_discovery_tracking.py",
@@ -115,7 +103,6 @@ FULL_FORCE_PREFIXES = (
     "research_workbench_entrypoint/",
     "core/",
     "data_layer/",
-    "services/hot/",
     "app/research_web/capabilities/pack_",
     "app/research_web/datahub/",
     "app/research_web/runtime/",
@@ -161,9 +148,6 @@ FULL_FORCE_PATHS = frozenset(
         "app/research_web/service_manager.py",
         "app/research_web/runtime_contract.py",
         "app/research_web/runtime_state.py",
-        "app/research_web/staged_runtime.py",
-        "app/research_web/runtime_auth.py",
-        "app/research_web/launch_runtime.py",
         "app/research_web/process_spec.py",
         "app/research_web/sandbox.py",
         "app/research_web/tenant_policy.py",
@@ -534,7 +518,6 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_opinions.py",
             "test_research_insights_phase2.py",
             "test_fingpt_comparison.py",
-            "test_alphadesk_qa.py",
             "test_research_bots.py",
             "test_scenario_review_regressions.py",
             "test_local_data_bridge.py",
@@ -571,6 +554,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_fingpt_v2_m3_cross_review.py",
             "test_harness_registry.py",
             "test_fingpt_terminal.py",
+            "test_session_search.py",
         ),
     ),
     ("deploy/weknora/", ("test_weknora_",)),
@@ -596,8 +580,6 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             "test_report_",
             "test_research_report",
-            "test_alphadesk_qa.py",
-            "test_alphadesk_qa_formats.py",
             "test_bound_analysis.py",
             "test_discovery_tracking.py",
             "test_dossier_api.py",
@@ -974,13 +956,6 @@ def classify_scope(
         if name.startswith(UI_FRONTEND_SRC_PREFIX) and not name.endswith(".py"):
             run_js = True
             selected_web.add("tests/research_web/test_shell_assets.py")
-            selected_web.add("tests/research_web/test_static_delivery.py")
-            continue
-        if (
-            name in QA_FRONTEND_SRC_FILES or name.startswith(QA_FRONTEND_SRC_PREFIXES)
-        ) and not name.endswith(".py"):
-            run_js = True
-            selected_web.add("tests/research_web/test_alphadesk_qa.py")
             selected_web.add("tests/research_web/test_static_delivery.py")
             continue
         if is_js_only_file(name):

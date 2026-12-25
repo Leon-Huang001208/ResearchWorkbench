@@ -1028,7 +1028,9 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
                 (
                     "research_tasks",
                     lambda: any(research.running.values())
-                    or bool(getattr(research.fingpt_harness, "_active_turns", None)),
+                    or bool(
+                        getattr(getattr(research, "fingpt_harness", None), "_active_turns", None)
+                    ),
                 ),
                 ("approvals", lambda: bool(research.approvals)),
                 ("questions", lambda: bool(research.questions)),

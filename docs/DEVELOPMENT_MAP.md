@@ -37,7 +37,7 @@
 
 ## FinGPT 新版问答
 
-入口 `FinGPTTerminal.tsx` / `fingpt-terminal.mjs`，含 AlphaDesk（`qa_worker/`）与外置 Harness（`harness_registry/`、`fingpt_harness/`，含 M1–M3 注册表、4 Tab、导出、沉淀、SSE 续传/纠偏与本地 `/mcp/harness`），见[问答说明](research-web-ai-qa.md)与[复核](../.ai/reports/2026-12-24-fingpt-harness-m1-m2-m3.md)。
+入口 `FinGPTTerminal.tsx` / `fingpt-terminal.mjs`，V3-M1 彻底卸载内置 AlphaDesk QA（`qa_worker/`/`qa_frontend/`）与内置 DSH (`3081`) / `services/hot/`，100% 纯外置 Harness（`harness_registry/`、`fingpt_harness/`，含 M1–M3、V2-M1..M3 交叉复核/多底座协同、交互活图与 `/mcp/harness`），见[问答说明](research-web-ai-qa.md)与[V3-M1 复核](../.ai/reports/2026-12-25-fingpt-v3-m1.md)。
 
 ## 本地验收选路与 Node 合批
 

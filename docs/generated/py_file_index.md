@@ -2891,20 +2891,20 @@ Functions:
 - `cli`
   - Research Workbench - 本地优先的研究工作台。
 - `web`
-  - 管理 Web 与专属 DSH 后台服务。
+  - 管理 Research Web 后台服务。
 - `_run_web_action`
 - `web_start`
-  - 幂等启动 DSH 和 Web，优先复用已记录的端口。
+  - 幂等启动 Research Web，优先复用已记录的端口。
 - `web_status`
-  - 查看两个项目服务的归属与健康状态。
+  - 查看项目 Web 服务的归属与健康状态。
 - `web_tabbit_status`
   - 查看不含路径、Cookie 或页面元数据的 Tabbit 诊断。
 - `web_doctor`
-  - 检查 Web 锁、CJPY、Node、DSH、数据目录、端口和服务健康。
+  - 检查 Web 锁、CJPY、Node、数据目录、外置 Harness、端口和服务健康。
 - `web_stop`
-  - 停止仅属于当前项目的 8088/3081 进程。
+  - 停止仅属于当前项目的 Web (8088) 进程。
 - `web_logs`
-  - 读取归属已确认的 Web/DSH 日志；过滤认证信息。
+  - 读取归属已确认的 Web 日志；过滤认证信息。
 - `web_restart`
   - 在无活动研究时重启项目服务。
 - `migrate_research_data`
@@ -2916,7 +2916,7 @@ Functions:
 ## `app/research_web/__init__.py`
 
 Module docstring:
-> Standalone native-DSH research product; no legacy app lifecycle.
+> Standalone Research Web product powered by external harnesses.
 
 Imports:
 - `runtime_contract`
@@ -5272,40 +5272,23 @@ Functions:
 ## `app/research_web/client.py`
 
 Module docstring:
-> Allowlisted, loopback-only compatibility bridge for the current DSH Remote API.
+> Transport-agnostic runtime clients for Research Web (pure external harness).
 
 Imports:
 - `__future__`
-- `asyncio`
-- `collections.abc`
 - `core.observability`
-- `hashlib`
-- `httpx`
-- `json`
-- `os`
-- `pathlib`
-- `projection`
-- `runtime_auth`
 - `typing`
-- `urllib.parse`
-- `uuid`
-- `websockets`
 
 Classes:
 - `RuntimeFailure`
   - Safe product-facing error; never includes raw credentials or HTTP body.
   - methods: __init__
 - `ExternalExecutionClient`
-  - Service-only host boundary with no native transport.
+  - Service-only host boundary with no local research execution.
   - methods: _reject, close
-- `DSHClient`
-  - Translate the stable Workbench call surface to slash-namespaced Typert RPC.
-  - methods: __init__, __aenter__, __aexit__, close, _wire_call, _rpc_wire, rpc, _admitted_rpc, _subagent_reader, plugin_json, respond, _stream, _event_envelope, frames, follow_answer, _history_opening, history
-
-Functions:
-- `_default_auth_path`
-- `_runtime_metadata`
-  - Read one manager-owned authentication record through a fail-closed boundary.
+- `ExternalHarnessRuntimeClient`
+  - Local primary host client backed exclusively by external harnesses (no built-in 3081 DSH).
+  - methods: _reject_legacy_rpc, rpc, history, respond, plugin_json, close
 
 
 ## `app/research_web/control_origin.py`
@@ -8672,11 +8655,9 @@ Functions:
 ## `app/research_web/discovery/handoff.py`
 
 Module docstring:
-> Durable native identity and immutable context for a manual discovery handoff.
+> Durable external-harness identity and immutable context for a manual discovery handoff.
 
 Imports:
-- `asyncio`
-- `client`
 - `core.observability`
 - `datahub.security`
 - `hashlib`
@@ -8693,7 +8674,7 @@ Functions:
 - `context_bytes`
 - `write_context`
 - `ensure_session`
-  - GETs only observe; a lost create reply can never trigger another create.
+  - GETs only observe; bind discovery handoff directly to an external harness session.
 - `trusted_context`
   - Only owned unchanged bytes can authorize the original research contract.
 
@@ -8776,6 +8757,7 @@ Imports:
 - `httpx`
 - `json`
 - `math`
+- `model_credentials`
 - `os`
 - `pathlib`
 - `re`
@@ -8801,6 +8783,7 @@ Classes:
   - methods: __init__, _for_research, get_feed
 
 Functions:
+- `_resolve_model_credential`
 - `_cls_sign`
 - `_strip_html`
 - `_split_title`
@@ -11995,7 +11978,6 @@ Module docstring:
 
 Imports:
 - `__future__`
-- `os`
 - `pydantic`
 - `re`
 - `store`
@@ -12019,8 +12001,6 @@ Classes:
   - Runtime execution specification returned by `resolve_for_fingpt`.
 
 Functions:
-- `is_legacy_engines_enabled`
-  - Return False when RWB_FINGPT_LEGACY_ENGINES_ENABLED explicitly disables legacy built-in engines.
 - `is_fingpt_excluded`
   - Return True if a harness profile must NEVER be exposed as a FinGPT harness.
 - `dedupe_models`
@@ -12389,17 +12369,14 @@ Functions:
 ## `app/research_web/hot_service.py`
 
 Module docstring:
-> Bounded lazy Host bridge; Hot faults never own base research startup.
+> Bounded lazy Host bridge; local services/hot runtime has been retired.
 
 Imports:
 - `__future__`
 - `asyncio`
 - `core.observability`
-- `credential_backend`
 - `hashlib`
 - `pathlib`
-- `research_workbench_entrypoint.hot`
-- `research_workbench_entrypoint.hot_manager`
 - `threading`
 
 Classes:
@@ -12888,88 +12865,6 @@ Imports:
 Classes:
 - `SyncStore`
   - methods: __init__, _safe, _admit, _prune_unpinned, connection, _settings, _save_settings, config, save_config, intake_batch, rows, observe, update, _checked_raw, stage, pin_snapshot, _raw, staged_snapshot, snapshot, preservation
-
-
-## `app/research_web/launch_runtime.py`
-
-Module docstring:
-> Launch only an owned DSH instance with a fixed build and clean environment.
-
-Imports:
-- `argparse`
-- `asyncio`
-- `capabilities.catalog`
-- `collections.abc`
-- `core.observability`
-- `datahub.security`
-- `datahub.task_contracts`
-- `hashlib`
-- `json`
-- `mcp_runtime.authorization`
-- `os`
-- `pathlib`
-- `plugins`
-- `re`
-- `runtime_state`
-- `shutil`
-- `staged_runtime`
-- `store`
-- `subprocess`
-- `sys`
-- `tarfile`
-- `tempfile`
-- `typing`
-
-Classes:
-- `AcceptanceBudgetBridge`
-- `AcceptanceControl`
-
-Functions:
-- `_esm_specifier`
-  - Return a Node ESM module specifier safe on Windows (file:// URI) and POSIX.
-- `_clean_windows_env`
-  - Build a minimal allowlisted Windows environment without ambient secrets.
-- `validate_research_python`
-  - Fail closed unless the configured runtime is Python 3.12 with CPU libraries.
-- `mcp_runtime_enabled`
-- `model_credential_binding`
-  - The managed Docker launcher supplies public binding, never secret values.
-- `load_mcp_runtime_bindings`
-  - Load exact Host-verified bindings for the next dedicated DSH start.
-- `load_tabbit_config`
-  - Read the non-secret Tabbit switches used for the next Runtime start.
-- `_atomic_json`
-- `_tabbit_archive_parts`
-  - Interpret npm tar member names with archive-native POSIX semantics.
-- `_profile_manifest`
-- `_append_profile_bundle`
-- `stage_tabbit_package`
-  - Verify and extract the reviewed Tabbit archive into the private profile.
-- `stage_tabbit_adapter`
-  - Stage the project adapter as the final private profile bundle.
-- `tabbit_overlay`
-  - Build the startup-only overrides that prevent installation and updates.
-- `validate_tabbit_node`
-  - Enforce the reviewed package's exact Node engine floor.
-- `enabled_datahub_tools`
-  - Keep all 52 canonical tools registered; the Broker decides availability per call.
-- `prepare_runtime_module_fallback`
-  - Heal DSH profile module links and reject dependencies outside the pinned tree.
-- `validated_model_instance`
-  - Authenticate only the managed AES binding with a stable instance identity.
-- `read_acceptance_budget`
-  - Read explicit, existing authorization; never discover or initialize it.
-- `live_acceptance_control`
-  - Bind optional, non-secret acceptance limits to one explicit owned acceptance instance.
-- `hot_zero_retry`
-  - Read a private local model-enable intent; never authorizes calls or loads Node.
-- `prepare`
-- `_prepare_runtime`
-- `calculate_build_closure`
-  - Hash the platform-neutral DSH runtime source/build closure.
-- `prepare_dsh_launch`
-  - Run all pre-exec DSH preparation steps and return (command, env, work_dir).
-- `main`
 
 
 ## `app/research_web/lifecycle_lock.py`
@@ -17125,7 +17020,7 @@ Functions:
 ## `app/research_web/multiuser/runtime.py`
 
 Module docstring:
-> Bounded, privately authenticated Web/DSH pairs owned by this server process.
+> Bounded, privately authenticated Web backends owned by this server process.
 
 Imports:
 - `__future__`
@@ -17142,8 +17037,6 @@ Imports:
 - `pathlib`
 - `process_spec`
 - `qa_acceptance`
-- `re`
-- `runtime_auth`
 - `secrets`
 - `signal`
 - `socket`
@@ -17164,11 +17057,9 @@ Classes:
 - `_Instance`
 - `RuntimePool`
   - Never adopt old processes or evict an active user's research for capacity.
-  - methods: __init__, _assert_pool, _audit, _user, _record, _environment, _has_enabled_discovery, restore_discovery_tracks, _ensure_reaper, _reaper_loop, _hibernate_entry_locked, _sweep_idle_locked, sweep_idle, backend_for, backend_for_readonly, _start, _spawn, _wait_runtime, _wait_backend, _stop_child, _dispose, request_started, request_finished, _restart_identity, _plugin_control, _replace_dsh, _wait_plugin_guard, restart_runtime, runtime_snapshots, hibernate_user, stop, verify_tenant_key, close, _close_owned
+  - methods: __init__, _assert_pool, _audit, _user, _record, _environment, _has_enabled_discovery, restore_discovery_tracks, _ensure_reaper, _reaper_loop, _hibernate_entry_locked, _sweep_idle_locked, sweep_idle, backend_for, backend_for_readonly, _start, _spawn, _wait_backend, _stop_child, _dispose, request_started, request_finished, restart_runtime, runtime_snapshots, hibernate_user, stop, verify_tenant_key, close, _close_owned
 
 Functions:
-- `_auth_stamp`
-  - Observation only. Never substitute metadata for credential validation.
 - `_directory`
 - `_read_private`
 - `_create_private`
@@ -18099,7 +17990,7 @@ Classes:
 
 Functions:
 - `build_process_specs`
-  - Describe the same DSH/Web contract for Native and container supervisors.
+  - Describe the shared Research Web Host process for Native and container supervisors.
 - `build_web_process_spec`
 
 
@@ -18248,32 +18139,6 @@ Functions:
   - Release only the proven difference from the peak-priced official usage.
 
 
-## `app/research_web/qa_assets.py`
-
-Module docstring:
-> Read-only identity check for the packaged AlphaDesk frontend.
-
-Imports:
-- `__future__`
-- `hashlib`
-- `importlib.metadata`
-- `json`
-- `os`
-- `pathlib`
-- `stat`
-
-Functions:
-- `_plain_path`
-- `qa_file_digest`
-- `qa_source_files`
-- `qa_source_digest`
-- `qa_build_manifest`
-- `_valid_build`
-- `qa_assets_root`
-  - Find verified local bytes, or a wheel built from the same frontend source.
-- `qa_assets_diagnostic`
-
-
 ## `app/research_web/qa_attachments.py`
 
 Module docstring:
@@ -18298,87 +18163,6 @@ Functions:
 - `read_attachment`
 
 
-## `app/research_web/qa_bridge.py`
-
-Module docstring:
-> One bounded private worker process per admitted AlphaDesk turn.
-
-Imports:
-- `asyncio`
-- `client`
-- `json`
-- `os`
-- `pathlib`
-- `shutil`
-
-Functions:
-- `run_worker`
-
-
-## `app/research_web/qa_execution.py`
-
-Module docstring:
-> AlphaDesk turn ownership, recovery and Research Web projections.
-
-Imports:
-- `asyncio`
-- `client`
-- `core.observability`
-- `datahub.security`
-- `httpx`
-- `json`
-- `os`
-- `projection`
-- `qa_attachments`
-- `qa_bridge`
-- `qa_tools`
-- `research_evidence`
-- `research_quality_service`
-- `research_web_sources`
-- `research_workbench_entrypoint.resident.admission`
-- `store`
-- `time`
-
-Classes:
-- `QuestionExecution`
-  - methods: __init__, ledger, persist, add, check_admission, start, run, delivery, cancel, close, status, progress, finalizing_detail, detail
-
-Functions:
-- `recoverable_auxiliary_error`
-- `enabled`
-- `owns`
-- `retired`
-- `bind`
-
-
-## `app/research_web/qa_model.py`
-
-Module docstring:
-> Server-side model connection for the AlphaDesk worker.
-
-Imports:
-- `asyncio`
-- `client`
-- `core.observability`
-- `httpx`
-- `json`
-- `model_credentials`
-- `qa_acceptance`
-
-Classes:
-- `StreamEndedEarly`
-  - An ordinary stream ended between frames without a completion marker.
-- `_AnswerText`
-  - Separate optional inline reasoning tags even across SSE frame boundaries.
-  - methods: __init__, consume
-
-Functions:
-- `_credential`
-- `connection`
-- `stream_model`
-- `model_client`
-
-
 ## `app/research_web/qa_observations.py`
 
 Module docstring:
@@ -18398,49 +18182,6 @@ Functions:
 - `_make`
 - `_discovery_quotes`
 - `_numeric`
-
-
-## `app/research_web/qa_tools.py`
-
-Module docstring:
-> Turn-scoped DataHub, evidence and deterministic report tools.
-
-Imports:
-- `asyncio`
-- `copy`
-- `core.observability`
-- `datahub`
-- `datahub.contracts`
-- `datahub.providers`
-- `datahub.task_contracts`
-- `datetime`
-- `json`
-- `pydantic`
-- `qa_acceptance`
-- `qa_attachments`
-- `re`
-- `research_evidence`
-- `research_quality_service`
-- `research_web_sources`
-- `resources.research_report`
-- `resources.research_report_plan`
-- `scenario_handoffs`
-- `store`
-- `urllib.parse`
-- `zoneinfo`
-
-Classes:
-- `TurnTools`
-  - methods: __init__, schemas, sources_allowed, report_allowed, metadata_report_source_ids, reserve_call, call, _call, record_source, observation_sources, _supplement, _report_preview, _read_one, query, frozen_dataset, frozen_discovery, sources, read, report
-
-Functions:
-- `_tool`
-- `_source`
-- `_desk_document_sources`
-  - Bind each displayed publication to its zero-based row in one owned snapshot.
-- `_market_window`
-  - Only completed observations, never intraday, total return or interpolated prices.
-- `_directory_matches`
 
 
 ## `app/research_web/quant_audit/__init__.py`
@@ -21980,30 +21721,6 @@ Functions:
   - Stage all formats, preserve old canonical versions, publish JSON last.
 
 
-## `app/research_web/runtime_auth.py`
-
-Module docstring:
-> Cross-platform, fail-closed reads for the private DSH runtime control file.
-
-Imports:
-- `__future__`
-- `json`
-- `os`
-- `pathlib`
-- `stat`
-- `typing`
-
-Classes:
-- `RuntimeAuthFileError`
-  - The runtime control path failed structural or identity validation.
-
-Functions:
-- `_is_unsafe_identity`
-- `_identity`
-- `read_runtime_auth_record`
-  - Read one bounded control record without trusting path aliases or replacements.
-
-
 ## `app/research_web/runtime_contract.py`
 
 Module docstring:
@@ -22049,7 +21766,7 @@ Functions:
 ## `app/research_web/runtime_protocol.py`
 
 Module docstring:
-> Abstract runtime client protocol decoupling ResearchService from DSH wire details (Phase 7 4D).
+> Abstract runtime client protocol for ResearchService.
 
 Imports:
 - `__future__`
@@ -22820,14 +22537,14 @@ Imports:
 - `fingpt_harness`
 - `frameworks`
 - `harness_registry`
-- ... 41 more
+- ... 38 more
 
 Classes:
 - `_SessionOwnedMCPRuntime`
   - Enforce Research Store ownership before any session-scoped MCP operation.
   - methods: __init__, __getattr__, start, close, _owned, authorize_session, register_automation_session, read_resource, get_prompt, call_tool, approvals, decide_approval
 - `ResearchService`
-  - methods: __init__, _build_mcp_runtime, ensure_owned, start, start_knowledge_sync, start_local_data_sync, _knowledge_sync_fire, discovery_tracking_allowed, ensure_discovery_scheduler, ensure_event_scheduler, close, _retention_loop, notify, _wait_for_terminal_events, _snapshot_catalog, _connect, _consume, _interaction_owner, _model_plane, compatible_connection, _require_model_credentials, runtime, configure_model, test_model, create, ensure_hot_session, _is_external_harness_row, summary, create_automation_research_session, run_automation_from_chat, search_sessions, list_sessions, soft_delete_session, restore_session, permanent_delete_session, _permanent_delete_retention_checked, purge_expired_sessions, _model_tools_verified, _task_capabilities, _effective_records, _task_readiness_context, native_admission, _data_query_admission, _validate_data_query_scope, _pack_dossier_read_records, _admit_dossier_snapshot_read, capability_readiness, _external_history_summary, detail, _cancel_observation, send, skill_catalog, _capability_idle, release_idle, _mcp_idle_gate, _plugin_idle_gate, _restart_mcp_runtime, change_capability, create_capability_session, capability_from_artifact, approve, cancel, _cancel, answer
+  - methods: __init__, _build_mcp_runtime, _is_external_harness_client, purge_legacy_builtin_sessions, ensure_owned, start, start_knowledge_sync, start_local_data_sync, _knowledge_sync_fire, discovery_tracking_allowed, ensure_discovery_scheduler, ensure_event_scheduler, close, _retention_loop, notify, _wait_for_terminal_events, _snapshot_catalog, _connect, _consume, _interaction_owner, _model_plane, compatible_connection, _require_model_credentials, runtime, configure_model, test_model, create, ensure_hot_session, _is_external_harness_row, summary, create_automation_research_session, run_automation_from_chat, search_sessions, list_sessions, soft_delete_session, restore_session, permanent_delete_session, _permanent_delete_retention_checked, purge_expired_sessions, _model_tools_verified, _task_capabilities, _effective_records, _task_readiness_context, native_admission, _data_query_admission, _validate_data_query_scope, _pack_dossier_read_records, _admit_dossier_snapshot_read, capability_readiness, _external_history_summary, detail, _cancel_observation, send, skill_catalog, _capability_idle, release_idle, _mcp_idle_gate, _plugin_idle_gate, _restart_mcp_runtime, change_capability, create_capability_session, capability_from_artifact, approve, cancel, _cancel, answer
 
 Functions:
 - `_mcp_internal_url`
@@ -22840,6 +22557,12 @@ Functions:
   - A continuation keeps the original approved tools and delivery contract.
 - `_explicit_automation_trial`
   - Accept a bounded imperative grammar, never quoted or inferred permission.
+- `is_external_harness_row`
+  - Return True iff `row` belongs to an external harness session.
+- `is_legacy_builtin_session_row`
+  - Return True iff `row` is a retired built-in AlphaDesk/DSH chat session.
+- `_safe_remove_session_tree`
+  - Remove a retired legacy session directory safely without following symlinks.
 
 
 ## `app/research_web/service_diagnostics.py`
@@ -22881,7 +22604,6 @@ Imports:
 - `research_workbench_entrypoint.platform_capabilities`
 - `research_workbench_entrypoint.runtime_endpoints`
 - `research_workbench_entrypoint.web_contract`
-- `runtime_auth`
 - `runtime_state`
 - `service_diagnostics`
 - `shutil`
@@ -22893,7 +22615,8 @@ Imports:
 - `tempfile`
 - `time`
 - `typing`
-- ... 3 more
+- `urllib.parse`
+- ... 1 more
 
 Classes:
 - `ServiceManagerError`
@@ -22910,11 +22633,9 @@ Classes:
   - methods: __bool__
 - `WebServiceManager`
   - Start and stop only processes whose private state and command both match.
-  - methods: __init__, _lifecycle_lock, _processes, _prepare_private_directories, _state_path, _runtime_auth_path, _fingerprint, _write_state, _read_state, _probe_state, _probe_pid_and_ownership, _runtime_protocol_healthy, _protocol_health, _probe_service, _service_probes, _pid_exists, _command_line, _terminate_pid, _owned_state, _port_open, _text_request, _json_request, _read_runtime_auth, _runtime_launch_token, _exchange_runtime_cookie, _write_runtime_auth, _write_runtime_auth_record, _runtime_sessions_authenticated, _runtime_sessions, _runtime_healthy, _media_type, _web_ready, _web_healthy, _wait, _terminate_failed_spawn, _spawn, _spawn_owned_process, _ensure_startable, _require_installation_ready, _probe_refusal_code, _is_owned_alive, _is_safe_absent, _probe_action, _state_file_identity, _remove_exact_state, _quarantine_invalid_state, _normalize_absent_probe, _clear_runtime_auth, _spawned_process_pending, _wait_for_ready, _stop_transition_pending, _graceful_stop_identity, _graceful_stop_owned_once, _stop_owned_probe, _rollback_spawned, _spawn_and_wait, _record_attempt_spawn, _confirmed_bind_failure, _start_locked, start, _installation_start_scope, _installation_root_matches, _assert_installation_scope, _start_installed, _fresh_root_proven, _native_quiescent, _listener_recovery_fact, _capture_fresh_recovery, _fresh_recovery_proven, _absent_listener_safe, _assert_foreign_observation, _foreign_spawn_current, _other_runtime_quiescent, _start_with_endpoints, _start_endpoint_attempt, _active_research, _active_research_read_only, _stop_one, _stop_locked, _probe_stop_action, stop, restart, restart_runtime, status, _executable_version, _installed_package_versions, _node_diagnosis, _read_install_manifest, _read_resident_service_config, _real_user_home, _resolve_node_executable, _project_release_revision, _is_active_release_checkout, _is_transient_startup_probe, _web_research_active_read_only, _require_resident_qa_operator, _runtime_build_lock_matches, _read_runtime_build_lock_matches, _dsh_build_status, _installation_diagnosis, _model_diagnosis, _web_access_diagnosis, doctor, _openbb_diagnostic, _weekly_report_diagnostic, _ai_news_diagnostic, _validate_log_ownership, logs, tabbit_status
+  - methods: __init__, _lifecycle_lock, _processes, _prepare_private_directories, _state_path, _fingerprint, _write_state, _read_state, _probe_state, _probe_pid_and_ownership, _protocol_health, _probe_service, _service_probes, _pid_exists, _command_line, _terminate_pid, _owned_state, _port_open, _text_request, _json_request, _media_type, _web_ready, _web_healthy, _wait, _terminate_failed_spawn, _spawn, _spawn_owned_process, _ensure_startable, _require_installation_ready, _probe_refusal_code, _is_owned_alive, _is_safe_absent, _probe_action, _state_file_identity, _remove_exact_state, _quarantine_invalid_state, _normalize_absent_probe, _spawned_process_pending, _wait_for_ready, _stop_transition_pending, _graceful_stop_identity, _graceful_stop_owned_once, _stop_owned_probe, _rollback_spawned, _spawn_and_wait, _record_attempt_spawn, _confirmed_bind_failure, _start_locked, start, _installation_start_scope, _installation_root_matches, _assert_installation_scope, _start_installed, _fresh_root_proven, _native_quiescent, _listener_recovery_fact, _capture_fresh_recovery, _fresh_recovery_proven, _absent_listener_safe, _assert_foreign_observation, _foreign_spawn_current, _other_runtime_quiescent, _start_with_endpoints, _start_endpoint_attempt, _stop_one, _stop_locked, _probe_stop_action, stop, restart, status, _executable_version, _installed_package_versions, _node_diagnosis, _read_install_manifest, _read_resident_service_config, _real_user_home, _resolve_node_executable, _project_release_revision, _is_active_release_checkout, _is_transient_startup_probe, _web_research_active_read_only, _installation_diagnosis, _external_harnesses_diagnostic, _model_diagnosis, _web_access_diagnosis, doctor, _openbb_diagnostic, _weekly_report_diagnostic, _ai_news_diagnostic, _validate_log_ownership, logs, tabbit_status
 
 Functions:
-- `calculate_build_closure`
-  - Load the expensive DSH build scanner only for installation diagnosis.
 - `_is_unsafe_private_directory`
   - Validate directory structure without treating Windows mode bits as ACLs.
 - `openbb_diagnostic`
@@ -23963,33 +23684,6 @@ Functions:
 - `quality_issues`
 - `resume`
   - One explicit new grant; existing delivery ledger still owns prompt admission.
-
-
-## `app/research_web/staged_runtime.py`
-
-Module docstring:
-> Validate the derived Docker asset inventory; Native checkouts stay unchanged.
-
-Imports:
-- `__future__`
-- `hashlib`
-- `json`
-- `logging`
-- `os`
-- `pathlib`
-- `re`
-- `stat`
-
-Functions:
-- `_read_regular`
-- `_source_facts`
-- `_inventory`
-- `_digest`
-- `_unique_object`
-- `write_staged_manifest`
-  - Build-only publication after the complete checkout verifier has passed.
-- `verify_staged_runtime`
-  - Fail closed on image assets; return None only for an ordinary Native tree.
 
 
 ## `app/research_web/store.py`
@@ -36250,8 +35944,6 @@ Classes:
 Functions:
 - `_configure_cli_logging`
 - `_load_runtime_contract_facts`
-- `_pinned_dsh_commit`
-- `_pinned_dsh_closure_files`
 - `validate_dev_home`
   - Validate and optionally initialize an isolated dev home outside production.
 - `_check_existing_private_dir`
@@ -36274,18 +35966,7 @@ Functions:
 - `resolve_node24`
   - Locate and validate Node 24.x (preferring pinned toolchain over system Node).
 - `_resolve_npm_cli`
-- `calculate_build_closure`
-  - Hash the platform-neutral DSH runtime build closure (matches launch_runtime).
-- `_verify_dsh_tree`
-- `resolve_or_provision_dsh`
-  - Resolve dev DSH source, cloning via APFS CoW from prod cache if needed.
 - `_atomic_write_json`
-- `exchange_bootstrap_token_for_cookie`
-  - Exchange a DSH bootstrap token for an authenticated session cookie without redirects.
-- `write_exchanged_runtime_auth`
-  - Atomically rewrite auth.json with cookie metadata and without bootstrap_token.
-- `wait_and_exchange_runtime_auth`
-  - Poll auth.json for bootstrap_token, exchange for cookie, and rewrite auth.json.
 - `sync_frontend_mirror`
   - Mirror ui_frontend source into external cache, handling additions, edits, and deletions.
 - `_build_file_lock`
@@ -37612,7 +37293,6 @@ Module docstring:
 Imports:
 - `__future__`
 - `app.research_web`
-- `app.research_web.qa_assets`
 - `app.research_web.shell_assets`
 - `argparse`
 - `collections.abc`
@@ -37639,7 +37319,7 @@ Imports:
 Classes:
 - `SetupWebInstaller`
   - Public bootstrap API used by the shell wrappers and contract tests.
-  - methods: __init__, _git_worktree_options, _python_supported, _node_supported, check, _is_reparse_point, _reject_alias, _atomic_json, _prepare_data_home, _runtime_lock_directory, _write_runtime_lock_json, _subprocess_environment, _node_subprocess_environment, _python_subprocess_environment, _macos_cpp_include, _run_checked, verify_cjpy_bundle, dependency_install_commands, install_python_dependencies, verify_web_import, _corepack_prefix, dsh_build_commands, prepare_pnpm_shims, _environment_python, _environment_pip_ready, _owned_environment, prepare_environment, calculate_dsh_closure, verify_dsh_source, _owned_dsh_source, _publish_dsh_build, _recover_completed_dsh_staging, provision_dsh, _code_commit, write_install_manifest, write_install_transaction_state, write_runtime_build_lock, _npm_cli_executable, install_hot_dependencies, build_qa_assets, build_shell_assets, install_ai_news_dependencies, install
+  - methods: __init__, _git_worktree_options, _python_supported, _node_supported, check, _is_reparse_point, _reject_alias, _atomic_json, _prepare_data_home, _runtime_lock_directory, _write_runtime_lock_json, _subprocess_environment, _node_subprocess_environment, _python_subprocess_environment, _macos_cpp_include, _run_checked, verify_cjpy_bundle, dependency_install_commands, install_python_dependencies, verify_web_import, _environment_python, _environment_pip_ready, _owned_environment, prepare_environment, _code_commit, write_install_manifest, write_install_transaction_state, _npm_cli_executable, build_shell_assets, install_ai_news_dependencies, install
 - `DockerRuntime`
   - Public installer adapter around the stdlib Docker lifecycle controller.
   - methods: _verify_selection_safe, install, _publish_selection

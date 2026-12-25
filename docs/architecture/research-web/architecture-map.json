@@ -10,15 +10,8 @@
       "sources": [
         "app/research_web/fingpt_skills.py",
         "app/research_web/qa_acceptance.py",
-        "app/research_web/qa_assets.py",
         "app/research_web/qa_attachments.py",
-        "app/research_web/qa_bridge.py",
-        "app/research_web/qa_execution.py",
-        "app/research_web/qa_model.py",
         "app/research_web/qa_observations.py",
-        "app/research_web/qa_tools.py",
-        "app/research_web/qa_frontend/",
-        "app/research_web/qa_worker/",
         "app/research_web/fingpt_harness/",
         "app/research_web/harness_registry/"
       ],
@@ -30,10 +23,6 @@
       ],
       "tests": [
         "tests/research_web/test_fingpt_terminal.py",
-        "tests/research_web/test_alphadesk_qa.py",
-        "tests/research_web/test_alphadesk_qa_formats.py",
-        "tests/research_web/test_qa_acceptance_budget.py",
-        "tests/javascript/research_web_qa_worker.test.mjs",
         "tests/research_web/test_harness_registry.py",
         "tests/research_web/test_fingpt_harness_m1.py",
         "tests/research_web/test_fingpt_m2_history_and_library.py",
@@ -94,7 +83,6 @@
         "app/research_web/runtime_contract.py",
         "app/research_web/process_spec.py",
         "app/research_web/runtime_state.py",
-        "app/research_web/staged_runtime.py",
         "app/research_web/credential_backend.py",
         "scripts/setup_web.py",
         "app/cli/main.py",
@@ -103,7 +91,6 @@
         "setup-web.sh",
         "setup-web.cmd",
         "docker/entrypoint.sh",
-        "docker/stage_dsh.py",
         "docker/supervisor.py",
         "docker/healthcheck.py",
         "docker/manage.py",
@@ -161,12 +148,9 @@
         "tests/research_web/test_docker_packaging.py",
         "tests/research_web/test_docker_manager.py",
         "tests/research_web/test_container_supervisor.py",
-        "tests/research_web/test_staged_runtime.py",
         "tests/research_web/test_credential_backend.py",
         "tests/javascript/docker_runtime_contract.test.mjs",
         "tests/research_web/test_platform_capabilities.py",
-        "tests/research_web/test_hot_entrypoint.py",
-        "tests/research_web/test_hot_manager.py",
         "tests/research_web/test_hot_research_evidence.py",
         "tests/research_web/test_docker_resources.py",
         "tests/research_web/test_docker_resources_live.py",
@@ -282,7 +266,6 @@
         "app/research_web/lifecycle_lock.py",
         "research_workbench_entrypoint/web_contract.py",
         "research_workbench_entrypoint/web_bootstrap.py",
-        "app/research_web/runtime_auth.py",
         "app/research_web/runtime_protocol.py",
         "app/research_web/client.py",
         "app/research_web/projection.py",
@@ -336,8 +319,6 @@
         "tests/research_web/test_api.py",
         "tests/research_web/test_api_parameter_docs.py",
         "tests/research_web/test_protocol.py",
-        "tests/research_web/test_runtime_launch.py",
-        "tests/research_web/test_runtime_auth.py",
         "tests/research_web/test_event_recovery.py",
         "tests/research_web/test_cancel_reconciliation.py",
         "tests/research_web/test_service_manager.py",
@@ -426,7 +407,6 @@
         "tests/research_web/test_datahub.py",
         "tests/research_web/test_datahub_catalog.py",
         "tests/research_web/test_external_sources.py",
-        "services/hot/tests/collection.integration.ts",
         "tests/research_web/test_integration_coordinator.py",
         "tests/research_web/test_mysql_configuration.py",
         "tests/research_web/test_mysql_provider.py",
@@ -604,10 +584,8 @@
       "sources": [
         "app/research_web/fingpt_live.py",
         "app/research_web/fingpt_terminal.py",
-        "app/research_web/launch_runtime.py",
         "app/research_web/model_credentials.py",
         "app/research_web/runtime/",
-        "vendor/dsh-tabbit/0.3.4/",
         "app/research_web/sandbox.py",
         "app/research_web/skills/",
         "app/research_web/live_acceptance_budget.py",
@@ -632,14 +610,12 @@
         "05-capability-flow"
       ],
       "tests": [
-        "tests/research_web/test_runtime_launch.py",
         "tests/research_web/test_model_credentials.py",
         "tests/research_web/model_credentials_native.mjs",
         "tests/javascript/research_web_model_credentials.test.mjs",
         "tests/research_web/test_sandbox.py",
         "tests/javascript/research_web_method_tool.test.mjs",
         "tests/javascript/research_web_guard.test.mjs",
-        "tests/javascript/research_web_tabbit_adapter.test.mjs",
         "tests/javascript/research_web_tabbit_ui.test.mjs",
         "tests/javascript/research_web_compatible_model.test.mjs",
         "tests/javascript/research_web_automation_draft_tool.test.mjs",
@@ -1082,7 +1058,6 @@
       "sources": [
         "app/research_web/hot_routes.py",
         "app/research_web/hot_service.py",
-        "services/hot/",
         "app/research_web/hot_documents.py",
         "app/research_web/hot_handoff.py",
         "app/research_web/hot_results.py",
@@ -1092,7 +1067,6 @@
         "app/research_web/aihot_remote.py"
       ],
       "documents": [
-        "services/hot/README.md",
         "docs/research-web-ui.md",
         "docs/architecture/research-web/03-data-files.md",
         "docs/research-web-installation.md",
@@ -1105,22 +1079,11 @@
       ],
       "tests": [
         "tests/research_web/test_hot_web.py",
-        "services/hot/tests/event-rpc.integration.ts",
         "tests/javascript/research_web_hot.test.mjs",
         "tests/research_web/test_hot_documents.py",
-        "services/hot/tests/research-evidence.test.ts",
-        "services/hot/tests/research-evidence.integration.ts",
-        "services/hot/tests/research-run.test.ts",
-        "services/hot/tests/research-model-rpc.test.ts",
-        "tests/research_web/test_hot_model_bridge.py",
         "tests/research_web/test_hot_execution.py",
         "tests/research_web/test_hot_retry_policy.py",
         "tests/javascript/research_web_hot_model_stream.test.mjs",
-        "services/hot/tests/native-research-stream.integration.mjs",
-        "services/hot/tests/transport.test.ts",
-        "services/hot/tests/native-dsh.integration.ts",
-        "services/hot/tests/model-budget.integration.ts",
-        "services/hot/tests/pricing.test.ts",
         "tests/research_web/test_hot_results.py",
         "tests/research_web/test_hot_joint_archive.py"
       ]
@@ -1914,12 +1877,6 @@
         },
         {
           "subjects": [
-            "nativeDsh"
-          ],
-          "source": "app/research_web/launch_runtime.py"
-        },
-        {
-          "subjects": [
             "dockerContainer"
           ],
           "source": "docker/supervisor.py"
@@ -1971,13 +1928,6 @@
         },
         {
           "subjects": [
-            "hotPg",
-            "hotPersistence"
-          ],
-          "source": "services/hot/src/database.ts"
-        },
-        {
-          "subjects": [
             "privateGateway",
             "authenticatedUserRoute"
           ],
@@ -1995,6 +1945,19 @@
             "privatePool"
           ],
           "source": "app/research_web/service_manager.py"
+        },
+        {
+          "subjects": [
+            "nativeDsh"
+          ],
+          "source": "app/research_web/service_manager.py"
+        },
+        {
+          "subjects": [
+            "hotPg",
+            "hotPersistence"
+          ],
+          "source": "app/research_web/hot_service.py"
         }
       ],
       "level": "deployment",
@@ -2939,33 +2902,6 @@
         },
         {
           "subjects": [
-            "hotWorker",
-            "hotSql"
-          ],
-          "source": "services/hot/src/service.ts"
-        },
-        {
-          "subjects": [
-            "hotDatabase"
-          ],
-          "source": "services/hot/src/database.ts"
-        },
-        {
-          "subjects": [
-            "publicFeeds",
-            "hotFetch"
-          ],
-          "source": "services/hot/src/collection.ts"
-        },
-        {
-          "subjects": [
-            "modelAcceptance",
-            "hotModel"
-          ],
-          "source": "services/hot/src/native-model.ts"
-        },
-        {
-          "subjects": [
             "futureResearch",
             "hotHandoffPending"
           ],
@@ -2979,9 +2915,21 @@
         },
         {
           "subjects": [
+            "hotWorker",
+            "hotDatabase",
+            "publicFeeds",
+            "hotSql",
+            "hotFetch"
+          ],
+          "source": "app/research_web/hot_service.py"
+        },
+        {
+          "subjects": [
+            "modelAcceptance",
+            "hotModel",
             "modelAdminDb"
           ],
-          "source": "services/hot/scripts/model-control.ts"
+          "source": "research_workbench_entrypoint/hot_manager.py"
         }
       ]
     },
@@ -7871,20 +7819,6 @@
       "declaredPath": "/frameworks-embed/{path:path}",
       "prefix": "",
       "condition": "mcp-enabled"
-    },
-    {
-      "method": "GET",
-      "path": "/static/qa-dist/{name:path}",
-      "source": "app/research_web/main.py",
-      "declaredPath": "/static/qa-dist/{name:path}",
-      "prefix": ""
-    },
-    {
-      "method": "GET",
-      "path": "/static/qa-dist/{name}",
-      "source": "app/research_web/multiuser/gateway.py",
-      "declaredPath": "/static/qa-dist/{name}",
-      "prefix": ""
     },
     {
       "method": "GET",

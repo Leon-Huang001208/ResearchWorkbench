@@ -1022,3 +1022,5 @@ Hot 命令行和进程管理器通过同一凭据调用入口读写系统后端�
 ## 团队项目交接
 
 交接邀请与接受都会逐一标记关联计划。中途失败时交接事务回滚，已完成的计划标记保留。恢复执行时必须重新验证接手人的权限与计划版本。
+
+> **2026-12-25 V3-M1 去内置化**：删除 `qa_worker/`、`qa_execution.py`、`launch_runtime.py`、`staged_runtime.py`、`runtime_auth.py`、`vendor/dsh-tabbit/` 与 `runtimes/dsh/`；`client.py` 切换为 `ExternalHarnessRuntimeClient`，`service.py` 仅管理外置 Harness 会话并幂等清理老内置聊天会话，`discovery/handoff.py` 直连外置 Harness。

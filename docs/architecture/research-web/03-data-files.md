@@ -1246,3 +1246,5 @@ AlphaDesk 回合正文与事件写入账号会话下的 `.control/qa.json`。冻
 ## 团队项目交接
 
 团队交接由 Host 指定受保护的共享 SQLite 文件。`decisions` 按团队、项目、事项种类、对象与版本构成的键和修订号追加事件。同一修订只能提交一次，原作者与接手人分开记录。
+
+> **2026-12-25 V3-M1 去内置化**：移除 `services/hot/` 本地子进程存储与 `qa_assets.py` 分发资产；`purge_legacy_builtin_sessions()` 仅删除老内置聊天会话行与孤立旧会话目录，严格保护外置 Harness 会话、`data_only`/`mcp_data_grant_id`、私有知识库、研报库与凭据。

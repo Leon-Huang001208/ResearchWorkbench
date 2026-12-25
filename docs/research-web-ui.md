@@ -1330,3 +1330,5 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 ### 专题内嵌页子路径前缀适配
 
 专题看板（`TopicsWorkspace.tsx`）、主线图谱（`LogicThemesView.tsx`）及旧版框架桥接（`simulation-bridge.mjs`、`embedded.mjs`）在拼接 `/frameworks-embed/` iframe 地址时统一读取并校验 `globalThis.__RWB_BASE_PATH__`，确保通过反向代理子路径（如 `/rwb`）访问正式版时不丢失前缀。
+
+> **2026-12-25 V3-M1 去内置化**：删除 `qa-mount.mjs`、`qa-navigation.mjs` 与 `FinGPTModelPicker.tsx` 中的 `过渡内置` 分区，`#/qa` 重定向至 `#/fingpt?view=ask`；零外置 Harness 时展示指向 `#/settings/agents` 的极简引导，保留 `AlphaDeskNewsCenter.tsx` 并保持 `app.mjs <= 256 KiB`。

@@ -421,3 +421,5 @@ WeKnora 只读客户端发现既有四项工具，当前授权所选材料决定
 `required_tools`、`dependencies`、`data_requirements` 是声明。`readiness` 汇总本机工具登记、Python 包版本、数据预检和已知运行绑定阻断，缺项见 `missing`。允许阅读不代表已授权执行，也不证明外部客户端具备依赖。指南只读发布版正文和参考索引，`include_references=true` 附带可解码的 UTF-8 参考正文。二进制只列路径，超出传输上限报错。RWB 不安装依赖、不读取个人 Skill 目录、不代替外部 Harness 选择和运行方法。
 
 离线基线 `0e95e949d` 的 13 组共 179 项（165 Skill、10 method、4 workflow），含 9 个研究包与 3 个场景方法包。143 项公开启用，36 项内部（其中 9 项停用）。ID、名称与非空指令全文分别无完全重复。研究准备包与自有资料准备方法用途相关，保留不同身份。169 项依赖工具，引用均在 78 项工具登记中，111 项声明数据要求。暂未验证语义等价、全行业分级、个人来源导入、历史固定版本分发和客户端实机兼容。
+
+> **2026-12-25 V3-M1 去内置化**：`capabilities/tools.py` 去除 `RUNTIME_CONTRACT.dsh_commit` 绑定并改用 `"external_harness"` 标识，保留 `datahub-tools-{docs,schema}.json` 与 DataHub 工具核验模型。

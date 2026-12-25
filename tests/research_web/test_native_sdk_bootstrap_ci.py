@@ -23,7 +23,7 @@ def bootstrap_command():
 
 
 def test_real_installer_public_constructor_and_fields_without_operations(tmp_path, monkeypatch):
-    from scripts.setup_web import DSH_COMMIT, SetupWebInstaller, build_parser
+    from scripts.setup_web import SetupWebInstaller, build_parser
 
     def forbidden(*args, **kwargs):
         raise AssertionError("constructor must not run processes or install anything")
@@ -31,7 +31,6 @@ def test_real_installer_public_constructor_and_fields_without_operations(tmp_pat
     monkeypatch.setattr(subprocess, "run", forbidden)
     installer = SetupWebInstaller(project_root=tmp_path, data_home=tmp_path / "data")
     assert installer.project_root == tmp_path.resolve()
-    assert installer.dsh_source == installer.data_home / "runtime" / "dsh" / DSH_COMMIT
     assert isinstance(installer.node_executable, Path)
     assert installer.venv == tmp_path / ".venv"
     command = bootstrap_command()

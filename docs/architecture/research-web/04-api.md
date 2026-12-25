@@ -1342,3 +1342,5 @@ F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时�
 ## 团队项目交接
 
 团队交接提供内部 `inventory`、`decide` 和 `read_assignment` 方法，不新增 HTTP 路由。决定须携带当前修订号，竞争领取时旧修订返回 409。
+
+> **2026-12-25 V3-M1 去内置化**：下线 `/static/qa-dist/*` 路由，`/api/research/runtime` 报告 `execution_engine="external_harness"`，`/api/research/sessions/search` 返回 `source="research_web"`（仅检索当前账号活跃外置 Harness 会话），`hot_service.py` 对已下线本地 `services/hot/` 返回 `503 hot_local_runtime_removed`。

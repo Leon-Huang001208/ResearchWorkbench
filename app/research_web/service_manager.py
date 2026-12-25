@@ -3260,7 +3260,7 @@ def format_doctor_status(status: dict[str, Any]) -> str:
         f"CJPY: {status.get('cjpy', {}).get('version') or 'missing'}",
         f"Node: {status.get('node', {}).get('version') or 'missing'}",
         "External harnesses: "
-        + (", ".join(ready_harnesses) if ready_harnesses else "none detected"),
+        + (f"ready ({', '.join(ready_harnesses)})" if ready_harnesses else "none detected"),
         f"Shell UI: {status.get('shell_frontend', {}).get('status', 'unknown')}",
     ]
     research_bot = status.get("research_bot", {})

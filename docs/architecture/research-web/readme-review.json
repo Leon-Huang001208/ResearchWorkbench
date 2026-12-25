@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "完成 P1 宿主生产装配（DailyHost、TeamHandoff 与 R33.3 团队审批延续、R34 CorrectionResolver/Registry/Lineage/Sealing 全链、ServiceProbe 与网关 system_inventory/system_business 挂载），未改变公开安装脚本、启动命令或依赖锁文件。",
-  "reason": "本轮仅将既有已实现的 DailyHost、TeamHandoff、CorrectionResolver、ServiceProbe 与系统业务/清单读取器接入 ResearchService、delivery_plans 与多用户网关默认启动链并补齐集成测试，README 无需改动。"
+  "summary": "V3-M1 全仓彻底下线并删除内置 AlphaDesk QA 与内置 DSH (3081) 运行时（及 services/hot/），收敛为单进程 Web (8088) + 100% 纯外置 Harness 架构，同步更新安装脚本、Doctor 体检与 macOS Bootstrap CI。",
+  "reason": "对外入口仍保持 ./setup-web.sh、setup-web.cmd 与 rwb web start/doctor，未新增外部依赖或改变仓库顶层定位，详细说明已在 docs/research-web-installation.md 与 docs/research-web-ai-qa.md 同步，README 无需改动。"
 }
