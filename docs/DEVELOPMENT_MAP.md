@@ -1,5 +1,9 @@
 # Research Workbench Development Map
 
+## FinGPT V2-M3：多底座交叉复核与 Agent 多底座协同（2026-12-25）
+
+- 新增 `fingpt_harness/{cross_review,collaboration}.py`，扩展 `orchestrator.py`/`routes.py`/`events.py`/`workspace.py` 落地 `POST .../cross-review`（独立 `cross_review` 轮次、零篡改原稿）与 `POST .../turns` Agent 显式 `collaboration` 三阶段并行编排、分支归属及 `/stop` 全进程组清理；前端见[前端文档](research-web-ui.md)，复核见[V2-M3 复核](../.ai/reports/2026-12-25-fingpt-v2-m3.md)。回归：`test_fingpt_v2_m3_{cross_review,collaboration}.py`、`research_web_fingpt_v2_m3.test.mjs`。
+
 ## FinGPT V2-M2：划词局部追问、交互活图、AlphaEngine 阅读与断点续跑（2026-12-25）
 
 - 新增 `fingpt_harness/chart_spec.py`（`.chart.json` 安全校验与 `Pillow` `1200×640` 静态图兜底），扩展 `exporters.py`（DOCX/PDF/ZIP 嵌入）、`linkages.py`（显式完成通知）、`events.py`（来源 `query_group`/`institution`/`source_date` 与 `.chart.json` 投影）、`notes.py`/`workspace.py`（`todo.md` 进度与 `ai_note_groups`）、`orchestrator.py`/`routes.py`（`focus_selection`、`POST .../resume`、`notify_on_complete`）；前端见[前端文档](research-web-ui.md)，复核见[V2-M2 复核](../.ai/reports/2026-12-25-fingpt-v2-m2.md)。回归：`test_fingpt_v2_m2_charts_and_notify.py`、`test_fingpt_v2_m2_resume_and_notes.py`、`research_web_fingpt_v2_m2.test.mjs`。

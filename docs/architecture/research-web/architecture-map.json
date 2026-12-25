@@ -9180,6 +9180,13 @@
       "prefix": ""
     },
     {
+      "method": "POST",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/cross-review",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/cross-review",
+      "prefix": ""
+    },
+    {
       "method": "GET",
       "path": "/api/research/fingpt-harness/sessions/{sid}/stream",
       "source": "app/research_web/fingpt_harness/routes.py",

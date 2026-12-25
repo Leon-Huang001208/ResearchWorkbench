@@ -214,6 +214,20 @@ class SessionWorkspace:
                 raise HarnessRuntimeError("工作区子目录非法链接", "workspace_path_denied", 403)
         return self.root
 
+    def ensure_artifact_subdir(self, rel_subdir: str) -> Path:
+        """Safely create and return an isolated subdirectory strictly inside workspace/artifacts/."""
+        self.ensure_layout()
+        cleaned = str(rel_subdir or "").strip().strip("/")
+        if not cleaned or not cleaned.startswith("artifacts/"):
+            raise HarnessRuntimeError(
+                "产物子目录必须位于 artifacts/ 内", "workspace_path_denied", 403
+            )
+        target = self.resolve_safe_path(cleaned, must_exist=False)
+        target.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if _is_reparse_or_symlink(target):
+            raise HarnessRuntimeError("产物子目录非法链接", "workspace_path_denied", 403)
+        return target
+
     def resolve_safe_path(self, rel_path: str, *, must_exist: bool = True) -> Path:
         """Strictly validate a workspace-relative path against traversal, absolute paths, and symlinks."""
         if not isinstance(rel_path, str):
