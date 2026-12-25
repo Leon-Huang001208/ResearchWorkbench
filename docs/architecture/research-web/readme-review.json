@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "V3-M1 全仓彻底下线并删除内置 AlphaDesk QA 与内置 DSH (3081) 运行时（及 services/hot/），收敛为单进程 Web (8088) + 100% 纯外置 Harness 架构，并同步合入最新主线 P1 生产接线 E2E（CI 分片 357）与 PR #632 管理中心 SystemWorkspace 模块化面板。",
-  "reason": "对外入口仍保持 ./setup-web.sh、setup-web.cmd 与 rwb web start/doctor，未新增外部依赖或改变仓库顶层定位，详细说明已在 docs/research-web-installation.md、docs/research-web-ai-qa.md 与 docs/research-web-ui.md 同步，README 无需改动。"
+  "summary": "合入 Phase P2 R8 DataHub 八模块统一管理中心前端组件（ui_frontend/src/datahub-center/ 与 styles/datahub-center.css）并挂载至设置页数据源视图，完整保留最新主线（PR #630 V3-M1 纯外置 Harness 与 PR #632 管理中心）全部改动，未改变公开安装脚本、启动命令与依赖锁文件。",
+  "reason": "本批仅新增 React 前端管理中心视图、设计令牌样式及 Node 契约回归测试，无新依赖、无新运行节点、无公开安装入口变化，README 无需改动。"
 }
