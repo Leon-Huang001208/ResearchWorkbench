@@ -1034,3 +1034,14 @@ Host 使用 `datahub.corroboration.compare_daily(primary, reference, target_peri
 - `doc_mapping.py`：带精确出处（`doc_url`/`section`/`extracted_at`/`excerpt_hash`）的文档解析、外部文档提示注入中和、候选语义映射与金标样本等价性核验（含 100x/10000x 单位量级错配检测）。
 - `admission.py` & `drift_monitor.py`：按 `reuse -> declarative_config -> adapter -> hot_pluggable_plugin` 规划最小实现层级，执行 L1–L4 分层准入门（通过 L4 立即参与适用场景自动选源且不设强制观察期，不改长期默认源），并持续监测结构破坏、缺失字段、空值/延迟/量级漂移。
 - `workspace.py` & `onboarding_routes.py`：挂载于 `/api/research/datahub/onboarding/*` 的可断点恢复工作区，所有写操作强制 `X-Research-User-Action: ?1` 与 `<= 64 KiB` 限制；晋升长期默认源须显式用户批准（含审批人与理由），未经批准或自动晋升一律返回 `403`/`409`。回归见 `tests/research_web/test_p3_ai_onboarding.py`。
+
+## 数据字典、语义主数据、许可与质量治理引擎（R4.2 / R6.2 / R14 / R15 / R18）
+
+`app.research_web.datahub.governance` 子包提供四组纯标准库、严格惰性 SQLite 初始化（`__init__` 零文件系统 I/O）的数据治理能力，并通过 `app/research_web/datahub/governance_routes.py` 挂载至 `/api/research/datahub/governance/*`（全部写接口强制校验 `X-Research-User-Action: ?1` 与 `<= 64 KiB` 请求体上限）：
+
+1. **存储许可策略表与自动写回分类（R4.2，`storage_license.py`）**：按供应商/接口粒度维护 `storage_class`（`persist_allowed` / `cache_ttl_only` / `pass_through_only` / `prohibited`）、`redistribution_scope`、`max_retention_days` 与 `license_basis`；`evaluate_write_back` 对未知许可或禁止存储严格 fail-closed 拒绝写盘。
+2. **全局标准数据字典与 L0–L5 来源成熟度状态机（R14，`data_dictionary.py`）**：覆盖 `equities`、`financials`、`macro`、`bonds`、`funds`、`announcements`、`events` 七大域标准字段定义及非等价警示；`SourceMaturityStateMachine` 强制 `L0 (candidate) -> L1 (parsed) -> L2 (contract_tested) -> L3 (shadow_verified) -> L4 (admitted) -> L5 (production_default)` 逐级门禁，禁止跳级，L4 即开放适用场景自动选源，L5 须已达 L4 且具备明确用户批准。
+3. **研究对象主数据、跨源可逆语义映射、多市场日历核验与 NL 歧义披露（R15，`semantic_master.py`）**：`SubjectIdentityRegistry` 维护 `subject_identity` 惰性 SQLite 表，跨 Wind/Tushare/AKShare/Tinysoft/OpenBB 别名与更名/退市历史解析规范 ID；`SemanticMappingRegistry` 提供带可逆血缘公式的单位/量纲/币种换算并拒绝相似不等价替换；`TradingCalendarVerifier` 支持 A 股/北交所、港股半日市与台风停市、美股夏令时及中国商品期货夜盘 `T+1` 交易日归属；`NLAmbiguityResolver` 对复权、净利润口径、合并/母公司与周期歧义输出强制显式披露并隔离单用户长期偏好。
+4. **10 维场景质量评分、异常与错误分离及全市场缺口分级修复（R6.2 / R18，`quality_engine.py`）**：`ScenarioQualityScorer` 支持 `intraday_monitor`、`backtest_pit`、`weekly_report`、`fundamental_model` 四类加权场景预设与硬门槛拦截（区分 `verified`/`unverified`/`gate_failed`/`low_quality`）；`AnomalyErrorClassifier` 将 20%/30% 涨跌停与停牌归类为 `market_anomaly` 并保护原值，将负成交量与 `high < low` 等归类为 `data_error`；`GapReconciliationEngine` 按理论/授权/实际三层覆盖与原始分区对账识别目录漏登与北交所 4 日缺口，按 `tier1_idempotent_retry -> tier2_fallback_source -> tier3_manual_escalation` 分级闭环且严禁伪造合成价格。
+
+离线与 HTTP 回归见 `tests/research_web/test_p3_dict_semantic_quality.py`。

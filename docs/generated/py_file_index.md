@@ -6507,6 +6507,246 @@ Functions:
 - `fetch_index_data`
 
 
+## `app/research_web/datahub/governance/__init__.py`
+
+Module docstring:
+> DataHub governance package: storage licensing (R4.2), data dictionary & L0-L5 maturity (R14), semantic master-data & calendars & NL disclosure (R15), and 10-D quality & gap reconciliation (R6.2/R18).
+
+Imports:
+- `__future__`
+- `data_dictionary`
+- `pathlib`
+- `quality_engine`
+- `semantic_master`
+- `storage_license`
+
+Classes:
+- `GovernanceFacade`
+  - Unified lazy-initialized facade bundling all DataHub governance engines.
+  - methods: __init__
+
+
+## `app/research_web/datahub/governance/data_dictionary.py`
+
+Module docstring:
+> Global Standard Data Dictionary and L0-L5 Source Maturity State Machine (R14).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `json`
+- `pathlib`
+- `sqlite3`
+- `typing`
+
+Classes:
+- `DataDictionaryError`
+  - Raised when a dictionary lookup or registration violates contract rules.
+  - methods: __init__
+- `MaturityTransitionError`
+  - Raised when an L0-L5 maturity transition fails gate or ordering checks.
+  - methods: __init__
+- `DictionaryField`
+  - Canonical field specification in the global Standard Data Dictionary.
+  - methods: __post_init__, to_dict
+- `StandardDataDictionary`
+  - Global Standard Data Dictionary supporting domain-specific extensions.
+  - methods: __init__, get, require, list_fields, register_extension, lookup_alias
+- `MaturityRecord`
+  - Persisted maturity state for a single (source_id, capability_id) pair.
+  - methods: to_dict
+- `SourceMaturityStateMachine`
+  - L0 -> L1 -> L2 -> L3 -> L4 -> L5 source capability maturity state machine (lazy SQLite).
+  - methods: __init__, _ensure_schema, _row_to_record, get_state, list_states, _save, _validate_gate_prerequisites, transition
+
+
+## `app/research_web/datahub/governance/quality_engine.py`
+
+Module docstring:
+> 10-Dimension Scenario Quality Scorer, Anomaly vs Error Classifier & Full-Universe Gap Reconciliation Engine (R6.2 & R18).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `math`
+- `semantic_master`
+- `typing`
+
+Classes:
+- `QualityGovernanceError`
+  - Raised on invalid quality scoring, classification, or gap reconciliation inputs.
+  - methods: __init__
+- `ScenarioPreset`
+- `ScenarioQualityScorer`
+  - 10-dimension weighted scenario quality scorer enforcing hard gates & unverified separation.
+  - methods: score
+- `BarObservation`
+  - Single OHLCV market bar observation for anomaly-vs-error separation.
+- `AnomalyErrorClassifier`
+  - Separates genuine extreme market anomalies from structural/impossible data errors.
+  - methods: classify_bar
+- `UniverseMember`
+- `GapItem`
+  - methods: to_dict
+- `GapReconciliationEngine`
+  - Detects & reconciles full-universe gaps with tiered auto-repair (NEVER invents synthetic prices).
+  - methods: __init__, reconcile
+
+
+## `app/research_web/datahub/governance/semantic_master.py`
+
+Module docstring:
+> Production Subject Master-Data, Cross-Provider Semantic Mapping, Multi-Market Calendar Verifier & NL Ambiguity Resolver (R15).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `decimal`
+- `json`
+- `pathlib`
+- `sqlite3`
+- `typing`
+- `zoneinfo`
+
+Classes:
+- `SemanticGovernanceError`
+  - Raised on invalid master-data, mapping, calendar, or NL resolution requests.
+  - methods: __init__
+- `SubjectRecord`
+  - Canonical entity/security master record with cross-provider aliases & history.
+  - methods: to_dict
+- `SubjectIdentityRegistry`
+  - Production subject_identity registry with lazy SQLite persistence (ZERO I/O in __init__).
+  - methods: __init__, _ensure_schema, _load_db_records, _all_records, register_subject, record_rename, mark_delisted, resolve
+- `SemanticFieldMapping`
+  - Explicit reversible cross-provider semantic mapping specification.
+  - methods: to_dict
+- `SemanticMappingRegistry`
+  - Registry executing reversible cross-provider semantic conversions with provenance.
+  - methods: __init__, list_mappings, get_mapping, convert
+- `TradingCalendarVerifier`
+  - Deterministic multi-market calendar verifier (CN A/BSE, HK half-day/typhoon, US DST, CN futures night T+1).
+  - methods: _tz_for_market, _holidays, _half_days, is_trading_day, next_trading_day, expected_trading_dates, verify_timestamp
+- `AmbiguityDisclosure`
+  - Explicit disclosure of how a financial NL ambiguity was resolved (never silent).
+  - methods: to_dict
+- `NLAmbiguityResolver`
+  - Resolves financial NL query ambiguities with mandatory disclosure & lazy-SQLite user preferences.
+  - methods: __init__, _ensure_schema, get_preferences, set_preference, resolve
+
+Functions:
+- `_to_decimal`
+
+
+## `app/research_web/datahub/governance/storage_license.py`
+
+Module docstring:
+> Per-provider/endpoint storage license policy table and fail-closed write-back evaluator (R4.2).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `pathlib`
+- `sqlite3`
+- `typing`
+
+Classes:
+- `StorageLicenseError`
+  - Raised when a storage license policy or write-back request is invalid.
+  - methods: __init__
+- `StorageLicensePolicy`
+  - Canonical storage and redistribution contract for one provider endpoint.
+  - methods: __post_init__, to_dict
+- `WriteBackDecision`
+  - Deterministic fail-closed classification for an incoming dataset write-back.
+  - methods: to_dict
+- `StorageLicenseRegistry`
+  - Lazy-SQLite backed per-provider/endpoint storage license policy registry.
+  - methods: __init__, _ensure_schema, _load_db_overrides, upsert_policy, _effective_policies, list_policies, resolve_policy, evaluate_write_back
+
+Functions:
+- `_clean_key`
+
+
+## `app/research_web/datahub/governance_routes.py`
+
+Module docstring:
+> Production HTTP routes for DataHub governance (R4.2, R6.2, R14, R15, R18).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `datetime`
+- `fastapi`
+- `fastapi.responses`
+- `governance`
+- `pydantic`
+- `typing`
+
+Classes:
+- `_StrictModel`
+- `EvaluateWriteBackRequest`
+- `MaturityTransitionRequest`
+- `RegisterSubjectRequest`
+- `SemanticConvertRequest`
+- `VerifyCalendarRequest`
+- `ResolveNLAmbiguityRequest`
+- `SetNLPreferenceRequest`
+- `QualityScoreRequest`
+- `ClassifyBarRequest`
+- `UniverseMemberInput`
+- `ReconcileGapsRequest`
+
+Functions:
+- `_error`
+- `_facade`
+- `list_storage_license_policies`
+  - 列出按供应商/接口粒度的存储与分发许可策略表。
+- `evaluate_storage_write_back`
+  - 按存储许可与质量门自动分类写回动作；未知或禁止存储时严格 fail-closed 拒绝。
+- `list_dictionary_fields`
+  - 列出或按域/别名检索全局标准数据字典字段定义。
+- `get_dictionary_field`
+  - 按精确 field_code 获取全局标准数据字典定义及非等价警示。
+- `list_source_maturity`
+  - 按来源与能力查看 L0-L5 成熟度状态机记录。
+- `transition_source_maturity`
+  - 推进或降级 L0-L5 来源能力成熟度；禁止跳级，L5 须已达 L4 且获明确用户批准。
+- `resolve_subject_identity`
+  - 跨 Wind/Tushare/AKShare/Tinysoft/OpenBB 别名与更名/退市历史解析规范研究对象 ID。
+- `register_subject_identity`
+  - 登记或更新研究对象主数据记录及跨供应商别名。
+- `convert_semantic_value`
+  - 执行跨供应商字段语义映射与可逆单位/量纲/币种换算并输出血缘公式。
+- `verify_market_calendar`
+  - 核验多市场交易日历与时段（A股/北交所、港股半日市与台风、美股夏令时、期货夜盘 T+1 归属）。
+- `resolve_nl_ambiguity`
+  - 解析自然语言金融查询歧义并返回结构化显式口径披露（永不静默猜测）。
+- `set_nl_preference`
+  - 保存单用户长期自然语言语义偏好（后续每次解析仍强制显式披露）。
+- `score_scenario_quality`
+  - 按 10 维权重与场景硬门槛评估来源能力质量，严格区分未验证/门槛失败/低质量。
+- `classify_anomaly_or_error`
+  - 区分真实市场异动（如 20%/30% 涨跌停或停牌）与真实数据错误（如负成交量或最高价低于最低价）。
+- `reconcile_universe_gaps`
+  - 全市场应有范围对账并生成分级自动修复计划（Tier1->Tier2->Tier3，严禁合成伪造价格）。
+
+
 ## `app/research_web/datahub/harness_reader.py`
 
 Module docstring:
@@ -14978,6 +15218,7 @@ Imports:
 - `credential_backend`
 - `datahub.execution_routes`
 - `datahub.external_sources`
+- `datahub.governance_routes`
 - `datahub.onboarding_routes`
 - `datahub.routes`
 - `datetime`
@@ -14987,8 +15228,7 @@ Imports:
 - `dossier_signal_routes`
 - `dossiers.routes`
 - `event_datahub_bridge`
-- `event_studies.routes`
-- ... 66 more
+- ... 69 more
 
 Classes:
 - `NewSession`
@@ -18306,6 +18546,266 @@ Functions:
 - `storage`
 - `storage_cleanup`
 - `summary`
+
+
+## `app/research_web/p3_platform/__init__.py`
+
+Module docstring:
+> Phase P3 platform depth package (R23.5, R25.5, R26.5, R32).
+
+Imports:
+- `__future__`
+- `pathlib`
+- `typing`
+
+Classes:
+- `PlatformV3Error`
+  - Structured domain error for P3 platform operations.
+  - methods: __init__
+- `PlatformV3Service`
+  - Lazy facade unifying R23.5, R25.5, R26.5, and R32 controllers.
+  - methods: __init__, knowledge, capabilities, scheduler, cutover
+
+
+## `app/research_web/p3_platform/capabilities_depth.py`
+
+Module docstring:
+> R25.5 Capabilities Depth: L0-L4 industry coverage map, framework inheritance, skill wizard.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `datetime`
+- `hashlib`
+- `json`
+- `os`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `typing`
+
+Classes:
+- `IndustryCoverageMap`
+  - L0-L4 full-industry coverage map with coverage metrics and prioritized gap ranking.
+  - methods: __init__, _connect, _load_all, upsert_industry, get_map
+- `FrameworkInheritanceResolver`
+  - Resolves base -> industry -> segment/company frameworks with full conflict disclosure.
+  - methods: resolve, _resolve_chain
+- `LocalSkillOnboardingWizard`
+  - Validates local Skill directories for admission without executing any scripts.
+  - methods: evaluate_directory, _build_report
+- `CapabilitiesDepthService`
+  - Facade for R25.5 Capabilities Depth modules (zero I/O in ``__init__``).
+  - methods: __init__
+
+Functions:
+- `_parse_skill_frontmatter`
+  - Deterministic YAML-subset frontmatter parser (zero external deps).
+
+
+## `app/research_web/p3_platform/cutover_shadow.py`
+
+Module docstring:
+> R32 Isolated Shadow-Comparison Runner, Cutover Handover & Per-Module Read-Only Fallback.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `copy`
+- `core.observability`
+- `datetime`
+- `hashlib`
+- `json`
+- `math`
+- `pathlib`
+- `sqlite3`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `ShadowComparisonRunner`
+  - Executes or compares legacy vs candidate outputs in an isolated read-only context.
+  - methods: run, compare_outputs
+- `CutoverHandoverManager`
+  - Manages structured cutover readiness checklists, rollback anchors, and operator sign-off.
+  - methods: __init__, _connect, _evaluate_readiness, upsert_handover, get_handover, sign_off
+- `ModuleFallbackController`
+  - Per-module mode switch (active / read_only_fallback / paused) with audit trail.
+  - methods: __init__, _connect, get_mode, set_mode, check_operation, require_write_allowed
+- `CutoverControlService`
+  - Facade for R32 shadow comparison, handover checklist, and per-module fallback.
+  - methods: __init__
+
+Functions:
+- `_iso_now`
+- `_is_real_number`
+- `_canonical_sha256`
+
+
+## `app/research_web/p3_platform/knowledge_depth.py`
+
+Module docstring:
+> R23.5 Knowledge Depth: deep parsers, temporal relation graph, forecast eval, scoped memory.
+
+Imports:
+- `__future__`
+- `base64`
+- `collections`
+- `core.observability`
+- `datetime`
+- `io`
+- `json`
+- `math`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `typing`
+- `uuid`
+- `xml.etree`
+- `zipfile`
+
+Classes:
+- `ExcelFormulaParserAdapter`
+  - Deterministic Excel formula, cached value, and cell-dependency extractor.
+  - methods: parse
+- `OcrPageBlockAdapter`
+  - Structured OCR page-block ingestion with coordinate provenance and uncertainty gating.
+  - methods: parse
+- `AsrTranscriptAdapter`
+  - Structured ASR transcript ingestion with speaker/timecode spans and review flags.
+  - methods: parse
+- `DeepParserRegistry`
+  - Deterministic registry of deep knowledge parsers.
+  - methods: __init__, register, list_adapters, parse
+- `TemporalRelationGraph`
+  - Lazy SQLite temporal entity-relation history graph with PIT ``as_of`` queries.
+  - methods: __init__, _connect, add_edge, supersede_edge, query_as_of
+- `ReportForecastEvaluator`
+  - Evaluates report forecasts (target price, EPS, revenue, margin) against realized actuals.
+  - methods: evaluate
+- `ScopedMemoryStore`
+  - Lazy SQLite long-term research memory with personal/team isolation and revocation scrubbing.
+  - methods: __init__, _connect, store_memory, query_memories, revoke
+- `KnowledgeDepthService`
+  - Facade for R23.5 Knowledge Depth capabilities (zero I/O in ``__init__``).
+  - methods: __init__
+
+Functions:
+- `_parse_utc`
+- `_iso_utc`
+- `_col_to_idx`
+- `_idx_to_col`
+- `_canonical_cell`
+- `extract_formula_references`
+  - Extract raw and expanded canonical ``Sheet!Cell`` references from an Excel formula.
+- `_detect_graph_cycles`
+- `_coerce_xml_value`
+- `_parse_xlsx_stdlib_xml`
+  - Zero-dependency OOXML fallback extracting formulas and cached values.
+- `_parse_xlsx_openpyxl`
+- `_ms_to_timecode`
+- `_aggregate_forecast_rows`
+
+
+## `app/research_web/p3_platform/routes.py`
+
+Module docstring:
+> FastAPI routes for Phase P3 platform depth at ``/api/research/platform-v3/*``.
+
+Imports:
+- `__future__`
+- `fastapi`
+- `pathlib`
+- `pydantic`
+- `typing`
+
+Classes:
+- `_StrictModel`
+- `DeepParseRequest`
+- `GraphEdgeCreate`
+- `ForecastEvaluateRequest`
+- `ScopedMemoryCreate`
+- `MemoryRevokeRequest`
+- `IndustryCoverageUpsert`
+- `FrameworkResolveRequest`
+- `SkillOnboardRequest`
+- `NodeRegisterRequest`
+- `RouteTaskRequest`
+- `ShadowCompareRequest`
+- `HandoverUpsertRequest`
+- `HandoverSignoffRequest`
+- `FallbackModeRequest`
+
+Functions:
+- `_platform`
+- `list_deep_parsers`
+  - 列出已注册的深度解析适配器（Excel 公式依赖、OCR 页区块、ASR 转录）。
+- `run_deep_parser`
+  - 执行确定性深度解析（需 X-Research-User-Action: ?1 且请求体 ≤ 64 KiB）。
+- `add_graph_edge`
+  - 写入时序实体关系边（受 knowledge 只读回退开关约束，需 X-Research-User-Action: ?1 且 ≤ 64 KiB）。
+- `query_graph_as_of`
+  - 按 PIT ``as_of`` 时点查询有效的实体关系历史图谱（在只读回退期间仍保持读取连续性）。
+- `evaluate_report_forecasts`
+  - 评估研报历史预测（目标价/EPS/营收/毛利率）与实际披露值的偏差、MAE/MAPE、命中率及归因。
+- `store_scoped_memory`
+  - 写入分作用域长期研究记忆（个人/团队隔离；临时讨论禁止落库；需 X-Research-User-Action: ?1）。
+- `query_scoped_memories`
+  - 按权限查询长期研究记忆（强制隔离个人/团队范围并排除已撤权用户或文档）。
+- `revoke_scoped_memory`
+  - 撤销指定用户/文档/条目的长期记忆访问权并立即清除匹配记录。
+- `get_industry_coverage_map`
+  - 获取 L0-L4 全行业研究能力覆盖地图、覆盖率指标与按优先级排序的缺口清单。
+- `upsert_industry_coverage`
+  - 登记或更新单个行业的 L0-L4 研究能力覆盖项。
+- `resolve_framework_inheritance`
+  - 解析通用框架 -> 行业覆盖 -> 分部/公司适配，完整披露继承、替换、排除、并列与冲突。
+- `onboard_local_skill`
+  - 校验本地 Skill 目录（frontmatter、资产上限、路径穿越拦截、敏感凭据扫描与权限声明）。
+- `list_scheduler_nodes`
+  - 查看多设备调度平面已登记宿主节点及其心跳鲜活度与负载。
+- `register_scheduler_node`
+  - 登记或续约宿主节点及其能力标签（受 scheduler 只读回退开关约束）。
+- `route_scheduler_task`
+  - 按能力与心跳路由任务；当所需专属平台能力离线时严格 fail-closed 返回 host_capability_unavailable。
+- `run_shadow_compare`
+  - 执行隔离只读影子对照，输出字段级差异、数值容差校验、延迟差与通过门禁结论。
+- `upsert_cutover_handover`
+  - 登记或更新模块切换交接清单与就绪门禁状态。
+- `get_cutover_handover`
+  - 读取切换交接清单的就绪检查与签字记录。
+- `signoff_cutover_handover`
+  - 操作人显式签字放行切换；未满足就绪门禁或存在未知外部回执时返回 409。
+- `get_module_fallback`
+  - 查询指定模块的当前运行模式（active / read_only_fallback / paused）与审计轨迹。
+- `set_module_fallback`
+  - 切换单个模块的运行模式（read_only_fallback 立即阻断写入并保全历史只读连续性）。
+
+
+## `app/research_web/p3_platform/scheduler_router.py`
+
+Module docstring:
+> R26.5 Unified Scheduler Plane & Multi-Device Capability Router (fail-closed).
+
+Imports:
+- `__future__`
+- `core.observability`
+- `datetime`
+- `json`
+- `pathlib`
+- `sqlite3`
+- `typing`
+- `uuid`
+
+Classes:
+- `SchedulerCapabilityRouter`
+  - Unified multi-device control plane and fail-closed capability router.
+  - methods: __init__, _connect, register_node, list_nodes, route_task
+
+Functions:
+- `_parse_utc`
+- `_iso_utc`
 
 
 ## `app/research_web/pit_cockpit_routes.py`

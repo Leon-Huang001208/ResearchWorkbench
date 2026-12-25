@@ -1333,6 +1333,8 @@ F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时�
 
 > **2026-12-22（策略模块 Phase 3）：在 `app/research_web/pit_cockpit_routes.py` 纯标准库边界内无损扩展 `POST /api/research/pit-cockpit/etf-backtest`（`mode: "static" | "regime_dynamic"` 严格 T-1 零前视五态土壤动态择时与静态基准对比）及 `GET /etf-universe`（识别 `adjustment_factors` 为 `adj_qfq` 且清除未复权告警），并新增 3 条端点：`GET /api/research/pit-cockpit/alerts`（纯只读确定性止损/排雷/Logic OS/五日土壤切换预警与脱敏渠道元数据，零 LLM、零密钥泄露）、`POST /api/research/pit-cockpit/alerts/push`（强制 `X-Research-User-Action: ?1`，支持 `dry_run` Markdown 预览或经既有 `DeliveryChannelStore`/`DeliveryTransport` 外发，未配置诚实返回 `channel_not_configured`）及 `POST /api/research/pit-cockpit/handoff/report-draft`（HTTP 201，强制 `X-Research-User-Action: ?1`，聚合宏观/框架/持仓与可选 ETF 回测快照生成 `source: "strategy_workbench"` 配置周报草稿）。**
 
+> **2026-12-26（Phase P3 DataHub 治理：R4.2 / R6.2 / R14 / R15 / R18）：新增独立路由模块 `app/research_web/datahub/governance_routes.py` 并挂载至 `main.py`，暴露 15 条 `/api/research/datahub/governance/*` 端点（存储许可策略与 fail-closed 写回评估、全局 7 域标准数据字典查询、L0–L5 来源成熟度查询与门禁推进、研究对象主数据跨源解析与登记、跨源可逆语义换算、多市场日历核验、自然语言歧义显式披露与用户偏好设置、10 维场景质量评分、异常/错误分离及全市场缺口分级修复）；全部写操作纳入 `main.py` 统一 `X-Research-User-Action: ?1` 与 `<= 64 KiB` 写边界，OpenAPI 参数说明已全部登记至 `api_parameter_docs.py` 并同步 `architecture-map.json` 与 `api-reference.json`。**
+
 固定报告 `submit_report_run_artifact` 支持可选 `submission_id`。同一运行内重试同一分块返回原摘要，复用标识提交不同内容返回 `submission_conflict`。
 
 `CorrectionResolver.resolve(report, correction_id)` 为内部调用。Host 从鉴权上下文提供操作者并向服务端取证，不开放提交判定或引用清单的 HTTP 接口。
@@ -1360,3 +1362,12 @@ F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时�
 ## AI 自主数据源接入工作区（R1 / R2 / R19）
 
 `app/research_web/datahub/onboarding_routes.py` 在 `main.py` 挂载 `/api/research/datahub/onboarding/*`（9 项操作：`GET/POST /tasks`、`GET /tasks/{task_id}`、`POST /tasks/{task_id}/{decisions/{decision_id},resume,mapping,verify,drift-check,promote-default}`）。所有写操作纳入 `main.py` 显式写保护（`X-Research-User-Action: ?1` + 明确 `Content-Length <= 64 KiB`）；全部路径与查询参数已在 `api_parameter_docs.py` 与 `architecture-map.json` 登记；长期默认源晋升严格拒绝未显式批准或自动晋升请求（`403`/`409`）。
+
+## Phase P3 平台深化接口（`/api/research/platform-v3/*`，2026-12-26）
+
+`app/research_web/p3_platform/routes.py` 挂载 21 个端点（全部写操作均受 `main.py` 统一 `X-Research-User-Action: ?1` 与 `Content-Length <= 64 KiB` 写守卫保护，且 `PlatformV3Service` 严格懒初始化、构造期零文件系统 I/O）：
+
+- **R23.5 知识深化**：`GET /knowledge/parsers`、`POST /knowledge/parse`（Excel 公式与缓存值依赖抽取支持 `openpyxl` 及纯标准库 OOXML 回退、OCR 页区块与 ASR 转录）、`POST /knowledge/graph/edges`、`GET /knowledge/graph/query`（PIT `as_of` 与 `known_at` 双重防泄漏查询）、`POST /knowledge/forecasts/evaluate`、`POST/GET /knowledge/memories` 与 `POST /knowledge/memories/revoke`（`personal`/`team` 隔离、临时会话禁落库与撤权即时清除）。
+- **R25.5 能力深化**：`GET /capabilities/industry-map`、`POST /capabilities/industry-map/upsert`（L0–L4 全行业覆盖地图与优先级缺口）、`POST /capabilities/frameworks/resolve`（`base -> industry -> segment/company` 继承与冲突披露）、`POST /capabilities/skills/onboard`（本地 Skill frontmatter、资产上限、路径穿越与密钥泄露拦截）。
+- **R26.5 统一多设备调度路由**：`GET/POST /scheduler/nodes`、`POST /scheduler/route`（按宿主能力与心跳鲜活度路由，专属平台能力离线时严格 fail-closed 返回 `host_capability_unavailable`）。
+- **R32 影子对照与只读回退**：`POST /cutover/shadow-compare`、`POST /cutover/handovers`、`GET /cutover/handovers/{handover_id}`、`POST /cutover/handovers/{handover_id}/signoff`、`GET/POST /cutover/fallback/{module_id}`（`active`/`read_only_fallback`/`paused` 按模块即时阻断写入并保全历史读取连续性）。

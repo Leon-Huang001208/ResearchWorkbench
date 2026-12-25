@@ -44,6 +44,7 @@ from .client import ExternalExecutionClient, ExternalHarnessRuntimeClient, Runti
 from .credential_backend import default_credential_backend
 from .datahub.execution_routes import router as datahub_execution_router
 from .datahub.external_sources import dev_local_request
+from .datahub.governance_routes import router as datahub_governance_router
 from .datahub.onboarding_routes import router as datahub_onboarding_router
 from .datahub.routes import router as datahub_router
 from .delivery_center import router as delivery_center_router
@@ -80,6 +81,8 @@ from .mcp_registry import RegistryError
 from .mcp_registry.routes import router as mcp_registry_router
 from .mcp_runtime.routes import router as mcp_runtime_router
 from .operations import router as operations_router
+from .p3_platform import PlatformV3Error
+from .p3_platform.routes import router as p3_platform_router
 from .pit_cockpit_routes import router as pit_cockpit_router
 from .plugin_routes import router as plugin_router
 from .plugins.runtime_restart import router as plugin_runtime_router
@@ -571,6 +574,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     app.include_router(ai_news_router)
     app.include_router(datahub_router)
     app.include_router(datahub_execution_router)
+    app.include_router(datahub_governance_router)
     app.include_router(datahub_onboarding_router)
     app.include_router(delivery_center_router)
     app.include_router(local_store_router)
@@ -608,6 +612,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     app.include_router(project_task_router)
     app.include_router(workbench_router)
     app.include_router(operations_router)
+    app.include_router(p3_platform_router)
     app.include_router(portfolio_decisions_router)
     app.include_router(strategy_validation_router)
     app.include_router(strategy_experiments_router)
@@ -732,7 +737,9 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
                     "/api/research/market-scores",
                     "/api/research/research-bots",
                     "/api/research/datahub/execution",
+                    "/api/research/datahub/governance",
                     "/api/research/datahub/onboarding",
+                    "/api/research/platform-v3",
                 )
             )
             if research_write and request.headers.get("X-Research-User-Action") != "?1":
@@ -1213,6 +1220,14 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
         return JSONResponse(
             {"error": {"code": exc.code, "message": str(exc)}}, status_code=exc.status
         )
+
+    @app.exception_handler(PlatformV3Error)
+    async def platform_v3_error(request, exc):
+        log.warning("platform_v3_request_rejected", code=exc.code)
+        payload = {"code": exc.code, "message": str(exc)}
+        if exc.details:
+            payload["details"] = exc.details
+        return JSONResponse({"error": payload}, status_code=exc.status)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request, exc):
