@@ -121,7 +121,9 @@ sequenceDiagram
 
 > **2026-12-25 FinGPT V2-M2 扩展路由**：`fingpt_harness/routes.py` 新增 `POST /api/research/fingpt-harness/sessions/{sid}/resume`（主管理员/单用户 `403` 守卫、`ResumeTurnRequest` `extra="forbid"`，支持同底座或切底座断点续跑并返回单调 `seq` SSE 流）；`POST .../turns` 与 `POST .../steer` 扩展可选 `focus_selection`；`PATCH .../context` 扩展默认关闭的 `notify_on_complete` / `notify_channel_ids`；`GET .../sessions/{sid}` 补充 `todo_progress`、`ai_note_groups`、来源 `query_group`/`institution`/`source_date` 与通知配置。
 
-> **2026-12-25 FinGPT V2-M3 多底座交叉复核与 Agent 协同路由**：`fingpt_harness/routes.py` 新增 `POST /api/research/fingpt-harness/sessions/{sid}/cross-review`（主管理员/单用户 `403 external_harness_forbidden`、`CrossReviewRequest` `extra="forbid"`、三视角 `data_audit`/`red_team`/`comprehensive` 与单调 `seq` SSE 流，追加独立 `turn_kind="cross_review"` 轮次且零篡改原报告）；`POST .../turns` 扩展默认关闭的可选 `collaboration`（`enabled` + 1–2 个已就绪外置 `workers`，非 `agent` 模式传 `enabled=true` 返回 `422 collaboration_requires_agent_mode`），流式推送 `collab_plan`、`collab_branch_status`、`collab_synthesis` 及分支归属字段（`collab_branch_id`/`agent_label`/`harness_id`/`model_id`），`/stop` 同步终止主/协作者全部子进程组。
+> **2026-12-25 FinGPT V2-M3 多底座交叉复核与 Agent 协同路由**：`fingpt_harness/routes.py` 新增 `POST /api/research/fingpt-harness/sessions/{sid}/cross-review`（主管理员/单用户 `403 external_harness_forbidden`、`CrossReviewRequest` `extra="forbid"`、三视角 `data_audit`/`red_team`/`comprehensive` 与单调 `seq` SSE 流，追加独立 `turn_kind="cross_review"` 轮次且零篡改原报告）；`POST .../turns` 扩展默认关闭的可选 `collaboration`（`enabled` + 1–2 个已就绪外置 `workers`），流式推送 `collab_plan`、`collab_branch_status`、`collab_synthesis` 及分支归属字段（`collab_branch_id`/`agent_label`/`harness_id`/`model_id`），`/stop` 同步终止主/协作者全部子进程组。
+
+> **2026-12-25 FinGPT V3-M2 单键深度研究与统一 `@` 提及检索路由**：`fingpt_harness/routes.py` 新增 `GET /api/research/fingpt-harness/mentions`（主管理员/单用户 `403 external_harness_forbidden`，参数 `q`/`session_id`/`limit` 均附完整 OpenAPI 说明，返回 `tickers`/`session_files`/`knowledge`/`reports` 四类候选）；`POST /sessions`、`PUT /sessions/{sid}/harness` 与 `POST .../turns` 扩展可选 `deep_research`（兼容旧 `mode`）、`plan_first`（`/plan`）、`referenced_tickers`、`referenced_materials` 与用户消息 `inline_tokens` 持久化，同时放松 `collaboration.enabled=true` 为随时显式可选、并对 `as_of` 实施服务端合法历史日期校验（非法/未来日期返回 `422 invalid_as_of_date`）；会话详情、`GET/PATCH /notes` 与 SSE `snapshot` 投影两级树状 `todo_tree`（镜像至 `todo_progress.tree`）。
 
 > **2026-12-14 V3 Wave 2 · Track V3-B 接口不变说明**：仅在 `app/research_web/pit_cockpit_routes.py` 同步 V3 分类衰减阈值（`defensive_shield` vs `equity_offensive`）与双档 Meta-Regime（`right_side_high_beta`/`aggressive` vs `steady_balanced`/`balanced`）只读投影兼容，保持纯标准库 `mode=ro`、零 `research_engine` 导入及既有 `/api/research/pit-cockpit/*` 7 条端点与 OpenAPI 契约完全不变。
 
@@ -1350,6 +1352,8 @@ F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时�
 `POST /api/research/internal/data/business-query` 不再在路由层直接拼接原始 `BusinessQuery`：`OwnedLatestClsNews` 经 `DataHub.execute_owned_latest_cls_news` 按注册工具 `get_financial_news` 编译并记录遥测，`InternalBusinessQuery` 经 `DataHub.execute_internal_business_query` 校验 DataHub 已注册能力目录并解析规范工具名（未注册能力返回 422），未新增或变更公开 HTTP 路由。
 
 > **2026-12-25 V3-M1 去内置化**：下线 `/static/qa-dist/*` 路由，`/api/research/runtime` 报告 `execution_engine="external_harness"`，`/api/research/sessions/search` 返回 `source="research_web"`（仅检索当前账号活跃外置 Harness 会话），`hot_service.py` 对已下线本地 `services/hot/` 返回 `503 hot_local_runtime_removed`。
+
+> **2026-12-25 P3 DataHub 执行治理**：挂载 `app/research_web/datahub/execution_routes.py` 至 `/api/research/datahub/execution/*`（15 个端点：分级更新与配额审批、声明式源校验/L4+ 动态路由/防轮换绕过优化/退役检查、双主版本工具契约与影响分析、多库逻辑版本对账与 30/90/365 天自动暂停预测、跨域 DAG 规划/干跑预估与 12 资源调度）；所有写端点统一纳入 `X-Research-User-Action: ?1` + 显式 `Content-Length` + 64 KiB 写保护并同步登记 `architecture-map.json` 与 `api_parameter_docs.py`。
 
 ## AI 自主数据源接入工作区（R1 / R2 / R19）
 

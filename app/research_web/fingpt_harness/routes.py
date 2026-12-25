@@ -15,7 +15,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from core.observability import get_logger
 
 from ..store import StoreError
-from .events import HarnessRuntimeError
+from .events import HarnessRuntimeError, validate_as_of_date
+from .mentions import search_mentions
 from .orchestrator import FinGPTHarnessOrchestrator, require_external_harness_access
 from .workspace import MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_FILES
 
@@ -29,8 +30,9 @@ class CreateHarnessSessionRequest(BaseModel):
     harness_id: str = Field(..., min_length=1, max_length=120)
     model: str | None = Field(default=None, max_length=160)
     reasoning_effort: str | None = Field(default=None, max_length=32)
-    mode: Literal["quick", "deep", "agent"] = "quick"
-    as_of: date | None = None
+    mode: Literal["quick", "deep", "agent"] | None = None
+    deep_research: bool | None = None
+    as_of: str | date | None = None
     pinned_skills: list[str] = Field(default_factory=list, max_length=10)
 
 
@@ -41,6 +43,7 @@ class SwitchSessionHarnessRequest(BaseModel):
     model: str | None = Field(default=None, max_length=160)
     reasoning_effort: str | None = Field(default=None, max_length=32)
     mode: Literal["quick", "deep", "agent"] | None = None
+    deep_research: bool | None = None
 
 
 class FocusSelectionPayload(BaseModel):
@@ -49,6 +52,41 @@ class FocusSelectionPayload(BaseModel):
     text: str = Field(..., min_length=1, max_length=8000)
     heading: str | None = Field(default=None, max_length=240)
     turn_id: str | None = Field(default=None, max_length=120)
+
+
+class ReferencedTickerPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    symbol: str = Field(..., min_length=1, max_length=64)
+    name: str | None = Field(default=None, max_length=120)
+    market: str | None = Field(default=None, max_length=32)
+    asset_type: str | None = Field(default=None, max_length=32)
+
+
+class ReferencedMaterialPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    source_type: Literal["session_file", "knowledge", "report"]
+    id: str = Field(..., min_length=1, max_length=256)
+    title: str | None = Field(default=None, max_length=240)
+    path: str | None = Field(default=None, max_length=500)
+    version: str | None = Field(default=None, max_length=128)
+
+
+class InlineTokenPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["text", "skill", "ticker", "file", "knowledge", "report", "asof", "plan"]
+    text: str | None = Field(default=None, max_length=10000)
+    id: str | None = Field(default=None, max_length=256)
+    label: str | None = Field(default=None, max_length=240)
+    symbol: str | None = Field(default=None, max_length=64)
+    market: str | None = Field(default=None, max_length=32)
+    path: str | None = Field(default=None, max_length=500)
+    ext: str | None = Field(default=None, max_length=32)
+    source_type: str | None = Field(default=None, max_length=32)
+    date: str | None = Field(default=None, max_length=32)
+    version: str | None = Field(default=None, max_length=128)
 
 
 class CollaborationWorkerPayload(BaseModel):
@@ -86,7 +124,9 @@ class StartTurnRequest(BaseModel):
     model: str | None = Field(default=None, max_length=160)
     reasoning_effort: str | None = Field(default=None, max_length=32)
     mode: Literal["quick", "deep", "agent"] | None = None
-    as_of: date | None = None
+    deep_research: bool | None = None
+    plan_first: bool = False
+    as_of: str | date | None = None
     attachments: list[str] = Field(default_factory=list, max_length=20)
     include_work_notes: bool = False
     work_notes: str | None = Field(default=None, max_length=20000)
@@ -94,6 +134,11 @@ class StartTurnRequest(BaseModel):
     pinned_skills: list[str] | None = Field(default=None, max_length=10)
     focus_selection: FocusSelectionPayload | None = None
     collaboration: CollaborationConfigPayload | None = None
+    referenced_tickers: list[ReferencedTickerPayload] = Field(default_factory=list, max_length=20)
+    referenced_materials: list[ReferencedMaterialPayload] = Field(
+        default_factory=list, max_length=20
+    )
+    inline_tokens: list[InlineTokenPayload] = Field(default_factory=list, max_length=120)
 
 
 class SteerTurnRequest(BaseModel):
@@ -101,10 +146,11 @@ class SteerTurnRequest(BaseModel):
 
     instruction: str = Field(..., min_length=1, max_length=4000)
     mode: Literal["quick", "deep", "agent"] | None = None
+    deep_research: bool | None = None
     harness_id: str | None = Field(default=None, max_length=120)
     model: str | None = Field(default=None, max_length=160)
     reasoning_effort: str | None = Field(default=None, max_length=32)
-    as_of: date | None = None
+    as_of: str | date | None = None
     selected_input_files: list[str] | None = Field(default=None, max_length=50)
     selected_skills: list[str] | None = Field(default=None, max_length=10)
     focus_selection: FocusSelectionPayload | None = None
@@ -117,6 +163,7 @@ class ResumeTurnRequest(BaseModel):
     model: str | None = Field(default=None, max_length=160)
     reasoning_effort: str | None = Field(default=None, max_length=32)
     mode: Literal["quick", "deep", "agent"] | None = None
+    deep_research: bool | None = None
     instruction: str | None = Field(default=None, max_length=4000)
     selected_skills: list[str] | None = Field(default=None, max_length=10)
 
@@ -125,7 +172,7 @@ class UpdateContextRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     pinned_skills: list[str] | None = Field(default=None, max_length=10)
-    as_of: date | None = None
+    as_of: str | date | None = None
     clear_as_of: bool = False
     notify_on_complete: bool | None = None
     notify_channel_ids: list[str] | None = Field(default=None, max_length=10)
@@ -298,6 +345,46 @@ def create_router(
         except StoreError as exc:
             return _error_response(exc)
 
+    @api.get("/api/research/fingpt-harness/mentions")
+    async def search_unified_mentions(
+        request: Request,
+        q: Annotated[
+            str,
+            Query(
+                max_length=120,
+                description="用于 @ 内联补全检索的关键词，同时匹配标的、会话文件、私有知识库与内部研报库",
+            ),
+        ] = "",
+        session_id: Annotated[
+            str | None,
+            Query(
+                max_length=120,
+                description="可选的当前 FinGPT 外置研究会话 ID，用于列出该会话工作区文件",
+            ),
+        ] = None,
+        limit: Annotated[
+            int,
+            Query(
+                ge=1,
+                le=20,
+                description="每个分组（标的、会话文件、知识库、研报库）返回的最大候选条数",
+            ),
+        ] = 8,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            research = getattr(request.app.state, "research", None)
+            return await search_mentions(
+                orch,
+                query=q,
+                session_id=session_id,
+                limit=limit,
+                research_service=research,
+                request=request,
+            )
+        except StoreError as exc:
+            return _error_response(exc)
+
     @api.get("/api/research/fingpt-harness/skills")
     async def list_skills_for_picker(
         request: Request,
@@ -327,13 +414,15 @@ def create_router(
     async def create_session(body: CreateHarnessSessionRequest, request: Request):
         try:
             orch = _guard_and_orchestrator(request)
+            validated_as_of = validate_as_of_date(body.as_of)
             detail = orch.create_session(
                 harness_id=body.harness_id,
                 model=body.model,
                 reasoning_effort=body.reasoning_effort,
                 mode=body.mode,
+                deep_research=body.deep_research,
                 title=body.title,
-                as_of=body.as_of.isoformat() if body.as_of else None,
+                as_of=validated_as_of,
                 pinned_skills=body.pinned_skills,
             )
             return JSONResponse(detail, status_code=201)
@@ -421,11 +510,16 @@ def create_router(
         try:
             orch = _guard_and_orchestrator(request)
             fields_set = body.model_fields_set
+            validated_as_of = (
+                validate_as_of_date(body.as_of)
+                if (not body.clear_as_of and body.as_of is not None)
+                else None
+            )
             return orch.update_context(
                 sid,
                 pinned_skills=body.pinned_skills if "pinned_skills" in fields_set else None,
-                as_of=body.as_of.isoformat() if body.as_of is not None else None,
-                clear_as_of=body.clear_as_of or ("as_of" in fields_set and body.as_of is None),
+                as_of=validated_as_of,
+                clear_as_of=body.clear_as_of or ("as_of" in fields_set and validated_as_of is None),
                 notify_on_complete=(
                     body.notify_on_complete if "notify_on_complete" in fields_set else None
                 ),
@@ -450,6 +544,7 @@ def create_router(
                 model=body.model,
                 reasoning_effort=body.reasoning_effort,
                 mode=body.mode,
+                deep_research=body.deep_research,
             )
         except StoreError as exc:
             return _error_response(exc)
@@ -462,6 +557,7 @@ def create_router(
     ):
         try:
             orch = _guard_and_orchestrator(request)
+            validated_as_of = validate_as_of_date(body.as_of)
             result = await orch.start_turn(
                 sid,
                 prompt=body.prompt,
@@ -469,7 +565,9 @@ def create_router(
                 model=body.model,
                 reasoning_effort=body.reasoning_effort,
                 mode=body.mode,
-                as_of=body.as_of.isoformat() if body.as_of else None,
+                deep_research=body.deep_research,
+                plan_first=body.plan_first,
+                as_of=validated_as_of,
                 include_work_notes=body.include_work_notes,
                 work_notes=body.work_notes,
                 selected_skills=body.selected_skills,
@@ -480,6 +578,10 @@ def create_router(
                 collaboration=(
                     body.collaboration.model_dump() if body.collaboration is not None else None
                 ),
+                referenced_tickers=[t.model_dump() for t in body.referenced_tickers],
+                referenced_materials=[m.model_dump() for m in body.referenced_materials],
+                inline_tokens=[tok.model_dump(exclude_none=True) for tok in body.inline_tokens],
+                request=request,
             )
             return JSONResponse(result, status_code=202)
         except StoreError as exc:
@@ -556,14 +658,16 @@ def create_router(
     ):
         try:
             orch = _guard_and_orchestrator(request)
+            validated_as_of = validate_as_of_date(body.as_of)
             new_turn_id, start_after_seq = await orch.steer_turn(
                 sid,
                 instruction=body.instruction,
                 mode=body.mode,
+                deep_research=body.deep_research,
                 harness_id=body.harness_id,
                 model=body.model,
                 reasoning_effort=body.reasoning_effort,
-                as_of=body.as_of.isoformat() if body.as_of else None,
+                as_of=validated_as_of,
                 selected_input_files=body.selected_input_files,
                 selected_skills=body.selected_skills,
                 focus_selection=(
@@ -620,6 +724,7 @@ def create_router(
                 model=payload.model,
                 reasoning_effort=payload.reasoning_effort,
                 mode=payload.mode,
+                deep_research=payload.deep_research,
                 instruction=payload.instruction,
                 selected_skills=payload.selected_skills,
             )

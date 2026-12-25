@@ -1131,5 +1131,6 @@ OpenBB 首类 SDK 来源复用既有 DataHub 子进程边界：`providers_openbb
 > **2026-12-03（GJ-Research Phase 1–4）：在 `app/research_web/` 新增 `finboard`、`llm_wiki`、`model_updater`、`research_skills`、`framework_evolution` 与 `quant_audit` 六个子模块并登记于 `architecture-map.json`。**
 > **2026-12-07（连接器/技能库/MCP/自选股升级）：登记 `test_mcp_skills_and_telemetry.py` 与 `test_watchlist_delete.py` 至 `scripts/select_ci_pytest_shard.py` 与 `scripts/ci_scope.py`，同步补齐 `app/research_web/api_parameter_docs.py` 的 `path:asset` 参数文档。**
 - 2026-12-25（R34 Evidence & Lineage Trio）：新增 `test_datahub_correction_evidence.py`、`test_datahub_correction_registry.py`、`test_weknora_report_citations.py` 并登记至 `scripts/select_ci_pytest_shard.py`（353 → 356）、`scripts/ci_pytest_weights.json` 与 `scripts/ci_scope.py`。
+- 2026-12-25（FinGPT V3-M2）：新增 `fingpt_harness/mentions.py`、`FinGPTRichComposer.tsx`、`FileTypeIcon.tsx` 及 `test_fingpt_v3_m2_deep_research_and_mentions.py`，CI 分片 357 → 358。
 <!-- architecture-review {"group":"verification-workflow","structure":"unchanged","reason":"在既有 Research Web CI 分片、权重与作用域映射中登记 3 个 R34 离线测试模块，未改变工作流拓扑或门禁边界。","diagrams":[]} -->
 <!-- sync-note 2026-12-25-r34-delivery: 整合 R34 交付封存与更正窗口，回归并入既有分片并更新 ci_scope。 -->

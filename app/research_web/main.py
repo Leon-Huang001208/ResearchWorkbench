@@ -42,6 +42,7 @@ from .capabilities.routes import router as capabilities_router
 from .claw_routes import router as claw_router
 from .client import ExternalExecutionClient, ExternalHarnessRuntimeClient, RuntimeFailure
 from .credential_backend import default_credential_backend
+from .datahub.execution_routes import router as datahub_execution_router
 from .datahub.external_sources import dev_local_request
 from .datahub.onboarding_routes import router as datahub_onboarding_router
 from .datahub.routes import router as datahub_router
@@ -569,6 +570,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     app.include_router(aihot_router)
     app.include_router(ai_news_router)
     app.include_router(datahub_router)
+    app.include_router(datahub_execution_router)
     app.include_router(datahub_onboarding_router)
     app.include_router(delivery_center_router)
     app.include_router(local_store_router)
@@ -729,6 +731,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
                     "/api/research/analytics",
                     "/api/research/market-scores",
                     "/api/research/research-bots",
+                    "/api/research/datahub/execution",
                     "/api/research/datahub/onboarding",
                 )
             )

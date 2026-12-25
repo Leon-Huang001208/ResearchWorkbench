@@ -1016,6 +1016,16 @@ Host 使用 `datahub.corroboration.compare_daily(primary, reference, target_peri
 
 `app.research_web.datahub.correction_registry` 提供 `CorrectionRegistry` 与 `VerifiedCorrection`，在 Host 传入的账号私有 SQLite 路径上登记更正事件摘要、首次可见 UTC 时间（取观测时刻与 `recorded_at` 较晚者）及永久撤回/冲突阻断状态；每次决策重读并复核权限与最新台账，`None` 一律视为未知，不替代报告整篇批准或外发授权。离线回归见 `tests/research_web/test_datahub_correction_evidence.py` 与 `tests/research_web/test_datahub_correction_registry.py`。
 
+## 执行治理、存储分级、版本兼容与 12 资源调度（P3：R5 / R7 / R11 / R16 / R17）
+
+`app.research_web.datahub.execution` 以严格懒初始化 SQLite（`__init__` 零文件系统 I/O）与 `app/research_web/datahub/execution_routes.py`（挂载 `/api/research/datahub/execution/*`，写操作统一接入 `X-Research-User-Action: ?1` + 64 KiB 限制）补齐五项执行治理能力：
+
+- **R5 分级更新与限额内 AI 自动纳入（`tier_policy.py`）**：定义 S/A/B/C 四级策略与存储/调用配额上限；`propose_auto_enrollment` 仅在剩余存储、日调用与费用预算全部满足且具备存储许可时自动纳入，超额或需新授权时转入显式用户审批队列。
+- **R7 声明式规格、L4+ 动态路由、退役门禁与防轮换成本优化（`routing_lifecycle.py`）**：校验声明式数据源/插件清单并拒绝明文凭据；仅 L4+ 健康能力自动入池，临时选源不改默认源；退役前强制核对下游依赖并要求用户确认；多连接成本优化严禁账号/凭据轮换规避限流（返回 403 `rotation_bypass_forbidden`）。
+- **R11 工具双主版本与影响分析（`tool_versioning.py`）**：支持 `v1`/`v2` 主版本并行路由、弃用/日落元数据与下游报告/策略/工作流破坏性变更迁移清单生成。
+- **R16 统一逻辑清单与 30/90/365 天存储预测（`version_manifest.py`）**：对账 SQLite、Catalog 与 DuckDB/Parquet 快照生成 SHA-256 逻辑清单并检出跨库漂移；线性/EWMA 预测触发阈值时自动发出 `auto_pause_low_tier` 暂停 B/C 而保护 S/A。
+- **R17 跨域 DAG 规划、干跑预估、Singleflight 与 12 资源调度（`query_scheduler.py`）**：跨域拓扑 DAG 分波、零副作用干跑成本预估、按租户/权限隔离的并发单飞合并，以及 12 资源 `interactive > scheduled > backfill` 抗饥饿年龄提权与合同配额硬上限。回归见 `tests/research_web/test_p3_storage_sched_compat.py`。
+
 ## AI 自主数据源接入与维护引擎（R1 / R2 / R19）
 
 `app/research_web/datahub/onboarding/` 提供自包含的 AI 自主数据源接入引擎（零新增依赖、零 `core.contracts.*` 顶层导入、严格惰性 SQLite 初始化）：

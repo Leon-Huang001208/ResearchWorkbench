@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "Phase P3 收口 R1/R2/R19 AI 自主数据源接入引擎与工作区：新增自包含包 app/research_web/datahub/onboarding/*、HTTP 路由 /api/research/datahub/onboarding/*（带 X-Research-User-Action: ?1 与 64 KiB 写保护及全量 OpenAPI 参数说明）、惰性 SQLite 可断点恢复状态机与长期默认源显式审批门禁，并在 DataHubCenterWorkspace 中挂载 OnboardingWorkspacePanel.tsx；未改变公开安装脚本、启动命令或依赖锁文件。",
+  "summary": "在最新主线（含 PR #635 FinGPT V3-M2 与 PR #638 DataHub 执行治理）基础上落地 Phase P3 AI 自主数据源接入引擎（R1/R2/R19）：新增自包含包 app/research_web/datahub/onboarding/*、HTTP 路由 /api/research/datahub/onboarding/*（9 个端点，统一接入 X-Research-User-Action: ?1 与 64 KiB 写保护及 OpenAPI 参数说明）、惰性 SQLite 可断点恢复状态机与长期默认源显式审批门禁，并在 DataHubCenterWorkspace 中挂载 OnboardingWorkspacePanel.tsx；同步 CI 分片至 360 与文档中心操作数至 777。",
   "reason": "本批改动零新增 Python/Node 依赖，未变更公开安装入口（setup-web.sh/setup_web.py）、运行端口或顶层快速开始流程，README 无需改动。"
 }

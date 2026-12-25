@@ -23,10 +23,9 @@ export function crossReviewPerspectiveLabel(perspective) {
   return matched ? matched.label : '综合独立复核';
 }
 
-export function normalizeCollaborationPayload(collaboration, mode = 'agent') {
+export function normalizeCollaborationPayload(collaboration, _mode) {
   if (!collaboration || typeof collaboration !== 'object') return undefined;
   if (collaboration.enabled !== true) return undefined;
-  if (mode && safeText(mode).trim().toLowerCase() !== 'agent') return undefined;
   const seen = new Set();
   const workers = [];
   for (const raw of asArray(collaboration.workers)) {
@@ -47,6 +46,69 @@ export function normalizeCollaborationPayload(collaboration, mode = 'agent') {
   }
   if (!workers.length) return undefined;
   return { enabled: true, workers };
+}
+
+export const ASOF_INVALID_ERROR = '请输入有效的历史研究时点（YYYY-MM-DD，不能晚于今天）';
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function formatLocalIsoDate(d) {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+/**
+ * Strictly parse & validate a historical `/asof` date (`YYYY-MM-DD`, `YYYYMMDD`, `YYYY/MM/DD`).
+ * Rejects impossible calendar dates (e.g. `2024-02-30`, `2024-13-45`) and future dates (`> today`).
+ */
+export function parseAsOfDateInput(raw, now = new Date()) {
+  const text = safeText(raw).trim();
+  if (!text) return { ok: false, error: ASOF_INVALID_ERROR };
+  let year = 0;
+  let month = 0;
+  let day = 0;
+  let m = text.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (m) {
+    year = Number(m[1]);
+    month = Number(m[2]);
+    day = Number(m[3]);
+  } else {
+    m = text.match(/^(\d{4})(\d{2})(\d{2})$/);
+    if (!m) return { ok: false, error: ASOF_INVALID_ERROR };
+    year = Number(m[1]);
+    month = Number(m[2]);
+    day = Number(m[3]);
+  }
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return { ok: false, error: ASOF_INVALID_ERROR };
+  }
+  const dt = new Date(year, month - 1, day);
+  if (dt.getFullYear() !== year || dt.getMonth() !== month - 1 || dt.getDate() !== day) {
+    return { ok: false, error: ASOF_INVALID_ERROR };
+  }
+  const normalized = `${String(year).padStart(4, '0')}-${pad2(month)}-${pad2(day)}`;
+  const todayStr = formatLocalIsoDate(now instanceof Date && !Number.isNaN(now.valueOf()) ? now : new Date());
+  if (normalized > todayStr) {
+    return { ok: false, error: ASOF_INVALID_ERROR };
+  }
+  return { ok: true, date: normalized, label: `截至 ${normalized}` };
+}
+
+/** Compute quick `/asof` historical date presets: 上月末 / 上季末 / 去年底. */
+export function computeAsOfPresets(now = new Date()) {
+  const base = now instanceof Date && !Number.isNaN(now.valueOf()) ? now : new Date();
+  const y = base.getFullYear();
+  const m = base.getMonth(); // 0..11
+  const prevMonthEnd = new Date(y, m, 0);
+  const currentQuarterStartMonth = Math.floor(m / 3) * 3;
+  const prevQuarterEnd = new Date(y, currentQuarterStartMonth, 0);
+  const prevYearEnd = new Date(y - 1, 11, 31);
+  return [
+    { id: 'prev-month-end', name: '上月末', date: formatLocalIsoDate(prevMonthEnd), label: `截至 ${formatLocalIsoDate(prevMonthEnd)}` },
+    { id: 'prev-quarter-end', name: '上季末', date: formatLocalIsoDate(prevQuarterEnd), label: `截至 ${formatLocalIsoDate(prevQuarterEnd)}` },
+    { id: 'prev-year-end', name: '去年底', date: formatLocalIsoDate(prevYearEnd), label: `截至 ${formatLocalIsoDate(prevYearEnd)}` },
+  ];
 }
 
 export function cleanHarnessDisplayName(name) {
@@ -1152,6 +1214,13 @@ export function applyHarnessEvent(detail, eventType, payload) {
     return next;
   }
 
+  if (eventType === 'todo' || eventType === 'todo_tree' || eventType === 'notes') {
+    if (Array.isArray(payload.todo_tree)) next.todo_tree = payload.todo_tree;
+    if (payload.todo_progress && typeof payload.todo_progress === 'object') next.todo_progress = payload.todo_progress;
+    if (Array.isArray(payload.ai_note_groups)) next.ai_note_groups = payload.ai_note_groups;
+    return next;
+  }
+
   if (eventType === 'plan') {
     const items = Array.isArray(payload.items) ? payload.items : Array.isArray(payload) ? payload : [payload];
     const turnId = safeText(payload.turn_id || items[0]?.turn_id || next.active_turn_id);
@@ -1770,8 +1839,107 @@ function projectQualitySummary(raw, sources) {
   };
 }
 
-function projectTodoProgress(raw) {
-  if (!raw || typeof raw !== 'object') return null;
+function projectTodoTree(rawTree) {
+  return asArray(rawTree)
+    .map((topic, idx) => {
+      if (!topic || typeof topic !== 'object') return null;
+      const number = safeText(topic.number || idx + 1).trim();
+      const title = safeText(topic.title || topic.text).trim();
+      if (!title) return null;
+      const children = asArray(topic.children)
+        .map((child, cIdx) => {
+          if (!child || typeof child !== 'object') return null;
+          const cTitle = safeText(child.title || child.text).trim();
+          if (!cTitle) return null;
+          const notePath = safeText(child.note_path ?? child.notePath).trim();
+          return {
+            id: safeText(child.id || `topic-${number || idx + 1}-${cIdx + 1}`),
+            number: safeText(child.number || `${number || idx + 1}.${cIdx + 1}`).trim(),
+            title: cTitle,
+            done: Boolean(child.done ?? child.checked),
+            ...(notePath ? { notePath } : {}),
+          };
+        })
+        .filter(Boolean);
+      const totalCount =
+        typeof (topic.total_count ?? topic.totalCount) === 'number'
+          ? Number(topic.total_count ?? topic.totalCount)
+          : children.length > 0
+            ? children.length
+            : 1;
+      const completedCount =
+        typeof (topic.completed_count ?? topic.completedCount) === 'number'
+          ? Number(topic.completed_count ?? topic.completedCount)
+          : children.length > 0
+            ? children.filter((c) => c.done).length
+            : topic.done
+              ? 1
+              : 0;
+      const done = children.length > 0 ? children.every((c) => c.done) : Boolean(topic.done ?? topic.checked);
+      return {
+        id: safeText(topic.id || `topic-${number || idx + 1}`),
+        number,
+        title,
+        done,
+        completedCount,
+        totalCount,
+        children,
+      };
+    })
+    .filter(Boolean);
+}
+
+const VALID_INLINE_TOKEN_KINDS = new Set([
+  'text',
+  'skill',
+  'ticker',
+  'file',
+  'knowledge',
+  'report',
+  'asof',
+  'plan',
+]);
+
+function projectInlineTokens(rawTokens) {
+  if (!Array.isArray(rawTokens) || !rawTokens.length) return undefined;
+  const out = [];
+  for (const tok of rawTokens) {
+    if (!tok || typeof tok !== 'object') continue;
+    const kind = safeText(tok.kind).trim().toLowerCase();
+    if (!VALID_INLINE_TOKEN_KINDS.has(kind)) continue;
+    const clean = { kind };
+    if (tok.text !== undefined) clean.text = safeText(tok.text);
+    if (tok.id !== undefined) clean.id = safeText(tok.id);
+    if (tok.label !== undefined) clean.label = safeText(tok.label);
+    if (tok.symbol !== undefined) clean.symbol = safeText(tok.symbol);
+    if (tok.market !== undefined) clean.market = safeText(tok.market);
+    if (tok.path !== undefined) clean.path = safeText(tok.path);
+    if (tok.ext !== undefined) clean.ext = safeText(tok.ext);
+    if (tok.source_type !== undefined || tok.sourceType !== undefined) {
+      clean.source_type = safeText(tok.source_type ?? tok.sourceType);
+    }
+    if (tok.date !== undefined) clean.date = safeText(tok.date);
+    if (tok.version !== undefined) clean.version = safeText(tok.version);
+    out.push(clean);
+    if (out.length >= 120) break;
+  }
+  return out.length ? out : undefined;
+}
+
+function projectTodoProgress(raw, fallbackTree = []) {
+  const projectedTree = projectTodoTree(raw?.tree || fallbackTree);
+  if (!raw || typeof raw !== 'object') {
+    if (!projectedTree.length) return null;
+    const total = projectedTree.reduce((acc, t) => acc + (t.totalCount || 0), 0);
+    const completed = projectedTree.reduce((acc, t) => acc + (t.completedCount || 0), 0);
+    return {
+      path: 'artifacts/todo.md',
+      total,
+      completed,
+      items: [],
+      tree: projectedTree,
+    };
+  }
   const items = asArray(raw.items)
     .map((item, idx) =>
       item && typeof item === 'object'
@@ -1792,6 +1960,7 @@ function projectTodoProgress(raw) {
     total,
     completed,
     items,
+    ...(projectedTree.length ? { tree: projectedTree } : {}),
   };
 }
 
@@ -1827,7 +1996,15 @@ function projectAiNoteGroups(rawList) {
         .filter((n) => n && n.path);
       return {
         id: safeText(grp.id || `note-group-${idx + 1}`),
+        ...(grp.number !== undefined ? { number: safeText(grp.number) } : {}),
         title: safeText(grp.title || `子专题 ${idx + 1}`),
+        ...(grp.done !== undefined ? { done: Boolean(grp.done) } : {}),
+        ...(typeof (grp.completed_count ?? grp.completedCount) === 'number'
+          ? { completedCount: Number(grp.completed_count ?? grp.completedCount) }
+          : {}),
+        ...(typeof (grp.total_count ?? grp.totalCount) === 'number'
+          ? { totalCount: Number(grp.total_count ?? grp.totalCount) }
+          : {}),
         todoItems,
         notes,
       };
@@ -1851,7 +2028,9 @@ export function projectHarnessSession(detail, answerFeedback) {
       userNotes: { content: '', injectToContext: true, updatedAt: 0 },
       aiNotes: [],
       todoProgress: null,
+      todoTree: [],
       aiNoteGroups: [],
+      deepResearch: false,
       notifyOnComplete: false,
       notifyChannelIds: [],
       organization: { pinned: false, archived: false, folderId: null },
@@ -1879,8 +2058,13 @@ export function projectHarnessSession(detail, answerFeedback) {
     : workspaceFiles.filter((f) => f.category === 'artifacts');
   const userNotes = projectUserNotes(detail.user_notes);
   const aiNotes = projectAiNotes(detail.ai_notes);
-  const todoProgress = projectTodoProgress(detail.todo_progress);
+  const todoTree = projectTodoTree(detail.todo_tree || detail.todo_progress?.tree);
+  const todoProgress = projectTodoProgress(detail.todo_progress, todoTree);
   const aiNoteGroups = projectAiNoteGroups(detail.ai_note_groups);
+  const deepResearch =
+    typeof detail.deep_research === 'boolean'
+      ? detail.deep_research
+      : ['deep', 'agent'].includes(safeText(detail.mode || detail.research_mode).toLowerCase());
   const notifyOnComplete = Boolean(detail.notify_on_complete);
   const notifyChannelIds = asArray(detail.notify_channel_ids).map((id) => safeText(id).trim()).filter(Boolean);
   const organization = projectOrganization(detail.organization);
@@ -1992,6 +2176,7 @@ export function projectHarnessSession(detail, answerFeedback) {
     }
     const id = safeText(msg.id || `${role}-${i + 1}`);
     const turnKind = role === 'assistant' ? (round.turnMeta?.turnKind || safeText(msg.turn_kind || 'standard')) : undefined;
+    const inlineTokens = role === 'user' ? projectInlineTokens(msg.inline_tokens ?? msg.inlineTokens) : undefined;
     messages.push({
       id,
       seq: i + 1,
@@ -2001,6 +2186,7 @@ export function projectHarnessSession(detail, answerFeedback) {
       feedback: answerFeedback?.get?.(id),
       turn: round,
       turnMeta: role === 'assistant' ? round.turnMeta : undefined,
+      ...(inlineTokens ? { inlineTokens } : {}),
       ...(turnKind ? { turnKind } : {}),
       ...(role === 'assistant' && round.turnMeta?.crossReviewMeta ? { crossReviewMeta: round.turnMeta.crossReviewMeta } : {}),
       ...(role === 'assistant' && round.turnMeta?.collaborationMeta ? { collaborationMeta: round.turnMeta.collaborationMeta } : {}),
@@ -2045,7 +2231,9 @@ export function projectHarnessSession(detail, answerFeedback) {
     userNotes,
     aiNotes,
     todoProgress,
+    todoTree,
     aiNoteGroups,
+    deepResearch,
     notifyOnComplete,
     notifyChannelIds,
     organization,
@@ -2266,9 +2454,13 @@ export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', f
     async getNotes(sessionId) {
       const res = await runFetch(`${base}/sessions/${encodeURIComponent(sessionId)}/notes`);
       const data = await parseJsonResponse(res, '读取研究笔记失败');
+      const todoTree = projectTodoTree(data.todo_tree || data.todo_progress?.tree);
       return {
         userNotes: projectUserNotes(data.user_notes),
         aiNotes: projectAiNotes(data.ai_notes),
+        todoTree,
+        todoProgress: projectTodoProgress(data.todo_progress, todoTree),
+        aiNoteGroups: projectAiNoteGroups(data.ai_note_groups),
       };
     },
 
@@ -2470,6 +2662,68 @@ export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', f
         instituteGroupName: safeText(item.institute_group_name || ''),
         assetCount: Number(item.asset_count || 0) || 0,
       })).filter((item) => Boolean(item.id));
+    },
+
+    async searchMentions(query = '', { sessionId = '', limit = 8, signal } = {}) {
+      const params = new URLSearchParams();
+      const q = safeText(query).trim();
+      if (q) params.set('q', q);
+      if (sessionId) params.set('session_id', safeText(sessionId).trim());
+      if (limit) params.set('limit', String(limit));
+      const qs = params.toString();
+      const res = await runFetch(`${base}/mentions${qs ? `?${qs}` : ''}`, signal ? { signal } : {});
+      const data = await parseJsonResponse(res, '检索 @ 引用候选失败');
+      return {
+        query: safeText(data.query ?? q),
+        tickers: asArray(data.tickers)
+          .map((item) => ({
+            kind: 'ticker',
+            id: safeText(item?.id || item?.symbol),
+            symbol: safeText(item?.symbol || item?.id),
+            code: safeText(item?.code || ''),
+            name: safeText(item?.name || item?.symbol || item?.id),
+            market: safeText(item?.market || ''),
+            assetType: safeText(item?.asset_type || item?.assetType || 'stock'),
+            subtitle: safeText(item?.subtitle || ''),
+          }))
+          .filter((item) => Boolean(item.symbol)),
+        sessionFiles: asArray(data.session_files)
+          .map((item) => ({
+            kind: 'session_file',
+            id: safeText(item?.id || item?.path),
+            path: safeText(item?.path || item?.id),
+            name: safeText(item?.name || item?.title || item?.path),
+            title: safeText(item?.title || item?.name || item?.path),
+            category: safeText(item?.category || 'artifacts'),
+            sizeBytes: typeof (item?.size_bytes ?? item?.sizeBytes) === 'number' ? Number(item.size_bytes ?? item.sizeBytes) : null,
+            subtitle: safeText(item?.subtitle || item?.path || ''),
+          }))
+          .filter((item) => Boolean(item.path)),
+        knowledge: asArray(data.knowledge)
+          .map((item) => ({
+            kind: 'knowledge',
+            id: safeText(item?.id || item?.source_id),
+            sourceId: safeText(item?.source_id || item?.id),
+            title: safeText(item?.title || item?.name || item?.id),
+            version: safeText(item?.version || ''),
+            kbName: safeText(item?.kb_name || item?.kbName || ''),
+            format: safeText(item?.format || ''),
+            subtitle: safeText(item?.subtitle || item?.kb_name || ''),
+          }))
+          .filter((item) => Boolean(item.id)),
+        reports: asArray(data.reports)
+          .map((item) => ({
+            kind: 'report',
+            id: safeText(item?.id || item?.source_id),
+            sourceId: safeText(item?.source_id || item?.id),
+            title: safeText(item?.title || item?.name || item?.id),
+            version: safeText(item?.version || ''),
+            periodLabel: safeText(item?.period_label || item?.periodLabel || ''),
+            format: safeText(item?.format || ''),
+            subtitle: safeText(item?.subtitle || item?.period_label || ''),
+          }))
+          .filter((item) => Boolean(item.id)),
+      };
     },
 
     async updateContext(sessionId, { pinnedSkills, asOf, clearAsOf, notifyOnComplete, notifyChannelIds } = {}) {
@@ -3384,9 +3638,14 @@ export async function startTurnStream(
     model,
     reasoningEffort,
     mode = 'quick',
+    deepResearch,
+    planFirst = false,
     asOf,
     selectedSkills,
     pinnedSkills,
+    referencedTickers,
+    referencedMaterials,
+    inlineTokens,
     focusSelection,
     attachments,
     collaboration,
@@ -3416,16 +3675,21 @@ export async function startTurnStream(
             : {}),
         }
       : undefined;
-  const normalizedCollab = normalizeCollaborationPayload(collaboration, mode);
+  const normalizedCollab = normalizeCollaborationPayload(collaboration);
   const body = {
     prompt: cleanPrompt,
     ...(harnessId ? { harness_id: safeText(harnessId).trim() } : {}),
     ...(model ? { model: safeText(model).trim() } : {}),
     ...(reasoningEffort ? { reasoning_effort: safeText(reasoningEffort).trim() } : {}),
     ...(mode ? { mode: safeText(mode).trim() } : {}),
+    ...(typeof deepResearch === 'boolean' ? { deep_research: deepResearch } : {}),
+    ...(planFirst ? { plan_first: true } : {}),
     ...(asOf ? { as_of: safeText(asOf).trim() } : {}),
     ...(Array.isArray(selectedSkills) && selectedSkills.length ? { selected_skills: selectedSkills } : {}),
     ...(Array.isArray(pinnedSkills) && pinnedSkills.length ? { pinned_skills: pinnedSkills } : {}),
+    ...(Array.isArray(referencedTickers) && referencedTickers.length ? { referenced_tickers: referencedTickers.slice(0, 20) } : {}),
+    ...(Array.isArray(referencedMaterials) && referencedMaterials.length ? { referenced_materials: referencedMaterials.slice(0, 20) } : {}),
+    ...(Array.isArray(inlineTokens) && inlineTokens.length ? { inline_tokens: inlineTokens.slice(0, 120) } : {}),
     ...(focusPayload ? { focus_selection: focusPayload } : {}),
     ...(Array.isArray(attachments) && attachments.length ? { attachments } : {}),
     ...(normalizedCollab ? { collaboration: normalizedCollab } : {}),
