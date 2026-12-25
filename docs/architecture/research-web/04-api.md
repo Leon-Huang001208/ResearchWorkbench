@@ -1350,3 +1350,12 @@ F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时�
 `POST /api/research/internal/data/business-query` 不再在路由层直接拼接原始 `BusinessQuery`：`OwnedLatestClsNews` 经 `DataHub.execute_owned_latest_cls_news` 按注册工具 `get_financial_news` 编译并记录遥测，`InternalBusinessQuery` 经 `DataHub.execute_internal_business_query` 校验 DataHub 已注册能力目录并解析规范工具名（未注册能力返回 422），未新增或变更公开 HTTP 路由。
 
 > **2026-12-25 V3-M1 去内置化**：下线 `/static/qa-dist/*` 路由，`/api/research/runtime` 报告 `execution_engine="external_harness"`，`/api/research/sessions/search` 返回 `source="research_web"`（仅检索当前账号活跃外置 Harness 会话），`hot_service.py` 对已下线本地 `services/hot/` 返回 `503 hot_local_runtime_removed`。
+
+## Phase P3 平台深化接口（`/api/research/platform-v3/*`，2026-12-26）
+
+`app/research_web/p3_platform/routes.py` 挂载 21 个端点（全部写操作均受 `main.py` 统一 `X-Research-User-Action: ?1` 与 `Content-Length <= 64 KiB` 写守卫保护，且 `PlatformV3Service` 严格懒初始化、构造期零文件系统 I/O）：
+
+- **R23.5 知识深化**：`GET /knowledge/parsers`、`POST /knowledge/parse`（Excel 公式与缓存值依赖抽取支持 `openpyxl` 及纯标准库 OOXML 回退、OCR 页区块与 ASR 转录）、`POST /knowledge/graph/edges`、`GET /knowledge/graph/query`（PIT `as_of` 与 `known_at` 双重防泄漏查询）、`POST /knowledge/forecasts/evaluate`、`POST/GET /knowledge/memories` 与 `POST /knowledge/memories/revoke`（`personal`/`team` 隔离、临时会话禁落库与撤权即时清除）。
+- **R25.5 能力深化**：`GET /capabilities/industry-map`、`POST /capabilities/industry-map/upsert`（L0–L4 全行业覆盖地图与优先级缺口）、`POST /capabilities/frameworks/resolve`（`base -> industry -> segment/company` 继承与冲突披露）、`POST /capabilities/skills/onboard`（本地 Skill frontmatter、资产上限、路径穿越与密钥泄露拦截）。
+- **R26.5 统一多设备调度路由**：`GET/POST /scheduler/nodes`、`POST /scheduler/route`（按宿主能力与心跳鲜活度路由，专属平台能力离线时严格 fail-closed 返回 `host_capability_unavailable`）。
+- **R32 影子对照与只读回退**：`POST /cutover/shadow-compare`、`POST /cutover/handovers`、`GET /cutover/handovers/{handover_id}`、`POST /cutover/handovers/{handover_id}/signoff`、`GET/POST /cutover/fallback/{module_id}`（`active`/`read_only_fallback`/`paused` 按模块即时阻断写入并保全历史读取连续性）。

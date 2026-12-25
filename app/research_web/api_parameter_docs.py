@@ -364,6 +364,90 @@ PREFIX_OVERRIDES: tuple[tuple[str, str, str, str], ...] = (
         "/api/research/delivery-channels/",
         "可选客户端幂等键（8-128位字母数字或 _.:-）；同渠道重放返回既有回执，键冲突返回 409，格式非法返回 400",
     ),
+    (
+        "query",
+        "as_of",
+        "/api/research/platform-v3/knowledge/graph/query",
+        "PIT 历史图谱查询时点（ISO 8601 UTC 时间戳），仅返回该时点生效且已披露的关系边",
+    ),
+    (
+        "query",
+        "subject_id",
+        "/api/research/platform-v3/",
+        "按主体实体或研究对象 ID 筛选",
+    ),
+    (
+        "query",
+        "object_id",
+        "/api/research/platform-v3/knowledge/graph/query",
+        "按目标实体 ID 筛选关系边",
+    ),
+    (
+        "query",
+        "predicate",
+        "/api/research/platform-v3/knowledge/graph/query",
+        "按关系谓词筛选（如 supplies_to、competes_with、controls）",
+    ),
+    (
+        "query",
+        "min_confidence",
+        "/api/research/platform-v3/knowledge/graph/query",
+        "关系边最低置信度阈值（0.0 到 1.0）",
+    ),
+    (
+        "query",
+        "respect_known_at",
+        "/api/research/platform-v3/knowledge/graph/query",
+        "是否同时校验 known_at <= as_of 以防止未来信息泄漏（默认 true）",
+    ),
+    (
+        "query",
+        "actor_id",
+        "/api/research/platform-v3/knowledge/memories",
+        "当前查询发起者用户 ID，用于强制校验 personal/team 作用域与撤权状态",
+    ),
+    (
+        "query",
+        "team_ids",
+        "/api/research/platform-v3/knowledge/memories",
+        "当前用户所属团队 ID 列表（逗号分隔），用于过滤 team 作用域记忆",
+    ),
+    (
+        "query",
+        "scope",
+        "/api/research/platform-v3/knowledge/memories",
+        "长期研究记忆作用域筛选：personal 或 team",
+    ),
+    (
+        "query",
+        "taxonomy",
+        "/api/research/platform-v3/capabilities/industry-map",
+        "行业分类体系筛选：SW、GICS 或 CUSTOM",
+    ),
+    (
+        "query",
+        "min_level",
+        "/api/research/platform-v3/capabilities/industry-map",
+        "最低行业能力成熟度筛选：L0、L1、L2、L3 或 L4",
+    ),
+    (
+        "query",
+        "as_of",
+        "/api/research/platform-v3/scheduler/nodes",
+        "可选心跳鲜活度评估时点（ISO 8601 UTC 时间戳）；省略时使用当前 UTC 时间",
+    ),
+    (
+        "path",
+        "handover_id",
+        "/api/research/platform-v3/cutover/handovers/",
+        "模块切换交接清单 ID",
+    ),
+    (
+        "path",
+        "module_id",
+        "/api/research/platform-v3/cutover/fallback/",
+        "目标模块标识（如 knowledge、capabilities、scheduler）",
+    ),
 )
 
 
