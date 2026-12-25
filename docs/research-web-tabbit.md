@@ -379,3 +379,5 @@ FinGPT 的 web 检索范围同时约束 tabbit_tabs 附加与 tabbit_browser 调
 > **2026-12-06（设置中心全 11 页重构）：`local_integrations/manager.py` 将 Wind Excel 验证证据 TTL 延长至 24 小时，Tabbit 独立开关与授权边界保持不变。**
 
 > **2026-12-13（V2 Track D M5+M6）：核对 `app/research_web/quant_audit/gate.py` 独立环境日志降级与 57 项原子 Skill 注册，不触及 Tabbit 运行时开关、执行器或授权边界。**
+
+> **2026-12-25 V3-M1 去内置化**：移除 `vendor/dsh-tabbit/` 与 `launch_runtime.py`/`staged_runtime.py`/`runtime_auth.py` 内置 DSH Tabbit 挂载链。

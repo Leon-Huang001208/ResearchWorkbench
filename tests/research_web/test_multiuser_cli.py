@@ -746,7 +746,7 @@ def test_doctor_reads_production_oauth_without_opening_accounts(tmp_path, output
     old = config.read_bytes()
     assert cli.main(["doctor", "--root", str(root), "--json"]) == 0
     d = json.loads(output.readouterr().out)
-    assert d["execution_mode"] == ("external" if service_only else "embedded")
+    assert d["execution_mode"] == ("external" if service_only else "external_harness")
     assert d["weknora_oauth"] == {
         "status": "configuration_pending",
         "runtime_verification": "NOT_RUN",

@@ -3706,11 +3706,10 @@ def _weekly_action(path):
 
 async def _weekly_native_catalog_idle(manager):
     """Read every Native parent and its catalog; reject missing, duplicate and orphan children."""
-    from app.research_web.client import DSHClient
+    from app.research_web.client import ExternalHarnessRuntimeClient
 
-    async with DSHClient(
-        f"http://127.0.0.1:{manager.runtime_port}", auth_path=manager._runtime_auth_path()
-    ) as client:
+    del manager
+    async with ExternalHarnessRuntimeClient() as client:
         native = await client.rpc("session.list", {})
         items = native.get("items")
         if not isinstance(items, list):

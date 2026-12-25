@@ -40,7 +40,7 @@ runtime=runtime_identity(); packs=list(pack_packages()); methods=list(scenario_m
 assert len(packs)==9 and len(methods)==3 and len(runtime['dependencies'])==7
 assert all(verify_pack_manifest(pack['files']) for _,pack in packs)
 assert LOCK_PROJECTION.is_relative_to(installed) and DEFAULT_CONTRACT_PATH.is_relative_to(installed)
-assert load_runtime_contract().dsh_commit
+assert load_runtime_contract().cjpy_version
 for name,module in list(sys.modules.items()):
  if name.split('.')[0] in {'app','core','runtimes'}:
   assert Path(module.__file__).is_relative_to(installed), name

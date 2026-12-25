@@ -1,12 +1,15 @@
-"""Unit tests for Phase 7 Batch 4D DSH runtime protocol decoupling & legacy isolation."""
+"""Unit tests for pure-external runtime protocol decoupling and legacy DSH removal."""
 
 from __future__ import annotations
 
 import ast
+import sys
 from pathlib import Path
 from typing import Any
 
-from app.research_web.client import DSHClient, ExternalExecutionClient
+import pytest
+
+from app.research_web.client import ExternalExecutionClient, ExternalHarnessRuntimeClient
 from app.research_web.runtime_protocol import ResearchRuntimeClient, RuntimeCapabilities
 from app.research_web.service import ResearchService
 from app.research_web.store import Store
@@ -15,7 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 class _FakeMinimalRuntimeClient:
-    """Minimal non-DSH runtime client implementing `ResearchRuntimeClient`."""
+    """Minimal runtime client implementing `ResearchRuntimeClient`."""
 
     def __init__(self, *, embedded: bool = True) -> None:
         self.supports_embedded_execution = embedded
@@ -48,21 +51,49 @@ def test_builtin_clients_and_fake_conform_to_runtime_protocol() -> None:
     ext = ExternalExecutionClient()
     assert isinstance(ext, ResearchRuntimeClient)
     assert ext.supports_embedded_execution is False
-    assert DSHClient.supports_embedded_execution is True
 
-    dsh = DSHClient("http://127.0.0.1:3081", auth_cookie="test-cookie")
-    assert isinstance(dsh, ResearchRuntimeClient)
+    local_harness = ExternalHarnessRuntimeClient()
+    assert isinstance(local_harness, ResearchRuntimeClient)
+    assert local_harness.supports_embedded_execution is True
+    assert local_harness.is_external_harness_runtime is True
 
     fake_embedded = _FakeMinimalRuntimeClient(embedded=True)
     fake_service_only = _FakeMinimalRuntimeClient(embedded=False)
     assert isinstance(fake_embedded, ResearchRuntimeClient)
     assert isinstance(fake_service_only, ResearchRuntimeClient)
 
-    caps = RuntimeCapabilities(runtime_name="host-native", supports_embedded_execution=True)
+    caps = RuntimeCapabilities(runtime_name="external-harness", supports_embedded_execution=True)
     assert caps.supports_subagents is False
 
 
-def test_research_service_honors_protocol_capability_without_dsh_subclass(tmp_path: Path) -> None:
+def test_research_service_honors_protocol_capability_and_keeps_local_primary_authorized(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    values: dict[tuple[str, str], str] = {}
+
+    class _MemoryCredentials:
+        def get_password(self, service: str, account: str) -> str | None:
+            return values.get((service, account))
+
+        def set_password(self, service: str, account: str, password: str) -> None:
+            values[(service, account)] = password
+
+        def delete_password(self, service: str, account: str) -> None:
+            values.pop((service, account), None)
+
+    for module in list(sys.modules.values()):
+        if (
+            module
+            and getattr(module, "__name__", "").startswith("app.research_web")
+            and hasattr(module, "default_credential_backend")
+        ):
+            monkeypatch.setattr(module, "default_credential_backend", _MemoryCredentials)
+
+    store_local = Store(tmp_path / "local")
+    svc_local = ResearchService(ExternalHarnessRuntimeClient(), store_local)
+    assert svc_local.service_only is False
+
     store_a = Store(tmp_path / "a")
     svc_embedded = ResearchService(_FakeMinimalRuntimeClient(embedded=True), store_a)
     assert svc_embedded.service_only is False
@@ -79,8 +110,16 @@ def test_research_service_honors_protocol_capability_without_dsh_subclass(tmp_pa
     assert svc_legacy.service_only is False
 
 
-def test_research_web_has_zero_imports_from_legacy_runtimes_dsh() -> None:
+def test_research_web_has_zero_imports_from_legacy_runtimes_dsh_or_qa_engine() -> None:
     web_root = REPO_ROOT / "app/research_web"
+    forbidden = {
+        "runtimes.dsh",
+        "app.research_web.qa_bridge",
+        "app.research_web.qa_execution",
+        "app.research_web.qa_model",
+        "app.research_web.qa_tools",
+        "app.research_web.qa_assets",
+    }
     hits: list[str] = []
     for py_file in sorted(web_root.rglob("*.py")):
         if "__pycache__" in py_file.parts:
@@ -89,13 +128,19 @@ def test_research_web_has_zero_imports_from_legacy_runtimes_dsh() -> None:
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
-                    if alias.name == "runtimes.dsh" or alias.name.startswith("runtimes.dsh."):
+                    if any(
+                        alias.name == target or alias.name.startswith(f"{target}.")
+                        for target in forbidden
+                    ):
                         hits.append(f"{py_file.relative_to(REPO_ROOT)}:{node.lineno}")
             elif (
                 isinstance(node, ast.ImportFrom)
                 and node.level == 0
                 and node.module
-                and (node.module == "runtimes.dsh" or node.module.startswith("runtimes.dsh."))
+                and any(
+                    node.module == target or node.module.startswith(f"{target}.")
+                    for target in forbidden
+                )
             ):
                 hits.append(f"{py_file.relative_to(REPO_ROOT)}:{node.lineno}")
     assert hits == []

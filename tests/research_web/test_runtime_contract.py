@@ -28,12 +28,6 @@ EXPECTED = {
         "version": "0.5.2",
         "sha256": "d8c6820a718ae5f79061b54815473dd3ecd3be73cd808634fbac5bc1c385bd94",
     },
-    "dsh": {
-        "remote": "https://github.com/Leon-Huang001208/deepseek-harness.git",
-        "commit": "7ecf564f2e09b829240c5553687223bdd1e2df73",
-        "pnpm": "11.7.0",
-        "closure_files": 16098,
-    },
 }
 
 
@@ -59,7 +53,7 @@ def test_repository_contract_has_exact_reviewed_facts() -> None:
     assert not hasattr(contract, "__dict__")
 
 
-@pytest.mark.parametrize("section", [None, "python", "node", "cjpy", "dsh"])
+@pytest.mark.parametrize("section", [None, "python", "node", "cjpy"])
 @pytest.mark.parametrize("change", ["extra", "missing", "non_object"])
 def test_rejects_inexact_objects(tmp_path: Path, section: str | None, change: str) -> None:
     payload = copy.deepcopy(EXPECTED)
@@ -95,18 +89,6 @@ def test_rejects_inexact_objects(tmp_path: Path, section: str | None, change: st
         ("cjpy", "version", "0.5", "value"),
         ("cjpy", "sha256", "a" * 63, "value"),
         ("cjpy", "sha256", "A" * 64, "value"),
-        ("dsh", "commit", "z" * 40, "value"),
-        ("dsh", "commit", "a" * 39, "value"),
-        ("dsh", "pnpm", "latest", "value"),
-        ("dsh", "closure_files", 0, "value"),
-        ("dsh", "closure_files", -1, "value"),
-        ("dsh", "closure_files", True, "type"),
-        ("dsh", "remote", "http://github.com/owner/repo.git", "value"),
-        ("dsh", "remote", "https://user:secret@github.com/owner/repo.git", "value"),
-        ("dsh", "remote", "https://github.com/owner/repo.git?token=secret", "value"),
-        ("dsh", "remote", "https://github.com/owner/repo.git#fragment", "value"),
-        ("dsh", "remote", "https://github.com/../repo.git", "value"),
-        ("dsh", "remote", "git@github.com:owner/repo.git", "value"),
     ],
 )
 def test_rejects_invalid_fields(tmp_path, section, key, value, code):
@@ -196,7 +178,7 @@ def test_unrelated_ancestor_sibling_activity_does_not_change_contract(tmp_path, 
         return original(candidate, flags, *args, **kwargs)
 
     monkeypatch.setattr(os, "open", open_with_sibling)
-    assert load_runtime_contract(path).dsh_commit == EXPECTED["dsh"]["commit"]
+    assert load_runtime_contract(path).cjpy_sha256 == EXPECTED["cjpy"]["sha256"]
 
 
 def test_rejects_ancestor_alias_swapped_and_restored_during_open(tmp_path, monkeypatch):
@@ -313,7 +295,7 @@ def test_posix_retained_descriptors_close_on_every_exit(tmp_path, monkeypatch, f
     monkeypatch.setattr(os, "open", checked_open)
     monkeypatch.setattr(os, "fdopen", checked_fdopen)
     if failure == "none":
-        assert load_runtime_contract(path).dsh_commit == EXPECTED["dsh"]["commit"]
+        assert load_runtime_contract(path).cjpy_sha256 == EXPECTED["cjpy"]["sha256"]
         assert len(opened) == len(path.parents) + 1
     else:
         with pytest.raises(RuntimeContractError, match="^runtime_contract_io$"):
@@ -441,7 +423,7 @@ def test_built_wheel_contains_and_loads_the_machine_contract(tmp_path):
             "-I",
             "-S",
             "-c",
-            "import sys; sys.path.insert(0, sys.argv[1]); from app.research_web import RUNTIME_CONTRACT; from importlib.resources import files; import json; facts=json.loads(files('runtimes').joinpath('research_web.json').read_text()); assert RUNTIME_CONTRACT.dsh_commit == facts['dsh']['commit']",
+            "import sys; sys.path.insert(0, sys.argv[1]); from app.research_web.runtime_contract import load_runtime_contract; from importlib.resources import files; import json; facts=json.loads(files('runtimes').joinpath('research_web.json').read_text()); assert load_runtime_contract().cjpy_sha256 == facts['cjpy']['sha256']",
             str(extracted),
         ],
         cwd=tmp_path,

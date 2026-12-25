@@ -1250,3 +1250,5 @@ AlphaDesk 回合正文与事件写入账号会话下的 `.control/qa.json`。冻
 ## DataHub PIT 湖与外部取数统一门面（2026-12-25）
 
 非 DataHub 业务模块（`mcp_facade/pit_research_bridge.py`、`logic/pit_bridge.py`、`pit_cockpit_routes.py`、`calendar_sources.py`、`calendar_insights.py`、`market_brief.py`、`discovery/news_center.py`、`report_workflows/{periodic_refresh,research_sources}.py`）统一经 `app/research_web/datahub/pit_facade.py` 只读访问本地 PIT 湖与受限日历公开源（非主租户显式拒绝外部直连），`discovery/service.py` 改走 DataHub `execute_registered_feed` 门面，`report_studio.py` 改走 DataHub 注册工具 `execute_tool` 门面；`docs/architecture/research-web/layer-boundaries.json` 新增 `web_no_direct_pit_lake_bypass`（hard_deny）与 `web_no_direct_market_store_bypass`（ratchet）由 `scripts/check_layer_boundaries.py` 强制校验。
+
+> **2026-12-25 V3-M1 去内置化**：移除 `services/hot/` 本地子进程存储与 `qa_assets.py` 分发资产；`purge_legacy_builtin_sessions()` 仅删除老内置聊天会话行与孤立旧会话目录，严格保护外置 Harness 会话、`data_only`/`mcp_data_grant_id`、私有知识库、研报库与凭据。

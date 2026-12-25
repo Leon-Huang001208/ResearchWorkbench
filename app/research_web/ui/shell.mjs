@@ -1,7 +1,6 @@
-import { researchSessionPage } from './qa-navigation.mjs';
 import { renderConversationNavigation } from './conversation-navigation.mjs';
 import { escapeHTML as e } from './markdown.mjs';
-import { sessionHash, isRunning } from './core.mjs';
+import { sessionHash, isRunning, researchSessionPage } from './core.mjs';
 import { renderActivities, renderDatasets, renderDelivery, renderFiles, statusText } from './views.mjs';
 import { icon } from './icons.mjs';
 import { renderResearchPanel } from './research-report.mjs';

@@ -659,7 +659,6 @@ def test_dev_preview_m4_policy_and_shared_templates_parity(tmp_path: Path):
     mw = DevPreviewMiddleware(
         inner,
         web_port=18088,
-        runtime_port=13081,
         dev_home=tmp_path / "dev_home",
     )
 

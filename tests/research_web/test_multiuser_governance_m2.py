@@ -482,7 +482,6 @@ def test_dev_preview_m2_governance_parity(tmp_path: Path):
     mw = DevPreviewMiddleware(
         inner,
         web_port=18088,
-        runtime_port=13081,
         dev_home=tmp_path / "dev_home",
     )
 

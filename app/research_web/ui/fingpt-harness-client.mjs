@@ -9,11 +9,7 @@
 const asArray = (value) => (Array.isArray(value) ? value : []);
 const safeText = (value, fallback = '') => (value == null ? fallback : String(value));
 
-export const EXTERNAL_TO_BUILTIN_TOOLTIP = '内置与外置不互通，如需使用请新建会话';
-export const BUILTIN_TO_EXTERNAL_TOOLTIP = '过渡内置会话与外置不互通，请新建研究使用外置 Harness';
-
 export const EXTERNAL_HARNESS_GROUP_LABEL = '外置 Harness';
-export const BUILTIN_LEGACY_GROUP_LABEL = '过渡内置 · 即将下线';
 
 export const CROSS_REVIEW_PERSPECTIVES = Object.freeze([
   { id: 'data_audit', label: '数据口径与数字核验' },
@@ -291,14 +287,6 @@ export function encodeExternalHarnessValue(harnessId, model = '', reasoningEffor
   return JSON.stringify(payload);
 }
 
-export function encodeBuiltinModelValue({ engine = 'alphadesk', profileId = '', provider = '', model = '' } = {}) {
-  const payload = { kind: 'builtin', engine };
-  if (profileId) payload.profileId = profileId;
-  if (provider) payload.provider = provider;
-  if (model) payload.model = model;
-  return JSON.stringify(payload);
-}
-
 export function parseComposerModelSelection(rawValue) {
   if (!rawValue || typeof rawValue !== 'string') return null;
   if (rawValue === 'local') return { kind: 'local' };
@@ -314,41 +302,19 @@ export function parseComposerModelSelection(rawValue) {
         reasoningEffort: safeText(parsed.reasoningEffort || parsed.reasoning_effort || ''),
       };
     }
-    if (parsed.kind === 'builtin') {
-      return {
-        kind: 'builtin',
-        engine: parsed.engine === 'dsh' ? 'dsh' : 'alphadesk',
-        profileId: safeText(parsed.profileId),
-        provider: safeText(parsed.provider),
-        model: safeText(parsed.model),
-      };
-    }
-    if (parsed.profileId || parsed.provider || parsed.model) {
-      return {
-        kind: 'builtin',
-        engine: 'alphadesk',
-        profileId: safeText(parsed.profileId),
-        provider: safeText(parsed.provider),
-        model: safeText(parsed.model),
-        legacy: true,
-      };
-    }
   } catch {
-    return { kind: 'builtin', engine: 'alphadesk', model: rawValue, legacy: true };
+    return null;
   }
   return null;
 }
 
 export function resolveSessionFamily(detail) {
   if (!detail || !detail.id) return null;
-  if (detail.session_family === 'external_harness' || detail.execution_engine === 'external_harness') {
-    return 'external_harness';
-  }
-  return 'builtin';
+  return 'external_harness';
 }
 
 export function emptyHarnessesCatalog() {
-  return { allowed: false, access_allowed: false, legacy_engines_enabled: true, items: [], preference: null };
+  return { allowed: false, access_allowed: false, legacy_engines_enabled: false, items: [], preference: null };
 }
 
 export function applyHarnessesCatalog({ catalog, state, data, loadCatalog }) {
@@ -358,7 +324,7 @@ export function applyHarnessesCatalog({ catalog, state, data, loadCatalog }) {
         ...data,
         allowed: true,
         access_allowed: true,
-        legacy_engines_enabled: data?.legacy_engines_enabled !== false,
+        legacy_engines_enabled: false,
         items: asArray(data?.items),
         preference: data?.preference || null,
       }
@@ -431,17 +397,11 @@ export function harnessesAuthorized(catalog) {
   const registry = catalog?.harnesses;
   if (!registry || typeof registry !== 'object') return false;
   if (registry.access_allowed === false || registry.allowed === false) return false;
-  return Array.isArray(registry.items) && registry.items.some(isHarnessAllowedForFinGPT);
+  return Array.isArray(registry.items);
 }
 
 /**
- * Build grouped composer model/harness options.
- * - When external harnesses are authorized (primary/admin account), builds two clear groups:
- *   1) 外置 Harness (Codex / Claude Code / Antigravity / DeepSeek Harness / custom CLIs)
- *   2) 过渡内置 · 即将下线 (内置 AlphaDesk / 内置 DSH)
- *   and enforces the external <-> built-in switching boundary via disabled + disabledReason.
- * - When external harnesses are NOT present/authorized (non-primary tenant or legacy views),
- *   preserves the exact legacy built-in profile options without leaking external harnesses.
+ * Build grouped composer model/harness options (pure external harnesses only).
  */
 function normalizeReasoningLevels(raw) {
   return asArray(raw)
@@ -475,45 +435,36 @@ function providerShortLabel(item) {
  * Build structured 3-pane picker data (Providers rail + Base Models + Thinking Levels)
  * for FinGPTModelPicker when external harnesses are authorized.
  */
-export function buildHarnessPickerData({ catalog = {}, state = {}, detail = null, page = 'fingpt', modelOptions = [] } = {}) {
+export function buildHarnessPickerData({ catalog = {}, state = {}, detail = null, page = 'fingpt' } = {}) {
   if (page !== 'fingpt' || !harnessesAuthorized(catalog)) return null;
   const sessionFamily = resolveSessionFamily(detail);
-  const legacyEnginesEnabled = catalog?.harnesses?.legacy_engines_enabled !== false;
-  const externalDisabled = sessionFamily === 'builtin';
-  const builtinDisabled = sessionFamily === 'external_harness';
   const harnessItems = asArray(catalog.harnesses.items).filter(isHarnessAllowedForFinGPT);
   const pref = catalog.harnesses.preference || {};
 
   const activeHarnessId =
     sessionFamily === 'external_harness'
       ? safeText(detail?.harness_id || state?.selectedHarnessId)
-      : sessionFamily === 'builtin'
-        ? ''
-        : safeText(
-            state?.selectedHarnessId !== undefined && state?.selectedHarnessId !== null
-              ? state.selectedHarnessId
-              : pref.effective_harness_id || pref.harness_id || '',
-          );
+      : safeText(
+          state?.selectedHarnessId !== undefined && state?.selectedHarnessId !== null
+            ? state.selectedHarnessId
+            : pref.effective_harness_id || pref.harness_id || '',
+        );
   const activeModelId =
     sessionFamily === 'external_harness'
       ? safeText(detail?.base_model || detail?.model || state?.selectedHarnessModel)
-      : sessionFamily === 'builtin'
-        ? ''
-        : safeText(
-            state?.selectedHarnessModel !== undefined && state?.selectedHarnessModel !== null
-              ? state.selectedHarnessModel
-              : pref.effective_model || pref.model || '',
-          );
+      : safeText(
+          state?.selectedHarnessModel !== undefined && state?.selectedHarnessModel !== null
+            ? state.selectedHarnessModel
+            : pref.effective_model || pref.model || '',
+        );
   const activeReasoningEffort =
     sessionFamily === 'external_harness'
       ? safeText(detail?.reasoning_effort || state?.selectedReasoningEffort || '')
-      : sessionFamily === 'builtin'
-        ? ''
-        : safeText(
-            state?.selectedReasoningEffort !== undefined && state?.selectedReasoningEffort !== null
-              ? state.selectedReasoningEffort
-              : pref.reasoning_effort || '',
-          );
+      : safeText(
+          state?.selectedReasoningEffort !== undefined && state?.selectedReasoningEffort !== null
+            ? state.selectedReasoningEffort
+            : pref.reasoning_effort || '',
+        );
 
   const providers = [];
   const favorites = [];
@@ -553,8 +504,8 @@ export function buildHarnessPickerData({ catalog = {}, state = {}, detail = null
             modelLabel: label,
             reasoningLevels,
             defaultReasoningEffort,
-            disabled: externalDisabled,
-            disabledReason: externalDisabled ? BUILTIN_TO_EXTERNAL_TOOLTIP : undefined,
+            disabled: false,
+            disabledReason: undefined,
           });
         }
       }
@@ -579,26 +530,17 @@ export function buildHarnessPickerData({ catalog = {}, state = {}, detail = null
       statusLabel: statusText,
       available: isReady,
       defaultModel: safeText(item.default_model || item.model || ''),
-      disabled: externalDisabled,
-      disabledReason: externalDisabled ? BUILTIN_TO_EXTERNAL_TOOLTIP : undefined,
+      disabled: false,
+      disabledReason: undefined,
       models,
     });
   }
 
-  const builtinOptions =
-    legacyEnginesEnabled || sessionFamily === 'builtin'
-      ? asArray(modelOptions)
-          .filter((opt) => opt.family === 'builtin')
-          .map((opt) => ({
-            value: opt.value,
-            label: opt.label,
-            disabled: Boolean(opt.disabled || builtinDisabled),
-            disabledReason: opt.disabledReason || (builtinDisabled ? EXTERNAL_TO_BUILTIN_TOOLTIP : undefined),
-          }))
-      : [];
-
   // Resolve concise trigger summary
-  let activeProvider = providers.find((p) => p.id === activeHarnessId) || null;
+  const activeProvider =
+    providers.find((p) => p.id === activeHarnessId) ||
+    providers.find((p) => p.available) ||
+    null;
   let activeModelObj = null;
   let resolvedEffort = activeReasoningEffort;
   if (activeProvider) {
@@ -625,14 +567,14 @@ export function buildHarnessPickerData({ catalog = {}, state = {}, detail = null
 
   return {
     sessionFamily,
-    legacyEnginesEnabled,
-    externalDisabled,
-    builtinDisabled,
+    legacyEnginesEnabled: false,
+    externalDisabled: false,
+    builtinDisabled: true,
     providers,
     favorites,
-    builtinOptions,
+    builtinOptions: [],
     active: {
-      kind: activeProvider ? 'external_harness' : 'builtin',
+      kind: 'external_harness',
       harnessId: activeProvider?.id || '',
       harnessName: activeProvider?.name || '',
       modelId: activeModelObj?.id || activeModelId,
@@ -655,6 +597,15 @@ export function buildGroupedComposerModelOptions({ catalog = {}, state = {}, det
   const sessionFamily = resolveSessionFamily(detail);
 
   if (!hasExternalHarnesses) {
+    if (page === 'fingpt') {
+      return {
+        model: 'default',
+        modelOptions: [],
+        sessionFamily,
+        harnessesAllowed: false,
+        legacyEnginesEnabled: false,
+      };
+    }
     const modelOptions = [];
     let matchedModelOption;
     for (const item of profiles) {
@@ -736,36 +687,29 @@ export function buildGroupedComposerModelOptions({ catalog = {}, state = {}, det
   }
 
   const modelOptions = [];
-  const legacyEnginesEnabled = catalog?.harnesses?.legacy_engines_enabled !== false;
-  const externalDisabled = sessionFamily === 'builtin';
-  const builtinDisabled = sessionFamily === 'external_harness';
 
   const harnessItems = asArray(catalog.harnesses.items).filter(isHarnessAllowedForFinGPT);
   const pref = catalog.harnesses.preference || {};
   const desiredHarnessId =
     sessionFamily === 'external_harness'
       ? safeText(detail?.harness_id || state?.selectedHarnessId)
-      : sessionFamily === 'builtin'
-        ? ''
-        : safeText(
-            state?.selectedHarnessId !== undefined && state?.selectedHarnessId !== null
-              ? state.selectedHarnessId
-              : pref.effective_harness_id || pref.harness_id || '',
-          );
+      : safeText(
+          state?.selectedHarnessId !== undefined && state?.selectedHarnessId !== null
+            ? state.selectedHarnessId
+            : pref.effective_harness_id || pref.harness_id || '',
+        );
   const desiredHarnessModel =
     sessionFamily === 'external_harness'
       ? safeText(detail?.model || state?.selectedHarnessModel)
-      : sessionFamily === 'builtin'
-        ? ''
-        : safeText(
-            state?.selectedHarnessModel !== undefined && state?.selectedHarnessModel !== null
-              ? state.selectedHarnessModel
-              : pref.effective_model || pref.model || '',
-          );
+      : safeText(
+          state?.selectedHarnessModel !== undefined && state?.selectedHarnessModel !== null
+            ? state.selectedHarnessModel
+            : pref.effective_model || pref.model || '',
+        );
 
   let matchedOption = null;
 
-  // Group 1: External Harnesses
+  // External Harnesses only (legacy built-in engines removed in V3-M1)
   for (const item of harnessItems) {
     const cleanName = cleanHarnessDisplayName(item.name) || item.id;
     const statusText = harnessStatusLabel(item);
@@ -790,8 +734,8 @@ export function buildGroupedComposerModelOptions({ catalog = {}, state = {}, det
         value,
         group: EXTERNAL_HARNESS_GROUP_LABEL,
         label: `${baseName}${statusSuffix}`,
-        disabled: externalDisabled,
-        disabledReason: externalDisabled ? BUILTIN_TO_EXTERNAL_TOOLTIP : undefined,
+        disabled: false,
+        disabledReason: undefined,
         family: 'external_harness',
         harnessId: item.id,
         statusLabel: statusText,
@@ -812,78 +756,11 @@ export function buildGroupedComposerModelOptions({ catalog = {}, state = {}, det
       modelOptions.find((opt) => opt.family === 'external_harness' && opt.harnessId === desiredHarnessId) || null;
   }
 
-  // Group 2: Legacy Built-in (Transitional — omitted when legacy_engines_enabled === false on non-legacy sessions)
-  const includeLegacyBuiltins = legacyEnginesEnabled || sessionFamily === 'builtin';
-  const activeProfile =
-    profiles.find(
-      (item) =>
-        item.active &&
-        (!provider || provider === item.provider) &&
-        (!activeRuntimeModel || item.model === activeRuntimeModel),
-    ) || profiles.find((item) => item.active);
-  const activeEngine = detail?.execution_engine === 'dsh' || state?.terminalEngine === 'dsh' ? 'dsh' : 'alphadesk';
-  const builtinLabelSuffix = activeRuntimeModel ? ` · ${activeRuntimeModel}` : '';
-
-  const alphaOption = {
-    value: encodeBuiltinModelValue({
-      engine: 'alphadesk',
-      profileId: activeProfile?.id || '',
-      model: activeRuntimeModel,
-    }),
-    group: BUILTIN_LEGACY_GROUP_LABEL,
-    label: `内置 AlphaDesk${builtinLabelSuffix}`,
-    disabled: builtinDisabled,
-    disabledReason: builtinDisabled ? EXTERNAL_TO_BUILTIN_TOOLTIP : undefined,
-    family: 'builtin',
-  };
-  const dshOption = {
-    value: encodeBuiltinModelValue({
-      engine: 'dsh',
-      profileId: activeProfile?.id || '',
-      model: activeRuntimeModel,
-    }),
-    group: BUILTIN_LEGACY_GROUP_LABEL,
-    label: `内置 DSH${builtinLabelSuffix}`,
-    disabled: builtinDisabled,
-    disabledReason: builtinDisabled ? EXTERNAL_TO_BUILTIN_TOOLTIP : undefined,
-    family: 'builtin',
-  };
-  if (includeLegacyBuiltins) {
-    modelOptions.push(alphaOption, dshOption);
-
-    // Also include additional built-in model profiles so users on built-in sessions can switch models
-    for (const item of profiles) {
-      if (activeProfile && item.id === activeProfile.id) continue;
-      const needsKey = item.credential_required !== false && item.credential_mode !== 'none';
-      const credReason = item.uncertain
-        ? '提交结果未知'
-        : !needsKey || item.credential_configured === true
-          ? ''
-          : item.credential_configured === false
-            ? '未配置凭据'
-            : '凭据状态未知';
-      const disabledReason = builtinDisabled ? EXTERNAL_TO_BUILTIN_TOOLTIP : credReason || undefined;
-      const option = {
-        value: encodeBuiltinModelValue({ engine: activeEngine, profileId: item.id, model: item.model }),
-        group: BUILTIN_LEGACY_GROUP_LABEL,
-        label: credReason ? `内置 ${item.model} · ${item.name || item.provider}（${credReason}）` : `内置 ${item.model} · ${item.name || item.provider}`,
-        disabled: Boolean(disabledReason),
-        disabledReason,
-        family: 'builtin',
-      };
-      modelOptions.push(option);
-    }
-  }
-
   if (!matchedOption) {
-    if (includeLegacyBuiltins && (sessionFamily === 'builtin' || state?.selectedHarnessId === '')) {
-      matchedOption = activeEngine === 'dsh' ? dshOption : alphaOption;
-    } else {
-      matchedOption =
-        modelOptions.find((opt) => opt.family === 'external_harness' && opt.meta === 'ready') ||
-        modelOptions.find((opt) => opt.family === 'external_harness') ||
-        (includeLegacyBuiltins ? alphaOption : null);
-    }
+    matchedOption =
+      modelOptions.find((opt) => opt.family === 'external_harness' && opt.meta === 'ready') ||
+      modelOptions.find((opt) => opt.family === 'external_harness') ||
+      null;
   }
 
   return {
@@ -891,7 +768,7 @@ export function buildGroupedComposerModelOptions({ catalog = {}, state = {}, det
     modelOptions,
     sessionFamily,
     harnessesAllowed: true,
-    legacyEnginesEnabled,
+    legacyEnginesEnabled: false,
   };
 }
 
@@ -910,26 +787,14 @@ export function createOptimisticModelSwitcher({
   render = () => {},
   notify = () => {},
   safeLog = () => {},
-  onBuiltinEngineChange = null,
 }) {
   let switchSeq = 0;
 
   return async function switchModel(rawValue) {
     const selection = parseComposerModelSelection(rawValue);
-    if (!selection || selection.kind === 'local' || selection.kind === 'runtime-current') return false;
+    if (!selection || selection.kind !== 'external_harness') return false;
 
     const sessionFamily = resolveSessionFamily(state.detail);
-
-    // Hard boundary check: external <-> built-in never cross-switch in the same session
-    if (selection.kind === 'external_harness' && sessionFamily === 'builtin') {
-      notify(BUILTIN_TO_EXTERNAL_TOOLTIP, { tone: 'warning', dedupeKey: 'harness-boundary' });
-      return false;
-    }
-    if (selection.kind === 'builtin' && sessionFamily === 'external_harness') {
-      notify(EXTERNAL_TO_BUILTIN_TOOLTIP, { tone: 'warning', dedupeKey: 'harness-boundary' });
-      return false;
-    }
-
     const seq = ++switchSeq;
     const previous = {
       selectedHarnessId: state.selectedHarnessId,
@@ -941,190 +806,105 @@ export function createOptimisticModelSwitcher({
       detailModel: state.detail?.model,
       detailReasoningEffort: state.detail?.reasoning_effort,
       pref: catalog?.harnesses?.preference ? { ...catalog.harnesses.preference } : null,
-      runtimeModel: catalog?.runtime?.model,
-      runtimeProvider: catalog?.runtime?.provider,
-      activeProfileIds: asArray(catalog?.modelProfiles).map((p) => [p.id, Boolean(p.active)]),
     };
 
-    if (selection.kind === 'external_harness') {
-      const items = asArray(catalog?.harnesses?.items);
-      const target = items.find((item) => item.id === selection.harnessId);
-      const nextModel = selection.model || safeText(target?.default_model || target?.model || '');
-      const nextEffort = safeText(selection.reasoningEffort || '');
-      const nextName = cleanHarnessDisplayName(target?.name || selection.harnessId);
+    const items = asArray(catalog?.harnesses?.items);
+    const target = items.find((item) => item.id === selection.harnessId);
+    const nextModel = selection.model || safeText(target?.default_model || target?.model || '');
+    const nextEffort = safeText(selection.reasoningEffort || '');
+    const nextName = cleanHarnessDisplayName(target?.name || selection.harnessId);
 
-      // 1. Synchronous optimistic update (ZERO busy lock, instant UI feedback)
-      state.selectedHarnessId = selection.harnessId;
-      state.selectedHarnessModel = nextModel;
-      state.selectedReasoningEffort = nextEffort;
-      state.terminalEngine = 'external_harness';
-      if (state.detail && sessionFamily === 'external_harness') {
-        state.detail = {
-          ...state.detail,
-          harness_id: selection.harnessId,
-          harness_name: nextName,
-          model: nextModel,
-          reasoning_effort: nextEffort,
-        };
-      }
-      if (catalog?.harnesses) {
-        catalog.harnesses.preference = {
-          ...(catalog.harnesses.preference || {}),
-          harness_id: selection.harnessId,
-          model: nextModel,
-          reasoning_effort: nextEffort,
-          effective_harness_id: selection.harnessId,
-          effective_model: nextModel,
-        };
-      }
-      render();
-
-      if (target && !target.available) {
-        notify(`「${nextName}」当前${harnessStatusLabel(target)}，可在「设置 → 外部 Agent」检查配置。`, {
-          tone: 'warning',
-          dedupeKey: `harness-not-ready:${selection.harnessId}`,
-        });
-      }
-
-      // 2. Background async persistence (never blocks UI or other sessions)
-      try {
-        const tasks = [];
-        if (state.detail?.id && sessionFamily === 'external_harness' && api.switchFingptHarness) {
-          tasks.push(
-            api.switchFingptHarness(state.detail.id, {
-              harness_id: selection.harnessId,
-              model: nextModel || undefined,
-              reasoning_effort: nextEffort || undefined,
-              mode: state.researchMode || undefined,
-            }),
-          );
-        }
-        if (api.setHarnessPreference) {
-          tasks.push(
-            api.setHarnessPreference({
-              harness_id: selection.harnessId,
-              model: nextModel || undefined,
-              reasoning_effort: nextEffort || undefined,
-              mode: state.researchMode || undefined,
-            }),
-          );
-        }
-        const results = await Promise.all(tasks);
-        if (seq !== switchSeq) return true;
-        // Reconcile server snapshot if session switch returned updated detail
-        if (state.detail?.id && sessionFamily === 'external_harness' && results[0]?.id === state.detail.id) {
-          state.detail = { ...state.detail, ...results[0] };
-        }
-        const prefRes = results.at(-1);
-        if (catalog?.harnesses && prefRes && (prefRes.harness_id || prefRes.effective_harness_id)) {
-          catalog.harnesses.preference = { ...(catalog.harnesses.preference || {}), ...prefRes };
-        }
-        render();
-        return true;
-      } catch (err) {
-        if (seq !== switchSeq) return false;
-        // Rollback cleanly on error
-        state.selectedHarnessId = previous.selectedHarnessId;
-        state.selectedHarnessModel = previous.selectedHarnessModel;
-        state.selectedReasoningEffort = previous.selectedReasoningEffort;
-        state.terminalEngine = previous.terminalEngine;
-        if (state.detail && sessionFamily === 'external_harness') {
-          state.detail = {
-            ...state.detail,
-            harness_id: previous.detailHarnessId,
-            harness_name: previous.detailHarnessName,
-            model: previous.detailModel,
-            reasoning_effort: previous.detailReasoningEffort,
-          };
-        }
-        if (catalog?.harnesses) {
-          catalog.harnesses.preference = previous.pref;
-        }
-        safeLog('composer_harness_switch_failed', { status: err?.status });
-        notify(err?.message || '外置 Harness 切换失败，已恢复原选择。', {
-          tone: 'error',
-          dedupeKey: 'harness-switch-error',
-        });
-        render();
-        return false;
-      }
+    // 1. Synchronous optimistic update (ZERO busy lock, instant UI feedback)
+    state.selectedHarnessId = selection.harnessId;
+    state.selectedHarnessModel = nextModel;
+    state.selectedReasoningEffort = nextEffort;
+    state.terminalEngine = 'external_harness';
+    if (state.detail && sessionFamily === 'external_harness') {
+      state.detail = {
+        ...state.detail,
+        harness_id: selection.harnessId,
+        harness_name: nextName,
+        model: nextModel,
+        reasoning_effort: nextEffort,
+      };
     }
-
-    // Built-in engine / legacy model switch (non-blocking optimistic)
-    state.selectedHarnessId = '';
-    state.selectedHarnessModel = '';
-    state.selectedReasoningEffort = '';
-    state.terminalEngine = selection.engine || 'alphadesk';
-    onBuiltinEngineChange?.(state.terminalEngine);
-
-    const profile = selection.profileId
-      ? asArray(catalog?.modelProfiles).find((item) => item.id === selection.profileId)
-      : null;
-    if (profile && catalog?.modelProfiles) {
-      for (const item of catalog.modelProfiles) {
-        item.active = item.id === profile.id;
-      }
-      if (catalog.runtime) {
-        catalog.runtime = { ...catalog.runtime, model: profile.model, provider: profile.provider };
-      }
-    } else if (selection.model && catalog?.runtime) {
-      catalog.runtime = {
-        ...catalog.runtime,
-        model: selection.model,
-        ...(selection.provider ? { provider: selection.provider } : {}),
+    if (catalog?.harnesses) {
+      catalog.harnesses.preference = {
+        ...(catalog.harnesses.preference || {}),
+        harness_id: selection.harnessId,
+        model: nextModel,
+        reasoning_effort: nextEffort,
+        effective_harness_id: selection.harnessId,
+        effective_model: nextModel,
       };
     }
     render();
 
-    // Only call backend if an actual built-in profile or provider/model changed
-    const needsBackendCall =
-      (selection.profileId && !previous.activeProfileIds.some(([id, active]) => id === selection.profileId && active)) ||
-      (!selection.profileId && selection.provider && selection.model);
-    if (!needsBackendCall) return true;
+    if (target && !target.available) {
+      notify(`「${nextName}」当前${harnessStatusLabel(target)}，可在「设置 → 外部 Agent」检查配置。`, {
+        tone: 'warning',
+        dedupeKey: `harness-not-ready:${selection.harnessId}`,
+      });
+    }
 
+    // 2. Background async persistence (never blocks UI or other sessions)
     try {
-      let body = null;
-      if (!selection.profileId) {
-        body = { provider: selection.provider, model: selection.model };
-        if (body.provider === 'openai-compatible') {
-          const connection = catalog?.runtime?.connection;
-          if (!connection) {
-            safeLog('compatible_connection_missing');
-            return false;
-          }
-          for (const name of ['base_url', 'protocol', 'credential_mode']) body[name] = connection[name];
-        }
+      const tasks = [];
+      if (state.detail?.id && sessionFamily === 'external_harness' && api.switchFingptHarness) {
+        tasks.push(
+          api.switchFingptHarness(state.detail.id, {
+            harness_id: selection.harnessId,
+            model: nextModel || undefined,
+            reasoning_effort: nextEffort || undefined,
+            mode: state.researchMode || undefined,
+          }),
+        );
       }
-      const result = selection.profileId
-        ? await api.activateModelProfile(selection.profileId)
-        : await api.configure(body);
+      if (api.setHarnessPreference) {
+        tasks.push(
+          api.setHarnessPreference({
+            harness_id: selection.harnessId,
+            model: nextModel || undefined,
+            reasoning_effort: nextEffort || undefined,
+            mode: state.researchMode || undefined,
+          }),
+        );
+      }
+      const results = await Promise.all(tasks);
       if (seq !== switchSeq) return true;
-      if (result && result.configured === false) {
-        throw new Error(result.message || '模型切换未生效');
+      // Reconcile server snapshot if session switch returned updated detail
+      if (state.detail?.id && sessionFamily === 'external_harness' && results[0]?.id === state.detail.id) {
+        state.detail = { ...state.detail, ...results[0] };
       }
+      const prefRes = results.at(-1);
+      if (catalog?.harnesses && prefRes && (prefRes.harness_id || prefRes.effective_harness_id)) {
+        catalog.harnesses.preference = { ...(catalog.harnesses.preference || {}), ...prefRes };
+      }
+      render();
       return true;
     } catch (err) {
       if (seq !== switchSeq) return false;
+      // Rollback cleanly on error
       state.selectedHarnessId = previous.selectedHarnessId;
       state.selectedHarnessModel = previous.selectedHarnessModel;
+      state.selectedReasoningEffort = previous.selectedReasoningEffort;
       state.terminalEngine = previous.terminalEngine;
-      if (catalog?.modelProfiles) {
-        const activeMap = new Map(previous.activeProfileIds);
-        for (const item of catalog.modelProfiles) {
-          item.active = Boolean(activeMap.get(item.id));
-        }
-      }
-      if (catalog?.runtime) {
-        catalog.runtime = {
-          ...catalog.runtime,
-          model: previous.runtimeModel,
-          provider: previous.runtimeProvider,
+      if (state.detail && sessionFamily === 'external_harness') {
+        state.detail = {
+          ...state.detail,
+          harness_id: previous.detailHarnessId,
+          harness_name: previous.detailHarnessName,
+          model: previous.detailModel,
+          reasoning_effort: previous.detailReasoningEffort,
         };
       }
-      safeLog('composer_model_selection_failed', { status: err?.status });
-      notify(err?.message || '模型选择失败，已恢复原配置。', {
+      if (catalog?.harnesses) {
+        catalog.harnesses.preference = previous.pref;
+      }
+      safeLog('composer_harness_switch_failed', { status: err?.status });
+      notify(err?.message || '外置 Harness 切换失败，已恢复原选择。', {
         tone: 'error',
-        dedupeKey: 'builtin-model-switch-error',
+        dedupeKey: 'harness-switch-error',
       });
       render();
       return false;

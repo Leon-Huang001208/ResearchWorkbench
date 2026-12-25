@@ -333,7 +333,6 @@ def test_artifacts_and_operations_never_return_contents_or_secrets(api, tmp_path
         "datasets",
         "artifacts",
         "logs",
-        "dsh_source",
         "report_projects",
     }
     assert Path(storage["scope"]).resolve() == tmp_path.resolve()

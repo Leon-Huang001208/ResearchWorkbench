@@ -11,10 +11,6 @@ on:
       - "requirements/**"
       - "runtimes/**"
       - "vendor/cjpy/**"
-      - "vendor/dsh-tabbit/**"
-      - "services/hot/package.json"
-      - "services/hot/package-lock.json"
-      - "services/hot/src/**"
       - "services/ai_news/upstream.json"
       - "services/ai_news/vendor/**"
       - "services/ai_news/tests/**"
@@ -41,15 +37,9 @@ on:
       - "app/research_web/runtime_contract.py"
       - "app/research_web/process_spec.py"
       - "app/research_web/runtime_state.py"
-      - "app/research_web/staged_runtime.py"
-      - "app/research_web/runtime_auth.py"
-      - "app/research_web/launch_runtime.py"
       - "app/research_web/service_manager.py"
-      - "app/research_web/qa_assets.py"
-      - "app/research_web/qa_frontend/**"
       - "app/research_web/shell_assets.py"
       - "app/research_web/ui_frontend/**"
-      - "app/research_web/qa_worker/**"
       - "app/research_web/multiuser/__main__.py"
       - "app/research_web/runtime/**"
       - "app/research_web/mcp_facade/server.py"
@@ -57,14 +47,12 @@ on:
       - "app/research_web/capabilities/scenario_method_packages.py"
       - "app/research_web/skills/investor-perspectives/**"
       - "tests/research_web/test_execution_cancel_native.py"
-      - "tests/research_web/test_owned_news_native_sdk.py"
       - "tests/research_web/test_setup_web.py"
       - "tests/research_web/test_runtime_contract.py"
       - "tests/research_web/test_runtime_mode.py"
       - "tests/research_web/test_docker_runtime.py"
       - "tests/research_web/test_platform_capabilities.py"
       - "tests/research_web/test_service_manager.py"
-      - "tests/research_web/test_native_sdk_bootstrap_ci.py"
       - "tests/research_web/test_model_provider_upgrade.py"
       - "tests/research_web/test_resident.py"
       - ".github/workflows/research-web-bootstrap.yml"
@@ -78,7 +66,7 @@ on:
   workflow_dispatch:
     inputs:
       use_cache:
-        description: "Allow cached DSH/pip/pnpm layers (default false for clean install)"
+        description: "Allow cached pip/npm layers (default false for clean install)"
         required: false
         default: false
         type: boolean
@@ -108,13 +96,11 @@ jobs:
           DISPATCH_CACHE: ${{ inputs.use_cache || 'false' }}
         run: |
           python3 - <<'PY'
-          import json
           import os
           import re
           import subprocess
           from pathlib import Path
 
-          dsh_commit = json.loads(Path("runtimes/research_web.json").read_text(encoding="utf-8"))["dsh"]["commit"]
           event = os.environ.get("GITHUB_EVENT_NAME", "")
           uncached_prefixes = ("vendor/cjpy/",)
           uncached_files = {
@@ -147,9 +133,8 @@ jobs:
                           for name in changed
                       )
           with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:
-              handle.write(f"dsh_commit={dsh_commit}\n")
               handle.write(f"use_cache={str(use_cache).lower()}\n")
-          print(f"Bootstrap cache policy: event={event}, use_cache={use_cache}, dsh_commit={dsh_commit}")
+          print(f"Bootstrap cache policy: event={event}, use_cache={use_cache}")
           PY
 
       - name: Setup Python 3.12
@@ -171,30 +156,20 @@ jobs:
           restore-keys: |
             bootstrap-pip-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Restore pnpm and npm caches on PRs
+      - name: Restore npm cache on PRs
         if: steps.cache-policy.outputs.use_cache == 'true'
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.research-workbench/runtime/npm-cache
-            ~/.research-workbench/runtime/corepack
-            ~/Library/pnpm/store
-          key: bootstrap-node-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-policy.outputs.dsh_commit }}-${{ hashFiles('services/hot/package-lock.json', 'app/research_web/qa_frontend/package-lock.json', 'app/research_web/ui_frontend/package-lock.json', 'services/ai_news/upstream.json') }}
+          path: ~/.research-workbench/runtime/npm-cache
+          key: bootstrap-node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/research_web/ui_frontend/package-lock.json', 'services/ai_news/upstream.json') }}
           restore-keys: |
-            bootstrap-node-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-policy.outputs.dsh_commit }}-
-
-      - name: Restore built DSH runtime cache on PRs
-        if: steps.cache-policy.outputs.use_cache == 'true'
-        uses: actions/cache@v4
-        with:
-          path: ~/.research-workbench/runtime/dsh/${{ steps.cache-policy.outputs.dsh_commit }}
-          key: bootstrap-dsh-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-policy.outputs.dsh_commit }}-${{ hashFiles('scripts/setup_web.py', 'runtimes/research_web.json') }}
+            bootstrap-node-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install Web stack on macOS
         shell: bash
         run: ./setup-web.sh --no-start
 
-      - name: Run built Native SDK cancellation and news contracts
+      - name: Run Native cancellation contracts
         shell: bash
         run: |
           set -euo pipefail
@@ -209,20 +184,10 @@ jobs:
           (root / "native-sdk-runtime-constraints.txt").write_text(re.sub(r"--hash=sha256:[a-f0-9]+", "", lock).replace("\\\n", ""))
           PY_NATIVE_TOOLS
           .venv/bin/python -m pip install -c "$RUNNER_TEMP/native-sdk-runtime-constraints.txt" -r "$RUNNER_TEMP/native-sdk-test-tools.in"
-          export RWB_DSH_TEST_SOURCE="$(.venv/bin/python -c 'from pathlib import Path; from scripts.setup_web import SetupWebInstaller; print(SetupWebInstaller(project_root=Path.cwd()).dsh_source)')"
-          export RWB_TEST_NODE="$(command -v node)"
           PYTHON_KEYRING_BACKEND=keyring.backends.fail.Keyring PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest \
             tests/research_web/test_execution_cancel_native.py \
-            tests/research_web/test_owned_news_native_sdk.py \
             --confcutdir=tests/research_web --basetemp "$RUNNER_TEMP/native-sdk-pytest" \
             --junitxml "$RUNNER_TEMP/native-sdk-tests.xml" -q
-
-      - name: Verify installed Hot production dependencies
-        shell: bash
-        working-directory: services/hot
-        run: |
-          set -euo pipefail
-          node --input-type=module -e 'import {assertNodeRuntime} from "./src/config.ts"; assertNodeRuntime(); for (const name of ["postgres", "pg-boss", "fast-xml-parser"]) await import(name);'
 
       - name: Verify optional editorial engine without initializing a database
         shell: bash
@@ -282,38 +247,23 @@ jobs:
           RWB_MCP_READONLY_ENABLED=1 RESEARCH_WEKNORA_ORIGIN=https://knowledge.example.invalid ./rwb server doctor --root "$RUNNER_TEMP/rwb-mcp-doctor-unused" --json > "$RUNNER_TEMP/mcp-doctor.json"
           .venv/bin/python -c "import json,os; from pathlib import Path; r=Path(os.environ['RUNNER_TEMP']); d=json.loads((r/'mcp-doctor.json').read_text())['mcp_readonly']; assert d['enabled'] is True and d['sdk']['matches_lock'] is True and d['status']=='configuration_pending' and d['connection']=='not_checked' and all(v=='NOT_RUN' for v in d['actual_verification'].values()) and not (r/'rwb-mcp-doctor-unused').exists()"
           .venv/bin/python -c "import json,os; from pathlib import Path; r=Path(os.environ['RUNNER_TEMP']); d=json.loads((r/'mcp-doctor.json').read_text())['knowledge_backend']; assert d['enabled'] is True and d['status']=='configuration_pending' and d['authorization']=='not_checked' and d['connection']=='not_checked' and d['runtime_verification']=='NOT_RUN' and not (r/'rwb-mcp-doctor-unused').exists()"
-          .venv/bin/python -c "import json,os; from pathlib import Path; r=Path(os.environ['RUNNER_TEMP']); d=json.loads((r/'mcp-doctor.json').read_text())['ai_qa']; assert d['assets_ready'] is True and d['model_acceptance']=='NOT_RUN' and not (r/'rwb-mcp-doctor-unused').exists()"
           .venv/bin/python -c "import json,os; from pathlib import Path; r=Path(os.environ['RUNNER_TEMP']); d=json.loads((r/'mcp-doctor.json').read_text())['shell_frontend']; assert d['assets_ready'] is True and d['status']=='assets_ready' and not (r/'rwb-mcp-doctor-unused').exists()"
           ./rwb web start --no-open
           ./rwb web doctor --json > doctor.json
-          .venv/bin/python -c "import json; report=json.load(open('doctor.json', encoding='utf-8')); assert report['schema_version'] == 2 and report['installation_ok'] is True and report['product_ready'] is True and all(report['services'][role]['ready'] is True for role in ('runtime', 'web')), report"
+          .venv/bin/python -c "import json; report=json.load(open('doctor.json', encoding='utf-8')); assert report['schema_version'] == 2 and report['installation_ok'] is True and report['product_ready'] is True and set(report['services']) == {'web'} and report['services']['web']['ready'] is True and isinstance(report.get('external_harnesses'), dict), report"
           .venv/bin/python -I - <<'PY'
-          import hashlib, json, urllib.request
           from importlib.metadata import distribution
           from pathlib import Path
-          from app.research_web.qa_assets import QA_ASSET_PATH, QA_BUNDLE_FILES, QA_MANIFEST, qa_assets_root
 
           wheel = distribution('research-workbench')
           package = Path(wheel.locate_file('app/research_web'))
-          assert qa_assets_root(package) == package / QA_ASSET_PATH
-          assert (package / 'qa_worker/worker.mjs').is_file()
           perspectives = package / 'skills/investor-perspectives'
           entries = list(perspectives.glob('*/SKILL.md'))
           assert len(entries) == 33
           assert all((entry.parent / 'references/casebook.md').is_file() for entry in entries)
           assert all((entry.parent / 'references/voice.md').is_file() for entry in entries)
           assert not (package / 'qa_frontend').exists()
-          opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-          checks = []
-          for name in (*QA_BUNDLE_FILES, QA_MANIFEST):
-              with opener.open(f'http://127.0.0.1:8088/static/qa-dist/{name}', timeout=15) as response:
-                  body = response.read()
-              assert body == (package / QA_ASSET_PATH / name).read_bytes(), name
-              checks.append({'path': name, 'sha256': hashlib.sha256(body).hexdigest()})
-          assert json.loads(Path('doctor.json').read_text())['ai_qa'] == {
-              'status': 'assets_ready', 'assets_ready': True, 'model_acceptance': 'NOT_RUN',
-          }
-          Path('qa-static-smoke.json').write_text(json.dumps({'status': 'PASS', 'assets': checks}))
+          assert not (package / 'qa_worker').exists()
           PY
           .venv/bin/python -I - <<'PY'
           import hashlib, json, urllib.request
@@ -370,8 +320,8 @@ jobs:
           .venv/bin/python -c "import json; d=json.load(open('knowledge-status-smoke.json', encoding='utf-8')); assert d['enabled'] is False and d['configured'] is False and d['connectivity']=='not_verified' and d['live_acceptance']=='NOT_RUN', d"
           curl --fail --silent http://127.0.0.1:8088/api/research/data/connections > connections.json
           .venv/bin/python -c "import json; data=json.load(open('connections.json', encoding='utf-8')); item=next(x for x in data['sources'] if x['id']=='tinysoft'); assert item['configured'] is False and item['callable'] is False and item['restart_required'] is False, item"
-          curl --noproxy '*' --fail --silent --show-error --max-time 45 -H 'Origin: http://127.0.0.1:8088' -H 'Content-Type: application/json' --data '{"query":"bootstrap-search-smoke","mode":"claw"}' http://127.0.0.1:8088/api/research/sessions/search > native-search-smoke.json
-          .venv/bin/python -c "import json; data=json.load(open('native-search-smoke.json', encoding='utf-8')); assert data['source'] == 'native_dsh' and data['items'] == [] and data['has_more'] is False and data['unavailable_count'] == 0, data"
+          curl --noproxy '*' --fail --silent --show-error --max-time 45 -H 'Origin: http://127.0.0.1:8088' -H 'Content-Type: application/json' --data '{"query":"bootstrap-search-smoke","mode":"fingpt"}' http://127.0.0.1:8088/api/research/sessions/search > native-search-smoke.json
+          .venv/bin/python -c "import json; data=json.load(open('native-search-smoke.json', encoding='utf-8')); assert data['source'] == 'research_web' and data['items'] == [] and data['has_more'] is False and data['unavailable_count'] == 0, data"
 
       - name: Stop macOS services
         if: always()
@@ -385,14 +335,12 @@ jobs:
           name: research-web-bootstrap-macos-15-${{ github.run_id }}
           path: |
             doctor.json
-            ${{ runner.temp }}/native-sdk-tests.xml
             root.html
             app.mjs
             connections.json
             native-search-smoke.json
             knowledge-status-smoke.json
             asset-static-smoke.json
-            qa-static-smoke.json
             shell-static-smoke.json
           if-no-files-found: ignore
           retention-days: 3
@@ -404,7 +352,6 @@ jobs:
           name: research-web-bootstrap-failure-macos-15-${{ github.run_id }}
           path: |
             doctor.json
-            ${{ runner.temp }}/native-sdk-tests.xml
             root.html
             app.mjs
             connections.json

@@ -747,7 +747,7 @@ function TimelineActionGroup({category,items}:{category:TimelineGroupCategory;it
 
 function CollaborationTimelineTrack({meta}:{meta:CollaborationMeta}) {
   const leadName=cleanHarnessDisplayName(meta.lead?.harnessName || meta.lead?.harnessId || '') || '主底座';
-  const leadId=meta.lead?.harnessId || '__builtin__';
+  const leadId=meta.lead?.harnessId || 'custom';
   const branches:CollaborationBranchState[]=meta.branches || [];
   const failedBranches=branches.filter(b=>b.status==='failed');
   const failedIds=meta.failedBranches?.length ? meta.failedBranches : failedBranches.map(b=>b.collabBranchId);
@@ -789,7 +789,7 @@ function CollaborationTimelineTrack({meta}:{meta:CollaborationMeta}) {
                 data-branch-status={branch.status}
               >
                 <div className="fg-collab-branch-main">
-                  <ProviderIcon id={branch.harnessId || '__builtin__'} size={14} className="fg-collab-branch-icon" />
+                  <ProviderIcon id={branch.harnessId || 'custom'} size={14} className="fg-collab-branch-icon" />
                   <span className="fg-collab-branch-name">{branch.agentLabel || cleanName}</span>
                   {(branch.taskTitle || branch.role) && (
                     <span className="fg-collab-branch-task">{branch.taskTitle || branch.role}</span>
@@ -2119,7 +2119,7 @@ export function FinGPTTerminal(p:FormProps) {
         }else args[id]=rows;
       }else args[id]=field.type==='integer'?Number(text):text;
     }
-    try{t.options('alphadesk',{id:editing.id,arguments:args});}
+    try{t.options('external_harness',{id:editing.id,arguments:args});}
     catch(error){failed(error);return;}
     setLocal(false);p.onResearchDepthChange?.(editing.mode);
     if(!draft.trim())fill(editing.name+' · '+(fields.query || fields.codes || fields.code || fields.focus || '依据当前可用数据研究'));
@@ -2439,10 +2439,24 @@ export function FinGPTTerminal(p:FormProps) {
   const selectedSkillIdSet=new Set(selectedSkills.map(s=>s.id));
   const activeAcCount=acMode==='skill'?filteredSkills.length:acMode==='slash'?filteredSlashCommands.length:0;
   const clampedAcIndex=activeAcCount>0?Math.min(acIndex,activeAcCount-1):0;
+  const readyExternalProviders=(p.harnessPickerData?.providers || []).filter(prov=>prov.available && !prov.disabled);
+  const noExternalHarnessReady=Boolean(!local && !p.loading && !t.running && p.harnessesAllowed && readyExternalProviders.length===0);
   const composer=<div ref={composerAnchorRef} className="fg-compose" data-dropzone="" data-paste-support="" data-dragging={composerDragging}
     onDragOver={e=>{if(!enabled || local)return;e.preventDefault();if(!composerDragging)setComposerDragging(true);}}
     onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node | null))setComposerDragging(false);}}
     onDrop={handleComposerDrop}>
+    {noExternalHarnessReady && (
+      <div className="fg-no-harness-guide" role="status" data-fingpt-no-harness="true">
+        <span className="fg-no-harness-copy">
+          <ShellIcon name="info"/>
+          <span><strong>尚未就绪外部 Agent</strong> · FinGPT 由本机外部 Agent 驱动，请先完成检测或登录。</span>
+        </span>
+        <a className="fg-no-harness-link" href="#/settings/agents">
+          前往设置外部 Agent
+          <ShellIcon name="arrowRight"/>
+        </a>
+      </div>
+    )}
     {composerDragging && <div className="fg-drop-overlay" aria-live="polite"><ShellIcon name="upload"/><span>松开即可上传到当前研究</span></div>}
     {m2Enabled && acMode && (
       <FinGPTAutocompleteList
@@ -2735,7 +2749,7 @@ export function FinGPTTerminal(p:FormProps) {
     </div>
     {!panel && problem && message}
     {p.error && <div className="fg-error">{p.error}</div>}
-    {!t.ready && problem && <a href="#/settings/model">打开模型设置</a>}
+    {!t.ready && problem && <a href="#/settings/agents">打开外部 Agent 设置</a>}
   </div>;
   const hasWorkspaceFiles=Boolean(allAuditFiles.length || fileItems.length);
   const sourceDetails=splitSources(record?.answer || currentRound?.answer || '',refs,hasWorkspaceFiles).details;
@@ -2916,7 +2930,7 @@ export function FinGPTTerminal(p:FormProps) {
         if(tab==='refs' && deskScroll.current)deskScroll.current.scrollTop=0;
       };
       if(isCrossReview){
-        const reviewerId=crossMeta?.reviewerHarnessId || turnMeta?.harnessId || '__builtin__';
+        const reviewerId=crossMeta?.reviewerHarnessId || turnMeta?.harnessId || 'custom';
         const reviewerName=cleanHarnessDisplayName(crossMeta?.reviewerHarnessName || turnMeta?.harnessName || reviewerId) || '独立复核';
         const reviewerModel=crossMeta?.reviewerModel || turnMeta?.model || '';
         const perspective=crossMeta?.perspective || 'comprehensive';
@@ -3400,21 +3414,20 @@ export function FinGPTTerminal(p:FormProps) {
               <small>原版步骤 · {editing.steps.map(a=>a.tool).join(' → ')}</small>
               <div className="fg-row"><Button onClick={()=>setEditing(undefined)}>返回</Button><Button variant="primary" onClick={useSkill}>选用</Button></div>
             </div>:<>
-              <input className="rwb-input" aria-label="搜索 AlphaDesk 技能" type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="搜索技能、研究主题或分类"/>
-              {p.sessionId && t.engine==='dsh' && <p>当前为 DSH 会话，请在新研究中选择 AlphaDesk 技能。</p>}
+              <input className="rwb-input" aria-label="搜索投研技能" type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="搜索技能、研究主题或分类"/>
               {!skills.length && <p>原技能目录未连接，请检查 DataHub 中的本机研究库。</p>}
               <div className="fg-row">
                 <small>{skills.length} 个固定技能 · {methodStatus==='loading'?'读取策略方法中…':methodStatus==='failed'?'本机策略库未连接':methods.length+' 个策略方法'}</small>
                 {methodStatus==='failed' && <Button size="sm" variant="ghost" onClick={()=>setMethodRetry(v=>v+1)}>重试</Button>}
               </div>
               <div className="fg-options">{allSkills.filter(s=>(s.name+s.id+s.category+s.desc).toLowerCase().includes(search.trim().toLowerCase())).map(s=><section key={s.id}>
-                <div className="fg-row"><strong>{s.name}</strong><small>{s.category} · {researchModes.find(x=>x.value===s.mode)?.label}</small><Button size="sm" disabled={!!p.sessionId && t.engine!=='alphadesk'} onClick={()=>editSkill(s)}>配置</Button></div>
+                <div className="fg-row"><strong>{s.name}</strong><small>{s.category} · {researchModes.find(x=>x.value===s.mode)?.label}</small><Button size="sm" onClick={()=>editSkill(s)}>配置</Button></div>
                 <small>{s.desc}{s.execution==='method-reference'?' · 方法参考，使用项目行情核对，不运行外部代码':''}{!s.available?' · 原 iFinD 步骤仅有部分替代':''}</small>
               </section>)}</div>
             </>}
           </>:view==='apps'?<div className="fg-links">{[['资产研究','assets'],['资讯发现','intel/discovery'],['研究框架','frameworks'],['策略','simulation/macro'],['报告','reports'],['跟踪任务','research-bots'],['能力中心','skills'],['知识库','settings/knowledge']].map(([name,href])=><a key={href} href={'#/'+href}>{name}<ShellIcon name="arrowRight"/></a>)}</div>:<>
             <input className="rwb-input" type="search" placeholder="搜索名称、用途或工具 ID" aria-label="搜索工具与技能" value={search} onChange={e=>setSearch(e.target.value)}/>
-            <small>{view==='tool'?'DSH 按需调用，也可以指定最多 3 个优先工具。数据工具可直接检索。':view==='method'?'每次可选择 3 种研究方法。':'选择一项技能接入当前研究。'}</small>
+            <small>{view==='tool'?'外部 Agent 按需调用，也可以指定最多 3 个优先工具。数据工具可直接检索。':view==='method'?'每次可选择 3 种研究方法。':'选择一项技能接入当前研究。'}</small>
             <div className="fg-options">
               {(view==='tool'?t.tools:t.capabilities.filter(c=>view==='method'?c.kind==='method':c.kind!=='method')).filter(item=>(item.id+item.name+item.description).toLowerCase().includes(search.toLowerCase().trim())).map(item=>{
                 const schema=domains.flatMap(d=>d.tools).find(tool=>tool.name===item.id)?.input_schema;

@@ -14,7 +14,6 @@ import os
 import re
 import shutil
 import stat
-import sys
 import tarfile
 import time
 import uuid
@@ -39,8 +38,8 @@ def load_runtime_contract(path: Path) -> dict:
         if path.is_symlink() or path.stat().st_size > 65536:
             raise ValueError("invalid runtime contract")
         value = json.loads(path.read_text())
-        if not re.fullmatch(r"[0-9a-f]{40}", value["dsh"]["commit"]):
-            raise ValueError("invalid DSH commit")
+        if not isinstance(value, dict) or value.get("schema_version") != 1:
+            raise ValueError("invalid runtime contract")
         return value
     except (OSError, ValueError, KeyError, TypeError):
         LOG.warning("release_runtime_contract_rejected")
@@ -52,11 +51,11 @@ _RUNTIME_CONTRACT_PATH = (
     if Path(__file__).parent.name == "docker"
     else Path(__file__).with_name("runtime-contract.json")
 )
+_RUNTIME_CONTRACT = load_runtime_contract(_RUNTIME_CONTRACT_PATH)
 CONTRACT = {
     "control": "release-v1",
     "data": "research-json-v1",
     "credentials": "aes-gcm-v1",
-    "dsh": load_runtime_contract(_RUNTIME_CONTRACT_PATH)["dsh"]["commit"],
 }
 IMAGE_PATTERN = r"sha256:[0-9a-f]{64}"
 FORMAT_SOURCES = (
@@ -67,19 +66,12 @@ FORMAT_SOURCES = (
     "app/research_web/report_workflows/models.py",
     "app/research_web/report_workflows/migration.py",
     "app/research_web/report_workflows/catalog.py",
-    "services/hot/package.json",
 )
 
 
 def format_source_hashes(root: Path) -> dict[str, str]:
-    """Freeze all Hot migration identities; observing them never applies migrations."""
-    migrations = root / "services/hot/migrations"
-    paths = sorted(migrations.glob("*.sql"))
-    if migrations.is_symlink() or not paths or any(path.is_symlink() for path in paths):
-        LOG.warning("release_hot_format_inventory_rejected")
-        raise Refusal("release_hot_format_inventory_missing")
-    names = (*FORMAT_SOURCES, *(str(path.relative_to(root)) for path in paths))
-    return {name: sha256_file(root / name) for name in names}
+    """Freeze format source identities without applying migrations."""
+    return {name: sha256_file(root / name) for name in FORMAT_SOURCES}
 
 
 def canonical_hash(value: Any) -> str:
@@ -288,20 +280,23 @@ class ReleaseStore:
             raise Refusal("release_alias")
         return path
 
-    def prepare(self, release_id: str, source: str, reuse: str) -> dict:
-        if not re.fullmatch(r"[a-f0-9]{40}", source) or not re.fullmatch(IMAGE_PATTERN, reuse):
+    def prepare(self, release_id: str, source: str, reuse: str = "") -> dict:
+        if not re.fullmatch(r"[a-f0-9]{40}", source):
+            raise Refusal("frozen_source_and_image_required")
+        if reuse and not re.fullmatch(IMAGE_PATTERN, reuse):
             raise Refusal("frozen_source_and_image_required")
         path = self.directory(release_id)
         if path.exists():
             raise Refusal("release_id_already_reserved")
         if shutil.disk_usage(self.root).free < 20 * manage.GIB:
             raise Refusal("release_disk_space_insufficient")
-        image = manage.inspect("image", reuse)
-        labels = image["Config"].get("Labels", {})
-        if image["Os"] != "linux" or image["Architecture"] != "arm64":
-            raise Refusal("release_platform_mismatch")
-        if labels.get(manage.PREFIX + "model-credentials") != CONTRACT["credentials"]:
-            raise Refusal("encrypted_model_image_required")
+        if reuse:
+            image = manage.inspect("image", reuse)
+            labels = image["Config"].get("Labels", {})
+            if image["Os"] != "linux" or image["Architecture"] != "arm64":
+                raise Refusal("release_platform_mismatch")
+            if labels.get(manage.PREFIX + "model-credentials") != CONTRACT["credentials"]:
+                raise Refusal("encrypted_model_image_required")
         source_actual = manage.command(
             "git",
             "-c",
@@ -329,12 +324,7 @@ class ReleaseStore:
         (path / "source").mkdir(mode=0o700)
         freeze_source_archive(archive, path / "source")
         source_root = path / "source"
-        sys.path.insert(0, str(source_root))
-        from research_workbench_entrypoint.docker_resources import DockerResources, ResourceSession
-
-        runtime = load_runtime_contract(source_root / "runtimes/research_web.json")
-        if runtime["dsh"]["commit"] != CONTRACT["dsh"]:
-            raise Refusal("dsh_pin_mismatch")
+        load_runtime_contract(source_root / "runtimes/research_web.json")
         # The frozen repository controls the administrator, including the launcher.
         (path / "control").mkdir(mode=0o700)
         shutil.copyfile(
@@ -354,71 +344,6 @@ class ReleaseStore:
         ):
             if sha256_file(path / "control" / name) != sha256_file(running):
                 raise Refusal("prepare_controller_source_mismatch")
-        # A stopped, bounded extraction container; no business data or secrets.
-        temporary = f"rwb-release-export-{release_id}-{uuid.uuid4().hex[:8]}"
-        bind_args = []
-        for name, target in (
-            ("data", "/data/research-web"),
-            ("state", "/state"),
-            ("credentials", "/run/rwb-secrets"),
-        ):
-            (path / "empty" / name).mkdir(parents=True, mode=0o700)
-            bind_args += [
-                "--mount",
-                f"type=bind,src={self.host_root}/releases/{release_id}/empty/{name},dst={target}",
-            ]
-        with ResourceSession(DockerResources(), "g2b-release-export") as resource_session:
-            resource_session.resources.append(("container", temporary))
-            resource_session.pending.add(("container", temporary))
-            identifier = manage.command(
-                "docker",
-                "create",
-                "--name",
-                temporary,
-                "--read-only",
-                "--network",
-                "none",
-                "--memory",
-                "128m",
-                "--memory-swap",
-                "128m",
-                "--cpus",
-                ".5",
-                "--pids-limit",
-                "32",
-                "--label",
-                manage.PREFIX + "release-export=" + release_id,
-                *resource_session.flags,
-                *bind_args,
-                "--entrypoint",
-                "/bin/true",
-                reuse,
-            )
-            # Exit the fixed /bin/true helper before copying; ResourceSession then
-            # cleans an exact stopped helper rather than adopting an unstarted one.
-            manage.command("docker", "start", "--attach", identifier)
-            projection = manage.identity_projection(manage.inspect("container", identifier))
-            resource_session.pending.discard(("container", temporary))
-            try:
-                (path / "dsh").mkdir()
-                manage.command(
-                    "docker",
-                    "cp",
-                    identifier + ":/opt/dsh/.",
-                    str(path / "dsh" / "runtime"),
-                    timeout=900,
-                )
-                manage.command(
-                    "docker",
-                    "cp",
-                    identifier + ":/usr/local/lib/node_modules/corepack",
-                    str(path / "dsh" / "corepack"),
-                    timeout=120,
-                )
-            finally:
-                current = manage.inspect("container", identifier)
-                if manage.identity_projection(current) != projection or current["State"]["Running"]:
-                    raise Refusal("release_export_ownership_mismatch")
         prepared = {
             "schema": 1,
             "administrative_image_id": os.environ.get("RWB_CONTROL_IMAGE_ID"),
@@ -427,9 +352,6 @@ class ReleaseStore:
             "source_archive_hash": sha256_file(archive),
             "frozen_tree_hash": tree_hash(source_root),
             "controller_hash": tree_hash(path / "control"),
-            "dsh_payload_hash": tree_hash(path / "dsh"),
-            "dsh_reused_image_id": reuse,
-            "dsh_commit": CONTRACT["dsh"],
             "platform": "linux/arm64",
             "compatibility": CONTRACT,
             "format_source_hashes": format_source_hashes(source_root),
@@ -438,7 +360,6 @@ class ReleaseStore:
                 for name in (
                     "requirements/web.lock",
                     "runtimes/research_web.json",
-                    "services/hot/package-lock.json",
                 )
             },
             "prepared_at": time.time(),
@@ -457,8 +378,6 @@ class ReleaseStore:
             raise Refusal("frozen_source_changed")
         if tree_hash(path / "control") != prepared["controller_hash"]:
             raise Refusal("controller_changed")
-        if tree_hash(path / "dsh") != prepared["dsh_payload_hash"]:
-            raise Refusal("dsh_payload_changed")
         metadata = json.loads((path / "build-metadata.json").read_text())
         config_digest = metadata.get("containerimage.config.digest")
         if not isinstance(config_digest, str) or not re.fullmatch(IMAGE_PATTERN, config_digest):
@@ -530,10 +449,7 @@ class ReleaseStore:
                 raise Refusal("artifact_digest_mismatch")
         if tree_hash(path / "control") != value["controller_hash"]:
             raise Refusal("controller_changed")
-        if (
-            tree_hash(path / "source") != value["frozen_tree_hash"]
-            or tree_hash(path / "dsh") != value["dsh_payload_hash"]
-        ):
+        if tree_hash(path / "source") != value["frozen_tree_hash"]:
             raise Refusal("frozen_input_changed")
         if require_image:
             info = manage.inspect("image", value["local_image_id"])

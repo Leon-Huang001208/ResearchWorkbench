@@ -385,17 +385,15 @@ def _managed_state(root: Path, role: str, port: int) -> dict:
 async def services_projection(service):
     runtime = await service.runtime()
     web = _managed_state(service.store.root, "web", 8088)
-    dsh = _managed_state(service.store.root, "runtime", 3081)
     # Serving this response is the Web health proof even when started outside rwb CLI.
     web.update(process_running=True, health_passed=True)
-    dsh.update(health_passed=runtime.get("health_check_passed") is True)
     active = [
         {"session_id": row["id"], "title": row["title"], "mode": row["mode"]}
         for row in service.store.data["sessions"].values()
         if service.running.get(row["id"]) is True
     ]
     return {
-        "services": [web, dsh],
+        "services": [web],
         "runtime": {
             "model": runtime.get("model"),
             "connected": runtime.get("connected", False),
@@ -1313,7 +1311,6 @@ def storage_projection(
             None,
         ),
         ("logs", "日志", root.parent / "logs", None),
-        ("dsh_source", "DSH 源码", root.parent / "dsh-source", None),
     ]
     _, grouped, skipped_active_logs = _collect_cleanable_catalog(
         service,
