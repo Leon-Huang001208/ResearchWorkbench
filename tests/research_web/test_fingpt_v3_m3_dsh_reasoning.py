@@ -415,6 +415,14 @@ def test_harness_registry_store_resolves_dsh_reasoning_levels_and_efforts(
     )
     assert spec_off.model == "deepseek-flash"
     assert spec_off.reasoning_effort == "off"
+    assert spec_off.model_flag == ""
+
+    spec_low = registry.resolve_for_fingpt(
+        "builtin-external-dsh", model="deepseek-flash", reasoning_effort="low"
+    )
+    assert spec_low.model == "deepseek-flash"
+    assert spec_low.reasoning_effort == "low"
+    assert spec_low.model_flag == ""
 
     # Legacy "none" normalizes to "off" rather than falling back to "high".
     spec_none = registry.resolve_for_fingpt(
@@ -619,6 +627,77 @@ async def test_external_dsh_stream_cli_passes_patch_with_reasoning_effort_and_cl
         }
     ]
     assert not Path(report_b["patch_file"]).exists()
+
+    # Case C: defense-in-depth — even if caller passed default model_flag="--model",
+    # headless dsh MUST still emit --patch YAML with reasoningEffort and NEVER pass `--model` in argv.
+    ctx_c = _make_dsh_ctx(
+        tmp_path,
+        model="deepseek-flash",
+        reasoning_effort="low",
+        command=str(fake_dsh),
+        executable_path=str(fake_dsh),
+    )
+    ctx_c.model_flag = "--model"
+    argv_c, _ = adapter.build_command(ctx_c)
+    assert "--model" not in argv_c
+    events_c = [ev async for ev in adapter.stream_turn(ctx_c)]
+    finals_c = [ev for ev in events_c if ev.kind == "answer_final"]
+    assert len(finals_c) == 1
+    report_c = json.loads(finals_c[0].data["text"])
+    parsed_c = yaml.safe_load(report_c["patch_text"])
+    assert parsed_c == [
+        {
+            "id": "agent-default-model",
+            "config": {
+                "provider": "deepseek-official",
+                "model": "deepseek-flash",
+                "reasoningEffort": "low",
+            },
+        }
+    ]
+    assert not Path(report_c["patch_file"]).exists()
+
+
+@pytest.mark.asyncio
+async def test_external_dsh_stream_cli_preserves_stdout_error_on_nonzero_exit(
+    tmp_path: Path,
+) -> None:
+    """When dsh exits non-zero with empty stderr after emitting a structured stdout error, preserve it."""
+    fake_err_dsh = _make_script(
+        tmp_path / "bin" / "dsh",
+        """
+        import json, sys
+        _ = sys.stdin.read()
+        print(json.dumps({
+            "type": "final",
+            "sessionId": "session-dsh-err-1",
+            "reason": {
+                "kind": "error",
+                "error": {"code": "MISSING_CREDENTIAL", "message": "DEEPSEEK_API_KEY not set"}
+            },
+            "text": ""
+        }), flush=True)
+        sys.exit(1)
+        """,
+    )
+    adapter = ExternalDSHAdapter()
+    ctx = _make_dsh_ctx(
+        tmp_path,
+        model="deepseek-flash",
+        reasoning_effort="low",
+        command=str(fake_err_dsh),
+        executable_path=str(fake_err_dsh),
+    )
+    events = [ev async for ev in adapter.stream_turn(ctx)]
+    errors = [ev for ev in events if ev.kind == "error"]
+    assert len(errors) == 1
+    assert errors[0].data["code"] == "cli_missing_credential"
+    assert "MISSING_CREDENTIAL" in errors[0].data["message"]
+    assert "未返回详细错误输出" not in errors[0].data["message"]
+    assert any(
+        ev.kind == "native_session" and ev.data["session_id"] == "session-dsh-err-1"
+        for ev in events
+    )
 
 
 @pytest.mark.asyncio
