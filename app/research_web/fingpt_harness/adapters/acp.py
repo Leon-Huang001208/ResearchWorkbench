@@ -22,6 +22,7 @@ from .base import (
     AdapterContext,
     HarnessAdapter,
     build_child_env,
+    make_cli_error_event,
     read_stderr_tail,
     resolve_binary,
     spawn_isolated_process,
@@ -445,10 +446,20 @@ class AcpAdapter(HarnessAdapter):
             .lower()
         )
 
+        if kind in {"agent_narration_chunk", "narration", "commentary", "progress"}:
+            text = _extract_content_text(update.get("content") or update.get("text"))
+            if text.strip():
+                events.append(AdapterEvent("narration", {"text": text}))
+            return events
+
         if kind == "agent_message_chunk":
             text = _extract_content_text(update.get("content") or update.get("text"))
+            phase = str(update.get("phase") or "").strip().lower()
             if text:
-                events.append(AdapterEvent("answer_delta", {"text": text}))
+                if phase in {"commentary", "narration", "preamble", "progress"}:
+                    events.append(AdapterEvent("narration", {"text": text}))
+                else:
+                    events.append(AdapterEvent("answer_delta", {"text": text}))
             return events
 
         if kind == "agent_thought_chunk":
@@ -867,9 +878,9 @@ class AcpAdapter(HarnessAdapter):
                     healthy = False
                     if not self._cancel_event.is_set():
                         stderr_tail = await read_stderr_tail(proc)
-                        yield AdapterEvent(
-                            "error",
-                            {"message": stderr_tail or "ACP 进程在回答完成前退出"},
+                        yield make_cli_error_event(
+                            stderr_tail or "ACP 进程在回答完成前退出",
+                            harness_name=ctx.harness_name or "ACP",
                         )
                     break
 
@@ -889,7 +900,10 @@ class AcpAdapter(HarnessAdapter):
                         err = msg["error"]
                         err_text = err.get("message") if isinstance(err, dict) else str(err)
                         if not self._cancel_event.is_set():
-                            yield AdapterEvent("error", {"message": str(err_text)[:1000]})
+                            yield make_cli_error_event(
+                                str(err_text),
+                                harness_name=ctx.harness_name or "ACP",
+                            )
                     else:
                         result = msg.get("result") if isinstance(msg.get("result"), dict) else {}
                         raw_usage = (
@@ -930,7 +944,10 @@ class AcpAdapter(HarnessAdapter):
             raise
         except TimeoutError:
             healthy = False
-            yield AdapterEvent("error", {"message": "ACP 响应超时"})
+            yield make_cli_error_event(
+                "timeout: ACP 响应超时",
+                harness_name=ctx.harness_name or "ACP",
+            )
         finally:
             self._turn_done_event.set()
             if self._cancel_event.is_set():

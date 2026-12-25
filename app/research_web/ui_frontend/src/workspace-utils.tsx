@@ -200,6 +200,7 @@ export interface SafeMarkdownProps {
   resolveImageSrc?: (raw: string) => string | null | undefined;
   onFigureClick?: (figure: SafeMarkdownFigureInfo) => void;
   renderFigureFooter?: (figure: SafeMarkdownFigureInfo) => React.ReactNode;
+  renderCustomFigure?: (figure: SafeMarkdownFigureInfo) => React.ReactNode | null;
 }
 
 export function SafeMarkdown({
@@ -210,6 +211,7 @@ export function SafeMarkdown({
   resolveImageSrc,
   onFigureClick,
   renderFigureFooter,
+  renderCustomFigure,
 }: SafeMarkdownProps) {
   const source = String(content ?? markdown ?? '');
   if (!source.trim()) return null;
@@ -242,34 +244,45 @@ export function SafeMarkdown({
     }
 
     const standaloneImage = /^!\[([^\]]*)\]\(([^)\s]+)\)$/.exec(trimmed);
-    if (standaloneImage) {
+    const standaloneChartLink =
+      !standaloneImage && renderCustomFigure
+        ? /^\[([^\]]*)\]\(([^)\s]+\.chart\.json)\)$/i.exec(trimmed)
+        : null;
+    const figureMatch = standaloneImage || standaloneChartLink;
+    if (figureMatch) {
       const imgResolver = resolveImageSrc ?? resolveHref;
-      const resolved = imgResolver ? imgResolver(standaloneImage[2]) : standaloneImage[2];
+      const resolved = imgResolver ? imgResolver(figureMatch[2]) : figureMatch[2];
       const safeSrc = sanitizeImageSrc(resolved);
       if (safeSrc) {
         const figInfo: SafeMarkdownFigureInfo = {
-          rawSrc: standaloneImage[2],
+          rawSrc: figureMatch[2],
           resolvedSrc: safeSrc,
-          alt: standaloneImage[1],
+          alt: figureMatch[1],
         };
+        const customNode = renderCustomFigure?.(figInfo);
+        if (customNode) {
+          blocks.push(<React.Fragment key={bKey}>{customNode}</React.Fragment>);
+          i += 1;
+          continue;
+        }
         const footer = renderFigureFooter?.(figInfo);
         blocks.push(
-          <figure key={bKey} className="rwb-md-figure" data-figure-src={standaloneImage[2]}>
+          <figure key={bKey} className="rwb-md-figure" data-figure-src={figureMatch[2]}>
             {onFigureClick ? (
               <button
                 type="button"
                 className="rwb-md-figure-trigger"
-                aria-label={`放大查看 ${standaloneImage[1] || '图表'}`}
+                aria-label={`放大查看 ${figureMatch[1] || '图表'}`}
                 onClick={() => onFigureClick(figInfo)}
               >
-                <img className="rwb-md-img" src={safeSrc} alt={standaloneImage[1]} loading="lazy" />
+                <img className="rwb-md-img" src={safeSrc} alt={figureMatch[1]} loading="lazy" />
               </button>
             ) : (
-              <img className="rwb-md-img" src={safeSrc} alt={standaloneImage[1]} loading="lazy" />
+              <img className="rwb-md-img" src={safeSrc} alt={figureMatch[1]} loading="lazy" />
             )}
-            {(standaloneImage[1] || footer) ? (
+            {(figureMatch[1] || footer) ? (
               <figcaption>
-                {standaloneImage[1] ? <span className="rwb-md-figure-caption">{standaloneImage[1]}</span> : null}
+                {figureMatch[1] ? <span className="rwb-md-figure-caption">{figureMatch[1]}</span> : null}
                 {footer}
               </figcaption>
             ) : null}
@@ -278,7 +291,7 @@ export function SafeMarkdown({
       } else {
         blocks.push(
           <p key={bKey} className="rwb-md-p">
-            <span className="rwb-md-blocked-link">{standaloneImage[1] || '图片'}</span>
+            <span className="rwb-md-blocked-link">{figureMatch[1] || '图片'}</span>
           </p>,
         );
       }

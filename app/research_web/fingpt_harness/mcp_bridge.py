@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import io
 import json
 import os
 import re
@@ -12,6 +13,8 @@ import secrets
 import tempfile
 import threading
 import time
+import xml.etree.ElementTree as ET
+import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,11 +32,13 @@ from ..datahub.task_contracts import (
     TASKS,
     browse_business_domains,
     business_directory,
+    business_query,
     describe_business_tool,
 )
 from ..store import StoreError
 from ..tenant_policy import enabled as tenant_mode_enabled
-from .events import append_source, sanitize_url, utc_now_iso
+from .events import HarnessRuntimeError, append_source, sanitize_url, utc_now_iso
+from .library_picker import FinGPTLibraryPicker
 
 log = get_logger(__name__)
 
@@ -56,6 +61,30 @@ _PIT_TOOL_NAMES = frozenset(
     }
 )
 
+META_EXCLUDED_TOOLS = frozenset(
+    {
+        "rwb_datahub_browse_domains",
+        "rwb_datahub_describe_tool",
+        "rwb_datahub_catalog",
+        "list_mcp_resources",
+        "list_mcp_resource_templates",
+        "read_mcp_resource",
+        "list_skills",
+        "get_skill_guide",
+        "read_skill_asset",
+        "tool_search",
+    }
+)
+
+DOCUMENT_LIBRARY_TOOLS = frozenset(
+    {
+        "search_knowledge",
+        "read_knowledge_doc",
+        "search_report_library",
+        "read_report_artifact",
+    }
+)
+
 _DATAHUB_TOOL_NAMES = (
     frozenset(TASKS.keys())
     | _PIT_TOOL_NAMES
@@ -69,6 +98,7 @@ _DATAHUB_TOOL_NAMES = (
             "rwb_datahub_cancel",
             "list_skills",
             "get_skill_guide",
+            "read_skill_asset",
         }
     )
 )
@@ -77,7 +107,70 @@ _DATA_RECORDING_TOOLS = (
     frozenset(TASKS.keys())
     | _PIT_TOOL_NAMES
     | frozenset({"rwb_datahub_execute_tool", "rwb_datahub_status"})
+    | DOCUMENT_LIBRARY_TOOLS
 )
+
+_SKILL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,99}\Z", re.ASCII)
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+class MCPToolError(StoreError):
+    """Structured MCP tool error carrying actionable field/schema/fallback details."""
+
+    def __init__(
+        self,
+        message: str,
+        code: str = "invalid_tool_arguments",
+        status: int = 400,
+        *,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message, code, status)
+        self.details = dict(details or {})
+
+
+def validate_skill_asset_path(raw_path: Any) -> str:
+    """Strictly validate a relative POSIX companion asset path inside a skill package."""
+    if not isinstance(raw_path, str):
+        raise MCPToolError(
+            "asset_path 必须是非空相对路径字符串",
+            "invalid_asset_path",
+            422,
+        )
+    cleaned = raw_path.strip()
+    if not cleaned or len(cleaned) > 260:
+        raise MCPToolError(
+            "asset_path 不能为空且长度不得超过 260 个字符",
+            "invalid_asset_path",
+            422,
+        )
+    if "\\" in cleaned or cleaned.startswith("/") or cleaned.endswith("/"):
+        raise MCPToolError(
+            "asset_path 必须是相对 POSIX 路径，禁止绝对路径或反斜杠",
+            "invalid_asset_path",
+            422,
+        )
+    if _CONTROL_CHAR_RE.search(cleaned):
+        raise MCPToolError(
+            "asset_path 包含非法控制字符",
+            "invalid_asset_path",
+            422,
+        )
+    parts = cleaned.split("/")
+    if ":" in parts[0]:
+        raise MCPToolError(
+            "asset_path 禁止包含驱动器前缀或协议头",
+            "invalid_asset_path",
+            422,
+        )
+    for seg in parts:
+        if not seg or seg in {".", ".."}:
+            raise MCPToolError(
+                "asset_path 禁止包含 '..'、'.' 或空路径段（路径穿越已拦截）",
+                "invalid_asset_path",
+                422,
+            )
+    return "/".join(parts)
 
 
 def _load_mcp_harness_facade() -> Any:
@@ -128,8 +221,22 @@ def get_observed_local_origin() -> str | None:
         return _LOCAL_OBSERVED_ORIGIN
 
 
+def is_meta_discovery_tool(tool_name: str | None) -> bool:
+    if not tool_name:
+        return False
+    return canonical_tool_name(tool_name).lower() in META_EXCLUDED_TOOLS
+
+
+def is_document_library_tool(tool_name: str | None) -> bool:
+    if not tool_name:
+        return False
+    return canonical_tool_name(tool_name) in DOCUMENT_LIBRARY_TOOLS
+
+
 def is_datahub_tool(tool_name: str | None) -> bool:
     if not tool_name:
+        return False
+    if is_document_library_tool(tool_name):
         return False
     cleaned = str(tool_name).strip()
     if cleaned in _DATAHUB_TOOL_NAMES:
@@ -147,7 +254,11 @@ def is_datahub_tool(tool_name: str | None) -> bool:
 def is_web_search_tool(tool_name: str | None) -> bool:
     if not tool_name:
         return False
-    if is_datahub_tool(tool_name):
+    if (
+        is_datahub_tool(tool_name)
+        or is_document_library_tool(tool_name)
+        or is_meta_discovery_tool(tool_name)
+    ):
         return False
     return bool(_WEB_TOOL_PATTERN.search(str(tool_name).strip()))
 
@@ -157,6 +268,26 @@ def canonical_tool_name(tool_name: str | None) -> str:
     if "__" in cleaned:
         return cleaned.rsplit("__", 1)[-1]
     return cleaned
+
+
+def unwrap_execute_tool_name(
+    tool_name: str | None,
+    arguments: Any = None,
+    parsed_result: Any = None,
+) -> tuple[str, dict[str, Any]]:
+    """Unwrap rwb_datahub_execute_tool(tool_name=..., arguments=...) to the real business tool."""
+    canon = canonical_tool_name(tool_name)
+    args_dict = dict(arguments) if isinstance(arguments, dict) else {}
+    if canon != "rwb_datahub_execute_tool":
+        return canon, args_dict
+    inner = args_dict.get("tool_name")
+    if (not isinstance(inner, str) or not inner.strip()) and isinstance(parsed_result, dict):
+        candidate = parsed_result.get("inner_tool_name") or parsed_result.get("tool_name")
+        if isinstance(candidate, str) and candidate.strip() and candidate != canon:
+            inner = candidate
+    inner_name = str(inner).strip() if isinstance(inner, str) and inner.strip() else canon
+    inner_args = args_dict.get("arguments")
+    return inner_name, dict(inner_args) if isinstance(inner_args, dict) else {}
 
 
 @dataclass(frozen=True)
@@ -519,6 +650,100 @@ def _build_datahub_excerpt(rec: dict[str, Any]) -> str | None:
     return " · ".join(parts) if parts else None
 
 
+def _is_error_tool_result(result: Any, parsed: Any) -> bool:
+    """Return True when a tool call failed, returned an error envelope, or is unconfigured."""
+    if isinstance(result, dict):
+        if result.get("isError") is True or result.get("is_error") is True:
+            return True
+        if result.get("error") and not result.get("rows") and not result.get("items"):
+            return True
+    if not isinstance(parsed, dict):
+        return False
+    if parsed.get("isError") is True or parsed.get("is_error") is True:
+        return True
+    if parsed.get("error"):
+        return True
+    status_low = str(parsed.get("status") or "").strip().lower()
+    if status_low in {"error", "failed", "unconfigured", "unavailable", "quiet_hours"}:
+        return True
+    if parsed.get("available") is False and not parsed.get("items") and not parsed.get("content"):
+        return True
+    if parsed.get("error_code") and parsed.get("data_success") is not True:
+        return True
+    return bool(
+        parsed.get("data_success") is False
+        and not parsed.get("rows")
+        and not parsed.get("sample")
+        and not parsed.get("items")
+    )
+
+
+def _extract_document_sources(
+    ledger: dict[str, Any],
+    *,
+    turn_id: str,
+    tool_name: str,
+    parsed: Any,
+) -> list[dict[str, Any]]:
+    """Record Knowledge Base / Report Library hits into the ledger as source_kind='document'."""
+    if not isinstance(parsed, dict):
+        return []
+    added: list[dict[str, Any]] = []
+    is_knowledge = tool_name in {"search_knowledge", "read_knowledge_doc"}
+    default_provider = "知识库" if is_knowledge else "内部研报库"
+
+    if tool_name in {"search_knowledge", "search_report_library"}:
+        raw_items = parsed.get("items")
+        if not isinstance(raw_items, list) or not raw_items:
+            return []
+        for entry in raw_items[:10]:
+            if not isinstance(entry, dict):
+                continue
+            title = str(
+                entry.get("title") or entry.get("source_id") or entry.get("doc_id") or ""
+            ).strip()
+            if not title:
+                continue
+            provider = str(entry.get("kb_name") or default_provider).strip() or default_provider
+            as_of = entry.get("period_label") or entry.get("updated_at")
+            excerpt = str(entry.get("excerpt") or "").strip() or None
+            added.append(
+                append_source(
+                    ledger,
+                    turn_id=turn_id,
+                    source_kind="document",
+                    title=title,
+                    provider=provider,
+                    as_of=str(as_of) if as_of else None,
+                    excerpt=excerpt[:240] if excerpt else None,
+                )
+            )
+        return added
+
+    content = str(parsed.get("content") or "").strip()
+    if not content:
+        return []
+    title = str(
+        parsed.get("title")
+        or parsed.get("filename")
+        or parsed.get("doc_id")
+        or parsed.get("run_id")
+        or default_provider
+    ).strip()
+    added.append(
+        append_source(
+            ledger,
+            turn_id=turn_id,
+            source_kind="document",
+            title=title,
+            provider=default_provider,
+            as_of=str(parsed.get("version")) if parsed.get("version") else None,
+            excerpt=content[:240],
+        )
+    )
+    return added
+
+
 def extract_sources_from_tool_result(
     ledger: dict[str, Any],
     *,
@@ -529,11 +754,28 @@ def extract_sources_from_tool_result(
 ) -> list[dict[str, Any]]:
     """Extract and record DataHub vs Web vs Document sources from a tool result."""
     added: list[dict[str, Any]] = []
-    parsed = _unwrap_mcp_payload(_try_parse_json(result))
+    raw_parsed = _try_parse_json(result)
+    parsed = _unwrap_mcp_payload(raw_parsed)
+
+    effective_tool, effective_args = unwrap_execute_tool_name(tool_name, arguments, parsed)
+    if is_meta_discovery_tool(tool_name) or is_meta_discovery_tool(effective_tool):
+        return added
+    if _is_error_tool_result(result, parsed) or _is_error_tool_result(raw_parsed, raw_parsed):
+        return added
+
+    if is_document_library_tool(effective_tool):
+        return _extract_document_sources(
+            ledger,
+            turn_id=turn_id,
+            tool_name=effective_tool,
+            parsed=parsed,
+        )
 
     has_dataset_payload = isinstance(parsed, dict) and bool(parsed.get("dataset_id"))
-    if is_datahub_tool(tool_name) or (not is_web_search_tool(tool_name) and has_dataset_payload):
-        canon = canonical_tool_name(tool_name)
+    if is_datahub_tool(effective_tool) or (
+        not is_web_search_tool(effective_tool) and has_dataset_payload
+    ):
+        canon = effective_tool
         records = (
             parsed if isinstance(parsed, list) else ([parsed] if isinstance(parsed, dict) else [])
         )
@@ -570,12 +812,13 @@ def extract_sources_from_tool_result(
                 )
             )
         if not added:
-            args_dict = arguments if isinstance(arguments, dict) else {}
+            args_dict = effective_args
             hint = (
                 args_dict.get("symbol")
                 or args_dict.get("asset")
                 or args_dict.get("query")
-                or args_dict.get("tool_name")
+                or args_dict.get("feed")
+                or args_dict.get("scope")
                 or ""
             )
             title = f"DataHub · {canon}" + (f" ({hint})" if hint else "")
@@ -595,7 +838,7 @@ def extract_sources_from_tool_result(
             )
         return added
 
-    if is_web_search_tool(tool_name):
+    if is_web_search_tool(effective_tool):
         items: list[dict[str, Any]] = []
         if isinstance(parsed, dict):
             for key in ("results", "items", "sources", "citations", "links"):
@@ -691,12 +934,214 @@ def _summarize_tool_title(tool_name: str, arguments: dict[str, Any]) -> str:
         or arguments.get("query")
         or arguments.get("index")
         or arguments.get("code")
+        or arguments.get("feed")
+        or arguments.get("scope")
         or ""
     )
     if isinstance(hint, list):
         hint = ", ".join(str(x) for x in hint[:3])
     clean_hint = str(hint).strip()[:64]
     return f"DataHub · {tool_name} ({clean_hint})" if clean_hint else f"DataHub · {tool_name}"
+
+
+_BUSINESS_VALUE_ERROR_HINTS: dict[str, str] = {
+    "invalid_date_range": (
+        "日期区间无效（start_date 晚于 end_date，或超出数据源支持的历史窗口）。"
+        "请使用 YYYY-MM-DD 格式并确保 start_date <= end_date，或缩短区间/改用其他周期与工具。"
+    ),
+    "calendar_dates_required": (
+        "当前日历 scope（forexfactory）必须同时提供 start_date 和 end_date（YYYY-MM-DD，间隔不超过 30 天）；"
+        "或改用 scope='china_calendar' / 'trading_economics' / 'official_schedule'。"
+    ),
+    "workload_too_large": (
+        "单次查询时间跨度或工作量超出上限（例如超过 30 天），请缩短 start_date 到 end_date 的跨度后重试。"
+    ),
+    "conflicting_asset_identity": (
+        "asset / index 与 windcode 字段互相冲突，请只提供其中一个标准证券代码（如 600519.SH 或 000300.SH）。"
+    ),
+    "directory_only_index": (
+        "当前指数代码仅用于目录查询（.HSID），不支持直接拉取行情，请先用 search_assets 检索可交易指数代码。"
+    ),
+    "transcript_asset_required": (
+        "使用公开纪要源时必须提供明确标的 asset（例如美股/港股代码），请补充 asset 字段后重试。"
+    ),
+    "public_transcript_filter_unsupported": (
+        "公开纪要源不支持 query / start_date / end_date / report_id 过滤，请仅传 asset 与 limit。"
+    ),
+}
+
+
+def _concise_tool_schema(tool_name: str) -> dict[str, Any]:
+    """Build a compact parameter schema summary from describe_business_tool for LLM self-correction."""
+    try:
+        info = describe_business_tool(tool_name)
+    except KeyError:
+        return {}
+    raw_schema = info.get("input_schema") if isinstance(info.get("input_schema"), dict) else {}
+    raw_props = (
+        raw_schema.get("properties") if isinstance(raw_schema.get("properties"), dict) else {}
+    )
+    required = [f for f in (raw_schema.get("required") or []) if f != "request_id"]
+    compact_props: dict[str, Any] = {}
+    for pname, pspec in list(raw_props.items())[:25]:
+        if pname == "request_id" or not isinstance(pspec, dict):
+            continue
+        entry: dict[str, Any] = {}
+        if "type" in pspec:
+            entry["type"] = pspec["type"]
+        elif "anyOf" in pspec:
+            entry["anyOf"] = [
+                item.get("type") or item.get("enum") or "value"
+                for item in pspec["anyOf"]
+                if isinstance(item, dict)
+            ]
+        if "enum" in pspec:
+            entry["enum"] = list(pspec["enum"])[:12]
+        if "default" in pspec:
+            entry["default"] = pspec["default"]
+        desc = str(pspec.get("description") or "").strip()
+        if desc:
+            entry["description"] = desc[:120]
+        compact_props[pname] = entry
+    return {
+        "tool_name": tool_name,
+        "domain_id": info.get("domain_id"),
+        "description": str(info.get("description") or "")[:200],
+        "required": required,
+        "parameters": compact_props,
+    }
+
+
+def _build_fallback_guidance(code: str, message: str, tool_name: str) -> str | None:
+    """Return explicit non-retry fallback instructions for quiet_hours, invalid_date_range, and outages."""
+    hay = f"{code} {message}".lower()
+    if "quiet_hours" in hay or "静默" in message:
+        return (
+            f"数据源处于夜间静默时段（quiet_hours），请勿重复重试 `{tool_name}` 的同一静默数据源；"
+            "请改用其他非静默 DataHub 工具（如公告、行情、财务或外部宏观数据）或结合联网搜索补充，并在结论中说明来源与时效。"
+        )
+    if "invalid_date_range" in hay or "日期区间无效" in message or "date range" in hay:
+        return (
+            f"`{tool_name}` 拒绝当前日期区间（invalid_date_range，常见于起止倒置或超出 BaoStock 等源支持的历史区间）。"
+            "请勿以相同日期区间反复重试；请调整为受支持的起止日期/周期，或改用其他 DataHub 工具或联网搜索补充。"
+        )
+    if any(
+        token in hay
+        for token in (
+            "source_unavailable",
+            "provider_unavailable",
+            "upstream_unavailable",
+            "rate_limited",
+            "timeout",
+            "timed out",
+        )
+    ):
+        return (
+            f"`{tool_name}` 当前数据源暂不可用（{code or 'unavailable'}），请勿反复重试相同失败参数；"
+            "请切换备用工具或使用联网搜索交叉验证，并在回答中注明数据缺口。"
+        )
+    return None
+
+
+def _validate_business_tool_args(
+    tool_name: str,
+    cleaned: dict[str, Any],
+    *,
+    call_id: str = "tool-exec",
+) -> None:
+    """Pre-validate DataHub business tool arguments and raise actionable MCPToolError on failure."""
+    task_spec = TASKS[tool_name]
+    validation_payload = dict(cleaned)
+    if "request_id" not in validation_payload:
+        sanitized_id = re.sub(r"[^A-Za-z0-9_.:-]", "_", str(call_id))[:64] or "tool-exec"
+        validation_payload["request_id"] = sanitized_id
+    try:
+        task_spec.schema.model_validate(validation_payload)
+        business_query(tool_name, validation_payload)
+    except ValidationError as exc:
+        missing_fields: list[str] = []
+        unknown_fields: list[str] = []
+        invalid_fields: list[dict[str, str]] = []
+        matched_reason: str | None = None
+        extra_hints: list[str] = []
+        for err in exc.errors():
+            loc = ".".join(str(part) for part in (err.get("loc") or ())) or "arguments"
+            etype = str(err.get("type") or "")
+            emsg = str(err.get("msg") or "invalid value")
+            raw_ctx_err = (
+                (err.get("ctx") or {}).get("error") if isinstance(err.get("ctx"), dict) else None
+            )
+            candidate_code = (
+                str(raw_ctx_err).strip()
+                if isinstance(raw_ctx_err, ValueError)
+                else emsg.removeprefix("Value error, ").strip()
+            )
+            if candidate_code in _BUSINESS_VALUE_ERROR_HINTS:
+                matched_reason = matched_reason or candidate_code
+                extra_hints.append(_BUSINESS_VALUE_ERROR_HINTS[candidate_code])
+            if etype == "missing":
+                missing_fields.append(loc)
+            elif etype == "extra_forbidden":
+                unknown_fields.append(loc)
+            else:
+                invalid_fields.append({"field": loc, "type": etype, "message": emsg})
+        parts: list[str] = []
+        if missing_fields:
+            parts.append(f"缺少必填字段: {', '.join(missing_fields)}")
+        if unknown_fields:
+            parts.append(f"不支持的未知字段: {', '.join(unknown_fields)}")
+        if invalid_fields:
+            bad_summary = "; ".join(
+                f"{item['field']} ({item['message']})" for item in invalid_fields[:6]
+            )
+            parts.append(f"字段格式或取值错误: {bad_summary}")
+        if extra_hints:
+            parts.extend(dict.fromkeys(extra_hints))
+        detail_text = "；".join(parts) or str(exc)
+        schema_summary = _concise_tool_schema(tool_name)
+        fallback = (
+            _build_fallback_guidance(matched_reason, detail_text, tool_name)
+            if matched_reason
+            else None
+        )
+        details: dict[str, Any] = {
+            "tool_name": tool_name,
+            "missing_fields": missing_fields,
+            "unknown_fields": unknown_fields,
+            "invalid_fields": invalid_fields,
+            "schema": schema_summary,
+        }
+        if matched_reason:
+            details["reason"] = matched_reason
+        if fallback:
+            details["fallback_guidance"] = fallback
+            detail_text = f"{detail_text} 建议：{fallback}"
+        raise MCPToolError(
+            f"工具 `{tool_name}` 参数校验失败：{detail_text}。请对照 schema 字段要求修正后重试。",
+            "invalid_tool_arguments",
+            400,
+            details=details,
+        ) from exc
+    except ValueError as exc:
+        raw_code = str(exc).strip() or "invalid_tool_arguments"
+        hint = _BUSINESS_VALUE_ERROR_HINTS.get(raw_code)
+        schema_summary = _concise_tool_schema(tool_name)
+        fallback = _build_fallback_guidance(raw_code, hint or raw_code, tool_name)
+        msg = (
+            f"工具 `{tool_name}` 参数校验失败（{raw_code}）：{hint}"
+            if hint
+            else f"工具 `{tool_name}` 参数校验失败：{raw_code}。请对照 schema 字段要求修正后重试。"
+        )
+        if fallback:
+            msg = f"{msg} 建议：{fallback}"
+        details: dict[str, Any] = {
+            "tool_name": tool_name,
+            "reason": raw_code,
+            "schema": schema_summary,
+        }
+        if fallback:
+            details["fallback_guidance"] = fallback
+        raise MCPToolError(msg, "invalid_tool_arguments", 400, details=details) from exc
 
 
 async def _execute_local_datahub_tool(
@@ -722,9 +1167,28 @@ async def _execute_local_datahub_tool(
         cleaned["as_of"] = record.as_of
 
     call_id = f"mcp-{record.turn_id[:16]}-{uuid4().hex[:8]}"
-    outcome = await datahub.execute_tool(record.session_id, call_id, tool_name, cleaned)
+    _validate_business_tool_args(tool_name, cleaned, call_id=call_id)
+
+    try:
+        outcome = await datahub.execute_tool(record.session_id, call_id, tool_name, cleaned)
+    except StoreError as exc:
+        fallback = _build_fallback_guidance(exc.code, str(exc), tool_name)
+        details: dict[str, Any] = {"tool_name": tool_name}
+        msg = str(exc)
+        if exc.code == "invalid_data_query":
+            details["schema"] = _concise_tool_schema(tool_name)
+        if fallback:
+            details["fallback_guidance"] = fallback
+            if fallback not in msg:
+                msg = f"{msg}。{fallback}"
+        raise MCPToolError(msg, exc.code, exc.status, details=details) from exc
+
     if not isinstance(outcome, dict):
         outcome = {"result": outcome}
+
+    err_code = str(outcome.get("error_code") or outcome.get("failure_code") or "")
+    err_msg = str(outcome.get("error") or outcome.get("message") or "")
+    fallback_note = _build_fallback_guidance(err_code, err_msg, tool_name)
 
     dataset_id = str(outcome.get("dataset_id") or "")
     rows_preview: list[dict[str, Any]] = []
@@ -742,7 +1206,7 @@ async def _execute_local_datahub_tool(
     if not columns and rows_preview:
         columns = list(rows_preview[0].keys())
 
-    return {
+    result_payload: dict[str, Any] = {
         **outcome,
         "tool_name": tool_name,
         "title": _summarize_tool_title(tool_name, cleaned),
@@ -750,14 +1214,95 @@ async def _execute_local_datahub_tool(
         "rows": rows_preview,
         "row_count": int(outcome.get("row_count") or len(rows_preview)),
     }
+    if fallback_note and (
+        outcome.get("data_success") is False
+        or str(outcome.get("status") or "").lower() in {"failed", "error", "quiet_hours"}
+        or err_code
+    ):
+        result_payload["fallback_guidance"] = fallback_note
+    return result_payload
+
+
+def _decode_skill_file_bytes(entry: dict[str, Any]) -> bytes | None:
+    if isinstance(entry.get("content"), str):
+        return entry["content"].encode("utf-8")
+    if isinstance(entry.get("base64"), str):
+        from ..capabilities.packages import decode_file
+
+        try:
+            return decode_file(entry)
+        except (ValueError, OSError):
+            return None
+    return None
+
+
+def _collect_skill_companion_files(
+    capabilities: Any,
+    skill_id: str,
+    item: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Collect all non-SKILL.md companion files from a skill's published version (or draft fallback)."""
+    raw_files: list[Any] = []
+    if callable(getattr(capabilities, "row", None)):
+        try:
+            row = capabilities.row(skill_id)
+            if isinstance(row, dict):
+                ver = row.get("version")
+                versions = row.get("versions") if isinstance(row.get("versions"), dict) else {}
+                ver_rec = versions.get(str(ver)) if ver else None
+                if isinstance(ver_rec, dict) and isinstance(ver_rec.get("files"), list):
+                    raw_files = list(ver_rec["files"])
+                elif isinstance(row.get("draft"), dict) and isinstance(
+                    row["draft"].get("files"), list
+                ):
+                    raw_files = list(row["draft"]["files"])
+        except (StoreError, KeyError, AttributeError, ValueError):
+            raw_files = []
+    if not raw_files:
+        cur = item.get("current_version")
+        if isinstance(cur, dict) and isinstance(cur.get("files"), list):
+            raw_files = list(cur["files"])
+        elif isinstance(item.get("draft"), dict) and isinstance(item["draft"].get("files"), list):
+            raw_files = list(item["draft"]["files"])
+
+    collected: list[dict[str, Any]] = []
+    seen_paths: set[str] = set()
+    for entry in raw_files:
+        if not isinstance(entry, dict):
+            continue
+        raw_path = str(entry.get("path") or "").strip().lstrip("./")
+        if not raw_path or raw_path.lower() == "skill.md" or raw_path in seen_paths:
+            continue
+        raw_bytes = _decode_skill_file_bytes(entry)
+        size = len(raw_bytes) if raw_bytes is not None else int(entry.get("size") or 0)
+        seen_paths.add(raw_path)
+        collected.append({"path": raw_path, "size": size, "raw_bytes": raw_bytes})
+    return collected
 
 
 def _list_local_skills(research: Any, arguments: dict[str, Any]) -> dict[str, Any]:
     capabilities = getattr(research, "capabilities", None)
-    if capabilities is None or not callable(getattr(capabilities, "list", None)):
+    if capabilities is None:
         return {"total": 0, "skills": []}
-    listed = capabilities.list(kind="skill")
-    raw_items = listed.get("items") if isinstance(listed, dict) else []
+
+    raw_items: list[Any] = []
+    if (
+        callable(getattr(capabilities, "assert_consistent", None))
+        and callable(getattr(capabilities, "row", None))
+        and getattr(research, "plugins", None) is not None
+        and getattr(research, "datahub", None) is not None
+    ):
+        from ..capabilities.discovery import published_skills
+
+        try:
+            listed = published_skills(research)
+            raw_items = listed.get("items") if isinstance(listed, dict) else []
+        except (StoreError, AttributeError, ValueError):
+            raw_items = []
+    if not raw_items and callable(getattr(capabilities, "list", None)):
+        listed = capabilities.list(kind="skill")
+        raw_items = listed.get("items") if isinstance(listed, dict) else []
+
     q_low = str(arguments.get("query") or "").strip().lower()
     group_low = str(arguments.get("institute_group") or "").strip().lower()
     skills: list[dict[str, Any]] = []
@@ -766,41 +1311,392 @@ def _list_local_skills(research: Any, arguments: dict[str, Any]) -> dict[str, An
             continue
         if item.get("enabled") is False:
             continue
+        if item.get("catalog_visibility") == "internal":
+            continue
         grp = str(item.get("institute_group") or "")
         if group_low and grp.lower() != group_low:
             continue
         hay = f"{item.get('id', '')} {item.get('name', '')} {item.get('description', '')}".lower()
         if q_low and q_low not in hay:
             continue
+        sid = str(item["id"])
+        sname = str(item.get("name") or sid)
         skills.append(
             {
-                "id": str(item["id"]),
-                "name": str(item.get("name") or item["id"]),
+                "id": sid,
+                "skill_id": sid,
+                "name": sname,
+                "skill_name": sname,
                 "description": str(item.get("description") or ""),
                 "institute_group": grp,
+                "version": item.get("version"),
             }
         )
     return {"total": len(skills), "skills": skills}
 
 
-def _get_local_skill_guide(research: Any, arguments: dict[str, Any]) -> dict[str, Any]:
-    skill_id = str(arguments.get("skill_id") or "").strip()
-    if not skill_id:
-        raise ValueError("invalid_skill_id")
+def _resolve_local_skill_item(research: Any, skill_id: str) -> dict[str, Any]:
     capabilities = getattr(research, "capabilities", None)
-    if capabilities is None or not callable(getattr(capabilities, "detail", None)):
+    if capabilities is None:
+        raise StoreError("技能目录未就绪", "skill_not_found", 404)
+    if (
+        callable(getattr(capabilities, "assert_consistent", None))
+        and callable(getattr(capabilities, "row", None))
+        and getattr(research, "plugins", None) is not None
+        and getattr(research, "datahub", None) is not None
+    ):
+        from ..capabilities.discovery import published_skills
+
+        try:
+            return published_skills(research, skill_id, include_references=False)
+        except StoreError:
+            raise
+        except (AttributeError, ValueError):
+            pass
+    if not callable(getattr(capabilities, "detail", None)):
         raise StoreError("技能目录未就绪", "skill_not_found", 404)
     item = capabilities.detail(skill_id)
-    if not isinstance(item, dict):
-        raise StoreError("技能不存在", "skill_not_found", 404)
+    if not isinstance(item, dict) or item.get("enabled") is False:
+        raise StoreError("技能不存在或已停用", "skill_not_found", 404)
+    if item.get("catalog_visibility") == "internal":
+        raise StoreError("技能未公开", "skill_not_found", 404)
+    return item
+
+
+def _get_local_skill_guide(research: Any, arguments: dict[str, Any]) -> dict[str, Any]:
+    skill_id = str(arguments.get("skill_id") or "").strip()
+    if not skill_id or not _SKILL_ID_RE.fullmatch(skill_id):
+        raise MCPToolError("skill_id 格式无效", "invalid_skill_id", 422)
+    include_references = bool(arguments.get("include_references", False))
+    item = _resolve_local_skill_item(research, skill_id)
     current_ver = (
         item.get("current_version") if isinstance(item.get("current_version"), dict) else {}
     )
+    draft_ver = item.get("draft") if isinstance(item.get("draft"), dict) else {}
+    instructions = str(current_ver.get("instructions") or draft_ver.get("instructions") or "")
+    companion_files = _collect_skill_companion_files(
+        getattr(research, "capabilities", None),
+        skill_id,
+        item,
+    )
+    references: list[dict[str, Any]] = []
+    assets: list[dict[str, Any]] = []
+    for fobj in companion_files:
+        fpath = fobj["path"]
+        fsize = fobj["size"]
+        assets.append({"path": fpath, "size": fsize})
+        if fpath.startswith("references/"):
+            ref_entry: dict[str, Any] = {"path": fpath, "size": fsize}
+            if include_references and isinstance(fobj["raw_bytes"], bytes):
+                try:
+                    ref_entry["content"] = fobj["raw_bytes"].decode("utf-8")
+                except UnicodeDecodeError:
+                    ref_entry["binary"] = True
+            references.append(ref_entry)
+
+    skill_name = str(item.get("name") or skill_id)
     return {
         "id": skill_id,
-        "name": str(item.get("name") or skill_id),
+        "skill_id": skill_id,
+        "name": skill_name,
+        "skill_name": skill_name,
+        "version": item.get("version"),
         "description": str(item.get("description") or ""),
-        "instructions": str(current_ver.get("instructions") or ""),
+        "instructions": instructions,
+        "references": references,
+        "assets": assets,
+    }
+
+
+def _read_local_skill_asset(research: Any, arguments: dict[str, Any]) -> dict[str, Any]:
+    skill_id = str(arguments.get("skill_id") or "").strip()
+    if not skill_id or not _SKILL_ID_RE.fullmatch(skill_id):
+        raise MCPToolError("skill_id 格式无效", "invalid_skill_id", 422)
+    asset_path = validate_skill_asset_path(arguments.get("asset_path"))
+    raw_max = arguments.get("max_chars", 24000)
+    if isinstance(raw_max, bool) or not isinstance(raw_max, int):
+        raise MCPToolError("max_chars 必须是整数", "invalid_max_chars", 422)
+    max_chars = max(256, min(64000, raw_max))
+
+    item = _resolve_local_skill_item(research, skill_id)
+    companion_files = _collect_skill_companion_files(
+        getattr(research, "capabilities", None),
+        skill_id,
+        item,
+    )
+    matched = next((fobj for fobj in companion_files if fobj["path"] == asset_path), None)
+    if matched is None:
+        raise MCPToolError(
+            f"技能 `{skill_id}` 不存在配套文件 `{asset_path}`，请先调用 get_skill_guide 查看 assets 列表。",
+            "skill_asset_not_found",
+            404,
+            details={"skill_id": skill_id, "asset_path": asset_path},
+        )
+    raw_bytes = matched.get("raw_bytes")
+    if not isinstance(raw_bytes, bytes):
+        raise MCPToolError("技能配套文件无法解码", "skill_asset_unreadable", 422)
+    try:
+        full_text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise MCPToolError(
+            f"技能配套文件 `{asset_path}` 为二进制文件（{len(raw_bytes)} 字节），不支持文本直读。",
+            "skill_asset_binary",
+            422,
+        ) from exc
+    truncated = len(full_text) > max_chars
+    skill_name = str(item.get("name") or skill_id)
+    return {
+        "skill_id": skill_id,
+        "skill_name": skill_name,
+        "asset_path": asset_path,
+        "size": len(raw_bytes),
+        "total_chars": len(full_text),
+        "truncated": truncated,
+        "content": full_text[:max_chars],
+    }
+
+
+def _extract_bounded_text_from_bytes(
+    raw: bytes,
+    filename: str,
+    max_chars: int,
+) -> tuple[str, bool]:
+    """Decode bounded UTF-8 text from document bytes (supporting .docx XML cleanly)."""
+    bounded = max(256, min(64000, int(max_chars)))
+    ext = Path(filename).suffix.lower()
+    text = ""
+    if ext == ".docx":
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                xml_bytes = zf.read("word/document.xml")
+            root = ET.fromstring(xml_bytes)
+            paragraphs: list[str] = []
+            for p_elem in root.iter():
+                if p_elem.tag.endswith("}p") or p_elem.tag == "p":
+                    runs = [
+                        t.text
+                        for t in p_elem.iter()
+                        if (t.tag.endswith("}t") or t.tag == "t") and t.text
+                    ]
+                    if runs:
+                        paragraphs.append("".join(runs))
+            text = "\n".join(paragraphs).strip()
+        except (zipfile.BadZipFile, KeyError, ET.ParseError, OSError):
+            text = ""
+    elif ext == ".pdf":
+        try:
+            from pypdf import PdfReader
+
+            reader = PdfReader(io.BytesIO(raw))
+            pages = [(page.extract_text() or "").strip() for page in reader.pages[:40]]
+            text = "\n\n".join(p for p in pages if p).strip()
+        except Exception:  # noqa: BLE001 - optional PDF parser fallback
+            text = ""
+        if not text:
+            text = (
+                f"[PDF 二进制文档 `{filename}`，共 {len(raw)} 字节；"
+                "未能直接抽取纯文本，建议在工作台下载或引用后查看。]"
+            )
+    if not text:
+        try:
+            decoded = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            decoded = raw.decode("utf-8", errors="replace")
+        # Guard against returning garbled binary content (e.g. xlsx/pptx/images)
+        sample = decoded[:2048]
+        non_printable = sum(
+            1 for ch in sample if ch == "\ufffd" or (ord(ch) < 32 and ch not in "\n\r\t")
+        )
+        if sample and (non_printable / len(sample)) > 0.15:
+            text = (
+                f"[二进制文档 `{filename}`，共 {len(raw)} 字节；"
+                "不支持直接纯文本展开，请参考其摘要元数据或在工作台查看原文。]"
+            )
+        else:
+            text = decoded.replace("\x00", "")
+    truncated = len(text) > bounded
+    return text[:bounded], truncated
+
+
+def _knowledge_is_configured(research: Any) -> bool:
+    knowledge = getattr(research, "knowledge", None)
+    if knowledge is None:
+        return False
+    store = getattr(knowledge, "store", None)
+    if store is not None and callable(getattr(store, "binding", None)):
+        try:
+            if store.binding():
+                return True
+        except (StoreError, OSError, ValueError):
+            pass
+    return callable(getattr(knowledge, "_authorized", None))
+
+
+async def _search_local_knowledge(research: Any, arguments: dict[str, Any]) -> dict[str, Any]:
+    query = str(arguments.get("query") or "").strip()
+    raw_lim = arguments.get("limit", 10)
+    if isinstance(raw_lim, bool) or not isinstance(raw_lim, int):
+        raise MCPToolError("limit 必须是整数", "invalid_limit", 422)
+    lim = max(1, min(50, raw_lim))
+
+    knowledge = getattr(research, "knowledge", None)
+    if knowledge is None:
+        return {
+            "available": False,
+            "status": "unconfigured",
+            "message": "知识库服务未配置（WeKnora/本地同步未启用），请改用 DataHub、内部研报库或联网搜索。",
+            "total": 0,
+            "items": [],
+        }
+
+    picker = FinGPTLibraryPicker(research_service=research)
+    result = await picker.search_knowledge(query, limit=lim)
+    items = [x for x in (result.get("items") or []) if isinstance(x, dict)]
+    if not items:
+        store = getattr(knowledge, "store", None)
+        binding = None
+        if store is not None and callable(getattr(store, "binding", None)):
+            try:
+                binding = store.binding()
+            except (StoreError, OSError, ValueError):
+                binding = None
+        if binding is None and not _knowledge_is_configured(research):
+            return {
+                "available": False,
+                "status": "unconfigured",
+                "message": "知识库当前未绑定或不可用，请改用 DataHub、内部研报库或联网搜索。",
+                "total": 0,
+                "items": [],
+            }
+        # Distinguish unbound knowledge store (binding is None) from empty query hits
+        if store is not None and callable(getattr(store, "binding", None)) and not binding:
+            return {
+                "available": False,
+                "status": "unconfigured",
+                "message": "知识库当前未绑定（WeKnora 未配置），请改用 DataHub、内部研报库或联网搜索。",
+                "total": 0,
+                "items": [],
+            }
+    return {
+        "available": True,
+        "status": "ok",
+        "total": len(items),
+        "items": items,
+    }
+
+
+async def _read_local_knowledge_doc(research: Any, arguments: dict[str, Any]) -> dict[str, Any]:
+    doc_id = str(arguments.get("doc_id") or "").strip()
+    if not doc_id or _CONTROL_CHAR_RE.search(doc_id):
+        raise MCPToolError("doc_id 不能为空或包含控制字符", "invalid_doc_id", 422)
+    version = arguments.get("version")
+    raw_max = arguments.get("max_chars", 16000)
+    if isinstance(raw_max, bool) or not isinstance(raw_max, int):
+        raise MCPToolError("max_chars 必须是整数", "invalid_max_chars", 422)
+    max_chars = max(256, min(64000, raw_max))
+
+    if getattr(research, "knowledge", None) is None:
+        return {
+            "available": False,
+            "status": "unconfigured",
+            "doc_id": doc_id,
+            "message": "知识库服务未配置，无法读取文档。",
+            "content": "",
+        }
+
+    picker = FinGPTLibraryPicker(research_service=research)
+    try:
+        raw, desired_name, doc_title, resolved_version = await picker._read_knowledge_source(
+            source_id=doc_id,
+            version=str(version).strip() if isinstance(version, str) and version.strip() else None,
+        )
+    except HarnessRuntimeError as exc:
+        if exc.code == "knowledge_access_denied":
+            return {
+                "available": False,
+                "status": "unconfigured",
+                "doc_id": doc_id,
+                "message": str(exc),
+                "content": "",
+            }
+        raise MCPToolError(str(exc), exc.code, exc.status) from exc
+
+    content, truncated = _extract_bounded_text_from_bytes(raw, desired_name, max_chars)
+    return {
+        "available": True,
+        "status": "ok",
+        "doc_id": doc_id,
+        "title": doc_title,
+        "filename": desired_name,
+        "version": resolved_version,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "total_chars": len(content),
+        "truncated": truncated,
+        "content": content,
+    }
+
+
+def _search_local_report_library(research: Any, arguments: dict[str, Any]) -> dict[str, Any]:
+    query = str(arguments.get("query") or "").strip()
+    raw_lim = arguments.get("limit", 10)
+    if isinstance(raw_lim, bool) or not isinstance(raw_lim, int):
+        raise MCPToolError("limit 必须是整数", "invalid_limit", 422)
+    lim = max(1, min(50, raw_lim))
+
+    picker = FinGPTLibraryPicker(research_service=research)
+    result = picker.search_reports(query, limit=lim)
+    items = [x for x in (result.get("items") or []) if isinstance(x, dict)]
+    return {
+        "available": True,
+        "status": "ok",
+        "total": len(items),
+        "items": items,
+    }
+
+
+def _read_local_report_artifact(research: Any, arguments: dict[str, Any]) -> dict[str, Any]:
+    run_id = str(arguments.get("run_id") or "").strip()
+    if not run_id or _CONTROL_CHAR_RE.search(run_id) or "/" in run_id or "\\" in run_id:
+        raise MCPToolError("run_id 格式无效", "invalid_run_id", 422)
+    filename = arguments.get("filename")
+    clean_file = ""
+    if filename is not None:
+        if not isinstance(filename, str):
+            raise MCPToolError("filename 必须是字符串", "invalid_filename", 422)
+        clean_file = filename.strip()
+        if clean_file and (
+            ".." in clean_file
+            or "/" in clean_file
+            or "\\" in clean_file
+            or _CONTROL_CHAR_RE.search(clean_file)
+        ):
+            raise MCPToolError("filename 包含非法路径字符", "invalid_filename", 422)
+    raw_max = arguments.get("max_chars", 16000)
+    if isinstance(raw_max, bool) or not isinstance(raw_max, int):
+        raise MCPToolError("max_chars 必须是整数", "invalid_max_chars", 422)
+    max_chars = max(256, min(64000, raw_max))
+
+    picker = FinGPTLibraryPicker(research_service=research)
+    source_id = f"{run_id}::{clean_file}" if clean_file else run_id
+    try:
+        raw, desired_name, resolved_title, resolved_version = picker._read_report_source(
+            source_id=source_id,
+        )
+    except HarnessRuntimeError as exc:
+        raise MCPToolError(str(exc), exc.code, exc.status) from exc
+
+    content, truncated = _extract_bounded_text_from_bytes(raw, desired_name, max_chars)
+    return {
+        "available": True,
+        "status": "ok",
+        "run_id": run_id,
+        "title": resolved_title,
+        "filename": desired_name,
+        "version": resolved_version,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "total_chars": len(content),
+        "truncated": truncated,
+        "content": content,
     }
 
 
@@ -851,12 +1747,22 @@ async def _dispatch_local_tool_call(
         inner_name = arguments.get("tool_name")
         inner_args = arguments.get("arguments")
         if not isinstance(inner_name, str) or inner_name not in TASKS:
-            raise StoreError("未知业务数据工具", "unknown_business_tool", 404)
+            raise MCPToolError(
+                f"未知业务数据工具 `{inner_name}`。请改用 tools/list 中直接注册的命名工具，或先调用 rwb_datahub_browse_domains 浏览工具名。",
+                "unknown_business_tool",
+                404,
+            )
         if inner_args is not None and not isinstance(inner_args, dict):
-            raise ValueError("invalid_tool_arguments")
+            raise MCPToolError(
+                "arguments 必须是 JSON 对象（dict）",
+                "invalid_tool_arguments",
+                400,
+                details={"tool_name": inner_name, "schema": _concise_tool_schema(inner_name)},
+            )
         effective_name = inner_name
         effective_args = dict(inner_args or {})
         payload = await _execute_local_datahub_tool(research, record, inner_name, effective_args)
+        payload["inner_tool_name"] = inner_name
 
     elif tool_name == "rwb_datahub_status":
         query_id = arguments.get("query_id")
@@ -894,6 +1800,21 @@ async def _dispatch_local_tool_call(
     elif tool_name == "get_skill_guide":
         return _get_local_skill_guide(research, arguments)
 
+    elif tool_name == "read_skill_asset":
+        return _read_local_skill_asset(research, arguments)
+
+    elif tool_name == "search_knowledge":
+        payload = await _search_local_knowledge(research, arguments)
+
+    elif tool_name == "read_knowledge_doc":
+        payload = await _read_local_knowledge_doc(research, arguments)
+
+    elif tool_name == "search_report_library":
+        payload = await asyncio.to_thread(_search_local_report_library, research, arguments)
+
+    elif tool_name == "read_report_artifact":
+        payload = await asyncio.to_thread(_read_local_report_artifact, research, arguments)
+
     elif tool_name in _load_pit_facade().PIT_TOOLS:
         pit_facade = _load_pit_facade()
         pit_facade.validate_arguments(tool_name, arguments)
@@ -919,7 +1840,14 @@ async def _dispatch_local_tool_call(
         if orchestrator is not None
         else None
     )
-    if tool_name in _DATA_RECORDING_TOOLS and callable(recorder):
+    should_record = tool_name in _DATA_RECORDING_TOOLS and not _is_error_tool_result(
+        payload, payload
+    )
+    if should_record and is_document_library_tool(effective_name):
+        has_doc_hit = bool(payload.get("items")) or bool(str(payload.get("content") or "").strip())
+        should_record = has_doc_hit
+
+    if should_record and callable(recorder):
         try:
             recorder(
                 record.session_id,
@@ -991,8 +1919,11 @@ def create_local_mcp_harness_router(
                     "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": {"name": "research-workbench-harness", "version": "1.0.0"},
                     "instructions": (
-                        "Research Workbench Local Harness MCP: DataHub financial data tools "
-                        "(8 domains), 8 PIT empirical tools, and read-only Research Skills."
+                        "Research Workbench Local Harness MCP: call the 48 direct named DataHub "
+                        "financial tools (prefer direct tools over rwb_datahub_execute_tool), "
+                        "8 PIT empirical tools, read-only Knowledge/Report library tools "
+                        "(search_knowledge, read_knowledge_doc, search_report_library, read_report_artifact), "
+                        "and Research Skills (list_skills, get_skill_guide, read_skill_asset)."
                     ),
                 },
             )
@@ -1030,9 +1961,13 @@ def create_local_mcp_harness_router(
                 )
             except (StoreError, ValueError, ValidationError) as exc:
                 code = exc.code if isinstance(exc, StoreError) else "invalid_tool_arguments"
-                msg_text = str(exc) if isinstance(exc, StoreError) else code
+                msg_text = str(exc) if isinstance(exc, StoreError) else str(exc) or code
+                extra_details = exc.details if isinstance(exc, MCPToolError) else {}
                 log.warning("local_mcp_harness_tool_failed", tool=tool_name, code=code)
-                err_payload = {"error": {"code": code, "message": msg_text}}
+                err_obj: dict[str, Any] = {"code": code, "message": msg_text}
+                if extra_details:
+                    err_obj.update(extra_details)
+                err_payload = {"error": err_obj}
                 return _rpc_result(
                     req_id,
                     {

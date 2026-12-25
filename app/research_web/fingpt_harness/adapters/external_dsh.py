@@ -21,6 +21,7 @@ from .base import (
     AdapterContext,
     HarnessAdapter,
     build_child_env,
+    make_cli_error_event,
     parse_json_line,
     read_stderr_tail,
     resolve_binary,
@@ -103,7 +104,7 @@ class ExternalDSHAdapter(HarnessAdapter):
         binary = resolve_binary(ctx.command or "dsh", fallback_executable=ctx.executable_path)
         if not binary:
             raise HarnessRuntimeError(
-                "未检测到 DeepSeek Harness (dsh) CLI 或自定义 HTTP 端点，请在设置中检查安装或配置",
+                "未检测到 DeepSeek Harness CLI 或自定义 HTTP 端点，请在设置中检查安装或配置",
                 "harness_unconfigured",
                 503,
             )
@@ -317,6 +318,12 @@ class ExternalDSHAdapter(HarnessAdapter):
                 events.append(AdapterEvent("answer_delta", {"text": text}))
             return events
 
+        if etype in {"narration", "commentary", "assistant/narration", "progress"}:
+            text = str(data.get("text") or data.get("content") or "")
+            if text.strip():
+                events.append(AdapterEvent("narration", {"text": text}))
+            return events
+
         if etype in {"source", "web_search", "citation"}:
             url = sanitize_url(data.get("url") or data.get("href"))
             events.append(
@@ -332,7 +339,7 @@ class ExternalDSHAdapter(HarnessAdapter):
                             )
                         ),
                         "title": str(data.get("title") or data.get("dataset_id") or url or "来源"),
-                        "provider": str(data.get("provider") or "DeepSeek Harness (dsh)"),
+                        "provider": str(data.get("provider") or "DeepSeek Harness"),
                         "dataset_id": data.get("dataset_id"),
                         "as_of": data.get("as_of"),
                         "url": url,
@@ -346,6 +353,8 @@ class ExternalDSHAdapter(HarnessAdapter):
             return events
 
         if etype in {"assistant/message", "final", "result", "turn/end", "done"}:
+            phase = str(data.get("phase") or payload.get("phase") or "").strip().lower()
+            is_narration = phase in {"commentary", "narration", "preamble", "progress"}
             msg_obj = data.get("message") if isinstance(data.get("message"), dict) else None
             if msg_obj is not None and msg_obj.get("usage") and not usage:
                 msg_usage_ev = usage_event_if_present(msg_obj.get("usage"))
@@ -354,13 +363,17 @@ class ExternalDSHAdapter(HarnessAdapter):
             if msg_obj is not None and isinstance(msg_obj.get("content"), list):
                 reasoning_parts: list[str] = []
                 text_parts: list[str] = []
+                has_tool_use = False
                 for block in msg_obj["content"]:
                     if not isinstance(block, dict):
                         continue
-                    if block.get("type") == "reasoning" and isinstance(block.get("text"), str):
+                    btype = str(block.get("type") or "")
+                    if btype == "reasoning" and isinstance(block.get("text"), str):
                         reasoning_parts.append(block["text"])
-                    elif block.get("type") == "text" and isinstance(block.get("text"), str):
+                    elif btype == "text" and isinstance(block.get("text"), str):
                         text_parts.append(block["text"])
+                    elif btype in {"tool_use", "tool_call", "tool-call"}:
+                        has_tool_use = True
                 if reasoning_parts:
                     events.append(
                         AdapterEvent(
@@ -374,16 +387,23 @@ class ExternalDSHAdapter(HarnessAdapter):
                         )
                     )
                 if text_parts:
-                    events.append(AdapterEvent("answer_final", {"text": "\n".join(text_parts)}))
+                    events.append(
+                        AdapterEvent(
+                            "narration" if (is_narration or has_tool_use) else "answer_final",
+                            {"text": "\n".join(text_parts)},
+                        )
+                    )
                 return events
             text = str(data.get("text") or data.get("result") or data.get("content") or "")
             if text:
-                events.append(AdapterEvent("answer_final", {"text": text}))
+                events.append(
+                    AdapterEvent("narration" if is_narration else "answer_final", {"text": text})
+                )
             return events
 
         if etype == "error":
-            msg = str(data.get("message") or data.get("error") or "DeepSeek Harness (dsh) 执行失败")
-            events.append(AdapterEvent("error", {"message": msg[:1000]}))
+            msg = str(data.get("message") or data.get("error") or "")
+            events.append(make_cli_error_event(msg, harness_name="DeepSeek Harness"))
         return events
 
     async def _stream_http(self, ctx: AdapterContext) -> AsyncIterator[AdapterEvent]:
@@ -424,11 +444,9 @@ class ExternalDSHAdapter(HarnessAdapter):
             ):
                 if resp.status_code >= 400:
                     text = (await resp.aread()).decode("utf-8", errors="replace")[:500]
-                    yield AdapterEvent(
-                        "error",
-                        {
-                            "message": f"DeepSeek Harness HTTP {resp.status_code}：{text or '请求失败'}"
-                        },
+                    yield make_cli_error_event(
+                        f"HTTP {resp.status_code}: {text or '请求失败'}",
+                        harness_name=ctx.harness_name or "DeepSeek Harness",
                     )
                     return
 
@@ -469,8 +487,9 @@ class ExternalDSHAdapter(HarnessAdapter):
                             yield ev
         except httpx.HTTPError as exc:
             log.warning("fingpt_external_dsh_http_error", error_type=type(exc).__name__)
-            yield AdapterEvent(
-                "error", {"message": f"DeepSeek Harness 连接失败：{type(exc).__name__}"}
+            yield make_cli_error_event(
+                f"network error: {type(exc).__name__}",
+                harness_name=ctx.harness_name or "DeepSeek Harness",
             )
 
     async def _stream_cli(self, ctx: AdapterContext) -> AsyncIterator[AdapterEvent]:
@@ -524,9 +543,10 @@ class ExternalDSHAdapter(HarnessAdapter):
             if rc != 0:
                 stderr_tail = await read_stderr_tail(proc)
                 log.warning("fingpt_external_dsh_cli_nonzero", returncode=rc)
-                yield AdapterEvent(
-                    "error",
-                    {"message": stderr_tail or f"DeepSeek Harness (dsh) CLI 退出码 {rc}"},
+                yield make_cli_error_event(
+                    stderr_tail,
+                    harness_name=ctx.harness_name or "DeepSeek Harness",
+                    returncode=rc,
                 )
         finally:
             await terminate_process_group(proc, grace_seconds=ctx.stop_grace_seconds)

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "报告模块 Phase 1-3（双页导航与 1 跳文档工作室、跨模块只读素材汇稿与 R29 落稿、原生 Microsoft Office Add-in 与 A4 修订阅读器、三路定期刷新、零 LLM 规则核验、R29/R34 更正中心、真渠道 dry_run 推送与 Logic OS 观点回流），并与 origin/master（202d39473）交付版本核验/FinGPT 汇稿/历史证据与项目准入复核/ROE 回放对齐。",
-  "reason": "仅扩展既有研报工作空间前端与后端 API（零新增 npm/Python 依赖、零改动公开安装入口 ./setup-web.sh 与 setup-web.cmd），用户可见说明已同步至 docs/research-web-ui.md 与 API 图谱，README 无需改动。"
+  "summary": "复核 FinGPT V2-M1/V2-M2（MCP 精确校验与知识库/研报库/Skill 只读工具扩展、T3 交错式工作时间线、无重复会话检查器、`$`/`/` 向上补全、划词局部追问、SVG 交互活图与 Pillow 导出保底、AlphaEngine 钻取阅读与断点续跑），沿用既有安装入口、单进程 Web 启动方式与依赖锁文件，并与最新 origin/master（dd7b1d452）报告 Phase 1-3 对齐。",
+  "reason": "未新增 Python/Node 外部依赖或更改公开安装脚本、启动命令与顶层目录布局；新增 3 条内部受控外置 Harness 路由与 5 项只读 MCP 工具已同步更新问答说明、前端文档、MCP 说明、接口清单与文档中心，README 无需改动。"
 }

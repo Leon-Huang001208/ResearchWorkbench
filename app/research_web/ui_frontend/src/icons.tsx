@@ -596,8 +596,20 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
       <path d="m21 15.5-5-5L6 20" />
     </>
   ),
+  bookOpen: (
+    <>
+      <path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H10a2.5 2.5 0 0 1 2 1 2.5 2.5 0 0 1 2-1h5.5A2.5 2.5 0 0 1 22 5.5V19a1.5 1.5 0 0 1-1.5 1.5H14a2.5 2.5 0 0 0-2 1 2.5 2.5 0 0 0-2-1H3.5A1.5 1.5 0 0 1 2 19V5.5Z" />
+      <path d="M12 4v17.5" />
+    </>
+  ),
   zap: <path d="M13 2.5 4.5 13.5h6.5L10 21.5l9.5-11h-6.5L13 2.5Z" />,
 };
+
+export function cleanHarnessDisplayName(name?: string | null): string {
+  const raw = String(name || '').trim();
+  if (!raw) return '';
+  return raw.replace(/\s*\((?:agy|dsh)\)\s*$/i, '').trim();
+}
 
 export function hasShellIcon(name: string): boolean {
   return Object.hasOwn(ICON_ELEMENTS, name);

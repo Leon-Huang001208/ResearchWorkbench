@@ -126,7 +126,7 @@ def test_builtin_catalog_first_class_and_workbuddy_exclusion(tmp_path: Path) -> 
     assert by_id["builtin-codex"]["adapter_type"] == "codex"
     assert by_id["builtin-claude"]["adapter_type"] == "claude_code"
     assert by_id["builtin-agy"]["adapter_type"] == "antigravity"
-    assert by_id["builtin-external-dsh"]["name"] == "DeepSeek Harness (dsh)"
+    assert by_id["builtin-external-dsh"]["name"] == "DeepSeek Harness"
     assert by_id["builtin-external-dsh"]["command"] == "dsh"
     assert by_id["builtin-external-dsh"]["args"] == ["--profile", "headless", "--json", "-"]
     assert by_id["builtin-external-dsh"]["adapter_type"] == "external_dsh"
@@ -481,7 +481,7 @@ def test_external_dsh_cli_http_and_ws_configuration_and_probe(
     # Absent `dsh` binary with no endpoint_url -> status="not_installed"
     initial = client.get("/api/research/harnesses/builtin-external-dsh")
     assert initial.status_code == 200
-    assert initial.json()["name"] == "DeepSeek Harness (dsh)"
+    assert initial.json()["name"] == "DeepSeek Harness"
     assert initial.json()["status"] == "not_installed"
     assert initial.json()["available"] is False
     assert initial.json()["is_managed_builtin_dsh"] is False

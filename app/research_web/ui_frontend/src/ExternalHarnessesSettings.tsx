@@ -11,7 +11,7 @@ import {
   ToggleSwitch,
   notifyToast,
 } from './components';
-import { ProviderIcon, ShellIcon } from './icons';
+import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from './icons';
 
 export interface ExternalHarnessProbe {
   harness_id?: string;
@@ -783,7 +783,7 @@ export function ExternalHarnessesSettings({
           <span className="rwb-hm-provider-top">
             <ProviderIcon id={item.id} kind={item.kind} size={16} className="rwb-hm-provider-icon" />
             <span className="rwb-hm-provider-name">
-              {item.name}
+              {cleanHarnessDisplayName(item.name)}
             </span>
           </span>
           <span className="rwb-hm-provider-meta">
@@ -796,7 +796,7 @@ export function ExternalHarnessesSettings({
         <div className="rwb-hm-provider-toggle">
           <ToggleSwitch
             label=""
-            aria-label={`启用 ${item.name}`}
+            aria-label={`启用 ${cleanHarnessDisplayName(item.name)}`}
             checked={isEnabled}
             onChange={(e) => void handleToggleProvider(item, e.target.checked)}
           />
@@ -894,7 +894,7 @@ export function ExternalHarnessesSettings({
                   <div className="rwb-hm-detail-title-col">
                     <div className="rwb-action-row">
                       <ProviderIcon id={selectedItem.id} kind={selectedItem.kind} size={18} className="rwb-hm-detail-icon" />
-                      <strong className="rwb-hm-detail-name">{selectedItem.name}</strong>
+                      <strong className="rwb-hm-detail-name">{cleanHarnessDisplayName(selectedItem.name)}</strong>
                       <Badge
                         size="sm"
                         tone={selectedStatus.tone}

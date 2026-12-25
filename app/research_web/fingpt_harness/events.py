@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import copy
 import json
 import os
@@ -347,14 +348,560 @@ def _source_citation_index(src: dict[str, Any], fallback_index: int) -> int:
     return fallback_index
 
 
+META_DISCOVERY_TOOL_NAMES = frozenset(
+    {
+        "rwb_datahub_browse_domains",
+        "rwb_datahub_describe_tool",
+        "rwb_datahub_catalog",
+        "list_mcp_resources",
+        "list_mcp_resource_templates",
+        "read_mcp_resource",
+        "list_skills",
+        "get_skill_guide",
+        "read_skill_asset",
+        "tool_search",
+    }
+)
+
+_FRIENDLY_TOOL_LABELS: dict[str, str] = {
+    "get_consensus_estimates": "一致预期",
+    "search_research_reports": "研报检索",
+    "read_research_report": "研报正文",
+    "get_stock_quote": "个股行情",
+    "get_stock_kline": "个股 K 线",
+    "get_stock_financials": "财务报表",
+    "get_stock_valuation": "个股估值",
+    "get_stock_profile": "公司概况",
+    "search_assets": "标的检索",
+    "get_intel_feed": "情报流",
+    "get_economic_calendar": "财经日历",
+    "search_knowledge": "知识库检索",
+    "read_knowledge_doc": "知识库文档",
+    "search_report_library": "研报库检索",
+    "read_report_artifact": "研报库读取",
+    "web_search": "联网搜索",
+}
+
+_ERROR_CODE_ZH: dict[str, str] = {
+    "quiet_hours": "数据源处于静默时段",
+    "invalid_date_range": "时间范围超出数据源口径",
+    "invalid_data_query": "参数校验未通过",
+    "invalid_tool_arguments": "工具参数不完整或无效",
+    "tool_not_found": "工具不存在",
+    "datahub_unavailable": "DataHub 暂不可用",
+    "provider_unavailable": "外部数据源暂不可用",
+    "provider_timeout": "数据源响应超时",
+    "rate_limited": "触发数据源限流",
+    "knowledge_not_configured": "知识库尚未配置",
+    "knowledge_unauthorized": "知识库未授权",
+}
+
+_HARNESS_LABEL_CLEANUP: dict[str, str] = {
+    "antigravity (agy)": "Antigravity",
+    "deepseek harness (dsh)": "DeepSeek Harness",
+}
+
+
+def normalize_harness_display_name(name: Any) -> str:
+    """Remove legacy '(agy)' / '(dsh)' parenthetical abbreviations from unmodified default labels."""
+    text = str(name or "").strip()
+    if not text:
+        return ""
+    mapped = _HARNESS_LABEL_CLEANUP.get(text.lower())
+    if mapped is not None:
+        return mapped
+    return text
+
+
+def strip_mcp_tool_prefix(tool_name: Any) -> str:
+    raw = str(tool_name or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith("mcp__"):
+        parts = raw.split("__", 2)
+        if len(parts) == 3 and parts[2]:
+            return parts[2]
+    for prefix in ("rwb-datahub:", "rwb_datahub:", "rwb-datahub/", "rwb_datahub/"):
+        if raw.startswith(prefix):
+            return raw[len(prefix) :]
+    return raw
+
+
+def is_meta_discovery_tool(tool_name: Any) -> bool:
+    base = strip_mcp_tool_prefix(tool_name).lower()
+    if not base:
+        return False
+    return base in META_DISCOVERY_TOOL_NAMES
+
+
+def unwrap_tool_call(tool_name: Any, arguments: Any = None) -> tuple[str, Any]:
+    """Unwrap MCP prefix and `rwb_datahub_execute_tool` wrapper to expose the real inner tool & args."""
+    base = strip_mcp_tool_prefix(tool_name)
+    args = arguments
+    if isinstance(args, str):
+        stripped = args.strip()
+        if stripped.startswith("{") and stripped.endswith("}"):
+            try:
+                parsed = json.loads(stripped)
+                if isinstance(parsed, dict):
+                    args = parsed
+            except ValueError:
+                pass
+    if base == "rwb_datahub_execute_tool" and isinstance(args, dict):
+        inner = args.get("tool_name") or args.get("task") or args.get("name")
+        if isinstance(inner, str) and inner.strip():
+            inner_name = strip_mcp_tool_prefix(inner)
+            inner_args = args.get("arguments") or args.get("params") or args.get("payload")
+            if isinstance(inner_args, dict):
+                return inner_name, inner_args
+            return inner_name, args
+    return base or str(tool_name or "tool"), args
+
+
+def format_tool_summary(
+    tool_name: str,
+    arguments: Any = None,
+    *,
+    skill_name: str | None = None,
+    skill_id: str | None = None,
+) -> str:
+    """Build a crisp single-line summary like `search_assets · 中际旭创` or `调用技能 · 赛思·克拉曼视角`."""
+    if skill_name or skill_id:
+        label = str(skill_name or skill_id).strip()
+        if skill_id and skill_name and skill_id != skill_name:
+            return f"调用技能 · {label}"
+        return f"调用技能 · {label}"
+    inner_name, inner_args = unwrap_tool_call(tool_name, arguments)
+    hint = ""
+    if isinstance(inner_args, dict):
+        for key in (
+            "symbol",
+            "symbols",
+            "query",
+            "q",
+            "keyword",
+            "asset",
+            "code",
+            "index",
+            "feed",
+            "scope",
+            "skill_id",
+            "path",
+            "file_path",
+            "rel_path",
+            "command",
+            "cmd",
+            "url",
+        ):
+            val = inner_args.get(key)
+            if isinstance(val, list) and val:
+                hint = ", ".join(str(x) for x in val[:3])
+                break
+            if isinstance(val, str) and val.strip():
+                hint = val.strip()
+                break
+    if hint:
+        return f"{inner_name} · {hint[:64]}"
+    return inner_name
+
+
+def extract_skill_identity(
+    tool_name: Any,
+    arguments: Any = None,
+    result: Any = None,
+) -> tuple[str | None, str | None]:
+    """Extract (skill_id, skill_name) from skill tool invocations or results."""
+    inner_name, inner_args = unwrap_tool_call(tool_name, arguments)
+    if inner_name not in {"get_skill_guide", "read_skill_asset"}:
+        return None, None
+    sid: str | None = None
+    sname: str | None = None
+    if isinstance(inner_args, dict):
+        for k in ("skill_id", "capability_id", "id", "name"):
+            v = inner_args.get(k)
+            if isinstance(v, str) and v.strip():
+                sid = v.strip()[:120]
+                break
+    if isinstance(result, dict):
+        if not sid and isinstance(result.get("id"), str) and result["id"].strip():
+            sid = result["id"].strip()[:120]
+        for k in ("name", "title", "skill_name"):
+            v = result.get(k)
+            if isinstance(v, str) and v.strip():
+                sname = v.strip()[:120]
+                break
+    return sid, sname
+
+
+def classify_tool_timeline_kind(tool_name: str) -> str:
+    """Map an unwrapped tool name onto the locked V2-M1 timeline `kind` taxonomy."""
+    low = strip_mcp_tool_prefix(tool_name).lower()
+    if low in {"get_skill_guide", "read_skill_asset"}:
+        return "skill"
+    if any(
+        tok in low for tok in ("web_search", "websearch", "web_fetch", "webfetch", "search_web")
+    ):
+        return "web_search"
+    if low in {
+        "bash",
+        "shell",
+        "exec",
+        "exec_command",
+        "run_command",
+        "command_execution",
+        "terminal",
+    } or low.endswith("_command"):
+        return "command"
+    if low in {
+        "write",
+        "write_file",
+        "edit",
+        "edit_file",
+        "apply_patch",
+        "create_file",
+        "str_replace_editor",
+    }:
+        return "file_write"
+    if low in {
+        "read",
+        "read_file",
+        "view_file",
+        "cat",
+        "read_knowledge_doc",
+        "read_report_artifact",
+    }:
+        return "file_read"
+    return "tool_call"
+
+
+def is_meta_or_error_source(src: dict[str, Any]) -> bool:
+    """Return True if a source entry came from a meta/discovery tool or failed/error tool response."""
+    if not isinstance(src, dict):
+        return True
+    if src.get("is_error") or src.get("error") or str(src.get("status") or "").lower() == "failed":
+        return True
+
+    for field_name in ("tool_name", "inner_tool_name", "dataset_id", "title", "provider"):
+        raw = str(src.get(field_name) or "").strip()
+        if not raw:
+            continue
+        low = raw.lower()
+        base = strip_mcp_tool_prefix(low)
+        if base in META_DISCOVERY_TOOL_NAMES:
+            return True
+        for meta_name in META_DISCOVERY_TOOL_NAMES:
+            if (
+                low == meta_name
+                or low.startswith((f"{meta_name}:", f"datahub · {meta_name}"))
+                or f"· {meta_name}" in low
+                or f"__{meta_name}" in low
+            ):
+                return True
+
+    excerpt = str(src.get("excerpt") or "").strip()
+    return bool(
+        excerpt
+        and (
+            "'isError': True" in excerpt
+            or '"isError": true' in excerpt
+            or '"isError":true' in excerpt
+            or ("{'content':" in excerpt and '"error":' in excerpt)
+        )
+    )
+
+
+def unwrap_mcp_error_message(raw_text: Any) -> str:
+    """Extract a clean, human-readable Chinese error reason from raw MCP CallToolResult envelopes or dicts."""
+    text = str(raw_text or "").strip()
+    if not text:
+        return ""
+
+    def _from_obj(obj: Any, depth: int = 0) -> str:
+        if depth > 4 or obj is None:
+            return ""
+        if isinstance(obj, str):
+            s = obj.strip()
+            if s.startswith("{") and s.endswith("}"):
+                try:
+                    return _from_obj(json.loads(s), depth + 1)
+                except ValueError:
+                    pass
+            return s
+        if isinstance(obj, dict):
+            if isinstance(obj.get("error"), dict):
+                err = obj["error"]
+                code = str(err.get("code") or "").strip().lower()
+                msg = str(err.get("message") or "").strip()
+                if code in _ERROR_CODE_ZH:
+                    return _ERROR_CODE_ZH[code]
+                if msg and msg not in {"invalid_data_query", "invalid_tool_arguments"}:
+                    return msg
+                if code:
+                    return code
+            if isinstance(obj.get("structuredContent"), dict):
+                found = _from_obj(obj["structuredContent"], depth + 1)
+                if found:
+                    return found
+            if isinstance(obj.get("content"), list):
+                for item in obj["content"]:
+                    if isinstance(item, dict) and isinstance(item.get("text"), str):
+                        found = _from_obj(item["text"], depth + 1)
+                        if found:
+                            return found
+            code = str(obj.get("code") or "").strip().lower()
+            msg = str(obj.get("message") or obj.get("detail") or "").strip()
+            if code in _ERROR_CODE_ZH:
+                return _ERROR_CODE_ZH[code]
+            if msg:
+                return msg
+        return ""
+
+    # 1. Try direct JSON or Python literal dict parsing
+    parsed: Any = None
+    if text.startswith("{"):
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            try:
+                parsed = ast.literal_eval(text)
+            except (ValueError, SyntaxError):
+                parsed = None
+    if parsed is not None:
+        extracted = _from_obj(parsed)
+        if extracted:
+            return extracted[:120]
+
+    # 2. Truncated MCP CallToolResult dict repr fallback via regex extraction
+    if text.startswith(("{'content':", '{"content":')) or '"error":' in text:
+        code_m = re.search(r'["\']code["\']\s*:\s*["\']([A-Za-z0-9_.-]+)["\']', text)
+        if code_m:
+            code_val = code_m.group(1).lower()
+            if code_val in _ERROR_CODE_ZH:
+                return _ERROR_CODE_ZH[code_val]
+        msg_m = re.search(r'["\']message["\']\s*:\s*["\']([^"\'\\]{2,140})', text)
+        if msg_m:
+            return msg_m.group(1).strip()[:120]
+        if code_m:
+            return code_m.group(1)
+        return "工具调用失败"
+
+    # 3. Direct code keyword lookup for plain strings
+    low = text.lower()
+    for code, zh in _ERROR_CODE_ZH.items():
+        if code in low:
+            return zh
+
+    first_line = text.splitlines()[0].strip()
+    return first_line[:120]
+
+
+def normalize_focus_selection(raw: Any) -> dict[str, Any] | None:
+    """Validate and normalize a partial follow-up focus selection payload."""
+    if not isinstance(raw, dict):
+        return None
+    text = str(raw.get("text") or "").strip()
+    if not text:
+        return None
+    heading_raw = raw.get("heading")
+    heading = (
+        str(heading_raw).strip()[:240]
+        if isinstance(heading_raw, str) and heading_raw.strip()
+        else None
+    )
+    turn_id_raw = raw.get("turn_id")
+    turn_id = (
+        str(turn_id_raw).strip()[:120]
+        if isinstance(turn_id_raw, str) and turn_id_raw.strip()
+        else None
+    )
+    return {
+        "text": text[:8000],
+        "heading": heading,
+        "turn_id": turn_id,
+    }
+
+
+_INSTITUTION_KEYWORD_MAP: tuple[tuple[str, str], ...] = (
+    ("知丘", "知丘公众号"),
+    ("tinysoft", "天软"),
+    ("天软", "天软"),
+    ("lixinger", "理杏仁"),
+    ("理杏仁", "理杏仁"),
+    ("eastmoney", "东方财富"),
+    ("东方财富", "东方财富"),
+    ("sina.com", "新浪财经"),
+    ("finance.sina", "新浪财经"),
+    ("新浪财经", "新浪财经"),
+    ("新浪", "新浪财经"),
+    ("cfi.cn", "中财网"),
+    ("中财网", "中财网"),
+    ("cls.cn", "财联社"),
+    ("财联社", "财联社"),
+    ("cnstock", "中证网"),
+    ("中证网", "中证网"),
+    ("cninfo", "巨潮资讯"),
+    ("巨潮", "巨潮资讯"),
+    ("mp.weixin.qq.com", "微信公众号"),
+    ("wechat", "微信公众号"),
+    ("weixin", "微信公众号"),
+    ("sse.com.cn", "上交所"),
+    ("szse.cn", "深交所"),
+    ("wind", "Wind"),
+    ("tushare", "Tushare"),
+    ("akshare", "AKShare"),
+    ("baostock", "BaoStock"),
+    ("yfinance", "Yahoo Finance"),
+    ("yahoo", "Yahoo Finance"),
+    ("bloomberg", "Bloomberg"),
+    ("reuters", "Reuters"),
+    ("sec.gov", "SEC"),
+    ("report_library", "内部研报库"),
+    ("研报库", "内部研报库"),
+    ("knowledge", "私有知识库"),
+    ("知识库", "私有知识库"),
+    ("weknora", "私有知识库"),
+)
+
+_ISO_DATE_RE = re.compile(r"(?<!\d)(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})(?!\d)")
+_COMPACT_DATE_RE = re.compile(r"\b(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])\b")
+_TOOL_QUERY_HINT_KEYS = (
+    "query",
+    "q",
+    "keyword",
+    "symbol",
+    "symbols",
+    "asset",
+    "code",
+    "index",
+    "feed",
+    "scope",
+    "topic",
+)
+
+
+def _normalize_institution(src: dict[str, Any]) -> str:
+    explicit = str(src.get("institution") or "").strip()
+    if explicit:
+        return explicit[:80]
+    kind = str(src.get("source_kind") or "document").lower()
+    provider = str(src.get("provider") or "").strip()
+    url = str(src.get("url") or "").strip()
+    title = str(src.get("title") or "").strip()
+    host = ""
+    if url:
+        try:
+            host = (urlsplit(url).hostname or "").lower()
+        except ValueError:
+            host = ""
+    haystack = f"{provider} {host} {title}".lower()
+    for token, label in _INSTITUTION_KEYWORD_MAP:
+        if token in haystack:
+            return label
+    if provider and provider.lower() not in {"web", "datahub", "workspace", "unknown"}:
+        return provider[:80]
+    if host:
+        clean_host = host.removeprefix("www.")
+        return clean_host[:80]
+    if kind == "datahub":
+        return "DataHub"
+    if kind == "web":
+        return "外部网页"
+    return "工作区文档"
+
+
+def _extract_source_date(src: dict[str, Any]) -> str | None:
+    for field_name in (
+        "source_date",
+        "as_of",
+        "published_at",
+        "date",
+        "title",
+        "excerpt",
+        "accessed_at",
+    ):
+        raw = src.get(field_name)
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        m = _ISO_DATE_RE.search(raw)
+        if m:
+            y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            if 1 <= mo <= 12 and 1 <= d <= 31:
+                return f"{y:04d}-{mo:02d}-{d:02d}"
+        if field_name in {"source_date", "as_of", "published_at", "date"}:
+            cm = _COMPACT_DATE_RE.search(raw)
+            if cm:
+                return f"{cm.group(1)}-{cm.group(2)}-{cm.group(3)}"
+    return None
+
+
+def format_source_query_group(tool_name: str, arguments: Any = None) -> str:
+    """Format a concise AlphaEngine query_group label from a tool name and its primary search intent."""
+    inner_name, inner_args = unwrap_tool_call(tool_name, arguments)
+    base = strip_mcp_tool_prefix(inner_name).lower()
+    label = _FRIENDLY_TOOL_LABELS.get(base) or inner_name or "数据检索"
+    hint = ""
+    if isinstance(inner_args, dict):
+        for key in _TOOL_QUERY_HINT_KEYS:
+            val = inner_args.get(key)
+            if isinstance(val, list) and val:
+                hint = "、".join(str(x).strip() for x in val[:2] if str(x).strip())
+                break
+            if isinstance(val, str) and val.strip():
+                hint = val.strip()
+                break
+    if hint:
+        return f"{label} · {hint[:48]}"[:80]
+    return label[:80]
+
+
+def _derive_query_group(src: dict[str, Any]) -> str:
+    explicit = str(src.get("query_group") or "").strip()
+    if explicit:
+        return explicit[:80]
+    kind = str(src.get("source_kind") or "document").lower()
+    raw_tool = str(src.get("tool_name") or "").strip()
+    dataset_id = str(src.get("dataset_id") or "").strip()
+    if raw_tool:
+        base = strip_mcp_tool_prefix(raw_tool).lower()
+        label = _FRIENDLY_TOOL_LABELS.get(base) or raw_tool
+        return label[:80]
+    if dataset_id and ":" in dataset_id:
+        prefix = strip_mcp_tool_prefix(dataset_id.split(":", 1)[0]).lower()
+        if prefix in _FRIENDLY_TOOL_LABELS:
+            return _FRIENDLY_TOOL_LABELS[prefix][:80]
+    title = str(src.get("title") or "").strip()
+    if kind == "datahub":
+        for tool_key, label in _FRIENDLY_TOOL_LABELS.items():
+            if tool_key in title.lower():
+                return label[:80]
+        return "DataHub 机构数据"
+    if kind == "web":
+        inst = _normalize_institution(src)
+        return f"外部联网检索 · {inst}"[:80] if inst and inst != "外部网页" else "外部联网检索"
+    provider = str(src.get("provider") or "").lower()
+    if "knowledge" in provider or "知识库" in provider:
+        return "私有知识库检索"
+    if "report" in provider or "研报" in provider:
+        return "内部研报库检索"
+    return "会话文档与材料"
+
+
+def _enrich_source_metadata(item: dict[str, Any]) -> dict[str, Any]:
+    """Attach additive AlphaEngine source grouping fields (query_group, institution, source_date)."""
+    item["query_group"] = _derive_query_group(item)
+    item["institution"] = _normalize_institution(item)
+    item["source_date"] = _extract_source_date(item)
+    return item
+
+
 def deduplicate_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Deduplicate web sources by normalized URL or identical (title, registrable_domain), preserving order & visit_count."""
+    """Purify meta/error sources and deduplicate web sources by canonical URL or (title, domain)."""
     result: list[dict[str, Any]] = []
     by_norm_url: dict[str, dict[str, Any]] = {}
     by_title_domain: dict[tuple[str, str], dict[str, Any]] = {}
 
     for raw in sources:
-        if not isinstance(raw, dict):
+        if not isinstance(raw, dict) or is_meta_or_error_source(raw):
             continue
         item = copy.deepcopy(raw)
         item["visit_count"] = max(1, _safe_int(item.get("visit_count")) or 1)
@@ -387,6 +934,7 @@ def deduplicate_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     for idx, entry in enumerate(result, start=1):
         entry["citation_index"] = _source_citation_index(entry, idx)
+        _enrich_source_metadata(entry)
     return result
 
 
@@ -512,7 +1060,7 @@ def build_turn_meta(
     return {
         "turn_id": turn_id,
         "harness_id": harness_id,
-        "harness_name": harness_name,
+        "harness_name": normalize_harness_display_name(harness_name),
         "model": model,
         "reasoning_effort": normalize_reasoning_effort(reasoning_effort),
         "transport_used": clean_transport,
@@ -548,6 +1096,9 @@ def workspace_file_payload(
         "preview_url": base_url,
         "download_url": f"{base_url}?download=1",
     }
+    if rel_path.lower().endswith(".chart.json"):
+        payload["kind"] = "chart"
+        payload["preview_kind"] = "chart_json"
     if op:
         payload["op"] = op
     return payload
@@ -555,14 +1106,19 @@ def workspace_file_payload(
 
 def empty_ledger() -> dict[str, Any]:
     return {
-        "version": 1,
+        "version": 2,
         "native_sessions": {},
         "last_executed_harness_id": None,
         "next_source_number": 1,
+        "next_timeline_seq": 1,
+        "auto_skills": {},
+        "notify_on_complete": False,
+        "notify_channel_ids": [],
         "messages": [],
         "plan": [],
         "sources": [],
         "steps": [],
+        "timeline": [],
         "turns": [],
         "workspace_files": [],
     }
@@ -663,6 +1219,9 @@ def append_source(
     url: str | None = None,
     accessed_at: str | None = None,
     excerpt: str | None = None,
+    query_group: str | None = None,
+    institution: str | None = None,
+    source_date: str | None = None,
 ) -> dict[str, Any]:
     """Register or deduplicate a numbered [S1]..[Sn] source with strict source_kind separation."""
     clean_url = sanitize_url(url)
@@ -726,6 +1285,13 @@ def append_source(
         "turn_id": turn_id,
         "visit_count": 1,
     }
+    if query_group and str(query_group).strip():
+        item["query_group"] = str(query_group).strip()[:80]
+    if institution and str(institution).strip():
+        item["institution"] = str(institution).strip()[:80]
+    if source_date and str(source_date).strip():
+        item["source_date"] = str(source_date).strip()[:32]
+    _enrich_source_metadata(item)
     ledger["sources"].append(item)
     return item
 
@@ -795,23 +1361,165 @@ def upsert_step(
     return entry
 
 
+def upsert_timeline_item(
+    ledger: dict[str, Any],
+    *,
+    item_id: str,
+    turn_id: str,
+    item_type: Literal["narration", "action", "system_milestone", "final_answer"],
+    kind: str,
+    status: Literal["running", "completed", "failed", "info"] = "completed",
+    summary: str = "",
+    detail: str | None = None,
+    tool_name: str | None = None,
+    inner_tool_name: str | None = None,
+    skill_id: str | None = None,
+    skill_name: str | None = None,
+    duration_ms: int | None = None,
+    append_summary: bool = False,
+) -> dict[str, Any]:
+    """Create or update an ordered interleaved timeline entry in the session ledger."""
+    timeline = ledger.setdefault("timeline", [])
+    clean_summary = str(summary or "")[:4000]
+    clean_detail = str(detail)[:4000] if detail is not None else None
+    clean_tool = strip_mcp_tool_prefix(tool_name)[:120] if tool_name else None
+    clean_inner = strip_mcp_tool_prefix(inner_tool_name)[:120] if inner_tool_name else clean_tool
+    clean_skill_id = str(skill_id).strip()[:120] if skill_id else None
+    clean_skill_name = str(skill_name).strip()[:120] if skill_name else None
+
+    for existing in timeline:
+        if existing.get("id") == item_id and existing.get("turn_id") == turn_id:
+            if status:
+                existing["status"] = status
+            if clean_summary:
+                if append_summary and existing.get("summary"):
+                    existing["summary"] = (str(existing["summary"]) + clean_summary)[:4000]
+                else:
+                    existing["summary"] = clean_summary
+            if clean_detail is not None:
+                existing["detail"] = clean_detail
+            if clean_tool:
+                existing["tool_name"] = clean_tool
+            if clean_inner:
+                existing["inner_tool_name"] = clean_inner
+            if clean_skill_id:
+                existing["skill_id"] = clean_skill_id
+            if clean_skill_name:
+                existing["skill_name"] = clean_skill_name
+            if duration_ms is not None:
+                existing["duration_ms"] = _safe_int(duration_ms)
+            return existing
+
+    seq = int(ledger.get("next_timeline_seq") or (len(timeline) + 1))
+    ledger["next_timeline_seq"] = seq + 1
+    entry: dict[str, Any] = {
+        "id": item_id,
+        "seq": seq,
+        "turn_id": turn_id,
+        "type": item_type,
+        "kind": str(kind or item_type)[:40],
+        "tool_name": clean_tool,
+        "inner_tool_name": clean_inner,
+        "skill_id": clean_skill_id,
+        "skill_name": clean_skill_name,
+        "status": status,
+        "summary": clean_summary,
+        "detail": clean_detail,
+        "duration_ms": _safe_int(duration_ms),
+        "created_at": utc_now_iso(),
+    }
+    timeline.append(entry)
+    return entry
+
+
+def _synthesize_legacy_timeline_for_turn(
+    turn_id: str,
+    steps: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Project clean timeline entries from historical turns that only persisted `steps`."""
+    out: list[dict[str, Any]] = []
+    seq = 1
+    for step in steps:
+        if not isinstance(step, dict) or step.get("turn_id") != turn_id:
+            continue
+        skind = str(step.get("kind") or "step")
+        raw_tool = step.get("tool_name")
+        inner_tool, inner_args = (
+            unwrap_tool_call(raw_tool, step.get("arguments")) if raw_tool else ("", None)
+        )
+        skill_id, skill_name = (
+            extract_skill_identity(raw_tool, step.get("arguments")) if raw_tool else (None, None)
+        )
+        if skind == "steered":
+            item_type = "system_milestone"
+            t_kind = "steer"
+            summary = str(step.get("summary") or step.get("title") or "用户中途纠偏")
+        elif skind == "thinking":
+            summary = str(step.get("summary") or "").strip()
+            if not summary:
+                continue
+            item_type = "action"
+            t_kind = "thinking"
+        else:
+            item_type = "action"
+            t_kind = classify_tool_timeline_kind(inner_tool) if inner_tool else "tool_call"
+            summary = (
+                format_tool_summary(
+                    inner_tool, inner_args, skill_name=skill_name, skill_id=skill_id
+                )
+                if inner_tool
+                else str(step.get("title") or "执行步骤")
+            )
+        raw_status = str(step.get("status") or "completed").lower()
+        t_status = (
+            raw_status if raw_status in {"running", "completed", "failed", "info"} else "completed"
+        )
+        detail = step.get("result_summary") or step.get("summary")
+        if t_status == "failed" and detail:
+            detail = unwrap_mcp_error_message(detail)
+        out.append(
+            {
+                "id": f"tl-legacy-{step.get('id') or seq}",
+                "seq": seq,
+                "turn_id": turn_id,
+                "type": item_type,
+                "kind": t_kind,
+                "tool_name": inner_tool or None,
+                "inner_tool_name": inner_tool or None,
+                "skill_id": skill_id,
+                "skill_name": skill_name,
+                "status": t_status,
+                "summary": summary[:400],
+                "detail": str(detail)[:1200] if detail else None,
+                "duration_ms": _safe_int(step.get("duration_ms")),
+                "created_at": "",
+            }
+        )
+        seq += 1
+    return out
+
+
 def project_session_summary(
     row: dict[str, Any], ledger: dict[str, Any] | None = None
 ) -> dict[str, Any]:
     turns = ledger.get("turns", []) if isinstance(ledger, dict) else []
-    last_turn = turns[-1] if turns else None
+    last_turn = copy.deepcopy(turns[-1]) if turns and isinstance(turns[-1], dict) else None
+    if last_turn is not None and last_turn.get("harness_name"):
+        last_turn["harness_name"] = normalize_harness_display_name(last_turn["harness_name"])
     return {
         "id": row["id"],
         "title": row.get("title") or "新研究会话",
         "session_family": row.get("session_family") or SESSION_FAMILY_EXTERNAL,
         "harness_id": row.get("harness_id") or "",
-        "harness_name": row.get("harness_name") or row.get("harness_id") or "",
+        "harness_name": normalize_harness_display_name(
+            row.get("harness_name") or row.get("harness_id") or ""
+        ),
         "model": row.get("model") or "",
         "reasoning_effort": normalize_reasoning_effort(row.get("reasoning_effort")),
         "mode": row.get("research_mode") or row.get("harness_mode") or "quick",
         "status": row.get("status") or "idle",
         "turn_count": len(turns),
-        "last_turn_meta": copy.deepcopy(last_turn) if isinstance(last_turn, dict) else None,
+        "last_turn_meta": last_turn,
         "created_at": float(row.get("created_at") or row.get("updated_at") or 0.0),
         "updated_at": float(row.get("updated_at") or 0.0),
     }
@@ -821,7 +1529,7 @@ def compute_quality_summary(
     ledger: dict[str, Any],
     workspace_files: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Compute source caliber breakdown and detected gaps for the 4-Tab Sources & Evidence header."""
+    """Compute source caliber breakdown and clean deduplicated Chinese warnings (no raw MCP dict leaks)."""
     sources = deduplicate_sources([s for s in ledger.get("sources", []) if isinstance(s, dict)])
     datahub_count = sum(1 for s in sources if s.get("source_kind") == "datahub")
     web_count = sum(1 for s in sources if s.get("source_kind") == "web")
@@ -833,28 +1541,50 @@ def compute_quality_summary(
     )
     document_count = max(doc_sources, input_docs)
 
-    gaps: list[str] = []
-    seen_gaps: set[str] = set()
+    # Group deduplicated tools by normalized Chinese reason to avoid noisy repeat lines.
+    grouped_by_reason: dict[str, list[str]] = {}
     for step in ledger.get("steps", []):
         if not isinstance(step, dict) or step.get("status") != "failed":
             continue
-        tool_name = str(step.get("tool_name") or "").strip().lower()
-        title = str(step.get("title") or step.get("tool_name") or "工具调用").strip()
-        detail = str(step.get("result_summary") or step.get("summary") or "").strip()
+        raw_tool = step.get("tool_name")
+        inner_tool, _ = (
+            unwrap_tool_call(raw_tool, step.get("arguments")) if raw_tool else ("", None)
+        )
+        tool_low = inner_tool.lower()
+        raw_title = str(step.get("title") or inner_tool or "工具调用").strip()
+        if (
+            is_meta_discovery_tool(tool_low)
+            or classify_tool_timeline_kind(inner_tool or raw_title) == "command"
+            or raw_title.lower() in {"shell", "bash", "exec", "command", "terminal", "命令执行"}
+        ):
+            continue
+        raw_detail = str(step.get("result_summary") or step.get("summary") or "").strip()
         if (
             web_count > 0
-            and not detail
+            and not raw_detail
             and (
-                "web_search" in tool_name
-                or tool_name in {"web", "search"}
-                or title in {"联网搜索", "web_search", "Web Search"}
+                "web_search" in tool_low
+                or tool_low in {"web", "search"}
+                or raw_title in {"联网搜索", "web_search", "Web Search"}
             )
         ):
             continue
-        msg = f"{title}：{detail[:120]}" if detail else f"{title} 未取得结果"
-        if msg not in seen_gaps:
-            seen_gaps.add(msg)
-            gaps.append(msg)
+        label = _FRIENDLY_TOOL_LABELS.get(tool_low) or (inner_tool or raw_title)
+        reason = unwrap_mcp_error_message(raw_detail) if raw_detail else "未取得结果"
+        bucket = grouped_by_reason.setdefault(reason, [])
+        if label not in bucket:
+            bucket.append(label)
+
+    gaps: list[str] = []
+    for reason, labels in grouped_by_reason.items():
+        joined_labels = "、".join(labels[:5])
+        if len(labels) > 5:
+            joined_labels += f" 等 {len(labels)} 项"
+        gaps.append(
+            f"{joined_labels}（{reason}）"
+            if reason != "未取得结果"
+            else f"{joined_labels} 未取得结果"
+        )
         if len(gaps) >= 10:
             break
 
@@ -878,9 +1608,12 @@ def project_session_detail(
     artifact_files: list[dict[str, Any]] | None = None,
     user_notes: dict[str, Any] | None = None,
     ai_notes: list[dict[str, Any]] | None = None,
+    todo_progress: dict[str, Any] | None = None,
+    ai_note_groups: list[dict[str, Any]] | None = None,
     organization: dict[str, Any] | None = None,
+    mounted_capabilities: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Project the unified SessionDetail JSON contract across M1 5-artifact + M2 4-tab structures."""
+    """Project the unified SessionDetail JSON contract across M1-M3 + V2-M1 timeline & capabilities."""
     status = "running" if active_turn_id else (row.get("status") or "idle")
     if status == "running" and active_turn_id is None:
         status = "interrupted"
@@ -888,11 +1621,38 @@ def project_session_detail(
     deduped_sources = deduplicate_sources(
         [s for s in ledger.get("sources", []) if isinstance(s, dict)]
     )
-    turns_by_id = {
-        t["turn_id"]: copy.deepcopy(t)
-        for t in ledger.get("turns", [])
-        if isinstance(t, dict) and t.get("turn_id")
-    }
+    raw_steps = [s for s in ledger.get("steps", []) if isinstance(s, dict)]
+    raw_timeline = [t for t in ledger.get("timeline", []) if isinstance(t, dict)]
+
+    timeline_by_turn: dict[str, list[dict[str, Any]]] = {}
+    for entry in raw_timeline:
+        tid = str(entry.get("turn_id") or "")
+        timeline_by_turn.setdefault(tid, []).append(copy.deepcopy(entry))
+    for entries in timeline_by_turn.values():
+        entries.sort(key=lambda item: int(item.get("seq") or 0))
+
+    projected_turns: list[dict[str, Any]] = []
+    turns_by_id: dict[str, dict[str, Any]] = {}
+    for raw_t in ledger.get("turns", []):
+        if not isinstance(raw_t, dict) or not raw_t.get("turn_id"):
+            continue
+        t_copy = copy.deepcopy(raw_t)
+        if t_copy.get("harness_name"):
+            t_copy["harness_name"] = normalize_harness_display_name(t_copy["harness_name"])
+        tid = str(t_copy["turn_id"])
+        t_timeline = timeline_by_turn.get(tid)
+        if not t_timeline:
+            t_timeline = _synthesize_legacy_timeline_for_turn(tid, raw_steps)
+        t_copy["timeline"] = t_timeline
+        projected_turns.append(t_copy)
+        turns_by_id[tid] = t_copy
+
+    all_timeline = (
+        sorted(copy.deepcopy(raw_timeline), key=lambda item: int(item.get("seq") or 0))
+        if raw_timeline
+        else [item for t in projected_turns for item in t.get("timeline", [])]
+    )
+
     messages: list[dict[str, Any]] = []
     for msg in ledger.get("messages", []):
         if not isinstance(msg, dict):
@@ -901,7 +1661,7 @@ def project_session_detail(
         tid = item.get("turn_id")
         if item.get("role") == "assistant":
             if tid and tid in turns_by_id:
-                item["turn_meta"] = turns_by_id[tid]
+                item["turn_meta"] = copy.deepcopy(turns_by_id[tid])
             if not item.get("streaming") and deduped_sources and isinstance(item.get("text"), str):
                 item["text"] = align_report_citations(item["text"], deduped_sources)
         messages.append(item)
@@ -937,6 +1697,18 @@ def project_session_detail(
         else {"content": "", "inject_to_context": False, "updated_at": 0.0}
     )
     resolved_ai_notes = copy.deepcopy(ai_notes) if isinstance(ai_notes, list) else []
+    resolved_todo_progress = (
+        copy.deepcopy(todo_progress) if isinstance(todo_progress, dict) else None
+    )
+    resolved_ai_note_groups = (
+        copy.deepcopy(ai_note_groups) if isinstance(ai_note_groups, list) else []
+    )
+    resolved_notify_channels = [
+        str(c).strip()
+        for c in (ledger.get("notify_channel_ids") or [])
+        if isinstance(c, str) and str(c).strip()
+    ][:10]
+    resolved_notify_on_complete = bool(ledger.get("notify_on_complete", False))
     resolved_org = (
         copy.deepcopy(organization)
         if isinstance(organization, dict)
@@ -946,13 +1718,32 @@ def project_session_detail(
             "folder_id": row.get("folder_id"),
         }
     )
+    resolved_caps = (
+        copy.deepcopy(mounted_capabilities)
+        if isinstance(mounted_capabilities, dict)
+        else {
+            "mcp_modules": [
+                {"id": "datahub", "label": "DataHub", "enabled": True},
+                {"id": "pit", "label": "PIT", "enabled": True},
+                {"id": "knowledge", "label": "知识库", "enabled": False},
+                {"id": "reports", "label": "研报库", "enabled": True},
+                {"id": "intel", "label": "情报日历", "enabled": True},
+                {"id": "skills", "label": "Skills", "enabled": True},
+            ],
+            "active_skills": [],
+            "pinned_skills": [],
+            "as_of": row.get("as_of"),
+        }
+    )
 
     return {
         "id": row["id"],
         "title": row.get("title") or "新研究会话",
         "session_family": SESSION_FAMILY_EXTERNAL,
         "harness_id": row.get("harness_id") or "",
-        "harness_name": row.get("harness_name") or row.get("harness_id") or "",
+        "harness_name": normalize_harness_display_name(
+            row.get("harness_name") or row.get("harness_id") or ""
+        ),
         "model": row.get("model") or "",
         "reasoning_effort": normalize_reasoning_effort(row.get("reasoning_effort")),
         "mode": row.get("research_mode") or row.get("harness_mode") or "quick",
@@ -966,13 +1757,19 @@ def project_session_detail(
         "messages": messages,
         "plan": copy.deepcopy(ledger.get("plan", [])),
         "sources": deduped_sources,
-        "steps": copy.deepcopy(ledger.get("steps", [])),
+        "steps": copy.deepcopy(raw_steps),
+        "timeline": all_timeline,
         "workspace_files": copy.deepcopy(workspace_files),
         "input_files": resolved_inputs,
         "artifact_files": resolved_artifacts,
         "user_notes": resolved_user_notes,
         "ai_notes": resolved_ai_notes,
+        "todo_progress": resolved_todo_progress,
+        "ai_note_groups": resolved_ai_note_groups,
+        "notify_on_complete": resolved_notify_on_complete,
+        "notify_channel_ids": resolved_notify_channels,
         "organization": resolved_org,
+        "mounted_capabilities": resolved_caps,
         "quality_summary": compute_quality_summary(ledger, workspace_files),
-        "turns": copy.deepcopy(ledger.get("turns", [])),
+        "turns": projected_turns,
     }

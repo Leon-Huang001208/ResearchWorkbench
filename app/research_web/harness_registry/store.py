@@ -101,6 +101,11 @@ _REPORT_STATUS_MAP: dict[str, str] = {
     "error": "unreachable",
 }
 
+_LEGACY_DEFAULT_LABELS: dict[str, tuple[str, str]] = {
+    "builtin-agy": ("Antigravity (agy)", "Antigravity"),
+    "builtin-external-dsh": ("DeepSeek Harness (dsh)", "DeepSeek Harness"),
+}
+
 
 def _atomic_write_json(path: Path, payload: Any, mode: int | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -823,6 +828,9 @@ class HarnessRegistryService:
                 for key in _OVERRIDE_KEYS:
                     if key in override:
                         entry[key] = override[key]
+                legacy_pair = _LEGACY_DEFAULT_LABELS.get(entry["id"])
+                if legacy_pair is not None and entry.get("name") == legacy_pair[0]:
+                    entry["name"] = legacy_pair[1]
                 if "default_model" in override and "model" not in override:
                     entry["model"] = override["default_model"]
                 elif "model" in override and "default_model" not in override:

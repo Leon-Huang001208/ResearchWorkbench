@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import shutil
 import signal
 import sys
@@ -220,6 +221,127 @@ def parse_json_line(raw: bytes) -> dict[str, Any] | None:
     except ValueError:
         return None
     return obj if isinstance(obj, dict) else None
+
+
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+_SECRET_REDACT_RE = re.compile(
+    r"(?:Bearer\s+[A-Za-z0-9._~+/=-]{8,}|(?:sk|rwb_pat|rwb_turn|ghp|gho|xoxb)-[A-Za-z0-9._-]{8,})",
+    re.IGNORECASE,
+)
+
+_MISSING_CREDENTIAL_RE = re.compile(
+    r"(?:MISSING_CREDENTIAL|missing[\s_-]*api[\s_-]*key|no[\s_-]*api[\s_-]*key|"
+    r"api[\s_-]*key[\s_-]*(?:is[\s_-]*)?(?:missing|required|not[\s_-]*set)|"
+    r"OPENAI_API_KEY|ANTHROPIC_API_KEY|DEEPSEEK_API_KEY|GEMINI_API_KEY|"
+    r"credentials?[\s_-]*(?:missing|not[\s_-]*found|required))",
+    re.IGNORECASE,
+)
+_AUTH_EXPIRED_RE = re.compile(
+    r"(?:\b401\b|\b403\b|unauthorized|invalid[\s_-]*api[\s_-]*key|authentication[\s_-]*error|"
+    r"token[\s_-]*expired|session[\s_-]*expired|login[\s_-]*required|not[\s_-]*logged[\s_-]*in|"
+    r"please[\s_-]*(?:login|log[\s_-]*in|sign[\s_-]*in)|auth(?:entication)?[\s_-]*(?:failed|expired))",
+    re.IGNORECASE,
+)
+_QUOTA_RATE_RE = re.compile(
+    r"(?:\b429\b|rate[\s_-]*limit|too[\s_-]*many[\s_-]*requests|quota|insufficient[\s_-]*quota|"
+    r"billing|credit[\s_-]*(?:balance|exhausted)|usage[\s_-]*limit|capacity[\s_-]*exhausted|"
+    r"overloaded_error)",
+    re.IGNORECASE,
+)
+_NETWORK_TIMEOUT_RE = re.compile(
+    r"(?:timed?[\s_-]*out|timeout|econnrefused|econnreset|enotfound|etimedout|"
+    r"connection[\s_-]*(?:refused|reset|failed|closed)|network[\s_-]*error|"
+    r"dns[\s_-]*(?:error|lookup)|proxy[\s_-]*error|ssl[\s_-]*error|tls[\s_-]*error)",
+    re.IGNORECASE,
+)
+_BINARY_MISSING_RE = re.compile(
+    r"(?:enoent|command[\s_-]*not[\s_-]*found|no[\s_-]*such[\s_-]*file[\s_-]*or[\s_-]*directory)",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_error_snippet(raw_message: str, *, max_len: int = 240) -> str:
+    cleaned = _ANSI_ESCAPE_RE.sub("", str(raw_message or ""))
+    cleaned = _SECRET_REDACT_RE.sub("[REDACTED]", cleaned)
+    lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    joined = " | ".join(lines[:3])
+    return joined[:max_len]
+
+
+def translate_cli_error(
+    raw_message: str = "",
+    *,
+    harness_name: str = "",
+    returncode: int | None = None,
+) -> tuple[str, str]:
+    """Translate raw CLI/adapter errors into structured `(code, chinese_message)` with `#/settings/agents` guidance."""
+    label = str(harness_name or "外置 Harness").strip()
+    raw = str(raw_message or "").strip()
+    snippet = _sanitize_error_snippet(raw)
+    settings_hint = "「设置 → 接入与 Agent」（#/settings/agents）"
+
+    if raw and _MISSING_CREDENTIAL_RE.search(raw):
+        return (
+            "cli_missing_credential",
+            f"{label}缺少认证凭据或 API Key（MISSING_CREDENTIAL）。请前往{settings_hint}检查登录状态或本机环境变量配置。",
+        )
+    if raw and _AUTH_EXPIRED_RE.search(raw):
+        return (
+            "cli_auth_expired",
+            f"{label}登录状态已失效或认证未通过。请在本机重新登录对应 CLI，或在{settings_hint}重新探活后再试。",
+        )
+    if raw and _QUOTA_RATE_RE.search(raw):
+        return (
+            "cli_quota_exhausted",
+            f"{label}当前额度不足或触发限流。请稍后重试、切换其他模型，或前往{settings_hint}切换可用底座。",
+        )
+    if raw and _NETWORK_TIMEOUT_RE.search(raw):
+        return (
+            "cli_network_timeout",
+            f"{label}网络连接异常或响应超时。请检查本机网络与代理配置，或在{settings_hint}重新探活。",
+        )
+    if raw and _BINARY_MISSING_RE.search(raw):
+        return (
+            "harness_binary_missing",
+            f"未找到 {label} 可执行文件，请前往{settings_hint}核对安装路径。",
+        )
+    if snippet:
+        return (
+            "cli_execution_failed",
+            f"{label}执行异常：{snippet}（可前往{settings_hint}排查）",
+        )
+    if returncode is not None:
+        return (
+            "cli_execution_failed",
+            f"{label}异常退出（退出码 {returncode}），未返回详细错误输出。请前往{settings_hint}运行探活检查。",
+        )
+    return (
+        "cli_execution_failed",
+        f"{label}执行失败，请前往{settings_hint}检查连接与凭据状态。",
+    )
+
+
+def make_cli_error_event(
+    raw_message: str = "",
+    *,
+    harness_name: str = "",
+    returncode: int | None = None,
+) -> AdapterEvent:
+    code, msg = translate_cli_error(
+        raw_message,
+        harness_name=harness_name,
+        returncode=returncode,
+    )
+    return AdapterEvent(
+        "error",
+        {
+            "message": msg,
+            "code": code,
+            "settings_route": "#/settings/agents",
+        },
+    )
 
 
 def usage_event_if_present(raw_usage: Any) -> AdapterEvent | None:

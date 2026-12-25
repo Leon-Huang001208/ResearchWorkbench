@@ -15,6 +15,162 @@ export const BUILTIN_TO_EXTERNAL_TOOLTIP = '过渡内置会话与外置不互通
 export const EXTERNAL_HARNESS_GROUP_LABEL = '外置 Harness';
 export const BUILTIN_LEGACY_GROUP_LABEL = '过渡内置 · 即将下线';
 
+export function cleanHarnessDisplayName(name) {
+  const raw = safeText(name).trim();
+  if (!raw) return '';
+  return raw.replace(/\s*\((?:agy|dsh)\)\s*$/i, '').trim();
+}
+
+export function formatCliErrorInfo(rawError) {
+  const raw = safeText(rawError).trim();
+  if (!raw) return null;
+  if (/MISSING_CREDENTIAL|ANTHROPIC_API_KEY|OPENAI_API_KEY|DEEPSEEK_API_KEY|api[_ ]?key.*missing|未配置.*凭据/i.test(raw)) {
+    return {
+      title: '外部 Agent 凭据未配置或已失效',
+      detail: '请在「设置 → 外部 Agent」检查 API Key 或重新登录对应 CLI 工具。',
+      raw,
+      needsAgentSettings: true,
+    };
+  }
+  if (/ENOENT|command not found|missing_binary|not installed|未安装|未检测到.*CLI/i.test(raw)) {
+    return {
+      title: '未检测到外部 Agent CLI 可执行文件',
+      detail: '请确认本机已安装对应 CLI，或在「设置 → 外部 Agent」中检查命令路径并重新探测。',
+      raw,
+      needsAgentSettings: true,
+    };
+  }
+  if (/HTTP\s*40[13]|unauthorized|authentication|invalid[_ ]?api[_ ]?key|token expired|login required|认证失败|登录已过期/i.test(raw)) {
+    return {
+      title: '外部 Agent 认证失效或权限不足',
+      detail: '当前外部 Agent 登录态已过期或无模型权限，请在「设置 → 外部 Agent」重新探测或更新凭据。',
+      raw,
+      needsAgentSettings: true,
+    };
+  }
+  if (/HTTP\s*429|rate[_ ]?limit|quota|insufficient_quota|billing|额度不足|限流/i.test(raw)) {
+    return {
+      title: '外部 Agent 额度不足或触发限流',
+      detail: '当前模型请求达到限流或配额上限，可切换其他底座/模型后重试本轮。',
+      raw,
+      needsAgentSettings: true,
+    };
+  }
+  if (/timeout|timed out|deadline exceeded|执行超时/i.test(raw)) {
+    return {
+      title: '外部 Agent 执行超时',
+      detail: '已保留已完成步骤与中间产物，可适当缩小研究范围或直接重试本轮。',
+      raw,
+      needsAgentSettings: false,
+    };
+  }
+  if (/ECONNREFUSED|unreachable|connect error|network error|connection reset/i.test(raw)) {
+    return {
+      title: '无法连接外部 Agent 服务',
+      detail: '请检查本地服务或网络代理状态，并在「设置 → 外部 Agent」重新探测连接。',
+      raw,
+      needsAgentSettings: true,
+    };
+  }
+  return {
+    title: '本轮研究未完成',
+    detail: raw,
+    raw,
+    needsAgentSettings: false,
+  };
+}
+
+function parseMaybeJsonObject(value) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+  if (typeof value !== 'string' || !value.trim()) return null;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function stripMcpPrefix(toolName) {
+  return safeText(toolName)
+    .trim()
+    .replace(/^mcp__[a-z0-9_-]+__/i, '');
+}
+
+function extractPrimaryParam(argsObj) {
+  if (!argsObj || typeof argsObj !== 'object') return '';
+  const nested = parseMaybeJsonObject(argsObj.arguments || argsObj.arguments_json || argsObj.params);
+  const src = nested || argsObj;
+  const candidate =
+    src.query ||
+    src.keyword ||
+    src.asset ||
+    src.assets ||
+    src.symbol ||
+    src.symbols ||
+    src.code ||
+    src.codes ||
+    src.name ||
+    src.skill_id ||
+    src.skill_name ||
+    src.path ||
+    src.file_path ||
+    src.dataset ||
+    src.series ||
+    src.index ||
+    src.metric ||
+    src.command ||
+    src.cmd ||
+    '';
+  if (Array.isArray(candidate)) return candidate.map((v) => safeText(v).trim()).filter(Boolean).slice(0, 3).join('、');
+  return safeText(candidate).trim().slice(0, 80);
+}
+
+/**
+ * Unwrap generic proxy tool names (such as `rwb_datahub_execute_tool` or `mcp__rwb-datahub__*`)
+ * into real tool names + key parameters and extract Skill metadata when present.
+ */
+export function unwrapToolCallMeta(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return { toolName: '', innerToolName: '', skillId: '', skillName: '', paramHint: '', displaySummary: '' };
+  }
+  const rawTool = safeText(raw.tool_name || raw.name || '').trim();
+  const argsObj = parseMaybeJsonObject(raw.arguments ?? raw.args);
+  let innerToolName = safeText(raw.inner_tool_name || raw.innerToolName || '').trim();
+  const strippedRawTool = stripMcpPrefix(rawTool);
+  if (!innerToolName && /^rwb_datahub_execute_tool$/i.test(strippedRawTool) && argsObj) {
+    innerToolName = safeText(argsObj.tool_name || argsObj.tool || argsObj.name || '').trim();
+  }
+  const effectiveTool = stripMcpPrefix(innerToolName || strippedRawTool);
+  const skillId = safeText(
+    raw.skill_id || raw.skillId || (argsObj && (argsObj.skill_id || argsObj.skillId)) || '',
+  ).trim();
+  const skillName = safeText(
+    raw.skill_name || raw.skillName || (argsObj && (argsObj.skill_name || argsObj.skillName)) || '',
+  ).trim();
+  const paramHint = extractPrimaryParam(argsObj);
+  const rawSummary = safeText(raw.summary || raw.title || '').trim();
+
+  let displaySummary = rawSummary;
+  if (skillName || skillId) {
+    const label = skillName || skillId;
+    displaySummary = rawSummary && rawSummary.includes(label) ? rawSummary : `调用技能 · ${label}`;
+  } else if (innerToolName && (!rawSummary || /rwb_datahub_execute_tool|mcp__rwb-datahub__/i.test(rawSummary))) {
+    displaySummary = paramHint ? `${effectiveTool} · ${paramHint}` : effectiveTool;
+  } else if (effectiveTool && (!rawSummary || rawSummary === rawTool || /^mcp__rwb-datahub__/i.test(rawSummary))) {
+    displaySummary = paramHint ? `${effectiveTool} · ${paramHint}` : effectiveTool;
+  }
+
+  return {
+    toolName: effectiveTool,
+    innerToolName: stripMcpPrefix(innerToolName),
+    skillId,
+    skillName,
+    paramHint,
+    displaySummary,
+  };
+}
+
 const EXCLUDED_FINGPT_HARNESS_RE = /workbuddy|claude[_ -]?desktop|t3[_ -]?code/i;
 
 export const HARNESS_STATUS_LABELS = Object.freeze({
@@ -243,7 +399,7 @@ export function harnessesAuthorized(catalog) {
 /**
  * Build grouped composer model/harness options.
  * - When external harnesses are authorized (primary/admin account), builds two clear groups:
- *   1) 外置 Harness (Codex / Claude Code / Antigravity / DeepSeek Harness (dsh) / custom CLIs)
+ *   1) 外置 Harness (Codex / Claude Code / Antigravity / DeepSeek Harness / custom CLIs)
  *   2) 过渡内置 · 即将下线 (内置 AlphaDesk / 内置 DSH)
  *   and enforces the external <-> built-in switching boundary via disabled + disabledReason.
  * - When external harnesses are NOT present/authorized (non-primary tenant or legacy views),
@@ -325,6 +481,7 @@ export function buildHarnessPickerData({ catalog = {}, state = {}, detail = null
   const favorites = [];
 
   for (const item of harnessItems) {
+    const cleanName = cleanHarnessDisplayName(item.name) || item.id;
     const statusText = harnessStatusLabel(item);
     const isReady = Boolean(item.available) && safeText(item.status || 'ready').toLowerCase() === 'ready';
     const labelMap = item.model_labels && typeof item.model_labels === 'object' ? item.model_labels : {};
@@ -352,8 +509,8 @@ export function buildHarnessPickerData({ catalog = {}, state = {}, detail = null
         if (modelItem.favorite) {
           favorites.push({
             harnessId: item.id,
-            harnessName: item.name,
-            harnessShortLabel: providerShortLabel(item),
+            harnessName: cleanName,
+            harnessShortLabel: providerShortLabel({ ...item, name: cleanName }),
             modelId: id,
             modelLabel: label,
             reasoningLevels,
@@ -378,8 +535,8 @@ export function buildHarnessPickerData({ catalog = {}, state = {}, detail = null
 
     providers.push({
       id: item.id,
-      name: item.name,
-      shortLabel: providerShortLabel(item),
+      name: cleanName,
+      shortLabel: providerShortLabel({ ...item, name: cleanName }),
       status: safeText(item.status || (isReady ? 'ready' : 'not_installed')),
       statusLabel: statusText,
       available: isReady,
@@ -572,6 +729,7 @@ export function buildGroupedComposerModelOptions({ catalog = {}, state = {}, det
 
   // Group 1: External Harnesses
   for (const item of harnessItems) {
+    const cleanName = cleanHarnessDisplayName(item.name) || item.id;
     const statusText = harnessStatusLabel(item);
     const isReady = Boolean(item.available) && safeText(item.status || 'ready').toLowerCase() === 'ready';
     const statusSuffix = isReady ? '' : `（${statusText}）`;
@@ -586,10 +744,10 @@ export function buildGroupedComposerModelOptions({ catalog = {}, state = {}, det
     for (const modelEntry of entries) {
       const value = encodeExternalHarnessValue(item.id, modelEntry.id);
       const baseName = modelEntry.label
-        ? `${item.name} · ${modelEntry.label}`
+        ? `${cleanName} · ${modelEntry.label}`
         : modelEntry.isCliDefault && models.length > 0 && isReady
-          ? `${item.name}（默认）`
-          : item.name;
+          ? `${cleanName}（默认）`
+          : cleanName;
       const option = {
         value,
         group: EXTERNAL_HARNESS_GROUP_LABEL,
@@ -755,7 +913,7 @@ export function createOptimisticModelSwitcher({
       const target = items.find((item) => item.id === selection.harnessId);
       const nextModel = selection.model || safeText(target?.default_model || target?.model || '');
       const nextEffort = safeText(selection.reasoningEffort || '');
-      const nextName = safeText(target?.name || selection.harnessId);
+      const nextName = cleanHarnessDisplayName(target?.name || selection.harnessId);
 
       // 1. Synchronous optimistic update (ZERO busy lock, instant UI feedback)
       state.selectedHarnessId = selection.harnessId;
@@ -1011,11 +1169,72 @@ export function applyHarnessEvent(detail, eventType, payload) {
     plan: [...asArray(detail.plan)],
     sources: [...asArray(detail.sources)],
     steps: [...asArray(detail.steps)],
+    timeline: [...asArray(detail.timeline)],
     workspace_files: [...asArray(detail.workspace_files)],
     turns: [...asArray(detail.turns)],
   };
 
+  const upsertTimelineItem = (rawItem) => {
+    if (!rawItem || typeof rawItem !== 'object') return;
+    const turnId = safeText(rawItem.turn_id || next.active_turn_id);
+    const seqNum = Number(rawItem.seq || incomingSeq || next.timeline.length + 1) || next.timeline.length + 1;
+    const item = {
+      ...rawItem,
+      id: safeText(rawItem.id || `tl-${turnId || 't'}-${seqNum}`),
+      seq: seqNum,
+      turn_id: turnId,
+    };
+    const idx = next.timeline.findIndex((entry) => entry.id === item.id);
+    if (idx >= 0) next.timeline[idx] = { ...next.timeline[idx], ...item };
+    else next.timeline.push(item);
+
+    if (turnId) {
+      const tIdx = next.turns.findIndex((t) => (t.turn_id || t.id) === turnId);
+      if (tIdx >= 0) {
+        const prevTl = [...asArray(next.turns[tIdx].timeline)];
+        const ti = prevTl.findIndex((entry) => entry.id === item.id);
+        if (ti >= 0) prevTl[ti] = { ...prevTl[ti], ...item };
+        else prevTl.push(item);
+        next.turns[tIdx] = { ...next.turns[tIdx], timeline: prevTl };
+      }
+    }
+  };
+
+  if (eventType === 'timeline' || eventType === 'narration') {
+    const items = Array.isArray(payload.items) ? payload.items : [payload];
+    for (const raw of items) {
+      if (!raw || typeof raw !== 'object') continue;
+      if (eventType === 'narration') {
+        const text = safeText(raw.summary ?? raw.text ?? raw.content).trim();
+        if (!text) continue;
+        upsertTimelineItem({
+          ...raw,
+          type: 'narration',
+          kind: 'narration',
+          status: raw.status || 'info',
+          summary: text,
+        });
+      } else {
+        upsertTimelineItem(raw);
+      }
+    }
+    return next;
+  }
+
   if (eventType === 'delta') {
+    if (payload.kind === 'narration' || payload.type === 'narration') {
+      const text = safeText(payload.delta ?? payload.text ?? payload.content).trim();
+      if (text) {
+        upsertTimelineItem({
+          ...payload,
+          type: 'narration',
+          kind: 'narration',
+          status: 'info',
+          summary: text,
+        });
+      }
+      return next;
+    }
     const turnId = safeText(payload.turn_id || next.active_turn_id);
     const chunk = safeText(payload.delta ?? payload.text ?? payload.content);
     if (!chunk) return next;
@@ -1138,6 +1357,9 @@ function projectSingleSource(raw, index) {
     title: safeText(raw.title || raw.name || id),
     url: safeText(raw.url || raw.href) || undefined,
     provider: safeText(raw.provider || raw.source) || undefined,
+    institution: safeText(raw.institution) || undefined,
+    sourceDate: safeText(raw.source_date || raw.sourceDate) || undefined,
+    queryGroup: safeText(raw.query_group || raw.queryGroup) || undefined,
     asof: safeText(raw.as_of || raw.asof) || undefined,
     accessedAt: safeText(raw.accessed_at || raw.accessedAt) || undefined,
     excerpt: safeText(raw.excerpt || raw.snippet) || undefined,
@@ -1260,7 +1482,15 @@ export function deduplicateWebSources(sources) {
 
 function projectSingleStep(raw, index) {
   const rawKind = safeText(raw.kind || 'step').toLowerCase();
-  const kind = rawKind === 'thinking' ? 'thinking' : rawKind === 'tool_call' || rawKind === 'tool' ? 'tool' : 'step';
+  const unwrapped = unwrapToolCallMeta(raw);
+  const kind =
+    rawKind === 'thinking'
+      ? 'thinking'
+      : rawKind === 'skill' || unwrapped.skillId || unwrapped.skillName
+        ? 'skill'
+        : rawKind === 'tool_call' || rawKind === 'tool'
+          ? 'tool'
+          : 'step';
   const argsText =
     typeof raw.arguments === 'string'
       ? raw.arguments
@@ -1271,25 +1501,135 @@ function projectSingleStep(raw, index) {
     seq: index + 1,
     callId: safeText(raw.id || `step-${index + 1}`),
     kind,
-    name: safeText(raw.tool_name || raw.name || ''),
-    title: safeText(raw.title || raw.tool_name || (kind === 'thinking' ? '思考过程' : '执行步骤')),
+    name: unwrapped.toolName || safeText(raw.tool_name || raw.name || ''),
+    ...(unwrapped.innerToolName ? { innerToolName: unwrapped.innerToolName } : {}),
+    ...(unwrapped.skillId ? { skillId: unwrapped.skillId } : {}),
+    ...(unwrapped.skillName ? { skillName: unwrapped.skillName } : {}),
+    title:
+      unwrapped.displaySummary ||
+      safeText(raw.title || raw.tool_name || (kind === 'thinking' ? '思考过程' : '执行步骤')),
     status: safeText(raw.status || 'completed'),
     args: argsText,
     detail: safeText(raw.result_summary || raw.summary || raw.detail || ''),
-    hint: safeText(raw.summary || ''),
+    hint: unwrapped.paramHint || safeText(raw.summary || ''),
     sourceIds: asArray(raw.source_ids).map(String),
     ms: typeof raw.duration_ms === 'number' ? raw.duration_ms : undefined,
     turnId: raw.turn_id || undefined,
   };
 }
 
+function projectTimelineItem(raw, index, fallbackTurnId = '') {
+  const unwrapped = unwrapToolCallMeta(raw);
+  const rawType = safeText(raw.type || '').toLowerCase();
+  const rawKind = safeText(raw.kind || '').toLowerCase();
+  const kind =
+    rawKind ||
+    (rawType === 'narration'
+      ? 'narration'
+      : unwrapped.skillId || unwrapped.skillName
+        ? 'skill'
+        : 'tool_call');
+  const type =
+    rawType ||
+    (kind === 'narration'
+      ? 'narration'
+      : kind === 'compaction' || kind === 'handoff' || kind === 'steer'
+        ? 'system_milestone'
+        : kind === 'final_answer'
+          ? 'final_answer'
+          : 'action');
+  const argsText =
+    typeof raw.arguments === 'string'
+      ? raw.arguments
+      : raw.arguments && typeof raw.arguments === 'object'
+        ? JSON.stringify(raw.arguments, null, 2)
+        : typeof raw.args === 'string'
+          ? raw.args
+          : undefined;
+  const seqNum = Number(raw.seq);
+  return {
+    id: safeText(raw.id || `tl-${fallbackTurnId || 't'}-${index + 1}`),
+    seq: Number.isFinite(seqNum) && seqNum > 0 ? Math.trunc(seqNum) : index + 1,
+    turnId: safeText(raw.turn_id || raw.turnId || fallbackTurnId) || undefined,
+    type,
+    kind,
+    ...(unwrapped.toolName ? { toolName: unwrapped.toolName } : {}),
+    ...(unwrapped.innerToolName ? { innerToolName: unwrapped.innerToolName } : {}),
+    ...(unwrapped.skillId ? { skillId: unwrapped.skillId } : {}),
+    ...(unwrapped.skillName ? { skillName: unwrapped.skillName } : {}),
+    status: safeText(raw.status || (type === 'narration' || type === 'system_milestone' ? 'info' : 'completed')),
+    summary:
+      type === 'narration'
+        ? safeText(raw.summary ?? raw.text ?? raw.content).trim()
+        : unwrapped.displaySummary || safeText(raw.summary || raw.title || unwrapped.toolName || '执行步骤'),
+    detail: safeText(raw.detail || raw.result_summary || '') || undefined,
+    args: argsText,
+    durationMs: typeof raw.duration_ms === 'number' && Number.isFinite(raw.duration_ms)
+      ? raw.duration_ms
+      : typeof raw.durationMs === 'number' && Number.isFinite(raw.durationMs)
+        ? raw.durationMs
+        : undefined,
+    createdAt: safeText(raw.created_at || raw.createdAt || '') || undefined,
+  };
+}
+
+function projectMountedCapabilities(raw, detail) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const mcpModules = asArray(src.mcp_modules || src.mcpModules)
+    .map((m) =>
+      m && typeof m === 'object'
+        ? {
+            id: safeText(m.id),
+            label: safeText(m.label || m.name || m.id),
+            enabled: m.enabled !== false,
+          }
+        : null,
+    )
+    .filter((m) => m && m.id);
+  const activeSkills = asArray(src.active_skills || src.activeSkills)
+    .map((s) =>
+      typeof s === 'string'
+        ? { id: s, name: s, pinned: false, source: 'explicit' }
+        : s && typeof s === 'object'
+          ? {
+              id: safeText(s.id),
+              name: safeText(s.name || s.id),
+              pinned: Boolean(s.pinned),
+              source: safeText(s.source || 'explicit'),
+            }
+          : null,
+    )
+    .filter((s) => s && s.id);
+  const pinnedSkills = asArray(src.pinned_skills || src.pinnedSkills)
+    .map((s) =>
+      typeof s === 'string'
+        ? { id: s, name: s, pinned: true }
+        : s && typeof s === 'object'
+          ? {
+              id: safeText(s.id),
+              name: safeText(s.name || s.id),
+              pinned: true,
+            }
+          : null,
+    )
+    .filter((s) => s && s.id);
+  const asOf = safeText(src.as_of || src.asOf || detail?.as_of || '').trim();
+  return {
+    mcpModules,
+    activeSkills,
+    pinnedSkills,
+    ...(asOf ? { asOf } : {}),
+  };
+}
+
 function projectTurnMeta(raw, fallbackDetail) {
   if (!raw || typeof raw !== 'object') return undefined;
   const usage = raw.token_usage && typeof raw.token_usage === 'object' ? raw.token_usage : null;
+  const rawHarnessName = safeText(raw.harness_name || fallbackDetail?.harness_name || raw.harness_id || '');
   return {
     turnId: safeText(raw.turn_id || ''),
     harnessId: safeText(raw.harness_id || fallbackDetail?.harness_id || ''),
-    harnessName: safeText(raw.harness_name || fallbackDetail?.harness_name || raw.harness_id || ''),
+    harnessName: cleanHarnessDisplayName(rawHarnessName) || rawHarnessName,
     model: safeText(raw.model || fallbackDetail?.model || ''),
     reasoningEffort: safeText(raw.reasoning_effort || fallbackDetail?.reasoning_effort || ''),
     transportUsed: safeText(raw.transport_used || raw.transportUsed || '').toLowerCase(),
@@ -1298,6 +1638,8 @@ function projectTurnMeta(raw, fallbackDetail) {
     resumedNative: Boolean(raw.resumed_native),
     handoffApplied: Boolean(raw.handoff_applied),
     durationMs: typeof raw.duration_ms === 'number' && Number.isFinite(raw.duration_ms) ? raw.duration_ms : null,
+    startedAt: safeText(raw.started_at || raw.created_at || '') || undefined,
+    completedAt: safeText(raw.completed_at || raw.finished_at || raw.updated_at || '') || undefined,
     tokenUsage: usage
       ? {
           inputTokens: typeof usage.input_tokens === 'number' ? usage.input_tokens : null,
@@ -1396,6 +1738,71 @@ function projectQualitySummary(raw, sources) {
   };
 }
 
+function projectTodoProgress(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const items = asArray(raw.items)
+    .map((item, idx) =>
+      item && typeof item === 'object'
+        ? {
+            id: safeText(item.id || `todo-${idx + 1}`),
+            text: safeText(item.text || item.title),
+            checked: Boolean(item.checked),
+            level: Number(item.level) || 0,
+            group: safeText(item.group),
+          }
+        : null,
+    )
+    .filter((item) => item && item.text);
+  const total = Number(raw.total ?? items.length) || 0;
+  const completed = Number(raw.completed ?? items.filter((it) => it.checked).length) || 0;
+  return {
+    path: safeText(raw.path || 'artifacts/todo.md'),
+    total,
+    completed,
+    items,
+  };
+}
+
+function projectAiNoteGroups(rawList) {
+  return asArray(rawList)
+    .map((grp, idx) => {
+      if (!grp || typeof grp !== 'object') return null;
+      const todoItems = asArray(grp.todo_items || grp.todoItems)
+        .map((it, i) =>
+          it && typeof it === 'object'
+            ? {
+                id: safeText(it.id || `g-todo-${idx}-${i}`),
+                text: safeText(it.text || it.title),
+                checked: Boolean(it.checked),
+                level: Number(it.level) || 0,
+                group: safeText(it.group || grp.title),
+              }
+            : null,
+        )
+        .filter((it) => it && it.text);
+      const notes = asArray(grp.notes)
+        .map((n) =>
+          n && typeof n === 'object'
+            ? {
+                path: safeText(n.path || n.name),
+                name: safeText(n.name || n.path),
+                title: safeText(n.title || n.name || n.path),
+                previewUrl: safeText(n.preview_url || n.previewUrl) || undefined,
+                sizeBytes: typeof (n.size_bytes ?? n.sizeBytes) === 'number' ? Number(n.size_bytes ?? n.sizeBytes) : null,
+              }
+            : null,
+        )
+        .filter((n) => n && n.path);
+      return {
+        id: safeText(grp.id || `note-group-${idx + 1}`),
+        title: safeText(grp.title || `子专题 ${idx + 1}`),
+        todoItems,
+        notes,
+      };
+    })
+    .filter(Boolean);
+}
+
 /**
  * Project a unified external-harness SessionDetail into the FinGPTTerminal view model.
  */
@@ -1411,6 +1818,10 @@ export function projectHarnessSession(detail, answerFeedback) {
       artifactFiles: [],
       userNotes: { content: '', injectToContext: true, updatedAt: 0 },
       aiNotes: [],
+      todoProgress: null,
+      aiNoteGroups: [],
+      notifyOnComplete: false,
+      notifyChannelIds: [],
       organization: { pinned: false, archived: false, folderId: null },
       qualitySummary: { sourceCount: 0, datahubCount: 0, webCount: 0, documentCount: 0, gaps: [] },
       turns: [],
@@ -1436,6 +1847,10 @@ export function projectHarnessSession(detail, answerFeedback) {
     : workspaceFiles.filter((f) => f.category === 'artifacts');
   const userNotes = projectUserNotes(detail.user_notes);
   const aiNotes = projectAiNotes(detail.ai_notes);
+  const todoProgress = projectTodoProgress(detail.todo_progress);
+  const aiNoteGroups = projectAiNoteGroups(detail.ai_note_groups);
+  const notifyOnComplete = Boolean(detail.notify_on_complete);
+  const notifyChannelIds = asArray(detail.notify_channel_ids).map((id) => safeText(id).trim()).filter(Boolean);
   const organization = projectOrganization(detail.organization);
   const dedupChanged = allSources.length !== rawProjectedSources.length;
   const qualitySummary = dedupChanged
@@ -1454,10 +1869,20 @@ export function projectHarnessSession(detail, answerFeedback) {
     : projectQualitySummary(detail.quality_summary, allSources);
 
   const turnMetaById = new Map();
+  const turnTimelineById = new Map();
   for (const t of asArray(detail.turns)) {
     const id = safeText(t.turn_id || t.id);
-    if (id) turnMetaById.set(id, projectTurnMeta(t, detail));
+    if (!id) continue;
+    turnMetaById.set(id, projectTurnMeta(t, detail));
+    if (Array.isArray(t.timeline) && t.timeline.length) {
+      turnTimelineById.set(
+        id,
+        t.timeline.map((item, idx) => projectTimelineItem(item, idx, id)),
+      );
+    }
   }
+  const allTopTimeline = asArray(detail.timeline).map((item, idx) => projectTimelineItem(item, idx));
+  const mountedCapabilities = projectMountedCapabilities(detail.mounted_capabilities, detail);
 
   const rawMessages = asArray(detail.messages);
   const roundMap = new Map();
@@ -1471,6 +1896,13 @@ export function projectHarnessSession(detail, answerFeedback) {
     const hasTurnScopedPlan = allPlan.some((p) => p.turnId === key);
     const hasTurnScopedSteps = allSteps.some((s) => s.turnId === key);
     const hasTurnScopedSources = allSources.some((s) => s.turnId === key);
+    const turnScopedTimeline = turnTimelineById.get(key) || [];
+    const topScopedTimeline = allTopTimeline.filter((tl) => tl.turnId === key);
+    const mergedTlMap = new Map();
+    for (const item of [...turnScopedTimeline, ...topScopedTimeline]) {
+      mergedTlMap.set(item.id, item);
+    }
+    const timeline = [...mergedTlMap.values()].sort((a, b) => a.seq - b.seq);
     const round = {
       id: roundCounter,
       roundNumber: roundCounter,
@@ -1480,6 +1912,7 @@ export function projectHarnessSession(detail, answerFeedback) {
       status: meta?.status || safeText(detail.status || 'completed'),
       plan: hasTurnScopedPlan ? allPlan.filter((p) => p.turnId === key) : [],
       steps: hasTurnScopedSteps ? allSteps.filter((s) => s.turnId === key) : [],
+      timeline,
       sources: hasTurnScopedSources ? allSources.filter((s) => s.turnId === key) : [],
       notes: [],
       stage: detail.status === 'running' ? '外置 Harness 执行中' : '',
@@ -1543,6 +1976,9 @@ export function projectHarnessSession(detail, answerFeedback) {
     if (!latestRound.steps.length && allSteps.length && !allSteps.some((s) => s.turnId)) {
       latestRound.steps = allSteps;
     }
+    if (!latestRound.timeline.length && allTopTimeline.length && !allTopTimeline.some((tl) => tl.turnId)) {
+      latestRound.timeline = allTopTimeline;
+    }
     if (!latestRound.sources.length && allSources.length && !allSources.some((s) => s.turnId)) {
       latestRound.sources = allSources;
     }
@@ -1552,12 +1988,18 @@ export function projectHarnessSession(detail, answerFeedback) {
     messages,
     plan: allPlan,
     steps: allSteps,
+    timeline: allTopTimeline,
+    mountedCapabilities,
     sources: allSources,
     workspaceFiles,
     inputFiles,
     artifactFiles,
     userNotes,
     aiNotes,
+    todoProgress,
+    aiNoteGroups,
+    notifyOnComplete,
+    notifyChannelIds,
     organization,
     qualitySummary,
     turns: rounds,
@@ -1736,9 +2178,24 @@ export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', f
             : [row],
       );
       const rawKind = safeText(data.kind || data.preview_kind).trim().toLowerCase();
+      let chartSpec = data.chart_spec && typeof data.chart_spec === 'object'
+        ? data.chart_spec
+        : data.chart && typeof data.chart === 'object'
+          ? data.chart
+          : null;
+      if (!chartSpec && (/\.chart\.json$/i.test(safeText(data.name || relPath)) || rawKind === 'chart' || rawKind === 'chart_json') && typeof data.text === 'string') {
+        try {
+          const parsed = JSON.parse(data.text);
+          if (parsed && typeof parsed === 'object' && Array.isArray(parsed.series)) chartSpec = parsed;
+        } catch {
+          chartSpec = null;
+        }
+      }
       const inferredKind =
-        rawKind ||
-        (columns.length || rows.length ? 'table' : typeof data.text === 'string' ? 'text' : 'binary');
+        chartSpec || rawKind === 'chart_json' || rawKind === 'chart'
+          ? 'chart'
+          : rawKind ||
+            (columns.length || rows.length ? 'table' : typeof data.text === 'string' ? 'text' : 'binary');
       return {
         path: safeText(data.path || relPath),
         name: safeText(data.name || relPath),
@@ -1754,6 +2211,7 @@ export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', f
         totalRows: typeof data.total_rows === 'number' ? data.total_rows : undefined,
         sheetNames: asArray(data.sheet_names).map(String),
         activeSheet: safeText(data.active_sheet || ''),
+        ...(chartSpec ? { chartSpec } : {}),
       };
     },
 
@@ -1920,14 +2378,15 @@ export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', f
         total: Number(data.total ?? asArray(data.items).length) || 0,
         items: asArray(data.items).map((t) => {
           const family = safeText(t.session_family || 'external_harness');
-          const harnessLabel = [t.harness_name || t.harness_id, t.model].filter(Boolean).join(' · ');
+          const cleanName = cleanHarnessDisplayName(t.harness_name || t.harness_id);
+          const harnessLabel = [cleanName, t.model].filter(Boolean).join(' · ');
           const rawTime = Number(t.updated_at) || Date.parse(t.updated_at) / 1000 || 0;
           return {
             id: safeText(t.id),
             title: safeText(t.title || '未命名研究'),
             sessionFamily: family,
             harnessId: safeText(t.harness_id || ''),
-            harnessName: safeText(t.harness_name || ''),
+            harnessName: cleanName,
             model: harnessLabel || safeText(t.model || ''),
             mode: safeText(t.mode || 'quick'),
             status: safeText(t.status || 'completed'),
@@ -1945,6 +2404,41 @@ export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', f
           };
         }),
       };
+    },
+
+    async listSkills(query = '') {
+      const q = safeText(query).trim();
+      const params = new URLSearchParams();
+      if (q) params.set('q', q);
+      const qs = params.toString();
+      const res = await runFetch(`${base}/skills${qs ? `?${qs}` : ''}`);
+      const data = await parseJsonResponse(res, '读取投研技能目录失败');
+      return asArray(data.items).map((item) => ({
+        id: safeText(item.id),
+        name: safeText(item.name || item.id),
+        description: safeText(item.description || ''),
+        category: safeText(item.category || item.institute_group_name || '投研技能'),
+        instituteGroup: safeText(item.institute_group || ''),
+        instituteGroupName: safeText(item.institute_group_name || ''),
+        assetCount: Number(item.asset_count || 0) || 0,
+      })).filter((item) => Boolean(item.id));
+    },
+
+    async updateContext(sessionId, { pinnedSkills, asOf, clearAsOf, notifyOnComplete, notifyChannelIds } = {}) {
+      const body = {};
+      if (Array.isArray(pinnedSkills)) body.pinned_skills = pinnedSkills.map((s) => safeText(s).trim()).filter(Boolean);
+      if (clearAsOf) body.clear_as_of = true;
+      else if (asOf !== undefined && asOf !== '') body.as_of = safeText(asOf).trim();
+      if (notifyOnComplete !== undefined) body.notify_on_complete = Boolean(notifyOnComplete);
+      if (Array.isArray(notifyChannelIds)) {
+        body.notify_channel_ids = notifyChannelIds.map((id) => safeText(id).trim()).filter(Boolean);
+      }
+      const res = await runFetch(`${base}/sessions/${encodeURIComponent(sessionId)}/context`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      return parseJsonResponse(res, '更新会话上下文配置失败');
     },
   };
 }
@@ -2275,6 +2769,10 @@ export function createFingptM3Client(apiBase = '/api/research/fingpt-harness', f
       return steerHarnessTurn(sessionId, { ...opts, apiBase: base, fetcher });
     },
 
+    resumeTurn(sessionId, opts = {}) {
+      return resumeHarnessTurn(sessionId, { ...opts, apiBase: base, fetcher });
+    },
+
     resumeStream(sessionId, opts = {}) {
       return connectResumableHarnessStream(sessionId, { ...opts, apiBase: base, fetcher });
     },
@@ -2505,6 +3003,8 @@ export async function steerHarnessTurn(
     model,
     reasoningEffort,
     asOf,
+    selectedSkills,
+    focusSelection,
     selectedInputFiles,
     apiBase = '/api/research/fingpt-harness',
     fetcher = globalThis.fetch,
@@ -2522,6 +3022,16 @@ export async function steerHarnessTurn(
   if (typeof fn !== 'function') {
     throw new Error('网络请求客户端不可用。');
   }
+  const focusPayload =
+    focusSelection && typeof focusSelection === 'object' && safeText(focusSelection.text).trim()
+      ? {
+          text: safeText(focusSelection.text).trim().slice(0, 8000),
+          ...(focusSelection.heading ? { heading: safeText(focusSelection.heading).trim() } : {}),
+          ...(focusSelection.turnId || focusSelection.turn_id
+            ? { turn_id: safeText(focusSelection.turnId || focusSelection.turn_id).trim() }
+            : {}),
+        }
+      : undefined;
   const body = {
     instruction: cleanInstruction,
     ...(mode ? { mode } : {}),
@@ -2529,6 +3039,8 @@ export async function steerHarnessTurn(
     ...(model ? { model } : {}),
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     ...(asOf ? { as_of: asOf } : {}),
+    ...(Array.isArray(selectedSkills) && selectedSkills.length ? { selected_skills: selectedSkills } : {}),
+    ...(focusPayload ? { focus_selection: focusPayload } : {}),
     ...(Array.isArray(selectedInputFiles) ? { selected_input_files: selectedInputFiles } : {}),
   };
   const opts = {
@@ -2577,6 +3089,105 @@ export async function steerHarnessTurn(
   }
 
   // If the steer SSE stream dropped before terminal event, resume via GET /stream?after_seq=
+  return new Promise((resolve, reject) => {
+    connectResumableHarnessStream(sessionId, {
+      afterSeq: result.lastSeq,
+      apiBase: base,
+      fetcher: fn,
+      onEvent,
+      onDone: (finalEvt) => {
+        onDone(finalEvt);
+        resolve({
+          lastSeq: finalEvt?.lastSeq ?? result.lastSeq,
+          status: safeText(finalEvt?.payload?.status || finalEvt?.eventType || 'completed'),
+        });
+      },
+      onError: (err) => reject(err),
+      signal,
+    });
+  });
+}
+
+/**
+ * Resume an interrupted/failed external-harness session from its latest checkpoint
+ * (`POST /api/research/fingpt-harness/sessions/{sid}/resume`), optionally switching
+ * harness/model/effort, and consume the SSE continuation stream.
+ */
+export async function resumeHarnessTurn(
+  sessionId,
+  {
+    harnessId,
+    model,
+    reasoningEffort,
+    mode,
+    instruction,
+    selectedSkills,
+    apiBase = '/api/research/fingpt-harness',
+    fetcher = globalThis.fetch,
+    onEvent = () => {},
+    onDone = () => {},
+    signal,
+  } = {},
+) {
+  const base = safeText(apiBase || '/api/research/fingpt-harness').replace(/\/+$/, '');
+  const fn = fetcher || globalThis.fetch;
+  if (typeof fn !== 'function') {
+    throw new Error('网络请求客户端不可用。');
+  }
+  const cleanInstruction = safeText(instruction).trim();
+  const body = {
+    ...(harnessId ? { harness_id: harnessId } : {}),
+    ...(model ? { model } : {}),
+    ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+    ...(mode ? { mode } : {}),
+    ...(cleanInstruction ? { instruction: cleanInstruction.slice(0, 4000) } : {}),
+    ...(Array.isArray(selectedSkills) && selectedSkills.length ? { selected_skills: selectedSkills } : {}),
+  };
+  const opts = {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      'X-Research-User-Action': '?1',
+    },
+    body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
+  };
+  const url = `${base}/sessions/${encodeURIComponent(sessionId)}/resume`;
+  const res = fn === globalThis.fetch ? await globalThis.fetch(url, opts) : await fn(url, opts);
+
+  if (!res.ok) {
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    const detail = data?.detail || data?.message || data?.error || `断点续跑请求失败（HTTP ${res.status}）`;
+    const err = new Error(typeof detail === 'string' ? detail : `断点续跑请求失败（HTTP ${res.status}）`);
+    err.status = res.status;
+    err.payload = data;
+    throw err;
+  }
+
+  const contentType = safeText(res.headers?.get?.('content-type') || '').toLowerCase();
+  if (contentType.includes('application/json') && typeof res.json === 'function') {
+    const data = await res.json();
+    const seq = Number(data?.last_event_seq ?? data?.seq ?? 0) || 0;
+    onDone({ eventType: 'done', payload: data || {}, lastSeq: seq });
+    return { lastSeq: seq, status: safeText(data?.status || 'completed') };
+  }
+
+  const result = await consumeSseResponse(res, { lastSeq: 0, onEvent, signal });
+  if (result.terminalEvent || signal?.aborted) {
+    if (result.terminalEvent) onDone(result.terminalEvent);
+    return {
+      lastSeq: result.lastSeq,
+      status: safeText(result.terminalEvent?.payload?.status || result.terminalEvent?.eventType || 'completed'),
+    };
+  }
+
   return new Promise((resolve, reject) => {
     connectResumableHarnessStream(sessionId, {
       afterSeq: result.lastSeq,

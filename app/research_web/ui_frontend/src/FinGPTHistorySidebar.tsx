@@ -1,7 +1,29 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, GlassModal, notifyToast, Select } from './components';
-import { ProviderIcon, ShellIcon } from './icons';
+import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from './icons';
 import type { FinGPTM2Api, ResearchStudyItem, SessionFolderItem } from './fingpt-m2-types';
+
+const HISTORY_BATCH_SIZE = 30;
+const UNREAD_DONE_STORAGE_KEY = 'rwb_fingpt_unread_done_v2';
+
+function loadUnreadDoneIds(): string[] {
+  try {
+    const raw = globalThis.sessionStorage?.getItem(UNREAD_DONE_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveUnreadDoneIds(ids: string[]) {
+  try {
+    globalThis.sessionStorage?.setItem(UNREAD_DONE_STORAGE_KEY, JSON.stringify(ids.slice(0, 50)));
+  } catch {
+    /* ignore storage quota errors */
+  }
+}
 
 const MATCH_FIELD_LABELS: Record<string, string> = {
   title: '标题',
@@ -47,10 +69,11 @@ function timeBucket(seconds: number): 'today' | 'week' | 'older' {
 
 function conciseModelLabel(item: ResearchStudyItem): string {
   const raw = (item.model || '').trim();
-  if (!raw) return item.harnessName || '';
+  if (!raw) return cleanHarnessDisplayName(item.harnessName || '');
   return raw
+    .replace(/\s*\((?:agy|dsh)\)/gi, '')
     .replace(/^Codex CLI\s*·\s*/i, 'Codex · ')
-    .replace(/^DeepSeek Harness(?:\s*\(dsh\))?\s*·\s*/i, 'DSH · ');
+    .replace(/^DeepSeek Harness\s*·\s*/i, 'DSH · ');
 }
 
 function errorText(err: unknown): string {
@@ -98,6 +121,53 @@ export function FinGPTHistorySidebar({
   const [folders, setFolders] = useState<SessionFolderItem[]>([]);
   const [searchResults, setSearchResults] = useState<ResearchStudyItem[] | null>(null);
   const [searching, setSearching] = useState(false);
+  const [historyLimit, setHistoryLimit] = useState(HISTORY_BATCH_SIZE);
+  const [unreadDoneIds, setUnreadDoneIds] = useState<string[]>(() => loadUnreadDoneIds());
+  const [bgCompletedBanner, setBgCompletedBanner] = useState<ResearchStudyItem | null>(null);
+  const prevRunningIdsRef = useRef<Set<string>>(new Set());
+
+  // Clear unread-done state when opening that session
+  useEffect(() => {
+    if (!currentSessionId) return;
+    setUnreadDoneIds((prev) => {
+      if (!prev.includes(currentSessionId)) return prev;
+      const next = prev.filter((id) => id !== currentSessionId);
+      saveUnreadDoneIds(next);
+      return next;
+    });
+    setBgCompletedBanner((prev) => (prev?.id === currentSessionId ? null : prev));
+  }, [currentSessionId]);
+
+  // Detect background running -> finished transitions across concurrent sessions
+  useEffect(() => {
+    const prevRunning = prevRunningIdsRef.current;
+    const nowRunning = new Set<string>();
+    const newlyFinished: ResearchStudyItem[] = [];
+    for (const item of history) {
+      if (item.running) {
+        nowRunning.add(item.id);
+      } else if (prevRunning.has(item.id) && item.id !== currentSessionId) {
+        newlyFinished.push(item);
+      }
+    }
+    prevRunningIdsRef.current = nowRunning;
+    if (newlyFinished.length > 0) {
+      setUnreadDoneIds((prev) => {
+        const merged = Array.from(new Set([...newlyFinished.map((x) => x.id), ...prev]));
+        saveUnreadDoneIds(merged);
+        return merged;
+      });
+      const first = newlyFinished[0];
+      setBgCompletedBanner(first);
+      const isFailed = first.status === 'failed' || first.status === 'interrupted';
+      notifyToast(
+        isFailed
+          ? `「${first.title || '研究任务'}」执行中断，可点击查看或断点续跑`
+          : `「${first.title || '研究任务'}」研究已完成`,
+        { tone: isFailed ? 'warning' : 'success', dedupeKey: `bg-done:${first.id}` },
+      );
+    }
+  }, [history, currentSessionId]);
 
   // T3-style floating filter & topic folder popover
   const [popoverOpen, setPopoverOpen] = useState(false);
@@ -334,22 +404,37 @@ export function FinGPTHistorySidebar({
     }
   }
 
+  const unreadDoneSet = useMemo(() => new Set(unreadDoneIds), [unreadDoneIds]);
+
   function renderStudyRow(item: ResearchStudyItem) {
     const isExternal = item.sessionFamily === 'external_harness';
     const modelText = conciseModelLabel(item);
     const folderLabel = !selectedFolderId && item.folderId ? folderNameById.get(item.folderId) : undefined;
+    const isUnreadDone = !item.running && item.id !== currentSessionId && unreadDoneSet.has(item.id);
     return (
       <div
         className="fg-study"
         key={item.id}
         data-selected={item.id === currentSessionId}
         data-session-family={item.sessionFamily || 'builtin'}
+        data-running={item.running ? 'true' : undefined}
+        data-unread-done={isUnreadDone ? 'true' : undefined}
       >
         <a
           href={item.href}
           aria-current={item.id === currentSessionId ? 'page' : undefined}
           data-tooltip={item.title}
-          onClick={onSelectStudy}
+          onClick={() => {
+            if (isUnreadDone) {
+              setUnreadDoneIds((prev) => {
+                const next = prev.filter((id) => id !== item.id);
+                saveUnreadDoneIds(next);
+                return next;
+              });
+            }
+            setBgCompletedBanner((prev) => (prev?.id === item.id ? null : prev));
+            onSelectStudy();
+          }}
         >
           <span className="fg-history-title">
             <strong>
@@ -357,7 +442,14 @@ export function FinGPTHistorySidebar({
               {item.title || '未命名研究'}
             </strong>
             {item.running ? (
-              <small>{item.progress !== undefined ? `${item.progress}%` : studyStatusLabel(item.status) || '运行中'}</small>
+              <small className="fg-history-working" data-history-working="true">
+                <ShellIcon name="loaderDashed" className="ui-icon fg-history-spin" />
+                <span>{item.progress !== undefined ? `${item.progress}%` : '工作中'}</span>
+              </small>
+            ) : isUnreadDone ? (
+              <small className="fg-history-unread-done" data-unread-done-label="true">
+                {item.status === 'failed' || item.status === 'interrupted' ? '待续跑' : '已完成'}
+              </small>
             ) : (
               <time>{formatStudyTime(item.time)}</time>
             )}
@@ -605,56 +697,123 @@ export function FinGPTHistorySidebar({
         </div>
       )}
 
+      {bgCompletedBanner && (
+        <div className="fg-bg-complete-banner" role="status" data-bg-complete-banner="true">
+          <ShellIcon name="checkCircle" />
+          <a
+            href={bgCompletedBanner.href}
+            className="fg-bg-complete-link"
+            onClick={() => {
+              setBgCompletedBanner(null);
+              onSelectStudy();
+            }}
+          >
+            <span>「{bgCompletedBanner.title || '研究任务'}」已完成</span>
+            <strong>查看</strong>
+          </a>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="fg-icon-action"
+            aria-label="关闭完成提示"
+            onClick={() => setBgCompletedBanner(null)}
+          >
+            <ShellIcon name="close" />
+          </Button>
+        </div>
+      )}
+
       <div className="fg-history-list">
         {searching && <p role="status">正在检索…</p>}
         {!searching && effectiveItems.length === 0 && (
           <p>{query.trim() || hasActiveFilter ? '无匹配研究记录' : '暂无研究记录'}</p>
         )}
 
-        {isFlatMode && effectiveItems.map(renderStudyRow)}
-
-        {!isFlatMode && grouped && (
+        {isFlatMode && (
           <>
-            {grouped.runningItems.length > 0 && (
+            {effectiveItems.slice(0, historyLimit).map(renderStudyRow)}
+            {effectiveItems.length > historyLimit && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="fg-batch-more"
+                data-expand-batch="history"
+                onClick={() => setHistoryLimit((prev) => prev + HISTORY_BATCH_SIZE)}
+              >
+                展开剩余 {effectiveItems.length - historyLimit} 条研究
+              </Button>
+            )}
+          </>
+        )}
+
+        {!isFlatMode && grouped && (() => {
+          let budget = historyLimit;
+          const take = (arr: ResearchStudyItem[]) => {
+            if (budget <= 0) return [];
+            const slice = arr.slice(0, budget);
+            budget -= slice.length;
+            return slice;
+          };
+          const runningSlice = take(grouped.runningItems);
+          const pinnedSlice = take(grouped.pinnedItems);
+          const todaySlice = take(grouped.today);
+          const weekSlice = take(grouped.week);
+          const olderSlice = take(grouped.older);
+          const remaining = Math.max(0, effectiveItems.length - historyLimit);
+          return (
+          <>
+            {runningSlice.length > 0 && (
               <section className="fg-history-group" data-group="running">
                 <header>
                   <span>运行中</span>
                   <span className="is-num">{grouped.runningItems.length}</span>
                 </header>
-                {grouped.runningItems.map(renderStudyRow)}
+                {runningSlice.map(renderStudyRow)}
               </section>
             )}
 
-            {grouped.pinnedItems.length > 0 && (
+            {pinnedSlice.length > 0 && (
               <section className="fg-history-group" data-group="pinned">
                 <header>
                   <span>置顶</span>
                   <span className="is-num">{grouped.pinnedItems.length}</span>
                 </header>
-                {grouped.pinnedItems.map(renderStudyRow)}
+                {pinnedSlice.map(renderStudyRow)}
               </section>
             )}
 
-            {grouped.today.length > 0 && (
+            {todaySlice.length > 0 && (
               <section className="fg-history-group" data-group="today">
                 <header><span>今天</span></header>
-                {grouped.today.map(renderStudyRow)}
+                {todaySlice.map(renderStudyRow)}
               </section>
             )}
-            {grouped.week.length > 0 && (
+            {weekSlice.length > 0 && (
               <section className="fg-history-group" data-group="week">
                 <header><span>近 7 天</span></header>
-                {grouped.week.map(renderStudyRow)}
+                {weekSlice.map(renderStudyRow)}
               </section>
             )}
-            {grouped.older.length > 0 && (
+            {olderSlice.length > 0 && (
               <section className="fg-history-group" data-group="older">
                 <header><span>更早</span></header>
-                {grouped.older.map(renderStudyRow)}
+                {olderSlice.map(renderStudyRow)}
               </section>
             )}
+            {remaining > 0 && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="fg-batch-more"
+                data-expand-batch="history"
+                onClick={() => setHistoryLimit((prev) => prev + HISTORY_BATCH_SIZE)}
+              >
+                展开剩余 {remaining} 条研究
+              </Button>
+            )}
           </>
-        )}
+          );
+        })()}
       </div>
 
       {/* Session Management Modal */}

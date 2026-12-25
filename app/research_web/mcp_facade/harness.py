@@ -69,6 +69,37 @@ DEFAULT_PROTOCOL = "2025-06-18"
 
 _PAT_RE = re.compile(r"rwb_pat_[A-Za-z0-9_-]{43}\Z", re.ASCII)
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z", re.ASCII)
+_SKILL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,99}\Z", re.ASCII)
+_PROTECTED_READ_TOOLS = frozenset(
+    {
+        "list_skills",
+        "get_skill_guide",
+        "read_skill_asset",
+        "search_knowledge",
+        "read_knowledge_doc",
+        "search_report_library",
+        "read_report_artifact",
+    }
+)
+
+
+def validate_skill_asset_path(raw_path: Any) -> str:
+    """Validate and normalize a strictly relative POSIX companion asset path inside a skill package."""
+    cleaned = raw_path.strip() if isinstance(raw_path, str) else ""
+    if not cleaned or len(cleaned) > 260:
+        raise ValueError("invalid_asset_path")
+    if "\\" in cleaned or cleaned.startswith("/") or cleaned.endswith("/"):
+        raise ValueError("invalid_asset_path")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise ValueError("invalid_asset_path")
+    parts = cleaned.split("/")
+    if ":" in parts[0]:
+        raise ValueError("invalid_asset_path")
+    for seg in parts:
+        if not seg or seg in {".", ".."}:
+            raise ValueError("invalid_asset_path")
+    return "/".join(parts)
+
 
 PAT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS mcp_api_tokens (
@@ -461,7 +492,12 @@ def _static_tool_definitions() -> list[dict[str, Any]]:
         },
         {
             "name": "rwb_datahub_execute_tool",
-            "description": "Execute any registered DataHub business tool by name.",
+            "description": (
+                "Compatibility fallback wrapper to execute a DataHub business tool by name. "
+                "Prefer calling the direct named business tools (such as search_assets, "
+                "get_stock_quote, get_stock_financials, get_intel_feed, get_economic_calendar) "
+                "directly instead of this wrapper."
+            ),
             "inputSchema": _schema_without_extra(
                 {
                     "type": "object",
@@ -532,6 +568,127 @@ def _static_tool_definitions() -> list[dict[str, Any]]:
                         "expected_version": {"type": ["integer", "null"], "minimum": 1},
                     },
                     "required": ["skill_id"],
+                }
+            ),
+            "annotations": ro,
+        },
+        {
+            "name": "read_skill_asset",
+            "description": (
+                "Read a companion asset file (references/, templates/, scripts/, assets/) "
+                "inside a published Research Skill package by relative path (read-only)."
+            ),
+            "inputSchema": _schema_without_extra(
+                {
+                    "type": "object",
+                    "properties": {
+                        "skill_id": {"type": "string", "pattern": r"^[a-z0-9][a-z0-9_-]{0,99}$"},
+                        "asset_path": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 260,
+                            "description": "Relative POSIX path returned by get_skill_guide.assets (no '..' or leading '/').",
+                        },
+                        "max_chars": {
+                            "type": "integer",
+                            "minimum": 256,
+                            "maximum": 64000,
+                            "default": 24000,
+                        },
+                    },
+                    "required": ["skill_id", "asset_path"],
+                }
+            ),
+            "annotations": ro,
+        },
+        {
+            "name": "search_knowledge",
+            "description": (
+                "Search authorized Knowledge Base documents by keyword (read-only). "
+                "Returns document titles, IDs, excerpts, and availability."
+            ),
+            "inputSchema": _schema_without_extra(
+                {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "default": ""},
+                        "limit": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 50,
+                            "default": 10,
+                        },
+                    },
+                }
+            ),
+            "annotations": ro,
+        },
+        {
+            "name": "read_knowledge_doc",
+            "description": (
+                "Read bounded UTF-8 text content of an authorized Knowledge Base document "
+                "by doc_id (read-only)."
+            ),
+            "inputSchema": _schema_without_extra(
+                {
+                    "type": "object",
+                    "properties": {
+                        "doc_id": {"type": "string", "minLength": 1, "maxLength": 260},
+                        "version": {"type": ["string", "null"]},
+                        "max_chars": {
+                            "type": "integer",
+                            "minimum": 256,
+                            "maximum": 64000,
+                            "default": 16000,
+                        },
+                    },
+                    "required": ["doc_id"],
+                }
+            ),
+            "annotations": ro,
+        },
+        {
+            "name": "search_report_library",
+            "description": (
+                "Search authorized internal Research Report Library runs and archived reports "
+                "by keyword (read-only)."
+            ),
+            "inputSchema": _schema_without_extra(
+                {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "default": ""},
+                        "limit": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 50,
+                            "default": 10,
+                        },
+                    },
+                }
+            ),
+            "annotations": ro,
+        },
+        {
+            "name": "read_report_artifact",
+            "description": (
+                "Read bounded UTF-8 text content of an authorized Report Library run artifact "
+                "by run_id and optional filename (read-only)."
+            ),
+            "inputSchema": _schema_without_extra(
+                {
+                    "type": "object",
+                    "properties": {
+                        "run_id": {"type": "string", "minLength": 1, "maxLength": 160},
+                        "filename": {"type": ["string", "null"]},
+                        "max_chars": {
+                            "type": "integer",
+                            "minimum": 256,
+                            "maximum": 64000,
+                            "default": 16000,
+                        },
+                    },
+                    "required": ["run_id"],
                 }
             ),
             "annotations": ro,
@@ -932,12 +1089,158 @@ class HarnessMCP:
             if not isinstance(skill_id, str):
                 raise ValueError("invalid_skill_id")
             include_refs = bool(arguments.get("include_references", False))
-            return await self.datahub.get_skill_guide(
+            guide = await self.datahub.get_skill_guide(
                 record,
                 skill_id,
                 include_references=include_refs,
                 expected_version=arguments.get("expected_version"),
             )
+            if isinstance(guide, dict):
+                refs = guide.get("references") if isinstance(guide.get("references"), list) else []
+                assets = [
+                    {
+                        "path": str(ref.get("path") or ""),
+                        "size": len(str(ref.get("content") or "").encode("utf-8")),
+                    }
+                    for ref in refs
+                    if isinstance(ref, dict) and ref.get("path")
+                ]
+                return {
+                    **guide,
+                    "skill_id": str(guide.get("skill_id") or guide.get("id") or skill_id),
+                    "skill_name": str(guide.get("skill_name") or guide.get("name") or skill_id),
+                    "assets": (
+                        guide.get("assets") if isinstance(guide.get("assets"), list) else assets
+                    ),
+                }
+            return guide
+
+        if name == "read_skill_asset":
+            skill_id = arguments.get("skill_id")
+            if not isinstance(skill_id, str) or not _SKILL_ID_RE.fullmatch(skill_id.strip()):
+                raise ValueError("invalid_skill_id")
+            asset_path = validate_skill_asset_path(arguments.get("asset_path"))
+            raw_max = arguments.get("max_chars", 24000)
+            if isinstance(raw_max, bool) or not isinstance(raw_max, int):
+                raise ValueError("invalid_max_chars")
+            max_chars = max(256, min(64000, raw_max))
+            guide = await self.datahub.get_skill_guide(
+                record,
+                skill_id.strip(),
+                include_references=True,
+            )
+            refs = guide.get("references") if isinstance(guide, dict) else []
+            matched = None
+            for ref in refs if isinstance(refs, list) else []:
+                if isinstance(ref, dict) and str(ref.get("path") or "") == asset_path:
+                    matched = ref
+                    break
+            if matched is None:
+                raise ReadError("skill_asset_not_found")
+            full_text = str(matched.get("content") or "")
+            truncated = len(full_text) > max_chars
+            return {
+                "skill_id": str(guide.get("id") or skill_id.strip()),
+                "skill_name": str(guide.get("name") or skill_id.strip()),
+                "asset_path": asset_path,
+                "size": len(full_text.encode("utf-8")),
+                "truncated": truncated,
+                "content": full_text[:max_chars],
+            }
+
+        if name in {
+            "search_knowledge",
+            "read_knowledge_doc",
+            "search_report_library",
+            "read_report_artifact",
+        }:
+            if CONFIGURED_DATA_SCOPE not in record.scopes:
+                raise ReadError("access_denied")
+            backend = await self.datahub._backend(record.user_id)
+            if backend.service_only:
+                raise ReadError("embedded_research_disabled")
+            from urllib.parse import quote
+
+            if name == "search_knowledge":
+                query = str(arguments.get("query") or "").strip()
+                raw_lim = arguments.get("limit", 10)
+                if isinstance(raw_lim, bool) or not isinstance(raw_lim, int):
+                    raise ValueError("invalid_limit")
+                lim = max(1, min(50, raw_lim))
+                try:
+                    data = await self.datahub._request(
+                        backend,
+                        "GET",
+                        f"/api/research/fingpt/library/knowledge?q={quote(query)}&limit={lim}",
+                    )
+                except ReadError:
+                    return {
+                        "available": False,
+                        "status": "unconfigured",
+                        "message": "知识库当前未配置或不可用，请改用 DataHub、内部研报库或联网搜索。",
+                        "total": 0,
+                        "items": [],
+                    }
+                items = data.get("items") if isinstance(data, dict) else []
+                clean_items = [x for x in (items or []) if isinstance(x, dict)]
+                return {
+                    "available": True,
+                    "status": "ok",
+                    "total": len(clean_items),
+                    "items": clean_items,
+                }
+
+            if name == "search_report_library":
+                query = str(arguments.get("query") or "").strip()
+                raw_lim = arguments.get("limit", 10)
+                if isinstance(raw_lim, bool) or not isinstance(raw_lim, int):
+                    raise ValueError("invalid_limit")
+                lim = max(1, min(50, raw_lim))
+                try:
+                    data = await self.datahub._request(
+                        backend,
+                        "GET",
+                        f"/api/research/fingpt/library/reports?q={quote(query)}&limit={lim}",
+                    )
+                except ReadError:
+                    return {
+                        "available": False,
+                        "status": "unavailable",
+                        "message": "内部研报库当前不可用。",
+                        "total": 0,
+                        "items": [],
+                    }
+                items = data.get("items") if isinstance(data, dict) else []
+                clean_items = [x for x in (items or []) if isinstance(x, dict)]
+                return {
+                    "available": True,
+                    "status": "ok",
+                    "total": len(clean_items),
+                    "items": clean_items,
+                }
+
+            if name == "read_knowledge_doc":
+                doc_id = arguments.get("doc_id")
+                if not isinstance(doc_id, str) or not doc_id.strip():
+                    raise ValueError("invalid_doc_id")
+                return {
+                    "available": False,
+                    "status": "unconfigured",
+                    "doc_id": doc_id.strip(),
+                    "message": "多用户网关暂不支持直接读取知识库正文，请先在工作台引用文档到会话参考资料或使用本地单用户 /mcp/harness。",
+                    "content": "",
+                }
+
+            run_id = arguments.get("run_id")
+            if not isinstance(run_id, str) or not run_id.strip():
+                raise ValueError("invalid_run_id")
+            return {
+                "available": False,
+                "status": "unavailable",
+                "run_id": run_id.strip(),
+                "message": "多用户网关暂不支持直接读取研报原文，请先在工作台引用报告到会话参考资料或使用本地单用户 /mcp/harness。",
+                "content": "",
+            }
 
         if name in PIT_TOOLS:
             validate_arguments(name, arguments)
@@ -1143,7 +1446,7 @@ class HarnessMCP:
                 and item["method"] == "tools/call"
                 and (
                     item["params"]["name"] in PROJECT_ACTIONS
-                    or item["params"]["name"] in ("list_skills", "get_skill_guide")
+                    or item["params"]["name"] in _PROTECTED_READ_TOOLS
                 )
             ):
                 protected_indexes.append(len(responses))

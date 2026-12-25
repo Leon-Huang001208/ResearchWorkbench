@@ -5,6 +5,7 @@ import { deskHealthReady } from './qa-mount.mjs';
 import {
   BUILTIN_TO_EXTERNAL_TOOLTIP,
   EXTERNAL_TO_BUILTIN_TOOLTIP,
+  cleanHarnessDisplayName,
   createFingptM2Client,
   createFingptM3Client,
   harnessesAuthorized,
@@ -338,11 +339,12 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     const active = t.id === sid;
     const status = active ? d.status : t.status;
     const running = isRunning(status) || Boolean(active && d.can_cancel);
-    const harnessLabel = [t.harness_name || t.harness_id, t.model].filter(Boolean).join(' · ');
+    const cleanName = cleanHarnessDisplayName(t.harness_name || t.harness_id);
+    const harnessLabel = [cleanName, t.model].filter(Boolean).join(' · ');
     const org = active ? (d.organization || {}) : (t.organization || {});
     return {
       id: t.id, title: t.title || '外置研究', mode: active ? (d.mode || d.research_mode || 'quick') : (t.mode || t.research_mode || 'quick'),
-      model: harnessLabel || t.model, harnessId: t.harness_id || '', harnessName: t.harness_name || '',
+      model: harnessLabel || t.model, harnessId: t.harness_id || '', harnessName: cleanName,
       running, status, sessionFamily: 'external_harness',
       pinned: Boolean(org.pinned ?? t.pinned),
       archived: Boolean(org.archived ?? t.archived),
@@ -493,6 +495,18 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
       return res;
     },
     searchSessions: (opts) => m2Api.searchSessions(opts),
+    listSkills: (q) => m2Api.listSkills(q),
+    updateContext: async (payload) => {
+      const targetId = session();
+      const updated = await m2Api.updateContext(targetId, payload);
+      if (updated && updated.id === s.detail?.id) {
+        s.detail = { ...s.detail, ...updated };
+      }
+      if (payload?.clearAsOf) controller.setResearchAsOf?.('');
+      else if (payload?.asOf) controller.setResearchAsOf?.(payload.asOf);
+      render();
+      return updated;
+    },
   } : undefined;
   const m3 = m3Api ? {
     exportSession: (payload) => m3Api.exportSession(session(), payload),
@@ -501,22 +515,31 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     sendToDelivery: (payload) => m3Api.sendToDelivery(session(), payload),
     handoffToReportProject: (payload) => m3Api.handoffToReportProject(session(), payload),
     getAutomationPrefill: (payload) => m3Api.getAutomationPrefill(session(), payload),
+    steerTurn: (payload) => m3Api.steerTurn(session(), payload),
+    resumeTurn: (payload) => m3Api.resumeTurn(session(), payload),
+    resumeStream: (opts) => m3Api.resumeStream(session(), opts),
   } : undefined;
   return {
     openReferences,
     sessionFamily,
     boundaryHint,
+    mountedCapabilities: harnessProj?.mountedCapabilities,
+    turns: harnessProj?.turns || desk?.turns || [],
     workspaceFiles: harnessProj?.workspaceFiles || [],
     inputFiles: harnessProj?.inputFiles || [],
     artifactFiles: harnessProj?.artifactFiles || [],
     userNotes: harnessProj?.userNotes || { content: '', injectToContext: true, updatedAt: 0 },
     aiNotes: harnessProj?.aiNotes || [],
+    todoProgress: harnessProj?.todoProgress || null,
+    aiNoteGroups: harnessProj?.aiNoteGroups || [],
+    notifyOnComplete: Boolean(harnessProj?.notifyOnComplete),
+    notifyChannelIds: harnessProj?.notifyChannelIds || [],
     organization: harnessProj?.organization || { pinned: false, archived: false, folderId: null },
     qualitySummary: harnessProj?.qualitySummary || { sourceCount: sources.length, datahubCount: 0, webCount: 0, documentCount: 0, gaps: [] },
     m2,
     m3,
     engine: isExternalSession ? 'external_harness' : (d.execution_engine || s.terminalEngine || 'alphadesk'),
-    model: isExternalSession ? [d.harness_name || d.harness_id, d.model].filter(Boolean).join(' · ') : (d.model || ''),
+    model: isExternalSession ? [cleanHarnessDisplayName(d.harness_name || d.harness_id), d.model].filter(Boolean).join(' · ') : (d.model || ''),
     recipe:s.deskSkill || undefined,
     options:(engine,recipe)=>controller.setTerminalOptions(engine,recipe),
     desk: harnessProj?.current || desk?.current,
@@ -590,7 +613,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     query: async (name,args,signal) => readTerminalData(api,name,args,signal),
     prefill: (text,replace)=>controller.prefillTerminal(text,replace),
     setDraft: value=>controller.setDraft(value),
-    async send(text) {
+    async send(text, sendOpts = {}) {
       if (s.route.page!=='fingpt' || !s.route.terminal || (sid && sid!==s.detail?.id)) throw new Error('会话已切换，未发送。');
       if (!text.trim()) return;
       if (isExternalSelected) {
@@ -598,12 +621,34 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
         const model = s.selectedHarnessModel || d.model || undefined;
         const reasoningEffort = s.selectedReasoningEffort || d.reasoning_effort || undefined;
         const mode = s.researchMode || 'quick';
-        const asOf = s.researchAsOf || undefined;
+        const asOf = (sendOpts?.asOf !== undefined ? sendOpts.asOf : s.researchAsOf) || undefined;
+        const selectedSkills = Array.isArray(sendOpts?.selectedSkills) && sendOpts.selectedSkills.length
+          ? sendOpts.selectedSkills
+          : undefined;
+        const pinnedSkills = Array.isArray(sendOpts?.pinnedSkills) && sendOpts.pinnedSkills.length
+          ? sendOpts.pinnedSkills
+          : undefined;
+        const rawFocus = sendOpts?.focusSelection;
+        const focusSelection = rawFocus && typeof rawFocus === 'object' && String(rawFocus.text || '').trim()
+          ? {
+              text: String(rawFocus.text).trim().slice(0, 8000),
+              ...(rawFocus.heading ? { heading: String(rawFocus.heading).trim() } : {}),
+              ...(rawFocus.turnId || rawFocus.turn_id ? { turn_id: String(rawFocus.turnId || rawFocus.turn_id).trim() } : {}),
+            }
+          : undefined;
         if (!harnessId) throw new Error('请先选择一个外置 Harness。');
         let targetId = sid;
         if (!targetId) {
           const title = Array.from(text.trim().replace(/\s+/g, ' ')).slice(0, 55).join('');
-          const created = await api.createFingptHarnessSession({ title, harness_id: harnessId, model, reasoning_effort: reasoningEffort, mode, as_of: asOf });
+          const created = await api.createFingptHarnessSession({
+            title,
+            harness_id: harnessId,
+            model,
+            reasoning_effort: reasoningEffort,
+            mode,
+            as_of: asOf,
+            ...(pinnedSkills ? { pinned_skills: pinnedSkills } : {}),
+          });
           if (!created?.id) throw new Error('创建外置 Harness 会话失败。');
           targetId = created.id;
           history.pushState(null, '', sessionHash({ ...created, session_family: 'external_harness' }));
@@ -616,6 +661,9 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
           reasoning_effort: reasoningEffort,
           mode,
           as_of: asOf,
+          ...(selectedSkills ? { selected_skills: selectedSkills } : {}),
+          ...(pinnedSkills ? { pinned_skills: pinnedSkills } : {}),
+          ...(focusSelection ? { focus_selection: focusSelection } : {}),
           ...(s.attachments?.length ? { attachments: s.attachments.map(a => a.id) } : {}),
         });
         controller.setDraft('');

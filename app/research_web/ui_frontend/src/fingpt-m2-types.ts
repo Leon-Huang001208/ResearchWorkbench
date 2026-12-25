@@ -5,6 +5,9 @@ export interface ResearchSource {
   title: string;
   url?: string;
   provider?: string;
+  institution?: string;
+  sourceDate?: string;
+  queryGroup?: string;
   asof?: string;
   accessedAt?: string;
   sourceKind?: 'datahub' | 'web' | 'document';
@@ -18,6 +21,79 @@ export interface ResearchSource {
   visitCount?: number;
 }
 
+export interface FocusSelection {
+  text: string;
+  heading?: string | null;
+  turnId?: string | null;
+}
+
+export interface ChartDataPointObject {
+  x: number | string;
+  y: number | null;
+  label?: string;
+}
+
+export type ChartDataPoint = number | null | ChartDataPointObject | [number | string, number | null];
+
+export interface ChartSeriesSpec {
+  name: string;
+  data: ChartDataPoint[];
+  axis?: 'left' | 'right';
+  unit?: string;
+  type?: 'line' | 'bar' | 'area' | 'scatter';
+}
+
+export interface InteractiveChartSpec {
+  version?: number;
+  type: 'line' | 'bar' | 'dual_axis' | 'area' | 'scatter';
+  title: string;
+  subtitle?: string;
+  x_axis?: {
+    label?: string;
+    categories?: Array<string | number>;
+  };
+  y_axis?: {
+    label?: string;
+    unit?: string;
+  };
+  y_axis_right?: {
+    label?: string;
+    unit?: string;
+  };
+  series: ChartSeriesSpec[];
+  source_note?: string;
+}
+
+export interface TodoProgressItem {
+  id: string;
+  text: string;
+  checked: boolean;
+  level: number;
+  group: string;
+}
+
+export interface TodoProgress {
+  path: string;
+  total: number;
+  completed: number;
+  items: TodoProgressItem[];
+}
+
+export interface AiNoteGroupFile {
+  path: string;
+  name: string;
+  title: string;
+  previewUrl?: string;
+  sizeBytes?: number | null;
+}
+
+export interface AiNoteGroup {
+  id: string;
+  title: string;
+  todoItems: TodoProgressItem[];
+  notes: AiNoteGroupFile[];
+}
+
 export interface ResearchStep {
   title: string;
   detail?: string;
@@ -25,6 +101,9 @@ export interface ResearchStep {
   status: string;
   kind?: string;
   name?: string;
+  innerToolName?: string;
+  skillId?: string;
+  skillName?: string;
   sourceIds?: string[];
   callId?: string;
   at?: number;
@@ -36,6 +115,67 @@ export interface ResearchStep {
   group?: string;
   pct?: number;
   turnId?: string;
+}
+
+export interface ResearchTimelineItem {
+  id: string;
+  seq: number;
+  turnId?: string;
+  type: 'narration' | 'action' | 'system_milestone' | 'final_answer' | string;
+  kind:
+    | 'narration'
+    | 'tool_call'
+    | 'command'
+    | 'file_write'
+    | 'file_read'
+    | 'web_search'
+    | 'skill'
+    | 'thinking'
+    | 'compaction'
+    | 'handoff'
+    | 'steer'
+    | 'final_answer'
+    | string;
+  toolName?: string;
+  innerToolName?: string;
+  skillId?: string;
+  skillName?: string;
+  status: 'running' | 'completed' | 'failed' | 'info' | string;
+  summary: string;
+  detail?: string;
+  args?: string;
+  durationMs?: number;
+  createdAt?: string;
+}
+
+export interface MountedMcpModule {
+  id: string;
+  label: string;
+  enabled: boolean;
+}
+
+export interface MountedSkillItem {
+  id: string;
+  name: string;
+  pinned?: boolean;
+  source?: 'explicit' | 'auto' | string;
+}
+
+export interface MountedCapabilities {
+  mcpModules: MountedMcpModule[];
+  activeSkills: MountedSkillItem[];
+  pinnedSkills: MountedSkillItem[];
+  asOf?: string;
+}
+
+export interface FinGPTSkillItem {
+  id: string;
+  name: string;
+  description?: string;
+  category?: string;
+  instituteGroup?: string;
+  instituteGroupName?: string;
+  assetCount?: number;
 }
 
 export interface ResearchTurnTokenUsage {
@@ -57,6 +197,8 @@ export interface ResearchTurnMeta {
   resumedNative?: boolean;
   handoffApplied?: boolean;
   durationMs?: number | null;
+  startedAt?: string;
+  completedAt?: string;
   tokenUsage?: ResearchTurnTokenUsage | null;
 }
 
@@ -69,6 +211,7 @@ export interface ResearchTurnActivity {
   status?: string;
   plan: ResearchStep[];
   steps: ResearchStep[];
+  timeline?: ResearchTimelineItem[];
   turnMeta?: ResearchTurnMeta;
 }
 
@@ -152,7 +295,7 @@ export interface LibraryReportItem {
 export interface FilePreviewResponse {
   path: string;
   name: string;
-  kind: 'image' | 'table' | 'text' | 'pdf' | 'binary' | string;
+  kind: 'image' | 'table' | 'text' | 'pdf' | 'chart' | 'binary' | string;
   mimeType: string;
   sizeBytes?: number | null;
   previewUrl: string;
@@ -164,6 +307,7 @@ export interface FilePreviewResponse {
   totalRows?: number;
   sheetNames?: string[];
   activeSheet?: string;
+  chartSpec?: InteractiveChartSpec | null;
 }
 
 export interface SessionFolderItem {
@@ -212,6 +356,14 @@ export interface FinGPTM2Api {
   deleteFolder: (folderId: string) => Promise<{ deleted: string; unboundSessionIds: string[]; items: SessionFolderItem[] }>;
   updateOrganization: (sessionId: string, payload: { title?: string; pinned?: boolean; archived?: boolean; folderId?: string | null }) => Promise<{ sessionId: string; title: string; organization: SessionOrganization }>;
   searchSessions: (opts?: { q?: string; status?: string; mode?: string; folderId?: string; limit?: number }) => Promise<{ total: number; items: ResearchStudyItem[] }>;
+  listSkills?: (query?: string) => Promise<FinGPTSkillItem[]>;
+  updateContext?: (payload: {
+    pinnedSkills?: string[];
+    asOf?: string;
+    clearAsOf?: boolean;
+    notifyOnComplete?: boolean;
+    notifyChannelIds?: string[];
+  }) => Promise<Record<string, unknown>>;
 }
 
 export interface ServerExportResult {
@@ -323,7 +475,20 @@ export interface FinGPTM3Api {
     model?: string;
     reasoningEffort?: string;
     asOf?: string;
+    selectedSkills?: string[];
+    focusSelection?: FocusSelection;
     selectedInputFiles?: string[];
+    onEvent?: (eventType: string, payload: Record<string, unknown>, seq: number) => void;
+    onDone?: (finalEvent?: { eventType: string; payload: Record<string, unknown>; lastSeq: number }) => void;
+    signal?: AbortSignal;
+  }) => Promise<{ lastSeq: number; status: string }>;
+  resumeTurn?: (payload?: {
+    harnessId?: string;
+    model?: string;
+    reasoningEffort?: string;
+    mode?: string;
+    instruction?: string;
+    selectedSkills?: string[];
     onEvent?: (eventType: string, payload: Record<string, unknown>, seq: number) => void;
     onDone?: (finalEvent?: { eventType: string; payload: Record<string, unknown>; lastSeq: number }) => void;
     signal?: AbortSignal;
