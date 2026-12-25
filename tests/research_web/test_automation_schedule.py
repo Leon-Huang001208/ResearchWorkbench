@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+import test_api
 from test_automation_service import MIN, automation_body
 
 from app.research_web.automation.correction_window import (
@@ -2047,3 +2048,679 @@ def test_report_resolver_rechecks_live_evidence_before_send(host):
     snapshots["c2"] = replace(snapshots["c2"], authorized=False)
     assert host.check(active_attempt="a")["action"] == "hold"
     assert not host.queries
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "clear",
+        "direct",
+        "derived",
+        "permission",
+        "bytes",
+        "approval",
+        "binding",
+        "second",
+        "missing",
+        "unbound",
+        "unguarded",
+        "restart",
+        "unknown",
+        "accepted",
+        "reload",
+        "offline",
+    ],
+)
+async def test_report_host_presend_and_restart(tmp_path, mode):
+    import hashlib
+    import json
+
+    import httpx
+
+    from app.research_web.automation.correction_window import report_window
+    from app.research_web.automation.service import _canonical_sha
+    from app.research_web.automation.transport import DeliveryTransport
+    from app.research_web.report_workflows import correction_scope as scope
+    from app.research_web.report_workflows.catalog import ReportWorkflowService
+    from app.research_web.report_workflows.runtime import ReportWorkflowRuntime
+
+    posts, checkpoints, queries = [], [], []
+    channel = {"id": "mail", "enabled": True, "configured": True, "kind": "feishu"}
+
+    def post(request):
+        posts.append(request.url)
+        return httpx.Response(204)
+
+    def configure(_):
+        nonlocal evidence
+        saved = Store(tmp_path)
+        checkpoints.append(saved)
+        if mode == "direct":
+            evidence = replace(evidence, citations=(replace(leaf, source=old),))
+        if mode == "derived":
+            evidence = replace(evidence, citations=(replace(leaf, upstream=(old,)),))
+        if mode == "permission":
+            evidence = replace(evidence, authorized=False)
+        if mode == "bytes":
+            output.write_bytes(b"changed")
+        if mode == "approval":
+            with catalog._exclusive():
+                catalog.data["runs"]["report"]["finalization_binding"]["changed"] = True
+                catalog._save()
+        if mode == "binding":
+            rows[0] = rows[0].model_copy(update={"target_id": "other"})
+        if mode == "second":
+            app.correction_window.observe("report", "c2", **ORIGIN)
+        return {"endpoint": "https://notify.example.test/hook"}
+
+    transport = DeliveryTransport(
+        SimpleNamespace(configuration_for=configure), http_transport=httpx.MockTransport(post)
+    )
+    app, _, clock = _offline_delivery(tmp_path, transport, asyncio.sleep, ["mail"])
+    if mode == "unguarded":
+        app.dispatcher.transport = transport.__call__
+    app.channel_store.get = lambda _: channel
+    app.executor = lambda *_: {"status": "completed", "report_run_id": "report"}
+    key = clock.decision[2]
+    sid = "a" * 36
+    app.store.data["sessions"][sid] = {"id": sid}
+    output = app.store.directory(sid) / "outputs/research-report.json"
+    output.parent.mkdir(parents=True)
+    output.write_bytes(b"{}")
+    version = hashlib.sha256(output.read_bytes()).hexdigest()
+    approval = {"canonical_sha256": version}
+    digest = hashlib.sha256(json.dumps(approval, sort_keys=True).encode()).hexdigest()
+    catalog = ReportWorkflowService(tmp_path)
+    with catalog._exclusive():
+        catalog.data["runs"]["report"] = {
+            "id": "report",
+            "session_id": sid,
+            "status": "completed",
+            "finalization_status": "finalized",
+            "finalization_binding": approval,
+        }
+        catalog._save()
+    rows = [
+        B.model_copy(
+            update={
+                "execution_id": key,
+                "revision": _canonical_sha(channel),
+                "version_sha256": version,
+                "approval_digest": digest,
+            }
+        )
+    ]
+    report = scope.Report("owner", "report", version, digest)
+    old = scope.Source("data", "margin", "v1")
+    leaf = scope.Citation("ref", scope.Source("data", "margin", "v2"), ())
+    evidence = scope.CorrectionEvidence(report, "current", "c1", old, (leaf,), "clean", True, True)
+
+    def lookup(*args):
+        queries.append(args)
+        return "accepted" if mode == "accepted" else None
+
+    def connect(store):
+        return report_window(
+            store,
+            runtime=ReportWorkflowRuntime(None, ReportWorkflowService(tmp_path), None),
+            account="team",
+            actor="current",
+            bindings=lambda *_: rows,
+            load=lambda *args: evidence if args[-1] == "c1" else None,
+            authorize=lambda *_: True,
+            lookup=lookup,
+            clock=lambda: 825,
+        )
+
+    window = connect(app.store)
+    if mode != "offline":
+        window.observe("report", "c1", **ORIGIN)
+    app.correction_window = None if mode in ("missing", "reload") else window
+    if mode == "unbound":
+        rows.clear()
+    await app.tick()
+    await app.wait_for_idle()
+    run = Store(tmp_path).data["automation_runs"][key]
+    assert run["research_status"] == "completed"
+    if mode in ("missing", "unbound", "unguarded", "reload"):
+        assert not posts and not checkpoints and not run["delivery_receipts"]
+        assert run["delivery_status"] == "pending"
+        if mode != "reload":
+            return
+    else:
+        assert len(checkpoints) == 1
+        snapshot = checkpoints[0]
+        receipt = snapshot.data["automation_runs"][key]["delivery_receipts"]["mail"]
+        assert receipt["status"] == "sending" and receipt["attempts"] == 1
+        if mode not in ("clear", "restart", "unknown", "accepted", "offline"):
+            assert not posts and run["delivery_receipts"]["mail"]["failure_code"].startswith(
+                "correction_"
+            )
+            return
+        assert len(posts) == 1 and run["delivery_status"] == "delivered"
+        if mode == "clear":
+            return
+        # Recreate a process exit before the final acknowledgement was saved.
+        if mode == "unknown":
+            receipt["status"] = "unknown"
+        snapshot.save()
+    for _ in range(2):
+        store = Store(tmp_path)
+        restored = AutomationService(
+            store,
+            scheduler=False,
+            now=app.now,
+            target_resolver=app.target_resolver,
+            channel_store=app.channel_store,
+            dispatcher=app.dispatcher,
+            correction_window=None if mode == "offline" else connect(store),
+        )
+        restored._readiness_key = app._readiness_key
+        await restored.start()
+        await restored.wait_for_idle()
+        actual = Store(tmp_path).data["automation_runs"][key]
+        assert len(posts) == 1 and len(checkpoints) == 1
+        if mode == "reload":
+            assert actual["delivery_status"] == "delivered"
+        else:
+            assert (
+                actual["delivery_receipts"]["mail"] == receipt
+                and actual["delivery_status"] == "pending"
+            )
+    if mode not in ("offline", "reload"):
+        assert queries == [(key, "mail", receipt["attempt_id"])] * 2
+    else:
+        assert not queries
+
+
+isolated_keyring = test_api.isolated_keyring
+
+
+class TestReportComposition:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "mode",
+        [
+            "missing",
+            "account",
+            "owner",
+            "unbound",
+            "duplicate",
+            "inventory",
+            "revoked",
+            "wrong_attempt",
+            "wrong_binding",
+            "future",
+            "accepted",
+            "valid",
+            "unavailable",
+            "swapped",
+            "alternate",
+            "multi",
+            "early",
+        ],
+    )
+    async def test_production_report_authority(self, tmp_path, mode):
+        import hashlib
+        import json
+        import time
+
+        import httpx
+
+        from app.research_web.automation.correction_window import AttemptProof, ReportAuthority
+        from app.research_web.automation.service import _canonical_sha
+        from app.research_web.service import ResearchService
+
+        key = "automation-run-" + "a" * 64
+        channel = {"id": "mail", "enabled": True, "configured": True, "kind": "feishu"}
+        sid = "b" * 36
+        version = hashlib.sha256(b"{}").hexdigest()
+        approval = {"canonical_sha256": version}
+        now = time.time()
+        binding = B.model_copy(
+            update={
+                "execution_id": key,
+                "revision": _canonical_sha(channel),
+                "version_sha256": version,
+                "approval_digest": hashlib.sha256(json.dumps(approval).encode()).hexdigest(),
+                "opens_at": now - 60,
+                "closes_at": now + 300,
+                "expires_at": now + 600,
+            }
+        )
+        rows = [] if mode == "unbound" else [binding] * (2 if mode == "duplicate" else 1)
+        calls, posts = [], []
+        allowed = True
+
+        other = {**channel, "id": "other"}
+        second = binding.model_copy(
+            update={
+                "channel_id": "other",
+                "target_id": "client2",
+                "revision": _canonical_sha(other),
+            }
+        )
+        alternate = False
+
+        def frozen(_, execution, cid):
+            nonlocal alternate
+            if cid == "other":
+                return [second]
+            if mode == "alternate" and calls:
+                alternate = not alternate
+                if alternate:
+                    return [binding.model_copy(update={"required": "accepted"})]
+            return rows
+
+        def receipt(original, attempt):
+            calls.append((original, attempt))
+            if mode == "unavailable":
+                raise OSError("offline")
+            return AttemptProof(
+                binding=(
+                    binding.model_copy(update={"target_id": "different"})
+                    if mode == "wrong_binding"
+                    else original
+                ),
+                attempt_id="other" if mode == "wrong_attempt" else attempt,
+                evidence_id="proof",
+                status="accepted" if mode in ("accepted", "alternate") else "delivered",
+                started_at=now if mode == "early" else time.time(),
+                received_at=now + 500 if mode == "future" else time.time(),
+            )
+
+        def configure(_):
+            nonlocal allowed
+            allowed = mode != "revoked"
+            return {"endpoint": "https://notify.example.test/hook"}
+
+        def compose():
+            store = Store(tmp_path)
+            source = ReportAuthority(
+                store=store,
+                account="other" if mode == "account" else "team",
+                actor="owner",
+                frozen=frozen,
+                corrections=lambda _: None if mode == "inventory" else (),
+                load=lambda *_: None,
+                authorize=lambda *_: allowed,
+                receipt=receipt,
+            )
+            service = ResearchService(
+                test_api.NativeFixture(),
+                store,
+                report_authority=None if mode == "missing" else source,
+            )
+            service.report_owner_authorizer = lambda: {
+                "id": "different" if mode == "owner" else "owner",
+                "role": "admin",
+                "enabled": True,
+            }
+            app = service.automations
+            app.scheduler = False
+            app.now = lambda: datetime(2026, 9, 11, tzinfo=UTC)
+            app.target_resolver = lambda *_: {"version": 2, "sha256": "a" * 64}
+            app._readiness_key = lambda _: ("ready", "verified", key)
+            app.channel_store.get = lambda cid: other if cid == "other" else channel
+            app.channel_store.configuration_for = configure
+            app.dispatcher.transport.http_transport = httpx.MockTransport(
+                lambda request: posts.append(request.url) or httpx.Response(204)
+            )
+            return service, app
+
+        service, app = compose()
+        app.store.data["sessions"][sid] = {"id": sid}
+        output = app.store.directory(sid) / "outputs/research-report.json"
+        output.parent.mkdir(parents=True)
+        output.write_bytes(b"{}")
+        catalog = service.report_workflows.catalog
+        with catalog._exclusive():
+            catalog.data["runs"]["report"] = {
+                "id": "report",
+                "session_id": sid,
+                "owner_id": "owner",
+                "trigger": "automation",
+                "workflow_id": "company-research",
+                "version": 2,
+                "status": "completed",
+                "finalization_status": "finalized",
+                "finalization_binding": approval,
+            }
+            catalog._save()
+        app.now = lambda: datetime(2026, 9, 11, tzinfo=UTC)
+        plan = app.create(
+            automation_body(target_kind="report_workflow"),
+            readiness_wait_minutes=5,
+            creation_key="host",
+        )
+        enabled = app.enable(plan["id"])
+        app.store.data["automations"][plan["id"]]["delivery"]["channel_ids"] = (
+            ["mail", "other"] if mode == "multi" else ["mail"]
+        )
+        app.now = lambda: datetime.fromisoformat(enabled["next_run_at"])
+        app.executor = lambda *_: {
+            "status": "completed",
+            "report_run_id": "report",
+            "session_id": sid,
+        }
+        await app.tick()
+        await app.wait_for_idle()
+        run = Store(tmp_path).data["automation_runs"][key]
+        assert run["research_status"] == "completed"
+        if mode in ("missing", "account", "owner", "unbound", "duplicate", "inventory"):
+            assert (
+                run["delivery_status"] == "pending"
+                and not run["delivery_receipts"]
+                and not posts
+                and not calls
+            )
+            return
+        original = run["delivery_receipts"]["mail"]
+        if mode == "multi":
+            assert len(posts) == 2 and len(calls) == 2
+            assert calls == [
+                (b, run["delivery_receipts"][b.channel_id]["attempt_id"]) for b in (binding, second)
+            ]
+            for _ in range(2):
+                _, restored = compose()
+                await restored.start()
+                await restored.wait_for_idle()
+                actual = Store(tmp_path).data["automation_runs"][key]
+                assert (
+                    actual["delivery_receipts"] == run["delivery_receipts"]
+                    and actual["delivery_status"] == "pending"
+                )
+            assert len(posts) == 2 and calls == calls[:2] * 3
+            return
+        if mode == "alternate":
+            assert app.correction_window.check(key, "mail")["action"] == "verify"
+            assert len(calls) == len(posts) == 1
+            return
+        if mode == "revoked":
+            assert not posts and original["failure_code"] == "correction_manual"
+            return
+        assert (
+            len(posts) == 1
+            and run["delivery_status"] == "pending"
+            and original["status"] == "unknown"
+        )
+        assert calls == [(binding, original["attempt_id"])]
+        if mode == "swapped":
+            rows[0] = binding.model_copy(update={"target_id": "new"})
+        for _ in range(2):
+            _, restored = compose()
+            await restored.start()
+            await restored.wait_for_idle()
+            actual = Store(tmp_path).data["automation_runs"][key]
+            assert len(posts) == 1 and actual["delivery_receipts"]["mail"] == original
+            assert actual["delivery_status"] == "pending"
+        assert calls == [(binding, original["attempt_id"])] * (1 if mode == "swapped" else 3)
+        result = restored.correction_window.check(key, "mail")
+        if mode in ("accepted", "valid"):
+            assert result["action"] == "recorded" and result["complete"] == (mode == "valid")
+        else:
+            assert result["action"] == "verify"
+
+
+@pytest.mark.asyncio
+async def test_report_authorization_after_connect(monkeypatch):
+    from app.research_web.automation import transport
+
+    seen = []
+
+    class Connection(transport._PinnedHTTPSConnection):
+        def connect(self):
+            seen.append("connected")
+
+        def request(self, *args, **kwargs):
+            seen.append("request")
+
+    monkeypatch.setattr(transport, "_PinnedHTTPSConnection", Connection)
+    sender = transport.DeliveryTransport(
+        SimpleNamespace(configuration=lambda _: {"endpoint": "https://test.example.org/post"}),
+        resolver=lambda *_: ["93.184.216.34"],
+    )
+    loop = asyncio.get_running_loop()
+
+    def reject():
+        assert loop is asyncio.get_running_loop()
+        seen.append("revoked")
+        raise AutomationError("已撤销", "correction_manual", 409)
+
+    with pytest.raises(AutomationError):
+        await sender.deliver_guarded(
+            {"kind": "wecom", "id": "mail"}, {"title": "report", "summary": "ok"}, reject
+        )
+    assert seen == ["connected", "revoked"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "joint",
+        "mixed",
+        "changed",
+        "absent",
+        "mismatch",
+        "once",
+        "twice",
+        "prior",
+        "guarded",
+        "retry_scope",
+        "no_revision",
+        "bad_history",
+        "old_storage",
+        "old_cross",
+        "attempt_cross",
+        "old_mixed",
+        "old_missing",
+        "old_changed",
+        "cancelled",
+    ],
+)
+async def test_delivery_history_compat_recovery(tmp_path, mode):
+    from copy import deepcopy
+
+    from app.research_web.automation.attempt_dispatcher import AttemptDispatcher
+    from app.research_web.automation.models import AutomationCreate
+    from app.research_web.automation.service import _canonical_sha
+
+    a, b, c = ("delivery-a", "delivery-b", "delivery-c")
+    sent = []
+
+    async def transport(channel, event):
+        sent.append(("attempts", channel["id"], event["event_id"]))
+
+    async def deliver(run, channel, event):
+        sent.append(("receipts", channel["id"], event["event_id"]))
+        return {"status": "delivered", "attempts": 1, "failure_code": None}
+
+    def channel(k):
+        return {
+            "id": k,
+            "enabled": True,
+            "configured": True,
+            "revision": None if mode == "no_revision" else "v2" if mode == "changed" else "v1",
+        }
+
+    def open_service():
+        return AutomationService(
+            Store(tmp_path),
+            scheduler=False,
+            executor=lambda *_: pytest.fail("research rerun"),
+            target_resolver=lambda *_: {"version": 2, "sha256": "a" * 64},
+            channel_store=SimpleNamespace(get=channel),
+            dispatcher=SimpleNamespace(deliver=deliver),
+            attempts_dispatcher=(
+                None if mode == "absent" else AttemptDispatcher(transport=transport)
+            ),
+        )
+
+    def seed(s, channels):
+        for family in ("receipts", "attempts"):
+            plan = s.create(
+                AutomationCreate.model_validate(
+                    {
+                        "name": family,
+                        "target_kind": "skill",
+                        "target_id": "company-research",
+                        "target_version": 2,
+                        "target_sha256": "a" * 64,
+                        "input_template": "研究华安基金，并仅使用锁定资料。",
+                        "workspace_id": "research",
+                        "output_formats": ["md"],
+                        "mcp_tools": [],
+                        "schedule": {
+                            "kind": "daily",
+                            "timezone": "Asia/Shanghai",
+                            "hour": 9,
+                            "minute": 0,
+                        },
+                        "delivery": {"channel_ids": channels, "include_attachments": False},
+                    }
+                )
+            )
+            row = s._new_run(
+                plan["id"],
+                trigger="schedule",
+                scheduled_for=None,
+                retry_of=None,
+                status="completed",
+            )
+            row["delivery_status"] = "pending"
+            ch_a, ch_b, ch_c = channels
+            if family == "receipts":
+                row["delivery_receipts"] = {
+                    ch_a: {"status": "delivered", "attempts": 1, "attempt_id": "first"},
+                    ch_b: {"status": "sending", "attempts": 1, "attempt_id": "second"},
+                }
+            else:
+                row.pop("delivery_receipts")
+                row["delivery_event_sha256"] = _canonical_sha(
+                    {
+                        "event_id": "automation-event-" + row["id"],
+                        "status": "completed",
+                        "session_url": None,
+                        "summary": "",
+                    }
+                )
+                row["delivery_targets"] = {
+                    k: {
+                        "revision": "v1",
+                        "status": state,
+                        "attempts": [{"id": k, "status": state}] if k != ch_c else [],
+                    }
+                    for k, state in zip(channels, ("accepted", "unknown", "pending"), strict=True)
+                }
+        s.store.save()
+
+    s = open_service()
+    if not s.store.data["automation_runs"]:
+        seed(s, [a, b, c])
+    rows = s.store.data["automation_runs"]
+    old = next(r for r in rows.values() if "delivery_receipts" in r)
+    new = next(r for r in rows.values() if "delivery_event_sha256" in r)
+    targets = new["delivery_targets"]
+    if mode == "mixed":
+        new["delivery_receipts"] = {}
+    if mode == "mismatch":
+        new["summary"] = "changed"
+    if mode == "guarded":
+        new["definition_snapshot"]["readiness_wait_minutes"] = 10
+    if mode == "retry_scope":
+        new["delivery_retry_target"] = {"channel_id": a}
+    if mode == "bad_history":
+        targets[c]["attempts"] = deepcopy(targets[a]["attempts"])
+    if mode == "prior":
+        new.update(delivery_status="failed", delivery_failure_code="delivery_failed")
+    if mode == "old_storage":
+        old.update(delivery_status="failed", delivery_failure_code="storage_unavailable")
+    if mode == "old_cross":
+        old.update(delivery_status="unknown", delivery_failure_code="delivery_history_missing")
+    if mode == "attempt_cross":
+        new.update(delivery_status="failed", delivery_failure_code="delivery_unconfirmed")
+    if mode == "old_mixed":
+        old["delivery_targets"] = deepcopy(targets)
+    if mode == "cancelled":
+        new.update(delivery_status="failed", delivery_failure_code="service_stopped")
+    if mode == "old_missing":
+        old.pop("delivery_targets")
+    if mode == "old_changed":
+        old["delivery_targets"][c] = "0" * 64
+    baseline = deepcopy(targets)
+    original = deepcopy(old["delivery_receipts"][a])
+    s.store.save()
+    failures = []
+    if mode in ("once", "twice"):
+        save = s.store.save
+
+        def fault():
+            if targets[c]["status"] == "accepted" and len(failures) < (2 if mode == "twice" else 1):
+                failures.append(1)
+                raise StoreError("offline", "storage_unavailable", 503)
+            save()
+
+        s.store.save = fault
+        if mode == "twice":
+            with pytest.raises(StoreError):
+                await s._resume_delivery(new["id"])
+        else:
+            await s._resume_delivery(new["id"])
+        assert len(failures) == (2 if mode == "twice" else 1)
+    for _ in range(2):
+        s = open_service()
+        await s.start()
+        await s.wait_for_idle()
+    s = open_service()
+    old = s._run_row(old["id"])
+    new = s._run_row(new["id"])
+    assert old["research_status"] == new["research_status"] == "completed"
+    assert old["delivery_receipts"][a] == original
+    if mode == "old_mixed":
+        assert not any(f == "receipts" for f, _, _ in sent)
+        assert old["delivery_receipts"][b]["status"] == "sending"
+        assert c not in old["delivery_receipts"]
+        assert old["delivery_failure_code"] == "delivery_unconfirmed"
+        return
+    assert old["delivery_receipts"][b]["status"] == "unknown"
+    if mode in ("old_missing", "old_changed"):
+        assert not any(f == "receipts" for f, _, _ in sent)
+        assert old["delivery_receipts"][c]["failure_code"] == "delivery_target_changed"
+        assert old["delivery_receipts"][c]["manual_required"] is True
+        return
+    assert old["delivery_receipts"][c]["status"] == "delivered"
+    assert old["delivery_targets"][c] == _canonical_sha(channel(c))
+    assert [k for family, k, _ in sent if family == "receipts"] == [c]
+    assert not s.record_delivery_receipt(old["id"], a, original["attempt_id"], "signed")
+    with pytest.raises(AutomationError):
+        await s.retry_delivery(old["id"], a, original["attempt_id"])
+    with pytest.raises(AutomationError):
+        await s.retry_delivery_target(new["id"], a)
+    actual = [(k, e) for family, k, e in sent if family == "attempts"]
+    targets = new["delivery_targets"]
+    assert targets[a] == baseline[a] and targets[b] == baseline[b]
+    if mode in ("joint", "once", "twice", "prior", "old_storage", "old_cross", "attempt_cross"):
+        assert actual == [(c, "automation-event-" + new["id"])]
+        assert targets[c]["status"] == ("unknown" if mode == "twice" else "accepted")
+        assert "delivery_receipts" not in new
+        assert new["delivery_status"] == "unknown"
+    else:
+        assert not actual
+        assert not targets[c]["attempts"] or mode == "bad_history"
+    if mode == "joint":
+        attempt = targets[b]["attempts"][-1]["id"]
+        assert not s.record_delivery_receipt(new["id"], b, "stale", "not_delivered")
+        assert s.record_delivery_receipt(new["id"], b, attempt, "not_delivered")
+        summary = new["summary"]
+        new["summary"] = "changed"
+        with pytest.raises(AutomationError):
+            await s.retry_delivery(new["id"], b, attempt)
+        assert targets[b]["status"] == "not_delivered"
+        new["summary"] = summary
+        await s.retry_delivery(new["id"], b, attempt)
+        with pytest.raises(AutomationError):
+            await s.retry_delivery(new["id"], b, attempt)
+        assert [k for family, k, _ in sent if family == "attempts"] == [c, b]
+        assert open_service()._run_row(new["id"])["delivery_status"] == "accepted"

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import sys
 import threading
+import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -3744,9 +3746,11 @@ def submitted(tmp_path):
     client = TestClient(app)
     url = "/api/research/report-runs/" + rid + "/deliveries"
 
-    def post(payload, key, action="execute", status=None):
+    def post(payload, key, action="execute", status=None, endpoint=None):
         res = client.post(
-            url + "/" + action, json=payload, headers={"Idempotency-Key": key} if key else {}
+            (endpoint or url) + "/" + action,
+            json=payload,
+            headers={"Idempotency-Key": key} if key else {},
         )
         assert res.status_code == (status or (201 if action == "execute" else 200)), (
             res.status_code,
@@ -3853,3 +3857,404 @@ def test_corrupt_index_preserved(submitted):
     path.write_bytes(damaged)
     s.post(payload, "index", status=503)
     assert path.read_bytes() == damaged
+
+
+@pytest.mark.parametrize("delete", [False, True])
+def test_changed_plan_before_recovery(submitted, delete):
+    s = submitted
+    path = "/api/research/report-workflows/weekly/delivery-plans"
+    plan = {"plan_id": "dplan_a", "name": "synthetic", "targets": [s.local]}
+    assert s.client.post(path, json=plan).status_code == 201
+    payload = {"plan_id": "dplan_a", "fail_target_ids": ["L"]}
+    ex = s.post(payload, "create")["execution"]
+    retry = ex["id"] + "/retry-failed"
+    failed = {"fail_target_ids": ["L"]}
+    s.post(failed, "failed", retry)
+    if delete:
+        assert s.client.delete(path + "/dplan_a").is_success
+    else:
+        plan["targets"][0]["recipient"] = "second"
+        assert s.client.post(path, json=plan).status_code == 201
+    s.post(failed, "failed", retry, 409)
+    for key in ("fresh", None):
+        s.post({}, key, retry, 409)
+    history = s.client.get(s.url).json()["executions"]
+    assert len(history) == 1 and history[0]["retry_count"] == 1
+    assert history[0]["results"][0]["attempt_count"] == 2
+
+
+def test_supplement_requires_new_retry_key(submitted):
+    s = submitted
+    cat = s.request.app.state.research.report_workflows.catalog
+    rid = "c" * 32
+    url = s.url.replace("f" * 32, rid)
+    with cat._exclusive():
+        cat.data["runs"][rid] = {
+            "id": rid,
+            "workflow_id": "weekly",
+            "execution_mode": "external_harness",
+            "status": "completed",
+            "artifacts": [],
+        }
+        cat._save()
+    ex = s.post({"targets": [s.local]}, "create", endpoint=url)["execution"]
+    assert ex["results"][0]["status"] == "missing"
+    retry = ex["id"] + "/retry-failed"
+    s.post({}, "check", retry, endpoint=url)
+    out = cat.root / "runs" / rid / "outputs"
+    out.mkdir(parents=True)
+    (out / s.file.name).write_bytes(s.body)
+    with cat._exclusive():
+        cat.data["runs"][rid]["artifacts"] = [
+            {"name": s.file.name, "valid": True, "sha256": hashlib.sha256(s.body).hexdigest()}
+        ]
+        cat._save()
+    assert s.post({}, "check", retry, endpoint=url)["replayed"]
+    restored = s.post({}, "added", retry, endpoint=url)
+    assert restored["retried_target_ids"] == ["L"]
+    assert restored["execution"]["results"][0]["status"] == "registered"
+
+
+@pytest.mark.asyncio
+async def test_correction_requires_own_durable_receipt(submitted, tmp_path, monkeypatch):
+    from copy import deepcopy
+
+    from app.research_web.automation.attempt_dispatcher import AttemptDispatcher
+    from app.research_web.automation.models import AutomationCreate
+    from app.research_web.automation.service import AutomationService, _canonical_sha
+    from app.research_web.report_workflows.delivery_corrections import correction_plan
+    from app.research_web.report_workflows.delivery_presend import LiveDelivery, check_pdf
+    from app.research_web.report_workflows.delivery_tracking import approve, track
+    from app.research_web.report_workflows.delivery_window import CorrectionWindows
+
+    s = submitted
+    manager = s.request.app.state.research.report_workflows
+    catalog = manager.catalog
+    target = dict(
+        s.local, channel="email", recipient="reader", content_profile="customer_final_pdf"
+    )
+    calls = []
+    channel = {"id": "delivery-a", "revision": "v1", "configured": True, "enabled": True}
+    key = channel["id"]
+
+    async def transport(_, event):
+        calls.append(event["event_id"])
+
+    def reopen():
+        return AutomationService(
+            Store(tmp_path / "receipts"),
+            scheduler=False,
+            target_resolver=lambda *_: {"version": 2, "sha256": "a" * 64},
+            channel_store=NS(get=lambda _: channel),
+            dispatcher=NS(deliver=None),
+            attempts_dispatcher=AttemptDispatcher(transport=transport),
+        )
+
+    service = reopen()
+    auto = service.create(
+        AutomationCreate.model_validate(
+            {
+                "name": "correction",
+                "target_kind": "skill",
+                "target_id": "company-research",
+                "target_version": 2,
+                "target_sha256": "a" * 64,
+                "input_template": "synthetic",
+                "workspace_id": "research",
+                "output_formats": ["md"],
+                "schedule": {"kind": "daily", "timezone": "Asia/Shanghai", "hour": 9, "minute": 0},
+                "delivery": {"channel_ids": [key], "include_attachments": False},
+            }
+        )
+    )
+
+    def register(rid, pdf):
+        url = f"/api/research/report-runs/{rid}/deliveries"
+        ex = s.post({"targets": [target]}, "same-key", endpoint=url)["execution"]
+        result = ex["results"][0]
+        assert result["status"] == "reapproval"
+        manifest = result["manifest"]
+        row = service._new_run(
+            auto["id"], trigger="schedule", scheduled_for=None, retry_of=None, status="completed"
+        )
+        event = {
+            "event_id": "automation-event-" + row["id"],
+            "status": "completed",
+            "session_url": None,
+            "summary": "",
+        }
+        identity = {"account": "A", "target_id": target["id"], "revision": channel["revision"]}
+        row.pop("delivery_receipts")
+        row.update(
+            report_run_id=rid,
+            delivery_status="pending",
+            delivery_event_sha256=_canonical_sha(event),
+            delivery_targets={key: {**identity, "status": "pending", "attempts": []}},
+        )
+        scope = {
+            **identity,
+            "execution_id": row["id"],
+            "channel_id": key,
+            "members": ["reader"],
+            "sources": {"src": "allow"},
+            "license_digest": "d" * 64,
+            "event_sha256": row["delivery_event_sha256"],
+            "required": "delivered",
+            "expires_at": time.time() + 3600,
+            "manifest": manifest,
+        }
+        version = {
+            "account": "A",
+            "workflow": "weekly",
+            "period": "p",
+            "run_id": rid,
+            "approval_digest": manifest["approval_digest"],
+            "blocks": {"body": manifest["files"][0]["sha256"]},
+            "original": "available",
+        }
+        return NS(
+            id=row["id"],
+            scope=scope,
+            version=version,
+            event=event,
+            plan=ex["targets_snapshot"][0],
+            pdf=pdf,
+        )
+
+    def check(v, approval):
+        return check_pdf(
+            approval,
+            v.event,
+            v.pdf.name,
+            attempt_id=None,
+            read=v.pdf.read_bytes,
+            track=track,
+            resolve=lambda: LiveDelivery(
+                v.scope,
+                service._run_row(v.id),
+                catalog.data["runs"][v.version["run_id"]],
+                True,
+                True,
+                v.plan,
+            ),
+        )
+
+    async def dispatch(v, approval):
+        assert check(v, approval) == "ready"
+        row = service._run_row(v.id)
+        await service._deliver_attempts(row["definition_snapshot"], row)
+        return row["delivery_targets"][key]["attempts"][-1]["id"]
+
+    old = register("f" * 32, s.file)
+    original = approve(old.scope, time.time())
+    prior = await dispatch(old, original)
+    assert service.record_delivery_receipt(old.id, key, prior, "delivered")
+    snapshot = deepcopy(service._run_row(old.id))
+    evidence = track(original, old.scope, snapshot, old.id, time.time())
+    assert evidence["complete"]
+    history = {
+        "account": "A",
+        "target_id": target["id"],
+        "run_id": old.version["run_id"],
+        "approval_digest": old.version["approval_digest"],
+        "medium": "attachment",
+        "evidence": evidence["evidence"],
+    }
+
+    rid = "b" * 32
+    pdf = catalog.root / "runs" / rid / "outputs" / s.file.name
+    pdf.parent.mkdir(parents=True)
+    doc = Canvas(str(pdf))
+    doc.drawString(80, 700, "Corrected R27")
+    doc.save()
+    with catalog._exclusive():
+        catalog.data["runs"][rid] = {
+            "id": rid,
+            "workflow_id": "weekly",
+            "execution_mode": "external_harness",
+            "status": "awaiting_review",
+            "artifacts": [{"name": pdf.name, "valid": True}],
+        }
+        catalog._save()
+    manager.harness.review_run(rid, decision="approve")
+    new = register(rid, pdf)
+    assert check(new, original) == "reapproval"
+    approved = approve(new.scope, time.time())
+
+    def outstanding():
+        record = {
+            "approval": approved,
+            "scope": new.scope,
+            "execution": service._run_row(new.id),
+            "automatic": True,
+        }
+        plan = correction_plan(
+            old.version,
+            new.version,
+            [history],
+            {},
+            executions={target["id"]: record},
+            execution_ids={target["id"]: new.id},
+            now=time.time(),
+        )
+        assert plan["targets"][0]["action"] == ("verify" if plan["outstanding"] else "completed")
+        return plan["outstanding"]
+
+    with monkeypatch.context() as patch:
+        patch.setitem(new.scope, "sources", {})
+        assert check(new, approved) == "blocked"
+    current = await dispatch(new, approved)
+    row = service._run_row(new.id)
+    await service._deliver_attempts(row["definition_snapshot"], row)
+    assert track(approved, new.scope, row, new.id, time.time())["evidence"] == "accepted"
+    assert check(new, approved) == "verify" and outstanding() == [target["id"]]
+    assert not service.record_delivery_receipt(new.id, key, prior, "delivered")
+    assert not service.record_delivery_receipt(old.id, key, current, "delivered")
+
+    def fail():
+        raise OSError("receipt write failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(service.store, "save", fail)
+        with pytest.raises(OSError, match="receipt write failed"):
+            service.record_delivery_receipt(new.id, key, current, "delivered")
+    assert outstanding() == [target["id"]]
+    service = reopen()
+    assert outstanding() == [target["id"]] and check(new, approved) == "verify"
+    CorrectionWindows(manager, lambda *_: "reviewer").open_window(
+        rid, hashlib.sha256(pdf.read_bytes()).hexdigest(), "review", basis="pending"
+    )
+    service = reopen()
+    assert outstanding() == [target["id"]]
+    path = f"/api/research/report-runs/{rid}/deliveries"
+    live = s.client.get(path).json()["executions"][0]
+    assert live["results"][0]["reason_code"] == "delivery_correction_hold"
+    assert (
+        s.post({}, "hold", live["id"] + "/retry-failed", 409, endpoint=path)["code"]
+        == "delivery_correction_hold"
+    )
+    assert service.record_delivery_receipt(new.id, key, current, "delivered")
+    assert not service.record_delivery_receipt(new.id, key, current, "delivered")
+    service = reopen()
+    assert not outstanding() and check(new, approved) == "hold"
+    assert service._run_row(old.id) == snapshot
+    assert calls == [old.event["event_id"], new.event["event_id"]]
+
+
+@pytest.mark.parametrize("key", ["", "supplement"])
+def test_supplement_live_counts_and_history(submitted, monkeypatch, key):
+    s = submitted
+    manager = s.request.app.state.research.report_workflows
+    cat = manager.catalog
+    rid = "c" * 32
+    url = s.url.replace("f" * 32, rid)
+    output = cat.root / "runs" / rid / "outputs"
+    output.mkdir(parents=True)
+
+    def artifact(name, raw):
+        (output / name).write_bytes(raw)
+        return {"name": name, "valid": True, "sha256": hashlib.sha256(raw).hexdigest()}
+
+    now = time.time()
+    monkeypatch.setattr(plans, "time", NS(time=lambda: now))
+    with cat._exclusive():
+        cat.data["runs"][rid] = {
+            "id": rid,
+            "workflow_id": "weekly",
+            "execution_mode": "external_harness",
+            "status": "completed",
+            "artifacts": [artifact("initial.pdf", s.body)],
+        }
+        cat._save()
+    targets = [{**s.local, "expires_at": now + 30}, {**s.local, "id": "add", "formats": ["md"]}]
+    ex = s.post({"targets": targets}, key, endpoint=url)["execution"]
+    assert [r["status"] for r in ex["results"]] == ["registered", "missing"]
+    with cat._exclusive():
+        cat.data["runs"][rid]["artifacts"].append(artifact("add.md", b"synthetic attachment"))
+        cat._save()
+    now += 60
+    retry = ex["id"] + "/retry-failed"
+    response = s.post({}, key, retry, endpoint=url)
+    assert response["retried_target_ids"] == ["add"]
+    live = response["execution"]
+    assert live == s.client.get(url).json()["executions"][0]
+    assert [r["status"] for r in live["results"]] == ["expired", "registered"]
+    assert live["results"][0]["reason_code"] == "expired"
+    assert live["counts"] == {
+        "registered": 1,
+        "blocked": 1,
+        "delivered": 0,
+        "failed": 0,
+        "total": 2,
+    }
+    stored = plans._load_store(manager)["executions"][ex["id"]]
+    assert stored["results"][0]["attempts"] == ex["results"][0]["attempts"]
+    assert stored["results"][0]["status"] == "registered"
+    assert stored["results"][1]["attempt_count"] == 2
+    assert "reason_code" not in stored["results"][0]
+    if key:
+        s.post({}, key, retry, 409, endpoint=url)
+        assert plans._load_store(manager)["executions"][ex["id"]] == stored
+
+
+def test_hold_survives_catalog_restart(submitted, tmp_path):
+    from app.research_web.report_workflows.delivery_window import CorrectionWindows
+
+    s = submitted
+    manager = s.request.app.state.research.report_workflows
+    rid = "f" * 32
+    rev = hashlib.sha256(s.body).hexdigest()
+    payload = {"targets": [s.local, {**s.local, "id": "F"}], "fail_target_ids": ["F"]}
+    ex = s.post(payload, "original")["execution"]
+    before = plans._load_store(manager)
+    original = manager.catalog
+    w = CorrectionWindows(manager, lambda *_: "reviewer")
+    w.open_window(rid, rev, "changed", basis="review")
+    for minor in [False, True]:
+        if minor:
+            w.review_window(
+                rid, rev, "changed", impact="minor", basis="format", expected_sequence=1
+            )
+        manager.catalog = ReportWorkflowService(tmp_path)
+        manager.runtime = ReportWorkflowRuntime(manager.service, manager.catalog, None)
+        manager.harness = ExternalHarnessCoordinator(
+            manager.service, manager.catalog, manager.runtime
+        )
+        w = CorrectionWindows(manager, lambda *_: "reviewer")
+        assert manager.catalog is not original
+        retry = ex["id"] + "/retry-failed"
+        for key in ("", "retry"):
+            assert s.post({}, key, retry, 409)["code"] == "delivery_correction_hold"
+        assert s.post(payload, "original", status=409)["code"] == "delivery_correction_hold"
+        current = s.client.get(s.url).json()["executions"][0]
+        assert current["counts"]["blocked"] == 2
+        for old, result in zip(ex["results"], current["results"], strict=True):
+            assert (
+                result["status"] == "paused" and result["reason_code"] == "delivery_correction_hold"
+            )
+            assert old["attempts"] == result["attempts"]
+        assert plans._load_store(manager) == before
+
+
+def test_skip_list_requires_delivery_evidence(submitted):
+    s = submitted
+    manager = s.request.app.state.research.report_workflows
+    payload = {
+        "targets": [{**s.local, "id": name} for name in ("legacy", "confirmed", "add")],
+        "fail_target_ids": ["add"],
+    }
+    ex = s.post(payload, "initial")["execution"]
+    store = plans._load_store(manager)
+    legacy, confirmed, _ = store["executions"][ex["id"]]["results"]
+    legacy.update(status="delivered", attempts=[], attempt_count=0)
+    confirmed.update(status="delivered")
+    confirmed["attempts"][-1].update(status="delivered")
+    plans._save_store(manager, store)
+    for replay in (False, True):
+        response = s.post({}, "retry", ex["id"] + "/retry-failed")
+        assert response["replayed"] is replay
+        live = response["execution"]
+        assert live == s.client.get(s.url).json()["executions"][0]
+        assert live["counts"]["delivered"] == 1
+        assert response["skipped_delivered_ids"] == ["confirmed"]
+        assert plans._load_store(manager)["executions"][ex["id"]]["results"][0] == legacy

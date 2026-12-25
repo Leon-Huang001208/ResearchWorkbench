@@ -31,7 +31,9 @@ from ..automation.transport import DeliveryTransport
 from ..scenario_handoffs import trusted_context
 from ..store import StoreError
 from . import collaboration_acl, quality_gates
+from .delivery_formats import external_attachment_issue
 from .delivery_submission import Submission, digest, submission_key
+from .delivery_window import window_state
 from .models import WorkflowError
 
 log = get_logger(__name__)
@@ -716,6 +718,10 @@ def _check(manager, row, principal, target, require_final, now):
         manifest["missing_formats"] = missing_formats
         return "missing", "；".join(missing), manifest
     if external:
+        for verified in files:
+            issue = external_attachment_issue(binding, verified)
+            if issue:
+                return "reapproval", issue, manifest
         return "reapproval", "待确认实际收件范围与来源外发许可，已暂停", manifest
     return "registered", "已登记，送达待核实", manifest
 
@@ -988,39 +994,101 @@ def _visible(manager, row, principal, ex):
     return all(_authorized(manager, row, principal, t) for t in ex["targets_snapshot"])
 
 
+def _hold(manager, row):
+    # A notice restores controlled reading only. New delivery still needs review.
+    revision = next(
+        (
+            a.get("sha256")
+            for a in row.get("artifacts", [])
+            if a.get("name", "").lower().endswith(".pdf")
+        ),
+        None,
+    )
+    return window_state(manager.catalog, row["id"], revision)[0] != "clear"
+
+
+def _require_open(manager, row):
+    if _hold(manager, row):
+        raise WorkflowError("更正期间暂停交付，请复核原版本", "delivery_correction_hold", 409)
+
+
+def _live_execution(manager, row, principal, execution, now, hold):
+    """Project current eligibility without rewriting attempts or delivery evidence."""
+    ex = copy.deepcopy(execution)
+    targets = {t["id"]: t for t in ex["targets_snapshot"]}
+    paused = set()
+    for result in ex["results"]:
+        result.pop("reason_code", None)
+        if result["status"] == "delivered" and not result.get("attempts"):
+            result.update(
+                status="registered",
+                message="已登记，送达待核实",
+                delivered_at=None,
+                delivered_files=[],
+            )
+        if result["status"] == "delivered":
+            continue
+        if hold:
+            result.update(
+                status="paused",
+                reason_code="delivery_correction_hold",
+                message="更正期间暂停交付，请复核原版本",
+            )
+        elif result["status"] == "registered" and result.get("manifest"):
+            state, msg, current = _check(
+                manager,
+                row,
+                principal,
+                targets[result["target_id"]],
+                ex["plan_require_finalized"],
+                now,
+            )
+            if state != "registered" or current != result.get("manifest"):
+                result.update(
+                    status="expired" if state == "expired" else "changed",
+                    reason_code=state if state != "registered" else "changed",
+                    message=msg if state != "registered" else "原批准版本已更正",
+                )
+        if result["status"] != "registered" and result.get("group_id"):
+            paused.add(result["group_id"])
+    for result in ex["results"]:
+        if result["status"] == "registered" and result.get("group_id") in paused:
+            result.update(
+                status="paused", message="等待同组目标全部通过核验", reason_code="group_pending"
+            )
+        result.setdefault(
+            "reason_code",
+            (
+                result["status"]
+                if result["status"]
+                in {
+                    "expired",
+                    "changed",
+                    "blocked_acl",
+                    "blocked_not_finalized",
+                    "paused",
+                    "reapproval",
+                    "missing",
+                    "failed",
+                }
+                else None
+            ),
+        )
+    _summary(ex)
+    return ex
+
+
 def list_run_deliveries(run_id: str, request: Request) -> dict[str, Any]:
     manager = _manager(request)
     with manager.catalog._exclusive(), _STORE_LOCK:
         row, principal = _source(manager, run_id)
+        now = time.time()
+        hold = _hold(manager, row)
         executions = []
         for ex in _load_store(manager)["executions"].values():
             if ex.get("run_id") != run_id or not _visible(manager, row, principal, ex):
                 continue
-            targets = {t["id"]: t for t in ex["targets_snapshot"]}
-            for r in ex["results"]:
-                if r["status"] == "delivered" and not r.get("attempts"):
-                    r.update(
-                        status="registered",
-                        message="已登记，送达待核实",
-                        delivered_at=None,
-                        delivered_files=[],
-                    )
-                if r.get("manifest") and r["status"] == "registered":
-                    state, msg, current = _check(
-                        manager,
-                        row,
-                        principal,
-                        targets[r["target_id"]],
-                        ex["plan_require_finalized"],
-                        time.time(),
-                    )
-                    if state != "registered" or current != r["manifest"]:
-                        r.update(
-                            status="expired" if state == "expired" else "changed",
-                            message=msg if state != "registered" else "原批准版本已更正",
-                        )
-            _summary(ex)
-            executions.append(ex)
+            executions.append(_live_execution(manager, row, principal, ex, now, hold))
         executions.sort(key=lambda e: e["updated_at"], reverse=True)
         return {
             "run_id": run_id,
@@ -1031,12 +1099,11 @@ def list_run_deliveries(run_id: str, request: Request) -> dict[str, Any]:
         }
 
 
-def _submission(manager, row, request, body, plan, execution=None):
+def _submission(manager, row, principal, request, body, plan, execution=None):
     key = submission_key(request)
     binding = execution.get("submission_binding") if execution else None
     if not key and not binding:
         return None, None
-    principal = manager.require_weekly_owner()["id"]
     policy = collaboration_acl._policy_for_workflow(manager, row["workflow_id"])
     if (
         not principal
@@ -1059,9 +1126,11 @@ def _submission(manager, row, request, body, plan, execution=None):
             "session_id",
             "finalization_status",
             "external_finalization_binding",
-            "artifacts",
         )
     ]
+    # Draft attachments can grow. _evaluate pins existing files per target.
+    if row.get("finalization_status") == "finalized":
+        source.append(row.get("artifacts"))
     current = digest([principal, plan, source])
     if execution and binding != current:
         raise WorkflowError("原方案或版本无法确认，请重新登记", "delivery_binding_changed", 409)
@@ -1073,6 +1142,31 @@ def _submission(manager, row, request, body, plan, execution=None):
         else None
     )
     return submission, current
+
+
+def _replay(manager, row, principal, store, submission, delivery_id=""):
+    if not submission:
+        return None
+    ex = submission.lookup(store, row["id"], delivery_id)
+    if not ex:
+        return None
+    if not _visible(manager, row, principal, ex):
+        raise WorkflowError("当前账号无权查看交付记录", "delivery_access_denied", 403)
+    targets = {t["id"]: t for t in ex["targets_snapshot"]}
+    for result in ex["results"]:
+        if result["status"] == "registered":
+            state, _, current = _check(
+                manager,
+                row,
+                principal,
+                targets[result["target_id"]],
+                ex["plan_require_finalized"],
+                time.time(),
+            )
+            if state != "registered" or current != result.get("manifest"):
+                raise WorkflowError("原批准版本已变化，请重新核验", "delivery_version_changed", 409)
+    log.info("report_delivery_replayed", run_id=row["id"])
+    return ex
 
 
 def preview_run_delivery(
@@ -1151,20 +1245,6 @@ def preview_run_delivery(
     }
 
 
-def _recheck_registered_manifests(manager, row, principal, ex, now: float) -> None:
-    targets = {t["id"]: t for t in (ex.get("targets_snapshot") or [])}
-    for r in ex.get("results") or []:
-        if r.get("manifest") and r.get("status") == "registered":
-            target = targets.get(r["target_id"])
-            if target is None:
-                continue
-            state, _, current = _check(
-                manager, row, principal, target, bool(ex.get("plan_require_finalized")), now
-            )
-            if state != "registered" or current != r["manifest"]:
-                raise WorkflowError("批准版本已变化，请重新核验", "delivery_version_changed", 409)
-
-
 def execute_run_delivery(
     run_id: str, body: ExecuteDeliveryRequest, request: Request
 ) -> dict[str, Any]:
@@ -1177,27 +1257,29 @@ def execute_run_delivery(
     custom_transport = getattr(request.app.state, "report_delivery_transport", None)
     with manager.catalog._exclusive(), _STORE_LOCK:
         row, principal = _source(manager, run_id, body.principal_id)
+        _require_open(manager, row)
         now = time.time()
         wf_row = manager.catalog.data.get("workflows", {}).get(str(row["workflow_id"])) or {}
         workflow_name = str(wf_row.get("name") or row["workflow_id"])
         store = _load_store(manager)
         pid = body.plan_id.strip()
-        plan = store["plans"].get(pid)
-        submission, binding = _submission(manager, row, request, body, plan)
-        if submission:
-            previous = submission.lookup(store, run_id)
-            if previous:
-                _recheck_registered_manifests(manager, row, principal, previous, now)
-                log.info("report_delivery_replayed", run_id=run_id)
-                return {"run_id": run_id, "execution": previous, "replayed": True}
         if pid:
             _plan_owner(manager, row["workflow_id"])
+        plan = store["plans"].get(pid)
+        submission, binding = _submission(manager, row, principal, request, body, plan)
+        previous = _replay(manager, row, principal, store, submission)
+        if previous:
+            return {
+                "run_id": run_id,
+                "execution": _live_execution(manager, row, principal, previous, time.time(), False),
+                "replayed": True,
+            }
         if pid and (not plan or plan["workflow_id"] != row["workflow_id"]):
             raise WorkflowError("指定的交付方案不存在", "delivery_plan_not_found", 404)
         specs = [DeliveryTargetSpec(**t) for t in plan["targets"]] if plan else body.targets
         targets = [_normalize_target(t, i) for i, t in enumerate(specs)]
         if plan:
-            plan["targets"] = targets
+            plan = {**plan, "targets": targets}
         _validate_ids(targets)
         ex = {
             "id": "deliv_" + uuid.uuid4().hex,
@@ -1239,7 +1321,10 @@ def execute_run_delivery(
         store["executions"][ex["id"]] = ex
         _save_store(manager, store)
         log.info("report_delivery_checked", run_id=run_id, status=ex["status"])
-        return {"run_id": run_id, "execution": ex}
+        return {
+            "run_id": run_id,
+            "execution": _live_execution(manager, row, principal, ex, time.time(), False),
+        }
 
 
 def retry_failed_delivery_targets(
@@ -1251,6 +1336,7 @@ def retry_failed_delivery_targets(
     custom_transport = getattr(request.app.state, "report_delivery_transport", None)
     with manager.catalog._exclusive(), _STORE_LOCK:
         row, principal = _source(manager, run_id, body.principal_id)
+        _require_open(manager, row)
         store = _load_store(manager)
         ex = store["executions"].get(delivery_id)
         if not ex or ex.get("run_id") != run_id or not _visible(manager, row, principal, ex):
@@ -1261,38 +1347,25 @@ def retry_failed_delivery_targets(
         wf_row = manager.catalog.data.get("workflows", {}).get(str(row["workflow_id"])) or {}
         workflow_name = str(wf_row.get("name") or row["workflow_id"])
         plan = store["plans"].get(ex.get("plan_id"))
-        submission, _ = _submission(manager, row, request, body, plan, ex)
-        if submission and submission.lookup(store, run_id, delivery_id):
-            _recheck_registered_manifests(manager, row, principal, ex, now)
-            log.info(
-                "report_delivery_retry_skipped",
-                run_id=run_id,
-                delivery_id=delivery_id,
-                replayed=True,
+        submission, _ = _submission(manager, row, principal, request, body, plan, ex)
+        replay = _replay(manager, row, principal, store, submission, delivery_id) is not None
+        ids = (
+            []
+            if replay
+            else _evaluate(
+                manager,
+                row,
+                principal,
+                ex,
+                plan,
+                set(body.fail_target_ids),
+                now,
+                channel_store=channel_store,
+                transport=custom_transport,
+                workflow_name=workflow_name,
             )
-            return {
-                "run_id": run_id,
-                "execution": ex,
-                "retried_target_ids": [],
-                "skipped_delivered_ids": [
-                    r["target_id"] for r in ex["results"] if r["status"] == "delivered"
-                ],
-                "replayed": True,
-            }
-        skipped_delivered = [r["target_id"] for r in ex["results"] if r["status"] == "delivered"]
-        ids = _evaluate(
-            manager,
-            row,
-            principal,
-            ex,
-            plan,
-            set(body.fail_target_ids),
-            now,
-            channel_store=channel_store,
-            transport=custom_transport,
-            workflow_name=workflow_name,
         )
-        if ex["counts"].get("delivered", 0) > 0:
+        if ids and ex["counts"].get("delivered", 0) > 0:
             row["delivery_status"] = "complete" if ex["status"] == "complete" else "incomplete"
             if isinstance(row.get("quality_gates"), dict):
                 row["quality_gates"]["six_states"] = quality_gates.compute_six_states(row)
@@ -1300,16 +1373,21 @@ def retry_failed_delivery_targets(
             manager.catalog._save()
         if ids:
             ex.update(retry_count=ex["retry_count"] + 1, updated_at=now)
-            if submission:
-                submission.record(store, ex)
-            _save_store(manager, store)
-        elif submission:
+        if submission and not replay:
             submission.record(store, ex)
+        if ids or (submission and not replay):
             _save_store(manager, store)
+        live = _live_execution(manager, row, principal, ex, time.time(), False)
+        retried_set = set(ids)
         log.info("report_delivery_rechecked", run_id=run_id, targets=len(ids))
         return {
             "run_id": run_id,
-            "execution": ex,
+            "execution": live,
             "retried_target_ids": ids,
-            "skipped_delivered_ids": skipped_delivered,
+            "replayed": replay,
+            "skipped_delivered_ids": [
+                r["target_id"]
+                for r in live["results"]
+                if r["status"] == "delivered" and r["target_id"] not in retried_set
+            ],
         }

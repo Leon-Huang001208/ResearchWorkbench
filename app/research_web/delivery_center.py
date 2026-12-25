@@ -56,13 +56,18 @@ def _report(service, session):
 
 def _files(store, session, delivery, workbook):
     files = []
+    reasons = {}
     for item in delivery.get("files", []):
         fmt = item["format"]
         if fmt not in FORMATS or (fmt == "xlsx" and not workbook):
             continue
         fid = item["id"]
+        reasons.setdefault(fmt, "source_changed")
         path = session["files"].get(fid)
-        if not path or path != item.get("path") or PurePosixPath(path).parts[:1] != ("outputs",):
+        if not path:
+            reasons[fmt] = "unavailable"
+            continue
+        if path != item.get("path") or PurePosixPath(path).parts[:1] != ("outputs",):
             continue
         if PurePosixPath(path).suffix.lower() != f".{fmt}":
             continue
@@ -70,15 +75,25 @@ def _files(store, session, delivery, workbook):
             stream, name = store.open_file(session["id"], fid)
             with stream:
                 raw = stream.read(16 * 1024 * 1024 + 1)
-            if len(raw) > 16 * 1024 * 1024 or hashlib.sha256(raw).hexdigest() != item.get("sha256"):
+            if len(raw) > 16 * 1024 * 1024:
+                reasons[fmt] = "too_large"
+                continue
+            if not item.get("sha256"):
+                reasons[fmt] = "unverified"
+                continue
+            if hashlib.sha256(raw).hexdigest() != item["sha256"]:
+                reasons[fmt] = "content_changed"
                 continue
         except (StoreError, OSError):
+            reasons[fmt] = "unavailable"
             log.warning("delivery_center_file_unavailable")
             continue
+        if item.get("valid") is not True:
+            reasons[fmt] = "validation_failed"
         files.append(
             {"id": fid, "name": name, "format": fmt, "verified": item.get("valid") is True}
         )
-    return files
+    return files, reasons
 
 
 def _rows(service, task_id=None):
@@ -114,7 +129,7 @@ def _rows(service, task_id=None):
                     run.get("finalization_status") == "finalized"
                     and session.get("delivery_key") == key.partition(":")[2]
                 )
-            files = _files(store, session, delivery, workbook)
+            files, reasons = _files(store, session, delivery, workbook)
             valid = {item["format"] for item in files if item["verified"]}
             required = [
                 fmt
@@ -131,6 +146,7 @@ def _rows(service, task_id=None):
                 "updated": delivery.get("checked_at") or session["updated_at"],
                 "files": files,
                 "missing": missing,
+                "missing_reasons": {fmt: reasons.get(fmt, "missing") for fmt in missing},
                 "finalized": finalized and not missing and delivery.get("status") == "completed",
                 "pending": delivery.get("status") == "pending",
             }

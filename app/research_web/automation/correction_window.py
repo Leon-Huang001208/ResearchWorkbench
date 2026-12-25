@@ -1,5 +1,10 @@
 """Account-local correction holds. Only the delivery owner records attempts and sends."""
 
+import hashlib
+import json
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Annotated, Literal
 
 from pydantic import ConfigDict, Field, StringConstraints, model_validator
@@ -42,6 +47,137 @@ class Binding(Report):
         ):
             raise ValueError("无效的预设窗口")
         return self
+
+
+class AttemptProof(StrictModel):
+    """Only the receipt authority may attest an original attempt."""
+
+    model_config = ConfigDict(frozen=True, revalidate_instances="always")
+    binding: Binding
+    attempt_id: Text
+    evidence_id: Text
+    status: Literal["accepted", "delivered", "signed"]
+    started_at: Instant
+    received_at: Instant
+
+
+@dataclass(frozen=True)
+class ReportAuthority:
+    """Account-scoped server readers. Nothing here comes from a request body."""
+
+    store: object
+    account: str
+    actor: str
+    frozen: Callable
+    corrections: Callable
+    load: Callable
+    authorize: Callable
+    receipt: Callable
+
+
+def binding_digest(binding):
+    return hashlib.sha256(
+        json.dumps(
+            binding.model_dump(mode="json"), sort_keys=True, ensure_ascii=False, allow_nan=False
+        ).encode()
+    ).hexdigest()
+
+
+def production_window(store, manager, authority):
+    """Resolve the actual account, native report and original channel on each use."""
+    if (
+        not isinstance(authority, ReportAuthority)
+        or authority.store is not store
+        or not all(isinstance(x, str) and x.strip() for x in (authority.account, authority.actor))
+        or not all(
+            callable(x)
+            for x in (
+                authority.frozen,
+                authority.corrections,
+                authority.load,
+                authority.authorize,
+                authority.receipt,
+            )
+        )
+    ):
+        log.warning("automation_report_authority_unavailable")
+        return None
+
+    def bindings(execution, channel):
+        run = store.data["automation_runs"][execution]
+        target = run["definition_snapshot"]["target"]
+        report = manager.runtime._run(run["report_run_id"])
+        if (
+            run["id"] != execution
+            or run["research_status"] != "completed"
+            or target["kind"] != "report_workflow"
+            or report["id"] != run["report_run_id"]
+            or report["trigger"] != "automation"
+            or report["workflow_id"] != target["id"]
+            or report["version"] != target["version"]
+            or not run["session_id"]
+            or report["session_id"] != run["session_id"]
+        ):
+            return []
+        owner = manager.require_weekly_owner(expected_owner_id=report["owner_id"])["id"]
+        rows = authority.frozen(authority.account, execution, channel)
+        if not isinstance(rows, (tuple, list)) or len(rows) != 1:
+            return []
+        b = Binding.model_validate(rows[0])
+        if (
+            b.account != authority.account
+            or b.principal_id != owner
+            or owner != report["owner_id"]
+            or b.run_id != report["id"]
+            or b.execution_id != execution
+            or b.channel_id != channel
+            or b.revision != run["delivery_targets"][channel]
+        ):
+            return []
+        saved = run["delivery_receipts"].get(channel, {})
+        if saved.get("attempt_id") and saved.get("binding_digest") != binding_digest(b):
+            return []
+        return [b]
+
+    def lookup(execution, channel, attempt):
+        (binding,) = bindings(execution, channel)
+        row = store.data["automation_runs"][execution]["delivery_receipts"][channel]
+        if row.get("attempt_id") != attempt or row.get("binding_digest") != binding_digest(binding):
+            return None
+        proof = AttemptProof.model_validate(authority.receipt(binding, attempt))
+        if (
+            proof.binding != binding
+            or proof.attempt_id != attempt
+            or not binding.opens_at
+            <= proof.started_at
+            < min(binding.expires_at, binding.grace_until or binding.closes_at)
+            or not row["intent_at"] <= proof.started_at <= proof.received_at <= time.time()
+        ):
+            return None
+        return proof.status
+
+    def authorize(action, reviewer, value):
+        if action == "deliver":
+            ids = authority.corrections(value)
+            if (
+                not isinstance(ids, (tuple, list))
+                or len(set(ids)) != len(ids)
+                or set(ids) != set(store.data.get(_KEY, {}).get(value.run_id, {}))
+            ):
+                return False
+        return authority.authorize(action, reviewer, value)
+
+    return report_window(
+        store,
+        runtime=manager.runtime,
+        account=authority.account,
+        actor=authority.actor,
+        bindings=bindings,
+        load=authority.load,
+        authorize=authorize,
+        lookup=lookup,
+        clock=time.time,
+    )
 
 
 class Impact(Report):
@@ -138,6 +274,57 @@ def _receipt(run, binding, lookup, active_attempt):
         "evidence": confirmed,
         "complete": levels.index(confirmed) >= levels.index(binding.required),
     }
+
+
+def report_window(store, *, runtime, account, actor, bindings, load, authorize, lookup, clock):
+    """Bind trusted execution records and unfiltered evidence to this account's native report."""
+    from ..report_workflows import correction_scope as scope
+    from ..report_workflows.weekly_quality import _CANONICAL
+    from ..report_workflows.weekly_quality import _read as read_report
+
+    if runtime.catalog.root != store.root / "report-workflows":
+        raise AutomationError("报告目录与账号不一致", "correction_account_mismatch", 409)
+    resolver = scope.CorrectionResolver(actor, load)
+
+    def resolve(report, key):
+        result = resolver.resolve(scope.Report(**report.model_dump()), key)
+        if result.result == "unknown":
+            return None
+        fields = vars(result).copy()
+        original = fields.pop("report")
+        return Impact(**vars(original), **fields)
+
+    def current(action, reviewer, value):
+        if authorize(action, reviewer, value) is not True:
+            return False
+        report = runtime._run(value.run_id)
+        approved = report["finalization_binding"]
+        # Match Delivery's frozen finalization digest, not the channel revision.
+        digest = hashlib.sha256(
+            json.dumps(approved, sort_keys=True, ensure_ascii=False, allow_nan=False).encode()
+        ).hexdigest()
+        if (
+            report["id"] != value.run_id
+            or report["status"] != "completed"
+            or report.get("execution_mode", "native") != "native"
+            or report.get("execution_purpose", "formal") != "formal"
+            or report["finalization_status"] != "finalized"
+            or digest != value.approval_digest
+            or approved["canonical_sha256"] != value.version_sha256
+        ):
+            return False
+        raw = read_report(store.directory(report["session_id"]), _CANONICAL, limit=2_000_000)
+        return hashlib.sha256(raw).hexdigest() == value.version_sha256
+
+    return CorrectionWindow(
+        store,
+        account=account,
+        bindings=bindings,
+        resolve=resolve,
+        authorize=current,
+        lookup=lookup,
+        clock=clock,
+    )
 
 
 class CorrectionWindow:
@@ -300,7 +487,10 @@ class CorrectionWindow:
         return clear
 
     def check(self, execution_id: str, channel_id: str, *, active_attempt: str | None = None):
-        """Before business rechecks content only inside the owner's live attempt."""
+        return self.check_attempt(execution_id, channel_id, [], active_attempt)
+
+    def check_attempt(self, execution_id, channel_id, pinned, active_attempt=None):
+        """The caller owns the binding snapshot for one dispatch only."""
         with self.store.write_lock:
             rows = _read(self.bindings, execution_id, channel_id)
             run = self.store.data["automation_runs"].get(execution_id)
@@ -322,6 +512,10 @@ class CorrectionWindow:
                 run.get("report_run_id"),
             ) or b.execution_id != execution_id:
                 return {"action": "verify"}
+            if pinned and pinned != [b]:
+                return {"action": "verify"}
+            if not pinned:
+                pinned.append(b)
             advice = _receipt(run, b, self.lookup, active_attempt)
             if advice:
                 return advice

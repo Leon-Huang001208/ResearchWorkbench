@@ -244,3 +244,155 @@ class DeliveryAccessCases:
         monkeypatch.setattr(time, "time", lambda: cutoff)
         with pytest.raises(WorkflowError):
             links.download(key, "reader")
+
+    @pytest.mark.parametrize("impact", ["core_numbers", "conclusion", "unknown"])
+    def test_window_requires_all_events_minor_and_current_notice(self, delivery, impact):
+        from app.research_web.report_workflows.delivery_window import CorrectionWindows
+
+        d = delivery
+        gid = grant(d)
+        key = d.links.issue(RUN, gid, "reader", d.deadline)
+        assert d.links.notice(key, "reader") == ("", 0)
+        assert d.links.download(key, "reader") == PDF
+        windows = CorrectionWindows(d.manager, lambda *args: "reviewer")
+        rev = hashlib.sha256(PDF).hexdigest()
+        args = (RUN, rev, "event-a")
+        assert windows.open_window(*args, basis="来源更正") == ("sealed", 1)
+        assert windows.open_window(*args, basis="来源更正") == ("sealed", 1)
+        assert windows.review_window(
+            *args, impact=impact, basis="核查原始表格", expected_sequence=1
+        ) == ("sealed", 2)
+        with pytest.raises(WorkflowError):
+            d.links.issue(RUN, gid, "reader", d.deadline)
+        with pytest.raises(WorkflowError):
+            d.links.download(key, "reader", shown_sequence=2)
+        assert windows.review_window(
+            *args, impact="minor", basis="仅排版", expected_sequence=2
+        ) == (
+            "notice",
+            3,
+        )
+        notice, sequence = d.links.notice(key, "reader")
+        assert "轻微" in notice and sequence == 3
+        with pytest.raises(WorkflowError):
+            d.links.download(key, "reader")
+        assert d.links.download(key, "reader", shown_sequence=sequence) == PDF
+        windows.open_window(RUN, rev, "event-b", basis="另一项来源更正")
+        with pytest.raises(WorkflowError):
+            windows.review_window(*args, impact="minor", basis="过时操作", expected_sequence=3)
+        assert windows.review_window(*args, impact="minor", basis="复查", expected_sequence=4) == (
+            "sealed",
+            5,
+        )
+        windows.review_window(
+            RUN, rev, "event-b", impact="minor", basis="仅标题", expected_sequence=5
+        )
+        with pytest.raises(WorkflowError):
+            d.links.download(key, "reader", shown_sequence=sequence)
+        assert d.links.download(key, "reader", shown_sequence=6) == PDF
+        history = d.manager.catalog.data["delivery_windows"][f"{RUN}:{rev}"]
+        assert history[1]["impact"] == impact and history[1]["basis"] == "核查原始表格"
+        assert all(r["actor_id"] == "reviewer" and r["at"] > 0 for r in history)
+        acl.revoke_share_grant(RUN, gid, acl.RevokeShareGrantRequest(), d.request)
+        with pytest.raises(WorkflowError):
+            d.links.download(key, "reader", shown_sequence=6)
+
+    def test_window_save_failure_keeps_seal(self, delivery, monkeypatch):
+        from app.research_web.report_workflows.delivery_window import CorrectionWindows
+
+        d = delivery
+        args = (RUN, hashlib.sha256(PDF).hexdigest(), "event")
+        windows = CorrectionWindows(d.manager, lambda *args: "reviewer")
+        key = d.links.issue(RUN, grant(d), "reader", d.deadline)
+        windows.open_window(*args, basis="待核实")
+        for actor, basis in [(None, "有依据"), ("reviewer", " ")]:
+            with pytest.raises(WorkflowError):
+                CorrectionWindows(d.manager, lambda *_, actor=actor: actor).review_window(
+                    *args, impact="minor", basis=basis, expected_sequence=1
+                )
+
+        def fail():
+            raise OSError("fixture")
+
+        monkeypatch.setattr(d.manager.catalog, "_save", fail)
+        with pytest.raises(OSError):
+            windows.review_window(*args, impact="minor", basis="文字", expected_sequence=1)
+        with pytest.raises(WorkflowError):
+            d.links.download(key, "reader")
+
+    def test_window_opens_during_final_source_check(self, delivery):
+        from app.research_web.report_workflows.delivery_window import CorrectionWindows
+
+        d = delivery
+        key = d.links.issue(RUN, grant(d), "reader", d.deadline)
+        calls = []
+
+        def resolve(*args):
+            calls.append(args)
+            if len(calls) == 2:
+                windows = CorrectionWindows(d.manager, lambda *_: "reviewer")
+                windows.open_window(RUN, hashlib.sha256(PDF).hexdigest(), "event", basis="更正")
+            return d.policy["current"]
+
+        with pytest.raises(WorkflowError):
+            DeliveryLinks(d.manager, resolve).download(key, "reader")
+        assert len(calls) == 2
+
+    def test_issue_rejects_matching_digest_without_pdf_header(self, delivery):
+        d = delivery
+        bad = b"document without PDF header"
+        d.path.write_bytes(bad)
+        with d.manager.catalog._exclusive():
+            row = d.manager.catalog.data["runs"][RUN]
+            for source in (row, row["external_finalization_binding"]):
+                source["artifacts"][0]["sha256"] = hashlib.sha256(bad).hexdigest()
+            d.manager.catalog._save()
+        with pytest.raises(WorkflowError):
+            d.links.issue(RUN, grant(d), "reader", d.deadline)
+        assert not d.manager.catalog.data.get("delivery_links")
+
+    def test_link_rejects_replaced_file_even_with_identical_bytes(self, delivery):
+        d = delivery
+        key = d.links.issue(RUN, grant(d), "reader", d.deadline)
+        replacement = d.path.with_suffix(".new")
+        replacement.write_bytes(PDF)
+        replacement.replace(d.path)
+        with pytest.raises(WorkflowError):
+            d.links.download(key, "reader")
+
+    @pytest.mark.parametrize("phase", ["issue", "download"])
+    @pytest.mark.parametrize("change", ["revoke", "seal"])
+    def test_link_rechecks_concurrent_change(self, delivery, monkeypatch, phase, change):
+        from concurrent.futures import ThreadPoolExecutor
+
+        from app.research_web.report_workflows import delivery_window, weekly_quality
+
+        d = delivery
+        gid = grant(d)
+        key = d.links.issue(RUN, gid, "reader", d.deadline) if phase == "download" else None
+        original = weekly_quality._read
+        completed = []
+
+        def update():
+            if change == "revoke":
+                acl.revoke_share_grant(RUN, gid, acl.RevokeShareGrantRequest(), d.request)
+            else:
+                delivery_window.CorrectionWindows(d.manager, lambda *_: "reviewer").open_window(
+                    RUN, hashlib.sha256(PDF).hexdigest(), "event", basis="原文更正"
+                )
+            completed.append(change)
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+
+            def read(*args, **kwargs):
+                data = original(*args, **kwargs)
+                executor.submit(update).result(timeout=5)
+                return data
+
+            monkeypatch.setattr(weekly_quality, "_read", read)
+            with pytest.raises(WorkflowError):
+                if key is None:
+                    d.links.issue(RUN, gid, "reader", d.deadline)
+                else:
+                    d.links.download(key, "reader")
+            assert completed == [change]
