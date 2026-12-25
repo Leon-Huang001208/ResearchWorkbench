@@ -3,7 +3,9 @@ import { Badge, Button, GlassModal, notifyToast, Select, ToggleSwitch } from './
 import { cleanHarnessDisplayName, ShellIcon } from './icons';
 import { SafeMarkdown, sanitizeHref } from './workspace-utils';
 import { resolveFinGPTWorkspaceHref } from './fingpt-ticker-links';
+import { FinGPTInteractiveChart, parseInteractiveChartSpec } from './FinGPTInteractiveChart';
 import type {
+  AiNoteGroup,
   AiNoteItem,
   FilePreviewResponse,
   FinGPTM2Api,
@@ -14,9 +16,12 @@ import type {
   ResearchStep,
   ResearchTurnActivity,
   ResearchTurnMeta,
+  TodoProgress,
   UserNotesState,
   WorkspaceFileItem,
 } from './fingpt-m2-types';
+
+const BATCH_SIZE = 30;
 
 const STATUS_LABELS: Record<string, string> = {
   completed: '已完成',
@@ -62,6 +67,7 @@ function sourceNumber(s: ResearchSource, i: number): number {
 
 function workspaceFileIcon(name: string, mime?: string): string {
   const lower = name.toLowerCase();
+  if (/\.chart\.json$/i.test(lower)) return 'chart';
   if ((mime && mime.startsWith('image/')) || /\.(png|jpe?g|svg|webp|gif)$/.test(lower)) return 'image';
   if (/\.(py|js|mjs|ts|tsx|json|sh|sql)$/.test(lower)) return 'code';
   if (/\.(csv|xlsx?|tsv)$/.test(lower)) return 'table';
@@ -215,6 +221,8 @@ export interface FinGPTResearchPanelProps {
   legacyFiles: { name: string; url: string }[];
   userNotes: UserNotesState;
   aiNotes: AiNoteItem[];
+  todoProgress?: TodoProgress | null;
+  aiNoteGroups?: AiNoteGroup[];
   legacyNotes: { title: string; body: string }[];
   qualitySummary?: QualitySummary;
   legacyQuality?: string;
@@ -287,7 +295,8 @@ function PanelSourceItem({
     }
   }
 
-  const providerLabel = item.provider === 'ext_alphadesk' ? 'AlphaDesk' : item.provider;
+  const providerLabel = item.institution || (item.provider === 'ext_alphadesk' ? 'AlphaDesk' : item.provider);
+  const dateLabel = item.sourceDate || item.asof || '';
   const kindBadge =
     item.sourceKind === 'datahub' ? (
       <Badge size="sm" tone="info" className="fg-source-kind" data-source-kind="datahub">DataHub</Badge>
@@ -298,10 +307,10 @@ function PanelSourceItem({
     ) : null;
 
   const metaParts = [
-    item.channel,
     providerLabel,
-    item.asof,
-    item.accessedAt ? `访问时间 ${item.accessedAt}` : '',
+    item.channel && item.channel !== providerLabel ? item.channel : '',
+    dateLabel,
+    item.accessedAt && !dateLabel ? `访问时间 ${item.accessedAt}` : item.accessedAt ? `访问时间 ${item.accessedAt}` : '',
   ].filter((v) => v && v !== item.title);
   const visitCount = Number(item.visitCount ?? 1) || 1;
 
@@ -659,6 +668,7 @@ function WorkspaceFileRowItem({
   m2,
   onToggleInclude,
   onDeleteInput,
+  onDrillIn,
   onFullscreenPreview,
 }: {
   file: WorkspaceFileItem;
@@ -668,6 +678,7 @@ function WorkspaceFileRowItem({
   m2?: FinGPTM2Api;
   onToggleInclude?: (file: WorkspaceFileItem, next: boolean) => void;
   onDeleteInput?: (file: WorkspaceFileItem) => void;
+  onDrillIn?: (file: WorkspaceFileItem) => void;
   onFullscreenPreview: (file: WorkspaceFileItem) => void;
 }) {
   const [inlineOpen, setInlineOpen] = useState(false);
@@ -813,6 +824,19 @@ function WorkspaceFileRowItem({
           </span>
         </button>
         <div className="fg-workspace-file-actions fg-hover-actions">
+          {onDrillIn && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="fg-icon-action"
+              data-drill-file={file.path}
+              aria-label={`右侧沉浸阅读 ${file.name}`}
+              data-tooltip="沉浸阅读"
+              onClick={() => onDrillIn(file)}
+            >
+              <ShellIcon name="bookOpen" />
+            </Button>
+          )}
           <Button
             size="sm"
             variant="ghost"
@@ -865,6 +889,11 @@ function WorkspaceFileRowItem({
             </div>
           )}
           {!loadingInline && previewError && <small role="alert" className="fg-error">{previewError}</small>}
+          {!loadingInline && !isImage && inlinePreview?.kind === 'chart' && inlinePreview.chartSpec && (
+            <div className="fg-inline-chart-preview">
+              <FinGPTInteractiveChart spec={inlinePreview.chartSpec} compact onZoom={() => onFullscreenPreview(file)} />
+            </div>
+          )}
           {!loadingInline && !isImage && inlinePreview?.kind === 'table' && (
             <div className="fg-inline-table-preview">
               <div className="fg-inline-table-bar">
@@ -1144,6 +1173,10 @@ export function FinGPTFilePreviewModal({
 
           {!previewLoading && previewData && (
             <div className="fg-file-preview-stage" data-preview-kind={previewData.kind}>
+              {previewData.kind === 'chart' && (previewData.chartSpec || parseInteractiveChartSpec(previewData.text)) && (
+                <FinGPTInteractiveChart spec={(previewData.chartSpec || parseInteractiveChartSpec(previewData.text))!} />
+              )}
+
               {previewData.kind === 'image' && (
                 <img src={sanitizeHref(previewData.previewUrl)} alt={previewData.name} />
               )}
@@ -1231,6 +1264,8 @@ export function FinGPTResearchPanel({
   legacyFiles,
   userNotes,
   aiNotes,
+  todoProgress,
+  aiNoteGroups,
   legacyNotes,
   qualitySummary,
   legacyQuality,
@@ -1242,10 +1277,22 @@ export function FinGPTResearchPanel({
   onLog,
 }: FinGPTResearchPanelProps) {
   const [sourceFilter, setSourceFilter] = useState<'all' | 'datahub' | 'web' | 'document'>('all');
+  const [sourceViewMode, setSourceViewMode] = useState<'auto' | 'grouped' | 'list'>('auto');
+  const [collapsedSourceGroups, setCollapsedSourceGroups] = useState<Record<string, boolean>>({});
+  const [collapsedNoteGroups, setCollapsedNoteGroups] = useState<Record<string, boolean>>({});
+  const [sourceLimit, setSourceLimit] = useState(BATCH_SIZE);
+  const [stepLimit, setStepLimit] = useState(BATCH_SIZE);
   const [selectedActivityTurn, setSelectedActivityTurn] = useState<string>('all');
   const [collapsedRounds, setCollapsedRounds] = useState<Record<string, boolean>>({});
   const [busyPath, setBusyPath] = useState('');
   const [fileError, setFileError] = useState('');
+
+  // Right-Panel AlphaEngine Drill-In Reader state (in-place full-height view with `< 返回`)
+  const [drillFile, setDrillFile] = useState<WorkspaceFileItem | null>(null);
+  const [drillData, setDrillData] = useState<FilePreviewResponse | null>(null);
+  const [drillLoading, setDrillLoading] = useState(false);
+  const [drillError, setDrillError] = useState('');
+  const drillReqIdRef = useRef(0);
 
   // Dual Work Notes editor state (debounced autosave)
   const [noteDraft, setNoteDraft] = useState(userNotes.content);
@@ -1266,13 +1313,85 @@ export function FinGPTResearchPanel({
   useEffect(() => {
     setSelectedActivityTurn('all');
     setCollapsedRounds({});
+    setDrillFile(null);
+    setDrillData(null);
+    setDrillError('');
+    setSourceLimit(BATCH_SIZE);
+    setStepLimit(BATCH_SIZE);
+    setSourceViewMode('auto');
   }, [sessionId]);
 
   useEffect(() => {
     if (focusedSource > 0) {
       setSourceFilter('all');
+      setDrillFile(null);
+      if (focusedSource > sourceLimit) setSourceLimit(focusedSource + 10);
     }
   }, [focusedSource]);
+
+  const hasQueryGroups = useMemo(() => sources.some((s) => Boolean(s.queryGroup?.trim())), [sources]);
+  const effectiveSourceView: 'grouped' | 'list' =
+    sourceViewMode === 'auto' ? (hasQueryGroups ? 'grouped' : 'list') : sourceViewMode;
+
+  async function resolvePreviewForFile(file: WorkspaceFileItem, sheet = ''): Promise<FilePreviewResponse> {
+    if (m2 && sessionId) {
+      return m2.previewFile(file.path, { sheet, maxRows: 200 });
+    }
+    const url = sanitizeHref(file.previewUrl) || '';
+    const dl = sanitizeHref(file.downloadUrl || file.previewUrl) || '';
+    if (/\.chart\.json$/i.test(file.name) && url) {
+      const res = await fetch(url, { credentials: 'same-origin' });
+      if (!res.ok) throw new Error(`读取图表失败（HTTP ${res.status}）`);
+      const text = await res.text();
+      return {
+        path: file.path, name: file.name, kind: 'chart', mimeType: 'application/json',
+        sizeBytes: file.sizeBytes, previewUrl: url, downloadUrl: dl, text,
+        chartSpec: parseInteractiveChartSpec(text),
+      };
+    }
+    if (isImageFile(file.name, file.mimeType)) {
+      return {
+        path: file.path, name: file.name, kind: 'image', mimeType: file.mimeType || 'image/png',
+        sizeBytes: file.sizeBytes, previewUrl: url, downloadUrl: dl,
+      };
+    }
+    if (/\.pdf$/i.test(file.name)) {
+      return {
+        path: file.path, name: file.name, kind: 'pdf', mimeType: 'application/pdf',
+        sizeBytes: file.sizeBytes, previewUrl: url, downloadUrl: dl,
+      };
+    }
+    if (isTextFile(file.name) && url) {
+      const res = await fetch(url, { credentials: 'same-origin' });
+      if (!res.ok) throw new Error(`读取预览失败（HTTP ${res.status}）`);
+      return {
+        path: file.path, name: file.name, kind: 'text', mimeType: file.mimeType || 'text/plain',
+        sizeBytes: file.sizeBytes, previewUrl: url, downloadUrl: dl, text: await res.text(),
+      };
+    }
+    return {
+      path: file.path, name: file.name, kind: 'binary', mimeType: file.mimeType || 'application/octet-stream',
+      sizeBytes: file.sizeBytes, previewUrl: url, downloadUrl: dl,
+    };
+  }
+
+  async function openDrillInReader(file: WorkspaceFileItem, sheet = '') {
+    const reqId = ++drillReqIdRef.current;
+    setDrillFile(file);
+    setDrillLoading(true);
+    setDrillError('');
+    try {
+      const data = await resolvePreviewForFile(file, sheet);
+      if (reqId !== drillReqIdRef.current) return;
+      setDrillData(data);
+    } catch (err) {
+      if (reqId !== drillReqIdRef.current) return;
+      setDrillError(errorText(err));
+      setDrillData(null);
+    } finally {
+      if (reqId === drillReqIdRef.current) setDrillLoading(false);
+    }
+  }
 
   useEffect(() => {
     setNoteDraft(userNotes.content);
@@ -1530,7 +1649,10 @@ export function FinGPTResearchPanel({
               aria-selected={selected}
               data-panel-tab={tab.id}
               className="fg-m2-tab"
-              onClick={() => onTabChange(tab.id)}
+              onClick={() => {
+                setDrillFile(null);
+                onTabChange(tab.id);
+              }}
             >
               <span>{tab.label}</span>
               {tab.count > 0 && <span className="fg-m2-tab-count is-num">{tab.count}</span>}
@@ -1539,6 +1661,106 @@ export function FinGPTResearchPanel({
         })}
       </div>
 
+      {drillFile ? (
+        <div className="fg-drill-reader" data-drill-reader="true" data-drill-path={drillFile.path}>
+          <div className="fg-drill-bar">
+            <button
+              type="button"
+              className="fg-drill-back"
+              data-drill-back="true"
+              onClick={() => setDrillFile(null)}
+            >
+              <ShellIcon name="chevronLeft" />
+              <span className="fg-drill-filename">{drillFile.title || drillFile.name}</span>
+            </button>
+            <div className="fg-drill-actions">
+              {(drillData?.downloadUrl || drillFile.downloadUrl || drillFile.previewUrl) && (
+                <a
+                  className="rwb-button fg-icon-action"
+                  data-variant="ghost"
+                  data-size="sm"
+                  href={sanitizeHref(drillData?.downloadUrl || drillFile.downloadUrl || drillFile.previewUrl)}
+                  download={drillFile.name}
+                  aria-label={`下载 ${drillFile.name}`}
+                  data-tooltip="下载"
+                >
+                  <ShellIcon name="download" />
+                </a>
+              )}
+              <Button
+                size="sm"
+                variant="ghost"
+                className="fg-icon-action"
+                aria-label={`全屏预览 ${drillFile.name}`}
+                data-tooltip="全屏查看"
+                onClick={() => void openFullscreenPreview(drillFile)}
+              >
+                <ShellIcon name="maximize" />
+              </Button>
+            </div>
+          </div>
+          <div className="fg-desk-scroll fg-drill-body">
+            {drillLoading && <p className="fg-empty" role="status">正在读取 {drillFile.name}…</p>}
+            {drillError && <p role="alert" className="fg-error">{drillError}</p>}
+            {!drillLoading && drillData && (
+              <>
+                {drillData.kind === 'chart' && (drillData.chartSpec || parseInteractiveChartSpec(drillData.text)) && (
+                  <FinGPTInteractiveChart
+                    spec={(drillData.chartSpec || parseInteractiveChartSpec(drillData.text))!}
+                    lineageFile={drillFile}
+                    onZoom={() => void openFullscreenPreview(drillFile)}
+                  />
+                )}
+                {drillData.kind === 'image' && (
+                  <div className="fg-drill-image">
+                    <img src={sanitizeHref(drillData.previewUrl)} alt={drillData.name} />
+                  </div>
+                )}
+                {drillData.kind === 'table' && (
+                  <div className="fg-preview-table-wrap">
+                    <table className="fg-preview-table">
+                      <thead>
+                        <tr>{(drillData.columns || []).map((col, i) => <th key={i}>{col}</th>)}</tr>
+                      </thead>
+                      <tbody>
+                        {(drillData.rows || []).map((row, rIdx) => (
+                          <tr key={rIdx}>
+                            {row.map((cell, cIdx) => (
+                              <td key={cIdx}>{cell == null ? '' : String(cell)}</td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                {drillData.kind === 'text' && (
+                  /\.md$/i.test(drillData.name) ? (
+                    <div className="fg-body fg-drill-md">
+                      <SafeMarkdown
+                        content={drillData.text || ''}
+                        resolveHref={(raw) => resolveFinGPTWorkspaceHref(raw, sessionId)}
+                        resolveImageSrc={(raw) => resolveFinGPTWorkspaceHref(raw, sessionId)}
+                      />
+                    </div>
+                  ) : (
+                    <pre className="fg-preview-code">{drillData.text || ''}</pre>
+                  )
+                )}
+                {drillData.kind === 'pdf' && (
+                  <iframe className="fg-preview-pdf" title={drillData.name} src={sanitizeHref(drillData.previewUrl)} />
+                )}
+                {drillData.kind === 'binary' && (
+                  <div className="fg-preview-binary">
+                    <ShellIcon name="document" />
+                    <p>当前文件类型暂不支持在线阅读，请下载到本地打开。</p>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      ) : (
       <div className="fg-desk-scroll fg-m2-panel-body">
         {/* TAB 1: Sources & Evidence */}
         <section
@@ -1566,24 +1788,48 @@ export function FinGPTResearchPanel({
           )}
 
           {sources.length > 0 && (
-            <div className="fg-filter-pills" role="group" aria-label="按来源类型筛选">
-              {SOURCE_FILTERS.map((flt) => {
-                const count = sourceKindCounts[flt.id];
-                const active = sourceFilter === flt.id;
-                return (
+            <div className="fg-sources-toolbar">
+              <div className="fg-filter-pills" role="group" aria-label="按来源类型筛选">
+                {SOURCE_FILTERS.map((flt) => {
+                  const count = sourceKindCounts[flt.id];
+                  const active = sourceFilter === flt.id;
+                  return (
+                    <button
+                      key={flt.id}
+                      type="button"
+                      className="fg-filter-pill"
+                      data-source-filter={flt.id}
+                      aria-pressed={active}
+                      onClick={() => setSourceFilter(flt.id)}
+                    >
+                      {flt.label}
+                      {count > 0 && <span className="is-num">{count}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+              {hasQueryGroups && (
+                <div className="fg-source-view-toggle" role="group" aria-label="来源分组视图">
                   <button
-                    key={flt.id}
                     type="button"
                     className="fg-filter-pill"
-                    data-source-filter={flt.id}
-                    aria-pressed={active}
-                    onClick={() => setSourceFilter(flt.id)}
+                    data-source-view-mode="grouped"
+                    aria-pressed={effectiveSourceView === 'grouped'}
+                    onClick={() => setSourceViewMode('grouped')}
                   >
-                    {flt.label}
-                    {count > 0 && <span className="is-num">{count}</span>}
+                    按主题
                   </button>
-                );
-              })}
+                  <button
+                    type="button"
+                    className="fg-filter-pill"
+                    data-source-view-mode="list"
+                    aria-pressed={effectiveSourceView === 'list'}
+                    onClick={() => setSourceViewMode('list')}
+                  >
+                    列表
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -1591,42 +1837,99 @@ export function FinGPTResearchPanel({
             <p className="fg-empty">
               {running ? '正在收集资料与引用来源…' : sources.length ? '当前筛选条件下暂无来源' : '本轮暂无参考来源'}
             </p>
-          ) : (
-            <ol className="fg-sources">
-              {filteredSources.map((item) => {
-                const n = sourceNumber(item, sources.indexOf(item));
-                const matchedFile = item.sourceKind === 'document'
-                  ? [...effectiveInputs, ...effectiveArtifacts].find(
-                      (f) => f.name === item.title || f.path === item.title || f.path === item.url,
-                    )
-                  : undefined;
-                return (
-                  <PanelSourceItem
-                    key={`${item.id}-${item.datasetId || ''}-${n}`}
-                    item={item}
-                    n={n}
-                    detail={sourceDetails.get(n)}
-                    focused={focusedSource === n}
-                    historyId={historyId}
-                    queryRows={queryRows}
-                    matchedFile={matchedFile}
-                    onPreviewFile={matchedFile ? (f) => void openFullscreenPreview(f) : undefined}
-                    onExcerpt={
-                      onExcerptToNotes
-                        ? () =>
-                            onExcerptToNotes({
-                              text: [item.title, item.excerpt || sourceDetails.get(n) || '', item.url || ''].filter(Boolean).join('\n'),
-                              sourceLabel: `S${n} ${item.title || item.id}`,
-                              sourceId: item.id,
-                            })
-                        : undefined
-                    }
-                    onLog={onLog}
-                  />
-                );
-              })}
-            </ol>
-          )}
+          ) : (() => {
+            const visibleSources = filteredSources.slice(0, sourceLimit);
+            const remainingSources = filteredSources.length - visibleSources.length;
+            const renderSourceNode = (item: ResearchSource) => {
+              const n = sourceNumber(item, sources.indexOf(item));
+              const matchedFile = item.sourceKind === 'document'
+                ? [...effectiveInputs, ...effectiveArtifacts].find(
+                    (f) => f.name === item.title || f.path === item.title || f.path === item.url,
+                  )
+                : undefined;
+              return (
+                <PanelSourceItem
+                  key={`${item.id}-${item.datasetId || ''}-${n}`}
+                  item={item}
+                  n={n}
+                  detail={sourceDetails.get(n)}
+                  focused={focusedSource === n}
+                  historyId={historyId}
+                  queryRows={queryRows}
+                  matchedFile={matchedFile}
+                  onPreviewFile={matchedFile ? (f) => void openDrillInReader(f) : undefined}
+                  onExcerpt={
+                    onExcerptToNotes
+                      ? () =>
+                          onExcerptToNotes({
+                            text: [item.title, item.excerpt || sourceDetails.get(n) || '', item.url || ''].filter(Boolean).join('\n'),
+                            sourceLabel: `S${n} ${item.title || item.id}`,
+                            sourceId: item.id,
+                          })
+                      : undefined
+                  }
+                  onLog={onLog}
+                />
+              );
+            };
+            if (effectiveSourceView === 'grouped') {
+              const groupedMap = new Map<string, ResearchSource[]>();
+              for (const item of visibleSources) {
+                const grp = item.queryGroup?.trim() || '其他来源';
+                if (!groupedMap.has(grp)) groupedMap.set(grp, []);
+                groupedMap.get(grp)!.push(item);
+              }
+              return (
+                <div className="fg-source-groups" data-sources-grouped="true">
+                  {Array.from(groupedMap, ([groupName, items]) => {
+                    const collapsed = Boolean(collapsedSourceGroups[groupName]);
+                    return (
+                      <section key={groupName} className="fg-source-group" data-source-group={groupName}>
+                        <button
+                          type="button"
+                          className="fg-source-group-head"
+                          aria-expanded={!collapsed}
+                          onClick={() => setCollapsedSourceGroups((prev) => ({ ...prev, [groupName]: !collapsed }))}
+                        >
+                          <ShellIcon name={collapsed ? 'chevronRight' : 'chevronDown'} />
+                          <span className="fg-source-group-name">{groupName}</span>
+                          <span className="fg-source-group-count is-num">{items.length}</span>
+                        </button>
+                        {!collapsed && <ol className="fg-sources">{items.map(renderSourceNode)}</ol>}
+                      </section>
+                    );
+                  })}
+                  {remainingSources > 0 && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="fg-batch-more"
+                      data-expand-batch="sources"
+                      onClick={() => setSourceLimit((prev) => prev + BATCH_SIZE)}
+                    >
+                      展开剩余 {remainingSources} 条来源
+                    </Button>
+                  )}
+                </div>
+              );
+            }
+            return (
+              <>
+                <ol className="fg-sources">{visibleSources.map(renderSourceNode)}</ol>
+                {remainingSources > 0 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="fg-batch-more"
+                    data-expand-batch="sources"
+                    onClick={() => setSourceLimit((prev) => prev + BATCH_SIZE)}
+                  >
+                    展开剩余 {remainingSources} 条来源
+                  </Button>
+                )}
+              </>
+            );
+          })()}
         </section>
 
         {/* TAB 2: Activity */}
@@ -1750,9 +2053,20 @@ export function FinGPTResearchPanel({
                                   <span className="count is-num">{turn.steps.length}</span>
                                 </div>
                                 <div className="fg-panel-steps">
-                                  {turn.steps.map((step, idx) => (
+                                  {turn.steps.slice(0, stepLimit).map((step, idx) => (
                                     <PanelStepRow key={step.callId || step.seq || idx} step={step} />
                                   ))}
+                                  {turn.steps.length > stepLimit && (
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      className="fg-batch-more"
+                                      data-expand-batch="steps"
+                                      onClick={() => setStepLimit((prev) => prev + BATCH_SIZE)}
+                                    >
+                                      展开剩余 {turn.steps.length - stepLimit} 项步骤
+                                    </Button>
+                                  )}
                                 </div>
                               </div>
                             )}
@@ -1817,9 +2131,20 @@ export function FinGPTResearchPanel({
                     <span className="count is-num">{steps.length}</span>
                   </div>
                   <div className="fg-panel-steps">
-                    {steps.map((step, idx) => (
+                    {steps.slice(0, stepLimit).map((step, idx) => (
                       <PanelStepRow key={step.callId || step.seq || idx} step={step} />
                     ))}
+                    {steps.length > stepLimit && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="fg-batch-more"
+                        data-expand-batch="steps"
+                        onClick={() => setStepLimit((prev) => prev + BATCH_SIZE)}
+                      >
+                        展开剩余 {steps.length - stepLimit} 项步骤
+                      </Button>
+                    )}
                   </div>
                 </div>
               )}
@@ -1865,6 +2190,7 @@ export function FinGPTResearchPanel({
                     m2={m2}
                     onToggleInclude={m2 ? handleToggleInput : undefined}
                     onDeleteInput={m2 ? handleDeleteInput : undefined}
+                    onDrillIn={(file) => void openDrillInReader(file)}
                     onFullscreenPreview={(file) => void openFullscreenPreview(file)}
                   />
                 ))}
@@ -1889,6 +2215,7 @@ export function FinGPTResearchPanel({
                     busyPath={busyPath}
                     sessionId={sessionId}
                     m2={m2}
+                    onDrillIn={(file) => void openDrillInReader(file)}
                     onFullscreenPreview={(file) => void openFullscreenPreview(file)}
                   />
                 ))}
@@ -2003,6 +2330,110 @@ export function FinGPTResearchPanel({
             )}
           </div>
 
+          {todoProgress && todoProgress.total > 0 && (
+            <div className="fg-panel-block fg-todo-progress-block" data-todo-progress="true">
+              <div className="fg-panel-block-head">
+                <h4>研究进度 · todo.md</h4>
+                <span className="count is-num">{todoProgress.completed}/{todoProgress.total}</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  data-drill-todo="true"
+                  onClick={() =>
+                    void openDrillInReader({
+                      path: todoProgress.path,
+                      name: todoProgress.path.split('/').pop() || 'todo.md',
+                      category: 'artifacts',
+                      title: 'todo.md',
+                      previewUrl: resolveFinGPTWorkspaceHref(todoProgress.path, sessionId) || '',
+                    })
+                  }
+                >
+                  <ShellIcon name="bookOpen" />
+                  阅读
+                </Button>
+              </div>
+              <div className="fg-todo-bar-track" aria-hidden="true">
+                <div
+                  className="fg-todo-bar-fill"
+                  style={{ width: `${Math.min(100, Math.round((todoProgress.completed / Math.max(1, todoProgress.total)) * 100))}%` }}
+                />
+              </div>
+              <ul className="fg-todo-checklist">
+                {todoProgress.items.map((item) => (
+                  <li key={item.id} className="fg-todo-check-item" data-checked={item.checked ? 'true' : 'false'}>
+                    <ShellIcon name={item.checked ? 'checkCircle' : 'completedCircle'} />
+                    <span>{item.text}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {aiNoteGroups && aiNoteGroups.length > 0 && (
+            <div className="fg-panel-block fg-ai-note-groups-block" data-ai-note-groups="true">
+              <div className="fg-panel-block-head">
+                <h4>专题过程笔记</h4>
+                <span className="count is-num">{aiNoteGroups.length}</span>
+              </div>
+              <div className="fg-note-group-list">
+                {aiNoteGroups.map((grp) => {
+                  const collapsed = Boolean(collapsedNoteGroups[grp.id]);
+                  return (
+                    <section key={grp.id} className="fg-note-group-card" data-note-group={grp.id}>
+                      <button
+                        type="button"
+                        className="fg-note-group-head"
+                        aria-expanded={!collapsed}
+                        onClick={() => setCollapsedNoteGroups((prev) => ({ ...prev, [grp.id]: !collapsed }))}
+                      >
+                        <ShellIcon name={collapsed ? 'chevronRight' : 'chevronDown'} />
+                        <span>{grp.title}</span>
+                        <span className="count is-num">{grp.notes.length}</span>
+                      </button>
+                      {!collapsed && (
+                        <div className="fg-note-group-body">
+                          {grp.todoItems.length > 0 && (
+                            <ul className="fg-todo-checklist fg-todo-checklist-compact">
+                              {grp.todoItems.map((it) => (
+                                <li key={it.id} className="fg-todo-check-item" data-checked={it.checked ? 'true' : 'false'}>
+                                  <ShellIcon name={it.checked ? 'checkCircle' : 'completedCircle'} />
+                                  <span>{it.text}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                          {grp.notes.map((nf) => (
+                            <button
+                              key={nf.path}
+                              type="button"
+                              className="fg-note-group-file"
+                              data-drill-note={nf.path}
+                              onClick={() =>
+                                void openDrillInReader({
+                                  path: nf.path,
+                                  name: nf.name,
+                                  title: nf.title,
+                                  category: 'artifacts',
+                                  sizeBytes: nf.sizeBytes,
+                                  previewUrl: nf.previewUrl || resolveFinGPTWorkspaceHref(nf.path, sessionId) || '',
+                                })
+                              }
+                            >
+                              <ShellIcon name="fileText" />
+                              <span className="fg-note-group-file-title">{nf.title || nf.name}</span>
+                              <ShellIcon name="chevronRight" className="ui-icon fg-note-group-arrow" />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="fg-panel-block fg-ai-notes-block">
             <div className="fg-panel-block-head">
               <h4>AI 过程笔记</h4>
@@ -2033,6 +2464,7 @@ export function FinGPTResearchPanel({
           </div>
         </section>
       </div>
+      )}
 
       {/* Fullscreen File Preview Modal (GlassModal size="xl") */}
       <GlassModal
@@ -2100,6 +2532,10 @@ export function FinGPTResearchPanel({
 
             {!previewLoading && previewData && (
               <div className="fg-file-preview-stage" data-preview-kind={previewData.kind}>
+                {previewData.kind === 'chart' && (previewData.chartSpec || parseInteractiveChartSpec(previewData.text)) && (
+                  <FinGPTInteractiveChart spec={(previewData.chartSpec || parseInteractiveChartSpec(previewData.text))!} />
+                )}
+
                 {previewData.kind === 'image' && (
                   <img src={sanitizeHref(previewData.previewUrl)} alt={previewData.name} />
                 )}

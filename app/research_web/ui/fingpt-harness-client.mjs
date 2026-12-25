@@ -1357,6 +1357,9 @@ function projectSingleSource(raw, index) {
     title: safeText(raw.title || raw.name || id),
     url: safeText(raw.url || raw.href) || undefined,
     provider: safeText(raw.provider || raw.source) || undefined,
+    institution: safeText(raw.institution) || undefined,
+    sourceDate: safeText(raw.source_date || raw.sourceDate) || undefined,
+    queryGroup: safeText(raw.query_group || raw.queryGroup) || undefined,
     asof: safeText(raw.as_of || raw.asof) || undefined,
     accessedAt: safeText(raw.accessed_at || raw.accessedAt) || undefined,
     excerpt: safeText(raw.excerpt || raw.snippet) || undefined,
@@ -1735,6 +1738,71 @@ function projectQualitySummary(raw, sources) {
   };
 }
 
+function projectTodoProgress(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const items = asArray(raw.items)
+    .map((item, idx) =>
+      item && typeof item === 'object'
+        ? {
+            id: safeText(item.id || `todo-${idx + 1}`),
+            text: safeText(item.text || item.title),
+            checked: Boolean(item.checked),
+            level: Number(item.level) || 0,
+            group: safeText(item.group),
+          }
+        : null,
+    )
+    .filter((item) => item && item.text);
+  const total = Number(raw.total ?? items.length) || 0;
+  const completed = Number(raw.completed ?? items.filter((it) => it.checked).length) || 0;
+  return {
+    path: safeText(raw.path || 'artifacts/todo.md'),
+    total,
+    completed,
+    items,
+  };
+}
+
+function projectAiNoteGroups(rawList) {
+  return asArray(rawList)
+    .map((grp, idx) => {
+      if (!grp || typeof grp !== 'object') return null;
+      const todoItems = asArray(grp.todo_items || grp.todoItems)
+        .map((it, i) =>
+          it && typeof it === 'object'
+            ? {
+                id: safeText(it.id || `g-todo-${idx}-${i}`),
+                text: safeText(it.text || it.title),
+                checked: Boolean(it.checked),
+                level: Number(it.level) || 0,
+                group: safeText(it.group || grp.title),
+              }
+            : null,
+        )
+        .filter((it) => it && it.text);
+      const notes = asArray(grp.notes)
+        .map((n) =>
+          n && typeof n === 'object'
+            ? {
+                path: safeText(n.path || n.name),
+                name: safeText(n.name || n.path),
+                title: safeText(n.title || n.name || n.path),
+                previewUrl: safeText(n.preview_url || n.previewUrl) || undefined,
+                sizeBytes: typeof (n.size_bytes ?? n.sizeBytes) === 'number' ? Number(n.size_bytes ?? n.sizeBytes) : null,
+              }
+            : null,
+        )
+        .filter((n) => n && n.path);
+      return {
+        id: safeText(grp.id || `note-group-${idx + 1}`),
+        title: safeText(grp.title || `子专题 ${idx + 1}`),
+        todoItems,
+        notes,
+      };
+    })
+    .filter(Boolean);
+}
+
 /**
  * Project a unified external-harness SessionDetail into the FinGPTTerminal view model.
  */
@@ -1750,6 +1818,10 @@ export function projectHarnessSession(detail, answerFeedback) {
       artifactFiles: [],
       userNotes: { content: '', injectToContext: true, updatedAt: 0 },
       aiNotes: [],
+      todoProgress: null,
+      aiNoteGroups: [],
+      notifyOnComplete: false,
+      notifyChannelIds: [],
       organization: { pinned: false, archived: false, folderId: null },
       qualitySummary: { sourceCount: 0, datahubCount: 0, webCount: 0, documentCount: 0, gaps: [] },
       turns: [],
@@ -1775,6 +1847,10 @@ export function projectHarnessSession(detail, answerFeedback) {
     : workspaceFiles.filter((f) => f.category === 'artifacts');
   const userNotes = projectUserNotes(detail.user_notes);
   const aiNotes = projectAiNotes(detail.ai_notes);
+  const todoProgress = projectTodoProgress(detail.todo_progress);
+  const aiNoteGroups = projectAiNoteGroups(detail.ai_note_groups);
+  const notifyOnComplete = Boolean(detail.notify_on_complete);
+  const notifyChannelIds = asArray(detail.notify_channel_ids).map((id) => safeText(id).trim()).filter(Boolean);
   const organization = projectOrganization(detail.organization);
   const dedupChanged = allSources.length !== rawProjectedSources.length;
   const qualitySummary = dedupChanged
@@ -1920,6 +1996,10 @@ export function projectHarnessSession(detail, answerFeedback) {
     artifactFiles,
     userNotes,
     aiNotes,
+    todoProgress,
+    aiNoteGroups,
+    notifyOnComplete,
+    notifyChannelIds,
     organization,
     qualitySummary,
     turns: rounds,
@@ -2098,9 +2178,24 @@ export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', f
             : [row],
       );
       const rawKind = safeText(data.kind || data.preview_kind).trim().toLowerCase();
+      let chartSpec = data.chart_spec && typeof data.chart_spec === 'object'
+        ? data.chart_spec
+        : data.chart && typeof data.chart === 'object'
+          ? data.chart
+          : null;
+      if (!chartSpec && (/\.chart\.json$/i.test(safeText(data.name || relPath)) || rawKind === 'chart' || rawKind === 'chart_json') && typeof data.text === 'string') {
+        try {
+          const parsed = JSON.parse(data.text);
+          if (parsed && typeof parsed === 'object' && Array.isArray(parsed.series)) chartSpec = parsed;
+        } catch {
+          chartSpec = null;
+        }
+      }
       const inferredKind =
-        rawKind ||
-        (columns.length || rows.length ? 'table' : typeof data.text === 'string' ? 'text' : 'binary');
+        chartSpec || rawKind === 'chart_json' || rawKind === 'chart'
+          ? 'chart'
+          : rawKind ||
+            (columns.length || rows.length ? 'table' : typeof data.text === 'string' ? 'text' : 'binary');
       return {
         path: safeText(data.path || relPath),
         name: safeText(data.name || relPath),
@@ -2116,6 +2211,7 @@ export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', f
         totalRows: typeof data.total_rows === 'number' ? data.total_rows : undefined,
         sheetNames: asArray(data.sheet_names).map(String),
         activeSheet: safeText(data.active_sheet || ''),
+        ...(chartSpec ? { chartSpec } : {}),
       };
     },
 
@@ -2328,11 +2424,15 @@ export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', f
       })).filter((item) => Boolean(item.id));
     },
 
-    async updateContext(sessionId, { pinnedSkills, asOf, clearAsOf } = {}) {
+    async updateContext(sessionId, { pinnedSkills, asOf, clearAsOf, notifyOnComplete, notifyChannelIds } = {}) {
       const body = {};
       if (Array.isArray(pinnedSkills)) body.pinned_skills = pinnedSkills.map((s) => safeText(s).trim()).filter(Boolean);
       if (clearAsOf) body.clear_as_of = true;
       else if (asOf !== undefined && asOf !== '') body.as_of = safeText(asOf).trim();
+      if (notifyOnComplete !== undefined) body.notify_on_complete = Boolean(notifyOnComplete);
+      if (Array.isArray(notifyChannelIds)) {
+        body.notify_channel_ids = notifyChannelIds.map((id) => safeText(id).trim()).filter(Boolean);
+      }
       const res = await runFetch(`${base}/sessions/${encodeURIComponent(sessionId)}/context`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -2669,6 +2769,10 @@ export function createFingptM3Client(apiBase = '/api/research/fingpt-harness', f
       return steerHarnessTurn(sessionId, { ...opts, apiBase: base, fetcher });
     },
 
+    resumeTurn(sessionId, opts = {}) {
+      return resumeHarnessTurn(sessionId, { ...opts, apiBase: base, fetcher });
+    },
+
     resumeStream(sessionId, opts = {}) {
       return connectResumableHarnessStream(sessionId, { ...opts, apiBase: base, fetcher });
     },
@@ -2900,6 +3004,7 @@ export async function steerHarnessTurn(
     reasoningEffort,
     asOf,
     selectedSkills,
+    focusSelection,
     selectedInputFiles,
     apiBase = '/api/research/fingpt-harness',
     fetcher = globalThis.fetch,
@@ -2917,6 +3022,16 @@ export async function steerHarnessTurn(
   if (typeof fn !== 'function') {
     throw new Error('网络请求客户端不可用。');
   }
+  const focusPayload =
+    focusSelection && typeof focusSelection === 'object' && safeText(focusSelection.text).trim()
+      ? {
+          text: safeText(focusSelection.text).trim().slice(0, 8000),
+          ...(focusSelection.heading ? { heading: safeText(focusSelection.heading).trim() } : {}),
+          ...(focusSelection.turnId || focusSelection.turn_id
+            ? { turn_id: safeText(focusSelection.turnId || focusSelection.turn_id).trim() }
+            : {}),
+        }
+      : undefined;
   const body = {
     instruction: cleanInstruction,
     ...(mode ? { mode } : {}),
@@ -2925,6 +3040,7 @@ export async function steerHarnessTurn(
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     ...(asOf ? { as_of: asOf } : {}),
     ...(Array.isArray(selectedSkills) && selectedSkills.length ? { selected_skills: selectedSkills } : {}),
+    ...(focusPayload ? { focus_selection: focusPayload } : {}),
     ...(Array.isArray(selectedInputFiles) ? { selected_input_files: selectedInputFiles } : {}),
   };
   const opts = {
@@ -2973,6 +3089,105 @@ export async function steerHarnessTurn(
   }
 
   // If the steer SSE stream dropped before terminal event, resume via GET /stream?after_seq=
+  return new Promise((resolve, reject) => {
+    connectResumableHarnessStream(sessionId, {
+      afterSeq: result.lastSeq,
+      apiBase: base,
+      fetcher: fn,
+      onEvent,
+      onDone: (finalEvt) => {
+        onDone(finalEvt);
+        resolve({
+          lastSeq: finalEvt?.lastSeq ?? result.lastSeq,
+          status: safeText(finalEvt?.payload?.status || finalEvt?.eventType || 'completed'),
+        });
+      },
+      onError: (err) => reject(err),
+      signal,
+    });
+  });
+}
+
+/**
+ * Resume an interrupted/failed external-harness session from its latest checkpoint
+ * (`POST /api/research/fingpt-harness/sessions/{sid}/resume`), optionally switching
+ * harness/model/effort, and consume the SSE continuation stream.
+ */
+export async function resumeHarnessTurn(
+  sessionId,
+  {
+    harnessId,
+    model,
+    reasoningEffort,
+    mode,
+    instruction,
+    selectedSkills,
+    apiBase = '/api/research/fingpt-harness',
+    fetcher = globalThis.fetch,
+    onEvent = () => {},
+    onDone = () => {},
+    signal,
+  } = {},
+) {
+  const base = safeText(apiBase || '/api/research/fingpt-harness').replace(/\/+$/, '');
+  const fn = fetcher || globalThis.fetch;
+  if (typeof fn !== 'function') {
+    throw new Error('网络请求客户端不可用。');
+  }
+  const cleanInstruction = safeText(instruction).trim();
+  const body = {
+    ...(harnessId ? { harness_id: harnessId } : {}),
+    ...(model ? { model } : {}),
+    ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+    ...(mode ? { mode } : {}),
+    ...(cleanInstruction ? { instruction: cleanInstruction.slice(0, 4000) } : {}),
+    ...(Array.isArray(selectedSkills) && selectedSkills.length ? { selected_skills: selectedSkills } : {}),
+  };
+  const opts = {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      'X-Research-User-Action': '?1',
+    },
+    body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
+  };
+  const url = `${base}/sessions/${encodeURIComponent(sessionId)}/resume`;
+  const res = fn === globalThis.fetch ? await globalThis.fetch(url, opts) : await fn(url, opts);
+
+  if (!res.ok) {
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    const detail = data?.detail || data?.message || data?.error || `断点续跑请求失败（HTTP ${res.status}）`;
+    const err = new Error(typeof detail === 'string' ? detail : `断点续跑请求失败（HTTP ${res.status}）`);
+    err.status = res.status;
+    err.payload = data;
+    throw err;
+  }
+
+  const contentType = safeText(res.headers?.get?.('content-type') || '').toLowerCase();
+  if (contentType.includes('application/json') && typeof res.json === 'function') {
+    const data = await res.json();
+    const seq = Number(data?.last_event_seq ?? data?.seq ?? 0) || 0;
+    onDone({ eventType: 'done', payload: data || {}, lastSeq: seq });
+    return { lastSeq: seq, status: safeText(data?.status || 'completed') };
+  }
+
+  const result = await consumeSseResponse(res, { lastSeq: 0, onEvent, signal });
+  if (result.terminalEvent || signal?.aborted) {
+    if (result.terminalEvent) onDone(result.terminalEvent);
+    return {
+      lastSeq: result.lastSeq,
+      status: safeText(result.terminalEvent?.payload?.status || result.terminalEvent?.eventType || 'completed'),
+    };
+  }
+
   return new Promise((resolve, reject) => {
     connectResumableHarnessStream(sessionId, {
       afterSeq: result.lastSeq,

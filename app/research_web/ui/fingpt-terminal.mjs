@@ -516,6 +516,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     handoffToReportProject: (payload) => m3Api.handoffToReportProject(session(), payload),
     getAutomationPrefill: (payload) => m3Api.getAutomationPrefill(session(), payload),
     steerTurn: (payload) => m3Api.steerTurn(session(), payload),
+    resumeTurn: (payload) => m3Api.resumeTurn(session(), payload),
     resumeStream: (opts) => m3Api.resumeStream(session(), opts),
   } : undefined;
   return {
@@ -529,6 +530,10 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     artifactFiles: harnessProj?.artifactFiles || [],
     userNotes: harnessProj?.userNotes || { content: '', injectToContext: true, updatedAt: 0 },
     aiNotes: harnessProj?.aiNotes || [],
+    todoProgress: harnessProj?.todoProgress || null,
+    aiNoteGroups: harnessProj?.aiNoteGroups || [],
+    notifyOnComplete: Boolean(harnessProj?.notifyOnComplete),
+    notifyChannelIds: harnessProj?.notifyChannelIds || [],
     organization: harnessProj?.organization || { pinned: false, archived: false, folderId: null },
     qualitySummary: harnessProj?.qualitySummary || { sourceCount: sources.length, datahubCount: 0, webCount: 0, documentCount: 0, gaps: [] },
     m2,
@@ -623,6 +628,14 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
         const pinnedSkills = Array.isArray(sendOpts?.pinnedSkills) && sendOpts.pinnedSkills.length
           ? sendOpts.pinnedSkills
           : undefined;
+        const rawFocus = sendOpts?.focusSelection;
+        const focusSelection = rawFocus && typeof rawFocus === 'object' && String(rawFocus.text || '').trim()
+          ? {
+              text: String(rawFocus.text).trim().slice(0, 8000),
+              ...(rawFocus.heading ? { heading: String(rawFocus.heading).trim() } : {}),
+              ...(rawFocus.turnId || rawFocus.turn_id ? { turn_id: String(rawFocus.turnId || rawFocus.turn_id).trim() } : {}),
+            }
+          : undefined;
         if (!harnessId) throw new Error('请先选择一个外置 Harness。');
         let targetId = sid;
         if (!targetId) {
@@ -650,6 +663,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
           as_of: asOf,
           ...(selectedSkills ? { selected_skills: selectedSkills } : {}),
           ...(pinnedSkills ? { pinned_skills: pinnedSkills } : {}),
+          ...(focusSelection ? { focus_selection: focusSelection } : {}),
           ...(s.attachments?.length ? { attachments: s.attachments.map(a => a.id) } : {}),
         });
         controller.setDraft('');

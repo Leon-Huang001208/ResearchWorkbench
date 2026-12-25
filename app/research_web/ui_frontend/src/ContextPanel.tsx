@@ -1,7 +1,7 @@
 import type { FinGPTWorkspaceProps } from './workspace-types';
-import type { ResearchPanelTabId, ResearchTurnMeta, SessionFolderItem } from './fingpt-m2-types';
-import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { Badge, notifyToast, Select } from './components';
+import type { DeliveryChannelTarget, ResearchPanelTabId, ResearchTurnMeta, SessionFolderItem } from './fingpt-m2-types';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Badge, notifyToast, Select, ToggleSwitch } from './components';
 import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from './icons';
 
 export type ContextTabId =
@@ -99,8 +99,17 @@ export function ContextPanel({
   const [choosing, setChoosing] = useState(false);
   const [editingAsOf, setEditingAsOf] = useState(false);
   const [inspectorFolders, setInspectorFolders] = useState<SessionFolderItem[]>([]);
+  const [deliveryChannels, setDeliveryChannels] = useState<DeliveryChannelTarget[]>([]);
+  const [channelsLoaded, setChannelsLoaded] = useState(false);
+  const [notifyEnabled, setNotifyEnabled] = useState(Boolean(terminal?.notifyOnComplete));
+  const [notifyChannelIds, setNotifyChannelIds] = useState<string[]>(terminal?.notifyChannelIds || []);
   const [orgBusy, setOrgBusy] = useState(false);
   const foldersLoadedSessionRef = useRef<string>('');
+  const notifyKey = `${study?.sessionId || ''}:${Boolean(terminal?.notifyOnComplete)}:${(terminal?.notifyChannelIds || []).join(',')}`;
+  useEffect(() => {
+    setNotifyEnabled(Boolean(terminal?.notifyOnComplete));
+    setNotifyChannelIds(terminal?.notifyChannelIds || []);
+  }, [notifyKey]);
   const hasActiveSession = Boolean(
     terminal &&
       (study?.sessionId ||
@@ -408,6 +417,64 @@ export function ContextPanel({
             setEditingAsOf(false);
           }
 
+          async function ensureChannelsLoaded(): Promise<DeliveryChannelTarget[]> {
+            if (channelsLoaded) return deliveryChannels;
+            if (!terminal?.m3?.listLinkageTargets) return [];
+            try {
+              const res = await terminal.m3.listLinkageTargets();
+              const enabledChs = (res.deliveryChannels || []).filter((ch) => ch.enabled !== false);
+              setDeliveryChannels(enabledChs);
+              setChannelsLoaded(true);
+              return enabledChs;
+            } catch {
+              setChannelsLoaded(true);
+              return [];
+            }
+          }
+
+          async function handleNotifyToggle(nextEnabled: boolean) {
+            if (!terminal?.m2?.updateContext || !sid || orgBusy) return;
+            setOrgBusy(true);
+            const prevEnabled = notifyEnabled;
+            const prevChannels = notifyChannelIds;
+            let nextChannels = notifyChannelIds;
+            try {
+              if (nextEnabled) {
+                const available = await ensureChannelsLoaded();
+                if (!nextChannels.length && available.length > 0) {
+                  nextChannels = [available[0].id];
+                }
+              }
+              setNotifyEnabled(nextEnabled);
+              setNotifyChannelIds(nextChannels);
+              await terminal.m2.updateContext({
+                notifyOnComplete: nextEnabled,
+                notifyChannelIds: nextEnabled ? nextChannels : [],
+              });
+              notifyToast(nextEnabled ? '已开启完成后推送通知' : '已关闭完成后推送通知');
+            } catch {
+              setNotifyEnabled(prevEnabled);
+              setNotifyChannelIds(prevChannels);
+            } finally {
+              setOrgBusy(false);
+            }
+          }
+
+          async function handleNotifyChannelSelect(channelId: string) {
+            if (!terminal?.m2?.updateContext || !sid || orgBusy) return;
+            const nextChannels = channelId ? [channelId] : [];
+            setOrgBusy(true);
+            setNotifyChannelIds(nextChannels);
+            try {
+              await terminal.m2.updateContext({
+                notifyOnComplete: notifyEnabled,
+                notifyChannelIds: nextChannels,
+              });
+            } finally {
+              setOrgBusy(false);
+            }
+          }
+
           const turnRosterRows = allTurnMetas.length > 0
             ? allTurnMetas
             : activeHarnessName
@@ -515,6 +582,39 @@ export function ContextPanel({
                         ))}
                       </Select>
                     </label>
+                    <div className="fg-inspector-row fg-inspector-row-notify" data-inspector-notify="true">
+                      <ShellIcon name="bell" className="ui-icon fg-inspector-icon" />
+                      <span className="fg-inspector-row-main">完成通知</span>
+                      <ToggleSwitch
+                        label=""
+                        aria-label="完成后推送通知"
+                        checked={notifyEnabled}
+                        disabled={orgBusy}
+                        onChange={(e) => void handleNotifyToggle(e.target.checked)}
+                      />
+                    </div>
+                    {notifyEnabled && (
+                      <div className="fg-inspector-row fg-inspector-row-sub" data-inspector-notify-channel="true">
+                        {deliveryChannels.length > 0 ? (
+                          <Select
+                            aria-label="选择完成通知渠道"
+                            className="fg-inspector-folder-select"
+                            value={notifyChannelIds[0] || ''}
+                            disabled={orgBusy}
+                            onChange={(e) => void handleNotifyChannelSelect(e.target.value)}
+                          >
+                            <option value="">请选择交付渠道…</option>
+                            {deliveryChannels.map((ch) => (
+                              <option key={ch.id} value={ch.id}>{ch.name}</option>
+                            ))}
+                          </Select>
+                        ) : (
+                          <span className="fg-inspector-row-trail">
+                            暂无可用渠道，<a href="#/settings/delivery">去配置</a>
+                          </span>
+                        )}
+                      </div>
+                    )}
                     <button
                       type="button"
                       className="fg-inspector-row fg-inspector-row-action"
