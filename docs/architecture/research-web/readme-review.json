@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "调整 FinGPT 新建研究空状态页顶栏行为：在 `ContextPanel.tsx` 移除右上角「会话概览」按钮与浮层的 `hasActiveSession` 显隐门控，空页即可直接查看与修改「研究时点」，同时将 `turnRosterRows` 兜底限定于已有会话，避免空页误显已完成轮次，并同步更新 `research_web_fingpt_v2_m1.test.mjs` 断言。",
+  "summary": "调整 FinGPT 顶栏与输入栏交互：`ContextPanel.tsx` 在空状态页常驻右上角「会话概览」按钮（空页隐藏虚构轮次）并修复研究时点日期输入框被 `.fg-overview button` 压扁及输入中途关闭问题；`FinGPTTerminal.tsx` 移除底栏常驻「深度研究」胶囊，改由 `/deep` 切换并在开启时展示顶部可关闭芯片；同步更新 `v2_m1`/`v3_m2` 前端测试与文档。",
   "reason": "对外入口仍保持 ./setup-web.sh、setup-web.cmd 与 rwb web start/doctor，未新增外部依赖或改变仓库顶层定位，细项变更已在 docs/research-web-ui.md 与任务报告同步，README 无需改动。"
 }

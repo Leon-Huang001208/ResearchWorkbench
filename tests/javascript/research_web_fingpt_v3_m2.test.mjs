@@ -778,19 +778,32 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     paintApp();
     await flush(120);
 
-    // 1. Composer layout overhaul: NO 3-mode dropdown, single-click 深度研究 pill, 2-item + menu, exact placeholder, circular send button
+    // 1. Composer layout overhaul: NO 3-mode dropdown, NO permanent 深度研究 pill (toggled via `/deep` -> active-only chip), 2-item + menu, exact placeholder, circular send button
     assert.equal(env.root.querySelector('select.fg-mode'), null, '3-mode dropdown must be completely removed');
-    const deepPill = env.root.querySelector('[data-deep-research-toggle="true"]');
-    assert.ok(deepPill, 'Single-click 深度研究 pill toggle must render next to +');
-    assert.equal(deepPill.tagName, 'BUTTON');
-    assert.equal(deepPill.getAttribute('aria-pressed'), 'false', '深度研究 defaults to OFF');
-    deepPill.click();
+    assert.equal(env.root.querySelector('[data-deep-research-toggle="true"]'), null, 'Permanent 深度研究 bottom pill must be removed (toggled via /deep)');
+    assert.equal(env.root.querySelector('[data-deep-research-chip="true"]'), null, '深度研究 active chip must stay hidden while OFF');
+
+    const editor = env.root.querySelector('#fingpt-question');
+    assert.ok(editor && editor.getAttribute('data-rich-composer') === 'true');
+    assert.equal(editor.getAttribute('data-placeholder'), '想问什么都可以。@ 引用文件，$ 使用技能，/ 输入命令');
+
+    // Toggle 深度研究 ON via `/deep`, verify removable chip appears, dismiss via chip, then re-enable via `/deep` for submit check
+    editor._value = '/deep';
+    editor.dispatchEvent(new env.Event('input', { bubbles: true }));
     await flush(40);
-    assert.equal(deepPill.getAttribute('aria-pressed'), 'true', 'Clicking 深度研究 highlights it ON');
-    deepPill.click();
+    const deepOpt = env.root.querySelector('[data-slash-option="deep"]');
+    assert.ok(deepOpt, '/deep slash option appears');
+    deepOpt.click();
     await flush(40);
-    assert.equal(deepPill.getAttribute('aria-pressed'), 'false', 'Clicking again turns 深度研究 OFF');
-    deepPill.click();
+    const deepChip = env.root.querySelector('[data-deep-research-chip="true"]');
+    assert.ok(deepChip, 'Activating /deep reveals removable 深度研究 chip');
+    deepChip.click();
+    await flush(40);
+    assert.equal(env.root.querySelector('[data-deep-research-chip="true"]'), null, 'Clicking 深度研究 chip turns it OFF');
+    editor._value = '/deep';
+    editor.dispatchEvent(new env.Event('input', { bubbles: true }));
+    await flush(40);
+    env.root.querySelector('[data-slash-option="deep"]').click();
     await flush(40); // leave ON for submit assertion below
 
     const addMenuButtons = Array.from(env.root.querySelectorAll('.fg-add-menu button'));
@@ -799,10 +812,6 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     assert.match(addMenuButtons[1].textContent, /多底座协同/);
     assert.equal(env.root.querySelector('.fg-add-menu small'), null, '+ menu must have zero verbose subtitles');
     assert.equal(addMenuButtons.some((b) => /研究设置|选择投研技能|设定研究时点/.test(b.textContent)), false);
-
-    const editor = env.root.querySelector('#fingpt-question');
-    assert.ok(editor && editor.getAttribute('data-rich-composer') === 'true');
-    assert.equal(editor.getAttribute('data-placeholder'), '想问什么都可以。@ 引用文件，$ 使用技能，/ 输入命令');
 
     const sendBtn = env.root.querySelector('.fg-send-btn[aria-label="发送"]');
     assert.ok(sendBtn, 'High-visibility circular send button must exist');
@@ -902,11 +911,10 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     state.researchMode = 'agent';
     paintApp();
     await flush(60);
-    deepPill.click();
+    env.root.querySelector('[data-deep-research-chip="true"]')?.click();
     state.researchMode = 'quick';
     paintApp();
     await flush(60);
-    deepPill.click();
     state.researchMode = 'agent';
     paintApp();
     await flush(60);

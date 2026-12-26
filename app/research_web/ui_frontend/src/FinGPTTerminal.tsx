@@ -2774,19 +2774,6 @@ export function FinGPTTerminal(p:FormProps) {
     </div>
   </div>;
   const message=<div role="alert" className="fg-error">{problem}</div>;
-  const deepResearchToggle=<button
-    type="button"
-    className="fg-deep-toggle"
-    data-deep-research-toggle="true"
-    aria-pressed={deepResearch}
-    data-active={deepResearch ? 'true' : undefined}
-    disabled={!enabled || Boolean(record)}
-    data-tooltip={deepResearch ? '深度研究已开启（两级树状 todo.md 协议），点击关闭' : '开启深度研究（两级树状拆解、逐问取证与终稿研报）'}
-    onClick={()=>toggleDeepResearch()}
-  >
-    <ShellIcon name="spark" className="ui-icon fg-deep-toggle-icon"/>
-    <span>深度研究</span>
-  </button>;
   const readyCollabProviders=(p.harnessPickerData?.providers || []).filter(prov=>prov.available && !prov.disabled);
   const isCollabAvailable=Boolean(m2Enabled && !local);
   const activeCollabWorkers=isCollabAvailable && collabEnabled ? collabWorkers : [];
@@ -2925,15 +2912,22 @@ export function FinGPTTerminal(p:FormProps) {
       requestAnimationFrame(()=>composerRef.current?.focus());
       return;
     }
-    setComposerSegments([]);
-    syncDraftToHost('');
     if(cmdId==='deep'){
+      setComposerSegments(prev=>{
+        const next=normalizeSegments(
+          prev.map(seg=>seg.kind==='text'?{...seg,text:(seg.text||'').replace(/(?:^|\s)\/[^\s]*$/,'')}:seg),
+        );
+        syncDraftToHost(serializeComposerSegments(next).plainText);
+        return next;
+      });
       const next=!deepResearch;
       toggleDeepResearch(next);
       notifyToast(next ? '已开启「深度研究」模式' : '已关闭「深度研究」，恢复常规对话');
       requestAnimationFrame(()=>composerRef.current?.focus());
       return;
     }
+    setComposerSegments([]);
+    syncDraftToHost('');
     if(cmdId==='collab'){
       setCollabPickerOpen(true);
       return;
@@ -3151,8 +3145,22 @@ export function FinGPTTerminal(p:FormProps) {
           </button>
         </div>
       )}
-      {(activeCollabWorkers.length>0 || p.attachments?.length || activeInputs.length>0 || (p.researchAsOf && !hasInlineAsOfToken)) ?
+      {(deepResearch || activeCollabWorkers.length>0 || p.attachments?.length || activeInputs.length>0 || (p.researchAsOf && !hasInlineAsOfToken)) ?
         <div className="fg-row fg-chips">
+          {deepResearch && (
+            <Button
+              size="sm"
+              className="fg-deep-chip"
+              data-deep-research-chip="true"
+              aria-label="关闭深度研究"
+              data-tooltip="深度研究已开启（两级树状 todo.md 协议），点击关闭"
+              onClick={()=>toggleDeepResearch(false)}
+            >
+              <ShellIcon name="spark"/>
+              <span>深度研究</span>
+              <ShellIcon name="close"/>
+            </Button>
+          )}
           {activeCollabWorkers.length>0 && (
             <span className="fg-skill-chip fg-collab-chip" data-collab-chip="true">
               <button
@@ -3278,7 +3286,6 @@ export function FinGPTTerminal(p:FormProps) {
       )}
       <div className="fg-row fg-bar">
         {add}
-        {deepResearchToggle}
         {p.harnessesAllowed && p.harnessPickerData ? (
           <FinGPTModelPicker
             data={p.harnessPickerData}
