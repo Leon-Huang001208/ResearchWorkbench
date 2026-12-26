@@ -968,24 +968,15 @@ test('V2-M2 mounted UI: Selection Floating Bar, Focus Quote Chip, Interactive SV
     assert.equal(sentCalls.length, 1);
     assert.equal(sentCalls[0].opts.focusSelection.text, 'PE-TTM 处于 23.5x 低位区间');
 
-    // 3. AlphaEngine Item 4: Bottom Minimal Research Depth Pills
-    const sourcesPill = env.root.querySelector('[data-depth-pill="sources"]');
-    const artifactsPill = env.root.querySelector('[data-depth-pill="artifacts"]');
-    assert.ok(sourcesPill, 'should render minimal sources depth pill');
-    assert.match(sourcesPill.textContent, /参考 2 份来源/);
-    assert.ok(artifactsPill, 'should render minimal artifacts depth pill');
-    assert.match(artifactsPill.textContent, /生成 3 份产物/);
+    // 3. Minimalist answer footer: no clunky boxed depth pills below answer; clean action bar + timestamp
+    assert.equal(env.root.querySelector('[data-depth-pill="sources"]'), null, 'boxed sources depth pill removed for minimalist answer footer');
+    assert.equal(env.root.querySelector('[data-depth-pill="artifacts"]'), null, 'boxed artifacts depth pill removed for minimalist answer footer');
+    assert.ok(env.root.querySelector('[data-answer-footer="true"]'), 'minimalist left-aligned answer footer must render');
 
-    // 4. AlphaEngine Item 3: Sources Grouped-by-Query View + Institution & SourceDate
-    const sourceGroups = env.root.querySelectorAll('[data-source-group]');
-    assert.equal(sourceGroups.length, 2, 'sources should default to grouped-by-query when queryGroup is present');
+    // 4. Compact flat Sources list with Institution & SourceDate (zero redundant grouped headers)
+    assert.equal(env.root.querySelectorAll('[data-source-group]').length, 0, 'sources render as compact flat list without redundant group headers');
     assert.match(env.root.textContent, /华安研究所 · 食品饮料组/);
     assert.match(env.root.textContent, /2026-04-20/);
-    const listToggleBtn = env.root.querySelector('[data-source-view-mode="list"]');
-    assert.ok(listToggleBtn);
-    listToggleBtn.click();
-    await flush(30);
-    assert.equal(env.root.querySelectorAll('[data-source-group]').length, 0, 'switching to list view removes groups');
 
     // 5. AlphaEngine Item 2: Dynamic todo.md Checklist & Subtask-Grouped Process Notes in `笔记` tab
     const notesTab = env.root.querySelector('[data-panel-tab="notes"]');

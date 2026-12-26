@@ -114,7 +114,10 @@ export function computeAsOfPresets(now = new Date()) {
 export function cleanHarnessDisplayName(name) {
   const raw = safeText(name).trim();
   if (!raw) return '';
-  return raw.replace(/\s*\((?:agy|dsh)\)(?=\s*(?:·|$))/gi, '').trim();
+  return raw
+    .replace(/\s*\((?:agy|dsh)\)(?=\s*(?:·|$))/gi, '')
+    .replace(/\b(Codex|Gemini)\s+CLI(?=\s*(?:·|$))/gi, '$1')
+    .trim();
 }
 
 export function formatCliErrorInfo(rawError) {
@@ -197,7 +200,20 @@ function extractPrimaryParam(argsObj) {
   if (!argsObj || typeof argsObj !== 'object') return '';
   const nested = parseMaybeJsonObject(argsObj.arguments || argsObj.arguments_json || argsObj.params);
   const src = nested || argsObj;
+  // 公告正文查询（view=disclosure_body + article_id=AN20261215...）：提取日期与简码便于列表区分
+  const viewStr = safeText(src.view || '').trim();
+  const articleId = safeText(src.article_id || '').trim();
+  if (viewStr.toLowerCase() === 'disclosure_body' && articleId) {
+    const anDate = articleId.match(/^AN(\d{4})(\d{2})(\d{2})(\d*)$/i);
+    if (anDate) {
+      const shortDate = `${anDate[2]}-${anDate[3]}`;
+      const tail = anDate[4] ? `#${anDate[4].slice(-4)}` : '';
+      return `disclosure_body · ${shortDate}${tail ? ` ${tail}` : ''}`;
+    }
+    return `disclosure_body · ${articleId.slice(-8)}`;
+  }
   const candidate =
+    src.windcode ||
     src.query ||
     src.keyword ||
     src.asset ||
@@ -206,20 +222,37 @@ function extractPrimaryParam(argsObj) {
     src.symbols ||
     src.code ||
     src.codes ||
+    src.index_set ||
+    src.index ||
+    src.indexes ||
+    src.dataset ||
+    src.board_type ||
+    src.board ||
     src.name ||
     src.skill_id ||
     src.skill_name ||
     src.path ||
     src.file_path ||
-    src.dataset ||
     src.series ||
-    src.index ||
     src.metric ||
+    src.view ||
+    src.article_id ||
     src.command ||
     src.cmd ||
     '';
-  if (Array.isArray(candidate)) return candidate.map((v) => safeText(v).trim()).filter(Boolean).slice(0, 3).join('、');
-  return safeText(candidate).trim().slice(0, 80);
+  const primary = Array.isArray(candidate)
+    ? candidate.map((v) => safeText(v).trim()).filter(Boolean).slice(0, 3).join('、')
+    : safeText(candidate).trim().slice(0, 80);
+  const secondary = safeText(src.dataset || src.board_type || '').trim();
+  if (
+    primary &&
+    secondary &&
+    secondary.toLowerCase() !== primary.toLowerCase() &&
+    !primary.toLowerCase().includes(secondary.toLowerCase())
+  ) {
+    return `${primary} · ${secondary}`.slice(0, 80);
+  }
+  return primary;
 }
 
 /**
@@ -231,7 +264,7 @@ export function unwrapToolCallMeta(raw) {
     return { toolName: '', innerToolName: '', skillId: '', skillName: '', paramHint: '', displaySummary: '' };
   }
   const rawTool = safeText(raw.tool_name || raw.name || '').trim();
-  const argsObj = parseMaybeJsonObject(raw.arguments ?? raw.args);
+  const argsObj = parseMaybeJsonObject(raw.arguments ?? raw.args ?? raw.input);
   let innerToolName = safeText(raw.inner_tool_name || raw.innerToolName || '').trim();
   const strippedRawTool = stripMcpPrefix(rawTool);
   if (!innerToolName && /^rwb_datahub_execute_tool$/i.test(strippedRawTool) && argsObj) {
@@ -1356,6 +1389,7 @@ function projectSingleSource(raw, index) {
     channel: sourceKindLabel(sourceKind),
     turnId: raw.turn_id || undefined,
     visitCount,
+    ...(raw.local_lake_hit || raw.localLakeHit ? { localLakeHit: true } : {}),
     ...(raw.collab_branch_id || raw.collabBranchId ? { collabBranchId: safeText(raw.collab_branch_id || raw.collabBranchId) } : {}),
     ...(raw.agent_label || raw.agentLabel ? { agentLabel: cleanHarnessDisplayName(raw.agent_label || raw.agentLabel) } : {}),
     ...(raw.harness_id || raw.harnessId ? { harnessId: safeText(raw.harness_id || raw.harnessId) } : {}),
@@ -1806,7 +1840,7 @@ function projectAiNotes(rawList) {
     title: safeText(item?.title || `过程笔记 ${idx + 1}`),
     content: safeText(item?.content || item?.body || ''),
     createdAt: Number(item?.created_at) || 0,
-    harnessName: safeText(item?.harness_name || ''),
+    harnessName: cleanHarnessDisplayName(safeText(item?.harness_name || '')),
   }));
 }
 
@@ -2053,7 +2087,71 @@ export function projectHarnessSession(detail, answerFeedback) {
   }));
   const allSteps = asArray(detail.steps).map(projectSingleStep);
   const rawProjectedSources = asArray(detail.sources).map(projectSingleSource);
-  const allSources = deduplicateWebSources(rawProjectedSources);
+  // Recover missing DataHub parameter hints (e.g. index_set / dataset / windcode / disclosure_body date) for legacy bare source titles
+  // Prefer detail.steps first (carries full args/input), then detail.turns[].steps; deduplicate by turn_id + step_id
+  const rawAllToolSteps = [];
+  for (const st of asArray(detail.steps)) rawAllToolSteps.push({ st, turnId: safeText(st?.turn_id || '') });
+  for (const t of asArray(detail.turns)) {
+    const tid = safeText(t?.turn_id || t?.id || '');
+    for (const st of asArray(t?.steps)) rawAllToolSteps.push({ st, turnId: safeText(st?.turn_id || tid) });
+  }
+  const existingToolHints = new Map();
+  for (const src of rawProjectedSources) {
+    if (src.sourceKind !== 'datahub') continue;
+    const withParam = safeText(src.title).trim().match(/^(?:DataHub\s*[·•:\-]\s*)?([a-z][a-z0-9_]*)\s*[（(]([^）)]+)[）)]$/i);
+    if (!withParam) continue;
+    const tName = withParam[1].toLowerCase();
+    if (!existingToolHints.has(tName)) existingToolHints.set(tName, new Set());
+    existingToolHints.get(tName).add(withParam[2].trim().toLowerCase());
+  }
+  const toolParamQueue = new Map();
+  const seenToolStepIds = new Set();
+  for (const { st, turnId } of rawAllToolSteps) {
+    if (!st || typeof st !== 'object') continue;
+    const stId = safeText(st.id || st.step_id || '');
+    const dedupKey = stId ? `${turnId}::${stId}` : '';
+    if (dedupKey && seenToolStepIds.has(dedupKey)) continue;
+    const kind = safeText(st.kind || '').toLowerCase();
+    const status = safeText(st.status || '').toLowerCase();
+    if (kind !== 'tool_call' || status === 'failed' || status === 'error') continue;
+    if (dedupKey) seenToolStepIds.add(dedupKey);
+    const meta = unwrapToolCallMeta(st);
+    const titleToolMatch = safeText(st.title || '').match(/^([a-z][a-z0-9_]*)(?:\s*[·•]\s*(.+))?$/i);
+    const canonTool = (meta.toolName || (titleToolMatch ? titleToolMatch[1] : '')).trim().toLowerCase();
+    const hint = (meta.paramHint || (titleToolMatch && titleToolMatch[2] ? titleToolMatch[2].trim() : '')).trim();
+    if (!canonTool || !hint) continue;
+    if (existingToolHints.get(canonTool)?.has(hint.toLowerCase())) continue;
+    if (!toolParamQueue.has(canonTool)) toolParamQueue.set(canonTool, []);
+    const arr = toolParamQueue.get(canonTool);
+    if (!arr.includes(hint)) arr.push(hint);
+  }
+  // If multiple disclosure_body items have unique dates, drop noisy #xxxx suffix; keep #xxxx only on same-day collisions
+  const annQueue = toolParamQueue.get('search_announcements');
+  if (annQueue && annQueue.length) {
+    const dateCounts = new Map();
+    for (const h of annQueue) {
+      const m = h.match(/^disclosure_body\s*·\s*(\d{2}-\d{2})(?:\s+#\d+)?$/);
+      if (m) dateCounts.set(m[1], (dateCounts.get(m[1]) || 0) + 1);
+    }
+    toolParamQueue.set(
+      'search_announcements',
+      annQueue.map((h) => {
+        const m = h.match(/^disclosure_body\s*·\s*(\d{2}-\d{2})\s+#\d+$/);
+        return m && (dateCounts.get(m[1]) || 0) <= 1 ? `disclosure_body · ${m[1]}` : h;
+      }),
+    );
+  }
+  const enrichedSources = rawProjectedSources.map((src) => {
+    if (src.sourceKind !== 'datahub') return src;
+    const bareMatch = safeText(src.title).trim().match(/^(?:DataHub\s*[·•:\-]\s*)?([a-z][a-z0-9_]*)$/i);
+    if (!bareMatch) return src;
+    const canonTool = bareMatch[1].toLowerCase();
+    const queue = toolParamQueue.get(canonTool);
+    if (!queue || !queue.length) return src;
+    const nextHint = queue.shift();
+    return nextHint ? { ...src, title: `${src.title} (${nextHint})` } : src;
+  });
+  const allSources = deduplicateWebSources(enrichedSources);
   const workspaceFiles = asArray(detail.workspace_files).map(projectWorkspaceFileItem);
   const inputFiles = Array.isArray(detail.input_files)
     ? detail.input_files.map(projectWorkspaceFileItem)
@@ -2186,6 +2284,10 @@ export function projectHarnessSession(detail, answerFeedback) {
     const id = safeText(msg.id || `${role}-${i + 1}`);
     const turnKind = role === 'assistant' ? (round.turnMeta?.turnKind || safeText(msg.turn_kind || 'standard')) : undefined;
     const inlineTokens = role === 'user' ? projectInlineTokens(msg.inline_tokens ?? msg.inlineTokens) : undefined;
+    const rawCreatedAt = msg.created_at ?? msg.createdAt;
+    const createdAt = typeof rawCreatedAt === 'number' && Number.isFinite(rawCreatedAt)
+      ? rawCreatedAt
+      : safeText(rawCreatedAt || '');
     messages.push({
       id,
       seq: i + 1,
@@ -2195,6 +2297,7 @@ export function projectHarnessSession(detail, answerFeedback) {
       feedback: answerFeedback?.get?.(id),
       turn: round,
       turnMeta: role === 'assistant' ? round.turnMeta : undefined,
+      ...(createdAt ? { createdAt } : {}),
       ...(inlineTokens ? { inlineTokens } : {}),
       ...(turnKind ? { turnKind } : {}),
       ...(role === 'assistant' && round.turnMeta?.crossReviewMeta ? { crossReviewMeta: round.turnMeta.crossReviewMeta } : {}),

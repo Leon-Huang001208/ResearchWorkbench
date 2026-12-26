@@ -17,6 +17,7 @@ export interface ResearchSource {
   datasetId?: string;
   row_offset?: number;
   cached?: boolean;
+  localLakeHit?: boolean;
   count?: number;
   visitCount?: number;
   collabBranchId?: string;

@@ -82,6 +82,7 @@ class InlineTokenPayload(BaseModel):
     label: str | None = Field(default=None, max_length=240)
     symbol: str | None = Field(default=None, max_length=64)
     market: str | None = Field(default=None, max_length=32)
+    asset_type: str | None = Field(default=None, max_length=32)
     path: str | None = Field(default=None, max_length=500)
     ext: str | None = Field(default=None, max_length=32)
     source_type: str | None = Field(default=None, max_length=32)

@@ -270,6 +270,7 @@ export function ContextPanel({
     <aside
       className={`context-panel ${mobileOpen ? 'mobile-open' : ''}`.trim()}
       data-wide={referenceHost ? 'false' : undefined}
+      data-m2-space={m2FinGPT ? 'true' : undefined}
       onKeyDown={event => {
         if ((!choosing && !launcher) || event.ctrlKey || event.altKey || event.metaKey || event.nativeEvent.isComposing) return;
         const match = tabs.find(([id]) => panelTools[id][1] === event.key.toUpperCase());
@@ -281,12 +282,8 @@ export function ContextPanel({
       }}
       aria-label="研究活动、资料与文件"
     >
-      <header className="context-header">
-        {m2FinGPT ? (
-          <div className="fg-space-nav fg-space-nav-m2">
-            <h2 className="fg-space-heading">研究空间</h2>
-          </div>
-        ) : referenceHost ? <div className="fg-space-nav">
+      {!m2FinGPT && <header className="context-header">
+        {referenceHost ? <div className="fg-space-nav">
           <div className="fg-open-panels" ref={strip} role="group" aria-label="已打开的面板">
             {!launcher && opened.map(id => {
               const tab = tabs.find(([key]) => key === id);
@@ -339,7 +336,7 @@ export function ContextPanel({
         >
           <ShellIcon name={referenceHost ? "panelRight" : "close"}/>
         </button>
-      </header>
+      </header>}
       {!referenceHost && tabs.length > 1 && <div className="context-tabs" role="tablist">
         {tabs.map(([id, label]) => (
           <button

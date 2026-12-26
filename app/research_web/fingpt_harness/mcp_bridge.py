@@ -797,8 +797,39 @@ def extract_sources_from_tool_result(
                 else rec.get("provider") or rec.get("source") or "DataHub"
             )
             as_of = rec.get("as_of") or rec.get("retrieved_at") or rec.get("trade_date")
-            title = str(rec.get("title") or rec.get("name") or f"DataHub · {canon}")
+            rec_rows = rec.get("rows")
+            single_notice_title = ""
+            if (
+                isinstance(rec_rows, list)
+                and len(rec_rows) == 1
+                and isinstance(rec_rows[0], dict)
+                and isinstance(rec_rows[0].get("notice_title"), str)
+            ):
+                single_notice_title = rec_rows[0]["notice_title"].strip()
+            title = str(
+                rec.get("title")
+                or rec.get("name")
+                or (
+                    f"DataHub · {canon} ({single_notice_title[:36]})"
+                    if single_notice_title
+                    else _summarize_tool_title(canon, effective_args)
+                )
+            )
             excerpt = _build_datahub_excerpt(rec)
+            pmeta = (
+                rec.get("provider_metadata")
+                if isinstance(rec.get("provider_metadata"), dict)
+                else {}
+            )
+            local_lake_hit = bool(
+                rec.get("unified_lake_hit")
+                or rec.get("local_store_hit")
+                or rec.get("warehouse_hit")
+                or pmeta.get("unified_lake_hit")
+                or pmeta.get("local_store_hit")
+                or pmeta.get("warehouse_hit")
+                or pmeta.get("local_store_stitched")
+            )
             added.append(
                 append_source(
                     ledger,
@@ -809,19 +840,12 @@ def extract_sources_from_tool_result(
                     dataset_id=str(dataset_id) if dataset_id else f"{canon}:{turn_id}",
                     as_of=str(as_of) if as_of else None,
                     excerpt=str(excerpt) if excerpt else None,
+                    local_lake_hit=local_lake_hit,
                 )
             )
         if not added:
             args_dict = effective_args
-            hint = (
-                args_dict.get("symbol")
-                or args_dict.get("asset")
-                or args_dict.get("query")
-                or args_dict.get("feed")
-                or args_dict.get("scope")
-                or ""
-            )
-            title = f"DataHub · {canon}" + (f" ({hint})" if hint else "")
+            title = _summarize_tool_title(canon, args_dict)
             added.append(
                 append_source(
                     ledger,
@@ -928,19 +952,40 @@ def _local_mcp_access_allowed(*, service_only: bool) -> bool:
 
 
 def _summarize_tool_title(tool_name: str, arguments: dict[str, Any]) -> str:
-    hint = (
-        arguments.get("symbol")
+    primary = (
+        arguments.get("windcode")
+        or arguments.get("symbol")
         or arguments.get("asset")
+        or arguments.get("assets")
+        or arguments.get("symbols")
         or arguments.get("query")
+        or arguments.get("keyword")
+        or arguments.get("index_set")
         or arguments.get("index")
+        or arguments.get("indexes")
         or arguments.get("code")
+        or arguments.get("codes")
+        or arguments.get("dataset")
+        or arguments.get("board_type")
+        or arguments.get("board")
         or arguments.get("feed")
         or arguments.get("scope")
+        or arguments.get("view")
+        or arguments.get("article_id")
         or ""
     )
-    if isinstance(hint, list):
-        hint = ", ".join(str(x) for x in hint[:3])
-    clean_hint = str(hint).strip()[:64]
+    if isinstance(primary, list):
+        primary = ", ".join(str(x) for x in primary[:3] if str(x).strip())
+    clean_hint = str(primary).strip()[:64]
+    secondary_raw = arguments.get("dataset") or arguments.get("board_type") or ""
+    secondary = str(secondary_raw).strip()[:32]
+    if (
+        clean_hint
+        and secondary
+        and secondary.lower() != clean_hint.lower()
+        and secondary.lower() not in clean_hint.lower()
+    ):
+        clean_hint = f"{clean_hint} · {secondary}"[:64]
     return f"DataHub · {tool_name} ({clean_hint})" if clean_hint else f"DataHub · {tool_name}"
 
 

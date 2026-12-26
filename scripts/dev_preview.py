@@ -482,6 +482,12 @@ def build_dev_env(
     )
     if validated_origin is not None:
         env[DEV_PRIVATE_ORIGIN_ENV] = validated_origin
+    if (
+        base_env is None
+        and "RWB_LOCAL_DATA_READ_ENABLED" not in env
+        and Path("/Volumes/WorkDisk/Data/RWB/a_share_research_lake/lake/research.sqlite3").is_file()
+    ):
+        env["RWB_LOCAL_DATA_READ_ENABLED"] = "1"
     return env
 
 

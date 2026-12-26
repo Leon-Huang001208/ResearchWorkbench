@@ -89,7 +89,7 @@ type SkillField={type:string;description?:string;enum?:string[];default?:unknown
 type DeskSkill={execution?:string;id:string;name:string;desc:string;mode:string;category:string;available:boolean;inputSchema:{properties:Record<string,SkillField>;required?:string[]};steps:{tool:string}[]};
 type SkillChoice={id:string;arguments:Record<string,unknown>};
 type ResearchRound={id:number;roundNumber?:number;turnId?:string;question?:string;mode:string;status:string;plan:Step[];steps:Step[];timeline?:ResearchTimelineItem[];sources:Source[];notes:Note[];pct?:number;stage:string;duration?:number;suggestions:string[];skill?:string;answer:string;turnMeta?:TurnMeta};
-type Turn = {turn?:ResearchRound;turnMeta?:TurnMeta;turnKind?:string;crossReviewMeta?:CrossReviewMeta;collaborationMeta?:CollaborationMeta;inlineTokens?:InlineTokenPayload[];id:string;seq?:number;role:string;text:string;streaming?:boolean;feedback?:string;intermediate?:boolean};
+type Turn = {turn?:ResearchRound;turnMeta?:TurnMeta;turnKind?:string;crossReviewMeta?:CrossReviewMeta;collaborationMeta?:CollaborationMeta;inlineTokens?:InlineTokenPayload[];createdAt?:string|number;id:string;seq?:number;role:string;text:string;streaming?:boolean;feedback?:string;intermediate?:boolean};
 type Answer = {
   local?:boolean;sessionId?:string;mode?:string;
   question:string; answer:string; sources:Source[]; steps:Step[]; questions:string[];
@@ -792,11 +792,64 @@ function formatLiveTimer(elapsedSec:number) {
   return `${mins}:${secs}`;
 }
 
-function formatCompletedClock(rawTs?:string) {
-  if(!rawTs)return '';
-  const dt=new Date(rawTs);
-  if(Number.isNaN(dt.valueOf()))return '';
+function parseTimestampMs(rawTs?:string|number|null):number|null {
+  if(rawTs===undefined || rawTs===null || rawTs==='')return null;
+  if(typeof rawTs==='number' && Number.isFinite(rawTs))return rawTs>1e12 ? rawTs : rawTs*1000;
+  const s=String(rawTs).trim();
+  if(!s)return null;
+  if(/^\d+(?:\.\d+)?$/.test(s)){
+    const n=Number(s);
+    if(Number.isFinite(n))return n>1e12 ? n : n*1000;
+  }
+  const ms=Date.parse(s);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+function formatCompletedClock(rawTs?:string|number|null) {
+  const ms=parseTimestampMs(rawTs);
+  if(ms===null)return '';
+  const dt=new Date(ms);
   return dt.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
+}
+
+function formatUserMessageTime(rawTs?:string|number|null,offsetMs=0) {
+  const baseMs=parseTimestampMs(rawTs);
+  if(baseMs===null)return '';
+  const dt=new Date(baseMs+(Number.isFinite(offsetMs) && offsetMs>0 ? offsetMs : 0));
+  const month=dt.getMonth()+1;
+  const day=dt.getDate();
+  const hh=String(dt.getHours()).padStart(2,'0');
+  const mm=String(dt.getMinutes()).padStart(2,'0');
+  return `${month}月${day}日 ${hh}:${mm}`;
+}
+
+function inlineTokensToComposerSegments(tokens?:InlineTokenPayload[],fallbackText=''):{segments:ComposerSegment[];hasPlan:boolean;asOfDate:string} {
+  if(!tokens || !tokens.length){
+    return {
+      segments:fallbackText ? [{kind:'text',text:fallbackText}] : [],
+      hasPlan:false,
+      asOfDate:'',
+    };
+  }
+  let hasPlan=false;
+  let asOfDate='';
+  const segs:ComposerSegment[]=[];
+  for(const tok of tokens){
+    if(tok.kind==='plan'){
+      hasPlan=true;
+      continue;
+    }
+    if(tok.kind==='asof' && tok.date){
+      asOfDate=tok.date;
+    }
+    segs.push({...tok});
+  }
+  const normalized=normalizeSegments(segs);
+  return {
+    segments:normalized.length ? normalized : (fallbackText ? [{kind:'text',text:fallbackText}] : []),
+    hasPlan,
+    asOfDate,
+  };
 }
 
 function formatCliErrorBanner(rawError:string):{title:string;detail:string;raw:string;needsAgentSettings:boolean}|null {
@@ -905,7 +958,7 @@ function durationLabel(ms?:number) {
   if(ms===undefined || !Number.isFinite(ms) || ms<0)return '';
   return ms<1000?`${ms} 毫秒`:`${(ms/1000).toFixed(1)} 秒`;
 }
-function StepLine({step:s,m2Mode=false}:{step:Step;m2Mode?:boolean}) {
+function StepLine({step:s,m2Mode=false,onInspectInActivity}:{step:Step;m2Mode?:boolean;onInspectInActivity?:(step:Step)=>void}) {
   const [expanded,setExpanded]=useState(false);
   const query=toolQuery(s);
   const visual=classifyStepVisual(s,{legacyAlphaDesk:!m2Mode});
@@ -916,9 +969,17 @@ function StepLine({step:s,m2Mode=false}:{step:Step;m2Mode?:boolean}) {
   const displayQuery=s.kind==='file' && !m2Mode
     ? '完成'+s.title.replace(/^新建 /,'创建文件 ').replace(/^更新 /,'修改文件 ')
     : (visual.cleanTitle && visual.cleanTitle !== s.title ? visual.cleanTitle : query);
+  const canJumpToActivity = Boolean(m2Mode && onInspectInActivity && s.kind !== 'thinking');
   return <div className="fg-step" data-status={s.status} data-kind={s.kind || 'tool'} data-step-icon={iconName}>
-    <Button variant="ghost" size="sm" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}
-      data-tooltip={[s.kind==='thinking'?'思考过程':toolGroup(s),s.name,query,s.reason].filter(Boolean).join(' · ')}>
+    <Button variant="ghost" size="sm" aria-expanded={canJumpToActivity ? undefined : expanded}
+      onClick={()=>{
+        if(canJumpToActivity){
+          onInspectInActivity?.(s);
+        } else {
+          setExpanded(!expanded);
+        }
+      }}
+      data-tooltip={canJumpToActivity ? '在右侧活动面板查看详情' : [s.kind==='thinking'?'思考过程':toolGroup(s),s.name,query,s.reason].filter(Boolean).join(' · ')}>
       <ShellIcon name={iconName}/>
       {s.kind==='thinking' ? <span className="fg-step-query">{s.title || '思考过程'}</span>
         : s.kind==='tool' && !special ? <>
@@ -1124,12 +1185,12 @@ function summarizeActionGroup(category:TimelineGroupCategory,items:ResearchTimel
   if(category==='file_write')return {icon:hasRunning?'loaderDashed':'fileEdit',label};
   if(category==='file_read')return {icon:hasRunning?'loaderDashed':'eye',label};
   if(category==='web_search')return {icon:hasRunning?'loaderDashed':'globe',label};
-  if(category==='skill')return {icon:hasRunning?'loaderDashed':'zap',label};
+  if(category==='skill')return {icon:hasRunning?'loaderDashed':'bookOpen',label};
   const hasDatahub=items.some(it=>/rwb_|search_assets|get_stock_|get_index_|search_announcements|search_research_reports|get_financial_news|datahub|pit_/i.test(`${it.innerToolName||''} ${it.toolName||''}`));
   return {icon:hasRunning?'loaderDashed':hasDatahub?'database':'hammer',label};
 }
 
-function TimelineActionGroup({category,items}:{category:TimelineGroupCategory;items:ResearchTimelineItem[]}) {
+function TimelineActionGroup({category,items,onInspectInActivity}:{category:TimelineGroupCategory;items:ResearchTimelineItem[];onInspectInActivity?:(step:Step)=>void}) {
   const [open,setOpen]=useState(false);
   const {icon,label}=summarizeActionGroup(category,items);
   const failedCount=items.filter(it=>it.status==='failed').length;
@@ -1142,7 +1203,7 @@ function TimelineActionGroup({category,items}:{category:TimelineGroupCategory;it
       {groupClock && <time className="fg-tl-group-ts is-num">{groupClock}</time>}
     </button>
     {open && <div className="fg-tl-group-items">
-      {items.map((item,idx)=><StepLine key={item.id || idx} step={timelineItemToStep(item)} m2Mode/>)}
+      {items.map((item,idx)=><StepLine key={item.id || idx} step={timelineItemToStep(item)} m2Mode onInspectInActivity={onInspectInActivity}/>)}
     </div>}
   </div>;
 }
@@ -1322,8 +1383,8 @@ function TodoTreeStreamCard({
   );
 }
 
-function ResearchTrail({steps,plan,timeline,todoTree,collaborationMeta,running,agent,stage,startedAt,completedAt,m2Mode=false,durationMs,onOpenNotes}:{
-  steps:Step[];plan:Step[];timeline?:ResearchTimelineItem[];todoTree?:TodoTreeTopic[];collaborationMeta?:CollaborationMeta;running:boolean;agent:boolean;stage?:string;startedAt?:string;completedAt?:string;m2Mode?:boolean;durationMs?:number;onOpenNotes?:()=>void
+function ResearchTrail({steps,plan,timeline,todoTree,collaborationMeta,running,agent,stage,startedAt,completedAt,m2Mode=false,durationMs,turnId,onOpenNotes,onOpenActivity}:{
+  steps:Step[];plan:Step[];timeline?:ResearchTimelineItem[];todoTree?:TodoTreeTopic[];collaborationMeta?:CollaborationMeta;running:boolean;agent:boolean;stage?:string;startedAt?:string;completedAt?:string;m2Mode?:boolean;durationMs?:number;turnId?:string;onOpenNotes?:()=>void;onOpenActivity?:(opts?:{turnId?:string;step?:Step})=>void
 }) {
   const [expand,setExpand]=useState<boolean|null>(null);
   const hasCollab=Boolean(collaborationMeta?.enabled);
@@ -1365,6 +1426,9 @@ function ResearchTrail({steps,plan,timeline,todoTree,collaborationMeta,running,a
           : hasCollab
             ? '多底座协同过程'
             : '执行过程';
+    const inspectStepInActivity = onOpenActivity
+      ? (step: Step) => onOpenActivity({ turnId: step.turnId || turnId, step })
+      : undefined;
     return <section className="fg-trail fg-trail-v2" aria-label="研究过程" data-agent={agent} data-active={running} data-collab={hasCollab ? 'true' : undefined}>
       <div className="fg-tl-header-row">
         <Button variant="ghost" className="fg-think fg-tl-header" size="sm" aria-expanded={expanded} onClick={()=>setExpand(!expanded)}>
@@ -1372,6 +1436,17 @@ function ResearchTrail({steps,plan,timeline,todoTree,collaborationMeta,running,a
           <span className="is-num">{headerText}</span>
           <ShellIcon name={expanded?'chevronDown':'chevronRight'} className="ui-icon fg-tl-header-chevron"/>
         </Button>
+        {onOpenActivity && (
+          <button
+            type="button"
+            className="fg-tl-open-activity"
+            data-open-activity-trail="true"
+            onClick={()=>onOpenActivity({ turnId })}
+          >
+            <span>完整轨迹</span>
+            <ShellIcon name="externalLink"/>
+          </button>
+        )}
       </div>
       {expanded && <div className="fg-think-body fg-tl-body" ref={body}>
         {hasTodoTree && todoTree && <TodoTreeStreamCard tree={todoTree} running={running} onOpenNotes={onOpenNotes}/>}
@@ -1399,9 +1474,9 @@ function ResearchTrail({steps,plan,timeline,todoTree,collaborationMeta,running,a
             </div>;
           }
           if(block.type==='group'){
-            return <TimelineActionGroup key={block.key} category={block.category} items={block.items}/>;
+            return <TimelineActionGroup key={block.key} category={block.category} items={block.items} onInspectInActivity={inspectStepInActivity}/>;
           }
-          return <StepLine key={block.key} step={timelineItemToStep(block.item)} m2Mode/>;
+          return <StepLine key={block.key} step={timelineItemToStep(block.item)} m2Mode onInspectInActivity={inspectStepInActivity}/>;
         })}
       </div>}
     </section>;
@@ -1909,6 +1984,7 @@ export function FinGPTTerminal(p:FormProps) {
   const [composerDragging,setComposerDragging]=useState(false);
   const [auditPreviewFile,setAuditPreviewFile]=useState<WorkspaceFile | null>(null);
   const [requestedPanelFile,setRequestedPanelFile]=useState<{file:WorkspaceFile;nonce:number} | null>(null);
+  const [requestedActivity,setRequestedActivity]=useState<{turnId?:string;step?:Step;nonce:number} | null>(null);
   const [steering,setSteering]=useState(false);
   const [resuming,setResuming]=useState(false);
   const [resumeSwitchOpen,setResumeSwitchOpen]=useState(false);
@@ -1930,6 +2006,9 @@ export function FinGPTTerminal(p:FormProps) {
   const mentionTimerRef=useRef<number | null>(null);
   const [asOfPickerOpen,setAsOfPickerOpen]=useState(false);
   const [asOfError,setAsOfError]=useState('');
+  const [copiedUserMsgId,setCopiedUserMsgId]=useState('');
+  const copiedUserTimerRef=useRef<number | null>(null);
+  useEffect(()=>()=>{if(copiedUserTimerRef.current!==null)globalThis.clearTimeout(copiedUserTimerRef.current);},[]);
   const [deepResearchOverride,setDeepResearchOverride]=useState<boolean | null>(null);
   const [planMode,setPlanMode]=useState(false);
   const [compareMode,setCompareMode]=useState(false);
@@ -2386,6 +2465,43 @@ export function FinGPTTerminal(p:FormProps) {
   const [downloadTurnId,setDownloadTurnId]=useState<string|undefined>();
   const [saving,setSaving]=useState('');
   const [exportError,setExportError]=useState('');
+  const [lightboxImage,setLightboxImage]=useState<{src:string;name:string}|null>(null);
+  const [localImagePreviews,setLocalImagePreviews]=useState<Record<string,string>>({});
+  const isImageAttachment=(name?:string,mimeType?:string):boolean=>{
+    if(mimeType && /^image\//i.test(mimeType))return true;
+    return /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i.test(name || '');
+  };
+  const registerLocalImagePreviews=(files:File[])=>{
+    if(typeof FileReader==='undefined' || typeof Blob==='undefined')return;
+    for(const file of files){
+      if(!isImageAttachment(file.name,file.type))continue;
+      if(!(file instanceof Blob))continue;
+      const key=file.name || 'image.png';
+      try {
+        const reader=new FileReader();
+        reader.onload=()=>{
+          if(typeof reader.result==='string' && reader.result.startsWith('data:image/')){
+            const dataUrl=reader.result;
+            setLocalImagePreviews(prev=>prev[key]===dataUrl ? prev : {...prev,[key]:dataUrl});
+          }
+        };
+        reader.readAsDataURL(file);
+      } catch {
+        // Ignore synthetic non-Blob test objects
+      }
+    }
+  };
+  useEffect(()=>{
+    if(!lightboxImage || typeof window==='undefined')return;
+    const onKey=(ev:KeyboardEvent)=>{
+      if(ev.key==='Escape'){
+        ev.preventDefault();
+        setLightboxImage(null);
+      }
+    };
+    window.addEventListener('keydown',onKey);
+    return ()=>window.removeEventListener('keydown',onKey);
+  },[lightboxImage]);
   const readMode=record?.mode || mode.value;
   const notes:Note[]=record?.notes || currentRound?.notes || t.notes.map((body,i)=>({title:'研究笔记 '+(i+1),body}));
   const sharedDesk=!!t.openReferences;
@@ -2439,6 +2555,10 @@ export function FinGPTTerminal(p:FormProps) {
   const openWorkspaceFileInPanel=(file:WorkspaceFile)=>{
     showSidebar('files');
     setRequestedPanelFile({file,nonce:Date.now()+Math.random()});
+  };
+  const openActivityInPanel=(opts?:{turnId?:string;step?:Step})=>{
+    showSidebar('activity');
+    setRequestedActivity({turnId:opts?.turnId,step:opts?.step,nonce:Date.now()+Math.random()});
   };
   async function handleExcerptToNotes(payload:{text:string;sourceLabel?:string;sourceId?:string}) {
     if(!t.m2 || !p.sessionId)return;
@@ -2986,9 +3106,6 @@ export function FinGPTTerminal(p:FormProps) {
   function source(n:number,turnId?:number){
     if(!m2Enabled)setPinned(turnId);
     showSidebar('refs');setFocus(n);
-    if(sharedDesk && p.researchSpaceOpen===false){
-      document.querySelector<HTMLButtonElement>('.fg-space-toggle')?.click();
-    }
     if(focus===n)document.getElementById('fg-source-'+n)?.scrollIntoView({block:'center'});
   }
   async function fetchFor(name:string,task:(signal:AbortSignal)=>Promise<void>){
@@ -3000,7 +3117,8 @@ export function FinGPTTerminal(p:FormProps) {
   function submit(overrideQuestion?:string) {
     const currentSegs = overrideQuestion !== undefined ? [{kind:'text' as const,text:overrideQuestion}] : composerSegments;
     const serialized = serializeComposerSegments(currentSegs);
-    const rawQuestion = (overrideQuestion !== undefined ? overrideQuestion : serialized.prompt).trim();
+    const trimmedPrompt = (overrideQuestion !== undefined ? overrideQuestion : serialized.prompt).trim();
+    const rawQuestion = trimmedPrompt || (overrideQuestion === undefined && hasUploadedImages ? '请分析已上传的图片。' : '');
     const useCompareWorkflow = overrideQuestion === undefined && compareMode;
     const baseQuestion = useCompareWorkflow
       ? buildCompareWorkflowPrompt(rawQuestion, serialized.referencedTickers)
@@ -3272,6 +3390,7 @@ export function FinGPTTerminal(p:FormProps) {
     if(!enabled || local)return;
     const files=Array.from(event.dataTransfer?.files || []);
     if(files.length){
+      registerLocalImagePreviews(files);
       void run(async()=>{
         await t.upload(files);
         notifyToast(`已添加 ${files.length} 份材料`);
@@ -3280,6 +3399,7 @@ export function FinGPTTerminal(p:FormProps) {
   };
   const handlePasteFiles=(pastedFiles:File[])=>{
     if(!enabled || local || !pastedFiles.length)return;
+    registerLocalImagePreviews(pastedFiles);
     void run(async()=>{
       await t.upload(pastedFiles);
       notifyToast(`已粘贴上传 ${pastedFiles.length} 份文件`);
@@ -3469,7 +3589,8 @@ export function FinGPTTerminal(p:FormProps) {
   const readyExternalProviders=(p.harnessPickerData?.providers || []).filter(prov=>prov.available && !prov.disabled);
   const noExternalHarnessReady=Boolean(!local && !p.loading && !t.running && p.harnessesAllowed && readyExternalProviders.length===0);
   const hasInlineAsOfToken=composerSegments.some(seg=>seg.kind==='asof');
-  const hasSendableInput=Boolean((serializedComposer.hasContent || (compareMode && serializedComposer.referencedTickers.length >= 2)) && !asOfError);
+  const hasUploadedImages=activeInputs.some(f=>isImageAttachment(f.name,f.mimeType)) || Boolean(p.attachments?.some(a=>isImageAttachment(a.name)));
+  const hasSendableInput=Boolean((serializedComposer.hasContent || hasUploadedImages || (compareMode && serializedComposer.referencedTickers.length >= 2)) && !asOfError);
   const attachMemoryItems=(items:MemoryRecallItem[])=>{
     if(!items.length)return;
     setAttachedMemories(prev=>{
@@ -3750,11 +3871,98 @@ export function FinGPTTerminal(p:FormProps) {
               </button>
             </span>
           )}
-          {activeInputs.map(f=><Button key={f.path} size="sm" data-input-chip={f.path} onClick={()=>{
-            if(t.m2)void run(async()=>{await t.m2!.deleteInputFile(f.path);});
-            else showSidebar('files');
-          }}><FileTypeIcon name={f.name} mimeType={f.mimeType} sourceType={f.sourceType} size={13}/>{f.title || f.name}<ShellIcon name="close"/></Button>)}
-          {p.attachments?.map(a=><Button key={a.id} size="sm" onClick={()=>t.remove(a.id)}><FileTypeIcon name={a.name} size={13}/>{a.name}<ShellIcon name="close"/></Button>)}
+          {activeInputs.map(f=>{
+            const displayName=f.title || f.name;
+            if(isImageAttachment(f.name,f.mimeType)){
+              const imageSrc=
+                f.previewUrl ||
+                (p.sessionId ? resolveFinGPTWorkspaceHref(f.path,p.sessionId) : '') ||
+                localImagePreviews[f.name] ||
+                '';
+              return (
+                <span
+                  key={f.path}
+                  className="fg-composer-thumb"
+                  data-input-chip={f.path}
+                  data-composer-image-thumb={f.path}
+                >
+                  <button
+                    type="button"
+                    className="fg-composer-thumb-trigger"
+                    aria-label={`查看大图 ${displayName}`}
+                    data-tooltip={`${displayName} · 点击查看大图`}
+                    onClick={()=>{
+                      if(imageSrc)setLightboxImage({src:imageSrc,name:displayName});
+                      else showSidebar('files');
+                    }}
+                  >
+                    {imageSrc ? (
+                      <img src={imageSrc} alt={displayName} className="fg-composer-thumb-img"/>
+                    ) : (
+                      <FileTypeIcon name={f.name} mimeType={f.mimeType} sourceType={f.sourceType} size={20}/>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="fg-composer-thumb-remove"
+                    data-composer-image-remove={f.path}
+                    aria-label={`移除 ${displayName}`}
+                    onClick={(ev)=>{
+                      ev.stopPropagation();
+                      if(t.m2)void run(async()=>{await t.m2!.deleteInputFile(f.path);});
+                      else showSidebar('files');
+                    }}
+                  >
+                    <ShellIcon name="close"/>
+                  </button>
+                </span>
+              );
+            }
+            return (
+              <Button key={f.path} size="sm" data-input-chip={f.path} onClick={()=>{
+                if(t.m2)void run(async()=>{await t.m2!.deleteInputFile(f.path);});
+                else showSidebar('files');
+              }}><FileTypeIcon name={f.name} mimeType={f.mimeType} sourceType={f.sourceType} size={13}/>{displayName}<ShellIcon name="close"/></Button>
+            );
+          })}
+          {p.attachments?.map(a=>{
+            if(isImageAttachment(a.name)){
+              const imageSrc=localImagePreviews[a.name] || '';
+              return (
+                <span
+                  key={a.id}
+                  className="fg-composer-thumb"
+                  data-composer-image-thumb={a.id}
+                >
+                  <button
+                    type="button"
+                    className="fg-composer-thumb-trigger"
+                    aria-label={`查看大图 ${a.name}`}
+                    data-tooltip={`${a.name} · 点击查看大图`}
+                    onClick={()=>{
+                      if(imageSrc)setLightboxImage({src:imageSrc,name:a.name});
+                    }}
+                  >
+                    {imageSrc ? (
+                      <img src={imageSrc} alt={a.name} className="fg-composer-thumb-img"/>
+                    ) : (
+                      <FileTypeIcon name={a.name} size={20}/>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="fg-composer-thumb-remove"
+                    data-composer-image-remove={a.id}
+                    aria-label={`移除 ${a.name}`}
+                    onClick={(ev)=>{ev.stopPropagation();t.remove(a.id);}}
+                  >
+                    <ShellIcon name="close"/>
+                  </button>
+                </span>
+              );
+            }
+            return <Button key={a.id} size="sm" onClick={()=>t.remove(a.id)}><FileTypeIcon name={a.name} size={13}/>{a.name}<ShellIcon name="close"/></Button>;
+          })}
           {p.researchAsOf && !hasInlineAsOfToken && (
             <Button size="sm" className="fg-asof-chip" data-asof-chip="true" onClick={()=>handleAsOfPick('')}>
               <InlineTokenGlyph token={{kind:'asof',date:p.researchAsOf}} size={13}/>
@@ -3944,7 +4152,11 @@ export function FinGPTTerminal(p:FormProps) {
           </Select>
         )}
         <input hidden type="file" ref={attach} multiple onChange={e=>{
-          const files=Array.from(e.target.files||[]);e.target.value='';if(files.length)void run(()=>t.upload(files));
+          const files=Array.from(e.target.files||[]);e.target.value='';
+          if(files.length){
+            registerLocalImagePreviews(files);
+            void run(()=>t.upload(files));
+          }
         }}/>
         {canSteer && hasSendableInput && (
           <Button
@@ -4031,6 +4243,7 @@ export function FinGPTTerminal(p:FormProps) {
       m2={t.m2}
       m3={t.m3}
       requestedFile={requestedPanelFile}
+      requestedActivity={requestedActivity}
       onOpenMaterialModal={()=>setMaterialModalOpen(true)}
       onExcerptToNotes={t.m2 && p.sessionId ? handleExcerptToNotes : undefined}
       onOpenSource={(n)=>source(n,pinned)}
@@ -4101,12 +4314,12 @@ export function FinGPTTerminal(p:FormProps) {
       data-scroll-bottom-pill="desk"
       data-visible={deskAway ? 'true' : 'false'}
       aria-label="滚动到底部"
+      data-tooltip="滚动到底部"
       aria-hidden={!deskAway}
       tabIndex={deskAway ? 0 : -1}
       onClick={handleDeskScrollToBottom}
     >
       <ShellIcon name="chevronDown" />
-      <span>滚动到底部</span>
     </Button>
   </div>;
   const exitLookup=(q='')=>{
@@ -4162,7 +4375,61 @@ export function FinGPTTerminal(p:FormProps) {
         const thisTurn=latest===m && (!pending || pending===m.text);
         const actionRows=prevSteps(m.seq??-1,next?.seq??Infinity);
         const turnTodoTree=thisTurn ? (t.todoTree && t.todoTree.length ? t.todoTree : t.todoProgress?.tree) : undefined;
-        return <React.Fragment key={m.id}><article className="fg-msg fg-user"><InlineTokenFlow tokens={m.inlineTokens} fallbackText={m.text}/></article>
+        const userTimeLabel=formatUserMessageTime(m.createdAt || m.turn?.turnMeta?.startedAt || m.turn?.turnMeta?.completedAt);
+        const isCopied=copiedUserMsgId===m.id;
+        return <React.Fragment key={m.id}>
+          <div className="fg-user-turn" data-user-turn="true">
+            <article className="fg-msg fg-user"><InlineTokenFlow tokens={m.inlineTokens} fallbackText={m.text}/></article>
+            <div className="fg-user-meta" data-user-meta="true">
+              {userTimeLabel && <time className="fg-user-time is-num" data-user-time="true">{userTimeLabel}</time>}
+              <button
+                type="button"
+                className="fg-user-meta-btn"
+                data-user-copy="true"
+                data-copied={isCopied ? 'true' : undefined}
+                aria-label={isCopied ? '已复制提问' : '复制提问'}
+                data-tooltip={isCopied ? '已复制' : '复制'}
+                onClick={()=>{
+                  const copyText=(m.text || '').trim();
+                  if(!copyText)return;
+                  const mark=()=>{
+                    setCopiedUserMsgId(m.id);
+                    if(copiedUserTimerRef.current!==null)globalThis.clearTimeout(copiedUserTimerRef.current);
+                    copiedUserTimerRef.current=globalThis.setTimeout(()=>{
+                      copiedUserTimerRef.current=null;
+                      if(typeof window==='undefined')return;
+                      setCopiedUserMsgId(prev=>prev===m.id?'':prev);
+                    },1600) as unknown as number;
+                  };
+                  if(typeof navigator!=='undefined' && navigator.clipboard?.writeText){
+                    void navigator.clipboard.writeText(copyText).then(mark).catch(mark);
+                  }else{
+                    mark();
+                  }
+                }}
+              >
+                <ShellIcon name={isCopied ? 'check' : 'copy'}/>
+              </button>
+              <button
+                type="button"
+                className="fg-user-meta-btn"
+                data-user-edit="true"
+                aria-label="修改提问"
+                data-tooltip="修改"
+                disabled={!enabled}
+                onClick={()=>{
+                  const restored=inlineTokensToComposerSegments(m.inlineTokens,m.text);
+                  setComposerSegments(restored.segments);
+                  syncDraftToHost(serializeComposerSegments(restored.segments).plainText);
+                  if(restored.hasPlan)setPlanMode(true);
+                  if(restored.asOfDate)handleAsOfPick(restored.asOfDate);
+                  requestAnimationFrame(()=>composerRef.current?.focus());
+                }}
+              >
+                <ShellIcon name="pencil"/>
+              </button>
+            </div>
+          </div>
           <ResearchTrail
             steps={m.turn?.steps||actionRows}
             plan={m.turn?.plan||(thisTurn?t.plan:[])}
@@ -4176,7 +4443,9 @@ export function FinGPTTerminal(p:FormProps) {
             completedAt={m.turn?.turnMeta?.completedAt}
             stage={m.turn?.stage}
             running={thisTurn && running}
+            turnId={m.turn?.turnId || (m.turn?.id !== undefined ? String(m.turn.id) : undefined)}
             onOpenNotes={()=>showSidebar('notes')}
+            onOpenActivity={m2Enabled ? openActivityInPanel : undefined}
           />
         </React.Fragment>;
       }
@@ -4185,19 +4454,11 @@ export function FinGPTTerminal(p:FormProps) {
       const isCrossReview=(m.turnKind || turnMeta?.turnKind)==='cross_review' || Boolean(m.crossReviewMeta || turnMeta?.crossReviewMeta);
       const crossMeta=m.crossReviewMeta || turnMeta?.crossReviewMeta;
       const showActions=!m.streaming && !running && (m.turn?m.turn.status==='completed':!t.runError && t.status!=='cancelled');
-      const isLastMsg=i===t.messages.length-1;
-      const turnSourcesCount=m.turn?.sources?.length || (isLastMsg ? refs.length : 0);
-      const artifactCount=isLastMsg
-        ? (artifactFiles.length + (t.aiNotes?.length || 0))
-        : (m.turn?.notes?.length || 0);
-      const openSpaceTab=(tab:'refs'|'files'|'notes')=>{
-        if(tab==='refs'){setFocus(0);setPinned(m.turn?.id);}
-        showSidebar(tab);
-        if(sharedDesk && p.researchSpaceOpen===false){
-          document.querySelector<HTMLButtonElement>('.fg-space-toggle')?.click();
-        }
-        if(tab==='refs' && deskScroll.current)deskScroll.current.scrollTop=0;
-      };
+      const explicitCompleted=m.turn?.turnMeta?.completedAt || turnMeta?.completedAt;
+      const answerDurationMs=m.turn?.turnMeta?.durationMs ?? turnMeta?.durationMs ?? m.turn?.duration ?? 0;
+      const answerTimeLabel=explicitCompleted
+        ? formatUserMessageTime(explicitCompleted)
+        : formatUserMessageTime(m.createdAt || m.turn?.turnMeta?.startedAt, answerDurationMs);
       if(isCrossReview){
         const reviewerId=crossMeta?.reviewerHarnessId || turnMeta?.harnessId || 'custom';
         const reviewerName=cleanHarnessDisplayName(crossMeta?.reviewerHarnessName || turnMeta?.harnessName || reviewerId) || '独立复核';
@@ -4228,6 +4489,8 @@ export function FinGPTTerminal(p:FormProps) {
               completedAt={turnMeta?.completedAt}
               stage="正在执行独立交叉复核…"
               running={Boolean(m.streaming)}
+              turnId={turnMeta?.turnId || m.turn?.turnId || (m.turn?.id !== undefined ? String(m.turn.id) : undefined)}
+              onOpenActivity={m2Enabled ? openActivityInPanel : undefined}
             />
           ) : null)}
           <article
@@ -4322,35 +4585,7 @@ export function FinGPTTerminal(p:FormProps) {
         onKeyUp={e=>captureReportSelection(e.target as HTMLElement | null, turnMeta?.turnId || m.turn?.turnId || m.id)}
       >
         {answerBody(m.text,question,m.turn,m.streaming)}
-        {showActions && <div className="fg-answer-footer">
-          {m2Enabled && (turnSourcesCount>0 || artifactCount>0) && (
-            <div className="fg-depth-pills" data-depth-pills="true">
-              {turnSourcesCount>0 && (
-                <button
-                  type="button"
-                  className="fg-depth-pill"
-                  data-depth-pill="sources"
-                  onClick={()=>openSpaceTab('refs')}
-                >
-                  <ShellIcon name="globe"/>
-                  <span className="is-num">参考 {turnSourcesCount} 份来源</span>
-                  <ShellIcon name="chevronRight"/>
-                </button>
-              )}
-              {artifactCount>0 && (
-                <button
-                  type="button"
-                  className="fg-depth-pill"
-                  data-depth-pill="artifacts"
-                  onClick={()=>openSpaceTab(artifactFiles.length ? 'files' : 'notes')}
-                >
-                  <ShellIcon name="folder"/>
-                  <span className="is-num">生成 {artifactCount} 份产物</span>
-                  <ShellIcon name="chevronRight"/>
-                </button>
-              )}
-            </div>
-          )}
+        {showActions && <div className="fg-answer-footer" data-answer-footer="true">
           <AnswerActions t={t} onExport={(r)=>openExport(r,turnMeta?.turnId || m.turn?.turnId)} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
             busy={!enabled} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
             onExcerpt={m2Enabled && t.m2 && p.sessionId ? ()=>handleExcerptToNotes({text:m.text,sourceLabel:`回答 · ${question.slice(0,28)}`,sourceId:m.id}) : undefined}
@@ -4364,8 +4599,8 @@ export function FinGPTTerminal(p:FormProps) {
               });
             } : undefined}
             run={run}/>
-          {m2Enabled && !m.streaming && formatCompletedClock(m.turn?.turnMeta?.completedAt || turnMeta?.completedAt) && (
-            <time className="fg-tl-ts is-num">{formatCompletedClock(m.turn?.turnMeta?.completedAt || turnMeta?.completedAt)}</time>
+          {m2Enabled && !m.streaming && answerTimeLabel && (
+            <time className="fg-tl-ts is-num" data-answer-time="true">{answerTimeLabel}</time>
           )}
         </div>}
         {!m2Enabled && !m.streaming && !running && !!m.turn?.sources?.length && <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setPinned(m.turn?.id);showSidebar('refs');if(deskScroll.current)deskScroll.current.scrollTop=0;}}>来源 {m.turn.sources.length}{!sharedDesk && !!m.turn.notes.length && ` · ${m.turn.notes.length} 篇笔记`}</Button>}
@@ -4650,12 +4885,12 @@ export function FinGPTTerminal(p:FormProps) {
           data-scroll-bottom-pill="feed"
           data-visible={away ? 'true' : 'false'}
           aria-label="滚动到底部"
+          data-tooltip="滚动到底部"
           aria-hidden={!away}
           tabIndex={away ? 0 : -1}
           onClick={handleFeedScrollToBottom}
         >
           <ShellIcon name="chevronDown"/>
-          <span>滚动到底部</span>
         </Button>
         </div>
         {record?.local?<div className="fg-row fg-controls">
@@ -4666,6 +4901,36 @@ export function FinGPTTerminal(p:FormProps) {
       </>}
     </div>
     {sharedDesk && p.referenceHost && createPortal(desk,p.referenceHost)}
+    {lightboxImage && typeof document!=='undefined' && createPortal(
+      <div
+        className="fg-image-lightbox"
+        role="dialog"
+        aria-modal="true"
+        aria-label={lightboxImage.name}
+        data-image-lightbox="true"
+        onClick={(ev)=>{if(ev.target===ev.currentTarget)setLightboxImage(null);}}
+      >
+        <div className="fg-image-lightbox-bar">
+          <span className="fg-image-lightbox-title">{lightboxImage.name}</span>
+          <button
+            type="button"
+            className="fg-image-lightbox-close"
+            data-image-lightbox-close="true"
+            aria-label="关闭图片预览"
+            onClick={()=>setLightboxImage(null)}
+          >
+            <ShellIcon name="close"/>
+          </button>
+        </div>
+        <div
+          className="fg-image-lightbox-stage"
+          onClick={(ev)=>{if(ev.target===ev.currentTarget)setLightboxImage(null);}}
+        >
+          <img src={lightboxImage.src} alt={lightboxImage.name} className="fg-image-lightbox-img"/>
+        </div>
+      </div>,
+      document.body,
+    )}
     {deskOpen && <aside className="fg-desk" aria-label="研究工作台">{desk}</aside>}
     <GlassModal open={!!prefill && !p.sessionId} size="sm" title="替换当前草稿？" onClose={()=>setPrefill('')}>
       <div className="fg-dialog">

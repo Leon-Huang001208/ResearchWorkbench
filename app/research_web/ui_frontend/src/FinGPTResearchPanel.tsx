@@ -49,6 +49,885 @@ const SOURCE_FILTERS: ReadonlyArray<{ id: 'all' | 'datahub' | 'web' | 'document'
   { id: 'document', label: '文档' },
 ];
 
+const SOURCE_TOOL_LABELS: Record<string, string> = {
+  // 48 DataHub MCP TASKS (aligned 1:1 with mcp_bridge.TASKS)
+  get_bond_basicinfo: '债券档案',
+  get_bond_issuer_financials: '发债主体财报',
+  get_bond_market_data: '债券行情与估值',
+  get_commodity_fundamentals: '大宗商品基本面',
+  get_commodity_spot: '大宗商品现货',
+  get_database_schema: '数据库表结构',
+  get_earnings_transcript: '业绩会纪要',
+  get_economic_calendar: '财经日历',
+  get_economic_series: '宏观时间序列',
+  get_financial_news: '财经新闻',
+  get_fund_detail: '基金档案与持仓',
+  get_fund_kline: '基金 K 线',
+  get_fund_quote: '基金行情',
+  get_futures_kline: '期货 K 线',
+  get_futures_positions: '期货持仓',
+  get_global_fund_flows: '全球资金流向',
+  get_index_constituents: '指数成分股',
+  get_index_kline: '指数 K 线',
+  get_index_profile: '指数档案',
+  get_index_quote: '指数行情',
+  get_industry_chain_metrics: '产业链指标',
+  get_industry_classification: '行业分类',
+  get_intel_feed: '市场情报',
+  get_macro_allocation_signals: '宏观配置信号',
+  get_option_chain: '期权链',
+  get_prediction_market_odds: '预测市场赔率',
+  get_quant_factor_values: '量化因子值',
+  get_quant_portfolios_signals: '量化组合信号',
+  get_risk_model: '风险模型',
+  get_stock_board: '板块行情',
+  get_stock_consensus: '一致预期与盈利预测',
+  get_stock_financials: '财务报表',
+  get_stock_flow_margin: '资金流向与两融',
+  get_stock_holders_events: '股东与重要事件',
+  get_stock_kline: '个股 K 线',
+  get_stock_profile: '公司概况',
+  get_stock_quote: '个股行情',
+  get_stock_risk_metrics: '个股风险指标',
+  get_trading_calendar: '交易日历',
+  query_database_table: '数据库表查询',
+  query_external_dataset: '外部数据集查询',
+  read_research_report: '研报正文',
+  search_announcements: '公司公告',
+  search_assets: '标的检索',
+  search_quant_factors: '量化因子检索',
+  search_quant_papers: '量化论文检索',
+  search_research_reports: '研报检索',
+  search_wechat_articles: '公众号文章检索',
+  // 8 PIT_TOOLS (aligned 1:1 with pit_facade.PIT_TOOLS)
+  rwb_pit_allocate: 'PIT 宏观与风格配置',
+  rwb_pit_diagnose_stock: 'PIT 个股诊断',
+  rwb_pit_dynamic_frameworks: 'PIT 常胜框架库',
+  rwb_pit_industry_cycles: 'PIT 行业与商品周期',
+  rwb_pit_pattern_probabilities: 'PIT 形态与筹码概率',
+  rwb_pit_quant_factors: 'PIT 量化因子货架',
+  rwb_pit_query_stock_waves: 'PIT 个股波段归因',
+  rwb_pit_wisdom_audit: 'PIT 研报与名家核验',
+  // Document & legacy aliases kept for historical sessions
+  search_knowledge: '知识库检索',
+  read_knowledge_doc: '知识库文档',
+  search_report_library: '研报库检索',
+  read_report_artifact: '研报库读取',
+  get_consensus_estimates: '一致预期与盈利预测',
+  web_search: '联网搜索',
+};
+
+const SOURCE_PROVIDER_LABELS: Record<string, string> = {
+  eastmoney_market: '东方财富',
+  eastmoney: '东方财富',
+  global_indices: '全球指数',
+  sina: '新浪财经',
+  tencent: '腾讯财经',
+  tinysoft: '天软',
+  zhiqiu_wechat: '知丘公众号',
+  gsdatabase: '国盛量化库',
+  baostock: 'BaoStock',
+  akshare: 'AKShare',
+  tushare: 'Tushare',
+  wind: 'Wind',
+  lixinger: '理杏仁',
+  ths: '同花顺',
+  cls: '财联社',
+  wallstreetcn: '华尔街见闻',
+  jin10: '金十数据',
+  cninfo: '巨潮资讯',
+  cnstock: '中证网',
+  csindex: '中证指数',
+  danjuan: '蛋卷基金',
+  etfrun: 'ETF.run',
+  funddb: '韭圈儿',
+  cicc: '中金点睛',
+  aihot: 'AI HOT',
+  daole: '道乐数据',
+  realfund: 'RealFund',
+  tikhub: 'TikHub',
+  golddata: 'Golddata',
+  'golddata-intel': 'Golddata 情报',
+  fred: '美联储 FRED',
+  fed: '美联储',
+  nyfed: '纽约联储',
+  atlantafed: '亚特兰大联储',
+  treasury: '美国财政部',
+  bls: '美国劳工统计局',
+  worldbank: '世界银行',
+  wgc: '世界黄金协会',
+  lbma: 'LBMA',
+  cftc: 'CFTC',
+  cboe: 'Cboe',
+  spdr: 'SPDR',
+  moex: 'MOEX',
+  yahoo: 'Yahoo Finance',
+  nasdaq: 'Nasdaq',
+  morningstar: 'Morningstar',
+  tradingview: 'TradingView',
+  forexfactory: 'Forex Factory',
+  'google-news': 'Google News',
+  'official-schedule': '官方日程',
+  'rwb-pit': 'RWB PIT 库',
+  rwb_pit: 'RWB PIT 库',
+  alphadesk: 'AlphaDesk',
+};
+
+const SOURCE_PARAM_LABELS: Record<string, string> = {
+  'core-v1': 'A 股核心宽基',
+  'global-v1': '全球主要指数',
+  'global-extended-v1': '全球扩展指数',
+  'macro-tape-v1': '宏观资产看板',
+  'terminal-v2': '终端核心指数',
+  overview: '总览',
+  summary: '摘要',
+  signals: '信号明细',
+  holdings: '持仓',
+  performance: '业绩表现',
+  valuation: '估值',
+  daily: '日频',
+  weekly: '周频',
+  quarter: '季报',
+  annual: '年报',
+  limit_up_pool: '涨停股池',
+  limit_down_pool: '跌停股池',
+  broken_limit_pool: '炸板股池',
+  strong_pool: '强势股池',
+  sub_new_pool: '次新股池',
+  financial_highlights: '财务摘要',
+  indicators: '财务指标',
+  income: '利润表',
+  balance: '资产负债表',
+  cashflow: '现金流量表',
+  disclosure_body: '公告正文',
+  sina_market_page: 'A 股全市场',
+  sina_source: '实时快照',
+  tencent_overseas: '港美股行情',
+  snapshot: '实时快照',
+  industry: '行业板块',
+  concept: '概念板块',
+  region: '地域板块',
+  northbound: '北向资金',
+  main_force: '主力资金',
+  china_calendar: '中国财经日历',
+  trading_economics: '全球宏观日历',
+  official_schedule: '官方日程',
+  forexfactory: '外汇财经日历',
+};
+
+function humanizeSourceParam(rawArg: string): string {
+  const parts = rawArg
+    .split(/\s*[·•]\s*/)
+    .map((part) => {
+      const clean = part.trim();
+      if (!clean) return '';
+      return SOURCE_PARAM_LABELS[clean] || SOURCE_PARAM_LABELS[clean.toLowerCase()] || clean;
+    })
+    .filter(Boolean);
+  return parts.join(' · ');
+}
+
+function humanizeSourceTitle(rawTitle: string): string {
+  const stripped = (rawTitle || '')
+    .trim()
+    .replace(/^DataHub\s*[·•:\-]\s*/i, '')
+    .replace(/^rwb_datahub\//i, '');
+  const match = stripped.match(/^([a-z][a-z0-9_]*)(?:\s*[（(]([^）)]+)[）)])?$/i);
+  if (match) {
+    const key = match[1].toLowerCase();
+    const mapped = SOURCE_TOOL_LABELS[key];
+    if (mapped) {
+      const arg = humanizeSourceParam((match[2] || '').trim());
+      return arg ? `${mapped} · ${arg}` : mapped;
+    }
+  }
+  return stripped || rawTitle;
+}
+
+function humanizeSourceProvider(item: ResearchSource): string {
+  const raw = (item.institution || item.provider || '').trim();
+  const low = raw.toLowerCase();
+  const withoutExt = low.replace(/^ext[_-]/, '');
+  const mapped = raw
+    ? SOURCE_PROVIDER_LABELS[raw] ||
+      SOURCE_PROVIDER_LABELS[low] ||
+      SOURCE_PROVIDER_LABELS[withoutExt] ||
+      raw
+    : '';
+  if (item.localLakeHit) {
+    if (!mapped || /^datahub$/i.test(mapped) || /本地|PIT/i.test(mapped)) {
+      return mapped && /本地|PIT/i.test(mapped) ? mapped : '本地研究湖';
+    }
+    return `本地研究湖 · ${mapped}`;
+  }
+  return mapped;
+}
+
+function formatSourceDateShort(raw: string): string {
+  const text = (raw || '').trim();
+  if (!text) return '';
+  const isoDate = text.match(/^(\d{4}-\d{2}-\d{2})T/);
+  return isoDate ? isoDate[1] : text;
+}
+
+const SNAPSHOT_COLUMN_LABELS: Record<string, string> = {
+  // 标的/名称/标题
+  name: '名称',
+  n: '名称',
+  short_name: '简称',
+  简称: '简称',
+  title: '标题',
+  notice_title: '公告标题',
+  portfolio_name: '组合',
+  code: '代码',
+  c: '代码',
+  symbol: '代码',
+  asset: '代码',
+  windcode: '代码',
+  index_id: '指数',
+  security_code: '代码',
+  代码: '代码',
+  // 行情与 OHLCV
+  price: '最新价',
+  p: '最新价',
+  trade: '最新价',
+  close: '收盘',
+  收盘价: '收盘',
+  open: '开盘',
+  high: '最高',
+  low: '最低',
+  previous_close: '昨收',
+  yclose: '昨收',
+  settlement: '昨收',
+  change: '涨跌',
+  pricechange: '涨跌',
+  change_pct: '涨跌幅',
+  pct_chg: '涨跌幅',
+  changepercent: '涨跌幅',
+  zdp: '涨跌幅',
+  __derived_pct_chg: '涨跌幅',
+  涨跌幅: '涨跌幅',
+  volume: '成交量',
+  vol: '成交量',
+  turnover: '成交额',
+  amount: '成交额',
+  hs: '换手率',
+  turnoverratio: '换手率',
+  turnover_rate_pct: '换手率',
+  pb_mrq: 'PB',
+  ps_ttm: 'PS',
+  adjustment: '复权',
+  // 涨停/板块股池
+  lbc: '连板',
+  zbc: '炸板',
+  oc: '开板',
+  days: '天数',
+  hybk: '行业',
+  ltsz: '流通市值',
+  tshare: '总市值',
+  fund: '封板资金',
+  // 估值与财务
+  pe_ttm: 'PE(TTM)',
+  pe: 'PE',
+  per: 'PE',
+  pb: 'PB',
+  mktcap: '总市值',
+  nmc: '流通市值',
+  total_operate_income: '营业总收入',
+  parent_netprofit: '归母净利润',
+  weightavg_roe: 'ROE',
+  roe: 'ROE',
+  // 资金流
+  '主力净流入-净额': '主力净流入',
+  '主力净流入-净占比': '主力占比',
+  '超大单净流入-净额': '超大单净额',
+  '超大单净流入-净占比': '超大单占比',
+  '大单净流入-净额': '大单净额',
+  '大单净流入-净占比': '大单占比',
+  main_net: '主力净流入',
+  // 量化组合信号
+  universe: '样本域',
+  domain: '分类',
+  method: '策略',
+  start_date: '起始',
+  end_date: '截止',
+  annualized_return: '年化',
+  excess_annualized_return: '超额年化',
+  excess_annualized_volatility: '超额波动',
+  excess_information_ratio: '信息比',
+  excess_max_drawdown: '最大回撤',
+  annualized_turnover: '年换手',
+  ret_1m: '近1月',
+  ret_3m: '近3月',
+  ret_6m: '近6月',
+  ret_1y: '近1年',
+  ret_ytd: '今年以来',
+  // 时间与市场
+  market: '市场',
+  exchange: '交易所',
+  asset_type: '类型',
+  currency: '币种',
+  as_of: '时间',
+  ticktime: '时间',
+  trade_date: '交易日',
+  date: '日期',
+  日期: '日期',
+  时间: '时间',
+  report_date: '报告期',
+  reportdate: '报告期',
+  publish_date: '发布日',
+  display_time: '发布时间',
+  notice_date: '公告日期',
+};
+
+const SNAPSHOT_HIDDEN_COLUMNS = new Set([
+  'series',
+  'request_id',
+  'dataset_id',
+  'source_symbol',
+  'timezone',
+  'raw',
+  'meta',
+  'extra',
+  // 东方财富/公告接口内部噪音字段
+  'm',
+  'art_code',
+  'eitime',
+  'language',
+  'listing_state',
+  'product_code',
+  'sort_date',
+  'source_type',
+  'title_ch',
+  'title_en',
+  'attach_size',
+  'attach_type',
+  'extend',
+  'is_ai_summary',
+  'is_rich',
+  'is_rich2',
+  'page_size',
+  'page_size_ch',
+  'page_size_cht',
+  'page_size_en',
+  'stale',
+  'partial_daily_bar',
+  'daily_history_status',
+  'daily_source',
+  'definition_url',
+  'return_basis',
+  'publisher',
+  'is_fx',
+]);
+
+const SNAPSHOT_TIME_SERIES_KEYS = new Set([
+  '时间',
+  '日期',
+  'date',
+  'trade_date',
+  'report_date',
+  'reportdate',
+]);
+
+const SNAPSHOT_ENTITY_ID_KEYS = new Set([
+  'code',
+  'c',
+  'symbol',
+  'asset',
+  'windcode',
+  'security_code',
+  '代码',
+  '简称',
+  'short_name',
+]);
+
+const SNAPSHOT_RATIO_PCT_KEYS = new Set([
+  'annualized_return',
+  'excess_annualized_return',
+  'excess_annualized_volatility',
+  'excess_max_drawdown',
+  'ret_1m',
+  'ret_3m',
+  'ret_6m',
+  'ret_1y',
+  'ret_ytd',
+]);
+
+const SNAPSHOT_SIGNED_PCT_KEYS = new Set([
+  'change_pct',
+  'pct_chg',
+  'changepercent',
+  'zdp',
+  '涨跌幅',
+  '主力净流入-净占比',
+  '超大单净流入-净占比',
+  '大单净流入-净占比',
+]);
+
+const SNAPSHOT_UNSIGNED_PCT_KEYS = new Set([
+  'weightavg_roe',
+  'roe',
+  'hs',
+  'turnoverratio',
+  'turnover_rate_pct',
+  'excess_max_drawdown',
+  'excess_annualized_volatility',
+]);
+
+const SNAPSHOT_SIGNED_FLOW_KEYS = new Set([
+  '主力净流入-净额',
+  '超大单净流入-净额',
+  '大单净流入-净额',
+  'main_net',
+  'super_net',
+  'large_net',
+]);
+
+const SNAPSHOT_PRICE_KEYS = new Set([
+  'price',
+  'trade',
+  'close',
+  '收盘价',
+  'open',
+  'high',
+  'low',
+  'previous_close',
+  'yclose',
+  'settlement',
+]);
+
+const SNAPSHOT_CODE_DISPLAY_KEYS = new Set([
+  'code',
+  'c',
+  'symbol',
+  'asset',
+  'windcode',
+  'security_code',
+  '代码',
+]);
+
+function formatSnapshotSecurityCode(rawVal: string, row?: Record<string, unknown>): string {
+  const raw = rawVal.trim();
+  if (!raw) return '--';
+  // 已带市场后缀（如 000001.SH、399001.SZ、CHA50.SGX、00700.HK）
+  if (/^[A-Za-z0-9_-]+\.[A-Za-z]{2,5}$/.test(raw)) {
+    const [stem, suffix] = raw.split('.');
+    return `${stem}.${suffix.toUpperCase()}`;
+  }
+  // 自身带前缀（如 bj920000、sh000001、SZ300308）
+  const selfPrefixed = raw.match(/^(sh|sz|bj|hk)(\d{5,6})$/i);
+  if (selfPrefixed) {
+    return `${selfPrefixed[2]}.${selfPrefixed[1].toUpperCase()}`;
+  }
+  if (row) {
+    // 1. 优先复用同行已有完整带后缀字段（如 S1 指数表 asset: "000001.SH"，S2 全球指数 code: "000001.SH"）
+    for (const candidateKey of ['windcode', 'asset', 'code', 'symbol']) {
+      const cand = typeof row[candidateKey] === 'string' ? row[candidateKey].trim() : '';
+      if (/^[A-Za-z0-9_-]+\.[A-Za-z]{2,5}$/.test(cand)) {
+        const [stem, suffix] = cand.split('.');
+        if (!/^\d{5,6}$/.test(raw) || stem.toUpperCase() === raw.toUpperCase()) {
+          return `${stem}.${suffix.toUpperCase()}`;
+        }
+      }
+    }
+    // 2. 复用同行带前缀的 symbol / source_symbol（如 Sina symbol: "bj920000"、sh000001）
+    for (const candidateKey of ['symbol', 'source_symbol']) {
+      const cand = typeof row[candidateKey] === 'string' ? row[candidateKey].trim() : '';
+      const pref = cand.match(/^(sh|sz|bj|hk)(\d{5,6})$/i);
+      if (pref && pref[2] === raw) {
+        return `${pref[2]}.${pref[1].toUpperCase()}`;
+      }
+    }
+    // 3. 复用同行 exchange 字段（如 exchange: "SH" / "SZ" / "BJ" / "HK"）
+    const ex = typeof row.exchange === 'string' ? row.exchange.trim().toUpperCase() : '';
+    if (ex && /^(SH|SZ|BJ|HK|US|SGX|OF)$/.test(ex) && /^\d{5,6}$/.test(raw)) {
+      return `${raw}.${ex}`;
+    }
+    // 4. 东方财富股池市场码 m（1=沪市 .SH；0=深市 .SZ，其中 4/8/92 开头为北交所 .BJ）
+    if ((row.m === 0 || row.m === 1 || row.m === '0' || row.m === '1') && /^\d{6}$/.test(raw)) {
+      const marketNum = Number(row.m);
+      if (marketNum === 1) return `${raw}.SH`;
+      return /^(4|8|92)/.test(raw) ? `${raw}.BJ` : `${raw}.SZ`;
+    }
+  }
+  return raw;
+}
+
+function isConstantColumn(rows: Record<string, unknown>[], key: string): boolean {
+  if (rows.length < 2) return false;
+  let first: string | null = null;
+  for (const r of rows) {
+    const v = r?.[key];
+    if (v == null || v === '') continue;
+    const s = String(v);
+    if (first === null) first = s;
+    else if (first !== s) return false;
+  }
+  return first !== null;
+}
+
+function pickSnapshotColumns(rows: Record<string, unknown>[]): string[] {
+  if (!rows.length) return [];
+  const allKeys = Array.from(new Set(rows.flatMap((r) => Object.keys(r || {}))));
+  const scalarKeys = allKeys.filter((key) => {
+    const low = key.toLowerCase();
+    if (SNAPSHOT_HIDDEN_COLUMNS.has(low)) return false;
+    return !rows.some((r) => r && typeof r[key] === 'object' && r[key] !== null);
+  });
+  let pool = scalarKeys.length ? scalarKeys : allKeys;
+  const lowSet = new Set(pool.map((k) => k.toLowerCase()));
+
+  // 时间序列单标的快照（K线/财报/资金流）：若代码/简称在所有行完全相同，则隐去重复列
+  const hasTimeSeries = pool.some((k) => SNAPSHOT_TIME_SERIES_KEYS.has(k.toLowerCase()));
+  if (hasTimeSeries && rows.length >= 2) {
+    const trimmed = pool.filter((k) => {
+      const low = k.toLowerCase();
+      if (SNAPSHOT_ENTITY_ID_KEYS.has(low) && isConstantColumn(rows, k)) return false;
+      return true;
+    });
+    if (trimmed.length >= 2) pool = trimmed;
+  }
+
+  // 量化组合信号：domain/universe 与 portfolio_name 高度冗余，有指标列时跳过
+  if (lowSet.has('portfolio_name') && lowSet.has('annualized_return')) {
+    pool = pool.filter((k) => !['domain', 'universe'].includes(k.toLowerCase()));
+  }
+
+  // 公告列表：已有 display_time 时隐去重复的 notice_date
+  if (lowSet.has('title') && lowSet.has('display_time')) {
+    pool = pool.filter((k) => k.toLowerCase() !== 'notice_date');
+  }
+
+  // 资金流：已有中文「日期」时隐去英文重复列
+  if (pool.includes('日期')) {
+    pool = pool.filter((k) => !['date', 'main_net', 'super_net', 'large_net', 'medium_net', 'small_net'].includes(k.toLowerCase()));
+  }
+
+  // 按场景决定列优先级：K线把时间放最前，有 close+yclose 但无涨跌幅时自动补算衍生涨跌幅列
+  const isOhlcSeries = hasTimeSeries && lowSet.has('close') && lowSet.has('open');
+  const hasPrevClose = lowSet.has('yclose') || lowSet.has('previous_close') || lowSet.has('settlement');
+  const hasAnyPct = ['change_pct', 'pct_chg', 'changepercent', 'zdp', '涨跌幅'].some((k) => lowSet.has(k) || pool.includes(k));
+  if (isOhlcSeries && hasPrevClose && !hasAnyPct) {
+    pool = [...pool, '__derived_pct_chg'];
+  }
+  const priority = isOhlcSeries
+    ? ['时间', '日期', 'trade_date', 'date', 'open', 'high', 'low', 'close', '__derived_pct_chg', 'change_pct', 'pct_chg', '涨跌幅', 'yclose', 'previous_close', 'amount', 'vol', 'volume']
+    : [
+        'portfolio_name',
+        'name',
+        'n',
+        'title',
+        'notice_title',
+        'reportdate',
+        'report_date',
+        '日期',
+        '时间',
+        'trade_date',
+        'date',
+        'code',
+        'c',
+        'symbol',
+        'asset',
+        'method',
+        'annualized_return',
+        'excess_annualized_return',
+        'ret_ytd',
+        'excess_max_drawdown',
+        'price',
+        'p',
+        'trade',
+        'close',
+        '收盘价',
+        'change_pct',
+        'pct_chg',
+        'changepercent',
+        'zdp',
+        '涨跌幅',
+        'change',
+        'pricechange',
+        '主力净流入-净额',
+        '主力净流入-净占比',
+        'total_operate_income',
+        'parent_netprofit',
+        'weightavg_roe',
+        'lbc',
+        'oc',
+        'zbc',
+        'hs',
+        'turnoverratio',
+        'hybk',
+        'amount',
+        'pe_ttm',
+        'pb',
+        'display_time',
+        'notice_date',
+        'as_of',
+        'ticktime',
+        'end_date',
+        'start_date',
+      ];
+
+  const ordered = [...pool].sort((a, b) => {
+    const ia = priority.indexOf(a.toLowerCase());
+    const ib = priority.indexOf(b.toLowerCase());
+    const ja = ia >= 0 ? ia : priority.indexOf(a);
+    const jb = ib >= 0 ? ib : priority.indexOf(b);
+    if (ja >= 0 && jb >= 0) return ja - jb;
+    if (ja >= 0) return -1;
+    if (jb >= 0) return 1;
+    return 0;
+  });
+
+  const deduped: string[] = [];
+  let hasCodeCol = false;
+  for (const col of ordered) {
+    const low = col.toLowerCase();
+    if (['code', 'c', 'symbol', 'asset', 'windcode', 'index_id', 'security_code'].includes(low)) {
+      if (hasCodeCol) continue;
+      hasCodeCol = true;
+    }
+    if (['change_pct', 'pct_chg', 'changepercent', 'zdp'].includes(low) && deduped.some((x) => ['change_pct', 'pct_chg', 'changepercent', 'zdp'].includes(x.toLowerCase()))) {
+      continue;
+    }
+    deduped.push(col);
+    if (deduped.length >= 6) break;
+  }
+  return deduped;
+}
+
+function isSnapshotNumericColumn(col: string, rows: Record<string, unknown>[]): boolean {
+  const low = col.toLowerCase();
+  if (
+    [
+      'price', 'p', 'trade', 'close', '收盘价', 'open', 'high', 'low', 'previous_close', 'yclose', 'settlement',
+      'change', 'pricechange', 'change_pct', 'pct_chg', 'changepercent', 'zdp', '涨跌幅', '__derived_pct_chg',
+      'volume', 'vol', 'turnover', 'amount', 'hs', 'turnoverratio', 'lbc', 'zbc', 'oc', 'days',
+      'ltsz', 'tshare', 'fund', 'pe_ttm', 'pe', 'per', 'pb', 'mktcap', 'nmc',
+      'weightavg_roe', 'roe', 'total_operate_income', 'parent_netprofit',
+      '主力净流入-净额', '主力净流入-净占比', '超大单净流入-净额', '超大单净流入-净占比',
+      'annualized_return', 'excess_annualized_return', 'excess_annualized_volatility',
+      'excess_information_ratio', 'excess_max_drawdown', 'annualized_turnover',
+      'ret_1m', 'ret_3m', 'ret_6m', 'ret_1y', 'ret_ytd',
+      'as_of', 'ticktime', 'trade_date', 'date', '日期', '时间', 'report_date', 'reportdate',
+      'publish_date', 'display_time', 'notice_date', 'start_date', 'end_date',
+    ].includes(low) ||
+    [
+      '收盘价', '涨跌幅', '主力净流入-净额', '主力净流入-净占比', '日期', '时间',
+    ].includes(col)
+  ) {
+    return true;
+  }
+  return rows.some((r) => typeof r?.[col] === 'number' && Number.isFinite(r[col] as number));
+}
+
+function getSnapshotSortValue(col: string, row: Record<string, unknown>): number | string | null {
+  const low = col.toLowerCase();
+  if (low === '__derived_pct_chg') {
+    const prev = getRowPrevClose(row);
+    const closeRaw = row?.close ?? row?.['收盘价'];
+    const closeNum =
+      typeof closeRaw === 'number' && Number.isFinite(closeRaw)
+        ? closeRaw
+        : typeof closeRaw === 'string' && /^-?\d+(?:\.\d+)?$/.test(closeRaw.trim())
+          ? Number(closeRaw.trim())
+          : null;
+    return prev !== null && closeNum !== null ? ((closeNum - prev) / prev) * 100 : null;
+  }
+  const val = row?.[col];
+  if (val == null || val === '') return null;
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    if (low === 'p' && ('zdp' in row || 'ltsz' in row || 'hybk' in row || 'lbc' in row)) {
+      return val / 1000;
+    }
+    return val;
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed) return null;
+    if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) return Number(trimmed);
+    return trimmed;
+  }
+  return String(val);
+}
+
+function getRowPrevClose(row?: Record<string, unknown>): number | null {
+  if (!row) return null;
+  for (const key of ['yclose', 'previous_close', 'settlement']) {
+    const v = row[key];
+    if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v;
+    if (typeof v === 'string' && /^\d+(?:\.\d+)?$/.test(v.trim())) {
+      const n = Number(v.trim());
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+  }
+  return null;
+}
+
+function formatSnapshotCell(
+  col: string,
+  val: unknown,
+  row?: Record<string, unknown>,
+): { text: string; tone?: 'up' | 'down'; numeric?: boolean; tabular?: boolean } {
+  const low = col.toLowerCase();
+
+  // 衍生 K 线日涨跌幅：(close - yclose) / yclose * 100%
+  if (low === '__derived_pct_chg') {
+    const prev = getRowPrevClose(row);
+    const closeRaw = row?.close ?? row?.['收盘价'];
+    const closeNum =
+      typeof closeRaw === 'number' && Number.isFinite(closeRaw)
+        ? closeRaw
+        : typeof closeRaw === 'string' && /^-?\d+(?:\.\d+)?$/.test(closeRaw.trim())
+          ? Number(closeRaw.trim())
+          : null;
+    if (prev !== null && closeNum !== null) {
+      const pct = ((closeNum - prev) / prev) * 100;
+      const sign = pct > 0 ? '+' : '';
+      return {
+        text: `${sign}${pct.toFixed(2)}%`,
+        tone: pct > 0 ? 'up' : pct < 0 ? 'down' : undefined,
+        numeric: true,
+      };
+    }
+    return { text: '--', numeric: true };
+  }
+
+  if (val == null || val === '') return { text: '--' };
+
+  // 证券/指数代码统一补齐市场后缀（如 000001.SH、002101.SZ、920000.BJ）
+  if (SNAPSHOT_CODE_DISPLAY_KEYS.has(low) || SNAPSHOT_CODE_DISPLAY_KEYS.has(col)) {
+    return { text: formatSnapshotSecurityCode(String(val), row), tabular: true };
+  }
+
+  // 解析行情接口里字符串形态的数字价格（如 Sina trade: "9.000"）
+  let numVal: number | null = typeof val === 'number' && Number.isFinite(val) ? val : null;
+  if (
+    numVal === null &&
+    typeof val === 'string' &&
+    ['trade', 'open', 'high', 'low', 'settlement', 'price', 'close', 'changepercent', 'pricechange'].includes(low) &&
+    /^-?\d+(?:\.\d+)?$/.test(val.trim())
+  ) {
+    numVal = Number(val.trim());
+  }
+
+  if (numVal !== null) {
+    // 东方财富股池价格 p 单位为毫元（10660 -> 10.66）
+    if (low === 'p' && row && ('zdp' in row || 'ltsz' in row || 'hybk' in row || 'lbc' in row)) {
+      return { text: (numVal / 1000).toFixed(2), numeric: true };
+    }
+    // 价格/OHLC 统一保留 2 位小数；收盘价相对昨收（或涨跌幅）标注红涨绿跌
+    if (SNAPSHOT_PRICE_KEYS.has(low) || SNAPSHOT_PRICE_KEYS.has(col)) {
+      let tone: 'up' | 'down' | undefined;
+      if (low === 'close' || col === '收盘价') {
+        const prev = getRowPrevClose(row);
+        if (prev !== null) {
+          tone = numVal > prev ? 'up' : numVal < prev ? 'down' : undefined;
+        } else if (row) {
+          const pctRaw = row.pct_chg ?? row.change_pct ?? row['涨跌幅'];
+          const pctNum = typeof pctRaw === 'number' && Number.isFinite(pctRaw) ? pctRaw : null;
+          if (pctNum !== null) {
+            tone = pctNum > 0 ? 'up' : pctNum < 0 ? 'down' : undefined;
+          }
+        }
+      }
+      return { text: numVal.toFixed(2), tone, numeric: true };
+    }
+    // 涨停连板数
+    if (low === 'lbc') {
+      return { text: numVal > 0 ? `${Math.round(numVal)}板` : '--', numeric: true };
+    }
+    // 量化小数收益率（0.2477 -> +24.77%）
+    if (SNAPSHOT_RATIO_PCT_KEYS.has(low)) {
+      const pct = numVal * 100;
+      const unsigned = SNAPSHOT_UNSIGNED_PCT_KEYS.has(low);
+      const sign = !unsigned && pct > 0 ? '+' : '';
+      return {
+        text: `${sign}${pct.toFixed(2)}%`,
+        tone: unsigned ? undefined : pct > 0 ? 'up' : pct < 0 ? 'down' : undefined,
+        numeric: true,
+      };
+    }
+    // 已是百分数形态的涨跌幅 / 占比
+    if (SNAPSHOT_SIGNED_PCT_KEYS.has(low) || SNAPSHOT_SIGNED_PCT_KEYS.has(col)) {
+      const sign = numVal > 0 ? '+' : '';
+      return {
+        text: `${sign}${numVal.toFixed(2)}%`,
+        tone: numVal > 0 ? 'up' : numVal < 0 ? 'down' : undefined,
+        numeric: true,
+      };
+    }
+    // 无符号百分数（ROE、换手率）
+    if (SNAPSHOT_UNSIGNED_PCT_KEYS.has(low)) {
+      return { text: `${numVal.toFixed(2)}%`, numeric: true };
+    }
+    // 涨跌额
+    if (low === 'change' || low === 'pricechange') {
+      const sign = numVal > 0 ? '+' : '';
+      return {
+        text: `${sign}${numVal.toFixed(2)}`,
+        tone: numVal > 0 ? 'up' : numVal < 0 ? 'down' : undefined,
+        numeric: true,
+      };
+    }
+    // 带正负方向的资金流金额
+    if (SNAPSHOT_SIGNED_FLOW_KEYS.has(low) || SNAPSHOT_SIGNED_FLOW_KEYS.has(col)) {
+      const sign = numVal > 0 ? '+' : '';
+      const abs = Math.abs(numVal);
+      const body = abs >= 1e8 ? `${(numVal / 1e8).toFixed(2)}亿` : abs >= 1e4 ? `${(numVal / 1e4).toFixed(1)}万` : numVal.toFixed(0);
+      return {
+        text: `${sign}${body}`,
+        tone: numVal > 0 ? 'up' : numVal < 0 ? 'down' : undefined,
+        numeric: true,
+      };
+    }
+    if (Math.abs(numVal) >= 1e8) {
+      return { text: `${(numVal / 1e8).toFixed(2)}亿`, numeric: true };
+    }
+    if (Math.abs(numVal) >= 1e5) {
+      return { text: `${(numVal / 1e4).toFixed(1)}万`, numeric: true };
+    }
+    return { text: Number.isInteger(numVal) ? String(numVal) : numVal.toFixed(2), numeric: true };
+  }
+
+  if (typeof val === 'object') {
+    return { text: Array.isArray(val) ? `[${val.length}项]` : JSON.stringify(val).slice(0, 40) };
+  }
+  const str = String(val).trim();
+  // 裁剪报告期多余的 00:00:00（2026-09-30 00:00:00 -> 2026-09-30）
+  const midnightDate = str.match(/^(\d{4}-\d{2}-\d{2})\s+00:00:00(?::000|\.\d+)?$/);
+  if (midnightDate) return { text: midnightDate[1], numeric: true };
+  // 裁剪公告发布时间多余秒和毫秒（2026-12-24 18:01:42:612 -> 2026-12-24 18:01）
+  const fullTs = str.match(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}):\d{2}(?:[:.]\d+)?$/);
+  if (fullTs) return { text: `${fullTs[1]} ${fullTs[2]}`, numeric: true };
+  // ISO 时间戳（2026-12-25T10:58:42+08:00 -> 12-25 10:58）
+  const isoTs = str.match(/^\d{4}-(\d{2}-\d{2})T(\d{2}:\d{2})/);
+  if (isoTs) return { text: `${isoTs[1]} ${isoTs[2]}`, numeric: true };
+  // 纯 YYYY-MM-DD 日期启用等宽数字
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return { text: str, numeric: true };
+  return { text: str };
+}
+
+function parseDataHubMachineExcerpt(excerpt?: string): { recordLabel: string; rowCount: number | null; isMachineDump: boolean } {
+  const text = (excerpt || '').trim();
+  if (!text) return { recordLabel: '', rowCount: null, isMachineDump: false };
+  const m = text.match(/^返回\s*(\d+)\s*条\s*DataHub\s*记录(?:\s*[·•]\s*字段[:：].*)?$/i);
+  if (!m) return { recordLabel: '', rowCount: null, isMachineDump: false };
+  const count = Number(m[1]);
+  return {
+    recordLabel: count > 0 ? `${count} 行` : '无数据',
+    rowCount: count,
+    isMachineDump: true,
+  };
+}
+
+function formatSourceGapText(raw: string): string {
+  let text = (raw || '').trim();
+  if (!text) return '';
+  text = text.replace(/tool call error:\s*tool call failed for\s*`?[^`）)]+`?/gi, '接口调用失败');
+  text = text.replace(/\b([a-z][a-z0-9_]{3,})\b/g, (token) => SOURCE_TOOL_LABELS[token.toLowerCase()] || token);
+  return text;
+}
+
 const CATEGORY_LABELS: Record<string, string> = {
   uploads: '上传',
   references: '引用',
@@ -87,7 +966,159 @@ function formatFileSize(bytes?: number | null): string {
 
 function formatDuration(ms?: number | null): string {
   if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '--';
-  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const totalSec = Math.round(ms / 1000);
+  if (totalSec < 60) return `${(ms / 1000).toFixed(1)}s`;
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+}
+
+function formatTokensCompact(usage?: ResearchTurnMeta['tokenUsage']): string {
+  if (!usage) return '';
+  const input = typeof usage.inputTokens === 'number' && Number.isFinite(usage.inputTokens) ? usage.inputTokens : 0;
+  const output = typeof usage.outputTokens === 'number' && Number.isFinite(usage.outputTokens) ? usage.outputTokens : 0;
+  const total =
+    typeof usage.totalTokens === 'number' && Number.isFinite(usage.totalTokens) && usage.totalTokens > 0
+      ? usage.totalTokens
+      : input + output;
+  if (total <= 0) return '';
+  if (total >= 1_000_000) return `${(total / 1_000_000).toFixed(1)}M tok`;
+  if (total >= 1_000) return `${Math.round(total / 1_000)}K tok`;
+  return `${total} tok`;
+}
+
+const ACTIVITY_TOOL_LABELS: Record<string, string> = {
+  tool_search: '检索可用工具',
+  list_skills: '检索可用技能',
+  get_skill_guide: '读取技能指南',
+  read_skill_asset: '读取技能资产',
+  load_skill: '加载技能',
+  exec: '终端命令',
+  shell: '终端命令',
+  bash: '终端命令',
+  run_command: '终端命令',
+  execute_command: '终端命令',
+  read: '读取文件',
+  read_file: '读取文件',
+  view_file: '读取文件',
+  write: '写入文件',
+  write_file: '写入文件',
+  edit: '编辑文件',
+  edit_file: '编辑文件',
+  apply_patch: '更新文件',
+  web_search: '联网搜索',
+  web_fetch: '读取网页',
+  search_web: '联网搜索',
+};
+
+function cleanShellSnippet(raw: string): string {
+  return raw
+    .replace(/^shell\s*[·:：-]?\s*/i, '')
+    .replace(/^(?:\/bin\/)?(?:ba|z)?sh\s+-[a-z]*c\s+/i, '')
+    .replace(/^["']|["']$/g, '')
+    .trim();
+}
+
+function humanizeActivityStep(
+  step: ResearchStep,
+  visual: { icon: string; verb: string; cleanTitle: string },
+): { label: string; isThinking: boolean; noiseKey: string | null } {
+  const kind = (step.kind || '').toLowerCase();
+  if (kind === 'thinking') {
+    const text = (visual.cleanTitle || step.title || '推理思考').trim();
+    return { label: text, isThinking: true, noiseKey: null };
+  }
+
+  const rawTitle = (visual.cleanTitle || step.title || step.name || '执行步骤').trim();
+  // 1. 终端命令：剥离 /bin/bash -lc 包装，裸 exec 标为可合并噪音
+  if (visual.icon === 'terminal' || /^(?:exec|shell|bash)(?:\s*[·•:\-]|$)/i.test(rawTitle)) {
+    const stripped = cleanShellSnippet(rawTitle);
+    if (!stripped || /^(?:exec|shell|bash)$/i.test(stripped)) {
+      return { label: '终端命令', isThinking: false, noiseKey: 'exec' };
+    }
+    return { label: `终端命令 · ${stripped}`, isThinking: false, noiseKey: null };
+  }
+
+  // 2. 技能调用
+  if (visual.icon === 'bookOpen') {
+    return { label: `技能 · ${rawTitle}`, isThinking: false, noiseKey: null };
+  }
+
+  // 3. 工具名 + 参数映射（复用 ① 来源审计过的 48+ 中文化字典）
+  const splitMatch = rawTitle.match(/^([a-z][a-z0-9_]*)(?:\s*[·•:\-]\s*(.+)|\s*[（(]([^）)]+)[）)])?$/i);
+  if (splitMatch) {
+    const toolKey = splitMatch[1].toLowerCase();
+    const rawParam = (splitMatch[2] || splitMatch[3] || '').trim();
+    const mappedTool = SOURCE_TOOL_LABELS[toolKey] || ACTIVITY_TOOL_LABELS[toolKey];
+    if (mappedTool) {
+      const paramText = rawParam ? humanizeSourceParam(rawParam) : '';
+      const isNoise = !paramText && (toolKey === 'tool_search' || toolKey === 'list_skills');
+      return {
+        label: paramText ? `${mappedTool} · ${paramText}` : mappedTool,
+        isThinking: false,
+        noiseKey: isNoise ? toolKey : null,
+      };
+    }
+  }
+
+  // 4. 其它步骤（读取/写入/联网/核验）
+  if (visual.verb && !rawTitle.startsWith(visual.verb)) {
+    if (visual.icon === 'eye' || visual.icon === 'fileEdit' || visual.icon === 'globe') {
+      return { label: `${visual.verb} · ${rawTitle}`, isThinking: false, noiseKey: null };
+    }
+  }
+  return { label: rawTitle, isThinking: false, noiseKey: null };
+}
+
+type ActivityDisplayEntry =
+  | { type: 'single'; key: string; step: ResearchStep }
+  | { type: 'group'; key: string; label: string; steps: ResearchStep[] };
+
+function groupActivityEntries(steps: ResearchStep[]): ActivityDisplayEntry[] {
+  const out: ActivityDisplayEntry[] = [];
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i];
+    const visual = classifyStepVisual(step);
+    const info = humanizeActivityStep(step, visual);
+    const isCompleted = step.status === 'completed' || step.status === 'done';
+    const hasPayload = Boolean((step.args && step.args !== '{}') || (step.detail && step.detail.trim()) || step.reason);
+    // Skip zero-info bare shell receipts (completed, no command text, no args, no detail, no error)
+    if (info.noiseKey === 'exec' && isCompleted && !hasPayload) {
+      continue;
+    }
+    if (info.noiseKey && isCompleted && !hasPayload) {
+      const grouped: ResearchStep[] = [step];
+      while (i + 1 < steps.length) {
+        const next = steps[i + 1];
+        const nextVisual = classifyStepVisual(next);
+        const nextInfo = humanizeActivityStep(next, nextVisual);
+        const nextDone = next.status === 'completed' || next.status === 'done';
+        const nextPayload = Boolean((next.args && next.args !== '{}') || (next.detail && next.detail.trim()) || next.reason);
+        if (nextInfo.noiseKey === info.noiseKey && nextDone && !nextPayload) {
+          grouped.push(next);
+          i += 1;
+        } else {
+          break;
+        }
+      }
+      if (grouped.length >= 2) {
+        out.push({
+          type: 'group',
+          key: `grp-${info.noiseKey}-${grouped[0].callId || grouped[0].seq || i}`,
+          label: info.label,
+          steps: grouped,
+        });
+        continue;
+      }
+    }
+    out.push({
+      type: 'single',
+      key: String(step.callId || step.seq || i),
+      step,
+    });
+  }
+  return out;
 }
 
 function formatTokens(usage?: ResearchTurnMeta['tokenUsage']): string {
@@ -143,7 +1174,7 @@ export function compactAgentBadgeLabel(
   const idLow = (harnessId || '').trim().toLowerCase();
   let short = '';
   if (idLow === 'builtin-claude' || /claude/i.test(idLow)) short = 'Claude Code';
-  else if (idLow === 'builtin-codex' || /codex/i.test(idLow)) short = 'Codex CLI';
+  else if (idLow === 'builtin-codex' || /codex/i.test(idLow)) short = 'Codex';
   else if (idLow === 'builtin-agy' || /antigravity|\bagy\b/i.test(idLow)) short = 'Antigravity';
   else if (idLow === 'builtin-external-dsh' || /deepseek|\bdsh\b/i.test(idLow)) short = 'DeepSeek Harness';
   else if (idLow === 'builtin-opencode' || /opencode/i.test(idLow)) short = 'OpenCode';
@@ -385,6 +1416,7 @@ export interface FinGPTResearchPanelProps {
   m2?: FinGPTM2Api;
   m3?: FinGPTM3Api;
   requestedFile?: { file: WorkspaceFileItem; nonce: number } | null;
+  requestedActivity?: { turnId?: string; step?: ResearchStep; nonce: number } | null;
   onOpenMaterialModal?: () => void;
   onExcerptToNotes?: (payload: { text: string; sourceLabel?: string; sourceId?: string }) => Promise<void>;
   onOpenSource?: (n: number) => void;
@@ -396,6 +1428,7 @@ function PanelSourceItem({
   n,
   detail,
   focused,
+  showKindBadge,
   historyId,
   queryRows,
   matchedFile,
@@ -407,6 +1440,7 @@ function PanelSourceItem({
   n: number;
   detail?: string;
   focused: boolean;
+  showKindBadge: boolean;
   historyId?: string;
   queryRows?: (datasetId: string, historyId?: string, offset?: number) => Promise<Record<string, unknown>[]>;
   matchedFile?: WorkspaceFileItem;
@@ -451,94 +1485,114 @@ function PanelSourceItem({
     }
   }
 
-  const providerLabel = item.institution || (item.provider === 'ext_alphadesk' ? 'AlphaDesk' : item.provider);
-  const dateLabel = item.sourceDate || item.asof || '';
-  const kindBadge =
+  const displayTitle = item.sourceKind === 'datahub'
+    ? humanizeSourceTitle(item.title || item.id)
+    : (item.title || item.id);
+  const providerLabel = humanizeSourceProvider(item);
+  const dateLabel = formatSourceDateShort(item.sourceDate || item.asof || '');
+  const machineExcerpt = item.sourceKind === 'datahub'
+    ? parseDataHubMachineExcerpt(item.excerpt)
+    : { recordLabel: '', rowCount: null, isMachineDump: false };
+  const visibleExcerpt = machineExcerpt.isMachineDump ? '' : (item.excerpt || '');
+  const channelLabel =
+    item.channel &&
+    item.channel !== providerLabel &&
+    !(item.sourceKind === 'datahub' && /^datahub$/i.test(item.channel.trim()))
+      ? item.channel
+      : '';
+  const kindBadge = !showKindBadge ? null : (
     item.sourceKind === 'datahub' ? (
       <Badge size="sm" tone="info" className="fg-source-kind" data-source-kind="datahub">DataHub</Badge>
     ) : item.sourceKind === 'web' ? (
       <Badge size="sm" tone="warning" className="fg-source-kind" data-source-kind="web">外部网页</Badge>
     ) : item.sourceKind === 'document' ? (
       <Badge size="sm" tone="neutral" className="fg-source-kind" data-source-kind="document">文档</Badge>
-    ) : null;
-
-  const metaParts = [
-    providerLabel,
-    item.channel && item.channel !== providerLabel ? item.channel : '',
-    dateLabel,
-    item.accessedAt && !dateLabel ? `访问时间 ${item.accessedAt}` : item.accessedAt ? `访问时间 ${item.accessedAt}` : '',
-  ].filter((v) => v && v !== item.title);
-  const visitCount = Number(item.visitCount ?? 1) || 1;
-
-  const columns = useMemo(
-    () => (rows && rows.length ? Array.from(new Set(rows.flatMap((r) => Object.keys(r || {})))).slice(0, 8) : []),
-    [rows],
+    ) : null
   );
 
+  const providerOrigin =
+    item.sourceKind === 'datahub'
+      ? providerLabel && !/^datahub$/i.test(providerLabel)
+        ? `DataHub · ${providerLabel}`
+        : 'DataHub'
+      : providerLabel;
+  const metaParts = [
+    providerOrigin,
+    channelLabel,
+    dateLabel,
+    item.accessedAt && !dateLabel ? `访问时间 ${item.accessedAt}` : item.accessedAt ? `访问时间 ${item.accessedAt}` : '',
+  ].filter((v) => v && v !== displayTitle && v !== item.title);
+  const visitCount = Number(item.visitCount ?? 1) || 1;
+  const hasSnapshotRows = Boolean(
+    item.datasetId &&
+    queryRows &&
+    !item.datasetId.includes(':') &&
+    machineExcerpt.rowCount !== 0,
+  );
+  const canInspectRows = Boolean(item.datasetId && queryRows && machineExcerpt.rowCount !== 0);
+
+  const columns = useMemo(() => (rows && rows.length ? pickSnapshotColumns(rows) : []), [rows]);
+
   return (
-    <li id={`fg-source-${n}`} className="fg-source-card" tabIndex={-1} data-active={focused} data-source-index={n} data-source-kind={item.sourceKind || undefined}>
-      <span className="fg-source-id is-num" aria-label={`S${n}`}>{String(n).padStart(2, '0')}</span>
-      <div className="fg-source-body" data-snapshot={Boolean(item.datasetId)}>
-        <div className="fg-source-head">
-          <strong>
-            {url ? (
-              <a href={url} target="_blank" rel="noopener noreferrer">
-                {item.title || item.id}
-                {item.sourceKind === 'web' && <ShellIcon name="externalLink" />}
-              </a>
-            ) : matchedFile && onPreviewFile ? (
-              <button type="button" className="fg-link-button" onClick={() => onPreviewFile(matchedFile)}>
-                {item.title || item.id}
-              </button>
-            ) : (
-              item.title || item.id
-            )}
-          </strong>
-          {kindBadge}
-          <AgentAttributionBadge agentLabel={item.agentLabel} harnessId={item.harnessId} collabBranchId={item.collabBranchId} />
-          <div className="fg-source-actions fg-hover-actions">
-            {item.datasetId && queryRows && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="fg-icon-action"
-                pending={loading}
-                aria-label={expanded ? '收起数据' : '查看数据'}
-                data-tooltip={expanded ? '收起数据' : '查看数据'}
-                onClick={() => void inspect()}
-              >
-                <ShellIcon name="table" />
-              </Button>
-            )}
-            {matchedFile && onPreviewFile && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="fg-icon-action"
-                aria-label={`预览文档 ${item.title || item.id}`}
-                data-tooltip="预览文档"
-                onClick={() => onPreviewFile(matchedFile)}
-              >
-                <ShellIcon name="eye" />
-              </Button>
-            )}
-            {onExcerpt && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="fg-icon-action"
-                pending={excerpting}
-                aria-label={`摘录 ${item.title || item.id} 到笔记`}
-                data-tooltip="摘录到笔记"
-                onClick={() => void handleExcerpt()}
-              >
-                <ShellIcon name="bookmark" />
-              </Button>
-            )}
+    <li
+      id={`fg-source-${n}`}
+      className="fg-source-card"
+      tabIndex={-1}
+      data-active={focused}
+      data-expanded={expanded ? 'true' : undefined}
+      data-clickable={hasSnapshotRows || Boolean(matchedFile && onPreviewFile) || Boolean(url) ? 'true' : undefined}
+      data-source-index={n}
+      data-source-kind={item.sourceKind || undefined}
+    >
+      <div
+        className="fg-source-row-main"
+        onClick={
+          hasSnapshotRows
+            ? (ev) => {
+                if ((ev.target as HTMLElement)?.closest('a, button')) return;
+                void inspect();
+              }
+            : undefined
+        }
+      >
+        <span className="fg-source-id is-num" aria-label={`S${n}`}>{String(n).padStart(2, '0')}</span>
+        <div className="fg-source-body" data-snapshot={Boolean(item.datasetId)}>
+          <div className="fg-source-head">
+            <strong>
+              {url ? (
+                <a href={url} target="_blank" rel="noopener noreferrer">
+                  {displayTitle}
+                  {item.sourceKind === 'web' && <ShellIcon name="externalLink" />}
+                </a>
+              ) : matchedFile && onPreviewFile ? (
+                <button type="button" className="fg-link-button" onClick={() => onPreviewFile(matchedFile)}>
+                  {displayTitle}
+                </button>
+              ) : canInspectRows ? (
+                <button type="button" className="fg-source-title-btn" onClick={() => void inspect()}>
+                  {displayTitle}
+                </button>
+              ) : (
+                displayTitle
+              )}
+            </strong>
+            {kindBadge}
+            <AgentAttributionBadge agentLabel={item.agentLabel} harnessId={item.harnessId} collabBranchId={item.collabBranchId} />
           </div>
-        </div>
-        {detail ? (
-          <div className="fg-source-detail-inline">
+          {detail ? (
+            <div className="fg-source-detail-inline">
+              <small className="fg-ref-meta">
+                {metaParts.join(' · ')}
+                {visitCount > 1 && (
+                  <span className="fg-source-visits is-num" data-visit-count={visitCount}>
+                    {metaParts.length ? ' · ' : ''}引用 {visitCount} 次
+                  </span>
+                )}
+              </small>
+              <p>{detail}</p>
+              {item.asof && <small>来源时间 {formatSourceDateShort(item.asof)}</small>}
+            </div>
+          ) : (
             <small className="fg-ref-meta">
               {metaParts.join(' · ')}
               {visitCount > 1 && (
@@ -547,58 +1601,105 @@ function PanelSourceItem({
                 </span>
               )}
             </small>
-            <p>{detail}</p>
-            {item.asof && <small>来源时间 {item.asof}</small>}
-          </div>
-        ) : (
-          <small className="fg-ref-meta">
-            {metaParts.join(' · ')}
-            {visitCount > 1 && (
-              <span className="fg-source-visits is-num" data-visit-count={visitCount}>
-                {metaParts.length ? ' · ' : ''}引用 {visitCount} 次
-              </span>
-            )}
-          </small>
-        )}
-        {item.excerpt && <p className="fg-source-excerpt">{item.excerpt}</p>}
-        {error && <small role="alert" className="fg-error">{error}</small>}
-        {expanded && rows && (
-          <div className="fg-source-rows">
-            <div className="fg-source-rows-head">
-              <small>{item.row_offset === undefined ? `快照前 ${rows.length} 条` : `原始快照第 ${item.row_offset + 1} 条`}</small>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => downloadBlob(new Blob([rowsToCsv(rows)], { type: 'text/csv;charset=utf-8' }), `${item.id || 'data'}.csv`)}
-              >
-                <ShellIcon name="download" />
-                导出 CSV
-              </Button>
-            </div>
-            {columns.length > 0 ? (
-              <div className="fg-mini-table-wrap">
-                <table className="fg-mini-table">
-                  <thead>
-                    <tr>{columns.map((col) => <th key={col}>{col}</th>)}</tr>
-                  </thead>
-                  <tbody>
-                    {rows.slice(0, 10).map((row, rIdx) => (
-                      <tr key={rIdx}>
-                        {columns.map((col) => {
-                          const val = row?.[col];
-                          return <td key={col}>{val == null ? '--' : typeof val === 'object' ? JSON.stringify(val) : String(val)}</td>;
-                        })}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <pre>{JSON.stringify(rows, null, 2)}</pre>
-            )}
-          </div>
-        )}
+          )}
+          {visibleExcerpt && <p className="fg-source-excerpt">{visibleExcerpt}</p>}
+        </div>
+        <div className="fg-source-trail">
+          {onExcerpt && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="fg-icon-action fg-source-bookmark-btn"
+              pending={excerpting}
+              aria-label={`摘录 ${displayTitle} 到笔记`}
+              data-tooltip="摘录到笔记"
+              onClick={() => void handleExcerpt()}
+            >
+              <ShellIcon name="bookmark" />
+            </Button>
+          )}
+          {matchedFile && onPreviewFile && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="fg-icon-action"
+              aria-label={`预览文档 ${displayTitle}`}
+              data-tooltip="预览文档"
+              onClick={() => onPreviewFile(matchedFile)}
+            >
+              <ShellIcon name="eye" />
+            </Button>
+          )}
+          {hasSnapshotRows ? (
+            <button
+              type="button"
+              className="fg-source-inspect-pill"
+              data-source-inspect="true"
+              aria-expanded={expanded}
+              aria-label={expanded ? '收起数据' : '查看数据'}
+              disabled={loading}
+              onClick={() => void inspect()}
+            >
+              <span className="is-num">{loading ? '读取中' : machineExcerpt.recordLabel || '数据'}</span>
+              <ShellIcon name="chevronDown" />
+            </button>
+          ) : machineExcerpt.rowCount === 0 ? (
+            <span className="fg-source-empty-tag">无数据</span>
+          ) : null}
+        </div>
       </div>
+      {error && <small role="alert" className="fg-error fg-source-err">{error}</small>}
+      {expanded && rows && (
+        <div className="fg-source-rows" data-source-rows="true">
+          <div className="fg-source-rows-head">
+            <small className="is-num">
+              {item.row_offset === undefined ? `原始快照前 ${rows.length} 行` : `原始快照第 ${item.row_offset + 1} 行`}
+            </small>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="fg-source-csv-btn"
+              onClick={() => downloadBlob(new Blob([rowsToCsv(rows)], { type: 'text/csv;charset=utf-8' }), `${item.id || 'data'}.csv`)}
+            >
+              <ShellIcon name="download" />
+              导出 CSV
+            </Button>
+          </div>
+          {columns.length > 0 ? (
+            <div className="fg-mini-table-wrap">
+              <table className="fg-mini-table">
+                <thead>
+                  <tr>
+                    {columns.map((col) => (
+                      <th key={col}>{SNAPSHOT_COLUMN_LABELS[col.toLowerCase()] || SNAPSHOT_COLUMN_LABELS[col] || col}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.slice(0, 10).map((row, rIdx) => (
+                    <tr key={rIdx}>
+                      {columns.map((col) => {
+                        const cell = formatSnapshotCell(col, row?.[col], row);
+                        return (
+                          <td
+                            key={col}
+                            className={cell.numeric ? 'is-num' : undefined}
+                            data-tone={cell.tone}
+                          >
+                            {cell.text}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <pre>{JSON.stringify(rows, null, 2)}</pre>
+          )}
+        </div>
+      )}
     </li>
   );
 }
@@ -699,7 +1800,7 @@ export function classifyStepVisual(
   ) {
     const stripped = title.replace(/^(?:已?调用技能|加载研究技能|加载技能)\s*[·:：-]?\s*/, '').trim();
     return {
-      icon: 'zap',
+      icon: 'bookOpen',
       verb: isRunning ? '正在调用技能' : '调用技能',
       cleanTitle: unwrapped.skillName || stripped || name,
     };
@@ -749,7 +1850,8 @@ export function classifyStepVisual(
     };
   }
   if (
-    /mcp__rwb-datahub__|rwb_|search_assets|get_stock_|get_index_|search_announcements|search_research_reports|get_financial_news|query_external_dataset|datahub|pit_/i.test(
+    Boolean(SOURCE_TOOL_LABELS[name.toLowerCase()]) ||
+    /mcp__rwb-datahub__|rwb_|search_assets|get_stock_|get_index_|get_intel_|get_economic_|get_fund_|get_macro_|get_quant_|get_bond_|get_futures_|get_commodity_|get_industry_|get_option_|get_earnings_|get_global_|search_announcements|search_research_reports|get_financial_news|query_external_dataset|datahub|pit_/i.test(
       combined,
     )
   ) {
@@ -787,31 +1889,117 @@ export function classifyStepVisual(
   return { icon: 'hammer', verb: fallbackVerb, cleanTitle: title || name || '执行步骤' };
 }
 
-function PanelStepRow({ step }: { step: ResearchStep }) {
-  const [expanded, setExpanded] = useState(false);
+function shortEngineLabel(raw?: string | null): string {
+  const cleaned = cleanHarnessDisplayName(raw || '');
+  return cleaned.replace(/\s+CLI$/i, '').trim() || cleaned;
+}
+
+function formatJsonPretty(raw?: string): string {
+  const text = (raw || '').trim();
+  if (!text) return '';
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text;
+  }
+}
+
+function PanelStepRow({
+  step,
+  onSelect,
+}: {
+  step: ResearchStep;
+  onSelect?: (step: ResearchStep, label: string) => void;
+}) {
   const visual = classifyStepVisual(step);
+  const info = humanizeActivityStep(step, visual);
   const isRunning = step.status === 'running' || step.status === 'in_progress';
+  const isFailed = step.status === 'failed' || step.status === 'error';
+  const hasArgs = Boolean(step.args && step.args !== '{}');
+  const hasDetail = Boolean(step.detail && step.detail.trim());
+  const hasReason = Boolean(step.reason && step.reason.trim());
+  const expandable = hasArgs || hasDetail || hasReason;
+  const isMutedNoise = !expandable && Boolean(info.noiseKey);
+  const iconName = isRunning ? 'loaderDashed' : visual.icon;
+  const iconTone = isFailed ? 'failed' : isRunning ? 'running' : info.isThinking ? 'thinking' : 'done';
+
+  const rowInner = (
+    <>
+      <span className="fg-step-icon" data-tone={iconTone} aria-hidden="true">
+        <ShellIcon name={iconName} />
+      </span>
+      <span className="fg-panel-step-title" title={info.label.length > 36 ? info.label : undefined}>
+        {info.label}
+      </span>
+      <AgentAttributionBadge agentLabel={step.agentLabel} harnessId={step.harnessId} collabBranchId={step.collabBranchId} />
+      {isFailed && <span className="fg-step-fail-tag">失败</span>}
+      {step.ms !== undefined && !isFailed && <span className="fg-panel-step-ms is-num">{formatDuration(step.ms)}</span>}
+      {expandable && (
+        <span className="fg-step-chevron" aria-hidden="true">
+          <ShellIcon name="chevronRight" />
+        </span>
+      )}
+    </>
+  );
 
   return (
-    <div className="fg-panel-step" data-status={step.status} data-kind={step.kind || 'tool'} data-step-icon={isRunning ? 'loaderDashed' : visual.icon}>
+    <div
+      className="fg-panel-step"
+      data-status={step.status}
+      data-kind={step.kind || 'tool'}
+      data-thinking={info.isThinking ? 'true' : undefined}
+      data-muted={isMutedNoise ? 'true' : undefined}
+      data-step-icon={iconName}
+    >
+      {expandable ? (
+        <button
+          type="button"
+          className="fg-panel-step-trigger"
+          data-activity-step-open="true"
+          onClick={() => onSelect?.(step, info.label)}
+        >
+          {rowInner}
+        </button>
+      ) : (
+        <div className="fg-panel-step-trigger fg-panel-step-static">{rowInner}</div>
+      )}
+    </div>
+  );
+}
+
+function PanelStepGroupRow({
+  label,
+  steps,
+  onSelect,
+}: {
+  label: string;
+  steps: ResearchStep[];
+  onSelect?: (step: ResearchStep, label: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const groupIcon = steps.length > 0 ? classifyStepVisual(steps[0]).icon : 'hammer';
+  return (
+    <div className="fg-panel-step-group" data-open={open ? 'true' : undefined}>
       <button
         type="button"
-        className="fg-panel-step-trigger"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((prev) => !prev)}
+        className="fg-panel-step-trigger fg-panel-step-group-trigger"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
       >
-        <ShellIcon name={isRunning ? 'loaderDashed' : visual.icon} />
-        {visual.verb && <span className="fg-panel-step-verb">{visual.verb}</span>}
-        <span className="fg-panel-step-title">{visual.cleanTitle}</span>
-        <AgentAttributionBadge agentLabel={step.agentLabel} harnessId={step.harnessId} collabBranchId={step.collabBranchId} />
-        {step.ms !== undefined && <span className="fg-panel-step-ms is-num">{formatDuration(step.ms)}</span>}
-        <ShellIcon name={expanded ? 'chevronUp' : 'chevronDown'} />
+        <span className="fg-step-icon" data-tone="thinking" aria-hidden="true">
+          <ShellIcon name={groupIcon} />
+        </span>
+        <span className="fg-panel-step-title">{label}</span>
+        <span className="fg-panel-step-group-count is-num">× {steps.length}</span>
+        <span className="fg-step-chevron" aria-hidden="true">
+          <ShellIcon name={open ? 'chevronDown' : 'chevronRight'} />
+        </span>
       </button>
-      {expanded && (
-        <div className="fg-panel-step-detail">
-          <small>{[step.name, STATUS_LABELS[step.status] || step.status, step.reason].filter(Boolean).join(' · ')}</small>
-          {step.args && step.args !== '{}' && <pre>{step.args}</pre>}
-          {step.detail && <div className="fg-step-body">{step.detail}</div>}
+      {open && (
+        <div className="fg-panel-step-group-items">
+          {steps.map((st, idx) => (
+            <PanelStepRow key={st.callId || st.seq || idx} step={st} onSelect={onSelect} />
+          ))}
         </div>
       )}
     </div>
@@ -948,10 +2136,19 @@ function WorkspaceFileRowItem({
     await loadInlinePreview();
   }
 
+  const compactTreeLeaf = !isInput;
+  const fullTooltip = [
+    file.path,
+    formatFileSize(file.sizeBytes),
+    file.agentLabel ? `生成：${file.agentLabel}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   return (
     <li
-      className={`fg-workspace-file-row${treeDepth > 0 ? ' fg-tree-leaf' : ''}`}
-      style={treeDepth > 0 ? ({ '--fg-tree-depth': treeDepth } as React.CSSProperties) : undefined}
+      className={`fg-workspace-file-row${compactTreeLeaf ? ' fg-tree-leaf' : ''}`}
+      style={compactTreeLeaf ? ({ '--fg-tree-depth': treeDepth } as React.CSSProperties) : undefined}
       data-workspace-file={file.path}
       data-included={isInput ? String(file.includedInTurn !== false) : undefined}
       data-open={inlineOpen || undefined}
@@ -981,18 +2178,22 @@ function WorkspaceFileRowItem({
             else onFullscreenPreview(file);
           }}
         >
-          <FileTypeIcon name={file.name} mimeType={file.mimeType} sourceType={file.sourceType} size={15} />
+          <FileTypeIcon name={file.name} mimeType={file.mimeType} sourceType={file.sourceType} size={compactTreeLeaf ? 14 : 15} />
           <span className="fg-file-row-copy">
-            <span className="fg-workspace-file-name" data-tooltip={file.path}>
+            <span className="fg-workspace-file-name" data-tooltip={fullTooltip || file.path}>
               {file.title || file.name}
             </span>
-            <small className="fg-file-row-meta">
-              {isInput && file.sourceType && <span>{SOURCE_TYPE_LABELS[file.sourceType] || CATEGORY_LABELS[file.category] || file.category}</span>}
-              {!isInput && !treeDepth && <span>{CATEGORY_LABELS[file.category] || file.category}</span>}
-              {formatFileSize(file.sizeBytes) && <span className="is-num">{formatFileSize(file.sizeBytes)}</span>}
-              <AgentAttributionBadge agentLabel={file.agentLabel} harnessId={file.harnessId} collabBranchId={file.collabBranchId} />
-            </small>
+            {!compactTreeLeaf && (
+              <small className="fg-file-row-meta">
+                {isInput && file.sourceType && <span>{SOURCE_TYPE_LABELS[file.sourceType] || CATEGORY_LABELS[file.category] || file.category}</span>}
+                {formatFileSize(file.sizeBytes) && <span className="is-num">{formatFileSize(file.sizeBytes)}</span>}
+                <AgentAttributionBadge agentLabel={file.agentLabel} harnessId={file.harnessId} collabBranchId={file.collabBranchId} />
+              </small>
+            )}
           </span>
+          {compactTreeLeaf && file.collabBranchId && (
+            <AgentAttributionBadge agentLabel={file.agentLabel} harnessId={file.harnessId} collabBranchId={file.collabBranchId} />
+          )}
         </button>
         <div className="fg-workspace-file-actions fg-hover-actions">
           {canInline && (
@@ -1161,6 +2362,7 @@ function AiNoteCard({
     }
   }
 
+  const cleanEngine = cleanHarnessDisplayName(note.harnessName || '');
   return (
     <div className="fg-ai-note-card">
       <div className="fg-ai-note-head">
@@ -1172,7 +2374,7 @@ function AiNoteCard({
         >
           <ShellIcon name={open ? 'chevronDown' : 'chevronRight'} />
           <span>{note.title}</span>
-          {note.harnessName && <small>{note.harnessName}</small>}
+          {cleanEngine && <small>{cleanEngine}</small>}
         </button>
         {onExcerpt && (
           <div className="fg-hover-actions">
@@ -1437,17 +2639,30 @@ export function FinGPTResearchPanel({
   m2,
   m3,
   requestedFile,
+  requestedActivity,
   onOpenMaterialModal,
   onExcerptToNotes,
   onLog,
 }: FinGPTResearchPanelProps) {
   const [sourceFilter, setSourceFilter] = useState<'all' | 'datahub' | 'web' | 'document'>('all');
+  const [selectedSourceDetail, setSelectedSourceDetail] = useState<{ item: ResearchSource; n: number } | null>(null);
+  const [selectedSourceRows, setSelectedSourceRows] = useState<Record<string, unknown>[] | null>(null);
+  const [selectedSourceLoading, setSelectedSourceLoading] = useState(false);
+  const [selectedSourceError, setSelectedSourceError] = useState('');
+  const [sourceTableSort, setSourceTableSort] = useState<{ col: string; dir: 'asc' | 'desc' } | null>(null);
+  const [copiedCellText, setCopiedCellText] = useState('');
+  const copiedCellTimerRef = useRef<number | null>(null);
+  const [gapsOpen, setGapsOpen] = useState(false);
+  const [sourceExcerpting, setSourceExcerpting] = useState(false);
   const [sourceViewMode, setSourceViewMode] = useState<'auto' | 'grouped' | 'list'>('auto');
   const [collapsedSourceGroups, setCollapsedSourceGroups] = useState<Record<string, boolean>>({});
   const [collapsedNoteGroups, setCollapsedNoteGroups] = useState<Record<string, boolean>>({});
   const [sourceLimit, setSourceLimit] = useState(BATCH_SIZE);
   const [stepLimit, setStepLimit] = useState(BATCH_SIZE);
   const [selectedActivityTurn, setSelectedActivityTurn] = useState<string>('all');
+  const [activityOnlyFailed, setActivityOnlyFailed] = useState(false);
+  const [selectedActivityDetail, setSelectedActivityDetail] = useState<{ step: ResearchStep; label: string } | null>(null);
+  const [activityCopied, setActivityCopied] = useState(false);
   const [collapsedRounds, setCollapsedRounds] = useState<Record<string, boolean>>({});
   const [busyPath, setBusyPath] = useState('');
   const [fileError, setFileError] = useState('');
@@ -1475,6 +2690,9 @@ export function FinGPTResearchPanel({
 
   // Dual Work Notes editor state (debounced autosave)
   const [noteDraft, setNoteDraft] = useState(userNotes.content);
+  const [notesPreviewMode, setNotesPreviewMode] = useState(false);
+  const [drillCopied, setDrillCopied] = useState(false);
+  const noteEditorRef = useRef<HTMLTextAreaElement | null>(null);
   const [injectToContext, setInjectToContext] = useState(userNotes.injectToContext);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [savingNotesKb, setSavingNotesKb] = useState(false);
@@ -1494,11 +2712,17 @@ export function FinGPTResearchPanel({
     setCollapsedRounds({});
     setOpenFileTabs([]);
     setActiveFileTabPath(null);
+    setDrillCopied(false);
+    setNotesPreviewMode(false);
     setTabPreviews({});
     tabReqIdsRef.current = {};
     setFileTreeQuery('');
     setCollapsedDirs({});
     setRefreshedWorkspaceFiles(null);
+    setSelectedSourceDetail(null);
+    setSelectedSourceRows(null);
+    setSelectedSourceError('');
+    setGapsOpen(false);
     setSourceLimit(BATCH_SIZE);
     setStepLimit(BATCH_SIZE);
     setSourceViewMode('auto');
@@ -1508,17 +2732,123 @@ export function FinGPTResearchPanel({
     setRefreshedWorkspaceFiles(null);
   }, [workspaceFiles, artifactFiles, inputFiles]);
 
+  const openSourceDetailView = async (item: ResearchSource, n: number) => {
+    setSelectedSourceDetail({ item, n });
+    setSelectedSourceRows(null);
+    setSelectedSourceError('');
+    const machineExcerpt = item.sourceKind === 'datahub'
+      ? parseDataHubMachineExcerpt(item.excerpt)
+      : { recordLabel: '', rowCount: null, isMachineDump: false };
+    const canFetch = Boolean(
+      item.datasetId &&
+      queryRows &&
+      !item.datasetId.includes(':') &&
+      machineExcerpt.rowCount !== 0,
+    );
+    if (!canFetch) {
+      setSelectedSourceLoading(false);
+      return;
+    }
+    setSelectedSourceLoading(true);
+    try {
+      const result = await queryRows!(item.datasetId!, historyId, item.row_offset);
+      setSelectedSourceRows(result || []);
+    } catch (e) {
+      setSelectedSourceError(errorText(e));
+      onLog?.('source_unavailable');
+    } finally {
+      setSelectedSourceLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    setSourceTableSort(null);
+    setCopiedCellText('');
+  }, [selectedSourceDetail?.item?.id, selectedSourceDetail?.item?.datasetId]);
+
+  useEffect(() => () => {
+    if (copiedCellTimerRef.current !== null) {
+      globalThis.clearTimeout(copiedCellTimerRef.current);
+    }
+  }, []);
+
+  const copySnapshotCell = (text: string) => {
+    const clean = (text || '').trim();
+    if (!clean || clean === '--') return;
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(clean).catch(() => {});
+    }
+    setCopiedCellText(clean.length > 18 ? `${clean.slice(0, 18)}…` : clean);
+    if (copiedCellTimerRef.current !== null) {
+      globalThis.clearTimeout(copiedCellTimerRef.current);
+    }
+    copiedCellTimerRef.current = globalThis.setTimeout(() => {
+      setCopiedCellText('');
+      copiedCellTimerRef.current = null;
+    }, 1400) as unknown as number;
+  };
+
+  useEffect(() => {
+    if (!requestedActivity) return;
+    setActivityOnlyFailed(false);
+    if (requestedActivity.turnId) {
+      const hasTurn = Boolean(turns && turns.some((t) => String(t.turnId || t.id) === requestedActivity.turnId));
+      if (hasTurn) {
+        setSelectedActivityTurn(requestedActivity.turnId);
+        setCollapsedRounds((prev) => ({ ...prev, [requestedActivity.turnId!]: false }));
+      }
+    }
+    if (requestedActivity.step) {
+      const target = requestedActivity.step;
+      const pool: ResearchStep[] = turns && turns.length > 0 ? turns.flatMap((t) => t.steps || []) : steps;
+      const matched =
+        pool.find((st) => target.callId && st.callId && st.callId === target.callId) ||
+        pool.find((st) => target.seq !== undefined && st.seq === target.seq && st.title === target.title) ||
+        pool.find((st) => st.title === target.title && (!target.name || st.name === target.name)) ||
+        target;
+      const visual = classifyStepVisual(matched);
+      const info = humanizeActivityStep(matched, visual);
+      setActivityCopied(false);
+      setSelectedActivityDetail({ step: matched, label: info.label });
+    } else {
+      setSelectedActivityDetail(null);
+    }
+  }, [requestedActivity?.nonce]);
+
+  useEffect(() => {
+    if ((!selectedSourceDetail && !selectedActivityDetail) || typeof window === 'undefined') return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        if (selectedActivityDetail) setSelectedActivityDetail(null);
+        else if (selectedSourceDetail) setSelectedSourceDetail(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedSourceDetail, selectedActivityDetail]);
+
   useEffect(() => {
     if (focusedSource > 0) {
       setSourceFilter('all');
+      setSelectedSourceDetail(null);
       setActiveFileTabPath(null);
       if (focusedSource > sourceLimit) setSourceLimit(focusedSource + 10);
     }
   }, [focusedSource]);
 
-  const hasQueryGroups = useMemo(() => sources.some((s) => Boolean(s.queryGroup?.trim())), [sources]);
-  const effectiveSourceView: 'grouped' | 'list' =
-    sourceViewMode === 'auto' ? (hasQueryGroups ? 'grouped' : 'list') : sourceViewMode;
+  const distinctQueryGroupCount = useMemo(() => {
+    const groups = new Set<string>();
+    for (const s of sources) {
+      groups.add(s.queryGroup?.trim() || '其他来源');
+    }
+    return groups.size;
+  }, [sources]);
+  const hasQueryGroups = useMemo(
+    () => distinctQueryGroupCount >= 2 && sources.some((s) => Boolean(s.queryGroup?.trim())),
+    [distinctQueryGroupCount, sources],
+  );
+  const effectiveSourceView: 'grouped' | 'list' = 'list';
 
   async function resolvePreviewForFile(file: WorkspaceFileItem, sheet = ''): Promise<FilePreviewResponse> {
     if (m2 && sessionId) {
@@ -1624,6 +2954,19 @@ export function FinGPTResearchPanel({
       return copy;
     });
   }
+
+  useEffect(() => {
+    setDrillCopied(false);
+  }, [activeFileTabPath]);
+
+  useLayoutEffect(() => {
+    const el = noteEditorRef.current;
+    if (!el || notesPreviewMode) return;
+    el.style.height = 'auto';
+    if (el.scrollHeight > 0) {
+      el.style.height = `${Math.min(Math.max(el.scrollHeight, 176), 448)}px`;
+    }
+  }, [noteDraft, notesPreviewMode, activeTab]);
 
   const lastRequestedNonceRef = useRef<number | null>(null);
   useEffect(() => {
@@ -1745,6 +3088,7 @@ export function FinGPTResearchPanel({
               className="fg-tree-dir-row"
               data-tree-dir={node.path}
               aria-expanded={!isCollapsed}
+              style={{ '--fg-tree-depth': depth } as React.CSSProperties}
               onClick={() =>
                 setCollapsedDirs((prev) => ({
                   ...prev,
@@ -1753,9 +3097,7 @@ export function FinGPTResearchPanel({
               }
             >
               <ShellIcon name={isCollapsed ? 'chevronRight' : 'chevronDown'} className="ui-icon fg-tree-chevron" />
-              <ShellIcon name="folder" className="ui-icon fg-tree-folder-icon" />
               <span className="fg-tree-dir-name">{node.name}</span>
-              <span className="fg-tree-dir-count is-num">{node.fileCount}</span>
             </button>
             {!isCollapsed && node.children.length > 0 && (
               <ul className="fg-tree-children" role="group">
@@ -1791,6 +3133,13 @@ export function FinGPTResearchPanel({
     }));
   }, [aiNotes, legacyNotes]);
 
+  const isRawThinkingNote = (note: AiNoteItem) => /^(?:推理思考|思考过程|thinking)$/i.test((note.title || '').trim());
+  const structuredAiNotes = useMemo(
+    () => mergedAiNotes.filter((n) => !isRawThinkingNote(n)),
+    [mergedAiNotes],
+  );
+  const rawThinkingNoteCount = mergedAiNotes.length - structuredAiNotes.length;
+
   const filteredSources = useMemo(() => {
     if (sourceFilter === 'all') return sources;
     return sources.filter((s) => s.sourceKind === sourceFilter);
@@ -1822,7 +3171,7 @@ export function FinGPTResearchPanel({
     () => (turns && turns.length > 0 ? turns.reduce((acc, t) => acc + t.plan.length + t.steps.length, 0) : plan.length + steps.length),
     [turns, plan.length, steps.length],
   );
-  const notesCount = mergedAiNotes.length + (noteDraft.trim() ? 1 : 0);
+  const notesCount = structuredAiNotes.length + (aiNoteGroups?.length || 0) + (noteDraft.trim() ? 1 : 0);
 
   async function persistNotes(nextContent: string, nextInject?: boolean) {
     if (!m2 || !sessionId) return;
@@ -2093,17 +3442,28 @@ export function FinGPTResearchPanel({
             </button>
           );
         })}
+        {sharedDesk && (
+          <button
+            type="button"
+            className="context-close fg-space-close fg-m2-tabs-close"
+            data-toggle-context=""
+            data-tooltip="关闭研究空间"
+            aria-label="关闭研究空间"
+          >
+            <ShellIcon name="panelRight" />
+          </button>
+        )}
       </div>
 
-      {openFileTabs.length > 0 && (activeFileTabPath !== null || activeTab === 'files') && (
-        <div className="fg-file-tabs-bar" data-file-tabs-bar="true" role="tablist" aria-label="已打开文件标签页">
+      {openFileTabs.length > 0 && activeFileTabPath === null && activeTab === 'files' && (
+        <div className="fg-file-tabs-bar fg-file-tabs-bar-idle" data-file-tabs-bar="true" role="tablist" aria-label="已打开文件标签页">
           <button
             type="button"
             role="tab"
             className="fg-file-tab-tree-btn"
             data-file-tab="__tree__"
-            aria-selected={activeFileTabPath === null}
-            data-active={activeFileTabPath === null ? 'true' : undefined}
+            aria-selected="true"
+            data-active="true"
             onClick={() => {
               setActiveFileTabPath(null);
               onTabChange('files');
@@ -2112,67 +3472,153 @@ export function FinGPTResearchPanel({
             <ShellIcon name="folder" />
             <span>文件</span>
           </button>
-          {openFileTabs.map((tab) => {
-            const isTabActive = activeFileTabPath === tab.path;
-            return (
-              <div
-                key={tab.path}
-                className="fg-file-tab"
-                data-file-tab={tab.path}
-                data-active={isTabActive ? 'true' : undefined}
+          {openFileTabs.map((tab) => (
+            <div key={tab.path} className="fg-file-tab" data-file-tab={tab.path}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected="false"
+                className="fg-file-tab-btn"
+                data-tooltip={tab.path}
+                onClick={() => void openDrillInReader(tab)}
               >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={isTabActive}
-                  className="fg-file-tab-btn"
-                  data-tooltip={tab.path}
-                  onClick={() => void openDrillInReader(tab)}
-                >
-                  <FileTypeIcon name={tab.name} mimeType={tab.mimeType} sourceType={tab.sourceType} size={13} />
-                  <span className="fg-file-tab-name">{tab.title || tab.name}</span>
-                </button>
-                <button
-                  type="button"
-                  className="fg-file-tab-close"
-                  data-file-tab-close={tab.path}
-                  aria-label={`关闭 ${tab.name}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    closeFileTab(tab.path);
-                  }}
-                >
-                  <ShellIcon name="close" />
-                </button>
-              </div>
-            );
-          })}
+                <FileTypeIcon name={tab.name} mimeType={tab.mimeType} sourceType={tab.sourceType} size={13} />
+                <span className="fg-file-tab-name">{tab.title || tab.name}</span>
+              </button>
+              <button
+                type="button"
+                className="fg-file-tab-close"
+                data-file-tab-close={tab.path}
+                aria-label={`关闭 ${tab.name}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  closeFileTab(tab.path);
+                }}
+              >
+                <ShellIcon name="close" />
+              </button>
+            </div>
+          ))}
         </div>
       )}
 
       {drillFile ? (
         <div className="fg-drill-reader" data-drill-reader="true" data-drill-path={drillFile.path}>
-          <div className="fg-drill-bar">
-            <button
-              type="button"
-              className="fg-drill-back"
-              data-drill-back="true"
-              onClick={() => setActiveFileTabPath(null)}
-            >
-              <ShellIcon name="chevronLeft" />
-              <FileTypeIcon name={drillFile.name} mimeType={drillFile.mimeType} sourceType={drillFile.sourceType} size={14} />
-              <span className="fg-drill-breadcrumbs" data-drill-breadcrumbs="true">
-                {drillFile.path.split('/').map((seg, idx, arr) => (
-                  <React.Fragment key={`${seg}-${idx}`}>
-                    {idx > 0 && <span className="fg-drill-crumb-sep" aria-hidden="true">/</span>}
-                    <span className={idx === arr.length - 1 ? 'fg-drill-filename fg-drill-crumb-leaf' : 'fg-drill-crumb-dir'}>
-                      {idx === arr.length - 1 ? (drillFile.title || seg) : seg}
-                    </span>
-                  </React.Fragment>
-                ))}
-              </span>
-            </button>
+          <div
+            className="fg-file-tabs-bar fg-drill-bar"
+            data-file-tabs-bar="true"
+            data-single-tab={openFileTabs.length <= 1 ? 'true' : undefined}
+            role="tablist"
+            aria-label="已打开文件标签页"
+          >
+            <div className="fg-drill-bar-left">
+              <button
+                type="button"
+                role="tab"
+                aria-selected="false"
+                className="fg-drill-back fg-file-tab-tree-btn"
+                data-file-tab="__tree__"
+                data-drill-back="true"
+                onClick={() => {
+                  setActiveFileTabPath(null);
+                  onTabChange('files');
+                }}
+              >
+                <ShellIcon name="chevronLeft" />
+                <span>文件</span>
+              </button>
+              {openFileTabs.length <= 1 ? (
+                <div
+                  className="fg-file-tab fg-drill-single-crumb"
+                  data-file-tab={drillFile.path}
+                  data-active="true"
+                >
+                  <FileTypeIcon name={drillFile.name} mimeType={drillFile.mimeType} sourceType={drillFile.sourceType} size={13} />
+                  <span className="fg-drill-breadcrumbs" data-drill-breadcrumbs="true" title={drillFile.path}>
+                    {drillFile.path.split('/').map((seg, idx, arr) => (
+                      <React.Fragment key={`${seg}-${idx}`}>
+                        {idx > 0 && <span className="fg-drill-crumb-sep" aria-hidden="true">/</span>}
+                        <span className={idx === arr.length - 1 ? 'fg-drill-filename fg-drill-crumb-leaf' : 'fg-drill-crumb-dir'}>
+                          {idx === arr.length - 1 ? (drillFile.title || seg) : seg}
+                        </span>
+                      </React.Fragment>
+                    ))}
+                  </span>
+                  <button
+                    type="button"
+                    className="fg-file-tab-close"
+                    data-file-tab-close={drillFile.path}
+                    aria-label={`关闭 ${drillFile.name}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeFileTab(drillFile.path);
+                    }}
+                  >
+                    <ShellIcon name="close" />
+                  </button>
+                </div>
+              ) : (
+                <div className="fg-file-tabs-strip">
+                  {openFileTabs.map((tab) => {
+                    const isTabActive = activeFileTabPath === tab.path;
+                    return (
+                      <div
+                        key={tab.path}
+                        className="fg-file-tab"
+                        data-file-tab={tab.path}
+                        data-active={isTabActive ? 'true' : undefined}
+                      >
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={isTabActive}
+                          className="fg-file-tab-btn"
+                          data-tooltip={tab.path}
+                          onClick={() => void openDrillInReader(tab)}
+                        >
+                          <FileTypeIcon name={tab.name} mimeType={tab.mimeType} sourceType={tab.sourceType} size={13} />
+                          <span className="fg-file-tab-name">{tab.title || tab.name}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="fg-file-tab-close"
+                          data-file-tab-close={tab.path}
+                          aria-label={`关闭 ${tab.name}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            closeFileTab(tab.path);
+                          }}
+                        >
+                          <ShellIcon name="close" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
             <div className="fg-drill-actions">
+              {(drillData?.text || drillData?.rawText) && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="fg-icon-action fg-drill-copy-btn"
+                  data-drill-copy="true"
+                  data-copied={drillCopied ? 'true' : undefined}
+                  aria-label={`复制 ${drillFile.name}`}
+                  data-tooltip={drillCopied ? '已复制' : '复制内容'}
+                  onClick={() => {
+                    const text = drillData.text || drillData.rawText || '';
+                    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                      void navigator.clipboard.writeText(text).catch(() => {});
+                    }
+                    setDrillCopied(true);
+                    globalThis.setTimeout(() => setDrillCopied(false), 1400);
+                  }}
+                >
+                  <ShellIcon name={drillCopied ? 'check' : 'copy'} />
+                </Button>
+              )}
               {(drillData?.downloadUrl || drillFile.downloadUrl || drillFile.previewUrl) && (
                 <a
                   className="rwb-button fg-icon-action"
@@ -2367,400 +3813,827 @@ export function FinGPTResearchPanel({
         }}
         onScroll={(e) => handlePanelScroll(e.currentTarget)}
       >
-        {/* TAB 1: Sources & Evidence */}
+        {/* TAB 1: Sources & Evidence (T3 Code minimalist list + drill-down detail view) */}
         <section
           role="tabpanel"
           aria-label="来源"
           data-panel-view="sources"
           hidden={activeTab !== 'sources'}
         >
-          {(sources.length > 0 || gaps.length > 0 || legacyQuality) && (
-            <div className="fg-quality-strip" data-has-gaps={gaps.length > 0}>
-              <div className="fg-quality-metrics">
-                <span>来源 <strong className="is-num">{sourceKindCounts.all}</strong></span>
-                {sourceKindCounts.datahub > 0 && <span>DataHub <strong className="is-num">{sourceKindCounts.datahub}</strong></span>}
-                {sourceKindCounts.web > 0 && <span>网页 <strong className="is-num">{sourceKindCounts.web}</strong></span>}
-                {sourceKindCounts.document > 0 && <span>文档 <strong className="is-num">{sourceKindCounts.document}</strong></span>}
-                {legacyQuality && <Badge size="sm" tone={legacyQuality === 'passed' ? 'success' : 'warning'}>{STATUS_LABELS[legacyQuality] || legacyQuality}</Badge>}
-              </div>
-              {gaps.length > 0 && (
-                <div className="fg-quality-gaps" role="status">
-                  <ShellIcon name="warning" />
-                  <span>{gaps.join('；')}</span>
-                </div>
-              )}
-            </div>
-          )}
+          {selectedSourceDetail ? (() => {
+            const { item, n } = selectedSourceDetail;
+            const displayTitle = item.sourceKind === 'datahub'
+              ? humanizeSourceTitle(item.title || item.id)
+              : (item.title || item.id);
+            const providerLabel = humanizeSourceProvider(item);
+            const dateLabel = formatSourceDateShort(item.sourceDate || item.asof || '');
+            const machineExcerpt = item.sourceKind === 'datahub'
+              ? parseDataHubMachineExcerpt(item.excerpt)
+              : { recordLabel: '', rowCount: null, isMachineDump: false };
+            const visibleExcerpt = machineExcerpt.isMachineDump ? '' : (item.excerpt || '');
+            const detailNote = sourceDetails.get(n);
+            const providerOrigin = providerLabel || (item.sourceKind === 'datahub' ? 'DataHub' : '');
+            const url = sanitizeHref(item.url);
+            const matchedFile = item.sourceKind === 'document'
+              ? [...effectiveInputs, ...effectiveArtifacts].find(
+                  (f) => f.name === item.title || f.path === item.title || f.path === item.url,
+                )
+              : undefined;
+            const detailCols = selectedSourceRows && selectedSourceRows.length
+              ? pickSnapshotColumns(selectedSourceRows)
+              : [];
 
-          {sources.length > 0 && (
-            <div className="fg-sources-toolbar">
-              <div className="fg-filter-pills" role="group" aria-label="按来源类型筛选">
-                {SOURCE_FILTERS.map((flt) => {
-                  const count = sourceKindCounts[flt.id];
-                  const active = sourceFilter === flt.id;
-                  return (
-                    <button
-                      key={flt.id}
-                      type="button"
-                      className="fg-filter-pill"
-                      data-source-filter={flt.id}
-                      aria-pressed={active}
-                      onClick={() => setSourceFilter(flt.id)}
-                    >
-                      {flt.label}
-                      {count > 0 && <span className="is-num">{count}</span>}
-                    </button>
-                  );
-                })}
-              </div>
-              {hasQueryGroups && (
-                <div className="fg-source-view-toggle" role="group" aria-label="来源分组视图">
+            return (
+              <div className="fg-source-detail-view" data-source-detail-view="true">
+                <div className="fg-source-detail-nav">
                   <button
                     type="button"
-                    className="fg-filter-pill"
-                    data-source-view-mode="grouped"
-                    aria-pressed={effectiveSourceView === 'grouped'}
-                    onClick={() => setSourceViewMode('grouped')}
+                    className="fg-source-detail-back"
+                    data-source-detail-back="true"
+                    onClick={() => setSelectedSourceDetail(null)}
                   >
-                    按主题
+                    <ShellIcon name="chevronLeft" />
+                    <span>来源</span>
+                    <span className="fg-source-detail-num is-num">[{n}]</span>
                   </button>
-                  <button
-                    type="button"
-                    className="fg-filter-pill"
-                    data-source-view-mode="list"
-                    aria-pressed={effectiveSourceView === 'list'}
-                    onClick={() => setSourceViewMode('list')}
-                  >
-                    列表
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {filteredSources.length === 0 ? (
-            <p className="fg-empty">
-              {running ? '正在收集资料与引用来源…' : sources.length ? '当前筛选条件下暂无来源' : '本轮暂无参考来源'}
-            </p>
-          ) : (() => {
-            const visibleSources = filteredSources.slice(0, sourceLimit);
-            const remainingSources = filteredSources.length - visibleSources.length;
-            const renderSourceNode = (item: ResearchSource) => {
-              const n = sourceNumber(item, sources.indexOf(item));
-              const matchedFile = item.sourceKind === 'document'
-                ? [...effectiveInputs, ...effectiveArtifacts].find(
-                    (f) => f.name === item.title || f.path === item.title || f.path === item.url,
-                  )
-                : undefined;
-              return (
-                <PanelSourceItem
-                  key={`${item.id}-${item.datasetId || ''}-${n}`}
-                  item={item}
-                  n={n}
-                  detail={sourceDetails.get(n)}
-                  focused={focusedSource === n}
-                  historyId={historyId}
-                  queryRows={queryRows}
-                  matchedFile={matchedFile}
-                  onPreviewFile={matchedFile ? (f) => void openDrillInReader(f) : undefined}
-                  onExcerpt={
-                    onExcerptToNotes
-                      ? () =>
-                          onExcerptToNotes({
-                            text: [item.title, item.excerpt || sourceDetails.get(n) || '', item.url || ''].filter(Boolean).join('\n'),
-                            sourceLabel: `S${n} ${item.title || item.id}`,
+                  <div className="fg-source-detail-actions">
+                    {copiedCellText && (
+                      <span className="fg-source-copy-toast" role="status" aria-live="polite">
+                        已复制 {copiedCellText}
+                      </span>
+                    )}
+                    {onExcerptToNotes && item.sourceKind !== 'datahub' && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="fg-source-detail-action-btn"
+                        pending={sourceExcerpting}
+                        onClick={() => {
+                          if (sourceExcerpting) return;
+                          setSourceExcerpting(true);
+                          void onExcerptToNotes({
+                            text: [displayTitle, item.excerpt || detailNote || '', item.url || ''].filter(Boolean).join('\n'),
+                            sourceLabel: `S${n} ${displayTitle}`,
                             sourceId: item.id,
-                          })
-                      : undefined
-                  }
-                  onLog={onLog}
-                />
-              );
-            };
-            if (effectiveSourceView === 'grouped') {
-              const groupedMap = new Map<string, ResearchSource[]>();
-              for (const item of visibleSources) {
-                const grp = item.queryGroup?.trim() || '其他来源';
-                if (!groupedMap.has(grp)) groupedMap.set(grp, []);
-                groupedMap.get(grp)!.push(item);
-              }
-              return (
-                <div className="fg-source-groups" data-sources-grouped="true">
-                  {Array.from(groupedMap, ([groupName, items]) => {
-                    const collapsed = Boolean(collapsedSourceGroups[groupName]);
-                    return (
-                      <section key={groupName} className="fg-source-group" data-source-group={groupName}>
-                        <button
-                          type="button"
-                          className="fg-source-group-head"
-                          aria-expanded={!collapsed}
-                          onClick={() => setCollapsedSourceGroups((prev) => ({ ...prev, [groupName]: !collapsed }))}
-                        >
-                          <ShellIcon name={collapsed ? 'chevronRight' : 'chevronDown'} />
-                          <span className="fg-source-group-name">{groupName}</span>
-                          <span className="fg-source-group-count is-num">{items.length}</span>
-                        </button>
-                        {!collapsed && <ol className="fg-sources">{items.map(renderSourceNode)}</ol>}
-                      </section>
-                    );
-                  })}
-                  {remainingSources > 0 && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="fg-batch-more"
-                      data-expand-batch="sources"
-                      onClick={() => setSourceLimit((prev) => prev + BATCH_SIZE)}
-                    >
-                      展开剩余 {remainingSources} 条来源
-                    </Button>
-                  )}
+                          }).finally(() => setSourceExcerpting(false));
+                        }}
+                      >
+                        <ShellIcon name="bookmark" />
+                        <span>摘录</span>
+                      </Button>
+                    )}
+                    {selectedSourceRows && selectedSourceRows.length > 0 && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="fg-source-detail-action-btn"
+                        onClick={() =>
+                          downloadBlob(
+                            new Blob([rowsToCsv(selectedSourceRows)], { type: 'text/csv;charset=utf-8' }),
+                            `${item.id || `S${n}`}.csv`,
+                          )
+                        }
+                      >
+                        <ShellIcon name="download" />
+                        <span>导出 CSV</span>
+                      </Button>
+                    )}
+                    {url && (
+                      <a
+                        className="rwb-button fg-source-detail-action-btn"
+                        data-variant="ghost"
+                        data-size="sm"
+                        href={url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <ShellIcon name="externalLink" />
+                        <span>原文</span>
+                      </a>
+                    )}
+                    {matchedFile && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="fg-source-detail-action-btn"
+                        onClick={() => void openDrillInReader(matchedFile)}
+                      >
+                        <ShellIcon name="eye" />
+                        <span>打开文档</span>
+                      </Button>
+                    )}
+                  </div>
                 </div>
-              );
-            }
+
+                <h3 className="fg-source-detail-title">{displayTitle}</h3>
+                <dl className="fg-source-detail-kv">
+                  {providerOrigin && (
+                    <div className="fg-source-detail-kv-row">
+                      <dt>数据来源</dt>
+                      <dd>{providerOrigin}</dd>
+                    </div>
+                  )}
+                  {(dateLabel || machineExcerpt.recordLabel || (selectedSourceRows && selectedSourceRows.length > 0)) && (
+                    <div className="fg-source-detail-kv-row">
+                      <dt>快照信息</dt>
+                      <dd className="is-num">
+                        {[
+                          selectedSourceRows && selectedSourceRows.length > 0
+                            ? `${selectedSourceRows.length} 行`
+                            : machineExcerpt.recordLabel,
+                          dateLabel,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </dd>
+                    </div>
+                  )}
+                </dl>
+
+                {detailNote && <p className="fg-source-detail-copy">{detailNote}</p>}
+                {visibleExcerpt && <p className="fg-source-detail-copy">{visibleExcerpt}</p>}
+
+                {selectedSourceLoading && (
+                  <p className="fg-empty" role="status">正在读取原始数据快照…</p>
+                )}
+                {selectedSourceError && (
+                  <p role="alert" className="fg-error">{selectedSourceError}</p>
+                )}
+                {!selectedSourceLoading && selectedSourceRows && selectedSourceRows.length > 0 && (() => {
+                  const firstRow = selectedSourceRows[0];
+                  const noticeBody =
+                    selectedSourceRows.length === 1 && typeof firstRow?.notice_content === 'string'
+                      ? firstRow.notice_content.trim()
+                      : '';
+                  if (noticeBody) {
+                    const noticeTitle = typeof firstRow.notice_title === 'string' ? firstRow.notice_title.trim() : '';
+                    const noticeDate = typeof firstRow.notice_date === 'string' ? formatSnapshotCell('notice_date', firstRow.notice_date).text : '';
+                    const noticePdf = sanitizeHref(
+                      typeof firstRow.attach_url_web === 'string'
+                        ? firstRow.attach_url_web
+                        : typeof firstRow.attach_url === 'string'
+                          ? firstRow.attach_url
+                          : undefined,
+                    );
+                    return (
+                      <div className="fg-source-detail-notice" data-source-rows="true">
+                        {(noticeTitle || noticeDate || noticePdf) && (
+                          <div className="fg-source-detail-notice-head">
+                            {noticeTitle && <div className="fg-source-detail-notice-title">{noticeTitle}</div>}
+                            <div className="fg-source-detail-notice-meta">
+                              {noticeDate && <span className="is-num">{noticeDate}</span>}
+                              {noticePdf && (
+                                <a href={noticePdf} target="_blank" rel="noopener noreferrer">
+                                  查看原始 PDF
+                                </a>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                        <div className="fg-source-detail-notice-body">{noticeBody}</div>
+                      </div>
+                    );
+                  }
+                  const sortedRows = (() => {
+                    const base = selectedSourceRows.slice(0, 50);
+                    if (!sourceTableSort) return base;
+                    const { col, dir } = sourceTableSort;
+                    const factor = dir === 'asc' ? 1 : -1;
+                    return [...base].sort((a, b) => {
+                      const va = getSnapshotSortValue(col, a);
+                      const vb = getSnapshotSortValue(col, b);
+                      if (va === null && vb === null) return 0;
+                      if (va === null) return 1;
+                      if (vb === null) return -1;
+                      if (typeof va === 'number' && typeof vb === 'number') {
+                        return (va - vb) * factor;
+                      }
+                      return String(va).localeCompare(String(vb), 'zh-Hans-CN', { numeric: true }) * factor;
+                    });
+                  })();
+                  const totalRowEstimate = Math.max(
+                    selectedSourceRows.length,
+                    typeof item.count === 'number' ? item.count : 0,
+                    typeof machineExcerpt.rowCount === 'number' ? machineExcerpt.rowCount : 0,
+                  );
+                  const isTruncatedAtLimit = selectedSourceRows.length >= 50 || totalRowEstimate > 50;
+                  return (
+                  <div className="fg-source-rows fg-source-detail-table-block" data-source-rows="true">
+                    {detailCols.length > 0 ? (
+                      <>
+                      <div className="fg-mini-table-wrap">
+                        <table className="fg-mini-table" data-col-count={detailCols.length}>
+                          <thead>
+                            <tr>
+                              {detailCols.map((col, colIdx) => {
+                                const colIsNum = isSnapshotNumericColumn(col, selectedSourceRows);
+                                const isSorted = sourceTableSort?.col === col;
+                                const sortDir = isSorted ? sourceTableSort.dir : null;
+                                const colLabel = SNAPSHOT_COLUMN_LABELS[col.toLowerCase()] || SNAPSHOT_COLUMN_LABELS[col] || col;
+                                return (
+                                  <th
+                                    key={col}
+                                    className={colIdx > 0 && colIsNum ? 'is-num is-sortable' : 'is-sortable'}
+                                    aria-sort={sortDir === 'asc' ? 'ascending' : sortDir === 'desc' ? 'descending' : 'none'}
+                                    data-sorted={sortDir || undefined}
+                                    onClick={() => {
+                                      setSourceTableSort((prev) => {
+                                        if (!prev || prev.col !== col) {
+                                          return { col, dir: colIsNum ? 'desc' : 'asc' };
+                                        }
+                                        const firstDir = colIsNum ? 'desc' : 'asc';
+                                        const secondDir = colIsNum ? 'asc' : 'desc';
+                                        if (prev.dir === firstDir) return { col, dir: secondDir };
+                                        return null;
+                                      });
+                                    }}
+                                  >
+                                    <span>{colLabel}</span>
+                                    {sortDir && (
+                                      <span className="fg-th-sort-ind" aria-hidden="true">
+                                        {sortDir === 'asc' ? '↑' : '↓'}
+                                      </span>
+                                    )}
+                                  </th>
+                                );
+                              })}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {sortedRows.map((row, rIdx) => (
+                              <tr key={rIdx}>
+                                {detailCols.map((col, colIdx) => {
+                                  const cell = formatSnapshotCell(col, row?.[col], row);
+                                  const isRightNum = colIdx > 0 && (cell.numeric || isSnapshotNumericColumn(col, selectedSourceRows));
+                                  const isLeftTabular = cell.tabular || (colIdx === 0 && (cell.numeric || isSnapshotNumericColumn(col, selectedSourceRows)));
+                                  const copyable = cell.text !== '--';
+                                  return (
+                                    <td
+                                      key={col}
+                                      className={isRightNum ? 'is-num' : isLeftTabular ? 'is-tabular' : undefined}
+                                      data-tone={cell.tone}
+                                      data-copyable={copyable ? 'true' : undefined}
+                                      title={copyable ? `${cell.text}（点击复制）` : undefined}
+                                      onClick={copyable ? () => copySnapshotCell(cell.text) : undefined}
+                                    >
+                                      {cell.text}
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      {isTruncatedAtLimit && (
+                        <p className="fg-source-table-footnote">
+                          当前展示前 50 行{totalRowEstimate > 50 ? `（共 ${totalRowEstimate} 行）` : ''}，完整数据请点击右上角导出 CSV
+                        </p>
+                      )}
+                      </>
+                    ) : (
+                      <pre>{JSON.stringify(selectedSourceRows, null, 2)}</pre>
+                    )}
+                  </div>
+                  );
+                })()}
+                {!selectedSourceLoading && !selectedSourceError && (!selectedSourceRows || selectedSourceRows.length === 0) && !visibleExcerpt && !detailNote && (
+                  <p className="fg-empty">
+                    {machineExcerpt.rowCount === 0 ? '该次查询未返回匹配记录' : '该工具返回结构化结论，无明细行快照'}
+                  </p>
+                )}
+              </div>
+            );
+          })() : (() => {
+            const activeSourceKinds = [
+              sourceKindCounts.datahub,
+              sourceKindCounts.web,
+              sourceKindCounts.document,
+            ].filter((c) => c > 0).length;
+            const showKindFilters = activeSourceKinds >= 2;
+            const summaryHeadline =
+              activeSourceKinds === 1 && sourceKindCounts.datahub > 0
+                ? `${sourceKindCounts.datahub} 项数据快照`
+                : `共 ${sourceKindCounts.all} 项来源`;
             return (
               <>
-                <ol className="fg-sources">{visibleSources.map(renderSourceNode)}</ol>
-                {remainingSources > 0 && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="fg-batch-more"
-                    data-expand-batch="sources"
-                    onClick={() => setSourceLimit((prev) => prev + BATCH_SIZE)}
-                  >
-                    展开剩余 {remainingSources} 条来源
-                  </Button>
+                {(sources.length > 0 || gaps.length > 0 || legacyQuality) && (
+                  <div className="fg-quality-strip fg-sources-subhead" data-has-gaps={gaps.length > 0}>
+                    <div className="fg-sources-subhead-row">
+                      <span className="fg-sources-subhead-title">{summaryHeadline}</span>
+                      {legacyQuality && (
+                        <Badge size="sm" tone={legacyQuality === 'passed' ? 'success' : 'warning'}>
+                          {STATUS_LABELS[legacyQuality] || legacyQuality}
+                        </Badge>
+                      )}
+                      {gaps.length > 0 && (
+                        <button
+                          type="button"
+                          className="fg-sources-gap-trigger"
+                          aria-expanded={gapsOpen}
+                          onClick={() => setGapsOpen((v) => !v)}
+                        >
+                          <ShellIcon name="warning" />
+                          <span className="is-num">{gaps.length} 项异常</span>
+                        </button>
+                      )}
+                    </div>
+                    {gaps.length > 0 && (
+                      <ul className="fg-quality-gaps-list" hidden={!gapsOpen}>
+                        {gaps.map((gap, idx) => (
+                          <li key={idx}>{formatSourceGapText(gap)}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 )}
+
+                {sources.length > 0 && showKindFilters && (
+                  <div className="fg-sources-toolbar">
+                    <div className="fg-filter-pills" role="group" aria-label="按来源类型筛选">
+                      {SOURCE_FILTERS.filter((flt) => flt.id === 'all' || sourceKindCounts[flt.id] > 0).map((flt) => {
+                        const count = sourceKindCounts[flt.id];
+                        const active = sourceFilter === flt.id;
+                        return (
+                          <button
+                            key={flt.id}
+                            type="button"
+                            className="fg-filter-pill"
+                            data-source-filter={flt.id}
+                            aria-pressed={active}
+                            onClick={() => setSourceFilter(flt.id)}
+                          >
+                            {flt.label}
+                            {count > 0 && <span className="is-num">{count}</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {filteredSources.length === 0 ? (
+                  <p className="fg-empty">
+                    {running ? '正在收集资料与引用来源…' : sources.length ? '当前筛选条件下暂无来源' : '本轮暂无参考来源'}
+                  </p>
+                ) : (() => {
+                  const visibleSources = filteredSources.slice(0, sourceLimit);
+                  const remainingSources = filteredSources.length - visibleSources.length;
+                  return (
+                    <>
+                      <ol className="fg-sources">
+                        {visibleSources.map((item) => {
+                          const n = sourceNumber(item, sources.indexOf(item));
+                          const displayTitle = item.sourceKind === 'datahub'
+                            ? humanizeSourceTitle(item.title || item.id)
+                            : (item.title || item.id);
+                          const providerLabel = humanizeSourceProvider(item);
+                          const dateLabel = formatSourceDateShort(item.sourceDate || item.asof || '');
+                          const machineExcerpt = item.sourceKind === 'datahub'
+                            ? parseDataHubMachineExcerpt(item.excerpt)
+                            : { recordLabel: '', rowCount: null, isMachineDump: false };
+                          const providerOrigin =
+                            item.sourceKind === 'datahub'
+                              ? providerLabel || 'DataHub'
+                              : providerLabel || (item.sourceKind === 'web' ? '外部网页' : '文档');
+                          const visitCount = Number(item.visitCount ?? 1) || 1;
+                          const focused = focusedSource === n;
+                          return (
+                            <li
+                              key={`${item.id}-${item.datasetId || ''}-${n}`}
+                              id={`fg-source-${n}`}
+                              className="fg-source-card fg-source-t3-row"
+                              tabIndex={-1}
+                              data-active={focused}
+                              data-source-index={n}
+                              data-source-kind={item.sourceKind || undefined}
+                            >
+                              <button
+                                type="button"
+                                className="fg-source-t3-btn"
+                                data-source-open={n}
+                                onClick={() => void openSourceDetailView(item, n)}
+                              >
+                                <div className="fg-source-t3-left">
+                                  <div className="fg-source-t3-line1">
+                                    <span className="fg-source-id is-num" aria-label={`S${n}`}>[{n}]</span>
+                                    <strong className="fg-source-t3-title">{displayTitle}</strong>
+                                    {item.collabBranchId && (
+                                      <AgentAttributionBadge agentLabel={item.agentLabel} harnessId={item.harnessId} collabBranchId={item.collabBranchId} />
+                                    )}
+                                  </div>
+                                  <div className="fg-source-t3-line2">
+                                    <span>{providerOrigin}</span>
+                                    {visitCount > 1 && (
+                                      <span className="fg-source-visits is-num" data-visit-count={visitCount}>
+                                        · 引用 {visitCount} 次
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                                <div className="fg-source-t3-right">
+                                  <span
+                                    className={`fg-source-t3-metric is-num${!machineExcerpt.recordLabel && item.sourceKind === 'datahub' ? ' is-subtle' : ''}`}
+                                  >
+                                    {machineExcerpt.recordLabel || (item.sourceKind === 'web' ? '网页' : item.sourceKind === 'document' ? '文档' : '结论')}
+                                  </span>
+                                  {dateLabel && <span className="fg-source-t3-date is-num">{dateLabel}</span>}
+                                </div>
+                              </button>
+                              {onExcerptToNotes && (
+                                <button
+                                  type="button"
+                                  className="fg-source-t3-bookmark"
+                                  aria-label={`摘录 ${displayTitle} 到笔记`}
+                                  data-tooltip="摘录到笔记"
+                                  onClick={(ev) => {
+                                    ev.stopPropagation();
+                                    void onExcerptToNotes({
+                                      text: [displayTitle, item.excerpt || sourceDetails.get(n) || '', item.url || ''].filter(Boolean).join('\n'),
+                                      sourceLabel: `S${n} ${displayTitle}`,
+                                      sourceId: item.id,
+                                    });
+                                  }}
+                                >
+                                  <ShellIcon name="bookmark" />
+                                </button>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ol>
+                      {remainingSources > 0 && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="fg-batch-more"
+                          data-expand-batch="sources"
+                          onClick={() => setSourceLimit((prev) => prev + BATCH_SIZE)}
+                        >
+                          展开剩余 {remainingSources} 条来源
+                        </Button>
+                      )}
+                    </>
+                  );
+                })()}
               </>
             );
           })()}
         </section>
 
-        {/* TAB 2: Activity */}
+        {/* TAB 2: Activity (T3 Code minimalist timeline + drill-down detail view) */}
         <section
           role="tabpanel"
           aria-label="活动"
           data-panel-view="activity"
           hidden={activeTab !== 'activity'}
         >
-          {isMultiTurnActivity ? (
-            <>
-              <div className="fg-activity-round-pills" role="group" aria-label="按轮次筛选活动">
-                <button
-                  type="button"
-                  className="fg-filter-pill"
-                  data-activity-turn="all"
-                  aria-pressed={selectedActivityTurn === 'all'}
-                  onClick={() => setSelectedActivityTurn('all')}
-                >
-                  全部
-                  <span className="is-num">({activityCount})</span>
-                </button>
-                {newestFirstTurns.map((turn) => {
-                  const key = String(turn.turnId || turn.id);
-                  const count = turn.plan.length + turn.steps.length;
-                  const active = selectedActivityTurn === key;
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      className="fg-filter-pill"
-                      data-activity-turn={key}
-                      aria-pressed={active}
-                      onClick={() => {
-                        setSelectedActivityTurn(key);
-                        setCollapsedRounds((prev) => ({ ...prev, [key]: false }));
-                      }}
-                    >
-                      第 {turn.roundNumber} 轮 · {shortHarnessLabel(turn.turnMeta)}
-                      {count > 0 && <span className="is-num">{count}</span>}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="fg-activity-rounds">
-                {newestFirstTurns
-                  .filter((turn) => selectedActivityTurn === 'all' || String(turn.turnId || turn.id) === selectedActivityTurn)
-                  .map((turn) => {
-                    const key = String(turn.turnId || turn.id);
-                    const count = turn.plan.length + turn.steps.length;
-                    const collapsed = selectedActivityTurn === 'all' && Boolean(collapsedRounds[key]);
-                    const meta = turn.turnMeta;
-                    return (
-                      <section
-                        key={key}
-                        className="fg-activity-round"
-                        data-activity-round={turn.roundNumber}
-                        data-turn-id={key}
-                      >
-                        <button
-                          type="button"
-                          className="fg-activity-round-head"
-                          aria-expanded={!collapsed}
-                          onClick={() => setCollapsedRounds((prev) => ({ ...prev, [key]: !collapsed }))}
-                        >
-                          <div className="fg-activity-round-title">
-                            <ShellIcon name={collapsed ? 'chevronRight' : 'chevronDown'} />
-                            <strong>{meta?.turnKind === 'cross_review' ? '独立复核' : `第 ${turn.roundNumber} 轮`}</strong>
-                            <span>{cleanHarnessDisplayName(meta?.harnessName || meta?.harnessId || '') || '外置 Harness'}</span>
-                            {meta?.turnKind === 'cross_review' && <Badge size="sm" tone="neutral">{meta.crossReviewMeta?.perspectiveLabel || '交叉复核'}</Badge>}
-                            {meta?.turnKind === 'collaboration' && <Badge size="sm" tone="neutral">多底座协同</Badge>}
-                            {meta?.handoffApplied && <Badge size="sm" tone="neutral">跨底座接续</Badge>}
-                            <span className="fg-activity-round-count is-num">{count} 步</span>
-                          </div>
-                          {meta && (
-                            <div className="fg-activity-round-meta">
-                              {meta.model && <span>{meta.model}</span>}
-                              {meta.transportUsed && <span>{meta.transportUsed.toUpperCase()}</span>}
-                              <span>耗时 <strong className="is-num">{formatDuration(meta.durationMs)}</strong></span>
-                              <span>Token <strong className="is-num">{formatTokens(meta.tokenUsage)}</strong></span>
-                            </div>
-                          )}
-                        </button>
-
-                        {!collapsed && (
-                          <div className="fg-activity-round-body">
-                            {turn.plan.length > 0 && (
-                              <div className="fg-panel-block">
-                                <div className="fg-panel-block-head">
-                                  <h4>执行计划</h4>
-                                  <span className="count is-num">
-                                    {turn.plan.filter((p) => p.status === 'completed' || p.status === 'done').length}/{turn.plan.length}
-                                  </span>
-                                </div>
-                                <ul className="fg-plan-list">
-                                  {turn.plan.map((item, idx) => (
-                                    <li key={item.subId || idx} className="fg-plan-item" data-status={item.status}>
-                                      <ShellIcon
-                                        name={
-                                          item.status === 'completed' || item.status === 'done'
-                                            ? 'check'
-                                            : item.status === 'failed'
-                                              ? 'errorCircle'
-                                              : item.status === 'in_progress' || item.status === 'running'
-                                                ? 'spinner'
-                                                : item.status === 'cancelled' || item.status === 'interrupted'
-                                                  ? 'stop'
-                                                  : 'clock'
-                                        }
-                                      />
-                                      <span>{item.title}</span>
-                                    </li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
-
-                            {turn.steps.length > 0 && (
-                              <div className="fg-panel-block">
-                                <div className="fg-panel-block-head">
-                                  <h4>思考与工具调用</h4>
-                                  <span className="count is-num">{turn.steps.length}</span>
-                                </div>
-                                <div className="fg-panel-steps">
-                                  {turn.steps.slice(0, stepLimit).map((step, idx) => (
-                                    <PanelStepRow key={step.callId || step.seq || idx} step={step} />
-                                  ))}
-                                  {turn.steps.length > stepLimit && (
-                                    <Button
-                                      size="sm"
-                                      variant="ghost"
-                                      className="fg-batch-more"
-                                      data-expand-batch="steps"
-                                      onClick={() => setStepLimit((prev) => prev + BATCH_SIZE)}
-                                    >
-                                      展开剩余 {turn.steps.length - stepLimit} 项步骤
-                                    </Button>
-                                  )}
-                                </div>
-                              </div>
-                            )}
-
-                            {turn.plan.length === 0 && turn.steps.length === 0 && (
-                              <p className="fg-empty-inline">该轮暂无记录执行轨迹</p>
-                            )}
-                          </div>
-                        )}
-                      </section>
-                    );
-                  })}
-              </div>
-            </>
-          ) : (
-            <>
-              {turnMeta && (
-                <div className="fg-activity-summary">
-                  <span>{turnMeta.harnessName || turnMeta.harnessId || '外置 Harness'}</span>
-                  {turnMeta.model && <span>{turnMeta.model}</span>}
-                  {turnMeta.transportUsed && <span>{turnMeta.transportUsed.toUpperCase()}</span>}
-                  <span>耗时 <strong className="is-num">{formatDuration(turnMeta.durationMs)}</strong></span>
-                  <span>Token <strong className="is-num">{formatTokens(turnMeta.tokenUsage)}</strong></span>
-                </div>
-              )}
-
-              {plan.length > 0 && (
-                <div className="fg-panel-block">
-                  <div className="fg-panel-block-head">
-                    <h4>执行计划</h4>
-                    <span className="count is-num">
-                      {plan.filter((p) => p.status === 'completed' || p.status === 'done').length}/{plan.length}
-                    </span>
-                  </div>
-                  <ul className="fg-plan-list">
-                    {plan.map((item, idx) => (
-                      <li key={item.subId || idx} className="fg-plan-item" data-status={item.status}>
-                        <ShellIcon
-                          name={
-                            item.status === 'completed' || item.status === 'done'
-                              ? 'check'
-                              : item.status === 'failed'
-                                ? 'errorCircle'
-                                : item.status === 'in_progress' || item.status === 'running'
-                                  ? 'spinner'
-                                  : item.status === 'cancelled' || item.status === 'interrupted'
-                                    ? 'stop'
-                                    : 'clock'
-                          }
-                        />
-                        <span>{item.title}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {steps.length > 0 && (
-                <div className="fg-panel-block">
-                  <div className="fg-panel-block-head">
-                    <h4>思考与工具调用</h4>
-                    <span className="count is-num">{steps.length}</span>
-                  </div>
-                  <div className="fg-panel-steps">
-                    {steps.slice(0, stepLimit).map((step, idx) => (
-                      <PanelStepRow key={step.callId || step.seq || idx} step={step} />
-                    ))}
-                    {steps.length > stepLimit && (
+          {selectedActivityDetail ? (() => {
+            const { step, label } = selectedActivityDetail;
+            const isFailed = step.status === 'failed' || step.status === 'error';
+            const isRunning = step.status === 'running' || step.status === 'in_progress';
+            const isThinking = (step.kind || '').toLowerCase() === 'thinking';
+            const statusText = STATUS_LABELS[step.status] || (isFailed ? '失败' : isRunning ? '进行中' : '已完成');
+            const prettyArgs = step.args && step.args !== '{}' ? formatJsonPretty(step.args) : '';
+            const detailText = (step.detail || '').trim();
+            const reasonText = (step.reason || '').trim();
+            const unwrapped = unwrapStepDisplay(step);
+            const rawToolId = unwrapped.realToolName || step.name || '';
+            const copyPayload = [label, reasonText, prettyArgs, detailText].filter(Boolean).join('\n\n');
+            return (
+              <div className="fg-source-detail-view fg-activity-detail-view" data-activity-detail-view="true">
+                <div className="fg-source-detail-nav">
+                  <button
+                    type="button"
+                    className="fg-source-detail-back"
+                    data-activity-detail-back="true"
+                    onClick={() => {
+                      setSelectedActivityDetail(null);
+                      setActivityCopied(false);
+                    }}
+                  >
+                    <ShellIcon name="chevronLeft" />
+                    <span>活动</span>
+                  </button>
+                  <div className="fg-source-detail-actions">
+                    {copyPayload && (
                       <Button
                         size="sm"
                         variant="ghost"
-                        className="fg-batch-more"
-                        data-expand-batch="steps"
-                        onClick={() => setStepLimit((prev) => prev + BATCH_SIZE)}
+                        className="fg-source-detail-action-btn"
+                        onClick={() => {
+                          if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                            void navigator.clipboard.writeText(copyPayload).catch(() => {});
+                          }
+                          setActivityCopied(true);
+                          globalThis.setTimeout(() => setActivityCopied(false), 1400);
+                        }}
                       >
-                        展开剩余 {steps.length - stepLimit} 项步骤
+                        <ShellIcon name={activityCopied ? 'check' : 'copy'} />
+                        <span>{activityCopied ? '已复制' : '复制'}</span>
                       </Button>
                     )}
                   </div>
                 </div>
-              )}
 
-              {plan.length === 0 && steps.length === 0 && (
-                <p className="fg-empty">{running ? '正在执行研究任务…' : '本轮暂无执行轨迹'}</p>
-              )}
-            </>
-          )}
+                <h3 className="fg-source-detail-title">{isThinking ? '模型思考过程' : label}</h3>
+                {(!isThinking || isFailed || isRunning || step.ms !== undefined) && (
+                  <dl className="fg-source-detail-kv">
+                    <div className="fg-source-detail-kv-row">
+                      <dt>执行状态</dt>
+                      <dd className={isFailed ? 'fg-activity-kv-failed' : undefined}>
+                        {[statusText, step.ms !== undefined ? formatDuration(step.ms) : ''].filter(Boolean).join(' · ')}
+                      </dd>
+                    </div>
+                    {!isThinking && rawToolId && (
+                      <div className="fg-source-detail-kv-row">
+                        <dt>工具接口</dt>
+                        <dd className="fg-activity-kv-mono">{rawToolId}</dd>
+                      </div>
+                    )}
+                  </dl>
+                )}
+
+                {reasonText && (
+                  <div className="fg-activity-detail-section">
+                    <div className="fg-activity-detail-label">异常原因</div>
+                    <p className="fg-activity-detail-error">{reasonText}</p>
+                  </div>
+                )}
+
+                {prettyArgs && (
+                  <div className="fg-activity-detail-section">
+                    <div className="fg-activity-detail-label">调用参数</div>
+                    <pre className="fg-activity-detail-pre">{prettyArgs}</pre>
+                  </div>
+                )}
+
+                {detailText && (
+                  isThinking ? (
+                    <div className="fg-activity-detail-md fg-body">
+                      <SafeMarkdown
+                        content={detailText}
+                        resolveHref={(raw) => resolveFinGPTWorkspaceHref(raw, sessionId)}
+                        resolveImageSrc={(raw) => resolveFinGPTWorkspaceHref(raw, sessionId)}
+                      />
+                    </div>
+                  ) : (
+                    <div className="fg-activity-detail-section">
+                      <div className="fg-activity-detail-label">返回详情</div>
+                      <div className="fg-activity-detail-body">{detailText}</div>
+                    </div>
+                  )
+                )}
+              </div>
+            );
+          })() : (() => {
+            const isFailedStep = (st: ResearchStep) => st.status === 'failed' || st.status === 'error';
+            const allRawSteps = isMultiTurnActivity
+              ? newestFirstTurns.flatMap((t) => t.steps)
+              : steps;
+            const totalFailedCount = allRawSteps.filter(isFailedStep).length;
+            const openStepDetail = (step: ResearchStep, label: string) => {
+              setActivityCopied(false);
+              setSelectedActivityDetail({ step, label });
+            };
+            const renderStepStream = (rawSteps: ResearchStep[]) => {
+              const filtered = activityOnlyFailed ? rawSteps.filter(isFailedStep) : rawSteps;
+              if (filtered.length === 0) {
+                return activityOnlyFailed ? (
+                  <p className="fg-empty-inline">该轮无失败步骤</p>
+                ) : (
+                  <p className="fg-empty-inline">该轮暂无工具调用步骤</p>
+                );
+              }
+              const grouped = groupActivityEntries(filtered);
+              const entries = grouped.length > 0
+                ? grouped
+                : filtered.map((st, idx) => ({ type: 'single' as const, key: String(st.callId || st.seq || idx), step: st }));
+              const visible = entries.slice(0, stepLimit);
+              return (
+                <div className="fg-panel-steps">
+                  {visible.map((entry) =>
+                    entry.type === 'group' ? (
+                      <PanelStepGroupRow key={entry.key} label={entry.label} steps={entry.steps} onSelect={openStepDetail} />
+                    ) : (
+                      <PanelStepRow key={entry.key} step={entry.step} onSelect={openStepDetail} />
+                    ),
+                  )}
+                  {entries.length > stepLimit && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="fg-batch-more"
+                      data-expand-batch="steps"
+                      onClick={() => setStepLimit((prev) => prev + BATCH_SIZE)}
+                    >
+                      展开剩余 {entries.length - stepLimit} 项步骤
+                    </Button>
+                  )}
+                </div>
+              );
+            };
+            const formatRoundHeadlineMeta = (meta?: ResearchTurnMeta | null) => {
+              if (!meta) return { summary: '', tokenTitle: undefined };
+              const dur = formatDuration(meta.durationMs);
+              const tok = formatTokensCompact(meta.tokenUsage);
+              const parts = [
+                dur !== '--' ? dur : '',
+                tok,
+              ].filter(Boolean);
+              return {
+                summary: parts.join(' · '),
+                tokenTitle: meta.tokenUsage ? `Token: ${formatTokens(meta.tokenUsage)}` : undefined,
+              };
+            };
+
+            const activityToolsBar = totalFailedCount > 0 ? (
+              <div className="fg-activity-subhead-actions">
+                <button
+                  type="button"
+                  className="fg-sources-gap-trigger fg-activity-fail-filter"
+                  aria-pressed={activityOnlyFailed}
+                  onClick={() => setActivityOnlyFailed((v) => !v)}
+                >
+                  <ShellIcon name="warning" />
+                  <span className="is-num">{activityOnlyFailed ? '查看全部' : `${totalFailedCount} 项失败`}</span>
+                </button>
+              </div>
+            ) : null;
+
+            if (isMultiTurnActivity) {
+              return (
+                <>
+                  <div className="fg-activity-subhead">
+                    <Select
+                      className="fg-activity-turn-select"
+                      data-activity-turn-select="true"
+                      aria-label="按轮次筛选活动"
+                      value={selectedActivityTurn}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setSelectedActivityTurn(next);
+                        if (next !== 'all') {
+                          setCollapsedRounds((prev) => ({ ...prev, [next]: false }));
+                        }
+                      }}
+                    >
+                      <option value="all" data-activity-turn="all">
+                        全部 {activityTurns.length} 轮
+                      </option>
+                      {newestFirstTurns.map((turn) => {
+                        const key = String(turn.turnId || turn.id);
+                        const count = turn.plan.length + turn.steps.length;
+                        return (
+                          <option key={key} value={key} data-activity-turn={key}>
+                            第 {turn.roundNumber} 轮 · {shortHarnessLabel(turn.turnMeta)}
+                            {count > 0 ? ` · ${count}` : ''}
+                          </option>
+                        );
+                      })}
+                    </Select>
+                    {activityToolsBar}
+                  </div>
+
+                  <div className="fg-activity-rounds">
+                    {newestFirstTurns
+                      .filter((turn) => selectedActivityTurn === 'all' || String(turn.turnId || turn.id) === selectedActivityTurn)
+                      .map((turn) => {
+                        const key = String(turn.turnId || turn.id);
+                        const collapsed = selectedActivityTurn === 'all' && Boolean(collapsedRounds[key]);
+                        const meta = turn.turnMeta;
+                        const metaInfo = formatRoundHeadlineMeta(meta);
+                        const harnessLabel = shortEngineLabel(meta?.harnessName || meta?.harnessId || '') || '外置引擎';
+                        return (
+                          <section
+                            key={key}
+                            className="fg-activity-round"
+                            data-activity-round={turn.roundNumber}
+                            data-turn-id={key}
+                          >
+                            <button
+                              type="button"
+                              className="fg-activity-round-head"
+                              aria-expanded={!collapsed}
+                              onClick={() => setCollapsedRounds((prev) => ({ ...prev, [key]: !collapsed }))}
+                            >
+                              <div className="fg-activity-round-title">
+                                <ShellIcon name={collapsed ? 'chevronRight' : 'chevronDown'} />
+                                <strong>{meta?.turnKind === 'cross_review' ? '独立复核' : `第 ${turn.roundNumber} 轮`}</strong>
+                                <span className="fg-activity-round-engine">{harnessLabel}</span>
+                                {meta?.turnKind === 'cross_review' && (
+                                  <span className="fg-activity-round-tag">{meta.crossReviewMeta?.perspectiveLabel || '交叉复核'}</span>
+                                )}
+                                {meta?.turnKind === 'collaboration' && <span className="fg-activity-round-tag">协同</span>}
+                                {metaInfo.summary && (
+                                  <span className="fg-activity-round-count is-num" title={metaInfo.tokenTitle}>
+                                    {metaInfo.summary}
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+
+                            {!collapsed && (
+                              <div className="fg-activity-round-body">
+                                {turn.plan.length > 0 && !activityOnlyFailed && (
+                                  <div className="fg-panel-block fg-activity-plan-block">
+                                    <div className="fg-activity-section-label">
+                                      <span>执行计划</span>
+                                      <span className="is-num">
+                                        {turn.plan.filter((p) => p.status === 'completed' || p.status === 'done').length}/{turn.plan.length}
+                                      </span>
+                                    </div>
+                                    <ul className="fg-plan-list">
+                                      {turn.plan.map((item, idx) => (
+                                        <li key={item.subId || idx} className="fg-plan-item" data-status={item.status}>
+                                          <ShellIcon
+                                            name={
+                                              item.status === 'completed' || item.status === 'done'
+                                                ? 'check'
+                                                : item.status === 'failed'
+                                                  ? 'errorCircle'
+                                                  : item.status === 'in_progress' || item.status === 'running'
+                                                    ? 'spinner'
+                                                    : item.status === 'cancelled' || item.status === 'interrupted'
+                                                      ? 'stop'
+                                                      : 'clock'
+                                            }
+                                          />
+                                          <span>{item.title}</span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                )}
+
+                                {turn.steps.length > 0 && renderStepStream(turn.steps)}
+
+                                {turn.plan.length === 0 && turn.steps.length === 0 && (
+                                  <p className="fg-empty-inline">该轮暂无记录执行轨迹</p>
+                                )}
+                              </div>
+                            )}
+                          </section>
+                        );
+                      })}
+                  </div>
+                </>
+              );
+            }
+
+            const singleMeta = formatRoundHeadlineMeta(turnMeta);
+            const singleEngine = shortEngineLabel(turnMeta?.harnessName || turnMeta?.harnessId || '');
+            const singleHeadline = [singleEngine, singleMeta.summary].filter(Boolean).join(' · ');
+            return (
+              <>
+                {(singleHeadline || totalFailedCount > 0) && (
+                  <div className="fg-activity-subhead fg-activity-summary">
+                    <span className="fg-activity-subhead-title is-num" title={singleMeta.tokenTitle}>
+                      {singleHeadline || `${steps.length} 项执行步骤`}
+                    </span>
+                    {activityToolsBar}
+                  </div>
+                )}
+
+                {plan.length > 0 && !activityOnlyFailed && (
+                  <div className="fg-panel-block fg-activity-plan-block">
+                    <div className="fg-activity-section-label">
+                      <span>执行计划</span>
+                      <span className="is-num">
+                        {plan.filter((p) => p.status === 'completed' || p.status === 'done').length}/{plan.length}
+                      </span>
+                    </div>
+                    <ul className="fg-plan-list">
+                      {plan.map((item, idx) => (
+                        <li key={item.subId || idx} className="fg-plan-item" data-status={item.status}>
+                          <ShellIcon
+                            name={
+                              item.status === 'completed' || item.status === 'done'
+                                ? 'check'
+                                : item.status === 'failed'
+                                  ? 'errorCircle'
+                                  : item.status === 'in_progress' || item.status === 'running'
+                                    ? 'spinner'
+                                    : item.status === 'cancelled' || item.status === 'interrupted'
+                                      ? 'stop'
+                                      : 'clock'
+                            }
+                          />
+                          <span>{item.title}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {steps.length > 0 && renderStepStream(steps)}
+
+                {plan.length === 0 && steps.length === 0 && (
+                  <p className="fg-empty">{running ? '正在执行研究任务…' : '本轮暂无执行轨迹'}</p>
+                )}
+              </>
+            );
+          })()}
         </section>
 
         {/* TAB 3: Files (Inputs + Workspace Artifacts) */}
@@ -2822,48 +4695,56 @@ export function FinGPTResearchPanel({
             </Button>
           </div>
 
-          <div className="fg-panel-block" data-files-group="inputs">
+          {effectiveInputs.length > 0 && (
+            <div className="fg-panel-block fg-files-inputs-block" data-files-group="inputs">
+              <div className="fg-panel-block-head">
+                <h4>输入资料</h4>
+                <span className="count is-num">{filteredInputs.length}</span>
+                {onOpenMaterialModal && (
+                  <Button size="sm" variant="ghost" onClick={onOpenMaterialModal}>
+                    <ShellIcon name="plus" />
+                    添加材料
+                  </Button>
+                )}
+              </div>
+              {filteredInputs.length === 0 ? (
+                <p className="fg-empty-inline">输入资料中无匹配文件</p>
+              ) : (
+                <ul className="fg-file-list">
+                  {filteredInputs.map((f) => (
+                    <WorkspaceFileRowItem
+                      key={f.path}
+                      file={f}
+                      isInput
+                      busyPath={busyPath}
+                      sessionId={sessionId}
+                      m2={m2}
+                      activeInTabs={activeFileTabPath === f.path}
+                      onToggleInclude={m2 ? handleToggleInput : undefined}
+                      onDeleteInput={m2 ? handleDeleteInput : undefined}
+                      onOpenTab={(file) => void openDrillInReader(file)}
+                      onFullscreenPreview={(file) => void openFullscreenPreview(file)}
+                    />
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          <section
+            className={`fg-workspace-files${effectiveInputs.length === 0 ? ' is-standalone' : ''}`}
+            aria-label="会话工作区文件"
+            data-files-group="artifacts"
+          >
             <div className="fg-panel-block-head">
-              <h4>输入资料</h4>
-              <span className="count is-num">{filteredInputs.length}</span>
-              {onOpenMaterialModal && (
+              <h4>工作区产出</h4>
+              <span className="count is-num">{filteredArtifacts.length + legacyFiles.length}</span>
+              {effectiveInputs.length === 0 && onOpenMaterialModal && (
                 <Button size="sm" variant="ghost" onClick={onOpenMaterialModal}>
                   <ShellIcon name="plus" />
                   添加材料
                 </Button>
               )}
-            </div>
-            {filteredInputs.length === 0 ? (
-              <p className="fg-empty-inline">
-                {trimmedFileQuery
-                  ? '输入资料中无匹配文件'
-                  : '暂未添加输入材料，可上传本地文件或引用知识库 / 报告库'}
-              </p>
-            ) : (
-              <ul className="fg-file-list">
-                {filteredInputs.map((f) => (
-                  <WorkspaceFileRowItem
-                    key={f.path}
-                    file={f}
-                    isInput
-                    busyPath={busyPath}
-                    sessionId={sessionId}
-                    m2={m2}
-                    activeInTabs={activeFileTabPath === f.path}
-                    onToggleInclude={m2 ? handleToggleInput : undefined}
-                    onDeleteInput={m2 ? handleDeleteInput : undefined}
-                    onOpenTab={(file) => void openDrillInReader(file)}
-                    onFullscreenPreview={(file) => void openFullscreenPreview(file)}
-                  />
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <section className="fg-workspace-files" aria-label="会话工作区文件" data-files-group="artifacts">
-            <div className="fg-panel-block-head">
-              <h4>工作区产出</h4>
-              <span className="count is-num">{filteredArtifacts.length + legacyFiles.length}</span>
             </div>
             {filteredArtifacts.length === 0 && legacyFiles.length === 0 ? (
               <p className="fg-empty-inline">
@@ -2901,7 +4782,7 @@ export function FinGPTResearchPanel({
           </section>
         </section>
 
-        {/* TAB 4: Dual Work Notes */}
+        {/* TAB 4: Dual Work Notes (UI_STANDARDS Scheme-A soft-well + zero duplicate thinking spam) */}
         <section
           role="tabpanel"
           aria-label="笔记"
@@ -2909,29 +4790,31 @@ export function FinGPTResearchPanel({
           hidden={activeTab !== 'notes'}
         >
           <div className="fg-panel-block fg-user-notes-block">
-            <div className="fg-panel-block-head">
+            <div className="fg-panel-block-head fg-notes-head-bar">
               <h4>我的研究笔记</h4>
-              <span className="fg-note-save-state" role="status">
-                {saveState === 'saving'
-                  ? '保存中…'
-                  : saveState === 'saved'
-                    ? '已自动保存'
-                    : saveState === 'error'
-                      ? '保存失败'
-                      : ''}
-              </span>
-            </div>
-
-            <div className="fg-note-toolbar">
-              <div className="fg-note-inject-row">
-                <ToggleSwitch
-                  label="作为本轮参考上下文"
-                  checked={injectToContext}
-                  disabled={!m2 || !sessionId}
-                  onChange={(e) => void handleToggleInject(e.target.checked)}
-                />
-              </div>
+              {saveState !== 'idle' && (
+                <span className="fg-note-save-state" role="status">
+                  {saveState === 'saving'
+                    ? '保存中…'
+                    : saveState === 'saved'
+                      ? '已自动保存'
+                      : '保存失败'}
+                </span>
+              )}
               <div className="fg-note-export-links">
+                {noteDraft.trim().length > 0 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="fg-note-export-btn"
+                    data-notes-preview-toggle="true"
+                    aria-pressed={notesPreviewMode}
+                    onClick={() => setNotesPreviewMode((v) => !v)}
+                  >
+                    <ShellIcon name={notesPreviewMode ? 'edit' : 'eye'} />
+                    {notesPreviewMode ? '编辑' : '预览'}
+                  </Button>
+                )}
                 {m3 && sessionId && (
                   <Button
                     size="sm"
@@ -2948,18 +4831,18 @@ export function FinGPTResearchPanel({
                   </Button>
                 )}
                 {mdExportHref ? (
-                  <a className="rwb-button" data-variant="ghost" data-size="sm" href={mdExportHref} download>
+                  <a className="rwb-button fg-note-export-btn" data-variant="ghost" data-size="sm" href={mdExportHref} download>
                     <ShellIcon name="download" />
                     .md
                   </a>
                 ) : (
-                  <Button size="sm" variant="ghost" onClick={exportLocalMarkdownNote}>
+                  <Button size="sm" variant="ghost" className="fg-note-export-btn" onClick={exportLocalMarkdownNote}>
                     <ShellIcon name="download" />
                     .md
                   </Button>
                 )}
                 {docxExportHref && (
-                  <a className="rwb-button" data-variant="ghost" data-size="sm" href={docxExportHref} download>
+                  <a className="rwb-button fg-note-export-btn" data-variant="ghost" data-size="sm" href={docxExportHref} download>
                     <ShellIcon name="download" />
                     .docx
                   </a>
@@ -2967,15 +4850,46 @@ export function FinGPTResearchPanel({
               </div>
             </div>
 
-            <textarea
-              className="fg-user-notes-editor"
-              aria-label="我的研究笔记 Markdown 编辑器"
-              placeholder="随时记录研究假设、关键数据或待核实清单（支持 Markdown，自动保存）…"
-              rows={8}
-              value={noteDraft}
-              onChange={(e) => handleNoteChange(e.target.value)}
-              onBlur={handleNoteBlur}
-            />
+            {notesPreviewMode && noteDraft.trim().length > 0 ? (
+              <div
+                className="fg-user-notes-preview fg-body"
+                data-notes-preview="true"
+                title="双击进入编辑"
+                onDoubleClick={() => setNotesPreviewMode(false)}
+              >
+                <SafeMarkdown
+                  content={noteDraft}
+                  resolveHref={(raw) => resolveFinGPTWorkspaceHref(raw, sessionId)}
+                  resolveImageSrc={(raw) => resolveFinGPTWorkspaceHref(raw, sessionId)}
+                />
+              </div>
+            ) : (
+              <textarea
+                ref={noteEditorRef}
+                className="fg-user-notes-editor"
+                aria-label="我的研究笔记 Markdown 编辑器"
+                placeholder="记录研究假设、关键数据或待核实清单（支持 Markdown，自动保存）…"
+                rows={7}
+                value={noteDraft}
+                onChange={(e) => handleNoteChange(e.target.value)}
+                onBlur={handleNoteBlur}
+              />
+            )}
+
+            <div className="fg-note-footer-bar">
+              <div className="fg-note-inject-row">
+                <ToggleSwitch
+                  label="作为本轮参考上下文"
+                  checked={injectToContext}
+                  disabled={!m2 || !sessionId}
+                  onChange={(e) => void handleToggleInject(e.target.checked)}
+                />
+              </div>
+              {noteDraft.trim().length > 0 && (
+                <span className="fg-note-char-count is-num">{noteDraft.trim().length} 字</span>
+              )}
+            </div>
+
             {noteError && (
               <small role="alert" className="fg-error">
                 {noteError}
@@ -3156,16 +5070,14 @@ export function FinGPTResearchPanel({
             </div>
           )}
 
-          <div className="fg-panel-block fg-ai-notes-block">
-            <div className="fg-panel-block-head">
-              <h4>AI 过程笔记</h4>
-              <span className="count is-num">{mergedAiNotes.length}</span>
-            </div>
-            {mergedAiNotes.length === 0 ? (
-              <p className="fg-empty-inline">暂无 AI 过程笔记，研究中的结构化拆解与笔记会显示在这里</p>
-            ) : (
+          {structuredAiNotes.length > 0 && (
+            <div className="fg-panel-block fg-ai-notes-block">
+              <div className="fg-panel-block-head">
+                <h4>AI 过程笔记</h4>
+                <span className="count is-num">{structuredAiNotes.length}</span>
+              </div>
               <div className="fg-ai-notes-list">
-                {mergedAiNotes.map((note) => (
+                {structuredAiNotes.map((note) => (
                   <AiNoteCard
                     key={note.id}
                     note={note}
@@ -3182,8 +5094,20 @@ export function FinGPTResearchPanel({
                   />
                 ))}
               </div>
-            )}
-          </div>
+            </div>
+          )}
+
+          {structuredAiNotes.length === 0 && rawThinkingNoteCount > 0 && (
+            <button
+              type="button"
+              className="fg-notes-activity-handoff"
+              data-notes-to-activity="true"
+              onClick={() => onTabChange('activity')}
+            >
+              <span>本轮 {rawThinkingNoteCount} 条推理思考已归入「活动」查看</span>
+              <ShellIcon name="chevronRight" />
+            </button>
+          )}
         </section>
       </div>
       )}
@@ -3195,12 +5119,12 @@ export function FinGPTResearchPanel({
         data-scroll-bottom-pill="research"
         data-visible={panelAway ? 'true' : 'false'}
         aria-label="滚动到底部"
+        data-tooltip="滚动到底部"
         aria-hidden={!panelAway}
         tabIndex={panelAway ? 0 : -1}
         onClick={handlePanelScrollToBottom}
       >
         <ShellIcon name="chevronDown" />
-        <span>滚动到底部</span>
       </Button>
 
       {/* Fullscreen File Preview Modal (GlassModal size="xl") */}
