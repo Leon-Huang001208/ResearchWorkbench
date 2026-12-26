@@ -908,3 +908,218 @@ async def test_r33_3_team_approval_continuity_production_wiring(tmp_path, monkey
     assert retried["retried_target_ids"] == ["t-fail"]
     assert retried["execution"]["principal"] == "alice"
     assert retried["execution"]["status"] == "registered"
+
+
+def test_r4_missing_wind_workbook_blocker_drag_drop_resume_and_default_off_auto_draft(
+    phase3_app, monkeypatch: pytest.MonkeyPatch
+):
+    """Phase R-4: missing Wind .xlsx blocker, drag-drop resume readiness & default-OFF scheduled auto-draft."""
+    client = phase3_app.client
+    monkeypatch.setattr(sys, "platform", "darwin")
+    run_id = _create_run_with_docx(phase3_app, ["核心结论", "本周等待 Wind 底稿补传。"])
+
+    with phase3_app.manager.catalog._exclusive():
+        row = phase3_app.manager.catalog.data["runs"][run_id]
+        wf_id = row["workflow_id"]
+        wf = phase3_app.manager.catalog.data["workflows"][wf_id]
+        wf["draft_manifest"] = {
+            "name": "华安ETF周报",
+            "workbook_policies": [
+                {
+                    "workbook": "workbooks/周报数据.xlsx",
+                    "providers": [{"provider": "wind_excel", "required": True}],
+                }
+            ],
+        }
+        wf["schedule"] = {"kind": "manual", "enabled": False, "dispatch_mode": "mcp_pull"}
+        phase3_app.manager.catalog._save()
+
+    st_blocked = client.get(f"/api/research/report-runs/{run_id}/refresh-status")
+    assert st_blocked.status_code == 200, st_blocked.text
+    d1 = st_blocked.json()
+
+    blocker = d1["workbook_blocker"]
+    assert blocker["blocked"] is True
+    assert blocker["reason_code"] == "missing_wind_workbook"
+    assert blocker["expected_workbooks"] == ["周报数据.xlsx"]
+    assert blocker["missing_workbooks"] == ["周报数据.xlsx"]
+    assert blocker["can_drag_drop_resume"] is True
+    assert blocker["resume_ready"] is False
+    assert blocker["host_wind_available"] is False
+
+    # Stage progress marks data stage blocked
+    stage_map = {s["id"]: s["status"] for s in d1["stage_progress"]["stages"]}
+    assert stage_map["data"] == "blocked"
+    assert d1["stage_progress"]["current_stage"] == "data"
+
+    # Scheduled auto-draft strictly defaults OFF with mandatory human gates
+    auto_draft = d1["scheduled_auto_draft"]
+    assert auto_draft["enabled"] is False
+    assert auto_draft["default_enabled"] is False
+    assert auto_draft["opt_in_required"] is True
+    assert auto_draft["mode"] == "manual_one_click"
+    assert auto_draft["human_confirm_required_for_finalize"] is True
+    assert auto_draft["human_confirm_required_for_delivery"] is True
+
+    # Drag-drop upload of the missing Wind .xlsx workbook clears blocker and makes resume ready
+    out_dir = phase3_app.manager.catalog.run_path(run_id) / "outputs"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "周报数据.xlsx").write_bytes(b"PK\x03\x04dummy-xlsx")
+
+    xl_resume = client.post(
+        f"/api/research/report-runs/{run_id}/refresh-data",
+        headers=USER_ACTION,
+        json={"route": "excel_upload", "workbook": "周报数据.xlsx"},
+    )
+    assert xl_resume.status_code == 200, xl_resume.text
+    res_data = xl_resume.json()
+    assert res_data["smart_update_ready"] is True
+    assert res_data["resume_ready"] is True
+    assert res_data["missing_workbooks"] == []
+    assert res_data["workbook_blocker"]["blocked"] is False
+
+    # Explicit opt-in enables scheduled auto-draft while keeping human confirm gates mandatory
+    with phase3_app.manager.catalog._exclusive():
+        phase3_app.manager.catalog.data["workflows"][wf_id]["schedule"] = {
+            "kind": "weekly",
+            "enabled": True,
+            "dispatch_mode": "mcp_pull",
+        }
+        phase3_app.manager.catalog._save()
+
+    st_optin = client.get(f"/api/research/report-runs/{run_id}/refresh-status")
+    assert st_optin.status_code == 200
+    d2 = st_optin.json()
+    assert d2["workbook_blocker"]["blocked"] is False
+    assert d2["workbook_blocker"]["resume_ready"] is True
+    assert d2["scheduled_auto_draft"]["enabled"] is True
+    assert d2["scheduled_auto_draft"]["mode"] == "scheduled_auto_draft"
+    assert d2["scheduled_auto_draft"]["human_confirm_required_for_finalize"] is True
+    assert d2["scheduled_auto_draft"]["human_confirm_required_for_delivery"] is True
+
+
+def test_r4_finalize_delivery_preflight_human_gate_and_finalized_immutability(phase3_app):
+    """Phase R-4: dry_run preflight compliance blockers, default-unchecked channels, strict human gate & immutability."""
+    client = phase3_app.client
+    app = phase3_app.app
+
+    feishu_ch = phase3_app.delivery_channels.put(
+        DeliveryChannelPut(
+            name="周报飞书频道",
+            kind="feishu",
+            endpoint="https://open.feishu.cn/open-apis/bot/v2/hook/r4-secret-token",
+            enabled=True,
+        )
+    )
+
+    # Configured channels report checked_by_default = False
+    ch_list = client.get("/api/research/report-runs/delivery-channels").json()["items"]
+    assert len(ch_list) == 1
+    assert ch_list[0]["checked_by_default"] is False
+
+    # Draft with unresolved {{placeholder}} and forbidden compliance term
+    run_id = _create_run_with_docx(
+        phase3_app,
+        [
+            "核心观点：本产品保本稳赚，详情见 {{etf_summary}}。",
+            "风险提示：请核对最新口径。",
+        ],
+    )
+
+    sent_events: list[tuple[str, dict]] = []
+
+    async def _fake_transport(channel: dict, event: dict) -> None:
+        sent_events.append((channel["id"], event))
+
+    app.state.report_delivery_transport = _fake_transport
+
+    # Preflight-only dry_run preview surfaces unresolved placeholder & compliance term blockers
+    pf = client.post(
+        f"/api/research/report-runs/{run_id}/deliveries/preview",
+        json={"preflight_only": True, "principal_id": "owner_a", "dry_run": True},
+    )
+    assert pf.status_code == 200, pf.text
+    pf_data = pf.json()
+    assert pf_data["dry_run"] is True
+    assert pf_data["default_outbound_checked"] is False
+    assert pf_data["human_confirm_gate"]["auto_send_allowed"] is False
+    assert pf_data["human_confirm_gate"]["default_outbound_checked"] is False
+
+    comp = pf_data["finalize_preflight"]["compliance_summary"]
+    assert comp["passed"] is False
+    assert comp["unresolved_placeholders_count"] == 1
+    assert comp["forbidden_terms_count"] >= 1
+    assert comp["blocker_count"] >= 2
+    blocker_codes = {b["code"] for b in comp["blockers"]}
+    assert "unresolved_placeholder" in blocker_codes
+    assert "forbidden_compliance_term" in blocker_codes
+    assert pf_data["finalize_preflight"]["outbound_channels"][0]["checked_by_default"] is False
+    assert sent_events == []
+
+    # Silent auto_dispatch or human_confirmed=False MUST be rejected with zero sends
+    outbound_target = {
+        "id": "tgt_feishu_r4",
+        "label": "飞书摘要",
+        "recipient": "投研群",
+        "channel": "feishu",
+        "channel_id": feishu_ch["id"],
+        "content_profile": "executive_summary",
+    }
+    auto_resp = client.post(
+        f"/api/research/report-runs/{run_id}/deliveries/execute",
+        json={
+            "targets": [outbound_target],
+            "principal_id": "owner_a",
+            "dry_run": False,
+            "auto_dispatch": True,
+        },
+    )
+    assert auto_resp.status_code == 403
+    assert auto_resp.json()["error"]["code"] == "delivery_human_confirm_required"
+    assert sent_events == []
+
+    unconfirmed_resp = client.post(
+        f"/api/research/report-runs/{run_id}/deliveries/execute",
+        json={
+            "targets": [outbound_target],
+            "principal_id": "owner_a",
+            "dry_run": False,
+            "human_confirmed": False,
+        },
+    )
+    assert unconfirmed_resp.status_code == 409
+    assert unconfirmed_resp.json()["error"]["code"] == "delivery_human_confirm_required"
+    assert sent_events == []
+
+    # Clean document passes compliance preflight; finalizing locks in-place overwrite & reports derive-only policy
+    clean_docx = _make_docx_bytes(
+        ["核心观点：本周宽基 ETF 资金流向稳健。", "风险提示：市场存在波动。"]
+    )
+    with phase3_app.manager.catalog._exclusive():
+        row = phase3_app.manager.catalog.data["runs"][run_id]
+        editor._save(phase3_app.manager, row, "report.docx", clean_docx, "web")
+        row["finalization_status"] = "finalized"
+        phase3_app.manager.catalog._save()
+
+    pf_clean = client.post(
+        f"/api/research/report-runs/{run_id}/deliveries/preview",
+        json={"preflight_only": True, "principal_id": "owner_a", "dry_run": True},
+    )
+    assert pf_clean.status_code == 200
+    clean_pf = pf_clean.json()["finalize_preflight"]
+    assert clean_pf["compliance_summary"]["passed"] is True
+    assert clean_pf["compliance_summary"]["unresolved_placeholders_count"] == 0
+    assert clean_pf["compliance_summary"]["forbidden_terms_count"] == 0
+    assert clean_pf["finalization_immutability"]["is_finalized"] is True
+    assert clean_pf["finalization_immutability"]["in_place_overwrite_forbidden"] is True
+    assert clean_pf["finalization_immutability"]["correction_policy"] == "derive_new_revision_only"
+    assert clean_pf["finalization_immutability"]["pending_correction_notice_auto_sent"] is False
+
+    # Finalized run cannot be overwritten in-place by periodic refresh
+    overwrite_resp = client.post(
+        f"/api/research/report-runs/{run_id}/refresh-data",
+        headers=USER_ACTION,
+        json={"route": "datahub_pit"},
+    )
+    assert overwrite_resp.status_code == 409
+    assert overwrite_resp.json()["error"]["code"] == "run_already_finalized"

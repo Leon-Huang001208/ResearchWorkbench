@@ -26,6 +26,7 @@ import {
   WEEKDAYS,
   copyText,
 } from './report-workspace-helpers';
+import '../styles/report-r4-flow.css';
 
 export function McpGuideModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const mcpTools = [
@@ -242,7 +243,7 @@ export function ReportSeriesSettingsDrawer({
   >('orchestration');
 
   const [kind, setKind] = useState<'manual' | 'once' | 'daily' | 'weekly' | 'monthly'>(
-    detail.schedule.kind,
+    detail.schedule.kind || 'manual',
   );
   const [dispatchMode, setDispatchMode] = useState<'mcp_pull' | 'webhook'>(
     detail.schedule.dispatchMode === 'webhook' ? 'webhook' : 'mcp_pull',
@@ -253,7 +254,10 @@ export function ReportSeriesSettingsDrawer({
   const [dayOfMonth, setDayOfMonth] = useState(detail.schedule.dayOfMonth ?? 1);
   const [hour, setHour] = useState(detail.schedule.hour);
   const [minute, setMinute] = useState(detail.schedule.minute);
-  const [enabled, setEnabled] = useState(detail.schedule.enabled);
+  // Spec 1.4: scheduled auto-draft strictly defaults OFF unless explicitly opted in.
+  const [enabled, setEnabled] = useState(
+    Boolean(detail.schedule.enabled && detail.schedule.kind !== 'manual'),
+  );
 
   const [description, setDescription] = useState(detail.description || '');
   const [instituteGroup, setInstituteGroup] = useState(detail.instituteGroup || '');
@@ -287,7 +291,7 @@ export function ReportSeriesSettingsDrawer({
     setDayOfMonth(detail.schedule.dayOfMonth ?? 1);
     setHour(detail.schedule.hour);
     setMinute(detail.schedule.minute);
-    setEnabled(detail.schedule.enabled);
+    setEnabled(Boolean(detail.schedule.enabled && detail.schedule.kind !== 'manual'));
 
     setDescription(detail.description || '');
     setInstituteGroup(detail.instituteGroup || '');
@@ -433,11 +437,11 @@ export function ReportSeriesSettingsDrawer({
         <section className="rwb-rep-pane">
           <header className="rwb-rep-pane-head">
             <div>
-              <h3>定时调度与外部接入</h3>
+              <h3>定时自动出草稿与外部接入</h3>
               <span className="rwb-muted-sm">
-                {detail.schedule.enabled
-                  ? `${detail.schedule.kind} · ${detail.schedule.dispatchMode === 'webhook' ? 'Webhook' : 'MCP 拉取'}${detail.schedule.nextRunAtLabel ? ` · 下次 ${detail.schedule.nextRunAtLabel}` : ''}`
-                  : '当前仅手动派发'}
+                {detail.schedule.enabled && detail.schedule.kind !== 'manual'
+                  ? `已按需开启 · ${detail.schedule.kind} · ${detail.schedule.dispatchMode === 'webhook' ? 'Webhook' : 'MCP 拉取'}${detail.schedule.nextRunAtLabel ? ` · 下次 ${detail.schedule.nextRunAtLabel}` : ''}`
+                  : '默认关闭（仅手动点击「生成新一期」，杜绝后台静默消耗 token）'}
               </span>
             </div>
             <Button
@@ -455,31 +459,65 @@ export function ReportSeriesSettingsDrawer({
             data-report-schedule-form={detail.id}
             onSubmit={(e) => {
               e.preventDefault();
+              const effectiveEnabled = Boolean(enabled && kind !== 'manual');
               onSaveSchedule?.(detail.id, {
-                kind,
-                onceAt: kind === 'once' ? onceAt : undefined,
-                weekday: kind === 'weekly' ? weekday : undefined,
-                dayOfMonth: kind === 'monthly' ? dayOfMonth : undefined,
-                hour: ['daily', 'weekly', 'monthly'].includes(kind) ? hour : undefined,
-                minute: ['daily', 'weekly', 'monthly'].includes(kind) ? minute : undefined,
+                kind: effectiveEnabled ? kind : 'manual',
+                onceAt: effectiveEnabled && kind === 'once' ? onceAt : undefined,
+                weekday: effectiveEnabled && kind === 'weekly' ? weekday : undefined,
+                dayOfMonth: effectiveEnabled && kind === 'monthly' ? dayOfMonth : undefined,
+                hour:
+                  effectiveEnabled && ['daily', 'weekly', 'monthly'].includes(kind)
+                    ? hour
+                    : undefined,
+                minute:
+                  effectiveEnabled && ['daily', 'weekly', 'monthly'].includes(kind)
+                    ? minute
+                    : undefined,
                 timezone: 'Asia/Shanghai',
-                enabled: kind !== 'manual' && enabled,
+                enabled: effectiveEnabled,
                 dispatchMode,
                 webhookUrl: dispatchMode === 'webhook' ? webhookUrl.trim() : undefined,
               });
             }}
           >
+            <div className="rwb-r4-autodraft-box" data-r4-scheduled-autodraft-box="">
+              <ToggleSwitch
+                label="按需开启定时自动出草稿（默认关闭）"
+                checked={enabled}
+                data-scheduled-auto-draft-toggle=""
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setEnabled(next);
+                  if (next && kind === 'manual') {
+                    setKind('weekly');
+                  } else if (!next) {
+                    setKind('manual');
+                  }
+                }}
+              />
+              <p className="rwb-r4-autodraft-note">
+                开启后仅按日程自动拉取 DataHub/底稿并生成待审草稿与提醒；最终定稿与外部渠道推送永远须经人工显式确认，严禁无人值守自动外发。
+              </p>
+            </div>
+
             <div className="rwb-report-form-grid">
               <label className="rwb-field">
                 <span>周期</span>
                 <Select
                   name="kind"
                   value={kind}
-                  onChange={(e) =>
-                    setKind(e.target.value as 'manual' | 'once' | 'daily' | 'weekly' | 'monthly')
-                  }
+                  onChange={(e) => {
+                    const nextKind = e.target.value as
+                      | 'manual'
+                      | 'once'
+                      | 'daily'
+                      | 'weekly'
+                      | 'monthly';
+                    setKind(nextKind);
+                    if (nextKind === 'manual') setEnabled(false);
+                  }}
                 >
-                  <option value="manual">仅手动</option>
+                  <option value="manual">仅手动（默认）</option>
                   <option value="daily">每日</option>
                   <option value="weekly">每周</option>
                   <option value="monthly">每月</option>
@@ -580,14 +618,6 @@ export function ReportSeriesSettingsDrawer({
                   onChange={(e) => setWebhookUrl(e.target.value)}
                 />
               </label>
-            ) : null}
-
-            {kind !== 'manual' ? (
-              <ToggleSwitch
-                label="启用定时日程（到期后通过 MCP 暴露或 Webhook 推单，RWB 不在本地执行）"
-                checked={enabled}
-                onChange={(e) => setEnabled(e.target.checked)}
-              />
             ) : null}
 
             <div className="rwb-action-row">
@@ -930,10 +960,10 @@ export function ReportSeriesSettingsDrawer({
         open={open}
         drawer
         size="lg"
-        title={`规范与高级策略 · ${detail.name}`}
+        title={`流程与治理 · ${detail.name}`}
         onClose={() => onClose?.()}
       >
-        {body}
+        <div data-r4-governance-drawer="">{body}</div>
       </GlassModal>
     );
   }
