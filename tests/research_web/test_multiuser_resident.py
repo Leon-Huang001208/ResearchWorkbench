@@ -749,3 +749,117 @@ def test_pit_read_reverifies_attached_primary_without_gateway_fallback(
         monkeypatch.setattr(LegacyBinding, "verify", unavailable)
         assert allocate()["isError"]
         assert not forwarded and not private.calls
+
+
+def test_resident_run_accepts_missing_source_after_v3_m1_dsh_removal(tmp_path, monkeypatch):
+    import uvicorn
+
+    from app.research_web.multiuser import __main__ as cli
+    from app.research_web.multiuser import (
+        gateway,
+        resident,
+        resident_binding,
+        resident_boot,
+        runtime,
+    )
+
+    root = tmp_path / "server"
+    root.mkdir(mode=0o700)
+    config = {
+        "version": 1,
+        "revision": "a" * 40,
+        "project": str(cli.PROJECT),
+        "port": 8089,
+        "node": "/synthetic/node",
+        "origin": "http://localhost",
+        "binding": {},
+    }
+    path = root / "resident.json"
+    path.write_text(json.dumps(config))
+    path.chmod(0o600)
+    legacy = tmp_path / "legacy/resident"
+    legacy.mkdir(parents=True)
+    original = legacy / "config.json"
+    original.write_text(json.dumps({"node": config["node"]}))
+    original.chmod(0o600)
+
+    captured_configs = []
+
+    class Pool:
+        def __init__(self, cfg, *args, **kwargs):
+            captured_configs.append(cfg)
+
+        async def close(self):
+            return None
+
+    monkeypatch.setattr(resident.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(resident, "verify_local_checkout", lambda *args: None)
+    monkeypatch.setattr(runtime, "RuntimePool", Pool)
+    monkeypatch.setattr(
+        resident_binding.LegacyBinding, "from_config", lambda _: SimpleNamespace(home=legacy.parent)
+    )
+    monkeypatch.setattr(resident_boot, "boot_identity", lambda: "synthetic-boot")
+    monkeypatch.setattr(resident_binding, "AttachedPool", lambda accounts, pool, *args: pool)
+    monkeypatch.setattr(gateway, "create_gateway", lambda *args, **kwargs: object())
+    monkeypatch.setattr(uvicorn, "run", lambda *args, **kwargs: None)
+
+    assert resident.run(root) == 0
+    assert len(captured_configs) == 1
+    assert captured_configs[0].source is None
+
+
+def test_legacy_binding_verify_supports_v3_m1_single_process_external_harness(
+    tmp_path, monkeypatch
+):
+    from app.research_web.multiuser import resident_binding
+
+    home = tmp_path / "legacy"
+    project = tmp_path / "project"
+    data = home / "research-web"
+    for directory in (home, project, data):
+        directory.mkdir(mode=0o700)
+    rev = "a" * 40
+    binding = LegacyBinding(
+        str(uuid4()),
+        home,
+        rev,
+        8088,
+        3081,
+        project,
+        (project.stat().st_dev, project.stat().st_ino),
+        (data.stat().st_dev, data.stat().st_ino),
+    )
+
+    single_web_manager = SimpleNamespace(
+        status=lambda: {"services": {"web": {"ready": True, "running": True}}}
+    )
+    monkeypatch.setattr(LegacyBinding, "_verified_manager", lambda _: single_web_manager)
+
+    def get_external_harness(port, path):
+        assert port == 8088
+        if path == "/api/research/resident":
+            return {"enabled": True, "revision": rev, "active": False}
+        return {
+            "execution_mode": "external_harness",
+            "execution_engine": "external_harness",
+            "connected": True,
+            "health_check_passed": True,
+            "owned_runtime": False,
+        }
+
+    monkeypatch.setattr(resident_binding, "get_json", get_external_harness)
+    state = binding.verify()
+    assert state["revision"] == rev
+
+    def get_unowned_legacy(port, path):
+        if path == "/api/research/resident":
+            return {"enabled": True, "revision": rev, "active": False}
+        return {
+            "connected": True,
+            "health_check_passed": True,
+            "owned_runtime": False,
+        }
+
+    monkeypatch.setattr(resident_binding, "get_json", get_unowned_legacy)
+    with pytest.raises(RuntimeErrorSafe, match="legacy_instance_unverified"):
+        binding.verify()
