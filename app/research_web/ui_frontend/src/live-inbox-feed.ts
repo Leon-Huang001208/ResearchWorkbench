@@ -117,6 +117,16 @@ const FEED_CACHE_TTL_MS = 15_000;
 
 export const LIVE_FEED_REFRESH_EVENT = 'rwb-live-feed-refresh';
 
+export function isLiveHttpRuntime(): boolean {
+  try {
+    if (typeof window === 'undefined' || typeof fetch !== 'function') return false;
+    const proto = String(window.location?.protocol || '');
+    return proto === 'http:' || proto === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 function toIsoTimestamp(value: number | string | null | undefined, fallbackIso: string): string {
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
     const ms = value > 1e12 ? value : value * 1000;

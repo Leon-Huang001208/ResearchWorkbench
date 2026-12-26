@@ -12,6 +12,7 @@ import { Badge, Button, RefreshButton, StateView, StatusBanner } from './compone
 import { ShellIcon } from './icons';
 import {
   fetchLiveWorkspaceFeed,
+  isLiveHttpRuntime,
   readPersistedInboxState,
   type LiveWorkspaceFeedSnapshot,
 } from './live-inbox-feed';
@@ -132,11 +133,20 @@ export function TodayWorkspace({
     actionItems !== undefined ||
     dataImpacts !== undefined ||
     pendingApprovals !== undefined ||
-    inboxEvents !== undefined;
+    inboxEvents !== undefined ||
+    !isLiveHttpRuntime();
   const [liveFeed, setLiveFeed] = useState<LiveWorkspaceFeedSnapshot | null>(null);
   const [loading, setLoading] = useState(!isControlled);
   const [refreshing, setRefreshing] = useState(false);
   const loadedOnceRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const loadLiveFeed = async (force = false, signal?: AbortSignal) => {
     if (isControlled) return;
@@ -144,11 +154,11 @@ export function TodayWorkspace({
     else setRefreshing(true);
     try {
       const snap = await fetchLiveWorkspaceFeed({ force, signal });
-      if (signal?.aborted) return;
+      if (signal?.aborted || !mountedRef.current) return;
       loadedOnceRef.current = true;
       setLiveFeed(snap);
     } finally {
-      if (!signal?.aborted) {
+      if (!signal?.aborted && mountedRef.current) {
         setLoading(false);
         setRefreshing(false);
       }

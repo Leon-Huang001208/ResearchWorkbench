@@ -9,7 +9,7 @@ macOS 前端收口与真实数据接入（分支 `fix/remove-rail-settings`，�
 - **`app/research_web/ui_frontend/src/live-inbox-feed.ts`、`GlobalInboxDrawer.tsx`、`OverlaysHost.tsx`、`p2-ia-nav-prefs.css`**：
   - 将「全局待办与提醒」统一更名为「通知」，按 `UI_STANDARDS.md` 重构抽屉为 `24rem` 全高三段式极简布局，底栏仅保留「通知设置（`#/settings/channels`）」（移除重复的「今日总览」入口）；
   - 新增 `live-inbox-feed.ts` 并行安全聚合 5 路现有只读后端接口（`/api/research/report-workflows`、`/api/research/data/catalog`、`/api/research/fingpt-harness/sessions?limit=12`、`/api/research/datahub/onboarding/tasks?limit=20`、`/api/research/asset-notifications`），为顶栏 🔔 角标与「通知」抽屉提供真实待办、待审批、数据源异常与历史完成记录，并持久化本地已读/完成状态与静默刷新。
-- **`app/research_web/ui_frontend/src/SettingsWorkbench.tsx`、`device-prefs.ts` 与 `app/research_web/ui/app.mjs`**：将「设置 / 通用 -> 默认首页」选项同步为当前全部 10 个左侧主导航一级模块（兼容旧值 `#/today`、`#/assets`、`#/simulation/etf`、`#/fingpt`），同步账户启动偏好并在 `app.mjs` 空 hash 启动落地。
+- **`app/research_web/ui_frontend/src/SettingsWorkbench.tsx`、`device-prefs.ts` 与 `entry.tsx`**：将「设置 / 通用 -> 默认首页」选项同步为当前全部 10 个左侧主导航一级模块（兼容旧值 `#/today`、`#/assets`、`#/simulation/etf`、`#/fingpt`），同步账户启动偏好并在 `entry.tsx` 壳层启动空 hash 时自动落地（`app.mjs` 保持零改动）。
 - **`app/research_web/ui_frontend/src/datahub-center/DataHubCenterWorkspace.tsx`、`DataHubTriageBanner.tsx`、`model.ts` 与 `datahub-center.css`**：按方案一极简收口 `设置 / 数据源` 首屏——移除冗余大标题块与顶部多行权限横幅（权限边界收至页脚单行并保留 `data-datahub-nl-permission-disclosure`）、将「数据源」调至第 1 顺位并将 8 个模块精简为短标签一行舒展排布、将四级异常分诊默认折叠为单行摘要条（点击任一分诊筛选或展开即时显示明细），同时在 `buildImpactSummary` 与 `classifyQualityIssues` 中跳过已停用（`disabled`）数据源，消除停用源误报阻断。
 - **`tests/javascript/research_web_p2_ia_nav.test.mjs`**：补充导航收口、「通知」命名、隐藏重复「今日总览」前台入口、10 模块默认首页与 `buildLiveWorkspaceFeed` 真实聚合投影测试。
 

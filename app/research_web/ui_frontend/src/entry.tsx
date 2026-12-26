@@ -469,10 +469,35 @@ function ShellBootstrap({ marker = SHELL_HEALTH_MARKER, children }: ResearchShel
   );
 }
 
+let appliedStartupDefaultHome = false;
+
+function applyStartupDefaultHome(): void {
+  if (appliedStartupDefaultHome || typeof window === 'undefined') return;
+  appliedStartupDefaultHome = true;
+  try {
+    const loc = window.location;
+    if (!loc || String(loc.hash || '').replace(/^#\/?/, '').trim()) return;
+    const rawHome = String(window.localStorage?.getItem('rwb_default_home') || '').trim();
+    const legacyMap: Record<string, string> = {
+      '#/today': '#/market',
+      '#/assets': '#/assets/search',
+      '#/simulation/etf': '#/simulation/macro',
+      '#/fingpt': '#/fingpt?view=ask',
+    };
+    const target = legacyMap[rawHome] || rawHome;
+    if (/^#\/[a-z0-9][a-z0-9_/-]*(?:\?[^\s#]*)?$/i.test(target) && target !== '#/market') {
+      loc.hash = target;
+    }
+  } catch {
+    /* ignore storage errors in restricted environments */
+  }
+}
+
 export function mountResearchShell(
   element: HTMLElement,
   initialProps: ResearchShellProps = {},
 ): ResearchShellHandle {
+  applyStartupDefaultHome();
   const root: Root = createRoot(element);
   let currentProps = initialProps;
   const paint = (nextProps: ResearchShellProps = currentProps) => {

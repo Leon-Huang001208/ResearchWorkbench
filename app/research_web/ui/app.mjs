@@ -4594,15 +4594,6 @@ if ((!rawInitialHash || rawInitialHash === '#' || rawInitialHash === '#/') && ty
     }
   } catch {}
 }
-if (!String(location.hash || '').replace(/^#\/?/, '').trim()) {
-  try {
-    const rawHome = String(localStorage.getItem('rwb_default_home') || '').trim();
-    const home = { '#/today': '#/market', '#/assets': '#/assets/search', '#/simulation/etf': '#/simulation/macro', '#/fingpt': '#/fingpt?view=ask' }[rawHome] || rawHome;
-    if (/^#\/[a-z0-9][a-z0-9_/-]*(?:\?[^\s#]*)?$/i.test(home) && home !== '#/market') {
-      history?.replaceState?.(history.state || null, '', home);
-    }
-  } catch {}
-}
 const researchEntry = ['fingpt', 'qa', 'specialist'].includes(parseRoute(location.hash).page);
 if (researchEntry) await loadCatalog(['runtime']);
 await showRoute();
