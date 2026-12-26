@@ -447,6 +447,7 @@ function FinGPTAutocompleteList({
                 })}
               </div>
             )}
+            <div className="fg-ac-scroll-list">
             {mentions.map((item, idx) => {
               const active = idx === activeIndex;
               return (
@@ -484,6 +485,7 @@ function FinGPTAutocompleteList({
                 </button>
               );
             })}
+            </div>
           </>
         )
       ) : mode === 'skill' ? (
