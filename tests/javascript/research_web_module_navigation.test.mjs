@@ -182,3 +182,15 @@ test('delivery requires permission and opens the precise production run', async 
   assert.deepEqual(destinations, [`#/reports/weekly-1?tab=production&run=${source.id}`]);
   assert.equal(parseRoute(destinations[0]).reportRunId, source.id);
 });
+
+test('reports secondary navigation removes legacy 4-item submenu and silently maps legacy hashes', () => {
+  const items = secondaryEntries(parseRoute('#/reports'));
+  assert.deepEqual(
+    items.map(item => [item.id, item.label, item.href, item.active]),
+    [['reports', '报告', '#/reports', true]],
+  );
+  assert.equal(legacyRouteTarget('#/reports/library'), '#/reports?view=library');
+  assert.equal(legacyRouteTarget('#/reports/templates'), '#/reports?view=templates');
+  assert.equal(legacyRouteTarget('#/reports/workflows'), '#/reports?view=workflows');
+  assert.equal(legacyRouteTarget('#/reports/desk'), '#/reports');
+});

@@ -17627,13 +17627,16 @@ Classes:
   - methods: public
 - `AccountStore`
   - One server's private account database; never stores research transcripts.
-  - methods: __init__, _identity, _failed, _prepare_root, _validate_paths, _connection, _rollback, _now, _find, create_user, set_email, list_users, get_user, _governance_from_row, get_user_governance, list_governance_map, update_user_governance, touch_last_active, delete_user, _revoke_oauth, set_enabled, reset_password, change_password, active_session_count, active_session_counts, revoke_all_sessions, revoke_other_sessions, touch_session, list_sessions, revoke_session, clear_login_failures, _bucket, _token_hash, _verify, login, authenticate, logout
+  - methods: __init__, _verify_integrity, _check_schema_ready, _migrate_and_verify, health_check, _identity, _failed, _prepare_root, _validate_paths, _open_single_connection, _open_connection, _commit_connection, _connection, _run_read, _close_ignoring_errors, _rollback, _now, _find, create_user, set_email, list_users, get_user, _governance_from_row, get_user_governance, list_governance_map, update_user_governance, touch_last_active, delete_user, _revoke_oauth, set_enabled, reset_password, change_password, active_session_count, active_session_counts, revoke_all_sessions, revoke_other_sessions, touch_session, list_sessions, revoke_session, clear_login_failures, _bucket, _token_hash, _verify, login, authenticate, logout
 
 Functions:
 - `parse_user_agent_device`
   - Derive a safe, non-sensitive display label and device type from User-Agent.
 - `_clean_device_label`
 - `_clean_device_type`
+- `_is_transient_lock_error`
+  - Return True only for transient SQLite busy/locked contention errors.
+- `_lock_retry_delay`
 - `_username`
 - `_email`
 - `_password`

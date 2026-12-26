@@ -19,15 +19,16 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, NoReturn, TypeVar
 from urllib.parse import quote
 
 from core.observability import get_logger
 
 log = get_logger(__name__)
+_T = TypeVar("_T")
 SESSION_TTL_SECONDS = 43200
 MAX_ACCOUNTS = 128
 DEFAULT_USER_QUOTA_BYTES = 524288000
@@ -35,6 +36,16 @@ MAX_SESSIONS_PER_USER = 16
 LOGIN_WINDOW_SECONDS = 900
 LOGIN_USERNAME_FAILURE_LIMIT = 5
 LOGIN_GLOBAL_FAILURE_LIMIT = 100
+SQLITE_BUSY_TIMEOUT_MS = 15000
+LOCK_RETRY_ATTEMPTS = 5
+LOCK_RETRY_BASE_DELAY_SECONDS = 0.02
+LOCK_RETRY_MAX_DELAY_SECONDS = 0.25
+_SQLITE_TRANSIENT_LOCK_CODES = frozenset({5, 6})  # SQLITE_BUSY, SQLITE_LOCKED
+_SQLITE_TRANSIENT_LOCK_MESSAGES = (
+    "database is locked",
+    "database table is locked",
+    "database schema is locked",
+)
 SCRYPT_N = 32768
 SCRYPT_R = 8
 SCRYPT_P = 1
@@ -134,6 +145,72 @@ CREATE TABLE IF NOT EXISTS login_failures (
 """
 
 
+_REQUIRED_TABLES = frozenset({"accounts", "sessions", "login_failures"})
+_REQUIRED_INDEXES = frozenset({"sessions_user", "accounts_email", "sessions_session_id"})
+_ACCOUNT_MIGRATIONS = (
+    ("email", "ALTER TABLE accounts ADD COLUMN email TEXT"),
+    (
+        "last_active_at",
+        "ALTER TABLE accounts ADD COLUMN last_active_at REAL DEFAULT NULL",
+    ),
+    (
+        "quota_bytes",
+        f"ALTER TABLE accounts ADD COLUMN quota_bytes INTEGER DEFAULT {DEFAULT_USER_QUOTA_BYTES}",
+    ),
+    (
+        "allow_mcp_harness",
+        "ALTER TABLE accounts ADD COLUMN allow_mcp_harness INTEGER DEFAULT 1",
+    ),
+    (
+        "allow_custom_models",
+        "ALTER TABLE accounts ADD COLUMN allow_custom_models INTEGER DEFAULT 1",
+    ),
+    ("expires_at", "ALTER TABLE accounts ADD COLUMN expires_at REAL DEFAULT NULL"),
+    ("user_group", "ALTER TABLE accounts ADD COLUMN user_group TEXT DEFAULT NULL"),
+    (
+        "must_change_password",
+        "ALTER TABLE accounts ADD COLUMN must_change_password INTEGER DEFAULT 0",
+    ),
+)
+_SESSION_MIGRATIONS = (
+    ("session_id", "ALTER TABLE sessions ADD COLUMN session_id TEXT DEFAULT NULL"),
+    (
+        "device_label",
+        "ALTER TABLE sessions ADD COLUMN device_label TEXT DEFAULT NULL",
+    ),
+    (
+        "device_type",
+        "ALTER TABLE sessions ADD COLUMN device_type TEXT DEFAULT NULL",
+    ),
+    (
+        "last_seen_at",
+        "ALTER TABLE sessions ADD COLUMN last_seen_at REAL DEFAULT NULL",
+    ),
+)
+
+
+def _is_transient_lock_error(exc: BaseException | None) -> bool:
+    """Return True only for transient SQLite busy/locked contention errors."""
+    if not isinstance(exc, sqlite3.OperationalError):
+        return False
+    code = getattr(exc, "sqlite_errorcode", None)
+    if isinstance(code, int) and (code & 0xFF) in _SQLITE_TRANSIENT_LOCK_CODES:
+        return True
+    name = getattr(exc, "sqlite_errorname", None)
+    if isinstance(name, str) and name.startswith(("SQLITE_BUSY", "SQLITE_LOCKED")):
+        return True
+    text = str(exc).lower()
+    return any(marker in text for marker in _SQLITE_TRANSIENT_LOCK_MESSAGES)
+
+
+def _lock_retry_delay(attempt: int) -> float:
+    base = min(LOCK_RETRY_BASE_DELAY_SECONDS * (2**attempt), LOCK_RETRY_MAX_DELAY_SECONDS)
+    if base <= 0:
+        return 0.0
+    jitter = secrets.randbelow(16) / 1000.0
+    return base + jitter
+
+
 _UNSET = object()
 
 
@@ -224,9 +301,12 @@ class AccountStore:
         self.clock = clock
         self._root_identity: tuple[int, int] | None = None
         self._db_identity: tuple[int, int] | None = None
+        self._write_lock = threading.RLock()
         self._touch_lock = threading.Lock()
         self._last_active_touched: dict[str, float] = {}
+        self._last_active_in_flight: set[str] = set()
         self._session_last_touched: dict[str, float] = {}
+        self._session_touch_in_flight: set[str] = set()
         self._session_device_known: set[str] = set()
         try:
             self._prepare_root()
@@ -242,94 +322,123 @@ class AccountStore:
                 os.close(descriptor)
             self._validate_paths()
             self._db_identity = self._identity(self.path.lstat())
-            with self._connection() as db:
-                for statement in _SCHEMA.split(";"):
-                    if statement.strip():
-                        db.execute(statement)
-                columns = {row[1] for row in db.execute("PRAGMA table_info(accounts)").fetchall()}
-                migrations = (
-                    ("email", "ALTER TABLE accounts ADD COLUMN email TEXT"),
-                    (
-                        "last_active_at",
-                        "ALTER TABLE accounts ADD COLUMN last_active_at REAL DEFAULT NULL",
-                    ),
-                    (
-                        "quota_bytes",
-                        f"ALTER TABLE accounts ADD COLUMN quota_bytes INTEGER DEFAULT {DEFAULT_USER_QUOTA_BYTES}",
-                    ),
-                    (
-                        "allow_mcp_harness",
-                        "ALTER TABLE accounts ADD COLUMN allow_mcp_harness INTEGER DEFAULT 1",
-                    ),
-                    (
-                        "allow_custom_models",
-                        "ALTER TABLE accounts ADD COLUMN allow_custom_models INTEGER DEFAULT 1",
-                    ),
-                    ("expires_at", "ALTER TABLE accounts ADD COLUMN expires_at REAL DEFAULT NULL"),
-                    ("user_group", "ALTER TABLE accounts ADD COLUMN user_group TEXT DEFAULT NULL"),
-                    (
-                        "must_change_password",
-                        "ALTER TABLE accounts ADD COLUMN must_change_password INTEGER DEFAULT 0",
-                    ),
-                )
-                for column_name, ddl in migrations:
-                    if column_name not in columns:
-                        db.execute(ddl)
-                db.execute(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS accounts_email "
-                    "ON accounts(email) WHERE email IS NOT NULL"
-                )
-                session_columns = {
-                    row[1] for row in db.execute("PRAGMA table_info(sessions)").fetchall()
-                }
-                session_migrations = (
-                    ("session_id", "ALTER TABLE sessions ADD COLUMN session_id TEXT DEFAULT NULL"),
-                    (
-                        "device_label",
-                        "ALTER TABLE sessions ADD COLUMN device_label TEXT DEFAULT NULL",
-                    ),
-                    (
-                        "device_type",
-                        "ALTER TABLE sessions ADD COLUMN device_type TEXT DEFAULT NULL",
-                    ),
-                    (
-                        "last_seen_at",
-                        "ALTER TABLE sessions ADD COLUMN last_seen_at REAL DEFAULT NULL",
-                    ),
-                )
-                for column_name, ddl in session_migrations:
-                    if column_name not in session_columns:
-                        db.execute(ddl)
-                legacy_rows = db.execute(
-                    "SELECT token_hash, created_at FROM sessions WHERE session_id IS NULL"
-                ).fetchall()
-                for legacy in legacy_rows:
-                    db.execute(
-                        "UPDATE sessions SET session_id=?, last_seen_at=COALESCE(last_seen_at, ?) "
-                        "WHERE token_hash=?",
-                        (str(uuid.uuid4()), legacy["created_at"], legacy["token_hash"]),
-                    )
-                db.execute(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS sessions_session_id "
-                    "ON sessions(session_id) WHERE session_id IS NOT NULL"
-                )
-                if (
-                    db.execute("PRAGMA quick_check").fetchone()[0] != "ok"
-                    or db.execute("PRAGMA foreign_key_check").fetchone() is not None
-                ):
-                    raise AccountError("account_store_failed", 503)
+            if not self._run_read("init_check", self._check_schema_ready):
+                self._migrate_and_verify()
         except AccountError:
             raise
         except (OSError, sqlite3.Error, ValueError) as exc:
-            self._failed(exc)
+            self._failed(exc, operation="init")
+
+    @staticmethod
+    def _verify_integrity(db: sqlite3.Connection) -> None:
+        quick = db.execute("PRAGMA quick_check").fetchone()
+        if (
+            quick is None
+            or quick[0] != "ok"
+            or db.execute("PRAGMA foreign_key_check").fetchone() is not None
+        ):
+            raise AccountError("account_store_failed", 503)
+
+    @classmethod
+    def _check_schema_ready(cls, db: sqlite3.Connection) -> bool:
+        cls._verify_integrity(db)
+        tables = {
+            row[0]
+            for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        }
+        if not _REQUIRED_TABLES.issubset(tables):
+            return False
+        indexes = {
+            row[0]
+            for row in db.execute("SELECT name FROM sqlite_master WHERE type='index'").fetchall()
+        }
+        if not _REQUIRED_INDEXES.issubset(indexes):
+            return False
+        account_cols = {row[1] for row in db.execute("PRAGMA table_info(accounts)").fetchall()}
+        if any(col not in account_cols for col, _ in _ACCOUNT_MIGRATIONS):
+            return False
+        session_cols = {row[1] for row in db.execute("PRAGMA table_info(sessions)").fetchall()}
+        if any(col not in session_cols for col, _ in _SESSION_MIGRATIONS):
+            return False
+        legacy = db.execute("SELECT 1 FROM sessions WHERE session_id IS NULL LIMIT 1").fetchone()
+        return legacy is None
+
+    def _migrate_and_verify(self) -> None:
+        with self._connection(write=True, operation="init_migrate") as db:
+            for statement in _SCHEMA.split(";"):
+                if statement.strip():
+                    db.execute(statement)
+            columns = {row[1] for row in db.execute("PRAGMA table_info(accounts)").fetchall()}
+            for column_name, ddl in _ACCOUNT_MIGRATIONS:
+                if column_name not in columns:
+                    db.execute(ddl)
+            db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS accounts_email "
+                "ON accounts(email) WHERE email IS NOT NULL"
+            )
+            session_columns = {
+                row[1] for row in db.execute("PRAGMA table_info(sessions)").fetchall()
+            }
+            for column_name, ddl in _SESSION_MIGRATIONS:
+                if column_name not in session_columns:
+                    db.execute(ddl)
+            legacy_rows = db.execute(
+                "SELECT token_hash, created_at FROM sessions WHERE session_id IS NULL"
+            ).fetchall()
+            for legacy in legacy_rows:
+                db.execute(
+                    "UPDATE sessions SET session_id=?, last_seen_at=COALESCE(last_seen_at, ?) "
+                    "WHERE token_hash=?",
+                    (str(uuid.uuid4()), legacy["created_at"], legacy["token_hash"]),
+                )
+            db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS sessions_session_id "
+                "ON sessions(session_id) WHERE session_id IS NOT NULL"
+            )
+            self._verify_integrity(db)
+
+    def health_check(self) -> dict[str, Any]:
+        """Run a non-mutating integrity and readiness check without logging secrets."""
+
+        def _probe(db: sqlite3.Connection) -> dict[str, Any]:
+            self._verify_integrity(db)
+            mode_row = db.execute("PRAGMA journal_mode").fetchone()
+            count_row = db.execute("SELECT COUNT(*) FROM accounts").fetchone()
+            return {
+                "ok": True,
+                "journal_mode": str(mode_row[0]).lower() if mode_row else "unknown",
+                "accounts": int(count_row[0]) if count_row else 0,
+            }
+
+        return self._run_read("health_check", _probe)
 
     @staticmethod
     def _identity(info: os.stat_result) -> tuple[int, int]:
         return info.st_dev, info.st_ino
 
     @staticmethod
-    def _failed(exc: Exception) -> NoReturn:
-        log.error("multiuser_account_store_failed", error_type=type(exc).__name__)
+    def _failed(
+        exc: Exception,
+        *,
+        operation: str = "store",
+        attempts: int = 1,
+    ) -> NoReturn:
+        fields: dict[str, Any] = {
+            "error_type": type(exc).__name__,
+            "operation": operation,
+        }
+        code = getattr(exc, "sqlite_errorcode", None)
+        if isinstance(code, int):
+            fields["sqlite_errorcode"] = code
+        name = getattr(exc, "sqlite_errorname", None)
+        if isinstance(name, str):
+            fields["sqlite_errorname"] = name
+        err_no = getattr(exc, "errno", None)
+        if isinstance(err_no, int):
+            fields["errno"] = err_no
+        if attempts > 1:
+            fields["attempts"] = attempts
+        log.error("multiuser_account_store_failed", **fields)
         raise AccountError("account_store_failed", 503) from exc
 
     def _prepare_root(self) -> None:
@@ -341,7 +450,10 @@ class AccountStore:
             try:
                 info = path.lstat()
             except FileNotFoundError:
-                path.mkdir(mode=0o700)
+                try:
+                    path.mkdir(mode=0o700)
+                except FileExistsError:
+                    pass
                 info = path.lstat()
             if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
                 raise AccountError("account_store_unsafe", 503)
@@ -386,41 +498,185 @@ class AccountStore:
             ):
                 raise AccountError("account_store_unsafe", 503)
 
-    @contextmanager
-    def _connection(self) -> Iterator[sqlite3.Connection]:
-        db = None
+    def _open_single_connection(self, *, write: bool) -> sqlite3.Connection:
+        self._validate_paths()
+        busy_timeout_ms = max(0, int(SQLITE_BUSY_TIMEOUT_MS))
+        timeout_seconds = busy_timeout_ms / 1000.0
+        db = sqlite3.connect(
+            f"file:{quote(str(self.path))}?mode=rw",
+            uri=True,
+            timeout=timeout_seconds,
+            isolation_level=None,
+        )
         try:
-            self._validate_paths()
-            db = sqlite3.connect(f"file:{quote(str(self.path))}?mode=rw", uri=True, timeout=5)
             db.row_factory = sqlite3.Row
+            db.execute(f"PRAGMA busy_timeout={busy_timeout_ms}")
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("PRAGMA trusted_schema=OFF")
-            db.execute("PRAGMA secure_delete=ON")
-            db.execute("PRAGMA busy_timeout=5000")
+            if write:
+                db.execute("PRAGMA secure_delete=ON")
+            else:
+                db.execute("PRAGMA query_only=ON")
             self._validate_paths()
-            db.execute("BEGIN IMMEDIATE")
-            yield db
-            self._validate_paths()
-            db.commit()
-        except AccountError:
-            if db is not None:
-                self._rollback(db)
+            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            return db
+        except BaseException:
+            self._rollback(db)
+            self._close_ignoring_errors(db)
             raise
-        except (OSError, sqlite3.Error, ValueError, OverflowError) as exc:
-            if db is not None:
+
+    def _open_connection(self, *, write: bool, operation: str) -> sqlite3.Connection:
+        max_attempts = max(1, int(LOCK_RETRY_ATTEMPTS))
+        for attempt in range(max_attempts):
+            try:
+                db = self._open_single_connection(write=write)
+                if attempt > 0:
+                    log.warning(
+                        "multiuser_account_store_lock_recovered",
+                        operation=operation,
+                        phase="begin",
+                        attempts=attempt + 1,
+                    )
+                return db
+            except AccountError:
+                raise
+            except (OSError, sqlite3.Error, ValueError, OverflowError) as exc:
+                if _is_transient_lock_error(exc) and attempt + 1 < max_attempts:
+                    time.sleep(_lock_retry_delay(attempt))
+                    continue
+                self._failed(exc, operation=operation, attempts=attempt + 1)
+        raise AccountError("account_store_failed", 503)  # pragma: no cover
+
+    def _commit_connection(self, db: sqlite3.Connection, *, operation: str) -> None:
+        max_attempts = max(1, int(LOCK_RETRY_ATTEMPTS))
+        for attempt in range(max_attempts):
+            try:
+                self._validate_paths()
+                if db.in_transaction:
+                    db.execute("COMMIT")
+                if attempt > 0:
+                    log.warning(
+                        "multiuser_account_store_lock_recovered",
+                        operation=operation,
+                        phase="commit",
+                        attempts=attempt + 1,
+                    )
+                return
+            except AccountError:
+                raise
+            except (OSError, sqlite3.Error, ValueError, OverflowError) as exc:
+                if (
+                    _is_transient_lock_error(exc)
+                    and db.in_transaction
+                    and attempt + 1 < max_attempts
+                ):
+                    time.sleep(_lock_retry_delay(attempt))
+                    continue
+                self._failed(exc, operation=operation, attempts=attempt + 1)
+
+    @contextmanager
+    def _connection(
+        self, *, write: bool = True, operation: str | None = None
+    ) -> Iterator[sqlite3.Connection]:
+        op = operation or ("write" if write else "read")
+        lock_ctx = self._write_lock if write else nullcontext()
+        with lock_ctx:
+            db: sqlite3.Connection | None = None
+            failed = False
+            try:
+                db = self._open_connection(write=write, operation=op)
+                yield db
+                if write:
+                    self._commit_connection(db, operation=op)
+                else:
+                    self._validate_paths()
+                    self._rollback(db)
+            except AccountError:
+                failed = True
+                if db is not None:
+                    self._rollback(db)
+                raise
+            except (OSError, sqlite3.Error, ValueError, OverflowError) as exc:
+                failed = True
+                if db is not None:
+                    self._rollback(db)
+                self._failed(exc, operation=op)
+            except BaseException:
+                failed = True
+                if db is not None:
+                    self._rollback(db)
+                raise
+            finally:
+                if db is not None:
+                    try:
+                        db.close()
+                    except (OSError, sqlite3.Error) as exc:
+                        if failed:
+                            log.error(
+                                "multiuser_account_close_failed",
+                                error_type=type(exc).__name__,
+                                operation=op,
+                            )
+                        else:
+                            self._failed(exc, operation=f"{op}_close")
+
+    def _run_read(self, operation: str, fn: Callable[[sqlite3.Connection], _T]) -> _T:
+        max_attempts = max(1, int(LOCK_RETRY_ATTEMPTS))
+        for attempt in range(max_attempts):
+            db: sqlite3.Connection | None = None
+            close_error: Exception | None = None
+            try:
+                db = self._open_single_connection(write=False)
+                result = fn(db)
+                self._validate_paths()
                 self._rollback(db)
-            self._failed(exc)
-        finally:
-            if db is not None:
+            except AccountError:
+                if db is not None:
+                    self._rollback(db)
+                    self._close_ignoring_errors(db)
+                raise
+            except (OSError, sqlite3.Error, ValueError, OverflowError) as exc:
+                if db is not None:
+                    self._rollback(db)
+                    self._close_ignoring_errors(db)
+                if _is_transient_lock_error(exc) and attempt + 1 < max_attempts:
+                    time.sleep(_lock_retry_delay(attempt))
+                    continue
+                self._failed(exc, operation=operation, attempts=attempt + 1)
+            except BaseException:
+                if db is not None:
+                    self._rollback(db)
+                    self._close_ignoring_errors(db)
+                raise
+            else:
                 try:
                     db.close()
                 except (OSError, sqlite3.Error) as exc:
-                    self._failed(exc)
+                    close_error = exc
+                if close_error is not None:
+                    self._failed(close_error, operation=f"{operation}_close")
+                if attempt > 0:
+                    log.warning(
+                        "multiuser_account_store_lock_recovered",
+                        operation=operation,
+                        phase="read",
+                        attempts=attempt + 1,
+                    )
+                return result
+        raise AccountError("account_store_failed", 503)  # pragma: no cover
+
+    @staticmethod
+    def _close_ignoring_errors(db: sqlite3.Connection) -> None:
+        try:
+            db.close()
+        except (OSError, sqlite3.Error) as exc:
+            log.error("multiuser_account_close_failed", error_type=type(exc).__name__)
 
     @staticmethod
     def _rollback(db: sqlite3.Connection) -> None:
         try:
-            db.rollback()
+            if db.in_transaction:
+                db.execute("ROLLBACK")
         except (OSError, sqlite3.Error) as exc:
             # Closing below still releases the connection. Preserve the original
             # safe failure while recording that rollback could not be confirmed.
@@ -521,12 +777,15 @@ class AccountStore:
         return account
 
     def list_users(self) -> list[Account]:
-        with self._connection() as db:
-            return [_account(row) for row in db.execute("SELECT * FROM accounts ORDER BY username")]
+        return self._run_read(
+            "list_users",
+            lambda db: [
+                _account(row) for row in db.execute("SELECT * FROM accounts ORDER BY username")
+            ],
+        )
 
     def get_user(self, user_id: str) -> Account:
-        with self._connection() as db:
-            return _account(self._find(db, user_id))
+        return self._run_read("get_user", lambda db: _account(self._find(db, user_id)))
 
     @staticmethod
     def _governance_from_row(row: sqlite3.Row) -> dict[str, Any]:
@@ -555,13 +814,17 @@ class AccountStore:
         }
 
     def get_user_governance(self, user_id: str) -> dict[str, Any]:
-        with self._connection() as db:
-            return self._governance_from_row(self._find(db, user_id))
+        return self._run_read(
+            "get_user_governance",
+            lambda db: self._governance_from_row(self._find(db, user_id)),
+        )
 
     def list_governance_map(self) -> dict[str, dict[str, Any]]:
-        with self._connection() as db:
+        def _query(db: sqlite3.Connection) -> dict[str, dict[str, Any]]:
             rows = db.execute("SELECT * FROM accounts ORDER BY username").fetchall()
             return {str(row["id"]): self._governance_from_row(row) for row in rows}
+
+        return self._run_read("list_governance_map", _query)
 
     def update_user_governance(
         self,
@@ -641,22 +904,43 @@ class AccountStore:
         ts = self._now() if now is None else float(now)
         if not math.isfinite(ts):
             return
+        coalesce = min_interval > 0
         with self._touch_lock:
             prev = self._last_active_touched.get(user_id)
-            if prev is not None and min_interval > 0 and (ts - prev) < min_interval:
+            if coalesce and (
+                user_id in self._last_active_in_flight
+                or (prev is not None and (ts - prev) < min_interval)
+            ):
                 return
+            if coalesce:
+                self._last_active_in_flight.add(user_id)
         try:
-            with self._connection() as db:
+            with self._connection(write=True, operation="touch_last_active") as db:
                 cur = db.execute("UPDATE accounts SET last_active_at=? WHERE id=?", (ts, user_id))
                 if cur.rowcount:
                     with self._touch_lock:
                         if len(self._last_active_touched) > MAX_ACCOUNTS * 2:
                             self._last_active_touched.clear()
                         self._last_active_touched[user_id] = ts
-        except AccountError:
+        except AccountError as exc:
+            if (
+                coalesce
+                and exc.code == "account_store_failed"
+                and _is_transient_lock_error(exc.__cause__)
+            ):
+                log.warning(
+                    "multiuser_account_touch_deferred",
+                    operation="touch_last_active",
+                    error_type=type(exc.__cause__).__name__,
+                )
+                return
             raise
         except (OSError, ValueError) as exc:
-            self._failed(exc)
+            self._failed(exc, operation="touch_last_active")
+        finally:
+            if coalesce:
+                with self._touch_lock:
+                    self._last_active_in_flight.discard(user_id)
 
     def delete_user(
         self, user_id: str, actor_user_id: str, *, primary_user_id: str | None = None
@@ -804,27 +1088,27 @@ class AccountStore:
 
     def active_session_count(self, user_id: str) -> int:
         now = self._now()
-        try:
-            with self._connection() as db:
-                row = db.execute(
-                    "SELECT COUNT(*) FROM sessions WHERE user_id=? AND expires_at>?",
-                    (user_id, now),
-                ).fetchone()
-                return int(row[0]) if row else 0
-        except (OSError, ValueError) as exc:
-            self._failed(exc)
+
+        def _query(db: sqlite3.Connection) -> int:
+            row = db.execute(
+                "SELECT COUNT(*) FROM sessions WHERE user_id=? AND expires_at>?",
+                (user_id, now),
+            ).fetchone()
+            return int(row[0]) if row else 0
+
+        return self._run_read("active_session_count", _query)
 
     def active_session_counts(self) -> dict[str, int]:
         now = self._now()
-        try:
-            with self._connection() as db:
-                rows = db.execute(
-                    "SELECT user_id, COUNT(*) AS cnt FROM sessions WHERE expires_at>? GROUP BY user_id",
-                    (now,),
-                ).fetchall()
-                return {str(row["user_id"]): int(row["cnt"]) for row in rows}
-        except (OSError, ValueError) as exc:
-            self._failed(exc)
+
+        def _query(db: sqlite3.Connection) -> dict[str, int]:
+            rows = db.execute(
+                "SELECT user_id, COUNT(*) AS cnt FROM sessions WHERE expires_at>? GROUP BY user_id",
+                (now,),
+            ).fetchall()
+            return {str(row["user_id"]): int(row["cnt"]) for row in rows}
+
+        return self._run_read("active_session_counts", _query)
 
     def revoke_all_sessions(self, user_id: str) -> int:
         now = self._now()
@@ -881,18 +1165,19 @@ class AccountStore:
             user_agent
             and (parsed_type != "unknown" or (parsed_label and parsed_label != "未知设备 · 浏览器"))
         )
+        coalesce = min_interval > 0
         with self._touch_lock:
             prev = self._session_last_touched.get(token_hash)
             needs_backfill = has_known_ua and token_hash not in self._session_device_known
-            if (
-                not needs_backfill
-                and prev is not None
-                and min_interval > 0
-                and (ts - prev) < min_interval
+            if coalesce and (
+                token_hash in self._session_touch_in_flight
+                or (not needs_backfill and prev is not None and (ts - prev) < min_interval)
             ):
                 return
+            if coalesce:
+                self._session_touch_in_flight.add(token_hash)
         try:
-            with self._connection() as db:
+            with self._connection(write=True, operation="touch_session") as db:
                 if has_known_ua:
                     cur = db.execute(
                         "UPDATE sessions "
@@ -919,10 +1204,25 @@ class AccountStore:
                         self._session_last_touched[token_hash] = ts
                         if has_known_ua:
                             self._session_device_known.add(token_hash)
-        except AccountError:
+        except AccountError as exc:
+            if (
+                coalesce
+                and exc.code == "account_store_failed"
+                and _is_transient_lock_error(exc.__cause__)
+            ):
+                log.warning(
+                    "multiuser_account_touch_deferred",
+                    operation="touch_session",
+                    error_type=type(exc.__cause__).__name__,
+                )
+                return
             raise
         except (OSError, ValueError) as exc:
-            self._failed(exc)
+            self._failed(exc, operation="touch_session")
+        finally:
+            if coalesce:
+                with self._touch_lock:
+                    self._session_touch_in_flight.discard(token_hash)
 
     def list_sessions(self, user_id: str, *, current_token: str = "") -> list[dict[str, Any]]:
         current_hash = self._token_hash(current_token)
@@ -1186,7 +1486,8 @@ class AccountStore:
         if token_hash is None:
             return None
         now = self._now()
-        with self._connection() as db:
+
+        def _query(db: sqlite3.Connection) -> Account | None:
             row = db.execute(
                 "SELECT accounts.* FROM sessions JOIN accounts ON accounts.id=sessions.user_id "
                 "WHERE sessions.token_hash=? AND sessions.expires_at>? "
@@ -1202,6 +1503,8 @@ class AccountStore:
             if require_current_password and row["must_change_password"]:
                 raise AccountError("password_change_required", 403)
             return _account(row)
+
+        return self._run_read("authenticate", _query)
 
     def logout(self, token: str) -> None:
         token_hash = self._token_hash(token)

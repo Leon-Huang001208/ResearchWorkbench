@@ -110,10 +110,7 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     href: '#/reports',
     icon: 'navReports',
     items: [
-      { id: 'desk', label: '工作台', href: '#/reports', icon: 'document' },
-      { id: 'workflows', label: '固定报告', href: '#/reports?view=workflows', icon: 'clock' },
-      { id: 'library', label: '报告库', href: '#/reports?view=library', icon: 'folder' },
-      { id: 'templates', label: '模板库', href: '#/reports?view=templates', icon: 'layers' },
+      { id: 'reports', label: '报告', href: '#/reports', icon: 'navReports' },
     ],
   },
   {
@@ -216,13 +213,7 @@ function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: s
     return h === '#/assets' || h === '#/assets/' || h.startsWith('#/assets?tab=');
   }
   if (item.href === '#/reports') {
-    return h === '#/reports' || h === '#/reports/' || h === '#/reports?view=desk';
-  }
-  if (item.href === '#/reports?view=workflows') {
-    return h === item.href || h.startsWith('#/reports/') || /^#\/reports\?(q|status)=/.test(h);
-  }
-  if (item.href === '#/reports?view=library') {
-    return /^#\/reports\?view=(library|local|team)$/.test(h);
+    return h === '#/reports' || h.startsWith('#/reports?') || h.startsWith('#/reports/');
   }
   if (item.href === '#/skills?kind=skill') {
     return h === '#/skills' || h.startsWith('#/skills?kind=skill');

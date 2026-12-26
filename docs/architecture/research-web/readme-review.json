@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "复核报告模块 V2 Phase R-3（对齐 FinGPT V3 统一外置 Harness/模型/思考档位透传、`@`/`$`/`/` 行内原子标签、收口重复 Agent 弹窗、FinGPT 一键转为报告直达工作室及复用活图/多 Sheet Excel 预览桥）；入口与安装配置与 README 保持一致。",
-  "reason": "复用既有外置 Harness 注册中心、草稿交接接口与 FinGPT V3 预览组件，清理内置 DSH/AlphaDesk 残留，不新增安装依赖或入口变化。"
+  "summary": "复核报告模块 V2 Phase R-1（AccountStore 并发读锁根治、顶栏单行重构、移除旧 4 项悬浮子菜单、第二页签改名「模板与复盘」、报错去重中文化与期次缓存容错，含已合入的 Phase R-3）；入口、安装与使用方式与 README 保持一致。",
+  "reason": "仅优化既有 AccountStore SQLite 并发读路径与报告工作区前端顶栏/报错/容错体验，不改变安装入口、CLI 命令、端口或外部集成配置。"
 }
