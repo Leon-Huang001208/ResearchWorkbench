@@ -1156,6 +1156,31 @@ def _resolve_asset_directory(research_service: Any) -> Any:
     return None
 
 
+def _resolve_multi_asset_directory(research_service: Any, orch: Any = None) -> Any:
+    if research_service is not None:
+        asset_workspace = getattr(research_service, "asset_workspace", None)
+        multi = (
+            getattr(asset_workspace, "multi_directory", None)
+            if asset_workspace is not None
+            else None
+        )
+        if multi is not None and callable(getattr(multi, "search", None)):
+            return multi
+    if orch is not None:
+        getter = getattr(orch, "get_multi_asset_directory", None)
+        if callable(getter):
+            try:
+                multi = getter()
+                if multi is not None and callable(getattr(multi, "search", None)):
+                    return multi
+            except Exception as exc:  # noqa: BLE001 - degrade gracefully
+                log.debug(
+                    "fingpt_mentions_multi_dir_resolve_skipped",
+                    error_type=type(exc).__name__,
+                )
+    return None
+
+
 def _watchlist_ticker_rows(research_service: Any) -> list[dict[str, Any]]:
     """Read user's watchlist items so custom ETFs/funds/bonds/commodities also appear in mentions."""
     if research_service is None:
@@ -1209,6 +1234,7 @@ def search_tickers_for_mentions(
     query: str,
     *,
     research_service: Any = None,
+    orch: Any = None,
     limit: int = DEFAULT_MENTION_LIMIT,
 ) -> list[dict[str, Any]]:
     """Search across live MarketDirectory (stocks/indices), watchlists, and multi-asset catalog."""
@@ -1271,6 +1297,34 @@ def search_tickers_for_mentions(
                 "fingpt_mentions_directory_fallback",
                 error_type=type(exc).__name__,
             )
+
+    # 1b. Query full-market CN ETF + public fund + active convertible bond directory
+    multi_directory = _resolve_multi_asset_directory(research_service, orch=orch)
+    if multi_directory is not None and q_clean:
+        try:
+            multi_rows = multi_directory.search(q_clean, limit=max(bounded, 12))
+            for idx, row in enumerate(multi_rows or []):
+                if not isinstance(row, dict):
+                    continue
+                symbol = str(row.get("symbol") or "").strip()
+                if not symbol:
+                    continue
+                score = int(row.get("_score") or _score_ticker_row(row, q_low))
+                if score > 0:
+                    _upsert(
+                        score,
+                        2,
+                        idx,
+                        _format_ticker_item(
+                            symbol=symbol,
+                            code=str(row.get("code") or symbol.split(".")[0]),
+                            name=str(row.get("name") or symbol),
+                            market=str(row.get("market") or "CN"),
+                            asset_type=str(row.get("asset_type") or "fund"),
+                        ),
+                    )
+        except Exception as exc:  # noqa: BLE001 - degrade gracefully
+            log.debug("fingpt_mentions_multi_directory_fallback", error_type=type(exc).__name__)
 
     # 2. User watchlist entries (covers custom ETFs/funds/bonds/commodities tracked by the user)
     if q_clean:
@@ -1419,9 +1473,21 @@ async def search_mentions(
     q_clean = str(query or "").strip()[:120]
     effective_research = research_service or getattr(orch, "_research_service", None)
 
+    if q_clean:
+        multi_directory = _resolve_multi_asset_directory(effective_research, orch=orch)
+        ensure_loaded = (
+            getattr(multi_directory, "ensure_loaded", None) if multi_directory is not None else None
+        )
+        if callable(ensure_loaded):
+            try:
+                await ensure_loaded(timeout=2.5)
+            except Exception as exc:  # noqa: BLE001 - never block mentions on refresh failure
+                log.debug("fingpt_mentions_multi_dir_wait_skipped", error_type=type(exc).__name__)
+
     tickers = search_tickers_for_mentions(
         q_clean,
         research_service=effective_research,
+        orch=orch,
         limit=bounded,
     )
     session_files = search_session_files_for_mentions(

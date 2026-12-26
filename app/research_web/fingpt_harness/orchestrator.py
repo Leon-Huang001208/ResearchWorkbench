@@ -636,6 +636,15 @@ class FinGPTHarnessOrchestrator:
                 ) from exc
         return self._history_store
 
+    def get_multi_asset_directory(self) -> Any:
+        directory = getattr(self, "_multi_asset_directory", None)
+        if directory is None:
+            from .multi_asset_directory import MultiAssetDirectory
+
+            directory = MultiAssetDirectory(self.store.root)
+            self._multi_asset_directory = directory
+        return directory
+
     def get_library_picker(self, *, research_service: Any = None) -> Any:
         if research_service is not None and self._research_service is None:
             self._research_service = research_service
@@ -3545,4 +3554,7 @@ class FinGPTHarnessOrchestrator:
         if running:
             await asyncio.gather(*(item.task for item in running), return_exceptions=True)
         self._active_turns.clear()
+        multi_dir = getattr(self, "_multi_asset_directory", None)
+        if multi_dir is not None:
+            await multi_dir.close()
         await self.acp_pool.close_all()

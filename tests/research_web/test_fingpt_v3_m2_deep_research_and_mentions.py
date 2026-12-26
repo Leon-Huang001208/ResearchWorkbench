@@ -695,6 +695,97 @@ def test_mentions_connects_asset_workspace_directory_and_multi_asset_pinyin() ->
 
 
 @pytest.mark.asyncio
+async def test_multi_asset_directory_fetches_caches_and_searches_etf_fund_cb(
+    tmp_path: Path,
+) -> None:
+    from app.research_web.fingpt_harness.mentions import search_tickers_for_mentions
+    from app.research_web.fingpt_harness.multi_asset_directory import MultiAssetDirectory
+
+    fund_js = (
+        "var r = ["
+        '["516160","XNYETFNF","新能源ETF南方","指数型-股票","XINNENGYUANETFNANFANG"],'
+        '["159007","HTBRZZXMYZCYETF","华泰柏瑞中证畜牧养殖产业ETF","指数型-股票","HUATAIBAIRUI"],'
+        '["519001","YHJZYXHH","银华价值优选混合","混合型-偏股","YINHUAJIAZHIYOUXUANHUNHE"],'
+        '["000008","JSZZ500ETFLJA","嘉实中证500ETF联接A","指数型-股票","JIASHI"]'
+        "];"
+    )
+    cb_json = {
+        "success": True,
+        "result": {
+            "pages": 1,
+            "data": [
+                {
+                    "SECURITY_CODE": "113712",
+                    "SECURITY_NAME_ABBR": "圣晖转债",
+                    "TRADE_MARKET": "CNSESH",
+                    "LISTING_DATE": "2026-12-14 00:00:00",
+                    "DELIST_DATE": None,
+                },
+                {
+                    "SECURITY_CODE": "123291",
+                    "SECURITY_NAME_ABBR": "佐力转债",
+                    "TRADE_MARKET": "CNSESZ",
+                    "LISTING_DATE": "2026-11-13 00:00:00",
+                    "DELIST_DATE": None,
+                },
+                {
+                    "SECURITY_CODE": "110001",
+                    "SECURITY_NAME_ABBR": "已退转债",
+                    "TRADE_MARKET": "CNSESH",
+                    "LISTING_DATE": "2020-01-01 00:00:00",
+                    "DELIST_DATE": "2024-01-01 00:00:00",
+                },
+            ],
+        },
+    }
+    calls: list[str] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        if "fundcode_search.js" in str(request.url):
+            return httpx.Response(200, text=fund_js)
+        return httpx.Response(200, json=cb_json)
+
+    multi = MultiAssetDirectory(tmp_path, transport=httpx.MockTransport(_handler))
+    await multi.ensure_loaded(timeout=3.0)
+    stats = multi.stats()
+    assert stats["counts"] == {"etf": 2, "fund": 2, "bond": 2}
+    assert multi.cache_path.is_file()
+
+    # Re-open from disk cache without issuing any network call
+    multi_from_disk = MultiAssetDirectory(tmp_path, transport=httpx.MockTransport(_handler))
+    calls.clear()
+    await multi_from_disk.ensure_loaded(timeout=3.0)
+    assert calls == []
+
+    fake_service = SimpleNamespace(asset_workspace=SimpleNamespace(multi_directory=multi_from_disk))
+    # Cold-tail ETF by pinyin initial
+    etf_hits = search_tickers_for_mentions("xnyetfnf", research_service=fake_service, limit=5)
+    assert etf_hits[0]["symbol"] == "516160.SH"
+    assert etf_hits[0]["asset_type"] == "etf"
+
+    # Cold-tail 519xxx OTC public fund stays `.OF` fund (NOT misclassified as SSE ETF)
+    fund_hits = search_tickers_for_mentions("yhjzyx", research_service=fake_service, limit=5)
+    assert fund_hits[0]["symbol"] == "519001.OF"
+    assert fund_hits[0]["asset_type"] == "fund"
+
+    # Active SH & SZ convertible bonds by pinyin initial; delisted bond excluded
+    cb_sh = search_tickers_for_mentions("shzz", research_service=fake_service, limit=5)
+    assert cb_sh[0]["symbol"] == "113712.SH"
+    assert cb_sh[0]["asset_type"] == "bond"
+
+    cb_sz = search_tickers_for_mentions("zlzz", research_service=fake_service, limit=5)
+    assert cb_sz[0]["symbol"] == "123291.SZ"
+    assert cb_sz[0]["asset_type"] == "bond"
+
+    delisted = search_tickers_for_mentions("ytzz", research_service=fake_service, limit=5)
+    assert not any(item["symbol"] == "110001.SH" for item in delisted)
+
+    await multi.close()
+    await multi_from_disk.close()
+
+
+@pytest.mark.asyncio
 async def test_structured_context_injection_inline_tokens_and_as_of_validation(
     tmp_path: Path,
 ) -> None:
