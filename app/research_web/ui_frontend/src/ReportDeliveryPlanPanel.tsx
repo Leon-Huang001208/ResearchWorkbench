@@ -14,6 +14,7 @@ import {
   type SyncViewpointsToLogicResponse,
   type WorkflowDeliveryPlansResponse,
 } from './report-editor-api';
+import './styles/report-r4-flow.css';
 
 function apiBase(): string {
   const path = window.location.pathname || '';
@@ -282,6 +283,8 @@ export function RunDeliveryExecutionSection({
   const [plans, setPlans] = useState<DeliveryPlanRecord[]>([]);
   const [configuredChannels, setConfiguredChannels] = useState<ConfiguredDeliveryChannel[]>([]);
   const [selectedPlanId, setSelectedPlanId] = useState('');
+  // Spec 1.5: Outbound channels MUST default unchecked until user explicitly opts in.
+  const [selectedOutboundIds, setSelectedOutboundIds] = useState<string[]>([]);
   const [data, setData] = useState<RunDeliveriesResponse | null>(null);
   const [preview, setPreview] = useState<DeliveryPreviewResponse | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -323,6 +326,7 @@ export function RunDeliveryExecutionSection({
 
   useEffect(() => {
     setPlans([]);
+    setSelectedOutboundIds([]);
     void load();
     const refresh = () => {
       if (document.hidden) {
@@ -338,10 +342,16 @@ export function RunDeliveryExecutionSection({
     };
   }, [load]);
 
+  function toggleOutboundChannel(channelId: string) {
+    setSelectedOutboundIds((prev) =>
+      prev.includes(channelId) ? prev.filter((id) => id !== channelId) : [...prev, channelId],
+    );
+  }
+
   function buildExecutionPayload() {
     if (selectedPlanId) return { plan_id: selectedPlanId };
-    const activeFeishu = configuredChannels.find(
-      (c) => (c.delivery_channel === 'feishu' || c.delivery_channel === 'wecom') && c.enabled,
+    const chosenOutbound = configuredChannels.filter(
+      (c) => selectedOutboundIds.includes(c.id) && c.enabled,
     );
     return {
       targets: [
@@ -352,18 +362,14 @@ export function RunDeliveryExecutionSection({
           channel: 'personal_library' as DeliveryChannelType,
           content_profile: 'report_only' as DeliveryContentProfileType,
         },
-        ...(activeFeishu
-          ? [
-              {
-                id: `tgt_${activeFeishu.id}`,
-                label: `${activeFeishu.name} 摘要推送`,
-                recipient: activeFeishu.name,
-                channel: activeFeishu.delivery_channel as DeliveryChannelType,
-                channel_id: activeFeishu.id,
-                content_profile: 'executive_summary' as DeliveryContentProfileType,
-              },
-            ]
-          : []),
+        ...chosenOutbound.map((ch) => ({
+          id: `tgt_${ch.id}`,
+          label: `${ch.name} 摘要推送`,
+          recipient: ch.name,
+          channel: ch.delivery_channel as DeliveryChannelType,
+          channel_id: ch.id,
+          content_profile: 'executive_summary' as DeliveryContentProfileType,
+        })),
       ],
     };
   }
@@ -396,7 +402,12 @@ export function RunDeliveryExecutionSection({
           'Content-Type': 'application/json',
           'X-Research-User-Action': '?1',
         },
-        body: JSON.stringify({ ...buildExecutionPayload(), dry_run: false }),
+        body: JSON.stringify({
+          ...buildExecutionPayload(),
+          dry_run: false,
+          human_confirmed: true,
+          auto_dispatch: false,
+        }),
       });
       if (current !== generation.current) return;
       setPreviewOpen(false);
@@ -484,9 +495,39 @@ export function RunDeliveryExecutionSection({
           </Button>
         </div>
       </header>
-      {configuredChannels.length > 0 ? (
+      {configuredChannels.length > 0 && !selectedPlanId ? (
+        <div className="rwb-r4-outbound-picker" data-delivery-outbound-picker="">
+          <span className="rwb-muted-sm">
+            按需勾选外部推送渠道（默认全部不勾选，须经 dry_run 预演与人工确认）：
+          </span>
+          {configuredChannels.map((ch) => (
+            <div key={ch.id} className="rwb-r4-outbound-item">
+              <label className="rwb-r4-outbound-label">
+                <input
+                  type="checkbox"
+                  checked={selectedOutboundIds.includes(ch.id)}
+                  disabled={!ch.enabled}
+                  data-delivery-outbound-checkbox={ch.id}
+                  onChange={() => toggleOutboundChannel(ch.id)}
+                />
+                <span>{ch.name}</span>
+                <Badge size="sm" tone="neutral">
+                  {ch.delivery_channel}
+                </Badge>
+              </label>
+              <Badge size="sm" tone={ch.configured && ch.enabled ? 'neutral' : 'warning'}>
+                {selectedOutboundIds.includes(ch.id)
+                  ? '已勾选'
+                  : ch.configured && ch.enabled
+                    ? '未勾选'
+                    : '待配置'}
+              </Badge>
+            </div>
+          ))}
+        </div>
+      ) : configuredChannels.length > 0 ? (
         <p className="rwb-muted-sm">
-          可用推送渠道：{configuredChannels.map((c) => c.name).join(' · ')}
+          可用推送渠道：{configuredChannels.map((c) => c.name).join(' · ')}（推送前将先执行 dry_run 预演）
         </p>
       ) : null}
       {error ? <StatusBanner tone="danger">{error}</StatusBanner> : null}

@@ -170,6 +170,198 @@ def _probe_wind_excel(service: Any = None) -> tuple[bool, str]:
     return True, "Windows 宿主已检测到 WindPy 环境，可执行受控回放"
 
 
+def _workflow_workbook_requirements(manager, workflow_id: str) -> tuple[list[str], bool]:
+    """Read-only inspection of workflow workbook_policies to detect Wind .xlsx requirements."""
+    wf_row = manager.catalog.data.get("workflows", {}).get(workflow_id) or {}
+    if not isinstance(wf_row, dict):
+        return [], False
+    cur_ver = wf_row.get("current_version")
+    versions = wf_row.get("versions") if isinstance(wf_row.get("versions"), dict) else {}
+    ver_entry = versions.get(str(cur_ver)) if cur_ver is not None else None
+    manifest = (
+        ver_entry.get("manifest")
+        if isinstance(ver_entry, dict) and isinstance(ver_entry.get("manifest"), dict)
+        else wf_row.get("draft_manifest")
+    )
+    if not isinstance(manifest, dict):
+        return [], False
+    policies = manifest.get("workbook_policies") or []
+    expected: list[str] = []
+    requires_wind = False
+    for pol in policies:
+        if not isinstance(pol, dict):
+            continue
+        wb_path = str(pol.get("workbook") or "").strip()
+        if wb_path:
+            wb_name = Path(wb_path).name
+            if wb_name and wb_name not in expected:
+                expected.append(wb_name)
+        providers = pol.get("providers") or []
+        for prov in providers:
+            if isinstance(prov, dict):
+                p_name = str(prov.get("provider") or "").lower()
+                if p_name in {"wind_excel", "ifind_excel"} and prov.get("required", True):
+                    requires_wind = True
+            elif isinstance(prov, str) and prov.lower() in {"wind_excel", "ifind_excel"}:
+                requires_wind = True
+    return expected, requires_wind
+
+
+def _build_workbook_blocker(
+    manager,
+    row: dict[str, Any],
+    workbooks: list[str],
+    *,
+    wind_ok: bool,
+    wind_reason: str,
+) -> dict[str, Any]:
+    """Structured missing-Wind-.xlsx blocker & drag-drop upload resume readiness."""
+    workflow_id = str(row.get("workflow_id") or "")
+    expected, requires_wind = _workflow_workbook_requirements(manager, workflow_id)
+
+    missing_from_run: list[str] = []
+    for item in row.get("missing") or []:
+        text = str(item or "").strip()
+        if text.lower().endswith(".xlsx"):
+            name = Path(text).name
+            if name not in missing_from_run:
+                missing_from_run.append(name)
+        elif ".xlsx" in text.lower():
+            for match in re.findall(r"[^\s/\\:：,，;；()]+\.xlsx", text, flags=re.IGNORECASE):
+                if match not in missing_from_run:
+                    missing_from_run.append(match)
+
+    for m_name in missing_from_run:
+        if m_name not in expected:
+            expected.append(m_name)
+
+    attached_lower = {w.lower() for w in workbooks}
+    missing_workbooks = [w for w in expected if w.lower() not in attached_lower]
+
+    is_finalized = str(row.get("finalization_status") or "") == "finalized"
+    is_cancelled = str(row.get("status") or "") == "cancelled"
+    can_drag_drop_resume = not is_finalized and not is_cancelled
+
+    status_blocked = str(row.get("status") or "") == "blocked_data" or (
+        str(row.get("data_status") or "") == "blocked_data"
+    )
+    blocked = bool(
+        can_drag_drop_resume
+        and (
+            bool(missing_workbooks)
+            or (requires_wind and not wind_ok and not workbooks)
+            or (status_blocked and not workbooks)
+        )
+    )
+
+    if blocked:
+        reason_code = "missing_wind_workbook"
+        names_hint = (
+            "、".join(missing_workbooks[:2]) if missing_workbooks else "最新 Wind .xlsx 底稿"
+        )
+        message = (
+            f"缺少 Wind 底稿（{names_hint}），当前宿主无法自动刷新 Wind 公式；"
+            "拖入 Windows 端刷好的 .xlsx 底稿校验通过后即可从卡点无缝续跑"
+            if not wind_ok
+            else f"缺少配套底稿（{names_hint}），拖入最新 .xlsx 底稿即可从卡点续跑"
+        )
+    else:
+        reason_code = "ready"
+        message = (
+            f"配套底稿（{workbooks[0]}）已就绪，可继续出稿或执行智能更新"
+            if workbooks
+            else "当前期次无缺失 Wind 底稿卡点"
+        )
+
+    if is_finalized:
+        resume_stage = "finalized"
+    elif blocked:
+        resume_stage = "data_refresh"
+    elif str(row.get("status") or "") == "awaiting_review":
+        resume_stage = "review"
+    else:
+        resume_stage = "draft_generation"
+
+    return {
+        "blocked": blocked,
+        "reason_code": reason_code,
+        "requires_wind_workbook": bool(requires_wind or missing_from_run),
+        "host_wind_available": wind_ok,
+        "host_wind_reason": wind_reason,
+        "expected_workbooks": expected,
+        "missing_workbooks": missing_workbooks,
+        "attached_workbooks": workbooks,
+        "can_drag_drop_resume": can_drag_drop_resume,
+        "resume_ready": bool(can_drag_drop_resume and not blocked),
+        "resume_stage": resume_stage,
+        "accepted_extensions": [".xlsx"],
+        "message": message,
+    }
+
+
+def _build_scheduled_auto_draft(manager, workflow_id: str) -> dict[str, Any]:
+    """Default-OFF scheduled auto-draft config semantics with mandatory human confirm gate."""
+    wf_row = manager.catalog.data.get("workflows", {}).get(workflow_id) or {}
+    schedule = wf_row.get("schedule") if isinstance(wf_row.get("schedule"), dict) else {}
+    raw_kind = str(schedule.get("kind") or "manual").strip().lower() or "manual"
+    raw_enabled = bool(schedule.get("enabled", False))
+    enabled = bool(raw_enabled and raw_kind != "manual")
+    dispatch_mode = str(schedule.get("dispatch_mode") or "mcp_pull").strip() or "mcp_pull"
+
+    return {
+        "enabled": enabled,
+        "default_enabled": False,
+        "opt_in_required": True,
+        "mode": "scheduled_auto_draft" if enabled else "manual_one_click",
+        "schedule_kind": raw_kind,
+        "dispatch_mode": dispatch_mode,
+        "human_confirm_required_for_finalize": True,
+        "human_confirm_required_for_delivery": True,
+        "summary": (
+            "已按需开启定时自动出草稿（仅生成待审草稿，最终定稿与外发必须经人工显式确认）"
+            if enabled
+            else "默认关闭（采用手动一键「生成新一期」，杜绝后台静默消耗 token；可按需在「流程与治理」中显式开启）"
+        ),
+    }
+
+
+def _build_stage_progress(row: dict[str, Any], workbook_blocker: dict[str, Any]) -> dict[str, Any]:
+    """Compact 4-stage topbar progress: 数据 -> 成稿 -> 审阅 -> 定稿."""
+    is_finalized = str(row.get("finalization_status") or "") == "finalized"
+    status = str(row.get("status") or "").lower()
+    has_artifacts = bool(row.get("artifacts"))
+    data_blocked = bool(workbook_blocker.get("blocked"))
+    data_done = is_finalized or (
+        not data_blocked
+        and bool(row.get("periodic_refresh") or row.get("data_status") == "passed" or has_artifacts)
+    )
+
+    if is_finalized:
+        current_stage = "finalize"
+        states = ("completed", "completed", "completed", "completed")
+    elif status == "awaiting_review":
+        current_stage = "review"
+        states = ("completed" if not data_blocked else "blocked", "completed", "active", "pending")
+    elif data_blocked:
+        current_stage = "data"
+        states = ("blocked", "pending", "pending", "pending")
+    elif has_artifacts or status in {"running", "completed", "revision_requested"}:
+        current_stage = "draft"
+        states = ("completed" if data_done else "active", "active", "pending", "pending")
+    else:
+        current_stage = "data"
+        states = ("active", "pending", "pending", "pending")
+
+    labels = (("data", "数据"), ("draft", "成稿"), ("review", "审阅"), ("finalize", "定稿"))
+    return {
+        "current_stage": current_stage,
+        "stages": [
+            {"id": sid, "label": slabel, "status": sstate}
+            for (sid, slabel), sstate in zip(labels, states, strict=True)
+        ],
+    }
+
+
 def _attached_workbooks(manager, row: dict[str, Any]) -> list[str]:
     names: list[str] = []
     seen: set[str] = set()
@@ -493,6 +685,18 @@ def get_refresh_status(
     market_ok, _overview = _probe_market_cache(service)
     wind_ok, wind_reason = _probe_wind_excel(service)
 
+    with manager.catalog._exclusive():
+        live_row = manager.catalog.data.get("runs", {}).get(run_id) or {}
+        workbook_blocker = _build_workbook_blocker(
+            manager,
+            live_row,
+            workbooks,
+            wind_ok=wind_ok,
+            wind_reason=wind_reason,
+        )
+        scheduled_auto_draft = _build_scheduled_auto_draft(manager, workflow_id)
+        stage_progress = _build_stage_progress(live_row, workbook_blocker)
+
     datahub_status = "ready" if (pit_ok or market_ok) else "degraded"
     if pit_ok and market_ok:
         datahub_reason = "PIT 湖只读库与市场缓存均已就绪，支持 Mac 原生一键快照刷新"
@@ -555,6 +759,9 @@ def get_refresh_status(
         "routes": routes,
         "automation_summary": automation_summary,
         "last_refresh": last_refresh,
+        "workbook_blocker": workbook_blocker,
+        "scheduled_auto_draft": scheduled_auto_draft,
+        "stage_progress": stage_progress,
     }
 
 
@@ -614,12 +821,23 @@ def trigger_periodic_refresh(
         selected_wb = body.workbook.strip()
         if selected_wb and selected_wb not in workbooks:
             workbooks = [selected_wb, *workbooks]
-        ready = bool(workbooks)
-        hint = (
-            f"已检测到配套底稿 {workbooks[0]}，可直接调用跨期智能更新比对正文与图表变化，或重新上传新期 .xlsx。"
-            if ready
-            else "当前期次尚未关联 .xlsx 底稿，请上传新期 Excel 后触发跨期智能更新。"
-        )
+        wind_ok, wind_reason = _probe_wind_excel(service)
+        with manager.catalog._exclusive():
+            live_row = manager.catalog.data.get("runs", {}).get(run_id) or {}
+            workbook_blocker = _build_workbook_blocker(
+                manager,
+                live_row,
+                workbooks,
+                wind_ok=wind_ok,
+                wind_reason=wind_reason,
+            )
+        ready = bool(workbooks) and not workbook_blocker["blocked"]
+        if workbook_blocker["blocked"]:
+            hint = workbook_blocker["message"]
+        elif ready:
+            hint = f"已检测到配套底稿 {workbooks[0]}，底稿卡点已解除，可直接从当前卡点续跑或调用跨期智能更新。"
+        else:
+            hint = "当前期次尚未关联 .xlsx 底稿，请拖入最新 Excel 底稿后继续。"
         return {
             "ok": True,
             "run_id": run_id,
@@ -634,6 +852,10 @@ def trigger_periodic_refresh(
             "degraded_reason": "",
             "attached_workbooks": workbooks,
             "smart_update_ready": ready,
+            "resume_ready": workbook_blocker["resume_ready"] and bool(workbooks),
+            "can_drag_drop_resume": workbook_blocker["can_drag_drop_resume"],
+            "missing_workbooks": workbook_blocker["missing_workbooks"],
+            "workbook_blocker": workbook_blocker,
             "smart_update_hint": hint,
         }
 

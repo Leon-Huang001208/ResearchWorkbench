@@ -20491,6 +20491,7 @@ Imports:
 - `os`
 - `pathlib`
 - `pydantic`
+- `re`
 - `scenario_handoffs`
 - `smtplib`
 - `ssl`
@@ -20500,6 +20501,7 @@ Imports:
 - `time`
 - `typing`
 - `uuid`
+- ... 1 more
 
 Classes:
 - `DeliveryTargetSpec`
@@ -20522,6 +20524,10 @@ Functions:
 - `_run_transport_send`
   - Execute async DeliveryTransport safely from sync route handler without nesting event loops.
 - `_preview_single_target`
+- `_extract_run_text_for_preflight`
+  - Read-only extraction of draft paragraphs for placeholder & compliance preflight.
+- `build_finalize_delivery_preflight`
+  - Read-only finalize & delivery preflight summary with strict human-confirm & immutability contract.
 - `_catalog_payload`
 - `_plan_owner`
 - `list_workflow_delivery_plans`
@@ -21455,6 +21461,14 @@ Functions:
   - Read-only probe of cached market overview (zero external network fetches).
 - `_probe_wind_excel`
   - Honest platform capability check for Wind Excel refresh — never fakes PASS.
+- `_workflow_workbook_requirements`
+  - Read-only inspection of workflow workbook_policies to detect Wind .xlsx requirements.
+- `_build_workbook_blocker`
+  - Structured missing-Wind-.xlsx blocker & drag-drop upload resume readiness.
+- `_build_scheduled_auto_draft`
+  - Default-OFF scheduled auto-draft config semantics with mandatory human confirm gate.
+- `_build_stage_progress`
+  - Compact 4-stage topbar progress: 数据 -> 成稿 -> 审阅 -> 定稿.
 - `_attached_workbooks`
 - `_build_automation_summary`
   - Read-only summary of production_control triggers & correction window (zero new daemons).

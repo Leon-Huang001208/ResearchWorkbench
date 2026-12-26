@@ -7,12 +7,14 @@ import copy
 import hashlib
 import json
 import os
+import re
 import smtplib
 import ssl
 import tempfile
 import threading
 import time
 import uuid
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
@@ -51,6 +53,15 @@ DELIVERY_CHANNELS: list[dict[str, str]] = [
 ]
 
 _OUTBOUND_CHANNELS: frozenset[str] = frozenset({"feishu", "wecom", "dingtalk", "webhook", "email"})
+
+_PLACEHOLDER_PATTERN = re.compile(r"\{\{\s*[^{}\r\n]{1,80}\s*\}\}")
+_DEFAULT_COMPLIANCE_FORBIDDEN_TERMS: tuple[str, ...] = (
+    "保本",
+    "稳赚",
+    "零风险",
+    "必涨",
+    "承诺收益",
+)
 
 _KIND_TO_DELIVERY_CHANNEL: dict[str, str] = {
     "feishu": "feishu",
@@ -150,6 +161,9 @@ class ExecuteDeliveryRequest(BaseModel):
     fail_target_ids: list[str] = Field(default_factory=list, max_length=20)
     note: str = Field(default="", max_length=400)
     dry_run: bool = False
+    preflight_only: bool = False
+    auto_dispatch: bool = False
+    human_confirmed: bool | None = None
     execution_scope: Literal["personal", "team"] | None = None
     approver_id: str = Field(default="", max_length=80)
     approval_expires_at: float | None = Field(default=None, gt=0, allow_inf_nan=False)
@@ -283,6 +297,7 @@ def list_available_channels(service: Any) -> dict[str, Any]:
                 "delivery_channel": mapped,
                 "enabled": bool(row.get("enabled", True)),
                 "configured": bool(row.get("configured", False)),
+                "checked_by_default": False,
             }
         )
     return {"items": items, "total": len(items)}
@@ -439,6 +454,213 @@ def _preview_single_target(
         "reason": reason,
         "files": files,
         "message_preview": preview_text,
+    }
+
+
+def _extract_run_text_for_preflight(manager, row: dict[str, Any]) -> list[tuple[str, str]]:
+    """Read-only extraction of draft paragraphs for placeholder & compliance preflight."""
+    run_id = str(row.get("id") or "")
+    if not run_id:
+        return []
+    out_dir = manager.catalog.run_path(run_id) / "outputs"
+    if not out_dir.is_dir():
+        return []
+    artifacts = [a for a in (row.get("artifacts") or []) if isinstance(a, dict) and a.get("name")]
+    snippets: list[tuple[str, str]] = []
+    for art in artifacts:
+        name = str(art.get("name") or "").strip()
+        if Path(name).name != name:
+            continue
+        file_path = out_dir / name
+        if not file_path.is_file() or file_path.is_symlink():
+            continue
+        lower = name.lower()
+        try:
+            if lower.endswith((".md", ".markdown", ".txt", ".html")):
+                raw = file_path.read_text(encoding="utf-8", errors="ignore")
+                for idx, line in enumerate(raw.splitlines(), 1):
+                    text = line.strip()
+                    if text:
+                        snippets.append((f"{name}:L{idx}", text))
+            elif lower.endswith(".docx"):
+                with zipfile.ZipFile(file_path, "r") as zf:
+                    if "word/document.xml" in zf.namelist():
+                        xml_text = zf.read("word/document.xml").decode("utf-8", errors="ignore")
+                        paras = re.findall(r"<w:p\b[^>]*>.*?</w:p>", xml_text, flags=re.DOTALL)
+                        for idx, p_xml in enumerate(paras, 1):
+                            plain = "".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", p_xml)).strip()
+                            if plain:
+                                snippets.append((f"word/document.xml:p{idx}", plain))
+        except (OSError, zipfile.BadZipFile, ValueError) as exc:
+            log.debug("report_delivery_preflight_read_skipped", error_type=type(exc).__name__)
+    return snippets
+
+
+def build_finalize_delivery_preflight(
+    manager,
+    row: dict[str, Any],
+    *,
+    channel_store: Any = None,
+) -> dict[str, Any]:
+    """Read-only finalize & delivery preflight summary with strict human-confirm & immutability contract."""
+    workflow_id = str(row.get("workflow_id") or "")
+    wf_row = manager.catalog.data.get("workflows", {}).get(workflow_id) or {}
+    manifest = (
+        wf_row.get("draft_manifest") if isinstance(wf_row.get("draft_manifest"), dict) else {}
+    )
+    cur_ver = wf_row.get("current_version")
+    versions = wf_row.get("versions") if isinstance(wf_row.get("versions"), dict) else {}
+    if cur_ver is not None and isinstance(versions.get(str(cur_ver)), dict):
+        ver_manifest = versions[str(cur_ver)].get("manifest")
+        if isinstance(ver_manifest, dict):
+            manifest = ver_manifest
+    configured_forbidden = [
+        str(t).strip() for t in (manifest.get("forbidden_terms") or []) if str(t).strip()
+    ]
+    forbidden_terms = list(
+        dict.fromkeys([*_DEFAULT_COMPLIANCE_FORBIDDEN_TERMS, *configured_forbidden])
+    )
+
+    blockers: list[dict[str, Any]] = []
+    unresolved_placeholders = 0
+    forbidden_hits = 0
+
+    for locator, text in _extract_run_text_for_preflight(manager, row):
+        ph_matches = _PLACEHOLDER_PATTERN.findall(text)
+        if ph_matches:
+            unresolved_placeholders += len(ph_matches)
+            blockers.append(
+                {
+                    "code": "unresolved_placeholder",
+                    "label": f"残留未替换占位符：{ph_matches[0]}",
+                    "location": locator,
+                    "object_id": locator,
+                    "severity": "blocker",
+                }
+            )
+        for term in forbidden_terms:
+            if term in text:
+                forbidden_hits += 1
+                blockers.append(
+                    {
+                        "code": "forbidden_compliance_term",
+                        "label": f"命中合规禁用词：「{term}」",
+                        "location": locator,
+                        "object_id": locator,
+                        "severity": "blocker",
+                    }
+                )
+
+    q_gates = row.get("quality_gates") if isinstance(row.get("quality_gates"), dict) else {}
+    rules_snap = q_gates.get("rules_check") if isinstance(q_gates.get("rules_check"), dict) else {}
+    rules_issues = rules_snap.get("issues") if isinstance(rules_snap.get("issues"), list) else []
+    date_conflicts = 0
+    for issue in rules_issues:
+        if not isinstance(issue, dict):
+            continue
+        cat = str(issue.get("category") or "")
+        sev = str(issue.get("severity") or "")
+        if cat == "period_mismatch":
+            date_conflicts += 1
+            blockers.append(
+                {
+                    "code": "date_period_conflict",
+                    "label": str(issue.get("description") or "日期/报告期口径不一致"),
+                    "location": str(issue.get("location") or issue.get("object_id") or ""),
+                    "object_id": str(issue.get("object_id") or ""),
+                    "severity": "blocker" if sev == "blocker" else "warning",
+                }
+            )
+        elif sev == "blocker":
+            blockers.append(
+                {
+                    "code": cat or "rules_blocker",
+                    "label": str(issue.get("description") or "质检规则硬拦截"),
+                    "location": str(issue.get("location") or issue.get("object_id") or ""),
+                    "object_id": str(issue.get("object_id") or ""),
+                    "severity": "blocker",
+                }
+            )
+
+    if int(rules_snap.get("blocker_count") or 0) > 0 and not any(
+        b["code"] not in {"unresolved_placeholder", "forbidden_compliance_term"} for b in blockers
+    ):
+        blockers.append(
+            {
+                "code": "rules_check_blocker",
+                "label": f"确定性规则核验存在 {int(rules_snap.get('blocker_count') or 0)} 项硬拦截",
+                "location": "",
+                "object_id": "",
+                "severity": "blocker",
+            }
+        )
+
+    is_finalized = str(row.get("finalization_status") or "") == "finalized"
+    correction_hold = _hold(manager, row)
+    whole_review_req = bool(row.get("whole_report_review_required"))
+    if correction_hold or whole_review_req:
+        blockers.append(
+            {
+                "code": "correction_review_required",
+                "label": "存在待复核的上游来源更正影响，请先确认处理",
+                "location": "",
+                "object_id": "",
+                "severity": "blocker",
+            }
+        )
+
+    blocker_count = sum(1 for b in blockers if b.get("severity") == "blocker")
+    compliance_passed = blocker_count == 0
+
+    outbound_channels: list[dict[str, Any]] = []
+    if channel_store is not None and hasattr(channel_store, "list"):
+        try:
+            for ch in channel_store.list().get("items") or []:
+                if not isinstance(ch, dict):
+                    continue
+                kind = str(ch.get("kind") or "").strip().lower()
+                mapped = _KIND_TO_DELIVERY_CHANNEL.get(kind)
+                if not mapped:
+                    continue
+                outbound_channels.append(
+                    {
+                        "id": str(ch.get("id") or ""),
+                        "name": str(ch.get("name") or ch.get("id") or ""),
+                        "kind": kind,
+                        "delivery_channel": mapped,
+                        "enabled": bool(ch.get("enabled", True)),
+                        "configured": bool(ch.get("configured", False)),
+                        "checked_by_default": False,
+                    }
+                )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("report_delivery_preflight_channels_failed", error_type=type(exc).__name__)
+
+    return {
+        "compliance_summary": {
+            "passed": compliance_passed,
+            "unresolved_placeholders_count": unresolved_placeholders,
+            "forbidden_terms_count": forbidden_hits,
+            "date_consistency_ok": date_conflicts == 0,
+            "blocker_count": blocker_count,
+            "blockers": blockers[:20],
+        },
+        "finalization_immutability": {
+            "is_finalized": is_finalized,
+            "in_place_overwrite_forbidden": True,
+            "correction_policy": (
+                "derive_new_revision_only" if is_finalized else "in_place_or_slot_rerun"
+            ),
+            "correction_hold_active": correction_hold,
+            "pending_correction_notice_auto_sent": False,
+        },
+        "human_confirm_gate": {
+            "default_outbound_checked": False,
+            "auto_send_allowed": False,
+            "require_explicit_confirm": True,
+            "modes": ["finalize_only", "finalize_and_deliver"],
+        },
+        "outbound_channels": outbound_channels,
     }
 
 
@@ -1408,6 +1630,8 @@ def preview_run_delivery(
             resolved_targets = [copy.deepcopy(t) for t in (plan.get("targets") or [])]
         elif body.targets:
             resolved_targets = [_normalize_target(t, i) for i, t in enumerate(body.targets)]
+        elif body.preflight_only:
+            resolved_targets = []
         else:
             raise WorkflowError(
                 "请选择已保存的交付方案或提供交付目标", "delivery_targets_required", 422
@@ -1427,6 +1651,9 @@ def preview_run_delivery(
             )
             for tgt in resolved_targets
         ]
+        finalize_preflight = build_finalize_delivery_preflight(
+            manager, row, channel_store=channel_store
+        )
 
     counts = {
         "total": len(preview_targets),
@@ -1448,6 +1675,9 @@ def preview_run_delivery(
         "plan_name": plan_name,
         "finalization_status": final_status,
         "can_execute": counts["ready"] > 0,
+        "default_outbound_checked": False,
+        "human_confirm_gate": finalize_preflight["human_confirm_gate"],
+        "finalize_preflight": finalize_preflight,
         "counts": counts,
         "targets": preview_targets,
     }
@@ -1458,6 +1688,21 @@ def execute_run_delivery(
 ) -> dict[str, Any]:
     if body.dry_run:
         return preview_run_delivery(run_id, body, request)
+
+    if body.auto_dispatch:
+        log.warning("report_delivery_auto_dispatch_blocked", run_id=run_id)
+        raise WorkflowError(
+            "外部交付渠道严禁无人值守自动推送，必须经人工显式确认",
+            "delivery_human_confirm_required",
+            403,
+        )
+    if body.human_confirmed is False:
+        log.warning("report_delivery_human_confirm_missing", run_id=run_id)
+        raise WorkflowError(
+            "请先完成人工显式确认后再执行外发推送",
+            "delivery_human_confirm_required",
+            409,
+        )
 
     manager = _manager(request)
     research = getattr(request.app.state, "research", None)
@@ -1502,6 +1747,8 @@ def execute_run_delivery(
             "results": [],
             "retry_count": 0,
             "note": body.note.strip(),
+            "human_confirmed": True,
+            "auto_sent": False,
             "created_at": now,
             "updated_at": now,
         }
