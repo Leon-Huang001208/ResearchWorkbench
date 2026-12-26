@@ -1051,7 +1051,7 @@ test('V2-M1 FinGPT UI: T3 interleaved timeline, zero .fg-runbar/TurnMetaBar, tra
     assert.ok(slashPopover, 'Typing / opens upward Slash Commands autocomplete popover');
     assert.equal(slashPopover.querySelector('input'), null, 'Slash Commands popover has zero inner search box');
     const slashCmds = Array.from(slashPopover.querySelectorAll('[data-slash-option]'), (b) => b.getAttribute('data-slash-option'));
-    assert.deepEqual(slashCmds, ['deep', 'plan', 'collab', 'model', 'asof', 'attach', 'export', 'clear']);
+    assert.deepEqual(slashCmds, ['deep', 'plan', 'compare', 'collab', 'model', 'asof', 'attach', 'export', 'clear']);
 
     // Filter `/as` -> `/asof` -> Enter opens `/asof` presets popover
     textarea._value = '/as';

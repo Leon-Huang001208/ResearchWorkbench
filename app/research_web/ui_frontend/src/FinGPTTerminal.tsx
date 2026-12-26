@@ -29,6 +29,7 @@ import { extractFinGPTWorkspaceFilePath, linkifyTickersInMarkdown, parseInboundF
 import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from './icons';
 import { wordDocument } from './FinGPTWord';
 import { exportImage, exportName, printReport, reportTitle, type ResearchExport } from './FinGPTExport';
+import { CitationHoverCard, type CitationHoverPayload } from './FinGPTCitationCard';
 import { SafeMarkdown, sanitizeHref, type SafeMarkdownFigureInfo, type SafeMarkdownLinkInfo } from './workspace-utils';
 import type { FinGPTWorkspaceProps } from './workspace-types';
 import type {
@@ -158,6 +159,7 @@ export interface TerminalModel {
 const SLASH_COMMANDS: ReadonlyArray<{ id: string; command: string; description: string }> = [
   { id: 'deep', command: '/deep', description: '开启或关闭「深度研究」两级树状工作流' },
   { id: 'plan', command: '/plan', description: '本轮先出研究提纲确认再执行' },
+  { id: 'compare', command: '/compare', description: '多标的标准化横向对比（表格 + 归一化活图 + 差异结论）' },
   { id: 'collab', command: '/collab', description: '开启或配置多底座协同' },
   { id: 'model', command: '/model', description: '切换当前会话使用的底座与模型' },
   { id: 'asof', command: '/asof', description: '设定历史研究时点（PIT 回溯）' },
@@ -165,6 +167,46 @@ const SLASH_COMMANDS: ReadonlyArray<{ id: string; command: string; description: 
   { id: 'export', command: '/export', description: '打开导出与沉淀弹层' },
   { id: 'clear', command: '/clear', description: '新建一条空白研究会话' },
 ];
+
+interface MemoryRecallItem {
+  key: string;
+  kind: 'session' | 'report' | 'knowledge';
+  id: string;
+  title: string;
+  subtitle: string;
+  href?: string;
+  version?: string;
+}
+
+interface MemoryRecallState {
+  symbol: string;
+  label: string;
+  items: MemoryRecallItem[];
+}
+
+function buildCompareWorkflowPrompt(rawQuestion: string, tickers: ReferencedTickerPayload[]): string {
+  const tickerList = tickers
+    .map((item) => (item.name && item.name !== item.symbol ? `${item.name}(${item.symbol})` : item.symbol))
+    .filter(Boolean);
+  const targetLabel = tickerList.length >= 2 ? tickerList.join('、') : tickerList[0] || '所选标的';
+  const trimmed = rawQuestion.trim();
+  const directive =
+    '[横向对比工作流] 请严格输出：(1) 标准化横向对比表（覆盖核心财务/估值/增长或费率与跟踪误差等关键口径并统一时间基准）；(2) 至少一张归一化相对走势或核心指标对比交互图表（.chart.json v2）；(3) 核心差异归因与明确配置结论。';
+  if (!trimmed) {
+    return `对 ${targetLabel} 进行标准化横向对比分析。\n\n${directive}`;
+  }
+  return `${trimmed}\n\n${directive}`;
+}
+
+function buildMemoryContextBlock(memories: MemoryRecallItem[]): string {
+  if (!memories.length) return '';
+  const lines = memories.map((m, idx) => {
+    const kindLabel = m.kind === 'session' ? '历史会话' : m.kind === 'report' ? '内部研报' : '知识库文档';
+    const meta = m.subtitle ? `（${m.subtitle}）` : '';
+    return `${idx + 1}. [${kindLabel}] ${m.title}${meta}`;
+  });
+  return `[已挂载历史研究记忆] 请先核对并衔接以下历史研究上下文，指出最新变化与延续/反转结论：\n${lines.join('\n')}`;
+}
 
 type MentionRowItem =
   | {
@@ -1549,6 +1591,9 @@ function Markdown({
   m2,
   onOpenAuditFile,
   onOpenWorkspaceFile,
+  sourceDetails,
+  queryRows,
+  historyId,
 }: {
   text:string;
   sources:Source[];
@@ -1558,7 +1603,64 @@ function Markdown({
   m2?:FinGPTM2Api;
   onOpenAuditFile?:(file:WorkspaceFile)=>void;
   onOpenWorkspaceFile?:(file:WorkspaceFile)=>void;
+  sourceDetails?:Map<number,string>;
+  queryRows?:TerminalModel['queryRows'];
+  historyId?:string;
 }) {
+  const [citationHover, setCitationHover] = useState<CitationHoverPayload | null>(null);
+  const citeOpenTimerRef = useRef<number | null>(null);
+  const citeCloseTimerRef = useRef<number | null>(null);
+
+  const clearCitationTimers = () => {
+    if (citeOpenTimerRef.current !== null) {
+      window.clearTimeout(citeOpenTimerRef.current);
+      citeOpenTimerRef.current = null;
+    }
+    if (citeCloseTimerRef.current !== null) {
+      window.clearTimeout(citeCloseTimerRef.current);
+      citeCloseTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => () => clearCitationTimers(), []);
+
+  const findSourceByIndex = (n: number): Source | undefined =>
+    sources.find((s, i) => sourceNumber(s, i) === n) || sources[n - 1];
+
+  const openCitationHoverForAnchor = (anchor: HTMLAnchorElement, immediate = false) => {
+    const href = anchor.getAttribute('href') || '';
+    if (!href.startsWith('#fg-source-')) return;
+    const n = Number(href.slice(11));
+    if (!Number.isFinite(n) || n <= 0) return;
+    const matched = findSourceByIndex(n);
+    if (!matched) return;
+    const show = () => {
+      const rect = typeof anchor.getBoundingClientRect === 'function' ? anchor.getBoundingClientRect() : null;
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+      const cardW = Math.min(352, Math.max(240, vw - 24));
+      const below = !rect || rect.top < 180;
+      const top = rect ? (below ? rect.bottom + 8 : rect.top - 8) : 96;
+      const rawLeft = rect ? rect.left - 16 : 24;
+      const left = Math.max(12, Math.min(vw - cardW - 12, rawLeft));
+      setCitationHover({
+        index: n,
+        source: matched,
+        detail: sourceDetails?.get(n),
+        top,
+        left,
+        below,
+      });
+    };
+    clearCitationTimers();
+    if (immediate) show();
+    else citeOpenTimerRef.current = window.setTimeout(show, 180);
+  };
+
+  const scheduleCitationClose = () => {
+    clearCitationTimers();
+    citeCloseTimerRef.current = window.setTimeout(() => setCitationHover(null), 220);
+  };
+
   const withCitations = text.replace(new RegExp(citationPattern.source+String.raw`(?!\()`, 'g'),(token:string,id:string)=>{
     const index = sources.findIndex((s,i)=>s.id===id || 'S'+sourceNumber(s,i)===id || (s.datasetId && 'dataset:'+s.datasetId===id));
     if(index<0)return token; const n=sourceNumber(sources[index],index);return '['+n+'](#fg-source-'+n+')';
@@ -1667,10 +1769,58 @@ function Markdown({
       }
     : undefined;
 
-  return <div className="fg-body" onClick={event=>{
-    const href=(event.target as HTMLElement).closest('a')?.getAttribute('href');
-    if(href?.startsWith('#fg-source-')) {event.preventDefault(); open(Number(href.slice(11)));}
-  }}><SafeMarkdown content={content} resolveHref={resolveWorkspace} resolveImageSrc={resolveWorkspace} onFigureClick={handleFigureClick} renderFigureFooter={renderFigureFooter} renderCustomFigure={renderCustomFigure} renderLink={renderLink}/></div>;
+  return <>
+    <div
+      className="fg-body"
+      onClick={event=>{
+        const href=(event.target as HTMLElement).closest('a')?.getAttribute('href');
+        if(href?.startsWith('#fg-source-')) {
+          event.preventDefault();
+          clearCitationTimers();
+          setCitationHover(null);
+          open(Number(href.slice(11)));
+        }
+      }}
+      onMouseOver={event=>{
+        const anchor=(event.target as HTMLElement | null)?.closest?.('a[href^="#fg-source-"]') as HTMLAnchorElement | null;
+        if(!anchor)return;
+        openCitationHoverForAnchor(anchor, false);
+      }}
+      onMouseOut={event=>{
+        const anchor=(event.target as HTMLElement | null)?.closest?.('a[href^="#fg-source-"]');
+        if(!anchor)return;
+        const related=event.relatedTarget as HTMLElement | null;
+        if(related && anchor.contains(related))return;
+        scheduleCitationClose();
+      }}
+      onFocusCapture={event=>{
+        const anchor=(event.target as HTMLElement | null)?.closest?.('a[href^="#fg-source-"]') as HTMLAnchorElement | null;
+        if(!anchor)return;
+        openCitationHoverForAnchor(anchor, true);
+      }}
+      onBlurCapture={event=>{
+        const anchor=(event.target as HTMLElement | null)?.closest?.('a[href^="#fg-source-"]');
+        if(!anchor)return;
+        scheduleCitationClose();
+      }}
+    >
+      <SafeMarkdown content={content} resolveHref={resolveWorkspace} resolveImageSrc={resolveWorkspace} onFigureClick={handleFigureClick} renderFigureFooter={renderFigureFooter} renderCustomFigure={renderCustomFigure} renderLink={renderLink}/>
+    </div>
+    {citationHover && (
+      <CitationHoverCard
+        payload={citationHover}
+        historyId={historyId || sessionId}
+        queryRows={queryRows}
+        onLocateSource={open}
+        onKeepOpen={clearCitationTimers}
+        onScheduleClose={scheduleCitationClose}
+        onClose={() => {
+          clearCitationTimers();
+          setCitationHover(null);
+        }}
+      />
+    )}
+  </>;
 }
 
 function NoteFile({name,body,refs,open}:{name:string;body:string;refs:Source[];open:(n:number)=>void}){
@@ -1782,6 +1932,12 @@ export function FinGPTTerminal(p:FormProps) {
   const [asOfError,setAsOfError]=useState('');
   const [deepResearchOverride,setDeepResearchOverride]=useState<boolean | null>(null);
   const [planMode,setPlanMode]=useState(false);
+  const [compareMode,setCompareMode]=useState(false);
+  const [memoryRecall,setMemoryRecall]=useState<MemoryRecallState | null>(null);
+  const [memoryRecallExpanded,setMemoryRecallExpanded]=useState(false);
+  const [dismissedRecallSymbols,setDismissedRecallSymbols]=useState<Record<string,boolean>>({});
+  const [attachedMemories,setAttachedMemories]=useState<MemoryRecallItem[]>([]);
+  const memoryRecallCacheRef=useRef<Map<string,MemoryRecallItem[]>>(new Map());
   const [collabEnabled,setCollabEnabled]=useState(false);
   const [collabWorkers,setCollabWorkers]=useState<CollaborationWorkerSelection[]>([]);
   const [collabPickerOpen,setCollabPickerOpen]=useState(false);
@@ -1798,7 +1954,7 @@ export function FinGPTTerminal(p:FormProps) {
   const propDeepResearch=p.researchDepth==='agent' || p.researchDepth==='deep';
   const deepResearch=deepResearchOverride!==null ? deepResearchOverride : propDeepResearch;
   useEffect(()=>{setDeepResearchOverride(null);setRequestedPanelFile(null);},[p.researchDepth,p.sessionId]);
-  useEffect(()=>{setPlanMode(false);},[p.sessionId]);
+  useEffect(()=>{setPlanMode(false);setCompareMode(false);setMemoryRecall(null);setMemoryRecallExpanded(false);setDismissedRecallSymbols({});setAttachedMemories([]);},[p.sessionId]);
   const toggleDeepResearch=(next?:boolean)=>{
     const target=typeof next==='boolean' ? next : !deepResearch;
     setLocal(false);
@@ -1952,6 +2108,114 @@ export function FinGPTTerminal(p:FormProps) {
   const [problem,setProblem]=useState('');
   const [loading,setLoading]=useState(false);
   const [local,setLocal]=useState(false);
+  const referencedTickerKey=serializedComposer.referencedTickers.map(tk=>`${tk.symbol}:${tk.name||''}`).join('|');
+  useEffect(()=>{
+    if(!m2Enabled || local || !serializedComposer.referencedTickers.length){
+      setMemoryRecall(null);
+      setMemoryRecallExpanded(false);
+      return;
+    }
+    const candidates=[...serializedComposer.referencedTickers].reverse();
+    const target=candidates.find(tk=>!dismissedRecallSymbols[tk.symbol.toUpperCase()]);
+    if(!target){
+      setMemoryRecall(null);
+      return;
+    }
+    const symKey=target.symbol.toUpperCase();
+    const label=target.name && target.name!==target.symbol ? target.name : target.symbol;
+    const attachedKeys=new Set(attachedMemories.map(item=>item.key));
+    const existingMatIds=new Set(serializedComposer.referencedMaterials.map(item=>`${item.source_type}:${item.id}`));
+    const filterFresh=(items:MemoryRecallItem[])=>items.filter(item=>{
+      if(attachedKeys.has(item.key))return false;
+      if(item.kind==='session' && p.sessionId && item.id===p.sessionId)return false;
+      if((item.kind==='report' || item.kind==='knowledge') && existingMatIds.has(`${item.kind}:${item.id}`))return false;
+      return true;
+    });
+    const cached=memoryRecallCacheRef.current.get(symKey);
+    if(cached){
+      const fresh=filterFresh(cached);
+      setMemoryRecall(fresh.length ? {symbol:symKey,label,items:fresh} : null);
+      return;
+    }
+    let cancelled=false;
+    const timer=window.setTimeout(()=>{
+      const api=m2ApiRef.current;
+      if(!api)return;
+      const queryTerm=target.name && target.name!==target.symbol ? target.name : target.symbol;
+      const runLookup=async()=>{
+        const out:MemoryRecallItem[]=[];
+        const seen=new Set<string>();
+        const pushUnique=(item:MemoryRecallItem)=>{
+          if(seen.has(item.key))return;
+          seen.add(item.key);
+          out.push(item);
+        };
+        const [sessionRes,mentionRes]=await Promise.allSettled([
+          api.searchSessions ? api.searchSessions({q:queryTerm,limit:4}) : Promise.resolve({total:0,items:[]}),
+          api.searchMentions ? api.searchMentions(queryTerm,{sessionId:p.sessionId,limit:4}) : Promise.resolve({query:queryTerm,tickers:[],sessionFiles:[],knowledge:[],reports:[]}),
+        ]);
+        if(sessionRes.status==='fulfilled' && Array.isArray(sessionRes.value?.items)){
+          const lowerName=queryTerm.toLowerCase();
+          const lowerSym=symKey.toLowerCase();
+          const bareCode=lowerSym.replace(/\.[a-z]+$/,'');
+          const validSessions=sessionRes.value.items.filter(s=>{
+            if(!s?.id || (p.sessionId && s.id===p.sessionId))return false;
+            const st=(s.status || '').toLowerCase();
+            if(st==='cancelled' || st==='failed' || st==='interrupted')return false;
+            return true;
+          });
+          const isStrongMatch=(s:ResearchStudyItem)=>{
+            const fields=Array.isArray(s.matchFields) ? s.matchFields : [];
+            if(fields.some(f=>f==='title' || f==='source' || f==='file' || f==='ticker'))return true;
+            const tLower=(s.title || '').toLowerCase();
+            return tLower.includes(lowerName) || tLower.includes(lowerSym) || (bareCode.length>=4 && tLower.includes(bareCode));
+          };
+          const strongSessions=validSessions.filter(isStrongMatch);
+          const chosenSessions=strongSessions.length > 0 ? strongSessions : validSessions.slice(0,2);
+          for(const s of chosenSessions){
+            const dateLabel=s.time ? timeOf(s.time) : '';
+            pushUnique({
+              key:`session:${s.id}`,
+              kind:'session',
+              id:s.id,
+              title:s.title || '历史研究会话',
+              subtitle:[s.harnessName || s.model || '',dateLabel].filter(Boolean).join(' · ') || '历史研究',
+              href:s.href || `#/fingpt?session=${encodeURIComponent(s.id)}`,
+            });
+          }
+        }
+        if(mentionRes.status==='fulfilled' && mentionRes.value){
+          for(const rep of mentionRes.value.reports || []){
+            pushUnique({
+              key:`report:${rep.sourceId || rep.id}`,
+              kind:'report',
+              id:rep.sourceId || rep.id,
+              title:rep.title,
+              subtitle:rep.periodLabel || rep.subtitle || '内部研报',
+              version:rep.version,
+            });
+          }
+          for(const kb of mentionRes.value.knowledge || []){
+            pushUnique({
+              key:`knowledge:${kb.sourceId || kb.id}`,
+              kind:'knowledge',
+              id:kb.sourceId || kb.id,
+              title:kb.title,
+              subtitle:kb.kbName || kb.subtitle || '知识库文档',
+              version:kb.version,
+            });
+          }
+        }
+        const trimmed=out.slice(0,5);
+        memoryRecallCacheRef.current.set(symKey,trimmed);
+        if(cancelled)return;
+        const fresh=filterFresh(trimmed);
+        setMemoryRecall(fresh.length ? {symbol:symKey,label,items:fresh} : null);
+      };
+      void runLookup();
+    },220);
+    return ()=>{cancelled=true;window.clearTimeout(timer);};
+  },[m2Enabled,local,referencedTickerKey,p.sessionId,dismissedRecallSymbols,attachedMemories.length]);
   const [search,setSearch]=useState('');
   const localDrawer=useState(false);
   const [side,setSide]=p.historyDrawer ?? localDrawer;
@@ -2303,7 +2567,8 @@ export function FinGPTTerminal(p:FormProps) {
       const rect = range?.getBoundingClientRect?.();
       if (rect && containerRect && (rect.width > 0 || rect.height > 0)) {
         top = Math.max(12, Math.round(rect.top - containerRect.top - 42));
-        left = Math.max(16, Math.min(Math.round(rect.left - containerRect.left + rect.width / 2 - 96), Math.max(16, Math.round(containerRect.width - 220))));
+        const maxLeft = Math.max(12, Math.round(containerRect.width - (containerRect.width < 480 ? 256 : 220)));
+        left = Math.max(12, Math.min(Math.round(rect.left - containerRect.left + rect.width / 2 - 96), maxLeft));
       }
     } catch {
       /* fallback coords */
@@ -2735,7 +3000,13 @@ export function FinGPTTerminal(p:FormProps) {
   function submit(overrideQuestion?:string) {
     const currentSegs = overrideQuestion !== undefined ? [{kind:'text' as const,text:overrideQuestion}] : composerSegments;
     const serialized = serializeComposerSegments(currentSegs);
-    const question = (overrideQuestion !== undefined ? overrideQuestion : serialized.prompt).trim();
+    const rawQuestion = (overrideQuestion !== undefined ? overrideQuestion : serialized.prompt).trim();
+    const useCompareWorkflow = overrideQuestion === undefined && compareMode;
+    const baseQuestion = useCompareWorkflow
+      ? buildCompareWorkflowPrompt(rawQuestion, serialized.referencedTickers)
+      : rawQuestion;
+    const memoryBlock = overrideQuestion === undefined ? buildMemoryContextBlock(attachedMemories) : '';
+    const question = memoryBlock && baseQuestion ? `${baseQuestion}\n\n${memoryBlock}` : baseQuestion;
     if(overrideQuestion === undefined){
       const invalidErr = findInvalidAsOfError(currentSegs);
       if(invalidErr){
@@ -2774,6 +3045,16 @@ export function FinGPTTerminal(p:FormProps) {
           ? [{kind:'plan' as const,id:'plan',label:'Plan'},...serialized.inlineTokens]
           : serialized.inlineTokens;
       const hasRichTokens=effectiveInlineTokens.some(tok=>tok.kind!=='text');
+      const memoryMaterials:ReferencedMaterialPayload[]=
+        overrideQuestion === undefined
+          ? attachedMemories
+              .filter((m): m is MemoryRecallItem & {kind:'report'|'knowledge'} => m.kind==='report' || m.kind==='knowledge')
+              .map(m=>({source_type:m.kind,id:m.id,title:m.title,...(m.version?{version:m.version}:{})}))
+          : [];
+      const mergedReferencedMaterials=[
+        ...serialized.referencedMaterials,
+        ...memoryMaterials.filter(mm=>!serialized.referencedMaterials.some(ex=>ex.source_type===mm.source_type && ex.id===mm.id)),
+      ];
       try {
         if(m2Enabled){
           await t.send(question,{
@@ -2782,7 +3063,7 @@ export function FinGPTTerminal(p:FormProps) {
             ...(sendSkillIds.length?{selectedSkills:sendSkillIds}:{}),
             ...(pinnedSkillIds.length?{pinnedSkills:pinnedSkillIds}:{}),
             ...(serialized.referencedTickers.length?{referencedTickers:serialized.referencedTickers}:{}),
-            ...(serialized.referencedMaterials.length?{referencedMaterials:serialized.referencedMaterials}:{}),
+            ...(mergedReferencedMaterials.length?{referencedMaterials:mergedReferencedMaterials}:{}),
             ...(hasRichTokens?{inlineTokens:effectiveInlineTokens}:{}),
             ...(effectiveAsOf?{asOf:effectiveAsOf}:{}),
             ...(currentFocus?{focusSelection:currentFocus}:{}),
@@ -2794,6 +3075,10 @@ export function FinGPTTerminal(p:FormProps) {
         setComposerSegments([]);
         syncDraftToHost('');
         setPlanMode(false);
+        setCompareMode(false);
+        setAttachedMemories([]);
+        setMemoryRecall(null);
+        setMemoryRecallExpanded(false);
         if(currentFocus)setFocusSelection(null);
       }
       finally{setPending('');}
@@ -3060,6 +3345,20 @@ export function FinGPTTerminal(p:FormProps) {
       requestAnimationFrame(()=>composerRef.current?.focus());
       return;
     }
+    if(cmdId==='compare'){
+      setComposerSegments(prev=>{
+        const next=normalizeSegments(
+          prev.map(seg=>seg.kind==='text'?{...seg,text:(seg.text||'').replace(/(?:^|\s)\/[^\s]*$/,'')}:seg),
+        );
+        syncDraftToHost(serializeComposerSegments(next).plainText);
+        return next;
+      });
+      const next=!compareMode;
+      setCompareMode(next);
+      notifyToast(next ? '已开启「横向对比」工作流（标准化对比表 + 归一化活图 + 差异结论）' : '已关闭「横向对比」工作流');
+      requestAnimationFrame(()=>composerRef.current?.focus());
+      return;
+    }
     if(cmdId==='asof'){
       setComposerSegments(prev=>{
         const cleaned=prev.map(seg=>seg.kind==='text'?{...seg,text:(seg.text||'').replace(/^\s*\/[^\s]*$/,'')}:seg);
@@ -3170,7 +3469,23 @@ export function FinGPTTerminal(p:FormProps) {
   const readyExternalProviders=(p.harnessPickerData?.providers || []).filter(prov=>prov.available && !prov.disabled);
   const noExternalHarnessReady=Boolean(!local && !p.loading && !t.running && p.harnessesAllowed && readyExternalProviders.length===0);
   const hasInlineAsOfToken=composerSegments.some(seg=>seg.kind==='asof');
-  const hasSendableInput=Boolean(serializedComposer.hasContent && !asOfError);
+  const hasSendableInput=Boolean((serializedComposer.hasContent || (compareMode && serializedComposer.referencedTickers.length >= 2)) && !asOfError);
+  const attachMemoryItems=(items:MemoryRecallItem[])=>{
+    if(!items.length)return;
+    setAttachedMemories(prev=>{
+      const existing=new Set(prev.map(x=>x.key));
+      const added=items.filter(x=>!existing.has(x.key));
+      return added.length ? [...prev,...added] : prev;
+    });
+    setMemoryRecall(prev=>{
+      if(!prev)return null;
+      const addedKeys=new Set(items.map(x=>x.key));
+      const remaining=prev.items.filter(x=>!addedKeys.has(x.key));
+      return remaining.length ? {...prev,items:remaining} : null;
+    });
+    setMemoryRecallExpanded(false);
+    notifyToast(`已挂载 ${items.length} 篇历史研究为本轮参考上下文`);
+  };
   const composerPlaceholder=canSteer
     ? '运行中，可输入补充要求随时纠偏…'
     : local
@@ -3193,6 +3508,88 @@ export function FinGPTTerminal(p:FormProps) {
       </div>
     )}
     {composerDragging && <div className="fg-drop-overlay" aria-live="polite"><ShellIcon name="upload"/><span>松开即可上传到当前研究</span></div>}
+    {m2Enabled && !local && memoryRecall && memoryRecall.items.length > 0 && (
+      <div
+        className={`fg-memory-recall ${memoryRecallExpanded ? 'is-expanded' : ''}`.trim()}
+        role="region"
+        aria-label="历史研究记忆唤醒"
+        data-memory-recall-bar="true"
+      >
+        <div className="fg-memory-recall-row">
+          <button
+            type="button"
+            className="fg-memory-recall-summary"
+            data-memory-recall-toggle="true"
+            aria-expanded={memoryRecallExpanded}
+            onClick={() => setMemoryRecallExpanded((v) => !v)}
+          >
+            <span className="fg-memory-recall-lead-icon" aria-hidden="true">
+              <ShellIcon name="history" />
+            </span>
+            <span className="fg-memory-recall-copy">
+              <span>发现</span>
+              <strong className="is-num">{memoryRecall.items.length}</strong>
+              <span>篇关于</span>
+              <span className="fg-memory-recall-target">{memoryRecall.label}</span>
+              <span>的历史研究</span>
+            </span>
+            <ShellIcon name={memoryRecallExpanded ? 'chevronUp' : 'chevronDown'} />
+          </button>
+          <div className="fg-memory-recall-actions">
+            <button
+              type="button"
+              className="fg-memory-recall-btn"
+              data-memory-recall-attach="true"
+              onClick={() => attachMemoryItems(memoryRecall.items)}
+            >
+              一键挂载
+            </button>
+            <button
+              type="button"
+              className="fg-memory-recall-dismiss"
+              data-memory-recall-dismiss="true"
+              aria-label="忽略此历史研究提示"
+              onClick={() => {
+                setDismissedRecallSymbols((prev) => ({ ...prev, [memoryRecall.symbol]: true }));
+                setMemoryRecall(null);
+                setMemoryRecallExpanded(false);
+              }}
+            >
+              <ShellIcon name="close" />
+            </button>
+          </div>
+        </div>
+        {memoryRecallExpanded && (
+          <ul className="fg-memory-recall-list" data-memory-recall-list="true">
+            {memoryRecall.items.map((item) => {
+              const kindIcon = item.kind === 'session' ? 'chat' : item.kind === 'report' ? 'document' : 'book';
+              const kindText = item.kind === 'session' ? '历史会话' : item.kind === 'report' ? '内部研报' : '知识库';
+              return (
+                <li key={item.key} className="fg-memory-recall-item">
+                  <span className={`fg-memory-recall-item-icon is-${item.kind}`} aria-hidden="true">
+                    <ShellIcon name={kindIcon} />
+                  </span>
+                  <div className="fg-memory-recall-item-body">
+                    <span className="fg-memory-recall-title" title={item.title}>{item.title}</span>
+                    <small className="fg-memory-recall-meta">
+                      {[kindText, item.subtitle].filter(Boolean).join(' · ')}
+                    </small>
+                  </div>
+                  <button
+                    type="button"
+                    className="fg-memory-recall-pick"
+                    data-memory-recall-pick={item.id}
+                    onClick={() => attachMemoryItems([item])}
+                  >
+                    + 挂载
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    )}
     {m2Enabled && acMode && (
       <FinGPTAutocompleteList
         mode={acMode}
@@ -3313,8 +3710,21 @@ export function FinGPTTerminal(p:FormProps) {
           </button>
         </div>
       )}
-      {(activeCollabWorkers.length>0 || p.attachments?.length || activeInputs.length>0 || (p.researchAsOf && !hasInlineAsOfToken)) ?
+      {(activeCollabWorkers.length>0 || attachedMemories.length>0 || p.attachments?.length || activeInputs.length>0 || (p.researchAsOf && !hasInlineAsOfToken)) ?
         <div className="fg-row fg-chips">
+          {attachedMemories.map(mem=>(
+            <Button
+              key={mem.key}
+              size="sm"
+              className="fg-memory-chip"
+              data-memory-chip={mem.id}
+              onClick={()=>setAttachedMemories(prev=>prev.filter(item=>item.key!==mem.key))}
+            >
+              <ShellIcon name="history"/>
+              <span>历史记忆 · {mem.title}</span>
+              <ShellIcon name="close"/>
+            </Button>
+          ))}
           {activeCollabWorkers.length>0 && (
             <span className="fg-skill-chip fg-collab-chip" data-collab-chip="true">
               <button
@@ -3474,6 +3884,34 @@ export function FinGPTTerminal(p:FormProps) {
           >
             <span>Plan</span>
             <ShellIcon name="close"/>
+          </button>
+        )}
+        {compareMode && (
+          <button
+            type="button"
+            className="fg-bar-mode-chip fg-bar-mode-chip--compare"
+            data-compare-mode-chip="true"
+            aria-label="关闭横向对比工作流"
+            data-tooltip="横向对比工作流已开启（标准化对比表 + 归一化活图 + 差异结论），点击关闭"
+            onClick={()=>setCompareMode(false)}
+          >
+            <span>横向对比</span>
+            <ShellIcon name="close"/>
+          </button>
+        )}
+        {!compareMode && m2Enabled && !local && serializedComposer.referencedTickers.length >= 2 && (
+          <button
+            type="button"
+            className="fg-compare-suggest-chip"
+            data-compare-suggest-chip="true"
+            aria-label={`一键横向对比 ${serializedComposer.referencedTickers.length} 只标的`}
+            data-tooltip="开启 /compare 标准化多标的横向对比工作流"
+            onClick={()=>{
+              setCompareMode(true);
+              notifyToast('已开启「横向对比」工作流（标准化对比表 + 归一化活图 + 差异结论）');
+            }}
+          >
+            <span>横向对比 {serializedComposer.referencedTickers.length} 只标的</span>
           </button>
         )}
         {p.harnessesAllowed && p.harnessPickerData ? (
@@ -3686,8 +4124,9 @@ export function FinGPTTerminal(p:FormProps) {
     if(!text)return null;
     const report:ResearchExport={markdown:text,question,sources:round?.sources||refs,
       model:record?'本地检索':t.model};
-    const display=!streaming && (!round || round.status==='completed') ? splitSources(text,report.sources,hasWorkspaceFiles).text : text;
-    const body=<Markdown text={display} sources={report.sources} sessionId={p.sessionId} workspaceFiles={allAuditFiles} m2={t.m2} onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} onOpenWorkspaceFile={m2Enabled ? openWorkspaceFileInPanel : undefined} open={n=>source(n,round?.id)}/>;
+    const split=!streaming && (!round || round.status==='completed') ? splitSources(text,report.sources,hasWorkspaceFiles) : {text,details:new Map<number,string>()};
+    const display=split.text;
+    const body=<Markdown text={display} sources={report.sources} sourceDetails={split.details} queryRows={t.queryRows} historyId={record?.sessionId || p.sessionId} sessionId={p.sessionId} workspaceFiles={allAuditFiles} m2={t.m2} onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} onOpenWorkspaceFile={m2Enabled ? openWorkspaceFileInPanel : undefined} open={n=>source(n,round?.id)}/>;
     if(!(round?.mode?round.mode==='agent':agent))return body;
     // Never prematurely wrap streaming mid-run text inside a `最终报告 · 撰写中` box when no real report heading/structure exists yet
     if(streaming && m2Enabled && !/^#{1,3}\s+/m.test(text) && text.trim().length<260)return body;
@@ -4243,7 +4682,7 @@ export function FinGPTTerminal(p:FormProps) {
         <div className="fg-row fg-reader-actions"><Button size="sm" variant="ghost" onClick={()=>openExport(full.report)}>
           <ShellIcon name="download"/>导出
         </Button></div>
-        <Markdown text={full.report.markdown} sources={full.report.sources} sessionId={p.sessionId} workspaceFiles={allAuditFiles} m2={t.m2} onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} onOpenWorkspaceFile={m2Enabled ? (file)=>{setFull(undefined);openWorkspaceFileInPanel(file);} : undefined} open={n=>{setFull(undefined);source(n,full.roundId);}}/>
+        <Markdown text={full.report.markdown} sources={full.report.sources} queryRows={t.queryRows} historyId={record?.sessionId || p.sessionId} sessionId={p.sessionId} workspaceFiles={allAuditFiles} m2={t.m2} onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} onOpenWorkspaceFile={m2Enabled ? (file)=>{setFull(undefined);openWorkspaceFileInPanel(file);} : undefined} open={n=>{setFull(undefined);source(n,full.roundId);}}/>
       </>}
     </GlassModal>
     {m2Enabled && t.m3 && p.sessionId ? (

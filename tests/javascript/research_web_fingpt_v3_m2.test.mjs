@@ -737,6 +737,21 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     term.m2 = {
       ...term.m2,
       listFolders: async () => [],
+      searchSessions: async ({ q } = {}) => ({
+        total: q && q.includes('茅台') ? 1 : 0,
+        items: q && q.includes('茅台')
+          ? [{
+              id: 'fg_prev_mt',
+              title: '贵州茅台2026Q2批价与渠道库存复盘',
+              href: '#/fingpt?session=fg_prev_mt',
+              running: false,
+              mode: 'agent',
+              time: Math.floor(Date.now() / 1000) - 86400,
+              harnessName: 'Codex',
+              status: 'completed',
+            }]
+          : [],
+      }),
       listSkills: async () => [
         { id: 'seth-klarman-perspective', name: '赛思·克拉曼视角', description: '安全边际与风险规避', category: '投资大师' },
       ],
@@ -896,17 +911,31 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     assert.ok(editor.querySelector('[data-inline-token="skill"][data-token-id="seth-klarman-perspective"]'), 'Selected skill turns into inline atomic token');
     assert.equal(env.root.querySelector('[data-skill-chip]'), null, 'Clunky top gray skill chip bar must NOT exist');
 
-    // 6. `/` V3 command set (NO /mode!) + `/plan` bottom-bar mode chip next to `+`
+    // 6. `/` V3 command set (NO /mode!, includes /compare!) + `/plan` bottom-bar mode chip next to `+`
     editor._value = '/';
     editor.dispatchEvent(new env.Event('input', { bubbles: true }));
     await flush(50);
     const slashIds = Array.from(env.root.querySelectorAll('[data-slash-option]'), (el) => el.getAttribute('data-slash-option'));
-    assert.deepEqual(slashIds, ['deep', 'plan', 'collab', 'model', 'asof', 'attach', 'export', 'clear']);
+    assert.deepEqual(slashIds, ['deep', 'plan', 'compare', 'collab', 'model', 'asof', 'attach', 'export', 'clear']);
     assert.equal(slashIds.includes('mode'), false, '/mode must be removed');
     env.root.querySelector('[data-slash-option="plan"]').click();
     await flush(50);
     assert.ok(env.root.querySelector('.fg-bar [data-plan-mode-chip="true"]'), '/plan activates removable Plan chip next to + in bottom bar');
     assert.equal(editor.querySelector('[data-inline-token="plan"]'), null, '/plan stays in bottom bar next to + instead of inside text area');
+
+    // 6b. Cross-session memory recall bar appears automatically for 600519.SH, expands list, and mounts as context
+    await flush(280);
+    const recallBar = env.root.querySelector('[data-memory-recall-bar="true"]');
+    assert.ok(recallBar, 'Inserting @gzmt triggers cross-session historical research memory recall bar');
+    assert.match(recallBar.textContent, /贵州茅台/);
+    recallBar.querySelector('[data-memory-recall-toggle="true"]').click();
+    await flush(30);
+    const recallList = env.root.querySelector('[data-memory-recall-list="true"]');
+    assert.ok(recallList && recallList.textContent.includes('贵州茅台2026Q2批价与渠道库存复盘'));
+    recallBar.querySelector('[data-memory-recall-attach="true"]').click();
+    await flush(40);
+    assert.ok(env.root.querySelector('[data-memory-chip="fg_prev_mt"]'), '1-click attach mounts historical session chip');
+    assert.equal(env.root.querySelector('[data-memory-recall-bar="true"]'), null, 'Recall bar hides once all matched memories are mounted');
 
     // 7. `/asof` invalid date guard (blocks send, never creates token) + valid date auto-converts to amber token
     editor._value = '/asof 2024-13-45';
@@ -981,6 +1010,47 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     assert.equal(sentPayload.referenced_tickers[0].symbol, '600519.SH');
     assert.ok(sentPayload.selected_skills.includes('seth-klarman-perspective'));
     assert.ok(Array.isArray(sentPayload.inline_tokens) && sentPayload.inline_tokens.length > 0);
+    assert.match(sentPayload.prompt, /\[已挂载历史研究记忆\]/);
+    assert.ok(sentPayload.referenced_materials.some((m) => m.id === 'rpt-1'), 'Mounted report memory forwards into referenced_materials');
+
+    // 9b. `/compare` workflow: 2 tickers surface contextual quick-trigger chip, activating injects structured comparison workflow
+    editor._value = '@茅台';
+    editor.dispatchEvent(new env.Event('input', { bubbles: true }));
+    await flush(180);
+    env.root.querySelector('[data-mention-kind="ticker"]').click();
+    await flush(50);
+    editor._value = '@hjetf';
+    editor.dispatchEvent(new env.Event('input', { bubbles: true }));
+    await flush(180);
+    env.root.querySelector('[data-mention-kind="ticker"]').click();
+    await flush(60);
+    const compareSuggest = env.root.querySelector('[data-compare-suggest-chip="true"]');
+    assert.ok(compareSuggest, 'Having >= 2 tickers surfaces contextual quick-compare suggestion chip');
+    assert.match(compareSuggest.textContent, /横向对比 2 只标的/);
+    compareSuggest.click();
+    await flush(40);
+    assert.ok(env.root.querySelector('[data-compare-mode-chip="true"]'), 'Clicking compare suggestion activates removable 横向对比 mode chip');
+    const compareSendBtn = env.root.querySelector('.fg-send-btn[aria-label="发送"]');
+    compareSendBtn.click();
+    await flush(80);
+    assert.equal(sentCalls.length, 2);
+    assert.match(sentCalls[1].payload.prompt, /\[横向对比工作流\]/);
+    assert.equal(env.root.querySelector('[data-compare-mode-chip="true"]'), null, 'Compare mode resets cleanly after submit');
+
+    // 9c. Inline [S1] citation hover provenance card renders on focus/hover & locates source
+    const citeLink = env.root.querySelector('.fg-body a[href="#fg-source-1"]');
+    if (citeLink) {
+      citeLink.dispatchEvent(new env.Event('focus', { bubbles: true }));
+      await flush(40);
+      const citeCard = env.document.body.querySelector('[data-citation-hover-card="S1"]');
+      assert.ok(citeCard, 'Focusing inline [S1] citation opens floating provenance card');
+      assert.match(citeCard.textContent, /S1/);
+      const locateBtn = citeCard.querySelector('[data-citation-locate-btn="true"]');
+      assert.ok(locateBtn, 'Citation hover card provides 1-click locate-in-sources button');
+      locateBtn.click();
+      await flush(40);
+      assert.equal(env.document.body.querySelector('[data-citation-hover-card="S1"]'), null, 'Locating source closes hover card');
+    }
 
     // 10. Single-Backspace atomic token deletion
     editor._value = '@茅台';

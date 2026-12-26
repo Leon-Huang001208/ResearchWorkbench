@@ -13,7 +13,12 @@ macOS UI 交互微调（分支 `codex/fingpt-inspector-empty-state`，基于 `or
   - 落地 7 大类资产专属图标（股票 K 线 / ETF 堆叠篮子 / 基金抽离扇区 / 指数晴雨表 / 债券息票券 / 商品堆叠金锭 / 期货双向多空）并绑定 `var(--color-up)` 实现与全局「红涨绿跌 / 绿涨红跌」实时联动；
   - 消息气泡内标的令牌升级为可点击直达资产详情页 + 悬停弹出轻量行情快照卡（复用 DataHub 行情工具）；
   - 新增 `/plan` 交互式可编辑研究提纲确认卡（勾选/改字/删增子问题后一键开跑），并为划词工具栏新增 `核验数据` / `反向挑刺` / `提炼要点` 3 项一键分析师动作。
-- **`tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py`、`tests/javascript/research_web_fingpt_v2_m1.test.mjs`、`v2_m2.test.mjs` & `v3_m2.test.mjs`**：更新空状态页会话概览、研究时点交互保存与防压扁 CSS 断言、左侧运行中项无冗余进度条断言、`/deep` 激活态芯片断言、T3 Code 风格展开时间线断言，以及全市场目录与 `MultiAssetDirectory`（ETF/公募基金/可转债）拼音缩写 `@` 联想单测。
+- **`app/research_web/ui_frontend/src/FinGPTCitationCard.tsx`、`FinGPTTerminal.tsx`、`FinGPTTickerCard.tsx`、`styles/fingpt-terminal.css`**：
+  - 新增正文 `[S1]`/`[S2]` 引用悬浮溯源卡（`FinGPTCitationCard.tsx`），悬停/聚焦即展示来源标题、口径徽章、访问/截止日期与摘录，支持弹层内一键查看 DataHub 原始快照、打开原文外链或跳转右侧来源栏定位；
+  - 新增跨会话「历史研究记忆」自动唤醒：输入 `@标的` 时防抖并发检索历史 FinGPT 会话、内部研报与知识库文档，发现匹配时在输入框上方展示可展开、可关闭的轻提醒条并支持一键挂载为本轮参考上下文；
+  - 新增 `/compare` 多标的标准化横向对比工作流（含底栏激活态可关闭「横向对比」芯片，及输入 `>= 2` 只标的时自动浮现的「横向对比 N 只标的」轻建议按钮，发送时自动拼装标准化对比表 + 归一化 `.chart.json` v2 活图 + 核心差异结论指令）；
+  - 打磨窄屏 / 移动端（`<= 64rem` iPad 与 `<= 48rem` 手机 Tailscale 远程）响应式布局与 `@media (hover: none)` 触控降级（单行横滑 `@` 分类条、底栏与选区工具栏防溢出折行/夹紧、触控热区放大与表格/Excel 横滑手势防冲突，零新增裸 `px` 与色值）。
+- **`tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py`、`tests/javascript/research_web_fingpt_v2_m1.test.mjs`、`v2_m2.test.mjs` & `v3_m2.test.mjs`**：更新空状态页会话概览、研究时点交互保存与防压扁 CSS 断言、左侧运行中项无冗余进度条断言、`/deep` 激活态芯片断言、T3 Code 风格展开时间线断言、全市场目录与 `MultiAssetDirectory`（ETF/公募基金/可转债）拼音缩写 `@` 联想单测，以及 `[S1]` 悬浮溯源卡、跨会话历史记忆唤醒与 `/compare` 横向对比工作流单测。
 
 <!-- architecture-review {"group":"ui","structure":"unchanged","reason":"仅调整既有 FinGPT 前端组件交互与样式并更新单测与文档，未新增路由、持久化或外部依赖。","diagrams":[]} -->
 <!-- architecture-review {"group":"alphadesk-qa","structure":"unchanged","reason":"修复既有 mentions.py 对 asset_workspace.directory 的属性接入并新增内部只读缓存辅助模块 multi_asset_directory.py 复用既有已登记东方财富公开只读目录端点，未改变 API 路径、入参、响应结构或外部依赖。","diagrams":[]} -->

@@ -203,7 +203,8 @@ export function InteractiveTickerToken({
     const rect = el.getBoundingClientRect();
     const below = rect.top < 150;
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-    const clampedLeft = Math.max(12, Math.min(vw - 268, rect.left));
+    const cardW = Math.min(256, Math.max(220, vw - 24));
+    const clampedLeft = Math.max(12, Math.min(vw - cardW - 12, rect.left));
     setPos({
       top: below ? rect.bottom + 8 : rect.top - 8,
       left: clampedLeft,
