@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import '../../styles/report-r3-companion.css';
 import {
   Button,
   Select,
@@ -884,7 +885,7 @@ export function ReportClaudeSidebar({
           </div>
 
           {/* FinGPT V3 Aligned T3-Style Inline Atomic Token Composer */}
-          <div className="rwb-claude-composer" data-claude-composer="" style={{ position: 'relative' }}>
+          <div className="rwb-claude-composer" data-claude-composer="">
             {activeTrigger && autocompleteItems.length > 0 && (
               <div
                 className="fg-ac-popover"

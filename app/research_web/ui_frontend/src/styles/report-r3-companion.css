@@ -1,0 +1,5 @@
+/* Phase R-3: Report Studio Companion composer anchoring (0 bare px > 3, 0 #hex) */
+
+.rwb-claude-composer {
+  position: relative;
+}
