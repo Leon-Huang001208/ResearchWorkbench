@@ -865,6 +865,7 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     const etfPopover = env.root.querySelector('[data-autocomplete-popover="mention"]');
     assert.ok(etfPopover, 'Chinese-adjacent @hjetf without preceding space opens mention popup');
     assert.ok(etfPopover.querySelector('[data-mention-badge="ETF"]'), 'ETF mention shows explicit ETF category badge');
+    assert.ok(etfPopover.querySelector('[data-ticker-asset-type="etf"]'), 'ETF mention renders dedicated ETF stacked-layers icon');
 
     editor._value = '分析一下@gzmt';
     editor.dispatchEvent(new env.Event('input', { bubbles: true }));
@@ -874,6 +875,7 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     const mentionKinds = Array.from(mentionPopover.querySelectorAll('[data-mention-kind]'), (el) => el.getAttribute('data-mention-kind'));
     assert.equal(mentionKinds[0], 'ticker', 'Non-empty query with ticker matches MUST show 标的 FIRST');
     assert.ok(mentionPopover.querySelector('[data-mention-badge="股票"]'), 'Stock mention shows explicit 股票 category badge');
+    assert.ok(mentionPopover.querySelector('[data-ticker-asset-type="stock"]'), 'Stock mention renders dedicated candlestick icon');
     assert.ok(mentionPopover.querySelector('[data-file-type-icon="python"]'), 'Mention popup renders FileTypeIcon for files');
     mentionPopover.querySelector('[data-mention-kind="ticker"]').click();
     await flush(50);
@@ -998,8 +1000,10 @@ test('V3-M2 hard gates: zero bare hex/px, FileTypeIcon coverage, A-share RED tic
   assert.ok(appSize <= 262144, `app.mjs must stay <= 262,144 bytes, got ${appSize}`);
 
   const tokensCss = fs.readFileSync(path.join(ROOT, 'app/research_web/ui/tokens.css'), 'utf8');
-  assert.match(tokensCss, /--fg-token-ticker:\s*#dc2626/i, 'Light theme ticker token must be A-share auspicious RED');
-  assert.match(tokensCss, /--fg-token-ticker:\s*#f87171/i, 'Dark theme ticker token must be bright A-share RED');
+  assert.match(tokensCss, /--fg-token-ticker:\s*var\(--color-up\)/i, 'Ticker token must follow global --color-up (red-up/green-down & green-up/red-down linkage)');
+  assert.match(tokensCss, /--color-up:\s*#dc2626/i, 'Light red-up theme --color-up must be A-share auspicious RED');
+  assert.match(tokensCss, /--color-up:\s*#f87171/i, 'Dark red-up theme --color-up must be bright A-share RED');
+  assert.match(tokensCss, /:root\[data-market-color='intl'\][\s\S]*--color-up:\s*#15803d/i, 'Light green-up (intl) --color-up must switch to green');
   assert.match(tokensCss, /--fg-token-skill:/);
   assert.match(tokensCss, /--fg-token-asof:/);
   assert.match(tokensCss, /--fg-send-bg:/);

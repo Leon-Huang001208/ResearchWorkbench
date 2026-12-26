@@ -212,6 +212,7 @@ function buildOrderedMentionRows(mentions: MentionsResponse | null, query: strin
       symbol: item.symbol,
       label: item.name || item.symbol,
       ...(item.market ? { market: item.market } : {}),
+      ...(item.assetType ? { asset_type: item.assetType } : {}),
     },
   }));
   const fileRows: MentionRowItem[] = mentions.sessionFiles.map((item) => {

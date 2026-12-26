@@ -444,6 +444,40 @@ function addSvgChild(doc: Document, parent: SVGElement, tag: string, attrs: Reco
   parent.appendChild(el);
 }
 
+type TickerAssetIconKind = 'stock' | 'etf' | 'fund' | 'index' | 'bond' | 'commodity' | 'futures';
+
+export function resolveTickerAssetType(token: InlineTokenPayload): TickerAssetIconKind {
+  const explicit = String(token.asset_type || '').trim().toLowerCase();
+  if (
+    explicit === 'stock' ||
+    explicit === 'etf' ||
+    explicit === 'fund' ||
+    explicit === 'index' ||
+    explicit === 'bond' ||
+    explicit === 'commodity' ||
+    explicit === 'futures'
+  ) {
+    return explicit;
+  }
+  const sym = String(token.symbol || token.id || '').trim().toUpperCase();
+  if (!sym) return 'stock';
+  if (sym.endsWith('.OF')) return 'fund';
+  if (/^(?:51[0-8]\d{3}|56\d{4}|58\d{4})\.SH$|^159\d{3}\.SZ$/.test(sym)) return 'etf';
+  if (/^(?:110|111|113|118)\d{3}\.SH$|^(?:123|127|128)\d{3}\.SZ$|\.IB$/.test(sym)) return 'bond';
+  if (
+    /^(?:000001|000016|000300|000688|000852|000905)\.SH$|^399\d{3}\.SZ$|^899\d{3}\.BJ$|\.(?:HI|GI|HSID)$|^(?:HSI|HSTECH|HSCEI|DJI|NASDAQ|SP500)$/.test(
+      sym,
+    )
+  ) {
+    return 'index';
+  }
+  if (/^(?:XAUUSD|XAGUSD|WTI|BRENT|LMECU|COMEXGC|COMEXSI|COMEXHG|AU9999|AUTD|SHAU|PT9995|IAU9999)$/.test(sym)) {
+    return 'commodity';
+  }
+  if (/^(?:AU|AG|CU|SC|RB|I|M|LC|IF|IH|IC|IM|TL|T|TF|TS)0$/.test(sym)) return 'futures';
+  return 'stock';
+}
+
 function createTokenIconDom(doc: Document, token: InlineTokenPayload): SVGElement {
   if (token.kind === 'skill') {
     const svg = makeSvg(doc, '0 0 16 16', 14, 'fg-token-icon fg-token-icon--skill');
@@ -464,39 +498,146 @@ function createTokenIconDom(doc: Document, token: InlineTokenPayload): SVGElemen
     return svg;
   }
   if (token.kind === 'ticker') {
-    const svg = makeSvg(doc, '0 0 16 16', 14, 'fg-token-icon fg-token-icon--ticker');
-    addSvgChild(doc, svg, 'path', {
-      d: 'M5 2.5v2.2M5 10.3v2.7',
-      stroke: 'currentColor',
-      'stroke-width': '1.35',
-      'stroke-linecap': 'round',
-      fill: 'none',
-    });
-    addSvgChild(doc, svg, 'rect', {
-      x: '3.2',
-      y: '4.7',
-      width: '3.6',
-      height: '5.6',
-      rx: '0.9',
-      stroke: 'currentColor',
-      'stroke-width': '1.35',
-      fill: 'none',
-    });
-    addSvgChild(doc, svg, 'path', {
-      d: 'M11 2v2M11 11.2v2.3',
-      stroke: 'currentColor',
-      'stroke-width': '1.35',
-      'stroke-linecap': 'round',
-      fill: 'none',
-    });
-    addSvgChild(doc, svg, 'rect', {
-      x: '9.2',
-      y: '4',
-      width: '3.6',
-      height: '7.2',
-      rx: '0.9',
-      fill: 'currentColor',
-    });
+    const assetType = resolveTickerAssetType(token);
+    const svg = makeSvg(doc, '0 0 16 16', 14, `fg-token-icon fg-token-icon--ticker fg-token-icon--${assetType}`);
+    svg.setAttribute('data-ticker-asset-type', assetType);
+    if (assetType === 'etf') {
+      // 堆叠篮子
+      addSvgChild(doc, svg, 'path', {
+        d: 'M8 2.2 13.6 5.2 8 8.2 2.4 5.2 8 2.2Z',
+        stroke: 'currentColor',
+        'stroke-width': '1.35',
+        'stroke-linejoin': 'round',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'path', {
+        d: 'M2.4 8.2 8 11.2l5.6-3',
+        stroke: 'currentColor',
+        'stroke-width': '1.35',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'path', {
+        d: 'M2.4 11 8 14l5.6-3',
+        stroke: 'currentColor',
+        'stroke-width': '1.35',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+        fill: 'none',
+      });
+    } else if (assetType === 'fund') {
+      // 抽离扇区饼图
+      addSvgChild(doc, svg, 'path', {
+        d: 'M7.4 3.1a5.3 5.3 0 1 0 5.5 5.5H7.4V3.1Z',
+        stroke: 'currentColor',
+        'stroke-width': '1.35',
+        'stroke-linejoin': 'round',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'path', {
+        d: 'M9.4 2.2v4.4h4.4A4.4 4.4 0 0 0 9.4 2.2Z',
+        fill: 'currentColor',
+      });
+    } else if (assetType === 'index') {
+      // 大盘晴雨表
+      addSvgChild(doc, svg, 'path', {
+        d: 'M2.6 11.8a5.8 5.8 0 1 1 10.8 0',
+        stroke: 'currentColor',
+        'stroke-width': '1.4',
+        'stroke-linecap': 'round',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'path', {
+        d: 'M8 10.6 10.8 6.4',
+        stroke: 'currentColor',
+        'stroke-width': '1.45',
+        'stroke-linecap': 'round',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'circle', { cx: '8', cy: '10.8', r: '1.4', fill: 'currentColor' });
+    } else if (assetType === 'bond') {
+      // 息票券
+      addSvgChild(doc, svg, 'path', {
+        d: 'M2.2 4.5a1.2 1.2 0 0 1 1.2-1.2h9.2a1.2 1.2 0 0 1 1.2 1.2v1.8a1.7 1.7 0 0 0 0 3.4v1.8a1.2 1.2 0 0 1-1.2 1.2H3.4a1.2 1.2 0 0 1-1.2-1.2V9.7a1.7 1.7 0 0 0 0-3.4V4.5Z',
+        stroke: 'currentColor',
+        'stroke-width': '1.35',
+        'stroke-linejoin': 'round',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'path', {
+        d: 'M6.2 6.1v3.8M9.8 6.4l-1.8 3.2',
+        stroke: 'currentColor',
+        'stroke-width': '1.25',
+        'stroke-linecap': 'round',
+        fill: 'none',
+      });
+    } else if (assetType === 'commodity') {
+      // 堆叠金锭
+      addSvgChild(doc, svg, 'path', {
+        d: 'M5.2 4.2h5.6l1.3 3.4H3.9l1.3-3.4Z',
+        fill: 'currentColor',
+      });
+      addSvgChild(doc, svg, 'path', {
+        d: 'M2.2 9.4h4.6l.9 2.8H1.3l.9-2.8ZM9.2 9.4h4.6l.9 2.8H8.3l.9-2.8Z',
+        stroke: 'currentColor',
+        'stroke-width': '1.25',
+        'stroke-linejoin': 'round',
+        fill: 'none',
+      });
+    } else if (assetType === 'futures') {
+      // 双向多空箭头
+      addSvgChild(doc, svg, 'path', {
+        d: 'M5.2 13V3m0 0L2.8 5.4M5.2 3l2.4 2.4',
+        stroke: 'currentColor',
+        'stroke-width': '1.4',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'path', {
+        d: 'M10.8 3v10m0 0-2.4-2.4m2.4 2.4 2.4-2.4',
+        stroke: 'currentColor',
+        'stroke-width': '1.4',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+        fill: 'none',
+      });
+    } else {
+      // 股票：迷你 K 线（两根蜡烛）
+      addSvgChild(doc, svg, 'path', {
+        d: 'M5 2.5v2.2M5 10.3v2.7',
+        stroke: 'currentColor',
+        'stroke-width': '1.35',
+        'stroke-linecap': 'round',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'rect', {
+        x: '3.2',
+        y: '4.7',
+        width: '3.6',
+        height: '5.6',
+        rx: '0.9',
+        stroke: 'currentColor',
+        'stroke-width': '1.35',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'path', {
+        d: 'M11 2v2M11 11.2v2.3',
+        stroke: 'currentColor',
+        'stroke-width': '1.35',
+        'stroke-linecap': 'round',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'rect', {
+        x: '9.2',
+        y: '4',
+        width: '3.6',
+        height: '7.2',
+        rx: '0.9',
+        fill: 'currentColor',
+      });
+    }
     return svg;
   }
   if (token.kind === 'asof') {
@@ -656,44 +797,67 @@ export function InlineTokenGlyph({ token, size = 14 }: { token: InlineTokenPaylo
     );
   }
   if (token.kind === 'ticker') {
+    const assetType = resolveTickerAssetType(token);
     return (
       <svg
-        className="fg-token-icon fg-token-icon--ticker"
+        className={`fg-token-icon fg-token-icon--ticker fg-token-icon--${assetType}`}
+        data-ticker-asset-type={assetType}
         width={size}
         height={size}
         viewBox="0 0 16 16"
         fill="none"
         aria-hidden="true"
       >
-        <path
-          d="M5 2.5v2.2M5 10.3v2.7"
-          stroke="currentColor"
-          strokeWidth="1.35"
-          strokeLinecap="round"
-        />
-        <rect
-          x="3.2"
-          y="4.7"
-          width="3.6"
-          height="5.6"
-          rx="0.9"
-          stroke="currentColor"
-          strokeWidth="1.35"
-        />
-        <path
-          d="M11 2v2M11 11.2v2.3"
-          stroke="currentColor"
-          strokeWidth="1.35"
-          strokeLinecap="round"
-        />
-        <rect
-          x="9.2"
-          y="4"
-          width="3.6"
-          height="7.2"
-          rx="0.9"
-          fill="currentColor"
-        />
+        {assetType === 'etf' ? (
+          <>
+            <path d="M8 2.2 13.6 5.2 8 8.2 2.4 5.2 8 2.2Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+            <path d="M2.4 8.2 8 11.2l5.6-3" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M2.4 11 8 14l5.6-3" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+          </>
+        ) : assetType === 'fund' ? (
+          <>
+            <path d="M7.4 3.1a5.3 5.3 0 1 0 5.5 5.5H7.4V3.1Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+            <path d="M9.4 2.2v4.4h4.4A4.4 4.4 0 0 0 9.4 2.2Z" fill="currentColor" />
+          </>
+        ) : assetType === 'index' ? (
+          <>
+            <path d="M2.6 11.8a5.8 5.8 0 1 1 10.8 0" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+            <path d="M8 10.6 10.8 6.4" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" />
+            <circle cx="8" cy="10.8" r="1.4" fill="currentColor" />
+          </>
+        ) : assetType === 'bond' ? (
+          <>
+            <path
+              d="M2.2 4.5a1.2 1.2 0 0 1 1.2-1.2h9.2a1.2 1.2 0 0 1 1.2 1.2v1.8a1.7 1.7 0 0 0 0 3.4v1.8a1.2 1.2 0 0 1-1.2 1.2H3.4a1.2 1.2 0 0 1-1.2-1.2V9.7a1.7 1.7 0 0 0 0-3.4V4.5Z"
+              stroke="currentColor"
+              strokeWidth="1.35"
+              strokeLinejoin="round"
+            />
+            <path d="M6.2 6.1v3.8M9.8 6.4l-1.8 3.2" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
+          </>
+        ) : assetType === 'commodity' ? (
+          <>
+            <path d="M5.2 4.2h5.6l1.3 3.4H3.9l1.3-3.4Z" fill="currentColor" />
+            <path
+              d="M2.2 9.4h4.6l.9 2.8H1.3l.9-2.8ZM9.2 9.4h4.6l.9 2.8H8.3l.9-2.8Z"
+              stroke="currentColor"
+              strokeWidth="1.25"
+              strokeLinejoin="round"
+            />
+          </>
+        ) : assetType === 'futures' ? (
+          <>
+            <path d="M5.2 13V3m0 0L2.8 5.4M5.2 3l2.4 2.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M10.8 3v10m0 0-2.4-2.4m2.4 2.4 2.4-2.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+          </>
+        ) : (
+          <>
+            <path d="M5 2.5v2.2M5 10.3v2.7" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+            <rect x="3.2" y="4.7" width="3.6" height="5.6" rx="0.9" stroke="currentColor" strokeWidth="1.35" />
+            <path d="M11 2v2M11 11.2v2.3" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+            <rect x="9.2" y="4" width="3.6" height="7.2" rx="0.9" fill="currentColor" />
+          </>
+        )}
       </svg>
     );
   }
