@@ -5378,11 +5378,14 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   display: inline;
   white-space: pre-wrap;
 }
-/* Clean normal-surface inline token restoration inside T3-style soft-gray user bubbles (.fg-user) */
+/* Borderless inline token restoration inside T3-style soft-gray user bubbles (.fg-user) */
 .fg-user .fg-inline-token {
-  padding: 1px var(--space-1);
-  border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--surface) 65%, transparent);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.fg-user .fg-inline-token:hover {
+  background: transparent;
 }
 .fg-user .fg-inline-token--skill {
   color: var(--fg-token-skill);
