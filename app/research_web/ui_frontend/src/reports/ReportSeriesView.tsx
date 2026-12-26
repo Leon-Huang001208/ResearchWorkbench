@@ -1079,24 +1079,26 @@ export function ReportSeriesView({
       </div>
 
       {/* Phase R-4 compact 4-stage topbar progress + missing-Wind dropzone + on-demand single-line alerts */}
-      <StudioStageProgressBar
-        runStatus={run.status}
-        finalizationStatus={run.finalizationStatus}
-        dataStatus={run.dataStatus}
-        hasArtifacts={run.artifacts.length > 0}
-        isFinalized={isFinalized}
-        onSelectStage={handleStageSelect}
-        workbookBlocker={r4RefreshStatus?.workbook_blocker || null}
-        uploadingWorkbook={uploadingResume}
-        onUploadWorkbookResume={canUpload ? handleDragDropWorkbookResume : undefined}
-        correctionAlert={correctionAlert}
-        complianceBlockers={complianceBlockers}
-        onOpenCorrectionCenter={() => setCorrectionOpen(true)}
-        onDeriveRevision={() => setCorrectionOpen(true)}
-        onOpenFinalizeDrawer={() => setFinalizeOpen(true)}
-        onOpenGovernanceDrawer={() => openGovernancePanel('workflow')}
-        scheduledAutoDraftEnabled={scheduledAutoDraftEnabled}
-      />
+      <div data-report-mainline="">
+        <StudioStageProgressBar
+          runStatus={run.status}
+          finalizationStatus={run.finalizationStatus}
+          dataStatus={run.dataStatus}
+          hasArtifacts={run.artifacts.length > 0}
+          isFinalized={isFinalized}
+          onSelectStage={handleStageSelect}
+          workbookBlocker={r4RefreshStatus?.workbook_blocker || null}
+          uploadingWorkbook={uploadingResume}
+          onUploadWorkbookResume={canUpload ? handleDragDropWorkbookResume : undefined}
+          correctionAlert={correctionAlert}
+          complianceBlockers={complianceBlockers}
+          onOpenCorrectionCenter={() => setCorrectionOpen(true)}
+          onDeriveRevision={() => setCorrectionOpen(true)}
+          onOpenFinalizeDrawer={() => setFinalizeOpen(true)}
+          onOpenGovernanceDrawer={() => openGovernancePanel('workflow')}
+          scheduledAutoDraftEnabled={scheduledAutoDraftEnabled}
+        />
+      </div>
 
       {/* Single compact contextual note when relevant */}
       {run.revisionNotes ? (

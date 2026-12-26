@@ -181,7 +181,6 @@ export function StudioStageProgressBar({
         className="rwb-r4-stage-bar"
         aria-label="四态生产进度"
         data-r4-stage-progress=""
-        data-report-mainline=""
       >
         <div className="rwb-r4-stage-list">
           {stageItems.map((stage, idx) => {
