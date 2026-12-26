@@ -803,7 +803,7 @@ function isEmptyGenericThinking(item:{kind?:string;title?:string;summary?:string
   return !text || GENERIC_THINKING_RE.test(text);
 }
 
-type TimelineGroupCategory='tool'|'command'|'file_write'|'file_read'|'web_search'|'skill'|'thinking';
+type TimelineGroupCategory='tool'|'command'|'file_write'|'file_read'|'web_search'|'skill'|'thinking'|'mixed';
 
 function timelineActionCategory(item:ResearchTimelineItem):TimelineGroupCategory {
   const kind=(item.kind || '').toLowerCase();
@@ -878,25 +878,25 @@ type TimelineRenderBlock=
 function groupTimelineBlocks(items:ResearchTimelineItem[]):TimelineRenderBlock[] {
   const filtered=items.filter(item=>item.type!=='final_answer' && item.kind!=='final_answer' && !isEmptyGenericThinking(item));
   const blocks:TimelineRenderBlock[]=[];
-  let pendingCategory:TimelineGroupCategory | null=null;
   let pendingItems:ResearchTimelineItem[]=[];
+  let pendingCats:TimelineGroupCategory[]=[];
 
   const flushPending=()=>{
     if(!pendingItems.length)return;
-    if(pendingItems.length===1 || pendingCategory==='thinking'){
-      for(const it of pendingItems){
-        blocks.push({type:'single',key:it.id,item:it});
-      }
-    }else if(pendingCategory){
+    if(pendingItems.length===1){
+      blocks.push({type:'single',key:pendingItems[0].id,item:pendingItems[0]});
+    }else{
+      const uniqueCats=Array.from(new Set(pendingCats));
+      const groupCategory:TimelineGroupCategory=uniqueCats.length===1 ? uniqueCats[0] : 'mixed';
       blocks.push({
         type:'group',
         key:`grp-${pendingItems[0].id}-${pendingItems.length}`,
-        category:pendingCategory,
+        category:groupCategory,
         items:[...pendingItems],
       });
     }
-    pendingCategory=null;
     pendingItems=[];
+    pendingCats=[];
   };
 
   for(const item of filtered){
@@ -913,60 +913,78 @@ function groupTimelineBlocks(items:ResearchTimelineItem[]):TimelineRenderBlock[]
       continue;
     }
     const cat=timelineActionCategory(item);
-    if(cat==='thinking'){
+    if(cat==='thinking' || cat==='skill'){
       flushPending();
       blocks.push({type:'single',key:item.id,item});
       continue;
     }
-    if(pendingCategory===cat){
-      pendingItems.push(item);
-    }else{
-      flushPending();
-      pendingCategory=cat;
-      pendingItems=[item];
-    }
+    pendingItems.push(item);
+    pendingCats.push(cat);
   }
   flushPending();
   return blocks;
 }
 
-function summarizeActionGroup(category:TimelineGroupCategory,items:ResearchTimelineItem[]):{icon:string;label:string} {
+function summarizeCategoryClause(category:TimelineGroupCategory,items:ResearchTimelineItem[],hasRunning:boolean):string {
   const count=items.length;
-  const hasRunning=items.some(it=>it.status==='running' || it.status==='in_progress');
   const names=Array.from(new Set(items.map(it=>it.skillName || it.innerToolName || it.toolName || it.summary).filter(Boolean)));
   const preview=names.slice(0,2).join('、');
   if(category==='command'){
-    return {icon:hasRunning?'loaderDashed':'terminal',label:hasRunning?`正在运行命令（${count}）`:`已运行 ${count} 条命令`};
+    return hasRunning?`正在运行 ${count} 条命令`:`已运行 ${count} 条命令`;
   }
   if(category==='file_write'){
-    return {icon:hasRunning?'loaderDashed':'fileEdit',label:hasRunning?`正在写入文件（${count}）`:`已创建/更新 ${count} 个文件`};
+    return hasRunning?`正在更改 ${count} 个文件`:`已更改 ${count} 个文件`;
   }
   if(category==='file_read'){
-    return {icon:hasRunning?'loaderDashed':'eye',label:hasRunning?`正在读取文件（${count}）`:`已读取 ${count} 个文件`};
+    return hasRunning?`正在读取 ${count} 个文件`:`已读取 ${count} 个文件`;
   }
   if(category==='web_search'){
-    return {icon:hasRunning?'loaderDashed':'globe',label:hasRunning?`正在联网搜索（${count}）`:`已联网搜索 ${count} 次`};
+    return hasRunning?`正在联网搜索 ${count} 次`:`已联网搜索 ${count} 次`;
   }
   if(category==='skill'){
-    return {icon:hasRunning?'loaderDashed':'zap',label:preview?`已调用技能 · ${preview}${names.length>2?` 等 ${count} 项`:''}`:`已调用 ${count} 项技能`};
+    return preview?`已调用技能 · ${preview}${names.length>2?` 等 ${count} 项`:''}`:`已调用 ${count} 项技能`;
   }
+  return preview?`已调用 ${preview} 等 ${count} 项工具`:`已调用 ${count} 项工具`;
+}
+
+function summarizeActionGroup(category:TimelineGroupCategory,items:ResearchTimelineItem[]):{icon:string;label:string} {
+  const hasRunning=items.some(it=>it.status==='running' || it.status==='in_progress');
+  if(category==='mixed'){
+    const buckets=new Map<TimelineGroupCategory,ResearchTimelineItem[]>();
+    for(const it of items){
+      const c=timelineActionCategory(it);
+      const list=buckets.get(c) || [];
+      list.push(it);
+      buckets.set(c,list);
+    }
+    const clauses=Array.from(buckets.entries()).map(([c,list])=>
+      summarizeCategoryClause(c,list,list.some(it=>it.status==='running' || it.status==='in_progress')),
+    );
+    const primaryCat=Array.from(buckets.keys())[0];
+    const icon=hasRunning?'loaderDashed':primaryCat==='file_write'?'fileEdit':primaryCat==='command'?'hammer':'hammer';
+    return {icon,label:clauses.join(' 和 ')};
+  }
+  const label=summarizeCategoryClause(category,items,hasRunning);
+  if(category==='command')return {icon:hasRunning?'loaderDashed':'terminal',label};
+  if(category==='file_write')return {icon:hasRunning?'loaderDashed':'fileEdit',label};
+  if(category==='file_read')return {icon:hasRunning?'loaderDashed':'eye',label};
+  if(category==='web_search')return {icon:hasRunning?'loaderDashed':'globe',label};
+  if(category==='skill')return {icon:hasRunning?'loaderDashed':'zap',label};
   const hasDatahub=items.some(it=>/rwb_|search_assets|get_stock_|get_index_|search_announcements|search_research_reports|get_financial_news|datahub|pit_/i.test(`${it.innerToolName||''} ${it.toolName||''}`));
-  return {
-    icon:hasRunning?'loaderDashed':hasDatahub?'database':'hammer',
-    label:preview?`已调用 ${preview} 等 ${count} 项工具`:`已调用 ${count} 项工具`,
-  };
+  return {icon:hasRunning?'loaderDashed':hasDatahub?'database':'hammer',label};
 }
 
 function TimelineActionGroup({category,items}:{category:TimelineGroupCategory;items:ResearchTimelineItem[]}) {
   const [open,setOpen]=useState(false);
   const {icon,label}=summarizeActionGroup(category,items);
   const failedCount=items.filter(it=>it.status==='failed').length;
+  const groupClock=formatCompletedClock(items.at(-1)?.createdAt);
   return <div className="fg-tl-group" data-tl-group={category} data-open={open || undefined}>
     <button type="button" className="fg-tl-group-trigger" aria-expanded={open} data-step-icon={icon} onClick={()=>setOpen(v=>!v)}>
       <ShellIcon name={icon}/>
       <span className="fg-tl-group-label">{label}</span>
       {failedCount>0 && <span className="fg-tl-group-fail is-num">{failedCount} 项失败</span>}
-      <ShellIcon name={open?'chevronUp':'chevronDown'} className="ui-icon fg-tl-chevron"/>
+      {groupClock && <time className="fg-tl-group-ts is-num">{groupClock}</time>}
     </button>
     {open && <div className="fg-tl-group-items">
       {items.map((item,idx)=><StepLine key={item.id || idx} step={timelineItemToStep(item)} m2Mode/>)}
@@ -1183,7 +1201,6 @@ function ResearchTrail({steps,plan,timeline,todoTree,collaborationMeta,running,a
   // M2 V2-M1 T3 Code「一边执行、一边说明」Interleaved Timeline
   if(m2Mode){
     const workedText=formatWorkedDuration(durationMs);
-    const doneClock=formatCompletedClock(completedAt);
     const headerText=running
       ? `${hasCollab ? '多底座协同工作中' : '正在工作'} · ${formatLiveTimer(elapsedSec)}`
       : workedText
@@ -1196,13 +1213,12 @@ function ResearchTrail({steps,plan,timeline,todoTree,collaborationMeta,running,a
     return <section className="fg-trail fg-trail-v2" aria-label="研究过程" data-agent={agent} data-active={running} data-collab={hasCollab ? 'true' : undefined}>
       <div className="fg-tl-header-row">
         <Button variant="ghost" className="fg-think fg-tl-header" size="sm" aria-expanded={expanded} onClick={()=>setExpand(!expanded)}>
-          <ShellIcon name={running?'loaderDashed':hasCollab?'network':'hammer'}/>
+          {(running || hasCollab) && <ShellIcon name={running?'loaderDashed':'network'}/>}
           <span className="is-num">{headerText}</span>
-          <ShellIcon name={expanded?'chevronUp':'chevronDown'}/>
+          <ShellIcon name={expanded?'chevronDown':'chevronRight'} className="ui-icon fg-tl-header-chevron"/>
         </Button>
-        {!running && doneClock && <time className="fg-tl-ts is-num">{doneClock}</time>}
       </div>
-      {expanded && <div className="fg-think-body fg-tl-body" ref={body} onScroll={e=>{const el=e.currentTarget;end.current=el.scrollTop+el.clientHeight>=el.scrollHeight-36;}}>
+      {expanded && <div className="fg-think-body fg-tl-body" ref={body}>
         {hasTodoTree && todoTree && <TodoTreeStreamCard tree={todoTree} running={running} onOpenNotes={onOpenNotes}/>}
         {hasCollab && collaborationMeta && <CollaborationTimelineTrack meta={collaborationMeta}/>}
         {!tlBlocks.length && !plan.length && !hasCollab && !hasTodoTree && running && <div className="fg-tl-narration">{stage || '正在理解研究需求并准备工具…'}</div>}
@@ -1214,7 +1230,9 @@ function ResearchTrail({steps,plan,timeline,todoTree,collaborationMeta,running,a
         </div>}
         {tlBlocks.map(block=>{
           if(block.type==='narration'){
-            return <div key={block.key} className="fg-tl-narration" data-timeline-kind="narration">{block.item.summary}</div>;
+            return <div key={block.key} className="fg-tl-narration" data-timeline-kind="narration">
+              <SafeMarkdown content={block.item.summary} />
+            </div>;
           }
           if(block.type==='milestone'){
             const kind=(block.item.kind || '').toLowerCase();
@@ -3734,6 +3752,9 @@ export function FinGPTTerminal(p:FormProps) {
               });
             } : undefined}
             run={run}/>
+          {m2Enabled && !m.streaming && formatCompletedClock(m.turn?.turnMeta?.completedAt || turnMeta?.completedAt) && (
+            <time className="fg-tl-ts is-num">{formatCompletedClock(m.turn?.turnMeta?.completedAt || turnMeta?.completedAt)}</time>
+          )}
         </div>}
         {!m2Enabled && !m.streaming && !running && !!m.turn?.sources?.length && <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setPinned(m.turn?.id);showSidebar('refs');if(deskScroll.current)deskScroll.current.scrollTop=0;}}>来源 {m.turn.sources.length}{!sharedDesk && !!m.turn.notes.length && ` · ${m.turn.notes.length} 篇笔记`}</Button>}
         {!m.streaming && !running && i===t.messages.length-1 && m.turn?.status==='completed' && !!m.turn.suggestions.length &&

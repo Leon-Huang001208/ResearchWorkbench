@@ -1163,6 +1163,9 @@ test('V2-M1 FinGPT UI: T3 interleaved timeline, zero .fg-runbar/TurnMetaBar, tra
     );
     assert.match(inspectorCss, /#app \.fg-overview\.fg-session-inspector \.fg-inspector-inline-btn\s*\{[^}]*width:\s*auto;/);
     assert.match(inspectorCss, /#app \.fg-overview\.fg-session-inspector \.fg-inspector-date-input\s*\{[^}]*min-width:\s*8\.5rem;/);
+    // Guard T3 Code flush-left expanded timeline (zero left border line & zero nested max-height scroll trap)
+    assert.match(inspectorCss, /#app \.app-shell #main \.fg-trail-v2 \.fg-tl-body\s*\{[^}]*border-inline-start:\s*0;/);
+    assert.match(inspectorCss, /#app \.app-shell #main \.fg-trail-v2 \.fg-tl-body\s*\{[^}]*max-height:\s*none;/);
 
     wb.unmount?.();
   } finally {

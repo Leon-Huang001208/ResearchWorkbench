@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "精简并修复 FinGPT 顶栏、输入栏与侧栏运行态：`ContextPanel.tsx` 空页常驻「会话概览」按钮并修复研究时点日期框宽度与编辑提交；`FinGPTTerminal.tsx` 移除底栏常驻「深度研究」胶囊改为 `/deep` 切换 + 顶部可关闭芯片；`FinGPTHistorySidebar.tsx` 移除左侧运行中会话冗余 `<progress>` 横轴仅保留 `工作中`；同步更新前端测试与文档。",
+  "summary": "对齐 T3 Code 精简与修复 FinGPT 交互：`ContextPanel.tsx` 空页常驻「会话概览」按钮并修复研究时点日期框宽度与编辑提交；`FinGPTTerminal.tsx` 移除底栏常驻「深度研究」胶囊改为 `/deep` + 顶部可关闭芯片，并将 `工作了 X 分 Y 秒` 折叠头与展开态重做为无左竖线平铺、正文级 Markdown 阶段说明与混合动作单行汇总；`FinGPTHistorySidebar.tsx` 移除运行中会话冗余 `<progress>` 横轴；同步更新前端测试与文档。",
   "reason": "对外入口仍保持 ./setup-web.sh、setup-web.cmd 与 rwb web start/doctor，未新增外部依赖或改变仓库顶层定位，细项变更已在 docs/research-web-ui.md 与任务报告同步，README 无需改动。"
 }

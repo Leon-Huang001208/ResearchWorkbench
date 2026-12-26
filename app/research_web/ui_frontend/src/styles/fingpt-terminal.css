@@ -3362,7 +3362,7 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
  *                Skill & as_of Pickers, Structured Chinese CLI Errors
  * ========================================================================== */
 
-/* 1. T3 Code「一边执行、一边说明」Interleaved Timeline */
+/* 1. T3 Code「一边执行、一边说明」Interleaved Timeline (Flush-Left, Zero Border Box) */
 .fg-trail-v2 {
   display: flex;
   flex-direction: column;
@@ -3371,39 +3371,95 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 .fg-tl-header-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: var(--space-2);
 }
-.fg-tl-header {
+#app .app-shell #main .fg-trail-v2 .fg-tl-header {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-1);
+  min-height: var(--space-6);
+  padding: var(--space-0-5) 0;
+  background: transparent;
   color: var(--muted);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-normal);
 }
-.fg-tl-header:hover {
+#app .app-shell #main .fg-trail-v2 .fg-tl-header:hover {
+  background: transparent;
   color: var(--text);
+}
+#app .app-shell #main .fg-trail-v2 .fg-tl-header span {
+  margin-left: 0;
+  color: inherit;
+}
+.fg-tl-header-chevron {
+  width: var(--space-3-5);
+  height: var(--space-3-5);
+  opacity: 0.72;
 }
 .fg-tl-ts {
   flex: none;
   font-size: var(--text-xs);
   color: var(--muted);
 }
-.fg-tl-body {
+#app .app-shell #main .fg-trail-v2 .fg-tl-body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1-5);
-  padding: var(--space-1) 0 var(--space-2) var(--space-2-5);
-  border-inline-start: 1px solid var(--line);
-  margin-inline-start: var(--space-2);
+  gap: var(--space-2-5);
+  max-height: none;
+  overflow: visible;
+  padding: var(--space-1-5) 0 var(--space-2);
+  margin-inline-start: 0;
+  border-inline-start: 0;
 }
 .fg-tl-narration {
-  margin: var(--space-0-5) 0;
-  font-size: var(--text-sm);
+  margin: 0;
+  font-size: var(--text-md);
   line-height: var(--leading-relaxed);
   color: var(--text);
-  white-space: pre-wrap;
+}
+.fg-tl-narration :is(p, ul, ol) {
+  margin: 0 0 var(--space-2);
+}
+.fg-tl-narration :is(p, ul, ol):last-child {
+  margin-bottom: 0;
+}
+.fg-tl-narration :is(ul, ol) {
+  padding-inline-start: var(--space-5);
+}
+.fg-tl-narration li + li {
+  margin-top: var(--space-1);
+}
+.fg-tl-narration code {
+  padding: 1px var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--hover);
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+#app .app-shell #main .fg-trail-v2 .fg-tl-body > .fg-step {
+  width: 100%;
+  margin: 0;
+}
+#app .app-shell #main .fg-trail-v2 .fg-tl-body > .fg-step .rwb-button {
+  width: 100%;
+  padding: var(--space-0-5) 0;
+  gap: var(--space-1-5);
+  font-size: var(--text-xs);
+  flex-wrap: nowrap;
+}
+#app .app-shell #main .fg-trail-v2 .fg-tl-body > .fg-step .rwb-button:hover {
+  background: transparent;
+  color: var(--text);
+}
+#app .app-shell #main .fg-trail-v2 .fg-tl-body > .fg-step .fg-step-query {
+  max-width: none;
+  flex: 1 1 auto;
+}
+#app .app-shell #main .fg-trail-v2 .fg-tl-body > .fg-step .ui-icon {
+  width: var(--space-3-5);
+  height: var(--space-3-5);
 }
 .fg-tl-plan {
   display: flex;
@@ -3417,12 +3473,11 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   gap: var(--space-0-5);
 }
 .fg-tl-group-trigger {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: var(--space-1-5);
-  width: fit-content;
-  max-width: 100%;
-  padding: var(--space-1) var(--space-1-5);
+  width: 100%;
+  padding: var(--space-0-5) 0;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -3431,10 +3486,9 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   font-size: var(--text-xs);
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+  transition: color var(--duration-fast) var(--ease-standard);
 }
 .fg-tl-group-trigger:hover {
-  background: var(--hover);
   color: var(--text);
 }
 .fg-tl-group-trigger .ui-icon {
@@ -3454,16 +3508,25 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   color: color-mix(in srgb, var(--danger) 78%, var(--muted));
   font-size: var(--text-2xs);
 }
-.fg-tl-chevron {
-  opacity: 0.7;
+.fg-tl-group-ts {
+  flex: none;
+  margin-inline-start: auto;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  opacity: 0.78;
 }
 .fg-tl-group-items {
   display: flex;
   flex-direction: column;
   gap: var(--space-0-5);
-  padding-inline-start: var(--space-3);
-  border-inline-start: 1px solid var(--line);
-  margin-inline-start: var(--space-2);
+  padding-inline-start: var(--space-4);
+}
+#app .app-shell #main .fg-trail-v2 .fg-tl-group-items .fg-step {
+  width: 100%;
+  margin: 0;
+}
+#app .app-shell #main .fg-trail-v2 .fg-tl-group-items .fg-step .rwb-button {
+  padding: var(--space-0-5) var(--space-1-5);
 }
 .fg-tl-milestone {
   display: flex;
