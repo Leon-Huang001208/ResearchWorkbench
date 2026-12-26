@@ -359,27 +359,25 @@ export function ContextPanel({
         : <div key={selectedTab} className="context-tab-panel" data-fg-view={referenceHost ? selectedTab : undefined} ref={panelRef} />}
     </aside>
       {terminal && <div className="fg-top-tools">
-        {hasActiveSession && (
-          <>
-            <button type="button" className="rwb-topbar-nav-btn" aria-label="会话概览" data-tooltip="会话概览"
-              popoverTarget={summaryId}
-              onClick={() => {
-                if (m2FinGPT && terminal.m3?.listLinkageTargets) {
-                  void terminal.m3
-                    .listLinkageTargets()
-                    .then((res) => {
-                      const usable = (res.deliveryChannels || []).filter(
-                        (ch) => ch.enabled !== false && ch.configured !== false,
-                      );
-                      setDeliveryChannels(usable);
-                      setChannelsLoaded(true);
-                    })
-                    .catch(() => {
-                      setChannelsLoaded(true);
-                    });
-                }
-              }}><ShellIcon name="panelSummary"/></button>
-            {m2FinGPT ? (() => {
+        <button type="button" className="rwb-topbar-nav-btn" aria-label="会话概览" data-tooltip="会话概览"
+          popoverTarget={summaryId}
+          onClick={() => {
+            if (m2FinGPT && study?.sessionId && terminal.m3?.listLinkageTargets) {
+              void terminal.m3
+                .listLinkageTargets()
+                .then((res) => {
+                  const usable = (res.deliveryChannels || []).filter(
+                    (ch) => ch.enabled !== false && ch.configured !== false,
+                  );
+                  setDeliveryChannels(usable);
+                  setChannelsLoaded(true);
+                })
+                .catch(() => {
+                  setChannelsLoaded(true);
+                });
+            }
+          }}><ShellIcon name="panelSummary"/></button>
+        {m2FinGPT ? (() => {
           const allTurnMetas: Array<{ round: number; meta: ResearchTurnMeta }> = [];
           const seenTurn = new Set<string>();
           for (const round of terminal.turns || []) {
@@ -510,7 +508,7 @@ export function ContextPanel({
 
           const turnRosterRows = allTurnMetas.length > 0
             ? allTurnMetas
-            : activeHarnessName
+            : hasActiveSession && activeHarnessName
               ? [{
                   round: 1,
                   meta: {
@@ -747,8 +745,6 @@ export function ContextPanel({
               </button>)}
             </div>
           </section>
-        )}
-          </>
         )}
         <button type="button" className="rwb-topbar-nav-btn fg-space-toggle" data-toggle-context=""
           aria-label="研究空间" data-tooltip="研究空间" aria-expanded={!!spaceOpen}><ShellIcon name="panelRight"/></button>

@@ -1123,12 +1123,18 @@ test('V2-M1 FinGPT UI: T3 interleaved timeline, zero .fg-runbar/TurnMetaBar, tra
     const settingsBtn = errBanner.querySelector('[data-cli-error-settings="true"]');
     assert.ok(settingsBtn && settingsBtn.getAttribute('href') === '#/settings/agents');
 
-    // 6. #212: Blank FinGPT home page MUST NOT render 会话概览 button
+    // 6. Blank FinGPT home page keeps 会话概览 button visible for pre-send as_of / settings inspection,
+    //    while omitting the turns/collaborators section until a session actually starts.
     const homeRoute = { page: 'fingpt', terminal: true };
     const homeState = { ...state, route: homeRoute, detail: null };
     paint(null, homeRoute, homeState);
     await flush(80);
-    assert.equal(container.querySelector('button[aria-label="会话概览"]'), null, 'Blank FinGPT home page must NEVER show 会话概览 button');
+    const homeOverviewBtn = container.querySelector('button[aria-label="会话概览"]');
+    assert.ok(homeOverviewBtn, 'Blank FinGPT home page renders 会话概览 button in top-right tools');
+    const homeInspector = container.querySelector('[data-session-inspector="true"]');
+    assert.ok(homeInspector, 'Blank FinGPT home page mounts Session Inspector popover');
+    assert.ok(homeInspector.querySelector('[data-inspector-asof="true"]'), 'Blank FinGPT home page exposes 研究时点 setting in Session Inspector');
+    assert.equal(homeInspector.querySelector('[data-inspector-block="turns"]'), null, 'Blank FinGPT home page must not fabricate a completed turn before any message is sent');
 
     wb.unmount?.();
   } finally {
