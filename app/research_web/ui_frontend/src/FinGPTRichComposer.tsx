@@ -539,7 +539,9 @@ function buildTokenDomElement(doc: Document, token: InlineTokenPayload): HTMLSpa
     token.kind === 'asof'
       ? token.label || (token.date ? `截至 ${token.date}` : '历史时点')
       : token.kind === 'plan'
-        ? token.label || '/plan'
+        ? !token.label || /^\/?plan$/i.test(token.label.trim())
+          ? 'Plan'
+          : token.label.replace(/^\/+/, '')
         : token.label || token.symbol || token.id || '';
   span.appendChild(labelEl);
 
@@ -716,7 +718,9 @@ export function InlineTokenPill({ token }: { token: InlineTokenPayload }) {
     token.kind === 'asof'
       ? token.label || (token.date ? `截至 ${token.date}` : '历史时点')
       : token.kind === 'plan'
-        ? token.label || '/plan'
+        ? !token.label || /^\/?plan$/i.test(token.label.trim())
+          ? 'Plan'
+          : token.label.replace(/^\/+/, '')
         : token.label || token.symbol || token.id || '';
   return (
     <span

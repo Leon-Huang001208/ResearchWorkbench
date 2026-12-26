@@ -5355,8 +5355,6 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 }
 .fg-inline-token--plan {
   color: var(--fg-token-plan);
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
 }
 .fg-inline-token--file,
 .fg-inline-token--knowledge,

@@ -2912,7 +2912,7 @@ export function FinGPTTerminal(p:FormProps) {
     setAcQuery('');
     setAcIndex(0);
     if(cmdId==='plan'){
-      composerRef.current?.insertToken({kind:'plan',id:'plan',label:'/plan'},activeTrigger);
+      composerRef.current?.insertToken({kind:'plan',id:'plan',label:'Plan'},activeTrigger);
       return;
     }
     if(cmdId==='asof'){
