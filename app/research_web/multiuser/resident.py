@@ -126,13 +126,13 @@ def run(root: Path) -> int:
         raw_idle = effective_config.get("idle_timeout_seconds")
         idle_timeout_seconds = (
             _resolve_idle_timeout(raw_idle)
-            if raw_idle is not None and type(raw_idle) is not bool and isinstance(raw_idle, (int, float))
+            if raw_idle is not None
+            and type(raw_idle) is not bool
+            and isinstance(raw_idle, (int, float))
             else _resolve_idle_timeout(None)
         )
         raw_lru = effective_config.get("evict_lru_on_capacity")
-        evict_lru_on_capacity = (
-            raw_lru if type(raw_lru) is bool else _resolve_lru_evict(None)
-        )
+        evict_lru_on_capacity = raw_lru if type(raw_lru) is bool else _resolve_lru_evict(None)
         alphadesk_qa = effective_config.get("alphadesk_qa", False)
         if type(alphadesk_qa) is not bool or (alphadesk_qa and service_only):
             raise RuntimeErrorSafe("server_qa_configuration_invalid")
@@ -167,11 +167,17 @@ def run(root: Path) -> int:
                 if primary.role != "admin" or not primary.enabled:
                     raise RuntimeErrorSafe("legacy_owner_account_invalid")
                 primary_storage = leases.enter_context(binding.service_only_storage())
+            raw_source = config.get("source")
+            if raw_source is not None and not isinstance(raw_source, str):
+                raise RuntimeErrorSafe("server_configuration_invalid")
+            source_path = (
+                Path(raw_source) if isinstance(raw_source, str) and raw_source.strip() else None
+            )
             private = RuntimePool(
                 RuntimeConfig(
                     root=root,
                     project=checkout_target,
-                    source=Path(config["source"]),
+                    source=source_path,
                     python=sys.executable,
                     node=config["node"],
                     max_instances=capacity,

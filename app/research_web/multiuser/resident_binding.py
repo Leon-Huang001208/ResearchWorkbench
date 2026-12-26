@@ -301,20 +301,33 @@ class LegacyBinding:
         try:
             manager = self._verified_manager()
             services = manager.status()["services"]
-            if not all(
-                services[role].get("ready") and services[role].get("running")
-                for role in ("web", "runtime")
+            web_service = services.get("web")
+            if not isinstance(web_service, dict) or not (
+                web_service.get("ready") and web_service.get("running")
+            ):
+                raise ValueError
+            runtime_service = services.get("runtime")
+            if runtime_service is not None and not (
+                isinstance(runtime_service, dict)
+                and runtime_service.get("ready")
+                and runtime_service.get("running")
             ):
                 raise ValueError
             state = get_json(self.web_port, "/api/research/resident")
             runtime = get_json(self.web_port, "/api/research/runtime")
+            external_harness_runtime = (
+                runtime.get("execution_engine") == "external_harness"
+                or runtime.get("execution_mode") == "external_harness"
+            )
+            runtime_ready = (
+                runtime.get("connected") is True
+                and runtime.get("health_check_passed") is True
+                and (runtime.get("owned_runtime") is True or external_harness_runtime)
+            )
             if (
                 state.get("enabled") is not True
                 or state.get("revision") != self.revision
-                or not all(
-                    runtime.get(k) is True
-                    for k in ("connected", "owned_runtime", "health_check_passed")
-                )
+                or not runtime_ready
             ):
                 raise ValueError
             return state

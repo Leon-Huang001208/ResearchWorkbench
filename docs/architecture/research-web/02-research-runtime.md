@@ -1024,3 +1024,4 @@ Hot 命令行和进程管理器通过同一凭据调用入口读写系统后端�
 交接邀请与接受都会逐一标记关联计划。中途失败时交接事务回滚，已完成的计划标记保留。恢复执行时必须重新验证接手人的权限与计划版本。
 
 > **2026-12-25 V3-M1 去内置化**：删除 `qa_worker/`、`qa_execution.py`、`launch_runtime.py`、`staged_runtime.py`、`runtime_auth.py`、`vendor/dsh-tabbit/` 与 `runtimes/dsh/`；`client.py` 切换为 `ExternalHarnessRuntimeClient`，`service.py` 仅管理外置 Harness 会话并幂等清理老内置聊天会话，`discovery/handoff.py` 直连外置 Harness。
+> **2026-12-26 V3-M1 多用户常驻网关对齐**：`multiuser/resident.py` 兼容 `server/resident.json` 省略旧内置 DSH `source` 字段（传 `None` 给 `RuntimeConfig`）；`multiuser/resident_binding.py` 的 `LegacyBinding.verify()` 与 `runtime.py` 保持一致，核验单进程 `web` 及 `external_harness` 运行时（保留旧非外置运行时的 `owned_runtime=True` 校验）。
