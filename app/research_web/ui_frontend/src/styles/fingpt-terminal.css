@@ -494,7 +494,8 @@
 .fg-terminal[data-home=false] .fg-head .rwb-button { margin-left:auto; }
 .fg-terminal[data-home=false] .fg-input { padding:var(--space-2-5); }
 #app .app-shell #main .fg-input #fingpt-question:focus { outline:none; box-shadow:none; }
-.fg-user { display:block; background:var(--action); color:var(--on-action); max-width:min(88%, 100%); word-break:break-word; padding:var(--space-2-5) var(--space-4); font-size:var(--text-md); }
+.fg-user { display:block; background:var(--hover); color:var(--text); max-width:min(88%, 100%); word-break:break-word; padding:var(--space-2-5) var(--space-4); border-radius:var(--radius-xl); font-size:var(--text-md); }
+:root[data-theme='dark'] .fg-user { background:var(--selected); }
 .fg-main .fg-feed { padding:var(--space-5) 0; }
 .fg-trail,.fg-assistant,.fg-recording {
   min-width:0; font-size:var(--text-md); line-height:var(--leading-relaxed); margin-bottom:var(--space-6);
@@ -5377,31 +5378,31 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   display: inline;
   white-space: pre-wrap;
 }
-/* Translucent high-contrast inline token restoration inside sent user bubbles (.fg-user) */
+/* Clean normal-surface inline token restoration inside T3-style soft-gray user bubbles (.fg-user) */
 .fg-user .fg-inline-token {
   padding: 1px var(--space-1);
   border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--on-action) 10%, transparent);
+  background: color-mix(in srgb, var(--surface) 65%, transparent);
 }
 .fg-user .fg-inline-token--skill {
-  color: var(--fg-user-token-skill);
+  color: var(--fg-token-skill);
 }
 .fg-user .fg-inline-token--ticker {
-  color: var(--fg-user-token-ticker);
+  color: var(--fg-token-ticker);
 }
 .fg-user .fg-inline-token--asof {
-  color: var(--fg-user-token-asof);
+  color: var(--fg-token-asof);
 }
 .fg-user .fg-inline-token--plan {
-  color: var(--fg-user-token-plan);
+  color: var(--fg-token-plan);
 }
 .fg-user .fg-inline-token--file,
 .fg-user .fg-inline-token--knowledge,
 .fg-user .fg-inline-token--report {
-  color: var(--on-action);
+  color: var(--text);
 }
 .fg-user .fg-inline-token-code {
-  opacity: 0.85;
+  opacity: 0.78;
 }
 
 .fg-asof-inline-error {
