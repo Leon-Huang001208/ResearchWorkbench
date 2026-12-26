@@ -2819,6 +2819,135 @@ export function FinGPTTerminal(p:FormProps) {
 
   const functions=[...t.tools,...t.capabilities];
   const openExport=(report:ResearchExport,turnId?:string)=>{setExportError('');setDownloadTurnId(turnId);setDownloadReport(report);};
+  const [promotingReport,setPromotingReport]=useState(false);
+
+  async function promoteToReportStudio(report:ResearchExport,turnId?:string){
+    if(promotingReport)return;
+    const body=(report.markdown || '').trim();
+    if(!body){notifyToast('当前回答暂无可转为报告的正文内容',{tone:'warning'});return;}
+    setPromotingReport(true);
+    try{
+      const title=reportTitle(report);
+      const sourceRunId=p.sessionId || turnId || `fingpt-${Date.now()}`;
+      const fingerprintSeed=`${sourceRunId}:${turnId || 'latest'}:${body.length}:${body.slice(0,80)}`;
+      let h=2166136261;
+      for(let idx=0;idx<fingerprintSeed.length;idx+=1){h^=fingerprintSeed.charCodeAt(idx);h=Math.imul(h,16777619);}
+      const requestId=`fingpt-promote-${(h>>>0).toString(16)}`;
+
+      const seenAttach=new Set<string>();
+      const attachments=allAuditFiles
+        .filter(f=>{
+          const lower=(f.name || f.path || '').toLowerCase();
+          return Boolean(f.path) && (lower.endsWith('.chart.json') || lower.endsWith('.xlsx'));
+        })
+        .filter(f=>{
+          const key=f.path || f.name;
+          if(seenAttach.has(key))return false;
+          seenAttach.add(key);
+          return true;
+        })
+        .slice(0,16)
+        .map(f=>({
+          filename:f.name || f.path.split('/').pop() || 'artifact',
+          kind:/\.chart\.json$/i.test(f.name || f.path) ? 'chart_json' : 'excel',
+          source_rel_path:f.path,
+          title:f.title || f.name,
+        }));
+
+      const citations=(report.sources || []).slice(0,48).map((rawSrc,idx)=>{
+        const s=rawSrc as Source & {sourceKind?:string;accessedAt?:string;datasetId?:string};
+        return {
+          source_kind:s.sourceKind==='datahub' ? 'observation' : 'fingpt_session',
+          source_id:String(s.id || `S${idx+1}`),
+          source_version:String(s.asof || turnId || 'v1'),
+          source_label:String(s.title || s.provider || `来源 ${idx+1}`).slice(0,200),
+          captured_at:String(s.asof || s.accessedAt || ''),
+          target_kind:'report_level' as const,
+        };
+      });
+
+      const evidence_refs=(report.sources || []).slice(0,48).map((rawSrc,idx)=>{
+        const s=rawSrc as Source & {sourceKind?:string;accessedAt?:string;datasetId?:string};
+        const isDatahub=s.sourceKind==='datahub';
+        return {
+          evidence_id:String(s.id || `ev_${idx+1}`),
+          origin_kind:isDatahub ? 'datahub_capture' : 'dossier_attachment',
+          source_kind:isDatahub ? 'datahub' : 'fingpt_session',
+          source_ref:String(s.url || s.datasetId || s.id || ''),
+          capture_ref:isDatahub ? String(s.datasetId || `capture:${s.id || idx+1}`) : '',
+          as_of:String(s.asof || ''),
+          label:String(s.title || s.provider || '').slice(0,200),
+          as_knowledge_original:false,
+        };
+      });
+
+      const headers:Record<string,string>={
+        'Content-Type':'application/json',
+        Accept:'application/json',
+        'X-Research-User-Action':'?1',
+        'Idempotency-Key':requestId,
+      };
+      const pageUser=(globalThis as {__RWB_USER_ID__?:string}).__RWB_USER_ID__;
+      if(pageUser)headers['X-RWB-Page-User']=pageUser;
+
+      const resp=await fetch('/api/research/report-runs/handoffs/drafts',{
+        method:'POST',
+        credentials:'same-origin',
+        headers,
+        body:JSON.stringify({
+          source_kind:'fingpt_session',
+          source_run_id:sourceRunId,
+          source_version:turnId || 'v1',
+          source_title:title,
+          source_route:p.sessionId ? `#/fingpt?session=${encodeURIComponent(p.sessionId)}` : '#/fingpt',
+          request_id:requestId,
+          title,
+          summary:body.slice(0,360),
+          markdown:body,
+          data_as_of:t.mountedCapabilities?.asOf || '',
+          citations,
+          evidence_refs,
+          attachments,
+          auto_attach_session_artifacts:Boolean(p.sessionId),
+        }),
+      });
+      if(!resp.ok){
+        const errBody=await resp.json().catch(()=>({})) as {error?:{message?:string};message?:string;detail?:string};
+        throw new Error(errBody.error?.message || errBody.message || errBody.detail || `转为报告失败（HTTP ${resp.status}）`);
+      }
+      const saved=await resp.json() as {
+        workflow_id?:string;
+        run_id?:string;
+        draft_id?:string;
+        studio_url?:string;
+        editor_url?:string;
+        attached_artifacts?:Array<{filename?:string}>;
+      };
+      const wfId=String(saved.workflow_id || '');
+      const runId=String(saved.run_id || saved.draft_id || '');
+      const targetRoute=
+        saved.studio_url ||
+        (wfId && runId
+          ? `#/reports/${encodeURIComponent(wfId)}?tab=production&view=edit&run=${encodeURIComponent(runId)}`
+          : saved.editor_url || '#/reports');
+      const attCount=(saved.attached_artifacts || []).length;
+      notifyToast(
+        attCount > 0
+          ? `已一键转为报告草稿（保留 ${attCount} 份图表/Excel 附件），正在进入报告工作室`
+          : '已一键转为报告草稿，正在进入报告工作室',
+        {tone:'success'},
+      );
+      setFull(undefined);
+      if(typeof window!=='undefined' && targetRoute){
+        window.location.hash=targetRoute;
+      }
+    }catch(err){
+      t.log('fingpt_promote_report_failed');
+      notifyToast(errorText(err),{tone:'error'});
+    }finally{
+      setPromotingReport(false);
+    }
+  }
   async function saveReport(format:string){
     if(!downloadReport || saving)return;
     setSaving(format);setExportError('');
@@ -4351,7 +4480,7 @@ export function FinGPTTerminal(p:FormProps) {
               )}
             </div>
           )}
-          <AnswerActions t={t} onExport={(r)=>openExport(r,turnMeta?.turnId || m.turn?.turnId)} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
+          <AnswerActions t={t} onExport={(r)=>openExport(r,turnMeta?.turnId || m.turn?.turnId)} onPromoteReport={(r)=>void promoteToReportStudio(r,turnMeta?.turnId || m.turn?.turnId)} promotingReport={promotingReport} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
             busy={!enabled} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
             onExcerpt={m2Enabled && t.m2 && p.sessionId ? ()=>handleExcerptToNotes({text:m.text,sourceLabel:`回答 · ${question.slice(0,28)}`,sourceId:m.id}) : undefined}
             onCrossReview={canCrossReview ? ()=>{
@@ -4679,9 +4808,14 @@ export function FinGPTTerminal(p:FormProps) {
     </GlassModal>
     <GlassModal open={Boolean(full)} size="lg" className="fg-report-reader" title={full?reportTitle(full.report):'最终报告'} onClose={()=>setFull(undefined)}>
       {full && <>
-        <div className="fg-row fg-reader-actions"><Button size="sm" variant="ghost" onClick={()=>openExport(full.report)}>
-          <ShellIcon name="download"/>导出
-        </Button></div>
+        <div className="fg-row fg-reader-actions">
+          <Button size="sm" variant="primary" disabled={promotingReport} pending={promotingReport} data-fingpt-promote-report="true" onClick={()=>void promoteToReportStudio(full.report,full.roundId!=null?String(full.roundId):undefined)}>
+            <ShellIcon name="document"/>转为报告
+          </Button>
+          <Button size="sm" variant="ghost" onClick={()=>openExport(full.report)}>
+            <ShellIcon name="download"/>导出
+          </Button>
+        </div>
         <Markdown text={full.report.markdown} sources={full.report.sources} queryRows={t.queryRows} historyId={record?.sessionId || p.sessionId} sessionId={p.sessionId} workspaceFiles={allAuditFiles} m2={t.m2} onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} onOpenWorkspaceFile={m2Enabled ? (file)=>{setFull(undefined);openWorkspaceFileInPanel(file);} : undefined} open={n=>{setFull(undefined);source(n,full.roundId);}}/>
       </>}
     </GlassModal>
@@ -4826,8 +4960,10 @@ function reportWithSources({question,markdown,sources}:ResearchExport){
   return [question,markdown,...citations].join('\n\n');
 }
 
-function AnswerActions({t,question,text,sources,sessionId,retry,onExcerpt,onCrossReview,run,busy,origin,onExport}:{
+function AnswerActions({t,question,text,sources,sessionId,retry,onExcerpt,onCrossReview,onPromoteReport,promotingReport,run,busy,origin,onExport}:{
   onExport:(report:ResearchExport)=>void;
+  onPromoteReport?:(report:ResearchExport)=>void;
+  promotingReport?:boolean;
   t:TerminalModel;question:string;text:string;sources:Source[];sessionId?:string;origin?:string;
   retry?:()=>void;
   onExcerpt?:()=>Promise<void>;
@@ -4850,6 +4986,21 @@ function AnswerActions({t,question,text,sources,sessionId,retry,onExcerpt,onCros
   return <div ref={toolbar} className="fg-row fg-actions" onKeyDown={e=>{if(expanded && e.key==='Escape'){e.stopPropagation();collapse();}}}>
     {action('copy','复制回答',async()=>{await navigator.clipboard.writeText(text);notifyToast('已复制回答');})}
     {action('download','导出',()=>onExport(report))}
+    {onPromoteReport && (
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-label="转为报告"
+        data-tooltip="一键转为报告草稿并直达报告工作室（保留图表与 Excel 底稿）"
+        data-fingpt-promote-report="true"
+        disabled={busy || promotingReport}
+        pending={promotingReport}
+        onClick={()=>{collapse();onPromoteReport(report);}}
+      >
+        <ShellIcon name="document"/>
+        <span>转为报告</span>
+      </Button>
+    )}
     {onExcerpt && action('bookmark','摘录到笔记',onExcerpt)}
     {retry && !busy && action('refresh','重新回答',retry)}
     <Button size="sm" variant="ghost" aria-label="更多回答操作" data-tooltip="更多回答操作"

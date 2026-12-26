@@ -17,6 +17,8 @@ Design invariants:
 
 from __future__ import annotations
 
+import base64
+import binascii
 import copy
 import hashlib
 import io
@@ -59,6 +61,8 @@ SourceKind = Literal[
     "dossier",
     "observation",
     "framework",
+    "fingpt_session",
+    "fingpt",
 ]
 
 SOURCE_KIND_ROUTES: dict[str, str] = {
@@ -69,6 +73,8 @@ SOURCE_KIND_ROUTES: dict[str, str] = {
     "dossier": "#/assets?dossier={source_run_id}",
     "observation": "#/assets?observation={source_run_id}",
     "framework": "#/logic?framework={source_run_id}",
+    "fingpt_session": "#/fingpt?session={source_run_id}",
+    "fingpt": "#/fingpt?session={source_run_id}",
 }
 
 SOURCE_KIND_LABELS: dict[str, str] = {
@@ -79,7 +85,15 @@ SOURCE_KIND_LABELS: dict[str, str] = {
     "dossier": "研究档案",
     "observation": "资产观察",
     "framework": "研究框架",
+    "fingpt_session": "FinGPT 深度研究",
+    "fingpt": "FinGPT 深度研究",
 }
+
+_MAX_HANDOFF_ATTACHMENTS = 16
+_MAX_HANDOFF_ATTACHMENT_BYTES = 16 * 1024 * 1024
+_HANDOFF_ATTACHMENT_EXTENSIONS: frozenset[str] = frozenset(
+    {".json", ".xlsx", ".csv", ".png", ".svg", ".md", ".pdf", ".pptx", ".docx", ".txt"}
+)
 
 
 @dataclass(frozen=True)
@@ -190,6 +204,39 @@ class HandoffSectionInput(BaseModel):
         return (self.markdown or self.body).strip()
 
 
+class HandoffAttachmentInput(BaseModel):
+    """Interactive chart (.chart.json), multi-sheet Excel (.xlsx), or tabular artifact carried into Reports Studio."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    filename: str = Field(min_length=1, max_length=160)
+    kind: Literal["chart_json", "excel", "csv", "image", "artifact"] = "artifact"
+    source_rel_path: str = Field(default="", max_length=320)
+    content_text: str = Field(default="", max_length=2_000_000)
+    content_base64: str = Field(default="", max_length=8_000_000)
+    title: str = Field(default="", max_length=200)
+
+    @model_validator(mode="after")
+    def _validate_filename(self) -> HandoffAttachmentInput:
+        name = self.filename
+        if (
+            "/" in name
+            or "\\" in name
+            or ".." in name
+            or name in {".", ".."}
+            or any(ord(ch) < 32 for ch in name)
+        ):
+            raise ValueError("交接附件文件名包含非法路径字符")
+        suffix = Path(name).suffix.lower()
+        if suffix not in _HANDOFF_ATTACHMENT_EXTENSIONS:
+            raise ValueError(f"交接附件不支持的格式：{suffix or '无后缀'}")
+        if self.source_rel_path and (
+            ".." in Path(self.source_rel_path).parts or self.source_rel_path.startswith("/")
+        ):
+            raise ValueError("交接附件来源路径非法")
+        return self
+
+
 class DraftHandoffPayload(BaseModel):
     """Canonical payload for both ephemeral preview and formal idempotent draft intake."""
 
@@ -216,6 +263,8 @@ class DraftHandoffPayload(BaseModel):
     markdown: str = Field(default="", max_length=60000)
     sections: list[HandoffSectionInput] = Field(default_factory=list, max_length=40)
     citations: list[HandoffCitationInput] = Field(default_factory=list, max_length=64)
+    attachments: list[HandoffAttachmentInput] = Field(default_factory=list, max_length=24)
+    auto_attach_session_artifacts: bool = False
     universe_version: str = Field(default="", max_length=120)
     frozen_pool_snapshot: FrozenPoolSnapshotInput | None = None
     evidence_refs: list[EvidenceRefInput] = Field(default_factory=list, max_length=64)
@@ -341,6 +390,18 @@ class _RequestSource:
             if source_kind != "experiment":
                 return decision
             if (decision.get("allowed") if isinstance(decision, dict) else decision) is not True:
+                return False
+        if source_kind in {"fingpt_session", "fingpt"}:
+            if principal.is_primary is not True or principal.is_admin is not True:
+                return False
+            research = getattr(self.request.app.state, "research", None)
+            orch = getattr(research, "fingpt_harness", None) if research is not None else None
+            if orch is None:
+                return False
+            try:
+                session_dir = orch.store.directory(source_run_id)
+                return bool(session_dir and Path(session_dir).is_dir())
+            except Exception:  # noqa: BLE001
                 return False
         if source_kind != "experiment" or not source_version:
             return False
@@ -744,8 +805,194 @@ def _payload_fingerprint(payload: DraftHandoffPayload) -> str:
         "claim_versions": list(payload.claim_versions),
         "data_as_of": payload.data_as_of,
     }
+    if payload.attachments:
+        canonical_obj["attachments"] = [
+            {
+                "filename": att.filename,
+                "kind": att.kind,
+                "source_rel_path": att.source_rel_path,
+                "title": att.title,
+                "content_sha256": (
+                    hashlib.sha256(
+                        (att.content_text or att.content_base64).encode("utf-8")
+                    ).hexdigest()
+                    if (att.content_text or att.content_base64)
+                    else ""
+                ),
+            }
+            for att in payload.attachments
+        ]
+    if payload.auto_attach_session_artifacts:
+        canonical_obj["auto_attach_session_artifacts"] = True
     encoded = json.dumps(canonical_obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _classify_attachment_kind(filename: str, declared_kind: str = "artifact") -> str:
+    lower = filename.lower()
+    if lower.endswith(".chart.json"):
+        return "chart_json"
+    if lower.endswith((".xlsx", ".xls", ".xlsm")):
+        return "excel"
+    if lower.endswith((".csv", ".tsv")):
+        return "csv"
+    if lower.endswith((".png", ".svg", ".jpg", ".jpeg")):
+        return "image"
+    return declared_kind or "artifact"
+
+
+def _resolve_handoff_attachments(
+    manager,
+    payload: DraftHandoffPayload,
+) -> list[dict[str, Any]]:
+    """Resolve explicit & FinGPT workspace (.chart.json / .xlsx) attachments safely."""
+    resolved: list[dict[str, Any]] = []
+    seen_names: set[str] = set()
+    service = getattr(manager, "service", None)
+    orch = getattr(service, "fingpt_harness", None) if service is not None else None
+    ws = None
+    if (
+        payload.source_kind in {"fingpt_session", "fingpt"}
+        and orch is not None
+        and payload.source_run_id
+    ):
+        try:
+            from ..fingpt_harness.workspace import SessionWorkspace
+
+            sdir = orch.store.directory(payload.source_run_id)
+            if sdir and Path(sdir).is_dir():
+                ws = SessionWorkspace(payload.source_run_id, sdir)
+        except Exception as exc:  # noqa: BLE001
+            log.warning(
+                "report_handoff_fingpt_workspace_unavailable",
+                source_run_id=payload.source_run_id,
+                error_type=type(exc).__name__,
+            )
+
+    def _dedupe_name(raw_name: str) -> str:
+        base_name = Path(raw_name).name.strip()
+        if base_name.lower() == "report.docx":
+            base_name = f"attached-{base_name}"
+        candidate = base_name
+        idx = 2
+        while candidate in seen_names:
+            if base_name.lower().endswith(".chart.json"):
+                stem = base_name[: -len(".chart.json")]
+                candidate = f"{stem}-{idx}.chart.json"
+            else:
+                p = Path(base_name)
+                candidate = f"{p.stem}-{idx}{p.suffix}"
+            idx += 1
+        seen_names.add(candidate)
+        return candidate
+
+    def _add_attachment(
+        filename: str,
+        raw_bytes: bytes,
+        *,
+        kind: str = "artifact",
+        title: str = "",
+        source_rel_path: str = "",
+    ) -> None:
+        if len(resolved) >= _MAX_HANDOFF_ATTACHMENTS:
+            return
+        if not raw_bytes or len(raw_bytes) > _MAX_HANDOFF_ATTACHMENT_BYTES:
+            return
+        final_name = _dedupe_name(filename)
+        final_kind = _classify_attachment_kind(final_name, kind)
+        if final_kind == "chart_json":
+            try:
+                parsed = json.loads(raw_bytes.decode("utf-8"))
+                if not isinstance(parsed, dict):
+                    raise TypeError("chart spec must be a JSON object")
+            except (UnicodeDecodeError, ValueError, TypeError) as exc:
+                raise WorkflowError(
+                    f"交互图表附件 {final_name} 不是合法的 JSON 规格",
+                    "invalid_chart_attachment",
+                    422,
+                ) from exc
+        resolved.append(
+            {
+                "filename": final_name,
+                "kind": final_kind,
+                "title": title or final_name,
+                "source_rel_path": source_rel_path,
+                "size_bytes": len(raw_bytes),
+                "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+                "bytes": raw_bytes,
+            }
+        )
+
+    for att in payload.attachments:
+        raw_bytes = b""
+        if att.content_base64:
+            try:
+                raw_bytes = base64.b64decode(att.content_base64, validate=True)
+            except (binascii.Error, ValueError) as exc:
+                raise WorkflowError(
+                    f"附件 {att.filename} 的 Base64 编码无效",
+                    "invalid_attachment_encoding",
+                    422,
+                ) from exc
+        elif att.content_text:
+            raw_bytes = att.content_text.encode("utf-8")
+        elif att.source_rel_path and ws is not None:
+            try:
+                target = ws.resolve_safe_path(att.source_rel_path, must_exist=True)
+                raw_bytes = target.read_bytes()
+            except Exception as exc:  # noqa: BLE001
+                log.warning(
+                    "report_handoff_attachment_read_skipped",
+                    source_run_id=payload.source_run_id,
+                    rel_path=att.source_rel_path,
+                    error_type=type(exc).__name__,
+                )
+                continue
+        if raw_bytes:
+            _add_attachment(
+                att.filename,
+                raw_bytes,
+                kind=att.kind,
+                title=att.title,
+                source_rel_path=att.source_rel_path,
+            )
+
+    if payload.auto_attach_session_artifacts and ws is not None:
+        existing_rel = {item["source_rel_path"] for item in resolved if item.get("source_rel_path")}
+        try:
+            ws_files = ws.list_files()
+        except Exception:  # noqa: BLE001
+            ws_files = []
+        for file_item in ws_files:
+            if len(resolved) >= _MAX_HANDOFF_ATTACHMENTS:
+                break
+            rel = str(file_item.get("path") or "")
+            name = str(file_item.get("name") or "")
+            lower = name.lower()
+            if not rel or rel in existing_rel:
+                continue
+            if not lower.endswith((".chart.json", ".xlsx")):
+                continue
+            try:
+                target = ws.resolve_safe_path(rel, must_exist=True)
+                raw_bytes = target.read_bytes()
+            except Exception as exc:  # noqa: BLE001
+                log.debug(
+                    "report_handoff_auto_attachment_skipped",
+                    source_run_id=payload.source_run_id,
+                    rel_path=rel,
+                    error_type=type(exc).__name__,
+                )
+                continue
+            _add_attachment(
+                name,
+                raw_bytes,
+                kind="chart_json" if lower.endswith(".chart.json") else "excel",
+                title=str(file_item.get("title") or name),
+                source_rel_path=rel,
+            )
+
+    return resolved
 
 
 def _resolve_source_route(payload: DraftHandoffPayload) -> str:
@@ -811,6 +1058,12 @@ def _check_local_source_record(
                     if isinstance(row, dict) and str(row.get("id") or "") == source_run_id:
                         found_record = row
                         break
+        elif source_kind in {"fingpt_session", "fingpt"}:
+            orch = getattr(service, "fingpt_harness", None)
+            if orch is not None:
+                sdir = orch.store.directory(source_run_id)
+                if sdir and Path(sdir).is_dir():
+                    found_record = {"id": source_run_id, "owner_id": principal.principal_id}
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError) as exc:
         log.warning(
             "report_handoff_local_source_check_error",
@@ -1234,6 +1487,8 @@ def _format_handoff_response(
         "created": created,
         "idempotent_replay": idempotent_replay,
         "editor_url": f"#/reports?run={run_id}&workflow={workflow_id}",
+        "studio_url": f"#/reports/{workflow_id}?tab=production&view=edit&run={run_id}",
+        "attached_artifacts": list(handoff.get("attached_artifacts") or []),
         "source_handoff": handoff,
         "has_gaps": bool(handoff.get("has_gaps", False)),
         "gaps": list(handoff.get("gaps") or []),
@@ -1515,6 +1770,18 @@ def intake_handoff_draft(
         raw_docx, citations = _build_handoff_docx_and_citations(
             payload, title=title, period=base_period, sections=sections
         )
+        resolved_attachments = _resolve_handoff_attachments(manager, payload)
+        attached_artifacts_meta = [
+            {
+                "filename": item["filename"],
+                "kind": item["kind"],
+                "title": item["title"],
+                "source_rel_path": item["source_rel_path"],
+                "size_bytes": item["size_bytes"],
+                "sha256": item["sha256"],
+            }
+            for item in resolved_attachments
+        ]
 
         created_new_workflow = False
         target_workflow: str | None = None
@@ -1575,6 +1842,8 @@ def intake_handoff_draft(
                 "source_route": _resolve_source_route(payload),
                 "title": title,
                 "editor_url": f"#/reports?run={run_id}&workflow={target_workflow}",
+                "studio_url": f"#/reports/{target_workflow}?tab=production&view=edit&run={run_id}",
+                "attached_artifacts": attached_artifacts_meta,
                 "universe_version": payload.universe_version
                 or (frozen_pool["snapshot_id"] if frozen_pool else ""),
                 "frozen_pool_snapshot": frozen_pool,
@@ -1607,6 +1876,27 @@ def intake_handoff_draft(
                 manager, handoff_meta, principal, source_checker, pool_checker
             ):
                 editor._save(manager, row, "report.docx", raw_docx, "handoff")
+                for att_item in resolved_attachments:
+                    if att_item["kind"] == "excel" or Path(att_item["filename"]).suffix.lower() in {
+                        ".docx",
+                        ".xlsx",
+                        ".pptx",
+                    }:
+                        editor._save(
+                            manager,
+                            row,
+                            att_item["filename"],
+                            att_item["bytes"],
+                            "handoff",
+                        )
+                    else:
+                        manager.harness.ingest_artifact(
+                            run_id,
+                            filename=att_item["filename"],
+                            content_bytes=att_item["bytes"],
+                            source_label="handoff",
+                            editor_write=True,
+                        )
                 # Enforce explicit non-approved, non-delivered draft invariants
                 row.update(
                     status="editing",
@@ -1842,6 +2132,10 @@ def get_run_handoff(
                 "approved": final_status == "finalized",
                 "sent": delivery_status in {"delivered", "sent"},
                 "editor_url": f"#/reports?run={run_id}&workflow={row['workflow_id']}",
+                "studio_url": f"#/reports/{row['workflow_id']}?tab=production&view=edit&run={run_id}",
+                "attached_artifacts": list(
+                    (handoff.get("attached_artifacts") or []) if isinstance(handoff, dict) else []
+                ),
                 "source_handoff": copy.deepcopy(handoff) if isinstance(handoff, dict) else None,
                 "citations_count": len(row.get("source_citations") or []),
             }

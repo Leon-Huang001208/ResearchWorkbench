@@ -7,6 +7,15 @@ import {
   TightSelect,
   notifyToast,
 } from '../../components';
+import { FileTypeIcon } from '../../FileTypeIcon';
+import {
+  FinGPTRichComposer,
+  InlineTokenFlow,
+  InlineTokenGlyph,
+  type ActiveTrigger,
+  type ComposerSegment,
+  type FinGPTRichComposerHandle,
+} from '../../FinGPTRichComposer';
 import { ShellIcon } from '../../icons';
 import { ReportOfficeSync } from '../../ReportOfficeSync';
 import { RunCollaborationSection } from '../../ReportOrchestrationPanel';
@@ -34,6 +43,22 @@ import {
 } from '../../report-editor-api';
 import { isProseObject, type ReaderTrackChangeOp } from './ReportReaderCanvas';
 import { ReportCitationRulesPanel } from './ReportCitationRulesPanel';
+import {
+  buildLocalMentionItems,
+  fetchRemoteMentions,
+  fetchRemoteSkills,
+  filterReportSlashCommands,
+  getDefaultReasoningForHarness,
+  getHarnessModels,
+  getHarnessReasoningLevels,
+  normalizeReasoningEffort,
+  serializeReportComposerForSend,
+  type CompanionHarnessOption,
+  type CompanionStreamRequestV3,
+  type CompanionTurnV3,
+  type ReportAutocompleteItem,
+  type ReportReasoningEffort,
+} from './report-companion-tokens';
 
 export function useClaudeCompanionState({
   api,
@@ -56,9 +81,11 @@ export function useClaudeCompanionState({
   onReloadOffice: () => Promise<unknown>;
   onError: (msg: string) => void;
 }) {
-  const [harnesses, setHarnesses] = useState<OfficeBootstrapHarness[]>([]);
+  const [harnesses, setHarnesses] = useState<CompanionHarnessOption[]>([]);
   const [selectedHarnessId, setSelectedHarnessId] = useState('');
-  const [turns, setTurns] = useState<OfficeCompanionTurn[]>([]);
+  const [selectedModel, setSelectedModel] = useState('');
+  const [reasoningEffort, setReasoningEffort] = useState<ReportReasoningEffort>('medium');
+  const [turns, setTurns] = useState<CompanionTurnV3[]>([]);
   const [opDecisions, setOpDecisions] = useState<Record<string, OpDecision>>({});
   const [applyingOpId, setApplyingOpId] = useState<string | null>(null);
   const [pulsedOpId, setPulsedOpId] = useState<string | null>(null);
@@ -66,35 +93,49 @@ export function useClaudeCompanionState({
   useEffect(() => {
     fetchOfficeBootstrap(api)
       .then((res) => {
-        setHarnesses(res.harnesses || []);
-        setSelectedHarnessId((prev) =>
-          prev && res.harnesses.some((h) => h.id === prev)
-            ? prev
-            : res.default_harness_id || res.harnesses[0]?.id || '',
-        );
+        const list = (res.harnesses || []) as CompanionHarnessOption[];
+        setHarnesses(list);
+        const nextId =
+          res.default_harness_id || list.find((h) => h.available)?.id || list[0]?.id || '';
+        setSelectedHarnessId((prev) => (prev && list.some((h) => h.id === prev) ? prev : nextId));
+        const activeH = list.find((h) => h.id === nextId) || list[0];
+        if (activeH) {
+          const defaultModel = getHarnessModels(activeH)[0] || activeH.model || '';
+          setSelectedModel((prev) => prev || defaultModel);
+          setReasoningEffort(getDefaultReasoningForHarness(activeH, defaultModel));
+        }
       })
       .catch(() => {
         fetchExternalAgents(api, run.workflow)
           .then((res) => {
-            const mapped = res.items
+            const mapped: CompanionHarnessOption[] = res.items
               .filter((a) => a.kind !== 'desktop_app')
               .map((a) => ({
                 id: a.id,
                 name: a.name,
                 kind: a.kind,
                 model: a.model || '',
+                default_model: a.model || '',
+                available_models: a.model ? [a.model] : [],
+                default_reasoning_effort: 'medium',
                 available: a.available,
                 enabled: Boolean(a.enabled ?? true),
                 is_default: a.id === res.effective_default_agent_id,
               }));
             setHarnesses(mapped);
-            setSelectedHarnessId(res.effective_default_agent_id || mapped[0]?.id || '');
+            const nextId = res.effective_default_agent_id || mapped[0]?.id || '';
+            setSelectedHarnessId(nextId);
+            const activeH = mapped.find((h) => h.id === nextId) || mapped[0];
+            if (activeH) {
+              setSelectedModel(activeH.model || '');
+              setReasoningEffort('medium');
+            }
           })
           .catch(() => {});
       });
 
     fetchOfficeThread(api, docKey)
-      .then((res) => setTurns(res.turns || []))
+      .then((res) => setTurns((res.turns || []) as CompanionTurnV3[]))
       .catch(() => {});
   }, [api, run.workflow, docKey]);
 
@@ -177,6 +218,10 @@ export function useClaudeCompanionState({
     harnesses,
     selectedHarnessId,
     setSelectedHarnessId,
+    selectedModel,
+    setSelectedModel,
+    reasoningEffort,
+    setReasoningEffort,
     turns,
     setTurns,
     opDecisions,
@@ -350,7 +395,15 @@ export function ReportClaudeSidebar({
   onOpenCorrection?: (prefill?: Partial<CorrectionEventInput>) => void;
   onMutated: () => Promise<void>;
 }) {
-  const [prompt, setPrompt] = useState('');
+  const [segments, setSegments] = useState<ComposerSegment[]>([]);
+  const [activeTrigger, setActiveTrigger] = useState<ActiveTrigger | null>(null);
+  const [acIndex, setAcIndex] = useState(0);
+  const [remoteMentions, setRemoteMentions] = useState<ReportAutocompleteItem[]>([]);
+  const [remoteTickers, setRemoteTickers] = useState<ReportAutocompleteItem[]>([]);
+  const [remoteSkills, setRemoteSkills] = useState<ReportAutocompleteItem[]>([]);
+  const [modelOverride, setModelOverride] = useState('');
+  const [reasoningEffort, setReasoningEffort] = useState<ReportReasoningEffort>('medium');
+  const composerRef = useRef<FinGPTRichComposerHandle>(null);
 
   const availableObjects = useMemo(
     () =>
@@ -370,7 +423,8 @@ export function ReportClaudeSidebar({
     ]
       .filter(Boolean)
       .join('。');
-    setPrompt(fixInstruction);
+    setSegments([{ kind: 'text', text: fixInstruction }]);
+    setActiveTrigger(null);
     onTabChange('ai');
   }
   const [streaming, setStreaming] = useState(false);
@@ -380,9 +434,104 @@ export function ReportClaudeSidebar({
   const abortRef = useRef<AbortController | null>(null);
   const feedEndRef = useRef<HTMLDivElement>(null);
 
+  const typedHarnesses = harnesses as CompanionHarnessOption[];
   const selectedHarness = useMemo(
-    () => harnesses.find((h) => h.id === selectedHarnessId) || harnesses.find((h) => h.available) || harnesses[0],
-    [harnesses, selectedHarnessId],
+    () =>
+      typedHarnesses.find((h) => h.id === selectedHarnessId) ||
+      typedHarnesses.find((h) => h.available) ||
+      typedHarnesses[0],
+    [typedHarnesses, selectedHarnessId],
+  );
+
+  const harnessModels = useMemo(() => getHarnessModels(selectedHarness), [selectedHarness]);
+  const effectiveModel = useMemo(() => {
+    if (modelOverride && (!harnessModels.length || harnessModels.includes(modelOverride))) {
+      return modelOverride;
+    }
+    return harnessModels[0] || selectedHarness?.model || '';
+  }, [modelOverride, harnessModels, selectedHarness]);
+
+  const reasoningLevels = useMemo(
+    () => getHarnessReasoningLevels(selectedHarness, effectiveModel),
+    [selectedHarness, effectiveModel],
+  );
+
+  useEffect(() => {
+    const nextModel = harnessModels[0] || selectedHarness?.model || '';
+    setModelOverride(nextModel);
+    setReasoningEffort(getDefaultReasoningForHarness(selectedHarness, nextModel));
+  }, [selectedHarness?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!activeTrigger || (activeTrigger.kind !== 'mention' && activeTrigger.kind !== 'skill')) {
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      if (activeTrigger.kind === 'mention') {
+        void fetchRemoteMentions(api, activeTrigger.query, controller.signal).then((res) => {
+          setRemoteMentions(res.mentionItems);
+        });
+      } else if (activeTrigger.kind === 'skill') {
+        void Promise.all([
+          fetchRemoteSkills(api, activeTrigger.query, controller.signal),
+          fetchRemoteMentions(api, activeTrigger.query, controller.signal),
+        ]).then(([skills, mentions]) => {
+          setRemoteSkills(skills);
+          setRemoteTickers(mentions.tickerItems);
+        });
+      }
+    }, 120);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [api, activeTrigger?.kind, activeTrigger?.query]);
+
+  const autocompleteItems = useMemo<ReportAutocompleteItem[]>(() => {
+    if (!activeTrigger) return [];
+    if (activeTrigger.kind === 'slash') {
+      return filterReportSlashCommands(activeTrigger.query);
+    }
+    if (activeTrigger.kind === 'mention') {
+      const local = buildLocalMentionItems({
+        query: activeTrigger.query,
+        books,
+        artifacts: run.artifacts || [],
+        history,
+        currentPeriod: run.period,
+      });
+      return [...local, ...remoteMentions].slice(0, 12);
+    }
+    if (activeTrigger.kind === 'skill') {
+      return [...remoteTickers, ...remoteSkills].slice(0, 12);
+    }
+    return [];
+  }, [activeTrigger, books, run.artifacts, run.period, history, remoteMentions, remoteTickers, remoteSkills]);
+
+  useEffect(() => {
+    setAcIndex(0);
+  }, [activeTrigger?.kind, activeTrigger?.query, autocompleteItems.length]);
+
+  const selectAutocompleteItem = useCallback(
+    (item: ReportAutocompleteItem) => {
+      if (item.triggerKind === 'slash' && item.slashCommand) {
+        setSegments([{ kind: 'text', text: `${item.slashCommand.command} ` }]);
+        setActiveTrigger(null);
+        composerRef.current?.focus();
+        return;
+      }
+      if (item.token) {
+        composerRef.current?.insertToken(item.token, activeTrigger);
+        setActiveTrigger(null);
+      }
+    },
+    [activeTrigger],
+  );
+
+  const hasComposerContent = useMemo(
+    () => Boolean(serializeReportComposerForSend(segments).instruction),
+    [segments],
   );
 
   useEffect(() => {
@@ -408,18 +557,25 @@ export function ReportClaudeSidebar({
   }
 
   async function handleSend(overrideText?: string) {
-    const instruction = (overrideText ?? prompt).trim();
+    const serialized = serializeReportComposerForSend(segments, overrideText);
+    const instruction = serialized.instruction;
     if (!instruction || streaming || locked) return;
 
     setError('');
-    if (!overrideText) setPrompt('');
+    setActiveTrigger(null);
+    if (!overrideText) setSegments([]);
     setStreaming(true);
 
-    const tempUserTurn: OfficeCompanionTurn = {
+    const tempUserTurn: CompanionTurnV3 = {
       turn_id: `local-user-${Date.now()}`,
       role: 'user',
       content: instruction,
       host: 'web_preview',
+      harness_id: selectedHarness?.id,
+      model: effectiveModel || selectedHarness?.model,
+      reasoning_effort: reasoningEffort,
+      slash_command: serialized.slashCommand || undefined,
+      inline_tokens: serialized.inlineTokens,
       created_at: Date.now() / 1000,
     };
     onTurnsChange((prev) => [...prev, tempUserTurn]);
@@ -442,30 +598,38 @@ export function ReportClaudeSidebar({
     const controller = new AbortController();
     abortRef.current = controller;
 
+    const streamPayload: CompanionStreamRequestV3 = {
+      host: 'web_preview',
+      doc_key: docKey,
+      run_id: run.id,
+      instruction,
+      harness_id: selectedHarness?.id || undefined,
+      model: effectiveModel || selectedHarness?.model || undefined,
+      model_override: effectiveModel || undefined,
+      reasoning_effort: reasoningEffort,
+      selection: activeSelectionText
+        ? {
+            text: activeSelectionText,
+            location: activeParagraphIndex >= 0 ? `第 ${activeParagraphIndex + 1} 段` : activeSectionLabel,
+            object_id: activeItemId || null,
+            paragraph_index: activeParagraphIndex >= 0 ? activeParagraphIndex : null,
+          }
+        : null,
+      document_context: {
+        title: filename,
+        paragraphs,
+      },
+      attach_run_workbook: books.length > 0,
+      referenced_materials: serialized.referencedMaterials,
+      referenced_tickers: serialized.referencedTickers,
+      selected_skills: serialized.selectedSkills,
+      slash_command: serialized.slashCommand || undefined,
+    };
+
     try {
       await streamOfficeCompanion(
         api,
-        {
-          host: 'web_preview',
-          doc_key: docKey,
-          run_id: run.id,
-          instruction,
-          harness_id: selectedHarness?.id || undefined,
-          model: selectedHarness?.model || undefined,
-          selection: activeSelectionText
-            ? {
-                text: activeSelectionText,
-                location: activeParagraphIndex >= 0 ? `第 ${activeParagraphIndex + 1} 段` : activeSectionLabel,
-                object_id: activeItemId || null,
-                paragraph_index: activeParagraphIndex >= 0 ? activeParagraphIndex : null,
-              }
-            : null,
-          document_context: {
-            title: filename,
-            paragraphs,
-          },
-          attach_run_workbook: books.length > 0,
-        },
+        streamPayload,
         {
           onStep: (ev) => {
             liveState.turnId = ev.turn_id || liveState.turnId;
@@ -568,11 +732,15 @@ export function ReportClaudeSidebar({
               </div>
             ) : null}
 
-            {turns.map((turn) => {
+            {(turns as CompanionTurnV3[]).map((turn) => {
               if (turn.role === 'user') {
                 return (
                   <div key={turn.turn_id} className="rwb-claude-user-msg">
-                    {turn.content}
+                    {turn.inline_tokens && turn.inline_tokens.length > 0 ? (
+                      <InlineTokenFlow tokens={turn.inline_tokens} fallbackText={turn.content} />
+                    ) : (
+                      turn.content
+                    )}
                   </div>
                 );
               }
@@ -682,9 +850,9 @@ export function ReportClaudeSidebar({
                     </div>
                   )}
 
-                  {(turn.harness_id || turn.model || dur) && (
+                  {(turn.harness_id || turn.model || turn.reasoning_effort || dur) && (
                     <span className="rwb-claude-turn-meta">
-                      {[turn.harness_id, turn.model, dur].filter(Boolean).join(' · ')}
+                      {[turn.harness_id, turn.model, turn.reasoning_effort, dur].filter(Boolean).join(' · ')}
                     </span>
                   )}
                 </article>
@@ -715,8 +883,49 @@ export function ReportClaudeSidebar({
             <div ref={feedEndRef} />
           </div>
 
-          {/* Pure Claude-Style Rounded Bottom Composer */}
-          <div className="rwb-claude-composer" data-claude-composer="">
+          {/* FinGPT V3 Aligned T3-Style Inline Atomic Token Composer */}
+          <div className="rwb-claude-composer" data-claude-composer="" style={{ position: 'relative' }}>
+            {activeTrigger && autocompleteItems.length > 0 && (
+              <div
+                className="fg-ac-popover"
+                role="listbox"
+                aria-label="报告伴侣快捷补全"
+                data-report-autocomplete={activeTrigger.kind}
+              >
+                {autocompleteItems.map((item, idx) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === acIndex}
+                    className="fg-ac-row"
+                    data-active={idx === acIndex ? 'true' : undefined}
+                    data-ac-item={item.key}
+                    onMouseEnter={() => setAcIndex(idx)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      selectAutocompleteItem(item);
+                    }}
+                  >
+                    <span className="fg-ac-lead-icon" aria-hidden="true">
+                      {item.token ? (
+                        item.token.kind === 'file' ? (
+                          <FileTypeIcon name={item.token.path || item.title} size={14} />
+                        ) : (
+                          <InlineTokenGlyph token={item.token} size={14} />
+                        )
+                      ) : (
+                        <ShellIcon name="spark" />
+                      )}
+                    </span>
+                    <span className="fg-ac-title">{item.title}</span>
+                    {item.subtitle ? <span className="fg-ac-desc">{item.subtitle}</span> : null}
+                    <span className="fg-ac-badge">{item.badge}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div className="rwb-claude-sel-row">
               {activeSelectionText ? (
                 <span className="rwb-claude-sel-chip" data-claude-selection-chip="">
@@ -737,23 +946,46 @@ export function ReportClaudeSidebar({
                   </button>
                 </span>
               ) : (
-                <span className="rwb-muted-sm">整篇文档</span>
+                <span className="rwb-muted-sm">整篇文档 · @ 引用 · $ 标的/技能 · / 命令</span>
               )}
             </div>
 
-            <textarea
-              className="rwb-claude-input"
-              rows={2}
+            <FinGPTRichComposer
+              ref={composerRef}
+              segments={segments}
               disabled={locked || streaming}
-              placeholder="输入指令，AI 将以修订模式直接修改文档..."
-              aria-label="向 AI 助手提问"
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
+              placeholder="@ 引用底稿/知识库/往期，$ 标的或技能，/ 核对口径/合规自检/重跑本段/润色/生成摘要"
+              onSegmentsChange={(next, meta) => {
+                setSegments(next);
+                setActiveTrigger(meta.trigger);
+              }}
+              onLiveTriggerChange={(trigger) => setActiveTrigger(trigger)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void handleSend();
+                if (activeTrigger && autocompleteItems.length > 0) {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setAcIndex((prev) => (prev + 1) % autocompleteItems.length);
+                    return;
+                  }
+                  if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setAcIndex((prev) => (prev - 1 + autocompleteItems.length) % autocompleteItems.length);
+                    return;
+                  }
+                  if (e.key === 'Enter' || e.key === 'Tab') {
+                    e.preventDefault();
+                    selectAutocompleteItem(autocompleteItems[acIndex] || autocompleteItems[0]);
+                    return;
+                  }
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setActiveTrigger(null);
+                    return;
+                  }
                 }
+              }}
+              onSubmit={() => {
+                void handleSend();
               }}
             />
 
@@ -761,20 +993,51 @@ export function ReportClaudeSidebar({
               <div className="rwb-claude-harness-slot">
                 <TightSelect
                   name="claude_sidebar_harness"
-                  label="切换模型与外置 Harness"
+                  label="切换外置 Harness"
                   value={selectedHarness?.id || ''}
                   options={
-                    harnesses.length
-                      ? harnesses.map((h): [string, string] => [
+                    typedHarnesses.length
+                      ? typedHarnesses.map((h): [string, string] => [
                           h.id,
                           h.available ? h.name : `${h.name}（离线）`,
                         ])
-                      : [['', '默认引擎']]
+                      : [['', '未配置底座']]
                   }
                   onChange={(val) => {
                     if (val) onSelectHarness(val);
                   }}
                 />
+                {harnessModels.length > 0 && (
+                  <TightSelect
+                    name="claude_sidebar_model"
+                    label="选择模型"
+                    value={effectiveModel}
+                    options={harnessModels.map((m): [string, string] => [m, m])}
+                    onChange={(val) => {
+                      if (val) {
+                        setModelOverride(val);
+                        setReasoningEffort(getDefaultReasoningForHarness(selectedHarness, val));
+                      }
+                    }}
+                  />
+                )}
+                <TightSelect
+                  name="claude_sidebar_reasoning"
+                  label="思考档位"
+                  value={reasoningEffort}
+                  options={reasoningLevels.map((lv): [string, string] => [lv.id, `思考:${lv.label}`])}
+                  onChange={(val) => setReasoningEffort(normalizeReasoningEffort(val, 'medium'))}
+                />
+                <a
+                  className="rwb-button"
+                  data-variant="ghost"
+                  data-size="sm"
+                  href="#/settings/agents"
+                  aria-label="管理外置 Harness"
+                  data-tooltip="前往统一外置 Agent 设置"
+                >
+                  <ShellIcon name="settings" />
+                </a>
               </div>
 
               {streaming ? (
@@ -792,7 +1055,7 @@ export function ReportClaudeSidebar({
                   className="rwb-claude-send-btn"
                   aria-label="发送指令"
                   data-claude-send=""
-                  disabled={locked || !prompt.trim()}
+                  disabled={locked || !hasComposerContent}
                   onClick={() => void handleSend()}
                 >
                   <ShellIcon name="arrowUp" />
