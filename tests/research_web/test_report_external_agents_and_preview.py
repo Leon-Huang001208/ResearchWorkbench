@@ -861,9 +861,39 @@ def test_r2_modern_md_export_pdf_and_reference_docx(tmp_path: Path) -> None:
         assert pdf_res.content.startswith(b"%PDF-")
         assert pdf_res.headers.get("X-RWB-Export-Engine") == "reportlab"
 
-        # 2) Export Word DOCX via auto (uses pandoc --reference-doc if installed, else python-docx)
+        # 2) Export Word DOCX with save_as_artifact=True MUST enforce X-Research-User-Action & admin write boundary
+        from app.research_web.report_workflows import draft_handoff
+
+        no_hdr_save = client.post(
+            f"/api/research/report-runs/{run_id}/export/modern",
+            json={"format": "docx", "prefer_engine": "auto", "save_as_artifact": True},
+        )
+        assert no_hdr_save.status_code == 403
+        assert no_hdr_save.json()["error"]["code"] == "explicit_user_action_required"
+
+        client.app.state.report_principal_resolver = lambda _req: draft_handoff.PrincipalContext(
+            principal_id="member-reader",
+            is_admin=False,
+            is_primary=False,
+            auth_source="test_resolver",
+        )
+        non_admin_save = client.post(
+            f"/api/research/report-runs/{run_id}/export/modern",
+            headers={"X-Research-User-Action": "?1"},
+            json={"format": "docx", "prefer_engine": "auto", "save_as_artifact": True},
+        )
+        assert non_admin_save.status_code == 403
+        assert non_admin_save.json()["error"]["code"] == "primary_administrator_required"
+
+        client.app.state.report_principal_resolver = lambda _req: draft_handoff.PrincipalContext(
+            principal_id="admin-primary",
+            is_admin=True,
+            is_primary=True,
+            auth_source="test_resolver",
+        )
         docx_meta = client.post(
             f"/api/research/report-runs/{run_id}/export/modern",
+            headers={"X-Research-User-Action": "?1"},
             json={"format": "docx", "prefer_engine": "auto", "save_as_artifact": True},
         )
         assert docx_meta.status_code == 200, docx_meta.text
@@ -1018,6 +1048,36 @@ def test_r2_ai_template_packages_versioning_overflow_rollback_and_admin_boundary
         assert rb.json()["snapshot"]["rolled_back_from"] == 1
         assert rb.json()["snapshot"]["template_sha256"] == v1_sha
         assert "ph:capital_flow_section" not in rb.json()["placeholders"]["slots"]
+
+        # Download Chinese-named template package version -> RFC 5987 header must not 500
+        dl_res = client.get(f"/api/research/report-template-packages/{pkg_id}/versions/1/download")
+        assert dl_res.status_code == 200
+        cd = dl_res.headers.get("content-disposition") or ""
+        assert f'filename="{pkg_id}-v1.docx"' in cd
+        assert "filename*=UTF-8''" in cd
+        assert dl_res.content[:2] == b"PK"
+
+        # Also test uploading a Chinese-filename template and downloading it cleanly
+        up_cn = client.post(
+            "/api/research/report-template-packages/upload",
+            headers=headers,
+            files={
+                "file": (
+                    "华安ETF周报.docx",
+                    _build_embedded_chart_docx_bytes(),
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
+            data={"name": "华安ETF周报母版上传测试"},
+        )
+        assert up_cn.status_code == 201, up_cn.text
+        cn_pkg_id = up_cn.json()["package"]["id"]
+        dl_cn = client.get(
+            f"/api/research/report-template-packages/{cn_pkg_id}/versions/1/download"
+        )
+        assert dl_cn.status_code == 200
+        assert "filename*=UTF-8''" in (dl_cn.headers.get("content-disposition") or "")
+        assert dl_cn.content[:2] == b"PK"
 
         # 3) PPTX template package with slide overflow check metadata
         ppt_pkg = client.post(

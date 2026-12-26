@@ -41,7 +41,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from core.observability import get_logger
 
-from . import document_preview, editor
+from . import correction_impact, document_preview, draft_handoff, editor
 from .models import WorkflowError
 
 log = get_logger(__name__)
@@ -1161,7 +1161,23 @@ def export_markdown_to_pdf(
     )
 
 
+def _enforce_write_boundary(request: Request) -> None:
+    draft_handoff.require_explicit_user_action(request)
+    if (
+        os.environ.get("RWB_TENANT_MODE") == "1"
+        or getattr(request.state, "user", None) is not None
+        or callable(getattr(request.app.state, "report_principal_resolver", None))
+    ):
+        principal = draft_handoff.resolve_request_principal(request)
+        draft_handoff.enforce_report_project_write_boundary(principal)
+        return
+    principal = correction_impact.resolve_request_principal(request)
+    correction_impact.enforce_report_write_boundary(principal)
+
+
 def export_run_modern_route(run_id: str, body: ModernExportRequest, request: Request) -> Any:
+    if body.save_as_artifact:
+        _enforce_write_boundary(request)
     manager = request.app.state.research.report_workflows
     base_dir: Path | None = None
     markdown_text = body.markdown

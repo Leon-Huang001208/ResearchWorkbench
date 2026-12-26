@@ -32,6 +32,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import openpyxl
@@ -1350,11 +1351,22 @@ def download_template_package_version_route(
                 f"模板版本 v{version} 文件不存在", "template_version_not_found", 404
             )
         raw = fpath.read_bytes()
+    ext = Path(tpl_filename).suffix.lower() or f".{meta.get('format', 'docx')}"
+    ascii_stem = (
+        re.sub(r"[^A-Za-z0-9._-]+", "_", f"{package_id}-v{version}").strip("._") or "template"
+    )
+    ascii_name = f"{ascii_stem}{ext}"
+    display_stem = (
+        re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", str(meta.get("name") or package_id)).strip("._ ")
+        or package_id
+    )
+    utf8_name = f"{display_stem}-v{version}{ext}"
+    disposition = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(utf8_name)}"
     return Response(
         content=raw,
         media_type="application/octet-stream",
         headers={
-            "Content-Disposition": f'attachment; filename="{package_id}-v{version}-{tpl_filename}"',
+            "Content-Disposition": disposition,
             "X-Content-Type-Options": "nosniff",
         },
     )
