@@ -822,7 +822,10 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     assert.ok(userBubble, 'Sent user bubble must render inline token flow');
     assert.ok(userBubble.querySelector('[data-inline-token="plan"]'));
     assert.ok(userBubble.querySelector('[data-inline-token="skill"]'));
-    assert.ok(userBubble.querySelector('[data-inline-token="ticker"][data-token-symbol="600519.SH"]'));
+    const bubbleTicker = userBubble.querySelector('[data-inline-token="ticker"][data-token-symbol="600519.SH"]');
+    assert.ok(bubbleTicker);
+    assert.equal(bubbleTicker.getAttribute('data-ticker-interactive'), 'true', 'Ticker pill in user bubble must be interactive');
+    assert.match(bubbleTicker.getAttribute('href') || '', /#\/assets\?asset=600519\.SH/);
     assert.ok(userBubble.querySelector('[data-inline-token="file"] [data-file-type-icon="pdf"]'));
     assert.ok(userBubble.querySelector('[data-inline-token="asof"][data-token-date="2024-09-30"]'));
 
@@ -876,6 +879,7 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     assert.equal(mentionKinds[0], 'ticker', 'Non-empty query with ticker matches MUST show 标的 FIRST');
     assert.ok(mentionPopover.querySelector('[data-mention-badge="股票"]'), 'Stock mention shows explicit 股票 category badge');
     assert.ok(mentionPopover.querySelector('[data-ticker-asset-type="stock"]'), 'Stock mention renders dedicated candlestick icon');
+    assert.ok(mentionPopover.querySelector('[data-mention-filter-bar="true"]'), 'Multi-category mention results show category filter strip');
     assert.ok(mentionPopover.querySelector('[data-file-type-icon="python"]'), 'Mention popup renders FileTypeIcon for files');
     mentionPopover.querySelector('[data-mention-kind="ticker"]').click();
     await flush(50);

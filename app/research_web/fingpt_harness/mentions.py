@@ -1256,7 +1256,7 @@ def search_tickers_for_mentions(
     directory = _resolve_asset_directory(research_service)
     if directory is not None and q_clean:
         try:
-            payload = directory.search(q_clean, limit=max(bounded, 12))
+            payload = directory.search(q_clean, limit=max(bounded, 16))
             raw_items = payload.get("items") if isinstance(payload, dict) else []
             for idx, row in enumerate(raw_items or []):
                 if not isinstance(row, dict):
@@ -1282,7 +1282,7 @@ def search_tickers_for_mentions(
                 effective_score = max(row_score, max(520, 760 - idx * 15))
                 _upsert(
                     effective_score,
-                    3,
+                    4,
                     idx,
                     _format_ticker_item(
                         symbol=symbol,
@@ -1298,11 +1298,48 @@ def search_tickers_for_mentions(
                 error_type=type(exc).__name__,
             )
 
-    # 1b. Query full-market CN ETF + public fund + active convertible bond directory
+    # 2. User watchlist entries (high priority for both empty `@` and active queries)
+    for idx, row in enumerate(_watchlist_ticker_rows(research_service)):
+        score = 80 if not q_clean else _score_ticker_row(row, q_low)
+        if score > 0:
+            _upsert(
+                score + (40 if q_clean else 0),
+                3,
+                idx,
+                _format_ticker_item(
+                    symbol=row["symbol"],
+                    code=row["code"],
+                    name=row["name"],
+                    market=row["market"],
+                    asset_type=row["asset_type"],
+                ),
+            )
+
+    # 3. Curated multi-asset benchmark catalog (core indices, flagship ETFs, commodities, futures, blue chips)
+    # Give benchmark hits a modest relevance bonus so flagship ETFs/indices (e.g. 000300.SH, 510300.SH)
+    # stay ahead of dozens of follower ETFs sharing the same pinyin prefix (e.g. `@hs300`).
+    for idx, row in enumerate(_FALLBACK_TICKERS):
+        score = _score_ticker_row(row, q_low)
+        if score > 0:
+            bonus = 100 if q_clean and score >= 650 else (20 if q_clean else 0)
+            _upsert(
+                score + bonus,
+                2,
+                idx,
+                _format_ticker_item(
+                    symbol=row["symbol"],
+                    code=row["code"],
+                    name=row["name"],
+                    market=row["market"],
+                    asset_type=row["asset_type"],
+                ),
+            )
+
+    # 4. Full-market CN ETF + public fund + active convertible bond directory (31K+ securities)
     multi_directory = _resolve_multi_asset_directory(research_service, orch=orch)
     if multi_directory is not None and q_clean:
         try:
-            multi_rows = multi_directory.search(q_clean, limit=max(bounded, 12))
+            multi_rows = multi_directory.search(q_clean, limit=max(bounded, 16))
             for idx, row in enumerate(multi_rows or []):
                 if not isinstance(row, dict):
                     continue
@@ -1313,7 +1350,7 @@ def search_tickers_for_mentions(
                 if score > 0:
                     _upsert(
                         score,
-                        2,
+                        1,
                         idx,
                         _format_ticker_item(
                             symbol=symbol,
@@ -1326,42 +1363,7 @@ def search_tickers_for_mentions(
         except Exception as exc:  # noqa: BLE001 - degrade gracefully
             log.debug("fingpt_mentions_multi_directory_fallback", error_type=type(exc).__name__)
 
-    # 2. User watchlist entries (covers custom ETFs/funds/bonds/commodities tracked by the user)
-    if q_clean:
-        for idx, row in enumerate(_watchlist_ticker_rows(research_service)):
-            score = _score_ticker_row(row, q_low)
-            if score > 0:
-                _upsert(
-                    score,
-                    2,
-                    idx,
-                    _format_ticker_item(
-                        symbol=row["symbol"],
-                        code=row["code"],
-                        name=row["name"],
-                        market=row["market"],
-                        asset_type=row["asset_type"],
-                    ),
-                )
-
-    # 3. Curated multi-asset benchmark catalog (indices, ETFs, funds, bonds, commodities, futures, blue chips)
-    for idx, row in enumerate(_FALLBACK_TICKERS):
-        score = _score_ticker_row(row, q_low)
-        if score > 0:
-            _upsert(
-                score,
-                1,
-                idx,
-                _format_ticker_item(
-                    symbol=row["symbol"],
-                    code=row["code"],
-                    name=row["name"],
-                    market=row["market"],
-                    asset_type=row["asset_type"],
-                ),
-            )
-
-    # 4. Direct 6-digit ETF / index / bond / public fund synthesis when exact code is typed
+    # 5. Direct 6-digit ETF / index / bond / public fund synthesis when exact code is typed
     if q_clean:
         for idx, (score, row) in enumerate(_synthesize_six_digit_multi_assets(q_low)):
             sym_key = str(row["symbol"]).upper()
@@ -1388,7 +1390,7 @@ def search_tickers_for_mentions(
     final_items: list[dict[str, Any]] = []
     seen_code_type: set[tuple[str, str]] = set()
     for _, _, _, item in ranked:
-        dedupe_key = (item["code"].upper(), item["asset_type"], item["name"])
+        dedupe_key = (item["code"].upper(), item["asset_type"])
         if dedupe_key in seen_code_type:
             continue
         seen_code_type.add(dedupe_key)

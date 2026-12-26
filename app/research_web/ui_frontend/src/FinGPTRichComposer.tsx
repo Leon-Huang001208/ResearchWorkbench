@@ -1,5 +1,6 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react';
 import { createFileTypeIconDom, FileTypeIcon } from './FileTypeIcon';
+import { InteractiveTickerToken } from './FinGPTTickerCard';
 import type {
   InlineTokenKind,
   InlineTokenPayload,
@@ -919,6 +920,16 @@ export function InlineTokenPill({ token }: { token: InlineTokenPayload }) {
           ? 'Plan'
           : token.label.replace(/^\/+/, '')
         : token.label || token.symbol || token.id || '';
+  if (token.kind === 'ticker' && (token.symbol || token.id)) {
+    return (
+      <InteractiveTickerToken
+        token={token}
+        assetType={resolveTickerAssetType(token)}
+        labelText={labelText}
+        glyph={<InlineTokenGlyph token={token} size={14} />}
+      />
+    );
+  }
   return (
     <span
       className={`fg-inline-token fg-inline-token--${token.kind}`}

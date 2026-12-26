@@ -9,6 +9,7 @@ import { FinGPTMaterialModal } from './FinGPTMaterialModal';
 import { FinGPTHistorySidebar, smoothScrollToBottom, syncScrollEdgeFade } from './FinGPTHistorySidebar';
 import { FinGPTExportModal } from './FinGPTExportModal';
 import { FinGPTCrossReviewModal, type FinGPTCrossReviewSubmitPayload } from './FinGPTCrossReviewModal';
+import { FinGPTPlanOutlineCard } from './FinGPTPlanOutlineCard';
 import { FileTypeIcon } from './FileTypeIcon';
 import {
   FinGPTRichComposer,
@@ -198,9 +199,58 @@ function tickerCategoryBadge(assetType?: string): string {
   return '标的';
 }
 
-function buildOrderedMentionRows(mentions: MentionsResponse | null, query: string): MentionRowItem[] {
-  if (!mentions) return [];
-  const tickerRows: MentionRowItem[] = mentions.tickers.map((item) => ({
+const RECENT_MENTION_TICKERS_KEY = 'rwb:fingpt:recent-tickers:v1';
+
+interface RecentMentionTicker {
+  symbol: string;
+  name: string;
+  market?: string;
+  assetType?: string;
+  subtitle?: string;
+}
+
+function loadRecentMentionTickers(): RecentMentionTicker[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(RECENT_MENTION_TICKERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((x) => x && typeof x.symbol === 'string' && x.symbol.trim())
+      .slice(0, 6)
+      .map((x) => ({
+        symbol: String(x.symbol).trim(),
+        name: String(x.name || x.symbol).trim(),
+        ...(x.market ? { market: String(x.market) } : {}),
+        ...(x.assetType ? { assetType: String(x.assetType) } : {}),
+        ...(x.subtitle ? { subtitle: String(x.subtitle) } : {}),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentMentionTicker(item: RecentMentionTicker): RecentMentionTicker[] {
+  const prev = loadRecentMentionTickers().filter((x) => x.symbol.toUpperCase() !== item.symbol.toUpperCase());
+  const next = [item, ...prev].slice(0, 6);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(RECENT_MENTION_TICKERS_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+  return next;
+}
+
+function buildOrderedMentionRows(
+  mentions: MentionsResponse | null,
+  query: string,
+  recentTickers: RecentMentionTicker[] = [],
+): MentionRowItem[] {
+  if (!mentions && recentTickers.length === 0) return [];
+  const tickerRows: MentionRowItem[] = (mentions?.tickers || []).map((item) => ({
     rowKind: 'ticker',
     key: `ticker:${item.symbol}`,
     title: item.name || item.symbol,
@@ -215,7 +265,7 @@ function buildOrderedMentionRows(mentions: MentionsResponse | null, query: strin
       ...(item.assetType ? { asset_type: item.assetType } : {}),
     },
   }));
-  const fileRows: MentionRowItem[] = mentions.sessionFiles.map((item) => {
+  const fileRows: MentionRowItem[] = (mentions?.sessionFiles || []).map((item) => {
     const ext = item.name.includes('.') ? item.name.split('.').pop()?.toLowerCase() : undefined;
     return {
       rowKind: 'session_file',
@@ -235,7 +285,7 @@ function buildOrderedMentionRows(mentions: MentionsResponse | null, query: strin
       },
     };
   });
-  const knowledgeRows: MentionRowItem[] = mentions.knowledge.map((item) => ({
+  const knowledgeRows: MentionRowItem[] = (mentions?.knowledge || []).map((item) => ({
     rowKind: 'knowledge',
     key: `knowledge:${item.id}`,
     title: item.title,
@@ -253,7 +303,7 @@ function buildOrderedMentionRows(mentions: MentionsResponse | null, query: strin
       source_type: 'knowledge',
     },
   }));
-  const reportRows: MentionRowItem[] = mentions.reports.map((item) => ({
+  const reportRows: MentionRowItem[] = (mentions?.reports || []).map((item) => ({
     rowKind: 'report',
     key: `report:${item.id}`,
     title: item.title,
@@ -275,7 +325,25 @@ function buildOrderedMentionRows(mentions: MentionsResponse | null, query: strin
   if (query.trim().length > 0 && tickerRows.length > 0) {
     return [...tickerRows, ...fileRows, ...knowledgeRows, ...reportRows];
   }
-  return [...fileRows, ...knowledgeRows, ...reportRows, ...tickerRows];
+  // Empty `@`: prioritize session files -> recently mentioned tickers -> knowledge/reports -> watchlist/benchmark tickers
+  const recentRows: MentionRowItem[] = recentTickers.slice(0, 3).map((item) => ({
+    rowKind: 'ticker',
+    key: `ticker:${item.symbol}`,
+    title: item.name || item.symbol,
+    subtitle: item.subtitle || [item.symbol, item.market].filter(Boolean).join(' · '),
+    groupLabel: tickerCategoryBadge(item.assetType),
+    token: {
+      kind: 'ticker',
+      id: item.symbol,
+      symbol: item.symbol,
+      label: item.name || item.symbol,
+      ...(item.market ? { market: item.market } : {}),
+      ...(item.assetType ? { asset_type: item.assetType } : {}),
+    },
+  }));
+  const seenKeys = new Set<string>(recentRows.map((r) => r.key.toUpperCase()));
+  const dedupedTickers = tickerRows.filter((r) => !seenKeys.has(r.key.toUpperCase()));
+  return [...fileRows, ...recentRows, ...knowledgeRows, ...reportRows, ...dedupedTickers];
 }
 
 function skillBadgeMeta(sk: FinGPTSkillItem): { icon: string; label: string } {
@@ -291,6 +359,9 @@ function FinGPTAutocompleteList({
   loading,
   query,
   mentions,
+  mentionCategories,
+  mentionCategory,
+  onSelectMentionCategory,
   skills,
   commands,
   asOfPresets,
@@ -306,6 +377,9 @@ function FinGPTAutocompleteList({
   loading: boolean;
   query: string;
   mentions: MentionRowItem[];
+  mentionCategories?: string[];
+  mentionCategory?: string;
+  onSelectMentionCategory?: (cat: string) => void;
   skills: FinGPTSkillItem[];
   commands: ReadonlyArray<{ id: string; command: string; description: string }>;
   asOfPresets: AsOfPreset[];
@@ -350,43 +424,67 @@ function FinGPTAutocompleteList({
         ) : mentions.length === 0 ? (
           <p className="fg-ac-empty">{query ? `未找到匹配「${query}」的标的或资料` : '暂无可引用的会话文件或资料'}</p>
         ) : (
-          mentions.map((item, idx) => {
-            const active = idx === activeIndex;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                role="option"
-                aria-selected={active}
-                className="fg-ac-row"
-                data-ac-index={idx}
-                data-mention-option={item.key}
-                data-mention-kind={item.rowKind}
-                data-active={active ? 'true' : undefined}
-                onMouseEnter={() => onHoverIndex(idx)}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => onPickMention(item)}
-              >
-                <span className="fg-ac-lead-icon" data-mention-icon={item.rowKind}>
-                  {item.rowKind === 'ticker' ? (
-                    <InlineTokenGlyph token={item.token} size={15} />
-                  ) : (
-                    <FileTypeIcon
-                      name={item.fileName}
-                      format={item.format}
-                      sourceType={item.sourceType}
-                      size={15}
-                    />
-                  )}
-                </span>
-                <span className="fg-ac-title">{item.title}</span>
-                {item.subtitle && <span className="fg-ac-desc is-num">{item.subtitle}</span>}
-                <span className="fg-ac-badge" data-mention-badge={item.groupLabel}>
-                  <span>{item.groupLabel}</span>
-                </span>
-              </button>
-            );
-          })
+          <>
+            {mentionCategories && mentionCategories.length >= 2 && onSelectMentionCategory && (
+              <div className="fg-ac-filter-bar" role="tablist" aria-label="按品类筛选候选" data-mention-filter-bar="true">
+                {['全部', ...mentionCategories].map((cat) => {
+                  const selected = (mentionCategory || '全部') === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      className="fg-ac-filter-chip"
+                      data-mention-filter={cat}
+                      data-active={selected ? 'true' : undefined}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => onSelectMentionCategory(cat)}
+                    >
+                      {cat}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {mentions.map((item, idx) => {
+              const active = idx === activeIndex;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  className="fg-ac-row"
+                  data-ac-index={idx}
+                  data-mention-option={item.key}
+                  data-mention-kind={item.rowKind}
+                  data-active={active ? 'true' : undefined}
+                  onMouseEnter={() => onHoverIndex(idx)}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => onPickMention(item)}
+                >
+                  <span className="fg-ac-lead-icon" data-mention-icon={item.rowKind}>
+                    {item.rowKind === 'ticker' ? (
+                      <InlineTokenGlyph token={item.token} size={15} />
+                    ) : (
+                      <FileTypeIcon
+                        name={item.fileName}
+                        format={item.format}
+                        sourceType={item.sourceType}
+                        size={15}
+                      />
+                    )}
+                  </span>
+                  <span className="fg-ac-title">{item.title}</span>
+                  {item.subtitle && <span className="fg-ac-desc is-num">{item.subtitle}</span>}
+                  <span className="fg-ac-badge" data-mention-badge={item.groupLabel}>
+                    <span>{item.groupLabel}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </>
         )
       ) : mode === 'skill' ? (
         loading ? (
@@ -1674,6 +1772,8 @@ export function FinGPTTerminal(p:FormProps) {
   const [skillCatalogLoading,setSkillCatalogLoading]=useState(false);
   const [mentionData,setMentionData]=useState<MentionsResponse | null>(null);
   const [mentionLoading,setMentionLoading]=useState(false);
+  const [mentionCategory,setMentionCategory]=useState('全部');
+  const [recentMentionTickers,setRecentMentionTickers]=useState<RecentMentionTicker[]>(()=>loadRecentMentionTickers());
   const mentionAbortRef=useRef<AbortController | null>(null);
   const mentionTimerRef=useRef<number | null>(null);
   const [asOfPickerOpen,setAsOfPickerOpen]=useState(false);
@@ -1754,7 +1854,7 @@ export function FinGPTTerminal(p:FormProps) {
     const runFetch=()=>{
       const abort=typeof AbortController!=='undefined' ? new AbortController() : null;
       mentionAbortRef.current=abort;
-      void api.searchMentions!(query,{sessionId:p.sessionId,limit:8,signal:abort?.signal})
+      void api.searchMentions!(query,{sessionId:p.sessionId,limit:16,signal:abort?.signal})
         .then(res=>{if(!abort?.signal.aborted)setMentionData(res);})
         .catch(()=>{if(!abort?.signal.aborted)setMentionData(buildLocalFallbackMentions(query));})
         .finally(()=>{if(!abort?.signal.aborted)setMentionLoading(false);});
@@ -2899,11 +2999,23 @@ export function FinGPTTerminal(p:FormProps) {
     });
   };
   const handlePickMention=(item:MentionRowItem)=>{
+    if(item.rowKind==='ticker' && item.token.symbol){
+      setRecentMentionTickers(
+        saveRecentMentionTicker({
+          symbol: item.token.symbol,
+          name: item.title,
+          market: item.token.market,
+          assetType: item.token.asset_type,
+          subtitle: item.subtitle,
+        }),
+      );
+    }
     composerRef.current?.insertToken(item.token,activeTrigger);
     setAcMode(null);
     setActiveTrigger(null);
     setAcQuery('');
     setAcIndex(0);
+    setMentionCategory('全部');
   };
   const handlePickSkill=(skill:FinGPTSkillItem)=>{
     composerRef.current?.insertToken(
@@ -3026,7 +3138,10 @@ export function FinGPTTerminal(p:FormProps) {
     if(nextDate)setAsOfPickerOpen(false);
   };
   const normalizedAcQuery=acQuery.trim().toLowerCase();
-  const orderedMentionRows=buildOrderedMentionRows(mentionData,acQuery);
+  const allMentionRows=buildOrderedMentionRows(mentionData,acQuery,recentMentionTickers);
+  const mentionCategories=Array.from(new Set(allMentionRows.map(r=>r.groupLabel)));
+  const activeMentionCategory=mentionCategory==='全部' || mentionCategories.includes(mentionCategory) ? mentionCategory : '全部';
+  const orderedMentionRows=activeMentionCategory==='全部' ? allMentionRows : allMentionRows.filter(r=>r.groupLabel===activeMentionCategory);
   const asOfPresets=getAsOfPresets();
   const filteredSkills=skillCatalog.filter(sk=>
     !normalizedAcQuery ||
@@ -3082,6 +3197,9 @@ export function FinGPTTerminal(p:FormProps) {
         loading={acMode==='mention'?mentionLoading:skillCatalogLoading}
         query={acQuery}
         mentions={orderedMentionRows}
+        mentionCategories={mentionCategories}
+        mentionCategory={activeMentionCategory}
+        onSelectMentionCategory={cat=>{setMentionCategory(cat);setAcIndex(0);}}
         skills={filteredSkills}
         commands={filteredSlashCommands}
         asOfPresets={asOfPresets}
@@ -3810,6 +3928,33 @@ export function FinGPTTerminal(p:FormProps) {
           )}
         </div>}
         {!m2Enabled && !m.streaming && !running && !!m.turn?.sources?.length && <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setPinned(m.turn?.id);showSidebar('refs');if(deskScroll.current)deskScroll.current.scrollTop=0;}}>来源 {m.turn.sources.length}{!sharedDesk && !!m.turn.notes.length && ` · ${m.turn.notes.length} 篇笔记`}</Button>}
+        {!m.streaming && !running && i===t.messages.length-1 && m.turn?.status==='completed' && (() => {
+          const prevUser=t.messages.slice(0,i).reverse().find(msg=>msg.role==='user');
+          const wasPlanTurn=Boolean(
+            prevUser?.inlineTokens?.some(tk=>tk.kind==='plan')
+            || /(?:^|\s)\/plan(?:\s|$)/i.test(prevUser?.text || ''),
+          );
+          if(!wasPlanTurn)return null;
+          return (
+            <FinGPTPlanOutlineCard
+              sourceKey={m.id || String(i)}
+              markdown={m.text}
+              defaultDeepResearch={deepResearch}
+              busy={!enabled}
+              onConfirmRun={(outlinePrompt, opts)=>{
+                if(opts.deepResearch !== deepResearch)toggleDeepResearch(opts.deepResearch);
+                setPlanMode(false);
+                void run(async()=>{
+                  await t.send(outlinePrompt,{
+                    deepResearch: opts.deepResearch,
+                    planFirst: false,
+                    asOf: p.researchAsOf || undefined,
+                  });
+                });
+              }}
+            />
+          );
+        })()}
         {!m.streaming && !running && i===t.messages.length-1 && m.turn?.status==='completed' && !!m.turn.suggestions.length &&
           <div className="fg-followups" role="group" aria-label="后续研究问题">
             {m.turn.suggestions.map((q,i)=><Button key={i} variant="ghost" size="sm" onClick={()=>fill(q,true)}><span>{q}</span><ShellIcon name="arrowRight"/></Button>)}
@@ -3955,6 +4100,59 @@ export function FinGPTTerminal(p:FormProps) {
             <ShellIcon name="spark" />
             <span>局部追问</span>
           </button>
+          {([
+            {
+              id: 'verify',
+              label: '核验数据',
+              icon: 'checkCircle',
+              prompt: '请逐项核验上述选区中的数据口径、原始出处与最新时点，标出任何偏差或未经证实的数字。',
+            },
+            {
+              id: 'critique',
+              label: '反向挑刺',
+              icon: 'alertCircle',
+              prompt: '请从空头与反方视角质疑上述选区的核心假设、隐含前提与潜在证伪条件。',
+            },
+            {
+              id: 'summarize',
+              label: '提炼要点',
+              icon: 'list',
+              prompt: '请将上述选区提炼为 3 条面向投委会的高密度核心结论，保留关键数字与边界条件。',
+            },
+          ] as const).map((act) => (
+            <button
+              key={act.id}
+              type="button"
+              className="fg-selection-btn"
+              data-selection-action={act.id}
+              onClick={() => {
+                const nextFocus: FocusSelection = {
+                  text: selectionBar.text,
+                  ...(selectionBar.heading ? { heading: selectionBar.heading } : {}),
+                  ...(selectionBar.turnId ? { turnId: selectionBar.turnId } : {}),
+                };
+                setSelectionBar(null);
+                if (running || !enabled || local) {
+                  setFocusSelection(nextFocus);
+                  setPlainDraft(act.prompt);
+                  requestAnimationFrame(() => composerRef.current?.focus());
+                  return;
+                }
+                follow.current = true;
+                void run(async () => {
+                  await t.send(act.prompt, {
+                    deepResearch,
+                    planFirst: false,
+                    focusSelection: nextFocus,
+                    asOf: p.researchAsOf || undefined,
+                  });
+                });
+              }}
+            >
+              <ShellIcon name={act.icon} />
+              <span>{act.label}</span>
+            </button>
+          ))}
           {t.m2 && p.sessionId && (
             <button
               type="button"

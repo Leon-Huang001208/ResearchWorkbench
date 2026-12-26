@@ -781,6 +781,11 @@ async def test_multi_asset_directory_fetches_caches_and_searches_etf_fund_cb(
     delisted = search_tickers_for_mentions("ytzz", research_service=fake_service, limit=5)
     assert not any(item["symbol"] == "110001.SH" for item in delisted)
 
+    # Benchmark priority: flagship 000300.SH + 510300.SH lead follower CSI300 ETFs on `hs300`
+    hs300_hits = search_tickers_for_mentions("hs300", research_service=fake_service, limit=6)
+    assert hs300_hits[0]["symbol"] == "000300.SH"
+    assert hs300_hits[1]["symbol"] == "510300.SH"
+
     await multi.close()
     await multi_from_disk.close()
 
