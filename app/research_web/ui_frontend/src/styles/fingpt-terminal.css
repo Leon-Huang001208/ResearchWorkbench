@@ -3587,11 +3587,13 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   font-size: var(--text-2xs);
   font-weight: var(--weight-medium);
 }
-.fg-inspector-pinned-remove {
+#app .fg-overview.fg-session-inspector .fg-inspector-pinned-remove {
   display: inline-grid;
   place-items: center;
+  flex: none;
   width: var(--space-3-5);
   height: var(--space-3-5);
+  min-height: 0;
   padding: 0;
   border: 0;
   border-radius: var(--radius-xs);
@@ -3599,7 +3601,7 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   color: var(--muted);
   cursor: pointer;
 }
-.fg-inspector-pinned-remove:hover {
+#app .fg-overview.fg-session-inspector .fg-inspector-pinned-remove:hover {
   background: var(--line);
   color: var(--text);
 }
@@ -3678,20 +3680,24 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 .fg-inspector-row-edit {
   gap: var(--space-1-5);
 }
-.fg-inspector-date-input {
-  flex: 1;
-  min-width: 0;
-  height: var(--space-6);
+#app .fg-overview.fg-session-inspector .fg-inspector-date-input {
+  flex: 1 1 0;
+  min-width: 8.5rem;
+  height: var(--space-7);
   padding: 0 var(--space-1-5);
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
   font: inherit;
   font-size: var(--text-xs);
 }
-.fg-inspector-inline-btn {
+#app .fg-overview.fg-session-inspector .fg-inspector-inline-btn {
   flex: none;
+  width: auto;
+  min-height: var(--space-6);
+  justify-content: center;
+  gap: 0;
   padding: var(--space-0-5) var(--space-1-5);
   border: 0;
   border-radius: var(--radius-sm);
@@ -3699,9 +3705,10 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   color: var(--muted);
   font: inherit;
   font-size: var(--text-xs);
+  white-space: nowrap;
   cursor: pointer;
 }
-.fg-inspector-inline-btn:hover {
+#app .fg-overview.fg-session-inspector .fg-inspector-inline-btn:hover {
   background: var(--hover);
   color: var(--text);
 }

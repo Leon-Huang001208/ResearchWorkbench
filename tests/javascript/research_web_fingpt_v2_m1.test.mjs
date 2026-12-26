@@ -1133,8 +1133,36 @@ test('V2-M1 FinGPT UI: T3 interleaved timeline, zero .fg-runbar/TurnMetaBar, tra
     assert.ok(homeOverviewBtn, 'Blank FinGPT home page renders 会话概览 button in top-right tools');
     const homeInspector = container.querySelector('[data-session-inspector="true"]');
     assert.ok(homeInspector, 'Blank FinGPT home page mounts Session Inspector popover');
-    assert.ok(homeInspector.querySelector('[data-inspector-asof="true"]'), 'Blank FinGPT home page exposes 研究时点 setting in Session Inspector');
+    const homeAsOfBtn = homeInspector.querySelector('[data-inspector-asof="true"]');
+    assert.ok(homeAsOfBtn, 'Blank FinGPT home page exposes 研究时点 setting in Session Inspector');
     assert.equal(homeInspector.querySelector('[data-inspector-block="turns"]'), null, 'Blank FinGPT home page must not fabricate a completed turn before any message is sent');
+
+    // Editing 研究时点 keeps the date input mounted while editing and commits on 完成
+    homeAsOfBtn.click();
+    await flush(40);
+    const asOfEditor = homeInspector.querySelector('[data-inspector-asof-editor="true"]');
+    assert.ok(asOfEditor, 'Clicking 研究时点 opens inline date editor');
+    const dateInput = asOfEditor.querySelector('input[type="date"]');
+    assert.ok(dateInput, 'Inline editor renders native date input');
+    dateInput._value = '2025-06-30';
+    dateInput.dispatchEvent(new env.Event('input', { bubbles: true }));
+    dateInput.dispatchEvent(new env.Event('change', { bubbles: true }));
+    await flush(30);
+    assert.ok(homeInspector.querySelector('[data-inspector-asof-editor="true"]'), 'Typing/picking a date keeps editor open until confirmed');
+    const doneBtn = Array.from(asOfEditor.querySelectorAll('button')).find((b) => b.textContent.trim() === '完成');
+    assert.ok(doneBtn, 'Inline editor renders 完成 button');
+    doneBtn.click();
+    await flush(40);
+    assert.equal(homeInspector.querySelector('[data-inspector-asof-editor="true"]'), null, 'Clicking 完成 closes inline editor');
+    assert.equal(homeState.researchAsOf, '2025-06-30', 'Confirming 研究时点 updates draft researchAsOf state');
+
+    // Guard against .fg-overview button { width: 100% } crushing inline buttons/date input
+    const inspectorCss = fs.readFileSync(
+      path.join(ROOT, 'app/research_web/ui_frontend/src/styles/fingpt-terminal.css'),
+      'utf8',
+    );
+    assert.match(inspectorCss, /#app \.fg-overview\.fg-session-inspector \.fg-inspector-inline-btn\s*\{[^}]*width:\s*auto;/);
+    assert.match(inspectorCss, /#app \.fg-overview\.fg-session-inspector \.fg-inspector-date-input\s*\{[^}]*min-width:\s*8\.5rem;/);
 
     wb.unmount?.();
   } finally {
