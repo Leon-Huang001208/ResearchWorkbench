@@ -605,6 +605,95 @@ async def test_unified_mentions_api_all_categories_security_and_openapi(
         assert res_403.json()["error"]["code"] == "external_harness_forbidden"
 
 
+def test_mentions_connects_asset_workspace_directory_and_multi_asset_pinyin() -> None:
+    from app.research_web.fingpt_harness.mentions import search_tickers_for_mentions
+
+    class _AssetWorkspaceDirectory:
+        def search(self, query: str, limit: int = 8) -> dict[str, Any]:
+            q = query.strip().lower()
+            rows = [
+                {
+                    "asset": "000951.SZ",
+                    "code": "000951",
+                    "name": "中国重汽",
+                    "market": "CN",
+                    "asset_type": "stock",
+                    "pinyin_abbr": "zgzq",
+                },
+                {
+                    "asset": "600519.SH",
+                    "code": "600519",
+                    "name": "贵州茅台",
+                    "market": "CN",
+                    "asset_type": "stock",
+                    "pinyin_abbr": "gzmt",
+                },
+            ]
+            matched = [
+                row
+                for row in rows
+                if q in row["pinyin_abbr"] or q in row["name"].lower() or q in row["code"]
+            ]
+            return {"items": matched[:limit]}
+
+    class _AssetWorkspace:
+        directory = _AssetWorkspaceDirectory()
+
+        def list_watchlists(self) -> list[dict[str, Any]]:
+            return [
+                {
+                    "id": "wl-1",
+                    "items": [
+                        {
+                            "asset": "515030.SH",
+                            "name": "新能源车ETF",
+                            "asset_type": "etf",
+                        }
+                    ],
+                }
+            ]
+
+    fake_service = SimpleNamespace(asset_workspace=_AssetWorkspace())
+
+    # 1. Live asset_workspace.directory pinyin hits (non-fallback stock + Moutai)
+    zgzq = search_tickers_for_mentions("zgzq", research_service=fake_service, limit=5)
+    assert zgzq[0]["symbol"] == "000951.SZ"
+    assert zgzq[0]["asset_type"] == "stock"
+
+    gzmt = search_tickers_for_mentions("gzmt", research_service=fake_service, limit=5)
+    assert gzmt[0]["symbol"] == "600519.SH"
+
+    # 2. User watchlist custom ETF by pinyin initial
+    wl_hit = search_tickers_for_mentions("xnycetf", research_service=fake_service, limit=5)
+    assert any(item["symbol"] == "515030.SH" and item["asset_type"] == "etf" for item in wl_hit)
+
+    # 3. Curated multi-asset pinyin hits across ETF, public fund, index, bond, commodity, futures
+    cases = [
+        ("hjetf", "518880.SH", "etf"),
+        ("zsbj", "161725.OF", "fund"),
+        ("hs300", "000300.SH", "index"),
+        ("xyzz", "113052.SH", "bond"),
+        ("ldj", "XAUUSD", "commodity"),
+        ("wti", "WTI", "commodity"),
+        ("tl0", "TL0", "futures"),
+        ("if0", "IF0", "futures"),
+    ]
+    for q, expected_symbol, expected_type in cases:
+        hits = search_tickers_for_mentions(q, research_service=fake_service, limit=6)
+        assert any(
+            item["symbol"] == expected_symbol and item["asset_type"] == expected_type
+            for item in hits
+        ), f"Expected {expected_symbol} ({expected_type}) for query {q!r}, got {hits}"
+
+    # 4. Direct 6-digit ETF & bond & fund synthesis
+    etf_direct = search_tickers_for_mentions("516160", research_service=fake_service, limit=5)
+    assert any(item["symbol"] == "516160.SH" and item["asset_type"] == "etf" for item in etf_direct)
+    bond_direct = search_tickers_for_mentions("113666", research_service=fake_service, limit=5)
+    assert any(
+        item["symbol"] == "113666.SH" and item["asset_type"] == "bond" for item in bond_direct
+    )
+
+
 @pytest.mark.asyncio
 async def test_structured_context_injection_inline_tokens_and_as_of_validation(
     tmp_path: Path,

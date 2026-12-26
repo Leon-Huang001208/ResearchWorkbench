@@ -742,8 +742,8 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
       ],
       searchMentions: async (q) => ({
         query: q,
-        tickers: q
-          ? [{ kind: 'ticker', id: '600519.SH', symbol: '600519.SH', code: '600519', name: '贵州茅台', market: 'CN', assetType: 'stock', subtitle: '600519.SH · CN' }]
+        tickers: q === 'hjetf'
+          ? [{ kind: 'ticker', id: '518880.SH', symbol: '518880.SH', code: '518880', name: '黄金ETF', market: 'CN', assetType: 'etf', subtitle: '518880.SH · CN' }]
           : [{ kind: 'ticker', id: '600519.SH', symbol: '600519.SH', code: '600519', name: '贵州茅台', market: 'CN', assetType: 'stock', subtitle: '600519.SH · CN' }],
         sessionFiles: [
           { kind: 'session_file', id: 'artifacts/model.py', path: 'artifacts/model.py', name: 'model.py', title: 'model.py', category: 'artifacts', sizeBytes: 4096, subtitle: 'artifacts/model.py' },
@@ -785,7 +785,7 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
 
     const editor = env.root.querySelector('#fingpt-question');
     assert.ok(editor && editor.getAttribute('data-rich-composer') === 'true');
-    assert.equal(editor.getAttribute('data-placeholder'), '想问什么都可以。@ 引用文件，$ 使用技能，/ 输入命令');
+    assert.equal(editor.getAttribute('data-placeholder'), '想问什么都可以。@ 标的或文件，$ 使用技能，/ 输入命令');
 
     // Toggle 深度研究 ON via `/deep`, verify removable chip appears, dismiss via chip, then re-enable via `/deep` for submit check
     editor._value = '/deep';
@@ -853,14 +853,27 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     assert.ok(filesView.querySelector('[data-file-type-icon="agent"]'), 'Files tab renders AGENTS.md FileTypeIcon');
     assert.ok(filesView.querySelector('[data-file-type-icon="pdf"]'), 'Files tab renders PDF FileTypeIcon');
 
-    // 4. `@` mentions autocomplete ordering (non-empty query -> 标的 FIRST) + inline ticker token
-    editor._value = '@茅台';
+    // 4. `@` mentions autocomplete ordering (non-empty query -> 标的 FIRST) + Chinese-adjacent `@gzmt` & multi-asset badge + IME live trigger
+    editor._value = 'user@example.com';
+    editor.dispatchEvent(new env.Event('input', { bubbles: true }));
+    await flush(160);
+    assert.equal(env.root.querySelector('[data-autocomplete-popover="mention"]'), null, 'Email address must NOT trigger @ mention popup');
+
+    editor._value = '对比一下@hjetf';
+    editor.dispatchEvent(new env.Event('input', { bubbles: true }));
+    await flush(180);
+    const etfPopover = env.root.querySelector('[data-autocomplete-popover="mention"]');
+    assert.ok(etfPopover, 'Chinese-adjacent @hjetf without preceding space opens mention popup');
+    assert.ok(etfPopover.querySelector('[data-mention-badge="ETF"]'), 'ETF mention shows explicit ETF category badge');
+
+    editor._value = '分析一下@gzmt';
     editor.dispatchEvent(new env.Event('input', { bubbles: true }));
     await flush(180);
     const mentionPopover = env.root.querySelector('[data-autocomplete-popover="mention"]');
-    assert.ok(mentionPopover, 'Typing @茅台 opens upward mention popup');
+    assert.ok(mentionPopover, 'Typing 分析一下@gzmt opens upward mention popup');
     const mentionKinds = Array.from(mentionPopover.querySelectorAll('[data-mention-kind]'), (el) => el.getAttribute('data-mention-kind'));
     assert.equal(mentionKinds[0], 'ticker', 'Non-empty query with ticker matches MUST show 标的 FIRST');
+    assert.ok(mentionPopover.querySelector('[data-mention-badge="股票"]'), 'Stock mention shows explicit 股票 category badge');
     assert.ok(mentionPopover.querySelector('[data-file-type-icon="python"]'), 'Mention popup renders FileTypeIcon for files');
     mentionPopover.querySelector('[data-mention-kind="ticker"]').click();
     await flush(50);

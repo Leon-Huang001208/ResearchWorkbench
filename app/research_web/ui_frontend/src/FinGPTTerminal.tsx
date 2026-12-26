@@ -171,7 +171,7 @@ type MentionRowItem =
       key: string;
       title: string;
       subtitle: string;
-      groupLabel: '标的';
+      groupLabel: string;
       token: InlineTokenPayload;
     }
   | {
@@ -186,6 +186,18 @@ type MentionRowItem =
       token: InlineTokenPayload;
     };
 
+function tickerCategoryBadge(assetType?: string): string {
+  const key = String(assetType || '').trim().toLowerCase();
+  if (key === 'etf') return 'ETF';
+  if (key === 'fund') return '基金';
+  if (key === 'index') return '指数';
+  if (key === 'bond') return '债券';
+  if (key === 'commodity') return '商品';
+  if (key === 'futures') return '期货';
+  if (key === 'stock') return '股票';
+  return '标的';
+}
+
 function buildOrderedMentionRows(mentions: MentionsResponse | null, query: string): MentionRowItem[] {
   if (!mentions) return [];
   const tickerRows: MentionRowItem[] = mentions.tickers.map((item) => ({
@@ -193,7 +205,7 @@ function buildOrderedMentionRows(mentions: MentionsResponse | null, query: strin
     key: `ticker:${item.symbol}`,
     title: item.name || item.symbol,
     subtitle: item.subtitle || [item.symbol, item.market].filter(Boolean).join(' · '),
-    groupLabel: '标的',
+    groupLabel: tickerCategoryBadge(item.assetType),
     token: {
       kind: 'ticker',
       id: item.symbol,
@@ -3045,7 +3057,7 @@ export function FinGPTTerminal(p:FormProps) {
     ? '运行中，可输入补充要求随时纠偏…'
     : local
       ? '输入资产名称、股票代码，或试试「什么是 ETF？」'
-      : '想问什么都可以。@ 引用文件，$ 使用技能，/ 输入命令';
+      : '想问什么都可以。@ 标的或文件，$ 使用技能，/ 输入命令';
   const composer=<div ref={composerAnchorRef} className="fg-compose" data-dropzone="" data-paste-support="" data-dragging={composerDragging}
     onDragOver={e=>{if(!enabled || local)return;e.preventDefault();if(!composerDragging)setComposerDragging(true);}}
     onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node | null))setComposerDragging(false);}}
@@ -3225,6 +3237,16 @@ export function FinGPTTerminal(p:FormProps) {
         segments={composerSegments}
         placeholder={composerPlaceholder}
         disabled={Boolean(t.errorReading)}
+        onLiveTriggerChange={liveTrigger=>{
+          if(!m2Enabled || local || !liveTrigger)return;
+          setAsOfPickerOpen(false);
+          setActiveTrigger(liveTrigger);
+          setAcMode(liveTrigger.kind);
+          setAcQuery(liveTrigger.query);
+          setAcIndex(0);
+          if(liveTrigger.kind==='skill')ensureSkillCatalogLoaded();
+          else if(liveTrigger.kind==='mention')fetchMentionsDebounced(liveTrigger.query);
+        }}
         onSegmentsChange={(nextSegs, meta)=>{
           setComposerSegments(nextSegs);
           syncDraftToHost(serializeComposerSegments(nextSegs).plainText);

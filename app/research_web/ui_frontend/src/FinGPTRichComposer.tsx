@@ -237,7 +237,8 @@ export function detectActiveTriggerInText(
   }
 
   // 2. `@` mentions (ticker / file / knowledge / report)
-  const atMatch = textBeforeCaret.match(/(^|\s)(@([^\s@]*))$/);
+  // Allow trigger after Chinese text/punctuation while still ignoring email addresses (`foo@bar.com`).
+  const atMatch = textBeforeCaret.match(/(^|[^A-Za-z0-9._-])(@([^\s@]*))$/);
   if (atMatch) {
     const rawMatch = atMatch[2];
     return {
@@ -249,8 +250,8 @@ export function detectActiveTriggerInText(
     };
   }
 
-  // 3. `$` skills
-  const dollarMatch = textBeforeCaret.match(/(^|\s)(\$([^\s$]*))$/);
+  // 3. `$` skills (also allow directly after Chinese text/punctuation)
+  const dollarMatch = textBeforeCaret.match(/(^|[^A-Za-z0-9._-])(\$([^\s$]*))$/);
   if (dollarMatch) {
     const rawMatch = dollarMatch[2];
     return {
@@ -329,8 +330,9 @@ export function replaceTriggerWithToken(
   }
   const lastIdx = working.length - 1;
   if (lastIdx >= 0 && working[lastIdx].kind === 'text') {
-    const cleaned = (working[lastIdx].text || '').replace(/(?:^|\s)(?:@[^\s@]*|\$[^\s$]*|\/asof(?:\s+[^\s]*)?|\/[^\s]*)$/i, (m) =>
-      m.startsWith(' ') ? ' ' : '',
+    const cleaned = (working[lastIdx].text || '').replace(
+      /(^|[^A-Za-z0-9._-])(?:@[^\s@]*|\$[^\s$]*|\/asof(?:\s+[^\s]*)?|\/[^\s]*)$/i,
+      '$1',
     );
     working[lastIdx] = { kind: 'text', text: cleaned };
   }
@@ -772,6 +774,7 @@ export interface FinGPTRichComposerProps {
       liveAsOfError?: string;
     },
   ) => void;
+  onLiveTriggerChange?: (trigger: ActiveTrigger | null) => void;
   onPasteFiles?: (files: File[]) => void;
   onKeyDown?: (event: React.KeyboardEvent<HTMLDivElement>) => void;
   onSubmit?: () => void;
@@ -785,6 +788,7 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
       placeholder,
       disabled = false,
       onSegmentsChange,
+      onLiveTriggerChange,
       onPasteFiles,
       onKeyDown,
       onSubmit,
@@ -959,6 +963,61 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
       emitUpdatedSegments(domSegs, hadAsOfBefore);
     };
 
+    const detectLiveComposingTrigger = (): ActiveTrigger | null => {
+      const el = editorRef.current;
+      if (!el) return null;
+      const domSegs = parseDomToSegments(el);
+      let textBefore = '';
+      let segIdx = -1;
+      if (typeof window !== 'undefined' && typeof window.getSelection === 'function') {
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount > 0 && sel.isCollapsed && sel.anchorNode?.nodeType === 3 && el.contains(sel.anchorNode)) {
+          textBefore = (sel.anchorNode.nodeValue || '').slice(0, sel.anchorOffset);
+          segIdx = Array.from(el.childNodes).indexOf(sel.anchorNode as ChildNode);
+        }
+      }
+      if (segIdx < 0) {
+        for (let i = domSegs.length - 1; i >= 0; i -= 1) {
+          if (domSegs[i].kind === 'text') {
+            segIdx = i;
+            textBefore = domSegs[i].text || '';
+            break;
+          }
+        }
+      }
+      if (segIdx < 0 || !textBefore) return null;
+      // macOS Chinese IME inserts spaces/apostrophes inside raw pinyin (e.g. `@g z m t` or `@gz'mt`)
+      const imeAtMatch = textBefore.match(/(^|[^A-Za-z0-9._-])(@([A-Za-z0-9\s'\u2019]{1,24}))$/);
+      if (imeAtMatch) {
+        const rawMatch = imeAtMatch[2];
+        const compactQuery = (imeAtMatch[3] || '').replace(/[\s'\u2019]+/g, '');
+        if (compactQuery) {
+          return {
+            kind: 'mention',
+            query: compactQuery,
+            rawMatch,
+            startIndex: textBefore.length - rawMatch.length,
+            segmentIndex: segIdx,
+          };
+        }
+      }
+      const imeDollarMatch = textBefore.match(/(^|[^A-Za-z0-9._-])(\$([A-Za-z0-9\s'\u2019]{1,24}))$/);
+      if (imeDollarMatch) {
+        const rawMatch = imeDollarMatch[2];
+        const compactQuery = (imeDollarMatch[3] || '').replace(/[\s'\u2019]+/g, '');
+        if (compactQuery) {
+          return {
+            kind: 'skill',
+            query: compactQuery,
+            rawMatch,
+            startIndex: textBefore.length - rawMatch.length,
+            segmentIndex: segIdx,
+          };
+        }
+      }
+      return detectActiveTriggerInText(textBefore, segIdx, segIdx === 0);
+    };
+
     useImperativeHandle(ref, () => ({
       focus: () => {
         const el = editorRef.current;
@@ -967,7 +1026,12 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
         placeCaretAtEnd(el);
       },
       insertToken: (token, trigger) => {
-        const nextSegs = replaceTriggerWithToken(segmentsRef.current, token, trigger);
+        const wasComposing = composingRef.current;
+        const baseSegs =
+          wasComposing && editorRef.current ? parseDomToSegments(editorRef.current) : segmentsRef.current;
+        composingRef.current = false;
+        if (wasComposing) lastDomSigRef.current = '';
+        const nextSegs = replaceTriggerWithToken(baseSegs, token, trigger);
         const insertedIdx = nextSegs.findIndex(
           (s) => s.kind === token.kind && (token.id ? s.id === token.id : true),
         );
@@ -1130,16 +1194,24 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
       const onNativeCompStart = () => {
         composingRef.current = true;
       };
+      const onNativeCompUpdate = () => {
+        if (composingRef.current) {
+          const live = detectLiveComposingTrigger();
+          if (live) onLiveTriggerChange?.(live);
+        }
+      };
       const onNativeCompEnd = () => {
         composingRef.current = false;
         readDomAndEmit();
       };
       el.addEventListener('change', onNativeChange);
       el.addEventListener('compositionstart', onNativeCompStart);
+      el.addEventListener('compositionupdate', onNativeCompUpdate);
       el.addEventListener('compositionend', onNativeCompEnd);
       return () => {
         el.removeEventListener('change', onNativeChange);
         el.removeEventListener('compositionstart', onNativeCompStart);
+        el.removeEventListener('compositionupdate', onNativeCompUpdate);
         el.removeEventListener('compositionend', onNativeCompEnd);
       };
     });
@@ -1162,12 +1234,22 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
         onCompositionStart={() => {
           composingRef.current = true;
         }}
+        onCompositionUpdate={() => {
+          if (composingRef.current) {
+            const live = detectLiveComposingTrigger();
+            if (live) onLiveTriggerChange?.(live);
+          }
+        }}
         onCompositionEnd={() => {
           composingRef.current = false;
           readDomAndEmit();
         }}
         onInput={() => {
-          if (composingRef.current) return;
+          if (composingRef.current) {
+            const live = detectLiveComposingTrigger();
+            if (live) onLiveTriggerChange?.(live);
+            return;
+          }
           readDomAndEmit();
         }}
         onPaste={handlePaste}

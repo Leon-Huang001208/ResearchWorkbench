@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 from core.observability import get_logger
@@ -16,8 +17,8 @@ MAX_MENTION_LIMIT = 20
 DEFAULT_MENTION_LIMIT = 8
 _KNOWLEDGE_TIMEOUT_SECONDS = 2.5
 
-# Compact built-in benchmark ticker catalog used when the online asset directory is offline/uninitialized
-# or to ensure instant hits for major CN/HK/US equities, ETFs, and indices.
+# Built-in multi-asset benchmark catalog covering major CN/HK/US equities (offline fallback),
+# indices, ETFs, public funds, bonds/convertible bonds, global & SGE commodities, and main futures.
 _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
     # CN A-Share blue chips & popular research names
     {
@@ -211,7 +212,7 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "name": "小米集团-W",
         "market": "HK",
         "asset_type": "stock",
-        "aliases": ("小米", "xm", "xiaomi", "1810"),
+        "aliases": ("小米", "xm", "xmjt", "xiaomi", "1810"),
     },
     {
         "symbol": "01211.HK",
@@ -219,7 +220,7 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "name": "比亚迪股份",
         "market": "HK",
         "asset_type": "stock",
-        "aliases": ("比亚迪港股", "byd", "1211"),
+        "aliases": ("比亚迪港股", "bydgf", "byd", "1211"),
     },
     {
         "symbol": "00981.HK",
@@ -227,7 +228,7 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "name": "中芯国际",
         "market": "HK",
         "asset_type": "stock",
-        "aliases": ("中芯港股", "smic", "981"),
+        "aliases": ("中芯港股", "zxgj", "smic", "981"),
     },
     {
         "symbol": "00883.HK",
@@ -235,7 +236,7 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "name": "中国海洋石油",
         "market": "HK",
         "asset_type": "stock",
-        "aliases": ("中海油", "cnooc", "883"),
+        "aliases": ("中海油", "zhy", "zghysy", "cnooc", "883"),
     },
     # US equities
     {
@@ -244,7 +245,7 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "name": "苹果",
         "market": "US",
         "asset_type": "stock",
-        "aliases": ("apple", "aapl", "苹果公司"),
+        "aliases": ("apple", "aapl", "pg", "苹果公司"),
     },
     {
         "symbol": "NVDA.US",
@@ -268,7 +269,7 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "name": "谷歌",
         "market": "US",
         "asset_type": "stock",
-        "aliases": ("google", "alphabet", "googl", "goog"),
+        "aliases": ("google", "alphabet", "googl", "goog", "gg"),
     },
     {
         "symbol": "AMZN.US",
@@ -308,7 +309,7 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "name": "博通",
         "market": "US",
         "asset_type": "stock",
-        "aliases": ("broadcom", "avgo"),
+        "aliases": ("broadcom", "avgo", "bt"),
     },
     {
         "symbol": "PDD.US",
@@ -325,7 +326,7 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "name": "沪深300ETF",
         "market": "CN",
         "asset_type": "etf",
-        "aliases": ("300etf", "hs300etf"),
+        "aliases": ("300etf", "hs300etf", "华泰柏瑞沪深300"),
     },
     {
         "symbol": "510500.SH",
@@ -333,7 +334,15 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "name": "中证500ETF",
         "market": "CN",
         "asset_type": "etf",
-        "aliases": ("500etf", "zz500etf"),
+        "aliases": ("500etf", "zz500etf", "南方中证500"),
+    },
+    {
+        "symbol": "510050.SH",
+        "code": "510050",
+        "name": "上证50ETF",
+        "market": "CN",
+        "asset_type": "etf",
+        "aliases": ("50etf", "sz50etf", "华夏上证50"),
     },
     {
         "symbol": "159915.SZ",
@@ -341,7 +350,7 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "name": "创业板ETF",
         "market": "CN",
         "asset_type": "etf",
-        "aliases": ("cybetf",),
+        "aliases": ("cybetf", "易方达创业板"),
     },
     {
         "symbol": "588000.SH",
@@ -349,7 +358,15 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "name": "科创50ETF",
         "market": "CN",
         "asset_type": "etf",
-        "aliases": ("kc50etf",),
+        "aliases": ("kc50etf", "华夏科创50"),
+    },
+    {
+        "symbol": "512100.SH",
+        "code": "512100",
+        "name": "中证1000ETF",
+        "market": "CN",
+        "asset_type": "etf",
+        "aliases": ("1000etf", "zz1000etf"),
     },
     {
         "symbol": "513180.SH",
@@ -357,7 +374,7 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "name": "恒生科技ETF",
         "market": "CN",
         "asset_type": "etf",
-        "aliases": ("hskjetf", "恒科etf"),
+        "aliases": ("hskjetf", "hketf", "恒科etf"),
     },
     {
         "symbol": "513100.SH",
@@ -365,7 +382,55 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "name": "纳指ETF",
         "market": "CN",
         "asset_type": "etf",
-        "aliases": ("nzetf", "纳斯达克etf"),
+        "aliases": ("nzetf", "nsdketf", "纳斯达克etf", "国泰纳斯达克100"),
+    },
+    {
+        "symbol": "513500.SH",
+        "code": "513500",
+        "name": "标普500ETF",
+        "market": "CN",
+        "asset_type": "etf",
+        "aliases": ("bp500etf", "bpetf", "spxetf"),
+    },
+    {
+        "symbol": "513050.SH",
+        "code": "513050",
+        "name": "中概互联ETF",
+        "market": "CN",
+        "asset_type": "etf",
+        "aliases": ("zghletf", "zgetf", "中概互联网"),
+    },
+    {
+        "symbol": "518880.SH",
+        "code": "518880",
+        "name": "黄金ETF",
+        "market": "CN",
+        "asset_type": "etf",
+        "aliases": ("hjetf", "goldetf", "华安黄金"),
+    },
+    {
+        "symbol": "512880.SH",
+        "code": "512880",
+        "name": "证券ETF",
+        "market": "CN",
+        "asset_type": "etf",
+        "aliases": ("zqetf", "qsetf", "券商etf"),
+    },
+    {
+        "symbol": "512480.SH",
+        "code": "512480",
+        "name": "半导体ETF",
+        "market": "CN",
+        "asset_type": "etf",
+        "aliases": ("bdtetf", "xpetf", "芯片etf"),
+    },
+    {
+        "symbol": "512010.SH",
+        "code": "512010",
+        "name": "医药ETF",
+        "market": "CN",
+        "asset_type": "etf",
+        "aliases": ("yyetf", "易方达沪深300医药"),
     },
     {
         "symbol": "510880.SH",
@@ -376,12 +441,93 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "aliases": ("hletf",),
     },
     {
-        "symbol": "518880.SH",
-        "code": "518880",
-        "name": "黄金ETF",
+        "symbol": "512890.SH",
+        "code": "512890",
+        "name": "红利低波ETF",
         "market": "CN",
         "asset_type": "etf",
-        "aliases": ("hjetf", "goldetf"),
+        "aliases": ("hldbetf", "红利低波"),
+    },
+    {
+        "symbol": "511090.SH",
+        "code": "511090",
+        "name": "30年国债ETF",
+        "market": "CN",
+        "asset_type": "etf",
+        "aliases": ("gzetf", "30ngzetf", "国债etf", "债券etf"),
+    },
+    {
+        "symbol": "511260.SH",
+        "code": "511260",
+        "name": "十年国债ETF",
+        "market": "CN",
+        "asset_type": "etf",
+        "aliases": ("sngzetf", "10ngzetf", "国债etf"),
+    },
+    {
+        "symbol": "511380.SH",
+        "code": "511380",
+        "name": "可转债ETF",
+        "market": "CN",
+        "asset_type": "etf",
+        "aliases": ("kzzetf", "zzetf"),
+    },
+    {
+        "symbol": "159981.SZ",
+        "code": "159981",
+        "name": "能源化工ETF",
+        "market": "CN",
+        "asset_type": "etf",
+        "aliases": ("nyhgetf", "商品etf"),
+    },
+    # Popular public funds
+    {
+        "symbol": "110011.OF",
+        "code": "110011",
+        "name": "易方达优质精选混合",
+        "market": "OF",
+        "asset_type": "fund",
+        "aliases": ("yfdyzjx", "yfdzxp", "易方达中小盘", "基金"),
+    },
+    {
+        "symbol": "005827.OF",
+        "code": "005827",
+        "name": "易方达蓝筹精选混合",
+        "market": "OF",
+        "asset_type": "fund",
+        "aliases": ("yfdlcjx", "lcjx", "蓝筹精选", "基金"),
+    },
+    {
+        "symbol": "161725.OF",
+        "code": "161725",
+        "name": "招商中证白酒指数",
+        "market": "OF",
+        "asset_type": "fund",
+        "aliases": ("zsbj", "bjjj", "白酒基金", "基金"),
+    },
+    {
+        "symbol": "000001.OF",
+        "code": "000001",
+        "name": "华夏成长混合",
+        "market": "OF",
+        "asset_type": "fund",
+        "aliases": ("hxcz", "华夏成长", "基金"),
+    },
+    {
+        "symbol": "110022.OF",
+        "code": "110022",
+        "name": "易方达消费行业股票",
+        "market": "OF",
+        "asset_type": "fund",
+        "aliases": ("yfdxf", "xfhy", "消费基金", "基金"),
+    },
+    {
+        "symbol": "163406.OF",
+        "code": "163406",
+        "name": "兴全合润混合",
+        "market": "OF",
+        "asset_type": "fund",
+        "aliases": ("xqhr", "兴全合润", "基金"),
     },
     # Major Indices
     {
@@ -390,7 +536,15 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "name": "上证指数",
         "market": "CN",
         "asset_type": "index",
-        "aliases": ("大盘", "上证", "szzs", "shcomp"),
+        "aliases": ("大盘", "上证", "上证综指", "szzs", "sz", "sh000001", "shcomp"),
+    },
+    {
+        "symbol": "399001.SZ",
+        "code": "399001",
+        "name": "深证成指",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("深成指", "szcz", "scz", "sz399001"),
     },
     {
         "symbol": "000300.SH",
@@ -398,7 +552,15 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "name": "沪深300",
         "market": "CN",
         "asset_type": "index",
-        "aliases": ("hs300", "csi300"),
+        "aliases": ("hs300", "csi300", "沪深300指数"),
+    },
+    {
+        "symbol": "000688.SH",
+        "code": "000688",
+        "name": "科创50",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("kc50", "star50", "科创板50"),
     },
     {
         "symbol": "000905.SH",
@@ -417,12 +579,28 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "aliases": ("zz1000", "csi1000"),
     },
     {
+        "symbol": "000016.SH",
+        "code": "000016",
+        "name": "上证50",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("sz50", "sse50"),
+    },
+    {
         "symbol": "399006.SZ",
         "code": "399006",
         "name": "创业板指",
         "market": "CN",
         "asset_type": "index",
-        "aliases": ("cybz",),
+        "aliases": ("cybz", "cyb", "chinext", "创业板"),
+    },
+    {
+        "symbol": "899050.BJ",
+        "code": "899050",
+        "name": "北证50",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("bz50", "bj899050"),
     },
     {
         "symbol": "HSI.HI",
@@ -430,7 +608,7 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "name": "恒生指数",
         "market": "HK",
         "asset_type": "index",
-        "aliases": ("恒指", "hszs", "hangseng"),
+        "aliases": ("恒指", "hz", "hszs", "hangseng"),
     },
     {
         "symbol": "HSTECH.HI",
@@ -438,7 +616,23 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "name": "恒生科技指数",
         "market": "HK",
         "asset_type": "index",
-        "aliases": ("恒科", "hskj"),
+        "aliases": ("恒科", "hk", "hskj"),
+    },
+    {
+        "symbol": "HSCEI.HI",
+        "code": "HSCEI",
+        "name": "恒生国企指数",
+        "market": "HK",
+        "asset_type": "index",
+        "aliases": ("国企指数", "gq", "hsgq"),
+    },
+    {
+        "symbol": "DJI.GI",
+        "code": "DJI",
+        "name": "道琼斯工业平均指数",
+        "market": "US",
+        "asset_type": "index",
+        "aliases": ("道指", "dqs", "dz", "dow", "djia"),
     },
     {
         "symbol": "SP500.GI",
@@ -446,7 +640,7 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "name": "标普500",
         "market": "US",
         "asset_type": "index",
-        "aliases": ("spx", "bp500", "sp500"),
+        "aliases": ("spx", "bp", "bp500", "sp500", "标普"),
     },
     {
         "symbol": "NASDAQ.GI",
@@ -454,9 +648,336 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "name": "纳斯达克综合指数",
         "market": "US",
         "asset_type": "index",
-        "aliases": ("纳指", "ixic", "nasdaq"),
+        "aliases": ("纳指", "nz", "nsdk", "ixic", "nasdaq"),
+    },
+    {
+        "symbol": "NDX.GI",
+        "code": "NDX",
+        "name": "纳斯达克100指数",
+        "market": "US",
+        "asset_type": "index",
+        "aliases": ("纳指100", "nz100", "nsdk100", "nasdaq100"),
+    },
+    # Representative convertible bonds & sovereign bond benchmarks
+    {
+        "symbol": "113052.SH",
+        "code": "113052",
+        "name": "兴业转债",
+        "market": "CN",
+        "asset_type": "bond",
+        "aliases": ("xyzz", "kzz", "可转债", "债券"),
+    },
+    {
+        "symbol": "113042.SH",
+        "code": "113042",
+        "name": "上银转债",
+        "market": "CN",
+        "asset_type": "bond",
+        "aliases": ("syzz", "kzz", "可转债", "债券"),
+    },
+    {
+        "symbol": "127045.SZ",
+        "code": "127045",
+        "name": "牧原转债",
+        "market": "CN",
+        "asset_type": "bond",
+        "aliases": ("myzz", "kzz", "可转债", "债券"),
+    },
+    {
+        "symbol": "118034.SH",
+        "code": "118034",
+        "name": "晶科转债",
+        "market": "CN",
+        "asset_type": "bond",
+        "aliases": ("jkzz", "kzz", "可转债", "债券"),
+    },
+    {
+        "symbol": "110059.SH",
+        "code": "110059",
+        "name": "浦发转债",
+        "market": "CN",
+        "asset_type": "bond",
+        "aliases": ("pfzz", "kzz", "可转债", "债券"),
+    },
+    {
+        "symbol": "113050.SH",
+        "code": "113050",
+        "name": "南银转债",
+        "market": "CN",
+        "asset_type": "bond",
+        "aliases": ("nyzz", "kzz", "可转债", "债券"),
+    },
+    # Global spot precious metals & commodities
+    {
+        "symbol": "XAUUSD",
+        "code": "XAUUSD",
+        "name": "伦敦金现 (XAU/USD)",
+        "market": "LBMA",
+        "asset_type": "commodity",
+        "aliases": (
+            "xau",
+            "gold",
+            "spotgold",
+            "ldj",
+            "ldjx",
+            "hj",
+            "伦敦金",
+            "现货黄金",
+            "黄金",
+            "商品",
+        ),
+    },
+    {
+        "symbol": "XAGUSD",
+        "code": "XAGUSD",
+        "name": "伦敦银现 (XAG/USD)",
+        "market": "LBMA",
+        "asset_type": "commodity",
+        "aliases": (
+            "xag",
+            "silver",
+            "spotsilver",
+            "ldy",
+            "ldyx",
+            "by",
+            "伦敦银",
+            "现货白银",
+            "白银",
+            "商品",
+        ),
+    },
+    {
+        "symbol": "WTI",
+        "code": "WTI",
+        "name": "WTI 纽约原油",
+        "market": "NYMEX",
+        "asset_type": "commodity",
+        "aliases": (
+            "cl",
+            "usoil",
+            "crude",
+            "nyyy",
+            "myy",
+            "yy",
+            "纽约原油",
+            "美原油",
+            "原油",
+            "商品",
+        ),
+    },
+    {
+        "symbol": "BRENT",
+        "code": "BRENT",
+        "name": "布伦特原油",
+        "market": "ICE",
+        "asset_type": "commodity",
+        "aliases": ("oil", "ukoil", "blt", "bltyy", "yy", "布伦特", "原油", "商品"),
+    },
+    {
+        "symbol": "LMECU",
+        "code": "LMECU",
+        "name": "LME 伦铜",
+        "market": "LME",
+        "asset_type": "commodity",
+        "aliases": ("cad", "copper", "lt", "伦铜", "国际铜", "铜", "商品"),
+    },
+    {
+        "symbol": "COMEXGC",
+        "code": "COMEXGC",
+        "name": "COMEX 黄金",
+        "market": "COMEX",
+        "asset_type": "commodity",
+        "aliases": ("gc", "nyhj", "纽约黄金", "comex金"),
+    },
+    {
+        "symbol": "COMEXSI",
+        "code": "COMEXSI",
+        "name": "COMEX 白银",
+        "market": "COMEX",
+        "asset_type": "commodity",
+        "aliases": ("si", "nyby", "纽约白银", "comex银"),
+    },
+    {
+        "symbol": "COMEXHG",
+        "code": "COMEXHG",
+        "name": "COMEX 美铜",
+        "market": "COMEX",
+        "asset_type": "commodity",
+        "aliases": ("hg", "mt", "美铜", "comex铜"),
+    },
+    # SGE domestic precious-metal spots
+    {
+        "symbol": "AU9999",
+        "code": "AU9999",
+        "name": "黄金现货 AU9999",
+        "market": "SGE",
+        "asset_type": "commodity",
+        "aliases": ("hjxh", "sgeau9999", "上金所黄金", "黄金"),
+    },
+    {
+        "symbol": "AUTD",
+        "code": "AUTD",
+        "name": "黄金延期 Au(T+D)",
+        "market": "SGE",
+        "asset_type": "commodity",
+        "aliases": ("hjyq", "au(t+d)", "黄金td", "黄金延期"),
+    },
+    {
+        "symbol": "SHAU",
+        "code": "SHAU",
+        "name": "上海金 SHAU",
+        "market": "SGE",
+        "asset_type": "commodity",
+        "aliases": ("shj", "sgeshau", "上海金", "基准金价"),
+    },
+    {
+        "symbol": "PT9995",
+        "code": "PT9995",
+        "name": "铂金现货 PT9995",
+        "market": "SGE",
+        "asset_type": "commodity",
+        "aliases": ("bjxh", "bj", "sgept9995", "铂金"),
+    },
+    {
+        "symbol": "IAU9999",
+        "code": "IAU9999",
+        "name": "国际板黄金 iAu9999",
+        "market": "SGE",
+        "asset_type": "commodity",
+        "aliases": ("gjbhj", "sgeiau9999", "国际板黄金"),
+    },
+    # Domestic continuous main futures (commodities, equity indices, treasury bonds)
+    {
+        "symbol": "AU0",
+        "code": "AU0",
+        "name": "沪金主连 AU0",
+        "market": "SHFE",
+        "asset_type": "futures",
+        "aliases": ("hj", "hjzl", "shfau", "黄金期货", "沪金"),
+    },
+    {
+        "symbol": "AG0",
+        "code": "AG0",
+        "name": "沪银主连 AG0",
+        "market": "SHFE",
+        "asset_type": "futures",
+        "aliases": ("hy", "hyzl", "shfag", "白银期货", "沪银"),
+    },
+    {
+        "symbol": "CU0",
+        "code": "CU0",
+        "name": "沪铜主连 CU0",
+        "market": "SHFE",
+        "asset_type": "futures",
+        "aliases": ("ht", "htzl", "shfcu", "铜期货", "沪铜"),
+    },
+    {
+        "symbol": "SC0",
+        "code": "SC0",
+        "name": "原油主连 SC0",
+        "market": "INE",
+        "asset_type": "futures",
+        "aliases": ("yy", "yyzl", "yyqh", "inesc", "上海原油", "原油期货"),
+    },
+    {
+        "symbol": "RB0",
+        "code": "RB0",
+        "name": "螺纹钢主连 RB0",
+        "market": "SHFE",
+        "asset_type": "futures",
+        "aliases": ("lwg", "lw", "shfrb", "螺纹钢"),
+    },
+    {
+        "symbol": "I0",
+        "code": "I0",
+        "name": "铁矿石主连 I0",
+        "market": "DCE",
+        "asset_type": "futures",
+        "aliases": ("tks", "tk", "dcei", "铁矿石"),
+    },
+    {
+        "symbol": "M0",
+        "code": "M0",
+        "name": "豆粕主连 M0",
+        "market": "DCE",
+        "asset_type": "futures",
+        "aliases": ("dp", "dcem", "豆粕"),
+    },
+    {
+        "symbol": "LC0",
+        "code": "LC0",
+        "name": "碳酸锂主连 LC0",
+        "market": "GFEX",
+        "asset_type": "futures",
+        "aliases": ("tsl", "gfelc", "碳酸锂"),
+    },
+    {
+        "symbol": "IF0",
+        "code": "IF0",
+        "name": "沪深300期指主连 IF0",
+        "market": "CFFEX",
+        "asset_type": "futures",
+        "aliases": ("gzqh", "hs300qh", "cfeif", "股指期货", "沪深300期货"),
+    },
+    {
+        "symbol": "IH0",
+        "code": "IH0",
+        "name": "上证50期指主连 IH0",
+        "market": "CFFEX",
+        "asset_type": "futures",
+        "aliases": ("sz50qh", "cfeih", "上证50期货"),
+    },
+    {
+        "symbol": "IC0",
+        "code": "IC0",
+        "name": "中证500期指主连 IC0",
+        "market": "CFFEX",
+        "asset_type": "futures",
+        "aliases": ("zz500qh", "cfeic", "中证500期货"),
+    },
+    {
+        "symbol": "IM0",
+        "code": "IM0",
+        "name": "中证1000期指主连 IM0",
+        "market": "CFFEX",
+        "asset_type": "futures",
+        "aliases": ("zz1000qh", "cfeim", "中证1000期货"),
+    },
+    {
+        "symbol": "TL0",
+        "code": "TL0",
+        "name": "30年期国债主连 TL0",
+        "market": "CFFEX",
+        "asset_type": "futures",
+        "aliases": ("gzqh", "30ngzqh", "cfetl", "国债期货", "30年国债期货", "债券"),
+    },
+    {
+        "symbol": "T0",
+        "code": "T0",
+        "name": "10年期国债主连 T0",
+        "market": "CFFEX",
+        "asset_type": "futures",
+        "aliases": ("gzqh", "10ngzqh", "cfet", "国债期货", "10年国债期货", "债券"),
+    },
+    {
+        "symbol": "TF0",
+        "code": "TF0",
+        "name": "5年期国债主连 TF0",
+        "market": "CFFEX",
+        "asset_type": "futures",
+        "aliases": ("5ngzqh", "cfetf", "5年国债期货", "国债期货"),
+    },
+    {
+        "symbol": "TS0",
+        "code": "TS0",
+        "name": "2年期国债主连 TS0",
+        "market": "CFFEX",
+        "asset_type": "futures",
+        "aliases": ("2ngzqh", "cfets", "2年国债期货", "国债期货"),
     },
 )
+
+_SIX_DIGIT_RE = re.compile(r"^\d{6}$")
 
 
 def _clamp_limit(limit: int) -> int:
@@ -490,22 +1011,24 @@ def _format_ticker_item(
     }
 
 
-def _score_fallback_ticker(row: dict[str, Any], q_low: str) -> int:
+def _score_ticker_row(row: dict[str, Any], q_low: str) -> int:
     if not q_low:
         return 10
-    sym_low = str(row["symbol"]).lower()
-    code_low = str(row["code"]).lower()
-    name_low = str(row["name"]).lower()
-    py = pinyin_abbr(str(row["name"])).lower()
-    aliases = [str(a).lower() for a in row.get("aliases") or ()]
+    sym_low = str(row.get("symbol") or "").lower()
+    code_low = str(row.get("code") or sym_low.split(".")[0]).lower()
+    name_low = str(row.get("name") or "").lower()
+    py = str(row.get("pinyin_abbr") or pinyin_abbr(str(row.get("name") or ""))).lower()
+    aliases = [str(a).lower() for a in row.get("aliases") or () if str(a).strip()]
 
     if q_low in {sym_low, code_low, name_low} or q_low in aliases:
         return 1000
+    if py and py == q_low:
+        return 950
     if sym_low.startswith(q_low) or code_low.startswith(q_low):
         return 800
     if name_low.startswith(q_low):
         return 750
-    if py and (py == q_low or py.startswith(q_low)):
+    if py and py.startswith(q_low):
         return 700
     if any(a.startswith(q_low) for a in aliases):
         return 650
@@ -520,83 +1043,305 @@ def _score_fallback_ticker(row: dict[str, Any], q_low: str) -> int:
     return 0
 
 
+def _synthesize_six_digit_multi_assets(q_low: str) -> list[tuple[int, dict[str, Any]]]:
+    """Synthesize direct 6-digit ETF, index, bond, or public fund candidates when not in catalog."""
+    if not _SIX_DIGIT_RE.match(q_low):
+        return []
+    out: list[tuple[int, dict[str, Any]]] = []
+    if re.match(r"^(51|56|58)\d{4}$", q_low):
+        out.append(
+            (
+                860,
+                {
+                    "symbol": f"{q_low}.SH",
+                    "code": q_low,
+                    "name": f"上交所 ETF {q_low}",
+                    "market": "CN",
+                    "asset_type": "etf",
+                },
+            )
+        )
+    elif re.match(r"^159\d{3}$", q_low):
+        out.append(
+            (
+                860,
+                {
+                    "symbol": f"{q_low}.SZ",
+                    "code": q_low,
+                    "name": f"深交所 ETF {q_low}",
+                    "market": "CN",
+                    "asset_type": "etf",
+                },
+            )
+        )
+    elif re.match(r"^399\d{3}$", q_low):
+        out.append(
+            (
+                850,
+                {
+                    "symbol": f"{q_low}.SZ",
+                    "code": q_low,
+                    "name": f"深证指数 {q_low}",
+                    "market": "CN",
+                    "asset_type": "index",
+                },
+            )
+        )
+    elif re.match(r"^899\d{3}$", q_low):
+        out.append(
+            (
+                850,
+                {
+                    "symbol": f"{q_low}.BJ",
+                    "code": q_low,
+                    "name": f"北证指数 {q_low}",
+                    "market": "CN",
+                    "asset_type": "index",
+                },
+            )
+        )
+    elif re.match(r"^(110|113|118)\d{3}$", q_low):
+        out.append(
+            (
+                850,
+                {
+                    "symbol": f"{q_low}.SH",
+                    "code": q_low,
+                    "name": f"上交所债券 {q_low}",
+                    "market": "CN",
+                    "asset_type": "bond",
+                },
+            )
+        )
+    elif re.match(r"^(123|127|128)\d{3}$", q_low):
+        out.append(
+            (
+                850,
+                {
+                    "symbol": f"{q_low}.SZ",
+                    "code": q_low,
+                    "name": f"深交所债券 {q_low}",
+                    "market": "CN",
+                    "asset_type": "bond",
+                },
+            )
+        )
+    if re.match(r"^(0[0-9]|1[016]|2[0-9]|3[0-9]|4[0-9]|5[0168])\d{4}$", q_low):
+        out.append(
+            (
+                620,
+                {
+                    "symbol": f"{q_low}.OF",
+                    "code": q_low,
+                    "name": f"公募基金 {q_low}",
+                    "market": "OF",
+                    "asset_type": "fund",
+                },
+            )
+        )
+    return out
+
+
+def _resolve_asset_directory(research_service: Any) -> Any:
+    if research_service is None:
+        return None
+    asset_workspace = getattr(research_service, "asset_workspace", None)
+    directory = getattr(asset_workspace, "directory", None) if asset_workspace is not None else None
+    if directory is not None and callable(getattr(directory, "search", None)):
+        return directory
+    assets = getattr(research_service, "assets", None)
+    directory = getattr(assets, "directory", None) if assets is not None else None
+    if directory is not None and callable(getattr(directory, "search", None)):
+        return directory
+    return None
+
+
+def _watchlist_ticker_rows(research_service: Any) -> list[dict[str, Any]]:
+    """Read user's watchlist items so custom ETFs/funds/bonds/commodities also appear in mentions."""
+    if research_service is None:
+        return []
+    asset_workspace = getattr(research_service, "asset_workspace", None)
+    list_watchlists = getattr(asset_workspace, "list_watchlists", None)
+    if not callable(list_watchlists):
+        return []
+    try:
+        watchlists = list_watchlists() or []
+    except Exception as exc:  # noqa: BLE001 - degrade gracefully
+        log.debug("fingpt_mentions_watchlists_skipped", error_type=type(exc).__name__)
+        return []
+    rows: list[dict[str, Any]] = []
+    for wl in watchlists:
+        if not isinstance(wl, dict):
+            continue
+        for item in wl.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            symbol = str(item.get("asset") or item.get("symbol") or "").strip()
+            name = str(item.get("name") or symbol).strip()
+            if not symbol:
+                continue
+            suffix = symbol.rsplit(".", 1)[-1].upper() if "." in symbol else ""
+            market = str(item.get("market") or "").strip().upper()
+            if not market:
+                market = (
+                    "CN"
+                    if suffix in {"SH", "SZ", "BJ"}
+                    else (
+                        "HK"
+                        if suffix in {"HK", "HI"}
+                        else "US" if suffix in {"US", "GI"} else suffix or "CN"
+                    )
+                )
+            rows.append(
+                {
+                    "symbol": symbol,
+                    "code": str(item.get("code") or symbol.split(".")[0]),
+                    "name": name,
+                    "market": market,
+                    "asset_type": str(item.get("asset_type") or "stock"),
+                    "pinyin_abbr": str(item.get("pinyin_abbr") or pinyin_abbr(name)),
+                }
+            )
+    return rows
+
+
 def search_tickers_for_mentions(
     query: str,
     *,
     research_service: Any = None,
     limit: int = DEFAULT_MENTION_LIMIT,
 ) -> list[dict[str, Any]]:
-    """Search tickers via MarketDirectory when available, with compact offline benchmark fallback."""
+    """Search across live MarketDirectory (stocks/indices), watchlists, and multi-asset catalog."""
     bounded = _clamp_limit(limit)
     q_clean = str(query or "").strip()
     q_low = q_clean.lower()
-    results: list[dict[str, Any]] = []
-    seen_symbols: set[str] = set()
+    # Map canonical symbol -> (score, source_priority, neg_order, formatted_item)
+    # source_priority: 3=live directory, 2=user watchlist, 1=curated multi-asset catalog, 0=6-digit synthesis
+    candidates: dict[str, tuple[int, int, int, dict[str, Any]]] = {}
 
-    # 1. Try research_service.assets.directory (MarketDirectory.search) when query is non-empty
-    directory = None
-    if research_service is not None:
-        assets = getattr(research_service, "assets", None)
-        directory = getattr(assets, "directory", None) if assets is not None else None
+    def _upsert(score: int, priority: int, order: int, item: dict[str, Any]) -> None:
+        sym_key = str(item["symbol"]).upper()
+        rank = (score, priority, -order)
+        existing = candidates.get(sym_key)
+        if existing is None or rank > (existing[0], existing[1], existing[2]):
+            candidates[sym_key] = (score, priority, -order, item)
 
-    if directory is not None and callable(getattr(directory, "search", None)) and q_clean:
+    # 1. Query live MarketDirectory (asset_workspace.directory, fallback assets.directory)
+    directory = _resolve_asset_directory(research_service)
+    if directory is not None and q_clean:
         try:
-            payload = directory.search(q_clean, limit=bounded)
+            payload = directory.search(q_clean, limit=max(bounded, 12))
             raw_items = payload.get("items") if isinstance(payload, dict) else []
-            for row in raw_items or []:
+            for idx, row in enumerate(raw_items or []):
                 if not isinstance(row, dict):
                     continue
                 symbol = str(row.get("asset") or row.get("symbol") or "").strip()
                 if not symbol:
                     continue
-                sym_key = symbol.upper()
-                if sym_key in seen_symbols:
-                    continue
-                seen_symbols.add(sym_key)
-                results.append(
+                name = str(row.get("name") or symbol)
+                code = str(row.get("code") or symbol.split(".")[0])
+                market = str(row.get("market") or row.get("exchange") or "CN")
+                asset_type = str(row.get("asset_type") or "stock")
+                row_score = _score_ticker_row(
+                    {
+                        "symbol": symbol,
+                        "code": code,
+                        "name": name,
+                        "pinyin_abbr": row.get("pinyin_abbr"),
+                        "aliases": row.get("aliases"),
+                    },
+                    q_low,
+                )
+                # Preserve directory's own ranking even when matched via polyphonic or provider alias
+                effective_score = max(row_score, max(520, 760 - idx * 15))
+                _upsert(
+                    effective_score,
+                    3,
+                    idx,
                     _format_ticker_item(
                         symbol=symbol,
-                        code=str(row.get("code") or symbol.split(".")[0]),
-                        name=str(row.get("name") or symbol),
-                        market=str(row.get("market") or row.get("exchange") or "CN"),
-                        asset_type=str(row.get("asset_type") or "stock"),
-                    )
+                        code=code,
+                        name=name,
+                        market=market,
+                        asset_type=asset_type,
+                    ),
                 )
-                if len(results) >= bounded:
-                    return results
         except Exception as exc:  # noqa: BLE001 - mentions search must degrade gracefully
             log.debug(
                 "fingpt_mentions_directory_fallback",
                 error_type=type(exc).__name__,
             )
 
-    # 2. Supplement / fallback from built-in benchmark ticker catalog
-    scored: list[tuple[int, int, dict[str, Any]]] = []
+    # 2. User watchlist entries (covers custom ETFs/funds/bonds/commodities tracked by the user)
+    if q_clean:
+        for idx, row in enumerate(_watchlist_ticker_rows(research_service)):
+            score = _score_ticker_row(row, q_low)
+            if score > 0:
+                _upsert(
+                    score,
+                    2,
+                    idx,
+                    _format_ticker_item(
+                        symbol=row["symbol"],
+                        code=row["code"],
+                        name=row["name"],
+                        market=row["market"],
+                        asset_type=row["asset_type"],
+                    ),
+                )
+
+    # 3. Curated multi-asset benchmark catalog (indices, ETFs, funds, bonds, commodities, futures, blue chips)
     for idx, row in enumerate(_FALLBACK_TICKERS):
-        sym_key = str(row["symbol"]).upper()
-        if sym_key in seen_symbols:
-            continue
-        score = _score_fallback_ticker(row, q_low)
+        score = _score_ticker_row(row, q_low)
         if score > 0:
-            scored.append((score, -idx, row))
-    scored.sort(key=lambda pair: (pair[0], pair[1]), reverse=True)
-    for _, _, row in scored:
-        sym_key = str(row["symbol"]).upper()
-        if sym_key in seen_symbols:
-            continue
-        seen_symbols.add(sym_key)
-        results.append(
-            _format_ticker_item(
-                symbol=row["symbol"],
-                code=row["code"],
-                name=row["name"],
-                market=row["market"],
-                asset_type=row["asset_type"],
+            _upsert(
+                score,
+                1,
+                idx,
+                _format_ticker_item(
+                    symbol=row["symbol"],
+                    code=row["code"],
+                    name=row["name"],
+                    market=row["market"],
+                    asset_type=row["asset_type"],
+                ),
             )
-        )
-        if len(results) >= bounded:
+
+    # 4. Direct 6-digit ETF / index / bond / public fund synthesis when exact code is typed
+    if q_clean:
+        for idx, (score, row) in enumerate(_synthesize_six_digit_multi_assets(q_low)):
+            sym_key = str(row["symbol"]).upper()
+            if sym_key not in candidates:
+                _upsert(
+                    score,
+                    0,
+                    idx,
+                    _format_ticker_item(
+                        symbol=row["symbol"],
+                        code=row["code"],
+                        name=row["name"],
+                        market=row["market"],
+                        asset_type=row["asset_type"],
+                    ),
+                )
+
+    ranked = sorted(
+        candidates.values(),
+        key=lambda entry: (entry[0], entry[1], entry[2]),
+        reverse=True,
+    )
+    # Deduplicate alias pairs where directory returns bare `HSI` and catalog has `HSI.HI`
+    final_items: list[dict[str, Any]] = []
+    seen_code_type: set[tuple[str, str]] = set()
+    for _, _, _, item in ranked:
+        dedupe_key = (item["code"].upper(), item["asset_type"], item["name"])
+        if dedupe_key in seen_code_type:
+            continue
+        seen_code_type.add(dedupe_key)
+        final_items.append(item)
+        if len(final_items) >= bounded:
             break
-    return results
+    return final_items
 
 
 def search_session_files_for_mentions(

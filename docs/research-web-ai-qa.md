@@ -96,7 +96,7 @@ Research Web 的 FinGPT 使用迁入的 AlphaDesk React 问答组件及 Node 研
 ## V3-M2 单键深度研究两级树状工作流、统一 `@` 提及检索与行内原子标签（2026-12-25）
 
 - **单键 `deep_research` 与 `/plan` 协议**：`orchestrator.py`、`routes.py` 与 `collaboration.py` 新增 `deep_research`（平滑兼容旧 `quick`/`deep`/`agent`）与 `plan_first`；常态（`deep_research=False`）直出回答且禁止无故强建 `artifacts/todo.md`，开启（`deep_research=True`）硬触发两级树状 `artifacts/todo.md` 拆解→逐小问取证沉淀 `artifacts/notes/`→终稿综合；放松多底座协同为随时显式可选（默认仍关闭），叠加深度研究时按一级专题并行分工。
-- **两级 `todo_tree` 与统一 `@` 提及接口**：`notes.py` 解析两级缩进/编号 `todo.md` 生成 `todo_tree`（自动上卷父项完成态并关联子问 `note_path` 及一级专题 `ai_note_groups`）；新增 `mentions.py` 与 `GET /api/research/fingpt-harness/mentions`（主管理员 `403` 守卫）统一检索标的（`MarketDirectory` + 离线兜底）、会话文件、私有知识库与内部研报库；`POST .../turns` 注入 `referenced_tickers`/`referenced_materials`（记为 `source_kind="document"`）、持久化用户消息 `inline_tokens`，并对无效/未来 `as_of` 返回 `422 invalid_as_of_date`。回归位于 `tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py`。
+- **两级 `todo_tree` 与统一 `@` 提及接口**：`notes.py` 解析两级缩进/编号 `todo.md` 生成 `todo_tree`（自动上卷父项完成态并关联子问 `note_path` 及一级专题 `ai_note_groups`）；新增 `mentions.py` 与 `GET /api/research/fingpt-harness/mentions`（主管理员 `403` 守卫）统一检索标的（接入 `research_service.asset_workspace.directory` 全市场股票/指数目录、用户自选表及内置 ETF/公募基金/主流指数/可转债与债券/商品现货/国内期货多资产拼音缩写目录与 6 位代码直达合成）、会话文件、私有知识库与内部研报库；`POST .../turns` 注入 `referenced_tickers`/`referenced_materials`（记为 `source_kind="document"`）、持久化用户消息 `inline_tokens`，并对无效/未来 `as_of` 返回 `422 invalid_as_of_date`。回归位于 `tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py`。
 
 ## V3-M3 DeepSeek 思考档位透传、会话概览瘦身与滚动体验升级（2026-12-25）
 
