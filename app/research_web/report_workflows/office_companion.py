@@ -105,6 +105,13 @@ _OFFICE_APPS_BY_SUFFIX: dict[str, str] = {
 _OFFICE_ADDIN_MANIFEST_ID = "8f4c2b91-5a7e-4c63-9d12-7e3a4b5c6d01"
 
 OfficeHostKind = Literal["word", "excel", "powerpoint", "web_preview"]
+ReasoningEffort = Literal["", "off", "low", "medium", "high", "max"]
+_DEFAULT_REASONING_LEVELS: tuple[dict[str, str], ...] = (
+    {"id": "low", "label": "低"},
+    {"id": "medium", "label": "中"},
+    {"id": "high", "label": "高"},
+    {"id": "max", "label": "极深"},
+)
 
 
 class OfficeSelection(BaseModel):
@@ -125,9 +132,15 @@ class OfficeStreamRequest(BaseModel):
     instruction: str = Field(min_length=1, max_length=4000)
     harness_id: str = Field(default="", max_length=120)
     model: str = Field(default="", max_length=120)
+    model_override: str = Field(default="", max_length=120)
+    reasoning_effort: ReasoningEffort = Field(default="")
     selection: OfficeSelection | None = None
     document_context: dict[str, Any] | None = None
     attach_run_workbook: bool = True
+    referenced_materials: list[dict[str, Any]] = Field(default_factory=list, max_length=24)
+    referenced_tickers: list[dict[str, Any]] = Field(default_factory=list, max_length=24)
+    selected_skills: list[str] = Field(default_factory=list, max_length=16)
+    slash_command: str = Field(default="", max_length=64)
 
 
 class WebApplyOperationItem(BaseModel):
@@ -516,41 +529,99 @@ def clear_thread(doc_key: str, request: Request) -> dict[str, Any]:
 
 
 def _discover_harnesses_readonly(request: Request) -> tuple[list[dict[str, Any]], str]:
-    """Read-only bridge to shared harness_registry (if present) or agent_executors, excluding desktop_app."""
+    """Read-only bridge to unified HarnessRegistryService, excluding desktop_app & legacy builtin engines."""
     harnesses: list[dict[str, Any]] = []
     default_id = ""
     try:
         from . import agent_executors
 
         listing = agent_executors.list_agents(request)
-        default_id = str(listing.get("default_agent_id") or "")
+        default_id = str(
+            listing.get("effective_default_agent_id") or listing.get("default_agent_id") or ""
+        )
         for item in listing.get("items") or []:
             if not isinstance(item, dict):
                 continue
             kind = str(item.get("kind") or "")
-            if kind == "desktop_app":
+            hid = str(item.get("id") or "")
+            if kind in {"desktop_app", "builtin"} or bool(item.get("legacy_builtin")):
                 continue
+            effective_model = (
+                str(item.get("default_model") or "").strip()
+                or str(item.get("model") or "").strip()
+                or "default"
+            )
+            raw_models = item.get("available_models")
+            available_models: list[str] = []
+            if isinstance(raw_models, list):
+                for entry in raw_models:
+                    if isinstance(entry, str) and entry.strip():
+                        available_models.append(entry.strip())
+                    elif isinstance(entry, dict):
+                        mid = str(entry.get("id") or entry.get("model") or "").strip()
+                        if mid:
+                            available_models.append(mid)
+            if (
+                effective_model
+                and effective_model != "default"
+                and effective_model not in available_models
+            ):
+                available_models.insert(0, effective_model)
+            raw_levels = item.get("model_reasoning_levels")
+            model_reasoning_levels = (
+                copy.deepcopy(raw_levels) if isinstance(raw_levels, dict) else {}
+            )
+            raw_default_map = item.get("model_default_reasoning")
+            model_default_reasoning = (
+                copy.deepcopy(raw_default_map) if isinstance(raw_default_map, dict) else {}
+            )
+            default_effort = (
+                str(model_default_reasoning.get(effective_model) or "").strip()
+                or str(item.get("default_reasoning_effort") or "").strip()
+                or "medium"
+            )
             harnesses.append(
                 {
-                    "id": str(item.get("id") or ""),
-                    "name": str(item.get("name") or item.get("id") or ""),
+                    "id": hid,
+                    "name": str(item.get("name") or hid),
                     "kind": kind,
-                    "model": str(item.get("model") or "default"),
+                    "model": effective_model,
+                    "default_model": effective_model,
+                    "available_models": available_models,
+                    "model_reasoning_levels": model_reasoning_levels,
+                    "model_default_reasoning": model_default_reasoning,
+                    "default_reasoning_effort": default_effort,
+                    "reasoning_levels": list(
+                        model_reasoning_levels.get(effective_model) or _DEFAULT_REASONING_LEVELS
+                    ),
                     "available": bool(item.get("available", True)),
                     "enabled": bool(item.get("enabled", True)),
-                    "is_default": str(item.get("id") or "") == default_id,
+                    "is_default": hid == default_id,
                 }
             )
     except Exception as exc:  # noqa: BLE001
         log.debug("office_bootstrap_harnesses_unavailable", error_type=type(exc).__name__)
     if not harnesses:
         default_id = "claude_code"
+        default_levels = [dict(lv) for lv in _DEFAULT_REASONING_LEVELS]
         harnesses = [
             {
                 "id": "claude_code",
                 "name": "Claude Code",
-                "kind": "cli",
+                "kind": "local_cli",
                 "model": "claude-sonnet-4.5",
+                "default_model": "claude-sonnet-4.5",
+                "available_models": ["claude-sonnet-4.5", "claude-opus-4.1"],
+                "model_reasoning_levels": {
+                    "claude-sonnet-4.5": default_levels,
+                    "claude-opus-4.1": default_levels,
+                },
+                "model_default_reasoning": {
+                    "claude-sonnet-4.5": "medium",
+                    "claude-opus-4.1": "high",
+                },
+                "default_reasoning_effort": "medium",
+                "reasoning_levels": default_levels,
                 "available": True,
                 "enabled": True,
                 "is_default": True,
@@ -558,8 +629,14 @@ def _discover_harnesses_readonly(request: Request) -> tuple[list[dict[str, Any]]
             {
                 "id": "codex",
                 "name": "Codex",
-                "kind": "cli",
+                "kind": "local_cli",
                 "model": "gpt-5.4",
+                "default_model": "gpt-5.4",
+                "available_models": ["gpt-5.4"],
+                "model_reasoning_levels": {"gpt-5.4": default_levels},
+                "model_default_reasoning": {"gpt-5.4": "medium"},
+                "default_reasoning_effort": "medium",
+                "reasoning_levels": default_levels,
                 "available": True,
                 "enabled": True,
                 "is_default": False,
@@ -896,15 +973,25 @@ def _synthesize_operations(
     run_paragraphs: list[dict[str, Any]],
     style_rules: list[dict[str, Any]],
     evidence_texts: list[str],
+    slash_command: str = "",
+    referenced_materials: list[dict[str, Any]] | None = None,
+    referenced_tickers: list[dict[str, Any]] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Produce structured OfficeOperation[] and concise reply when offline/deterministic."""
     ctx = document_context or {}
     clean_instr = instruction.strip()
+    clean_slash = slash_command.strip()
     rule_suffix = ""
     if style_rules:
         rtitle = str(style_rules[0].get("title") or "").strip()
         if rtitle:
             rule_suffix = f"（遵循写作规则：{rtitle}）"
+    ref_notes: list[str] = []
+    if referenced_materials:
+        ref_notes.append(f"{len(referenced_materials)} 份引用资料")
+    if referenced_tickers:
+        ref_notes.append(f"{len(referenced_tickers)} 个标的")
+    ref_suffix = f"（已结合{'、'.join(ref_notes)}）" if ref_notes else ""
 
     if host == "excel":
         sheet = ctx.get("excel_sheet") if isinstance(ctx.get("excel_sheet"), dict) else {}
@@ -1017,10 +1104,20 @@ def _synthesize_operations(
         new_text = f"{orig_text}，整体呈现买方配置主导特征{rule_suffix}。"
 
     ops = []
-    want_insert = any(k in clean_instr for k in ("补充", "新增", "续写", "插入一段", "insert"))
+    want_summary = clean_slash == "/生成摘要" or any(
+        k in clean_instr for k in ("/生成摘要", "生成摘要", "执行摘要")
+    )
+    want_compliance = clean_slash == "/合规自检" or any(
+        k in clean_instr for k in ("/合规自检", "合规自检", "合规扫描")
+    )
+    want_insert = want_summary or any(
+        k in clean_instr for k in ("补充", "新增", "续写", "插入一段", "insert")
+    )
     if want_insert:
         insert_text = (
-            f"补充结论：结合配套底稿与最新跟踪口径，建议持续关注核心宽基与高景气主线{rule_suffix}。"
+            f"核心摘要：基于全文与配套底稿数据，本期重点观点与风险提示已提炼完毕{rule_suffix}{ref_suffix}。"
+            if want_summary
+            else f"补充结论：结合配套底稿与最新跟踪口径，建议持续关注核心宽基与高景气主线{rule_suffix}{ref_suffix}。"
         )
         ops.append(
             {
@@ -1031,7 +1128,11 @@ def _synthesize_operations(
                 "new_text": insert_text,
                 "style": "Normal",
                 "use_track_changes": True,
-                "reason": f"按指令「{clean_instr[:40]}」在目标段落后补充结论",
+                "reason": (
+                    "按 /生成摘要 指令插入核心摘要段落"
+                    if want_summary
+                    else f"按指令「{clean_instr[:40]}」在目标段落后补充结论"
+                ),
             }
         )
     else:
@@ -1050,12 +1151,23 @@ def _synthesize_operations(
         )
 
     if (
-        any(k in clean_instr for k in ("批注", "核对", "审阅", "逻辑", "comment", "review"))
+        want_compliance
+        or clean_slash == "/核对口径"
+        or any(k in clean_instr for k in ("批注", "核对", "审阅", "逻辑", "comment", "review"))
         or len(paras) >= 2
     ):
         comment_idx = target_idx if len(paras) < 2 else min(target_idx + 1, len(paras) - 1)
         comment_para = paras[comment_idx] if comment_idx < len(paras) else None
         anchor = str(comment_para.get("text") or "")[:48] if comment_para else orig_text[:48]
+        comment_body = (
+            "合规自检提示：已核验绝对化表述、风险提示与占位符完整度，建议定稿前复核免责声明。"
+            if want_compliance
+            else (
+                "AI 审阅提示：已核对本段关键数据口径"
+                + (f"（参照配套底稿 {len(evidence_texts)} 项指标）" if evidence_texts else "")
+                + f"{ref_suffix}，建议定稿前确认期间标注一致。"
+            )
+        )
         ops.append(
             {
                 "op_id": f"op_{uuid.uuid4().hex[:10]}",
@@ -1063,12 +1175,8 @@ def _synthesize_operations(
                 "target_index": comment_idx,
                 "object_id": (comment_para.get("object_id") if comment_para else target_obj_id),
                 "anchor_text": anchor,
-                "comment_text": (
-                    "AI 审阅提示：已核对本段关键数据口径"
-                    + (f"（参照配套底稿 {len(evidence_texts)} 项指标）" if evidence_texts else "")
-                    + "，建议定稿前确认期间标注一致。"
-                ),
-                "reason": "补充数据与口径审阅批注",
+                "comment_text": comment_body,
+                "reason": "合规自检批注" if want_compliance else "补充数据与口径审阅批注",
             }
         )
 
@@ -1145,7 +1253,12 @@ async def _run_office_stream(
     harnesses, default_harness = _discover_harnesses_readonly(request)
     harness_id = body.harness_id.strip() or default_harness
     matched_h = next((h for h in harnesses if h["id"] == harness_id), None)
-    model = body.model.strip() or (matched_h["model"] if matched_h else "default")
+    model_override = body.model_override.strip() or body.model.strip()
+    model = model_override or (matched_h["model"] if matched_h else "default")
+    default_effort = (
+        str(matched_h.get("default_reasoning_effort") or "").strip() if matched_h else ""
+    )
+    reasoning_effort = body.reasoning_effort.strip() or default_effort
 
     workflow_id, run_paragraphs, wb_snippets = _read_linked_run_context(
         manager,
@@ -1166,6 +1279,14 @@ async def _run_office_stream(
         ctx_parts.append(f"{len(wb_snippets)} 项底稿指标")
     if style_rules:
         ctx_parts.append(f"{len(style_rules)} 条写作规则")
+    if body.referenced_materials:
+        ctx_parts.append(f"{len(body.referenced_materials)} 份 @引用")
+    if body.referenced_tickers:
+        ctx_parts.append(f"{len(body.referenced_tickers)} 个 $标的")
+    if body.selected_skills:
+        ctx_parts.append(f"{len(body.selected_skills)} 项 $技能")
+    if reasoning_effort:
+        ctx_parts.append(f"思考：{reasoning_effort}")
     yield _emit_step("context", f"已读取{' · '.join(ctx_parts)}")
 
     custom_executor = getattr(request.app.state, "office_companion_executor", None)
@@ -1186,12 +1307,18 @@ async def _run_office_stream(
                 "instruction": body.instruction,
                 "harness_id": harness_id,
                 "model": model,
+                "model_override": model_override,
+                "reasoning_effort": reasoning_effort,
                 "selection": body.selection.model_dump() if body.selection else None,
                 "document_context": body.document_context,
                 "run_paragraphs": run_paragraphs,
                 "workbook_snippets": wb_snippets,
                 "style_rules": style_rules,
                 "prior_turns": prior_turns,
+                "referenced_materials": list(body.referenced_materials),
+                "referenced_tickers": list(body.referenced_tickers),
+                "selected_skills": list(body.selected_skills),
+                "slash_command": body.slash_command.strip(),
             }
             res = custom_executor(exec_ctx)
             if hasattr(res, "__aiter__"):
@@ -1234,6 +1361,9 @@ async def _run_office_stream(
                 run_paragraphs=run_paragraphs,
                 style_rules=style_rules,
                 evidence_texts=wb_snippets,
+                slash_command=body.slash_command,
+                referenced_materials=body.referenced_materials,
+                referenced_tickers=body.referenced_tickers,
             )
             chunk_sz = max(14, len(reply_text) // 4)
             for i in range(0, len(reply_text), chunk_sz):
@@ -1285,6 +1415,9 @@ async def _run_office_stream(
         "selection_location": body.selection.location if body.selection else "",
         "harness_id": harness_id,
         "model": model,
+        "model_override": model_override,
+        "reasoning_effort": reasoning_effort,
+        "slash_command": body.slash_command.strip(),
         "duration_ms": 0,
         "token_usage": {},
         "steps": [],
@@ -1299,6 +1432,8 @@ async def _run_office_stream(
         "content": reply_full,
         "harness_id": harness_id,
         "model": model,
+        "model_override": model_override,
+        "reasoning_effort": reasoning_effort,
         "duration_ms": duration_ms,
         "token_usage": token_usage,
         "steps": steps_log,
@@ -1309,7 +1444,7 @@ async def _run_office_stream(
 
     with _THREAD_LOCK:
         latest = _load_thread(manager, clean_key)
-        # Append-only: historical turns' harness_id/model remain strictly immutable!
+        # Append-only: historical turns' harness_id/model/reasoning_effort remain strictly immutable!
         latest.setdefault("turns", []).extend([user_turn, assistant_turn])
         _save_thread(manager, clean_key, latest)
         thread_len = len(latest["turns"])
@@ -1319,6 +1454,8 @@ async def _run_office_stream(
         doc_key=clean_key,
         host_kind=body.host,
         harness_id=harness_id,
+        model=model,
+        reasoning_effort=reasoning_effort,
         op_count=len(operations),
         numeric_status=numeric_check["status"],
         duration_ms=duration_ms,

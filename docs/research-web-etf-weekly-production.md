@@ -537,3 +537,5 @@ AlphaDesk 接管普通问答与研究交接。华安固定 Workflow 仍由原 Cl
 > **2026-12-25 V3-M3 FinGPT 会话概览与完成通知条件显示**：仅复读既有 `delivery_channels` 配置状态决定是否展示 FinGPT `完成通知` 开关，不改变生产周报交付渠道、审批或送达合同。
 
 > **2026-12-25 V3-M4 FinGPT 电子表格预览与多视图图表**：仅服务于 FinGPT 会话工作区产物在线阅读与导出，不改变生产周报底稿绑定、审批、定稿或送达合同。
+
+> **2026-12-26 报告模块 V2 Phase R-3（FinGPT V3 底座对齐）**：`agent_executors.py` 与 `office_companion.py` 统一透传 `model_override` 与 `reasoning_effort`（`low/medium/high/max`）并确保零内置 DSH/AlphaDesk 引用；`draft_handoff.py` 扩展 `fingpt_session` 源与 `.chart.json`/`.xlsx` 安全附件带入（保留主账号管理员边界与 `datahub_capture` 非原件隔离）并返回直达工作室的 `studio_url`；前端接入 `@`/`$`/`/` 行内标签、收口重复 Agent 弹窗至 `#/settings/agents`，并复用 FinGPT V3 交互活图与多 Sheet Excel 预览组件。
