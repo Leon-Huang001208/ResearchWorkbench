@@ -5823,12 +5823,14 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   display: flex;
   flex-direction: column;
   padding-top: var(--space-1-5);
+  max-height: min(17rem, calc(100vh - 18rem));
   -webkit-mask-image: none;
   mask-image: none;
 }
 .fg-ac-scroll-list {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
-  max-height: 16rem;
 }
 .fg-ac-filter-bar {
   flex: none;
