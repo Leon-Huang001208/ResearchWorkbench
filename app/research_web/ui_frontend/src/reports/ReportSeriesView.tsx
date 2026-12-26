@@ -52,12 +52,29 @@ import {
   STEP_STATUS_LABELS,
   copyText,
   formatShortRunId,
-  gateTone,
   readReportsBasePath,
   reportHref,
   runStatusTone,
   stepStatusDotTone,
 } from './report-workspace-helpers';
+import {
+  StudioStageProgressBar,
+  type StudioStageId,
+  type WindWorkbookBlockerInfo,
+} from './editor/StudioStageProgressBar';
+import { FinalizeDeliveryDrawer } from './editor/FinalizeDeliveryDrawer';
+import { ReportCorrectionCenterModal } from './ReportCorrectionCenterModal';
+import '../styles/report-r4-flow.css';
+
+interface R4PeriodicRefreshStatus extends PeriodicRefreshStatusResponse {
+  workbook_blocker?: WindWorkbookBlockerInfo;
+  scheduled_auto_draft?: {
+    enabled: boolean;
+    default_enabled: boolean;
+    mode: string;
+    summary: string;
+  };
+}
 
 const DEPENDENCY_STATUS_LABELS: Record<string, { label: string; tone: 'success' | 'warning' | 'neutral' }> = {
   ready: { label: '触发就绪', tone: 'success' },
@@ -703,12 +720,17 @@ export function ReportSeriesView({
   onOpenDispatch,
 }: ReportSeriesViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const api = `${readReportsBasePath()}/api/research`;
   const [previewArtifact, setPreviewArtifact] = useState<{ name: string; url: string } | null>(null);
   const [rejectOpen, setRejectOpen] = useState(false);
+  const [finalizeOpen, setFinalizeOpen] = useState(false);
+  const [correctionOpen, setCorrectionOpen] = useState(false);
   const [briefPrompt, setBriefPrompt] = useState('');
   const [briefLoading, setBriefLoading] = useState(false);
   const [bodyView, setBodyView] = useState<SeriesBodyView>(initialBodyView);
   const [governanceTab, setGovernanceTab] = useState<GovernanceSubTab>('collab');
+  const [r4RefreshStatus, setR4RefreshStatus] = useState<R4PeriodicRefreshStatus | null>(null);
+  const [uploadingResume, setUploadingResume] = useState(false);
 
   useEffect(() => {
     setBodyView(initialBodyView);
@@ -722,6 +744,23 @@ export function ReportSeriesView({
     setPreviewArtifact(null);
     setBriefPrompt('');
   }, [run?.id]);
+
+  const loadR4RefreshStatus = useCallback(async () => {
+    if (!run?.id) {
+      setR4RefreshStatus(null);
+      return;
+    }
+    try {
+      const resp = (await fetchRefreshStatus(api, run.id)) as R4PeriodicRefreshStatus;
+      setR4RefreshStatus(resp);
+    } catch {
+      setR4RefreshStatus(null);
+    }
+  }, [api, run?.id]);
+
+  useEffect(() => {
+    void loadR4RefreshStatus();
+  }, [loadR4RefreshStatus]);
 
   const historical = run?.executionPurpose === 'historical_acceptance';
   const isExternal = run?.executionMode === 'external_harness';
@@ -810,60 +849,64 @@ export function ReportSeriesView({
     run.missing?.length && !(run.status === 'dispatched' && run.artifacts.length === 0),
   );
 
-  const stepperItems: Array<{
-    key: string;
-    num: string;
-    label: string;
-    status: string;
-    tone: string;
-    active: boolean;
-    onClick: () => void;
-  }> = [
-    {
-      key: 'data',
-      num: '1',
-      label: '数据底稿',
-      status: run.dataStatusLabel,
-      tone: gateTone(run.dataStatus),
-      active: bodyView === 'steps',
-      onClick: () => setBodyView('steps'),
-    },
-    {
-      key: 'edit',
-      num: '2',
-      label: '编辑修订',
-      status: correctionMarker ? correctionMarker.label : run.statusLabel,
-      tone: correctionMarker ? correctionMarker.tone : runStatusTone(run.status),
-      active: bodyView === 'overview',
-      onClick: () => setBodyView('overview'),
-    },
-    {
-      key: 'quality',
-      num: '3',
-      label: '质检定稿',
-      status: run.finalizationStatusLabel,
-      tone: gateTone(run.finalizationStatus),
-      active: bodyView === 'governance' && governanceTab === 'quality',
-      onClick: () => {
-        setGovernanceTab('quality');
-        if (omitGovernanceTab && onJumpToGovernance) onJumpToGovernance();
-        else setBodyView('governance');
-      },
-    },
-    {
-      key: 'delivery',
-      num: '4',
-      label: '交付沉淀',
-      status: run.deliveryStatusLabel,
-      tone: gateTone(run.deliveryStatus),
-      active: bodyView === 'governance' && governanceTab === 'delivery',
-      onClick: () => {
-        setGovernanceTab('delivery');
-        if (omitGovernanceTab && onJumpToGovernance) onJumpToGovernance();
-        else setBodyView('governance');
-      },
-    },
-  ];
+  const openGovernancePanel = (subTab: GovernanceSubTab = 'workflow') => {
+    setGovernanceTab(subTab);
+    if (omitGovernanceTab && onJumpToGovernance) onJumpToGovernance();
+    else setBodyView('governance');
+  };
+
+  const handleStageSelect = (stage: StudioStageId) => {
+    if (stage === 'data') setBodyView('steps');
+    else if (stage === 'draft') setBodyView('overview');
+    else if (stage === 'review') openGovernancePanel('quality');
+    else setFinalizeOpen(true);
+  };
+
+  const handleDragDropWorkbookResume = async (files: FileList | File[]) => {
+    if (!run || !onUploadArtifact) return;
+    setUploadingResume(true);
+    try {
+      const dt = new DataTransfer();
+      Array.from(files).forEach((f) => dt.items.add(f));
+      await onUploadArtifact(run.id, dt.files, { markReadyForReview: false });
+      const firstFile = Array.from(files)[0];
+      if (firstFile) {
+        await triggerPeriodicRefresh(api, run.id, {
+          route: 'excel_upload',
+          workbook: firstFile.name,
+        }).catch(() => null);
+      }
+      notifyToast('已补传 .xlsx 底稿并解除卡点，可无缝续跑本期成稿', { tone: 'success' });
+      await loadR4RefreshStatus();
+    } finally {
+      setUploadingResume(false);
+    }
+  };
+
+  const scheduledAutoDraftEnabled = Boolean(
+    r4RefreshStatus?.scheduled_auto_draft
+      ? r4RefreshStatus.scheduled_auto_draft.enabled
+      : detail.schedule.enabled && detail.schedule.kind !== 'manual',
+  );
+
+  const correctionAlert = correctionMarker
+    ? {
+        kind: correctionMarker.kind,
+        summary:
+          correctionMarker.kind === 'invalidated'
+            ? '上游引用或原件校验已失效，请确认来源更正影响（已定稿不可覆写）'
+            : '检测到上游来源更正待复核，点击定位受影响段落或派生修订版',
+        wholeReportReview: correctionMarker.kind === 'invalidated',
+      }
+    : null;
+
+  const complianceBlockers = (run.missing || [])
+    .filter((item) => /占位符|禁用词|placeholder|forbidden|日期/i.test(String(item)))
+    .map((item, idx) => ({
+      code: `missing_${idx}`,
+      label: String(item),
+      severity: 'blocker' as const,
+    }));
 
   return (
     <div className="rwb-stack-md">
@@ -918,16 +961,26 @@ export function ReportSeriesView({
         </div>
 
         <div className="rwb-action-row">
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            data-generate-new-period=""
+            onClick={onOpenDispatch}
+          >
+            <ShellIcon name="plus" />
+            <span>生成新一期</span>
+          </Button>
           {canReview ? (
             <Button
               size="sm"
               variant="primary"
               disabled={busy}
               data-approve-report-run={run.id}
-              onClick={() => void onReviewRun?.(run.id, { decision: 'approve' })}
+              onClick={() => setFinalizeOpen(true)}
             >
               <ShellIcon name="check" />
-              <span>正式定稿</span>
+              <span>定稿与交付</span>
             </Button>
           ) : canOpenStudio ? (
             <a className="rwb-button rwb-button--sm rwb-button--primary" href={studioHref}>
@@ -1025,28 +1078,27 @@ export function ReportSeriesView({
         </div>
       </div>
 
-      {/* Ultra-thin horizontal 4-step stepper rail (clicks switch body view; zero duplicate CTA buttons) */}
-      <nav className="rwb-rep-stepper" aria-label="四步生产主线" data-report-mainline="">
-        {stepperItems.map((step, idx) => (
-          <div key={step.key} className="rwb-rep-stepper-node" data-report-mainline-step={step.key}>
-            <button
-              type="button"
-              className={`rwb-rep-stepper-btn${step.active ? ' is-active' : ''}`}
-              aria-current={step.active ? 'step' : undefined}
-              onClick={step.onClick}
-            >
-              <span className="rwb-rep-stepper-num">{step.num}</span>
-              <span className="rwb-rep-stepper-label">{step.label}</span>
-              <span className={`rwb-rep-stepper-state is-${step.tone}`}>{step.status}</span>
-            </button>
-            {idx < stepperItems.length - 1 ? (
-              <span className="rwb-rep-stepper-sep" aria-hidden="true">
-                →
-              </span>
-            ) : null}
-          </div>
-        ))}
-      </nav>
+      {/* Phase R-4 compact 4-stage topbar progress + missing-Wind dropzone + on-demand single-line alerts */}
+      <div data-report-mainline="">
+        <StudioStageProgressBar
+          runStatus={run.status}
+          finalizationStatus={run.finalizationStatus}
+          dataStatus={run.dataStatus}
+          hasArtifacts={run.artifacts.length > 0}
+          isFinalized={isFinalized}
+          onSelectStage={handleStageSelect}
+          workbookBlocker={r4RefreshStatus?.workbook_blocker || null}
+          uploadingWorkbook={uploadingResume}
+          onUploadWorkbookResume={canUpload ? handleDragDropWorkbookResume : undefined}
+          correctionAlert={correctionAlert}
+          complianceBlockers={complianceBlockers}
+          onOpenCorrectionCenter={() => setCorrectionOpen(true)}
+          onDeriveRevision={() => setCorrectionOpen(true)}
+          onOpenFinalizeDrawer={() => setFinalizeOpen(true)}
+          onOpenGovernanceDrawer={() => openGovernancePanel('workflow')}
+          scheduledAutoDraftEnabled={scheduledAutoDraftEnabled}
+        />
+      </div>
 
       {/* Single compact contextual note when relevant */}
       {run.revisionNotes ? (
@@ -1352,6 +1404,35 @@ export function ReportSeriesView({
         onConfirm={(notes, redispatch) =>
           onReviewRun?.(run.id, { decision: 'reject', notes, redispatch })
         }
+      />
+
+      <FinalizeDeliveryDrawer
+        open={finalizeOpen}
+        api={api}
+        runId={run.id}
+        runTitle={detail.name}
+        periodLabel={run.periodLabel}
+        isFinalized={isFinalized}
+        canFinalize={Boolean(canReview || (!isFinalized && run.artifacts.length > 0))}
+        onClose={() => setFinalizeOpen(false)}
+        onFinalizeOnly={async () => {
+          await onReviewRun?.(run.id, { decision: 'approve' });
+          await loadR4RefreshStatus();
+        }}
+        onAfterDelivered={() => {
+          void loadR4RefreshStatus();
+        }}
+      />
+
+      <ReportCorrectionCenterModal
+        open={correctionOpen}
+        api={api}
+        runId={run.id}
+        runTitle={`${detail.name} · ${run.periodLabel}`}
+        isFinalized={isFinalized}
+        onClose={() => setCorrectionOpen(false)}
+        onDerivedRevision={(newRunId) => onSelectRun?.(newRunId)}
+        onJumpToDelivery={() => openGovernancePanel('delivery')}
       />
     </div>
   );

@@ -592,3 +592,326 @@ def test_office_companion_has_zero_reserved_log_kwargs_and_zero_forbidden_import
             ):
                 for kw in node.keywords:
                     assert kw.arg not in reserved, f"Reserved LogRecord kwarg {kw.arg} in {path}"
+
+
+def test_r3_companion_model_override_reasoning_effort_and_slash_tokens(office_app):
+    client = office_app.client
+    app = office_app.app
+
+    boot = client.get("/api/research/office-addin/bootstrap")
+    assert boot.status_code == 200, boot.text
+    harnesses = boot.json()["harnesses"]
+    assert harnesses
+    first = harnesses[0]
+    assert "available_models" in first
+    assert "default_reasoning_effort" in first
+    assert "reasoning_levels" in first
+    assert all(h["id"] not in {"builtin_dsh", "alphadesk_qa"} for h in harnesses)
+
+    captured: dict = {}
+
+    async def _capture_exec(ctx):
+        captured.update(ctx)
+        yield {"type": "delta", "text": "已按高思考档位完成口径核对。"}
+        yield {
+            "type": "operations",
+            "operations": [
+                {
+                    "kind": "word_add_comment",
+                    "target_index": 0,
+                    "anchor_text": "本期净流入 12.5亿元",
+                    "comment_text": "口径已核对一致",
+                    "reason": "/核对口径",
+                }
+            ],
+        }
+
+    app.state.office_companion_executor = _capture_exec
+    resp = client.post(
+        "/api/research/office-addin/stream",
+        json={
+            "host": "web_preview",
+            "doc_key": "r3-doc-001",
+            "instruction": "请核对 @周报数据.xlsx 与 $600519.SH 口径",
+            "harness_id": "claude_code",
+            "model_override": "claude-opus-4.1",
+            "reasoning_effort": "high",
+            "slash_command": "/核对口径",
+            "referenced_materials": [
+                {"source_type": "session_file", "id": "周报数据.xlsx", "title": "周报数据.xlsx"}
+            ],
+            "referenced_tickers": [{"symbol": "600519.SH", "name": "贵州茅台"}],
+            "selected_skills": ["data-reconciliation"],
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    events = _parse_sse(resp.text)
+    done_ev = next(d for name, d in events if name == "done")
+    assert captured["model"] == "claude-opus-4.1"
+    assert captured["model_override"] == "claude-opus-4.1"
+    assert captured["reasoning_effort"] == "high"
+    assert captured["slash_command"] == "/核对口径"
+    assert captured["referenced_tickers"] == [{"symbol": "600519.SH", "name": "贵州茅台"}]
+    assert captured["selected_skills"] == ["data-reconciliation"]
+    assert done_ev["turn"]["model"] == "claude-opus-4.1"
+    assert done_ev["turn"]["reasoning_effort"] == "high"
+
+    # Offline deterministic slash commands (/生成摘要 & /合规自检)
+    app.state.office_companion_executor = None
+    summary_resp = client.post(
+        "/api/research/office-addin/stream",
+        json={
+            "host": "web_preview",
+            "doc_key": "r3-doc-002",
+            "instruction": "/生成摘要",
+            "slash_command": "/生成摘要",
+            "reasoning_effort": "max",
+        },
+    )
+    assert summary_resp.status_code == 200
+    summary_ops = next(d for n, d in _parse_sse(summary_resp.text) if n == "operations")[
+        "operations"
+    ]
+    assert any(op["kind"] == "word_insert_after" for op in summary_ops)
+
+    # Invalid reasoning_effort rejected cleanly with 422
+    bad = client.post(
+        "/api/research/office-addin/stream",
+        json={
+            "host": "web_preview",
+            "doc_key": "r3-doc-003",
+            "instruction": "润色",
+            "reasoning_effort": "ultra_turbo",
+        },
+    )
+    assert bad.status_code == 422
+
+
+def test_r3_agent_executors_pass_model_override_and_reasoning_effort(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from app.research_web.report_workflows import agent_executors
+
+    assert agent_executors.normalize_reasoning_effort("HIGH") == "high"
+    with pytest.raises(WorkflowError) as exc_info:
+        agent_executors.normalize_reasoning_effort("bogus")
+    assert exc_info.value.status == 422
+
+    recorded_calls: list[tuple[list[str], dict[str, str]]] = []
+
+    class _FakeProc:
+        returncode = 0
+
+        def communicate(self, input=None, timeout=None):
+            return "润色后的正文", ""
+
+    def _fake_popen(argv, **kwargs):
+        recorded_calls.append((list(argv), dict(kwargs.get("env") or {})))
+        return _FakeProc()
+
+    monkeypatch.setattr(agent_executors, "resolve_executable", lambda cmd: f"/usr/local/bin/{cmd}")
+    monkeypatch.setattr(agent_executors.subprocess, "Popen", _fake_popen)
+
+    out_claude, _ = agent_executors._run_local_cli(
+        "job-claude",
+        {
+            "id": "claude_code",
+            "command": "claude",
+            "model_flag": "--model",
+            "args": ["-p", "{prompt}"],
+        },
+        "请润色",
+        "claude-opus-4.1",
+        "max",
+    )
+    assert out_claude == "润色后的正文"
+    claude_argv, claude_env = recorded_calls[0]
+    assert "--model" in claude_argv and "claude-opus-4.1" in claude_argv
+    assert "--effort" in claude_argv and "max" in claude_argv
+    assert claude_env["RWB_FINGPT_REASONING_EFFORT"] == "max"
+    assert claude_env["RWB_REPORT_REASONING_EFFORT"] == "max"
+
+    out_codex, _ = agent_executors._run_local_cli(
+        "job-codex",
+        {"id": "codex", "command": "codex", "model_flag": "--model", "args": ["exec", "{prompt}"]},
+        "请核数",
+        "gpt-5.4",
+        "high",
+    )
+    assert out_codex == "润色后的正文"
+    codex_argv, _ = recorded_calls[1]
+    assert "-c" in codex_argv
+    assert 'model_reasoning_effort="high"' in codex_argv
+
+
+def test_r3_fingpt_one_click_handoff_preserves_chart_json_xlsx_and_studio_url(
+    office_app, tmp_path: Path
+):
+    import base64
+
+    import openpyxl
+
+    from app.research_web.report_workflows import draft_handoff
+
+    client = office_app.client
+    app = office_app.app
+    service = office_app.service
+
+    # Wire a mock FinGPT session workspace containing a .chart.json and .xlsx file
+    session_id = "fg-sess-r3-001"
+    session_dir = tmp_path / "fingpt_sessions" / session_id
+    artifacts_dir = session_dir / "workspace" / "artifacts"
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    chart_payload = {
+        "version": 2,
+        "type": "line",
+        "title": "宽基 ETF 资金净流入",
+        "x_axis": {"categories": ["W1", "W2", "W3"]},
+        "series": [{"name": "沪深300ETF", "data": [10.2, 14.5, 18.8]}],
+    }
+    (artifacts_dir / "etf_flow.chart.json").write_text(
+        json.dumps(chart_payload, ensure_ascii=False), encoding="utf-8"
+    )
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "资金汇总"
+    ws.append(["标的", "净流入(亿元)"])
+    ws.append(["沪深300ETF", 18.8])
+    ws2 = wb.create_sheet("行业分布")
+    ws2.append(["行业", "权重%"])
+    ws2.append(["电子", 14.2])
+    xlsx_buf = io.BytesIO()
+    wb.save(xlsx_buf)
+    xlsx_bytes = xlsx_buf.getvalue()
+    (artifacts_dir / "weekly_data.xlsx").write_bytes(xlsx_bytes)
+
+    service.fingpt_harness = NS(
+        store=NS(directory=lambda sid: session_dir if sid == session_id else tmp_path / "missing")
+    )
+    app.state.report_principal_resolver = lambda _req: draft_handoff.PrincipalContext(
+        principal_id="primary-owner",
+        is_admin=True,
+        is_primary=True,
+        auth_source="test",
+    )
+
+    resp = client.post(
+        "/api/research/report-runs/handoffs/drafts",
+        headers={**USER_ACTION, "Idempotency-Key": "req-fingpt-r3-001"},
+        json={
+            "source_kind": "fingpt_session",
+            "source_run_id": session_id,
+            "source_version": "turn_42",
+            "source_title": "宽基 ETF 资金流深度研究",
+            "title": "宽基 ETF 资金流深度研究",
+            "summary": "沪深300ETF 近三周资金持续净流入。",
+            "markdown": "# 核心结论\n\n沪深300ETF 近三周累计净流入 43.5 亿元。",
+            "evidence_refs": [
+                {
+                    "evidence_id": "dh_1",
+                    "origin_kind": "datahub_capture",
+                    "capture_ref": "capture:etf_flow_2026w52",
+                    "label": "DataHub ETF 资金流",
+                }
+            ],
+            "attachments": [
+                {
+                    "filename": "inline_chart.chart.json",
+                    "kind": "chart_json",
+                    "content_text": json.dumps(chart_payload, ensure_ascii=False),
+                },
+                {
+                    "filename": "inline_sheet.xlsx",
+                    "kind": "excel",
+                    "content_base64": base64.b64encode(xlsx_bytes).decode("ascii"),
+                },
+            ],
+            "auto_attach_session_artifacts": True,
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    wf_id = body["workflow_id"]
+    run_id = body["run_id"]
+    assert body["editor_url"] == f"#/reports?run={run_id}&workflow={wf_id}"
+    assert body["studio_url"] == f"#/reports/{wf_id}?tab=production&view=edit&run={run_id}"
+    assert body["approved"] is False
+    assert body["sent"] is False
+    assert body["auto_delivery_triggered"] is False
+
+    att_names = {item["filename"] for item in body["attached_artifacts"]}
+    assert {
+        "inline_chart.chart.json",
+        "inline_sheet.xlsx",
+        "etf_flow.chart.json",
+        "weekly_data.xlsx",
+    }.issubset(att_names)
+
+    # Verify attached .chart.json and .xlsx are real run artifacts readable via artifact route
+    chart_art = client.get(f"/api/research/report-runs/{run_id}/artifacts/etf_flow.chart.json")
+    assert chart_art.status_code == 200
+    assert chart_art.json()["title"] == "宽基 ETF 资金净流入"
+
+    xlsx_art = client.get(f"/api/research/report-runs/{run_id}/editor/weekly_data.xlsx")
+    assert xlsx_art.status_code == 200
+    groups = {it["group"] for it in xlsx_art.json()["items"]}
+    assert {"资金汇总", "行业分布"}.issubset(groups)
+
+    # Idempotent replay returns same draft, studio_url, and attached_artifacts
+    replay = client.post(
+        "/api/research/report-runs/handoffs/drafts",
+        headers={**USER_ACTION, "Idempotency-Key": "req-fingpt-r3-001"},
+        json={
+            "source_kind": "fingpt_session",
+            "source_run_id": session_id,
+            "source_version": "turn_42",
+            "source_title": "宽基 ETF 资金流深度研究",
+            "title": "宽基 ETF 资金流深度研究",
+            "summary": "沪深300ETF 近三周资金持续净流入。",
+            "markdown": "# 核心结论\n\n沪深300ETF 近三周累计净流入 43.5 亿元。",
+            "evidence_refs": [
+                {
+                    "evidence_id": "dh_1",
+                    "origin_kind": "datahub_capture",
+                    "capture_ref": "capture:etf_flow_2026w52",
+                    "label": "DataHub ETF 资金流",
+                }
+            ],
+            "attachments": [
+                {
+                    "filename": "inline_chart.chart.json",
+                    "kind": "chart_json",
+                    "content_text": json.dumps(chart_payload, ensure_ascii=False),
+                },
+                {
+                    "filename": "inline_sheet.xlsx",
+                    "kind": "excel",
+                    "content_base64": base64.b64encode(xlsx_bytes).decode("ascii"),
+                },
+            ],
+            "auto_attach_session_artifacts": True,
+        },
+    )
+    assert replay.status_code == 200
+    assert replay.json()["run_id"] == run_id
+    assert replay.json()["idempotent_replay"] is True
+    assert replay.json()["studio_url"] == body["studio_url"]
+
+    # Reject invalid .chart.json attachment
+    bad_chart = client.post(
+        "/api/research/report-runs/handoffs/drafts",
+        headers={**USER_ACTION, "Idempotency-Key": "req-fingpt-r3-bad-chart"},
+        json={
+            "source_kind": "fingpt_session",
+            "source_run_id": session_id,
+            "summary": "测试非法图表",
+            "attachments": [
+                {
+                    "filename": "broken.chart.json",
+                    "kind": "chart_json",
+                    "content_text": "{not-json",
+                }
+            ],
+        },
+    )
+    assert bad_chart.status_code == 422

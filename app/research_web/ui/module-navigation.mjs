@@ -83,9 +83,8 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     }
     selected = route.simulationView || 'macro';
   } else if (key === 'reports') {
-    rows = [['desk', '工作台', '#/reports'], ['workflows', '固定报告', '#/reports?view=workflows'],
-      ['library', '报告库', '#/reports?view=library'], ['templates', '模板库', '#/reports?view=templates']];
-    selected = ['local', 'team'].includes(route.reportView) ? 'library' : route.reportView || 'desk';
+    rows = [['reports', '报告', '#/reports']];
+    selected = 'reports';
   } else if (key === 'topics') {
     rows = topicsTabs.map(row => [...row]);
     selected = route.topicSection || 'embeds';
