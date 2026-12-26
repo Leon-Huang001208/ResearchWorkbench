@@ -1666,6 +1666,7 @@ export function FinGPTTerminal(p:FormProps) {
   const [asOfPickerOpen,setAsOfPickerOpen]=useState(false);
   const [asOfError,setAsOfError]=useState('');
   const [deepResearchOverride,setDeepResearchOverride]=useState<boolean | null>(null);
+  const [planMode,setPlanMode]=useState(false);
   const [collabEnabled,setCollabEnabled]=useState(false);
   const [collabWorkers,setCollabWorkers]=useState<CollaborationWorkerSelection[]>([]);
   const [collabPickerOpen,setCollabPickerOpen]=useState(false);
@@ -1682,6 +1683,7 @@ export function FinGPTTerminal(p:FormProps) {
   const propDeepResearch=p.researchDepth==='agent' || p.researchDepth==='deep';
   const deepResearch=deepResearchOverride!==null ? deepResearchOverride : propDeepResearch;
   useEffect(()=>{setDeepResearchOverride(null);setRequestedPanelFile(null);},[p.researchDepth,p.sessionId]);
+  useEffect(()=>{setPlanMode(false);},[p.sessionId]);
   const toggleDeepResearch=(next?:boolean)=>{
     const target=typeof next==='boolean' ? next : !deepResearch;
     setLocal(false);
@@ -2651,17 +2653,22 @@ export function FinGPTTerminal(p:FormProps) {
         m2Enabled && !local && collabEnabled && collabWorkers.length>0
           ? {enabled:true,workers:collabWorkers.slice(0,2)}
           : undefined;
-      const hasRichTokens=serialized.inlineTokens.some(tok=>tok.kind!=='text');
+      const effectivePlanFirst=planMode || serialized.planFirst;
+      const effectiveInlineTokens=
+        planMode && !serialized.inlineTokens.some(tok=>tok.kind==='plan')
+          ? [{kind:'plan' as const,id:'plan',label:'Plan'},...serialized.inlineTokens]
+          : serialized.inlineTokens;
+      const hasRichTokens=effectiveInlineTokens.some(tok=>tok.kind!=='text');
       try {
         if(m2Enabled){
           await t.send(question,{
             deepResearch,
-            ...(serialized.planFirst?{planFirst:true}:{}),
+            ...(effectivePlanFirst?{planFirst:true}:{}),
             ...(sendSkillIds.length?{selectedSkills:sendSkillIds}:{}),
             ...(pinnedSkillIds.length?{pinnedSkills:pinnedSkillIds}:{}),
             ...(serialized.referencedTickers.length?{referencedTickers:serialized.referencedTickers}:{}),
             ...(serialized.referencedMaterials.length?{referencedMaterials:serialized.referencedMaterials}:{}),
-            ...(hasRichTokens?{inlineTokens:serialized.inlineTokens}:{}),
+            ...(hasRichTokens?{inlineTokens:effectiveInlineTokens}:{}),
             ...(effectiveAsOf?{asOf:effectiveAsOf}:{}),
             ...(currentFocus?{focusSelection:currentFocus}:{}),
             ...(activeCollab?{collaboration:activeCollab}:{}),
@@ -2671,6 +2678,7 @@ export function FinGPTTerminal(p:FormProps) {
         }
         setComposerSegments([]);
         syncDraftToHost('');
+        setPlanMode(false);
         if(currentFocus)setFocusSelection(null);
       }
       finally{setPending('');}
@@ -2912,7 +2920,17 @@ export function FinGPTTerminal(p:FormProps) {
     setAcQuery('');
     setAcIndex(0);
     if(cmdId==='plan'){
-      composerRef.current?.insertToken({kind:'plan',id:'plan',label:'Plan'},activeTrigger);
+      setComposerSegments(prev=>{
+        const next=normalizeSegments(
+          prev.map(seg=>seg.kind==='text'?{...seg,text:(seg.text||'').replace(/(?:^|\s)\/[^\s]*$/,'')}:seg),
+        );
+        syncDraftToHost(serializeComposerSegments(next).plainText);
+        return next;
+      });
+      const next=!planMode;
+      setPlanMode(next);
+      notifyToast(next ? '已开启「Plan」模式（先出研究提纲确认再执行）' : '已关闭「Plan」模式');
+      requestAnimationFrame(()=>composerRef.current?.focus());
       return;
     }
     if(cmdId==='asof'){
@@ -3162,21 +3180,8 @@ export function FinGPTTerminal(p:FormProps) {
           </button>
         </div>
       )}
-      {(deepResearch || activeCollabWorkers.length>0 || p.attachments?.length || activeInputs.length>0 || (p.researchAsOf && !hasInlineAsOfToken)) ?
+      {(activeCollabWorkers.length>0 || p.attachments?.length || activeInputs.length>0 || (p.researchAsOf && !hasInlineAsOfToken)) ?
         <div className="fg-row fg-chips">
-          {deepResearch && (
-            <Button
-              size="sm"
-              className="fg-deep-chip"
-              data-deep-research-chip="true"
-              aria-label="关闭深度研究"
-              data-tooltip="深度研究已开启（两级树状 todo.md 协议），点击关闭"
-              onClick={()=>toggleDeepResearch(false)}
-            >
-              <span>深度研究</span>
-              <ShellIcon name="close"/>
-            </Button>
-          )}
           {activeCollabWorkers.length>0 && (
             <span className="fg-skill-chip fg-collab-chip" data-collab-chip="true">
               <button
@@ -3302,6 +3307,32 @@ export function FinGPTTerminal(p:FormProps) {
       )}
       <div className="fg-row fg-bar">
         {add}
+        {deepResearch && (
+          <button
+            type="button"
+            className="fg-bar-mode-chip fg-bar-mode-chip--deep"
+            data-deep-research-chip="true"
+            aria-label="关闭深度研究"
+            data-tooltip="深度研究已开启（两级树状 todo.md 协议），点击关闭"
+            onClick={()=>toggleDeepResearch(false)}
+          >
+            <span>深度研究</span>
+            <ShellIcon name="close"/>
+          </button>
+        )}
+        {planMode && (
+          <button
+            type="button"
+            className="fg-bar-mode-chip fg-bar-mode-chip--plan"
+            data-plan-mode-chip="true"
+            aria-label="关闭 Plan 模式"
+            data-tooltip="Plan 模式已开启（先出研究提纲确认再执行），点击关闭"
+            onClick={()=>setPlanMode(false)}
+          >
+            <span>Plan</span>
+            <ShellIcon name="close"/>
+          </button>
+        )}
         {p.harnessesAllowed && p.harnessPickerData ? (
           <FinGPTModelPicker
             data={p.harnessPickerData}

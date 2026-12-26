@@ -5425,17 +5425,50 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   color: var(--fg-token-asof);
 }
 
-/* 2. Active-Only `深度研究` Chip (triggered via `/deep`) & 2-Item `+` Menu */
-.fg-chips .fg-deep-chip {
+/* 2. Active-Only Bottom-Bar Mode Chips (`深度研究` / `Plan` next to `+`, toggled via `/deep` & `/plan`) */
+.fg-bar-mode-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--fg-control);
+  min-height: var(--fg-control);
+  padding: 0 var(--space-2) 0 var(--space-2-5);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+.fg-bar-mode-chip .ui-icon {
+  flex: none;
+  width: var(--space-3);
+  height: var(--space-3);
+  opacity: 0.72;
+}
+.fg-bar-mode-chip:hover .ui-icon {
+  opacity: 1;
+}
+.fg-bar-mode-chip--deep {
   background: var(--fg-deep-active-bg);
   border-color: var(--fg-deep-active-border);
   color: var(--fg-deep-active-fg);
-  font-weight: var(--weight-medium);
 }
-.fg-chips .fg-deep-chip:hover {
-  background: var(--fg-deep-active-bg);
+.fg-bar-mode-chip--deep:hover {
   border-color: var(--fg-deep-active-fg);
-  color: var(--fg-deep-active-fg);
+}
+.fg-bar-mode-chip--plan {
+  background: color-mix(in srgb, var(--fg-token-plan) 12%, transparent);
+  border-color: color-mix(in srgb, var(--fg-token-plan) 28%, transparent);
+  color: var(--fg-token-plan);
+}
+.fg-bar-mode-chip--plan:hover {
+  border-color: var(--fg-token-plan);
 }
 
 .fg-add-menu {

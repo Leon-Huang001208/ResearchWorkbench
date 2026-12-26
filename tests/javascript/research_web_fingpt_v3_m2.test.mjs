@@ -877,7 +877,7 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     assert.ok(editor.querySelector('[data-inline-token="skill"][data-token-id="seth-klarman-perspective"]'), 'Selected skill turns into inline atomic token');
     assert.equal(env.root.querySelector('[data-skill-chip]'), null, 'Clunky top gray skill chip bar must NOT exist');
 
-    // 6. `/` V3 command set (NO /mode!) + `/plan` inline token
+    // 6. `/` V3 command set (NO /mode!) + `/plan` bottom-bar mode chip next to `+`
     editor._value = '/';
     editor.dispatchEvent(new env.Event('input', { bubbles: true }));
     await flush(50);
@@ -886,7 +886,8 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     assert.equal(slashIds.includes('mode'), false, '/mode must be removed');
     env.root.querySelector('[data-slash-option="plan"]').click();
     await flush(50);
-    assert.ok(editor.querySelector('[data-inline-token="plan"]'), '/plan inserts lightweight inline prefix token');
+    assert.ok(env.root.querySelector('.fg-bar [data-plan-mode-chip="true"]'), '/plan activates removable Plan chip next to + in bottom bar');
+    assert.equal(editor.querySelector('[data-inline-token="plan"]'), null, '/plan stays in bottom bar next to + instead of inside text area');
 
     // 7. `/asof` invalid date guard (blocks send, never creates token) + valid date auto-converts to amber token
     editor._value = '/asof 2024-13-45';
@@ -925,10 +926,6 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     assert.ok(
       editor.querySelector('[data-inline-token="skill"][data-token-id="seth-klarman-perspective"]'),
       'Parent re-render & 深度研究 toggle MUST preserve inline skill token',
-    );
-    assert.ok(
-      editor.querySelector('[data-inline-token="plan"]'),
-      'Parent re-render & 深度研究 toggle MUST preserve inline /plan token',
     );
     assert.ok(
       editor.querySelector('[data-inline-token="asof"][data-token-date="2024-09-30"]'),
