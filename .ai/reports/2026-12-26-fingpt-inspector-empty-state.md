@@ -6,6 +6,7 @@ macOS UI 交互微调（分支 `codex/fingpt-inspector-empty-state`，基于 `or
 
 - **`app/research_web/ui_frontend/src/ContextPanel.tsx` & `styles/fingpt-terminal.css`**：移除右上角 `.fg-top-tools` 内「会话概览」按钮与 `data-session-inspector` 浮层的 `hasActiveSession` 显隐门控，使新建研究空页也能直接打开「会话概览」查看与修改「研究时点」（`as_of`）；仅在已有 `study?.sessionId` 时懒拉取交付渠道列表，并将 `turnRosterRows` 的单轮兜底限定在 `hasActiveSession` 为真时生效，避免空页误显“第 1 轮已完成”。同时修复 `.fg-overview button { width: 100% }` 压扁 `<input type="date">` 与内联按钮的选择器优先级冲突，改为 `draftAsOf` 本地编辑态（点「完成」/按 `Enter`/点「清除」/关闭浮层提交保存，不再在输入中途关闭）。
 - **`app/research_web/ui_frontend/src/FinGPTTerminal.tsx` & `styles/fingpt-terminal.css`**：移除输入框底栏常驻的「深度研究」胶囊按钮（底栏左侧仅保留 `+`），由 `/deep` 命令切换深度研究并在激活时于顶部 `.fg-chips` 展示可关闭轻芯片，触发 `/deep` 时保留已有文本与内联令牌。
-- **`tests/javascript/research_web_fingpt_v2_m1.test.mjs` & `research_web_fingpt_v3_m2.test.mjs`**：更新空状态页会话概览、研究时点交互保存与防压扁 CSS 断言，以及 `/deep` 激活态芯片断言。
+- **`app/research_web/ui_frontend/src/FinGPTHistorySidebar.tsx` & `FinGPTTerminal.tsx`**：移除左侧运行中会话项底部冗余的 `<progress>` 横向进度条，仅保留标题行右侧的 `◌ 工作中` 状态提示。
+- **`tests/javascript/research_web_fingpt_v2_m1.test.mjs`、`v2_m2.test.mjs` & `v3_m2.test.mjs`**：更新空状态页会话概览、研究时点交互保存与防压扁 CSS 断言、左侧运行中项无冗余进度条断言，以及 `/deep` 激活态芯片断言。
 
 <!-- architecture-review {"group":"ui","structure":"unchanged","reason":"仅调整既有 ContextPanel.tsx 中 FinGPT 会话概览按钮与空态轮次兜底的渲染条件，并更新对应前端单测与 UI 文档，未新增路由、接口、持久化或外部依赖。","diagrams":[]} -->

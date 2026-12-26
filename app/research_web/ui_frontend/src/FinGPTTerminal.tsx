@@ -2764,7 +2764,6 @@ export function FinGPTTerminal(p:FormProps) {
               {item.model && <span className="fg-history-model" data-tooltip={item.model}>{item.model}</span>}
               {item.running ? <time>{timeOf(item.time)}</time> : <span>{studyStatus(item.status)}</span>}
             </small>
-            {item.running && <progress aria-label={item.title+'进度'} max={100} value={item.progress}/>}
           </a>
           <Button size="sm" variant="ghost" aria-label="管理研究" data-tooltip="管理研究"
             onClick={()=>{setSelected(item);setTitle(item.title);setSide(false);openPanel('manage');}}><ShellIcon name="more"/></Button>
