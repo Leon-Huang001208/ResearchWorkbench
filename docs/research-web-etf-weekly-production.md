@@ -539,3 +539,4 @@ AlphaDesk 接管普通问答与研究交接。华安固定 Workflow 仍由原 Cl
 > **2026-12-25 V3-M4 FinGPT 电子表格预览与多视图图表**：仅服务于 FinGPT 会话工作区产物在线阅读与导出，不改变生产周报底稿绑定、审批、定稿或送达合同。
 
 > **2026-12-26 报告模块 V2 Phase R-1（门面止血与并发稳定）**：`AccountStore` 保持 DELETE 日志模式并将纯读方法切换至 `BEGIN` + `PRAGMA query_only=ON` + `busy_timeout=15000` 及瞬时锁重试，消除并发打开报告页时的 503 `account_store_failed`；前端移除左侧「报告」旧 4 项悬浮子菜单并静默映射旧哈希，顶栏收口为严格单行左右对齐，第二页签更名为「模板与复盘」，报错去重中文化并在 `/editor/periods` 失败时保留缓存或显式提示重试。
+> **2026-12-26 报告模块 V2 Phase R-3（FinGPT V3 底座对齐）**：`agent_executors.py` 与 `office_companion.py` 统一透传 `model_override` 与 `reasoning_effort`（`low/medium/high/max`）并确保零内置 DSH/AlphaDesk 引用；`draft_handoff.py` 扩展 `fingpt_session` 源与 `.chart.json`/`.xlsx` 安全附件带入（保留主账号管理员边界与 `datahub_capture` 非原件隔离）并返回直达工作室的 `studio_url`；前端接入 `@`/`$`/`/` 行内标签、收口重复 Agent 弹窗至 `#/settings/agents`，并复用 FinGPT V3 交互活图与多 Sheet Excel 预览组件。

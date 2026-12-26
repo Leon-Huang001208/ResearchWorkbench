@@ -20107,6 +20107,8 @@ Classes:
 - `ApplyAgentJobRequest`
 
 Functions:
+- `normalize_reasoning_effort`
+  - Validate and normalize reasoning effort to FinGPT V3 canonical enum.
 - `_search_path`
 - `_store_root`
 - `_root_dir`
@@ -20711,6 +20713,8 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `base64`
+- `binascii`
 - `collections.abc`
 - `contextlib`
 - `copy`
@@ -20747,6 +20751,9 @@ Classes:
 - `HandoffCitationInput`
 - `HandoffSectionInput`
   - methods: effective_text
+- `HandoffAttachmentInput`
+  - Interactive chart (.chart.json), multi-sheet Excel (.xlsx), or tabular artifact carried into Reports Studio.
+  - methods: _validate_filename
 - `DraftHandoffPayload`
   - Canonical payload for both ephemeral preview and formal idempotent draft intake.
   - methods: _validate_content_or_sections
@@ -20775,6 +20782,9 @@ Functions:
 - `_save_ledger`
 - `_account_request_key`
 - `_payload_fingerprint`
+- `_classify_attachment_kind`
+- `_resolve_handoff_attachments`
+  - Resolve explicit & FinGPT workspace (.chart.json / .xlsx) attachments safely.
 - `_resolve_source_route`
 - `_verify_principal_match`
 - `_check_local_source_record`
@@ -21261,7 +21271,7 @@ Functions:
 - `get_thread`
 - `clear_thread`
 - `_discover_harnesses_readonly`
-  - Read-only bridge to shared harness_registry (if present) or agent_executors, excluding desktop_app.
+  - Read-only bridge to unified HarnessRegistryService, excluding desktop_app & legacy builtin engines.
 - `_detect_macos_office_apps`
 - `_request_origin`
 - `bootstrap`
