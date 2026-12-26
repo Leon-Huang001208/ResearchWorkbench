@@ -471,6 +471,8 @@ export function DataHubCenterWorkspace({
     [impact.affectedItems.length, qualityIssues.length, auditEntries.length],
   );
 
+  const roleLabel = account?.role === 'admin' ? '管理员' : account?.role ? '标准成员' : '当前会话角色';
+
   return (
     <section
       className="rwb-dhc-root"
@@ -478,34 +480,36 @@ export function DataHubCenterWorkspace({
       data-active-module={activeModule}
       aria-label="DataHub 统一管理中心"
     >
-      <header className="rwb-dhc-head">
-        <div className="rwb-dhc-head-copy">
-          <p className="rwb-dhc-eyebrow">DATAHUB MANAGEMENT CENTER</p>
-          <h2 className="rwb-dhc-title">DataHub 统一管理中心</h2>
-          <p className="rwb-dhc-subtitle">
-            覆盖总览、数据源连接、双视角目录、本地仓库、同步任务、数据质量、路由策略与审计日志八大模块。
-          </p>
+      <div className="rwb-dhc-topbar">
+        <div className="rwb-dhc-module-nav" data-datahub-module-nav="">
+          <Tabs
+            label="DataHub 八大管理模块"
+            items={tabItems}
+            value={activeModule}
+            onChange={(val) => setActiveModule(val as DataHubModuleId)}
+            gliding
+          />
         </div>
         <div className="rwb-dhc-head-actions">
           <Button
-            variant="secondary"
+            variant="ghost"
             size="sm"
             pressed={onboardingOpen}
             onClick={() => setOnboardingOpen((prev) => !prev)}
             data-datahub-toggle-onboarding=""
           >
-            {onboardingOpen ? '收起 AI 接入工作区' : 'AI 自主接入工作区'}
+            {onboardingOpen ? '收起 AI 接入' : '+ AI 接入'}
           </Button>
           <RefreshButton
             size="sm"
-            label="刷新状态"
+            label="刷新"
             loadingLabel="刷新中…"
             loading={refreshing}
             onClick={() => void loadAll(true)}
             data-datahub-refresh=""
           />
         </div>
-      </header>
+      </div>
 
       <DataHubTriageBanner
         notifications={notifications}
@@ -519,16 +523,6 @@ export function DataHubCenterWorkspace({
           {loadError}
         </StatusBanner>
       ) : null}
-
-      <div className="rwb-dhc-module-nav" data-datahub-module-nav="">
-        <Tabs
-          label="DataHub 八大管理模块"
-          items={tabItems}
-          value={activeModule}
-          onChange={(val) => setActiveModule(val as DataHubModuleId)}
-          gliding
-        />
-      </div>
 
       {loading && !catalog && activeModule !== 'sources' ? (
         <StateView variant="loading" layout="table" title="正在加载 DataHub 状态…" />
@@ -597,6 +591,15 @@ export function DataHubCenterWorkspace({
           />
         </div>
       ) : null}
+
+      <p className="rwb-dhc-perm-foot" data-datahub-nl-permission-disclosure="">
+        <span>
+          FinGPT 自然语言管理与本页共用角色权限（{account?.username ? `${account.username} · ${roleLabel}` : roleLabel}）、审批与审计边界，绝无隐式提权。
+        </span>
+        <a className="rwb-dhc-link" href="#/fingpt?view=ask">
+          前往 FinGPT
+        </a>
+      </p>
     </section>
   );
 }

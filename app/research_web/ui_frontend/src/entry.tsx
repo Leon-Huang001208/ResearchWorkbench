@@ -200,6 +200,12 @@ export {
   type RawInboxEvent,
 } from './GlobalInboxDrawer';
 export {
+  buildLiveWorkspaceFeed,
+  fetchLiveWorkspaceFeed,
+  clearLiveWorkspaceFeedCache,
+  type LiveWorkspaceFeedSnapshot,
+} from './live-inbox-feed';
+export {
   SharedConfigDiffModal,
   computeConfigDiffs,
   planConfigApplyPolicy,

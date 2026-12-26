@@ -31,6 +31,7 @@ import { PluginsSettingsTab } from './PluginsSettingsTab';
 import { ExternalAgentsManager } from './ReportExternalAgentsModal';
 import { ExternalHarnessesSettings } from './ExternalHarnessesSettings';
 import { DataHubCenterWorkspace } from './datahub-center/DataHubCenterWorkspace';
+import { readAccountPreferences, saveAccountPreferences } from './device-prefs';
 import type {
   AccountGovernancePermissions,
   OperationsWorkspaceProps,
@@ -1396,13 +1397,24 @@ function AppearanceSettingsTab({
 }
 
 const DEFAULT_HOME_OPTIONS = [
+  ['#/fingpt?view=ask', 'FinGPT'],
   ['#/market', '市场'],
-  ['#/assets', '资产'],
+  ['#/assets/search', '资产'],
   ['#/intel/discovery', '情报'],
   ['#/frameworks', '逻辑'],
-  ['#/simulation/etf', '策略'],
+  ['#/simulation/macro', '策略'],
+  ['#/reports', '报告'],
+  ['#/delivery', '成果'],
+  ['#/topics', '专题'],
   ['#/skills', '能力'],
 ] as const;
+
+const LEGACY_DEFAULT_HOME_MAP: Record<string, string> = {
+  '#/today': '#/market',
+  '#/assets': '#/assets/search',
+  '#/simulation/etf': '#/simulation/macro',
+  '#/fingpt': '#/fingpt?view=ask',
+};
 
 const GENERAL_PREFS_DEFAULT = {
   defaultHome: '#/market',
@@ -1412,10 +1424,19 @@ const GENERAL_PREFS_DEFAULT = {
   confirmDelete: true,
 };
 
+function normalizeDefaultHomeValue(raw?: string | null): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return GENERAL_PREFS_DEFAULT.defaultHome;
+  const mapped = LEGACY_DEFAULT_HOME_MAP[trimmed] || trimmed;
+  return DEFAULT_HOME_OPTIONS.some(([val]) => val === mapped)
+    ? mapped
+    : GENERAL_PREFS_DEFAULT.defaultHome;
+}
+
 function readGeneralPrefs() {
   try {
     return {
-      defaultHome: localStorage.getItem('rwb_default_home') || GENERAL_PREFS_DEFAULT.defaultHome,
+      defaultHome: normalizeDefaultHomeValue(localStorage.getItem('rwb_default_home')),
       rememberLastPage: localStorage.getItem('rwb_remember_last_page') !== 'off',
       sidebarDefaultExpanded: localStorage.getItem('rwb_sidebar_default_expanded') !== 'off',
       inAppNotice: localStorage.getItem('rwb_in_app_notice') !== 'off',
@@ -1451,6 +1472,16 @@ function GeneralSettingsTab({
       localStorage.setItem('rwb_sidebar_default_expanded', next.sidebarDefaultExpanded ? 'on' : 'off');
       localStorage.setItem('rwb_in_app_notice', next.inAppNotice ? 'on' : 'off');
       localStorage.setItem('rwb_confirm_delete', next.confirmDelete ? 'on' : 'off');
+      const currentAccount = readAccountPreferences(account?.username || undefined);
+      saveAccountPreferences({
+        ...currentAccount,
+        startup: {
+          ...currentAccount.startup,
+          mode: next.rememberLastPage ? 'restore_last' : 'default',
+          defaultHome: next.defaultHome,
+          restoreLastView: next.rememberLastPage,
+        },
+      });
     } catch {
       // ignore storage errors
     }
@@ -1494,6 +1525,7 @@ function GeneralSettingsTab({
         'research-web.appearance.',
         'rwb_default_home',
         'rwb_remember_last_page',
+        'rwb.account_prefs.v1.',
         'rwb_sidebar_default_expanded',
         'rwb_in_app_notice',
         'rwb_confirm_delete',

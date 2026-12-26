@@ -10,7 +10,8 @@ import {
 import { ShellIcon } from './icons';
 import { sanitizeHref } from './workspace-utils';
 import type { OverlaysHostProps } from './workspace-types';
-import { GLOBAL_INBOX_TOGGLE_EVENT, GlobalInboxDrawer } from './GlobalInboxDrawer';
+import { GLOBAL_INBOX_TOGGLE_EVENT, GlobalInboxDrawer, type RawInboxEvent } from './GlobalInboxDrawer';
+import { fetchLiveWorkspaceFeed } from './live-inbox-feed';
 import './styles/phase3-ops-overlays.css';
 
 const FOCUSABLE_SELECTOR = [
@@ -1952,6 +1953,30 @@ export function OverlaysHost(props: OverlaysHostProps) {
 
 function GlobalInboxOverlayHost({ props }: { props: OverlaysHostProps }) {
   const [localOpen, setLocalOpen] = useState(false);
+  const hasExternalEvents = Array.isArray(props.globalInbox?.events);
+  const [liveEvents, setLiveEvents] = useState<RawInboxEvent[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [failedSources, setFailedSources] = useState<string[]>([]);
+  const loadedOnceRef = useRef(false);
+
+  const loadFeed = async (force = false, signal?: AbortSignal) => {
+    if (hasExternalEvents) return;
+    if (!loadedOnceRef.current) setLoading(true);
+    else setRefreshing(true);
+    try {
+      const snap = await fetchLiveWorkspaceFeed({ force, signal });
+      if (signal?.aborted) return;
+      loadedOnceRef.current = true;
+      setLiveEvents(snap.events);
+      setFailedSources(snap.failedSources);
+    } finally {
+      if (!signal?.aborted) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  };
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1967,15 +1992,33 @@ function GlobalInboxOverlayHost({ props }: { props: OverlaysHostProps }) {
     return () => window.removeEventListener(GLOBAL_INBOX_TOGGLE_EVENT, onToggle);
   }, []);
 
+  useEffect(() => {
+    if (hasExternalEvents || typeof window === 'undefined') return;
+    const controller = new AbortController();
+    void loadFeed(false, controller.signal);
+    return () => controller.abort();
+  }, [hasExternalEvents]);
+
   const controlledOpen = props.globalInbox?.open;
   const open = typeof controlledOpen === 'boolean' ? controlledOpen || localOpen : localOpen;
+
+  useEffect(() => {
+    if (!open || hasExternalEvents || typeof window === 'undefined') return;
+    const controller = new AbortController();
+    void loadFeed(true, controller.signal);
+    return () => controller.abort();
+  }, [open, hasExternalEvents]);
 
   return (
     <GlobalInboxDrawer
       open={open}
-      events={props.globalInbox?.events || []}
+      events={hasExternalEvents ? props.globalInbox!.events! : liveEvents}
+      loading={!hasExternalEvents && loading}
+      refreshing={!hasExternalEvents && refreshing}
+      failedSources={hasExternalEvents ? [] : failedSources}
       canAccessRoute={props.globalInbox?.canAccessRoute}
       onNavigate={props.globalInbox?.onNavigate}
+      onRefresh={!hasExternalEvents ? () => { void loadFeed(true); } : undefined}
       onClose={() => {
         setLocalOpen(false);
         props.globalInbox?.onClose?.();
