@@ -165,19 +165,66 @@ function nextVerticalIndex(key: string, count: number, current: number): number 
   return null;
 }
 
+export async function fetchMultiAssetDirectoryItems(
+  query: string,
+  options?: { signal?: AbortSignal; limit?: number },
+): Promise<AssetSearchItem[]> {
+  const q = String(query || '').trim();
+  if (!q || typeof globalThis.fetch !== 'function') return [];
+  const limit = Math.max(1, Math.min(20, options?.limit ?? 12));
+  try {
+    const resp = await globalThis.fetch(
+      `/api/research/fingpt-harness/mentions?q=${encodeURIComponent(q)}&limit=${encodeURIComponent(String(limit))}`,
+      {
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+        signal: options?.signal,
+      },
+    );
+    if (!resp.ok) return [];
+    const payload = (await resp.json()) as { tickers?: Array<Record<string, unknown>> };
+    const rows = Array.isArray(payload?.tickers) ? payload.tickers : [];
+    const out: AssetSearchItem[] = [];
+    for (const row of rows) {
+      const asset = String(row?.symbol || row?.id || '').trim().toUpperCase();
+      const name = String(row?.name || asset).trim();
+      const assetType = String(row?.asset_type || 'stock').trim().toLowerCase();
+      if (!asset || !name) continue;
+      if (!['stock', 'index', 'etf', 'fund', 'bond', 'futures', 'commodity'].includes(assetType)) continue;
+      const suffix = asset.includes('.') ? asset.split('.').pop() || '' : '';
+      const exchange = String(row?.market || suffix).trim().toUpperCase();
+      out.push({
+        asset,
+        name: name.slice(0, 120),
+        exchange: suffix || exchange,
+        asset_type: assetType,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 export async function defaultFetchSearchAssets(
   query: string,
   options?: { signal?: AbortSignal; limit?: number },
 ): Promise<AssetSearchResponse> {
   const limit = options?.limit ?? 20;
-  const resp = await globalThis.fetch(
-    `/api/research/assets/search?q=${encodeURIComponent(query)}&limit=${encodeURIComponent(String(limit))}`,
-    {
-      headers: { Accept: 'application/json' },
-      signal: options?.signal,
-    },
-  );
+  const [resp, multiItems] = await Promise.all([
+    globalThis.fetch(
+      `/api/research/assets/search?q=${encodeURIComponent(query)}&limit=${encodeURIComponent(String(limit))}`,
+      {
+        headers: { Accept: 'application/json' },
+        signal: options?.signal,
+      },
+    ),
+    fetchMultiAssetDirectoryItems(query, { signal: options?.signal, limit: Math.min(limit, 12) }),
+  ]);
   if (!resp.ok) {
+    if (multiItems.length) {
+      return { status: 'ready', items: multiItems.slice(0, limit), total_count: multiItems.length };
+    }
     let message = '证券目录读取失败，请重试。';
     try {
       const payload = await resp.json();
@@ -188,7 +235,40 @@ export async function defaultFetchSearchAssets(
     }
     throw new Error(message);
   }
-  return (await resp.json()) as AssetSearchResponse;
+  const base = (await resp.json()) as AssetSearchResponse;
+  if (!multiItems.length) return base;
+  const baseItems = Array.isArray(base.items) ? base.items : [];
+  const merged: AssetSearchItem[] = [];
+  const seen = new Set<string>();
+  const qLow = query.trim().toLowerCase();
+  const exactMulti = multiItems.filter(
+    (item) =>
+      item.asset.toLowerCase() === qLow ||
+      item.asset.split('.')[0].toLowerCase() === qLow ||
+      item.name.toLowerCase() === qLow ||
+      ['etf', 'fund', 'bond', 'commodity', 'futures'].includes(String(item.asset_type || '').toLowerCase()),
+  );
+  const restMulti = multiItems.filter((item) => !exactMulti.includes(item));
+  // Keep exact stock/index hits first when query directly matches them, while letting multi-asset ETF/fund/bond/commodity surface immediately
+  const exactBase = baseItems.filter(
+    (item) =>
+      String(item.asset || '').toLowerCase() === qLow ||
+      String(item.asset || '').split('.')[0].toLowerCase() === qLow ||
+      String(item.name || '').toLowerCase() === qLow,
+  );
+  const restBase = baseItems.filter((item) => !exactBase.includes(item));
+  for (const item of [...exactBase, ...exactMulti, ...restBase, ...restMulti]) {
+    const key = String(item?.asset || '').trim().toUpperCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    merged.push(item);
+    if (merged.length >= limit) break;
+  }
+  return {
+    ...base,
+    items: merged,
+    total_count: Math.max(Number(base.total_count || 0), merged.length),
+  };
 }
 
 export interface AssetSearchBoxProps {
@@ -356,20 +436,39 @@ export function AssetSearchBox({
           multiAsset && typeof searchLocalRef.current === 'function'
             ? (searchLocalRef.current(query, { limit: 6 }) || []).filter(validItem)
             : multiAsset ? overseasIndices(query) : [];
-        const fetcher = searchAssetsRef.current || defaultFetchSearchAssets;
+        const customFetcher = searchAssetsRef.current;
+        const fetcher = customFetcher || defaultFetchSearchAssets;
         let data: AssetSearchResponse | null = null;
+        let multiHits: AssetSearchItem[] = [];
         try {
-          data = await fetcher(query, { signal: controller.signal, limit: 20 });
+          const [fetchedData, extraMulti] = await Promise.all([
+            fetcher(query, { signal: controller.signal, limit: 20 }).catch((err: unknown) => {
+              const errName = (err as { name?: string })?.name;
+              if (errName === 'AbortError' || !multiAsset) throw err;
+              return { status: 'ready' as const, items: [], total_count: 0, _err: err };
+            }),
+            multiAsset && customFetcher
+              ? fetchMultiAssetDirectoryItems(query, { signal: controller.signal, limit: 12 })
+              : Promise.resolve([]),
+          ]);
+          multiHits = extraMulti;
+          const maybeErr = (fetchedData as { _err?: unknown })?._err;
+          if (maybeErr && !localHits.length && !multiHits.length) throw maybeErr;
+          data = fetchedData;
         } catch (err: unknown) {
           const errName = (err as { name?: string })?.name;
-          if (errName === 'AbortError' || !multiAsset || !localHits.length) throw err;
-          data = { status: 'ready', items: [], total_count: localHits.length };
+          if (errName === 'AbortError' || !multiAsset || (!localHits.length && !multiHits.length)) throw err;
+          data = { status: 'ready', items: [], total_count: localHits.length + multiHits.length };
         }
         if (!isCurrent()) return [];
         if (!data || !Array.isArray(data.items) || !VALID_RESPONSE_STATUSES.has(data.status)) {
           throw new Error('证券目录响应格式异常，请重试。');
         }
-        const finalItems = rankCandidates(query, [...data.items.filter(validItem), ...localHits], 20)
+        const finalItems = rankCandidates(
+          query,
+          [...data.items.filter(validItem), ...multiHits.filter(validItem), ...localHits],
+          20,
+        )
           .map((item) => ({ ...item, tag: marketLabel(item) || item.tag || marketTagForSymbol(item.asset, item.exchange, item.asset_type) }));
 
         const totalCount = Number.isSafeInteger(data.total_count) ? Number(data.total_count) : 0;

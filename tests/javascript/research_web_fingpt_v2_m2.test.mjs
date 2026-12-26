@@ -1130,10 +1130,11 @@ test('V2-M2 mounted UI: Concurrency indicators, Unread Done banner, Session Insp
     paint(catalog);
     await flush(100);
 
-    // 1. Multi-Session Concurrency: running background session shows `工作中`
+    // 1. Multi-Session Concurrency: running background session shows `工作中` without redundant <progress> bar
     const workingEl = env.root.querySelector('[data-history-working="true"]');
     assert.ok(workingEl, 'concurrent running session should show 工作中 indicator');
     assert.match(workingEl.textContent, /工作中/);
+    assert.equal(env.root.querySelector('progress'), null, 'running sidebar row must not render redundant horizontal progress bar');
 
     // Simulate background session completing (running: true -> false)
     const doneCatalog = {

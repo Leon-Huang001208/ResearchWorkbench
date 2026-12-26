@@ -734,16 +734,52 @@ export function mountGlobalQuickSearch({
     const signal = abort.signal;
     try {
       const localHits = searchMultiAssetCatalog(q, { limit: 6 });
+      const fetchMultiDirectory = async () => {
+        if (typeof globalThis.fetch !== 'function') return [];
+        try {
+          const resp = await globalThis.fetch(
+            `/api/research/fingpt-harness/mentions?q=${encodeURIComponent(q)}&limit=10`,
+            { credentials: 'same-origin', signal },
+          );
+          if (!resp.ok) return [];
+          const payload = await resp.json();
+          return (Array.isArray(payload?.tickers) ? payload.tickers : [])
+            .map((item) => {
+              const asset = normalizeAssetSymbol(item?.symbol || item?.id || '');
+              const assetType = String(item?.asset_type || 'stock').trim().toLowerCase();
+              if (!asset || !item?.name || !['stock', 'index', 'etf', 'fund', 'bond', 'commodity', 'futures'].includes(assetType)) return null;
+              const exchange = isRegionalIndex(asset) ? '' : (asset.includes('.') ? asset.split('.')[1] : String(item?.market || ''));
+              return {
+                asset,
+                name: String(item.name).trim(),
+                asset_type: assetType,
+                exchange,
+                tag: marketTagForSymbol(asset, exchange, assetType),
+              };
+            })
+            .filter(Boolean);
+        } catch {
+          return [];
+        }
+      };
       let data = { items: [], status: 'ready' };
+      let multiHits = [];
       try {
-        data = await api.searchAssets(q, { limit: 8, signal });
+        [data, multiHits] = await Promise.all([
+          api.searchAssets(q, { limit: 8, signal }).catch((searchErr) => {
+            if (searchErr?.name === 'AbortError') throw searchErr;
+            return { items: [], status: 'ready', _err: searchErr };
+          }),
+          fetchMultiDirectory(),
+        ]);
+        if (data?._err && !localHits.length && !multiHits.length) throw data._err;
       } catch (searchErr) {
         if (searchErr?.name === 'AbortError') throw searchErr;
-        if (!localHits.length) throw searchErr;
+        if (!localHits.length && !multiHits.length) throw searchErr;
       }
       if (disposed || id !== reqId) return [];
       const stockHits = (Array.isArray(data?.items) ? data.items : [])
-        .filter((item) => item && ['stock', 'index'].includes(item.asset_type) && isSupportedAssetSymbol(item.asset, item.asset_type) && item.name)
+        .filter((item) => item && ['stock', 'index', 'etf', 'fund', 'bond', 'commodity', 'futures'].includes(item.asset_type) && isSupportedAssetSymbol(item.asset, item.asset_type) && item.name)
         .slice(0, 8)
         .map((item) => ({
           asset: normalizeAssetSymbol(item.asset),
@@ -757,7 +793,7 @@ export function mountGlobalQuickSearch({
       const qUpper = q.toUpperCase();
       const preferLocal = localHits.filter((h) => h.asset === qUpper || h.asset.split('.')[0] === qUpper || h.name.toLowerCase() === q.toLowerCase());
       const restLocal = localHits.filter((h) => !preferLocal.includes(h));
-      for (const candidate of [...preferLocal, ...stockHits, ...restLocal]) {
+      for (const candidate of [...preferLocal, ...stockHits, ...multiHits, ...restLocal]) {
         if (!candidate?.asset || seen.has(candidate.asset)) continue;
         seen.add(candidate.asset);
         merged.push(candidate);

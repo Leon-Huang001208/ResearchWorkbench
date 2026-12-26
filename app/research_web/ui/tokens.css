@@ -137,14 +137,14 @@
   --color-wash-border: #d4d4d8;
   --color-selected-wash: #e4e4e7;
 
-  /* FinGPT V3-M2 inline atomic token colors (Light) */
+  /* FinGPT V3-M2 inline atomic token colors (Light; ticker tracks market up-color preference) */
   --fg-token-skill: #7c3aed;
-  --fg-token-ticker: #dc2626;
+  --fg-token-ticker: var(--color-up);
   --fg-token-asof: #b45309;
   --fg-token-plan: #0369a1;
   /* Translucent high-contrast inline tokens inside inverted .fg-user dark bubble (Light) */
   --fg-user-token-skill: #c4b5fd;
-  --fg-user-token-ticker: #f87171;
+  --fg-user-token-ticker: var(--color-up);
   --fg-user-token-asof: #fbbf24;
   --fg-user-token-plan: #7dd3fc;
 
@@ -265,14 +265,14 @@
     0 18px 42px -6px color-mix(in oklab, black 65%, transparent);
   --glass-filter: blur(var(--rwb-glass-blur, 16px)) saturate(220%) brightness(1.06);
 
-  /* FinGPT V3-M2 inline atomic token colors (Dark) */
+  /* FinGPT V3-M2 inline atomic token colors (Dark; ticker tracks market up-color preference) */
   --fg-token-skill: #a78bfa;
-  --fg-token-ticker: #f87171;
+  --fg-token-ticker: var(--color-up);
   --fg-token-asof: #f59e0b;
   --fg-token-plan: #38bdf8;
   /* Translucent high-contrast inline tokens inside inverted .fg-user light bubble (Dark) */
   --fg-user-token-skill: #6d28d9;
-  --fg-user-token-ticker: #dc2626;
+  --fg-user-token-ticker: var(--color-up);
   --fg-user-token-asof: #b45309;
   --fg-user-token-plan: #0369a1;
 

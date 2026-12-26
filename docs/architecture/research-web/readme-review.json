@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "前端极简收口与真实通知接入：移除左侧栏重复入口与顶栏冗余头像，重构「通知」抽屉并接通 5 路真实后端接口，下线重复「今日总览」前台入口并同步默认首页 10 模块，同时按方案一极简收口「设置 / 数据源」DataHub 首屏排版并修正已停用源误报阻断。",
-  "reason": "对外入口仍保持 ./setup-web.sh、setup-web.cmd 与 rwb web start/doctor，未新增外部依赖或改变仓库顶层定位，详细说明已在 docs/research-web-ai-qa.md、docs/research-web-ui.md 与 API 参考文档同步，README 无需改动。"
+  "summary": "前端极简收口与实时通知接入（并同步最新主线 FinGPT 体验深化）：移除左侧栏重复入口与顶栏冗余头像，重构「通知」抽屉并接通 5 路真实后端接口，下线重复「今日总览」前台入口并同步默认首页 10 模块，同时按方案一极简收口「设置 / 数据源」DataHub 首屏排版并修正已停用源误报阻断。",
+  "reason": "对外入口仍保持 ./setup-web.sh、setup-web.cmd 与 rwb web start/doctor，未新增外部依赖或改变仓库顶层定位，详细说明已在 docs/research-web-ai-qa.md、docs/research-web-ui.md 与任务报告同步，README 无需改动。"
 }
