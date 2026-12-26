@@ -17627,13 +17627,16 @@ Classes:
   - methods: public
 - `AccountStore`
   - One server's private account database; never stores research transcripts.
-  - methods: __init__, _identity, _failed, _prepare_root, _validate_paths, _connection, _rollback, _now, _find, create_user, set_email, list_users, get_user, _governance_from_row, get_user_governance, list_governance_map, update_user_governance, touch_last_active, delete_user, _revoke_oauth, set_enabled, reset_password, change_password, active_session_count, active_session_counts, revoke_all_sessions, revoke_other_sessions, touch_session, list_sessions, revoke_session, clear_login_failures, _bucket, _token_hash, _verify, login, authenticate, logout
+  - methods: __init__, _verify_integrity, _check_schema_ready, _migrate_and_verify, health_check, _identity, _failed, _prepare_root, _validate_paths, _open_single_connection, _open_connection, _commit_connection, _connection, _run_read, _close_ignoring_errors, _rollback, _now, _find, create_user, set_email, list_users, get_user, _governance_from_row, get_user_governance, list_governance_map, update_user_governance, touch_last_active, delete_user, _revoke_oauth, set_enabled, reset_password, change_password, active_session_count, active_session_counts, revoke_all_sessions, revoke_other_sessions, touch_session, list_sessions, revoke_session, clear_login_failures, _bucket, _token_hash, _verify, login, authenticate, logout
 
 Functions:
 - `parse_user_agent_device`
   - Derive a safe, non-sensitive display label and device type from User-Agent.
 - `_clean_device_label`
 - `_clean_device_type`
+- `_is_transient_lock_error`
+  - Return True only for transient SQLite busy/locked contention errors.
+- `_lock_retry_delay`
 - `_username`
 - `_email`
 - `_password`
@@ -20104,6 +20107,8 @@ Classes:
 - `ApplyAgentJobRequest`
 
 Functions:
+- `normalize_reasoning_effort`
+  - Validate and normalize reasoning effort to FinGPT V3 canonical enum.
 - `_search_path`
 - `_store_root`
 - `_root_dir`
@@ -20714,6 +20719,8 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `base64`
+- `binascii`
 - `collections.abc`
 - `contextlib`
 - `copy`
@@ -20750,6 +20757,9 @@ Classes:
 - `HandoffCitationInput`
 - `HandoffSectionInput`
   - methods: effective_text
+- `HandoffAttachmentInput`
+  - Interactive chart (.chart.json), multi-sheet Excel (.xlsx), or tabular artifact carried into Reports Studio.
+  - methods: _validate_filename
 - `DraftHandoffPayload`
   - Canonical payload for both ephemeral preview and formal idempotent draft intake.
   - methods: _validate_content_or_sections
@@ -20778,6 +20788,9 @@ Functions:
 - `_save_ledger`
 - `_account_request_key`
 - `_payload_fingerprint`
+- `_classify_attachment_kind`
+- `_resolve_handoff_attachments`
+  - Resolve explicit & FinGPT workspace (.chart.json / .xlsx) attachments safely.
 - `_resolve_source_route`
 - `_verify_principal_match`
 - `_check_local_source_record`
@@ -21264,7 +21277,7 @@ Functions:
 - `get_thread`
 - `clear_thread`
 - `_discover_harnesses_readonly`
-  - Read-only bridge to shared harness_registry (if present) or agent_executors, excluding desktop_app.
+  - Read-only bridge to unified HarnessRegistryService, excluding desktop_app & legacy builtin engines.
 - `_detect_macos_office_apps`
 - `_request_origin`
 - `bootstrap`

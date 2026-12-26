@@ -60,6 +60,21 @@ _NUMBER_RE = re.compile(
     r"(?:[+＋﹢−－﹣-][ \t\u00a0\u3000]*)?\d+(?:[,，]\d{3})*(?:[.．]\d+)?[%％]?"
 )
 
+ReasoningEffort = Literal["", "off", "low", "medium", "high", "max"]
+_VALID_REASONING_EFFORTS: frozenset[str] = frozenset({"", "off", "low", "medium", "high", "max"})
+
+
+def normalize_reasoning_effort(raw: Any) -> str:
+    """Validate and normalize reasoning effort to FinGPT V3 canonical enum."""
+    cleaned = str(raw or "").strip().lower()
+    if cleaned not in _VALID_REASONING_EFFORTS:
+        raise WorkflowError(
+            f"不支持的思考档位「{cleaned}」，仅允许 low / medium / high / max",
+            "invalid_reasoning_effort",
+            422,
+        )
+    return cleaned
+
 
 def _search_path() -> str:
     return search_path()
@@ -118,6 +133,7 @@ class ExecuteAgentRequest(BaseModel):
     instruction: str = Field(..., min_length=1, max_length=4000)
     preserve_numbers: bool = False
     model_override: str = Field(default="", max_length=120)
+    reasoning_effort: ReasoningEffort = Field(default="")
     wait_seconds: float = Field(default=0.0, ge=0.0, le=30.0)
 
 
@@ -370,24 +386,47 @@ def _run_local_cli(
     profile: dict[str, Any],
     prompt: str,
     model_override: str,
+    reasoning_effort: str = "",
 ) -> tuple[str, str]:
     resolved = resolve_executable(profile.get("command", ""))
     if not resolved:
         raise RuntimeError(f"本机未找到可执行命令：{profile.get('command', '')}")
-    model = model_override or str(profile.get("model") or "").strip()
+    model = (
+        model_override
+        or str(profile.get("default_model") or "").strip()
+        or str(profile.get("model") or "").strip()
+    )
+    effort = normalize_reasoning_effort(reasoning_effort)
     model_flag = str(profile.get("model_flag") or "").strip()
     input_mode = profile.get("input_mode") or "arg"
     raw_args = list(profile.get("args") or [])
     argv: list[str] = [resolved]
     if model and model_flag and model_flag not in raw_args:
         argv.extend([model_flag, model])
+
+    effort_injected = False
     prompt_injected = False
     for token in raw_args:
         rendered = str(token).replace("{model}", model)
+        if "{reasoning_effort}" in rendered:
+            rendered = rendered.replace("{reasoning_effort}", effort)
+            effort_injected = True
         if "{prompt}" in rendered:
             rendered = rendered.replace("{prompt}", prompt)
             prompt_injected = True
         argv.append(rendered)
+
+    if effort and effort != "off" and not effort_injected:
+        hid = str(profile.get("id") or "").strip().lower()
+        cmd_base = Path(str(profile.get("command") or "")).name.strip().lower()
+        if hid in {"claude_code", "claude", "antigravity", "agy"} or cmd_base in {"claude", "agy"}:
+            if "--effort" not in argv:
+                argv.extend(["--effort", effort])
+        elif (hid == "codex" or cmd_base == "codex") and not any(
+            "model_reasoning_effort" in str(a) for a in argv
+        ):
+            argv.extend(["-c", f'model_reasoning_effort="{effort}"'])
+
     stdin_payload: str | None = None
     if input_mode == "stdin" or not prompt_injected:
         stdin_payload = prompt
@@ -397,6 +436,9 @@ def _run_local_cli(
         cwd = None
     timeout_s = int(profile.get("timeout_seconds") or 120)
     env = {**os.environ, "PATH": _search_path()}
+    if effort:
+        env["RWB_FINGPT_REASONING_EFFORT"] = effort
+        env["RWB_REPORT_REASONING_EFFORT"] = effort
     proc = subprocess.Popen(
         argv,
         stdin=subprocess.PIPE if stdin_payload is not None else subprocess.DEVNULL,
@@ -464,14 +506,20 @@ def _run_openai_compatible(
     secrets: dict[str, str],
     prompt: str,
     model_override: str,
+    reasoning_effort: str = "",
 ) -> tuple[str, str]:
     base_url = _validate_url(profile.get("base_url", ""), "API Base URL").rstrip("/")
     endpoint = (
         base_url if base_url.endswith("/chat/completions") else f"{base_url}/chat/completions"
     )
-    model = model_override or str(profile.get("model") or "").strip()
+    model = (
+        model_override
+        or str(profile.get("default_model") or "").strip()
+        or str(profile.get("model") or "").strip()
+    )
     if not model:
         raise RuntimeError("未配置模型名称")
+    effort = normalize_reasoning_effort(reasoning_effort)
     headers = {"Content-Type": "application/json", **dict(profile.get("headers") or {})}
     token = _resolve_secret_token(profile, secrets)
     if token and "Authorization" not in headers:
@@ -480,11 +528,14 @@ def _run_openai_compatible(
     if profile.get("system_prompt"):
         messages.append({"role": "system", "content": str(profile["system_prompt"])})
     messages.append({"role": "user", "content": prompt})
+    request_body: dict[str, Any] = {"model": model, "messages": messages, "temperature": 0.2}
+    if effort and effort != "off":
+        request_body["reasoning_effort"] = effort
     timeout_s = float(profile.get("timeout_seconds") or 120)
     with httpx.Client(timeout=timeout_s, trust_env=False) as client:
         resp = client.post(
             endpoint,
-            json={"model": model, "messages": messages, "temperature": 0.2},
+            json=request_body,
             headers=headers,
         )
     if not resp.is_success:
@@ -597,6 +648,21 @@ def execute_agent_job(run_id: str, body: ExecuteAgentRequest, request: Request) 
         style_rules=style_rules,
     )
 
+    effective_model = (
+        body.model_override.strip()
+        or str(profile.get("default_model") or "").strip()
+        or str(profile.get("model") or "").strip()
+    )
+    default_effort_map = profile.get("model_default_reasoning")
+    inferred_effort = (
+        str(default_effort_map.get(effective_model) or "").strip()
+        if isinstance(default_effort_map, dict) and effective_model
+        else ""
+    ) or str(profile.get("default_reasoning_effort") or "").strip()
+    effective_reasoning_effort = normalize_reasoning_effort(
+        body.reasoning_effort or inferred_effort
+    )
+
     job_id = uuid.uuid4().hex
     now = time.time()
     job: dict[str, Any] = {
@@ -614,7 +680,9 @@ def execute_agent_job(run_id: str, body: ExecuteAgentRequest, request: Request) 
         "agent_id": profile["id"],
         "agent_name": profile["name"],
         "agent_kind": profile["kind"],
-        "model": body.model_override or profile.get("model") or "",
+        "model": effective_model,
+        "model_override": body.model_override.strip(),
+        "reasoning_effort": effective_reasoning_effort,
         "status": "running",
         "original_text": original_text,
         "proposed_text": "",
@@ -629,7 +697,14 @@ def execute_agent_job(run_id: str, body: ExecuteAgentRequest, request: Request) 
         "duration_ms": 0,
     }
     _save_job(root, job)
-    log.info("report_agent_job_started", run_id=run_id, job_id=job_id, agent_id=profile["id"])
+    log.info(
+        "report_agent_job_started",
+        run_id=run_id,
+        job_id=job_id,
+        agent_id=profile["id"],
+        model=effective_model,
+        reasoning_effort=effective_reasoning_effort,
+    )
 
     if profile["kind"] == "desktop_app":
         app_path = str(profile.get("app_path") or "").strip()
@@ -670,18 +745,31 @@ def execute_agent_job(run_id: str, body: ExecuteAgentRequest, request: Request) 
         "original": original_text,
         "instruction": body.instruction,
         "prompt": prompt,
+        "model": effective_model,
+        "model_override": body.model_override.strip(),
+        "reasoning_effort": effective_reasoning_effort,
     }
 
     def _worker() -> None:
         t0 = time.perf_counter()
         try:
             if profile["kind"] == "local_cli":
-                proposed, stderr_text = _run_local_cli(job_id, profile, prompt, body.model_override)
+                proposed, stderr_text = _run_local_cli(
+                    job_id,
+                    profile,
+                    prompt,
+                    effective_model,
+                    effective_reasoning_effort,
+                )
             elif profile["kind"] == "webhook":
                 proposed, stderr_text = _run_webhook(profile, secrets, webhook_payload)
             else:
                 proposed, stderr_text = _run_openai_compatible(
-                    profile, secrets, prompt, body.model_override
+                    profile,
+                    secrets,
+                    prompt,
+                    effective_model,
+                    effective_reasoning_effort,
                 )
             current_job = _get_job(root, job_id)
             if current_job.get("status") == "cancelled":

@@ -260,6 +260,209 @@ export function mapLocalReportsError(
   };
 }
 
+export interface NormalizedReportError {
+  key: string;
+  message: string;
+}
+
+const RAW_CODE_ONLY_PATTERN = /^[a-z0-9_.:/\-\s()[\]]+$/i;
+
+export function humanizeReportError(
+  input: unknown,
+  statusHint?: number,
+): NormalizedReportError {
+  let rawMessage = '';
+  let rawCode = '';
+  let status = typeof statusHint === 'number' && Number.isFinite(statusHint) ? statusHint : 0;
+
+  if (typeof input === 'string') {
+    rawMessage = input.trim();
+  } else if (input && typeof input === 'object') {
+    const rec = input as {
+      message?: unknown;
+      code?: unknown;
+      status?: unknown;
+      detail?: unknown;
+      error?: { message?: unknown; code?: unknown } | string;
+    };
+    if (typeof rec.code === 'string') rawCode = rec.code.trim();
+    if (typeof rec.status === 'number' && Number.isFinite(rec.status)) status = rec.status;
+    if (typeof rec.message === 'string') rawMessage = rec.message.trim();
+    else if (typeof rec.detail === 'string') rawMessage = rec.detail.trim();
+    if (rec.error && typeof rec.error === 'object') {
+      if (!rawCode && typeof rec.error.code === 'string') rawCode = rec.error.code.trim();
+      if (!rawMessage && typeof rec.error.message === 'string') rawMessage = rec.error.message.trim();
+    } else if (!rawMessage && typeof rec.error === 'string') {
+      rawMessage = rec.error.trim();
+    }
+  }
+
+  const combined = `${rawCode} ${rawMessage}`.trim();
+  const lower = combined.toLowerCase();
+
+  if (!combined && !status) {
+    return { key: 'generic', message: '报告数据加载失败，请稍后点击重试。' };
+  }
+
+  if (
+    lower.includes('account_store_failed') ||
+    lower.includes('account_store_unavailable') ||
+    lower.includes('database is locked') ||
+    lower.includes('sqlite')
+  ) {
+    return {
+      key: 'account_store_failed',
+      message: '账号与报告存储暂时繁忙，请稍后点击重试。',
+    };
+  }
+
+  if (
+    lower.includes('report_workflows_unavailable') ||
+    lower.includes('report_service_unavailable') ||
+    lower.includes('workflows_unavailable')
+  ) {
+    return {
+      key: 'report_workflows_unavailable',
+      message: '报告服务暂时不可用，请确认本地服务已就绪后点击重试。',
+    };
+  }
+
+  if (
+    status === 503 ||
+    /\b503\b/.test(lower) ||
+    lower.includes('service_unavailable') ||
+    lower.includes('service unavailable')
+  ) {
+    return {
+      key: 'service_unavailable',
+      message: '报告服务暂时繁忙或尚未就绪（503），请稍后点击重试。',
+    };
+  }
+
+  if (
+    status === 502 ||
+    status === 504 ||
+    /\b50[24]\b/.test(lower) ||
+    lower.includes('bad_gateway') ||
+    lower.includes('gateway_timeout') ||
+    lower.includes('bad gateway') ||
+    lower.includes('gateway timeout')
+  ) {
+    return {
+      key: 'gateway_error',
+      message: '本地服务连接超时或正在重启，请稍后点击重试。',
+    };
+  }
+
+  if (
+    status === 500 ||
+    /\b500\b/.test(lower) ||
+    lower.includes('internal_server_error') ||
+    lower.includes('internal server error') ||
+    lower.includes('internal_error')
+  ) {
+    return {
+      key: 'internal_error',
+      message: '报告服务处理请求时出现异常，请稍后点击重试。',
+    };
+  }
+
+  if (
+    status === 401 ||
+    /\b401\b/.test(lower) ||
+    lower.includes('unauthorized') ||
+    lower.includes('not_authenticated') ||
+    lower.includes('session_expired')
+  ) {
+    return {
+      key: 'unauthorized',
+      message: '登录状态已失效，请刷新页面重新登录后重试。',
+    };
+  }
+
+  if (
+    status === 403 ||
+    /\b403\b/.test(lower) ||
+    lower.includes('forbidden') ||
+    lower.includes('permission_denied') ||
+    lower.includes('access_denied')
+  ) {
+    return {
+      key: 'forbidden',
+      message: '当前账号暂无此报告的访问权限，请联系管理员确认授权。',
+    };
+  }
+
+  if (status === 404 || lower.includes('not_found') || lower === 'not found') {
+    return {
+      key: 'not_found',
+      message: '请求的报告或期次不存在，可能已被移动或删除。',
+    };
+  }
+
+  if (status === 409 || lower.includes('version_conflict') || lower === 'conflict') {
+    return {
+      key: 'conflict',
+      message: '稿件版本已发生变化，请刷新并重新核对后再操作。',
+    };
+  }
+
+  if (
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('network error') ||
+    lower.includes('load failed') ||
+    lower.includes('econnrefused') ||
+    lower.includes('err_connection') ||
+    lower.includes('err_network') ||
+    lower.includes('timed out') ||
+    lower.includes('timeout')
+  ) {
+    return {
+      key: 'network_error',
+      message: '网络连接异常或本地服务未响应，请检查服务运行状态后点击重试。',
+    };
+  }
+
+  if (/[\u4e00-\u9fff]/.test(rawMessage)) {
+    const cleaned = rawMessage
+      .replace(/\b[a-z]+(?:_[a-z0-9]+){1,}\b/gi, '')
+      .replace(/[（(]\s*[）)]/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    const message = cleaned || '报告数据加载失败，请稍后点击重试。';
+    return { key: `zh:${message}`, message };
+  }
+
+  if (RAW_CODE_ONLY_PATTERN.test(combined) || !/[\u4e00-\u9fff]/.test(rawMessage)) {
+    return {
+      key: 'generic',
+      message: '报告数据加载失败，请稍后点击重试。',
+    };
+  }
+
+  return { key: `raw:${rawMessage}`, message: rawMessage };
+}
+
+export function mergeReportErrors(inputs: ReadonlyArray<unknown>): string | null {
+  const seenKeys = new Set<string>();
+  const seenMessages = new Set<string>();
+  const messages: string[] = [];
+
+  for (const item of inputs) {
+    if (item === null || item === undefined) continue;
+    if (typeof item === 'string' && !item.trim()) continue;
+    const normalized = humanizeReportError(item);
+    if (seenKeys.has(normalized.key) || seenMessages.has(normalized.message)) continue;
+    seenKeys.add(normalized.key);
+    seenMessages.add(normalized.message);
+    messages.push(normalized.message);
+  }
+
+  if (!messages.length) return null;
+  return messages.join(' ');
+}
+
 export function railQuietTag(
   item: ReportProjectSummary,
 ): { text: string; tone: 'warning' | 'info' | 'danger' | 'muted' } | null {
