@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StateView } from './components';
+import { ShellIcon } from './icons';
 
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
 const SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
@@ -71,11 +72,18 @@ export function sanitizeImageSrc(src?: string | null): string | undefined {
   return undefined;
 }
 
+export interface SafeMarkdownLinkInfo {
+  label: string;
+  rawHref: string;
+  resolvedHref?: string;
+}
+
 function renderInlineMarkdown(
   text: string,
   keyPrefix: string,
   resolveHref?: (raw: string) => string | null | undefined,
   resolveImageSrc?: (raw: string) => string | null | undefined,
+  renderLink?: (link: SafeMarkdownLinkInfo) => React.ReactNode | null,
   depth = 0,
 ): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
@@ -113,7 +121,14 @@ function renderInlineMarkdown(
     } else if (match[4] !== undefined && match[5] !== undefined) {
       const resolved = resolveHref ? resolveHref(match[5]) : match[5];
       const safeUrl = sanitizeHref(resolved);
-      if (safeUrl) {
+      const customLink = renderLink?.({
+        label: match[4],
+        rawHref: match[5],
+        resolvedHref: safeUrl,
+      });
+      if (customLink) {
+        nodes.push(<React.Fragment key={key}>{customLink}</React.Fragment>);
+      } else if (safeUrl) {
         const external = /^https?:/i.test(safeUrl);
         nodes.push(
           <a
@@ -142,13 +157,13 @@ function renderInlineMarkdown(
     } else if (match[7] !== undefined) {
       nodes.push(
         <strong key={key}>
-          {depth < 3 ? renderInlineMarkdown(match[7], `${key}-b`, resolveHref, resolveImageSrc, depth + 1) : match[7]}
+          {depth < 3 ? renderInlineMarkdown(match[7], `${key}-b`, resolveHref, resolveImageSrc, renderLink, depth + 1) : match[7]}
         </strong>,
       );
     } else if (match[8] !== undefined) {
       nodes.push(
         <em key={key}>
-          {depth < 3 ? renderInlineMarkdown(match[8], `${key}-i`, resolveHref, resolveImageSrc, depth + 1) : match[8]}
+          {depth < 3 ? renderInlineMarkdown(match[8], `${key}-i`, resolveHref, resolveImageSrc, renderLink, depth + 1) : match[8]}
         </em>,
       );
     }
@@ -159,6 +174,157 @@ function renderInlineMarkdown(
     nodes.push(text.slice(lastIndex));
   }
   return nodes;
+}
+
+const MD_NUMERIC_CELL_RE =
+  /^[+-]?(?:¥|￥|\$|€|£|HK\$|US\$)?\s*[\d,]+(?:\.\d+)?(?:\s*(?:%|‰|bp|bps|x|X|倍|亿|万|元|美元|港元|股|手))?$/;
+
+function stripMarkdownFormatting(cell: string): string {
+  return String(cell ?? '')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .trim();
+}
+
+function parseTableAlignments(separatorLine: string): Array<'left' | 'center' | 'right' | null> {
+  return splitTableRow(separatorLine).map((cell) => {
+    const t = cell.trim();
+    const left = t.startsWith(':');
+    const right = t.endsWith(':');
+    if (left && right) return 'center';
+    if (right) return 'right';
+    if (left) return 'left';
+    return null;
+  });
+}
+
+function SafeMarkdownTable({
+  blockKey,
+  headers,
+  alignments,
+  bodyRows,
+  resolveHref,
+  resolveImageSrc,
+  renderLink,
+}: {
+  blockKey: string;
+  headers: string[];
+  alignments: Array<'left' | 'center' | 'right' | null>;
+  bodyRows: string[][];
+  resolveHref?: (raw: string) => string | null | undefined;
+  resolveImageSrc?: (raw: string) => string | null | undefined;
+  renderLink?: (link: SafeMarkdownLinkInfo) => React.ReactNode | null;
+}) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) globalThis.clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const numericCols = useMemo(() => {
+    const out = new Set<number>();
+    for (let cIdx = 0; cIdx < headers.length; cIdx += 1) {
+      if (alignments[cIdx] === 'right') {
+        out.add(cIdx);
+        continue;
+      }
+      if (alignments[cIdx] === 'left') continue;
+      let nonEmpty = 0;
+      let numHits = 0;
+      for (const row of bodyRows) {
+        const plain = stripMarkdownFormatting(row[cIdx] ?? '');
+        if (!plain || plain === '-' || plain === '--' || plain === '—' || plain.toUpperCase() === 'N/A') continue;
+        nonEmpty += 1;
+        if (MD_NUMERIC_CELL_RE.test(plain)) numHits += 1;
+      }
+      if (nonEmpty > 0 && numHits / nonEmpty >= 0.6) out.add(cIdx);
+    }
+    return out;
+  }, [headers, alignments, bodyRows]);
+
+  const handleCopyTable = () => {
+    const tsvLines = [
+      headers.map((h) => stripMarkdownFormatting(h).replace(/\t/g, ' ')).join('\t'),
+      ...bodyRows.map((row) =>
+        headers.map((_, cIdx) => stripMarkdownFormatting(row[cIdx] ?? '').replace(/\t/g, ' ')).join('\t'),
+      ),
+    ];
+    const tsv = tsvLines.join('\n');
+    const markCopied = () => {
+      setCopied(true);
+      if (timerRef.current !== null) globalThis.clearTimeout(timerRef.current);
+      timerRef.current = globalThis.setTimeout(() => {
+        setCopied(false);
+        timerRef.current = null;
+      }, 1600) as unknown as number;
+    };
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      void navigator.clipboard.writeText(tsv).then(markCopied).catch(markCopied);
+    } else {
+      markCopied();
+    }
+  };
+
+  return (
+    <div className="rwb-md-table-wrap" data-md-table-wrap="true">
+      <div
+        className="market-table-scroll"
+        tabIndex={0}
+        role="region"
+        aria-label="Markdown 数据表格"
+      >
+        <table className="market-table rwb-md-table">
+          <thead>
+            <tr>
+              {headers.map((header, hIdx) => (
+                <th
+                  key={`${blockKey}-th-${hIdx}`}
+                  scope="col"
+                  className={numericCols.has(hIdx) ? 'is-num' : undefined}
+                >
+                  {renderInlineMarkdown(header, `${blockKey}-th-${hIdx}`, resolveHref, resolveImageSrc, renderLink)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {bodyRows.map((row, rIdx) => (
+              <tr key={`${blockKey}-tr-${rIdx}`}>
+                {headers.map((_, cIdx) => (
+                  <td
+                    key={`${blockKey}-td-${rIdx}-${cIdx}`}
+                    className={numericCols.has(cIdx) ? 'is-num' : undefined}
+                  >
+                    {renderInlineMarkdown(row[cIdx] ?? '', `${blockKey}-td-${rIdx}-${cIdx}`, resolveHref, resolveImageSrc, renderLink)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="rwb-md-table-footer">
+        <button
+          type="button"
+          className="rwb-md-table-copy"
+          data-md-table-copy="true"
+          data-copied={copied ? 'true' : undefined}
+          aria-label={copied ? '已复制表格' : '复制表格'}
+          data-tooltip={copied ? '已复制' : '复制表格'}
+          onClick={handleCopyTable}
+        >
+          <ShellIcon name={copied ? 'check' : 'copy'} />
+          <span>{copied ? '已复制' : '复制表格'}</span>
+        </button>
+      </div>
+    </div>
+  );
 }
 
 function splitTableRow(line: string): string[] {
@@ -201,6 +367,7 @@ export interface SafeMarkdownProps {
   onFigureClick?: (figure: SafeMarkdownFigureInfo) => void;
   renderFigureFooter?: (figure: SafeMarkdownFigureInfo) => React.ReactNode;
   renderCustomFigure?: (figure: SafeMarkdownFigureInfo) => React.ReactNode | null;
+  renderLink?: (link: SafeMarkdownLinkInfo) => React.ReactNode | null;
 }
 
 export function SafeMarkdown({
@@ -212,6 +379,7 @@ export function SafeMarkdown({
   onFigureClick,
   renderFigureFooter,
   renderCustomFigure,
+  renderLink,
 }: SafeMarkdownProps) {
   const source = String(content ?? markdown ?? '');
   if (!source.trim()) return null;
@@ -308,7 +476,7 @@ export function SafeMarkdown({
     const headingMatch = /^(#{1,6})\s+(.+)$/.exec(line);
     if (headingMatch) {
       const level = headingMatch[1].length;
-      const inline = renderInlineMarkdown(headingMatch[2], bKey, resolveHref, resolveImageSrc);
+      const inline = renderInlineMarkdown(headingMatch[2], bKey, resolveHref, resolveImageSrc, renderLink);
       if (level === 1) {
         blocks.push(
           <h2 key={bKey} className="rwb-md-h2">
@@ -346,7 +514,7 @@ export function SafeMarkdown({
       }
       blocks.push(
         <blockquote key={bKey} className="rwb-md-quote">
-          {renderInlineMarkdown(quoteLines.join(' '), bKey, resolveHref, resolveImageSrc)}
+          {renderInlineMarkdown(quoteLines.join(' '), bKey, resolveHref, resolveImageSrc, renderLink)}
         </blockquote>,
       );
       continue;
@@ -358,6 +526,7 @@ export function SafeMarkdown({
       isTableSeparator(lines[i + 1])
     ) {
       const headers = splitTableRow(line);
+      const alignments = parseTableAlignments(lines[i + 1]);
       i += 2;
       const bodyRows: string[][] = [];
       while (i < lines.length && lines[i].trim() && lines[i].includes('|')) {
@@ -365,36 +534,16 @@ export function SafeMarkdown({
         i += 1;
       }
       blocks.push(
-        <div
+        <SafeMarkdownTable
           key={bKey}
-          className="market-table-scroll"
-          tabIndex={0}
-          role="region"
-          aria-label="Markdown 数据表格"
-        >
-          <table className="market-table rwb-md-table">
-            <thead>
-              <tr>
-                {headers.map((header, hIdx) => (
-                  <th key={`${bKey}-th-${hIdx}`} scope="col">
-                    {renderInlineMarkdown(header, `${bKey}-th-${hIdx}`, resolveHref, resolveImageSrc)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {bodyRows.map((row, rIdx) => (
-                <tr key={`${bKey}-tr-${rIdx}`}>
-                  {headers.map((_, cIdx) => (
-                    <td key={`${bKey}-td-${rIdx}-${cIdx}`}>
-                      {renderInlineMarkdown(row[cIdx] ?? '', `${bKey}-td-${rIdx}-${cIdx}`, resolveHref, resolveImageSrc)}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>,
+          blockKey={bKey}
+          headers={headers}
+          alignments={alignments}
+          bodyRows={bodyRows}
+          resolveHref={resolveHref}
+          resolveImageSrc={resolveImageSrc}
+          renderLink={renderLink}
+        />,
       );
       continue;
     }
@@ -409,7 +558,7 @@ export function SafeMarkdown({
         <ul key={bKey} className="rwb-md-list">
           {items.map((item, idx) => (
             <li key={`${bKey}-li-${idx}`}>
-              {renderInlineMarkdown(item, `${bKey}-${idx}`, resolveHref, resolveImageSrc)}
+              {renderInlineMarkdown(item, `${bKey}-${idx}`, resolveHref, resolveImageSrc, renderLink)}
             </li>
           ))}
         </ul>,
@@ -427,7 +576,7 @@ export function SafeMarkdown({
         <ol key={bKey} className="rwb-md-list rwb-md-olist">
           {items.map((item, idx) => (
             <li key={`${bKey}-li-${idx}`}>
-              {renderInlineMarkdown(item, `${bKey}-${idx}`, resolveHref, resolveImageSrc)}
+              {renderInlineMarkdown(item, `${bKey}-${idx}`, resolveHref, resolveImageSrc, renderLink)}
             </li>
           ))}
         </ol>,
@@ -452,7 +601,7 @@ export function SafeMarkdown({
     }
     blocks.push(
       <p key={bKey} className="rwb-md-p">
-        {renderInlineMarkdown(paraLines.join(' '), bKey, resolveHref, resolveImageSrc)}
+        {renderInlineMarkdown(paraLines.join(' '), bKey, resolveHref, resolveImageSrc, renderLink)}
       </p>,
     );
   }

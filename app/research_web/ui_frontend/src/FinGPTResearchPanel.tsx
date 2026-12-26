@@ -3,9 +3,10 @@ import { Badge, Button, GlassModal, notifyToast, Select, ToggleSwitch } from './
 import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from './icons';
 import { smoothScrollToBottom, syncScrollEdgeFade } from './FinGPTHistorySidebar';
 import { FileTypeIcon } from './FileTypeIcon';
-import { SafeMarkdown, sanitizeHref } from './workspace-utils';
-import { resolveFinGPTWorkspaceHref } from './fingpt-ticker-links';
+import { SafeMarkdown, sanitizeHref, type SafeMarkdownLinkInfo } from './workspace-utils';
+import { extractFinGPTWorkspaceFilePath, resolveFinGPTWorkspaceHref } from './fingpt-ticker-links';
 import { FinGPTInteractiveChart, parseInteractiveChartSpec } from './FinGPTInteractiveChart';
+import { FinGPTSpreadsheetViewer } from './FinGPTSpreadsheetViewer';
 import type {
   AiNoteGroup,
   AiNoteItem,
@@ -222,16 +223,120 @@ function parseInlineCsvPreview(text: string, file: WorkspaceFileItem, maxRows = 
     path: file.path,
     name: file.name,
     kind: 'table',
+    tableFormat: /\.tsv$/i.test(file.name) ? 'tsv' : 'csv',
     mimeType: file.mimeType || 'text/csv',
     sizeBytes: file.sizeBytes,
     previewUrl: file.previewUrl || '',
     downloadUrl: file.downloadUrl || file.previewUrl || '',
     columns,
+    headers: columns,
     rows: dataRows.slice(0, maxRows),
     totalRows: dataRows.length,
+    totalCols: columns.length,
     truncated: dataRows.length > maxRows,
+    rawText: src.slice(0, 128 * 1024),
+    rawTruncated: src.length > 128 * 1024,
     sheetNames: [],
     activeSheet: '',
+  };
+}
+
+interface FileTreeDirNode {
+  type: 'dir';
+  path: string;
+  name: string;
+  children: FileTreeNode[];
+  fileCount: number;
+}
+
+interface FileTreeLeafNode {
+  type: 'file';
+  path: string;
+  name: string;
+  file: WorkspaceFileItem;
+}
+
+type FileTreeNode = FileTreeDirNode | FileTreeLeafNode;
+
+function buildWorkspaceFileTree(files: WorkspaceFileItem[]): {
+  nodes: FileTreeNode[];
+  dirPaths: string[];
+} {
+  const rootChildren = new Map<string, FileTreeDirNode | FileTreeLeafNode>();
+  const allDirs: string[] = [];
+
+  function ensureDir(map: Map<string, FileTreeNode>, seg: string, fullPath: string): FileTreeDirNode {
+    const existing = map.get(`d:${seg}`);
+    if (existing && existing.type === 'dir') return existing;
+    const node: FileTreeDirNode = {
+      type: 'dir',
+      path: fullPath,
+      name: seg,
+      children: [],
+      fileCount: 0,
+    };
+    map.set(`d:${seg}`, node);
+    allDirs.push(fullPath);
+    return node;
+  }
+
+  const dirChildMaps = new WeakMap<FileTreeDirNode, Map<string, FileTreeNode>>();
+
+  for (const file of files) {
+    const cleanPath = String(file.path || file.name || '').replace(/^\/+/, '').replace(/^\.\//, '');
+    const parts = cleanPath.split('/').filter(Boolean);
+    if (parts.length <= 1) {
+      rootChildren.set(`f:${cleanPath}`, {
+        type: 'file',
+        path: file.path,
+        name: file.name || cleanPath,
+        file,
+      });
+      continue;
+    }
+    let curMap = rootChildren;
+    let curPrefix = '';
+    for (let idx = 0; idx < parts.length - 1; idx += 1) {
+      const seg = parts[idx];
+      curPrefix = curPrefix ? `${curPrefix}/${seg}` : seg;
+      const dir = ensureDir(curMap, seg, curPrefix);
+      dir.fileCount += 1;
+      let nextMap = dirChildMaps.get(dir);
+      if (!nextMap) {
+        nextMap = new Map<string, FileTreeNode>();
+        dirChildMaps.set(dir, nextMap);
+      }
+      curMap = nextMap;
+    }
+    const leafName = parts[parts.length - 1];
+    curMap.set(`f:${file.path}`, {
+      type: 'file',
+      path: file.path,
+      name: leafName,
+      file,
+    });
+  }
+
+  function finalize(map: Map<string, FileTreeNode>): FileTreeNode[] {
+    const dirs: FileTreeDirNode[] = [];
+    const leaves: FileTreeLeafNode[] = [];
+    for (const node of map.values()) {
+      if (node.type === 'dir') {
+        const childMap = dirChildMaps.get(node);
+        node.children = childMap ? finalize(childMap) : [];
+        dirs.push(node);
+      } else {
+        leaves.push(node);
+      }
+    }
+    dirs.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+    leaves.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+    return [...dirs, ...leaves];
+  }
+
+  return {
+    nodes: finalize(rootChildren),
+    dirPaths: allDirs,
   };
 }
 
@@ -279,6 +384,7 @@ export interface FinGPTResearchPanelProps {
   legacyIssues?: string[];
   m2?: FinGPTM2Api;
   m3?: FinGPTM3Api;
+  requestedFile?: { file: WorkspaceFileItem; nonce: number } | null;
   onOpenMaterialModal?: () => void;
   onExcerptToNotes?: (payload: { text: string; sourceLabel?: string; sourceId?: string }) => Promise<void>;
   onOpenSource?: (n: number) => void;
@@ -718,9 +824,11 @@ function WorkspaceFileRowItem({
   busyPath,
   sessionId,
   m2,
+  activeInTabs,
+  treeDepth = 0,
   onToggleInclude,
   onDeleteInput,
-  onDrillIn,
+  onOpenTab,
   onFullscreenPreview,
 }: {
   file: WorkspaceFileItem;
@@ -728,9 +836,11 @@ function WorkspaceFileRowItem({
   busyPath: string;
   sessionId?: string;
   m2?: FinGPTM2Api;
+  activeInTabs?: boolean;
+  treeDepth?: number;
   onToggleInclude?: (file: WorkspaceFileItem, next: boolean) => void;
   onDeleteInput?: (file: WorkspaceFileItem) => void;
-  onDrillIn?: (file: WorkspaceFileItem) => void;
+  onOpenTab?: (file: WorkspaceFileItem) => void;
   onFullscreenPreview: (file: WorkspaceFileItem) => void;
 }) {
   const [inlineOpen, setInlineOpen] = useState(false);
@@ -839,7 +949,14 @@ function WorkspaceFileRowItem({
   }
 
   return (
-    <li className="fg-workspace-file-row" data-workspace-file={file.path} data-included={isInput ? String(file.includedInTurn !== false) : undefined} data-open={inlineOpen || undefined}>
+    <li
+      className={`fg-workspace-file-row${treeDepth > 0 ? ' fg-tree-leaf' : ''}`}
+      style={treeDepth > 0 ? ({ '--fg-tree-depth': treeDepth } as React.CSSProperties) : undefined}
+      data-workspace-file={file.path}
+      data-included={isInput ? String(file.includedInTurn !== false) : undefined}
+      data-open={inlineOpen || undefined}
+      data-tab-active={activeInTabs ? 'true' : undefined}
+    >
       <div className="fg-workspace-file-head">
         {isInput && onToggleInclude && (
           <input
@@ -855,43 +972,42 @@ function WorkspaceFileRowItem({
         <button
           type="button"
           className="fg-file-row-main"
-          data-inline-preview={file.path}
-          data-loading={loadingInline ? 'true' : undefined}
-          aria-expanded={canInline ? inlineOpen : undefined}
-          aria-label={canInline ? (inlineOpen ? `收起 ${file.name}` : `预览 ${file.name}`) : `全屏预览 ${file.name}`}
+          data-open-file-tab={file.path}
+          data-drill-file={file.path}
+          aria-label={`打开 ${file.name}`}
           onClick={() => {
-            if (canInline) void toggleInline();
+            if (onOpenTab) onOpenTab(file);
+            else if (canInline) void toggleInline();
             else onFullscreenPreview(file);
           }}
         >
-          {loadingInline ? (
-            <ShellIcon name="spinner" />
-          ) : (
-            <FileTypeIcon name={file.name} mimeType={file.mimeType} sourceType={file.sourceType} size={15} />
-          )}
+          <FileTypeIcon name={file.name} mimeType={file.mimeType} sourceType={file.sourceType} size={15} />
           <span className="fg-file-row-copy">
             <span className="fg-workspace-file-name" data-tooltip={file.path}>
               {file.title || file.name}
             </span>
             <small className="fg-file-row-meta">
-              <span>{(isInput && file.sourceType ? SOURCE_TYPE_LABELS[file.sourceType] : null) || CATEGORY_LABELS[file.category] || file.category}</span>
+              {isInput && file.sourceType && <span>{SOURCE_TYPE_LABELS[file.sourceType] || CATEGORY_LABELS[file.category] || file.category}</span>}
+              {!isInput && !treeDepth && <span>{CATEGORY_LABELS[file.category] || file.category}</span>}
               {formatFileSize(file.sizeBytes) && <span className="is-num">{formatFileSize(file.sizeBytes)}</span>}
               <AgentAttributionBadge agentLabel={file.agentLabel} harnessId={file.harnessId} collabBranchId={file.collabBranchId} />
             </small>
           </span>
         </button>
         <div className="fg-workspace-file-actions fg-hover-actions">
-          {onDrillIn && (
+          {canInline && (
             <Button
               size="sm"
               variant="ghost"
               className="fg-icon-action"
-              data-drill-file={file.path}
-              aria-label={`右侧沉浸阅读 ${file.name}`}
-              data-tooltip="沉浸阅读"
-              onClick={() => onDrillIn(file)}
+              data-inline-preview={file.path}
+              data-loading={loadingInline ? 'true' : undefined}
+              aria-expanded={inlineOpen}
+              aria-label={inlineOpen ? `收起 ${file.name}` : `预览 ${file.name}`}
+              data-tooltip={inlineOpen ? '收起行内预览' : '快速行内预览'}
+              onClick={() => void toggleInline()}
             >
-              <ShellIcon name="bookOpen" />
+              <ShellIcon name={loadingInline ? 'spinner' : 'eye'} />
             </Button>
           )}
           <Button
@@ -1239,22 +1355,12 @@ export function FinGPTFilePreviewModal({
               )}
 
               {previewData.kind === 'table' && (
-                <div className="fg-preview-table-wrap">
-                  <table className="fg-preview-table">
-                    <thead>
-                      <tr>{(previewData.columns || []).map((col, i) => <th key={i}>{col}</th>)}</tr>
-                    </thead>
-                    <tbody>
-                      {(previewData.rows || []).map((row, rIdx) => (
-                        <tr key={rIdx}>
-                          {row.map((cell, cIdx) => (
-                            <td key={cIdx}>{cell == null ? '' : String(cell)}</td>
-                          ))}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <FinGPTSpreadsheetViewer
+                  preview={previewData}
+                  loadingSheet={previewLoading}
+                  showDownload={false}
+                  onSelectSheet={(sheet) => void loadPreview(file, sheet)}
+                />
               )}
 
               {previewData.kind === 'text' && (
@@ -1330,6 +1436,7 @@ export function FinGPTResearchPanel({
   legacyIssues,
   m2,
   m3,
+  requestedFile,
   onOpenMaterialModal,
   onExcerptToNotes,
   onLog,
@@ -1345,12 +1452,26 @@ export function FinGPTResearchPanel({
   const [busyPath, setBusyPath] = useState('');
   const [fileError, setFileError] = useState('');
 
-  // Right-Panel AlphaEngine Drill-In Reader state (in-place full-height view with `< 返回`)
-  const [drillFile, setDrillFile] = useState<WorkspaceFileItem | null>(null);
-  const [drillData, setDrillData] = useState<FilePreviewResponse | null>(null);
-  const [drillLoading, setDrillLoading] = useState(false);
-  const [drillError, setDrillError] = useState('');
-  const drillReqIdRef = useRef(0);
+  // Right-Panel Multi-File Tab Bar + Drill-In Reader state
+  const [openFileTabs, setOpenFileTabs] = useState<WorkspaceFileItem[]>([]);
+  const [activeFileTabPath, setActiveFileTabPath] = useState<string | null>(null);
+  const [tabPreviews, setTabPreviews] = useState<Record<string, { data: FilePreviewResponse | null; loading: boolean; error: string }>>({});
+  const tabReqIdsRef = useRef<Record<string, number>>({});
+
+  // T3 Code Collapsible File Tree state
+  const [fileTreeQuery, setFileTreeQuery] = useState('');
+  const [collapsedDirs, setCollapsedDirs] = useState<Record<string, boolean>>({});
+  const [refreshedWorkspaceFiles, setRefreshedWorkspaceFiles] = useState<WorkspaceFileItem[] | null>(null);
+  const [refreshingFiles, setRefreshingFiles] = useState(false);
+
+  const drillFile = useMemo(
+    () => (activeFileTabPath ? openFileTabs.find((f) => f.path === activeFileTabPath) || null : null),
+    [activeFileTabPath, openFileTabs],
+  );
+  const activeTabState = activeFileTabPath ? tabPreviews[activeFileTabPath] : undefined;
+  const drillData = activeTabState?.data ?? null;
+  const drillLoading = Boolean(activeTabState?.loading);
+  const drillError = activeTabState?.error ?? '';
 
   // Dual Work Notes editor state (debounced autosave)
   const [noteDraft, setNoteDraft] = useState(userNotes.content);
@@ -1371,18 +1492,26 @@ export function FinGPTResearchPanel({
   useEffect(() => {
     setSelectedActivityTurn('all');
     setCollapsedRounds({});
-    setDrillFile(null);
-    setDrillData(null);
-    setDrillError('');
+    setOpenFileTabs([]);
+    setActiveFileTabPath(null);
+    setTabPreviews({});
+    tabReqIdsRef.current = {};
+    setFileTreeQuery('');
+    setCollapsedDirs({});
+    setRefreshedWorkspaceFiles(null);
     setSourceLimit(BATCH_SIZE);
     setStepLimit(BATCH_SIZE);
     setSourceViewMode('auto');
   }, [sessionId]);
 
   useEffect(() => {
+    setRefreshedWorkspaceFiles(null);
+  }, [workspaceFiles, artifactFiles, inputFiles]);
+
+  useEffect(() => {
     if (focusedSource > 0) {
       setSourceFilter('all');
-      setDrillFile(null);
+      setActiveFileTabPath(null);
       if (focusedSource > sourceLimit) setSourceLimit(focusedSource + 10);
     }
   }, [focusedSource]);
@@ -1419,6 +1548,11 @@ export function FinGPTResearchPanel({
         sizeBytes: file.sizeBytes, previewUrl: url, downloadUrl: dl,
       };
     }
+    if (isTableFile(file.name) && url) {
+      const res = await fetch(url, { credentials: 'same-origin' });
+      if (!res.ok) throw new Error(`读取预览失败（HTTP ${res.status}）`);
+      return parseInlineCsvPreview(await res.text(), file, 200);
+    }
     if (isTextFile(file.name) && url) {
       const res = await fetch(url, { credentials: 'same-origin' });
       if (!res.ok) throw new Error(`读取预览失败（HTTP ${res.status}）`);
@@ -1433,21 +1567,82 @@ export function FinGPTResearchPanel({
     };
   }
 
-  async function openDrillInReader(file: WorkspaceFileItem, sheet = '') {
-    const reqId = ++drillReqIdRef.current;
-    setDrillFile(file);
-    setDrillLoading(true);
-    setDrillError('');
+  async function openDrillInReader(file: WorkspaceFileItem, sheet = '', opts: { forceReload?: boolean } = {}) {
+    setOpenFileTabs((prev) => {
+      const idx = prev.findIndex((t) => t.path === file.path);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...prev[idx], ...file };
+        return next;
+      }
+      return [...prev, file];
+    });
+    setActiveFileTabPath(file.path);
+
+    const existing = tabPreviews[file.path];
+    if (!sheet && !opts.forceReload && existing?.data && !existing.error) {
+      return;
+    }
+
+    const reqId = (tabReqIdsRef.current[file.path] || 0) + 1;
+    tabReqIdsRef.current[file.path] = reqId;
+    setTabPreviews((prev) => ({
+      ...prev,
+      [file.path]: { data: prev[file.path]?.data ?? null, loading: true, error: '' },
+    }));
     try {
       const data = await resolvePreviewForFile(file, sheet);
-      if (reqId !== drillReqIdRef.current) return;
-      setDrillData(data);
+      if (tabReqIdsRef.current[file.path] !== reqId) return;
+      setTabPreviews((prev) => ({
+        ...prev,
+        [file.path]: { data, loading: false, error: '' },
+      }));
     } catch (err) {
-      if (reqId !== drillReqIdRef.current) return;
-      setDrillError(errorText(err));
-      setDrillData(null);
+      if (tabReqIdsRef.current[file.path] !== reqId) return;
+      setTabPreviews((prev) => ({
+        ...prev,
+        [file.path]: { data: null, loading: false, error: errorText(err) },
+      }));
+    }
+  }
+
+  function closeFileTab(path: string) {
+    setOpenFileTabs((prev) => {
+      const idx = prev.findIndex((t) => t.path === path);
+      if (idx < 0) return prev;
+      const next = prev.filter((t) => t.path !== path);
+      if (activeFileTabPath === path) {
+        const fallback = next[Math.min(idx, next.length - 1)] || null;
+        setActiveFileTabPath(fallback ? fallback.path : null);
+      }
+      return next;
+    });
+    setTabPreviews((prev) => {
+      if (!(path in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[path];
+      return copy;
+    });
+  }
+
+  const lastRequestedNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!requestedFile || requestedFile.nonce === lastRequestedNonceRef.current) return;
+    lastRequestedNonceRef.current = requestedFile.nonce;
+    void openDrillInReader(requestedFile.file, '', { forceReload: false });
+  }, [requestedFile]);
+
+  async function handleRefreshFileTree() {
+    if (!m2?.listFiles || !sessionId || refreshingFiles) return;
+    setRefreshingFiles(true);
+    setFileError('');
+    try {
+      const items = await m2.listFiles();
+      if (Array.isArray(items)) setRefreshedWorkspaceFiles(items);
+    } catch (err) {
+      setFileError(errorText(err));
     } finally {
-      if (reqId === drillReqIdRef.current) setDrillLoading(false);
+      setRefreshingFiles(false);
     }
   }
 
@@ -1482,15 +1677,110 @@ export function FinGPTResearchPanel({
     };
   }, [effectiveTodoTree, todoProgress]);
 
+  const sourceWorkspaceFiles = refreshedWorkspaceFiles ?? workspaceFiles;
   const effectiveInputs = useMemo(
-    () => (inputFiles.length ? inputFiles : workspaceFiles.filter((f) => f.category === 'uploads' || f.category === 'references')),
-    [inputFiles, workspaceFiles],
+    () =>
+      refreshedWorkspaceFiles
+        ? refreshedWorkspaceFiles.filter((f) => f.category === 'uploads' || f.category === 'references')
+        : inputFiles.length
+          ? inputFiles
+          : sourceWorkspaceFiles.filter((f) => f.category === 'uploads' || f.category === 'references'),
+    [refreshedWorkspaceFiles, inputFiles, sourceWorkspaceFiles],
   );
   const effectiveArtifacts = useMemo(
-    () => (artifactFiles.length ? artifactFiles : workspaceFiles.filter((f) => f.category === 'artifacts')),
-    [artifactFiles, workspaceFiles],
+    () =>
+      refreshedWorkspaceFiles
+        ? refreshedWorkspaceFiles.filter((f) => f.category !== 'uploads' && f.category !== 'references')
+        : artifactFiles.length
+          ? artifactFiles
+          : sourceWorkspaceFiles.filter((f) => f.category === 'artifacts'),
+    [refreshedWorkspaceFiles, artifactFiles, sourceWorkspaceFiles],
   );
   const allFileCount = effectiveInputs.length + effectiveArtifacts.length + legacyFiles.length;
+
+  const trimmedFileQuery = fileTreeQuery.trim().toLowerCase();
+  const filteredInputs = useMemo(
+    () =>
+      trimmedFileQuery
+        ? effectiveInputs.filter((f) =>
+            `${f.path} ${f.name} ${f.title || ''}`.toLowerCase().includes(trimmedFileQuery),
+          )
+        : effectiveInputs,
+    [effectiveInputs, trimmedFileQuery],
+  );
+  const filteredArtifacts = useMemo(
+    () =>
+      trimmedFileQuery
+        ? effectiveArtifacts.filter((f) =>
+            `${f.path} ${f.name} ${f.title || ''}`.toLowerCase().includes(trimmedFileQuery),
+          )
+        : effectiveArtifacts,
+    [effectiveArtifacts, trimmedFileQuery],
+  );
+  const artifactTree = useMemo(() => buildWorkspaceFileTree(filteredArtifacts), [filteredArtifacts]);
+  const allDirsCollapsed =
+    artifactTree.dirPaths.length > 0 && artifactTree.dirPaths.every((p) => Boolean(collapsedDirs[p]));
+
+  function toggleAllTreeDirs() {
+    if (!artifactTree.dirPaths.length) return;
+    const nextState = !allDirsCollapsed;
+    const nextMap: Record<string, boolean> = {};
+    for (const p of artifactTree.dirPaths) nextMap[p] = nextState;
+    setCollapsedDirs(nextMap);
+  }
+
+  function renderTreeNodes(nodes: FileTreeNode[], depth = 0): React.ReactNode {
+    return nodes.map((node) => {
+      if (node.type === 'dir') {
+        const isCollapsed = !trimmedFileQuery && Boolean(collapsedDirs[node.path]);
+        return (
+          <li
+            key={`dir:${node.path}`}
+            className="fg-tree-dir"
+            data-tree-dir-node={node.path}
+            style={{ '--fg-tree-depth': depth } as React.CSSProperties}
+          >
+            <button
+              type="button"
+              className="fg-tree-dir-row"
+              data-tree-dir={node.path}
+              aria-expanded={!isCollapsed}
+              onClick={() =>
+                setCollapsedDirs((prev) => ({
+                  ...prev,
+                  [node.path]: !prev[node.path],
+                }))
+              }
+            >
+              <ShellIcon name={isCollapsed ? 'chevronRight' : 'chevronDown'} className="ui-icon fg-tree-chevron" />
+              <ShellIcon name="folder" className="ui-icon fg-tree-folder-icon" />
+              <span className="fg-tree-dir-name">{node.name}</span>
+              <span className="fg-tree-dir-count is-num">{node.fileCount}</span>
+            </button>
+            {!isCollapsed && node.children.length > 0 && (
+              <ul className="fg-tree-children" role="group">
+                {renderTreeNodes(node.children, depth + 1)}
+              </ul>
+            )}
+          </li>
+        );
+      }
+      return (
+        <WorkspaceFileRowItem
+          key={node.file.path}
+          file={node.file}
+          isInput={false}
+          busyPath={busyPath}
+          sessionId={sessionId}
+          m2={m2}
+          activeInTabs={activeFileTabPath === node.file.path}
+          treeDepth={depth}
+          onOpenTab={(file) => void openDrillInReader(file)}
+          onFullscreenPreview={(file) => void openFullscreenPreview(file)}
+        />
+      );
+    });
+  }
 
   const mergedAiNotes = useMemo<AiNoteItem[]>(() => {
     if (aiNotes.length) return aiNotes;
@@ -1794,7 +2084,7 @@ export function FinGPTResearchPanel({
               data-panel-tab={tab.id}
               className="fg-m2-tab"
               onClick={() => {
-                setDrillFile(null);
+                setActiveFileTabPath(null);
                 onTabChange(tab.id);
               }}
             >
@@ -1805,6 +2095,61 @@ export function FinGPTResearchPanel({
         })}
       </div>
 
+      {openFileTabs.length > 0 && (activeFileTabPath !== null || activeTab === 'files') && (
+        <div className="fg-file-tabs-bar" data-file-tabs-bar="true" role="tablist" aria-label="已打开文件标签页">
+          <button
+            type="button"
+            role="tab"
+            className="fg-file-tab-tree-btn"
+            data-file-tab="__tree__"
+            aria-selected={activeFileTabPath === null}
+            data-active={activeFileTabPath === null ? 'true' : undefined}
+            onClick={() => {
+              setActiveFileTabPath(null);
+              onTabChange('files');
+            }}
+          >
+            <ShellIcon name="folder" />
+            <span>文件</span>
+          </button>
+          {openFileTabs.map((tab) => {
+            const isTabActive = activeFileTabPath === tab.path;
+            return (
+              <div
+                key={tab.path}
+                className="fg-file-tab"
+                data-file-tab={tab.path}
+                data-active={isTabActive ? 'true' : undefined}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isTabActive}
+                  className="fg-file-tab-btn"
+                  data-tooltip={tab.path}
+                  onClick={() => void openDrillInReader(tab)}
+                >
+                  <FileTypeIcon name={tab.name} mimeType={tab.mimeType} sourceType={tab.sourceType} size={13} />
+                  <span className="fg-file-tab-name">{tab.title || tab.name}</span>
+                </button>
+                <button
+                  type="button"
+                  className="fg-file-tab-close"
+                  data-file-tab-close={tab.path}
+                  aria-label={`关闭 ${tab.name}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    closeFileTab(tab.path);
+                  }}
+                >
+                  <ShellIcon name="close" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {drillFile ? (
         <div className="fg-drill-reader" data-drill-reader="true" data-drill-path={drillFile.path}>
           <div className="fg-drill-bar">
@@ -1812,11 +2157,20 @@ export function FinGPTResearchPanel({
               type="button"
               className="fg-drill-back"
               data-drill-back="true"
-              onClick={() => setDrillFile(null)}
+              onClick={() => setActiveFileTabPath(null)}
             >
               <ShellIcon name="chevronLeft" />
               <FileTypeIcon name={drillFile.name} mimeType={drillFile.mimeType} sourceType={drillFile.sourceType} size={14} />
-              <span className="fg-drill-filename">{drillFile.title || drillFile.name}</span>
+              <span className="fg-drill-breadcrumbs" data-drill-breadcrumbs="true">
+                {drillFile.path.split('/').map((seg, idx, arr) => (
+                  <React.Fragment key={`${seg}-${idx}`}>
+                    {idx > 0 && <span className="fg-drill-crumb-sep" aria-hidden="true">/</span>}
+                    <span className={idx === arr.length - 1 ? 'fg-drill-filename fg-drill-crumb-leaf' : 'fg-drill-crumb-dir'}>
+                      {idx === arr.length - 1 ? (drillFile.title || seg) : seg}
+                    </span>
+                  </React.Fragment>
+                ))}
+              </span>
             </button>
             <div className="fg-drill-actions">
               {(drillData?.downloadUrl || drillFile.downloadUrl || drillFile.previewUrl) && (
@@ -1859,9 +2213,9 @@ export function FinGPTResearchPanel({
             }}
             onScroll={(e) => handlePanelScroll(e.currentTarget)}
           >
-            {drillLoading && <p className="fg-empty" role="status">正在读取 {drillFile.name}…</p>}
+            {drillLoading && !drillData && <p className="fg-empty" role="status">正在读取 {drillFile.name}…</p>}
             {drillError && <p role="alert" className="fg-error">{drillError}</p>}
-            {!drillLoading && drillData && (
+            {drillData && (
               <>
                 {drillData.kind === 'chart' && (drillData.chartSpec || parseInteractiveChartSpec(drillData.text)) && (
                   <FinGPTInteractiveChart
@@ -1876,22 +2230,13 @@ export function FinGPTResearchPanel({
                   </div>
                 )}
                 {drillData.kind === 'table' && (
-                  <div className="fg-preview-table-wrap">
-                    <table className="fg-preview-table">
-                      <thead>
-                        <tr>{(drillData.columns || []).map((col, i) => <th key={i}>{col}</th>)}</tr>
-                      </thead>
-                      <tbody>
-                        {(drillData.rows || []).map((row, rIdx) => (
-                          <tr key={rIdx}>
-                            {row.map((cell, cIdx) => (
-                              <td key={cIdx}>{cell == null ? '' : String(cell)}</td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <FinGPTSpreadsheetViewer
+                    preview={drillData}
+                    loadingSheet={drillLoading}
+                    compact
+                    showDownload={false}
+                    onSelectSheet={(sheet) => void openDrillInReader(drillFile, sheet, { forceReload: true })}
+                  />
                 )}
                 {drillData.kind === 'text' && (
                   /todo\.md$/i.test(drillData.name) && effectiveTodoTree.length > 0 ? (
@@ -1960,6 +2305,33 @@ export function FinGPTResearchPanel({
                         content={drillData.text || ''}
                         resolveHref={(raw) => resolveFinGPTWorkspaceHref(raw, sessionId)}
                         resolveImageSrc={(raw) => resolveFinGPTWorkspaceHref(raw, sessionId)}
+                        renderLink={(link: SafeMarkdownLinkInfo) => {
+                          const allKnown = [...effectiveArtifacts, ...effectiveInputs];
+                          const rel = extractFinGPTWorkspaceFilePath(link.rawHref, allKnown);
+                          if (!rel) return null;
+                          const target = allKnown.find((f) => f.path === rel) || {
+                            path: rel,
+                            name: rel.split('/').pop() || rel,
+                            category: rel.startsWith('uploads/') ? 'uploads' : 'artifacts',
+                            previewUrl: resolveFinGPTWorkspaceHref(rel, sessionId) || '',
+                          };
+                          const safeHref = sanitizeHref(link.resolvedHref || target.previewUrl || resolveFinGPTWorkspaceHref(rel, sessionId)) || '#';
+                          return (
+                            <a
+                              className="fg-inline-file-link"
+                              href={safeHref}
+                              data-workspace-file-link={target.path}
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                void openDrillInReader(target);
+                              }}
+                            >
+                              <FileTypeIcon name={target.name} mimeType={target.mimeType} size={14} />
+                              <span className="fg-inline-file-link-label">{link.label}</span>
+                            </a>
+                          );
+                        }}
                       />
                     </div>
                   ) : (
@@ -2400,10 +2772,60 @@ export function FinGPTResearchPanel({
         >
           {fileError && <p role="alert" className="fg-error">{fileError}</p>}
 
+          <div className="fg-file-tree-toolbar" data-file-tree-toolbar="true">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="fg-icon-action"
+              data-file-tree-refresh="true"
+              pending={refreshingFiles}
+              disabled={!m2?.listFiles || !sessionId}
+              aria-label="刷新文件列表"
+              data-tooltip="刷新文件列表"
+              onClick={() => void handleRefreshFileTree()}
+            >
+              <ShellIcon name="refresh" />
+            </Button>
+            <div className="fg-file-tree-search-wrap">
+              <input
+                type="search"
+                className="fg-file-tree-search"
+                data-file-tree-search="true"
+                placeholder="搜索文件…"
+                aria-label="搜索文件"
+                value={fileTreeQuery}
+                onChange={(e) => setFileTreeQuery(e.target.value)}
+              />
+              {fileTreeQuery && (
+                <button
+                  type="button"
+                  className="fg-file-tree-clear"
+                  aria-label="清空搜索"
+                  onClick={() => setFileTreeQuery('')}
+                >
+                  <ShellIcon name="close" />
+                </button>
+              )}
+            </div>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="fg-icon-action"
+              data-file-tree-toggle-all="true"
+              data-all-collapsed={allDirsCollapsed ? 'true' : 'false'}
+              disabled={artifactTree.dirPaths.length === 0}
+              aria-label={allDirsCollapsed ? '全部展开' : '全部折叠'}
+              data-tooltip={allDirsCollapsed ? '全部展开' : '全部折叠'}
+              onClick={toggleAllTreeDirs}
+            >
+              <ShellIcon name="chevronsUpDown" />
+            </Button>
+          </div>
+
           <div className="fg-panel-block" data-files-group="inputs">
             <div className="fg-panel-block-head">
               <h4>输入资料</h4>
-              <span className="count is-num">{effectiveInputs.length}</span>
+              <span className="count is-num">{filteredInputs.length}</span>
               {onOpenMaterialModal && (
                 <Button size="sm" variant="ghost" onClick={onOpenMaterialModal}>
                   <ShellIcon name="plus" />
@@ -2411,11 +2833,15 @@ export function FinGPTResearchPanel({
                 </Button>
               )}
             </div>
-            {effectiveInputs.length === 0 ? (
-              <p className="fg-empty-inline">暂未添加输入材料，可上传本地文件或引用知识库 / 报告库</p>
+            {filteredInputs.length === 0 ? (
+              <p className="fg-empty-inline">
+                {trimmedFileQuery
+                  ? '输入资料中无匹配文件'
+                  : '暂未添加输入材料，可上传本地文件或引用知识库 / 报告库'}
+              </p>
             ) : (
               <ul className="fg-file-list">
-                {effectiveInputs.map((f) => (
+                {filteredInputs.map((f) => (
                   <WorkspaceFileRowItem
                     key={f.path}
                     file={f}
@@ -2423,9 +2849,10 @@ export function FinGPTResearchPanel({
                     busyPath={busyPath}
                     sessionId={sessionId}
                     m2={m2}
+                    activeInTabs={activeFileTabPath === f.path}
                     onToggleInclude={m2 ? handleToggleInput : undefined}
                     onDeleteInput={m2 ? handleDeleteInput : undefined}
-                    onDrillIn={(file) => void openDrillInReader(file)}
+                    onOpenTab={(file) => void openDrillInReader(file)}
                     onFullscreenPreview={(file) => void openFullscreenPreview(file)}
                   />
                 ))}
@@ -2436,42 +2863,39 @@ export function FinGPTResearchPanel({
           <section className="fg-workspace-files" aria-label="会话工作区文件" data-files-group="artifacts">
             <div className="fg-panel-block-head">
               <h4>工作区产出</h4>
-              <span className="count is-num">{effectiveArtifacts.length + legacyFiles.length}</span>
+              <span className="count is-num">{filteredArtifacts.length + legacyFiles.length}</span>
             </div>
-            {effectiveArtifacts.length === 0 && legacyFiles.length === 0 ? (
-              <p className="fg-empty-inline">{running ? '等待模型生成文件产出…' : '本轮暂无代码、图表或报告产出'}</p>
+            {filteredArtifacts.length === 0 && legacyFiles.length === 0 ? (
+              <p className="fg-empty-inline">
+                {trimmedFileQuery
+                  ? `未找到匹配「${fileTreeQuery.trim()}」的工作区文件`
+                  : running
+                    ? '等待模型生成文件产出…'
+                    : '本轮暂无代码、图表或报告产出'}
+              </p>
             ) : (
-              <ul>
-                {effectiveArtifacts.map((f) => (
-                  <WorkspaceFileRowItem
-                    key={f.path}
-                    file={f}
-                    isInput={false}
-                    busyPath={busyPath}
-                    sessionId={sessionId}
-                    m2={m2}
-                    onDrillIn={(file) => void openDrillInReader(file)}
-                    onFullscreenPreview={(file) => void openFullscreenPreview(file)}
-                  />
-                ))}
-                {legacyFiles.map((lf) => (
-                  <li key={lf.url} className="fg-workspace-file-row">
-                    <div className="fg-workspace-file-head">
-                      <FileTypeIcon name={lf.name} size={15} />
-                      <span className="fg-workspace-file-name">{lf.name}</span>
-                      <a
-                        className="rwb-button"
-                        data-variant="ghost"
-                        data-size="sm"
-                        href={sanitizeHref(lf.url)}
-                        download={lf.name}
-                        aria-label={`下载 ${lf.name}`}
-                      >
-                        <ShellIcon name="download" />
-                      </a>
-                    </div>
-                  </li>
-                ))}
+              <ul className="fg-file-tree" data-file-tree="true" role="tree" aria-label="工作区目录树">
+                {renderTreeNodes(artifactTree.nodes, 0)}
+                {legacyFiles
+                  .filter((lf) => !trimmedFileQuery || lf.name.toLowerCase().includes(trimmedFileQuery))
+                  .map((lf) => (
+                    <li key={lf.url} className="fg-workspace-file-row">
+                      <div className="fg-workspace-file-head">
+                        <FileTypeIcon name={lf.name} size={15} />
+                        <span className="fg-workspace-file-name">{lf.name}</span>
+                        <a
+                          className="rwb-button"
+                          data-variant="ghost"
+                          data-size="sm"
+                          href={sanitizeHref(lf.url)}
+                          download={lf.name}
+                          aria-label={`下载 ${lf.name}`}
+                        >
+                          <ShellIcon name="download" />
+                        </a>
+                      </div>
+                    </li>
+                  ))}
               </ul>
             )}
           </section>
@@ -2854,22 +3278,12 @@ export function FinGPTResearchPanel({
                 )}
 
                 {previewData.kind === 'table' && (
-                  <div className="fg-preview-table-wrap">
-                    <table className="fg-preview-table">
-                      <thead>
-                        <tr>{(previewData.columns || []).map((col, i) => <th key={i}>{col}</th>)}</tr>
-                      </thead>
-                      <tbody>
-                        {(previewData.rows || []).map((row, rIdx) => (
-                          <tr key={rIdx}>
-                            {row.map((cell, cIdx) => (
-                              <td key={cIdx}>{cell == null ? '' : String(cell)}</td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <FinGPTSpreadsheetViewer
+                    preview={previewData}
+                    loadingSheet={previewLoading}
+                    showDownload={false}
+                    onSelectSheet={(sheet) => void openFullscreenPreview(previewTarget, sheet)}
+                  />
                 )}
 
                 {previewData.kind === 'text' && (

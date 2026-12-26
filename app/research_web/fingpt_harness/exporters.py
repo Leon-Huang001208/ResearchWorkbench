@@ -518,6 +518,7 @@ def _load_chart_spec_file(
             spec,
             width=CHART_DEFAULT_WIDTH,
             height=CHART_DEFAULT_HEIGHT,
+            view_id=spec.get("default_view"),
         )
     except (ChartSpecError, OSError, ValueError) as exc:
         log.warning(

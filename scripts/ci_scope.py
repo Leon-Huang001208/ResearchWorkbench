@@ -583,6 +583,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_fingpt_v2_m3_cross_review.py",
             "test_fingpt_v3_m2_deep_research_and_mentions.py",
             "test_fingpt_v3_m3_dsh_reasoning.py",
+            "test_fingpt_v3_m4_previews_and_charts_v2.py",
             "test_harness_registry.py",
             "test_fingpt_terminal.py",
             "test_session_search.py",

@@ -76,9 +76,66 @@ export function parseInboundFinGPTParams(hash: string): { symbol: string; prompt
   return { symbol, prompt };
 }
 
+const WORKSPACE_ROOT_PREFIX_RE = /^(?:artifacts|uploads|references|inputs|outputs|notes|raw|review|collab)\//;
+const WORKSPACE_FILE_EXT_RE = /\.(?:md|markdown|csv|tsv|xlsx|xls|xlsm|py|json|chart\.json|png|jpe?g|svg|webp|pdf|txt|docx|pptx|yaml|yml|sql)$/i;
+const SESSION_FILE_API_RE = /^\/api\/research\/fingpt-harness\/sessions\/[^/]+\/files\/(.+?)(?:[?#].*)?$/;
+
+/**
+ * Extract a safe normalized workspace relative path from a Markdown link target if it points
+ * to a session workspace file (`artifacts/...`, `inputs/...`, `outputs/...`, known file extensions,
+ * session `/files/...` URL, or a known file in `workspaceFiles`). Returns `undefined` for external
+ * links, anchors, dangerous schemes, or traversal paths.
+ */
+export function extractFinGPTWorkspaceFilePath(
+  rawHref?: string | null,
+  knownPaths?: ReadonlyArray<{ path: string; name?: string }>,
+): string | undefined {
+  if (typeof rawHref !== 'string') return undefined;
+  const trimmed = rawHref.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return undefined;
+  if (trimmed.startsWith('#')) return undefined;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return undefined;
+  if (trimmed.startsWith('//') || trimmed.includes('\\')) return undefined;
+
+  let candidate = '';
+  if (trimmed.startsWith('/')) {
+    const apiMatch = SESSION_FILE_API_RE.exec(trimmed);
+    if (!apiMatch) return undefined;
+    try {
+      candidate = apiMatch[1]
+        .split('/')
+        .map((seg) => decodeURIComponent(seg))
+        .join('/');
+    } catch {
+      return undefined;
+    }
+  } else {
+    candidate = trimmed.split(/[?#]/)[0].replace(/^\.\//, '');
+  }
+
+  const segments = candidate.split('/').filter((seg) => seg.length > 0);
+  if (!segments.length || segments.some((seg) => seg === '.' || seg === '..')) {
+    return undefined;
+  }
+  const normalized = segments.join('/');
+
+  if (knownPaths && knownPaths.length) {
+    const exact = knownPaths.find((f) => f.path === normalized);
+    if (exact) return exact.path;
+    const byName = knownPaths.find((f) => f.name === normalized || f.path.endsWith(`/${normalized}`));
+    if (byName) return byName.path;
+  }
+
+  if (WORKSPACE_ROOT_PREFIX_RE.test(normalized) || WORKSPACE_FILE_EXT_RE.test(normalized)) {
+    return normalized;
+  }
+  return undefined;
+}
+
 /**
  * Safely resolve FinGPT session-workspace relative file/image paths
- * (`artifacts/...`, `uploads/...`, `references/...`) to authenticated harness file URLs.
+ * (`artifacts/...`, `uploads/...`, `references/...`, `inputs/...`, `outputs/...`, etc.)
+ * to authenticated harness file URLs.
  * Rejects path traversal (`..`), backslashes, control chars, and non-workspace relative paths.
  */
 export function resolveFinGPTWorkspaceHref(
@@ -92,7 +149,7 @@ export function resolveFinGPTWorkspaceHref(
     return trimmed;
   }
   const normalized = trimmed.replace(/^\.\//, '');
-  if (!sessionId || !/^(?:artifacts|uploads|references)\//.test(normalized)) {
+  if (!sessionId || !WORKSPACE_ROOT_PREFIX_RE.test(normalized)) {
     return undefined;
   }
   if (normalized.includes('\\')) return undefined;

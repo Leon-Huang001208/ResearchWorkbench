@@ -100,12 +100,45 @@ export interface ChartDataPointObject {
 
 export type ChartDataPoint = number | null | ChartDataPointObject | [number | string, number | null];
 
+export interface ChartReferenceLineSpec {
+  value: number;
+  label?: string;
+  axis?: 'left' | 'right';
+  style?: 'dashed' | 'solid';
+}
+
 export interface ChartSeriesSpec {
   name: string;
   data: ChartDataPoint[];
   axis?: 'left' | 'right';
   unit?: string;
   type?: 'line' | 'bar' | 'area' | 'scatter';
+  badge?: string;
+  data_labels?: boolean | Array<string | number | null>;
+}
+
+export interface ChartViewSpec {
+  id: string;
+  label: string;
+  type?: 'line' | 'bar' | 'dual_axis' | 'area' | 'scatter';
+  subtitle?: string;
+  footnote?: string;
+  source_note?: string;
+  show_data_labels?: boolean;
+  x_axis?: {
+    label?: string;
+    categories?: Array<string | number>;
+  };
+  y_axis?: {
+    label?: string;
+    unit?: string;
+  };
+  y_axis_right?: {
+    label?: string;
+    unit?: string;
+  };
+  series: ChartSeriesSpec[];
+  reference_lines?: ChartReferenceLineSpec[];
 }
 
 export interface InteractiveChartSpec {
@@ -126,6 +159,11 @@ export interface InteractiveChartSpec {
     unit?: string;
   };
   series: ChartSeriesSpec[];
+  reference_lines?: ChartReferenceLineSpec[];
+  show_data_labels?: boolean;
+  views?: ChartViewSpec[];
+  default_view?: string;
+  footnote?: string;
   source_note?: string;
 }
 
@@ -488,6 +526,37 @@ export interface LibraryReportItem {
   available: boolean;
 }
 
+export interface SpreadsheetGridCell {
+  v: string;
+  bold?: boolean;
+  italic?: boolean;
+  fg?: string;
+  bg?: string;
+  align?: 'left' | 'center' | 'right';
+  numFmt?: string;
+  isNum?: boolean;
+}
+
+export interface SpreadsheetMergedCell {
+  r: number;
+  c: number;
+  rowSpan: number;
+  colSpan: number;
+}
+
+export interface SpreadsheetGrid {
+  rowCount: number;
+  colCount: number;
+  totalRows: number;
+  totalCols: number;
+  truncatedRows: boolean;
+  truncatedCols: boolean;
+  columnWidths: number[];
+  rowHeights: Array<number | null>;
+  mergedCells: SpreadsheetMergedCell[];
+  rows: SpreadsheetGridCell[][];
+}
+
 export interface FilePreviewResponse {
   path: string;
   name: string;
@@ -501,8 +570,16 @@ export interface FilePreviewResponse {
   columns?: string[];
   rows?: unknown[][];
   totalRows?: number;
+  totalCols?: number;
+  truncatedCols?: boolean;
+  tableFormat?: 'xlsx' | 'csv' | 'tsv' | string;
   sheetNames?: string[];
+  sheetCount?: number;
   activeSheet?: string;
+  headers?: string[];
+  rawText?: string;
+  rawTruncated?: boolean;
+  grid?: SpreadsheetGrid | null;
   chartSpec?: InteractiveChartSpec | null;
 }
 
@@ -541,7 +618,8 @@ export interface FinGPTM2Api {
   searchKnowledge: (query?: string, limit?: number) => Promise<LibraryKnowledgeItem[]>;
   searchReports: (query?: string, limit?: number) => Promise<LibraryReportItem[]>;
   addReference: (payload: { sourceType: 'knowledge' | 'report'; sourceId: string; version?: string; title?: string }) => Promise<{ item: WorkspaceFileItem | null; inputFiles: WorkspaceFileItem[] }>;
-  previewFile: (relPath: string, opts?: { sheet?: string; maxRows?: number; signal?: AbortSignal }) => Promise<FilePreviewResponse>;
+  previewFile: (relPath: string, opts?: { sheet?: string; maxRows?: number; maxCols?: number; signal?: AbortSignal }) => Promise<FilePreviewResponse>;
+  listFiles?: () => Promise<WorkspaceFileItem[]>;
   getNotes: () => Promise<{ userNotes: UserNotesState; aiNotes: AiNoteItem[] }>;
   saveNotes: (payload: { content?: string; injectToContext?: boolean }) => Promise<{ userNotes: UserNotesState; aiNotes: AiNoteItem[] }>;
   excerptToNotes: (payload: { text: string; sourceLabel?: string; sourceId?: string }) => Promise<{ userNotes: UserNotesState; aiNotes: AiNoteItem[] }>;

@@ -1131,7 +1131,6 @@ OpenBB 首类 SDK 来源复用既有 DataHub 子进程边界：`providers_openbb
 > **2026-12-03（GJ-Research P1–P4）：新增 `finboard`、`llm_wiki`、`model_updater`、`research_skills`、`framework_evolution`、`quant_audit` 并登记于 `architecture-map.json`。**
 > **2026-12-07：登记 `test_mcp_skills_and_telemetry.py`、`test_watchlist_delete.py` 至分片与 `ci_scope.py`，补齐 `api_parameter_docs.py` 的 `path:asset`。**
 - 2026-12-25（R34）：登记 `test_datahub_correction_{evidence,registry}.py`、`test_weknora_report_citations.py`（353→356）。
-- 2026-12-25（FinGPT V3-M2）：新增 `mentions.py`、`FinGPTRichComposer.tsx`、`FileTypeIcon.tsx` 及 `test_fingpt_v3_m2_deep_research_and_mentions.py`（357→358）。
-- 2026-12-25（FinGPT V3-M3）：DSH 思考档位、极简概览与平滑回底；`test_fingpt_v3_m3_dsh_reasoning.py` 入分片（360→361）。
+- 2026-12-25（FinGPT V3-M2..M4）：深度研究两级树/`mentions.py`/`FinGPTRichComposer`/`FileTypeIcon`、DSH 思考档位/极简概览/平滑淡出、`.chart.json` v2/`spreadsheet_preview.py`/`FinGPTSpreadsheetViewer`/多文件 Tab 文件树；`test_fingpt_v3_m{2,3,4}_*.py` 入分片（364）。
 - 2026-12-26（P3-2 Governance）：登记 `test_p3_dict_semantic_quality.py` 至分片、权重与 `ci_scope.py`（361→362）。
 <!-- sync-note 2026-12-25-r34-delivery: 整合 R34 交付封存与更正窗口，回归并入既有分片并更新 ci_scope。 -->

@@ -24,11 +24,11 @@ import {
   type ComposerSegment,
   type FinGPTRichComposerHandle,
 } from './FinGPTRichComposer';
-import { linkifyTickersInMarkdown, parseInboundFinGPTParams, resolveFinGPTWorkspaceHref } from './fingpt-ticker-links';
+import { extractFinGPTWorkspaceFilePath, linkifyTickersInMarkdown, parseInboundFinGPTParams, resolveFinGPTWorkspaceHref } from './fingpt-ticker-links';
 import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from './icons';
 import { wordDocument } from './FinGPTWord';
 import { exportImage, exportName, printReport, reportTitle, type ResearchExport } from './FinGPTExport';
-import { SafeMarkdown, sanitizeHref, type SafeMarkdownFigureInfo } from './workspace-utils';
+import { SafeMarkdown, sanitizeHref, type SafeMarkdownFigureInfo, type SafeMarkdownLinkInfo } from './workspace-utils';
 import type { FinGPTWorkspaceProps } from './workspace-types';
 import type {
   AiNoteGroup,
@@ -1417,6 +1417,7 @@ function Markdown({
   workspaceFiles,
   m2,
   onOpenAuditFile,
+  onOpenWorkspaceFile,
 }: {
   text:string;
   sources:Source[];
@@ -1425,6 +1426,7 @@ function Markdown({
   workspaceFiles?:WorkspaceFile[];
   m2?:FinGPTM2Api;
   onOpenAuditFile?:(file:WorkspaceFile)=>void;
+  onOpenWorkspaceFile?:(file:WorkspaceFile)=>void;
 }) {
   const withCitations = text.replace(new RegExp(citationPattern.source+String.raw`(?!\()`, 'g'),(token:string,id:string)=>{
     const index = sources.findIndex((s,i)=>s.id===id || 'S'+sourceNumber(s,i)===id || (s.datasetId && 'dataset:'+s.datasetId===id));
@@ -1460,6 +1462,31 @@ function Markdown({
       />
     );
   };
+
+  const renderLink = onOpenWorkspaceFile
+    ? (link: SafeMarkdownLinkInfo) => {
+        const relPath = extractFinGPTWorkspaceFilePath(link.rawHref, allFiles);
+        if (!relPath) return null;
+        const matched = buildWorkspaceFileLookup(relPath, link.resolvedHref, allFiles, sessionId);
+        const safeHref = sanitizeHref(link.resolvedHref || matched.previewUrl || resolveWorkspace(matched.path)) || '#';
+        return (
+          <a
+            className="fg-inline-file-link"
+            href={safeHref}
+            data-workspace-file-link={matched.path}
+            data-tooltip={matched.path}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onOpenWorkspaceFile(matched);
+            }}
+          >
+            <FileTypeIcon name={matched.name} mimeType={matched.mimeType} sourceType={matched.sourceType} size={14} />
+            <span className="fg-inline-file-link-label">{link.label}</span>
+          </a>
+        );
+      }
+    : undefined;
 
   const renderFigureFooter = onOpenAuditFile
     ? (fig: SafeMarkdownFigureInfo) => {
@@ -1512,7 +1539,7 @@ function Markdown({
   return <div className="fg-body" onClick={event=>{
     const href=(event.target as HTMLElement).closest('a')?.getAttribute('href');
     if(href?.startsWith('#fg-source-')) {event.preventDefault(); open(Number(href.slice(11)));}
-  }}><SafeMarkdown content={content} resolveHref={resolveWorkspace} resolveImageSrc={resolveWorkspace} onFigureClick={handleFigureClick} renderFigureFooter={renderFigureFooter} renderCustomFigure={renderCustomFigure}/></div>;
+  }}><SafeMarkdown content={content} resolveHref={resolveWorkspace} resolveImageSrc={resolveWorkspace} onFigureClick={handleFigureClick} renderFigureFooter={renderFigureFooter} renderCustomFigure={renderCustomFigure} renderLink={renderLink}/></div>;
 }
 
 function NoteFile({name,body,refs,open}:{name:string;body:string;refs:Source[];open:(n:number)=>void}){
@@ -1600,6 +1627,7 @@ export function FinGPTTerminal(p:FormProps) {
   const [materialModalOpen,setMaterialModalOpen]=useState(false);
   const [composerDragging,setComposerDragging]=useState(false);
   const [auditPreviewFile,setAuditPreviewFile]=useState<WorkspaceFile | null>(null);
+  const [requestedPanelFile,setRequestedPanelFile]=useState<{file:WorkspaceFile;nonce:number} | null>(null);
   const [steering,setSteering]=useState(false);
   const [resuming,setResuming]=useState(false);
   const [resumeSwitchOpen,setResumeSwitchOpen]=useState(false);
@@ -1635,7 +1663,7 @@ export function FinGPTTerminal(p:FormProps) {
   m2ApiRef.current=t.m2;
   const propDeepResearch=p.researchDepth==='agent' || p.researchDepth==='deep';
   const deepResearch=deepResearchOverride!==null ? deepResearchOverride : propDeepResearch;
-  useEffect(()=>{setDeepResearchOverride(null);},[p.researchDepth,p.sessionId]);
+  useEffect(()=>{setDeepResearchOverride(null);setRequestedPanelFile(null);},[p.researchDepth,p.sessionId]);
   const toggleDeepResearch=(next?:boolean)=>{
     const target=typeof next==='boolean' ? next : !deepResearch;
     setLocal(false);
@@ -1967,7 +1995,7 @@ export function FinGPTTerminal(p:FormProps) {
   const artifactFiles=record?[]:(t.artifactFiles || []);
   const allAuditFiles=[...artifactFiles, ...inputFiles, ...workspaceFiles];
   const activeInputs=inputFiles.filter(f=>f.includedInTurn!==false);
-  const hasM2Artifacts=Boolean(refs.length || notes.length || workspaceFiles.length || inputFiles.length || artifactFiles.length || (t.aiNotes?.length) || (t.todoProgress?.items?.length) || (t.aiNoteGroups?.length) || (t.userNotes?.content?.trim()) || (currentRound?.plan?.length) || t.plan.length || grouped || record);
+  const hasM2Artifacts=Boolean(requestedPanelFile || refs.length || notes.length || workspaceFiles.length || inputFiles.length || artifactFiles.length || (t.aiNotes?.length) || (t.todoProgress?.items?.length) || (t.aiNoteGroups?.length) || (t.userNotes?.content?.trim()) || (currentRound?.plan?.length) || t.plan.length || grouped || record);
   const deskOpen=!sharedDesk && !home && !hideDesk && !narrow && (m2Enabled ? hasM2Artifacts : !!(refs.length || notes.length || workspaceFiles.length || grouped || record));
   const running=record ? false : t.running || !!pending;
   const currentQuestion=record?.question || pending || t.messages.find(m=>m.role==='user' && m.turn && m.turn.id===pinned)?.text || t.messages.filter(m=>m.role==='user').at(-1)?.text || p.sessionTitle || '研究';
@@ -2008,6 +2036,10 @@ export function FinGPTTerminal(p:FormProps) {
     else if(target==='activity')setM2Tab('activity');
     if(sharedDesk)t.openReferences?.();
     else if(narrow)setPanel('detail');
+  };
+  const openWorkspaceFileInPanel=(file:WorkspaceFile)=>{
+    showSidebar('files');
+    setRequestedPanelFile({file,nonce:Date.now()+Math.random()});
   };
   async function handleExcerptToNotes(payload:{text:string;sourceLabel?:string;sourceId?:string}) {
     if(!t.m2 || !p.sessionId)return;
@@ -3363,6 +3395,7 @@ export function FinGPTTerminal(p:FormProps) {
       legacyIssues={!record ? t.issues : undefined}
       m2={t.m2}
       m3={t.m3}
+      requestedFile={requestedPanelFile}
       onOpenMaterialModal={()=>setMaterialModalOpen(true)}
       onExcerptToNotes={t.m2 && p.sessionId ? handleExcerptToNotes : undefined}
       onOpenSource={(n)=>source(n,pinned)}
@@ -3457,7 +3490,7 @@ export function FinGPTTerminal(p:FormProps) {
     const report:ResearchExport={markdown:text,question,sources:round?.sources||refs,
       model:record?'本地检索':t.model};
     const display=!streaming && (!round || round.status==='completed') ? splitSources(text,report.sources,hasWorkspaceFiles).text : text;
-    const body=<Markdown text={display} sources={report.sources} sessionId={p.sessionId} workspaceFiles={allAuditFiles} m2={t.m2} onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} open={n=>source(n,round?.id)}/>;
+    const body=<Markdown text={display} sources={report.sources} sessionId={p.sessionId} workspaceFiles={allAuditFiles} m2={t.m2} onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} onOpenWorkspaceFile={m2Enabled ? openWorkspaceFileInPanel : undefined} open={n=>source(n,round?.id)}/>;
     if(!(round?.mode?round.mode==='agent':agent))return body;
     // Never prematurely wrap streaming mid-run text inside a `最终报告 · 撰写中` box when no real report heading/structure exists yet
     if(streaming && m2Enabled && !/^#{1,3}\s+/m.test(text) && text.trim().length<260)return body;
@@ -3594,6 +3627,7 @@ export function FinGPTTerminal(p:FormProps) {
                     workspaceFiles={allAuditFiles}
                     m2={t.m2}
                     onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined}
+                    onOpenWorkspaceFile={m2Enabled ? openWorkspaceFileInPanel : undefined}
                     open={n=>source(n,m.turn?.id)}
                   />
                 ) : (
@@ -3929,7 +3963,7 @@ export function FinGPTTerminal(p:FormProps) {
         <div className="fg-row fg-reader-actions"><Button size="sm" variant="ghost" onClick={()=>openExport(full.report)}>
           <ShellIcon name="download"/>导出
         </Button></div>
-        <Markdown text={full.report.markdown} sources={full.report.sources} sessionId={p.sessionId} workspaceFiles={allAuditFiles} m2={t.m2} onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} open={n=>{setFull(undefined);source(n,full.roundId);}}/>
+        <Markdown text={full.report.markdown} sources={full.report.sources} sessionId={p.sessionId} workspaceFiles={allAuditFiles} m2={t.m2} onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} onOpenWorkspaceFile={m2Enabled ? (file)=>{setFull(undefined);openWorkspaceFileInPanel(file);} : undefined} open={n=>{setFull(undefined);source(n,full.roundId);}}/>
       </>}
     </GlassModal>
     {m2Enabled && t.m3 && p.sessionId ? (
