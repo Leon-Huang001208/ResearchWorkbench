@@ -3173,7 +3173,6 @@ export function FinGPTTerminal(p:FormProps) {
               data-tooltip="深度研究已开启（两级树状 todo.md 协议），点击关闭"
               onClick={()=>toggleDeepResearch(false)}
             >
-              <ShellIcon name="spark"/>
               <span>深度研究</span>
               <ShellIcon name="close"/>
             </Button>
