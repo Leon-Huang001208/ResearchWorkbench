@@ -184,7 +184,7 @@ _INLINE_TOKEN_LIMITS: dict[str, int] = {
     "label": 240,
     "symbol": 64,
     "market": 32,
-    "asset_type": 24,
+    "asset_type": 32,
     "path": 500,
     "ext": 32,
     "source_type": 32,

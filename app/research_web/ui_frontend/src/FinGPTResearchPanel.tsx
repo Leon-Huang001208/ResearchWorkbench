@@ -2652,6 +2652,9 @@ export function FinGPTResearchPanel({
   const [sourceTableSort, setSourceTableSort] = useState<{ col: string; dir: 'asc' | 'desc' } | null>(null);
   const [copiedCellText, setCopiedCellText] = useState('');
   const copiedCellTimerRef = useRef<number | null>(null);
+  const drillCopyTimerRef = useRef<number | null>(null);
+  const activityCopyTimerRef = useRef<number | null>(null);
+  const sourceReqIdRef = useRef(0);
   const [gapsOpen, setGapsOpen] = useState(false);
   const [sourceExcerpting, setSourceExcerpting] = useState(false);
   const [sourceViewMode, setSourceViewMode] = useState<'auto' | 'grouped' | 'list'>('auto');
@@ -2719,8 +2722,10 @@ export function FinGPTResearchPanel({
     setFileTreeQuery('');
     setCollapsedDirs({});
     setRefreshedWorkspaceFiles(null);
+    sourceReqIdRef.current += 1;
     setSelectedSourceDetail(null);
     setSelectedSourceRows(null);
+    setSelectedSourceLoading(false);
     setSelectedSourceError('');
     setGapsOpen(false);
     setSourceLimit(BATCH_SIZE);
@@ -2733,6 +2738,7 @@ export function FinGPTResearchPanel({
   }, [workspaceFiles, artifactFiles, inputFiles]);
 
   const openSourceDetailView = async (item: ResearchSource, n: number) => {
+    const reqId = ++sourceReqIdRef.current;
     setSelectedSourceDetail({ item, n });
     setSelectedSourceRows(null);
     setSelectedSourceError('');
@@ -2752,12 +2758,16 @@ export function FinGPTResearchPanel({
     setSelectedSourceLoading(true);
     try {
       const result = await queryRows!(item.datasetId!, historyId, item.row_offset);
+      if (sourceReqIdRef.current !== reqId) return;
       setSelectedSourceRows(result || []);
     } catch (e) {
+      if (sourceReqIdRef.current !== reqId) return;
       setSelectedSourceError(errorText(e));
       onLog?.('source_unavailable');
     } finally {
-      setSelectedSourceLoading(false);
+      if (sourceReqIdRef.current === reqId) {
+        setSelectedSourceLoading(false);
+      }
     }
   };
 
@@ -2767,8 +2777,15 @@ export function FinGPTResearchPanel({
   }, [selectedSourceDetail?.item?.id, selectedSourceDetail?.item?.datasetId]);
 
   useEffect(() => () => {
+    sourceReqIdRef.current += 1;
     if (copiedCellTimerRef.current !== null) {
       globalThis.clearTimeout(copiedCellTimerRef.current);
+    }
+    if (drillCopyTimerRef.current !== null) {
+      globalThis.clearTimeout(drillCopyTimerRef.current);
+    }
+    if (activityCopyTimerRef.current !== null) {
+      globalThis.clearTimeout(activityCopyTimerRef.current);
     }
   }, []);
 
@@ -3613,7 +3630,13 @@ export function FinGPTResearchPanel({
                       void navigator.clipboard.writeText(text).catch(() => {});
                     }
                     setDrillCopied(true);
-                    globalThis.setTimeout(() => setDrillCopied(false), 1400);
+                    if (drillCopyTimerRef.current !== null) {
+                      globalThis.clearTimeout(drillCopyTimerRef.current);
+                    }
+                    drillCopyTimerRef.current = globalThis.setTimeout(() => {
+                      setDrillCopied(false);
+                      drillCopyTimerRef.current = null;
+                    }, 1400) as unknown as number;
                   }}
                 >
                   <ShellIcon name={drillCopied ? 'check' : 'copy'} />
@@ -3850,7 +3873,11 @@ export function FinGPTResearchPanel({
                     type="button"
                     className="fg-source-detail-back"
                     data-source-detail-back="true"
-                    onClick={() => setSelectedSourceDetail(null)}
+                    onClick={() => {
+                      sourceReqIdRef.current += 1;
+                      setSelectedSourceLoading(false);
+                      setSelectedSourceDetail(null);
+                    }}
                   >
                     <ShellIcon name="chevronLeft" />
                     <span>来源</span>
@@ -4326,7 +4353,13 @@ export function FinGPTResearchPanel({
                             void navigator.clipboard.writeText(copyPayload).catch(() => {});
                           }
                           setActivityCopied(true);
-                          globalThis.setTimeout(() => setActivityCopied(false), 1400);
+                          if (activityCopyTimerRef.current !== null) {
+                            globalThis.clearTimeout(activityCopyTimerRef.current);
+                          }
+                          activityCopyTimerRef.current = globalThis.setTimeout(() => {
+                            setActivityCopied(false);
+                            activityCopyTimerRef.current = null;
+                          }, 1400) as unknown as number;
                         }}
                       >
                         <ShellIcon name={activityCopied ? 'check' : 'copy'} />

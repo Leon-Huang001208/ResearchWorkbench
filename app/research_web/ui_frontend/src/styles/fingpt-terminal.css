@@ -7934,7 +7934,7 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 .fg-m2-panel .fg-mini-table th.is-sortable {
   cursor: pointer;
   user-select: none;
-  transition: color var(--dur-fast) var(--ease-out);
+  transition: color var(--duration-fast) var(--ease-standard);
 }
 
 .fg-m2-panel .fg-mini-table th.is-sortable:hover,
@@ -7950,7 +7950,7 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 
 .fg-m2-panel .fg-mini-table td[data-copyable='true'] {
   cursor: pointer;
-  transition: background-color var(--dur-fast) var(--ease-out);
+  transition: background-color var(--duration-fast) var(--ease-standard);
 }
 
 .fg-m2-panel .fg-mini-table td[data-copyable='true']:hover {
@@ -8120,7 +8120,7 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   font-size: var(--text-xs);
   line-height: var(--leading-snug);
   text-align: left;
-  transition: background-color var(--dur-fast) var(--ease-out);
+  transition: background-color var(--duration-fast) var(--ease-standard);
 }
 
 #app .fg-m2-panel [data-panel-view='activity'] .fg-panel-step-static {
@@ -8157,7 +8157,7 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   justify-content: center;
   color: var(--muted);
   opacity: 0;
-  transition: opacity var(--dur-fast) var(--ease-out);
+  transition: opacity var(--duration-fast) var(--ease-standard);
 }
 
 #app .fg-m2-panel [data-panel-view='activity'] .fg-step-chevron .ui-icon {
@@ -8353,7 +8353,7 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+  transition: opacity var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
 }
 
 .fg-tl-header-row:hover .fg-tl-open-activity,
@@ -8471,12 +8471,12 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 }
 
 .fg-m2-panel .fg-mini-table td[data-tone='up'] {
-  color: var(--up, var(--color-danger));
+  color: var(--color-up);
   font-weight: var(--weight-medium);
 }
 
 .fg-m2-panel .fg-mini-table td[data-tone='down'] {
-  color: var(--down, var(--color-success));
+  color: var(--color-down);
   font-weight: var(--weight-medium);
 }
 .fg-m2-panel [data-panel-view='notes'] .fg-panel-block-head {
@@ -8739,7 +8739,7 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 .fg-image-lightbox {
   position: fixed;
   inset: 0;
-  z-index: var(--z-overlay);
+  z-index: var(--z-modal);
   display: flex;
   flex-direction: column;
   padding: var(--space-5) var(--space-6) var(--space-6);

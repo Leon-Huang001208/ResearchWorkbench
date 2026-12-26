@@ -2471,6 +2471,16 @@ export function FinGPTTerminal(p:FormProps) {
     if(mimeType && /^image\//i.test(mimeType))return true;
     return /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i.test(name || '');
   };
+  const safeImagePreviewSrc=(raw?:string):string=>{
+    const value=(raw || '').trim();
+    if(!value)return '';
+    if(/^data:image\/(?:png|jpe?g|webp|gif|bmp|avif);base64,[a-z0-9+/=\s]+$/i.test(value))return value;
+    return sanitizeHref(value) || '';
+  };
+  useEffect(()=>{
+    setLocalImagePreviews({});
+    setLightboxImage(null);
+  },[p.sessionId]);
   const registerLocalImagePreviews=(files:File[])=>{
     if(typeof FileReader==='undefined' || typeof Blob==='undefined')return;
     for(const file of files){
@@ -2480,7 +2490,7 @@ export function FinGPTTerminal(p:FormProps) {
       try {
         const reader=new FileReader();
         reader.onload=()=>{
-          if(typeof reader.result==='string' && reader.result.startsWith('data:image/')){
+          if(typeof reader.result==='string' && /^data:image\/(?:png|jpe?g|webp|gif|bmp|avif);base64,/i.test(reader.result)){
             const dataUrl=reader.result;
             setLocalImagePreviews(prev=>prev[key]===dataUrl ? prev : {...prev,[key]:dataUrl});
           }
@@ -2496,11 +2506,12 @@ export function FinGPTTerminal(p:FormProps) {
     const onKey=(ev:KeyboardEvent)=>{
       if(ev.key==='Escape'){
         ev.preventDefault();
+        ev.stopPropagation();
         setLightboxImage(null);
       }
     };
-    window.addEventListener('keydown',onKey);
-    return ()=>window.removeEventListener('keydown',onKey);
+    window.addEventListener('keydown',onKey,true);
+    return ()=>window.removeEventListener('keydown',onKey,true);
   },[lightboxImage]);
   const readMode=record?.mode || mode.value;
   const notes:Note[]=record?.notes || currentRound?.notes || t.notes.map((body,i)=>({title:'研究笔记 '+(i+1),body}));
@@ -4003,11 +4014,12 @@ export function FinGPTTerminal(p:FormProps) {
           {activeInputs.map(f=>{
             const displayName=f.title || f.name;
             if(isImageAttachment(f.name,f.mimeType)){
-              const imageSrc=
+              const imageSrc=safeImagePreviewSrc(
                 f.previewUrl ||
                 (p.sessionId ? resolveFinGPTWorkspaceHref(f.path,p.sessionId) : '') ||
                 localImagePreviews[f.name] ||
-                '';
+                '',
+              );
               return (
                 <span
                   key={f.path}
@@ -4038,6 +4050,12 @@ export function FinGPTTerminal(p:FormProps) {
                     aria-label={`移除 ${displayName}`}
                     onClick={(ev)=>{
                       ev.stopPropagation();
+                      setLocalImagePreviews(prev=>{
+                        if(!(f.name in prev))return prev;
+                        const next={...prev};
+                        delete next[f.name];
+                        return next;
+                      });
                       if(t.m2)void run(async()=>{await t.m2!.deleteInputFile(f.path);});
                       else showSidebar('files');
                     }}
@@ -5055,7 +5073,7 @@ export function FinGPTTerminal(p:FormProps) {
           className="fg-image-lightbox-stage"
           onClick={(ev)=>{if(ev.target===ev.currentTarget)setLightboxImage(null);}}
         >
-          <img src={lightboxImage.src} alt={lightboxImage.name} className="fg-image-lightbox-img"/>
+          <img src={safeImagePreviewSrc(lightboxImage.src)} alt={lightboxImage.name} className="fg-image-lightbox-img"/>
         </div>
       </div>,
       document.body,
