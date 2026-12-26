@@ -537,3 +537,5 @@ AlphaDesk 接管普通问答与研究交接。华安固定 Workflow 仍由原 Cl
 > **2026-12-25 V3-M3 FinGPT 会话概览与完成通知条件显示**：仅复读既有 `delivery_channels` 配置状态决定是否展示 FinGPT `完成通知` 开关，不改变生产周报交付渠道、审批或送达合同。
 
 > **2026-12-25 V3-M4 FinGPT 电子表格预览与多视图图表**：仅服务于 FinGPT 会话工作区产物在线阅读与导出，不改变生产周报底稿绑定、审批、定稿或送达合同。
+
+> **2026-12-26 报告模块 V2 Phase R-4（定期驾驶感与定稿交付收口）**：`periodic_refresh.py` 输出缺 Wind `.xlsx` 底稿阻塞态与拖拽补传续跑就绪态、默认关闭按需开启的 `scheduled_auto_draft` 语义与 4 态进度；`delivery_plans.py` 新增只读定稿前自检摘要并严格拒绝 `auto_dispatch=True` / `human_confirmed=False`；前端新增 `StudioStageProgressBar` 与两步 `FinalizeDeliveryDrawer`（外发渠道默认全不勾选，先 `dry_run` 预演再真实发送，平权提供「仅定稿」与「定稿并推送」）。
