@@ -466,20 +466,36 @@ function createTokenIconDom(doc: Document, token: InlineTokenPayload): SVGElemen
   if (token.kind === 'ticker') {
     const svg = makeSvg(doc, '0 0 16 16', 14, 'fg-token-icon fg-token-icon--ticker');
     addSvgChild(doc, svg, 'path', {
-      d: 'M2 11.5 5.8 7.6 8.5 10.2 14 4.5',
+      d: 'M5 2.5v2.2M5 10.3v2.7',
       stroke: 'currentColor',
-      'stroke-width': '1.5',
+      'stroke-width': '1.35',
       'stroke-linecap': 'round',
-      'stroke-linejoin': 'round',
+      fill: 'none',
+    });
+    addSvgChild(doc, svg, 'rect', {
+      x: '3.2',
+      y: '4.7',
+      width: '3.6',
+      height: '5.6',
+      rx: '0.9',
+      stroke: 'currentColor',
+      'stroke-width': '1.35',
       fill: 'none',
     });
     addSvgChild(doc, svg, 'path', {
-      d: 'M10.4 4.5H14v3.6',
+      d: 'M11 2v2M11 11.2v2.3',
       stroke: 'currentColor',
-      'stroke-width': '1.5',
+      'stroke-width': '1.35',
       'stroke-linecap': 'round',
-      'stroke-linejoin': 'round',
       fill: 'none',
+    });
+    addSvgChild(doc, svg, 'rect', {
+      x: '9.2',
+      y: '4',
+      width: '3.6',
+      height: '7.2',
+      rx: '0.9',
+      fill: 'currentColor',
     });
     return svg;
   }
@@ -650,18 +666,33 @@ export function InlineTokenGlyph({ token, size = 14 }: { token: InlineTokenPaylo
         aria-hidden="true"
       >
         <path
-          d="M2 11.5 5.8 7.6 8.5 10.2 14 4.5"
+          d="M5 2.5v2.2M5 10.3v2.7"
           stroke="currentColor"
-          strokeWidth="1.5"
+          strokeWidth="1.35"
           strokeLinecap="round"
-          strokeLinejoin="round"
+        />
+        <rect
+          x="3.2"
+          y="4.7"
+          width="3.6"
+          height="5.6"
+          rx="0.9"
+          stroke="currentColor"
+          strokeWidth="1.35"
         />
         <path
-          d="M10.4 4.5H14v3.6"
+          d="M11 2v2M11 11.2v2.3"
           stroke="currentColor"
-          strokeWidth="1.5"
+          strokeWidth="1.35"
           strokeLinecap="round"
-          strokeLinejoin="round"
+        />
+        <rect
+          x="9.2"
+          y="4"
+          width="3.6"
+          height="7.2"
+          rx="0.9"
+          fill="currentColor"
         />
       </svg>
     );
