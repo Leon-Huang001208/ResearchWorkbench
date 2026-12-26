@@ -537,3 +537,5 @@ AlphaDesk 接管普通问答与研究交接。华安固定 Workflow 仍由原 Cl
 > **2026-12-25 V3-M3 FinGPT 会话概览与完成通知条件显示**：仅复读既有 `delivery_channels` 配置状态决定是否展示 FinGPT `完成通知` 开关，不改变生产周报交付渠道、审批或送达合同。
 
 > **2026-12-25 V3-M4 FinGPT 电子表格预览与多视图图表**：仅服务于 FinGPT 会话工作区产物在线阅读与导出，不改变生产周报底稿绑定、审批、定稿或送达合同。
+
+> **2026-12-26 报告模块 V2 Phase R-2（占位符精控、双引擎与 AI 模板包）**：新增占位符/章节 JSON 规则管理与单节重跑、Python OOXML 内嵌原生图表 XML 与底稿 Excel 无头写回（Mac 诚实保留 Wind `=WSD` 边界）、现代 Markdown 出版级 PDF/Word 导出（按需探测 `typst`/`weasyprint`/`pandoc` 并优雅降级）及版本化模板包（`.docx`/`.pptx`/`.xlsx` 与 `placeholders.json` 原子联动、PPT 防溢出校验与一键回滚）；前端隐藏 Office.js 插件入口、保留文件级「在 Office 中打开 ↗」并补齐高保真预览失败结构化降级视图。

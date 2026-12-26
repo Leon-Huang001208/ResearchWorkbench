@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "前端极简收口与实时通知接入（并同步最新主线 FinGPT 体验深化）：移除左侧栏重复入口与顶栏冗余头像，重构「通知」抽屉并接通 5 路真实后端接口，下线重复「今日总览」前台入口并同步默认首页 10 模块，同时按方案一极简收口「设置 / 数据源」DataHub 首屏排版并修正已停用源误报阻断。",
-  "reason": "对外入口仍保持 ./setup-web.sh、setup-web.cmd 与 rwb web start/doctor，未新增外部依赖或改变仓库顶层定位，详细说明已在 docs/research-web-ai-qa.md、docs/research-web-ui.md 与任务报告同步，README 无需改动。"
+  "summary": "复核报告模块 V2 Phase R-2（占位符 JSON 规则与单节重跑、OOXML 内嵌原生图表与 Excel 写回、现代 Markdown 出版级导出 PDF/DOCX、AI 辅助版本化模板包与一键回滚、退场 Office.js 插件与预览降级兜底）；安装入口与配置方式与 README 保持一致。",
+  "reason": "全部后端能力复用已安装 Python 依赖（零新增 pip 包）与既有外置 Harness 注册中心，未改变公共安装入口、端口或部署方式。"
 }
