@@ -7,9 +7,15 @@
  * restore last -> default home / Today).
  */
 
-import { useEffect, useMemo, useState } from 'react';
-import { Badge, Button, StatusBanner } from './components';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Badge, Button, RefreshButton, StateView, StatusBanner } from './components';
 import { ShellIcon } from './icons';
+import {
+  fetchLiveWorkspaceFeed,
+  isLiveHttpRuntime,
+  readPersistedInboxState,
+  type LiveWorkspaceFeedSnapshot,
+} from './live-inbox-feed';
 import {
   PREFS_CHANGE_EVENT,
   readAccountPreferences,
@@ -73,12 +79,12 @@ export interface TodayWorkspaceProps {
   onNavigate?: (href: string) => void;
 }
 
-const DEFAULT_TODAY_ACTIONS: TodayActionItem[] = [
+const QUICK_ENTRY_LINKS: TodayActionItem[] = [
   {
     id: 'today-frameworks',
     title: '今日裁决与证伪到期',
     moduleLabel: '逻辑',
-    summary: '优先核查今日到期的投资假设、排雷红灯与跨源观点冲突。',
+    summary: '核查到期投资假设、排雷红灯与跨源观点冲突。',
     href: '#/frameworks',
     icon: 'navLogic',
   },
@@ -86,7 +92,7 @@ const DEFAULT_TODAY_ACTIONS: TodayActionItem[] = [
     id: 'today-reports',
     title: '周期报告工作台',
     moduleLabel: '报告',
-    summary: '核对今日周报/日报期次进度、审阅状态与未保存草稿。',
+    summary: '查看周报/日报期次进度、审阅状态与未保存草稿。',
     href: '#/reports',
     icon: 'navReports',
   },
@@ -94,7 +100,7 @@ const DEFAULT_TODAY_ACTIONS: TodayActionItem[] = [
     id: 'today-journal',
     title: '持仓与风控对账',
     moduleLabel: '策略',
-    summary: '检查当前权益预算敞口、止损警戒线与同主线集中度。',
+    summary: '检查权益预算敞口、止损警戒线与同主线集中度。',
     href: '#/simulation/journal',
     icon: 'listChecks',
   },
@@ -110,10 +116,10 @@ const DEFAULT_TODAY_ACTIONS: TodayActionItem[] = [
 
 export function TodayWorkspace({
   accountId,
-  actionItems = DEFAULT_TODAY_ACTIONS,
-  dataImpacts = [],
-  pendingApprovals = [],
-  inboxEvents = [],
+  actionItems,
+  dataImpacts,
+  pendingApprovals,
+  inboxEvents,
   notices = [],
   onNavigate,
 }: TodayWorkspaceProps) {
@@ -123,6 +129,48 @@ export function TodayWorkspace({
   );
   const [recentItems, setRecentItems] = useState(() => readDeviceLayoutState().recentItems);
   const [returnAnchor, setReturnAnchor] = useState<SafeReturnAnchor | null>(() => readSafeReturnAnchor());
+  const isControlled =
+    actionItems !== undefined ||
+    dataImpacts !== undefined ||
+    pendingApprovals !== undefined ||
+    inboxEvents !== undefined ||
+    !isLiveHttpRuntime();
+  const [liveFeed, setLiveFeed] = useState<LiveWorkspaceFeedSnapshot | null>(null);
+  const [loading, setLoading] = useState(!isControlled);
+  const [refreshing, setRefreshing] = useState(false);
+  const loadedOnceRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const loadLiveFeed = async (force = false, signal?: AbortSignal) => {
+    if (isControlled) return;
+    if (!loadedOnceRef.current) setLoading(true);
+    else setRefreshing(true);
+    try {
+      const snap = await fetchLiveWorkspaceFeed({ force, signal });
+      if (signal?.aborted || !mountedRef.current) return;
+      loadedOnceRef.current = true;
+      setLiveFeed(snap);
+    } finally {
+      if (!signal?.aborted && mountedRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (isControlled || typeof window === 'undefined') return;
+    const controller = new AbortController();
+    void loadLiveFeed(false, controller.signal);
+    return () => controller.abort();
+  }, [isControlled]);
 
   useEffect(() => {
     setAccountPrefs(readAccountPreferences(resolvedAccountId));
@@ -141,7 +189,22 @@ export function TodayWorkspace({
     };
   }, [resolvedAccountId]);
 
-  const inboxSummary = useMemo(() => aggregateInboxItems(inboxEvents), [inboxEvents]);
+  const effectiveActionItems = actionItems ?? liveFeed?.actionItems ?? [];
+  const effectiveDataImpacts = dataImpacts ?? liveFeed?.dataImpacts ?? [];
+  const effectiveApprovals = pendingApprovals ?? liveFeed?.pendingApprovals ?? [];
+  const effectiveEvents = useMemo(() => {
+    const raw = inboxEvents ?? liveFeed?.events ?? [];
+    if (inboxEvents !== undefined) return raw;
+    const persisted = readPersistedInboxState();
+    return raw.map((ev) => {
+      const isResolved = persisted.resolvedIds.includes(ev.id) || (ev.rootCauseKey ? persisted.resolvedIds.includes(`cause:${ev.rootCauseKey}`) : false);
+      const isRead = persisted.readIds.includes(ev.id) || (ev.rootCauseKey ? persisted.readIds.includes(`cause:${ev.rootCauseKey}`) : false);
+      return { ...ev, status: isResolved ? ('resolved' as const) : ev.status, read: ev.read || isRead };
+    });
+  }, [inboxEvents, liveFeed]);
+
+  const inboxSummary = useMemo(() => aggregateInboxItems(effectiveEvents), [effectiveEvents]);
+  const failedSources = !isControlled ? (liveFeed?.failedSources || []) : [];
   const isTodayStartup = accountPrefs.startup.mode === 'today';
 
   const handleToggleTodayStartup = () => {
@@ -192,6 +255,16 @@ export function TodayWorkspace({
           </p>
         </div>
         <div className="rwb-today-header-actions">
+          {!isControlled ? (
+            <RefreshButton
+              size="sm"
+              loading={refreshing}
+              label="刷新今日总览"
+              onClick={() => {
+                void loadLiveFeed(true);
+              }}
+            />
+          ) : null}
           <Button
             size="sm"
             variant="ghost"
@@ -204,10 +277,16 @@ export function TodayWorkspace({
           </Button>
           <Button size="sm" variant="secondary" data-today-open-inbox="" onClick={handleOpenInbox}>
             <ShellIcon name="bell" />
-            <span>全局待办 ({inboxSummary.actionableCount})</span>
+            <span>通知 ({inboxSummary.actionableCount})</span>
           </Button>
         </div>
       </header>
+
+      {failedSources.length > 0 ? (
+        <StatusBanner tone="warning" title="部分实时状态暂未拉取成功">
+          未能同步：{failedSources.join('、')}
+        </StatusBanner>
+      ) : null}
 
       {notices.map((notice, idx) => (
         <StatusBanner
@@ -243,151 +322,177 @@ export function TodayWorkspace({
         </StatusBanner>
       ) : null}
 
-      <div className="rwb-today-kpi-strip" aria-label="今日关键计数">
-        <div className="rwb-today-kpi">
-          <span className="rwb-today-kpi-label">待处理研究</span>
-          <strong className="rwb-today-kpi-value">{actionItems.length}</strong>
-        </div>
-        <div className="rwb-today-kpi">
-          <span className="rwb-today-kpi-label">数据延迟影响</span>
-          <strong className="rwb-today-kpi-value">{dataImpacts.length}</strong>
-        </div>
-        <div className="rwb-today-kpi">
-          <span className="rwb-today-kpi-label">独立待审批</span>
-          <strong className="rwb-today-kpi-value">{pendingApprovals.length}</strong>
-        </div>
-        <div className="rwb-today-kpi">
-          <span className="rwb-today-kpi-label">已固定快捷</span>
-          <strong className="rwb-today-kpi-value">{pinnedFavorites.length}</strong>
-        </div>
-      </div>
+      {loading && !liveFeed ? (
+        <StateView variant="loading" layout="cards" title="正在加载今日实时状态" />
+      ) : (
+        <>
+          <div className="rwb-today-kpi-strip" aria-label="今日关键计数">
+            <div className="rwb-today-kpi">
+              <span className="rwb-today-kpi-label">待处理研究</span>
+              <strong className="rwb-today-kpi-value">{effectiveActionItems.length}</strong>
+            </div>
+            <div className="rwb-today-kpi">
+              <span className="rwb-today-kpi-label">数据延迟影响</span>
+              <strong className="rwb-today-kpi-value">{effectiveDataImpacts.length}</strong>
+            </div>
+            <div className="rwb-today-kpi">
+              <span className="rwb-today-kpi-label">独立待审批</span>
+              <strong className="rwb-today-kpi-value">{effectiveApprovals.length}</strong>
+            </div>
+            <div className="rwb-today-kpi">
+              <span className="rwb-today-kpi-label">未处理通知</span>
+              <strong className="rwb-today-kpi-value">{inboxSummary.actionableCount}</strong>
+            </div>
+          </div>
 
-      <div className="rwb-today-grid">
-        <section className="rwb-today-section" aria-label="今日可行动研究项">
-          <div className="rwb-today-section-head">
-            <h2>今日可行动研究项</h2>
-            <a href="#/fingpt?view=ask" className="rwb-today-inline-link">
-              新建 FinGPT 研究
-            </a>
-          </div>
-          <div className="rwb-today-list">
-            {actionItems.map((item) => (
-              <a key={item.id} href={item.href} className="rwb-today-row">
-                <span className="rwb-today-row-icon" aria-hidden="true">
-                  <ShellIcon name={item.icon || 'document'} />
-                </span>
-                <span className="rwb-today-row-main">
-                  <strong className="rwb-today-row-title">{item.title}</strong>
-                  <span className="rwb-today-row-desc">{item.summary}</span>
-                </span>
-                <Badge tone="neutral">{item.moduleLabel}</Badge>
-              </a>
-            ))}
-          </div>
-        </section>
-
-        <section className="rwb-today-section" aria-label="数据延迟与受影响报告">
-          <div className="rwb-today-section-head">
-            <h2>数据延迟影响</h2>
-            <a href="#/settings/data" className="rwb-today-inline-link">
-              前往数据源管理
-            </a>
-          </div>
-          {dataImpacts.length === 0 ? (
-            <p className="rwb-muted-sm">
-              当前无已登记的数据延迟阻塞；若排查上游源状态，可直达数据源管理中心。
-            </p>
-          ) : (
-            <div className="rwb-today-list">
-              {dataImpacts.map((impact) => (
-                <div key={impact.id} className="rwb-today-impact-row" data-today-impact={impact.id}>
-                  <div className="rwb-today-row-main">
-                    <strong className="rwb-today-row-title">
-                      {impact.sourceName}
-                      {impact.dependencyUnknown ? (
-                        <Badge tone="warning">依赖关系不完整</Badge>
-                      ) : null}
-                    </strong>
-                    <span className="rwb-today-row-desc">
-                      受影响交付：{impact.impactedReports.join('、') || '未知（需核对依赖）'}
-                      {impact.ownerLabel ? ` · 责任人：${impact.ownerLabel}` : ''}
-                    </span>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    data-today-fix-impact={impact.id}
-                    onClick={() => handleJumpToDataFix(impact)}
-                  >
-                    去排查
-                  </Button>
+          <div className="rwb-today-grid">
+            <section className="rwb-today-section" aria-label="今日可行动研究项">
+              <div className="rwb-today-section-head">
+                <h2>今日可行动研究项</h2>
+                <a href="#/fingpt?view=ask" className="rwb-today-inline-link">
+                  新建 FinGPT 研究
+                </a>
+              </div>
+              {effectiveActionItems.length > 0 ? (
+                <div className="rwb-today-list">
+                  {effectiveActionItems.map((item) => (
+                    <a key={item.id} href={item.href} className="rwb-today-row">
+                      <span className="rwb-today-row-icon" aria-hidden="true">
+                        <ShellIcon name={item.icon || 'document'} />
+                      </span>
+                      <span className="rwb-today-row-main">
+                        <strong className="rwb-today-row-title">{item.title}</strong>
+                        <span className="rwb-today-row-desc">{item.summary}</span>
+                      </span>
+                      <Badge tone="neutral">{item.moduleLabel}</Badge>
+                    </a>
+                  ))}
                 </div>
-              ))}
-            </div>
-          )}
-        </section>
+              ) : (
+                <>
+                  <p className="rwb-muted-sm">当前无待跟进的运行中或异常研究任务，可直接前往常用工作台：</p>
+                  <div className="rwb-today-list">
+                    {QUICK_ENTRY_LINKS.map((item) => (
+                      <a key={item.id} href={item.href} className="rwb-today-row">
+                        <span className="rwb-today-row-icon" aria-hidden="true">
+                          <ShellIcon name={item.icon || 'document'} />
+                        </span>
+                        <span className="rwb-today-row-main">
+                          <strong className="rwb-today-row-title">{item.title}</strong>
+                          <span className="rwb-today-row-desc">{item.summary}</span>
+                        </span>
+                        <Badge tone="neutral">{item.moduleLabel}</Badge>
+                      </a>
+                    ))}
+                  </div>
+                </>
+              )}
+            </section>
 
-        <section className="rwb-today-section" aria-label="待审批事项">
-          <div className="rwb-today-section-head">
-            <h2>待审批事项</h2>
-            <span className="rwb-muted-sm">每项审批独立流转</span>
-          </div>
-          {pendingApprovals.length === 0 ? (
-            <p className="rwb-muted-sm">当前无待您处理的独立审批。</p>
-          ) : (
-            <div className="rwb-today-list">
-              {pendingApprovals.map((apr) => (
-                <a key={apr.id} href={apr.href} className="rwb-today-row" data-today-approval={apr.id}>
-                  <span className="rwb-today-row-icon" aria-hidden="true">
-                    <ShellIcon name="shield" />
-                  </span>
-                  <span className="rwb-today-row-main">
-                    <strong className="rwb-today-row-title">{apr.title}</strong>
-                    <span className="rwb-today-row-desc">
-                      发起人：{apr.requester} · {apr.submittedAt}
-                    </span>
-                  </span>
-                  <Badge tone="warning">待审批</Badge>
+            <section className="rwb-today-section" aria-label="数据延迟与受影响报告">
+              <div className="rwb-today-section-head">
+                <h2>数据延迟影响</h2>
+                <a href="#/settings/data" className="rwb-today-inline-link">
+                  前往数据源管理
                 </a>
-              ))}
-            </div>
-          )}
-        </section>
+              </div>
+              {effectiveDataImpacts.length === 0 ? (
+                <p className="rwb-muted-sm">
+                  当前无数据延迟或阻塞项；所有已启用数据源与周期报告均正常运行。
+                </p>
+              ) : (
+                <div className="rwb-today-list">
+                  {effectiveDataImpacts.map((impact) => (
+                    <div key={impact.id} className="rwb-today-impact-row" data-today-impact={impact.id}>
+                      <div className="rwb-today-row-main">
+                        <strong className="rwb-today-row-title">
+                          {impact.sourceName}
+                          {impact.dependencyUnknown ? (
+                            <Badge tone="warning">依赖关系不完整</Badge>
+                          ) : null}
+                        </strong>
+                        <span className="rwb-today-row-desc">
+                          影响范围：{impact.impactedReports.join('、') || '需核对依赖'}
+                          {impact.ownerLabel ? ` · 责任人：${impact.ownerLabel}` : ''}
+                        </span>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        data-today-fix-impact={impact.id}
+                        onClick={() => handleJumpToDataFix(impact)}
+                      >
+                        去排查
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
 
-        <section className="rwb-today-section" aria-label="快捷续接与已固定常用项">
-          <div className="rwb-today-section-head">
-            <h2>快捷续接</h2>
-            <span className="rwb-muted-sm">账号收藏与本机最近</span>
+            <section className="rwb-today-section" aria-label="待审批事项">
+              <div className="rwb-today-section-head">
+                <h2>待审批事项</h2>
+                <span className="rwb-muted-sm">每项审批独立流转</span>
+              </div>
+              {effectiveApprovals.length === 0 ? (
+                <p className="rwb-muted-sm">当前无待您处理的独立审批。</p>
+              ) : (
+                <div className="rwb-today-list">
+                  {effectiveApprovals.map((apr) => (
+                    <a key={apr.id} href={apr.href} className="rwb-today-row" data-today-approval={apr.id}>
+                      <span className="rwb-today-row-icon" aria-hidden="true">
+                        <ShellIcon name="shield" />
+                      </span>
+                      <span className="rwb-today-row-main">
+                        <strong className="rwb-today-row-title">{apr.title}</strong>
+                        <span className="rwb-today-row-desc">
+                          发起人：{apr.requester} · {apr.submittedAt}
+                        </span>
+                      </span>
+                      <Badge tone="warning">待审批</Badge>
+                    </a>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="rwb-today-section" aria-label="快捷续接与最近访问">
+              <div className="rwb-today-section-head">
+                <h2>快捷续接</h2>
+                <span className="rwb-muted-sm">本机最近访问</span>
+              </div>
+              {pinnedFavorites.length > 0 ? (
+                <div className="rwb-today-chip-list">
+                  {pinnedFavorites.map((fav) => (
+                    <a key={fav.id} href={fav.href} className="rwb-today-shortcut">
+                      <ShellIcon name={fav.icon || 'pin'} />
+                      <span>{fav.label}</span>
+                    </a>
+                  ))}
+                </div>
+              ) : recentItems.length === 0 ? (
+                <p className="rwb-muted-sm">最近访问的研究视图会自动记录于此，也可随时使用 ⌘K 快速跳转。</p>
+              ) : null}
+              {recentItems.length > 0 ? (
+                <div className="rwb-today-list">
+                  {recentItems.slice(0, 4).map((item) => (
+                    <a key={item.href} href={item.href} className="rwb-today-row">
+                      <span className="rwb-today-row-icon" aria-hidden="true">
+                        <ShellIcon name="history" />
+                      </span>
+                      <span className="rwb-today-row-main">
+                        <strong className="rwb-today-row-title">{item.label}</strong>
+                        <span className="rwb-today-row-desc">{item.group}</span>
+                      </span>
+                    </a>
+                  ))}
+                </div>
+              ) : null}
+            </section>
           </div>
-          {pinnedFavorites.length > 0 ? (
-            <div className="rwb-today-chip-list">
-              {pinnedFavorites.map((fav) => (
-                <a key={fav.id} href={fav.href} className="rwb-today-shortcut">
-                  <ShellIcon name={fav.icon || 'pin'} />
-                  <span>{fav.label}</span>
-                </a>
-              ))}
-            </div>
-          ) : (
-            <p className="rwb-muted-sm">可在左侧导航栏固定常用的业务或管理视图，跨设备自动同步。</p>
-          )}
-          {recentItems.length > 0 ? (
-            <div className="rwb-today-list">
-              {recentItems.slice(0, 4).map((item) => (
-                <a key={item.href} href={item.href} className="rwb-today-row">
-                  <span className="rwb-today-row-icon" aria-hidden="true">
-                    <ShellIcon name="history" />
-                  </span>
-                  <span className="rwb-today-row-main">
-                    <strong className="rwb-today-row-title">{item.label}</strong>
-                    <span className="rwb-today-row-desc">{item.group}</span>
-                  </span>
-                </a>
-              ))}
-            </div>
-          ) : null}
-        </section>
-      </div>
+        </>
+      )}
     </section>
   );
 }

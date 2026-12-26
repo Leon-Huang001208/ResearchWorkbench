@@ -38,14 +38,14 @@ export interface DataHubModuleMeta {
 }
 
 export const DATAHUB_MODULES: ReadonlyArray<DataHubModuleMeta> = Object.freeze([
+  { id: 'sources', label: '数据源', shortLabel: '数据源', description: '供应商连接、凭据就绪、限额与支持域' },
   { id: 'overview', label: '概览', shortLabel: '概览', description: '下游影响优先总览、就绪汇总与异常直达' },
-  { id: 'sources', label: '数据源连接', shortLabel: '数据源', description: '供应商连接、凭据就绪、限额与支持域' },
-  { id: 'catalog', label: '数据目录', shortLabel: '目录', description: '研究对象/数据来源双视角目录与多源对比' },
-  { id: 'warehouse', label: '本地仓库', shortLabel: '本地仓', description: '已存数据集、快照摘要与 recorded_facts 血缘' },
-  { id: 'sync', label: '同步任务', shortLabel: '同步', description: '同步计划、最近状态、重试聚合与安全启停' },
-  { id: 'quality', label: '数据质量', shortLabel: '质量', description: '真实错误与市场异动分诊、新鲜度及更正登记' },
-  { id: 'routing', label: '选源与路由策略', shortLabel: '路由', description: '按研究域配置主备选源并在保存前核对差异' },
-  { id: 'audit', label: '审计日志', shortLabel: '审计', description: '来源变更、路由更新、拒绝访问与更正只读日志' },
+  { id: 'catalog', label: '目录', shortLabel: '目录', description: '研究对象/数据来源双视角目录与多源对比' },
+  { id: 'warehouse', label: '本地仓', shortLabel: '本地仓', description: '已存数据集、快照摘要与 recorded_facts 血缘' },
+  { id: 'sync', label: '同步', shortLabel: '同步', description: '同步计划、最近状态、重试聚合与安全启停' },
+  { id: 'quality', label: '质量', shortLabel: '质量', description: '真实错误与市场异动分诊、新鲜度及更正登记' },
+  { id: 'routing', label: '路由', shortLabel: '路由', description: '按研究域配置主备选源并在保存前核对差异' },
+  { id: 'audit', label: '审计', shortLabel: '审计', description: '来源变更、路由更新、拒绝访问与更正只读日志' },
 ]);
 
 export const RESEARCH_OBJECT_CATEGORIES: ReadonlyArray<{
@@ -384,8 +384,10 @@ export function buildImpactSummary(
     sources.filter((s) => s.readiness?.integration_state === 'blocked_config').length;
 
   const degradedSources = sources.filter((s) => {
+    const state = s.readiness?.integration_state || '';
+    if (state === 'disabled' || s.readiness?.failure_code === 'disabled') return false;
     const h = s.readiness?.health || s.probe_status || 'untested';
-    return h === 'unavailable' || h === 'degraded' || s.readiness?.integration_state === 'error';
+    return h === 'unavailable' || h === 'degraded' || state === 'error';
   });
 
   const degradedIds = new Set(degradedSources.map((s) => s.id));
@@ -577,8 +579,10 @@ export function classifyQualityIssues(
     }
   }
 
-  // 3. Degraded/unavailable sources as true errors
+  // 3. Degraded/unavailable sources as true errors (ignore intentionally disabled sources)
   for (const src of catalog?.sources || []) {
+    const state = src.readiness?.integration_state || '';
+    if (state === 'disabled' || src.readiness?.failure_code === 'disabled') continue;
     const h = src.readiness?.health || src.probe_status;
     if (h === 'unavailable' || h === 'degraded') {
       issues.push({

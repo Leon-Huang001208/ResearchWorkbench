@@ -10,7 +10,8 @@ import {
 import { ShellIcon } from './icons';
 import { sanitizeHref } from './workspace-utils';
 import type { OverlaysHostProps } from './workspace-types';
-import { GLOBAL_INBOX_TOGGLE_EVENT, GlobalInboxDrawer } from './GlobalInboxDrawer';
+import { GLOBAL_INBOX_TOGGLE_EVENT, GlobalInboxDrawer, type RawInboxEvent } from './GlobalInboxDrawer';
+import { fetchLiveWorkspaceFeed, isLiveHttpRuntime } from './live-inbox-feed';
 import './styles/phase3-ops-overlays.css';
 
 const FOCUSABLE_SELECTOR = [
@@ -1952,6 +1953,39 @@ export function OverlaysHost(props: OverlaysHostProps) {
 
 function GlobalInboxOverlayHost({ props }: { props: OverlaysHostProps }) {
   const [localOpen, setLocalOpen] = useState(false);
+  const hasExternalEvents = Array.isArray(props.globalInbox?.events);
+  const canAutoFetch = !hasExternalEvents && isLiveHttpRuntime();
+  const [liveEvents, setLiveEvents] = useState<RawInboxEvent[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [failedSources, setFailedSources] = useState<string[]>([]);
+  const loadedOnceRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const loadFeed = async (force = false, signal?: AbortSignal) => {
+    if (!canAutoFetch) return;
+    if (!loadedOnceRef.current) setLoading(true);
+    else setRefreshing(true);
+    try {
+      const snap = await fetchLiveWorkspaceFeed({ force, signal });
+      if (signal?.aborted || !mountedRef.current) return;
+      loadedOnceRef.current = true;
+      setLiveEvents(snap.events);
+      setFailedSources(snap.failedSources);
+    } finally {
+      if (!signal?.aborted && mountedRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  };
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1967,15 +2001,33 @@ function GlobalInboxOverlayHost({ props }: { props: OverlaysHostProps }) {
     return () => window.removeEventListener(GLOBAL_INBOX_TOGGLE_EVENT, onToggle);
   }, []);
 
+  useEffect(() => {
+    if (!canAutoFetch) return;
+    const controller = new AbortController();
+    void loadFeed(false, controller.signal);
+    return () => controller.abort();
+  }, [canAutoFetch]);
+
   const controlledOpen = props.globalInbox?.open;
   const open = typeof controlledOpen === 'boolean' ? controlledOpen || localOpen : localOpen;
+
+  useEffect(() => {
+    if (!open || !canAutoFetch) return;
+    const controller = new AbortController();
+    void loadFeed(true, controller.signal);
+    return () => controller.abort();
+  }, [open, canAutoFetch]);
 
   return (
     <GlobalInboxDrawer
       open={open}
-      events={props.globalInbox?.events || []}
+      events={hasExternalEvents ? props.globalInbox!.events! : liveEvents}
+      loading={canAutoFetch && loading}
+      refreshing={canAutoFetch && refreshing}
+      failedSources={canAutoFetch ? failedSources : []}
       canAccessRoute={props.globalInbox?.canAccessRoute}
       onNavigate={props.globalInbox?.onNavigate}
+      onRefresh={canAutoFetch ? () => { void loadFeed(true); } : undefined}
       onClose={() => {
         setLocalOpen(false);
         props.globalInbox?.onClose?.();

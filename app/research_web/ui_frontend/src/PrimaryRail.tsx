@@ -1,14 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { hasShellIcon, ShellIcon } from './icons';
-import {
-  PINNABLE_SHORTCUT_PRESETS,
-  PREFS_CHANGE_EVENT,
-  readAccountPreferences,
-  resolveCurrentAccountId,
-  togglePinnedFavorite,
-  type PinnedFavoriteItem,
-} from './device-prefs';
 
 export interface RailLinkItem {
   href: string;
@@ -161,20 +153,6 @@ const CORE_BUSINESS_PAGES = new Set([
   'reports',
 ]);
 
-const MANAGEMENT_GROUP: ModuleGroupDef = {
-  page: 'settings',
-  title: '管理中心',
-  href: '#/settings/general',
-  icon: 'settings',
-  items: [
-    { id: 'general', label: '管理概览', href: '#/settings/general', icon: 'slidersHorizontal' },
-    { id: 'data', label: '数据源与质量', href: '#/settings/data', icon: 'database' },
-    { id: 'channels', label: '通知渠道', href: '#/settings/channels', icon: 'send' },
-    { id: 'operations', label: '运行与用量', href: '#/settings/operations', icon: 'gauge' },
-    { id: 'model', label: '模型服务', href: '#/settings/model', icon: 'cpu' },
-  ],
-};
-
 function resolveActiveModule(page: string, links: RailLinkItem[], currentHash = ''): string {
   const h = (currentHash || '').trim();
   if (/^#\/assets(?:\?.*&|\?)view=dossiers(?:&|$)/i.test(h)) return 'frameworks';
@@ -283,56 +261,16 @@ interface TooltipState {
 
 type DockOverlayState = FlyoutState | TooltipState | null;
 
-export function PrimaryRail({ page, links, account = null }: PrimaryRailProps) {
+export function PrimaryRail({ page, links }: PrimaryRailProps) {
   const [currentHash, setCurrentHash] = useState(() =>
     normalizeRouteHash(typeof window !== 'undefined' ? window.location?.hash || '' : ''),
   );
-  const accountId = resolveCurrentAccountId(account?.username || undefined);
-  const [pinnedFavorites, setPinnedFavorites] = useState<PinnedFavoriteItem[]>(() =>
-    readAccountPreferences(accountId).pinnedFavorites,
-  );
-  const [pinManagerOpen, setPinManagerOpen] = useState(false);
-  const [pinManagerPos, setPinManagerPos] = useState<{ top: number; left: number }>({ top: 120, left: 68 });
   const activeModule = resolveActiveModule(page, links, currentHash);
-  const isManagementActive = page === 'settings' || page === 'account' || currentHash.startsWith('#/settings/');
   const [overlay, setOverlay] = useState<DockOverlayState>(null);
   const [flyoutHeight, setFlyoutHeight] = useState<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const unmountTimerRef = useRef<number | null>(null);
   const flyoutBodyRef = useRef<HTMLDivElement | null>(null);
-  const pinManagerRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    setPinnedFavorites(readAccountPreferences(accountId).pinnedFavorites);
-    if (typeof window === 'undefined') return;
-    const syncPrefs = () => setPinnedFavorites(readAccountPreferences(accountId).pinnedFavorites);
-    window.addEventListener(PREFS_CHANGE_EVENT, syncPrefs);
-    return () => window.removeEventListener(PREFS_CHANGE_EVENT, syncPrefs);
-  }, [accountId]);
-
-  useEffect(() => {
-    if (!pinManagerOpen || typeof window === 'undefined') return;
-    const onPointerDown = (event: MouseEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (pinManagerRef.current?.contains(target) || target?.closest?.('[data-rail-pin-toggle]')) return;
-      setPinManagerOpen(false);
-    };
-    window.addEventListener('mousedown', onPointerDown);
-    return () => window.removeEventListener('mousedown', onPointerDown);
-  }, [pinManagerOpen]);
-
-  const handleTogglePin = useCallback(
-    (item: Omit<PinnedFavoriteItem, 'pinnedAt'>) => {
-      const result = togglePinnedFavorite(item, accountId);
-      setPinnedFavorites(result.favorites);
-    },
-    [accountId],
-  );
-
-  const isHrefPinned = useCallback(
-    (href: string) => pinnedFavorites.some((fav) => fav.href === href),
-    [pinnedFavorites],
-  );
 
   const clearCloseTimer = useCallback(() => {
     if (closeTimerRef.current !== null && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
@@ -394,7 +332,6 @@ export function PrimaryRail({ page, links, account = null }: PrimaryRailProps) {
         clearCloseTimer();
         setOverlay(null);
         setFlyoutHeight(null);
-        setPinManagerOpen(false);
       }
     };
     syncHash();
@@ -550,71 +487,6 @@ export function PrimaryRail({ page, links, account = null }: PrimaryRailProps) {
             </a>
           );
         })}
-
-        <div className="rwb-dock-tier-sep" aria-hidden="true" />
-
-        <a
-          href={MANAGEMENT_GROUP.href}
-          data-rail-tier="management"
-          data-rail-management-entry=""
-          className={`rwb-dock-module-btn ${isManagementActive ? 'is-active' : ''} ${hoveredModulePage === MANAGEMENT_GROUP.page ? 'is-hovered' : ''}`.trim()}
-          aria-label={MANAGEMENT_GROUP.title}
-          aria-current={isManagementActive ? 'page' : undefined}
-          aria-expanded={hoveredModulePage === MANAGEMENT_GROUP.page}
-          onMouseEnter={(e) => openModuleFlyout(MANAGEMENT_GROUP, e.currentTarget)}
-          onMouseLeave={scheduleClose}
-          onFocus={(e) => openModuleFlyout(MANAGEMENT_GROUP, e.currentTarget)}
-          onClick={closeImmediately}
-        >
-          <span className="rwb-dock-module-glyph" aria-hidden="true">
-            <ShellIcon name={MANAGEMENT_GROUP.icon} />
-          </span>
-        </a>
-
-        <div className="rwb-dock-tier-sep" aria-hidden="true" />
-
-        <div className="rwb-dock-favorites" data-rail-favorites="" aria-label="已固定常用项">
-          {pinnedFavorites.map((fav) => {
-            const favIcon = fav.icon && hasShellIcon(fav.icon) ? fav.icon : 'pin';
-            const favActive = currentHash === fav.href;
-            return (
-              <a
-                key={fav.id}
-                href={fav.href}
-                data-rail-favorite={fav.id}
-                className={`rwb-dock-fav-btn${favActive ? ' is-active' : ''}`}
-                aria-label={`已固定：${fav.label}`}
-                aria-current={favActive ? 'page' : undefined}
-                onMouseEnter={(e) => openSimpleTooltip(`固定 · ${fav.label}`, e.currentTarget)}
-                onMouseLeave={scheduleClose}
-                onClick={closeImmediately}
-              >
-                <ShellIcon name={favIcon} />
-              </a>
-            );
-          })}
-          <button
-            type="button"
-            className={`rwb-dock-fav-btn${pinManagerOpen ? ' is-active' : ''}`}
-            data-rail-pin-toggle=""
-            aria-label="管理固定常用项"
-            aria-haspopup="dialog"
-            aria-expanded={pinManagerOpen}
-            onMouseEnter={(e) => openSimpleTooltip('固定常用项', e.currentTarget)}
-            onMouseLeave={scheduleClose}
-            onClick={(e) => {
-              closeImmediately();
-              const rect = e.currentTarget.getBoundingClientRect();
-              const railRect = e.currentTarget.closest('.rwb-icon-dock')?.getBoundingClientRect();
-              const left = Math.round((railRect ? railRect.right : rect.right) + 8);
-              const top = Math.max(12, Math.min(Math.round(rect.top - 120), Math.max(12, window.innerHeight - 380)));
-              setPinManagerPos({ top, left });
-              setPinManagerOpen((prev) => !prev);
-            }}
-          >
-            <ShellIcon name="pin" />
-          </button>
-        </div>
       </div>
 
       {overlay && typeof document !== 'undefined'
@@ -650,48 +522,18 @@ export function PrimaryRail({ page, links, account = null }: PrimaryRailProps) {
                       </div>
                       <div className="rwb-dock-flyout-list">
                         {overlay.group.items.map((item) => {
-                          const active =
-                            overlay.group.page === 'settings'
-                              ? currentHash === item.href
-                              : isSubItemActive(item, currentHash, activeModule, overlay.group.page);
-                          const pinned = isHrefPinned(item.href);
-                          const category =
-                            overlay.group.page === 'settings'
-                              ? 'management'
-                              : overlay.group.page === 'skills'
-                                ? 'capability'
-                                : 'business';
+                          const active = isSubItemActive(item, currentHash, activeModule, overlay.group.page);
                           return (
-                            <div key={item.href} className="rwb-dock-flyout-row">
-                              <a
-                                href={item.href}
-                                role="menuitem"
-                                className={`rwb-dock-flyout-item ${active ? 'active' : ''}`.trim()}
-                                aria-current={active ? 'page' : undefined}
-                                onClick={closeImmediately}
-                              >
-                                <span className="rwb-dock-flyout-label">{item.label}</span>
-                              </a>
-                              <button
-                                type="button"
-                                className={`rwb-dock-pin-inline-btn${pinned ? ' is-pinned' : ''}`}
-                                data-pin-shortcut={`${overlay.group.page}:${item.id}`}
-                                aria-label={pinned ? `取消固定 ${item.label}` : `固定 ${item.label}`}
-                                aria-pressed={pinned}
-                                title={pinned ? '取消固定' : '固定到侧栏'}
-                                onClick={() =>
-                                  handleTogglePin({
-                                    id: `${overlay.group.page}-${item.id}`,
-                                    label: item.label,
-                                    href: item.href,
-                                    icon: item.icon,
-                                    category,
-                                  })
-                                }
-                              >
-                                <ShellIcon name="pin" />
-                              </button>
-                            </div>
+                            <a
+                              key={item.href}
+                              href={item.href}
+                              role="menuitem"
+                              className={`rwb-dock-flyout-item ${active ? 'active' : ''}`.trim()}
+                              aria-current={active ? 'page' : undefined}
+                              onClick={closeImmediately}
+                            >
+                              <span className="rwb-dock-flyout-label">{item.label}</span>
+                            </a>
                           );
                         })}
                       </div>
@@ -709,54 +551,6 @@ export function PrimaryRail({ page, links, account = null }: PrimaryRailProps) {
                 {overlay.kbd ? <span className="rwb-dock-tooltip-kbd">{overlay.kbd}</span> : null}
               </div>
             ),
-            document.body,
-          )
-        : null}
-
-      {pinManagerOpen && typeof document !== 'undefined'
-        ? createPortal(
-            <div
-              ref={pinManagerRef}
-              className="rwb-pin-manager-popover"
-              role="dialog"
-              aria-label="固定常用项"
-              data-rail-pin-manager=""
-              style={{ top: `${pinManagerPos.top}px`, left: `${pinManagerPos.left}px` }}
-            >
-              <div className="rwb-pin-manager-head">
-                <span className="rwb-pin-manager-title">固定常用视图（账号同步）</span>
-                <button
-                  type="button"
-                  className="rwb-dock-pin-inline-btn is-pinned"
-                  aria-label="关闭固定常用项"
-                  onClick={() => setPinManagerOpen(false)}
-                >
-                  <ShellIcon name="close" />
-                </button>
-              </div>
-              <div className="rwb-pin-manager-list">
-                {PINNABLE_SHORTCUT_PRESETS.map((preset) => {
-                  const pinned = isHrefPinned(preset.href);
-                  const iconName = preset.icon && hasShellIcon(preset.icon) ? preset.icon : 'pin';
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      className="rwb-pin-manager-item"
-                      data-pin-preset={preset.id}
-                      aria-pressed={pinned}
-                      onClick={() => handleTogglePin(preset)}
-                    >
-                      <span className="rwb-pin-manager-item-left">
-                        <ShellIcon name={iconName} />
-                        <span>{preset.label}</span>
-                      </span>
-                      <span>{pinned ? '已固定' : '固定'}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>,
             document.body,
           )
         : null}

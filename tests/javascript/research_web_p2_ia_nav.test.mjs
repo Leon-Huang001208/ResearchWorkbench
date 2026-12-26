@@ -91,14 +91,41 @@ test('R30 source contracts: all new P2 components obey UI_STANDARDS (no dangerou
   assert.match(avatarSrc, /#\/settings\/channels/);
 
   const railSrc = readRel('app/research_web/ui_frontend/src/PrimaryRail.tsx');
-  assert.match(railSrc, /data-rail-management-entry=""/);
-  assert.match(railSrc, /data-rail-favorites=""/);
-  assert.match(railSrc, /data-rail-pin-toggle=""/);
+  assert.doesNotMatch(railSrc, /data-rail-management-entry=""/);
+  assert.doesNotMatch(railSrc, /data-rail-favorites=""/);
+  assert.doesNotMatch(railSrc, /data-rail-pin-toggle=""/);
 
   const topbarSrc = readRel('app/research_web/ui_frontend/src/Topbar.tsx');
+  assert.match(topbarSrc, /rwb-topbar-settings-btn/);
   assert.match(topbarSrc, /data-global-inbox-trigger=""/);
+  assert.match(topbarSrc, /data-tooltip="通知"/);
   assert.match(topbarSrc, /data-safe-return-trigger=""/);
-  assert.match(topbarSrc, /<AvatarPrefsPopover\b/);
+  assert.doesNotMatch(topbarSrc, /<AvatarPrefsPopover\b/);
+
+  const inboxSrc = readRel('app/research_web/ui_frontend/src/GlobalInboxDrawer.tsx');
+  assert.match(inboxSrc, /<span>通知<\/span>/);
+  assert.doesNotMatch(inboxSrc, /全局待办与提醒/);
+  assert.doesNotMatch(inboxSrc, /href="#\/today"/);
+  assert.doesNotMatch(topbarSrc, /id: 'today'/);
+
+  const settingsSrc = readRel('app/research_web/ui_frontend/src/SettingsWorkbench.tsx');
+  const devicePrefsSrc = readRel('app/research_web/ui_frontend/src/device-prefs.ts');
+  assert.doesNotMatch(settingsSrc, /\['#\/today', '今日总览'\]/);
+  for (const href of [
+    '#/fingpt?view=ask',
+    '#/market',
+    '#/assets/search',
+    '#/intel/discovery',
+    '#/frameworks',
+    '#/simulation/macro',
+    '#/reports',
+    '#/delivery',
+    '#/topics',
+    '#/skills',
+  ]) {
+    assert.ok(settingsSrc.includes(`'${href}'`), `SettingsWorkbench DEFAULT_HOME_OPTIONS must include ${href}`);
+    assert.ok(devicePrefsSrc.includes(`'${href}'`), `device-prefs DEFAULT_HOME_CHOICES must include ${href}`);
+  }
 
   const overlaysSrc = readRel('app/research_web/ui_frontend/src/OverlaysHost.tsx');
   assert.match(overlaysSrc, /GlobalInboxDrawer/);
@@ -325,6 +352,49 @@ test('R30 runtime behavior via shell-dist: startup priority, pinable favorites, 
   );
   assert.equal(deniedLink.allowed, false);
   assert.equal(deniedLink.href, null);
+
+  // Live workspace feed projection (reports + catalog health + FinGPT + onboarding)
+  const liveSnap = shell.buildLiveWorkspaceFeed({
+    nowMs: Date.parse('2026-12-26T08:00:00Z'),
+    reportWorkflows: [
+      {
+        id: 'etf-weekly',
+        name: 'ETF 周度观察',
+        status: 'enabled',
+        latest_run: { id: 'run-1', status: 'awaiting_review', period_label: '2026-W50', summary: '产出已就绪', agent_name: 'codex', updated_at: '2026-12-26T07:00:00Z' },
+      },
+      {
+        id: 'chinext-weekly',
+        name: '创业板50周报',
+        status: 'enabled',
+        latest_run: { id: 'run-2', status: 'blocked_data', failure_code: 'provider_timeout', updated_at: '2026-12-26T06:00:00Z' },
+      },
+      {
+        id: 'compass-weekly',
+        name: '投资风向标',
+        status: 'enabled',
+        latest_run: { id: 'run-3', status: 'completed', updated_at: '2026-12-25T10:00:00Z' },
+      },
+    ],
+    catalogSources: [
+      { id: 'openbb', name: 'OpenBB', readiness: { allowed: true, configured: true, health: 'unavailable', integration_state: 'blocked_dependency', failure_code: 'blocked_dependency' } },
+      { id: 'ifind', name: 'iFinD', readiness: { allowed: false, configured: false, health: 'untested', integration_state: 'disabled' } },
+      { id: 'akshare', name: 'AKShare', readiness: { allowed: true, configured: true, health: 'healthy', integration_state: 'ready' } },
+    ],
+    fingptSessions: [
+      { id: 's-fail', title: '茅台估值复盘', status: 'failed', model: 'deepseek-v4-pro', updated_at: '2026-12-26T05:00:00Z' },
+      { id: 's-ok', title: '今日市场行情', status: 'completed', model: 'ds/flash-fast', deep_research: true, turn_count: 2, updated_at: '2026-12-26T04:00:00Z' },
+    ],
+    onboardingTasks: [
+      { id: 'ob-1', source_name: '券商研报源', status: 'awaiting_decision', updated_at: '2026-12-26T07:30:00Z' },
+    ],
+  });
+  assert.equal(liveSnap.pendingApprovals.length, 2, 'awaiting_review report + awaiting_decision onboarding');
+  assert.equal(liveSnap.dataImpacts.length, 2, 'blocked_data report + broken allowed/configured OpenBB (disabled iFinD ignored)');
+  assert.equal(liveSnap.actionItems.length, 3, 'review report + blocked report + failed FinGPT session');
+  const liveAgg = shell.aggregateInboxItems(liveSnap.events);
+  assert.equal(liveAgg.actionableCount, 5);
+  assert.equal(liveAgg.historyItems.length, 2);
 
   // --- R30.7C: Shared Config Diff Preview & Lifecycle Policy ---
   const diffs = shell.computeConfigDiffs(

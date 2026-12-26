@@ -140,13 +140,16 @@ export const PREFS_CHANGE_EVENT = 'rwb-ia-prefs-change';
 const DEFAULT_FALLBACK_HOME = '#/market';
 
 export const DEFAULT_HOME_CHOICES: ReadonlyArray<{ href: string; label: string }> = [
+  { href: '#/fingpt?view=ask', label: 'FinGPT' },
   { href: '#/market', label: '市场全景' },
   { href: '#/today', label: '今日总览' },
-  { href: '#/assets', label: '自选终端' },
+  { href: '#/assets/search', label: '全市场看盘' },
   { href: '#/intel/discovery', label: '实时资讯' },
   { href: '#/frameworks', label: '今日裁决' },
   { href: '#/simulation/macro', label: '宏观与配置' },
   { href: '#/reports', label: '报告工作台' },
+  { href: '#/delivery', label: '成果交付中心' },
+  { href: '#/topics', label: '研究专题' },
   { href: '#/skills', label: '能力中心' },
 ];
 

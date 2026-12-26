@@ -5,7 +5,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent }
 import { Badge, Button, Field, GlassModal, SecretInput, StatusBanner, notifyToast } from './components';
 import { ShellIcon } from './icons';
 import { getPageGuideShortcuts, resolvePageGuide } from './page-guide-catalog';
-import { AvatarPrefsPopover } from './AvatarPrefsPopover';
 import type { RailAccountSummary } from './PrimaryRail';
 import { GLOBAL_INBOX_COUNT_EVENT, GLOBAL_INBOX_TOGGLE_EVENT } from './GlobalInboxDrawer';
 import {
@@ -357,7 +356,6 @@ const QUICK_COMMANDS: Array<{
   icon: string;
   keywords: string;
 }> = [
-  { id: 'today', label: '今日总览', group: '总览', href: '#/today', icon: 'calendar', keywords: '今日 总览 待办 晨会 延迟 审批 启动页' },
   { id: 'fingpt', label: 'FinGPT', group: '研究', href: '#/fingpt?view=ask', icon: 'chat', keywords: 'AI 问答 搜索 研究 Agent 数据 查询' },
   { id: 'market-dashboard', label: '市场全景', group: '市场', href: '#/market', icon: 'gauge', keywords: '市场 全景 全球指数 广度 规模风向标 大盘' },
   { id: 'market-ranking', label: '综合排名', group: '市场', href: '#/market?view=ranking', icon: 'candles', keywords: '综合排名 九宫格 涨跌幅 5分钟 换手率 个股热图 成交额' },
@@ -396,7 +394,6 @@ export function Topbar({
   hasSidebarControl = true,
   onToggleResearchHistory,
   contextOpen = false,
-  account = null,
   inboxActionCount,
   onOpenInbox,
   runtimeStatus,
@@ -1090,9 +1087,9 @@ export function Topbar({
           type="button"
           className="rwb-topbar-nav-btn rwb-topbar-inbox-btn"
           data-global-inbox-trigger=""
-          aria-label={`全局待办与提醒${liveInboxCount > 0 ? `（${liveInboxCount} 项待处理）` : ''}`}
-          data-tooltip="全局待办与提醒"
-          title="全局待办与提醒"
+          aria-label={`通知${liveInboxCount > 0 ? `（${liveInboxCount} 条未处理）` : ''}`}
+          data-tooltip="通知"
+          title="通知"
           onClick={handleToggleInbox}
         >
           <ShellIcon name="bell" />
@@ -1112,7 +1109,6 @@ export function Topbar({
           >
             <ShellIcon name="settings" />
           </a>
-          <AvatarPrefsPopover account={account} />
         </div>
       </div>
       <GlassModal
