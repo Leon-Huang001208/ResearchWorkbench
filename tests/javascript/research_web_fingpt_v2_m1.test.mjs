@@ -1051,7 +1051,7 @@ test('V2-M1 FinGPT UI: T3 interleaved timeline, zero .fg-runbar/TurnMetaBar, tra
     assert.ok(slashPopover, 'Typing / opens upward Slash Commands autocomplete popover');
     assert.equal(slashPopover.querySelector('input'), null, 'Slash Commands popover has zero inner search box');
     const slashCmds = Array.from(slashPopover.querySelectorAll('[data-slash-option]'), (b) => b.getAttribute('data-slash-option'));
-    assert.deepEqual(slashCmds, ['deep', 'plan', 'collab', 'model', 'asof', 'attach', 'export', 'clear']);
+    assert.deepEqual(slashCmds, ['deep', 'plan', 'compare', 'collab', 'model', 'asof', 'attach', 'export', 'clear']);
 
     // Filter `/as` -> `/asof` -> Enter opens `/asof` presets popover
     textarea._value = '/as';
@@ -1123,12 +1123,49 @@ test('V2-M1 FinGPT UI: T3 interleaved timeline, zero .fg-runbar/TurnMetaBar, tra
     const settingsBtn = errBanner.querySelector('[data-cli-error-settings="true"]');
     assert.ok(settingsBtn && settingsBtn.getAttribute('href') === '#/settings/agents');
 
-    // 6. #212: Blank FinGPT home page MUST NOT render 会话概览 button
+    // 6. Blank FinGPT home page keeps 会话概览 button visible for pre-send as_of / settings inspection,
+    //    while omitting the turns/collaborators section until a session actually starts.
     const homeRoute = { page: 'fingpt', terminal: true };
     const homeState = { ...state, route: homeRoute, detail: null };
     paint(null, homeRoute, homeState);
     await flush(80);
-    assert.equal(container.querySelector('button[aria-label="会话概览"]'), null, 'Blank FinGPT home page must NEVER show 会话概览 button');
+    const homeOverviewBtn = container.querySelector('button[aria-label="会话概览"]');
+    assert.ok(homeOverviewBtn, 'Blank FinGPT home page renders 会话概览 button in top-right tools');
+    const homeInspector = container.querySelector('[data-session-inspector="true"]');
+    assert.ok(homeInspector, 'Blank FinGPT home page mounts Session Inspector popover');
+    const homeAsOfBtn = homeInspector.querySelector('[data-inspector-asof="true"]');
+    assert.ok(homeAsOfBtn, 'Blank FinGPT home page exposes 研究时点 setting in Session Inspector');
+    assert.equal(homeInspector.querySelector('[data-inspector-block="turns"]'), null, 'Blank FinGPT home page must not fabricate a completed turn before any message is sent');
+
+    // Editing 研究时点 keeps the date input mounted while editing and commits on 完成
+    homeAsOfBtn.click();
+    await flush(40);
+    const asOfEditor = homeInspector.querySelector('[data-inspector-asof-editor="true"]');
+    assert.ok(asOfEditor, 'Clicking 研究时点 opens inline date editor');
+    const dateInput = asOfEditor.querySelector('input[type="date"]');
+    assert.ok(dateInput, 'Inline editor renders native date input');
+    dateInput._value = '2025-06-30';
+    dateInput.dispatchEvent(new env.Event('input', { bubbles: true }));
+    dateInput.dispatchEvent(new env.Event('change', { bubbles: true }));
+    await flush(30);
+    assert.ok(homeInspector.querySelector('[data-inspector-asof-editor="true"]'), 'Typing/picking a date keeps editor open until confirmed');
+    const doneBtn = Array.from(asOfEditor.querySelectorAll('button')).find((b) => b.textContent.trim() === '完成');
+    assert.ok(doneBtn, 'Inline editor renders 完成 button');
+    doneBtn.click();
+    await flush(40);
+    assert.equal(homeInspector.querySelector('[data-inspector-asof-editor="true"]'), null, 'Clicking 完成 closes inline editor');
+    assert.equal(homeState.researchAsOf, '2025-06-30', 'Confirming 研究时点 updates draft researchAsOf state');
+
+    // Guard against .fg-overview button { width: 100% } crushing inline buttons/date input
+    const inspectorCss = fs.readFileSync(
+      path.join(ROOT, 'app/research_web/ui_frontend/src/styles/fingpt-terminal.css'),
+      'utf8',
+    );
+    assert.match(inspectorCss, /#app \.fg-overview\.fg-session-inspector \.fg-inspector-inline-btn\s*\{[^}]*width:\s*auto;/);
+    assert.match(inspectorCss, /#app \.fg-overview\.fg-session-inspector \.fg-inspector-date-input\s*\{[^}]*min-width:\s*8\.5rem;/);
+    // Guard T3 Code flush-left expanded timeline (zero left border line & zero nested max-height scroll trap)
+    assert.match(inspectorCss, /#app \.app-shell #main \.fg-trail-v2 \.fg-tl-body\s*\{[^}]*border-inline-start:\s*0;/);
+    assert.match(inspectorCss, /#app \.app-shell #main \.fg-trail-v2 \.fg-tl-body\s*\{[^}]*max-height:\s*none;/);
 
     wb.unmount?.();
   } finally {

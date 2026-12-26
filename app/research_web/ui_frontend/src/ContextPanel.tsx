@@ -151,6 +151,7 @@ export function ContextPanel({
     terminal?.status === 'completed' ? '已完成' : study?.sessionId ? '已保存' : '新研究';
   const [choosing, setChoosing] = useState(false);
   const [editingAsOf, setEditingAsOf] = useState(false);
+  const [draftAsOf, setDraftAsOf] = useState('');
   const [deliveryChannels, setDeliveryChannels] = useState<DeliveryChannelTarget[]>([]);
   const [channelsLoaded, setChannelsLoaded] = useState(false);
   const [notifyEnabled, setNotifyEnabled] = useState(Boolean(terminal?.notifyOnComplete));
@@ -359,27 +360,25 @@ export function ContextPanel({
         : <div key={selectedTab} className="context-tab-panel" data-fg-view={referenceHost ? selectedTab : undefined} ref={panelRef} />}
     </aside>
       {terminal && <div className="fg-top-tools">
-        {hasActiveSession && (
-          <>
-            <button type="button" className="rwb-topbar-nav-btn" aria-label="会话概览" data-tooltip="会话概览"
-              popoverTarget={summaryId}
-              onClick={() => {
-                if (m2FinGPT && terminal.m3?.listLinkageTargets) {
-                  void terminal.m3
-                    .listLinkageTargets()
-                    .then((res) => {
-                      const usable = (res.deliveryChannels || []).filter(
-                        (ch) => ch.enabled !== false && ch.configured !== false,
-                      );
-                      setDeliveryChannels(usable);
-                      setChannelsLoaded(true);
-                    })
-                    .catch(() => {
-                      setChannelsLoaded(true);
-                    });
-                }
-              }}><ShellIcon name="panelSummary"/></button>
-            {m2FinGPT ? (() => {
+        <button type="button" className="rwb-topbar-nav-btn" aria-label="会话概览" data-tooltip="会话概览"
+          popoverTarget={summaryId}
+          onClick={() => {
+            if (m2FinGPT && study?.sessionId && terminal.m3?.listLinkageTargets) {
+              void terminal.m3
+                .listLinkageTargets()
+                .then((res) => {
+                  const usable = (res.deliveryChannels || []).filter(
+                    (ch) => ch.enabled !== false && ch.configured !== false,
+                  );
+                  setDeliveryChannels(usable);
+                  setChannelsLoaded(true);
+                })
+                .catch(() => {
+                  setChannelsLoaded(true);
+                });
+            }
+          }}><ShellIcon name="panelSummary"/></button>
+        {m2FinGPT ? (() => {
           const allTurnMetas: Array<{ round: number; meta: ResearchTurnMeta }> = [];
           const seenTurn = new Set<string>();
           for (const round of terminal.turns || []) {
@@ -510,7 +509,7 @@ export function ContextPanel({
 
           const turnRosterRows = allTurnMetas.length > 0
             ? allTurnMetas
-            : activeHarnessName
+            : hasActiveSession && activeHarnessName
               ? [{
                   round: 1,
                   meta: {
@@ -527,7 +526,24 @@ export function ContextPanel({
           const summaryMetricsText = aggregateInspectorMetrics(turnRosterRows, Boolean(terminal.running));
 
           return (
-            <section popover="auto" ref={summary} id={summaryId} className="fg-overview fg-overview-m2 fg-session-inspector" aria-label="会话概览" data-session-inspector="true">
+            <section
+              popover="auto"
+              ref={summary}
+              id={summaryId}
+              className="fg-overview fg-overview-m2 fg-session-inspector"
+              aria-label="会话概览"
+              data-session-inspector="true"
+              onToggle={(e) => {
+                const state = (e as unknown as { newState?: string }).newState;
+                if (state === 'closed' && editingAsOf) {
+                  if (draftAsOf !== asOfValue) {
+                    void handleAsOfUpdate(draftAsOf);
+                  } else {
+                    setEditingAsOf(false);
+                  }
+                }
+              }}
+            >
               {/* Section 1: Minimalist Core Config (Research As-Of + Conditional Complete Notification + Dynamic Pinned Skills) */}
               <div className="fg-inspector-section" data-inspector-block="config">
                 {editingAsOf ? (
@@ -537,16 +553,28 @@ export function ContextPanel({
                       type="date"
                       className="fg-inspector-date-input"
                       aria-label="设定研究时点"
-                      value={asOfValue}
+                      value={draftAsOf}
                       disabled={orgBusy}
-                      onChange={(e) => void handleAsOfUpdate(e.target.value)}
+                      onChange={(e) => setDraftAsOf(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleAsOfUpdate(draftAsOf);
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setEditingAsOf(false);
+                        }
+                      }}
                     />
-                    {asOfValue && (
+                    {(draftAsOf || asOfValue) && (
                       <button
                         type="button"
                         className="fg-inspector-inline-btn"
                         disabled={orgBusy}
-                        onClick={() => void handleAsOfUpdate('')}
+                        onClick={() => {
+                          setDraftAsOf('');
+                          void handleAsOfUpdate('');
+                        }}
                       >
                         清除
                       </button>
@@ -554,7 +582,8 @@ export function ContextPanel({
                     <button
                       type="button"
                       className="fg-inspector-inline-btn"
-                      onClick={() => setEditingAsOf(false)}
+                      disabled={orgBusy}
+                      onClick={() => void handleAsOfUpdate(draftAsOf)}
                     >
                       完成
                     </button>
@@ -564,7 +593,10 @@ export function ContextPanel({
                     type="button"
                     className="fg-inspector-row fg-inspector-row-action"
                     data-inspector-asof="true"
-                    onClick={() => setEditingAsOf(true)}
+                    onClick={() => {
+                      setDraftAsOf(asOfValue);
+                      setEditingAsOf(true);
+                    }}
                   >
                     <ShellIcon name="calendar" className="ui-icon fg-inspector-icon" />
                     <span className="fg-inspector-row-main">
@@ -747,8 +779,6 @@ export function ContextPanel({
               </button>)}
             </div>
           </section>
-        )}
-          </>
         )}
         <button type="button" className="rwb-topbar-nav-btn fg-space-toggle" data-toggle-context=""
           aria-label="研究空间" data-tooltip="研究空间" aria-expanded={!!spaceOpen}><ShellIcon name="panelRight"/></button>

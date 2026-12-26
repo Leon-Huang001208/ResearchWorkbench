@@ -1,4 +1,5 @@
 import { marketLabel, overseasIndices, rankCandidates } from './asset-candidates';
+import { fetchMultiAssetDirectoryItems } from './AssetSearchBox';
 import type { AssetSearchItem } from './workspace-types';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Badge, Button, Field, GlassModal, SecretInput, StatusBanner, notifyToast } from './components';
@@ -550,18 +551,30 @@ export function Topbar({
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setAssetSearching(true);
-      fetch(`/api/research/assets/search?q=${encodeURIComponent(q)}&limit=20`, {
-        credentials: 'same-origin',
-        signal: controller.signal,
-      })
-        .then((resp) => (resp.ok ? resp.json() : null))
-        .then((data) => {
+      Promise.all([
+        fetch(`/api/research/assets/search?q=${encodeURIComponent(q)}&limit=20`, {
+          credentials: 'same-origin',
+          signal: controller.signal,
+        })
+          .then((resp) => (resp.ok ? resp.json() : null))
+          .catch(() => null),
+        fetchMultiAssetDirectoryItems(q, { limit: 12, signal: controller.signal }),
+      ])
+        .then(([data, multiItems]) => {
           if (controller.signal.aborted) return;
           const items = Array.isArray(data?.items) ? data.items : [];
-          setAssetHits(rankCandidates(q, [...items, ...local], 6));
+          const combined: AssetSearchItem[] = [];
+          const seen = new Set<string>();
+          for (const row of [...items, ...multiItems, ...local]) {
+            const sym = String(row?.asset || '').trim().toUpperCase();
+            if (!sym || seen.has(sym)) continue;
+            seen.add(sym);
+            combined.push(row as AssetSearchItem);
+          }
+          setAssetHits(rankCandidates(q, combined, 8));
         })
         .catch(() => {
-          if (!controller.signal.aborted) setAssetHits(rankCandidates(q, local, 6));
+          if (!controller.signal.aborted) setAssetHits(rankCandidates(q, local, 8));
         })
         .finally(() => {
           if (!controller.signal.aborted) setAssetSearching(false);

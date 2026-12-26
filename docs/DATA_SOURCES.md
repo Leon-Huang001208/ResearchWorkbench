@@ -1,5 +1,11 @@
 # 数据源清单
 
+## 全市场多资产拼音目录（ETF / 公募基金 / 可转债，2026-12-26，macOS 本机）
+
+FinGPT `@` 标的联想（`app/research_web/fingpt_harness/multi_asset_directory.py`、`mentions.py`）除接入全市场 31,295 条股票与官方指数目录（`asset_workspace.directory`）外，复用已登记于 [external_sources.json](../app/research_web/datahub/external_sources.json) 的两路免密钥东方财富只读公开名录（禁止重定向、24 小时 0600 账号级原子磁盘缓存、仅作证券身份与拼音缩写检索，不作为行情/估值依据）：
+- **全市场场内 ETF + 公募基金名录**（`ext_eastmoney/legacy-4`，`https://fund.eastmoney.com/js/fundcode_search.js`）：2026-12-26 macOS 实测 HTTP 200 返回 **31,095** 条（按代码与名称分离出 **1,658 只沪深场内 ETF** `.SH`/`.SZ` 与 **29,437 只公募基金** `.OF`，自带官方拼音首字母）。
+- **全市场在市可转债名录**（`ext_eastmoney/datacenter`，`https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_BOND_CB_LIST`）：2026-12-26 macOS 实测 HTTP 200 分 3 页返回 1,072 条，过滤已上市未退市沪深转债得 **303 只在市可转债**（`.SH`/`.SZ`，本地生成拼音首字母）。
+
 ## 资讯中心 27 路外部媒体源（2026-12-24，macOS 本机）
 
 资讯中心（`GET /api/research/discovery/news-center`、`app/research_web/discovery/news_center.py`）全部 27 路实时快讯与官方/财经 RSS/JSON 来源均统一登记于 [external_sources.json](../app/research_web/datahub/external_sources.json)（总计 76 个外部来源，设置 → 数据源 → 已整理外部来源自动可见），抓取层仅按 DataHub 登记端点发起只读 HTTPS 请求，不接受任意 URL，不绕过反爬/验证页。

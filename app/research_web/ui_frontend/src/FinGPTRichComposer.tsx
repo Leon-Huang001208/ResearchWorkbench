@@ -1,5 +1,6 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react';
 import { createFileTypeIconDom, FileTypeIcon } from './FileTypeIcon';
+import { InteractiveTickerToken } from './FinGPTTickerCard';
 import type {
   InlineTokenKind,
   InlineTokenPayload,
@@ -237,7 +238,8 @@ export function detectActiveTriggerInText(
   }
 
   // 2. `@` mentions (ticker / file / knowledge / report)
-  const atMatch = textBeforeCaret.match(/(^|\s)(@([^\s@]*))$/);
+  // Allow trigger after Chinese text/punctuation while still ignoring email addresses (`foo@bar.com`).
+  const atMatch = textBeforeCaret.match(/(^|[^A-Za-z0-9._-])(@([^\s@]*))$/);
   if (atMatch) {
     const rawMatch = atMatch[2];
     return {
@@ -249,8 +251,8 @@ export function detectActiveTriggerInText(
     };
   }
 
-  // 3. `$` skills
-  const dollarMatch = textBeforeCaret.match(/(^|\s)(\$([^\s$]*))$/);
+  // 3. `$` skills (also allow directly after Chinese text/punctuation)
+  const dollarMatch = textBeforeCaret.match(/(^|[^A-Za-z0-9._-])(\$([^\s$]*))$/);
   if (dollarMatch) {
     const rawMatch = dollarMatch[2];
     return {
@@ -329,8 +331,9 @@ export function replaceTriggerWithToken(
   }
   const lastIdx = working.length - 1;
   if (lastIdx >= 0 && working[lastIdx].kind === 'text') {
-    const cleaned = (working[lastIdx].text || '').replace(/(?:^|\s)(?:@[^\s@]*|\$[^\s$]*|\/asof(?:\s+[^\s]*)?|\/[^\s]*)$/i, (m) =>
-      m.startsWith(' ') ? ' ' : '',
+    const cleaned = (working[lastIdx].text || '').replace(
+      /(^|[^A-Za-z0-9._-])(?:@[^\s@]*|\$[^\s$]*|\/asof(?:\s+[^\s]*)?|\/[^\s]*)$/i,
+      '$1',
     );
     working[lastIdx] = { kind: 'text', text: cleaned };
   }
@@ -442,6 +445,40 @@ function addSvgChild(doc: Document, parent: SVGElement, tag: string, attrs: Reco
   parent.appendChild(el);
 }
 
+type TickerAssetIconKind = 'stock' | 'etf' | 'fund' | 'index' | 'bond' | 'commodity' | 'futures';
+
+export function resolveTickerAssetType(token: InlineTokenPayload): TickerAssetIconKind {
+  const explicit = String(token.asset_type || '').trim().toLowerCase();
+  if (
+    explicit === 'stock' ||
+    explicit === 'etf' ||
+    explicit === 'fund' ||
+    explicit === 'index' ||
+    explicit === 'bond' ||
+    explicit === 'commodity' ||
+    explicit === 'futures'
+  ) {
+    return explicit;
+  }
+  const sym = String(token.symbol || token.id || '').trim().toUpperCase();
+  if (!sym) return 'stock';
+  if (sym.endsWith('.OF')) return 'fund';
+  if (/^(?:51[0-8]\d{3}|56\d{4}|58\d{4})\.SH$|^159\d{3}\.SZ$/.test(sym)) return 'etf';
+  if (/^(?:110|111|113|118)\d{3}\.SH$|^(?:123|127|128)\d{3}\.SZ$|\.IB$/.test(sym)) return 'bond';
+  if (
+    /^(?:000001|000016|000300|000688|000852|000905)\.SH$|^399\d{3}\.SZ$|^899\d{3}\.BJ$|\.(?:HI|GI|HSID)$|^(?:HSI|HSTECH|HSCEI|DJI|NASDAQ|SP500)$/.test(
+      sym,
+    )
+  ) {
+    return 'index';
+  }
+  if (/^(?:XAUUSD|XAGUSD|WTI|BRENT|LMECU|COMEXGC|COMEXSI|COMEXHG|AU9999|AUTD|SHAU|PT9995|IAU9999)$/.test(sym)) {
+    return 'commodity';
+  }
+  if (/^(?:AU|AG|CU|SC|RB|I|M|LC|IF|IH|IC|IM|TL|T|TF|TS)0$/.test(sym)) return 'futures';
+  return 'stock';
+}
+
 function createTokenIconDom(doc: Document, token: InlineTokenPayload): SVGElement {
   if (token.kind === 'skill') {
     const svg = makeSvg(doc, '0 0 16 16', 14, 'fg-token-icon fg-token-icon--skill');
@@ -462,23 +499,146 @@ function createTokenIconDom(doc: Document, token: InlineTokenPayload): SVGElemen
     return svg;
   }
   if (token.kind === 'ticker') {
-    const svg = makeSvg(doc, '0 0 16 16', 14, 'fg-token-icon fg-token-icon--ticker');
-    addSvgChild(doc, svg, 'path', {
-      d: 'M2 11.5 5.8 7.6 8.5 10.2 14 4.5',
-      stroke: 'currentColor',
-      'stroke-width': '1.5',
-      'stroke-linecap': 'round',
-      'stroke-linejoin': 'round',
-      fill: 'none',
-    });
-    addSvgChild(doc, svg, 'path', {
-      d: 'M10.4 4.5H14v3.6',
-      stroke: 'currentColor',
-      'stroke-width': '1.5',
-      'stroke-linecap': 'round',
-      'stroke-linejoin': 'round',
-      fill: 'none',
-    });
+    const assetType = resolveTickerAssetType(token);
+    const svg = makeSvg(doc, '0 0 16 16', 14, `fg-token-icon fg-token-icon--ticker fg-token-icon--${assetType}`);
+    svg.setAttribute('data-ticker-asset-type', assetType);
+    if (assetType === 'etf') {
+      // 堆叠篮子
+      addSvgChild(doc, svg, 'path', {
+        d: 'M8 2.2 13.6 5.2 8 8.2 2.4 5.2 8 2.2Z',
+        stroke: 'currentColor',
+        'stroke-width': '1.35',
+        'stroke-linejoin': 'round',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'path', {
+        d: 'M2.4 8.2 8 11.2l5.6-3',
+        stroke: 'currentColor',
+        'stroke-width': '1.35',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'path', {
+        d: 'M2.4 11 8 14l5.6-3',
+        stroke: 'currentColor',
+        'stroke-width': '1.35',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+        fill: 'none',
+      });
+    } else if (assetType === 'fund') {
+      // 抽离扇区饼图
+      addSvgChild(doc, svg, 'path', {
+        d: 'M7.4 3.1a5.3 5.3 0 1 0 5.5 5.5H7.4V3.1Z',
+        stroke: 'currentColor',
+        'stroke-width': '1.35',
+        'stroke-linejoin': 'round',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'path', {
+        d: 'M9.4 2.2v4.4h4.4A4.4 4.4 0 0 0 9.4 2.2Z',
+        fill: 'currentColor',
+      });
+    } else if (assetType === 'index') {
+      // 大盘晴雨表
+      addSvgChild(doc, svg, 'path', {
+        d: 'M2.6 11.8a5.8 5.8 0 1 1 10.8 0',
+        stroke: 'currentColor',
+        'stroke-width': '1.4',
+        'stroke-linecap': 'round',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'path', {
+        d: 'M8 10.6 10.8 6.4',
+        stroke: 'currentColor',
+        'stroke-width': '1.45',
+        'stroke-linecap': 'round',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'circle', { cx: '8', cy: '10.8', r: '1.4', fill: 'currentColor' });
+    } else if (assetType === 'bond') {
+      // 息票券
+      addSvgChild(doc, svg, 'path', {
+        d: 'M2.2 4.5a1.2 1.2 0 0 1 1.2-1.2h9.2a1.2 1.2 0 0 1 1.2 1.2v1.8a1.7 1.7 0 0 0 0 3.4v1.8a1.2 1.2 0 0 1-1.2 1.2H3.4a1.2 1.2 0 0 1-1.2-1.2V9.7a1.7 1.7 0 0 0 0-3.4V4.5Z',
+        stroke: 'currentColor',
+        'stroke-width': '1.35',
+        'stroke-linejoin': 'round',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'path', {
+        d: 'M6.2 6.1v3.8M9.8 6.4l-1.8 3.2',
+        stroke: 'currentColor',
+        'stroke-width': '1.25',
+        'stroke-linecap': 'round',
+        fill: 'none',
+      });
+    } else if (assetType === 'commodity') {
+      // 堆叠金锭
+      addSvgChild(doc, svg, 'path', {
+        d: 'M5.2 4.2h5.6l1.3 3.4H3.9l1.3-3.4Z',
+        fill: 'currentColor',
+      });
+      addSvgChild(doc, svg, 'path', {
+        d: 'M2.2 9.4h4.6l.9 2.8H1.3l.9-2.8ZM9.2 9.4h4.6l.9 2.8H8.3l.9-2.8Z',
+        stroke: 'currentColor',
+        'stroke-width': '1.25',
+        'stroke-linejoin': 'round',
+        fill: 'none',
+      });
+    } else if (assetType === 'futures') {
+      // 双向多空箭头
+      addSvgChild(doc, svg, 'path', {
+        d: 'M5.2 13V3m0 0L2.8 5.4M5.2 3l2.4 2.4',
+        stroke: 'currentColor',
+        'stroke-width': '1.4',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'path', {
+        d: 'M10.8 3v10m0 0-2.4-2.4m2.4 2.4 2.4-2.4',
+        stroke: 'currentColor',
+        'stroke-width': '1.4',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+        fill: 'none',
+      });
+    } else {
+      // 股票：迷你 K 线（两根蜡烛）
+      addSvgChild(doc, svg, 'path', {
+        d: 'M5 2.5v2.2M5 10.3v2.7',
+        stroke: 'currentColor',
+        'stroke-width': '1.35',
+        'stroke-linecap': 'round',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'rect', {
+        x: '3.2',
+        y: '4.7',
+        width: '3.6',
+        height: '5.6',
+        rx: '0.9',
+        stroke: 'currentColor',
+        'stroke-width': '1.35',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'path', {
+        d: 'M11 2v2M11 11.2v2.3',
+        stroke: 'currentColor',
+        'stroke-width': '1.35',
+        'stroke-linecap': 'round',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'rect', {
+        x: '9.2',
+        y: '4',
+        width: '3.6',
+        height: '7.2',
+        rx: '0.9',
+        fill: 'currentColor',
+      });
+    }
     return svg;
   }
   if (token.kind === 'asof') {
@@ -539,7 +699,9 @@ function buildTokenDomElement(doc: Document, token: InlineTokenPayload): HTMLSpa
     token.kind === 'asof'
       ? token.label || (token.date ? `截至 ${token.date}` : '历史时点')
       : token.kind === 'plan'
-        ? token.label || '/plan'
+        ? !token.label || /^\/?plan$/i.test(token.label.trim())
+          ? 'Plan'
+          : token.label.replace(/^\/+/, '')
         : token.label || token.symbol || token.id || '';
   span.appendChild(labelEl);
 
@@ -636,29 +798,67 @@ export function InlineTokenGlyph({ token, size = 14 }: { token: InlineTokenPaylo
     );
   }
   if (token.kind === 'ticker') {
+    const assetType = resolveTickerAssetType(token);
     return (
       <svg
-        className="fg-token-icon fg-token-icon--ticker"
+        className={`fg-token-icon fg-token-icon--ticker fg-token-icon--${assetType}`}
+        data-ticker-asset-type={assetType}
         width={size}
         height={size}
         viewBox="0 0 16 16"
         fill="none"
         aria-hidden="true"
       >
-        <path
-          d="M2 11.5 5.8 7.6 8.5 10.2 14 4.5"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <path
-          d="M10.4 4.5H14v3.6"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
+        {assetType === 'etf' ? (
+          <>
+            <path d="M8 2.2 13.6 5.2 8 8.2 2.4 5.2 8 2.2Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+            <path d="M2.4 8.2 8 11.2l5.6-3" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M2.4 11 8 14l5.6-3" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+          </>
+        ) : assetType === 'fund' ? (
+          <>
+            <path d="M7.4 3.1a5.3 5.3 0 1 0 5.5 5.5H7.4V3.1Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+            <path d="M9.4 2.2v4.4h4.4A4.4 4.4 0 0 0 9.4 2.2Z" fill="currentColor" />
+          </>
+        ) : assetType === 'index' ? (
+          <>
+            <path d="M2.6 11.8a5.8 5.8 0 1 1 10.8 0" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+            <path d="M8 10.6 10.8 6.4" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" />
+            <circle cx="8" cy="10.8" r="1.4" fill="currentColor" />
+          </>
+        ) : assetType === 'bond' ? (
+          <>
+            <path
+              d="M2.2 4.5a1.2 1.2 0 0 1 1.2-1.2h9.2a1.2 1.2 0 0 1 1.2 1.2v1.8a1.7 1.7 0 0 0 0 3.4v1.8a1.2 1.2 0 0 1-1.2 1.2H3.4a1.2 1.2 0 0 1-1.2-1.2V9.7a1.7 1.7 0 0 0 0-3.4V4.5Z"
+              stroke="currentColor"
+              strokeWidth="1.35"
+              strokeLinejoin="round"
+            />
+            <path d="M6.2 6.1v3.8M9.8 6.4l-1.8 3.2" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
+          </>
+        ) : assetType === 'commodity' ? (
+          <>
+            <path d="M5.2 4.2h5.6l1.3 3.4H3.9l1.3-3.4Z" fill="currentColor" />
+            <path
+              d="M2.2 9.4h4.6l.9 2.8H1.3l.9-2.8ZM9.2 9.4h4.6l.9 2.8H8.3l.9-2.8Z"
+              stroke="currentColor"
+              strokeWidth="1.25"
+              strokeLinejoin="round"
+            />
+          </>
+        ) : assetType === 'futures' ? (
+          <>
+            <path d="M5.2 13V3m0 0L2.8 5.4M5.2 3l2.4 2.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M10.8 3v10m0 0-2.4-2.4m2.4 2.4 2.4-2.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+          </>
+        ) : (
+          <>
+            <path d="M5 2.5v2.2M5 10.3v2.7" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+            <rect x="3.2" y="4.7" width="3.6" height="5.6" rx="0.9" stroke="currentColor" strokeWidth="1.35" />
+            <path d="M11 2v2M11 11.2v2.3" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+            <rect x="9.2" y="4" width="3.6" height="7.2" rx="0.9" fill="currentColor" />
+          </>
+        )}
       </svg>
     );
   }
@@ -716,8 +916,20 @@ export function InlineTokenPill({ token }: { token: InlineTokenPayload }) {
     token.kind === 'asof'
       ? token.label || (token.date ? `截至 ${token.date}` : '历史时点')
       : token.kind === 'plan'
-        ? token.label || '/plan'
+        ? !token.label || /^\/?plan$/i.test(token.label.trim())
+          ? 'Plan'
+          : token.label.replace(/^\/+/, '')
         : token.label || token.symbol || token.id || '';
+  if (token.kind === 'ticker' && (token.symbol || token.id)) {
+    return (
+      <InteractiveTickerToken
+        token={token}
+        assetType={resolveTickerAssetType(token)}
+        labelText={labelText}
+        glyph={<InlineTokenGlyph token={token} size={14} />}
+      />
+    );
+  }
   return (
     <span
       className={`fg-inline-token fg-inline-token--${token.kind}`}
@@ -768,6 +980,7 @@ export interface FinGPTRichComposerProps {
       liveAsOfError?: string;
     },
   ) => void;
+  onLiveTriggerChange?: (trigger: ActiveTrigger | null) => void;
   onPasteFiles?: (files: File[]) => void;
   onKeyDown?: (event: React.KeyboardEvent<HTMLDivElement>) => void;
   onSubmit?: () => void;
@@ -781,6 +994,7 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
       placeholder,
       disabled = false,
       onSegmentsChange,
+      onLiveTriggerChange,
       onPasteFiles,
       onKeyDown,
       onSubmit,
@@ -955,6 +1169,61 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
       emitUpdatedSegments(domSegs, hadAsOfBefore);
     };
 
+    const detectLiveComposingTrigger = (): ActiveTrigger | null => {
+      const el = editorRef.current;
+      if (!el) return null;
+      const domSegs = parseDomToSegments(el);
+      let textBefore = '';
+      let segIdx = -1;
+      if (typeof window !== 'undefined' && typeof window.getSelection === 'function') {
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount > 0 && sel.isCollapsed && sel.anchorNode?.nodeType === 3 && el.contains(sel.anchorNode)) {
+          textBefore = (sel.anchorNode.nodeValue || '').slice(0, sel.anchorOffset);
+          segIdx = Array.from(el.childNodes).indexOf(sel.anchorNode as ChildNode);
+        }
+      }
+      if (segIdx < 0) {
+        for (let i = domSegs.length - 1; i >= 0; i -= 1) {
+          if (domSegs[i].kind === 'text') {
+            segIdx = i;
+            textBefore = domSegs[i].text || '';
+            break;
+          }
+        }
+      }
+      if (segIdx < 0 || !textBefore) return null;
+      // macOS Chinese IME inserts spaces/apostrophes inside raw pinyin (e.g. `@g z m t` or `@gz'mt`)
+      const imeAtMatch = textBefore.match(/(^|[^A-Za-z0-9._-])(@([A-Za-z0-9\s'\u2019]{1,24}))$/);
+      if (imeAtMatch) {
+        const rawMatch = imeAtMatch[2];
+        const compactQuery = (imeAtMatch[3] || '').replace(/[\s'\u2019]+/g, '');
+        if (compactQuery) {
+          return {
+            kind: 'mention',
+            query: compactQuery,
+            rawMatch,
+            startIndex: textBefore.length - rawMatch.length,
+            segmentIndex: segIdx,
+          };
+        }
+      }
+      const imeDollarMatch = textBefore.match(/(^|[^A-Za-z0-9._-])(\$([A-Za-z0-9\s'\u2019]{1,24}))$/);
+      if (imeDollarMatch) {
+        const rawMatch = imeDollarMatch[2];
+        const compactQuery = (imeDollarMatch[3] || '').replace(/[\s'\u2019]+/g, '');
+        if (compactQuery) {
+          return {
+            kind: 'skill',
+            query: compactQuery,
+            rawMatch,
+            startIndex: textBefore.length - rawMatch.length,
+            segmentIndex: segIdx,
+          };
+        }
+      }
+      return detectActiveTriggerInText(textBefore, segIdx, segIdx === 0);
+    };
+
     useImperativeHandle(ref, () => ({
       focus: () => {
         const el = editorRef.current;
@@ -963,7 +1232,12 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
         placeCaretAtEnd(el);
       },
       insertToken: (token, trigger) => {
-        const nextSegs = replaceTriggerWithToken(segmentsRef.current, token, trigger);
+        const wasComposing = composingRef.current;
+        const baseSegs =
+          wasComposing && editorRef.current ? parseDomToSegments(editorRef.current) : segmentsRef.current;
+        composingRef.current = false;
+        if (wasComposing) lastDomSigRef.current = '';
+        const nextSegs = replaceTriggerWithToken(baseSegs, token, trigger);
         const insertedIdx = nextSegs.findIndex(
           (s) => s.kind === token.kind && (token.id ? s.id === token.id : true),
         );
@@ -1126,16 +1400,24 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
       const onNativeCompStart = () => {
         composingRef.current = true;
       };
+      const onNativeCompUpdate = () => {
+        if (composingRef.current) {
+          const live = detectLiveComposingTrigger();
+          if (live) onLiveTriggerChange?.(live);
+        }
+      };
       const onNativeCompEnd = () => {
         composingRef.current = false;
         readDomAndEmit();
       };
       el.addEventListener('change', onNativeChange);
       el.addEventListener('compositionstart', onNativeCompStart);
+      el.addEventListener('compositionupdate', onNativeCompUpdate);
       el.addEventListener('compositionend', onNativeCompEnd);
       return () => {
         el.removeEventListener('change', onNativeChange);
         el.removeEventListener('compositionstart', onNativeCompStart);
+        el.removeEventListener('compositionupdate', onNativeCompUpdate);
         el.removeEventListener('compositionend', onNativeCompEnd);
       };
     });
@@ -1158,12 +1440,22 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
         onCompositionStart={() => {
           composingRef.current = true;
         }}
+        onCompositionUpdate={() => {
+          if (composingRef.current) {
+            const live = detectLiveComposingTrigger();
+            if (live) onLiveTriggerChange?.(live);
+          }
+        }}
         onCompositionEnd={() => {
           composingRef.current = false;
           readDomAndEmit();
         }}
         onInput={() => {
-          if (composingRef.current) return;
+          if (composingRef.current) {
+            const live = detectLiveComposingTrigger();
+            if (live) onLiveTriggerChange?.(live);
+            return;
+          }
           readDomAndEmit();
         }}
         onPaste={handlePaste}

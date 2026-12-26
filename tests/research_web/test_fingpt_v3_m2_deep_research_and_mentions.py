@@ -605,6 +605,191 @@ async def test_unified_mentions_api_all_categories_security_and_openapi(
         assert res_403.json()["error"]["code"] == "external_harness_forbidden"
 
 
+def test_mentions_connects_asset_workspace_directory_and_multi_asset_pinyin() -> None:
+    from app.research_web.fingpt_harness.mentions import search_tickers_for_mentions
+
+    class _AssetWorkspaceDirectory:
+        def search(self, query: str, limit: int = 8) -> dict[str, Any]:
+            q = query.strip().lower()
+            rows = [
+                {
+                    "asset": "000951.SZ",
+                    "code": "000951",
+                    "name": "中国重汽",
+                    "market": "CN",
+                    "asset_type": "stock",
+                    "pinyin_abbr": "zgzq",
+                },
+                {
+                    "asset": "600519.SH",
+                    "code": "600519",
+                    "name": "贵州茅台",
+                    "market": "CN",
+                    "asset_type": "stock",
+                    "pinyin_abbr": "gzmt",
+                },
+            ]
+            matched = [
+                row
+                for row in rows
+                if q in row["pinyin_abbr"] or q in row["name"].lower() or q in row["code"]
+            ]
+            return {"items": matched[:limit]}
+
+    class _AssetWorkspace:
+        directory = _AssetWorkspaceDirectory()
+
+        def list_watchlists(self) -> list[dict[str, Any]]:
+            return [
+                {
+                    "id": "wl-1",
+                    "items": [
+                        {
+                            "asset": "515030.SH",
+                            "name": "新能源车ETF",
+                            "asset_type": "etf",
+                        }
+                    ],
+                }
+            ]
+
+    fake_service = SimpleNamespace(asset_workspace=_AssetWorkspace())
+
+    # 1. Live asset_workspace.directory pinyin hits (non-fallback stock + Moutai)
+    zgzq = search_tickers_for_mentions("zgzq", research_service=fake_service, limit=5)
+    assert zgzq[0]["symbol"] == "000951.SZ"
+    assert zgzq[0]["asset_type"] == "stock"
+
+    gzmt = search_tickers_for_mentions("gzmt", research_service=fake_service, limit=5)
+    assert gzmt[0]["symbol"] == "600519.SH"
+
+    # 2. User watchlist custom ETF by pinyin initial
+    wl_hit = search_tickers_for_mentions("xnycetf", research_service=fake_service, limit=5)
+    assert any(item["symbol"] == "515030.SH" and item["asset_type"] == "etf" for item in wl_hit)
+
+    # 3. Curated multi-asset pinyin hits across ETF, public fund, index, bond, commodity, futures
+    cases = [
+        ("hjetf", "518880.SH", "etf"),
+        ("zsbj", "161725.OF", "fund"),
+        ("hs300", "000300.SH", "index"),
+        ("xyzz", "113052.SH", "bond"),
+        ("ldj", "XAUUSD", "commodity"),
+        ("wti", "WTI", "commodity"),
+        ("tl0", "TL0", "futures"),
+        ("if0", "IF0", "futures"),
+    ]
+    for q, expected_symbol, expected_type in cases:
+        hits = search_tickers_for_mentions(q, research_service=fake_service, limit=6)
+        assert any(
+            item["symbol"] == expected_symbol and item["asset_type"] == expected_type
+            for item in hits
+        ), f"Expected {expected_symbol} ({expected_type}) for query {q!r}, got {hits}"
+
+    # 4. Direct 6-digit ETF & bond & fund synthesis
+    etf_direct = search_tickers_for_mentions("516160", research_service=fake_service, limit=5)
+    assert any(item["symbol"] == "516160.SH" and item["asset_type"] == "etf" for item in etf_direct)
+    bond_direct = search_tickers_for_mentions("113666", research_service=fake_service, limit=5)
+    assert any(
+        item["symbol"] == "113666.SH" and item["asset_type"] == "bond" for item in bond_direct
+    )
+
+
+@pytest.mark.asyncio
+async def test_multi_asset_directory_fetches_caches_and_searches_etf_fund_cb(
+    tmp_path: Path,
+) -> None:
+    from app.research_web.fingpt_harness.mentions import search_tickers_for_mentions
+    from app.research_web.fingpt_harness.multi_asset_directory import MultiAssetDirectory
+
+    fund_js = (
+        "var r = ["
+        '["516160","XNYETFNF","新能源ETF南方","指数型-股票","XINNENGYUANETFNANFANG"],'
+        '["159007","HTBRZZXMYZCYETF","华泰柏瑞中证畜牧养殖产业ETF","指数型-股票","HUATAIBAIRUI"],'
+        '["519001","YHJZYXHH","银华价值优选混合","混合型-偏股","YINHUAJIAZHIYOUXUANHUNHE"],'
+        '["000008","JSZZ500ETFLJA","嘉实中证500ETF联接A","指数型-股票","JIASHI"]'
+        "];"
+    )
+    cb_json = {
+        "success": True,
+        "result": {
+            "pages": 1,
+            "data": [
+                {
+                    "SECURITY_CODE": "113712",
+                    "SECURITY_NAME_ABBR": "圣晖转债",
+                    "TRADE_MARKET": "CNSESH",
+                    "LISTING_DATE": "2026-12-14 00:00:00",
+                    "DELIST_DATE": None,
+                },
+                {
+                    "SECURITY_CODE": "123291",
+                    "SECURITY_NAME_ABBR": "佐力转债",
+                    "TRADE_MARKET": "CNSESZ",
+                    "LISTING_DATE": "2026-11-13 00:00:00",
+                    "DELIST_DATE": None,
+                },
+                {
+                    "SECURITY_CODE": "110001",
+                    "SECURITY_NAME_ABBR": "已退转债",
+                    "TRADE_MARKET": "CNSESH",
+                    "LISTING_DATE": "2020-01-01 00:00:00",
+                    "DELIST_DATE": "2024-01-01 00:00:00",
+                },
+            ],
+        },
+    }
+    calls: list[str] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        if "fundcode_search.js" in str(request.url):
+            return httpx.Response(200, text=fund_js)
+        return httpx.Response(200, json=cb_json)
+
+    multi = MultiAssetDirectory(tmp_path, transport=httpx.MockTransport(_handler))
+    await multi.ensure_loaded(timeout=3.0)
+    stats = multi.stats()
+    assert stats["counts"] == {"etf": 2, "fund": 2, "bond": 2}
+    assert multi.cache_path.is_file()
+
+    # Re-open from disk cache without issuing any network call
+    multi_from_disk = MultiAssetDirectory(tmp_path, transport=httpx.MockTransport(_handler))
+    calls.clear()
+    await multi_from_disk.ensure_loaded(timeout=3.0)
+    assert calls == []
+
+    fake_service = SimpleNamespace(asset_workspace=SimpleNamespace(multi_directory=multi_from_disk))
+    # Cold-tail ETF by pinyin initial
+    etf_hits = search_tickers_for_mentions("xnyetfnf", research_service=fake_service, limit=5)
+    assert etf_hits[0]["symbol"] == "516160.SH"
+    assert etf_hits[0]["asset_type"] == "etf"
+
+    # Cold-tail 519xxx OTC public fund stays `.OF` fund (NOT misclassified as SSE ETF)
+    fund_hits = search_tickers_for_mentions("yhjzyx", research_service=fake_service, limit=5)
+    assert fund_hits[0]["symbol"] == "519001.OF"
+    assert fund_hits[0]["asset_type"] == "fund"
+
+    # Active SH & SZ convertible bonds by pinyin initial; delisted bond excluded
+    cb_sh = search_tickers_for_mentions("shzz", research_service=fake_service, limit=5)
+    assert cb_sh[0]["symbol"] == "113712.SH"
+    assert cb_sh[0]["asset_type"] == "bond"
+
+    cb_sz = search_tickers_for_mentions("zlzz", research_service=fake_service, limit=5)
+    assert cb_sz[0]["symbol"] == "123291.SZ"
+    assert cb_sz[0]["asset_type"] == "bond"
+
+    delisted = search_tickers_for_mentions("ytzz", research_service=fake_service, limit=5)
+    assert not any(item["symbol"] == "110001.SH" for item in delisted)
+
+    # Benchmark priority: flagship 000300.SH + 510300.SH lead follower CSI300 ETFs on `hs300`
+    hs300_hits = search_tickers_for_mentions("hs300", research_service=fake_service, limit=6)
+    assert hs300_hits[0]["symbol"] == "000300.SH"
+    assert hs300_hits[1]["symbol"] == "510300.SH"
+
+    await multi.close()
+    await multi_from_disk.close()
+
+
 @pytest.mark.asyncio
 async def test_structured_context_injection_inline_tokens_and_as_of_validation(
     tmp_path: Path,

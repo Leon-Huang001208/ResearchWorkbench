@@ -1185,10 +1185,16 @@ test('FinGPT #177 polish: multi-turn activity switcher, real CSV/PNG inline prev
     const agentTrailBtn = container.querySelector('.fg-trail .fg-think');
     assert.ok(agentTrailBtn, 'Agent-mode ResearchTrail must render collapsible toggle button');
     assert.equal(agentTrailBtn.getAttribute('aria-expanded'), 'false', 'Completed Agent-mode ResearchTrail must default to auto-collapsed');
-    assert.ok(agentTrailBtn.querySelector('[data-icon="hammer"]'), 'Collapsed Agent-mode summary must use Lucide hammer icon');
+    assert.equal(agentTrailBtn.querySelector('[data-icon="hammer"]'), null, 'Completed T3-style summary header omits leading hammer icon');
+    assert.ok(agentTrailBtn.querySelector('[data-icon="chevronRight"]'), 'Collapsed T3-style summary header shows chevronRight');
     agentTrailBtn.click();
     await flush();
     assert.equal(agentTrailBtn.getAttribute('aria-expanded'), 'true', 'Clicking Agent-mode toggle expands execution steps');
+    const mixedGroupTrigger = container.querySelector('.fg-think-body .fg-tl-group-trigger');
+    if (mixedGroupTrigger) {
+      mixedGroupTrigger.click();
+      await flush();
+    }
     assert.ok(container.querySelector('.fg-think-body [data-step-icon="globe"]'), 'web_search step must use Lucide globe icon');
     assert.ok(container.querySelector('.fg-think-body [data-step-icon="terminal"]'), 'exec step must use Lucide terminal icon');
 

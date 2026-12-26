@@ -529,7 +529,6 @@ export function FinGPTHistorySidebar({
               )}
             </small>
           )}
-          {item.running && <progress aria-label={`${item.title}进度`} max={100} value={item.progress} />}
         </a>
         <Button
           size="sm"

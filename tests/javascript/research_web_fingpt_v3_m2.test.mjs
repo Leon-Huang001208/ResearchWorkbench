@@ -737,13 +737,28 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     term.m2 = {
       ...term.m2,
       listFolders: async () => [],
+      searchSessions: async ({ q } = {}) => ({
+        total: q && q.includes('茅台') ? 1 : 0,
+        items: q && q.includes('茅台')
+          ? [{
+              id: 'fg_prev_mt',
+              title: '贵州茅台2026Q2批价与渠道库存复盘',
+              href: '#/fingpt?session=fg_prev_mt',
+              running: false,
+              mode: 'agent',
+              time: Math.floor(Date.now() / 1000) - 86400,
+              harnessName: 'Codex',
+              status: 'completed',
+            }]
+          : [],
+      }),
       listSkills: async () => [
         { id: 'seth-klarman-perspective', name: '赛思·克拉曼视角', description: '安全边际与风险规避', category: '投资大师' },
       ],
       searchMentions: async (q) => ({
         query: q,
-        tickers: q
-          ? [{ kind: 'ticker', id: '600519.SH', symbol: '600519.SH', code: '600519', name: '贵州茅台', market: 'CN', assetType: 'stock', subtitle: '600519.SH · CN' }]
+        tickers: q === 'hjetf'
+          ? [{ kind: 'ticker', id: '518880.SH', symbol: '518880.SH', code: '518880', name: '黄金ETF', market: 'CN', assetType: 'etf', subtitle: '518880.SH · CN' }]
           : [{ kind: 'ticker', id: '600519.SH', symbol: '600519.SH', code: '600519', name: '贵州茅台', market: 'CN', assetType: 'stock', subtitle: '600519.SH · CN' }],
         sessionFiles: [
           { kind: 'session_file', id: 'artifacts/model.py', path: 'artifacts/model.py', name: 'model.py', title: 'model.py', category: 'artifacts', sizeBytes: 4096, subtitle: 'artifacts/model.py' },
@@ -778,19 +793,32 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     paintApp();
     await flush(120);
 
-    // 1. Composer layout overhaul: NO 3-mode dropdown, single-click 深度研究 pill, 2-item + menu, exact placeholder, circular send button
+    // 1. Composer layout overhaul: NO 3-mode dropdown, NO permanent 深度研究 pill (toggled via `/deep` -> active-only chip), 2-item + menu, exact placeholder, circular send button
     assert.equal(env.root.querySelector('select.fg-mode'), null, '3-mode dropdown must be completely removed');
-    const deepPill = env.root.querySelector('[data-deep-research-toggle="true"]');
-    assert.ok(deepPill, 'Single-click 深度研究 pill toggle must render next to +');
-    assert.equal(deepPill.tagName, 'BUTTON');
-    assert.equal(deepPill.getAttribute('aria-pressed'), 'false', '深度研究 defaults to OFF');
-    deepPill.click();
+    assert.equal(env.root.querySelector('[data-deep-research-toggle="true"]'), null, 'Permanent 深度研究 bottom pill must be removed (toggled via /deep)');
+    assert.equal(env.root.querySelector('[data-deep-research-chip="true"]'), null, '深度研究 active chip must stay hidden while OFF');
+
+    const editor = env.root.querySelector('#fingpt-question');
+    assert.ok(editor && editor.getAttribute('data-rich-composer') === 'true');
+    assert.equal(editor.getAttribute('data-placeholder'), '想问什么都可以。@ 标的或文件，$ 使用技能，/ 输入命令');
+
+    // Toggle 深度研究 ON via `/deep`, verify removable chip appears, dismiss via chip, then re-enable via `/deep` for submit check
+    editor._value = '/deep';
+    editor.dispatchEvent(new env.Event('input', { bubbles: true }));
     await flush(40);
-    assert.equal(deepPill.getAttribute('aria-pressed'), 'true', 'Clicking 深度研究 highlights it ON');
-    deepPill.click();
+    const deepOpt = env.root.querySelector('[data-slash-option="deep"]');
+    assert.ok(deepOpt, '/deep slash option appears');
+    deepOpt.click();
     await flush(40);
-    assert.equal(deepPill.getAttribute('aria-pressed'), 'false', 'Clicking again turns 深度研究 OFF');
-    deepPill.click();
+    const deepChip = env.root.querySelector('[data-deep-research-chip="true"]');
+    assert.ok(deepChip, 'Activating /deep reveals removable 深度研究 chip');
+    deepChip.click();
+    await flush(40);
+    assert.equal(env.root.querySelector('[data-deep-research-chip="true"]'), null, 'Clicking 深度研究 chip turns it OFF');
+    editor._value = '/deep';
+    editor.dispatchEvent(new env.Event('input', { bubbles: true }));
+    await flush(40);
+    env.root.querySelector('[data-slash-option="deep"]').click();
     await flush(40); // leave ON for submit assertion below
 
     const addMenuButtons = Array.from(env.root.querySelectorAll('.fg-add-menu button'));
@@ -799,10 +827,6 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     assert.match(addMenuButtons[1].textContent, /多底座协同/);
     assert.equal(env.root.querySelector('.fg-add-menu small'), null, '+ menu must have zero verbose subtitles');
     assert.equal(addMenuButtons.some((b) => /研究设置|选择投研技能|设定研究时点/.test(b.textContent)), false);
-
-    const editor = env.root.querySelector('#fingpt-question');
-    assert.ok(editor && editor.getAttribute('data-rich-composer') === 'true');
-    assert.equal(editor.getAttribute('data-placeholder'), '想问什么都可以。@ 引用文件，$ 使用技能，/ 输入命令');
 
     const sendBtn = env.root.querySelector('.fg-send-btn[aria-label="发送"]');
     assert.ok(sendBtn, 'High-visibility circular send button must exist');
@@ -813,7 +837,10 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     assert.ok(userBubble, 'Sent user bubble must render inline token flow');
     assert.ok(userBubble.querySelector('[data-inline-token="plan"]'));
     assert.ok(userBubble.querySelector('[data-inline-token="skill"]'));
-    assert.ok(userBubble.querySelector('[data-inline-token="ticker"][data-token-symbol="600519.SH"]'));
+    const bubbleTicker = userBubble.querySelector('[data-inline-token="ticker"][data-token-symbol="600519.SH"]');
+    assert.ok(bubbleTicker);
+    assert.equal(bubbleTicker.getAttribute('data-ticker-interactive'), 'true', 'Ticker pill in user bubble must be interactive');
+    assert.match(bubbleTicker.getAttribute('href') || '', /#\/assets\?asset=600519\.SH/);
     assert.ok(userBubble.querySelector('[data-inline-token="file"] [data-file-type-icon="pdf"]'));
     assert.ok(userBubble.querySelector('[data-inline-token="asof"][data-token-date="2024-09-30"]'));
 
@@ -844,14 +871,30 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     assert.ok(filesView.querySelector('[data-file-type-icon="agent"]'), 'Files tab renders AGENTS.md FileTypeIcon');
     assert.ok(filesView.querySelector('[data-file-type-icon="pdf"]'), 'Files tab renders PDF FileTypeIcon');
 
-    // 4. `@` mentions autocomplete ordering (non-empty query -> 标的 FIRST) + inline ticker token
-    editor._value = '@茅台';
+    // 4. `@` mentions autocomplete ordering (non-empty query -> 标的 FIRST) + Chinese-adjacent `@gzmt` & multi-asset badge + IME live trigger
+    editor._value = 'user@example.com';
+    editor.dispatchEvent(new env.Event('input', { bubbles: true }));
+    await flush(160);
+    assert.equal(env.root.querySelector('[data-autocomplete-popover="mention"]'), null, 'Email address must NOT trigger @ mention popup');
+
+    editor._value = '对比一下@hjetf';
+    editor.dispatchEvent(new env.Event('input', { bubbles: true }));
+    await flush(180);
+    const etfPopover = env.root.querySelector('[data-autocomplete-popover="mention"]');
+    assert.ok(etfPopover, 'Chinese-adjacent @hjetf without preceding space opens mention popup');
+    assert.ok(etfPopover.querySelector('[data-mention-badge="ETF"]'), 'ETF mention shows explicit ETF category badge');
+    assert.ok(etfPopover.querySelector('[data-ticker-asset-type="etf"]'), 'ETF mention renders dedicated ETF stacked-layers icon');
+
+    editor._value = '分析一下@gzmt';
     editor.dispatchEvent(new env.Event('input', { bubbles: true }));
     await flush(180);
     const mentionPopover = env.root.querySelector('[data-autocomplete-popover="mention"]');
-    assert.ok(mentionPopover, 'Typing @茅台 opens upward mention popup');
+    assert.ok(mentionPopover, 'Typing 分析一下@gzmt opens upward mention popup');
     const mentionKinds = Array.from(mentionPopover.querySelectorAll('[data-mention-kind]'), (el) => el.getAttribute('data-mention-kind'));
     assert.equal(mentionKinds[0], 'ticker', 'Non-empty query with ticker matches MUST show 标的 FIRST');
+    assert.ok(mentionPopover.querySelector('[data-mention-badge="股票"]'), 'Stock mention shows explicit 股票 category badge');
+    assert.ok(mentionPopover.querySelector('[data-ticker-asset-type="stock"]'), 'Stock mention renders dedicated candlestick icon');
+    assert.ok(mentionPopover.querySelector('[data-mention-filter-bar="true"]'), 'Multi-category mention results show category filter strip');
     assert.ok(mentionPopover.querySelector('[data-file-type-icon="python"]'), 'Mention popup renders FileTypeIcon for files');
     mentionPopover.querySelector('[data-mention-kind="ticker"]').click();
     await flush(50);
@@ -868,16 +911,31 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     assert.ok(editor.querySelector('[data-inline-token="skill"][data-token-id="seth-klarman-perspective"]'), 'Selected skill turns into inline atomic token');
     assert.equal(env.root.querySelector('[data-skill-chip]'), null, 'Clunky top gray skill chip bar must NOT exist');
 
-    // 6. `/` V3 command set (NO /mode!) + `/plan` inline token
+    // 6. `/` V3 command set (NO /mode!, includes /compare!) + `/plan` bottom-bar mode chip next to `+`
     editor._value = '/';
     editor.dispatchEvent(new env.Event('input', { bubbles: true }));
     await flush(50);
     const slashIds = Array.from(env.root.querySelectorAll('[data-slash-option]'), (el) => el.getAttribute('data-slash-option'));
-    assert.deepEqual(slashIds, ['deep', 'plan', 'collab', 'model', 'asof', 'attach', 'export', 'clear']);
+    assert.deepEqual(slashIds, ['deep', 'plan', 'compare', 'collab', 'model', 'asof', 'attach', 'export', 'clear']);
     assert.equal(slashIds.includes('mode'), false, '/mode must be removed');
     env.root.querySelector('[data-slash-option="plan"]').click();
     await flush(50);
-    assert.ok(editor.querySelector('[data-inline-token="plan"]'), '/plan inserts lightweight inline prefix token');
+    assert.ok(env.root.querySelector('.fg-bar [data-plan-mode-chip="true"]'), '/plan activates removable Plan chip next to + in bottom bar');
+    assert.equal(editor.querySelector('[data-inline-token="plan"]'), null, '/plan stays in bottom bar next to + instead of inside text area');
+
+    // 6b. Cross-session memory recall bar appears automatically for 600519.SH, expands list, and mounts as context
+    await flush(280);
+    const recallBar = env.root.querySelector('[data-memory-recall-bar="true"]');
+    assert.ok(recallBar, 'Inserting @gzmt triggers cross-session historical research memory recall bar');
+    assert.match(recallBar.textContent, /贵州茅台/);
+    recallBar.querySelector('[data-memory-recall-toggle="true"]').click();
+    await flush(30);
+    const recallList = env.root.querySelector('[data-memory-recall-list="true"]');
+    assert.ok(recallList && recallList.textContent.includes('贵州茅台2026Q2批价与渠道库存复盘'));
+    recallBar.querySelector('[data-memory-recall-attach="true"]').click();
+    await flush(40);
+    assert.ok(env.root.querySelector('[data-memory-chip="fg_prev_mt"]'), '1-click attach mounts historical session chip');
+    assert.equal(env.root.querySelector('[data-memory-recall-bar="true"]'), null, 'Recall bar hides once all matched memories are mounted');
 
     // 7. `/asof` invalid date guard (blocks send, never creates token) + valid date auto-converts to amber token
     editor._value = '/asof 2024-13-45';
@@ -902,11 +960,10 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     state.researchMode = 'agent';
     paintApp();
     await flush(60);
-    deepPill.click();
+    env.root.querySelector('[data-deep-research-chip="true"]')?.click();
     state.researchMode = 'quick';
     paintApp();
     await flush(60);
-    deepPill.click();
     state.researchMode = 'agent';
     paintApp();
     await flush(60);
@@ -917,10 +974,6 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     assert.ok(
       editor.querySelector('[data-inline-token="skill"][data-token-id="seth-klarman-perspective"]'),
       'Parent re-render & 深度研究 toggle MUST preserve inline skill token',
-    );
-    assert.ok(
-      editor.querySelector('[data-inline-token="plan"]'),
-      'Parent re-render & 深度研究 toggle MUST preserve inline /plan token',
     );
     assert.ok(
       editor.querySelector('[data-inline-token="asof"][data-token-date="2024-09-30"]'),
@@ -957,6 +1010,47 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     assert.equal(sentPayload.referenced_tickers[0].symbol, '600519.SH');
     assert.ok(sentPayload.selected_skills.includes('seth-klarman-perspective'));
     assert.ok(Array.isArray(sentPayload.inline_tokens) && sentPayload.inline_tokens.length > 0);
+    assert.match(sentPayload.prompt, /\[已挂载历史研究记忆\]/);
+    assert.ok(sentPayload.referenced_materials.some((m) => m.id === 'rpt-1'), 'Mounted report memory forwards into referenced_materials');
+
+    // 9b. `/compare` workflow: 2 tickers surface contextual quick-trigger chip, activating injects structured comparison workflow
+    editor._value = '@茅台';
+    editor.dispatchEvent(new env.Event('input', { bubbles: true }));
+    await flush(180);
+    env.root.querySelector('[data-mention-kind="ticker"]').click();
+    await flush(50);
+    editor._value = '@hjetf';
+    editor.dispatchEvent(new env.Event('input', { bubbles: true }));
+    await flush(180);
+    env.root.querySelector('[data-mention-kind="ticker"]').click();
+    await flush(60);
+    const compareSuggest = env.root.querySelector('[data-compare-suggest-chip="true"]');
+    assert.ok(compareSuggest, 'Having >= 2 tickers surfaces contextual quick-compare suggestion chip');
+    assert.match(compareSuggest.textContent, /横向对比 2 只标的/);
+    compareSuggest.click();
+    await flush(40);
+    assert.ok(env.root.querySelector('[data-compare-mode-chip="true"]'), 'Clicking compare suggestion activates removable 横向对比 mode chip');
+    const compareSendBtn = env.root.querySelector('.fg-send-btn[aria-label="发送"]');
+    compareSendBtn.click();
+    await flush(80);
+    assert.equal(sentCalls.length, 2);
+    assert.match(sentCalls[1].payload.prompt, /\[横向对比工作流\]/);
+    assert.equal(env.root.querySelector('[data-compare-mode-chip="true"]'), null, 'Compare mode resets cleanly after submit');
+
+    // 9c. Inline [S1] citation hover provenance card renders on focus/hover & locates source
+    const citeLink = env.root.querySelector('.fg-body a[href="#fg-source-1"]');
+    if (citeLink) {
+      citeLink.dispatchEvent(new env.Event('focus', { bubbles: true }));
+      await flush(40);
+      const citeCard = env.document.body.querySelector('[data-citation-hover-card="S1"]');
+      assert.ok(citeCard, 'Focusing inline [S1] citation opens floating provenance card');
+      assert.match(citeCard.textContent, /S1/);
+      const locateBtn = citeCard.querySelector('[data-citation-locate-btn="true"]');
+      assert.ok(locateBtn, 'Citation hover card provides 1-click locate-in-sources button');
+      locateBtn.click();
+      await flush(40);
+      assert.equal(env.document.body.querySelector('[data-citation-hover-card="S1"]'), null, 'Locating source closes hover card');
+    }
 
     // 10. Single-Backspace atomic token deletion
     editor._value = '@茅台';
@@ -980,8 +1074,10 @@ test('V3-M2 hard gates: zero bare hex/px, FileTypeIcon coverage, A-share RED tic
   assert.ok(appSize <= 262144, `app.mjs must stay <= 262,144 bytes, got ${appSize}`);
 
   const tokensCss = fs.readFileSync(path.join(ROOT, 'app/research_web/ui/tokens.css'), 'utf8');
-  assert.match(tokensCss, /--fg-token-ticker:\s*#dc2626/i, 'Light theme ticker token must be A-share auspicious RED');
-  assert.match(tokensCss, /--fg-token-ticker:\s*#f87171/i, 'Dark theme ticker token must be bright A-share RED');
+  assert.match(tokensCss, /--fg-token-ticker:\s*var\(--color-up\)/i, 'Ticker token must follow global --color-up (red-up/green-down & green-up/red-down linkage)');
+  assert.match(tokensCss, /--color-up:\s*#dc2626/i, 'Light red-up theme --color-up must be A-share auspicious RED');
+  assert.match(tokensCss, /--color-up:\s*#f87171/i, 'Dark red-up theme --color-up must be bright A-share RED');
+  assert.match(tokensCss, /:root\[data-market-color='intl'\][\s\S]*--color-up:\s*#15803d/i, 'Light green-up (intl) --color-up must switch to green');
   assert.match(tokensCss, /--fg-token-skill:/);
   assert.match(tokensCss, /--fg-token-asof:/);
   assert.match(tokensCss, /--fg-send-bg:/);

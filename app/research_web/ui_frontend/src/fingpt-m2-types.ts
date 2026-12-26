@@ -237,6 +237,7 @@ export interface InlineTokenPayload {
   label?: string;
   symbol?: string;
   market?: string;
+  asset_type?: string;
   path?: string;
   ext?: string;
   source_type?: string;

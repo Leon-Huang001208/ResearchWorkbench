@@ -11931,19 +11931,61 @@ Imports:
 - `asset_directory`
 - `asyncio`
 - `core.observability`
+- `re`
 - `store`
 - `typing`
 
 Functions:
 - `_clamp_limit`
 - `_format_ticker_item`
-- `_score_fallback_ticker`
+- `_score_ticker_row`
+- `_synthesize_six_digit_multi_assets`
+  - Synthesize direct 6-digit ETF, index, bond, or public fund candidates when not in catalog.
+- `_resolve_asset_directory`
+- `_resolve_multi_asset_directory`
+- `_watchlist_ticker_rows`
+  - Read user's watchlist items so custom ETFs/funds/bonds/commodities also appear in mentions.
 - `search_tickers_for_mentions`
-  - Search tickers via MarketDirectory when available, with compact offline benchmark fallback.
+  - Search across live MarketDirectory (stocks/indices), watchlists, and multi-asset catalog.
 - `search_session_files_for_mentions`
   - List matching files in the specified external-harness session workspace (empty on missing/invalid sid).
 - `search_mentions`
   - Unified `@` mentions search across tickers, session files, private knowledge, and internal reports.
+
+
+## `app/research_web/fingpt_harness/multi_asset_directory.py`
+
+Module docstring:
+> Account-scoped full-market CN ETF, public fund, and active convertible bond directory.
+
+Imports:
+- `__future__`
+- `asset_directory`
+- `asyncio`
+- `core.observability`
+- `datetime`
+- `httpx`
+- `json`
+- `os`
+- `pathlib`
+- `re`
+- `stat`
+- `tempfile`
+- `tenant_policy`
+- `time`
+- `typing`
+
+Classes:
+- `MultiAssetDirectory`
+  - Lazy, TTL-cached directory for all CN ETFs, public funds, and active convertible bonds.
+  - methods: __init__, active, stats, _is_fresh, _compile_rows, _ensure_disk_loaded, _persist_cache, _fetch_all, _refresh_runner, trigger_refresh, ensure_loaded, search, close
+
+Functions:
+- `_name_pinyin_abbr`
+- `parse_eastmoney_fund_catalog`
+  - Parse `fundcode_search.js` into compact `[symbol, code, name, py_low, asset_type, market]` rows.
+- `parse_eastmoney_cb_rows`
+  - Parse active listed SH/SZ convertible bonds from `RPT_BOND_CB_LIST`.
 
 
 ## `app/research_web/fingpt_harness/notes.py`
@@ -12039,7 +12081,7 @@ Classes:
   - methods: register_adapter, register_task, all_adapters
 - `FinGPTHarnessOrchestrator`
   - Manages external-harness FinGPT sessions, instant switching, handoff, and streaming turns.
-  - methods: __init__, get_history_store, get_library_picker, _check_access, _resolve_harness_spec, _coerce_spec, _assert_external_session_row, _workspace, _get_event_stream, _last_event_seq, _prune_event_buffers, _publish, _publish_snapshot, has_active_turn, list_sessions, create_session, _normalize_skill_id_list, list_available_skills, _resolve_skill_records, _lookup_skill_name, _build_mounted_capabilities, update_context, switch_harness, _session_organization, detail, list_workspace_files, read_workspace_file_preview, structured_preview, upload_files, set_input_included, remove_input, add_library_reference, get_notes, update_notes, append_note_excerpt, export_notes, resolve_workspace_file, record_mcp_datahub_call, start_turn, _run_turn, _maybe_dispatch_completion_notification, start_cross_review, stop_turn, steer_turn, resume_turn, stream_session_events, subscribe_events, close
+  - methods: __init__, get_history_store, get_multi_asset_directory, get_library_picker, _check_access, _resolve_harness_spec, _coerce_spec, _assert_external_session_row, _workspace, _get_event_stream, _last_event_seq, _prune_event_buffers, _publish, _publish_snapshot, has_active_turn, list_sessions, create_session, _normalize_skill_id_list, list_available_skills, _resolve_skill_records, _lookup_skill_name, _build_mounted_capabilities, update_context, switch_harness, _session_organization, detail, list_workspace_files, read_workspace_file_preview, structured_preview, upload_files, set_input_included, remove_input, add_library_reference, get_notes, update_notes, append_note_excerpt, export_notes, resolve_workspace_file, record_mcp_datahub_call, start_turn, _run_turn, _maybe_dispatch_completion_notification, start_cross_review, stop_turn, steer_turn, resume_turn, stream_session_events, subscribe_events, close
 
 Functions:
 - `is_external_harness_allowed`

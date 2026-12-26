@@ -7,7 +7,7 @@ import { ShellIcon } from './icons';
 import { AssetChartTerminal } from './AssetChartTerminal';
 import { KlineOverlayToolbar, StockResonancePanel } from './StockResonancePanel';
 import { AssetWindRail, AssetWindRailHeadTools, AssetWindRailLiveStamp } from './AssetWindRail';
-import { AssetSearchBox } from './AssetSearchBox';
+import { AssetSearchBox, fetchMultiAssetDirectoryItems } from './AssetSearchBox';
 import type {
   AssetTopicBlock,
   AssetWorkspaceProps,
@@ -1586,14 +1586,22 @@ function AssetDashboard(props: AssetWorkspaceExtendedProps) {
     if (!q) return [];
     const local = assetSearch?.searchLocalCatalog?.(q, { limit: 6 }) || overseasIndices(q);
     let items: AssetSearchCandidate[] = [];
-    if (onSearchAssets) {
-      items = (await onSearchAssets(q, { limit: 20 }))?.items || [];
-    } else if (typeof globalThis.fetch === 'function') {
-      const resp = await globalThis.fetch(`/api/research/assets/search?q=${encodeURIComponent(q)}&limit=20`);
-      if (!resp.ok) throw new Error('证券目录读取失败，请重试。');
-      items = (await resp.json())?.items || [];
-    }
-    return rankCandidates(q, [...items.map((row) => ({ ...row, name: row?.name || row?.asset })), ...local], 8);
+    const [fetchedItems, multiItems] = await Promise.all([
+      onSearchAssets
+        ? onSearchAssets(q, { limit: 20 })
+            .then((res) => res?.items || [])
+            .catch(() => [])
+        : typeof globalThis.fetch === 'function'
+          ? globalThis
+              .fetch(`/api/research/assets/search?q=${encodeURIComponent(q)}&limit=20`)
+              .then((resp) => (resp.ok ? resp.json() : null))
+              .then((payload) => payload?.items || [])
+              .catch(() => [])
+          : Promise.resolve([]),
+      fetchMultiAssetDirectoryItems(q, { limit: 12 }),
+    ]);
+    items = [...fetchedItems, ...multiItems];
+    return rankCandidates(q, [...items.map((row) => ({ ...row, name: row?.name || row?.asset })), ...local], 10);
   };
 
   useEffect(() => {

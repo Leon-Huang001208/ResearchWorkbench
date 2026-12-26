@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "修复 FinGPT V3-M1 去内置 DSH 后多用户常驻网关（8089）两处遗留耦合：`multiuser/resident.py` 允许 `server/resident.json` 省略已废除的内置 DSH `source` 字段；`multiuser/resident_binding.py` 的 `LegacyBinding.verify()` 与 `runtime.py` 对齐，支持单进程 `web` 服务与 `external_harness` 运行时核验，同时保持非外置旧运行时的 `owned_runtime` 严格门禁。",
-  "reason": "对外入口仍保持 ./setup-web.sh、setup-web.cmd 与 rwb web start/doctor，未新增外部依赖或改变仓库顶层定位，详细说明已在 docs/research-web-ai-qa.md、docs/research-web-ui.md 与 API 参考文档同步，README 无需改动。"
+  "summary": "对齐 T3 Code 精简与修复 FinGPT 交互：`ContextPanel.tsx` 空页常驻「会话概览」按钮并修复研究时点日期框宽度与编辑提交；`FinGPTTerminal.tsx` 将 `/deep`（深度研究）与 `/plan`（Plan）统一为发送前按需显现在底栏 `+` 旁的可关闭模式芯片，并将 `工作了 X 分 Y 秒` 折叠头、无左竖线平铺展开态与柔和灰用户气泡对齐 T3 Code；`FinGPTHistorySidebar.tsx` 移除运行中会话冗余 `<progress>` 横轴；同步更新前端测试与文档。",
+  "reason": "对外入口仍保持 ./setup-web.sh、setup-web.cmd 与 rwb web start/doctor，未新增外部依赖或改变仓库顶层定位，细项变更已在 docs/research-web-ui.md 与任务报告同步，README 无需改动。"
 }
