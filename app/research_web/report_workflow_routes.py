@@ -31,14 +31,18 @@ from .report_workflows import (
     draft_handoff,
     editor,
     knowledge_views,
+    modern_export,
     office_companion,
+    ooxml_engine,
     orchestration,
     periodic_refresh,
+    placeholder_rules,
     production_control,
     quality_gates,
     quality_rules_check,
     smart_templates,
     smart_update,
+    template_packages,
 )
 from .report_workflows.models import (
     ReportWorkflowManifest,
@@ -2196,3 +2200,259 @@ def report_run_viewpoints_sync_logic(
     body: knowledge_views.SyncViewpointsToLogicRequest | None = None,
 ):
     return knowledge_views.sync_viewpoints_to_logic_route(run_id, request, body)
+
+
+# --- Phase R-2: Placeholder JSON Rules & Single-Slot Rerun ---
+
+SlotPathId = Annotated[str, Path(description="占位符或章节槽位 ID")]
+OoxmlFilenamePath = Annotated[str, Path(description="本期 Office 稿件或底稿文件名")]
+TemplatePackagePathId = Annotated[str, Path(description="版本化模板包 ID")]
+TemplatePackageVersionPath = Annotated[int, Path(ge=1, description="模板包版本号（从 1 开始）")]
+
+
+@router.get("/report-runs/{run_id}/placeholders")
+def report_run_placeholders_list(
+    run_id: RunPathId,
+    request: Request,
+    filename: str = Query(
+        default="",
+        max_length=160,
+        description="可选指定稿件文件名（.docx / .pptx / .md），省略时自动选取主报告稿件",
+    ),
+):
+    return placeholder_rules.list_run_placeholders_route(run_id, request, filename=filename)
+
+
+@router.put(
+    "/report-runs/{run_id}/placeholders",
+    description="批量保存或同步本期报告的 placeholders.json 规则。须携带 `X-Research-User-Action: ?1`。",
+)
+def report_run_placeholders_bulk_upsert(
+    run_id: RunPathId,
+    body: placeholder_rules.BulkPlaceholderRulesRequest,
+    request: Request,
+):
+    return placeholder_rules.bulk_upsert_run_placeholders_route(run_id, body, request)
+
+
+@router.put(
+    "/report-runs/{run_id}/placeholders/{slot_id}",
+    description="保存单个占位符/章节槽位的 JSON 规则配置。须携带 `X-Research-User-Action: ?1`。",
+)
+def report_run_placeholder_upsert(
+    run_id: RunPathId,
+    slot_id: SlotPathId,
+    body: placeholder_rules.PlaceholderSlotRule,
+    request: Request,
+):
+    return placeholder_rules.upsert_run_placeholder_route(run_id, slot_id, body, request)
+
+
+@router.delete(
+    "/report-runs/{run_id}/placeholders/{slot_id}",
+    description="删除单个占位符槽位的自定义规则覆写。须携带 `X-Research-User-Action: ?1`。",
+)
+def report_run_placeholder_delete(
+    run_id: RunPathId,
+    slot_id: SlotPathId,
+    request: Request,
+):
+    return placeholder_rules.delete_run_placeholder_route(run_id, slot_id, request)
+
+
+@router.post(
+    "/report-runs/{run_id}/placeholders/{slot_id}/rerun",
+    description="基于槽位 JSON 规则单节精准重跑（支持 .docx/.pptx/.md，经外置 Harness 或数据绑定执行）。须携带 `X-Research-User-Action: ?1`。",
+)
+def report_run_placeholder_rerun(
+    run_id: RunPathId,
+    slot_id: SlotPathId,
+    body: placeholder_rules.RerunPlaceholderSlotRequest,
+    request: Request,
+):
+    return placeholder_rules.rerun_run_placeholder_route(run_id, slot_id, body, request)
+
+
+# --- Phase R-2: Engine 1 OOXML Embedded Charts & Excel Writeback ---
+
+
+@router.get("/report-runs/{run_id}/ooxml/{filename}/charts")
+def report_run_ooxml_charts_inspect(
+    run_id: RunPathId,
+    filename: OoxmlFilenamePath,
+    request: Request,
+):
+    return ooxml_engine.inspect_run_charts_route(run_id, filename, request)
+
+
+@router.post(
+    "/report-runs/{run_id}/ooxml/{filename}/charts/update",
+    description="无头更新 .docx/.pptx 内嵌原生图表 XML 与 embeddings/*.xlsx 底稿数据。须携带 `X-Research-User-Action: ?1`。",
+)
+def report_run_ooxml_charts_update(
+    run_id: RunPathId,
+    filename: OoxmlFilenamePath,
+    body: ooxml_engine.UpdateEmbeddedChartsRequest,
+    request: Request,
+):
+    return ooxml_engine.update_run_charts_route(run_id, filename, body, request)
+
+
+@router.post(
+    "/report-runs/{run_id}/ooxml/{filename}/workbook/writeback",
+    description="向 .xlsx 底稿写回 DataHub/PIT 数据（保留原格式/公式/图表引用并执行必检格与日期校验）。须携带 `X-Research-User-Action: ?1`。",
+)
+def report_run_ooxml_workbook_writeback(
+    run_id: RunPathId,
+    filename: OoxmlFilenamePath,
+    body: ooxml_engine.ExcelWorkbookWritebackRequest,
+    request: Request,
+):
+    return ooxml_engine.writeback_run_workbook_route(run_id, filename, body, request)
+
+
+# --- Phase R-2: Engine 2 Modern Markdown Export (PDF + Reference-DOCX) ---
+
+
+@router.get("/report-runs/export/capabilities")
+def report_runs_modern_export_capabilities():
+    return modern_export.detect_export_capabilities()
+
+
+@router.post(
+    "/report-runs/{run_id}/export/modern",
+    description="现代 Markdown 研报出版级导出（PDF：Typst/WeasyPrint/HTML-Paged/ReportLab；Word：Pandoc --reference-doc / python-docx 降级）。",
+)
+def report_run_modern_export(
+    run_id: RunPathId,
+    body: modern_export.ModernExportRequest,
+    request: Request,
+):
+    return modern_export.export_run_modern_route(run_id, body, request)
+
+
+# --- Phase R-2: AI-Assisted Versioned Template Packages (Word / PPT / Excel) ---
+
+
+@router.get("/report-template-packages")
+def report_template_packages_list(
+    request: Request,
+    workflow_id: str = Query(default="", max_length=80, description="可选报告项目 ID 过滤"),
+    fmt: str = Query(
+        default="all",
+        alias="format",
+        max_length=16,
+        description="按模板格式过滤：all / docx / pptx / xlsx",
+    ),
+):
+    return template_packages.list_template_packages_route(request, workflow_id=workflow_id, fmt=fmt)
+
+
+@router.post(
+    "/report-template-packages",
+    status_code=201,
+    description="创建版本化模板包 v1（支持 .docx/.pptx/.xlsx 脚手架并原子生成 placeholders.json）。须携带 `X-Research-User-Action: ?1` 且受主账号管理员写边界保护。",
+)
+def report_template_packages_create(
+    body: template_packages.CreateTemplatePackageRequest,
+    request: Request,
+):
+    return template_packages.create_template_package_route(
+        request,
+        name=body.name,
+        fmt=body.format,
+        workflow_id=body.workflow_id,
+        description=body.description,
+        sections=body.sections,
+        sheets=body.sheets,
+    )
+
+
+@router.post(
+    "/report-template-packages/upload",
+    status_code=201,
+    description="上传既有 Word/PPT/Excel 母版创建版本化模板包 v1 并原子提取 placeholders.json。须携带 `X-Research-User-Action: ?1`。",
+)
+async def report_template_packages_upload(
+    request: Request,
+    file: UploadFile,
+    name: Annotated[str, Form(min_length=1, max_length=160, description="模板包显示名称")],
+    workflow_id: Annotated[str, Form(max_length=80, description="可选关联报告项目 ID")] = "",
+    description: Annotated[str, Form(max_length=2000, description="模板包说明")] = "",
+):
+    try:
+        return template_packages.create_template_package_route(
+            request,
+            name=name,
+            workflow_id=workflow_id,
+            description=description,
+            upload=file,
+        )
+    finally:
+        if file is not None:
+            await file.close()
+
+
+@router.get("/report-template-packages/{package_id}")
+def report_template_package_get(
+    package_id: TemplatePackagePathId,
+    request: Request,
+):
+    return template_packages.get_template_package_route(package_id, request)
+
+
+@router.get("/report-template-packages/{package_id}/versions")
+def report_template_package_versions_list(
+    package_id: TemplatePackagePathId,
+    request: Request,
+):
+    return template_packages.list_template_package_versions_route(package_id, request)
+
+
+@router.get("/report-template-packages/{package_id}/versions/{version}/diff")
+def report_template_package_version_diff(
+    package_id: TemplatePackagePathId,
+    version: TemplatePackageVersionPath,
+    request: Request,
+    against_version: int | None = Query(
+        default=None,
+        ge=1,
+        description="对比基准版本号；省略时默认与该版本的父版本对比",
+    ),
+):
+    return template_packages.diff_template_package_versions_route(
+        package_id, version, request, against_version=against_version
+    )
+
+
+@router.get("/report-template-packages/{package_id}/versions/{version}/download")
+def report_template_package_version_download(
+    package_id: TemplatePackagePathId,
+    version: TemplatePackageVersionPath,
+    request: Request,
+):
+    return template_packages.download_template_package_version_route(package_id, version, request)
+
+
+@router.post(
+    "/report-template-packages/{package_id}/ai-edit",
+    description="经外置 Harness 或结构化操作调整模板包并原子联动同步 placeholders.json / extraction_rules.json（生成 vN+1，支持 dry_run 预览与 PPT 防溢出校验）。须携带 `X-Research-User-Action: ?1`。",
+)
+def report_template_package_ai_edit(
+    package_id: TemplatePackagePathId,
+    body: template_packages.AiEditTemplatePackageRequest,
+    request: Request,
+):
+    return template_packages.ai_edit_template_package_route(package_id, body, request)
+
+
+@router.post(
+    "/report-template-packages/{package_id}/rollback",
+    description="一键回滚模板包至指定历史版本（生成可审计的新版本快照 vN+1）。须携带 `X-Research-User-Action: ?1`。",
+)
+def report_template_package_rollback(
+    package_id: TemplatePackagePathId,
+    body: template_packages.RollbackTemplatePackageRequest,
+    request: Request,
+):
+    return template_packages.rollback_template_package_route(package_id, body, request)

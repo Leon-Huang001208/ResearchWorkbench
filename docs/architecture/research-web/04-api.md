@@ -1371,3 +1371,7 @@ F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时�
 - **R25.5 能力深化**：`GET /capabilities/industry-map`、`POST /capabilities/industry-map/upsert`（L0–L4 全行业覆盖地图与优先级缺口）、`POST /capabilities/frameworks/resolve`（`base -> industry -> segment/company` 继承与冲突披露）、`POST /capabilities/skills/onboard`（本地 Skill frontmatter、资产上限、路径穿越与密钥泄露拦截）。
 - **R26.5 统一多设备调度路由**：`GET/POST /scheduler/nodes`、`POST /scheduler/route`（按宿主能力与心跳鲜活度路由，专属平台能力离线时严格 fail-closed 返回 `host_capability_unavailable`）。
 - **R32 影子对照与只读回退**：`POST /cutover/shadow-compare`、`POST /cutover/handovers`、`GET /cutover/handovers/{handover_id}`、`POST /cutover/handovers/{handover_id}/signoff`、`GET/POST /cutover/fallback/{module_id}`（`active`/`read_only_fallback`/`paused` 按模块即时阻断写入并保全历史读取连续性）。
+
+## 报告模块 V2 Phase R-2 接口（2026-12-26）
+
+新增 `GET/PUT/DELETE /api/research/report-runs/{run_id}/placeholders*` 与 `POST .../placeholders/{slot_id}/rerun` 提供占位符/章节 JSON 规则管理与单节重跑；`GET/POST /api/research/report-runs/{run_id}/ooxml/{filename}/{charts,charts/update,workbook/writeback}` 提供 `.docx`/`.pptx` 内嵌原生图表无头更新与 `.xlsx` DataHub/PIT 写回；`GET /api/research/report-runs/export/capabilities` 与 `POST /api/research/report-runs/{run_id}/export/modern` 提供现代 Markdown 出版级 PDF/Word 导出（`save_as_artifact=true` 受 `X-Research-User-Action: ?1` 与主账号管理员边界保护）；`GET/POST /api/research/report-template-packages*` 提供 `.docx`/`.pptx`/`.xlsx` 版本化模板包创建、上传、外置 Harness AI 调整（原子同步 `placeholders.json`）、差异/PPT 防溢出校验、RFC 5987 下载与一键回滚。所有写入接口严格执行 `X-Research-User-Action: ?1` 与 `draft_handoff.py` 主账号管理员边界。

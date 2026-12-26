@@ -13,6 +13,7 @@ import {
 } from './components';
 import { ShellIcon } from './icons';
 import { SmartUpdateModal, TemplateBindingsModal } from './ReportBindingUpdateModals';
+import { TemplatePackageStudio } from './reports/TemplatePackageStudio';
 import type { ReportProjectSummary } from './workspace-types';
 import {
   reportRequest,
@@ -68,6 +69,7 @@ export function ReportTemplateLibrary({
   onCreatedDraft: (period: Period) => void;
 }) {
   const api = base + '/api/research';
+  const [libraryView, setLibraryView] = useState<'packages' | 'smart'>('packages');
   const [items, setItems] = useState<SmartTemplateItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -350,115 +352,136 @@ export function ReportTemplateLibrary({
     <div className="rwb-rd-shell rwb-stack-md" data-smart-template-library="">
       <header className="rwb-rd-page-head">
         <div className="rwb-rd-page-title">
-          <h1>智能模板库</h1>
-          <span className="rwb-rd-page-count">{visibleItems.length}</span>
+          <h1>{libraryView === 'packages' ? 'AI 版本化模板包' : '智能模板库'}</h1>
+          {libraryView === 'smart' && <span className="rwb-rd-page-count">{visibleItems.length}</span>}
         </div>
         <div className="rwb-rd-bar-right">
-          <TightSelect
-            name="template_scope"
-            label="模板粒度"
-            value={scopeFilter}
-            options={SCOPE_OPTIONS.map((opt): [string, string] => [opt.value, opt.label])}
-            onChange={setScopeFilter}
-          />
-          <TightSelect
-            name="template_dimension"
-            label="按复用维度筛选"
-            value={dimensionFilter}
-            options={[
-              ['all', '全部维度'] as [string, string],
-              ...DIMENSION_META.map((dim): [string, string] => [dim.id, `含${dim.label}规则`]),
-            ]}
-            onChange={setDimensionFilter}
-          />
-          <input
-            type="search"
-            className="rwb-rd-search-input"
-            aria-label="搜索智能模板"
-            placeholder="搜索模板或章节…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <RefreshButton
+          <SegmentedControl
+            label="模板管理视图"
+            hideLegend
             size="sm"
-            iconOnly
-            label="刷新模板库"
-            loading={refreshing}
-            onClick={() => void loadTemplates({ silent: true })}
+            value={libraryView}
+            options={[
+              { value: 'packages', label: '版本化模板包 (Word/PPT/Excel)' },
+              { value: 'smart', label: '智能提取模板' },
+            ]}
+            onChange={(val) => setLibraryView(val as 'packages' | 'smart')}
           />
-          <Button size="sm" variant="primary" data-extract-smart-template="" onClick={openExtract}>
-            <ShellIcon name="spark" />
-            <span>从报告提取</span>
-          </Button>
+          {libraryView === 'smart' && (
+            <>
+              <TightSelect
+                name="template_scope"
+                label="模板粒度"
+                value={scopeFilter}
+                options={SCOPE_OPTIONS.map((opt): [string, string] => [opt.value, opt.label])}
+                onChange={setScopeFilter}
+              />
+              <TightSelect
+                name="template_dimension"
+                label="按复用维度筛选"
+                value={dimensionFilter}
+                options={[
+                  ['all', '全部维度'] as [string, string],
+                  ...DIMENSION_META.map((dim): [string, string] => [dim.id, `含${dim.label}规则`]),
+                ]}
+                onChange={setDimensionFilter}
+              />
+              <input
+                type="search"
+                className="rwb-rd-search-input"
+                aria-label="搜索智能模板"
+                placeholder="搜索模板或章节…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <RefreshButton
+                size="sm"
+                iconOnly
+                label="刷新模板库"
+                loading={refreshing}
+                onClick={() => void loadTemplates({ silent: true })}
+              />
+              <Button size="sm" variant="primary" data-extract-smart-template="" onClick={openExtract}>
+                <ShellIcon name="spark" />
+                <span>从报告提取</span>
+              </Button>
+            </>
+          )}
         </div>
       </header>
 
-      {error && <StatusBanner tone="danger">{error}</StatusBanner>}
-
-      {loading && !items.length ? (
-        <StateView variant="loading" layout="feed" title="正在读取智能模板库" />
-      ) : !visibleItems.length ? (
-        <StateView
-          variant="empty"
-          title={query || scopeFilter !== 'all' || dimensionFilter !== 'all' ? '没有匹配的智能模板' : '暂无智能模板'}
-          action={
-            <Button size="sm" variant="primary" onClick={openExtract}>
-              从历史报告提取
-            </Button>
-          }
-        >
-          <p className="rwb-muted-sm">
-            上传或勾选多期历史周报与配套底稿，系统会自动识别固定段落、动态数字和图表来源，确认后即可反复复用。
-          </p>
-        </StateView>
+      {libraryView === 'packages' ? (
+        <TemplatePackageStudio api={api} projects={projects} />
       ) : (
-        <div className="rwb-stack-xs">
-          {visibleItems.map((tpl) => (
-            <div key={tpl.id} className="rwb-report-period" data-smart-template-id={tpl.id}>
-              <div className="rwb-report-tpl-info">
-                <div className="rwb-action-row">
-                  <strong>{tpl.name}</strong>
-                  <Badge size="sm" tone="neutral">
-                    {tpl.scope_label}
-                  </Badge>
-                  <Badge size="sm" tone="info">
-                    {tpl.sections.length} 节
-                  </Badge>
-                  {tpl.dimensions.map((dim) => (
-                    <Badge key={dim} size="sm" tone="neutral">
-                      {DIMENSION_META.find((d) => d.id === dim)?.label || dim}
-                    </Badge>
-                  ))}
+        <>
+          {error && <StatusBanner tone="danger">{error}</StatusBanner>}
+
+          {loading && !items.length ? (
+            <StateView variant="loading" layout="feed" title="正在读取智能模板库" />
+          ) : !visibleItems.length ? (
+            <StateView
+              variant="empty"
+              title={query || scopeFilter !== 'all' || dimensionFilter !== 'all' ? '没有匹配的智能模板' : '暂无智能模板'}
+              action={
+                <Button size="sm" variant="primary" onClick={openExtract}>
+                  从历史报告提取
+                </Button>
+              }
+            >
+              <p className="rwb-muted-sm">
+                上传或勾选多期历史周报与配套底稿，系统会自动识别固定段落、动态数字和图表来源，确认后即可反复复用。
+              </p>
+            </StateView>
+          ) : (
+            <div className="rwb-stack-xs">
+              {visibleItems.map((tpl) => (
+                <div key={tpl.id} className="rwb-report-period" data-smart-template-id={tpl.id}>
+                  <div className="rwb-report-tpl-info">
+                    <div className="rwb-action-row">
+                      <strong>{tpl.name}</strong>
+                      <Badge size="sm" tone="neutral">
+                        {tpl.scope_label}
+                      </Badge>
+                      <Badge size="sm" tone="info">
+                        {tpl.sections.length} 节
+                      </Badge>
+                      {tpl.dimensions.map((dim) => (
+                        <Badge key={dim} size="sm" tone="neutral">
+                          {DIMENSION_META.find((d) => d.id === dim)?.label || dim}
+                        </Badge>
+                      ))}
+                    </div>
+                    <small data-tooltip={tpl.summary}>{tpl.summary}</small>
+                  </div>
+                  <div className="rwb-action-row">
+                    <Button size="sm" variant="primary" onClick={() => openApplyModal(tpl)}>
+                      组合创建
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setInspectItem(tpl);
+                        setEditSections(tpl.sections.map((s) => ({ ...s, items: [...s.items] })));
+                      }}
+                    >
+                      查看与纠正
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setBindingTarget(tpl)}>
+                      绑定确认
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setUpdateTarget(tpl)}>
+                      智能更新
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => void removeTemplate(tpl)}>
+                      删除
+                    </Button>
+                  </div>
                 </div>
-                <small data-tooltip={tpl.summary}>{tpl.summary}</small>
-              </div>
-              <div className="rwb-action-row">
-                <Button size="sm" variant="primary" onClick={() => openApplyModal(tpl)}>
-                  组合创建
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    setInspectItem(tpl);
-                    setEditSections(tpl.sections.map((s) => ({ ...s, items: [...s.items] })));
-                  }}
-                >
-                  查看与纠正
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setBindingTarget(tpl)}>
-                  绑定确认
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setUpdateTarget(tpl)}>
-                  智能更新
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => void removeTemplate(tpl)}>
-                  删除
-                </Button>
-              </div>
+              ))}
             </div>
-          ))}
-        </div>
+          )}
+        </>
       )}
 
       {/* Extract Modal */}
