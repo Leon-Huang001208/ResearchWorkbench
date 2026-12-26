@@ -3385,7 +3385,7 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   font-size: var(--text-sm);
   font-weight: var(--weight-normal);
 }
-#app .app-shell #main .fg-trail-v2 .fg-tl-header:hover {
+#app .app-shell #main .fg-trail-v2 .fg-tl-header:is(:hover, :focus, :active) {
   background: transparent;
   color: var(--text);
 }
@@ -3456,6 +3456,7 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 #app .app-shell #main .fg-trail-v2 .fg-tl-body > .fg-step .fg-step-query {
   max-width: none;
   flex: 1 1 auto;
+  text-align: left;
 }
 #app .app-shell #main .fg-trail-v2 .fg-tl-body > .fg-step .ui-icon {
   width: var(--space-3-5);
