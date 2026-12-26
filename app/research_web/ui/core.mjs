@@ -62,9 +62,14 @@ export function parseRoute(hash = '') {
     route.progressMonth = /^\d{4}-(?:0[1-9]|1[0-2])$/.test(params.get('month') || '') ? params.get('month') : '';
   }
   if (page === 'reports') {
+    const legacySeg =
+      !extraSegments.length &&
+      ['desk', 'workflows', 'library', 'templates', 'local', 'team'].includes(sectionSegment)
+        ? sectionSegment
+        : null;
     route.reportInvalid = Boolean(extraSegments.length || (sectionSegment && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(sectionSegment)) || (params.has('run') && !/^[a-f0-9]{32}$/.test(params.get('run'))));
-    route.reportProjectId = !route.reportInvalid && sectionSegment || null;
-    const view = params.get('view');
+    route.reportProjectId = !route.reportInvalid && !legacySeg && sectionSegment || null;
+    const view = legacySeg || params.get('view');
     route.reportView = route.reportProjectId || route.reportInvalid || params.has('q') || params.has('status')
       ? 'workflows'
       : ['workflows', 'library', 'local', 'team', 'templates', 'desk'].includes(view) ? view : 'desk';
@@ -253,6 +258,15 @@ export function legacyRouteTarget(hash = '') {
   if (legacyFramework && !['pulse', 'themes', 'entities'].includes(legacyFramework[1].toLowerCase())) {
     const qs = legacyFramework[2] ? `?${legacyFramework[2]}` : '';
     return `#/frameworks/themes/${encodeURIComponent(legacyFramework[1])}${qs}`;
+  }
+  const legacyReportPath = /^#\/reports\/(desk|workflows|library|templates|local|team)(?:\?([^#]*))?$/i.exec(String(hash));
+  if (legacyReportPath) {
+    const seg = legacyReportPath[1].toLowerCase();
+    const params = new URLSearchParams(legacyReportPath[2] || '');
+    if (seg === 'desk') params.delete('view');
+    else params.set('view', seg);
+    const qs = params.toString();
+    return qs ? `#/reports?${qs}` : '#/reports';
   }
   if (/^#\/simulation\/?(?:\?[^#]*)?$/i.test(String(hash))) {
     const qIdx = String(hash).indexOf('?');

@@ -14,7 +14,42 @@ import { ReportCreateModal, type ReportCreatePreset } from './ReportCreateModal'
 import { ReportEditor } from './ReportEditor';
 import { ReportLibraryInsightsSection } from './ReportKnowledgeInsightsPanel';
 import { ReportCorrectionCenterModal } from './reports/ReportCorrectionCenterModal';
+import { humanizeReportError } from './reports/report-workspace-helpers';
 import './styles/report-editor.css';
+
+const PERIODS_CACHE_PREFIX = 'rwb.reports.periods.cache.v1';
+const cachedPeriodsByKey = new Map<string, Period[]>();
+
+function periodsCacheKey(api: string): string {
+  const user = (globalThis as { __RWB_USER_ID__?: string }).__RWB_USER_ID__ || 'local';
+  return `${PERIODS_CACHE_PREFIX}:${user}:${api}`;
+}
+
+function readCachedPeriods(key: string): Period[] {
+  const mem = cachedPeriodsByKey.get(key);
+  if (mem && mem.length > 0) return mem;
+  try {
+    const raw = globalThis.sessionStorage?.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      cachedPeriodsByKey.set(key, parsed as Period[]);
+      return parsed as Period[];
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+  return [];
+}
+
+function writeCachedPeriods(key: string, items: Period[]): void {
+  cachedPeriodsByKey.set(key, items);
+  try {
+    globalThis.sessionStorage?.setItem(key, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
+}
 
 export type ReportDeskStatusFilter = 'all' | 'todo' | 'series' | 'finalized';
 
@@ -191,6 +226,7 @@ interface UnifiedStreamRow {
   statusLabel: string;
   statusBadgeTone: 'neutral' | 'info' | 'success' | 'warning' | 'danger';
   rank: number;
+  periodLoadFailed?: boolean;
 }
 
 export function ReportDesk({
@@ -201,6 +237,8 @@ export function ReportDesk({
   projectId,
   studioMode,
   hideHeader,
+  suppressErrorBanner,
+  onErrorChange,
   statusFilter,
   externalQuery,
   refreshTick,
@@ -219,6 +257,8 @@ export function ReportDesk({
   projectId?: string;
   studioMode?: boolean;
   hideHeader?: boolean;
+  suppressErrorBanner?: boolean;
+  onErrorChange?: (error: string | null) => void;
   statusFilter?: ReportDeskStatusFilter;
   externalQuery?: string;
   refreshTick?: number;
@@ -230,7 +270,11 @@ export function ReportDesk({
   onTriggerPeriod?: (workflowId: string) => void;
   onQuickCreateSeries?: (name: string, cadence?: string) => Promise<void> | void;
 }) {
-  const [runs, setRuns] = useState<Period[]>([]);
+  const api = base + '/api/research';
+  const cacheKey = periodsCacheKey(api);
+  const [runs, setRuns] = useState<Period[]>(() => readCachedPeriods(cacheKey));
+  const [periodsLoaded, setPeriodsLoaded] = useState(() => readCachedPeriods(cacheKey).length > 0);
+  const [periodsFailed, setPeriodsFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [generation, reload] = useState(0);
   const [error, setError] = useState('');
@@ -243,6 +287,8 @@ export function ReportDesk({
   const [attachingId, setAttachingId] = useState('');
   const [attachError, setAttachError] = useState('');
   const attachAttemptedRef = useRef<Set<string>>(new Set());
+  const onErrorChangeRef = useRef(onErrorChange);
+  onErrorChangeRef.current = onErrorChange;
 
   const available = useMemo(
     () => projects.filter((p) => p.currentVersion && p.status !== 'disabled'),
@@ -256,7 +302,18 @@ export function ReportDesk({
     () => new Map(projects.map((item) => [item.id, item.name])),
     [projects],
   );
-  const api = base + '/api/research';
+
+  const handleRetryPeriods = () => {
+    setPeriodsFailed(false);
+    setError('');
+    onErrorChangeRef.current?.(null);
+    reload((g) => g + 1);
+    refresh?.();
+  };
+
+  useEffect(() => () => {
+    onErrorChangeRef.current?.(null);
+  }, []);
 
   useEffect(() => {
     if (externalCreateTrigger && externalCreateTrigger > 0) {
@@ -274,21 +331,31 @@ export function ReportDesk({
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
-    setError('');
     reportRequest<{ items: Period[] }>(api + '/report-runs/editor/periods', {
       signal: controller.signal,
     })
       .then((data) => {
-        if (!controller.signal.aborted) setRuns(data.items);
+        if (controller.signal.aborted) return;
+        const items = Array.isArray(data?.items) ? data.items : [];
+        setRuns(items);
+        writeCachedPeriods(cacheKey, items);
+        setPeriodsLoaded(true);
+        setPeriodsFailed(false);
+        setError('');
+        onErrorChangeRef.current?.(null);
       })
       .catch((err) => {
-        if (!controller.signal.aborted) setError(err.message);
+        if (controller.signal.aborted) return;
+        const humanized = humanizeReportError(err).message;
+        setPeriodsFailed(true);
+        setError(humanized);
+        onErrorChangeRef.current?.(humanized);
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [api, generation, editorId, projectId]);
+  }, [api, cacheKey, generation, editorId, projectId]);
 
   const effectiveFilter: ReportDeskStatusFilter = todoOnly
     ? 'todo'
@@ -339,21 +406,66 @@ export function ReportDesk({
         coveredWorkflows.add(project.id);
         const hint = projectCorrectionHint(project);
         const isDraft = !project.currentVersion;
-        rows.push({
-          key: `series:${project.id}`,
-          workflowId: project.id,
-          title: project.name,
-          summary: project.description || (isDraft ? '待发布规范并派发首期' : '点击进入工作室或派发首期'),
-          periodLabel: project.latestRun?.periodLabel || '—',
-          updated: 0,
-          isPeriodic: true,
-          editable: false,
-          href: studioHref(project.id, project.latestRun?.id),
-          correctionHint: hint,
-          statusLabel: project.latestRun?.statusLabel || (isDraft ? '草稿' : '待首期'),
-          statusBadgeTone: project.isDue ? 'warning' : 'neutral',
-          rank: project.isDue || hint ? 0 : 2,
-        });
+        const knownPeriodLabel = project.latestRun?.periodLabel || '';
+        const knownStatusLabel = project.latestRun?.statusLabel || '';
+        const hasKnownPeriod = Boolean(knownPeriodLabel || knownStatusLabel);
+
+        if (periodsFailed && !hasKnownPeriod) {
+          rows.push({
+            key: `series:${project.id}`,
+            workflowId: project.id,
+            title: project.name,
+            summary: project.description || '',
+            periodLabel: '',
+            updated: 0,
+            isPeriodic: isPeriodicProject(project) || true,
+            editable: false,
+            href: studioHref(project.id, project.latestRun?.id),
+            correctionHint: hint,
+            statusLabel: '',
+            statusBadgeTone: 'warning',
+            rank: project.isDue || hint ? 0 : 1,
+            periodLoadFailed: true,
+          });
+        } else if (loading && !periodsLoaded && !hasKnownPeriod) {
+          rows.push({
+            key: `series:${project.id}`,
+            workflowId: project.id,
+            title: project.name,
+            summary: project.description || '',
+            periodLabel: '',
+            updated: 0,
+            isPeriodic: isPeriodicProject(project) || true,
+            editable: false,
+            href: studioHref(project.id, project.latestRun?.id),
+            correctionHint: hint,
+            statusLabel: '加载中',
+            statusBadgeTone: 'neutral',
+            rank: project.isDue || hint ? 0 : 2,
+          });
+        } else {
+          rows.push({
+            key: `series:${project.id}`,
+            workflowId: project.id,
+            title: project.name,
+            summary:
+              project.description ||
+              (hasKnownPeriod
+                ? ''
+                : isDraft
+                  ? '待发布规范并派发首期'
+                  : '点击进入工作室或派发首期'),
+            periodLabel: knownPeriodLabel || '—',
+            updated: 0,
+            isPeriodic: true,
+            editable: false,
+            href: studioHref(project.id, project.latestRun?.id),
+            correctionHint: hint,
+            statusLabel: knownStatusLabel || (isDraft ? '草稿' : '待首期'),
+            statusBadgeTone: project.isDue ? 'warning' : 'neutral',
+            rank: project.isDue || hint ? 0 : 2,
+          });
+        }
       }
     }
 
@@ -399,7 +511,7 @@ export function ReportDesk({
       unifiedRows: rows,
       counts: { all: rows.length, todo, series, finalized },
     };
-  }, [runs, projects, projectMap, names]);
+  }, [runs, projects, projectMap, names, periodsFailed, periodsLoaded, loading]);
 
   const onCountsChangeRef = useRef(onCountsChange);
   onCountsChangeRef.current = onCountsChange;
@@ -515,7 +627,7 @@ export function ReportDesk({
       })
       .catch((err) => {
         if (cancelled) return;
-        setAttachError(err instanceof Error ? err.message : '无法在文档工作室打开该期报告');
+        setAttachError(humanizeReportError(err).message);
       })
       .finally(() => {
         if (!cancelled) setAttachingId('');
@@ -718,7 +830,7 @@ export function ReportDesk({
               type="search"
               className="rwb-rd-search-input"
               aria-label="搜索报告和期次"
-              placeholder="搜索报告或期次…"
+              placeholder="搜索报告或期次..."
               value={effectiveQuery}
               onChange={(e) => setLocalQuery(e.target.value)}
             />
@@ -754,7 +866,19 @@ export function ReportDesk({
         </header>
       ) : null}
 
-      {error && <StatusBanner tone="danger">{error}</StatusBanner>}
+      {!suppressErrorBanner && error ? (
+        <StatusBanner
+          tone="danger"
+          data-report-error-banner=""
+          actions={
+            <Button size="sm" onClick={handleRetryPeriods}>
+              重试
+            </Button>
+          }
+        >
+          {error}
+        </StatusBanner>
+      ) : null}
 
       {loading && !runs.length && !projects.length ? (
         <StateView variant="loading" layout="table" title="正在获取报告" />
@@ -783,7 +907,11 @@ export function ReportDesk({
         <section className="rwb-rd-stream-sec" aria-label="文档列表">
           <div className="rwb-rd-stream">
             {visible.map((row) => (
-              <div key={row.key} className="rwb-rd-doc-row" data-report-stream-row={row.workflowId}>
+              <div
+                key={row.key}
+                className={`rwb-rd-doc-row${row.periodLoadFailed ? ' is-period-failed' : ''}`}
+                data-report-stream-row={row.workflowId}
+              >
                 <a className="rwb-rd-doc-link" href={row.href}>
                   <span className="rwb-rd-doc-icon" aria-hidden="true">
                     <ShellIcon
@@ -801,24 +929,38 @@ export function ReportDesk({
                       </span>
                     )}
                   </div>
-                  <div className="rwb-rd-doc-meta">
-                    <span className="rwb-rd-cell-period">{row.periodLabel}</span>
-                    <span className="rwb-rd-doc-status">
-                      {row.correctionHint ? (
-                        <span
-                          className={`rwb-rep-correction-hint is-${row.correctionHint.tone}`}
-                          data-report-correction-hint={row.correctionHint.kind}
-                        >
-                          {row.correctionHint.label}
-                        </span>
-                      ) : (
-                        <Badge size="sm" tone={row.statusBadgeTone}>
-                          {row.statusLabel}
-                        </Badge>
-                      )}
-                    </span>
-                  </div>
+                  {!row.periodLoadFailed ? (
+                    <div className="rwb-rd-doc-meta">
+                      {row.periodLabel ? (
+                        <span className="rwb-rd-cell-period">{row.periodLabel}</span>
+                      ) : null}
+                      <span className="rwb-rd-doc-status">
+                        {row.correctionHint ? (
+                          <span
+                            className={`rwb-rep-correction-hint is-${row.correctionHint.tone}`}
+                            data-report-correction-hint={row.correctionHint.kind}
+                          >
+                            {row.correctionHint.label}
+                          </span>
+                        ) : row.statusLabel ? (
+                          <Badge size="sm" tone={row.statusBadgeTone}>
+                            {row.statusLabel}
+                          </Badge>
+                        ) : null}
+                      </span>
+                    </div>
+                  ) : null}
                 </a>
+                {row.periodLoadFailed ? (
+                  <button
+                    type="button"
+                    className="rwb-rd-period-retry"
+                    data-retry-periods=""
+                    onClick={handleRetryPeriods}
+                  >
+                    期次加载失败 · 点击重试
+                  </button>
+                ) : null}
                 <div className="rwb-rd-doc-actions">
                   <a className="rwb-rd-action-link" href={row.href}>
                     {row.editable ? '编辑' : '打开'}

@@ -24,6 +24,8 @@ import type {
 import {
   clearLogicDraftHandoff,
   copyText,
+  humanizeReportError,
+  mergeReportErrors,
   readLogicDraftHandoff,
   readReportsBasePath,
   slugifyId,
@@ -58,6 +60,15 @@ type AssetsSubTab = 'templates_rules' | 'viewpoints';
 type TemplateRuleFilter = 'smart' | 'team' | 'rules';
 type GovernanceDrawerTab = 'production' | 'configuration' | 'governance';
 
+const LEGACY_REPORT_PROJECT_VIEWS = new Set([
+  'desk',
+  'workflows',
+  'library',
+  'templates',
+  'local',
+  'team',
+]);
+
 export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
   const currentAccount = (
     globalThis as {
@@ -65,14 +76,17 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
     }
   ).__RWB_ACCOUNT__;
   const isAdmin = currentAccount?.role === 'admin';
-  const topView = props.reportView || (props.projectId ? 'workflows' : 'desk');
+  const legacyViewFromProject =
+    props.projectId && LEGACY_REPORT_PROJECT_VIEWS.has(props.projectId) ? props.projectId : null;
+  const effectiveProjectId = legacyViewFromProject ? undefined : props.projectId;
+  const topView = legacyViewFromProject || props.reportView || (effectiveProjectId ? 'workflows' : 'desk');
   const base = readReportsBasePath();
 
   const navigateView = (view: string) => {
     window.location.hash = view === 'desk' ? '#/reports' : `#/reports?view=${view}`;
   };
 
-  // Top-level 2-page state (报告 | 资产) derived from route + local switches
+  // Top-level 2-page state (报告 | 模板与复盘) derived from route + local switches
   const isAssetsRoute = topView === 'templates' || (topView === 'library' && props.allowed);
   const topSection: ReportsTopSection = isAssetsRoute ? 'assets' : 'reports';
   const reportSource: ReportsSourceKind =
@@ -83,10 +97,19 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
         : 'mine';
 
   const [statusFilter, setStatusFilter] = useState<ReportDeskStatusFilter>(() =>
-    topView === 'workflows' && !props.projectId ? 'series' : 'all',
+    topView === 'workflows' && !effectiveProjectId ? 'series' : 'all',
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [deskRefreshTick, setDeskRefreshTick] = useState(0);
+  const [deskError, setDeskError] = useState<string | null>(null);
+  const handleDeskErrorChange = useCallback((nextError: string | null) => {
+    setDeskError(nextError);
+  }, []);
+  const handleUnifiedRetry = useCallback(() => {
+    setDeskError(null);
+    setDeskRefreshTick((t) => t + 1);
+    props.onRefresh?.();
+  }, [props.onRefresh]);
   const [deskCounts, setDeskCounts] = useState<{
     all: number;
     todo: number;
@@ -116,8 +139,14 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
   useEffect(() => {
     if (topView === 'templates') setAssetsSubTab('templates_rules');
     else if (topView === 'library' && props.allowed) setAssetsSubTab('viewpoints');
-    else if (topView === 'workflows' && !props.projectId) setStatusFilter('series');
-  }, [topView, props.projectId, props.allowed]);
+    else if (topView === 'workflows' && !effectiveProjectId) setStatusFilter('series');
+  }, [topView, effectiveProjectId, props.allowed]);
+
+  useEffect(() => {
+    if (topSection !== 'reports' || reportSource !== 'mine' || !props.allowed) {
+      setDeskError(null);
+    }
+  }, [topSection, reportSource, props.allowed]);
 
   // Modals & Slide-over Governance Drawer
   const [createOpen, setCreateOpen] = useState(false);
@@ -133,7 +162,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
   // Auto-open Governance Drawer on `流程规范` when deep-linked to `#/reports/:id?tab=configuration`,
   // and always close the drawer when navigating back out of a project route.
   useEffect(() => {
-    if (!props.projectId) {
+    if (!effectiveProjectId) {
       setGovernanceOpen(false);
       return;
     }
@@ -144,7 +173,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
       setGovernanceTab('production');
       setGovernanceOpen(true);
     }
-  }, [props.projectId, props.activeTab, props.reportEditor]);
+  }, [effectiveProjectId, props.activeTab, props.reportEditor]);
 
   // Incoming Cross-Module Handoff (Logic OS / Strategy / FinGPT / Intel)
   const [logicDraft, setLogicDraft] = useState<LogicDraftHandoffPayload | null>(() =>
@@ -255,7 +284,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
   // Slide-over `⚙ 流程与治理` Drawer (shared by Studio + deep-link configuration)
   const governanceDrawer = detail ? (
     <GlassModal
-      open={governanceOpen && Boolean(props.projectId)}
+      open={governanceOpen && Boolean(effectiveProjectId)}
       drawer
       size="lg"
       title={
@@ -475,15 +504,30 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
     </>
   );
 
+  // Deduplicated, human-readable Chinese error (merges workspace + desk period errors into ONE banner)
+  const errorNoticeTexts = (props.notices || [])
+    .filter((n) => toTone(n.tone) === 'danger' && n.text)
+    .map((n) => n.text);
+  const unifiedError = mergeReportErrors([props.error, deskError, ...errorNoticeTexts]);
+  const nonDangerNotices = (props.notices || []).filter((n) => toTone(n.tone) !== 'danger');
+
   // 1-HOP DIRECT TO STUDIO: both explicit `view=edit` and `#/reports/:projectId` open Studio directly!
+  const knownInProjects = Boolean(
+    effectiveProjectId && allItems.some((item) => item.id === effectiveProjectId),
+  );
   const missingRequestedProject = Boolean(
-    props.projectId && !props.loading && detail !== undefined && (!detail || detail.id !== props.projectId),
+    effectiveProjectId &&
+      !props.loading &&
+      !props.reportEditor &&
+      !knownInProjects &&
+      detail !== undefined &&
+      (!detail || detail.id !== effectiveProjectId),
   );
   const directStudioActive = Boolean(
     props.allowed &&
       !props.invalid &&
       !missingRequestedProject &&
-      (props.reportEditor || Boolean(props.projectId)),
+      (props.reportEditor || Boolean(effectiveProjectId)),
   );
 
   if (directStudioActive) {
@@ -494,12 +538,27 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
         data-report-workspace=""
         aria-label="研报文档工作室"
       >
-        {props.error && <StatusBanner tone="danger">{props.error}</StatusBanner>}
+        {unifiedError ? (
+          <StatusBanner
+            tone="danger"
+            data-report-error-banner=""
+            actions={
+              <Button size="sm" data-refresh-report-workspace="" onClick={handleUnifiedRetry}>
+                重试
+              </Button>
+            }
+          >
+            {unifiedError}
+          </StatusBanner>
+        ) : null}
         <ReportDesk
           projects={allItems}
           studioMode
+          suppressErrorBanner
+          onErrorChange={handleDeskErrorChange}
           editorId={props.selectedRunId}
-          projectId={props.projectId}
+          projectId={effectiveProjectId}
+          refreshTick={deskRefreshTick}
           base={base}
           refresh={props.onRefresh}
           onOpenGovernance={handleOpenGovernance}
@@ -536,21 +595,24 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
 
   const noticeNodes = (
     <>
-      {(props.notices || []).map((n, idx) => (
+      {nonDangerNotices.map((n, idx) => (
         <StatusBanner key={n.id || `rep-notice-${idx}`} tone={toTone(n.tone)}>
-          {n.text}
+          {toTone(n.tone) === 'warning' && /\b[a-z]+(?:_[a-z0-9]+)+\b/i.test(n.text)
+            ? humanizeReportError(n.text).message
+            : n.text}
         </StatusBanner>
       ))}
-      {props.error ? (
+      {unifiedError ? (
         <StatusBanner
           tone="danger"
+          data-report-error-banner=""
           actions={
-            <Button size="sm" data-refresh-report-workspace="" onClick={props.onRefresh}>
+            <Button size="sm" data-refresh-report-workspace="" onClick={handleUnifiedRetry}>
               重试
             </Button>
           }
         >
-          {props.error}
+          {unifiedError}
         </StatusBanner>
       ) : null}
     </>
@@ -751,6 +813,8 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
         <ReportDesk
           projects={allItems}
           hideHeader
+          suppressErrorBanner
+          onErrorChange={handleDeskErrorChange}
           statusFilter={statusFilter}
           externalQuery={searchQuery}
           refreshTick={deskRefreshTick}
@@ -795,7 +859,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
             }}
             items={[
               { value: 'reports', label: '报告' },
-              { value: 'assets', label: '资产' },
+              { value: 'assets', label: '模板与复盘' },
             ]}
           />
 
@@ -849,7 +913,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
             </>
           ) : (
             <SegmentedControl
-              label="资产栏目"
+              label="模板与复盘栏目"
               hideLegend
               size="sm"
               value={assetsSubTab}
@@ -886,7 +950,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
               type="search"
               className="rwb-rd-search-input rwb-rep-top-search"
               aria-label="搜索报告和期次"
-              placeholder="搜索报告或期次…"
+              placeholder="搜索报告或期次..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -979,7 +1043,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
           open={handoffInboxOpen}
           base={base}
           incomingDraft={logicDraft}
-          workflowId={detail?.id || props.projectId || null}
+          workflowId={detail?.id || effectiveProjectId || null}
           onClose={() => setHandoffInboxOpen(false)}
           onDismissIncoming={dismissLogicDraft}
           onFallbackCreate={(preset) => {
