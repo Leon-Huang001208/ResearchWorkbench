@@ -2712,20 +2712,7 @@
 
 :root[data-theme='light'] .rwb-connector-empty,
 :root[data-glass='solid'] .rwb-connector-empty,
-:root[data-theme='light'][data-glass='solid'] @media (pointer: coarse) {
-  .rwb-skills-rail-item,
-  .rwb-skill-quick-pill {
-    min-height: var(--space-10);
-  }
-
-  .rwb-skill-card-pin {
-    min-inline-size: var(--space-8);
-    min-block-size: var(--space-8);
-    opacity: 1;
-  }
-}
-
-.rwb-connector-empty {
+:root[data-theme='light'][data-glass='solid'] .rwb-connector-empty {
   background: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;

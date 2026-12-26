@@ -537,3 +537,8 @@ AlphaDesk 接管普通问答与研究交接。华安固定 Workflow 仍由原 Cl
 > **2026-12-25 V3-M3 FinGPT 会话概览与完成通知条件显示**：仅复读既有 `delivery_channels` 配置状态决定是否展示 FinGPT `完成通知` 开关，不改变生产周报交付渠道、审批或送达合同。
 
 > **2026-12-25 V3-M4 FinGPT 电子表格预览与多视图图表**：仅服务于 FinGPT 会话工作区产物在线阅读与导出，不改变生产周报底稿绑定、审批、定稿或送达合同。
+
+> **2026-12-26 报告模块 V2 Phase R-2（占位符精控、双引擎与 AI 模板包）**：新增占位符/章节 JSON 规则管理与单节重跑、Python OOXML 内嵌原生图表 XML 与底稿 Excel 无头写回（Mac 诚实保留 Wind `=WSD` 边界）、现代 Markdown 出版级 PDF/Word 导出（按需探测 `typst`/`weasyprint`/`pandoc` 并优雅降级）及版本化模板包（`.docx`/`.pptx`/`.xlsx` 与 `placeholders.json` 原子联动、PPT 防溢出校验与一键回滚）；前端隐藏 Office.js 插件入口、保留文件级「在 Office 中打开 ↗」并补齐高保真预览失败结构化降级视图。
+> **2026-12-26 报告模块 V2 Phase R-4（定期驾驶感与定稿交付收口）**：`periodic_refresh.py` 输出缺 Wind `.xlsx` 底稿阻塞态与拖拽补传续跑就绪态、默认关闭按需开启的 `scheduled_auto_draft` 语义与 4 态进度；`delivery_plans.py` 新增只读定稿前自检摘要并严格拒绝 `auto_dispatch=True` / `human_confirmed=False`；前端新增 `StudioStageProgressBar` 与两步 `FinalizeDeliveryDrawer`（外发渠道默认全不勾选，先 `dry_run` 预演再真实发送，平权提供「仅定稿」与「定稿并推送」）。
+> **2026-12-26 报告模块 V2 Phase R-1（门面止血与并发稳定）**：`AccountStore` 保持 DELETE 日志模式并将纯读方法切换至 `BEGIN` + `PRAGMA query_only=ON` + `busy_timeout=15000` 及瞬时锁重试，消除并发打开报告页时的 503 `account_store_failed`；前端移除左侧「报告」旧 4 项悬浮子菜单并静默映射旧哈希，顶栏收口为严格单行左右对齐，第二页签更名为「模板与复盘」，报错去重中文化并在 `/editor/periods` 失败时保留缓存或显式提示重试。
+> **2026-12-26 报告模块 V2 Phase R-3（FinGPT V3 底座对齐）**：`agent_executors.py` 与 `office_companion.py` 统一透传 `model_override` 与 `reasoning_effort`（`low/medium/high/max`）并确保零内置 DSH/AlphaDesk 引用；`draft_handoff.py` 扩展 `fingpt_session` 源与 `.chart.json`/`.xlsx` 安全附件带入（保留主账号管理员边界与 `datahub_capture` 非原件隔离）并返回直达工作室的 `studio_url`；前端接入 `@`/`$`/`/` 行内标签、收口重复 Agent 弹窗至 `#/settings/agents`，并复用 FinGPT V3 交互活图与多 Sheet Excel 预览组件。

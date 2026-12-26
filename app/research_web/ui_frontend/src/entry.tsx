@@ -172,6 +172,11 @@ export {
 export { SkillsWorkspace, type SkillsWorkspaceComponentProps } from './SkillsWorkspace';
 export { DeliveryCenter } from './DeliveryCenter';
 export { ReportsWorkspace } from './ReportsWorkspace';
+export {
+  humanizeReportError,
+  mergeReportErrors,
+  type NormalizedReportError,
+} from './reports/report-workspace-helpers';
 export { mountOfficeAddin, type OfficeAddinHandle } from './office-addin/main';
 export { OfficeAddinApp } from './office-addin/OfficeAddinApp';
 export { OperationsWorkspace } from './OperationsWorkspace';

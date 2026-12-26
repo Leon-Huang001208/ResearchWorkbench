@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "前端极简收口与实时通知接入（并同步最新主线 FinGPT 体验深化）：移除左侧栏重复入口与顶栏冗余头像，重构「通知」抽屉并接通 5 路真实后端接口，下线重复「今日总览」前台入口并同步默认首页 10 模块，同时按方案一极简收口「设置 / 数据源」DataHub 首屏排版并修正已停用源误报阻断。",
-  "reason": "对外入口仍保持 ./setup-web.sh、setup-web.cmd 与 rwb web start/doctor，未新增外部依赖或改变仓库顶层定位，详细说明已在 docs/research-web-ai-qa.md、docs/research-web-ui.md 与任务报告同步，README 无需改动。"
+  "summary": "修复 phase3-skills-reports.css 中误插重复 @media (pointer: coarse) 块导致的 esbuild CSS 压缩告警并恢复 .rwb-connector-empty 浅色/实色样式选择器；未改变安装入口、端口、依赖或用户配置方式。",
+  "reason": "仅修正既有前端样式语法错误，不涉及 README 说明的产品入口、部署或依赖变化。"
 }

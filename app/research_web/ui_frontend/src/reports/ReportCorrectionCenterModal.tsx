@@ -18,7 +18,9 @@ import {
   type ApplyCorrectionResponse,
   type CorrectionEventInput,
   type CorrectionImpactAnalysis,
+  type CorrectionImpactTarget,
 } from '../report-editor-api';
+import '../styles/report-r4-flow.css';
 
 export interface ReportCorrectionCenterModalProps {
   open: boolean;
@@ -31,6 +33,8 @@ export interface ReportCorrectionCenterModalProps {
   onApplied?: (result: ApplyCorrectionResponse) => void;
   onDerivedRevision?: (newRunId: string, workflowId: string) => void;
   onJumpToDelivery?: (runId: string, workflowId: string) => void;
+  onJumpToTarget?: (objectId: string) => void;
+  onRerunSlot?: (target: CorrectionImpactTarget) => void;
 }
 
 const SOURCE_KIND_OPTIONS: Array<[string, string]> = [
@@ -53,6 +57,8 @@ export function ReportCorrectionCenterModal({
   onApplied,
   onDerivedRevision,
   onJumpToDelivery,
+  onJumpToTarget,
+  onRerunSlot,
 }: ReportCorrectionCenterModalProps) {
   const isSingleRun = Boolean(runId);
 
@@ -303,10 +309,11 @@ export function ReportCorrectionCenterModal({
               disabled={!canApply}
               pending={applying}
               data-corr-apply-btn=""
+              data-corr-derive-revision-only={activeAnalysis.is_finalized ? 'true' : undefined}
               onClick={handleApply}
             >
               {activeAnalysis.is_finalized
-                ? '派生新修订期次并应用'
+                ? '派生新修订版并应用（不覆写原定稿）'
                 : `应用已选更正 (${selectedTargetIds.length})`}
             </Button>
           </>
@@ -465,6 +472,34 @@ export function ReportCorrectionCenterModal({
                       </div>
 
                       <div className="rwb-cr-row-actions">
+                        {onJumpToTarget && target.object_id ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            data-corr-jump-target={target.object_id}
+                            onClick={() => {
+                              onJumpToTarget(target.object_id);
+                              onClose();
+                            }}
+                          >
+                            <ShellIcon name="arrowRight" />
+                            <span>定位段落</span>
+                          </Button>
+                        ) : null}
+                        {!activeAnalysis.is_finalized && onRerunSlot ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            data-corr-rerun-slot={target.target_id}
+                            onClick={() => {
+                              onRerunSlot(target);
+                              onClose();
+                            }}
+                          >
+                            <ShellIcon name="refresh" />
+                            <span>单节重跑</span>
+                          </Button>
+                        ) : null}
                         <Button
                           size="sm"
                           variant="ghost"

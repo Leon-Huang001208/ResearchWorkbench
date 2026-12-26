@@ -1,7 +1,10 @@
 """Private account identities, durable login limits and credential revocation."""
 
+import asyncio
 import os
 import sqlite3
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError, dataclass, replace
 from datetime import date, timedelta
@@ -663,3 +666,284 @@ async def test_inventory_confirmed_empty(case):
     case.store["a"] = replace(case.store["a"], history=(Sample(old, 0, 0, True),))
     with pytest.raises(PermissionError):
         await case.read("a")
+
+
+def test_concurrent_reads_succeed_while_writer_holds_reserved_lock(tmp_path):
+    store = AccountStore(tmp_path / "accounts")
+    alice = store.create_user("alice", PASSWORD, "admin")
+    token, _ = store.login("alice", PASSWORD)
+
+    lock_acquired = threading.Event()
+    release_lock = threading.Event()
+
+    def hold_reserved_write_lock():
+        conn = sqlite3.connect(
+            f"file:{store.path}?mode=rw",
+            uri=True,
+            isolation_level=None,
+            timeout=5.0,
+        )
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("UPDATE accounts SET last_active_at=? WHERE id=?", (1234.0, alice.id))
+            lock_acquired.set()
+            release_lock.wait(timeout=5.0)
+            conn.execute("COMMIT")
+        finally:
+            conn.close()
+
+    writer = threading.Thread(target=hold_reserved_write_lock)
+    writer.start()
+    assert lock_acquired.wait(timeout=5.0)
+    try:
+        t0 = time.monotonic()
+
+        def read_burst(idx: int):
+            authed = store.authenticate(token)
+            assert authed == alice
+            gov = store.get_user_governance(alice.id)
+            assert gov["allow_mcp_harness"] is True
+            if idx % 3 == 0:
+                assert store.get_user(alice.id) == alice
+                assert store.health_check()["ok"] is True
+            return authed.id
+
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            results = list(pool.map(read_burst, range(24)))
+        elapsed = time.monotonic() - t0
+        assert results == [alice.id] * 24
+        # Reads must not wait for the held RESERVED lock.
+        assert elapsed < 2.0
+    finally:
+        release_lock.set()
+        writer.join(timeout=5.0)
+
+
+def test_transient_sqlite_busy_retries_and_recovers_without_503(tmp_path, monkeypatch):
+    import app.research_web.multiuser.accounts as module
+
+    store = AccountStore(tmp_path / "accounts")
+    alice = store.create_user("alice", PASSWORD, "admin")
+    token, _ = store.login("alice", PASSWORD)
+
+    monkeypatch.setattr(module, "LOCK_RETRY_BASE_DELAY_SECONDS", 0.0)
+    monkeypatch.setattr(module, "LOCK_RETRY_ATTEMPTS", 4)
+    warnings: list[tuple[tuple, dict]] = []
+    monkeypatch.setattr(module.log, "warning", lambda *a, **kw: warnings.append((a, kw)))
+
+    real_connect = sqlite3.connect
+    remaining_read_locks = [2]
+
+    def flaky_read_connect(*args, **kwargs):
+        if remaining_read_locks[0] > 0:
+            remaining_read_locks[0] -= 1
+            raise sqlite3.OperationalError("database is locked")
+        return real_connect(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", flaky_read_connect)
+    assert store.authenticate(token) == alice
+    assert remaining_read_locks[0] == 0
+    assert any(
+        args and args[0] == "multiuser_account_store_lock_recovered" and kw.get("attempts") == 3
+        for args, kw in warnings
+    )
+    rendered = repr(warnings)
+    assert str(store.path) not in rendered
+    assert token not in rendered
+    assert PASSWORD not in rendered
+
+    remaining_write_locks = [2]
+
+    def flaky_write_connect(*args, **kwargs):
+        if remaining_write_locks[0] > 0:
+            remaining_write_locks[0] -= 1
+            raise sqlite3.OperationalError("database is locked")
+        return real_connect(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", flaky_write_connect)
+    updated = store.set_email(alice.id, "alice@example.com")
+    assert updated.email == "alice@example.com"
+    assert remaining_write_locks[0] == 0
+
+
+def test_corrupt_database_is_never_masked_or_retried_by_lock_retry(tmp_path, monkeypatch):
+    import app.research_web.multiuser.accounts as module
+
+    store = AccountStore(tmp_path / "accounts")
+    alice = store.create_user("alice", PASSWORD, "admin")
+    token, _ = store.login("alice", PASSWORD)
+
+    monkeypatch.setattr(module, "LOCK_RETRY_BASE_DELAY_SECONDS", 0.0)
+    monkeypatch.setattr(module, "LOCK_RETRY_ATTEMPTS", 5)
+
+    attempts = [0]
+    errors: list[tuple[tuple, dict]] = []
+    monkeypatch.setattr(module.log, "error", lambda *a, **kw: errors.append((a, kw)))
+
+    def corrupt_connect(*args, **kwargs):
+        attempts[0] += 1
+        raise sqlite3.DatabaseError(f"file is not a database: {store.path} {PASSWORD}")
+
+    monkeypatch.setattr(sqlite3, "connect", corrupt_connect)
+    with error_code("account_store_failed", 503):
+        store.authenticate(token)
+    assert attempts[0] == 1
+    rendered = repr(errors)
+    assert "multiuser_account_store_failed" in rendered
+    assert str(store.path) not in rendered
+    assert PASSWORD not in rendered
+    assert token not in rendered
+    assert alice.id not in rendered
+
+
+def test_touch_activity_coalesces_concurrent_burst_and_defers_transient_lock_only(
+    tmp_path, monkeypatch
+):
+    import app.research_web.multiuser.accounts as module
+
+    now = [2000.0]
+    store = AccountStore(tmp_path / "accounts", clock=lambda: now[0])
+    alice = store.create_user("alice", PASSWORD, "admin")
+    token, _ = store.login("alice", PASSWORD)
+    now[0] += 120.0
+
+    # Coalesce concurrent touch burst into a single DB write per operation.
+    write_opens = [0]
+    entered = threading.Event()
+    proceed = threading.Event()
+    real_open = store._open_connection
+
+    def counting_open(*, write: bool, operation: str):
+        if operation in {"touch_last_active", "touch_session"}:
+            write_opens[0] += 1
+            if write_opens[0] == 1:
+                entered.set()
+                proceed.wait(timeout=2.0)
+        return real_open(write=write, operation=operation)
+
+    monkeypatch.setattr(store, "_open_connection", counting_open)
+    ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0.0.0 Safari/537.36"
+
+    def burst_touch(_: int):
+        store.touch_last_active(alice.id)
+        store.touch_session(token, user_agent=ua)
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        futs = [pool.submit(burst_touch, idx) for idx in range(10)]
+        assert entered.wait(timeout=2.0)
+        time.sleep(0.05)
+        proceed.set()
+        for fut in futs:
+            fut.result()
+
+    # At most 1 touch_last_active + 1 touch_session write during the concurrent burst.
+    assert write_opens[0] <= 2
+
+    # Transient SQLITE_BUSY on throttled touch defers without raising 503.
+    monkeypatch.setattr(store, "_open_connection", real_open)
+    monkeypatch.setattr(module, "LOCK_RETRY_BASE_DELAY_SECONDS", 0.0)
+    monkeypatch.setattr(module, "LOCK_RETRY_ATTEMPTS", 2)
+    now[0] += 120.0
+
+    def always_locked(*args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(sqlite3, "connect", always_locked)
+    store.touch_last_active(alice.id)
+    store.touch_session(token, user_agent=ua)
+
+    # Non-lock failure or unsafe path MUST still fail closed with 503.
+    def denied(*args, **kwargs):
+        raise PermissionError("secret path denied")
+
+    monkeypatch.setattr(sqlite3, "connect", denied)
+    with error_code("account_store_failed", 503):
+        store.touch_last_active(alice.id)
+    with error_code("account_store_failed", 503):
+        store.touch_session(token, user_agent=ua)
+
+
+def test_concurrent_init_and_health_check_preserve_delete_journal(tmp_path):
+    root = tmp_path / "concurrent_accounts"
+
+    def open_and_check(_: int):
+        store = AccountStore(root)
+        return store.health_check()
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        checks = list(pool.map(open_and_check, range(8)))
+    assert all(item["ok"] is True and item["journal_mode"] == "delete" for item in checks)
+    # SQLite header bytes 18..20 must remain DELETE-journal (1, 1) for rwb server doctor.
+    header = (root / "accounts.sqlite3").read_bytes()[:20]
+    assert header[18:20] == b"\x01\x01"
+
+    store = AccountStore(root)
+    store.path.chmod(0o644)
+    with error_code("account_store_unsafe", 503):
+        store.health_check()
+    store.path.chmod(0o600)
+    store.path.write_bytes(b"corrupt header bytes")
+    with error_code("account_store_failed", 503):
+        store.health_check()
+
+
+@pytest.mark.asyncio
+async def test_gateway_concurrent_report_page_reads_no_account_store_503(tmp_path):
+    import httpx
+
+    from app.research_web.multiuser.gateway import COOKIE, create_gateway
+    from app.research_web.multiuser.runtime import Backend
+
+    now = [5000.0]
+    root = tmp_path / "server"
+    accounts = AccountStore(root, clock=lambda: now[0])
+    admin = accounts.create_user("admin", PASSWORD, "admin")
+    token, _ = accounts.login("admin", PASSWORD)
+    now[0] += 120.0  # Force touch_last_active + touch_session on the first concurrent wave.
+
+    backend = Backend(url="http://127.0.0.1:19999", key="tenant-key")
+
+    class FakePool:
+        primary_user_id = admin.id
+
+        async def backend_for(self, user_id: str) -> Backend:
+            assert user_id == admin.id
+            return backend
+
+        async def close(self) -> None:
+            return None
+
+    async def fake_tenant_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/research/report-runs/editor/periods":
+            return httpx.Response(200, json={"items": [{"id": "p1", "period": "2026-W52"}]})
+        if request.url.path == "/api/research/report-workflows":
+            return httpx.Response(200, json={"items": [{"id": "weekly", "title": "ETF周报"}]})
+        return httpx.Response(200, json={"items": []})
+
+    origin = "https://rwb.tail1234.ts.net"
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fake_tenant_handler)) as backend_cli:
+        app = create_gateway(accounts, FakePool(), origin=origin, upstream=backend_cli)
+        transport = httpx.ASGITransport(app=app)
+        headers = {
+            "host": "rwb.tail1234.ts.net",
+            "x-rwb-page-user": admin.id,
+            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/131.0.0.0 Safari/537.36",
+        }
+        paths = [
+            "/api/research/report-runs/editor/periods",
+            "/api/research/report-workflows",
+            "/api/research/report-runs",
+            "/api/research/report-runs/editor/periods",
+            "/api/research/report-workflows",
+            "/api/research/report-runs/editor/periods",
+        ] * 3
+        async with httpx.AsyncClient(
+            transport=transport,
+            base_url=origin,
+            cookies={COOKIE: token},
+            headers=headers,
+        ) as client:
+            responses = await asyncio.gather(*(client.get(path) for path in paths))
+
+    assert [resp.status_code for resp in responses] == [200] * len(paths)
+    assert all("account_store_failed" not in resp.text for resp in responses)

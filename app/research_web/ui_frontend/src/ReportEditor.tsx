@@ -1,16 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StateView, StatusBanner, notifyToast } from './components';
 import {
+  downloadRunModernExport,
   editorScenarioKey,
-  getOfficeManifestUrl,
+  fetchModernExportCapabilities,
+  fetchRunPlaceholders,
   openRunInOffice,
   reportRequest,
   type CorrectionEventInput,
+  type ModernExportCapabilities,
   type Period,
+  type PlaceholderSlotRule,
 } from './report-editor-api';
+import { PlaceholderRulePanel } from './reports/PlaceholderRulePanel';
 import { ReportCorrectionCenterModal } from './reports/ReportCorrectionCenterModal';
 import {
-  OfficeAddinSetupModal,
   ReaderConflictBanner,
   ReaderOutlineRail,
   ReaderStudioTopBar,
@@ -26,6 +30,32 @@ import {
 } from './reports/editor/ReportClaudeSidebar';
 
 export type ReportEditorSeriesHeader = ReaderSeriesHeader;
+
+function describeModernExportEngine(
+  format: 'pdf' | 'docx',
+  engineUsed: string,
+  capabilities: ModernExportCapabilities | null,
+): string {
+  if (format === 'pdf') {
+    if (engineUsed === 'typst') return '已导出出版级 PDF（引擎：Typst）';
+    if (engineUsed === 'weasyprint') return '已导出出版级 PDF（引擎：WeasyPrint HTML-Paged）';
+    if (engineUsed === 'html_paged_soffice') {
+      return '已导出 PDF（引擎：LibreOffice HTML-Paged；宿主机未安装 Typst/WeasyPrint，已降级导出）';
+    }
+    if (engineUsed === 'reportlab') {
+      return '已导出 PDF（引擎：内置 ReportLab；宿主机未安装 Typst/WeasyPrint，已降级导出）';
+    }
+    const primary = capabilities?.pdf.primary_engine || engineUsed;
+    return `已导出 PDF（引擎：${primary}）`;
+  }
+  if (engineUsed === 'pandoc_reference_doc') {
+    return '已导出机构样式 Word（引擎：Pandoc · Zinc 机构样式基准）';
+  }
+  if (engineUsed === 'python_docx_fallback') {
+    return '已导出机构样式 Word（引擎：python-docx；宿主机未安装 Pandoc，已降级导出）';
+  }
+  return `已导出机构样式 Word（引擎：${engineUsed}）`;
+}
 
 export function ReportEditor({
   initial,
@@ -44,7 +74,6 @@ export function ReportEditor({
 
   const [busy, setBusy] = useState(false);
   const [openingOffice, setOpeningOffice] = useState(false);
-  const [addinSetupOpen, setAddinSetupOpen] = useState(false);
   const [correctionOpen, setCorrectionOpen] = useState(false);
   const [correctionPrefill, setCorrectionPrefill] = useState<Partial<CorrectionEventInput> | undefined>(undefined);
   const [notes, setNotes] = useState('');
@@ -59,7 +88,15 @@ export function ReportEditor({
   const [canvasMode, setCanvasMode] = useState<'edit' | 'pdf'>(() =>
     /\.(docx|pptx)$/i.test(initialPrimaryFile) ? 'pdf' : 'edit',
   );
-  const [previewFallbackHint, setPreviewFallbackHint] = useState(false);
+
+  // Phase R-2: Placeholder / Section JSON rules & Single-Slot Rerun
+  const [placeholders, setPlaceholders] = useState<PlaceholderSlotRule[]>([]);
+  const [placeholdersLoading, setPlaceholdersLoading] = useState(false);
+  const [activeRuleSlot, setActiveRuleSlot] = useState<PlaceholderSlotRule | null>(null);
+
+  // Phase R-2: Modern MD Export (PDF + Reference-DOCX)
+  const [exportCapabilities, setExportCapabilities] = useState<ModernExportCapabilities | null>(null);
+  const [exportingFormat, setExportingFormat] = useState<'pdf' | 'docx' | null>(null);
 
   const base = `${api}/report-runs/${run.id}`;
   const docKey = `run:${run.id}`;
@@ -95,13 +132,43 @@ export function ReportEditor({
     onError: setError,
   });
 
-  // Gracefully fall back to 文本修订 when LibreOffice is unavailable
+  const loadPlaceholders = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!office.filename || !/\.(docx|pptx|md|markdown)$/i.test(office.filename)) {
+        setPlaceholders([]);
+        return;
+      }
+      setPlaceholdersLoading(true);
+      try {
+        const res = await fetchRunPlaceholders(api, run.id, office.filename, signal);
+        if (!signal?.aborted) {
+          const nextSlots = res.slots || [];
+          setPlaceholders(nextSlots);
+          setActiveRuleSlot((prev) =>
+            prev ? nextSlots.find((s) => s.slot_id === prev.slot_id) || prev : null,
+          );
+        }
+      } catch {
+        if (!signal?.aborted) setPlaceholders([]);
+      } finally {
+        if (!signal?.aborted) setPlaceholdersLoading(false);
+      }
+    },
+    [api, run.id, office.filename],
+  );
+
   useEffect(() => {
-    if (canvasMode === 'pdf' && office.previewInfo && !office.previewInfo.available) {
-      setCanvasMode('edit');
-      setPreviewFallbackHint(true);
-    }
-  }, [canvasMode, office.previewInfo]);
+    const controller = new AbortController();
+    void loadPlaceholders(controller.signal);
+    return () => controller.abort();
+  }, [loadPlaceholders, office.file?.revision]);
+
+  const loadExportCapabilities = useCallback(() => {
+    if (exportCapabilities) return;
+    fetchModernExportCapabilities(api)
+      .then((caps) => setExportCapabilities(caps))
+      .catch(() => {});
+  }, [api, exportCapabilities]);
 
   // Auto-switch to 文本修订 when AI proposes new inline Track Changes / margin comments
   const prevPendingCountRef = useRef(0);
@@ -141,12 +208,62 @@ export function ReportEditor({
     setError('');
     try {
       const res = await openRunInOffice(api, run.id, office.filename || null);
-      notifyToast(`已在 ${res.app} 中打开 ${res.filename}`, { tone: 'success' });
+      notifyToast(
+        `已在 ${res.app} 中打开 ${res.filename}，本地保存后切回网页将自动同步`,
+        { tone: 'success' },
+      );
+      setNotice(`已在 ${res.app} 中打开 ${res.filename} · 本地保存后可直接同步回写网页端`);
     } catch (err) {
-      notifyToast((err as Error).message || '本机未检测到 Microsoft Office', { tone: 'info' });
-      setAddinSetupOpen(true);
+      notifyToast(
+        (err as Error).message || '本机未检测到 Microsoft Office，可导出文件后在本地编辑回传',
+        { tone: 'info' },
+      );
     } finally {
       setOpeningOffice(false);
+    }
+  }
+
+  async function handleModernExport(format: 'pdf' | 'docx', saveAsArtifact: boolean) {
+    if (exportingFormat) return;
+    setExportingFormat(format);
+    setError('');
+    setNotice('');
+    try {
+      const isMd = /\.(md|markdown)$/i.test(office.filename || '');
+      const fallbackMarkdown = !isMd && office.file?.items?.length
+        ? office.file.items
+            .filter((it) => it.kind === 'text' || it.kind === 'chart_text')
+            .map((it) => office.changes[it.id]?.value ?? it.value)
+            .filter(Boolean)
+            .join('\n\n')
+        : '';
+      const result = await downloadRunModernExport(api, run.id, {
+        format,
+        filename: isMd ? office.filename : '',
+        markdown: isMd ? '' : fallbackMarkdown,
+        title: seriesHeader?.workflowName || title,
+        period: run.period || '',
+        save_as_artifact: saveAsArtifact,
+      });
+      const blobUrl = URL.createObjectURL(result.blob);
+      const anchor = document.createElement('a');
+      anchor.href = blobUrl;
+      anchor.download = result.filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+
+      const message = describeModernExportEngine(format, result.engineUsed, exportCapabilities);
+      setNotice(message);
+      notifyToast(message, { tone: 'success' });
+      if (saveAsArtifact) {
+        await office.readOffice();
+      }
+    } catch (err) {
+      setError((err as Error).message || '现代出版导出失败');
+    } finally {
+      setExportingFormat(null);
     }
   }
 
@@ -162,6 +279,16 @@ export function ReportEditor({
     setNotes('');
     await office.readOffice();
     setNotice(submit ? '已提交审阅' : decision === 'approve' ? '已定稿，可下载交付文件' : '已退回本期修订');
+  }
+
+  function openSlotRuleByObject(objectId: string) {
+    const found =
+      placeholders.find((s) => s.object_id === objectId || s.slot_id === objectId) ||
+      placeholders[0] ||
+      null;
+    if (found) {
+      setActiveRuleSlot(found);
+    }
   }
 
   if (run.final === 'invalidated') {
@@ -199,7 +326,10 @@ export function ReportEditor({
         onRejectAllOps={() => companion.rejectOps(companion.pendingEditableOps.map((o) => o.op_id))}
         openingOffice={openingOffice}
         onOpenInOffice={() => void handleOpenInOffice()}
-        onOpenAddinSetup={() => setAddinSetupOpen(true)}
+        exportCapabilities={exportCapabilities}
+        exportingFormat={exportingFormat}
+        onOpenExportMenu={loadExportCapabilities}
+        onModernExport={(fmt, saveArtifact) => void handleModernExport(fmt, saveArtifact)}
         locked={locked}
         dirtyCount={office.dirtyCount}
         saving={busy}
@@ -221,9 +351,6 @@ export function ReportEditor({
 
       {error && <StatusBanner tone="danger">{error}</StatusBanner>}
       {notice && <StatusBanner tone="info">{notice}</StatusBanner>}
-      {previewFallbackHint && canvasMode === 'edit' && (
-        <StatusBanner tone="info">当前环境未安装 LibreOffice，已自动切换至文本修订视图</StatusBanner>
-      )}
       {run.notes && <StatusBanner tone="info">审阅意见 · {run.notes}</StatusBanner>}
       <ReaderConflictBanner office={office} onRunChange={setRun} onPerform={(fn) => void perform(fn)} />
 
@@ -233,11 +360,15 @@ export function ReportEditor({
           locked={locked}
           disabled={busy || office.syncing}
           office={office}
+          placeholders={placeholders}
+          placeholdersLoading={placeholdersLoading}
           onSelectGroup={(nextGroup) => {
             office.setGroup(nextGroup);
             setCanvasMode('edit');
           }}
           onUploadWorkbook={(input) => void perform(() => office.uploadWorkbook(input))}
+          onOpenPlaceholderRule={(slot) => setActiveRuleSlot(slot)}
+          onRefreshPlaceholders={() => void loadPlaceholders()}
           onToggleCollapse={() => updateLayoutPrefs({ leftCollapsed: showOutlinePane })}
         />
 
@@ -256,6 +387,7 @@ export function ReportEditor({
             onAcceptOp={(op) => void companion.acceptOps([op])}
             onRejectOp={(opId) => companion.rejectOps([opId])}
             onDismissComment={(opId) => companion.rejectOps([opId])}
+            onOpenSlotRuleByObject={openSlotRuleByObject}
           />
         </section>
 
@@ -323,10 +455,33 @@ export function ReportEditor({
         )}
       </div>
 
-      <OfficeAddinSetupModal
-        open={addinSetupOpen}
-        manifestUrl={getOfficeManifestUrl(api, typeof window !== 'undefined' ? window.location.origin : undefined)}
-        onClose={() => setAddinSetupOpen(false)}
+      <PlaceholderRulePanel
+        open={Boolean(activeRuleSlot)}
+        api={api}
+        runId={run.id}
+        filename={office.filename}
+        revision={office.file?.revision || ''}
+        slot={activeRuleSlot}
+        allSlots={placeholders}
+        harnesses={companion.harnesses}
+        defaultHarnessId={companion.selectedHarnessId}
+        locked={locked}
+        onSelectSlot={(nextSlot) => {
+          setActiveRuleSlot(nextSlot);
+          if (nextSlot.object_id) office.locateObject(nextSlot.object_id);
+        }}
+        onClose={() => setActiveRuleSlot(null)}
+        onSaved={async () => {
+          await loadPlaceholders();
+        }}
+        onApplied={async (updatedRun) => {
+          if (updatedRun) setRun(updatedRun);
+          await office.readOffice();
+          await loadPlaceholders();
+          if (/\.(docx|pptx)$/i.test(office.filename) && office.previewInfo?.available !== false) {
+            void office.triggerPreviewRender(true);
+          }
+        }}
       />
 
       <ReportCorrectionCenterModal

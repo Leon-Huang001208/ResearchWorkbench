@@ -21,7 +21,9 @@ import {
   type DocumentPreviewStatus,
   type DraftFile,
   type EditorLayoutPrefs,
+  type ModernExportCapabilities,
   type Period,
+  type PlaceholderSlotRule,
   type ReportObject,
 } from '../../report-editor-api';
 
@@ -286,9 +288,17 @@ export function useReaderOfficeState({
         }
         const rendered = await renderDocumentPreview(api, run.id, filename, force);
         setPreviewInfo(rendered);
+        if (!rendered.pdf_ready) {
+          setPreviewError(rendered.reason || '高保真排版生成未完成，已切换为可读结构化降级视图');
+        }
         setPreviewNonce((n) => n + 1);
       } catch (err) {
-        setPreviewError((err as Error).message || '生成 PDF 成品预览失败');
+        const msg = (err as Error).message || '';
+        setPreviewError(
+          /timeout|timed out|abort/i.test(msg)
+            ? '高保真 PDF 预览渲染超时，已自动降级为结构化文本视图'
+            : msg || '高保真 PDF 预览生成失败，已自动降级为结构化文本视图',
+        );
       } finally {
         setPreviewLoading(false);
       }
@@ -592,87 +602,6 @@ export function ReaderConflictBanner({
   );
 }
 
-export function OfficeAddinSetupModal({
-  open,
-  manifestUrl,
-  onClose,
-}: {
-  open: boolean;
-  manifestUrl: string;
-  onClose: () => void;
-}) {
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://127.0.0.1:8088';
-  const sideloadCmd = `python3 scripts/office_addin_sideload.py install --origin ${origin}`;
-
-  return (
-    <GlassModal
-      open={open}
-      title="配置 Microsoft Office 原生插件"
-      onClose={onClose}
-      footer={
-        <div className="rwb-action-row">
-          <a
-            className="rwb-button rwb-button--sm rwb-button--ghost"
-            href={manifestUrl}
-            download="rwb-office-addin-manifest.xml"
-          >
-            <ShellIcon name="download" />
-            <span>下载 Manifest XML</span>
-          </a>
-          <Button size="sm" variant="primary" onClick={onClose}>
-            完成
-          </Button>
-        </div>
-      }
-    >
-      <div className="rwb-stack-md rwb-addin-setup-body">
-        <p className="rwb-muted-sm">
-          在 Word、Excel、PowerPoint 右侧栏直接运行 RWB AI 伴侣，支持原生修订追踪、批注与单元格写回。
-        </p>
-        <section className="rwb-stack-xs">
-          <strong className="rwb-addin-step-title">1. macOS 一键安装（Word / Excel / PowerPoint）</strong>
-          <div className="rwb-addin-cmd-row">
-            <code className="rwb-addin-cmd">{sideloadCmd}</code>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                navigator.clipboard?.writeText(sideloadCmd).catch(() => {});
-                notifyToast('已复制安装命令', { tone: 'info' });
-              }}
-            >
-              复制
-            </Button>
-          </div>
-        </section>
-
-        <section className="rwb-stack-xs">
-          <strong className="rwb-addin-step-title">2. 在 Office 中启用任务窗格</strong>
-          <p className="rwb-muted-sm">
-            重新打开 Microsoft Word / Excel / PowerPoint，在「插入 → 加载项 → 我的加载项」中选择{' '}
-            <strong>Research Workbench AI</strong>，即可在原生 Office 右侧直接以修订模式改稿、核对数字与写入单元格。
-          </p>
-        </section>
-
-        <section className="rwb-stack-xs">
-          <strong className="rwb-addin-step-title">3. 网页端直接预览</strong>
-          <p className="rwb-muted-sm">
-            开发调试或无需安装时，也可以直接打开{' '}
-            <a href="/office-addin/?host=word" target="_blank" rel="noopener noreferrer">
-              /office-addin/?host=word
-            </a>{' '}
-            或{' '}
-            <a href="/office-addin/?host=excel" target="_blank" rel="noopener noreferrer">
-              /office-addin/?host=excel
-            </a>
-            。
-          </p>
-        </section>
-      </div>
-    </GlassModal>
-  );
-}
-
 function SeriesPreview({ data }: { data: number[] }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const low = data.reduce((a, b) => Math.min(a, b), Infinity);
@@ -792,6 +721,7 @@ export function ReportReaderCanvas({
   onAcceptOp,
   onRejectOp,
   onDismissComment,
+  onOpenSlotRuleByObject,
 }: {
   title: string;
   period: string;
@@ -806,6 +736,7 @@ export function ReportReaderCanvas({
   onAcceptOp: (op: ReaderTrackChangeOp) => void;
   onRejectOp: (opId: string) => void;
   onDismissComment: (opId: string) => void;
+  onOpenSlotRuleByObject?: (objectId: string) => void;
 }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const { file, filename, officeUrl, group, search, page, active, visible, proseItems, unfilled, series, changes } =
@@ -879,9 +810,30 @@ export function ReportReaderCanvas({
   const wordHeaders = (fileWithHF.headers || []).map((s) => s.trim()).filter(Boolean);
   const wordFooters = (fileWithHF.footers || []).map((s) => s.trim()).filter(Boolean);
 
+  const previewFallbackReason = useMemo(() => {
+    if (canvasMode !== 'pdf') return '';
+    if (office.previewLoading) return '';
+    if (office.previewError) return office.previewError;
+    if (office.previewInfo && !office.previewInfo.available) {
+      return (
+        office.previewInfo.reason ||
+        '当前环境未检测到 LibreOffice，无法生成 PDF 高保真排版，已自动切换至结构化文本与占位符预览'
+      );
+    }
+    if (office.previewInfo && !office.previewInfo.pdf_ready) {
+      return (
+        office.previewInfo.reason ||
+        '高保真排版页面尚未生成，已自动展示结构化文本与占位符视图'
+      );
+    }
+    return '';
+  }, [canvasMode, office.previewLoading, office.previewError, office.previewInfo]);
+
+  const showFallbackStructuredView = Boolean(previewFallbackReason);
+
   return (
     <div className="rwb-re-paper-wrap rwb-reader-stage" data-report-reader-canvas="">
-      {canvasMode === 'pdf' ? (
+      {canvasMode === 'pdf' && !showFallbackStructuredView ? (
         <div className="rwb-re-pdf-stage rwb-stack-md" data-office-pdf-stage="">
           <div className="rwb-action-row rwb-re-canvas-subbar rwb-reader-orig-bar">
             <div className="rwb-reader-running-meta">
@@ -914,24 +866,16 @@ export function ReportReaderCanvas({
                 onClick={() => void office.triggerPreviewRender(true)}
               >
                 <ShellIcon name="refresh" />
-                刷新排版
+                <span>刷新排版</span>
               </Button>
             </div>
           </div>
-          {office.previewError && <StatusBanner tone="danger">{office.previewError}</StatusBanner>}
           {office.previewLoading && !office.previewInfo?.pdf_ready ? (
             <StateView
               variant="loading"
               layout="detail"
-              title="正在渲染 Word 原版排版…"
+              title="正在渲染高保真原版排版…"
             />
-          ) : office.previewInfo && !office.previewInfo.available ? (
-            <StateView
-              variant="empty"
-              title="当前环境未检测到 LibreOffice，无法渲染原版排版"
-            >
-              安装 LibreOffice 后即可在此查看真实页眉页脚与分页排版。
-            </StateView>
           ) : office.previewInfo?.pdf_ready && office.previewInfo.page_count > 0 ? (
             <div className="rwb-re-pdf-pages">
               {Array.from({ length: office.previewInfo.page_count }, (_, idx) => idx + 1).map(
@@ -956,11 +900,66 @@ export function ReportReaderCanvas({
               src={`${officeUrl}/preview.pdf?v=${office.previewNonce}`}
             />
           ) : (
-            <StateView variant="empty" title="点击「刷新排版」生成原版排版页面" />
+            <div className="rwb-stack-sm" data-preview-fallback-canvas="">
+              <StatusBanner
+                tone="warning"
+                actions={
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    pending={office.previewLoading}
+                    data-retry-hi-fi-preview=""
+                    onClick={() => void office.triggerPreviewRender(true)}
+                  >
+                    <ShellIcon name="refresh" />
+                    <span>重试高保真预览</span>
+                  </Button>
+                }
+              >
+                尚未生成高保真 PDF 页面，已展示可读结构化视图，绝不白屏。
+              </StatusBanner>
+              <article className="rwb-re-paper rwb-reader-paper" aria-label={`${filename} 结构化降级预览`}>
+                <div className="rwb-reader-body">
+                  {blocks.map((block) =>
+                    block.kind === 'heading' ? (
+                      <h2 key={block.key} className="rwb-reader-section-title">
+                        {block.title}
+                      </h2>
+                    ) : block.kind === 'prose' ? (
+                      <p key={block.item.id} className={proseTierClass(block.item, block.item.value)}>
+                        {changes[block.item.id]?.value ?? block.item.value}
+                      </p>
+                    ) : null,
+                  )}
+                </div>
+              </article>
+            </div>
           )}
         </div>
       ) : (
-        <article className="rwb-re-paper rwb-reader-paper" aria-label={filename}>
+        <div className="rwb-stack-sm" data-preview-fallback-canvas={showFallbackStructuredView ? '' : undefined}>
+          {showFallbackStructuredView && (
+            <div data-preview-fallback-banner="">
+              <StatusBanner
+                tone="warning"
+                actions={
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    pending={office.previewLoading}
+                    data-retry-hi-fi-preview=""
+                    onClick={() => void office.triggerPreviewRender(true)}
+                  >
+                    <ShellIcon name="refresh" />
+                    <span>重试高保真预览</span>
+                  </Button>
+                }
+              >
+                {previewFallbackReason}
+              </StatusBanner>
+            </div>
+          )}
+          <article className="rwb-re-paper rwb-reader-paper" aria-label={filename}>
           {/* Authentic Word Running Header */}
           <header className="rwb-reader-word-header" data-word-running-header="">
             <div className="rwb-reader-word-header-lines">
@@ -1175,19 +1174,35 @@ export function ReportReaderCanvas({
                         </p>
                       )}
 
-                      {isSelected && edit?.value && edit.value.trim() !== item.value.trim() && !locked && (
+                      {isSelected && !locked && (
                         <div className="rwb-reader-rule-hint">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            pending={office.proposingRule}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void office.promoteRule(item);
-                            }}
-                          >
-                            沉淀本次修改为长期规则
-                          </Button>
+                          {onOpenSlotRuleByObject && /\.(docx|pptx|md|markdown)$/i.test(filename) && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              data-open-slot-rule-inline={item.id}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenSlotRuleByObject(item.id);
+                              }}
+                            >
+                              <ShellIcon name="sliders" />
+                              <span>槽位规则与单节重跑</span>
+                            </Button>
+                          )}
+                          {edit?.value && edit.value.trim() !== item.value.trim() && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              pending={office.proposingRule}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void office.promoteRule(item);
+                              }}
+                            >
+                              沉淀本次修改为长期规则
+                            </Button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1332,7 +1347,8 @@ export function ReportReaderCanvas({
               </span>
             </footer>
           )}
-        </article>
+          </article>
+        </div>
       )}
     </div>
   );
@@ -1347,11 +1363,21 @@ export interface ReaderSeriesHeader {
   onTriggerPeriod?: () => void;
 }
 
-function officeAppLabel(filename: string): string {
-  const lower = filename.toLowerCase();
-  if (lower.endsWith('.xlsx')) return '在 Excel 中打开';
-  if (lower.endsWith('.pptx')) return '在 PPT 中打开';
-  return '在 Word 中打开';
+function pdfEngineLabel(caps: ModernExportCapabilities | null): string {
+  if (!caps) return '探测可用排版引擎…';
+  const engine = caps.pdf.primary_engine;
+  if (engine === 'typst') return 'Typst 出版级引擎';
+  if (engine === 'weasyprint') return 'WeasyPrint HTML-Paged';
+  if (engine === 'html_paged_soffice') return 'LibreOffice HTML-Paged（降级）';
+  if (engine === 'reportlab') return '内置 ReportLab（降级）';
+  return '当前宿主暂无可用 PDF 引擎';
+}
+
+function docxEngineLabel(caps: ModernExportCapabilities | null): string {
+  if (!caps) return '探测可用 Word 引擎…';
+  const engine = caps.docx.primary_engine;
+  if (engine === 'pandoc_reference_doc') return 'Pandoc · 机构样式基准';
+  return 'python-docx 机构样式（降级）';
 }
 
 export function ReaderStudioTopBar({
@@ -1367,7 +1393,10 @@ export function ReaderStudioTopBar({
   onRejectAllOps,
   openingOffice,
   onOpenInOffice,
-  onOpenAddinSetup,
+  exportCapabilities,
+  exportingFormat,
+  onOpenExportMenu,
+  onModernExport,
   locked,
   dirtyCount,
   saving,
@@ -1388,7 +1417,10 @@ export function ReaderStudioTopBar({
   onRejectAllOps: () => void;
   openingOffice: boolean;
   onOpenInOffice: () => void;
-  onOpenAddinSetup: () => void;
+  exportCapabilities: ModernExportCapabilities | null;
+  exportingFormat: 'pdf' | 'docx' | null;
+  onOpenExportMenu: () => void;
+  onModernExport: (format: 'pdf' | 'docx', saveAsArtifact: boolean) => void;
   locked: boolean;
   dirtyCount: number;
   saving: boolean;
@@ -1398,6 +1430,28 @@ export function ReaderStudioTopBar({
   onToggleAssistant: () => void;
 }) {
   const cancelled = run.status === 'cancelled';
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [saveAsArtifact, setSaveAsArtifact] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const onPointerDown = (ev: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(ev.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setExportMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [exportMenuOpen]);
+
   return (
     <header className="rwb-report-toolbar rwb-re-studio-bar rwb-re-topbar-44">
       <div className="rwb-action-row rwb-re-title-group">
@@ -1477,24 +1531,89 @@ export function ReaderStudioTopBar({
 
         <Button
           size="sm"
-          variant="primary"
+          variant="ghost"
           pending={openingOffice}
           data-open-in-office=""
+          data-tooltip={`使用本机 Office 打开 ${filename || '原文件'}，本地保存后自动检测并同步回写网页端`}
           onClick={onOpenInOffice}
         >
-          <ShellIcon name="document" />
-          <span>{officeAppLabel(filename)}</span>
+          <ShellIcon name="externalLink" />
+          <span>在 Office 中打开 ↗</span>
         </Button>
 
-        <Button
-          size="sm"
-          variant="ghost"
-          data-open-addin-setup=""
-          data-tooltip="配置 Word / Excel / PPT 原生 AI 插件"
-          onClick={onOpenAddinSetup}
-        >
-          配置插件
-        </Button>
+        <div className="rwb-modern-export-wrap" ref={exportMenuRef}>
+          <Button
+            size="sm"
+            variant="ghost"
+            pending={Boolean(exportingFormat)}
+            aria-expanded={exportMenuOpen}
+            data-modern-export-trigger=""
+            data-tooltip="导出出版级 PDF 或机构样式 Word"
+            onClick={() => {
+              const next = !exportMenuOpen;
+              setExportMenuOpen(next);
+              if (next) onOpenExportMenu();
+            }}
+          >
+            <ShellIcon name="download" />
+            <span>导出</span>
+            <ShellIcon name="chevronDown" />
+          </Button>
+          {exportMenuOpen && (
+            <div className="rwb-modern-export-menu" role="menu" data-modern-export-menu="">
+              <button
+                type="button"
+                role="menuitem"
+                className="rwb-modern-export-item"
+                disabled={Boolean(exportingFormat)}
+                data-export-modern-pdf=""
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onModernExport('pdf', saveAsArtifact);
+                }}
+              >
+                <span className="rwb-modern-export-title">导出出版级 PDF</span>
+                <small className="rwb-modern-export-sub">{pdfEngineLabel(exportCapabilities)}</small>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="rwb-modern-export-item"
+                disabled={Boolean(exportingFormat)}
+                data-export-modern-docx=""
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onModernExport('docx', saveAsArtifact);
+                }}
+              >
+                <span className="rwb-modern-export-title">导出机构样式 Word</span>
+                <small className="rwb-modern-export-sub">{docxEngineLabel(exportCapabilities)}</small>
+              </button>
+              {!locked && (
+                <label className="rwb-modern-export-opt">
+                  <input
+                    type="checkbox"
+                    checked={saveAsArtifact}
+                    onChange={(e) => setSaveAsArtifact(e.target.checked)}
+                  />
+                  <span>同时保存为本期产物</span>
+                </label>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                className="rwb-modern-export-item is-secondary"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onOpenDelivery();
+                }}
+              >
+                <span className="rwb-modern-export-title">打开交付与外发抽屉</span>
+                <small className="rwb-modern-export-sub">下载全部产物或配置渠道推送</small>
+              </button>
+            </div>
+          )}
+        </div>
 
         {!locked && dirtyCount > 0 && (
           <Button size="sm" variant="primary" pending={saving} data-studio-save="" onClick={onSave}>
@@ -1502,10 +1621,6 @@ export function ReaderStudioTopBar({
             <span>保存 ({dirtyCount})</span>
           </Button>
         )}
-
-        <Button size="sm" variant="ghost" aria-label="下载与交付" data-tooltip="下载与交付" onClick={onOpenDelivery}>
-          <ShellIcon name="download" />
-        </Button>
 
         {seriesHeader?.onOpenGovernance && (
           <Button
@@ -1540,23 +1655,56 @@ export function ReaderOutlineRail({
   locked,
   disabled,
   office,
+  placeholders = [],
+  placeholdersLoading = false,
   onSelectGroup,
   onUploadWorkbook,
+  onOpenPlaceholderRule,
+  onRefreshPlaceholders,
   onToggleCollapse,
 }: {
   showOutlinePane: boolean;
   locked: boolean;
   disabled: boolean;
   office: ReaderOfficeController;
+  placeholders?: PlaceholderSlotRule[];
+  placeholdersLoading?: boolean;
   onSelectGroup: (group: string) => void;
   onUploadWorkbook: (file: File) => void;
+  onOpenPlaceholderRule?: (slot: PlaceholderSlotRule) => void;
+  onRefreshPlaceholders?: () => void;
   onToggleCollapse: () => void;
 }) {
   const uploadRef = useRef<HTMLInputElement>(null);
+  const [slotFilter, setSlotFilter] = useState<'all' | 'placeholders'>('all');
+  const supportsPlaceholders = /\.(docx|pptx|md|markdown)$/i.test(office.filename || '');
+
+  const visibleSlots = useMemo(() => {
+    const sorted = [...placeholders].sort((a, b) => {
+      const aPh = a.placeholder_key ? 0 : 1;
+      const bPh = b.placeholder_key ? 0 : 1;
+      if (aPh !== bPh) return aPh - bPh;
+      return (b.has_custom_rule ? 1 : 0) - (a.has_custom_rule ? 1 : 0);
+    });
+    if (slotFilter === 'placeholders') {
+      return sorted.filter((s) => Boolean(s.placeholder_key) || Boolean(s.has_custom_rule));
+    }
+    return sorted;
+  }, [placeholders, slotFilter]);
+
+  const explicitPlaceholderCount = useMemo(
+    () => placeholders.filter((s) => Boolean(s.placeholder_key)).length,
+    [placeholders],
+  );
+  const customRuleCount = useMemo(
+    () => placeholders.filter((s) => Boolean(s.has_custom_rule)).length,
+    [placeholders],
+  );
+
   return (
     <div className={`rwb-re-left-wrap${showOutlinePane ? '' : ' is-collapsed'}`}>
       {showOutlinePane && (
-        <aside className="rwb-stack-md rwb-report-outline-pane" aria-label="文档目录与文件">
+        <aside className="rwb-stack-md rwb-report-outline-pane" aria-label="文档目录与占位符规则">
           <section className="rwb-stack-xs">
             <div className="rwb-re-rail-head">
               <h3>目录</h3>
@@ -1596,20 +1744,105 @@ export function ReaderOutlineRail({
                 <span className="rwb-ellipsis">全部正文</span>
               </Button>
             )}
-            {office.groups.map((g) => (
-              <Button
-                key={g}
-                size="sm"
-                variant="ghost"
-                aria-pressed={office.group === g}
-                onClick={() => onSelectGroup(g)}
-              >
-                <span className="rwb-ellipsis" data-tooltip={g}>
-                  {g}
-                </span>
-              </Button>
-            ))}
+            {office.groups.map((g) => {
+              const sectionSlot = placeholders.find((s) => s.section === g);
+              return (
+                <div key={g} className="rwb-outline-group-row">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-pressed={office.group === g}
+                    onClick={() => onSelectGroup(g)}
+                  >
+                    <span className="rwb-ellipsis" data-tooltip={g}>
+                      {g}
+                    </span>
+                  </Button>
+                  {sectionSlot && onOpenPlaceholderRule && (
+                    <button
+                      type="button"
+                      className="rwb-outline-slot-trigger"
+                      aria-label={`配置 ${g} JSON 规则`}
+                      data-tooltip={`配置「${g}」JSON 规则与单节重跑`}
+                      onClick={() => onOpenPlaceholderRule(sectionSlot)}
+                    >
+                      <ShellIcon name="sliders" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </section>
+
+          {supportsPlaceholders && onOpenPlaceholderRule && (
+            <section className="rwb-stack-xs rwb-outline-ph-section" data-outline-placeholder-list="">
+              <div className="rwb-re-rail-head">
+                <h3>占位符规则</h3>
+                <div className="rwb-action-row">
+                  <span className="rwb-muted-sm rwb-mono-num">
+                    {customRuleCount}/{placeholders.length}
+                  </span>
+                  {onRefreshPlaceholders && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label="刷新占位符槽位"
+                      data-tooltip="重新扫描文档占位符与槽位"
+                      pending={placeholdersLoading}
+                      onClick={onRefreshPlaceholders}
+                    >
+                      <ShellIcon name="refresh" />
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {explicitPlaceholderCount > 0 && (
+                <div className="rwb-outline-ph-filter">
+                  <SegmentedControl
+                    label="槽位筛选"
+                    hideLegend
+                    size="sm"
+                    value={slotFilter}
+                    options={[
+                      { value: 'all', label: `全部 (${placeholders.length})` },
+                      { value: 'placeholders', label: `占位符 (${explicitPlaceholderCount})` },
+                    ]}
+                    onChange={(val) => setSlotFilter(val as 'all' | 'placeholders')}
+                  />
+                </div>
+              )}
+
+              {visibleSlots.length === 0 ? (
+                <small className="rwb-muted-sm">
+                  {placeholdersLoading ? '正在扫描文档槽位…' : '暂未识别到可配置槽位'}
+                </small>
+              ) : (
+                <div className="rwb-outline-ph-items">
+                  {visibleSlots.slice(0, 30).map((slot) => (
+                    <button
+                      key={slot.slot_id}
+                      type="button"
+                      className={`rwb-outline-ph-btn${slot.has_custom_rule ? ' is-configured' : ''}`}
+                      data-outline-slot-id={slot.slot_id}
+                      data-tooltip={`${slot.section ? `[${slot.section}] ` : ''}${slot.label || slot.slot_id}`}
+                      onClick={() => {
+                        if (slot.object_id) office.locateObject(slot.object_id);
+                        onOpenPlaceholderRule(slot);
+                      }}
+                    >
+                      <span className="rwb-ellipsis">{slot.label || slot.slot_id}</span>
+                      {slot.has_custom_rule && (
+                        <Badge size="sm" tone="info">
+                          规则
+                        </Badge>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
         </aside>
       )}
       <div className="rwb-re-left-divider">

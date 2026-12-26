@@ -7180,7 +7180,7 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   border: 1px solid color-mix(in srgb, var(--text) 7%, transparent);
   border-radius: var(--radius-xl);
   background: color-mix(in srgb, var(--text) 2.5%, var(--surface));
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-sm);
   color: var(--text);
   font-size: var(--text-xs);
   transition: background-color var(--duration-fast) var(--ease-standard),

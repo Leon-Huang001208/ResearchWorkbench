@@ -8115,6 +8115,139 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/report-runs/{run_id}/placeholders",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/placeholders",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/research/report-runs/{run_id}/placeholders",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/placeholders",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/research/report-runs/{run_id}/placeholders/{slot_id}",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/placeholders/{slot_id}",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/research/report-runs/{run_id}/placeholders/{slot_id}",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/placeholders/{slot_id}",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/placeholders/{slot_id}/rerun",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/placeholders/{slot_id}/rerun",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-runs/{run_id}/ooxml/{filename}/charts",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/ooxml/{filename}/charts",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/ooxml/{filename}/charts/update",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/ooxml/{filename}/charts/update",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/ooxml/{filename}/workbook/writeback",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/ooxml/{filename}/workbook/writeback",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-runs/export/capabilities",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/export/capabilities",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-runs/{run_id}/export/modern",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-runs/{run_id}/export/modern",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-template-packages",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-template-packages",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-template-packages",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-template-packages",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-template-packages/upload",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-template-packages/upload",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-template-packages/{package_id}",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-template-packages/{package_id}",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-template-packages/{package_id}/versions",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-template-packages/{package_id}/versions",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-template-packages/{package_id}/versions/{version}/diff",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-template-packages/{package_id}/versions/{version}/diff",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/report-template-packages/{package_id}/versions/{version}/download",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-template-packages/{package_id}/versions/{version}/download",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-template-packages/{package_id}/ai-edit",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-template-packages/{package_id}/ai-edit",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/report-template-packages/{package_id}/rollback",
+      "source": "app/research_web/report_workflow_routes.py",
+      "declaredPath": "/report-template-packages/{package_id}/rollback",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/research-bots",
       "source": "app/research_web/research_bots.py",
       "declaredPath": "",

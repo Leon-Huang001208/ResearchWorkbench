@@ -17627,13 +17627,16 @@ Classes:
   - methods: public
 - `AccountStore`
   - One server's private account database; never stores research transcripts.
-  - methods: __init__, _identity, _failed, _prepare_root, _validate_paths, _connection, _rollback, _now, _find, create_user, set_email, list_users, get_user, _governance_from_row, get_user_governance, list_governance_map, update_user_governance, touch_last_active, delete_user, _revoke_oauth, set_enabled, reset_password, change_password, active_session_count, active_session_counts, revoke_all_sessions, revoke_other_sessions, touch_session, list_sessions, revoke_session, clear_login_failures, _bucket, _token_hash, _verify, login, authenticate, logout
+  - methods: __init__, _verify_integrity, _check_schema_ready, _migrate_and_verify, health_check, _identity, _failed, _prepare_root, _validate_paths, _open_single_connection, _open_connection, _commit_connection, _connection, _run_read, _close_ignoring_errors, _rollback, _now, _find, create_user, set_email, list_users, get_user, _governance_from_row, get_user_governance, list_governance_map, update_user_governance, touch_last_active, delete_user, _revoke_oauth, set_enabled, reset_password, change_password, active_session_count, active_session_counts, revoke_all_sessions, revoke_other_sessions, touch_session, list_sessions, revoke_session, clear_login_failures, _bucket, _token_hash, _verify, login, authenticate, logout
 
 Functions:
 - `parse_user_agent_device`
   - Derive a safe, non-sensitive display label and device type from User-Agent.
 - `_clean_device_label`
 - `_clean_device_type`
+- `_is_transient_lock_error`
+  - Return True only for transient SQLite busy/locked contention errors.
+- `_lock_retry_delay`
 - `_username`
 - `_email`
 - `_password`
@@ -20055,6 +20058,25 @@ Functions:
 - `report_run_refresh_data`
 - `report_run_rules_check`
 - `report_run_viewpoints_sync_logic`
+- `report_run_placeholders_list`
+- `report_run_placeholders_bulk_upsert`
+- `report_run_placeholder_upsert`
+- `report_run_placeholder_delete`
+- `report_run_placeholder_rerun`
+- `report_run_ooxml_charts_inspect`
+- `report_run_ooxml_charts_update`
+- `report_run_ooxml_workbook_writeback`
+- `report_runs_modern_export_capabilities`
+- `report_run_modern_export`
+- `report_template_packages_list`
+- `report_template_packages_create`
+- `report_template_packages_upload`
+- `report_template_package_get`
+- `report_template_package_versions_list`
+- `report_template_package_version_diff`
+- `report_template_package_version_download`
+- `report_template_package_ai_edit`
+- `report_template_package_rollback`
 
 
 ## `app/research_web/report_workflows/__init__.py`
@@ -20104,6 +20126,8 @@ Classes:
 - `ApplyAgentJobRequest`
 
 Functions:
+- `normalize_reasoning_effort`
+  - Validate and normalize reasoning effort to FinGPT V3 canonical enum.
 - `_search_path`
 - `_store_root`
 - `_root_dir`
@@ -20486,6 +20510,7 @@ Imports:
 - `os`
 - `pathlib`
 - `pydantic`
+- `re`
 - `scenario_handoffs`
 - `smtplib`
 - `ssl`
@@ -20495,6 +20520,7 @@ Imports:
 - `time`
 - `typing`
 - `uuid`
+- ... 1 more
 
 Classes:
 - `DeliveryTargetSpec`
@@ -20517,6 +20543,10 @@ Functions:
 - `_run_transport_send`
   - Execute async DeliveryTransport safely from sync route handler without nesting event loops.
 - `_preview_single_target`
+- `_extract_run_text_for_preflight`
+  - Read-only extraction of draft paragraphs for placeholder & compliance preflight.
+- `build_finalize_delivery_preflight`
+  - Read-only finalize & delivery preflight summary with strict human-confirm & immutability contract.
 - `_catalog_payload`
 - `_plan_owner`
 - `list_workflow_delivery_plans`
@@ -20708,6 +20738,8 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `base64`
+- `binascii`
 - `collections.abc`
 - `contextlib`
 - `copy`
@@ -20744,6 +20776,9 @@ Classes:
 - `HandoffCitationInput`
 - `HandoffSectionInput`
   - methods: effective_text
+- `HandoffAttachmentInput`
+  - Interactive chart (.chart.json), multi-sheet Excel (.xlsx), or tabular artifact carried into Reports Studio.
+  - methods: _validate_filename
 - `DraftHandoffPayload`
   - Canonical payload for both ephemeral preview and formal idempotent draft intake.
   - methods: _validate_content_or_sections
@@ -20772,6 +20807,9 @@ Functions:
 - `_save_ledger`
 - `_account_request_key`
 - `_payload_fingerprint`
+- `_classify_attachment_kind`
+- `_resolve_handoff_attachments`
+  - Resolve explicit & FinGPT workspace (.chart.json / .xlsx) attachments safely.
 - `_resolve_source_route`
 - `_verify_principal_match`
 - `_check_local_source_record`
@@ -21200,6 +21238,71 @@ Classes:
   - methods: manifest_path_is_a_logical_reference
 
 
+## `app/research_web/report_workflows/modern_export.py`
+
+Module docstring:
+> Engine 2 Modern Markdown Exporter: publication-grade PDF & reference-DOCX.
+
+Imports:
+- `__future__`
+- `contextlib`
+- `core.observability`
+- `docx`
+- `docx.enum.table`
+- `docx.enum.text`
+- `docx.oxml`
+- `docx.oxml.ns`
+- `docx.shared`
+- `fastapi`
+- `fastapi.responses`
+- `hashlib`
+- `html`
+- `importlib.util`
+- `io`
+- `models`
+- `os`
+- `pathlib`
+- `pydantic`
+- `re`
+- `shutil`
+- `subprocess`
+- `sys`
+- `tempfile`
+- `typing`
+- `urllib.parse`
+
+Classes:
+- `ModernExportRequest`
+
+Functions:
+- `find_typst`
+- `find_pandoc`
+- `has_weasyprint`
+- `has_reportlab`
+- `detect_export_capabilities`
+  - Honest host export capability matrix without faking unavailable tools.
+- `_resolve_local_asset`
+- `_render_chart_json_to_png`
+  - Render a `.chart.json` spec to a PNG using FinGPT's existing Pillow renderer.
+- `_parse_markdown_blocks`
+- `build_default_zinc_reference_docx`
+  - Create a clean buy-side Zinc monochrome institutional `reference.docx` baseline.
+- `_set_cell_shading`
+- `_set_table_borders`
+- `_add_inline_runs`
+- `_export_docx_python_fallback`
+- `export_markdown_to_docx`
+  - Convert modern Markdown to styled Word `.docx` using Pandoc `--reference-doc` or fallback.
+- `_typst_escape`
+- `_export_pdf_typst`
+- `_build_paged_html`
+- `_export_pdf_reportlab`
+- `export_markdown_to_pdf`
+  - Convert modern Markdown to publication-grade PDF with honest capability fallback.
+- `_enforce_write_boundary`
+- `export_run_modern_route`
+
+
 ## `app/research_web/report_workflows/office_companion.py`
 
 Module docstring:
@@ -21258,7 +21361,7 @@ Functions:
 - `get_thread`
 - `clear_thread`
 - `_discover_harnesses_readonly`
-  - Read-only bridge to shared harness_registry (if present) or agent_executors, excluding desktop_app.
+  - Read-only bridge to unified HarnessRegistryService, excluding desktop_app & legacy builtin engines.
 - `_detect_macos_office_apps`
 - `_request_origin`
 - `bootstrap`
@@ -21308,6 +21411,79 @@ Classes:
 Functions:
 - `_number`
 - `_coordinates`
+
+
+## `app/research_web/report_workflows/ooxml_engine.py`
+
+Module docstring:
+> Engine 1 OOXML enhancement: headless embedded chart XML/workbook updater & Excel writeback.
+
+Imports:
+- `__future__`
+- `core.observability`
+- `datetime`
+- `fastapi`
+- `io`
+- `math`
+- `models`
+- `office_edits`
+- `openpyxl`
+- `openpyxl.utils.cell`
+- `os`
+- `pathlib`
+- `posixpath`
+- `pydantic`
+- `re`
+- `sys`
+- `typing`
+- `urllib.parse`
+- `xml.etree.ElementTree`
+- `zipfile`
+
+Classes:
+- `ChartSeriesUpdate`
+- `SingleChartUpdate`
+- `UpdateEmbeddedChartsRequest`
+- `ExcelCellUpdate`
+- `ExcelRequiredCellCheck`
+- `ExcelDateCellCheck`
+- `ExcelWorkbookWritebackRequest`
+
+Functions:
+- `_enforce_write_boundary`
+- `_parse_xml_safe`
+- `_read_zip_parts`
+- `_write_zip_parts`
+- `_resolve_chart_workbook_part`
+  - Return (embedded_xlsx_part, external_target_filename).
+- `_extract_chart_title`
+- `_set_chart_title`
+- `_detect_chart_type`
+- `_parse_formula_range`
+- `_format_formula_range`
+- `_read_cache_points`
+- `_rewrite_cache_points`
+  - Rewrite chart strCache/numCache/strLit/numLit and expand/shrink 1D formula range.
+- `_set_series_name`
+- `_coerce_numeric`
+- `_apply_writes_to_embedded_xlsx`
+  - Update cells inside an embedded `.xlsx` workbook while preserving styles.
+- `_read_workbook_range_values`
+- `inspect_embedded_charts`
+  - Inspect all native OOXML charts and their embedded workbooks in a `.docx`/`.pptx`.
+- `update_embedded_charts`
+  - Headlessly update chart XML and embedded `.xlsx` inside `.docx`/`.pptx`.
+- `_parse_cell_date`
+- `scan_wind_formulas`
+  - Detect Wind/Bloomberg/iFinD terminal formulas honestly without faking execution.
+- `writeback_excel_workbook`
+  - Write DataHub/PIT values into an `.xlsx` preserving styles, formulas, and charts.
+- `inspect_pptx_slide_overflow`
+  - Heuristic pure-stdlib PPTX text-box overflow detector using shape EMUs & font sizes.
+- `_resolve_snapshot_updates`
+- `inspect_run_charts_route`
+- `update_run_charts_route`
+- `writeback_run_workbook_route`
 
 
 ## `app/research_web/report_workflows/orchestration.py`
@@ -21442,6 +21618,14 @@ Functions:
   - Read-only probe of cached market overview (zero external network fetches).
 - `_probe_wind_excel`
   - Honest platform capability check for Wind Excel refresh — never fakes PASS.
+- `_workflow_workbook_requirements`
+  - Read-only inspection of workflow workbook_policies to detect Wind .xlsx requirements.
+- `_build_workbook_blocker`
+  - Structured missing-Wind-.xlsx blocker & drag-drop upload resume readiness.
+- `_build_scheduled_auto_draft`
+  - Default-OFF scheduled auto-draft config semantics with mandatory human confirm gate.
+- `_build_stage_progress`
+  - Compact 4-stage topbar progress: 数据 -> 成稿 -> 审阅 -> 定稿.
 - `_attached_workbooks`
 - `_build_automation_summary`
   - Read-only summary of production_control triggers & correction window (zero new daemons).
@@ -21455,6 +21639,65 @@ Functions:
 - `trigger_periodic_refresh`
 - `get_refresh_status_route`
 - `trigger_periodic_refresh_route`
+
+
+## `app/research_web/report_workflows/placeholder_rules.py`
+
+Module docstring:
+> Placeholder / Section JSON rule control and single-slot rerun engine.
+
+Imports:
+- `__future__`
+- `copy`
+- `core.observability`
+- `difflib`
+- `external_harness`
+- `fastapi`
+- `json`
+- `models`
+- `office_edits`
+- `os`
+- `pathlib`
+- `pydantic`
+- `re`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `KnowledgeScopeRule`
+- `RagConfigRule`
+- `RerankRule`
+- `SemanticFilterRule`
+- `DataBindingRule`
+- `SlotConstraintsRule`
+- `PlaceholderSlotRule`
+- `BulkPlaceholderRulesRequest`
+- `RerunPlaceholderSlotRequest`
+
+Functions:
+- `_enforce_write_boundary`
+- `_rules_file`
+- `_load_saved_rules`
+- `_save_rules`
+- `_slugify_slot_id`
+- `_default_slot_dict`
+- `_select_target_filename`
+- `discover_document_slots`
+  - Discover explicit `{{placeholder}}` tokens and editable text paragraphs in `.docx`/`.pptx`/`.md`.
+- `_merge_slots`
+- `_resolve_slot_data_bindings`
+  - Resolve bound values from run's DataHub/PIT snapshot or attached `.xlsx` workbooks.
+- `_check_slot_constraints`
+- `_build_slot_rerun_prompt`
+- `_compute_slot_diff`
+- `_apply_slot_replacement`
+- `list_run_placeholders_route`
+- `upsert_run_placeholder_route`
+- `bulk_upsert_run_placeholders_route`
+- `delete_run_placeholder_route`
+- `rerun_run_placeholder_route`
 
 
 ## `app/research_web/report_workflows/production_control.py`
@@ -21825,6 +22068,78 @@ Functions:
 - `delete_style_rule`
 - `run_smart_update`
 - `apply_update_item`
+
+
+## `app/research_web/report_workflows/template_packages.py`
+
+Module docstring:
+> AI-Assisted Versioned Template Package Editor (Word / PPT / Excel).
+
+Imports:
+- `__future__`
+- `copy`
+- `core.observability`
+- `difflib`
+- `docx`
+- `external_harness`
+- `fastapi`
+- `fastapi.responses`
+- `hashlib`
+- `io`
+- `json`
+- `models`
+- `office_edits`
+- `openpyxl`
+- `os`
+- `pathlib`
+- `pydantic`
+- `re`
+- `shutil`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `urllib.parse`
+- `uuid`
+- `xml.etree.ElementTree`
+- `zipfile`
+
+Classes:
+- `TemplatePackageOperation`
+- `CreateTemplatePackageRequest`
+- `AiEditTemplatePackageRequest`
+- `RollbackTemplatePackageRequest`
+
+Functions:
+- `_enforce_admin_write_boundary`
+  - Strictly enforce `report-projects` admin write boundary per `draft_handoff.py`.
+- `_packages_root`
+- `_pkg_dir`
+- `_sha256`
+- `_read_json_file`
+- `_build_starter_docx`
+- `_xml_escape_text`
+- `_build_slide_xml`
+- `_build_starter_pptx`
+  - Create a valid minimal OOXML `.pptx` using stdlib `zipfile` (no python-pptx needed).
+- `_build_starter_xlsx`
+- `_extract_package_rules_and_outline`
+  - Atomically extract placeholders.json, extraction_rules.json, outline, and QA checks.
+- `_apply_operations_docx`
+- `_apply_operations_pptx`
+- `_apply_operations_xlsx`
+- `_compute_version_diff`
+- `_write_version_snapshot_atomic`
+- `_parse_ai_plan_json`
+- `_invoke_harness_for_template_plan`
+- `list_template_packages_route`
+- `create_template_package_route`
+- `get_template_package_route`
+- `list_template_package_versions_route`
+- `diff_template_package_versions_route`
+- `ai_edit_template_package_route`
+- `rollback_template_package_route`
+- `download_template_package_version_route`
 
 
 ## `app/research_web/report_workflows/tooling.py`

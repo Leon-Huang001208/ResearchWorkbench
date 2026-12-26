@@ -1262,6 +1262,7 @@ export interface DocumentPreviewStatus {
   page_count: number;
   cached?: boolean;
   duration_ms?: number;
+  reason?: string;
 }
 
 interface SharedHarnessRawItem {
@@ -2743,6 +2744,791 @@ export function syncRunViewpointsToLogic(
       method: 'POST',
       headers: { 'X-Research-User-Action': '?1' },
       body: JSON.stringify(options || {}),
+    },
+  );
+}
+
+// ============================================================================
+// Phase R-2: Placeholder JSON Rules & Single-Slot Rerun, OOXML Engine,
+// Modern Markdown Export (PDF / Reference-DOCX) & Versioned Template Packages
+// ============================================================================
+
+export type ReasoningEffortLevel = '' | 'low' | 'medium' | 'high' | 'max';
+
+export interface KnowledgeScopeRule {
+  mode: 'all' | 'selected' | 'none';
+  kb_ids: string[];
+  doc_ids: string[];
+  time_window_days: number | null;
+}
+
+export interface RagConfigRule {
+  enabled: boolean;
+  top_k: number;
+  chunk_size: number;
+  hybrid_alpha: number;
+}
+
+export interface RerankRule {
+  enabled: boolean;
+  model: string;
+  top_n: number;
+}
+
+export interface SemanticFilterRule {
+  enabled: boolean;
+  min_score: number;
+  include_topics: string[];
+  exclude_topics: string[];
+}
+
+export type DataBindingKind = 'datahub' | 'pit' | 'excel_cell' | 'excel_chart' | 'metric';
+
+export interface DataBindingRule {
+  kind: DataBindingKind;
+  source: string;
+  workbook: string;
+  sheet: string;
+  coord: string;
+  metric_key: string;
+  label: string;
+  as_of: string;
+}
+
+export interface SlotConstraintsRule {
+  min_chars: number | null;
+  max_chars: number | null;
+  preserve_numbers: boolean;
+  forbidden_terms: string[];
+  tone: string;
+  require_citations: boolean;
+}
+
+export interface PlaceholderSlotRulePayload {
+  slot_id: string;
+  label: string;
+  section: string;
+  filename: string;
+  object_id: string;
+  placeholder_key: string;
+  replace_mode: 'paragraph' | 'token';
+  prompt: string;
+  keywords: string[];
+  knowledge_scope: KnowledgeScopeRule;
+  rag_config: RagConfigRule;
+  rerank: RerankRule;
+  semantic_filter: SemanticFilterRule;
+  data_bindings: DataBindingRule[];
+  constraints: SlotConstraintsRule;
+}
+
+export interface PlaceholderSlotRule extends PlaceholderSlotRulePayload {
+  current_value?: string;
+  has_custom_rule?: boolean;
+  updated_at?: number;
+}
+
+export interface RunPlaceholdersResponse {
+  run_id: string;
+  filename: string;
+  format: string;
+  revision: string;
+  slot_count: number;
+  placeholder_count: number;
+  configured_count: number;
+  slots: PlaceholderSlotRule[];
+}
+
+export interface RerunPlaceholderSlotRequest {
+  filename?: string;
+  revision?: string;
+  mode?: 'agent' | 'data_only' | 'override';
+  agent_id?: string;
+  model_override?: string;
+  reasoning_effort?: ReasoningEffortLevel;
+  extra_instruction?: string;
+  override_text?: string | null;
+  auto_apply?: boolean;
+  preserve_numbers?: boolean | null;
+  wait_seconds?: number;
+}
+
+export interface PlaceholderConstraintIssue {
+  code: string;
+  detail: string;
+  severity: 'blocking' | 'warning' | string;
+  terms?: string[];
+}
+
+export interface ResolvedSlotBinding {
+  kind: string;
+  label: string;
+  value: unknown;
+  unit: string;
+  as_of: string;
+  resolved: boolean;
+  source_workbook?: string;
+}
+
+export interface RerunPlaceholderSlotResponse {
+  ok: boolean;
+  status: 'completed' | 'handoff' | string;
+  run_id: string;
+  filename: string;
+  slot_id: string;
+  object_id?: string;
+  revision: string;
+  original_text?: string;
+  proposed_text?: string;
+  updated_paragraph?: string;
+  handoff_prompt?: string;
+  diff?: {
+    changed: boolean;
+    original_chars: number;
+    proposed_chars: number;
+    unified_diff: string;
+  };
+  resolved_bindings?: ResolvedSlotBinding[];
+  constraint_checks?: {
+    passed: boolean;
+    char_count: number;
+    numbers_preserved: boolean;
+    issues: PlaceholderConstraintIssue[];
+  };
+  applied: boolean;
+  execution?: Record<string, unknown>;
+  run?: Period | null;
+}
+
+export function sanitizePlaceholderRulePayload(
+  slot: PlaceholderSlotRule | PlaceholderSlotRulePayload,
+): PlaceholderSlotRulePayload {
+  return {
+    slot_id: slot.slot_id || '',
+    label: slot.label || '',
+    section: slot.section || '',
+    filename: slot.filename || '',
+    object_id: slot.object_id || '',
+    placeholder_key: slot.placeholder_key || '',
+    replace_mode: slot.replace_mode === 'token' ? 'token' : 'paragraph',
+    prompt: slot.prompt || '',
+    keywords: Array.isArray(slot.keywords) ? slot.keywords.map(String) : [],
+    knowledge_scope: {
+      mode:
+        slot.knowledge_scope?.mode === 'selected' || slot.knowledge_scope?.mode === 'none'
+          ? slot.knowledge_scope.mode
+          : 'all',
+      kb_ids: Array.isArray(slot.knowledge_scope?.kb_ids)
+        ? slot.knowledge_scope.kb_ids.map(String)
+        : [],
+      doc_ids: Array.isArray(slot.knowledge_scope?.doc_ids)
+        ? slot.knowledge_scope.doc_ids.map(String)
+        : [],
+      time_window_days:
+        typeof slot.knowledge_scope?.time_window_days === 'number' &&
+        Number.isFinite(slot.knowledge_scope.time_window_days)
+          ? slot.knowledge_scope.time_window_days
+          : null,
+    },
+    rag_config: {
+      enabled: Boolean(slot.rag_config?.enabled ?? true),
+      top_k: Number.isFinite(Number(slot.rag_config?.top_k)) ? Number(slot.rag_config.top_k) : 8,
+      chunk_size: Number.isFinite(Number(slot.rag_config?.chunk_size))
+        ? Number(slot.rag_config.chunk_size)
+        : 800,
+      hybrid_alpha: Number.isFinite(Number(slot.rag_config?.hybrid_alpha))
+        ? Number(slot.rag_config.hybrid_alpha)
+        : 0.5,
+    },
+    rerank: {
+      enabled: Boolean(slot.rerank?.enabled ?? false),
+      model: slot.rerank?.model || '',
+      top_n: Number.isFinite(Number(slot.rerank?.top_n)) ? Number(slot.rerank.top_n) : 5,
+    },
+    semantic_filter: {
+      enabled: Boolean(slot.semantic_filter?.enabled ?? false),
+      min_score: Number.isFinite(Number(slot.semantic_filter?.min_score))
+        ? Number(slot.semantic_filter.min_score)
+        : 0.65,
+      include_topics: Array.isArray(slot.semantic_filter?.include_topics)
+        ? slot.semantic_filter.include_topics.map(String)
+        : [],
+      exclude_topics: Array.isArray(slot.semantic_filter?.exclude_topics)
+        ? slot.semantic_filter.exclude_topics.map(String)
+        : [],
+    },
+    data_bindings: Array.isArray(slot.data_bindings)
+      ? slot.data_bindings.map((b) => ({
+          kind: b.kind || 'datahub',
+          source: b.source || '',
+          workbook: b.workbook || '',
+          sheet: b.sheet || '',
+          coord: b.coord || '',
+          metric_key: b.metric_key || '',
+          label: b.label || '',
+          as_of: b.as_of || '',
+        }))
+      : [],
+    constraints: {
+      min_chars:
+        typeof slot.constraints?.min_chars === 'number' &&
+        Number.isFinite(slot.constraints.min_chars)
+          ? slot.constraints.min_chars
+          : null,
+      max_chars:
+        typeof slot.constraints?.max_chars === 'number' &&
+        Number.isFinite(slot.constraints.max_chars)
+          ? slot.constraints.max_chars
+          : null,
+      preserve_numbers: Boolean(slot.constraints?.preserve_numbers ?? false),
+      forbidden_terms: Array.isArray(slot.constraints?.forbidden_terms)
+        ? slot.constraints.forbidden_terms.map(String)
+        : [],
+      tone: slot.constraints?.tone || '',
+      require_citations: Boolean(slot.constraints?.require_citations ?? false),
+    },
+  };
+}
+
+export function fetchRunPlaceholders(
+  api: string,
+  runId: string,
+  filename = '',
+  signal?: AbortSignal,
+): Promise<RunPlaceholdersResponse> {
+  const qs = filename ? `?filename=${encodeURIComponent(filename)}` : '';
+  return reportRequest<RunPlaceholdersResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/placeholders${qs}`,
+    { signal },
+  );
+}
+
+export function saveRunPlaceholderRule(
+  api: string,
+  runId: string,
+  slotId: string,
+  rule: PlaceholderSlotRule | PlaceholderSlotRulePayload,
+): Promise<{ ok: boolean; run_id: string; filename: string; slot: PlaceholderSlotRule }> {
+  return reportRequest(
+    `${api}/report-runs/${encodeURIComponent(runId)}/placeholders/${encodeURIComponent(slotId)}`,
+    {
+      method: 'PUT',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify(sanitizePlaceholderRulePayload(rule)),
+    },
+  );
+}
+
+export function bulkSaveRunPlaceholders(
+  api: string,
+  runId: string,
+  payload: { filename?: string; slots: Array<PlaceholderSlotRule | PlaceholderSlotRulePayload>; replace_all?: boolean },
+): Promise<RunPlaceholdersResponse> {
+  return reportRequest<RunPlaceholdersResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/placeholders`,
+    {
+      method: 'PUT',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify({
+        filename: payload.filename || '',
+        slots: payload.slots.map(sanitizePlaceholderRulePayload),
+        replace_all: Boolean(payload.replace_all),
+      }),
+    },
+  );
+}
+
+export function deleteRunPlaceholderRule(
+  api: string,
+  runId: string,
+  slotId: string,
+): Promise<{ deleted: boolean; run_id: string; slot_id: string }> {
+  return reportRequest(
+    `${api}/report-runs/${encodeURIComponent(runId)}/placeholders/${encodeURIComponent(slotId)}`,
+    {
+      method: 'DELETE',
+      headers: { 'X-Research-User-Action': '?1' },
+    },
+  );
+}
+
+export function rerunRunPlaceholderSlot(
+  api: string,
+  runId: string,
+  slotId: string,
+  payload: RerunPlaceholderSlotRequest,
+): Promise<RerunPlaceholderSlotResponse> {
+  return reportRequest<RerunPlaceholderSlotResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/placeholders/${encodeURIComponent(slotId)}/rerun`,
+    {
+      method: 'POST',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+// --- Engine 1: OOXML Embedded Charts & Excel Writeback ---
+
+export interface OoxmlChartInfo {
+  chart_part: string;
+  chart_index: number;
+  chart_type: string;
+  title: string;
+  embedded_workbook: string;
+  external_workbook: string;
+  series: Array<Record<string, unknown>>;
+}
+
+export interface InspectOoxmlChartsResponse {
+  filename: string;
+  chart_count: number;
+  charts: OoxmlChartInfo[];
+}
+
+export function inspectRunOoxmlCharts(
+  api: string,
+  runId: string,
+  filename: string,
+  signal?: AbortSignal,
+): Promise<InspectOoxmlChartsResponse> {
+  return reportRequest<InspectOoxmlChartsResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/ooxml/${encodeURIComponent(filename)}/charts`,
+    { signal },
+  );
+}
+
+export function updateRunOoxmlCharts(
+  api: string,
+  runId: string,
+  filename: string,
+  payload: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  return reportRequest<Record<string, unknown>>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/ooxml/${encodeURIComponent(filename)}/charts/update`,
+    {
+      method: 'POST',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function writebackRunOoxmlWorkbook(
+  api: string,
+  runId: string,
+  filename: string,
+  payload: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  return reportRequest<Record<string, unknown>>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/ooxml/${encodeURIComponent(filename)}/workbook/writeback`,
+    {
+      method: 'POST',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+// --- Engine 2: Modern Markdown Export (PDF + Reference-DOCX) ---
+
+export interface ModernExportCapabilities {
+  host_platform: string;
+  pdf: {
+    primary_engine: string;
+    typst: { available: boolean; path?: string };
+    weasyprint: { available: boolean };
+    html_paged_soffice: { available: boolean; path?: string };
+    reportlab: { available: boolean };
+  };
+  docx: {
+    primary_engine: string;
+    pandoc: { available: boolean; path?: string };
+    python_docx: { available: boolean };
+    default_zinc_reference_doc: boolean;
+  };
+}
+
+export interface ModernExportRequest {
+  format: 'pdf' | 'docx';
+  filename?: string;
+  markdown?: string;
+  title?: string;
+  subtitle?: string;
+  period?: string;
+  author?: string;
+  prefer_engine?: string;
+  reference_doc?: string;
+  save_as_artifact?: boolean;
+  download?: boolean;
+}
+
+export interface ModernExportMetadataResponse {
+  ok: boolean;
+  run_id: string;
+  format: 'pdf' | 'docx';
+  filename: string;
+  size_bytes: number;
+  sha256: string;
+  saved_as_artifact: boolean;
+  engine_used: string;
+  fallback_used: boolean;
+  degraded_reason?: string;
+  available_engines?: ModernExportCapabilities;
+}
+
+export interface ModernExportDownloadResult {
+  blob: Blob;
+  filename: string;
+  engineUsed: string;
+  sha256: string;
+}
+
+export function fetchModernExportCapabilities(
+  api: string,
+  signal?: AbortSignal,
+): Promise<ModernExportCapabilities> {
+  return reportRequest<ModernExportCapabilities>(`${api}/report-runs/export/capabilities`, {
+    signal,
+  });
+}
+
+export function exportRunModernMetadata(
+  api: string,
+  runId: string,
+  payload: Omit<ModernExportRequest, 'download'>,
+): Promise<ModernExportMetadataResponse> {
+  return reportRequest<ModernExportMetadataResponse>(
+    `${api}/report-runs/${encodeURIComponent(runId)}/export/modern`,
+    {
+      method: 'POST',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify({ ...payload, download: false }),
+    },
+  );
+}
+
+export async function downloadRunModernExport(
+  api: string,
+  runId: string,
+  payload: Omit<ModernExportRequest, 'download'>,
+): Promise<ModernExportDownloadResult> {
+  const headers = new Headers({
+    'Content-Type': 'application/json',
+    'X-Research-User-Action': '?1',
+  });
+  const user = (globalThis as { __RWB_USER_ID__?: string }).__RWB_USER_ID__;
+  if (user) headers.set('X-RWB-Page-User', user);
+
+  const response = await fetch(`${api}/report-runs/${encodeURIComponent(runId)}/export/modern`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ ...payload, download: true }),
+    credentials: 'same-origin',
+    cache: 'no-store',
+  });
+  if (!response.ok) {
+    const rawText = await response.text().catch(() => '');
+    let msg = `现代导出失败（HTTP ${response.status}）`;
+    if (rawText.trim()) {
+      try {
+        const parsed = JSON.parse(rawText) as {
+          error?: { message?: string };
+          message?: string;
+          detail?: string;
+        };
+        msg = parsed.error?.message || parsed.message || parsed.detail || msg;
+      } catch {
+        // Keep HTTP fallback.
+      }
+    }
+    throw Object.assign(new Error(msg), { status: response.status });
+  }
+  const blob = await response.blob();
+  const disposition = response.headers.get('Content-Disposition') || '';
+  const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  const plainMatch = disposition.match(/filename="([^"]+)"/i);
+  const filename = utf8Match
+    ? decodeURIComponent(utf8Match[1])
+    : plainMatch
+      ? plainMatch[1]
+      : `report.${payload.format}`;
+  const engineUsed = response.headers.get('X-RWB-Export-Engine') || 'unknown';
+  const sha256 = response.headers.get('X-RWB-Export-Sha256') || '';
+  return { blob, filename, engineUsed, sha256 };
+}
+
+// --- AI-Assisted Versioned Template Packages (Word / PPT / Excel) ---
+
+export type TemplatePackageFormat = 'docx' | 'pptx' | 'xlsx';
+
+export interface TemplatePackageMeta {
+  id: string;
+  name: string;
+  format: TemplatePackageFormat;
+  template_filename: string;
+  workflow_id: string;
+  description: string;
+  current_version: number;
+  version_count: number;
+  created_by: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface PptxShapeOverflowIssue {
+  shape_id: string;
+  shape_name: string;
+  overflow_risk: 'overflow' | 'warning' | 'none' | string;
+  estimated_fill_ratio: number;
+  estimated_lines: number;
+  font_pt: number;
+  box_pt: { width: number; height: number };
+  text_preview: string;
+}
+
+export interface PptxSlideOverflowItem {
+  slide_index: number;
+  slide_part: string;
+  overflow_risk: 'overflow' | 'warning' | 'none' | string;
+  issues: PptxShapeOverflowIssue[];
+}
+
+export interface SlideOverflowCheck {
+  slide_count: number;
+  overflow_count: number;
+  warning_count: number;
+  passed: boolean;
+  slides: PptxSlideOverflowItem[];
+}
+
+export interface ExcelFormulaCheck {
+  formula_count: number;
+  wind_formula_count: number;
+  wind_honest_note: string;
+}
+
+export interface TemplatePackageDiffMetadata {
+  template_changed: boolean;
+  template_sha256_before: string;
+  template_sha256_after: string;
+  placeholders_added: string[];
+  placeholders_removed: string[];
+  placeholders_modified: string[];
+  extraction_rules_changed: boolean;
+  outline_unified_diff: string;
+  slide_overflow_check?: SlideOverflowCheck;
+  excel_formula_check?: ExcelFormulaCheck;
+}
+
+export interface TemplatePackageSnapshot {
+  version: number;
+  version_label: string;
+  parent_version: number | null;
+  rolled_back_from?: number | null;
+  template_filename: string;
+  template_sha256: string;
+  placeholders_sha256: string;
+  extraction_rules_sha256: string;
+  slot_count: number;
+  outline: string[];
+  diff_metadata: TemplatePackageDiffMetadata;
+  change_summary: string;
+  actor_id: string;
+  agent_id: string;
+  created_at: number;
+}
+
+export interface TemplatePackageDetailResponse {
+  package: TemplatePackageMeta;
+  current_snapshot: TemplatePackageSnapshot;
+  placeholders: {
+    schema_version?: number;
+    filename?: string;
+    slot_count?: number;
+    slots?: Record<string, PlaceholderSlotRule>;
+  };
+  extraction_rules: Record<string, unknown>;
+  versions: TemplatePackageSnapshot[];
+}
+
+export interface TemplatePackageDiffResponse {
+  package_id: string;
+  version: number;
+  against_version: number | null;
+  diff: TemplatePackageDiffMetadata;
+}
+
+export interface CreateTemplatePackagePayload {
+  name: string;
+  format: TemplatePackageFormat;
+  workflow_id?: string;
+  description?: string;
+  sections?: string[];
+  sheets?: string[];
+}
+
+export interface AiEditTemplatePackageRequest {
+  instruction?: string;
+  agent_id?: string;
+  model_override?: string;
+  reasoning_effort?: ReasoningEffortLevel;
+  operations?: Array<Record<string, unknown>>;
+  placeholder_updates?: Record<string, Record<string, unknown>>;
+  extraction_rule_updates?: Record<string, unknown>;
+  change_summary?: string;
+  dry_run?: boolean;
+}
+
+export interface AiEditTemplatePackageResponse {
+  ok: boolean;
+  status?: string;
+  dry_run?: boolean;
+  package_id?: string;
+  from_version?: number;
+  proposed_version?: number;
+  change_summary?: string;
+  handoff_prompt?: string;
+  package?: TemplatePackageMeta;
+  snapshot?: TemplatePackageSnapshot;
+  diff?: TemplatePackageDiffMetadata;
+  placeholders?: Record<string, unknown>;
+  extraction_rules?: Record<string, unknown>;
+  execution?: Record<string, unknown>;
+}
+
+export interface RollbackTemplatePackageResponse {
+  ok: boolean;
+  package: TemplatePackageMeta;
+  snapshot: TemplatePackageSnapshot;
+  rolled_back_to: number;
+  diff: TemplatePackageDiffMetadata;
+  placeholders: Record<string, unknown>;
+  extraction_rules: Record<string, unknown>;
+}
+
+export function fetchTemplatePackages(
+  api: string,
+  options: { workflow_id?: string; format?: 'all' | TemplatePackageFormat } = {},
+  signal?: AbortSignal,
+): Promise<{ items: TemplatePackageMeta[]; total: number }> {
+  const params = new URLSearchParams();
+  if (options.workflow_id) params.set('workflow_id', options.workflow_id);
+  if (options.format && options.format !== 'all') params.set('format', options.format);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return reportRequest<{ items: TemplatePackageMeta[]; total: number }>(
+    `${api}/report-template-packages${qs}`,
+    { signal },
+  );
+}
+
+export function createTemplatePackage(
+  api: string,
+  payload: CreateTemplatePackagePayload,
+): Promise<{
+  package: TemplatePackageMeta;
+  snapshot: TemplatePackageSnapshot;
+  placeholders: Record<string, unknown>;
+  extraction_rules: Record<string, unknown>;
+}> {
+  return reportRequest(`${api}/report-template-packages`, {
+    method: 'POST',
+    headers: { 'X-Research-User-Action': '?1' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function uploadTemplatePackage(
+  api: string,
+  payload: { file: File; name: string; workflow_id?: string; description?: string },
+): Promise<{
+  package: TemplatePackageMeta;
+  snapshot: TemplatePackageSnapshot;
+  placeholders: Record<string, unknown>;
+  extraction_rules: Record<string, unknown>;
+}> {
+  const form = new FormData();
+  form.set('file', payload.file);
+  form.set('name', payload.name);
+  if (payload.workflow_id) form.set('workflow_id', payload.workflow_id);
+  if (payload.description) form.set('description', payload.description);
+  return reportRequest(`${api}/report-template-packages/upload`, {
+    method: 'POST',
+    headers: { 'X-Research-User-Action': '?1' },
+    body: form,
+  });
+}
+
+export function fetchTemplatePackageDetail(
+  api: string,
+  packageId: string,
+  signal?: AbortSignal,
+): Promise<TemplatePackageDetailResponse> {
+  return reportRequest<TemplatePackageDetailResponse>(
+    `${api}/report-template-packages/${encodeURIComponent(packageId)}`,
+    { signal },
+  );
+}
+
+export function fetchTemplatePackageVersions(
+  api: string,
+  packageId: string,
+  signal?: AbortSignal,
+): Promise<{ package_id: string; current_version: number; items: TemplatePackageSnapshot[] }> {
+  return reportRequest(
+    `${api}/report-template-packages/${encodeURIComponent(packageId)}/versions`,
+    { signal },
+  );
+}
+
+export function fetchTemplatePackageVersionDiff(
+  api: string,
+  packageId: string,
+  version: number,
+  againstVersion?: number | null,
+  signal?: AbortSignal,
+): Promise<TemplatePackageDiffResponse> {
+  const qs = againstVersion != null ? `?against_version=${encodeURIComponent(String(againstVersion))}` : '';
+  return reportRequest<TemplatePackageDiffResponse>(
+    `${api}/report-template-packages/${encodeURIComponent(packageId)}/versions/${version}/diff${qs}`,
+    { signal },
+  );
+}
+
+export function getTemplatePackageDownloadUrl(
+  api: string,
+  packageId: string,
+  version: number,
+): string {
+  return `${api}/report-template-packages/${encodeURIComponent(packageId)}/versions/${version}/download`;
+}
+
+export function aiEditTemplatePackage(
+  api: string,
+  packageId: string,
+  payload: AiEditTemplatePackageRequest,
+): Promise<AiEditTemplatePackageResponse> {
+  return reportRequest<AiEditTemplatePackageResponse>(
+    `${api}/report-template-packages/${encodeURIComponent(packageId)}/ai-edit`,
+    {
+      method: 'POST',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function rollbackTemplatePackage(
+  api: string,
+  packageId: string,
+  payload: { target_version: number; reason?: string },
+): Promise<RollbackTemplatePackageResponse> {
+  return reportRequest<RollbackTemplatePackageResponse>(
+    `${api}/report-template-packages/${encodeURIComponent(packageId)}/rollback`,
+    {
+      method: 'POST',
+      headers: { 'X-Research-User-Action': '?1' },
+      body: JSON.stringify(payload),
     },
   );
 }
