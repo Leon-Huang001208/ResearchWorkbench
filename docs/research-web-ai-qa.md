@@ -88,6 +88,12 @@ Research Web 的 FinGPT 使用迁入的 AlphaDesk React 问答组件及 Node 研
 - **交互式图表（`*.chart.json`）与导出保底**：新增 `fingpt_harness/chart_spec.py` 校验 `line`/`bar`/`dual_axis`/`area`/`scatter` 规格并以纯 Python `Pillow`（内置 `NotoSansSC-Regular.ttf`）生成 `1200×640` 高清 PNG；`exporters.py` 导出 `.docx`/A4 `.pdf`/`.zip` 时优先复用同名 PNG，缺失时按 `.chart.json` 内存渲染嵌入；`workspace.py` 支持 `.chart.json` 血缘与安全 JSON 预览。
 - **AlphaEngine 产物组织与显式完成通知**：`notes.py` 解析 `todo.md` 为 `todo_progress` 并生成 `ai_note_groups`（兼容 `ai_notes`）；`events.py` 为来源补充 `query_group`/`institution`/`source_date`；`PATCH /sessions/{sid}/context` 新增默认关闭的 `notify_on_complete`/`notify_channel_ids`，仅显式启用且非空时由 `linkages.py::dispatch_completion_notification` 复用既有交付渠道异步投递。回归位于 `tests/research_web/test_fingpt_v2_m2_charts_and_notify.py` 与 `tests/research_web/test_fingpt_v2_m2_resume_and_notes.py`。
 
+## FinGPT `@ticker` 422 修复与本地研究湖透传（2026-12-27）
+
+- **`routes.py` `@ticker` 提交 422 修复**：`InlineTokenPayload` 新增可选字段 `asset_type`，兼容前端 `@标的` 多资产令牌（`stock`/`etf`/`fund`/`index`/`bond`/`commodity`/`futures`）回传，消除 `extra="forbid"` 导致的 HTTP 422 校验失败；同步补齐 `tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py` 回归测试。
+- **`mcp_bridge.py` & `events.py` 本地研究湖与公告标题透传**：单行公告正文快照自动提取 `notice_title`；DataHub 命中本地研究湖时将 `local_lake_hit` 透传至来源账本与前端投影，供研究空间「来源」如实标注「本地研究湖 · 上游来源」。
+- **`scripts/dev_preview.py` 开发预览本地研究湖自动挂载**：`build_dev_env` 在未显式覆盖 `RWB_LOCAL_DATA_READ_ENABLED` 且 WorkDisk 研究湖文件存在时默认开启本地读穿，与正式环境口径对齐。
+
 ## V3-M1 全仓彻底去内置化（2026-12-25）
 
 - **内置引擎完全卸载**：删除 `app/research_web/qa_worker/`、`qa_frontend/`、`qa_bridge.py`、`qa_execution.py`、`qa_model.py`、`qa_tools.py`、`qa_assets.py`、`ui/qa-mount.mjs`、`ui/qa-navigation.mjs`，以及内置 DSH (`3081`) 运行时与打包链（`vendor/dsh-tabbit/`、`runtimes/dsh/`、`services/hot/`、`docker/stage_dsh.py`、`scripts/dsh/`、`launch_runtime.py`、`staged_runtime.py`、`runtime_auth.py`）。

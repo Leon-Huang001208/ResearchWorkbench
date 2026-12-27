@@ -889,6 +889,7 @@ async def test_structured_context_injection_inline_tokens_and_as_of_validation(
                 "symbol": "600519.SH",
                 "label": "贵州茅台",
                 "market": "CN",
+                "asset_type": "stock",
             },
             {"kind": "text", "text": " 结合 "},
             {

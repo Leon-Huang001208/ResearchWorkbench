@@ -1460,6 +1460,197 @@ test('V3-M4 regression: in-body file link opens shared Research Space once via o
     assert.equal(openRefCalls, 1, 'openReferences must be called once to open shared Research Space');
     assert.equal(toggleClicks, 0, '.fg-space-toggle must NOT be double-clicked back to closed');
     assert.equal(spaceOpen, true, 'shared Research Space must remain open after clicking in-body file link');
+    assert.equal(env.root.querySelector('[data-depth-pill="artifacts"]'), null, 'boxed depth pills remain removed from minimalist answer footer');
+  } finally {
+    env.restore();
+  }
+});
+
+test('Research Space omits redundant heading row & composer image attachment renders thumbnail card with zoom lightbox', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built in pre-build unit lane');
+    return;
+  }
+
+  const env = createDomEnv();
+  try {
+    const shell = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?v3m4_img=${Date.now()}`);
+    let deletedPath = '';
+
+    const rawSession = {
+      id: 's-v3m4-img',
+      title: '图片预览与精简顶栏验证',
+      session_family: 'external_harness',
+      harness_id: 'builtin-codex',
+      harness_name: 'Codex CLI',
+      model: 'gpt-5.3-codex',
+      mode: 'deep',
+      status: 'completed',
+      fingpt_terminal: true,
+      input_files: [
+        {
+          path: 'uploads/pasted-shot.png',
+          name: 'pasted-shot.png',
+          mime_type: 'image/png',
+          category: 'uploads',
+          size_bytes: 24576,
+          included_in_turn: true,
+          preview_url: '/api/research/fingpt-harness/sessions/s-v3m4-img/files/uploads/pasted-shot.png',
+          download_url: '/api/research/fingpt-harness/sessions/s-v3m4-img/files/uploads/pasted-shot.png?download=1',
+        },
+      ],
+      artifact_files: [],
+      workspace_files: [],
+      sources: [],
+      turns: [
+        {
+          id: 'turn-1',
+          turn_id: 'turn-1',
+          round_number: 1,
+          question: '看下这张截图',
+          mode: 'deep',
+          status: 'completed',
+          answer: '已收到图片。',
+          sources: [],
+        },
+      ],
+      messages: [
+        { id: 'u1', role: 'user', text: '看下这张截图', turn_id: 'turn-1', created_at: 1798228092 },
+        { id: 'a1', role: 'assistant', text: '已收到图片。', turn_id: 'turn-1', created_at: 1798228100 },
+      ],
+      plan: [],
+      steps: [],
+    };
+
+    const catalog = {
+      harnesses: {
+        allowed: true,
+        access_allowed: true,
+        items: [
+          {
+            id: 'builtin-codex',
+            name: 'Codex CLI',
+            available: true,
+            status: 'ready',
+            model_entries: [{ id: 'gpt-5.3-codex', label: 'GPT-5.3 Codex', enabled: true }],
+          },
+        ],
+        preference: { effective_harness_id: 'builtin-codex', effective_model: 'gpt-5.3-codex' },
+      },
+      harnessSessions: [rawSession],
+      sessions: [],
+      tools: [],
+      capabilities: [],
+      modelProfiles: [],
+      models: [],
+      runtime: { connected: true, credential_configured: true },
+    };
+
+    const route = { page: 'fingpt', terminal: true, sessionId: 's-v3m4-img' };
+    const state = {
+      route,
+      detail: rawSession,
+      draft: '',
+      busy: false,
+      running: false,
+      researchMode: 'deep',
+      researchAsOf: '',
+      selectedHarnessId: 'builtin-codex',
+      selectedHarnessModel: 'gpt-5.3-codex',
+      selectedReasoningEffort: '',
+      toolIds: [],
+      methodIds: [],
+    };
+
+    const term = terminalModel({
+      api: {},
+      controller: { state, setDraft() {}, cancel: async () => {}, setModel() {} },
+      catalog,
+      safeLog() {},
+      answerFeedback: new Map(),
+      openReferences: () => {},
+    });
+    term.skills = async () => [];
+    term.methods = async () => [];
+    term.m2 = {
+      previewFile: async () => ({ path: '', name: '', kind: 'text', text: '' }),
+      listFiles: async () => [],
+      uploadFiles: async () => ({ uploaded: [], inputFiles: [] }),
+      toggleInputInclusion: async () => ({ item: null, inputFiles: [] }),
+      deleteInputFile: async (relPath) => {
+        deletedPath = relPath;
+        return { removed: relPath, inputFiles: [] };
+      },
+      searchKnowledge: async () => [],
+      searchReports: async () => [],
+      addReference: async () => ({ item: null, inputFiles: [] }),
+      getNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      saveNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      excerptToNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      notesExportUrl: () => '',
+      listFolders: async () => [],
+      createFolder: async () => ({ item: null, items: [] }),
+      renameFolder: async () => ({ item: null, items: [] }),
+      deleteFolder: async () => ({ deleted: '', unboundSessionIds: [], items: [] }),
+      updateOrganization: async () => ({ sessionId: 's-v3m4-img', title: '', organization: { pinned: false, archived: false, folderId: null } }),
+      searchSessions: async () => ({ total: 0, items: [] }),
+      listSkills: async () => [],
+      searchMentions: async () => ({ query: '', tickers: [], sessionFiles: [], knowledge: [], reports: [] }),
+      updateContext: async () => ({}),
+    };
+
+    const wb = shell.createWorkbench(env.root);
+    const ws = fingptWorkspaceModel({ state, route, detail: rawSession, catalog, terminal: term });
+    ws.researchSpaceOpen = true;
+    wb.paint({
+      className: 'app-shell context-open',
+      topbar: topbarModel({ route, contextOpen: true }),
+      rail: primaryRailModel({ route }),
+      page: '',
+      context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+      fingpt: ws,
+    });
+    await flush(60);
+
+    // 1. Right panel omits redundant "研究空间" header row and keeps tabs directly on top row
+    const aside = env.root.querySelector('.context-panel');
+    assert.equal(aside?.getAttribute('data-m2-space'), 'true', 'M2 Research Space marks data-m2-space="true"');
+    assert.equal(env.root.querySelector('.fg-space-heading'), null, 'Redundant 研究空间 title row must NOT render');
+    assert.equal(aside?.querySelector('.context-header'), null, 'M2 Research Space omits extra context-header row');
+    assert.ok(env.root.querySelector('.fg-m2-panel > .fg-m2-tabs [data-panel-tab="sources"]'), 'Tabs sit directly at top of Research Space');
+
+    // 2. Pasted/uploaded image renders 64x64 thumbnail card, opens full-screen lightbox on click, and removes cleanly
+    const thumb = env.root.querySelector('[data-composer-image-thumb="uploads/pasted-shot.png"]');
+    assert.ok(thumb, 'Image input renders as composer thumbnail card');
+    const thumbImg = thumb.querySelector('img.fg-composer-thumb-img');
+    assert.ok(thumbImg, 'Thumbnail card renders preview <img>');
+    assert.match(thumbImg.getAttribute('src') || '', /pasted-shot\.png/);
+
+    // Empty text composer with uploaded image stays sendable
+    const sendBtn = env.root.querySelector('.fg-send-btn');
+    assert.equal(sendBtn?.getAttribute('data-send-state'), 'ready', 'Image attachment makes composer sendable');
+
+    // Click thumbnail -> opens dark-backdrop lightbox in document.body
+    thumb.querySelector('.fg-composer-thumb-trigger').click();
+    await flush(40);
+    const lightbox = env.doc.body.querySelector('[data-image-lightbox="true"]');
+    assert.ok(lightbox, 'Clicking thumbnail opens full-image lightbox');
+    assert.match(lightbox.textContent || '', /pasted-shot\.png/);
+    assert.ok(lightbox.querySelector('img.fg-image-lightbox-img'), 'Lightbox renders full preview image');
+
+    // Close lightbox
+    lightbox.querySelector('[data-image-lightbox-close="true"]').click();
+    await flush(40);
+    assert.equal(env.doc.body.querySelector('[data-image-lightbox="true"]'), null, 'Clicking close dismisses lightbox');
+
+    // Remove thumbnail calls deleteInputFile without opening lightbox
+    thumb.querySelector('[data-composer-image-remove="uploads/pasted-shot.png"]').click();
+    await flush(40);
+    assert.equal(deletedPath, 'uploads/pasted-shot.png', 'Remove button deletes uploaded image');
+    assert.equal(env.doc.body.querySelector('[data-image-lightbox="true"]'), null, 'Remove click does not trigger lightbox');
   } finally {
     env.restore();
   }

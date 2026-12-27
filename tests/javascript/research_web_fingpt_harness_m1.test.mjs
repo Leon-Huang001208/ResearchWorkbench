@@ -373,8 +373,8 @@ test('grouped selector builds External Harness and Transitional Built-in groups 
   assert.deepEqual(
     orderedExt.map((o) => [o.label, o.value]),
     [
-      ['Codex CLI · GPT-B Friendly', encodeExternalHarnessValue('builtin-codex', 'codex/b')],
-      ['Codex CLI · GPT-A Friendly', encodeExternalHarnessValue('builtin-codex', 'codex/a')],
+      ['Codex · GPT-B Friendly', encodeExternalHarnessValue('builtin-codex', 'codex/b')],
+      ['Codex · GPT-A Friendly', encodeExternalHarnessValue('builtin-codex', 'codex/a')],
     ],
   );
   // WorkBuddy is excluded from FinGPT
@@ -869,15 +869,19 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     assert.equal(container.querySelectorAll('.fg-step[data-kind="thinking"]').length, 1);
     assert.equal(container.querySelectorAll('.fg-step[data-kind="tool"]').length, 1);
 
-    // 3. Distinguished source badges: DataHub vs 外部网页 (with URL + accessed_at) vs 文档
+    // 3. Distinguished source kinds: DataHub vs 外部网页 (drill-down with clickable URL) vs 文档
     const desk = container.querySelector('.fg-desk');
     assert.ok(desk, 'Desk panel should be open when sources & workspace files exist');
-    assert.equal(desk.querySelector('.fg-source-kind[data-source-kind="datahub"]').textContent, 'DataHub');
-    assert.equal(desk.querySelector('.fg-source-kind[data-source-kind="web"]').textContent, '外部网页');
-    assert.equal(desk.querySelector('.fg-source-kind[data-source-kind="document"]').textContent, '文档');
-    assert.match(desk.textContent, /访问时间 2026-12-24 12:30:00/);
+    assert.ok(desk.querySelector('.fg-source-card[data-source-kind="datahub"]'), 'DataHub source row rendered');
+    assert.ok(desk.querySelector('.fg-source-card[data-source-kind="web"]'), 'Web source row rendered');
+    assert.ok(desk.querySelector('.fg-source-card[data-source-kind="document"]'), 'Document source row rendered');
+    assert.ok(desk.querySelector('[data-source-filter="web"]'), 'Mixed sources render kind filter bar');
+    desk.querySelector('.fg-source-card[data-source-kind="web"] [data-source-open]').click();
+    await flush();
     const webLink = desk.querySelector('a[href="https://example.com/diageo-valuation"]');
-    assert.ok(webLink, 'Web source must have clickable external URL');
+    assert.ok(webLink, 'Web source drill-down detail must expose clickable external URL');
+    desk.querySelector('[data-source-detail-back="true"]').click();
+    await flush();
 
     // 4. Workspace intermediate files with preview & download links
     const wsSection = desk.querySelector('.fg-workspace-files');

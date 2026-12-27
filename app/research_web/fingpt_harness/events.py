@@ -184,7 +184,7 @@ _INLINE_TOKEN_LIMITS: dict[str, int] = {
     "label": 240,
     "symbol": 64,
     "market": 32,
-    "asset_type": 24,
+    "asset_type": 32,
     "path": 500,
     "ext": 32,
     "source_type": 32,
@@ -1496,6 +1496,7 @@ def append_source(
     query_group: str | None = None,
     institution: str | None = None,
     source_date: str | None = None,
+    local_lake_hit: bool = False,
     collab_branch_id: str | None = None,
     agent_label: str | None = None,
     harness_id: str | None = None,
@@ -1569,6 +1570,8 @@ def append_source(
         item["institution"] = str(institution).strip()[:80]
     if source_date and str(source_date).strip():
         item["source_date"] = str(source_date).strip()[:32]
+    if local_lake_hit:
+        item["local_lake_hit"] = True
     _attach_attribution(
         item,
         collab_branch_id=collab_branch_id,

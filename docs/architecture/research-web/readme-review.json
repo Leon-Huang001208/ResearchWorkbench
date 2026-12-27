@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "修复 phase3-skills-reports.css 中误插重复 @media (pointer: coarse) 块导致的 esbuild CSS 压缩告警并恢复 .rwb-connector-empty 浅色/实色样式选择器；未改变安装入口、端口、依赖或用户配置方式。",
-  "reason": "仅修正既有前端样式语法错误，不涉及 README 说明的产品入口、部署或依赖变化。"
+  "summary": "完成 FinGPT 研究空间四页签（来源/活动/文件/笔记）对齐 UI_STANDARDS 无框无雾规范的视觉与交互重塑、粘贴图片缩略图灯箱、@ticker 422 asset_type 修复及本地研究湖归属透传；未改变安装入口、端口、依赖或用户配置方式。",
+  "reason": "仅在既有 FinGPT 路由、React 壳层与本地开发预览脚本内优化交互与修复校验回归，不涉及 README 说明的产品入口、部署方式或依赖变化。"
 }

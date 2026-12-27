@@ -1018,7 +1018,7 @@ test('V3-M3 mounted UI: DeepSeek Thinking Level picker, Minimal 2-Section Sessio
       reasoningEffort: 'low',
     });
 
-    wb.unmount?.();
+    wb.destroy?.();
   } finally {
     env.restore();
   }
@@ -1088,8 +1088,10 @@ test('V3-M3 mounted UI: T3 Code smooth ⌄ 滚动到底部 pill & overflow-aware
     const feedEl = env.root.querySelector('.fg-feed');
     const feedPill = env.root.querySelector('[data-scroll-bottom-pill="feed"]');
     assert.ok(feedEl, '.fg-feed mounted');
-    assert.ok(feedPill, 'Floating ⌄ 滚动到底部 pill mounted inside .fg-reader');
-    assert.equal(feedPill.textContent.trim(), '滚动到底部');
+    assert.ok(feedPill, 'Floating circular ⌄ scroll-to-bottom button mounted inside .fg-reader');
+    assert.equal(feedPill.textContent.trim(), '');
+    assert.equal(feedPill.getAttribute('aria-label'), '滚动到底部');
+    assert.equal(feedPill.getAttribute('data-tooltip'), '滚动到底部');
     assert.equal(feedPill.getAttribute('data-visible'), 'false', 'Hidden when resting at bottom / no overflow');
 
     // No overflow: both fade attributes absent
@@ -1168,8 +1170,10 @@ test('V3-M3 mounted UI: T3 Code smooth ⌄ 滚动到底部 pill & overflow-aware
     const rpScroll = env.root.querySelector('.fg-m2-panel-body');
     const rpPill = env.root.querySelector('[data-scroll-bottom-pill="research"]');
     assert.ok(rpScroll, 'Research Space .fg-m2-panel-body mounted');
-    assert.ok(rpPill, 'Research Space ⌄ 滚动到底部 pill mounted');
-    assert.equal(rpPill.textContent.trim(), '滚动到底部');
+    assert.ok(rpPill, 'Research Space circular ⌄ scroll-to-bottom button mounted');
+    assert.equal(rpPill.textContent.trim(), '');
+    assert.equal(rpPill.getAttribute('aria-label'), '滚动到底部');
+    assert.equal(rpPill.getAttribute('data-tooltip'), '滚动到底部');
     rpScroll.scrollHeight = 1600;
     rpScroll.clientHeight = 500;
     rpScroll.scrollTop = 250;
@@ -1183,7 +1187,23 @@ test('V3-M3 mounted UI: T3 Code smooth ⌄ 滚动到底部 pill & overflow-aware
     await flush(30);
     assert.deepEqual(rpScroll._scrollToCalls[0], { top: 1600, behavior: 'smooth' });
 
-    wb.unmount?.();
+    // 4. User bubble hover metadata/action bar (time + copy + edit)
+    const userTurn = env.root.querySelector('[data-user-turn="true"]');
+    assert.ok(userTurn, 'User bubble wrapped in .fg-user-turn');
+    const userMeta = userTurn.querySelector('[data-user-meta="true"]');
+    assert.ok(userMeta, 'User hover meta bar mounted below user bubble');
+    const userCopyBtn = userMeta.querySelector('[data-user-copy="true"]');
+    const userEditBtn = userMeta.querySelector('[data-user-edit="true"]');
+    assert.ok(userCopyBtn && userEditBtn, 'Copy and Edit buttons exist below user bubble');
+    userCopyBtn.click();
+    await flush(30);
+    assert.equal(userCopyBtn.getAttribute('data-copied'), 'true', 'Copy button enters copied state');
+    userEditBtn.click();
+    await flush(40);
+    const editorEl = env.root.querySelector('#fingpt-question');
+    assert.ok((editorEl?.textContent || '').trim().length > 0, 'Clicking Edit refills original prompt into composer');
+
+    wb.destroy?.();
   } finally {
     env.restore();
   }

@@ -1239,28 +1239,31 @@ test('FinGPT #177 polish: multi-turn activity switcher, real CSV/PNG inline prev
     await flush();
 
     const actView = desk.querySelector('[data-panel-view="activity"]');
-    const roundPills = Array.from(actView.querySelectorAll('[data-activity-turn]'), (b) => ({
-      key: b.getAttribute('data-activity-turn'),
-      text: b.textContent,
+    const roundSelect = actView.querySelector('select[data-activity-turn-select="true"]');
+    assert.ok(roundSelect, 'Multi-turn switcher renders compact <Select> dropdown');
+    const roundOptions = Array.from(roundSelect.querySelectorAll('option[data-activity-turn]'), (o) => ({
+      key: o.getAttribute('data-activity-turn'),
+      text: o.textContent,
     }));
-    assert.equal(roundPills.length, 3, 'Multi-turn switcher renders 全部 + Turn 2 + Turn 1');
-    assert.equal(roundPills[0].key, 'all');
-    assert.match(roundPills[0].text, /全部\(5\)/);
-    assert.equal(roundPills[1].key, 'turn-2');
-    assert.match(roundPills[1].text, /第 2 轮 · Claude/);
-    assert.equal(roundPills[2].key, 'turn-1');
-    assert.match(roundPills[2].text, /第 1 轮 · Codex/);
+    assert.equal(roundOptions.length, 3, 'Multi-turn dropdown renders 全部轮次 + Turn 2 + Turn 1');
+    assert.equal(roundOptions[0].key, 'all');
+    assert.match(roundOptions[0].text, /全部\s*2\s*轮/);
+    assert.equal(roundOptions[1].key, 'turn-2');
+    assert.match(roundOptions[1].text, /第 2 轮 · Claude/);
+    assert.equal(roundOptions[2].key, 'turn-1');
+    assert.match(roundOptions[2].text, /第 1 轮 · Codex/);
 
     // Newest round first, Turn 1's 3 steps & plan directly visible in default 'all' view
     const roundSections = Array.from(actView.querySelectorAll('.fg-activity-round'), (el) => el.getAttribute('data-turn-id'));
     assert.deepEqual(roundSections, ['turn-2', 'turn-1']);
     assert.match(actView.textContent, /Read valuation_metrics\.csv/);
     assert.match(actView.textContent, /运行 matplotlib 绘图脚本/);
-    assert.match(actView.textContent, /305\.6s/);
-    assert.match(actView.textContent, /949,117 \/ 10,214/);
+    assert.match(actView.textContent, /5m 6s/);
+    assert.match(actView.textContent, /959K tok/);
 
     // Switching to Turn 1 focuses solely on Turn 1
-    actView.querySelector('[data-activity-turn="turn-1"]').click();
+    roundSelect.value = 'turn-1';
+    roundSelect.dispatchEvent(new env.Event('change', { bubbles: true }));
     await flush();
     assert.deepEqual(
       Array.from(actView.querySelectorAll('.fg-activity-round'), (el) => el.getAttribute('data-turn-id')),

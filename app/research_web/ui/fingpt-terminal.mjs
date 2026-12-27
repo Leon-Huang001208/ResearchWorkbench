@@ -486,8 +486,8 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
       feedback:answerFeedback.get(m.id),intermediate:actions.some(a=>a.kind==='summary' && m.seq===a.seq),
     })),
     queryRows: async (datasetId,historyId,offset) => {
-      const exact=Number.isSafeInteger(offset) && offset>=0 && offset<20;
-      const page=exact?[offset,1]:[0,10];
+      const exact=Number.isSafeInteger(offset) && offset>=0 && offset<50;
+      const page=exact?[offset,1]:[0,50];
       if(historyId && historyId!==sid){
         const item=list(catalog.sessions).find(row=>row.fingpt_terminal && row.id===historyId && !row.deleted_at);
         if(!item)throw new Error('当前研究无法读取来源。');
