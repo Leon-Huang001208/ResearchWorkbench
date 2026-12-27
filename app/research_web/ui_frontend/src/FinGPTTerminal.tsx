@@ -3108,8 +3108,19 @@ export function FinGPTTerminal(p:FormProps) {
         }),
       });
       if(!resp.ok){
-        const errBody=await resp.json().catch(()=>({})) as {error?:{message?:string};message?:string;detail?:string};
-        throw new Error(errBody.error?.message || errBody.message || errBody.detail || `转为报告失败（HTTP ${resp.status}）`);
+        const rawErr=await resp.json().catch(()=>null);
+        const errBody=(rawErr && typeof rawErr==='object' ? rawErr : {}) as {error?:string | {code?:string;message?:string};message?:string;detail?:string};
+        const errCode=typeof errBody.error==='string' ? errBody.error : (errBody.error?.code || (typeof errBody.detail==='string' ? errBody.detail : ''));
+        const errMsg=typeof errBody.error==='object' && errBody.error?.message ? errBody.error.message : (errBody.message || (typeof errBody.detail==='string' ? errBody.detail : ''));
+        const friendly=
+          errCode==='primary_administrator_required'
+            ? '仅主账号管理员可执行「转为报告」操作'
+            : errCode==='explicit_user_action_required'
+              ? '需要明确用户操作确认后才能转为报告'
+              : errCode==='handoff_identity_required'
+                ? '当前会话缺少主账号身份上下文，请刷新页面后重试'
+                : errMsg || `转为报告失败（HTTP ${resp.status}）`;
+        throw new Error(friendly);
       }
       const saved=await resp.json() as {
         workflow_id?:string;

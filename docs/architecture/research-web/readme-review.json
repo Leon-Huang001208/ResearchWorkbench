@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "完成 FinGPT Plan 提纲确认卡重构与单层多子 Agent 并行引擎（含 T3 风格下钻轨迹）、DataHub 声明式工具契约真相源（contract_policy.py）及工具契约 RSI 自进化闭环（含 /api/research/datahub/rsi/* 治理接口与 DataHub Center 极简面板）；未改变安装入口、端口、依赖或用户配置方式。",
-  "reason": "全部改动位于既有 Research Web 单进程服务、DataHub 内部子包、FinGPT 终端与 DataHub Center 前端页面内，不改变 README 说明的产品入口、部署方式、外部依赖或启动命令。"
+  "summary": "修复 Mac mini 常驻主实例绑定模式（service_only=False）下主管理员经多用户网关触发 FinGPT「转为报告」（报告草稿交接）误报 403 primary_administrator_required 的双跳链路缺陷，并补充前端错误码中文提示与端到端回归测试；未改变安装入口、端口、依赖或用户配置方式。",
+  "reason": "改动严格限于既有 multiuser 网关代理、report_workflows 草稿交接身份解析与 FinGPTTerminal 错误提示，不改变 README 覆盖的安装、启动、端口、依赖或部署入口。"
 }

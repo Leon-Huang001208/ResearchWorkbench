@@ -6,7 +6,7 @@
 
 计划的 `owner` 仅作标签，实验访问权取自当前请求。恢复时重新检查会话、任务附件来源链与实验版本。知识库的摘录读取和原件下载分别验证当前上游权限。留存预览要求管理员及唯一匹配的页面身份，在读取前后复核同一会话、账号、角色和强制改密状态。清单越权返回 403，禁止回退到配额缓存。
 
-仅主管理员的受管主租户服务可经网关访问报告草稿交接的四个方法和路径组合。网关向租户发送一次性请求号，后端以实例密钥和独立挑战通过回环接口复核原会话与执行快照。网关收齐正文、关闭响应并释放写入票据后再次核验主账号、角色、强制改密和实例密钥，单独持有密钥或自报角色均不放行。正文与历史复用重新检查来源。详见[交接边界](../../research-web-report-handoff.md)。
+仅主管理员的受管主租户服务可经网关访问报告草稿交接的四个方法和路径组合。当租户池（`pool.service_only` 或 `pool.config.service_only`）或后端处于 `service_only=True` 模式，或后端携带租户密钥（`backend.key` 非空）时，网关均强制走受管桥接校验 `backend.key` 与 `backend.service_only`，向租户发送一次性请求号，后端以实例密钥和独立挑战通过回环接口复核原会话与执行快照；网关收齐正文、关闭响应并释放写入票据后再次核验主账号、角色、强制改密和实例密钥，单独持有密钥或自报角色均不放行。仅当网关处于无密钥的单主本机常驻直连模式（`pool_service_only=False`、`backend.service_only=False` 且 `backend.key==""`，例如 Mac mini 常驻主实例绑定）时，非主成员与次级管理员仍在网关处以 403 `primary_administrator_required` 拒绝，仅经认证的主管理员可直通转发至本机回环后端；后端 `resolve_request_principal` 对非法 `RWB_TENANT_MODE`（非 `""`/`"0"`/`"1"`）、空 `request.state.user.id`、非可调用或返回拒绝的 `report_principal_resolver` 以及任一租户绑定环境变量（`RWB_TENANT_USER`/`RWB_TENANT_PRIMARY`/`RWB_TENANT_SERVICE_ONLY`/`RWB_TENANT_GATEWAY_KEY_FILE`）或 `research.service_only=True` 一律 fail-closed 返回 403 `handoff_identity_required`，仅在严格单主本机常驻场景解析为 `local_resident`，且 `upload_principal` 与受控交付守卫（`_guard_editor_preview`、`_verify_origin`、`_controlled_pdf`）均显式拒绝合成 `local_resident` 身份。正文与历史复用重新检查来源。详见[交接边界](../../research-web-report-handoff.md)。
 
 用工具声明与发布版相反的草稿验证准入。覆盖仅后续步骤需要工具、仅顶层需要工具和无工具三种工作流。拒绝时检查模型调用次数为零、无新回执且未创建能力快照。
 

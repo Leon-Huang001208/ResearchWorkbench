@@ -2433,3 +2433,114 @@ def test_handoff_report_access_is_read_only_and_rechecks_team_membership(monkeyp
     policy["members"].clear()
     assert not draft_handoff._can_read_report(None, row, principal)
     assert row == original
+
+
+def test_resolve_request_principal_and_controlled_delivery_fail_closed_boundaries(monkeypatch):
+    """Fail-closed checks for resolve_request_principal and controlled-delivery guards."""
+    from app.research_web import report_workflow_routes as routes
+
+    for env_key in (
+        "RWB_TENANT_MODE",
+        "RWB_TENANT_USER",
+        "RWB_TENANT_PRIMARY",
+        "RWB_TENANT_SERVICE_ONLY",
+        "RWB_TENANT_GATEWAY_KEY_FILE",
+    ):
+        monkeypatch.delenv(env_key, raising=False)
+
+    def _make_req(*, user=None, resolver=None, service_only=False):
+        app_state = SimpleNamespace(
+            report_principal_resolver=resolver,
+            primary_user_id=None,
+            pool=None,
+            research=SimpleNamespace(service_only=service_only),
+            delivery_session_valid=lambda *_a, **_kw: True,
+            delivery_independent_file=lambda *_a, **_kw: None,
+            delivery_retention_resolver=lambda *_a, **_kw: None,
+        )
+        return SimpleNamespace(
+            state=SimpleNamespace(user=user),
+            app=SimpleNamespace(state=app_state),
+            headers=SimpleNamespace(getlist=lambda _k: []),
+        )
+
+    # 1. Empty request.state.user.id must fail closed, never escalate to local_primary
+    with pytest.raises(WorkflowError) as exc:
+        draft_handoff.resolve_request_principal(
+            _make_req(user=SimpleNamespace(id="   ", is_admin=False))
+        )
+    assert exc.value.status == 403 and exc.value.code == "handoff_identity_required"
+
+    # 2. Malformed RWB_TENANT_MODE must fail closed
+    for bad_mode in (" 1 ", "true", "bogus"):
+        monkeypatch.setenv("RWB_TENANT_MODE", bad_mode)
+        with pytest.raises(WorkflowError) as exc:
+            draft_handoff.resolve_request_principal(_make_req())
+        assert exc.value.status == 403 and exc.value.code == "handoff_identity_required"
+    monkeypatch.delenv("RWB_TENANT_MODE", raising=False)
+
+    # 3. Partial tenant env markers must block local_resident fallback
+    for env_key, env_val in (
+        ("RWB_TENANT_USER", "u1"),
+        ("RWB_TENANT_PRIMARY", "0"),
+        ("RWB_TENANT_SERVICE_ONLY", "1"),
+        ("RWB_TENANT_GATEWAY_KEY_FILE", "/tmp/key"),
+    ):
+        monkeypatch.setenv(env_key, env_val)
+        with pytest.raises(WorkflowError) as exc:
+            draft_handoff.resolve_request_principal(_make_req())
+        assert exc.value.status == 403 and exc.value.code == "handoff_identity_required"
+        monkeypatch.delenv(env_key, raising=False)
+
+    # 4. Non-callable or invalid-returning report_principal_resolver must fail closed
+    for bad_resolver in ("not-callable", lambda _r: None, lambda _r: {}, lambda _r: False):
+        with pytest.raises(WorkflowError) as exc:
+            draft_handoff.resolve_request_principal(_make_req(resolver=bad_resolver))
+        assert exc.value.status == 403 and exc.value.code == "handoff_identity_required"
+
+    # 5. research.service_only=True must block local_resident fallback
+    with pytest.raises(WorkflowError) as exc:
+        draft_handoff.resolve_request_principal(_make_req(service_only=True))
+    assert exc.value.status == 403 and exc.value.code == "handoff_identity_required"
+
+    # 6. Controlled-delivery guards MUST reject synthetic local_resident principal
+    local_req = _make_req()
+    assert draft_handoff.resolve_request_principal(local_req).auth_source == "local_resident"
+    assert routes.upload_principal(local_req) is None
+
+    # 6a. _guard_editor_preview rejects local_resident on a protected run
+    class _Lock:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+    protected_data = {
+        "runs": {"r1": {"id": "r1"}},
+        "delivery_links": {"k1": {"run_id": "r1", "filename": "report.pdf", "session_id": "s1"}},
+        "delivery_records": [{"run_id": "r1", "controlled": True}],
+    }
+    catalog = SimpleNamespace(_exclusive=lambda: _Lock(), data=protected_data)
+    local_req.app.state.research = SimpleNamespace(
+        service_only=False, report_workflows=SimpleNamespace(catalog=catalog)
+    )
+    monkeypatch.setattr(routes, "_protected_run", lambda _data, _rid: True)
+    with pytest.raises(WorkflowError) as exc:
+        routes._guard_editor_preview(local_req, "r1")
+    assert exc.value.status == 403
+
+    # 6b. _verify_origin rejects local_resident even when delivery_session_valid returns True
+    with pytest.raises(WorkflowError) as exc:
+        routes._verify_origin(
+            local_req, None, protected_data, "s1", "f1", "outputs/a.pdf", "preview", "deadbeef"
+        )
+    assert exc.value.status == 403
+
+    # 6c. _controlled_pdf rejects local_resident even with matching link & delivery_session_valid
+    local_req.headers = SimpleNamespace(
+        getlist=lambda k: ["k1"] if k == "X-RWB-Delivery-Link" else []
+    )
+    with pytest.raises(WorkflowError) as exc:
+        routes._controlled_pdf(local_req, "r1", "report.pdf", True)
+    assert exc.value.status == 403
