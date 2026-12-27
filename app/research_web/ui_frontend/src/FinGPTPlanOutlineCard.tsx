@@ -36,6 +36,39 @@ function classifySectionTitle(raw: string): PlanSectionKind | null {
   return null;
 }
 
+/**
+ * Identify pure top-level section titles even when numbered (e.g. `1. 研究提纲`,
+ * `2. 待您确认的问题`) without misclassifying numbered chapters that happen to
+ * contain keywords like `3. 风险提示与下行边界`.
+ */
+function classifyPureSectionTitle(raw: string): PlanSectionKind | null {
+  const clean = raw
+    .replace(/^#{1,6}\s+/, '')
+    .replace(/^\*\*|\*\*$/g, '')
+    .replace(/^[一二三四五六七八九十\d]+[、.．)）\s]+/, '')
+    .replace(/[：:]\s*$/, '')
+    .trim();
+  if (!clean || clean.length > 20 || /[：:？?，,。]/.test(clean)) return null;
+  if (
+    /^(?:待您?确认的问题|待确认事项|请确认的问题|确认问题|确认范围|需要确认|补充确认|open\s+questions)$/i.test(
+      clean,
+    )
+  ) {
+    return 'questions';
+  }
+  if (/^(?:研究提纲|研究框架|分析框架|研究路径|研究大纲|研究计划|调研提纲|outline|research\s+plan)$/i.test(clean)) {
+    return 'outline';
+  }
+  if (
+    /^(?:轻量核查|初步核查|背景概览|数据来源|数据来源与取数方案|取数方案|取数计划|关键口径|关键口径与(?:边界)?约束|边界与约束|参考来源|data\s+sources|methodology)$/i.test(
+      clean,
+    )
+  ) {
+    return 'ignore';
+  }
+  return null;
+}
+
 function cleanOutlineText(raw: string): string {
   return raw
     .replace(/^\*\*(.+?)\*\*(?=[：:\s]|$)/, '$1')
@@ -60,7 +93,7 @@ function isTechnicalNoiseLine(text: string): boolean {
  */
 export function parsePlanOutline(markdown: string): ParsedPlanOutline {
   const lines = String(markdown || '').split(/\r?\n/);
-  let inFence = false;
+  let fenceMarker: string | null = null;
   let section: PlanSectionKind = 'unknown';
   let sawExplicitOutlineSection = false;
 
@@ -70,30 +103,53 @@ export function parsePlanOutline(markdown: string): ParsedPlanOutline {
 
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
-    if (/^(```|~~~)/.test(trimmed)) {
-      inFence = !inFence;
+    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const markerChar = fenceMatch[1][0];
+      if (!fenceMarker) {
+        fenceMarker = markerChar;
+      } else if (fenceMarker === markerChar) {
+        fenceMarker = null;
+      }
       continue;
     }
-    if (inFence || !trimmed) continue;
+    if (fenceMarker || !trimmed) continue;
 
-    // Detect Markdown headings (`### 研究提纲`), standalone bold section titles (`**研究提纲**`),
-    // or plain standalone section titles (`研究提纲` / `数据来源与取数方案` / `待您确认的问题`).
+    // Detect Markdown headings (`#{1,6}`), standalone bold section titles (`**...**`),
+    // plain standalone section titles, or pure numbered section titles (`1. 研究提纲`).
     const headingMatch = trimmed.match(/^#{1,6}\s+(.+)$/);
-    const boldTitleMatch = !headingMatch ? trimmed.match(/^\*\*([^*]{2,48})\*\*[：:]?$/) : null;
-    const candidateHeading = headingMatch ? headingMatch[1] : boldTitleMatch ? boldTitleMatch[1] : '';
-    if (candidateHeading) {
-      const detected = classifySectionTitle(candidateHeading);
-      if (detected) {
-        section = detected;
-        if (detected === 'outline') sawExplicitOutlineSection = true;
-        continue;
-      }
-      // Numbered heading inside outline (e.g. `### 1. 事实层：...`) falls through to item extraction below
-      if (!/^\d+[.、)）]\s+/.test(candidateHeading)) {
+    const boldTitleMatch = !headingMatch ? trimmed.match(/^\*\*([^*]{2,80})\*\*[：:]?$/) : null;
+    const unwrappedHeading = (headingMatch ? headingMatch[1] : boldTitleMatch ? boldTitleMatch[1] : '')
+      .replace(/^\*\*|\*\*$/g, '')
+      .trim();
+    const isNumberedHeading = /^\d+(?:\.\d+)*[.．、)）]\s*/.test(unwrappedHeading);
+
+    if (unwrappedHeading) {
+      if (isNumberedHeading) {
+        const pureKind = classifyPureSectionTitle(unwrappedHeading);
+        if (pureKind) {
+          section = pureKind;
+          if (pureKind === 'outline') sawExplicitOutlineSection = true;
+          continue;
+        }
+      } else {
+        const detected = classifySectionTitle(unwrappedHeading);
+        if (detected) {
+          section = detected;
+          if (detected === 'outline') sawExplicitOutlineSection = true;
+          continue;
+        }
         if (section === 'outline' && outlineItems.length >= 2) {
           // Non-numbered unrecognised heading ends the outline section
           section = 'ignore';
         }
+        continue;
+      }
+    } else if (/^\d+[.．、)）]\s*/.test(trimmed)) {
+      const pureKind = classifyPureSectionTitle(trimmed);
+      if (pureKind) {
+        section = pureKind;
+        if (pureKind === 'outline') sawExplicitOutlineSection = true;
         continue;
       }
     } else if (trimmed.length <= 28 && !/^[-*+\d]/.test(trimmed) && !/[。！？!?；;]/.test(trimmed)) {
@@ -107,11 +163,19 @@ export function parsePlanOutline(markdown: string): ParsedPlanOutline {
 
     if (section === 'ignore') continue;
 
+    // Normalize optional heading prefix (`#{1,6}`) & full-line bold wrapper (`**1. ...**`)
+    const normalizedItemLine = trimmed
+      .replace(/^#{1,6}\s+/, '')
+      .replace(/^\*\*([^*]+)\*\*$/, '$1')
+      .trim();
+
     // Extract structured list entry
-    const checkMatch = trimmed.match(/^[-*+]\s+\[[ xX]\]\s+(.+)$/);
-    const subNumMatch = trimmed.match(/^(?:(?:#{1,4}\s+)?\d+\.\d+(?:\.\d+)*[.、)）]?\s+)(.+)$/);
-    const topNumMatch = !subNumMatch ? trimmed.match(/^(?:(?:#{1,4}\s+)?\d+[.、)）]\s+)(.+)$/) : null;
-    const bulletMatch = !checkMatch ? trimmed.match(/^[-*+]\s+(.+)$/) : null;
+    const checkMatch = normalizedItemLine.match(/^[-*+]\s+\[[ xX]\]\s+(.+)$/);
+    const subNumMatch = normalizedItemLine.match(/^\d+\.\d+(?:\.\d+)*[.．、)）]?\s*(.+)$/);
+    const topNumMatch = !subNumMatch
+      ? normalizedItemLine.match(/^\d+(?:[.．]\s+|[、)）]\s*)(.+)$/)
+      : null;
+    const bulletMatch = !checkMatch ? normalizedItemLine.match(/^[-*+]\s+(.+)$/) : null;
 
     if (section === 'questions') {
       const qRaw = checkMatch?.[1] || topNumMatch?.[1] || bulletMatch?.[1] || '';
@@ -180,26 +244,32 @@ export function FinGPTPlanOutlineCard({
   markdown: string;
   defaultDeepResearch: boolean;
   busy: boolean;
-  onConfirmRun: (prompt: string, opts: { deepResearch: boolean }) => void;
+  onConfirmRun: (prompt: string, opts: { deepResearch: boolean }) => Promise<boolean> | void;
 }) {
   const [parsed, setParsed] = useState<ParsedPlanOutline>(() => parsePlanOutline(markdown));
   const [items, setItems] = useState<EditablePlanItem[]>(() => parsed.items);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState('');
   const [addingOpen, setAddingOpen] = useState(false);
   const [newItemText, setNewItemText] = useState('');
   const [supplementNote, setSupplementNote] = useState('');
   const [useDeep, setUseDeep] = useState(defaultDeepResearch);
+  const [submitting, setSubmitting] = useState(false);
   const [submittedCount, setSubmittedCount] = useState<number | null>(null);
+  const cardRef = useRef<HTMLElement | null>(null);
   const addInputRef = useRef<HTMLInputElement | null>(null);
+  const rowBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   useEffect(() => {
     const next = parsePlanOutline(markdown);
     setParsed(next);
     setItems(next.items);
     setEditingId(null);
+    setEditDraft('');
     setAddingOpen(false);
     setNewItemText('');
     setSupplementNote('');
+    setSubmitting(false);
     setSubmittedCount(null);
   }, [sourceKey, markdown]);
 
@@ -220,33 +290,70 @@ export function FinGPTPlanOutlineCard({
     );
   }
 
-  if (items.length < 2) return null;
+  // Gate card visibility on parsed source outline so removing chapters down to 1
+  // never unmounts the card or discards the user's supplemental note.
+  if (parsed.items.length < 2) return null;
 
   const checkedItems = items.filter((it) => it.checked && it.text.trim().length > 0);
+
+  const startEdit = (it: EditablePlanItem) => {
+    setEditingId(it.id);
+    setEditDraft(it.text);
+  };
+
+  const commitEdit = (id: string) => {
+    const clean = editDraft.trim();
+    if (clean) {
+      setItems((prev) => prev.map((x) => (x.id === id ? { ...x, text: clean } : x)));
+    }
+    setEditingId(null);
+    setEditDraft('');
+    queueMicrotask(() => rowBtnRefs.current[id]?.focus());
+  };
+
+  const cancelEdit = (id: string) => {
+    setEditingId(null);
+    setEditDraft('');
+    queueMicrotask(() => rowBtnRefs.current[id]?.focus());
+  };
+
+  const closeAdd = () => {
+    setAddingOpen(false);
+    setNewItemText('');
+    queueMicrotask(() => {
+      cardRef.current?.querySelector<HTMLButtonElement>('[data-plan-outline-add-trigger="true"]')?.focus();
+    });
+  };
 
   const handleAdd = () => {
     const clean = newItemText.trim();
     if (!clean) {
-      setAddingOpen(false);
+      closeAdd();
       return;
     }
     setItems((prev) => [
       ...prev,
       { id: `plan-item-${Date.now()}-${prev.length + 1}`, text: clean, checked: true },
     ]);
-    setNewItemText('');
-    setAddingOpen(false);
+    closeAdd();
   };
 
-  const handleRun = () => {
-    if (!checkedItems.length || busy) return;
+  const handleRun = async () => {
+    if (!checkedItems.length || busy || submitting) return;
     const numbered = checkedItems.map((it, idx) => `${idx + 1}. ${it.text.trim()}`).join('\n');
     const extra = supplementNote.trim();
     const prompt = extra
       ? `请严格按以下确认后的研究提纲逐项展开完整研究：\n${numbered}\n\n补充要求与确认说明：\n${extra}`
       : `请严格按以下确认后的研究提纲逐项展开完整研究：\n${numbered}`;
-    setSubmittedCount(checkedItems.length);
-    onConfirmRun(prompt, { deepResearch: useDeep });
+    setSubmitting(true);
+    try {
+      const ok = await onConfirmRun(prompt, { deepResearch: useDeep });
+      if (ok !== false) {
+        setSubmittedCount(checkedItems.length);
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const notePlaceholder =
@@ -256,6 +363,7 @@ export function FinGPTPlanOutlineCard({
 
   return (
     <section
+      ref={cardRef}
       className="fg-plan-outline-card"
       aria-label="研究提纲确认"
       data-plan-outline-card="true"
@@ -301,30 +409,29 @@ export function FinGPTPlanOutlineCard({
                   aria-label="编辑研究提纲条目"
                   rows={2}
                   autoFocus
-                  value={item.text}
-                  onChange={(e) =>
-                    setItems((prev) =>
-                      prev.map((x) => (x.id === item.id ? { ...x, text: e.target.value } : x)),
-                    )
-                  }
-                  onBlur={() => setEditingId(null)}
+                  value={editDraft}
+                  onChange={(e) => setEditDraft(e.target.value)}
+                  onBlur={() => commitEdit(item.id)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                       e.preventDefault();
-                      setEditingId(null);
+                      commitEdit(item.id);
                     } else if (e.key === 'Escape') {
                       e.preventDefault();
-                      setEditingId(null);
+                      cancelEdit(item.id);
                     }
                   }}
                 />
               ) : (
                 <button
+                  ref={(el) => {
+                    rowBtnRefs.current[item.id] = el;
+                  }}
                   type="button"
                   className="fg-plan-outline-text"
                   data-plan-outline-edit={item.id}
                   title="点击修改该章节"
-                  onClick={() => setEditingId(item.id)}
+                  onClick={() => startEdit(item)}
                 >
                   {item.text}
                 </button>
@@ -349,6 +456,7 @@ export function FinGPTPlanOutlineCard({
             ref={addInputRef}
             type="text"
             className="fg-plan-outline-add-input"
+            aria-label="新增研究章节"
             placeholder="输入新增章节标题，按 Enter 确认…"
             value={newItemText}
             onChange={(e) => setNewItemText(e.target.value)}
@@ -358,22 +466,14 @@ export function FinGPTPlanOutlineCard({
                 handleAdd();
               } else if (e.key === 'Escape') {
                 e.preventDefault();
-                setAddingOpen(false);
-                setNewItemText('');
+                closeAdd();
               }
             }}
           />
           <Button size="sm" variant="ghost" onClick={handleAdd} disabled={!newItemText.trim()}>
             添加
           </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              setAddingOpen(false);
-              setNewItemText('');
-            }}
-          >
+          <Button size="sm" variant="ghost" onClick={closeAdd}>
             取消
           </Button>
         </div>
@@ -422,8 +522,10 @@ export function FinGPTPlanOutlineCard({
           variant="primary"
           className="fg-plan-outline-run"
           data-plan-outline-run="true"
-          disabled={busy || checkedItems.length === 0}
-          onClick={handleRun}
+          disabled={busy || submitting || checkedItems.length === 0}
+          onClick={() => {
+            void handleRun();
+          }}
         >
           <ShellIcon name="play" />
           <span>开始研究</span>

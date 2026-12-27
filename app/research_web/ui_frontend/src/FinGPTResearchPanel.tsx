@@ -4421,10 +4421,15 @@ export function FinGPTResearchPanel({
             );
           })() : (() => {
             const isFailedStep = (st: ResearchStep) => st.status === 'failed' || st.status === 'error';
-            const allRawSteps = isMultiTurnActivity
-              ? newestFirstTurns.flatMap((t) => t.steps)
+            const scopedTurns = isMultiTurnActivity
+              ? (selectedActivityTurn === 'all'
+                ? newestFirstTurns
+                : newestFirstTurns.filter((t) => String(t.turnId || t.id) === selectedActivityTurn))
+              : [];
+            const scopedRawSteps = isMultiTurnActivity
+              ? scopedTurns.flatMap((t) => t.steps)
               : steps;
-            const totalFailedCount = allRawSteps.filter(isFailedStep).length;
+            const totalFailedCount = scopedRawSteps.filter(isFailedStep).length;
             const openStepDetail = (step: ResearchStep, label: string) => {
               setActivityCopied(false);
               setSelectedActivityDetail({ step, label });
@@ -4506,6 +4511,14 @@ export function FinGPTResearchPanel({
                       onChange={(e) => {
                         const next = e.target.value;
                         setSelectedActivityTurn(next);
+                        const nextSteps = next === 'all'
+                          ? newestFirstTurns.flatMap((t) => t.steps)
+                          : newestFirstTurns
+                              .filter((t) => String(t.turnId || t.id) === next)
+                              .flatMap((t) => t.steps);
+                        if (!nextSteps.some(isFailedStep)) {
+                          setActivityOnlyFailed(false);
+                        }
                         if (next !== 'all') {
                           setCollapsedRounds((prev) => ({ ...prev, [next]: false }));
                         }

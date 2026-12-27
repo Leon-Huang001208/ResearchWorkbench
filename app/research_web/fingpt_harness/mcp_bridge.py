@@ -17,10 +17,12 @@ import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
@@ -28,6 +30,7 @@ from pydantic import ValidationError
 
 from core.observability import get_logger
 
+from ..datahub.contracts import foreign_equity
 from ..datahub.task_contracts import (
     TASKS,
     browse_business_domains,
@@ -1013,7 +1016,127 @@ _BUSINESS_VALUE_ERROR_HINTS: dict[str, str] = {
     "public_transcript_filter_unsupported": (
         "公开纪要源不支持 query / start_date / end_date / report_id 过滤，请仅传 asset 与 limit。"
     ),
+    "daily_history_requires_prior_session": (
+        "历史日线 end_date 不能为标的所在市场当地当日（A股按北京时间、港股按香港时间、美股按美东时间）；"
+        "请将 end_date 改为前一交易日/前一天，或改用 get_stock_quote 获取最新行情。"
+    ),
+    "future_provider_date": (
+        "end_date 晚于标的所在市场当前日期（美股按美东时区计算），请调小 end_date 后重试。"
+    ),
+    "unsupported_overseas_adjustment": (
+        "港股与美股历史 K 线仅支持 adjustment='none'（不复权），请改传 adjustment='none'。"
+    ),
+    "unsupported_cn_financial_dataset": (
+        "A 股财务接口不支持 dataset='balance_sheet' 或 'ratios'；"
+        "请改用 dataset='financial_highlights'（主要财务摘要，禁传 period/periods）、"
+        "'income_statement'（利润表）、'indicators'（多期财务指标）或单期 'cash_flow'/'profitability'。"
+    ),
+    "financial_period_required": (
+        "A 股 dataset='profitability' 或 'cash_flow' 必须传入单元素报告期列表，例如 periods=['2026-09-30']（不可传整数或多个报告期）。"
+    ),
+    "financial_period_limit": (
+        "periods 数量超出限制：A 股 income_statement 最多 8 期，港美股须为 1–20 的整数。"
+    ),
+    "stock_tool_parameter_mismatch": (
+        "存在互斥参数组合：financial_highlights 禁传 period/periods；"
+        "get_stock_kline 在 view='history' 日线模式下禁传 count；page 仅 financial_highlights 可传。"
+    ),
+    "invalid_index_identity": (
+        "指数代码不受支持或缺少交易所后缀：沪深指数须用 000xxx.SH / 93xxxx.SH / 399xxx.SZ / 899xxx.BJ，"
+        "全球指数用 SP500 / NASDAQ / HSI 等；980xxx 等国证指数请先调 search_assets 或改用中证行业指数/ETF。"
+    ),
+    "overseas_stock_daily_only": (
+        "港美股 K 线仅支持日频（daily），且不支持 aftime / issusp / afdate / count 字段。"
+    ),
+    "invalid_asset": (
+        "证券代码格式无效，请使用标准带后缀代码（如 600519.SH、00700.HK、NVDA.US），或先调用 search_assets 检索。"
+    ),
 }
+
+_CN_BARE_CODE_SUFFIX_RE = re.compile(r"^([0-9]{6})\.(?:SH|SZ|BJ)$", re.IGNORECASE)
+_CN_BARE_INDEX_SH_RE = re.compile(r"^(?:000[0-9]{3}|93[0-9]{4})$")
+_CN_BARE_INDEX_SZ_RE = re.compile(r"^399[0-9]{3}$")
+_CN_BARE_INDEX_BJ_RE = re.compile(r"^899[0-9]{3}$")
+
+
+def _normalize_harness_business_args(
+    tool_name: str,
+    cleaned: dict[str, Any],
+) -> list[str]:
+    """Safely normalize common cross-market LLM parameter slips on Harness MCP calls."""
+    applied: list[str] = []
+
+    if tool_name == "get_intel_feed":
+        raw_code = cleaned.get("code")
+        if isinstance(raw_code, str):
+            m = _CN_BARE_CODE_SUFFIX_RE.match(raw_code.strip())
+            if m:
+                cleaned["code"] = m.group(1)
+                applied.append("strip_intel_code_suffix")
+
+    elif tool_name == "get_index_kline":
+        raw_idx = cleaned.get("index")
+        if isinstance(raw_idx, str):
+            idx_clean = raw_idx.strip()
+            if _CN_BARE_INDEX_SH_RE.fullmatch(idx_clean):
+                cleaned["index"] = f"{idx_clean}.SH"
+                applied.append("append_index_sh_suffix")
+            elif _CN_BARE_INDEX_SZ_RE.fullmatch(idx_clean):
+                cleaned["index"] = f"{idx_clean}.SZ"
+                applied.append("append_index_sz_suffix")
+            elif _CN_BARE_INDEX_BJ_RE.fullmatch(idx_clean):
+                cleaned["index"] = f"{idx_clean}.BJ"
+                applied.append("append_index_bj_suffix")
+
+    elif tool_name == "get_stock_kline":
+        if cleaned.get("start_date") and cleaned.get("begin_date"):
+            cleaned.pop("begin_date", None)
+            applied.append("drop_redundant_begin_date")
+
+        target = str(cleaned.get("asset") or cleaned.get("windcode") or "").strip()
+        overseas = foreign_equity(target) if target else None
+        view = str(cleaned.get("view") or "history").strip()
+
+        if overseas and cleaned.get("adjustment") not in (None, "none"):
+            cleaned["adjustment"] = "none"
+            applied.append("overseas_adjustment_none")
+
+        has_wind_only = any(
+            cleaned.get(k) is not None for k in ("period", "aftime", "issusp", "afdate")
+        )
+        if view == "history" and not has_wind_only and "count" in cleaned:
+            cleaned.pop("count", None)
+            applied.append("drop_history_count")
+
+        raw_end = cleaned.get("end_date")
+        if view == "history" and isinstance(raw_end, str) and len(raw_end.strip()) == 10:
+            try:
+                end_dt = date.fromisoformat(raw_end.strip())
+            except ValueError:
+                end_dt = None
+            if end_dt is not None:
+                zone_name = "Asia/Shanghai"
+                if overseas:
+                    zone_name = "Asia/Hong_Kong" if overseas.endswith(".HK") else "America/New_York"
+                market_today = datetime.now(ZoneInfo(zone_name)).date()
+                if end_dt == market_today:
+                    prev_day = market_today - timedelta(days=1)
+                    raw_start = str(
+                        cleaned.get("start_date") or cleaned.get("begin_date") or ""
+                    ).strip()
+                    can_clamp = True
+                    if raw_start:
+                        try:
+                            can_clamp = date.fromisoformat(raw_start) <= prev_day
+                        except ValueError:
+                            can_clamp = False
+                    if can_clamp:
+                        cleaned["end_date"] = prev_day.isoformat()
+                        applied.append("clamp_market_today_end_date")
+
+    if applied:
+        log.info("fingpt_mcp_args_normalized", tool_name=tool_name, adjustments=applied)
+    return applied
 
 
 def _concise_tool_schema(tool_name: str) -> dict[str, Any]:
@@ -1212,6 +1335,7 @@ async def _execute_local_datahub_tool(
         cleaned["as_of"] = record.as_of
 
     call_id = f"mcp-{record.turn_id[:16]}-{uuid4().hex[:8]}"
+    _normalize_harness_business_args(tool_name, cleaned)
     _validate_business_tool_args(tool_name, cleaned, call_id=call_id)
 
     try:
@@ -1968,7 +2092,14 @@ def create_local_mcp_harness_router(
                         "financial tools (prefer direct tools over rwb_datahub_execute_tool), "
                         "8 PIT empirical tools, read-only Knowledge/Report library tools "
                         "(search_knowledge, read_knowledge_doc, search_report_library, read_report_artifact), "
-                        "and Research Skills (list_skills, get_skill_guide, read_skill_asset)."
+                        "and Research Skills (list_skills, get_skill_guide, read_skill_asset). "
+                        "Key DataHub argument rules: "
+                        "(1) get_stock_financials for CN stocks supports financial_highlights (no period/periods), "
+                        "income_statement (<=8 periods), indicators, and single-period cash_flow/profitability (periods=['YYYY-MM-DD']); "
+                        "balance_sheet/ratios are HK/US only. "
+                        "(2) get_stock_kline for HK/US stocks uses adjustment='none' and end_date strictly before market local today (US=America/New_York). "
+                        "(3) get_intel_feed.code takes a 6-digit stock code without suffix (e.g. '603986'). "
+                        "(4) get_index_kline supports 000xxx.SH / 93xxxx.SH / 399xxx.SZ / 899xxx.BJ or global IDs (SP500/HSI)."
                     ),
                 },
             )

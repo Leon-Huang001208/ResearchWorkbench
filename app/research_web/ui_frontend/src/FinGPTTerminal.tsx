@@ -4758,16 +4758,19 @@ export function FinGPTTerminal(p:FormProps) {
               markdown={m.text}
               defaultDeepResearch={deepResearch}
               busy={!enabled}
-              onConfirmRun={(outlinePrompt, opts)=>{
+              onConfirmRun={async (outlinePrompt, opts)=>{
                 if(opts.deepResearch !== deepResearch)toggleDeepResearch(opts.deepResearch);
                 setPlanMode(false);
-                void run(async()=>{
+                let ok=false;
+                await run(async()=>{
                   await t.send(outlinePrompt,{
                     deepResearch: opts.deepResearch,
                     planFirst: false,
                     asOf: p.researchAsOf || undefined,
                   });
+                  ok=true;
                 });
+                return ok;
               }}
             />
           );

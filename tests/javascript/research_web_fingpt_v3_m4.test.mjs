@@ -1811,12 +1811,16 @@ test('Plan outline card filters out tool/methodology noise, supports supplement 
     assert.ok(assistantMsg, 'Assistant message renders');
     assert.doesNotMatch(assistantMsg.textContent || '', /最终报告/, 'Bogus 最终报告 header must not appear in assistant reply');
 
-    // Fullscreen reader action lives cleanly inside `···` menu
+    // Fullscreen reader action lives cleanly inside `···` menu and opens .fg-report-reader
     const moreBtn = env.root.querySelector('.fg-actions button[aria-label="更多回答操作"]');
     assert.ok(moreBtn, 'More answer actions button exists');
     moreBtn.click();
     await flush(30);
-    assert.ok(env.root.querySelector('.fg-actions button[aria-label="全屏阅读"]'), 'Fullscreen reader is available inside more menu');
+    const fsBtn = env.root.querySelector('.fg-actions button[aria-label="全屏阅读"]');
+    assert.ok(fsBtn, 'Fullscreen reader is available inside more menu');
+    fsBtn.click();
+    await flush(30);
+    assert.ok(env.root.querySelector('.fg-report-reader'), 'Clicking 全屏阅读 opens report reader modal');
 
     // 2. Markdown ordered list preserves start="2" after interrupted paragraph `1.1 ...`
     const olists = Array.from(env.root.querySelectorAll('ol.rwb-md-olist'));
@@ -1829,7 +1833,25 @@ test('Plan outline card filters out tool/methodology noise, supports supplement 
     assert.equal(rows.length, 4, 'Must extract only the 4 real outline chapters, ignoring tools/methodology/questions');
     assert.doesNotMatch(card.textContent || '', /get_stock_kline|前复权|Excel 模型/, 'Technical noise must not pollute outline items');
 
-    // Supplement note placeholder acknowledges detected confirmation questions & submits together
+    // Inline edit: clearing text and blurring reverts to prior non-empty chapter title
+    const firstEditBtn = card.querySelector('[data-plan-outline-edit]');
+    const originalTitle = firstEditBtn.textContent;
+    firstEditBtn.click();
+    await flush(20);
+    const editor = card.querySelector('.fg-plan-outline-editor');
+    assert.ok(editor, 'Clicking chapter text opens inline textarea editor');
+    editor.value = '   ';
+    editor._valueTracker?.setValue?.(originalTitle);
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+    editor.dispatchEvent(new Event('focusout', { bubbles: true }));
+    await flush(20);
+    assert.equal(
+      card.querySelector('[data-plan-outline-edit]').textContent,
+      originalTitle,
+      'Blank commit must revert to prior non-empty text rather than leaving an invisible row',
+    );
+
+    // Supplement note placeholder acknowledges detected confirmation questions & survives removing rows down to 1
     const noteBox = card.querySelector('[data-plan-outline-note="true"]');
     assert.ok(noteBox, 'Supplement note textarea renders');
     assert.match(noteBox.getAttribute('placeholder') || '', /2 项待确认问题/);
@@ -1838,13 +1860,191 @@ test('Plan outline card filters out tool/methodology noise, supports supplement 
     noteBox.dispatchEvent(new Event('input', { bubbles: true }));
     await flush(20);
 
+    // Removing 3 of 4 chapters leaves 1 remaining item WITHOUT unmounting the card or losing supplementNote
+    for (let k = 0; k < 3; k += 1) {
+      const remBtns = card.querySelectorAll('.fg-plan-outline-remove');
+      remBtns[remBtns.length - 1].click();
+      await flush(15);
+    }
+    assert.ok(env.root.querySelector('[data-plan-outline-card="true"]'), 'Removing items down to 1 keeps card mounted');
+    assert.equal(card.querySelectorAll('[data-plan-outline-row]').length, 1, '1 chapter remains selectable');
+    assert.match(
+      card.querySelector('[data-plan-outline-note="true"]').value,
+      /需要 Excel 情景估值表/,
+      'Supplement note survives pruning chapters down to 1',
+    );
+
     card.querySelector('[data-plan-outline-run="true"]').click();
     await flush(40);
     assert.ok(sentPayload, 'Clicking 开始研究 sends combined outline + supplement note');
     assert.match(sentPayload.prompt, /1\. 事实层/);
-    assert.match(sentPayload.prompt, /4\. 结论与前瞻判断/);
     assert.match(sentPayload.prompt, /需要 Excel 情景估值表/);
     assert.ok(env.root.querySelector('[data-plan-outline-confirmed="true"]'), 'Post-submit collapses into calm 1-line receipt');
+  } finally {
+    env.restore();
+  }
+});
+
+test('Plan outline parser handles bold/deep/keyword-bearing headings, Chinese punctuation, mismatched fences & <ol start> bounds', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built');
+    return;
+  }
+  const env = createDomEnv();
+  try {
+    const shell = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?v3m4_plan_edge=${Date.now()}`);
+    const edgePlanMd = [
+      '**轻量核查**',
+      '0. 零起点有序列表',
+      '',
+      '9999999999999999999999. 超大数字不应生成科学计数法 start',
+      '',
+      '1. 研究提纲',
+      '',
+      '**1. 事实层：复盘区间涨跌幅**',
+      '### **2. 定价层：估值与盈利拆解**',
+      '##### 3. 风险提示与下行边界',
+      '4、资金与交易结构验证',
+      '```markdown',
+      '~~~',
+      '9. 代码块内假章节不应被抓出',
+      '```',
+      '',
+      '2. 待您确认的问题',
+      '1. 是否纳入港股同业对比？',
+    ].join('\n');
+
+    const rawSession = {
+      id: 's-v3m4-plan-edge',
+      session_id: 's-v3m4-plan-edge',
+      title: '边缘格式与未完成草稿测试',
+      session_family: 'external_harness',
+      harness_id: 'builtin-codex',
+      harness_name: 'Codex',
+      model: 'ds/flash-fast',
+      mode: 'agent',
+      status: 'completed',
+      fingpt_terminal: true,
+      input_files: [],
+      artifact_files: [],
+      workspace_files: [],
+      sources: [],
+      turns: [
+        {
+          id: 'turn-1',
+          turn_id: 'turn-1',
+          round_number: 1,
+          question: '/plan 边缘格式',
+          mode: 'agent',
+          status: 'completed',
+          answer: edgePlanMd,
+          sources: [],
+        },
+      ],
+      messages: [
+        {
+          id: 'u1',
+          role: 'user',
+          text: '/plan 边缘格式',
+          inline_tokens: [{ kind: 'plan', label: 'Plan' }],
+          turn_id: 'turn-1',
+        },
+        { id: 'a1', role: 'assistant', text: edgePlanMd, turn_id: 'turn-1' },
+      ],
+      plan: [],
+      steps: [],
+    };
+
+    const catalog = {
+      harnesses: {
+        allowed: true,
+        access_allowed: true,
+        items: [
+          {
+            id: 'builtin-codex',
+            name: 'Codex',
+            available: true,
+            status: 'ready',
+            model_entries: [{ id: 'ds/flash-fast', label: 'DeepSeek Flash', enabled: true }],
+          },
+        ],
+        preference: { effective_harness_id: 'builtin-codex', effective_model: 'ds/flash-fast' },
+      },
+      harnessSessions: [rawSession],
+      sessions: [],
+      tools: [],
+      capabilities: [],
+      modelProfiles: [],
+      models: [],
+      runtime: { connected: true, credential_configured: true },
+    };
+
+    const route = { page: 'fingpt', terminal: true, sessionId: 's-v3m4-plan-edge' };
+    const state = {
+      route,
+      detail: rawSession,
+      draft: '',
+      busy: false,
+      running: false,
+      researchMode: 'agent',
+      researchAsOf: '',
+      selectedHarnessId: 'builtin-codex',
+      selectedHarnessModel: 'ds/flash-fast',
+      selectedReasoningEffort: '',
+      toolIds: [],
+      methodIds: [],
+    };
+
+    const term = terminalModel({
+      api: {},
+      controller: { state, setDraft() {}, cancel: async () => {}, setModel() {} },
+      catalog,
+      safeLog() {},
+      answerFeedback: new Map(),
+      openReferences: () => {},
+    });
+    term.skills = async () => [];
+    term.methods = async () => [];
+
+    const wb = shell.createWorkbench(env.root);
+    const ws = fingptWorkspaceModel({ state, route, detail: rawSession, catalog, terminal: term });
+    wb.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route }),
+      rail: primaryRailModel({ route }),
+      page: '',
+      fingpt: ws,
+    });
+    await flush(60);
+
+    const card = env.root.querySelector('[data-plan-outline-card="true"]');
+    assert.ok(card, 'Plan outline card renders for bold/deep/Chinese-numbered markdown');
+    const rowTexts = Array.from(card.querySelectorAll('[data-plan-outline-edit]')).map((el) => el.textContent);
+    assert.deepEqual(
+      rowTexts,
+      [
+        '事实层：复盘区间涨跌幅',
+        '定价层：估值与盈利拆解',
+        '风险提示与下行边界',
+        '资金与交易结构验证',
+      ],
+      'All 4 bold/deep/keyword-bearing/Chinese-punctuated chapters extracted without fence leakage',
+    );
+    assert.match(
+      card.querySelector('[data-plan-outline-note="true"]').getAttribute('placeholder') || '',
+      /1 项待确认问题/,
+      'Numbered `2. 待您确认的问题` switches to questions section cleanly',
+    );
+
+    const olists = Array.from(env.root.querySelectorAll('ol.rwb-md-olist'));
+    assert.ok(olists.some((ol) => ol.getAttribute('start') === '0'), 'Zero-based list preserves start="0"');
+    assert.ok(
+      olists.every((ol) => !String(ol.getAttribute('start') || '').includes('e+')),
+      'Oversized integer must never emit scientific-notation start attribute',
+    );
   } finally {
     env.restore();
   }

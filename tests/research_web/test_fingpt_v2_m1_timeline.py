@@ -537,3 +537,95 @@ def test_brand_cleanup_system_contract_security_and_openapi(
                 assert str(
                     param.get("description") or ""
                 ).strip(), f"Missing OpenAPI description on {method.upper()} {path_str} param {param.get('name')}"
+
+
+def test_mcp_bridge_normalizes_cross_market_args_and_preserves_error_details() -> None:
+    import json
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from app.research_web.fingpt_harness.mcp_bridge import (
+        MCPToolError,
+        _normalize_harness_business_args,
+        _validate_business_tool_args,
+    )
+
+    # 1. get_intel_feed strips .SH/.SZ/.BJ suffix so 6-digit regex passes
+    intel_args = {"feed": "news", "code": "603986.SH", "query": "兆易创新", "limit": 12}
+    applied = _normalize_harness_business_args("get_intel_feed", intel_args)
+    assert "strip_intel_code_suffix" in applied
+    assert intel_args["code"] == "603986"
+    _validate_business_tool_args("get_intel_feed", intel_args)
+
+    # 2. get_stock_kline overseas normalizes adjustment=none, drops redundant begin_date/count,
+    #    and clamps end_date == market local today to yesterday
+    us_today = datetime.now(ZoneInfo("America/New_York")).date()
+    us_start = (us_today - timedelta(days=10)).isoformat()
+    us_args = {
+        "windcode": "MU.US",
+        "view": "history",
+        "frequency": "daily",
+        "adjustment": "qfq",
+        "start_date": us_start,
+        "begin_date": us_start,
+        "end_date": us_today.isoformat(),
+        "count": 80,
+    }
+    us_applied = _normalize_harness_business_args("get_stock_kline", us_args)
+    assert "overseas_adjustment_none" in us_applied
+    assert "drop_redundant_begin_date" in us_applied
+    assert "drop_history_count" in us_applied
+    assert "clamp_market_today_end_date" in us_applied
+    assert us_args["adjustment"] == "none"
+    assert "begin_date" not in us_args
+    assert "count" not in us_args
+    assert us_args["end_date"] == (us_today - timedelta(days=1)).isoformat()
+    _validate_business_tool_args("get_stock_kline", us_args)
+
+    # 3. get_index_kline appends .SH/.SZ/.BJ for bare supported CN indexes; unsupported 980017 returns actionable hint
+    idx_args = {
+        "index": "000300",
+        "start_date": "2026-06-01",
+        "end_date": "2026-06-05",
+        "frequency": "daily",
+    }
+    assert "append_index_sh_suffix" in _normalize_harness_business_args("get_index_kline", idx_args)
+    assert idx_args["index"] == "000300.SH"
+    _validate_business_tool_args("get_index_kline", idx_args)
+
+    with pytest.raises(MCPToolError) as exc_idx:
+        _validate_business_tool_args(
+            "get_index_kline",
+            {"index": "980017", "start_date": "2026-06-01", "end_date": "2026-06-05"},
+        )
+    assert "980xxx" in str(exc_idx.value)
+
+    # 4. get_stock_financials CN cash_flow with integer periods explains single-element list requirement
+    with pytest.raises(MCPToolError) as exc_fin:
+        _validate_business_tool_args(
+            "get_stock_financials",
+            {"windcode": "603986.SH", "dataset": "cash_flow", "period": "quarter", "periods": 7},
+        )
+    assert "单元素报告期列表" in str(exc_fin.value)
+
+    # 5. unwrap_mcp_error_message preserves real validation details instead of swallowing into generic 9-char label
+    raw_err = json.dumps(
+        {
+            "error": {
+                "code": "invalid_tool_arguments",
+                "message": str(exc_fin.value),
+            }
+        },
+        ensure_ascii=False,
+    )
+    unwrapped = unwrap_mcp_error_message(raw_err)
+    assert "单元素报告期列表" in unwrapped
+    assert unwrapped != "工具参数不完整或无效"
+
+    # Truncated CallToolResult repr also preserves detailed message
+    truncated_repr = (
+        "{'content': [{'type': 'text', 'text': "
+        '\'{"error": {"code": "invalid_tool_arguments", "message": "工具 get_stock_financials 参数校验失败：A 股 cash_flow 必须传单元素报告期列表"}}\'}], '
+        "'structured_"
+    )
+    assert "单元素报告期列表" in unwrap_mcp_error_message(truncated_repr)

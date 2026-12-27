@@ -805,6 +805,22 @@ def is_meta_or_error_source(src: dict[str, Any]) -> bool:
     )
 
 
+def _format_mcp_error_code_and_message(code: str, msg: str) -> str:
+    zh = _ERROR_CODE_ZH.get(code, "")
+    clean_msg = " ".join(str(msg or "").split()).strip()
+    if clean_msg and clean_msg.lower() not in {
+        "invalid_data_query",
+        "invalid_tool_arguments",
+        code,
+    }:
+        if not zh or zh in clean_msg or clean_msg.startswith("工具"):
+            return clean_msg[:220]
+        return f"{zh}：{clean_msg}"[:220]
+    if zh:
+        return zh
+    return code
+
+
 def unwrap_mcp_error_message(raw_text: Any) -> str:
     """Extract a clean, human-readable Chinese error reason from raw MCP CallToolResult envelopes or dicts."""
     text = str(raw_text or "").strip()
@@ -827,12 +843,9 @@ def unwrap_mcp_error_message(raw_text: Any) -> str:
                 err = obj["error"]
                 code = str(err.get("code") or "").strip().lower()
                 msg = str(err.get("message") or "").strip()
-                if code in _ERROR_CODE_ZH:
-                    return _ERROR_CODE_ZH[code]
-                if msg and msg not in {"invalid_data_query", "invalid_tool_arguments"}:
-                    return msg
-                if code:
-                    return code
+                formatted = _format_mcp_error_code_and_message(code, msg)
+                if formatted:
+                    return formatted
             if isinstance(obj.get("structuredContent"), dict):
                 found = _from_obj(obj["structuredContent"], depth + 1)
                 if found:
@@ -845,10 +858,9 @@ def unwrap_mcp_error_message(raw_text: Any) -> str:
                             return found
             code = str(obj.get("code") or "").strip().lower()
             msg = str(obj.get("message") or obj.get("detail") or "").strip()
-            if code in _ERROR_CODE_ZH:
-                return _ERROR_CODE_ZH[code]
-            if msg:
-                return msg
+            formatted = _format_mcp_error_code_and_message(code, msg)
+            if formatted:
+                return formatted
         return ""
 
     # 1. Try direct JSON or Python literal dict parsing
@@ -864,20 +876,17 @@ def unwrap_mcp_error_message(raw_text: Any) -> str:
     if parsed is not None:
         extracted = _from_obj(parsed)
         if extracted:
-            return extracted[:120]
+            return extracted[:220]
 
     # 2. Truncated MCP CallToolResult dict repr fallback via regex extraction
     if text.startswith(("{'content':", '{"content":')) or '"error":' in text:
         code_m = re.search(r'["\']code["\']\s*:\s*["\']([A-Za-z0-9_.-]+)["\']', text)
-        if code_m:
-            code_val = code_m.group(1).lower()
-            if code_val in _ERROR_CODE_ZH:
-                return _ERROR_CODE_ZH[code_val]
-        msg_m = re.search(r'["\']message["\']\s*:\s*["\']([^"\'\\]{2,140})', text)
-        if msg_m:
-            return msg_m.group(1).strip()[:120]
-        if code_m:
-            return code_m.group(1)
+        msg_m = re.search(r'["\']message["\']\s*:\s*["\']([^"\'\\]{2,220})', text)
+        code_val = code_m.group(1).lower() if code_m else ""
+        msg_val = msg_m.group(1).strip() if msg_m else ""
+        formatted = _format_mcp_error_code_and_message(code_val, msg_val)
+        if formatted:
+            return formatted
         return "工具调用失败"
 
     # 3. Direct code keyword lookup for plain strings

@@ -709,13 +709,6 @@
 .fg-desk-title { flex-wrap:nowrap; }
 .fg-terminal[data-home=false] .fg-compose { padding-top:var(--space-3); }
 .fg-source-body strong { font-size:var(--text-sm); font-weight:var(--weight-normal); line-height:1.5; }
-.fg-report { margin:var(--space-2-5) 0; min-width:0; }
-.fg-report > header { padding-block:var(--space-2); flex-wrap:nowrap; align-items:center; gap:var(--space-2); min-width:0; }
-.fg-report > header > .ui-icon { flex:none; }
-.fg-report > header strong { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.fg-report > header small,
-.fg-report > header .rwb-button { flex:none; white-space:nowrap; }
-.fg-report .fg-body table { font-size:var(--text-sm); }
 @media (max-width:74rem) {
   .fg-main .fg-controls { flex-wrap:wrap; }
   .fg-terminal[data-home=false] .fg-input { padding:var(--space-2); }
@@ -5750,15 +5743,15 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   width: var(--space-4);
   height: var(--space-4);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--line-strong, var(--line));
+  border: 1px solid var(--control-line);
   background: transparent;
-  color: var(--surface);
+  color: var(--on-action);
   transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
 }
 .fg-plan-outline-checkbox.is-checked .fg-plan-outline-box {
-  background: var(--text);
-  border-color: var(--text);
-  color: var(--surface);
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--on-action);
 }
 .fg-plan-outline-checkbox:focus-within .fg-plan-outline-box {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 55%, transparent);
@@ -5899,25 +5892,24 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   padding: 0 var(--space-3-5);
   border: 0;
   border-radius: var(--radius-md);
-  background: var(--text);
-  color: var(--surface);
+  background: var(--action);
+  color: var(--on-action);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
-  transition: opacity var(--duration-fast) var(--ease-standard);
+  transition: background-color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard);
 }
 #app .app-shell #main .fg-plan-outline-run.rwb-button:hover:not(:disabled),
 .fg-plan-outline-run.rwb-button:hover:not(:disabled) {
-  background: var(--text);
-  color: var(--surface);
-  opacity: 0.88;
+  background: var(--action-hover);
+  color: var(--on-action);
 }
 #app .app-shell #main .fg-plan-outline-run.rwb-button:disabled,
 .fg-plan-outline-run.rwb-button:disabled {
-  background: var(--text);
-  color: var(--surface);
+  background: var(--action);
+  color: var(--on-action);
   opacity: 0.38;
 }
 .fg-plan-outline-run.rwb-button .ui-icon {
