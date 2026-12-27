@@ -4487,22 +4487,16 @@ export function FinGPTTerminal(p:FormProps) {
     const split=!streaming && (!round || round.status==='completed') ? splitSources(text,report.sources,hasWorkspaceFiles) : {text,details:new Map<number,string>()};
     const display=split.text;
     const body=<Markdown text={display} sources={report.sources} sourceDetails={split.details} queryRows={t.queryRows} historyId={record?.sessionId || p.sessionId} sessionId={p.sessionId} workspaceFiles={allAuditFiles} m2={t.m2} onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} onOpenWorkspaceFile={m2Enabled ? openWorkspaceFileInPanel : undefined} open={n=>source(n,round?.id)}/>;
-    if(!(round?.mode?round.mode==='agent':agent))return body;
-    // Never prematurely wrap streaming mid-run text inside a `最终报告 · 撰写中` box when no real report heading/structure exists yet
-    if(streaming && m2Enabled && !/^#{1,3}\s+/m.test(text) && text.trim().length<260)return body;
-    const title=reportTitle(report);
-    const incomplete=round ? !['completed','running'].includes(round.status) :
-      !record && ['blocked','cancelled','failed','interrupted','incomplete'].includes(t.status);
-    const blocked=streaming || incomplete;
-    return <section className="fg-report">
-      <header className="fg-row"><ShellIcon name="document"/><strong data-tooltip={title}>{title}</strong>
-        <small>{incomplete?'未完成的草稿':blocked?'撰写中':'最终报告'}</small>
-        <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>setFull({report,roundId:round?.id})}><ShellIcon name="maximize"/>全屏</Button>
-        <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>download(new Blob([text],{type:'text/markdown;charset=utf-8'}),exportName(report)+'.md')}><ShellIcon name="download"/>Markdown</Button>
-        <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>openExport(report,round?.turnId)}>导出</Button>
-      </header>
-      {body}
-    </section>;
+    const isAgentTurn=round?.mode ? round.mode==='agent' : agent;
+    const incomplete=isAgentTurn && !streaming && (round ? !['completed','running'].includes(round.status) :
+      !record && ['blocked','cancelled','failed','interrupted','incomplete'].includes(t.status));
+    if(incomplete){
+      return <>
+        <p className="fg-draft-status" role="status">未完成的草稿</p>
+        {body}
+      </>;
+    }
+    return body;
   }
   const prevSteps = (seq:number,next:number) => t.steps.filter(x=>x.seq!==undefined && x.seq>seq && x.seq<next);
   const accessDenied=t.runError.startsWith('模型服务返回 HTTP 403');
@@ -4733,7 +4727,7 @@ export function FinGPTTerminal(p:FormProps) {
       >
         {answerBody(m.text,question,m.turn,m.streaming)}
         {showActions && <div className="fg-answer-footer" data-answer-footer="true">
-          <AnswerActions t={t} onExport={(r)=>openExport(r,turnMeta?.turnId || m.turn?.turnId)} onPromoteReport={(r)=>void promoteToReportStudio(r,turnMeta?.turnId || m.turn?.turnId)} promotingReport={promotingReport} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
+          <AnswerActions t={t} onExport={(r)=>openExport(r,turnMeta?.turnId || m.turn?.turnId)} onFullscreen={(r)=>setFull({report:r,roundId:m.turn?.id})} onPromoteReport={(r)=>void promoteToReportStudio(r,turnMeta?.turnId || m.turn?.turnId)} promotingReport={promotingReport} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
             busy={!enabled} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
             onExcerpt={m2Enabled && t.m2 && p.sessionId ? ()=>handleExcerptToNotes({text:m.text,sourceLabel:`回答 · ${question.slice(0,28)}`,sourceId:m.id}) : undefined}
             onCrossReview={canCrossReview ? ()=>{
@@ -5243,8 +5237,9 @@ function reportWithSources({question,markdown,sources}:ResearchExport){
   return [question,markdown,...citations].join('\n\n');
 }
 
-function AnswerActions({t,question,text,sources,sessionId,retry,onExcerpt,onCrossReview,onPromoteReport,promotingReport,run,busy,origin,onExport}:{
+function AnswerActions({t,question,text,sources,sessionId,retry,onExcerpt,onCrossReview,onPromoteReport,promotingReport,onFullscreen,run,busy,origin,onExport}:{
   onExport:(report:ResearchExport)=>void;
+  onFullscreen?:(report:ResearchExport)=>void;
   onPromoteReport?:(report:ResearchExport)=>void;
   promotingReport?:boolean;
   t:TerminalModel;question:string;text:string;sources:Source[];sessionId?:string;origin?:string;
@@ -5289,6 +5284,7 @@ function AnswerActions({t,question,text,sources,sessionId,retry,onExcerpt,onCros
     <Button size="sm" variant="ghost" aria-label="更多回答操作" data-tooltip="更多回答操作"
       aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}><ShellIcon name="more"/></Button>
     {expanded && <>
+      {onFullscreen && action('maximize','全屏阅读',()=>onFullscreen(report))}
       {onCrossReview && !busy && (
         <Button
           size="sm"

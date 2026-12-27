@@ -1655,3 +1655,197 @@ test('Research Space omits redundant heading row & composer image attachment ren
     env.restore();
   }
 });
+
+test('Plan outline card filters out tool/methodology noise, supports supplement note, omits redundant report header & preserves <ol start>', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built');
+    return;
+  }
+  const env = createDomEnv();
+  try {
+    const shell = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?v3m4_plan=${Date.now()}`);
+    const planMarkdown = [
+      '**轻量核查**',
+      '- 行情：603986.SH 较 6 月高点回撤 76.2%。',
+      '- 基本面：2026 前三季度营收 202.97 亿元。',
+      '',
+      '**研究提纲**',
+      '',
+      '1. **事实层：到底跌了多少、从哪一天开始**',
+      '',
+      '1.1 分别测算 6 月 1 日与 6 月 29 日高点至今的回撤幅度。',
+      '',
+      '2. **定价层：主要杀的是估值，还是盈利预期**',
+      '',
+      '2.1 拆解 EPS 与 PE 变化。',
+      '',
+      '3. **基本面层：高景气是否已经充分定价**',
+      '',
+      '4. **结论与前瞻判断**',
+      '',
+      '**数据来源与取数方案**',
+      '- 优先调用 DataHub：`get_stock_kline`、`get_stock_quote`、`get_stock_financials`',
+      '- 公开资料用于核验公司公告与行业同业',
+      '',
+      '**关键口径与约束**',
+      '- 主口径采用前复权、人民币价格',
+      '',
+      '**待您确认的问题**',
+      '1. 最终是否需要情景估值表或 Excel 模型？',
+      '2. 数据截止日是否按 2026-12-25？',
+    ].join('\n');
+
+    let sentPayload = null;
+    const rawSession = {
+      id: 's-v3m4-plan',
+      session_id: 's-v3m4-plan',
+      title: '分析为什么 兆易创新 (603986.SH) 杀得这么狠',
+      session_family: 'external_harness',
+      harness_id: 'builtin-codex',
+      harness_name: 'Codex',
+      model: 'ds/flash-fast',
+      mode: 'agent',
+      status: 'completed',
+      fingpt_terminal: true,
+      input_files: [],
+      artifact_files: [],
+      workspace_files: [],
+      sources: [],
+      turns: [
+        {
+          id: 'turn-1',
+          turn_id: 'turn-1',
+          round_number: 1,
+          question: '分析为什么 兆易创新 (603986.SH) 杀得这么狠',
+          mode: 'agent',
+          status: 'completed',
+          answer: planMarkdown,
+          sources: [],
+        },
+      ],
+      messages: [
+        {
+          id: 'u1',
+          role: 'user',
+          text: '/plan 分析为什么 兆易创新 (603986.SH) 杀得这么狠',
+          inline_tokens: [{ kind: 'plan', label: 'Plan' }],
+          turn_id: 'turn-1',
+        },
+        { id: 'a1', role: 'assistant', text: planMarkdown, turn_id: 'turn-1' },
+      ],
+      plan: [],
+      steps: [],
+    };
+
+    const catalog = {
+      harnesses: {
+        allowed: true,
+        access_allowed: true,
+        items: [
+          {
+            id: 'builtin-codex',
+            name: 'Codex',
+            available: true,
+            status: 'ready',
+            model_entries: [{ id: 'ds/flash-fast', label: 'DeepSeek Flash', enabled: true }],
+          },
+        ],
+        preference: { effective_harness_id: 'builtin-codex', effective_model: 'ds/flash-fast' },
+      },
+      harnessSessions: [rawSession],
+      sessions: [],
+      tools: [],
+      capabilities: [],
+      modelProfiles: [],
+      models: [],
+      runtime: { connected: true, credential_configured: true },
+    };
+
+    const route = { page: 'fingpt', terminal: true, sessionId: 's-v3m4-plan' };
+    const state = {
+      route,
+      detail: rawSession,
+      draft: '',
+      busy: false,
+      running: false,
+      researchMode: 'agent',
+      researchAsOf: '',
+      selectedHarnessId: 'builtin-codex',
+      selectedHarnessModel: 'ds/flash-fast',
+      selectedReasoningEffort: '',
+      toolIds: [],
+      methodIds: [],
+    };
+
+    const term = terminalModel({
+      api: {},
+      controller: { state, setDraft() {}, cancel: async () => {}, setModel() {} },
+      catalog,
+      safeLog() {},
+      answerFeedback: new Map(),
+      openReferences: () => {},
+    });
+    term.send = async (prompt, opts) => {
+      sentPayload = { prompt, opts };
+    };
+    term.skills = async () => [];
+    term.methods = async () => [];
+
+    const wb = shell.createWorkbench(env.root);
+    const ws = fingptWorkspaceModel({ state, route, detail: rawSession, catalog, terminal: term });
+    wb.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route }),
+      rail: primaryRailModel({ route }),
+      page: '',
+      fingpt: ws,
+    });
+    await flush(60);
+
+    // 1. Redundant `.fg-report > header` ("最终报告 | 全屏 | Markdown | 导出") must NOT render
+    assert.equal(env.root.querySelector('.fg-report'), null, 'Redundant legacy .fg-report wrapper header must be removed');
+    const assistantMsg = env.root.querySelector('.fg-assistant');
+    assert.ok(assistantMsg, 'Assistant message renders');
+    assert.doesNotMatch(assistantMsg.textContent || '', /最终报告/, 'Bogus 最终报告 header must not appear in assistant reply');
+
+    // Fullscreen reader action lives cleanly inside `···` menu
+    const moreBtn = env.root.querySelector('.fg-actions button[aria-label="更多回答操作"]');
+    assert.ok(moreBtn, 'More answer actions button exists');
+    moreBtn.click();
+    await flush(30);
+    assert.ok(env.root.querySelector('.fg-actions button[aria-label="全屏阅读"]'), 'Fullscreen reader is available inside more menu');
+
+    // 2. Markdown ordered list preserves start="2" after interrupted paragraph `1.1 ...`
+    const olists = Array.from(env.root.querySelectorAll('ol.rwb-md-olist'));
+    assert.ok(olists.some((ol) => ol.getAttribute('start') === '2'), 'Interrupted ordered list must preserve start="2"');
+
+    // 3. Plan outline card extracts ONLY the 4 true chapters (zero DataHub tools / methodology / confirmation questions)
+    const card = env.root.querySelector('[data-plan-outline-card="true"]');
+    assert.ok(card, 'Plan outline card renders for /plan turn');
+    const rows = Array.from(card.querySelectorAll('[data-plan-outline-row]'));
+    assert.equal(rows.length, 4, 'Must extract only the 4 real outline chapters, ignoring tools/methodology/questions');
+    assert.doesNotMatch(card.textContent || '', /get_stock_kline|前复权|Excel 模型/, 'Technical noise must not pollute outline items');
+
+    // Supplement note placeholder acknowledges detected confirmation questions & submits together
+    const noteBox = card.querySelector('[data-plan-outline-note="true"]');
+    assert.ok(noteBox, 'Supplement note textarea renders');
+    assert.match(noteBox.getAttribute('placeholder') || '', /2 项待确认问题/);
+    noteBox.value = '需要 Excel 情景估值表；截止日按 2026-12-25。';
+    noteBox._valueTracker?.setValue?.('');
+    noteBox.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush(20);
+
+    card.querySelector('[data-plan-outline-run="true"]').click();
+    await flush(40);
+    assert.ok(sentPayload, 'Clicking 开始研究 sends combined outline + supplement note');
+    assert.match(sentPayload.prompt, /1\. 事实层/);
+    assert.match(sentPayload.prompt, /4\. 结论与前瞻判断/);
+    assert.match(sentPayload.prompt, /需要 Excel 情景估值表/);
+    assert.ok(env.root.querySelector('[data-plan-outline-confirmed="true"]'), 'Post-submit collapses into calm 1-line receipt');
+  } finally {
+    env.restore();
+  }
+});
