@@ -1922,29 +1922,12 @@ async def test_confirmed_outline_12_chapters_and_lead_synthesis_workspace_sync(
     tmp_path: Path,
 ) -> None:
     """11-12 research chapters never hit 10-subagent cap, and Stage 2 synthesis syncs workspace_files."""
-    from fastapi import FastAPI
-
-    from app.research_web.fingpt_harness.adapters.base import AdapterEvent, HarnessAdapter
     from app.research_web.fingpt_harness.mcp_bridge import create_local_mcp_harness_router
-    from app.research_web.fingpt_harness.orchestrator import FinGPTHarnessOrchestrator
-    from app.research_web.fingpt_harness.routes import create_router
-    from app.research_web.store import Store
-
-    class _FakeRegistry:
-        def resolve(self, harness_id: str) -> dict[str, Any]:
-            return {
-                "id": harness_id or "builtin-codex",
-                "name": "Codex",
-                "protocol": "codex_cli",
-                "command": "codex",
-                "models": ["gpt-5.4"],
-            }
-
-        def list_harnesses(self) -> list[dict[str, Any]]:
-            return [self.resolve("builtin-codex")]
 
     class _TwelveChapterAdapter(HarnessAdapter):
-        async def stream_turn(self, ctx):
+        adapter_type = "codex"
+
+        async def stream_turn(self, ctx: AdapterContext):
             if "-synthesis" in ctx.turn_id:
                 final_artifact = ctx.workspace_dir / "artifacts" / "final_report.md"
                 final_artifact.parent.mkdir(parents=True, exist_ok=True)

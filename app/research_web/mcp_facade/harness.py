@@ -16,6 +16,7 @@ import secrets
 import sqlite3
 import time
 import uuid
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -46,6 +47,7 @@ from .pit_routes import PIT_TOOLS, validate_arguments
 from .tools import CONDITIONAL_DEFAULT_FIELDS, SKILL_GUIDE_DESCRIPTION, SKILL_LIST_DESCRIPTION
 
 log = get_logger(__name__)
+_CURRENT_RSI_SERVICE: ContextVar[Any] = ContextVar("_CURRENT_RSI_SERVICE", default=None)
 
 HARNESS_CLIENT_ID = "rwb-harness-pat"
 HARNESS_PATH = "/mcp/harness"
@@ -1108,6 +1110,7 @@ class HarnessMCP:
         cleaned, adjustments = prepare_business_tool_arguments(tool_name, cleaned)
         rsi = (
             rsi_service
+            or _CURRENT_RSI_SERVICE.get()
             or getattr(self.datahub, "datahub_rsi", None)
             or getattr(self, "datahub_rsi", None)
         )
@@ -1614,20 +1617,24 @@ class HarnessMCP:
 
         responses = []
         protected_indexes = []
-        for item in parsed[:32] if batch else [parsed]:
-            out = await self._dispatch_one(record, item, rsi_service=rsi_service)
-            if out is None:
-                continue
-            if (
-                out.get("result", {}).get("isError") is False
-                and item["method"] == "tools/call"
-                and (
-                    item["params"]["name"] in PROJECT_ACTIONS
-                    or item["params"]["name"] in _PROTECTED_READ_TOOLS
-                )
-            ):
-                protected_indexes.append(len(responses))
-            responses.append(out)
+        rsi_tok = _CURRENT_RSI_SERVICE.set(rsi_service)
+        try:
+            for item in parsed[:32] if batch else [parsed]:
+                out = await self._dispatch_one(record, item)
+                if out is None:
+                    continue
+                if (
+                    out.get("result", {}).get("isError") is False
+                    and item["method"] == "tools/call"
+                    and (
+                        item["params"]["name"] in PROJECT_ACTIONS
+                        or item["params"]["name"] in _PROTECTED_READ_TOOLS
+                    )
+                ):
+                    protected_indexes.append(len(responses))
+                responses.append(out)
+        finally:
+            _CURRENT_RSI_SERVICE.reset(rsi_tok)
         if not responses:
             return Response(status_code=202)
 
