@@ -50,8 +50,8 @@ MAX_SAMPLE_ARG_KEYS = 12
 MAX_SAMPLE_ARG_VALUE_LEN = 120
 
 _SECRET_KV_RE = re.compile(
-    r"(?i)\b(api[_-]?key|apikey|access[_-]?key|secret[_-]?key|client[_-]?secret|"
-    r"token|secret|password|passwd|cookie|authorization|private[_-]?key)\s*[:=]\s*\S+"
+    r"""(?i)\b(api[_-]?key|apikey|access[_-]?key|secret[_-]?key|client[_-]?secret|"""
+    r"""token|secret|password|passwd|cookie|authorization|private[_-]?key)["']?\s*[:=]\s*["']?[^\s,"'}\]\\]+"""
 )
 _SECRET_TOKEN_RE = re.compile(
     r"(?i)(?:bearer\s+[A-Za-z0-9._\-+/=]{8,}|"
@@ -88,11 +88,26 @@ def redact_text(text: str, *, max_len: int | None = None) -> str:
     return cleaned
 
 
-def _sanitize_value(value: Any, *, max_val_len: int) -> Any:
+def _sanitize_value(value: Any, *, max_val_len: int, depth: int = 0) -> Any:
     if value is None or isinstance(value, (bool, int, float)):
         return value
     if isinstance(value, str):
         return redact_text(value, max_len=max_val_len)
+    if isinstance(value, dict):
+        if depth >= 3:
+            return "[REDACTED]" if contains_secret(str(value)) else "[nested]"
+        nested: dict[str, Any] = {}
+        for k, v in value.items():
+            if len(nested) >= MAX_SAMPLE_ARG_KEYS:
+                break
+            k_str = str(k).strip()[:64]
+            if not k_str:
+                continue
+            if _SECRET_KEY_NAME_RE.search(k_str):
+                nested[k_str] = "[REDACTED]"
+            else:
+                nested[k_str] = _sanitize_value(v, max_val_len=max_val_len, depth=depth + 1)
+        return nested
     if isinstance(value, (list, tuple)):
         items: list[Any] = []
         budget = max_val_len
@@ -103,6 +118,11 @@ def _sanitize_value(value: Any, *, max_val_len: int) -> Any:
             elif isinstance(raw_item, str):
                 item = redact_text(raw_item, max_len=min(max_val_len, max(16, budget)))
                 cost = len(item) + 4
+            elif isinstance(raw_item, (dict, list, tuple)):
+                item = _sanitize_value(
+                    raw_item, max_val_len=min(max_val_len, max(16, budget)), depth=depth + 1
+                )
+                cost = len(str(item)) + 4
             else:
                 item = redact_text(str(raw_item), max_len=min(max_val_len, max(16, budget)))
                 cost = len(item) + 4

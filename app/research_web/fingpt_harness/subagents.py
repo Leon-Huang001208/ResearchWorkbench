@@ -296,6 +296,7 @@ class TurnSubagentSession:
         explicit_skills_block: str,
         dispatch_mode: str = "dynamic_subagents",
         max_concurrency: int = MAX_CONCURRENT_SUBAGENTS,
+        max_subagents: int = MAX_SUBAGENTS_PER_TURN,
     ) -> None:
         self.orch = orchestrator
         self.sid = sid
@@ -308,6 +309,7 @@ class TurnSubagentSession:
         self.explicit_skills_block = explicit_skills_block
         self.dispatch_mode = dispatch_mode
         self.max_concurrency = max(1, min(MAX_CONCURRENT_SUBAGENTS, int(max_concurrency)))
+        self.max_subagents = max(MAX_SUBAGENTS_PER_TURN, int(max_subagents))
         self._sem = asyncio.Semaphore(self.max_concurrency)
         self._handles: dict[str, _SubagentHandle] = {}
         self._order: list[str] = []
@@ -437,9 +439,9 @@ class TurnSubagentSession:
         async with self._lock:
             if self._is_cancelled():
                 raise HarnessRuntimeError("父轮次已停止，无法派生新子智能体", "turn_cancelled", 409)
-            if len(self._handles) >= MAX_SUBAGENTS_PER_TURN:
+            if len(self._handles) >= self.max_subagents:
                 raise HarnessRuntimeError(
-                    f"单轮最多派生 {MAX_SUBAGENTS_PER_TURN} 个子智能体，请先汇总现有分支结果",
+                    f"单轮最多派生 {self.max_subagents} 个子智能体，请先汇总现有分支结果",
                     "subagent_limit_exceeded",
                     429,
                 )
@@ -1158,6 +1160,7 @@ async def run_confirmed_outline_turn(
         explicit_skills_block=explicit_skills_block,
         dispatch_mode="outline_parallel",
         max_concurrency=max_concurrency,
+        max_subagents=max(MAX_SUBAGENTS_PER_TURN, len(research_chapters) + 4),
     )
     orch._register_turn_subagents(turn_id, sub_session)
 
@@ -1308,14 +1311,31 @@ async def run_confirmed_outline_turn(
         synth_final: str | None = None
         emitted_synth = False
 
+        def _sync_lead_workspace_files(ledger: dict[str, Any]) -> bool:
+            """Detect newly created Lead Synthesis workspace artifacts and publish events."""
+            current_files = sub_session.ws.list_files()
+            added_any = False
+            for item in current_files:
+                rel = str(item.get("path") or "")
+                if not rel or rel in sub_session._known_files:
+                    continue
+                sub_session._known_files.add(rel)
+                added_any = True
+                sub_session.orch._publish(sid, "workspace_file", copy.deepcopy(item))
+            if added_any or ledger.get("workspace_files") != current_files:
+                ledger["workspace_files"] = current_files
+                return True
+            return False
+
+        last_delta_save_mono = 0.0
+
         async def _drain_synthesis(cur_adapter: HarnessAdapter) -> None:
-            nonlocal lead_usage, synth_final, emitted_synth
+            nonlocal lead_usage, synth_final, emitted_synth, last_delta_save_mono
             async for ev in cur_adapter.stream_turn(synth_ctx):
                 if sub_session._is_cancelled():
                     break
                 kind = ev.kind
                 data = ev.data or {}
-                ledger = orch.ledgers.load(sid, session_root)
 
                 if kind == "answer_delta":
                     chunk = str(data.get("text") or "")
@@ -1323,13 +1343,20 @@ async def run_confirmed_outline_turn(
                         emitted_synth = True
                         synth_chunks.append(chunk)
                         orch._publish(sid, "delta", {"turn_id": turn_id, "text": chunk})
-                        for msg in reversed(ledger.get("messages", [])):
-                            if msg.get("role") == "assistant" and msg.get("turn_id") == turn_id:
-                                msg["text"] = "".join(synth_chunks)
-                                break
-                        orch.ledgers.save(sid, session_root, ledger)
+                        now_mono = time.monotonic()
+                        if now_mono - last_delta_save_mono >= 0.3:
+                            last_delta_save_mono = now_mono
+                            ledger = orch.ledgers.load(sid, session_root)
+                            for msg in reversed(ledger.get("messages", [])):
+                                if msg.get("role") == "assistant" and msg.get("turn_id") == turn_id:
+                                    msg["text"] = "".join(synth_chunks)
+                                    break
+                            orch.ledgers.save(sid, session_root, ledger)
+                    continue
 
-                elif kind in {"answer_final", "final_answer"}:
+                ledger = orch.ledgers.load(sid, session_root)
+
+                if kind in {"answer_final", "final_answer"}:
                     txt = str(data.get("text") or "").strip()
                     if txt:
                         emitted_synth = True
@@ -1424,6 +1451,8 @@ async def run_confirmed_outline_turn(
                         tool_name=inner_tool,
                         inner_tool_name=inner_tool,
                     )
+                    if not is_datahub_tool(inner_tool):
+                        _sync_lead_workspace_files(ledger)
                     orch.ledgers.save(sid, session_root, ledger)
                     orch._publish(sid, "tool_call", copy.deepcopy(step))
                     orch._publish(sid, "timeline", copy.deepcopy(tl))
@@ -1486,6 +1515,8 @@ async def run_confirmed_outline_turn(
                         inner_tool_name=inner_tool,
                         duration_ms=data.get("duration_ms"),
                     )
+                    if not is_datahub_tool(inner_tool):
+                        _sync_lead_workspace_files(ledger)
                     orch.ledgers.save(sid, session_root, ledger)
                     orch._publish(sid, "tool_call", copy.deepcopy(step))
                     orch._publish(sid, "timeline", copy.deepcopy(tl))
@@ -1567,6 +1598,7 @@ async def run_confirmed_outline_turn(
             duration_ms=total_elapsed_ms,
         )
         ledger["last_executed_harness_id"] = lead_spec["id"]
+        _sync_lead_workspace_files(ledger)
         orch.ledgers.save(sid, session_root, ledger)
         row = orch.store.session(sid)
         row["status"] = "completed"

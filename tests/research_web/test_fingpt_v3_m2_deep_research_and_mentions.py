@@ -1915,3 +1915,114 @@ async def test_mcp_http_catalog_never_413_and_passes_as_of_to_normalizer(
         assert risk_err["code"] == "invalid_tool_arguments"
         assert "该接口仅支持沪深 A 股，不支持港美股" in risk_err["message"]
         assert "NVDA.US" not in risk_err["message"]
+
+
+@pytest.mark.asyncio
+async def test_confirmed_outline_12_chapters_and_lead_synthesis_workspace_sync(
+    tmp_path: Path,
+) -> None:
+    """11-12 research chapters never hit 10-subagent cap, and Stage 2 synthesis syncs workspace_files."""
+    from fastapi import FastAPI
+
+    from app.research_web.fingpt_harness.adapters.base import AdapterEvent, HarnessAdapter
+    from app.research_web.fingpt_harness.mcp_bridge import create_local_mcp_harness_router
+    from app.research_web.fingpt_harness.orchestrator import FinGPTHarnessOrchestrator
+    from app.research_web.fingpt_harness.routes import create_router
+    from app.research_web.store import Store
+
+    class _FakeRegistry:
+        def resolve(self, harness_id: str) -> dict[str, Any]:
+            return {
+                "id": harness_id or "builtin-codex",
+                "name": "Codex",
+                "protocol": "codex_cli",
+                "command": "codex",
+                "models": ["gpt-5.4"],
+            }
+
+        def list_harnesses(self) -> list[dict[str, Any]]:
+            return [self.resolve("builtin-codex")]
+
+    class _TwelveChapterAdapter(HarnessAdapter):
+        async def stream_turn(self, ctx):
+            if "-synthesis" in ctx.turn_id:
+                final_artifact = ctx.workspace_dir / "artifacts" / "final_report.md"
+                final_artifact.parent.mkdir(parents=True, exist_ok=True)
+                final_artifact.write_text("# 最终 12 章深研汇总报告\n", encoding="utf-8")
+                yield AdapterEvent(
+                    kind="tool_call",
+                    data={
+                        "call_id": "synth_write_1",
+                        "tool_name": "write_file",
+                        "arguments": {"path": "artifacts/final_report.md"},
+                    },
+                )
+                yield AdapterEvent(
+                    kind="tool_result",
+                    data={
+                        "call_id": "synth_write_1",
+                        "tool_name": "write_file",
+                        "arguments": {"path": "artifacts/final_report.md"},
+                        "status": "completed",
+                        "result": "ok",
+                    },
+                )
+                yield AdapterEvent(
+                    kind="answer_delta",
+                    data={"text": "# 12 章汇总完成"},
+                )
+                yield AdapterEvent(
+                    kind="answer_final",
+                    data={"text": "# 12 章汇总完成"},
+                )
+            else:
+                yield AdapterEvent(
+                    kind="answer_final",
+                    data={"text": f"分章结论（{ctx.turn_id}）"},
+                )
+
+    store = Store(tmp_path / "store_12ch")
+    orch = FinGPTHarnessOrchestrator(
+        store,
+        harness_registry=_FakeRegistry(),
+        adapter_factory=lambda _spec: _TwelveChapterAdapter(),
+    )
+    app = FastAPI()
+    app.state.research = SimpleNamespace(
+        store=store,
+        fingpt_harness=orch,
+        service_only=False,
+        datahub=None,
+    )
+    app.include_router(create_router(orchestrator_resolver=lambda _req: orch))
+    app.include_router(create_local_mcp_harness_router())
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        r_create = await client.post(
+            "/api/research/fingpt-harness/sessions",
+            json={"harness_id": "builtin-codex", "model": "gpt-5.4", "deep_research": True},
+        )
+        assert r_create.status_code == 201
+        sid = r_create.json()["id"]
+
+        # 12 non-synthesis chapters must all succeed without raising subagent_limit_exceeded (429)
+        chapters = [f"专题维度 {i}：定量核验" for i in range(1, 13)]
+        r_turn = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/turns",
+            json={
+                "prompt": "按 12 项研究提纲并行研究",
+                "deep_research": True,
+                "confirmed_outline": {"chapters": chapters},
+            },
+        )
+        assert r_turn.status_code == 202, r_turn.text
+        detail = await _wait_for_idle(orch, sid)
+        turn_rec = detail["turns"][-1]
+        assert turn_rec["status"] == "completed"
+        cm = turn_rec["collaboration_meta"]
+        assert len(cm["branches"]) == 12
+        assert all(b["status"] == "completed" for b in cm["branches"])
+        # Stage 2 Lead Synthesis artifact must be persisted in workspace_files
+        ws_paths = {f.get("path") for f in detail.get("workspace_files") or []}
+        assert "artifacts/final_report.md" in ws_paths

@@ -2020,7 +2020,9 @@ def create_local_mcp_harness_router(
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": {"name": "research-workbench-harness", "version": "1.0.0"},
-                    "instructions": build_mcp_instructions(include_subagents=True),
+                    "instructions": build_mcp_instructions(
+                        include_subagents=record.allow_subagents
+                    ),
                 },
             )
 

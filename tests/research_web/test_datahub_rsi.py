@@ -647,3 +647,38 @@ class TestDataHubRSIServiceLifecycle:
                         if kw.arg in reserved:
                             violations.append(f"{py_file.name}:{node.lineno}:{kw.arg}")
         assert violations == []
+
+    def test_nested_dict_and_quoted_json_secrets_are_redacted(self) -> None:
+        import json
+
+        from app.research_web.datahub.rsi.models import contains_secret, redact_text
+
+        svc = DataHubRSIService(None)
+        ev = svc.record_invocation(
+            tool_name="get_stock_quote",
+            outcome="contract_violation",
+            error_code="invalid_tool_arguments",
+            sample_args={
+                "headers": {
+                    "api_key": "live_secret_123",
+                    "password": "hunter2",
+                    "nested_note": '{"token": "quoted_tok_999"}',
+                },
+                "items": [{"client_secret": "cs_xyz_999"}, "safe_val"],
+                "raw_json": "{'api_key': 'single_quoted_777', 'passwd': 'abc'}",
+            },
+        )
+        assert ev is not None
+        serialized = json.dumps(ev.to_dict(), ensure_ascii=False)
+        for leak in (
+            "live_secret_123",
+            "hunter2",
+            "quoted_tok_999",
+            "cs_xyz_999",
+            "single_quoted_777",
+        ):
+            assert leak not in serialized
+        assert ev.sample_args["headers"]["api_key"] == "[REDACTED]"
+        assert ev.sample_args["headers"]["password"] == "[REDACTED]"
+        assert contains_secret('{"api_key": "abc123"}') is True
+        assert "abc123" not in redact_text('{"api_key": "abc123"}')

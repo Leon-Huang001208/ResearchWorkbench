@@ -705,3 +705,113 @@ test('RSI Governance UI mounted bundle: empty state, KPIs, friction leaderboard,
     }
   }
 });
+
+test('RsiEvolutionPanel: handles backend auto_activated array, single mount fetch & network rejection', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built in clean-checkout pre-build lane');
+    return;
+  }
+
+  const REACT_ELEMENT_TYPE = Symbol.for('react.transitional.element');
+  const h = (type, props, ...children) => {
+    const normalizedProps = props ? { ...props } : {};
+    if (children.length === 1) normalizedProps.children = children[0];
+    else if (children.length > 1) normalizedProps.children = children;
+    return { $$typeof: REACT_ELEMENT_TYPE, type, key: normalizedProps.key ?? null, props: normalizedProps };
+  };
+
+  const { documentObj, windowObj } = createDomShim();
+  const keys = [
+    'window', 'document', 'Node', 'Element', 'HTMLElement', 'HTMLDialogElement',
+    'HTMLInputElement', 'HTMLSelectElement', 'HTMLButtonElement', 'HTMLIFrameElement',
+    'Text', 'Comment', 'Event', 'MouseEvent', 'requestAnimationFrame', 'cancelAnimationFrame',
+  ];
+  const prev = new Map(keys.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+  for (const k of keys) {
+    Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: windowObj[k] });
+  }
+  const flush = async () => {
+    for (let i = 0; i < 4; i += 1) await new Promise((r) => setTimeout(r, 0));
+  };
+
+  let handle = null;
+  let fetchProposalsCount = 0;
+  let rejectNextEval = false;
+  const mockFetcher = async (url, init = {}) => {
+    const u = String(url);
+    const method = (init.method || 'GET').toUpperCase();
+    if (method === 'GET' && u.includes('/api/research/datahub/rsi/status')) {
+      return { ok: true, status: 200, json: async () => sampleRsiStatus() };
+    }
+    if (method === 'GET' && u.includes('/api/research/datahub/rsi/proposals')) {
+      fetchProposalsCount += 1;
+      return { ok: true, status: 200, json: async () => ({ items: sampleRsiProposals(), count: 4 }) };
+    }
+    if (method === 'POST' && u.includes('/api/research/datahub/rsi/evaluate')) {
+      if (rejectNextEval) {
+        throw new Error('network_offline_test');
+      }
+      // Exact backend response shape from rsi/service.py::evaluate_cycle
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          created: [{ proposal_id: 'prop-new-1' }],
+          updated: [],
+          auto_activated: [{ proposal_id: 'prop-new-1' }, { proposal_id: 'prop-new-2' }],
+          pending_review: [],
+          skipped: [],
+          proposals: sampleRsiProposals(),
+        }),
+      };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  try {
+    const shell = await import(pathToFileURL(SHELL_DIST_ENTRY).href);
+    const container = documentObj.createElement('div');
+    documentObj.body.appendChild(container);
+    handle = shell.mountResearchShell(container, { marker: 'datahub-rsi-ui-autofetch-test' });
+    await flush();
+
+    handle.render({
+      children: h(shell.DataHubCenterWorkspace, {
+        initialModule: 'overview',
+        initialRsiOpen: true,
+        disableAutoFetch: false,
+        fetcher: mockFetcher,
+        account: { id: 'u1', username: 'leon', role: 'admin', primary: true },
+      }),
+    });
+    await flush();
+    await flush();
+    // Mount without pre-seeded RSI data must fetch proposals ONLY ONCE (no double-fetch loop)
+    assert.equal(fetchProposalsCount, 1);
+
+    // Click evaluate -> parses backend `auto_activated` array length (= 2) cleanly
+    container.querySelector('[data-rsi-evaluate]').dispatchEvent(new windowObj.MouseEvent('click', { bubbles: true }));
+    await flush();
+    await flush();
+    assert.match(
+      container.querySelector('[data-rsi-notice]').textContent,
+      /新生成 1 条提案，自动生效 2 条低风险规则/,
+    );
+
+    // Network rejection on write action must set errorMsg cleanly without unhandled rejection
+    rejectNextEval = true;
+    container.querySelector('[data-rsi-evaluate]').dispatchEvent(new windowObj.MouseEvent('click', { bubbles: true }));
+    await flush();
+    await flush();
+    assert.match(container.querySelector('[data-rsi-error]').textContent, /network_offline_test/);
+  } finally {
+    handle?.dispose?.();
+    await flush();
+    for (const [k, desc] of prev) {
+      if (desc) Object.defineProperty(globalThis, k, desc);
+      else delete globalThis[k];
+    }
+  }
+});

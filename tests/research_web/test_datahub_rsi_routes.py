@@ -521,3 +521,20 @@ async def test_harness_facade_execute_tool_normalizes_and_records_rsi_telemetry(
     assert recorded_events[0]["outcome"] == "normalized_ok"
     assert "alias_asset_to_assets" in recorded_events[0]["adjustments"]
     assert json.dumps(recorded_events[0], ensure_ascii=False)
+
+    # Direct named tool path (`if name in TASKS:`) must share identical normalization & telemetry
+    direct_result = await harness._call_tool(
+        record,
+        "get_stock_quote",
+        {"asset": "00700.HK", "fields": ["price"]},
+    )
+    assert direct_result["row_count"] == 3
+    assert len(submitted_queries) == 2
+    assert submitted_queries[1] == (
+        "get_stock_quote",
+        {"assets": ["00700.HK"], "view": "tencent_overseas"},
+    )
+    assert len(recorded_events) == 2
+    assert recorded_events[1]["tool_name"] == "get_stock_quote"
+    assert recorded_events[1]["outcome"] == "normalized_ok"
+    assert "alias_asset_to_assets" in recorded_events[1]["adjustments"]

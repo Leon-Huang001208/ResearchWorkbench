@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
   Button,
@@ -221,12 +221,26 @@ export function RsiEvolutionPanel({
   const [filter, setFilter] = useState<RsiProposalFilter>('all');
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [hasLoadedOnce, setHasLoadedOnce] = useState(
-    () => Boolean(initialStatus || (initialProposals && initialProposals.length > 0)),
+  const hasLoadedOnceRef = useRef(
+    Boolean(initialStatus || (initialProposals && initialProposals.length > 0)),
   );
+  const mountedRef = useRef(true);
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  const proposalsRef = useRef(proposals);
+  proposalsRef.current = proposals;
+  const onStatusChangeRef = useRef(onStatusChange);
+  onStatusChangeRef.current = onStatusChange;
   const [busyAction, setBusyAction] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [noticeMsg, setNoticeMsg] = useState('');
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const getFetch = useCallback(() => {
     return (
@@ -236,10 +250,10 @@ export function RsiEvolutionPanel({
   }, [fetcher]);
 
   const loadData = useCallback(
-    async (isManualRefresh = false) => {
+    async (isManualRefresh = false, signal?: AbortSignal) => {
       const fetchFn = getFetch();
       if (!fetchFn) return;
-      if (hasLoadedOnce || isManualRefresh) {
+      if (hasLoadedOnceRef.current || isManualRefresh) {
         setRefreshing(true);
       } else {
         setLoading(true);
@@ -251,13 +265,16 @@ export function RsiEvolutionPanel({
             credentials: 'same-origin',
             cache: 'no-store',
             headers: { Accept: 'application/json' },
+            signal,
           }),
           fetchFn(withBase('/api/research/datahub/rsi/proposals?limit=100'), {
             credentials: 'same-origin',
             cache: 'no-store',
             headers: { Accept: 'application/json' },
+            signal,
           }),
         ]);
+        if (!mountedRef.current || signal?.aborted) return;
 
         if (!statusRes.ok && !proposalsRes.ok) {
           setErrorMsg(`加载契约自进化状态失败（HTTP ${statusRes.status}）`);
@@ -266,33 +283,44 @@ export function RsiEvolutionPanel({
 
         if (statusRes.ok) {
           const statusPayload = (await statusRes.json().catch(() => null)) as RsiStatusData | null;
+          if (!mountedRef.current || signal?.aborted) return;
           if (statusPayload && typeof statusPayload.total_events === 'number') {
+            statusRef.current = statusPayload;
             setStatus(statusPayload);
-            onStatusChange?.(statusPayload);
+            onStatusChangeRef.current?.(statusPayload);
           }
         }
         if (proposalsRes.ok) {
           const proposalsPayload = (await proposalsRes.json().catch(() => null)) as {
             items?: RsiProposal[];
           } | null;
+          if (!mountedRef.current || signal?.aborted) return;
           if (proposalsPayload && Array.isArray(proposalsPayload.items)) {
+            proposalsRef.current = proposalsPayload.items;
             setProposals(proposalsPayload.items);
           }
         }
-        setHasLoadedOnce(true);
+        hasLoadedOnceRef.current = true;
       } catch (err) {
+        if (!mountedRef.current || signal?.aborted) return;
         setErrorMsg(err instanceof Error ? err.message : '加载契约自进化数据失败');
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (mountedRef.current && !signal?.aborted) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
-    [getFetch, hasLoadedOnce, onStatusChange],
+    [getFetch],
   );
 
   useEffect(() => {
     if (disableAutoFetch) return;
-    void loadData(false);
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    void loadData(false, ctrl?.signal);
+    return () => {
+      ctrl?.abort();
+    };
   }, [disableAutoFetch, loadData]);
 
   const postWrite = useCallback(
@@ -305,29 +333,37 @@ export function RsiEvolutionPanel({
         setErrorMsg('当前环境不支持网络请求');
         return null;
       }
-      const res = await fetchFn(withBase(path), {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          'X-Research-User-Action': '?1',
-        },
-        body: JSON.stringify(bodyObj),
-      });
-      const payload = (await res.json().catch(() => ({}))) as Record<string, unknown> & {
-        error?: { code?: string; message?: string };
-        detail?: string;
-      };
-      if (!res.ok) {
-        const msg =
-          payload.error?.message ||
-          (typeof payload.detail === 'string' ? payload.detail : '') ||
-          `操作未通过（HTTP ${res.status}）`;
-        setErrorMsg(msg);
+      try {
+        const res = await fetchFn(withBase(path), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'X-Research-User-Action': '?1',
+          },
+          body: JSON.stringify(bodyObj),
+        });
+        const payload = (await res.json().catch(() => ({}))) as Record<string, unknown> & {
+          error?: { code?: string; message?: string };
+          detail?: string;
+        };
+        if (!mountedRef.current) return null;
+        if (!res.ok) {
+          const msg =
+            payload.error?.message ||
+            (typeof payload.detail === 'string' ? payload.detail : '') ||
+            `操作未通过（HTTP ${res.status}）`;
+          setErrorMsg(msg);
+          return null;
+        }
+        return payload;
+      } catch (err) {
+        if (mountedRef.current) {
+          setErrorMsg(err instanceof Error ? err.message : '网络请求失败，请稍后重试');
+        }
         return null;
       }
-      return payload;
     },
     [getFetch],
   );
@@ -342,7 +378,7 @@ export function RsiEvolutionPanel({
         min_occurrences: 2,
         actor: actor || 'user',
       });
-      if (!payload) return;
+      if (!payload || !mountedRef.current) return;
       const created =
         typeof payload.created_count === 'number'
           ? payload.created_count
@@ -352,11 +388,13 @@ export function RsiEvolutionPanel({
       const activated =
         typeof payload.auto_activated_count === 'number'
           ? payload.auto_activated_count
-          : typeof payload.activated_count === 'number'
-            ? payload.activated_count
-            : Array.isArray(payload.activated)
-              ? payload.activated.length
-              : null;
+          : Array.isArray(payload.auto_activated)
+            ? payload.auto_activated.length
+            : typeof payload.activated_count === 'number'
+              ? payload.activated_count
+              : Array.isArray(payload.activated)
+                ? payload.activated.length
+                : null;
       if (created !== null || activated !== null) {
         setNoticeMsg(
           `自进化诊断完成：新生成 ${created ?? 0} 条提案，自动生效 ${activated ?? 0} 条低风险规则。`,
@@ -369,15 +407,19 @@ export function RsiEvolutionPanel({
       } else {
         const nextStatus = payload.status as RsiStatusData | undefined;
         if (nextStatus && typeof nextStatus.total_events === 'number') {
+          statusRef.current = nextStatus;
           setStatus(nextStatus);
           onStatusChange?.(nextStatus);
         }
         if (Array.isArray(payload.proposals)) {
+          proposalsRef.current = payload.proposals as RsiProposal[];
           setProposals(payload.proposals as RsiProposal[]);
         }
       }
     } finally {
-      setBusyAction('');
+      if (mountedRef.current) {
+        setBusyAction('');
+      }
     }
   }, [actor, disableAutoFetch, loadData, onStatusChange, postWrite]);
 
@@ -410,7 +452,7 @@ export function RsiEvolutionPanel({
             rationale: rationaleMap[action],
           },
         );
-        if (!payload) return;
+        if (!payload || !mountedRef.current) return;
         const returnedProposal = (
           payload.proposal && typeof payload.proposal === 'object'
             ? payload.proposal
@@ -426,24 +468,24 @@ export function RsiEvolutionPanel({
           rationale: rationaleMap[action],
         };
 
-        setProposals((prev) => {
-          const updatedList = prev.map((item) =>
-            item.proposal_id === proposal.proposal_id ? nextProposal : item,
-          );
-          setStatus((curStatus) => {
-            const nextStatus = recomputeStatusCounts(curStatus, updatedList);
-            onStatusChange?.(nextStatus);
-            return nextStatus;
-          });
-          return updatedList;
-        });
+        const updatedList = proposalsRef.current.map((item) =>
+          item.proposal_id === proposal.proposal_id ? nextProposal : item,
+        );
+        const nextStatus = recomputeStatusCounts(statusRef.current, updatedList);
+        proposalsRef.current = updatedList;
+        statusRef.current = nextStatus;
+        setProposals(updatedList);
+        setStatus(nextStatus);
+        onStatusChange?.(nextStatus);
 
         setNoticeMsg(`提案 ${proposal.proposal_id}（${proposal.tool_name}）${verbMap[action]}。`);
         if (!disableAutoFetch) {
           await loadData(true);
         }
       } finally {
-        setBusyAction('');
+        if (mountedRef.current) {
+          setBusyAction('');
+        }
       }
     },
     [actor, disableAutoFetch, loadData, onStatusChange, postWrite],
@@ -567,7 +609,7 @@ export function RsiEvolutionPanel({
         </div>
       </div>
 
-      {loading && !hasLoadedOnce ? (
+      {loading && !hasLoadedOnceRef.current ? (
         <StateView variant="loading" layout="table" title="正在加载契约自进化状态…" />
       ) : (
         <div className="rwb-rsi-sections">

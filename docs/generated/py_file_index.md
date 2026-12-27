@@ -16463,7 +16463,7 @@ Classes:
   - Strict per-user DataHub + Skills backend; never falls back to another account's runtime.
 - `HarnessMCP`
   - Stateless Streamable HTTP MCP handler for authenticated external agents.
-  - methods: __init__, _check_rate_limit, _authenticate, _report_owner, _recheck_configured_grant, _project_task, _report_edit, _record_rsi_telemetry, _call_tool, _dispatch_one, handle
+  - methods: __init__, _check_rate_limit, _authenticate, _report_owner, _recheck_configured_grant, _project_task, _report_edit, _record_rsi_telemetry, _extract_validation_fields, _execute_business_tool, _call_tool, _dispatch_one, handle
 
 Functions:
 - `_resolve_harness_rate_limit_per_min`
