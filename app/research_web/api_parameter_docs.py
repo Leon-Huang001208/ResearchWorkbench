@@ -415,6 +415,36 @@ PREFIX_OVERRIDES: tuple[tuple[str, str, str, str], ...] = (
         "返回接入任务条数上限（1–200，默认 50）",
     ),
     (
+        "path",
+        "proposal_id",
+        "/api/research/datahub/rsi/",
+        "DataHub 工具契约自进化（RSI）提案 ID",
+    ),
+    (
+        "query",
+        "tool_name",
+        "/api/research/datahub/rsi/",
+        "按 DataHub 业务工具名称筛选 RSI 遥测或自进化提案",
+    ),
+    (
+        "query",
+        "outcome",
+        "/api/research/datahub/rsi/telemetry",
+        "按调用结果筛选遥测事件：ok、normalized_ok、contract_violation、runtime_error 或 empty_result",
+    ),
+    (
+        "query",
+        "status",
+        "/api/research/datahub/rsi/proposals",
+        "按提案生命周期状态筛选：pending、verified、active、rejected 或 rolled_back",
+    ),
+    (
+        "query",
+        "limit",
+        "/api/research/datahub/rsi/",
+        "返回 RSI 遥测或自进化提案条数上限（1–500）",
+    ),
+    (
         "query",
         "as_of",
         "/api/research/platform-v3/knowledge/graph/query",

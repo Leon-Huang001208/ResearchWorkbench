@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, ToggleSwitch } from './components';
+import type { ConfirmedOutlineInput } from './fingpt-m2-types';
 import { ShellIcon } from './icons';
 
 export interface EditablePlanItem {
@@ -16,11 +17,11 @@ export interface ParsedPlanOutline {
 type PlanSectionKind = 'unknown' | 'outline' | 'questions' | 'ignore';
 
 const OUTLINE_SECTION_RE =
-  /研究提纲|研究框架|分析框架|研究路径|研究大纲|研究计划|核心问题|核心分析|执行步骤|拆解维度|研究章节|研究结构|调研提纲|核查框架|outline|research\s+plan/i;
+  /研究提纲|研究框架|分析框架|研究路径|研究大纲|研究计划|核心问题|核心分析|执行步骤|拆解维度|研究章节|研究结构|调研提纲|核查框架|主专题|研究专题|分章专题|专题拆解|拟拆解|二级(?:具体)?小问|分析维度|研究议题|outline|research\s+plan/i;
 const QUESTIONS_SECTION_RE =
   /待确认|请确认|需要确认|待您确认|确认问题|确认事项|确认范围|补充确认|先确认|open\s+questions|questions\s+to\s+confirm/i;
 const IGNORE_SECTION_RE =
-  /轻量核查|初步核查|背景概览|现状速览|数据来源|取数方案|取数计划|工具调用|口径|边界|约束|关键假设|研究假设|方法论|风险提示|局限|交付形式|输出形式|注意事项|排除范围|参考来源|data\s+sources|methodology/i;
+  /只读预检|数据预检|轻量核查|初步核查|背景概览|现状速览|数据源|数据来源|取数方案|取数计划|工具调用|口径|边界|约束|关键假设|研究假设|方法论|风险提示|局限|交付形式|输出形式|注意事项|排除范围|参考来源|data\s+sources|methodology/i;
 
 function classifySectionTitle(raw: string): PlanSectionKind | null {
   const clean = raw
@@ -235,16 +236,21 @@ export function parsePlanOutlineItems(markdown: string): EditablePlanItem[] {
 
 export function FinGPTPlanOutlineCard({
   sourceKey,
+  sourceTurnId,
   markdown,
   defaultDeepResearch,
   busy,
   onConfirmRun,
 }: {
   sourceKey: string;
+  sourceTurnId?: string;
   markdown: string;
   defaultDeepResearch: boolean;
   busy: boolean;
-  onConfirmRun: (prompt: string, opts: { deepResearch: boolean }) => Promise<boolean> | void;
+  onConfirmRun: (
+    prompt: string,
+    opts: { deepResearch: boolean; confirmedOutline?: ConfirmedOutlineInput },
+  ) => Promise<boolean> | void;
 }) {
   const [parsed, setParsed] = useState<ParsedPlanOutline>(() => parsePlanOutline(markdown));
   const [items, setItems] = useState<EditablePlanItem[]>(() => parsed.items);
@@ -282,10 +288,13 @@ export function FinGPTPlanOutlineCard({
   }, [addingOpen]);
 
   if (submittedCount !== null) {
+    const isParallel = useDeep && submittedCount >= 2;
     return (
       <div className="fg-plan-outline-confirmed" data-plan-outline-confirmed="true" role="status">
         <ShellIcon name="checkCircle" />
-        <span>已按 {submittedCount} 项研究提纲启动{useDeep ? '深度研究' : '研究'}</span>
+        <span>
+          已按 {submittedCount} 项研究提纲启动{isParallel ? '分章并行深度研究' : useDeep ? '深度研究' : '研究'}
+        </span>
       </div>
     );
   }
@@ -340,16 +349,23 @@ export function FinGPTPlanOutlineCard({
 
   const handleRun = async () => {
     if (!checkedItems.length || busy || submitting) return;
-    const numbered = checkedItems.map((it, idx) => `${idx + 1}. ${it.text.trim()}`).join('\n');
+    const chapters = checkedItems.map((it) => it.text.trim()).filter(Boolean);
     const extra = supplementNote.trim();
-    const prompt = extra
-      ? `请严格按以下确认后的研究提纲逐项展开完整研究：\n${numbered}\n\n补充要求与确认说明：\n${extra}`
-      : `请严格按以下确认后的研究提纲逐项展开完整研究：\n${numbered}`;
+    const isParallel = useDeep && chapters.length >= 2;
+    const header = isParallel
+      ? `按已确认的 ${chapters.length} 项研究提纲启动分章并行深度研究`
+      : `按已确认的 ${chapters.length} 项研究提纲开始研究`;
+    const prompt = extra ? `${header}\n补充要求：${extra}` : header;
+    const confirmedOutline: ConfirmedOutlineInput = {
+      chapters,
+      ...(extra ? { supplementNote: extra } : {}),
+      ...(sourceTurnId ? { sourceTurnId } : {}),
+    };
     setSubmitting(true);
     try {
-      const ok = await onConfirmRun(prompt, { deepResearch: useDeep });
+      const ok = await onConfirmRun(prompt, { deepResearch: useDeep, confirmedOutline });
       if (ok !== false) {
-        setSubmittedCount(checkedItems.length);
+        setSubmittedCount(chapters.length);
       }
     } finally {
       setSubmitting(false);

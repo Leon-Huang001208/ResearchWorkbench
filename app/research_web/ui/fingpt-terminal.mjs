@@ -542,7 +542,10 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     prefill: (text,replace)=>controller.prefillTerminal(text,replace),
     setDraft: value=>controller.setDraft(value),
     async send(text, sendOpts = {}) {
-      if (s.route.page!=='fingpt' || !s.route.terminal || (sid && sid!==s.detail?.id)) throw new Error('会话已切换，未发送。');
+      const inTerminal =
+        s.route.page === 'fingpt' &&
+        (s.detail ? (s.detail.fingpt_terminal === true || resolveSessionFamily(s.detail) === 'external_harness') : s.route.terminal);
+      if (!inTerminal || (sid && sid!==s.detail?.id)) throw new Error('会话已切换，未发送。');
       if (!text.trim()) return;
       const fallbackReady = readyHarnessItems[0];
       const harnessId = s.selectedHarnessId || d.harness_id || catalog?.harnesses?.preference?.effective_harness_id || catalog?.harnesses?.preference?.harness_id || fallbackReady?.id;
@@ -554,6 +557,36 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
           : s.researchMode === 'deep' || s.researchMode === 'agent';
       const mode = deepResearch ? 'agent' : 'quick';
       const planFirst = Boolean(sendOpts?.planFirst);
+      const rawConfirmedOutline =
+        sendOpts?.confirmedOutline && typeof sendOpts.confirmedOutline === 'object'
+          ? sendOpts.confirmedOutline
+          : null;
+      const confirmedOutlineChapters = Array.isArray(rawConfirmedOutline?.chapters)
+        ? rawConfirmedOutline.chapters.map((c) => String(c || '').trim()).filter(Boolean).slice(0, 12)
+        : [];
+      const confirmedOutline = confirmedOutlineChapters.length
+        ? {
+            chapters: confirmedOutlineChapters,
+            ...(String(rawConfirmedOutline?.supplementNote || rawConfirmedOutline?.supplement_note || '').trim()
+              ? {
+                  supplement_note: String(
+                    rawConfirmedOutline.supplementNote || rawConfirmedOutline.supplement_note,
+                  )
+                    .trim()
+                    .slice(0, 4000),
+                }
+              : {}),
+            ...(String(rawConfirmedOutline?.sourceTurnId || rawConfirmedOutline?.source_turn_id || '').trim()
+              ? {
+                  source_turn_id: String(
+                    rawConfirmedOutline.sourceTurnId || rawConfirmedOutline.source_turn_id,
+                  )
+                    .trim()
+                    .slice(0, 120),
+                }
+              : {}),
+          }
+        : undefined;
       const asOf = (sendOpts?.asOf !== undefined ? sendOpts.asOf : s.researchAsOf) || undefined;
       const selectedSkills = Array.isArray(sendOpts?.selectedSkills) && sendOpts.selectedSkills.length
         ? sendOpts.selectedSkills
@@ -611,6 +644,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
         mode,
         deep_research: deepResearch,
         ...(planFirst ? { plan_first: true } : {}),
+        ...(confirmedOutline ? { confirmed_outline: confirmedOutline } : {}),
         as_of: asOf,
         ...(selectedSkills ? { selected_skills: selectedSkills } : {}),
         ...(pinnedSkills ? { pinned_skills: pinnedSkills } : {}),

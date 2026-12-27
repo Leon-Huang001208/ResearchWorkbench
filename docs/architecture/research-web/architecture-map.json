@@ -4111,6 +4111,55 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/datahub/rsi/status",
+      "source": "app/research_web/datahub/rsi_routes.py",
+      "declaredPath": "/status",
+      "prefix": "/api/research/datahub/rsi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/datahub/rsi/telemetry",
+      "source": "app/research_web/datahub/rsi_routes.py",
+      "declaredPath": "/telemetry",
+      "prefix": "/api/research/datahub/rsi"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/datahub/rsi/proposals",
+      "source": "app/research_web/datahub/rsi_routes.py",
+      "declaredPath": "/proposals",
+      "prefix": "/api/research/datahub/rsi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/datahub/rsi/evaluate",
+      "source": "app/research_web/datahub/rsi_routes.py",
+      "declaredPath": "/evaluate",
+      "prefix": "/api/research/datahub/rsi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/datahub/rsi/proposals/{proposal_id}/approve",
+      "source": "app/research_web/datahub/rsi_routes.py",
+      "declaredPath": "/proposals/{proposal_id}/approve",
+      "prefix": "/api/research/datahub/rsi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/datahub/rsi/proposals/{proposal_id}/reject",
+      "source": "app/research_web/datahub/rsi_routes.py",
+      "declaredPath": "/proposals/{proposal_id}/reject",
+      "prefix": "/api/research/datahub/rsi"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/datahub/rsi/proposals/{proposal_id}/rollback",
+      "source": "app/research_web/datahub/rsi_routes.py",
+      "declaredPath": "/proposals/{proposal_id}/rollback",
+      "prefix": "/api/research/datahub/rsi"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/data/system/{scope_key}/datasets/{did}/files/{name}",
       "source": "app/research_web/datahub/routes.py",
       "declaredPath": "/data/system/{scope_key}/datasets/{did}/files/{name}",

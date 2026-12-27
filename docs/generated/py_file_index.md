@@ -5822,6 +5822,74 @@ Functions:
 - `canonical_source_id`
 
 
+## `app/research_web/datahub/contract_policy.py`
+
+Module docstring:
+> Declarative single-source-of-truth contract policy layer for DataHub business tools.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contracts`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `json`
+- `pydantic`
+- `re`
+- `task_contracts`
+- `threading`
+- `typing`
+- `zoneinfo`
+
+Classes:
+- `ContractViolationError`
+  - Structured DataHub tool contract validation error.
+  - methods: __init__, to_details
+- `ViewPolicy`
+  - Declarative per-view parameter stripping and guard rules.
+- `SourceSwitchRule`
+  - Declarative source-switching rule triggered by archive-only filters.
+- `DeclarativeToolPolicy`
+  - Declarative contract policy for a single DataHub business tool.
+
+Functions:
+- `_infer_latest_cn_quarter_end`
+  - Infer a conservative always-published CN financial report quarter-end date (YYYY-MM-DD).
+- `_infer_cn_stock_suffix`
+  - Append ``.SH``/``.SZ``/``.BJ`` to a bare 6-digit CN stock code.
+- `_infer_cn_index_suffix`
+  - Append ``.SH``/``.SZ``/``.BJ`` to a bare supported CN index code.
+- `_extract_tool_assets`
+- `_apply_field_aliases`
+- `_apply_code_normalizers`
+- `_apply_numeric_bounds`
+- `_apply_source_switch`
+- `_apply_auto_overseas_view`
+- `_apply_view_policy`
+- `_apply_financial_cross_market`
+- `_apply_kline_history_policy`
+- `register_rsi_overlay_provider`
+  - Register (or clear with ``None``) the active DataHub RSI overlay snapshot provider.
+- `get_rsi_overlay_snapshot`
+  - Return the active RSI overlay snapshot, or ``None`` when no provider is registered.
+- `_apply_rsi_overlay`
+- `prepare_business_tool_arguments`
+  - Return a normalized copy of ``arguments`` and the list of applied adjustments.
+- `concise_tool_schema`
+  - Build a compact parameter schema summary from ``describe_business_tool``.
+- `build_fallback_guidance`
+  - Return explicit non-retry fallback guidance for quiet_hours, bad date ranges, and outages.
+- `_resolve_business_error_hint`
+  - Resolve declarative tool-aware Chinese guidance and optional suggested replacement tool.
+- `validate_business_tool_arguments`
+  - Validate DataHub business tool arguments and raise rich ``ContractViolationError`` on failure.
+- `build_compact_catalog`
+  - Return a full or compacted DataHub catalog guaranteed safe for MCP double-serialization.
+- `build_mcp_instructions`
+  - Build MCP ``initialize`` instructions directly from ``TOOL_CONTRACT_POLICIES``.
+
+
 ## `app/research_web/datahub/contracts.py`
 
 Module docstring:
@@ -9094,6 +9162,221 @@ Functions:
   - Instance-private public facts; credentials never cross this HTTP channel.
 
 
+## `app/research_web/datahub/rsi/__init__.py`
+
+Module docstring:
+> DataHub Tool-Contract Recursive Self-Improvement (RSI) engine package.
+
+Imports:
+- `__future__`
+- `diagnoser`
+- `models`
+- `service`
+- `store`
+- `verifier`
+
+
+## `app/research_web/datahub/rsi/diagnoser.py`
+
+Module docstring:
+> Deterministic friction-event clustering & contract proposal synthesis for DataHub RSI.
+
+Imports:
+- `__future__`
+- `collections`
+- `collections.abc`
+- `contract_policy`
+- `core.observability`
+- `hashlib`
+- `models`
+- `re`
+- `task_contracts`
+- `uuid`
+
+Functions:
+- `_fingerprint`
+- `_static_alias_map`
+- `_static_drop_fields`
+- `_schema_fields`
+- `_resolve_alias_target`
+  - Resolve an unknown key to a canonical schema field when evidence is unambiguous.
+- `_build_instruction_note`
+- `_build_fallback_guidance`
+- `_build_route_recommendation`
+- `diagnose_friction_events`
+  - Deterministically cluster telemetry friction events into candidate RSI proposals.
+
+
+## `app/research_web/datahub/rsi/models.py`
+
+Module docstring:
+> Data models, redaction helpers, and domain errors for DataHub Tool-Contract RSI.
+
+Imports:
+- `__future__`
+- `dataclasses`
+- `datetime`
+- `re`
+- `typing`
+
+Classes:
+- `RsiError`
+  - Structured domain error for DataHub RSI operations.
+  - methods: __init__
+- `ToolFrictionEvent`
+  - Single recorded DataHub tool invocation telemetry event.
+  - methods: __post_init__, to_dict, from_dict
+- `RsiVerificationReport`
+  - Sandbox verification result for an RSI contract proposal.
+  - methods: to_dict
+- `RsiProposal`
+  - Candidate or active contract self-improvement proposal.
+  - methods: to_dict, from_dict
+- `RsiOverlaySnapshot`
+  - Immutable compiled snapshot of active RSI contract overlays.
+  - methods: empty, to_dict
+
+Functions:
+- `now_iso`
+  - Return current UTC timestamp in ISO-8601 Z format.
+- `contains_secret`
+  - Return True when ``text`` appears to contain credential or secret material.
+- `redact_text`
+  - Redact secret patterns from ``text`` and optionally clamp its length.
+- `_sanitize_value`
+- `sanitize_sample_args`
+  - Return a secret-redacted, size-bounded copy of tool arguments safe for storage & replay.
+
+
+## `app/research_web/datahub/rsi/service.py`
+
+Module docstring:
+> Thread-safe orchestration service for DataHub Tool-Contract RSI.
+
+Imports:
+- `__future__`
+- `collections`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `diagnoser`
+- `models`
+- `pathlib`
+- `sqlite3`
+- `store`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+- `verifier`
+
+Classes:
+- `DataHubRSIService`
+  - Lazy, thread-safe RSI service coordinating telemetry, diagnosis, verification & overlays.
+  - methods: __init__, db_path, _invalidate_overlay_locked, get_overlay_snapshot, record_invocation, maybe_auto_evaluate, get_telemetry, list_proposals, get_proposal, get_status, evaluate_cycle, approve_proposal, reject_proposal, rollback_proposal
+
+Functions:
+- `_normalize_str_tuple`
+
+
+## `app/research_web/datahub/rsi/store.py`
+
+Module docstring:
+> Strict-lazy SQLite (or in-memory) persistence for DataHub Tool-Contract RSI.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `json`
+- `models`
+- `os`
+- `pathlib`
+- `sqlite3`
+- `threading`
+- `typing`
+- `uuid`
+
+Classes:
+- `RsiStore`
+  - Thread-safe lazy SQLite / in-memory store for RSI telemetry, proposals, and audits.
+  - methods: __init__, db_path, _ensure_initialized, _has_existing_db, _tx, _row_to_event, _row_to_proposal, append_event, list_events, get_events_by_ids, count_events, get_proposal, get_proposal_by_fingerprint, save_proposal, list_proposals, append_audit, list_audit_log
+
+
+## `app/research_web/datahub/rsi/verifier.py`
+
+Module docstring:
+> Sandbox replay verification for DataHub Tool-Contract RSI proposals.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contract_policy`
+- `core.observability`
+- `models`
+- `task_contracts`
+- `typing`
+
+Functions:
+- `_static_alias_map`
+- `_static_drop_fields`
+- `_make_check`
+- `_verify_alias_mapping`
+- `_verify_drop_unknown_field`
+- `_verify_instruction_note`
+- `_verify_fallback_guidance`
+- `_verify_source_route_hint`
+- `verify_proposal`
+  - Verify a candidate RSI proposal in a read-only sandbox before activation or review.
+
+
+## `app/research_web/datahub/rsi_routes.py`
+
+Module docstring:
+> HTTP routes for DataHub Tool-Contract RSI (Recursive Self-Improvement).
+
+Imports:
+- `__future__`
+- `contract_policy`
+- `core.observability`
+- `fastapi`
+- `fastapi.responses`
+- `pathlib`
+- `pydantic`
+- `rsi.models`
+- `rsi.service`
+- `starlette.concurrency`
+- `typing`
+
+Classes:
+- `_StrictModel`
+- `EvaluateCycleRequest`
+- `ProposalDecisionRequest`
+
+Functions:
+- `_error`
+- `_enforce_write_guard`
+- `get_or_init_rsi_service`
+  - Return or lazily attach a ``DataHubRSIService`` and register its overlay provider.
+- `_rsi_service`
+- `_wrap_collection`
+- `get_rsi_status`
+  - 查看 DataHub 工具契约自进化（RSI）汇总状态与高频摩擦工具榜（惰性只读）。
+- `list_rsi_telemetry`
+  - 查询 DataHub 工具调用摩擦遥测记录（惰性只读）。
+- `list_rsi_proposals`
+  - 列出工具契约自进化提案与已生效/已回滚规则。
+- `evaluate_rsi_cycle`
+  - 运行一轮工具契约摩擦聚类诊断、沙箱回放验证与低风险提案自动激活。
+- `approve_rsi_proposal`
+  - 显式批准待审批的契约自进化提案并激活热更新。
+- `reject_rsi_proposal`
+  - 拒绝待审批的契约自进化提案。
+- `rollback_rsi_proposal`
+  - 一键回滚已生效的契约自进化规则，立即撤销对应热更新。
+
+
 ## `app/research_web/datahub/security.py`
 
 Module docstring:
@@ -11467,6 +11750,8 @@ Functions:
 - `_web_title_domain_key`
 - `_merge_web_source`
 - `_source_citation_index`
+- `format_subagent_live_action`
+  - Build a crisp Chinese live-action line for a running subagent row.
 - `normalize_harness_display_name`
   - Remove legacy '(agy)' / '(dsh)' parenthetical abbreviations from unmodified default labels.
 - `strip_mcp_tool_prefix`
@@ -11481,6 +11766,7 @@ Functions:
   - Map an unwrapped tool name onto the locked V2-M1 timeline `kind` taxonomy.
 - `is_meta_or_error_source`
   - Return True if a source entry came from a meta/discovery tool or failed/error tool response.
+- `_format_mcp_error_code_and_message`
 - `unwrap_mcp_error_message`
   - Extract a clean, human-readable Chinese error reason from raw MCP CallToolResult envelopes or dicts.
 - `normalize_focus_selection`
@@ -11820,6 +12106,7 @@ Imports:
 - `collections.abc`
 - `core.observability`
 - `dataclasses`
+- `datahub.contract_policy`
 - `datahub.task_contracts`
 - `events`
 - `fastapi`
@@ -11895,12 +12182,12 @@ Functions:
 - `_extract_bearer`
 - `_local_mcp_access_allowed`
 - `_summarize_tool_title`
-- `_concise_tool_schema`
-  - Build a compact parameter schema summary from describe_business_tool for LLM self-correction.
-- `_build_fallback_guidance`
-  - Return explicit non-retry fallback instructions for quiet_hours, invalid_date_range, and outages.
 - `_validate_business_tool_args`
-  - Pre-validate DataHub business tool arguments and raise actionable MCPToolError on failure.
+  - Delegate business tool validation to contract_policy and wrap violations into MCPToolError.
+- `_detect_market_hint`
+  - Best-effort market hint (CN/HK/US/MACRO/UNKNOWN) from tool name and raw arguments.
+- `_record_rsi_telemetry`
+  - Record tool invocation friction telemetry to DataHubRSIService (best-effort, never raises).
 - `_execute_local_datahub_tool`
 - `_decode_skill_file_bytes`
 - `_collect_skill_companion_files`
@@ -12069,6 +12356,7 @@ Imports:
 - `os`
 - `pathlib`
 - `store`
+- `subagents`
 - `tenant_policy`
 - `time`
 - `typing`
@@ -12081,7 +12369,7 @@ Classes:
   - methods: register_adapter, register_task, all_adapters
 - `FinGPTHarnessOrchestrator`
   - Manages external-harness FinGPT sessions, instant switching, handoff, and streaming turns.
-  - methods: __init__, get_history_store, get_multi_asset_directory, get_library_picker, _check_access, _resolve_harness_spec, _coerce_spec, _assert_external_session_row, _workspace, _get_event_stream, _last_event_seq, _prune_event_buffers, _publish, _publish_snapshot, has_active_turn, list_sessions, create_session, _normalize_skill_id_list, list_available_skills, _resolve_skill_records, _lookup_skill_name, _build_mounted_capabilities, update_context, switch_harness, _session_organization, detail, list_workspace_files, read_workspace_file_preview, structured_preview, upload_files, set_input_included, remove_input, add_library_reference, get_notes, update_notes, append_note_excerpt, export_notes, resolve_workspace_file, record_mcp_datahub_call, start_turn, _run_turn, _maybe_dispatch_completion_notification, start_cross_review, stop_turn, steer_turn, resume_turn, stream_session_events, subscribe_events, close
+  - methods: __init__, _register_turn_subagents, _unregister_turn_subagents, handle_subagent_mcp_call, get_history_store, get_multi_asset_directory, get_library_picker, _check_access, _resolve_harness_spec, _coerce_spec, _assert_external_session_row, _workspace, _get_event_stream, _last_event_seq, _prune_event_buffers, _publish, _publish_snapshot, has_active_turn, list_sessions, create_session, _normalize_skill_id_list, list_available_skills, _resolve_skill_records, _lookup_skill_name, _build_mounted_capabilities, update_context, switch_harness, _session_organization, detail, list_workspace_files, read_workspace_file_preview, structured_preview, upload_files, set_input_included, remove_input, add_library_reference, get_notes, update_notes, append_note_excerpt, export_notes, resolve_workspace_file, record_mcp_datahub_call, start_turn, _run_turn, _maybe_dispatch_completion_notification, start_cross_review, stop_turn, steer_turn, resume_turn, stream_session_events, subscribe_events, close
 
 Functions:
 - `is_external_harness_allowed`
@@ -12136,6 +12424,7 @@ Classes:
 - `CollaborationWorkerPayload`
 - `CollaborationConfigPayload`
 - `CrossReviewRequest`
+- `ConfirmedOutlinePayload`
 - `StartTurnRequest`
 - `SteerTurnRequest`
 - `ResumeTurnRequest`
@@ -12199,6 +12488,46 @@ Functions:
 - `_estimate_col_width_px`
 - `preview_xlsx_spreadsheet`
   - Safely parse multi-sheet `.xlsx`/`.xlsm` with styled grid, merges, widths, and legacy table compat.
+
+
+## `app/research_web/fingpt_harness/subagents.py`
+
+Module docstring:
+> Unified single-level subagent engine for FinGPT Harness.
+
+Imports:
+- `__future__`
+- `adapters`
+- `asyncio`
+- `collaboration`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `events`
+- `mcp_bridge`
+- `pathlib`
+- `re`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `_SubagentHandle`
+- `TurnSubagentSession`
+  - Manages all bounded-concurrency single-level subagents spawned within one parent turn.
+  - methods: __init__, _is_cancelled, ensure_collaboration_meta, _sync_and_publish_meta, _scan_workspace_diff, spawn, _run_subagent, wait, wait_all_unbounded, total_usage, cancel_all
+
+Functions:
+- `_slugify_subagent_token`
+- `is_synthesis_chapter`
+  - Return True when an outline chapter represents final synthesis/outlook rather than independent research.
+- `partition_outline_chapters`
+  - Split confirmed outline chapters into (independent_research_chapters, synthesis_chapters).
+- `normalize_confirmed_outline`
+  - Validate and normalize structured `confirmed_outline` payload from POST /turns.
+- `_build_subagent_system_instructions`
+- `run_confirmed_outline_turn`
+  - Execute a confirmed `/plan` outline via parallel chapter subagents (cap 5) + lead synthesis.
 
 
 ## `app/research_web/fingpt_harness/workspace.py`
@@ -15263,14 +15592,14 @@ Imports:
 - `datahub.governance_routes`
 - `datahub.onboarding_routes`
 - `datahub.routes`
+- `datahub.rsi_routes`
 - `datetime`
 - `delivery_center`
 - `discovery.routes`
 - `documentation`
 - `dossier_signal_routes`
 - `dossiers.routes`
-- `event_datahub_bridge`
-- ... 69 more
+- ... 70 more
 
 Classes:
 - `NewSession`
@@ -16102,6 +16431,7 @@ Imports:
 - `backend`
 - `core.observability`
 - `dataclasses`
+- `datahub.contract_policy`
 - `datahub.task_contracts`
 - `fastapi`
 - `fastapi.responses`
@@ -16118,6 +16448,7 @@ Imports:
 - `re`
 - `secrets`
 - `sqlite3`
+- `time`
 - `tools`
 - `typing`
 - `uuid`
@@ -16132,7 +16463,7 @@ Classes:
   - Strict per-user DataHub + Skills backend; never falls back to another account's runtime.
 - `HarnessMCP`
   - Stateless Streamable HTTP MCP handler for authenticated external agents.
-  - methods: __init__, _check_rate_limit, _authenticate, _report_owner, _recheck_configured_grant, _project_task, _report_edit, _call_tool, _dispatch_one, handle
+  - methods: __init__, _check_rate_limit, _authenticate, _report_owner, _recheck_configured_grant, _project_task, _report_edit, _record_rsi_telemetry, _call_tool, _dispatch_one, handle
 
 Functions:
 - `_resolve_harness_rate_limit_per_min`

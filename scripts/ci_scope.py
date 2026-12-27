@@ -275,6 +275,11 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_p3_ai_onboarding.py",
         "tests/research_web/test_api_parameter_docs.py",
     ),
+    "app/research_web/datahub/rsi_routes.py": (
+        "tests/research_web/test_datahub_rsi.py",
+        "tests/research_web/test_datahub_rsi_routes.py",
+        "tests/research_web/test_api_parameter_docs.py",
+    ),
     "app/research_web/fingpt_retirement.py": (
         "tests/research_web/test_fingpt_retirement.py",
         "tests/research_web/test_fingpt_identity.py",
@@ -433,6 +438,8 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_mcp_facade",
             "test_mcp_harness_pit_tools.py",
             "test_fingpt_v2_m1_mcp_and_skills.py",
+            "test_fingpt_v3_m2_deep_research_and_mentions.py",
+            "test_datahub_rsi_routes.py",
             "test_v2_lake_dq_and_readthrough.py",
             "test_v2_track_d_skills_mcp_and_ops.py",
             "test_mcp_skills_and_telemetry.py",
@@ -583,6 +590,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_fingpt_v2_m3_cross_review.py",
             "test_fingpt_v3_m2_deep_research_and_mentions.py",
             "test_fingpt_v3_m3_dsh_reasoning.py",
+            "test_datahub_rsi_routes.py",
             "test_fingpt_v3_m4_previews_and_charts_v2.py",
             "test_harness_registry.py",
             "test_fingpt_terminal.py",

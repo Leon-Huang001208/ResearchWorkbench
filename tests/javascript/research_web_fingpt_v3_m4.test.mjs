@@ -1876,10 +1876,327 @@ test('Plan outline card filters out tool/methodology noise, supports supplement 
 
     card.querySelector('[data-plan-outline-run="true"]').click();
     await flush(40);
-    assert.ok(sentPayload, 'Clicking 开始研究 sends combined outline + supplement note');
-    assert.match(sentPayload.prompt, /1\. 事实层/);
+    assert.ok(sentPayload, 'Clicking 开始研究 sends compact prompt + structured confirmedOutline');
+    assert.match(sentPayload.prompt, /按已确认的 1 项研究提纲开始研究/);
     assert.match(sentPayload.prompt, /需要 Excel 情景估值表/);
+    assert.deepEqual(
+      sentPayload.opts?.confirmedOutline?.chapters,
+      ['事实层：到底跌了多少、从哪一天开始'],
+      'Structured confirmedOutline carries confirmed chapters cleanly',
+    );
+    assert.equal(sentPayload.opts?.confirmedOutline?.supplementNote, '需要 Excel 情景估值表；截止日按 2026-12-25。');
     assert.ok(env.root.querySelector('[data-plan-outline-confirmed="true"]'), 'Post-submit collapses into calm 1-line receipt');
+  } finally {
+    env.restore();
+  }
+});
+
+test('Subagent progress track drills straight into T3-Code-style right panel subagent execution trace', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built');
+    return;
+  }
+  const env = createDomEnv();
+  try {
+    const shell = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?v3m4_subagent=${Date.now()}`);
+    const rawSession = {
+      id: 's-v3m4-subagent',
+      session_id: 's-v3m4-subagent',
+      title: '兆易创新分章并行研究',
+      session_family: 'external_harness',
+      harness_id: 'builtin-codex',
+      harness_name: 'Codex',
+      model: 'ds/flash-fast',
+      mode: 'agent',
+      deep_research: true,
+      status: 'completed',
+      fingpt_terminal: true,
+      input_files: [],
+      artifact_files: [
+        {
+          path: 'artifacts/subagents/ch-01-facts/summary.md',
+          name: 'summary.md',
+          category: 'artifacts',
+          size_bytes: 640,
+        },
+      ],
+      workspace_files: [
+        {
+          path: 'artifacts/subagents/ch-01-facts/summary.md',
+          name: 'summary.md',
+          category: 'artifacts',
+          size_bytes: 640,
+        },
+      ],
+      sources: [],
+      turns: [
+        {
+          id: 'turn-sub-1',
+          turn_id: 'turn-sub-1',
+          round_number: 1,
+          question: '按已确认的 3 项研究提纲启动分章并行深度研究',
+          mode: 'agent',
+          status: 'completed',
+          duration_ms: 92000,
+          turn_kind: 'collaboration',
+          collaboration_meta: {
+            enabled: true,
+            dispatch_mode: 'outline_parallel',
+            max_concurrency: 5,
+            stage: 'completed',
+            synthesis_status: 'completed',
+            lead: {
+              harness_id: 'builtin-codex',
+              harness_name: 'Codex',
+              model_id: 'ds/flash-fast',
+              status: 'completed',
+              elapsed_ms: 18000,
+            },
+            branches: [
+              {
+                subagent_id: 'sa-01',
+                collab_branch_id: 'ch-01-facts',
+                agent_label: '01 事实层：到底跌了多少',
+                role: '第 1 章专项研究',
+                task_title: '01 事实层：到底跌了多少',
+                task_prompt: '测算 603986.SH 自 6 月高点至今的回撤与超额跌幅。',
+                harness_id: 'builtin-codex',
+                harness_name: 'Codex',
+                model_id: 'ds/flash-fast',
+                status: 'completed',
+                step_count: 2,
+                elapsed_ms: 34000,
+                artifact_dir: 'artifacts/subagents/ch-01-facts',
+                artifact_paths: ['artifacts/subagents/ch-01-facts/summary.md'],
+                summary_excerpt: '较 6 月 29 日收盘 840.00 元回撤 76.2%，跑输半导体指数 41.8pct。',
+              },
+              {
+                subagent_id: 'sa-02',
+                collab_branch_id: 'ch-02-valuation',
+                agent_label: '02 定价层：估值还是盈利',
+                role: '第 2 章专项研究',
+                task_title: '02 定价层：估值还是盈利',
+                task_prompt: '拆分 EPS 与 PE 变动贡献。',
+                harness_id: 'builtin-codex',
+                harness_name: 'Codex',
+                model_id: 'ds/flash-fast',
+                status: 'completed',
+                step_count: 1,
+                elapsed_ms: 41000,
+                artifact_dir: 'artifacts/subagents/ch-02-valuation',
+                artifact_paths: [],
+                summary_excerpt: '本轮杀跌以估值回归主导，前瞻 PE 从高点回落至 18x。',
+              },
+            ],
+          },
+          answer: '# 兆易创新深度研报\n\n已完成 2 路分章并行研究与总智能体汇总。',
+          sources: [],
+        },
+      ],
+      messages: [
+        {
+          id: 'u1',
+          role: 'user',
+          text: '按已确认的 3 项研究提纲启动分章并行深度研究',
+          turn_id: 'turn-sub-1',
+        },
+        {
+          id: 'a1',
+          role: 'assistant',
+          text: '# 兆易创新深度研报\n\n已完成 2 路分章并行研究与总智能体汇总。',
+          turn_id: 'turn-sub-1',
+          turn_kind: 'collaboration',
+        },
+      ],
+      plan: [],
+      steps: [
+        {
+          id: 'st-ch1-1',
+          turn_id: 'turn-sub-1',
+          kind: 'tool_call',
+          tool_name: 'get_stock_kline',
+          title: 'get_stock_kline · 603986.SH',
+          status: 'completed',
+          collab_branch_id: 'ch-01-facts',
+          agent_label: '01 事实层：到底跌了多少',
+        },
+        {
+          id: 'st-ch2-1',
+          turn_id: 'turn-sub-1',
+          kind: 'tool_call',
+          tool_name: 'get_stock_financials',
+          title: 'get_stock_financials · 603986.SH',
+          status: 'completed',
+          collab_branch_id: 'ch-02-valuation',
+          agent_label: '02 定价层：估值还是盈利',
+        },
+      ],
+    };
+
+    const catalog = {
+      harnesses: {
+        allowed: true,
+        access_allowed: true,
+        items: [
+          {
+            id: 'builtin-codex',
+            name: 'Codex',
+            available: true,
+            status: 'ready',
+            model_entries: [{ id: 'ds/flash-fast', label: 'DeepSeek Flash', enabled: true }],
+          },
+        ],
+        preference: { effective_harness_id: 'builtin-codex', effective_model: 'ds/flash-fast' },
+      },
+      harnessSessions: [rawSession],
+      sessions: [],
+      tools: [],
+      capabilities: [],
+      modelProfiles: [],
+      models: [],
+      runtime: { connected: true, credential_configured: true },
+    };
+
+    const route = { page: 'fingpt', terminal: true, sessionId: 's-v3m4-subagent' };
+    const state = {
+      route,
+      detail: rawSession,
+      draft: '',
+      busy: false,
+      running: false,
+      researchMode: 'agent',
+      researchAsOf: '',
+      selectedHarnessId: 'builtin-codex',
+      selectedHarnessModel: 'ds/flash-fast',
+      selectedReasoningEffort: '',
+      toolIds: [],
+      methodIds: [],
+    };
+
+    const term = terminalModel({
+      api: {},
+      controller: { state, setDraft() {}, cancel: async () => {}, setModel() {} },
+      catalog,
+      safeLog() {},
+      answerFeedback: new Map(),
+      openReferences: () => {},
+    });
+    term.skills = async () => [];
+    term.methods = async () => [];
+    term.m2 = {
+      previewFile: async (relPath) => ({
+        path: relPath,
+        name: 'summary.md',
+        kind: 'text',
+        mimeType: 'text/markdown',
+        previewUrl: '',
+        content: '# 事实层\n回撤 76.2%',
+      }),
+      listFiles: async () => rawSession.workspace_files,
+      downloadFileUrl: () => '',
+      uploadFile: async () => ({}),
+      deleteInputFile: async () => ({}),
+      toggleInputFile: async () => ({}),
+      getNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      saveNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      excerptToNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      notesExportUrl: () => '',
+      listFolders: async () => [],
+      createFolder: async () => ({ item: null, items: [] }),
+      renameFolder: async () => ({ item: null, items: [] }),
+      deleteFolder: async () => ({ deleted: '', unboundSessionIds: [], items: [] }),
+      updateOrganization: async () => ({ sessionId: 's-v3m4-subagent', title: '', organization: { pinned: false, archived: false, folderId: null } }),
+      searchSessions: async () => ({ total: 0, items: [] }),
+      listSkills: async () => [],
+      searchMentions: async () => ({ query: '', tickers: [], sessionFiles: [], knowledge: [], reports: [] }),
+      updateContext: async () => ({}),
+    };
+
+    const wb = shell.createWorkbench(env.root);
+    const ws = fingptWorkspaceModel({ state, route, detail: rawSession, catalog, terminal: term });
+    ws.researchSpaceOpen = true;
+    wb.paint({
+      className: 'app-shell context-open',
+      topbar: topbarModel({ route, contextOpen: true }),
+      rail: primaryRailModel({ route }),
+      page: '',
+      context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+      fingpt: ws,
+    });
+    await flush(80);
+
+    // 1. Completed outline_parallel trail auto-collapses cleanly so the final report owns the first viewport
+    const trail = env.root.querySelector('.fg-trail-v2');
+    assert.ok(trail, 'Main chat renders v2 research trail');
+    const trailToggle = trail.querySelector('.fg-tl-header');
+    assert.ok(trailToggle, 'Main chat renders trail toggle button');
+    assert.equal(trailToggle.getAttribute('aria-expanded'), 'false', 'Completed subagent trail starts collapsed');
+    const trailHeaderText = trailToggle.textContent || '';
+    assert.match(trailHeaderText, /分章并行研究/, 'Trail header uses 分章并行研究 instead of 多底座协同');
+    assert.match(trailHeaderText, /2 个子智能体/, 'Collapsed header shows subagent count');
+    assert.doesNotMatch(trailHeaderText, /多底座协同/, 'Single-harness subagent mode must not say 多底座协同');
+
+    // Expand trail -> renders outline_parallel progress track with 2 clickable subagent rows and zero duplicate child steps
+    trailToggle.click();
+    await flush(40);
+    assert.equal(trailToggle.getAttribute('aria-expanded'), 'true');
+    const trailBodySteps = trail.querySelectorAll('.fg-step-line, .fg-tl-group');
+    assert.equal(trailBodySteps.length, 0, 'Child branch steps should not duplicate below subagent track in main chat');
+
+    const track = env.root.querySelector('[data-collab-timeline="true"]');
+    assert.ok(track, 'Subagent track renders in main chat when expanded');
+    assert.equal(track.getAttribute('data-collab-mode'), 'outline_parallel');
+    assert.match(track.textContent || '', /分章并行研究/);
+    assert.match(track.textContent || '', /并发 5/);
+
+    const ch1Btn = track.querySelector('[data-collab-branch="ch-01-facts"] button');
+    assert.ok(ch1Btn, 'Subagent row in main chat track is clickable');
+    ch1Btn.click();
+    await flush(60);
+
+    // 2. Clicking ch-01-facts drills right panel straight into that subagent's dedicated execution trace
+    const detailView = env.root.querySelector('[data-subagent-detail="true"]');
+    assert.ok(detailView, 'Right panel drills straight into subagent execution trace');
+    assert.equal(detailView.getAttribute('data-subagent-id'), 'ch-01-facts');
+    assert.match(detailView.textContent || '', /01 事实层：到底跌了多少/);
+    assert.match(detailView.textContent || '', /603986\.SH/);
+    assert.match(detailView.textContent || '', /summary\.md/);
+    assert.ok(
+      detailView.querySelector('[data-open-full-summary="artifacts/subagents/ch-01-facts/summary.md"]'),
+      'Detail view provides direct jump button to full summary.md',
+    );
+    assert.match(detailView.textContent || '', /回撤 76\.2%/);
+    assert.doesNotMatch(detailView.textContent || '', /财务报表/, 'Only ch-01-facts steps appear in ch-01-facts trace');
+
+    // 3. Clicking back returns to T3-Code-style subagent list inside Activity tab
+    detailView.querySelector('[data-subagent-back="true"]').click();
+    await flush(40);
+    assert.equal(env.root.querySelector('[data-subagent-detail="true"]'), null);
+    const subList = env.root.querySelector('[data-subagent-list="true"]');
+    assert.ok(subList, 'Activity tab renders T3-Code-style subagent list');
+    assert.equal(subList.querySelectorAll('[data-subagent-row]').length, 2);
+
+    // 4. Re-open detail and switch sessionId -> subagent drilldown resets cleanly
+    subList.querySelector('[data-subagent-row="ch-01-facts"]').click();
+    await flush(40);
+    assert.ok(env.root.querySelector('[data-subagent-detail="true"]'), 'Subagent detail reopened');
+    const otherSession = { ...rawSession, id: 's-v3m4-other', session_id: 's-v3m4-other', turns: [], messages: [], steps: [] };
+    const route2 = { ...route, sessionId: 's-v3m4-other' };
+    const ws2 = fingptWorkspaceModel({ state: { ...state, route: route2, detail: otherSession }, route: route2, detail: otherSession, catalog, terminal: term });
+    ws2.researchSpaceOpen = true;
+    wb.paint({
+      className: 'app-shell context-open',
+      topbar: topbarModel({ route: route2, contextOpen: true }),
+      rail: primaryRailModel({ route: route2 }),
+      page: '',
+      context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+      fingpt: ws2,
+    });
+    await flush(60);
+    assert.equal(env.root.querySelector('[data-subagent-detail="true"]'), null, 'Switching session clears subagent detail view');
   } finally {
     env.restore();
   }
@@ -2045,6 +2362,236 @@ test('Plan outline parser handles bold/deep/keyword-bearing headings, Chinese pu
       olists.every((ol) => !String(ol.getAttribute('start') || '').includes('e+')),
       'Oversized integer must never emit scientific-notation start attribute',
     );
+  } finally {
+    env.restore();
+  }
+});
+
+test('Activity panel localizes newly added DataHub/plan tool labels & interactive chart keeps refline pill clear of tall right bars', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built');
+    return;
+  }
+  const env = createDomEnv();
+  try {
+    const shell = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?v3m4_labels_refline=${Date.now()}`);
+    const barChartSpec = {
+      version: 2,
+      type: 'bar',
+      title: '龙头制造业 PE 估值对比',
+      x_axis: { categories: ['标的A', '标的B', '标的C', '龙头D'] },
+      y_axis: { unit: '倍' },
+      series: [{ name: 'PE(TTM)', data: [18, 22, 25, 48] }],
+      reference_lines: [{ value: 30, label: '高成长制造业参考线', style: 'dashed' }],
+    };
+
+    const rawSession = {
+      id: 's-v3m4-polish',
+      session_id: 's-v3m4-polish',
+      title: '中文标签与图表参考线打磨',
+      session_family: 'external_harness',
+      harness_id: 'builtin-codex',
+      harness_name: 'Codex',
+      model: 'ds/flash-fast',
+      mode: 'agent',
+      status: 'completed',
+      fingpt_terminal: true,
+      input_files: [],
+      artifact_files: [
+        {
+          path: 'artifacts/valuation_compare.chart.json',
+          name: 'valuation_compare.chart.json',
+          category: 'artifacts',
+          size_bytes: 512,
+        },
+      ],
+      workspace_files: [
+        {
+          path: 'artifacts/valuation_compare.chart.json',
+          name: 'valuation_compare.chart.json',
+          category: 'artifacts',
+          size_bytes: 512,
+        },
+      ],
+      sources: [],
+      turns: [
+        {
+          id: 'turn-p1',
+          turn_id: 'turn-p1',
+          round_number: 1,
+          question: '对比估值并核查宏观与 ETF 数据',
+          mode: 'agent',
+          status: 'completed',
+          answer: '![估值对比](artifacts/valuation_compare.chart.json)\n\n已完成对比分析。',
+          sources: [],
+        },
+      ],
+      messages: [
+        { id: 'u1', role: 'user', text: '对比估值并核查宏观与 ETF 数据', turn_id: 'turn-p1' },
+        {
+          id: 'a1',
+          role: 'assistant',
+          text: '![估值对比](artifacts/valuation_compare.chart.json)\n\n已完成对比分析。',
+          turn_id: 'turn-p1',
+        },
+      ],
+      plan: [],
+      steps: [
+        { id: 'st-1', turn_id: 'turn-p1', kind: 'tool_call', tool_name: 'update_plan', title: 'update_plan', status: 'completed' },
+        { id: 'st-2', turn_id: 'turn-p1', kind: 'tool_call', tool_name: 'rwb_datahub_status', title: 'rwb_datahub_status', status: 'completed' },
+        { id: 'st-3', turn_id: 'turn-p1', kind: 'tool_call', tool_name: 'get_stock_risk_metrics', title: 'get_stock_risk_metrics · 300750.SZ', status: 'completed' },
+        { id: 'st-4', turn_id: 'turn-p1', kind: 'tool_call', tool_name: 'get_economic_series', title: 'get_economic_series · PMI', status: 'completed' },
+        { id: 'st-5', turn_id: 'turn-p1', kind: 'tool_call', tool_name: 'get_etf_kline', title: 'get_etf_kline · 510300.SH', status: 'completed' },
+        { id: 'st-6', turn_id: 'turn-p1', kind: 'tool_call', tool_name: 'get_etf_quote', title: 'get_etf_quote · 510300.SH', status: 'completed' },
+        { id: 'st-7', turn_id: 'turn-p1', kind: 'tool_call', tool_name: 'search_fund_info', title: 'search_fund_info · 沪深300', status: 'completed' },
+        { id: 'st-8', turn_id: 'turn-p1', kind: 'tool_call', tool_name: 'get_fund_nav', title: 'get_fund_nav · 110020', status: 'completed' },
+      ],
+    };
+
+    const catalog = {
+      harnesses: {
+        allowed: true,
+        access_allowed: true,
+        items: [
+          {
+            id: 'builtin-codex',
+            name: 'Codex',
+            available: true,
+            status: 'ready',
+            model_entries: [{ id: 'ds/flash-fast', label: 'DeepSeek Flash', enabled: true }],
+          },
+        ],
+        preference: { effective_harness_id: 'builtin-codex', effective_model: 'ds/flash-fast' },
+      },
+      harnessSessions: [rawSession],
+      sessions: [],
+      tools: [],
+      capabilities: [],
+      modelProfiles: [],
+      models: [],
+      runtime: { connected: true, credential_configured: true },
+    };
+
+    const route = { page: 'fingpt', terminal: true, sessionId: 's-v3m4-polish' };
+    const state = {
+      route,
+      detail: rawSession,
+      draft: '',
+      busy: false,
+      running: false,
+      researchMode: 'agent',
+      researchAsOf: '',
+      selectedHarnessId: 'builtin-codex',
+      selectedHarnessModel: 'ds/flash-fast',
+      selectedReasoningEffort: '',
+      toolIds: [],
+      methodIds: [],
+    };
+
+    const term = terminalModel({
+      api: {},
+      controller: { state, setDraft() {}, cancel: async () => {}, setModel() {} },
+      catalog,
+      safeLog() {},
+      answerFeedback: new Map(),
+      openReferences: () => {},
+    });
+    term.skills = async () => [];
+    term.methods = async () => [];
+    term.m2 = {
+      previewFile: async (relPath) => ({
+        path: relPath,
+        name: 'valuation_compare.chart.json',
+        kind: 'text',
+        mimeType: 'application/json',
+        previewUrl: '',
+        chartSpec: barChartSpec,
+        text: JSON.stringify(barChartSpec),
+      }),
+      listFiles: async () => rawSession.workspace_files,
+      downloadFileUrl: () => '',
+      uploadFile: async () => ({}),
+      deleteInputFile: async () => ({}),
+      toggleInputFile: async () => ({}),
+      getNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      saveNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      excerptToNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      notesExportUrl: () => '',
+      listFolders: async () => [],
+      createFolder: async () => ({ item: null, items: [] }),
+      renameFolder: async () => ({ item: null, items: [] }),
+      deleteFolder: async () => ({ deleted: '', unboundSessionIds: [], items: [] }),
+      updateOrganization: async () => ({ sessionId: 's-v3m4-polish', title: '', organization: { pinned: false, archived: false, folderId: null } }),
+      searchSessions: async () => ({ total: 0, items: [] }),
+      listSkills: async () => [],
+      searchMentions: async () => ({ query: '', tickers: [], sessionFiles: [], knowledge: [], reports: [] }),
+      updateContext: async () => ({}),
+    };
+
+    const wb = shell.createWorkbench(env.root);
+    const ws = fingptWorkspaceModel({ state, route, detail: rawSession, catalog, terminal: term });
+    ws.researchSpaceOpen = true;
+    wb.paint({
+      className: 'app-shell context-open',
+      topbar: topbarModel({ route, contextOpen: true }),
+      rail: primaryRailModel({ route }),
+      page: '',
+      context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+      fingpt: ws,
+    });
+    await flush(100);
+
+    // 1. Check Activity tab renders all 8 localized Chinese tool labels cleanly
+    const activityTabBtn = Array.from(env.root.querySelectorAll('[role="tab"]')).find((el) =>
+      (el.textContent || '').includes('活动'),
+    );
+    assert.ok(activityTabBtn, 'Activity tab button renders');
+    activityTabBtn.click();
+    await flush(40);
+    const activityView = env.root.querySelector('[data-panel-view="activity"]');
+    assert.ok(activityView, 'Activity view renders');
+    const activityText = activityView.textContent || '';
+    for (const expectedLabel of [
+      '更新研究计划',
+      '数据中心状态',
+      '个股风险指标',
+      '宏观经济序列',
+      'ETF K 线',
+      'ETF 行情',
+      '基金检索',
+      '基金净值',
+    ]) {
+      assert.ok(activityText.includes(expectedLabel), `Activity view must display Chinese label: ${expectedLabel}`);
+    }
+
+    // 2. Check interactive bar chart reference line renders pill + label ABOVE bars and flips away from tall right bar
+    const chartEl = env.root.querySelector('[data-interactive-chart="true"]');
+    assert.ok(chartEl, 'Bar chart renders');
+    const svgEl = chartEl.querySelector('svg.fg-ichart-svg');
+    assert.ok(svgEl, 'Bar chart SVG renders');
+    const barGroup = svgEl.querySelector('g[data-series-name="PE(TTM)"]');
+    const refGroup = svgEl.querySelector('g[data-chart-reference-lines="true"]');
+    assert.ok(barGroup && refGroup, 'Both bar group and reference line group exist');
+    const svgChildren = Array.from(svgEl.children);
+    assert.ok(
+      svgChildren.indexOf(refGroup) > svgChildren.indexOf(barGroup),
+      'Reference line + label pill must paint AFTER bar series so bars never cover the label',
+    );
+    const pill = refGroup.querySelector('[data-reference-line-pill="30"]');
+    const label = refGroup.querySelector('[data-reference-line-label="30"]');
+    assert.ok(pill, 'Reference line renders token-based readable background pill');
+    assert.ok(label, 'Reference line renders label text');
+    assert.equal(label.textContent, '高成长制造业参考线');
+    assert.equal(
+      label.getAttribute('text-anchor'),
+      'start',
+      'Tall right bar collides with default right anchor, so reference line label flips cleanly to left side (start)',
+    );
+    assert.equal(pill.style.fill, 'var(--surface)', 'Reference line pill uses design token var(--surface)');
+    assert.equal(pill.style.stroke, 'var(--line)', 'Reference line pill uses design token var(--line)');
   } finally {
     env.restore();
   }

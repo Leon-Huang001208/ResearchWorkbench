@@ -5916,6 +5916,319 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   width: var(--space-3-5);
   height: var(--space-3-5);
 }
+
+/* Interactive Subagent Track & T3-Code-Style Right Panel Drilldown (UI_STANDARDS frameless hairline) */
+.fg-collab-branch-btn {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: var(--space-2);
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: var(--space-1) var(--space-1-5);
+  margin-inline: calc(var(--space-1-5) * -1);
+  border-radius: var(--radius-md);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.fg-collab-branch-btn .fg-collab-branch-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  overflow: hidden;
+}
+.fg-collab-branch-btn .fg-collab-branch-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fg-collab-branch-live {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fg-collab-branch-btn .fg-collab-branch-right {
+  flex: none;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.fg-collab-track[data-collab-mode='outline_parallel'] .fg-collab-branch-row,
+.fg-collab-track[data-collab-mode='dynamic_subagents'] .fg-collab-branch-row {
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+.fg-collab-branch-btn:disabled {
+  cursor: default;
+}
+.fg-collab-branch-row.is-interactive .fg-collab-branch-btn:hover {
+  background: color-mix(in srgb, var(--hover) 70%, transparent);
+}
+.fg-collab-branch-open {
+  width: var(--space-3);
+  height: var(--space-3);
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+.fg-collab-branch-row.is-interactive:hover .fg-collab-branch-open,
+.fg-collab-branch-row.is-interactive:focus-within .fg-collab-branch-open {
+  opacity: 0.9;
+}
+
+.fg-subagent-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  margin-bottom: var(--space-3);
+}
+.fg-subagent-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+}
+.fg-subagent-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  width: 100%;
+  padding: var(--space-2) var(--space-2);
+  margin-inline: calc(var(--space-2) * -1);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.fg-subagent-row:hover {
+  background: color-mix(in srgb, var(--hover) 75%, transparent);
+}
+.fg-subagent-row-icon {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: var(--space-6);
+  height: var(--space-6);
+  border-radius: var(--radius-full);
+  background: var(--color-well);
+}
+.fg-subagent-row-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+}
+.fg-subagent-row-title {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fg-subagent-row-sub {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fg-subagent-row-meta {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-0-5);
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+.fg-subagent-row-status.is-failed {
+  color: var(--color-danger);
+}
+.fg-subagent-row-status.is-running {
+  color: var(--accent);
+}
+.fg-subagent-row-open {
+  flex: none;
+  width: var(--space-3-5);
+  height: var(--space-3-5);
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+.fg-subagent-row:hover .fg-subagent-row-open,
+.fg-subagent-row:focus-visible .fg-subagent-row-open {
+  opacity: 0.9;
+}
+
+.fg-subagent-detail-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.fg-subagent-nav-title {
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+.fg-subagent-nav-meta {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.fg-subagent-nav-meta.is-failed {
+  color: var(--color-danger);
+}
+.fg-subagent-nav-meta.is-running {
+  color: var(--accent);
+}
+.fg-subagent-overview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-bottom: var(--space-2-5);
+  border-bottom: 1px solid var(--line);
+}
+.fg-subagent-meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.fg-subagent-artifacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+.fg-subagent-artifact-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-0-5) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--color-well);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.fg-subagent-artifact-chip:hover {
+  background: var(--hover);
+}
+.fg-subagent-artifact-more {
+  color: var(--muted);
+}
+.fg-subagent-task {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.fg-subagent-task > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  color: var(--muted);
+}
+.fg-subagent-task > summary::-webkit-details-marker {
+  display: none;
+}
+.fg-subagent-task > summary:hover {
+  color: var(--text);
+}
+.fg-subagent-task-chev {
+  width: var(--space-3);
+  height: var(--space-3);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+.fg-subagent-task[open] > summary .fg-subagent-task-chev {
+  transform: rotate(90deg);
+}
+.fg-subagent-live-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-1-5) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  font-size: var(--text-xs);
+  color: var(--text);
+}
+.fg-subagent-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+}
+.fg-subagent-summary-head .fg-activity-detail-label {
+  margin-bottom: 0;
+}
+.fg-subagent-summary-open {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+.fg-subagent-summary-open:hover {
+  color: var(--text);
+}
+.fg-subagent-summary-open .ui-icon {
+  width: var(--space-3);
+  height: var(--space-3);
+}
+.fg-subagent-task-pre {
+  margin: var(--space-1-5) 0 0;
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.fg-subagent-trace-stream {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.fg-subagent-summary {
+  padding-top: var(--space-2-5);
+  border-top: 1px solid var(--line);
+}
 .fg-plan-outline-add-trigger.rwb-button {
   color: var(--muted);
   font-size: var(--text-xs);

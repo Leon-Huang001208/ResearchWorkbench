@@ -55,24 +55,35 @@ export interface CollaborationConfig {
 }
 
 export interface CollaborationBranchState {
+  subagentId?: string;
   collabBranchId: string;
   agentLabel?: string;
   role?: string;
   taskTitle?: string;
+  taskPrompt?: string;
+  readOnly?: boolean;
+  stepCount?: number;
   harnessId: string;
   harnessName?: string;
   modelId?: string;
   status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | string;
+  currentAction?: string;
   elapsedMs?: number | null;
   usage?: ResearchTurnTokenUsage | null;
   error?: string;
   artifactDir?: string;
+  summaryFile?: string;
   artifactPaths?: string[];
   summaryExcerpt?: string;
+  summaryTruncated?: boolean;
 }
 
 export interface CollaborationMeta {
   enabled: boolean;
+  dispatchMode?: 'outline_parallel' | 'dynamic_subagents' | 'multi_harness' | string;
+  maxConcurrency?: number;
+  outlineChapters?: string[];
+  synthesisChapters?: string[];
   stage?: 'plan' | 'workers' | 'synthesis' | 'completed' | 'failed' | 'cancelled' | string;
   lead?: {
     harnessId?: string;
@@ -85,6 +96,12 @@ export interface CollaborationMeta {
   branches: CollaborationBranchState[];
   synthesisStatus?: string;
   failedBranches?: string[];
+}
+
+export interface ConfirmedOutlineInput {
+  chapters: string[];
+  supplementNote?: string;
+  sourceTurnId?: string;
 }
 
 export interface FocusSelection {

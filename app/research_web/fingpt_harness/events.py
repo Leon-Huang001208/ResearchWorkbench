@@ -567,15 +567,66 @@ _FRIENDLY_TOOL_LABELS: dict[str, str] = {
     "get_stock_financials": "财务报表",
     "get_stock_valuation": "个股估值",
     "get_stock_profile": "公司概况",
+    "get_stock_consensus": "一致预期",
+    "get_stock_flow_margin": "资金流向",
+    "get_stock_holders_events": "股东与事件",
+    "get_stock_risk_metrics": "个股风险指标",
+    "get_index_quote": "指数行情",
+    "get_index_kline": "指数 K 线",
+    "get_etf_kline": "ETF K 线",
+    "get_etf_quote": "ETF 行情",
+    "search_fund_info": "基金检索",
+    "get_fund_nav": "基金净值",
+    "get_trading_calendar": "交易日历",
+    "search_announcements": "公司公告",
+    "get_financial_news": "财经资讯",
     "search_assets": "标的检索",
     "get_intel_feed": "情报流",
     "get_economic_calendar": "财经日历",
+    "get_economic_series": "宏观经济序列",
     "search_knowledge": "知识库检索",
     "read_knowledge_doc": "知识库文档",
     "search_report_library": "研报库检索",
     "read_report_artifact": "研报库读取",
     "web_search": "联网搜索",
+    "tool_search": "检索可用工具",
+    "rwb_datahub_status": "数据中心状态",
+    "rwb_datahub_describe_tool": "读取接口契约",
+    "rwb_datahub_browse_domains": "浏览数据域",
+    "list_skills": "检索投研技能",
+    "get_skill_guide": "读取技能指南",
+    "read_skill_asset": "读取技能资产",
+    "update_plan": "更新研究计划",
+    "spawn_research_subagent": "派发子智能体",
+    "wait_research_subagents": "等待子智能体",
 }
+
+
+def format_subagent_live_action(
+    tool_name: str,
+    summary_label: str,
+    *,
+    done: bool = False,
+    failed: bool = False,
+) -> str:
+    """Build a crisp Chinese live-action line for a running subagent row."""
+    base = strip_mcp_tool_prefix(tool_name).lower()
+    prefix = "调用异常：" if failed else ("已完成 " if done else "正在执行 ")
+    if base in {"shell", "exec", "bash", "run_command", "execute_command"}:
+        if failed:
+            return "脚本执行异常，正在修正…"
+        return "已完成数据脚本计算" if done else "正在运行数据计算脚本…"
+    friendly = _FRIENDLY_TOOL_LABELS.get(base)
+    if friendly:
+        # Preserve trailing target/param if present after `·`
+        parts = str(summary_label or "").split("·", 1)
+        tail = parts[1].strip() if len(parts) == 2 else ""
+        if tail and not tail.startswith("/bin/"):
+            return f"{prefix}{friendly} · {tail}"[:88]
+        return f"{prefix}{friendly}"[:88]
+    clean = str(summary_label or base or "研究步骤").strip()
+    return f"{prefix}{clean}"[:88]
+
 
 _ERROR_CODE_ZH: dict[str, str] = {
     "quiet_hours": "数据源处于静默时段",
@@ -594,6 +645,7 @@ _ERROR_CODE_ZH: dict[str, str] = {
 _HARNESS_LABEL_CLEANUP: dict[str, str] = {
     "antigravity (agy)": "Antigravity",
     "deepseek harness (dsh)": "DeepSeek Harness",
+    "codex cli": "Codex",
 }
 
 
@@ -881,9 +933,14 @@ def unwrap_mcp_error_message(raw_text: Any) -> str:
     # 2. Truncated MCP CallToolResult dict repr fallback via regex extraction
     if text.startswith(("{'content':", '{"content":')) or '"error":' in text:
         code_m = re.search(r'["\']code["\']\s*:\s*["\']([A-Za-z0-9_.-]+)["\']', text)
-        msg_m = re.search(r'["\']message["\']\s*:\s*["\']([^"\'\\]{2,220})', text)
+        # Match either double-quoted or single-quoted JSON/Python string without chopping on inner opposite quotes
+        msg_m = re.search(
+            r'["\']message["\']\s*:\s*(?:"((?:\\.|[^"\\]){2,320})"|\'((?:\\.|[^\'\\]){2,320})\')',
+            text,
+        )
         code_val = code_m.group(1).lower() if code_m else ""
-        msg_val = msg_m.group(1).strip() if msg_m else ""
+        raw_msg = (msg_m.group(1) or msg_m.group(2)) if msg_m else ""
+        msg_val = raw_msg.replace('\\"', '"').replace("\\'", "'").strip()
         formatted = _format_mcp_error_code_and_message(code_val, msg_val)
         if formatted:
             return formatted

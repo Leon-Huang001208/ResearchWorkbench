@@ -544,18 +544,22 @@ def test_mcp_bridge_normalizes_cross_market_args_and_preserves_error_details() -
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
 
+    from app.research_web.datahub.contract_policy import (
+        ContractViolationError,
+        prepare_business_tool_arguments,
+        validate_business_tool_arguments,
+    )
     from app.research_web.fingpt_harness.mcp_bridge import (
         MCPToolError,
-        _normalize_harness_business_args,
         _validate_business_tool_args,
     )
 
     # 1. get_intel_feed strips .SH/.SZ/.BJ suffix so 6-digit regex passes
     intel_args = {"feed": "news", "code": "603986.SH", "query": "兆易创新", "limit": 12}
-    applied = _normalize_harness_business_args("get_intel_feed", intel_args)
+    intel_norm, applied = prepare_business_tool_arguments("get_intel_feed", intel_args)
     assert "strip_intel_code_suffix" in applied
-    assert intel_args["code"] == "603986"
-    _validate_business_tool_args("get_intel_feed", intel_args)
+    assert intel_norm["code"] == "603986"
+    validate_business_tool_arguments("get_intel_feed", intel_norm)
 
     # 2. get_stock_kline overseas normalizes adjustment=none, drops redundant begin_date/count,
     #    and clamps end_date == market local today to yesterday
@@ -571,16 +575,16 @@ def test_mcp_bridge_normalizes_cross_market_args_and_preserves_error_details() -
         "end_date": us_today.isoformat(),
         "count": 80,
     }
-    us_applied = _normalize_harness_business_args("get_stock_kline", us_args)
+    us_norm, us_applied = prepare_business_tool_arguments("get_stock_kline", us_args)
     assert "overseas_adjustment_none" in us_applied
     assert "drop_redundant_begin_date" in us_applied
     assert "drop_history_count" in us_applied
     assert "clamp_market_today_end_date" in us_applied
-    assert us_args["adjustment"] == "none"
-    assert "begin_date" not in us_args
-    assert "count" not in us_args
-    assert us_args["end_date"] == (us_today - timedelta(days=1)).isoformat()
-    _validate_business_tool_args("get_stock_kline", us_args)
+    assert us_norm["adjustment"] == "none"
+    assert "begin_date" not in us_norm
+    assert "count" not in us_norm
+    assert us_norm["end_date"] == (us_today - timedelta(days=1)).isoformat()
+    validate_business_tool_arguments("get_stock_kline", us_norm)
 
     # 3. get_index_kline appends .SH/.SZ/.BJ for bare supported CN indexes; unsupported 980017 returns actionable hint
     idx_args = {
@@ -589,16 +593,17 @@ def test_mcp_bridge_normalizes_cross_market_args_and_preserves_error_details() -
         "end_date": "2026-06-05",
         "frequency": "daily",
     }
-    assert "append_index_sh_suffix" in _normalize_harness_business_args("get_index_kline", idx_args)
-    assert idx_args["index"] == "000300.SH"
-    _validate_business_tool_args("get_index_kline", idx_args)
+    idx_norm, idx_applied = prepare_business_tool_arguments("get_index_kline", idx_args)
+    assert "append_index_sh_suffix" in idx_applied
+    assert idx_norm["index"] == "000300.SH"
+    validate_business_tool_arguments("get_index_kline", idx_norm)
 
-    with pytest.raises(MCPToolError) as exc_idx:
-        _validate_business_tool_args(
+    with pytest.raises(ContractViolationError) as exc_idx:
+        validate_business_tool_arguments(
             "get_index_kline",
             {"index": "980017", "start_date": "2026-06-01", "end_date": "2026-06-05"},
         )
-    assert "980xxx" in str(exc_idx.value)
+    assert "980xxx" in exc_idx.value.message
 
     # 4. get_stock_financials CN cash_flow with integer periods explains single-element list requirement
     with pytest.raises(MCPToolError) as exc_fin:

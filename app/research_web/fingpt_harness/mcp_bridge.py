@@ -17,12 +17,10 @@ import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
@@ -30,12 +28,19 @@ from pydantic import ValidationError
 
 from core.observability import get_logger
 
-from ..datahub.contracts import foreign_equity
+from ..datahub.contract_policy import (
+    ContractViolationError,
+    build_compact_catalog,
+    build_fallback_guidance,
+    build_mcp_instructions,
+    concise_tool_schema,
+    prepare_business_tool_arguments,
+    validate_business_tool_arguments,
+)
 from ..datahub.task_contracts import (
     TASKS,
     browse_business_domains,
     business_directory,
-    business_query,
     describe_business_tool,
 )
 from ..store import StoreError
@@ -305,6 +310,7 @@ class TurnTokenRecord:
     issued_at: float
     expires_at: float
     expires_at_mono: float
+    allow_subagents: bool = False
 
 
 class LocalMCPTokenRegistry:
@@ -337,6 +343,7 @@ class LocalMCPTokenRegistry:
         as_of: str | None = None,
         ttl_seconds: float | None = None,
         raw_token: str | None = None,
+        allow_subagents: bool = False,
     ) -> tuple[str, TurnTokenRecord]:
         token = (
             raw_token.strip()
@@ -356,6 +363,7 @@ class LocalMCPTokenRegistry:
             issued_at=now_wall,
             expires_at=now_wall + ttl,
             expires_at_mono=now_mono + ttl,
+            allow_subagents=bool(allow_subagents),
         )
         with self._lock:
             self._prune_expired_locked(now_mono, now_wall)
@@ -498,6 +506,7 @@ class HarnessMCPBridge:
         turn_id: str,
         harness_id: str,
         as_of: str | None = None,
+        allow_subagents: bool = False,
     ) -> TurnMCPConfig:
         """Write a private 0600 per-turn MCP config inside .control/ and bind a short-lived token."""
         url = self.resolve_endpoint_url()
@@ -510,6 +519,7 @@ class HarnessMCPBridge:
                 as_of=as_of,
                 ttl_seconds=self._token_ttl_seconds,
                 raw_token=external_token,
+                allow_subagents=allow_subagents,
             )
         else:
             token, _rec = self.token_registry.issue(
@@ -518,6 +528,7 @@ class HarnessMCPBridge:
                 harness_id=harness_id,
                 as_of=as_of,
                 ttl_seconds=self._token_ttl_seconds,
+                allow_subagents=allow_subagents,
             )
 
         def _revoke() -> None:
@@ -992,324 +1003,131 @@ def _summarize_tool_title(tool_name: str, arguments: dict[str, Any]) -> str:
     return f"DataHub · {tool_name} ({clean_hint})" if clean_hint else f"DataHub · {tool_name}"
 
 
-_BUSINESS_VALUE_ERROR_HINTS: dict[str, str] = {
-    "invalid_date_range": (
-        "日期区间无效（start_date 晚于 end_date，或超出数据源支持的历史窗口）。"
-        "请使用 YYYY-MM-DD 格式并确保 start_date <= end_date，或缩短区间/改用其他周期与工具。"
-    ),
-    "calendar_dates_required": (
-        "当前日历 scope（forexfactory）必须同时提供 start_date 和 end_date（YYYY-MM-DD，间隔不超过 30 天）；"
-        "或改用 scope='china_calendar' / 'trading_economics' / 'official_schedule'。"
-    ),
-    "workload_too_large": (
-        "单次查询时间跨度或工作量超出上限（例如超过 30 天），请缩短 start_date 到 end_date 的跨度后重试。"
-    ),
-    "conflicting_asset_identity": (
-        "asset / index 与 windcode 字段互相冲突，请只提供其中一个标准证券代码（如 600519.SH 或 000300.SH）。"
-    ),
-    "directory_only_index": (
-        "当前指数代码仅用于目录查询（.HSID），不支持直接拉取行情，请先用 search_assets 检索可交易指数代码。"
-    ),
-    "transcript_asset_required": (
-        "使用公开纪要源时必须提供明确标的 asset（例如美股/港股代码），请补充 asset 字段后重试。"
-    ),
-    "public_transcript_filter_unsupported": (
-        "公开纪要源不支持 query / start_date / end_date / report_id 过滤，请仅传 asset 与 limit。"
-    ),
-    "daily_history_requires_prior_session": (
-        "历史日线 end_date 不能为标的所在市场当地当日（A股按北京时间、港股按香港时间、美股按美东时间）；"
-        "请将 end_date 改为前一交易日/前一天，或改用 get_stock_quote 获取最新行情。"
-    ),
-    "future_provider_date": (
-        "end_date 晚于标的所在市场当前日期（美股按美东时区计算），请调小 end_date 后重试。"
-    ),
-    "unsupported_overseas_adjustment": (
-        "港股与美股历史 K 线仅支持 adjustment='none'（不复权），请改传 adjustment='none'。"
-    ),
-    "unsupported_cn_financial_dataset": (
-        "A 股财务接口不支持 dataset='balance_sheet' 或 'ratios'；"
-        "请改用 dataset='financial_highlights'（主要财务摘要，禁传 period/periods）、"
-        "'income_statement'（利润表）、'indicators'（多期财务指标）或单期 'cash_flow'/'profitability'。"
-    ),
-    "financial_period_required": (
-        "A 股 dataset='profitability' 或 'cash_flow' 必须传入单元素报告期列表，例如 periods=['2026-09-30']（不可传整数或多个报告期）。"
-    ),
-    "financial_period_limit": (
-        "periods 数量超出限制：A 股 income_statement 最多 8 期，港美股须为 1–20 的整数。"
-    ),
-    "stock_tool_parameter_mismatch": (
-        "存在互斥参数组合：financial_highlights 禁传 period/periods；"
-        "get_stock_kline 在 view='history' 日线模式下禁传 count；page 仅 financial_highlights 可传。"
-    ),
-    "invalid_index_identity": (
-        "指数代码不受支持或缺少交易所后缀：沪深指数须用 000xxx.SH / 93xxxx.SH / 399xxx.SZ / 899xxx.BJ，"
-        "全球指数用 SP500 / NASDAQ / HSI 等；980xxx 等国证指数请先调 search_assets 或改用中证行业指数/ETF。"
-    ),
-    "overseas_stock_daily_only": (
-        "港美股 K 线仅支持日频（daily），且不支持 aftime / issusp / afdate / count 字段。"
-    ),
-    "invalid_asset": (
-        "证券代码格式无效，请使用标准带后缀代码（如 600519.SH、00700.HK、NVDA.US），或先调用 search_assets 检索。"
-    ),
-}
-
-_CN_BARE_CODE_SUFFIX_RE = re.compile(r"^([0-9]{6})\.(?:SH|SZ|BJ)$", re.IGNORECASE)
-_CN_BARE_INDEX_SH_RE = re.compile(r"^(?:000[0-9]{3}|93[0-9]{4})$")
-_CN_BARE_INDEX_SZ_RE = re.compile(r"^399[0-9]{3}$")
-_CN_BARE_INDEX_BJ_RE = re.compile(r"^899[0-9]{3}$")
-
-
-def _normalize_harness_business_args(
-    tool_name: str,
-    cleaned: dict[str, Any],
-) -> list[str]:
-    """Safely normalize common cross-market LLM parameter slips on Harness MCP calls."""
-    applied: list[str] = []
-
-    if tool_name == "get_intel_feed":
-        raw_code = cleaned.get("code")
-        if isinstance(raw_code, str):
-            m = _CN_BARE_CODE_SUFFIX_RE.match(raw_code.strip())
-            if m:
-                cleaned["code"] = m.group(1)
-                applied.append("strip_intel_code_suffix")
-
-    elif tool_name == "get_index_kline":
-        raw_idx = cleaned.get("index")
-        if isinstance(raw_idx, str):
-            idx_clean = raw_idx.strip()
-            if _CN_BARE_INDEX_SH_RE.fullmatch(idx_clean):
-                cleaned["index"] = f"{idx_clean}.SH"
-                applied.append("append_index_sh_suffix")
-            elif _CN_BARE_INDEX_SZ_RE.fullmatch(idx_clean):
-                cleaned["index"] = f"{idx_clean}.SZ"
-                applied.append("append_index_sz_suffix")
-            elif _CN_BARE_INDEX_BJ_RE.fullmatch(idx_clean):
-                cleaned["index"] = f"{idx_clean}.BJ"
-                applied.append("append_index_bj_suffix")
-
-    elif tool_name == "get_stock_kline":
-        if cleaned.get("start_date") and cleaned.get("begin_date"):
-            cleaned.pop("begin_date", None)
-            applied.append("drop_redundant_begin_date")
-
-        target = str(cleaned.get("asset") or cleaned.get("windcode") or "").strip()
-        overseas = foreign_equity(target) if target else None
-        view = str(cleaned.get("view") or "history").strip()
-
-        if overseas and cleaned.get("adjustment") not in (None, "none"):
-            cleaned["adjustment"] = "none"
-            applied.append("overseas_adjustment_none")
-
-        has_wind_only = any(
-            cleaned.get(k) is not None for k in ("period", "aftime", "issusp", "afdate")
-        )
-        if view == "history" and not has_wind_only and "count" in cleaned:
-            cleaned.pop("count", None)
-            applied.append("drop_history_count")
-
-        raw_end = cleaned.get("end_date")
-        if view == "history" and isinstance(raw_end, str) and len(raw_end.strip()) == 10:
-            try:
-                end_dt = date.fromisoformat(raw_end.strip())
-            except ValueError:
-                end_dt = None
-            if end_dt is not None:
-                zone_name = "Asia/Shanghai"
-                if overseas:
-                    zone_name = "Asia/Hong_Kong" if overseas.endswith(".HK") else "America/New_York"
-                market_today = datetime.now(ZoneInfo(zone_name)).date()
-                if end_dt == market_today:
-                    prev_day = market_today - timedelta(days=1)
-                    raw_start = str(
-                        cleaned.get("start_date") or cleaned.get("begin_date") or ""
-                    ).strip()
-                    can_clamp = True
-                    if raw_start:
-                        try:
-                            can_clamp = date.fromisoformat(raw_start) <= prev_day
-                        except ValueError:
-                            can_clamp = False
-                    if can_clamp:
-                        cleaned["end_date"] = prev_day.isoformat()
-                        applied.append("clamp_market_today_end_date")
-
-    if applied:
-        log.info("fingpt_mcp_args_normalized", tool_name=tool_name, adjustments=applied)
-    return applied
-
-
-def _concise_tool_schema(tool_name: str) -> dict[str, Any]:
-    """Build a compact parameter schema summary from describe_business_tool for LLM self-correction."""
-    try:
-        info = describe_business_tool(tool_name)
-    except KeyError:
-        return {}
-    raw_schema = info.get("input_schema") if isinstance(info.get("input_schema"), dict) else {}
-    raw_props = (
-        raw_schema.get("properties") if isinstance(raw_schema.get("properties"), dict) else {}
-    )
-    required = [f for f in (raw_schema.get("required") or []) if f != "request_id"]
-    compact_props: dict[str, Any] = {}
-    for pname, pspec in list(raw_props.items())[:25]:
-        if pname == "request_id" or not isinstance(pspec, dict):
-            continue
-        entry: dict[str, Any] = {}
-        if "type" in pspec:
-            entry["type"] = pspec["type"]
-        elif "anyOf" in pspec:
-            entry["anyOf"] = [
-                item.get("type") or item.get("enum") or "value"
-                for item in pspec["anyOf"]
-                if isinstance(item, dict)
-            ]
-        if "enum" in pspec:
-            entry["enum"] = list(pspec["enum"])[:12]
-        if "default" in pspec:
-            entry["default"] = pspec["default"]
-        desc = str(pspec.get("description") or "").strip()
-        if desc:
-            entry["description"] = desc[:120]
-        compact_props[pname] = entry
-    return {
-        "tool_name": tool_name,
-        "domain_id": info.get("domain_id"),
-        "description": str(info.get("description") or "")[:200],
-        "required": required,
-        "parameters": compact_props,
-    }
-
-
-def _build_fallback_guidance(code: str, message: str, tool_name: str) -> str | None:
-    """Return explicit non-retry fallback instructions for quiet_hours, invalid_date_range, and outages."""
-    hay = f"{code} {message}".lower()
-    if "quiet_hours" in hay or "静默" in message:
-        return (
-            f"数据源处于夜间静默时段（quiet_hours），请勿重复重试 `{tool_name}` 的同一静默数据源；"
-            "请改用其他非静默 DataHub 工具（如公告、行情、财务或外部宏观数据）或结合联网搜索补充，并在结论中说明来源与时效。"
-        )
-    if "invalid_date_range" in hay or "日期区间无效" in message or "date range" in hay:
-        return (
-            f"`{tool_name}` 拒绝当前日期区间（invalid_date_range，常见于起止倒置或超出 BaoStock 等源支持的历史区间）。"
-            "请勿以相同日期区间反复重试；请调整为受支持的起止日期/周期，或改用其他 DataHub 工具或联网搜索补充。"
-        )
-    if any(
-        token in hay
-        for token in (
-            "source_unavailable",
-            "provider_unavailable",
-            "upstream_unavailable",
-            "rate_limited",
-            "timeout",
-            "timed out",
-        )
-    ):
-        return (
-            f"`{tool_name}` 当前数据源暂不可用（{code or 'unavailable'}），请勿反复重试相同失败参数；"
-            "请切换备用工具或使用联网搜索交叉验证，并在回答中注明数据缺口。"
-        )
-    return None
-
-
 def _validate_business_tool_args(
     tool_name: str,
     cleaned: dict[str, Any],
     *,
     call_id: str = "tool-exec",
 ) -> None:
-    """Pre-validate DataHub business tool arguments and raise actionable MCPToolError on failure."""
-    task_spec = TASKS[tool_name]
-    validation_payload = dict(cleaned)
-    if "request_id" not in validation_payload:
-        sanitized_id = re.sub(r"[^A-Za-z0-9_.:-]", "_", str(call_id))[:64] or "tool-exec"
-        validation_payload["request_id"] = sanitized_id
+    """Delegate business tool validation to contract_policy and wrap violations into MCPToolError."""
     try:
-        task_spec.schema.model_validate(validation_payload)
-        business_query(tool_name, validation_payload)
-    except ValidationError as exc:
-        missing_fields: list[str] = []
-        unknown_fields: list[str] = []
-        invalid_fields: list[dict[str, str]] = []
-        matched_reason: str | None = None
-        extra_hints: list[str] = []
-        for err in exc.errors():
-            loc = ".".join(str(part) for part in (err.get("loc") or ())) or "arguments"
-            etype = str(err.get("type") or "")
-            emsg = str(err.get("msg") or "invalid value")
-            raw_ctx_err = (
-                (err.get("ctx") or {}).get("error") if isinstance(err.get("ctx"), dict) else None
-            )
-            candidate_code = (
-                str(raw_ctx_err).strip()
-                if isinstance(raw_ctx_err, ValueError)
-                else emsg.removeprefix("Value error, ").strip()
-            )
-            if candidate_code in _BUSINESS_VALUE_ERROR_HINTS:
-                matched_reason = matched_reason or candidate_code
-                extra_hints.append(_BUSINESS_VALUE_ERROR_HINTS[candidate_code])
-            if etype == "missing":
-                missing_fields.append(loc)
-            elif etype == "extra_forbidden":
-                unknown_fields.append(loc)
-            else:
-                invalid_fields.append({"field": loc, "type": etype, "message": emsg})
-        parts: list[str] = []
-        if missing_fields:
-            parts.append(f"缺少必填字段: {', '.join(missing_fields)}")
-        if unknown_fields:
-            parts.append(f"不支持的未知字段: {', '.join(unknown_fields)}")
-        if invalid_fields:
-            bad_summary = "; ".join(
-                f"{item['field']} ({item['message']})" for item in invalid_fields[:6]
-            )
-            parts.append(f"字段格式或取值错误: {bad_summary}")
-        if extra_hints:
-            parts.extend(dict.fromkeys(extra_hints))
-        detail_text = "；".join(parts) or str(exc)
-        schema_summary = _concise_tool_schema(tool_name)
-        fallback = (
-            _build_fallback_guidance(matched_reason, detail_text, tool_name)
-            if matched_reason
-            else None
-        )
-        details: dict[str, Any] = {
-            "tool_name": tool_name,
-            "missing_fields": missing_fields,
-            "unknown_fields": unknown_fields,
-            "invalid_fields": invalid_fields,
-            "schema": schema_summary,
-        }
-        if matched_reason:
-            details["reason"] = matched_reason
-        if fallback:
-            details["fallback_guidance"] = fallback
-            detail_text = f"{detail_text} 建议：{fallback}"
+        validate_business_tool_arguments(tool_name, cleaned, call_id=call_id)
+    except ContractViolationError as exc:
         raise MCPToolError(
-            f"工具 `{tool_name}` 参数校验失败：{detail_text}。请对照 schema 字段要求修正后重试。",
+            exc.message,
             "invalid_tool_arguments",
             400,
-            details=details,
+            details=exc.to_details(),
         ) from exc
-    except ValueError as exc:
-        raw_code = str(exc).strip() or "invalid_tool_arguments"
-        hint = _BUSINESS_VALUE_ERROR_HINTS.get(raw_code)
-        schema_summary = _concise_tool_schema(tool_name)
-        fallback = _build_fallback_guidance(raw_code, hint or raw_code, tool_name)
-        msg = (
-            f"工具 `{tool_name}` 参数校验失败（{raw_code}）：{hint}"
-            if hint
-            else f"工具 `{tool_name}` 参数校验失败：{raw_code}。请对照 schema 字段要求修正后重试。"
+
+
+_MACRO_TOOL_NAMES = frozenset(
+    {
+        "get_economic_series",
+        "get_economic_calendar",
+        "get_public_macro_series",
+        "get_commodity_series",
+        "get_macro_indicators",
+        "get_china_macro",
+        "get_global_macro",
+    }
+)
+_MARKET_ARG_KEYS = (
+    "asset",
+    "assets",
+    "windcode",
+    "symbol",
+    "symbols",
+    "ticker",
+    "stock_code",
+    "secid",
+    "code",
+    "codes",
+    "index",
+    "indexes",
+)
+
+
+def _detect_market_hint(tool_name: str, arguments: dict[str, Any]) -> str:
+    """Best-effort market hint (CN/HK/US/MACRO/UNKNOWN) from tool name and raw arguments."""
+    explicit_market = str(arguments.get("market") or "").strip().upper()
+    if explicit_market in {"CN", "HK", "US", "MACRO"}:
+        return explicit_market
+    candidates: list[str] = []
+    for key in _MARKET_ARG_KEYS:
+        val = arguments.get(key)
+        if isinstance(val, str) and val.strip():
+            candidates.append(val.strip())
+        elif isinstance(val, list):
+            candidates.extend(
+                str(item).strip() for item in val if isinstance(item, str) and item.strip()
+            )
+    for raw in candidates:
+        upper = raw.upper()
+        if upper.endswith(".HK"):
+            return "HK"
+        if upper.endswith(".US"):
+            return "US"
+        if upper.endswith((".SH", ".SZ", ".BJ")):
+            return "CN"
+        if len(upper) == 6 and upper.isdigit():
+            return "CN"
+    if tool_name in _MACRO_TOOL_NAMES or tool_name.startswith(("get_economic_", "get_macro_")):
+        return "MACRO"
+    return "UNKNOWN"
+
+
+def _record_rsi_telemetry(
+    research: Any,
+    *,
+    tool_name: str,
+    outcome: str,
+    error_code: str = "",
+    missing_fields: list[str] | tuple[str, ...] = (),
+    unknown_fields: list[str] | tuple[str, ...] = (),
+    invalid_fields: list[str] | tuple[str, ...] = (),
+    adjustments: list[str] | tuple[str, ...] = (),
+    arg_keys: list[str] | tuple[str, ...] = (),
+    sample_args: dict[str, Any] | None = None,
+    provider: str = "",
+    market_hint: str = "UNKNOWN",
+    client_hint: str = "FinGPT",
+    latency_ms: int = 0,
+    trigger_auto_evaluate: bool = False,
+) -> None:
+    """Record tool invocation friction telemetry to DataHubRSIService (best-effort, never raises)."""
+    rsi = getattr(research, "datahub_rsi", None)
+    if rsi is None:
+        return
+    record_fn = getattr(rsi, "record_invocation", None)
+    if not callable(record_fn):
+        return
+    try:
+        record_fn(
+            tool_name=tool_name,
+            outcome=outcome,
+            error_code=error_code,
+            missing_fields=tuple(missing_fields),
+            unknown_fields=tuple(unknown_fields),
+            invalid_fields=tuple(invalid_fields),
+            adjustments=tuple(adjustments),
+            arg_keys=tuple(arg_keys),
+            sample_args=sample_args or {},
+            provider=provider,
+            market_hint=market_hint,
+            client_hint=client_hint,
+            latency_ms=max(0, int(latency_ms)),
         )
-        if fallback:
-            msg = f"{msg} 建议：{fallback}"
-        details: dict[str, Any] = {
-            "tool_name": tool_name,
-            "reason": raw_code,
-            "schema": schema_summary,
-        }
-        if fallback:
-            details["fallback_guidance"] = fallback
-        raise MCPToolError(msg, "invalid_tool_arguments", 400, details=details) from exc
+        if trigger_auto_evaluate:
+            auto_fn = getattr(rsi, "maybe_auto_evaluate", None)
+            if callable(auto_fn):
+                auto_fn(tool_name)
+    except Exception as exc:  # noqa: BLE001 - RSI telemetry must never impact tool execution
+        log.debug(
+            "fingpt_local_mcp_rsi_telemetry_failed",
+            tool_name=tool_name,
+            error_type=type(exc).__name__,
+        )
 
 
 async def _execute_local_datahub_tool(
@@ -1321,6 +1139,12 @@ async def _execute_local_datahub_tool(
     datahub = getattr(research, "datahub", None)
     if datahub is None:
         raise StoreError("DataHub 服务未就绪", "datahub_unavailable", 503)
+
+    started_mono = time.monotonic()
+    raw_args = dict(arguments)
+    raw_arg_keys = sorted(str(k) for k in raw_args)
+    market_hint = _detect_market_hint(tool_name, raw_args)
+    client_hint = str(getattr(record, "harness_id", None) or "FinGPT")
 
     cleaned = dict(arguments)
     conditional_field = _load_conditional_default_fields().get(tool_name)
@@ -1335,17 +1159,67 @@ async def _execute_local_datahub_tool(
         cleaned["as_of"] = record.as_of
 
     call_id = f"mcp-{record.turn_id[:16]}-{uuid4().hex[:8]}"
-    _normalize_harness_business_args(tool_name, cleaned)
-    _validate_business_tool_args(tool_name, cleaned, call_id=call_id)
+    cleaned, _adjustments = prepare_business_tool_arguments(tool_name, cleaned, as_of=record.as_of)
+    try:
+        _validate_business_tool_args(tool_name, cleaned, call_id=call_id)
+    except MCPToolError as exc:
+        cause = exc.__cause__
+        if isinstance(cause, ContractViolationError):
+            err_code = cause.code
+            missing_fields = list(cause.missing_fields)
+            unknown_fields = list(cause.unknown_fields)
+            invalid_fields = [
+                (
+                    f"{item.get('field', '')}:{item.get('type', '')}"
+                    if isinstance(item, dict)
+                    else str(item)
+                )
+                for item in cause.invalid_fields
+            ]
+        else:
+            err_code = exc.code
+            missing_fields = []
+            unknown_fields = []
+            invalid_fields = []
+        _record_rsi_telemetry(
+            research,
+            tool_name=tool_name,
+            outcome="contract_violation",
+            error_code=err_code,
+            missing_fields=missing_fields,
+            unknown_fields=unknown_fields,
+            invalid_fields=invalid_fields,
+            adjustments=_adjustments,
+            arg_keys=raw_arg_keys,
+            sample_args=raw_args,
+            market_hint=market_hint,
+            client_hint=client_hint,
+            latency_ms=int((time.monotonic() - started_mono) * 1000),
+            trigger_auto_evaluate=True,
+        )
+        raise
 
     try:
         outcome = await datahub.execute_tool(record.session_id, call_id, tool_name, cleaned)
     except StoreError as exc:
-        fallback = _build_fallback_guidance(exc.code, str(exc), tool_name)
+        _record_rsi_telemetry(
+            research,
+            tool_name=tool_name,
+            outcome="runtime_error",
+            error_code=exc.code,
+            adjustments=_adjustments,
+            arg_keys=raw_arg_keys,
+            sample_args=raw_args,
+            market_hint=market_hint,
+            client_hint=client_hint,
+            latency_ms=int((time.monotonic() - started_mono) * 1000),
+            trigger_auto_evaluate=True,
+        )
+        fallback = build_fallback_guidance(exc.code, str(exc), tool_name)
         details: dict[str, Any] = {"tool_name": tool_name}
         msg = str(exc)
         if exc.code == "invalid_data_query":
-            details["schema"] = _concise_tool_schema(tool_name)
+            details["schema"] = concise_tool_schema(tool_name)
         if fallback:
             details["fallback_guidance"] = fallback
             if fallback not in msg:
@@ -1357,7 +1231,7 @@ async def _execute_local_datahub_tool(
 
     err_code = str(outcome.get("error_code") or outcome.get("failure_code") or "")
     err_msg = str(outcome.get("error") or outcome.get("message") or "")
-    fallback_note = _build_fallback_guidance(err_code, err_msg, tool_name)
+    fallback_note = build_fallback_guidance(err_code, err_msg, tool_name)
 
     dataset_id = str(outcome.get("dataset_id") or "")
     rows_preview: list[dict[str, Any]] = []
@@ -1375,20 +1249,80 @@ async def _execute_local_datahub_tool(
     if not columns and rows_preview:
         columns = list(rows_preview[0].keys())
 
+    row_count = int(outcome.get("row_count") or len(rows_preview))
     result_payload: dict[str, Any] = {
         **outcome,
         "tool_name": tool_name,
         "title": _summarize_tool_title(tool_name, cleaned),
         "columns": columns,
         "rows": rows_preview,
-        "row_count": int(outcome.get("row_count") or len(rows_preview)),
+        "row_count": row_count,
     }
-    if fallback_note and (
+    status_low = str(outcome.get("status") or "").lower()
+    is_failed = (
         outcome.get("data_success") is False
-        or str(outcome.get("status") or "").lower() in {"failed", "error", "quiet_hours"}
-        or err_code
-    ):
+        or status_low in {"failed", "error", "quiet_hours"}
+        or bool(err_code)
+    )
+    if fallback_note and is_failed:
         result_payload["fallback_guidance"] = fallback_note
+
+    provider_name = str(outcome.get("provider") or outcome.get("source") or "")
+    latency_ms = int((time.monotonic() - started_mono) * 1000)
+    if is_failed:
+        _record_rsi_telemetry(
+            research,
+            tool_name=tool_name,
+            outcome="runtime_error",
+            error_code=err_code or status_low or "runtime_error",
+            adjustments=_adjustments,
+            arg_keys=raw_arg_keys,
+            sample_args=raw_args,
+            provider=provider_name,
+            market_hint=market_hint,
+            client_hint=client_hint,
+            latency_ms=latency_ms,
+            trigger_auto_evaluate=True,
+        )
+    elif row_count == 0:
+        _record_rsi_telemetry(
+            research,
+            tool_name=tool_name,
+            outcome="empty_result",
+            adjustments=_adjustments,
+            arg_keys=raw_arg_keys,
+            sample_args=raw_args,
+            provider=provider_name,
+            market_hint=market_hint,
+            client_hint=client_hint,
+            latency_ms=latency_ms,
+            trigger_auto_evaluate=True,
+        )
+    elif _adjustments:
+        _record_rsi_telemetry(
+            research,
+            tool_name=tool_name,
+            outcome="normalized_ok",
+            adjustments=_adjustments,
+            arg_keys=raw_arg_keys,
+            sample_args=raw_args,
+            provider=provider_name,
+            market_hint=market_hint,
+            client_hint=client_hint,
+            latency_ms=latency_ms,
+        )
+    else:
+        _record_rsi_telemetry(
+            research,
+            tool_name=tool_name,
+            outcome="ok",
+            arg_keys=raw_arg_keys,
+            sample_args=raw_args,
+            provider=provider_name,
+            market_hint=market_hint,
+            client_hint=client_hint,
+            latency_ms=latency_ms,
+        )
     return result_payload
 
 
@@ -1905,12 +1839,11 @@ async def _dispatch_local_tool_call(
             if datahub is not None and callable(getattr(datahub, "catalog", None))
             else {}
         )
-        directory = business_directory(list(TASKS))
-        return {
-            **(catalog if isinstance(catalog, dict) else {}),
-            "business_directory_format": directory["format"],
-            "business_domains": directory["domains"],
-        }
+        facade = _load_mcp_harness_facade()
+        return build_compact_catalog(
+            catalog if isinstance(catalog, dict) else {},
+            max_response_bytes=facade.HARNESS_RESPONSE_BYTES,
+        )
 
     if tool_name == "rwb_datahub_execute_tool":
         inner_name = arguments.get("tool_name")
@@ -1926,7 +1859,7 @@ async def _dispatch_local_tool_call(
                 "arguments 必须是 JSON 对象（dict）",
                 "invalid_tool_arguments",
                 400,
-                details={"tool_name": inner_name, "schema": _concise_tool_schema(inner_name)},
+                details={"tool_name": inner_name, "schema": concise_tool_schema(inner_name)},
             )
         effective_name = inner_name
         effective_args = dict(inner_args or {})
@@ -2087,20 +2020,7 @@ def create_local_mcp_harness_router(
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": {"name": "research-workbench-harness", "version": "1.0.0"},
-                    "instructions": (
-                        "Research Workbench Local Harness MCP: call the 48 direct named DataHub "
-                        "financial tools (prefer direct tools over rwb_datahub_execute_tool), "
-                        "8 PIT empirical tools, read-only Knowledge/Report library tools "
-                        "(search_knowledge, read_knowledge_doc, search_report_library, read_report_artifact), "
-                        "and Research Skills (list_skills, get_skill_guide, read_skill_asset). "
-                        "Key DataHub argument rules: "
-                        "(1) get_stock_financials for CN stocks supports financial_highlights (no period/periods), "
-                        "income_statement (<=8 periods), indicators, and single-period cash_flow/profitability (periods=['YYYY-MM-DD']); "
-                        "balance_sheet/ratios are HK/US only. "
-                        "(2) get_stock_kline for HK/US stocks uses adjustment='none' and end_date strictly before market local today (US=America/New_York). "
-                        "(3) get_intel_feed.code takes a 6-digit stock code without suffix (e.g. '603986'). "
-                        "(4) get_index_kline supports 000xxx.SH / 93xxxx.SH / 399xxx.SZ / 899xxx.BJ or global IDs (SP500/HSI)."
-                    ),
+                    "instructions": build_mcp_instructions(include_subagents=True),
                 },
             )
 
@@ -2108,12 +2028,17 @@ def create_local_mcp_harness_router(
             return _rpc_result(req_id, {})
 
         if method == "tools/list":
+            from .subagents import SUBAGENT_MCP_TOOL_DEFINITIONS
+
             facade = _load_mcp_harness_facade()
             directory = business_directory(list(TASKS))
+            tools = list(facade.HARNESS_TOOL_DEFINITIONS)
+            if record.allow_subagents:
+                tools.extend(SUBAGENT_MCP_TOOL_DEFINITIONS)
             return _rpc_result(
                 req_id,
                 {
-                    "tools": facade.HARNESS_TOOL_DEFINITIONS,
+                    "tools": tools,
                     "_meta": {
                         "rwb.business_directory_format": directory["format"],
                         "rwb.business_domains": directory["domains"],
@@ -2122,19 +2047,39 @@ def create_local_mcp_harness_router(
             )
 
         if method == "tools/call":
+            from .subagents import SUBAGENT_MCP_TOOL_NAMES
+
             facade = _load_mcp_harness_facade()
             tool_name = params.get("name")
             tool_args = params.get("arguments")
-            if not isinstance(tool_name, str) or tool_name not in facade.HARNESS_TOOL_NAMES:
+            if not isinstance(tool_name, str) or (
+                tool_name not in facade.HARNESS_TOOL_NAMES
+                and tool_name not in SUBAGENT_MCP_TOOL_NAMES
+            ):
                 return _rpc_error(req_id, -32601, "tool_not_found")
             if tool_args is None:
                 tool_args = {}
             if not isinstance(tool_args, dict):
                 return _rpc_error(req_id, -32602, "invalid_params")
             try:
-                payload = await _dispatch_local_tool_call(
-                    research, orchestrator, record, tool_name, tool_args
-                )
+                if tool_name in SUBAGENT_MCP_TOOL_NAMES:
+                    if not record.allow_subagents:
+                        raise MCPToolError(
+                            "子智能体禁止继续派生下级子智能体（仅允许单层 depth=1）",
+                            "subagent_nesting_forbidden",
+                            403,
+                        )
+                    if orchestrator is None or not hasattr(
+                        orchestrator, "handle_subagent_mcp_call"
+                    ):
+                        raise StoreError("子智能体运行时暂未就绪", "subagent_unavailable", 503)
+                    payload = await orchestrator.handle_subagent_mcp_call(
+                        record, tool_name, tool_args
+                    )
+                else:
+                    payload = await _dispatch_local_tool_call(
+                        research, orchestrator, record, tool_name, tool_args
+                    )
             except (StoreError, ValueError, ValidationError) as exc:
                 code = exc.code if isinstance(exc, StoreError) else "invalid_tool_arguments"
                 msg_text = str(exc) if isinstance(exc, StoreError) else str(exc) or code
