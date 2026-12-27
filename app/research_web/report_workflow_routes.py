@@ -612,6 +612,8 @@ def upload_principal(request):
         if exc.code != "handoff_identity_required":
             raise
         return None
+    if actor.auth_source == "local_resident":
+        return None
     if actor.auth_source == "tenant_gateway" and not actor.is_primary:
         return None
     return actor.principal_id

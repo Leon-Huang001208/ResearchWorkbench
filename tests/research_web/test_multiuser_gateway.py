@@ -2399,3 +2399,123 @@ def test_default_gateway_mounts_service_probes_business_and_inventory(tmp_path):
             ).status_code
             == 401
         )
+
+
+def test_resident_mode_primary_admin_can_handoff_fingpt_draft_while_non_primary_denied(
+    tmp_path, monkeypatch
+):
+    """Mac mini resident-bound primary mode (service_only=False) allows primary admin handoffs/drafts."""
+    from types import SimpleNamespace
+
+    from app.research_web.main import create_app
+    from app.research_web.service import ResearchService
+    from app.research_web.store import Store
+
+    monkeypatch.delenv("RWB_TENANT_MODE", raising=False)
+    monkeypatch.delenv("RWB_TENANT_USER", raising=False)
+    monkeypatch.delenv("RWB_TENANT_PRIMARY", raising=False)
+
+    accounts = AccountStore(tmp_path / "gateway")
+    admin = accounts.create_user("admin", "a safe admin password", role="admin")
+    accounts.create_user("admin2", "a safe second admin pass", role="admin")
+    accounts.create_user("alice", "a safe alice password", role="user")
+
+    class _StubClient:
+        async def health(self):
+            return {"status": "ok"}
+
+        async def close(self):
+            return None
+
+    store = Store(tmp_path / "primary-data")
+    service = ResearchService(_StubClient(), store)
+    backend_app = create_app(service)
+    assert getattr(backend_app.state, "report_principal_resolver", None) is None
+
+    pool = Pool()
+    pool.primary_user_id = admin.id
+    pool.service_only = False
+
+    async def backend_for(user_id):
+        if user_id == admin.id:
+            return SimpleNamespace(url="http://127.0.0.1:19999", key="", service_only=False)
+        return SimpleNamespace(url="http://127.0.0.1:19999", key=user_id, service_only=False)
+
+    pool.backend_for = backend_for
+    upstream = httpx.AsyncClient(transport=httpx.ASGITransport(app=backend_app))
+    gateway = create_gateway(accounts, pool, origin="http://localhost", upstream=upstream)
+
+    headers = {
+        "Origin": "http://localhost",
+        "X-Research-User-Action": "?1",
+        "Idempotency-Key": "fingpt-promote-abc123",
+    }
+
+    with TestClient(backend_app), TestClient(gateway, base_url="http://localhost") as browser:
+        # Create a real FinGPT session on the running primary backend (no mocked resolver!)
+        created_session = store.create("fingpt", "兆易创新下跌复盘")
+        created_session.update(
+            session_family="external",
+            execution_engine="external",
+            fingpt_terminal=True,
+            created=True,
+        )
+        store.save()
+        sid = created_session["id"]
+        payload = {
+            "source_kind": "fingpt_session",
+            "source_run_id": sid,
+            "source_version": "turn-1",
+            "source_title": "兆易创新下跌复盘",
+            "source_route": f"#/fingpt?session={sid}",
+            "request_id": "fingpt-promote-abc123",
+            "title": "兆易创新下跌复盘",
+            "summary": "存储周期见顶预期与估值消化共同导致阶段性回调。",
+            "markdown": "# 兆易创新下跌复盘\n\n核心结论：估值与周期预期共振。",
+        }
+        # 1. Ordinary member MUST be denied with 403 primary_administrator_required
+        assert login(browser, "alice", "a safe alice password").status_code == 200
+        member_resp = browser.post(
+            "/api/research/report-runs/handoffs/drafts", json=payload, headers=headers
+        )
+        assert member_resp.status_code == 403
+        assert member_resp.json()["error"]["code"] == "primary_administrator_required"
+
+        # 2. Secondary non-primary admin MUST ALSO be denied with 403 primary_administrator_required
+        assert login(browser, "admin2", "a safe second admin pass").status_code == 200
+        sec_resp = browser.post(
+            "/api/research/report-runs/handoffs/drafts", json=payload, headers=headers
+        )
+        assert sec_resp.status_code == 403
+        assert sec_resp.json()["error"]["code"] == "primary_administrator_required"
+
+        # 3. Primary admin succeeds end-to-end (201 Created) on real resident backend
+        assert login(browser, "admin", "a safe admin password").status_code == 200
+        ok_resp = browser.post(
+            "/api/research/report-runs/handoffs/drafts", json=payload, headers=headers
+        )
+        assert ok_resp.status_code == 201, ok_resp.text
+        data = ok_resp.json()
+        assert data["created"] is True
+        assert data["workflow_id"]
+        assert data["draft_id"]
+
+        # 3b. Primary admin can also query the handoff draft & run handoff metadata
+        lookup_resp = browser.get(
+            "/api/research/report-runs/handoffs/drafts",
+            params={"request_id": "fingpt-promote-abc123"},
+        )
+        assert lookup_resp.status_code == 200, lookup_resp.text
+        lookup_data = lookup_resp.json()
+        assert lookup_data["found"] is True
+        assert lookup_data["items"][0]["draft_id"] == data["draft_id"]
+        run_handoff_resp = browser.get(f"/api/research/report-runs/{data['draft_id']}/handoff")
+        assert run_handoff_resp.status_code == 200, run_handoff_resp.text
+
+        # 4. In service_only=True mode, empty backend.key MUST still fail closed (403)
+        pool.service_only = True
+        strict_resp = browser.post(
+            "/api/research/report-runs/handoffs/drafts", json=payload, headers=headers
+        )
+        assert strict_resp.status_code == 403
+        assert strict_resp.json()["error"]["code"] == "primary_administrator_required"

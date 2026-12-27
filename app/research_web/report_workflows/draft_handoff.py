@@ -357,6 +357,20 @@ def resolve_request_principal(request: Request) -> PrincipalContext:
                 is_primary=raw_primary is True,
                 auth_source="app_resolver",
             )
+        log.warning("report_handoff_principal_missing")
+        raise WorkflowError("报告交接缺少可信账号身份", "handoff_identity_required", 403)
+
+    if (
+        not (os.environ.get("RWB_TENANT_USER") or "").strip()
+        and getattr(request.app.state, "primary_user_id", None) is None
+        and getattr(request.app.state, "pool", None) is None
+    ):
+        return PrincipalContext(
+            principal_id="local_primary",
+            is_admin=True,
+            is_primary=True,
+            auth_source="local_resident",
+        )
 
     log.warning("report_handoff_principal_missing")
     raise WorkflowError("报告交接缺少可信账号身份", "handoff_identity_required", 403)
