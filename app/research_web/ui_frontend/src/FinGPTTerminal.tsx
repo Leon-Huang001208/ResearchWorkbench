@@ -5346,7 +5346,6 @@ function AnswerActions({t,question,text,sources,sessionId,retry,onExcerpt,onCros
         onClick={()=>{collapse();onPromoteReport(report);}}
       >
         <ShellIcon name="document"/>
-        <span>转为报告</span>
       </Button>
     )}
     {onExcerpt && action('bookmark','摘录到笔记',onExcerpt)}
