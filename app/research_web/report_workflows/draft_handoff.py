@@ -297,7 +297,11 @@ def _manager(request: Request):
 
 def resolve_request_principal(request: Request) -> PrincipalContext:
     """Resolve authenticated caller identity from server-owned context only."""
-    if os.environ.get("RWB_TENANT_MODE") == "1":
+    raw_tenant_mode = os.environ.get("RWB_TENANT_MODE", "")
+    if raw_tenant_mode not in {"", "0", "1"}:
+        log.warning("report_handoff_tenant_mode_invalid")
+        raise WorkflowError("报告交接缺少可信账号身份", "handoff_identity_required", 403)
+    if raw_tenant_mode == "1":
         actor = getattr(request.state, "report_primary_actor", None)
         authorize = getattr(request.state, "report_authorize", None)
         verified = bool(
@@ -315,32 +319,37 @@ def resolve_request_principal(request: Request) -> PrincipalContext:
     state_user = getattr(request.state, "user", None)
     if state_user is not None:
         uid = str(getattr(state_user, "id", "") or "").strip()
-        if uid:
-            raw_groups = getattr(state_user, "groups", ()) or ()
-            groups = tuple(str(g).strip() for g in raw_groups if str(g).strip())
-            is_admin = bool(
-                getattr(state_user, "is_admin", False) is True
-                or str(getattr(state_user, "role", "")).strip().lower() == "admin"
-            )
-            raw_primary = getattr(state_user, "is_primary", None)
-            if raw_primary is not None:
-                is_primary: bool | None = raw_primary is True
-            else:
-                primary_uid = getattr(request.app.state, "primary_user_id", None)
-                if primary_uid is None:
-                    pool = getattr(request.app.state, "pool", None)
-                    primary_uid = getattr(pool, "primary_user_id", None)
-                is_primary = bool(primary_uid and uid == str(primary_uid))
-            return PrincipalContext(
-                principal_id=uid,
-                principal_groups=groups,
-                is_admin=is_admin,
-                is_primary=is_primary,
-                auth_source="request_state",
-            )
+        if not uid:
+            log.warning("report_handoff_principal_missing")
+            raise WorkflowError("报告交接缺少可信账号身份", "handoff_identity_required", 403)
+        raw_groups = getattr(state_user, "groups", ()) or ()
+        groups = tuple(str(g).strip() for g in raw_groups if str(g).strip())
+        is_admin = bool(
+            getattr(state_user, "is_admin", False) is True
+            or str(getattr(state_user, "role", "")).strip().lower() == "admin"
+        )
+        raw_primary = getattr(state_user, "is_primary", None)
+        if raw_primary is not None:
+            is_primary: bool | None = raw_primary is True
+        else:
+            primary_uid = getattr(request.app.state, "primary_user_id", None)
+            if primary_uid is None:
+                pool = getattr(request.app.state, "pool", None)
+                primary_uid = getattr(pool, "primary_user_id", None)
+            is_primary = bool(primary_uid and uid == str(primary_uid))
+        return PrincipalContext(
+            principal_id=uid,
+            principal_groups=groups,
+            is_admin=is_admin,
+            is_primary=is_primary,
+            auth_source="request_state",
+        )
 
     resolver = getattr(request.app.state, "report_principal_resolver", None)
-    if callable(resolver):
+    if resolver is not None:
+        if not callable(resolver):
+            log.warning("report_handoff_principal_missing")
+            raise WorkflowError("报告交接缺少可信账号身份", "handoff_identity_required", 403)
         resolved = resolver(request)
         if isinstance(resolved, PrincipalContext):
             return resolved
@@ -360,8 +369,21 @@ def resolve_request_principal(request: Request) -> PrincipalContext:
         log.warning("report_handoff_principal_missing")
         raise WorkflowError("报告交接缺少可信账号身份", "handoff_identity_required", 403)
 
+    tenant_env_present = any(
+        (os.environ.get(name) or "").strip()
+        for name in (
+            "RWB_TENANT_USER",
+            "RWB_TENANT_PRIMARY",
+            "RWB_TENANT_SERVICE_ONLY",
+            "RWB_TENANT_GATEWAY_KEY_FILE",
+        )
+    )
+    research_service_only = (
+        getattr(getattr(request.app.state, "research", None), "service_only", False) is True
+    )
     if (
-        not (os.environ.get("RWB_TENANT_USER") or "").strip()
+        not tenant_env_present
+        and not research_service_only
         and getattr(request.app.state, "primary_user_id", None) is None
         and getattr(request.app.state, "pool", None) is None
     ):

@@ -3108,7 +3108,8 @@ export function FinGPTTerminal(p:FormProps) {
         }),
       });
       if(!resp.ok){
-        const errBody=await resp.json().catch(()=>({})) as {error?:string | {code?:string;message?:string};message?:string;detail?:string};
+        const rawErr=await resp.json().catch(()=>null);
+        const errBody=(rawErr && typeof rawErr==='object' ? rawErr : {}) as {error?:string | {code?:string;message?:string};message?:string;detail?:string};
         const errCode=typeof errBody.error==='string' ? errBody.error : (errBody.error?.code || (typeof errBody.detail==='string' ? errBody.detail : ''));
         const errMsg=typeof errBody.error==='object' && errBody.error?.message ? errBody.error.message : (errBody.message || (typeof errBody.detail==='string' ? errBody.detail : ''));
         const friendly=

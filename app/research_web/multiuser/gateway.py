@@ -3307,8 +3307,17 @@ def create_gateway(
             ):
                 return error("primary_administrator_required", 403)
             handoff = report_handoff_route(request.method, request.url.path)
-            use_handoff_bridge = handoff and bool(
-                getattr(pool, "service_only", False) or getattr(backend, "service_only", False)
+            pool_service_only = bool(
+                getattr(
+                    pool,
+                    "service_only",
+                    getattr(getattr(pool, "config", None), "service_only", False),
+                )
+            )
+            use_handoff_bridge = handoff and (
+                pool_service_only
+                or bool(getattr(backend, "service_only", False))
+                or bool(backend.key)
             )
             if handoff and not report_admin:
                 return error("primary_administrator_required", 403)

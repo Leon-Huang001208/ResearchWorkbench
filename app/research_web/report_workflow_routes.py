@@ -584,6 +584,8 @@ def _guard_editor_preview(request, run_id):
     with catalog._exclusive():
         if _protected_run(catalog.data, run_id):
             actor = draft_handoff.resolve_request_principal(request)
+            if actor.auth_source == "local_resident":
+                raise _delivery_denied()
             draft_handoff.enforce_report_project_write_boundary(actor)
             valid = getattr(request.app.state, "delivery_session_valid", None)
             if not callable(valid) or valid(request, actor.principal_id) is not True:
@@ -674,6 +676,8 @@ def _verify_origin(request, service, data, sid, fid, relative, action, digest):
     if not callable(resolver) or not callable(valid):
         raise _delivery_denied()
     actor = draft_handoff.resolve_request_principal(request)
+    if actor.auth_source == "local_resident":
+        raise _delivery_denied()
     if actor.auth_source == "tenant_gateway" and not actor.is_primary:
         raise _delivery_denied()
     if valid(request, actor.principal_id) is not True:
@@ -801,6 +805,8 @@ def _controlled_pdf(request, run_id, filename, preview):
         if not callable(resolve):
             raise _delivery_denied()
         actor = draft_handoff.resolve_request_principal(request)
+        if actor.auth_source == "local_resident":
+            raise _delivery_denied()
         if actor.auth_source == "tenant_gateway" and not actor.is_primary:
             raise _delivery_denied()
         session_valid = getattr(request.app.state, "delivery_session_valid", None)
