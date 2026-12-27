@@ -1363,6 +1363,10 @@ F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时�
 
 `app/research_web/datahub/onboarding_routes.py` 在 `main.py` 挂载 `/api/research/datahub/onboarding/*`（9 项操作：`GET/POST /tasks`、`GET /tasks/{task_id}`、`POST /tasks/{task_id}/{decisions/{decision_id},resume,mapping,verify,drift-check,promote-default}`）。所有写操作纳入 `main.py` 显式写保护（`X-Research-User-Action: ?1` + 明确 `Content-Length <= 64 KiB`）；全部路径与查询参数已在 `api_parameter_docs.py` 与 `architecture-map.json` 登记；长期默认源晋升严格拒绝未显式批准或自动晋升请求（`403`/`409`）。
 
+## DataHub 工具契约自进化（RSI，2026-12-27）
+
+`app/research_web/datahub/rsi_routes.py` 在 `main.py` 挂载 `/api/research/datahub/rsi/*`（7 项操作：`GET /status`、`GET /telemetry`、`GET /proposals`、`POST /evaluate`、`POST /proposals/{proposal_id}/{approve,reject,rollback}`），由严格惰性 SQLite 初始化的 `DataHubRSIService` 驱动，并向 `app/research_web/datahub/contract_policy.py` 注册运行态热插拔 Overlay。所有写操作纳入 `main.py` `local_boundary` 与显式写保护（`X-Research-User-Action: ?1` + `Content-Length <= 64 KiB`），全部路径与查询参数已在 `api_parameter_docs.py` 与 `architecture-map.json` 登记；中/高风险提案（如忽略未知字段、路由建议）严禁自动生效，全部生效规则支持一键即时回滚。
+
 ## Phase P3 平台深化接口（`/api/research/platform-v3/*`，2026-12-26）
 
 `app/research_web/p3_platform/routes.py` 挂载 21 个端点（全部写操作均受 `main.py` 统一 `X-Research-User-Action: ?1` 与 `Content-Length <= 64 KiB` 写守卫保护，且 `PlatformV3Service` 严格懒初始化、构造期零文件系统 I/O）：

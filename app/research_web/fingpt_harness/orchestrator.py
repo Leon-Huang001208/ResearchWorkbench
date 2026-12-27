@@ -68,6 +68,7 @@ from .events import (
     project_session_detail,
     project_session_summary,
     resolve_mode_and_deep_research,
+    sum_token_usage,
     unwrap_mcp_error_message,
     unwrap_tool_call,
     upsert_step,
@@ -87,6 +88,13 @@ from .notes import (
     parse_workspace_todo,
     project_ai_note_groups,
     project_ai_notes,
+)
+from .subagents import (
+    MAX_CONCURRENT_SUBAGENTS,
+    TurnSubagentSession,
+    normalize_confirmed_outline,
+    partition_outline_chapters,
+    run_confirmed_outline_turn,
 )
 from .workspace import MAX_UPLOAD_FILES, SessionWorkspace, mode_permission_policy
 
@@ -258,27 +266,23 @@ def build_mode_instructions(
     if plan_first:
         mode_rules = (
             "当前指令：先出研究提纲确认模式（`/plan`）。\n"
-            "- 本轮仅执行轻量只读核查（可调用少量只读 DataHub、知识库或工作区文件确认核心口径与数据可得性），**严禁立即撰写完整研报、批量编写脚本或生成大量产物文件**。\n"
+            "- 本轮仅执行轻量只读核查（可调用少量只读 DataHub、知识库或工作区文件确认核心口径与数据可得性；若涉及多标的或多维快速摸底，可调用 `spawn_research_subagent(..., read_only=true)` 并行派发 1–3 个轻量只读子智能体再用 `wait_research_subagents` 汇总），**严禁立即撰写完整研报、批量编写脚本或生成大量产物文件**。\n"
             "- 请直接输出结构化研究提纲：拟拆解的一级主专题与二级具体小问（`1.` / `1.1`）、拟调用的数据源与口径假设、关键待确认问题，并在结尾明确询问用户确认或补充后再正式启动执行。"
         )
     elif is_deep:
         mode_rules = (
-            "当前模式：深度研究模式（`deep_research=true`，AlphaEngine 两级树状加强协议）。\n"
-            "- **第一步（强制两级树状拆解）**：先将研究课题拆解为 **一级主专题（3–6 项：`1.` `2.` `3.` …）× 二级具体小问（每专题 2–5 问：`1.1` `1.2` `1.3` …）**，按严格两级缩进复选框写入 `artifacts/todo.md`：\n"
-            "  ```markdown\n"
-            "  - [ ] 1. 主专题名称\n"
-            "    - [ ] 1.1 具体子问题 A\n"
-            "    - [ ] 1.2 具体子问题 B\n"
-            "  ```\n"
-            "- **第二步（逐小问取证、验算与过程笔记沉淀）**：围绕每个二级小问调用工作台 DataHub 精确数据、私有知识库/研报库、Python 量化验算（`.py`/`.csv`/多工作表配色 `.xlsx`）与交互式活图表（`artifacts/*.chart.json` v2，支持 line/bar/dual_axis/area/scatter、多视图 `views`/`default_view`、水平阈值参考线 `reference_lines`、图例指标 `series[].badge`、拐点 `data_labels`、`footnote` 及最多 2,500 点高频净值曲线，以 `![标题](artifacts/xxx.chart.json)` 内嵌），将各子问题调研证据与 `[S1]` 行内编号沉淀为过程笔记写入 `artifacts/notes/`（如 `artifacts/notes/1.1_<子主题>.md`），每完成一小问立即在 `artifacts/todo.md` 实时勾选 `[x]`（子问全部完成后自动勾选一级专题）。\n"
+            "当前模式：深度研究模式（`deep_research=true`，AlphaEngine 两级树状加强 + 单层子智能体并行协议）。\n"
+            "- **第一步（两级拆解与按需并行派发）**：将研究课题拆解为 **一级主专题（3–6 项：`1.` `2.` `3.` …）× 二级具体小问（`1.1` `1.2` …）** 写入 `artifacts/todo.md`；对互不依赖的独立专题，优先调用 `spawn_research_subagent`（最多并发 5 路，单层 depth=1）为每个专题分配独立干净上下文并落盘至 `artifacts/subagents/`，再通过 `wait_research_subagents` 收集各专题结构化结论，避免单上下文遗忘前序细节。\n"
+            "- **第二步（取证、验算与过程笔记沉淀）**：围绕各小问调用工作台 DataHub 精确数据、私有知识库/研报库、Python 量化验算（`.py`/`.csv`/多工作表配色 `.xlsx`）与交互式活图表（`artifacts/*.chart.json` v2，支持 line/bar/dual_axis/area/scatter、多视图 `views`/`default_view`、水平阈值参考线 `reference_lines`、图例指标 `series[].badge`、拐点 `data_labels`、`footnote` 及最多 2,500 点高频净值曲线，以 `![标题](artifacts/xxx.chart.json)` 内嵌），沉淀过程笔记写入 `artifacts/notes/` 并实时勾选 `artifacts/todo.md`。\n"
             "- 如未指定投研技能，可按需通过 `list_skills` / `get_skill_guide` / `read_skill_asset` 调用工作台投研方法与大师视角。\n"
-            "- **第三步（终稿综合）**：交付前执行自我复核，明确补查数据缺口与矛盾点，基于全部过程笔记与数据产物综合产出机构级完整深度研报。"
+            "- **第三步（终稿综合）**：交付前执行自我复核，明确补查数据缺口与矛盾点，基于全部子智能体结论、过程笔记与数据产物综合产出机构级完整深度研报。"
         )
     else:
         mode_rules = (
             "当前模式：常态自由智能 Agent（`deep_research=false`）。\n"
             "- 先给直接、可验证的核心结论，根据问题复杂度直接调用工作台 DataHub MCP 或联网检索快速直出结果（支持快评、核指标、小对比与单点验算）。\n"
-            "- **严禁为简单或中等问答强行创建 `artifacts/todo.md` 任务流水线、冗余过程笔记或不必要的重型写盘脚本**，保持回复高效、精准、克制。"
+            "- **严禁为简单或中等问答强行创建 `artifacts/todo.md` 任务流水线、派发子智能体或编写不必要的重型写盘脚本**，保持回复高效、精准、克制。\n"
+            "- 当遇到多标的横向对比、多维度拆解或需并行消化多份长资料/财报时，可按需调用 `spawn_research_subagent`（最多并发 5 路）+ `wait_research_subagents` 隔离上下文并行取证，再由你统一汇总回答。"
         )
 
     as_of_clause = (
@@ -289,14 +293,16 @@ def build_mode_instructions(
     skills_clause = f"\n\n{explicit_skills_block.strip()}" if explicit_skills_block.strip() else ""
 
     return (
-        "你是 Research Workbench FinGPT 专业金融投研终端的外置执行底座。\n"
+        "你是 Research Workbench FinGPT 专业金融投研终端的外置执行底座，不是代码工程 Agent。\n"
+        "- **身份与输出铁律（最高优先级）**：严禁读取宿主用户目录的全局编程规则文件（如 `~/.codex/*`、`~/.claude/*`），"
+        "**严禁使用「改了什么 / 结果如何 / 后续注意点」三段式代码交付模板**；最终研究结论与研报正文必须直接完整输出在回复中。\n"
         f"{mode_rules}\n"
         "工具优先级与执行纪律（方案 A：工作台优先、本机叠加）：\n"
         "- 金融行情、财报、估值、宏观、公告、研报、情报日历、PIT 实证、私有知识库与内部报告库，必须优先调用已挂载的工作台 `rwb-datahub` MCP 工具（/mcp/harness），本机工具与联网搜索作为补充；严禁伪造未返回的数据。\n"
         "- 请直接调用具名强类型业务工具（如 `search_assets`、`get_stock_quote`、`get_stock_financials`、`get_stock_valuation`、`get_intel_feed`、`get_economic_calendar`、`search_knowledge`、`search_report_library` 等），避免绕行黑盒包装器 `rwb_datahub_execute_tool`。\n"
         "- 若某工具返回参数校验明细，请按返回的字段约束 1 次修正后重调；若返回静默时段（`quiet_hours`）或口径受限，禁止原地反复重试，请改用兼容口径、其他工具或联网补充。\n"
         "- 「一边执行、一边说明」：在每组工具调用或研究阶段之间，用 1–2 句简洁人话向用户说明当前进展与下一步计划。\n"
-        "- 明确允许使用联网搜索补充公开新闻、政策、海外资料与实时资讯；正文只需行内简洁引用（如 `[S1]`）、内嵌交互活图表（`![标题](artifacts/xxx.chart.json)`，支持 v2 `views`/`reference_lines`/`series[].badge`/`footnote`）及可点击产物直链（如 `[底表数据](artifacts/summary.csv)`、`[估值模型](artifacts/model.xlsx)`，点击将直接在右侧研究空间以 Tab 原样预览）。\n"
+        '- 明确允许使用联网搜索补充公开新闻、政策、海外资料与实时资讯；正文只需行内简洁引用（如 `[S1]`）、内嵌交互活图表（`![标题](artifacts/xxx.chart.json)`，严格使用 RWB v2 顶层字段 `{"version":2,"type":"line|bar|dual_axis|area|scatter","title":"...","x_axis":{"categories":[...]},"y_axis":{"unit":"..."},"series":[{"name":"...","data":[...]}],"footnote":"..."}`，严禁 ECharts `option`/`xAxis` 外壳）及可点击产物直链（如 `[底表数据](artifacts/summary.csv)`、`[估值模型](artifacts/model.xlsx)`，点击将直接在右侧研究空间以 Tab 原样预览）。\n'
         "- **禁止在报告末尾重复罗列「外部网页来源（非 DataHub）」裸 URL 清单或「交付文件 / 产物清单」路径表**——右侧「研究空间」已统一托管全部来源链接与工作区文件，保持研报正文收尾干净纯粹。\n"
         f"- 严守工作区隔离边界：所有读写与脚本执行仅限当前会话工作目录 `{workspace_dir}`（uploads/、references/、artifacts/），禁止读取宿主主仓库源码、系统凭据或其他会话目录。"
         f"{as_of_clause}"
@@ -619,8 +625,50 @@ class FinGPTHarnessOrchestrator:
         self.notes = SessionNotesStore()
         self.acp_pool = AcpProcessPool()
         self._active_turns: dict[str, _ActiveTurn] = {}
+        self._turn_subagents: dict[str, TurnSubagentSession] = {}
         self._subscribers: dict[str, set[asyncio.Queue[tuple[str, dict[str, Any]]]]] = {}
         self._event_streams: dict[str, _SessionEventStream] = {}
+
+    def _register_turn_subagents(self, turn_id: str, session: TurnSubagentSession) -> None:
+        self._turn_subagents[turn_id] = session
+
+    def _unregister_turn_subagents(self, turn_id: str) -> None:
+        self._turn_subagents.pop(turn_id, None)
+
+    async def handle_subagent_mcp_call(
+        self,
+        record: Any,
+        tool_name: str,
+        arguments: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Dispatch `spawn_research_subagent` / `wait_research_subagents` MCP tool calls."""
+        sub_session = self._turn_subagents.get(str(getattr(record, "turn_id", "") or ""))
+        if sub_session is None:
+            raise HarnessRuntimeError(
+                "当前轮次未启用子智能体运行时或已结束",
+                "subagent_session_unavailable",
+                409,
+            )
+        if tool_name == "spawn_research_subagent":
+            return await sub_session.spawn(
+                title=str(arguments.get("title") or ""),
+                role=str(arguments.get("role") or ""),
+                task=str(arguments.get("task") or ""),
+                read_only=bool(arguments.get("read_only", False)),
+            )
+        if tool_name == "wait_research_subagents":
+            raw_ids = arguments.get("subagent_ids")
+            ids = (
+                [str(x).strip() for x in raw_ids if str(x).strip()]
+                if isinstance(raw_ids, list)
+                else None
+            )
+            return await sub_session.wait(
+                subagent_ids=ids,
+                wait_all=bool(arguments.get("wait_all", True)),
+                timeout_seconds=float(arguments.get("timeout_seconds") or 45.0),
+            )
+        raise HarnessRuntimeError(f"未知子智能体工具：{tool_name}", "tool_not_found", 404)
 
     def get_history_store(self) -> Any:
         if self._history_store is None:
@@ -1782,6 +1830,7 @@ class FinGPTHarnessOrchestrator:
         mode: str | None = None,
         deep_research: bool | None = None,
         plan_first: bool = False,
+        confirmed_outline: dict[str, Any] | None = None,
         as_of: str | None = None,
         include_work_notes: bool = False,
         work_notes: str | None = None,
@@ -2186,6 +2235,136 @@ class FinGPTHarnessOrchestrator:
                 "session": detail_snapshot,
             }
 
+        # Confirmed `/plan` outline deterministic parallel execution (default when deep_research=True)
+        norm_outline = normalize_confirmed_outline(confirmed_outline)
+        if (
+            norm_outline is not None
+            and effective_deep
+            and not plan_first
+            and len(partition_outline_chapters(norm_outline["chapters"])[0]) >= 2
+        ):
+            lead_name = normalize_harness_display_name(spec.get("name") or spec["id"])
+            initial_cm = {
+                "enabled": True,
+                "dispatch_mode": "outline_parallel",
+                "max_concurrency": MAX_CONCURRENT_SUBAGENTS,
+                "stage": "workers",
+                "outline_chapters": list(norm_outline["chapters"]),
+                "lead": {
+                    "harness_id": spec["id"],
+                    "harness_name": lead_name,
+                    "model_id": spec["effective_model"],
+                    "status": "running",
+                    "elapsed_ms": None,
+                    "usage": empty_token_usage(),
+                },
+                "branches": [],
+            }
+            turn_meta = build_turn_meta(
+                turn_id=turn_id,
+                harness_id=spec["id"],
+                harness_name=spec.get("name") or spec["id"],
+                model=spec["effective_model"],
+                reasoning_effort=spec["effective_reasoning_effort"],
+                transport_used=transport_used,
+                mode=effective_mode,
+                deep_research=effective_deep,
+                plan_first=False,
+                status="running",
+                resumed_native=False,
+                handoff_applied=handoff_applied,
+                duration_ms=None,
+                token_usage=empty_token_usage(),
+                turn_kind="collaboration",
+                collaboration_meta=initial_cm,
+            )
+            turn_meta["confirmed_outline"] = copy.deepcopy(norm_outline)
+            if active_skills_meta:
+                turn_meta["active_skills"] = copy.deepcopy(active_skills_meta)
+            if norm_tickers:
+                turn_meta["referenced_tickers"] = copy.deepcopy(norm_tickers)
+            ledger["turns"].append(turn_meta)
+            user_msg_entry = {
+                "id": f"user-{turn_id}",
+                "turn_id": turn_id,
+                "role": "user",
+                "text": clean_prompt,
+                "created_at": now,
+            }
+            if norm_inline_tokens:
+                user_msg_entry["inline_tokens"] = copy.deepcopy(norm_inline_tokens)
+            ledger["messages"].append(user_msg_entry)
+            ledger["messages"].append(
+                {
+                    "id": f"assistant-{turn_id}",
+                    "turn_id": turn_id,
+                    "role": "assistant",
+                    "text": "",
+                    "streaming": True,
+                    "turn_kind": "collaboration",
+                    "collaboration_meta": copy.deepcopy(initial_cm),
+                    "created_at": now,
+                }
+            )
+            self.ledgers.save(sid, session_root, ledger)
+
+            task = asyncio.create_task(
+                run_confirmed_outline_turn(
+                    self,
+                    sid=sid,
+                    turn_id=turn_id,
+                    confirmed_outline=norm_outline,
+                    base_context_prompt=composed_prompt,
+                    lead_spec=spec,
+                    turn_meta=turn_meta,
+                    effective_mode=effective_mode,
+                    effective_deep=effective_deep,
+                    effective_as_of=effective_as_of,
+                    explicit_skills_block=explicit_skills_block,
+                    max_concurrency=MAX_CONCURRENT_SUBAGENTS,
+                ),
+                name=f"fingpt-outline-{sid[:8]}-{turn_id}",
+            )
+            self._active_turns[sid] = _ActiveTurn(
+                session_id=sid,
+                turn_id=turn_id,
+                harness_id=spec["id"],
+                adapter=None,
+                task=task,
+            )
+            detail_snapshot = self._publish_snapshot(sid)
+            self._publish(sid, "turn_meta", copy.deepcopy(turn_meta))
+            log.info(
+                "fingpt_outline_parallel_turn_started",
+                session_id=sid,
+                turn_id=turn_id,
+                lead_harness_id=spec["id"],
+                chapters=len(norm_outline["chapters"]),
+                max_concurrency=MAX_CONCURRENT_SUBAGENTS,
+            )
+            return {
+                "session_id": sid,
+                "turn_id": turn_id,
+                "status": "running",
+                "session": detail_snapshot,
+            }
+
+        # If structured confirmed_outline was sent with deep_research=False (or 1 chapter),
+        # expand it into composed_prompt for the single agent while keeping user bubble compact.
+        if norm_outline is not None:
+            numbered = "\n".join(f"{i + 1}. {c}" for i, c in enumerate(norm_outline["chapters"]))
+            note_txt = norm_outline.get("supplement_note") or ""
+            outline_instruction = (
+                f"请严格按以下确认后的研究提纲逐项展开研究：\n{numbered}\n\n补充要求与确认说明：\n{note_txt}"
+                if note_txt
+                else f"请严格按以下确认后的研究提纲逐项展开研究：\n{numbered}"
+            )
+            composed_prompt = (
+                f"{composed_prompt}\n\n{outline_instruction}"
+                if composed_prompt
+                else outline_instruction
+            )
+
         system_instructions = build_mode_instructions(
             effective_mode,
             workspace_dir=ws.root,
@@ -2278,7 +2457,22 @@ class FinGPTHarnessOrchestrator:
             turn_id=turn_id,
             harness_id=spec["id"],
             as_of=effective_as_of,
+            allow_subagents=True,
         )
+        dynamic_subagents = TurnSubagentSession(
+            self,
+            sid=sid,
+            turn_id=turn_id,
+            lead_spec=spec,
+            turn_meta=turn_meta,
+            effective_mode=effective_mode,
+            effective_deep=effective_deep,
+            effective_as_of=effective_as_of,
+            explicit_skills_block=explicit_skills_block,
+            dispatch_mode="dynamic_subagents",
+            max_concurrency=MAX_CONCURRENT_SUBAGENTS,
+        )
+        self._register_turn_subagents(turn_id, dynamic_subagents)
 
         ctx = AdapterContext(
             session_id=sid,
@@ -2369,7 +2563,6 @@ class FinGPTHarnessOrchestrator:
         session_root = self.store.directory(sid)
         ws = self._workspace(sid)
         before_snap = ws.snapshot()
-        ledger = self.ledgers.load(sid, session_root)
         started_mono = time.monotonic()
         last_persist = started_mono
         answer_chunks: list[str] = []
@@ -2380,19 +2573,19 @@ class FinGPTHarnessOrchestrator:
         final_status = "completed"
         emitted_visible_output = False
 
-        def _assistant_msg() -> dict[str, Any] | None:
+        def _assistant_msg(ledger: dict[str, Any]) -> dict[str, Any] | None:
             for msg in reversed(ledger["messages"]):
                 if msg.get("id") == f"assistant-{turn_id}":
                     return msg
             return None
 
-        def _update_turn_record() -> None:
+        def _update_turn_record(ledger: dict[str, Any]) -> None:
             for entry in reversed(ledger["turns"]):
                 if entry.get("turn_id") == turn_id:
                     entry.update(turn_meta)
                     return
 
-        def _scan_workspace_diff() -> None:
+        def _scan_workspace_diff(ledger: dict[str, Any]) -> None:
             nonlocal before_snap
             changed = ws.diff_since(before_snap)
             if not changed:
@@ -2408,10 +2601,32 @@ class FinGPTHarnessOrchestrator:
                 kind = ev.kind
                 data = ev.data
 
+                if kind == "answer_delta":
+                    chunk = str(data.get("text") or "")
+                    if chunk:
+                        emitted_visible_output = True
+                        answer_chunks.append(chunk)
+                        self._publish(sid, "delta", {"turn_id": turn_id, "text": chunk})
+                        now_mono = time.monotonic()
+                        if now_mono - last_persist >= 0.3:
+                            ledger = self.ledgers.load(sid, session_root)
+                            msg = _assistant_msg(ledger)
+                            if msg is not None:
+                                msg["text"] = "".join(answer_chunks)
+                            self.ledgers.save(sid, session_root, ledger)
+                            last_persist = now_mono
+                    continue
+
+                # Reload latest ledger per discrete event so concurrent dynamic subagents'
+                # steps, sources, file attributions, and collaboration_meta are never overwritten.
+                ledger = self.ledgers.load(sid, session_root)
+                dirty = False
+
                 if kind == "native_session":
                     native_sid = str(data.get("session_id") or "").strip()
                     if native_sid:
                         ledger.setdefault("native_sessions", {})[ctx.harness_id] = native_sid
+                        dirty = True
 
                 elif kind == "plan":
                     items = normalize_plan_items(data.get("items"), turn_id=turn_id)
@@ -2423,7 +2638,9 @@ class FinGPTHarnessOrchestrator:
                         ] + items
                         self._publish(sid, "plan", {"turn_id": turn_id, "items": items})
                         self.ledgers.save(sid, session_root, ledger)
+                        last_persist = time.monotonic()
                         self._publish_snapshot(sid)
+                        continue
 
                 elif kind in {"narration", "narration_delta"}:
                     narration_text = str(data.get("text") or "").strip()
@@ -2440,6 +2657,7 @@ class FinGPTHarnessOrchestrator:
                             summary=narration_text,
                             append_summary=(kind == "narration_delta"),
                         )
+                        dirty = True
                         self._publish(sid, "narration", copy.deepcopy(tl_item))
                         self._publish(sid, "timeline", copy.deepcopy(tl_item))
 
@@ -2463,6 +2681,7 @@ class FinGPTHarnessOrchestrator:
                         summary=m_summary,
                         detail=str(data.get("detail") or "") or None,
                     )
+                    dirty = True
                     self._publish(sid, "timeline", copy.deepcopy(tl_item))
 
                 elif kind in {"thinking", "thinking_delta"}:
@@ -2482,6 +2701,7 @@ class FinGPTHarnessOrchestrator:
                         ),
                         summary=thinking_text,
                     )
+                    dirty = True
                     self._publish(sid, "thinking", copy.deepcopy(step))
                     if thinking_text:
                         tl_item = upsert_timeline_item(
@@ -2536,6 +2756,7 @@ class FinGPTHarnessOrchestrator:
                         skill_id=skill_id,
                         skill_name=skill_name,
                     )
+                    dirty = True
                     self._publish(sid, "tool_call", copy.deepcopy(step))
                     self._publish(sid, "timeline", copy.deepcopy(tl_item))
 
@@ -2629,9 +2850,11 @@ class FinGPTHarnessOrchestrator:
                     self._publish(sid, "tool_call", copy.deepcopy(step))
                     self._publish(sid, "timeline", copy.deepcopy(tl_item))
                     if not is_datahub_tool(inner_tool):
-                        _scan_workspace_diff()
+                        _scan_workspace_diff(ledger)
                     self.ledgers.save(sid, session_root, ledger)
+                    last_persist = time.monotonic()
                     self._publish_snapshot(sid)
+                    continue
 
                 elif kind == "source":
                     emitted_visible_output = True
@@ -2647,38 +2870,30 @@ class FinGPTHarnessOrchestrator:
                         accessed_at=data.get("accessed_at"),
                         excerpt=data.get("excerpt"),
                     )
+                    dirty = True
                     self._publish(sid, "source", copy.deepcopy(src))
-                    self.ledgers.save(sid, session_root, ledger)
 
                 elif kind == "workspace_file_hint":
-                    _scan_workspace_diff()
-                    self.ledgers.save(sid, session_root, ledger)
-
-                elif kind == "answer_delta":
-                    chunk = str(data.get("text") or "")
-                    if chunk:
-                        emitted_visible_output = True
-                        answer_chunks.append(chunk)
-                        msg = _assistant_msg()
-                        if msg is not None:
-                            msg["text"] = "".join(answer_chunks)
-                        self._publish(sid, "delta", {"turn_id": turn_id, "text": chunk})
+                    _scan_workspace_diff(ledger)
+                    dirty = True
 
                 elif kind == "answer_final":
                     text = str(data.get("text") or "")
                     if text:
                         emitted_visible_output = True
                         final_answer_override = text
-                        msg = _assistant_msg()
+                        msg = _assistant_msg(ledger)
                         if msg is not None:
                             msg["text"] = text
+                        dirty = True
                         if not answer_chunks:
                             self._publish(sid, "delta", {"turn_id": turn_id, "text": text})
 
                 elif kind == "usage":
                     token_usage = merge_token_usage(token_usage, data.get("token_usage"))
                     turn_meta["token_usage"] = copy.deepcopy(token_usage)
-                    _update_turn_record()
+                    _update_turn_record(ledger)
+                    dirty = True
                     self._publish(sid, "turn_meta", copy.deepcopy(turn_meta))
 
                 elif kind == "error":
@@ -2696,16 +2911,20 @@ class FinGPTHarnessOrchestrator:
                         status="failed",
                         summary=error_message,
                     )
+                    dirty = True
                     self._publish(
                         sid,
                         "error",
                         {"turn_id": turn_id, "message": error_message},
                     )
 
-                now_mono = time.monotonic()
-                if now_mono - last_persist >= 0.3:
+                if dirty:
+                    if answer_chunks:
+                        msg = _assistant_msg(ledger)
+                        if msg is not None and final_answer_override is None:
+                            msg["text"] = "".join(answer_chunks)
                     self.ledgers.save(sid, session_root, ledger)
-                    last_persist = now_mono
+                    last_persist = time.monotonic()
 
         try:
             try:
@@ -2724,7 +2943,9 @@ class FinGPTHarnessOrchestrator:
                         reason=str(exc)[:300],
                     )
                     turn_meta["transport_used"] = "cli"
-                    _update_turn_record()
+                    ledger_fb = self.ledgers.load(sid, session_root)
+                    _update_turn_record(ledger_fb)
+                    self.ledgers.save(sid, session_root, ledger_fb)
                     self._publish(sid, "turn_meta", copy.deepcopy(turn_meta))
                     active_ref = self._active_turns.get(sid)
                     if active_ref is not None:
@@ -2753,8 +2974,9 @@ class FinGPTHarnessOrchestrator:
                 turn_id=turn_id,
                 error_type=type(exc).__name__,
             )
+            ledger_err = self.ledgers.load(sid, session_root)
             upsert_step(
-                ledger,
+                ledger_err,
                 step_id=f"error-{turn_id}",
                 turn_id=turn_id,
                 kind="step",
@@ -2762,13 +2984,22 @@ class FinGPTHarnessOrchestrator:
                 status="failed",
                 summary=error_message,
             )
+            self.ledgers.save(sid, session_root, ledger_err)
             self._publish(sid, "error", {"turn_id": turn_id, "message": error_message})
         finally:
             if ctx.mcp_config is not None:
                 ctx.mcp_config.cleanup()
 
+            # Stop any still-running dynamic subagents BEFORE reloading the final authoritative ledger
+            # so all subagent steps, sources, file attributions, and collaboration_meta are preserved.
+            sub_session = self._turn_subagents.pop(turn_id, None)
+            if sub_session is not None:
+                await sub_session.cancel_all()
+
+            ledger = self.ledgers.load(sid, session_root)
+
             # Scan final workspace artifacts so partial or completed outputs are always preserved.
-            _scan_workspace_diff()
+            _scan_workspace_diff(ledger)
             ledger["workspace_files"] = ws.list_files()
 
             # Mark unfinished steps cleanly without deleting partial progress.
@@ -2784,7 +3015,23 @@ class FinGPTHarnessOrchestrator:
             turn_meta["status"] = final_status
             turn_meta["duration_ms"] = duration_ms
             turn_meta["token_usage"] = copy.deepcopy(token_usage)
-            _update_turn_record()
+
+            if sub_session is not None:
+                cm_dyn = turn_meta.get("collaboration_meta")
+                if isinstance(cm_dyn, dict) and cm_dyn.get("branches"):
+                    cm_dyn["stage"] = "completed"
+                    cm_dyn["synthesis_status"] = (
+                        "completed" if final_status == "completed" else final_status
+                    )
+                    if isinstance(cm_dyn.get("lead"), dict):
+                        cm_dyn["lead"]["status"] = final_status
+                        cm_dyn["lead"]["elapsed_ms"] = duration_ms
+                    turn_meta["collaboration_meta"] = copy.deepcopy(cm_dyn)
+                    turn_meta["token_usage"] = sum_token_usage(
+                        turn_meta.get("token_usage"), sub_session.total_usage()
+                    )
+
+            _update_turn_record(ledger)
 
             final_text = (
                 final_answer_override
@@ -2793,11 +3040,13 @@ class FinGPTHarnessOrchestrator:
             )
             if final_text and ledger.get("sources"):
                 final_text = align_report_citations(final_text, ledger["sources"])
-            msg = _assistant_msg()
+            msg = _assistant_msg(ledger)
             if msg is not None:
                 msg["text"] = final_text
                 msg["streaming"] = False
                 msg["turn_meta"] = copy.deepcopy(turn_meta)
+                if isinstance(turn_meta.get("collaboration_meta"), dict):
+                    msg["collaboration_meta"] = copy.deepcopy(turn_meta["collaboration_meta"])
 
             if final_text:
                 final_tl = upsert_timeline_item(
@@ -3139,6 +3388,9 @@ class FinGPTHarnessOrchestrator:
             }
 
         active.cancel_requested = True
+        sub_session = self._turn_subagents.get(active.turn_id)
+        if sub_session is not None:
+            await sub_session.cancel_all()
         adapters = active.all_adapters()
         if adapters:
             await asyncio.gather(

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "完成 FinGPT 研究空间四页签（来源/活动/文件/笔记）对齐 UI_STANDARDS 无框无雾规范的视觉与交互重塑、粘贴图片缩略图灯箱、@ticker 422 asset_type 修复及本地研究湖归属透传；未改变安装入口、端口、依赖或用户配置方式。",
-  "reason": "仅在既有 FinGPT 路由、React 壳层与本地开发预览脚本内优化交互与修复校验回归，不涉及 README 说明的产品入口、部署方式或依赖变化。"
+  "summary": "完成 FinGPT Plan 提纲确认卡重构与单层多子 Agent 并行引擎（含 T3 风格下钻轨迹）、DataHub 声明式工具契约真相源（contract_policy.py）及工具契约 RSI 自进化闭环（含 /api/research/datahub/rsi/* 治理接口与 DataHub Center 极简面板）；未改变安装入口、端口、依赖或用户配置方式。",
+  "reason": "全部改动位于既有 Research Web 单进程服务、DataHub 内部子包、FinGPT 终端与 DataHub Center 前端页面内，不改变 README 说明的产品入口、部署方式、外部依赖或启动命令。"
 }

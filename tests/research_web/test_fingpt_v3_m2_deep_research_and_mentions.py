@@ -968,3 +968,1044 @@ async def test_structured_context_injection_inline_tokens_and_as_of_validation(
         user_msg = next(m for m in reloaded["messages"] if m["role"] == "user")
         assert user_msg["inline_tokens"] == inline_tokens
         assert user_msg["inline_tokens"][1]["text"] == " 用 "
+
+
+@pytest.mark.asyncio
+async def test_unified_subagent_engine_outline_parallel_and_depth1_mcp_guard(
+    tmp_path: Path,
+) -> None:
+    """Verify confirmed_outline 5-way parallel subagents + synthesis, MCP tools/list gating, and depth=1 guard."""
+    from app.research_web.fingpt_harness.mcp_bridge import create_local_mcp_harness_router
+    from app.research_web.fingpt_harness.subagents import (
+        MAX_CONCURRENT_SUBAGENTS,
+        partition_outline_chapters,
+    )
+
+    assert MAX_CONCURRENT_SUBAGENTS == 5
+
+    # 1. Chapter partitioning routes concluding/outlook chapter to Lead Synthesis
+    research_chs, synth_chs = partition_outline_chapters(
+        [
+            "事实层：到底跌了多少",
+            "定价层：估值还是盈利",
+            "基本面层：高景气是否定价",
+            "行业与相对估值层",
+            "资金与交易层",
+            "结论与前瞻判断",
+        ]
+    )
+    assert len(research_chs) == 5
+    assert synth_chs == ["结论与前瞻判断"]
+
+    # 2. End-to-end confirmed_outline parallel execution (2 research subagents + 1 lead synthesis)
+    dispatched_turns: list[tuple[str, str, bool]] = []
+
+    class _ParallelFakeAdapter(HarnessAdapter):
+        adapter_type = "codex"
+
+        async def stream_turn(self, ctx: AdapterContext):
+            allow_sub = False
+            if ctx.mcp_config is not None:
+                raw_tok = ctx.mcp_config.env.get("RWB_MCP_HARNESS_TOKEN") or ""
+                rec, _ = orch.mcp_bridge.token_registry.verify(raw_tok)
+                allow_sub = bool(rec and rec.allow_subagents)
+            dispatched_turns.append((ctx.turn_id, ctx.system_instructions[:40], allow_sub))
+            if "-synthesis" in ctx.turn_id:
+                yield AdapterEvent(
+                    kind="thinking",
+                    data={"id": "item_0", "text": "整合全部章节子智能体结论与口径"},
+                )
+                yield AdapterEvent(
+                    kind="tool_call",
+                    data={
+                        "call_id": "item_1",
+                        "tool_name": "get_stock_quote",
+                        "arguments": {"asset": "603986.SH"},
+                    },
+                )
+                yield AdapterEvent(
+                    kind="tool_result",
+                    data={
+                        "call_id": "item_1",
+                        "tool_name": "get_stock_quote",
+                        "arguments": {"asset": "603986.SH"},
+                        "status": "completed",
+                        "result": "603986.SH 复核完成",
+                    },
+                )
+                yield AdapterEvent(
+                    kind="usage",
+                    data={
+                        "token_usage": {
+                            "input_tokens": 500,
+                            "output_tokens": 300,
+                            "total_tokens": 800,
+                        }
+                    },
+                )
+                yield AdapterEvent(
+                    kind="answer_final",
+                    data={
+                        "text": "# 兆易创新深度研报\n\n已整合 2 路分章子智能体证据并完成结论与前瞻判断。"
+                    },
+                )
+            else:
+                # Deliberately emit colliding `item_0` / `item_1` IDs across every child subprocess
+                # (identical to real Codex CLI) to prove branch-namespaced step isolation!
+                yield AdapterEvent(
+                    kind="thinking",
+                    data={"id": "item_0", "text": f"规划 {ctx.turn_id} 取数与验算"},
+                )
+                yield AdapterEvent(
+                    kind="tool_call",
+                    data={
+                        "call_id": "item_1",
+                        "tool_name": "get_stock_kline",
+                        "arguments": {"windcode": "603986.SH"},
+                    },
+                )
+                yield AdapterEvent(
+                    kind="tool_result",
+                    data={
+                        "call_id": "item_1",
+                        "tool_name": "get_stock_kline",
+                        "arguments": {"windcode": "603986.SH"},
+                        "status": "completed",
+                        "result": "603986.SH 回撤测算完成",
+                    },
+                )
+                yield AdapterEvent(
+                    kind="usage",
+                    data={
+                        "token_usage": {
+                            "input_tokens": 200,
+                            "output_tokens": 120,
+                            "total_tokens": 320,
+                        }
+                    },
+                )
+                yield AdapterEvent(
+                    kind="answer_final",
+                    data={"text": f"分章核验完成（{ctx.turn_id}）：核心数据与口径一致。"},
+                )
+
+    store = Store(tmp_path / "store_subagents")
+    registry = _FakeRegistry()
+    orch = FinGPTHarnessOrchestrator(
+        store,
+        harness_registry=registry,
+        adapter_factory=lambda _spec: _ParallelFakeAdapter(),
+    )
+    app = FastAPI()
+    app.state.research = SimpleNamespace(
+        store=store,
+        fingpt_harness=orch,
+        service_only=False,
+        datahub=None,
+    )
+    app.include_router(create_router(orchestrator_resolver=lambda _req: orch))
+    app.include_router(create_local_mcp_harness_router())
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # Verify MCP tools/list exposes subagent tools ONLY for allow_subagents=True tokens
+        lead_tok, _ = orch.mcp_bridge.token_registry.issue(
+            session_id="s-guard",
+            turn_id="t-guard",
+            harness_id="builtin-codex",
+            allow_subagents=True,
+        )
+        child_tok, _ = orch.mcp_bridge.token_registry.issue(
+            session_id="s-guard",
+            turn_id="t-guard-child",
+            harness_id="builtin-codex",
+            allow_subagents=False,
+        )
+        r_lead_list = await client.post(
+            "/mcp/harness",
+            headers={"Authorization": f"Bearer {lead_tok}"},
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+        )
+        assert r_lead_list.status_code == 200
+        lead_tool_names = {t["name"] for t in r_lead_list.json()["result"]["tools"]}
+        assert "spawn_research_subagent" in lead_tool_names
+        assert "wait_research_subagents" in lead_tool_names
+
+        r_child_list = await client.post(
+            "/mcp/harness",
+            headers={"Authorization": f"Bearer {child_tok}"},
+            json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+        )
+        assert r_child_list.status_code == 200
+        child_tool_names = {t["name"] for t in r_child_list.json()["result"]["tools"]}
+        assert "spawn_research_subagent" not in child_tool_names
+        assert "wait_research_subagents" not in child_tool_names
+
+        # Child token calling spawn_research_subagent is hard-rejected (depth=1 guard)
+        r_child_call = await client.post(
+            "/mcp/harness",
+            headers={"Authorization": f"Bearer {child_tok}"},
+            json={
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "spawn_research_subagent",
+                    "arguments": {"title": "套娃测试", "task": "不应允许子智能体继续派生"},
+                },
+            },
+        )
+        assert r_child_call.status_code == 200
+        assert r_child_call.json()["result"]["isError"] is True
+        assert "subagent_nesting_forbidden" in r_child_call.json()["result"]["content"][0]["text"]
+
+        # Create session & launch confirmed_outline parallel turn
+        r_create = await client.post(
+            "/api/research/fingpt-harness/sessions",
+            json={"harness_id": "builtin-codex", "model": "gpt-5.4", "deep_research": True},
+        )
+        assert r_create.status_code == 201
+        sid = r_create.json()["id"]
+
+        r_turn = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/turns",
+            json={
+                "prompt": "按已确认的 3 项研究提纲启动分章并行深度研究",
+                "deep_research": True,
+                "confirmed_outline": {
+                    "chapters": [
+                        "事实层：到底跌了多少",
+                        "定价层：估值还是盈利",
+                        "结论与前瞻判断",
+                    ],
+                    "supplement_note": "截止日按 2026-12-25",
+                },
+            },
+        )
+        assert r_turn.status_code == 202, r_turn.text
+        detail = await _wait_for_idle(orch, sid)
+
+        # 2 child workers (allow_subagents=False) + 1 lead synthesis (allow_subagents=True)
+        assert len(dispatched_turns) == 3
+        child_runs = [row for row in dispatched_turns if "-synthesis" not in row[0]]
+        synth_runs = [row for row in dispatched_turns if "-synthesis" in row[0]]
+        assert len(child_runs) == 2
+        assert all(row[2] is False for row in child_runs)
+        assert len(synth_runs) == 1
+        assert synth_runs[0][2] is True
+
+        # Collaboration metadata & persisted chapter artifacts
+        turn_rec = detail["turns"][-1]
+        cm = turn_rec["collaboration_meta"]
+        assert cm["dispatch_mode"] == "outline_parallel"
+        assert cm["max_concurrency"] == 5
+        assert cm["stage"] == "completed"
+        assert len(cm["branches"]) == 2
+        assert all(br["status"] == "completed" for br in cm["branches"])
+        assert all(br["step_count"] == 2 for br in cm["branches"])
+        # Colliding item_0/item_1 across 2 child workers + 1 lead synthesis must never overwrite each other
+        all_steps = detail["steps"]
+        assert len(all_steps) == 6
+        for br in cm["branches"]:
+            bid = br["collab_branch_id"]
+            b_steps = [s for s in all_steps if s.get("collab_branch_id") == bid]
+            assert len(b_steps) == 2
+        lead_steps = [s for s in all_steps if not s.get("collab_branch_id")]
+        assert len(lead_steps) == 2
+        assert all(
+            any(p.endswith("/summary.md") for p in br["artifact_paths"]) for br in cm["branches"]
+        )
+        # Combined usage = 320 + 320 + 800 = 1440 total tokens
+        assert turn_rec["token_usage"]["total_tokens"] == 1440
+        # User bubble stayed compact (no 15-line prompt dump)
+        user_msg = [m for m in detail["messages"] if m["role"] == "user"][-1]
+        assert user_msg["text"] == "按已确认的 3 项研究提纲启动分章并行深度研究"
+        assistant_msg = [m for m in detail["messages"] if m["role"] == "assistant"][-1]
+        assert "已整合 2 路分章子智能体证据" in assistant_msg["text"]
+
+
+@pytest.mark.asyncio
+async def test_dynamic_mcp_subagents_concurrency_cap_5_and_zero_ledger_overwrite(
+    tmp_path: Path,
+) -> None:
+    """Dynamic MCP spawn/wait must enforce MAX_CONCURRENT_SUBAGENTS=5 and never lose ledger writes."""
+    from app.research_web.fingpt_harness.mcp_bridge import create_local_mcp_harness_router
+
+    active_children = 0
+    peak_active = 0
+    completed_children: list[str] = []
+
+    store = Store(tmp_path / "store_dynamic_subagents")
+    registry = _FakeRegistry()
+    client_holder: dict[str, httpx.AsyncClient] = {}
+
+    class _DynamicConcurrencyAdapter(HarnessAdapter):
+        adapter_type = "codex"
+
+        async def stream_turn(self, ctx: AdapterContext) -> AsyncIterator[AdapterEvent]:
+            nonlocal active_children, peak_active
+            raw_tok = ""
+            if ctx.mcp_config is not None:
+                raw_tok = str(ctx.mcp_config.env.get("RWB_MCP_HARNESS_TOKEN") or "")
+            rec, _ = orch.mcp_bridge.token_registry.verify(raw_tok)
+            is_lead = bool(rec and rec.allow_subagents)
+
+            if is_lead:
+                client = client_holder["client"]
+                # Spawn 6 subagents concurrently in one turn (> MAX_CONCURRENT_SUBAGENTS=5)
+                spawned_ids: list[str] = []
+                for idx in range(1, 7):
+                    resp = await client.post(
+                        "/mcp/harness",
+                        headers={"Authorization": f"Bearer {raw_tok}"},
+                        json={
+                            "jsonrpc": "2.0",
+                            "id": 100 + idx,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "spawn_research_subagent",
+                                "arguments": {
+                                    "title": f"并行专题 {idx}",
+                                    "role": f"专题 {idx} 核验",
+                                    "task": f"独立核验第 {idx} 路研究标的并写入结论底稿。",
+                                },
+                            },
+                        },
+                    )
+                    assert resp.status_code == 200
+                    body = resp.json()["result"]
+                    assert not body.get("isError"), body
+                    payload = json.loads(body["content"][0]["text"])
+                    spawned_ids.append(payload["subagent_id"])
+
+                # Emit lead events WHILE children are running to stress ledger merge safety
+                yield AdapterEvent(
+                    kind="thinking",
+                    data={"id": "lead-think-1", "text": "已派发 6 路专题子智能体，等待结果汇总"},
+                )
+
+                wait_resp = await client.post(
+                    "/mcp/harness",
+                    headers={"Authorization": f"Bearer {raw_tok}"},
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 200,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "wait_research_subagents",
+                            "arguments": {
+                                "subagent_ids": spawned_ids,
+                                "wait_all": True,
+                                "timeout_seconds": 30,
+                            },
+                        },
+                    },
+                )
+                assert wait_resp.status_code == 200
+                wait_payload = json.loads(wait_resp.json()["result"]["content"][0]["text"])
+                assert wait_payload["done"] is True
+                assert len(wait_payload["completed"]) == 6
+
+                # Emit lead tool_result & final answer AFTER children wrote to ledger
+                yield AdapterEvent(
+                    kind="tool_call",
+                    data={
+                        "call_id": "lead-call-final",
+                        "tool_name": "wait_research_subagents",
+                        "arguments": {"wait_all": True},
+                    },
+                )
+                yield AdapterEvent(
+                    kind="tool_result",
+                    data={
+                        "call_id": "lead-call-final",
+                        "tool_name": "wait_research_subagents",
+                        "arguments": {"wait_all": True},
+                        "status": "completed",
+                        "result": "6 路子智能体全部完成",
+                    },
+                )
+                yield AdapterEvent(
+                    kind="answer_delta",
+                    data={"text": "已完成 6 路并行研究汇总 [S1]。"},
+                )
+                yield AdapterEvent(
+                    kind="answer_final",
+                    data={"text": "已完成 6 路并行研究汇总 [S1]，所有子智能体账本完整保留。"},
+                )
+                return
+
+            # Child worker branch (depth=1)
+            active_children += 1
+            peak_active = max(peak_active, active_children)
+            try:
+                yield AdapterEvent(
+                    kind="tool_call",
+                    data={
+                        "call_id": f"call-{ctx.turn_id}",
+                        "tool_name": "get_stock_kline",
+                        "arguments": {"windcode": "603986.SH"},
+                    },
+                )
+                await asyncio.sleep(0.08)
+                yield AdapterEvent(
+                    kind="source",
+                    data={
+                        "source_kind": "web",
+                        "title": f"子智能体核验证据 {ctx.turn_id}",
+                        "provider": "公开披露",
+                        "url": f"https://example.com/{ctx.turn_id}",
+                    },
+                )
+                yield AdapterEvent(
+                    kind="tool_result",
+                    data={
+                        "call_id": f"call-{ctx.turn_id}",
+                        "tool_name": "get_stock_kline",
+                        "arguments": {"windcode": "603986.SH"},
+                        "status": "completed",
+                        "result": f"{ctx.turn_id} 核验完成",
+                    },
+                )
+                yield AdapterEvent(
+                    kind="usage",
+                    data={"input_tokens": 100, "output_tokens": 50, "total_tokens": 150},
+                )
+                yield AdapterEvent(
+                    kind="answer_delta",
+                    data={"text": f"专题结论（{ctx.turn_id}）：数据一致。"},
+                )
+                completed_children.append(ctx.turn_id)
+            finally:
+                active_children -= 1
+
+    orch = FinGPTHarnessOrchestrator(
+        store,
+        harness_registry=registry,
+        adapter_factory=lambda _spec: _DynamicConcurrencyAdapter(),
+    )
+    app = FastAPI()
+    app.state.research = SimpleNamespace(
+        store=store,
+        fingpt_harness=orch,
+        service_only=False,
+        datahub=None,
+    )
+    app.include_router(create_router(orchestrator_resolver=lambda _req: orch))
+    app.include_router(create_local_mcp_harness_router())
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        client_holder["client"] = client
+        r_create = await client.post(
+            "/api/research/fingpt-harness/sessions",
+            json={"harness_id": "builtin-codex", "model": "gpt-5.4", "mode": "quick"},
+        )
+        assert r_create.status_code == 201
+        sid = r_create.json()["id"]
+
+        r_turn = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/turns",
+            json={"prompt": "同时核验 6 路专题并汇总"},
+        )
+        assert r_turn.status_code == 202
+        detail = await _wait_for_idle(orch, sid)
+
+        # Concurrency cap strictly enforced at 5 while 6 workers finish cleanly
+        assert len(completed_children) == 6
+        assert peak_active == 5
+
+        # ZERO ledger overwrite: reload straight from disk (bypassing cache) to verify persistence
+        orch.ledgers.invalidate(sid)
+        persisted = orch.ledgers.load(sid, store.directory(sid))
+
+        turn_rec = persisted["turns"][-1]
+        cm = turn_rec["collaboration_meta"]
+        assert cm["dispatch_mode"] == "dynamic_subagents"
+        assert cm["max_concurrency"] == 5
+        assert cm["stage"] == "completed"
+        assert len(cm["branches"]) == 6
+        assert all(br["status"] == "completed" for br in cm["branches"])
+        assert all(br["current_action"] == "" for br in cm["branches"])
+
+        # All 6 subagents' tool steps and sources survived lead turn saves!
+        child_steps = [s for s in persisted["steps"] if s.get("collab_branch_id")]
+        assert len(child_steps) >= 6
+        child_sources = [s for s in persisted["sources"] if s.get("collab_branch_id")]
+        web_child_sources = [s for s in child_sources if s.get("source_kind") == "web"]
+        assert len(web_child_sources) == 6
+        assert len(child_sources) >= 6
+        assert len(persisted.get("file_attributions") or {}) >= 6
+        assert turn_rec["token_usage"]["total_tokens"] == 900
+        assert detail["status"] == "completed"
+
+
+def test_mcp_cross_view_normalizer_and_unwrapped_error_quotes() -> None:
+    """Verify real-smoke fixes: tencent_qfq_recent/disclosure_list normalization, Chinese live action, and quote-safe error unwrapping."""
+    from app.research_web.datahub.contract_policy import prepare_business_tool_arguments
+    from app.research_web.fingpt_harness.events import (
+        format_subagent_live_action,
+        unwrap_mcp_error_message,
+    )
+
+    kline_args = {
+        "asset": "603986.SH",
+        "view": "tencent_qfq_recent",
+        "count": 64,
+        "adjustment": "qfq",
+    }
+    kline_norm, applied_kline = prepare_business_tool_arguments("get_stock_kline", kline_args)
+    assert "strip_tencent_recent_unsupported_params" in applied_kline
+    assert set(kline_norm.keys()) == {"asset", "view"}
+
+    ann_args = {
+        "asset": "603986.SH",
+        "view": "disclosure_list",
+        "start_date": "2026-09-01",
+        "end_date": "2026-12-27",
+        "limit": 20,
+    }
+    ann_norm, applied_ann = prepare_business_tool_arguments("search_announcements", ann_args)
+    assert "drop_disclosure_list_unsupported_filters" in applied_ann
+    assert "start_date" not in ann_norm and "end_date" not in ann_norm
+
+    # CN get_stock_financials normalizers: ratios -> indicators, drop highlights periods, wrap single period
+    fin_ratios = {"asset": "600519.SH", "dataset": "ratios", "periods": 4}
+    fin_ratios_norm, fin_ratios_applied = prepare_business_tool_arguments(
+        "get_stock_financials", fin_ratios
+    )
+    assert "map_cn_ratios_to_indicators" in fin_ratios_applied
+    assert fin_ratios_norm["dataset"] == "indicators"
+
+    fin_hl = {"asset": "600519.SH", "dataset": "financial_highlights", "period": "2026-09-30"}
+    fin_hl_norm, fin_hl_applied = prepare_business_tool_arguments("get_stock_financials", fin_hl)
+    assert "drop_highlights_unsupported_periods" in fin_hl_applied
+    assert "period" not in fin_hl_norm and "periods" not in fin_hl_norm
+
+    fin_cf = {"asset": "600519.SH", "dataset": "cash_flow", "period": "2026-09-30"}
+    fin_cf_norm, fin_cf_applied = prepare_business_tool_arguments("get_stock_financials", fin_cf)
+    assert "promote_period_to_periods_list" in fin_cf_applied
+    assert fin_cf_norm["periods"] == ["2026-09-30"] and "period" not in fin_cf_norm
+
+    # Quoted inner hints inside JSON error envelope must NOT be truncated at the first inner quote
+    envelope = (
+        '{"content": [{"type": "text", "text": "{\\"error\\": {\\"code\\": \\"invalid_tool_arguments\\", '
+        '\\"message\\": \\"工具 `get_stock_kline` 参数校验失败：view=\'history\' 日线禁传 count；view=\'tencent_qfq_recent\' 仅传 asset。\\"}}"}]}'
+    )
+    unwrapped = unwrap_mcp_error_message(envelope)
+    assert "tencent_qfq_recent" in unwrapped
+    assert "仅传 asset" in unwrapped
+
+    # Live subagent action stays clean Chinese without raw bash or English meta tool names
+    assert (
+        format_subagent_live_action("tool_search", "tool_search", done=True)
+        == "已完成 检索可用工具"
+    )
+    assert (
+        format_subagent_live_action("get_stock_kline", "get_stock_kline · 603986.SH", done=False)
+        == "正在执行 个股 K 线 · 603986.SH"
+    )
+    assert (
+        format_subagent_live_action(
+            "shell", 'shell · /bin/bash -lc "find . -maxdepth 4"', done=False
+        )
+        == "正在运行数据计算脚本…"
+    )
+
+
+def test_mcp_cross_market_normalizers_and_tool_aware_hints() -> None:
+    """Verify cross-market normalizers, tool-aware hints via contract_policy, and thin mcp_bridge boundary."""
+    from app.research_web.datahub.contract_policy import (
+        ContractViolationError,
+        prepare_business_tool_arguments,
+        validate_business_tool_arguments,
+    )
+    from app.research_web.fingpt_harness import mcp_bridge
+
+    # Architectural regression guard: mcp_bridge must not re-introduce shadow patch helpers.
+    for forbidden_attr in (
+        "_BUSINESS_VALUE_ERROR_HINTS",
+        "_resolve_business_error_hint",
+        "_normalize_harness_business_args",
+        "_infer_latest_cn_quarter_end",
+        "_concise_tool_schema",
+        "_build_fallback_guidance",
+    ):
+        assert not hasattr(
+            mcp_bridge, forbidden_attr
+        ), f"mcp_bridge must remain thin and not define {forbidden_attr}"
+
+    # 1. get_stock_financials: symbol alias, unknown market/source strip, overseas summary + list periods
+    us_fin: dict[str, Any] = {
+        "symbol": "NVDA.US",
+        "dataset": "summary",
+        "market": "US",
+        "source": "openbb",
+        "periods": ["2025-12-31", "2024-12-31", "2023-12-31"],
+    }
+    us_norm, us_applied = prepare_business_tool_arguments("get_stock_financials", us_fin)
+    assert "alias_symbol_to_asset" in us_applied
+    assert "strip_financials_unknown_fields" in us_applied
+    assert "map_overseas_summary_to_income_statement" in us_applied
+    assert "convert_overseas_periods_list_to_int" in us_applied
+    assert us_norm["asset"] == "NVDA.US"
+    assert us_norm["dataset"] == "income_statement"
+    assert us_norm["periods"] == 3
+    assert "symbol" not in us_norm and "market" not in us_norm and "source" not in us_norm
+    validate_business_tool_arguments("get_stock_financials", us_norm)
+
+    # Overseas HK summary + redundant statements on non-summary + bounded periods list (>20 -> 20, [] -> 1)
+    hk_norm, _ = prepare_business_tool_arguments(
+        "get_stock_financials", {"asset": "00700.HK", "dataset": "summary", "periods": []}
+    )
+    assert hk_norm["dataset"] == "income_statement"
+    assert hk_norm["periods"] == 1
+    validate_business_tool_arguments("get_stock_financials", hk_norm)
+
+    us_bs: dict[str, Any] = {
+        "asset": "AAPL.US",
+        "dataset": "balance_sheet",
+        "statements": ["balance_sheet"],
+        "periods": [f"20{10 + i}-12-31" for i in range(25)],
+    }
+    bs_norm, bs_applied = prepare_business_tool_arguments("get_stock_financials", us_bs)
+    assert "drop_overseas_redundant_statements" in bs_applied
+    assert "statements" not in bs_norm
+    assert bs_norm["periods"] == 20
+    validate_business_tool_arguments("get_stock_financials", bs_norm)
+
+    # 2. get_stock_financials CN profitability/cash_flow conservative quarter inference across all 4 calendar buckets
+    quarter_cases = [
+        ("2026-02-15", "2025-09-30"),
+        ("2026-06-15", "2026-03-31"),
+        ("2026-09-20", "2026-06-30"),
+        ("2026-12-27", "2026-09-30"),
+    ]
+    for as_of_day, expected_q in quarter_cases:
+        cn_prof: dict[str, Any] = {
+            "asset": "600519.SH",
+            "dataset": "profitability",
+            "periods": 4,
+            "period": "annual",
+        }
+        cn_norm, applied_q = prepare_business_tool_arguments(
+            "get_stock_financials", cn_prof, as_of=as_of_day
+        )
+        assert "infer_cn_financial_latest_quarter" in applied_q
+        assert cn_norm["periods"] == [expected_q]
+        assert "period" not in cn_norm
+        validate_business_tool_arguments("get_stock_financials", cn_norm)
+
+    cn_cf_norm, _ = prepare_business_tool_arguments(
+        "get_stock_financials",
+        {"asset": "300750.SZ", "dataset": "cash_flow", "period": "quarter"},
+        as_of="2026-11-10",
+    )
+    assert cn_cf_norm["periods"] == ["2026-09-30"]
+    assert "period" not in cn_cf_norm
+    validate_business_tool_arguments("get_stock_financials", cn_cf_norm)
+
+    # 3. get_financial_news: bare 6-digit CN suffix inference + auto-switch to cnstock when date filter used
+    news_sz: dict[str, Any] = {
+        "asset": "002594",
+        "start_date": "2026-10-01",
+        "end_date": "2026-10-15",
+    }
+    news_norm, news_applied = prepare_business_tool_arguments("get_financial_news", news_sz)
+    assert "append_news_asset_sz_suffix" in news_applied
+    assert "switch_news_source_to_cnstock" in news_applied
+    assert news_norm["asset"] == "002594.SZ"
+    assert news_norm["source"] == "cnstock"
+    validate_business_tool_arguments("get_financial_news", news_norm)
+
+    for bare, expected in (
+        ("600519", "600519.SH"),
+        ("688981", "688981.SH"),
+        ("300750", "300750.SZ"),
+        ("830799", "830799.BJ"),
+        ("920001", "920001.BJ"),
+    ):
+        probe_norm, _ = prepare_business_tool_arguments(
+            "get_financial_news", {"asset": bare, "source": "golddata", "end_date": "2026-10-15"}
+        )
+        assert probe_norm["asset"] == expected
+        assert probe_norm["source"] == "cnstock"
+
+    # Explicit source='zhiqiu' is NOT silently overridden; triggers cnstock_source_required with helpful hint
+    news_zq_norm, _ = prepare_business_tool_arguments(
+        "get_financial_news", {"source": "zhiqiu", "start_date": "2026-10-01"}
+    )
+    assert news_zq_norm["source"] == "zhiqiu"
+    with pytest.raises(ContractViolationError) as exc_cnstock:
+        validate_business_tool_arguments("get_financial_news", news_zq_norm)
+    assert "source='cnstock'" in exc_cnstock.value.message
+
+    # 4. get_stock_quote: tencent_overseas strips unsupported fields & refresh
+    quote_ov: dict[str, Any] = {
+        "assets": ["NVDA.US", "AAPL.US"],
+        "view": "tencent_overseas",
+        "fields": ["price", "pe_ttm"],
+        "refresh": True,
+    }
+    quote_norm, quote_applied = prepare_business_tool_arguments("get_stock_quote", quote_ov)
+    assert "strip_tencent_overseas_unsupported_params" in quote_applied
+    assert "fields" not in quote_norm and "refresh" not in quote_norm
+    validate_business_tool_arguments("get_stock_quote", quote_norm)
+
+    # 5. get_intel_feed: clamp days > 30 -> 30 and < 1 -> 1 (including float)
+    intel_hi_norm, intel_hi_applied = prepare_business_tool_arguments(
+        "get_intel_feed", {"feed": "zhiqiu_hot_search", "days": 90}
+    )
+    assert "clamp_intel_days_max_30" in intel_hi_applied
+    assert intel_hi_norm["days"] == 30
+    validate_business_tool_arguments("get_intel_feed", intel_hi_norm)
+
+    intel_lo_norm, intel_lo_applied = prepare_business_tool_arguments(
+        "get_intel_feed", {"feed": "zhiqiu_hot_search", "days": 0.5}
+    )
+    assert "clamp_intel_days_min_1" in intel_lo_applied
+    assert intel_lo_norm["days"] == 1
+    validate_business_tool_arguments("get_intel_feed", intel_lo_norm)
+
+    # 6. Tool-aware invalid_asset & contract error hints (both direct contract_policy and mcp_bridge wrapper)
+    # 6a. get_stock_risk_metrics / get_stock_consensus with overseas -> CN-only guidance, NO "NVDA.US" example
+    with pytest.raises(mcp_bridge.MCPToolError) as exc_risk:
+        mcp_bridge._validate_business_tool_args("get_stock_risk_metrics", {"asset": "NVDA.US"})
+    assert "该接口仅支持沪深 A 股，不支持港美股" in str(exc_risk.value)
+    assert "NVDA.US" not in str(exc_risk.value)
+
+    with pytest.raises(ContractViolationError) as exc_cons_ov:
+        validate_business_tool_arguments(
+            "get_stock_consensus", {"asset": "00700.HK", "view": "expect"}
+        )
+    assert "该接口仅支持沪深 A 股，不支持港美股" in exc_cons_ov.value.message
+    assert "NVDA.US" not in exc_cons_ov.value.message
+
+    # 6b. get_stock_consensus with company name -> stock_code_required_for_expect hint
+    with pytest.raises(ContractViolationError) as exc_cons_name:
+        validate_business_tool_arguments(
+            "get_stock_consensus", {"query": "贵州茅台", "view": "expect"}
+        )
+    assert "6 位代码" in exc_cons_name.value.message
+
+    # 6c. get_stock_quote mixed CN + overseas or sina_source overseas -> split & use tencent_overseas hint
+    with pytest.raises(ContractViolationError) as exc_quote_mix:
+        validate_business_tool_arguments(
+            "get_stock_quote", {"assets": ["600519.SH", "NVDA.US"], "view": "snapshot"}
+        )
+    assert "view='tencent_overseas'" in exc_quote_mix.value.message
+    assert "不传 fields" in exc_quote_mix.value.message
+
+    with pytest.raises(ContractViolationError) as exc_quote_sina:
+        validate_business_tool_arguments(
+            "get_stock_quote", {"assets": ["00700.HK"], "view": "sina_source"}
+        )
+    assert "view='tencent_overseas'" in exc_quote_sina.value.message
+
+    # 6d. get_stock_kline with CN index -> direct to get_index_kline; CN ETF -> direct to get_fund_kline
+    for idx_code in ("000300.SH", "931087.SH", "399006.SZ", "899050.BJ"):
+        with pytest.raises(ContractViolationError) as exc_idx_kline:
+            validate_business_tool_arguments(
+                "get_stock_kline",
+                {"asset": idx_code, "start_date": "2026-01-01", "end_date": "2026-06-01"},
+            )
+        assert "get_index_kline" in exc_idx_kline.value.message
+        assert exc_idx_kline.value.suggested_tool == "get_index_kline"
+
+    for etf_code in ("510300.SH", "560010.SH", "588000.SH", "159915.SZ"):
+        with pytest.raises(ContractViolationError) as exc_etf_kline:
+            validate_business_tool_arguments(
+                "get_stock_kline",
+                {"asset": etf_code, "start_date": "2026-01-01", "end_date": "2026-06-01"},
+            )
+        assert "get_fund_kline" in exc_etf_kline.value.message
+        assert exc_etf_kline.value.suggested_tool == "get_fund_kline"
+
+    # 6e. unsupported_overseas_financial_dataset & unsupported_public_data_query hints
+    with pytest.raises(ContractViolationError) as exc_ov_fin:
+        validate_business_tool_arguments(
+            "get_stock_financials", {"asset": "NVDA.US", "dataset": "profitability"}
+        )
+    assert "income_statement" in exc_ov_fin.value.message
+    assert "balance_sheet" in exc_ov_fin.value.message
+
+    with pytest.raises(ContractViolationError) as exc_pub:
+        validate_business_tool_arguments(
+            "get_economic_series",
+            {"series": "us_cpi", "start_date": "2024-01-01", "end_date": "2025-06-01"},
+        )
+    assert "366" in exc_pub.value.message
+
+
+@pytest.mark.asyncio
+async def test_mcp_http_catalog_never_413_and_passes_as_of_to_normalizer(
+    tmp_path: Path,
+) -> None:
+    """Verify rwb_datahub_catalog never 413s even with huge/borderline catalogs, initialize lists cross-market rules, and record.as_of flows into normalization."""
+    from app.research_web.fingpt_harness.mcp_bridge import (
+        LocalMCPTokenRegistry,
+        create_local_mcp_harness_router,
+    )
+    from app.research_web.mcp_facade import harness as _facade
+
+    executed_calls: list[tuple[str, dict[str, Any]]] = []
+    catalog_holder: dict[str, Any] = {
+        "providers": [{"id": f"prov-{i}", "status": "ok", "blob": "x" * 12_000} for i in range(45)]
+    }
+
+    class _HugeCatalogDataHub:
+        def catalog(self) -> dict[str, Any]:
+            return catalog_holder
+
+        async def execute_tool(
+            self, session_id: str, call_id: str, tool_name: str, cleaned: dict[str, Any]
+        ) -> dict[str, Any]:
+            _ = session_id, call_id
+            executed_calls.append((tool_name, dict(cleaned)))
+            return {
+                "dataset_id": f"ds-{tool_name}",
+                "status": "ok",
+                "row_count": 1,
+                "columns": ["asset", "period"],
+                "sample": [{"asset": cleaned.get("asset"), "period": cleaned.get("periods")}],
+            }
+
+    registry = LocalMCPTokenRegistry()
+    tok, _rec = registry.issue(
+        session_id="sess-catalog",
+        turn_id="turn-catalog",
+        harness_id="builtin-codex",
+        as_of="2026-06-15",
+    )
+
+    app = FastAPI()
+    app.state.research = SimpleNamespace(
+        store=Store(tmp_path / "store_mcp_catalog"),
+        fingpt_harness=None,
+        service_only=False,
+        datahub=_HugeCatalogDataHub(),
+    )
+    app.include_router(create_local_mcp_harness_router(token_registry=registry))
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # 1. initialize instructions include cross-market boundaries
+        r_init = await client.post(
+            "/mcp/harness",
+            headers={"Authorization": f"Bearer {tok}"},
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2025-03-26"},
+            },
+        )
+        assert r_init.status_code == 200
+        instructions = r_init.json()["result"]["instructions"]
+        assert "tencent_overseas" in instructions
+        assert "get_stock_risk_metrics" in instructions
+        assert "balance_sheet" in instructions
+
+        # 2. Huge catalog (>540 KB) compacts cleanly and returns HTTP 200 (never 413)
+        r_huge = await client.post(
+            "/mcp/harness",
+            headers={"Authorization": f"Bearer {tok}"},
+            json={
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "rwb_datahub_catalog", "arguments": {}},
+            },
+        )
+        assert r_huge.status_code == 200
+        assert len(r_huge.content) < _facade.HARNESS_RESPONSE_BYTES
+        res_huge = r_huge.json()["result"]
+        assert res_huge["isError"] is False
+        sc = res_huge["structuredContent"]
+        assert sc["catalog_compacted"] is True
+        assert isinstance(sc["domains"], list) and len(sc["domains"]) >= 1
+        first_dom = sc["domains"][0]
+        assert set(first_dom.keys()) == {"id", "name", "tools"}
+        assert all(isinstance(t, str) for t in first_dom["tools"])
+
+        # 3. Borderline catalog (~230 KB, previously passed 0.72x then 413'd after double-serialization)
+        catalog_holder = {
+            "providers": [
+                {"id": f"prov-{i}", "status": "ok", "blob": "y" * 10_000} for i in range(20)
+            ]
+        }
+        r_border = await client.post(
+            "/mcp/harness",
+            headers={"Authorization": f"Bearer {tok}"},
+            json={
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "rwb_datahub_catalog", "arguments": {}},
+            },
+        )
+        assert r_border.status_code == 200
+        assert len(r_border.content) < _facade.HARNESS_RESPONSE_BYTES
+        assert r_border.json()["result"]["structuredContent"]["catalog_compacted"] is True
+
+        # 4. End-to-end tools/call passes record.as_of ("2026-06-15") -> infers ["2026-03-31"]
+        r_fin = await client.post(
+            "/mcp/harness",
+            headers={"Authorization": f"Bearer {tok}"},
+            json={
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": "get_stock_financials",
+                    "arguments": {
+                        "asset": "600519.SH",
+                        "dataset": "cash_flow",
+                        "periods": 4,
+                        "period": "annual",
+                    },
+                },
+            },
+        )
+        assert r_fin.status_code == 200
+        assert r_fin.json()["result"]["isError"] is False
+        assert executed_calls[-1] == (
+            "get_stock_financials",
+            {"asset": "600519.SH", "dataset": "cash_flow", "periods": ["2026-03-31"]},
+        )
+
+        # 5. End-to-end get_stock_quote with scalar overseas asset + fields auto-routes to tencent_overseas
+        r_quote = await client.post(
+            "/mcp/harness",
+            headers={"Authorization": f"Bearer {tok}"},
+            json={
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {
+                    "name": "get_stock_quote",
+                    "arguments": {"asset": "TSLA.US", "fields": ["price"]},
+                },
+            },
+        )
+        assert r_quote.status_code == 200
+        assert r_quote.json()["result"]["isError"] is False
+        assert executed_calls[-1] == (
+            "get_stock_quote",
+            {"assets": ["TSLA.US"], "view": "tencent_overseas"},
+        )
+
+        # 6. End-to-end CN-only validation error wraps ContractViolationError cleanly over HTTP RPC
+        r_risk = await client.post(
+            "/mcp/harness",
+            headers={"Authorization": f"Bearer {tok}"},
+            json={
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {
+                    "name": "get_stock_risk_metrics",
+                    "arguments": {"asset": "NVDA.US"},
+                },
+            },
+        )
+        assert r_risk.status_code == 200
+        assert r_risk.json()["result"]["isError"] is True
+        risk_err = json.loads(r_risk.json()["result"]["content"][0]["text"])["error"]
+        assert risk_err["code"] == "invalid_tool_arguments"
+        assert "该接口仅支持沪深 A 股，不支持港美股" in risk_err["message"]
+        assert "NVDA.US" not in risk_err["message"]
+
+
+@pytest.mark.asyncio
+async def test_confirmed_outline_12_chapters_and_lead_synthesis_workspace_sync(
+    tmp_path: Path,
+) -> None:
+    """11-12 research chapters never hit 10-subagent cap, and Stage 2 synthesis syncs workspace_files."""
+    from app.research_web.fingpt_harness.mcp_bridge import create_local_mcp_harness_router
+
+    class _TwelveChapterAdapter(HarnessAdapter):
+        adapter_type = "codex"
+
+        async def stream_turn(self, ctx: AdapterContext):
+            if "-synthesis" in ctx.turn_id:
+                final_artifact = ctx.workspace_dir / "artifacts" / "final_report.md"
+                final_artifact.parent.mkdir(parents=True, exist_ok=True)
+                final_artifact.write_text("# 最终 12 章深研汇总报告\n", encoding="utf-8")
+                yield AdapterEvent(
+                    kind="tool_call",
+                    data={
+                        "call_id": "synth_write_1",
+                        "tool_name": "write_file",
+                        "arguments": {"path": "artifacts/final_report.md"},
+                    },
+                )
+                yield AdapterEvent(
+                    kind="tool_result",
+                    data={
+                        "call_id": "synth_write_1",
+                        "tool_name": "write_file",
+                        "arguments": {"path": "artifacts/final_report.md"},
+                        "status": "completed",
+                        "result": "ok",
+                    },
+                )
+                yield AdapterEvent(
+                    kind="answer_delta",
+                    data={"text": "# 12 章汇总完成"},
+                )
+                yield AdapterEvent(
+                    kind="answer_final",
+                    data={"text": "# 12 章汇总完成"},
+                )
+            else:
+                yield AdapterEvent(
+                    kind="answer_final",
+                    data={"text": f"分章结论（{ctx.turn_id}）"},
+                )
+
+    store = Store(tmp_path / "store_12ch")
+    orch = FinGPTHarnessOrchestrator(
+        store,
+        harness_registry=_FakeRegistry(),
+        adapter_factory=lambda _spec: _TwelveChapterAdapter(),
+    )
+    app = FastAPI()
+    app.state.research = SimpleNamespace(
+        store=store,
+        fingpt_harness=orch,
+        service_only=False,
+        datahub=None,
+    )
+    app.include_router(create_router(orchestrator_resolver=lambda _req: orch))
+    app.include_router(create_local_mcp_harness_router())
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        r_create = await client.post(
+            "/api/research/fingpt-harness/sessions",
+            json={"harness_id": "builtin-codex", "model": "gpt-5.4", "deep_research": True},
+        )
+        assert r_create.status_code == 201
+        sid = r_create.json()["id"]
+
+        # 12 non-synthesis chapters must all succeed without raising subagent_limit_exceeded (429)
+        chapters = [f"专题维度 {i}：定量核验" for i in range(1, 13)]
+        r_turn = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/turns",
+            json={
+                "prompt": "按 12 项研究提纲并行研究",
+                "deep_research": True,
+                "confirmed_outline": {"chapters": chapters},
+            },
+        )
+        assert r_turn.status_code == 202, r_turn.text
+        detail = await _wait_for_idle(orch, sid)
+        turn_rec = detail["turns"][-1]
+        assert turn_rec["status"] == "completed"
+        cm = turn_rec["collaboration_meta"]
+        assert len(cm["branches"]) == 12
+        assert all(b["status"] == "completed" for b in cm["branches"])
+        # Stage 2 Lead Synthesis artifact must be persisted in workspace_files
+        ws_paths = {f.get("path") for f in detail.get("workspace_files") or []}
+        assert "artifacts/final_report.md" in ws_paths

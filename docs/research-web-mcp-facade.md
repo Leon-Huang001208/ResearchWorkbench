@@ -253,3 +253,5 @@ issuer/resource、旧授权、批准选材或四项冻结工具。Doctor 只显�
 > **2026-12-13（V2 Track D M5+M6）：入站 `/mcp/harness` 新增 2 个只读 PIT 工具 `rwb_pit_dynamic_frameworks` 与 `rwb_pit_quant_factors`（`pit_research_bridge.py` 纯 stdlib `mode=ro` 只读查询，同步丰富 `pit_allocate` 与 `pit_diagnose_stock` 的 `meta_regime_schedule`），严格校验整数参数拒绝 `null`/`bool`，沿用既有 OAuth scope 与只读权限边界。**
 
 > **2026-12-25（FinGPT V2-M1）：`mcp_facade/harness.py` 与本地受控 `fingpt_harness/mcp_bridge.py` 同步新增 5 项只读工具 `search_knowledge`、`read_knowledge_doc`、`search_report_library`、`read_report_artifact`（命中文档归入 `source_kind="document"`）及 `read_skill_asset`（`get_skill_guide` 同步返回配套 `assets` 清单并严防路径穿越）；引导直调 48 项具名工具并弱化 `rwb_datahub_execute_tool` 描述，校验失败返回精确字段错误与 Schema 摘要，元工具与失败调用不写入来源账本。**
+
+> **2026-12-27（DataHub 声明式契约真相源与 RSI 闭环）：`mcp_facade/harness.py` 的 `rwb_datahub_catalog` 统一复用 `datahub/contract_policy.py::build_compact_catalog`（0.35× 阈值防双份序列化触发 413），`rwb_datahub_execute_tool` 复用 `prepare_business_tool_arguments` 并以最佳努力向 `DataHubRSIService` 回报调用遥测，保持既有 PAT/OAuth scope 与只读权限边界不变。**

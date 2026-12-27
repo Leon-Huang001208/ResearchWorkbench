@@ -1045,3 +1045,8 @@ Host 使用 `datahub.corroboration.compare_daily(primary, reference, target_peri
 4. **10 维场景质量评分、异常与错误分离及全市场缺口分级修复（R6.2 / R18，`quality_engine.py`）**：`ScenarioQualityScorer` 支持 `intraday_monitor`、`backtest_pit`、`weekly_report`、`fundamental_model` 四类加权场景预设与硬门槛拦截（区分 `verified`/`unverified`/`gate_failed`/`low_quality`）；`AnomalyErrorClassifier` 将 20%/30% 涨跌停与停牌归类为 `market_anomaly` 并保护原值，将负成交量与 `high < low` 等归类为 `data_error`；`GapReconciliationEngine` 按理论/授权/实际三层覆盖与原始分区对账识别目录漏登与北交所 4 日缺口，按 `tier1_idempotent_retry -> tier2_fallback_source -> tier3_manual_escalation` 分级闭环且严禁伪造合成价格。
 
 离线与 HTTP 回归见 `tests/research_web/test_p3_dict_semantic_quality.py`。
+
+## 声明式工具契约策略与 RSI 自进化闭环（2026-12-27）
+
+- **声明式契约真相源（`app/research_web/datahub/contract_policy.py`）**：将 48 个 DataHub 业务工具的参数归一化、视图/数据源切换规则、结构化 `ContractViolationError` 纠偏错误、精简 Schema、0.35× 阈值目录压缩（`build_compact_catalog`）与 MCP `initialize` 指令统一收敛至 DataHub 内单一模块，同时保持 `task_contracts.py` 内部严格契约不变；`fingpt_harness/mcp_bridge.py` 与 `mcp_facade/harness.py` 共享同一套契约逻辑。矩阵回归见 `tests/research_web/test_datahub_contract_policy_matrix.py`。
+- **工具契约 RSI 自进化引擎（`app/research_web/datahub/rsi/` + `rsi_routes.py`）**：严格惰性 SQLite（`__init__` 零文件系统 I/O、WAL 模式、遥测滚动留存上限 5,000 条、密钥脱敏）实现「观测遥测 → 确定性摩擦聚类提案 → 沙箱回放验证门禁 → 运行态 Overlay 热更新与一键回滚」四段闭环。低风险提案（安全别名、MCP 指令增补、降级提示）经沙箱零冲突/零回归验证后可自动生效；中/高风险提案（忽略冗余字段、跨市场/源路由建议）强制经 `/api/research/datahub/rsi/*`（`X-Research-User-Action: ?1` + `<= 64 KiB`）人工确认生效，全部生效规则支持一键回滚。回归见 `tests/research_web/test_datahub_rsi.py` 与 `tests/research_web/test_datahub_rsi_routes.py`。

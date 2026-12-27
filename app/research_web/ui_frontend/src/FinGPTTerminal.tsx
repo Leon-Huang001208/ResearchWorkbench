@@ -39,6 +39,7 @@ import type {
   CollaborationConfig,
   CollaborationMeta,
   CollaborationWorkerSelection,
+  ConfirmedOutlineInput,
   CrossReviewMeta,
   FinGPTM2Api,
   FinGPTM3Api,
@@ -139,6 +140,7 @@ export interface TerminalModel {
   send:(question:string,opts?:{
     deepResearch?:boolean;
     planFirst?:boolean;
+    confirmedOutline?:ConfirmedOutlineInput;
     selectedSkills?:string[];
     pinnedSkills?:string[];
     referencedTickers?:ReferencedTickerPayload[];
@@ -1208,12 +1210,30 @@ function TimelineActionGroup({category,items,onInspectInActivity}:{category:Time
   </div>;
 }
 
-function CollaborationTimelineTrack({meta}:{meta:CollaborationMeta}) {
+function CollaborationTimelineTrack({
+  meta,
+  onOpenBranch,
+}:{
+  meta:CollaborationMeta;
+  onOpenBranch?:(branchId:string)=>void;
+}) {
   const leadName=cleanHarnessDisplayName(meta.lead?.harnessName || meta.lead?.harnessId || '') || '主底座';
   const leadId=meta.lead?.harnessId || 'custom';
   const branches:CollaborationBranchState[]=meta.branches || [];
   const failedBranches=branches.filter(b=>b.status==='failed');
   const failedIds=meta.failedBranches?.length ? meta.failedBranches : failedBranches.map(b=>b.collabBranchId);
+  const doneCount=branches.filter(b=>b.status==='completed').length;
+  const dispatchMode=meta.dispatchMode || 'multi_harness';
+  const stageTitle=dispatchMode==='outline_parallel'
+    ? `分章并行研究 · ${leadName}`
+    : dispatchMode==='dynamic_subagents'
+      ? `子智能体协作 · ${leadName}`
+      : `主底座拆解 · ${leadName}`;
+  const stageMeta=branches.length>0
+    ? (dispatchMode==='outline_parallel' || dispatchMode==='dynamic_subagents'
+        ? `${doneCount}/${branches.length} 个子智能体${meta.maxConcurrency ? ` · 并发 ${meta.maxConcurrency}` : ''}`
+        : `派发 ${branches.length} 路并行`)
+    : '';
   const showSynthesis=Boolean(
     meta.stage==='synthesis' ||
     meta.stage==='completed' ||
@@ -1221,49 +1241,70 @@ function CollaborationTimelineTrack({meta}:{meta:CollaborationMeta}) {
   );
   const synthStatus=(meta.synthesisStatus || (meta.stage==='completed' ? 'completed' : 'running')).toLowerCase();
   const synthLabel=synthStatus==='completed'
-    ? (failedIds.length>0 ? `已完成汇总（已披露 ${failedIds.length} 路失败降级）` : '已完成主底座汇总')
+    ? (failedIds.length>0 ? `已完成汇总（已披露 ${failedIds.length} 路失败降级）` : '已完成总智能体汇总')
     : synthStatus==='failed'
       ? '汇总失败'
       : synthStatus==='cancelled'
         ? '汇总已停止'
-        : '主底座正在汇总各分支结论…';
+        : '总智能体正在汇总各分支结论…';
   return (
-    <div className="fg-collab-track" data-collab-timeline="true" data-collab-stage={meta.stage || 'plan'}>
+    <div className="fg-collab-track" data-collab-timeline="true" data-collab-mode={dispatchMode} data-collab-stage={meta.stage || 'plan'}>
       <div className="fg-collab-stage-row" data-collab-milestone="plan">
         <ShellIcon name="network" className="ui-icon fg-collab-stage-icon" />
         <ProviderIcon id={leadId} size={14} />
-        <span className="fg-collab-stage-title">主底座拆解 · {leadName}</span>
-        {branches.length>0 && <span className="fg-collab-stage-meta is-num">派发 {branches.length} 路并行</span>}
+        <span className="fg-collab-stage-title">{stageTitle}</span>
+        {stageMeta && <span className="fg-collab-stage-meta is-num">{stageMeta}</span>}
       </div>
 
       {branches.length>0 && (
         <div className="fg-collab-branches">
           {branches.map((branch)=>{
             const st=collabBranchStateBadge(branch.status);
-            const cleanName=cleanHarnessDisplayName(branch.harnessName || branch.agentLabel || branch.harnessId) || '协作者';
+            const cleanName=cleanHarnessDisplayName(branch.harnessName || branch.agentLabel || branch.harnessId) || '子智能体';
             const durText=typeof branch.elapsedMs==='number' && Number.isFinite(branch.elapsedMs) ? formatMetaDuration(branch.elapsedMs) : '';
-            const tokText=formatMetaTokensSummary(branch.usage);
+            const totalTok=typeof branch.usage?.totalTokens==='number' && branch.usage.totalTokens>0
+              ? (branch.usage.totalTokens>=1000 ? `${(branch.usage.totalTokens/1000).toFixed(1).replace(/\.0$/,'')}K` : `${branch.usage.totalTokens}`)
+              : '';
+            const tokText=dispatchMode==='multi_harness' ? formatMetaTokensSummary(branch.usage) : totalTok;
+            const stepText=typeof branch.stepCount==='number' && branch.stepCount>0 ? `${branch.stepCount} 步` : '';
             const isRunning=branch.status==='running' || branch.status==='in_progress';
+            const isPending=branch.status==='pending' || branch.status==='queued';
+            const displayTitle=branch.taskTitle || branch.agentLabel || cleanName;
+            const liveAction=(isRunning || isPending) && branch.currentAction ? branch.currentAction : '';
+            const showSubtitle=Boolean(branch.role && branch.role !== displayTitle && dispatchMode === 'multi_harness');
             return (
               <div
                 key={branch.collabBranchId}
-                className="fg-collab-branch-row"
+                className={`fg-collab-branch-row${onOpenBranch ? ' is-interactive' : ''}`}
                 data-collab-branch={branch.collabBranchId}
                 data-branch-status={branch.status}
               >
-                <div className="fg-collab-branch-main">
+                <button
+                  type="button"
+                  className="fg-collab-branch-main fg-collab-branch-btn"
+                  disabled={!onOpenBranch}
+                  title={onOpenBranch ? '点击查看该子智能体完整执行记录' : undefined}
+                  onClick={()=>onOpenBranch?.(branch.collabBranchId)}
+                >
                   <ProviderIcon id={branch.harnessId || 'custom'} size={14} className="fg-collab-branch-icon" />
-                  <span className="fg-collab-branch-name">{branch.agentLabel || cleanName}</span>
-                  {(branch.taskTitle || branch.role) && (
-                    <span className="fg-collab-branch-task">{branch.taskTitle || branch.role}</span>
-                  )}
+                  <span className="fg-collab-branch-text">
+                    <span className="fg-collab-branch-name">{displayTitle}</span>
+                    {liveAction && (
+                      <span className="fg-collab-branch-live" data-branch-live-action="true">{liveAction}</span>
+                    )}
+                    {!liveAction && showSubtitle && (
+                      <span className="fg-collab-branch-task">{branch.role}</span>
+                    )}
+                  </span>
                   <span className="fg-collab-branch-right">
                     {isRunning && <ShellIcon name="loaderDashed" className="ui-icon fg-collab-spin" />}
+                    {stepText && <span className="fg-collab-branch-metric is-num">{stepText}</span>}
                     <Badge size="sm" tone={st.tone} data-branch-state-badge={branch.status}>{st.label}</Badge>
                     {durText && <span className="fg-collab-branch-metric is-num">{durText}</span>}
                     {tokText && <span className="fg-collab-branch-metric is-num">{tokText}</span>}
+                    {onOpenBranch && <ShellIcon name="externalLink" className="ui-icon fg-collab-branch-open" />}
                   </span>
-                </div>
+                </button>
                 {branch.status==='failed' && branch.error && (
                   <div className="fg-collab-branch-error" role="status" data-branch-error="true">
                     <ShellIcon name="warning" />
@@ -1384,12 +1425,15 @@ function TodoTreeStreamCard({
 }
 
 function ResearchTrail({steps,plan,timeline,todoTree,collaborationMeta,running,agent,stage,startedAt,completedAt,m2Mode=false,durationMs,turnId,onOpenNotes,onOpenActivity}:{
-  steps:Step[];plan:Step[];timeline?:ResearchTimelineItem[];todoTree?:TodoTreeTopic[];collaborationMeta?:CollaborationMeta;running:boolean;agent:boolean;stage?:string;startedAt?:string;completedAt?:string;m2Mode?:boolean;durationMs?:number;turnId?:string;onOpenNotes?:()=>void;onOpenActivity?:(opts?:{turnId?:string;step?:Step})=>void
+  steps:Step[];plan:Step[];timeline?:ResearchTimelineItem[];todoTree?:TodoTreeTopic[];collaborationMeta?:CollaborationMeta;running:boolean;agent:boolean;stage?:string;startedAt?:string;completedAt?:string;m2Mode?:boolean;durationMs?:number;turnId?:string;onOpenNotes?:()=>void;onOpenActivity?:(opts?:{turnId?:string;step?:Step;branchId?:string})=>void
 }) {
   const [expand,setExpand]=useState<boolean|null>(null);
   const hasCollab=Boolean(collaborationMeta?.enabled);
+  const collabDispatchMode=collaborationMeta?.dispatchMode || 'multi_harness';
+  const isSubagentCollab=hasCollab && (collabDispatchMode==='outline_parallel' || collabDispatchMode==='dynamic_subagents');
   const hasTodoTree=Boolean(todoTree && todoTree.length>0);
-  const expanded=expand??(m2Mode?(running || hasCollab || hasTodoTree):(agent||running));
+  // Keep subagent progress expanded while running, then auto-collapse cleanly once completed so the final report owns the first viewport.
+  const expanded=expand??(m2Mode?(running || (hasCollab && !isSubagentCollab) || hasTodoTree):(agent||running));
   const [elapsedSec,setElapsedSec]=useState<number>(() => {
     if(startedAt){
       const startMs=Date.parse(startedAt);
@@ -1410,21 +1454,37 @@ function ResearchTrail({steps,plan,timeline,todoTree,collaborationMeta,running,a
   const rawTimeline=m2Mode
     ? (timeline && timeline.length ? timeline : steps.filter(s=>s.kind!=='plan' && s.title!=='研究完成').map(stepToTimelineItem))
     : [];
-  const tlBlocks=m2Mode ? groupTimelineBlocks(rawTimeline) : [];
-  useLayoutEffect(()=>{const el=body.current;if(el&&end.current)el.scrollTop=el.scrollHeight;},[steps.length,rawTimeline.length,expanded]);
+  const hideChildStepsInMain=isSubagentCollab && Boolean(collaborationMeta?.branches?.length);
+  const visibleMainTimeline=hideChildStepsInMain
+    ? rawTimeline.filter(item=>!item.collabBranchId)
+    : rawTimeline;
+  const tlBlocks=m2Mode ? groupTimelineBlocks(visibleMainTimeline) : [];
+  useLayoutEffect(()=>{const el=body.current;if(el&&end.current)el.scrollTop=el.scrollHeight;},[steps.length,visibleMainTimeline.length,expanded]);
   if(!steps.length && !running && !plan.length && !tlBlocks.length && !hasCollab && !hasTodoTree)return null;
 
   // M2 V2-M1 T3 Code「一边执行、一边说明」Interleaved Timeline
   if(m2Mode){
     const workedText=formatWorkedDuration(durationMs);
+    const branchCount=collaborationMeta?.branches?.length || 0;
+    const subagentCountSuffix=isSubagentCollab && branchCount>0 && !expanded ? ` · ${branchCount} 个子智能体` : '';
+    const collabPrefix=collabDispatchMode==='outline_parallel'
+      ? '分章并行研究'
+      : collabDispatchMode==='dynamic_subagents'
+        ? '子智能体协作'
+        : '多底座协同';
+    const collabRunningLabel=collabDispatchMode==='outline_parallel'
+      ? '分章并行研究中'
+      : collabDispatchMode==='dynamic_subagents'
+        ? '子智能体协作中'
+        : '多底座协同工作中';
     const headerText=running
-      ? `${hasCollab ? '多底座协同工作中' : '正在工作'} · ${formatLiveTimer(elapsedSec)}`
+      ? `${hasCollab ? collabRunningLabel : '正在工作'} · ${formatLiveTimer(elapsedSec)}`
       : workedText
-        ? `${hasCollab ? '多底座协同 · ' : ''}工作了 ${workedText}`
+        ? `${hasCollab ? `${collabPrefix} · ` : ''}工作了 ${workedText}${subagentCountSuffix}`
         : rawTimeline.length>0
-          ? `已执行 ${rawTimeline.length} 项操作`
+          ? `已执行 ${rawTimeline.length} 项操作${subagentCountSuffix}`
           : hasCollab
-            ? '多底座协同过程'
+            ? `${collabPrefix}过程${subagentCountSuffix}`
             : '执行过程';
     const inspectStepInActivity = onOpenActivity
       ? (step: Step) => onOpenActivity({ turnId: step.turnId || turnId, step })
@@ -1450,7 +1510,12 @@ function ResearchTrail({steps,plan,timeline,todoTree,collaborationMeta,running,a
       </div>
       {expanded && <div className="fg-think-body fg-tl-body" ref={body}>
         {hasTodoTree && todoTree && <TodoTreeStreamCard tree={todoTree} running={running} onOpenNotes={onOpenNotes}/>}
-        {hasCollab && collaborationMeta && <CollaborationTimelineTrack meta={collaborationMeta}/>}
+        {hasCollab && collaborationMeta && (
+          <CollaborationTimelineTrack
+            meta={collaborationMeta}
+            onOpenBranch={onOpenActivity ? (branchId)=>onOpenActivity({ turnId, branchId }) : undefined}
+          />
+        )}
         {!tlBlocks.length && !plan.length && !hasCollab && !hasTodoTree && running && <div className="fg-tl-narration">{stage || '正在理解研究需求并准备工具…'}</div>}
         {plan.length>0 && <div className="fg-tl-plan">
           {plan.map((p,i)=><div className="fg-task-q" key={p.subId || i} data-status={p.status}>
@@ -1984,7 +2049,7 @@ export function FinGPTTerminal(p:FormProps) {
   const [composerDragging,setComposerDragging]=useState(false);
   const [auditPreviewFile,setAuditPreviewFile]=useState<WorkspaceFile | null>(null);
   const [requestedPanelFile,setRequestedPanelFile]=useState<{file:WorkspaceFile;nonce:number} | null>(null);
-  const [requestedActivity,setRequestedActivity]=useState<{turnId?:string;step?:Step;nonce:number} | null>(null);
+  const [requestedActivity,setRequestedActivity]=useState<{turnId?:string;step?:Step;branchId?:string;nonce:number} | null>(null);
   const [steering,setSteering]=useState(false);
   const [resuming,setResuming]=useState(false);
   const [resumeSwitchOpen,setResumeSwitchOpen]=useState(false);
@@ -2567,9 +2632,9 @@ export function FinGPTTerminal(p:FormProps) {
     showSidebar('files');
     setRequestedPanelFile({file,nonce:Date.now()+Math.random()});
   };
-  const openActivityInPanel=(opts?:{turnId?:string;step?:Step})=>{
+  const openActivityInPanel=(opts?:{turnId?:string;step?:Step;branchId?:string})=>{
     showSidebar('activity');
-    setRequestedActivity({turnId:opts?.turnId,step:opts?.step,nonce:Date.now()+Math.random()});
+    setRequestedActivity({turnId:opts?.turnId,step:opts?.step,branchId:opts?.branchId,nonce:Date.now()+Math.random()});
   };
   async function handleExcerptToNotes(payload:{text:string;sourceLabel?:string;sourceId?:string}) {
     if(!t.m2 || !p.sessionId)return;
@@ -4487,22 +4552,16 @@ export function FinGPTTerminal(p:FormProps) {
     const split=!streaming && (!round || round.status==='completed') ? splitSources(text,report.sources,hasWorkspaceFiles) : {text,details:new Map<number,string>()};
     const display=split.text;
     const body=<Markdown text={display} sources={report.sources} sourceDetails={split.details} queryRows={t.queryRows} historyId={record?.sessionId || p.sessionId} sessionId={p.sessionId} workspaceFiles={allAuditFiles} m2={t.m2} onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} onOpenWorkspaceFile={m2Enabled ? openWorkspaceFileInPanel : undefined} open={n=>source(n,round?.id)}/>;
-    if(!(round?.mode?round.mode==='agent':agent))return body;
-    // Never prematurely wrap streaming mid-run text inside a `最终报告 · 撰写中` box when no real report heading/structure exists yet
-    if(streaming && m2Enabled && !/^#{1,3}\s+/m.test(text) && text.trim().length<260)return body;
-    const title=reportTitle(report);
-    const incomplete=round ? !['completed','running'].includes(round.status) :
-      !record && ['blocked','cancelled','failed','interrupted','incomplete'].includes(t.status);
-    const blocked=streaming || incomplete;
-    return <section className="fg-report">
-      <header className="fg-row"><ShellIcon name="document"/><strong data-tooltip={title}>{title}</strong>
-        <small>{incomplete?'未完成的草稿':blocked?'撰写中':'最终报告'}</small>
-        <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>setFull({report,roundId:round?.id})}><ShellIcon name="maximize"/>全屏</Button>
-        <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>download(new Blob([text],{type:'text/markdown;charset=utf-8'}),exportName(report)+'.md')}><ShellIcon name="download"/>Markdown</Button>
-        <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>openExport(report,round?.turnId)}>导出</Button>
-      </header>
-      {body}
-    </section>;
+    const isAgentTurn=round?.mode ? round.mode==='agent' : agent;
+    const incomplete=isAgentTurn && !streaming && (round ? !['completed','running'].includes(round.status) :
+      !record && ['blocked','cancelled','failed','interrupted','incomplete'].includes(t.status));
+    if(incomplete){
+      return <>
+        <p className="fg-draft-status" role="status">未完成的草稿</p>
+        {body}
+      </>;
+    }
+    return body;
   }
   const prevSteps = (seq:number,next:number) => t.steps.filter(x=>x.seq!==undefined && x.seq>seq && x.seq<next);
   const accessDenied=t.runError.startsWith('模型服务返回 HTTP 403');
@@ -4733,7 +4792,7 @@ export function FinGPTTerminal(p:FormProps) {
       >
         {answerBody(m.text,question,m.turn,m.streaming)}
         {showActions && <div className="fg-answer-footer" data-answer-footer="true">
-          <AnswerActions t={t} onExport={(r)=>openExport(r,turnMeta?.turnId || m.turn?.turnId)} onPromoteReport={(r)=>void promoteToReportStudio(r,turnMeta?.turnId || m.turn?.turnId)} promotingReport={promotingReport} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
+          <AnswerActions t={t} onExport={(r)=>openExport(r,turnMeta?.turnId || m.turn?.turnId)} onFullscreen={(r)=>setFull({report:r,roundId:m.turn?.id})} onPromoteReport={(r)=>void promoteToReportStudio(r,turnMeta?.turnId || m.turn?.turnId)} promotingReport={promotingReport} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
             busy={!enabled} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
             onExcerpt={m2Enabled && t.m2 && p.sessionId ? ()=>handleExcerptToNotes({text:m.text,sourceLabel:`回答 · ${question.slice(0,28)}`,sourceId:m.id}) : undefined}
             onCrossReview={canCrossReview ? ()=>{
@@ -4761,19 +4820,24 @@ export function FinGPTTerminal(p:FormProps) {
           return (
             <FinGPTPlanOutlineCard
               sourceKey={m.id || String(i)}
+              sourceTurnId={m.turn?.turnId || turnMeta?.turnId}
               markdown={m.text}
               defaultDeepResearch={deepResearch}
               busy={!enabled}
-              onConfirmRun={(outlinePrompt, opts)=>{
+              onConfirmRun={async (outlinePrompt, opts)=>{
                 if(opts.deepResearch !== deepResearch)toggleDeepResearch(opts.deepResearch);
                 setPlanMode(false);
-                void run(async()=>{
+                let ok=false;
+                await run(async()=>{
                   await t.send(outlinePrompt,{
                     deepResearch: opts.deepResearch,
                     planFirst: false,
+                    confirmedOutline: opts.confirmedOutline,
                     asOf: p.researchAsOf || undefined,
                   });
+                  ok=true;
                 });
+                return ok;
               }}
             />
           );
@@ -5243,8 +5307,9 @@ function reportWithSources({question,markdown,sources}:ResearchExport){
   return [question,markdown,...citations].join('\n\n');
 }
 
-function AnswerActions({t,question,text,sources,sessionId,retry,onExcerpt,onCrossReview,onPromoteReport,promotingReport,run,busy,origin,onExport}:{
+function AnswerActions({t,question,text,sources,sessionId,retry,onExcerpt,onCrossReview,onPromoteReport,promotingReport,onFullscreen,run,busy,origin,onExport}:{
   onExport:(report:ResearchExport)=>void;
+  onFullscreen?:(report:ResearchExport)=>void;
   onPromoteReport?:(report:ResearchExport)=>void;
   promotingReport?:boolean;
   t:TerminalModel;question:string;text:string;sources:Source[];sessionId?:string;origin?:string;
@@ -5281,7 +5346,6 @@ function AnswerActions({t,question,text,sources,sessionId,retry,onExcerpt,onCros
         onClick={()=>{collapse();onPromoteReport(report);}}
       >
         <ShellIcon name="document"/>
-        <span>转为报告</span>
       </Button>
     )}
     {onExcerpt && action('bookmark','摘录到笔记',onExcerpt)}
@@ -5289,6 +5353,7 @@ function AnswerActions({t,question,text,sources,sessionId,retry,onExcerpt,onCros
     <Button size="sm" variant="ghost" aria-label="更多回答操作" data-tooltip="更多回答操作"
       aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}><ShellIcon name="more"/></Button>
     {expanded && <>
+      {onFullscreen && action('maximize','全屏阅读',()=>onFullscreen(report))}
       {onCrossReview && !busy && (
         <Button
           size="sm"

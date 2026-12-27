@@ -234,6 +234,21 @@ function formatAxisNumber(value: number): string {
   return Number(value.toFixed(3)).toString();
 }
 
+function estimateSvgTextWidth(text: string): number {
+  let width = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code >= 0x2e80) {
+      width += 10.6;
+    } else if (code > 0x7f) {
+      width += 7.5;
+    } else {
+      width += 6.2;
+    }
+  }
+  return Math.ceil(width);
+}
+
 function computeNiceBounds(values: number[], includeZero = false): { min: number; max: number } {
   const valid = values.filter((v) => Number.isFinite(v));
   if (!valid.length) return { min: 0, max: 100 };
@@ -442,6 +457,34 @@ export function FinGPTInteractiveChart({
       series.type || (effectiveType === 'dual_axis' ? (series.axis === 'right' ? 'line' : 'bar') : effectiveType);
     return effective === 'bar';
   });
+
+  const barBounds = useMemo(() => {
+    const rects: Array<{ x1: number; x2: number; y1: number; y2: number }> = [];
+    if (!barSeriesList.length) return rects;
+    const bandW = plotW / Math.max(1, pointCount);
+    const groupW = bandW * 0.68;
+    const singleW = Math.max(3, groupW / Math.max(1, barSeriesList.length) - 2);
+    barSeriesList.forEach(({ series }, barOrder) => {
+      const axis = series.axis === 'right' && hasRightAxis ? 'right' : 'left';
+      const zeroY = mapY(0, axis);
+      series.data.forEach((pt, pIdx) => {
+        const yVal = extractNumericY(pt);
+        if (yVal === null) return;
+        const yPos = mapY(yVal, axis);
+        const rectY = Math.min(yPos, zeroY);
+        const rectH = Math.max(1, Math.abs(zeroY - yPos));
+        const x =
+          padLeft +
+          bandW * pIdx +
+          (bandW - groupW) / 2 +
+          barOrder * (groupW / Math.max(1, barSeriesList.length));
+        const extraTop = yVal >= 0 ? 14 : 0;
+        const extraBottom = yVal < 0 ? 14 : 0;
+        rects.push({ x1: x, x2: x + singleW, y1: rectY - extraTop, y2: rectY + rectH + extraBottom });
+      });
+    });
+    return rects;
+  }, [barSeriesList, plotW, pointCount, hasRightAxis, leftBounds, rightBounds, padLeft, padTop, plotH]);
 
   const yTicks = [0, 0.25, 0.5, 0.75, 1];
   const xTickIndices = useMemo(() => computeSampledXTicks(pointCount, compact ? 5 : 7), [pointCount, compact]);
@@ -652,38 +695,6 @@ export function FinGPTInteractiveChart({
               );
             })}
 
-          {/* Horizontal reference threshold lines */}
-          {effectiveRefLines.length > 0 && (
-            <g data-chart-reference-lines="true">
-              {effectiveRefLines.map((ref, idx) => {
-                const axis = ref.axis === 'right' && hasRightAxis ? 'right' : 'left';
-                const y = mapY(ref.value, axis);
-                const labelText = ref.label || formatAxisNumber(ref.value);
-                return (
-                  <g key={`ref-${idx}`}>
-                    <line
-                      x1={padLeft}
-                      y1={y}
-                      x2={width - padRight}
-                      y2={y}
-                      className={ref.style === 'solid' ? 'fg-ichart-refline fg-ichart-refline-solid' : 'fg-ichart-refline'}
-                      data-reference-line={ref.value}
-                      data-reference-style={ref.style || 'dashed'}
-                    />
-                    <text
-                      x={axis === 'right' ? padLeft + 6 : width - padRight - 6}
-                      y={y - 4}
-                      textAnchor={axis === 'right' ? 'start' : 'end'}
-                      className="fg-ichart-refline-label is-num"
-                    >
-                      {labelText}
-                    </text>
-                  </g>
-                );
-              })}
-            </g>
-          )}
-
           {/* Bar series */}
           {barSeriesList.map(({ series, idx, color }, barOrder) => {
             const bandW = plotW / Math.max(1, pointCount);
@@ -857,6 +868,94 @@ export function FinGPTInteractiveChart({
               </g>
             );
           })}
+
+          {/* Horizontal reference threshold lines (rendered above series with readable token-based pill) */}
+          {effectiveRefLines.length > 0 && (
+            <g data-chart-reference-lines="true">
+              {effectiveRefLines.map((ref, idx) => {
+                const axis = ref.axis === 'right' && hasRightAxis ? 'right' : 'left';
+                const y = mapY(ref.value, axis);
+                const labelText = ref.label || formatAxisNumber(ref.value);
+                const defaultAnchor: 'start' | 'end' = axis === 'right' ? 'start' : 'end';
+                const pillH = 16;
+                const pillPadX = 6;
+                const pillW = Math.min(Math.max(24, plotW - 12), estimateSvgTextWidth(labelText) + pillPadX * 2);
+                const pillY =
+                  y - pillH - 3 >= padTop
+                    ? y - pillH - 3
+                    : Math.min(padTop + plotH - pillH - 2, y + 3);
+                const leftPillX = padLeft + 4;
+                const rightPillX = width - padRight - 4 - pillW;
+                const countOverlap = (px: number) =>
+                  barBounds.reduce(
+                    (acc, r) =>
+                      acc +
+                      (r.x2 >= px - 2 && r.x1 <= px + pillW + 2 && r.y2 >= pillY - 1 && r.y1 <= pillY + pillH + 1
+                        ? 1
+                        : 0),
+                    0,
+                  );
+                let anchor: 'start' | 'end' = defaultAnchor;
+                if (barBounds.length > 0) {
+                  const rightHits = countOverlap(rightPillX);
+                  const leftHits = countOverlap(leftPillX);
+                  if (defaultAnchor === 'end' && rightHits > leftHits) {
+                    anchor = 'start';
+                  } else if (defaultAnchor === 'start' && leftHits > rightHits) {
+                    anchor = 'end';
+                  }
+                }
+                const pillX = anchor === 'start' ? leftPillX : rightPillX;
+                const textX = anchor === 'start' ? pillX + pillPadX : pillX + pillW - pillPadX;
+                const textY = pillY + 11.5;
+                return (
+                  <g key={`ref-${idx}`}>
+                    <line
+                      x1={padLeft}
+                      y1={y}
+                      x2={width - padRight}
+                      y2={y}
+                      className={ref.style === 'solid' ? 'fg-ichart-refline fg-ichart-refline-solid' : 'fg-ichart-refline'}
+                      data-reference-line={ref.value}
+                      data-reference-style={ref.style || 'dashed'}
+                    />
+                    <rect
+                      x={pillX}
+                      y={pillY}
+                      width={pillW}
+                      height={pillH}
+                      rx={4}
+                      className="fg-ichart-refline-pill"
+                      data-reference-line-pill={ref.value}
+                      style={{
+                        fill: 'var(--surface)',
+                        fillOpacity: 0.92,
+                        stroke: 'var(--line)',
+                        strokeWidth: 0.75,
+                        pointerEvents: 'none',
+                      }}
+                    />
+                    <text
+                      x={textX}
+                      y={textY}
+                      textAnchor={anchor}
+                      className="fg-ichart-refline-label is-num"
+                      data-reference-line-label={ref.value}
+                      style={{
+                        paintOrder: 'stroke',
+                        stroke: 'var(--surface)',
+                        strokeWidth: 2,
+                        strokeLinejoin: 'round',
+                        pointerEvents: 'none',
+                      }}
+                    >
+                      {labelText}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          )}
 
           {/* Hover vertical crosshair */}
           {hoverX !== null && (

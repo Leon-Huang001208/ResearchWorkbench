@@ -117,6 +117,14 @@ class CrossReviewRequest(BaseModel):
     instructions: str | None = Field(default=None, max_length=4000)
 
 
+class ConfirmedOutlinePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    chapters: list[str] = Field(..., min_length=1, max_length=12)
+    supplement_note: str | None = Field(default=None, max_length=4000)
+    source_turn_id: str | None = Field(default=None, max_length=120)
+
+
 class StartTurnRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -127,6 +135,7 @@ class StartTurnRequest(BaseModel):
     mode: Literal["quick", "deep", "agent"] | None = None
     deep_research: bool | None = None
     plan_first: bool = False
+    confirmed_outline: ConfirmedOutlinePayload | None = None
     as_of: str | date | None = None
     attachments: list[str] = Field(default_factory=list, max_length=20)
     include_work_notes: bool = False
@@ -568,6 +577,9 @@ def create_router(
                 mode=body.mode,
                 deep_research=body.deep_research,
                 plan_first=body.plan_first,
+                confirmed_outline=(
+                    body.confirmed_outline.model_dump() if body.confirmed_outline else None
+                ),
                 as_of=validated_as_of,
                 include_work_notes=body.include_work_notes,
                 work_notes=body.work_notes,

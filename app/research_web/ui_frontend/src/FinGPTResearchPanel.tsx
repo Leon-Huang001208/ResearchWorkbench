@@ -10,6 +10,7 @@ import { FinGPTSpreadsheetViewer } from './FinGPTSpreadsheetViewer';
 import type {
   AiNoteGroup,
   AiNoteItem,
+  CollaborationBranchState,
   FilePreviewResponse,
   FinGPTM2Api,
   FinGPTM3Api,
@@ -59,11 +60,15 @@ const SOURCE_TOOL_LABELS: Record<string, string> = {
   get_database_schema: '数据库表结构',
   get_earnings_transcript: '业绩会纪要',
   get_economic_calendar: '财经日历',
-  get_economic_series: '宏观时间序列',
+  get_economic_series: '宏观经济序列',
+  get_etf_kline: 'ETF K 线',
+  get_etf_quote: 'ETF 行情',
   get_financial_news: '财经新闻',
   get_fund_detail: '基金档案与持仓',
   get_fund_kline: '基金 K 线',
+  get_fund_nav: '基金净值',
   get_fund_quote: '基金行情',
+  search_fund_info: '基金检索',
   get_futures_kline: '期货 K 线',
   get_futures_positions: '期货持仓',
   get_global_fund_flows: '全球资金流向',
@@ -990,6 +995,20 @@ function formatTokensCompact(usage?: ResearchTurnMeta['tokenUsage']): string {
 
 const ACTIVITY_TOOL_LABELS: Record<string, string> = {
   tool_search: '检索可用工具',
+  update_plan: '更新研究计划',
+  rwb_datahub_status: '数据中心状态',
+  rwb_datahub_browse_domains: '浏览数据域',
+  rwb_datahub_describe_tool: '读取接口契约',
+  rwb_datahub_catalog: '读取数据目录',
+  get_stock_consensus: '一致预期',
+  get_stock_risk_metrics: '个股风险指标',
+  get_economic_series: '宏观经济序列',
+  get_etf_kline: 'ETF K 线',
+  get_etf_quote: 'ETF 行情',
+  search_fund_info: '基金检索',
+  get_fund_nav: '基金净值',
+  spawn_research_subagent: '派发子智能体',
+  wait_research_subagents: '等待子智能体',
   list_skills: '检索可用技能',
   get_skill_guide: '读取技能指南',
   read_skill_asset: '读取技能资产',
@@ -1416,7 +1435,7 @@ export interface FinGPTResearchPanelProps {
   m2?: FinGPTM2Api;
   m3?: FinGPTM3Api;
   requestedFile?: { file: WorkspaceFileItem; nonce: number } | null;
-  requestedActivity?: { turnId?: string; step?: ResearchStep; nonce: number } | null;
+  requestedActivity?: { turnId?: string; step?: ResearchStep; branchId?: string; nonce: number } | null;
   onOpenMaterialModal?: () => void;
   onExcerptToNotes?: (payload: { text: string; sourceLabel?: string; sourceId?: string }) => Promise<void>;
   onOpenSource?: (n: number) => void;
@@ -2665,6 +2684,8 @@ export function FinGPTResearchPanel({
   const [selectedActivityTurn, setSelectedActivityTurn] = useState<string>('all');
   const [activityOnlyFailed, setActivityOnlyFailed] = useState(false);
   const [selectedActivityDetail, setSelectedActivityDetail] = useState<{ step: ResearchStep; label: string } | null>(null);
+  const [selectedSubagentRef, setSelectedSubagentRef] = useState<{ branchId: string; turnId?: string } | null>(null);
+  const [expandedSubagentArtifacts, setExpandedSubagentArtifacts] = useState<Record<string, boolean>>({});
   const [activityCopied, setActivityCopied] = useState(false);
   const [collapsedRounds, setCollapsedRounds] = useState<Record<string, boolean>>({});
   const [busyPath, setBusyPath] = useState('');
@@ -2712,6 +2733,11 @@ export function FinGPTResearchPanel({
 
   useEffect(() => {
     setSelectedActivityTurn('all');
+    setSelectedActivityDetail(null);
+    setSelectedSubagentRef(null);
+    setExpandedSubagentArtifacts({});
+    setActivityOnlyFailed(false);
+    setActivityCopied(false);
     setCollapsedRounds({});
     setOpenFileTabs([]);
     setActiveFileTabPath(null);
@@ -2815,7 +2841,14 @@ export function FinGPTResearchPanel({
         setCollapsedRounds((prev) => ({ ...prev, [requestedActivity.turnId!]: false }));
       }
     }
-    if (requestedActivity.step) {
+    if (requestedActivity.branchId) {
+      setSelectedActivityDetail(null);
+      setSelectedSubagentRef({
+        branchId: requestedActivity.branchId,
+        turnId: requestedActivity.turnId,
+      });
+    } else if (requestedActivity.step) {
+      setSelectedSubagentRef(null);
       const target = requestedActivity.step;
       const pool: ResearchStep[] = turns && turns.length > 0 ? turns.flatMap((t) => t.steps || []) : steps;
       const matched =
@@ -2829,21 +2862,23 @@ export function FinGPTResearchPanel({
       setSelectedActivityDetail({ step: matched, label: info.label });
     } else {
       setSelectedActivityDetail(null);
+      setSelectedSubagentRef(null);
     }
   }, [requestedActivity?.nonce]);
 
   useEffect(() => {
-    if ((!selectedSourceDetail && !selectedActivityDetail) || typeof window === 'undefined') return;
+    if ((!selectedSourceDetail && !selectedActivityDetail && !selectedSubagentRef) || typeof window === 'undefined') return;
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
         ev.preventDefault();
         if (selectedActivityDetail) setSelectedActivityDetail(null);
+        else if (selectedSubagentRef) setSelectedSubagentRef(null);
         else if (selectedSourceDetail) setSelectedSourceDetail(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedSourceDetail, selectedActivityDetail]);
+  }, [selectedSourceDetail, selectedActivityDetail, selectedSubagentRef]);
 
   useEffect(() => {
     if (focusedSource > 0) {
@@ -4340,7 +4375,7 @@ export function FinGPTResearchPanel({
                     }}
                   >
                     <ShellIcon name="chevronLeft" />
-                    <span>活动</span>
+                    <span>{selectedSubagentRef ? '子智能体' : '活动'}</span>
                   </button>
                   <div className="fg-source-detail-actions">
                     {copyPayload && (
@@ -4421,15 +4456,143 @@ export function FinGPTResearchPanel({
             );
           })() : (() => {
             const isFailedStep = (st: ResearchStep) => st.status === 'failed' || st.status === 'error';
-            const allRawSteps = isMultiTurnActivity
-              ? newestFirstTurns.flatMap((t) => t.steps)
+            const scopedTurns = isMultiTurnActivity
+              ? (selectedActivityTurn === 'all'
+                ? newestFirstTurns
+                : newestFirstTurns.filter((t) => String(t.turnId || t.id) === selectedActivityTurn))
+              : [];
+            const scopedRawSteps = isMultiTurnActivity
+              ? scopedTurns.flatMap((t) => t.steps)
               : steps;
-            const totalFailedCount = allRawSteps.filter(isFailedStep).length;
+            const totalFailedCount = scopedRawSteps.filter(isFailedStep).length;
             const openStepDetail = (step: ResearchStep, label: string) => {
               setActivityCopied(false);
               setSelectedActivityDetail({ step, label });
             };
-            const renderStepStream = (rawSteps: ResearchStep[]) => {
+            const openSubagentTrace = (branchId: string, turnId?: string) => {
+              setSelectedActivityDetail(null);
+              setSelectedSubagentRef({ branchId, turnId });
+            };
+            const findSubagentEntry = (
+              ref: { branchId: string; turnId?: string } | null,
+            ): { branch: CollaborationBranchState; turnSteps: ResearchStep[]; roundNumber?: number } | null => {
+              if (!ref) return null;
+              if (isMultiTurnActivity) {
+                for (const turn of newestFirstTurns) {
+                  const key = String(turn.turnId || turn.id);
+                  if (ref.turnId && key !== ref.turnId) continue;
+                  const found = turn.turnMeta?.collaborationMeta?.branches?.find(
+                    (b) => b.collabBranchId === ref.branchId,
+                  );
+                  if (found) {
+                    return {
+                      branch: found,
+                      turnSteps: turn.steps,
+                      roundNumber: turn.roundNumber,
+                    };
+                  }
+                }
+                for (const turn of newestFirstTurns) {
+                  const found = turn.turnMeta?.collaborationMeta?.branches?.find(
+                    (b) => b.collabBranchId === ref.branchId,
+                  );
+                  if (found) {
+                    return {
+                      branch: found,
+                      turnSteps: turn.steps,
+                      roundNumber: turn.roundNumber,
+                    };
+                  }
+                }
+              }
+              const singleFound = turnMeta?.collaborationMeta?.branches?.find(
+                (b) => b.collabBranchId === ref.branchId,
+              );
+              if (singleFound) {
+                return { branch: singleFound, turnSteps: steps };
+              }
+              return null;
+            };
+            const formatSubagentStatusText = (status: string) => {
+              const s = (status || '').toLowerCase();
+              if (s === 'completed' || s === 'done') return '已完成';
+              if (s === 'failed' || s === 'error') return '失败';
+              if (s === 'cancelled' || s === 'stopped') return '已取消';
+              if (s === 'running' || s === 'in_progress') return '运行中';
+              return '排队中';
+            };
+            const renderSubagentListSection = (
+              branches: CollaborationBranchState[] | undefined,
+              turnSteps: ResearchStep[],
+              turnId?: string,
+            ) => {
+              if (!branches || branches.length === 0) return null;
+              return (
+                <div className="fg-subagent-section" data-subagent-list="true">
+                  <div className="fg-activity-section-label">
+                    <span>子智能体</span>
+                    <span className="is-num">
+                      {branches.filter((b) => b.status === 'completed').length}/{branches.length}
+                    </span>
+                  </div>
+                  <div className="fg-subagent-list">
+                    {branches.map((br) => {
+                      const bSteps = turnSteps.filter((st) => st.collabBranchId === br.collabBranchId);
+                      const count = bSteps.length || br.stepCount || 0;
+                      const isRunning = br.status === 'running' || br.status === 'in_progress';
+                      const isPending = br.status === 'pending' || br.status === 'queued';
+                      const isFailed = br.status === 'failed' || br.status === 'error';
+                      const modelLabel = shortEngineLabel(br.modelId || br.harnessName || br.harnessId || '');
+                      const liveOrSummary = (isRunning || isPending) && br.currentAction
+                        ? br.currentAction
+                        : (br.summaryExcerpt || br.error || br.role || '');
+                      const subSummary = liveOrSummary
+                        .replace(/\*\*/g, '')
+                        .replace(/`/g, '')
+                        .replace(/\s+/g, ' ')
+                        .trim();
+                      const dur = typeof br.elapsedMs === 'number' && Number.isFinite(br.elapsedMs)
+                        ? formatDuration(br.elapsedMs)
+                        : '';
+                      return (
+                        <button
+                          key={br.collabBranchId}
+                          type="button"
+                          className="fg-subagent-row"
+                          data-subagent-row={br.collabBranchId}
+                          data-status={br.status}
+                          onClick={() => openSubagentTrace(br.collabBranchId, turnId)}
+                        >
+                          <span className="fg-subagent-row-icon">
+                            <ProviderIcon id={br.harnessId || 'custom'} size={16} />
+                          </span>
+                          <span className="fg-subagent-row-body">
+                            <span
+                              className="fg-subagent-row-title"
+                              data-agent-attribution={br.collabBranchId}
+                              title={br.agentLabel || br.taskTitle || br.collabBranchId}
+                            >
+                              {br.taskTitle || br.agentLabel || br.collabBranchId}
+                            </span>
+                            <span className="fg-subagent-row-sub">
+                              {[modelLabel, subSummary].filter(Boolean).join(' · ')}
+                            </span>
+                          </span>
+                          <span className="fg-subagent-row-meta is-num">
+                            <span className={`fg-subagent-row-status${isFailed ? ' is-failed' : isRunning ? ' is-running' : ''}`}>
+                              {isRunning ? '运行中' : dur && dur !== '--' ? dur : formatSubagentStatusText(br.status)}
+                            </span>
+                            {count > 0 && <span className="fg-subagent-row-steps">{count} 步</span>}
+                          </span>
+                          <ShellIcon name="externalLink" className="ui-icon fg-subagent-row-open" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            };
+            const renderStepStream = (rawSteps: ResearchStep[], opts?: { hideBranchBadge?: boolean }) => {
               const filtered = activityOnlyFailed ? rawSteps.filter(isFailedStep) : rawSteps;
               if (filtered.length === 0) {
                 return activityOnlyFailed ? (
@@ -4438,10 +4601,13 @@ export function FinGPTResearchPanel({
                   <p className="fg-empty-inline">该轮暂无工具调用步骤</p>
                 );
               }
-              const grouped = groupActivityEntries(filtered);
+              const normalized = opts?.hideBranchBadge
+                ? filtered.map((st) => ({ ...st, agentLabel: undefined, collabBranchId: undefined, harnessId: undefined }))
+                : filtered;
+              const grouped = groupActivityEntries(normalized);
               const entries = grouped.length > 0
                 ? grouped
-                : filtered.map((st, idx) => ({ type: 'single' as const, key: String(st.callId || st.seq || idx), step: st }));
+                : normalized.map((st, idx) => ({ type: 'single' as const, key: String(st.callId || st.seq || idx), step: st }));
               const visible = entries.slice(0, stepLimit);
               return (
                 <div className="fg-panel-steps">
@@ -4494,6 +4660,183 @@ export function FinGPTResearchPanel({
               </div>
             ) : null;
 
+            const activeSubagentEntry = findSubagentEntry(selectedSubagentRef);
+            if (activeSubagentEntry) {
+              const { branch, turnSteps, roundNumber } = activeSubagentEntry;
+              const branchSteps = turnSteps.filter((st) => st.collabBranchId === branch.collabBranchId);
+              const isFailed = branch.status === 'failed' || branch.status === 'error';
+              const isRunning = branch.status === 'running' || branch.status === 'in_progress';
+              const dur = typeof branch.elapsedMs === 'number' && Number.isFinite(branch.elapsedMs)
+                ? formatDuration(branch.elapsedMs)
+                : '';
+              const tok = formatTokensCompact(branch.usage);
+              const metaBits = [
+                formatSubagentStatusText(branch.status),
+                dur && dur !== '--' ? dur : '',
+                tok,
+              ].filter(Boolean);
+              const artifactPriority = (relPath: string): number => {
+                const low = relPath.toLowerCase();
+                if (/(?:^|\/)summary\.md$/.test(low)) return 0;
+                if (low.endsWith('.chart.json')) return 1;
+                if (/\.(?:xlsx?|csv|tsv)$/.test(low)) return 2;
+                if (/\.(?:md|pdf|docx?|pptx?)$/.test(low)) return 3;
+                if (low.endsWith('.py')) return 4;
+                if (/\.rows\.json$/.test(low) || low.includes('/data/')) return 9;
+                return 5;
+              };
+              const artifacts = [...(branch.artifactPaths || []).filter(Boolean)].sort(
+                (a, b) => artifactPriority(a) - artifactPriority(b),
+              );
+              const artExpanded = Boolean(expandedSubagentArtifacts[branch.collabBranchId]);
+              const visibleArtifacts = artExpanded ? artifacts : artifacts.slice(0, 6);
+              const hiddenArtifactCount = Math.max(0, artifacts.length - visibleArtifacts.length);
+              const openSubagentArtifact = (relPath: string) => {
+                const matchedFile = workspaceFiles.find((f) => f.path === relPath) || {
+                  path: relPath,
+                  name: relPath.split('/').pop() || relPath,
+                  category: 'artifacts' as const,
+                };
+                onTabChange('files');
+                void openDrillInReader(matchedFile, '', { forceReload: false });
+              };
+              return (
+                <div className="fg-source-detail-view fg-subagent-detail-view" data-subagent-detail="true" data-subagent-id={branch.collabBranchId}>
+                  <div className="fg-source-detail-nav">
+                    <button
+                      type="button"
+                      className="fg-source-detail-back"
+                      data-subagent-back="true"
+                      onClick={() => setSelectedSubagentRef(null)}
+                    >
+                      <ShellIcon name="chevronLeft" />
+                      <ProviderIcon id={branch.harnessId || 'custom'} size={14} />
+                      <span className="fg-subagent-nav-title">{branch.taskTitle || branch.agentLabel || branch.collabBranchId}</span>
+                    </button>
+                    <span className={`fg-subagent-nav-meta is-num${isFailed ? ' is-failed' : isRunning ? ' is-running' : ''}`}>
+                      {metaBits.join(' · ')}
+                    </span>
+                  </div>
+
+                  <div className="fg-subagent-overview">
+                    <div className="fg-subagent-meta-line">
+                      <span>{roundNumber ? `隶属于第 ${roundNumber} 轮研究` : '隶属于当前会话'}</span>
+                      <span className="is-num">· 已执行 {branchSteps.length || branch.stepCount || 0} 步</span>
+                      {artifacts.length > 0 && <span className="is-num">· 产出 {artifacts.length} 份文件</span>}
+                    </div>
+                    {artifacts.length > 0 && (
+                      <div className="fg-subagent-artifacts">
+                        {visibleArtifacts.map((relPath) => (
+                          <button
+                            key={relPath}
+                            type="button"
+                            className="fg-subagent-artifact-chip"
+                            onClick={() => openSubagentArtifact(relPath)}
+                          >
+                            <FileTypeIcon name={relPath} size={13} />
+                            <span>{relPath.split('/').pop() || relPath}</span>
+                          </button>
+                        ))}
+                        {hiddenArtifactCount > 0 && (
+                          <button
+                            type="button"
+                            className="fg-subagent-artifact-chip fg-subagent-artifact-more is-num"
+                            onClick={() =>
+                              setExpandedSubagentArtifacts((prev) => ({
+                                ...prev,
+                                [branch.collabBranchId]: true,
+                              }))
+                            }
+                          >
+                            +{hiddenArtifactCount} 份文件
+                          </button>
+                        )}
+                        {artExpanded && artifacts.length > 6 && (
+                          <button
+                            type="button"
+                            className="fg-subagent-artifact-chip fg-subagent-artifact-more"
+                            onClick={() =>
+                              setExpandedSubagentArtifacts((prev) => ({
+                                ...prev,
+                                [branch.collabBranchId]: false,
+                              }))
+                            }
+                          >
+                            收起
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {branch.taskPrompt && (
+                      <details className="fg-subagent-task">
+                        <summary>
+                          <ShellIcon name="chevronRight" className="ui-icon fg-subagent-task-chev" />
+                          <span>派发任务说明</span>
+                        </summary>
+                        <pre className="fg-subagent-task-pre">{branch.taskPrompt}</pre>
+                      </details>
+                    )}
+                  </div>
+
+                  {isFailed && branch.error && (
+                    <div className="fg-activity-detail-section">
+                      <div className="fg-activity-detail-label">异常原因</div>
+                      <p className="fg-activity-detail-error">{branch.error}</p>
+                    </div>
+                  )}
+
+                  {isRunning && branch.currentAction && (
+                    <div className="fg-subagent-live-banner" data-subagent-live-action="true">
+                      <ShellIcon name="loaderDashed" className="ui-icon fg-collab-spin" />
+                      <span>{branch.currentAction}</span>
+                    </div>
+                  )}
+
+                  <div className="fg-subagent-trace-stream">
+                    {branchSteps.length > 0 ? (
+                      renderStepStream(branchSteps, { hideBranchBadge: true })
+                    ) : (
+                      <p className="fg-empty-inline">
+                        {isRunning ? '子智能体正在执行取证与验算…' : '暂无逐条工具执行记录'}
+                      </p>
+                    )}
+                  </div>
+
+                  {branch.summaryExcerpt && (() => {
+                    const summaryPath = branch.summaryFile || artifacts.find((p) => /(?:^|\/)summary\.md$/i.test(p)) || '';
+                    const displaySummary = branch.summaryTruncated && !branch.summaryExcerpt.endsWith('…')
+                      ? `${branch.summaryExcerpt}\n\n…`
+                      : branch.summaryExcerpt;
+                    return (
+                      <div className="fg-activity-detail-section fg-subagent-summary">
+                        <div className="fg-subagent-summary-head">
+                          <div className="fg-activity-detail-label">分支阶段结论</div>
+                          {summaryPath && (
+                            <button
+                              type="button"
+                              className="fg-subagent-summary-open"
+                              data-open-full-summary={summaryPath}
+                              onClick={() => openSubagentArtifact(summaryPath)}
+                            >
+                              <span>查看完整 summary.md</span>
+                              <ShellIcon name="externalLink" />
+                            </button>
+                          )}
+                        </div>
+                        <div className="fg-activity-detail-md fg-body">
+                          <SafeMarkdown
+                            content={displaySummary}
+                            resolveHref={(raw) => resolveFinGPTWorkspaceHref(raw, sessionId)}
+                            resolveImageSrc={(raw) => resolveFinGPTWorkspaceHref(raw, sessionId)}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              );
+            }
+
             if (isMultiTurnActivity) {
               return (
                 <>
@@ -4506,6 +4849,14 @@ export function FinGPTResearchPanel({
                       onChange={(e) => {
                         const next = e.target.value;
                         setSelectedActivityTurn(next);
+                        const nextSteps = next === 'all'
+                          ? newestFirstTurns.flatMap((t) => t.steps)
+                          : newestFirstTurns
+                              .filter((t) => String(t.turnId || t.id) === next)
+                              .flatMap((t) => t.steps);
+                        if (!nextSteps.some(isFailedStep)) {
+                          setActivityOnlyFailed(false);
+                        }
                         if (next !== 'all') {
                           setCollapsedRounds((prev) => ({ ...prev, [next]: false }));
                         }
@@ -4568,6 +4919,12 @@ export function FinGPTResearchPanel({
 
                             {!collapsed && (
                               <div className="fg-activity-round-body">
+                                {!activityOnlyFailed &&
+                                  renderSubagentListSection(
+                                    meta?.collaborationMeta?.branches,
+                                    turn.steps,
+                                    key,
+                                  )}
                                 {turn.plan.length > 0 && !activityOnlyFailed && (
                                   <div className="fg-panel-block fg-activity-plan-block">
                                     <div className="fg-activity-section-label">
@@ -4599,11 +4956,30 @@ export function FinGPTResearchPanel({
                                   </div>
                                 )}
 
-                                {turn.steps.length > 0 && renderStepStream(turn.steps)}
-
-                                {turn.plan.length === 0 && turn.steps.length === 0 && (
-                                  <p className="fg-empty-inline">该轮暂无记录执行轨迹</p>
-                                )}
+                                {(() => {
+                                  const hasBranches = Boolean(meta?.collaborationMeta?.branches?.length);
+                                  const displaySteps =
+                                    hasBranches && !activityOnlyFailed
+                                      ? turn.steps.filter((st) => !st.collabBranchId)
+                                      : turn.steps;
+                                  if (displaySteps.length > 0) {
+                                    return (
+                                      <>
+                                        {hasBranches && !activityOnlyFailed && (
+                                          <div className="fg-activity-section-label">
+                                            <span>主智能体轨迹</span>
+                                            <span className="is-num">{displaySteps.length}</span>
+                                          </div>
+                                        )}
+                                        {renderStepStream(displaySteps)}
+                                      </>
+                                    );
+                                  }
+                                  if (!hasBranches && turn.plan.length === 0) {
+                                    return <p className="fg-empty-inline">该轮暂无记录执行轨迹</p>;
+                                  }
+                                  return null;
+                                })()}
                               </div>
                             )}
                           </section>
@@ -4627,6 +5003,9 @@ export function FinGPTResearchPanel({
                     {activityToolsBar}
                   </div>
                 )}
+
+                {!activityOnlyFailed &&
+                  renderSubagentListSection(turnMeta?.collaborationMeta?.branches, steps)}
 
                 {plan.length > 0 && !activityOnlyFailed && (
                   <div className="fg-panel-block fg-activity-plan-block">
@@ -4659,11 +5038,30 @@ export function FinGPTResearchPanel({
                   </div>
                 )}
 
-                {steps.length > 0 && renderStepStream(steps)}
-
-                {plan.length === 0 && steps.length === 0 && (
-                  <p className="fg-empty">{running ? '正在执行研究任务…' : '本轮暂无执行轨迹'}</p>
-                )}
+                {(() => {
+                  const hasBranches = Boolean(turnMeta?.collaborationMeta?.branches?.length);
+                  const displaySteps =
+                    hasBranches && !activityOnlyFailed
+                      ? steps.filter((st) => !st.collabBranchId)
+                      : steps;
+                  if (displaySteps.length > 0) {
+                    return (
+                      <>
+                        {hasBranches && !activityOnlyFailed && (
+                          <div className="fg-activity-section-label">
+                            <span>主智能体轨迹</span>
+                            <span className="is-num">{displaySteps.length}</span>
+                          </div>
+                        )}
+                        {renderStepStream(displaySteps)}
+                      </>
+                    );
+                  }
+                  if (!hasBranches && plan.length === 0) {
+                    return <p className="fg-empty">{running ? '正在执行研究任务…' : '本轮暂无执行轨迹'}</p>;
+                  }
+                  return null;
+                })()}
               </>
             );
           })()}

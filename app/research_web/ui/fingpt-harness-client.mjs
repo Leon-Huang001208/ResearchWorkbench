@@ -1696,18 +1696,25 @@ function projectCollabBranch(raw, index = 0) {
   return {
     collabBranchId: safeText(raw.collab_branch_id ?? raw.collabBranchId ?? `branch-${index + 1}`),
     agentLabel: cleanHarnessDisplayName(raw.agent_label ?? raw.agentLabel) || cleanName || undefined,
+    subagentId: safeText(raw.subagent_id ?? raw.subagentId) || undefined,
     role: safeText(raw.role) || undefined,
     taskTitle: safeText(raw.task_title ?? raw.taskTitle) || undefined,
+    taskPrompt: safeText(raw.task_prompt ?? raw.taskPrompt) || undefined,
+    readOnly: Boolean(raw.read_only ?? raw.readOnly) || undefined,
+    stepCount: typeof (raw.step_count ?? raw.stepCount) === 'number' ? Number(raw.step_count ?? raw.stepCount) : undefined,
     harnessId,
     harnessName: cleanName || undefined,
     modelId: safeText(raw.model_id ?? raw.modelId ?? raw.model) || undefined,
     status: safeText(raw.status || 'pending').toLowerCase(),
+    currentAction: safeText(raw.current_action ?? raw.currentAction) || undefined,
     elapsedMs: typeof elapsedRaw === 'number' && Number.isFinite(elapsedRaw) ? elapsedRaw : null,
     usage: projectTokenUsage(raw.usage ?? raw.token_usage ?? raw.tokenUsage),
     error: safeText(raw.error) || undefined,
     artifactDir: safeText(raw.artifact_dir ?? raw.artifactDir) || undefined,
+    summaryFile: safeText(raw.summary_file ?? raw.summaryFile) || undefined,
     artifactPaths: asArray(raw.artifact_paths ?? raw.artifactPaths).map((p) => safeText(p)).filter(Boolean),
     summaryExcerpt: safeText(raw.summary_excerpt ?? raw.summaryExcerpt) || undefined,
+    summaryTruncated: Boolean(raw.summary_truncated ?? raw.summaryTruncated) || undefined,
   };
 }
 
@@ -1717,8 +1724,13 @@ function projectCollaborationMeta(raw) {
   const leadElapsed = rawLead ? (rawLead.elapsed_ms ?? rawLead.elapsedMs ?? rawLead.duration_ms) : undefined;
   const rawLeadName = rawLead ? safeText(rawLead.harness_name ?? rawLead.harnessName ?? rawLead.harness_id ?? rawLead.harnessId) : '';
   const branches = asArray(raw.branches).map(projectCollabBranch).filter(Boolean);
+  const maxConcRaw = raw.max_concurrency ?? raw.maxConcurrency;
   return {
     enabled: raw.enabled !== false,
+    dispatchMode: safeText(raw.dispatch_mode ?? raw.dispatchMode) || undefined,
+    maxConcurrency: typeof maxConcRaw === 'number' && Number.isFinite(maxConcRaw) ? maxConcRaw : undefined,
+    outlineChapters: asArray(raw.outline_chapters ?? raw.outlineChapters).map((c) => safeText(c)).filter(Boolean),
+    synthesisChapters: asArray(raw.synthesis_chapters ?? raw.synthesisChapters).map((c) => safeText(c)).filter(Boolean),
     stage: safeText(raw.stage || 'plan') || undefined,
     ...(rawLead
       ? {
@@ -3817,6 +3829,7 @@ export async function startTurnStream(
     mode = 'quick',
     deepResearch,
     planFirst = false,
+    confirmedOutline,
     asOf,
     selectedSkills,
     pinnedSkills,
@@ -3853,6 +3866,21 @@ export async function startTurnStream(
         }
       : undefined;
   const normalizedCollab = normalizeCollaborationPayload(collaboration);
+  const rawOutline = confirmedOutline && typeof confirmedOutline === 'object' ? confirmedOutline : null;
+  const outlineChapters = rawOutline && Array.isArray(rawOutline.chapters)
+    ? rawOutline.chapters.map((c) => safeText(c).trim()).filter(Boolean).slice(0, 12)
+    : [];
+  const confirmedOutlinePayload = outlineChapters.length
+    ? {
+        chapters: outlineChapters,
+        ...(safeText(rawOutline.supplementNote ?? rawOutline.supplement_note).trim()
+          ? { supplement_note: safeText(rawOutline.supplementNote ?? rawOutline.supplement_note).trim().slice(0, 4000) }
+          : {}),
+        ...(safeText(rawOutline.sourceTurnId ?? rawOutline.source_turn_id).trim()
+          ? { source_turn_id: safeText(rawOutline.sourceTurnId ?? rawOutline.source_turn_id).trim().slice(0, 120) }
+          : {}),
+      }
+    : undefined;
   const body = {
     prompt: cleanPrompt,
     ...(harnessId ? { harness_id: safeText(harnessId).trim() } : {}),
@@ -3861,6 +3889,7 @@ export async function startTurnStream(
     ...(mode ? { mode: safeText(mode).trim() } : {}),
     ...(typeof deepResearch === 'boolean' ? { deep_research: deepResearch } : {}),
     ...(planFirst ? { plan_first: true } : {}),
+    ...(confirmedOutlinePayload ? { confirmed_outline: confirmedOutlinePayload } : {}),
     ...(asOf ? { as_of: safeText(asOf).trim() } : {}),
     ...(Array.isArray(selectedSkills) && selectedSkills.length ? { selected_skills: selectedSkills } : {}),
     ...(Array.isArray(pinnedSkills) && pinnedSkills.length ? { pinned_skills: pinnedSkills } : {}),

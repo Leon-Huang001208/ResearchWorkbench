@@ -113,3 +113,13 @@ Research Web 的 FinGPT 使用迁入的 AlphaDesk React 问答组件及 Node 研
 
 - **`.chart.json` v2 多视图协议与 Pillow 导出同步**：`fingpt_harness/chart_spec.py` 与 `exporters.py` 扩展支持 `views[]`/`default_view` 多视图切换、`reference_lines[]` 水平参考阈值虚线、`series[].badge` 图例绩效角标、`series[].data_labels`/`show_data_labels`、`footnote` 及最高 2,500 点高频日频净值曲线（100% 兼容 v1 单视图）；`render_chart_png(..., view_id=None)` 在 `.docx`/A4 `.pdf` 导出时自动绘制活跃视图、参考线与图例角标；`orchestrator.py` 提示词同步指导生成 v2 活图、样式表格与 `artifacts/` 工作区直链。
 - **多 Sheet 原样 `.xlsx` 与 `.csv`/`.tsv` 预览后端**：新增 `fingpt_harness/spreadsheet_preview.py`（复用既有 `openpyxl`、零新增依赖、先校验 zip 解压上限 `<= 32 MiB`），通过 `file_preview.py`、`routes.py`（保留 `GET /sessions/{sid}/files/{rel_path:path}/preview` `kind="table"` 兼容并新增 `max_cols` 与无歧义别名 `GET /sessions/{sid}/file-preview`）返回 `.xlsx` 合并单元格/样式/列宽 `grid` 与 `.csv`/`.tsv` UTF-8/GB18030 解码及有界 `raw_text`；`workspace.py` 为工作区列表补充 `updated_at`/`extension`/`file_kind`。回归位于 `tests/research_web/test_fingpt_v3_m4_previews_and_charts_v2.py`。
+
+## MCP 跨市场参数归一化与报错详情透传（2026-12-27）
+
+- **本地 Harness MCP 桥接层安全参数归一化与引导增强（`fingpt_harness/mcp_bridge.py`）**：在 `_execute_local_datahub_tool` 校验前新增 `_normalize_harness_business_args`（自动剥离 `get_intel_feed.code` 的 `.SH/.SZ/.BJ` 后缀、港美股 `get_stock_kline` 自动归一化 `adjustment="none"`、清理日线历史查询的冗余 `begin_date`/`count`、跨时区 `end_date == 标的所在市场当日` 自动吸附至前一日、为裸 6 位受支持沪深指数代码补齐后缀）；同步补全 `daily_history_requires_prior_session`、`unsupported_cn_financial_dataset`、`financial_period_required`、`invalid_index_identity` 等错误码的中文修正提示与 MCP `initialize.instructions` 跨市场口径摘要，不放松底层 DataHub 核心契约。
+- **保留真实参数报错详情（`fingpt_harness/events.py`）**：`unwrap_mcp_error_message` 在处理 `invalid_tool_arguments` 等错误码时保留 MCP 返回的具体字段校验原因，不再覆盖为泛化的「工具参数不完整或无效」。回归位于 `tests/research_web/test_fingpt_v2_m1_timeline.py`。
+
+## 统一单层子智能体引擎与确认提纲 5 路分章并行汇总（2026-12-27）
+
+- **受控单层子智能体引擎（`fingpt_harness/subagents.py`、`mcp_bridge.py`、`orchestrator.py`、`routes.py`）**：默认并发上限 `MAX_CONCURRENT_SUBAGENTS=5`，同轮单层 `depth=1`（通过 `TurnTokenRecord.allow_subagents=False` 协议层硬拦截子智能体嵌套派生，禁止无限套娃），复用当前选中底座/模型，各子智能体独立干净上下文运行、产物落盘至 `artifacts/subagents/<branch_id>/`，步骤/来源/产物实时归属并推流至父轮次账本。
+- **双入口复用**：① 主轮次 `/mcp/harness` 暴露异步工具 `spawn_research_subagent` 与 `wait_research_subagents`（分片等待最长 90s 防外置 CLI 超时），通吃普通提问多维对比、`/plan` 只读摸底与深度研究汇总补查；② `POST /turns` 新增结构化 `confirmed_outline`，在深度研究开启时默认触发 `run_confirmed_outline_turn`（自动识别末尾「结论/前瞻」章节归总智能体收口，其余独立章节 5 路并行执行再进全新总智能体汇总上下文，同时保留紧凑用户气泡）。回归位于 `tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py`。

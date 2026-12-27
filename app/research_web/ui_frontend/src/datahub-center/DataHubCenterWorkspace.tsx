@@ -7,6 +7,11 @@ import {
   type OnboardingTaskItem,
 } from './OnboardingWorkspacePanel';
 import {
+  RsiEvolutionPanel,
+  type RsiProposal,
+  type RsiStatusData,
+} from './RsiEvolutionPanel';
+import {
   DATAHUB_MODULES,
   aggregateSyncJobs,
   buildDefaultRoutingPolicies,
@@ -66,6 +71,12 @@ export interface DataHubCenterWorkspaceProps {
   initialOnboardingOpen?: boolean;
   /** Optional pre-seeded onboarding tasks for deterministic hydration/tests. */
   initialOnboardingTasks?: OnboardingTaskItem[];
+  /** Open the Tool-Contract Self-Evolution (RSI) governance panel initially. */
+  initialRsiOpen?: boolean;
+  /** Optional pre-seeded RSI status snapshot for deterministic hydration/tests. */
+  initialRsiStatus?: RsiStatusData | null;
+  /** Optional pre-seeded RSI proposals for deterministic hydration/tests. */
+  initialRsiProposals?: RsiProposal[];
 }
 
 async function safeFetchJson<T>(
@@ -139,9 +150,14 @@ export function DataHubCenterWorkspace({
   fetcher,
   initialOnboardingOpen = false,
   initialOnboardingTasks,
+  initialRsiOpen = false,
+  initialRsiStatus,
+  initialRsiProposals,
 }: DataHubCenterWorkspaceProps) {
   const [activeModule, setActiveModule] = useState<DataHubModuleId>(initialModule);
   const [onboardingOpen, setOnboardingOpen] = useState<boolean>(initialOnboardingOpen);
+  const [rsiOpen, setRsiOpen] = useState<boolean>(initialRsiOpen);
+  const [rsiStatus, setRsiStatus] = useState<RsiStatusData | null>(() => initialRsiStatus ?? null);
   const [catalog, setCatalog] = useState<CatalogResponseData | null>(
     () => initialData?.catalog ?? seedCatalogFromConnections(connectionsSources),
   );
@@ -218,7 +234,7 @@ export function DataHubCenterWorkspace({
       setLoadError('');
 
       try {
-        const [catData, toolsData, whData, lsData, wfData] = await Promise.all([
+        const [catData, toolsData, whData, lsData, wfData, rsiData] = await Promise.all([
           safeFetchJson<CatalogResponseData>(fetchFn, withBase('/api/research/data/catalog'), controller.signal),
           safeFetchJson<ToolsDirectoryResponseData>(fetchFn, withBase('/api/research/data/tools'), controller.signal),
           safeFetchJson<WarehouseStatusData>(fetchFn, withBase('/api/research/data/warehouse'), controller.signal),
@@ -232,12 +248,18 @@ export function DataHubCenterWorkspace({
             withBase('/api/research/report-workflows'),
             controller.signal,
           ),
+          safeFetchJson<RsiStatusData>(
+            fetchFn,
+            withBase('/api/research/datahub/rsi/status'),
+            controller.signal,
+          ),
         ]);
         if (controller.signal.aborted) return;
 
         if (catData && Array.isArray(catData.sources)) setCatalog(catData);
         if (toolsData && Array.isArray(toolsData.domains)) setToolsDir(toolsData);
         if (whData && ('configured' in whData || 'enabled' in whData)) setWarehouse(whData);
+        if (rsiData && typeof rsiData.total_events === 'number') setRsiStatus(rsiData);
         if (lsData && ('workdisk' in lsData || 'datasets' in lsData || 'initialized' in lsData)) {
           setLocalStore(lsData);
           const firstDatasets = (lsData.datasets || []).slice(0, 3);
@@ -472,6 +494,9 @@ export function DataHubCenterWorkspace({
   );
 
   const roleLabel = account?.role === 'admin' ? '管理员' : account?.role ? '标准成员' : '当前会话角色';
+  const rsiPendingCount = rsiStatus?.pending_proposals_count ?? 0;
+  const rsiActiveCount = rsiStatus?.active_rules_count ?? 0;
+  const rsiBadgeCount = rsiPendingCount > 0 ? rsiPendingCount : rsiActiveCount;
 
   return (
     <section
@@ -495,10 +520,39 @@ export function DataHubCenterWorkspace({
             variant="ghost"
             size="sm"
             pressed={onboardingOpen}
-            onClick={() => setOnboardingOpen((prev) => !prev)}
+            onClick={() => {
+              setOnboardingOpen((prev) => {
+                const next = !prev;
+                if (next) setRsiOpen(false);
+                return next;
+              });
+            }}
             data-datahub-toggle-onboarding=""
           >
             {onboardingOpen ? '收起 AI 接入' : '+ AI 接入'}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            pressed={rsiOpen}
+            onClick={() => {
+              setRsiOpen((prev) => {
+                const next = !prev;
+                if (next) setOnboardingOpen(false);
+                return next;
+              });
+            }}
+            data-datahub-toggle-rsi=""
+          >
+            <span>{rsiOpen ? '收起契约自进化' : '契约自进化'}</span>
+            {rsiBadgeCount > 0 ? (
+              <span
+                className={`rwb-dhc-btn-badge rwb-dhc-num${rsiPendingCount > 0 ? ' is-warning' : ''}`}
+                data-datahub-rsi-badge=""
+              >
+                {rsiBadgeCount}
+              </span>
+            ) : null}
           </Button>
           <RefreshButton
             size="sm"
@@ -517,6 +571,20 @@ export function DataHubCenterWorkspace({
         username={account?.username}
         onJumpModule={setActiveModule}
       />
+
+      {rsiOpen ? (
+        <div data-datahub-rsi-host="">
+          <RsiEvolutionPanel
+            initialStatus={rsiStatus ?? initialRsiStatus}
+            initialProposals={initialRsiProposals}
+            actor={account?.username || 'user'}
+            disableAutoFetch={disableAutoFetch}
+            fetcher={fetcher}
+            onClose={() => setRsiOpen(false)}
+            onStatusChange={setRsiStatus}
+          />
+        </div>
+      ) : null}
 
       {loadError ? (
         <StatusBanner tone="warning" onDismiss={() => setLoadError('')}>

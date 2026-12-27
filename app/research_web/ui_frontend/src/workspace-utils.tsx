@@ -566,14 +566,24 @@ export function SafeMarkdown({
       continue;
     }
 
-    if (/^\s*\d+\.\s+/.test(line)) {
+    const olStartMatch = line.match(/^\s*(\d+)\.\s+/);
+    if (olStartMatch) {
+      const startNum = Number.parseInt(olStartMatch[1], 10);
+      const validStart =
+        Number.isSafeInteger(startNum) && startNum >= 0 && startNum <= 999_999_999 && startNum !== 1
+          ? startNum
+          : undefined;
       const items: string[] = [];
       while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
         items.push(lines[i].replace(/^\s*\d+\.\s+/, ''));
         i += 1;
       }
       blocks.push(
-        <ol key={bKey} className="rwb-md-list rwb-md-olist">
+        <ol
+          key={bKey}
+          className="rwb-md-list rwb-md-olist"
+          start={validStart}
+        >
           {items.map((item, idx) => (
             <li key={`${bKey}-li-${idx}`}>
               {renderInlineMarkdown(item, `${bKey}-${idx}`, resolveHref, resolveImageSrc, renderLink)}
