@@ -2407,13 +2407,28 @@ def test_resident_mode_primary_admin_can_handoff_fingpt_draft_while_non_primary_
     """Mac mini resident-bound primary mode (service_only=False) allows primary admin handoffs/drafts."""
     from types import SimpleNamespace
 
+    import keyring
+
     from app.research_web.main import create_app
     from app.research_web.service import ResearchService
     from app.research_web.store import Store
 
-    monkeypatch.delenv("RWB_TENANT_MODE", raising=False)
-    monkeypatch.delenv("RWB_TENANT_USER", raising=False)
-    monkeypatch.delenv("RWB_TENANT_PRIMARY", raising=False)
+    for env_key in (
+        "RESEARCH_CREDENTIAL_HOME",
+        "RESEARCH_WEB_PRIVATE_ORIGIN",
+        "RWB_TENANT_MODE",
+        "RWB_TENANT_USER",
+        "RWB_TENANT_PRIMARY",
+        "RWB_TENANT_SERVICE_ONLY",
+        "RWB_TENANT_GATEWAY_KEY_FILE",
+    ):
+        monkeypatch.delenv(env_key, raising=False)
+    keyring_values: dict[tuple[str, str], str] = {}
+    monkeypatch.setattr(keyring, "get_password", lambda s, a: keyring_values.get((s, a)))
+    monkeypatch.setattr(
+        keyring, "set_password", lambda s, a, v: keyring_values.__setitem__((s, a), v)
+    )
+    monkeypatch.setattr(keyring, "delete_password", lambda s, a: keyring_values.pop((s, a), None))
 
     accounts = AccountStore(tmp_path / "gateway")
     admin = accounts.create_user("admin", "a safe admin password", role="admin")
