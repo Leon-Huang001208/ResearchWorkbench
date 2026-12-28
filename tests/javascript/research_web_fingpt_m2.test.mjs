@@ -763,9 +763,10 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     desk.querySelector('[data-panel-tab="files"]').click();
     await flush();
     const filesView = desk.querySelector('[data-panel-view="files"]');
-    const includeCheckbox = filesView.querySelector('input[aria-label="本轮包含 brief.pdf"]');
-    assert.ok(includeCheckbox);
-    includeCheckbox.click();
+    assert.equal(filesView.querySelector('input[type="checkbox"][aria-label="本轮包含 brief.pdf"]'), null, 'Input file row must not render heavy resting checkbox');
+    const includeToggleBtn = filesView.querySelector('button[aria-label="本轮包含 brief.pdf"]');
+    assert.ok(includeToggleBtn);
+    includeToggleBtn.click();
     await flush();
     assert.ok(m2Calls.some(([fn, path, inc]) => fn === 'toggleInputInclusion' && path === 'uploads/brief.pdf' && inc === false));
 
@@ -786,11 +787,11 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     assert.ok(previewModal, 'Fullscreen preview modal opens');
     assert.match(previewModal.textContent, /240 行.*预览前 200 行/);
     assert.match(previewModal.textContent, /78\.5/);
-    // Switch sheet
-    const sheetSelect = previewModal.querySelector('select[aria-label="选择工作表"]');
-    assert.ok(sheetSelect);
-    sheetSelect.value = '估值表';
-    sheetSelect.dispatchEvent(new env.Event('change', { bubbles: true }));
+    // Switch sheet via bottom Excel sheet tab (no duplicate top select dropdown)
+    assert.equal(previewModal.querySelector('select[aria-label="选择工作表"]'), null, 'Duplicate top sheet select must not render alongside bottom sheet tabs');
+    const sheetTab = previewModal.querySelector('[data-sheet-tab="估值表"]');
+    assert.ok(sheetTab, 'Bottom Excel sheet tab must render for multi-sheet workbook');
+    sheetTab.click();
     await flush(80);
     assert.ok(m2Calls.some(([fn, p, sh]) => fn === 'previewFile' && p === 'artifacts/dcf_model.xlsx' && sh === '估值表'));
     // Close preview modal
@@ -799,20 +800,19 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     closeBtn.click();
     await flush();
 
-    // 4. Notes Tab: SW-1 inject toggle, export links, AI process notes & excerpt
+    // 4. Notes Tab: dedicated personal notes only (SW-1 inject toggle, export links, zero redundant AI process blocks)
     desk.querySelector('[data-panel-tab="notes"]').click();
     await flush();
     const notesView = desk.querySelector('[data-panel-view="notes"]');
     assert.ok(notesView.querySelector('a[href*="format=md"]'));
     assert.ok(notesView.querySelector('a[href*="format=docx"]'));
+    assert.equal(notesView.querySelector('.fg-ai-notes-block'), null, 'Notes tab must not duplicate workspace AI drafts');
+    assert.equal(notesView.querySelector('[data-ai-note-groups="true"]'), null, 'Notes tab must not nest redundant topic note groups');
     const injectToggle = notesView.querySelector('input[role="switch"]');
     assert.ok(injectToggle);
     injectToggle.click();
     await flush();
     assert.ok(m2Calls.some(([fn, p]) => fn === 'saveNotes' && p.injectToContext === false));
-    notesView.querySelector('button[aria-label="摘录 盈利质量笔记 到笔记"]').click();
-    await flush();
-    assert.ok(m2Calls.some(([fn, p]) => fn === 'excerptToNotes' && p.sourceId === 'ai-1'));
 
     // 5. 3-Tab Material Picker Modal (opened from Files tab "+ 添加材料")
     desk.querySelector('[data-panel-tab="files"]').click();

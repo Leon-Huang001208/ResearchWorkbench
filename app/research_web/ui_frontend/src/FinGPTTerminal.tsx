@@ -1703,17 +1703,6 @@ function ResearchTrail({steps,plan,timeline,todoTree,collaborationMeta,running,a
           <span className="is-num">{headerText}</span>
           <ShellIcon name={expanded?'chevronDown':'chevronRight'} className="ui-icon fg-tl-header-chevron"/>
         </Button>
-        {onOpenActivity && (
-          <button
-            type="button"
-            className="fg-tl-open-activity"
-            data-open-activity-trail="true"
-            onClick={()=>onOpenActivity({ turnId })}
-          >
-            <span>完整轨迹</span>
-            <ShellIcon name="externalLink"/>
-          </button>
-        )}
       </div>
       {expanded && <div className="fg-think-body fg-tl-body" ref={body}>
         {hasTodoTree && todoTree && !hasCollabBranches && <TodoTreeStreamCard tree={todoTree} running={running} onOpenNotes={onOpenNotes}/>}
@@ -2009,7 +1998,13 @@ function Markdown({
     citeCloseTimerRef.current = window.setTimeout(() => setCitationHover(null), 220);
   };
 
-  const withCitations = text.replace(new RegExp(citationPattern.source+String.raw`(?!\()`, 'g'),(token:string,id:string)=>{
+  const expandedMultiCitations = text.replace(/\[(S\d+(?:\s*[,，、;；]\s*S\d+)+)\](?!\()/g, (_full: string, inner: string) =>
+    inner
+      .split(/\s*[,，、;；]\s*/)
+      .map((item: string) => `[${item.trim()}]`)
+      .join(''),
+  );
+  const withCitations = expandedMultiCitations.replace(new RegExp(citationPattern.source+String.raw`(?!\()`, 'g'),(token:string,id:string)=>{
     const index = sources.findIndex((s,i)=>s.id===id || 'S'+sourceNumber(s,i)===id || (s.datasetId && 'dataset:'+s.datasetId===id));
     if(index<0)return token; const n=sourceNumber(sources[index],index);return '['+n+'](#fg-source-'+n+')';
   });
@@ -3517,21 +3512,41 @@ export function FinGPTTerminal(p:FormProps) {
     if(notesScroll.current && !deskProgrammaticScroll.current && !focus && running)el.scrollTop=el.scrollHeight;
     syncScrollEdgeFade(el);
   },[refs.length,notes.length,running,workspace,focus]);
+  const focusClearTimerRef=useRef<number | null>(null);
   useEffect(()=>()=>{
     if(feedScrollTimer.current!==null)globalThis.clearTimeout(feedScrollTimer.current);
     if(deskScrollTimer.current!==null)globalThis.clearTimeout(deskScrollTimer.current);
+    if(focusClearTimerRef.current!==null)globalThis.clearTimeout(focusClearTimerRef.current);
   },[]);
   useEffect(()=>{
     if(!focus)return;
     const frame=requestAnimationFrame(()=>{
       const node=document.getElementById('fg-source-'+focus);
-      node?.scrollIntoView({block:'center'});node?.focus({preventScroll:true});
+      node?.scrollIntoView({behavior:'smooth',block:'center'});
     });return ()=>cancelAnimationFrame(frame);
   },[focus,panel,workspace,hideDesk,pinned,p.referenceHost,m2Tab]);
   function source(n:number,turnId?:number){
     if(!m2Enabled)setPinned(turnId);
-    showSidebar('refs');setFocus(n);
-    if(focus===n)document.getElementById('fg-source-'+n)?.scrollIntoView({block:'center'});
+    showSidebar('refs');
+    if(focusClearTimerRef.current!==null){
+      globalThis.clearTimeout(focusClearTimerRef.current);
+      focusClearTimerRef.current=null;
+    }
+    if(focus===n){
+      setFocus(0);
+      requestAnimationFrame(()=>setFocus(n));
+    }else{
+      setFocus(n);
+    }
+    const timer = globalThis.setTimeout(()=>{
+      focusClearTimerRef.current=null;
+      if(typeof window==='undefined' || typeof document==='undefined')return;
+      setFocus(0);
+    },1600);
+    if(typeof timer==='object' && timer && 'unref' in timer && typeof (timer as {unref?:()=>void}).unref==='function'){
+      (timer as {unref:()=>void}).unref();
+    }
+    focusClearTimerRef.current=timer as unknown as number;
   }
   async function fetchFor(name:string,task:(signal:AbortSignal)=>Promise<void>){
     request.current?.abort();
@@ -4783,7 +4798,14 @@ export function FinGPTTerminal(p:FormProps) {
   </header>;
   function answerBody(text:string,question:string,round?:ResearchRound,streaming=false){
     if(!text)return null;
-    const report:ResearchExport={markdown:text,question,sources:round?.sources||refs,
+    const answerSources = (()=>{
+      if(refs.length>0 && (m2Enabled || !round?.sources?.length))return refs;
+      if(!round?.sources?.length)return refs;
+      if(!refs.length)return round.sources;
+      const seen=new Set(round.sources.map(s=>s.id || s.datasetId || ''));
+      return [...round.sources,...refs.filter(s=>!seen.has(s.id || s.datasetId || ''))];
+    })();
+    const report:ResearchExport={markdown:text,question,sources:answerSources,
       model:record?'本地检索':t.model};
     const split=!streaming && (!round || round.status==='completed') ? splitSources(text,report.sources,hasWorkspaceFiles) : {text,details:new Map<number,string>()};
     const display=split.text;
@@ -5425,18 +5447,114 @@ export function FinGPTTerminal(p:FormProps) {
         </div>
       </div>
     </GlassModal>
-    <GlassModal open={Boolean(full)} size="lg" className="fg-report-reader" title={full?reportTitle(full.report):'最终报告'} onClose={()=>setFull(undefined)}>
-      {full && <>
-        <div className="fg-row fg-reader-actions">
-          <Button size="sm" variant="primary" disabled={promotingReport} pending={promotingReport} data-fingpt-promote-report="true" onClick={()=>void promoteToReportStudio(full.report,full.roundId!=null?String(full.roundId):undefined)}>
-            <ShellIcon name="document"/>转为报告
-          </Button>
-          <Button size="sm" variant="ghost" onClick={()=>openExport(full.report)}>
-            <ShellIcon name="download"/>导出
-          </Button>
-        </div>
-        <Markdown text={full.report.markdown} sources={full.report.sources} queryRows={t.queryRows} historyId={record?.sessionId || p.sessionId} sessionId={p.sessionId} workspaceFiles={allAuditFiles} m2={t.m2} onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} onOpenWorkspaceFile={m2Enabled ? (file)=>{setFull(undefined);setAuditPreviewFile(file);} : undefined} open={n=>{setFull(undefined);source(n,full.roundId);}}/>
-      </>}
+    <GlassModal
+      open={Boolean(full)}
+      size="lg"
+      className="fg-report-reader"
+      title="全屏阅读"
+      headerActions={
+        full ? (
+          <div className="fg-reader-header-actions">
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label="复制全文"
+              data-tooltip="复制全文"
+              onClick={() => {
+                if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+                  notifyToast('当前环境不支持自动复制', { tone: 'error' });
+                  return;
+                }
+                void navigator.clipboard
+                  .writeText(full.report.markdown)
+                  .then(() => notifyToast('已复制回答'))
+                  .catch(() => notifyToast('复制失败', { tone: 'error' }));
+              }}
+            >
+              <ShellIcon name="copy" />
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => openExport(full.report)}
+            >
+              <ShellIcon name="download" />
+              <span>导出</span>
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="fg-reader-promote-btn"
+              disabled={promotingReport}
+              pending={promotingReport}
+              data-fingpt-promote-report="true"
+              onClick={() => void promoteToReportStudio(full.report, full.roundId != null ? String(full.roundId) : undefined)}
+            >
+              <ShellIcon name="document" />
+              <span>转为报告</span>
+            </Button>
+          </div>
+        ) : undefined
+      }
+      onClose={() => setFull(undefined)}
+    >
+      {full && (() => {
+        const readerMarkdown = full.report.markdown || '';
+        const tocItems: Array<{ level: 2 | 3; text: string }> = [];
+        let inFence = false;
+        for (const rawLine of readerMarkdown.split('\n')) {
+          if (/^\s*```/.test(rawLine)) {
+            inFence = !inFence;
+            continue;
+          }
+          if (inFence) continue;
+          const m = rawLine.match(/^(#{2,3})\s+(.+?)\s*#*$/);
+          if (m) {
+            const clean = m[2].replace(/[*_`]/g, '').trim();
+            if (clean) tocItems.push({ level: m[1].length as 2 | 3, text: clean });
+          }
+        }
+        const scrollToHeading = (targetIdx: number) => {
+          const dialogEl = document.querySelector('dialog.fg-report-reader[open]');
+          const headings = dialogEl?.querySelectorAll('.fg-body h2, .fg-body h3');
+          const el = headings?.[targetIdx];
+          if (el && typeof el.scrollIntoView === 'function') {
+            el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        };
+        return (
+          <div className={`fg-reader-layout${tocItems.length >= 2 ? ' has-toc' : ''}`}>
+            {tocItems.length >= 2 && (
+              <nav className="fg-reader-toc" aria-label="报告目录">
+                <div className="fg-reader-toc-label">目录</div>
+                <ol>
+                  {tocItems.map((item, idx) => (
+                    <li key={`${item.text}-${idx}`} data-level={item.level}>
+                      <button type="button" onClick={() => scrollToHeading(idx)}>
+                        {item.text}
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              </nav>
+            )}
+            <div className="fg-reader-article">
+              <Markdown
+                text={readerMarkdown}
+                sources={full.report.sources}
+                queryRows={t.queryRows}
+                historyId={record?.sessionId || p.sessionId}
+                sessionId={p.sessionId}
+                workspaceFiles={allAuditFiles}
+                m2={t.m2}
+                onOpenAuditFile={m2Enabled ? (file) => setAuditPreviewFile(file) : undefined}
+                onOpenWorkspaceFile={m2Enabled ? (file) => { setFull(undefined); setAuditPreviewFile(file); } : undefined}
+                open={(n) => { setFull(undefined); source(n, full.roundId); }}
+              />
+            </div>
+          </div>
+        );
+      })()}
     </GlassModal>
     {m2Enabled && t.m3 && p.sessionId ? (
       <FinGPTExportModal
@@ -5533,7 +5651,7 @@ export function FinGPTTerminal(p:FormProps) {
                 <small>{s.desc}{s.execution==='method-reference'?' · 方法参考，使用项目行情核对，不运行外部代码':''}{!s.available?' · 原 iFinD 步骤仅有部分替代':''}</small>
               </section>)}</div>
             </>}
-          </>:view==='apps'?<div className="fg-links">{[['资产研究','assets'],['资讯发现','intel/discovery'],['研究框架','frameworks'],['策略','simulation/macro'],['报告','reports'],['跟踪任务','research-bots'],['能力中心','skills'],['知识库','settings/knowledge']].map(([name,href])=><a key={href} href={'#/'+href}>{name}<ShellIcon name="arrowRight"/></a>)}</div>:<>
+          </>:view==='apps'?<div className="fg-links">{[['资产研究','assets'],['资讯发现','intel/discovery'],['研究框架','frameworks'],['策略','simulation/macro'],['报告','reports'],['能力中心','skills'],['知识库','settings/knowledge']].map(([name,href])=><a key={href} href={'#/'+href}>{name}<ShellIcon name="arrowRight"/></a>)}</div>:<>
             <input className="rwb-input" type="search" placeholder="搜索名称、用途或工具 ID" aria-label="搜索工具与技能" value={search} onChange={e=>setSearch(e.target.value)}/>
             <small>{view==='tool'?'外部 Agent 按需调用，也可以指定最多 3 个优先工具。数据工具可直接检索。':view==='method'?'每次可选择 3 种研究方法。':'选择一项技能接入当前研究。'}</small>
             <div className="fg-options">
@@ -5604,7 +5722,7 @@ function AnswerActions({t,question,text,sources,sessionId,retry,onExcerpt,onCros
     setExpanded(false);
   }
   const report={question,markdown:text,sources,model:sessionId?t.model:origin||t.model};
-  const body=reportWithSources(report);
+  const hasMoreActions=Boolean(onFullscreen || (onCrossReview && !busy));
   const action=(icon:string,name:string,fn:()=>void|Promise<void>)=>
     <Button size="sm" variant="ghost" aria-label={name} data-tooltip={name} onClick={()=>{collapse();void run(fn);}}><ShellIcon name={icon}/></Button>;
   return <div ref={toolbar} className="fg-row fg-actions" onKeyDown={e=>{if(expanded && e.key==='Escape'){e.stopPropagation();collapse();}}}>
@@ -5626,30 +5744,24 @@ function AnswerActions({t,question,text,sources,sessionId,retry,onExcerpt,onCros
     )}
     {onExcerpt && action('bookmark','摘录到笔记',onExcerpt)}
     {retry && !busy && action('refresh','重新回答',retry)}
-    <Button size="sm" variant="ghost" aria-label="更多回答操作" data-tooltip="更多回答操作"
-      aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}><ShellIcon name="more"/></Button>
-    {expanded && <>
+    {hasMoreActions && (
+      <Button size="sm" variant="ghost" aria-label="更多回答操作" data-tooltip="更多回答操作"
+        aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}><ShellIcon name="more"/></Button>
+    )}
+    {expanded && hasMoreActions && <>
       {onFullscreen && action('maximize','全屏阅读',()=>onFullscreen(report))}
       {onCrossReview && !busy && (
         <Button
           size="sm"
           variant="ghost"
-          className="fg-more-cross-review"
           aria-label="交叉复核"
-          data-tooltip="由另一外置底座独立核验本轮结论"
+          data-tooltip="交叉复核：由另一外置底座独立核验本轮结论"
           data-answer-cross-review="true"
           onClick={()=>{collapse();onCrossReview();}}
         >
           <ShellIcon name="shield"/>
-          <span>交叉复核</span>
         </Button>
       )}
-      {action('share','分享含出处的回答',async()=>{
-        if(navigator.share)await navigator.share({title:question,text:body});
-        else {await navigator.clipboard.writeText(body);notifyToast('已复制回答与来源');}
-      })}
-      {sessionId && !busy && action('save','保存到会话文件',async()=>{await t.save(body);notifyToast('已保存到会话文件');})}
-      {action('bell','创建跟踪草稿',()=>t.track(question))}
     </>}
   </div>;
 }
