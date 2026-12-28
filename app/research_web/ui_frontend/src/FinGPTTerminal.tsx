@@ -3126,21 +3126,47 @@ export function FinGPTTerminal(p:FormProps) {
     if (!sid || running || crossReviewing || rerunningBranchId || t.sessionFamily !== 'external_harness') return;
     setRerunningBranchId(payload.branchId);
     setProblem('');
+    let terminalStatus = '';
+    let streamError = '';
     try {
-      const onEvent = (_eventType: string, _payload: Record<string, unknown>, seq: number) => {
+      const onEvent = (eventType: string, evPayload: Record<string, unknown>, seq: number) => {
         if (seq > 0) {
           const prev = lastEventSeqRef.current.get(sid) || 0;
           if (seq > prev) lastEventSeqRef.current.set(sid, seq);
         }
+        if (eventType === 'error' || eventType === 'collab_branch_failed') {
+          const msg =
+            typeof evPayload?.message === 'string'
+              ? evPayload.message
+              : typeof evPayload?.error === 'string'
+                ? evPayload.error
+                : '';
+          if (msg) streamError = msg;
+          terminalStatus = 'failed';
+        } else if (eventType === 'done' || eventType === 'turn_end' || eventType === 'cancelled') {
+          const st =
+            typeof evPayload?.status === 'string'
+              ? evPayload.status.toLowerCase()
+              : eventType === 'cancelled'
+                ? 'cancelled'
+                : '';
+          if (st) terminalStatus = st;
+          if (typeof evPayload?.error === 'string' && evPayload.error) {
+            streamError = evPayload.error;
+          }
+        }
       };
       notifyToast(payload.refreshSynthesis === false ? '已开始重跑本章…' : '已开始重跑本章并将在完成后刷新终稿…');
       if (m3Ref.current?.rerunBranch) {
-        await m3Ref.current.rerunBranch(payload.branchId, {
+        const res = await m3Ref.current.rerunBranch(payload.branchId, {
           turnId: payload.turnId,
           instruction: payload.instruction,
           refreshSynthesis: payload.refreshSynthesis,
           onEvent,
         });
+        if (!terminalStatus && res?.status) {
+          terminalStatus = String(res.status).toLowerCase();
+        }
       } else {
         const res = await globalThis.fetch(
           `/api/research/fingpt-harness/sessions/${encodeURIComponent(sid)}/branches/${encodeURIComponent(payload.branchId)}/rerun`,
@@ -3175,7 +3201,15 @@ export function FinGPTTerminal(p:FormProps) {
         }
       }
       await reopenRef.current?.();
-      notifyToast(payload.refreshSynthesis === false ? '单章重跑已完成' : '单章重跑与终稿刷新已完成');
+      if (terminalStatus === 'failed' || terminalStatus === 'error' || streamError) {
+        const errMsg = streamError || '单章重跑失败';
+        setProblem(errMsg);
+        notifyToast(errMsg, { tone: 'error' });
+      } else if (terminalStatus === 'stopped' || terminalStatus === 'cancelled') {
+        notifyToast('已停止单章重跑');
+      } else {
+        notifyToast(payload.refreshSynthesis === false ? '单章重跑已完成' : '单章重跑与终稿刷新已完成');
+      }
     } catch (err) {
       failed(err);
     } finally {

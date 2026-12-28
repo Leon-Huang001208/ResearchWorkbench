@@ -4502,7 +4502,12 @@ export function FinGPTResearchPanel({
             const rerunDisabled = Boolean(running || rerunningBranchId);
             const openRerunEditor = (branchId: string, turnId: string | undefined, scope: 'row' | 'detail') => {
               if (rerunDisabled) return;
-              if (rerunEditor && rerunEditor.branchId === branchId && rerunEditor.scope === scope) {
+              if (
+                rerunEditor &&
+                rerunEditor.branchId === branchId &&
+                (rerunEditor.turnId || '') === (turnId || '') &&
+                rerunEditor.scope === scope
+              ) {
                 setRerunEditor(null);
                 return;
               }
@@ -4533,6 +4538,7 @@ export function FinGPTResearchPanel({
                 !onRerunBranch ||
                 !rerunEditor ||
                 rerunEditor.branchId !== branchId ||
+                (rerunEditor.turnId || '') !== (turnId || '') ||
                 rerunEditor.scope !== scope
               ) {
                 return null;
@@ -4654,6 +4660,7 @@ export function FinGPTResearchPanel({
                       const isRowEditorOpen = Boolean(
                         rerunEditor &&
                         rerunEditor.branchId === br.collabBranchId &&
+                        (rerunEditor.turnId || '') === (turnId || '') &&
                         rerunEditor.scope === 'row',
                       );
                       return (

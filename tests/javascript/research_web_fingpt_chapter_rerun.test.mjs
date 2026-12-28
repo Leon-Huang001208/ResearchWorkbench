@@ -748,3 +748,157 @@ test('Chapter rerun UI: Activity row hover trigger, detail header trigger, disab
   assert.ok(disabledRowBtn, 'Row rerun button remains mounted while running');
   assert.equal(disabledRowBtn.disabled, true, 'Row rerun button is disabled while session is running');
 });
+
+test('Chapter rerun UI regressions: multi-turn same branchId scopes inline bar to clicked turn & failed rerun surfaces error', async (t) => {
+  const env = createDomEnv();
+  t.after(() => env.restore());
+
+  const shell = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?chapter_rerun_reg=${Date.now()}`);
+  const rawSession = {
+    id: 's-rerun-multi',
+    session_id: 's-rerun-multi',
+    title: '多轮同名分支与失败提示回归',
+    session_family: 'external_harness',
+    harness_id: 'builtin-codex',
+    harness_name: 'Codex',
+    model: 'gpt-5.4',
+    mode: 'agent',
+    deep_research: true,
+    status: 'completed',
+    can_cancel: false,
+    messages: [
+      { id: 'u-1', turn_id: 'turn-1', role: 'user', text: '第一轮' },
+      { id: 'a-1', turn_id: 'turn-1', role: 'assistant', text: '# 第一轮报告' },
+      { id: 'u-2', turn_id: 'turn-2', role: 'user', text: '第二轮' },
+      { id: 'a-2', turn_id: 'turn-2', role: 'assistant', text: '# 第二轮报告' },
+    ],
+    turns: [
+      {
+        turn_id: 'turn-1',
+        turn_kind: 'collaboration',
+        harness_id: 'builtin-codex',
+        harness_name: 'Codex',
+        model: 'gpt-5.4',
+        mode: 'agent',
+        deep_research: true,
+        status: 'completed',
+        collaboration_meta: {
+          enabled: true,
+          dispatch_mode: 'outline_parallel',
+          stage: 'completed',
+          branches: [
+            { collab_branch_id: 'ch-01-shared', task_title: '01 第一轮章', harness_id: 'builtin-codex', status: 'completed' },
+          ],
+        },
+      },
+      {
+        turn_id: 'turn-2',
+        turn_kind: 'collaboration',
+        harness_id: 'builtin-codex',
+        harness_name: 'Codex',
+        model: 'gpt-5.4',
+        mode: 'agent',
+        deep_research: true,
+        status: 'completed',
+        collaboration_meta: {
+          enabled: true,
+          dispatch_mode: 'outline_parallel',
+          stage: 'completed',
+          branches: [
+            { collab_branch_id: 'ch-01-shared', task_title: '01 第二轮章', harness_id: 'builtin-codex', status: 'completed' },
+          ],
+        },
+      },
+    ],
+    steps: [],
+    timeline: [],
+    sources: [],
+    workspace_files: [],
+    input_files: [],
+    artifact_files: [],
+  };
+
+  const catalog = {
+    harnesses: {
+      allowed: true,
+      access_allowed: true,
+      loaded: true,
+      items: [{ id: 'builtin-codex', name: 'Codex', status: 'ready', available: true, enabled: true, fingpt_supported: true, default_model: 'gpt-5.4', models: ['gpt-5.4'] }],
+    },
+    harnessSessions: [rawSession],
+    sessions: [],
+    tools: [],
+    capabilities: [],
+    modelProfiles: [],
+    models: [],
+    runtime: { connected: true, credential_configured: true },
+  };
+  const route = { page: 'fingpt', terminal: true, sessionId: 's-rerun-multi' };
+  const state = {
+    route,
+    detail: rawSession,
+    draft: '',
+    busy: false,
+    running: false,
+    researchMode: 'agent',
+    researchAsOf: '',
+    selectedHarnessId: 'builtin-codex',
+    selectedHarnessModel: 'gpt-5.4',
+    selectedReasoningEffort: '',
+    toolIds: [],
+    methodIds: [],
+  };
+  const term = terminalModel({
+    api: {},
+    controller: { state, setDraft() {}, cancel: async () => {}, setModel() {} },
+    catalog,
+    safeLog() {},
+    answerFeedback: new Map(),
+    openReferences: () => {},
+  });
+  term.skills = async () => [];
+  term.methods = async () => [];
+  term.reopen = async () => {};
+  term.m3 = {
+    rerunBranch: async (_branchId, payload) => {
+      payload?.onEvent?.('collab_branch_failed', { turn_id: payload.turnId, error: '数据源限流失败' }, 31);
+      return { lastSeq: 31, status: 'failed' };
+    },
+  };
+
+  const wb = shell.createWorkbench(env.root);
+  t.after(() => { wb?.unmount?.(); wb?.destroy?.(); });
+  const ws = fingptWorkspaceModel({ state, route, detail: rawSession, catalog, terminal: term });
+  ws.researchSpaceOpen = true;
+  wb.paint({
+    className: 'app-shell context-open',
+    topbar: topbarModel({ route, contextOpen: true }),
+    rail: primaryRailModel({ route }),
+    page: '',
+    context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+    fingpt: ws,
+  });
+  await flush(80);
+
+  const activityTab = env.root.querySelector('[role="tab"][data-tab="activity"]') ||
+    Array.from(env.root.querySelectorAll('[role="tab"]')).find((el) => /活动/.test(el.textContent || ''));
+  activityTab.click();
+  await flush(40);
+
+  // Clicking 重跑本章 on turn-2 only opens 1 inline bar (not under turn-1)
+  const turn2Round = env.root.querySelector('[data-turn-id="turn-2"]');
+  assert.ok(turn2Round, 'Turn 2 activity section exists');
+  const turn2Trigger = turn2Round.querySelector('[data-subagent-rerun="ch-01-shared"]');
+  assert.ok(turn2Trigger, 'Turn 2 rerun trigger exists');
+  turn2Trigger.click();
+  await flush(40);
+
+  const openBars = env.root.querySelectorAll('[data-subagent-rerun-bar="ch-01-shared"]');
+  assert.equal(openBars.length, 1, 'Inline rerun bar must open only for the clicked turn, not duplicate across turns');
+  assert.ok(turn2Round.querySelector('[data-subagent-rerun-bar="ch-01-shared"]'), 'Inline rerun bar is scoped inside turn-2');
+
+  // Submitting a failed rerun surfaces the failure message (never a silent success)
+  turn2Round.querySelector('[data-subagent-rerun-submit="ch-01-shared"]').click();
+  await flush(80);
+  assert.match(env.root.textContent || '', /数据源限流失败/, 'Failed rerun surfaces failure text in terminal UI');
+});
