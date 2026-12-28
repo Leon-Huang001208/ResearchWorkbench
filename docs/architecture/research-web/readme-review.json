@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "修复 Mac mini 常驻主实例绑定模式（service_only=False）下主管理员经多用户网关触发 FinGPT「转为报告」（报告草稿交接）误报 403 primary_administrator_required 的双跳链路缺陷，并补充前端错误码中文提示与端到端回归测试；未改变安装入口、端口、依赖或用户配置方式。",
-  "reason": "改动严格限于既有 multiuser 网关代理、report_workflows 草稿交接身份解析与 FinGPTTerminal 错误提示，不改变 README 覆盖的安装、启动、端口、依赖或部署入口。"
+  "summary": "消除 FinGPT 首屏外部 Harness 目录未就绪前误闪「本地检索」的竞态，并移除回答启动阶段硬编码的「外置 Harness 执行中」内部文案，统一使用友好中文占位；未改变安装入口、端口、依赖或用户配置方式。",
+  "reason": "全部改动位于既有 FinGPT 前端组件（FinGPTTerminal.tsx、workspace-types.ts）与静态壳层脚本（fingpt-harness-client.mjs、shell-bridge.mjs），不改变 README 覆盖的安装、启动、端口或依赖。"
 }

@@ -92,6 +92,7 @@ from .notes import (
 from .subagents import (
     MAX_CONCURRENT_SUBAGENTS,
     TurnSubagentSession,
+    format_chapter_spec_directives,
     normalize_confirmed_outline,
     partition_outline_chapters,
     run_confirmed_outline_turn,
@@ -264,16 +265,22 @@ def build_mode_instructions(
     is_deep = bool(deep_research) if deep_research is not None else policy.mode in {"deep", "agent"}
 
     if plan_first:
+        deep_plan_hint = (
+            "\n- 本次已开启「深度研究」：用户确认提纲后将按一级专题**分章并行派发子智能体**（最多 5 路）独立取证并统一综合；因此请将提纲合理拆分为 **3–5 个彼此独立、边界清晰的一级专题**（附二级小问 `1.1` / `1.2`），便于确认后直接并行开跑。"
+            if is_deep
+            else ""
+        )
         mode_rules = (
             "当前指令：先出研究提纲确认模式（`/plan`）。\n"
             "- 本轮仅执行轻量只读核查（可调用少量只读 DataHub、知识库或工作区文件确认核心口径与数据可得性；若涉及多标的或多维快速摸底，可调用 `spawn_research_subagent(..., read_only=true)` 并行派发 1–3 个轻量只读子智能体再用 `wait_research_subagents` 汇总），**严禁立即撰写完整研报、批量编写脚本或生成大量产物文件**。\n"
             "- 请直接输出结构化研究提纲：拟拆解的一级主专题与二级具体小问（`1.` / `1.1`）、拟调用的数据源与口径假设、关键待确认问题，并在结尾明确询问用户确认或补充后再正式启动执行。"
+            f"{deep_plan_hint}"
         )
     elif is_deep:
         mode_rules = (
             "当前模式：深度研究模式（`deep_research=true`，AlphaEngine 两级树状加强 + 单层子智能体并行协议）。\n"
-            "- **第一步（两级拆解与按需并行派发）**：将研究课题拆解为 **一级主专题（3–6 项：`1.` `2.` `3.` …）× 二级具体小问（`1.1` `1.2` …）** 写入 `artifacts/todo.md`；对互不依赖的独立专题，优先调用 `spawn_research_subagent`（最多并发 5 路，单层 depth=1）为每个专题分配独立干净上下文并落盘至 `artifacts/subagents/`，再通过 `wait_research_subagents` 收集各专题结构化结论，避免单上下文遗忘前序细节。\n"
-            "- **第二步（取证、验算与过程笔记沉淀）**：围绕各小问调用工作台 DataHub 精确数据、私有知识库/研报库、Python 量化验算（`.py`/`.csv`/多工作表配色 `.xlsx`）与交互式活图表（`artifacts/*.chart.json` v2，支持 line/bar/dual_axis/area/scatter、多视图 `views`/`default_view`、水平阈值参考线 `reference_lines`、图例指标 `series[].badge`、拐点 `data_labels`、`footnote` 及最多 2,500 点高频净值曲线，以 `![标题](artifacts/xxx.chart.json)` 内嵌），沉淀过程笔记写入 `artifacts/notes/` 并实时勾选 `artifacts/todo.md`。\n"
+            "- **第一步（两级拆解与统一工作台子智能体并行派发）**：将研究课题拆解为 **一级主专题（3–6 项：`1.` `2.` `3.` …）× 二级具体小问（`1.1` `1.2` …）** 写入 `artifacts/todo.md`；对互不依赖的独立专题，**一律统一调用工作台 MCP 提供的 `spawn_research_subagent`（最多并发 5 路，单层 depth=1）+ `wait_research_subagents`** 为每个专题分配独立干净上下文并落盘至 `artifacts/subagents/`，**严禁调用各 CLI 自带私有子代理或 collaboration 工具（如 `collaboration*`、`Agent`、`Task`）**，确保所有外部 Harness 行为一致并在前端呈现统一的子智能体实时进度轨。\n"
+            "- **第二步（取证、验算与过程笔记沉淀）**：围绕各小问调用工作台 DataHub 精确数据、私有知识库/研报库、Python 量化验算（`.py`/`.csv`/多工作表配色 `.xlsx`）与交互式活图表（`artifacts/*.chart.json` v2，支持 line/bar/dual_axis/area/scatter、多视图 `views`/`default_view`、水平阈值参考线 `reference_lines`、图例指标 `series[].badge`、拐点 `data_labels`、`footnote` 及最多 2,500 点高频净值曲线，以 `![标题](artifacts/xxx.chart.json)` 内嵌）；每完成一个二级小问或将专题过程笔记写入 `artifacts/notes/` 后，**立即同步把 `artifacts/todo.md` 对应条目由 `- [ ]` 勾选为 `- [x]`**，切勿等到终稿才统一勾选。\n"
             "- 如未指定投研技能，可按需通过 `list_skills` / `get_skill_guide` / `read_skill_asset` 调用工作台投研方法与大师视角。\n"
             "- **第三步（终稿综合）**：交付前执行自我复核，明确补查数据缺口与矛盾点，基于全部子智能体结论、过程笔记与数据产物综合产出机构级完整深度研报。"
         )
@@ -304,7 +311,7 @@ def build_mode_instructions(
         "- 「一边执行、一边说明」：在每组工具调用或研究阶段之间，用 1–2 句简洁人话向用户说明当前进展与下一步计划。\n"
         '- 明确允许使用联网搜索补充公开新闻、政策、海外资料与实时资讯；正文只需行内简洁引用（如 `[S1]`）、内嵌交互活图表（`![标题](artifacts/xxx.chart.json)`，严格使用 RWB v2 顶层字段 `{"version":2,"type":"line|bar|dual_axis|area|scatter","title":"...","x_axis":{"categories":[...]},"y_axis":{"unit":"..."},"series":[{"name":"...","data":[...]}],"footnote":"..."}`，严禁 ECharts `option`/`xAxis` 外壳）及可点击产物直链（如 `[底表数据](artifacts/summary.csv)`、`[估值模型](artifacts/model.xlsx)`，点击将直接在右侧研究空间以 Tab 原样预览）。\n'
         "- **禁止在报告末尾重复罗列「外部网页来源（非 DataHub）」裸 URL 清单或「交付文件 / 产物清单」路径表**——右侧「研究空间」已统一托管全部来源链接与工作区文件，保持研报正文收尾干净纯粹。\n"
-        f"- 严守工作区隔离边界：所有读写与脚本执行仅限当前会话工作目录 `{workspace_dir}`（uploads/、references/、artifacts/），禁止读取宿主主仓库源码、系统凭据或其他会话目录。"
+        f"- 严守工作区隔离边界：所有读写与脚本执行仅限当前会话工作目录 `{workspace_dir}`（`uploads/` 与 `references/` 为**只读用户输入目录**，严禁把 Agent 自行下载的公告/财报/行情 JSON 或临时文件写入 `uploads/` 或 `references/`；所有自行拉取与生成的中间数据、脚本、笔记和交付产物一律写入 `artifacts/`），禁止读取宿主主仓库源码、系统凭据或其他会话目录。"
         f"{as_of_clause}"
         f"{skills_clause}"
     )
@@ -2352,7 +2359,19 @@ class FinGPTHarnessOrchestrator:
         # If structured confirmed_outline was sent with deep_research=False (or 1 chapter),
         # expand it into composed_prompt for the single agent while keeping user bubble compact.
         if norm_outline is not None:
-            numbered = "\n".join(f"{i + 1}. {c}" for i, c in enumerate(norm_outline["chapters"]))
+            spec_map = {
+                str(sp.get("title") or "").strip(): sp
+                for sp in (norm_outline.get("chapter_specs") or [])
+                if isinstance(sp, dict) and str(sp.get("title") or "").strip()
+            }
+            chapter_lines: list[str] = []
+            for i, c in enumerate(norm_outline["chapters"]):
+                spec_txt = format_chapter_spec_directives(spec_map.get(c))
+                if spec_txt:
+                    chapter_lines.append(f"{i + 1}. {c}\n{spec_txt}")
+                else:
+                    chapter_lines.append(f"{i + 1}. {c}")
+            numbered = "\n".join(chapter_lines)
             note_txt = norm_outline.get("supplement_note") or ""
             outline_instruction = (
                 f"请严格按以下确认后的研究提纲逐项展开研究：\n{numbered}\n\n补充要求与确认说明：\n{note_txt}"

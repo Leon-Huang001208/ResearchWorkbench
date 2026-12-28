@@ -6,10 +6,14 @@ import { FinGPTModelPicker } from './FinGPTModelPicker';
 import { FinGPTInteractiveChartLoader } from './FinGPTInteractiveChart';
 import { classifyStepVisual, compactAgentBadgeLabel, FinGPTFilePreviewModal, FinGPTResearchPanel, unwrapStepDisplay } from './FinGPTResearchPanel';
 import { FinGPTMaterialModal } from './FinGPTMaterialModal';
-import { FinGPTHistorySidebar, smoothScrollToBottom, syncScrollEdgeFade } from './FinGPTHistorySidebar';
+import { FinGPTHistorySidebar, formatStudyTime, smoothScrollToBottom, syncScrollEdgeFade } from './FinGPTHistorySidebar';
 import { FinGPTExportModal } from './FinGPTExportModal';
 import { FinGPTCrossReviewModal, type FinGPTCrossReviewSubmitPayload } from './FinGPTCrossReviewModal';
-import { FinGPTPlanOutlineCard } from './FinGPTPlanOutlineCard';
+import {
+  FinGPTPlanOutlineCard,
+  extractPlanMarkdownLead,
+  parsePlanOutline,
+} from './FinGPTPlanOutlineCard';
 import { FileTypeIcon } from './FileTypeIcon';
 import {
   FinGPTRichComposer,
@@ -79,7 +83,7 @@ type TurnTokenUsage = {
   inputTokens?:number|null; outputTokens?:number|null; cacheReadTokens?:number|null; totalTokens?:number|null;
 };
 type TurnMeta = {
-  turnId?:string; turnKind?:string; harnessId?:string; harnessName?:string; model?:string; reasoningEffort?:string; transportUsed?:string; mode?:string; status?:string;
+  turnId?:string; turnKind?:string; harnessId?:string; harnessName?:string; model?:string; reasoningEffort?:string; transportUsed?:string; mode?:string; deepResearch?:boolean; planFirst?:boolean; status?:string;
   resumedNative?:boolean; handoffApplied?:boolean; durationMs?:number|null; startedAt?:string; completedAt?:string; tokenUsage?:TurnTokenUsage|null;
   crossReviewMeta?:CrossReviewMeta; collaborationMeta?:CollaborationMeta;
 };
@@ -159,8 +163,8 @@ export interface TerminalModel {
 }
 
 const SLASH_COMMANDS: ReadonlyArray<{ id: string; command: string; description: string }> = [
-  { id: 'deep', command: '/deep', description: '开启或关闭「深度研究」两级树状工作流' },
-  { id: 'plan', command: '/plan', description: '本轮先出研究提纲确认再执行' },
+  { id: 'deep', command: '/deep', description: '开启或关闭「深度研究」（首轮先确认提纲，再分章并行深研）' },
+  { id: 'plan', command: '/plan', description: '本轮先出研究提纲确认，再单轮执行' },
   { id: 'compare', command: '/compare', description: '多标的标准化横向对比（表格 + 归一化活图 + 差异结论）' },
   { id: 'collab', command: '/collab', description: '开启或配置多底座协同' },
   { id: 'model', command: '/model', description: '切换当前会话使用的底座与模型' },
@@ -1213,27 +1217,22 @@ function TimelineActionGroup({category,items,onInspectInActivity}:{category:Time
 function CollaborationTimelineTrack({
   meta,
   onOpenBranch,
+  onOpenNotes,
 }:{
   meta:CollaborationMeta;
   onOpenBranch?:(branchId:string)=>void;
+  onOpenNotes?:()=>void;
 }) {
+  const [listOpen, setListOpen] = useState(true);
   const leadName=cleanHarnessDisplayName(meta.lead?.harnessName || meta.lead?.harnessId || '') || '主底座';
   const leadId=meta.lead?.harnessId || 'custom';
   const branches:CollaborationBranchState[]=meta.branches || [];
   const failedBranches=branches.filter(b=>b.status==='failed');
   const failedIds=meta.failedBranches?.length ? meta.failedBranches : failedBranches.map(b=>b.collabBranchId);
   const doneCount=branches.filter(b=>b.status==='completed').length;
+  const runningCount=branches.filter(b=>b.status==='running' || b.status==='in_progress').length;
   const dispatchMode=meta.dispatchMode || 'multi_harness';
-  const stageTitle=dispatchMode==='outline_parallel'
-    ? `分章并行研究 · ${leadName}`
-    : dispatchMode==='dynamic_subagents'
-      ? `子智能体协作 · ${leadName}`
-      : `主底座拆解 · ${leadName}`;
-  const stageMeta=branches.length>0
-    ? (dispatchMode==='outline_parallel' || dispatchMode==='dynamic_subagents'
-        ? `${doneCount}/${branches.length} 个子智能体${meta.maxConcurrency ? ` · 并发 ${meta.maxConcurrency}` : ''}`
-        : `派发 ${branches.length} 路并行`)
-    : '';
+  const isSubagentSwarm = dispatchMode === 'outline_parallel' || dispatchMode === 'dynamic_subagents';
   const showSynthesis=Boolean(
     meta.stage==='synthesis' ||
     meta.stage==='completed' ||
@@ -1247,13 +1246,174 @@ function CollaborationTimelineTrack({
       : synthStatus==='cancelled'
         ? '汇总已停止'
         : '总智能体正在汇总各分支结论…';
+
+  // Swarm / Teamwork minimalist monochrome checklist for subagent parallel turns (metrics live in Session Inspector)
+  if (isSubagentSwarm) {
+    const swarmTitle = dispatchMode === 'outline_parallel' ? '分章协作' : '子智能体协作';
+    const activeBranch = branches.find(b => b.status === 'running' || b.status === 'in_progress');
+    const swarmHint = runningCount > 1
+      ? `${runningCount} 路并行推进中`
+      : runningCount === 1 && activeBranch
+        ? (activeBranch.taskTitle || activeBranch.agentLabel || '推进中')
+        : showSynthesis && synthStatus === 'running'
+          ? '正在汇总结论'
+          : '';
+    return (
+      <div
+        className="fg-collab-track fg-collab-swarm"
+        data-collab-timeline="true"
+        data-collab-mode={dispatchMode}
+        data-collab-stage={meta.stage || 'plan'}
+        data-expanded={listOpen ? 'true' : 'false'}
+      >
+        <div className="fg-stream-todo-bar" data-collab-milestone="plan">
+          <button
+            type="button"
+            className="fg-stream-todo-toggle"
+            aria-expanded={listOpen}
+            onClick={() => setListOpen(prev => !prev)}
+          >
+            <ShellIcon name="network" className="ui-icon fg-stream-todo-lead-icon" />
+            <span className="fg-stream-todo-title">{swarmTitle}</span>
+            <span className="fg-stream-todo-count is-num">{doneCount}/{branches.length}</span>
+            {swarmHint && (
+              <span className="fg-stream-todo-current" data-tooltip={swarmHint}>
+                <span className="fg-stream-todo-dot" aria-hidden="true">·</span>
+                <span className="fg-stream-todo-current-text">{swarmHint}</span>
+              </span>
+            )}
+            <ShellIcon
+              name={listOpen ? 'chevronDown' : 'chevronRight'}
+              className="ui-icon fg-stream-todo-chev fg-stream-todo-head-chev"
+            />
+          </button>
+          {onOpenNotes && (
+            <button
+              type="button"
+              className="fg-stream-todo-open"
+              onClick={onOpenNotes}
+              data-tooltip="在右侧笔记面板查看研究清单与专题笔记"
+            >
+              笔记
+            </button>
+          )}
+        </div>
+
+        {listOpen && branches.length > 0 && (
+          <ul className="fg-collab-swarm-list">
+            {branches.map((branch) => {
+              const isDone = branch.status === 'completed';
+              const isRunning = branch.status === 'running' || branch.status === 'in_progress';
+              const isFailed = branch.status === 'failed';
+              const cleanName = cleanHarnessDisplayName(branch.harnessName || branch.agentLabel || branch.harnessId) || '子智能体';
+              const displayTitle = branch.taskTitle || branch.agentLabel || cleanName;
+              const liveAction = isRunning && branch.currentAction ? branch.currentAction : '';
+              return (
+                <li
+                  key={branch.collabBranchId}
+                  className="fg-collab-swarm-item"
+                  data-collab-branch={branch.collabBranchId}
+                  data-branch-status={branch.status}
+                  data-done={isDone ? 'true' : 'false'}
+                  data-active={isRunning ? 'true' : undefined}
+                >
+                  <button
+                    type="button"
+                    className="fg-collab-swarm-btn"
+                    disabled={!onOpenBranch}
+                    title={onOpenBranch ? '点击查看该子智能体完整执行记录' : undefined}
+                    onClick={() => onOpenBranch?.(branch.collabBranchId)}
+                  >
+                    <span className="fg-stream-todo-state" aria-hidden="true">
+                      {isDone ? (
+                        <ShellIcon name="check" className="ui-icon fg-stream-todo-state-done" />
+                      ) : isFailed ? (
+                        <ShellIcon name="warning" className="ui-icon fg-inspector-trail-danger" />
+                      ) : isRunning ? (
+                        <svg className="fg-stream-todo-state-active" viewBox="0 0 16 16" aria-hidden="true">
+                          <circle className="fg-stream-todo-circle-ring" cx="8" cy="8" r="4.8" />
+                          <circle className="fg-stream-todo-circle-core" cx="8" cy="8" r="2.3" />
+                        </svg>
+                      ) : (
+                        <svg className="fg-stream-todo-state-idle" viewBox="0 0 16 16" aria-hidden="true">
+                          <circle className="fg-stream-todo-circle-ring" cx="8" cy="8" r="4.8" />
+                        </svg>
+                      )}
+                    </span>
+                    <span className="fg-collab-swarm-title">{displayTitle}</span>
+                    {liveAction && (
+                      <span className="fg-collab-swarm-live" data-branch-live-action="true">· {liveAction}</span>
+                    )}
+                    {isFailed && (
+                      <span className="fg-collab-swarm-fail" data-branch-state-badge="failed">失败降级</span>
+                    )}
+                    {onOpenBranch && (
+                      <ShellIcon name="chevronRight" className="ui-icon fg-collab-swarm-chev" />
+                    )}
+                  </button>
+                  {isFailed && branch.error && (
+                    <div className="fg-collab-branch-error" role="status" data-branch-error="true">
+                      <ShellIcon name="warning" />
+                      <span>分支失败降级：{branch.error}</span>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+            {showSynthesis && (
+              <li
+                className="fg-collab-swarm-item is-synthesis"
+                data-collab-milestone="synthesis"
+                data-synthesis-status={synthStatus}
+                data-done={synthStatus === 'completed' ? 'true' : 'false'}
+                data-active={synthStatus === 'running' ? 'true' : undefined}
+              >
+                <div className="fg-collab-swarm-btn is-static">
+                  <span className="fg-stream-todo-state" aria-hidden="true">
+                    {synthStatus === 'completed' ? (
+                      <ShellIcon name="check" className="ui-icon fg-stream-todo-state-done" />
+                    ) : synthStatus === 'failed' ? (
+                      <ShellIcon name="warning" className="ui-icon fg-inspector-trail-danger" />
+                    ) : (
+                      <svg className="fg-stream-todo-state-active" viewBox="0 0 16 16" aria-hidden="true">
+                        <circle className="fg-stream-todo-circle-ring" cx="8" cy="8" r="4.8" />
+                        <circle className="fg-stream-todo-circle-core" cx="8" cy="8" r="2.3" />
+                      </svg>
+                    )}
+                  </span>
+                  <span className="fg-collab-swarm-title">{synthLabel}</span>
+                </div>
+              </li>
+            )}
+          </ul>
+        )}
+      </div>
+    );
+  }
+
+  const stageTitle=`主底座拆解 · ${leadName}`;
+  const stageMeta=branches.length>0 ? `派发 ${branches.length} 路并行` : '';
   return (
     <div className="fg-collab-track" data-collab-timeline="true" data-collab-mode={dispatchMode} data-collab-stage={meta.stage || 'plan'}>
       <div className="fg-collab-stage-row" data-collab-milestone="plan">
         <ShellIcon name="network" className="ui-icon fg-collab-stage-icon" />
         <ProviderIcon id={leadId} size={14} />
         <span className="fg-collab-stage-title">{stageTitle}</span>
-        {stageMeta && <span className="fg-collab-stage-meta is-num">{stageMeta}</span>}
+        {(stageMeta || onOpenNotes) && (
+          <span className="fg-collab-stage-right">
+            {stageMeta && <span className="fg-collab-stage-meta is-num">{stageMeta}</span>}
+            {onOpenNotes && (
+              <button
+                type="button"
+                className="fg-stream-todo-open"
+                onClick={onOpenNotes}
+                data-tooltip="在右侧笔记面板查看研究清单与专题笔记"
+              >
+                笔记
+              </button>
+            )}
+          </span>
+        )}
       </div>
 
       {branches.length>0 && (
@@ -1340,86 +1500,132 @@ function TodoTreeStreamCard({
   running: boolean;
   onOpenNotes?: () => void;
 }) {
-  const [collapsedTopics, setCollapsedTopics] = useState<Record<string, boolean>>({});
+  const [treeOpen, setTreeOpen] = useState(true);
+  const [topicOverrides, setTopicOverrides] = useState<Record<string, boolean>>({});
   if (!tree.length) return null;
   const totalCount = tree.reduce((acc, topic) => acc + (topic.totalCount || topic.children.length || 1), 0);
   const completedCount = tree.reduce((acc, topic) => acc + (topic.completedCount || 0), 0);
-  const pct = Math.min(100, Math.round((completedCount / Math.max(1, totalCount)) * 100));
+  const allDone = totalCount > 0 && completedCount >= totalCount;
+  const activeTopic =
+    tree.find((topic) => !topic.done && topic.completedCount > 0) ||
+    tree.find((topic) => !topic.done) ||
+    null;
+  const activeSummary = allDone
+    ? ''
+    : activeTopic
+      ? activeTopic.title
+      : '';
 
   return (
-    <div className="fg-stream-todo-tree" data-todo-tree-stream="true">
-      <div className="fg-stream-todo-head">
-        <FileTypeIcon name="todo.md" size={14} />
-        <span className="fg-stream-todo-title">两级研究进度</span>
-        <span className="fg-stream-todo-count is-num">{completedCount}/{totalCount}</span>
-        {onOpenNotes && (
-          <button type="button" className="fg-stream-todo-open" onClick={onOpenNotes}>
-            查看笔记
-            <ShellIcon name="chevronRight" />
-          </button>
-        )}
+    <div
+      className="fg-stream-todo-tree"
+      data-todo-tree-stream="true"
+      data-expanded={treeOpen ? 'true' : 'false'}
+      data-complete={allDone ? 'true' : 'false'}
+    >
+      <div className="fg-stream-todo-bar">
+        <button
+          type="button"
+          className="fg-stream-todo-toggle"
+          data-todo-stream-toggle="true"
+          aria-expanded={treeOpen}
+          onClick={() => setTreeOpen((prev) => !prev)}
+        >
+          <ShellIcon name="listChecks" className="ui-icon fg-stream-todo-lead-icon" />
+          <span className="fg-stream-todo-title">任务</span>
+          <span className="fg-stream-todo-count is-num">{completedCount}/{totalCount}</span>
+          {activeSummary && (
+            <span className="fg-stream-todo-current" data-tooltip={activeSummary}>
+              <span className="fg-stream-todo-dot" aria-hidden="true">·</span>
+              <span className="fg-stream-todo-current-text">{activeSummary}</span>
+            </span>
+          )}
+          <ShellIcon
+            name={treeOpen ? 'chevronDown' : 'chevronRight'}
+            className="ui-icon fg-stream-todo-chev fg-stream-todo-head-chev"
+          />
+        </button>
       </div>
-      <div className="fg-todo-bar-track" aria-hidden="true">
-        <div className="fg-todo-bar-fill" style={{ width: `${pct}%` }} />
-      </div>
-      <ul className="fg-stream-todo-topics">
-        {tree.map((topic) => {
-          const isCollapsed = Boolean(collapsedTopics[topic.id]);
-          const inProgress = !topic.done && running && topic.completedCount > 0;
-          return (
-            <li
-              key={topic.id}
-              className="fg-stream-todo-topic"
-              data-todo-topic={topic.id}
-              data-done={topic.done ? 'true' : 'false'}
-            >
-              <button
-                type="button"
-                className="fg-stream-todo-topic-btn"
-                aria-expanded={!isCollapsed}
-                onClick={() => setCollapsedTopics((prev) => ({ ...prev, [topic.id]: !isCollapsed }))}
+      {treeOpen && (
+        <ul className="fg-stream-todo-topics">
+          {tree.map((topic) => {
+            const isActiveTopic = Boolean(activeTopic && topic.id === activeTopic.id);
+            const hasChildren = topic.children.length > 0;
+            const isExpanded = Boolean(hasChildren && topicOverrides[topic.id]);
+            const inProgress = !topic.done && running && isActiveTopic;
+            return (
+              <li
+                key={topic.id}
+                className="fg-stream-todo-topic"
+                data-todo-topic={topic.id}
+                data-done={topic.done ? 'true' : 'false'}
+                data-active={inProgress ? 'true' : undefined}
               >
-                <ShellIcon name={isCollapsed ? 'chevronRight' : 'chevronDown'} className="ui-icon fg-stream-todo-chev" />
-                <ShellIcon
-                  name={topic.done ? 'checkCircle' : inProgress ? 'loaderDashed' : 'completedCircle'}
-                  className="ui-icon fg-stream-todo-status"
-                />
-                <span className="fg-todo-tree-num is-num">{topic.number}.</span>
-                <span className="fg-stream-todo-topic-title">{topic.title}</span>
-                <span className="fg-todo-tree-ratio is-num">
-                  {topic.completedCount}/{topic.totalCount}
-                </span>
-              </button>
-              {!isCollapsed && topic.children.length > 0 && (
-                <ul className="fg-stream-todo-children">
-                  {topic.children.map((child) => (
-                    <li
-                      key={child.id}
-                      className="fg-stream-todo-child"
-                      data-todo-subitem={child.id}
-                      data-done={child.done ? 'true' : 'false'}
-                    >
-                      <ShellIcon name={child.done ? 'checkCircle' : 'completedCircle'} />
-                      <span className="fg-todo-tree-num is-num">{child.number}</span>
-                      <span className="fg-stream-todo-child-title">{child.title}</span>
-                      {child.notePath && onOpenNotes && (
-                        <button
-                          type="button"
-                          className="fg-todo-note-link"
-                          data-stream-subnote={child.notePath}
-                          onClick={onOpenNotes}
-                        >
-                          <FileTypeIcon name={child.notePath} size={12} />
-                        </button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+                <button
+                  type="button"
+                  className="fg-stream-todo-topic-btn"
+                  aria-expanded={hasChildren ? isExpanded : undefined}
+                  disabled={!hasChildren}
+                  onClick={() => {
+                    if (!hasChildren) return;
+                    setTopicOverrides((prev) => ({ ...prev, [topic.id]: !isExpanded }));
+                  }}
+                >
+                  <span className="fg-stream-todo-state" aria-hidden="true">
+                    {topic.done ? (
+                      <ShellIcon name="check" className="ui-icon fg-stream-todo-state-done" />
+                    ) : inProgress ? (
+                      <svg className="fg-stream-todo-state-active" viewBox="0 0 16 16" aria-hidden="true">
+                        <circle className="fg-stream-todo-circle-ring" cx="8" cy="8" r="4.8" />
+                        <circle className="fg-stream-todo-circle-core" cx="8" cy="8" r="2.3" />
+                      </svg>
+                    ) : (
+                      <svg className="fg-stream-todo-state-idle" viewBox="0 0 16 16" aria-hidden="true">
+                        <circle className="fg-stream-todo-circle-ring" cx="8" cy="8" r="4.8" />
+                      </svg>
+                    )}
+                  </span>
+                  <span className="fg-stream-todo-topic-title">{topic.title}</span>
+                </button>
+                {isExpanded && hasChildren && (
+                  <ul className="fg-stream-todo-children">
+                    {topic.children.map((child) => (
+                      <li
+                        key={child.id}
+                        className="fg-stream-todo-child"
+                        data-todo-subitem={child.id}
+                        data-done={child.done ? 'true' : 'false'}
+                      >
+                        <span className="fg-stream-todo-state" aria-hidden="true">
+                          {child.done ? (
+                            <ShellIcon name="check" className="ui-icon fg-stream-todo-state-done" />
+                          ) : (
+                            <svg className="fg-stream-todo-state-idle" viewBox="0 0 16 16" aria-hidden="true">
+                              <circle className="fg-stream-todo-circle-ring" cx="8" cy="8" r="4.8" />
+                            </svg>
+                          )}
+                        </span>
+                        <span className="fg-todo-tree-num is-num">{child.number}</span>
+                        <span className="fg-stream-todo-child-title">{child.title}</span>
+                        {child.notePath && onOpenNotes && (
+                          <button
+                            type="button"
+                            className="fg-todo-note-link"
+                            data-stream-subnote={child.notePath}
+                            onClick={onOpenNotes}
+                          >
+                            <FileTypeIcon name={child.notePath} size={12} />
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }
@@ -1431,9 +1637,10 @@ function ResearchTrail({steps,plan,timeline,todoTree,collaborationMeta,running,a
   const hasCollab=Boolean(collaborationMeta?.enabled);
   const collabDispatchMode=collaborationMeta?.dispatchMode || 'multi_harness';
   const isSubagentCollab=hasCollab && (collabDispatchMode==='outline_parallel' || collabDispatchMode==='dynamic_subagents');
+  const hasCollabBranches=hasCollab && Boolean(collaborationMeta?.branches?.length);
   const hasTodoTree=Boolean(todoTree && todoTree.length>0);
   // Keep subagent progress expanded while running, then auto-collapse cleanly once completed so the final report owns the first viewport.
-  const expanded=expand??(m2Mode?(running || (hasCollab && !isSubagentCollab) || hasTodoTree):(agent||running));
+  const expanded=expand??(m2Mode?(running || (hasCollab && !isSubagentCollab)):(agent||running));
   const [elapsedSec,setElapsedSec]=useState<number>(() => {
     if(startedAt){
       const startMs=Date.parse(startedAt);
@@ -1509,11 +1716,12 @@ function ResearchTrail({steps,plan,timeline,todoTree,collaborationMeta,running,a
         )}
       </div>
       {expanded && <div className="fg-think-body fg-tl-body" ref={body}>
-        {hasTodoTree && todoTree && <TodoTreeStreamCard tree={todoTree} running={running} onOpenNotes={onOpenNotes}/>}
+        {hasTodoTree && todoTree && !hasCollabBranches && <TodoTreeStreamCard tree={todoTree} running={running} onOpenNotes={onOpenNotes}/>}
         {hasCollab && collaborationMeta && (
           <CollaborationTimelineTrack
             meta={collaborationMeta}
             onOpenBranch={onOpenActivity ? (branchId)=>onOpenActivity({ turnId, branchId }) : undefined}
+            onOpenNotes={hasTodoTree ? onOpenNotes : undefined}
           />
         )}
         {!tlBlocks.length && !plan.length && !hasCollab && !hasTodoTree && running && <div className="fg-tl-narration">{stage || '正在理解研究需求并准备工具…'}</div>}
@@ -1985,11 +2193,7 @@ function studyStatus(status:string){
 }
 
 function timeOf(seconds:number) {
-  const d=new Date(seconds>1e12?seconds:seconds*1000);
-  if(Number.isNaN(d.valueOf()))return '';
-  return d.toDateString()===new Date().toDateString()
-    ?d.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})
-    :d.toLocaleDateString('zh-CN',{month:'numeric',day:'numeric'});
+  return formatStudyTime(seconds);
 }
 
 type FormProps = FinGPTWorkspaceProps & {terminal: TerminalModel;delegation?:React.ReactNode;children:React.ReactNode};
@@ -2102,6 +2306,7 @@ export function FinGPTTerminal(p:FormProps) {
   const toggleDeepResearch=(next?:boolean)=>{
     const target=typeof next==='boolean' ? next : !deepResearch;
     setLocal(false);
+    if(target)setPlanMode(false);
     setDeepResearchOverride(target);
     p.onResearchDepthChange?.(target ? 'agent' : 'quick');
   };
@@ -3279,6 +3484,10 @@ export function FinGPTTerminal(p:FormProps) {
   useEffect(()=>{follow.current=true;setFull(undefined);setDownloadReport(undefined);setRecord(undefined);setPinned(undefined);setHideDesk(false);setWorkspace('refs');setM2Tab('sources');setSide(false);setFocusSelection(null);setSelectionBar(null);setResumeSwitchOpen(false);setCollabPickerOpen(false);setCrossReviewTarget(null);setCrossReviewError('');dismiss();return ()=>request.current?.abort();},[p.sessionId]);
   useEffect(()=>{
     if(!p.requestedResearchTab)return;
+    if(p.requestedResearchTab.tab==='activity' && p.requestedResearchTab.branchId){
+      openActivityInPanel({turnId:p.requestedResearchTab.turnId,branchId:p.requestedResearchTab.branchId});
+      return;
+    }
     setM2Tab(p.requestedResearchTab.tab);
     setHideDesk(false);
     setFocus(0);
@@ -3373,7 +3582,9 @@ export function FinGPTTerminal(p:FormProps) {
         m2Enabled && !local && collabEnabled && collabWorkers.length>0
           ? {enabled:true,workers:collabWorkers.slice(0,2)}
           : undefined;
-      const effectivePlanFirst=planMode || serialized.planFirst;
+      const isFirstTurnInSession=t.messages.length===0;
+      const autoPlanForDeep=Boolean(m2Enabled && !local && deepResearch && isFirstTurnInSession);
+      const effectivePlanFirst=Boolean(planMode || serialized.planFirst || autoPlanForDeep);
       const effectiveInlineTokens=
         planMode && !serialized.inlineTokens.some(tok=>tok.kind==='plan')
           ? [{kind:'plan' as const,id:'plan',label:'Plan'},...serialized.inlineTokens]
@@ -3676,8 +3887,9 @@ export function FinGPTTerminal(p:FormProps) {
         return next;
       });
       const next=!planMode;
+      if(next && deepResearch)toggleDeepResearch(false);
       setPlanMode(next);
-      notifyToast(next ? '已开启「Plan」模式（先出研究提纲确认再执行）' : '已关闭「Plan」模式');
+      notifyToast(next ? '已开启「Plan」模式（先确认研究提纲，再单轮执行）' : '已关闭「Plan」模式');
       requestAnimationFrame(()=>composerRef.current?.focus());
       return;
     }
@@ -3719,7 +3931,7 @@ export function FinGPTTerminal(p:FormProps) {
       });
       const next=!deepResearch;
       toggleDeepResearch(next);
-      notifyToast(next ? '已开启「深度研究」模式' : '已关闭「深度研究」，恢复常规对话');
+      notifyToast(next ? '已开启「深度研究」（首轮先确认研究提纲，再分章并行深研）' : '已关闭「深度研究」，恢复常规对话');
       requestAnimationFrame(()=>composerRef.current?.focus());
       return;
     }
@@ -4297,7 +4509,7 @@ export function FinGPTTerminal(p:FormProps) {
             className="fg-bar-mode-chip fg-bar-mode-chip--deep"
             data-deep-research-chip="true"
             aria-label="关闭深度研究"
-            data-tooltip="深度研究已开启（两级树状 todo.md 协议），点击关闭"
+            data-tooltip="深度研究已开启（首轮先确认提纲，再分章并行深研），点击关闭"
             onClick={()=>toggleDeepResearch(false)}
           >
             <span>深度研究</span>
@@ -4310,7 +4522,7 @@ export function FinGPTTerminal(p:FormProps) {
             className="fg-bar-mode-chip fg-bar-mode-chip--plan"
             data-plan-mode-chip="true"
             aria-label="关闭 Plan 模式"
-            data-tooltip="Plan 模式已开启（先出研究提纲确认再执行），点击关闭"
+            data-tooltip="Plan 模式已开启（先确认研究提纲，再单轮执行），点击关闭"
             onClick={()=>setPlanMode(false)}
           >
             <span>Plan</span>
@@ -4358,6 +4570,19 @@ export function FinGPTTerminal(p:FormProps) {
               if (value !== 'local' && value !== p.model) p.onModelChange?.(value);
             }}
           />
+        ) : p.harnessesLoading && !local ? (
+          <button
+            type="button"
+            className="fg-model fg-picker-trigger"
+            aria-label="选择模型"
+            data-harnesses-loading="true"
+            disabled
+          >
+            <ShellIcon name="loaderDashed" className="ui-icon fg-picker-trigger-icon" />
+            <span className="fg-picker-trigger-label">
+              {p.sessionId && t.model ? cleanHarnessDisplayName(t.model) : '加载模型…'}
+            </span>
+          </button>
         ) : (
           <Select className="fg-model" aria-label="选择模型" value={modelValue}
             data-session-family={t.sessionFamily || p.sessionFamily || 'new'}
@@ -4562,7 +4787,7 @@ export function FinGPTTerminal(p:FormProps) {
       model:record?'本地检索':t.model};
     const split=!streaming && (!round || round.status==='completed') ? splitSources(text,report.sources,hasWorkspaceFiles) : {text,details:new Map<number,string>()};
     const display=split.text;
-    const body=<Markdown text={display} sources={report.sources} sourceDetails={split.details} queryRows={t.queryRows} historyId={record?.sessionId || p.sessionId} sessionId={p.sessionId} workspaceFiles={allAuditFiles} m2={t.m2} onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} onOpenWorkspaceFile={m2Enabled ? openWorkspaceFileInPanel : undefined} open={n=>source(n,round?.id)}/>;
+    const body=<Markdown text={display} sources={report.sources} sourceDetails={split.details} queryRows={t.queryRows} historyId={record?.sessionId || p.sessionId} sessionId={p.sessionId} workspaceFiles={allAuditFiles} m2={t.m2} onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} onOpenWorkspaceFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} open={n=>source(n,round?.id)}/>;
     const isAgentTurn=round?.mode ? round.mode==='agent' : agent;
     const incomplete=isAgentTurn && !streaming && (round ? !['completed','running'].includes(round.status) :
       !record && ['blocked','cancelled','failed','interrupted','incomplete'].includes(t.status));
@@ -4743,7 +4968,7 @@ export function FinGPTTerminal(p:FormProps) {
                     workspaceFiles={allAuditFiles}
                     m2={t.m2}
                     onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined}
-                    onOpenWorkspaceFile={m2Enabled ? openWorkspaceFileInPanel : undefined}
+                    onOpenWorkspaceFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined}
                     open={n=>source(n,m.turn?.id)}
                   />
                 ) : (
@@ -4794,6 +5019,19 @@ export function FinGPTTerminal(p:FormProps) {
         showActions &&
         !crossReviewing,
       );
+      const isLatestCompleted=!m.streaming && !running && i===t.messages.length-1 && m.turn?.status==='completed';
+      const prevUserForPlan=isLatestCompleted ? t.messages.slice(0,i).reverse().find(msg=>msg.role==='user') : undefined;
+      const wasPlanTurn=Boolean(
+        isLatestCompleted && (
+          turnMeta?.planFirst
+          || m.turn?.turnMeta?.planFirst
+          || prevUserForPlan?.inlineTokens?.some(tk=>tk.kind==='plan')
+          || /(?:^|\s)\/plan(?:\s|$)/i.test(prevUserForPlan?.text || '')
+        ),
+      );
+      const parsedPlanPreview=wasPlanTurn ? parsePlanOutline(m.text) : null;
+      const showPlanBlueprint=Boolean(wasPlanTurn && parsedPlanPreview && parsedPlanPreview.items.length >= 2);
+      const collapsedPlanView=showPlanBlueprint ? extractPlanMarkdownLead(m.text) : null;
       return <article
         key={m.id}
         className="fg-msg fg-assistant"
@@ -4801,7 +5039,22 @@ export function FinGPTTerminal(p:FormProps) {
         onMouseUp={e=>captureReportSelection(e.target as HTMLElement | null, turnMeta?.turnId || m.turn?.turnId || m.id)}
         onKeyUp={e=>captureReportSelection(e.target as HTMLElement | null, turnMeta?.turnId || m.turn?.turnId || m.id)}
       >
-        {answerBody(m.text,question,m.turn,m.streaming)}
+        {collapsedPlanView?.hasCollapsedBody ? (
+          <div className="fg-plan-lead-wrap">
+            {collapsedPlanView.lead && answerBody(collapsedPlanView.lead,question,m.turn,false)}
+            <details className="fg-plan-raw-collapse" data-plan-raw-collapse="true">
+              <summary className="fg-plan-raw-summary">
+                <ShellIcon name="chevronDown"/>
+                <span>查看原始提纲全文</span>
+              </summary>
+              <div className="fg-plan-raw-body">
+                {answerBody(m.text,question,m.turn,false)}
+              </div>
+            </details>
+          </div>
+        ) : (
+          answerBody(m.text,question,m.turn,m.streaming)
+        )}
         {showActions && <div className="fg-answer-footer" data-answer-footer="true">
           <AnswerActions t={t} onExport={(r)=>openExport(r,turnMeta?.turnId || m.turn?.turnId)} onFullscreen={(r)=>setFull({report:r,roundId:m.turn?.id})} onPromoteReport={(r)=>void promoteToReportStudio(r,turnMeta?.turnId || m.turn?.turnId)} promotingReport={promotingReport} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
             busy={!enabled} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
@@ -4821,38 +5074,46 @@ export function FinGPTTerminal(p:FormProps) {
           )}
         </div>}
         {!m2Enabled && !m.streaming && !running && !!m.turn?.sources?.length && <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setPinned(m.turn?.id);showSidebar('refs');if(deskScroll.current)deskScroll.current.scrollTop=0;}}>来源 {m.turn.sources.length}{!sharedDesk && !!m.turn.notes.length && ` · ${m.turn.notes.length} 篇笔记`}</Button>}
-        {!m.streaming && !running && i===t.messages.length-1 && m.turn?.status==='completed' && (() => {
-          const prevUser=t.messages.slice(0,i).reverse().find(msg=>msg.role==='user');
-          const wasPlanTurn=Boolean(
-            prevUser?.inlineTokens?.some(tk=>tk.kind==='plan')
-            || /(?:^|\s)\/plan(?:\s|$)/i.test(prevUser?.text || ''),
-          );
-          if(!wasPlanTurn)return null;
-          return (
-            <FinGPTPlanOutlineCard
-              sourceKey={m.id || String(i)}
-              sourceTurnId={m.turn?.turnId || turnMeta?.turnId}
-              markdown={m.text}
-              defaultDeepResearch={deepResearch}
-              busy={!enabled}
-              onConfirmRun={async (outlinePrompt, opts)=>{
-                if(opts.deepResearch !== deepResearch)toggleDeepResearch(opts.deepResearch);
-                setPlanMode(false);
-                let ok=false;
-                await run(async()=>{
-                  await t.send(outlinePrompt,{
-                    deepResearch: opts.deepResearch,
-                    planFirst: false,
-                    confirmedOutline: opts.confirmedOutline,
-                    asOf: p.researchAsOf || undefined,
-                  });
-                  ok=true;
+        {showPlanBlueprint && (
+          <FinGPTPlanOutlineCard
+            sourceKey={m.id || String(i)}
+            sourceTurnId={m.turn?.turnId || turnMeta?.turnId}
+            markdown={m.text}
+            defaultDeepResearch={turnMeta?.deepResearch ?? deepResearch}
+            busy={!enabled}
+            availableSkills={skillCatalog}
+            onEnsureSkills={ensureSkillCatalogLoaded}
+            onConfirmRun={async (outlinePrompt, opts)=>{
+              if(opts.deepResearch !== deepResearch)toggleDeepResearch(opts.deepResearch);
+              setPlanMode(false);
+              let ok=false;
+              await run(async()=>{
+                await t.send(outlinePrompt,{
+                  deepResearch: opts.deepResearch,
+                  planFirst: false,
+                  confirmedOutline: opts.confirmedOutline,
+                  asOf: p.researchAsOf || undefined,
                 });
-                return ok;
-              }}
-            />
-          );
-        })()}
+                ok=true;
+              });
+              return ok;
+            }}
+            onReviseOutline={async (revisePrompt, opts)=>{
+              if(opts.deepResearch !== deepResearch)toggleDeepResearch(opts.deepResearch);
+              setPlanMode(false);
+              let ok=false;
+              await run(async()=>{
+                await t.send(revisePrompt,{
+                  deepResearch: opts.deepResearch,
+                  planFirst: true,
+                  asOf: p.researchAsOf || undefined,
+                });
+                ok=true;
+              });
+              return ok;
+            }}
+          />
+        )}
         {!m.streaming && !running && i===t.messages.length-1 && m.turn?.status==='completed' && !!m.turn.suggestions.length &&
           <div className="fg-followups" role="group" aria-label="后续研究问题">
             {m.turn.suggestions.map((q,i)=><Button key={i} variant="ghost" size="sm" onClick={()=>fill(q,true)}><span>{q}</span><ShellIcon name="arrowRight"/></Button>)}
@@ -5174,7 +5435,7 @@ export function FinGPTTerminal(p:FormProps) {
             <ShellIcon name="download"/>导出
           </Button>
         </div>
-        <Markdown text={full.report.markdown} sources={full.report.sources} queryRows={t.queryRows} historyId={record?.sessionId || p.sessionId} sessionId={p.sessionId} workspaceFiles={allAuditFiles} m2={t.m2} onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} onOpenWorkspaceFile={m2Enabled ? (file)=>{setFull(undefined);openWorkspaceFileInPanel(file);} : undefined} open={n=>{setFull(undefined);source(n,full.roundId);}}/>
+        <Markdown text={full.report.markdown} sources={full.report.sources} queryRows={t.queryRows} historyId={record?.sessionId || p.sessionId} sessionId={p.sessionId} workspaceFiles={allAuditFiles} m2={t.m2} onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} onOpenWorkspaceFile={m2Enabled ? (file)=>{setFull(undefined);setAuditPreviewFile(file);} : undefined} open={n=>{setFull(undefined);source(n,full.roundId);}}/>
       </>}
     </GlassModal>
     {m2Enabled && t.m3 && p.sessionId ? (
@@ -5217,6 +5478,10 @@ export function FinGPTTerminal(p:FormProps) {
       sessionId={p.sessionId}
       m2={t.m2}
       onClose={() => setAuditPreviewFile(null)}
+      onOpenInPanel={(target) => {
+        setAuditPreviewFile(null);
+        openWorkspaceFileInPanel(target);
+      }}
     />
     <FinGPTMaterialModal
       open={materialModalOpen}

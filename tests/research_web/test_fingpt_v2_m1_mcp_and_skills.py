@@ -17,7 +17,11 @@ from starlette.testclient import TestClient
 from app.research_web.datahub.task_contracts import TASKS
 from app.research_web.fingpt_harness.adapters.acp import AcpAdapter
 from app.research_web.fingpt_harness.adapters.antigravity import AntigravityAdapter
-from app.research_web.fingpt_harness.adapters.base import make_cli_error_event, translate_cli_error
+from app.research_web.fingpt_harness.adapters.base import (
+    AdapterContext,
+    make_cli_error_event,
+    translate_cli_error,
+)
 from app.research_web.fingpt_harness.adapters.claude_code import ClaudeCodeAdapter
 from app.research_web.fingpt_harness.adapters.codex import CodexAdapter
 from app.research_web.fingpt_harness.adapters.external_dsh import ExternalDSHAdapter
@@ -35,6 +39,7 @@ from app.research_web.fingpt_harness.mcp_bridge import (
     unwrap_execute_tool_name,
     validate_skill_asset_path,
 )
+from app.research_web.fingpt_harness.workspace import mode_permission_policy
 from app.research_web.harness_registry.models import BUILTIN_HARNESSES
 from app.research_web.harness_registry.store import HarnessRegistryService
 from app.research_web.mcp_facade.harness import (
@@ -895,3 +900,123 @@ def test_adapters_emit_narration_and_translated_errors():
     )
     assert acp_evs[0].kind == "narration"
     assert HARNESS_TOOL_DEFINITIONS  # Sanity export check
+
+
+def test_adapters_disable_private_subagents_for_unified_mcp(tmp_path: Path):
+    fake_bin = tmp_path / "fake-cli"
+    fake_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_bin.chmod(0o755)
+    policy = mode_permission_policy("deep")
+
+    codex = CodexAdapter()
+    fresh_ctx = AdapterContext(
+        session_id="s1",
+        turn_id="t1",
+        harness_id="builtin-codex",
+        harness_name="Codex",
+        adapter_type="codex",
+        model="ds/flash-fast",
+        mode="deep",
+        prompt="分析一下",
+        system_instructions="",
+        workspace_dir=tmp_path,
+        policy=policy,
+        executable_path=str(fake_bin),
+    )
+    fresh_argv = codex.build_command(fresh_ctx)
+    assert "--disable" in fresh_argv and "multi_agent" in fresh_argv
+    assert "features.multi_agent=false" in fresh_argv
+
+    resume_ctx = AdapterContext(
+        session_id="s1",
+        turn_id="t2",
+        harness_id="builtin-codex",
+        harness_name="Codex",
+        adapter_type="codex",
+        model="ds/flash-fast",
+        mode="deep",
+        prompt="继续",
+        system_instructions="",
+        workspace_dir=tmp_path,
+        policy=policy,
+        executable_path=str(fake_bin),
+        resume_session_id="thread-123",
+    )
+    resume_argv = codex.build_command(resume_ctx)
+    assert resume_argv[:3] == [str(fake_bin), "exec", "resume"]
+    assert "--disable" in resume_argv and "multi_agent" in resume_argv
+    assert "features.multi_agent=false" in resume_argv
+
+    claude = ClaudeCodeAdapter()
+    claude_ctx = AdapterContext(
+        session_id="s2",
+        turn_id="t1",
+        harness_id="builtin-claude",
+        harness_name="Claude Code",
+        adapter_type="claude_code",
+        model="claude-sonnet-4-6",
+        mode="deep",
+        prompt="分析一下",
+        system_instructions="",
+        workspace_dir=tmp_path,
+        policy=policy,
+        executable_path=str(fake_bin),
+    )
+    claude_argv = claude.build_command(claude_ctx)
+    idx = claude_argv.index("--disallowedTools")
+    assert claude_argv[idx + 1] == "Agent,Task"
+
+
+def test_build_mode_instructions_deep_plan_includes_parallel_chapter_hint(tmp_path: Path) -> None:
+    from app.research_web.fingpt_harness.orchestrator import build_mode_instructions
+
+    deep_plan = build_mode_instructions(
+        "agent",
+        workspace_dir=tmp_path,
+        deep_research=True,
+        plan_first=True,
+    )
+    assert "先出研究提纲确认模式" in deep_plan
+    assert "分章并行派发子智能体" in deep_plan
+
+    light_plan = build_mode_instructions(
+        "quick",
+        workspace_dir=tmp_path,
+        deep_research=False,
+        plan_first=True,
+    )
+    assert "先出研究提纲确认模式" in light_plan
+    assert "分章并行派发子智能体" not in light_plan
+
+
+def test_confirmed_outline_chapter_specs_normalize_and_format() -> None:
+    from app.research_web.fingpt_harness.routes import ConfirmedOutlinePayload
+    from app.research_web.fingpt_harness.subagents import (
+        format_chapter_spec_directives,
+        normalize_confirmed_outline,
+    )
+
+    payload = ConfirmedOutlinePayload(
+        chapters=["财务质量与自由现金流", "估值锚与情景测算"],
+        supplement_note="口径截至 2026-12-25",
+        chapter_specs=[
+            {
+                "title": "财务质量与自由现金流",
+                "deliverables": ["xlsx", "chart"],
+                "skill_id": "seth-klarman-perspective",
+                "skill_name": "赛思·克拉曼视角",
+            }
+        ],
+    )
+    norm = normalize_confirmed_outline(payload.model_dump())
+    assert norm is not None
+    assert len(norm["chapter_specs"]) == 1
+    spec = norm["chapter_specs"][0]
+    assert spec["deliverables"] == ["xlsx", "chart"]
+    assert spec["skill_id"] == "seth-klarman-perspective"
+
+    directives = format_chapter_spec_directives(spec)
+    assert "Excel 底表" in directives
+    assert "交互式活图表" in directives
+    assert "get_skill_guide" in directives
+    assert "seth-klarman-perspective" in directives

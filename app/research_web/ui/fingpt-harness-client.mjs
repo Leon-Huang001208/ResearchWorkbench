@@ -408,8 +408,23 @@ export function resolveSessionFamily(detail) {
   return 'external_harness';
 }
 
-export function emptyHarnessesCatalog() {
-  return { allowed: false, access_allowed: false, legacy_engines_enabled: false, items: [], preference: null };
+export function emptyHarnessesCatalog(loaded = false) {
+  return {
+    allowed: false,
+    access_allowed: false,
+    legacy_engines_enabled: false,
+    items: [],
+    preference: null,
+    loaded: Boolean(loaded),
+  };
+}
+
+export function harnessesCatalogLoading(catalog) {
+  if (harnessesAuthorized(catalog)) return false;
+  if (catalog?.pending && typeof catalog.pending.has === 'function' && catalog.pending.has('harnesses')) {
+    return true;
+  }
+  return catalog?.harnesses?.loaded === false;
 }
 
 export function applyHarnessesCatalog({ catalog, state, data, loadCatalog }) {
@@ -422,8 +437,9 @@ export function applyHarnessesCatalog({ catalog, state, data, loadCatalog }) {
         legacy_engines_enabled: false,
         items: asArray(data?.items),
         preference: data?.preference || null,
+        loaded: true,
       }
-    : emptyHarnessesCatalog();
+    : emptyHarnessesCatalog(true);
   if (allowed && !state.route.sessionId && state.selectedHarnessId === undefined) {
     const pref = data?.preference || {};
     const preferredId = pref.effective_harness_id || pref.harness_id || '';
@@ -440,7 +456,7 @@ export function applyHarnessesCatalog({ catalog, state, data, loadCatalog }) {
 
 export function handleHarnessesCatalogError({ name, catalog, error, safeLog }) {
   if (name === 'harnesses') {
-    catalog.harnesses = emptyHarnessesCatalog();
+    catalog.harnesses = emptyHarnessesCatalog(true);
     safeLog('harnesses_unavailable', { status: error?.status });
   } else if (name === 'harnessSessions') {
     catalog.harnessSessions = [];
@@ -463,9 +479,10 @@ export function bindHarnessesCatalogSync(arg) {
     const payload = event?.detail?.payload;
     if (payload && catalog) {
       catalog.harnesses = {
-        ...(catalog.harnesses || emptyHarnessesCatalog()),
+        ...(catalog.harnesses || emptyHarnessesCatalog(true)),
         allowed: true,
         access_allowed: true,
+        loaded: true,
         ...(Array.isArray(payload.items) ? { items: payload.items } : {}),
         ...(payload.preference !== undefined ? { preference: payload.preference } : {}),
       };
@@ -1786,6 +1803,10 @@ function projectTurnMeta(raw, fallbackDetail) {
     reasoningEffort: safeText(raw.reasoning_effort || raw.reasoningEffort || fallbackDetail?.reasoning_effort || ''),
     transportUsed: safeText(raw.transport_used || raw.transportUsed || '').toLowerCase(),
     mode: safeText(raw.mode || fallbackDetail?.mode || ''),
+    ...(raw.deep_research !== undefined || raw.deepResearch !== undefined
+      ? { deepResearch: Boolean(raw.deep_research ?? raw.deepResearch) }
+      : {}),
+    ...(raw.plan_first || raw.planFirst ? { planFirst: true } : {}),
     status: safeText(raw.status || ''),
     resumedNative: Boolean(raw.resumed_native ?? raw.resumedNative),
     handoffApplied: Boolean(raw.handoff_applied ?? raw.handoffApplied),
@@ -2252,7 +2273,7 @@ export function projectHarnessSession(detail, answerFeedback) {
       timeline,
       sources: hasTurnScopedSources ? allSources.filter((s) => s.turnId === key) : [],
       notes: [],
-      stage: detail.status === 'running' ? '外置 Harness 执行中' : '',
+      stage: '',
       duration: meta?.durationMs ?? undefined,
       suggestions: [],
       answer: '',
@@ -3870,6 +3891,28 @@ export async function startTurnStream(
   const outlineChapters = rawOutline && Array.isArray(rawOutline.chapters)
     ? rawOutline.chapters.map((c) => safeText(c).trim()).filter(Boolean).slice(0, 12)
     : [];
+  const rawOutlineSpecs = rawOutline && Array.isArray(rawOutline.chapterSpecs ?? rawOutline.chapter_specs)
+    ? (rawOutline.chapterSpecs ?? rawOutline.chapter_specs)
+        .map((sp) => {
+          if (!sp || typeof sp !== 'object') return null;
+          const title = safeText(sp.title).trim().slice(0, 240);
+          if (!title) return null;
+          const deliverables = Array.isArray(sp.deliverables)
+            ? Array.from(new Set(sp.deliverables.map((d) => safeText(d).trim().toLowerCase()).filter((d) => ['xlsx', 'chart', 'memo'].includes(d))))
+            : [];
+          const skillId = safeText(sp.skillId ?? sp.skill_id).trim().slice(0, 120);
+          const skillName = safeText(sp.skillName ?? sp.skill_name).trim().slice(0, 120);
+          if (!deliverables.length && !skillId) return null;
+          return {
+            title,
+            ...(deliverables.length ? { deliverables } : {}),
+            ...(skillId ? { skill_id: skillId } : {}),
+            ...(skillName ? { skill_name: skillName } : {}),
+          };
+        })
+        .filter(Boolean)
+        .slice(0, 12)
+    : [];
   const confirmedOutlinePayload = outlineChapters.length
     ? {
         chapters: outlineChapters,
@@ -3879,6 +3922,7 @@ export async function startTurnStream(
         ...(safeText(rawOutline.sourceTurnId ?? rawOutline.source_turn_id).trim()
           ? { source_turn_id: safeText(rawOutline.sourceTurnId ?? rawOutline.source_turn_id).trim().slice(0, 120) }
           : {}),
+        ...(rawOutlineSpecs.length ? { chapter_specs: rawOutlineSpecs } : {}),
       }
     : undefined;
   const body = {

@@ -366,7 +366,12 @@ function Workbench({
     return () => screen.removeEventListener('change', update);
   }, [reactFinGPT]);
   const [referenceHost, setReferenceHost] = useState<HTMLDivElement | null>(null);
-  const [requestedResearchTab, setRequestedResearchTab] = useState<{ tab: 'sources' | 'activity' | 'files' | 'notes'; seq: number } | null>(null);
+  const [requestedResearchTab, setRequestedResearchTab] = useState<{
+    tab: 'sources' | 'activity' | 'files' | 'notes';
+    seq: number;
+    turnId?: string;
+    branchId?: string;
+  } | null>(null);
   const sharedDesk = Boolean(reactFinGPT && fingpt?.terminal?.openReferences);
 
   const researchHistory = sharedDesk;
@@ -558,7 +563,7 @@ function Workbench({
         {effectiveContextProps ? <ContextPanel {...effectiveContextProps} spaceOpen={!!effectiveTopbar.contextOpen}
           study={effectiveResearchHistory && effectiveFingpt ? effectiveFingpt : undefined}
           referenceHost={effectiveSharedDesk ? setReferenceHost : undefined}
-          onOpenResearchTab={effectiveSharedDesk ? (tab) => setRequestedResearchTab((prev) => ({ tab, seq: (prev?.seq || 0) + 1 })) : undefined} /> : null}
+          onOpenResearchTab={effectiveSharedDesk ? (tab, opts) => setRequestedResearchTab((prev) => ({ tab, seq: (prev?.seq || 0) + 1, turnId: opts?.turnId, branchId: opts?.branchId })) : undefined} /> : null}
       </div>
       {backdropOpen ? (
         <button

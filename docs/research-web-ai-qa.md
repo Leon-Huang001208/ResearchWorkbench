@@ -12,7 +12,7 @@
 
 侧栏首个入口 `#/fingpt?view=ask` 使用同一账号会话 API。新研究默认走项目已有 AlphaDesk 问答编排。旧 `#/qa`、原生工作台和专业协作继续遵循原有开关、预算与历史归属。
 
-- 选好技能后可上传附件、粘贴截图或拖入文件。首次创建会话时，终端会把问题、技能和参数移动到新会话草稿，不在首页重复保留。当前标签页刷新后可恢复同一账号、同一会话的未发送草稿。提交结果未知时，按原参数重试沿用同一请求标识，系统不会自动重发。
+- 选好技能后可上传附件、粘贴截图或拖入文件。首次创建会话时，终端会把问题、技能和参数移动到新会话草稿，不在首页重复保留。当前标签页刷新后可恢复同一账号、同一会话的未发送草稿。提交结果未知时，按原参数重试沿用同一请求标识，系统不会自动重发。外置 Harness 工作区的 `uploads/` 与 `references/` 为只读用户输入目录：`list_partitioned_files` 仅将 `uploads/` 与已登记在 `fingpt_inputs.json` 的引用归为 `input_files`，Skill 自动同步的 `references/skills/` 保留为内部只读参考资产，Agent 误写入 `references/` 的未登记文件归入 `artifact_files` 而不再冒充知识库附件；深度研究提示词同时要求每完成子项或专题过程笔记立即把 `artifacts/todo.md` 勾选为 `- [x]`。
 - 普通 FinGPT 会话的模型明确返回正文达到长度上限时，最多再续写一段。续写只处理文字，不再检索，也不会写入新工具结果。模型过滤、未完成的工具调用和中途断线不会触发续写。仍未完成的稿件不能作为最终报告导出。
 - 快速问答至多两轮模型选工具，普通问题最多六次业务读取，综合研究最多十四次，目录查询单独计数。匹配配方时按指定步骤取证，宿主每轮仍限制 48 次工具调用。最后一轮关闭选工具，直接给出判断和局限。
 - 普通本机问答遇到临时故障、来源未配置、空结果或部分覆盖时，通过 [DataHub 补查](DATA_SOURCES.md#fingpt-本机临时故障补查)。授权拒绝、历史时点、用户指定供应商的查询不扩大范围。结果按原始快照和记录编号引用，研报书目与 PDF 首页分别标注。
@@ -122,4 +122,4 @@ Research Web 的 FinGPT 使用迁入的 AlphaDesk React 问答组件及 Node 研
 ## 统一单层子智能体引擎与确认提纲 5 路分章并行汇总（2026-12-27）
 
 - **受控单层子智能体引擎（`fingpt_harness/subagents.py`、`mcp_bridge.py`、`orchestrator.py`、`routes.py`）**：默认并发上限 `MAX_CONCURRENT_SUBAGENTS=5`，同轮单层 `depth=1`（通过 `TurnTokenRecord.allow_subagents=False` 协议层硬拦截子智能体嵌套派生，禁止无限套娃），复用当前选中底座/模型，各子智能体独立干净上下文运行、产物落盘至 `artifacts/subagents/<branch_id>/`，步骤/来源/产物实时归属并推流至父轮次账本。
-- **双入口复用**：① 主轮次 `/mcp/harness` 暴露异步工具 `spawn_research_subagent` 与 `wait_research_subagents`（分片等待最长 90s 防外置 CLI 超时），通吃普通提问多维对比、`/plan` 只读摸底与深度研究汇总补查；② `POST /turns` 新增结构化 `confirmed_outline`，在深度研究开启时默认触发 `run_confirmed_outline_turn`（自动识别末尾「结论/前瞻」章节归总智能体收口，其余独立章节 5 路并行执行再进全新总智能体汇总上下文，同时保留紧凑用户气泡）。回归位于 `tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py`。
+- **双入口复用**：① 主轮次 `/mcp/harness` 暴露异步工具 `spawn_research_subagent` 与 `wait_research_subagents`（分片等待最长 90s 防外置 CLI 超时），通吃普通提问多维对比、`/plan` 只读摸底与深度研究汇总补查；② `POST /turns` 新增结构化 `confirmed_outline`，在深度研究开启时默认触发 `run_confirmed_outline_turn`（自动识别末尾「结论/前瞻」章节归总智能体收口，其余独立章节 5 路并行执行再进全新总智能体汇总上下文，同时保留紧凑用户气泡）。为保证所有外部底座体验一致并统一追踪子智能体活动与来源，`CodexAdapter`（含 `exec` 与 `exec resume`）显式禁用 CLI 私有 `multi_agent`（`--disable multi_agent -c features.multi_agent=false`），`ClaudeCodeAdapter` 通过 `--disallowedTools Agent,Task` 禁用私有子代理，强制统一走工作台 MCP 子智能体协议。回归位于 `tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py` 与 `tests/research_web/test_fingpt_v2_m1_mcp_and_skills.py`。

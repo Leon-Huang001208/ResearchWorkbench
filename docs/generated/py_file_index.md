@@ -12424,6 +12424,7 @@ Classes:
 - `CollaborationWorkerPayload`
 - `CollaborationConfigPayload`
 - `CrossReviewRequest`
+- `ConfirmedOutlineChapterSpecPayload`
 - `ConfirmedOutlinePayload`
 - `StartTurnRequest`
 - `SteerTurnRequest`
@@ -12525,6 +12526,8 @@ Functions:
   - Split confirmed outline chapters into (independent_research_chapters, synthesis_chapters).
 - `normalize_confirmed_outline`
   - Validate and normalize structured `confirmed_outline` payload from POST /turns.
+- `format_chapter_spec_directives`
+  - Render explicit per-chapter deliverable and skill perspective directives.
 - `_build_subagent_system_instructions`
 - `run_confirmed_outline_turn`
   - Execute a confirmed `/plan` outline via parallel chapter subagents (cap 5) + lead synthesis.

@@ -657,15 +657,31 @@ class SessionWorkspace:
     def list_partitioned_files(
         self,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
-        """Scan workspace once and return (all_files, input_files, artifact_files)."""
+        """Scan workspace once and return (all_files, input_files, artifact_files).
+
+        Only user uploads and explicitly manifested references (registered in
+        `fingpt_inputs.json`) are treated as `input_files`. Unregistered files
+        written by an agent into `references/` (e.g. downloaded reports/JSONs)
+        are surfaced as `artifact_files` so they never masquerade as user-attached
+        knowledge materials or auto-populate the composer; companion skill assets
+        under `references/skills/` remain internal workspace references.
+        """
         all_files = self.list_files()
         manifest = self._load_input_manifest()
         input_files: list[dict[str, Any]] = []
         artifact_files: list[dict[str, Any]] = []
         for item in all_files:
             cat = item["category"]
-            if cat in INPUT_CATEGORIES:
+            rel = item["path"]
+            if cat == "uploads":
                 input_files.append(self._input_file_entry(item, manifest))
+            elif cat == "references":
+                if rel in manifest:
+                    input_files.append(self._input_file_entry(item, manifest))
+                elif rel.startswith("references/skills/"):
+                    continue
+                else:
+                    artifact_files.append(item)
             elif cat == "artifacts":
                 artifact_files.append(item)
         return all_files, input_files, artifact_files
@@ -675,7 +691,8 @@ class SessionWorkspace:
         return input_files
 
     def list_artifact_files(self) -> list[dict[str, Any]]:
-        return [item for item in self.list_files() if item["category"] == "artifacts"]
+        _, _, artifact_files = self.list_partitioned_files()
+        return artifact_files
 
     def included_input_files(self) -> list[dict[str, Any]]:
         return [item for item in self.list_input_files() if item.get("included_in_turn", True)]
