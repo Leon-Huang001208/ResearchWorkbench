@@ -11593,6 +11593,41 @@ Functions:
   - Re-execute one chapter branch in-place, preserve siblings, and optionally refresh lead synthesis.
 
 
+## `app/research_web/fingpt_harness/chart_renderer.py`
+
+Module docstring:
+> Deterministic institutional-grade high-DPI `.chart.json` (v1/v2) PNG renderer.
+
+Imports:
+- `__future__`
+- `chart_spec`
+- `core.observability`
+- `dataclasses`
+- `io`
+- `math`
+- `pathlib`
+- `threading`
+- `typing`
+
+Classes:
+- `RenderedChart`
+  - High-DPI rendered chart PNG bytes plus normalized caption/footnote metadata.
+
+Functions:
+- `resolve_cjk_font_stack`
+  - Register bundled CJK TTF with matplotlib and return (primary_font_path, family_chain).
+- `_make_font_props`
+- `_format_axis_header`
+- `_render_matplotlib_png`
+  - Render a resolved single-view chart payload to high-DPI PNG bytes via OO Agg Figure.
+- `render_chart_spec`
+  - Validate & render a `.chart.json` v1/v2 spec into a high-DPI institutional PNG.
+- `render_chart_spec_png`
+  - Render a `.chart.json` v1/v2 spec directly to high-DPI PNG bytes.
+- `render_chart_file`
+  - Read, validate, and render a `.chart.json` file from disk safely.
+
+
 ## `app/research_web/fingpt_harness/chart_spec.py`
 
 Module docstring:
@@ -11876,6 +11911,7 @@ Module docstring:
 Imports:
 - `PIL`
 - `__future__`
+- `chart_renderer`
 - `chart_spec`
 - `core.observability`
 - `csv`
@@ -11885,6 +11921,7 @@ Imports:
 - `html`
 - `io`
 - `json`
+- `math`
 - `orchestrator`
 - `pathlib`
 - `re`
@@ -11927,9 +11964,25 @@ Functions:
 - `_infer_numeric_alignments`
 - `_classify_callout`
 - `_parse_markdown_blocks`
+- `_format_citation_cluster`
+  - Normalize `[S1]`, `[S2][S3]`, `[1](#fg-source-1)` clusters into clean `1,2` superscript text.
 - `_tokenize_inline`
   - Split inline Markdown text into (kind, value) tokens: text/bold/italic/code/citation/link.
+- `_humanize_source_param`
+- `_strip_machine_dump`
+- `humanize_source_title`
+  - Humanize machine tool/DataHub source titles and strip raw field dumps.
+- `humanize_source_provider`
+  - Convert internal provider codes (e.g. `eastmoney_market`, `ext_alphadesk`) into clean labels.
+- `_format_source_date_short`
+- `_prepare_bibliography_sources`
+  - Deduplicate sources and build a 1:1 raw-ID -> sequential bibliography index `[1]..[N]` map.
+- `_resolve_export_sources`
+  - Ensure deduplicated bibliography sources & citation_map exist even for synthetic ExportContext.
+- `_structured_source_entry`
 - `_format_source_entry`
+- `_markdown_has_equivalent_bibliography`
+  - Return True if the markdown already ends with an equivalent bibliography section.
 - `render_report_markdown`
   - Render standalone Markdown report or personal notes with metadata and bibliography.
 - `_docx_set_font`
@@ -11940,6 +11993,7 @@ Functions:
 - `_docx_add_inline_runs`
 - `_docx_add_callout`
 - `_docx_add_three_line_table`
+- `_fallback_image_notice`
 - `_docx_add_chart`
 - `_build_cover_meta_rows`
 - `render_report_docx`
