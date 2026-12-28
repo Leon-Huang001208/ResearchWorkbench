@@ -571,7 +571,27 @@ function isConstantColumn(rows: Record<string, unknown>[], key: string): boolean
   return first !== null;
 }
 
-function pickSnapshotColumns(rows: Record<string, unknown>[]): string[] {
+function isSnapshotCellBlank(col: string, row: Record<string, unknown>): boolean {
+  if (!row || typeof row !== 'object') return true;
+  const low = col.toLowerCase();
+  if (low === '__derived_pct_chg') {
+    return formatSnapshotCell(col, undefined, row).text === '--';
+  }
+  const v = row[col];
+  if (v == null) return true;
+  if (typeof v === 'number') {
+    if (!Number.isFinite(v)) return true;
+    return formatSnapshotCell(col, v, row).text === '--';
+  }
+  if (typeof v === 'string') {
+    const trimmed = v.trim();
+    if (!trimmed || /^(?:--|—|null|nan|none)$/i.test(trimmed)) return true;
+    return formatSnapshotCell(col, v, row).text === '--';
+  }
+  return false;
+}
+
+export function pickSnapshotColumns(rows: Record<string, unknown>[], maxCols = 6): string[] {
   if (!rows.length) return [];
   const allKeys = Array.from(new Set(rows.flatMap((r) => Object.keys(r || {}))));
   const scalarKeys = allKeys.filter((key) => {
@@ -579,7 +599,9 @@ function pickSnapshotColumns(rows: Record<string, unknown>[]): string[] {
     if (SNAPSHOT_HIDDEN_COLUMNS.has(low)) return false;
     return !rows.some((r) => r && typeof r[key] === 'object' && r[key] !== null);
   });
-  let pool = scalarKeys.length ? scalarKeys : allKeys;
+  let pool = (scalarKeys.length ? scalarKeys : allKeys).filter((col) =>
+    rows.some((r) => !isSnapshotCellBlank(col, r)),
+  );
   const lowSet = new Set(pool.map((k) => k.toLowerCase()));
 
   // 时间序列单标的快照（K线/财报/资金流）：若代码/简称在所有行完全相同，则隐去重复列
@@ -612,7 +634,7 @@ function pickSnapshotColumns(rows: Record<string, unknown>[]): string[] {
   const isOhlcSeries = hasTimeSeries && lowSet.has('close') && lowSet.has('open');
   const hasPrevClose = lowSet.has('yclose') || lowSet.has('previous_close') || lowSet.has('settlement');
   const hasAnyPct = ['change_pct', 'pct_chg', 'changepercent', 'zdp', '涨跌幅'].some((k) => lowSet.has(k) || pool.includes(k));
-  if (isOhlcSeries && hasPrevClose && !hasAnyPct) {
+  if (isOhlcSeries && hasPrevClose && !hasAnyPct && rows.some((r) => !isSnapshotCellBlank('__derived_pct_chg', r))) {
     pool = [...pool, '__derived_pct_chg'];
   }
   const priority = isOhlcSeries
@@ -695,7 +717,7 @@ function pickSnapshotColumns(rows: Record<string, unknown>[]): string[] {
       continue;
     }
     deduped.push(col);
-    if (deduped.length >= 6) break;
+    if (deduped.length >= maxCols) break;
   }
   return deduped;
 }
@@ -768,6 +790,10 @@ function getRowPrevClose(row?: Record<string, unknown>): number | null {
   return null;
 }
 
+function normalizeNearZero(value: number, eps = 0.005): number {
+  return Math.abs(value) < eps ? 0 : value;
+}
+
 export function formatSnapshotCell(
   col: string,
   val: unknown,
@@ -786,7 +812,7 @@ export function formatSnapshotCell(
           ? Number(closeRaw.trim())
           : null;
     if (prev !== null && closeNum !== null) {
-      const pct = ((closeNum - prev) / prev) * 100;
+      const pct = normalizeNearZero(((closeNum - prev) / prev) * 100);
       const sign = pct > 0 ? '+' : '';
       return {
         text: `${sign}${pct.toFixed(2)}%`,
@@ -804,15 +830,22 @@ export function formatSnapshotCell(
     return { text: formatSnapshotSecurityCode(String(val), row), tabular: true };
   }
 
-  // 解析行情接口里字符串形态的数字价格（如 Sina trade: "9.000"）
+  // 解析行情接口里字符串形态的数字价格与百分比（如 Sina trade: "9.000", pct_chg: "-0.00%"）
   let numVal: number | null = typeof val === 'number' && Number.isFinite(val) ? val : null;
-  if (
-    numVal === null &&
-    typeof val === 'string' &&
-    ['trade', 'open', 'high', 'low', 'settlement', 'price', 'close', 'changepercent', 'pricechange'].includes(low) &&
-    /^-?\d+(?:\.\d+)?$/.test(val.trim())
-  ) {
-    numVal = Number(val.trim());
+  const isPctCol =
+    SNAPSHOT_SIGNED_PCT_KEYS.has(low) ||
+    SNAPSHOT_SIGNED_PCT_KEYS.has(col) ||
+    SNAPSHOT_UNSIGNED_PCT_KEYS.has(low);
+  if (numVal === null && typeof val === 'string') {
+    const trimmed = val.trim();
+    if (isPctCol && /^-?\d+(?:\.\d+)?%?$/.test(trimmed)) {
+      numVal = Number(trimmed.replace(/%$/, ''));
+    } else if (
+      ['trade', 'open', 'high', 'low', 'settlement', 'price', 'close', 'changepercent', 'pricechange'].includes(low) &&
+      /^-?\d+(?:\.\d+)?$/.test(trimmed)
+    ) {
+      numVal = Number(trimmed);
+    }
   }
 
   if (numVal !== null) {
@@ -829,7 +862,7 @@ export function formatSnapshotCell(
           tone = numVal > prev ? 'up' : numVal < prev ? 'down' : undefined;
         } else if (row) {
           const pctRaw = row.pct_chg ?? row.change_pct ?? row['涨跌幅'];
-          const pctNum = typeof pctRaw === 'number' && Number.isFinite(pctRaw) ? pctRaw : null;
+          const pctNum = typeof pctRaw === 'number' && Number.isFinite(pctRaw) ? normalizeNearZero(pctRaw) : null;
           if (pctNum !== null) {
             tone = pctNum > 0 ? 'up' : pctNum < 0 ? 'down' : undefined;
           }
@@ -843,7 +876,7 @@ export function formatSnapshotCell(
     }
     // 量化小数收益率（0.2477 -> +24.77%）
     if (SNAPSHOT_RATIO_PCT_KEYS.has(low)) {
-      const pct = numVal * 100;
+      const pct = normalizeNearZero(numVal * 100);
       const unsigned = SNAPSHOT_UNSIGNED_PCT_KEYS.has(low);
       const sign = !unsigned && pct > 0 ? '+' : '';
       return {
@@ -854,23 +887,26 @@ export function formatSnapshotCell(
     }
     // 已是百分数形态的涨跌幅 / 占比
     if (SNAPSHOT_SIGNED_PCT_KEYS.has(low) || SNAPSHOT_SIGNED_PCT_KEYS.has(col)) {
-      const sign = numVal > 0 ? '+' : '';
+      const pct = normalizeNearZero(numVal);
+      const sign = pct > 0 ? '+' : '';
       return {
-        text: `${sign}${numVal.toFixed(2)}%`,
-        tone: numVal > 0 ? 'up' : numVal < 0 ? 'down' : undefined,
+        text: `${sign}${pct.toFixed(2)}%`,
+        tone: pct > 0 ? 'up' : pct < 0 ? 'down' : undefined,
         numeric: true,
       };
     }
     // 无符号百分数（ROE、换手率）
     if (SNAPSHOT_UNSIGNED_PCT_KEYS.has(low)) {
-      return { text: `${numVal.toFixed(2)}%`, numeric: true };
+      const pct = normalizeNearZero(numVal);
+      return { text: `${pct.toFixed(2)}%`, numeric: true };
     }
     // 涨跌额
     if (low === 'change' || low === 'pricechange') {
-      const sign = numVal > 0 ? '+' : '';
+      const chg = normalizeNearZero(numVal);
+      const sign = chg > 0 ? '+' : '';
       return {
-        text: `${sign}${numVal.toFixed(2)}`,
-        tone: numVal > 0 ? 'up' : numVal < 0 ? 'down' : undefined,
+        text: `${sign}${chg.toFixed(2)}`,
+        tone: chg > 0 ? 'up' : chg < 0 ? 'down' : undefined,
         numeric: true,
       };
     }
@@ -898,6 +934,9 @@ export function formatSnapshotCell(
     return { text: Array.isArray(val) ? `[${val.length}项]` : JSON.stringify(val).slice(0, 40) };
   }
   const str = String(val).trim();
+  if (!str || /^(?:--|—)$/.test(str)) return { text: '--' };
+  // 规范化字符串负零百分比（"-0.00%" -> "0.00%"，中性无负号）
+  if (/^-0(?:\.0+)?%$/.test(str)) return { text: str.slice(1), numeric: true };
   // 裁剪报告期多余的 00:00:00（2026-09-30 00:00:00 -> 2026-09-30）
   const midnightDate = str.match(/^(\d{4}-\d{2}-\d{2})\s+00:00:00(?::000|\.\d+)?$/);
   if (midnightDate) return { text: midnightDate[1], numeric: true };
@@ -1088,6 +1127,105 @@ function humanizeActivityStep(
     }
   }
   return { label: rawTitle, isThinking: false, noiseKey: null };
+}
+
+const ACTIVITY_PROBE_NOISE_TOOLS = new Set([
+  'tool_search',
+  'list_skills',
+  'rwb_datahub_browse_domains',
+  'rwb_datahub_describe_tool',
+  'rwb_datahub_catalog',
+  'rwb_datahub_status',
+  'get_database_schema',
+  'glob',
+  'grep',
+  'ls',
+  'list_dir',
+  'find',
+]);
+
+const ACTIVITY_PROBE_RETRY_REASON_RE =
+  /no such file|enoent|file not found|does not exist|not found|command not found|retrying|retry|timeout|timed out|rate limit|temporarily unavailable|429|502|503|504/i;
+
+function normalizeActivityCapabilityKey(step: ResearchStep): string {
+  const unwrapped = unwrapStepDisplay(step);
+  const raw = (unwrapped.realToolName || step.name || '').trim().toLowerCase();
+  if (!raw) return '';
+  if (/^(?:exec|bash|shell|run_command|execute_command)$/.test(raw)) return 'exec';
+  if (/^(?:read|read_file|view_file|cat|head)$/.test(raw)) return 'read_file';
+  if (/^(?:write|write_file|create_file)$/.test(raw)) return 'write_file';
+  if (/^(?:edit|edit_file|multiedit|update_file|apply_patch)$/.test(raw)) return 'edit_file';
+  if (/^(?:web_search|search_web)$/.test(raw)) return 'web_search';
+  return raw;
+}
+
+export function isActivityStepFailed(step: ResearchStep): boolean {
+  const s = (step.status || '').toLowerCase();
+  return s === 'failed' || s === 'error';
+}
+
+export function isActivityStepSucceeded(step: ResearchStep): boolean {
+  const s = (step.status || '').toLowerCase();
+  return s === 'completed' || s === 'done' || s === 'success';
+}
+
+export interface ActivityFailureClassification {
+  terminalFailed: Set<ResearchStep>;
+  recoveredFailed: Set<ResearchStep>;
+  terminalCount: number;
+  recoveredCount: number;
+}
+
+export function classifyActivityFailures(steps: ResearchStep[]): ActivityFailureClassification {
+  const terminalFailed = new Set<ResearchStep>();
+  const recoveredFailed = new Set<ResearchStep>();
+  if (!steps.length) {
+    return { terminalFailed, recoveredFailed, terminalCount: 0, recoveredCount: 0 };
+  }
+
+  const lastSucceededByCap = new Map<string, number>();
+  const lastSucceededByScope = new Map<string, number>();
+  const scopeOf = (st: ResearchStep) => `${st.turnId || ''}::${st.collabBranchId || ''}`;
+
+  for (let i = 0; i < steps.length; i += 1) {
+    const st = steps[i];
+    if (!isActivityStepSucceeded(st)) continue;
+    const scope = scopeOf(st);
+    lastSucceededByScope.set(scope, i);
+    const cap = normalizeActivityCapabilityKey(st);
+    if (cap) {
+      lastSucceededByCap.set(`${scope}||${cap}`, i);
+    }
+  }
+
+  for (let i = 0; i < steps.length; i += 1) {
+    const st = steps[i];
+    if (!isActivityStepFailed(st)) continue;
+    const scope = scopeOf(st);
+    const cap = normalizeActivityCapabilityKey(st);
+    const laterSameCapIdx = cap ? (lastSucceededByCap.get(`${scope}||${cap}`) ?? -1) : -1;
+    const laterAnySuccessIdx = lastSucceededByScope.get(scope) ?? -1;
+    const hasLaterProgress = laterAnySuccessIdx > i;
+    const reasonAndDetail = `${st.reason || ''} ${st.detail || ''}`;
+    const isProbeTool =
+      ACTIVITY_PROBE_NOISE_TOOLS.has(cap) ||
+      ((cap === 'read_file' || cap === 'exec') &&
+        hasLaterProgress &&
+        ACTIVITY_PROBE_RETRY_REASON_RE.test(reasonAndDetail));
+
+    if (laterSameCapIdx > i || isProbeTool || (hasLaterProgress && ACTIVITY_PROBE_RETRY_REASON_RE.test(reasonAndDetail))) {
+      recoveredFailed.add(st);
+    } else {
+      terminalFailed.add(st);
+    }
+  }
+
+  return {
+    terminalFailed,
+    recoveredFailed,
+    terminalCount: terminalFailed.size,
+    recoveredCount: recoveredFailed.size,
+  };
 }
 
 type ActivityDisplayEntry =
@@ -1550,7 +1688,7 @@ function PanelSourceItem({
   );
   const canInspectRows = Boolean(item.datasetId && queryRows && machineExcerpt.rowCount !== 0);
 
-  const columns = useMemo(() => (rows && rows.length ? pickSnapshotColumns(rows) : []), [rows]);
+  const columns = useMemo(() => (rows && rows.length ? pickSnapshotColumns(rows.slice(0, 10)) : []), [rows]);
 
   return (
     <li
@@ -1925,9 +2063,13 @@ function formatJsonPretty(raw?: string): string {
 
 function PanelStepRow({
   step,
+  recoveredRetry = false,
+  hideBranchBadge = false,
   onSelect,
 }: {
   step: ResearchStep;
+  recoveredRetry?: boolean;
+  hideBranchBadge?: boolean;
   onSelect?: (step: ResearchStep, label: string) => void;
 }) {
   const visual = classifyStepVisual(step);
@@ -1940,7 +2082,7 @@ function PanelStepRow({
   const expandable = hasArgs || hasDetail || hasReason;
   const isMutedNoise = !expandable && Boolean(info.noiseKey);
   const iconName = isRunning ? 'loaderDashed' : visual.icon;
-  const iconTone = isFailed ? 'failed' : isRunning ? 'running' : info.isThinking ? 'thinking' : 'done';
+  const iconTone = isFailed && !recoveredRetry ? 'failed' : isRunning ? 'running' : info.isThinking ? 'thinking' : 'done';
 
   const rowInner = (
     <>
@@ -1950,8 +2092,16 @@ function PanelStepRow({
       <span className="fg-panel-step-title" title={info.label.length > 36 ? info.label : undefined}>
         {info.label}
       </span>
-      <AgentAttributionBadge agentLabel={step.agentLabel} harnessId={step.harnessId} collabBranchId={step.collabBranchId} />
-      {isFailed && <span className="fg-step-fail-tag">失败</span>}
+      {!hideBranchBadge && (
+        <AgentAttributionBadge agentLabel={step.agentLabel} harnessId={step.harnessId} collabBranchId={step.collabBranchId} />
+      )}
+      {isFailed && (
+        recoveredRetry ? (
+          <span className="fg-step-retry-tag">已重试</span>
+        ) : (
+          <span className="fg-step-fail-tag">失败</span>
+        )
+      )}
       {step.ms !== undefined && !isFailed && <span className="fg-panel-step-ms is-num">{formatDuration(step.ms)}</span>}
       {expandable && (
         <span className="fg-step-chevron" aria-hidden="true">
@@ -1968,6 +2118,7 @@ function PanelStepRow({
       data-kind={step.kind || 'tool'}
       data-thinking={info.isThinking ? 'true' : undefined}
       data-muted={isMutedNoise ? 'true' : undefined}
+      data-retry-failure={recoveredRetry ? 'true' : undefined}
       data-step-icon={iconName}
     >
       {expandable ? (
@@ -1989,10 +2140,12 @@ function PanelStepRow({
 function PanelStepGroupRow({
   label,
   steps,
+  hideBranchBadge = false,
   onSelect,
 }: {
   label: string;
   steps: ResearchStep[];
+  hideBranchBadge?: boolean;
   onSelect?: (step: ResearchStep, label: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -2017,7 +2170,7 @@ function PanelStepGroupRow({
       {open && (
         <div className="fg-panel-step-group-items">
           {steps.map((st, idx) => (
-            <PanelStepRow key={st.callId || st.seq || idx} step={st} onSelect={onSelect} />
+            <PanelStepRow key={st.callId || st.seq || idx} step={st} hideBranchBadge={hideBranchBadge} onSelect={onSelect} />
           ))}
         </div>
       )}
@@ -2659,6 +2812,8 @@ export function FinGPTResearchPanel({
   const [stepLimit, setStepLimit] = useState(BATCH_SIZE);
   const [selectedActivityTurn, setSelectedActivityTurn] = useState<string>('all');
   const [activityOnlyFailed, setActivityOnlyFailed] = useState(false);
+  const [showRecoveredRetries, setShowRecoveredRetries] = useState(false);
+  const [expandedThinkingStreams, setExpandedThinkingStreams] = useState<Record<string, boolean>>({});
   const [selectedActivityDetail, setSelectedActivityDetail] = useState<{ step: ResearchStep; label: string } | null>(null);
   const [selectedSubagentRef, setSelectedSubagentRef] = useState<{ branchId: string; turnId?: string } | null>(null);
   const [expandedSubagentArtifacts, setExpandedSubagentArtifacts] = useState<Record<string, boolean>>({});
@@ -2713,6 +2868,8 @@ export function FinGPTResearchPanel({
     setSelectedSubagentRef(null);
     setExpandedSubagentArtifacts({});
     setActivityOnlyFailed(false);
+    setShowRecoveredRetries(false);
+    setExpandedThinkingStreams({});
     setActivityCopied(false);
     setCollapsedRounds({});
     setOpenFileTabs([]);
@@ -3859,8 +4016,11 @@ export function FinGPTResearchPanel({
                   (f) => f.name === item.title || f.path === item.title || f.path === item.url,
                 )
               : undefined;
-            const detailCols = selectedSourceRows && selectedSourceRows.length
-              ? pickSnapshotColumns(selectedSourceRows)
+            const displayedDetailRows = selectedSourceRows && selectedSourceRows.length
+              ? selectedSourceRows.slice(0, 50)
+              : [];
+            const detailCols = displayedDetailRows.length
+              ? pickSnapshotColumns(displayedDetailRows)
               : [];
 
             return (
@@ -4420,7 +4580,6 @@ export function FinGPTResearchPanel({
               </div>
             );
           })() : (() => {
-            const isFailedStep = (st: ResearchStep) => st.status === 'failed' || st.status === 'error';
             const scopedTurns = isMultiTurnActivity
               ? (selectedActivityTurn === 'all'
                 ? newestFirstTurns
@@ -4429,7 +4588,10 @@ export function FinGPTResearchPanel({
             const scopedRawSteps = isMultiTurnActivity
               ? scopedTurns.flatMap((t) => t.steps)
               : steps;
-            const totalFailedCount = scopedRawSteps.filter(isFailedStep).length;
+            const failureInfo = classifyActivityFailures(scopedRawSteps);
+            const terminalFailedCount = failureInfo.terminalCount;
+            const recoveredFailedCount = failureInfo.recoveredCount;
+            const effectiveOnlyFailed = activityOnlyFailed && terminalFailedCount > 0;
             const openStepDetail = (step: ResearchStep, label: string) => {
               setActivityCopied(false);
               setSelectedActivityDetail({ step, label });
@@ -4586,30 +4748,59 @@ export function FinGPTResearchPanel({
                 </div>
               );
             };
-            const renderStepStream = (rawSteps: ResearchStep[], opts?: { hideBranchBadge?: boolean }) => {
-              const filtered = activityOnlyFailed ? rawSteps.filter(isFailedStep) : rawSteps;
+            const renderStepStream = (rawSteps: ResearchStep[], opts?: { hideBranchBadge?: boolean; streamKey?: string }) => {
+              const streamKey = opts?.streamKey || 'default';
+              const filtered = effectiveOnlyFailed
+                ? rawSteps.filter((st) =>
+                    failureInfo.terminalFailed.has(st) ||
+                    (showRecoveredRetries && failureInfo.recoveredFailed.has(st)),
+                  )
+                : rawSteps.filter((st) => showRecoveredRetries || !failureInfo.recoveredFailed.has(st));
+
               if (filtered.length === 0) {
-                return activityOnlyFailed ? (
-                  <p className="fg-empty-inline">该轮无失败步骤</p>
-                ) : (
-                  <p className="fg-empty-inline">该轮暂无工具调用步骤</p>
-                );
+                if (effectiveOnlyFailed) {
+                  return <p className="fg-empty-inline">该轮无未解决失败步骤</p>;
+                }
+                if (rawSteps.length > 0 && rawSteps.every((st) => failureInfo.recoveredFailed.has(st))) {
+                  return <p className="fg-empty-inline">该轮仅有 {rawSteps.length} 次已恢复重试，点击上方可展开查看</p>;
+                }
+                return <p className="fg-empty-inline">该轮暂无工具调用步骤</p>;
               }
-              const normalized = opts?.hideBranchBadge
-                ? filtered.map((st) => ({ ...st, agentLabel: undefined, collabBranchId: undefined, harnessId: undefined }))
-                : filtered;
-              const grouped = groupActivityEntries(normalized);
+
+              const thinkingSteps = effectiveOnlyFailed
+                ? []
+                : filtered.filter((st) => (st.kind || '').toLowerCase() === 'thinking');
+              const actionSteps = effectiveOnlyFailed
+                ? filtered
+                : filtered.filter((st) => (st.kind || '').toLowerCase() !== 'thinking');
+
+              const hideBranchBadge = Boolean(opts?.hideBranchBadge);
+              const grouped = groupActivityEntries(actionSteps);
               const entries = grouped.length > 0
                 ? grouped
-                : normalized.map((st, idx) => ({ type: 'single' as const, key: String(st.callId || st.seq || idx), step: st }));
+                : actionSteps.map((st, idx) => ({ type: 'single' as const, key: String(st.callId || st.seq || idx), step: st }));
               const visible = entries.slice(0, stepLimit);
+              const thinkingExpanded = Boolean(expandedThinkingStreams[streamKey]);
+
               return (
                 <div className="fg-panel-steps">
                   {visible.map((entry) =>
                     entry.type === 'group' ? (
-                      <PanelStepGroupRow key={entry.key} label={entry.label} steps={entry.steps} onSelect={openStepDetail} />
+                      <PanelStepGroupRow
+                        key={entry.key}
+                        label={entry.label}
+                        steps={entry.steps}
+                        hideBranchBadge={hideBranchBadge}
+                        onSelect={openStepDetail}
+                      />
                     ) : (
-                      <PanelStepRow key={entry.key} step={entry.step} onSelect={openStepDetail} />
+                      <PanelStepRow
+                        key={entry.key}
+                        step={entry.step}
+                        recoveredRetry={failureInfo.recoveredFailed.has(entry.step)}
+                        hideBranchBadge={hideBranchBadge}
+                        onSelect={openStepDetail}
+                      />
                     ),
                   )}
                   {entries.length > stepLimit && (
@@ -4622,6 +4813,47 @@ export function FinGPTResearchPanel({
                     >
                       展开剩余 {entries.length - stepLimit} 项步骤
                     </Button>
+                  )}
+                  {thinkingSteps.length > 0 && (
+                    <div
+                      className="fg-activity-thinking-collapse"
+                      data-thinking-collapse="true"
+                      data-expanded={thinkingExpanded ? 'true' : undefined}
+                    >
+                      <button
+                        type="button"
+                        className="fg-activity-thinking-toggle"
+                        data-thinking-toggle="true"
+                        data-thinking-count={thinkingSteps.length}
+                        aria-expanded={thinkingExpanded}
+                        onClick={() =>
+                          setExpandedThinkingStreams((prev) => ({
+                            ...prev,
+                            [streamKey]: !prev[streamKey],
+                          }))
+                        }
+                      >
+                        <ShellIcon name={thinkingExpanded ? 'chevronDown' : 'chevronRight'} />
+                        <span>
+                          {thinkingExpanded
+                            ? `收起 ${thinkingSteps.length} 条思考记录`
+                            : `展开 ${thinkingSteps.length} 条思考记录`}
+                        </span>
+                      </button>
+                      {thinkingExpanded && (
+                        <div className="fg-activity-thinking-list" data-thinking-list="true">
+                          {thinkingSteps.map((st, idx) => (
+                            <PanelStepRow
+                              key={st.callId || st.seq || `th-${idx}`}
+                              step={st}
+                              recoveredRetry={failureInfo.recoveredFailed.has(st)}
+                              hideBranchBadge={hideBranchBadge}
+                              onSelect={openStepDetail}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
               );
@@ -4640,17 +4872,34 @@ export function FinGPTResearchPanel({
               };
             };
 
-            const activityToolsBar = totalFailedCount > 0 ? (
+            const activityToolsBar = (terminalFailedCount > 0 || recoveredFailedCount > 0) ? (
               <div className="fg-activity-subhead-actions">
-                <button
-                  type="button"
-                  className="fg-sources-gap-trigger fg-activity-fail-filter"
-                  aria-pressed={activityOnlyFailed}
-                  onClick={() => setActivityOnlyFailed((v) => !v)}
-                >
-                  <ShellIcon name="warning" />
-                  <span className="is-num">{activityOnlyFailed ? '查看全部' : `${totalFailedCount} 项失败`}</span>
-                </button>
+                {recoveredFailedCount > 0 && (
+                  <button
+                    type="button"
+                    className="fg-activity-retry-toggle"
+                    data-activity-retry-toggle="true"
+                    data-recovered-failure-count={recoveredFailedCount}
+                    aria-pressed={showRecoveredRetries}
+                    onClick={() => setShowRecoveredRetries((v) => !v)}
+                  >
+                    <span className="is-num">
+                      {showRecoveredRetries ? '隐藏重试' : `显示 ${recoveredFailedCount} 次重试`}
+                    </span>
+                  </button>
+                )}
+                {terminalFailedCount > 0 && (
+                  <button
+                    type="button"
+                    className="fg-sources-gap-trigger fg-activity-fail-filter"
+                    data-activity-terminal-failures={terminalFailedCount}
+                    aria-pressed={effectiveOnlyFailed}
+                    onClick={() => setActivityOnlyFailed((v) => !v)}
+                  >
+                    <ShellIcon name="warning" />
+                    <span className="is-num">{effectiveOnlyFailed ? '查看全部' : `${terminalFailedCount} 项失败`}</span>
+                  </button>
+                )}
               </div>
             ) : null;
 
@@ -4788,7 +5037,7 @@ export function FinGPTResearchPanel({
 
                   <div className="fg-subagent-trace-stream">
                     {branchSteps.length > 0 ? (
-                      renderStepStream(branchSteps, { hideBranchBadge: true })
+                      renderStepStream(branchSteps, { hideBranchBadge: true, streamKey: `sub:${branch.collabBranchId}` })
                     ) : (
                       <p className="fg-empty-inline">
                         {isRunning ? '子智能体正在执行取证与验算…' : '暂无逐条工具执行记录'}
@@ -4848,7 +5097,7 @@ export function FinGPTResearchPanel({
                           : newestFirstTurns
                               .filter((t) => String(t.turnId || t.id) === next)
                               .flatMap((t) => t.steps);
-                        if (!nextSteps.some(isFailedStep)) {
+                        if (classifyActivityFailures(nextSteps).terminalCount === 0) {
                           setActivityOnlyFailed(false);
                         }
                         if (next !== 'all') {
@@ -4932,14 +5181,14 @@ export function FinGPTResearchPanel({
 
                             {!collapsed && (
                               <div className="fg-activity-round-body">
-                                {!activityOnlyFailed &&
+                                {!effectiveOnlyFailed &&
                                   renderSubagentListSection(
                                     collabMeta?.branches,
                                     turn.steps,
                                     key,
                                     collabMeta,
                                   )}
-                                {turn.plan.length > 0 && !activityOnlyFailed && (
+                                {turn.plan.length > 0 && !effectiveOnlyFailed && (
                                   <div className="fg-panel-block fg-activity-plan-block">
                                     <div className="fg-activity-section-label">
                                       <span>执行计划</span>
@@ -4973,19 +5222,19 @@ export function FinGPTResearchPanel({
                                 {(() => {
                                   const hasBranches = Boolean(meta?.collaborationMeta?.branches?.length);
                                   const displaySteps =
-                                    hasBranches && !activityOnlyFailed
+                                    hasBranches && !effectiveOnlyFailed
                                       ? turn.steps.filter((st) => !st.collabBranchId)
                                       : turn.steps;
                                   if (displaySteps.length > 0) {
                                     return (
                                       <>
-                                        {hasBranches && !activityOnlyFailed && (
+                                        {hasBranches && !effectiveOnlyFailed && (
                                           <div className="fg-activity-section-label">
                                             <span>主智能体轨迹</span>
                                             <span className="is-num">{displaySteps.length}</span>
                                           </div>
                                         )}
-                                        {renderStepStream(displaySteps)}
+                                        {renderStepStream(displaySteps, { streamKey: `turn:${key}` })}
                                       </>
                                     );
                                   }
@@ -5009,7 +5258,7 @@ export function FinGPTResearchPanel({
             const singleHeadline = [singleEngine, singleMeta.summary].filter(Boolean).join(' · ');
             return (
               <>
-                {(singleHeadline || totalFailedCount > 0) && (
+                {(singleHeadline || terminalFailedCount > 0 || recoveredFailedCount > 0) && (
                   <div className="fg-activity-subhead fg-activity-summary">
                     <span className="fg-activity-subhead-title is-num" title={singleMeta.tokenTitle}>
                       {singleHeadline || `${steps.length} 项执行步骤`}
@@ -5018,7 +5267,7 @@ export function FinGPTResearchPanel({
                   </div>
                 )}
 
-                {!activityOnlyFailed &&
+                {!effectiveOnlyFailed &&
                   renderSubagentListSection(
                     turnMeta?.collaborationMeta?.branches,
                     steps,
@@ -5026,7 +5275,7 @@ export function FinGPTResearchPanel({
                     turnMeta?.collaborationMeta,
                   )}
 
-                {plan.length > 0 && !activityOnlyFailed && (
+                {plan.length > 0 && !effectiveOnlyFailed && (
                   <div className="fg-panel-block fg-activity-plan-block">
                     <div className="fg-activity-section-label">
                       <span>执行计划</span>
@@ -5060,13 +5309,13 @@ export function FinGPTResearchPanel({
                 {(() => {
                   const hasBranches = Boolean(turnMeta?.collaborationMeta?.branches?.length);
                   const displaySteps =
-                    hasBranches && !activityOnlyFailed
+                    hasBranches && !effectiveOnlyFailed
                       ? steps.filter((st) => !st.collabBranchId)
                       : steps;
                   if (displaySteps.length > 0) {
                     return (
                       <>
-                        {hasBranches && !activityOnlyFailed && (
+                        {hasBranches && !effectiveOnlyFailed && (
                           <div className="fg-activity-section-label">
                             <span>主智能体轨迹</span>
                             <span className="is-num">{displaySteps.length}</span>

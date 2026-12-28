@@ -129,6 +129,34 @@ function timeBucket(seconds: number): 'today' | 'week' | 'older' {
   return 'older';
 }
 
+const SYSTEM_SEEDED_TITLE_RE = /^(?:研究台(?:交接)?(?:\s*[·•:\-]\s*\S+.*)?|workbench\s*[·•:\-]\s*\S+.*)$/i;
+const PLACEHOLDER_STUDY_TITLE_RE = /^(?:新研究|新研究会话|未命名研究|外置研究|快速查询|新建研究)$/;
+
+export function isLightweightQuickSession(item: ResearchStudyItem): boolean {
+  if (!item || item.running || item.pinned || item.archived || item.folderId) {
+    return false;
+  }
+  const title = (item.title || '').trim();
+  const mode = (item.mode || '').trim().toLowerCase();
+  const status = (item.status || '').trim().toLowerCase();
+  const isDeepMode = Boolean(item.deepResearch) || mode === 'deep' || mode === 'agent';
+  const turnCount = typeof item.turnCount === 'number' && Number.isFinite(item.turnCount) ? item.turnCount : null;
+
+  if (turnCount !== null && turnCount >= 2) {
+    return false;
+  }
+  if (SYSTEM_SEEDED_TITLE_RE.test(title)) {
+    return !(isDeepMode && turnCount !== null && turnCount >= 1);
+  }
+  if (turnCount === 0 || (status === 'idle' && (turnCount === null || turnCount === 0))) {
+    return true;
+  }
+  if ((!title || PLACEHOLDER_STUDY_TITLE_RE.test(title)) && !isDeepMode) {
+    return true;
+  }
+  return false;
+}
+
 function conciseModelLabel(item: ResearchStudyItem): string {
   const raw = (item.model || '').trim();
   if (!raw) return cleanHarnessDisplayName(item.harnessName || '');
@@ -184,6 +212,7 @@ export function FinGPTHistorySidebar({
   const [searchResults, setSearchResults] = useState<ResearchStudyItem[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [historyLimit, setHistoryLimit] = useState(HISTORY_BATCH_SIZE);
+  const [quickExpanded, setQuickExpanded] = useState(false);
   const [unreadDoneIds, setUnreadDoneIds] = useState<string[]>(() => loadUnreadDoneIds());
   const [bgCompletedBanner, setBgCompletedBanner] = useState<ResearchStudyItem | null>(null);
   const prevRunningIdsRef = useRef<Set<string>>(new Set());
@@ -387,11 +416,24 @@ export function FinGPTHistorySidebar({
     const pinnedItems = rest.filter((x) => x.pinned);
     const pinnedIds = new Set(pinnedItems.map((x) => x.id));
     const regular = rest.filter((x) => !pinnedIds.has(x.id));
-    const today = regular.filter((x) => timeBucket(x.time) === 'today');
-    const week = regular.filter((x) => timeBucket(x.time) === 'week');
-    const older = regular.filter((x) => timeBucket(x.time) === 'older');
-    return { runningItems, pinnedItems, today, week, older };
+    const quickStubs: ResearchStudyItem[] = [];
+    const mainRegular: ResearchStudyItem[] = [];
+    for (const item of regular) {
+      if (isLightweightQuickSession(item)) quickStubs.push(item);
+      else mainRegular.push(item);
+    }
+    const today = mainRegular.filter((x) => timeBucket(x.time) === 'today');
+    const week = mainRegular.filter((x) => timeBucket(x.time) === 'week');
+    const older = mainRegular.filter((x) => timeBucket(x.time) === 'older');
+    const mainTotal = runningItems.length + pinnedItems.length + mainRegular.length;
+    return { runningItems, pinnedItems, today, week, older, quickStubs, mainTotal };
   }, [effectiveItems, isFlatMode]);
+
+  useEffect(() => {
+    if (currentSessionId && grouped?.quickStubs.some((item) => item.id === currentSessionId)) {
+      setQuickExpanded(true);
+    }
+  }, [currentSessionId, grouped]);
 
   async function handleCreateFolder(e: React.FormEvent) {
     e.preventDefault();
@@ -832,7 +874,7 @@ export function FinGPTHistorySidebar({
           const todaySlice = take(grouped.today);
           const weekSlice = take(grouped.week);
           const olderSlice = take(grouped.older);
-          const remaining = Math.max(0, effectiveItems.length - historyLimit);
+          const remaining = Math.max(0, grouped.mainTotal - historyLimit);
           return (
           <>
             {runningSlice.length > 0 && (
@@ -883,6 +925,26 @@ export function FinGPTHistorySidebar({
               >
                 展开剩余 {remaining} 条研究
               </Button>
+            )}
+            {grouped.quickStubs.length > 0 && (
+              <section className="fg-history-group fg-history-quick-group" data-group="quick-stubs">
+                <button
+                  type="button"
+                  className="fg-history-quick-toggle"
+                  data-quick-sessions-toggle="true"
+                  data-quick-count={grouped.quickStubs.length}
+                  aria-expanded={quickExpanded}
+                  onClick={() => setQuickExpanded((v) => !v)}
+                >
+                  <ShellIcon name={quickExpanded ? 'chevronDown' : 'chevronRight'} />
+                  <span>快速查询 · {grouped.quickStubs.length} 条</span>
+                </button>
+                {quickExpanded && (
+                  <div className="fg-history-quick-list" data-quick-sessions-list="true">
+                    {grouped.quickStubs.map(renderStudyRow)}
+                  </div>
+                )}
+              </section>
             )}
           </>
           );

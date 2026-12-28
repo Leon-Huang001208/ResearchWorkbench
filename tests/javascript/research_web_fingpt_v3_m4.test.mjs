@@ -44,12 +44,15 @@ function createDomEnv() {
         if (!classes.includes(m[1])) return false;
         rem = rem.slice(m[0].length);
       } else if (rem[0] === '[') {
-        const m = rem.match(/^\[([a-zA-Z0-9_-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\]/);
+        const m = rem.match(/^\[([a-zA-Z0-9_-]+)(?:(\^=|\*=|=)(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\]/);
         if (!m) return false;
         const attrVal = el.getAttribute(m[1]);
         if (attrVal === null) return false;
-        const expected = m[2] ?? m[3] ?? m[4];
-        if (expected !== undefined && attrVal !== expected) return false;
+        const op = m[2];
+        const expected = m[3] ?? m[4] ?? m[5];
+        if (op === '^=' && !attrVal.startsWith(expected ?? '')) return false;
+        if (op === '*=' && !attrVal.includes(expected ?? '')) return false;
+        if (op === '=' && attrVal !== expected) return false;
         rem = rem.slice(m[0].length);
       } else {
         break;
@@ -3288,6 +3291,401 @@ test('Deep Research acts as upgraded Plan mode: /deep & /plan are mutually exclu
     assert.ok(timeTexts.includes('11 个月'), '362-day session renders 11 个月 instead of 0 年');
     assert.ok(timeTexts.includes('1 年'), '365-day session renders 1 年');
     assert.equal(timeTexts.includes('0 年'), false, 'Relative time must never output 0 年');
+  } finally {
+    try { wb?.dispose?.(); } catch { /* ignore */ }
+    env.restore();
+  }
+});
+
+test('FinGPT UI polish: activity retry/thinking noise reduction, snapshot blank-column & -0.00% cleanup, inline-code tickers & lightweight history grouping', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built');
+    return;
+  }
+  const env = createDomEnv();
+  let wb = null;
+  try {
+    const shell = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?ui_polish_noise=${Date.now()}`);
+
+    // 1. Pure helper contracts: classifyActivityFailures
+    const stepsMixed = [
+      { seq: 1, callId: 'c1', turnId: 't1', name: 'tool_search', title: 'tool_search', status: 'failed', reason: 'probe miss' },
+      { seq: 2, callId: 'c2', turnId: 't1', name: 'exec', title: 'python calc.py', status: 'failed', reason: 'SyntaxError' },
+      { seq: 3, callId: 'c3', turnId: 't1', name: 'exec', title: 'python calc.py', status: 'completed' },
+      { seq: 4, callId: 'c4', turnId: 't1', name: 'get_stock_quote', title: 'get_stock_quote · 300750.SZ', status: 'failed', reason: 'timeout' },
+      { seq: 5, callId: 'c5', turnId: 't1', name: 'get_stock_quote', title: 'get_stock_quote · 300750.SZ', status: 'completed' },
+      { seq: 6, callId: 'c6', turnId: 't1', name: 'get_stock_consensus', title: 'get_stock_consensus · 300750.SZ', status: 'failed', reason: '403 forbidden' },
+    ];
+    const classified = shell.classifyActivityFailures(stepsMixed);
+    assert.equal(classified.terminalCount, 1, 'Only unresolved terminal failure counts as terminal failure');
+    assert.equal(classified.recoveredCount, 3, 'Probe noise + retried exec/quote count as recovered failures');
+    assert.equal(classified.terminalFailed.has(stepsMixed[5]), true);
+    assert.equal(classified.recoveredFailed.has(stepsMixed[0]), true);
+    assert.equal(classified.recoveredFailed.has(stepsMixed[1]), true);
+    assert.equal(classified.recoveredFailed.has(stepsMixed[3]), true);
+
+    // 2. Pure helper contracts: pickSnapshotColumns hides empty columns & formatSnapshotCell normalizes -0.00%
+    const akRows = [
+      { code: '300750.SZ', name: '', close: 268.5, pct_chg: -0.004, blank_col: null, dash_col: '--' },
+      { code: '002594.SZ', name: null, close: 312.0, pct_chg: 1.85, blank_col: '  ', dash_col: '—' },
+    ];
+    const pickedCols = shell.pickSnapshotColumns(akRows);
+    assert.equal(pickedCols.includes('name'), false, 'Completely blank name column must be hidden');
+    assert.equal(pickedCols.includes('blank_col'), false, 'Completely null/whitespace column must be hidden');
+    assert.equal(pickedCols.includes('dash_col'), false, 'Completely dash-only column must be hidden');
+    assert.ok(pickedCols.includes('code') && pickedCols.includes('close') && pickedCols.includes('pct_chg'));
+
+    const negZeroTiny = shell.formatSnapshotCell('pct_chg', -0.004);
+    assert.equal(negZeroTiny.text, '0.00%', 'Negative tiny pct (-0.004) normalizes to neutral 0.00%');
+    assert.equal(negZeroTiny.tone, undefined, 'Normalized 0.00% must NOT carry down tone');
+    const negZeroExact = shell.formatSnapshotCell('change_pct', -0);
+    assert.equal(negZeroExact.text, '0.00%');
+    assert.equal(negZeroExact.tone, undefined);
+    const negZeroStr = shell.formatSnapshotCell('pct_chg', '-0.00%');
+    assert.equal(negZeroStr.text, '0.00%');
+    assert.equal(negZeroStr.tone, undefined);
+    const negZeroRatio = shell.formatSnapshotCell('ret_1m', -0.00003);
+    assert.equal(negZeroRatio.text, '0.00%');
+    assert.equal(negZeroRatio.tone, undefined);
+    const realDown = shell.formatSnapshotCell('pct_chg', -0.05);
+    assert.equal(realDown.text, '-0.05%');
+    assert.equal(realDown.tone, 'down');
+
+    // 3. Pure helper contracts: bundled linkifyTickersInMarkdown converts standalone inline-code tickers only
+    const linked = shell.linkifyTickersInMarkdown(
+      '重点跟踪 `300750.SZ`、`002594.SZ`、`TSLA.US`、`00700.HK`，忽略 `get_quote("300750.SZ")`、`API` 与 [S1]。',
+    );
+    assert.match(linked, /\[300750\.SZ\]\(#\/assets\?asset=300750\.SZ&view=overview\)/);
+    assert.match(linked, /\[002594\.SZ\]\(#\/assets\?asset=002594\.SZ&view=overview\)/);
+    assert.match(linked, /\[TSLA\.US\]\(#\/assets\?asset=TSLA\.US&view=overview\)/);
+    assert.match(linked, /\[00700\.HK\]\(#\/assets\?asset=00700\.HK&view=overview\)/);
+    assert.match(linked, /`get_quote\("300750\.SZ"\)`/);
+    assert.match(linked, /`API`/);
+    assert.doesNotMatch(linked, /\[S1\]\(#\/assets/);
+
+    // 4. Pure helper contracts: isLightweightQuickSession
+    assert.equal(
+      shell.isLightweightQuickSession({ id: 'q1', title: '研究台 · market', href: '#', running: false, mode: 'quick', status: 'completed', time: 1 }),
+      true,
+    );
+    assert.equal(
+      shell.isLightweightQuickSession({ id: 'q2', title: '临时问答', href: '#', running: false, mode: 'quick', status: 'idle', turnCount: 0, time: 1 }),
+      true,
+    );
+    assert.equal(
+      shell.isLightweightQuickSession({ id: 'q3', title: '新研究', href: '#', running: false, mode: 'quick', status: 'completed', turnCount: 1, time: 1 }),
+      true,
+    );
+    assert.equal(
+      shell.isLightweightQuickSession({ id: 'r1', title: '宁德时代三季报深度研究', href: '#', running: false, mode: 'deep', deepResearch: true, status: 'completed', turnCount: 1, time: 1 }),
+      false,
+    );
+    assert.equal(
+      shell.isLightweightQuickSession({ id: 'r2', title: '研究台 · market', href: '#', running: false, mode: 'quick', status: 'completed', turnCount: 3, time: 1 }),
+      false,
+      'Multi-turn conversation must remain in main history list even if seeded from workbench',
+    );
+    assert.equal(
+      shell.isLightweightQuickSession({ id: 'r3', title: '研究台 · market', href: '#', running: false, mode: 'quick', status: 'completed', pinned: true, time: 1 }),
+      false,
+      'Pinned session must remain in pinned section',
+    );
+
+    // 5. Mounted UI verification: Activity tab (recovered retries + collapsed thinking), Source detail table, and History sidebar quick-stubs collapse
+    const nowSec = Math.floor(Date.now() / 1000);
+    const detail = {
+      id: 's-ui-polish-1',
+      title: '宁德时代深度复盘',
+      session_family: 'external_harness',
+      harness_id: 'builtin-codex',
+      harness_name: 'Codex',
+      model: 'gpt-5.4',
+      mode: 'deep',
+      deep_research: true,
+      status: 'completed',
+      fingpt_terminal: true,
+      sources: [
+        {
+          id: 'S1',
+          title: 'get_stock_quote（300750.SZ）',
+          provider: 'akshare',
+          sourceKind: 'datahub',
+          datasetId: 'ds-ak-blank-name',
+          excerpt: '返回 2 条 DataHub 记录 · 字段: code, name, close, pct_chg',
+        },
+      ],
+      turns: [
+        {
+          id: 't-polish-1',
+          turn_id: 't-polish-1',
+          round_number: 1,
+          question: '分析 `300750.SZ` 估值',
+          mode: 'deep',
+          status: 'completed',
+          answer: '核心标的 `300750.SZ` 与 `TSLA.US` 对比见 [S1]。',
+          sources: [],
+        },
+      ],
+      messages: [
+        { id: 'u-p1', role: 'user', text: '分析 `300750.SZ` 估值', turn_id: 't-polish-1' },
+        { id: 'a-p1', role: 'assistant', text: '核心标的 `300750.SZ` 与 `TSLA.US` 对比见 [S1]。', turn_id: 't-polish-1' },
+      ],
+      plan: [],
+      steps: [
+        { id: 'th-1', turn_id: 't-polish-1', kind: 'thinking', title: 'Let me inspect the revenue breakdown first...', detail: 'Detailed English chain of thought 1', status: 'completed' },
+        { id: 'th-2', turn_id: 't-polish-1', kind: 'thinking', title: 'Now cross-checking gross margin trend...', detail: 'Detailed English chain of thought 2', status: 'completed' },
+        { id: 'r-1', turn_id: 't-polish-1', kind: 'command', tool_name: 'exec', title: 'python fetch.py', status: 'failed', reason: 'retry timeout' },
+        { id: 'r-2', turn_id: 't-polish-1', kind: 'command', tool_name: 'exec', title: 'python fetch.py', status: 'failed', reason: 'retry timeout' },
+        { id: 'r-3', turn_id: 't-polish-1', kind: 'command', tool_name: 'exec', title: 'python fetch.py', status: 'completed' },
+        { id: 'd-1', turn_id: 't-polish-1', kind: 'tool_call', tool_name: 'get_stock_quote', title: 'get_stock_quote · 300750.SZ', status: 'completed' },
+      ],
+    };
+
+    const catalog = {
+      harnesses: {
+        allowed: true,
+        access_allowed: true,
+        items: [
+          {
+            id: 'builtin-codex',
+            name: 'Codex',
+            available: true,
+            status: 'ready',
+            model_entries: [{ id: 'gpt-5.4', label: 'GPT-5.4', enabled: true }],
+          },
+        ],
+        preference: { effective_harness_id: 'builtin-codex', effective_model: 'gpt-5.4' },
+      },
+      harnessSessions: [
+        { id: 's-ui-polish-1', title: '宁德时代深度复盘', harness_id: 'builtin-codex', harness_name: 'Codex', model: 'gpt-5.4', mode: 'deep', deep_research: true, status: 'completed', turn_count: 2, updated_at: nowSec - 60 },
+        { id: 's-stub-market', title: '研究台 · market', harness_id: 'builtin-codex', harness_name: 'Codex', model: 'gpt-5.4', mode: 'quick', deep_research: false, status: 'completed', turn_count: 1, updated_at: nowSec - 120 },
+        { id: 's-stub-empty', title: '新研究会话', harness_id: 'builtin-codex', harness_name: 'Codex', model: 'gpt-5.4', mode: 'quick', deep_research: false, status: 'idle', turn_count: 0, updated_at: nowSec - 180 },
+      ],
+      sessions: [],
+      tools: [],
+      capabilities: [],
+      modelProfiles: [],
+      models: [],
+      runtime: { connected: true, credential_configured: true },
+    };
+
+    const route = { page: 'fingpt', terminal: true, sessionId: 's-ui-polish-1', sessionFamily: 'external_harness' };
+    const state = {
+      route,
+      detail,
+      draft: '',
+      busy: false,
+      running: false,
+      researchMode: 'deep',
+      researchAsOf: '',
+      selectedHarnessId: 'builtin-codex',
+      selectedHarnessModel: 'gpt-5.4',
+      selectedReasoningEffort: '',
+      toolIds: [],
+      methodIds: [],
+    };
+    const term = terminalModel({
+      api: {},
+      controller: { state, setDraft() {}, cancel: async () => {}, setModel() {} },
+      catalog,
+      safeLog() {},
+      answerFeedback: new Map(),
+      openReferences: () => {},
+    });
+    term.skills = async () => [];
+    term.methods = async () => [];
+    term.queryRows = async () => akRows;
+    term.m2 = {
+      previewFile: async () => ({ path: '', name: '', kind: 'text', mimeType: 'text/plain', previewUrl: '', downloadUrl: '', text: '' }),
+      listFiles: async () => [],
+      uploadFiles: async () => ({ uploaded: [], inputFiles: [] }),
+      toggleInputInclusion: async () => ({ item: null, inputFiles: [] }),
+      deleteInputFile: async () => ({ removed: '', inputFiles: [] }),
+      searchKnowledge: async () => [],
+      searchReports: async () => [],
+      addReference: async () => ({ item: null, inputFiles: [] }),
+      getNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      saveNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      excerptToNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      notesExportUrl: () => '',
+      listFolders: async () => [],
+      createFolder: async () => ({ item: null, items: [] }),
+      renameFolder: async () => ({ item: null, items: [] }),
+      deleteFolder: async () => ({ deleted: '', unboundSessionIds: [], items: [] }),
+      updateOrganization: async () => ({ sessionId: '', title: '', organization: { pinned: false, archived: false, folderId: null } }),
+      searchSessions: async () => ({ total: 0, items: [] }),
+    };
+
+    wb = shell.createWorkbench(env.root);
+    const ws = fingptWorkspaceModel({
+      route,
+      state,
+      detail,
+      catalog,
+      terminal: term,
+      session: null,
+      isStandalone: true,
+    });
+    wb.paint({
+      className: 'app-shell context-open',
+      rail: primaryRailModel({ route }),
+      topbar: topbarModel({ route, contextOpen: true }),
+      page: '',
+      context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+      fingpt: ws,
+    });
+    await flush(80);
+
+    // Verify 4: History sidebar collapses lightweight/system-seeded sessions behind quiet toggle
+    const quickToggle = env.root.querySelector('[data-quick-sessions-toggle="true"]');
+    assert.ok(quickToggle, 'Quiet 快速查询 toggle renders at bottom of history sidebar');
+    assert.match(quickToggle.textContent || '', /快速查询 · 2 条/);
+    assert.equal(quickToggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(env.root.querySelector('[data-quick-sessions-list="true"]'), null, 'Quick stubs are collapsed by default');
+    const mainHistoryText = env.root.querySelector('.fg-history-list')?.textContent || '';
+    assert.match(mainHistoryText, /宁德时代深度复盘/, 'Real deep research study stays in main history list');
+    assert.doesNotMatch(mainHistoryText, /研究台 · market/, 'System-seeded stub stays hidden until toggle is expanded');
+    quickToggle.click();
+    await flush(40);
+    assert.equal(quickToggle.getAttribute('aria-expanded'), 'true');
+    const quickList = env.root.querySelector('[data-quick-sessions-list="true"]');
+    assert.ok(quickList, 'Clicking toggle expands quick stubs list');
+    assert.match(quickList.textContent || '', /研究台 · market/);
+    assert.match(quickList.textContent || '', /新研究会话/);
+
+    // Verify 3: Inline-code tickers in assistant markdown rendered as asset links
+    const assetLinks = Array.from(env.root.querySelectorAll('.fg-body a'))
+      .filter((el) => String(el.getAttribute('href') || '').startsWith('#/assets?asset='))
+      .map((el) => el.textContent);
+    assert.ok(assetLinks.includes('300750.SZ'), 'Inline-code `300750.SZ` renders as clickable asset link');
+    assert.ok(assetLinks.includes('TSLA.US'), 'Inline-code `TSLA.US` renders as clickable asset link');
+
+    // Verify 2: Right-panel source detail table hides blank `名称` column & normalizes -0.00%
+    const srcOpenBtn = env.root.querySelector('[data-source-open="1"]');
+    assert.ok(srcOpenBtn, 'Source S1 row renders');
+    srcOpenBtn.click();
+    await flush(80);
+    const detailTable = env.root.querySelector('[data-source-detail-view="true"] table.fg-mini-table');
+    assert.ok(detailTable, 'Source detail table renders');
+    const headerTexts = Array.from(detailTable.querySelectorAll('thead th'), (th) => (th.textContent || '').trim());
+    assert.equal(headerTexts.includes('名称'), false, 'Completely blank 名称 column is hidden in source detail table');
+    assert.ok(headerTexts.includes('代码') && headerTexts.includes('收盘') && headerTexts.includes('涨跌幅'));
+    const zeroCell = Array.from(detailTable.querySelectorAll('tbody td')).find((td) => (td.textContent || '').trim() === '0.00%');
+    assert.ok(zeroCell, '-0.004 pct_chg renders as neutral 0.00%');
+    assert.equal(zeroCell.getAttribute('data-tone'), null, '0.00% cell carries no green down-tone');
+    assert.doesNotMatch(detailTable.textContent || '', /-0\.00%/, 'No -0.00% text appears in snapshot table');
+
+    // Verify 2b: CitationHoverCard mini-table also hides blank `名称` column & normalizes -0.00%
+    const citeLink = Array.from(env.root.querySelectorAll('.fg-body a')).find((a) => a.getAttribute('href') === '#fg-source-1');
+    assert.ok(citeLink, 'Citation [1] link renders in assistant body');
+    citeLink.dispatchEvent(new env.DomEvent('mouseover', { bubbles: true }));
+    await flush(220);
+    const hoverCard = globalThis.document.body.querySelector('[data-citation-hover-card="S1"]');
+    assert.ok(hoverCard, 'CitationHoverCard opens on citation hover');
+    const snapBtn = hoverCard.querySelector('[data-citation-snapshot-btn="true"]');
+    assert.ok(snapBtn, 'CitationHoverCard snapshot button renders');
+    snapBtn.click();
+    await flush(60);
+    const hoverTable = hoverCard.querySelector('table.fg-citation-hover-table');
+    assert.ok(hoverTable, 'CitationHoverCard renders formatted snapshot mini-table');
+    const hoverHeaders = Array.from(hoverTable.querySelectorAll('thead th'), (th) => (th.textContent || '').trim());
+    assert.equal(hoverHeaders.includes('名称'), false, 'Completely blank 名称 column is hidden in CitationHoverCard mini-table');
+    assert.ok(hoverHeaders.includes('代码') && hoverHeaders.includes('收盘') && hoverHeaders.includes('涨跌幅'));
+    const hoverZeroCell = Array.from(hoverTable.querySelectorAll('tbody td')).find((td) => (td.textContent || '').trim() === '0.00%');
+    assert.ok(hoverZeroCell, 'CitationHoverCard normalizes -0.004 to neutral 0.00%');
+    assert.equal(hoverZeroCell.getAttribute('data-tone'), null, 'CitationHoverCard 0.00% cell has no down-tone');
+    assert.doesNotMatch(hoverTable.textContent || '', /-0\.00%/, 'No -0.00% text appears in CitationHoverCard mini-table');
+
+    // Verify 1: Activity tab suppresses false terminal failure badge & collapses thinking traces by default
+    const actTab = env.root.querySelector('[data-panel-tab="activity"]');
+    assert.ok(actTab, 'Activity tab button renders');
+    actTab.click();
+    await flush(60);
+    const actPanel = env.root.querySelector('[data-panel-view="activity"]');
+    assert.ok(actPanel, 'Activity panel renders');
+    assert.equal(actPanel.querySelector('[data-activity-terminal-failures]'), null, 'No red terminal failure badge when all failures were recovered retries');
+    const retryToggle = actPanel.querySelector('[data-activity-retry-toggle="true"]');
+    assert.ok(retryToggle, 'Quiet retry toggle renders for recovered retries');
+    assert.match(retryToggle.textContent || '', /显示 2 次重试/);
+    assert.equal(actPanel.querySelectorAll('[data-retry-failure="true"]').length, 0, 'Recovered retry rows hidden by default');
+    retryToggle.click();
+    await flush(40);
+    assert.equal(actPanel.querySelectorAll('[data-retry-failure="true"]').length, 2, 'Clicking retry toggle reveals recovered retries');
+    assert.match(actPanel.textContent || '', /已重试/);
+
+    const thinkingToggle = actPanel.querySelector('[data-thinking-toggle="true"]');
+    assert.ok(thinkingToggle, 'Quiet thinking collapse toggle renders');
+    assert.match(thinkingToggle.textContent || '', /展开 2 条思考记录/);
+    assert.equal(thinkingToggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(actPanel.querySelector('[data-thinking-list="true"]'), null, 'Raw thinking traces are collapsed by default');
+    thinkingToggle.click();
+    await flush(40);
+    assert.equal(thinkingToggle.getAttribute('aria-expanded'), 'true');
+    const thinkingList = actPanel.querySelector('[data-thinking-list="true"]');
+    assert.ok(thinkingList, 'Clicking thinking toggle expands thinking traces');
+    assert.match(thinkingList.textContent || '', /Let me inspect the revenue breakdown/);
+
+    // Verify 1b: Dynamic mid-stream recovery never traps user in failure-only filter when terminalFailedCount drops to 0
+    const detailWithTerminal = {
+      ...detail,
+      steps: [
+        ...detail.steps,
+        { id: 'c-fail', turn_id: 't-polish-1', kind: 'tool_call', tool_name: 'get_stock_consensus', title: 'get_stock_consensus · 300750.SZ', status: 'failed', reason: 'upstream error' },
+      ],
+    };
+    const repaintWithDetail = (nextDetail) => {
+      const nextState = { ...state, detail: nextDetail };
+      const nextTerm = terminalModel({
+        api: {},
+        controller: { state: nextState, setDraft() {}, cancel: async () => {}, setModel() {} },
+        catalog,
+        safeLog() {},
+        answerFeedback: new Map(),
+        openReferences: () => {},
+      });
+      nextTerm.skills = async () => [];
+      nextTerm.methods = async () => [];
+      nextTerm.queryRows = async () => akRows;
+      nextTerm.m2 = term.m2;
+      wb.paint({
+        className: 'app-shell context-open',
+        rail: primaryRailModel({ route }),
+        topbar: topbarModel({ route, contextOpen: true }),
+        page: '',
+        context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+        fingpt: fingptWorkspaceModel({
+          route,
+          state: nextState,
+          detail: nextDetail,
+          catalog,
+          terminal: nextTerm,
+          session: null,
+          isStandalone: true,
+        }),
+      });
+    };
+    repaintWithDetail(detailWithTerminal);
+    await flush(60);
+    const termFailBtn = actPanel.querySelector('[data-activity-terminal-failures="1"]');
+    assert.ok(termFailBtn, 'Terminal failure filter renders when unresolved failure exists');
+    termFailBtn.click();
+    await flush(40);
+    assert.equal(termFailBtn.getAttribute('aria-pressed'), 'true');
+    // Now simulate mid-stream retry succeeding for get_stock_consensus -> terminalFailedCount drops from 1 to 0
+    repaintWithDetail({
+      ...detailWithTerminal,
+      steps: [
+        ...detailWithTerminal.steps,
+        { id: 'c-ok', turn_id: 't-polish-1', kind: 'tool_call', tool_name: 'get_stock_consensus', title: 'get_stock_consensus · 300750.SZ', status: 'completed' },
+      ],
+    });
+    await flush(60);
+    assert.equal(actPanel.querySelector('[data-activity-terminal-failures]'), null, 'Terminal failure badge disappears once retry succeeds');
+    assert.doesNotMatch(actPanel.textContent || '', /该轮无未解决失败步骤/, 'User is never trapped in empty failure-only view after mid-stream recovery');
+    assert.match(actPanel.textContent || '', /一致预期与盈利预测/, 'Recovered action step renders normally in main activity stream');
   } finally {
     try { wb?.dispose?.(); } catch { /* ignore */ }
     env.restore();

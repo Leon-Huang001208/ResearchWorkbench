@@ -232,6 +232,8 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
       id: t.id, title: t.title || '外置研究', mode: active ? (d.mode || d.research_mode || 'quick') : (t.mode || t.research_mode || 'quick'),
       model: harnessLabel || t.model, harnessId: t.harness_id || '', harnessName: cleanName,
       running, status, sessionFamily: 'external_harness',
+      turnCount: typeof t.turn_count === 'number' ? t.turn_count : undefined,
+      deepResearch: typeof t.deep_research === 'boolean' ? t.deep_research : undefined,
       pinned: Boolean(org.pinned ?? t.pinned),
       archived: Boolean(org.archived ?? t.archived),
       folderId: (org.folder_id ?? t.folder_id) || null,
