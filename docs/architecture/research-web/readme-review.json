@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "完成 FinGPT Track 1 界面降噪与细节精修：活动页签区分可恢复重试/探针失败与未解决终态失败并默认折叠思考记录；来源详情表与 CitationHoverCard 迷你表自动隐藏全空列并将 -0.00% 归一为中性 0.00%；linkifyTickersInMarkdown 支持行内独立代码带后缀证券代码转链接；左侧历史侧栏将系统预置与空壳轻量会话收折于底部无框「快速查询 · N 条」开关。未改变安装入口、端口、依赖或用户配置方式。",
-  "reason": "仅修改前端既有 React 组件、前端工具模块、CSS 样式表（FinGPTResearchPanel.tsx、FinGPTCitationCard.tsx、FinGPTHistorySidebar.tsx、fingpt-ticker-links.ts、fingpt-m2-types.ts、entry.tsx、fingpt-terminal.css、fingpt-harness-client.mjs、fingpt-terminal.mjs）及对应 JS 单元测试（research_web_fingpt_m3.test.mjs、research_web_fingpt_v3_m4.test.mjs），不改变 README 覆盖的安装、启动、端口或依赖。"
+  "summary": "新增 FinGPT 单章子智能体定向重跑与终稿刷新能力（POST /api/research/fingpt-harness/sessions/{sid}/branches/{branch_id}/rerun、branch_rerun.py、客户端 rerunBranch SSE 契约及右侧活动面板无框「重跑本章」交互）；合入最新 master（含引用对齐与界面降噪）；未改变安装入口、端口、依赖或用户配置方式。",
+  "reason": "仅在既有 Research Web FinGPT 外置 Harness 后端与前端活动面板内扩展单章重跑与终稿刷新路径，并同步更新 API 清单、手册计数、Python 文件索引与自动化回归，不改变 README 覆盖的安装、启动、端口或依赖。"
 }

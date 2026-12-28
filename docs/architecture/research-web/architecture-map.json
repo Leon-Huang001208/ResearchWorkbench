@@ -5070,6 +5070,13 @@
     },
     {
       "method": "POST",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/branches/{branch_id}/rerun",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/branches/{branch_id}/rerun",
+      "prefix": ""
+    },
+    {
+      "method": "POST",
       "path": "/api/research/fingpt-harness/sessions/{sid}/cross-review",
       "source": "app/research_web/fingpt_harness/routes.py",
       "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/cross-review",

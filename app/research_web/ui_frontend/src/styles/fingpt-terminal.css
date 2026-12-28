@@ -7261,6 +7261,163 @@ dialog.rwb-dialog.fg-cross-review-modal[open] .fg-cr-submit.rwb-button[data-vari
   margin-inline-start: 0;
   opacity: 0.85;
 }
+.fg-subagent-row-item {
+  display: flex;
+  flex-direction: column;
+}
+.fg-subagent-row-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.fg-subagent-row-line .fg-subagent-row {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  margin-inline-end: 0;
+}
+.fg-subagent-rerun-btn,
+.fg-subagent-detail-rerun-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-1-5);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    opacity var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+.fg-subagent-rerun-btn {
+  opacity: 0;
+}
+.fg-subagent-row-item:hover .fg-subagent-rerun-btn,
+.fg-subagent-row-item:focus-within .fg-subagent-rerun-btn,
+.fg-subagent-row-item.is-rerun-open .fg-subagent-rerun-btn {
+  opacity: 1;
+}
+.fg-subagent-rerun-btn:hover:not(:disabled),
+.fg-subagent-detail-rerun-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--hover) 80%, transparent);
+  color: var(--text);
+}
+.fg-subagent-rerun-btn:focus-visible,
+.fg-subagent-detail-rerun-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+.fg-subagent-rerun-btn:disabled,
+.fg-subagent-detail-rerun-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+.fg-subagent-rerun-btn .ui-icon,
+.fg-subagent-detail-rerun-btn .ui-icon {
+  width: var(--space-3);
+  height: var(--space-3);
+}
+.fg-subagent-nav-right {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.fg-subagent-rerun-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  padding: var(--space-2) 0 var(--space-2-5);
+  border-bottom: 1px solid var(--line);
+}
+.fg-subagent-rerun-input {
+  width: 100%;
+  height: var(--space-7);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-xs);
+}
+.fg-subagent-rerun-input::placeholder {
+  color: var(--placeholder);
+}
+.fg-subagent-rerun-input:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+.fg-subagent-rerun-bar-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.fg-subagent-rerun-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+.fg-subagent-rerun-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.fg-subagent-rerun-cancel,
+.fg-subagent-rerun-submit {
+  height: var(--space-6);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+.fg-subagent-rerun-cancel {
+  color: var(--muted);
+}
+.fg-subagent-rerun-cancel:hover {
+  background: color-mix(in srgb, var(--hover) 80%, transparent);
+  color: var(--text);
+}
+.fg-subagent-rerun-submit {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+.fg-subagent-rerun-submit:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--hover) 80%, transparent);
+}
+.fg-subagent-rerun-submit:disabled {
+  color: var(--disabled-text);
+  cursor: not-allowed;
+}
+.fg-subagent-rerun-cancel:focus-visible,
+.fg-subagent-rerun-submit:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+@media (hover: none) {
+  .fg-subagent-rerun-btn {
+    opacity: 1;
+  }
+}
 .fg-subagent-synthesis-row {
   display: flex;
   align-items: center;
