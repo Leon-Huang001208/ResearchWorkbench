@@ -786,11 +786,11 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     assert.ok(previewModal, 'Fullscreen preview modal opens');
     assert.match(previewModal.textContent, /240 行.*预览前 200 行/);
     assert.match(previewModal.textContent, /78\.5/);
-    // Switch sheet
-    const sheetSelect = previewModal.querySelector('select[aria-label="选择工作表"]');
-    assert.ok(sheetSelect);
-    sheetSelect.value = '估值表';
-    sheetSelect.dispatchEvent(new env.Event('change', { bubbles: true }));
+    // Switch sheet via bottom Excel sheet tab (no duplicate top select dropdown)
+    assert.equal(previewModal.querySelector('select[aria-label="选择工作表"]'), null, 'Duplicate top sheet select must not render alongside bottom sheet tabs');
+    const sheetTab = previewModal.querySelector('[data-sheet-tab="估值表"]');
+    assert.ok(sheetTab, 'Bottom Excel sheet tab must render for multi-sheet workbook');
+    sheetTab.click();
     await flush(80);
     assert.ok(m2Calls.some(([fn, p, sh]) => fn === 'previewFile' && p === 'artifacts/dcf_model.xlsx' && sh === '估值表'));
     // Close preview modal

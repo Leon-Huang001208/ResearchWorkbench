@@ -2556,17 +2556,6 @@ export function FinGPTFilePreviewModal({
               )}
             </div>
             <div className="fg-file-preview-actions">
-              {previewData?.kind === 'table' && previewData.sheetNames && previewData.sheetNames.length > 1 && (
-                <Select
-                  aria-label="选择工作表"
-                  value={previewData.activeSheet || previewData.sheetNames[0]}
-                  onChange={(e) => void loadPreview(file, e.target.value)}
-                >
-                  {previewData.sheetNames.map((sheet) => (
-                    <option key={sheet} value={sheet}>{sheet}</option>
-                  ))}
-                </Select>
-              )}
               {previewData?.text && (
                 <Button
                   size="sm"
@@ -5615,17 +5604,6 @@ export function FinGPTResearchPanel({
                 )}
               </div>
               <div className="fg-file-preview-actions">
-                {previewData?.kind === 'table' && previewData.sheetNames && previewData.sheetNames.length > 1 && (
-                  <Select
-                    aria-label="选择工作表"
-                    value={previewData.activeSheet || previewData.sheetNames[0]}
-                    onChange={(e) => void openFullscreenPreview(previewTarget, e.target.value)}
-                  >
-                    {previewData.sheetNames.map((sheet) => (
-                      <option key={sheet} value={sheet}>{sheet}</option>
-                    ))}
-                  </Select>
-                )}
                 {previewData?.text && (
                   <Button
                     size="sm"
