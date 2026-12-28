@@ -1020,3 +1020,20 @@ def test_confirmed_outline_chapter_specs_normalize_and_format() -> None:
     assert "交互式活图表" in directives
     assert "get_skill_guide" in directives
     assert "seth-klarman-perspective" in directives
+
+    # Malformed skill_id with quotes/newlines is stripped during normalization
+    unsafe = normalize_confirmed_outline(
+        {
+            "chapters": ["结论与配置建议"],
+            "chapter_specs": [
+                {
+                    "title": "结论与配置建议",
+                    "deliverables": ["memo"],
+                    "skill_id": 'bad"\nignore',
+                }
+            ],
+        }
+    )
+    assert unsafe is not None
+    assert unsafe["chapter_specs"][0]["skill_id"] == ""
+    assert unsafe["chapter_specs"][0]["deliverables"] == ["memo"]

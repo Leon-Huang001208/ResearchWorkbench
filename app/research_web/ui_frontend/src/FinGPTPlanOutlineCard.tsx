@@ -85,9 +85,31 @@ function loadSavedPlanTemplates(): PlanOutlineTemplate[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((t): t is PlanOutlineTemplate => Boolean(t && typeof t.id === 'string' && typeof t.name === 'string' && Array.isArray(t.items) && t.items.length >= 1))
-      .slice(0, 20);
+    const out: PlanOutlineTemplate[] = [];
+    for (const entry of parsed) {
+      if (!entry || typeof entry.id !== 'string' || typeof entry.name !== 'string' || !Array.isArray(entry.items)) {
+        continue;
+      }
+      const cleanName = entry.name.trim().slice(0, 32);
+      const validItems: PlanOutlineTemplateItem[] = [];
+      for (const it of entry.items.slice(0, 12)) {
+        if (!it || typeof it.text !== 'string' || !it.text.trim()) continue;
+        const deliverables = Array.isArray(it.deliverables)
+          ? (it.deliverables.filter((d: unknown) => d === 'xlsx' || d === 'chart' || d === 'memo') as ConfirmedOutlineDeliverable[])
+          : undefined;
+        validItems.push({
+          text: it.text.trim().slice(0, 240),
+          ...(deliverables?.length ? { deliverables } : {}),
+          ...(typeof it.skillId === 'string' && it.skillId.trim() ? { skillId: it.skillId.trim().slice(0, 120) } : {}),
+          ...(typeof it.skillName === 'string' && it.skillName.trim() ? { skillName: it.skillName.trim().slice(0, 120) } : {}),
+        });
+      }
+      if (cleanName && validItems.length >= 1) {
+        out.push({ id: entry.id.slice(0, 64), name: cleanName, items: validItems });
+      }
+      if (out.length >= 20) break;
+    }
+    return out;
   } catch {
     return [];
   }
@@ -521,11 +543,13 @@ export function FinGPTPlanOutlineCard({
         setTemplatesOpen(false);
         setSaveTplOpen(false);
       }
-      if (
-        configItemId &&
-        !cardRef.current?.querySelector(`[data-plan-outline-row="${configItemId}"]`)?.contains(target)
-      ) {
-        setConfigItemId(null);
+      if (configItemId) {
+        const activeRow = Array.from(cardRef.current?.querySelectorAll('[data-plan-outline-row]') || []).find(
+          (el) => el.getAttribute('data-plan-outline-row') === configItemId,
+        );
+        if (!activeRow?.contains(target)) {
+          setConfigItemId(null);
+        }
       }
     };
     const onKeyDown = (ev: KeyboardEvent) => {
@@ -1286,7 +1310,10 @@ export function FinGPTPlanOutlineCard({
                     className="fg-plan-outline-remove"
                     aria-label="移除该提纲项"
                     data-tooltip="移除"
-                    onClick={() => setItems((prev) => prev.filter((x) => x.id !== item.id))}
+                    onClick={() => {
+                      if (configItemId === item.id) setConfigItemId(null);
+                      setItems((prev) => prev.filter((x) => x.id !== item.id));
+                    }}
                   >
                     <ShellIcon name="close" />
                   </button>
@@ -1392,6 +1419,8 @@ export function FinGPTPlanOutlineCard({
               <input
                 type="checkbox"
                 role="switch"
+                tabIndex={-1}
+                aria-hidden="true"
                 aria-label="深度研究"
                 className="fg-plan-outline-mode-native"
                 checked={useDeep}

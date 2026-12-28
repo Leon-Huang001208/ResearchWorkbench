@@ -3583,7 +3583,7 @@ export function FinGPTTerminal(p:FormProps) {
           ? {enabled:true,workers:collabWorkers.slice(0,2)}
           : undefined;
       const isFirstTurnInSession=t.messages.length===0;
-      const autoPlanForDeep=Boolean(m2Enabled && !local && deepResearch && isFirstTurnInSession);
+      const autoPlanForDeep=Boolean(m2Enabled && !local && deepResearch && isFirstTurnInSession && !activeCollab);
       const effectivePlanFirst=Boolean(planMode || serialized.planFirst || autoPlanForDeep);
       const effectiveInlineTokens=
         planMode && !serialized.inlineTokens.some(tok=>tok.kind==='plan')

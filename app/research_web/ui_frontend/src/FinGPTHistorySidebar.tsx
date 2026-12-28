@@ -101,8 +101,7 @@ export function formatStudyTime(seconds: number, nowMs: number = Date.now()): st
   if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时`;
   const days = Math.floor(diffSec / 86400);
   if (days < 30) return `${days} 天`;
-  const months = Math.floor(days / 30);
-  if (months < 12) return `${months} 个月`;
+  if (days < 365) return `${Math.min(11, Math.floor(days / 30))} 个月`;
   return `${Math.floor(days / 365)} 年`;
 }
 

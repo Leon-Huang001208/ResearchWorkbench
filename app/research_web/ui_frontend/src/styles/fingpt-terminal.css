@@ -7414,6 +7414,23 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   opacity: 0.85;
   animation: fg-todo-core-pulse 2s ease-in-out infinite;
 }
+:root[data-motion='reduced'] .fg-stream-todo-circle-core {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fg-stream-todo-circle-core {
+    animation: none;
+  }
+}
+@media (hover: none) {
+  .fg-plan-outline-move-btn,
+  .fg-plan-outline-config-btn,
+  .fg-plan-outline-edit-btn,
+  .fg-plan-outline-remove,
+  .fg-collab-swarm-chev {
+    opacity: 0.72;
+  }
+}
 .fg-stream-todo-topic-btn {
   display: flex;
   align-items: center;

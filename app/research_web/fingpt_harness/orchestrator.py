@@ -2140,7 +2140,7 @@ class FinGPTHarnessOrchestrator:
                 transport_used=transport_used,
                 mode=effective_mode,
                 deep_research=effective_deep,
-                plan_first=bool(plan_first),
+                plan_first=False,
                 status="running",
                 resumed_native=False,
                 handoff_applied=handoff_applied,

@@ -3271,6 +3271,23 @@ test('Deep Research acts as upgraded Plan mode: /deep & /plan are mutually exclu
     assert.equal(sentCalls.length, 3);
     assert.equal(sentCalls[2].opts.deepResearch, true, 'Follow-up turn keeps deepResearch: true');
     assert.equal(Boolean(sentCalls[2].opts.planFirst), false, 'Follow-up turn in existing session does NOT force planFirst: true');
+
+    // 4. Relative sidebar time never renders "0 年" for 360–364 day old sessions
+    const nowSec = Math.floor(Date.now() / 1000);
+    paint(planDetail, {
+      messages: projected.messages,
+      turns: projected.turns,
+      status: 'completed',
+      history: [
+        { id: 'h-362d', title: '一年前边缘会话', href: '#/fingpt?session=h-362d', running: false, mode: 'agent', time: nowSec - 362 * 86400 },
+        { id: 'h-365d', title: '整一年会话', href: '#/fingpt?session=h-365d', running: false, mode: 'agent', time: nowSec - 365 * 86400 },
+      ],
+    }, activeRoute);
+    await flush(60);
+    const timeTexts = Array.from(env.root.querySelectorAll('.fg-history-title time'), (el) => el.textContent);
+    assert.ok(timeTexts.includes('11 个月'), '362-day session renders 11 个月 instead of 0 年');
+    assert.ok(timeTexts.includes('1 年'), '365-day session renders 1 年');
+    assert.equal(timeTexts.includes('0 年'), false, 'Relative time must never output 0 年');
   } finally {
     try { wb?.dispose?.(); } catch { /* ignore */ }
     env.restore();

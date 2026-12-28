@@ -186,6 +186,7 @@ def partition_outline_chapters(chapters: list[str]) -> tuple[list[str], list[str
 
 
 VALID_CHAPTER_DELIVERABLES = frozenset({"xlsx", "chart", "memo"})
+SAFE_CHAPTER_SKILL_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")
 CHAPTER_DELIVERABLE_PROMPTS: dict[str, str] = {
     "xlsx": "必须产出结构清晰、含可复核数值/公式的 Excel 底表（`artifacts/...xlsx`）",
     "chart": "必须产出符合 RWB v2 契约的交互式活图表（`artifacts/...chart.json`）并在结论中嵌入",
@@ -223,10 +224,16 @@ def normalize_confirmed_outline(raw: dict[str, Any] | None) -> dict[str, Any] | 
                 dk = str(d or "").strip().lower()
                 if dk in VALID_CHAPTER_DELIVERABLES and dk not in deliverables:
                     deliverables.append(dk)
-            skill_id = str(spec_raw.get("skill_id") or spec_raw.get("skillId") or "").strip()[:120]
-            skill_name = str(spec_raw.get("skill_name") or spec_raw.get("skillName") or "").strip()[
+            raw_skill_id = str(spec_raw.get("skill_id") or spec_raw.get("skillId") or "").strip()[
                 :120
             ]
+            skill_id = raw_skill_id if SAFE_CHAPTER_SKILL_ID_RE.match(raw_skill_id) else ""
+            skill_name = (
+                str(spec_raw.get("skill_name") or spec_raw.get("skillName") or "")
+                .replace("\r", " ")
+                .replace("\n", " ")
+                .strip()[:120]
+            )
             if deliverables or skill_id:
                 chapter_specs.append(
                     {
@@ -1317,10 +1324,17 @@ async def run_confirmed_outline_turn(
                     "- 要求：若缺失关键证据，可调用 `spawn_research_subagent` 补查，或在终稿中显式披露该章节数据缺口。"
                 )
 
+        synth_chapter_lines: list[str] = []
+        for c in synthesis_chapters:
+            spec_directives = format_chapter_spec_directives(chapter_spec_by_title.get(c))
+            if spec_directives:
+                indented = "\n".join(f"    {line}" for line in spec_directives.splitlines())
+                synth_chapter_lines.append(f"  - {c}\n{indented}")
+            else:
+                synth_chapter_lines.append(f"  - {c}")
         synth_chapters_clause = (
-            "\n- **由你亲自收口的汇总/前瞻章节**：\n"
-            + "\n".join(f"  - {c}" for c in synthesis_chapters)
-            if synthesis_chapters
+            "\n- **由你亲自收口的汇总/前瞻章节**：\n" + "\n".join(synth_chapter_lines)
+            if synth_chapter_lines
             else ""
         )
         as_of_clause = (

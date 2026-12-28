@@ -179,6 +179,9 @@ export function ContextPanel({
   const [notifyChannelIds, setNotifyChannelIds] = useState<string[]>(terminal?.notifyChannelIds || []);
   const [orgBusy, setOrgBusy] = useState(false);
   const [showAllSubagents, setShowAllSubagents] = useState(false);
+  useEffect(() => {
+    setShowAllSubagents(false);
+  }, [study?.sessionId]);
   const notifyKey = `${study?.sessionId || ''}:${Boolean(terminal?.notifyOnComplete)}:${(terminal?.notifyChannelIds || []).join(',')}`;
   useEffect(() => {
     setNotifyEnabled(Boolean(terminal?.notifyOnComplete));
@@ -801,7 +804,7 @@ export function ContextPanel({
                                         className="fg-inspector-row fg-inspector-row-action fg-inspector-subagent-row"
                                         data-inspector-collaborator={branch.collabBranchId}
                                         data-collab-status={branch.status}
-                                        title={fullTooltip}
+                                        data-tooltip={fullTooltip}
                                         disabled={!canInspect}
                                         onClick={handleInspectBranch}
                                       >
