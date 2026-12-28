@@ -7,6 +7,8 @@ const KNOWN_US_TICKERS = new Set([
   'UBER', 'SHOP', 'COIN', 'MSTR', 'SMCI', 'DELL', 'CRWD', 'PANW', 'TCEHY', 'NTES',
 ]);
 
+const STANDALONE_INLINE_TICKER_RE = /^(?:\d{6}\.(?:SH|SZ|BJ)|\d{4,5}\.HK|[A-Z]{1,5}\.US)$/;
+
 function linkifyPlainSegment(segment: string): string {
   const tokenRe = /(!?\[[^\]]*\]\([^)]*\)|https?:\/\/[^\s)<>]+)/g;
   const parts = segment.split(tokenRe);
@@ -17,10 +19,7 @@ function linkifyPlainSegment(segment: string): string {
       if (idx % 2 === 1) return part;
       return part.replace(tickerRe, (full: string, rawSymbol: string) => {
         const clean = rawSymbol.startsWith('$') ? rawSymbol.slice(1) : rawSymbol;
-        const isSuffixed =
-          /^\d{6}\.(?:SH|SZ|BJ)$/.test(clean) ||
-          /^\d{4,5}\.HK$/.test(clean) ||
-          /^[A-Z]{1,5}\.US$/.test(clean);
+        const isSuffixed = STANDALONE_INLINE_TICKER_RE.test(clean);
         const isKnownUs = rawSymbol.startsWith('$')
           ? /^[A-Z]{2,5}$/.test(clean)
           : KNOWN_US_TICKERS.has(clean);
@@ -38,6 +37,7 @@ export function linkifyTickersInMarkdown(markdown: string): string {
   const out: string[] = [];
   let inFence = false;
   let fenceChar = '';
+  const lineTokenRe = /(!?\[[^\]]*\]\([^)]*\)|https?:\/\/[^\s)<>]+|``[^`]+``|`[^`]+`)/g;
 
   for (const line of lines) {
     const fenceMatch = line.match(/^\s*(```|~~~)/);
@@ -56,10 +56,20 @@ export function linkifyTickersInMarkdown(markdown: string): string {
       out.push(line);
       continue;
     }
-    const inlineParts = line.split(/(`[^`]*`)/g);
+    const lineParts = line.split(lineTokenRe);
     out.push(
-      inlineParts
-        .map((chunk, idx) => (idx % 2 === 1 ? chunk : linkifyPlainSegment(chunk)))
+      lineParts
+        .map((chunk, idx) => {
+          if (idx % 2 === 0) return linkifyPlainSegment(chunk);
+          // Single-backtick inline code: convert only standalone suffixed security tickers
+          if (chunk.startsWith('`') && chunk.endsWith('`') && !chunk.startsWith('``')) {
+            const inner = chunk.slice(1, -1).trim();
+            if (STANDALONE_INLINE_TICKER_RE.test(inner)) {
+              return `[${inner}](#/assets?asset=${encodeURIComponent(inner)}&view=overview)`;
+            }
+          }
+          return chunk;
+        })
         .join(''),
     );
   }

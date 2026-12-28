@@ -10,6 +10,7 @@ import {
   humanizeSourceProvider,
   humanizeSourceTitle,
   parseDataHubMachineExcerpt,
+  pickSnapshotColumns,
 } from './FinGPTResearchPanel';
 
 export interface CitationHoverPayload {
@@ -94,16 +95,7 @@ export function CitationHoverCard({
   const rawSummary = (machineExcerpt.isMachineDump ? detail || '' : source.excerpt || detail || '').trim();
   const summaryText = parseDataHubMachineExcerpt(rawSummary).isMachineDump ? '' : rawSummary;
 
-  const snapshotColumns = rows?.length
-    ? Array.from(
-        rows.reduce((set, row) => {
-          for (const k of Object.keys(row || {})) {
-            if (!k.startsWith('__')) set.add(k);
-          }
-          return set;
-        }, new Set<string>()),
-      ).slice(0, 6)
-    : [];
+  const snapshotColumns = rows?.length ? pickSnapshotColumns(rows, 6) : [];
 
   const handleToggleSnapshot = async () => {
     if (!source.datasetId || !queryRows) return;
