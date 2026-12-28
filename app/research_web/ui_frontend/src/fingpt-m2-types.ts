@@ -76,6 +76,7 @@ export interface CollaborationBranchState {
   artifactPaths?: string[];
   summaryExcerpt?: string;
   summaryTruncated?: boolean;
+  rerunCount?: number;
 }
 
 export interface CollaborationMeta {
@@ -819,6 +820,17 @@ export interface FinGPTM3Api {
     onDone?: (finalEvent?: { eventType: string; payload: Record<string, unknown>; lastSeq: number }) => void;
     signal?: AbortSignal;
   }) => Promise<{ lastSeq: number; status: string }>;
+  rerunBranch?: (
+    branchId: string,
+    payload?: {
+      turnId?: string;
+      instruction?: string;
+      refreshSynthesis?: boolean;
+      onEvent?: (eventType: string, payload: Record<string, unknown>, seq: number) => void;
+      onDone?: (finalEvent?: { eventType: string; payload: Record<string, unknown>; lastSeq: number }) => void;
+      signal?: AbortSignal;
+    },
+  ) => Promise<{ lastSeq: number; status: string }>;
   startTurnStream?: (payload: {
     prompt: string;
     harnessId?: string;

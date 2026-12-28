@@ -1438,6 +1438,13 @@ export interface FinGPTResearchPanelProps {
   requestedActivity?: { turnId?: string; step?: ResearchStep; branchId?: string; nonce: number } | null;
   onOpenMaterialModal?: () => void;
   onExcerptToNotes?: (payload: { text: string; sourceLabel?: string; sourceId?: string }) => Promise<void>;
+  onRerunBranch?: (payload: {
+    branchId: string;
+    turnId?: string;
+    instruction?: string;
+    refreshSynthesis?: boolean;
+  }) => Promise<void> | void;
+  rerunningBranchId?: string;
   onOpenSource?: (n: number) => void;
   onLog?: (event: string) => void;
 }
@@ -2638,6 +2645,8 @@ export function FinGPTResearchPanel({
   requestedActivity,
   onOpenMaterialModal,
   onExcerptToNotes,
+  onRerunBranch,
+  rerunningBranchId,
   onLog,
 }: FinGPTResearchPanelProps) {
   const [sourceFilter, setSourceFilter] = useState<'all' | 'datahub' | 'web' | 'document'>('all');
@@ -2662,6 +2671,12 @@ export function FinGPTResearchPanel({
   const [selectedActivityDetail, setSelectedActivityDetail] = useState<{ step: ResearchStep; label: string } | null>(null);
   const [selectedSubagentRef, setSelectedSubagentRef] = useState<{ branchId: string; turnId?: string } | null>(null);
   const [expandedSubagentArtifacts, setExpandedSubagentArtifacts] = useState<Record<string, boolean>>({});
+  const [rerunEditor, setRerunEditor] = useState<{ branchId: string; turnId?: string; scope: 'row' | 'detail' } | null>(null);
+  const [rerunInstruction, setRerunInstruction] = useState('');
+  const [rerunRefreshSynthesis, setRerunRefreshSynthesis] = useState(true);
+  useEffect(() => {
+    if (running) setRerunEditor(null);
+  }, [running]);
   const [activityCopied, setActivityCopied] = useState(false);
   const [collapsedRounds, setCollapsedRounds] = useState<Record<string, boolean>>({});
   const [busyPath, setBusyPath] = useState('');
@@ -2712,6 +2727,9 @@ export function FinGPTResearchPanel({
     setSelectedActivityDetail(null);
     setSelectedSubagentRef(null);
     setExpandedSubagentArtifacts({});
+    setRerunEditor(null);
+    setRerunInstruction('');
+    setRerunRefreshSynthesis(true);
     setActivityOnlyFailed(false);
     setActivityCopied(false);
     setCollapsedRounds({});
@@ -4440,7 +4458,7 @@ export function FinGPTResearchPanel({
             };
             const findSubagentEntry = (
               ref: { branchId: string; turnId?: string } | null,
-            ): { branch: CollaborationBranchState; turnSteps: ResearchStep[]; roundNumber?: number } | null => {
+            ): { branch: CollaborationBranchState; turnSteps: ResearchStep[]; roundNumber?: number; turnId?: string } | null => {
               if (!ref) return null;
               if (isMultiTurnActivity) {
                 for (const turn of newestFirstTurns) {
@@ -4454,10 +4472,12 @@ export function FinGPTResearchPanel({
                       branch: found,
                       turnSteps: turn.steps,
                       roundNumber: turn.roundNumber,
+                      turnId: turn.turnId || key,
                     };
                   }
                 }
                 for (const turn of newestFirstTurns) {
+                  const key = String(turn.turnId || turn.id);
                   const found = turn.turnMeta?.collaborationMeta?.branches?.find(
                     (b) => b.collabBranchId === ref.branchId,
                   );
@@ -4466,6 +4486,7 @@ export function FinGPTResearchPanel({
                       branch: found,
                       turnSteps: turn.steps,
                       roundNumber: turn.roundNumber,
+                      turnId: turn.turnId || key,
                     };
                   }
                 }
@@ -4474,9 +4495,104 @@ export function FinGPTResearchPanel({
                 (b) => b.collabBranchId === ref.branchId,
               );
               if (singleFound) {
-                return { branch: singleFound, turnSteps: steps };
+                return { branch: singleFound, turnSteps: steps, turnId: ref.turnId || turnMeta?.turnId };
               }
               return null;
+            };
+            const rerunDisabled = Boolean(running || rerunningBranchId);
+            const openRerunEditor = (branchId: string, turnId: string | undefined, scope: 'row' | 'detail') => {
+              if (rerunDisabled) return;
+              if (rerunEditor && rerunEditor.branchId === branchId && rerunEditor.scope === scope) {
+                setRerunEditor(null);
+                return;
+              }
+              setRerunEditor({ branchId, turnId, scope });
+              setRerunInstruction('');
+              setRerunRefreshSynthesis(true);
+            };
+            const triggerBranchRerun = (branchId: string, turnId?: string) => {
+              if (!onRerunBranch || rerunDisabled) return;
+              const cleanInstruction = rerunInstruction.trim();
+              const shouldRefresh = rerunRefreshSynthesis;
+              setRerunEditor(null);
+              setRerunInstruction('');
+              void Promise.resolve(
+                onRerunBranch({
+                  branchId,
+                  turnId,
+                  ...(cleanInstruction ? { instruction: cleanInstruction } : {}),
+                  refreshSynthesis: shouldRefresh,
+                }),
+              ).catch(() => {
+                // Error surface is handled by the parent terminal toast/banner.
+              });
+            };
+            const renderRerunInlineBar = (branchId: string, turnId: string | undefined, scope: 'row' | 'detail') => {
+              if (
+                rerunDisabled ||
+                !onRerunBranch ||
+                !rerunEditor ||
+                rerunEditor.branchId !== branchId ||
+                rerunEditor.scope !== scope
+              ) {
+                return null;
+              }
+              return (
+                <div
+                  className="fg-subagent-rerun-bar"
+                  data-subagent-rerun-bar={branchId}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <input
+                    type="text"
+                    className="fg-subagent-rerun-input"
+                    data-subagent-rerun-input={branchId}
+                    value={rerunInstruction}
+                    placeholder="可选：补充修订要求（留空直接重跑）"
+                    aria-label="单章重跑修订说明"
+                    maxLength={4000}
+                    autoFocus
+                    onChange={(e) => setRerunInstruction(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.stopPropagation();
+                        setRerunEditor(null);
+                      } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        triggerBranchRerun(branchId, turnId);
+                      }
+                    }}
+                  />
+                  <div className="fg-subagent-rerun-bar-foot">
+                    <label className="fg-subagent-rerun-check">
+                      <input
+                        type="checkbox"
+                        checked={rerunRefreshSynthesis}
+                        onChange={(e) => setRerunRefreshSynthesis(e.target.checked)}
+                      />
+                      <span>同步刷新终稿</span>
+                    </label>
+                    <div className="fg-subagent-rerun-bar-actions">
+                      <button
+                        type="button"
+                        className="fg-subagent-rerun-cancel"
+                        onClick={() => setRerunEditor(null)}
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        className="fg-subagent-rerun-submit"
+                        data-subagent-rerun-submit={branchId}
+                        disabled={rerunDisabled}
+                        onClick={() => triggerBranchRerun(branchId, turnId)}
+                      >
+                        重跑
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
             };
             const formatSubagentStatusText = (status: string) => {
               const s = (status || '').toLowerCase();
@@ -4535,38 +4651,67 @@ export function FinGPTResearchPanel({
                       const dur = typeof br.elapsedMs === 'number' && Number.isFinite(br.elapsedMs)
                         ? formatDuration(br.elapsedMs)
                         : '';
+                      const isRowEditorOpen = Boolean(
+                        rerunEditor &&
+                        rerunEditor.branchId === br.collabBranchId &&
+                        rerunEditor.scope === 'row',
+                      );
                       return (
-                        <button
+                        <div
                           key={br.collabBranchId}
-                          type="button"
-                          className="fg-subagent-row"
-                          data-subagent-row={br.collabBranchId}
-                          data-status={br.status}
-                          onClick={() => openSubagentTrace(br.collabBranchId, turnId)}
+                          className={`fg-subagent-row-item${isRowEditorOpen ? ' is-rerun-open' : ''}`}
                         >
-                          <span className="fg-subagent-row-icon">
-                            <ProviderIcon id={br.harnessId || 'custom'} size={15} />
-                          </span>
-                          <span className="fg-subagent-row-body">
-                            <span
-                              className="fg-subagent-row-title"
-                              data-agent-attribution={br.collabBranchId}
-                              title={br.agentLabel || br.taskTitle || br.collabBranchId}
+                          <div className="fg-subagent-row-line">
+                            <button
+                              type="button"
+                              className="fg-subagent-row"
+                              data-subagent-row={br.collabBranchId}
+                              data-status={br.status}
+                              onClick={() => openSubagentTrace(br.collabBranchId, turnId)}
                             >
-                              {br.taskTitle || br.agentLabel || br.collabBranchId}
-                            </span>
-                            <span className="fg-subagent-row-sub">
-                              {[modelLabel, subSummary].filter(Boolean).join(' · ')}
-                            </span>
-                          </span>
-                          <span className="fg-subagent-row-meta is-num">
-                            <span className={`fg-subagent-row-status${isFailed ? ' is-failed' : isRunning ? ' is-running' : ''}`}>
-                              {isRunning ? '运行中' : dur && dur !== '--' ? dur : formatSubagentStatusText(br.status)}
-                            </span>
-                            {count > 0 && <span className="fg-subagent-row-steps">{count} 步</span>}
-                          </span>
-                          <ShellIcon name="chevronRight" className="ui-icon fg-subagent-row-open" />
-                        </button>
+                              <span className="fg-subagent-row-icon">
+                                <ProviderIcon id={br.harnessId || 'custom'} size={15} />
+                              </span>
+                              <span className="fg-subagent-row-body">
+                                <span
+                                  className="fg-subagent-row-title"
+                                  data-agent-attribution={br.collabBranchId}
+                                  title={br.agentLabel || br.taskTitle || br.collabBranchId}
+                                >
+                                  {br.taskTitle || br.agentLabel || br.collabBranchId}
+                                </span>
+                                <span className="fg-subagent-row-sub">
+                                  {[modelLabel, subSummary].filter(Boolean).join(' · ')}
+                                </span>
+                              </span>
+                              <span className="fg-subagent-row-meta is-num">
+                                <span className={`fg-subagent-row-status${isFailed ? ' is-failed' : isRunning ? ' is-running' : ''}`}>
+                                  {isRunning ? '运行中' : dur && dur !== '--' ? dur : formatSubagentStatusText(br.status)}
+                                </span>
+                                {count > 0 && <span className="fg-subagent-row-steps">{count} 步</span>}
+                              </span>
+                              <ShellIcon name="chevronRight" className="ui-icon fg-subagent-row-open" />
+                            </button>
+                            {onRerunBranch && (
+                              <button
+                                type="button"
+                                className="fg-subagent-rerun-btn"
+                                data-subagent-rerun={br.collabBranchId}
+                                disabled={rerunDisabled}
+                                aria-label={`重跑本章：${br.taskTitle || br.agentLabel || br.collabBranchId}`}
+                                data-tooltip={rerunDisabled ? '会话运行中，暂不可重跑' : '重跑本章并刷新终稿'}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openRerunEditor(br.collabBranchId, turnId, 'row');
+                                }}
+                              >
+                                <ShellIcon name="refresh" className="ui-icon" />
+                                <span>重跑本章</span>
+                              </button>
+                            )}
+                          </div>
+                          {renderRerunInlineBar(br.collabBranchId, turnId, 'row')}
+                        </div>
                       );
                     })}
                     {showSynth && (
@@ -4656,7 +4801,7 @@ export function FinGPTResearchPanel({
 
             const activeSubagentEntry = findSubagentEntry(selectedSubagentRef);
             if (activeSubagentEntry) {
-              const { branch, turnSteps, roundNumber } = activeSubagentEntry;
+              const { branch, turnSteps, roundNumber, turnId: branchTurnId } = activeSubagentEntry;
               const branchSteps = turnSteps.filter((st) => st.collabBranchId === branch.collabBranchId);
               const isFailed = branch.status === 'failed' || branch.status === 'error';
               const isRunning = branch.status === 'running' || branch.status === 'in_progress';
@@ -4701,16 +4846,35 @@ export function FinGPTResearchPanel({
                       type="button"
                       className="fg-source-detail-back"
                       data-subagent-back="true"
-                      onClick={() => setSelectedSubagentRef(null)}
+                      onClick={() => {
+                        setRerunEditor(null);
+                        setSelectedSubagentRef(null);
+                      }}
                     >
                       <ShellIcon name="chevronLeft" />
                       <ProviderIcon id={branch.harnessId || 'custom'} size={14} />
                       <span className="fg-subagent-nav-title">{branch.taskTitle || branch.agentLabel || branch.collabBranchId}</span>
                     </button>
-                    <span className={`fg-subagent-nav-meta is-num${isFailed ? ' is-failed' : isRunning ? ' is-running' : ''}`}>
-                      {metaBits.join(' · ')}
-                    </span>
+                    <div className="fg-subagent-nav-right">
+                      <span className={`fg-subagent-nav-meta is-num${isFailed ? ' is-failed' : isRunning ? ' is-running' : ''}`}>
+                        {metaBits.join(' · ')}
+                      </span>
+                      {onRerunBranch && (
+                        <button
+                          type="button"
+                          className="fg-subagent-detail-rerun-btn"
+                          data-subagent-detail-rerun={branch.collabBranchId}
+                          disabled={rerunDisabled}
+                          data-tooltip={rerunDisabled ? '会话运行中，暂不可重跑' : '重跑本章并刷新终稿'}
+                          onClick={() => openRerunEditor(branch.collabBranchId, branchTurnId, 'detail')}
+                        >
+                          <ShellIcon name="refresh" className="ui-icon" />
+                          <span>重跑本章</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
+                  {renderRerunInlineBar(branch.collabBranchId, branchTurnId, 'detail')}
 
                   <div className="fg-subagent-overview">
                     <div className="fg-subagent-meta-line">

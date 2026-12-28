@@ -1371,3 +1371,7 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 > 4. **方案 A 纯个人笔记页签（`FinGPTResearchPanel.tsx`）**：移除「笔记」页签中与「文件/活动」重复的 `todo.md` 进度块与 AI 专题过程笔记分组，聚焦个人笔记编辑、上下文注入开关与导出；
 > 5. **活动树层级与来源列表精简（`FinGPTResearchPanel.tsx`、`fingpt-terminal.css`）**：优化活动/协作树层级缩进与来源筛选计数展示；
 > 6. **1:1 学术角标溯源与瞬时定位闪亮（`FinGPTTerminal.tsx`、`FinGPTCitationCard.tsx`）**：将 `[S1, S2]` 组合引用拆分为 1:1 独立上标角标并与来源列表对齐，悬浮溯源卡升级为 `[N]` 标号、可读化来源摘要及格式化 DataHub 快照表格，点击角标平滑滚动至右栏来源并触发 1.6s 瞬时高亮闪亮。回归同步覆盖 `research_web_fingpt_{m2,v2_m2,v2_m3,v3_m2}.test.mjs`。
+
+> **2026-12-28 FinGPT 单章子智能体定向重跑与终稿刷新（`fingpt-harness-client.mjs`、`fingpt-terminal.mjs`、`fingpt-m2-types.ts`、`FinGPTResearchPanel.tsx`、`FinGPTTerminal.tsx`、`fingpt-terminal.css`）**：
+> - 客户端新增 `rerunBranch(sessionId, branchId, opts)`（携带 `X-Research-User-Action: ?1`）与 SSE 归约支持（`collab_branch_started`、`collab_branch_progress`、`collab_branch_completed`、`collab_branch_failed` 及 `collab_synthesis` `reset_answer`）；
+> - 右侧「活动」面板子智能体行悬停动作与子智能体详情页顶栏新增极简无框「重跑本章」按钮（会话运行中自动禁用，支持轻量化行内修订说明输入与「同步刷新终稿」勾选项），点击后平滑进入实时进度流。回归见 `tests/javascript/research_web_fingpt_chapter_rerun.test.mjs`。

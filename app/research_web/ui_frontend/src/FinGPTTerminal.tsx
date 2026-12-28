@@ -2287,6 +2287,7 @@ export function FinGPTTerminal(p:FormProps) {
   const [crossReviewTarget,setCrossReviewTarget]=useState<{turnId?:string;harnessId?:string;harnessName?:string;model?:string} | null>(null);
   const [crossReviewing,setCrossReviewing]=useState(false);
   const [crossReviewError,setCrossReviewError]=useState('');
+  const [rerunningBranchId,setRerunningBranchId]=useState('');
   const composerAnchorRef=useRef<HTMLDivElement>(null);
   const lastEventSeqRef=useRef<Map<string,number>>(new Map());
   const workspace=t.openReferences ? (p.workNotesOpen?'notes':'refs') : localDesk;
@@ -3112,6 +3113,73 @@ export function FinGPTTerminal(p:FormProps) {
       failed(err);
     } finally {
       setCrossReviewing(false);
+    }
+  }
+
+  async function submitRerunBranch(payload: {
+    branchId: string;
+    turnId?: string;
+    instruction?: string;
+    refreshSynthesis?: boolean;
+  }) {
+    const sid = p.sessionId;
+    if (!sid || running || crossReviewing || rerunningBranchId || t.sessionFamily !== 'external_harness') return;
+    setRerunningBranchId(payload.branchId);
+    setProblem('');
+    try {
+      const onEvent = (_eventType: string, _payload: Record<string, unknown>, seq: number) => {
+        if (seq > 0) {
+          const prev = lastEventSeqRef.current.get(sid) || 0;
+          if (seq > prev) lastEventSeqRef.current.set(sid, seq);
+        }
+      };
+      notifyToast(payload.refreshSynthesis === false ? '已开始重跑本章…' : '已开始重跑本章并将在完成后刷新终稿…');
+      if (m3Ref.current?.rerunBranch) {
+        await m3Ref.current.rerunBranch(payload.branchId, {
+          turnId: payload.turnId,
+          instruction: payload.instruction,
+          refreshSynthesis: payload.refreshSynthesis,
+          onEvent,
+        });
+      } else {
+        const res = await globalThis.fetch(
+          `/api/research/fingpt-harness/sessions/${encodeURIComponent(sid)}/branches/${encodeURIComponent(payload.branchId)}/rerun`,
+          {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'text/event-stream',
+              'X-Research-User-Action': '?1',
+            },
+            body: JSON.stringify({
+              ...(payload.turnId ? { turn_id: payload.turnId } : {}),
+              ...(payload.instruction ? { instruction: payload.instruction } : {}),
+              refresh_synthesis: payload.refreshSynthesis !== false,
+            }),
+          },
+        );
+        if (!res.ok) {
+          let errMsg = `单章重跑请求失败（HTTP ${res.status}）`;
+          try {
+            const errPayload = await res.json();
+            if (typeof errPayload?.error?.message === 'string') errMsg = errPayload.error.message;
+            else if (typeof errPayload?.detail === 'string') errMsg = errPayload.detail;
+            else if (typeof errPayload?.message === 'string') errMsg = errPayload.message;
+          } catch { /* ignore */ }
+          throw new Error(errMsg);
+        }
+        const out = await consumeStreamBody(res, { lastSeq: 0, onEvent });
+        if (out.lastSeq > (lastEventSeqRef.current.get(sid) || 0)) {
+          lastEventSeqRef.current.set(sid, out.lastSeq);
+        }
+      }
+      await reopenRef.current?.();
+      notifyToast(payload.refreshSynthesis === false ? '单章重跑已完成' : '单章重跑与终稿刷新已完成');
+    } catch (err) {
+      failed(err);
+    } finally {
+      setRerunningBranchId('');
     }
   }
 
@@ -4709,6 +4777,8 @@ export function FinGPTTerminal(p:FormProps) {
       requestedActivity={requestedActivity}
       onOpenMaterialModal={()=>setMaterialModalOpen(true)}
       onExcerptToNotes={t.m2 && p.sessionId ? handleExcerptToNotes : undefined}
+      onRerunBranch={t.sessionFamily==='external_harness' && p.sessionId ? submitRerunBranch : undefined}
+      rerunningBranchId={rerunningBranchId}
       onOpenSource={(n)=>source(n,pinned)}
       onLog={t.log}
     />

@@ -11558,6 +11558,41 @@ Functions:
 - `ctx_name`
 
 
+## `app/research_web/fingpt_harness/branch_rerun.py`
+
+Module docstring:
+> Single-Chapter Subagent Rerun + Lead Synthesis Refresh for FinGPT Harness.
+
+Imports:
+- `__future__`
+- `adapters`
+- `asyncio`
+- `collaboration`
+- `copy`
+- `core.observability`
+- `events`
+- `mcp_bridge`
+- `pathlib`
+- `subagents`
+- `time`
+- `typing`
+- `uuid`
+
+Functions:
+- `_branch_matches`
+- `resolve_branch_rerun_target`
+  - Locate the target collaboration turn, branch entry, and branch index in the session ledger.
+- `_read_branch_summary_text`
+  - Read a branch's persisted `summary.md` safely within workspace bounds, falling back to `summary_excerpt`.
+- `build_branch_rerun_prompt`
+  - Assemble targeted single-chapter rerun prompt preserving original mission and sibling boundaries.
+- `build_rerun_synthesis_prompt`
+  - Build lead synthesis refresh prompt merging the updated chapter with all preserved sibling chapters.
+- `_build_rerun_synthesis_instructions`
+- `run_branch_rerun`
+  - Re-execute one chapter branch in-place, preserve siblings, and optionally refresh lead synthesis.
+
+
 ## `app/research_web/fingpt_harness/chart_spec.py`
 
 Module docstring:
@@ -12340,6 +12375,7 @@ Imports:
 - `__future__`
 - `adapters`
 - `asyncio`
+- `branch_rerun`
 - `collaboration`
 - `collections`
 - `collections.abc`
@@ -12369,7 +12405,7 @@ Classes:
   - methods: register_adapter, register_task, all_adapters
 - `FinGPTHarnessOrchestrator`
   - Manages external-harness FinGPT sessions, instant switching, handoff, and streaming turns.
-  - methods: __init__, _register_turn_subagents, _unregister_turn_subagents, handle_subagent_mcp_call, get_history_store, get_multi_asset_directory, get_library_picker, _check_access, _resolve_harness_spec, _coerce_spec, _assert_external_session_row, _workspace, _get_event_stream, _last_event_seq, _prune_event_buffers, _publish, _publish_snapshot, has_active_turn, list_sessions, create_session, _normalize_skill_id_list, list_available_skills, _resolve_skill_records, _lookup_skill_name, _build_mounted_capabilities, update_context, switch_harness, _session_organization, detail, list_workspace_files, read_workspace_file_preview, structured_preview, upload_files, set_input_included, remove_input, add_library_reference, get_notes, update_notes, append_note_excerpt, export_notes, resolve_workspace_file, record_mcp_datahub_call, start_turn, _run_turn, _maybe_dispatch_completion_notification, start_cross_review, stop_turn, steer_turn, resume_turn, stream_session_events, subscribe_events, close
+  - methods: __init__, _register_turn_subagents, _unregister_turn_subagents, handle_subagent_mcp_call, get_history_store, get_multi_asset_directory, get_library_picker, _check_access, _resolve_harness_spec, _coerce_spec, _assert_external_session_row, _workspace, _get_event_stream, _last_event_seq, _prune_event_buffers, _publish, _publish_snapshot, has_active_turn, list_sessions, create_session, _normalize_skill_id_list, list_available_skills, _resolve_skill_records, _lookup_skill_name, _build_mounted_capabilities, update_context, switch_harness, _session_organization, detail, list_workspace_files, read_workspace_file_preview, structured_preview, upload_files, set_input_included, remove_input, add_library_reference, get_notes, update_notes, append_note_excerpt, export_notes, resolve_workspace_file, record_mcp_datahub_call, start_turn, _run_turn, _maybe_dispatch_completion_notification, start_cross_review, start_branch_rerun, stop_turn, steer_turn, resume_turn, stream_session_events, subscribe_events, close
 
 Functions:
 - `is_external_harness_allowed`
@@ -12424,6 +12460,7 @@ Classes:
 - `CollaborationWorkerPayload`
 - `CollaborationConfigPayload`
 - `CrossReviewRequest`
+- `RerunBranchRequest`
 - `ConfirmedOutlineChapterSpecPayload`
 - `ConfirmedOutlinePayload`
 - `StartTurnRequest`

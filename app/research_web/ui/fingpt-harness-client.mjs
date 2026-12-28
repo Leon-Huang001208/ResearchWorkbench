@@ -1194,7 +1194,14 @@ export function applyHarnessEvent(detail, eventType, payload) {
     return next;
   }
 
-  if (eventType === 'collab_plan' || eventType === 'collab_branch_status' || eventType === 'collab_synthesis') {
+  const isCollabBranchEvent =
+    eventType === 'collab_branch_status' ||
+    eventType === 'collab_branch_started' ||
+    eventType === 'collab_branch_progress' ||
+    eventType === 'collab_branch_completed' ||
+    eventType === 'collab_branch_failed';
+
+  if (eventType === 'collab_plan' || isCollabBranchEvent || eventType === 'collab_synthesis') {
     const turnId = safeText(payload.turn_id || next.active_turn_id);
     const ensureCollabTurn = () => {
       if (!turnId) return -1;
@@ -1220,17 +1227,42 @@ export function applyHarnessEvent(detail, eventType, payload) {
         prevCollab.stage = safeText(payload.stage || 'plan');
         if (payload.lead && typeof payload.lead === 'object') prevCollab.lead = { ...(prevCollab.lead || {}), ...payload.lead };
         if (Array.isArray(payload.branches)) prevCollab.branches = [...payload.branches];
-      } else if (eventType === 'collab_branch_status') {
+      } else if (isCollabBranchEvent) {
         prevCollab.enabled = true;
         prevCollab.stage = safeText(payload.stage || prevCollab.stage || 'workers');
-        const branch = payload.branch && typeof payload.branch === 'object' ? payload.branch : payload;
-        const bId = safeText(branch.collab_branch_id || branch.collabBranchId);
+        const rawBranch = payload.branch && typeof payload.branch === 'object' ? payload.branch : payload;
+        const bId = safeText(
+          rawBranch.collab_branch_id ||
+            rawBranch.collabBranchId ||
+            payload.collab_branch_id ||
+            payload.branch_id,
+        );
+        const inferredStatus =
+          eventType === 'collab_branch_started' || eventType === 'collab_branch_progress'
+            ? 'running'
+            : eventType === 'collab_branch_completed'
+              ? 'completed'
+              : eventType === 'collab_branch_failed'
+                ? 'failed'
+                : undefined;
+        const branchPatch = {
+          ...rawBranch,
+          ...(bId ? { collab_branch_id: bId } : {}),
+          ...(inferredStatus && !rawBranch.status ? { status: inferredStatus } : {}),
+          ...(payload.current_action !== undefined && rawBranch.current_action === undefined
+            ? { current_action: payload.current_action }
+            : {}),
+          ...(payload.step_count !== undefined && rawBranch.step_count === undefined
+            ? { step_count: payload.step_count }
+            : {}),
+          ...(payload.error !== undefined && rawBranch.error === undefined ? { error: payload.error } : {}),
+        };
         if (bId) {
           const bIdx = prevCollab.branches.findIndex(
             (b) => safeText(b?.collab_branch_id || b?.collabBranchId) === bId,
           );
-          if (bIdx >= 0) prevCollab.branches[bIdx] = { ...prevCollab.branches[bIdx], ...branch };
-          else prevCollab.branches.push(branch);
+          if (bIdx >= 0) prevCollab.branches[bIdx] = { ...prevCollab.branches[bIdx], ...branchPatch };
+          else prevCollab.branches.push(branchPatch);
         }
       } else if (eventType === 'collab_synthesis') {
         prevCollab.enabled = true;
@@ -1257,6 +1289,9 @@ export function applyHarnessEvent(detail, eventType, payload) {
           ...next.messages[mIdx],
           turn_kind: 'collaboration',
           collaboration_meta: prevCollab,
+          ...(eventType === 'collab_synthesis' && payload.reset_answer === true
+            ? { text: '', streaming: true }
+            : {}),
           turn_meta: {
             ...(next.messages[mIdx].turn_meta || {}),
             turn_kind: 'collaboration',
@@ -1348,6 +1383,9 @@ export function applyHarnessEvent(detail, eventType, payload) {
       if (mIdx >= 0) {
         next.messages[mIdx] = {
           ...next.messages[mIdx],
+          ...(isTerminal && typeof payload.text === 'string' && payload.text.length > 0
+            ? { text: payload.text }
+            : {}),
           ...(mergedTurnMeta.turn_kind ? { turn_kind: mergedTurnMeta.turn_kind } : {}),
           ...(mergedTurnMeta.cross_review_meta ? { cross_review_meta: mergedTurnMeta.cross_review_meta } : {}),
           ...(mergedTurnMeta.collaboration_meta ? { collaboration_meta: mergedTurnMeta.collaboration_meta } : {}),
@@ -1732,6 +1770,7 @@ function projectCollabBranch(raw, index = 0) {
     artifactPaths: asArray(raw.artifact_paths ?? raw.artifactPaths).map((p) => safeText(p)).filter(Boolean),
     summaryExcerpt: safeText(raw.summary_excerpt ?? raw.summaryExcerpt) || undefined,
     summaryTruncated: Boolean(raw.summary_truncated ?? raw.summaryTruncated) || undefined,
+    rerunCount: typeof (raw.rerun_count ?? raw.rerunCount) === 'number' ? Number(raw.rerun_count ?? raw.rerunCount) : undefined,
   };
 }
 
@@ -3293,6 +3332,10 @@ export function createFingptM3Client(apiBase = '/api/research/fingpt-harness', f
       return startCrossReviewStream(sessionId, { ...opts, apiBase: base, fetcher });
     },
 
+    rerunBranch(sessionId, branchId, opts = {}) {
+      return rerunBranch(sessionId, branchId, { ...opts, apiBase: base, fetcher });
+    },
+
     startTurnStream(sessionId, opts = {}) {
       return startTurnStream(sessionId, { ...opts, apiBase: base, fetcher });
     },
@@ -3820,6 +3863,110 @@ export async function startCrossReviewStream(
   return new Promise((resolve, reject) => {
     connectResumableHarnessStream(sessionId, {
       afterSeq: result.lastSeq,
+      apiBase: base,
+      fetcher: fn,
+      onEvent,
+      onDone: (finalEvt) => {
+        onDone(finalEvt);
+        resolve({
+          lastSeq: finalEvt?.lastSeq ?? result.lastSeq,
+          status: safeText(finalEvt?.payload?.status || finalEvt?.eventType || 'completed'),
+        });
+      },
+      onError: (err) => reject(err),
+      signal,
+    });
+  });
+}
+
+/**
+ * Rerun a single chapter/worker subagent branch and optionally refresh lead synthesis
+ * (`POST /api/research/fingpt-harness/sessions/{sid}/branches/{branch_id}/rerun`).
+ */
+export async function rerunBranch(
+  sessionId,
+  branchId,
+  {
+    turnId,
+    instruction,
+    refreshSynthesis = true,
+    apiBase = '/api/research/fingpt-harness',
+    fetcher = globalThis.fetch,
+    onEvent = () => {},
+    onDone = () => {},
+    signal,
+  } = {},
+) {
+  const cleanSessionId = safeText(sessionId).trim();
+  const cleanBranchId = safeText(branchId).trim();
+  if (!cleanSessionId) {
+    throw new Error('缺少目标研究会话 ID。');
+  }
+  if (!cleanBranchId) {
+    throw new Error('缺少要重跑的章节分支 ID。');
+  }
+  const base = safeText(apiBase || '/api/research/fingpt-harness').replace(/\/+$/, '');
+  const fn = fetcher || globalThis.fetch;
+  if (typeof fn !== 'function') {
+    throw new Error('网络请求客户端不可用。');
+  }
+  const cleanTurnId = safeText(turnId).trim();
+  const cleanInstruction = safeText(instruction).trim();
+  const body = {
+    ...(cleanTurnId ? { turn_id: cleanTurnId } : {}),
+    ...(cleanInstruction ? { instruction: cleanInstruction.slice(0, 4000) } : {}),
+    refresh_synthesis: refreshSynthesis !== false,
+  };
+  const opts = {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      'X-Research-User-Action': '?1',
+    },
+    body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
+  };
+  const url = `${base}/sessions/${encodeURIComponent(cleanSessionId)}/branches/${encodeURIComponent(cleanBranchId)}/rerun`;
+  const res = fn === globalThis.fetch ? await globalThis.fetch(url, opts) : await fn(url, opts);
+
+  if (!res.ok) {
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    const detail =
+      data?.error?.message || data?.detail || data?.message || data?.error || `单章重跑请求失败（HTTP ${res.status}）`;
+    const err = new Error(typeof detail === 'string' ? detail : `单章重跑请求失败（HTTP ${res.status}）`);
+    err.status = res.status;
+    err.payload = data;
+    throw err;
+  }
+
+  const contentType = safeText(res.headers?.get?.('content-type') || '').toLowerCase();
+  if (contentType.includes('application/json') && typeof res.json === 'function') {
+    const data = await res.json();
+    const seq = Number(data?.last_event_seq ?? data?.seq ?? 0) || 0;
+    onDone({ eventType: 'done', payload: data || {}, lastSeq: seq });
+    return { lastSeq: seq, status: safeText(data?.status || 'completed') };
+  }
+
+  const result = await consumeSseResponse(res, { lastSeq: 0, onEvent, signal });
+  if (result.terminalEvent || signal?.aborted) {
+    if (result.terminalEvent) onDone(result.terminalEvent);
+    return {
+      lastSeq: result.lastSeq,
+      status: safeText(result.terminalEvent?.payload?.status || result.terminalEvent?.eventType || 'completed'),
+    };
+  }
+
+  return new Promise((resolve, reject) => {
+    connectResumableHarnessStream(cleanSessionId, {
+      afterSeq: result.lastSeq,
+      turnId: cleanTurnId,
       apiBase: base,
       fetcher: fn,
       onEvent,

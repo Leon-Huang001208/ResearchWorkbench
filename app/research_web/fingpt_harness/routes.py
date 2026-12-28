@@ -117,6 +117,14 @@ class CrossReviewRequest(BaseModel):
     instructions: str | None = Field(default=None, max_length=4000)
 
 
+class RerunBranchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    turn_id: str | None = Field(default=None, max_length=120)
+    instruction: str | None = Field(default=None, max_length=4000)
+    refresh_synthesis: bool = True
+
+
 class ConfirmedOutlineChapterSpecPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -657,6 +665,74 @@ def create_router(
 
         return StreamingResponse(
             review_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @api.post("/api/research/fingpt-harness/sessions/{sid}/branches/{branch_id}/rerun")
+    async def rerun_branch(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        branch_id: Annotated[str, Path(description="要重跑的章节子智能体分支 ID")],
+        request: Request,
+        body: RerunBranchRequest | None = None,
+    ):
+        payload = body or RerunBranchRequest()
+        try:
+            if request.headers.get("X-Research-User-Action") != "?1":
+                log.warning(
+                    "fingpt_harness_branch_rerun_user_action_missing",
+                    session_id=sid,
+                    branch_id=branch_id,
+                )
+                raise HarnessRuntimeError(
+                    "单章重跑需要明确的用户点击确认",
+                    "user_action_required",
+                    403,
+                )
+            orch = _guard_and_orchestrator(request)
+            target_turn_id, start_after_seq = await orch.start_branch_rerun(
+                sid,
+                branch_id=branch_id,
+                turn_id=payload.turn_id,
+                instruction=payload.instruction,
+                refresh_synthesis=payload.refresh_synthesis,
+            )
+        except StoreError as exc:
+            return _error_response(exc)
+
+        async def rerun_stream():
+            try:
+                async for event_name, ev_payload in orch.stream_session_events(
+                    sid,
+                    after_seq=start_after_seq,
+                    turn_id=target_turn_id,
+                    is_disconnected=request.is_disconnected,
+                ):
+                    if event_name == "heartbeat":
+                        yield ": heartbeat\n\n"
+                    else:
+                        seq = ev_payload.get("seq") if isinstance(ev_payload, dict) else None
+                        encoded = json.dumps(ev_payload, ensure_ascii=False)
+                        prefix = f"id: {seq}\n" if seq is not None else ""
+                        yield f"{prefix}event: {event_name}\ndata: {encoded}\n\n"
+            except StoreError as exc:
+                log.warning(
+                    "fingpt_harness_branch_rerun_sse_error",
+                    session_id=sid,
+                    branch_id=branch_id,
+                    code=exc.code,
+                )
+                err_json = json.dumps(
+                    {"code": exc.code, "message": str(exc)},
+                    ensure_ascii=False,
+                )
+                yield f"event: error\ndata: {err_json}\n\n"
+
+        return StreamingResponse(
+            rerun_stream(),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-store",

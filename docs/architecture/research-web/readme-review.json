@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "修复 ReportReaderCanvas React #310 Hooks 顺序缺陷，完成 FinGPT 侧栏/文件/来源/活动/笔记/弹窗/溯源卡全链路去灰雾精修与表格预览工作表切换去重，升级 ResearchSplitter 动态右栏宽度与 .rwb-md-body 网格防溢出，收口「笔记」页签为方案 A 纯个人笔记，优化活动层级与 1:1 学术角标溯源及瞬时定位高亮；未改变安装入口、端口、依赖或用户配置方式。",
-  "reason": "仅修改前端既有 React 组件、壳层样式表（ReportReaderCanvas.tsx、FileTypeIcon.tsx、FinGPTCitationCard.tsx、FinGPTCrossReviewModal.tsx、FinGPTExportModal.tsx、FinGPTHistorySidebar.tsx、FinGPTResearchPanel.tsx、FinGPTTerminal.tsx、workbench.tsx、fingpt-terminal.css、shell.css）及对应 FinGPT JS 单测（research_web_fingpt_{m2,v2_m2,v2_m3,v3_m2}.test.mjs），不改变 README 覆盖的安装、启动、端口或依赖。"
+  "summary": "新增 FinGPT 单章子智能体定向重跑与终稿刷新能力（POST /api/research/fingpt-harness/sessions/{sid}/branches/{branch_id}/rerun、branch_rerun.py、客户端 rerunBranch SSE 契约及右侧活动面板无框「重跑本章」交互）；未改变安装入口、端口、依赖或用户配置方式。",
+  "reason": "仅在既有 Research Web FinGPT 外置 Harness 后端与前端活动面板内扩展单章重跑与终稿刷新路径，并同步更新 API 清单、Python 文件索引与自动化回归，不改变 README 覆盖的安装、启动、端口或依赖。"
 }

@@ -27,6 +27,7 @@ from .adapters import (
     get_adapter,
     resolve_binary,
 )
+from .branch_rerun import resolve_branch_rerun_target, run_branch_rerun
 from .collaboration import (
     build_initial_collaboration_meta,
     run_collaboration_turn,
@@ -3391,6 +3392,140 @@ class FinGPTHarnessOrchestrator:
             perspective=persp_key,
         )
         return turn_id, start_after_seq
+
+    async def start_branch_rerun(
+        self,
+        sid: str,
+        *,
+        branch_id: str,
+        turn_id: str | None = None,
+        instruction: str | None = None,
+        refresh_synthesis: bool = True,
+    ) -> tuple[str, int]:
+        """Re-execute a single chapter/worker branch and optionally refresh lead synthesis."""
+        self._check_access()
+        if sid not in self.store.data.get("sessions", {}):
+            raise HarnessRuntimeError("研究会话不存在", "session_not_found", 404)
+        row = self._assert_external_session_row(sid)
+        existing = self._active_turns.get(sid)
+        if existing is not None and not existing.task.done():
+            raise HarnessRuntimeError("当前会话已有运行中的轮次", "session_busy", 409)
+
+        session_root = self.store.directory(sid)
+        ledger = self.ledgers.load(sid, session_root)
+        target_turn, target_branch, _ = resolve_branch_rerun_target(
+            ledger,
+            branch_id=branch_id,
+            turn_id=turn_id,
+        )
+        target_turn_id = str(target_turn["turn_id"])
+        canonical_branch_id = str(target_branch["collab_branch_id"])
+
+        cm = target_turn.get("collaboration_meta") or {}
+        lead_meta = cm.get("lead") if isinstance(cm.get("lead"), dict) else {}
+
+        branch_hid = str(
+            target_branch.get("harness_id")
+            or target_turn.get("harness_id")
+            or row.get("harness_id")
+            or ""
+        ).strip()
+        branch_model = (
+            str(
+                target_branch.get("model_id") or target_turn.get("model") or row.get("model") or ""
+            ).strip()
+            or None
+        )
+        branch_effort = target_turn.get("reasoning_effort") or row.get("reasoning_effort")
+        branch_spec = self._resolve_harness_spec(
+            branch_hid,
+            model=branch_model,
+            reasoning_effort=branch_effort,
+            require_ready=True,
+        )
+
+        lead_hid = str(
+            lead_meta.get("harness_id")
+            or target_turn.get("harness_id")
+            or row.get("harness_id")
+            or branch_hid
+        ).strip()
+        lead_model = (
+            str(
+                lead_meta.get("model_id") or target_turn.get("model") or row.get("model") or ""
+            ).strip()
+            or None
+        )
+        lead_spec = self._resolve_harness_spec(
+            lead_hid,
+            model=lead_model,
+            reasoning_effort=branch_effort,
+            require_ready=True,
+        )
+
+        effective_mode, effective_deep = resolve_mode_and_deep_research(
+            mode=target_turn.get("mode") or row.get("research_mode") or "agent",
+            deep_research=target_turn.get("deep_research"),
+            default_mode="agent",
+            default_deep=True,
+        )
+        effective_as_of = row.get("as_of")
+        pinned_ids = self._normalize_skill_id_list(row.get("pinned_skills"))
+        skill_records = self._resolve_skill_records(pinned_ids)
+        explicit_skills_block = ""
+        if skill_records:
+            ws = self._workspace(sid)
+            skill_lines = ["【会话置顶投研技能契约】"]
+            for rec in skill_records:
+                skill_lines.append(f"### 技能：{rec['name']} (`{rec['id']}`)")
+                guide = str(rec.get("guide") or "").strip()
+                if guide:
+                    skill_lines.append(guide[:4000])
+                asset_paths = rec.get("asset_paths") or []
+                if asset_paths:
+                    rel_list = ", ".join(f"`{p}`" for p in asset_paths[:10])
+                    skill_lines.append(f"配套参考文件（工作区 `{ws.root}`）：{rel_list}")
+            explicit_skills_block = "\n\n".join(skill_lines)
+
+        now = time.time()
+        row["status"] = "running"
+        row["updated_at"] = now
+        self.store.save()
+
+        start_after_seq = self._last_event_seq(sid)
+        task = asyncio.create_task(
+            run_branch_rerun(
+                self,
+                sid=sid,
+                target_turn_id=target_turn_id,
+                branch_id=canonical_branch_id,
+                branch_spec=branch_spec,
+                lead_spec=lead_spec,
+                instruction=instruction,
+                refresh_synthesis=bool(refresh_synthesis),
+                effective_mode=effective_mode,
+                effective_deep=effective_deep,
+                effective_as_of=effective_as_of,
+                explicit_skills_block=explicit_skills_block,
+            ),
+            name=f"fingpt-branch-rerun-{sid[:8]}-{canonical_branch_id}",
+        )
+        self._active_turns[sid] = _ActiveTurn(
+            session_id=sid,
+            turn_id=target_turn_id,
+            harness_id=branch_spec["id"],
+            adapter=None,
+            task=task,
+        )
+        log.info(
+            "fingpt_branch_rerun_started",
+            session_id=sid,
+            turn_id=target_turn_id,
+            branch_id=canonical_branch_id,
+            refresh_synthesis=bool(refresh_synthesis),
+            has_instruction=bool(str(instruction or "").strip()),
+        )
+        return target_turn_id, start_after_seq
 
     async def stop_turn(self, sid: str) -> dict[str, Any]:
         """Stop active turn cleanly (SIGTERM -> SIGKILL all process groups) while preserving partial artifacts."""

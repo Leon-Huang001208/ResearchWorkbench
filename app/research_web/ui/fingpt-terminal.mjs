@@ -442,6 +442,43 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
         throw err;
       }
     },
+    rerunBranch: async (branchId, payload = {}) => {
+      const targetId = session();
+      const userOnEvent = payload?.onEvent;
+      const userOnDone = payload?.onDone;
+      const prevStatus = s.detail?.id === targetId ? s.detail.status : null;
+      const prevCanCancel = s.detail?.id === targetId ? s.detail.can_cancel : false;
+      if (s.detail && s.detail.id === targetId) {
+        s.detail = { ...s.detail, status: 'running', can_cancel: true };
+        render();
+      }
+      try {
+        return await m3Api.rerunBranch(targetId, branchId, {
+          ...payload,
+          onEvent: (eventType, eventPayload, seq) => {
+            if (s.detail && s.detail.id === targetId && eventPayload && typeof eventPayload === 'object') {
+              s.detail = applyHarnessEvent(s.detail, eventType, eventPayload);
+              if (!['done', 'turn_end', 'cancelled', 'error'].includes(eventType)) {
+                s.detail.status = 'running';
+                s.detail.can_cancel = true;
+              }
+              render();
+            }
+            userOnEvent?.(eventType, eventPayload, seq);
+          },
+          onDone: (finalEvt) => {
+            void loadCatalog(['harnessSessions']);
+            userOnDone?.(finalEvt);
+          },
+        });
+      } catch (err) {
+        if (s.detail && s.detail.id === targetId && prevStatus !== null) {
+          s.detail = { ...s.detail, status: prevStatus, can_cancel: prevCanCancel };
+          render();
+        }
+        throw err;
+      }
+    },
     startTurnStream: (payload) => m3Api.startTurnStream(session(), payload),
   } : undefined;
   return {
