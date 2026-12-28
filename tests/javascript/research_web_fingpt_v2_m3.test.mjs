@@ -1121,7 +1121,7 @@ test('V2-M3 mounted UI: One-Click Cross-Review menu item, modal auto-suggestion,
     await flush(50);
 
     const crMenuBtn = env.root.querySelector('[data-answer-cross-review="true"]');
-    assert.ok(crMenuBtn && crMenuBtn.textContent.includes('交叉复核'), '交叉复核 item must appear inside … dropdown');
+    assert.ok(crMenuBtn && crMenuBtn.getAttribute('aria-label') === '交叉复核' && crMenuBtn.textContent.trim() === '', '交叉复核 icon-only item must appear inside … dropdown');
 
     // 3. Clicking 交叉复核 opens modal with auto-suggested different ready harness (Claude Code) & clean names (no (agy)/(dsh))
     crMenuBtn.click();

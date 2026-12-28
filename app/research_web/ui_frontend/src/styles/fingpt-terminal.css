@@ -94,7 +94,7 @@
   display: flex;
   flex-direction: column;
   overflow: auto;
-  padding: var(--space-5) var(--space-8);
+  padding: var(--space-5) var(--space-5);
 }
 .fg-home {
   width: min(100%, 48rem);
@@ -190,6 +190,11 @@
 @media (width <= 65.625rem) {
   .fg-turn-rail { position:relative; left:auto; flex:none; margin-left:calc(-1 * var(--space-2)); align-self:flex-start; }
 }
+/* Narrow center column resilience when right Research Space is dragged very wide */
+@container fg-main (width < 32rem) {
+  .fg-terminal .fg-bar { flex-wrap: wrap; row-gap: var(--space-1-5); }
+  .fg-bar .fg-model { max-width: 100%; }
+}
 /* Hide floating left-margin turn ticks whenever the center column lacks spacious margins (< 64rem / 1024px) */
 @container fg-main (width < 64rem) {
   .fg-turn-rail { display:none; }
@@ -274,13 +279,36 @@
 .fg-source-body .rwb-button { justify-self:start; }
 .fg-sources li { scroll-margin-block:var(--space-4); padding:var(--space-3) var(--space-2); gap:var(--space-2); }
 .fg-sources li[data-active=true] { background:var(--hover); border-radius:var(--radius-md); }
-.fg-source-id,.fg-body a[href^="#fg-source-"] { display:inline-flex; color:var(--accent); background:var(--hover); height:fit-content; font-size:var(--text-xs); font-weight:var(--weight-semibold); border-radius:var(--radius-md); padding:var(--space-0-5) var(--space-1-5); font-variant-numeric:tabular-nums; }
+.fg-source-id { display:inline-flex; color:var(--accent); background:var(--hover); height:fit-content; font-size:var(--text-xs); font-weight:var(--weight-semibold); border-radius:var(--radius-md); padding:var(--space-0-5) var(--space-1-5); font-variant-numeric:tabular-nums; }
 .fg-body a[href^="#fg-source-"] {
-  display:inline; font-size:var(--text-2xs); line-height:0; vertical-align:super;
-  margin-inline:var(--space-0-5); padding:0; background:none; text-decoration:none;
+  display: inline;
+  vertical-align: super;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.7em;
+  line-height: 0;
+  font-weight: var(--weight-semibold);
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0 1px;
+  margin-inline: 1px 0;
+  text-decoration: none;
+  cursor: pointer;
 }
-.fg-body a[href^="#fg-source-"] + a[href^="#fg-source-"]::before { content:","; margin-right:var(--space-0-5); }
-.fg-body a[href^="#fg-source-"]:hover { text-decoration:underline; }
+.fg-body a[href^="#fg-source-"] + a[href^="#fg-source-"]::before {
+  content: ",";
+  margin-right: 1px;
+  color: var(--muted);
+  font-weight: var(--weight-normal);
+}
+.fg-body a[href^="#fg-source-"]:hover {
+  color: var(--text);
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .fg-file,.fg-note { font-size:var(--text-md); border-bottom:1px solid var(--line); padding-block:var(--space-3); }
 .fg-note .ui-icon { margin-right:var(--space-2); }
 .fg-trail header strong { font-size:var(--text-md); font-weight:var(--weight-semibold); }
@@ -316,16 +344,139 @@
 @media (hover:hover) and (pointer:fine) {
   .fg-history .fg-study { position:relative; }
   #app .app-shell #main .fg-history .fg-study .rwb-button {
-    position:absolute; inset-inline-end:var(--space-1); top:var(--space-1);
-    width:var(--space-7); height:var(--space-7); padding:0;
+    position:absolute; inset-inline-end:var(--space-1-5); top:var(--space-1-5);
+    width:var(--space-6); height:var(--space-6); min-height:var(--space-6); padding:0;
+    background:transparent; border-color:transparent; box-shadow:none;
+    transition:opacity var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+  }
+  #app .app-shell #main .fg-history .fg-study .rwb-button:is(:hover,:focus-visible):not(:disabled) {
+    background:transparent; border-color:transparent; color:var(--text);
   }
   .fg-history .fg-study:not(:hover,:focus-within) .rwb-button { opacity:0; pointer-events:none; }
-  .fg-history .fg-study:is(:hover,:focus-within) .fg-history-title { padding-inline-end:var(--space-7); }
+  .fg-history .fg-study .fg-history-title > :is(time, small) {
+    transition:opacity var(--duration-fast) var(--ease-standard);
+  }
+  .fg-history .fg-study:is(:hover,:focus-within) .fg-history-title > :is(time, small) {
+    opacity:0; pointer-events:none;
+  }
 }
-.rwb-dialog.fg-report-reader[data-size=lg] { width:min(68.75rem,96vw); height:94dvh; }
-.fg-report-reader .fg-body { margin-inline:auto; max-width:48rem; }
-.fg-report-reader .rwb-dialog-surface { padding:var(--space-5) var(--space-6) var(--space-6); }
-.fg-reader-actions { justify-content:flex-end; }
+.rwb-dialog.fg-report-reader[data-size=lg] { width:min(74rem,96vw); height:94dvh; }
+.fg-report-reader .rwb-dialog-surface { padding:0; display:flex; flex-direction:column; overflow:hidden; }
+.fg-report-reader .rwb-dialog-surface > header {
+  padding:var(--space-4) var(--space-6);
+  border-bottom:1px solid var(--line);
+  margin:0;
+  gap:var(--space-4);
+}
+.fg-report-reader .rwb-dialog-surface > header h2 {
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  font-size:var(--text-sm);
+  font-weight:var(--weight-medium);
+  color:var(--muted);
+}
+.fg-report-reader .rwb-dialog-body {
+  flex:1;
+  min-height:0;
+  overflow:auto;
+  padding:var(--space-6) var(--space-6) var(--space-8);
+}
+.fg-reader-header-actions {
+  display:inline-flex;
+  align-items:center;
+  gap:var(--space-1);
+}
+#app .app-shell #main dialog.rwb-dialog.fg-report-reader .fg-reader-header-actions .rwb-button[data-variant='ghost'],
+dialog.rwb-dialog.fg-report-reader[open] .fg-reader-header-actions .rwb-button[data-variant='ghost'] {
+  background:transparent;
+  border-color:transparent;
+  color:var(--muted);
+  font-weight:var(--weight-normal);
+}
+#app .app-shell #main dialog.rwb-dialog.fg-report-reader .fg-reader-header-actions .rwb-button[data-variant='ghost']:hover:not(:disabled),
+dialog.rwb-dialog.fg-report-reader[open] .fg-reader-header-actions .rwb-button[data-variant='ghost']:hover:not(:disabled) {
+  background:transparent;
+  border-color:transparent;
+  color:var(--text);
+}
+.fg-reader-layout {
+  display:block;
+  margin-inline:auto;
+  max-width:46rem;
+}
+.fg-reader-layout.has-toc {
+  display:grid;
+  grid-template-columns:13rem minmax(0, 46rem);
+  justify-content:center;
+  align-items:start;
+  gap:var(--space-8);
+  max-width:64rem;
+}
+.fg-reader-toc {
+  position:sticky;
+  top:0;
+  max-height:calc(94dvh - 7rem);
+  overflow:auto;
+  padding-inline-end:var(--space-3);
+  border-inline-end:1px solid var(--line);
+}
+.fg-reader-toc-label {
+  font-size:var(--text-2xs);
+  font-weight:var(--weight-medium);
+  color:var(--muted);
+  margin-bottom:var(--space-2);
+  letter-spacing:0.04em;
+}
+.fg-reader-toc ol {
+  list-style:none;
+  margin:0;
+  padding:0;
+  display:flex;
+  flex-direction:column;
+  gap:var(--space-0-5);
+}
+.fg-reader-toc li[data-level='3'] {
+  padding-inline-start:var(--space-2-5);
+}
+.fg-reader-toc button {
+  display:block;
+  width:100%;
+  padding:var(--space-1) 0;
+  border:0;
+  background:transparent;
+  color:var(--muted);
+  font:inherit;
+  font-size:var(--text-xs);
+  line-height:var(--leading-snug);
+  text-align:left;
+  cursor:pointer;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  transition:color var(--duration-fast) var(--ease-standard);
+}
+.fg-reader-toc button:hover {
+  color:var(--text);
+}
+.fg-reader-article {
+  min-width:0;
+}
+.fg-report-reader .fg-body {
+  margin-inline:auto;
+  max-width:46rem;
+  line-height:var(--leading-relaxed);
+}
+@media (max-width: 56rem) {
+  .fg-reader-layout.has-toc {
+    display:block;
+    max-width:46rem;
+  }
+  .fg-reader-toc {
+    display:none;
+  }
+}
 .fg-export-options .rwb-button { justify-content:flex-start; }
 .fg-desk-content .fg-note .fg-body { font-size:var(--text-md); }
 /* Share the workspace grid row without painting a strip over the conversation. */
@@ -855,6 +1006,9 @@
 }
 
 /* Only the FinGPT conversation owns this splitter and its quiet scroll surfaces. */
+#app .app-shell.rwb-single-sidebar-shell:has(.fg-terminal) .navigation-column .secondary-sidebar {
+  display: none;
+}
 .fg-space-splitter { display:none; }
 @media (width > 65.625rem) {
   #app .app-shell.rwb-single-sidebar-shell.context-open:has(> .fg-space-splitter) {
@@ -880,16 +1034,16 @@
   #app :is(.fg-terminal,.fg-terminal *, .fg-space-splitter ~ .context-panel, .fg-space-splitter ~ .context-panel *)::-webkit-scrollbar { display:none; }
 }
 
-/* FinGPT research space. Size from the split pane rather than the window. */
+/* FinGPT research space. Fill the split pane edge-to-edge at any width (T3 Code parity). */
 #app .context-panel:is(:has(.fg-space-nav), [data-m2-space="true"]) {
   container: fg-space / inline-size;
-  --fg-reading-width: 48rem;
+  --fg-reading-width: none;
 }
 #app :is(.fg-reference-host, [data-fg-view]:is([data-fg-view=activity],[data-fg-view=datasets],[data-fg-view=files],[data-fg-view=evidence])) {
-  --fg-inset: clamp(var(--space-3), 4cqi, var(--space-6));
+  --fg-inset: var(--space-4);
   min-width:0; flex:1; overflow-wrap:anywhere; font-size:var(--text-md); line-height:var(--leading-normal);
   & :is(.fg-desk-content, .context-section, section[aria-label="研究证据索引"]) {
-    box-sizing:border-box; width:100%; max-width:var(--fg-reading-width); margin-inline:auto;
+    box-sizing:border-box; width:100%; max-width:var(--fg-reading-width); margin-inline:0;
   }
   & :is(.context-section,section[aria-label="研究证据索引"]) {
     padding:var(--space-4) var(--fg-inset); margin-block:0; border:0; background:none;
@@ -1830,13 +1984,6 @@
   margin: 0;
   padding: 0;
 }
-.fg-file-include-check {
-  flex: none;
-  width: var(--space-4);
-  height: var(--space-4);
-  accent-color: var(--accent);
-  cursor: pointer;
-}
 .fg-workspace-file-row[data-included='false'] .fg-workspace-file-name {
   opacity: 0.55;
   text-decoration: line-through;
@@ -2689,7 +2836,7 @@ a.fg-icon-action.rwb-button:hover {
 }
 .fg-m2-history .fg-history-title time,
 .fg-m2-history .fg-history-title small {
-  font-family: var(--font-num);
+  font-family: inherit;
   font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
   color: var(--muted);
@@ -2774,25 +2921,30 @@ a.fg-icon-action.rwb-button:hover {
   background: color-mix(in srgb, var(--hover) 50%, transparent);
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 }
-.fg-assistant .fg-body a.rwb-md-link[href^='#fg-source-'] {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: var(--space-4);
-  padding: 0 var(--space-1);
-  margin-inline: 1px;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+.fg-assistant .fg-body a.rwb-md-link[href^='#fg-source-'],
+.fg-report-reader .fg-body a.rwb-md-link[href^='#fg-source-'] {
+  display: inline;
+  vertical-align: super;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.7em;
+  line-height: 0;
+  font-weight: var(--weight-semibold);
   color: var(--accent);
-  font-family: var(--font-num);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0 1px;
+  margin-inline: 1px 0;
   text-decoration: none;
-  vertical-align: 0.1em;
+  cursor: pointer;
 }
-.fg-assistant .fg-body a.rwb-md-link[href^='#fg-source-']:hover {
-  background: var(--accent);
-  color: var(--on-accent);
+.fg-assistant .fg-body a.rwb-md-link[href^='#fg-source-']:hover,
+.fg-report-reader .fg-body a.rwb-md-link[href^='#fg-source-']:hover {
+  background: transparent;
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .fg-answer-footer {
@@ -2832,8 +2984,8 @@ a.fg-icon-action.rwb-button:hover {
   border: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
 }
 :root[data-theme='dark'] .fg-user-notes-editor {
-  background: color-mix(in srgb, var(--surface) 80%, var(--canvas));
-  border: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
+  background: transparent;
+  border: 0;
 }
 :root[data-theme='dark'] .fg-mini-table th,
 :root[data-theme='dark'] .fg-preview-table th,
@@ -2849,77 +3001,126 @@ a.fg-icon-action.rwb-button:hover {
 }
 
 
-/* FinGPT M3: Unified Export & Cross-Module Deliver Modal (Light + Dark Dual-Theme) */
+/* FinGPT M3: Unified Export & Cross-Module Deliver Modal (Editorial Hairline Light + Dark) */
 .fg-export-modal-body {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
 }
+.fg-export-doc-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-bottom: var(--space-2-5);
+  border-bottom: 1px solid var(--line);
+}
 .fg-export-doc-title {
   font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   color: var(--text);
-  padding-bottom: var(--space-2);
-  border-bottom: 1px solid var(--line);
+  line-height: var(--leading-snug);
+  min-width: 0;
+}
+.fg-export-doc-meta {
+  flex: none;
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  white-space: nowrap;
 }
 .fg-export-section {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
 }
+.fg-export-section + .fg-export-section {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
 .fg-export-section h4 {
   margin: 0;
-  font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
   color: var(--muted);
-  letter-spacing: 0.03em;
+  letter-spacing: 0.04em;
 }
 .fg-export-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2);
+  gap: var(--space-1) var(--space-4);
 }
-@media (max-width: 34rem) {
-  .fg-export-grid {
+.fg-export-grid-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.fg-export-grid-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (max-width: 36rem) {
+  .fg-export-grid,
+  .fg-export-grid-3,
+  .fg-export-grid-2 {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-dialog.rwb-dialog.fg-export-modal .fg-export-grid button.fg-export-item.rwb-button[data-variant] {
+#app .app-shell #main dialog.rwb-dialog.fg-export-modal .fg-export-grid button.fg-export-item.rwb-button[data-variant='ghost'],
+dialog.rwb-dialog.fg-export-modal[open] .fg-export-grid button.fg-export-item.rwb-button[data-variant='ghost'] {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: flex-start;
   gap: var(--space-2-5);
   width: 100%;
   height: auto;
-  min-height: var(--space-12);
-  padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--surface) 88%, var(--canvas));
+  min-height: var(--space-10);
+  padding: var(--space-2) 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   text-align: left;
   white-space: normal;
-  transition:
-    background-color var(--duration-fast) var(--ease-standard),
-    border-color var(--duration-fast) var(--ease-standard),
-    box-shadow var(--duration-fast) var(--ease-standard);
+  box-shadow: none;
+  transition: color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard);
 }
-dialog.rwb-dialog.fg-export-modal .fg-export-grid button.fg-export-item.rwb-button[data-variant]:hover:not(:disabled) {
-  background: var(--hover);
-  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
-  box-shadow: var(--shadow-xs, var(--shadow-sm));
+#app .app-shell #main dialog.rwb-dialog.fg-export-modal .fg-export-grid button.fg-export-item.fg-export-item-file.rwb-button[data-variant='ghost'],
+dialog.rwb-dialog.fg-export-modal[open] .fg-export-grid button.fg-export-item.fg-export-item-file.rwb-button[data-variant='ghost'] {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1-5);
+  padding: var(--space-2) 0;
 }
-dialog.rwb-dialog.fg-export-modal .fg-export-grid button.fg-export-item.rwb-button[data-variant][aria-pressed='true'] {
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+.fg-export-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
 }
-dialog.rwb-dialog.fg-export-modal .fg-export-item .ui-icon {
+.fg-export-ext {
+  font-family: var(--font-num);
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  opacity: 0.72;
+}
+#app .app-shell #main dialog.rwb-dialog.fg-export-modal .fg-export-grid button.fg-export-item.rwb-button[data-variant='ghost']:hover:not(:disabled),
+dialog.rwb-dialog.fg-export-modal[open] .fg-export-grid button.fg-export-item.rwb-button[data-variant='ghost']:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+}
+#app .app-shell #main dialog.rwb-dialog.fg-export-modal .fg-export-grid button.fg-export-item.rwb-button[data-variant='ghost'][aria-pressed='true'],
+dialog.rwb-dialog.fg-export-modal[open] .fg-export-grid button.fg-export-item.rwb-button[data-variant='ghost'][aria-pressed='true'] {
+  background: transparent;
+  border-color: transparent;
+}
+dialog.rwb-dialog.fg-export-modal .fg-export-item > .ui-icon:first-child {
   flex: none;
   width: var(--space-4);
   height: var(--space-4);
-  margin-top: 2px;
-  color: var(--accent);
+  color: var(--muted);
 }
-dialog.rwb-dialog.fg-export-modal .fg-export-item > span {
+dialog.rwb-dialog.fg-export-modal .fg-export-item:hover > .ui-icon:first-child,
+dialog.rwb-dialog.fg-export-modal .fg-export-item[aria-pressed='true'] > .ui-icon:first-child {
+  color: var(--text);
+}
+dialog.rwb-dialog.fg-export-modal .fg-export-item-copy {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -2934,20 +3135,34 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item strong {
   line-height: var(--leading-snug);
 }
 dialog.rwb-dialog.fg-export-modal .fg-export-item small {
-  font-size: var(--text-xs);
+  font-size: var(--text-2xs);
   color: var(--muted);
   font-weight: var(--weight-normal);
   line-height: var(--leading-snug);
+}
+.fg-export-arrow {
+  flex: none;
+  width: var(--space-3-5);
+  height: var(--space-3-5);
+  color: var(--muted);
+  opacity: 0.35;
+  transition: opacity var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-standard);
+}
+dialog.rwb-dialog.fg-export-modal .fg-export-item:hover .fg-export-arrow,
+dialog.rwb-dialog.fg-export-modal .fg-export-item[aria-pressed='true'] .fg-export-arrow {
+  opacity: 0.9;
+  color: var(--text);
 }
 
 .fg-linkage-subpanel {
   display: flex;
   flex-direction: column;
   gap: var(--space-2-5);
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--hover);
+  padding: var(--space-2) 0 var(--space-2) var(--space-3);
+  border: 0;
+  border-inline-start: 2px solid var(--line);
+  border-radius: 0;
+  background: transparent;
 }
 .fg-linkage-channels {
   display: flex;
@@ -3256,11 +3471,11 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 }
 
 .fg-m2-panel .fg-source-card[data-active='true'] {
-  background: color-mix(in srgb, var(--accent) 10%, var(--hover));
-  box-shadow: inset 2px 0 0 var(--accent);
+  background: transparent;
+  box-shadow: none;
 }
 :root[data-theme='dark'] .fg-m2-panel .fg-source-card[data-active='true'] {
-  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  background: transparent;
 }
 :root[data-theme='dark'] .fg-body .rwb-md-figure figcaption {
   border-top-color: color-mix(in srgb, var(--text) 10%, transparent);
@@ -4865,25 +5080,24 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 }
 .fg-cr-target-note {
   display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-2-5);
-  border-radius: var(--radius-md);
-  background: var(--color-well, color-mix(in srgb, var(--text) 4.8%, transparent));
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: 0 0 var(--space-2-5);
+  border-bottom: 1px solid var(--line);
+  background: transparent;
   color: var(--muted);
   font-size: var(--text-xs);
-  line-height: var(--leading-normal);
+  line-height: var(--leading-snug);
 }
 .fg-cr-target-note .ui-icon {
   flex: none;
   width: var(--space-3-5);
   height: var(--space-3-5);
-  margin-top: 2px;
-  color: var(--text);
+  color: var(--muted);
 }
 .fg-cr-target-note strong {
   color: var(--text);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
 }
 .fg-cr-section {
   display: flex;
@@ -4895,9 +5109,10 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-2);
-  font-size: var(--text-xs);
+  font-size: var(--text-2xs);
   font-weight: var(--weight-medium);
   color: var(--muted);
+  letter-spacing: 0.03em;
 }
 .fg-cr-section-head small {
   font-weight: var(--weight-normal);
@@ -4905,30 +5120,38 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 }
 .fg-cr-provider-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
-  gap: var(--space-2);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1) var(--space-4);
 }
 .fg-cr-provider-card {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-2-5);
   min-width: 0;
-  padding: var(--space-2) var(--space-2-5);
-  border: 1.5px solid transparent;
-  border-radius: var(--radius-md);
-  background: var(--color-well, color-mix(in srgb, var(--text) 4.8%, transparent));
+  padding: var(--space-2) 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
   color: var(--text);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+  opacity: 0.62;
+  transition: opacity var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+}
+.fg-cr-provider-card.is-primary-muted {
+  opacity: 0.48;
 }
 .fg-cr-provider-card:hover:not(:disabled) {
-  background: var(--hover);
+  opacity: 1;
+  background: transparent;
 }
 .fg-cr-provider-card.is-active {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  opacity: 1;
+  border-bottom-color: var(--text);
+  background: transparent;
+  box-shadow: none;
 }
 .fg-cr-provider-icon {
   flex: none;
@@ -4937,10 +5160,11 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  flex: 1;
 }
 .fg-cr-provider-name {
   font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4952,6 +5176,12 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.fg-cr-provider-check {
+  flex: none;
+  width: var(--space-3-5);
+  height: var(--space-3-5);
+  color: var(--text);
 }
 .fg-cr-model-row {
   display: grid;
@@ -4966,40 +5196,56 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   color: var(--muted);
 }
 .fg-cr-perspectives {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1) var(--space-4);
+}
+@media (max-width: 34rem) {
+  .fg-cr-perspectives {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.fg-cr-perspective-card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1-5);
-}
-.fg-cr-perspective-row {
-  display: flex;
   align-items: flex-start;
-  gap: var(--space-2-5);
-  padding: var(--space-2) var(--space-2-5);
-  border: 1.5px solid transparent;
-  border-radius: var(--radius-md);
-  background: var(--color-well, color-mix(in srgb, var(--text) 4.8%, transparent));
+  gap: var(--space-1-5);
+  padding: var(--space-2) 0 var(--space-2-5);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
   color: var(--text);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
+  opacity: 0.62;
+  transition: opacity var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
 }
-.fg-cr-perspective-row:hover:not(:disabled) {
-  background: var(--hover);
+.fg-cr-perspective-card:hover:not(:disabled) {
+  opacity: 1;
+  background: transparent;
 }
-.fg-cr-perspective-row.is-active {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+.fg-cr-perspective-card.is-active {
+  opacity: 1;
+  border-bottom-color: var(--text);
+  background: transparent;
+  box-shadow: none;
+}
+.fg-cr-perspective-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
 }
 .fg-cr-perspective-icon {
   flex: none;
   width: var(--space-4);
   height: var(--space-4);
-  margin-top: 2px;
   color: var(--muted);
 }
-.fg-cr-perspective-row.is-active .fg-cr-perspective-icon {
-  color: var(--accent);
+.fg-cr-perspective-card.is-active .fg-cr-perspective-icon {
+  color: var(--text);
 }
 .fg-cr-perspective-copy {
   display: flex;
@@ -5008,18 +5254,42 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   min-width: 0;
 }
 .fg-cr-perspective-copy strong {
-  font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
   color: var(--text);
+  line-height: var(--leading-snug);
 }
 .fg-cr-perspective-copy small {
-  font-size: var(--text-xs);
+  font-size: var(--text-2xs);
   color: var(--muted);
   line-height: var(--leading-snug);
 }
-.fg-cr-textarea {
-  resize: vertical;
-  min-height: var(--space-12);
+#app .app-shell #main dialog.rwb-dialog.fg-cross-review-modal textarea.fg-cr-textarea,
+dialog.rwb-dialog.fg-cross-review-modal[open] textarea.fg-cr-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: none;
+  min-height: var(--space-10);
+  padding: var(--space-1-5) 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  box-shadow: none;
+  transition: border-color var(--duration-fast) var(--ease-standard);
+}
+#app .app-shell #main dialog.rwb-dialog.fg-cross-review-modal textarea.fg-cr-textarea::placeholder,
+dialog.rwb-dialog.fg-cross-review-modal[open] textarea.fg-cr-textarea::placeholder {
+  color: var(--placeholder, var(--muted));
+}
+#app .app-shell #main dialog.rwb-dialog.fg-cross-review-modal textarea.fg-cr-textarea:focus,
+dialog.rwb-dialog.fg-cross-review-modal[open] textarea.fg-cr-textarea:focus {
+  outline: none;
+  border-bottom-color: var(--text);
 }
 .fg-cr-empty,
 .fg-cr-hint {
@@ -5032,6 +5302,25 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
+  padding-top: var(--space-1);
+}
+#app .app-shell #main dialog.rwb-dialog.fg-cross-review-modal .fg-cr-submit.rwb-button[data-variant='primary'],
+dialog.rwb-dialog.fg-cross-review-modal[open] .fg-cr-submit.rwb-button[data-variant='primary'] {
+  height: var(--space-8);
+  background: transparent;
+  color: var(--text);
+  border-color: transparent;
+  border-radius: var(--radius-md);
+  padding-inline: var(--space-3);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+#app .app-shell #main dialog.rwb-dialog.fg-cross-review-modal .fg-cr-submit.rwb-button[data-variant='primary']:hover:not(:disabled),
+dialog.rwb-dialog.fg-cross-review-modal[open] .fg-cr-submit.rwb-button[data-variant='primary']:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text);
+  opacity: 0.72;
 }
 
 /* 2. Answer Actions `…` Cross-Review Item & Specialist Card */
@@ -5332,12 +5621,12 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding: 0 var(--space-1-5);
-  border-radius: var(--radius-sm);
-  background: var(--hover);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--muted);
   font-size: var(--text-2xs);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-normal);
   white-space: nowrap;
   flex-shrink: 0;
   flex: none;
@@ -5346,32 +5635,64 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   flex: none;
 }
 
-/* 5. Session Inspector Section 3 Collaborator & Subagent Roster (T3 Code flat single-line) */
+/* 5. Session Inspector Section 3 Collaborator & Subagent Roster (clear primary/secondary tree hierarchy) */
+#app .fg-overview.fg-session-inspector .fg-inspector-turn-row {
+  min-height: var(--space-7);
+}
+#app .fg-overview.fg-session-inspector .fg-inspector-turn-row .fg-inspector-row-main {
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+#app .fg-overview.fg-session-inspector .fg-inspector-turn-row .fg-inspector-row-trail {
+  color: color-mix(in srgb, var(--text) 72%, var(--muted));
+}
 .fg-inspector-turn-sub {
   color: var(--muted);
   font-weight: var(--weight-normal);
 }
-.fg-inspector-collab-row {
-  padding-inline-start: var(--space-6);
-  font-size: var(--text-xs);
-}
-.fg-inspector-collab-roster {
+#app .fg-overview.fg-session-inspector .fg-inspector-collab-roster,
+#app .fg-overview.fg-session-inspector .fg-inspector-collab-group {
   display: flex;
   flex-direction: column;
-  gap: var(--space-0-5);
+  gap: 1px;
+  margin-inline-start: var(--space-4);
+  margin-block: var(--space-0-5) var(--space-1-5);
+  padding-inline-start: var(--space-2-5);
+  border-inline-start: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
 }
-.fg-inspector-subagent-row {
-  padding-inline-start: var(--space-5);
-  min-height: var(--space-7);
+#app .fg-overview.fg-session-inspector .fg-inspector-subagent-row,
+#app .fg-overview.fg-session-inspector .fg-inspector-collab-row,
+#app .fg-overview.fg-session-inspector .fg-inspector-more-btn {
+  min-height: var(--space-6);
+  padding: var(--space-1) var(--space-1-5);
+  gap: var(--space-1-5);
   font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
 }
-.fg-inspector-subagent-row.is-synthesis {
+#app .fg-overview.fg-session-inspector :is(.fg-inspector-subagent-row, .fg-inspector-collab-row) .fg-inspector-icon {
+  width: 0.8125rem;
+  height: 0.8125rem;
+  opacity: 0.82;
+}
+#app .fg-overview.fg-session-inspector :is(.fg-inspector-subagent-row, .fg-inspector-collab-row) .fg-inspector-row-main {
+  font-weight: var(--weight-normal);
+  color: color-mix(in srgb, var(--text) 84%, var(--muted));
+}
+#app .fg-overview.fg-session-inspector .fg-inspector-subagent-row:hover .fg-inspector-row-main {
+  color: var(--text);
+}
+#app .fg-overview.fg-session-inspector .fg-inspector-subagent-row.is-synthesis {
+  margin-top: var(--space-1);
+  padding-top: var(--space-1-5);
+  border-top: 1px dashed color-mix(in srgb, var(--line) 75%, transparent);
+  border-radius: 0;
   color: var(--muted);
 }
-.fg-inspector-more-btn {
-  padding-inline-start: var(--space-5);
+#app .fg-overview.fg-session-inspector .fg-inspector-subagent-row.is-synthesis .fg-inspector-row-main {
   color: var(--muted);
-  font-size: var(--text-xs);
+}
+#app .fg-overview.fg-session-inspector .fg-inspector-more-btn {
+  color: var(--muted);
 }
 .fg-inspector-trail-danger {
   color: var(--color-danger);
@@ -6815,10 +7136,10 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 .fg-subagent-row {
   display: flex;
   align-items: center;
-  gap: var(--space-2-5);
-  width: 100%;
-  padding: var(--space-2) var(--space-2);
-  margin-inline: calc(var(--space-2) * -1);
+  gap: var(--space-2);
+  width: calc(100% + var(--space-3));
+  padding: var(--space-1-5) var(--space-1-5);
+  margin-inline: calc(var(--space-1-5) * -1);
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
@@ -6835,20 +7156,25 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   flex: none;
   display: inline-grid;
   place-items: center;
-  width: var(--space-6);
-  height: var(--space-6);
-  border-radius: var(--radius-full);
-  background: var(--color-well);
+  width: var(--space-4);
+  height: var(--space-4);
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.fg-subagent-row-icon .ui-icon {
+  width: 0.875rem;
+  height: 0.875rem;
 }
 .fg-subagent-row-body {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-0-5);
+  gap: 2px;
 }
 .fg-subagent-row-title {
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   font-weight: var(--weight-medium);
   color: var(--text);
   overflow: hidden;
@@ -6856,7 +7182,7 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   white-space: nowrap;
 }
 .fg-subagent-row-sub {
-  font-size: var(--text-xs);
+  font-size: var(--text-2xs);
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -6867,7 +7193,7 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: var(--space-0-5);
+  gap: 2px;
   font-size: var(--text-2xs);
   color: var(--muted);
 }
@@ -6879,15 +7205,36 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 }
 .fg-subagent-row-open {
   flex: none;
-  width: var(--space-3-5);
+  width: 0;
   height: var(--space-3-5);
+  margin-inline-start: calc(var(--space-2) * -1);
   color: var(--muted);
   opacity: 0;
-  transition: opacity var(--duration-fast) var(--ease-standard);
+  overflow: hidden;
+  transition:
+    width var(--duration-fast) var(--ease-standard),
+    margin-inline-start var(--duration-fast) var(--ease-standard),
+    opacity var(--duration-fast) var(--ease-standard);
 }
 .fg-subagent-row:hover .fg-subagent-row-open,
 .fg-subagent-row:focus-visible .fg-subagent-row-open {
-  opacity: 0.9;
+  width: var(--space-3-5);
+  margin-inline-start: 0;
+  opacity: 0.85;
+}
+.fg-subagent-synthesis-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+  padding: var(--space-2) 0 var(--space-1);
+  border-top: 1px dashed color-mix(in srgb, var(--line) 75%, transparent);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.fg-subagent-synthesis-title {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .fg-subagent-detail-view {
@@ -8041,8 +8388,8 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 .fg-file-tree-toolbar {
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
-  margin-bottom: var(--space-2-5);
+  gap: var(--space-1);
+  margin-bottom: var(--space-1-5);
 }
 .fg-file-tree-toolbar > .fg-icon-action:first-child {
   margin-inline-start: calc(var(--space-1-5) * -1);
@@ -8060,21 +8407,25 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 .fg-file-tree-search {
   width: 100%;
   height: var(--space-7);
-  padding: 0 var(--space-6) 0 var(--space-2-5);
-  border: 0;
+  padding: 0 var(--space-6) 0 var(--space-1-5);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
-  background: var(--color-well);
+  background: transparent;
   color: var(--text);
   font: inherit;
   font-size: var(--text-xs);
   outline: none;
-  transition: background-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
 }
 .fg-file-tree-search::placeholder {
   color: var(--placeholder, var(--muted));
 }
-.fg-file-tree-search:focus-visible {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 55%, transparent);
+#app .app-shell #main .fg-file-tree-search:focus,
+#app .app-shell #main .fg-file-tree-search:focus-visible {
+  outline: none;
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--color-info) 65%, var(--line));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-info) 16%, transparent);
 }
 .fg-file-tree-clear {
   position: absolute;
@@ -8106,14 +8457,20 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   padding: 0;
   border: 0;
 }
-.fg-workspace-files.is-standalone {
+.fg-m2-panel [data-panel-view='files'] .fg-workspace-files {
+  margin-top: var(--space-3);
+  border-top: 0;
+  padding-top: 0;
+}
+.fg-workspace-files.is-standalone,
+.fg-m2-panel [data-panel-view='files'] .fg-workspace-files.is-standalone {
   margin-top: 0;
   border-top: 0;
   padding-top: 0;
 }
 .fg-m2-panel [data-panel-view='files'] .fg-panel-block-head {
-  align-items: baseline;
-  margin-bottom: var(--space-1-5);
+  align-items: center;
+  margin-bottom: var(--space-1);
 }
 .fg-m2-panel [data-panel-view='files'] .fg-panel-block-head h4 {
   font-size: var(--text-xs);
@@ -8135,6 +8492,61 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 .fg-m2-panel [data-panel-view='files'] .fg-panel-block-head .rwb-button:hover {
   color: var(--text);
 }
+.fg-files-inputs-block {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.fg-files-inputs-block .fg-workspace-file-row {
+  padding-block: 0;
+  border-bottom: 0;
+}
+.fg-files-inputs-block .fg-workspace-file-head {
+  position: relative;
+  height: var(--space-6);
+  padding-inline: var(--space-1);
+  border-radius: var(--radius-sm);
+  gap: var(--space-1-5);
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.fg-files-inputs-block .fg-workspace-file-head:hover {
+  background: var(--hover);
+}
+.fg-files-inputs-block .fg-file-row-main {
+  gap: var(--space-1-5);
+  height: 100%;
+  padding: 0;
+  margin-inline-start: 0;
+}
+.fg-files-inputs-block .fg-file-row-main:hover {
+  background: transparent;
+}
+.fg-files-inputs-block .fg-file-row-copy {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+}
+.fg-files-inputs-block .fg-workspace-file-name {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  line-height: var(--leading-tight);
+}
+.fg-files-inputs-block .fg-file-row-meta {
+  margin-inline-start: auto;
+  flex: none;
+  gap: var(--space-1-5);
+  font-size: var(--text-2xs);
+  opacity: 0.78;
+}
+.fg-files-inputs-block .fg-workspace-file-row:is(:hover, :focus-within) .fg-file-row-meta {
+  opacity: 0;
+}
+.fg-files-inputs-block .fg-workspace-file-actions {
+  position: absolute;
+  inset-inline-end: var(--space-1);
+  top: 50%;
+  transform: translateY(-50%);
+}
 .fg-tree-dir {
   display: flex;
   flex-direction: column;
@@ -8146,21 +8558,27 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   content: '';
   position: absolute;
   top: 0;
-  bottom: var(--space-1);
-  inset-inline-start: calc(var(--space-3) + var(--fg-tree-depth, 0) * var(--space-4));
+  bottom: 0;
+  inset-inline-start: calc(var(--space-2-5) + var(--fg-tree-depth, 0) * var(--space-3-5));
   width: 1px;
-  background: color-mix(in srgb, var(--line) 65%, transparent);
+  background: color-mix(in srgb, var(--line) 85%, transparent);
+  opacity: 0;
   pointer-events: none;
+  z-index: 1;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+.fg-file-tree:hover .fg-tree-children::before {
+  opacity: 1;
 }
 .fg-tree-dir-row {
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-1);
   width: 100%;
-  height: var(--space-7);
+  height: var(--space-6);
   padding-block: 0;
-  padding-inline-end: var(--space-2);
-  padding-inline-start: calc(var(--space-1-5) + var(--fg-tree-depth, 0) * var(--space-4));
+  padding-inline-end: var(--space-1-5);
+  padding-inline-start: calc(var(--space-1) + var(--fg-tree-depth, 0) * var(--space-3-5));
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -8176,8 +8594,8 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   background: var(--hover);
 }
 .fg-tree-chevron {
-  width: var(--space-3-5);
-  height: var(--space-3-5);
+  width: var(--space-3);
+  height: var(--space-3);
   color: var(--muted);
   flex: none;
 }
@@ -8193,9 +8611,9 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   border-bottom: 0;
 }
 .fg-workspace-file-row.fg-tree-leaf > .fg-workspace-file-head {
-  height: var(--space-7);
+  height: var(--space-6);
   padding-inline-end: var(--space-1-5);
-  padding-inline-start: calc(var(--space-1-5) + var(--fg-tree-depth, 0) * var(--space-4));
+  padding-inline-start: calc(var(--space-1) + var(--fg-tree-depth, 0) * var(--space-3-5));
   border-radius: var(--radius-sm);
   gap: var(--space-1);
   transition: background-color var(--duration-fast) var(--ease-standard);
@@ -8207,6 +8625,10 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   gap: var(--space-1-5);
   height: 100%;
   padding: 0;
+  margin-inline-start: 0;
+}
+.fg-workspace-file-row.fg-tree-leaf .fg-file-row-main:hover {
+  background: transparent;
 }
 .fg-workspace-file-row.fg-tree-leaf .fg-workspace-file-name {
   font-size: var(--text-xs);
@@ -8450,14 +8872,14 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   z-index: var(--z-popover, 60);
   width: min(22rem, calc(100vw - var(--space-6)));
   max-width: calc(100vw - var(--space-6));
-  padding: var(--space-3);
+  padding: var(--space-3) var(--space-3-5);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--surface);
   color: var(--text);
   box-shadow: var(--glass-menu-shadow, var(--shadow-lg));
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-1-5);
   font-size: var(--text-xs);
   line-height: var(--leading-normal);
 }
@@ -8466,46 +8888,50 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 }
 .fg-citation-hover-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-1-5);
   min-width: 0;
 }
 .fg-citation-hover-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: var(--space-6);
-  height: var(--space-5);
-  padding: 0 var(--space-1-5);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--accent);
-  font-size: var(--text-2xs);
+  font-family: var(--font-mono, var(--font-num));
+  font-size: var(--text-xs);
   font-weight: var(--weight-semibold);
 }
 .fg-citation-hover-close {
+  flex: none;
   margin-inline-start: auto;
+  align-self: center;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--space-6);
-  height: var(--space-6);
+  width: var(--space-5);
+  height: var(--space-5);
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
+  opacity: 0.65;
   cursor: pointer;
 }
 .fg-citation-hover-close:hover {
-  background: var(--hover);
+  background: transparent;
   color: var(--text);
+  opacity: 1;
 }
 .fg-citation-hover-close .ui-icon {
-  width: var(--space-3-5);
-  height: var(--space-3-5);
+  width: var(--space-3);
+  height: var(--space-3);
 }
 .fg-citation-hover-title {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: var(--text-sm);
   font-weight: var(--weight-semibold);
   color: var(--text);
@@ -8530,11 +8956,11 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 }
 .fg-citation-hover-meta {
   color: var(--muted);
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
 .fg-citation-hover-excerpt {
-  margin: 0;
+  margin: var(--space-0-5) 0 0;
   color: var(--muted);
   font-size: var(--text-xs);
   line-height: var(--leading-relaxed);
@@ -8550,14 +8976,43 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 .fg-citation-hover-snapshot {
   display: grid;
   gap: var(--space-1);
-  padding: var(--space-2);
-  border-radius: var(--radius-md);
-  background: var(--canvas);
-  border: 1px solid var(--line);
+  margin-top: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  background: transparent;
 }
 .fg-citation-hover-snapshot small {
   color: var(--muted);
   font-size: var(--text-2xs);
+}
+.fg-citation-hover-table-wrap {
+  max-height: 11rem;
+  overflow: auto;
+}
+.fg-citation-hover-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-2xs);
+}
+.fg-citation-hover-table th,
+.fg-citation-hover-table td {
+  padding: var(--space-1) var(--space-1-5);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  text-align: left;
+  white-space: nowrap;
+}
+.fg-citation-hover-table th {
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+}
+.fg-citation-hover-table td.is-num {
+  text-align: right;
+}
+.fg-citation-hover-table td[data-tone='up'] {
+  color: var(--color-up);
+}
+.fg-citation-hover-table td[data-tone='down'] {
+  color: var(--color-down);
 }
 .fg-citation-hover-snapshot pre {
   margin: 0;
@@ -8575,42 +9030,59 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-1-5);
-  padding-top: var(--space-1-5);
-  border-top: 1px solid var(--line);
+  margin-top: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
 }
 .fg-citation-hover-action {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding-inline: var(--space-1-5);
-  font-size: var(--text-2xs);
+  padding: var(--space-0-5) 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+.fg-citation-hover-action .ui-icon {
+  width: var(--space-3-5);
+  height: var(--space-3-5);
+}
+.fg-citation-hover-action:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text);
+}
+.fg-citation-hover-action:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .fg-citation-hover-ext,
 .fg-citation-hover-locate {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding: var(--space-1) var(--space-1-5);
+  padding: var(--space-0-5) 0;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
   font-weight: var(--weight-medium);
   text-decoration: none;
   cursor: pointer;
 }
 .fg-citation-hover-locate {
   margin-inline-start: auto;
-  color: var(--accent);
+  color: var(--text);
 }
 .fg-citation-hover-ext:hover,
 .fg-citation-hover-locate:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-.fg-citation-hover-locate:hover {
+  background: transparent;
   color: var(--accent);
 }
 .fg-citation-hover-ext .ui-icon {
@@ -9163,6 +9635,52 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   flex: none;
 }
 
+@keyframes fg-source-locate-flash {
+  0% {
+    background: color-mix(in srgb, var(--accent) 12%, var(--hover));
+  }
+  30% {
+    background: color-mix(in srgb, var(--accent) 10%, var(--hover));
+  }
+  100% {
+    background: transparent;
+  }
+}
+
+#app .fg-reference-host .fg-m2-panel .fg-sources > li.fg-source-t3-row:focus-within:not(:hover):not([data-active='true']) {
+  background: transparent;
+}
+
+#app .fg-reference-host .fg-m2-panel .fg-sources > li.fg-source-t3-row[data-active='true'],
+#app .fg-reference-host .fg-m2-panel .fg-sources > li.fg-source-t3-row[data-active='true']:focus-within {
+  background: transparent;
+  border-radius: var(--radius-md);
+  box-shadow: none;
+  outline: none;
+  animation: fg-source-locate-flash 1.5s var(--ease-standard) forwards;
+}
+
+#app .fg-reference-host .fg-m2-panel .fg-sources > li.fg-source-t3-row[data-active='true']:hover {
+  background: var(--hover);
+  border-radius: var(--radius-md);
+}
+
+#app .fg-reference-host .fg-m2-panel .fg-sources > li.fg-source-t3-row[data-active='true'] .fg-source-id {
+  background: transparent;
+  color: var(--muted);
+  font-weight: var(--weight-normal);
+  opacity: 0.56;
+  padding: 0;
+  border-radius: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #app .fg-reference-host .fg-m2-panel .fg-sources > li.fg-source-t3-row[data-active='true'] {
+    animation: none;
+    background: color-mix(in srgb, var(--accent) 8%, var(--hover));
+  }
+}
+
 #app .fg-reference-host .fg-m2-panel .fg-source-t3-title,
 .fg-m2-panel .fg-source-t3-title {
   font-size: var(--text-sm);
@@ -9185,6 +9703,11 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.fg-source-t3-line2 .fg-agent-attr-badge {
+  font-size: inherit;
+  color: inherit;
 }
 
 .fg-source-t3-right {
@@ -9475,7 +9998,7 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 #app .fg-m2-panel [data-panel-view='activity'] .fg-activity-rounds {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-2);
 }
 
 #app .fg-m2-panel [data-panel-view='activity'] .fg-activity-round {
@@ -9486,13 +10009,13 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 }
 
 #app .fg-m2-panel [data-panel-view='activity'] .fg-activity-round + .fg-activity-round {
-  padding-top: var(--space-2-5);
-  border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  padding-top: var(--space-2);
+  border-top: 1px solid color-mix(in srgb, var(--line) 48%, transparent);
 }
 
 #app .fg-m2-panel [data-panel-view='activity'] .fg-activity-round-head {
-  padding: var(--space-1) var(--space-1-5);
-  margin: 0 calc(var(--space-1-5) * -1) var(--space-1);
+  padding: var(--space-1-5) var(--space-1-5);
+  margin: 0 calc(var(--space-1-5) * -1);
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
@@ -9504,36 +10027,68 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
 }
 
 #app .fg-m2-panel [data-panel-view='activity'] .fg-activity-round-title {
+  flex-wrap: nowrap;
   gap: var(--space-1-5);
   font-size: var(--text-xs);
+}
+
+#app .fg-m2-panel [data-panel-view='activity'] .fg-activity-round-chev {
+  width: var(--space-3);
+  height: var(--space-3);
+  color: var(--muted);
+}
+
+#app .fg-m2-panel [data-panel-view='activity'] .fg-activity-round-provider {
+  flex: none;
+}
+
+#app .fg-m2-panel [data-panel-view='activity'] .fg-activity-round-title strong {
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  white-space: nowrap;
 }
 
 #app .fg-m2-panel [data-panel-view='activity'] .fg-activity-round-engine,
 #app .fg-m2-panel [data-panel-view='activity'] .fg-activity-round-tag {
   color: var(--muted);
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 #app .fg-m2-panel [data-panel-view='activity'] .fg-activity-round-count {
   font-size: var(--text-2xs);
-  color: var(--muted);
+  color: color-mix(in srgb, var(--text) 68%, var(--muted));
+  white-space: nowrap;
 }
 
 #app .fg-m2-panel [data-panel-view='activity'] .fg-activity-round-body {
-  padding: 0;
-  background: transparent;
+  margin-top: var(--space-1);
+  margin-inline-start: var(--space-1-5);
+  padding: var(--space-1) 0 var(--space-1) var(--space-3-5);
   border: 0;
+  border-inline-start: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  background: transparent;
+}
+
+#app .fg-m2-panel [data-panel-view='activity'] .fg-subagent-section + .fg-activity-section-label,
+#app .fg-m2-panel [data-panel-view='activity'] .fg-activity-plan-block + .fg-activity-section-label {
+  margin-top: var(--space-3);
+  padding-top: var(--space-2-5);
+  border-top: 1px solid color-mix(in srgb, var(--line) 48%, transparent);
 }
 
 #app .fg-m2-panel [data-panel-view='activity'] .fg-activity-plan-block {
-  margin-bottom: var(--space-3);
+  margin-bottom: var(--space-2-5);
 }
 
 #app .fg-m2-panel [data-panel-view='activity'] .fg-activity-section-label {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: var(--space-1-5);
+  margin-bottom: var(--space-1);
   font-size: var(--text-2xs);
   font-weight: var(--weight-medium);
   color: var(--muted);
@@ -9778,54 +10333,6 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   margin: var(--space-1-5) 0;
 }
 
-/* Main chat timeline -> Activity panel hover link (zero resting clutter) */
-.fg-tl-header-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.fg-tl-open-activity {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-0-5);
-  padding: var(--space-0-5) 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: var(--text-2xs);
-  line-height: var(--leading-tight);
-  cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
-}
-
-.fg-tl-header-row:hover .fg-tl-open-activity,
-.fg-tl-header-row:focus-within .fg-tl-open-activity {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.fg-tl-open-activity:hover {
-  background: transparent;
-  color: var(--text);
-}
-
-.fg-tl-open-activity .ui-icon {
-  width: var(--space-3);
-  height: var(--space-3);
-}
-
-@media (hover: none) {
-  .fg-tl-open-activity {
-    opacity: 0.75;
-    pointer-events: auto;
-  }
-}
-
 .fg-m2-panel .fg-mini-table th:first-child,
 .fg-m2-panel .fg-mini-table td:first-child {
   padding-inline-start: 0;
@@ -9926,9 +10433,32 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   color: var(--color-down);
   font-weight: var(--weight-medium);
 }
+.fg-m2-panel-body:has(> [data-panel-view='notes']:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: var(--space-3);
+}
+.fg-m2-panel [data-panel-view='notes']:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.fg-m2-panel [data-panel-view='notes'] .fg-user-notes-block {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
 .fg-m2-panel [data-panel-view='notes'] .fg-panel-block-head {
+  flex: none;
   align-items: center;
-  margin-bottom: var(--space-2);
+  padding-bottom: var(--space-2);
+  margin-bottom: var(--space-3);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
 }
 .fg-m2-panel [data-panel-view='notes'] .fg-panel-block-head h4 {
   font-size: var(--text-xs);
@@ -9949,9 +10479,16 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   padding: 0 var(--space-1-5);
   font-size: var(--text-xs);
   color: var(--muted);
+  background: transparent;
 }
 .fg-m2-panel [data-panel-view='notes'] .fg-note-export-btn.rwb-button:hover {
   color: var(--text);
+  background: transparent;
+}
+#app .app-shell .fg-m2-panel [data-panel-view='notes'] .fg-note-export-btn.rwb-button[aria-pressed='true'] {
+  background: transparent;
+  color: var(--text);
+  font-weight: var(--weight-semibold);
 }
 .fg-m2-panel [data-panel-view='notes'] .fg-note-save-state {
   margin-inline-start: var(--space-1);
@@ -9959,27 +10496,44 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   color: var(--muted);
 }
 .fg-m2-panel [data-panel-view='notes'] .fg-user-notes-editor {
-  min-height: 11rem;
-  max-height: 28rem;
-  padding: var(--space-3);
+  flex: 1;
+  min-height: 12rem;
+  max-height: none;
+  overflow-y: auto;
+  padding: 0;
   border: 0;
-  border-radius: var(--radius-md);
-  background: var(--color-well);
+  border-radius: 0;
+  background: transparent;
   color: var(--text);
   font-size: var(--text-sm);
   line-height: var(--leading-relaxed);
   resize: none;
 }
+.fg-m2-panel [data-panel-view='notes'] .fg-user-notes-editor:focus,
+.fg-m2-panel [data-panel-view='notes'] .fg-user-notes-editor:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
 .fg-m2-panel [data-panel-view='notes'] .fg-user-notes-preview {
-  min-height: 11rem;
-  padding: var(--space-3);
+  flex: 1;
+  min-height: 12rem;
+  overflow-y: auto;
+  padding: 0;
   border: 0;
-  border-radius: var(--radius-md);
-  background: var(--color-well);
+  border-radius: 0;
+  background: transparent;
   color: var(--text);
   font-size: var(--text-sm);
   line-height: var(--leading-relaxed);
   cursor: text;
+}
+.fg-m2-panel [data-panel-view='notes'] .fg-user-notes-preview blockquote {
+  margin: var(--space-2) 0;
+  padding: var(--space-0-5) 0 var(--space-0-5) var(--space-3);
+  border-inline-start: 2px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
 }
 .fg-m2-panel [data-panel-view='notes'] .fg-user-notes-preview > :first-child {
   margin-top: 0;
@@ -9988,11 +10542,14 @@ dialog.rwb-dialog.fg-export-modal .fg-export-item small {
   margin-bottom: 0;
 }
 .fg-m2-panel [data-panel-view='notes'] .fg-note-footer-bar {
+  flex: none;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
+  justify-content: flex-start;
+  gap: var(--space-3);
+  padding-top: var(--space-2-5);
+  margin-top: var(--space-3);
+  border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
 }
 .fg-m2-panel [data-panel-view='notes'] .fg-note-char-count {
   font-size: var(--text-2xs);

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, GlassModal, notifyToast, Select } from './components';
+import { FileTypeIcon } from './FileTypeIcon';
 import { ShellIcon } from './icons';
 import { exportImage, exportName, printReport, reportTitle, type ResearchExport } from './FinGPTExport';
 import { wordDocument } from './FinGPTWord';
@@ -291,6 +292,7 @@ export function FinGPTExportModal({
   }
 
   const enabledChannels = (targets?.deliveryChannels || []).filter((c) => c.enabled);
+  const sourceCount = report?.sources?.length || 0;
 
   return (
     <GlassModal
@@ -303,55 +305,71 @@ export function FinGPTExportModal({
       }}
     >
       <div className="fg-export-modal-body" data-export-modal="true">
-        <div className="fg-export-doc-title">{title}</div>
+        <div className="fg-export-doc-head">
+          <div className="fg-export-doc-title">{title}</div>
+          {sourceCount > 0 && (
+            <span className="fg-export-doc-meta is-num">引用 {sourceCount} 项来源</span>
+          )}
+        </div>
 
         <section className="fg-export-section" aria-label="导出文档">
           <h4>导出文档</h4>
-          <div className="fg-export-grid">
+          <div className={`fg-export-grid ${hasM3 ? 'fg-export-grid-3' : 'fg-export-grid-2'}`}>
             <Button
               variant="ghost"
-              className="fg-export-item"
+              className="fg-export-item fg-export-item-file"
               data-export-format="docx"
               disabled={Boolean(busyAction)}
               pending={busyAction === 'docx'}
               onClick={() => void handleExport('docx')}
             >
-              <ShellIcon name="document" />
-              <span>
-                <strong>研报 Word (.docx)</strong>
-                <small>{hasM3 ? '含封面、三线表与内嵌图表' : 'Word 文档'}</small>
+              <span className="fg-export-item-top">
+                <FileTypeIcon name="report.docx" size={18} />
+                <span className="fg-export-ext">.docx</span>
+              </span>
+              <span className="fg-export-item-copy">
+                <strong>研报 Word</strong>
+                <small>{hasM3 ? '封面、三线表与内嵌图表' : 'Word 文档'}</small>
               </span>
             </Button>
             <Button
               variant="ghost"
-              className="fg-export-item"
+              className="fg-export-item fg-export-item-file"
               data-export-format="pdf"
               disabled={Boolean(busyAction)}
               pending={busyAction === 'pdf'}
               onClick={() => void handleExport('pdf')}
             >
-              <ShellIcon name="download" />
-              <span>
-                <strong>标准 A4 PDF (.pdf)</strong>
+              <span className="fg-export-item-top">
+                <FileTypeIcon name="report.pdf" size={18} />
+                <span className="fg-export-ext">.pdf</span>
+              </span>
+              <span className="fg-export-item-copy">
+                <strong>标准 A4 PDF</strong>
                 <small>{hasM3 ? '服务端直出排版 PDF' : '浏览器打印预览'}</small>
               </span>
             </Button>
             {hasM3 && (
               <Button
                 variant="ghost"
-                className="fg-export-item"
+                className="fg-export-item fg-export-item-file"
                 data-export-format="zip"
                 disabled={Boolean(busyAction)}
                 pending={busyAction === 'zip'}
                 onClick={() => void handleExport('zip')}
               >
-                <ShellIcon name="archive" />
-                <span>
-                  <strong>ZIP 成果包 (.zip)</strong>
-                  <small>报告、图表、数据与来源清单</small>
+                <span className="fg-export-item-top">
+                  <FileTypeIcon name="bundle.zip" size={18} />
+                  <span className="fg-export-ext">.zip</span>
+                </span>
+                <span className="fg-export-item-copy">
+                  <strong>ZIP 成果包</strong>
+                  <small>报告、图表、底表与来源</small>
                 </span>
               </Button>
             )}
+          </div>
+          <div className="fg-export-grid fg-export-grid-2">
             <Button
               variant="ghost"
               className="fg-export-item"
@@ -360,11 +378,12 @@ export function FinGPTExportModal({
               pending={busyAction === 'md'}
               onClick={() => void handleExport('md')}
             >
-              <ShellIcon name="code" />
-              <span>
-                <strong>Markdown (.md)</strong>
-                <small>带引用编号纯文本</small>
+              <FileTypeIcon name="report.md" size={17} />
+              <span className="fg-export-item-copy">
+                <strong>Markdown</strong>
+                <small>带引用编号纯文本（.md）</small>
               </span>
+              <ShellIcon name="download" className="ui-icon fg-export-arrow" />
             </Button>
             <Button
               variant="ghost"
@@ -374,11 +393,12 @@ export function FinGPTExportModal({
               pending={busyAction === 'png'}
               onClick={() => void handleExport('png')}
             >
-              <ShellIcon name="image" />
-              <span>
-                <strong>长图 (.png)</strong>
-                <small>适合移动端分享</small>
+              <FileTypeIcon name="report.png" size={17} />
+              <span className="fg-export-item-copy">
+                <strong>长图 PNG</strong>
+                <small>高清长图，适合移动端分享</small>
               </span>
+              <ShellIcon name="download" className="ui-icon fg-export-arrow" />
             </Button>
           </div>
         </section>
@@ -386,7 +406,7 @@ export function FinGPTExportModal({
         {hasM3 && (
           <section className="fg-export-section" aria-label="跨模块沉淀">
             <h4>跨模块沉淀</h4>
-            <div className="fg-export-grid">
+            <div className="fg-export-grid fg-export-grid-2">
               <Button
                 variant="ghost"
                 className="fg-export-item"
@@ -396,10 +416,11 @@ export function FinGPTExportModal({
                 onClick={() => void handleSaveKnowledge()}
               >
                 <ShellIcon name="book" />
-                <span>
+                <span className="fg-export-item-copy">
                   <strong>保存到知识库</strong>
                   <small>沉淀本轮报告与溯源元数据</small>
                 </span>
+                <ShellIcon name="arrowRight" className="ui-icon fg-export-arrow" />
               </Button>
               <Button
                 variant="ghost"
@@ -410,10 +431,11 @@ export function FinGPTExportModal({
                 onClick={() => setActiveLinkage((cur) => (cur === 'delivery' ? '' : 'delivery'))}
               >
                 <ShellIcon name="send" />
-                <span>
+                <span className="fg-export-item-copy">
                   <strong>送入交付中心</strong>
                   <small>{targetsLoading ? '读取渠道…' : `${enabledChannels.length} 个可用渠道`}</small>
                 </span>
+                <ShellIcon name={activeLinkage === 'delivery' ? 'chevronDown' : 'chevronRight'} className="ui-icon fg-export-arrow" />
               </Button>
               <Button
                 variant="ghost"
@@ -424,10 +446,11 @@ export function FinGPTExportModal({
                 onClick={() => setActiveLinkage((cur) => (cur === 'report' ? '' : 'report'))}
               >
                 <ShellIcon name="layers" />
-                <span>
+                <span className="fg-export-item-copy">
                   <strong>关联到报告项目</strong>
                   <small>导入草稿或挂载至已有项目</small>
                 </span>
+                <ShellIcon name={activeLinkage === 'report' ? 'chevronDown' : 'chevronRight'} className="ui-icon fg-export-arrow" />
               </Button>
               <Button
                 variant="ghost"
@@ -438,10 +461,11 @@ export function FinGPTExportModal({
                 onClick={() => void handleAutomationPrefill()}
               >
                 <ShellIcon name="calendarClock" />
-                <span>
+                <span className="fg-export-item-copy">
                   <strong>转为定期跟踪</strong>
-                  <small>预填 Automation 表单（需确认）</small>
+                  <small>生成定时跟踪任务草稿（需确认）</small>
                 </span>
+                <ShellIcon name="arrowRight" className="ui-icon fg-export-arrow" />
               </Button>
             </div>
 

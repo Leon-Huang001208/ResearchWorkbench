@@ -873,11 +873,8 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     const notesTabBtn = env.root.querySelector('[data-panel-tab="notes"]');
     notesTabBtn.click();
     await flush(50);
-    const panelTree = env.root.querySelector('[data-panel-view="notes"] [data-todo-tree="true"]');
-    assert.ok(panelTree, 'Research Space Notes tab must render indented 2-level todo.md tree');
-    assert.equal(panelTree.querySelectorAll('[data-todo-level="1"]').length, 2);
-    assert.equal(panelTree.querySelectorAll('[data-todo-level="2"]').length, 4);
-    assert.ok(env.root.querySelector('[data-panel-view="notes"] [data-file-type-icon="markdown"]'));
+    assert.ok(env.root.querySelector('[data-panel-view="notes"] .fg-user-notes-editor'), 'Notes tab stays focused on personal notes');
+    assert.equal(env.root.querySelector('[data-panel-view="notes"] [data-todo-tree="true"]'), null, 'Notes tab omits duplicate todo tree');
 
     const filesTabBtn = env.root.querySelector('[data-panel-tab="files"]');
     filesTabBtn.click();
