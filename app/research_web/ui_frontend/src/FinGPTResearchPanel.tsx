@@ -2189,8 +2189,6 @@ function WorkspaceFileRowItem({
   file,
   isInput,
   busyPath,
-  sessionId,
-  m2,
   activeInTabs,
   treeDepth = 0,
   onToggleInclude,
@@ -2210,111 +2208,8 @@ function WorkspaceFileRowItem({
   onOpenTab?: (file: WorkspaceFileItem) => void;
   onFullscreenPreview: (file: WorkspaceFileItem) => void;
 }) {
-  const [inlineOpen, setInlineOpen] = useState(false);
-  const [inlinePreview, setInlinePreview] = useState<FilePreviewResponse | null>(null);
-  const [previewText, setPreviewText] = useState<string | null>(null);
-  const [previewError, setPreviewError] = useState('');
-  const [loadingInline, setLoadingInline] = useState(false);
-  const reqIdRef = useRef(0);
-  const mountedRef = useRef(true);
-  const abortRef = useRef<AbortController | null>(null);
-  const previewHref = sanitizeHref(file.previewUrl);
   const downloadHref = sanitizeHref(file.downloadUrl || file.previewUrl);
-  const isImage = isImageFile(file.name, file.mimeType);
-  const isTable = !isImage && isTableFile(file.name);
-  const isText = !isImage && !isTable && isTextFile(file.name);
-  const canInline = Boolean((isImage && previewHref) || ((isTable || isText) && (previewHref || (m2 && sessionId))));
   const isBusy = busyPath === file.path;
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      abortRef.current?.abort();
-    };
-  }, []);
-
-  useEffect(() => {
-    reqIdRef.current += 1;
-    abortRef.current?.abort();
-    abortRef.current = null;
-    setInlineOpen(false);
-    setInlinePreview(null);
-    setPreviewText(null);
-    setPreviewError('');
-    setLoadingInline(false);
-  }, [sessionId, file.path]);
-
-  async function loadInlinePreview(sheet = '') {
-    const reqId = ++reqIdRef.current;
-    abortRef.current?.abort();
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    abortRef.current = controller;
-    setLoadingInline(true);
-    setPreviewError('');
-    try {
-      if (m2 && sessionId) {
-        try {
-          const structured = await m2.previewFile(file.path, {
-            sheet,
-            maxRows: 50,
-            ...(controller ? { signal: controller.signal } : {}),
-          });
-          if (!mountedRef.current || reqId !== reqIdRef.current) return;
-          setInlinePreview(structured);
-          return;
-        } catch (primaryErr) {
-          if (controller?.signal.aborted || (primaryErr instanceof Error && primaryErr.name === 'AbortError')) {
-            return;
-          }
-          if (!previewHref || /\.(xlsx?)$/i.test(file.name)) {
-            throw primaryErr;
-          }
-        }
-      }
-      if (!previewHref) return;
-      const res = await fetch(previewHref, {
-        credentials: 'same-origin',
-        ...(controller ? { signal: controller.signal } : {}),
-      });
-      if (!res.ok) throw new Error(`无法预览（HTTP ${res.status}）`);
-      const text = (await res.text()).slice(0, 24000);
-      if (!mountedRef.current || reqId !== reqIdRef.current) return;
-      if (isTable && /\.(csv|tsv)$/i.test(file.name)) {
-        setInlinePreview(parseInlineCsvPreview(text, file, 50));
-      } else {
-        setPreviewText(text);
-      }
-    } catch (err) {
-      if (controller?.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
-      if (mountedRef.current && reqId === reqIdRef.current) {
-        setPreviewError(errorText(err));
-      }
-    } finally {
-      if (mountedRef.current && reqId === reqIdRef.current) {
-        setLoadingInline(false);
-      }
-    }
-  }
-
-  async function toggleInline() {
-    if (inlineOpen) {
-      reqIdRef.current += 1;
-      abortRef.current?.abort();
-      abortRef.current = null;
-      setLoadingInline(false);
-      setInlineOpen(false);
-      return;
-    }
-    setInlineOpen(true);
-    if (isImage) {
-      setLoadingInline(false);
-      return;
-    }
-    if (inlinePreview !== null || previewText !== null) return;
-    await loadInlinePreview();
-  }
-
   const compactTreeLeaf = !isInput;
   const fullTooltip = [
     file.path,
@@ -2330,7 +2225,6 @@ function WorkspaceFileRowItem({
       style={compactTreeLeaf ? ({ '--fg-tree-depth': treeDepth } as React.CSSProperties) : undefined}
       data-workspace-file={file.path}
       data-included={isInput ? String(file.includedInTurn !== false) : undefined}
-      data-open={inlineOpen || undefined}
       data-tab-active={activeInTabs ? 'true' : undefined}
     >
       <div className="fg-workspace-file-head">
@@ -2342,7 +2236,6 @@ function WorkspaceFileRowItem({
           aria-label={`打开 ${file.name}`}
           onClick={() => {
             if (onOpenTab) onOpenTab(file);
-            else if (canInline) void toggleInline();
             else onFullscreenPreview(file);
           }}
         >
@@ -2388,21 +2281,6 @@ function WorkspaceFileRowItem({
               </Button>
             );
           })()}
-          {canInline && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="fg-icon-action"
-              data-inline-preview={file.path}
-              data-loading={loadingInline ? 'true' : undefined}
-              aria-expanded={inlineOpen}
-              aria-label={inlineOpen ? `收起 ${file.name}` : `预览 ${file.name}`}
-              data-tooltip={inlineOpen ? '收起行内预览' : '快速行内预览'}
-              onClick={() => void toggleInline()}
-            >
-              <ShellIcon name={loadingInline ? 'spinner' : 'eye'} />
-            </Button>
-          )}
           <Button
             size="sm"
             variant="ghost"
@@ -2441,95 +2319,6 @@ function WorkspaceFileRowItem({
           )}
         </div>
       </div>
-      {inlineOpen && (
-        <div className="fg-workspace-preview" data-inline-kind={inlinePreview?.kind || (isImage ? 'image' : 'text')}>
-          {loadingInline && (
-            <div className="fg-inline-loading" role="status">
-              <ShellIcon name="spinner" />
-              <span>正在加载预览…</span>
-            </div>
-          )}
-          {!loadingInline && isImage && previewHref && (
-            <div className="fg-inline-image-frame">
-              <img src={previewHref} alt={file.name} loading="lazy" />
-            </div>
-          )}
-          {!loadingInline && previewError && <small role="alert" className="fg-error">{previewError}</small>}
-          {!loadingInline && !isImage && inlinePreview?.kind === 'chart' && inlinePreview.chartSpec && (
-            <div className="fg-inline-chart-preview">
-              <FinGPTInteractiveChart spec={inlinePreview.chartSpec} compact onZoom={() => onFullscreenPreview(file)} />
-            </div>
-          )}
-          {!loadingInline && !isImage && inlinePreview?.kind === 'table' && (
-            <div className="fg-inline-table-preview">
-              <div className="fg-inline-table-bar">
-                <small className="is-num">
-                  {inlinePreview.totalRows !== undefined
-                    ? `共 ${inlinePreview.totalRows} 行${inlinePreview.truncated ? '（已截断，可全屏查看）' : ''}`
-                    : `${(inlinePreview.rows || []).length} 行`}
-                </small>
-                {inlinePreview.sheetNames && inlinePreview.sheetNames.length > 1 && (
-                  <Select
-                    aria-label={`切换 ${file.name} 工作表`}
-                    value={inlinePreview.activeSheet || inlinePreview.sheetNames[0]}
-                    onChange={(e) => void loadInlinePreview(e.target.value)}
-                  >
-                    {inlinePreview.sheetNames.map((sheet) => (
-                      <option key={sheet} value={sheet}>{sheet}</option>
-                    ))}
-                  </Select>
-                )}
-              </div>
-              {(inlinePreview.columns?.length || inlinePreview.rows?.length) ? (
-                <div className="fg-mini-table-wrap">
-                  <table className="fg-mini-table">
-                    <thead>
-                      <tr>{(inlinePreview.columns || []).map((col, idx) => <th key={idx}>{col}</th>)}</tr>
-                    </thead>
-                    <tbody>
-                      {(inlinePreview.rows || []).map((row, rIdx) => (
-                        <tr key={rIdx}>
-                          {row.map((cell, cIdx) => <td key={cIdx}>{cell == null ? '' : String(cell)}</td>)}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <p className="fg-empty-inline">表格暂无可展示数据</p>
-              )}
-            </div>
-          )}
-          {!loadingInline && !isImage && inlinePreview?.kind === 'text' && (
-            /\.md$/i.test(file.name) ? (
-              <div className="fg-body">
-                <SafeMarkdown
-                  content={inlinePreview.text || ''}
-                  resolveHref={(raw) => resolveFinGPTWorkspaceHref(raw, sessionId)}
-                  resolveImageSrc={(raw) => resolveFinGPTWorkspaceHref(raw, sessionId)}
-                />
-              </div>
-            ) : (
-              <pre>{inlinePreview.text || ''}</pre>
-            )
-          )}
-          {!loadingInline && !isImage && inlinePreview?.kind === 'image' && (
-            <div className="fg-inline-image-frame">
-              <img src={sanitizeHref(inlinePreview.previewUrl || file.previewUrl)} alt={file.name} loading="lazy" />
-            </div>
-          )}
-          {!loadingInline && !isImage && inlinePreview && !['table', 'text', 'image'].includes(inlinePreview.kind) && (
-            <div className="fg-inline-fallback">
-              <small>该文件建议使用全屏查看</small>
-              <Button size="sm" variant="ghost" onClick={() => onFullscreenPreview(file)}>
-                <ShellIcon name="maximize" />
-                全屏预览
-              </Button>
-            </div>
-          )}
-          {!loadingInline && !isImage && !inlinePreview && previewText !== null && <pre>{previewText}</pre>}
-        </div>
-      )}
     </li>
   );
 }
@@ -3059,11 +2848,17 @@ export function FinGPTResearchPanel({
   const effectiveSourceView: 'grouped' | 'list' = 'list';
 
   async function resolvePreviewForFile(file: WorkspaceFileItem, sheet = ''): Promise<FilePreviewResponse> {
+    const url = sanitizeHref(file.previewUrl) || '';
+    const dl = sanitizeHref(file.downloadUrl || file.previewUrl) || '';
+    if (isImageFile(file.name, file.mimeType) && url) {
+      return {
+        path: file.path, name: file.name, kind: 'image', mimeType: file.mimeType || 'image/png',
+        sizeBytes: file.sizeBytes, previewUrl: url, downloadUrl: dl,
+      };
+    }
     if (m2 && sessionId) {
       return m2.previewFile(file.path, { sheet, maxRows: 200 });
     }
-    const url = sanitizeHref(file.previewUrl) || '';
-    const dl = sanitizeHref(file.downloadUrl || file.previewUrl) || '';
     if (/\.chart\.json$/i.test(file.name) && url) {
       const res = await fetch(url, { credentials: 'same-origin' });
       if (!res.ok) throw new Error(`读取图表失败（HTTP ${res.status}）`);

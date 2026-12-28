@@ -543,7 +543,7 @@ dialog.rwb-dialog.fg-report-reader[open] .fg-reader-header-actions .rwb-button[d
 .fg-controls { width:min(100%,54rem); margin-inline:auto; }
 .fg-dialog .fg-desk-content { padding:0; height:65vh; }
 @media (prefers-reduced-motion:no-preference) {
-  :root:not([data-motion='reduced']) :is(.fg-step,.fg-sources li,.fg-msg) { animation:fg-arrive .24s ease-out both; }
+  :root:not([data-motion='reduced']) :is(.fg-step,.fg-sources li:not(.fg-source-t3-row),.fg-msg) { animation:fg-arrive .24s ease-out both; }
   :root:not([data-motion='reduced']) .fg-trail[data-active=true] .fg-orbit { animation:fg-pulse 1.7s ease-in-out infinite; }
 }
 @keyframes fg-arrive { from {opacity:0;transform:translateY(var(--space-1))} to {opacity:1;transform:none} }
@@ -766,7 +766,9 @@ dialog.rwb-dialog.fg-report-reader[open] .fg-reader-header-actions .rwb-button[d
 #app .app-shell .rwb-button.fg-bottom,
 #app .app-shell .fg-bottom {
   position:absolute;
-  left:50%;
+  left:0;
+  right:0;
+  margin-inline:auto;
   bottom:var(--space-3);
   z-index:var(--z-raised);
   display:inline-flex;
@@ -786,10 +788,10 @@ dialog.rwb-dialog.fg-report-reader[open] .fg-reader-header-actions .rwb-button[d
   visibility:hidden;
   opacity:0;
   pointer-events:none;
-  transform:translate3d(-50%, var(--space-2), 0);
+  transform:translate3d(0, var(--space-2), 0);
   transition:
     opacity var(--duration-base) var(--ease-standard),
-    transform var(--duration-base) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-standard),
     visibility var(--duration-base) var(--ease-standard),
     background-color var(--duration-fast) var(--ease-standard),
     border-color var(--duration-fast) var(--ease-standard);
@@ -800,7 +802,12 @@ dialog.rwb-dialog.fg-report-reader[open] .fg-reader-header-actions .rwb-button[d
   visibility:visible;
   opacity:1;
   pointer-events:auto;
-  transform:translate3d(-50%, 0, 0);
+  transform:translate3d(0, 0, 0);
+}
+#app .app-shell #main .rwb-button.fg-bottom[data-visible='true']:active:not(:disabled),
+#app .app-shell .rwb-button.fg-bottom[data-visible='true']:active:not(:disabled),
+#app .app-shell .fg-bottom[data-visible='true']:active:not(:disabled) {
+  transform:translate3d(0, 0, 0) scale(0.96);
 }
 #app .app-shell #main .rwb-button.fg-bottom:hover,
 #app .app-shell .rwb-button.fg-bottom:hover,
@@ -827,12 +834,12 @@ dialog.rwb-dialog.fg-report-reader[open] .fg-reader-header-actions .rwb-button[d
 }
 :root[data-motion='reduced'] #app .app-shell .fg-bottom {
   transition:none;
-  transform:translate3d(-50%, 0, 0);
+  transform:translate3d(0, 0, 0);
 }
 @media (prefers-reduced-motion: reduce) {
   #app .app-shell .fg-bottom {
     transition:none;
-    transform:translate3d(-50%, 0, 0);
+    transform:translate3d(0, 0, 0);
   }
 }
 .fg-desk { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-md); }
@@ -9739,6 +9746,7 @@ dialog.rwb-dialog.fg-cross-review-modal[open] .fg-cr-submit.rwb-button[data-vari
   border-radius: var(--radius-md);
   background: transparent;
   box-shadow: none;
+  animation: none;
 }
 
 .fg-source-t3-bookmark {

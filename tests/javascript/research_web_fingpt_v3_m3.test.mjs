@@ -1228,6 +1228,8 @@ test('V3-M3 hard frontend gates: app.mjs <= 262,144 B, token-only V3-M3 CSS, pop
   assert.match(v3m3Css, /mask-image:\s*linear-gradient\(/);
 
   assert.match(css, /#app \.app-shell \.fg-bottom\[data-visible='true'\]/);
+  assert.match(css, /#app \.app-shell \.fg-bottom\s*\{[^}]*left:\s*0;\s*right:\s*0;\s*margin-inline:\s*auto;/s);
+  assert.match(css, /#app \.app-shell \.fg-bottom\[data-visible='true'\]:active:not\(:disabled\)\s*\{[^}]*transform:\s*translate3d\(0,\s*0,\s*0\)\s*scale\(0\.96\);/s);
   assert.match(css, /#app \.fg-overview\.fg-session-inspector:not\(:popover-open\)\s*\{[^}]*display:\s*none;/);
   assert.match(css, /#app \.fg-overview\.fg-session-inspector:popover-open\s*\{[^}]*display:\s*flex;/);
 });

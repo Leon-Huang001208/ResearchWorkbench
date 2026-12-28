@@ -770,15 +770,10 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     await flush();
     assert.ok(m2Calls.some(([fn, path, inc]) => fn === 'toggleInputInclusion' && path === 'uploads/brief.pdf' && inc === false));
 
-    // Inline structured table preview via click-row-to-preview button (calls m2.previewFile, renders <table>)
+    // File tree stays pure navigation (no redundant inline preview toggle inside tree rows)
     const artifactRow = filesView.querySelector('[data-workspace-file="artifacts/dcf_model.xlsx"]');
     assert.ok(artifactRow);
-    const inlineBtn = artifactRow.querySelector('[data-inline-preview="artifacts/dcf_model.xlsx"]');
-    assert.ok(inlineBtn, 'Click-row-to-preview button must render for CSV/XLSX artifacts');
-    inlineBtn.click();
-    await flush(100);
-    assert.ok(artifactRow.querySelector('table.fg-mini-table'), 'Inline preview for CSV/XLSX must render structured HTML table');
-    assert.match(artifactRow.querySelector('table.fg-mini-table').textContent, /78\.5/);
+    assert.equal(artifactRow.querySelector('[data-inline-preview="artifacts/dcf_model.xlsx"]'), null, 'Tree file rows must not render redundant inline preview eye toggle');
 
     // Open fullscreen preview for Excel artifact
     filesView.querySelector('button[aria-label="全屏预览 dcf_model.xlsx"]').click();
@@ -1271,37 +1266,43 @@ test('FinGPT #177 polish: multi-turn activity switcher, real CSV/PNG inline prev
     );
     assert.match(actView.textContent, /导出 valuation_metrics\.csv/);
 
-    // D. Files tab: clicking valuation_metrics.csv calls real /preview endpoint, clears spinner, renders table.fg-mini-table
+    // D. Files tab: clicking valuation_metrics.csv opens the clean in-panel drill reader (no tree-inline expansion)
     desk.querySelector('[data-panel-tab="files"]').click();
     await flush();
     const filesView = desk.querySelector('[data-panel-view="files"]');
     const csvRow = filesView.querySelector('[data-workspace-file="artifacts/valuation_metrics.csv"]');
     assert.ok(csvRow);
-    const csvBtn = csvRow.querySelector('[data-inline-preview="artifacts/valuation_metrics.csv"]');
-    csvBtn.click();
-    await flush(80);
-    assert.ok(previewCalls.some((u) => u.includes('/files/artifacts/valuation_metrics.csv/preview?max_rows=50')));
-    assert.equal(csvBtn.getAttribute('data-loading'), null, 'Loading spinner attribute must clear after preview resolves');
-    assert.equal(csvRow.querySelector('.fg-inline-loading'), null, 'Loading status banner must clear after preview resolves');
-    const csvTable = csvRow.querySelector('table.fg-mini-table');
-    assert.ok(csvTable, 'Real CSV preview must render inline table.fg-mini-table immediately');
+    assert.equal(csvRow.querySelector('[data-inline-preview="artifacts/valuation_metrics.csv"]'), null, 'Tree rows stay clean without inline eye toggle');
+    const csvOpenBtn = csvRow.querySelector('[data-open-file-tab="artifacts/valuation_metrics.csv"]');
+    assert.ok(csvOpenBtn);
+    csvOpenBtn.click();
+    await flush(100);
+    assert.ok(previewCalls.some((u) => u.includes('/files/artifacts/valuation_metrics.csv/preview')));
+    const drillReader = desk.querySelector('[data-drill-reader="true"]');
+    assert.ok(drillReader, 'Clicking CSV row opens in-panel drill reader');
+    const csvTable = drillReader.querySelector('table.fg-sheet-table, table.fg-mini-table');
+    assert.ok(csvTable, 'Clicking CSV row must render structured table in file detail viewer');
     assert.match(csvTable.textContent, /600519\.SH/);
     assert.match(csvTable.textContent, /300750\.SZ/);
 
-    // Clicking CSV row again collapses cleanly
-    csvBtn.click();
+    // Return to file tree and open PNG artifact in detail viewer
+    const backTreeBtn = drillReader.querySelector('[data-drill-back="true"]');
+    assert.ok(backTreeBtn, 'Back-to-tree button must be available in drill reader bar');
+    backTreeBtn.click();
     await flush();
-    assert.equal(csvRow.querySelector('table.fg-mini-table'), null, 'Second click must collapse inline CSV preview');
-
-    // Clicking PNG row expands framed inline image immediately without spinner
-    const pngRow = filesView.querySelector('[data-workspace-file="artifacts/valuation_comparison.png"]');
-    const pngBtn = pngRow.querySelector('[data-inline-preview="artifacts/valuation_comparison.png"]');
-    pngBtn.click();
-    await flush();
-    assert.equal(pngBtn.getAttribute('data-loading'), null);
-    const inlineImg = pngRow.querySelector('.fg-inline-image-frame img');
-    assert.ok(inlineImg, 'PNG row click must expand framed inline thumbnail immediately');
-    assert.match(inlineImg.getAttribute('src'), /valuation_comparison\.png$/);
+    const filesViewAgain = desk.querySelector('[data-panel-view="files"]');
+    const pngRow = filesViewAgain.querySelector('[data-workspace-file="artifacts/valuation_comparison.png"]');
+    assert.ok(pngRow);
+    assert.equal(pngRow.querySelector('[data-inline-preview="artifacts/valuation_comparison.png"]'), null);
+    const pngOpenBtn = pngRow.querySelector('[data-open-file-tab="artifacts/valuation_comparison.png"]');
+    assert.ok(pngOpenBtn);
+    pngOpenBtn.click();
+    await flush(80);
+    const pngReader = desk.querySelector('[data-drill-reader="true"]');
+    assert.ok(pngReader, 'Clicking PNG row opens in-panel drill reader');
+    const detailImg = pngReader.querySelector('img');
+    assert.ok(detailImg, 'Clicking PNG row must show framed image in file detail viewer');
+    assert.match(detailImg.getAttribute('src'), /valuation_comparison\.png$/);
 
     wb.unmount?.();
   } finally {
