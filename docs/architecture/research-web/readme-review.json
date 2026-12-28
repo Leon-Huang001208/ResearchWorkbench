@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "修复 ReportReaderCanvas React #310 Hooks 顺序缺陷，完成 FinGPT 侧栏/文件/来源/活动/笔记/弹窗/溯源卡全链路去灰雾精修与表格预览工作表切换去重，升级 ResearchSplitter 动态右栏宽度与 .rwb-md-body 网格防溢出，收口「笔记」页签为方案 A 纯个人笔记，优化活动层级与 1:1 学术角标溯源及瞬时定位高亮；未改变安装入口、端口、依赖或用户配置方式。",
-  "reason": "仅修改前端既有 React 组件、壳层样式表（ReportReaderCanvas.tsx、FileTypeIcon.tsx、FinGPTCitationCard.tsx、FinGPTCrossReviewModal.tsx、FinGPTExportModal.tsx、FinGPTHistorySidebar.tsx、FinGPTResearchPanel.tsx、FinGPTTerminal.tsx、workbench.tsx、fingpt-terminal.css、shell.css）及对应 FinGPT JS 单测（research_web_fingpt_{m2,v2_m2,v2_m3,v3_m2}.test.mjs），不改变 README 覆盖的安装、启动、端口或依赖。"
+  "summary": "为 FinGPT 外置 Harness 新增 1:1 来源编号注入与确定性引用对齐管道（citations.py 提示层权威来源账本注入与后处理层局部清单重映射、工作区底稿文档登记及越界引用清理），并接入分章汇总、多底座协同、跨底座交接、交叉复核与会话投影；未改变安装入口、端口、依赖或用户配置方式。",
+  "reason": "全部改动限定于既有 app/research_web/fingpt_harness/ 内部模块（citations.py、events.py、collaboration.py、subagents.py、orchestrator.py、cross_review.py）及测试/文档，不改变 README 覆盖的安装、启动、端口、配置或依赖。"
 }

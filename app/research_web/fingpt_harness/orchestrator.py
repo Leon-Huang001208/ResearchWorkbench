@@ -27,6 +27,11 @@ from .adapters import (
     get_adapter,
     resolve_binary,
 )
+from .citations import (
+    build_authoritative_source_ledger_block,
+    build_citation_discipline_rule,
+    reconcile_report_citations,
+)
 from .collaboration import (
     build_initial_collaboration_meta,
     run_collaboration_turn,
@@ -46,7 +51,6 @@ from .events import (
     VALID_MODES,
     HarnessRuntimeError,
     SessionLedgerStore,
-    align_report_citations,
     append_source,
     apply_file_attributions,
     build_turn_meta,
@@ -259,6 +263,7 @@ def build_mode_instructions(
     explicit_skills_block: str = "",
     deep_research: bool | None = None,
     plan_first: bool = False,
+    existing_sources: list[dict[str, Any]] | None = None,
 ) -> str:
     """Build adaptive V3-M2 FinGPT instructions (free Agent by default vs 2-level AlphaEngine Deep Research & /plan)."""
     policy = mode_permission_policy(mode)
@@ -298,6 +303,16 @@ def build_mode_instructions(
         else ""
     )
     skills_clause = f"\n\n{explicit_skills_block.strip()}" if explicit_skills_block.strip() else ""
+    existing_sources_block = (
+        build_authoritative_source_ledger_block(
+            existing_sources,
+            max_entries=40,
+            max_chars=3600,
+        )
+        if existing_sources and not plan_first
+        else ""
+    )
+    sources_clause = f"\n\n{existing_sources_block}" if existing_sources_block else ""
 
     return (
         "你是 Research Workbench FinGPT 专业金融投研终端的外置执行底座，不是代码工程 Agent。\n"
@@ -310,10 +325,12 @@ def build_mode_instructions(
         "- 若某工具返回参数校验明细，请按返回的字段约束 1 次修正后重调；若返回静默时段（`quiet_hours`）或口径受限，禁止原地反复重试，请改用兼容口径、其他工具或联网补充。\n"
         "- 「一边执行、一边说明」：在每组工具调用或研究阶段之间，用 1–2 句简洁人话向用户说明当前进展与下一步计划。\n"
         '- 明确允许使用联网搜索补充公开新闻、政策、海外资料与实时资讯；正文只需行内简洁引用（如 `[S1]`）、内嵌交互活图表（`![标题](artifacts/xxx.chart.json)`，严格使用 RWB v2 顶层字段 `{"version":2,"type":"line|bar|dual_axis|area|scatter","title":"...","x_axis":{"categories":[...]},"y_axis":{"unit":"..."},"series":[{"name":"...","data":[...]}],"footnote":"..."}`，严禁 ECharts `option`/`xAxis` 外壳）及可点击产物直链（如 `[底表数据](artifacts/summary.csv)`、`[估值模型](artifacts/model.xlsx)`，点击将直接在右侧研究空间以 Tab 原样预览）。\n'
+        f"{build_citation_discipline_rule()}\n"
         "- **禁止在报告末尾重复罗列「外部网页来源（非 DataHub）」裸 URL 清单或「交付文件 / 产物清单」路径表**——右侧「研究空间」已统一托管全部来源链接与工作区文件，保持研报正文收尾干净纯粹。\n"
         f"- 严守工作区隔离边界：所有读写与脚本执行仅限当前会话工作目录 `{workspace_dir}`（`uploads/` 与 `references/` 为**只读用户输入目录**，严禁把 Agent 自行下载的公告/财报/行情 JSON 或临时文件写入 `uploads/` 或 `references/`；所有自行拉取与生成的中间数据、脚本、笔记和交付产物一律写入 `artifacts/`），禁止读取宿主主仓库源码、系统凭据或其他会话目录。"
         f"{as_of_clause}"
         f"{skills_clause}"
+        f"{sources_clause}"
     )
 
 
@@ -516,23 +533,13 @@ def build_handoff_prompt(
             recent_lines.append(f"### {role}{tag}\n{text}")
         sections.append("## 最近对话记录\n" + "\n\n".join(recent_lines))
 
-    sources = deduplicate_sources([s for s in ledger.get("sources", []) if isinstance(s, dict)])
-    if sources:
-        src_lines: list[str] = []
-        for s in sources[-30:]:
-            kind = s.get("source_kind", "document")
-            if kind == "datahub":
-                detail = f"DataHub | provider={s.get('provider') or 'DataHub'}"
-                if s.get("dataset_id"):
-                    detail += f" | dataset_id={s['dataset_id']}"
-                if s.get("as_of"):
-                    detail += f" | as_of={s['as_of']}"
-            elif kind == "web":
-                detail = f"外部网页 | url={s.get('url') or ''} | accessed_at={s.get('accessed_at') or ''}"
-            else:
-                detail = f"会话文档 | provider={s.get('provider') or 'Workspace'}"
-            src_lines.append(f"- [{s.get('id')}] {s.get('title')} ({detail})")
-        sections.append("## 已获取证据与来源索引\n" + "\n".join(src_lines))
+    source_ledger_block = build_authoritative_source_ledger_block(
+        ledger.get("sources") or [],
+        workspace_files=workspace_files,
+        heading="## 已获取证据与权威来源账本（唯一合法 `[S#]` 引用索引）",
+    )
+    if source_ledger_block:
+        sections.append(source_ledger_block)
 
     if included_inputs:
         sections.append(build_included_inputs_manifest(included_inputs))
@@ -2391,6 +2398,9 @@ class FinGPTHarnessOrchestrator:
             explicit_skills_block=explicit_skills_block,
             deep_research=effective_deep,
             plan_first=bool(plan_first),
+            existing_sources=(
+                ledger.get("sources") if (not handoff_applied and not plan_first) else None
+            ),
         )
 
         # Record user message, placeholder assistant message, and running turn_meta immediately.
@@ -3058,7 +3068,14 @@ class FinGPTHarnessOrchestrator:
                 else "".join(answer_chunks)
             )
             if final_text and ledger.get("sources"):
-                final_text = align_report_citations(final_text, ledger["sources"])
+                reconciled = reconcile_report_citations(
+                    final_text,
+                    ledger["sources"],
+                    ledger=ledger,
+                    turn_id=turn_id,
+                    workspace_files=ledger.get("workspace_files"),
+                )
+                final_text = reconciled.text
             msg = _assistant_msg(ledger)
             if msg is not None:
                 msg["text"] = final_text

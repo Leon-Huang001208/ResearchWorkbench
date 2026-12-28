@@ -15,12 +15,15 @@ from uuid import uuid4
 from core.observability import get_logger
 
 from .adapters import AcpAdapter, AcpHandshakeError, AdapterContext, HarnessAdapter
+from .citations import (
+    build_authoritative_source_ledger_block,
+    build_citation_discipline_rule,
+    reconcile_report_citations,
+)
 from .events import (
     HarnessRuntimeError,
-    align_report_citations,
     append_source,
     classify_tool_timeline_kind,
-    deduplicate_sources,
     empty_token_usage,
     extract_skill_identity,
     format_source_query_group,
@@ -444,6 +447,7 @@ def build_lead_synthesis_instructions(
         "- 若多分支结论存在分歧或口径差异，必须显式对比并说明采信逻辑；必要时可补充少量定向核验查询。\n"
         "- **单分支失败透明披露铁律**：若有任何协作者分支执行失败，你必须在最终报告中**显式披露失败的协作者名称、失败原因与由此带来的覆盖缺口**，严禁静默掩盖或假装该分支已完成。\n"
         "- 正文使用行内简洁引用（如 `[S1]`）与内嵌图表（`![标题](artifacts/...)`）；**禁止在报告末尾重复罗列「外部网页来源」裸 URL 清单或「交付文件」路径表**。\n"
+        f"{build_citation_discipline_rule()}\n"
         f"- 严守工作区隔离边界：仅限访问当前会话工作目录 `{workspace_dir}`。"
         f"{deep_clause}"
         f"{as_of_clause}"
@@ -507,13 +511,12 @@ def build_lead_synthesis_prompt(
             + "\n".join(failed_lines)
         )
 
-    deduped = deduplicate_sources([s for s in sources if isinstance(s, dict)])
-    if deduped:
-        src_lines = [
-            f"- [{s.get('id')}] {s.get('title')} ({s.get('source_kind')} · {s.get('provider') or ''})"
-            for s in deduped[:60]
-        ]
-        sections.append("## 本会话累计权威来源索引\n" + "\n".join(src_lines))
+    source_ledger_block = build_authoritative_source_ledger_block(
+        sources,
+        workspace_files=workspace_files,
+    )
+    if source_ledger_block:
+        sections.append(source_ledger_block)
 
     if workspace_files:
         flist = "\n".join(
@@ -1615,7 +1618,14 @@ async def run_collaboration_turn(
                 final_text = disclosed_text
 
         if final_text and ledger.get("sources"):
-            final_text = align_report_citations(final_text, ledger["sources"])
+            reconciled = reconcile_report_citations(
+                final_text,
+                ledger["sources"],
+                ledger=ledger,
+                turn_id=turn_id,
+                workspace_files=ledger.get("workspace_files"),
+            )
+            final_text = reconciled.text
 
         msg = _assistant_msg()
         if msg is not None:
