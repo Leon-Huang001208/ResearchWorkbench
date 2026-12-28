@@ -5461,7 +5461,14 @@ export function FinGPTTerminal(p:FormProps) {
               aria-label="复制全文"
               data-tooltip="复制全文"
               onClick={() => {
-                void navigator.clipboard?.writeText(full.report.markdown).then(() => notifyToast('已复制回答'));
+                if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+                  notifyToast('当前环境不支持自动复制', { tone: 'error' });
+                  return;
+                }
+                void navigator.clipboard
+                  .writeText(full.report.markdown)
+                  .then(() => notifyToast('已复制回答'))
+                  .catch(() => notifyToast('复制失败', { tone: 'error' }));
               }}
             >
               <ShellIcon name="copy" />

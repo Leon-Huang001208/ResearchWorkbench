@@ -8424,8 +8424,8 @@ dialog.rwb-dialog.fg-cross-review-modal[open] .fg-cr-submit.rwb-button[data-vari
 #app .app-shell #main .fg-file-tree-search:focus-visible {
   outline: none;
   background: var(--surface);
-  border-color: color-mix(in srgb, var(--color-info) 65%, var(--line));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-info) 16%, transparent);
+  border-color: color-mix(in srgb, var(--focus) 65%, var(--line));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 24%, transparent);
 }
 .fg-file-tree-clear {
   position: absolute;
@@ -9675,10 +9675,17 @@ dialog.rwb-dialog.fg-cross-review-modal[open] .fg-cr-submit.rwb-button[data-vari
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #app .fg-reference-host .fg-m2-panel .fg-sources > li.fg-source-t3-row[data-active='true'] {
-    animation: none;
+  #app .fg-reference-host .fg-m2-panel .fg-sources > li.fg-source-t3-row[data-active='true'],
+  #app .fg-reference-host .fg-m2-panel .fg-sources > li.fg-source-t3-row[data-active='true']:focus-within {
+    animation: none !important;
     background: color-mix(in srgb, var(--accent) 8%, var(--hover));
   }
+}
+
+:root[data-motion='reduced'] #app .fg-reference-host .fg-m2-panel .fg-sources > li.fg-source-t3-row[data-active='true'],
+:root[data-motion='reduced'] #app .fg-reference-host .fg-m2-panel .fg-sources > li.fg-source-t3-row[data-active='true']:focus-within {
+  animation: none !important;
+  background: color-mix(in srgb, var(--accent) 8%, var(--hover));
 }
 
 #app .fg-reference-host .fg-m2-panel .fg-source-t3-title,
