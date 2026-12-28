@@ -543,7 +543,7 @@ dialog.rwb-dialog.fg-report-reader[open] .fg-reader-header-actions .rwb-button[d
 .fg-controls { width:min(100%,54rem); margin-inline:auto; }
 .fg-dialog .fg-desk-content { padding:0; height:65vh; }
 @media (prefers-reduced-motion:no-preference) {
-  :root:not([data-motion='reduced']) :is(.fg-step,.fg-sources li,.fg-msg) { animation:fg-arrive .24s ease-out both; }
+  :root:not([data-motion='reduced']) :is(.fg-step,.fg-sources li:not(.fg-source-t3-row),.fg-msg) { animation:fg-arrive .24s ease-out both; }
   :root:not([data-motion='reduced']) .fg-trail[data-active=true] .fg-orbit { animation:fg-pulse 1.7s ease-in-out infinite; }
 }
 @keyframes fg-arrive { from {opacity:0;transform:translateY(var(--space-1))} to {opacity:1;transform:none} }
@@ -766,7 +766,9 @@ dialog.rwb-dialog.fg-report-reader[open] .fg-reader-header-actions .rwb-button[d
 #app .app-shell .rwb-button.fg-bottom,
 #app .app-shell .fg-bottom {
   position:absolute;
-  left:50%;
+  left:0;
+  right:0;
+  margin-inline:auto;
   bottom:var(--space-3);
   z-index:var(--z-raised);
   display:inline-flex;
@@ -786,10 +788,10 @@ dialog.rwb-dialog.fg-report-reader[open] .fg-reader-header-actions .rwb-button[d
   visibility:hidden;
   opacity:0;
   pointer-events:none;
-  transform:translate3d(-50%, var(--space-2), 0);
+  transform:translate3d(0, var(--space-2), 0);
   transition:
     opacity var(--duration-base) var(--ease-standard),
-    transform var(--duration-base) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-standard),
     visibility var(--duration-base) var(--ease-standard),
     background-color var(--duration-fast) var(--ease-standard),
     border-color var(--duration-fast) var(--ease-standard);
@@ -800,7 +802,12 @@ dialog.rwb-dialog.fg-report-reader[open] .fg-reader-header-actions .rwb-button[d
   visibility:visible;
   opacity:1;
   pointer-events:auto;
-  transform:translate3d(-50%, 0, 0);
+  transform:translate3d(0, 0, 0);
+}
+#app .app-shell #main .rwb-button.fg-bottom[data-visible='true']:active:not(:disabled),
+#app .app-shell .rwb-button.fg-bottom[data-visible='true']:active:not(:disabled),
+#app .app-shell .fg-bottom[data-visible='true']:active:not(:disabled) {
+  transform:translate3d(0, 0, 0) scale(0.96);
 }
 #app .app-shell #main .rwb-button.fg-bottom:hover,
 #app .app-shell .rwb-button.fg-bottom:hover,
@@ -827,12 +834,12 @@ dialog.rwb-dialog.fg-report-reader[open] .fg-reader-header-actions .rwb-button[d
 }
 :root[data-motion='reduced'] #app .app-shell .fg-bottom {
   transition:none;
-  transform:translate3d(-50%, 0, 0);
+  transform:translate3d(0, 0, 0);
 }
 @media (prefers-reduced-motion: reduce) {
   #app .app-shell .fg-bottom {
     transition:none;
-    transform:translate3d(-50%, 0, 0);
+    transform:translate3d(0, 0, 0);
   }
 }
 .fg-desk { background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-md); }
@@ -9739,6 +9746,7 @@ dialog.rwb-dialog.fg-cross-review-modal[open] .fg-cr-submit.rwb-button[data-vari
   border-radius: var(--radius-md);
   background: transparent;
   box-shadow: none;
+  animation: none;
 }
 
 .fg-source-t3-bookmark {
@@ -11122,3 +11130,220 @@ dialog.rwb-dialog.fg-cross-review-modal[open] .fg-cr-submit.rwb-button[data-vari
   object-fit: contain;
   background: var(--surface);
 }
+
+
+/* ============================================================================
+ * FinGPT Selection Quote Popover & Inline Quote Tokens (T3 Code 1:1 Style)
+ * ============================================================================ */
+
+.fg-selection-bar {
+  gap: var(--space-0-5);
+  padding: var(--space-1);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+}
+
+.fg-selection-btn {
+  gap: var(--space-1-5);
+  padding: var(--space-1-5) var(--space-2-5);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.fg-selection-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.fg-selection-btn .ui-icon {
+  color: var(--muted);
+}
+
+.fg-selection-btn:hover .ui-icon {
+  color: var(--text);
+}
+
+/* In-place Quote Annotation Popover (T3 Code style) */
+.fg-quote-popover {
+  position: absolute;
+  z-index: var(--z-overlay);
+  width: min(22.5rem, calc(100% - var(--space-6)));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.fg-input {
+  position: relative;
+}
+
+.fg-quote-popover-inline {
+  position: absolute;
+  bottom: calc(100% + var(--space-2));
+  left: 0;
+  z-index: var(--z-overlay);
+  width: min(22.5rem, 100%);
+  box-shadow: var(--shadow-lg);
+}
+
+.fg-quote-popover-excerpt {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  min-width: 0;
+}
+
+.fg-quote-popover-excerpt .ui-icon {
+  flex: none;
+  width: var(--space-3);
+  height: var(--space-3);
+  color: var(--accent);
+}
+
+.fg-quote-popover-excerpt span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#app .app-shell #main .fg-quote-popover textarea.fg-quote-popover-input,
+#app .app-shell .fg-quote-popover textarea.fg-quote-popover-input,
+.fg-quote-popover textarea.fg-quote-popover-input {
+  width: 100%;
+  min-height: var(--space-10);
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-color: transparent;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-md);
+  line-height: var(--leading-normal);
+  resize: none;
+  outline: none;
+  appearance: none;
+}
+
+#app .app-shell #main .fg-quote-popover textarea.fg-quote-popover-input:hover,
+#app .app-shell #main .fg-quote-popover textarea.fg-quote-popover-input:focus,
+#app .app-shell #main .fg-quote-popover textarea.fg-quote-popover-input:focus-visible,
+#app .app-shell .fg-quote-popover textarea.fg-quote-popover-input:focus,
+#app .app-shell .fg-quote-popover textarea.fg-quote-popover-input:focus-visible,
+.fg-quote-popover textarea.fg-quote-popover-input:focus,
+.fg-quote-popover textarea.fg-quote-popover-input:focus-visible {
+  border: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+}
+
+.fg-quote-popover textarea.fg-quote-popover-input::placeholder {
+  color: var(--placeholder);
+}
+
+.fg-quote-popover-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1-5);
+}
+
+.fg-quote-cancel-btn,
+.fg-quote-save-btn,
+.fg-quote-send-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--space-7);
+  padding: 0 var(--space-2-5);
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard);
+}
+
+.fg-quote-cancel-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.fg-quote-cancel-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.fg-quote-save-btn {
+  border: 0;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.fg-quote-save-btn:hover {
+  opacity: 0.92;
+}
+
+.fg-quote-send-btn {
+  border: 1px solid var(--control-line);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.fg-quote-send-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.fg-quote-send-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.fg-quote-save-btn kbd,
+.fg-quote-send-btn kbd {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  opacity: 0.78;
+}
+
+/* Inline Quote Token inside FinGPTRichComposer (1:1 T3 Code inline text stream) */
+.fg-inline-token--quote {
+  color: var(--color-info);
+  font-weight: var(--weight-normal);
+  cursor: pointer;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  transition: background-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.fg-inline-token--quote .fg-inline-token-label {
+  max-width: 14rem;
+}
+
+.fg-inline-token--quote .fg-inline-token-pencil {
+  flex: none;
+  opacity: 0.72;
+}
+
+.fg-inline-token--quote:hover .fg-inline-token-pencil {
+  opacity: 1;
+}
+
+.fg-inline-token--quote[data-editing='true'] {
+  background: color-mix(in srgb, var(--color-info) 10%, transparent);
+  box-shadow: 0 0 0 var(--space-0-5) var(--color-info);
+}
+

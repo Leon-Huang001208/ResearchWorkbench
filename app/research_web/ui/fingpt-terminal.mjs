@@ -642,14 +642,20 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
       const inlineTokens = Array.isArray(sendOpts?.inlineTokens) && sendOpts.inlineTokens.length
         ? sendOpts.inlineTokens.slice(0, 120)
         : undefined;
-      const rawFocus = sendOpts?.focusSelection;
-      const focusSelection = rawFocus && typeof rawFocus === 'object' && String(rawFocus.text || '').trim()
-        ? {
-            text: String(rawFocus.text).trim().slice(0, 8000),
-            ...(rawFocus.heading ? { heading: String(rawFocus.heading).trim() } : {}),
-            ...(rawFocus.turnId || rawFocus.turn_id ? { turn_id: String(rawFocus.turnId || rawFocus.turn_id).trim() } : {}),
-          }
-        : undefined;
+      const normalizeFocusEntry = (raw) => {
+        if (!raw || typeof raw !== 'object' || !String(raw.text || '').trim()) return null;
+        return {
+          text: String(raw.text).trim().slice(0, 8000),
+          ...(raw.note && String(raw.note).trim() ? { note: String(raw.note).trim().slice(0, 2000) } : {}),
+          ...(raw.heading ? { heading: String(raw.heading).trim() } : {}),
+          ...(raw.turnId || raw.turn_id ? { turn_id: String(raw.turnId || raw.turn_id).trim() } : {}),
+        };
+      };
+      const rawFocusList = Array.isArray(sendOpts?.focusSelections)
+        ? sendOpts.focusSelections.map(normalizeFocusEntry).filter(Boolean).slice(0, 12)
+        : [];
+      const focusSelection = rawFocusList[0] || normalizeFocusEntry(sendOpts?.focusSelection) || undefined;
+      const focusSelections = rawFocusList.length ? rawFocusList : (focusSelection ? [focusSelection] : undefined);
       const collaboration = normalizeCollaborationPayload(sendOpts?.collaboration);
       if (!harnessId) {
         throw new Error('暂无已就绪的外部 Agent，请前往「设置 → 外部 Agent」完成配置。');
@@ -691,6 +697,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
         ...(referencedMaterials ? { referenced_materials: referencedMaterials } : {}),
         ...(inlineTokens ? { inline_tokens: inlineTokens } : {}),
         ...(focusSelection ? { focus_selection: focusSelection } : {}),
+        ...(focusSelections ? { focus_selections: focusSelections } : {}),
         ...(collaboration ? { collaboration } : {}),
         ...(s.attachments?.length ? { attachments: s.attachments.map(a => a.id) } : {}),
       });

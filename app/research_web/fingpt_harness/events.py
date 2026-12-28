@@ -30,7 +30,7 @@ VALID_MODES = ("quick", "deep", "agent")
 VALID_PLAN_STATUSES = ("pending", "in_progress", "completed", "failed")
 VALID_SOURCE_KINDS = ("datahub", "web", "document")
 VALID_INLINE_TOKEN_KINDS = frozenset(
-    {"text", "skill", "ticker", "file", "knowledge", "report", "asof", "plan"}
+    {"text", "skill", "ticker", "file", "knowledge", "report", "asof", "plan", "quote"}
 )
 INVALID_AS_OF_MESSAGE = "请输入有效的历史研究时点（YYYY-MM-DD，不能晚于今天）"
 _AS_OF_ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z")
@@ -182,6 +182,9 @@ _INLINE_TOKEN_LIMITS: dict[str, int] = {
     "text": 10000,
     "id": 256,
     "label": 240,
+    "note": 2000,
+    "heading": 240,
+    "turn_id": 120,
     "symbol": 64,
     "market": 32,
     "asset_type": 32,
@@ -975,11 +978,38 @@ def normalize_focus_selection(raw: Any) -> dict[str, Any] | None:
         if isinstance(turn_id_raw, str) and turn_id_raw.strip()
         else None
     )
-    return {
+    note_raw = raw.get("note")
+    note = str(note_raw).strip()[:2000] if isinstance(note_raw, str) and note_raw.strip() else None
+    normalized: dict[str, Any] = {
         "text": text[:8000],
         "heading": heading,
         "turn_id": turn_id,
     }
+    if note is not None:
+        normalized["note"] = note
+    return normalized
+
+
+def normalize_focus_selections(
+    raw_list: Any,
+    *,
+    fallback_single: Any = None,
+    max_items: int = 12,
+) -> list[dict[str, Any]]:
+    """Normalize a list of quoted report excerpts + optional annotations."""
+    items: list[dict[str, Any]] = []
+    if isinstance(raw_list, list):
+        for entry in raw_list:
+            norm = normalize_focus_selection(entry)
+            if norm is not None:
+                items.append(norm)
+            if len(items) >= max_items:
+                break
+    if not items and fallback_single is not None:
+        single = normalize_focus_selection(fallback_single)
+        if single is not None:
+            items.append(single)
+    return items
 
 
 _INSTITUTION_KEYWORD_MAP: tuple[tuple[str, str], ...] = (

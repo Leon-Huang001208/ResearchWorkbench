@@ -2,6 +2,7 @@ import React, { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, use
 import { createFileTypeIconDom, FileTypeIcon } from './FileTypeIcon';
 import { InteractiveTickerToken } from './FinGPTTickerCard';
 import type {
+  FocusSelection,
   InlineTokenKind,
   InlineTokenPayload,
   ReferencedMaterialPayload,
@@ -34,6 +35,7 @@ export interface SerializedComposer {
   selectedSkills: string[];
   referencedTickers: ReferencedTickerPayload[];
   referencedMaterials: ReferencedMaterialPayload[];
+  focusSelections: FocusSelection[];
   asOfDate: string;
   planFirst: boolean;
   inlineTokens: InlineTokenPayload[];
@@ -329,6 +331,11 @@ export function replaceTriggerWithToken(
     }
     return normalizeSegments([{ ...token }, { kind: 'text', text: ' ' }, ...working]);
   }
+  if (token.kind === 'quote') {
+    working.push({ ...token });
+    working.push({ kind: 'text', text: ' ' });
+    return normalizeSegments(working);
+  }
   const lastIdx = working.length - 1;
   if (lastIdx >= 0 && working[lastIdx].kind === 'text') {
     const cleaned = (working[lastIdx].text || '').replace(
@@ -349,6 +356,7 @@ export function serializeComposerSegments(segments: ComposerSegment[]): Serializ
   const skillSet = new Set<string>();
   const tickerMap = new Map<string, ReferencedTickerPayload>();
   const materialMap = new Map<string, ReferencedMaterialPayload>();
+  const focusSelections: FocusSelection[] = [];
   let asOfDate = '';
   let planFirst = false;
 
@@ -393,12 +401,25 @@ export function serializeComposerSegments(segments: ComposerSegment[]): Serializ
       if (seg.date) asOfDate = seg.date;
     } else if (seg.kind === 'plan') {
       planFirst = true;
+    } else if (seg.kind === 'quote') {
+      const qText = String(seg.text || seg.label || '').trim();
+      if (qText && focusSelections.length < 12) {
+        const cleanNote = String(seg.note || '').trim();
+        const cleanHeading = String(seg.heading || '').trim();
+        const cleanTurnId = String(seg.turn_id || '').trim();
+        focusSelections.push({
+          text: qText.slice(0, 8000),
+          ...(cleanNote ? { note: cleanNote.slice(0, 2000) } : {}),
+          ...(cleanHeading ? { heading: cleanHeading.slice(0, 240) } : {}),
+          ...(cleanTurnId ? { turnId: cleanTurnId.slice(0, 120) } : {}),
+        });
+      }
     }
   }
 
   const prompt = promptParts.join('').replace(/\s+/g, ' ').trim();
   const plainText = plainParts.join('');
-  const hasContent = Boolean(prompt.length > 0);
+  const hasContent = Boolean(prompt.length > 0 || focusSelections.length > 0);
   const inlineTokens: InlineTokenPayload[] = normalized
     .filter((seg) => seg.kind !== 'text' || Boolean(seg.text))
     .slice(0, 120);
@@ -410,6 +431,7 @@ export function serializeComposerSegments(segments: ComposerSegment[]): Serializ
     selectedSkills: [...skillSet],
     referencedTickers: [...tickerMap.values()].slice(0, 20),
     referencedMaterials: [...materialMap.values()].slice(0, 20),
+    focusSelections,
     asOfDate,
     planFirst,
     inlineTokens,
@@ -673,6 +695,26 @@ function createTokenIconDom(doc: Document, token: InlineTokenPayload): SVGElemen
     });
     return svg;
   }
+  if (token.kind === 'quote') {
+    const svg = makeSvg(doc, '0 0 24 24', 14, 'fg-token-icon fg-token-icon--quote');
+    addSvgChild(doc, svg, 'path', {
+      d: 'M10 11H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v6a4 4 0 0 1-4 4',
+      stroke: 'currentColor',
+      'stroke-width': '1.8',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      fill: 'none',
+    });
+    addSvgChild(doc, svg, 'path', {
+      d: 'M20 11h-4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v6a4 4 0 0 1-4 4',
+      stroke: 'currentColor',
+      'stroke-width': '1.8',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      fill: 'none',
+    });
+    return svg;
+  }
   return createFileTypeIconDom(doc, token.path || token.label || token.id, {
     format: token.ext,
     sourceType: token.source_type || (token.kind === 'knowledge' ? 'knowledge' : token.kind === 'report' ? 'report' : undefined),
@@ -681,7 +723,7 @@ function createTokenIconDom(doc: Document, token: InlineTokenPayload): SVGElemen
   });
 }
 
-function buildTokenDomElement(doc: Document, token: InlineTokenPayload): HTMLSpanElement {
+function buildTokenDomElement(doc: Document, token: InlineTokenPayload, editingQuoteId?: string | null): HTMLSpanElement {
   const span = doc.createElement('span');
   span.className = `fg-inline-token fg-inline-token--${token.kind}`;
   span.setAttribute('contenteditable', 'false');
@@ -689,6 +731,17 @@ function buildTokenDomElement(doc: Document, token: InlineTokenPayload): HTMLSpa
   if (token.id) span.setAttribute('data-token-id', token.id);
   if (token.symbol) span.setAttribute('data-token-symbol', token.symbol);
   if (token.date) span.setAttribute('data-token-date', token.date);
+  if (token.kind === 'quote') {
+    span.setAttribute('data-focus-selection-chip', 'true');
+    if (token.id) span.setAttribute('data-quote-edit', token.id);
+    if (editingQuoteId && token.id === editingQuoteId) {
+      span.setAttribute('data-editing', 'true');
+    }
+    const qTip = token.note
+      ? `${token.heading ? `${token.heading} · ` : ''}引用原文：${token.text || ''}`
+      : `${token.heading ? `${token.heading} · ` : ''}${token.text || token.label || ''}`;
+    if (qTip) span.setAttribute('data-tooltip', qTip);
+  }
   span.setAttribute('data-token-json', JSON.stringify(token));
 
   span.appendChild(createTokenIconDom(doc, token));
@@ -696,14 +749,29 @@ function buildTokenDomElement(doc: Document, token: InlineTokenPayload): HTMLSpa
   const labelEl = doc.createElement('span');
   labelEl.className = 'fg-inline-token-label';
   labelEl.textContent =
-    token.kind === 'asof'
-      ? token.label || (token.date ? `截至 ${token.date}` : '历史时点')
-      : token.kind === 'plan'
-        ? !token.label || /^\/?plan$/i.test(token.label.trim())
-          ? 'Plan'
-          : token.label.replace(/^\/+/, '')
-        : token.label || token.symbol || token.id || '';
+    token.kind === 'quote'
+      ? (token.note || token.text || token.label || '').trim()
+      : token.kind === 'asof'
+        ? token.label || (token.date ? `截至 ${token.date}` : '历史时点')
+        : token.kind === 'plan'
+          ? !token.label || /^\/?plan$/i.test(token.label.trim())
+            ? 'Plan'
+            : token.label.replace(/^\/+/, '')
+          : token.label || token.symbol || token.id || '';
   span.appendChild(labelEl);
+
+  if (token.kind === 'quote') {
+    const pencil = makeSvg(doc, '0 0 24 24', 12, 'fg-token-icon fg-inline-token-pencil');
+    addSvgChild(doc, pencil, 'path', {
+      d: 'm16 3 5 5M4 20l4-1L21 6l-4-4L4 15v5Z',
+      stroke: 'currentColor',
+      'stroke-width': '1.8',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      fill: 'none',
+    });
+    span.appendChild(pencil);
+  }
 
   if (token.kind === 'ticker' && token.symbol && token.label && token.label !== token.symbol) {
     const codeEl = doc.createElement('span');
@@ -897,6 +965,33 @@ export function InlineTokenGlyph({ token, size = 14 }: { token: InlineTokenPaylo
       </svg>
     );
   }
+  if (token.kind === 'quote') {
+    return (
+      <svg
+        className="fg-token-icon fg-token-icon--quote"
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        aria-hidden="true"
+      >
+        <path
+          d="M10 11H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v6a4 4 0 0 1-4 4"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M20 11h-4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v6a4 4 0 0 1-4 4"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
   return (
     <FileTypeIcon
       name={token.path || token.label || token.id}
@@ -913,13 +1008,15 @@ export function InlineTokenGlyph({ token, size = 14 }: { token: InlineTokenPaylo
 
 export function InlineTokenPill({ token }: { token: InlineTokenPayload }) {
   const labelText =
-    token.kind === 'asof'
-      ? token.label || (token.date ? `截至 ${token.date}` : '历史时点')
-      : token.kind === 'plan'
-        ? !token.label || /^\/?plan$/i.test(token.label.trim())
-          ? 'Plan'
-          : token.label.replace(/^\/+/, '')
-        : token.label || token.symbol || token.id || '';
+    token.kind === 'quote'
+      ? (token.note || token.text || token.label || '').trim()
+      : token.kind === 'asof'
+        ? token.label || (token.date ? `截至 ${token.date}` : '历史时点')
+        : token.kind === 'plan'
+          ? !token.label || /^\/?plan$/i.test(token.label.trim())
+            ? 'Plan'
+            : token.label.replace(/^\/+/, '')
+          : token.label || token.symbol || token.id || '';
   if (token.kind === 'ticker' && (token.symbol || token.id)) {
     return (
       <InteractiveTickerToken
@@ -985,6 +1082,8 @@ export interface FinGPTRichComposerProps {
   onKeyDown?: (event: React.KeyboardEvent<HTMLDivElement>) => void;
   onSubmit?: () => void;
   onAsOfTokenRemoved?: () => void;
+  editingQuoteId?: string | null;
+  onClickQuoteToken?: (token: InlineTokenPayload, el: HTMLElement) => void;
 }
 
 export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRichComposerProps>(
@@ -999,6 +1098,8 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
       onKeyDown,
       onSubmit,
       onAsOfTokenRemoved,
+      editingQuoteId,
+      onClickQuoteToken,
     },
     ref,
   ) {
@@ -1064,7 +1165,7 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
         if (seg.kind === 'text') {
           el.appendChild(doc.createTextNode(seg.text || ''));
         } else {
-          el.appendChild(buildTokenDomElement(doc, seg));
+          el.appendChild(buildTokenDomElement(doc, seg, editingQuoteId));
         }
       }
       lastDomSigRef.current = sig;
@@ -1079,6 +1180,21 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
       pendingCaretAfterIndexRef.current = null;
       syncDomFromSegments(segments, targetIdx);
     }, [segments]);
+
+    useEffect(() => {
+      const el = editorRef.current;
+      if (!el) return;
+      const quoteEls = el.querySelectorAll('[data-inline-token="quote"]');
+      quoteEls.forEach((node) => {
+        const htmlEl = node as HTMLElement;
+        const tid = htmlEl.getAttribute('data-token-id');
+        if (editingQuoteId && tid === editingQuoteId) {
+          htmlEl.setAttribute('data-editing', 'true');
+        } else {
+          htmlEl.removeAttribute('data-editing');
+        }
+      });
+    }, [editingQuoteId, segments]);
 
     const detectTriggerFromCaret = (segs: ComposerSegment[]): ActiveTrigger | null => {
       const el = editorRef.current;
@@ -1460,6 +1576,29 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
         }}
         onPaste={handlePaste}
         onKeyDown={handleKeyDown}
+        onClick={(e) => {
+          if (!onClickQuoteToken) return;
+          const target = e.target as HTMLElement | null;
+          const quoteEl = target?.closest?.('[data-inline-token="quote"]') as HTMLElement | null;
+          if (!quoteEl) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const rawJson = quoteEl.getAttribute('data-token-json');
+          if (rawJson) {
+            try {
+              const parsed = JSON.parse(rawJson) as InlineTokenPayload;
+              if (parsed && parsed.kind === 'quote') {
+                onClickQuoteToken(parsed, quoteEl);
+                return;
+              }
+            } catch {
+              /* ignore */
+            }
+          }
+          const tid = quoteEl.getAttribute('data-token-id') || '';
+          const matched = segmentsRef.current.find((s) => s.kind === 'quote' && s.id === tid);
+          if (matched) onClickQuoteToken(matched, quoteEl);
+        }}
       />
     );
   },
