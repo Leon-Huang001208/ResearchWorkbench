@@ -119,6 +119,11 @@ Research Web 的 FinGPT 使用迁入的 AlphaDesk React 问答组件及 Node 研
 - **本地 Harness MCP 桥接层安全参数归一化与引导增强（`fingpt_harness/mcp_bridge.py`）**：在 `_execute_local_datahub_tool` 校验前新增 `_normalize_harness_business_args`（自动剥离 `get_intel_feed.code` 的 `.SH/.SZ/.BJ` 后缀、港美股 `get_stock_kline` 自动归一化 `adjustment="none"`、清理日线历史查询的冗余 `begin_date`/`count`、跨时区 `end_date == 标的所在市场当日` 自动吸附至前一日、为裸 6 位受支持沪深指数代码补齐后缀）；同步补全 `daily_history_requires_prior_session`、`unsupported_cn_financial_dataset`、`financial_period_required`、`invalid_index_identity` 等错误码的中文修正提示与 MCP `initialize.instructions` 跨市场口径摘要，不放松底层 DataHub 核心契约。
 - **保留真实参数报错详情（`fingpt_harness/events.py`）**：`unwrap_mcp_error_message` 在处理 `invalid_tool_arguments` 等错误码时保留 MCP 返回的具体字段校验原因，不再覆盖为泛化的「工具参数不完整或无效」。回归位于 `tests/research_web/test_fingpt_v2_m1_timeline.py`。
 
+## 出版级报告导出：高 DPI 图表渲染、学术上标引用与结构化参考文献（2026-12-28）
+
+- **确定性高 DPI `.chart.json` 渲染器（`fingpt_harness/chart_renderer.py`）**：基于线程安全的 matplotlib OO Agg 后端（复用内置 `NotoSansSC-Regular.ttf` 与 macOS/Linux 系统 CJK 字体回退，零新增依赖、防豆腐块），支持 RWB v1/v2 全部 5 类图表（`line`/`bar`/`dual_axis`/`area`/`scatter`）、`views`/`default_view` 多视图、`reference_lines`、数据标签、图例角标与 `footnote`，并在异常时优雅回退至既有 `chart_spec.py` Pillow 渲染器。
+- **内联图表嵌入、学术上标与去重参考文献（`fingpt_harness/exporters.py`）**：`.docx` 与 A4 `.pdf` 导出器在解析独立行及段内 `.chart.json` 图表引用和工作区图片时内联嵌入高清 PNG 并呈现图题与图表脚注，彻底消除原始 Markdown 图片语法残留，遇到损坏或缺失图表时优雅降级为 `[图表暂不可用：...]`；将 `[S1]`、`[S2][S3]` 与 `#fg-source-1` 锚点引用统一转为 `.docx` 原生上标（`w:vertAlign w:val="superscript"`）与 `.pdf` ReportLab `<super>` 上标（如 `1`、`2,3`），并在文末自动追加人性化、去重且过滤原始机器字段转储（`字段: ...`）的 `[1]..[N]` `参考文献与数据来源`（若 Markdown 末尾已含等价书目则自动跳过避免重复）。回归位于 `tests/test_fingpt_pro_export.py` 与 `tests/research_web/test_fingpt_m3_exports.py`。
+
 ## 统一单层子智能体引擎与确认提纲 5 路分章并行汇总（2026-12-27）
 
 - **受控单层子智能体引擎（`fingpt_harness/subagents.py`、`mcp_bridge.py`、`orchestrator.py`、`routes.py`）**：默认并发上限 `MAX_CONCURRENT_SUBAGENTS=5`，同轮单层 `depth=1`（通过 `TurnTokenRecord.allow_subagents=False` 协议层硬拦截子智能体嵌套派生，禁止无限套娃），复用当前选中底座/模型，各子智能体独立干净上下文运行、产物落盘至 `artifacts/subagents/<branch_id>/`，步骤/来源/产物实时归属并推流至父轮次账本。
