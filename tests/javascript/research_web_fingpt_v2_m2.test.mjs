@@ -978,26 +978,26 @@ test('V2-M2 mounted UI: Selection Floating Bar, Focus Quote Chip, Interactive SV
     assert.match(env.root.textContent, /华安研究所 · 食品饮料组/);
     assert.match(env.root.textContent, /2026-04-20/);
 
-    // 5. AlphaEngine Item 2: Dynamic todo.md Checklist & Subtask-Grouped Process Notes in `笔记` tab
+    // 5. Orthogonal `笔记` tab: personal notes only (zero duplicate todo.md / AI process draft sections)
     const notesTab = env.root.querySelector('[data-panel-tab="notes"]');
     assert.ok(notesTab);
     notesTab.click();
     await flush(40);
-    const todoBlock = env.root.querySelector('[data-todo-progress="true"]');
-    assert.ok(todoBlock, 'notes tab should render dynamic todo.md checklist');
-    assert.match(todoBlock.textContent, /2\s*\/\s*3/);
-    const noteGroupsEl = env.root.querySelector('[data-ai-note-groups="true"]');
-    assert.ok(noteGroupsEl, 'notes tab should render subtask-grouped process notes');
-    assert.match(noteGroupsEl.textContent, /估值与盈利拆解/);
+    assert.ok(env.root.querySelector('[data-panel-view="notes"] .fg-user-notes-editor'), 'notes tab renders clean personal notes editor');
+    assert.equal(env.root.querySelector('[data-todo-progress="true"]'), null, 'notes tab omits duplicate todo progress block');
+    assert.equal(env.root.querySelector('[data-ai-note-groups="true"]'), null, 'notes tab omits duplicate topic note groups');
 
-    // 6. AlphaEngine Item 1: Right-Panel Drill-In Reader (`< <filename>` back button)
-    const drillNoteBtn = env.root.querySelector('[data-drill-note="notes/valuation_notes.md"]');
-    assert.ok(drillNoteBtn);
-    drillNoteBtn.click();
+    // 6. AlphaEngine Item 1: Right-Panel Drill-In Reader (`< <filename>` back button) via Files tab
+    const filesTab = env.root.querySelector('[data-panel-tab="files"]');
+    assert.ok(filesTab);
+    filesTab.click();
+    await flush(40);
+    const drillFileBtn = env.root.querySelector('[data-panel-view="files"] .fg-file-row-main');
+    assert.ok(drillFileBtn, 'files tab renders workspace file row to open Drill-In Reader');
+    drillFileBtn.click();
     await flush(60);
     const drillReader = env.root.querySelector('[data-drill-reader="true"]');
-    assert.ok(drillReader, 'clicking note file should enter in-place Drill-In Reader');
-    assert.match(drillReader.textContent, /估值分析笔记|valuation_notes\.md/);
+    assert.ok(drillReader, 'clicking workspace file should enter in-place Drill-In Reader');
     const backBtn = drillReader.querySelector('[data-drill-back="true"]');
     assert.ok(backBtn);
     backBtn.click();

@@ -29,25 +29,29 @@ export interface FinGPTCrossReviewModalProps {
 export const CROSS_REVIEW_PERSPECTIVE_OPTIONS: ReadonlyArray<{
   id: CrossReviewPerspective;
   label: string;
+  shortLabel: string;
   description: string;
   icon: string;
 }> = [
   {
     id: 'data_audit',
     label: '数据口径与数字核验',
-    description: '独立重读来源与工作区数据文件，逐项核验财务口径、计算逻辑与引用一致性',
+    shortLabel: '数据口径核验',
+    description: '重读来源与底表，逐项核验财务口径与引用一致',
     icon: 'database',
   },
   {
     id: 'red_team',
     label: '反方质疑与逻辑漏洞',
-    description: '从对手方视角挑战核心论点、估值假设与盲区风险，暴露潜在幸存者偏差',
+    shortLabel: '反方压力测试',
+    description: '对手方视角挑战核心假设、估值盲区与下行风险',
     icon: 'shield',
   },
   {
     id: 'comprehensive',
     label: '综合独立复核',
-    description: '兼顾数据核对、反方压力测试与可执行修正建议，输出完整独立复核结论',
+    shortLabel: '综合独立复核',
+    description: '兼顾数据核对与反方质疑，输出可执行修正建议',
     icon: 'listChecks',
   },
 ];
@@ -168,10 +172,9 @@ export function FinGPTCrossReviewModal({
       <div className="fg-cr-dialog" data-cross-review-modal="true">
         {cleanTargetName && (
           <div className="fg-cr-target-note" data-cr-target="true">
-            <ShellIcon name="shield" />
             <span>
               复核对象：<strong>{cleanTargetName}</strong>
-              {targetModel ? ` · ${targetModel}` : ''}（原报告保持只读，结果以独立复核卡片追加）
+              {targetModel ? ` · ${targetModel}` : ''} · 原报告只读，以独立卡片追加
             </span>
           </div>
         )}
@@ -203,19 +206,20 @@ export function FinGPTCrossReviewModal({
                     type="button"
                     role="radio"
                     aria-checked={active}
-                    className={`fg-cr-provider-card ${active ? 'is-active' : ''}`.trim()}
+                    className={`fg-cr-provider-card ${active ? 'is-active' : ''} ${isPrimary && !active ? 'is-primary-muted' : ''}`.trim()}
                     data-cr-provider={prov.id}
                     data-active={active ? 'true' : undefined}
                     disabled={busy}
                     onClick={() => handleSelectProvider(prov)}
                   >
-                    <ProviderIcon id={prov.id} size={18} className="fg-cr-provider-icon" />
+                    <ProviderIcon id={prov.id} size={17} className="fg-cr-provider-icon" />
                     <span className="fg-cr-provider-copy">
                       <span className="fg-cr-provider-name">{cleanName}</span>
                       <small className="fg-cr-provider-sub">
                         {isPrimary ? '当前主稿底座' : prov.defaultModel || prov.models[0]?.label || '默认模型'}
                       </small>
                     </span>
+                    {active && <ShellIcon name="check" className="ui-icon fg-cr-provider-check" />}
                   </button>
                 );
               })}
@@ -279,15 +283,19 @@ export function FinGPTCrossReviewModal({
                   type="button"
                   role="radio"
                   aria-checked={active}
-                  className={`fg-cr-perspective-row ${active ? 'is-active' : ''}`.trim()}
+                  aria-label={opt.label}
+                  className={`fg-cr-perspective-card ${active ? 'is-active' : ''}`.trim()}
                   data-cr-perspective={opt.id}
                   data-active={active ? 'true' : undefined}
                   disabled={busy}
                   onClick={() => setPerspective(opt.id)}
                 >
-                  <ShellIcon name={opt.icon} className="ui-icon fg-cr-perspective-icon" />
+                  <span className="fg-cr-perspective-top">
+                    <ShellIcon name={opt.icon} className="ui-icon fg-cr-perspective-icon" />
+                    {active && <ShellIcon name="check" className="ui-icon fg-cr-provider-check" />}
+                  </span>
                   <span className="fg-cr-perspective-copy">
-                    <strong>{opt.label}</strong>
+                    <strong>{opt.shortLabel}</strong>
                     <small>{opt.description}</small>
                   </span>
                 </button>
@@ -299,13 +307,13 @@ export function FinGPTCrossReviewModal({
         <label className="fg-cr-section fg-cr-note-field">
           <span className="fg-cr-section-head">
             <span>重点关注说明（可选）</span>
-            <small className="is-num">{instructions.length}/4000</small>
+            {instructions.length > 0 && <small className="is-num">{instructions.length}/4000</small>}
           </span>
           <textarea
-            className="rwb-input fg-cr-textarea"
+            className="fg-cr-textarea"
             aria-label="交叉复核重点说明"
             placeholder="例如：重点复核估值敏感性表、资本开支假设与同业可比公司口径…"
-            rows={3}
+            rows={2}
             maxLength={4000}
             value={instructions}
             disabled={busy}
@@ -320,11 +328,12 @@ export function FinGPTCrossReviewModal({
         )}
 
         <div className="fg-cr-footer">
-          <Button variant="ghost" disabled={busy} onClick={onClose}>
+          <Button variant="ghost" className="fg-cr-cancel" disabled={busy} onClick={onClose}>
             取消
           </Button>
           <Button
             variant="primary"
+            className="fg-cr-submit"
             data-cr-submit="true"
             disabled={!selectedProvider || busy}
             pending={busy}

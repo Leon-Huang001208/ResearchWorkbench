@@ -266,13 +266,12 @@ const GLYPH_SPEC: Record<FileTypeIconKind, GlyphPrimitive[]> = {
     { tag: 'path', attrs: { d: 'M1.8 5h2.2M1.8 8h2.2M1.8 11h2.2M6 6.2h4.6M6 9.2h3.4', stroke: 'var(--fti-ppt)', 'stroke-width': '1.25', 'stroke-linecap': 'round' } },
   ],
   markdown: [
-    { tag: 'rect', attrs: { x: '1.5', y: '3', width: '13', height: '10', rx: '2', stroke: 'var(--fti-md)', 'stroke-width': '1.35', fill: 'none' } },
     {
       tag: 'path',
       attrs: {
-        d: 'M3.7 10.5V5.5l1.9 2.3 1.9-2.3v5M11.3 5.5v4.6m0 0-1.5-1.5m1.5 1.5 1.5-1.5',
+        d: 'M1.8 11.4V4.6l2.8 3.6 2.8-3.6v6.8M11.8 4.4v6.8m0 0-2.1-2.1m2.1 2.1 2.1-2.1',
         stroke: 'var(--fti-md)',
-        'stroke-width': '1.35',
+        'stroke-width': '1.65',
         'stroke-linecap': 'round',
         'stroke-linejoin': 'round',
         fill: 'none',

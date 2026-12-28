@@ -802,14 +802,6 @@ export function ReportReaderCanvas({
     }
   }, [pulsedOpId]);
 
-  if (!file) {
-    return <StateView variant="loading" layout="detail" title="正在读取文档…" />;
-  }
-
-  const fileWithHF = file as DraftFile & { headers?: string[]; footers?: string[] };
-  const wordHeaders = (fileWithHF.headers || []).map((s) => s.trim()).filter(Boolean);
-  const wordFooters = (fileWithHF.footers || []).map((s) => s.trim()).filter(Boolean);
-
   const previewFallbackReason = useMemo(() => {
     if (canvasMode !== 'pdf') return '';
     if (office.previewLoading) return '';
@@ -828,6 +820,14 @@ export function ReportReaderCanvas({
     }
     return '';
   }, [canvasMode, office.previewLoading, office.previewError, office.previewInfo]);
+
+  if (!file) {
+    return <StateView variant="loading" layout="detail" title="正在读取文档…" />;
+  }
+
+  const fileWithHF = file as DraftFile & { headers?: string[]; footers?: string[] };
+  const wordHeaders = (fileWithHF.headers || []).map((s) => s.trim()).filter(Boolean);
+  const wordFooters = (fileWithHF.footers || []).map((s) => s.trim()).filter(Boolean);
 
   const showFallbackStructuredView = Boolean(previewFallbackReason);
 

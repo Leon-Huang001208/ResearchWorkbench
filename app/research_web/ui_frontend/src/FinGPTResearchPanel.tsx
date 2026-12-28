@@ -232,7 +232,7 @@ function humanizeSourceParam(rawArg: string): string {
   return parts.join(' · ');
 }
 
-function humanizeSourceTitle(rawTitle: string): string {
+export function humanizeSourceTitle(rawTitle: string): string {
   const stripped = (rawTitle || '')
     .trim()
     .replace(/^DataHub\s*[·•:\-]\s*/i, '')
@@ -249,7 +249,7 @@ function humanizeSourceTitle(rawTitle: string): string {
   return stripped || rawTitle;
 }
 
-function humanizeSourceProvider(item: ResearchSource): string {
+export function humanizeSourceProvider(item: ResearchSource): string {
   const raw = (item.institution || item.provider || '').trim();
   const low = raw.toLowerCase();
   const withoutExt = low.replace(/^ext[_-]/, '');
@@ -268,14 +268,14 @@ function humanizeSourceProvider(item: ResearchSource): string {
   return mapped;
 }
 
-function formatSourceDateShort(raw: string): string {
+export function formatSourceDateShort(raw: string): string {
   const text = (raw || '').trim();
   if (!text) return '';
   const isoDate = text.match(/^(\d{4}-\d{2}-\d{2})T/);
   return isoDate ? isoDate[1] : text;
 }
 
-const SNAPSHOT_COLUMN_LABELS: Record<string, string> = {
+export const SNAPSHOT_COLUMN_LABELS: Record<string, string> = {
   // 标的/名称/标题
   name: '名称',
   n: '名称',
@@ -768,7 +768,7 @@ function getRowPrevClose(row?: Record<string, unknown>): number | null {
   return null;
 }
 
-function formatSnapshotCell(
+export function formatSnapshotCell(
   col: string,
   val: unknown,
   row?: Record<string, unknown>,
@@ -912,7 +912,7 @@ function formatSnapshotCell(
   return { text: str };
 }
 
-function parseDataHubMachineExcerpt(excerpt?: string): { recordLabel: string; rowCount: number | null; isMachineDump: boolean } {
+export function parseDataHubMachineExcerpt(excerpt?: string): { recordLabel: string; rowCount: number | null; isMachineDump: boolean } {
   const text = (excerpt || '').trim();
   if (!text) return { recordLabel: '', rowCount: null, isMachineDump: false };
   const m = text.match(/^返回\s*(\d+)\s*条\s*DataHub\s*记录(?:\s*[·•]\s*字段[:：].*)?$/i);
@@ -2174,17 +2174,6 @@ function WorkspaceFileRowItem({
       data-tab-active={activeInTabs ? 'true' : undefined}
     >
       <div className="fg-workspace-file-head">
-        {isInput && onToggleInclude && (
-          <input
-            type="checkbox"
-            className="fg-file-include-check"
-            aria-label={`本轮包含 ${file.name}`}
-            data-tooltip={file.includedInTurn !== false ? '本轮作为输入上下文' : '暂不参与本轮'}
-            checked={file.includedInTurn !== false}
-            disabled={isBusy}
-            onChange={(e) => onToggleInclude(file, e.target.checked)}
-          />
-        )}
         <button
           type="button"
           className="fg-file-row-main"
@@ -2197,16 +2186,22 @@ function WorkspaceFileRowItem({
             else onFullscreenPreview(file);
           }}
         >
-          <FileTypeIcon name={file.name} mimeType={file.mimeType} sourceType={file.sourceType} size={compactTreeLeaf ? 14 : 15} />
+          <FileTypeIcon name={file.name} mimeType={file.mimeType} sourceType={file.sourceType} size={14} />
           <span className="fg-file-row-copy">
             <span className="fg-workspace-file-name" data-tooltip={fullTooltip || file.path}>
               {file.title || file.name}
             </span>
             {!compactTreeLeaf && (
               <small className="fg-file-row-meta">
-                {isInput && file.sourceType && <span>{SOURCE_TYPE_LABELS[file.sourceType] || CATEGORY_LABELS[file.category] || file.category}</span>}
-                {formatFileSize(file.sizeBytes) && <span className="is-num">{formatFileSize(file.sizeBytes)}</span>}
-                <AgentAttributionBadge agentLabel={file.agentLabel} harnessId={file.harnessId} collabBranchId={file.collabBranchId} />
+                {isInput && file.includedInTurn === false ? (
+                  <span className="fg-file-excluded-label">已排除</span>
+                ) : (
+                  <>
+                    {isInput && file.sourceType && <span>{SOURCE_TYPE_LABELS[file.sourceType] || CATEGORY_LABELS[file.category] || file.category}</span>}
+                    {formatFileSize(file.sizeBytes) && <span className="is-num">{formatFileSize(file.sizeBytes)}</span>}
+                    <AgentAttributionBadge agentLabel={file.agentLabel} harnessId={file.harnessId} collabBranchId={file.collabBranchId} />
+                  </>
+                )}
               </small>
             )}
           </span>
@@ -2215,6 +2210,24 @@ function WorkspaceFileRowItem({
           )}
         </button>
         <div className="fg-workspace-file-actions fg-hover-actions">
+          {isInput && onToggleInclude && (() => {
+            const included = file.includedInTurn !== false;
+            return (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="fg-icon-action"
+                aria-label={`本轮包含 ${file.name}`}
+                aria-pressed={included}
+                data-toggle-include={file.path}
+                data-tooltip={included ? '暂不带入本轮上下文' : '恢复带入本轮上下文'}
+                disabled={isBusy}
+                onClick={() => onToggleInclude(file, !included)}
+              >
+                <ShellIcon name={included ? 'eyeOff' : 'checkCircle'} />
+              </Button>
+            );
+          })()}
           {canInline && (
             <Button
               size="sm"
@@ -2361,65 +2374,6 @@ function WorkspaceFileRowItem({
   );
 }
 
-function AiNoteCard({
-  note,
-  onExcerpt,
-}: {
-  note: AiNoteItem;
-  onExcerpt?: () => Promise<void>;
-}) {
-  const [open, setOpen] = useState(false);
-  const [excerpting, setExcerpting] = useState(false);
-
-  async function handleExcerpt() {
-    if (!onExcerpt || excerpting) return;
-    setExcerpting(true);
-    try {
-      await onExcerpt();
-    } finally {
-      setExcerpting(false);
-    }
-  }
-
-  const cleanEngine = cleanHarnessDisplayName(note.harnessName || '');
-  return (
-    <div className="fg-ai-note-card">
-      <div className="fg-ai-note-head">
-        <button
-          type="button"
-          className="fg-ai-note-toggle"
-          aria-expanded={open}
-          onClick={() => setOpen((v) => !v)}
-        >
-          <ShellIcon name={open ? 'chevronDown' : 'chevronRight'} />
-          <span>{note.title}</span>
-          {cleanEngine && <small>{cleanEngine}</small>}
-        </button>
-        {onExcerpt && (
-          <div className="fg-hover-actions">
-            <Button
-              size="sm"
-              variant="ghost"
-              className="fg-icon-action"
-              pending={excerpting}
-              aria-label={`摘录 ${note.title} 到笔记`}
-              data-tooltip="摘录到笔记"
-              onClick={() => void handleExcerpt()}
-            >
-              <ShellIcon name="bookmark" />
-            </Button>
-          </div>
-        )}
-      </div>
-      {open && (
-        <div className="fg-ai-note-body">
-          <SafeMarkdown content={note.content} />
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function FinGPTFilePreviewModal({
   file,
   sessionId,
@@ -2556,17 +2510,6 @@ export function FinGPTFilePreviewModal({
               )}
             </div>
             <div className="fg-file-preview-actions">
-              {previewData?.kind === 'table' && previewData.sheetNames && previewData.sheetNames.length > 1 && (
-                <Select
-                  aria-label="选择工作表"
-                  value={previewData.activeSheet || previewData.sheetNames[0]}
-                  onChange={(e) => void loadPreview(file, e.target.value)}
-                >
-                  {previewData.sheetNames.map((sheet) => (
-                    <option key={sheet} value={sheet}>{sheet}</option>
-                  ))}
-                </Select>
-              )}
               {previewData?.text && (
                 <Button
                   size="sm"
@@ -2712,7 +2655,6 @@ export function FinGPTResearchPanel({
   const [sourceExcerpting, setSourceExcerpting] = useState(false);
   const [sourceViewMode, setSourceViewMode] = useState<'auto' | 'grouped' | 'list'>('auto');
   const [collapsedSourceGroups, setCollapsedSourceGroups] = useState<Record<string, boolean>>({});
-  const [collapsedNoteGroups, setCollapsedNoteGroups] = useState<Record<string, boolean>>({});
   const [sourceLimit, setSourceLimit] = useState(BATCH_SIZE);
   const [stepLimit, setStepLimit] = useState(BATCH_SIZE);
   const [selectedActivityTurn, setSelectedActivityTurn] = useState<string>('all');
@@ -2920,8 +2862,13 @@ export function FinGPTResearchPanel({
       setSelectedSourceDetail(null);
       setActiveFileTabPath(null);
       if (focusedSource > sourceLimit) setSourceLimit(focusedSource + 10);
+      const frame = requestAnimationFrame(() => {
+        const node = document.getElementById(`fg-source-${focusedSource}`);
+        node?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+      return () => cancelAnimationFrame(frame);
     }
-  }, [focusedSource]);
+  }, [focusedSource, sourceLimit]);
 
   const distinctQueryGroupCount = useMemo(() => {
     const groups = new Set<string>();
@@ -3094,17 +3041,6 @@ export function FinGPTResearchPanel({
     () => (todoTree && todoTree.length ? todoTree : todoProgress?.tree || []),
     [todoTree, todoProgress?.tree],
   );
-  const effectiveTodoTotals = useMemo(() => {
-    if (effectiveTodoTree.length) {
-      const total = effectiveTodoTree.reduce((acc, topic) => acc + (topic.totalCount || topic.children.length || 1), 0);
-      const completed = effectiveTodoTree.reduce((acc, topic) => acc + (topic.completedCount || 0), 0);
-      return { total, completed };
-    }
-    return {
-      total: todoProgress?.total || 0,
-      completed: todoProgress?.completed || 0,
-    };
-  }, [effectiveTodoTree, todoProgress]);
 
   const sourceWorkspaceFiles = refreshedWorkspaceFiles ?? workspaceFiles;
   const effectiveInputs = useMemo(
@@ -3210,33 +3146,25 @@ export function FinGPTResearchPanel({
     });
   }
 
-  const mergedAiNotes = useMemo<AiNoteItem[]>(() => {
-    if (aiNotes.length) return aiNotes;
-    return legacyNotes.map((n, idx) => ({
-      id: `legacy-note-${idx + 1}`,
-      title: n.title,
-      content: n.body,
-    }));
-  }, [aiNotes, legacyNotes]);
+  const sourceKindCounts = useMemo(() => {
+    let datahub = 0;
+    let web = 0;
+    let doc = 0;
+    for (const s of sources) {
+      if (s.sourceKind === 'datahub') datahub += 1;
+      else if (s.sourceKind === 'web') web += 1;
+      else if (s.sourceKind === 'document') doc += 1;
+    }
+    return { all: sources.length, datahub, web, document: doc };
+  }, [sources]);
 
-  const isRawThinkingNote = (note: AiNoteItem) => /^(?:推理思考|思考过程|thinking)$/i.test((note.title || '').trim());
-  const structuredAiNotes = useMemo(
-    () => mergedAiNotes.filter((n) => !isRawThinkingNote(n)),
-    [mergedAiNotes],
-  );
-  const rawThinkingNoteCount = mergedAiNotes.length - structuredAiNotes.length;
+  const effectiveSourceFilter =
+    sourceFilter === 'all' || sourceKindCounts[sourceFilter] > 0 ? sourceFilter : 'all';
 
   const filteredSources = useMemo(() => {
-    if (sourceFilter === 'all') return sources;
-    return sources.filter((s) => s.sourceKind === sourceFilter);
-  }, [sources, sourceFilter]);
-
-  const sourceKindCounts = useMemo(() => {
-    const datahub = qualitySummary?.datahubCount ?? sources.filter((s) => s.sourceKind === 'datahub').length;
-    const web = qualitySummary?.webCount ?? sources.filter((s) => s.sourceKind === 'web').length;
-    const doc = qualitySummary?.documentCount ?? sources.filter((s) => s.sourceKind === 'document').length;
-    return { all: sources.length, datahub, web, document: doc };
-  }, [sources, qualitySummary]);
+    if (effectiveSourceFilter === 'all') return sources;
+    return sources.filter((s) => s.sourceKind === effectiveSourceFilter);
+  }, [sources, effectiveSourceFilter]);
 
   const gaps = useMemo(() => {
     const list = [...(qualitySummary?.gaps || []), ...(legacyIssues || [])];
@@ -3257,7 +3185,7 @@ export function FinGPTResearchPanel({
     () => (turns && turns.length > 0 ? turns.reduce((acc, t) => acc + t.plan.length + t.steps.length, 0) : plan.length + steps.length),
     [turns, plan.length, steps.length],
   );
-  const notesCount = structuredAiNotes.length + (aiNoteGroups?.length || 0) + (noteDraft.trim() ? 1 : 0);
+  const notesCount = noteDraft.trim() ? 1 : 0;
 
   async function persistNotes(nextContent: string, nextInject?: boolean) {
     if (!m2 || !sessionId) return;
@@ -4249,7 +4177,7 @@ export function FinGPTResearchPanel({
                     <div className="fg-filter-pills" role="group" aria-label="按来源类型筛选">
                       {SOURCE_FILTERS.filter((flt) => flt.id === 'all' || sourceKindCounts[flt.id] > 0).map((flt) => {
                         const count = sourceKindCounts[flt.id];
-                        const active = sourceFilter === flt.id;
+                        const active = effectiveSourceFilter === flt.id;
                         return (
                           <button
                             key={flt.id}
@@ -4314,12 +4242,15 @@ export function FinGPTResearchPanel({
                                   <div className="fg-source-t3-line1">
                                     <span className="fg-source-id is-num" aria-label={`S${n}`}>[{n}]</span>
                                     <strong className="fg-source-t3-title">{displayTitle}</strong>
-                                    {item.collabBranchId && (
-                                      <AgentAttributionBadge agentLabel={item.agentLabel} harnessId={item.harnessId} collabBranchId={item.collabBranchId} />
-                                    )}
                                   </div>
                                   <div className="fg-source-t3-line2">
                                     <span>{providerOrigin}</span>
+                                    {item.collabBranchId && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <AgentAttributionBadge agentLabel={item.agentLabel} harnessId={item.harnessId} collabBranchId={item.collabBranchId} />
+                                      </>
+                                    )}
                                     {visitCount > 1 && (
                                       <span className="fg-source-visits is-num" data-visit-count={visitCount}>
                                         · 引用 {visitCount} 次
@@ -4559,8 +4490,23 @@ export function FinGPTResearchPanel({
               branches: CollaborationBranchState[] | undefined,
               turnSteps: ResearchStep[],
               turnId?: string,
+              collabMeta?: ResearchTurnMeta['collaborationMeta'],
             ) => {
               if (!branches || branches.length === 0) return null;
+              const dispatchMode = collabMeta?.dispatchMode || 'multi_harness';
+              const isSubagentCollab = Boolean(
+                collabMeta?.enabled &&
+                (dispatchMode === 'outline_parallel' || dispatchMode === 'dynamic_subagents'),
+              );
+              const showSynth = Boolean(
+                isSubagentCollab &&
+                (collabMeta?.stage === 'synthesis' || collabMeta?.stage === 'completed' || collabMeta?.synthesisStatus),
+              );
+              const synthStatus = (collabMeta?.synthesisStatus || (collabMeta?.stage === 'completed' ? 'completed' : 'running')).toLowerCase();
+              const synthDur =
+                typeof collabMeta?.lead?.elapsedMs === 'number' && Number.isFinite(collabMeta.lead.elapsedMs)
+                  ? formatDuration(collabMeta.lead.elapsedMs)
+                  : '';
               return (
                 <div className="fg-subagent-section" data-subagent-list="true">
                   <div className="fg-activity-section-label">
@@ -4581,6 +4527,7 @@ export function FinGPTResearchPanel({
                         ? br.currentAction
                         : (br.summaryExcerpt || br.error || br.role || '');
                       const subSummary = liveOrSummary
+                        .replace(/(?:^|\s)#+\s*/g, ' ')
                         .replace(/\*\*/g, '')
                         .replace(/`/g, '')
                         .replace(/\s+/g, ' ')
@@ -4598,7 +4545,7 @@ export function FinGPTResearchPanel({
                           onClick={() => openSubagentTrace(br.collabBranchId, turnId)}
                         >
                           <span className="fg-subagent-row-icon">
-                            <ProviderIcon id={br.harnessId || 'custom'} size={16} />
+                            <ProviderIcon id={br.harnessId || 'custom'} size={15} />
                           </span>
                           <span className="fg-subagent-row-body">
                             <span
@@ -4618,10 +4565,23 @@ export function FinGPTResearchPanel({
                             </span>
                             {count > 0 && <span className="fg-subagent-row-steps">{count} 步</span>}
                           </span>
-                          <ShellIcon name="externalLink" className="ui-icon fg-subagent-row-open" />
+                          <ShellIcon name="chevronRight" className="ui-icon fg-subagent-row-open" />
                         </button>
                       );
                     })}
+                    {showSynth && (
+                      <div className="fg-subagent-synthesis-row" data-activity-synthesis={synthStatus}>
+                        <span className="fg-subagent-row-icon">
+                          <ShellIcon name="layers" className="ui-icon" />
+                        </span>
+                        <span className="fg-subagent-synthesis-title">
+                          {synthStatus === 'completed' ? '总智能体汇总' : synthStatus === 'failed' ? '汇总失败' : '总智能体汇总中'}
+                        </span>
+                        <span className="fg-subagent-row-meta is-num">
+                          <span>{synthDur && synthDur !== '--' ? synthDur : synthStatus === 'completed' ? '已完成' : '工作中'}</span>
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -4922,6 +4882,24 @@ export function FinGPTResearchPanel({
                         const meta = turn.turnMeta;
                         const metaInfo = formatRoundHeadlineMeta(meta);
                         const harnessLabel = shortEngineLabel(meta?.harnessName || meta?.harnessId || '') || '外置引擎';
+                        const providerId =
+                          (meta?.turnKind === 'cross_review' ? meta?.crossReviewMeta?.reviewerHarnessId : '') ||
+                          meta?.harnessId ||
+                          'custom';
+                        const collabMeta = meta?.collaborationMeta;
+                        const dispatchMode = collabMeta?.dispatchMode || 'multi_harness';
+                        const isSubagentCollab = Boolean(
+                          collabMeta?.enabled &&
+                          (dispatchMode === 'outline_parallel' || dispatchMode === 'dynamic_subagents'),
+                        );
+                        const roundTag =
+                          meta?.turnKind === 'cross_review'
+                            ? meta.crossReviewMeta?.perspectiveLabel || '交叉复核'
+                            : isSubagentCollab
+                              ? `${dispatchMode === 'outline_parallel' ? '分章并行' : '子智能体'}${collabMeta?.maxConcurrency ? ` · 并发 ${collabMeta.maxConcurrency}` : ''}`
+                              : meta?.turnKind === 'collaboration'
+                                ? '多底座协同'
+                                : '';
                         return (
                           <section
                             key={key}
@@ -4936,13 +4914,14 @@ export function FinGPTResearchPanel({
                               onClick={() => setCollapsedRounds((prev) => ({ ...prev, [key]: !collapsed }))}
                             >
                               <div className="fg-activity-round-title">
-                                <ShellIcon name={collapsed ? 'chevronRight' : 'chevronDown'} />
-                                <strong>{meta?.turnKind === 'cross_review' ? '独立复核' : `第 ${turn.roundNumber} 轮`}</strong>
-                                <span className="fg-activity-round-engine">{harnessLabel}</span>
-                                {meta?.turnKind === 'cross_review' && (
-                                  <span className="fg-activity-round-tag">{meta.crossReviewMeta?.perspectiveLabel || '交叉复核'}</span>
-                                )}
-                                {meta?.turnKind === 'collaboration' && <span className="fg-activity-round-tag">协同</span>}
+                                <ShellIcon name={collapsed ? 'chevronRight' : 'chevronDown'} className="ui-icon fg-activity-round-chev" />
+                                <ProviderIcon id={providerId} size={15} className="fg-activity-round-provider" />
+                                <strong>
+                                  {meta?.turnKind === 'cross_review'
+                                    ? `独立复核 · ${harnessLabel}`
+                                    : `第 ${turn.roundNumber} 轮 · ${harnessLabel}`}
+                                </strong>
+                                {roundTag && <span className="fg-activity-round-tag">· {roundTag}</span>}
                                 {metaInfo.summary && (
                                   <span className="fg-activity-round-count is-num" title={metaInfo.tokenTitle}>
                                     {metaInfo.summary}
@@ -4955,9 +4934,10 @@ export function FinGPTResearchPanel({
                               <div className="fg-activity-round-body">
                                 {!activityOnlyFailed &&
                                   renderSubagentListSection(
-                                    meta?.collaborationMeta?.branches,
+                                    collabMeta?.branches,
                                     turn.steps,
                                     key,
+                                    collabMeta,
                                   )}
                                 {turn.plan.length > 0 && !activityOnlyFailed && (
                                   <div className="fg-panel-block fg-activity-plan-block">
@@ -5039,7 +5019,12 @@ export function FinGPTResearchPanel({
                 )}
 
                 {!activityOnlyFailed &&
-                  renderSubagentListSection(turnMeta?.collaborationMeta?.branches, steps)}
+                  renderSubagentListSection(
+                    turnMeta?.collaborationMeta?.branches,
+                    steps,
+                    turnMeta?.turnId,
+                    turnMeta?.collaborationMeta,
+                  )}
 
                 {plan.length > 0 && !activityOnlyFailed && (
                   <div className="fg-panel-block fg-activity-plan-block">
@@ -5367,212 +5352,6 @@ export function FinGPTResearchPanel({
               </small>
             )}
           </div>
-
-          {(effectiveTodoTree.length > 0 || (todoProgress && todoProgress.total > 0)) && (
-            <div className="fg-panel-block fg-todo-progress-block" data-todo-progress="true">
-              <div className="fg-panel-block-head">
-                <FileTypeIcon name="todo.md" size={14} />
-                <h4>研究进度 · todo.md</h4>
-                <span className="count is-num">{effectiveTodoTotals.completed}/{effectiveTodoTotals.total}</span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  data-drill-todo="true"
-                  onClick={() =>
-                    void openDrillInReader({
-                      path: todoProgress?.path || 'artifacts/todo.md',
-                      name: (todoProgress?.path || 'artifacts/todo.md').split('/').pop() || 'todo.md',
-                      category: 'artifacts',
-                      title: 'todo.md',
-                      previewUrl: resolveFinGPTWorkspaceHref(todoProgress?.path || 'artifacts/todo.md', sessionId) || '',
-                    })
-                  }
-                >
-                  <ShellIcon name="bookOpen" />
-                  阅读
-                </Button>
-              </div>
-              <div className="fg-todo-bar-track" aria-hidden="true">
-                <div
-                  className="fg-todo-bar-fill"
-                  style={{ width: `${Math.min(100, Math.round((effectiveTodoTotals.completed / Math.max(1, effectiveTodoTotals.total)) * 100))}%` }}
-                />
-              </div>
-              {effectiveTodoTree.length > 0 ? (
-                <ul className="fg-todo-tree-list" data-todo-tree="true">
-                  {effectiveTodoTree.map((topic) => (
-                    <li
-                      key={topic.id}
-                      className="fg-todo-tree-topic"
-                      data-todo-level="1"
-                      data-todo-topic={topic.id}
-                      data-done={topic.done ? 'true' : 'false'}
-                    >
-                      <div className="fg-todo-tree-topic-row">
-                        <ShellIcon name={topic.done ? 'checkCircle' : 'completedCircle'} />
-                        <span className="fg-todo-tree-num is-num">{topic.number}.</span>
-                        <span className="fg-todo-tree-title">{topic.title}</span>
-                        <span className="fg-todo-tree-ratio is-num">
-                          {topic.completedCount}/{topic.totalCount}
-                        </span>
-                      </div>
-                      {topic.children.length > 0 && (
-                        <ul className="fg-todo-tree-children">
-                          {topic.children.map((child) => (
-                            <li
-                              key={child.id}
-                              className="fg-todo-check-item fg-todo-tree-child"
-                              data-todo-level="2"
-                              data-todo-subitem={child.id}
-                              data-checked={child.done ? 'true' : 'false'}
-                              data-done={child.done ? 'true' : 'false'}
-                            >
-                              <ShellIcon name={child.done ? 'checkCircle' : 'completedCircle'} />
-                              <span className="fg-todo-tree-num is-num">{child.number}</span>
-                              <span className="fg-todo-tree-child-title">{child.title}</span>
-                              {child.notePath && (
-                                <button
-                                  type="button"
-                                  className="fg-todo-note-link"
-                                  data-open-subnote={child.notePath}
-                                  onClick={() =>
-                                    void openDrillInReader({
-                                      path: child.notePath!,
-                                      name: child.notePath!.split('/').pop() || 'note.md',
-                                      title: child.title,
-                                      category: 'artifacts',
-                                      previewUrl: resolveFinGPTWorkspaceHref(child.notePath!, sessionId) || '',
-                                    })
-                                  }
-                                >
-                                  <FileTypeIcon name={child.notePath} size={13} />
-                                </button>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <ul className="fg-todo-checklist">
-                  {(todoProgress?.items || []).map((item) => (
-                    <li key={item.id} className="fg-todo-check-item" data-checked={item.checked ? 'true' : 'false'}>
-                      <ShellIcon name={item.checked ? 'checkCircle' : 'completedCircle'} />
-                      <span>{item.text}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-
-          {aiNoteGroups && aiNoteGroups.length > 0 && (
-            <div className="fg-panel-block fg-ai-note-groups-block" data-ai-note-groups="true">
-              <div className="fg-panel-block-head">
-                <h4>专题过程笔记</h4>
-                <span className="count is-num">{aiNoteGroups.length}</span>
-              </div>
-              <div className="fg-note-group-list">
-                {aiNoteGroups.map((grp) => {
-                  const collapsed = Boolean(collapsedNoteGroups[grp.id]);
-                  const hasTopicCounts = typeof grp.totalCount === 'number' && grp.totalCount > 0;
-                  return (
-                    <section key={grp.id} className="fg-note-group-card" data-note-group={grp.id} data-done={grp.done ? 'true' : undefined}>
-                      <button
-                        type="button"
-                        className="fg-note-group-head"
-                        aria-expanded={!collapsed}
-                        onClick={() => setCollapsedNoteGroups((prev) => ({ ...prev, [grp.id]: !collapsed }))}
-                      >
-                        <ShellIcon name={collapsed ? 'chevronRight' : 'chevronDown'} />
-                        <span>{grp.number ? `${grp.number}. ${grp.title}` : grp.title}</span>
-                        <span className="count is-num">
-                          {hasTopicCounts ? `${grp.completedCount ?? 0}/${grp.totalCount}` : grp.notes.length}
-                        </span>
-                      </button>
-                      {!collapsed && (
-                        <div className="fg-note-group-body">
-                          {grp.todoItems.length > 0 && (
-                            <ul className="fg-todo-checklist fg-todo-checklist-compact">
-                              {grp.todoItems.map((it) => (
-                                <li key={it.id} className="fg-todo-check-item" data-checked={it.checked ? 'true' : 'false'}>
-                                  <ShellIcon name={it.checked ? 'checkCircle' : 'completedCircle'} />
-                                  <span>{it.text}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-                          {grp.notes.map((nf) => (
-                            <button
-                              key={nf.path}
-                              type="button"
-                              className="fg-note-group-file"
-                              data-drill-note={nf.path}
-                              onClick={() =>
-                                void openDrillInReader({
-                                  path: nf.path,
-                                  name: nf.name,
-                                  title: nf.title,
-                                  category: 'artifacts',
-                                  sizeBytes: nf.sizeBytes,
-                                  previewUrl: nf.previewUrl || resolveFinGPTWorkspaceHref(nf.path, sessionId) || '',
-                                })
-                              }
-                            >
-                              <FileTypeIcon name={nf.name} size={14} />
-                              <span className="fg-note-group-file-title">{nf.title || nf.name}</span>
-                              <ShellIcon name="chevronRight" className="ui-icon fg-note-group-arrow" />
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </section>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {structuredAiNotes.length > 0 && (
-            <div className="fg-panel-block fg-ai-notes-block">
-              <div className="fg-panel-block-head">
-                <h4>AI 过程笔记</h4>
-                <span className="count is-num">{structuredAiNotes.length}</span>
-              </div>
-              <div className="fg-ai-notes-list">
-                {structuredAiNotes.map((note) => (
-                  <AiNoteCard
-                    key={note.id}
-                    note={note}
-                    onExcerpt={
-                      onExcerptToNotes
-                        ? () =>
-                            onExcerptToNotes({
-                              text: note.content,
-                              sourceLabel: `AI 过程笔记 · ${note.title}`,
-                              sourceId: note.id,
-                            })
-                        : undefined
-                    }
-                  />
-                ))}
-              </div>
-            </div>
-          )}
-
-          {structuredAiNotes.length === 0 && rawThinkingNoteCount > 0 && (
-            <button
-              type="button"
-              className="fg-notes-activity-handoff"
-              data-notes-to-activity="true"
-              onClick={() => onTabChange('activity')}
-            >
-              <span>本轮 {rawThinkingNoteCount} 条推理思考已归入「活动」查看</span>
-              <ShellIcon name="chevronRight" />
-            </button>
-          )}
         </section>
       </div>
       )}
@@ -5615,17 +5394,6 @@ export function FinGPTResearchPanel({
                 )}
               </div>
               <div className="fg-file-preview-actions">
-                {previewData?.kind === 'table' && previewData.sheetNames && previewData.sheetNames.length > 1 && (
-                  <Select
-                    aria-label="选择工作表"
-                    value={previewData.activeSheet || previewData.sheetNames[0]}
-                    onChange={(e) => void openFullscreenPreview(previewTarget, e.target.value)}
-                  >
-                    {previewData.sheetNames.map((sheet) => (
-                      <option key={sheet} value={sheet}>{sheet}</option>
-                    ))}
-                  </Select>
-                )}
                 {previewData?.text && (
                   <Button
                     size="sm"

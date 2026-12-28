@@ -523,7 +523,7 @@ export function FinGPTHistorySidebar({
                 {item.status === 'failed' || item.status === 'interrupted' ? '待续跑' : '已完成'}
               </small>
             ) : (
-              <time className="is-num" data-tooltip={formatExactStudyTime(item.time) || undefined}>
+              <time data-tooltip={formatExactStudyTime(item.time) || undefined}>
                 {formatStudyTime(item.time)}
               </time>
             )}

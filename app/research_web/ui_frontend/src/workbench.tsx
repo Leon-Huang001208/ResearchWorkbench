@@ -124,15 +124,29 @@ function normalizeSidebar(sidebar: WorkbenchProps['sidebar']): SecondarySidebarP
 }
 
 const FINGPT_PANEL_WIDTH_KEY = 'rwb.fingpt.panel_width';
+const FINGPT_MIN_SPACE_WIDTH = 264;
+const FINGPT_MIN_CENTER_WIDTH = 320;
 
 function readStoredPanelWidth(): number | null {
   try {
     const raw = globalThis.localStorage?.getItem(FINGPT_PANEL_WIDTH_KEY);
     const num = raw ? Number(raw) : NaN;
-    return Number.isFinite(num) && num >= 264 && num <= 960 ? Math.round(num) : null;
+    return Number.isFinite(num) && num >= FINGPT_MIN_SPACE_WIDTH && num <= 4096 ? Math.round(num) : null;
   } catch {
     return null;
   }
+}
+
+function measureSpaceWidthLimit(shell: HTMLElement | null): number {
+  const available = shell?.clientWidth ?? 0;
+  if (available <= 0) return 600;
+  const navEl = shell?.querySelector<HTMLElement>('.navigation-column');
+  const navWidth = shell?.classList.contains('sidebar-collapsed')
+    ? 0
+    : (navEl?.getBoundingClientRect().width || 60);
+  const historyEl = shell?.querySelector<HTMLElement>('.fg-history');
+  const historyWidth = historyEl ? historyEl.getBoundingClientRect().width : 0;
+  return Math.max(FINGPT_MIN_SPACE_WIDTH, Math.floor(available - navWidth - historyWidth - FINGPT_MIN_CENTER_WIDTH));
 }
 
 // Keep the handle mounted on the main column even when the panel is closed.
@@ -142,7 +156,6 @@ function ResearchSplitter({ open }: { open: boolean }) {
   const [preferred, setPreferred] = useState<number | null>(() => readStoredPanelWidth());
   const [defaultWidth, setDefaultWidth] = useState(400);
   const [limit, setLimit] = useState(600);
-  const widthLimit = (available:number) => Math.max(264, Math.min(960, Math.floor(available - 752)));
   const width = Math.min(preferred ?? defaultWidth, limit);
   const persistPreferred = (nextWidth: number | null) => {
     setPreferred(nextWidth);
@@ -157,12 +170,18 @@ function ResearchSplitter({ open }: { open: boolean }) {
   useLayoutEffect(() => {
     const shell = handle.current?.parentElement;
     if (!shell || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => {
-      // Reserve room for the history, composer and navigation rail.
-      setDefaultWidth(Math.max(264, Math.round(entry.contentRect.width * 37 / 96)));
-      setLimit(widthLimit(entry.contentRect.width));
-    });
+    const syncBounds = () => {
+      const shellWidth = shell.clientWidth;
+      if (shellWidth > 0) {
+        setDefaultWidth(Math.max(FINGPT_MIN_SPACE_WIDTH, Math.round(shellWidth * 37 / 96)));
+      }
+      setLimit(measureSpaceWidthLimit(shell));
+    };
+    syncBounds();
+    const observer = new ResizeObserver(() => syncBounds());
     observer.observe(shell);
+    const historyEl = shell.querySelector<HTMLElement>('.fg-history');
+    if (historyEl) observer.observe(historyEl);
     return () => observer.disconnect();
   }, []);
   useLayoutEffect(() => {
@@ -173,9 +192,11 @@ function ResearchSplitter({ open }: { open: boolean }) {
   function toggle() {
     handle.current?.parentElement?.querySelector<HTMLButtonElement>('.fg-space-toggle')?.click();
   }
-  function resize(next: number) {
+  function resize(next: number, explicitLimit?: number) {
+    const activeLimit = explicitLimit ?? measureSpaceWidthLimit(handle.current?.parentElement ?? null);
+    if (activeLimit !== limit) setLimit(activeLimit);
     const visible = next > (open ? 120 : 148);
-    if (visible) persistPreferred(Math.max(264, Math.min(limit, next)));
+    if (visible) persistPreferred(Math.max(FINGPT_MIN_SPACE_WIDTH, Math.min(activeLimit, next)));
     else if (drag.current) persistPreferred(drag.current.preferred);
     if (visible !== open) toggle();
   }
@@ -189,13 +210,17 @@ function ResearchSplitter({ open }: { open: boolean }) {
           if (!open) toggle();
           else {
             // A key event can arrive before ResizeObserver after a viewport change.
-            const liveLimit = widthLimit(e.currentTarget.parentElement?.clientWidth ?? limit + 752);
-            if (width < Math.min(limit, liveLimit)) resize(Math.min(width + 24, liveLimit));
+            const liveLimit = measureSpaceWidthLimit(e.currentTarget.parentElement);
+            if (width < liveLimit) resize(Math.min(width + 24, liveLimit), liveLimit);
           }
           break;
-        case 'ArrowRight': if (open) resize(width <= 264 ? 0 : width - 24); break;
+        case 'ArrowRight': if (open) resize(width <= FINGPT_MIN_SPACE_WIDTH ? 0 : width - 24); break;
         case 'Home': resize(0); break;
-        case 'End': resize(limit); break;
+        case 'End': {
+          const liveLimit = measureSpaceWidthLimit(e.currentTarget.parentElement);
+          resize(liveLimit, liveLimit);
+          break;
+        }
         case 'Enter': toggle(); break;
         default: return;
       }
@@ -205,6 +230,8 @@ function ResearchSplitter({ open }: { open: boolean }) {
     onPointerDown={e => {
       if (!e.isPrimary || e.button !== 0) return;
       e.currentTarget.setPointerCapture(e.pointerId);
+      const liveLimit = measureSpaceWidthLimit(e.currentTarget.parentElement);
+      if (liveLimit !== limit) setLimit(liveLimit);
       drag.current = { id: e.pointerId, x: e.clientX, width: open ? width : 0, preferred, moved: false };
     }}
     onPointerMove={e => {
