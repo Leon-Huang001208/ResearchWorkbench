@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -510,7 +511,38 @@ test('Chapter rerun client contract: rerunBranch HTTP/SSE request, headers, erro
   assert.equal(liveDetail.messages[1].streaming, false);
 });
 
+test('Chapter rerun UI source contracts hold without shell-dist', () => {
+  const panelSrc = fs.readFileSync(
+    path.join(ROOT, 'app/research_web/ui_frontend/src/FinGPTResearchPanel.tsx'),
+    'utf8',
+  );
+  const terminalSrc = fs.readFileSync(
+    path.join(ROOT, 'app/research_web/ui_frontend/src/FinGPTTerminal.tsx'),
+    'utf8',
+  );
+  const cssSrc = fs.readFileSync(
+    path.join(ROOT, 'app/research_web/ui_frontend/src/styles/fingpt-terminal.css'),
+    'utf8',
+  );
+  assert.match(panelSrc, /data-subagent-rerun=/);
+  assert.match(panelSrc, /data-subagent-detail-rerun=/);
+  assert.match(panelSrc, /data-subagent-rerun-bar=/);
+  assert.match(panelSrc, /data-subagent-rerun-submit=/);
+  assert.match(panelSrc, /\(rerunEditor\.turnId\s*\|\|\s*''\)\s*!==\s*\(turnId\s*\|\|\s*''\)/);
+  assert.match(terminalSrc, /submitRerunBranch/);
+  assert.match(terminalSrc, /setProblem/);
+  assert.match(cssSrc, /\.fg-subagent-rerun-btn/);
+  assert.match(cssSrc, /@media\s*\(hover:\s*none\)/);
+});
+
 test('Chapter rerun UI: Activity row hover trigger, detail header trigger, disabled while running & click submission', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built in clean-checkout pre-build lane');
+    return;
+  }
   const env = createDomEnv();
   t.after(() => env.restore());
 
@@ -750,6 +782,13 @@ test('Chapter rerun UI: Activity row hover trigger, detail header trigger, disab
 });
 
 test('Chapter rerun UI regressions: multi-turn same branchId scopes inline bar to clicked turn & failed rerun surfaces error', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built in clean-checkout pre-build lane');
+    return;
+  }
   const env = createDomEnv();
   t.after(() => env.restore());
 
