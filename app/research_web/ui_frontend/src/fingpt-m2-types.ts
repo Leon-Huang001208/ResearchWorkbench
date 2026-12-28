@@ -636,6 +636,8 @@ export interface ResearchStudyItem {
   sessionFamily?: 'external_harness' | 'builtin' | string;
   status: string;
   progress?: number;
+  turnCount?: number;
+  deepResearch?: boolean;
   pinned?: boolean;
   archived?: boolean;
   folderId?: string | null;

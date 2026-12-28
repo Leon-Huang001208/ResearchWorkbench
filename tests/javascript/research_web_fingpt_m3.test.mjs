@@ -467,11 +467,12 @@ test('M3 client calls all locked #151 export & linkage endpoints with X-Research
   assert.equal(prefill.storage_key, 'rwb.automation.fingpt_prefill.v1');
 });
 
-test('linkifyTickersInMarkdown auto-links real tickers safely and skips code blocks, inline code, URLs, citations, and acronyms', async () => {
+test('linkifyTickersInMarkdown auto-links real tickers and standalone inline-code security tickers while skipping code blocks, multi-token snippets, URLs, citations, and acronyms', async () => {
   const input = [
     '关注 600519.SH、300750.SZ、00700.HK 与 AAPL，对比 API/PDF/GDP/ROE/USD 指标 [S1]。',
-    '已有链接 [宁德时代](#/assets?asset=300750.SZ&view=overview) 和 https://example.com/AAPL 不应重复嵌套。',
-    '行内代码 `600519.SH` 和 `NVDA` 不转换。',
+    '已有链接 [宁德时代](#/assets?asset=300750.SZ&view=overview)、[`300750.SZ`](https://example.com) 和 https://example.com/AAPL 不应重复嵌套。',
+    '行内代码标的代码 `600519.SH`、`300750.SZ`、`002594.SZ`、`TSLA.US`、`00700.HK`、`920000.BJ` 应自动转链接。',
+    '多词代码片段 `get_quote("300750.SZ")`、`ticker = 600519.SH`、`300750.SZ.csv` 与裸标识 `NVDA`、`API`、`CAT` 不转换。',
     '```python',
     'ticker = "600519.SH" # AAPL inside fence',
     '```',
@@ -480,17 +481,31 @@ test('linkifyTickersInMarkdown auto-links real tickers safely and skips code blo
   const output = linkifyTickersInMarkdown(input);
   assert.match(output, /\[600519\.SH\]\(#\/assets\?asset=600519\.SH&view=overview\)/);
   assert.match(output, /\[300750\.SZ\]\(#\/assets\?asset=300750\.SZ&view=overview\)/);
+  assert.match(output, /\[002594\.SZ\]\(#\/assets\?asset=002594\.SZ&view=overview\)/);
+  assert.match(output, /\[TSLA\.US\]\(#\/assets\?asset=TSLA\.US&view=overview\)/);
   assert.match(output, /\[00700\.HK\]\(#\/assets\?asset=00700\.HK&view=overview\)/);
+  assert.match(output, /\[920000\.BJ\]\(#\/assets\?asset=920000\.BJ&view=overview\)/);
   assert.match(output, /\[AAPL\]\(#\/assets\?asset=AAPL&view=overview\)/);
+  // Standalone inline-code tickers converted cleanly without backticks
+  assert.doesNotMatch(output, /`600519\.SH`/);
+  assert.doesNotMatch(output, /`002594\.SZ`/);
+  assert.doesNotMatch(output, /`TSLA\.US`/);
+  assert.doesNotMatch(output, /`00700\.HK`/);
+  assert.doesNotMatch(output, /`920000\.BJ`/);
   // Acronyms untouched
   assert.doesNotMatch(output, /\[API\]\(#\/assets/);
   assert.doesNotMatch(output, /\[PDF\]\(#\/assets/);
   assert.doesNotMatch(output, /\[GDP\]\(#\/assets/);
   assert.doesNotMatch(output, /\[ROE\]\(#\/assets/);
   assert.doesNotMatch(output, /\[USD\]\(#\/assets/);
-  // Inline code, URL, existing link, and fenced code untouched
-  assert.match(output, /`600519\.SH`/);
+  // Multi-token snippets, bare inline-code identifiers, existing links, URLs, and fenced code untouched
+  assert.match(output, /`get_quote\("300750\.SZ"\)`/);
+  assert.match(output, /`ticker = 600519\.SH`/);
+  assert.match(output, /`300750\.SZ\.csv`/);
   assert.match(output, /`NVDA`/);
+  assert.match(output, /`API`/);
+  assert.match(output, /`CAT`/);
+  assert.match(output, /\[`300750\.SZ`\]\(https:\/\/example\.com\)/);
   assert.match(output, /https:\/\/example\.com\/AAPL /);
   assert.match(output, /ticker = "600519\.SH" # AAPL inside fence/);
 

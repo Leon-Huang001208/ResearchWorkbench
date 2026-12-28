@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "新增 FinGPT 单章子智能体定向重跑与终稿刷新能力（POST /api/research/fingpt-harness/sessions/{sid}/branches/{branch_id}/rerun、branch_rerun.py、客户端 rerunBranch SSE 契约及右侧活动面板无框「重跑本章」交互）；未改变安装入口、端口、依赖或用户配置方式。",
-  "reason": "仅在既有 Research Web FinGPT 外置 Harness 后端与前端活动面板内扩展单章重跑与终稿刷新路径，并同步更新 API 清单、Python 文件索引与自动化回归，不改变 README 覆盖的安装、启动、端口或依赖。"
+  "summary": "新增 FinGPT 单章子智能体定向重跑与终稿刷新能力（POST /api/research/fingpt-harness/sessions/{sid}/branches/{branch_id}/rerun、branch_rerun.py、客户端 rerunBranch SSE 契约及右侧活动面板无框「重跑本章」交互）；合入最新 master（含引用对齐与界面降噪）；未改变安装入口、端口、依赖或用户配置方式。",
+  "reason": "仅在既有 Research Web FinGPT 外置 Harness 后端与前端活动面板内扩展单章重跑与终稿刷新路径，并同步更新 API 清单、手册计数、Python 文件索引与自动化回归，不改变 README 覆盖的安装、启动、端口或依赖。"
 }

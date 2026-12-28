@@ -2879,6 +2879,8 @@ export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', f
             mode: safeText(t.mode || 'quick'),
             status: safeText(t.status || 'completed'),
             running: ['running', 'queued', 'starting'].includes(safeText(t.status)),
+            turnCount: typeof t.turn_count === 'number' ? t.turn_count : undefined,
+            deepResearch: typeof t.deep_research === 'boolean' ? t.deep_research : undefined,
             pinned: Boolean(t.pinned),
             archived: Boolean(t.archived),
             folderId: t.folder_id ? safeText(t.folder_id) : null,
@@ -3022,6 +3024,8 @@ const KNOWN_US_TICKERS = new Set([
   'UBER', 'SHOP', 'COIN', 'MSTR', 'SMCI', 'DELL', 'CRWD', 'PANW', 'TCEHY', 'NTES',
 ]);
 
+const STANDALONE_INLINE_TICKER_RE = /^(?:\d{6}\.(?:SH|SZ|BJ)|\d{4,5}\.HK|[A-Z]{1,5}\.US)$/;
+
 function linkifyPlainMarkdownSegment(segment) {
   // Split out existing markdown links/images and raw URLs so we never nest links or corrupt URLs.
   const tokenRe = /(!?\[[^\]]*\]\([^)]*\)|https?:\/\/[^\s)<>]+)/g;
@@ -3033,10 +3037,7 @@ function linkifyPlainMarkdownSegment(segment) {
       if (idx % 2 === 1) return part; // Existing link or raw URL
       return part.replace(tickerRe, (full, rawSymbol) => {
         const clean = rawSymbol.startsWith('$') ? rawSymbol.slice(1) : rawSymbol;
-        const isCnOrHkOrUsSuffix =
-          /^\d{6}\.(?:SH|SZ|BJ)$/.test(clean) ||
-          /^\d{4,5}\.HK$/.test(clean) ||
-          /^[A-Z]{1,5}\.US$/.test(clean);
+        const isCnOrHkOrUsSuffix = STANDALONE_INLINE_TICKER_RE.test(clean);
         const isKnownUs = rawSymbol.startsWith('$')
           ? /^[A-Z]{2,5}$/.test(clean)
           : KNOWN_US_TICKERS.has(clean);
@@ -3049,9 +3050,10 @@ function linkifyPlainMarkdownSegment(segment) {
 }
 
 /**
- * Auto-link recognized financial tickers (A-share .SH/.SZ/.BJ, .HK, .US, $TICKER, major US tickers)
- * to `#/assets?asset=<symbol>&view=overview` while skipping fenced code blocks, inline code,
- * existing markdown links, URLs, citations, and common English acronyms.
+ * Auto-link recognized financial tickers (A-share .SH/.SZ/.BJ, .HK, .US, $TICKER, major US tickers,
+ * and standalone inline-code suffixed tickers such as `300750.SZ` or `TSLA.US`) to
+ * `#/assets?asset=<symbol>&view=overview` while skipping fenced code blocks, multi-token code
+ * snippets, existing markdown links, URLs, citations, and common English acronyms.
  */
 export function linkifyTickersInMarkdown(markdown) {
   const text = safeText(markdown);
@@ -3060,6 +3062,7 @@ export function linkifyTickersInMarkdown(markdown) {
   const out = [];
   let inFence = false;
   let fenceChar = '';
+  const lineTokenRe = /(!?\[[^\]]*\]\([^)]*\)|https?:\/\/[^\s)<>]+|``[^`]+``|`[^`]+`)/g;
 
   for (const line of lines) {
     const fenceMatch = line.match(/^\s*(```|~~~)/);
@@ -3078,10 +3081,18 @@ export function linkifyTickersInMarkdown(markdown) {
       out.push(line);
       continue;
     }
-    // Split by inline code spans (`...`) so code tokens stay untouched.
-    const inlineParts = line.split(/(`[^`]*`)/g);
-    const transformed = inlineParts
-      .map((chunk, idx) => (idx % 2 === 1 ? chunk : linkifyPlainMarkdownSegment(chunk)))
+    const lineParts = line.split(lineTokenRe);
+    const transformed = lineParts
+      .map((chunk, idx) => {
+        if (idx % 2 === 0) return linkifyPlainMarkdownSegment(chunk);
+        if (chunk.startsWith('`') && chunk.endsWith('`') && !chunk.startsWith('``')) {
+          const inner = chunk.slice(1, -1).trim();
+          if (STANDALONE_INLINE_TICKER_RE.test(inner)) {
+            return `[${inner}](#/assets?asset=${encodeURIComponent(inner)}&view=overview)`;
+          }
+        }
+        return chunk;
+      })
       .join('');
     out.push(transformed);
   }

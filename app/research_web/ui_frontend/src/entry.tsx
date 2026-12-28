@@ -117,9 +117,19 @@ export type {
 } from './SettingsWorkbench';
 export { ShellIcon, hasShellIcon, ProviderIcon, resolveProviderBrand } from './icons';
 export { FinGPTWorkspace } from './FinGPTWorkspace';
-export { FinGPTResearchPanel, type FinGPTResearchPanelProps } from './FinGPTResearchPanel';
+export {
+  FinGPTResearchPanel,
+  classifyActivityFailures,
+  formatSnapshotCell,
+  pickSnapshotColumns,
+  type FinGPTResearchPanelProps,
+} from './FinGPTResearchPanel';
 export { FinGPTMaterialModal, type FinGPTMaterialModalProps } from './FinGPTMaterialModal';
-export { FinGPTHistorySidebar, type FinGPTHistorySidebarProps } from './FinGPTHistorySidebar';
+export {
+  FinGPTHistorySidebar,
+  isLightweightQuickSession,
+  type FinGPTHistorySidebarProps,
+} from './FinGPTHistorySidebar';
 export { FinGPTExportModal, type FinGPTExportModalProps } from './FinGPTExportModal';
 export {
   FinGPTCrossReviewModal,
