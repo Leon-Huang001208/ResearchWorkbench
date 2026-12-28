@@ -3627,6 +3627,65 @@ test('FinGPT UI polish: activity retry/thinking noise reduction, snapshot blank-
     const thinkingList = actPanel.querySelector('[data-thinking-list="true"]');
     assert.ok(thinkingList, 'Clicking thinking toggle expands thinking traces');
     assert.match(thinkingList.textContent || '', /Let me inspect the revenue breakdown/);
+
+    // Verify 1b: Dynamic mid-stream recovery never traps user in failure-only filter when terminalFailedCount drops to 0
+    const detailWithTerminal = {
+      ...detail,
+      steps: [
+        ...detail.steps,
+        { id: 'c-fail', turn_id: 't-polish-1', kind: 'tool_call', tool_name: 'get_stock_consensus', title: 'get_stock_consensus · 300750.SZ', status: 'failed', reason: 'upstream error' },
+      ],
+    };
+    const repaintWithDetail = (nextDetail) => {
+      const nextState = { ...state, detail: nextDetail };
+      const nextTerm = terminalModel({
+        api: {},
+        controller: { state: nextState, setDraft() {}, cancel: async () => {}, setModel() {} },
+        catalog,
+        safeLog() {},
+        answerFeedback: new Map(),
+        openReferences: () => {},
+      });
+      nextTerm.skills = async () => [];
+      nextTerm.methods = async () => [];
+      nextTerm.queryRows = async () => akRows;
+      nextTerm.m2 = term.m2;
+      wb.paint({
+        className: 'app-shell context-open',
+        rail: primaryRailModel({ route }),
+        topbar: topbarModel({ route, contextOpen: true }),
+        page: '',
+        context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+        fingpt: fingptWorkspaceModel({
+          route,
+          state: nextState,
+          detail: nextDetail,
+          catalog,
+          terminal: nextTerm,
+          session: null,
+          isStandalone: true,
+        }),
+      });
+    };
+    repaintWithDetail(detailWithTerminal);
+    await flush(60);
+    const termFailBtn = actPanel.querySelector('[data-activity-terminal-failures="1"]');
+    assert.ok(termFailBtn, 'Terminal failure filter renders when unresolved failure exists');
+    termFailBtn.click();
+    await flush(40);
+    assert.equal(termFailBtn.getAttribute('aria-pressed'), 'true');
+    // Now simulate mid-stream retry succeeding for get_stock_consensus -> terminalFailedCount drops from 1 to 0
+    repaintWithDetail({
+      ...detailWithTerminal,
+      steps: [
+        ...detailWithTerminal.steps,
+        { id: 'c-ok', turn_id: 't-polish-1', kind: 'tool_call', tool_name: 'get_stock_consensus', title: 'get_stock_consensus · 300750.SZ', status: 'completed' },
+      ],
+    });
+    await flush(60);
+    assert.equal(actPanel.querySelector('[data-activity-terminal-failures]'), null, 'Terminal failure badge disappears once retry succeeds');
+    assert.doesNotMatch(actPanel.textContent || '', /该轮无未解决失败步骤/, 'User is never trapped in empty failure-only view after mid-stream recovery');
+    assert.match(actPanel.textContent || '', /一致预期与盈利预测/, 'Recovered action step renders normally in main activity stream');
   } finally {
     try { wb?.dispose?.(); } catch { /* ignore */ }
     env.restore();

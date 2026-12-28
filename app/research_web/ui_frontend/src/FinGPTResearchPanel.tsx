@@ -4591,6 +4591,7 @@ export function FinGPTResearchPanel({
             const failureInfo = classifyActivityFailures(scopedRawSteps);
             const terminalFailedCount = failureInfo.terminalCount;
             const recoveredFailedCount = failureInfo.recoveredCount;
+            const effectiveOnlyFailed = activityOnlyFailed && terminalFailedCount > 0;
             const openStepDetail = (step: ResearchStep, label: string) => {
               setActivityCopied(false);
               setSelectedActivityDetail({ step, label });
@@ -4749,7 +4750,7 @@ export function FinGPTResearchPanel({
             };
             const renderStepStream = (rawSteps: ResearchStep[], opts?: { hideBranchBadge?: boolean; streamKey?: string }) => {
               const streamKey = opts?.streamKey || 'default';
-              const filtered = activityOnlyFailed
+              const filtered = effectiveOnlyFailed
                 ? rawSteps.filter((st) =>
                     failureInfo.terminalFailed.has(st) ||
                     (showRecoveredRetries && failureInfo.recoveredFailed.has(st)),
@@ -4757,7 +4758,7 @@ export function FinGPTResearchPanel({
                 : rawSteps.filter((st) => showRecoveredRetries || !failureInfo.recoveredFailed.has(st));
 
               if (filtered.length === 0) {
-                if (activityOnlyFailed) {
+                if (effectiveOnlyFailed) {
                   return <p className="fg-empty-inline">该轮无未解决失败步骤</p>;
                 }
                 if (rawSteps.length > 0 && rawSteps.every((st) => failureInfo.recoveredFailed.has(st))) {
@@ -4766,10 +4767,10 @@ export function FinGPTResearchPanel({
                 return <p className="fg-empty-inline">该轮暂无工具调用步骤</p>;
               }
 
-              const thinkingSteps = activityOnlyFailed
+              const thinkingSteps = effectiveOnlyFailed
                 ? []
                 : filtered.filter((st) => (st.kind || '').toLowerCase() === 'thinking');
-              const actionSteps = activityOnlyFailed
+              const actionSteps = effectiveOnlyFailed
                 ? filtered
                 : filtered.filter((st) => (st.kind || '').toLowerCase() !== 'thinking');
 
@@ -4892,11 +4893,11 @@ export function FinGPTResearchPanel({
                     type="button"
                     className="fg-sources-gap-trigger fg-activity-fail-filter"
                     data-activity-terminal-failures={terminalFailedCount}
-                    aria-pressed={activityOnlyFailed}
+                    aria-pressed={effectiveOnlyFailed}
                     onClick={() => setActivityOnlyFailed((v) => !v)}
                   >
                     <ShellIcon name="warning" />
-                    <span className="is-num">{activityOnlyFailed ? '查看全部' : `${terminalFailedCount} 项失败`}</span>
+                    <span className="is-num">{effectiveOnlyFailed ? '查看全部' : `${terminalFailedCount} 项失败`}</span>
                   </button>
                 )}
               </div>
@@ -5180,14 +5181,14 @@ export function FinGPTResearchPanel({
 
                             {!collapsed && (
                               <div className="fg-activity-round-body">
-                                {!activityOnlyFailed &&
+                                {!effectiveOnlyFailed &&
                                   renderSubagentListSection(
                                     collabMeta?.branches,
                                     turn.steps,
                                     key,
                                     collabMeta,
                                   )}
-                                {turn.plan.length > 0 && !activityOnlyFailed && (
+                                {turn.plan.length > 0 && !effectiveOnlyFailed && (
                                   <div className="fg-panel-block fg-activity-plan-block">
                                     <div className="fg-activity-section-label">
                                       <span>执行计划</span>
@@ -5221,13 +5222,13 @@ export function FinGPTResearchPanel({
                                 {(() => {
                                   const hasBranches = Boolean(meta?.collaborationMeta?.branches?.length);
                                   const displaySteps =
-                                    hasBranches && !activityOnlyFailed
+                                    hasBranches && !effectiveOnlyFailed
                                       ? turn.steps.filter((st) => !st.collabBranchId)
                                       : turn.steps;
                                   if (displaySteps.length > 0) {
                                     return (
                                       <>
-                                        {hasBranches && !activityOnlyFailed && (
+                                        {hasBranches && !effectiveOnlyFailed && (
                                           <div className="fg-activity-section-label">
                                             <span>主智能体轨迹</span>
                                             <span className="is-num">{displaySteps.length}</span>
@@ -5266,7 +5267,7 @@ export function FinGPTResearchPanel({
                   </div>
                 )}
 
-                {!activityOnlyFailed &&
+                {!effectiveOnlyFailed &&
                   renderSubagentListSection(
                     turnMeta?.collaborationMeta?.branches,
                     steps,
@@ -5274,7 +5275,7 @@ export function FinGPTResearchPanel({
                     turnMeta?.collaborationMeta,
                   )}
 
-                {plan.length > 0 && !activityOnlyFailed && (
+                {plan.length > 0 && !effectiveOnlyFailed && (
                   <div className="fg-panel-block fg-activity-plan-block">
                     <div className="fg-activity-section-label">
                       <span>执行计划</span>
@@ -5308,13 +5309,13 @@ export function FinGPTResearchPanel({
                 {(() => {
                   const hasBranches = Boolean(turnMeta?.collaborationMeta?.branches?.length);
                   const displaySteps =
-                    hasBranches && !activityOnlyFailed
+                    hasBranches && !effectiveOnlyFailed
                       ? steps.filter((st) => !st.collabBranchId)
                       : steps;
                   if (displaySteps.length > 0) {
                     return (
                       <>
-                        {hasBranches && !activityOnlyFailed && (
+                        {hasBranches && !effectiveOnlyFailed && (
                           <div className="fg-activity-section-label">
                             <span>主智能体轨迹</span>
                             <span className="is-num">{displaySteps.length}</span>
