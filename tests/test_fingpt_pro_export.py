@@ -492,7 +492,7 @@ def test_pro_export_multi_citation_cluster_and_no_duplicate_bibliography(tmp_pat
     # Case 1: Markdown WITHOUT bibliography -> multi-citations become `2,3` & `1,2`, bibliography auto-appended once
     md_without_bib = (
         "# 贵州茅台跟踪报告\n\n"
-        "最新估值具安全边际 [S1]，渠道库存改善 [S2][S3]，详见锚点 [1](#fg-source-1)[2](#fg-source-2)。\n"
+        "最新估值具安全边际 [S1]，渠道库存改善 [S2][S3]，交叉印证 [S1、S3]，详见锚点 [1](#fg-source-1)[2](#fg-source-2)。\n"
     )
     orch1 = _FakeExportOrch(ws, markdown=md_without_bib, sources=sources, title="贵州茅台跟踪报告")
     ctx1 = build_export_context(orch1, "sess-dedup-bib", include_charts=False)
@@ -500,6 +500,7 @@ def test_pro_export_multi_citation_cluster_and_no_duplicate_bibliography(tmp_pat
     sup_runs = _extract_docx_superscript_texts(docx1)
     assert "1" in sup_runs
     assert "2,3" in sup_runs
+    assert "1,3" in sup_runs
     assert "1,2" in sup_runs
     plain1 = _extract_docx_plain_text(docx1)
     assert plain1.count("参考文献与数据来源") == 1

@@ -86,12 +86,13 @@ _RISK_KEYWORDS = (
     "caveat",
 )
 _CITATION_ATOM_PAT = (
-    r"(?:\[(?:S)?\d+\]\(#fg-source-\d+\)" r"|\[(?:S\d+|\d+)(?:\s*[,，;；]\s*(?:S\d+|\d+))*\](?!\())"
+    r"(?:\[(?:S)?\d+\]\(#fg-source-\d+\)"
+    r"|\[(?:S\d+|\d+)(?:\s*[,，、;；]\s*(?:S\d+|\d+))*\](?!\())"
 )
-_CITATION_CLUSTER_PAT = rf"{_CITATION_ATOM_PAT}(?:\s*[,，;；]?\s*{_CITATION_ATOM_PAT})*"
+_CITATION_CLUSTER_PAT = rf"{_CITATION_ATOM_PAT}(?:\s*[,，、;；]?\s*{_CITATION_ATOM_PAT})*"
 _CITATION_CLUSTER_RE = re.compile(rf"^{_CITATION_CLUSTER_PAT}$")
 _CITATION_FG_SOURCE_RE = re.compile(r"\[(?:S)?\d+\]\(#fg-source-(\d+)\)")
-_CITATION_BRACKET_RE = re.compile(r"\[(S?\d+(?:\s*[,，;；]\s*S?\d+)*)\](?!\()")
+_CITATION_BRACKET_RE = re.compile(r"\[(S?\d+(?:\s*[,，、;；]\s*S?\d+)*)\](?!\()")
 _INLINE_TOKEN_RE = re.compile(
     rf"(\*\*[^*\n]+?\*\*|`[^`\n]+?`|!\[[^\]]*\]\([^)\n]+\)|{_CITATION_CLUSTER_PAT}|\[[^\]\n]+\]\([^)\n]+\)|\*[^*\n]+?\*)"
 )
@@ -1323,7 +1324,7 @@ def _format_citation_cluster(
             continue
         m_br = _CITATION_BRACKET_RE.match(raw_cluster, pos)
         if m_br:
-            for part in re.split(r"\s*[,，;；]\s*", m_br.group(1)):
+            for part in re.split(r"\s*[,，、;；]\s*", m_br.group(1)):
                 _add_ref(part)
             pos = m_br.end()
             continue

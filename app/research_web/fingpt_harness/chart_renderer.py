@@ -249,7 +249,7 @@ def _render_matplotlib_png(
     right_margin = 0.905 if has_right_axis else 0.965
 
     ax = fig.add_axes(
-        [left_margin, bottom_margin, right_margin - left_margin, top_margin - bottom_margin]
+        (left_margin, bottom_margin, right_margin - left_margin, top_margin - bottom_margin)
     )
     ax.set_facecolor("#FFFFFF")
     ax_right = ax.twinx() if has_right_axis else None
@@ -304,9 +304,9 @@ def _render_matplotlib_png(
     ax.spines["bottom"].set_color(_AXIS_COLOR)
     ax.spines["bottom"].set_linewidth(0.8)
     ax.tick_params(axis="both", colors=_INK_MUTED, length=3, width=0.7)
-    for lbl in ax.get_yticklabels():
-        lbl.set_fontproperties(fp_axis)
-        lbl.set_color(_INK_MUTED)
+    for tick_lbl in ax.get_yticklabels():
+        tick_lbl.set_fontproperties(fp_axis)
+        tick_lbl.set_color(_INK_MUTED)
 
     if ax_right is not None:
         ax_right.spines["top"].set_visible(False)
@@ -315,9 +315,9 @@ def _render_matplotlib_png(
         ax_right.spines["right"].set_color(_AXIS_COLOR)
         ax_right.spines["right"].set_linewidth(0.8)
         ax_right.tick_params(axis="y", colors=_INK_MUTED, length=3, width=0.7)
-        for lbl in ax_right.get_yticklabels():
-            lbl.set_fontproperties(fp_axis)
-            lbl.set_color(_INK_MUTED)
+        for tick_lbl in ax_right.get_yticklabels():
+            tick_lbl.set_fontproperties(fp_axis)
+            tick_lbl.set_color(_INK_MUTED)
 
     # Zero baseline emphasis when left axis crosses zero
     if y_left_lo < 0.0 < y_left_hi:
@@ -543,17 +543,16 @@ def _render_matplotlib_png(
         ax.xaxis.set_major_locator(FixedLocator(tick_indices))
         ax.set_xticklabels([str(categories[ci])[:16] for ci in tick_indices])
 
-    for lbl in ax.get_xticklabels():
-        lbl.set_fontproperties(fp_axis)
-        lbl.set_color(_INK_MUTED)
+    for tick_lbl in ax.get_xticklabels():
+        tick_lbl.set_fontproperties(fp_axis)
+        tick_lbl.set_color(_INK_MUTED)
 
     # Reference threshold lines on top
     for ref in reference_lines:
         r_val = _coerce_finite_float(ref.get("value"))
         if r_val is None:
             continue
-        is_right = ref.get("axis") == "right" and ax_right is not None
-        target_ax = ax_right if is_right else ax
+        target_ax = ax_right if (ref.get("axis") == "right" and ax_right is not None) else ax
         linestyle = "-" if ref.get("style") == "solid" else "--"
         target_ax.axhline(
             r_val,
