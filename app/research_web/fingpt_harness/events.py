@@ -1199,80 +1199,24 @@ def deduplicate_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
-_FENCED_CODE_SPLIT_RE = re.compile(r"(```[\s\S]*?```|~~~[\s\S]*?~~~)")
-_ALIGN_INLINE_TOKEN_RE = re.compile(
-    r"(`[^`\n]+`)"
-    r"|(!\[[^\]]*\]\([^)\n]+\))"
-    r"|(\[[^\]\n]+\]\((https?://[^)\s]+)(?:\s+\"[^\"]*\")?\))"
-    r"|(https?://[^\s<>)\]]+)"
-)
-_FOLLOWING_CITATION_RE = re.compile(r"^\s*\[(?:S\d+|\d+)\]")
+def align_report_citations(
+    markdown: str,
+    sources: list[dict[str, Any]],
+    *,
+    ledger: dict[str, Any] | None = None,
+    turn_id: str = "",
+    workspace_files: list[dict[str, Any]] | None = None,
+) -> str:
+    """Reconcile local `[S#]` legends, strip dangling out-of-range tags, and attach captured URL tags."""
+    from .citations import align_report_citations as _align_report_citations
 
-
-def align_report_citations(markdown: str, sources: list[dict[str, Any]]) -> str:
-    """Append matching [S<n>] tags after inline links/bare URLs matching captured sources (skip code & images)."""
-    text = str(markdown or "")
-    if not text or not sources:
-        return text
-
-    deduped = deduplicate_sources(sources)
-    url_to_tag: dict[str, str] = {}
-    for idx, src in enumerate(deduped, start=1):
-        cit_idx = _source_citation_index(src, idx)
-        tag = f"S{cit_idx}"
-        primary_norm = normalize_web_url(src.get("url"))
-        if primary_norm and primary_norm not in url_to_tag:
-            url_to_tag[primary_norm] = tag
-        for alias in src.get("alias_urls") or []:
-            alias_norm = normalize_web_url(alias) if "://" in str(alias) else str(alias).strip()
-            if alias_norm and alias_norm not in url_to_tag:
-                url_to_tag[alias_norm] = tag
-
-    if not url_to_tag:
-        return text
-
-    def _align_segment(segment: str) -> str:
-        out: list[str] = []
-        pos = 0
-        for match in _ALIGN_INLINE_TOKEN_RE.finditer(segment):
-            if match.start() > pos:
-                out.append(segment[pos : match.start()])
-            inline_code, md_img, md_link, link_url, bare_url = match.groups()
-            token = match.group(0)
-            if inline_code or md_img:
-                out.append(token)
-                pos = match.end()
-                continue
-
-            tail = segment[match.end() :]
-            already_cited = bool(_FOLLOWING_CITATION_RE.match(tail))
-
-            if md_link and link_url:
-                tag = url_to_tag.get(normalize_web_url(link_url))
-                if tag and not already_cited:
-                    out.append(f"{token} [{tag}]")
-                else:
-                    out.append(token)
-            elif bare_url:
-                stripped_url = bare_url.rstrip(".,;:!?)。，；：！？】》")
-                trailing_punct = bare_url[len(stripped_url) :]
-                tag = url_to_tag.get(normalize_web_url(stripped_url))
-                if tag and not already_cited:
-                    out.append(f"{stripped_url} [{tag}]{trailing_punct}")
-                else:
-                    out.append(token)
-            else:
-                out.append(token)
-            pos = match.end()
-
-        if pos < len(segment):
-            out.append(segment[pos:])
-        return "".join(out)
-
-    parts = _FENCED_CODE_SPLIT_RE.split(text)
-    for idx in range(0, len(parts), 2):
-        parts[idx] = _align_segment(parts[idx])
-    return "".join(parts)
+    return _align_report_citations(
+        markdown,
+        sources,
+        ledger=ledger,
+        turn_id=turn_id,
+        workspace_files=workspace_files,
+    )
 
 
 @dataclass(frozen=True)
@@ -2130,6 +2074,13 @@ def project_session_detail(
         else [item for t in projected_turns for item in t.get("timeline", [])]
     )
 
+    file_attributions = (
+        ledger.get("file_attributions") if isinstance(ledger.get("file_attributions"), dict) else {}
+    )
+    attributed_workspace_files = apply_file_attributions(workspace_files, file_attributions)
+
+    from .citations import reconcile_report_citations
+
     messages: list[dict[str, Any]] = []
     for msg in ledger.get("messages", []):
         if not isinstance(msg, dict):
@@ -2146,13 +2097,16 @@ def project_session_detail(
                 if isinstance(turn_rec.get("collaboration_meta"), dict):
                     item["collaboration_meta"] = copy.deepcopy(turn_rec["collaboration_meta"])
             if not item.get("streaming") and deduped_sources and isinstance(item.get("text"), str):
-                item["text"] = align_report_citations(item["text"], deduped_sources)
+                reconciled = reconcile_report_citations(
+                    item["text"],
+                    deduped_sources,
+                    turn_id=str(tid or ""),
+                    workspace_files=attributed_workspace_files,
+                    allow_register=True,
+                )
+                item["text"] = reconciled.text
+                deduped_sources = reconciled.sources
         messages.append(item)
-
-    file_attributions = (
-        ledger.get("file_attributions") if isinstance(ledger.get("file_attributions"), dict) else {}
-    )
-    attributed_workspace_files = apply_file_attributions(workspace_files, file_attributions)
 
     resolved_inputs = (
         copy.deepcopy(input_files)

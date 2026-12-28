@@ -11558,6 +11558,41 @@ Functions:
 - `ctx_name`
 
 
+## `app/research_web/fingpt_harness/chart_renderer.py`
+
+Module docstring:
+> Deterministic institutional-grade high-DPI `.chart.json` (v1/v2) PNG renderer.
+
+Imports:
+- `__future__`
+- `chart_spec`
+- `core.observability`
+- `dataclasses`
+- `io`
+- `math`
+- `pathlib`
+- `threading`
+- `typing`
+
+Classes:
+- `RenderedChart`
+  - High-DPI rendered chart PNG bytes plus normalized caption/footnote metadata.
+
+Functions:
+- `resolve_cjk_font_stack`
+  - Register bundled CJK TTF with matplotlib and return (primary_font_path, family_chain).
+- `_make_font_props`
+- `_format_axis_header`
+- `_render_matplotlib_png`
+  - Render a resolved single-view chart payload to high-DPI PNG bytes via OO Agg Figure.
+- `render_chart_spec`
+  - Validate & render a `.chart.json` v1/v2 spec into a high-DPI institutional PNG.
+- `render_chart_spec_png`
+  - Render a `.chart.json` v1/v2 spec directly to high-DPI PNG bytes.
+- `render_chart_file`
+  - Read, validate, and render a `.chart.json` file from disk safely.
+
+
 ## `app/research_web/fingpt_harness/chart_spec.py`
 
 Module docstring:
@@ -11610,6 +11645,73 @@ Functions:
   - Render a validated `.chart.json` v1/v2 spec (or specific view) to crisp HD PNG bytes.
 
 
+## `app/research_web/fingpt_harness/citations.py`
+
+Module docstring:
+> Authoritative 1:1 citation ledger injection and deterministic reconciliation for FinGPT Harness.
+
+Imports:
+- `__future__`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `events`
+- `re`
+- `typing`
+- `urllib.parse`
+
+Classes:
+- `LocalLegendEntry`
+- `CitationReconciliationResult`
+- `_SourceProfile`
+
+Functions:
+- `build_citation_discipline_rule`
+  - Return the canonical Chinese anti-renumbering citation instruction clause.
+- `_compact_date`
+- `_compact_url_hint`
+- `_source_signal_priority`
+  - Compute a deterministic priority tuple (higher is more important) for budget selection.
+- `_format_authoritative_source_line`
+  - Format a single compact, high-signal authoritative `[S#]` ledger entry.
+- `_select_prioritized_sources`
+  - Select up to `max_entries` sources preserving branch/group diversity, sorted by citation index.
+- `build_authoritative_source_ledger_block`
+  - Build a compact, deduplicated, budget-capped `[S#]` source index for prompt injection.
+- `_compute_fenced_line_mask`
+  - Linear-time O(N) mask marking lines inside or bounding fenced code blocks.
+- `_extract_urls`
+- `_extract_artifact_paths`
+- `_extract_tickers`
+  - Return (full_tickers, base_codes) extracted from text.
+- `_is_workspace_artifact_entry`
+- `_extract_categories`
+- `_extract_providers`
+- `_extract_lexical_tokens`
+- `_extract_dates`
+- `_extract_hostnames`
+- `_parse_local_legend`
+  - Detect a local `[S#]` legend/appendix block and return (entries, legend_line_indices).
+- `_build_source_profile`
+- `_score_entry_vs_profile`
+  - Return (similarity_score, has_hard_conflict) for a local legend entry vs a session source.
+- `_detect_legend_divergence`
+  - Return True if the local legend diverges from the session's authoritative source ledger.
+- `_build_workspace_doc_title`
+- `_register_clean_source`
+  - Register a clean document/web source into ledger (if provided) or cloned working_sources.
+- `_rewrite_inline_citations_in_segment`
+  - Rewrite or strip `[S#]` tokens in a non-code prose segment (preserving inline code).
+- `_rewrite_legend_line`
+  - Update a local legend definition line to use its authoritative `[S<m>]` ID (or drop broken ID).
+- `_attach_uncited_source_urls`
+  - Append `[S<n>]` after inline links/bare URLs matching captured sources (skip code & images).
+- `reconcile_report_citations`
+  - Deterministically align report `[S#]` citations 1:1 with the authoritative session ledger.
+- `align_report_citations`
+  - Reconcile local `[S#]` legends, strip dangling out-of-range tags, and attach captured URL tags.
+
+
 ## `app/research_web/fingpt_harness/collaboration.py`
 
 Module docstring:
@@ -11619,6 +11721,7 @@ Imports:
 - `__future__`
 - `adapters`
 - `asyncio`
+- `citations`
 - `collections.abc`
 - `copy`
 - `core.observability`
@@ -11664,6 +11767,7 @@ Imports:
 - `__future__`
 - `adapters`
 - `asyncio`
+- `citations`
 - `copy`
 - `core.observability`
 - `events`
@@ -11781,7 +11885,7 @@ Functions:
 - `deduplicate_sources`
   - Purify meta/error sources and deduplicate web sources by canonical URL or (title, domain).
 - `align_report_citations`
-  - Append matching [S<n>] tags after inline links/bare URLs matching captured sources (skip code & images).
+  - Reconcile local `[S#]` legends, strip dangling out-of-range tags, and attach captured URL tags.
 - `normalize_reasoning_effort`
 - `_attach_attribution`
 - `apply_file_attributions`
@@ -11841,6 +11945,7 @@ Module docstring:
 Imports:
 - `PIL`
 - `__future__`
+- `chart_renderer`
 - `chart_spec`
 - `core.observability`
 - `csv`
@@ -11850,6 +11955,7 @@ Imports:
 - `html`
 - `io`
 - `json`
+- `math`
 - `orchestrator`
 - `pathlib`
 - `re`
@@ -11892,9 +11998,25 @@ Functions:
 - `_infer_numeric_alignments`
 - `_classify_callout`
 - `_parse_markdown_blocks`
+- `_format_citation_cluster`
+  - Normalize `[S1]`, `[S2][S3]`, `[1](#fg-source-1)` clusters into clean `1,2` superscript text.
 - `_tokenize_inline`
   - Split inline Markdown text into (kind, value) tokens: text/bold/italic/code/citation/link.
+- `_humanize_source_param`
+- `_strip_machine_dump`
+- `humanize_source_title`
+  - Humanize machine tool/DataHub source titles and strip raw field dumps.
+- `humanize_source_provider`
+  - Convert internal provider codes (e.g. `eastmoney_market`, `ext_alphadesk`) into clean labels.
+- `_format_source_date_short`
+- `_prepare_bibliography_sources`
+  - Deduplicate sources and build a 1:1 raw-ID -> sequential bibliography index `[1]..[N]` map.
+- `_resolve_export_sources`
+  - Ensure deduplicated bibliography sources & citation_map exist even for synthetic ExportContext.
+- `_structured_source_entry`
 - `_format_source_entry`
+- `_markdown_has_equivalent_bibliography`
+  - Return True if the markdown already ends with an equivalent bibliography section.
 - `render_report_markdown`
   - Render standalone Markdown report or personal notes with metadata and bibliography.
 - `_docx_set_font`
@@ -11905,6 +12027,7 @@ Functions:
 - `_docx_add_inline_runs`
 - `_docx_add_callout`
 - `_docx_add_three_line_table`
+- `_fallback_image_notice`
 - `_docx_add_chart`
 - `_build_cover_meta_rows`
 - `render_report_docx`
@@ -12340,6 +12463,7 @@ Imports:
 - `__future__`
 - `adapters`
 - `asyncio`
+- `citations`
 - `collaboration`
 - `collections`
 - `collections.abc`
@@ -12500,6 +12624,7 @@ Imports:
 - `__future__`
 - `adapters`
 - `asyncio`
+- `citations`
 - `collaboration`
 - `copy`
 - `core.observability`
