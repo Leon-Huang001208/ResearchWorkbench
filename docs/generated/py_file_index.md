@@ -11910,6 +11910,8 @@ Functions:
   - Extract a clean, human-readable Chinese error reason from raw MCP CallToolResult envelopes or dicts.
 - `normalize_focus_selection`
   - Validate and normalize a partial follow-up focus selection payload.
+- `normalize_focus_selections`
+  - Normalize a list of quoted report excerpts + optional annotations.
 - `_normalize_institution`
 - `_extract_source_date`
 - `format_source_query_group`
@@ -12543,7 +12545,7 @@ Functions:
 - `build_referenced_materials_block`
   - Format explicit `@` referenced workspace files / frozen knowledge & report materials.
 - `build_focus_selection_block`
-  - Format a targeted partial-revision contract for a user-selected report excerpt.
+  - Format a targeted partial-revision contract for one or multiple quoted report excerpts.
 - `build_checkpoint_resume_prefix`
   - Compile a Host checkpoint resume prompt preserving completed steps, sources, files, and unfinished items.
 - `build_included_inputs_manifest`

@@ -50,6 +50,7 @@ class FocusSelectionPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     text: str = Field(..., min_length=1, max_length=8000)
+    note: str | None = Field(default=None, max_length=2000)
     heading: str | None = Field(default=None, max_length=240)
     turn_id: str | None = Field(default=None, max_length=120)
 
@@ -76,10 +77,13 @@ class ReferencedMaterialPayload(BaseModel):
 class InlineTokenPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["text", "skill", "ticker", "file", "knowledge", "report", "asof", "plan"]
+    kind: Literal["text", "skill", "ticker", "file", "knowledge", "report", "asof", "plan", "quote"]
     text: str | None = Field(default=None, max_length=10000)
     id: str | None = Field(default=None, max_length=256)
     label: str | None = Field(default=None, max_length=240)
+    note: str | None = Field(default=None, max_length=2000)
+    heading: str | None = Field(default=None, max_length=240)
+    turn_id: str | None = Field(default=None, max_length=120)
     symbol: str | None = Field(default=None, max_length=64)
     market: str | None = Field(default=None, max_length=32)
     asset_type: str | None = Field(default=None, max_length=32)
@@ -163,6 +167,7 @@ class StartTurnRequest(BaseModel):
     selected_skills: list[str] = Field(default_factory=list, max_length=10)
     pinned_skills: list[str] | None = Field(default=None, max_length=10)
     focus_selection: FocusSelectionPayload | None = None
+    focus_selections: list[FocusSelectionPayload] = Field(default_factory=list, max_length=12)
     collaboration: CollaborationConfigPayload | None = None
     referenced_tickers: list[ReferencedTickerPayload] = Field(default_factory=list, max_length=20)
     referenced_materials: list[ReferencedMaterialPayload] = Field(
@@ -608,6 +613,7 @@ def create_router(
                 focus_selection=(
                     body.focus_selection.model_dump() if body.focus_selection is not None else None
                 ),
+                focus_selections=[item.model_dump() for item in body.focus_selections],
                 collaboration=(
                     body.collaboration.model_dump() if body.collaboration is not None else None
                 ),

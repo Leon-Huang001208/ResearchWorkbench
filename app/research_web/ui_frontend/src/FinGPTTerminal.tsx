@@ -152,6 +152,7 @@ export interface TerminalModel {
     inlineTokens?:InlineTokenPayload[];
     asOf?:string;
     focusSelection?:FocusSelection;
+    focusSelections?:FocusSelection[];
     collaboration?:CollaborationConfig;
   })=>Promise<void>; cancel:()=>Promise<void>; reset:()=>Promise<void>;
   prefill:(text:string,replace?:boolean)=>'blocked'|'confirm'|'applied';
@@ -2252,8 +2253,13 @@ export function FinGPTTerminal(p:FormProps) {
   const [steering,setSteering]=useState(false);
   const [resuming,setResuming]=useState(false);
   const [resumeSwitchOpen,setResumeSwitchOpen]=useState(false);
-  const [focusSelection,setFocusSelection]=useState<FocusSelection | null>(null);
   const [selectionBar,setSelectionBar]=useState<{text:string;heading?:string;turnId?:string;top:number;left:number} | null>(null);
+  const [quoteEditor,setQuoteEditor]=useState<
+    | {mode:'new';text:string;heading?:string;turnId?:string;top:number;left:number;note:string}
+    | {mode:'edit';quoteId:string;text:string;heading?:string;turnId?:string;note:string;anchorLeft?:number}
+    | null
+  >(null);
+  const quoteInputRef=useRef<HTMLTextAreaElement | null>(null);
   const mainContainerRef=useRef<HTMLDivElement>(null);
   const [pinnedSkillIds,setPinnedSkillIds]=useState<string[]>([]);
   const [acMode,setAcMode]=useState<'mention'|'skill'|'slash'|'asof'|null>(null);
@@ -2401,7 +2407,7 @@ export function FinGPTTerminal(p:FormProps) {
     return ()=>window.removeEventListener('rwb:fingpt-open-skill-picker',handler);
   },[skillCatalog.length]);
   useEffect(()=>{
-    if(!acMode && !asOfPickerOpen && !collabPickerOpen && !selectionBar && !resumeSwitchOpen)return;
+    if(!acMode && !asOfPickerOpen && !collabPickerOpen && !selectionBar && !quoteEditor && !resumeSwitchOpen)return;
     const onDown=(event:MouseEvent)=>{
       const target=event.target as HTMLElement | null;
       if(composerAnchorRef.current && target && !composerAnchorRef.current.contains(target)){
@@ -2411,6 +2417,9 @@ export function FinGPTTerminal(p:FormProps) {
       }
       if(selectionBar && target && !target.closest?.('[data-selection-toolbar="true"]')){
         setSelectionBar(null);
+      }
+      if(quoteEditor && target && !target.closest?.('[data-quote-popover="true"]') && !target.closest?.('[data-quote-edit]')){
+        setQuoteEditor(null);
       }
       if(resumeSwitchOpen && target && !target.closest?.('[data-resume-switch-menu="true"]') && !target.closest?.('[data-resume-switch="true"]')){
         setResumeSwitchOpen(false);
@@ -2423,6 +2432,7 @@ export function FinGPTTerminal(p:FormProps) {
         setAsOfPickerOpen(false);
         setCollabPickerOpen(false);
         setSelectionBar(null);
+        setQuoteEditor(null);
         setResumeSwitchOpen(false);
       }
     };
@@ -2432,7 +2442,19 @@ export function FinGPTTerminal(p:FormProps) {
       document.removeEventListener('mousedown',onDown);
       document.removeEventListener('keydown',onKey,true);
     };
-  },[acMode,asOfPickerOpen,collabPickerOpen,selectionBar,resumeSwitchOpen]);
+  },[acMode,asOfPickerOpen,collabPickerOpen,selectionBar,quoteEditor,resumeSwitchOpen]);
+  useEffect(()=>{
+    if(quoteEditor){
+      requestAnimationFrame(()=>{
+        const el=quoteInputRef.current;
+        if(el){
+          el.focus();
+          const len=el.value.length;
+          if(typeof el.setSelectionRange==='function')el.setSelectionRange(len,len);
+        }
+      });
+    }
+  },[quoteEditor?.mode, quoteEditor && quoteEditor.mode==='edit' ? quoteEditor.quoteId : quoteEditor?.text]);
   const [narrow,setNarrow]=useState(()=>window.matchMedia('(max-width: 74rem)').matches);
   const [pending,setPending]=useState('');
   const [methods,setMethods]=useState<DeskSkill[]>([]);
@@ -3230,10 +3252,9 @@ export function FinGPTTerminal(p:FormProps) {
     setProblem('');
     setAsOfError('');
     const prevSegments = composerSegments;
-    const prevFocus = focusSelection;
+    const prevFocus = serializedComposer.focusSelections[0] || null;
     setComposerSegments([]);
     syncDraftToHost('');
-    setFocusSelection(null);
     notifyToast('已发送纠偏指令，正在衔接续写…');
     try {
       const onEvent = (_eventType: string, _payload: Record<string, unknown>, seq: number) => {
@@ -3299,7 +3320,6 @@ export function FinGPTTerminal(p:FormProps) {
     } catch (err) {
       setComposerSegments(prevSegments);
       syncDraftToHost(serializeComposerSegments(prevSegments).plainText);
-      if (prevFocus) setFocusSelection(prevFocus);
       failed(err);
     } finally {
       setSteering(false);
@@ -3578,7 +3598,7 @@ export function FinGPTTerminal(p:FormProps) {
     return ()=>abort.abort();
   },[panel,view,methodRetry,p.accountNamespace]);
   const allSkills=[...skills,...methods];
-  useEffect(()=>{follow.current=true;setFull(undefined);setDownloadReport(undefined);setRecord(undefined);setPinned(undefined);setHideDesk(false);setWorkspace('refs');setM2Tab('sources');setSide(false);setFocusSelection(null);setSelectionBar(null);setResumeSwitchOpen(false);setCollabPickerOpen(false);setCrossReviewTarget(null);setCrossReviewError('');dismiss();return ()=>request.current?.abort();},[p.sessionId]);
+  useEffect(()=>{follow.current=true;setFull(undefined);setDownloadReport(undefined);setRecord(undefined);setPinned(undefined);setHideDesk(false);setWorkspace('refs');setM2Tab('sources');setSide(false);setQuoteEditor(null);setSelectionBar(null);setResumeSwitchOpen(false);setCollabPickerOpen(false);setCrossReviewTarget(null);setCrossReviewError('');dismiss();return ()=>request.current?.abort();},[p.sessionId]);
   useEffect(()=>{
     if(!p.requestedResearchTab)return;
     if(p.requestedResearchTab.tab==='activity' && p.requestedResearchTab.branchId){
@@ -3656,11 +3676,69 @@ export function FinGPTTerminal(p:FormProps) {
     try {await task(abort.signal);} catch(err){if(!abort.signal.aborted)failed(err);}
     finally{if(request.current===abort)setLoading(false);}
   }
-  function submit(overrideQuestion?:string) {
-    const currentSegs = overrideQuestion !== undefined ? [{kind:'text' as const,text:overrideQuestion}] : composerSegments;
+  function synthesizePromptFromQuotes(quotes:FocusSelection[]):string {
+    if(!quotes.length)return '';
+    const notes=quotes.map(q=>(q.note || '').trim()).filter(Boolean);
+    if(notes.length===1 && quotes.length===1)return notes[0];
+    if(notes.length>0)return notes.map((n,idx)=>`${idx+1}. ${n}`).join('\n');
+    return quotes.length===1 ? '请针对上述引用内容展开核验与分析。' : `请逐条核验并回应以上 ${quotes.length} 处引用内容。`;
+  }
+  function saveQuoteEditor(sendImmediately = false){
+    if(!quoteEditor)return;
+    const cleanNote=quoteEditor.note.trim();
+    let nextSegs:ComposerSegment[];
+    if(quoteEditor.mode==='edit'){
+      nextSegs=normalizeSegments(
+        composerSegments.map(seg=>
+          seg.kind==='quote' && seg.id===quoteEditor.quoteId
+            ? {
+                ...seg,
+                note: cleanNote || undefined,
+                label: (cleanNote || seg.text || '').slice(0,80),
+              }
+            : seg,
+        ),
+      );
+      setComposerSegments(nextSegs);
+      syncDraftToHost(serializeComposerSegments(nextSegs).plainText);
+    }else{
+      const tokenId=`q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`;
+      const quoteToken:InlineTokenPayload={
+        kind:'quote',
+        id:tokenId,
+        text:quoteEditor.text.slice(0,8000),
+        label:(cleanNote || quoteEditor.text).slice(0,80),
+        ...(cleanNote?{note:cleanNote.slice(0,2000)}:{}),
+        ...(quoteEditor.heading?{heading:quoteEditor.heading.slice(0,240)}:{}),
+        ...(quoteEditor.turnId?{turn_id:quoteEditor.turnId.slice(0,120)}:{}),
+      };
+      nextSegs=normalizeSegments([...composerSegments, quoteToken, {kind:'text',text:' '}]);
+      if(!sendImmediately && composerRef.current){
+        composerRef.current.insertToken(quoteToken);
+      }else{
+        setComposerSegments(nextSegs);
+        syncDraftToHost(serializeComposerSegments(nextSegs).plainText);
+      }
+    }
+    setQuoteEditor(null);
+    if(sendImmediately && enabled && !local){
+      submit(undefined, nextSegs);
+    }else{
+      requestAnimationFrame(()=>composerRef.current?.focus());
+    }
+  }
+  function submit(overrideQuestion?:string, overrideSegments?:ComposerSegment[]) {
+    const currentSegs =
+      overrideQuestion !== undefined
+        ? [{kind:'text' as const,text:overrideQuestion}]
+        : (overrideSegments !== undefined ? overrideSegments : composerSegments);
     const serialized = serializeComposerSegments(currentSegs);
+    const activeQuotes = serialized.focusSelections;
     const trimmedPrompt = (overrideQuestion !== undefined ? overrideQuestion : serialized.prompt).trim();
-    const rawQuestion = trimmedPrompt || (overrideQuestion === undefined && hasUploadedImages ? '请分析已上传的图片。' : '');
+    const rawQuestion =
+      trimmedPrompt ||
+      (overrideQuestion === undefined && activeQuotes.length > 0 ? synthesizePromptFromQuotes(activeQuotes) : '') ||
+      (overrideQuestion === undefined && hasUploadedImages ? '请分析已上传的图片。' : '');
     const useCompareWorkflow = overrideQuestion === undefined && compareMode;
     const baseQuestion = useCompareWorkflow
       ? buildCompareWorkflowPrompt(rawQuestion, serialized.referencedTickers)
@@ -3693,7 +3771,8 @@ export function FinGPTTerminal(p:FormProps) {
       setPending(question);setHideDesk(false);setWorkspace('refs');
       setPinned(undefined);
       const sendSkillIds=Array.from(new Set([...serialized.selectedSkills,...pinnedSkillIds]));
-      const currentFocus=focusSelection;
+      const currentFocusList:FocusSelection[]=activeQuotes;
+      const currentFocus=currentFocusList[0] || null;
       const effectiveAsOf=serialized.asOfDate || p.researchAsOf || undefined;
       const activeCollab:CollaborationConfig | undefined=
         m2Enabled && !local && collabEnabled && collabWorkers.length>0
@@ -3729,6 +3808,7 @@ export function FinGPTTerminal(p:FormProps) {
             ...(hasRichTokens?{inlineTokens:effectiveInlineTokens}:{}),
             ...(effectiveAsOf?{asOf:effectiveAsOf}:{}),
             ...(currentFocus?{focusSelection:currentFocus}:{}),
+            ...(currentFocusList.length?{focusSelections:currentFocusList}:{}),
             ...(activeCollab?{collaboration:activeCollab}:{}),
           });
         }else{
@@ -3741,7 +3821,6 @@ export function FinGPTTerminal(p:FormProps) {
         setAttachedMemories([]);
         setMemoryRecall(null);
         setMemoryRecallExpanded(false);
-        if(currentFocus)setFocusSelection(null);
       }
       finally{setPending('');}
     });
@@ -4359,21 +4438,64 @@ export function FinGPTTerminal(p:FormProps) {
       </div>
     )}
     <div className="fg-input" data-asof-invalid={asOfError ? 'true' : undefined}>
-      {focusSelection && (
-        <div className="fg-focus-chip" data-focus-selection-chip="true">
-          <ShellIcon name="spark" />
-          <span className="fg-focus-chip-text" title={focusSelection.text}>
-            针对「{focusSelection.text.slice(0, 32)}{focusSelection.text.length > 32 ? '…' : ''}」局部追问
-          </span>
-          <button
-            type="button"
-            className="fg-chip-icon-btn"
-            data-focus-selection-clear="true"
-            aria-label="清除局部追问引用"
-            onClick={() => setFocusSelection(null)}
-          >
-            <ShellIcon name="close" />
-          </button>
+      {quoteEditor && quoteEditor.mode === 'edit' && (
+        <div
+          className="fg-quote-popover fg-quote-popover-inline"
+          role="dialog"
+          aria-label="编辑引用批注"
+          data-quote-popover="true"
+          style={quoteEditor.anchorLeft !== undefined ? { left: `${quoteEditor.anchorLeft}px` } : undefined}
+        >
+          <textarea
+            ref={quoteInputRef}
+            className="fg-quote-popover-input"
+            data-quote-note-input="true"
+            rows={2}
+            placeholder="添加批注（可选）..."
+            value={quoteEditor.note}
+            onChange={(e) => setQuoteEditor((prev) => (prev ? { ...prev, note: e.target.value } : null))}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setQuoteEditor(null);
+              } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                saveQuoteEditor(true);
+              } else if (e.key === 'Enter' && !e.shiftKey && !(e.nativeEvent as KeyboardEvent).isComposing) {
+                e.preventDefault();
+                saveQuoteEditor(false);
+              }
+            }}
+          />
+          <div className="fg-quote-popover-foot">
+            <button
+              type="button"
+              className="fg-quote-cancel-btn"
+              data-quote-cancel="true"
+              onClick={() => setQuoteEditor(null)}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="fg-quote-save-btn"
+              data-quote-save="true"
+              onClick={() => saveQuoteEditor(false)}
+            >
+              <span>保存</span>
+              <kbd>↵</kbd>
+            </button>
+            <button
+              type="button"
+              className="fg-quote-send-btn"
+              data-quote-send="true"
+              disabled={!enabled || local}
+              onClick={() => saveQuoteEditor(true)}
+            >
+              <span>发送</span>
+              <kbd>⌘↵</kbd>
+            </button>
+          </div>
         </div>
       )}
       {(activeCollabWorkers.length>0 || attachedMemories.length>0 || p.attachments?.length || activeInputs.length>0 || (p.researchAsOf && !hasInlineAsOfToken)) ?
@@ -4610,6 +4732,26 @@ export function FinGPTTerminal(p:FormProps) {
         onSubmit={()=>{
           if(canSteer && serializedComposer.hasContent)void submitSteer();
           else submit();
+        }}
+        editingQuoteId={quoteEditor && quoteEditor.mode==='edit' ? quoteEditor.quoteId : null}
+        onClickQuoteToken={(tok, tokenEl)=>{
+          const inputBox=tokenEl.closest?.('.fg-input');
+          let anchorLeft=0;
+          if(inputBox){
+            const boxR=inputBox.getBoundingClientRect();
+            const tokR=tokenEl.getBoundingClientRect();
+            anchorLeft=Math.max(0, Math.min(Math.round(tokR.left - boxR.left), Math.max(0, Math.round(boxR.width - 360))));
+          }
+          setSelectionBar(null);
+          setQuoteEditor({
+            mode:'edit',
+            quoteId:tok.id || '',
+            text:tok.text || tok.label || '',
+            heading:tok.heading || undefined,
+            turnId:tok.turn_id || undefined,
+            note:tok.note || '',
+            anchorLeft,
+          });
         }}
       />
       {asOfError && (
@@ -5359,7 +5501,7 @@ export function FinGPTTerminal(p:FormProps) {
   return <div ref={terminal} className="fg-terminal" data-layout={docked?'dock':headerMode?'header':layout} data-home={home} data-desk={deskOpen}>
     <aside className="fg-history" aria-label="研究任务">{history}</aside>
     <div ref={mainContainerRef} className="fg-main" data-both-sidebars={Boolean(p.researchSpaceOpen || deskOpen) && !narrow ? 'true' : undefined}>
-      {m2Enabled && selectionBar && (
+      {m2Enabled && selectionBar && !quoteEditor && (
         <div
           className="fg-selection-bar"
           role="toolbar"
@@ -5371,73 +5513,28 @@ export function FinGPTTerminal(p:FormProps) {
           <button
             type="button"
             className="fg-selection-btn"
+            data-selection-quote="true"
             data-selection-followup="true"
             onClick={() => {
-              setFocusSelection({
+              const containerW = mainContainerRef.current?.getBoundingClientRect?.()?.width || 720;
+              const popW = 360;
+              const clampedLeft = Math.max(12, Math.min(selectionBar.left, Math.max(12, Math.round(containerW - popW - 12))));
+              const clampedTop = Math.max(12, selectionBar.top);
+              setQuoteEditor({
+                mode: 'new',
                 text: selectionBar.text,
                 ...(selectionBar.heading ? { heading: selectionBar.heading } : {}),
                 ...(selectionBar.turnId ? { turnId: selectionBar.turnId } : {}),
+                top: clampedTop,
+                left: clampedLeft,
+                note: '',
               });
               setSelectionBar(null);
-              requestAnimationFrame(() => composerRef.current?.focus());
             }}
           >
-            <ShellIcon name="spark" />
-            <span>局部追问</span>
+            <ShellIcon name="quote" />
+            <span>引用</span>
           </button>
-          {([
-            {
-              id: 'verify',
-              label: '核验数据',
-              icon: 'checkCircle',
-              prompt: '请逐项核验上述选区中的数据口径、原始出处与最新时点，标出任何偏差或未经证实的数字。',
-            },
-            {
-              id: 'critique',
-              label: '反向挑刺',
-              icon: 'alertCircle',
-              prompt: '请从空头与反方视角质疑上述选区的核心假设、隐含前提与潜在证伪条件。',
-            },
-            {
-              id: 'summarize',
-              label: '提炼要点',
-              icon: 'list',
-              prompt: '请将上述选区提炼为 3 条面向投委会的高密度核心结论，保留关键数字与边界条件。',
-            },
-          ] as const).map((act) => (
-            <button
-              key={act.id}
-              type="button"
-              className="fg-selection-btn"
-              data-selection-action={act.id}
-              onClick={() => {
-                const nextFocus: FocusSelection = {
-                  text: selectionBar.text,
-                  ...(selectionBar.heading ? { heading: selectionBar.heading } : {}),
-                  ...(selectionBar.turnId ? { turnId: selectionBar.turnId } : {}),
-                };
-                setSelectionBar(null);
-                if (running || !enabled || local) {
-                  setFocusSelection(nextFocus);
-                  setPlainDraft(act.prompt);
-                  requestAnimationFrame(() => composerRef.current?.focus());
-                  return;
-                }
-                follow.current = true;
-                void run(async () => {
-                  await t.send(act.prompt, {
-                    deepResearch,
-                    planFirst: false,
-                    focusSelection: nextFocus,
-                    asOf: p.researchAsOf || undefined,
-                  });
-                });
-              }}
-            >
-              <ShellIcon name={act.icon} />
-              <span>{act.label}</span>
-            </button>
-          ))}
           {t.m2 && p.sessionId && (
             <button
               type="button"
@@ -5456,6 +5553,66 @@ export function FinGPTTerminal(p:FormProps) {
               <span>摘录到笔记</span>
             </button>
           )}
+        </div>
+      )}
+      {m2Enabled && quoteEditor && quoteEditor.mode === 'new' && (
+        <div
+          className="fg-quote-popover"
+          role="dialog"
+          aria-label="添加引用批注"
+          data-quote-popover="true"
+          style={{ top: `${quoteEditor.top}px`, left: `${quoteEditor.left}px` }}
+        >
+          <textarea
+            ref={quoteInputRef}
+            className="fg-quote-popover-input"
+            data-quote-note-input="true"
+            rows={2}
+            placeholder="添加批注（可选）..."
+            value={quoteEditor.note}
+            onChange={(e) => setQuoteEditor((prev) => (prev ? { ...prev, note: e.target.value } : null))}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setQuoteEditor(null);
+              } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                saveQuoteEditor(true);
+              } else if (e.key === 'Enter' && !e.shiftKey && !(e.nativeEvent as KeyboardEvent).isComposing) {
+                e.preventDefault();
+                saveQuoteEditor(false);
+              }
+            }}
+          />
+          <div className="fg-quote-popover-foot">
+            <button
+              type="button"
+              className="fg-quote-cancel-btn"
+              data-quote-cancel="true"
+              onClick={() => setQuoteEditor(null)}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="fg-quote-save-btn"
+              data-quote-save="true"
+              onClick={() => saveQuoteEditor(false)}
+            >
+              <span>保存</span>
+              <kbd>↵</kbd>
+            </button>
+            <button
+              type="button"
+              className="fg-quote-send-btn"
+              data-quote-send="true"
+              disabled={!enabled || local}
+              onClick={() => saveQuoteEditor(true)}
+            >
+              <span>发送</span>
+              <kbd>⌘↵</kbd>
+            </button>
+          </div>
         </div>
       )}
       {sharedDesk && <SessionHeading title={record?.question || p.sessionTitle || t.messages.find(m=>m.role==='user')?.text || '新研究'}/>}

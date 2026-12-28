@@ -63,7 +63,7 @@ from .events import (
     format_tool_summary,
     is_meta_discovery_tool,
     merge_token_usage,
-    normalize_focus_selection,
+    normalize_focus_selections,
     normalize_harness_display_name,
     normalize_inline_tokens,
     normalize_plan_items,
@@ -380,24 +380,51 @@ def build_referenced_materials_block(materials: list[dict[str, Any]]) -> str:
     return "\n".join(lines) if len(lines) > 1 else ""
 
 
-def build_focus_selection_block(focus_selection: dict[str, Any] | None) -> str:
-    """Format a targeted partial-revision contract for a user-selected report excerpt."""
-    norm = normalize_focus_selection(focus_selection)
-    if norm is None:
+def build_focus_selection_block(
+    focus_selection: dict[str, Any] | None,
+    focus_selections: list[dict[str, Any]] | None = None,
+) -> str:
+    """Format a targeted partial-revision contract for one or multiple quoted report excerpts."""
+    items = normalize_focus_selections(focus_selections, fallback_single=focus_selection)
+    if not items:
         return ""
+    if len(items) == 1 and not items[0].get("note"):
+        norm = items[0]
+        lines = [
+            "【定向局部追问 / 局部修订契约（Focus Selection）】",
+            "用户已在既有报告中划选以下具体段落，请严格聚焦该选段执行核验、补数、展开或重写，**不要从头重复生成整篇完整报告**：",
+        ]
+        if norm.get("heading"):
+            lines.append(f"- 所属章节：{norm['heading']}")
+        if norm.get("turn_id"):
+            lines.append(f"- 来源轮次：`{norm['turn_id']}`")
+        lines.append("- 划选原文：")
+        for raw_line in str(norm["text"]).splitlines()[:80]:
+            lines.append(f"  > {raw_line}")
+        lines.append(
+            "- 输出要求：直接给出针对上述选段的核验结论、补充数据/计算或修订后的精炼段落，保持与原报告编号引用口径一致。"
+        )
+        return "\n".join(lines)
+
     lines = [
-        "【定向局部追问 / 局部修订契约（Focus Selection）】",
-        "用户已在既有报告中划选以下具体段落，请严格聚焦该选段执行核验、补数、展开或重写，**不要从头重复生成整篇完整报告**：",
+        "【定向引用与批注契约（Quoted Annotations）】",
+        f"用户已在既有报告中划选 {len(items)} 处片段并附上批注，请逐条针对性核验、解释、补数或修订，**不要从头重复生成整篇无关章节**：",
     ]
-    if norm.get("heading"):
-        lines.append(f"- 所属章节：{norm['heading']}")
-    if norm.get("turn_id"):
-        lines.append(f"- 来源轮次：`{norm['turn_id']}`")
-    lines.append("- 划选原文：")
-    for raw_line in str(norm["text"]).splitlines()[:80]:
-        lines.append(f"  > {raw_line}")
+    for idx, norm in enumerate(items, start=1):
+        meta_parts: list[str] = []
+        if norm.get("heading"):
+            meta_parts.append(f"所属章节：{norm['heading']}")
+        if norm.get("turn_id"):
+            meta_parts.append(f"来源轮次：`{norm['turn_id']}`")
+        meta_suffix = f"（{' · '.join(meta_parts)}）" if meta_parts else ""
+        lines.append(f"### 引用 {idx}{meta_suffix}")
+        lines.append("- 划选原文：")
+        for raw_line in str(norm["text"]).splitlines()[:60]:
+            lines.append(f"  > {raw_line}")
+        if norm.get("note"):
+            lines.append(f"- 用户批注：{norm['note']}")
     lines.append(
-        "- 输出要求：直接给出针对上述选段的核验结论、补充数据/计算或修订后的精炼段落，保持与原报告编号引用口径一致。"
+        "- 输出要求：按引用序号或主题逐条回应用户批注与提问，保持与原报告 `[S#]` 编号引用口径一致。"
     )
     return "\n".join(lines)
 
@@ -1852,6 +1879,7 @@ class FinGPTHarnessOrchestrator:
         selected_skills: list[str] | None = None,
         pinned_skills: list[str] | None = None,
         focus_selection: dict[str, Any] | None = None,
+        focus_selections: list[dict[str, Any]] | None = None,
         collaboration: dict[str, Any] | None = None,
         referenced_tickers: list[dict[str, Any]] | None = None,
         referenced_materials: list[dict[str, Any]] | None = None,
@@ -2115,8 +2143,12 @@ class FinGPTHarnessOrchestrator:
                 )
             composed_prompt = "\n\n".join(parts)
 
-        norm_focus = normalize_focus_selection(focus_selection)
-        focus_block = build_focus_selection_block(norm_focus)
+        norm_focus_list = normalize_focus_selections(
+            focus_selections,
+            fallback_single=focus_selection,
+        )
+        norm_focus = norm_focus_list[0] if norm_focus_list else None
+        focus_block = build_focus_selection_block(norm_focus, norm_focus_list)
         tickers_block = build_referenced_tickers_block(norm_tickers)
         materials_block = build_referenced_materials_block(attached_materials)
         prefix_blocks = [b for b in (tickers_block, materials_block, focus_block) if b]
@@ -2161,6 +2193,8 @@ class FinGPTHarnessOrchestrator:
                 turn_meta["active_skills"] = copy.deepcopy(active_skills_meta)
             if norm_focus is not None:
                 turn_meta["focus_selection"] = copy.deepcopy(norm_focus)
+            if norm_focus_list:
+                turn_meta["focus_selections"] = copy.deepcopy(norm_focus_list)
             if norm_tickers:
                 turn_meta["referenced_tickers"] = copy.deepcopy(norm_tickers)
             ledger["turns"].append(turn_meta)
@@ -2192,6 +2226,8 @@ class FinGPTHarnessOrchestrator:
             }
             if norm_focus is not None:
                 user_msg_entry["focus_selection"] = copy.deepcopy(norm_focus)
+            if norm_focus_list:
+                user_msg_entry["focus_selections"] = copy.deepcopy(norm_focus_list)
             if norm_inline_tokens:
                 user_msg_entry["inline_tokens"] = copy.deepcopy(norm_inline_tokens)
             ledger["messages"].append(user_msg_entry)
@@ -2425,6 +2461,8 @@ class FinGPTHarnessOrchestrator:
             turn_meta["active_skills"] = copy.deepcopy(active_skills_meta)
         if norm_focus is not None:
             turn_meta["focus_selection"] = copy.deepcopy(norm_focus)
+        if norm_focus_list:
+            turn_meta["focus_selections"] = copy.deepcopy(norm_focus_list)
         if norm_tickers:
             turn_meta["referenced_tickers"] = copy.deepcopy(norm_tickers)
         ledger["turns"].append(turn_meta)
@@ -2466,6 +2504,8 @@ class FinGPTHarnessOrchestrator:
         }
         if norm_focus is not None:
             user_msg_entry["focus_selection"] = copy.deepcopy(norm_focus)
+        if norm_focus_list:
+            user_msg_entry["focus_selections"] = copy.deepcopy(norm_focus_list)
         if norm_inline_tokens:
             user_msg_entry["inline_tokens"] = copy.deepcopy(norm_inline_tokens)
         ledger["messages"].append(user_msg_entry)

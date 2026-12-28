@@ -117,6 +117,7 @@ export interface ConfirmedOutlineInput {
 
 export interface FocusSelection {
   text: string;
+  note?: string | null;
   heading?: string | null;
   turnId?: string | null;
 }
@@ -257,13 +258,17 @@ export type InlineTokenKind =
   | 'knowledge'
   | 'report'
   | 'asof'
-  | 'plan';
+  | 'plan'
+  | 'quote';
 
 export interface InlineTokenPayload {
   kind: InlineTokenKind;
   text?: string;
   id?: string;
   label?: string;
+  note?: string;
+  heading?: string;
+  turn_id?: string;
   symbol?: string;
   market?: string;
   asset_type?: string;
@@ -848,6 +853,7 @@ export interface FinGPTM3Api {
     referencedMaterials?: ReferencedMaterialPayload[];
     inlineTokens?: InlineTokenPayload[];
     focusSelection?: FocusSelection;
+    focusSelections?: FocusSelection[];
     attachments?: string[];
     collaboration?: CollaborationConfig;
     onEvent?: (eventType: string, payload: Record<string, unknown>, seq: number) => void;

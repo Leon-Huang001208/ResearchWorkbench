@@ -135,3 +135,7 @@ Research Web 的 FinGPT 使用迁入的 AlphaDesk React 问答组件及 Node 研
 
 - **独立端点与守卫**：`app/research_web/fingpt_harness/routes.py` 新增 `POST /api/research/fingpt-harness/sessions/{sid}/branches/{branch_id}/rerun`（接受 `{ turn_id?, instruction?, refresh_synthesis=true }`），严格校验外置 Harness 权限、`X-Research-User-Action: ?1`（缺失返回 `403 user_action_required`）、会话存在性（`404 session_not_found`）、分支与轮次存在性（`404 branch_not_found`/`turn_not_found`）以及会话空闲态（运行中返回 `409 session_busy`）。
 - **单章隔离重跑与终稿刷新**：`app/research_web/fingpt_harness/branch_rerun.py` 与 `orchestrator.py::start_branch_rerun` 仅在同会话工作区内重跑目标分支（完整保留兄弟章节产物、摘要与状态，并将可选 `instruction` 注入修订提示词），按序发布 `collab_branch_started`、`collab_branch_progress`、`collab_branch_completed`/`collab_branch_failed`、`collab_branch_status`、`turn_meta` 与工作区文件/来源事件；分支成功且 `refresh_synthesis=true` 时触发 Lead Synthesis 融合更新章节与全部保留兄弟章节并发布 `collab_synthesis`（`reset_answer=true`）与流式 `delta`/`turn_end`/`done`，分支失败时跳过汇总并保留原有终稿正文。回归位于 `tests/test_fingpt_chapter_rerun.py` 与 `tests/javascript/research_web_fingpt_chapter_rerun.test.mjs`。
+
+## 划词行内引用 Token 与多条批注契约（2026-12-28）
+
+- **多引用批注与行内 Token 持久化（`events.py`、`orchestrator.py`、`routes.py`）**：`FocusSelectionPayload` 新增可选批注 `note`（最长 2,000 字符），`StartTurnRequest` 新增向后兼容的 `focus_selections`（最多 12 条）；`InlineTokenPayload` 与 `VALID_INLINE_TOKEN_KINDS` 新增 `quote` 类型（保留 `text`/`note`/`heading`/`turn_id`）；`build_focus_selection_block` 自动将多条引用原文与对应用户批注编译为结构化定向核验/修订契约并写入 `turn_meta` 与 `user` 消息记录，零新增端点或外部依赖。回归位于 `tests/test_fingpt_inline_quote_annotations.py`。

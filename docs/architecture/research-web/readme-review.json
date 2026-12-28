@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "新增 FinGPT 单章子智能体定向重跑与终稿刷新能力（POST /api/research/fingpt-harness/sessions/{sid}/branches/{branch_id}/rerun、branch_rerun.py、客户端 rerunBranch SSE 契约及右侧活动面板无框「重跑本章」交互）；合入最新 master（含引用对齐与界面降噪）；未改变安装入口、端口、依赖或用户配置方式。",
-  "reason": "仅在既有 Research Web FinGPT 外置 Harness 后端与前端活动面板内扩展单章重跑与终稿刷新路径，并同步更新 API 清单、手册计数、Python 文件索引与自动化回归，不改变 README 覆盖的安装、启动、端口或依赖。"
+  "summary": "升级 FinGPT 划词交互为极简 2 项浮条（引用 / 摘录到笔记）、原位无框批注浮框及 FinGPTRichComposer 原生行内引用 Token（支持多条同行混排、点击正上方修改、Backspace 原子删除及后端 focus_selections 多引用批注契约）；未改变安装入口、端口、依赖或用户配置方式。",
+  "reason": "仅在既有 Research Web FinGPT 外置 Harness 轮次请求契约与前端划词/富文本输入组件内增强行内引用批注流，并同步更新模块文档、Python 文件索引与自动化回归，不改变 README 覆盖的安装、启动、端口或依赖。"
 }

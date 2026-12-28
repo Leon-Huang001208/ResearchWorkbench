@@ -247,6 +247,12 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
       <path d="M8 8h8M8 12h5" />
     </>
   ),
+  quote: (
+    <>
+      <path d="M10 11H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v6a4 4 0 0 1-4 4" />
+      <path d="M20 11h-4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v6a4 4 0 0 1-4 4" />
+    </>
+  ),
   layers: <path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5" />,
   grid: (
     <>

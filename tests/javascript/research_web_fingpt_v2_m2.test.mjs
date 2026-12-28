@@ -920,7 +920,7 @@ test('V2-M2 mounted UI: Selection Floating Bar, Focus Quote Chip, Interactive SV
     assert.ok(chartEl.querySelector('[data-figure-action="data"]'));
     assert.ok(chartEl.querySelector('[data-figure-action="script"]'));
 
-    // 2. Selection Floating Bar (`局部追问` / `摘录到笔记`) & Focus Quote Chip
+    // 2. Selection Floating Bar (`引用` / `在侧聊中提问` / `摘录到笔记`), In-Place Annotation Popover & Multi-Quote Inline List
     const assistantArticle = env.root.querySelector('.fg-assistant');
     const bodyEl = assistantArticle.querySelector('.fg-body');
     assert.ok(bodyEl);
@@ -936,6 +936,8 @@ test('V2-M2 mounted UI: Selection Floating Bar, Focus Quote Chip, Interactive SV
 
     const selBar = env.root.querySelector('[data-selection-toolbar="true"]');
     assert.ok(selBar, 'selecting report text should show floating selection toolbar');
+    assert.ok(selBar.querySelector('[data-selection-quote="true"]'), 'selection toolbar should expose 引用');
+    assert.equal(selBar.querySelector('[data-selection-sidechat="true"]'), null, 'selection toolbar stays focused on 2 core actions without side chat');
     const excerptBtn = selBar.querySelector('[data-selection-excerpt="true"]');
     assert.ok(excerptBtn);
     excerptBtn.click();
@@ -943,30 +945,57 @@ test('V2-M2 mounted UI: Selection Floating Bar, Focus Quote Chip, Interactive SV
     assert.equal(calls.excerptCalls.length, 1);
     assert.equal(calls.excerptCalls[0].text, 'PE-TTM 处于 23.5x 低位区间');
 
-    // Trigger selection again and click `局部追问`
+    // Trigger selection again, click `引用`, add annotation in popover, and save into inline composer flow
     assistantArticle.dispatchEvent(new env.DomEvent('mouseup', { bubbles: true }));
     await flush(40);
-    const followupBtn = env.root.querySelector('[data-selection-followup="true"]');
-    assert.ok(followupBtn);
-    followupBtn.click();
+    const quoteBtn = env.root.querySelector('[data-selection-quote="true"]');
+    assert.ok(quoteBtn);
+    quoteBtn.click();
     await flush(40);
 
-    const focusChip = env.root.querySelector('[data-focus-selection-chip="true"]');
-    assert.ok(focusChip, 'clicking 局部追问 should attach focus quote chip above composer');
-    assert.match(focusChip.textContent, /针对「PE-TTM 处于 23\.5x 低位区间」局部追问/);
+    const quotePopover = env.root.querySelector('[data-quote-popover="true"]');
+    assert.ok(quotePopover, 'clicking 引用 should open in-place annotation popover');
+    const noteInput = quotePopover.querySelector('[data-quote-note-input="true"]');
+    assert.ok(noteInput);
+    noteInput._value = '批注一：核对历史分位';
+    noteInput.dispatchEvent(new env.DomEvent('input', { bubbles: true }));
+    noteInput.dispatchEvent(new env.DomEvent('change', { bubbles: true }));
+    await flush(30);
+    const saveQuoteBtn = quotePopover.querySelector('[data-quote-save="true"]');
+    assert.ok(saveQuoteBtn);
+    saveQuoteBtn.click();
+    await flush(40);
 
-    // Submit follow-up and verify `focusSelection` forwarded to `terminal.send`
-    const textarea = env.root.querySelector('#fingpt-question');
-    textarea._value = '拆解一下这个低位估值对应的安全边际';
-    textarea.dispatchEvent(new env.DomEvent('input', { bubbles: true }));
-    textarea.dispatchEvent(new env.DomEvent('change', { bubbles: true }));
-    await flush(50);
+    const focusChip = env.root.querySelector('#fingpt-question [data-inline-token="quote"]');
+    assert.ok(focusChip, 'saving quote annotation should insert inline quote token directly inside composer');
+    assert.match(focusChip.textContent, /批注一：核对历史分位/);
+
+    // Trigger a second selection and accumulate multiple inline quote tokens in the same flow
+    env.setGlobal('getSelection', () => ({
+      isCollapsed: false,
+      anchorNode: bodyEl,
+      rangeCount: 1,
+      toString: () => '贵州茅台自由现金流覆盖率超过 120%',
+      getRangeAt: () => ({ getBoundingClientRect: () => ({ top: 180, left: 160, width: 200, height: 18 }) }),
+    }));
+    assistantArticle.dispatchEvent(new env.DomEvent('mouseup', { bubbles: true }));
+    await flush(40);
+    env.root.querySelector('[data-selection-quote="true"]')?.click();
+    await flush(40);
+    env.root.querySelector('[data-quote-save="true"]')?.click();
+    await flush(40);
+    assert.equal(env.root.querySelectorAll('#fingpt-question [data-inline-token="quote"]').length, 2, 'should accumulate multiple inline quote tokens');
+
+    // Submit follow-up and verify both `focusSelection` and `focusSelections` forwarded to `terminal.send`
     const sendBtn = env.root.querySelector('button[aria-label="发送"]');
     assert.ok(sendBtn);
     sendBtn.click();
     await flush(60);
     assert.equal(sentCalls.length, 1);
     assert.equal(sentCalls[0].opts.focusSelection.text, 'PE-TTM 处于 23.5x 低位区间');
+    assert.equal(sentCalls[0].opts.focusSelection.note, '批注一：核对历史分位');
+    assert.equal(sentCalls[0].opts.focusSelections.length, 2);
+    assert.equal(sentCalls[0].opts.focusSelections[1].text, '贵州茅台自由现金流覆盖率超过 120%');
 
     // 3. Minimalist answer footer: no clunky boxed depth pills below answer; clean action bar + timestamp
     assert.equal(env.root.querySelector('[data-depth-pill="sources"]'), null, 'boxed sources depth pill removed for minimalist answer footer');

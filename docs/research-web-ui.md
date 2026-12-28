@@ -1377,3 +1377,7 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 > **2026-12-28 FinGPT 单章子智能体定向重跑与终稿刷新（`fingpt-harness-client.mjs`、`fingpt-terminal.mjs`、`fingpt-m2-types.ts`、`FinGPTResearchPanel.tsx`、`FinGPTTerminal.tsx`、`fingpt-terminal.css`）**：
 > - 客户端新增 `rerunBranch(sessionId, branchId, opts)`（携带 `X-Research-User-Action: ?1`）与 SSE 归约支持（`collab_branch_started`、`collab_branch_progress`、`collab_branch_completed`、`collab_branch_failed` 及 `collab_synthesis` `reset_answer`）；
 > - 右侧「活动」面板子智能体行悬停动作与子智能体详情页顶栏新增极简无框「重跑本章」按钮（会话运行中自动禁用，支持轻量化行内修订说明输入与「同步刷新终稿」勾选项），点击后平滑进入实时进度流。回归见 `tests/javascript/research_web_fingpt_chapter_rerun.test.mjs`。
+
+> **2026-12-28 FinGPT 划词行内引用 Token 与原位批注浮框（`FinGPTRichComposer.tsx`、`FinGPTTerminal.tsx`、`fingpt-terminal.mjs`、`fingpt-m2-types.ts`、`icons.tsx`、`fingpt-terminal.css`）**：
+> - 将报告正文划词浮条收口为极简 2 项（`引用`、`摘录到笔记`），移除预设 Prompt 模板横条与输入框上方独立引用芯片栏；
+> - 点击 `引用` 在选区处弹出无内框批注浮框（`添加批注（可选）...` + `取消` / `保存 ↵` / `发送 ⌘↵`），保存后作为原生行内 `quote` Token（`❞ 批注/原文 ✎`）直接插入 `FinGPTRichComposer` 文本流，支持多条引用与输入文字同行混排、`Backspace`/`Delete` 原子删除、点击亮起聚焦框并在正上方浮框二次修改，以及仅含引用 Token 时直接发送；发送时同步转发 `focus_selection` 与 `focus_selections` 及 `inline_tokens`，严守 `UI_STANDARDS.md` 零新增裸 `px`/色值。回归见 `tests/javascript/research_web_fingpt_v2_m2.test.mjs`。
