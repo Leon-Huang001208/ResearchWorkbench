@@ -11645,6 +11645,73 @@ Functions:
   - Render a validated `.chart.json` v1/v2 spec (or specific view) to crisp HD PNG bytes.
 
 
+## `app/research_web/fingpt_harness/citations.py`
+
+Module docstring:
+> Authoritative 1:1 citation ledger injection and deterministic reconciliation for FinGPT Harness.
+
+Imports:
+- `__future__`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `events`
+- `re`
+- `typing`
+- `urllib.parse`
+
+Classes:
+- `LocalLegendEntry`
+- `CitationReconciliationResult`
+- `_SourceProfile`
+
+Functions:
+- `build_citation_discipline_rule`
+  - Return the canonical Chinese anti-renumbering citation instruction clause.
+- `_compact_date`
+- `_compact_url_hint`
+- `_source_signal_priority`
+  - Compute a deterministic priority tuple (higher is more important) for budget selection.
+- `_format_authoritative_source_line`
+  - Format a single compact, high-signal authoritative `[S#]` ledger entry.
+- `_select_prioritized_sources`
+  - Select up to `max_entries` sources preserving branch/group diversity, sorted by citation index.
+- `build_authoritative_source_ledger_block`
+  - Build a compact, deduplicated, budget-capped `[S#]` source index for prompt injection.
+- `_compute_fenced_line_mask`
+  - Linear-time O(N) mask marking lines inside or bounding fenced code blocks.
+- `_extract_urls`
+- `_extract_artifact_paths`
+- `_extract_tickers`
+  - Return (full_tickers, base_codes) extracted from text.
+- `_is_workspace_artifact_entry`
+- `_extract_categories`
+- `_extract_providers`
+- `_extract_lexical_tokens`
+- `_extract_dates`
+- `_extract_hostnames`
+- `_parse_local_legend`
+  - Detect a local `[S#]` legend/appendix block and return (entries, legend_line_indices).
+- `_build_source_profile`
+- `_score_entry_vs_profile`
+  - Return (similarity_score, has_hard_conflict) for a local legend entry vs a session source.
+- `_detect_legend_divergence`
+  - Return True if the local legend diverges from the session's authoritative source ledger.
+- `_build_workspace_doc_title`
+- `_register_clean_source`
+  - Register a clean document/web source into ledger (if provided) or cloned working_sources.
+- `_rewrite_inline_citations_in_segment`
+  - Rewrite or strip `[S#]` tokens in a non-code prose segment (preserving inline code).
+- `_rewrite_legend_line`
+  - Update a local legend definition line to use its authoritative `[S<m>]` ID (or drop broken ID).
+- `_attach_uncited_source_urls`
+  - Append `[S<n>]` after inline links/bare URLs matching captured sources (skip code & images).
+- `reconcile_report_citations`
+  - Deterministically align report `[S#]` citations 1:1 with the authoritative session ledger.
+- `align_report_citations`
+  - Reconcile local `[S#]` legends, strip dangling out-of-range tags, and attach captured URL tags.
+
+
 ## `app/research_web/fingpt_harness/collaboration.py`
 
 Module docstring:
@@ -11654,6 +11721,7 @@ Imports:
 - `__future__`
 - `adapters`
 - `asyncio`
+- `citations`
 - `collections.abc`
 - `copy`
 - `core.observability`
@@ -11699,6 +11767,7 @@ Imports:
 - `__future__`
 - `adapters`
 - `asyncio`
+- `citations`
 - `copy`
 - `core.observability`
 - `events`
@@ -11816,7 +11885,7 @@ Functions:
 - `deduplicate_sources`
   - Purify meta/error sources and deduplicate web sources by canonical URL or (title, domain).
 - `align_report_citations`
-  - Append matching [S<n>] tags after inline links/bare URLs matching captured sources (skip code & images).
+  - Reconcile local `[S#]` legends, strip dangling out-of-range tags, and attach captured URL tags.
 - `normalize_reasoning_effort`
 - `_attach_attribution`
 - `apply_file_attributions`
@@ -12394,6 +12463,7 @@ Imports:
 - `__future__`
 - `adapters`
 - `asyncio`
+- `citations`
 - `collaboration`
 - `collections`
 - `collections.abc`
@@ -12554,6 +12624,7 @@ Imports:
 - `__future__`
 - `adapters`
 - `asyncio`
+- `citations`
 - `collaboration`
 - `copy`
 - `core.observability`

@@ -26,10 +26,14 @@ from uuid import uuid4
 from core.observability import get_logger
 
 from .adapters import AcpAdapter, AcpHandshakeError, HarnessAdapter
+from .citations import (
+    build_authoritative_source_ledger_block,
+    build_citation_discipline_rule,
+    reconcile_report_citations,
+)
 from .collaboration import _build_adapter_ctx, _make_adapter_for_spec
 from .events import (
     HarnessRuntimeError,
-    align_report_citations,
     append_source,
     classify_tool_timeline_kind,
     deduplicate_sources,
@@ -1354,7 +1358,8 @@ async def run_confirmed_outline_turn(
             "- 前置各独立章节已由分章子智能体在干净上下文中取证并落盘；你现在处于全新的终稿汇总上下文。\n"
             "- 请综合全部章节子智能体的研究成果、工作区底表/活图与共享来源账本，撰写出结构完整、口径一致、逻辑严密、文风统一的机构级完整深度研报。\n"
             "- 若发现章节间数据矛盾或个别关键指标缺口，你可直接调用 `rwb-datahub` 工具或 `spawn_research_subagent` 补查核验；若某子智能体失败且无法补全，必须在终稿中显式披露缺口，严禁伪造数据。\n"
-            "- 正文使用行内 `[S1]` 编号引用、内嵌交互活图 `![标题](artifacts/...)`（仅内嵌符合 RWB v2 `version:2` + `x_axis`/`series` 规范的 `.chart.json`，严禁 ECharts `option` 外壳）与可点击产物链接 `[底表](artifacts/...)`；禁止在文末罗列裸 URL 清单或文件清单（右侧研究空间已托管）。"
+            "- 正文使用行内 `[S1]` 编号引用、内嵌交互活图 `![标题](artifacts/...)`（仅内嵌符合 RWB v2 `version:2` + `x_axis`/`series` 规范的 `.chart.json`，严禁 ECharts `option` 外壳）与可点击产物链接 `[底表](artifacts/...)`；禁止在文末罗列裸 URL 清单或文件清单（右侧研究空间已托管）。\n"
+            f"{build_citation_discipline_rule()}"
             f"{synth_chapters_clause}"
             f"{as_of_clause}"
             f"{skills_clause}"
@@ -1368,6 +1373,13 @@ async def run_confirmed_outline_turn(
         synth_prompt_parts.append(
             "【各分章子智能体独立研究成果汇总】\n\n" + "\n\n".join(chapter_sections)
         )
+        synth_ledger = orch.ledgers.load(sid, session_root)
+        synth_source_ledger = build_authoritative_source_ledger_block(
+            synth_ledger.get("sources") or [],
+            workspace_files=ws.list_files(),
+        )
+        if synth_source_ledger:
+            synth_prompt_parts.append(synth_source_ledger)
         synth_prompt_parts.append(
             "请基于以上全部真实章节证据与工作区产物，完成交叉核验并直接撰写最终机构级中文深度研报。"
         )
@@ -1645,8 +1657,15 @@ async def run_confirmed_outline_turn(
 
         ledger = orch.ledgers.load(sid, session_root)
         ledger["sources"] = deduplicate_sources(ledger.get("sources") or [])
-        if final_text:
-            final_text = align_report_citations(final_text, ledger.get("sources") or [])
+        if final_text and ledger.get("sources"):
+            reconciled = reconcile_report_citations(
+                final_text,
+                ledger.get("sources") or [],
+                ledger=ledger,
+                turn_id=turn_id,
+                workspace_files=ws.list_files(),
+            )
+            final_text = reconciled.text
 
         combined_usage = sum_token_usage(sub_session.total_usage(), lead_usage)
         cm = sub_session.ensure_collaboration_meta(stage="completed")
