@@ -26,6 +26,8 @@ DSH 的 `get_index_constituents` 接受 `YYYYMMDD` 或 `YYYY-MM-DD` 生效日。
 
 DSH 仍有 48 个工具。`get_index_constituents` 的 `retrospective` 要求有效日期，`etf_reference` 要求匹配基金，执行端再次校验。
 
+> **2026-12-29 常驻活动见证对静置报告草稿（`editing`）的空闲语义**：`app/research_web/main.py` 将报告工作流静态草稿状态 `editing` 纳入 `_TERMINAL_REPORTS`（空闲集合），当且仅当无在途 `runtime.tasks` / `studio.tasks` 与执行/等待中运行记录时，静置的用户编辑草稿不再把 `/api/research/resident` 标记为 `reports: true` 或令 `_preview_report_activity` 抛出 `report_state_unknown`；真实执行中及外部等待中运行记录与任务锁仍严格阻断常驻切换。回归见 `tests/research_web/test_resident.py`。
+
 > **2026-12-17 资产搜索**　资产搜索 `GET /api/research/assets/search` 默认跨市场、跨类型查询。`market` 和 `asset_type` 只筛选账户目录，OpenAPI 词表按路由描述参数，搜索不启动研究会话或 DSH 任务。
 
 > **2026-12-17 安装引导说明**：`scripts/setup_web.py` 的 `--pip-index-url` 仅作用于 Native 依赖下载阶段（仍强制 `--require-hashes`），不改变 DSH 运行时协议、会话状态机或恢复边界。

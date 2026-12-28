@@ -1381,3 +1381,5 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 > **2026-12-28 FinGPT 划词行内引用 Token 与原位批注浮框（`FinGPTRichComposer.tsx`、`FinGPTTerminal.tsx`、`fingpt-terminal.mjs`、`fingpt-m2-types.ts`、`icons.tsx`、`fingpt-terminal.css`）**：
 > - 将报告正文划词浮条收口为极简 2 项（`引用`、`摘录到笔记`），移除预设 Prompt 模板横条与输入框上方独立引用芯片栏；
 > - 点击 `引用` 在选区处弹出无内框批注浮框（`添加批注（可选）...` + `取消` / `保存 ↵` / `发送 ⌘↵`），保存后作为原生行内 `quote` Token（`❞ 批注/原文 ✎`）直接插入 `FinGPTRichComposer` 文本流，支持多条引用与输入文字同行混排、`Backspace`/`Delete` 原子删除、点击亮起聚焦框并在正上方浮框二次修改，以及仅含引用 Token 时直接发送；发送时同步转发 `focus_selection` 与 `focus_selections` 及 `inline_tokens`，严守 `UI_STANDARDS.md` 零新增裸 `px`/色值。回归见 `tests/javascript/research_web_fingpt_v2_m2.test.mjs`。
+
+> **2026-12-29 Markdown 表格复制按钮去重提示（`workspace-utils.tsx`）**：移除 `.rwb-md-table-copy` 按钮上与可见文案重复的 `data-tooltip`，避免悬停时弹出同名气泡遮挡表格右下角单元格并形成双按钮观感（保留 `aria-label` 与可见「复制表格 / 已复制」文本）；回归见 `tests/javascript/research_web_fingpt_v3_m4.test.mjs`。

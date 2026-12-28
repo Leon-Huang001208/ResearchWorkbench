@@ -316,7 +316,6 @@ function SafeMarkdownTable({
           data-md-table-copy="true"
           data-copied={copied ? 'true' : undefined}
           aria-label={copied ? '已复制表格' : '复制表格'}
-          data-tooltip={copied ? '已复制' : '复制表格'}
           onClick={handleCopyTable}
         >
           <ShellIcon name={copied ? 'check' : 'copy'} />

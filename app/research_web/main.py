@@ -382,6 +382,7 @@ _TERMINAL_REPORTS = {
     "delivery_incomplete",
     "quality_incomplete",
     "skipped_overlap",
+    "editing",
 }
 
 

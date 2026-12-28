@@ -151,6 +151,34 @@ def test_preview_report_waits_preserve_resident_activity(preview_reports, monkey
     assert index.read_bytes() == before
 
 
+def test_editing_report_draft_does_not_block_resident_activity(cold_service, monkeypatch):
+    from app.research_web.main import _preview_report_activity
+
+    monkeypatch.setenv("RWB_DEV_PREVIEW", "1")
+    monkeypatch.setenv("RWB_DEV_PREVIEW_WEB_PORT", "18088")
+    catalog = cold_service.report_workflows.catalog
+    with catalog._exclusive():
+        catalog.data["workflows"]["draft-wf"] = {"draft_manifest": {"workflow_id": "draft-wf"}}
+        catalog.data["runs"]["draft-run"] = {
+            "id": "draft-run",
+            "workflow_id": "draft-wf",
+            "status": "editing",
+        }
+        catalog._save()
+    observed = _preview_report_activity(cold_service, False)
+    assert observed == {
+        "schema": "preview-report-activity-v1",
+        "state": "idle",
+        "runtime_tasks": False,
+        "executing_runs": False,
+        "persistent_waits": False,
+    }
+    payload = _resident_for_real_service(cold_service)
+    assert payload["activity_witness"]["checks"]["reports"] is False
+    assert payload["active"] is False
+    assert payload["report_activity_witness"] == observed
+
+
 @pytest.mark.parametrize(
     "status",
     ["queued", "preparing_data", "running", "blocked_approval", "validating", "needs_attention"],

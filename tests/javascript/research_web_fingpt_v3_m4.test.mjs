@@ -1142,6 +1142,7 @@ test('V3-M4 mounted UI: chart v2 multi-view/badges/reflines/1000pt-NAV, in-body 
     assert.ok(numericCells.length >= 6, 'numeric columns must receive .is-num class');
     const copyTableBtn = mdTableWrap.querySelector('[data-md-table-copy="true"]');
     assert.ok(copyTableBtn, 'Markdown table copy button must render');
+    assert.equal(copyTableBtn.getAttribute('data-tooltip'), null, 'Visible table copy button must not render duplicate hover tooltip');
     copyTableBtn.click();
     await flush(40);
     assert.equal(copyTableBtn.getAttribute('data-copied'), 'true');

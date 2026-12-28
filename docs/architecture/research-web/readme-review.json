@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "升级 FinGPT 划词交互为极简 2 项浮条（引用 / 摘录到笔记）、原位无框批注浮框及 FinGPTRichComposer 原生行内引用 Token（支持多条同行混排、点击正上方修改、Backspace 原子删除及后端 focus_selections 多引用批注契约）；未改变安装入口、端口、依赖或用户配置方式。",
-  "reason": "仅在既有 Research Web FinGPT 外置 Harness 轮次请求契约与前端划词/富文本输入组件内增强行内引用批注流，并同步更新模块文档、Python 文件索引与自动化回归，不改变 README 覆盖的安装、启动、端口或依赖。"
+  "summary": "移除 Markdown 表格可见「复制表格」按钮上的重复 data-tooltip，并将报告工作流静置草稿状态 editing 纳入常驻空闲判定集合 _TERMINAL_REPORTS，避免未发布草稿永久阻断常驻部署；未改变安装入口、端口、依赖或用户配置方式。",
+  "reason": "仅修正既有 Markdown 表格复制按钮的冗余提示属性与 /api/research/resident 的报告草稿空闲语义，不改变 README 覆盖的安装、启动、端口或依赖。"
 }
