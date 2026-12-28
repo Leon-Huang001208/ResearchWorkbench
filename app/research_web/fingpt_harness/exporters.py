@@ -6,6 +6,7 @@ import csv
 import html
 import io
 import json
+import math
 import re
 import stat
 import threading
@@ -20,6 +21,7 @@ from PIL import Image as PILImage
 
 from core.observability import get_logger
 
+from .chart_renderer import CHART_DEFAULT_DPI, render_chart_spec
 from .chart_spec import (
     CHART_DEFAULT_HEIGHT,
     CHART_DEFAULT_WIDTH,
@@ -28,12 +30,12 @@ from .chart_spec import (
     ChartSpecError,
     is_chart_spec_path,
     parse_chart_spec,
-    render_chart_png,
 )
 from .events import (
     HarnessRuntimeError,
     deduplicate_sources,
     normalize_harness_display_name,
+    normalize_web_url,
 )
 from .orchestrator import FinGPTHarnessOrchestrator
 from .workspace import SessionWorkspace
@@ -83,8 +85,15 @@ _RISK_KEYWORDS = (
     "warning",
     "caveat",
 )
+_CITATION_ATOM_PAT = (
+    r"(?:\[(?:S)?\d+\]\(#fg-source-\d+\)" r"|\[(?:S\d+|\d+)(?:\s*[,，;；]\s*(?:S\d+|\d+))*\](?!\())"
+)
+_CITATION_CLUSTER_PAT = rf"{_CITATION_ATOM_PAT}(?:\s*[,，;；]?\s*{_CITATION_ATOM_PAT})*"
+_CITATION_CLUSTER_RE = re.compile(rf"^{_CITATION_CLUSTER_PAT}$")
+_CITATION_FG_SOURCE_RE = re.compile(r"\[(?:S)?\d+\]\(#fg-source-(\d+)\)")
+_CITATION_BRACKET_RE = re.compile(r"\[(S?\d+(?:\s*[,，;；]\s*S?\d+)*)\](?!\()")
 _INLINE_TOKEN_RE = re.compile(
-    r"(\*\*[^*\n]+?\*\*|`[^`\n]+?`|\[(?:S\d+|\d+)\]|\[[^\]\n]+\]\([^)\n]+\)|\*[^*\n]+?\*)"
+    rf"(\*\*[^*\n]+?\*\*|`[^`\n]+?`|!\[[^\]]*\]\([^)\n]+\)|{_CITATION_CLUSTER_PAT}|\[[^\]\n]+\]\([^)\n]+\)|\*[^*\n]+?\*)"
 )
 _MD_IMAGE_LINE_RE = re.compile(r"^\s*!\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)\s*$")
 _MD_CHART_LINK_LINE_RE = re.compile(
@@ -94,6 +103,11 @@ _MD_CHART_LINK_LINE_RE = re.compile(
 _MD_IMAGE_INLINE_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 _MD_CHART_LINK_INLINE_RE = re.compile(
     r"(?<!!)\[([^\]]+)\]\(([^)\s]+\.chart\.json)(?:\s+\"[^\"]*\")?\)",
+    re.IGNORECASE,
+)
+_MD_EMBED_ANY_RE = re.compile(
+    r"!\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)"
+    r"|(?<!!)\[([^\]]+)\]\(([^)\s]+\.chart\.json)(?:\s+\"[^\"]*\")?\)",
     re.IGNORECASE,
 )
 _HEADING_RE = re.compile(r"^(#{1,4})\s+(.+?)\s*#*\s*$")
@@ -117,6 +131,188 @@ _SOURCE_KIND_LABELS = {
     "document": "附件 / 库文档",
 }
 
+_SOURCE_TOOL_LABELS: dict[str, str] = {
+    "get_bond_basicinfo": "债券档案",
+    "get_bond_issuer_financials": "发债主体财报",
+    "get_bond_market_data": "债券行情与估值",
+    "get_commodity_fundamentals": "大宗商品基本面",
+    "get_commodity_spot": "大宗商品现货",
+    "get_database_schema": "数据库表结构",
+    "get_earnings_transcript": "业绩会纪要",
+    "get_economic_calendar": "财经日历",
+    "get_economic_series": "宏观经济序列",
+    "get_etf_kline": "ETF K 线",
+    "get_etf_quote": "ETF 行情",
+    "get_financial_news": "财经新闻",
+    "get_fund_detail": "基金档案与持仓",
+    "get_fund_kline": "基金 K 线",
+    "get_fund_nav": "基金净值",
+    "get_fund_quote": "基金行情",
+    "search_fund_info": "基金检索",
+    "get_futures_kline": "期货 K 线",
+    "get_futures_positions": "期货持仓",
+    "get_global_fund_flows": "全球资金流向",
+    "get_index_constituents": "指数成分股",
+    "get_index_kline": "指数 K 线",
+    "get_index_profile": "指数档案",
+    "get_index_quote": "指数行情",
+    "get_industry_chain_metrics": "产业链指标",
+    "get_industry_classification": "行业分类",
+    "get_intel_feed": "市场情报",
+    "get_macro_allocation_signals": "宏观配置信号",
+    "get_option_chain": "期权链",
+    "get_prediction_market_odds": "预测市场赔率",
+    "get_quant_factor_values": "量化因子值",
+    "get_quant_portfolios_signals": "量化组合信号",
+    "get_risk_model": "风险模型",
+    "get_stock_board": "板块行情",
+    "get_stock_consensus": "一致预期与盈利预测",
+    "get_stock_financials": "财务报表",
+    "get_stock_flow_margin": "资金流向与两融",
+    "get_stock_holders_events": "股东与重要事件",
+    "get_stock_kline": "个股 K 线",
+    "get_stock_profile": "公司概况",
+    "get_stock_quote": "个股行情",
+    "get_stock_risk_metrics": "个股风险指标",
+    "get_trading_calendar": "交易日历",
+    "query_database_table": "数据库表查询",
+    "query_external_dataset": "外部数据集查询",
+    "read_research_report": "研报正文",
+    "search_announcements": "公司公告",
+    "search_assets": "标的检索",
+    "search_quant_factors": "量化因子检索",
+    "search_quant_papers": "量化论文检索",
+    "search_research_reports": "研报检索",
+    "search_wechat_articles": "公众号文章检索",
+    "rwb_pit_allocate": "PIT 宏观与风格配置",
+    "rwb_pit_diagnose_stock": "PIT 个股诊断",
+    "rwb_pit_dynamic_frameworks": "PIT 常胜框架库",
+    "rwb_pit_industry_cycles": "PIT 行业与商品周期",
+    "rwb_pit_pattern_probabilities": "PIT 形态与筹码概率",
+    "rwb_pit_quant_factors": "PIT 量化因子货架",
+    "rwb_pit_query_stock_waves": "PIT 个股波段归因",
+    "rwb_pit_wisdom_audit": "PIT 研报与名家核验",
+    "search_knowledge": "知识库检索",
+    "read_knowledge_doc": "知识库文档",
+    "search_report_library": "研报库检索",
+    "read_report_artifact": "研报库读取",
+    "get_consensus_estimates": "一致预期与盈利预测",
+    "web_search": "联网搜索",
+}
+
+_SOURCE_PROVIDER_LABELS: dict[str, str] = {
+    "eastmoney_market": "东方财富",
+    "eastmoney": "东方财富",
+    "global_indices": "全球指数",
+    "sina": "新浪财经",
+    "tencent": "腾讯财经",
+    "tinysoft": "天软",
+    "zhiqiu_wechat": "知丘公众号",
+    "gsdatabase": "国盛量化库",
+    "baostock": "BaoStock",
+    "akshare": "AKShare",
+    "tushare": "Tushare",
+    "wind": "Wind",
+    "lixinger": "理杏仁",
+    "ths": "同花顺",
+    "cls": "财联社",
+    "wallstreetcn": "华尔街见闻",
+    "jin10": "金十数据",
+    "cninfo": "巨潮资讯",
+    "cnstock": "中证网",
+    "csindex": "中证指数",
+    "danjuan": "蛋卷基金",
+    "etfrun": "ETF.run",
+    "funddb": "韭圈儿",
+    "cicc": "中金点睛",
+    "aihot": "AI HOT",
+    "daole": "道乐数据",
+    "realfund": "RealFund",
+    "tikhub": "TikHub",
+    "golddata": "Golddata",
+    "golddata-intel": "Golddata 情报",
+    "fred": "美联储 FRED",
+    "fed": "美联储",
+    "nyfed": "纽约联储",
+    "atlantafed": "亚特兰大联储",
+    "treasury": "美国财政部",
+    "bls": "美国劳工统计局",
+    "worldbank": "世界银行",
+    "wgc": "世界黄金协会",
+    "lbma": "LBMA",
+    "cftc": "CFTC",
+    "cboe": "Cboe",
+    "spdr": "SPDR",
+    "moex": "MOEX",
+    "yahoo": "Yahoo Finance",
+    "nasdaq": "Nasdaq",
+    "morningstar": "Morningstar",
+    "tradingview": "TradingView",
+    "forexfactory": "Forex Factory",
+    "google-news": "Google News",
+    "official-schedule": "官方日程",
+    "rwb-pit": "RWB PIT 库",
+    "rwb_pit": "RWB PIT 库",
+    "alphadesk": "AlphaDesk",
+}
+
+_SOURCE_PARAM_LABELS: dict[str, str] = {
+    "core-v1": "A 股核心宽基",
+    "global-v1": "全球主要指数",
+    "global-extended-v1": "全球扩展指数",
+    "macro-tape-v1": "宏观资产看板",
+    "terminal-v2": "终端核心指数",
+    "overview": "总览",
+    "summary": "摘要",
+    "signals": "信号明细",
+    "holdings": "持仓",
+    "performance": "业绩表现",
+    "valuation": "估值",
+    "daily": "日频",
+    "weekly": "周频",
+    "quarter": "季报",
+    "annual": "年报",
+    "financial_highlights": "财务摘要",
+    "indicators": "财务指标",
+    "income": "利润表",
+    "balance": "资产负债表",
+    "cashflow": "现金流量表",
+    "disclosure_body": "公告正文",
+    "sina_market_page": "A 股全市场",
+    "sina_source": "实时快照",
+    "tencent_overseas": "港美股行情",
+    "snapshot": "实时快照",
+    "industry": "行业板块",
+    "concept": "概念板块",
+    "region": "地域板块",
+    "northbound": "北向资金",
+    "main_force": "主力资金",
+    "china_calendar": "中国财经日历",
+    "trading_economics": "全球宏观日历",
+    "official_schedule": "官方日程",
+    "forexfactory": "外汇财经日历",
+}
+
+_MACHINE_DUMP_RE = re.compile(
+    r"(?:返回\s*\d+\s*条\s*DataHub\s*记录(?:\s*[·•]\s*字段[:：].*)?"
+    r"|样例\s*\d+\s*条(?:\s*[·•]\s*字段[:：].*)?"
+    r"|字段[:：]\s*[A-Za-z0-9_,\s./-]+"
+    r"|\bcolumns\s*[:=]\s*\[[^\]]*\])",
+    re.IGNORECASE,
+)
+_BIB_HEADING_KEYWORDS = (
+    "参考文献与数据来源",
+    "参考文献",
+    "数据来源与参考",
+    "参考来源",
+    "参考资料",
+    "数据来源",
+    "references",
+    "bibliography",
+    "data sources",
+    "sources",
+)
+
 
 @dataclass(slots=True)
 class ExportChart:
@@ -129,6 +325,8 @@ class ExportChart:
     raw_bytes: bytes
     raster_bytes: bytes | None
     media_type: str
+    footnote: str = ""
+    source_note: str = ""
 
 
 @dataclass(slots=True)
@@ -161,6 +359,7 @@ class ExportContext:
     charts_by_rel: dict[str, ExportChart] = field(default_factory=dict)
     csv_files: list[ExportCsvFile] = field(default_factory=list)
     quality_summary: dict[str, Any] = field(default_factory=dict)
+    citation_map: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -501,6 +700,16 @@ def _load_chart_spec_file(
     parent_rel = PurePosixPath(canonical_rel).parent.as_posix()
     sibling_png_rel = f"{parent_rel}/{stem}.png" if parent_rel not in {"", "."} else f"{stem}.png"
 
+    parsed_spec: dict[str, Any] | None = None
+    try:
+        parsed_spec = parse_chart_spec(target.read_bytes())
+    except (ChartSpecError, OSError, ValueError) as exc:
+        log.warning(
+            "fingpt_export_chart_spec_render_failed",
+            session_id=ws.session_id,
+            error_type=type(exc).__name__,
+        )
+
     # Prefer existing static PNG sibling if already generated by harness.
     existing_png = _load_chart_file(
         ws,
@@ -509,16 +718,23 @@ def _load_chart_spec_file(
         strict_security=False,
     )
     if existing_png is not None:
+        if parsed_spec is not None:
+            if not existing_png.footnote:
+                existing_png.footnote = str(parsed_spec.get("footnote") or "").strip()
+            if not existing_png.source_note:
+                existing_png.source_note = str(parsed_spec.get("source_note") or "").strip()
         return existing_png
 
+    if parsed_spec is None:
+        return None
+
     try:
-        raw_json = target.read_bytes()
-        spec = parse_chart_spec(raw_json)
-        png_bytes = render_chart_png(
-            spec,
+        rendered = render_chart_spec(
+            parsed_spec,
             width=CHART_DEFAULT_WIDTH,
             height=CHART_DEFAULT_HEIGHT,
-            view_id=spec.get("default_view"),
+            dpi=CHART_DEFAULT_DPI,
+            view_id=parsed_spec.get("default_view"),
         )
     except (ChartSpecError, OSError, ValueError) as exc:
         log.warning(
@@ -529,20 +745,20 @@ def _load_chart_spec_file(
         return None
 
     clean_caption = (
-        (caption or "").strip()
-        or str(spec.get("title") or "").strip()
-        or stem.replace("_", " ").replace("-", " ")
+        (caption or "").strip() or rendered.title or stem.replace("_", " ").replace("-", " ")
     )
     return ExportChart(
         rel_path=canonical_rel,
         filename=f"{stem}.png",
         caption=clean_caption,
         ext=".png",
-        width=CHART_DEFAULT_WIDTH,
-        height=CHART_DEFAULT_HEIGHT,
-        raw_bytes=png_bytes,
-        raster_bytes=png_bytes,
+        width=rendered.width,
+        height=rendered.height,
+        raw_bytes=rendered.png_bytes,
+        raster_bytes=rendered.png_bytes,
         media_type="image/png",
+        footnote=rendered.footnote,
+        source_note=rendered.source_note,
     )
 
 
@@ -724,9 +940,8 @@ def build_export_context(
     detail = orchestrator.detail(sid)
     ws = orchestrator._workspace(sid)
     session_title = str(detail.get("title") or "FinGPT 研究报告").strip()
-    sources = deduplicate_sources(
-        [dict(s) for s in detail.get("sources", []) if isinstance(s, dict)]
-    )
+    raw_sources = [dict(s) for s in detail.get("sources", []) if isinstance(s, dict)]
+    sources, citation_map = _prepare_bibliography_sources(raw_sources)
     messages = [m for m in detail.get("messages", []) if isinstance(m, dict)]
     turns = [t for t in detail.get("turns", []) if isinstance(t, dict)]
     turns_by_id = {str(t.get("turn_id")): t for t in turns if t.get("turn_id")}
@@ -839,6 +1054,7 @@ def build_export_context(
         charts_by_rel=charts_by_rel,
         csv_files=csv_files,
         quality_summary=dict(detail.get("quality_summary") or {}),
+        citation_map=citation_map,
     )
 
 
@@ -1036,18 +1252,93 @@ def _parse_markdown_blocks(
                 or _UL_RE.match(cur)
                 or _OL_RE.match(cur)
                 or _MD_IMAGE_LINE_RE.match(cur)
+                or _MD_CHART_LINK_LINE_RE.match(cur)
                 or ("|" in cur_s and i + 1 < n and _TABLE_SEP_RE.match(lines[i + 1].strip()))
             ):
                 break
             para_lines.append(cur_s)
             i += 1
         if para_lines:
-            blocks.append({"type": "paragraph", "text": " ".join(para_lines)})
+            para_text = " ".join(para_lines)
+            if _MD_EMBED_ANY_RE.search(para_text):
+                pos = 0
+                for emb_match in _MD_EMBED_ANY_RE.finditer(para_text):
+                    before = para_text[pos : emb_match.start()].strip()
+                    if before:
+                        blocks.append({"type": "paragraph", "text": before})
+                    alt_text = (emb_match.group(1) or emb_match.group(3) or "").strip()
+                    raw_src = (emb_match.group(2) or emb_match.group(4) or "").strip()
+                    norm = _normalize_chart_ref(raw_src, session_id)
+                    chart = charts_by_rel.get(norm) if norm else None
+                    blocks.append(
+                        {
+                            "type": "image",
+                            "alt": alt_text,
+                            "raw_src": raw_src,
+                            "chart": chart,
+                        }
+                    )
+                    pos = emb_match.end()
+                after = para_text[pos:].strip()
+                if after:
+                    blocks.append({"type": "paragraph", "text": after})
+            else:
+                blocks.append({"type": "paragraph", "text": para_text})
 
     return blocks
 
 
-def _tokenize_inline(text: str) -> list[tuple[str, str]]:
+def _format_citation_cluster(
+    raw_cluster: str,
+    citation_map: dict[str, int] | None = None,
+) -> str:
+    """Normalize `[S1]`, `[S2][S3]`, `[1](#fg-source-1)` clusters into clean `1,2` superscript text."""
+    nums: list[int] = []
+    seen: set[int] = set()
+    cmap = citation_map or {}
+
+    def _add_ref(token: str) -> None:
+        clean = token.strip()
+        if not clean:
+            return
+        mapped = cmap.get(clean) or cmap.get(clean.upper())
+        if mapped is None:
+            digits = clean[1:] if clean[:1] in {"S", "s"} else clean
+            mapped = cmap.get(f"S{digits}") or cmap.get(digits)
+            if mapped is None:
+                try:
+                    mapped = int(digits)
+                except ValueError:
+                    return
+        if mapped > 0 and mapped not in seen:
+            seen.add(mapped)
+            nums.append(mapped)
+
+    pos = 0
+    while pos < len(raw_cluster):
+        m_fg = _CITATION_FG_SOURCE_RE.match(raw_cluster, pos)
+        if m_fg:
+            _add_ref(m_fg.group(1))
+            pos = m_fg.end()
+            continue
+        m_br = _CITATION_BRACKET_RE.match(raw_cluster, pos)
+        if m_br:
+            for part in re.split(r"\s*[,，;；]\s*", m_br.group(1)):
+                _add_ref(part)
+            pos = m_br.end()
+            continue
+        pos += 1
+
+    if not nums:
+        return raw_cluster
+    return ",".join(str(n) for n in nums)
+
+
+def _tokenize_inline(
+    text: str,
+    *,
+    citation_map: dict[str, int] | None = None,
+) -> list[tuple[str, str]]:
     """Split inline Markdown text into (kind, value) tokens: text/bold/italic/code/citation/link."""
     tokens: list[tuple[str, str]] = []
     pos = 0
@@ -1059,8 +1350,18 @@ def _tokenize_inline(text: str) -> list[tuple[str, str]]:
             tokens.append(("bold", raw[2:-2]))
         elif raw.startswith("`") and raw.endswith("`"):
             tokens.append(("code", raw[1:-1]))
-        elif raw.startswith("[") and raw.endswith("]") and "(" not in raw:
-            tokens.append(("citation", raw))
+        elif raw.startswith("![") and "](" in raw and raw.endswith(")"):
+            alt = raw[2 : raw.index("](")].strip()
+            src = raw[raw.index("](") + 2 : -1].strip()
+            fallback_name = alt or _chart_spec_stem(PurePosixPath(src).name)
+            label = (
+                f"[图表：{fallback_name}]"
+                if is_chart_spec_path(src)
+                else f"[图片：{fallback_name}]"
+            )
+            tokens.append(("italic", label))
+        elif _CITATION_CLUSTER_RE.match(raw):
+            tokens.append(("citation", _format_citation_cluster(raw, citation_map)))
         elif raw.startswith("[") and "](" in raw and raw.endswith(")"):
             label = raw[1 : raw.index("](")]
             tokens.append(("link", label))
@@ -1075,31 +1376,292 @@ def _tokenize_inline(text: str) -> list[tuple[str, str]]:
 
 
 # ---------------------------------------------------------------------------
+# Source Humanization, Deduplication & Bibliography Helpers
+# ---------------------------------------------------------------------------
+
+
+def _humanize_source_param(raw_arg: str) -> str:
+    parts: list[str] = []
+    for part in re.split(r"\s*[·•]\s*", raw_arg):
+        clean = part.strip()
+        if not clean:
+            continue
+        mapped = _SOURCE_PARAM_LABELS.get(clean) or _SOURCE_PARAM_LABELS.get(clean.lower()) or clean
+        parts.append(mapped)
+    return " · ".join(parts)
+
+
+def _strip_machine_dump(text: str) -> str:
+    cleaned = _MACHINE_DUMP_RE.sub("", str(text or "")).strip()
+    cleaned = re.sub(r"[\s·•\-—:：]+$", "", cleaned)
+    cleaned = re.sub(r"^[\s·•\-—:：]+", "", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def humanize_source_title(raw_title: str, *, source_kind: str = "document") -> str:
+    """Humanize machine tool/DataHub source titles and strip raw field dumps."""
+    stripped = _strip_machine_dump(raw_title)
+    if source_kind == "datahub":
+        stripped = re.sub(r"^DataHub\s*[·•:\-]\s*", "", stripped, flags=re.IGNORECASE)
+        stripped = re.sub(r"^rwb_datahub/", "", stripped, flags=re.IGNORECASE).strip()
+        m = re.match(r"^([a-z][a-z0-9_]*)(?:\s*[（(]([^）)]+)[）)])?$", stripped, re.IGNORECASE)
+        if m:
+            key = m.group(1).lower()
+            mapped = _SOURCE_TOOL_LABELS.get(key)
+            if mapped:
+                arg = _humanize_source_param((m.group(2) or "").strip())
+                return f"{mapped} · {arg}" if arg else mapped
+    if stripped:
+        return stripped
+    return "DataHub 数据快照" if source_kind == "datahub" else "参考来源"
+
+
+def humanize_source_provider(src: dict[str, Any]) -> str:
+    """Convert internal provider codes (e.g. `eastmoney_market`, `ext_alphadesk`) into clean labels."""
+    raw = str(src.get("institution") or src.get("provider") or "").strip()
+    low = raw.lower()
+    without_ext = re.sub(r"^ext[_-]", "", low)
+    without_dh = re.sub(r"^datahub\.", "", without_ext)
+    mapped = (
+        _SOURCE_PROVIDER_LABELS.get(raw)
+        or _SOURCE_PROVIDER_LABELS.get(low)
+        or _SOURCE_PROVIDER_LABELS.get(without_ext)
+        or _SOURCE_PROVIDER_LABELS.get(without_dh)
+        or raw
+    )
+    if src.get("local_lake_hit"):
+        if not mapped or mapped.lower() == "datahub" or "本地" in mapped or "PIT" in mapped:
+            return mapped if ("本地" in mapped or "PIT" in mapped) else "本地研究湖"
+        return f"本地研究湖 · {mapped}"
+    return mapped
+
+
+def _format_source_date_short(raw: Any) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    m = re.match(r"^(\d{4}-\d{2}-\d{2})[T\s]", text)
+    return m.group(1) if m else text[:32]
+
+
+def _prepare_bibliography_sources(
+    sources: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Deduplicate sources and build a 1:1 raw-ID -> sequential bibliography index `[1]..[N]` map."""
+    deduped_initial = deduplicate_sources(sources)
+
+    # Track web-source aliases merged by `deduplicate_sources` so inline citations keep resolving.
+    url_to_primary_id: dict[str, str] = {}
+    for item in deduped_initial:
+        pid = str(item.get("id") or "").strip()
+        if item.get("source_kind") == "web":
+            nu = normalize_web_url(item.get("url"))
+            if nu and pid:
+                url_to_primary_id[nu] = pid
+            for alias in item.get("alias_urls") or []:
+                au = normalize_web_url(alias) if "://" in str(alias) else str(alias).strip()
+                if au and pid:
+                    url_to_primary_id[au] = pid
+
+    final_sources: list[dict[str, Any]] = []
+    seen_keys: dict[tuple[str, ...], int] = {}
+    id_to_num: dict[str, int] = {}
+
+    def _register_id(raw_id: Any, num: int) -> None:
+        sid = str(raw_id or "").strip()
+        if not sid:
+            return
+        id_to_num.setdefault(sid, num)
+        id_to_num.setdefault(sid.upper(), num)
+        if re.match(r"^S\d+$", sid, re.IGNORECASE):
+            id_to_num.setdefault(sid[1:], num)
+        elif sid.isdigit():
+            id_to_num.setdefault(f"S{sid}", num)
+
+    for src in deduped_initial:
+        kind = str(src.get("source_kind") or "document").strip().lower()
+        title_h = humanize_source_title(
+            str(src.get("title") or src.get("label") or src.get("dataset_id") or ""),
+            source_kind=kind,
+        )
+        provider_h = humanize_source_provider(src)
+        date_s = _format_source_date_short(
+            src.get("source_date") or src.get("as_of") or src.get("accessed_at")
+        )
+        norm_url = normalize_web_url(src.get("url")) if kind == "web" else ""
+        dataset_id = str(src.get("dataset_id") or "").strip()
+
+        if kind == "web" and norm_url:
+            dedup_key: tuple[str, ...] = ("web_url", norm_url)
+        elif kind == "datahub" and dataset_id:
+            dedup_key = ("datahub_ds", dataset_id)
+        else:
+            dedup_key = (kind, title_h.lower(), provider_h.lower(), date_s)
+
+        existing_num = seen_keys.get(dedup_key)
+        if existing_num is not None:
+            _register_id(src.get("id"), existing_num)
+            if src.get("citation_index"):
+                _register_id(f"S{src['citation_index']}", existing_num)
+            continue
+
+        num = len(final_sources) + 1
+        seen_keys[dedup_key] = num
+        final_sources.append(src)
+        _register_id(src.get("id"), num)
+        if src.get("citation_index"):
+            _register_id(f"S{src['citation_index']}", num)
+
+    # Map any merged raw source IDs from the pre-deduplication ledger to their winning display index.
+    for raw in sources:
+        if not isinstance(raw, dict):
+            continue
+        rid = str(raw.get("id") or "").strip()
+        if not rid or rid in id_to_num:
+            continue
+        if raw.get("source_kind") == "web":
+            nu = normalize_web_url(raw.get("url"))
+            target_pid = url_to_primary_id.get(nu) if nu else None
+            if target_pid and target_pid in id_to_num:
+                _register_id(rid, id_to_num[target_pid])
+
+    return final_sources, id_to_num
+
+
+def _resolve_export_sources(ctx: ExportContext) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Ensure deduplicated bibliography sources & citation_map exist even for synthetic ExportContext."""
+    if not ctx.sources:
+        return [], dict(ctx.citation_map)
+    bib_sources, computed_map = _prepare_bibliography_sources(ctx.sources)
+    merged_map = dict(computed_map)
+    for k, v in ctx.citation_map.items():
+        merged_map.setdefault(k, v)
+    return bib_sources, merged_map
+
+
+def _structured_source_entry(idx: int, src: dict[str, Any]) -> dict[str, str]:
+    kind = str(src.get("source_kind") or "document").strip().lower()
+    kind_label = _SOURCE_KIND_LABELS.get(kind, kind)
+    raw_title = str(src.get("title") or src.get("label") or src.get("dataset_id") or "")
+    title = humanize_source_title(raw_title, source_kind=kind)
+    provider = humanize_source_provider(src)
+    date_label = _format_source_date_short(
+        src.get("source_date") or src.get("as_of") or src.get("accessed_at")
+    )
+    url = str(src.get("url") or "").strip()
+
+    meta_parts: list[str] = []
+    if kind == "datahub":
+        if provider and provider.lower() != "datahub":
+            meta_parts.append(f"DataHub · {provider}")
+        else:
+            meta_parts.append("DataHub 权威数据")
+    else:
+        meta_parts.append(kind_label)
+        if provider and provider.lower() not in {"web", "workspace", kind_label.lower()}:
+            meta_parts.append(provider)
+    if date_label:
+        meta_parts.append(date_label)
+
+    return {
+        "num": str(idx),
+        "title": title,
+        "meta": " · ".join(p for p in meta_parts if p),
+        "url": url,
+    }
+
+
+def _format_source_entry(idx: int, src: dict[str, Any]) -> str:
+    entry = _structured_source_entry(idx, src)
+    extras = [p for p in (entry["meta"], entry["url"]) if p]
+    if extras:
+        return f"[{entry['num']}] {entry['title']}（{' · '.join(extras)}）"
+    return f"[{entry['num']}] {entry['title']}"
+
+
+def _markdown_has_equivalent_bibliography(
+    markdown: str,
+    sources: list[dict[str, Any]],
+) -> bool:
+    """Return True if the markdown already ends with an equivalent bibliography section."""
+    if not markdown or not sources:
+        return False
+
+    lines = markdown.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    in_fence = False
+    last_heading_idx = -1
+    last_heading_text = ""
+
+    for idx, line in enumerate(lines):
+        s = line.strip()
+        if s.startswith(("```", "~~~")):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        m = _HEADING_RE.match(s)
+        if m:
+            last_heading_idx = idx
+            last_heading_text = m.group(2).strip()
+
+    if last_heading_idx < 0:
+        return False
+
+    norm_heading = re.sub(
+        r"^(?:[一二三四五六七八九十百]+[、.．\s]+|\d+[.、)\s]+|第[一二三四五六七八九十\d]+[章部分节]\s*)",
+        "",
+        last_heading_text,
+    ).strip()
+    norm_heading_low = norm_heading.lower()
+    is_bib_heading = any(
+        norm_heading_low == kw or norm_heading_low.startswith(kw) for kw in _BIB_HEADING_KEYWORDS
+    )
+    if not is_bib_heading:
+        return False
+
+    tail_lines = [ln.strip() for ln in lines[last_heading_idx + 1 :] if ln.strip()]
+    if not tail_lines:
+        return False
+
+    tail_blob = "\n".join(tail_lines)
+    if norm_heading == "参考文献与数据来源":
+        return True
+
+    # For generic headings like `参考文献` / `References`, check whether entries overlap with sources.
+    entry_lines = [
+        ln
+        for ln in tail_lines
+        if re.match(r"^(?:[-*+]\s+|\d+\.\s+)?\[(?:S?\d+)\]", ln)
+        or re.match(r"^(?:[-*+]\s+|\d+\.\s+)", ln)
+    ]
+    if not entry_lines:
+        return False
+
+    matched = 0
+    for idx, src in enumerate(sources, start=1):
+        entry = _structured_source_entry(idx, src)
+        url = entry["url"]
+        title = entry["title"]
+        raw_title = str(src.get("title") or "").strip()
+        if (
+            (url and url in tail_blob)
+            or (len(title) >= 4 and title in tail_blob)
+            or (len(raw_title) >= 4 and raw_title in tail_blob)
+        ):
+            matched += 1
+
+    required = 1 if len(sources) <= 2 else max(2, math.ceil(len(sources) * 0.5))
+    return matched >= required
+
+
+# ---------------------------------------------------------------------------
 # 1. Markdown Exporter (.md)
 # ---------------------------------------------------------------------------
 
 
-def _format_source_entry(idx: int, src: dict[str, Any]) -> str:
-    sid_tag = str(src.get("id") or f"S{idx}")
-    kind = str(src.get("source_kind") or "document")
-    kind_label = _SOURCE_KIND_LABELS.get(kind, kind)
-    title = str(src.get("title") or src.get("label") or src.get("dataset_id") or "来源")
-    extras: list[str] = [kind_label]
-    if src.get("provider"):
-        extras.append(f"数据源: {src['provider']}")
-    if src.get("dataset_id"):
-        extras.append(f"Dataset: {src['dataset_id']}")
-    if src.get("as_of"):
-        extras.append(f"As-of: {src['as_of']}")
-    if src.get("url"):
-        extras.append(str(src["url"]))
-    if src.get("accessed_at"):
-        extras.append(f"访问时间: {src['accessed_at']}")
-    return f"[{sid_tag}] {title}（{' · '.join(extras)}）"
-
-
 def render_report_markdown(ctx: ExportContext) -> bytes:
     """Render standalone Markdown report or personal notes with metadata and bibliography."""
+    bib_sources, _citation_map = _resolve_export_sources(ctx)
     lines: list[str] = []
     if not ctx.markdown.lstrip().startswith("# "):
         lines.append(f"# {ctx.title}")
@@ -1119,13 +1681,17 @@ def render_report_markdown(ctx: ExportContext) -> bytes:
         lines.append(f"> 研究问题：{format_cover_question(ctx.research_question)}")
     lines.append("")
     lines.append(ctx.markdown.strip())
-    if ctx.sources and ctx.scope == "report":
+    if (
+        bib_sources
+        and ctx.scope == "report"
+        and not _markdown_has_equivalent_bibliography(ctx.markdown, bib_sources)
+    ):
         lines.append("")
         lines.append("---")
         lines.append("")
         lines.append("## 参考文献与数据来源")
         lines.append("")
-        for idx, src in enumerate(ctx.sources, start=1):
+        for idx, src in enumerate(bib_sources, start=1):
             lines.append(f"- {_format_source_entry(idx, src)}")
     lines.append("")
     return "\n".join(lines).encode("utf-8")
@@ -1239,8 +1805,9 @@ def _docx_add_inline_runs(
     size_pt: float = 10.5,
     base_color: str = "1E293B",
     base_bold: bool = False,
+    citation_map: dict[str, int] | None = None,
 ) -> None:
-    for kind, value in _tokenize_inline(text):
+    for kind, value in _tokenize_inline(text, citation_map=citation_map):
         run = paragraph.add_run(value)
         if kind == "bold":
             _docx_set_font(run, size_pt=size_pt, bold=True, color_hex="0F172A")
@@ -1258,7 +1825,14 @@ def _docx_add_inline_runs(
             _docx_set_font(run, size_pt=size_pt, bold=base_bold, color_hex=base_color)
 
 
-def _docx_add_callout(doc: Any, *, kind: str, title: str, lines: list[str]) -> None:
+def _docx_add_callout(
+    doc: Any,
+    *,
+    kind: str,
+    title: str,
+    lines: list[str],
+    citation_map: dict[str, int] | None = None,
+) -> None:
     from docx.shared import Cm, Pt  # type: ignore[import-untyped]
 
     palette = {
@@ -1294,7 +1868,7 @@ def _docx_add_callout(doc: Any, *, kind: str, title: str, lines: list[str]) -> N
         p.paragraph_format.space_before = Pt(1)
         p.paragraph_format.space_after = Pt(2 if idx < len(lines) - 1 else 0)
         p.paragraph_format.line_spacing = 1.25
-        _docx_add_inline_runs(p, ln, size_pt=10.0, base_color="1E293B")
+        _docx_add_inline_runs(p, ln, size_pt=10.0, base_color="1E293B", citation_map=citation_map)
 
     spacer = doc.add_paragraph()
     spacer.paragraph_format.space_before = Pt(0)
@@ -1306,6 +1880,8 @@ def _docx_add_three_line_table(
     headers: list[str],
     rows: list[list[str]],
     alignments: list[str],
+    *,
+    citation_map: dict[str, int] | None = None,
 ) -> None:
     from docx.enum.text import WD_ALIGN_PARAGRAPH  # type: ignore[import-untyped]
     from docx.oxml import OxmlElement  # type: ignore[import-untyped]
@@ -1344,7 +1920,14 @@ def _docx_add_three_line_table(
         )
         p.paragraph_format.space_before = Pt(0)
         p.paragraph_format.space_after = Pt(0)
-        _docx_add_inline_runs(p, h_text, size_pt=9.5, base_color="0F2942", base_bold=True)
+        _docx_add_inline_runs(
+            p,
+            h_text,
+            size_pt=9.5,
+            base_color="0F2942",
+            base_bold=True,
+            citation_map=citation_map,
+        )
 
     # Body rows with zebra tint & closing rule
     for r_idx, row_vals in enumerate(rows):
@@ -1373,11 +1956,22 @@ def _docx_add_three_line_table(
             p.paragraph_format.space_before = Pt(0)
             p.paragraph_format.space_after = Pt(0)
             val = row_vals[c_idx] if c_idx < len(row_vals) else ""
-            _docx_add_inline_runs(p, val, size_pt=9.0, base_color="1E293B")
+            _docx_add_inline_runs(
+                p, val, size_pt=9.0, base_color="1E293B", citation_map=citation_map
+            )
 
     spacer = doc.add_paragraph()
     spacer.paragraph_format.space_before = Pt(0)
     spacer.paragraph_format.space_after = Pt(6)
+
+
+def _fallback_image_notice(blk: dict[str, Any]) -> str:
+    alt = str(blk.get("alt") or "").strip()
+    raw_src = str(blk.get("raw_src") or "").strip()
+    label = alt or _chart_spec_stem(PurePosixPath(raw_src).name) if raw_src else alt
+    if is_chart_spec_path(raw_src):
+        return f"[图表暂不可用：{label or '未命名图表'}]"
+    return f"[图片：{label or '未命名图片'}]"
 
 
 def _docx_add_chart(doc: Any, chart: ExportChart, fig_num: int) -> bool:
@@ -1405,12 +1999,23 @@ def _docx_add_chart(doc: Any, chart: ExportChart, fig_num: int) -> bool:
     img_p.paragraph_format.keep_with_next = True
     img_p.add_run().add_picture(io.BytesIO(chart.raster_bytes), width=Mm(target_w_mm))
 
+    foot_note = (chart.footnote or chart.source_note or "").strip()
     cap_p = doc.add_paragraph()
     cap_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     cap_p.paragraph_format.space_before = Pt(0)
-    cap_p.paragraph_format.space_after = Pt(8)
+    cap_p.paragraph_format.space_after = Pt(2 if foot_note else 8)
+    if foot_note:
+        cap_p.paragraph_format.keep_with_next = True
     r_cap = cap_p.add_run(f"图 {fig_num}：{chart.caption}")
-    _docx_set_font(r_cap, size_pt=9.0, color_hex="475569")
+    _docx_set_font(r_cap, size_pt=9.0, bold=True, color_hex="334155")
+
+    if foot_note:
+        fn_p = doc.add_paragraph()
+        fn_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        fn_p.paragraph_format.space_before = Pt(0)
+        fn_p.paragraph_format.space_after = Pt(8)
+        r_fn = fn_p.add_run(foot_note)
+        _docx_set_font(r_fn, size_pt=8.0, color_hex="64748B")
     return True
 
 
@@ -1551,6 +2156,7 @@ def render_report_docx(ctx: ExportContext) -> tuple[bytes, int]:
         sp.paragraph_format.space_after = Pt(8)
 
     # Parse & render Markdown blocks
+    bib_sources, citation_map = _resolve_export_sources(ctx)
     blocks = _parse_markdown_blocks(
         ctx.markdown,
         session_id=ctx.session_id,
@@ -1576,6 +2182,7 @@ def render_report_docx(ctx: ExportContext) -> tuple[bytes, int]:
                 size_pt=heading_sizes.get(lvl, 10.5),
                 base_color=heading_colors.get(lvl, "0F2942"),
                 base_bold=True,
+                citation_map=citation_map,
             )
             if lvl == 1:
                 pb = OxmlElement("w:pBdr")
@@ -1587,9 +2194,21 @@ def render_report_docx(ctx: ExportContext) -> tuple[bytes, int]:
                 pb.append(line_el)
                 p._p.get_or_add_pPr().append(pb)
         elif btype == "callout":
-            _docx_add_callout(doc, kind=blk["kind"], title=blk["title"], lines=blk["lines"])
+            _docx_add_callout(
+                doc,
+                kind=blk["kind"],
+                title=blk["title"],
+                lines=blk["lines"],
+                citation_map=citation_map,
+            )
         elif btype == "table":
-            _docx_add_three_line_table(doc, blk["headers"], blk["rows"], blk["alignments"])
+            _docx_add_three_line_table(
+                doc,
+                blk["headers"],
+                blk["rows"],
+                blk["alignments"],
+                citation_map=citation_map,
+            )
         elif btype == "ul":
             for item in blk["items"]:
                 p = doc.add_paragraph()
@@ -1598,7 +2217,7 @@ def render_report_docx(ctx: ExportContext) -> tuple[bytes, int]:
                 p.paragraph_format.space_after = Pt(3)
                 p.paragraph_format.line_spacing = 1.25
                 _docx_set_font(p.add_run("•  "), size_pt=10.0, bold=True, color_hex="1D4ED8")
-                _docx_add_inline_runs(p, item, size_pt=10.0)
+                _docx_add_inline_runs(p, item, size_pt=10.0, citation_map=citation_map)
         elif btype == "ol":
             for idx, item in enumerate(blk["items"], start=1):
                 p = doc.add_paragraph()
@@ -1607,7 +2226,7 @@ def render_report_docx(ctx: ExportContext) -> tuple[bytes, int]:
                 p.paragraph_format.space_after = Pt(3)
                 p.paragraph_format.line_spacing = 1.25
                 _docx_set_font(p.add_run(f"{idx}.  "), size_pt=10.0, bold=True, color_hex="0F2942")
-                _docx_add_inline_runs(p, item, size_pt=10.0)
+                _docx_add_inline_runs(p, item, size_pt=10.0, citation_map=citation_map)
         elif btype == "code":
             tbl = doc.add_table(rows=1, cols=1)
             cell = tbl.cell(0, 0)
@@ -1634,10 +2253,14 @@ def render_report_docx(ctx: ExportContext) -> tuple[bytes, int]:
                 if _docx_add_chart(doc, chart, fig_num):
                     embedded_count += 1
                 embedded_rels.add(chart.rel_path)
-            elif blk.get("alt"):
+            else:
                 p = doc.add_paragraph()
+                p.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 _docx_set_font(
-                    p.add_run(f"[图片：{blk['alt']}]"), size_pt=9.0, italic=True, color_hex="64748B"
+                    p.add_run(_fallback_image_notice(blk)),
+                    size_pt=9.0,
+                    italic=True,
+                    color_hex="64748B",
                 )
         elif btype == "hr":
             p = doc.add_paragraph()
@@ -1656,7 +2279,7 @@ def render_report_docx(ctx: ExportContext) -> tuple[bytes, int]:
             p.paragraph_format.space_before = Pt(2)
             p.paragraph_format.space_after = Pt(6)
             p.paragraph_format.line_spacing = 1.32
-            _docx_add_inline_runs(p, blk["text"], size_pt=10.5)
+            _docx_add_inline_runs(p, blk["text"], size_pt=10.5, citation_map=citation_map)
 
     # Append remaining workspace charts not embedded inline
     remaining_charts = [c for c in ctx.charts if c.rel_path not in embedded_rels]
@@ -1673,8 +2296,12 @@ def render_report_docx(ctx: ExportContext) -> tuple[bytes, int]:
             if _docx_add_chart(doc, chart, fig_num):
                 embedded_count += 1
 
-    # Numbered Bibliography
-    if ctx.sources and is_report:
+    # Deduplicated, humanized numbered Bibliography (skipped if markdown already ends with one)
+    if (
+        bib_sources
+        and is_report
+        and not _markdown_has_equivalent_bibliography(ctx.markdown, bib_sources)
+    ):
         b_h = doc.add_paragraph()
         b_h.paragraph_format.space_before = Pt(14)
         b_h.paragraph_format.space_after = Pt(6)
@@ -1682,14 +2309,21 @@ def render_report_docx(ctx: ExportContext) -> tuple[bytes, int]:
         _docx_set_font(
             b_h.add_run("参考文献与数据来源"), size_pt=13.5, bold=True, color_hex="0F2942"
         )
-        for idx, src in enumerate(ctx.sources, start=1):
+        for idx, src in enumerate(bib_sources, start=1):
+            entry = _structured_source_entry(idx, src)
             p = doc.add_paragraph()
             p.paragraph_format.left_indent = Mm(4)
             p.paragraph_format.space_before = Pt(1)
             p.paragraph_format.space_after = Pt(3)
+            p.paragraph_format.line_spacing = 1.22
             _docx_set_font(
-                p.add_run(_format_source_entry(idx, src)), size_pt=9.0, color_hex="334155"
+                p.add_run(f"[{entry['num']}] "), size_pt=9.0, bold=True, color_hex="0F2942"
             )
+            _docx_set_font(p.add_run(entry["title"]), size_pt=9.0, color_hex="1E293B")
+            if entry["meta"]:
+                _docx_set_font(p.add_run(f" — {entry['meta']}"), size_pt=8.5, color_hex="64748B")
+            if entry["url"]:
+                _docx_set_font(p.add_run(f" · {entry['url']}"), size_pt=8.5, color_hex="1D4ED8")
 
     buf = io.BytesIO()
     doc.save(buf)
@@ -1764,9 +2398,14 @@ def _sanitize_pdf_text(text: str, glyphs: set[int] | None) -> str:
     return "".join(chars)
 
 
-def _pdf_inline_markup(text: str, glyphs: set[int] | None) -> str:
+def _pdf_inline_markup(
+    text: str,
+    glyphs: set[int] | None,
+    *,
+    citation_map: dict[str, int] | None = None,
+) -> str:
     parts: list[str] = []
-    for kind, value in _tokenize_inline(text):
+    for kind, value in _tokenize_inline(text, citation_map=citation_map):
         safe = html.escape(_sanitize_pdf_text(value, glyphs))
         if kind == "bold":
             parts.append(f"<b>{safe}</b>")
@@ -1964,10 +2603,21 @@ def render_report_pdf(ctx: ExportContext) -> tuple[bytes, int]:
             fontName=font_name,
             fontSize=8.5,
             leading=12,
-            textColor=muted,
+            textColor=colors.HexColor("#334155"),
             alignment=TA_CENTER,
             wordWrap="CJK",
             spaceBefore=3,
+            spaceAfter=2,
+        ),
+        "footnote": ParagraphStyle(
+            "footnote",
+            fontName=font_name,
+            fontSize=7.6,
+            leading=11,
+            textColor=muted,
+            alignment=TA_CENTER,
+            wordWrap="CJK",
+            spaceBefore=0,
             spaceAfter=8,
         ),
         "bib": ParagraphStyle(
@@ -2076,13 +2726,25 @@ def render_report_pdf(ctx: ExportContext) -> tuple[bytes, int]:
         rl_img = Image(io.BytesIO(chart.raster_bytes), width=draw_w, height=draw_h)
         rl_img.hAlign = "CENTER"
         cap = Paragraph(
-            html.escape(_sanitize_pdf_text(f"图 {fig_idx}：{chart.caption}", glyphs)),
+            f"<b>{html.escape(_sanitize_pdf_text(f'图 {fig_idx}：{chart.caption}', glyphs))}</b>",
             styles["caption"],
         )
-        story.append(KeepTogether([Spacer(1, 2 * mm), rl_img, cap]))
+        items: list[Any] = [Spacer(1, 2 * mm), rl_img, cap]
+        foot_note = (chart.footnote or chart.source_note or "").strip()
+        if foot_note:
+            items.append(
+                Paragraph(
+                    html.escape(_sanitize_pdf_text(foot_note, glyphs)),
+                    styles["footnote"],
+                )
+            )
+        else:
+            items.append(Spacer(1, 2 * mm))
+        story.append(KeepTogether(items))
         return True
 
     # Body blocks
+    bib_sources, citation_map = _resolve_export_sources(ctx)
     blocks = _parse_markdown_blocks(
         ctx.markdown,
         session_id=ctx.session_id,
@@ -2096,7 +2758,12 @@ def render_report_pdf(ctx: ExportContext) -> tuple[bytes, int]:
         btype = blk["type"]
         if btype == "heading":
             lvl = min(4, max(1, int(blk["level"])))
-            story.append(Paragraph(_pdf_inline_markup(blk["text"], glyphs), styles[f"h{lvl}"]))
+            story.append(
+                Paragraph(
+                    _pdf_inline_markup(blk["text"], glyphs, citation_map=citation_map),
+                    styles[f"h{lvl}"],
+                )
+            )
             if lvl == 1:
                 story.append(
                     HRFlowable(width="100%", thickness=0.6, color=line_color, spaceAfter=6)
@@ -2128,7 +2795,12 @@ def render_report_pdf(ctx: ExportContext) -> tuple[bytes, int]:
             )
             cell_flow = [Paragraph(f"<b>{html.escape(blk['title'])}</b>", c_title_style)]
             for ln in blk["lines"]:
-                cell_flow.append(Paragraph(_pdf_inline_markup(ln, glyphs), c_body_style))
+                cell_flow.append(
+                    Paragraph(
+                        _pdf_inline_markup(ln, glyphs, citation_map=citation_map),
+                        c_body_style,
+                    )
+                )
             c_tbl = Table([[cell_flow]], colWidths=[usable_w])
             c_tbl.setStyle(
                 TableStyle(
@@ -2165,7 +2837,12 @@ def render_report_pdf(ctx: ExportContext) -> tuple[bytes, int]:
                     alignment=align,
                     wordWrap="CJK",
                 )
-                hdr_cells.append(Paragraph(f"<b>{_pdf_inline_markup(h_text, glyphs)}</b>", h_style))
+                hdr_cells.append(
+                    Paragraph(
+                        f"<b>{_pdf_inline_markup(h_text, glyphs, citation_map=citation_map)}</b>",
+                        h_style,
+                    )
+                )
             t_data.append(hdr_cells)
             for row_vals in rows:
                 r_cells = []
@@ -2181,7 +2858,12 @@ def render_report_pdf(ctx: ExportContext) -> tuple[bytes, int]:
                         wordWrap="CJK",
                     )
                     val = row_vals[c_idx] if c_idx < len(row_vals) else ""
-                    r_cells.append(Paragraph(_pdf_inline_markup(val, glyphs), d_style))
+                    r_cells.append(
+                        Paragraph(
+                            _pdf_inline_markup(val, glyphs, citation_map=citation_map),
+                            d_style,
+                        )
+                    )
                 t_data.append(r_cells)
             tbl = Table(t_data, colWidths=[col_w] * col_count, repeatRows=1, splitByRow=1)
             t_style_cmds: list[Any] = [
@@ -2209,7 +2891,7 @@ def render_report_pdf(ctx: ExportContext) -> tuple[bytes, int]:
             for item in blk["items"]:
                 story.append(
                     Paragraph(
-                        f'<font color="#1D4ED8">•</font>  {_pdf_inline_markup(item, glyphs)}',
+                        f'<font color="#1D4ED8">•</font>  {_pdf_inline_markup(item, glyphs, citation_map=citation_map)}',
                         styles["list"],
                     )
                 )
@@ -2217,7 +2899,10 @@ def render_report_pdf(ctx: ExportContext) -> tuple[bytes, int]:
         elif btype == "ol":
             for idx, item in enumerate(blk["items"], start=1):
                 story.append(
-                    Paragraph(f"{idx}.  {_pdf_inline_markup(item, glyphs)}", styles["list"])
+                    Paragraph(
+                        f"{idx}.  {_pdf_inline_markup(item, glyphs, citation_map=citation_map)}",
+                        styles["list"],
+                    )
                 )
             story.append(Spacer(1, 2 * mm))
         elif btype == "code":
@@ -2245,11 +2930,11 @@ def render_report_pdf(ctx: ExportContext) -> tuple[bytes, int]:
                 if _append_chart(chart, fig_num):
                     embedded_count += 1
                 embedded_rels.add(chart.rel_path)
-            elif blk.get("alt"):
+            else:
                 story.append(
                     Paragraph(
-                        html.escape(_sanitize_pdf_text(f"[图片：{blk['alt']}]", glyphs)),
-                        styles["caption"],
+                        html.escape(_sanitize_pdf_text(_fallback_image_notice(blk), glyphs)),
+                        styles["footnote"],
                     )
                 )
         elif btype == "hr":
@@ -2259,7 +2944,12 @@ def render_report_pdf(ctx: ExportContext) -> tuple[bytes, int]:
                 )
             )
         elif btype == "paragraph":
-            story.append(Paragraph(_pdf_inline_markup(blk["text"], glyphs), styles["body"]))
+            story.append(
+                Paragraph(
+                    _pdf_inline_markup(blk["text"], glyphs, citation_map=citation_map),
+                    styles["body"],
+                )
+            )
 
     # Remaining workspace charts
     remaining_charts = [c for c in ctx.charts if c.rel_path not in embedded_rels]
@@ -2270,17 +2960,26 @@ def render_report_pdf(ctx: ExportContext) -> tuple[bytes, int]:
             if _append_chart(chart, fig_num):
                 embedded_count += 1
 
-    # Bibliography
-    if ctx.sources and is_report:
+    # Deduplicated, humanized numbered Bibliography (skipped if markdown already ends with one)
+    if (
+        bib_sources
+        and is_report
+        and not _markdown_has_equivalent_bibliography(ctx.markdown, bib_sources)
+    ):
         story.append(Spacer(1, 3 * mm))
         story.append(Paragraph("参考文献与数据来源", styles["h2"]))
-        for idx, src in enumerate(ctx.sources, start=1):
-            story.append(
-                Paragraph(
-                    html.escape(_sanitize_pdf_text(_format_source_entry(idx, src), glyphs)),
-                    styles["bib"],
-                )
-            )
+        for idx, src in enumerate(bib_sources, start=1):
+            entry = _structured_source_entry(idx, src)
+            num_s = html.escape(_sanitize_pdf_text(entry["num"], glyphs))
+            title_s = html.escape(_sanitize_pdf_text(entry["title"], glyphs))
+            meta_s = html.escape(_sanitize_pdf_text(entry["meta"], glyphs))
+            url_s = html.escape(_sanitize_pdf_text(entry["url"], glyphs))
+            line_parts = [f'<b><font color="#0F2942">[{num_s}]</font></b> {title_s}']
+            if meta_s:
+                line_parts.append(f' <font color="#64748B">— {meta_s}</font>')
+            if url_s:
+                line_parts.append(f' <font color="#1D4ED8">· {url_s}</font>')
+            story.append(Paragraph("".join(line_parts), styles["bib"]))
 
     output = io.BytesIO()
     doc = SimpleDocTemplate(

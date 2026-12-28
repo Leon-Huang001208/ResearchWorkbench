@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "升级 FinGPT 深度研究三档互斥阶梯与旗舰无胶囊无雾蓝图提纲卡（含单章交付物与视角透传、模板与再改一版）、统一跨底座子智能体协议、收紧 references/ 用户输入边界、优化正文文件弹窗预览与 39 种文件类型图标、消除首屏「本地检索」闪现与内部术语，并将左侧研究记录时间升级为相对时间；未改变安装入口、端口、依赖或用户配置方式。",
-  "reason": "全部改动位于既有 FinGPT 后端路由/编排/子智能体/工作区/适配器（routes.py、subagents.py、orchestrator.py、workspace.py、adapters/codex.py、adapters/claude_code.py）及前端壳层组件与样式（FinGPTTerminal.tsx、FinGPTPlanOutlineCard.tsx、FinGPTHistorySidebar.tsx、ContextPanel.tsx、FileTypeIcon.tsx、FinGPTResearchPanel.tsx、components.tsx、fingpt-harness-client.mjs、shell-bridge.mjs），不改变 README 覆盖的安装、启动、端口或依赖。"
+  "summary": "升级 FinGPT 后端出版级 `.docx`/`.pdf` 报告导出：新增基于 matplotlib OO Agg + 内置 NotoSansSC 字体回退的高 DPI `.chart.json` v2 渲染器（`chart_renderer.py`），在 Word/PDF 导出中内联嵌入高 DPI 图表及脚注、将 `[S1]`/`[S2][S3]`/`[1](#fg-source-1)` 转为原生学术上标，并自动追加人性化去重的 `参考文献与数据来源`（过滤机器字段转储且避免重复）；未改变安装入口、端口、依赖或用户配置方式。",
+  "reason": "全部改动位于既有 FinGPT 后端导出模块（`app/research_web/fingpt_harness/chart_renderer.py`、`app/research_web/fingpt_harness/exporters.py`）及离线单元测试（`tests/test_fingpt_pro_export.py`），零新增依赖，不改变 README 覆盖的安装、启动、端口或配置方式。"
 }
