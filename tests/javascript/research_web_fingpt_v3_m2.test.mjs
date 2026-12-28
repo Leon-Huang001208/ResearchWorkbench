@@ -844,13 +844,31 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     assert.ok(userBubble.querySelector('[data-inline-token="file"] [data-file-type-icon="pdf"]'));
     assert.ok(userBubble.querySelector('[data-inline-token="asof"][data-token-date="2024-09-30"]'));
 
-    // 3. 2-Level hierarchical todo.md in main chat stream & right Research Space
+    // 3. Minimalist monochrome `任务 X/Y` checklist in main chat stream & full tree in right Research Space
+    const trailToggleBtn = env.root.querySelector('.fg-trail-v2 .fg-tl-header');
+    if (trailToggleBtn && trailToggleBtn.getAttribute('aria-expanded') === 'false') {
+      trailToggleBtn.click();
+      await flush(30);
+    }
     const streamTree = env.root.querySelector('[data-todo-tree-stream="true"]');
-    assert.ok(streamTree, 'Main chat stream must render collapsible Level-1 topic progress tree');
+    assert.ok(streamTree, 'Main chat stream must render collapsible monochrome task checklist');
+    assert.equal(streamTree.getAttribute('data-expanded'), 'true', 'Compact Level-1 task checklist starts open cleanly');
     assert.equal(streamTree.querySelectorAll('[data-todo-topic]').length, 2);
+    assert.equal(streamTree.querySelectorAll('[data-todo-subitem]').length, 0, 'Subitems stay collapsed until clicked');
+    // Click both topics to expand all 4 subitems on demand
+    for (const btn of streamTree.querySelectorAll('[data-todo-topic] .fg-stream-todo-topic-btn')) {
+      btn.click();
+    }
+    await flush(30);
     assert.equal(streamTree.querySelectorAll('[data-todo-subitem]').length, 4);
     assert.match(streamTree.textContent, /行业格局与竞争壁垒/);
     assert.match(streamTree.textContent, /1\.1/);
+    // Clicking header collapses cleanly to 1 line
+    const streamToggle = streamTree.querySelector('[data-todo-stream-toggle="true"]');
+    assert.ok(streamToggle, 'Checklist header toggle button renders');
+    streamToggle.click();
+    await flush(30);
+    assert.equal(streamTree.getAttribute('data-expanded'), 'false', 'Checklist collapses cleanly on click');
 
     const notesTabBtn = env.root.querySelector('[data-panel-tab="notes"]');
     notesTabBtn.click();
@@ -1093,9 +1111,14 @@ test('V3-M2 hard gates: zero bare hex/px, FileTypeIcon coverage, A-share RED tic
   const ftiSrc = fs.readFileSync(path.join(ROOT, 'app/research_web/ui_frontend/src/FileTypeIcon.tsx'), 'utf8');
   assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(ftiSrc), false, 'FileTypeIcon.tsx must use tokens.css variables with ZERO bare #hex');
   for (const kind of [
-    'python', 'markdown', 'spreadsheet', 'json', 'chart', 'yaml', 'js', 'ts', 'react',
-    'css', 'html', 'agent', 'pdf', 'word', 'ppt', 'image', 'sql', 'shell', 'archive', 'knowledge', 'report',
+    'python', 'notebook', 'markdown', 'spreadsheet', 'csv', 'parquet', 'json', 'chart',
+    'yaml', 'toml', 'xml', 'js', 'ts', 'react', 'css', 'html', 'rust', 'go', 'java', 'cpp',
+    'agent', 'pdf', 'word', 'ppt', 'text', 'image', 'svg', 'audio', 'video',
+    'sql', 'shell', 'env', 'docker', 'git', 'lock', 'archive', 'knowledge', 'report',
   ]) {
-    assert.ok(ftiSrc.includes(`case '${kind}':`), `FileTypeIcon.tsx must handle kind=${kind}`);
+    assert.ok(
+      ftiSrc.includes(`case '${kind}':`) || ftiSrc.includes(`\n  ${kind}:`),
+      `FileTypeIcon.tsx must handle kind=${kind}`,
+    );
   }
 });

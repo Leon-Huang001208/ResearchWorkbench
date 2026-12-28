@@ -2425,11 +2425,13 @@ export function FinGPTFilePreviewModal({
   sessionId,
   m2,
   onClose,
+  onOpenInPanel,
 }: {
   file: WorkspaceFileItem | null;
   sessionId?: string;
   m2?: FinGPTM2Api;
   onClose: () => void;
+  onOpenInPanel?: (file: WorkspaceFileItem) => void;
 }) {
   const [previewData, setPreviewData] = useState<FilePreviewResponse | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -2501,19 +2503,49 @@ export function FinGPTFilePreviewModal({
     void loadPreview(file);
   }, [file, sessionId]);
 
+  const pathSegments = (file?.path || '').split('/').filter(Boolean);
+
   return (
     <GlassModal
       open={Boolean(file)}
       size="xl"
       className="fg-file-preview-modal"
-      title={file?.name || '文件预览'}
+      title={
+        file ? (
+          <span className="fg-file-preview-title">
+            <FileTypeIcon name={file.name} size={15} />
+            <span>{file.name}</span>
+          </span>
+        ) : '文件预览'
+      }
+      headerActions={
+        file && onOpenInPanel ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="fg-preview-dock-btn"
+            data-preview-open-in-panel="true"
+            onClick={() => onOpenInPanel(file)}
+          >
+            <ShellIcon name="panelRight" />
+            <span>在面板中打开</span>
+          </Button>
+        ) : undefined
+      }
       onClose={onClose}
     >
       {file && (
-        <div className="fg-file-preview-dialog">
+        <div className="fg-file-preview-dialog" data-file-preview-modal="true" data-preview-file-path={file.path}>
           <div className="fg-file-preview-bar">
             <div className="fg-file-preview-meta">
-              <span>{file.path}</span>
+              <span className="fg-file-preview-crumb">
+                {pathSegments.map((seg, idx) => (
+                  <React.Fragment key={`${seg}-${idx}`}>
+                    {idx > 0 && <span className="fg-file-preview-crumb-sep" aria-hidden="true">›</span>}
+                    <span className={idx === pathSegments.length - 1 ? 'is-current' : ''}>{seg}</span>
+                  </React.Fragment>
+                ))}
+              </span>
               {formatFileSize(previewData?.sizeBytes ?? file.sizeBytes) && (
                 <small className="is-num">{formatFileSize(previewData?.sizeBytes ?? file.sizeBytes)}</small>
               )}
@@ -2539,24 +2571,26 @@ export function FinGPTFilePreviewModal({
                 <Button
                   size="sm"
                   variant="ghost"
+                  aria-label="复制文件内容"
+                  data-tooltip="复制文件内容"
                   onClick={() => {
                     void navigator.clipboard?.writeText(previewData.text || '').then(() => notifyToast('已复制文件内容'));
                   }}
                 >
                   <ShellIcon name="copy" />
-                  复制
                 </Button>
               )}
               {(previewData?.downloadUrl || file.downloadUrl || file.previewUrl) && (
                 <a
                   className="rwb-button"
-                  data-variant="primary"
+                  data-variant="ghost"
                   data-size="sm"
+                  aria-label="下载原文件"
+                  data-tooltip="下载原文件"
                   href={sanitizeHref(previewData?.downloadUrl || file.downloadUrl || file.previewUrl)}
                   download={file.name}
                 >
                   <ShellIcon name="download" />
-                  下载原文件
                 </a>
               )}
             </div>

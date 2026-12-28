@@ -117,12 +117,24 @@ class CrossReviewRequest(BaseModel):
     instructions: str | None = Field(default=None, max_length=4000)
 
 
+class ConfirmedOutlineChapterSpecPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(..., min_length=1, max_length=240)
+    deliverables: list[Literal["xlsx", "chart", "memo"]] = Field(default_factory=list, max_length=4)
+    skill_id: str | None = Field(default=None, max_length=120, pattern=r"^[A-Za-z0-9_.-]{1,120}$")
+    skill_name: str | None = Field(default=None, max_length=120)
+
+
 class ConfirmedOutlinePayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     chapters: list[str] = Field(..., min_length=1, max_length=12)
     supplement_note: str | None = Field(default=None, max_length=4000)
     source_turn_id: str | None = Field(default=None, max_length=120)
+    chapter_specs: list[ConfirmedOutlineChapterSpecPayload] = Field(
+        default_factory=list, max_length=12
+    )
 
 
 class StartTurnRequest(BaseModel):

@@ -48,6 +48,8 @@ class ClaudeCodeAdapter(HarnessAdapter):
             "stream-json",
             "--verbose",
             "--include-partial-messages",
+            "--disallowedTools",
+            "Agent,Task",
         ]
         if ctx.model:
             argv.extend(["--model", ctx.model])

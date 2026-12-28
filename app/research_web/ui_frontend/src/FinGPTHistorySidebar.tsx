@@ -92,12 +92,30 @@ function studyStatusLabel(status: string): string {
   return names[status] || '';
 }
 
-function formatStudyTime(seconds: number): string {
+export function formatStudyTime(seconds: number, nowMs: number = Date.now()): string {
+  const ms = seconds > 1e12 ? seconds : seconds * 1000;
+  if (!ms || Number.isNaN(ms)) return '';
+  const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1000));
+  if (diffSec < 60) return '刚刚';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时`;
+  const days = Math.floor(diffSec / 86400);
+  if (days < 30) return `${days} 天`;
+  if (days < 365) return `${Math.min(11, Math.floor(days / 30))} 个月`;
+  return `${Math.floor(days / 365)} 年`;
+}
+
+function formatExactStudyTime(seconds: number): string {
   const d = new Date(seconds > 1e12 ? seconds : seconds * 1000);
   if (Number.isNaN(d.valueOf())) return '';
-  return d.toDateString() === new Date().toDateString()
-    ? d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-    : d.toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
+  return d.toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
 }
 
 function timeBucket(seconds: number): 'today' | 'week' | 'older' {
@@ -505,7 +523,9 @@ export function FinGPTHistorySidebar({
                 {item.status === 'failed' || item.status === 'interrupted' ? '待续跑' : '已完成'}
               </small>
             ) : (
-              <time>{formatStudyTime(item.time)}</time>
+              <time className="is-num" data-tooltip={formatExactStudyTime(item.time) || undefined}>
+                {formatStudyTime(item.time)}
+              </time>
             )}
           </span>
           <small className="fg-history-meta">

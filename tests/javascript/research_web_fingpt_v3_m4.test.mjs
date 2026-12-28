@@ -1154,11 +1154,18 @@ test('V3-M4 mounted UI: chart v2 multi-view/badges/reflines/1000pt-NAV, in-body 
     const extLink = env.root.querySelector('a.rwb-md-link[href="https://www.wind.com.cn"]');
     assert.ok(extLink, 'external URL remains normal anchor');
 
-    // Click in-body `.xlsx` link -> opens right panel in Multi-File Tab Bar with styled Excel viewer
+    // Click in-body `.xlsx` link -> opens centered preview modal first with styled Excel viewer &「在面板中打开」
     xlsxLinkBtn.click();
     await flush(80);
+    const previewModal = env.root.querySelector('[data-file-preview-modal="true"]');
+    assert.ok(previewModal, 'clicking in-body file link opens centered preview modal first');
+    const dockBtn = env.root.querySelector('[data-preview-open-in-panel="true"]');
+    assert.ok(dockBtn && dockBtn.textContent.includes('在面板中打开'), 'preview modal provides 在面板中打开 action');
+    dockBtn.click();
+    await flush(80);
+    assert.equal(env.root.querySelector('[data-file-preview-modal="true"]'), null, 'clicking 在面板中打开 closes modal');
     const tabsBar = env.root.querySelector('[data-file-tabs-bar="true"]');
-    assert.ok(tabsBar, 'Multi-File Tab Bar renders when file is opened');
+    assert.ok(tabsBar, 'Multi-File Tab Bar renders when docked into right panel');
     assert.ok(tabsBar.querySelector('[data-file-tab="artifacts/raw/weights.xlsx"][data-active="true"]'));
 
     // ---- 4. Styled Multi-Sheet `.xlsx` Excel Viewer ----
@@ -1196,6 +1203,8 @@ test('V3-M4 mounted UI: chart v2 multi-view/badges/reflines/1000pt-NAV, in-body 
     const csvLinkBtn = env.root.querySelector('[data-workspace-file-link="artifacts/raw/summary.csv"]');
     csvLinkBtn.click();
     await flush(80);
+    env.root.querySelector('[data-preview-open-in-panel="true"]').click();
+    await flush(80);
     const csvViewer = env.root.querySelector('[data-spreadsheet-viewer="true"][data-spreadsheet-kind="csv"]');
     assert.ok(csvViewer, 'pro CSV viewer renders for .csv');
     assert.match(csvViewer.querySelector('[data-sheet-summary="true"]').textContent, /3 行 · 4 列 · 2\.0 KB/);
@@ -1222,6 +1231,8 @@ test('V3-M4 mounted UI: chart v2 multi-view/badges/reflines/1000pt-NAV, in-body 
 
     // Open `.md` file too -> now 3 file tabs open side-by-side!
     mdLinkBtn.click();
+    await flush(80);
+    env.root.querySelector('[data-preview-open-in-panel="true"]').click();
     await flush(80);
     const openTabs = env.root.querySelectorAll('[data-file-tabs-bar="true"] .fg-file-tab');
     assert.equal(openTabs.length, 3, 'should hold 3 open file tabs simultaneously');
@@ -1456,10 +1467,16 @@ test('V3-M4 regression: in-body file link opens shared Research Space once via o
     assert.ok(link, 'in-body workspace file link must render');
     link.click();
     await flush(60);
+    assert.ok(env.root.querySelector('[data-file-preview-modal="true"]'), 'in-body link opens centered preview modal first');
+    assert.equal(openRefCalls, 0, 'opening preview modal must not force-open shared Research Space yet');
+    const dockBtn = env.root.querySelector('[data-preview-open-in-panel="true"]');
+    assert.ok(dockBtn, 'preview modal exposes 在面板中打开 button');
+    dockBtn.click();
+    await flush(60);
 
-    assert.equal(openRefCalls, 1, 'openReferences must be called once to open shared Research Space');
+    assert.equal(openRefCalls, 1, 'openReferences must be called once when docking into shared Research Space');
     assert.equal(toggleClicks, 0, '.fg-space-toggle must NOT be double-clicked back to closed');
-    assert.equal(spaceOpen, true, 'shared Research Space must remain open after clicking in-body file link');
+    assert.equal(spaceOpen, true, 'shared Research Space must remain open after docking file from modal');
     assert.equal(env.root.querySelector('[data-depth-pill="artifacts"]'), null, 'boxed depth pills remain removed from minimalist answer footer');
   } finally {
     env.restore();
@@ -1831,7 +1848,12 @@ test('Plan outline card filters out tool/methodology noise, supports supplement 
     assert.ok(card, 'Plan outline card renders for /plan turn');
     const rows = Array.from(card.querySelectorAll('[data-plan-outline-row]'));
     assert.equal(rows.length, 4, 'Must extract only the 4 real outline chapters, ignoring tools/methodology/questions');
-    assert.doesNotMatch(card.textContent || '', /get_stock_kline|前复权|Excel 模型/, 'Technical noise must not pollute outline items');
+    const outlineListText = card.querySelector('.fg-plan-outline-list')?.textContent || '';
+    assert.doesNotMatch(outlineListText, /get_stock_kline|前复权|Excel 模型/, 'Technical noise must not pollute outline items');
+    const questionsBar = card.querySelector('[data-plan-outline-questions="true"]');
+    assert.ok(questionsBar, 'Clarification questions render inside quick-reply strip');
+    assert.match(questionsBar.textContent || '', /Q1/);
+    assert.match(questionsBar.textContent || '', /Q2/);
 
     // Inline edit: clearing text and blurring reverts to prior non-empty chapter title
     const firstEditBtn = card.querySelector('[data-plan-outline-edit]');
@@ -2147,13 +2169,22 @@ test('Subagent progress track drills straight into T3-Code-style right panel sub
     assert.equal(trailBodySteps.length, 0, 'Child branch steps should not duplicate below subagent track in main chat');
 
     const track = env.root.querySelector('[data-collab-timeline="true"]');
-    assert.ok(track, 'Subagent track renders in main chat when expanded');
+    assert.ok(track, 'Subagent Swarm checklist renders in main chat when expanded');
     assert.equal(track.getAttribute('data-collab-mode'), 'outline_parallel');
-    assert.match(track.textContent || '', /分章并行研究/);
-    assert.match(track.textContent || '', /并发 5/);
+    assert.match(track.textContent || '', /分章协作/);
+    assert.match(track.textContent || '', /2\/2/);
+    assert.doesNotMatch(track.textContent || '', /并发 5/, 'Main stream Swarm checklist omits telemetry clutter like 并发 5');
+
+    // Session Inspector holds the flat single-line subagent roster & concurrency telemetry
+    const inspectorTurns = env.root.querySelector('[data-inspector-turns="true"]');
+    assert.ok(inspectorTurns, 'Session Inspector renders turns & subagent roster');
+    assert.match(inspectorTurns.textContent || '', /并发 5/, 'Concurrency metadata lives in Session Inspector');
+    const inspectorCh1 = inspectorTurns.querySelector('[data-inspector-collaborator="ch-01-facts"]');
+    assert.ok(inspectorCh1, 'Subagent row renders inside Session Inspector');
+    assert.match(inspectorCh1.textContent || '', /01 事实层：到底跌了多少/);
 
     const ch1Btn = track.querySelector('[data-collab-branch="ch-01-facts"] button');
-    assert.ok(ch1Btn, 'Subagent row in main chat track is clickable');
+    assert.ok(ch1Btn, 'Subagent row in main chat Swarm checklist is clickable');
     ch1Btn.click();
     await flush(60);
 
@@ -2593,6 +2624,672 @@ test('Activity panel localizes newly added DataHub/plan tool labels & interactiv
     assert.equal(pill.style.fill, 'var(--surface)', 'Reference line pill uses design token var(--surface)');
     assert.equal(pill.style.stroke, 'var(--line)', 'Reference line pill uses design token var(--line)');
   } finally {
+    env.restore();
+  }
+});
+
+test('FinGPT suppresses initial 本地检索 flash, omits 外置 Harness 执行中 jargon, and collapses deep todo bar cleanly', async () => {
+  const {
+    emptyHarnessesCatalog,
+    harnessesCatalogLoading,
+    applyHarnessesCatalog,
+    handleHarnessesCatalogError,
+    projectHarnessSession,
+  } = await import('../../app/research_web/ui/fingpt-harness-client.mjs');
+
+  const initCatalog = { harnesses: emptyHarnessesCatalog(), pending: new Set() };
+  assert.equal(harnessesCatalogLoading(initCatalog), true, 'Unloaded emptyHarnessesCatalog is still loading');
+  const errCatalog = { harnesses: emptyHarnessesCatalog(), pending: new Set(), errors: {}, errorDetails: {} };
+  handleHarnessesCatalogError({ name: 'harnesses', catalog: errCatalog, error: { status: 403 }, safeLog: () => {} });
+  assert.equal(harnessesCatalogLoading(errCatalog), false, 'Resolved 403 harnesses catalog is no longer loading');
+  const okCatalog = { harnesses: emptyHarnessesCatalog(), pending: new Set(['harnesses']), harnessSessions: [] };
+  applyHarnessesCatalog({
+    catalog: okCatalog,
+    state: { route: {} },
+    data: { allowed: true, items: [{ id: 'codex-cli', name: 'Codex CLI', available: true, status: 'ready' }] },
+    loadCatalog: () => {},
+  });
+  assert.equal(harnessesCatalogLoading(okCatalog), false, 'Authorized harnesses catalog is ready');
+
+  const runningProj = projectHarnessSession({
+    id: 's-running-stage',
+    title: '半导体景气度追踪',
+    session_family: 'external_harness',
+    harness_id: 'codex-cli',
+    harness_name: 'Codex CLI',
+    model: 'gpt-5.4',
+    mode: 'deep',
+    status: 'running',
+    active_turn_id: 'turn-1',
+    fingpt_terminal: true,
+    messages: [{ id: 'u1', role: 'user', text: '半导体景气度怎么样', turn_id: 'turn-1' }],
+    turns: [{ id: 'turn-1', turn_id: 'turn-1', round_number: 1, status: 'running', question: '半导体景气度怎么样' }],
+    plan: [],
+    steps: [],
+  });
+  assert.equal(runningProj.turns[0].stage, '', 'Running turn must not hardcode 外置 Harness 执行中');
+
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    return;
+  }
+
+  const env = createDomEnv();
+  try {
+    const shell = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?v3m4_init_flash=${Date.now()}`);
+    const route = { page: 'fingpt', view: 'ask', sessionId: '', terminal: true, raw: '#/fingpt?view=ask' };
+    const state = {
+      route,
+      loading: false,
+      busy: false,
+      streaming: false,
+      draft: '',
+      researchMode: 'deep',
+      researchDepth: 'deep',
+      sourceScope: ['datahub'],
+      toolIds: [],
+      methodIds: [],
+      expectedFormats: null,
+      detail: null,
+    };
+    const baseTerm = {
+      engine: 'external_harness',
+      sessionFamily: 'external_harness',
+      ready: true,
+      model: '',
+      lastMode: 'deep',
+      running: false,
+      canStop: false,
+      status: 'idle',
+      duration: 0,
+      skillName: '',
+      messages: [],
+      runError: '',
+      errorReading: false,
+      history: [],
+      sources: [],
+      steps: [],
+      plan: [],
+      notes: [],
+      report: '',
+      issues: [],
+      files: [],
+      tools: [],
+      capabilities: [],
+      toolIds: [],
+      methodIds: [],
+      formats: null,
+      options: () => {},
+      skills: async () => [],
+      methods: async () => [],
+      directory: async () => [],
+      summarize: () => ({ question: '', answer: '', sources: [], steps: [], questions: [], suggestions: [] }),
+      lookup: async () => ({ rows: [], tool_name: '', source: '', provider: '', as_of: '', retrieved_at: '', limitations: [] }),
+      query: async () => ({ rows: [], tool_name: '', source: '', provider: '', as_of: '', retrieved_at: '', limitations: [] }),
+      send: async () => {},
+      cancel: async () => {},
+      reset: async () => {},
+      prefill: () => 'applied',
+      setDraft: () => {},
+      upload: async () => {},
+      remove: () => {},
+      rename: async () => {},
+      trash: async () => {},
+      choose: () => {},
+      format: () => {},
+      vote: () => {},
+      save: async () => {},
+      track: () => {},
+      log: () => {},
+      reopen: async () => {},
+      queryRows: async () => [],
+      refreshHistory: async () => {},
+    };
+
+    const wb = shell.createWorkbench(env.root);
+
+    // 1. Unloaded harnesses catalog shows 加载模型…, never flashes 本地检索
+    const wsLoading = fingptWorkspaceModel({
+      state,
+      route,
+      detail: null,
+      catalog: { harnesses: emptyHarnessesCatalog(), pending: new Set(['harnesses']), harnessSessions: [] },
+      terminal: baseTerm,
+    });
+    assert.equal(wsLoading.harnessesLoading, true);
+    wb.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route, contextOpen: false }),
+      rail: primaryRailModel({ route }),
+      page: '',
+      context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+      fingpt: wsLoading,
+    });
+    await flush(60);
+    const loadingBtn = env.root.querySelector('[data-harnesses-loading="true"]');
+    assert.ok(loadingBtn, 'Loading placeholder trigger renders while harnesses catalog loads');
+    assert.ok(loadingBtn.textContent.includes('加载模型…'), 'Shows 加载模型… instead of 本地检索');
+    assert.equal(env.root.querySelector('select.fg-model'), null, 'Does not flash native <select> with 本地检索');
+
+    // 2. Running deep-research session shows compact 1-line todo bar + friendly narration (no 外置 Harness 执行中 / 两级研究进度)
+    const activeRoute = { page: 'fingpt', view: 'ask', sessionId: 's-running-stage', terminal: true, raw: '#/fingpt?session=s-running-stage' };
+    const sampleTodoTree = [
+      {
+        id: 'topic-1',
+        number: '1',
+        title: '行情、量价与启动信号',
+        done: false,
+        completedCount: 0,
+        totalCount: 2,
+        children: [
+          { id: 'c-1-1', number: '1.1', title: '核对最新价与换手率', done: false },
+          { id: 'c-1-2', number: '1.2', title: '检验均线与突破位', done: false },
+        ],
+      },
+      {
+        id: 'topic-2',
+        number: '2',
+        title: '公司基本面与估值锚',
+        done: false,
+        completedCount: 0,
+        totalCount: 2,
+        children: [
+          { id: 'c-2-1', number: '2.1', title: '拆分存量现金流', done: false },
+          { id: 'c-2-2', number: '2.2', title: '交叉估算合理价格区间', done: false },
+        ],
+      },
+    ];
+    const detailRunning = { id: 's-running-stage', title: '半导体景气度追踪', status: 'running', mode: 'deep', session_family: 'external_harness', harness_id: 'codex-cli', model: 'gpt-5.4' };
+    const wsRunning = fingptWorkspaceModel({
+      state: { ...state, route: activeRoute },
+      route: activeRoute,
+      detail: detailRunning,
+      catalog: okCatalog,
+      terminal: {
+        ...baseTerm,
+        running: true,
+        status: 'running',
+        model: 'Codex · gpt-5.4',
+        messages: runningProj.messages,
+        turns: runningProj.turns,
+        todoTree: sampleTodoTree,
+      },
+    });
+    wb.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route: activeRoute, contextOpen: false }),
+      rail: primaryRailModel({ route: activeRoute }),
+      page: '',
+      context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+      fingpt: wsRunning,
+    });
+    await flush(60);
+    const trailText = env.root.querySelector('.fg-trail-v2')?.textContent || '';
+    assert.ok(!trailText.includes('外置 Harness 执行中'), 'Never exposes 外置 Harness 执行中 jargon');
+    assert.ok(!trailText.includes('两级研究进度'), 'Removes 两级研究进度 jargon');
+    const todoCard = env.root.querySelector('[data-todo-tree-stream="true"]');
+    assert.ok(todoCard, 'Monochrome task checklist renders');
+    assert.equal(todoCard.getAttribute('data-expanded'), 'true', 'Compact Level-1 task checklist renders open cleanly');
+    assert.ok(todoCard.textContent.includes('任务') && todoCard.textContent.includes('0/4'));
+    assert.ok(todoCard.textContent.includes('行情、量价与启动信号'));
+    assert.equal(todoCard.querySelectorAll('[data-todo-topic]').length, 2);
+    assert.equal(todoCard.querySelectorAll('[data-todo-subitem]').length, 0, 'Subitems stay collapsed until user clicks a topic');
+    assert.equal(todoCard.querySelector('[data-todo-topic="topic-1"]')?.getAttribute('data-active'), 'true');
+
+    // Clicking active topic reveals its subitems on demand; clicking header collapses the checklist cleanly
+    todoCard.querySelector('[data-todo-topic="topic-1"] .fg-stream-todo-topic-btn').click();
+    await flush(40);
+    assert.equal(todoCard.querySelectorAll('[data-todo-subitem]').length, 2, 'Clicked topic expands its subitems on demand');
+    todoCard.querySelector('[data-todo-stream-toggle="true"]').click();
+    await flush(40);
+    assert.equal(todoCard.getAttribute('data-expanded'), 'false', 'Header click collapses checklist to 1 quiet line');
+
+    // 2b. When subagent/collab branches are present, suppress duplicate TodoTreeStreamCard in middle stream
+    const parallelProj = projectHarnessSession({
+      id: 's-running-stage',
+      title: '半导体景气度追踪',
+      session_family: 'external_harness',
+      harness_id: 'codex-cli',
+      harness_name: 'Codex',
+      model: 'gpt-5.4',
+      mode: 'deep',
+      status: 'running',
+      active_turn_id: 'turn-1',
+      fingpt_terminal: true,
+      messages: [{ id: 'u1', role: 'user', text: '半导体景气度怎么样', turn_id: 'turn-1' }],
+      turns: [
+        {
+          id: 'turn-1',
+          turn_id: 'turn-1',
+          round_number: 1,
+          status: 'running',
+          question: '半导体景气度怎么样',
+          turn_kind: 'collaboration',
+          collaboration_meta: {
+            enabled: true,
+            dispatch_mode: 'outline_parallel',
+            stage: 'branches',
+            max_concurrency: 5,
+            lead: { harness_id: 'codex-cli', harness_name: 'Codex' },
+            branches: [
+              {
+                collab_branch_id: 'b1',
+                harness_id: 'codex-cli',
+                harness_name: 'Codex',
+                task_title: '01 行情与启动信号',
+                status: 'running',
+                step_count: 12,
+              },
+            ],
+          },
+        },
+      ],
+      plan: [],
+      steps: [],
+    });
+    const wsParallelRunning = fingptWorkspaceModel({
+      state: { ...state, route: activeRoute },
+      route: activeRoute,
+      detail: detailRunning,
+      catalog: okCatalog,
+      terminal: {
+        ...baseTerm,
+        running: true,
+        status: 'running',
+        model: 'Codex · gpt-5.4',
+        messages: parallelProj.messages,
+        turns: parallelProj.turns,
+        todoTree: sampleTodoTree,
+      },
+    });
+    wb.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route: activeRoute, contextOpen: false }),
+      rail: primaryRailModel({ route: activeRoute }),
+      page: '',
+      context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+      fingpt: wsParallelRunning,
+    });
+    await flush(60);
+    assert.ok(env.root.querySelector('[data-collab-timeline="true"]'), 'Subagent parallel track renders');
+    assert.equal(
+      env.root.querySelector('[data-todo-tree-stream="true"]'),
+      null,
+      'Duplicate TodoTreeStreamCard is suppressed when subagent branches track is active',
+    );
+
+    // 3. Completing the turn stops the live timer and auto-collapses ResearchTrail so the report owns the viewport
+    const wsCompleted = fingptWorkspaceModel({
+      state: { ...state, route: activeRoute },
+      route: activeRoute,
+      detail: { ...detailRunning, status: 'completed' },
+      catalog: okCatalog,
+      terminal: {
+        ...baseTerm,
+        running: false,
+        status: 'completed',
+        model: 'Codex · gpt-5.4',
+        messages: runningProj.messages,
+        turns: [{ ...runningProj.turns[0], status: 'completed' }],
+        todoTree: sampleTodoTree,
+      },
+    });
+    wb.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route: activeRoute, contextOpen: false }),
+      rail: primaryRailModel({ route: activeRoute }),
+      page: '',
+      context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+      fingpt: wsCompleted,
+    });
+    await flush(60);
+    assert.equal(
+      env.root.querySelector('.fg-trail-v2 .fg-tl-header')?.getAttribute('aria-expanded'),
+      'false',
+      'ResearchTrail auto-collapses once deep-research turn completes',
+    );
+  } finally {
+    try { wb?.dispose?.(); } catch { /* ignore */ }
+    env.restore();
+  }
+});
+
+test('Deep Research acts as upgraded Plan mode: /deep & /plan are mutually exclusive, Turn 1 auto-plans with deep default ON, and follow-ups skip re-planning', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built');
+    return;
+  }
+  const {
+    emptyHarnessesCatalog,
+    applyHarnessesCatalog,
+    projectHarnessSession,
+  } = await import('../../app/research_web/ui/fingpt-harness-client.mjs');
+  const env = createDomEnv();
+  let wb;
+  try {
+    const shell = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?v3m4_deep_upgrade=${Date.now()}`);
+    const sentCalls = [];
+    const okCatalog = { harnesses: emptyHarnessesCatalog(), pending: new Set(['harnesses']), harnessSessions: [] };
+    applyHarnessesCatalog({
+      catalog: okCatalog,
+      state: { route: {} },
+      data: {
+        allowed: true,
+        items: [{ id: 'builtin-codex', name: 'Codex', available: true, status: 'ready', default_model: 'gpt-5.4' }],
+      },
+      loadCatalog: () => {},
+    });
+    const route = { page: 'fingpt', view: 'ask', sessionId: '', terminal: true, raw: '#/fingpt?view=ask' };
+    const state = {
+      route,
+      loading: false,
+      busy: false,
+      streaming: false,
+      draft: '',
+      researchMode: 'quick',
+      researchDepth: 'quick',
+      sourceScope: ['datahub'],
+      toolIds: [],
+      methodIds: [],
+      expectedFormats: null,
+      detail: null,
+    };
+    const baseTerm = {
+      engine: 'external_harness',
+      sessionFamily: 'external_harness',
+      ready: true,
+      running: false,
+      canStop: false,
+      status: 'idle',
+      duration: 0,
+      skillName: '',
+      model: 'Codex · gpt-5.4',
+      lastMode: 'quick',
+      messages: [],
+      turns: [],
+      runError: '',
+      errorReading: false,
+      history: [],
+      sources: [],
+      steps: [],
+      plan: [],
+      notes: [],
+      report: '',
+      issues: [],
+      files: [],
+      tools: [],
+      capabilities: [],
+      toolIds: [],
+      methodIds: [],
+      formats: null,
+      workspaceFiles: [],
+      inputFiles: [],
+      artifactFiles: [],
+      options: () => {},
+      skills: async () => [],
+      methods: async () => [],
+      directory: async () => [],
+      summarize: () => ({ question: '', answer: '', sources: [], steps: [], questions: [], suggestions: [] }),
+      lookup: async () => ({ rows: [], tool_name: '', source: '', provider: '', as_of: '', retrieved_at: '', limitations: [] }),
+      query: async () => ({ rows: [], tool_name: '', source: '', provider: '', as_of: '', retrieved_at: '', limitations: [] }),
+      send: async (q, opts) => {
+        sentCalls.push({ q, opts });
+      },
+      cancel: async () => {},
+      reset: async () => {},
+      prefill: () => 'applied',
+      setDraft: () => {},
+      upload: async () => {},
+      remove: () => {},
+      rename: async () => {},
+      trash: async () => {},
+      choose: () => {},
+      format: () => {},
+      vote: () => {},
+      save: async () => {},
+      track: () => {},
+      log: () => {},
+      reopen: async () => {},
+      queryRows: async () => [],
+      refreshHistory: async () => {},
+      m2: {
+        listSkills: async () => [],
+        listFolders: async () => [],
+        searchMentions: async () => ({ query: '', tickers: [], sessionFiles: [], knowledge: [], reports: [] }),
+      },
+    };
+    wb = shell.createWorkbench(env.root);
+    const paint = (detail, terminalOverride, routeOverride = route) => {
+      const ws = fingptWorkspaceModel({
+        state: { ...state, route: routeOverride, detail },
+        route: routeOverride,
+        detail,
+        catalog: okCatalog,
+        terminal: { ...baseTerm, ...terminalOverride },
+      });
+      ws.onResearchDepthChange = (nextDepth) => {
+        state.researchMode = nextDepth;
+        state.researchDepth = nextDepth;
+      };
+      wb.paint({
+        className: 'app-shell',
+        topbar: topbarModel({ route: routeOverride, contextOpen: false }),
+        rail: primaryRailModel({ route: routeOverride }),
+        page: '',
+        context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+        fingpt: ws,
+      });
+    };
+
+    // 1. Fresh session: /plan and /deep are mutually exclusive in the bottom composer bar
+    paint(null, {});
+    await flush(60);
+    const editor = env.root.querySelector('#fingpt-question');
+    assert.ok(editor, 'Composer renders on fresh session');
+
+    const typeRich = (el, text) => {
+      el.textContent = text;
+      el._value = text;
+      el.dispatchEvent(new env.DomEvent('input', { bubbles: true }));
+    };
+
+    typeRich(editor, '/plan');
+    await flush(40);
+    env.root.querySelector('[data-slash-option="plan"]').click();
+    await flush(40);
+    assert.ok(env.root.querySelector('[data-plan-mode-chip="true"]'), '/plan shows Plan chip');
+    assert.equal(env.root.querySelector('[data-deep-research-chip="true"]'), null, 'Deep chip is absent when Plan is active');
+
+    typeRich(editor, '/deep');
+    await flush(40);
+    env.root.querySelector('[data-slash-option="deep"]').click();
+    await flush(40);
+    assert.ok(env.root.querySelector('[data-deep-research-chip="true"]'), '/deep shows 深度研究 chip');
+    assert.equal(env.root.querySelector('[data-plan-mode-chip="true"]'), null, 'Enabling /deep clears Plan chip (mutually exclusive)');
+
+    typeRich(editor, '/plan');
+    await flush(40);
+    env.root.querySelector('[data-slash-option="plan"]').click();
+    await flush(40);
+    assert.ok(env.root.querySelector('[data-plan-mode-chip="true"]'), 'Re-enabling /plan shows Plan chip');
+    assert.equal(env.root.querySelector('[data-deep-research-chip="true"]'), null, 'Enabling /plan clears 深度研究 chip (mutually exclusive)');
+
+    // Switch back to /deep and submit Turn 1 in fresh session -> automatically passes planFirst: true without fake Plan inline token
+    typeRich(editor, '/deep');
+    await flush(40);
+    env.root.querySelector('[data-slash-option="deep"]').click();
+    await flush(40);
+
+    typeRich(editor, '深度分析宁德时代盈利周期与估值');
+    await flush(40);
+    env.root.querySelector('.fg-send-btn[aria-label="发送"]').click();
+    await flush(60);
+
+    assert.equal(sentCalls.length, 1);
+    assert.equal(sentCalls[0].opts.deepResearch, true, 'Turn 1 sends deepResearch: true');
+    assert.equal(sentCalls[0].opts.planFirst, true, 'Fresh-session Deep Research Turn 1 automatically enables planFirst: true');
+    assert.equal(
+      sentCalls[0].opts.inlineTokens?.some((tk) => tk.kind === 'plan') || false,
+      false,
+      'Auto-plan for Deep Research does not pollute user bubble with a redundant Plan inline token',
+    );
+
+    // 2. Backend returns turn_meta { plan_first: true, deep_research: true } -> Plan outline card renders with Deep Research ON by default
+    const outlineMd = [
+      '### 研究提纲',
+      '1. 行业周期与市占率格局',
+      '2. 财务质量与现金流拆解',
+      '3. 估值锚与核心风险',
+    ].join('\n');
+    const activeRoute = { page: 'fingpt', view: 'ask', sessionId: 's-deep-auto-plan', mode: 'agent' };
+    const planDetail = {
+      id: 's-deep-auto-plan',
+      session_id: 's-deep-auto-plan',
+      title: '宁德时代盈利周期与估值',
+      session_family: 'external_harness',
+      harness_id: 'builtin-codex',
+      harness_name: 'Codex',
+      model: 'gpt-5.4',
+      mode: 'agent',
+      status: 'completed',
+      fingpt_terminal: true,
+      messages: [
+        { id: 'u1', role: 'user', text: '深度分析宁德时代盈利周期与估值', turn_id: 'turn-1' },
+        { id: 'a1', role: 'assistant', text: outlineMd, turn_id: 'turn-1' },
+      ],
+      turns: [
+        {
+          id: 'turn-1',
+          turn_id: 'turn-1',
+          round_number: 1,
+          question: '深度分析宁德时代盈利周期与估值',
+          mode: 'agent',
+          deep_research: true,
+          plan_first: true,
+          status: 'completed',
+          answer: outlineMd,
+          sources: [],
+        },
+      ],
+      plan: [],
+      steps: [],
+    };
+    const projected = projectHarnessSession(planDetail);
+    assert.equal(projected.turns[0].turnMeta?.planFirst, true, 'projectTurnMeta projects plan_first -> planFirst');
+    assert.equal(projected.turns[0].turnMeta?.deepResearch, true, 'projectTurnMeta projects deep_research -> deepResearch');
+
+    paint(planDetail, {
+      messages: projected.messages,
+      turns: projected.turns,
+      status: 'completed',
+    }, activeRoute);
+    await flush(60);
+
+    const outlineCard = env.root.querySelector('[data-plan-outline-card="true"]');
+    assert.ok(outlineCard, 'Deep Research auto-plan Turn 1 renders FinGPTPlanOutlineCard automatically via turnMeta.planFirst');
+    const deepSwitch = outlineCard.querySelector('input[type="checkbox"][role="switch"]');
+    assert.ok(deepSwitch, 'Outline card renders Deep Research switch');
+    assert.equal(deepSwitch.checked, true, 'Deep Research switch defaults ON for Deep Research auto-plan');
+
+    // Reorder row 2 up -> order updates & Reset button appears, clicking Reset restores initial order
+    const moveUpBtn = outlineCard.querySelectorAll('[data-plan-outline-move-up]')[1];
+    assert.ok(moveUpBtn, 'Outline row renders reorder-up button');
+    moveUpBtn.click();
+    await flush(30);
+    const reorderedTitles = Array.from(outlineCard.querySelectorAll('[data-plan-outline-edit]'), (el) => el.textContent);
+    assert.equal(reorderedTitles[0], '财务质量与现金流拆解', 'Moving row 2 up promotes it to first chapter');
+    const resetBtn = outlineCard.querySelector('[data-plan-outline-reset="true"]');
+    assert.ok(resetBtn, 'Dirty outline reveals 1-click Reset button');
+    resetBtn.click();
+    await flush(30);
+    assert.equal(
+      outlineCard.querySelector('[data-plan-outline-edit]').textContent,
+      '行业周期与市占率格局',
+      'Reset restores original AI outline order',
+    );
+
+    // Feature #3: Duplicate outline markdown is collapsed into quiet disclosure above the card
+    assert.ok(env.root.querySelector('[data-plan-raw-collapse="true"]'), 'Duplicate outline markdown collapses cleanly into disclosure');
+
+    // Feature #2: Per-chapter deliverable + skill perspective drawer attaches micro-tags and forwards chapterSpecs
+    outlineCard.querySelector('[data-plan-outline-config-trigger]').click();
+    await flush(30);
+    const configDrawer = outlineCard.querySelector('[data-plan-outline-config]');
+    assert.ok(configDrawer, 'Per-chapter deliverable/skill config drawer opens');
+    configDrawer.querySelector('[data-plan-outline-deliverable-opt="xlsx"]').click();
+    await flush(20);
+    configDrawer.querySelector('[data-plan-outline-deliverable-opt="chart"]').click();
+    await flush(20);
+    assert.equal(outlineCard.querySelector('[data-plan-outline-tag="xlsx"]'), null, 'Duplicate micro-tags stay hidden while config drawer is open');
+    outlineCard.querySelector('[data-plan-outline-config-trigger]').click();
+    await flush(20);
+    assert.ok(outlineCard.querySelector('[data-plan-outline-tag="xlsx"]'), 'Excel deliverable micro-tag appears on chapter once drawer closes');
+    assert.ok(outlineCard.querySelector('[data-plan-outline-tag="chart"]'), 'Chart deliverable micro-tag appears on chapter once drawer closes');
+
+    // Feature #4: Outline template menu applies built-in institutional template & saves custom template
+    outlineCard.querySelector('[data-plan-outline-templates-trigger="true"]').click();
+    await flush(30);
+    const tplMenu = outlineCard.querySelector('[data-plan-outline-templates-menu="true"]');
+    assert.ok(tplMenu, 'Outline template popover opens from card header');
+    tplMenu.querySelector('[data-plan-outline-save-template-trigger="true"]').click();
+    await flush(20);
+    const tplInput = tplMenu.querySelector('[data-plan-outline-save-template-input="true"]');
+    tplInput.value = '我的新能源深度';
+    tplInput._valueTracker?.setValue?.('');
+    tplInput.dispatchEvent(new env.DomEvent('input', { bubbles: true }));
+    await flush(20);
+    tplMenu.querySelector('[data-plan-outline-save-template-confirm="true"]').click();
+    await flush(30);
+    assert.match(tplMenu.textContent || '', /我的新能源深度/, 'Saved custom template appears under 我的模板');
+    tplMenu.querySelector('[data-plan-outline-template="builtin-industry-cycle"]').click();
+    await flush(30);
+    assert.equal(outlineCard.querySelectorAll('[data-plan-outline-row]').length, 4, 'Applying built-in template populates 4 chapters');
+    outlineCard.querySelector('[data-plan-outline-reset="true"]').click();
+    await flush(30);
+
+    // Feature #1: 「再改一版」 sends a new planFirst: true turn without launching full execution
+    const reviseBtn = outlineCard.querySelector('[data-plan-outline-revise="true"]');
+    assert.ok(reviseBtn, '再改一版 button renders beside primary CTA');
+    reviseBtn.click();
+    await flush(60);
+    assert.equal(sentCalls.length, 2, 'Clicking 再改一版 submits an outline revision turn');
+    assert.equal(sentCalls[1].opts.planFirst, true, '再改一版 keeps planFirst: true');
+    assert.equal(sentCalls[1].opts.deepResearch, true, '再改一版 preserves current deepResearch mode');
+
+    // 3. Follow-up turn in existing session (messages.length > 0) with Deep Research ON does NOT repeat auto-plan
+    const followEditor = env.root.querySelector('#fingpt-question');
+    typeRich(followEditor, '顺便补充一下储能业务的毛利率变化');
+    await flush(40);
+    env.root.querySelector('.fg-send-btn[aria-label="发送"]').click();
+    await flush(60);
+
+    assert.equal(sentCalls.length, 3);
+    assert.equal(sentCalls[2].opts.deepResearch, true, 'Follow-up turn keeps deepResearch: true');
+    assert.equal(Boolean(sentCalls[2].opts.planFirst), false, 'Follow-up turn in existing session does NOT force planFirst: true');
+
+    // 4. Relative sidebar time never renders "0 年" for 360–364 day old sessions
+    const nowSec = Math.floor(Date.now() / 1000);
+    paint(planDetail, {
+      messages: projected.messages,
+      turns: projected.turns,
+      status: 'completed',
+      history: [
+        { id: 'h-362d', title: '一年前边缘会话', href: '#/fingpt?session=h-362d', running: false, mode: 'agent', time: nowSec - 362 * 86400 },
+        { id: 'h-365d', title: '整一年会话', href: '#/fingpt?session=h-365d', running: false, mode: 'agent', time: nowSec - 365 * 86400 },
+      ],
+    }, activeRoute);
+    await flush(60);
+    const timeTexts = Array.from(env.root.querySelectorAll('.fg-history-title time'), (el) => el.textContent);
+    assert.ok(timeTexts.includes('11 个月'), '362-day session renders 11 个月 instead of 0 年');
+    assert.ok(timeTexts.includes('1 年'), '365-day session renders 1 年');
+    assert.equal(timeTexts.includes('0 年'), false, 'Relative time must never output 0 年');
+  } finally {
+    try { wb?.dispose?.(); } catch { /* ignore */ }
     env.restore();
   }
 });

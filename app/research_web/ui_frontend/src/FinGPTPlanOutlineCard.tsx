@@ -1,12 +1,126 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, ToggleSwitch } from './components';
-import type { ConfirmedOutlineInput } from './fingpt-m2-types';
+import { Button } from './components';
+import type {
+  ConfirmedOutlineChapterSpec,
+  ConfirmedOutlineDeliverable,
+  ConfirmedOutlineInput,
+  FinGPTSkillItem,
+} from './fingpt-m2-types';
 import { ShellIcon } from './icons';
 
 export interface EditablePlanItem {
   id: string;
   text: string;
   checked: boolean;
+  deliverables?: ConfirmedOutlineDeliverable[];
+  skillId?: string;
+  skillName?: string;
+}
+
+export interface PlanOutlineTemplateItem {
+  text: string;
+  deliverables?: ConfirmedOutlineDeliverable[];
+  skillId?: string;
+  skillName?: string;
+}
+
+export interface PlanOutlineTemplate {
+  id: string;
+  name: string;
+  builtin?: boolean;
+  items: PlanOutlineTemplateItem[];
+}
+
+const PLAN_TEMPLATES_STORAGE_KEY = 'rwb.fingpt.plan_templates.v1';
+
+const DELIVERABLE_OPTIONS: ReadonlyArray<{
+  id: ConfirmedOutlineDeliverable;
+  label: string;
+  icon: 'table' | 'chart' | 'fileText';
+}> = [
+  { id: 'xlsx', label: 'Excel 底表', icon: 'table' },
+  { id: 'chart', label: '交互活图', icon: 'chart' },
+  { id: 'memo', label: '专题笔记', icon: 'fileText' },
+];
+
+export const PLAN_OUTLINE_STARTER_TEMPLATES: ReadonlyArray<PlanOutlineTemplate> = [
+  {
+    id: 'builtin-equity-deep',
+    name: '个股深度框架',
+    builtin: true,
+    items: [
+      { text: '行业景气与竞争壁垒（空间增速、格局演变与护城河边界）' },
+      { text: '财务质量与自由现金流拆解（盈利能力、资本开支与股东回报）', deliverables: ['xlsx'] },
+      { text: '估值锚与情景测算（历史分位、可比估值与三情景目标区间）', deliverables: ['chart', 'xlsx'] },
+      { text: '核心风险与关键跟踪催化（下行边界、业绩验证节点与证伪指标）' },
+    ],
+  },
+  {
+    id: 'builtin-industry-cycle',
+    name: '行业周期复盘',
+    builtin: true,
+    items: [
+      { text: '供需格局与价格周期（产能投放节奏、库存水位与价格弹性）', deliverables: ['chart'] },
+      { text: '产业链利润分配与成本曲线（上中下游议价权与边际成本锚）', deliverables: ['xlsx'] },
+      { text: '龙头横向对比与份额演变（技术路线、海外扩张与盈利分化）' },
+      { text: '周期拐点信号与配置建议（高频领先指标与标的筛选排序）' },
+    ],
+  },
+  {
+    id: 'builtin-earnings-event',
+    name: '财报 / 事件速评',
+    builtin: true,
+    items: [
+      { text: '业绩核心超预期与低于预期（收入/利润拆解及与一致预期偏差）', deliverables: ['xlsx'] },
+      { text: '分业务经营质量与前瞻指标（毛利率、订单/合同负债与现金流）', deliverables: ['chart'] },
+      { text: '管理层指引与盈利预测调整（全年节奏修正与关键假设变化）' },
+      { text: '市场定价与交易应对（估值消化程度、赔率评估与风控位）' },
+    ],
+  },
+];
+
+function loadSavedPlanTemplates(): PlanOutlineTemplate[] {
+  try {
+    const raw = globalThis.localStorage?.getItem(PLAN_TEMPLATES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out: PlanOutlineTemplate[] = [];
+    for (const entry of parsed) {
+      if (!entry || typeof entry.id !== 'string' || typeof entry.name !== 'string' || !Array.isArray(entry.items)) {
+        continue;
+      }
+      const cleanName = entry.name.trim().slice(0, 32);
+      const validItems: PlanOutlineTemplateItem[] = [];
+      for (const it of entry.items.slice(0, 12)) {
+        if (!it || typeof it.text !== 'string' || !it.text.trim()) continue;
+        const deliverables = Array.isArray(it.deliverables)
+          ? (it.deliverables.filter((d: unknown) => d === 'xlsx' || d === 'chart' || d === 'memo') as ConfirmedOutlineDeliverable[])
+          : undefined;
+        validItems.push({
+          text: it.text.trim().slice(0, 240),
+          ...(deliverables?.length ? { deliverables } : {}),
+          ...(typeof it.skillId === 'string' && it.skillId.trim() ? { skillId: it.skillId.trim().slice(0, 120) } : {}),
+          ...(typeof it.skillName === 'string' && it.skillName.trim() ? { skillName: it.skillName.trim().slice(0, 120) } : {}),
+        });
+      }
+      if (cleanName && validItems.length >= 1) {
+        out.push({ id: entry.id.slice(0, 64), name: cleanName, items: validItems });
+      }
+      if (out.length >= 20) break;
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function saveCustomPlanTemplates(templates: PlanOutlineTemplate[]): void {
+  try {
+    globalThis.localStorage?.setItem(PLAN_TEMPLATES_STORAGE_KEY, JSON.stringify(templates.slice(0, 20)));
+  } catch {
+    // Ignore storage quota or sandbox restrictions
+  }
 }
 
 export interface ParsedPlanOutline {
@@ -234,36 +348,157 @@ export function parsePlanOutlineItems(markdown: string): EditablePlanItem[] {
   return parsePlanOutline(markdown).items;
 }
 
+/**
+ * Split a `/plan` response into its concise opening checkup/framing (`lead`)
+ * and whether the duplicate outline/questions body should be collapsed into a
+ * disclosure above the interactive blueprint card.
+ */
+export function extractPlanMarkdownLead(markdown: string): { lead: string; hasCollapsedBody: boolean } {
+  const raw = String(markdown || '').trim();
+  if (!raw) return { lead: '', hasCollapsedBody: false };
+  const lines = raw.split(/\r?\n/);
+  let fenceMarker: string | null = null;
+  let cutIndex = -1;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim();
+    const fenceMatch = trimmed.match(/^(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const ch = fenceMatch[1][0];
+      if (!fenceMarker) fenceMarker = ch;
+      else if (fenceMarker === ch) fenceMarker = null;
+      continue;
+    }
+    if (fenceMarker || !trimmed) continue;
+
+    const headingMatch = trimmed.match(/^#{1,6}\s+(.+)$/);
+    const boldTitleMatch = !headingMatch ? trimmed.match(/^\*\*([^*]{2,80})\*\*[：:]?$/) : null;
+    const unwrappedHeading = (headingMatch ? headingMatch[1] : boldTitleMatch ? boldTitleMatch[1] : '')
+      .replace(/^\*\*|\*\*$/g, '')
+      .trim();
+    const isNumberedHeading = /^\d+(?:\.\d+)*[.．、)）]\s*/.test(unwrappedHeading);
+
+    if (unwrappedHeading) {
+      const kind = isNumberedHeading
+        ? classifyPureSectionTitle(unwrappedHeading)
+        : classifySectionTitle(unwrappedHeading);
+      if (kind === 'outline' || kind === 'questions') {
+        cutIndex = i;
+        break;
+      }
+    } else if (/^\d+[.．、)）]\s*/.test(trimmed)) {
+      const pureKind = classifyPureSectionTitle(trimmed);
+      if (pureKind === 'outline' || pureKind === 'questions') {
+        cutIndex = i;
+        break;
+      }
+    } else if (trimmed.length <= 28 && !/^[-*+\d]/.test(trimmed) && !/[。！？!?；;]/.test(trimmed)) {
+      const plainKind = classifySectionTitle(trimmed);
+      if (plainKind === 'outline' || plainKind === 'questions') {
+        cutIndex = i;
+        break;
+      }
+    }
+  }
+
+  if (cutIndex === -1) {
+    // Untitled outline: cut right before the first numbered chapter if there is an intro line above
+    for (let i = 0; i < lines.length; i += 1) {
+      if (/^\s*(?:#{1,6}\s+)?(?:\*\*)?1(?:[.．]\s+|[、)）]\s*)/.test(lines[i])) {
+        cutIndex = i;
+        break;
+      }
+    }
+  }
+
+  if (cutIndex < 0) return { lead: raw, hasCollapsedBody: false };
+  const lead = lines.slice(0, cutIndex).join('\n').trim();
+  const rest = lines.slice(cutIndex).join('\n').trim();
+  return { lead, hasCollapsedBody: rest.length > 0 };
+}
+
+interface ChapterDisplayParts {
+  title: string;
+  openDelim: string;
+  scope: string;
+  closeDelim: string;
+}
+
+function splitChapterDisplay(text: string): ChapterDisplayParts {
+  const raw = String(text || '');
+  // Match trailing parenthetical scope: e.g. `行业景气与市占率格局（动力/储能出货增速…）`
+  const parenMatch = raw.match(/^(.{2,36}?)([（(])([^）)]{4,})([）)])$/);
+  if (parenMatch) {
+    return {
+      title: parenMatch[1],
+      openDelim: parenMatch[2],
+      scope: parenMatch[3],
+      closeDelim: parenMatch[4],
+    };
+  }
+  // Match colon scope: e.g. `事实层：复盘区间涨跌幅与成交量`
+  const colonMatch = raw.match(/^(.{2,24}?)([：:])(.{4,})$/);
+  if (colonMatch) {
+    return {
+      title: colonMatch[1],
+      openDelim: colonMatch[2],
+      scope: colonMatch[3],
+      closeDelim: '',
+    };
+  }
+  return { title: raw, openDelim: '', scope: '', closeDelim: '' };
+}
+
 export function FinGPTPlanOutlineCard({
   sourceKey,
   sourceTurnId,
   markdown,
   defaultDeepResearch,
   busy,
+  availableSkills = [],
+  onEnsureSkills,
   onConfirmRun,
+  onReviseOutline,
 }: {
   sourceKey: string;
   sourceTurnId?: string;
   markdown: string;
   defaultDeepResearch: boolean;
   busy: boolean;
+  availableSkills?: FinGPTSkillItem[];
+  onEnsureSkills?: () => void;
   onConfirmRun: (
     prompt: string,
     opts: { deepResearch: boolean; confirmedOutline?: ConfirmedOutlineInput },
+  ) => Promise<boolean> | void;
+  onReviseOutline?: (
+    prompt: string,
+    opts: { deepResearch: boolean },
   ) => Promise<boolean> | void;
 }) {
   const [parsed, setParsed] = useState<ParsedPlanOutline>(() => parsePlanOutline(markdown));
   const [items, setItems] = useState<EditablePlanItem[]>(() => parsed.items);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
+  const [configItemId, setConfigItemId] = useState<string | null>(null);
+  const [skillFilter, setSkillFilter] = useState('');
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [customTemplates, setCustomTemplates] = useState<PlanOutlineTemplate[]>(() => loadSavedPlanTemplates());
+  const [saveTplOpen, setSaveTplOpen] = useState(false);
+  const [saveTplName, setSaveTplName] = useState('');
   const [addingOpen, setAddingOpen] = useState(false);
   const [newItemText, setNewItemText] = useState('');
   const [supplementNote, setSupplementNote] = useState('');
   const [useDeep, setUseDeep] = useState(defaultDeepResearch);
   const [submitting, setSubmitting] = useState(false);
   const [submittedCount, setSubmittedCount] = useState<number | null>(null);
+  const [submittedKind, setSubmittedKind] = useState<'run' | 'revise'>('run');
+  const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
   const cardRef = useRef<HTMLElement | null>(null);
   const addInputRef = useRef<HTMLInputElement | null>(null);
+  const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const saveTplInputRef = useRef<HTMLInputElement | null>(null);
   const rowBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   useEffect(() => {
@@ -272,11 +507,19 @@ export function FinGPTPlanOutlineCard({
     setItems(next.items);
     setEditingId(null);
     setEditDraft('');
+    setConfigItemId(null);
+    setSkillFilter('');
+    setTemplatesOpen(false);
+    setSaveTplOpen(false);
+    setSaveTplName('');
     setAddingOpen(false);
     setNewItemText('');
     setSupplementNote('');
     setSubmitting(false);
     setSubmittedCount(null);
+    setSubmittedKind('run');
+    setDraggedId(null);
+    setDragOverId(null);
   }, [sourceKey, markdown]);
 
   useEffect(() => {
@@ -287,7 +530,55 @@ export function FinGPTPlanOutlineCard({
     if (addingOpen) addInputRef.current?.focus();
   }, [addingOpen]);
 
+  useEffect(() => {
+    if (saveTplOpen) saveTplInputRef.current?.focus();
+  }, [saveTplOpen]);
+
+  useEffect(() => {
+    if (!templatesOpen && !configItemId) return;
+    const onPointerDown = (ev: MouseEvent) => {
+      const target = ev.target as Node | null;
+      if (!target) return;
+      if (templatesOpen && !cardRef.current?.querySelector('.fg-plan-outline-tpl-anchor')?.contains(target)) {
+        setTemplatesOpen(false);
+        setSaveTplOpen(false);
+      }
+      if (configItemId) {
+        const activeRow = Array.from(cardRef.current?.querySelectorAll('[data-plan-outline-row]') || []).find(
+          (el) => el.getAttribute('data-plan-outline-row') === configItemId,
+        );
+        if (!activeRow?.contains(target)) {
+          setConfigItemId(null);
+        }
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape') return;
+      if (saveTplOpen) {
+        setSaveTplOpen(false);
+      } else if (templatesOpen) {
+        setTemplatesOpen(false);
+      } else if (configItemId) {
+        setConfigItemId(null);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [templatesOpen, saveTplOpen, configItemId]);
+
   if (submittedCount !== null) {
+    if (submittedKind === 'revise') {
+      return (
+        <div className="fg-plan-outline-confirmed" data-plan-outline-confirmed="true" role="status">
+          <ShellIcon name="refresh" />
+          <span>已提交修改意见，正在生成新版研究提纲…</span>
+        </div>
+      );
+    }
     const isParallel = useDeep && submittedCount >= 2;
     return (
       <div className="fg-plan-outline-confirmed" data-plan-outline-confirmed="true" role="status">
@@ -304,11 +595,105 @@ export function FinGPTPlanOutlineCard({
   if (parsed.items.length < 2) return null;
 
   const checkedItems = items.filter((it) => it.checked && it.text.trim().length > 0);
+  const isDirty =
+    items.length !== parsed.items.length ||
+    items.some(
+      (it, idx) =>
+        it.text !== parsed.items[idx]?.text ||
+        it.checked !== parsed.items[idx]?.checked ||
+        Boolean(it.deliverables?.length) ||
+        Boolean(it.skillId),
+    );
 
   const startEdit = (it: EditablePlanItem) => {
+    setConfigItemId(null);
     setEditingId(it.id);
     setEditDraft(it.text);
   };
+
+  const toggleConfigDrawer = (id: string) => {
+    setEditingId(null);
+    setSkillFilter('');
+    const next = configItemId === id ? null : id;
+    setConfigItemId(next);
+    if (next) onEnsureSkills?.();
+  };
+
+  const toggleDeliverable = (id: string, key: ConfirmedOutlineDeliverable) => {
+    setItems((prev) =>
+      prev.map((x) => {
+        if (x.id !== id) return x;
+        const cur = x.deliverables || [];
+        const next = cur.includes(key) ? cur.filter((d) => d !== key) : [...cur, key];
+        return { ...x, deliverables: next.length ? next : undefined };
+      }),
+    );
+  };
+
+  const setItemSkill = (id: string, skill: FinGPTSkillItem | null) => {
+    setItems((prev) =>
+      prev.map((x) =>
+        x.id === id
+          ? {
+              ...x,
+              skillId: skill?.id || undefined,
+              skillName: skill?.name || skill?.id || undefined,
+            }
+          : x,
+      ),
+    );
+  };
+
+  const applyTemplate = (tpl: PlanOutlineTemplate) => {
+    setItems(
+      tpl.items.map((it, idx) => ({
+        id: `tpl-${tpl.id}-${Date.now()}-${idx + 1}`,
+        text: it.text,
+        checked: true,
+        ...(it.deliverables?.length ? { deliverables: [...it.deliverables] } : {}),
+        ...(it.skillId ? { skillId: it.skillId, skillName: it.skillName } : {}),
+      })),
+    );
+    setEditingId(null);
+    setConfigItemId(null);
+    setTemplatesOpen(false);
+    setSaveTplOpen(false);
+  };
+
+  const handleSaveCurrentTemplate = () => {
+    const name = saveTplName.trim();
+    const active = items.filter((it) => it.text.trim().length > 0);
+    if (!name || !active.length) return;
+    const nextTpl: PlanOutlineTemplate = {
+      id: `custom-${Date.now()}`,
+      name: name.slice(0, 32),
+      items: active.map((it) => ({
+        text: it.text.trim(),
+        ...(it.deliverables?.length ? { deliverables: [...it.deliverables] } : {}),
+        ...(it.skillId ? { skillId: it.skillId, skillName: it.skillName } : {}),
+      })),
+    };
+    const nextList = [nextTpl, ...customTemplates.filter((t) => t.name !== nextTpl.name)].slice(0, 20);
+    setCustomTemplates(nextList);
+    saveCustomPlanTemplates(nextList);
+    setSaveTplName('');
+    setSaveTplOpen(false);
+  };
+
+  const handleDeleteTemplate = (id: string) => {
+    const nextList = customTemplates.filter((t) => t.id !== id);
+    setCustomTemplates(nextList);
+    saveCustomPlanTemplates(nextList);
+  };
+
+  const buildChapterSpecs = (selected: EditablePlanItem[]): ConfirmedOutlineChapterSpec[] =>
+    selected
+      .filter((it) => Boolean(it.deliverables?.length || it.skillId))
+      .map((it) => ({
+        title: it.text.trim(),
+        ...(it.deliverables?.length ? { deliverables: [...it.deliverables] } : {}),
+        ...(it.skillId ? { skillId: it.skillId, skillName: it.skillName } : {}),
+      }));
 
   const commitEdit = (id: string) => {
     const clean = editDraft.trim();
@@ -324,6 +709,57 @@ export function FinGPTPlanOutlineCard({
     setEditingId(null);
     setEditDraft('');
     queueMicrotask(() => rowBtnRefs.current[id]?.focus());
+  };
+
+  const moveItem = (index: number, delta: -1 | 1) => {
+    const nextIndex = index + delta;
+    if (nextIndex < 0 || nextIndex >= items.length) return;
+    setItems((prev) => {
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(nextIndex, 0, moved);
+      return next;
+    });
+  };
+
+  const reorderById = (fromId: string, toId: string) => {
+    if (!fromId || !toId || fromId === toId) return;
+    setItems((prev) => {
+      const fromIdx = prev.findIndex((x) => x.id === fromId);
+      const toIdx = prev.findIndex((x) => x.id === toId);
+      if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return next;
+    });
+  };
+
+  const handleReset = () => {
+    setItems(parsed.items.map((it) => ({ ...it })));
+    setEditingId(null);
+    setEditDraft('');
+  };
+
+  const handleToggleAll = () => {
+    const allChecked = items.length > 0 && checkedItems.length === items.length;
+    setItems((prev) => prev.map((x) => ({ ...x, checked: !allChecked })));
+  };
+
+  const handleQuickReplyQuestion = (idx: number) => {
+    const prefix = `问题${idx + 1}：`;
+    setSupplementNote((prev) => {
+      const trimmed = prev.trim();
+      if (trimmed.includes(prefix)) return prev;
+      return trimmed ? `${trimmed}\n${prefix}` : prefix;
+    });
+    queueMicrotask(() => {
+      const el = noteInputRef.current;
+      if (!el) return;
+      el.focus();
+      const len = el.value.length;
+      el.setSelectionRange?.(len, len);
+    });
   };
 
   const closeAdd = () => {
@@ -347,9 +783,31 @@ export function FinGPTPlanOutlineCard({
     closeAdd();
   };
 
+  const resolveEffectiveItems = (): EditablePlanItem[] => {
+    let resolved = items;
+    if (editingId) {
+      const cleanEdit = editDraft.trim();
+      if (cleanEdit) {
+        resolved = resolved.map((x) => (x.id === editingId ? { ...x, text: cleanEdit } : x));
+      }
+    }
+    if (addingOpen) {
+      const cleanNew = newItemText.trim();
+      if (cleanNew) {
+        resolved = [
+          ...resolved,
+          { id: `plan-item-pending-${Date.now()}`, text: cleanNew, checked: true },
+        ];
+      }
+    }
+    return resolved;
+  };
+
   const handleRun = async () => {
-    if (!checkedItems.length || busy || submitting) return;
-    const chapters = checkedItems.map((it) => it.text.trim()).filter(Boolean);
+    const effective = resolveEffectiveItems().filter((it) => it.checked && it.text.trim().length > 0);
+    if (!effective.length || busy || submitting) return;
+    const chapters = effective.map((it) => it.text.trim()).filter(Boolean);
+    const chapterSpecs = buildChapterSpecs(effective);
     const extra = supplementNote.trim();
     const isParallel = useDeep && chapters.length >= 2;
     const header = isParallel
@@ -360,11 +818,13 @@ export function FinGPTPlanOutlineCard({
       chapters,
       ...(extra ? { supplementNote: extra } : {}),
       ...(sourceTurnId ? { sourceTurnId } : {}),
+      ...(chapterSpecs.length ? { chapterSpecs } : {}),
     };
     setSubmitting(true);
     try {
       const ok = await onConfirmRun(prompt, { deepResearch: useDeep, confirmedOutline });
       if (ok !== false) {
+        setSubmittedKind('run');
         setSubmittedCount(chapters.length);
       }
     } finally {
@@ -372,10 +832,58 @@ export function FinGPTPlanOutlineCard({
     }
   };
 
+  const handleRevise = async () => {
+    const effective = resolveEffectiveItems().filter((it) => it.checked && it.text.trim().length > 0);
+    if (!onReviseOutline || !effective.length || busy || submitting) return;
+    const chapterLines = effective.map((it, idx) => {
+      const tags: string[] = [];
+      for (const d of it.deliverables || []) {
+        const label = DELIVERABLE_OPTIONS.find((opt) => opt.id === d)?.label;
+        if (label) tags.push(`必出${label}`);
+      }
+      if (it.skillId) tags.push(`视角：${it.skillName || it.skillId}`);
+      return tags.length ? `${idx + 1}. ${it.text.trim()}（${tags.join('；')}）` : `${idx + 1}. ${it.text.trim()}`;
+    });
+    const extra = supplementNote.trim();
+    const prompt = [
+      '请结合我调整后的章节结构与补充说明，重新优化一版研究提纲（仍保持只读确认，暂不启动正式执行）：',
+      ...chapterLines,
+      ...(extra ? ['', `补充意见与待确认问题回复：${extra}`] : []),
+    ].join('\n');
+    setSubmitting(true);
+    try {
+      const ok = await onReviseOutline(prompt, { deepResearch: useDeep });
+      if (ok !== false) {
+        setSubmittedKind('revise');
+        setSubmittedCount(effective.length);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const filteredConfigSkills = availableSkills.filter((sk) => {
+    const q = skillFilter.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (sk.name || '').toLowerCase().includes(q) ||
+      (sk.id || '').toLowerCase().includes(q) ||
+      (sk.description || '').toLowerCase().includes(q) ||
+      (sk.category || '').toLowerCase().includes(q)
+    );
+  });
+
   const notePlaceholder =
     parsed.questions.length > 0
       ? `回复上方 ${parsed.questions.length} 项待确认问题，或补充口径与交付要求（选填）…`
       : '补充额外关注点、口径偏好或输出要求（选填）…';
+  const noteRows = supplementNote.includes('\n') || supplementNote.length > 52 ? 2 : 1;
+  const parallelBadge =
+    useDeep && checkedItems.length >= 2
+      ? `分章并行 · ${Math.min(checkedItems.length, 5)} 路`
+      : useDeep
+        ? '深度研究'
+        : '单轮执行';
 
   return (
     <section
@@ -385,20 +893,177 @@ export function FinGPTPlanOutlineCard({
       data-plan-outline-card="true"
     >
       <div className="fg-plan-outline-head">
-        <span className="fg-plan-outline-title">确认研究提纲</span>
-        <span className="fg-plan-outline-count is-num">
-          已选 {checkedItems.length} / {items.length}
-        </span>
+        <div className="fg-plan-outline-head-left">
+          <ShellIcon name="listChecks" />
+          <span className="fg-plan-outline-title">研究提纲</span>
+          <span className="fg-plan-outline-pill">{parallelBadge}</span>
+        </div>
+        <div className="fg-plan-outline-head-right">
+          {isDirty && (
+            <button
+              type="button"
+              className="fg-plan-outline-head-btn"
+              data-plan-outline-reset="true"
+              onClick={handleReset}
+            >
+              <ShellIcon name="undo" />
+              <span>重置</span>
+            </button>
+          )}
+          <div className="fg-plan-outline-tpl-anchor">
+            <button
+              type="button"
+              className={`fg-plan-outline-head-btn${templatesOpen ? ' is-open' : ''}`}
+              data-plan-outline-templates-trigger="true"
+              aria-expanded={templatesOpen}
+              onClick={() => {
+                setTemplatesOpen((v) => !v);
+                setSaveTplOpen(false);
+              }}
+            >
+              <ShellIcon name="bookmark" />
+              <span>模板</span>
+              <ShellIcon name="chevronDown" />
+            </button>
+            {templatesOpen && (
+              <div className="fg-plan-outline-tpl-menu" data-plan-outline-templates-menu="true" role="menu">
+                {customTemplates.length > 0 && (
+                  <div className="fg-plan-outline-tpl-group">
+                    <span className="fg-plan-outline-tpl-group-label">我的模板</span>
+                    {customTemplates.map((tpl) => (
+                      <div key={tpl.id} className="fg-plan-outline-tpl-row">
+                        <button
+                          type="button"
+                          className="fg-plan-outline-tpl-apply"
+                          data-plan-outline-template={tpl.id}
+                          onClick={() => applyTemplate(tpl)}
+                        >
+                          <span className="fg-plan-outline-tpl-name">{tpl.name}</span>
+                          <span className="fg-plan-outline-tpl-meta is-num">{tpl.items.length} 章</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="fg-plan-outline-tpl-del"
+                          aria-label={`删除模板 ${tpl.name}`}
+                          onClick={() => handleDeleteTemplate(tpl.id)}
+                        >
+                          <ShellIcon name="close" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="fg-plan-outline-tpl-group">
+                  <span className="fg-plan-outline-tpl-group-label">机构经典模板</span>
+                  {PLAN_OUTLINE_STARTER_TEMPLATES.map((tpl) => (
+                    <div key={tpl.id} className="fg-plan-outline-tpl-row">
+                      <button
+                        type="button"
+                        className="fg-plan-outline-tpl-apply"
+                        data-plan-outline-template={tpl.id}
+                        onClick={() => applyTemplate(tpl)}
+                      >
+                        <span className="fg-plan-outline-tpl-name">{tpl.name}</span>
+                        <span className="fg-plan-outline-tpl-meta is-num">{tpl.items.length} 章</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <div className="fg-plan-outline-tpl-foot">
+                  {saveTplOpen ? (
+                    <div className="fg-plan-outline-tpl-save-form">
+                      <input
+                        ref={saveTplInputRef}
+                        type="text"
+                        className="fg-plan-outline-tpl-input"
+                        data-plan-outline-save-template-input="true"
+                        placeholder="模板名称（如：新能源个股深度）"
+                        value={saveTplName}
+                        onChange={(e) => setSaveTplName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                            e.preventDefault();
+                            handleSaveCurrentTemplate();
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            setSaveTplOpen(false);
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="fg-plan-outline-editor-btn is-primary"
+                        data-plan-outline-save-template-confirm="true"
+                        disabled={!saveTplName.trim()}
+                        onClick={handleSaveCurrentTemplate}
+                      >
+                        保存
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="fg-plan-outline-tpl-save-trigger"
+                      data-plan-outline-save-template-trigger="true"
+                      onClick={() => setSaveTplOpen(true)}
+                    >
+                      <ShellIcon name="plus" />
+                      <span>将当前提纲存为模板</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            className="fg-plan-outline-count is-num"
+            aria-label="切换全选研究章节"
+            data-tooltip={checkedItems.length === items.length ? '点击取消全选' : '点击全选全部章节'}
+            onClick={handleToggleAll}
+          >
+            已选 {checkedItems.length} / {items.length}
+          </button>
+        </div>
       </div>
 
       <ul className="fg-plan-outline-list">
         {items.map((item, idx) => {
           const isEditing = editingId === item.id;
+          const parts = splitChapterDisplay(item.text);
+          const isDragOver = dragOverId === item.id && draggedId !== item.id;
           return (
             <li
               key={item.id}
-              className={`fg-plan-outline-row${item.checked ? '' : ' is-unchecked'}`}
+              draggable={!isEditing}
+              className={`fg-plan-outline-row${item.checked ? '' : ' is-unchecked'}${isEditing ? ' is-editing' : ''}${draggedId === item.id ? ' is-dragging' : ''}${isDragOver ? ' is-drag-over' : ''}`}
               data-plan-outline-row={item.id}
+              onDragStart={(e) => {
+                if (isEditing) return;
+                setDraggedId(item.id);
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', item.id);
+              }}
+              onDragOver={(e) => {
+                if (!draggedId || draggedId === item.id) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                if (dragOverId !== item.id) setDragOverId(item.id);
+              }}
+              onDragLeave={() => {
+                if (dragOverId === item.id) setDragOverId(null);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                const fromId = draggedId || e.dataTransfer.getData('text/plain');
+                reorderById(fromId, item.id);
+                setDraggedId(null);
+                setDragOverId(null);
+              }}
+              onDragEnd={() => {
+                setDraggedId(null);
+                setDragOverId(null);
+              }}
             >
               <label className={`fg-plan-outline-checkbox${item.checked ? ' is-checked' : ''}`}>
                 <input
@@ -420,132 +1085,396 @@ export function FinGPTPlanOutlineCard({
                 {String(idx + 1).padStart(2, '0')}
               </span>
               {isEditing ? (
-                <textarea
-                  className="fg-plan-outline-editor"
-                  aria-label="编辑研究提纲条目"
-                  rows={2}
-                  autoFocus
-                  value={editDraft}
-                  onChange={(e) => setEditDraft(e.target.value)}
-                  onBlur={() => commitEdit(item.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                      e.preventDefault();
-                      commitEdit(item.id);
-                    } else if (e.key === 'Escape') {
-                      e.preventDefault();
-                      cancelEdit(item.id);
-                    }
-                  }}
-                />
+                <div className="fg-plan-outline-editor-wrap">
+                  <textarea
+                    className="fg-plan-outline-editor"
+                    aria-label="编辑研究提纲条目"
+                    rows={2}
+                    autoFocus
+                    value={editDraft}
+                    onChange={(e) => setEditDraft(e.target.value)}
+                    onBlur={() => commitEdit(item.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        commitEdit(item.id);
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        cancelEdit(item.id);
+                      }
+                    }}
+                  />
+                  <div className="fg-plan-outline-editor-bar">
+                    <span className="fg-plan-outline-editor-tip">Enter 保存 · Esc 取消</span>
+                    <div className="fg-plan-outline-editor-btns">
+                      <button
+                        type="button"
+                        className="fg-plan-outline-editor-btn"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => cancelEdit(item.id)}
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        className="fg-plan-outline-editor-btn is-primary"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => commitEdit(item.id)}
+                      >
+                        保存
+                      </button>
+                    </div>
+                  </div>
+                </div>
               ) : (
-                <button
-                  ref={(el) => {
-                    rowBtnRefs.current[item.id] = el;
-                  }}
-                  type="button"
-                  className="fg-plan-outline-text"
-                  data-plan-outline-edit={item.id}
-                  title="点击修改该章节"
-                  onClick={() => startEdit(item)}
-                >
-                  {item.text}
-                </button>
+                <div className="fg-plan-outline-item-main">
+                  <button
+                    ref={(el) => {
+                      rowBtnRefs.current[item.id] = el;
+                    }}
+                    type="button"
+                    className="fg-plan-outline-text"
+                    data-plan-outline-edit={item.id}
+                    title="点击修改该章节，拖拽可调整顺序"
+                    onClick={() => startEdit(item)}
+                  >
+                    <span className="fg-plan-outline-item-title">{parts.title}</span>
+                    {parts.scope && (
+                      <>
+                        <span className="fg-plan-outline-item-delim">{parts.openDelim}</span>
+                        <span className="fg-plan-outline-item-scope">{parts.scope}</span>
+                        {parts.closeDelim && (
+                          <span className="fg-plan-outline-item-delim">{parts.closeDelim}</span>
+                        )}
+                      </>
+                    )}
+                  </button>
+                  {configItemId !== item.id && (Boolean(item.deliverables?.length) || Boolean(item.skillId)) && (
+                    <div className="fg-plan-outline-item-tags" data-plan-outline-tags={item.id}>
+                      {(item.deliverables || []).map((dk) => {
+                        const opt = DELIVERABLE_OPTIONS.find((o) => o.id === dk);
+                        if (!opt) return null;
+                        return (
+                          <button
+                            key={dk}
+                            type="button"
+                            className="fg-plan-outline-tag"
+                            data-plan-outline-tag={dk}
+                            data-tooltip={`点击移除「${opt.label}」要求`}
+                            onClick={() => toggleDeliverable(item.id, dk)}
+                          >
+                            <ShellIcon name={opt.icon} />
+                            <span>{opt.label}</span>
+                            <ShellIcon name="close" />
+                          </button>
+                        );
+                      })}
+                      {item.skillId && (
+                        <button
+                          type="button"
+                          className="fg-plan-outline-tag is-skill"
+                          data-plan-outline-skill-tag={item.skillId}
+                          data-tooltip="点击移除该章节专属投研视角"
+                          onClick={() => setItemSkill(item.id, null)}
+                        >
+                          <ShellIcon name="bookOpen" />
+                          <span>{item.skillName || item.skillId}</span>
+                          <ShellIcon name="close" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {configItemId === item.id && (
+                    <div className="fg-plan-outline-config" data-plan-outline-config={item.id}>
+                      <div className="fg-plan-outline-config-group">
+                        <span className="fg-plan-outline-config-label">必出交付物</span>
+                        <div className="fg-plan-outline-config-pills">
+                          {DELIVERABLE_OPTIONS.map((opt) => {
+                            const active = Boolean(item.deliverables?.includes(opt.id));
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                className={`fg-plan-outline-config-pill${active ? ' is-active' : ''}`}
+                                data-plan-outline-deliverable-opt={opt.id}
+                                aria-pressed={active}
+                                onClick={() => toggleDeliverable(item.id, opt.id)}
+                              >
+                                <ShellIcon name={active ? 'check' : opt.icon} />
+                                <span>{opt.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div className="fg-plan-outline-config-group">
+                        <div className="fg-plan-outline-config-skill-head">
+                          <span className="fg-plan-outline-config-label">专属投研视角</span>
+                          {item.skillId && (
+                            <button
+                              type="button"
+                              className="fg-plan-outline-config-clear"
+                              onClick={() => setItemSkill(item.id, null)}
+                            >
+                              清除
+                            </button>
+                          )}
+                        </div>
+                        {availableSkills.length > 0 ? (
+                          <>
+                            <input
+                              type="text"
+                              className="fg-plan-outline-config-search"
+                              placeholder="搜索大师视角或研究框架…"
+                              value={skillFilter}
+                              onChange={(e) => setSkillFilter(e.target.value)}
+                            />
+                            <div className="fg-plan-outline-config-skills">
+                              {filteredConfigSkills.slice(0, 8).map((sk) => {
+                                const selected = item.skillId === sk.id;
+                                return (
+                                  <button
+                                    key={sk.id}
+                                    type="button"
+                                    className={`fg-plan-outline-config-pill${selected ? ' is-active' : ''}`}
+                                    data-plan-outline-skill-opt={sk.id}
+                                    aria-pressed={selected}
+                                    onClick={() => setItemSkill(item.id, selected ? null : sk)}
+                                  >
+                                    <ShellIcon name={selected ? 'check' : 'bookOpen'} />
+                                    <span>{sk.name || sk.id}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </>
+                        ) : (
+                          <span className="fg-plan-outline-config-empty">暂无可选投研技能</span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
-              <button
-                type="button"
-                className="fg-plan-outline-remove"
-                aria-label="移除该提纲项"
-                data-tooltip="移除"
-                onClick={() => setItems((prev) => prev.filter((x) => x.id !== item.id))}
-              >
-                <ShellIcon name="close" />
-              </button>
+              {!isEditing && (
+                <div className="fg-plan-outline-row-actions">
+                  {items.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        className="fg-plan-outline-move-btn"
+                        data-plan-outline-move-up={item.id}
+                        aria-label="上移该章节"
+                        data-tooltip="上移"
+                        disabled={idx === 0}
+                        onClick={() => moveItem(idx, -1)}
+                      >
+                        <ShellIcon name="chevronUp" />
+                      </button>
+                      <button
+                        type="button"
+                        className="fg-plan-outline-move-btn"
+                        data-plan-outline-move-down={item.id}
+                        aria-label="下移该章节"
+                        data-tooltip="下移"
+                        disabled={idx === items.length - 1}
+                        onClick={() => moveItem(idx, 1)}
+                      >
+                        <ShellIcon name="chevronDown" />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className={`fg-plan-outline-config-btn${configItemId === item.id || item.deliverables?.length || item.skillId ? ' is-active' : ''}`}
+                    data-plan-outline-config-trigger={item.id}
+                    aria-label={`配置章节交付物与视角 ${item.text}`}
+                    aria-expanded={configItemId === item.id}
+                    data-tooltip="交付物 / 视角"
+                    onClick={() => toggleConfigDrawer(item.id)}
+                  >
+                    <ShellIcon name="sliders" />
+                  </button>
+                  <button
+                    type="button"
+                    className="fg-plan-outline-edit-btn"
+                    data-plan-outline-edit-trigger={item.id}
+                    aria-label={`修改章节 ${item.text}`}
+                    data-tooltip="修改"
+                    onClick={() => startEdit(item)}
+                  >
+                    <ShellIcon name="pencil" />
+                  </button>
+                  <button
+                    type="button"
+                    className="fg-plan-outline-remove"
+                    aria-label="移除该提纲项"
+                    data-tooltip="移除"
+                    onClick={() => {
+                      if (configItemId === item.id) setConfigItemId(null);
+                      setItems((prev) => prev.filter((x) => x.id !== item.id));
+                    }}
+                  >
+                    <ShellIcon name="close" />
+                  </button>
+                </div>
+              )}
             </li>
           );
         })}
-      </ul>
 
-      {addingOpen && (
-        <div className="fg-plan-outline-add">
-          <input
-            ref={addInputRef}
-            type="text"
-            className="fg-plan-outline-add-input"
-            aria-label="新增研究章节"
-            placeholder="输入新增章节标题，按 Enter 确认…"
-            value={newItemText}
-            onChange={(e) => setNewItemText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                handleAdd();
-              } else if (e.key === 'Escape') {
-                e.preventDefault();
-                closeAdd();
-              }
-            }}
-          />
-          <Button size="sm" variant="ghost" onClick={handleAdd} disabled={!newItemText.trim()}>
-            添加
-          </Button>
-          <Button size="sm" variant="ghost" onClick={closeAdd}>
-            取消
-          </Button>
-        </div>
-      )}
-
-      <div className="fg-plan-outline-note-wrap">
-        <textarea
-          className="fg-plan-outline-note"
-          data-plan-outline-note="true"
-          aria-label="补充要求与确认说明"
-          rows={2}
-          placeholder={notePlaceholder}
-          value={supplementNote}
-          onChange={(e) => setSupplementNote(e.target.value)}
-          onKeyDown={(e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              handleRun();
-            }
-          }}
-        />
-      </div>
-
-      <div className="fg-plan-outline-foot">
-        <div className="fg-plan-outline-foot-left">
-          <ToggleSwitch
-            label="深度研究"
-            checked={useDeep}
-            onChange={(e) => setUseDeep(e.target.checked)}
-          />
-          {!addingOpen && (
-            <Button
-              size="sm"
-              variant="ghost"
+        <li className="fg-plan-outline-add-row">
+          {addingOpen ? (
+            <div className="fg-plan-outline-add">
+              <input
+                ref={addInputRef}
+                type="text"
+                className="fg-plan-outline-add-input"
+                aria-label="新增研究章节"
+                placeholder="输入新增章节标题（可用括号附研究范围），按 Enter 确认…"
+                value={newItemText}
+                onChange={(e) => setNewItemText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    handleAdd();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    closeAdd();
+                  }
+                }}
+              />
+              <Button size="sm" variant="ghost" onClick={handleAdd} disabled={!newItemText.trim()}>
+                添加
+              </Button>
+              <Button size="sm" variant="ghost" onClick={closeAdd}>
+                取消
+              </Button>
+            </div>
+          ) : (
+            <button
+              type="button"
               className="fg-plan-outline-add-trigger"
               data-plan-outline-add-trigger="true"
               onClick={() => setAddingOpen(true)}
             >
               <ShellIcon name="plus" />
               <span>添加章节</span>
-            </Button>
+            </button>
           )}
+        </li>
+      </ul>
+
+      {parsed.questions.length > 0 && (
+        <div className="fg-plan-outline-questions" data-plan-outline-questions="true">
+          <span className="fg-plan-outline-questions-label">待确认 · 点击快速回复</span>
+          <div className="fg-plan-outline-questions-list">
+            {parsed.questions.map((q, qIdx) => {
+              const answered = new RegExp(`(?:问题\\s*${qIdx + 1}\\s*[：:]|Q\\s*${qIdx + 1}\\b)`, 'i').test(
+                supplementNote,
+              );
+              return (
+                <button
+                  key={qIdx}
+                  type="button"
+                  className={`fg-plan-outline-question-btn${answered ? ' is-answered' : ''}`}
+                  data-plan-outline-question={qIdx + 1}
+                  data-answered={answered ? 'true' : undefined}
+                  onClick={() => handleQuickReplyQuestion(qIdx)}
+                >
+                  <span className="fg-plan-outline-question-tag is-num">
+                    {answered ? <ShellIcon name="check" /> : `Q${qIdx + 1}`}
+                  </span>
+                  <span className="fg-plan-outline-question-text">{q}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-        <Button
-          size="sm"
-          variant="primary"
-          className="fg-plan-outline-run"
-          data-plan-outline-run="true"
-          disabled={busy || submitting || checkedItems.length === 0}
-          onClick={() => {
-            void handleRun();
-          }}
-        >
-          <ShellIcon name="play" />
-          <span>开始研究</span>
-        </Button>
+      )}
+
+      <div className="fg-plan-outline-bottom">
+        <div className="fg-plan-outline-note-wrap">
+          <textarea
+            ref={noteInputRef}
+            className="fg-plan-outline-note"
+            data-plan-outline-note="true"
+            aria-label="补充要求与确认说明"
+            rows={noteRows}
+            placeholder={notePlaceholder}
+            value={supplementNote}
+            onChange={(e) => setSupplementNote(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                handleRun();
+              }
+            }}
+          />
+        </div>
+
+        <div className="fg-plan-outline-foot">
+          <div className="fg-plan-outline-foot-left">
+            <div className="fg-plan-outline-mode-seg" role="group" aria-label="执行方式">
+              <input
+                type="checkbox"
+                role="switch"
+                tabIndex={-1}
+                aria-hidden="true"
+                aria-label="深度研究"
+                className="fg-plan-outline-mode-native"
+                checked={useDeep}
+                onChange={(e) => setUseDeep(e.target.checked)}
+              />
+              <button
+                type="button"
+                className={`fg-plan-outline-mode-opt${!useDeep ? ' is-active' : ''}`}
+                aria-pressed={!useDeep}
+                onClick={() => setUseDeep(false)}
+              >
+                单轮执行
+              </button>
+              <button
+                type="button"
+                className={`fg-plan-outline-mode-opt${useDeep ? ' is-active' : ''}`}
+                aria-pressed={useDeep}
+                onClick={() => setUseDeep(true)}
+              >
+                深度并行
+              </button>
+            </div>
+          </div>
+          <div className="fg-plan-outline-foot-right">
+            {onReviseOutline && (
+              <button
+                type="button"
+                className="fg-plan-outline-revise"
+                data-plan-outline-revise="true"
+                disabled={busy || submitting || checkedItems.length === 0}
+                onClick={() => {
+                  void handleRevise();
+                }}
+              >
+                <ShellIcon name="refresh" />
+                <span>再改一版</span>
+              </button>
+            )}
+            <Button
+              size="sm"
+              variant="primary"
+              className="fg-plan-outline-run"
+              data-plan-outline-run="true"
+              disabled={busy || submitting || checkedItems.length === 0}
+              onClick={() => {
+                void handleRun();
+              }}
+            >
+              <span>开始研究</span>
+              <kbd className="fg-plan-outline-run-kbd" aria-hidden="true">⌘↵</kbd>
+              <ShellIcon name="arrowRight" />
+            </Button>
+          </div>
+        </div>
       </div>
     </section>
   );

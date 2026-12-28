@@ -98,10 +98,20 @@ export interface CollaborationMeta {
   failedBranches?: string[];
 }
 
+export type ConfirmedOutlineDeliverable = 'xlsx' | 'chart' | 'memo';
+
+export interface ConfirmedOutlineChapterSpec {
+  title: string;
+  deliverables?: ConfirmedOutlineDeliverable[];
+  skillId?: string;
+  skillName?: string;
+}
+
 export interface ConfirmedOutlineInput {
   chapters: string[];
   supplementNote?: string;
   sourceTurnId?: string;
+  chapterSpecs?: ConfirmedOutlineChapterSpec[];
 }
 
 export interface FocusSelection {
@@ -440,6 +450,8 @@ export interface ResearchTurnMeta {
   reasoningEffort?: string;
   transportUsed?: string;
   mode?: string;
+  deepResearch?: boolean;
+  planFirst?: boolean;
   status?: string;
   resumedNative?: boolean;
   handoffApplied?: boolean;

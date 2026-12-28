@@ -185,6 +185,15 @@ def partition_outline_chapters(chapters: list[str]) -> tuple[list[str], list[str
     return research, synthesis
 
 
+VALID_CHAPTER_DELIVERABLES = frozenset({"xlsx", "chart", "memo"})
+SAFE_CHAPTER_SKILL_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")
+CHAPTER_DELIVERABLE_PROMPTS: dict[str, str] = {
+    "xlsx": "必须产出结构清晰、含可复核数值/公式的 Excel 底表（`artifacts/...xlsx`）",
+    "chart": "必须产出符合 RWB v2 契约的交互式活图表（`artifacts/...chart.json`）并在结论中嵌入",
+    "memo": "必须将本专题深度过程笔记与核心证据落盘至 `artifacts/notes/`",
+}
+
+
 def normalize_confirmed_outline(raw: dict[str, Any] | None) -> dict[str, Any] | None:
     """Validate and normalize structured `confirmed_outline` payload from POST /turns."""
     if not isinstance(raw, dict):
@@ -201,11 +210,66 @@ def normalize_confirmed_outline(raw: dict[str, Any] | None) -> dict[str, Any] | 
         return None
     supplement_note = str(raw.get("supplement_note") or "").strip()[:4000]
     source_turn_id = str(raw.get("source_turn_id") or "").strip()[:120]
-    return {
+    chapter_specs: list[dict[str, Any]] = []
+    raw_specs = raw.get("chapter_specs")
+    if isinstance(raw_specs, list):
+        for spec_raw in raw_specs[:12]:
+            if not isinstance(spec_raw, dict):
+                continue
+            title = str(spec_raw.get("title") or "").strip()[:240]
+            if not title:
+                continue
+            deliverables: list[str] = []
+            for d in spec_raw.get("deliverables") or []:
+                dk = str(d or "").strip().lower()
+                if dk in VALID_CHAPTER_DELIVERABLES and dk not in deliverables:
+                    deliverables.append(dk)
+            raw_skill_id = str(spec_raw.get("skill_id") or spec_raw.get("skillId") or "").strip()[
+                :120
+            ]
+            skill_id = raw_skill_id if SAFE_CHAPTER_SKILL_ID_RE.match(raw_skill_id) else ""
+            skill_name = (
+                str(spec_raw.get("skill_name") or spec_raw.get("skillName") or "")
+                .replace("\r", " ")
+                .replace("\n", " ")
+                .strip()[:120]
+            )
+            if deliverables or skill_id:
+                chapter_specs.append(
+                    {
+                        "title": title,
+                        "deliverables": deliverables,
+                        "skill_id": skill_id,
+                        "skill_name": skill_name,
+                    }
+                )
+    result: dict[str, Any] = {
         "chapters": chapters,
         "supplement_note": supplement_note,
         "source_turn_id": source_turn_id,
     }
+    if chapter_specs:
+        result["chapter_specs"] = chapter_specs
+    return result
+
+
+def format_chapter_spec_directives(spec: dict[str, Any] | None) -> str:
+    """Render explicit per-chapter deliverable and skill perspective directives."""
+    if not isinstance(spec, dict):
+        return ""
+    lines: list[str] = []
+    for d in spec.get("deliverables") or []:
+        hint = CHAPTER_DELIVERABLE_PROMPTS.get(str(d))
+        if hint:
+            lines.append(f"- 必出交付物：{hint}")
+    skill_id = str(spec.get("skill_id") or "").strip()
+    skill_name = str(spec.get("skill_name") or "").strip()
+    if skill_id:
+        label = f"{skill_name} (`{skill_id}`)" if skill_name else f"`{skill_id}`"
+        lines.append(
+            f'- 专属分析视角：本章必须以 {label} 方法框架展开，请先调用 `get_skill_guide(skill_id="{skill_id}")` 读取完整方法论并严格贯彻。'
+        )
+    return "\n".join(lines)
 
 
 def _build_subagent_system_instructions(
@@ -1186,11 +1250,24 @@ async def run_confirmed_outline_turn(
             else ""
         )
 
+        chapter_spec_by_title = {
+            str(item.get("title") or "").strip(): item
+            for item in (confirmed_outline.get("chapter_specs") or [])
+            if isinstance(item, dict) and str(item.get("title") or "").strip()
+        }
+
         for idx, chapter_title in enumerate(research_chapters, start=1):
             sub_prompt_parts = [
                 f"【总研究提纲全局视图（你只需负责第 {idx} 项，其余章节由并行子智能体或总智能体负责）】\n{outline_overview}",
                 f"【你的专属负责章节】\n第 {idx} 章：{chapter_title}",
             ]
+            spec_directives = format_chapter_spec_directives(
+                chapter_spec_by_title.get(chapter_title)
+            )
+            if spec_directives:
+                sub_prompt_parts.append(
+                    f"【本章专属交付与分析视角要求（用户显式指定，必须落实）】\n{spec_directives}"
+                )
             if supplement_block:
                 sub_prompt_parts.append(supplement_block)
             if baseline_block:
@@ -1247,10 +1324,17 @@ async def run_confirmed_outline_turn(
                     "- 要求：若缺失关键证据，可调用 `spawn_research_subagent` 补查，或在终稿中显式披露该章节数据缺口。"
                 )
 
+        synth_chapter_lines: list[str] = []
+        for c in synthesis_chapters:
+            spec_directives = format_chapter_spec_directives(chapter_spec_by_title.get(c))
+            if spec_directives:
+                indented = "\n".join(f"    {line}" for line in spec_directives.splitlines())
+                synth_chapter_lines.append(f"  - {c}\n{indented}")
+            else:
+                synth_chapter_lines.append(f"  - {c}")
         synth_chapters_clause = (
-            "\n- **由你亲自收口的汇总/前瞻章节**：\n"
-            + "\n".join(f"  - {c}" for c in synthesis_chapters)
-            if synthesis_chapters
+            "\n- **由你亲自收口的汇总/前瞻章节**：\n" + "\n".join(synth_chapter_lines)
+            if synth_chapter_lines
             else ""
         )
         as_of_clause = (
