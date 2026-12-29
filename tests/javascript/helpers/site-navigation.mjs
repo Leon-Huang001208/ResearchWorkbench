@@ -58,13 +58,25 @@ export function* siteCases() {
     ['#/progress/changelog', '#/settings/progress'], ['#/progress', '#/settings/progress'],
   ]);
   yield* group(member, settings[0], [...settings, '#/history'], [['#/settings/security', settings[0]]]);
-  yield* group(member, intel[0], intel, [['#/intel/search?kind=research', intel[1]]]);
-  yield* group(member, strategy[0], strategy);
+  yield* group(member, intel[0], intel, [['#/intel', intel[0]], ['#/intel/search?kind=research', intel[1]]]);
+  yield* group(member, strategy[0], strategy, strategy.map(href => [`${href}/`, href]).concat([
+    ['#/simulation/journal/?x=1', '#/simulation/journal'],
+  ]));
   yield* group(member, logic[0], logic, [
-    ['#/frameworks/themes/weekly', logic[1]], ['#/frameworks/entities/example', logic[2]],
+    ['#/frameworks?intake=1', logic[0]], ['#/frameworks/themes/weekly', logic[1]], ['#/frameworks/entities/example', logic[2]],
   ]);
   for (const parent of ['#/today', '#/delivery', '#/topics', '#/account']) yield { account: member, parent, hash: parent };
   yield { account: null, hash: settings[0], parent: settings[0] };
+}
+
+// Legacy workspaces may retain their own tabs, but the Dock only offers current destinations.
+export function* archivedDockCases() {
+  for (const hash of ['#/intel/hot', '#/intel/signals', '#/aihot/daily']) {
+    yield { account: member, hash, parent: intel[0], menu: intel };
+  }
+  for (const view of ['strategies', 'etf-legacy', 'events', 'scores']) {
+    yield { account: member, hash: `#/simulation/${view}`, parent: strategy[0], menu: strategy };
+  }
 }
 
 // Exercise the app's actual rail construction before and after the connection catalog loads.

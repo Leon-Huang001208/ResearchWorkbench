@@ -38,6 +38,17 @@ for (const { account, hash, parent, menu, current } of siteCases()) {
   });
 }
 
+test('strategy pages accept one trailing slash without swallowing additional path segments', () => {
+  for (const view of ['macro', 'cockpit', 'journal', 'etf', 'methods']) {
+    const href = `#/simulation/${view}/`;
+    assert.equal(parseRoute(href).simulationView, view, href);
+    assert.equal(parseRoute(`${href}?x=1`).simulationView, view, href);
+  }
+  for (const hash of ['#/simulation/journal//', '#/simulation/journal/other', '#/simulation/unknown/']) {
+    assert.equal(parseRoute(hash).simulationView, undefined, hash);
+  }
+});
+
 test('asset labels distinguish search from the watchlist', () => {
   const html = renderModuleSidebar({ route: parseRoute('#/assets') });
   assert.match(html, /href="#\/assets\/search"[^>]*>全市场看盘<\/a>/);
