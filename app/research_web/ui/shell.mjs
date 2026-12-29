@@ -106,7 +106,7 @@ export function primaryRailModel(options = {}) {
       moduleItems.settings = secondaryEntries({ page: key }, { account })
         .map(item => ({ ...item, active: item.id === current }));
     } else {
-      moduleItems[key] = secondaryEntries(key === primaryPage ? route : { page: key }, { account });
+      moduleItems[key] = secondaryEntries(key === primaryPage ? route : { page: key }, { account, settingsSection: options.settingsSection });
     }
   }
   return {

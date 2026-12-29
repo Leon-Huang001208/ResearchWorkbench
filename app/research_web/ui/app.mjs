@@ -1751,6 +1751,7 @@ function render() {
       sidebarCollapsed ? 'sidebar-collapsed' : 'has-secondary', sidebarOpen && 'navigation-open',
       hasContext && 'context-open'].filter(Boolean).join(' ');
     const rail = {
+      settingsSection: state.route.page === 'settings' ? currentSettingsSection() : '',
       route: nativeFinGPT() && state.route.page === 'fingpt' ? { ...state.route, page: 'qa' } : state.route,
       account: globalThis.__RWB_ACCOUNT__, runtime: catalog.runtime, qaEnabled: qaActive(),
     };
