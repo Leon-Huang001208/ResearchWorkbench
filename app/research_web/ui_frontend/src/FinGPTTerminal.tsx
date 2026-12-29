@@ -3362,7 +3362,13 @@ export function FinGPTTerminal(p:FormProps) {
   }
 
   async function submitSteer(instructionText = serializedComposer.prompt || draft) {
-    const clean = instructionText.trim();
+    const prevFocusList = serializedComposer.focusSelections;
+    const steerImageFiles = composerImageInputs;
+    const steerImageAtts = imageAttachments;
+    const clean =
+      instructionText.trim() ||
+      (prevFocusList.length > 0 ? synthesizePromptFromQuotes(prevFocusList) : '') ||
+      (steerImageFiles.length > 0 || steerImageAtts.length > 0 ? '请结合新上传的图片调整当前研究。' : '');
     const sid = p.sessionId;
     if (!canSteer || !clean || steering || !sid) return;
     const invalidErr = findInvalidAsOfError(composerSegments);
@@ -3374,10 +3380,7 @@ export function FinGPTTerminal(p:FormProps) {
     setProblem('');
     setAsOfError('');
     const prevSegments = composerSegments;
-    const prevFocusList = serializedComposer.focusSelections;
     const prevFocus = prevFocusList[0] || null;
-    const steerImageFiles = composerImageInputs;
-    const steerImageAtts = imageAttachments;
     const steerImageTokens: InlineTokenPayload[] = [
       ...steerImageFiles.map((f) => ({
         kind: 'file' as const,
@@ -5304,7 +5307,7 @@ export function FinGPTTerminal(p:FormProps) {
           }
         }}
         onSubmit={()=>{
-          if(canSteer && serializedComposer.hasContent)void submitSteer();
+          if(canSteer && hasSendableInput)void submitSteer();
           else submit();
         }}
         editingQuoteId={quoteEditor && quoteEditor.mode==='edit' ? quoteEditor.quoteId : null}
