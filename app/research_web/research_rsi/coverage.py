@@ -7,7 +7,7 @@ from functools import partial
 
 from core.observability import get_logger
 
-from ..market_store import MarketStoreCancelled
+from ..datahub.monthly_facts import ReadCancelled
 from ..store import StoreError
 from .data_adapter import month_end
 
@@ -124,7 +124,7 @@ def _check(field, periods, frozen, case, read, market):
         else:
             try:
                 raw = read(field, period, cutoff)
-            except (StoreError, MarketStoreCancelled):
+            except (StoreError, ReadCancelled):
                 raise
             except Exception:  # noqa: BLE001 - keep the gap without disclosing reader errors.
                 log.warning("rsi_readiness_unavailable")
