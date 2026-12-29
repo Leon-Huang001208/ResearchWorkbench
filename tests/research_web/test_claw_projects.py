@@ -777,3 +777,280 @@ def test_visibility_propagates_store_failure(tmp_path, monkeypatch):
     with pytest.raises(StoreError) as error:
         tasks.can_disclose({})
     assert error.value.status == 503
+
+
+_DRAFTS = "/api/research/research-drafts"
+_A = {"source_id": "dividend-sample", "version": "A"}
+_B = dict(_A, version="B")
+_NEW = dict(_A, question=" 请核对原文月末减仓规则 ", as_of="2026-12-28", request_id="create")
+_EDIT = {"question": "复核月末规则", "as_of": "2026-12-29T08:30:00+08:00", "request_id": "edit"}
+
+
+@pytest.fixture
+def draft_api(tmp_path, monkeypatch):
+    """Exercise the public draft routes with a legacy index and no execution privileges."""
+    from unittest.mock import Mock
+
+    from fastapi import FastAPI
+    from fastapi.responses import JSONResponse
+    from fastapi.testclient import TestClient
+
+    from app.research_web import research_draft_routes
+
+    monkeypatch.delenv("RWB_TENANT_MODE", raising=False)
+    app = FastAPI()
+    app.include_router(research_draft_routes.router)
+    app.state.research = SimpleNamespace(store=Store(tmp_path))
+    app.state.report_principal_resolver = lambda request: {"principal_id": "alice"}
+
+    @app.exception_handler(StoreError)
+    async def store_error(request, exc):
+        return JSONResponse(
+            {"error": {"code": exc.code, "message": str(exc)}}, status_code=exc.status
+        )
+
+    # No native live broker exists here. Guard actual outbound tool/device and OS paths.
+    boundaries = {
+        "paid": ["mcp_runtime.authorization.AuthorizationManager.reserve_paid_call"],
+        "dispatch": [
+            "project_tasks.ProjectTasks.create",
+            "project_tasks.ProjectTasks.assign",
+            "project_tasks.ProjectTasks.claim",
+            "project_tasks.ProjectTasks.manual_package",
+            "report_workflows.external_harness.ExternalHarnessCoordinator.create_dispatched_run",
+        ],
+        "market": [
+            "datahub.DataHub.query",
+            "datahub.DataHub.query_system",
+            "datahub.DataHub.execute_internal_business_query",
+        ],
+        "backtest": ["pit_cockpit_routes.run_pit_cockpit_etf_backtest"],
+        "paper": [
+            "services.paper_trading_service.PaperTradingService.run_replay_simulation",
+            "services.paper_trading_service.PaperTradingService.rebalance",
+            "services.paper_trading_service.PaperTradingService.create_paper_portfolio",
+        ],
+        "live": [
+            "multiuser.data_bridge.LocalDataBridgeBroker.dispatch",
+            "multiuser.data_bridge.LocalDataBridgeBroker.dispatch_with_device",
+            "multiuser.data_bridge.LocalDataBridgeBroker.dispatch_to_devices",
+            "mcp_runtime.service.MCPRuntimeService.call_tool",
+            "socket.socket.connect",
+            "subprocess.Popen",
+        ],
+    }
+    guards = []
+    for category, targets in boundaries.items():
+        for target in targets:
+            if not target.startswith(("services.", "socket.", "subprocess.")):
+                target = "app.research_web." + target
+            guard = Mock(name=f"{category}.{target}", side_effect=AssertionError(target))
+            monkeypatch.setattr(target, guard)
+            # Also catch attempts swallowed by the application.
+            guards.append(guard)
+    store = app.state.research.store
+    store.save()
+    with TestClient(app) as client:
+        yield client
+    for guard in guards:
+        guard.assert_not_called()
+    for data in (app.state.research.store.data, Store(tmp_path).data):
+        for key in (
+            "sessions",
+            "receipts",
+            "external_project_tasks",
+            "data_queries",
+            "report_runs",
+            "automation_runs",
+            "handoffs",
+        ):
+            assert not data.get(key), key
+
+
+def test_draft_preview_resume_and_distinct_intents(draft_api):
+    api = draft_api
+    store = api.app.state.research.store
+    before = store.index.read_bytes()
+    preview = f"{_DRAFTS}/preview"
+    a = api.post(preview, json=_A).json()
+    b = api.post(preview, json=_B).json()
+    assert a["matches"] == b["matches"] == []
+    assert a["source"]["title"] == b["source"]["title"]
+    assert b["source"] in a["alternatives"] and a["source"] in b["alternatives"]
+    catalog = api.get(f"{_DRAFTS}/sources").json()["items"]
+    for item, ref in ((a["source"], _A), (b["source"], _B)):
+        assert item in catalog and item["sample"] is True
+        assert {key: item[key] for key in ref} == ref
+        assert item["origin"] and item["allowed_use"] and item["output_location"]
+        assert (
+            item["href"]
+            == f"#/reports?view=local&source_id=dividend-sample&version={ref['version']}"
+        )
+    assert api.get(_DRAFTS).json()["items"] == [] and store.index.read_bytes() == before
+    first = api.post(_DRAFTS, json=_NEW).json()
+    assert first["id"] and first["source"] == a["source"]
+    assert first["question"] == _NEW["question"].strip() and first["as_of"] == _NEW["as_of"]
+    assert first["status"] == "draft" and first["next_step"] == "原文核验"
+    assert api.post(preview, json=_A).json()["matches"] == [first]
+    assert api.post(preview, json=_B).json()["matches"] == []
+    detail = f"{_DRAFTS}/{first['id']}"
+    api.app.state.research.store = Store(store.root)
+    assert api.get(detail).json() == first
+    edited = api.patch(detail, json=_EDIT).json()
+    assert edited == dict(first, question=_EDIT["question"], as_of=_EDIT["as_of"])
+    assert api.post(_DRAFTS, json=_NEW).json() == edited
+    assert api.patch(detail, json=_EDIT).json() == edited
+    another = dict(_NEW, question="另一个问题")
+    assert api.post(_DRAFTS, json=another).status_code == 409
+    assert api.patch(detail, json=dict(_EDIT, request_id="create")).status_code == 409
+    second = api.post(_DRAFTS, json=dict(another, request_id="another")).json()
+    assert second["id"] != first["id"] and second["source"] == first["source"]
+    assert api.patch(f"{_DRAFTS}/{second['id']}", json=_EDIT).status_code == 409
+    api.app.state.research.store = Store(store.root)
+    assert api.get(detail).json() == edited
+    assert {d["id"] for d in api.post(preview, json=_A).json()["matches"]} == {
+        first["id"],
+        second["id"],
+    }
+
+
+def test_draft_concurrent_lost_response(draft_api):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    ready = Barrier(4, timeout=10)
+
+    def save(_):
+        ready.wait()
+        return draft_api.post(_DRAFTS, json=_NEW).json()
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(save, range(4)))
+    assert results[0]["id"] and results == [results[0]] * 4
+    research = draft_api.app.state.research
+    research.store = Store(research.store.root)
+    assert draft_api.post(_DRAFTS, json=_NEW).json() == results[0]
+    assert draft_api.get(_DRAFTS).json()["items"] == results[:1]
+
+
+def test_draft_identity_and_server_owned_fields(draft_api, monkeypatch):
+    api = draft_api
+    for invalid in (
+        {"owner": "bob"},
+        {"href": "/spoof"},
+        {"status": "running"},
+        {"allowed_use": "all"},
+        {"question": "   "},
+        {"as_of": "today"},
+        {"as_of": "2026-12-29T08:30:00"},
+    ):
+        assert api.post(_DRAFTS, json={**_NEW, **invalid}).status_code == 422
+    assert api.get(_DRAFTS).json()["items"] == []
+    alice = api.post(_DRAFTS, json=_NEW).json()
+    detail = f"{_DRAFTS}/{alice['id']}"
+    assert api.patch(detail, json=dict(_EDIT, version="B")).status_code == 422
+    api.app.state.report_principal_resolver = lambda request: {"principal_id": "bob"}
+    assert api.get(_DRAFTS).json()["items"] == []
+    assert api.post(f"{_DRAFTS}/preview", json=_A).json()["matches"] == []
+    assert api.get(detail).status_code == 404
+    assert api.patch(detail, json=_EDIT).status_code == 404
+    bob = api.post(_DRAFTS, json=_NEW).json()
+    assert bob["id"] != alice["id"] and api.get(_DRAFTS).json()["items"] == [bob]
+    monkeypatch.setenv("RWB_TENANT_MODE", "1")
+    assert api.get(_DRAFTS).status_code == 403
+    assert api.post(_DRAFTS, json=_NEW).status_code == 403
+
+
+@pytest.mark.parametrize(
+    "reason,status", [("source_denied", 403), ("source_revoked", 403), ("source_missing", 404)]
+)
+def test_draft_rechecks_access_on_every_read_and_write(draft_api, monkeypatch, reason, status):
+    from app.research_web import research_drafts
+
+    api = draft_api
+    original = research_drafts.resolve_source
+    first = api.post(_DRAFTS, json=_NEW).json()
+    second = api.post(_DRAFTS, json=dict(_NEW, **_B, request_id="second", question="B")).json()
+    preview = f"{_DRAFTS}/preview"
+    assert api.post(preview, json=_A).json()["matches"] == [first]
+    detail = f"{_DRAFTS}/{first['id']}"
+    store = api.app.state.research.store
+    before = store.index.read_bytes()
+
+    def restrict(owner, source_id, version):
+        if version == "A":
+            raise StoreError("无法读取", reason, status)
+        return original(owner, source_id, version)
+
+    monkeypatch.setattr(research_drafts, "resolve_source", restrict)
+    api.app.state.research.store = Store(store.root)
+    hidden = {"id": first["id"], "status": "draft", "reason": reason}
+    assert api.get(detail).json() == hidden
+    items = api.get(_DRAFTS).json()["items"]
+    assert len(items) == 2 and hidden in items and second in items
+    assert first["source"] not in api.get(f"{_DRAFTS}/sources").json()["items"]
+    assert first["source"] not in api.post(preview, json=_B).json()["alternatives"]
+    for response in (
+        api.post(preview, json=_A),
+        api.post(_DRAFTS, json=_NEW),
+        api.post(_DRAFTS, json=dict(_NEW, request_id="new")),
+        api.patch(detail, json=_EDIT),
+    ):
+        assert response.status_code == status and response.json()["error"]["code"] == reason
+        assert (
+            first["question"] not in response.text and first["source"]["href"] not in response.text
+        )
+    assert store.index.read_bytes() == before
+
+
+def test_draft_write_interruption_rolls_back_before_retry(draft_api, monkeypatch):
+    api = draft_api
+    store = api.app.state.research.store
+
+    def interrupt(*args):
+        raise OSError("simulated write interruption")
+
+    for save, path, body in ((api.post, _DRAFTS, _NEW), (api.patch, None, _EDIT)):
+        existing = api.get(_DRAFTS).json()["items"]
+        target = path or f"{_DRAFTS}/{existing[0]['id']}"
+        before = store.index.read_bytes()
+        with monkeypatch.context() as patch:
+            patch.setattr("os.replace", interrupt)
+            response = save(target, json=body)
+        assert response.status_code == 503 and store.index.read_bytes() == before
+        assert response.json()["error"]["code"] == "draft_save_failed"
+        assert api.get(_DRAFTS).json()["items"] == existing
+        saved = save(target, json=body).json()
+        assert saved["question"] == body["question"].strip()
+        assert save(target, json=body).json() == saved
+        assert api.get(_DRAFTS).json()["items"] == [saved]
+    api.app.state.research.store = Store(store.root)
+    assert api.get(_DRAFTS).json()["items"] == [saved]
+
+
+def test_draft_preview_accounts_and_stale_tabs(draft_api, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from scripts.dev_preview import DevPreviewMiddleware
+
+    preview = DevPreviewMiddleware(draft_api.app, web_port=18088, dev_home=tmp_path)
+    origin = "http://127.0.0.1:18088"
+    with TestClient(preview, base_url=origin, headers={"Origin": origin}) as api:
+        api.cookies.set("rwb_dev_user", "dev-admin")
+        assert api.post(_DRAFTS, json=_NEW).status_code == 401
+        api.headers["X-RWB-Page-User"] = "dev-admin"
+        admin = api.post(_DRAFTS, json=_NEW).json()
+        detail = f"{_DRAFTS}/{admin['id']}"
+        api.cookies.set("rwb_dev_user", "dev-user")
+        assert api.get(detail).status_code == 401
+        assert api.post(_DRAFTS, json=_NEW).status_code == 401
+        assert api.patch(detail, json=_EDIT).status_code == 401
+        api.headers["X-RWB-Page-User"] = "dev-user"
+        assert api.get(_DRAFTS).json()["items"] == []
+        assert api.get(detail).status_code == 404
+        assert api.patch(detail, json=_EDIT).status_code == 404
+        user = api.post(_DRAFTS, json=_NEW).json()
+        assert user["id"] != admin["id"]
+        api.cookies.set("rwb_dev_user", "dev-admin")
+        api.headers["X-RWB-Page-User"] = "dev-admin"
+        assert api.get(_DRAFTS).json()["items"] == [admin]
