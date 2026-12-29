@@ -11823,6 +11823,41 @@ Functions:
   - Execute an independent cross-review turn without mutating any prior turn or report.
 
 
+## `app/research_web/fingpt_harness/event_bus.py`
+
+Module docstring:
+> FinGPT External Harness SSE ring-buffer event bus, live streaming, and completion notifications.
+
+Imports:
+- `__future__`
+- `adapters`
+- `asyncio`
+- `collections`
+- `collections.abc`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `time`
+- `typing`
+
+Classes:
+- `_SessionEventStream`
+- `_ActiveTurn`
+  - methods: register_adapter, register_task, all_adapters
+
+Functions:
+- `prune_event_buffers`
+  - Evict expired or excess idle session event ring buffers.
+- `publish_session_event`
+  - Append event to session ring buffer and fan out to all live SSE subscriber queues.
+- `dispatch_completion_notification`
+  - Fail-safe lazy completion notification dispatcher; never raises or blocks turn completion.
+- `stream_session_events`
+  - Replay buffered events (seq > after_seq) and stream live events until turn completion.
+- `subscribe_session_events`
+  - Async generator yielding ('snapshot', detail), granular events, or ('heartbeat', None).
+
+
 ## `app/research_web/fingpt_harness/events.py`
 
 Module docstring:
@@ -12099,6 +12134,44 @@ Imports:
 Functions:
 - `structured_file_preview`
   - Return structured JSON preview for a workspace file (image, CSV/XLSX table, text/code, PDF, binary).
+
+
+## `app/research_web/fingpt_harness/harness_resolution.py`
+
+Module docstring:
+> FinGPT External Harness access checks, harness/transport resolution, and skill catalog helpers.
+
+Imports:
+- `__future__`
+- `adapters`
+- `collections.abc`
+- `copy`
+- `core.observability`
+- `events`
+- `os`
+- `tenant_policy`
+- `typing`
+
+Functions:
+- `is_external_harness_allowed`
+  - Fail-closed access check: only primary/trusted single-user/admin accounts may use external harnesses.
+- `require_external_harness_access`
+- `is_builtin_engine_id`
+- `coerce_harness_spec`
+  - Normalize a registry object or dict into a mutable harness spec dict.
+- `resolve_harness_spec`
+  - Resolve and validate an external harness spec, effective model, effort, and transport.
+- `select_turn_adapter`
+  - Select primary adapter, optional ACP->CLI fallback adapter, and canonical transport label.
+- `normalize_skill_id_list`
+  - Deduplicate, trim, and bound explicit skill IDs.
+- `list_available_skills`
+  - List enabled public skills from the workbench capability catalog for the `/` Skill picker.
+- `resolve_skill_records`
+  - Resolve full Skill instructions & companion files from workbench capabilities.
+- `lookup_skill_name`
+- `build_mounted_capabilities`
+  - Build the session-level mounted MCP modules and active/pinned skills projection.
 
 
 ## `app/research_web/fingpt_harness/history_store.py`
@@ -12500,44 +12573,51 @@ Imports:
 - `__future__`
 - `adapters`
 - `asyncio`
-- `branch_rerun`
-- `citations`
-- `collaboration`
-- `collections`
 - `collections.abc`
-- `copy`
 - `core.observability`
-- `cross_review`
-- `dataclasses`
+- `event_bus`
 - `events`
 - `file_preview`
+- `harness_resolution`
 - `json`
 - `linkages`
 - `mcp_bridge`
 - `notes`
-- `os`
 - `pathlib`
+- `prompt_builder`
+- `resume_handoff`
 - `store`
 - `subagents`
-- `tenant_policy`
 - `time`
+- `turn_dispatch`
+- `turn_streaming`
 - `typing`
-- `uuid`
 - `workspace`
 
 Classes:
-- `_SessionEventStream`
-- `_ActiveTurn`
-  - methods: register_adapter, register_task, all_adapters
 - `FinGPTHarnessOrchestrator`
   - Manages external-harness FinGPT sessions, instant switching, handoff, and streaming turns.
-  - methods: __init__, _register_turn_subagents, _unregister_turn_subagents, handle_subagent_mcp_call, get_history_store, get_multi_asset_directory, get_library_picker, _check_access, _resolve_harness_spec, _coerce_spec, _assert_external_session_row, _workspace, _get_event_stream, _last_event_seq, _prune_event_buffers, _publish, _publish_snapshot, has_active_turn, list_sessions, create_session, _normalize_skill_id_list, list_available_skills, _resolve_skill_records, _lookup_skill_name, _build_mounted_capabilities, update_context, switch_harness, _session_organization, detail, list_workspace_files, read_workspace_file_preview, structured_preview, upload_files, set_input_included, remove_input, add_library_reference, get_notes, update_notes, append_note_excerpt, export_notes, resolve_workspace_file, record_mcp_datahub_call, start_turn, _run_turn, _maybe_dispatch_completion_notification, start_cross_review, start_branch_rerun, stop_turn, steer_turn, resume_turn, stream_session_events, subscribe_events, close
+  - methods: __init__, _register_turn_subagents, _unregister_turn_subagents, handle_subagent_mcp_call, get_history_store, get_multi_asset_directory, get_library_picker, _check_access, _resolve_harness_spec, _coerce_spec, _assert_external_session_row, _workspace, _get_event_stream, _last_event_seq, _prune_event_buffers, _publish, _publish_snapshot, has_active_turn, list_sessions, create_session, _normalize_skill_id_list, list_available_skills, _resolve_skill_records, _lookup_skill_name, _build_mounted_capabilities, update_context, switch_harness, _session_organization, detail, list_workspace_files, read_workspace_file_preview, structured_preview, upload_files, set_input_included, remove_input, add_library_reference, _project_notes_payload, get_notes, update_notes, append_note_excerpt, export_notes, resolve_workspace_file, record_mcp_datahub_call, start_turn, _run_turn, _maybe_dispatch_completion_notification, start_cross_review, start_branch_rerun, stop_turn, steer_turn, resume_turn, stream_session_events, subscribe_events, close
+
+
+## `app/research_web/fingpt_harness/prompt_builder.py`
+
+Module docstring:
+> FinGPT External Harness prompt, instruction, handoff, and AdapterContext builders.
+
+Imports:
+- `__future__`
+- `adapters`
+- `citations`
+- `core.observability`
+- `events`
+- `notes`
+- `pathlib`
+- `subagents`
+- `typing`
+- `workspace`
 
 Functions:
-- `is_external_harness_allowed`
-  - Fail-closed access check: only primary/trusted single-user/admin accounts may use external harnesses.
-- `require_external_harness_access`
-- `is_builtin_engine_id`
 - `build_mode_instructions`
   - Build adaptive V3-M2 FinGPT instructions (free Agent by default vs 2-level AlphaEngine Deep Research & /plan).
 - `build_referenced_tickers_block`
@@ -12552,6 +12632,55 @@ Functions:
   - Format included workspace uploads & frozen library references for prompt injection.
 - `build_handoff_prompt`
   - Assemble Host authoritative cross-harness handoff context from the session ledger.
+- `build_explicit_skills_contract`
+  - Sync skill companion assets into workspace and format the explicit skills prompt block.
+- `build_branch_rerun_skills_block`
+  - Format pinned session skills block for branch rerun prompts.
+- `build_outline_single_agent_instruction`
+  - Format a confirmed `/plan` outline for single-agent execution.
+- `build_steer_prefix`
+  - Build concise mid-run steering notice referencing preserved partial steps and files.
+- `compose_turn_prompt`
+  - Select native resume vs cross-harness handoff vs fresh prompt and prepend reference blocks.
+- `build_adapter_context`
+  - Build a normalized AdapterContext from a resolved harness spec.
+
+
+## `app/research_web/fingpt_harness/resume_handoff.py`
+
+Module docstring:
+> FinGPT External Harness cross-review, branch rerun, stop, steer, checkpoint resume, and teardown flows.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `branch_rerun`
+- `copy`
+- `core.observability`
+- `cross_review`
+- `event_bus`
+- `events`
+- `harness_resolution`
+- `notes`
+- `prompt_builder`
+- `time`
+- `typing`
+- `uuid`
+- `workspace`
+
+Functions:
+- `start_cross_review_flow`
+  - Start an independent one-click Cross-Review / Red-Team turn without mutating prior turns.
+- `start_branch_rerun_flow`
+  - Re-execute a single chapter/worker branch and optionally refresh lead synthesis.
+- `stop_turn_flow`
+  - Stop active turn cleanly (SIGTERM -> SIGKILL all process groups) while preserving partial artifacts.
+- `steer_turn_flow`
+  - Interrupt active turn (preserving partial progress/files), record steered step, and start continuation turn.
+- `resume_turn_flow`
+  - Resume an interrupted/failed session from its latest checkpoint (same harness or switched harness).
+- `close_orchestrator_flow`
+  - Terminate all running external harness subprocess groups cleanly on shutdown.
 
 
 ## `app/research_web/fingpt_harness/routes.py`
@@ -12695,6 +12824,78 @@ Functions:
 - `_build_subagent_system_instructions`
 - `run_confirmed_outline_turn`
   - Execute a confirmed `/plan` outline via parallel chapter subagents (cap 5) + lead synthesis.
+
+
+## `app/research_web/fingpt_harness/turn_dispatch.py`
+
+Module docstring:
+> FinGPT External Harness turn dispatch: material attachment, collab, outline-parallel, and single-harness launch.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collaboration`
+- `copy`
+- `core.observability`
+- `event_bus`
+- `events`
+- `harness_resolution`
+- `pathlib`
+- `prompt_builder`
+- `subagents`
+- `time`
+- `typing`
+- `uuid`
+- `workspace`
+
+Functions:
+- `_attach_referenced_materials`
+  - Validate workspace files and freeze referenced knowledge/report materials before turn start.
+- `_record_explicit_skill_timeline`
+- `_build_user_message_entry`
+- `_launch_collaboration_turn`
+- `_launch_confirmed_outline_turn`
+- `start_turn_flow`
+  - Start one streaming external-harness turn (202 accepted).
+
+
+## `app/research_web/fingpt_harness/turn_streaming.py`
+
+Module docstring:
+> FinGPT External Harness single-turn event streaming loop and MCP DataHub call recording.
+
+Imports:
+- `__future__`
+- `adapters`
+- `asyncio`
+- `citations`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `events`
+- `mcp_bridge`
+- `pathlib`
+- `time`
+- `typing`
+- `uuid`
+- `workspace`
+
+Classes:
+- `_TurnStreamState`
+
+Functions:
+- `record_mcp_datahub_call`
+  - Host-side /mcp/harness call interceptor: purifies sources, unwraps tools/skills, and updates timeline.
+- `_find_assistant_msg`
+- `_update_turn_record`
+- `_scan_workspace_diff`
+- `_handle_tool_call_event`
+- `_handle_tool_result_event`
+- `_handle_discrete_event`
+  - Process one non-delta adapter event against a freshly loaded session ledger.
+- `_finalize_turn`
+- `run_single_harness_turn`
+  - Execute one single-harness streaming turn with ACP->CLI fallback and deterministic finalization.
 
 
 ## `app/research_web/fingpt_harness/workspace.py`
