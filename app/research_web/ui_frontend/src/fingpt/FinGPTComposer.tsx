@@ -308,9 +308,11 @@ export function FinGPTComposer({
         >
           <ShellIcon name="network" />
           <span>多底座协同</span>
-          <span className="fg-add-menu-state" data-active={collabEnabled && collabWorkers.length > 0 ? 'true' : undefined}>
-            {collabEnabled && collabWorkers.length > 0 ? `${collabWorkers.length} 协作者` : '关'}
-          </span>
+          {collabEnabled && collabWorkers.length > 0 && (
+            <span className="fg-add-menu-state" data-active="true">
+              {`已选 ${collabWorkers.length}`}
+            </span>
+          )}
         </Button>
       </div>
     </>
