@@ -20,8 +20,8 @@ type Restricted = Pick<Draft, 'id' | 'status'> & { reason: keyof typeof reasons 
 type Preview = { source: Source; matches: Draft[]; alternatives: Source[] };
 type Props = { entry: 'today' | 'reports' | 'projects'; children?: ReactNode };
 type Screen =
-  | { kind: 'start' | 'loading' }
-  | { kind: 'sources'; items: Source[] }
+  | { kind: 'loading' | 'unavailable' }
+  | { kind: 'ready' | 'sources'; items: Source[] }
   | { kind: 'projects'; items: (Draft | Restricted)[] }
   | { kind: 'report' | 'preview' | 'new'; preview: Preview }
   | { kind: 'edit' | 'saved'; draft: Draft }
@@ -54,7 +54,13 @@ async function request<T>(path: string, signal: AbortSignal, body?: object, meth
   });
 }
 
+function capacityReached(error: unknown) {
+  const response = error as { status?: number; code?: string } | undefined;
+  return response?.status === 409 && response.code === 'draft_capacity';
+}
+
 function failure(error: unknown) {
+  if (capacityReached(error)) return '当前账号已达 10,000 次草稿保存上限。输入已保留，请联系管理员。';
   const { status, code } = (error ?? {}) as { status?: number; code?: keyof typeof reasons };
   if (code && Object.hasOwn(reasons, code)) return reasons[code];
   if (status === 401 || status === 403) return '当前账号无权访问，请确认登录状态和材料授权。';
@@ -80,7 +86,7 @@ export function ResearchDrafts({ entry, children }: Props) {
 }
 
 function DraftPanel({ entry, account, hash, source }: Props & { account: string; hash: string; source?: Reference }) {
-  const [screen, setScreen] = useState<Screen>({ kind: 'start' });
+  const [screen, setScreen] = useState<Screen>({ kind: 'loading' });
   const active = useRef<AbortController | null>(null);
   const current = () => account === resolveCurrentAccountId() && hash === currentHash();
 
@@ -94,13 +100,18 @@ function DraftPanel({ entry, account, hash, source }: Props & { account: string;
       if (!controller.signal.aborted && current()) setScreen(next);
     } catch (error) {
       if (!controller.signal.aborted && current()) {
-        setScreen({ kind: 'error', message: failure(error) || '暂时无法读取研究项目，请重试。' });
+        const { status, code } = (error ?? {}) as { status?: number; code?: string };
+        if (status === 403 && (code === 'draft_identity_required' || (!source && !code?.startsWith('source_')))) {
+          setScreen({ kind: 'unavailable' });
+        } else {
+          setScreen({ kind: 'error', message: failure(error) || '暂时无法读取研究项目，请重试。' });
+        }
       }
     }
   }
 
   const listSources = () => load(async signal => ({
-    kind: 'sources', items: (await request<{ items: Source[] }>('/sources', signal)).items,
+    kind: entry === 'today' ? 'ready' : 'sources', items: (await request<{ items: Source[] }>('/sources', signal)).items,
   }));
   const openPreview = (ref: Reference, kind: 'preview' | 'report') => load(async signal => {
     if (!ref.source_id || !ref.version) return { kind: 'error', message: '研报链接缺少唯一的来源或版本，请核对链接。' };
@@ -114,11 +125,11 @@ function DraftPanel({ entry, account, hash, source }: Props & { account: string;
   function reset() {
     active.current?.abort();
     if (source) return openPreview(source, 'report');
-    if (entry === 'reports') return listSources();
-    if (entry === 'projects') return load(async signal => ({
+    // Preview and tenant pages share the same account fields. Let the server confirm access.
+    if (entry !== 'projects') return listSources();
+    return load(async signal => ({
       kind: 'projects', items: (await request<{ items: (Draft | Restricted)[] }>('', signal)).items,
     }));
-    setScreen({ kind: 'start' });
   }
   useEffect(() => {
     void reset();
@@ -143,11 +154,13 @@ function DraftPanel({ entry, account, hash, source }: Props & { account: string;
   return <section className="rwb-drafts" data-research-drafts={entry} aria-label="研究草稿">
     {entry !== 'today' && <div className="rwb-draft-row">
       <h2>{entry === 'projects' ? '研究草稿' : source ? '研报详情' : '研究项目 · 测试材料'}</h2>
-      {source ? <a href={directory}>返回目录</a> : entry === 'projects' && <a href="#/today">从今日页选择研报</a>}
+      {source ? <a href={directory}>返回目录</a> : screen.kind === 'projects' && <a href="#/today">从今日页选择研报</a>}
     </div>}
-    {screen.kind === 'start' && entry === 'today' && <div className="rwb-draft-row">
+    {screen.kind === 'unavailable' && <span role="status">当前账号暂不能使用研究草稿，请联系管理员确认访问权限。</span>}
+    {screen.kind === 'ready' && !screen.items.length && <span>暂无可用研报。</span>}
+    {screen.kind === 'ready' && screen.items.length > 0 && <div className="rwb-draft-row">
       <div className="rwb-draft-copy"><strong>新建研究项目</strong><span>从研报保存问题，稍后核验原文。</span></div>
-      <Button size="sm" variant="primary" onClick={listSources}>选择研报</Button>
+      <Button size="sm" variant="primary" onClick={() => setScreen({ kind: 'sources', items: screen.items })}>选择研报</Button>
     </div>}
     {screen.kind === 'loading' && <span role="status">正在核对访问权限…</span>}
     {screen.kind === 'error' && <StatusBanner tone="warning" actions={<Button size="sm" onClick={reset}>返回</Button>}>
@@ -230,6 +243,7 @@ function DraftEditor({ source, draft, current, onCancel, onResult }: {
   const [asOf, setAsOf] = useState(draft?.as_of ?? localDate);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const [atCapacity, setAtCapacity] = useState(false);
   const [invalid, setInvalid] = useState(false);
   const requestId = useRef('');
   const saving = useRef<AbortController | null>(null);
@@ -237,10 +251,10 @@ function DraftEditor({ source, draft, current, onCancel, onResult }: {
 
   function change() {
     requestId.current = '';
-    setError('');
+    if (!atCapacity) setError('');
   }
   async function save() {
-    if (saving.current || !current()) return;
+    if (atCapacity || saving.current || !current()) return;
     const controller = saving.current = new AbortController();
     const { signal } = controller;
     setPending(true);
@@ -264,6 +278,7 @@ function DraftEditor({ source, draft, current, onCancel, onResult }: {
       if (message && ![409, 422].includes((err as { status: number }).status)) {
         onResult({ kind: 'error', message });
       } else {
+        setAtCapacity(capacityReached(err));
         setError(message || '未能确认保存结果。输入已保留，可重试原请求。');
       }
     } finally {
@@ -290,8 +305,8 @@ function DraftEditor({ source, draft, current, onCancel, onResult }: {
     <span className="rwb-muted-sm">下一步 · {draft?.next_step ?? '原文核验'}　仅保存草稿，不启动研究。</span>
     {error && <StatusBanner tone="danger">{error}</StatusBanner>}
     <div className="rwb-draft-actions">
-      <Button type="submit" variant="primary" pending={pending}>
-        {pending ? '正在保存…' : error ? '重试保存' : draft ? '保存修改' : '保存草稿'}
+      <Button type="submit" variant="primary" pending={pending} disabled={atCapacity}>
+        {atCapacity ? '已达保存上限' : pending ? '正在保存…' : error ? '重试保存' : draft ? '保存修改' : '保存草稿'}
       </Button>
       <Button variant="ghost" disabled={pending} onClick={onCancel}>取消</Button>
     </div>
