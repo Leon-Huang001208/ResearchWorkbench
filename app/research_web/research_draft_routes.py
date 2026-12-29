@@ -1,0 +1,64 @@
+"""Web-only draft API. Re-resolve the signed-in account on each request."""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Path, Request, Response
+
+from core.observability import get_logger
+
+from .report_workflows.draft_handoff import resolve_request_principal
+from .report_workflows.models import WorkflowError
+from .research_drafts import DraftCreate, DraftEdit, ResearchDrafts, SourceRef
+from .store import StoreError
+
+router = APIRouter(prefix="/api/research/research-drafts")
+log = get_logger(__name__)
+DraftId = Annotated[str, Path(description="研究项目草稿编号")]
+
+
+def _drafts(request: Request, response: Response) -> ResearchDrafts:
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        principal = resolve_request_principal(request)
+    except WorkflowError as exc:
+        raise StoreError("无法核实当前账号", "draft_identity_required", 403) from exc
+    owner = principal.principal_id.strip()
+    if (
+        not owner
+        or owner == "__unidentified_tenant__"
+        or (owner == "local_primary" and principal.auth_source != "local_resident")
+        or (principal.auth_source == "tenant_gateway" and principal.is_primary is not True)
+    ):
+        log.warning("research_draft_identity_required")
+        raise StoreError("无法核实当前账号", "draft_identity_required", 403)
+    return ResearchDrafts(request.app.state.research.store, owner)
+
+
+@router.get("/sources")
+async def sources(request: Request, response: Response):
+    return {"items": _drafts(request, response).sources()}
+
+
+@router.post("/preview")
+async def preview(request: Request, response: Response, body: SourceRef):
+    return _drafts(request, response).preview(body)
+
+
+@router.get("")
+async def history(request: Request, response: Response):
+    return {"items": _drafts(request, response).history()}
+
+
+@router.post("", status_code=201)
+async def create(request: Request, response: Response, body: DraftCreate):
+    return _drafts(request, response).save(body)
+
+
+@router.get("/{draft_id}")
+async def detail(request: Request, response: Response, draft_id: DraftId):
+    return _drafts(request, response).get(draft_id)
+
+
+@router.patch("/{draft_id}")
+async def edit(request: Request, response: Response, draft_id: DraftId, body: DraftEdit):
+    return _drafts(request, response).save(body, draft_id)

@@ -15971,7 +15971,7 @@ Imports:
 - `documentation`
 - `dossier_signal_routes`
 - `dossiers.routes`
-- ... 70 more
+- ... 71 more
 
 Classes:
 - `NewSession`
@@ -23342,6 +23342,58 @@ Functions:
 - `_calculate`
 - `observe_calculations`
   - Recheck whole bytes before a scoped result-cache lookup; no status is cached.
+
+
+## `app/research_web/research_draft_routes.py`
+
+Module docstring:
+> Web-only draft API. Re-resolve the signed-in account on each request.
+
+Imports:
+- `core.observability`
+- `fastapi`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `research_drafts`
+- `store`
+- `typing`
+
+Functions:
+- `_drafts`
+- `sources`
+- `preview`
+- `history`
+- `create`
+- `detail`
+- `edit`
+
+
+## `app/research_web/research_drafts.py`
+
+Module docstring:
+> Account-private research questions. No execution or handoff resources are created.
+
+Imports:
+- `core.observability`
+- `datetime`
+- `hashlib`
+- `json`
+- `pydantic`
+- `re`
+- `store`
+- `urllib.parse`
+- `uuid`
+
+Classes:
+- `SourceRef`
+- `DraftEdit`
+  - methods: validate_as_of
+- `DraftCreate`
+- `ResearchDrafts`
+  - methods: __init__, sources, _account, _row, _view, _read, get, history, preview, save
+
+Functions:
+- `resolve_source`
 
 
 ## `app/research_web/research_evidence.py`

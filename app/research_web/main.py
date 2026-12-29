@@ -98,6 +98,7 @@ from .report_workflows.models import WorkflowError
 from .research_bot_diagnostics import diagnostic as research_bot_diagnostic
 from .research_bots import research_bot_configuration
 from .research_bots import router as research_bots_router
+from .research_draft_routes import router as research_draft_router
 from .schemas_responses import AppearanceStateDoc
 from .service import ResearchService
 from .specialists.contracts import Budget as SpecialistBudget
@@ -615,6 +616,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     app.include_router(research_bots_router)
     app.include_router(claw_router)
     app.include_router(project_task_router)
+    app.include_router(research_draft_router)
     app.include_router(workbench_router)
     app.include_router(operations_router)
     app.include_router(p3_platform_router)

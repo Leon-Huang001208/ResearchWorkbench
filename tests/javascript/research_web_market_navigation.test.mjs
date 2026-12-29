@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createAPI, parseRoute } from '../../app/research_web/ui/core.mjs';
+import { createAPI, parseRoute, routeDocumentTitle } from '../../app/research_web/ui/core.mjs';
 import { renderPrimaryRail } from '../../app/research_web/ui/shell.mjs';
 
 test('market is a first-level workspace before assets with canonical tab and board routing', () => {
@@ -11,6 +11,17 @@ test('market is a first-level workspace before assets with canonical tab and boa
   const html = renderPrimaryRail({ page: 'market' });
   assert.ok(html.indexOf('href="#/market"') < html.indexOf('href="#/assets"'));
   assert.match(html, /href="#\/market"[^>]*aria-current="page"/);
+});
+
+test('Today and market have distinct titles and only one active primary link', () => {
+  assert.equal(parseRoute('').page, 'market');
+  assert.equal(routeDocumentTitle(parseRoute('#/today')), '今日 · Research Workbench');
+  for (const href of ['#/today', '#/market']) {
+    const html = renderPrimaryRail({ route: parseRoute(href) });
+    assert.match(html, /class="rail-brand" href="#\/market"/);
+    const current = [...html.matchAll(/<a href="([^"]+)"[^>]*aria-current="page"/g)];
+    assert.deepEqual(current.map(match => match[1]), [href]);
+  }
 });
 
 test('market requests use the existing same-origin authenticated API transport', async () => {

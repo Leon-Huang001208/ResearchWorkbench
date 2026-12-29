@@ -483,16 +483,18 @@ test('Phase R-1 IA cleanup: removes legacy 4-item Reports hover submenu and sile
   const railSrc = read('app/research_web/ui_frontend/src/PrimaryRail.tsx');
   const topbarSrc = read('app/research_web/ui_frontend/src/Topbar.tsx');
 
-  // PrimaryRail reports entry has a single item (so hasFlyout === false -> plain tooltip "报告")
+  // Keep the default Reports action and expose local reports without reviving legacy commands.
   const reportsBlock = railSrc.match(/page:\s*'reports'[\s\S]*?page:\s*'delivery'/)?.[0] || '';
   assert.ok(reportsBlock.includes("title: '报告'"));
+  assert.match(reportsBlock, /href:\s*'#\/reports'/);
+  assert.match(reportsBlock, /href:\s*'#\/reports\?view=local'/);
   assert.doesNotMatch(reportsBlock, /工作台|固定报告|报告库|模板库/);
 
   // module-navigation.mjs no longer exposes legacy 4-item reports sidebar
   const entries = secondaryEntries(parseRoute('#/reports'));
   assert.deepEqual(
     entries.map((item) => [item.id, item.label, item.href, item.active]),
-    [['reports', '报告', '#/reports', true]],
+    [['reports', '报告', '#/reports', true], ['local', '本机报告', '#/reports?view=local', false]],
   );
   for (const legacyLabel of ['工作台', '固定报告', '报告库', '模板库']) {
     assert.equal(entries.some((item) => item.label === legacyLabel), false);
@@ -711,11 +713,11 @@ test('Phase R-1 runtime via shell-dist: tab rename, single-row toolbar, error de
     });
     await flush();
 
-    // PrimaryRail reports button has NO aria-expanded (no hover flyout) and direct href="#/reports"
+    // The flyout starts closed and the button remains a direct link.
     const railReportsBtn = host.querySelector('.rwb-dock-modules a[href="#/reports"]');
     assert.ok(railReportsBtn, 'PrimaryRail must render direct #/reports link');
     assert.equal(railReportsBtn.getAttribute('aria-label'), '报告');
-    assert.equal(railReportsBtn.getAttribute('aria-expanded'), null, 'Reports rail icon must not have hover flyout');
+    assert.equal(railReportsBtn.getAttribute('aria-expanded'), 'false');
 
     // Top bar has renamed tab "模板与复盘" (no "资产"), left-right layout, and compact search
     const topBar = host.querySelector('[data-report-top-bar]');

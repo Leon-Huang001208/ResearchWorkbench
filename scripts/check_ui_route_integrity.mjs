@@ -140,6 +140,7 @@ function expectedGuideIdForHref(href) {
   const view = (params.get('view') || '').toLowerCase();
   const kind = (params.get('kind') || '').toLowerCase();
   if (p === 'today') return 'today';
+  if (p === 'fingpt' && view === 'projects') return 'fingpt-projects';
   if (p === 'fingpt' && view === 'ask') return 'fingpt-terminal';
   if (p === 'history' && params.get('mode') === 'fingpt') return 'fingpt-history';
   if (p === 'market') {
@@ -290,6 +291,7 @@ export async function runRouteIntegrityCheck(rootDir = DEFAULT_ROOT) {
     }
   }
   for (const requiredResolver of [
+    "path === 'fingpt' && view === 'projects') return PAGE_GUIDE_CATALOG['fingpt-projects']",
     "view === 'cockpit'",
     "path === 'simulation/strategies'",
     "path === 'simulation/events'",
