@@ -575,6 +575,34 @@ export function FinGPTTerminal(p:FormProps) {
     },1200) as unknown as number;
   };
 
+  const handleMainWheel=(e:React.WheelEvent<HTMLDivElement>)=>{
+    const feedEl=feed.current;
+    if(!feedEl||e.ctrlKey||!e.deltaY)return;
+    if(feedEl.scrollHeight<=feedEl.clientHeight+1)return;
+    const target=e.target as HTMLElement|null;
+    if(!target||feedEl.contains(target))return;
+    let node:HTMLElement|null=target;
+    while(node&&node!==e.currentTarget){
+      if(
+        node.matches?.(
+          'dialog, [role="dialog"], [role="menu"], [role="listbox"], .fg-add-menu, .fg-picker-pop, .fg-collab-popover, .fg-ac-list, .fg-quote-popover',
+        )
+      ) {
+        return;
+      }
+      const oy=globalThis.getComputedStyle?.(node).overflowY;
+      if((oy==='auto'||oy==='scroll'||oy==='overlay')&&node.scrollHeight>node.clientHeight+1){
+        const canScrollUp=e.deltaY<0&&node.scrollTop>0;
+        const canScrollDown=e.deltaY>0&&node.scrollTop+node.clientHeight<node.scrollHeight-1;
+        if(canScrollUp||canScrollDown)return;
+      }
+      node=node.parentElement;
+    }
+    const dy=e.deltaMode===1?e.deltaY*16:e.deltaMode===2?e.deltaY*feedEl.clientHeight:e.deltaY;
+    if(dy<0)releaseFeedAutoFollow();
+    feedEl.scrollTop+=dy;
+  };
+
   const handleDeskScroll=(el:HTMLDivElement)=>{
     syncScrollEdgeFade(el);
     const nearBottom=el.scrollHeight-el.clientHeight-el.scrollTop<65;
@@ -2869,6 +2897,7 @@ export function FinGPTTerminal(p:FormProps) {
         ref={mainContainerRef}
         className="fg-main"
         data-both-sidebars={Boolean(p.researchSpaceOpen || deskOpen) && !narrow ? 'true' : undefined}
+        onWheel={handleMainWheel}
       >
         {m2Enabled && selectionBar && !quoteEditor && (
           <FinGPTSelectionToolbar
