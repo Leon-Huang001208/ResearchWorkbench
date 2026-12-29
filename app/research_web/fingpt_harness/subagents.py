@@ -191,11 +191,46 @@ def partition_outline_chapters(chapters: list[str]) -> tuple[list[str], list[str
 
 VALID_CHAPTER_DELIVERABLES = frozenset({"xlsx", "chart", "memo"})
 SAFE_CHAPTER_SKILL_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")
+_SUBTASK_NUMBER_PREFIX_RE = re.compile(r"^\d+\.\d+(?:\.\d+)*(?:[.．、)）:：\s-]+|\s+)")
 CHAPTER_DELIVERABLE_PROMPTS: dict[str, str] = {
     "xlsx": "必须产出结构清晰、含可复核数值/公式的 Excel 底表（`artifacts/...xlsx`）",
     "chart": "必须产出符合 RWB v2 契约的交互式活图表（`artifacts/...chart.json`）并在结论中嵌入",
     "memo": "必须将本专题深度过程笔记与核心证据落盘至 `artifacts/notes/`",
 }
+
+
+def strip_subtask_number_prefix(raw: Any) -> str:
+    """Strip an optional leading `1.1 ` / `2.3、` prefix from a subtask label."""
+    text = str(raw or "").replace("\r", " ").replace("\n", " ").strip()[:240]
+    if not text:
+        return ""
+    stripped = _SUBTASK_NUMBER_PREFIX_RE.sub("", text).strip()
+    return stripped or text
+
+
+def format_confirmed_outline_todo_markdown(confirmed_outline: dict[str, Any]) -> str:
+    """Render a confirmed 2-level outline into `artifacts/todo.md` compatible with `parse_todo_tree`."""
+    chapters = [
+        str(c or "").strip()
+        for c in (confirmed_outline.get("chapters") or [])
+        if str(c or "").strip()
+    ]
+    spec_by_title = {
+        str(sp.get("title") or "").strip(): sp
+        for sp in (confirmed_outline.get("chapter_specs") or [])
+        if isinstance(sp, dict) and str(sp.get("title") or "").strip()
+    }
+    lines: list[str] = ["# 深度研究任务清单", ""]
+    for idx, ch in enumerate(chapters, start=1):
+        lines.append(f"- [ ] {idx}. {ch}")
+        spec = spec_by_title.get(ch)
+        subtasks = spec.get("subtasks") if isinstance(spec, dict) else None
+        if isinstance(subtasks, list):
+            for s_idx, raw_sub in enumerate(subtasks, start=1):
+                clean_sub = strip_subtask_number_prefix(raw_sub)
+                if clean_sub:
+                    lines.append(f"  - [ ] {idx}.{s_idx} {clean_sub}")
+    return "\n".join(lines) + "\n"
 
 
 def normalize_confirmed_outline(raw: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -238,15 +273,23 @@ def normalize_confirmed_outline(raw: dict[str, Any] | None) -> dict[str, Any] | 
                 .replace("\n", " ")
                 .strip()[:120]
             )
-            if deliverables or skill_id:
-                chapter_specs.append(
-                    {
-                        "title": title,
-                        "deliverables": deliverables,
-                        "skill_id": skill_id,
-                        "skill_name": skill_name,
-                    }
-                )
+            subtasks: list[str] = []
+            for raw_sub in spec_raw.get("subtasks") or []:
+                sub_txt = strip_subtask_number_prefix(raw_sub)
+                if sub_txt and sub_txt not in subtasks:
+                    subtasks.append(sub_txt)
+                    if len(subtasks) >= 12:
+                        break
+            if deliverables or skill_id or subtasks:
+                entry: dict[str, Any] = {
+                    "title": title,
+                    "deliverables": deliverables,
+                    "skill_id": skill_id,
+                    "skill_name": skill_name,
+                }
+                if subtasks:
+                    entry["subtasks"] = subtasks
+                chapter_specs.append(entry)
     result: dict[str, Any] = {
         "chapters": chapters,
         "supplement_note": supplement_note,
@@ -1191,6 +1234,7 @@ async def run_confirmed_outline_turn(
     effective_deep: bool,
     effective_as_of: str | None,
     explicit_skills_block: str,
+    compare_mode: bool = False,
     max_concurrency: int = MAX_CONCURRENT_SUBAGENTS,
 ) -> None:
     """Execute a confirmed `/plan` outline via parallel chapter subagents (cap 5) + lead synthesis."""
@@ -1241,8 +1285,44 @@ async def run_confirmed_outline_turn(
         cm["synthesis_chapters"] = synthesis_chapters
         sub_session._sync_and_publish_meta()
 
+        # Initialize `artifacts/todo.md` with the exact confirmed 2-level tree before fanning out.
+        try:
+            todo_rel = "artifacts/todo.md"
+            todo_path = ws.resolve_safe_path(todo_rel, must_exist=False)
+            todo_path.parent.mkdir(parents=True, exist_ok=True)
+            todo_path.write_text(
+                format_confirmed_outline_todo_markdown(confirmed_outline),
+                encoding="utf-8",
+            )
+            sub_session._known_files.add(todo_rel)
+            init_files = ws.list_files()
+            ledger_todo = orch.ledgers.load(sid, session_root)
+            ledger_todo["workspace_files"] = init_files
+            orch.ledgers.save(sid, session_root, ledger_todo)
+            orch._publish_snapshot(sid)
+        except OSError as exc:
+            log.warning(
+                "fingpt_confirmed_outline_todo_init_failed",
+                session_id=sid,
+                turn_id=turn_id,
+                error_type=type(exc).__name__,
+            )
+
         # ── Stage 1: Fan-out independent research chapters (up to 5 concurrent) ──
-        outline_overview = "\n".join(f"{i + 1}. {c}" for i, c in enumerate(all_chapters))
+        chapter_spec_by_title = {
+            str(item.get("title") or "").strip(): item
+            for item in (confirmed_outline.get("chapter_specs") or [])
+            if isinstance(item, dict) and str(item.get("title") or "").strip()
+        }
+        overview_lines: list[str] = []
+        for i, c in enumerate(all_chapters, start=1):
+            overview_lines.append(f"{i}. {c}")
+            spec_item = chapter_spec_by_title.get(c)
+            for s_idx, raw_sub in enumerate((spec_item or {}).get("subtasks") or [], start=1):
+                clean_sub = strip_subtask_number_prefix(raw_sub)
+                if clean_sub:
+                    overview_lines.append(f"  {i}.{s_idx} {clean_sub}")
+        outline_overview = "\n".join(overview_lines)
         baseline_block = (
             f"【前置 /plan 轻量核查与基准口径（共享参考，避免口径打架）】\n{prior_plan_excerpt}"
             if prior_plan_excerpt
@@ -1254,20 +1334,26 @@ async def run_confirmed_outline_turn(
             else ""
         )
 
-        chapter_spec_by_title = {
-            str(item.get("title") or "").strip(): item
-            for item in (confirmed_outline.get("chapter_specs") or [])
-            if isinstance(item, dict) and str(item.get("title") or "").strip()
-        }
-
         for idx, chapter_title in enumerate(research_chapters, start=1):
+            chapter_spec = chapter_spec_by_title.get(chapter_title)
             sub_prompt_parts = [
                 f"【总研究提纲全局视图（你只需负责第 {idx} 项，其余章节由并行子智能体或总智能体负责）】\n{outline_overview}",
                 f"【你的专属负责章节】\n第 {idx} 章：{chapter_title}",
             ]
-            spec_directives = format_chapter_spec_directives(
-                chapter_spec_by_title.get(chapter_title)
-            )
+            chapter_subtasks = [
+                strip_subtask_number_prefix(st)
+                for st in ((chapter_spec or {}).get("subtasks") or [])
+                if strip_subtask_number_prefix(st)
+            ]
+            if chapter_subtasks:
+                subtask_lines = "\n".join(
+                    f"- [ ] {idx}.{s_idx} {st}"
+                    for s_idx, st in enumerate(chapter_subtasks, start=1)
+                )
+                sub_prompt_parts.append(
+                    f"【本章节已确认的二级子任务清单（完成后请逐项核验）】\n{subtask_lines}"
+                )
+            spec_directives = format_chapter_spec_directives(chapter_spec)
             if spec_directives:
                 sub_prompt_parts.append(
                     f"【本章专属交付与分析视角要求（用户显式指定，必须落实）】\n{spec_directives}"
@@ -1329,16 +1415,31 @@ async def run_confirmed_outline_turn(
                 )
 
         synth_chapter_lines: list[str] = []
+        chapter_index_by_title = {c: idx for idx, c in enumerate(all_chapters, start=1)}
         for c in synthesis_chapters:
-            spec_directives = format_chapter_spec_directives(chapter_spec_by_title.get(c))
+            c_spec = chapter_spec_by_title.get(c)
+            c_num = chapter_index_by_title.get(c, len(research_chapters) + 1)
+            extra_lines: list[str] = []
+            for s_idx, raw_sub in enumerate((c_spec or {}).get("subtasks") or [], start=1):
+                clean_sub = strip_subtask_number_prefix(raw_sub)
+                if clean_sub:
+                    extra_lines.append(f"    - [ ] {c_num}.{s_idx} {clean_sub}")
+            spec_directives = format_chapter_spec_directives(c_spec)
             if spec_directives:
-                indented = "\n".join(f"    {line}" for line in spec_directives.splitlines())
-                synth_chapter_lines.append(f"  - {c}\n{indented}")
+                extra_lines.extend(f"    {line}" for line in spec_directives.splitlines())
+            if extra_lines:
+                synth_chapter_lines.append(f"  - {c}\n" + "\n".join(extra_lines))
             else:
                 synth_chapter_lines.append(f"  - {c}")
         synth_chapters_clause = (
             "\n- **由你亲自收口的汇总/前瞻章节**：\n" + "\n".join(synth_chapter_lines)
             if synth_chapter_lines
+            else ""
+        )
+        compare_clause = (
+            "\n- **多标的横向对比要求（`compare_mode=true`）**：终稿必须包含统一时间基准与口径的标准化横向对比主表、"
+            "至少一张基期=100 归一化相对走势或核心指标对比交互活图（`artifacts/*.chart.json` v2），以及清晰的核心分歧归因与风险/配置排序。"
+            if compare_mode
             else ""
         )
         as_of_clause = (
@@ -1361,6 +1462,7 @@ async def run_confirmed_outline_turn(
             "- 正文使用行内 `[S1]` 编号引用、内嵌交互活图 `![标题](artifacts/...)`（仅内嵌符合 RWB v2 `version:2` + `x_axis`/`series` 规范的 `.chart.json`，严禁 ECharts `option` 外壳）与可点击产物链接 `[底表](artifacts/...)`；禁止在文末罗列裸 URL 清单或文件清单（右侧研究空间已托管）。\n"
             f"{build_citation_discipline_rule()}"
             f"{synth_chapters_clause}"
+            f"{compare_clause}"
             f"{as_of_clause}"
             f"{skills_clause}"
         )

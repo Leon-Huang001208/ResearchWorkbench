@@ -69,18 +69,30 @@ export function sourceNumber(s: Source, i: number) {
 
 export const citationPattern = /\[(S\d+|(?:dataset|file):[^\]\s]+)\]/;
 
+const LEGACY_COMPARE_BOILERPLATE_RE = /[ \t]*\[横向对比工作流\][^\n]*(?:\r?\n|$)/g;
+
+export function stripLegacyCompareBoilerplate(text: string): string {
+  const raw = String(text || '');
+  if (!raw || !raw.includes('[横向对比工作流]')) return raw;
+  return raw
+    .replace(LEGACY_COMPARE_BOILERPLATE_RE, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 export function buildCompareWorkflowPrompt(rawQuestion: string, tickers: ReferencedTickerPayload[]): string {
+  const trimmed = stripLegacyCompareBoilerplate(rawQuestion).trim();
+  if (trimmed) return trimmed;
   const tickerList = tickers
     .map((item) => (item.name && item.name !== item.symbol ? `${item.name}(${item.symbol})` : item.symbol))
     .filter(Boolean);
-  const targetLabel = tickerList.length >= 2 ? tickerList.join('、') : tickerList[0] || '所选标的';
-  const trimmed = rawQuestion.trim();
-  const directive =
-    '[横向对比工作流] 请严格输出：(1) 标准化横向对比表（覆盖核心财务/估值/增长或费率与跟踪误差等关键口径并统一时间基准）；(2) 至少一张归一化相对走势或核心指标对比交互图表（.chart.json v2）；(3) 核心差异归因与明确配置结论。';
-  if (!trimmed) {
-    return `对 ${targetLabel} 进行标准化横向对比分析。\n\n${directive}`;
+  if (tickerList.length >= 2) {
+    return `对 ${tickerList.join('、')} 进行横向对比分析`;
   }
-  return `${trimmed}\n\n${directive}`;
+  if (tickerList.length === 1) {
+    return `对 ${tickerList[0]} 进行横向对比分析`;
+  }
+  return '进行横向对比分析';
 }
 
 export function buildMemoryContextBlock(memories: MemoryRecallItem[]): string {

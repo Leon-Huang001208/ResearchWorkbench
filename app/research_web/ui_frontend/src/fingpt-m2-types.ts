@@ -106,6 +106,7 @@ export interface ConfirmedOutlineChapterSpec {
   deliverables?: ConfirmedOutlineDeliverable[];
   skillId?: string;
   skillName?: string;
+  subtasks?: string[];
 }
 
 export interface ConfirmedOutlineInput {
@@ -460,6 +461,8 @@ export interface ResearchTurnMeta {
   mode?: string;
   deepResearch?: boolean;
   planFirst?: boolean;
+  compareMode?: boolean;
+  confirmedOutline?: ConfirmedOutlineInput;
   status?: string;
   resumedNative?: boolean;
   handoffApplied?: boolean;

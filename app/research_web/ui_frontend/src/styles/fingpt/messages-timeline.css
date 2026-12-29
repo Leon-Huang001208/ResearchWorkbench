@@ -977,16 +977,24 @@
 .fg-plan-outline-row {
   position: relative;
   display: flex;
+  flex-direction: column;
+  padding: 0;
+  border-radius: var(--radius-md);
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+.fg-plan-outline-row-head {
+  position: relative;
+  display: flex;
   align-items: flex-start;
   gap: var(--space-2-5);
   padding: var(--space-2) var(--space-2-5);
   border-radius: var(--radius-md);
-  transition: background-color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard);
+  transition: background-color var(--duration-fast) var(--ease-standard);
 }
-.fg-plan-outline-row:hover:not(.is-editing) {
+.fg-plan-outline-row:not(.is-editing) .fg-plan-outline-row-head:hover {
   background: color-mix(in srgb, var(--hover) 58%, transparent);
 }
-.fg-plan-outline-row.is-editing {
+.fg-plan-outline-row.is-editing .fg-plan-outline-row-head {
   background: transparent;
 }
 .fg-plan-outline-row.is-dragging {
@@ -999,6 +1007,9 @@
 .fg-plan-outline-row.is-unchecked .fg-plan-outline-num {
   opacity: 0.42;
   text-decoration: line-through;
+}
+.fg-plan-outline-row.is-unchecked .fg-plan-outline-subtasks {
+  opacity: 0.5;
 }
 .fg-plan-outline-checkbox {
   position: relative;
@@ -1236,11 +1247,237 @@
 .fg-plan-outline-remove {
   opacity: 0;
 }
-.fg-plan-outline-row:hover .fg-plan-outline-edit-btn,
-.fg-plan-outline-row:has(:focus-visible) .fg-plan-outline-edit-btn,
-.fg-plan-outline-row:hover .fg-plan-outline-remove,
-.fg-plan-outline-row:has(:focus-visible) .fg-plan-outline-remove {
+.fg-plan-outline-row-head:hover .fg-plan-outline-edit-btn,
+.fg-plan-outline-row-head:has(:focus-visible) .fg-plan-outline-edit-btn,
+.fg-plan-outline-row-head:hover .fg-plan-outline-remove,
+.fg-plan-outline-row-head:has(:focus-visible) .fg-plan-outline-remove {
   opacity: 0.85;
+}
+.fg-plan-outline-sub-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-0-5);
+  height: var(--space-6);
+  padding: 0 var(--space-1-5);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-2xs);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.fg-plan-outline-sub-toggle:hover,
+.fg-plan-outline-sub-toggle.is-open {
+  background: var(--hover);
+  color: var(--text);
+}
+.fg-plan-outline-sub-toggle:focus {
+  outline: none;
+}
+.fg-plan-outline-sub-toggle:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  outline-offset: 2px;
+}
+.fg-plan-outline-sub-toggle .ui-icon {
+  width: var(--space-3);
+  height: var(--space-3);
+  opacity: 0.72;
+  transition: transform var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard);
+}
+.fg-plan-outline-sub-toggle.is-open .ui-icon {
+  transform: rotate(180deg);
+  opacity: 1;
+}
+.fg-plan-outline-subtasks {
+  margin: 0 var(--space-2) var(--space-1-5) calc(var(--space-2-5) + var(--space-4) + var(--space-2-5));
+  padding: var(--space-0-5) 0 var(--space-0-5) var(--space-3);
+  border-inline-start: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+}
+.fg-plan-subtask-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-1-5);
+  border-radius: var(--radius-sm);
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.fg-plan-subtask-row:hover:not(.is-editing) {
+  background: color-mix(in srgb, var(--hover) 48%, transparent);
+}
+.fg-plan-subtask-row.is-unchecked .fg-plan-subtask-text,
+.fg-plan-subtask-row.is-unchecked .fg-plan-subtask-num {
+  opacity: 0.42;
+  text-decoration: line-through;
+}
+.fg-plan-outline-checkbox.is-sub {
+  width: var(--space-3-5);
+  height: var(--space-3-5);
+  margin-top: var(--space-0-5);
+}
+.fg-plan-outline-checkbox.is-sub .fg-plan-outline-box {
+  width: var(--space-3-5);
+  height: var(--space-3-5);
+}
+.fg-plan-outline-checkbox.is-sub .fg-plan-outline-box .ui-icon {
+  width: var(--space-2);
+  height: var(--space-2);
+}
+.fg-plan-subtask-num {
+  flex: none;
+  min-width: var(--space-5);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-normal);
+  color: var(--muted);
+  opacity: 0.72;
+  padding-top: var(--space-px);
+}
+.fg-plan-subtask-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  text-align: left;
+  white-space: normal;
+  word-break: break-word;
+  cursor: text;
+}
+.fg-plan-subtask-text:focus {
+  outline: none;
+}
+.fg-plan-subtask-text:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+.fg-plan-subtask-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 0 var(--space-px);
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 48%, var(--line));
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+}
+.fg-plan-subtask-input:focus,
+.fg-plan-subtask-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+  border-bottom-color: var(--accent);
+}
+.fg-plan-subtask-remove {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: var(--space-5);
+  height: var(--space-5);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.fg-plan-subtask-row:hover .fg-plan-subtask-remove,
+.fg-plan-subtask-row:has(:focus-visible) .fg-plan-subtask-remove {
+  opacity: 0.85;
+}
+.fg-plan-subtask-remove:hover {
+  opacity: 1;
+  background: var(--hover);
+  color: var(--text);
+}
+.fg-plan-subtask-remove:focus {
+  outline: none;
+}
+.fg-plan-subtask-remove:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  outline-offset: 2px;
+}
+.fg-plan-subtask-remove .ui-icon {
+  width: var(--space-3);
+  height: var(--space-3);
+}
+.fg-plan-subtask-add-trigger {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--space-6);
+  padding: 0 var(--space-1-5);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-2xs);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+.fg-plan-subtask-add-trigger:hover {
+  background: color-mix(in srgb, var(--hover) 70%, transparent);
+  color: var(--text);
+}
+.fg-plan-subtask-add-trigger:focus {
+  outline: none;
+}
+.fg-plan-subtask-add-trigger:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  outline-offset: 2px;
+}
+.fg-plan-subtask-add-trigger .ui-icon {
+  width: var(--space-2-5);
+  height: var(--space-2-5);
+}
+.fg-plan-subtask-add {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-0-5) var(--space-1-5);
+}
+.fg-plan-subtask-add-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--space-6);
+  padding: 0 0 var(--space-px);
+  border: 0;
+  border-bottom: 1px solid var(--control-line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-xs);
+}
+.fg-plan-subtask-add-input:focus,
+.fg-plan-subtask-add-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+  border-bottom-color: var(--accent);
+}
+@media (hover: none) {
+  .fg-plan-outline-edit-btn,
+  .fg-plan-outline-remove,
+  .fg-plan-subtask-remove {
+    opacity: 0.72;
+  }
 }
 .fg-plan-outline-move-btn:disabled {
   opacity: 0 !important;

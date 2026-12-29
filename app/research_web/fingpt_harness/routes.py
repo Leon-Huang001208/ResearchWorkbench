@@ -138,6 +138,7 @@ class ConfirmedOutlineChapterSpecPayload(BaseModel):
     deliverables: list[Literal["xlsx", "chart", "memo"]] = Field(default_factory=list, max_length=4)
     skill_id: str | None = Field(default=None, max_length=120, pattern=r"^[A-Za-z0-9_.-]{1,120}$")
     skill_name: str | None = Field(default=None, max_length=120)
+    subtasks: list[str] = Field(default_factory=list, max_length=12)
 
 
 class ConfirmedOutlinePayload(BaseModel):
@@ -161,6 +162,7 @@ class StartTurnRequest(BaseModel):
     mode: Literal["quick", "deep", "agent"] | None = None
     deep_research: bool | None = None
     plan_first: bool = False
+    compare_mode: bool = False
     confirmed_outline: ConfirmedOutlinePayload | None = None
     as_of: str | date | None = None
     attachments: list[str] = Field(default_factory=list, max_length=20)
@@ -606,6 +608,7 @@ def create_router(
                 mode=body.mode,
                 deep_research=body.deep_research,
                 plan_first=body.plan_first,
+                compare_mode=body.compare_mode,
                 confirmed_outline=(
                     body.confirmed_outline.model_dump() if body.confirmed_outline else None
                 ),

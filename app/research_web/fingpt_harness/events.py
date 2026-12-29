@@ -1344,6 +1344,7 @@ def build_turn_meta(
     collaboration_meta: dict[str, Any] | None = None,
     deep_research: bool | None = None,
     plan_first: bool = False,
+    compare_mode: bool = False,
 ) -> dict[str, Any]:
     clean_transport = str(transport_used or "").strip().lower()
     if clean_transport not in {"acp", "cli", "http"}:
@@ -1371,6 +1372,8 @@ def build_turn_meta(
         "duration_ms": _safe_int(duration_ms),
         "token_usage": normalize_token_usage(token_usage),
     }
+    if compare_mode:
+        meta["compare_mode"] = True
     if isinstance(cross_review_meta, dict):
         meta["cross_review_meta"] = copy.deepcopy(cross_review_meta)
     if isinstance(collaboration_meta, dict):

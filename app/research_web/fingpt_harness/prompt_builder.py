@@ -18,7 +18,7 @@ from .events import (
     normalize_harness_display_name,
 )
 from .notes import parse_workspace_todo
-from .subagents import format_chapter_spec_directives
+from .subagents import format_chapter_spec_directives, strip_subtask_number_prefix
 from .workspace import ModePermissionPolicy, SessionWorkspace, mode_permission_policy
 
 log = get_logger(__name__)
@@ -32,6 +32,7 @@ def build_mode_instructions(
     explicit_skills_block: str = "",
     deep_research: bool | None = None,
     plan_first: bool = False,
+    compare_mode: bool = False,
     existing_sources: list[dict[str, Any]] | None = None,
 ) -> str:
     """Build adaptive V3-M2 FinGPT instructions (free Agent by default vs 2-level AlphaEngine Deep Research & /plan)."""
@@ -66,6 +67,23 @@ def build_mode_instructions(
             "- 当遇到多标的横向对比、多维度拆解或需并行消化多份长资料/财报时，可按需调用 `spawn_research_subagent`（最多并发 5 路）+ `wait_research_subagents` 隔离上下文并行取证，再由你统一汇总回答。"
         )
 
+    compare_clause = ""
+    if compare_mode:
+        if plan_first:
+            compare_clause = (
+                "\n\n【多标的横向对比工作流（`compare_mode=true`）— 提纲规划要求】\n"
+                "- 请在研究提纲中明确涵盖：(1) 统一时间基准与统计口径的标准化横向对比表维度；"
+                "(2) 至少一张以基期=100 归一化相对走势或核心指标对比的交互活图（`artifacts/*.chart.json` v2）规划；"
+                "(3) 核心分歧归因与风险/配置排序结论。"
+            )
+        else:
+            compare_clause = (
+                "\n\n【多标的横向对比工作流（`compare_mode=true`）— 必须严格执行】\n"
+                "- 标准化横向对比表：围绕核心财务质量、盈利能力、成长性、估值分位（或 ETF/基金的费率、规模、流动性与跟踪误差）输出统一时间基准与口径的横向对比主表，严禁混用口径。\n"
+                "- 归一化交互活图：至少产出并内嵌一张符合 RWB v2 契约的交互式活图表（`artifacts/*.chart.json`），优先采用基期=100 归一化相对走势曲线或多维核心指标对比图。\n"
+                "- 核心分歧结论与风险排序：提炼标的间最关键的基本面/赔率分歧点，给出明确的风险排序与适用配置结论。"
+            )
+
     as_of_clause = (
         f"\n- 历史研究时点约束（PIT as_of）：{as_of}。所有行情、财报与事件分析严禁使用晚于 {as_of} 的未来信息。"
         if as_of
@@ -87,7 +105,8 @@ def build_mode_instructions(
         "你是 Research Workbench FinGPT 专业金融投研终端的外置执行底座，不是代码工程 Agent。\n"
         "- **身份与输出铁律（最高优先级）**：严禁读取宿主用户目录的全局编程规则文件（如 `~/.codex/*`、`~/.claude/*`），"
         "**严禁使用「改了什么 / 结果如何 / 后续注意点」三段式代码交付模板**；最终研究结论与研报正文必须直接完整输出在回复中。\n"
-        f"{mode_rules}\n"
+        f"{mode_rules}"
+        f"{compare_clause}\n"
         "工具优先级与执行纪律（方案 A：工作台优先、本机叠加）：\n"
         "- 金融行情、财报、估值、宏观、公告、研报、情报日历、PIT 实证、私有知识库与内部报告库，必须优先调用已挂载的工作台 `rwb-datahub` MCP 工具（/mcp/harness），本机工具与联网搜索作为补充；严禁伪造未返回的数据。\n"
         "- 请直接调用具名强类型业务工具（如 `search_assets`、`get_stock_quote`、`get_stock_financials`、`get_stock_valuation`、`get_intel_feed`、`get_economic_calendar`、`search_knowledge`、`search_report_library` 等），避免绕行黑盒包装器 `rwb_datahub_execute_tool`。\n"
@@ -434,17 +453,27 @@ def build_outline_single_agent_instruction(norm_outline: dict[str, Any]) -> str:
     }
     chapter_lines: list[str] = []
     for i, c in enumerate(norm_outline["chapters"]):
-        spec_txt = format_chapter_spec_directives(spec_map.get(c))
+        chap_num = i + 1
+        spec = spec_map.get(c)
+        sub_lines: list[str] = []
+        if isinstance(spec, dict):
+            for s_idx, raw_sub in enumerate(spec.get("subtasks") or [], start=1):
+                clean_sub = strip_subtask_number_prefix(raw_sub)
+                if clean_sub:
+                    sub_lines.append(f"  - {chap_num}.{s_idx} {clean_sub}")
+        spec_txt = format_chapter_spec_directives(spec)
+        block_parts = [f"{chap_num}. {c}"]
+        if sub_lines:
+            block_parts.append("\n".join(sub_lines))
         if spec_txt:
-            chapter_lines.append(f"{i + 1}. {c}\n{spec_txt}")
-        else:
-            chapter_lines.append(f"{i + 1}. {c}")
+            block_parts.append(spec_txt)
+        chapter_lines.append("\n".join(block_parts))
     numbered = "\n".join(chapter_lines)
     note_txt = norm_outline.get("supplement_note") or ""
     return (
-        f"请严格按以下确认后的研究提纲逐项展开研究：\n{numbered}\n\n补充要求与确认说明：\n{note_txt}"
+        f"请严格按以下确认后的研究提纲逐项展开研究（含二级子任务清单逐项核验）：\n{numbered}\n\n补充要求与确认说明：\n{note_txt}"
         if note_txt
-        else f"请严格按以下确认后的研究提纲逐项展开研究：\n{numbered}"
+        else f"请严格按以下确认后的研究提纲逐项展开研究（含二级子任务清单逐项核验）：\n{numbered}"
     )
 
 
