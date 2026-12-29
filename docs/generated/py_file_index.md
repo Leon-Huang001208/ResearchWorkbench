@@ -12817,6 +12817,10 @@ Functions:
   - Return True when an outline chapter represents final synthesis/outlook rather than independent research.
 - `partition_outline_chapters`
   - Split confirmed outline chapters into (independent_research_chapters, synthesis_chapters).
+- `strip_subtask_number_prefix`
+  - Strip an optional leading `1.1 ` / `2.3、` prefix from a subtask label.
+- `format_confirmed_outline_todo_markdown`
+  - Render a confirmed 2-level outline into `artifacts/todo.md` compatible with `parse_todo_tree`.
 - `normalize_confirmed_outline`
   - Validate and normalize structured `confirmed_outline` payload from POST /turns.
 - `format_chapter_spec_directives`

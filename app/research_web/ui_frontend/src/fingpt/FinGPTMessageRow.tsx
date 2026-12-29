@@ -15,6 +15,7 @@ import {
   formatUserMessageTime,
   safeImagePreviewSrc,
   splitSources,
+  stripLegacyCompareBoilerplate,
 } from './fingpt-helpers';
 import { FinGPTMarkdown } from './FinGPTMarkdown';
 import { Activity, ResearchTrail } from './FinGPTResearchTrail';
@@ -32,12 +33,7 @@ import type {
   WorkspaceFile,
 } from './fingpt-types';
 
-export function stripLegacyCompareText(text: string): string {
-  const raw = String(text || '');
-  if (!raw.includes('[横向对比工作流]')) return raw;
-  const stripped = raw.replace(/\s*\[横向对比工作流\][\s\S]*$/, '').trim();
-  return stripped || raw.replace(/\[横向对比工作流\]\s*/g, '').trim();
-}
+export const stripLegacyCompareText = stripLegacyCompareBoilerplate;
 
 interface ConfirmedOutlineBubbleData {
   chapterCount: number;

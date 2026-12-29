@@ -1997,7 +1997,7 @@ export function FinGPTTerminal(p:FormProps) {
       ];
       try {
         if(m2Enabled){
-          const sendOpts = {
+          await t.send(question,{
             deepResearch,
             ...(effectivePlanFirst?{planFirst:true}:{}),
             ...(useCompareWorkflow?{compareMode:true}:{}),
@@ -2010,8 +2010,7 @@ export function FinGPTTerminal(p:FormProps) {
             ...(currentFocus?{focusSelection:currentFocus}:{}),
             ...(currentFocusList.length?{focusSelections:currentFocusList}:{}),
             ...(activeCollab?{collaboration:activeCollab}:{}),
-          } as Parameters<TerminalModel['send']>[1];
-          await t.send(question,sendOpts);
+          });
         }else{
           await t.send(question);
         }
@@ -2652,10 +2651,10 @@ export function FinGPTTerminal(p:FormProps) {
     ? '运行中，可输入补充要求随时纠偏…'
     : local
       ? '输入资产名称、股票代码，或试试「什么是 ETF？」'
-      : hasPendingPlanBlueprint
-        ? '可直接调整上方提纲并点「开始研究」，或在此补充要求…'
-        : compareMode
-          ? '横向对比模式：用 @ 选中 2 只及以上标的，或补充对比维度…'
+      : compareMode
+        ? '横向对比模式：用 @ 选中 2 只及以上标的，或补充对比维度…'
+        : hasPendingPlanBlueprint
+          ? '可直接调整上方提纲并点「开始研究」，或在此补充要求…'
           : '想问什么都可以。@ 标的或文件，$ 使用技能，/ 输入命令';
   const composer = (
     <FinGPTComposer
@@ -3069,8 +3068,8 @@ export function FinGPTTerminal(p:FormProps) {
     setComposerSegments(restored.segments);
     syncDraftToHost(serializeComposerSegments(restored.segments).plainText);
     const turnCompareMode = Boolean(
-      (m.turn?.turnMeta as (TurnMeta & { compareMode?: boolean }) | undefined)?.compareMode ||
-        (m.turnMeta as (TurnMeta & { compareMode?: boolean }) | undefined)?.compareMode ||
+      m.turn?.turnMeta?.compareMode ||
+        m.turnMeta?.compareMode ||
         String(m.text || '').includes('[横向对比工作流]'),
     );
     if (turnCompareMode) toggleCompareMode(true);
