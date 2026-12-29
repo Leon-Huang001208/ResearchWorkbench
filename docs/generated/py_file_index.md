@@ -23355,6 +23355,8 @@ Imports:
 - `report_workflows.draft_handoff`
 - `report_workflows.models`
 - `research_drafts`
+- `research_rsi`
+- `research_rsi.contracts`
 - `store`
 - `typing`
 
@@ -23364,6 +23366,15 @@ Functions:
 - `preview`
 - `history`
 - `create`
+- `_research`
+- `current_controls`
+- `control`
+- `inbox`
+- `assignment`
+- `submit_review`
+- `research`
+- `advance`
+- `page_text`
 - `detail`
 - `edit`
 
@@ -23380,6 +23391,7 @@ Imports:
 - `json`
 - `pydantic`
 - `re`
+- `research_rsi`
 - `store`
 - `urllib.parse`
 - `uuid`
@@ -23390,7 +23402,7 @@ Classes:
   - methods: validate_as_of
 - `DraftCreate`
 - `ResearchDrafts`
-  - methods: __init__, sources, _account, _row, _view, _read, get, history, preview, save
+  - methods: __init__, resolve, sources, _account, _row, _view, _read, get, history, preview, save
 
 Functions:
 - `resolve_source`
@@ -23565,6 +23577,389 @@ Functions:
   - Resolve a download against Host-owned hashes, never a model manifest.
 - `check_quality`
   - Authenticated native check, with one durable repair authorization per task.
+
+
+## `app/research_web/research_rsi/__init__.py`
+
+Module docstring:
+> Versioned, account-scoped research on saved draft material.
+
+
+## `app/research_web/research_rsi/assignments.py`
+
+Module docstring:
+> Independent review grants limited to the frozen research evidence.
+
+Imports:
+- `datetime`
+- `research_drafts`
+- `store`
+
+Functions:
+- `authorize`
+- `active`
+- `find`
+- `limited`
+
+
+## `app/research_web/research_rsi/backtest.py`
+
+Module docstring:
+> Daily historical replay of a reviewed strategy, a vehicle and a funded account.
+
+Imports:
+- `calendar`
+- `core.observability`
+- `datetime`
+- `decimal`
+- `ledger`
+- `store`
+
+Functions:
+- `restriction`
+- `_review`
+- `apply`
+
+
+## `app/research_web/research_rsi/contracts.py`
+
+Module docstring:
+> Shared API envelope, receipts and copy-on-write persistence.
+
+Imports:
+- `core.observability`
+- `datetime`
+- `hashlib`
+- `json`
+- `pydantic`
+- `store`
+
+Classes:
+- `Command`
+  - methods: bounded, replay
+
+Functions:
+- `now`
+- `canonical`
+- `digest`
+- `persist`
+  - Caller holds write_lock. Never mutate a nested object reachable from the old root.
+
+
+## `app/research_web/research_rsi/controls.py`
+
+Module docstring:
+> Account and project stops, and dispatch reservations in integer minor units.
+
+Imports:
+- `contracts`
+- `core.observability`
+- `store`
+
+Functions:
+- `state`
+- `audit`
+- `effective`
+- `change`
+- `terms_for`
+- `reserve`
+- `settle`
+- `paused`
+- `check`
+- `claim`
+  - A dropped response must never grant a second dispatch for a reserved key.
+- `is_receipt`
+
+
+## `app/research_web/research_rsi/coverage.py`
+
+Module docstring:
+> Freeze evidence-derived month-end decisions and retain every missing period.
+
+Imports:
+- `collections`
+- `core.observability`
+- `data_adapter`
+- `datetime`
+- `functools`
+- `market_store`
+- `re`
+- `store`
+
+Functions:
+- `_instant`
+- `_window`
+- `_sample`
+- `_validate`
+- `_check`
+- `apply`
+
+
+## `app/research_web/research_rsi/data_adapter.py`
+
+Module docstring:
+> Read an authorized monthly fact and prove it is the same revision DataHub validated.
+
+Imports:
+- `calendar`
+- `core.observability`
+- `datahub.readiness`
+- `datahub.readiness_receipts`
+- `datetime`
+- `market_store`
+- `market_store.models`
+
+Functions:
+- `month_end`
+- `_binding`
+- `can_read`
+  - Reauthorize each distinct dataset before showing a stored snapshot.
+- `_blocked`
+- `_read`
+- `readiness`
+  - Single-period Host callback. No network, fallback interpolation or writes.
+
+
+## `app/research_web/research_rsi/evidence.py`
+
+Module docstring:
+> Version-bound, replayable evidence inventories and explicit human decisions.
+
+Imports:
+- `collections`
+- `contracts`
+- `copy`
+- `core.observability`
+- `datetime`
+- `pydantic`
+- `re`
+- `store`
+- `typing`
+- `unicodedata`
+
+Classes:
+- `Window`
+  - methods: check_fields, valid_month
+- `Candidate`
+  - methods: nonblank
+
+Functions:
+- `locate`
+  - Find an exact excerpt in one page, never across page boundaries.
+- `_gap`
+- `_candidates`
+- `_verify`
+- `_normalize`
+- `_pb_clauses`
+  - Return supported statements, failing closed on competing instructions.
+- `_supported`
+  - The executable PB rule needs positive, quoted evidence for each parameter.
+- `_text_coverage`
+- `_summarize`
+- `apply`
+
+
+## `app/research_web/research_rsi/improvement.py`
+
+Module docstring:
+> Isolated historical corrections and paired post-simulation research opinions.
+
+Imports:
+- `copy`
+- `core.observability`
+- `decimal`
+- `ledger`
+- `reproduction`
+- `review`
+- `store`
+
+Functions:
+- `_require`
+- `_record`
+- `_affected`
+- `_correct`
+- `_compare`
+- `_events`
+- `_improve`
+- `apply`
+
+
+## `app/research_web/research_rsi/ledger.py`
+
+Module docstring:
+> Deterministic CNY cash ledger shared by replay and isolated paper accounts.
+
+Imports:
+- `contracts`
+- `core.observability`
+- `datetime`
+- `decimal`
+- `math`
+- `store`
+
+Functions:
+- `require`
+- `identifier`
+- `day`
+- `instant`
+- `amount`
+- `money`
+- `record`
+- `references`
+  - Only the bound reader can attest to a real statement or market event.
+- `gap`
+- `unavailable`
+- `opening`
+- `quantity`
+- `exchange`
+- `post`
+  - Post unadjusted prices and local-currency costs. Leave prior snapshots intact.
+
+
+## `app/research_web/research_rsi/reproduction.py`
+
+Module docstring:
+> Frozen PB(LF) rule, month-end decisions and field-level version comparison.
+
+Imports:
+- `core.observability`
+- `datetime`
+- `math`
+- `re`
+- `store`
+
+Functions:
+- `require`
+- `record`
+- `assignment`
+- `_number`
+- `_parameters`
+- `_series`
+- `replay`
+  - Recompute immutable decisions, including corrections supplied by M7.
+- `_reproduce`
+- `_compare`
+- `apply`
+
+
+## `app/research_web/research_rsi/review.py`
+
+Module docstring:
+> Separate the assigned researcher's opinion from the owner's decision.
+
+Imports:
+- `core.observability`
+- `reproduction`
+- `store`
+
+Functions:
+- `_validate`
+- `_text`
+- `_overlaps`
+- `contaminated`
+  - Check owner-scoped history, including superseded generations and other drafts.
+- `audit`
+- `_review`
+- `_decide`
+- `apply`
+
+
+## `app/research_web/research_rsi/service.py`
+
+Module docstring:
+> Research command admission, immutable snapshots and account-private replay.
+
+Imports:
+- `contracts`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `functools`
+- `research_drafts`
+- `store`
+- `uuid`
+
+Classes:
+- `Snapshot`
+  - methods: revision, records, view
+- `Research`
+  - methods: __init__, _data_access, _snapshot, view, inbox, assignment, page, _admit, execute
+- `_Extraction`
+  - Bind a single dispatch to the policy observed before building a prompt.
+  - methods: __init__, reauthorize, dispatch, __call__
+
+Functions:
+- `_inputs`
+- `_superseded`
+- `_permitted`
+
+
+## `app/research_web/research_rsi/simulation.py`
+
+Module docstring:
+> Approval-bound paper journal. No broker dispatch or personal-account writes.
+
+Imports:
+- `backtest`
+- `contracts`
+- `core.observability`
+- `datetime`
+- `ledger`
+- `reproduction`
+
+Functions:
+- `_bound`
+- `unsettled`
+  - Each run owns its own outstanding receipts, even on a reused account.
+- `_freeze`
+- `_authorize`
+- `_decision`
+- `_signal`
+- `_order`
+- `_receipt`
+- `_event`
+- `_reconcile`
+- `_observe`
+- `apply`
+- `verify_history`
+  - Recheck the paper journal locally against the immutable approved strategy.
+
+
+## `app/research_web/research_rsi/sources.py`
+
+Module docstring:
+> Read account-owned, receipt-bound PDF uploads. Reading grants no model access.
+
+Imports:
+- `asyncio`
+- `contextvars`
+- `core.observability`
+- `datetime`
+- `hashlib`
+- `io`
+- `json`
+- `re`
+- `store`
+- `urllib.parse`
+
+Functions:
+- `bind_request`
+  - Per-request context, propagated by the route's worker thread bridge.
+- `_unavailable`
+- `_uploads`
+  - Each reviewer needs a separate personal receipt for identical content.
+- `_upload`
+- `resolve_source`
+- `_card`
+- `list_sources`
+- `_pdf`
+- `read_source`
+- `extraction_policy`
+  - Only a server-side grant for this exact upload may enable dispatch.
+- `_sample_inventory`
+- `extract`
+  - The default connector supports explicit free or per-request fixed tariffs only.
 
 
 ## `app/research_web/research_skills/__init__.py`

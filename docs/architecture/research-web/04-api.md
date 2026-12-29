@@ -1382,9 +1382,9 @@ F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时�
 
 ## 研究草稿
 
-`/api/research/research-drafts` 只保存当前账号的研究意图。服务端确定账号、材料许可和历史链接。来源与版本一旦保存即固定，标题不参与身份判定。当前目录只含 `dividend-sample` 的 A、B 两张同名测试材料卡，用于验证草稿流程。
+`/api/research/research-drafts` 只保存当前账号的研究意图。服务端确定账号、材料许可和历史链接。来源与版本一旦保存即固定，标题不参与身份判定。`dividend-sample` 的 A、B 两张同名测试材料卡仅用于验证草稿流程。其他来源按账号和版本解析，可用范围以材料许可为准。
 
-M1 支持单机模式和 18088 开发预览。预览使用服务端选定的模拟账号，写请求通过 `X-RWB-Page-User` 对照页面账号，旧标签页账号不匹配时返回 401。生产租户尚未为草稿接口接入可信身份，暂不支持。身份核验失败时返回 `403 draft_identity_required`，禁止回退到单机账号。
+M1 支持单机模式和 18088 开发预览。预览使用服务端选定的模拟账号，写请求通过 `X-RWB-Page-User` 对照页面账号，旧标签页账号不匹配时返回 401。租户网关须能核实主账号身份，实际部署和账号可用性另验。身份核验失败时返回 `403 draft_identity_required`，禁止回退到单机账号。
 
 | 相对路径 | 用途 |
 | --- | --- |
@@ -1401,3 +1401,38 @@ M1 支持单机模式和 18088 开发预览。预览使用服务端选定的模�
 Store 按账号在 `research_drafts` 下保存 `items` 和 `requests`。旧索引缺少该字段时按空集合读取。草稿和请求记录在同一写锁内一起保存，写入失败恢复原内存状态并返回 `503 draft_save_failed`，可按原请求重试。
 
 跨账号读取返回 404。预览或写入时未获授权、授权撤回返回 403，原件缺失返回 404。所有者重开时可据 `source_denied`、`source_revoked` 或 `source_missing` 确认原因，不能继续编辑或自动换版。保存结果为 `draft`，后续核验须重新确认原件和许可。
+
+### 研究项目的证据与后续操作
+
+以下路径沿用 `/api/research/research-drafts` 前缀。每次按当前登录身份读取，响应设为 `private, no-store`。保存草稿不会触发这些操作。参见[使用说明](../../research-rsi.md)。
+
+| 方法与相对路径 | 用途 |
+|---|---|
+| `GET /{draft_id}/rsi` | 查看项目修订号、操作历史、可执行动作与缺口。 |
+| `POST /{draft_id}/rsi` | 按项目追加一次操作。结果及依赖项随项目保留。 |
+| `GET /{draft_id}/rsi/pages/{page}` | 重新核对阅读权限，按项目绑定的版本读原页。 |
+| `GET /review-inbox` | 列出当前受派者可见的复核任务。 |
+| `GET /review-inbox/{assignment_id}` | 读取对应的复核材料。项目归属不转移。 |
+| `POST /review-inbox/{assignment_id}` | 受派者提交复核意见。用户决定和模拟批准另行提交。 |
+| `GET /rsi-controls` | 查看当前账号的全局及项目停止状态和控制修订号。 |
+| `POST /rsi-controls` | `stop` 或 `resume_research`。`payload` 包含 `scope` 和 `reason`，范围为 `project` 时另传 `draft_id`，范围为 `global` 时覆盖当前账号。恢复研究不会自动恢复模拟。 |
+
+以上 POST 均提交 `request_id`、`expected_revision`、`action` 和对象 `payload`。请求编号最长 128 字符，修订号为非负整数。响应丢失时原样重试。相同编号对应不同请求返回 `409 request_conflict`，新请求使用过期修订号返回 `409 revision_conflict`，应先读取最新状态再决定。项目与停止控制各用自己的修订号。操作完成、独立复核、用户决定及模拟批准分别记录。
+
+项目视图含 `draft_id`、`mode`、`revision`、`records`、`allowed_actions`、`controls` 和 `gaps`。操作历史保留 `id`、`actor`、`created_at`、`action`、`inputs` 与 `result`。提交时使用本项目中对应类型的记录编号，服务端重新检查版本和权限。`complete` 仅表示本次操作已完成。`partial` 和 `blocked` 需回看缺口中的 `completed`、`blocked`、`impact` 和 `resume`。
+
+真实 PDF 以 `upload:<sha256>` 为 `source_id`，`version` 为相同文件摘要。`local_primary` 无法列取真实上传。复核人须持有自己账号的同版上传回执和数据权限。授权独立复核不会转移项目所有人的材料访问权。
+
+模型提取使用服务端按账号、来源和版本登记的许可，检查 `allowed`、`recipient`、`model`、`expires_at` 和 `preference_version`。除显式 `free=true` 外，当前连接器还需按整数分配置 `limit`、`upper_bound`、`fixed_charge` 和 `failure_charge`。客户端不能通过 `payload` 签发许可。外部调用结果未知时保留预留额。
+
+`coverage.numerator` 为定位成功且去重的非空白字符数，`denominator` 为全文非空白字符数，材料不完整或页数不明时为 `null`。`addressed` 统计有引文的页数，`pages` 记录原件页数，`missing` 列出未定位页码。`key_verification` 单独统计关键项的人工确认情况。
+
+| 操作 | 输入关联与限制 |
+|---|---|
+| `extract`、`verify` | `rsi-sample` 版本 `1` 是独立演练材料。真实会话 PDF 以上传记录及 SHA-256 核权。`extract` 的空对象请求提取，手工登记则传 `items`。`verify` 引用提取记录 `extract_id` 和 `item_id`，提交 `decision`、`reason`。未匹配原页的引文不能确认。 |
+| `check_data` | 此处 `extract_id` 指最新人工核验记录的编号。`fields`、`months`、`end_month` 须与原文窗口一致。仅样例可传 `sample_case` 选 `partial` 或 `complete`。真实迁移另传 `target_market` 并单独冻结目标市场数据。 |
+| `assign_review`、`reproduce`、`compare` | 先提交独立账号 `reviewer_id` 及带时区的 `expires_at`。复算绑定 `coverage_id` 和 `assignment_id`，冻结版本、参数、容差及样本用途。真实迁移的 `parameters.market` 须与 `coverage_id` 对应的目标及各点标的一致。比较传 `run_ids`。 |
+| `review`、`decide`、`backtest` | 复核通过受派入口引用 `run_id`。项目所有人引用 `review_id` 登记决定，账户回测需引用已批准的 `decision_id`。 |
+| `freeze`、`approve`、`start` | 分别依赖 `backtest_id`、`freeze_id`、`approval_id`。观察时长、必经事件、风险限制和版本随账户冻结。 |
+| `event`、`reconcile`、`resume` | 绑定 `start_id`，事件按 `event_id` 区分。`order` 须以 `signal_id` 引用同次运行的未用信号。受限时只允许在途处理、对账和结束。恢复还需同一运行的 `reconciliation_id`。 |
+| `correct`、`improve` | 更正指向原数据记录 `record_id`。改进关联 `start_id`、`baseline_id`、`candidate_id` 和 `review_id`，保留原版本和审议结果。 |
