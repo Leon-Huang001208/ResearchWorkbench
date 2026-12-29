@@ -504,7 +504,6 @@ function Workbench({
     className: string;
     topbarProps: TopbarProps;
     sidebarProps: SecondarySidebarProps | null;
-    rail: PrimaryRailProps;
     main: React.ReactNode;
     hash: string;
     hideLeft: boolean;
@@ -529,7 +528,6 @@ function Workbench({
       className,
       topbarProps,
       sidebarProps,
-      rail,
       main: nonSettingsMain,
       hash: savedHash,
       hideLeft,
@@ -544,7 +542,6 @@ function Workbench({
   const effectiveClassName = bg ? bg.className : className;
   const effectiveTopbar = bg ? bg.topbarProps : topbarProps;
   const effectiveSidebar = bg ? bg.sidebarProps : sidebarProps;
-  const effectiveRail: PrimaryRailProps = bg ? { ...bg.rail, page: rail.page } : rail;
   const effectiveHideLeft = bg ? bg.hideLeft : hideLeft;
   const effectiveSharedDesk = bg ? bg.sharedDesk : sharedDesk;
   const effectiveResearchHistory = bg ? bg.researchHistory : researchHistory;
@@ -562,17 +559,17 @@ function Workbench({
           {...effectiveTopbar}
           hasContextControl={!effectiveSharedDesk && effectiveTopbar.hasContextControl}
           hasSidebarControl={true}
-          showManagement={Boolean(effectiveRail.account)}
-          account={effectiveRail.account}
+          showManagement={Boolean(rail.account)}
+          account={rail.account}
           secondaryOpen={effectiveResearchHistory ? (historyMobile ? historyDrawer[0] : !historyCollapsed) : effectiveTopbar.secondaryOpen}
           onToggleResearchHistory={effectiveResearchHistory ? () => {
             if (historyMobile) historyDrawer[1](open => !open);
             else setHistoryCollapsed(collapsed => !collapsed);
           } : undefined}
-          settingsActive={effectiveRail.page === 'settings' || effectiveRail.page === 'account'}
+          settingsActive={rail.page === 'settings' || rail.page === 'account'}
         />
         <div className="navigation-column">
-          <PrimaryRail {...effectiveRail} />
+          <PrimaryRail {...rail} />
           {showConversationSidebar && effectiveSidebar ? (
             <SecondarySidebar {...effectiveSidebar} />
           ) : null}

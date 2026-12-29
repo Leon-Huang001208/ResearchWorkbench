@@ -168,6 +168,7 @@ export function parseRoute(hash = '') {
     }
   }
   if (page === 'assets') route.section = !extraSegments.length && ['indexes', 'funds', 'bonds'].includes(sectionSegment) ? sectionSegment : 'assets';
+  if (page === 'assets' && sectionSegment?.toLowerCase() === 'search') route.landingMode = 'search';
   if (route.section === 'indexes' && page === 'assets') route.asset = cleanAsset(params.get('asset'));
   if (['assets', 'workbench'].includes(page) && route.section === 'assets') {
     route.asset = cleanAsset(params.get('asset'));
