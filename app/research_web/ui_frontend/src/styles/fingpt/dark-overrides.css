@@ -154,3 +154,7 @@
     0 var(--space-2) var(--space-6) color-mix(in srgb, var(--canvas) 72%, transparent),
     0 0 0 1px color-mix(in srgb, var(--text) 6%, transparent);
 }
+:root[data-theme='dark'] .fg-queue-card {
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--text) 24%, transparent);
+}

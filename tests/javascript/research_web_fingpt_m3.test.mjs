@@ -900,11 +900,12 @@ test('FinGPT 100/100 Sprint (#183): SSE after_seq reconnect/dedup, mid-run Steer
     return;
   }
   const env = createDomEnv('#/fingpt?view=ask&session=ext-100&harness=1');
+  let wb;
   try {
     const shell = await import('../../app/research_web/ui/shell-dist/shell.js');
     const container = env.doc.createElement('div');
     env.doc.body.appendChild(container);
-    const wb = shell.createWorkbench(container);
+    wb = shell.createWorkbench(container);
 
     const previewedPaths = [];
     const uiSteerCalls = [];
@@ -1084,18 +1085,40 @@ test('FinGPT 100/100 Sprint (#183): SSE after_seq reconnect/dedup, mid-run Steer
     assert.ok(container.querySelector('.fg-think-body [data-step-icon="brain"]'), 'Thinking step must use Lucide brain icon');
     assert.ok(container.querySelector('.fg-think-body [data-step-icon="database"]'), 'DataHub MCP step must use Lucide database icon');
 
-    // 5b. Composer stays editable with steer placeholder & compact 纠偏 button beside Stop button
+    // 5b. Composer stays editable with steer placeholder; clicking blue queue button queues follow-up pill with ↑ 立即发送 / ✎ / ×
     const textarea = container.querySelector('#fingpt-question');
     assert.equal(
       textarea.getAttribute('data-placeholder') || textarea.getAttribute('placeholder'),
       '运行中，可输入补充要求随时纠偏…',
     );
-    const steerBtn = container.querySelector('[data-steer-turn="true"]');
-    assert.ok(steerBtn, 'Compact 纠偏 button must render beside Stop button while running with non-empty draft');
+    const queueAddBtn = container.querySelector('[data-queue-add="true"][data-send-state="queue"]');
+    assert.ok(queueAddBtn, 'Blue queue button must render while running with non-empty draft');
+    queueAddBtn.click();
+    await flush(60);
+    assert.equal(uiSteerCalls.length, 0, 'Queuing while running must NOT abruptly interrupt current turn');
+    let queueCard = container.querySelector('[data-queue-card="true"]');
+    assert.ok(queueCard, 'Queued follow-up card must render above composer');
+    assert.match(queueCard.textContent, /请补充自由现金流敏感性/);
+
+    // Edit restores queued item back into composer
+    const queueEditBtn = container.querySelector('[data-queue-edit="true"]');
+    assert.ok(queueEditBtn);
+    queueEditBtn.click();
+    await flush(60);
+    assert.equal(container.querySelector('[data-queue-card="true"]'), null, 'Editing queued item removes card from queue');
+    const reQueueBtn = container.querySelector('[data-queue-add="true"][data-send-state="queue"]');
+    assert.ok(reQueueBtn, 'Restored draft re-enables blue queue button');
+    reQueueBtn.click();
+    await flush(60);
+
+    // Immediate send (↑ 立即发送) triggers steerTurn right away
+    const steerBtn = container.querySelector('[data-queue-send-now="true"][data-steer-turn="true"]');
+    assert.ok(steerBtn, 'Queued card must provide ↑ 立即发送 immediate steer trigger');
     steerBtn.click();
     await flush(80);
     assert.equal(uiSteerCalls.length, 1);
     assert.equal(uiSteerCalls[0].instruction, '请补充自由现金流敏感性');
+    assert.equal(container.querySelector('[data-queue-card="true"]'), null, 'Immediate send removes card from queue');
 
     // 5c. Inline Figure Audit Bar renders 放大原图, 查看数据, 查看脚本 and opens fullscreen modal for CSV & PY
     const auditBar = container.querySelector('[data-figure-audit]');
@@ -1159,8 +1182,266 @@ test('FinGPT 100/100 Sprint (#183): SSE after_seq reconnect/dedup, mid-run Steer
     await flush(60);
     assert.equal(container.querySelector('[data-rail-tab="builtin"]'), null, 'Transitional built-in rail tab must be hidden when legacyEnginesEnabled=false');
 
-    wb.unmount?.();
   } finally {
+    wb?.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route: { page: 'market' } }),
+      rail: primaryRailModel({ route: { page: 'market' } }),
+      page: '',
+    });
+    env.cleanup();
+  }
+});
+
+test('FinGPT T3-Code queued follow-ups FIFO auto-send, cancel retention, and clean compareMode wiring', async () => {
+  if (!fs.existsSync(shellDistEntry)) return;
+  const env = createDomEnv('#/fingpt?view=ask&session=ext-queue-1&harness=1');
+  let wb;
+  try {
+    const shell = await import('../../app/research_web/ui/shell-dist/shell.js');
+    const container = env.doc.createElement('div');
+    env.doc.body.appendChild(container);
+    wb = shell.createWorkbench(container);
+
+    const route = { page: 'fingpt', terminal: true, sessionId: 'ext-queue-1' };
+    const fullCatalog = {
+      harnesses: {
+        items: [
+          {
+            id: 'codex',
+            name: 'Codex',
+            available: true,
+            status: 'ready',
+            default_model: 'gpt-5.3-codex',
+            models: [{ id: 'gpt-5.3-codex', label: 'GPT-5.3 Codex' }],
+          },
+        ],
+      },
+      sessions: [],
+      harnessSessions: [],
+      legacyEnginesEnabled: false,
+      defaultModel: 'codex:gpt-5.3-codex',
+      models: [{ value: 'codex:gpt-5.3-codex', label: 'GPT-5.3 Codex', group: 'Codex' }],
+    };
+
+    const baseDetail = {
+      id: 'ext-queue-1',
+      session_family: 'external_harness',
+      harness_id: 'codex',
+      model: 'gpt-5.3-codex',
+      title: '队列与对比测试',
+      status: 'running',
+      active_turn_id: 'turn-run-1',
+      can_cancel: true,
+      mode: 'agent',
+      turns: [
+        {
+          turn_id: 'turn-legacy-0',
+          round_number: 1,
+          question:
+            '对比茅台和五粮液\n\n[横向对比工作流] 请严格输出：(1) 标准化横向对比表（覆盖核心财务/估值/增长）。',
+          answer: '历史对比结论。',
+          status: 'completed',
+          mode: 'quick',
+          turn_meta: {
+            turn_id: 'turn-legacy-0',
+            harness_id: 'codex',
+            model: 'gpt-5.3-codex',
+            status: 'completed',
+            compare_mode: true,
+          },
+        },
+      ],
+      messages: [
+        {
+          id: 'u-legacy-0',
+          role: 'user',
+          text: '对比茅台和五粮液\n\n[横向对比工作流] 请严格输出：(1) 标准化横向对比表（覆盖核心财务/估值/增长）。',
+          turn_id: 'turn-legacy-0',
+          turn_meta: {
+            turn_id: 'turn-legacy-0',
+            harness_id: 'codex',
+            model: 'gpt-5.3-codex',
+            status: 'completed',
+            compare_mode: true,
+          },
+        },
+        {
+          id: 'a-legacy-0',
+          role: 'assistant',
+          text: '历史对比结论。',
+          turn_id: 'turn-legacy-0',
+          turn_meta: {
+            turn_id: 'turn-legacy-0',
+            harness_id: 'codex',
+            model: 'gpt-5.3-codex',
+            status: 'completed',
+            compare_mode: true,
+          },
+        },
+      ],
+      sources: [],
+      workspace_files: [],
+      input_files: [],
+      artifact_files: [],
+      user_notes: { content: '', inject_to_context: true, updated_at: 0 },
+      ai_notes: [],
+      organization: { archived: false, topic: '' },
+      quality_summary: { status: 'unknown', issues: [] },
+    };
+
+    const sentTurns = [];
+    const makeTerminal = (detailObj, draftText = '') => {
+      const state = {
+        route,
+        detail: detailObj,
+        draft: draftText,
+        researchDepth: detailObj.mode === 'agent' ? 'agent' : 'quick',
+        researchAsOf: '',
+        busy: false,
+        loading: false,
+        error: '',
+        model: 'codex:gpt-5.3-codex',
+        harness: 'codex',
+        attachments: [],
+        sessionId: detailObj.id,
+        accountNamespace: 'default',
+      };
+      const term = terminalModel({
+        api: {},
+        controller: { state, setDraft() {}, cancel: async () => {} },
+        catalog: { ...fullCatalog, harnessSessions: [detailObj] },
+        safeLog() {},
+        answerFeedback: new Map(),
+      });
+      term.skills = async () => [];
+      term.m2 = {
+        listSkills: async () => [],
+        searchMentions: async () => ({ query: '', tickers: [], sessionFiles: [], knowledge: [], reports: [] }),
+        updateContext: async () => ({}),
+        saveUserNotes: async () => ({}),
+        excerptToNotes: async () => ({}),
+        deleteInputFile: async () => ({}),
+        notesExportUrl: () => '',
+        listFolders: async () => [],
+        searchSessions: async () => ({ total: 0, items: [] }),
+      };
+      term.m3 = {
+        resumeStream: (opts) => ({ close() {}, getLastSeq: () => opts?.afterSeq || 0 }),
+        steerTurn: async () => ({ lastSeq: 1, status: 'completed' }),
+      };
+      term.send = async (question, opts) => {
+        sentTurns.push({ question, opts });
+      };
+      return { state, term };
+    };
+
+    // 1. Mount running session with long draft and queue 2 items; verify legacy [横向对比工作流] is stripped in bubble & rail
+    const longFollowUp =
+      '第一条排队跟进：请进一步拆解高端白酒近五年现金流与分红率变化，并对比渠道库存周期影响因素';
+    let ctx = makeTerminal(baseDetail, longFollowUp);
+    const paint = (c, d, r = route) => {
+      wb.paint({
+        className: 'app-shell',
+        topbar: topbarModel({ route: r }),
+        rail: primaryRailModel({ route: r }),
+        page: '',
+        fingpt: fingptWorkspaceModel({ state: c.state, route: r, detail: d, catalog: fullCatalog, terminal: c.term }),
+      });
+    };
+    paint(ctx, baseDetail);
+    await flush(80);
+
+    const legacyBubble = container.querySelector('.fg-user');
+    assert.ok(legacyBubble);
+    assert.doesNotMatch(legacyBubble.textContent, /\[横向对比工作流\]/, 'Legacy compare boilerplate must be stripped in user bubble');
+    assert.match(legacyBubble.textContent, /对比茅台和五粮液/);
+
+    // Queue item #1 (long text -> renders expand chevron)
+    container.querySelector('[data-queue-add="true"][data-send-state="queue"]').click();
+    await flush(60);
+    assert.equal(container.querySelectorAll('[data-queue-card="true"]').length, 1);
+    const expandBtn = container.querySelector('[data-queue-expand="true"]');
+    assert.ok(expandBtn, 'Long queued message must render expand chevron');
+    expandBtn.click();
+    await flush(40);
+    assert.equal(expandBtn.getAttribute('aria-expanded'), 'true');
+
+    // Queue item #2 by painting draft #2 while still running
+    ctx = makeTerminal(baseDetail, '第二条排队跟进：补充估值分位');
+    paint(ctx, baseDetail);
+    await flush(60);
+    container.querySelector('[data-queue-add="true"][data-send-state="queue"]').click();
+    await flush(60);
+    assert.equal(container.querySelectorAll('[data-queue-card="true"]').length, 2);
+
+    // Remove item #2 via ×
+    const removeBtns = container.querySelectorAll('[data-queue-remove="true"]');
+    removeBtns[1].click();
+    await flush(50);
+    assert.equal(container.querySelectorAll('[data-queue-card="true"]').length, 1);
+
+    // 2. Cancelled transition must NOT auto-fire and must keep queued card intact
+    const cancelledDetail = { ...baseDetail, status: 'cancelled', active_turn_id: null, can_cancel: false };
+    ctx = makeTerminal(cancelledDetail, '');
+    paint(ctx, cancelledDetail);
+    await flush(80);
+    assert.equal(sentTurns.length, 0, 'Cancelled turn must NOT auto-dequeue');
+    assert.equal(container.querySelectorAll('[data-queue-card="true"]').length, 1, 'Queued card stays intact after stop/cancel');
+
+    // 3. Re-enter running then complete naturally -> FIFO auto-sends queued item #1
+    ctx = makeTerminal(baseDetail, '');
+    paint(ctx, baseDetail);
+    await flush(60);
+    const completedDetail = { ...baseDetail, status: 'completed', active_turn_id: null, can_cancel: false };
+    ctx = makeTerminal(completedDetail, '');
+    paint(ctx, completedDetail);
+    await flush(100);
+    assert.equal(sentTurns.length, 1, 'Natural completion must FIFO auto-send first queued item');
+    assert.equal(sentTurns[0].question, longFollowUp);
+    assert.equal(container.querySelectorAll('[data-queue-card="true"]').length, 0, 'Auto-sent item removed from queue');
+
+    // 4. Editing legacy compare turn restores clean prose + activates compareMode (and disables deepResearch) + shows compare placeholder
+    const editBtn = container.querySelector('[data-user-edit="true"]');
+    assert.ok(editBtn);
+    editBtn.click();
+    await flush(60);
+    assert.ok(container.querySelector('[data-compare-mode-chip="true"]'), 'Editing compare turn restores 横向对比 chip');
+    assert.equal(container.querySelector('[data-deep-research-chip="true"]'), null, 'Enabling compareMode turns off deepResearch');
+    const editor = container.querySelector('#fingpt-question');
+    assert.equal(
+      editor.getAttribute('data-placeholder') || editor.getAttribute('placeholder'),
+      '横向对比模式：用 @ 选中 2 只及以上标的，或补充对比维度…',
+    );
+    assert.doesNotMatch(editor.textContent || '', /\[横向对比工作流\]/, 'Edited compare turn strips legacy boilerplate');
+
+    // Submitting compareMode sends clean prose with compareMode: true (zero boilerplate)
+    const sendBtn = container.querySelector('.fg-send-btn[data-send-state="ready"]');
+    assert.ok(sendBtn);
+    sendBtn.click();
+    await flush(80);
+    assert.equal(sentTurns.length, 2);
+    assert.equal(sentTurns[1].question, '对比茅台和五粮液');
+    assert.equal(sentTurns[1].opts?.compareMode, true);
+    assert.equal(sentTurns[1].opts?.planFirst, undefined, 'Compare mode must NOT trigger planFirst');
+
+    // 5. Session switch resets active compareMode cleanly (no cross-session leak)
+    editBtn.click();
+    await flush(40);
+    assert.ok(container.querySelector('[data-compare-mode-chip="true"]'));
+    const otherDetail = { ...completedDetail, id: 'ext-queue-2', title: '另一会话', messages: [], turns: [] };
+    const otherRoute = { page: 'fingpt', terminal: true, sessionId: 'ext-queue-2' };
+    ctx = makeTerminal(otherDetail, '');
+    paint(ctx, otherDetail, otherRoute);
+    await flush(60);
+    assert.equal(container.querySelector('[data-compare-mode-chip="true"]'), null, 'Switching session resets compareMode');
+  } finally {
+    wb?.paint({
+      className: 'app-shell',
+      topbar: topbarModel({ route: { page: 'market' } }),
+      rail: primaryRailModel({ route: { page: 'market' } }),
+      page: '',
+    });
     env.cleanup();
   }
 });

@@ -39,7 +39,7 @@
 .fg-bar .rwb-select { width: auto; max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); }
 .fg-chips { margin-bottom: var(--space-2); }
 .fg-chips .rwb-button { max-width: 100%; white-space: normal; }
-.fg-main > :is(.fg-compose,.fg-head,.fg-notice) { width: min(100%,54rem); margin-inline: auto; }
+.fg-main > :is(.fg-compose,.fg-head,.fg-notice,.fg-queue-stack) { width: min(100%,54rem); margin-inline: auto; }
 @container fg-main (width < 32rem) {
   .fg-terminal .fg-bar {
     flex-wrap: nowrap;
@@ -72,7 +72,7 @@
 }
 .fg-direct { margin-top: var(--space-2); }
 .fg-terminal[data-home=false] .fg-mode { margin-block:0; }
-.fg-terminal[data-desk=true] .fg-main > :is(.fg-compose,.fg-head,.fg-notice,.fg-controls) { width:min(100%,67.5rem); }
+.fg-terminal[data-desk=true] .fg-main > :is(.fg-compose,.fg-head,.fg-notice,.fg-controls,.fg-queue-stack) { width:min(100%,67.5rem); }
 .fg-terminal[data-home=false] .fg-input { padding:var(--space-2-5); }
 #app .app-shell #main .fg-input #fingpt-question:focus { outline:none; box-shadow:none; }
 .fg-trail,.fg-assistant,.fg-recording {
@@ -986,4 +986,144 @@
 .fg-inline-token--quote[data-editing='true'] .fg-inline-token-label {
   text-decoration: underline;
   text-underline-offset: 0.18em;
+}
+/* T3-Code Queued Follow-Up Messages above Composer */
+.fg-queue-stack {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  max-height: 11rem;
+  overflow-y: auto;
+}
+.fg-terminal[data-home=false] .fg-queue-stack + .fg-compose {
+  padding-top: var(--space-2);
+}
+.fg-queue-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-1);
+  max-width: min(82%, 34rem);
+}
+.fg-queue-card {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  max-width: 100%;
+  padding: var(--space-2) var(--space-3-5);
+  border-radius: var(--radius-xl);
+  border: 1px dashed var(--line-strong, color-mix(in srgb, var(--text) 22%, transparent));
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+  box-sizing: border-box;
+}
+.fg-queue-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.25em;
+  color: var(--muted);
+}
+.fg-queue-icon .ui-icon {
+  width: var(--space-3-5);
+  height: var(--space-3-5);
+}
+.fg-queue-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fg-queue-text.is-expanded {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.fg-queue-expand {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--space-5);
+  height: var(--space-5);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+.fg-queue-expand:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.fg-queue-expand:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+.fg-queue-expand .ui-icon {
+  width: var(--space-3-5);
+  height: var(--space-3-5);
+}
+.fg-queue-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  padding-inline-end: var(--space-1);
+}
+.fg-queue-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  height: var(--space-6);
+  padding: 0 var(--space-1-5);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-standard);
+}
+.fg-queue-action:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+.fg-queue-action:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.fg-queue-action:disabled {
+  color: var(--disabled-text);
+  cursor: not-allowed;
+}
+.fg-queue-action:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+.fg-queue-action .ui-icon {
+  width: var(--space-3);
+  height: var(--space-3);
+  flex: none;
+}
+.fg-queue-action--icon {
+  width: var(--space-6);
+  padding: 0;
 }
