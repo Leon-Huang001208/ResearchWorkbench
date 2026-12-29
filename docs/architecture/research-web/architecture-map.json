@@ -273,6 +273,8 @@
         "app/research_web/claw_projects.py",
         "app/research_web/project_tasks.py",
         "app/research_web/project_task_routes.py",
+        "app/research_web/research_drafts.py",
+        "app/research_web/research_draft_routes.py",
         "app/research_web/claw_routes.py",
         "app/research_web/navigation.py",
         "app/research_web/aihot_routes.py",
@@ -8346,6 +8348,48 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/research-drafts",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/research-drafts",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/research-drafts/preview",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/preview",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/research-drafts/sources",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/sources",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/research-drafts/{draft_id}",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/{draft_id}",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/research/research-drafts/{draft_id}",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/{draft_id}",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/resident",
       "source": "app/research_web/main.py",
       "declaredPath": "/api/research/resident",
@@ -10096,7 +10140,7 @@
   "reading": {
     "repository": {
       "url": "https://github.com/Leon-Huang001208/ResearchWorkbench",
-      "revision": "d6511c8f347b43c6f317bdf033c923a8bcf92511"
+      "revision": "50889da402ee4c640c038dafa5d46d26e3e5db67"
     },
     "levels": [
       {

@@ -416,6 +416,8 @@ DataHub响应新增data_success及仓库/实际尝试元数据，前台必须区
 - **一级导航收束与固定常用项（R30.1C）**：`PrimaryRail.tsx` 与 `navigation-catalog.mjs` 在完全保留既有 `PRIMARY_NAVIGATION` 路由兼容的基础上，提供 6 个核心业务工作区、能力中心、统一管理中心入口（`#/settings/general` 及数据源/渠道/运行/模型子入口）和账号同步的可固定常用项（支持固定任意业务或管理视图）。
 - **个人偏好与共享配置拆分（R30.2B / R30.7C）**：`Topbar.tsx` 挂载 `AvatarPrefsPopover.tsx`，标注「仅当前个人账号生效」，提供即时生效的个人可逆偏好（主题外观、图表涨跌色、字号密度、启动视图）；团队与系统共享配置通过 `SharedConfigDiffModal.tsx` 先展示变更前后差异、影响范围与 `saved` / `pending` / `active` / `failed` 生命周期状态，且绝不强制重启正在运行的任务。
 - **启动优先级与可选今日总览（R30.3C）**：新增可选视图 `#/today`（`TodayWorkspace.tsx`），启动解析按「有效深链接 → 核权后恢复上次视图 → 个人默认首页/今日页」顺序执行。
+- **今日页与研究草稿（M1）**：`#/today` 分为重要风险、关键变化、等我决定、继续工作。从「继续工作」选择红利研报测试材料，核对来源、版本、允许用途、输出位置和研究时点，填写「请核对原文月末减仓规则」。预览和取消均不建项目。已有同版本草稿时可续接，也可为另一问题明确新建。保存后记下项目编号和下一步「原文核验」。
+- **跨入口续接**：从研究项目 `#/fingpt?view=projects` 打开草稿，或通过 `#/reports?view=local&source_id=…&version=…` 重开原版本详情并选择续接。修改问题后按编号核对。注意同名版本 B 不能替换 A。写入失败时保留输入重试，撤权或原件缺失时只能查看获准保留的状态。测试材料不代表真实卖方研报，原有本机目录仍可单独使用。详见[研究草稿接口](architecture/research-web/04-api.md#研究草稿)。
 - **安全返回原段落（R30.5C）**：`safe-return.ts` 记录 `{ route, documentId, paragraphId, versionHash, hasUnsavedDraft }`，返回前先比对 `versionHash`，版本变更时提示差异对比，绝不静默覆盖未保存草稿。
 - **行动归并全局待办（R30.6B）**：`GlobalInboxDrawer.tsx` 由顶栏触发、经 `OverlaysHost.tsx` 挂载；同根因延迟重试归并为单条待办并保留全部尝试记录，独立审批分项列示，待处理行动与已读/历史独立，深链接经核权后跳转。
 - **账号与设备偏好分离及撤权清理（R30.8C）**：`device-prefs.ts` 与 `navigation.py` 区分账号同步偏好与本机布局状态，并通过 `purgeRevokedReferences` 即时清除已撤权资源标题、搜索提示、最近访问与收藏引用。
