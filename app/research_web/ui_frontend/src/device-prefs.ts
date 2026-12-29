@@ -153,6 +153,38 @@ export const DEFAULT_HOME_CHOICES: ReadonlyArray<{ href: string; label: string }
   { href: '#/skills', label: '能力中心' },
 ];
 
+const LEGACY_HOME_ALIASES: Record<string, string> = {
+  '#/assets': '#/assets/search',
+  '#/simulation/etf': '#/simulation/macro',
+  '#/fingpt': '#/fingpt?view=ask',
+};
+
+export function normalizeDefaultHomeValue(raw?: string | null): string {
+  const href = String(raw || '').trim();
+  const target = LEGACY_HOME_ALIASES[href] || href;
+  return DEFAULT_HOME_CHOICES.some((choice) => choice.href === target) ? target : DEFAULT_FALLBACK_HOME;
+}
+
+// Account preferences have a legacy mirror. Never import another account's mirror.
+const LEGACY_HOME_OWNER = 'rwb_default_home_owner';
+
+export function applyStartupDefaultHome(reportWorkflowsAllowed: boolean): void {
+  if (typeof window === 'undefined' || !window.location || normalizeRouteHashValue(window.location.hash)) return;
+  // Settings and Today historically key UI preferences by the account username.
+  const { __RWB_ACCOUNT__: account } = globalThis as { __RWB_ACCOUNT__?: { username?: string } };
+  const prefs = readAccountPreferences(account?.username || undefined);
+  const home = normalizeDefaultHomeValue(prefs.startup.defaultHome);
+  const { targetHash } = resolveStartupRoute({
+    accountPrefs: { ...prefs, startup: { ...prefs.startup, defaultHome: home } },
+    // No account ownership can be established for the old shared device history.
+    deviceLayout: defaultDeviceLayoutState(),
+    canAccessRoute: (href) => href !== '#/reports' || reportWorkflowsAllowed,
+  });
+  if (targetHash === DEFAULT_FALLBACK_HOME) return;
+  if (window.history?.replaceState) window.history.replaceState(window.history.state, '', targetHash);
+  else window.location.hash = targetHash;
+}
+
 export const PINNABLE_SHORTCUT_PRESETS: ReadonlyArray<Omit<PinnedFavoriteItem, 'pinnedAt'>> = [
   { id: 'today', label: '今日总览', href: '#/today', icon: 'calendar', category: 'business' },
   { id: 'market', label: '市场全景', href: '#/market', icon: 'navMarket', category: 'business' },
@@ -295,8 +327,10 @@ export function readAccountPreferences(
   try {
     const raw = storage?.getItem(accountStorageKey(accountId));
     const parsed = raw ? (JSON.parse(raw) as Partial<AccountPreferences>) : null;
-    const legacyHome = storage?.getItem('rwb_default_home') || '';
-    const legacyRemember = storage?.getItem('rwb_remember_last_page');
+    const legacyOwner = storage?.getItem(LEGACY_HOME_OWNER);
+    const ownsLegacy = !legacyOwner || legacyOwner === accountId;
+    const legacyHome = ownsLegacy ? storage?.getItem('rwb_default_home') || '' : '';
+    const legacyRemember = ownsLegacy ? storage?.getItem('rwb_remember_last_page') : null;
     const legacyTheme = storage?.getItem('research-web.appearance.v1');
     const legacyMarketColor = storage?.getItem('rwb_market_color');
     const legacyFontScale = storage?.getItem('rwb.appearance.fontScale.v1');
@@ -369,6 +403,7 @@ export function saveAccountPreferences(
     storage?.setItem(accountStorageKey(next.accountId), JSON.stringify(next));
     // Keep legacy general-settings keys synchronized for SettingsWorkbench compatibility.
     const homeToSync = next.startup.mode === 'today' ? '#/today' : next.startup.defaultHome;
+    storage?.setItem(LEGACY_HOME_OWNER, next.accountId);
     storage?.setItem('rwb_default_home', homeToSync);
     storage?.setItem('rwb_remember_last_page', next.startup.restoreLastView ? 'on' : 'off');
   } catch {

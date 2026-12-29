@@ -20,6 +20,8 @@ export interface RailAccountSummary {
 export interface PrimaryRailProps {
   page: string;
   links: RailLinkItem[];
+  activeView?: string;
+  reportWorkflowsAllowed?: boolean;
   account?: RailAccountSummary | null;
 }
 
@@ -46,7 +48,15 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     icon: 'chat',
     items: [
       { id: 'ask', label: '新建研究', href: '#/fingpt?view=ask', icon: 'compose' },
+      { id: 'projects', label: '研究项目', href: '#/fingpt?view=projects', icon: 'layers' },
     ],
+  },
+  {
+    page: 'today',
+    title: '今日',
+    href: '#/today',
+    icon: 'calendarClock',
+    items: [{ id: 'today', label: '今日总览', href: '#/today', icon: 'calendarClock' }],
   },
   {
     page: 'market',
@@ -111,6 +121,7 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     icon: 'navReports',
     items: [
       { id: 'reports', label: '报告', href: '#/reports', icon: 'navReports' },
+      { id: 'local', label: '本机报告', href: '#/reports?view=local', icon: 'document' },
     ],
   },
   {
@@ -156,6 +167,7 @@ function resolveActiveModule(page: string, links: RailLinkItem[], currentHash = 
   if (/^#\/market\/?\?(?:[^#]*&)?view=(?:cockpit|macro)(?:&|$)/i.test(h)) return 'simulation';
   if (/^#\/assets\/(?:indexes|funds|bonds)(?:[/?#]|$)/i.test(h)) return 'assets';
   if (page === 'qa' || page === 'specialist') return 'fingpt';
+  if (page === 'today') return 'today';
   const activeLink = links.find((l) => l.active);
   if (activeLink) {
     const seg = activeLink.href.replace(/^#\/?/, '').split(/[/?]/)[0];
@@ -179,7 +191,7 @@ function resolveActiveModule(page: string, links: RailLinkItem[], currentHash = 
   return 'market';
 }
 
-function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: string, groupPage: string): boolean {
+function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: string, groupPage: string, activeView?: string): boolean {
   if (activeModule !== groupPage) return false;
   const h = (currentHash || '#/market').trim();
   if (item.href === '#/market') {
@@ -212,8 +224,15 @@ function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: s
   if (item.href === '#/assets') {
     return h === '#/assets' || h === '#/assets/' || h.startsWith('#/assets?tab=');
   }
-  if (item.href === '#/reports') {
-    return h === '#/reports' || h.startsWith('#/reports?') || h.startsWith('#/reports/');
+  if (groupPage === 'reports' || groupPage === 'fingpt') {
+    const [path, query] = h.split('?');
+    const params = new URLSearchParams(query);
+    const view = activeView ?? params.get('view');
+    if (groupPage === 'fingpt') return item.id === (view === 'projects' ? 'projects' : 'ask');
+    const reportsPath = /^#\/reports(?:\/(local))?\/?$/.exec(path);
+    const local = activeView ? activeView === 'local' : !params.has('q') && !params.has('status') &&
+      reportsPath && (reportsPath[1] || view) === 'local';
+    return item.id === (local ? 'local' : 'reports');
   }
   if (item.href === '#/skills?kind=skill') {
     return h === '#/skills' || h.startsWith('#/skills?kind=skill');
@@ -252,7 +271,7 @@ interface TooltipState {
 
 type DockOverlayState = FlyoutState | TooltipState | null;
 
-export function PrimaryRail({ page, links }: PrimaryRailProps) {
+export function PrimaryRail({ page, links, activeView, account, reportWorkflowsAllowed }: PrimaryRailProps) {
   const [currentHash, setCurrentHash] = useState(() =>
     normalizeRouteHash(typeof window !== 'undefined' ? window.location?.hash || '' : ''),
   );
@@ -261,6 +280,7 @@ export function PrimaryRail({ page, links }: PrimaryRailProps) {
   const [flyoutHeight, setFlyoutHeight] = useState<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const unmountTimerRef = useRef<number | null>(null);
+  const triggerRef = useRef<HTMLAnchorElement | null>(null);
   const flyoutBodyRef = useRef<HTMLDivElement | null>(null);
 
   const clearCloseTimer = useCallback(() => {
@@ -320,6 +340,7 @@ export function PrimaryRail({ page, links }: PrimaryRailProps) {
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (flyoutBodyRef.current?.contains(document.activeElement)) triggerRef.current?.focus();
         clearCloseTimer();
         setOverlay(null);
         setFlyoutHeight(null);
@@ -448,7 +469,11 @@ export function PrimaryRail({ page, links }: PrimaryRailProps) {
       <div className="rwb-dock-sep" aria-hidden="true" />
 
       <div className="primary-nav rwb-dock-modules">
-        {MODULE_GROUPS.map((group) => {
+        {MODULE_GROUPS.map((definition) => {
+          const allowed = reportWorkflowsAllowed ?? (!account || (account.role === 'admin' && account.primary));
+          const group = definition.page === 'reports' && !allowed
+            ? { ...definition, href: '#/reports?view=local', items: definition.items.filter((item) => item.id === 'local') }
+            : definition;
           const isCurrent = activeModule === group.page;
           const isHovered = hoveredModulePage === group.page;
           const hasFlyout = group.items.length > 1;
@@ -470,6 +495,13 @@ export function PrimaryRail({ page, links }: PrimaryRailProps) {
               onMouseEnter={(e) => (hasFlyout ? openModuleFlyout(group, e.currentTarget) : openSimpleTooltip(group.title, e.currentTarget))}
               onMouseLeave={scheduleClose}
               onFocus={(e) => (hasFlyout ? openModuleFlyout(group, e.currentTarget) : openSimpleTooltip(group.title, e.currentTarget))}
+              onKeyDown={(event) => {
+                if (!hasFlyout || !['ArrowRight', 'ArrowDown'].includes(event.key)) return;
+                event.preventDefault();
+                triggerRef.current = event.currentTarget;
+                openModuleFlyout(group, event.currentTarget);
+                window.requestAnimationFrame(() => flyoutBodyRef.current?.querySelector('a')?.focus());
+              }}
               onClick={closeImmediately}
             >
               <span className="rwb-dock-module-glyph" aria-hidden="true">
@@ -487,6 +519,18 @@ export function PrimaryRail({ page, links }: PrimaryRailProps) {
                 key="rwb-dock-flyout"
                 className={`rwb-dock-flyout${overlay.gliding ? ' is-gliding' : ''}${overlay.closing ? ' is-closing' : ''}`}
                 role="menu"
+                onKeyDown={(event) => {
+                  if (!['ArrowUp', 'ArrowDown', 'ArrowLeft'].includes(event.key)) return;
+                  event.preventDefault();
+                  if (event.key === 'ArrowLeft') {
+                    triggerRef.current?.focus();
+                    closeImmediately();
+                    return;
+                  }
+                  const items = Array.from(event.currentTarget.querySelectorAll('a'));
+                  const index = items.indexOf(document.activeElement as HTMLAnchorElement);
+                  items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+                }}
                 aria-label={`${overlay.group.title}子功能`}
                 style={{ top: 0, left: `${overlay.left}px`, transform: `translate3d(0, ${overlay.top}px, 0)` }}
                 onMouseEnter={() => {
@@ -513,7 +557,7 @@ export function PrimaryRail({ page, links }: PrimaryRailProps) {
                       </div>
                       <div className="rwb-dock-flyout-list">
                         {overlay.group.items.map((item) => {
-                          const active = isSubItemActive(item, currentHash, activeModule, overlay.group.page);
+                          const active = isSubItemActive(item, currentHash, activeModule, overlay.group.page, activeView);
                           return (
                             <a
                               key={item.href}

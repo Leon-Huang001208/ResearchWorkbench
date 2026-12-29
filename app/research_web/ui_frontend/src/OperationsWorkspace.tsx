@@ -10,6 +10,7 @@ import {
   notifyToast,
   type Tone,
 } from './components';
+import { ResearchDrafts } from './ResearchDrafts';
 import { ShellIcon } from './icons';
 import { SafeMarkdown, sanitizeHref } from './workspace-utils';
 import type {
@@ -1045,6 +1046,8 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
       </div>
 
       {renderNoticeStack(props.notices, props.error, props.message)}
+
+      {claw.mode === 'fingpt' && <ResearchDrafts key={selectedProjectId} entry="projects" />}
 
       <section className="rwb-sp-ops-section" aria-label="项目切换与新建">
         <div className="rwb-sp-ops-sec-head">

@@ -21,6 +21,24 @@ test('UI route integrity checker passes across PrimaryRail, Topbar, page guides,
   assert.ok(result.mjsInnerHtmlTotal <= LEGACY_HOST_RATCHET.mjsInnerHtmlTotalMax);
 });
 
+test('M1 page guides resolve the actual project view independently of query order', async () => {
+  const { resolvePageGuide } = await import('../../app/research_web/ui_frontend/src/page-guide-catalog.ts');
+  assert.equal(resolvePageGuide('#/today').id, 'today');
+  assert.equal(resolvePageGuide('#/fingpt?view=ask').id, 'fingpt-terminal');
+  for (const hash of ['#/fingpt?view=projects', '#/fingpt?project=default&view=projects']) {
+    const guide = resolvePageGuide(hash);
+    assert.deepEqual([guide.id, guide.module, guide.title], ['fingpt-projects', 'FinGPT', '研究项目'], hash);
+  }
+});
+
+test('old local report bookmarks retain source and version on the canonical route', () => {
+  const old = '#/reports/local?source_id=dividend-sample&version=A';
+  const target = legacyRouteTarget(old);
+  assert.equal(target, '#/reports?source_id=dividend-sample&version=A&view=local');
+  assert.equal(legacyRouteTarget(target), null);
+  assert.equal(parseRoute(target).reportView, 'local');
+});
+
 test('settings.mjs adminOnly permission guard protects both users and security identically', () => {
   const adminSections = settingsSections.filter((s) => s.adminOnly).map((s) => s.id);
   assert.ok(adminSections.includes('users'));

@@ -3,6 +3,9 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
+import vm from 'node:vm';
+import { parseRoute } from '../../app/research_web/ui/core.mjs';
+import { primaryRailModel } from '../../app/research_web/ui/shell.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const rootDir = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
@@ -1979,4 +1982,165 @@ test('FinGPT research panes expose failures before disclosure and preserve prote
   assert.doesNotMatch(pane('files'), /href=/);
   delete detail.fingpt_terminal;
   assert.doesNotMatch(pane('datasets'), /fg-disclosure/);
+});
+
+test('M1 mounted shell honors homepage, settings persistence and independent dock selection', async (t) => {
+  if (!fs.existsSync(shellDistEntry) && process.env.RWB_REQUIRE_SHELL_DIST !== '1') {
+    return t.skip('shell-dist/shell.js is not built in pre-build unit lane');
+  }
+  const env = installR1DomHarness();
+  const account = { id: 'user-A', username: 'alice', role: 'member' };
+  const values = new Map();
+  const storage = {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: key => values.delete(key),
+  };
+  const history = { state: {}, replaceState(state, _, url) { this.state = state; if (url) location.hash = url; } };
+  const globals = { location: { hash: '' }, history, localStorage: storage, __RWB_ACCOUNT__: account, innerHeight: 900 };
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+    t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : delete globalThis[key]);
+  }
+  t.after(env.cleanup);
+  const host = env.doc.createElement('div');
+  env.doc.body.appendChild(host);
+  const entry = pathToFileURL(shellDistEntry).href;
+  for (const [home, hash, expected] of [
+    ['', '', '#/market'], ['#/today', '', '#/today'], ['#/today', '#/reports?view=local', '#/reports?view=local'],
+    ['#/assets', '#/', '#/assets/search'], ['#/fingpt', '', '#/fingpt?view=ask'], ['#/simulation/etf', '', '#/simulation/macro'],
+  ]) {
+    await t.test(`mountResearchShell ${home || 'unset'} ${hash || 'empty'}`, async () => {
+      values.clear();
+      if (home) storage.setItem('rwb_default_home', home);
+      location.hash = hash;
+      const shell = await import(`${entry}?boot=${encodeURIComponent(home + hash)}`);
+      const handle = shell.mountResearchShell(host);
+      try { assert.equal(location.hash || '#/market', expected); } finally { handle.dispose(); }
+    });
+  }
+  const shell = await import(entry);
+  await t.test('General settings save Today and preserve it when another setting changes', async () => {
+    values.clear();
+    location.hash = '#/settings/general';
+    const settings = h(shell.SettingsWorkbench, {
+      section: 'general', sections: [{ id: 'general', label: '通用' }], account, appearanceFields: [],
+      discoveryTracking: { status: 'standalone', mode: 'standalone' },
+    });
+    const handle = shell.mountResearchShell(host, { children: settings });
+    try {
+      await flushReact();
+      const choice = () => host.querySelectorAll('[role="option"]').find(el => el.textContent.includes('今日'));
+      assert.ok(choice(), 'Today is selectable as default homepage');
+      choice().click();
+      await flushReact();
+      assert.equal(storage.getItem('rwb_default_home'), '#/today');
+      handle.render({});
+      await flushReact();
+      handle.render({ children: settings });
+      await flushReact();
+      assert.equal(choice().getAttribute('aria-selected'), 'true');
+      const sidebar = host.querySelector('#general-sidebar-expanded');
+      sidebar.checked = !sidebar.checked;
+      sidebar.click();
+      await flushReact();
+      assert.equal(shell.readAccountPreferences(account.username).startup.defaultHome, '#/today');
+      assert.equal(shell.readAccountPreferences('bob').startup.defaultHome, '#/market');
+      assert.equal(storage.getItem('rwb_default_home'), '#/today');
+    } finally { handle.dispose(); }
+  });
+  // Execute both production startup blocks. The first case reuses the actual saved settings.
+  const app = readText('app/research_web/ui/app.mjs');
+  const mount = app.slice(app.indexOf('const workbench = await importWorkbenchShell'), app.indexOf('const qaActive ='));
+  const boot = app.slice(app.lastIndexOf('void syncAppearanceFromServer();'));
+  for (const [name, home, hash, bridgeRequired, navigation, expected, reportWorkflowsAllowed = true] of [
+    ['saved settings', null, '', false, '', '#/today'],
+    ['unset', '', '', false, '', '#/market'],
+    ['explicit Today', '#/today', '', false, '', '#/today'],
+    ['explicit assets', '#/assets/search', '#/', false, '', '#/assets/search'],
+    ['allowed report home', '#/reports', '', false, '', '#/reports'],
+    ['denied report home', '#/reports', '', false, '', '#/market', false],
+    ['deep link', '#/today', '#/reports?view=local', true, '', '#/reports?view=local'],
+    ['bridge first', '#/today', '', true, '', '#/settings/data'],
+    ['navigation during bridge check', '#/today', '', true, '#/market?view=ranking', '#/market?view=ranking'],
+  ]) {
+    await t.test(`app.mjs ${name}`, async () => {
+      if (home !== null) values.clear();
+      if (home) storage.setItem('rwb_default_home', home);
+      location.hash = hash;
+      const routes = [];
+      history.state = {};
+      const bundle = await import(`${entry}?app=${encodeURIComponent(name)}`);
+      const context = {
+        root: env.doc.createElement('div'), importWorkbenchShell: async () => bundle,
+        document: { createElement: env.doc.createElement, head: { append: css => css.dispatchEvent(new env.Event('load')) } },
+        window: { setTimeout: cb => cb() }, history, location, parseRoute, reportWorkflowsAllowed,
+        defaultCatalogNames: [], syncAppearanceFromServer() {}, safeLog: assert.fail,
+        fetch: async () => {
+          if (navigation) location.hash = navigation;
+          return { ok: true, json: async () => ({ required: bridgeRequired, connected: false }) };
+        },
+        showRoute: async () => routes.push(location.hash || '#/market'), loadCatalog: async () => {},
+      };
+      await vm.runInNewContext(`(async () => {${mount}\n${boot}})()`, context);
+      assert.deepEqual(routes, [expected]);
+      if (name === 'bridge first') assert.equal(history.state.rwbBridgeLandingSeen, true);
+    });
+  }
+  for (const [label, href] of [
+    ['市场全景', '#/market'], ['今日总览', '#/today'],
+    ['研究项目', '#/fingpt?view=projects'], ['本机报告', '#/reports?view=local'],
+  ]) {
+    await t.test(`Command palette finds ${label}`, async () => {
+      const children = h(shell.Topbar, {
+        searchOpen: true, searchQuery: label, searchResults: { sessions: [], capabilities: [] },
+      });
+      const handle = shell.mountResearchShell(host, { children });
+      try {
+        await flushReact();
+        const commands = host.querySelectorAll('[data-global-result="command"]');
+        assert.deepEqual(commands.map(el => [el.querySelector('strong').textContent, el.getAttribute('href')]), [[label, href]]);
+      } finally { handle.dispose(); }
+    });
+  }
+  await t.test('Restricted account cannot enter report workflows from the Dock', async () => {
+    location.hash = '#/market';
+    const model = primaryRailModel({ route: parseRoute(location.hash), account });
+    const handle = shell.mountResearchShell(host, { children: h(shell.PrimaryRail, model) });
+    try {
+      await flushReact();
+      assert.ok(host.querySelector('[href="#/today"]'));
+      assert.equal(host.querySelector('[href="#/reports"]'), null);
+    } finally { handle.dispose(); }
+  });
+  const activeHrefs = items => items.filter(el => el.getAttribute('aria-current') === 'page').map(el => el.getAttribute('href'));
+  for (const [hash, parent, selected] of [
+    ['#/today', '#/today'], ['#/market', '#/market'],
+    ['#/market?view=ranking', '#/market', '#/market?view=ranking'],
+    ['#/fingpt?view=ask', '#/fingpt?view=ask', '#/fingpt?view=ask'],
+    ['#/fingpt?project=default&view=projects', '#/fingpt?view=ask', '#/fingpt?view=projects'],
+    ['#/reports', '#/reports', '#/reports'],
+    ['#/reports?source_id=dividend-sample&view=local&version=A', '#/reports', '#/reports?view=local'],
+    ['#/reports/local?source_id=dividend-sample&version=A', '#/reports', '#/reports?view=local'],
+  ]) {
+    await t.test(`Dock ${hash}`, async () => {
+      location.hash = hash;
+      const model = primaryRailModel({ route: parseRoute(hash) });
+      const handle = shell.mountResearchShell(host, { children: h(shell.PrimaryRail, model) });
+      try {
+        await flushReact();
+        const links = host.querySelectorAll('.rwb-dock-module-btn');
+        assert.deepEqual(activeHrefs(links), [parent]);
+        if (!selected) return;
+        const link = links.find(el => el.getAttribute('href') === parent);
+        link.getBoundingClientRect = () => ({ top: 32, right: 50 });
+        link.closest = () => null;
+        link.dispatchEvent(new env.Event('focusin', { bubbles: true }));
+        await flushReact();
+        assert.equal(link.getAttribute('aria-expanded'), 'true');
+        assert.deepEqual(activeHrefs(env.doc.querySelectorAll('.rwb-dock-flyout-item')), [selected]);
+      } finally { handle.dispose(); }
+    });
+  }
 });

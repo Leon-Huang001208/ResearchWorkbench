@@ -3279,7 +3279,8 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
   align-items: center;
   justify-content: flex-start;
   gap: 0.4375rem;
-  overflow: visible;
+  overflow-y: auto;
+  scrollbar-width: none;
 }
 
 #app .app-shell.rwb-single-sidebar-shell .navigation-column .primary-rail .primary-nav.rwb-dock-modules::-webkit-scrollbar {
