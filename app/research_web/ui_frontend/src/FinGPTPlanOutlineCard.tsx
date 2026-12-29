@@ -134,6 +134,8 @@ const OUTLINE_SECTION_RE =
   /研究提纲|研究框架|分析框架|研究路径|研究大纲|研究计划|核心问题|核心分析|执行步骤|拆解维度|研究章节|研究结构|调研提纲|核查框架|主专题|研究专题|分章专题|专题拆解|拟拆解|二级(?:具体)?小问|分析维度|研究议题|outline|research\s+plan/i;
 const QUESTIONS_SECTION_RE =
   /待确认|请确认|需要确认|待您确认|确认问题|确认事项|确认范围|补充确认|先确认|open\s+questions|questions\s+to\s+confirm/i;
+const EXPLICIT_QUESTIONS_HEADING_RE =
+  /问题|事项|open\s+questions|questions\s+to\s+confirm/i;
 const IGNORE_SECTION_RE =
   /只读预检|数据预检|轻量核查|初步核查|背景概览|现状速览|数据源|数据来源|取数方案|取数计划|工具调用|口径|边界|约束|关键假设|研究假设|方法论|风险提示|局限|交付形式|输出形式|注意事项|排除范围|参考来源|data\s+sources|methodology/i;
 
@@ -145,6 +147,7 @@ function classifySectionTitle(raw: string): PlanSectionKind | null {
     .replace(/[：:]\s*$/, '')
     .trim();
   if (!clean || clean.length > 48) return null;
+  if (OUTLINE_SECTION_RE.test(clean) && !EXPLICIT_QUESTIONS_HEADING_RE.test(clean)) return 'outline';
   if (QUESTIONS_SECTION_RE.test(clean)) return 'questions';
   if (OUTLINE_SECTION_RE.test(clean)) return 'outline';
   if (IGNORE_SECTION_RE.test(clean)) return 'ignore';
@@ -211,6 +214,7 @@ export function parsePlanOutline(markdown: string): ParsedPlanOutline {
   let fenceMarker: string | null = null;
   let section: PlanSectionKind = 'unknown';
   let sawExplicitOutlineSection = false;
+  let inSubNumberDetail = false;
 
   const outlineItems: EditablePlanItem[] = [];
   const fallbackItems: EditablePlanItem[] = [];
@@ -238,14 +242,22 @@ export function parsePlanOutline(markdown: string): ParsedPlanOutline {
       .replace(/^\*\*|\*\*$/g, '')
       .trim();
     const isNumberedHeading = /^\d+(?:\.\d+)*[.．、)）]\s*/.test(unwrappedHeading);
+    const isTopLevelNumberedHeading =
+      Boolean(headingMatch) &&
+      /^\d+[.．、)）]\s+/.test(unwrappedHeading) &&
+      !/^\d+\.\d+/.test(unwrappedHeading);
 
     if (unwrappedHeading) {
+      inSubNumberDetail = false;
       if (isNumberedHeading) {
         const pureKind = classifyPureSectionTitle(unwrappedHeading);
         if (pureKind) {
           section = pureKind;
           if (pureKind === 'outline') sawExplicitOutlineSection = true;
           continue;
+        }
+        if (isTopLevelNumberedHeading && section === 'ignore') {
+          section = 'outline';
         }
       } else {
         const detected = classifySectionTitle(unwrappedHeading);
@@ -263,6 +275,7 @@ export function parsePlanOutline(markdown: string): ParsedPlanOutline {
     } else if (/^\d+[.．、)）]\s*/.test(trimmed)) {
       const pureKind = classifyPureSectionTitle(trimmed);
       if (pureKind) {
+        inSubNumberDetail = false;
         section = pureKind;
         if (pureKind === 'outline') sawExplicitOutlineSection = true;
         continue;
@@ -270,6 +283,7 @@ export function parsePlanOutline(markdown: string): ParsedPlanOutline {
     } else if (trimmed.length <= 28 && !/^[-*+\d]/.test(trimmed) && !/[。！？!?；;]/.test(trimmed)) {
       const plainDetected = classifySectionTitle(trimmed);
       if (plainDetected) {
+        inSubNumberDetail = false;
         section = plainDetected;
         if (plainDetected === 'outline') sawExplicitOutlineSection = true;
         continue;
@@ -303,15 +317,21 @@ export function parsePlanOutline(markdown: string): ParsedPlanOutline {
       continue;
     }
 
-    // Ignore sub-numbered detail paragraphs (e.g. `1.1 分别测算...`) so only chapter-level outline items appear
-    if (subNumMatch) continue;
+    // Ignore sub-numbered detail paragraphs (e.g. `1.1 分别测算...`) and nested sub-bullets beneath them
+    if (subNumMatch) {
+      inSubNumberDetail = true;
+      continue;
+    }
 
     let extracted = '';
     if (checkMatch) {
+      inSubNumberDetail = false;
       extracted = checkMatch[1];
     } else if (topNumMatch) {
+      inSubNumberDetail = false;
       extracted = topNumMatch[1];
     } else if (bulletMatch && section === 'outline') {
+      if (inSubNumberDetail) continue;
       extracted = bulletMatch[1];
     }
 
@@ -359,6 +379,8 @@ export function extractPlanMarkdownLead(markdown: string): { lead: string; hasCo
   const lines = raw.split(/\r?\n/);
   let fenceMarker: string | null = null;
   let cutIndex = -1;
+  let sawTopOutlineTitle = false;
+  const firstNonEmptyIdx = lines.findIndex((line) => line.trim().length > 0);
 
   for (let i = 0; i < lines.length; i += 1) {
     const trimmed = lines[i].trim();
@@ -370,6 +392,11 @@ export function extractPlanMarkdownLead(markdown: string): { lead: string; hasCo
       continue;
     }
     if (fenceMarker || !trimmed) continue;
+
+    if (sawTopOutlineTitle && /^(?:#{1,6}\s+)?(?:\*\*)?1(?:[.．]\s+|[、)）]\s*)/.test(trimmed)) {
+      cutIndex = i;
+      break;
+    }
 
     const headingMatch = trimmed.match(/^#{1,6}\s+(.+)$/);
     const boldTitleMatch = !headingMatch ? trimmed.match(/^\*\*([^*]{2,80})\*\*[：:]?$/) : null;
@@ -383,6 +410,15 @@ export function extractPlanMarkdownLead(markdown: string): { lead: string; hasCo
         ? classifyPureSectionTitle(unwrappedHeading)
         : classifySectionTitle(unwrappedHeading);
       if (kind === 'outline' || kind === 'questions') {
+        if (kind === 'outline' && i === firstNonEmptyIdx && /^#\s+/.test(trimmed)) {
+          const nextNonEmpty = lines.slice(i + 1).find((line) => line.trim().length > 0)?.trim() || '';
+          const startsOutlineImmediately =
+            /^(?:#{1,6}\s+)?(?:\*\*)?(?:[-*+]\s+|\d+(?:[.．]\s+|[、)）]\s*))/.test(nextNonEmpty);
+          if (!startsOutlineImmediately) {
+            sawTopOutlineTitle = true;
+            continue;
+          }
+        }
         cutIndex = i;
         break;
       }

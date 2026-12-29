@@ -3820,3 +3820,106 @@ test('User bubbles render T3-Code paired quote cards with context highlight and 
     env.restore();
   }
 });
+
+test('Plan outline parser handles 待确认 status tag on H1 title, pre-check ignore blocks before numbered chapters, and nested bullets under sub-numbered details', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built in pre-build unit lane');
+    return;
+  }
+
+  const { parsePlanOutline, extractPlanMarkdownLead } = await import(
+    `${pathToFileURL(SHELL_DIST_ENTRY).href}?plan-pending-tag=${Date.now()}`
+  );
+
+  const realWorldOutline = [
+    '# 中际旭创（300308.SZ）研究提纲｜待确认',
+    '',
+    '**核查状态（截至 2026-12-29）**  ',
+    '已通过 DataHub 确认标的为 **中际旭创（300308.SZ，深交所）**。',
+    '',
+    '## 1. 公司画像、业绩拆解与盈利质量',
+    '',
+    '1.1 业务与产品结构：高速光模块 400G/800G/1.6T 占比演变',
+    '1.2 历史增长与周期：季度营收与毛利率波动复盘',
+    '**拟用数据与口径**：',
+    '- DataHub 财务报表与券商一致预期',
+    '',
+    '## 2. AI 算力需求、客户资本开支与行业景气',
+    '2.1 北美云厂商 CapEx 节奏与光模块配比',
+    '',
+    '## 3. 技术路线、竞争格局与产业链壁垒',
+    '3.1 硅光、LPO 与 CPO 演进路径对比',
+    '',
+    '## 4. 财务预测、估值区间与情景分析',
+    '4.1 核心盈利驱动拆解',
+    '4.2 情景假设：  ',
+    '- 悲观情景：AI 资本开支放缓、价格竞争加剧',
+    '- 基准情景：行业按公开指引稳健放量',
+    '- 乐观情景：1.6T 及高速产品提前放量超预期',
+    '4.3 历史估值分位与可比公司对标',
+    '',
+    '## 5. 风险、治理与跟踪框架',
+    '5.1 客户集中度、关税与供应链风险',
+    '',
+    '## 关键待确认问题',
+    '1. **研究用途**：偏重深度投资报告还是快速跟踪纪要？',
+    '2. **时间范围**：重点覆盖 2025-2027 年预测还是近 5 年复盘？',
+    '3. **财务基准**：是否统一采用归母净利润与扣非净利润双口径？',
+    '4. **估值偏好**：优先使用 PE 还是 EV/EBITDA 作为主估值锚？',
+    '5. **重点专题**：是否需要单列 1.6T 硅光与 CPO 专题拆解？',
+  ].join('\n');
+
+  const parsed = parsePlanOutline(realWorldOutline);
+  assert.deepEqual(
+    parsed.items.map((item) => item.text),
+    [
+      '公司画像、业绩拆解与盈利质量',
+      'AI 算力需求、客户资本开支与行业景气',
+      '技术路线、竞争格局与产业链壁垒',
+      '财务预测、估值区间与情景分析',
+      '风险、治理与跟踪框架',
+    ],
+    'Must extract exact 5 top-level chapters without flipping into questions or leaking nested scenario bullets',
+  );
+  assert.equal(parsed.items.length, 5);
+  assert.equal(
+    parsed.items.some((item) => /悲观情景|基准情景|乐观情景|DataHub/.test(item.text)),
+    false,
+    'Sub-bullets under 4.2 or ignore block must never leak into outline chapters',
+  );
+  assert.equal(parsed.questions.length, 5, 'Must extract all 5 confirmation questions under ## 关键待确认问题');
+  assert.match(parsed.questions[0], /研究用途/);
+  assert.match(parsed.questions[4], /重点专题/);
+
+  const leadSplit = extractPlanMarkdownLead(realWorldOutline);
+  assert.equal(leadSplit.hasCollapsedBody, true, 'Must collapse duplicate outline body below lead');
+  assert.match(leadSplit.lead, /中际旭创（300308\.SZ）研究提纲｜待确认/, 'Lead keeps document title');
+  assert.match(leadSplit.lead, /核查状态（截至 2026-12-29）/, 'Lead keeps pre-check status paragraph');
+  assert.doesNotMatch(leadSplit.lead, /公司画像、业绩拆解与盈利质量/, 'Lead must stop before chapter 1');
+
+  // Also verify explicit ignore heading (`## 轻量核查`) directly before numbered chapters (`## 1. ...`)
+  const precheckIgnoreOutline = [
+    '# 宁德时代研究大纲（待确认）',
+    '',
+    '## 轻量核查',
+    '- 已确认标的 300750.SZ',
+    '',
+    '## 1. 动力与储能出货及份额',
+    '1.1 全球装机量与海外市占率',
+    '## 2. 单位盈利与碳酸锂周期韧性',
+    '2.1 单 Wh 净利拆解',
+    '',
+    '## 待确认事项',
+    '1. 是否包含钠电池与固态电池专项测算？',
+  ].join('\n');
+  const parsed2 = parsePlanOutline(precheckIgnoreOutline);
+  assert.deepEqual(
+    parsed2.items.map((item) => item.text),
+    ['动力与储能出货及份额', '单位盈利与碳酸锂周期韧性'],
+    'Numbered chapter headings must resume outline extraction after a pre-check ignore block',
+  );
+  assert.equal(parsed2.questions.length, 1);
+});
