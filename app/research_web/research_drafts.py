@@ -14,6 +14,7 @@ from core.observability import get_logger
 from .store import Store, StoreError
 
 log = get_logger(__name__)
+MAX_DRAFT_REQUESTS = 10_000
 
 
 class SourceRef(BaseModel):
@@ -166,6 +167,10 @@ class ResearchDrafts:
             source = resolve_source(self.owner, target["source_id"], target["version"])
             if receipt:
                 return self._view(target, source)
+            # Keep every accepted key replayable, including after reaching the limit.
+            if len(requests) >= MAX_DRAFT_REQUESTS:
+                log.warning("research_draft_capacity_reached")
+                raise StoreError("当前账号的草稿保存次数已达上限", "draft_capacity", 409)
             key = draft_id or uuid4().hex
             row = {
                 "id": key,
