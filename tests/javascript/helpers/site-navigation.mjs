@@ -1,0 +1,59 @@
+// Expected destinations are independent of the application's navigation catalog.
+const owner = { id: 'owner', username: 'owner', role: 'admin', primary: true };
+const member = { id: 'member', username: 'member', role: 'user', primary: false };
+const admin = { ...owner, id: 'admin', primary: false };
+const assets = ['#/assets/search', '#/assets', '#/assets/indexes', '#/assets/funds', '#/assets/bonds'];
+const skills = ['skill', 'skill&view=mine', 'connector', 'connector&view=market', 'connector&view=connections', 'plugin']
+  .map(kind => `#/skills?kind=${kind}`);
+const settings = ['general', 'appearance', 'chart', 'data', 'knowledge', 'channels', 'local', 'hot', 'model',
+  'operations', 'agents', 'plugins', 'progress', 'legacy'].map(id => `#/settings/${id}`);
+const management = ['#/settings/users', '#/settings/security'];
+const restricted = ['#/reports?view=team', '#/reports?view=local', '#/reports?view=templates'];
+const reports = ['#/reports', ...restricted, '#/reports?view=library'];
+const intel = ['discovery', 'search', 'chain', 'timeline'].map(id => `#/intel/${id}`);
+const strategy = ['macro', 'cockpit', 'journal', 'etf', 'methods'].map(id => `#/simulation/${id}`);
+const logic = ['#/frameworks', '#/frameworks/themes', '#/frameworks/entities'];
+
+function* group(account, parent, menu, details = []) {
+  for (const [hash, current] of [...menu.map(href => [href, href]), ...details]) {
+    yield { account, hash, parent, menu, current };
+  }
+}
+
+export function* siteCases() {
+  const market = ['#/market', '#/market?view=ranking', '#/market?view=sectors'];
+  yield* group(member, market[0], market, [
+    ['#/market?x=1&view=ranking', market[1]], ['#/market?x=1&view=sectors', market[2]],
+    ['#/market?view=dashboard&x=1', market[0]], ['#/market?view=overview', market[0]],
+    ['#/market?view=quotes&board_id=BK0420', market[0]],
+  ]);
+  yield* group(member, assets[0], assets, [
+    ['#/assets/search?asset=600000&view=news', assets[0]], ['#/assets?tab=watchlist', assets[1]],
+    ['#/assets?asset=600000&view=announcements', assets[1]], ['#/assets/indexes?asset=000001', assets[2]],
+  ]);
+  yield* group(member, '#/skills', skills, [
+    ['#/skills?kind=method', skills[0]], ['#/skills?view=mine&kind=workflow', skills[1]],
+    ['#/skills?kind=tool', skills[2]], ['#/skills?view=connections&kind=data', skills[4]],
+  ]);
+  yield* group(owner, '#/reports', reports, [
+    ['#/reports?view=desk', reports[0]], ['#/reports?source_id=sample&view=local&version=A', reports[2]],
+    ['#/reports?filter=all&view=templates', reports[3]],
+  ]);
+  for (const account of [member, admin]) {
+    yield* group(account, restricted[1], restricted, [
+      ['#/reports', restricted[1]], ['#/reports?view=desk', restricted[1]], ['#/reports?view=library', restricted[1]],
+    ]);
+  }
+  yield* group(owner, settings[0], [...settings, ...management, '#/history'], [
+    ['#/settings/system', settings[0]], ['#/operations', '#/settings/operations'],
+    ['#/progress/changelog', '#/settings/progress'], ['#/progress', '#/settings/progress'],
+  ]);
+  yield* group(member, settings[0], [...settings, '#/history'], [['#/settings/security', settings[0]]]);
+  yield* group(member, intel[0], intel, [['#/intel/search?kind=research', intel[1]]]);
+  yield* group(member, strategy[0], strategy);
+  yield* group(member, logic[0], logic, [
+    ['#/frameworks/themes/weekly', logic[1]], ['#/frameworks/entities/example', logic[2]],
+  ]);
+  for (const parent of ['#/delivery', '#/topics', '#/account']) yield { account: member, parent, hash: parent };
+  yield { account: null, hash: settings[0], parent: settings[0] };
+}

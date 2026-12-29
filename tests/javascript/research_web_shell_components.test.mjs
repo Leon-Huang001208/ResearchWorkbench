@@ -1812,6 +1812,55 @@ test('R1 createWorkbench mounts FinGPTWorkspace, MarketWorkspace, AssetWorkspace
   }
 });
 
+test('site Dock renders permitted destinations and one current link per level', async t => {
+  if (!fs.existsSync(shellDistEntry)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') assert.fail('build-ui required');
+    return t.skip('unbuilt checkout');
+  }
+  const { siteCases } = await import('./helpers/site-navigation.mjs');
+  const { parseRoute } = await import('../../app/research_web/ui/core.mjs');
+  const { primaryRailModel } = await import('../../app/research_web/ui/shell.mjs');
+  const env = installR1DomHarness();
+  t.after(env.cleanup);
+  const host = env.doc.createElement('div');
+  env.doc.body.appendChild(host);
+  for (const [key, value] of Object.entries({ location: { hash: '' }, innerHeight: 900 })) {
+    const before = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+    t.after(() => before ? Object.defineProperty(globalThis, key, before) : delete globalThis[key]);
+  }
+  const shell = await import(pathToFileURL(shellDistEntry).href);
+  const href = el => el.getAttribute('href');
+  const active = links => links.filter(el => el.getAttribute('aria-current') === 'page').map(href);
+  for (const { account, hash, parent, menu, current } of siteCases()) {
+    const context = `${account?.id || 'guest'} ${hash}`;
+    location.hash = hash;
+    const rail = primaryRailModel({ route: parseRoute(hash), account });
+    const handle = shell.mountResearchShell(host, { children: h(shell.PrimaryRail, rail) });
+    try {
+      await flushReact();
+      const links = host.querySelectorAll('.rwb-dock-module-btn');
+      assert.deepEqual(active(links), [parent], context);
+      const expected = ['#/fingpt?view=ask', '#/market', '#/assets/search', '#/intel/discovery', '#/frameworks',
+        '#/simulation/macro', '#/delivery', '#/topics', '#/skills', '#/settings/general',
+        account && !account.primary ? '#/reports?view=local' : '#/reports'];
+      if (account) expected.push('#/account');
+      assert.deepEqual(links.map(href).filter(url => url !== '#/today').sort(), expected.sort(), context);
+      if (!menu) continue;
+      const trigger = links.find(el => href(el) === parent);
+      trigger.getBoundingClientRect = () => ({ top: 32, right: 50 });
+      trigger.closest = () => null;
+      trigger.dispatchEvent(new env.Event('focusin', { bubbles: true }));
+      await flushReact();
+      const items = env.doc.querySelectorAll('.rwb-dock-flyout-item');
+      assert.deepEqual(items.map(href).sort(), [...menu].sort(), context);
+      assert.deepEqual(active(items), [current], context);
+    } finally {
+      handle.dispose();
+    }
+  }
+});
+
 test('FinGPT mounts the actual pure-external terminal with a task, inline evidence, note count and safe clickable citations', async t=>{
   if (!fs.existsSync(shellDistEntry)) {
     if (process.env.RWB_REQUIRE_SHELL_DIST==='1') assert.fail('build-ui required');
