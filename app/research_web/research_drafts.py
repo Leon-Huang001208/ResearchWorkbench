@@ -160,13 +160,13 @@ class ResearchDrafts:
                 target = body.model_dump()
             else:
                 raise StoreError("请选择材料", "invalid_request", 422)
-            if receipt and receipt["fingerprint"] != fingerprint:
-                raise StoreError("请求编号已用于其他操作", "request_conflict", 409)
-            if receipt:
-                target = self._row(receipt["id"])
+            replay = receipt is not None and receipt["fingerprint"] == fingerprint
+            target = self._row(receipt["id"]) if replay else target
             source = resolve_source(self.owner, target["source_id"], target["version"])
-            if receipt:
+            if replay:
                 return self._view(target, source)
+            if receipt:
+                raise StoreError("请求编号已用于其他操作", "request_conflict", 409)
             # Keep every accepted key replayable, including after reaching the limit.
             if len(requests) >= MAX_DRAFT_REQUESTS:
                 log.warning("research_draft_capacity_reached")
