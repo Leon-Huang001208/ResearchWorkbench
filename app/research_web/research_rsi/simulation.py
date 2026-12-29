@@ -494,6 +494,25 @@ def _observe(result, history, now, mode):
     observed_periods = set()
     entries = [(row["result"], instant(row["created_at"])) for row in history]
     entries.append((result, now))
+    # A later statement can reconcile balances but cannot attest to a missing
+    # account event. Keep the first interruption visible even after cleanup.
+    interruption = next(
+        (
+            timestamp
+            for entry, timestamp in entries
+            if entry["status"] == "blocked" and not entry.get("signal_window")
+        ),
+        None,
+    )
+    if interruption is not None:
+        result["gaps"].append(
+            gap(
+                "已保留账户核验记录",
+                f"{interruption.isoformat()} 账户凭据缺失，连续观察中断",
+                "后续对账仅用于核清账户，本次运行不能通过观察或晋升",
+                "恢复服务端账户核验，结束并核清本次运行后重新冻结审批",
+            )
+        )
     for previous, timestamp in entries:
         if timestamp > end:
             break
@@ -523,6 +542,7 @@ def _observe(result, history, now, mode):
         result["state"] == "ended"
         and result.get("ended_from") == "running"
         and not result.get("invalidated")
+        and interruption is None
         and result["reconciled"]
         and not missing
         and not missing_periods
@@ -638,7 +658,9 @@ def apply(action: str, payload: dict, context: dict) -> dict:
         if refs is None:
             if result["state"] != "ended":
                 result["state"] = "paused"
-            return {**result, **unavailable(), "reconciled": False, "observation_complete": False}
+            result.update(**unavailable(), reconciled=False)
+            _observe(result, history, now, context["mode"])
+            return result
         result["evidence_refs"] = refs
         if action == "event":
             _event(result, payload, history, now, context)
