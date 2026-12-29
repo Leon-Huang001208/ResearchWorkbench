@@ -2,6 +2,7 @@ import { PRIMARY_NAVIGATION, QA_NAVIGATION, settingsSections, intelPrimaryTabs, 
 import { escapeHTML as e } from './markdown.mjs';
 import { icon, hasIcon } from './icons.mjs';
 import { safeLog } from './core.mjs';
+import { canUseReportWorkflows } from './weekly-production.mjs';
 import { progressHref } from './progress.mjs';
 
 export { PRIMARY_NAVIGATION, QA_NAVIGATION } from './navigation-catalog.mjs';
@@ -47,6 +48,9 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
       icon: iconName,
       active: id === selected,
     }));
+  } else if (key === 'fingpt') {
+    rows = [['ask', '新建研究', '#/fingpt?view=ask'], ['projects', '研究项目', '#/fingpt?view=projects']];
+    selected = route.clawView === 'projects' ? 'projects' : 'ask';
   } else if (key === 'assets') {
     rows = assetTabs.map(row => [...row]);
     selected = activeAssetTab(route);
@@ -83,8 +87,9 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     }
     selected = route.simulationView || 'macro';
   } else if (key === 'reports') {
-    rows = [['reports', '报告', '#/reports']];
-    selected = 'reports';
+    rows = [['local', '本机报告', '#/reports?view=local']];
+    if (canUseReportWorkflows(account?.id, account)) rows.unshift(['reports', '报告', '#/reports']);
+    selected = route.reportView === 'local' ? 'local' : 'reports';
   } else if (key === 'topics') {
     rows = topicsTabs.map(row => [...row]);
     selected = route.topicSection || 'embeds';

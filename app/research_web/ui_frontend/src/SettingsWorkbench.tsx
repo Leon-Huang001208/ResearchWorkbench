@@ -31,7 +31,7 @@ import { PluginsSettingsTab } from './PluginsSettingsTab';
 import { ExternalAgentsManager } from './ReportExternalAgentsModal';
 import { ExternalHarnessesSettings } from './ExternalHarnessesSettings';
 import { DataHubCenterWorkspace } from './datahub-center/DataHubCenterWorkspace';
-import { readAccountPreferences, saveAccountPreferences } from './device-prefs';
+import { normalizeDefaultHomeValue, readAccountPreferences, saveAccountPreferences } from './device-prefs';
 import type {
   AccountGovernancePermissions,
   OperationsWorkspaceProps,
@@ -1399,6 +1399,7 @@ function AppearanceSettingsTab({
 const DEFAULT_HOME_OPTIONS = [
   ['#/fingpt?view=ask', 'FinGPT'],
   ['#/market', '市场'],
+  ['#/today', '今日总览'],
   ['#/assets/search', '资产'],
   ['#/intel/discovery', '情报'],
   ['#/frameworks', '逻辑'],
@@ -1409,13 +1410,6 @@ const DEFAULT_HOME_OPTIONS = [
   ['#/skills', '能力'],
 ] as const;
 
-const LEGACY_DEFAULT_HOME_MAP: Record<string, string> = {
-  '#/today': '#/market',
-  '#/assets': '#/assets/search',
-  '#/simulation/etf': '#/simulation/macro',
-  '#/fingpt': '#/fingpt?view=ask',
-};
-
 const GENERAL_PREFS_DEFAULT = {
   defaultHome: '#/market',
   rememberLastPage: true,
@@ -1424,20 +1418,14 @@ const GENERAL_PREFS_DEFAULT = {
   confirmDelete: true,
 };
 
-function normalizeDefaultHomeValue(raw?: string | null): string {
-  const trimmed = String(raw || '').trim();
-  if (!trimmed) return GENERAL_PREFS_DEFAULT.defaultHome;
-  const mapped = LEGACY_DEFAULT_HOME_MAP[trimmed] || trimmed;
-  return DEFAULT_HOME_OPTIONS.some(([val]) => val === mapped)
-    ? mapped
-    : GENERAL_PREFS_DEFAULT.defaultHome;
-}
-
-function readGeneralPrefs() {
+function readGeneralPrefs(username?: string) {
   try {
+    const { startup, revision } = readAccountPreferences(username);
     return {
-      defaultHome: normalizeDefaultHomeValue(localStorage.getItem('rwb_default_home')),
-      rememberLastPage: localStorage.getItem('rwb_remember_last_page') !== 'off',
+      defaultHome: startup.mode === 'today' ? '#/today' : normalizeDefaultHomeValue(startup.defaultHome),
+      rememberLastPage: revision || localStorage.getItem('rwb_remember_last_page') !== null
+        ? startup.mode === 'restore_last' || startup.restoreLastView
+        : GENERAL_PREFS_DEFAULT.rememberLastPage,
       sidebarDefaultExpanded: localStorage.getItem('rwb_sidebar_default_expanded') !== 'off',
       inAppNotice: localStorage.getItem('rwb_in_app_notice') !== 'off',
       confirmDelete: localStorage.getItem('rwb_confirm_delete') !== 'off',
@@ -1462,22 +1450,21 @@ function GeneralSettingsTab({
   runtimeRefreshErrorStatus?: number | null;
   onRefreshRuntime?: () => void;
 }) {
-  const [prefs, setPrefs] = useState(readGeneralPrefs);
+  const [prefs, setPrefs] = useState(() => readGeneralPrefs(account?.username || undefined));
   const [cacheNotice, setCacheNotice] = useState('');
 
-  const persistPrefs = (next: typeof GENERAL_PREFS_DEFAULT) => {
+  const persistPrefs = (next: typeof GENERAL_PREFS_DEFAULT, saveStartup: boolean) => {
     try {
-      localStorage.setItem('rwb_default_home', next.defaultHome);
-      localStorage.setItem('rwb_remember_last_page', next.rememberLastPage ? 'on' : 'off');
       localStorage.setItem('rwb_sidebar_default_expanded', next.sidebarDefaultExpanded ? 'on' : 'off');
       localStorage.setItem('rwb_in_app_notice', next.inAppNotice ? 'on' : 'off');
       localStorage.setItem('rwb_confirm_delete', next.confirmDelete ? 'on' : 'off');
+      if (!saveStartup) return;
       const currentAccount = readAccountPreferences(account?.username || undefined);
       saveAccountPreferences({
         ...currentAccount,
         startup: {
           ...currentAccount.startup,
-          mode: next.rememberLastPage ? 'restore_last' : 'default',
+          mode: next.rememberLastPage ? 'restore_last' : next.defaultHome === '#/today' ? 'today' : 'default',
           defaultHome: next.defaultHome,
           restoreLastView: next.rememberLastPage,
         },
@@ -1493,7 +1480,7 @@ function GeneralSettingsTab({
   ) => {
     setPrefs((prev) => {
       const next = { ...prev, [key]: value };
-      persistPrefs(next);
+      persistPrefs(next, key === 'defaultHome' || key === 'rememberLastPage');
       return next;
     });
   };
@@ -1508,7 +1495,7 @@ function GeneralSettingsTab({
   const resetGeneralPrefs = () => {
     const next = { ...GENERAL_PREFS_DEFAULT };
     setPrefs(next);
-    persistPrefs(next);
+    persistPrefs(next, true);
   };
 
   const clearUiCache = () => {
