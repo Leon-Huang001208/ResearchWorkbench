@@ -351,7 +351,7 @@ export function buildDeliveryWorkspaceModel({ accountNamespace, currentAccountId
 
 const ROUTE_PAGE_TITLES = {
   fingpt: 'FinGPT', qa: 'FinGPT', specialist: '专业协作', claw: 'Claw',
-  reports: '报告生产', delivery: '成果交付中心', topics: '专题研究', market: '全市场概览',
+  today: '今日', reports: '报告生产', delivery: '成果交付中心', topics: '专题研究', market: '全市场概览',
   assets: '资产观察', simulation: '策略模拟', frameworks: '研究框架', history: '研究历史',
   skills: '能力中心', operations: '运行与用量', intel: '研究情报', aihot: 'AI 资讯',
   settings: '设置', account: '账号资料', progress: '研发进展',

@@ -195,6 +195,23 @@ test('report menu keeps one default and limits workflow entries to the primary a
   ]);
 });
 
+test('FinGPT and reports keep their defaults with distinct project and local destinations', () => {
+  for (const [destinations, detailId, detail] of [
+    [[['ask', '新建研究', '#/fingpt?view=ask'], ['projects', '研究项目', '#/fingpt?view=projects']], 'projects', '#/fingpt?project=default&view=projects'],
+    [[
+      ['reports', '我的报告', '#/reports'], ['team', '团队报告', '#/reports?view=team'],
+      ['local', '本机报告', '#/reports?view=local'], ['templates', '模板与规则', '#/reports?view=templates'],
+      ['library', '观点复盘', '#/reports?view=library'],
+    ], 'local', '#/reports?source_id=dividend-sample&version=A&view=local'],
+  ]) {
+    for (const [id, , href] of [...destinations, [detailId, '', detail]]) {
+      const items = secondaryEntries(parseRoute(href));
+      assert.deepEqual(items.map(item => [item.id, item.label, item.href]), destinations, href);
+      assert.deepEqual(items.filter(item => item.active).map(item => item.id), [id], href);
+    }
+  }
+});
+
 test('legacy report hashes remain compatible', () => {
   assert.equal(legacyRouteTarget('#/reports/library'), '#/reports?view=library');
   assert.equal(legacyRouteTarget('#/reports/templates'), '#/reports?view=templates');

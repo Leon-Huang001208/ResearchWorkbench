@@ -4048,13 +4048,17 @@ if ((!rawInitialHash || rawInitialHash === '#' || rawInitialHash === '#/') && ty
     if (!globalThis.__rwbBridgeLandingSeen && !history?.state?.rwbBridgeLandingSeen) {
       const r = await fetch(`${globalThis.__RWB_BASE_PATH__ || ''}/api/server/data-bridge/status`, { credentials: 'same-origin', cache: 'no-store' });
       const info = r.ok ? await r.json() : null;
-      if (info?.required === true && info.connected !== true) {
+      if (info?.required === true && info.connected !== true && location.hash === rawInitialHash) {
         globalThis.__rwbBridgeLandingSeen = true;
         try { history?.replaceState?.({ ...(history.state || {}), rwbBridgeLandingSeen: true }, ''); } catch {}
         location.hash = '#/settings/data';
       }
     }
   } catch {}
+}
+if (location.hash === rawInitialHash) {
+  try { workbench?.applyStartupDefaultHome?.(reportWorkflowsAllowed); }
+  catch { safeLog('startup_home_unavailable'); }
 }
 const researchEntry = ['fingpt', 'qa', 'specialist'].includes(parseRoute(location.hash).page);
 if (researchEntry) await loadCatalog(['runtime']);

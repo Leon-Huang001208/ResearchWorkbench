@@ -48,6 +48,9 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
       icon: iconName,
       active: id === selected,
     }));
+  } else if (key === 'fingpt') {
+    rows = [['ask', '新建研究', '#/fingpt?view=ask'], ['projects', '研究项目', '#/fingpt?view=projects']];
+    selected = route.clawView === 'projects' ? 'projects' : 'ask';
   } else if (key === 'assets') {
     rows = assetTabs.map(row => [...row]);
     selected = activeAssetTab(route);

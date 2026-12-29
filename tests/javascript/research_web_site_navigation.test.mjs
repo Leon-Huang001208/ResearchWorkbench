@@ -21,10 +21,11 @@ function sidebar(hash, account, render = renderModuleSidebar) {
 }
 
 for (const { account, hash, parent, menu, current } of siteCases()) {
-  if (hash.startsWith('#/reports')) {
+  if (hash.startsWith('#/reports') || hash.startsWith('#/fingpt') || hash === '#/today') {
     test(`legacy rail ${account.id} ${hash}`, () => {
       const actual = sidebar(hash, account, renderPrimaryRail);
-      assert.deepEqual(actual.menu.filter(url => url.startsWith('#/reports')), [parent]);
+      const module = parent.split('?')[0];
+      assert.deepEqual(actual.menu.filter(url => url.startsWith(module)), [parent]);
       assert.deepEqual(actual.current, [parent]);
     });
   }

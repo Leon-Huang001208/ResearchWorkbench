@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "disposition": "unchanged",
-  "summary": "左侧导航按实际页面和账号权限列出资产、报告、能力与设置子项，登录后显示账号入口，补充键盘与触摸操作。",
-  "reason": "README 的工作区概览及设置、账号位置仍适用。二级菜单和受限账号的访问说明已更新到 docs/research-web-ui.md，安装和启动方式不变。"
+  "disposition": "updated",
+  "summary": "README 工作区概览保留今日、FinGPT 研究项目和本机报告说明，补充左栏设置及登录后的账号入口。",
+  "reason": "左侧导航包含 11 个工作区，设置和账号单独列出。各工作区的二级菜单与权限说明见 docs/research-web-ui.md。"
 }

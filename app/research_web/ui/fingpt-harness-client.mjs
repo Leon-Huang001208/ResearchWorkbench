@@ -1853,6 +1853,29 @@ function projectTurnMeta(raw, fallbackDetail) {
       ? { deepResearch: Boolean(raw.deep_research ?? raw.deepResearch) }
       : {}),
     ...(raw.plan_first || raw.planFirst ? { planFirst: true } : {}),
+    ...(raw.confirmed_outline && typeof raw.confirmed_outline === 'object'
+      ? {
+          confirmedOutline: {
+            chapters: Array.isArray(raw.confirmed_outline.chapters)
+              ? raw.confirmed_outline.chapters.map((c) => safeText(c).trim()).filter(Boolean)
+              : [],
+            ...(safeText(raw.confirmed_outline.supplement_note || raw.confirmed_outline.supplementNote).trim()
+              ? { supplementNote: safeText(raw.confirmed_outline.supplement_note || raw.confirmed_outline.supplementNote).trim() }
+              : {}),
+          },
+        }
+      : raw.confirmedOutline && typeof raw.confirmedOutline === 'object'
+        ? {
+            confirmedOutline: {
+              chapters: Array.isArray(raw.confirmedOutline.chapters)
+                ? raw.confirmedOutline.chapters.map((c) => safeText(c).trim()).filter(Boolean)
+                : [],
+              ...(safeText(raw.confirmedOutline.supplementNote || raw.confirmedOutline.supplement_note).trim()
+                ? { supplementNote: safeText(raw.confirmedOutline.supplementNote || raw.confirmedOutline.supplement_note).trim() }
+                : {}),
+            },
+          }
+        : {}),
     status: safeText(raw.status || ''),
     ...(safeText(raw.error || '').trim() ? { error: safeText(raw.error).trim() } : {}),
     resumedNative: Boolean(raw.resumed_native ?? raw.resumedNative),

@@ -486,6 +486,8 @@ test('Phase R-1 IA cleanup: removes legacy 4-item Reports hover submenu and sile
   // Keep the default Reports action and expose local reports without reviving legacy commands.
   const reportsBlock = railSrc.match(/page:\s*'reports'[\s\S]*?page:\s*'delivery'/)?.[0] || '';
   assert.ok(reportsBlock.includes("title: '报告'"));
+  assert.match(reportsBlock, /href:\s*'#\/reports'/);
+  assert.match(reportsBlock, /href:\s*'#\/reports\?view=local'/);
   assert.doesNotMatch(reportsBlock, /工作台|固定报告|报告库|模板库/);
 
   // module-navigation.mjs no longer exposes legacy 4-item reports sidebar

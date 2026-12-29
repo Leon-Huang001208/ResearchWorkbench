@@ -3,6 +3,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { Field, GlassCard, Select } from './components';
 import { ContextPanel, type ContextPanelProps } from './ContextPanel';
+import { applyStartupDefaultHome } from './device-prefs';
 import { PrimaryRail, type PrimaryRailProps } from './PrimaryRail';
 import { SecondarySidebar, type SecondarySidebarProps } from './SecondarySidebar';
 import { AssetWorkspace } from './AssetWorkspace';
@@ -614,6 +615,7 @@ export function createWorkbench(element: HTMLElement) {
   const root = createRoot(element);
   let lastProps: WorkbenchProps | null = null;
   return {
+    applyStartupDefaultHome,
     paint(props: WorkbenchProps) {
       lastProps = props;
       // The app restores scroll, focus and module mounts immediately after paint.

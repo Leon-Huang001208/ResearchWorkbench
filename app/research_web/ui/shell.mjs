@@ -100,7 +100,7 @@ export function primaryRailModel(options = {}) {
     active: primaryPage === item.page,
   }));
   const moduleItems = {};
-  for (const key of ['market', 'assets', 'reports', 'skills', 'settings']) {
+  for (const key of ['fingpt', 'market', 'assets', 'reports', 'skills', 'settings']) {
     if (key === 'settings' && route.page === 'history') {
       const current = route.historyView === 'deleted' ? 'legacy' : 'history';
       moduleItems.settings = secondaryEntries({ page: key }, { account })
@@ -112,6 +112,8 @@ export function primaryRailModel(options = {}) {
   return {
     links,
     moduleItems,
+    reportWorkflowsAllowed: reportsAllowed,
+    activeView: route.reportView || route.clawView,
     page: primaryPage,
     account: account ? { username: account.username || '', role: account.role || '', primary: Boolean(account.primary), mcp_readonly_enabled: account.mcp_readonly_enabled === true } : null,
     accountTrigger: account ? renderAccountTrigger(account) : '',

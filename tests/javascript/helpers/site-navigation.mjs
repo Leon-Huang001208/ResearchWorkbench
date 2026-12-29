@@ -27,6 +27,8 @@ function* group(account, parent, menu, details = []) {
 }
 
 export function* siteCases() {
+  const fingpt = ['#/fingpt?view=ask', '#/fingpt?view=projects'];
+  yield* group(member, fingpt[0], fingpt, [['#/fingpt?project=default&view=projects', fingpt[1]]]);
   const market = ['#/market', '#/market?view=ranking', '#/market?view=sectors'];
   yield* group(member, market[0], market, [
     ['#/market?x=1&view=ranking', market[1]], ['#/market?x=1&view=sectors', market[2]],
@@ -43,10 +45,11 @@ export function* siteCases() {
   ]);
   yield* group(owner, '#/reports', reports, [
     ['#/reports?view=desk', reports[0]], ['#/reports?source_id=sample&view=local&version=A', reports[2]],
-    ['#/reports?filter=all&view=templates', reports[3]],
+    ['#/reports?filter=all&view=templates', reports[3]], ['#/reports/local?source_id=sample&version=A', reports[2]],
   ]);
   for (const account of [member, admin]) {
     yield* group(account, restricted[1], restricted, [
+      ['#/reports/local?source_id=sample&version=A', restricted[1]],
       ['#/reports', restricted[1]], ['#/reports?view=desk', restricted[1]], ['#/reports?view=library', restricted[1]],
     ]);
   }
@@ -60,7 +63,7 @@ export function* siteCases() {
   yield* group(member, logic[0], logic, [
     ['#/frameworks/themes/weekly', logic[1]], ['#/frameworks/entities/example', logic[2]],
   ]);
-  for (const parent of ['#/delivery', '#/topics', '#/account']) yield { account: member, parent, hash: parent };
+  for (const parent of ['#/today', '#/delivery', '#/topics', '#/account']) yield { account: member, parent, hash: parent };
   yield { account: null, hash: settings[0], parent: settings[0] };
 }
 

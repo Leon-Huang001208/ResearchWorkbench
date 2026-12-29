@@ -1846,14 +1846,37 @@ test('Plan outline card filters out tool/methodology noise, supports supplement 
     // 3. Plan outline card extracts ONLY the 4 true chapters (zero DataHub tools / methodology / confirmation questions)
     const card = env.root.querySelector('[data-plan-outline-card="true"]');
     assert.ok(card, 'Plan outline card renders for /plan turn');
+    assert.equal(card.getAttribute('data-outline-origin'), 'plan', '/plan card declares plan origin');
+    assert.match(card.querySelector('.fg-plan-outline-title')?.textContent || '', /提纲规划/, '/plan card header shows 提纲规划');
+    assert.match(card.querySelector('.fg-plan-outline-pill')?.textContent || '', /单轮直出/, '/plan card pill shows 单轮直出');
+    assert.equal(card.querySelector('[data-plan-outline-templates-trigger]'), null, '/plan card hides template dropdown');
+    assert.equal(card.querySelector('.fg-plan-outline-mode-seg'), null, '/plan card hides 单轮执行/深度并行 mode toggle');
+    assert.match(card.querySelector('[data-plan-outline-run="true"]')?.textContent || '', /开始执行/, '/plan card CTA shows 开始执行');
+    assert.equal(card.querySelector('[data-plan-outline-config-trigger]'), null, 'Per-chapter config drawer trigger is removed');
     const rows = Array.from(card.querySelectorAll('[data-plan-outline-row]'));
     assert.equal(rows.length, 4, 'Must extract only the 4 real outline chapters, ignoring tools/methodology/questions');
     const outlineListText = card.querySelector('.fg-plan-outline-list')?.textContent || '';
     assert.doesNotMatch(outlineListText, /get_stock_kline|前复权|Excel 模型/, 'Technical noise must not pollute outline items');
     const questionsBar = card.querySelector('[data-plan-outline-questions="true"]');
-    assert.ok(questionsBar, 'Clarification questions render inside quick-reply strip');
+    assert.ok(questionsBar, 'Clarification questions render inside collapsible optional disclosure');
+    assert.equal(questionsBar.getAttribute('data-open'), 'false', 'Optional questions start collapsed by default');
+    assert.match(questionsBar.textContent || '', /可选口径补充 · 2 项（不填将按默认执行）/);
+    assert.equal(card.querySelector('[data-plan-outline-question]'), null, 'Questions are hidden until expanded');
+    const questionsToggle = card.querySelector('[data-plan-outline-questions-toggle="true"]');
+    assert.ok(questionsToggle, 'Collapsible questions disclosure button renders');
+    questionsToggle.click();
+    await flush(20);
+    assert.equal(questionsBar.getAttribute('data-open'), 'true');
     assert.match(questionsBar.textContent || '', /Q1/);
     assert.match(questionsBar.textContent || '', /Q2/);
+
+    // Smart bottom composer placeholder while outline blueprint awaits confirmation
+    const composerEditor = env.root.querySelector('.fg-rich-editor');
+    assert.equal(
+      composerEditor?.getAttribute('data-placeholder'),
+      '可直接调整上方提纲并点「开始研究」，或在此补充要求…',
+      'Composer placeholder guides user to confirm outline above while blueprint is pending',
+    );
 
     // Inline edit: clearing text and blurring reverts to prior non-empty chapter title
     const firstEditBtn = card.querySelector('[data-plan-outline-edit]');
@@ -1898,7 +1921,8 @@ test('Plan outline card filters out tool/methodology noise, supports supplement 
 
     card.querySelector('[data-plan-outline-run="true"]').click();
     await flush(40);
-    assert.ok(sentPayload, 'Clicking 开始研究 sends compact prompt + structured confirmedOutline');
+    assert.ok(sentPayload, 'Clicking 开始执行 sends compact prompt + structured confirmedOutline');
+    assert.equal(sentPayload.opts?.deepResearch, false, '/plan card always submits with deepResearch: false');
     assert.match(sentPayload.prompt, /按已确认的 1 项研究提纲开始研究/);
     assert.match(sentPayload.prompt, /需要 Excel 情景估值表/);
     assert.deepEqual(
@@ -3216,20 +3240,12 @@ test('Deep Research acts as upgraded Plan mode: /deep & /plan are mutually exclu
     // Feature #3: Duplicate outline markdown is collapsed into quiet disclosure above the card
     assert.ok(env.root.querySelector('[data-plan-raw-collapse="true"]'), 'Duplicate outline markdown collapses cleanly into disclosure');
 
-    // Feature #2: Per-chapter deliverable + skill perspective drawer attaches micro-tags and forwards chapterSpecs
-    outlineCard.querySelector('[data-plan-outline-config-trigger]').click();
-    await flush(30);
-    const configDrawer = outlineCard.querySelector('[data-plan-outline-config]');
-    assert.ok(configDrawer, 'Per-chapter deliverable/skill config drawer opens');
-    configDrawer.querySelector('[data-plan-outline-deliverable-opt="xlsx"]').click();
-    await flush(20);
-    configDrawer.querySelector('[data-plan-outline-deliverable-opt="chart"]').click();
-    await flush(20);
-    assert.equal(outlineCard.querySelector('[data-plan-outline-tag="xlsx"]'), null, 'Duplicate micro-tags stay hidden while config drawer is open');
-    outlineCard.querySelector('[data-plan-outline-config-trigger]').click();
-    await flush(20);
-    assert.ok(outlineCard.querySelector('[data-plan-outline-tag="xlsx"]'), 'Excel deliverable micro-tag appears on chapter once drawer closes');
-    assert.ok(outlineCard.querySelector('[data-plan-outline-tag="chart"]'), 'Chart deliverable micro-tag appears on chapter once drawer closes');
+    // Feature #2: Streamlined chapter rows omit per-chapter config drawer (only edit + remove hover icons), and /deep shows flagship blueprint controls
+    assert.equal(outlineCard.querySelector('[data-plan-outline-config-trigger]'), null, 'Per-chapter slider/config trigger is removed');
+    assert.equal(outlineCard.getAttribute('data-outline-origin'), 'deep');
+    assert.match(outlineCard.querySelector('.fg-plan-outline-title')?.textContent || '', /深度研究/);
+    assert.match(outlineCard.querySelector('.fg-plan-outline-pill')?.textContent || '', /分章并行/);
+    assert.match(outlineCard.querySelector('[data-plan-outline-run="true"]')?.textContent || '', /开始研究/);
 
     // Feature #4: Outline template menu applies built-in institutional template & saves custom template
     outlineCard.querySelector('[data-plan-outline-templates-trigger="true"]').click();
@@ -3252,9 +3268,17 @@ test('Deep Research acts as upgraded Plan mode: /deep & /plan are mutually exclu
     outlineCard.querySelector('[data-plan-outline-reset="true"]').click();
     await flush(30);
 
-    // Feature #1: 「再改一版」 sends a new planFirst: true turn without launching full execution
+    // Feature #1: 「再改一版」 stays disabled until outline is modified or supplement note is filled, then sends planFirst: true
     const reviseBtn = outlineCard.querySelector('[data-plan-outline-revise="true"]');
     assert.ok(reviseBtn, '再改一版 button renders beside primary CTA');
+    assert.equal(reviseBtn.disabled, true, '再改一版 is disabled when outline is unchanged and supplement note is empty');
+    assert.equal(reviseBtn.getAttribute('data-tooltip'), '先修改章节或在上方填写补充要求');
+    const reviseNote = outlineCard.querySelector('[data-plan-outline-note="true"]');
+    reviseNote.value = '请补充一章海外出货拆解';
+    reviseNote._valueTracker?.setValue?.('');
+    reviseNote.dispatchEvent(new env.DomEvent('input', { bubbles: true }));
+    await flush(20);
+    assert.equal(reviseBtn.disabled, false, '再改一版 enables once supplement note is entered');
     reviseBtn.click();
     await flush(60);
     assert.equal(sentCalls.length, 2, 'Clicking 再改一版 submits an outline revision turn');
@@ -3815,6 +3839,212 @@ test('User bubbles render T3-Code paired quote cards with context highlight and 
     assert.equal(notes.length, 2, 'renders paired comment directly beneath each quote card');
     assert.equal((notes[0].textContent || '').trim(), '测试，回答1');
     assert.equal((notes[1].textContent || '').trim(), '测试，回答2');
+  } finally {
+    try { wb?.dispose?.(); } catch { /* ignore */ }
+    env.restore();
+  }
+});
+
+test('Plan outline parser handles 待确认 status tag on H1 title, pre-check ignore blocks before numbered chapters, and nested bullets under sub-numbered details', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built in pre-build unit lane');
+    return;
+  }
+
+  const { parsePlanOutline, extractPlanMarkdownLead } = await import(
+    `${pathToFileURL(SHELL_DIST_ENTRY).href}?plan-pending-tag=${Date.now()}`
+  );
+
+  const realWorldOutline = [
+    '# 中际旭创（300308.SZ）研究提纲｜待确认',
+    '',
+    '**核查状态（截至 2026-12-29）**  ',
+    '已通过 DataHub 确认标的为 **中际旭创（300308.SZ，深交所）**。',
+    '',
+    '## 1. 公司画像、业绩拆解与盈利质量',
+    '',
+    '1.1 业务与产品结构：高速光模块 400G/800G/1.6T 占比演变',
+    '1.2 历史增长与周期：季度营收与毛利率波动复盘',
+    '**拟用数据与口径**：',
+    '- DataHub 财务报表与券商一致预期',
+    '',
+    '## 2. AI 算力需求、客户资本开支与行业景气',
+    '2.1 北美云厂商 CapEx 节奏与光模块配比',
+    '',
+    '## 3. 技术路线、竞争格局与产业链壁垒',
+    '3.1 硅光、LPO 与 CPO 演进路径对比',
+    '',
+    '## 4. 财务预测、估值区间与情景分析',
+    '4.1 核心盈利驱动拆解',
+    '4.2 情景假设：  ',
+    '- 悲观情景：AI 资本开支放缓、价格竞争加剧',
+    '- 基准情景：行业按公开指引稳健放量',
+    '- 乐观情景：1.6T 及高速产品提前放量超预期',
+    '4.3 历史估值分位与可比公司对标',
+    '',
+    '## 5. 风险、治理与跟踪框架',
+    '5.1 客户集中度、关税与供应链风险',
+    '',
+    '## 关键待确认问题',
+    '1. **研究用途**：偏重深度投资报告还是快速跟踪纪要？',
+    '2. **时间范围**：重点覆盖 2025-2027 年预测还是近 5 年复盘？',
+    '3. **财务基准**：是否统一采用归母净利润与扣非净利润双口径？',
+    '4. **估值偏好**：优先使用 PE 还是 EV/EBITDA 作为主估值锚？',
+    '5. **重点专题**：是否需要单列 1.6T 硅光与 CPO 专题拆解？',
+  ].join('\n');
+
+  const parsed = parsePlanOutline(realWorldOutline);
+  assert.deepEqual(
+    parsed.items.map((item) => item.text),
+    [
+      '公司画像、业绩拆解与盈利质量',
+      'AI 算力需求、客户资本开支与行业景气',
+      '技术路线、竞争格局与产业链壁垒',
+      '财务预测、估值区间与情景分析',
+      '风险、治理与跟踪框架',
+    ],
+    'Must extract exact 5 top-level chapters without flipping into questions or leaking nested scenario bullets',
+  );
+  assert.equal(parsed.items.length, 5);
+  assert.equal(
+    parsed.items.some((item) => /悲观情景|基准情景|乐观情景|DataHub/.test(item.text)),
+    false,
+    'Sub-bullets under 4.2 or ignore block must never leak into outline chapters',
+  );
+  assert.equal(parsed.questions.length, 5, 'Must extract all 5 confirmation questions under ## 关键待确认问题');
+  assert.match(parsed.questions[0], /研究用途/);
+  assert.match(parsed.questions[4], /重点专题/);
+
+  const leadSplit = extractPlanMarkdownLead(realWorldOutline);
+  assert.equal(leadSplit.hasCollapsedBody, true, 'Must collapse duplicate outline body below lead');
+  assert.match(leadSplit.lead, /中际旭创（300308\.SZ）研究提纲｜待确认/, 'Lead keeps document title');
+  assert.match(leadSplit.lead, /核查状态（截至 2026-12-29）/, 'Lead keeps pre-check status paragraph');
+  assert.doesNotMatch(leadSplit.lead, /公司画像、业绩拆解与盈利质量/, 'Lead must stop before chapter 1');
+
+  // Also verify explicit ignore heading (`## 轻量核查`) directly before numbered chapters (`## 1. ...`)
+  const precheckIgnoreOutline = [
+    '# 宁德时代研究大纲（待确认）',
+    '',
+    '## 轻量核查',
+    '- 已确认标的 300750.SZ',
+    '',
+    '## 1. 动力与储能出货及份额',
+    '- **1.1 全球装机量与海外市占率**：追踪 Europe / US 渗透率',
+    '- 1.2 储能大电芯出货节奏',
+    '## 2. 单位盈利与碳酸锂周期韧性',
+    '- **2.1 单 Wh 净利拆解**：复盘原材料波动传导',
+    '',
+    '### 需要你确认',
+    '1. 是否包含钠电池与固态电池专项测算？',
+    '2. 是否保留上述可比公司池？',
+  ].join('\n');
+  const parsed2 = parsePlanOutline(precheckIgnoreOutline);
+  assert.deepEqual(
+    parsed2.items.map((item) => item.text),
+    ['动力与储能出货及份额', '单位盈利与碳酸锂周期韧性'],
+    'Numbered chapter headings must resume outline extraction after a pre-check ignore block and ignore bulleted 1.1/2.1 sub-items',
+  );
+  assert.equal(parsed2.questions.length, 2, 'Must detect 需要你确认 heading and extract questions');
+
+  // Also verify compact collapsible confirmed-outline user bubble in FinGPTMessageFeed
+  const env = createDomEnv();
+  let wb = null;
+  try {
+    const { createWorkbench } = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?confirmed-bubble=${Date.now()}`);
+    wb = createWorkbench(env.root);
+    const route = { page: 'fingpt', sessionId: 's-confirmed-outline', terminal: true };
+    const detail = {
+      id: 's-confirmed-outline',
+      title: '分析中际旭创',
+      session_family: 'external_harness',
+      fingpt_terminal: true,
+      status: 'completed',
+      turns: [],
+      steps: [],
+      sources: [],
+    };
+    const state = {
+      detail,
+      draft: '',
+      busy: false,
+      loading: false,
+      route,
+      toolIds: [],
+      methodIds: [],
+      sourceScope: ['all'],
+      attachments: [],
+      tabbitTabs: [],
+    };
+    const catalog = { runtime: { connected: true, model: 'gpt-5.4' }, models: [], sessions: [], capabilities: [], tools: [], harnesses: { allowed: true, access_allowed: true, items: [] }, harnessSessions: [] };
+    const term = terminalModel({
+      api: {},
+      controller: { state, setDraft() {}, cancel: async () => {}, setModel() {} },
+      catalog,
+      safeLog() {},
+      answerFeedback: new Map(),
+      openReferences: () => {},
+    });
+    term.skills = async () => [];
+    term.methods = async () => [];
+    term.messages = [
+      {
+        id: 'u-confirm',
+        role: 'user',
+        text: '请按以下确认的研究提纲执行：\n1. 公司基本面与盈利质量\n2. 行业景气与竞争格局\n3. 盈利预测与估值区间\n补充要求：重点覆盖 1.6T 硅光进展',
+        turn: {
+          turnId: 't-confirm',
+          status: 'completed',
+          steps: [],
+          plan: [],
+          sources: [],
+          suggestions: [],
+          turnMeta: {
+            turnId: 't-confirm',
+            status: 'completed',
+            deepResearch: true,
+          },
+        },
+      },
+      {
+        id: 'a-confirm',
+        role: 'assistant',
+        text: '已完成 3 章深度研究结论汇总。',
+        turn: {
+          turnId: 't-confirm',
+          status: 'completed',
+          steps: [],
+          plan: [],
+          sources: [],
+          suggestions: [],
+          turnMeta: { turnId: 't-confirm', status: 'completed', deepResearch: true },
+        },
+      },
+    ];
+    wb.paint({
+      className: 'app-shell',
+      rail: primaryRailModel({ route }),
+      topbar: topbarModel({ route, contextOpen: false }),
+      page: '',
+      context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+      fingpt: fingptWorkspaceModel({ route, state, detail, catalog, terminal: term, session: null, isStandalone: true }),
+    });
+    await flush(60);
+
+    const bubble = env.root.querySelector('[data-confirmed-outline-bubble="true"]');
+    assert.ok(bubble, 'Confirmed-outline user turn renders as compact collapsible bubble');
+    assert.equal(bubble.getAttribute('data-open'), 'false', 'Confirmed-outline bubble starts collapsed');
+    assert.match(bubble.textContent || '', /已确认研究提纲 · 3 章深度并行/);
+    assert.match(bubble.textContent || '', /重点覆盖 1\.6T 硅光进展/);
+    assert.equal(env.root.querySelector('[data-confirmed-outline-body="true"]'), null);
+    env.root.querySelector('[data-confirmed-outline-toggle="true"]').click();
+    await flush(20);
+    assert.equal(bubble.getAttribute('data-open'), 'true');
+    const bodyText = env.root.querySelector('[data-confirmed-outline-body="true"]')?.textContent || '';
+    assert.match(bodyText, /公司基本面与盈利质量/);
+    assert.match(bodyText, /盈利预测与估值区间/);
   } finally {
     try { wb?.dispose?.(); } catch { /* ignore */ }
     env.restore();

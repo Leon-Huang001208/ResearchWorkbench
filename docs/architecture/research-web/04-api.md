@@ -1379,3 +1379,25 @@ F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时�
 ## 报告模块 V2 Phase R-2 接口（2026-12-26）
 
 新增 `GET/PUT/DELETE /api/research/report-runs/{run_id}/placeholders*` 与 `POST .../placeholders/{slot_id}/rerun` 提供占位符/章节 JSON 规则管理与单节重跑；`GET/POST /api/research/report-runs/{run_id}/ooxml/{filename}/{charts,charts/update,workbook/writeback}` 提供 `.docx`/`.pptx` 内嵌原生图表无头更新与 `.xlsx` DataHub/PIT 写回；`GET /api/research/report-runs/export/capabilities` 与 `POST /api/research/report-runs/{run_id}/export/modern` 提供现代 Markdown 出版级 PDF/Word 导出（`save_as_artifact=true` 受 `X-Research-User-Action: ?1` 与主账号管理员边界保护）；`GET/POST /api/research/report-template-packages*` 提供 `.docx`/`.pptx`/`.xlsx` 版本化模板包创建、上传、外置 Harness AI 调整（原子同步 `placeholders.json`）、差异/PPT 防溢出校验、RFC 5987 下载与一键回滚。所有写入接口严格执行 `X-Research-User-Action: ?1` 与 `draft_handoff.py` 主账号管理员边界。
+
+## 研究草稿
+
+`/api/research/research-drafts` 只保存当前账号的研究意图。服务端确定账号、材料许可和历史链接。来源与版本一旦保存即固定，标题不参与身份判定。当前目录只含 `dividend-sample` 的 A、B 两张同名测试材料卡，用于验证草稿流程。
+
+M1 支持单机模式和 18088 开发预览。预览使用服务端选定的模拟账号，写请求通过 `X-RWB-Page-User` 对照页面账号，旧标签页账号不匹配时返回 401。生产租户尚未为草稿接口接入可信身份，暂不支持。身份核验失败时返回 `403 draft_identity_required`，禁止回退到单机账号。
+
+| 相对路径 | 用途 |
+| --- | --- |
+| `GET /sources` | 列出可读材料及版本。`sample` 标明测试材料，`href` 回到对应版本。 |
+| `POST /preview` | 按 `source_id` 与 `version` 返回选中材料、同账号同版草稿 `matches` 及可比较的 `alternatives`，不写项目。 |
+| `GET` 根路径、`GET /{draft_id}` | 列表及详情重新核权。单项受限仅返回编号、草稿状态和原因，不影响其余可读项目。 |
+| `POST` 根路径 | 明确新建，提交 `source_id`、`version`、`question`、`as_of` 与 `request_id`。 |
+| `PATCH /{draft_id}` | 续接原编号，仅提交问题、研究时点和请求键。 |
+
+同一账号重试相同操作、目标和内容须复用原请求键。响应丢失后重试返回原编号对应的当前草稿，保留其他入口随后保存的修改。更改输入或另建项目须换键，复用原键提交不同意图时返回 `409 request_conflict`。问题去除首尾空白后须为 1 至 2000 个字符，时点使用日期或带时区的时间，输入不合法返回 422。
+
+每个账号最多保留 10,000 个成功保存的不同请求键，新建和修改共用额度。预览、失败和重复提交不占用新额度。满额后，新键返回 `409 draft_capacity`，内存和磁盘索引均保持不变，已有回执全部保留。使用原键重试相同请求时，服务端仍会重新核权，通过后返回该项目的当前草稿。
+
+Store 按账号在 `research_drafts` 下保存 `items` 和 `requests`。旧索引缺少该字段时按空集合读取。草稿和请求记录在同一写锁内一起保存，写入失败恢复原内存状态并返回 `503 draft_save_failed`，可按原请求重试。
+
+跨账号读取返回 404。预览或写入时未获授权、授权撤回返回 403，原件缺失返回 404。所有者重开时可据 `source_denied`、`source_revoked` 或 `source_missing` 确认原因，不能继续编辑或自动换版。保存结果为 `draft`，后续核验须重新确认原件和许可。
