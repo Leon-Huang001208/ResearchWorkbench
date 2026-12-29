@@ -4,14 +4,14 @@
   .fg-create { --fg-action:var(--space-10); }
 }
 @media (width > 65.625rem) {
-  .fg-reader:has(:is(.fg-turn-rail, .fg-rail)) { padding-inline:var(--space-8); }
+  .fg-reader:has(:is(.fg-turn-rail, .fg-rail)) .fg-feed { --fg-feed-gutter: calc(var(--fg-main-pad-x, var(--space-5)) + var(--space-8)); }
 }
 @media (width <= 65.625rem) {
-  :is(.fg-turn-rail, .fg-rail) { position:relative; inset-inline-start:auto; left:auto; flex:none; margin-left:calc(-1 * var(--space-2)); align-self:flex-start; }
+  :is(.fg-turn-rail, .fg-rail) { position:relative; inset-inline-start:auto; left:auto; flex:none; margin-inline-start:var(--space-2); align-self:flex-start; }
 }
 @media (max-width: 112rem) {
   .fg-main[data-both-sidebars='true'] :is(.fg-turn-rail, .fg-rail) { display:none; }
-  .fg-main[data-both-sidebars='true'] .fg-reader:has(:is(.fg-turn-rail, .fg-rail)) { padding-inline:0; }
+  .fg-main[data-both-sidebars='true'] .fg-reader:has(:is(.fg-turn-rail, .fg-rail)) .fg-feed { --fg-feed-gutter: var(--fg-main-pad-x, var(--space-5)); }
 }
 @media (prefers-reduced-motion: reduce) {
   :is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button)::before,
@@ -36,7 +36,7 @@
 }
 @media (max-width:48rem) {
   .fg-home { padding-block: var(--space-3) var(--space-6); }
-  .fg-main { padding: var(--space-2) var(--space-3) var(--space-12); }
+  .fg-main { --fg-main-pad-x: var(--space-3); padding: var(--space-2) var(--fg-main-pad-x) var(--space-12); }
   #app .app-shell #main > .page-content:has(> .fg-terminal) {
     padding-inline-start: var(--fg-dock-inset, 0rem);
   }
@@ -297,7 +297,6 @@
 }
 @media (hover: none) {
   .fg-plan-outline-move-btn,
-  .fg-plan-outline-config-btn,
   .fg-plan-outline-edit-btn,
   .fg-plan-outline-remove,
   .fg-collab-swarm-chev {

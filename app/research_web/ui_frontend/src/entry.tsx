@@ -140,6 +140,7 @@ export {
   type FinGPTCrossReviewSubmitPayload,
 } from './FinGPTCrossReviewModal';
 export { linkifyTickersInMarkdown, parseInboundFinGPTParams } from './fingpt-ticker-links';
+export { parsePlanOutline, extractPlanMarkdownLead } from './FinGPTPlanOutlineCard';
 export { MarketWorkspace } from './MarketWorkspace';
 export { PitCockpitWorkspace, type PitCockpitWorkspaceProps } from './PitCockpitWorkspace';
 export { StrategyMacroWorkspace, type StrategyMacroWorkspaceProps } from './StrategyMacroWorkspace';

@@ -68,7 +68,7 @@
 }
 @container fg-main (width < 48rem) {
   :is(.fg-turn-rail, .fg-rail) { display:none; }
-  .fg-reader:has(:is(.fg-turn-rail, .fg-rail)) { padding-inline:0; }
+  .fg-reader:has(:is(.fg-turn-rail, .fg-rail)) .fg-feed { --fg-feed-gutter: var(--fg-main-pad-x, var(--space-5)); }
 }
 .fg-direct { margin-top: var(--space-2); }
 .fg-terminal[data-home=false] .fg-mode { margin-block:0; }
@@ -104,10 +104,12 @@
   background: var(--surface);
   box-shadow: var(--glass-menu-shadow);
   color: var(--text);
-  width: min(14rem, 72vw);
+  width: max-content;
+  min-width: 9.5rem;
+  max-width: min(15rem, 72vw);
 }
 #app .app-shell #main .fg-add-menu .rwb-button {
-  width:100%; justify-content:flex-start; gap:var(--space-2); border-radius:var(--radius-sm);
+  width:100%; justify-content:flex-start; gap:var(--space-2); padding:var(--space-2) var(--space-3); border-radius:var(--radius-sm); white-space:nowrap;
 }
 #app .app-shell #main .fg-terminal .fg-bar > :is(.rwb-select,.rwb-button) {
   height:var(--fg-control); min-height:var(--fg-control); border-radius:var(--radius-md);
@@ -766,6 +768,7 @@
 }
 .fg-add-menu-state {
   margin-inline-start: auto;
+  padding-inline-start: var(--space-2);
   font-size: var(--text-2xs);
   color: var(--muted);
   font-weight: var(--weight-medium);

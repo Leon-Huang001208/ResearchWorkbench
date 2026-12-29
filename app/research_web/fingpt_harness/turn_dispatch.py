@@ -698,6 +698,8 @@ async def start_turn_flow(
         turn_meta["focus_selections"] = copy.deepcopy(norm_focus_list)
     if norm_tickers:
         turn_meta["referenced_tickers"] = copy.deepcopy(norm_tickers)
+    if norm_outline is not None:
+        turn_meta["confirmed_outline"] = copy.deepcopy(norm_outline)
     ledger["turns"].append(turn_meta)
     if handoff_applied:
         upsert_timeline_item(
