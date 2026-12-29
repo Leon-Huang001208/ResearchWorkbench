@@ -518,3 +518,60 @@ class RsiRepairCases:
             and not end["sample_complete"]
             and not end["observation_complete"]
         )
+
+    def test_rsi_stop_between_fill_and_commit(self, draft_api, monkeypatch):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        from app.research_web.research_rsi import simulation
+        from tests.research_web.research_rsi_boundary_cases import _approved
+
+        api = draft_api
+        url, version, report, _ = _approved(api, "stop-before-commit")
+        run_id = start_simulation(api, url, version, report)
+        order = place_order(api, url, run_id)
+        fill = request(
+            "event",
+            ok(api.get(url))["revision"],
+            start_id=run_id,
+            event_id="fill",
+            event=dict(order, kind="fill", fee=2),
+        )
+        controls = DRAFTS + "/rsi-controls"
+        stop = request("stop", ok(api.get(controls))["revision"], scope="global", reason="回执在途")
+        computed, release = Event(), Event()
+        apply = simulation.apply
+
+        def hold_receipt(action, payload, context):
+            result = apply(action, payload, context)
+            if action == "event" and payload["event_id"] == "fill":
+                computed.set()
+                assert release.wait(10)
+            return result
+
+        monkeypatch.setattr(simulation, "apply", hold_receipt)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(api.post, url, json=fill)
+            try:
+                assert computed.wait(10)
+                stopped = ok(api.post(controls, json=stop))["global"]
+            finally:
+                release.set()
+            saved = ok(pending.result())["records"][-1]
+        result = saved["result"]
+        assert stopped["stop_at"] and result["external_stop_at"] == stopped["stop_at"]
+        assert result["state"] == "paused" and not result.get("invalidated")
+        assert not result["observation_complete"] and not result["sample_complete"]
+        assert result["ledger"]["cash"] == 8998 and result["pending"] == ["o1"]
+        reopen(api)
+        assert ok(api.post(url, json=fill))["records"][-1] == saved
+        settled = act(
+            api,
+            url,
+            "event",
+            start_id=run_id,
+            event_id="settle",
+            event={"kind": "settle", "order_id": "o1"},
+        )["result"]
+        assert settled["state"] == "paused" and not settled["pending"]
+        assert settled["ledger"]["cash"] == 8998
