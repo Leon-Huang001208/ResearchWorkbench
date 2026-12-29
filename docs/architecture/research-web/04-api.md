@@ -1434,5 +1434,9 @@ Store 按账号在 `research_drafts` 下保存 `items` 和 `requests`。旧索�
 | `assign_review`、`reproduce`、`compare` | 先提交独立账号 `reviewer_id` 及带时区的 `expires_at`。复算绑定 `coverage_id` 和 `assignment_id`，冻结版本、参数、容差及样本用途。真实迁移的 `parameters.market` 须与 `coverage_id` 对应的目标及各点标的一致。比较传 `run_ids`。 |
 | `review`、`decide`、`backtest` | 复核通过受派入口引用 `run_id`。项目所有人引用 `review_id` 登记决定，账户回测需引用已批准的 `decision_id`。 |
 | `freeze`、`approve`、`start` | 分别依赖 `backtest_id`、`freeze_id`、`approval_id`。观察时长、必经事件、风险限制和版本随账户冻结。 |
-| `event`、`reconcile`、`resume` | 绑定 `start_id`，事件按 `event_id` 区分。`order` 须以 `signal_id` 引用同次运行的未用信号。受限时只允许在途处理、对账和结束。恢复还需同一运行的 `reconciliation_id`。 |
+| `event`、`reconcile`、`resume` | 绑定 `start_id`，事件按 `event_id` 区分。`order` 须以 `signal_id` 引用同次运行、当前策略月的未用信号。受限时只允许在途处理、对账和结束。恢复还需同一运行的 `reconciliation_id`。 |
 | `correct`、`improve` | 更正指向原数据记录 `record_id`。改进关联 `start_id`、`baseline_id`、`candidate_id` 和 `review_id`，保留原版本和审议结果。 |
+
+`event.kind=signal` 由服务端按 UTC 观察月确定策略月。真实运行使用上一个已结束的 UTC 月，样例首期对应获批快照末月。`signal.observation_month` 和 `signal.period` 分列这两个日期，`signal_window` 保存当期滚动窗口。缺数据时记录 `blocked` 和缺口，不产生信号事件。同月补齐后使用新的 `request_id` 重新核验并对账。不同月份使用不同的 `event_id`，过期信号不能发起新委托。
+
+`missing_periods`、`missing_days` 和 `missing_events` 分别记录遗漏的策略月、未完成对账的天数和缺少的必经事件。账户凭据缺失导致的 `blocked` 记录会保留首次中断时间。即使随后对账一致，该次运行也不能通过持续观察。结束时冻结观察区间，后到回执只用于善后。`sample_complete` 仅适用于样例，不能据此推断 `observation_complete`。

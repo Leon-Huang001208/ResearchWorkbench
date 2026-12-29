@@ -10,6 +10,25 @@ WINDOW = {"fields": ["pb", "volatility"], "end_month": "2024-12", "months": 60}
 INBOX = DRAFTS + "/review-inbox"
 
 
+def sample_clock(monkeypatch, day):
+    """Keep service, review grant and fixture expiry on the same isolated UTC clock."""
+    import sys
+
+    from app.research_web.research_rsi import assignments, contracts, service
+
+    class Clock(datetime):
+        current = datetime(2027, 5, day, 9, tzinfo=UTC)
+
+        @classmethod
+        def now(cls, tz=None):
+            cls.current += timedelta(seconds=1)
+            return cls.current.astimezone(tz)
+
+    for module in (sys.modules[__name__], service, contracts, assignments):
+        monkeypatch.setattr(module, "datetime", Clock)
+    return Clock
+
+
 def expires():
     return (datetime.now(UTC) + timedelta(days=7)).isoformat()
 
@@ -175,6 +194,28 @@ def place_order(api, url, start_id):
     return order
 
 
+def compare_after_observation(api, url, start_id, version, finish, records):
+    options = {
+        "coverage_id": next(r["id"] for r in records if r["action"] == "check_data"),
+        "assignment_id": next(r["id"] for r in records if r["action"] == "assign_review"),
+        "tolerance": {"absolute": 0, "relative": 0},
+        "sample_use": "holdout",
+    }
+    candidate = run(api, url, options, "innovation", threshold=0.9)
+    independent = review(api, url, options, candidate["id"])
+    return act(
+        api,
+        url,
+        "improve",
+        start_id=start_id,
+        baseline_id=version,
+        candidate_id=candidate["id"],
+        review_id=independent["id"],
+        decision=finish,
+        reason="隔离阈值影响",
+    )
+
+
 class RsiFlowCases:
     def test_rsi_monthly_readiness(self, draft_api):
         api = draft_api
@@ -277,14 +318,7 @@ class RsiFlowCases:
         # A synthetic clock exercises the mechanism without earning live observation credit.
         from app.research_web.research_rsi import service
 
-        now = datetime.now(UTC).replace(hour=9, minute=0, second=0, microsecond=0)
-
-        def tick():
-            nonlocal now
-            now += timedelta(seconds=1)
-            return now.isoformat()
-
-        monkeypatch.setattr(service, "now", tick)
+        clock = sample_clock(monkeypatch, day=15)
         api = draft_api
         url, version, review_id = reviewed(api)
         decision = act(
@@ -353,7 +387,7 @@ class RsiFlowCases:
         for changed in ({"account": "paper2"}, {"version": "other"}):
             rejected(api, url, "start", approval_id=approval["id"], **changed)
         with monkeypatch.context() as patch:
-            patch.setattr(service, "now", lambda: (now + timedelta(days=9)).isoformat())
+            patch.setattr(service, "now", lambda: (clock.current + timedelta(days=9)).isoformat())
             rejected(api, url, "start", approval_id=approval["id"])
         started = act(api, url, "start", approval_id=approval["id"])
         assert started["result"]["state"] == "running"
@@ -387,7 +421,7 @@ class RsiFlowCases:
         assert not good["result"]["differences"]
         act(api, url, "resume", start_id=start_id, reconciliation_id=good["id"])
         if finish != "early":
-            now += timedelta(days=1, minutes=1)
+            clock.current += timedelta(days=1, minutes=1)
             act(api, url, "reconcile", start_id=start_id, statement=actual)
         end = event("end")
         assert end["state"] == "ended" and not end["observation_complete"]
@@ -395,25 +429,7 @@ class RsiFlowCases:
         assert end["sample_complete"] == (finish != "early")
         if finish != "early":
             records = ok(api.get(url))["records"]
-            options = {
-                "coverage_id": next(r["id"] for r in records if r["action"] == "check_data"),
-                "assignment_id": next(r["id"] for r in records if r["action"] == "assign_review"),
-                "tolerance": {"absolute": 0, "relative": 0},
-                "sample_use": "holdout",
-            }
-            candidate = run(api, url, options, "innovation", threshold=0.9)
-            independent = review(api, url, options, candidate["id"])
-            improved = act(
-                api,
-                url,
-                "improve",
-                start_id=start_id,
-                baseline_id=version,
-                candidate_id=candidate["id"],
-                review_id=independent["id"],
-                decision=finish,
-                reason="隔离阈值影响",
-            )
+            improved = compare_after_observation(api, url, start_id, version, finish, records)
             result = improved["result"]
             assert result["decision"] == finish and not result["activated"]
             assert result["control"]["factor"] == "threshold" and result["cost"]["fees"] == 2
@@ -575,3 +591,170 @@ class RsiRepairCases:
         )["result"]
         assert settled["state"] == "paused" and not settled["pending"]
         assert settled["ledger"]["cash"] == 8998
+
+    @pytest.mark.parametrize("scenario", ["complete", "omitted", "retry"])
+    def test_rsi_cross_month_observation(self, draft_api, monkeypatch, scenario):
+        from app.research_web.research_rsi import coverage, simulation
+        from tests.research_web.research_rsi_boundary_cases import _approved
+
+        clock = sample_clock(monkeypatch, day=31)
+        api = draft_api
+        url, version, report, _ = _approved(api, "month-end")
+        start = start_simulation(api, url, version, report)
+
+        def event(key, kind, **fields):
+            return act(
+                api, url, "event", start_id=start, event_id=key, event={"kind": kind, **fields}
+            )["result"]
+
+        def duplicate(period):
+            rejected(
+                api,
+                url,
+                "event",
+                start_id=start,
+                event_id="duplicate",
+                event={"kind": "signal", "period": period},
+            )
+
+        order = place_order(api, url, start)
+        event("fill", "fill", **order, fee=2)
+        event("settle", "settle", order_id="o1")
+        duplicate("2024-12")
+        statement = {
+            "cash": 8998,
+            "positions": {"ETF1": 100},
+            "fees": 2,
+            "settlement": 0,
+            "pending": [],
+        }
+        act(api, url, "reconcile", start_id=start, statement=statement)
+        clock.current += timedelta(days=1, minutes=1)
+        reopen(api)
+        duplicate("2024-12")
+        second_signal = scenario != "omitted"
+        if scenario == "retry":
+            read_window = coverage.simulation_window
+            gap = {
+                "completed": "已核实 59 期",
+                "blocked": "缺少 1 期 PB",
+                "impact": "无法生成月末信号",
+                "resume": "补齐同口径 PB",
+            }
+
+            def partial_window(context, approved, period):
+                window = read_window(context, approved, period)
+                field = next(f for f in window["fields"] if f["field"] == "pb")
+                field["points"][-1] = {
+                    "period": period,
+                    "status": "missing",
+                    "reason": "incomplete_period",
+                }
+                field.update(missing=1, available=59, missing_reasons={"incomplete_period": 1})
+                return dict(window, status="partial", gaps=[gap])
+
+            with monkeypatch.context() as patch:
+                patch.setattr(coverage, "simulation_window", partial_window)
+                attempt = event("no-data", "signal", period="2025-01")
+            assert attempt["status"] == "blocked" and not attempt.get("event")
+            assert attempt["signal_window"]["gaps"] == [gap]
+            failed = ok(api.get(url))["records"][-1]
+            reopen(api)
+        if second_signal:
+            next_signal = event("signal2", "signal", period="2025-01")
+            assert next_signal["signal"]["version"] == version
+            assert next_signal["signal"]["observation_month"] == "2027-06"
+            event("order2", "order", signal_id="signal2", **dict(order, order_id="o2"))
+            event("cancel2", "cancel", order_id="o2")
+            duplicate("2025-01")
+        checked = act(api, url, "reconcile", start_id=start, statement=statement)
+        assert checked["result"]["reconciled"]
+        end = event("end", "end")
+        assert end["missing_days"] == 0 and not end["missing_events"]
+        assert end["missing_periods"] == ([] if second_signal else ["2025-01"])
+        assert end["sample_complete"] is second_signal and not end["observation_complete"]
+        reopen(api)
+        records = ok(api.get(url))["records"]
+        signals = [
+            r["result"]["signal"]
+            for r in records
+            if r["result"].get("event", {}).get("kind") == "signal"
+        ]
+        assert [(s["observation_month"], s["period"]) for s in signals] == [
+            ("2027-05", "2024-12"),
+            ("2027-06", "2025-01"),
+        ][: len(signals)]
+        assert len(signals) == (2 if second_signal else 1)
+        assert records[-1]["result"] == end
+        started = next(r for r in records if r["id"] == start)
+        history = [r for r in records if r["action"] in ("event", "reconcile")]
+        context = {"mode": "sample", "records": records}
+        assert simulation.verify_history(started, history, context) is second_signal
+        improved = compare_after_observation(api, url, start, version, "adopt", records)["result"]
+        assert improved["status"] == ("complete" if second_signal else "blocked")
+        assert improved["decision"] == ("adopt" if second_signal else None)
+        control = improved["control"]
+        successful = [
+            r["id"] for r in records if r["result"].get("event", {}).get("kind") == "signal"
+        ]
+        assert [pair["signal_record_id"] for pair in control["simulation_pairs"]] == successful
+        if scenario == "retry":
+            assert failed in records and failed["id"] in improved["failures"]
+            assert control["signal_gaps"] == [
+                {"record_id": failed["id"], "period": "2025-01", "gaps": [gap]}
+            ]
+        else:
+            assert not control["signal_gaps"]
+
+    def test_rsi_missing_account_proof_interrupts_observation(self, draft_api, monkeypatch):
+        from app.research_web.research_rsi import simulation
+        from tests.research_web.research_rsi_boundary_cases import _approved
+
+        clock = sample_clock(monkeypatch, day=15)
+        api = draft_api
+        url, version, report, _ = _approved(api, "account-proof")
+        options = dict(freeze_options(version, report), required_events=["signal"])
+        frozen = act(api, url, "freeze", **options)
+        approval = act(
+            api, url, "approve", freeze_id=frozen["id"], decision="approve", expires_at=expires()
+        )
+        start = act(api, url, "start", approval_id=approval["id"])["id"]
+        act(api, url, "event", start_id=start, event_id="signal", event={"kind": "signal"})
+
+        # Exercise the account-proof contract on isolated copies only, never promote a sample.
+        records = [dict(r, mode="real") for r in ok(api.get(url))["records"]]
+        context = {"actor": "alice", "owner": "alice", "mode": "real", "records": records}
+        started = next(r for r in records if r["id"] == start)
+        history = [records[-1]]
+
+        def append(action, **fields):
+            context["now"] = clock.now(UTC).isoformat()
+            result = simulation.apply(action, {"start_id": start, **fields}, context)
+            row = {
+                "id": f"entry{len(history)}",
+                "mode": "real",
+                "action": action,
+                "created_at": context["now"],
+                "result": result,
+            }
+            records.append(row)
+            history.append(row)
+            return result
+
+        statement = {"cash": 10000, "positions": {}, "fees": 0, "settlement": 0, "pending": []}
+        blocked = append("reconcile", statement=statement)
+        assert blocked["status"] == "blocked" and blocked["state"] == "paused"
+        assert not blocked["reconciled"] and not blocked.get("signal_window")
+        context["verify_account"] = lambda action, payload, context: {
+            **payload,
+            "evidence_refs": ["fixture"],
+        }
+        assert append("reconcile", statement=statement)["reconciled"]
+        assert append("resume", reconciliation_id=history[-1]["id"])["state"] == "running"
+        clock.current += timedelta(days=1, minutes=1)
+        assert append("reconcile", statement=statement)["reconciled"]
+        end = append("event", event_id="end", event={"kind": "end"})
+        assert end["missing_days"] == 0 and not end["missing_events"] and not end["missing_periods"]
+        assert end["ended_from"] == "running" and not end["observation_complete"]
+        assert any("账户凭据缺失" in gap["blocked"] for gap in end["gaps"])
+        assert not simulation.verify_history(started, history, context)

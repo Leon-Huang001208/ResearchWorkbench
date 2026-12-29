@@ -23693,6 +23693,9 @@ Functions:
 - `_validate`
 - `_check`
 - `apply`
+- `_collect`
+- `simulation_window`
+  - Re-read a rolling decision window without moving the approved research snapshot.
 
 
 ## `app/research_web/research_rsi/data_adapter.py`
@@ -23779,6 +23782,7 @@ Functions:
 - `_affected`
 - `_correct`
 - `_compare`
+- `_signal_pair`
 - `_events`
 - `_improve`
 - `apply`
@@ -23914,6 +23918,8 @@ Functions:
   - Each run owns its own outstanding receipts, even on a reused account.
 - `_freeze`
 - `_authorize`
+- `_month`
+- `_periods`
 - `_decision`
 - `_signal`
 - `_order`

@@ -272,7 +272,9 @@ class RsiApiCases:
         with pytest.raises(StoreError):
             reserve(store, "alice", "over", **terms)
 
-    def test_rsi_monthly_binding_checks_snapshot_and_authorization(self, tmp_path):
+    def test_rsi_monthly_binding_checks_snapshot_and_authorization(
+        self, tmp_path, draft_api, monkeypatch
+    ):
         from datetime import UTC, datetime
         from types import SimpleNamespace
 
@@ -289,7 +291,7 @@ class RsiApiCases:
         from app.research_web.research_rsi.data_adapter import can_read, readiness
 
         cutoff = datetime(2024, 12, 31, 23, 59, 59, 999999, tzinfo=UTC)
-        owner = "analyst"
+        owner = "alice"
         store = SimpleNamespace(data={"owner_id": owner}, root=tmp_path)
         daily = ProductionDailyReadinessHost(SimpleNamespace(store=store)).default_host
         wrong = readiness(store, owner, "pb", "2024-12", cutoff, daily_host=daily)
@@ -341,7 +343,32 @@ class RsiApiCases:
         assert calls == [(cutoff.date(), cutoff.date(), cutoff)] * 2
         result = {"fields": [{"field": "pb", "points": [point]}]}
         assert can_read(store, owner, result)
-        check_target_binding(store, owner, binding)
+        target, window = check_target_binding(store, owner, binding)
+        # Seed only a persisted receipt. No check_data record can mask a missing event permission check.
+        with monkeypatch.context() as patch:
+            personal, _, url = upload_fixture(draft_api, patch, tmp_path)
+            receipt = {
+                "id": "synthetic-receipt",
+                "action": "event",
+                "mode": "real",
+                "generation": 0,
+                "inputs": [],
+                "result": {"event": {"kind": "signal"}, "signal_window": window, "gaps": []},
+            }
+            personal.data.setdefault("research_rsi", {}).setdefault(owner, {})[
+                url.split("/")[-2]
+            ] = {"records": [receipt], "requests": {}}
+            personal.rsi_target_binding = lambda *_: target
+            before = ok(draft_api.get(url))
+            assert (
+                before["mode"] == "real"
+                and before["records"][0]["result"]["signal_window"] == window
+            )
+            permitted = False
+            denied = draft_api.get(url)
+            assert denied.status_code == 403 and denied.json()["error"]["code"] == "data_denied"
+            assert "signal_window" not in denied.text and "synthetic-receipt" not in denied.text
+            permitted = True
         revision = True
         changed = readiness(store, owner, "pb", "2024-12", cutoff)
         assert changed["reason"] == "revision_changed" and "value" not in changed
@@ -349,38 +376,11 @@ class RsiApiCases:
         assert not can_read(store, owner, result)
 
     def test_rsi_pdf_requires_grant_and_budget(self, draft_api, monkeypatch, tmp_path):
-        from contextlib import nullcontext
-        from hashlib import sha256
-        from types import SimpleNamespace
-
-        from reportlab.pdfgen.canvas import Canvas
-
         from app.research_web.research_rsi import sources
 
         api = draft_api
-        research = api.app.state.research
-        store = Store(tmp_path / "personal")
-        catalog = SimpleNamespace(_exclusive=nullcontext, data={"runs": {}})
-        # Isolate a previously uploaded synthetic PDF from the zero-session draft fixture.
         with monkeypatch.context() as patch:
-            patch.setattr(research, "store", store)
-            patch.setattr(
-                research, "report_workflows", SimpleNamespace(catalog=catalog), raising=False
-            )
-            sid = store.create("claw", "report")["id"]
-            relative = "inputs/0123456789ab-valuation.pdf"
-            path = store.directory(sid) / relative
-            pdf = Canvas(str(path))
-            pdf.drawString(72, 730, "Synthetic valuation evidence")
-            pdf.save()
-            version = sha256(path.read_bytes()).hexdigest()
-            fid = sha256(relative.encode()).hexdigest()[:24]
-            store.session(sid)["upload_receipts"] = {
-                fid: {"session_id": sid, "principal": "alice", "path": relative, "sha256": version}
-            }
-            store.files(sid)
-            store.save()
-            url = project(api, source_id="upload:" + version, version=version)
+            store, sid, url = upload_fixture(api, patch, tmp_path)
             assert "Synthetic valuation evidence" in ok(api.get(url + "/pages/1"))["text"]
             outbound = Mock(side_effect=AssertionError("external model called"))
             patch.setattr(sources, "extract", outbound)
@@ -415,6 +415,36 @@ class RsiApiCases:
                     response.status_code == 403
                     and "Synthetic valuation evidence" not in response.text
                 ), (response.status_code, response.text[:200])
+
+
+def upload_fixture(api, patch, tmp_path):
+    from contextlib import nullcontext
+    from hashlib import sha256
+    from types import SimpleNamespace
+
+    from reportlab.pdfgen.canvas import Canvas
+
+    research = api.app.state.research
+    store = Store(tmp_path / "personal")
+    catalog = SimpleNamespace(_exclusive=nullcontext, data={"runs": {}})
+    # Isolate a previously uploaded synthetic PDF from the zero-session draft fixture.
+    patch.setattr(research, "store", store)
+    patch.setattr(research, "report_workflows", SimpleNamespace(catalog=catalog), raising=False)
+    sid = store.create("claw", "report")["id"]
+    relative = "inputs/0123456789ab-valuation.pdf"
+    path = store.directory(sid) / relative
+    pdf = Canvas(str(path))
+    pdf.drawString(72, 730, "Synthetic valuation evidence")
+    pdf.save()
+    version = sha256(path.read_bytes()).hexdigest()
+    fid = sha256(relative.encode()).hexdigest()[:24]
+    store.session(sid)["upload_receipts"] = {
+        fid: {"session_id": sid, "principal": "alice", "path": relative, "sha256": version}
+    }
+    store.files(sid)
+    store.save()
+    url = project(api, source_id="upload:" + version, version=version)
+    return store, sid, url
 
 
 def check_target_binding(store, owner, binding):
@@ -452,5 +482,14 @@ def check_target_binding(store, owner, binding):
     assert result["data_rule"]["market"] == "H00922.CSI"
     assert [f["available"] for f in result["fields"]] == [60, 60]
     assert all(p["market"] == market for f in result["fields"] for p in f["points"])
+    window = coverage.simulation_window(
+        dict(context, now="2025-02-01T00:00:00Z"), result, "2025-01"
+    )
+    assert window["status"] == "complete" and window["start_month"] == "2020-02"
+    assert window["end_month"] == "2025-01" and result["end_month"] == "2024-12"
+    for original, rolling in zip(result["fields"], window["fields"], strict=True):
+        assert original["points"][1:] == rolling["points"][:-1]
     store.rsi_target_binding = lambda *_: binding
     assert not data_adapter.can_read(store, owner, result)
+    assert not data_adapter.can_read(store, owner, window)
+    return target, window
