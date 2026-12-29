@@ -58,6 +58,8 @@ FinGPT 模型菜单按设置中的服务商名称分组，勾选当前选择，�
 
 > **2026-12-29 FinGPT T3-Code 级交互精修、中断/交接/引导闭环与多底座协同重塑**：① 输入与阅读体验全面收口：`FinGPTHistorySidebar.tsx` 移除手动专题浮窗与时间分段并在首屏呈现 3 行骨架屏；`FinGPTRichComposer.tsx` 与 `app.mjs` 隔离旧壳粘贴/拖放并支持行内引用/文件/记忆/图片配对气泡；`FinGPTCodeViewer.tsx` 与右侧文件双栏分割器支持行号 `+` 划词引用，最大化右栏消除左侧双缝；「添加研究材料」弹窗采用无框主题色点亮列表并展示报告真实中文标题；回答底栏将「全屏阅读」常驻、「重新回答」改为预填草稿；全屏阅读支持三栏锁高滚动、目录跳转、独立来源抽屉与 Top Layer 引用居中悬停卡。② 运行中单圆键 5 态（红圆 `■` 中断 / 蓝圆 `↪` 引导 / 蓝圆 `▶` 无合成气泡续跑 / 蓝圆 `↑` 发送 / 灰圆禁用）与对话流持久化记录（`⊙ 运行已中断`、`⇄ 上下文交接`、`↪ 引导 · 等待读取 → ↪ 引导` 及失败错误卡），`/steer` 端到端透传 `focus_selections`、`inline_tokens` 与图片附件。③ 「多底座协同」浮层去除毛玻璃灰雾、勾选框与原生 `<select>`，改用主题色微亮选中行、无框内联模型触发器与缩进模型抽屉，亮/暗双主题均通过 Chrome 实测。0 新增裸 `px`/色值违规。
 
+> **2026-12-29 FinGPT 前端模块化重构与 T3-Code 左侧对话刻度尺**：① `FinGPTTerminal.tsx` 拆分为 `src/fingpt/` 下 13 个高内聚子模块（`fingpt-types.ts`、`fingpt-helpers.ts`、`FinGPTAutocompleteList.tsx`、`FinGPTCollabPopover.tsx`、`FinGPTComposer.tsx`、`FinGPTFullscreenReader.tsx`、`FinGPTLegacyDesk.tsx`、`FinGPTMarkdown.tsx`、`FinGPTMemoryRecallBar.tsx`、`FinGPTMessageRow.tsx`、`FinGPTQuotePopover.tsx`、`FinGPTResearchTrail.tsx` 与 `FinGPTTurnRail.tsx`），体积减半并清理不可达旧分支；② `fingpt-terminal.css` 拆分为 `src/styles/fingpt/` 下 9 个分域样式表并移除 99 个无效选择器；③ `app/research_web/ui/app.mjs` 中的 FinGPT 宿主桥接抽离至 `fingpt-host-bridge.mjs`（`app.mjs` 降至约 `225 KB`）；④ 左侧对话刻度尺升级为 T3-Code 风格磁吸波浪刻度（`data-wave-dist="0|1|2|3"`）与上下限幅 Q&A 预览卡（`.fg-rail-card`，含提问与去 Markdown/表格的 3 行答复摘要，支持 1 轮及以上显示并适配亮/暗主题与减弱动效）。0 新增裸 `px`/色值违规。
+
 ## FinGPT 问答与研究工作台
 
 FinGPT 快速问答汇总成功、失败和未确认的调用次数。展开检索记录可查看每次耗时和失败原因，包括数据源繁忙、超时、调用达到上限和请求被拒。旧会话保留当时记录的错误码。本地检索的日线默认截止到上海时区前一日，盘中价格另查报价。

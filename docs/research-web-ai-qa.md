@@ -144,3 +144,7 @@ Research Web 的 FinGPT 使用迁入的 AlphaDesk React 问答组件及 Node 研
 ## 划词行内引用 Token 与多条批注契约（2026-12-28）
 
 - **多引用批注与行内 Token 持久化（`events.py`、`orchestrator.py`、`routes.py`）**：`FocusSelectionPayload` 新增可选批注 `note`（最长 2,000 字符），`StartTurnRequest` 新增向后兼容的 `focus_selections`（最多 12 条）；`InlineTokenPayload` 与 `VALID_INLINE_TOKEN_KINDS` 新增 `quote` 类型（保留 `text`/`note`/`heading`/`turn_id`）；`build_focus_selection_block` 自动将多条引用原文与对应用户批注编译为结构化定向核验/修订契约并写入 `turn_meta` 与 `user` 消息记录，零新增端点或外部依赖。回归位于 `tests/test_fingpt_inline_quote_annotations.py`。
+
+## 外置 Harness 编排器内部模块化拆分（2026-12-29）
+
+- **职责解耦与对外零破坏（`app/research_web/fingpt_harness/`）**：将 `orchestrator.py`（`4,095` → `1,098` 行）按运行期职责拆分为同包 6 个内部模块——`event_bus.py`（SSE 事件总线与环形缓冲分发）、`harness_resolution.py`（底座解析、能力探测与权限守卫）、`prompt_builder.py`（系统提示、提纲与来源账本提示词拼装）、`resume_handoff.py`（断点续跑与跨底座上下文交接）、`turn_dispatch.py`（轮次入队、引导与任务调度）与 `turn_streaming.py`（流式输出消费与落盘收尾）；`FinGPTHarnessOrchestrator` 对外方法签名、路由契约与账本格式 100% 保持兼容，同步更新 `docs/generated/py_file_index.md`。

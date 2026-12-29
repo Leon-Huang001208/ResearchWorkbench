@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "完成 FinGPT T3-Code 级交互与暗色主题精修、运行中断/跨底座上下文交接/运行中引导（含 /steer 富上下文透传）与多底座协同浮层重塑，移除表格复制重复按钮/提示，并将报告工作流静置草稿 editing 纳入常驻空闲判定集合 _TERMINAL_REPORTS；未改变安装入口、端口、依赖或用户配置方式。",
-  "reason": "仅精修既有 FinGPT 前端组件、外置 Harness 断点/引导链路与 /api/research/resident 空闲判定语义，不改变 README 覆盖的安装、启动、端口或依赖。"
+  "summary": "完成 FinGPT 前后端架构模块化重构与 T3-Code 左侧对话刻度尺升级：拆分 FinGPTTerminal.tsx（13 个子模块）、fingpt-terminal.css（9 个分域样式表并清理死选择器）、app.mjs FinGPT 宿主桥接（fingpt-host-bridge.mjs）与 fingpt_harness/orchestrator.py（6 个内部模块）；未改变安装入口、端口、依赖或用户配置方式。",
+  "reason": "本次为 FinGPT 既有前端组件、样式表、壳层桥接与外置 Harness 编排器的内部模块化重构及左侧对话刻度尺交互增强，不改变 README 覆盖的安装、启动、端口、路由或依赖。"
 }
