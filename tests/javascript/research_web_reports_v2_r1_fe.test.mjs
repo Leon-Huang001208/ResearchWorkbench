@@ -763,15 +763,17 @@ test('Phase R-1 runtime via shell-dist: tab rename, single-row toolbar, error de
     assert.match(cybLink.getAttribute('href') || '', /^#\/reports\/cyb50-weekly\?tab=production&view=edit&run=b{32}/);
 
     // Clicking unified Retry button triggers BOTH workspace refresh AND periods re-fetch
+    const waitForPeriods = (check) => t.waitFor(check, { interval: 5, timeout: 1000 });
     const fetchesBefore = periodsFetchCount;
     const refreshesBefore = workspaceRefreshCount;
     periodsMode = 'ok';
     const bannerRetryBtn = dangerBanners[0].querySelector('[data-refresh-report-workspace]');
     assert.ok(bannerRetryBtn);
     bannerRetryBtn.click();
-    await flush();
-    assert.ok(workspaceRefreshCount > refreshesBefore, 'Unified retry must call workspace onRefresh');
-    assert.ok(periodsFetchCount > fetchesBefore, 'Unified retry must re-fetch /editor/periods');
+    await waitForPeriods(() => {
+      assert.ok(workspaceRefreshCount > refreshesBefore, 'Unified retry must call workspace onRefresh');
+      assert.ok(periodsFetchCount > fetchesBefore, 'Unified retry must re-fetch /editor/periods');
+    });
 
     // After recovery, period '2026-W52' renders and gets cached
     wb.paint({
@@ -782,19 +784,23 @@ test('Phase R-1 runtime via shell-dist: tab rename, single-row toolbar, error de
         reportWorkspace: { allowed: true, items: sampleProjects, error: null },
       }),
     });
-    await flush();
-    assert.equal(host.querySelectorAll('.rwb-status[data-tone="danger"]').length, 0);
-    assert.match(
-      host.querySelector('[data-report-stream-row="huaan-etf-weekly"]').textContent,
-      /2026-W52/,
-    );
+    await waitForPeriods(() => {
+      assert.equal(host.querySelectorAll('.rwb-status[data-tone="danger"]').length, 0);
+      assert.match(
+        host.querySelector('[data-report-stream-row="huaan-etf-weekly"]').textContent,
+        /2026-W52/,
+      );
+    });
 
     // Scenario B: Subsequent 503 failure preserves cached '2026-W52' period info (no degradation to "-")
     periodsMode = 'fail503';
     const refreshIconBtn = host.querySelector('.rwb-rep-top-right .rwb-refresh-btn');
+    const fetchesAfterRecovery = periodsFetchCount;
     refreshIconBtn.click();
-    await flush();
-    assert.equal(host.querySelectorAll('.rwb-status[data-tone="danger"]').length, 1);
+    await waitForPeriods(() => {
+      assert.ok(periodsFetchCount > fetchesAfterRecovery, 'Refresh must re-fetch /editor/periods');
+      assert.equal(host.querySelectorAll('.rwb-status[data-tone="danger"]').length, 1);
+    });
     const huaanAfterFail = host.querySelector('[data-report-stream-row="huaan-etf-weekly"]');
     assert.match(huaanAfterFail.textContent, /2026-W52/, 'Cached period info must survive subsequent 503');
     assert.doesNotMatch(huaanAfterFail.textContent, /点击进入工作室或派发首期/);
