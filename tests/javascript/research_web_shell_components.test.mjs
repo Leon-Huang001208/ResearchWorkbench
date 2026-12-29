@@ -1821,7 +1821,7 @@ test('site Dock renders permitted destinations and one current link per level', 
     if (process.env.RWB_REQUIRE_SHELL_DIST === '1') assert.fail('build-ui required');
     return t.skip('unbuilt checkout');
   }
-  const { siteCases, connectionCases } = await import('./helpers/site-navigation.mjs');
+  const { siteCases, connectionCases, archivedDockCases } = await import('./helpers/site-navigation.mjs');
   const env = installR1DomHarness();
   t.after(env.cleanup);
   const host = env.doc.createElement('div');
@@ -1834,7 +1834,8 @@ test('site Dock renders permitted destinations and one current link per level', 
   const shell = await import(pathToFileURL(shellDistEntry).href);
   const href = el => el.getAttribute('href');
   const active = links => links.filter(el => el.getAttribute('aria-current') === 'page').map(href);
-  for (const { account, hash, parent, menu, current, rail: appRail } of [...siteCases(), ...connectionCases()]) {
+  const cases = [...siteCases(), ...connectionCases(), ...archivedDockCases()];
+  for (const { account, hash, parent, menu, current, rail: appRail } of cases) {
     const context = `${account?.id || 'guest'} ${hash}`;
     location.hash = hash;
     const rail = appRail ?? primaryRailModel({ route: parseRoute(hash), account });
@@ -1857,7 +1858,7 @@ test('site Dock renders permitted destinations and one current link per level', 
       await flushReact();
       const items = env.doc.querySelectorAll('.rwb-dock-flyout-item');
       assert.deepEqual(items.map(href).sort(), [...menu].sort(), context);
-      assert.deepEqual(active(items), [current], context);
+      assert.deepEqual(active(items), current ? [current] : [], context);
     } finally {
       handle.dispose();
     }
