@@ -65,6 +65,14 @@ test('resolveIntelView and intelNavTabs map all Domain 1 routes cleanly', () => 
   assert.equal(intelNavTabs('aihot', parseRoute('#/aihot/daily')).length, 0);
 });
 
+for (const href of ['#/assets', '#/assets/search']) {
+  test(`legacy dossier model highlights only its originating asset tab ${href}`, () => {
+    const model = intelWorkspaceModel({ route: parseRoute(`${href}?view=dossiers`) });
+    assert.equal(model.view, 'dossiers');
+    assert.deepEqual(model.navTabs.filter((tab) => tab.active).map((tab) => tab.href), [href]);
+  });
+}
+
 test('intelWorkspaceModel projects all intel feed sub-tabs and detail drawers', () => {
   const overviewModel = intelWorkspaceModel({
     route: { page: 'intel', intelTab: 'overview' },

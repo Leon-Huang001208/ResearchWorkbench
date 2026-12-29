@@ -183,12 +183,28 @@ test('delivery requires permission and opens the precise production run', async 
   assert.equal(parseRoute(destinations[0]).reportRunId, source.id);
 });
 
+test('report menu keeps one default and limits workflow entries to the primary admin', () => {
+  for (const view of ['desk', 'team', 'templates', 'library', 'local']) {
+    const hash = `#/reports?view=${view}`;
+    const items = secondaryEntries(parseRoute(hash));
+    assert.deepEqual(items.filter(item => item.active).map(item => item.id), [view === 'desk' ? 'reports' : view], hash);
+  }
+  const restricted = secondaryEntries(parseRoute('#/reports'), { account: { role: 'user' } });
+  assert.deepEqual(restricted.map(item => [item.label, item.active]), [
+    ['团队报告', false], ['本机报告', true], ['团队模板', false],
+  ]);
+});
+
 test('FinGPT and reports keep their defaults with distinct project and local destinations', () => {
-  for (const [destinations, detail] of [
-    [[['ask', '新建研究', '#/fingpt?view=ask'], ['projects', '研究项目', '#/fingpt?view=projects']], '#/fingpt?project=default&view=projects'],
-    [[['reports', '报告', '#/reports'], ['local', '本机报告', '#/reports?view=local']], '#/reports?source_id=dividend-sample&version=A&view=local'],
+  for (const [destinations, detailId, detail] of [
+    [[['ask', '新建研究', '#/fingpt?view=ask'], ['projects', '研究项目', '#/fingpt?view=projects']], 'projects', '#/fingpt?project=default&view=projects'],
+    [[
+      ['reports', '我的报告', '#/reports'], ['team', '团队报告', '#/reports?view=team'],
+      ['local', '本机报告', '#/reports?view=local'], ['templates', '模板与规则', '#/reports?view=templates'],
+      ['library', '观点复盘', '#/reports?view=library'],
+    ], 'local', '#/reports?source_id=dividend-sample&version=A&view=local'],
   ]) {
-    for (const [id, , href] of [...destinations, [destinations[1][0], '', detail]]) {
+    for (const [id, , href] of [...destinations, [detailId, '', detail]]) {
       const items = secondaryEntries(parseRoute(href));
       assert.deepEqual(items.map(item => [item.id, item.label, item.href]), destinations, href);
       assert.deepEqual(items.filter(item => item.active).map(item => item.id), [id], href);

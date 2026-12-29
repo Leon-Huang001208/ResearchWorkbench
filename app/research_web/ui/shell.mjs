@@ -8,7 +8,8 @@ import { renderWorkflowPlan } from './capabilities.mjs';
 import { renderAccountTrigger } from './server/account-menu.mjs';
 import { canUseReportWorkflows } from './weekly-production.mjs';
 
-import { PRIMARY_NAVIGATION as navItems, moduleKey } from './module-navigation.mjs';
+import { PRIMARY_NAVIGATION as navItems, moduleKey, secondaryEntries } from './module-navigation.mjs';
+import { intelPrimaryTabs, simulationTabs } from './navigation-catalog.mjs';
 
 export function renderBrandMark() {
   return '<span class="brand-mark" aria-hidden="true"><img src="/static/assets/brand/brand-mark.png" alt="" width="108" height="120"></span>';
@@ -87,15 +88,36 @@ export function renderGlobalResults(query, sessions, skills, { native = null } =
 const catalogLabels = { runtime: '运行时', models: '模型目录', workspaces: '工作空间', sessions: '会话历史', deletedSessions: '已删除会话', capabilities: '能力目录', tools: '工具目录', reportWorkflows: '报告 Workflow', automations: '运行计划', automationRuns: 'Automation 运行', deliveryChannels: '交付渠道', dataCatalog: '数据目录', connections: '连接中心', localIntegrations: '本机集成诊断', connectionConfiguration: '来源配置', migration: '旧配置迁移' };
 export const catalogLabel = name => catalogLabels[name] || name;
 
-export function primaryRailModel({ route = null, page, section = '', capabilityView = '', account = null } = {}) {
-  if (route) ({page, section = '', capabilityView = ''} = route);
-  const primaryPage = moduleKey({ page, section, capabilityView });
-  const reportsAllowed = account ? canUseReportWorkflows(account.id, account) : true;
-  const links = navItems
-    .filter(item => item.page !== 'reports' || reportsAllowed)
-    .map(item => ({ href: item.href, title: item.name || item.title, glyph: icon(item.glyph), glyphName: item.glyph, active: primaryPage === item.page }));
+export function primaryRailModel(options = {}) {
+  const { account = null } = options;
+  const route = options.route || options;
+  const primaryPage = route.page === 'history' ? 'settings' : moduleKey(route);
+  const reportsAllowed = canUseReportWorkflows(globalThis.__RWB_USER_ID__, account);
+  const links = navItems.map(item => ({
+    href: item.page === 'reports' && !reportsAllowed ? '#/reports?view=local' : item.href,
+    title: item.name || item.title,
+    glyph: icon(item.glyph),
+    glyphName: item.glyph,
+    active: primaryPage === item.page,
+  }));
+  const moduleItems = {};
+  for (const key of ['fingpt', 'market', 'assets', 'intel', 'frameworks', 'simulation', 'reports', 'skills', 'settings']) {
+    if (key === 'settings' && route.page === 'history') {
+      const current = route.historyView === 'deleted' ? 'legacy' : 'history';
+      moduleItems.settings = secondaryEntries({ page: key }, { account })
+        .map(item => ({ ...item, active: item.id === current }));
+    } else {
+      const entries = secondaryEntries(key === primaryPage ? route : { page: key }, { account, settingsSection: options.settingsSection });
+      // A direct legacy link may add a contextual tab to the page, but not to the global Dock.
+      const tabs = key === 'intel' ? intelPrimaryTabs : key === 'simulation' ? simulationTabs : null;
+      moduleItems[key] = tabs ? entries.filter(item => tabs.some(([id]) => id === item.id)) : entries;
+    }
+  }
   return {
     links,
+    moduleItems,
+    reportWorkflowsAllowed: reportsAllowed,
+    activeView: route.reportView || route.clawView,
     page: primaryPage,
     account: account ? { username: account.username || '', role: account.role || '', primary: Boolean(account.primary), mcp_readonly_enabled: account.mcp_readonly_enabled === true } : null,
     accountTrigger: account ? renderAccountTrigger(account) : '',

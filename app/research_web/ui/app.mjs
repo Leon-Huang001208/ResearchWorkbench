@@ -1751,6 +1751,7 @@ function render() {
       sidebarCollapsed ? 'sidebar-collapsed' : 'has-secondary', sidebarOpen && 'navigation-open',
       hasContext && 'context-open'].filter(Boolean).join(' ');
     const rail = {
+      settingsSection: state.route.page === 'settings' ? currentSettingsSection() : '',
       route: nativeFinGPT() && state.route.page === 'fingpt' ? { ...state.route, page: 'qa' } : state.route,
       account: globalThis.__RWB_ACCOUNT__, runtime: catalog.runtime, qaEnabled: qaActive(),
     };
@@ -1850,7 +1851,7 @@ function render() {
       workbench.paint({
         className,
         topbar: buildTopbarModel(),
-        rail: { ...primaryRailModel(rail), reportWorkflowsAllowed, activeView: state.route.reportView || state.route.clawView },
+        rail: primaryRailModel(rail),
         sidebar: buildSidebarModel(),
         page,
         context: hasContext || contextOpen || desk ? contextPanelModel(contextPanelOptions()) : null,

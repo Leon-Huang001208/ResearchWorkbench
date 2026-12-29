@@ -168,6 +168,7 @@ export function parseRoute(hash = '') {
     }
   }
   if (page === 'assets') route.section = !extraSegments.length && ['indexes', 'funds', 'bonds'].includes(sectionSegment) ? sectionSegment : 'assets';
+  if (page === 'assets' && sectionSegment?.toLowerCase() === 'search') route.landingMode = 'search';
   if (route.section === 'indexes' && page === 'assets') route.asset = cleanAsset(params.get('asset'));
   if (['assets', 'workbench'].includes(page) && route.section === 'assets') {
     route.asset = cleanAsset(params.get('asset'));
@@ -176,7 +177,10 @@ export function parseRoute(hash = '') {
     if (route.assetView === 'dossiers') route.dossierId = /^[a-f0-9]{32}$/.test(params.get('dossier') || '') ? params.get('dossier') : null;
   }
   if (page === 'simulation') {
-    if (!extraSegments.length && ['macro', 'cockpit', 'journal', 'etf', 'methods', 'etf-legacy', 'events', 'scores', 'strategies'].includes(sectionSegment)) {
+    const activeView = ['macro', 'cockpit', 'journal', 'etf', 'methods'].includes(sectionSegment);
+    const legacyView = ['etf-legacy', 'events', 'scores', 'strategies'].includes(sectionSegment);
+    const trailingSlash = extraSegments.length === 1 && extraSegments[0] === '';
+    if ((activeView && (!extraSegments.length || trailingSlash)) || (legacyView && !extraSegments.length)) {
       route.simulationView = sectionSegment;
     } else if (!sectionSegment && !extraSegments.length) {
       route.simulationView = 'macro';
