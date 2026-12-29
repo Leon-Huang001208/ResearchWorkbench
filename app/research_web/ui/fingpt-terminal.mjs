@@ -397,6 +397,44 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
       return updated;
     },
   } : undefined;
+  const runLiveStreamAction = async (invoke, payload = {}) => {
+    const targetId = session();
+    const userOnEvent = payload?.onEvent;
+    const userOnDone = payload?.onDone;
+    const prevStatus = s.detail?.id === targetId ? s.detail.status : null;
+    const prevCanCancel = s.detail?.id === targetId ? s.detail.can_cancel : false;
+    const prevError = s.detail?.id === targetId ? s.detail.error : '';
+    if (s.detail && s.detail.id === targetId) {
+      s.detail = { ...s.detail, status: 'running', can_cancel: true, error: '' };
+      render();
+    }
+    try {
+      return await invoke(targetId, {
+        ...payload,
+        onEvent: (eventType, eventPayload, seq) => {
+          if (s.detail && s.detail.id === targetId && eventPayload && typeof eventPayload === 'object') {
+            s.detail = applyHarnessEvent(s.detail, eventType, eventPayload);
+            if (!['done', 'turn_end', 'cancelled', 'error'].includes(eventType)) {
+              s.detail.status = 'running';
+              s.detail.can_cancel = true;
+            }
+            render();
+          }
+          userOnEvent?.(eventType, eventPayload, seq);
+        },
+        onDone: (finalEvt) => {
+          void loadCatalog(['harnessSessions']);
+          userOnDone?.(finalEvt);
+        },
+      });
+    } catch (err) {
+      if (s.detail && s.detail.id === targetId && prevStatus !== null) {
+        s.detail = { ...s.detail, status: prevStatus, can_cancel: prevCanCancel, error: prevError };
+        render();
+      }
+      throw err;
+    }
+  };
   const m3 = m3Api ? {
     exportSession: (payload) => m3Api.exportSession(session(), payload),
     listLinkageTargets: () => m3Api.listLinkageTargets(),
@@ -404,83 +442,11 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     sendToDelivery: (payload) => m3Api.sendToDelivery(session(), payload),
     handoffToReportProject: (payload) => m3Api.handoffToReportProject(session(), payload),
     getAutomationPrefill: (payload) => m3Api.getAutomationPrefill(session(), payload),
-    steerTurn: (payload) => m3Api.steerTurn(session(), payload),
-    resumeTurn: (payload) => m3Api.resumeTurn(session(), payload),
+    steerTurn: (payload) => runLiveStreamAction((tid, opts) => m3Api.steerTurn(tid, opts), payload),
+    resumeTurn: (payload) => runLiveStreamAction((tid, opts) => m3Api.resumeTurn(tid, opts), payload),
     resumeStream: (opts) => m3Api.resumeStream(session(), opts),
-    startCrossReviewStream: async (payload = {}) => {
-      const targetId = session();
-      const userOnEvent = payload?.onEvent;
-      const userOnDone = payload?.onDone;
-      const prevStatus = s.detail?.id === targetId ? s.detail.status : null;
-      const prevCanCancel = s.detail?.id === targetId ? s.detail.can_cancel : false;
-      if (s.detail && s.detail.id === targetId) {
-        s.detail = { ...s.detail, status: 'running', can_cancel: true };
-        render();
-      }
-      try {
-        return await m3Api.startCrossReviewStream(targetId, {
-          ...payload,
-          onEvent: (eventType, eventPayload, seq) => {
-            if (s.detail && s.detail.id === targetId && eventPayload && typeof eventPayload === 'object') {
-              s.detail = applyHarnessEvent(s.detail, eventType, eventPayload);
-              if (!['done', 'turn_end', 'cancelled', 'error'].includes(eventType)) {
-                s.detail.status = 'running';
-                s.detail.can_cancel = true;
-              }
-              render();
-            }
-            userOnEvent?.(eventType, eventPayload, seq);
-          },
-          onDone: (finalEvt) => {
-            void loadCatalog(['harnessSessions']);
-            userOnDone?.(finalEvt);
-          },
-        });
-      } catch (err) {
-        if (s.detail && s.detail.id === targetId && prevStatus !== null) {
-          s.detail = { ...s.detail, status: prevStatus, can_cancel: prevCanCancel };
-          render();
-        }
-        throw err;
-      }
-    },
-    rerunBranch: async (branchId, payload = {}) => {
-      const targetId = session();
-      const userOnEvent = payload?.onEvent;
-      const userOnDone = payload?.onDone;
-      const prevStatus = s.detail?.id === targetId ? s.detail.status : null;
-      const prevCanCancel = s.detail?.id === targetId ? s.detail.can_cancel : false;
-      if (s.detail && s.detail.id === targetId) {
-        s.detail = { ...s.detail, status: 'running', can_cancel: true };
-        render();
-      }
-      try {
-        return await m3Api.rerunBranch(targetId, branchId, {
-          ...payload,
-          onEvent: (eventType, eventPayload, seq) => {
-            if (s.detail && s.detail.id === targetId && eventPayload && typeof eventPayload === 'object') {
-              s.detail = applyHarnessEvent(s.detail, eventType, eventPayload);
-              if (!['done', 'turn_end', 'cancelled', 'error'].includes(eventType)) {
-                s.detail.status = 'running';
-                s.detail.can_cancel = true;
-              }
-              render();
-            }
-            userOnEvent?.(eventType, eventPayload, seq);
-          },
-          onDone: (finalEvt) => {
-            void loadCatalog(['harnessSessions']);
-            userOnDone?.(finalEvt);
-          },
-        });
-      } catch (err) {
-        if (s.detail && s.detail.id === targetId && prevStatus !== null) {
-          s.detail = { ...s.detail, status: prevStatus, can_cancel: prevCanCancel };
-          render();
-        }
-        throw err;
-      }
-    },
+    startCrossReviewStream: (payload) => runLiveStreamAction((tid, opts) => m3Api.startCrossReviewStream(tid, opts), payload),
+    rerunBranch: (branchId, payload) => runLiveStreamAction((tid, opts) => m3Api.rerunBranch(tid, branchId, opts), payload),
     startTurnStream: (payload) => m3Api.startTurnStream(session(), payload),
   } : undefined;
   return {
@@ -517,6 +483,12 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     running: isRunning(d.status) || Boolean(d.can_cancel) || Boolean(isExternalSession && d.active_turn_id),
     status: d.status, canStop: Boolean(d.can_cancel || isRunning(d.status) || (isExternalSession && d.active_turn_id)),
     history: mergedHistory,
+    historyLoading: Boolean(
+      catalog.pending?.has?.('sessions')
+      || catalog.pending?.has?.('harnessSessions')
+      || catalog.pending?.has?.('harnesses')
+      || catalog.harnesses?.loaded === false,
+    ),
     refreshHistory:()=>loadCatalog(harnessesAuthorized(catalog) ? ['sessions', 'harnessSessions'] : ['sessions']),
     loading: Boolean(s.loading || (s.route.sessionId && s.detail?.id !== s.route.sessionId && !s.error)),
     sources, steps:actions, errorReading: Boolean(s.route.sessionId && !s.loading && !s.detail),

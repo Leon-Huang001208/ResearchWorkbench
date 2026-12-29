@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "移除 Markdown 表格可见「复制表格」按钮上的重复 data-tooltip，并将报告工作流静置草稿状态 editing 纳入常驻空闲判定集合 _TERMINAL_REPORTS，避免未发布草稿永久阻断常驻部署；未改变安装入口、端口、依赖或用户配置方式。",
-  "reason": "仅修正既有 Markdown 表格复制按钮的冗余提示属性与 /api/research/resident 的报告草稿空闲语义，不改变 README 覆盖的安装、启动、端口或依赖。"
+  "summary": "完成 FinGPT T3-Code 级交互与暗色主题精修、运行中断/跨底座上下文交接/运行中引导（含 /steer 富上下文透传）与多底座协同浮层重塑，移除表格复制重复按钮/提示，并将报告工作流静置草稿 editing 纳入常驻空闲判定集合 _TERMINAL_REPORTS；未改变安装入口、端口、依赖或用户配置方式。",
+  "reason": "仅精修既有 FinGPT 前端组件、外置 Harness 断点/引导链路与 /api/research/resident 空闲判定语义，不改变 README 覆盖的安装、启动、端口或依赖。"
 }

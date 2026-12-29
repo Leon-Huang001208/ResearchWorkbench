@@ -1034,7 +1034,14 @@ class FinGPTHarnessOrchestrator:
                 ledger = self.ledgers.load(sid, self.store.directory(sid))
             except HarnessRuntimeError:
                 ledger = None
-            items.append(project_session_summary(row, ledger))
+            active = self._active_turns.get(sid)
+            is_live_running = bool(active and not active.task.done())
+            summary = project_session_summary(row, ledger)
+            if is_live_running:
+                summary["status"] = "running"
+            elif summary.get("status") == "running":
+                summary["status"] = "interrupted"
+            items.append(summary)
         items.sort(key=lambda item: item["updated_at"], reverse=True)
         return items
 
@@ -1787,6 +1794,12 @@ class FinGPTHarnessOrchestrator:
         self._assert_external_session_row(sid)
         session_root = self.store.directory(sid)
         ledger = self.ledgers.load(sid, session_root)
+        for prior_turn in ledger.get("turns", []):
+            if isinstance(prior_turn, dict) and prior_turn.get("status") == "running":
+                prior_turn["status"] = "cancelled"
+        for prior_msg in ledger.get("messages", []):
+            if isinstance(prior_msg, dict) and prior_msg.get("streaming"):
+                prior_msg["streaming"] = False
 
         inner_tool, inner_args = unwrap_tool_call(tool_name, arguments)
         skill_id, skill_name = extract_skill_identity(inner_tool, inner_args, result)
@@ -1887,6 +1900,8 @@ class FinGPTHarnessOrchestrator:
         request: Any = None,
         force_handoff: bool = False,
         steering_prefix: str | None = None,
+        silent_user_message: bool = False,
+        is_steer: bool = False,
     ) -> dict[str, Any]:
         """Start one streaming external-harness turn (202 accepted)."""
         self._check_access()
@@ -2114,6 +2129,28 @@ class FinGPTHarnessOrchestrator:
             resume_session_id = None
             resumed_native = False
             handoff_applied = True
+            effective_steering = (
+                steering_prefix.strip() if steering_prefix and steering_prefix.strip() else ""
+            )
+            if not effective_steering:
+                prior_turns = [t for t in (ledger.get("turns") or []) if isinstance(t, dict)]
+                if prior_turns and str(prior_turns[-1].get("status") or "") in {
+                    "cancelled",
+                    "failed",
+                }:
+                    todo_progress = parse_workspace_todo(ws, all_files=workspace_files)
+                    switched_name = (
+                        normalize_harness_display_name(spec.get("name") or spec["id"])
+                        if last_harness_id and last_harness_id != spec["id"]
+                        else None
+                    )
+                    effective_steering = build_checkpoint_resume_prefix(
+                        ledger,
+                        workspace_files,
+                        todo_progress=todo_progress,
+                        instruction=clean_prompt,
+                        switched_harness_name=switched_name,
+                    )
             handoff_prompt = build_handoff_prompt(
                 ledger,
                 workspace_files,
@@ -2123,8 +2160,8 @@ class FinGPTHarnessOrchestrator:
                 included_inputs=included_inputs,
             )
             composed_prompt = (
-                f"{steering_prefix.strip()}\n\n{handoff_prompt}"
-                if steering_prefix and steering_prefix.strip()
+                f"{effective_steering}\n\n{handoff_prompt}"
+                if effective_steering
                 else handoff_prompt
             )
         else:
@@ -2230,6 +2267,8 @@ class FinGPTHarnessOrchestrator:
                 user_msg_entry["focus_selections"] = copy.deepcopy(norm_focus_list)
             if norm_inline_tokens:
                 user_msg_entry["inline_tokens"] = copy.deepcopy(norm_inline_tokens)
+            if is_steer:
+                user_msg_entry["is_steer"] = True
             ledger["messages"].append(user_msg_entry)
             ledger["messages"].append(
                 {
@@ -2344,6 +2383,8 @@ class FinGPTHarnessOrchestrator:
             }
             if norm_inline_tokens:
                 user_msg_entry["inline_tokens"] = copy.deepcopy(norm_inline_tokens)
+            if is_steer:
+                user_msg_entry["is_steer"] = True
             ledger["messages"].append(user_msg_entry)
             ledger["messages"].append(
                 {
@@ -2495,20 +2536,23 @@ class FinGPTHarnessOrchestrator:
                 skill_id=sk_meta["id"],
                 skill_name=sk_meta["name"],
             )
-        user_msg_entry: dict[str, Any] = {
-            "id": f"user-{turn_id}",
-            "turn_id": turn_id,
-            "role": "user",
-            "text": clean_prompt,
-            "created_at": now,
-        }
-        if norm_focus is not None:
-            user_msg_entry["focus_selection"] = copy.deepcopy(norm_focus)
-        if norm_focus_list:
-            user_msg_entry["focus_selections"] = copy.deepcopy(norm_focus_list)
-        if norm_inline_tokens:
-            user_msg_entry["inline_tokens"] = copy.deepcopy(norm_inline_tokens)
-        ledger["messages"].append(user_msg_entry)
+        if not silent_user_message:
+            user_msg_entry: dict[str, Any] = {
+                "id": f"user-{turn_id}",
+                "turn_id": turn_id,
+                "role": "user",
+                "text": clean_prompt,
+                "created_at": now,
+            }
+            if norm_focus is not None:
+                user_msg_entry["focus_selection"] = copy.deepcopy(norm_focus)
+            if norm_focus_list:
+                user_msg_entry["focus_selections"] = copy.deepcopy(norm_focus_list)
+            if norm_inline_tokens:
+                user_msg_entry["inline_tokens"] = copy.deepcopy(norm_inline_tokens)
+            if is_steer:
+                user_msg_entry["is_steer"] = True
+            ledger["messages"].append(user_msg_entry)
         ledger["messages"].append(
             {
                 "id": f"assistant-{turn_id}",
@@ -3085,6 +3129,10 @@ class FinGPTHarnessOrchestrator:
             turn_meta["status"] = final_status
             turn_meta["duration_ms"] = duration_ms
             turn_meta["token_usage"] = copy.deepcopy(token_usage)
+            if error_message:
+                turn_meta["error"] = error_message
+            elif final_status == "completed":
+                turn_meta.pop("error", None)
 
             if sub_session is not None:
                 cm_dyn = turn_meta.get("collaboration_meta")
@@ -3470,6 +3518,12 @@ class FinGPTHarnessOrchestrator:
 
         session_root = self.store.directory(sid)
         ledger = self.ledgers.load(sid, session_root)
+        for prior_turn in ledger.get("turns", []):
+            if isinstance(prior_turn, dict) and prior_turn.get("status") == "running":
+                prior_turn["status"] = "cancelled"
+        for prior_msg in ledger.get("messages", []):
+            if isinstance(prior_msg, dict) and prior_msg.get("streaming"):
+                prior_msg["streaming"] = False
         target_turn, target_branch, _ = resolve_branch_rerun_target(
             ledger,
             branch_id=branch_id,
@@ -3642,6 +3696,8 @@ class FinGPTHarnessOrchestrator:
         selected_input_files: list[str] | None = None,
         selected_skills: list[str] | None = None,
         focus_selection: dict[str, Any] | None = None,
+        focus_selections: list[dict[str, Any]] | None = None,
+        inline_tokens: list[dict[str, Any]] | None = None,
     ) -> tuple[str, int]:
         """Interrupt active turn (preserving partial progress/files), record steered step, and start continuation turn."""
         self._check_access()
@@ -3669,6 +3725,12 @@ class FinGPTHarnessOrchestrator:
 
         session_root = self.store.directory(sid)
         ledger = self.ledgers.load(sid, session_root)
+        for prior_turn in ledger.get("turns", []):
+            if isinstance(prior_turn, dict) and prior_turn.get("status") == "running":
+                prior_turn["status"] = "cancelled"
+        for prior_msg in ledger.get("messages", []):
+            if isinstance(prior_msg, dict) and prior_msg.get("streaming"):
+                prior_msg["streaming"] = False
 
         # Capture replay watermark before emitting the steered step and starting the new turn.
         start_after_seq = self._last_event_seq(sid)
@@ -3738,8 +3800,11 @@ class FinGPTHarnessOrchestrator:
             as_of=validated_as_of,
             selected_skills=selected_skills,
             focus_selection=focus_selection,
+            focus_selections=focus_selections,
+            inline_tokens=inline_tokens,
             force_handoff=True,
             steering_prefix="\n".join(steer_lines),
+            is_steer=True,
         )
         new_turn_id = str(started["turn_id"])
         log.info(
@@ -3776,7 +3841,13 @@ class FinGPTHarnessOrchestrator:
         todo_progress = parse_workspace_todo(ws, all_files=all_files)
 
         target_hid = harness_id or row.get("harness_id") or ""
-        switched = bool(harness_id and harness_id != row.get("harness_id"))
+        last_exec_hid = str(ledger.get("last_executed_harness_id") or "").strip()
+        if not last_exec_hid:
+            for prior_t in reversed(ledger.get("turns", [])):
+                if isinstance(prior_t, dict) and prior_t.get("harness_id"):
+                    last_exec_hid = str(prior_t.get("harness_id") or "").strip()
+                    break
+        switched = bool(target_hid and last_exec_hid and target_hid != last_exec_hid)
         target_spec = self._resolve_harness_spec(
             target_hid,
             model=model if model is not None else (None if switched else row.get("model")),
@@ -3794,7 +3865,7 @@ class FinGPTHarnessOrchestrator:
         for msg in reversed(ledger.get("messages", [])):
             if isinstance(msg, dict) and msg.get("role") == "user":
                 text = str(msg.get("text") or "").strip()
-                if text:
+                if text and not text.startswith("请从中断检查点继续完成上述研究任务："):
                     last_user_prompt = text
                     break
         resume_prompt = clean_instruction or (
@@ -3838,6 +3909,7 @@ class FinGPTHarnessOrchestrator:
             selected_skills=selected_skills,
             force_handoff=True,
             steering_prefix=checkpoint_prefix,
+            silent_user_message=not bool(clean_instruction),
         )
         new_turn_id = str(started["turn_id"])
         log.info(

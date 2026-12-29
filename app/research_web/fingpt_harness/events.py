@@ -185,6 +185,8 @@ _INLINE_TOKEN_LIMITS: dict[str, int] = {
     "note": 2000,
     "heading": 240,
     "turn_id": 120,
+    "prefix": 160,
+    "suffix": 160,
     "symbol": 64,
     "market": 32,
     "asset_type": 32,
@@ -212,9 +214,10 @@ def normalize_inline_tokens(raw: Any) -> list[dict[str, Any]]:
             val = entry.get(field_name)
             if not isinstance(val, str):
                 continue
-            if field_name == "text":
-                # Preserve whitespace inside text segments between atomic tokens
-                item["text"] = val[:max_len]
+            if field_name in {"text", "prefix", "suffix"}:
+                # Preserve whitespace inside text segments and surrounding quote context
+                if val:
+                    item[field_name] = val[:max_len]
             elif val.strip():
                 item[field_name] = val.strip()[:max_len]
         out.append(item)
@@ -2095,6 +2098,18 @@ def project_session_detail(
         if not t_timeline:
             t_timeline = _synthesize_legacy_timeline_for_turn(tid, raw_steps)
         t_copy["timeline"] = t_timeline
+        if (
+            str(t_copy.get("status") or "") == "failed"
+            and not str(t_copy.get("error") or "").strip()
+        ):
+            for st in reversed(raw_steps):
+                if (
+                    st.get("turn_id") == tid
+                    and st.get("status") == "failed"
+                    and str(st.get("summary") or "").strip()
+                ):
+                    t_copy["error"] = str(st.get("summary") or "").strip()
+                    break
         projected_turns.append(t_copy)
         turns_by_id[tid] = t_copy
 
@@ -2228,6 +2243,24 @@ def project_session_detail(
         else mode in {"deep", "agent"}
     )
 
+    session_error: str | None = None
+    if status == "failed" and active_turn_id is None:
+        latest_turn = projected_turns[-1] if projected_turns else None
+        if isinstance(latest_turn, dict):
+            turn_err = str(latest_turn.get("error") or "").strip()
+            if turn_err:
+                session_error = turn_err
+            else:
+                latest_tid = str(latest_turn.get("turn_id") or "")
+                for st in reversed(raw_steps):
+                    if (
+                        st.get("turn_id") == latest_tid
+                        and st.get("status") == "failed"
+                        and str(st.get("summary") or "").strip()
+                    ):
+                        session_error = str(st.get("summary") or "").strip()
+                        break
+
     return {
         "id": row["id"],
         "title": row.get("title") or "新研究会话",
@@ -2241,6 +2274,7 @@ def project_session_detail(
         "mode": mode,
         "deep_research": deep_research,
         "status": status,
+        "error": session_error,
         "active_turn_id": active_turn_id,
         "last_event_seq": max(0, int(last_event_seq)),
         "can_cancel": bool(active_turn_id),

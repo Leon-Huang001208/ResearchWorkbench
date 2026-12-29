@@ -545,6 +545,7 @@ export function fingptWorkspaceModel({
   onPromptChange = undefined,
   onRemoveAttachment = undefined,
   onConfirmSpecialist = undefined,
+  onApprovalAction = undefined,
 } = {}) {
   const sessionId = safeText(detail?.id || route?.sessionId || state.route?.sessionId || state.activeSessionId || '');
   const sessionTitle = safeText(detail?.title || state.activeSessionTitle || '');
@@ -845,6 +846,7 @@ export function fingptWorkspaceModel({
     onPromptChange,
     onRemoveAttachment,
     onConfirmSpecialist,
+    onApprovalAction,
   };
 }
 

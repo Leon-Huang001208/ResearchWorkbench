@@ -1392,15 +1392,16 @@ export function applyHarnessEvent(detail, eventType, payload) {
           turn_meta: { ...(next.messages[mIdx].turn_meta || {}), ...mergedTurnMeta },
           streaming: isTerminal ? false : next.messages[mIdx].streaming,
         };
-      } else if (!isTerminal && mergedTurnMeta.turn_kind === 'cross_review') {
+      } else if (!isTerminal) {
         next.messages.push({
           id: `assistant-${turnId}`,
           turn_id: turnId,
           role: 'assistant',
           text: '',
           streaming: true,
-          turn_kind: 'cross_review',
+          ...(mergedTurnMeta.turn_kind ? { turn_kind: mergedTurnMeta.turn_kind } : {}),
           ...(mergedTurnMeta.cross_review_meta ? { cross_review_meta: mergedTurnMeta.cross_review_meta } : {}),
+          ...(mergedTurnMeta.collaboration_meta ? { collaboration_meta: mergedTurnMeta.collaboration_meta } : {}),
           turn_meta: mergedTurnMeta,
         });
       }
@@ -1409,6 +1410,12 @@ export function applyHarnessEvent(detail, eventType, payload) {
       next.status = safeText(payload.status || meta.status || (eventType === 'cancelled' ? 'cancelled' : 'completed'));
       next.active_turn_id = null;
       next.can_cancel = false;
+      const terminalError = safeText(payload.error || meta.error || '');
+      if (next.status === 'failed' && terminalError) {
+        next.error = terminalError;
+      } else if (next.status === 'completed' || next.status === 'cancelled') {
+        next.error = '';
+      }
     }
     return next;
   }
@@ -1847,6 +1854,7 @@ function projectTurnMeta(raw, fallbackDetail) {
       : {}),
     ...(raw.plan_first || raw.planFirst ? { planFirst: true } : {}),
     status: safeText(raw.status || ''),
+    ...(safeText(raw.error || '').trim() ? { error: safeText(raw.error).trim() } : {}),
     resumedNative: Boolean(raw.resumed_native ?? raw.resumedNative),
     handoffApplied: Boolean(raw.handoff_applied ?? raw.handoffApplied),
     durationMs: typeof durationRaw === 'number' && Number.isFinite(durationRaw) ? durationRaw : null,
@@ -2008,6 +2016,7 @@ const VALID_INLINE_TOKEN_KINDS = new Set([
   'report',
   'asof',
   'plan',
+  'quote',
 ]);
 
 function projectInlineTokens(rawTokens) {
@@ -2018,11 +2027,21 @@ function projectInlineTokens(rawTokens) {
     const kind = safeText(tok.kind).trim().toLowerCase();
     if (!VALID_INLINE_TOKEN_KINDS.has(kind)) continue;
     const clean = { kind };
-    if (tok.text !== undefined) clean.text = safeText(tok.text);
+    if (tok.text !== undefined) clean.text = typeof tok.text === 'string' ? tok.text : safeText(tok.text);
     if (tok.id !== undefined) clean.id = safeText(tok.id);
     if (tok.label !== undefined) clean.label = safeText(tok.label);
+    if (tok.note !== undefined) clean.note = safeText(tok.note);
+    if (tok.heading !== undefined) clean.heading = safeText(tok.heading);
+    if (tok.turn_id !== undefined || tok.turnId !== undefined) {
+      clean.turn_id = safeText(tok.turn_id ?? tok.turnId);
+    }
+    if (tok.prefix !== undefined && typeof tok.prefix === 'string') clean.prefix = tok.prefix;
+    if (tok.suffix !== undefined && typeof tok.suffix === 'string') clean.suffix = tok.suffix;
     if (tok.symbol !== undefined) clean.symbol = safeText(tok.symbol);
     if (tok.market !== undefined) clean.market = safeText(tok.market);
+    if (tok.asset_type !== undefined || tok.assetType !== undefined) {
+      clean.asset_type = safeText(tok.asset_type ?? tok.assetType);
+    }
     if (tok.path !== undefined) clean.path = safeText(tok.path);
     if (tok.ext !== undefined) clean.ext = safeText(tok.ext);
     if (tok.source_type !== undefined || tok.sourceType !== undefined) {
@@ -2371,6 +2390,7 @@ export function projectHarnessSession(detail, answerFeedback) {
       turnMeta: role === 'assistant' ? round.turnMeta : undefined,
       ...(createdAt ? { createdAt } : {}),
       ...(inlineTokens ? { inlineTokens } : {}),
+      ...(role === 'user' && (msg.is_steer || msg.isSteer) ? { isSteer: true } : {}),
       ...(turnKind ? { turnKind } : {}),
       ...(role === 'assistant' && round.turnMeta?.crossReviewMeta ? { crossReviewMeta: round.turnMeta.crossReviewMeta } : {}),
       ...(role === 'assistant' && round.turnMeta?.collaborationMeta ? { collaborationMeta: round.turnMeta.collaborationMeta } : {}),
@@ -3579,6 +3599,8 @@ export async function steerHarnessTurn(
     asOf,
     selectedSkills,
     focusSelection,
+    focusSelections,
+    inlineTokens,
     selectedInputFiles,
     apiBase = '/api/research/fingpt-harness',
     fetcher = globalThis.fetch,
@@ -3596,16 +3618,22 @@ export async function steerHarnessTurn(
   if (typeof fn !== 'function') {
     throw new Error('网络请求客户端不可用。');
   }
-  const focusPayload =
-    focusSelection && typeof focusSelection === 'object' && safeText(focusSelection.text).trim()
+  const normalizeFocus = (raw) =>
+    raw && typeof raw === 'object' && safeText(raw.text).trim()
       ? {
-          text: safeText(focusSelection.text).trim().slice(0, 8000),
-          ...(focusSelection.heading ? { heading: safeText(focusSelection.heading).trim() } : {}),
-          ...(focusSelection.turnId || focusSelection.turn_id
-            ? { turn_id: safeText(focusSelection.turnId || focusSelection.turn_id).trim() }
-            : {}),
+          text: safeText(raw.text).trim().slice(0, 8000),
+          ...(raw.note && safeText(raw.note).trim() ? { note: safeText(raw.note).trim().slice(0, 2000) } : {}),
+          ...(raw.heading ? { heading: safeText(raw.heading).trim() } : {}),
+          ...(raw.turnId || raw.turn_id ? { turn_id: safeText(raw.turnId || raw.turn_id).trim() } : {}),
         }
-      : undefined;
+      : null;
+  const focusListPayload = Array.isArray(focusSelections)
+    ? focusSelections.map(normalizeFocus).filter(Boolean).slice(0, 12)
+    : [];
+  const focusPayload = normalizeFocus(focusSelection) || focusListPayload[0] || undefined;
+  const inlineTokensPayload = Array.isArray(inlineTokens) && inlineTokens.length
+    ? inlineTokens.slice(0, 120)
+    : undefined;
   const body = {
     instruction: cleanInstruction,
     ...(mode ? { mode } : {}),
@@ -3615,6 +3643,8 @@ export async function steerHarnessTurn(
     ...(asOf ? { as_of: asOf } : {}),
     ...(Array.isArray(selectedSkills) && selectedSkills.length ? { selected_skills: selectedSkills } : {}),
     ...(focusPayload ? { focus_selection: focusPayload } : {}),
+    ...(focusListPayload.length ? { focus_selections: focusListPayload } : {}),
+    ...(inlineTokensPayload ? { inline_tokens: inlineTokensPayload } : {}),
     ...(Array.isArray(selectedInputFiles) ? { selected_input_files: selectedInputFiles } : {}),
   };
   const opts = {

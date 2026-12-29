@@ -1288,7 +1288,7 @@ test('V2-M3 mounted UI: Agent-Mode Multi-Harness opt-in, composer chip, timeline
 
     const chip = env.root.querySelector('[data-collab-chip="true"]');
     assert.ok(chip, 'removable multi-harness chip must render above composer');
-    assert.ok(chip.textContent.includes('+Claude Code') && chip.textContent.includes('+Antigravity'), 'chip must display selected workers cleanly');
+    assert.ok(chip.textContent.includes('Claude Code') && chip.textContent.includes('Antigravity'), 'chip must display selected workers cleanly');
 
     // Clear chip disables collaboration
     chip.querySelector('[data-collab-clear="true"]').click();

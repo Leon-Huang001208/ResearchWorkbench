@@ -269,6 +269,8 @@ export interface InlineTokenPayload {
   note?: string;
   heading?: string;
   turn_id?: string;
+  prefix?: string;
+  suffix?: string;
   symbol?: string;
   market?: string;
   asset_type?: string;

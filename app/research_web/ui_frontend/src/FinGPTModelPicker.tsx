@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from './icons';
 import type {
   HarnessPickerData,
@@ -52,7 +52,11 @@ export function FinGPTModelPicker({
   const [placement, setPlacement] = useState<'top' | 'bottom'>(home ? 'bottom' : 'top');
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const supportsPopover =
+    typeof HTMLElement !== 'undefined' &&
+    typeof (HTMLElement.prototype as unknown as { showPopover?: unknown }).showPopover === 'function';
 
   const openPicker = () => {
     if (disabled) return;
@@ -214,6 +218,67 @@ export function FinGPTModelPicker({
 
   const showLevelsPane = Boolean(previewed && previewed.reasoningLevels.length > 0);
 
+  useLayoutEffect(() => {
+    if (!open) return;
+    const el = popoverRef.current;
+    if (!el) return;
+    if (supportsPopover && typeof el.showPopover === 'function') {
+      try {
+        if (!el.matches(':popover-open')) el.showPopover();
+      } catch {
+        // Fallback cleanly in environments where Popover API throws.
+      }
+    }
+
+    const positionPopover = () => {
+      const trigger = triggerRef.current;
+      if (!trigger || typeof window === 'undefined') return;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      if (vw <= 0 || vh <= 0) return;
+      const rect = trigger.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) return;
+
+      const pad = 8;
+      const gap = 6;
+      const popRect = el.getBoundingClientRect();
+      const popW = popRect.width > 0 ? popRect.width : showLevelsPane ? 440 : 304;
+      const maxLeft = Math.max(pad, vw - popW - pad);
+      const clampedLeft = Math.max(pad, Math.min(rect.right - popW, maxLeft));
+      el.style.left = `${Math.round(clampedLeft)}px`;
+      el.style.right = 'auto';
+
+      if (placement === 'bottom') {
+        const top = Math.max(pad, Math.round(rect.bottom + gap));
+        const availH = Math.max(180, Math.round(vh - top - pad));
+        el.style.top = `${top}px`;
+        el.style.bottom = 'auto';
+        el.style.maxHeight = `min(22rem, ${availH}px)`;
+      } else {
+        const bottom = Math.max(pad, Math.round(vh - rect.top + gap));
+        const availH = Math.max(180, Math.round(rect.top - gap - pad));
+        el.style.top = 'auto';
+        el.style.bottom = `${bottom}px`;
+        el.style.maxHeight = `min(22rem, ${availH}px)`;
+      }
+    };
+
+    positionPopover();
+    window.addEventListener('resize', positionPopover);
+    window.addEventListener('scroll', positionPopover, true);
+    return () => {
+      window.removeEventListener('resize', positionPopover);
+      window.removeEventListener('scroll', positionPopover, true);
+      if (supportsPopover && typeof el.hidePopover === 'function') {
+        try {
+          if (el.matches(':popover-open')) el.hidePopover();
+        } catch {
+          // Ignore teardown errors when already detached.
+        }
+      }
+    };
+  }, [open, placement, showLevelsPane, supportsPopover]);
+
   const isSelectedExternal = (harnessId: string, modelId: string) =>
     !local &&
     data.active.kind === 'external_harness' &&
@@ -278,6 +343,8 @@ export function FinGPTModelPicker({
 
       {open && (
         <div
+          ref={popoverRef}
+          popover={supportsPopover ? 'manual' : undefined}
           className="fg-picker-popover"
           role="dialog"
           aria-label="选择模型与思考深度"

@@ -665,7 +665,13 @@ def search_report_library(
                 continue
 
             rec = kb_records.get(rid) or {}
-            wf_name = str((workflows.get(wid) or {}).get("name") or wid)
+            wf_meta = workflows.get(wid) or {}
+            wf_draft = wf_meta.get("draft_manifest") if isinstance(wf_meta, dict) else None
+            wf_name = str(
+                (wf_meta.get("name") if isinstance(wf_meta, dict) else "")
+                or (wf_draft.get("name") if isinstance(wf_draft, dict) else "")
+                or wid
+            )
             rec_symbols = [str(s).upper() for s in (rec.get("symbols") or [])]
             rec_sector = str(rec.get("sector") or "")
             rec_tags = [str(t) for t in (rec.get("tags") or [])]

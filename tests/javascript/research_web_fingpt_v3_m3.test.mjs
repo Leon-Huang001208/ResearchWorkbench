@@ -978,15 +978,14 @@ test('V3-M3 mounted UI: DeepSeek Thinking Level picker, Minimal 2-Section Sessio
     await flush(50);
     assert.ok(contextCalls.some((c) => Array.isArray(c.pinnedSkills) && c.pinnedSkills.length === 0));
 
-    // 3. Left History Sidebar session management modal exposes 所属专题 & 归档会话
+    // 3. Left History Sidebar session management modal exposes 归档会话 without manual 所属专题 selector
     const manageBtn = Array.from(env.root.querySelectorAll('.fg-m2-history button')).find((b) =>
       String(b.getAttribute('aria-label') || '').startsWith('管理 '),
     );
     assert.ok(manageBtn, 'Sidebar session row has manage action button');
     manageBtn.click();
     await flush(60);
-    const folderField = env.root.querySelector('[data-sidebar-manage-folder="true"]');
-    assert.ok(folderField && folderField.textContent.includes('所属专题'), 'Sidebar modal exposes 所属专题 selector');
+    assert.equal(env.root.querySelector('[data-sidebar-manage-folder="true"]'), null, 'Sidebar modal omits unused manual 所属专题 selector');
     const archiveBtn = env.root.querySelector('[data-sidebar-manage-archive="true"]');
     assert.ok(archiveBtn && archiveBtn.textContent.includes('归档会话'), 'Sidebar modal exposes 归档会话 action');
     archiveBtn.click();

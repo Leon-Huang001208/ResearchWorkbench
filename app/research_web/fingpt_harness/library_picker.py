@@ -459,15 +459,18 @@ class FinGPTLibraryPicker:
         manager = self._report_manager(request)
         kb_records: dict[str, Any] = {}
         runs_map: dict[str, Any] = {}
+        workflows_map: dict[str, Any] = {}
         if manager is not None:
             try:
                 with knowledge_views._STORE_LOCK:
                     kb_records = knowledge_views._load_store(manager).get("records", {})
                 with manager.catalog._exclusive():
                     runs_map = dict(manager.catalog.data.get("runs", {}))
+                    workflows_map = dict(manager.catalog.data.get("workflows", {}))
             except (OSError, ValueError, AttributeError):
                 kb_records = {}
                 runs_map = {}
+                workflows_map = {}
 
         items: list[dict[str, Any]] = []
         for entry in (raw_result.get("items") or [])[:bounded_limit]:
@@ -477,11 +480,27 @@ class FinGPTLibraryPicker:
             if not rid:
                 continue
             wf_id = str(entry.get("workflow_id") or "")
-            wf_name = str(entry.get("workflow_name") or wf_id or rid)
-            period = str(entry.get("period") or "")
-            title = f"{wf_name} ({period})" if period else wf_name
             rec = kb_records.get(rid) if isinstance(kb_records.get(rid), dict) else {}
             row = runs_map.get(rid) if isinstance(runs_map.get(rid), dict) else {}
+            wf_meta = workflows_map.get(wf_id) if isinstance(workflows_map.get(wf_id), dict) else {}
+            wf_draft = wf_meta.get("draft_manifest") if isinstance(wf_meta, dict) else None
+            entry_wf_name = str(entry.get("workflow_name") or "").strip()
+            resolved_wf_name = str(
+                (row.get("title") if isinstance(row, dict) else "")
+                or (row.get("report_title") if isinstance(row, dict) else "")
+                or (wf_meta.get("name") if isinstance(wf_meta, dict) else "")
+                or (wf_draft.get("name") if isinstance(wf_draft, dict) else "")
+                or ""
+            ).strip()
+            wf_name = (
+                resolved_wf_name
+                or (entry_wf_name if entry_wf_name and entry_wf_name != wf_id else "")
+                or entry_wf_name
+                or wf_id
+                or rid
+            ).strip()
+            period = str(entry.get("period") or "")
+            title = wf_name
 
             artifacts = [str(a) for a in (entry.get("artifacts") or []) if str(a).strip()]
             chosen_name = str(rec.get("filename") or (artifacts[0] if artifacts else ""))
@@ -522,6 +541,7 @@ class FinGPTLibraryPicker:
                 }
             )
 
+        items.sort(key=lambda item: (1 if item.get("available") else 0), reverse=True)
         return {"items": items}
 
     async def _read_knowledge_source(

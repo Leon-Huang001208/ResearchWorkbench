@@ -744,9 +744,13 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     await flush();
     assert.ok(m2Calls.some(([fn, p]) => fn === 'excerptToNotes' && p.sourceId === 'S1'));
 
-    // Excerpt from assistant answer action bar
+    // Excerpt from assistant answer action bar (inside 更多回答操作)
+    const moreActionsBtn = container.querySelector('.fg-actions button[aria-label="更多回答操作"]');
+    assert.ok(moreActionsBtn, 'Assistant answer bar must expose 更多回答操作');
+    moreActionsBtn.click();
+    await flush();
     const answerExcerptBtn = container.querySelector('.fg-actions button[aria-label="摘录到笔记"]');
-    assert.ok(answerExcerptBtn, 'Assistant answer bar must expose 1-click 摘录到笔记');
+    assert.ok(answerExcerptBtn, 'Assistant answer more menu must expose 摘录到笔记');
     answerExcerptBtn.click();
     await flush();
     assert.ok(m2Calls.some(([fn, p]) => fn === 'excerptToNotes' && p.sourceId === 'a1'));
@@ -845,41 +849,31 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     await flush(80);
     assert.ok(m2Calls.some(([fn, names]) => fn === 'uploadFiles' && names[0] === 'screenshot.png'));
 
-    // 7. Slim T3-Style Left History Sidebar: 2-icon top bar (filter popover + new study), floating folder/archive popover, zero permanent folder bloat, zero bold 外置 tag
+    // 7. Slim T3-Style Left History Sidebar: 1-icon top bar (search + new study only), no manual topic folder popover, bottom collapsible 已归档 drawer
     const historyAside = container.querySelector('.fg-m2-history');
     assert.ok(historyAside, 'Enhanced M2 history sidebar renders');
     assert.equal(historyAside.querySelector('.fg-status-pills'), null, 'Sidebar must have 0 status segmented filter buttons');
     assert.equal(historyAside.querySelector('.fg-mode-filter'), null, 'Sidebar must have 0 mode dropdown select');
     const topBarBtns = historyAside.querySelectorAll('.fg-create > button');
-    assert.equal(topBarBtns.length, 2, 'T3-style sidebar top bar must have ONLY 2 icon buttons (filter popover + new study)');
+    assert.equal(topBarBtns.length, 1, 'Minimal sidebar top bar must have ONLY 1 icon button (new study alongside search)');
+    assert.equal(historyAside.querySelector('[data-folder-filter-trigger="true"]'), null, 'Manual topic folder filter trigger is removed');
+    assert.equal(historyAside.querySelector('[data-folder-popover="true"]'), null, 'Manual topic folder popover is removed');
     assert.equal(historyAside.querySelector('[data-group="folders"]'), null, 'Main list must NOT show permanent empty folder bloat');
     assert.equal(historyAside.querySelector('.fg-family-tag[data-family="external"]'), null, 'External session rows must NOT show redundant bold 外置 tag');
     assert.ok(historyAside.querySelector('.fg-history-provider-icon'), 'External session rows must render ProviderIcon');
 
-    // Open T3-style floating filter & folder popover
-    const filterTrigger = historyAside.querySelector('[data-folder-filter-trigger="true"]');
-    assert.ok(filterTrigger, 'Filter & topic folder popover trigger must exist');
-    filterTrigger.click();
-    await flush(60);
-    const folderPopover = historyAside.querySelector('[data-folder-popover="true"]');
-    assert.ok(folderPopover, 'Floating filter & folder popover must open');
-    const folderRow = folderPopover.querySelector('[data-folder-id="fld-1"]');
-    assert.ok(folderRow, 'Topic folder row renders inside popover');
-    assert.match(folderRow.querySelector('.fg-folder-toggle').textContent, /白酒专题.*1/, 'Pinned session inside topic folder must keep folder count = 1');
-    assert.ok(folderRow.querySelector('button[aria-label="重命名文件夹 白酒专题"]'), 'Topic folder exposes hover-revealed rename icon button');
-    assert.ok(folderRow.querySelector('button[aria-label="删除文件夹 白酒专题"]'), 'Topic folder exposes hover-revealed delete icon button');
-
-    // Toggle Archived inside popover -> closes popover, triggers backend searchSessions(status='archived'), shows compact removable active filter bar
-    const archiveToggle = folderPopover.querySelector('[data-archive-toggle="true"]');
-    assert.ok(archiveToggle, 'Archive toggle must live inside filter popover');
-    assert.equal(archiveToggle.getAttribute('aria-pressed'), 'false');
-    archiveToggle.click();
-    await flush(240);
-    assert.ok(historyAside.querySelector('[data-active-filter-bar="true"]'), 'Compact removable filter bar renders when archive filter is active');
+    // Bottom collapsible 已归档 drawer lazily loads archived sessions on expand
+    const archivedToggle = historyAside.querySelector('[data-archived-sessions-toggle="true"]');
+    assert.ok(archivedToggle, 'Bottom collapsible 已归档 toggle must render');
+    assert.equal(archivedToggle.getAttribute('aria-expanded'), 'false');
+    archivedToggle.click();
+    await flush(120);
+    assert.equal(archivedToggle.getAttribute('aria-expanded'), 'true');
     assert.ok(m2Calls.some(([fn, opts]) => fn === 'searchSessions' && opts.status === 'archived'));
-    historyAside.querySelector('[data-active-filter-bar="true"] button[aria-label="清除筛选"]').click();
-    await flush(100);
-    assert.equal(historyAside.querySelector('[data-active-filter-bar="true"]'), null, 'Clicking clear button removes archive filter bar');
+    assert.ok(historyAside.querySelector('[data-archived-sessions-list="true"]'), 'Archived list expands inline at bottom of sidebar');
+    archivedToggle.click();
+    await flush(60);
+    assert.equal(archivedToggle.getAttribute('aria-expanded'), 'false');
 
     const searchInput = historyAside.querySelector('input[aria-label="搜索研究标题"]');
     assert.equal(searchInput.getAttribute('placeholder'), '搜索');

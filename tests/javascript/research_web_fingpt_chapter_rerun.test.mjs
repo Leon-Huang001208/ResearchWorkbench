@@ -724,7 +724,8 @@ test('Chapter rerun UI: Activity row hover trigger, detail header trigger, disab
   const rowRerunBtn = env.root.querySelector('[data-subagent-rerun="ch-02-valuation"]');
   assert.ok(rowRerunBtn, 'Activity subagent row renders frameless 重跑本章 trigger');
   assert.equal(rowRerunBtn.disabled, false, 'Row trigger is enabled when session is idle');
-  assert.match(rowRerunBtn.textContent || '', /重跑本章/);
+  assert.match(rowRerunBtn.getAttribute('aria-label') || '', /重跑本章/);
+  assert.match(rowRerunBtn.getAttribute('data-tooltip') || '', /重跑本章/);
 
   // 2. Clicking row 重跑本章 opens inline bar WITHOUT opening subagent detail view
   rowRerunBtn.click();

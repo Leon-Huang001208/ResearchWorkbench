@@ -124,7 +124,7 @@ function normalizeSidebar(sidebar: WorkbenchProps['sidebar']): SecondarySidebarP
 }
 
 const FINGPT_PANEL_WIDTH_KEY = 'rwb.fingpt.panel_width';
-const FINGPT_MIN_SPACE_WIDTH = 264;
+const FINGPT_MIN_SPACE_WIDTH = 336;
 const FINGPT_MIN_CENTER_WIDTH = 320;
 
 function readStoredPanelWidth(): number | null {
@@ -156,7 +156,7 @@ function ResearchSplitter({ open }: { open: boolean }) {
   const [preferred, setPreferred] = useState<number | null>(() => readStoredPanelWidth());
   const [defaultWidth, setDefaultWidth] = useState(400);
   const [limit, setLimit] = useState(600);
-  const width = Math.min(preferred ?? defaultWidth, limit);
+  const width = Math.max(FINGPT_MIN_SPACE_WIDTH, Math.min(preferred ?? defaultWidth, limit));
   const persistPreferred = (nextWidth: number | null) => {
     setPreferred(nextWidth);
     if (nextWidth !== null) {

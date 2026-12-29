@@ -1181,24 +1181,13 @@ test('V2-M2 mounted UI: Concurrency indicators, Unread Done banner, Session Insp
     await flush(40);
     assert.equal(env.root.querySelectorAll('.fg-sources > li').length, 45);
 
-    // 3. Checkpoint Resume (`从断点续跑` & `切换底座续跑`)
-    const resumeBtn = env.root.querySelector('[data-resume-checkpoint="true"]');
-    assert.ok(resumeBtn, 'failed external harness session should render 从断点续跑 button');
+    // 3. T3-Code style Checkpoint Resume via composer ▶ button (uses active composer harness/model)
+    const resumeBtn = env.root.querySelector('.fg-send-btn[data-send-state="resume"][data-resume-checkpoint="true"]');
+    assert.ok(resumeBtn, 'failed external harness session should turn empty composer send button into ▶ resume');
     resumeBtn.click();
     await flush(50);
     assert.equal(calls.resumeCalls.length, 1);
-
-    const switchBtn = env.root.querySelector('[data-resume-switch="true"]');
-    assert.ok(switchBtn, 'failed external harness session should render 切换底座续跑 button');
-    switchBtn.click();
-    await flush(40);
-    const claudeResumeBtn = env.root.querySelector('[data-resume-provider="builtin-claude"]');
-    assert.ok(claudeResumeBtn, 'switching harness resume menu should list ready external providers');
-    claudeResumeBtn.click();
-    await flush(50);
-    assert.equal(calls.resumeCalls.length, 2);
-    assert.equal(calls.resumeCalls[1].harnessId, 'builtin-claude');
-    assert.equal(calls.resumeCalls[1].model, 'claude-sonnet-4-6');
+    assert.equal(env.root.querySelector('[data-resume-switch="true"]'), null, 'redundant 切换底座续跑 button should be removed in favor of composer model picker');
 
     // 4. Session Inspector `完成通知` toggle: default OFF, zero unsolicited fetch on mount
     const notifyRow = env.root.querySelector('[data-inspector-notify="true"]');
