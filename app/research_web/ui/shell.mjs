@@ -9,6 +9,7 @@ import { renderAccountTrigger } from './server/account-menu.mjs';
 import { canUseReportWorkflows } from './weekly-production.mjs';
 
 import { PRIMARY_NAVIGATION as navItems, moduleKey, secondaryEntries } from './module-navigation.mjs';
+import { intelPrimaryTabs, simulationTabs } from './navigation-catalog.mjs';
 
 export function renderBrandMark() {
   return '<span class="brand-mark" aria-hidden="true"><img src="/static/assets/brand/brand-mark.png" alt="" width="108" height="120"></span>';
@@ -100,13 +101,16 @@ export function primaryRailModel(options = {}) {
     active: primaryPage === item.page,
   }));
   const moduleItems = {};
-  for (const key of ['fingpt', 'market', 'assets', 'reports', 'skills', 'settings']) {
+  for (const key of ['fingpt', 'market', 'assets', 'intel', 'frameworks', 'simulation', 'reports', 'skills', 'settings']) {
     if (key === 'settings' && route.page === 'history') {
       const current = route.historyView === 'deleted' ? 'legacy' : 'history';
       moduleItems.settings = secondaryEntries({ page: key }, { account })
         .map(item => ({ ...item, active: item.id === current }));
     } else {
-      moduleItems[key] = secondaryEntries(key === primaryPage ? route : { page: key }, { account, settingsSection: options.settingsSection });
+      const entries = secondaryEntries(key === primaryPage ? route : { page: key }, { account, settingsSection: options.settingsSection });
+      // A direct legacy link may add a contextual tab to the page, but not to the global Dock.
+      const tabs = key === 'intel' ? intelPrimaryTabs : key === 'simulation' ? simulationTabs : null;
+      moduleItems[key] = tabs ? entries.filter(item => tabs.some(([id]) => id === item.id)) : entries;
     }
   }
   return {
