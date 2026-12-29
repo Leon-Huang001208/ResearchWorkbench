@@ -625,11 +625,11 @@ export function FinGPTComposer({
               type="button"
               className="fg-bar-mode-chip fg-bar-mode-chip--plan"
               data-plan-mode-chip="true"
-              aria-label="关闭 Plan 模式"
-              data-tooltip="Plan 模式已开启（先确认研究提纲，再单轮执行），点击关闭"
+              aria-label="关闭提纲规划模式"
+              data-tooltip="提纲规划模式已开启（先确认研究提纲，再单轮执行），点击关闭"
               onClick={onClosePlanMode}
             >
-              <span>Plan</span>
+              <span>提纲规划</span>
               <ShellIcon name="close" />
             </button>
           )}

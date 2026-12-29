@@ -133,7 +133,7 @@ type PlanSectionKind = 'unknown' | 'outline' | 'questions' | 'ignore';
 const OUTLINE_SECTION_RE =
   /研究提纲|研究框架|分析框架|研究路径|研究大纲|研究计划|核心问题|核心分析|执行步骤|拆解维度|研究章节|研究结构|调研提纲|核查框架|主专题|研究专题|分章专题|专题拆解|拟拆解|二级(?:具体)?小问|分析维度|研究议题|outline|research\s+plan/i;
 const QUESTIONS_SECTION_RE =
-  /待确认|请确认|需要确认|待您确认|确认问题|确认事项|确认范围|补充确认|先确认|open\s+questions|questions\s+to\s+confirm/i;
+  /待[你您]?确认|请[你您]?确认|需要[你您]?确认|确认问题|确认事项|确认范围|补充确认|先确认|open\s+questions|questions\s+to\s+confirm/i;
 const EXPLICIT_QUESTIONS_HEADING_RE =
   /问题|事项|open\s+questions|questions\s+to\s+confirm/i;
 const IGNORE_SECTION_RE =
@@ -317,8 +317,10 @@ export function parsePlanOutline(markdown: string): ParsedPlanOutline {
       continue;
     }
 
-    // Ignore sub-numbered detail paragraphs (e.g. `1.1 分别测算...`) and nested sub-bullets beneath them
-    if (subNumMatch) {
+    // Ignore sub-numbered detail paragraphs (e.g. `1.1 ...`, `- 1.1 ...`, `- **1.1 ...**`) and nested sub-bullets beneath them
+    const bulletInner = bulletMatch ? bulletMatch[1].replace(/^\*\*(.+?)\*\*/, '$1').trim() : '';
+    const isBulletedSubNum = Boolean(bulletInner && /^\d+\.\d+(?:\.\d+)*[.．、)）]?\s*/.test(bulletInner));
+    if (subNumMatch || isBulletedSubNum) {
       inSubNumberDetail = true;
       continue;
     }
@@ -410,7 +412,7 @@ export function extractPlanMarkdownLead(markdown: string): { lead: string; hasCo
         ? classifyPureSectionTitle(unwrappedHeading)
         : classifySectionTitle(unwrappedHeading);
       if (kind === 'outline' || kind === 'questions') {
-        if (kind === 'outline' && i === firstNonEmptyIdx && /^#\s+/.test(trimmed)) {
+        if (kind === 'outline' && i === firstNonEmptyIdx && /^#{1,2}\s+/.test(trimmed)) {
           const nextNonEmpty = lines.slice(i + 1).find((line) => line.trim().length > 0)?.trim() || '';
           const startsOutlineImmediately =
             /^(?:#{1,6}\s+)?(?:\*\*)?(?:[-*+]\s+|\d+(?:[.．]\s+|[、)）]\s*))/.test(nextNonEmpty);
@@ -921,7 +923,8 @@ export function FinGPTPlanOutlineCard({
       ? `分章并行 · ${Math.min(checkedItems.length, 5)} 路`
       : useDeep
         ? '深度研究'
-        : '单轮执行';
+        : '单轮直出';
+  const canRevise = Boolean(isDirty || supplementNote.trim());
 
   return (
     <section
@@ -1505,7 +1508,8 @@ export function FinGPTPlanOutlineCard({
                 type="button"
                 className="fg-plan-outline-revise"
                 data-plan-outline-revise="true"
-                disabled={busy || submitting || checkedItems.length === 0}
+                data-tooltip={!canRevise ? '先修改章节或在上方填写补充要求' : undefined}
+                disabled={busy || submitting || checkedItems.length === 0 || !canRevise}
                 onClick={() => {
                   void handleRevise();
                 }}

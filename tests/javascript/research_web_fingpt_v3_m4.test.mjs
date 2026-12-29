@@ -3268,9 +3268,17 @@ test('Deep Research acts as upgraded Plan mode: /deep & /plan are mutually exclu
     outlineCard.querySelector('[data-plan-outline-reset="true"]').click();
     await flush(30);
 
-    // Feature #1: 「再改一版」 sends a new planFirst: true turn without launching full execution
+    // Feature #1: 「再改一版」 stays disabled until outline is modified or supplement note is filled, then sends planFirst: true
     const reviseBtn = outlineCard.querySelector('[data-plan-outline-revise="true"]');
     assert.ok(reviseBtn, '再改一版 button renders beside primary CTA');
+    assert.equal(reviseBtn.disabled, true, '再改一版 is disabled when outline is unchanged and supplement note is empty');
+    assert.equal(reviseBtn.getAttribute('data-tooltip'), '先修改章节或在上方填写补充要求');
+    const reviseNote = outlineCard.querySelector('[data-plan-outline-note="true"]');
+    reviseNote.value = '请补充一章海外出货拆解';
+    reviseNote._valueTracker?.setValue?.('');
+    reviseNote.dispatchEvent(new env.DomEvent('input', { bubbles: true }));
+    await flush(20);
+    assert.equal(reviseBtn.disabled, false, '再改一版 enables once supplement note is entered');
     reviseBtn.click();
     await flush(60);
     assert.equal(sentCalls.length, 2, 'Clicking 再改一版 submits an outline revision turn');
@@ -3924,20 +3932,22 @@ test('Plan outline parser handles 待确认 status tag on H1 title, pre-check ig
     '- 已确认标的 300750.SZ',
     '',
     '## 1. 动力与储能出货及份额',
-    '1.1 全球装机量与海外市占率',
+    '- **1.1 全球装机量与海外市占率**：追踪 Europe / US 渗透率',
+    '- 1.2 储能大电芯出货节奏',
     '## 2. 单位盈利与碳酸锂周期韧性',
-    '2.1 单 Wh 净利拆解',
+    '- **2.1 单 Wh 净利拆解**：复盘原材料波动传导',
     '',
-    '## 待确认事项',
+    '### 需要你确认',
     '1. 是否包含钠电池与固态电池专项测算？',
+    '2. 是否保留上述可比公司池？',
   ].join('\n');
   const parsed2 = parsePlanOutline(precheckIgnoreOutline);
   assert.deepEqual(
     parsed2.items.map((item) => item.text),
     ['动力与储能出货及份额', '单位盈利与碳酸锂周期韧性'],
-    'Numbered chapter headings must resume outline extraction after a pre-check ignore block',
+    'Numbered chapter headings must resume outline extraction after a pre-check ignore block and ignore bulleted 1.1/2.1 sub-items',
   );
-  assert.equal(parsed2.questions.length, 1);
+  assert.equal(parsed2.questions.length, 2, 'Must detect 需要你确认 heading and extract questions');
 
   // Also verify compact collapsible confirmed-outline user bubble in FinGPTMessageFeed
   const env = createDomEnv();

@@ -1919,10 +1919,7 @@ export function FinGPTTerminal(p:FormProps) {
           source_type:'image_attachment',
         })),
       ];
-      const baseInlineTokens=
-        planMode && !serialized.inlineTokens.some(tok=>tok.kind==='plan')
-          ? [{kind:'plan' as const,id:'plan',label:'Plan'},...serialized.inlineTokens]
-          : serialized.inlineTokens;
+      const baseInlineTokens=serialized.inlineTokens;
       const effectiveInlineTokens=imageInlineTokens.length
         ? [...imageInlineTokens,...baseInlineTokens]
         : baseInlineTokens;
