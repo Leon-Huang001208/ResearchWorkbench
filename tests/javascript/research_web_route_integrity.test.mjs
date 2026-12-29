@@ -13,6 +13,8 @@ test('UI route integrity checker passes across PrimaryRail, Topbar, page guides,
   const result = await runRouteIntegrityCheck();
   assert.equal(result.status, 'PASS', JSON.stringify(result.problems, null, 2));
   assert.deepEqual(result.problems, []);
+  assert.equal(result.primaryModules, 10, 'the business rail retains its ten modules');
+  assert.equal(result.managementModules, 2, 'settings and account are audited separately');
   assert.ok(result.activeSubpages >= 19, 'all active PrimaryRail subpages should be audited');
   assert.ok(result.quickCommands >= result.activeSubpages, 'Topbar QUICK_COMMANDS must cover every active subpage');
   assert.ok(result.checkedLinks > 50, 'internal hash link scan must inspect repository links');
