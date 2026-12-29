@@ -1,0 +1,134 @@
+/* FinGPT Terminal — Dark Theme Dual-Theme Overrides (:root[data-theme='dark']) */
+
+:root[data-theme='dark'] .fg-user { background:var(--selected); }
+:root[data-theme='dark'] .fg-terminal .fg-input {
+  background: color-mix(in srgb, var(--surface) 92%, var(--canvas));
+  border-color: color-mix(in srgb, var(--text) 11%, transparent);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--canvas) 65%, transparent);
+}
+:root[data-theme='dark'] .fg-terminal .fg-input:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+:root[data-theme='dark'] .fg-picker-popover,
+:root[data-theme='dark'] #app .fg-overview.fg-overview-m2 {
+  background: color-mix(in srgb, var(--surface) 94%, var(--canvas));
+  border: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
+}
+:root[data-theme='dark'] .fg-user-notes-editor {
+  background: transparent;
+  border: 0;
+}
+:root[data-theme='dark'] .fg-mini-table th,
+:root[data-theme='dark'] .fg-assistant .fg-body table th {
+  background: color-mix(in srgb, var(--surface) 75%, var(--hover));
+}
+:root[data-theme='dark'] .fg-upload-dropzone {
+  background: color-mix(in srgb, var(--surface) 72%, var(--canvas));
+  border-color: color-mix(in srgb, var(--text) 14%, transparent);
+}
+:root[data-theme='dark'] .fg-m2-history .fg-study[data-selected='true'] {
+  background: color-mix(in srgb, var(--surface) 90%, var(--accent) 6%);
+}
+:root[data-theme='dark'] dialog.rwb-dialog.fg-export-modal .fg-export-grid button.fg-export-item.rwb-button[data-variant] {
+  border-color: color-mix(in srgb, var(--text) 10%, transparent);
+  background: color-mix(in srgb, var(--surface) 72%, var(--canvas));
+}
+:root[data-theme='dark'] dialog.rwb-dialog.fg-export-modal .fg-export-grid button.fg-export-item.rwb-button[data-variant]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--surface) 92%, var(--accent) 8%);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+:root[data-theme='dark'] .fg-linkage-subpanel {
+  background: color-mix(in srgb, var(--surface) 76%, var(--canvas));
+  border-color: color-mix(in srgb, var(--text) 10%, transparent);
+}
+:root[data-theme='dark'] .fg-body .rwb-md-figure {
+  background: color-mix(in srgb, var(--surface) 88%, var(--canvas));
+  border-color: color-mix(in srgb, var(--text) 10%, transparent);
+}
+:root[data-theme='dark'] .fg-activity-round {
+  border-color: color-mix(in srgb, var(--text) 10%, transparent);
+  background: color-mix(in srgb, var(--surface) 75%, var(--canvas));
+}
+:root[data-theme='dark'] .fg-activity-round-head {
+  background: color-mix(in srgb, var(--surface) 92%, var(--hover));
+}
+:root[data-theme='dark'] .fg-m2-panel .fg-source-card[data-active='true'] {
+  background: transparent;
+}
+:root[data-theme='dark'] .fg-body .rwb-md-figure figcaption {
+  border-top-color: color-mix(in srgb, var(--text) 10%, transparent);
+}
+:root[data-theme='dark'] #app .fg-overview.fg-session-inspector,
+:root[data-theme='dark'] .fg-ac-popover,
+:root[data-theme='dark'] .fg-asof-popover {
+  background: color-mix(in srgb, var(--surface) 94%, var(--canvas));
+  border-color: color-mix(in srgb, var(--text) 12%, transparent);
+}
+:root[data-theme='dark'] .fg-ichart-tooltip,
+:root[data-theme='dark'] .fg-selection-bar {
+  background: color-mix(in srgb, var(--surface) 94%, var(--canvas));
+  border-color: color-mix(in srgb, var(--text) 12%, transparent);
+}
+:root[data-theme='dark'] .fg-bg-complete-banner {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+:root[data-theme='dark'] .fg-collab-popover {
+  background: color-mix(in srgb, var(--surface) 94%, var(--canvas));
+  border-color: color-mix(in srgb, var(--text) 12%, transparent);
+}
+:root[data-theme='dark'] .fg-cross-review-card {
+  border-color: color-mix(in srgb, var(--text) 10%, transparent);
+  background: color-mix(in srgb, var(--surface) 88%, var(--canvas));
+}
+:root[data-theme='dark'] .fg-cr-provider-card.is-active,
+:root[data-theme='dark'] .fg-collab-worker-group.is-active {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+:root[data-theme='dark'] .fg-ichart-views {
+  background: color-mix(in srgb, var(--text) 7%, var(--canvas));
+}
+:root[data-theme='dark'] .fg-ichart-view-btn[data-active='true'] {
+  background: color-mix(in srgb, var(--text) 12%, var(--surface));
+}
+:root[data-theme='dark'] .fg-sheet-viewer {
+  border-color: color-mix(in srgb, var(--text) 12%, transparent);
+}
+:root[data-theme='dark'] .fg-file-tab[data-active='true'],
+:root[data-theme='dark'] .fg-file-tab-tree-btn[data-active='true'] {
+  background: color-mix(in srgb, var(--text) 10%, var(--surface));
+}
+:root[data-theme='dark'] .fg-citation-hover-card {
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--text) 14%, transparent);
+}
+:root[data-theme='dark'] .fg-memory-recall {
+  background: var(--surface);
+  border-color: var(--line);
+}
+:root[data-theme='dark'] .fg-memory-recall.is-expanded {
+  background: var(--surface);
+  border-color: var(--line);
+}
+:root[data-theme='dark'] .fg-m2-panel .fg-mini-table th {
+  background: var(--canvas);
+}
+:root[data-theme="dark"] .fg-composer-thumb-remove {
+  background: color-mix(in srgb, var(--canvas) 78%, transparent);
+  color: var(--text);
+}
+:root[data-theme="dark"] .fg-composer-thumb-remove:hover {
+  background: var(--canvas);
+}
+:root[data-theme="dark"] .fg-image-lightbox {
+  background: color-mix(in srgb, var(--canvas) 84%, transparent);
+}
+:root[data-theme="dark"] .fg-image-lightbox-bar {
+  color: var(--text);
+}
+:root[data-theme='dark'] .fg-user-quote-card {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+}
+:root[data-theme='dark'] .fg-user-quote-mark {
+  background: color-mix(in srgb, var(--text) 18%, transparent);
+}
