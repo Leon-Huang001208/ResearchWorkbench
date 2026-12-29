@@ -2121,6 +2121,7 @@ test('M1 mounted shell honors homepage, settings persistence and independent doc
         link.closest = () => null;
         link.dispatchEvent(new env.Event('focusin', { bubbles: true }));
         await flushReact();
+        assert.equal(link.getAttribute('aria-expanded'), 'true');
         assert.deepEqual(activeHrefs(env.doc.querySelectorAll('.rwb-dock-flyout-item')), [selected]);
       } finally { handle.dispose(); }
     });
