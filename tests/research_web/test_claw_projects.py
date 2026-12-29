@@ -1054,3 +1054,23 @@ def test_draft_preview_accounts_and_stale_tabs(draft_api, tmp_path):
         api.cookies.set("rwb_dev_user", "dev-admin")
         api.headers["X-RWB-Page-User"] = "dev-admin"
         assert api.get(_DRAFTS).json()["items"] == [admin]
+
+
+def test_draft_capacity_keeps_prior_receipts_replayable(draft_api, monkeypatch):
+    from app.research_web import research_drafts
+
+    monkeypatch.setattr(research_drafts, "MAX_DRAFT_REQUESTS", 2)
+    api = draft_api
+    first = api.post(_DRAFTS, json=_NEW).json()
+    detail = f"{_DRAFTS}/{first['id']}"
+    edited = api.patch(detail, json=_EDIT).json()
+    assert edited["id"] == first["id"] and edited["question"] == _EDIT["question"]
+    store = api.app.state.research.store
+    before = store.index.read_bytes()
+    api.app.state.research.store = Store(store.root)
+    for save, target, body in ((api.post, _DRAFTS, _NEW), (api.patch, detail, _EDIT)):
+        assert save(target, json=body).json() == edited
+        response = save(target, json=dict(body, request_id="overflow", question="新问题"))
+        assert response.status_code == 409 and response.json()["error"]["code"] == "draft_capacity"
+        assert api.get(_DRAFTS).json()["items"] == [edited]
+        assert store.index.read_bytes() == before
