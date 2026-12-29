@@ -1851,9 +1851,25 @@ test('Plan outline card filters out tool/methodology noise, supports supplement 
     const outlineListText = card.querySelector('.fg-plan-outline-list')?.textContent || '';
     assert.doesNotMatch(outlineListText, /get_stock_kline|前复权|Excel 模型/, 'Technical noise must not pollute outline items');
     const questionsBar = card.querySelector('[data-plan-outline-questions="true"]');
-    assert.ok(questionsBar, 'Clarification questions render inside quick-reply strip');
+    assert.ok(questionsBar, 'Clarification questions render inside collapsible optional disclosure');
+    assert.equal(questionsBar.getAttribute('data-open'), 'false', 'Optional questions start collapsed by default');
+    assert.match(questionsBar.textContent || '', /可选口径补充 · 2 项（不填将按默认执行）/);
+    assert.equal(card.querySelector('[data-plan-outline-question]'), null, 'Questions are hidden until expanded');
+    const questionsToggle = card.querySelector('[data-plan-outline-questions-toggle="true"]');
+    assert.ok(questionsToggle, 'Collapsible questions disclosure button renders');
+    questionsToggle.click();
+    await flush(20);
+    assert.equal(questionsBar.getAttribute('data-open'), 'true');
     assert.match(questionsBar.textContent || '', /Q1/);
     assert.match(questionsBar.textContent || '', /Q2/);
+
+    // Smart bottom composer placeholder while outline blueprint awaits confirmation
+    const composerEditor = env.root.querySelector('.fg-rich-editor');
+    assert.equal(
+      composerEditor?.getAttribute('data-placeholder'),
+      '可直接调整上方提纲并点「开始研究」，或在此补充要求…',
+      'Composer placeholder guides user to confirm outline above while blueprint is pending',
+    );
 
     // Inline edit: clearing text and blurring reverts to prior non-empty chapter title
     const firstEditBtn = card.querySelector('[data-plan-outline-edit]');
@@ -3922,4 +3938,105 @@ test('Plan outline parser handles 待确认 status tag on H1 title, pre-check ig
     'Numbered chapter headings must resume outline extraction after a pre-check ignore block',
   );
   assert.equal(parsed2.questions.length, 1);
+
+  // Also verify compact collapsible confirmed-outline user bubble in FinGPTMessageFeed
+  const env = createDomEnv();
+  let wb = null;
+  try {
+    const { createWorkbench } = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?confirmed-bubble=${Date.now()}`);
+    wb = createWorkbench(env.root);
+    const route = { page: 'fingpt', sessionId: 's-confirmed-outline', terminal: true };
+    const detail = {
+      id: 's-confirmed-outline',
+      title: '分析中际旭创',
+      session_family: 'external_harness',
+      fingpt_terminal: true,
+      status: 'completed',
+      turns: [],
+      steps: [],
+      sources: [],
+    };
+    const state = {
+      detail,
+      draft: '',
+      busy: false,
+      loading: false,
+      route,
+      toolIds: [],
+      methodIds: [],
+      sourceScope: ['all'],
+      attachments: [],
+      tabbitTabs: [],
+    };
+    const catalog = { runtime: { connected: true, model: 'gpt-5.4' }, models: [], sessions: [], capabilities: [], tools: [], harnesses: { allowed: true, access_allowed: true, items: [] }, harnessSessions: [] };
+    const term = terminalModel({
+      api: {},
+      controller: { state, setDraft() {}, cancel: async () => {}, setModel() {} },
+      catalog,
+      safeLog() {},
+      answerFeedback: new Map(),
+      openReferences: () => {},
+    });
+    term.skills = async () => [];
+    term.methods = async () => [];
+    term.messages = [
+      {
+        id: 'u-confirm',
+        role: 'user',
+        text: '请按以下确认的研究提纲执行：\n1. 公司基本面与盈利质量\n2. 行业景气与竞争格局\n3. 盈利预测与估值区间\n补充要求：重点覆盖 1.6T 硅光进展',
+        turn: {
+          turnId: 't-confirm',
+          status: 'completed',
+          steps: [],
+          plan: [],
+          sources: [],
+          suggestions: [],
+          turnMeta: {
+            turnId: 't-confirm',
+            status: 'completed',
+            deepResearch: true,
+          },
+        },
+      },
+      {
+        id: 'a-confirm',
+        role: 'assistant',
+        text: '已完成 3 章深度研究结论汇总。',
+        turn: {
+          turnId: 't-confirm',
+          status: 'completed',
+          steps: [],
+          plan: [],
+          sources: [],
+          suggestions: [],
+          turnMeta: { turnId: 't-confirm', status: 'completed', deepResearch: true },
+        },
+      },
+    ];
+    wb.paint({
+      className: 'app-shell',
+      rail: primaryRailModel({ route }),
+      topbar: topbarModel({ route, contextOpen: false }),
+      page: '',
+      context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+      fingpt: fingptWorkspaceModel({ route, state, detail, catalog, terminal: term, session: null, isStandalone: true }),
+    });
+    await flush(60);
+
+    const bubble = env.root.querySelector('[data-confirmed-outline-bubble="true"]');
+    assert.ok(bubble, 'Confirmed-outline user turn renders as compact collapsible bubble');
+    assert.equal(bubble.getAttribute('data-open'), 'false', 'Confirmed-outline bubble starts collapsed');
+    assert.match(bubble.textContent || '', /已确认研究提纲 · 3 章深度并行/);
+    assert.match(bubble.textContent || '', /重点覆盖 1\.6T 硅光进展/);
+    assert.equal(env.root.querySelector('[data-confirmed-outline-body="true"]'), null);
+    env.root.querySelector('[data-confirmed-outline-toggle="true"]').click();
+    await flush(20);
+    assert.equal(bubble.getAttribute('data-open'), 'true');
+    const bodyText = env.root.querySelector('[data-confirmed-outline-body="true"]')?.textContent || '';
+    assert.match(bodyText, /公司基本面与盈利质量/);
+    assert.match(bodyText, /盈利预测与估值区间/);
+  } finally {
+    try { wb?.dispose?.(); } catch { /* ignore */ }
+    env.restore();
+  }
 });

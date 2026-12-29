@@ -524,6 +524,7 @@ export function FinGPTPlanOutlineCard({
   const [saveTplName, setSaveTplName] = useState('');
   const [addingOpen, setAddingOpen] = useState(false);
   const [newItemText, setNewItemText] = useState('');
+  const [questionsOpen, setQuestionsOpen] = useState(false);
   const [supplementNote, setSupplementNote] = useState('');
   const [useDeep, setUseDeep] = useState(defaultDeepResearch);
   const [submitting, setSubmitting] = useState(false);
@@ -550,6 +551,7 @@ export function FinGPTPlanOutlineCard({
     setSaveTplName('');
     setAddingOpen(false);
     setNewItemText('');
+    setQuestionsOpen(false);
     setSupplementNote('');
     setSubmitting(false);
     setSubmittedCount(null);
@@ -1402,30 +1404,47 @@ export function FinGPTPlanOutlineCard({
       </ul>
 
       {parsed.questions.length > 0 && (
-        <div className="fg-plan-outline-questions" data-plan-outline-questions="true">
-          <span className="fg-plan-outline-questions-label">待确认 · 点击快速回复</span>
-          <div className="fg-plan-outline-questions-list">
-            {parsed.questions.map((q, qIdx) => {
-              const answered = new RegExp(`(?:问题\\s*${qIdx + 1}\\s*[：:]|Q\\s*${qIdx + 1}\\b)`, 'i').test(
-                supplementNote,
-              );
-              return (
-                <button
-                  key={qIdx}
-                  type="button"
-                  className={`fg-plan-outline-question-btn${answered ? ' is-answered' : ''}`}
-                  data-plan-outline-question={qIdx + 1}
-                  data-answered={answered ? 'true' : undefined}
-                  onClick={() => handleQuickReplyQuestion(qIdx)}
-                >
-                  <span className="fg-plan-outline-question-tag is-num">
-                    {answered ? <ShellIcon name="check" /> : `Q${qIdx + 1}`}
-                  </span>
-                  <span className="fg-plan-outline-question-text">{q}</span>
-                </button>
-              );
-            })}
-          </div>
+        <div
+          className="fg-plan-outline-questions"
+          data-plan-outline-questions="true"
+          data-open={questionsOpen ? 'true' : 'false'}
+        >
+          <button
+            type="button"
+            className={`fg-plan-outline-questions-toggle${questionsOpen ? ' is-open' : ''}`}
+            data-plan-outline-questions-toggle="true"
+            aria-expanded={questionsOpen}
+            onClick={() => setQuestionsOpen((v) => !v)}
+          >
+            <span className="fg-plan-outline-questions-label">
+              可选口径补充 · {parsed.questions.length} 项（不填将按默认执行）
+            </span>
+            <ShellIcon name="chevronDown" />
+          </button>
+          {questionsOpen && (
+            <div className="fg-plan-outline-questions-list">
+              {parsed.questions.map((q, qIdx) => {
+                const answered = new RegExp(`(?:问题\\s*${qIdx + 1}\\s*[：:]|Q\\s*${qIdx + 1}\\b)`, 'i').test(
+                  supplementNote,
+                );
+                return (
+                  <button
+                    key={qIdx}
+                    type="button"
+                    className={`fg-plan-outline-question-btn${answered ? ' is-answered' : ''}`}
+                    data-plan-outline-question={qIdx + 1}
+                    data-answered={answered ? 'true' : undefined}
+                    onClick={() => handleQuickReplyQuestion(qIdx)}
+                  >
+                    <span className="fg-plan-outline-question-tag is-num">
+                      {answered ? <ShellIcon name="check" /> : `Q${qIdx + 1}`}
+                    </span>
+                    <span className="fg-plan-outline-question-text">{q}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 

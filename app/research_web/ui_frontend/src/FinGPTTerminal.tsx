@@ -20,6 +20,7 @@ import {
   type FinGPTRichComposerHandle,
 } from './FinGPTRichComposer';
 import { parseInboundFinGPTParams, resolveFinGPTWorkspaceHref } from './fingpt-ticker-links';
+import { parsePlanOutline } from './FinGPTPlanOutlineCard';
 import { cleanHarnessDisplayName, ShellIcon } from './icons';
 import { wordDocument } from './FinGPTWord';
 import { exportImage, exportName, printReport, reportTitle, type ResearchExport } from './FinGPTExport';
@@ -2471,11 +2472,31 @@ export function FinGPTTerminal(p:FormProps) {
     setMemoryRecallExpanded(false);
     notifyToast(`已挂载 ${items.length} 篇历史研究为本轮参考上下文`);
   };
+  const lastMessage = t.messages[t.messages.length - 1];
+  const hasPendingPlanBlueprint = useMemo(() => {
+    if (running || !lastMessage || lastMessage.role !== 'assistant' || lastMessage.streaming) return false;
+    if (lastMessage.turn?.status !== 'completed') return false;
+    const prevUser = t.messages
+      .slice(0, -1)
+      .reverse()
+      .find((msg) => msg.role === 'user');
+    const turnMeta = lastMessage.turnMeta || lastMessage.turn?.turnMeta;
+    const wasPlanTurn = Boolean(
+      turnMeta?.planFirst ||
+        lastMessage.turn?.turnMeta?.planFirst ||
+        prevUser?.inlineTokens?.some((tk) => tk.kind === 'plan') ||
+        /(?:^|\s)\/plan(?:\s|$)/i.test(prevUser?.text || ''),
+    );
+    if (!wasPlanTurn) return false;
+    return parsePlanOutline(lastMessage.text).items.length >= 2;
+  }, [running, lastMessage, t.messages]);
   const composerPlaceholder=canSteer
     ? '运行中，可输入补充要求随时纠偏…'
     : local
       ? '输入资产名称、股票代码，或试试「什么是 ETF？」'
-      : '想问什么都可以。@ 标的或文件，$ 使用技能，/ 输入命令';
+      : hasPendingPlanBlueprint
+        ? '可直接调整上方提纲并点「开始研究」，或在此补充要求…'
+        : '想问什么都可以。@ 标的或文件，$ 使用技能，/ 输入命令';
   const composer = (
     <FinGPTComposer
       p={p}
