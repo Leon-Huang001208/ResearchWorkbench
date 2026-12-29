@@ -51,9 +51,10 @@ def _window(rule):
     return periods
 
 
-def _sample(case, field, period, index, cutoff):
+def _sample(case, field, period, cutoff):
     # One fixed, fully synthetic A04/A05 series. A late revision and an undated
     # observation go through the same time checks as authorized observations.
+    index = (cutoff.year - 2020) * 12 + cutoff.month - 1
     observed = cutoff - timedelta(hours=1)
     if case == "partial":
         if index < (17 if field == "pb" else 2):
@@ -112,12 +113,12 @@ def _validate(raw, period, cutoff, market):
 
 def _check(field, periods, frozen, case, read, market):
     points = []
-    for index, period in enumerate(periods):
+    for period in periods:
         cutoff = datetime.combine(month_end(period), time.max, UTC)
         if cutoff > frozen:
             raw = {"status": "blocked", "reason": "after_project_cutoff"}
         elif case:
-            raw = _sample(case, field, period, index, cutoff)
+            raw = _sample(case, field, period, cutoff)
         elif read is None:
             raw = {"status": "blocked", "reason": "missing_binding"}
         else:
@@ -201,17 +202,13 @@ def apply(action: str, payload: dict, context: dict) -> dict:
         raise StoreError("不允许改动字段、缩短窗口或调整截止期", "coverage_mismatch", 422)
     original = rule.get("market")
     target = payload.get("target_market")
-    read = context.get("readiness")
-    if "target_market" in payload:
-        if (
-            not original
-            or not isinstance(target, str)
-            or not re.fullmatch(r"[A-Z0-9.]{1,32}", target)
-            or target == original
-        ):
-            raise StoreError("请指定与原文不同的迁移目标市场", "invalid_target_market", 422)
-        if read is not None:
-            read = partial(read, target_market=target)
+    if "target_market" in payload and (
+        not original
+        or not isinstance(target, str)
+        or not re.fullmatch(r"[A-Z0-9.]{1,32}", target)
+        or target == original
+    ):
+        raise StoreError("请指定与原文不同的迁移目标市场", "invalid_target_market", 422)
     case = None
     if sample:
         case = payload.get("sample_case", "partial")
@@ -231,6 +228,14 @@ def apply(action: str, payload: dict, context: dict) -> dict:
         else _instant(raw)
     )
     frozen = min(as_of, _instant(context["now"]))
+    return _collect(context, latest["id"], rule, periods, frozen, case, target)
+
+
+def _collect(context, extract_id, rule, periods, frozen, case, target):
+    original = rule.get("market")
+    read = context.get("readiness")
+    if target and read is not None:
+        read = partial(read, target_market=target)
     fields = [
         _check(field, periods, frozen, case, read, target or original) for field in rule["fields"]
     ]
@@ -273,6 +278,55 @@ def apply(action: str, payload: dict, context: dict) -> dict:
         "as_of": frozen.isoformat(),
         "start_month": periods[0],
         "end_month": periods[-1],
-        "extract_id": latest["id"],
+        "extract_id": extract_id,
         **({"sample_case": case} if case else {}),
     }
+
+
+def simulation_window(context: dict, coverage: dict, period: str) -> dict:
+    """Re-read a rolling decision window without moving the approved research snapshot."""
+    rule = coverage.get("data_rule")
+    original = _window(rule)
+    case = coverage.get("sample_case")
+    target = coverage.get("target_market")
+    if (
+        not isinstance(rule, dict)
+        or not original
+        or coverage.get("status") != "complete"
+        or coverage.get("end_month") != original[-1]
+        or coverage.get("start_month") != original[0]
+        or not coverage.get("input_market")
+        or coverage["input_market"] != (target or rule.get("market"))
+        or context["mode"] != ("sample" if case else "real")
+        or (case and (case != "complete" or target))
+        or [row["field"] for row in coverage["fields"]] != rule["fields"]
+    ):
+        raise StoreError("模拟需完整且同模式的获批窗口", "invalid_simulation_window", 409)
+    # The approved rule stays intact. Only the rolling observation dates move.
+    rolling = {**rule, "end_month": period}
+    rolling.pop("start_month", None)
+    periods = _window(rolling)
+    if not periods or period < original[-1]:
+        raise StoreError("模拟决策期不能早于获批窗口", "invalid_simulation_period", 409)
+    cutoff = datetime.combine(month_end(period), time.max, UTC)
+    if cutoff >= _instant(context["now"]):
+        raise StoreError("模拟决策月尚未结束", "future_simulation_period", 409)
+    snapshot = _collect(context, coverage["extract_id"], rule, periods, cutoff, case, target)
+    for before, after in zip(coverage["fields"], snapshot["fields"], strict=True):
+        previous = {point["period"]: point for point in before["points"]}
+        if list(previous) != original or len(before["points"]) != len(original):
+            raise StoreError("获批窗口不连续或存在重复期", "invalid_simulation_window", 409)
+        bindings = {(p.get("scope_key"), p.get("dataset_key")) for p in before["points"]}
+        if not case and (len(bindings) != 1 or not all(next(iter(bindings)))):
+            raise StoreError("获批窗口缺少唯一数据绑定", "invalid_simulation_binding", 409)
+        for point in after["points"]:
+            if point["status"] != "ready":
+                continue
+            if not case and (point.get("scope_key"), point.get("dataset_key")) not in bindings:
+                raise StoreError("模拟数据源或授权范围已变化", "simulation_binding_changed", 409)
+            prior = previous.get(point["period"])
+            if prior is not None and point != prior:
+                raise StoreError(
+                    "历史事实或凭据变化，需重新核验", "simulation_revision_changed", 409
+                )
+    return snapshot

@@ -200,11 +200,16 @@ class Research:
 
     def _data_access(self, owner, records):
         for row in records:
-            if (
-                row["mode"] == "real"
-                and row["action"] == "check_data"
-                and not data_adapter.can_read(self.store, owner, row["result"], **self.host)
-            ):
+            if row["mode"] != "real":
+                continue
+            result = row["result"]
+            if row["action"] == "check_data":
+                window = result
+            elif row["action"] == "event" and "signal_window" in result:
+                window = result["signal_window"]
+            else:
+                continue
+            if not data_adapter.can_read(self.store, owner, window, **self.host):
                 raise StoreError("无法核实数据读取权限", "data_denied", 403)
 
     def _snapshot(self, owner, draft_id, assignment_id=None) -> Snapshot:

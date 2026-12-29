@@ -3,7 +3,7 @@ import { Badge, Button, StatusBanner } from './components';
 import { resolveCurrentAccountId } from './device-prefs';
 import { currentHash, request, subscribe, type Draft, type Restricted } from './ResearchDrafts';
 import { RsiFields } from './RsiFields';
-import { EvidencePanel, Results } from './RsiResults';
+import { EvidencePanel, ObservationSummary, Results } from './RsiResults';
 import { actions, modeName, payloadFor, steps, simulationRuns, usableEntries, type Action, type Assignment, type Controls, type Snapshot } from './rsi-model';
 import { rsiStages, stageUrl, type Stage } from './rsi-navigation';
 import './styles/research-rsi.css';
@@ -153,7 +153,7 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
     {!!data.isolated_count && <StatusBanner tone="warning">有 {data.isolated_count} 条历史记录因权限或来源变化已隔离。</StatusBanner>}
     {data.mode === 'sample' && <span>样例仅用于流程验证，不能代替真实材料、用户批准或持续观察。</span>}
     {!reviewer && <details><summary>项目停止与恢复</summary><StopPanel scope={scope} draft={data.draft_id} onChange={reload} /></details>}
-    {stage === 'simulation' && simulationRuns(data).map(run => <span key={run.id}>{run.label}</span>)}
+    {stage === 'simulation' && <ObservationSummary view={data} />}
     {message && <span role="status">{message}</span>}
     {stage === 'evidence' && <EvidencePanel {...{ data, path, scope }} onDenied={reload} />}
     {!available.length && <StatusBanner tone="warning">{data.controls?.research_paused ? '研究已暂停，请核对全局与项目停止状态。' : prerequisite[stage]}</StatusBanner>}

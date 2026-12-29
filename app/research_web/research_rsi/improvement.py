@@ -172,7 +172,35 @@ def _compare(records: list[dict], baseline: dict, candidate: dict) -> dict:
     }
 
 
-def _events(start: dict, history: list[dict], approved: dict) -> tuple[list[dict], list[str]]:
+def _signal_pair(row: dict, baseline: dict, candidate: dict) -> dict:
+    # The first simulation signal can already be months beyond the research
+    # cutoff. Replay both versions on that signal's frozen inputs, not today's.
+    result = row["result"]
+    signal = result.get("signal") or {}
+    window = result.get("signal_window")
+    _require(isinstance(window, dict), "缺少当期信号的冻结窗口")
+    original = replay(baseline["result"], window)[-1]
+    alternative = replay(candidate["result"], window)[-1]
+    _require(
+        signal.get("id") == result["event_id"]
+        and signal.get("version") == baseline["id"]
+        and signal.get("period") == original["period"]
+        and signal.get("target") == original["target"],
+        "信号与当期获批策略重放不符",
+    )
+    return {
+        "signal_record_id": row["id"],
+        "signal_id": result["event_id"],
+        "version": baseline["id"],
+        "period": original["period"],
+        "approved_target": original["target"],
+        "candidate_target": alternative["target"],
+    }
+
+
+def _events(
+    start: dict, history: list[dict], baseline: dict, candidate: dict
+) -> tuple[list[dict], list[str], list[dict]]:
     orders = {}
     signals = {}
     origins = {}
@@ -188,24 +216,13 @@ def _events(start: dict, history: list[dict], approved: dict) -> tuple[list[dict
         kind = event.get("kind", "")
         identifier = event.get("order_id")
         if kind == "signal":
-            signals[result["event_id"]] = row
+            signals[result["event_id"]] = _signal_pair(row, baseline, candidate)
         elif kind == "order":
             source = signals.get(event.get("signal_id"))
             if not source:
                 raise StoreError("委托缺少本次运行的前置信号", "missing_signal", 409)
-            signal = source["result"].get("signal") or {}
-            _require(
-                signal.get("version") == start["version"]
-                and signal.get("period") == approved["period"]
-                and signal.get("target") == approved["target"],
-                "委托信号与获批策略目标不符",
-            )
             origins[identifier] = {
-                "signal_record_id": source["id"],
-                "signal_id": source["result"]["event_id"],
-                "version": signal["version"],
-                "period": signal["period"],
-                "approved_target": signal["target"],
+                **source,
                 "order_record_id": row["id"],
                 "ordered_quantity": event["quantity"],
             }
@@ -260,7 +277,7 @@ def _events(start: dict, history: list[dict], approved: dict) -> tuple[list[dict
                 }
             )
         book = result["ledger"]
-    return deviations, failures
+    return deviations, failures, list(signals.values())
 
 
 def _improve(payload: dict, records: list[dict], context: dict) -> dict:
@@ -308,7 +325,19 @@ def _improve(payload: dict, records: list[dict], context: dict) -> dict:
     # Re-evaluate the frozen end event rather than extending the observation
     # horizon to a later settlement, reconciliation or research decision.
     observed = bool(history) and simulation.verify_history(start, history, context)
-    deviations, failures = _events(start["result"], history, baseline["result"]["periods"][-1])
+    deviations, failures, pairs = _events(start["result"], history, baseline, candidate)
+    control["simulation_pairs"] = pairs
+    # A retried window may subsequently succeed. Keep its original gaps
+    # separate from the unresolved observation gates for this decision.
+    control["signal_gaps"] = [
+        {
+            "record_id": row["id"],
+            "period": row["result"]["signal_window"].get("end_month"),
+            "gaps": row["result"]["signal_window"]["gaps"],
+        }
+        for row in history
+        if row["result"]["status"] == "blocked" and row["result"].get("signal_window")
+    ]
     gaps = []
     if not observed or not deviations:
         gaps.append(

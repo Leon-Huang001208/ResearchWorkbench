@@ -4,6 +4,7 @@ from datetime import timedelta
 
 from core.observability import get_logger
 
+from . import coverage
 from .backtest import restriction
 from .contracts import digest
 from .ledger import (
@@ -124,6 +125,11 @@ def _authorize(action, payload, context):
             "state": "running",
             "approval_id": source["id"],
             "started_at": context["now"],
+            "first_period": (
+                record(context, approved["version"], "reproduce")["result"]["periods"][-1]["period"]
+                if context["mode"] == "sample"
+                else _month(now.year * 12 + now.month - 2)
+            ),
             "observation_complete": False,
             "sample_complete": False,
             "reconciled": False,
@@ -143,36 +149,102 @@ def _authorize(action, payload, context):
     return {**source["result"], **values}
 
 
-def _decision(result, context, now):
+def _month(index):
+    year, month = divmod(index, 12)
+    return f"{year:04d}-{month+1:02d}"
+
+
+def _periods(result, now):
+    start = instant(result["started_at"])
+    count = (now.year - start.year) * 12 + now.month - start.month + 1
+    # Sample clocks advance the approved example by one decision month at a
+    # time. A real account always starts with the last completed UTC month.
+    first = result.get("first_period") or _month(start.year * 12 + start.month - 2)
+    offset = int(first[:4]) * 12 + int(first[5:]) - 1
+    return [_month(offset + i) for i in range(count)]
+
+
+def _decision(result, context, now, window):
     version = result["version"]
     run = record(context, version, "reproduce")["result"]
-    coverage = record(context, run["coverage_id"], "check_data")["result"]
-    periods = replay(run, coverage)
-    require(periods and periods == run["periods"], "策略版本无法重放", 409)
-    decision = periods[-1]
-    cutoff = instant(decision["cutoff"])
-    require(cutoff < now and decision["effective"] == "next_tradable_time", "决策尚未生效", 409)
-    if context["mode"] == "real":
-        require(
-            (now.year - cutoff.year) * 12 + now.month - cutoff.month == 1,
-            "决策期已过，请核验最新月末信号",
-            409,
-        )
+    approved = record(context, run["coverage_id"], "check_data")["result"]
+    period = _periods(result, now)[-1]
+    require(
+        isinstance(window, dict)
+        and window.get("status") == "complete"
+        and window.get("end_month") == period
+        and all(
+            window.get(k) == approved.get(k)
+            for k in ("data_rule", "target_market", "input_market", "extract_id")
+        ),
+        "本期核验窗口与批准版本不符",
+        409,
+    )
+    require(replay(run, approved) == run["periods"], "策略版本无法重放", 409)
+    decision = replay(run, window)[-1]
+    require(
+        decision["period"] == period
+        and instant(decision["cutoff"]) < now
+        and decision["effective"] == "next_tradable_time",
+        "决策尚未生效",
+        409,
+    )
     return {
         "version": version,
-        "period": decision["period"],
+        "period": period,
+        "observation_month": now.date().isoformat()[:7],
         "target": decision["target"],
+        "percentile": decision["percentile"],
         "cutoff": decision["cutoff"],
         "data_version": decision["version"],
         "variant": run["variant"],
         "market": run["parameters"]["market"],
         "triggered": decision["triggered"],
+        "window_digest": digest(window),
     }
 
 
-def _signal(result, event, key, context, now):
-    decision = _decision(result, context, now)
-    require(not result["pending"] and not result.get("signal"), "本期已有信号或在途委托", 409)
+def _signal(result, event, key, context, now, history):
+    period = _periods(result, now)[-1]
+    require(
+        not result["pending"] and (result.get("signal") or {}).get("period") != period,
+        "本期已有信号或在途委托",
+        409,
+    )
+    require(event.get("period", period) == period, "仅可生成当前决策期信号", 409)
+    run = record(context, result["version"], "reproduce")["result"]
+    approved = record(context, run["coverage_id"], "check_data")["result"]
+    if "replay_window" in context:
+        window = context["replay_window"]
+    elif context["mode"] == "sample" and period == approved["end_month"]:
+        window = approved
+    else:
+        window = coverage.simulation_window(context, approved, period)
+    require(isinstance(window, dict), "缺少原信号窗口", 409)
+    result["signal_window"] = window
+    if window["status"] != "complete":
+        result.update(status="blocked", gaps=list(window["gaps"]), reconciled=False)
+        return
+    # The initial approval cannot detect revisions to months added later.
+    # Compare the overlap with the last accepted signal as well.
+    prior = next(
+        (
+            row["result"]["signal_window"]
+            for row in reversed(history)
+            if row["result"].get("event", {}).get("kind") == "signal"
+        ),
+        None,
+    )
+    if prior:
+        for before, after in zip(prior["fields"], window["fields"], strict=True):
+            points = {point["period"]: point for point in before["points"]}
+            require(
+                before["field"] == after["field"]
+                and all(points.get(point["period"], point) == point for point in after["points"]),
+                "模拟期间历史事实或凭据变化，需重新核验",
+                409,
+            )
+    decision = _decision(result, context, now, window)
     require(
         set(event) <= {"kind", "date", "symbol", "account", *decision}, "信号仅允许引用冻结决策"
     )
@@ -180,6 +252,7 @@ def _signal(result, event, key, context, now):
         require(
             field not in event or digest(event[field]) == digest(value), "信号与获批策略不符", 409
         )
+    result.pop("order_check", None)
     result["signal"] = {**decision, "created_at": context["now"], "id": key, "used": False}
 
 
@@ -193,7 +266,17 @@ def _order(result, event, history, now, context):
         "需关联本次运行中未使用的获批信号",
         409,
     )
-    decision = _decision(result, context, now)
+    require(signal.get("period") == _periods(result, now)[-1], "旧月信号已过期", 409)
+    source = next(
+        (
+            r
+            for r in reversed(history)
+            if r["result"].get("event_id") == signal["id"] and r["result"].get("signal_window")
+        ),
+        None,
+    )
+    require(source and source["result"]["signal"] == signal, "未找到对应的信号窗口", 409)
+    decision = _decision(result, context, now, source["result"]["signal_window"])
     require(
         instant(signal["created_at"]) < now and all(signal[k] == v for k, v in decision.items()),
         "信号已变更或尚未到执行时点",
@@ -350,7 +433,9 @@ def _event(result, payload, history, now, context):
             409,
         )
         if kind == "signal":
-            _signal(result, event, key, context, now)
+            _signal(result, event, key, context, now, history)
+            if result["status"] == "blocked":
+                return
         elif kind == "order":
             _order(result, event, history, now, context)
         elif kind == "pause":
@@ -406,6 +491,7 @@ def _observe(result, history, now, mode):
     end = instant(result["ended_at"]) if "ended_at" in result else now
     days = set()
     seen = set()
+    observed_periods = set()
     entries = [(row["result"], instant(row["created_at"])) for row in history]
     entries.append((result, now))
     for previous, timestamp in entries:
@@ -418,11 +504,18 @@ def _observe(result, history, now, mode):
             if kind != "end":
                 days.discard(timestamp.date())
             seen.add(kind)
+            if (
+                kind == "signal"
+                and previous.get("signal_window")
+                and previous["status"] == "complete"
+            ):
+                observed_periods.add(previous["signal"]["period"])
         if "statement" in previous:
             if previous["reconciled"]:
                 days.add(timestamp.date())
             else:
                 days.discard(timestamp.date())
+    missing_periods = [p for p in _periods(result, end) if p not in observed_periods]
     missing = sorted(set(result["required_events"]) - seen)
     elapsed = (end.date() - start.date()).days
     absent = max(0, elapsed + 1 - len(days))
@@ -432,6 +525,7 @@ def _observe(result, history, now, mode):
         and not result.get("invalidated")
         and result["reconciled"]
         and not missing
+        and not missing_periods
         and not absent
         and end - start >= timedelta(days=result["duration"])
         and end < instant(result["expires_at"])
@@ -440,6 +534,7 @@ def _observe(result, history, now, mode):
         observation_complete=ready and mode == "real",
         sample_complete=ready and mode == "sample",
         missing_events=missing,
+        missing_periods=missing_periods,
         missing_days=absent,
         elapsed_days=elapsed,
     )
@@ -449,7 +544,7 @@ def _observe(result, history, now, mode):
                 "已记录模拟进度",
                 "连续观察尚未完成或存在缺期",
                 "不可用于持续运行验收",
-                "逐日对账、补齐必经事件，期满后结束；已结束或缺期需另行审批新运行",
+                "每月核验窗口并生成信号、逐日对账、补齐必经事件，期满后结束。已结束或缺期需另行审批新运行",
             )
         )
 
@@ -483,6 +578,7 @@ def apply(action: str, payload: dict, context: dict) -> dict:
         "reconciliation_id",
         "evidence_refs",
         "external_stop_at",
+        "signal_window",
     ):
         result.pop(key, None)
     _bound(payload, result)
@@ -535,7 +631,10 @@ def apply(action: str, payload: dict, context: dict) -> dict:
         # fact and must remain available even if the account reader is offline.
         event = payload.get("event")
         ending = action == "event" and isinstance(event, dict) and event.get("kind") == "end"
-        refs = [] if ending else references(action, payload, context)
+        internal_signal = (
+            action == "event" and isinstance(event, dict) and event.get("kind") == "signal"
+        )
+        refs = [] if ending or internal_signal else references(action, payload, context)
         if refs is None:
             if result["state"] != "ended":
                 result["state"] = "paused"
@@ -568,21 +667,20 @@ def verify_history(start: dict, history: list[dict], context: dict) -> bool:
             or current.get("start_id") != start["id"]
             or now < prior_time
             or current.get("invalidated")
-            or current["status"] == "blocked"
         ):
             return False
         if (
             mode == "real"
             and (
                 row["action"] == "reconcile"
-                or (current.get("event") and current["event"]["kind"] != "end")
+                or (current.get("event") and current["event"]["kind"] not in ("end", "signal"))
             )
             and not current.get("evidence_refs")
         ):
             return False
         _bound(current, start["result"])
-        expected = {**previous, "gaps": []}
-        for field in ("event", "event_id", "statement", "duplicate_of"):
+        expected = {**previous, "gaps": [], "status": "complete"}
+        for field in ("event", "event_id", "statement", "duplicate_of", "signal_window"):
             expected.pop(field, None)
         # Stop is an account/project control, not a strategy event. Replay its
         # server-side timestamp on receipts, including a stop during commit.
@@ -594,11 +692,38 @@ def verify_history(start: dict, history: list[dict], context: dict) -> bool:
             ):
                 return False
             expected["state"] = "paused"
-        if row["action"] == "event" and current.get("event"):
+        if current["status"] == "blocked":
+            # A missing window publishes no event. A later successful signal
+            # and fresh statement still have to satisfy the original horizon.
+            window = current.get("signal_window")
+            if (
+                row["action"] != "event"
+                or any(k in current for k in ("event", "event_id", "statement", "duplicate_of"))
+                or not isinstance(window, dict)
+                or window.get("status") not in ("partial", "blocked")
+                or not window.get("gaps")
+                or window.get("end_month") != _periods(expected, now)[-1]
+                or expected["state"] != "running"
+                or expected["pending"]
+                or now >= instant(expected["expires_at"])
+            ):
+                return False
+            expected.update(reconciled=False, signal_window=window)
+        elif row["action"] == "event" and current.get("event"):
             if current["event_id"] in ids:
                 return False
             ids.add(current["event_id"])
-            _event(expected, current, [], now, {**context, "now": row["created_at"]})
+            _event(
+                expected,
+                current,
+                history[:index] if current["event"]["kind"] in ("signal", "order") else [],
+                now,
+                {
+                    **context,
+                    "now": row["created_at"],
+                    "replay_window": current.get("signal_window"),
+                },
+            )
             if current["event"]["kind"] == "end":
                 _observe(expected, history[:index], now, mode)
                 completed = expected[completion] and current[completion]
@@ -623,6 +748,7 @@ def verify_history(start: dict, history: list[dict], context: dict) -> bool:
             return False
         for field in (
             "signal",
+            "signal_window",
             "order_check",
             "ledger",
             "pending",

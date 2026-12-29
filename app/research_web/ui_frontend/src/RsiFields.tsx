@@ -29,15 +29,21 @@ function TradeFields({ row, sample = false, date, run }: { row?: number; sample?
   const prefix = historical ? `${row}.` : '';
   const receipts = { fill: '成交', settle: '结算', cancel: '撤单' };
   const kinds = historical ? kindNames : run?.ended ? receipts : run?.restricted ? { ...receipts, end: '结束' } : eventNames;
-  const signal = run?.latest.result.signal;
+  const previous = run?.latest.result.signal;
+  const outdated = previous?.observation_month && previous.observation_month !== new Date().toISOString().slice(0, 7);
+  const signal = outdated || previous?.used ? undefined : previous;
   const [kind, setKind] = useState(sample && historical && row < 4 ? Object.keys(kindNames)[row] || '' : '');
   const amount = (key: string, label: string, value?: number, optional = false) => input(prefix + key, label, 'number', sample ? value : undefined, optional);
   return <div className="rsi-grid">
     {historical && <><input type="hidden" name="row" value={row} />{input(prefix + 'date', '日期', 'date', date)}</>}
     {select(prefix + 'kind', '事件类型', kinds, kind, setKind)}
+    {!historical && kind === 'signal' && <span>
+      每个 UTC 自然月用新事件编号登记一次信号。{sample ? '样例首月使用获批基线，随后按月推移。' : '按上一个 UTC 月末的数据重算获批策略。'}
+      上月未用信号已失效，不能跨月委托。
+    </span>}
     {kind === 'order' && <>
-      {select('signal_id', '获批策略信号', signal && !signal.used ? { [signal.id]: `${signal.id} · ${signal.period} · 目标仓位 ${signal.target}` } : {}, signal?.id)}
-      {!signal || signal.used ? <span>请先登记本次运行的策略信号。</span> : <span>委托数量须符合目标仓位差额、单笔限额和整手约束。</span>}
+      {select('signal_id', '获批策略信号', signal ? { [signal.id]: `${signal.id} · ${signal.period} · 目标仓位 ${signal.target}` } : {}, signal?.id)}
+      {!signal ? <span>{outdated && '旧月信号已失效。'}请先登记本次运行的当月策略信号。</span> : <span>委托数量须符合目标仓位差额、单笔限额和整手约束。</span>}
     </>}
     {!historical && ['order', 'fill', 'cancel', 'settle'].includes(kind) && input('order_id', '委托编号')}
     {((historical && kind === 'fill') || (!historical && kind === 'order' && !sample)) && <>{select(prefix + 'trading_day', '交易日', yesNo, sample ? 'yes' : '')}{select(prefix + 'suspended', '停牌', yesNo, sample ? 'no' : '')}</>}

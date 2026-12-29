@@ -2,12 +2,14 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Badge, Button } from './components';
 import { currentHash, request } from './ResearchDrafts';
 import { resolveCurrentAccountId } from './device-prefs';
-import { actions, modeName, statusName, steps, usableEntries, type Evidence, type Gap, type Snapshot } from './rsi-model';
+import { actions, modeName, statusName, steps, simulationRuns, usableEntries, type Evidence, type Gap, type Snapshot } from './rsi-model';
 import { type Stage } from './rsi-navigation';
 
 type Page = { page: number; source_id: string; version: string; text: string };
 const decisions: Record<string, string> = { pending: '待核实', confirmed: '已确认', rejected: '不符合', uncertain: '存疑' };
 const labels: Record<string, string> = {
+  missing_periods: '遗漏策略月', observation_month: '观察月（UTC）', signal_window: '信号重算窗口', used: '已用于委托',
+  missing_days: '缺少对账的天数', missing_events: '缺少的必经事件', elapsed_days: '已过天数', started_at: '启动时间',
   target_market: '迁移市场', input_market: '数据标的', signal: '策略信号', signal_id: '信号编号', order_check: '委托校验',
   fields: '字段覆盖', points: '逐期数据', available: '可用', missing: '缺失', expected: '应有', period: '期间', field: '字段',
   status: '状态', reason: '原因', value: '值', visible_at: '可见时间', version: '版本', evidence_refs: '依据引用',
@@ -41,6 +43,19 @@ function Gaps({ gaps }: { gaps: Gap[] }) {
     <dt>已完成</dt><dd>{gap.completed}</dd><dt>阻塞</dt><dd>{gap.blocked}</dd>
     <dt>影响</dt><dd>{gap.impact}</dd><dt>恢复条件</dt><dd>{gap.resume}</dd>
   </dl></div>)}</>;
+}
+export function ObservationSummary({ view }: { view: Snapshot }) {
+  return <>{simulationRuns(view).map(({ id, latest, label }) => {
+    const { started_at, duration, expires_at, signal, missing_periods, missing_days, gaps } = latest.result;
+    return <section className="rwb-draft-material" key={id} aria-label={`模拟进度 ${id}`}>
+      <strong>{label}</strong>
+      <div>启动 {started_at ?? '未知'} · 冻结观察期 {duration ?? '未知'} 天 · 批准至 {expires_at ?? '未知'}</div>
+      {signal && <div>最近信号 {signal.id} · UTC 观察月 {signal.observation_month ?? '未记录'} · 策略月 {signal.period} · 目标仓位 {signal.target}</div>}
+      {missing_days !== undefined && <div>缺少对账 {missing_days} 天</div>}
+      {missing_periods && <div>遗漏策略月 · {missing_periods.join('、') || '无'}</div>}
+      {!!missing_periods?.length && <div role="status">{[...new Set(gaps.map(gap => gap.impact).filter(Boolean))].join('；') || '缺期会阻碍持续运行验收。'}</div>}
+    </section>;
+  })}</>;
 }
 export function Results({ view, stage }: { view: Snapshot; stage: Stage }) {
   const rows = [...view.records].reverse();

@@ -27,7 +27,8 @@ export type Entry = {
     data_rule?: { fields: string[]; months: number; end_month: string }; fields?: { field: string; expected: number; available: number; missing: number }[];
     target_market?: string; input_market?: string;
     start_id?: string; pending?: string[]; reconciled?: boolean; expires_at?: string; invalidated?: boolean;
-    signal?: { id: string; period: string; target: number; used: boolean };
+    started_at?: string; duration?: number; missing_periods?: string[]; missing_days?: number;
+    signal?: { id: string; observation_month?: string; period: string; target: number; used: boolean };
     variant?: string; sample_use?: string; periods?: { period: string }[]; account?: { id: string } | string;
     version?: string; run_id?: string; vehicle?: { symbol: string }; state?: string;
   };
