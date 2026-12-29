@@ -31,7 +31,7 @@ const directory = '#/reports?view=local';
 const projects = '#/fingpt?view=projects';
 const reference = ({ source_id, version }: Reference) => ({ source_id, version });
 const detailPath = (id: string) => `/${encodeURIComponent(id)}`;
-const currentHash = () => window.location.hash;
+const currentHash = () => globalThis.window?.location?.hash ?? '';
 function subscribe(notify: () => void) {
   window.addEventListener('hashchange', notify);
   window.addEventListener('focus', notify);
@@ -73,6 +73,7 @@ function failure(error: unknown) {
 export function ResearchDrafts({ entry, children }: Props) {
   const hash = useSyncExternalStore(subscribe, currentHash, () => '');
   const account = useSyncExternalStore(subscribe, resolveCurrentAccountId, () => '');
+  if (!globalThis.window?.location) return <>{children}</>;
   if (entry === 'reports' && hash && !/^#\/reports(?:[/?]|$)/.test(hash)) return null;
   const params = new URLSearchParams(hash.slice(hash.indexOf('?') + 1));
   const detail = entry === 'reports' && (params.has('source_id') || params.has('version'));
