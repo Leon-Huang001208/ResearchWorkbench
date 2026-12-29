@@ -7,7 +7,7 @@
   .fg-reader:has(:is(.fg-turn-rail, .fg-rail)) { padding-inline:var(--space-8); }
 }
 @media (width <= 65.625rem) {
-  :is(.fg-turn-rail, .fg-rail) { position:relative; left:auto; flex:none; margin-left:calc(-1 * var(--space-2)); align-self:flex-start; }
+  :is(.fg-turn-rail, .fg-rail) { position:relative; inset-inline-start:auto; left:auto; flex:none; margin-left:calc(-1 * var(--space-2)); align-self:flex-start; }
 }
 @media (max-width: 112rem) {
   .fg-main[data-both-sidebars='true'] :is(.fg-turn-rail, .fg-rail) { display:none; }

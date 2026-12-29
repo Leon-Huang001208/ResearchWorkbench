@@ -65,13 +65,14 @@
 /* T3-Code Left-Edge Turn Minimap Ruler & Floating Q&A Preview Card */
 :is(.fg-turn-rail, .fg-rail) {
   position: absolute;
-  left: calc(var(--space-1) - var(--space-3-5));
+  inset-inline-start: 0;
   top: 50%;
   transform: translateY(-50%);
   max-height: 94%;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  gap: 1px;
   overflow: visible;
   scrollbar-width: none;
   overscroll-behavior: contain;
@@ -82,15 +83,14 @@
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  width: var(--space-7);
-  height: var(--space-5);
+  width: 1.75rem;
+  height: var(--space-2);
   border: 0;
   padding: 0;
-  padding-inline-start: var(--space-1);
   background: transparent;
   cursor: pointer;
   color: var(--muted);
-  outline-offset: -2px;
+  outline-offset: 0;
 }
 :is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button):focus-visible {
   outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
@@ -99,32 +99,31 @@
 :is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button)::before {
   content: "";
   display: block;
-  width: 0.375rem;
+  width: 0.5rem;
   height: 2px;
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--muted) 42%, transparent);
+  background: color-mix(in srgb, var(--text) 18%, transparent);
 }
 :root:not([data-motion='reduced']) :is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button)::before {
   transition:
-    width var(--duration-fast) var(--glass-ease),
-    background-color var(--duration-fast) var(--glass-ease),
-    opacity var(--duration-fast) var(--glass-ease);
+    width 140ms ease,
+    background-color 140ms ease,
+    opacity 140ms ease;
 }
 :is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button):is([data-active='true'], [aria-current])::before {
-  width: 0.625rem;
   background: var(--text);
 }
 :is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button)[data-wave-dist='3']::before {
-  width: 0.5rem;
-  background: color-mix(in srgb, var(--text) 38%, transparent);
+  width: 0.625rem;
+  background: color-mix(in srgb, var(--text) 34%, transparent);
 }
 :is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button)[data-wave-dist='2']::before {
-  width: 0.625rem;
-  background: color-mix(in srgb, var(--text) 56%, transparent);
+  width: 0.75rem;
+  background: color-mix(in srgb, var(--text) 52%, transparent);
 }
 :is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button)[data-wave-dist='1']::before {
-  width: 0.875rem;
-  background: color-mix(in srgb, var(--text) 78%, transparent);
+  width: 0.9375rem;
+  background: color-mix(in srgb, var(--text) 76%, transparent);
 }
 :is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button):is([data-wave-dist='0'], :hover, :focus-visible)::before {
   width: 1.25rem;
@@ -135,7 +134,7 @@
 }
 .fg-rail-card {
   position: absolute;
-  left: calc(100% + var(--space-2-5));
+  inset-inline-start: calc(1.25rem + var(--space-3));
   top: 0;
   z-index: var(--z-overlay);
   width: 19rem;
