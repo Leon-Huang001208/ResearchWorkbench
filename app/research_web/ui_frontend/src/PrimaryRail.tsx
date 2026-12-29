@@ -229,8 +229,9 @@ function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: s
     const params = new URLSearchParams(query);
     const view = activeView ?? params.get('view');
     if (groupPage === 'fingpt') return item.id === (view === 'projects' ? 'projects' : 'ask');
+    const reportsPath = /^#\/reports(?:\/(local))?\/?$/.exec(path);
     const local = activeView ? activeView === 'local' : !params.has('q') && !params.has('status') &&
-      (path === '#/reports/local' || (/^#\/reports\/?$/.test(path) && view === 'local'));
+      reportsPath && (reportsPath[1] || view) === 'local';
     return item.id === (local ? 'local' : 'reports');
   }
   if (item.href === '#/skills?kind=skill') {

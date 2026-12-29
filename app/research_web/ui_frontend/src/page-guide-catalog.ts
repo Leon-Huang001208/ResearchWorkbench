@@ -56,6 +56,20 @@ export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
       '在新建研究的设置里可以选用 DSH。已创建的会话继续使用原有引擎。',
     ],
   },
+  'fingpt-projects': {
+    id: 'fingpt-projects',
+    module: 'FinGPT',
+    title: '研究项目',
+    tagline: '按项目整理会话、资料和产物，或继续处理已保存的研报问题。',
+    modules: [
+      { name: '研究草稿', summary: '查看当前账号可访问的草稿，核对研报版本、研究时点和下一步。' },
+      { name: '项目切换与新建', summary: '选择已有项目查看会话和资料，也可以为新的研究主题建立项目。' },
+    ],
+    steps: [
+      '从今日页选择研报并保存研究问题后，回到研究项目，点击对应草稿的「续接」。',
+      '在项目中引用资料时，先选择接收文件的会话。',
+    ],
+  },
   'market-dashboard': {
     id: 'market-dashboard',
     module: '市场',
@@ -700,6 +714,7 @@ export function resolvePageGuide(
   const asset = (params.get('asset') || '').trim();
 
   if (path === 'today') return PAGE_GUIDE_CATALOG['today'];
+  if (path === 'fingpt' && view === 'projects') return PAGE_GUIDE_CATALOG['fingpt-projects'];
   if (path === 'fingpt' && view === 'ask') return PAGE_GUIDE_CATALOG['fingpt-terminal'];
   if (!path || path === 'market' || path.startsWith('market/')) {
     if (view === 'ranking' || path === 'market/ranking') return PAGE_GUIDE_CATALOG['market-ranking'];
