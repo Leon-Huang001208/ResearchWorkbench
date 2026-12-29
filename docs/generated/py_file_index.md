@@ -6900,6 +6900,30 @@ Classes:
   - methods: __init__, _identity, _recheck, _metadata, indices
 
 
+## `app/research_web/datahub/monthly_facts.py`
+
+Module docstring:
+> Read-only monthly facts bound to the exact revision verified by DataHub.
+
+Imports:
+- `collections.abc`
+- `core.observability`
+- `datetime`
+- `market_store`
+- `market_store.models`
+- `readiness`
+- `readiness_receipts`
+
+Functions:
+- `_authorize`
+- `authorized_identity`
+  - Recheck the active entitlement before returning a snapshot identity.
+- `_blocked`
+- `_read`
+- `read_monthly_fact`
+  - Resolve the current Host grant and return only an independently verified fact.
+
+
 ## `app/research_web/datahub/onboarding/__init__.py`
 
 Module docstring:
@@ -23680,9 +23704,9 @@ Imports:
 - `collections`
 - `core.observability`
 - `data_adapter`
+- `datahub.monthly_facts`
 - `datetime`
 - `functools`
-- `market_store`
 - `re`
 - `store`
 
@@ -23706,19 +23730,15 @@ Module docstring:
 Imports:
 - `calendar`
 - `core.observability`
-- `datahub.readiness`
-- `datahub.readiness_receipts`
+- `datahub.monthly_facts`
 - `datetime`
-- `market_store`
-- `market_store.models`
+- `functools`
 
 Functions:
 - `month_end`
 - `_binding`
 - `can_read`
   - Reauthorize each distinct dataset before showing a stored snapshot.
-- `_blocked`
-- `_read`
 - `readiness`
   - Single-period Host callback. No network, fallback interpolation or writes.
 
