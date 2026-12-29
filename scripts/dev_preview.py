@@ -3916,6 +3916,29 @@ class DevPreviewMiddleware:
                 await self._send_json_error(send, status_code, payload)
                 return
 
+        # The preview shares one Host across simulated accounts. Bind drafts to
+        # the same server-selected user as the shell, rejecting stale tabs.
+        drafts = "/api/research/research-drafts"
+        if path == drafts or path.startswith(drafts + "/"):
+            from types import SimpleNamespace
+
+            from starlette.requests import Request
+
+            from app.research_web.multiuser.gateway import page_matches
+
+            user = SimpleNamespace(id=dev_user["id"])
+            if (
+                logged_out
+                or not dev_user.get("enabled", True)
+                or not page_matches(Request(working_scope), user)
+            ):
+                await self._send_json_error(send, 401, {"error": {"code": "account_changed"}})
+                return
+            working_scope = {
+                **working_scope,
+                "state": {**working_scope.get("state", {}), "user": user},
+            }
+
         if (method, path) not in STAGE2_BUFFERED_ROUTES:
             await self.app(working_scope, receive, send)
             return
