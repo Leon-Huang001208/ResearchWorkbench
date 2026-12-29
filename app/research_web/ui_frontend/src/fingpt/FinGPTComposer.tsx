@@ -273,7 +273,7 @@ export function FinGPTComposer({
           const style = addMenuRef.current!.style;
           const below = window.innerHeight - box.bottom;
           const above = home ? below < 80 && box.top > below : box.top >= 80;
-          const menuW = Math.min(352, Math.max(180, window.innerWidth * 0.75));
+          const menuW = Math.min(200, Math.max(152, window.innerWidth * 0.75));
           const clampedLeft = Math.max(8, Math.min(box.left, Math.max(8, window.innerWidth - menuW - 8)));
           style.left = Math.round(clampedLeft) + 'px';
           style.top = above ? 'auto' : box.bottom + 4 + 'px';
