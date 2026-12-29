@@ -239,6 +239,16 @@ function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: s
   );
 }
 
+function focusableFlyoutLinks(root: HTMLElement | null): HTMLAnchorElement[] {
+  if (!root) return [];
+  return Array.from(root.querySelectorAll<HTMLAnchorElement>('a[href]')).filter((link) => {
+    if (link.closest('[hidden], [inert], [aria-hidden="true"], [aria-disabled="true"], [disabled]')) return false;
+    if (link.hasAttribute('tabindex') && link.tabIndex < 0) return false;
+    if (typeof link.checkVisibility === 'function') return link.checkVisibility({ visibilityProperty: true });
+    return typeof link.getClientRects !== 'function' || link.getClientRects().length > 0;
+  });
+}
+
 function normalizeRouteHash(raw: string): string {
   const trimmed = (raw || '').trim();
   if (!trimmed || trimmed === '#' || trimmed === '#/') return '#/market';
@@ -535,7 +545,7 @@ export function PrimaryRail({ page, links, moduleItems, activeView, account, rep
                 if (!hasFlyout || !['ArrowRight', 'ArrowDown'].includes(event.key)) return;
                 event.preventDefault();
                 openModuleFlyout(group, event.currentTarget);
-                window.requestAnimationFrame(() => flyoutBodyRef.current?.querySelector('a')?.focus());
+                window.requestAnimationFrame(() => focusableFlyoutLinks(flyoutBodyRef.current)[0]?.focus());
               }}
               onClick={(event) => {
                 if (hasFlyout && event.detail !== 0 && (touchRef.current || window.matchMedia?.('(hover: none)').matches)) {
@@ -563,7 +573,7 @@ export function PrimaryRail({ page, links, moduleItems, activeView, account, rep
                 className={`rwb-dock-flyout${overlay.gliding ? ' is-gliding' : ''}${overlay.closing ? ' is-closing' : ''}`}
                 role="menu"
                 onKeyDown={(event) => {
-                  if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'Escape'].includes(event.key)) return;
+                  if (!['ArrowUp', 'ArrowDown', 'Home', 'End', 'ArrowLeft', 'Escape'].includes(event.key)) return;
                   event.preventDefault();
                   event.stopPropagation();
                   if (event.key === 'ArrowLeft' || event.key === 'Escape') {
@@ -571,9 +581,16 @@ export function PrimaryRail({ page, links, moduleItems, activeView, account, rep
                     closeImmediately();
                     return;
                   }
-                  const items = Array.from(event.currentTarget.querySelectorAll('a'));
+                  const items = focusableFlyoutLinks(event.currentTarget);
+                  if (!items.length) return;
+                  if (event.key === 'Home' || event.key === 'End') {
+                    items[event.key === 'Home' ? 0 : items.length - 1]?.focus();
+                    return;
+                  }
                   const index = items.indexOf(document.activeElement as HTMLAnchorElement);
-                  items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+                  const step = event.key === 'ArrowDown' ? 1 : -1;
+                  const start = index < 0 && step < 0 ? 0 : index;
+                  items[(start + step + items.length) % items.length]?.focus();
                 }}
                 aria-label={`${overlay.group.title}子功能`}
                 style={{ top: 0, left: `${overlay.left}px`, transform: `translate3d(0, ${overlay.top}px, 0)` }}
