@@ -1846,6 +1846,13 @@ test('Plan outline card filters out tool/methodology noise, supports supplement 
     // 3. Plan outline card extracts ONLY the 4 true chapters (zero DataHub tools / methodology / confirmation questions)
     const card = env.root.querySelector('[data-plan-outline-card="true"]');
     assert.ok(card, 'Plan outline card renders for /plan turn');
+    assert.equal(card.getAttribute('data-outline-origin'), 'plan', '/plan card declares plan origin');
+    assert.match(card.querySelector('.fg-plan-outline-title')?.textContent || '', /提纲规划/, '/plan card header shows 提纲规划');
+    assert.match(card.querySelector('.fg-plan-outline-pill')?.textContent || '', /单轮直出/, '/plan card pill shows 单轮直出');
+    assert.equal(card.querySelector('[data-plan-outline-templates-trigger]'), null, '/plan card hides template dropdown');
+    assert.equal(card.querySelector('.fg-plan-outline-mode-seg'), null, '/plan card hides 单轮执行/深度并行 mode toggle');
+    assert.match(card.querySelector('[data-plan-outline-run="true"]')?.textContent || '', /开始执行/, '/plan card CTA shows 开始执行');
+    assert.equal(card.querySelector('[data-plan-outline-config-trigger]'), null, 'Per-chapter config drawer trigger is removed');
     const rows = Array.from(card.querySelectorAll('[data-plan-outline-row]'));
     assert.equal(rows.length, 4, 'Must extract only the 4 real outline chapters, ignoring tools/methodology/questions');
     const outlineListText = card.querySelector('.fg-plan-outline-list')?.textContent || '';
@@ -1914,7 +1921,8 @@ test('Plan outline card filters out tool/methodology noise, supports supplement 
 
     card.querySelector('[data-plan-outline-run="true"]').click();
     await flush(40);
-    assert.ok(sentPayload, 'Clicking 开始研究 sends compact prompt + structured confirmedOutline');
+    assert.ok(sentPayload, 'Clicking 开始执行 sends compact prompt + structured confirmedOutline');
+    assert.equal(sentPayload.opts?.deepResearch, false, '/plan card always submits with deepResearch: false');
     assert.match(sentPayload.prompt, /按已确认的 1 项研究提纲开始研究/);
     assert.match(sentPayload.prompt, /需要 Excel 情景估值表/);
     assert.deepEqual(
@@ -3232,20 +3240,12 @@ test('Deep Research acts as upgraded Plan mode: /deep & /plan are mutually exclu
     // Feature #3: Duplicate outline markdown is collapsed into quiet disclosure above the card
     assert.ok(env.root.querySelector('[data-plan-raw-collapse="true"]'), 'Duplicate outline markdown collapses cleanly into disclosure');
 
-    // Feature #2: Per-chapter deliverable + skill perspective drawer attaches micro-tags and forwards chapterSpecs
-    outlineCard.querySelector('[data-plan-outline-config-trigger]').click();
-    await flush(30);
-    const configDrawer = outlineCard.querySelector('[data-plan-outline-config]');
-    assert.ok(configDrawer, 'Per-chapter deliverable/skill config drawer opens');
-    configDrawer.querySelector('[data-plan-outline-deliverable-opt="xlsx"]').click();
-    await flush(20);
-    configDrawer.querySelector('[data-plan-outline-deliverable-opt="chart"]').click();
-    await flush(20);
-    assert.equal(outlineCard.querySelector('[data-plan-outline-tag="xlsx"]'), null, 'Duplicate micro-tags stay hidden while config drawer is open');
-    outlineCard.querySelector('[data-plan-outline-config-trigger]').click();
-    await flush(20);
-    assert.ok(outlineCard.querySelector('[data-plan-outline-tag="xlsx"]'), 'Excel deliverable micro-tag appears on chapter once drawer closes');
-    assert.ok(outlineCard.querySelector('[data-plan-outline-tag="chart"]'), 'Chart deliverable micro-tag appears on chapter once drawer closes');
+    // Feature #2: Streamlined chapter rows omit per-chapter config drawer (only edit + remove hover icons), and /deep shows flagship blueprint controls
+    assert.equal(outlineCard.querySelector('[data-plan-outline-config-trigger]'), null, 'Per-chapter slider/config trigger is removed');
+    assert.equal(outlineCard.getAttribute('data-outline-origin'), 'deep');
+    assert.match(outlineCard.querySelector('.fg-plan-outline-title')?.textContent || '', /深度研究/);
+    assert.match(outlineCard.querySelector('.fg-plan-outline-pill')?.textContent || '', /分章并行/);
+    assert.match(outlineCard.querySelector('[data-plan-outline-run="true"]')?.textContent || '', /开始研究/);
 
     // Feature #4: Outline template menu applies built-in institutional template & saves custom template
     outlineCard.querySelector('[data-plan-outline-templates-trigger="true"]').click();

@@ -1096,7 +1096,16 @@ export function FinGPTMessageFeed({
                     sourceKey={m.id || String(i)}
                     sourceTurnId={m.turn?.turnId || turnMeta?.turnId}
                     markdown={m.text}
-                    defaultDeepResearch={turnMeta?.deepResearch ?? deepResearch}
+                    defaultDeepResearch={
+                      typeof turnMeta?.deepResearch === 'boolean'
+                        ? turnMeta.deepResearch
+                        : typeof m.turn?.turnMeta?.deepResearch === 'boolean'
+                          ? m.turn.turnMeta.deepResearch
+                          : prevUserForPlan?.inlineTokens?.some((tk) => tk.kind === 'plan') ||
+                              /(?:^|\s)\/plan(?:\s|$)/i.test(prevUserForPlan?.text || '')
+                            ? false
+                            : deepResearch
+                    }
                     busy={!enabled}
                     availableSkills={skillCatalog}
                     onEnsureSkills={onEnsureSkills}
