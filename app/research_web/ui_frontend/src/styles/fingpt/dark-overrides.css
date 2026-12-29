@@ -132,3 +132,25 @@
 :root[data-theme='dark'] .fg-user-quote-mark {
   background: color-mix(in srgb, var(--text) 18%, transparent);
 }
+:root[data-theme='dark'] :is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button)::before {
+  background: color-mix(in srgb, var(--muted) 52%, transparent);
+}
+:root[data-theme='dark'] :is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button)[data-wave-dist='3']::before {
+  background: color-mix(in srgb, var(--text) 46%, transparent);
+}
+:root[data-theme='dark'] :is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button)[data-wave-dist='2']::before {
+  background: color-mix(in srgb, var(--text) 64%, transparent);
+}
+:root[data-theme='dark'] :is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button)[data-wave-dist='1']::before {
+  background: color-mix(in srgb, var(--text) 82%, transparent);
+}
+:root[data-theme='dark'] :is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button):is([data-active='true'], [aria-current], [data-wave-dist='0'], :hover, :focus-visible)::before {
+  background: var(--text);
+}
+:root[data-theme='dark'] .fg-rail-card {
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--text) 14%, transparent);
+  box-shadow:
+    0 var(--space-2) var(--space-6) color-mix(in srgb, var(--canvas) 72%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--text) 6%, transparent);
+}

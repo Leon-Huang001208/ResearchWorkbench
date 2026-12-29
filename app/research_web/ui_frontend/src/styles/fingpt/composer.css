@@ -67,8 +67,8 @@
   }
 }
 @container fg-main (width < 64rem) {
-  .fg-turn-rail { display:none; }
-  .fg-reader:has(.fg-turn-rail) { padding-inline:0; }
+  :is(.fg-turn-rail, .fg-rail) { display:none; }
+  .fg-reader:has(:is(.fg-turn-rail, .fg-rail)) { padding-inline:0; }
 }
 .fg-direct { margin-top: var(--space-2); }
 .fg-terminal[data-home=false] .fg-mode { margin-block:0; }

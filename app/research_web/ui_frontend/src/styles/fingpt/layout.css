@@ -62,19 +62,126 @@
 .fg-head { padding-bottom: var(--space-2); flex-wrap: nowrap; }
 .fg-head .rwb-button { flex-shrink: 0; }
 .fg-reader { position:relative; min-height:8rem; flex:1; display:flex; }
-.fg-turn-rail {
-  position:absolute; left:calc(var(--space-1) - var(--space-3-5)); top:50%; transform:translateY(-50%); max-height:94%;
-  overflow-y:auto; scrollbar-width:none; overscroll-behavior:contain; z-index:1;
+/* T3-Code Left-Edge Turn Minimap Ruler & Floating Q&A Preview Card */
+:is(.fg-turn-rail, .fg-rail) {
+  position: absolute;
+  left: calc(var(--space-1) - var(--space-3-5));
+  top: 50%;
+  transform: translateY(-50%);
+  max-height: 94%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  overflow: visible;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+  z-index: var(--z-raised);
 }
-.fg-turn-rail button {
-  display:grid; place-items:center; width:var(--space-7); height:var(--space-6);
-  border:0; padding:0; background:transparent; cursor:pointer; color:var(--muted); outline-offset:-2px;
+:is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button) {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: var(--space-7);
+  height: var(--space-5);
+  border: 0;
+  padding: 0;
+  padding-inline-start: var(--space-1);
+  background: transparent;
+  cursor: pointer;
+  color: var(--muted);
+  outline-offset: -2px;
 }
-.fg-turn-rail button::before {
-  content:""; width:var(--space-2); height:2px; border-radius:var(--radius-pill); background:currentColor; opacity:.4;
+:is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  border-radius: var(--radius-xs);
 }
-.fg-turn-rail button:is(:hover,:focus-visible,[aria-current])::before { width:var(--space-4); opacity:1; }
-.fg-turn-rail button[aria-current] { color:var(--accent); }
+:is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button)::before {
+  content: "";
+  display: block;
+  width: 0.375rem;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--muted) 42%, transparent);
+}
+:root:not([data-motion='reduced']) :is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button)::before {
+  transition:
+    width var(--duration-fast) var(--glass-ease),
+    background-color var(--duration-fast) var(--glass-ease),
+    opacity var(--duration-fast) var(--glass-ease);
+}
+:is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button):is([data-active='true'], [aria-current])::before {
+  width: 0.625rem;
+  background: var(--text);
+}
+:is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button)[data-wave-dist='3']::before {
+  width: 0.5rem;
+  background: color-mix(in srgb, var(--text) 38%, transparent);
+}
+:is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button)[data-wave-dist='2']::before {
+  width: 0.625rem;
+  background: color-mix(in srgb, var(--text) 56%, transparent);
+}
+:is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button)[data-wave-dist='1']::before {
+  width: 0.875rem;
+  background: color-mix(in srgb, var(--text) 78%, transparent);
+}
+:is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button):is([data-wave-dist='0'], :hover, :focus-visible)::before {
+  width: 1.25rem;
+  background: var(--text);
+}
+:is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button):is([data-active='true'], [aria-current])[data-wave-dist]::before {
+  background: var(--text);
+}
+.fg-rail-card {
+  position: absolute;
+  left: calc(100% + var(--space-2-5));
+  top: 0;
+  z-index: var(--z-overlay);
+  width: 19rem;
+  max-width: min(19rem, calc(100vw - var(--space-12)));
+  padding: var(--space-3) var(--space-3-5);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  pointer-events: none;
+  text-align: left;
+}
+:root:not([data-motion='reduced']) .fg-rail-card {
+  transition:
+    opacity var(--duration-fast) var(--glass-ease),
+    transform var(--duration-fast) var(--glass-ease);
+}
+.fg-rail-card-q {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-snug);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fg-rail-card-a {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  line-height: var(--leading-relaxed);
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+:root[data-motion='reduced'] :is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button)::before,
+:root[data-motion='reduced'] .fg-rail-card {
+  transition: none;
+}
 .fg-history-hidden .fg-terminal { grid-template-columns:minmax(0,1fr); }
 .fg-options { overflow: auto; height: min(48vh,28rem); }
 .fg-options section, .fg-links a, .fg-sources li { padding-block: var(--space-3); border-bottom: 1px solid var(--line); }

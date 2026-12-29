@@ -4,14 +4,25 @@
   .fg-create { --fg-action:var(--space-10); }
 }
 @media (width > 65.625rem) {
-  .fg-reader:has(.fg-turn-rail) { padding-inline:var(--space-8); }
+  .fg-reader:has(:is(.fg-turn-rail, .fg-rail)) { padding-inline:var(--space-8); }
 }
 @media (width <= 65.625rem) {
-  .fg-turn-rail { position:relative; left:auto; flex:none; margin-left:calc(-1 * var(--space-2)); align-self:flex-start; }
+  :is(.fg-turn-rail, .fg-rail) { position:relative; left:auto; flex:none; margin-left:calc(-1 * var(--space-2)); align-self:flex-start; }
 }
 @media (max-width: 112rem) {
-  .fg-main[data-both-sidebars='true'] .fg-turn-rail { display:none; }
-  .fg-main[data-both-sidebars='true'] .fg-reader:has(.fg-turn-rail) { padding-inline:0; }
+  .fg-main[data-both-sidebars='true'] :is(.fg-turn-rail, .fg-rail) { display:none; }
+  .fg-main[data-both-sidebars='true'] .fg-reader:has(:is(.fg-turn-rail, .fg-rail)) { padding-inline:0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button)::before,
+  .fg-rail-card {
+    transition: none;
+  }
+}
+@media (hover: none) {
+  .fg-rail-card {
+    display: none;
+  }
 }
 @media (max-width:65.625rem) {
   .fg-terminal { grid-template-columns: minmax(0,1fr); }
