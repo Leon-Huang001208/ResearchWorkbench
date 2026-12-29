@@ -2009,3 +2009,194 @@ async def test_confirmed_outline_12_chapters_and_lead_synthesis_workspace_sync(
         # Stage 2 Lead Synthesis artifact must be persisted in workspace_files
         ws_paths = {f.get("path") for f in detail.get("workspace_files") or []}
         assert "artifacts/final_report.md" in ws_paths
+
+
+@pytest.mark.asyncio
+async def test_compare_mode_first_class_and_confirmed_outline_two_level_subtasks(
+    tmp_path: Path,
+) -> None:
+    """Verify first-class backend compare_mode and 2-level confirmed_outline subtasks -> todo.md & prompts."""
+    from app.research_web.fingpt_harness.prompt_builder import (
+        build_outline_single_agent_instruction,
+    )
+    from app.research_web.fingpt_harness.subagents import (
+        format_confirmed_outline_todo_markdown,
+        normalize_confirmed_outline,
+    )
+
+    # 1. Unit checks: normalize_confirmed_outline + todo.md generation + single-agent prompt
+    norm = normalize_confirmed_outline(
+        {
+            "chapters": ["盈利质量对比", "估值分位对比", "结论与配置建议"],
+            "supplement_note": "统一使用最新年报口径",
+            "chapter_specs": [
+                {
+                    "title": "盈利质量对比",
+                    "subtasks": ["1.1 ROE 杜邦拆解", "自由现金流转换率"],
+                },
+                {
+                    "title": "估值分位对比",
+                    "subtasks": ["2.1 近五年 PE/PB 分位"],
+                },
+                {
+                    "title": "结论与配置建议",
+                    "subtasks": ["3.1 风险排序与适用资金偏好"],
+                },
+            ],
+        }
+    )
+    assert norm is not None
+    assert len(norm["chapter_specs"]) == 3
+    assert norm["chapter_specs"][0]["subtasks"] == ["ROE 杜邦拆解", "自由现金流转换率"]
+
+    todo_md = format_confirmed_outline_todo_markdown(norm)
+    assert "- [ ] 1. 盈利质量对比" in todo_md
+    assert "  - [ ] 1.1 ROE 杜邦拆解" in todo_md
+    assert "  - [ ] 1.2 自由现金流转换率" in todo_md
+    assert "  - [ ] 2.1 近五年 PE/PB 分位" in todo_md
+    parsed_tree = parse_todo_tree(todo_md)
+    assert len(parsed_tree) == 3
+    assert [c["number"] for c in parsed_tree[0]["children"]] == ["1.1", "1.2"]
+    assert [c["title"] for c in parsed_tree[0]["children"]] == ["ROE 杜邦拆解", "自由现金流转换率"]
+
+    single_inst = build_outline_single_agent_instruction(norm)
+    assert "1.1 ROE 杜邦拆解" in single_inst
+    assert "1.2 自由现金流转换率" in single_inst
+    assert "2.1 近五年 PE/PB 分位" in single_inst
+
+    # 2. Direct build_mode_instructions for compare_mode (normal & plan_first)
+    cmp_inst = build_mode_instructions(
+        "quick", workspace_dir=tmp_path, deep_research=False, compare_mode=True
+    )
+    assert "compare_mode=true" in cmp_inst
+    assert "标准化横向对比表" in cmp_inst
+    assert "基期=100" in cmp_inst
+    assert "风险排序" in cmp_inst
+
+    cmp_plan_inst = build_mode_instructions(
+        "quick", workspace_dir=tmp_path, deep_research=False, plan_first=True, compare_mode=True
+    )
+    assert "compare_mode=true" in cmp_plan_inst
+    assert "提纲规划要求" in cmp_plan_inst
+
+    # 3. End-to-end API: compare_mode=True keeps user prompt pure & injects directive server-side
+    store = Store(tmp_path / "store_compare_subtasks")
+    captured_ctxs: list[AdapterContext] = []
+
+    async def _handler(ctx: AdapterContext) -> AsyncIterator[AdapterEvent]:
+        captured_ctxs.append(ctx)
+        yield AdapterEvent("answer_final", {"text": f"完成：{ctx.turn_id}"})
+
+    orch = FinGPTHarnessOrchestrator(
+        store,
+        harness_registry=_FakeRegistry(),
+        adapter_factory=lambda _spec: _RecordingAdapter(_handler),
+    )
+    app = FastAPI()
+    app.include_router(create_router(orchestrator_resolver=lambda _req: orch))
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        r_sess = await client.post(
+            "/api/research/fingpt-harness/sessions",
+            json={"harness_id": "builtin-codex"},
+        )
+        assert r_sess.status_code == 201
+        sid = r_sess.json()["id"]
+
+        # 3a. Single-turn compare_mode=True
+        captured_ctxs.clear()
+        r_cmp = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/turns",
+            json={
+                "prompt": "对比贵州茅台与五粮液盈利能力",
+                "deep_research": False,
+                "compare_mode": True,
+            },
+        )
+        assert r_cmp.status_code == 202, r_cmp.text
+        d_cmp = await _wait_for_idle(orch, sid)
+        assert d_cmp["turns"][-1].get("compare_mode") is True
+        user_msgs = [m for m in d_cmp["messages"] if m.get("role") == "user"]
+        assert user_msgs[-1]["text"] == "对比贵州茅台与五粮液盈利能力"
+        assert "[横向对比工作流]" not in user_msgs[-1]["text"]
+        assert "compare_mode=true" in captured_ctxs[-1].system_instructions
+        assert "标准化横向对比表" in captured_ctxs[-1].system_instructions
+
+        # 3b. Parallel confirmed_outline with 2-level subtasks + compare_mode=True
+        captured_ctxs.clear()
+        r_outline = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/turns",
+            json={
+                "prompt": "按已确认的 3 项研究提纲启动分章并行深度研究",
+                "deep_research": True,
+                "compare_mode": True,
+                "confirmed_outline": {
+                    "chapters": ["盈利质量对比", "估值分位对比", "结论与配置建议"],
+                    "chapter_specs": [
+                        {
+                            "title": "盈利质量对比",
+                            "subtasks": ["ROE 杜邦拆解", "自由现金流转换率"],
+                        },
+                        {
+                            "title": "估值分位对比",
+                            "subtasks": ["近五年 PE/PB 分位"],
+                        },
+                        {
+                            "title": "结论与配置建议",
+                            "subtasks": ["风险排序与适用资金偏好"],
+                        },
+                    ],
+                },
+            },
+        )
+        assert r_outline.status_code == 202, r_outline.text
+        d_out = await _wait_for_idle(orch, sid)
+        assert d_out["turns"][-1]["status"] == "completed"
+        assert d_out["turns"][-1].get("compare_mode") is True
+
+        # Verify artifacts/todo.md was initialized with exact 2-level tree
+        ws_root = orch._workspace(sid).root
+        written_todo = (ws_root / "artifacts" / "todo.md").read_text(encoding="utf-8")
+        assert "- [ ] 1. 盈利质量对比" in written_todo
+        assert "  - [ ] 1.1 ROE 杜邦拆解" in written_todo
+        assert "  - [ ] 1.2 自由现金流转换率" in written_todo
+        assert "  - [ ] 2.1 近五年 PE/PB 分位" in written_todo
+        assert len(d_out.get("todo_tree") or []) == 3
+        assert [c["title"] for c in d_out["todo_tree"][0]["children"]] == [
+            "ROE 杜邦拆解",
+            "自由现金流转换率",
+        ]
+
+        # Verify parallel chapter subagents & lead synthesis received exact subtasks + compare_mode
+        ch_ctxs = [c for c in captured_ctxs if "-ch-" in c.turn_id]
+        synth_ctx = next(c for c in captured_ctxs if c.turn_id.endswith("-synthesis"))
+        assert len(ch_ctxs) == 2
+        ch1_ctx = next(c for c in ch_ctxs if "第 1 章：盈利质量对比" in c.prompt)
+        ch2_ctx = next(c for c in ch_ctxs if "第 2 章：估值分位对比" in c.prompt)
+        assert "本章节已确认的二级子任务清单（完成后请逐项核验）" in ch1_ctx.prompt
+        assert "- [ ] 1.1 ROE 杜邦拆解" in ch1_ctx.prompt
+        assert "- [ ] 1.2 自由现金流转换率" in ch1_ctx.prompt
+        assert "- [ ] 2.1 近五年 PE/PB 分位" in ch2_ctx.prompt
+        assert "风险排序与适用资金偏好" in synth_ctx.system_instructions
+        assert "compare_mode=true" in synth_ctx.system_instructions
+
+        # 3c. Single-agent confirmed_outline (deep_research=False) injects subtasks into prompt
+        captured_ctxs.clear()
+        r_single = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/turns",
+            json={
+                "prompt": "按已确认的 2 项研究提纲开始研究",
+                "deep_research": False,
+                "confirmed_outline": {
+                    "chapters": ["行业空间", "竞争壁垒"],
+                    "chapter_specs": [
+                        {"title": "行业空间", "subtasks": ["TAM 测算", "渗透率拐点"]},
+                    ],
+                },
+            },
+        )
+        assert r_single.status_code == 202, r_single.text
+        await _wait_for_idle(orch, sid)
+        assert "1.1 TAM 测算" in captured_ctxs[-1].prompt
+        assert "1.2 渗透率拐点" in captured_ctxs[-1].prompt

@@ -3909,10 +3909,30 @@ test('Plan outline parser handles 待确认 status tag on H1 title, pre-check ig
     'Must extract exact 5 top-level chapters without flipping into questions or leaking nested scenario bullets',
   );
   assert.equal(parsed.items.length, 5);
+  assert.deepEqual(
+    parsed.items[0].subtasks?.map((s) => s.text),
+    [
+      '业务与产品结构：高速光模块 400G/800G/1.6T 占比演变',
+      '历史增长与周期：季度营收与毛利率波动复盘',
+    ],
+    'Chapter 1 captures 1.1 and 1.2 subtasks cleanly',
+  );
+  assert.deepEqual(
+    parsed.items[3].subtasks?.map((s) => s.text),
+    ['核心盈利驱动拆解', '情景假设', '历史估值分位与可比公司对标'],
+    'Chapter 4 captures 4.1/4.2/4.3 subtasks without leaking nested scenario bullets',
+  );
   assert.equal(
     parsed.items.some((item) => /悲观情景|基准情景|乐观情景|DataHub/.test(item.text)),
     false,
     'Sub-bullets under 4.2 or ignore block must never leak into outline chapters',
+  );
+  assert.equal(
+    parsed.items.some((item) =>
+      (item.subtasks || []).some((sub) => /悲观情景|基准情景|乐观情景|DataHub/.test(sub.text)),
+    ),
+    false,
+    'Sub-bullets under 4.2 or ignore block must never leak into subtasks either',
   );
   assert.equal(parsed.questions.length, 5, 'Must extract all 5 confirmation questions under ## 关键待确认问题');
   assert.match(parsed.questions[0], /研究用途/);
@@ -3947,7 +3967,175 @@ test('Plan outline parser handles 待确认 status tag on H1 title, pre-check ig
     ['动力与储能出货及份额', '单位盈利与碳酸锂周期韧性'],
     'Numbered chapter headings must resume outline extraction after a pre-check ignore block and ignore bulleted 1.1/2.1 sub-items',
   );
+  assert.deepEqual(
+    parsed2.items[0].subtasks?.map((s) => s.text),
+    ['全球装机量与海外市占率：追踪 Europe / US 渗透率', '储能大电芯出货节奏'],
+    'Bulleted 1.1 / 1.2 lines attach as subtasks under Chapter 1',
+  );
+  assert.deepEqual(
+    parsed2.items[1].subtasks?.map((s) => s.text),
+    ['单 Wh 净利拆解：复盘原材料波动传导'],
+    'Bulleted 2.1 line attaches as subtask under Chapter 2',
+  );
   assert.equal(parsed2.questions.length, 2, 'Must detect 需要你确认 heading and extract questions');
+
+  // Verify AlphaEngine 2-level collapsible subtasks in /deep vs pure 1-level /plan
+  const treeEnv = createDomEnv();
+  let treeWb = null;
+  try {
+    const { createWorkbench } = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?deep-tree-card=${Date.now()}`);
+    treeWb = createWorkbench(treeEnv.root);
+    const sentOutlineCalls = [];
+    const mountOutlineCard = async (isDeep) => {
+      const route = { page: 'fingpt', sessionId: isDeep ? 's-deep-tree' : 's-plan-flat', terminal: true };
+      const detail = {
+        id: route.sessionId,
+        title: '研究提纲测试',
+        session_family: 'external_harness',
+        fingpt_terminal: true,
+        deep_research: isDeep,
+        status: 'completed',
+        turns: [],
+        steps: [],
+        sources: [],
+      };
+      const state = {
+        detail,
+        draft: '',
+        busy: false,
+        loading: false,
+        route,
+        toolIds: [],
+        methodIds: [],
+        sourceScope: ['all'],
+        attachments: [],
+        tabbitTabs: [],
+      };
+      const catalog = {
+        runtime: { connected: true, model: 'gpt-5.4' },
+        models: [],
+        sessions: [],
+        capabilities: [],
+        tools: [],
+        harnesses: { allowed: true, access_allowed: true, items: [] },
+        harnessSessions: [],
+      };
+      const term = terminalModel({
+        api: {},
+        controller: { state, setDraft() {}, cancel: async () => {}, setModel() {} },
+        catalog,
+        safeLog() {},
+        answerFeedback: new Map(),
+        openReferences: () => {},
+      });
+      term.skills = async () => [];
+      term.methods = async () => [];
+      term.send = async (q, opts) => {
+        sentOutlineCalls.push({ q, opts });
+      };
+      term.messages = [
+        { id: `u-${isDeep ? 'd' : 'p'}`, role: 'user', text: '研究宁德时代' },
+        {
+          id: `a-${isDeep ? 'd' : 'p'}`,
+          role: 'assistant',
+          text: precheckIgnoreOutline,
+          turn: {
+            turnId: `t-${isDeep ? 'd' : 'p'}`,
+            status: 'completed',
+            steps: [],
+            plan: [],
+            sources: [],
+            suggestions: [],
+            turnMeta: {
+              turnId: `t-${isDeep ? 'd' : 'p'}`,
+              status: 'completed',
+              deepResearch: isDeep,
+              planFirst: true,
+            },
+          },
+        },
+      ];
+      treeWb.paint({
+        className: 'app-shell',
+        rail: primaryRailModel({ route }),
+        topbar: topbarModel({ route, contextOpen: false }),
+        page: '',
+        context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+        fingpt: fingptWorkspaceModel({ route, state, detail, catalog, terminal: term, session: null, isStandalone: true }),
+      });
+      await flush(60);
+    };
+
+    // 1. /plan stays pure 1-level (NO subtask toggle or tree)
+    await mountOutlineCard(false);
+    const planCard = treeEnv.root.querySelector('[data-plan-outline-card="true"]');
+    assert.ok(planCard && planCard.getAttribute('data-outline-origin') === 'plan');
+    assert.equal(planCard.querySelector('[data-plan-outline-subtasks-toggle]'), null, '/plan card must stay 1-level with NO subtask toggle');
+    planCard.querySelector('[data-plan-outline-run="true"]').click();
+    await flush(40);
+    assert.equal(sentOutlineCalls.length, 1);
+    assert.equal(sentOutlineCalls[0].opts.confirmedOutline?.chapterSpecs, undefined, '/plan confirm stays 1-level without subtask specs');
+
+    // 2. /deep shows collapsed subtask count + chevron, expands on click, supports toggle/edit/add/remove & forwards chapterSpecs[].subtasks
+    await mountOutlineCard(true);
+    const deepCard = treeEnv.root.querySelector('[data-plan-outline-card="true"]');
+    assert.ok(deepCard && deepCard.getAttribute('data-outline-origin') === 'deep');
+    const toggle1 = deepCard.querySelector('[data-plan-outline-subtasks-toggle="plan-item-1"]');
+    assert.ok(toggle1, '/deep chapter with subtasks shows compact count + chevron toggle');
+    assert.equal(toggle1.getAttribute('aria-expanded'), 'false', 'Subtasks start collapsed by default');
+    assert.match(toggle1.textContent || '', /2 项/);
+    assert.equal(deepCard.querySelector('[data-plan-outline-subtasks="plan-item-1"]'), null, 'Subtask tree hidden while collapsed');
+
+    toggle1.click();
+    await flush(30);
+    const subTree = deepCard.querySelector('[data-plan-outline-subtasks="plan-item-1"]');
+    assert.ok(subTree, 'Clicking toggle expands indented 2-level subtask tree');
+    assert.equal(subTree.querySelectorAll('[data-plan-subtask-row]').length, 2);
+
+    // Inline edit subtask 1.1
+    subTree.querySelector('[data-plan-subtask-edit="plan-sub-1-1"]').click();
+    await flush(20);
+    const subEditInput = subTree.querySelector('[data-plan-subtask-input="plan-sub-1-1"]');
+    assert.ok(subEditInput, 'Clicking subtask switches into sleek inline input');
+    subEditInput.value = '全球装机量与欧洲市占率复盘';
+    subEditInput._valueTracker?.setValue?.('');
+    subEditInput.dispatchEvent(new treeEnv.DomEvent('input', { bubbles: true }));
+    subEditInput.dispatchEvent(new treeEnv.DomEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' }));
+    await flush(20);
+
+    // Uncheck subtask 1.2
+    const subCheck2 = subTree.querySelector('[data-plan-subtask-check="plan-sub-1-2"]');
+    subCheck2.click();
+    await flush(20);
+
+    // Add subtask 1.3 via + 添加子任务
+    subTree.querySelector('[data-plan-subtask-add-trigger="plan-item-1"]').click();
+    await flush(20);
+    const subAddInput = subTree.querySelector('[data-plan-subtask-add-input="plan-item-1"]');
+    subAddInput.value = '北美储能订单放量节奏';
+    subAddInput._valueTracker?.setValue?.('');
+    subAddInput.dispatchEvent(new treeEnv.DomEvent('input', { bubbles: true }));
+    subTree.querySelector('[data-plan-subtask-add-confirm="plan-item-1"]').click();
+    await flush(20);
+
+    // Confirm run -> sends checked subtasks on chapterSpecs
+    deepCard.querySelector('[data-plan-outline-run="true"]').click();
+    await flush(40);
+    assert.equal(sentOutlineCalls.length, 2);
+    assert.deepEqual(sentOutlineCalls[1].opts.confirmedOutline?.chapterSpecs, [
+      {
+        title: '动力与储能出货及份额',
+        subtasks: ['全球装机量与欧洲市占率复盘', '北美储能订单放量节奏'],
+      },
+      {
+        title: '单位盈利与碳酸锂周期韧性',
+        subtasks: ['单 Wh 净利拆解：复盘原材料波动传导'],
+      },
+    ]);
+  } finally {
+    try { treeWb?.dispose?.(); } catch { /* ignore */ }
+    treeEnv.restore();
+  }
 
   // Also verify compact collapsible confirmed-outline user bubble in FinGPTMessageFeed
   const env = createDomEnv();

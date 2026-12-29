@@ -148,3 +148,8 @@ Research Web 的 FinGPT 使用迁入的 AlphaDesk React 问答组件及 Node 研
 ## 外置 Harness 编排器内部模块化拆分（2026-12-29）
 
 - **职责解耦与对外零破坏（`app/research_web/fingpt_harness/`）**：将 `orchestrator.py`（`4,095` → `1,098` 行）按运行期职责拆分为同包 6 个内部模块——`event_bus.py`（SSE 事件总线与环形缓冲分发）、`harness_resolution.py`（底座解析、能力探测与权限守卫）、`prompt_builder.py`（系统提示、提纲与来源账本提示词拼装）、`resume_handoff.py`（断点续跑与跨底座上下文交接）、`turn_dispatch.py`（轮次入队、引导与任务调度；同步在单 Agent `start_turn_flow` 的 `turn_meta` 持久化 `confirmed_outline` 供前端确认气泡还原章节结构）与 `turn_streaming.py`（流式输出消费与落盘收尾）；`FinGPTHarnessOrchestrator` 对外方法签名、路由契约与账本格式 100% 保持兼容，同步更新 `docs/generated/py_file_index.md`。
+
+## Wave-2：确认提纲二级子任务树与一等 `compare_mode`（2026-12-29）
+
+- **确认提纲二级子任务树透传（`routes.py`、`subagents.py`、`prompt_builder.py`）**：`ConfirmedOutlineChapterSpecPayload` 新增可选字段 `subtasks: list[str]`（`extra="forbid"`），`normalize_confirmed_outline` 规范化后在 `run_confirmed_outline_turn` 启动阶段以 fail-safe 方式写入精确二级缩进 `artifacts/todo.md`，并将每章已确认的二级子任务清单同步注入并行子智能体任务契约、总智能体汇总章节及单 Agent 执行提示词。
+- **一等后端 `compare_mode: bool`（`routes.py`、`orchestrator.py`、`turn_dispatch.py`、`events.py`、`prompt_builder.py`、`subagents.py`）**：`StartTurnRequest` 新增可选 `compare_mode: bool = False`，全链路透传并持久化至 `turn_meta["compare_mode"]`；启用时由 `prompt_builder.py::build_mode_instructions` 在服务端注入标准化多标的横向对比输出契约（同口径对比表、100 基数净值活图与关键分歧/风险结论），彻底消除前端向用户提问正文拼接原始模板指令的污染。回归位于 `tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py`。

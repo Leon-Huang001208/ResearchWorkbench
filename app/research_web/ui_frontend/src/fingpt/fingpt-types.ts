@@ -92,6 +92,8 @@ export type TurnMeta = {
   mode?: string;
   deepResearch?: boolean;
   planFirst?: boolean;
+  compareMode?: boolean;
+  confirmedOutline?: ConfirmedOutlineInput;
   status?: string;
   error?: string;
   resumedNative?: boolean;
@@ -274,6 +276,7 @@ export interface TerminalModel {
     opts?: {
       deepResearch?: boolean;
       planFirst?: boolean;
+      compareMode?: boolean;
       confirmedOutline?: ConfirmedOutlineInput;
       selectedSkills?: string[];
       pinnedSkills?: string[];

@@ -39,6 +39,14 @@ import type {
 
 type PickerProvider = NonNullable<FinGPTWorkspaceProps['harnessPickerData']>['providers'][number];
 
+export interface QueuedFollowUp {
+  id: string;
+  text: string;
+  segments: ComposerSegment[];
+  createdAt: number;
+  expanded?: boolean;
+}
+
 export function FinGPTComposer({
   p,
   t,
@@ -96,6 +104,7 @@ export function FinGPTComposer({
   canSteer,
   hasSendableInput,
   steering,
+  queuedFollowUps,
   canResumeInterrupted,
   resuming,
   pendingHandoff,
@@ -135,7 +144,12 @@ export function FinGPTComposer({
   onPasteFiles,
   onKeyDown,
   onSubmit,
-  onSubmitSteer,
+  onEnqueueFollowUp,
+  onSendQueuedNow,
+  onEditQueuedItem,
+  onRemoveQueuedItem,
+  onToggleQueueExpand,
+  onCancelRun,
   onSubmitResume,
   onToggleDeepResearch,
   onClosePlanMode,
@@ -200,6 +214,7 @@ export function FinGPTComposer({
   canSteer: boolean;
   hasSendableInput: boolean;
   steering: boolean;
+  queuedFollowUps: QueuedFollowUp[];
   canResumeInterrupted: boolean;
   resuming: boolean;
   pendingHandoff: HandoffRecord | null;
@@ -248,7 +263,12 @@ export function FinGPTComposer({
   onPasteFiles: (files: File[]) => void;
   onKeyDown: (event: React.KeyboardEvent) => void;
   onSubmit: () => void;
-  onSubmitSteer: () => void;
+  onEnqueueFollowUp: () => void;
+  onSendQueuedNow: (item: QueuedFollowUp) => void;
+  onEditQueuedItem: (item: QueuedFollowUp) => void;
+  onRemoveQueuedItem: (id: string) => void;
+  onToggleQueueExpand: (id: string) => void;
+  onCancelRun: () => void;
   onSubmitResume: () => void;
   onToggleDeepResearch: (next: boolean) => void;
   onClosePlanMode: () => void;
@@ -319,9 +339,88 @@ export function FinGPTComposer({
   );
 
   return (
-    <div
-      ref={composerAnchorRef}
-      className="fg-compose"
+    <>
+      {queuedFollowUps.length > 0 && (
+        <div className="fg-queue-stack" role="region" aria-label="排队待发消息" data-queue-stack="true">
+          {queuedFollowUps.map((item) => {
+            const displayText = item.text.trim();
+            const visualLen = Array.from(displayText).reduce((acc, ch) => acc + (ch.charCodeAt(0) > 0xff ? 2 : 1), 0);
+            const canExpand = visualLen > 48 || displayText.includes('\n');
+            const isExpanded = Boolean(item.expanded);
+            return (
+              <div
+                key={item.id}
+                className="fg-queue-item"
+                data-queue-item={item.id}
+                data-expanded={isExpanded ? 'true' : undefined}
+              >
+                <div className="fg-queue-card" data-queue-card="true">
+                  <span className="fg-queue-icon" aria-hidden="true">
+                    <ShellIcon name="chat" />
+                  </span>
+                  <span
+                    className={`fg-queue-text${isExpanded ? ' is-expanded' : ''}`}
+                    data-tooltip={!isExpanded && canExpand ? displayText : undefined}
+                  >
+                    {displayText}
+                  </span>
+                  {canExpand && (
+                    <button
+                      type="button"
+                      className="fg-queue-expand"
+                      data-queue-expand="true"
+                      aria-expanded={isExpanded}
+                      aria-label={isExpanded ? '收起排队内容' : '展开排队内容'}
+                      data-tooltip={isExpanded ? '收起' : '展开全文'}
+                      onClick={() => onToggleQueueExpand(item.id)}
+                    >
+                      <ShellIcon name={isExpanded ? 'chevronUp' : 'chevronDown'} />
+                    </button>
+                  )}
+                </div>
+                <div className="fg-queue-actions" role="group" aria-label="排队消息操作">
+                  <button
+                    type="button"
+                    className="fg-queue-action fg-queue-action--send"
+                    data-queue-send-now="true"
+                    data-steer-turn="true"
+                    aria-label="立即发送"
+                    data-tooltip={canSteer ? '立即中断当前轮并发送' : '立即发送'}
+                    disabled={steering || (!canSteer && !enabled)}
+                    onClick={() => onSendQueuedNow(item)}
+                  >
+                    <ShellIcon name="arrowUp" />
+                    <span>立即发送</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="fg-queue-action fg-queue-action--icon"
+                    data-queue-edit="true"
+                    aria-label="编辑排队消息"
+                    data-tooltip="编辑"
+                    onClick={() => onEditQueuedItem(item)}
+                  >
+                    <ShellIcon name="pencil" />
+                  </button>
+                  <button
+                    type="button"
+                    className="fg-queue-action fg-queue-action--icon"
+                    data-queue-remove="true"
+                    aria-label="移除排队消息"
+                    data-tooltip="移除"
+                    onClick={() => onRemoveQueuedItem(item.id)}
+                  >
+                    <ShellIcon name="close" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <div
+        ref={composerAnchorRef}
+        className="fg-compose"
       data-dragging={composerDragging}
       onDragOver={(e) => {
         if (!enabled || local) return;
@@ -593,7 +692,7 @@ export function FinGPTComposer({
           onPasteFiles={onPasteFiles}
           onKeyDown={onKeyDown}
           onSubmit={() => {
-            if (canSteer && hasSendableInput) onSubmitSteer();
+            if (canSteer && hasSendableInput) onEnqueueFollowUp();
             else onSubmit();
           }}
           editingQuoteId={quoteEditor && quoteEditor.mode === 'edit' ? quoteEditor.quoteId : null}
@@ -726,15 +825,15 @@ export function FinGPTComposer({
             <Button
               variant="primary"
               className="fg-send-btn fg-steer-btn"
-              data-steer-turn="true"
+              data-queue-add="true"
               data-send-state="queue"
-              aria-label="引导"
-              data-tooltip="发送引导指令，中断并按新要求衔接"
+              aria-label="加入队列"
+              data-tooltip="加入排队，等当前轮完成后自动发送"
               disabled={steering}
               pending={steering}
-              onClick={onSubmitSteer}
+              onClick={onEnqueueFollowUp}
             >
-              <ShellIcon name="forward" />
+              <ShellIcon name="arrowUp" />
             </Button>
           ) : t.canStop ? (
             <Button
@@ -744,7 +843,7 @@ export function FinGPTComposer({
               aria-label="停止"
               data-tooltip="停止"
               disabled={p.busy}
-              onClick={() => void run(t.cancel)}
+              onClick={onCancelRun}
             >
               <ShellIcon name="stop" />
             </Button>
@@ -784,6 +883,7 @@ export function FinGPTComposer({
       )}
       {p.error && <div className="fg-error">{p.error}</div>}
       {!t.ready && problem && <a href="#/settings/agents">打开外部 Agent 设置</a>}
-    </div>
+      </div>
+    </>
   );
 }

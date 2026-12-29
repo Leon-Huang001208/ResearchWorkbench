@@ -63,7 +63,6 @@ import type {
   WorkspaceFile,
 } from './fingpt/fingpt-types';
 import {
-  buildCompareWorkflowPrompt,
   buildMemoryContextBlock,
   buildOrderedMentionRows,
   consumeStreamBody,
@@ -82,11 +81,11 @@ import {
   synthesizePromptFromQuotes,
   timeOf,
 } from './fingpt/fingpt-helpers';
-import { FinGPTComposer } from './fingpt/FinGPTComposer';
+import { FinGPTComposer, type QueuedFollowUp } from './fingpt/FinGPTComposer';
 import { FinGPTFullscreenReader, FinGPTImageLightbox } from './fingpt/FinGPTFullscreenReader';
 import { FinGPTLegacyDesk, FinGPTLegacyHistory } from './fingpt/FinGPTLegacyDesk';
 import { FinGPTMarkdown } from './fingpt/FinGPTMarkdown';
-import { FinGPTLookupFeed, FinGPTMessageFeed, SessionHeading } from './fingpt/FinGPTMessageRow';
+import { FinGPTLookupFeed, FinGPTMessageFeed, SessionHeading, stripLegacyCompareText } from './fingpt/FinGPTMessageRow';
 import { FinGPTQuotePopover, FinGPTSelectionToolbar } from './fingpt/FinGPTQuotePopover';
 import { FinGPTTurnRail, type TurnRailItem } from './fingpt/FinGPTTurnRail';
 
@@ -134,6 +133,12 @@ export function FinGPTTerminal(p:FormProps) {
   const [requestedActivity,setRequestedActivity]=useState<{turnId?:string;step?:Step;branchId?:string;nonce:number} | null>(null);
   const [steering,setSteering]=useState(false);
   const [pendingSteer,setPendingSteer]=useState<{text:string;tokens?:InlineTokenPayload[];images?:Array<{path:string;name:string;src:string}>;status:'pending'|'read'} | null>(null);
+  const [queuedBySession,setQueuedBySession]=useState<Record<string,QueuedFollowUp[]>>({});
+  const queuedBySessionRef=useRef<Record<string,QueuedFollowUp[]>>(queuedBySession);
+  queuedBySessionRef.current=queuedBySession;
+  const autoDequeueArmedSessionRef=useRef<string | null>(null);
+  const queueSessionKey=p.sessionId || '__new__';
+  const queuedFollowUps=queuedBySession[queueSessionKey] || [];
   const [resuming,setResuming]=useState(false);
   const [selectionBar,setSelectionBar]=useState<{text:string;heading?:string;turnId?:string;prefix?:string;suffix?:string;top:number;left:number} | null>(null);
   const [quoteEditor,setQuoteEditor]=useState<
@@ -187,13 +192,23 @@ export function FinGPTTerminal(p:FormProps) {
   const propDeepResearch=p.researchDepth==='agent' || p.researchDepth==='deep';
   const deepResearch=deepResearchOverride!==null ? deepResearchOverride : propDeepResearch;
   useEffect(()=>{setDeepResearchOverride(null);setRequestedPanelFile(null);},[p.researchDepth,p.sessionId]);
-  useEffect(()=>{setPlanMode(false);setCompareMode(false);setMemoryRecall(null);setMemoryRecallExpanded(false);setDismissedRecallSymbols({});setAttachedMemories([]);},[p.sessionId]);
+  useEffect(()=>{autoDequeueArmedSessionRef.current=null;setPlanMode(false);setCompareMode(false);setMemoryRecall(null);setMemoryRecallExpanded(false);setDismissedRecallSymbols({});setAttachedMemories([]);},[p.sessionId]);
   const toggleDeepResearch=(next?:boolean)=>{
     const target=typeof next==='boolean' ? next : !deepResearch;
     setLocal(false);
-    if(target)setPlanMode(false);
+    if(target){
+      setPlanMode(false);
+      setCompareMode(false);
+    }
     setDeepResearchOverride(target);
     p.onResearchDepthChange?.(target ? 'agent' : 'quick');
+  };
+  const toggleCompareMode=(next:boolean)=>{
+    if(next){
+      setPlanMode(false);
+      if(deepResearch)toggleDeepResearch(false);
+    }
+    setCompareMode(next);
   };
   const mountedPinnedKey=(t.mountedCapabilities?.pinnedSkills || []).map(s=>s.id).join(',');
   useEffect(()=>{
@@ -740,14 +755,14 @@ export function FinGPTTerminal(p:FormProps) {
       if(!answerText && msg.turn?.answer)answerText=msg.turn.answer;
       items.push({
         id:msg.id || `turn-${items.length}`,
-        question:msg.text,
+        question:stripLegacyCompareText(msg.text),
         answer:answerText || undefined,
       });
     }
     if(pendingQuestion){
       items.push({
         id:`pending-${items.length}`,
-        question:currentQuestion,
+        question:stripLegacyCompareText(currentQuestion),
       });
     }
     return items;
@@ -1259,20 +1274,23 @@ export function FinGPTTerminal(p:FormProps) {
     }
   }
 
-  async function submitSteer(instructionText = serializedComposer.prompt || draft) {
-    const prevFocusList = serializedComposer.focusSelections;
-    const steerImageFiles = composerImageInputs;
-    const steerImageAtts = imageAttachments;
+  async function submitSteer(instructionText?: string, overrideSegments?: ComposerSegment[]): Promise<boolean> {
+    const fromQueued = overrideSegments !== undefined;
+    const sourceSegments = fromQueued ? overrideSegments : composerSegments;
+    const sourceSerialized = fromQueued ? serializeComposerSegments(sourceSegments) : serializedComposer;
+    const prevFocusList = sourceSerialized.focusSelections;
+    const steerImageFiles = fromQueued ? [] : composerImageInputs;
+    const steerImageAtts = fromQueued ? [] : imageAttachments;
     const clean =
-      instructionText.trim() ||
+      (instructionText ?? (sourceSerialized.prompt || draft)).trim() ||
       (prevFocusList.length > 0 ? synthesizePromptFromQuotes(prevFocusList) : '') ||
       (steerImageFiles.length > 0 || steerImageAtts.length > 0 ? '请结合新上传的图片调整当前研究。' : '');
     const sid = p.sessionId;
-    if (!canSteer || !clean || steering || !sid) return;
-    const invalidErr = findInvalidAsOfError(composerSegments);
+    if (!canSteer || !clean || steering || !sid) return false;
+    const invalidErr = findInvalidAsOfError(sourceSegments);
     if (invalidErr) {
       setAsOfError(invalidErr);
-      return;
+      return false;
     }
     setSteering(true);
     setProblem('');
@@ -1295,7 +1313,7 @@ export function FinGPTTerminal(p:FormProps) {
         source_type: 'image_attachment',
       })),
     ];
-    const combinedInlineTokens = [...steerImageTokens, ...serializedComposer.inlineTokens];
+    const combinedInlineTokens = [...steerImageTokens, ...sourceSerialized.inlineTokens];
     const prevInlineTokens = combinedInlineTokens.length ? combinedInlineTokens : undefined;
     const prevPendingImages = [
       ...steerImageFiles.map((f) => ({
@@ -1324,8 +1342,10 @@ export function FinGPTTerminal(p:FormProps) {
       const sentPaths = steerImageFiles.map((f) => f.path);
       setPendingSentImagePaths((prev) => Array.from(new Set([...prev, ...sentPaths])));
     }
-    setComposerSegments([]);
-    syncDraftToHost('');
+    if (!fromQueued) {
+      setComposerSegments([]);
+      syncDraftToHost('');
+    }
     try {
       const onEvent = (eventType: string, _payload: Record<string, unknown>, seq: number) => {
         if (seq > 0) {
@@ -1344,8 +1364,8 @@ export function FinGPTTerminal(p:FormProps) {
           setPendingSteer((cur) => (cur && cur.status === 'pending' ? { ...cur, status: 'read' } : cur));
         }
       };
-      const activeSkillIds = serializedComposer.selectedSkills;
-      const effectiveAsOf = serializedComposer.asOfDate || p.researchAsOf || undefined;
+      const activeSkillIds = sourceSerialized.selectedSkills;
+      const effectiveAsOf = sourceSerialized.asOfDate || p.researchAsOf || undefined;
       const activePicker = p.harnessPickerData?.active;
       const activeHarnessId = activePicker?.harnessId || undefined;
       const activeModelId = activePicker?.modelId || undefined;
@@ -1422,15 +1442,19 @@ export function FinGPTTerminal(p:FormProps) {
         }
       }
       await reopenRef.current?.();
+      return true;
     } catch (err) {
       setPendingSteer(null);
       if (steerImageFiles.length) {
         const sentSet = new Set(steerImageFiles.map((f) => f.path));
         setPendingSentImagePaths((prev) => prev.filter((item) => !sentSet.has(item)));
       }
-      setComposerSegments(prevSegments);
-      syncDraftToHost(serializeComposerSegments(prevSegments).plainText);
+      if (!fromQueued) {
+        setComposerSegments(prevSegments);
+        syncDraftToHost(serializeComposerSegments(prevSegments).plainText);
+      }
       failed(err);
+      return false;
     } finally {
       setSteering(false);
       setPendingSteer(null);
@@ -1616,7 +1640,7 @@ export function FinGPTTerminal(p:FormProps) {
     requestAnimationFrame(()=>{composerRef.current?.focus();});
   }
   function startNew(){
-    setPinned(undefined);setLocal(false);setAsOfError('');
+    setPinned(undefined);setLocal(false);setAsOfError('');setPlanMode(false);setCompareMode(false);
     dismiss();setRecord(undefined);setPending('');setSide(false);
     void run(async()=>{await t.reset();lastSyncedDraftRef.current='';setComposerSegments([]);});
   }
@@ -1847,7 +1871,12 @@ export function FinGPTTerminal(p:FormProps) {
     }
     notifyToast(`已引用至输入框（${payload.heading}）`);
   }
-  function submit(overrideQuestion?:string, overrideSegments?:ComposerSegment[]) {
+  function submit(
+    overrideQuestion?: string,
+    overrideSegments?: ComposerSegment[],
+    submitOpts?: { preserveComposer?: boolean },
+  ) {
+    const preserveComposer = Boolean(submitOpts?.preserveComposer);
     const currentSegs =
       overrideQuestion !== undefined
         ? [{kind:'text' as const,text:overrideQuestion}]
@@ -1858,12 +1887,19 @@ export function FinGPTTerminal(p:FormProps) {
     const rawQuestion =
       trimmedPrompt ||
       (overrideQuestion === undefined && activeQuotes.length > 0 ? synthesizePromptFromQuotes(activeQuotes) : '') ||
-      (overrideQuestion === undefined && hasUploadedImages ? '请分析已上传的图片。' : '');
-    const useCompareWorkflow = overrideQuestion === undefined && compareMode;
-    const baseQuestion = useCompareWorkflow
-      ? buildCompareWorkflowPrompt(rawQuestion, serialized.referencedTickers)
-      : rawQuestion;
-    const memoryBlock = overrideQuestion === undefined ? buildMemoryContextBlock(attachedMemories) : '';
+      (overrideQuestion === undefined && !preserveComposer && hasUploadedImages ? '请分析已上传的图片。' : '');
+    const useCompareWorkflow = overrideQuestion === undefined && !preserveComposer && compareMode;
+    const hasProseText = overrideQuestion !== undefined
+      ? Boolean(overrideQuestion.trim())
+      : serialized.plainText.trim().length > 0;
+    let baseQuestion = rawQuestion;
+    if (useCompareWorkflow && !hasProseText && serialized.referencedTickers.length >= 2) {
+      const tickerList = serialized.referencedTickers
+        .map((item) => (item.name && item.name !== item.symbol ? `${item.name}(${item.symbol})` : item.symbol))
+        .filter(Boolean);
+      baseQuestion = `对 ${tickerList.join('、')} 进行横向对比分析`;
+    }
+    const memoryBlock = overrideQuestion === undefined && !preserveComposer ? buildMemoryContextBlock(attachedMemories) : '';
     const question = memoryBlock && baseQuestion ? `${baseQuestion}\n\n${memoryBlock}` : baseQuestion;
     if(overrideQuestion === undefined){
       const invalidErr = findInvalidAsOfError(currentSegs);
@@ -1871,10 +1907,10 @@ export function FinGPTTerminal(p:FormProps) {
         setAsOfError(invalidErr);
         return;
       }
-      if(asOfError) return;
+      if(!preserveComposer && asOfError) return;
     }
     if(!enabled || t.errorReading || !question)return;
-    setAsOfError('');
+    if(!preserveComposer)setAsOfError('');
     if(local) {
       void fetchFor('lookup',async signal=>{
         const result=await t.lookup(question,signal);
@@ -1899,10 +1935,10 @@ export function FinGPTTerminal(p:FormProps) {
           ? {enabled:true,workers:collabWorkers.slice(0,2)}
           : undefined;
       const isFirstTurnInSession=t.messages.length===0;
-      const autoPlanForDeep=Boolean(m2Enabled && !local && deepResearch && isFirstTurnInSession && !activeCollab);
-      const effectivePlanFirst=Boolean(planMode || serialized.planFirst || autoPlanForDeep);
-      const turnImageFiles=overrideQuestion===undefined ? composerImageInputs : [];
-      const turnImageAtts=overrideQuestion===undefined ? imageAttachments : [];
+      const autoPlanForDeep=Boolean(m2Enabled && !local && deepResearch && !useCompareWorkflow && isFirstTurnInSession && !activeCollab);
+      const effectivePlanFirst=Boolean((!preserveComposer && planMode) || serialized.planFirst || autoPlanForDeep);
+      const turnImageFiles=overrideQuestion===undefined && !preserveComposer ? composerImageInputs : [];
+      const turnImageAtts=overrideQuestion===undefined && !preserveComposer ? imageAttachments : [];
       const imageInlineTokens:InlineTokenPayload[]=[
         ...turnImageFiles.map(f=>({
           kind:'file' as const,
@@ -1950,7 +1986,7 @@ export function FinGPTTerminal(p:FormProps) {
       }
       setPendingInlineTokens(baseInlineTokens);
       const memoryMaterials:ReferencedMaterialPayload[]=
-        overrideQuestion === undefined
+        overrideQuestion === undefined && !preserveComposer
           ? attachedMemories
               .filter((m): m is MemoryRecallItem & {kind:'report'|'knowledge'} => m.kind==='report' || m.kind==='knowledge')
               .map(m=>({source_type:m.kind,id:m.id,title:m.title,...(m.version?{version:m.version}:{})}))
@@ -1964,6 +2000,7 @@ export function FinGPTTerminal(p:FormProps) {
           await t.send(question,{
             deepResearch,
             ...(effectivePlanFirst?{planFirst:true}:{}),
+            ...(useCompareWorkflow?{compareMode:true}:{}),
             ...(sendSkillIds.length?{selectedSkills:sendSkillIds}:{}),
             ...(pinnedSkillIds.length?{pinnedSkills:pinnedSkillIds}:{}),
             ...(serialized.referencedTickers.length?{referencedTickers:serialized.referencedTickers}:{}),
@@ -1977,13 +2014,15 @@ export function FinGPTTerminal(p:FormProps) {
         }else{
           await t.send(question);
         }
-        setComposerSegments([]);
-        syncDraftToHost('');
-        setPlanMode(false);
-        setCompareMode(false);
-        setAttachedMemories([]);
-        setMemoryRecall(null);
-        setMemoryRecallExpanded(false);
+        if(!preserveComposer){
+          setComposerSegments([]);
+          syncDraftToHost('');
+          setPlanMode(false);
+          setCompareMode(false);
+          setAttachedMemories([]);
+          setMemoryRecall(null);
+          setMemoryRecallExpanded(false);
+        }
       } catch(err) {
         if(sentImagePathsThisTurn.length){
           const rollback=new Set(sentImagePathsThisTurn);
@@ -1998,6 +2037,124 @@ export function FinGPTTerminal(p:FormProps) {
       }
     });
   }
+  const enqueueFollowUp = () => {
+    const invalidErr = findInvalidAsOfError(composerSegments);
+    if (invalidErr) {
+      setAsOfError(invalidErr);
+      return;
+    }
+    const serialized = serializeComposerSegments(composerSegments);
+    const displayText =
+      serialized.prompt.trim() ||
+      serialized.plainText.trim() ||
+      (serialized.focusSelections.length > 0 ? synthesizePromptFromQuotes(serialized.focusSelections) : '');
+    if (!displayText) return;
+    const snapshotSegments = composerSegments.map((seg) => ({ ...seg }));
+    const nextItem: QueuedFollowUp = {
+      id: `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      text: displayText,
+      segments: snapshotSegments,
+      createdAt: Date.now(),
+      expanded: false,
+    };
+    setQueuedBySession((prev) => ({
+      ...prev,
+      [queueSessionKey]: [...(prev[queueSessionKey] || []), nextItem],
+    }));
+    setAsOfError('');
+    setComposerSegments([]);
+    syncDraftToHost('');
+    requestAnimationFrame(() => composerRef.current?.focus());
+  };
+  const handleRemoveQueuedItem = (id: string) => {
+    setQueuedBySession((prev) => {
+      const cur = prev[queueSessionKey] || [];
+      const filtered = cur.filter((x) => x.id !== id);
+      if (filtered.length === cur.length) return prev;
+      if (filtered.length === 0) {
+        const next = { ...prev };
+        delete next[queueSessionKey];
+        return next;
+      }
+      return { ...prev, [queueSessionKey]: filtered };
+    });
+  };
+  const handleToggleQueueExpand = (id: string) => {
+    setQueuedBySession((prev) => {
+      const cur = prev[queueSessionKey] || [];
+      return {
+        ...prev,
+        [queueSessionKey]: cur.map((x) => (x.id === id ? { ...x, expanded: !x.expanded } : x)),
+      };
+    });
+  };
+  const handleEditQueuedItem = (item: QueuedFollowUp) => {
+    handleRemoveQueuedItem(item.id);
+    const restored = item.segments.map((seg) => ({ ...seg }));
+    setComposerSegments(restored);
+    syncDraftToHost(serializeComposerSegments(restored).plainText);
+    setAsOfError('');
+    requestAnimationFrame(() => composerRef.current?.focus());
+  };
+  const handleSendQueuedNow = (item: QueuedFollowUp) => {
+    const key = queueSessionKey;
+    handleRemoveQueuedItem(item.id);
+    if (canSteer) {
+      void submitSteer(item.text, item.segments).then((ok) => {
+        if (!ok) {
+          setQueuedBySession((prev) => ({
+            ...prev,
+            [key]: [item, ...(prev[key] || [])],
+          }));
+        }
+      });
+      return;
+    }
+    if (enabled && !t.errorReading) {
+      submit(undefined, item.segments, { preserveComposer: true });
+    }
+  };
+  const handleCancelRun = () => {
+    autoDequeueArmedSessionRef.current = null;
+    void run(t.cancel);
+  };
+  useEffect(() => {
+    if (running) {
+      if (!steering && !resuming) {
+        autoDequeueArmedSessionRef.current = queueSessionKey;
+      }
+      return;
+    }
+    if (autoDequeueArmedSessionRef.current !== queueSessionKey) return;
+    if (steering || resuming || t.canStop) return;
+    const failedOrStopped =
+      Boolean(t.runError) ||
+      Boolean(t.errorReading) ||
+      t.status === 'cancelled' ||
+      t.status === 'failed' ||
+      t.status === 'interrupted';
+    if (failedOrStopped) {
+      autoDequeueArmedSessionRef.current = null;
+      return;
+    }
+    if (t.status !== 'completed') return;
+    if (!enabled || local) return;
+    autoDequeueArmedSessionRef.current = null;
+    const queue = queuedBySessionRef.current[queueSessionKey];
+    if (!queue || queue.length === 0) return;
+    const nextItem = queue[0];
+    setQueuedBySession((prev) => {
+      const cur = prev[queueSessionKey] || [];
+      const filtered = cur.filter((x) => x.id !== nextItem.id);
+      if (filtered.length === 0) {
+        const next = { ...prev };
+        delete next[queueSessionKey];
+        return next;
+      }
+      return { ...prev, [queueSessionKey]: filtered };
+    });
+    submit(undefined, nextItem.segments, { preserveComposer: true });
+  }, [running, t.status, t.runError, t.errorReading, t.canStop, enabled, local, steering, resuming, queueSessionKey]);
   const background=t.history.some(item=>item.running && item.id!==p.sessionId);
   useEffect(()=>{
     if(!background)return;
@@ -2147,7 +2304,10 @@ export function FinGPTTerminal(p:FormProps) {
         return next;
       });
       const next=!planMode;
-      if(next && deepResearch)toggleDeepResearch(false);
+      if(next){
+        if(deepResearch)toggleDeepResearch(false);
+        setCompareMode(false);
+      }
       setPlanMode(next);
       notifyToast(next ? '已开启「Plan」模式（先确认研究提纲，再单轮执行）' : '已关闭「Plan」模式');
       requestAnimationFrame(()=>composerRef.current?.focus());
@@ -2162,7 +2322,7 @@ export function FinGPTTerminal(p:FormProps) {
         return next;
       });
       const next=!compareMode;
-      setCompareMode(next);
+      toggleCompareMode(next);
       notifyToast(next ? '已开启「横向对比」工作流（标准化对比表 + 归一化活图 + 差异结论）' : '已关闭「横向对比」工作流');
       requestAnimationFrame(()=>composerRef.current?.focus());
       return;
@@ -2491,9 +2651,11 @@ export function FinGPTTerminal(p:FormProps) {
     ? '运行中，可输入补充要求随时纠偏…'
     : local
       ? '输入资产名称、股票代码，或试试「什么是 ETF？」'
-      : hasPendingPlanBlueprint
-        ? '可直接调整上方提纲并点「开始研究」，或在此补充要求…'
-        : '想问什么都可以。@ 标的或文件，$ 使用技能，/ 输入命令';
+      : compareMode
+        ? '横向对比模式：用 @ 选中 2 只及以上标的，或补充对比维度…'
+        : hasPendingPlanBlueprint
+          ? '可直接调整上方提纲并点「开始研究」，或在此补充要求…'
+          : '想问什么都可以。@ 标的或文件，$ 使用技能，/ 输入命令';
   const composer = (
     <FinGPTComposer
       p={p}
@@ -2552,6 +2714,7 @@ export function FinGPTTerminal(p:FormProps) {
       canSteer={canSteer}
       hasSendableInput={hasSendableInput}
       steering={steering}
+      queuedFollowUps={queuedFollowUps}
       canResumeInterrupted={canResumeInterrupted}
       resuming={resuming}
       pendingHandoff={pendingHandoff}
@@ -2707,7 +2870,12 @@ export function FinGPTTerminal(p:FormProps) {
         }
       }}
       onSubmit={() => submit()}
-      onSubmitSteer={() => void submitSteer()}
+      onEnqueueFollowUp={enqueueFollowUp}
+      onSendQueuedNow={handleSendQueuedNow}
+      onEditQueuedItem={handleEditQueuedItem}
+      onRemoveQueuedItem={handleRemoveQueuedItem}
+      onToggleQueueExpand={handleToggleQueueExpand}
+      onCancelRun={handleCancelRun}
       onSubmitResume={() =>
         void submitResume(
           p.harnessPickerData?.active
@@ -2721,7 +2889,7 @@ export function FinGPTTerminal(p:FormProps) {
       }
       onToggleDeepResearch={(next) => toggleDeepResearch(next)}
       onClosePlanMode={() => setPlanMode(false)}
-      onToggleCompareMode={(next) => setCompareMode(next)}
+      onToggleCompareMode={(next) => toggleCompareMode(next)}
       onSelectModel={(value) => {
         setLocal(value === 'local');
         if (value !== 'local' && value !== p.model) p.onModelChange?.(value);
@@ -2871,7 +3039,7 @@ export function FinGPTTerminal(p:FormProps) {
   }
 
   const handleCopyUserMessage = (m: Turn) => {
-    const copyText = (m.text || '').trim();
+    const copyText = stripLegacyCompareText(m.text || '').trim();
     if (!copyText) return;
     const mark = () => {
       setCopiedUserMsgId(m.id);
@@ -2891,12 +3059,21 @@ export function FinGPTTerminal(p:FormProps) {
 
   const handleEditUserMessage = (m: Turn) => {
     const editableTokens = Array.isArray(m.inlineTokens)
-      ? m.inlineTokens.filter((tok) => tok.source_type !== 'image_attachment')
+      ? m.inlineTokens
+          .filter((tok) => tok.source_type !== 'image_attachment')
+          .map((tok) => (tok.kind === 'text' && tok.text ? { ...tok, text: stripLegacyCompareText(tok.text) } : tok))
       : undefined;
-    const restored = inlineTokensToComposerSegments(editableTokens, m.text);
+    const cleanText = stripLegacyCompareText(m.text || '');
+    const restored = inlineTokensToComposerSegments(editableTokens, cleanText);
     setComposerSegments(restored.segments);
     syncDraftToHost(serializeComposerSegments(restored.segments).plainText);
-    if (restored.hasPlan) setPlanMode(true);
+    const turnCompareMode = Boolean(
+      m.turn?.turnMeta?.compareMode ||
+        m.turnMeta?.compareMode ||
+        String(m.text || '').includes('[横向对比工作流]'),
+    );
+    if (turnCompareMode) toggleCompareMode(true);
+    else if (restored.hasPlan) setPlanMode(true);
     if (restored.asOfDate) handleAsOfPick(restored.asOfDate);
     requestAnimationFrame(() => composerRef.current?.focus());
   };
@@ -2959,7 +3136,7 @@ export function FinGPTTerminal(p:FormProps) {
             onSave={(sendImmediately) => saveQuoteEditor(sendImmediately)}
           />
         )}
-        {sharedDesk && <SessionHeading title={record?.question || p.sessionTitle || t.messages.find((m) => m.role === 'user')?.text || '新研究'} />}
+        {sharedDesk && <SessionHeading title={stripLegacyCompareText(record?.question || p.sessionTitle || t.messages.find((m) => m.role === 'user')?.text || '新研究')} />}
         <div className="fg-mobile">
           <Button variant="ghost" onClick={() => setSide(true)}><ShellIcon name="sidebar" />研究记录</Button>
           <Button variant="ghost" onClick={startNew}><ShellIcon name="edit" />新建研究</Button>

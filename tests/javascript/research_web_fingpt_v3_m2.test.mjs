@@ -1049,8 +1049,76 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     compareSendBtn.click();
     await flush(80);
     assert.equal(sentCalls.length, 2);
-    assert.match(sentCalls[1].payload.prompt, /\[横向对比工作流\]/);
+    assert.doesNotMatch(
+      sentCalls[1].payload.prompt,
+      /\[横向对比工作流\]/,
+      'Compare workflow prompt must NEVER pollute user prompt/bubble with raw [横向对比工作流] boilerplate',
+    );
+    assert.match(sentCalls[1].payload.prompt, /600519\.SH/);
+    assert.match(sentCalls[1].payload.prompt, /518880\.SH/);
     assert.equal(env.root.querySelector('[data-compare-mode-chip="true"]'), null, 'Compare mode resets cleanly after submit');
+
+    // 9b2. First-class compare_mode & chapter_specs[].subtasks forwarding via terminal.send + startTurnStream + projectHarnessSession
+    await term.send('对比茅台与五粮液毛利率与估值', {
+      compareMode: true,
+      confirmedOutline: {
+        chapters: ['盈利质量', '估值对比'],
+        chapterSpecs: [{ title: '盈利质量', subtasks: ['ROE 拆解', '现金流质量'] }],
+      },
+    });
+    assert.equal(sentCalls.length, 3);
+    assert.equal(sentCalls[2].payload.compare_mode, true, 'terminal.send forwards first-class compare_mode: true');
+    assert.equal(sentCalls[2].payload.prompt, '对比茅台与五粮液毛利率与估值');
+    assert.deepEqual(sentCalls[2].payload.confirmed_outline.chapter_specs, [
+      { title: '盈利质量', subtasks: ['ROE 拆解', '现金流质量'] },
+    ]);
+
+    const { startTurnStream, projectHarnessSession } = await import(
+      pathToFileURL(path.join(ROOT, 'app/research_web/ui/fingpt-harness-client.mjs')).href
+    );
+    let capturedBody = null;
+    await startTurnStream('sess-cmp', {
+      prompt: '横向对比两只 ETF',
+      compareMode: true,
+      confirmedOutline: {
+        chapters: ['费率与流动性', '跟踪误差'],
+        chapterSpecs: [{ title: '费率与流动性', subtasks: ['管理费与托管费', '日均成交额'] }],
+      },
+      fetcher: async (_url, opts) => {
+        capturedBody = JSON.parse(opts.body);
+        return {
+          ok: true,
+          status: 202,
+          headers: new Map([['content-type', 'application/json']]),
+          json: async () => ({ status: 'running', last_event_seq: 1 }),
+        };
+      },
+    });
+    assert.equal(capturedBody.compare_mode, true, 'startTurnStream sends compare_mode: true');
+    assert.deepEqual(capturedBody.confirmed_outline.chapter_specs, [
+      { title: '费率与流动性', subtasks: ['管理费与托管费', '日均成交额'] },
+    ]);
+    const projCmp = projectHarnessSession({
+      id: 'sess-cmp',
+      session_family: 'external_harness',
+      turns: [
+        {
+          turn_id: 't-cmp',
+          mode: 'quick',
+          status: 'completed',
+          compare_mode: true,
+          confirmed_outline: {
+            chapters: ['费率与流动性'],
+            chapter_specs: [{ title: '费率与流动性', subtasks: ['管理费与托管费'] }],
+          },
+        },
+      ],
+      messages: [],
+    });
+    assert.equal(projCmp.turns[0].turnMeta?.compareMode, true, 'projectTurnMeta projects compare_mode -> compareMode');
+    assert.deepEqual(projCmp.turns[0].turnMeta?.confirmedOutline?.chapterSpecs, [
+      { title: '费率与流动性', subtasks: ['管理费与托管费'] },
+    ]);
 
     // 9c. Inline [S1] citation hover provenance card renders on focus/hover & locates source
     const citeLink = env.root.querySelector('.fg-body a[href="#fg-source-1"]');

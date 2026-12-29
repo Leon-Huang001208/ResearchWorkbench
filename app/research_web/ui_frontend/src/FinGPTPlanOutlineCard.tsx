@@ -1,16 +1,28 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button } from './components';
-import type { ConfirmedOutlineInput, FinGPTSkillItem } from './fingpt-m2-types';
+import type {
+  ConfirmedOutlineChapterSpec,
+  ConfirmedOutlineInput,
+  FinGPTSkillItem,
+} from './fingpt-m2-types';
 import { ShellIcon } from './icons';
 
-export interface EditablePlanItem {
+export interface EditablePlanSubtask {
   id: string;
   text: string;
   checked: boolean;
 }
 
+export interface EditablePlanItem {
+  id: string;
+  text: string;
+  checked: boolean;
+  subtasks?: EditablePlanSubtask[];
+}
+
 export interface PlanOutlineTemplateItem {
   text: string;
+  subtasks?: string[];
 }
 
 export interface PlanOutlineTemplate {
@@ -73,7 +85,16 @@ function loadSavedPlanTemplates(): PlanOutlineTemplate[] {
       const validItems: PlanOutlineTemplateItem[] = [];
       for (const it of entry.items.slice(0, 12)) {
         if (!it || typeof it.text !== 'string' || !it.text.trim()) continue;
-        validItems.push({ text: it.text.trim().slice(0, 240) });
+        const cleanSubs = Array.isArray(it.subtasks)
+          ? it.subtasks
+              .map((s: unknown) => (typeof s === 'string' ? s.trim().slice(0, 240) : ''))
+              .filter(Boolean)
+              .slice(0, 12)
+          : [];
+        validItems.push({
+          text: it.text.trim().slice(0, 240),
+          ...(cleanSubs.length ? { subtasks: cleanSubs } : {}),
+        });
       }
       if (cleanName && validItems.length >= 1) {
         out.push({ id: entry.id.slice(0, 64), name: cleanName, items: validItems });
@@ -288,11 +309,30 @@ export function parsePlanOutline(markdown: string): ParsedPlanOutline {
       continue;
     }
 
-    // Ignore sub-numbered detail paragraphs (e.g. `1.1 ...`, `- 1.1 ...`, `- **1.1 ...**`) and nested sub-bullets beneath them
+    // Capture sub-numbered detail items (e.g. `1.1 ...`, `- 1.1 ...`, `- **1.1 ...**`) as subtasks
+    // attached to the current top-level chapter (NEVER promoting them or their nested bullets to chapters).
     const bulletInner = bulletMatch ? bulletMatch[1].replace(/^\*\*(.+?)\*\*/, '$1').trim() : '';
-    const isBulletedSubNum = Boolean(bulletInner && /^\d+\.\d+(?:\.\d+)*[.．、)）]?\s*/.test(bulletInner));
-    if (subNumMatch || isBulletedSubNum) {
+    const bulletSubMatch = bulletInner
+      ? bulletInner.match(/^\d+\.\d+(?:\.\d+)*[.．、)）]?\s*(.+)$/)
+      : null;
+    const rawSubText = subNumMatch?.[1] || bulletSubMatch?.[1] || '';
+    if (subNumMatch || bulletSubMatch) {
       inSubNumberDetail = true;
+      const cleanSub = cleanOutlineText(rawSubText).replace(/[：:]\s*$/, '').trim();
+      if (cleanSub.length >= 2 && cleanSub.length <= 180 && !isTechnicalNoiseLine(cleanSub)) {
+        const parentBucket = section === 'outline' ? outlineItems : fallbackItems;
+        const parentItem = parentBucket[parentBucket.length - 1];
+        if (parentItem) {
+          if (!parentItem.subtasks) parentItem.subtasks = [];
+          if (parentItem.subtasks.length < 12) {
+            parentItem.subtasks.push({
+              id: `${parentItem.id}-sub-${parentItem.subtasks.length + 1}`,
+              text: cleanSub,
+              checked: true,
+            });
+          }
+        }
+      }
       continue;
     }
 
@@ -332,7 +372,18 @@ export function parsePlanOutline(markdown: string): ParsedPlanOutline {
 
   const items = sawExplicitOutlineSection && outlineItems.length >= 2 ? outlineItems : fallbackItems.length >= 2 ? fallbackItems : outlineItems;
   return {
-    items: items.map((item, idx) => ({ ...item, id: `plan-item-${idx + 1}` })),
+    items: items.map((item, idx) => ({
+      ...item,
+      id: `plan-item-${idx + 1}`,
+      ...(item.subtasks?.length
+        ? {
+            subtasks: item.subtasks.map((sub, sIdx) => ({
+              ...sub,
+              id: `plan-sub-${idx + 1}-${sIdx + 1}`,
+            })),
+          }
+        : {}),
+    })),
     questions,
   };
 }
@@ -488,6 +539,11 @@ export function FinGPTPlanOutlineCard({
   const [items, setItems] = useState<EditablePlanItem[]>(() => parsed.items);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
+  const [expandedChapters, setExpandedChapters] = useState<Record<string, boolean>>({});
+  const [editingSubtask, setEditingSubtask] = useState<{ itemId: string; subId: string } | null>(null);
+  const [subEditDraft, setSubEditDraft] = useState('');
+  const [addingSubForId, setAddingSubForId] = useState<string | null>(null);
+  const [newSubText, setNewSubText] = useState('');
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [customTemplates, setCustomTemplates] = useState<PlanOutlineTemplate[]>(() => loadSavedPlanTemplates());
   const [saveTplOpen, setSaveTplOpen] = useState(false);
@@ -504,6 +560,7 @@ export function FinGPTPlanOutlineCard({
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const cardRef = useRef<HTMLElement | null>(null);
   const addInputRef = useRef<HTMLInputElement | null>(null);
+  const addSubInputRef = useRef<HTMLInputElement | null>(null);
   const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
   const saveTplInputRef = useRef<HTMLInputElement | null>(null);
   const rowBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -514,6 +571,11 @@ export function FinGPTPlanOutlineCard({
     setItems(next.items);
     setEditingId(null);
     setEditDraft('');
+    setExpandedChapters({});
+    setEditingSubtask(null);
+    setSubEditDraft('');
+    setAddingSubForId(null);
+    setNewSubText('');
     setTemplatesOpen(false);
     setSaveTplOpen(false);
     setSaveTplName('');
@@ -535,6 +597,10 @@ export function FinGPTPlanOutlineCard({
   useEffect(() => {
     if (addingOpen) addInputRef.current?.focus();
   }, [addingOpen]);
+
+  useEffect(() => {
+    if (addingSubForId) addSubInputRef.current?.focus();
+  }, [addingSubForId]);
 
   useEffect(() => {
     if (saveTplOpen) saveTplInputRef.current?.focus();
@@ -594,15 +660,119 @@ export function FinGPTPlanOutlineCard({
   const checkedItems = items.filter((it) => it.checked && it.text.trim().length > 0);
   const isDirty =
     items.length !== parsed.items.length ||
-    items.some(
-      (it, idx) =>
-        it.text !== parsed.items[idx]?.text ||
-        it.checked !== parsed.items[idx]?.checked,
-    );
+    items.some((it, idx) => {
+      const orig = parsed.items[idx];
+      if (!orig || it.text !== orig.text || it.checked !== orig.checked) return true;
+      const curSubs = it.subtasks || [];
+      const origSubs = orig.subtasks || [];
+      if (curSubs.length !== origSubs.length) return true;
+      return curSubs.some(
+        (sub, sIdx) =>
+          sub.text !== origSubs[sIdx]?.text || sub.checked !== origSubs[sIdx]?.checked,
+      );
+    });
 
   const startEdit = (it: EditablePlanItem) => {
+    setEditingSubtask(null);
+    setSubEditDraft('');
     setEditingId(it.id);
     setEditDraft(it.text);
+  };
+
+  const toggleChapterExpanded = (itemId: string) => {
+    setExpandedChapters((prev) => ({ ...prev, [itemId]: !prev[itemId] }));
+  };
+
+  const startSubtaskEdit = (itemId: string, sub: EditablePlanSubtask) => {
+    setEditingId(null);
+    setEditDraft('');
+    setEditingSubtask({ itemId, subId: sub.id });
+    setSubEditDraft(sub.text);
+  };
+
+  const commitSubtaskEdit = (itemId: string, subId: string) => {
+    const clean = subEditDraft.trim();
+    if (clean) {
+      setItems((prev) =>
+        prev.map((x) =>
+          x.id === itemId
+            ? {
+                ...x,
+                subtasks: (x.subtasks || []).map((s) =>
+                  s.id === subId ? { ...s, text: clean } : s,
+                ),
+              }
+            : x,
+        ),
+      );
+    }
+    setEditingSubtask(null);
+    setSubEditDraft('');
+  };
+
+  const cancelSubtaskEdit = () => {
+    setEditingSubtask(null);
+    setSubEditDraft('');
+  };
+
+  const handleToggleSubtask = (itemId: string, subId: string, checked: boolean) => {
+    setItems((prev) =>
+      prev.map((x) =>
+        x.id === itemId
+          ? {
+              ...x,
+              subtasks: (x.subtasks || []).map((s) =>
+                s.id === subId ? { ...s, checked } : s,
+              ),
+            }
+          : x,
+      ),
+    );
+  };
+
+  const handleRemoveSubtask = (itemId: string, subId: string) => {
+    setItems((prev) =>
+      prev.map((x) => {
+        if (x.id !== itemId) return x;
+        const remaining = (x.subtasks || []).filter((s) => s.id !== subId);
+        return { ...x, subtasks: remaining.length ? remaining : undefined };
+      }),
+    );
+    if (editingSubtask?.itemId === itemId && editingSubtask?.subId === subId) {
+      cancelSubtaskEdit();
+    }
+  };
+
+  const closeAddSubtask = () => {
+    setAddingSubForId(null);
+    setNewSubText('');
+  };
+
+  const handleAddSubtask = (itemId: string) => {
+    const clean = newSubText.trim();
+    if (!clean) {
+      closeAddSubtask();
+      return;
+    }
+    setItems((prev) =>
+      prev.map((x) => {
+        if (x.id !== itemId) return x;
+        const cur = x.subtasks || [];
+        if (cur.length >= 12) return x;
+        return {
+          ...x,
+          subtasks: [
+            ...cur,
+            {
+              id: `plan-sub-${Date.now()}-${cur.length + 1}`,
+              text: clean.slice(0, 240),
+              checked: true,
+            },
+          ],
+        };
+      }),
+    );
+    closeAddSubtask();
   };
 
   const applyTemplate = (tpl: PlanOutlineTemplate) => {
@@ -611,9 +781,20 @@ export function FinGPTPlanOutlineCard({
         id: `tpl-${tpl.id}-${Date.now()}-${idx + 1}`,
         text: it.text,
         checked: true,
+        ...(it.subtasks?.length
+          ? {
+              subtasks: it.subtasks.map((st, sIdx) => ({
+                id: `tpl-sub-${tpl.id}-${Date.now()}-${idx + 1}-${sIdx + 1}`,
+                text: st,
+                checked: true,
+              })),
+            }
+          : {}),
       })),
     );
     setEditingId(null);
+    setEditingSubtask(null);
+    setExpandedChapters({});
     setTemplatesOpen(false);
     setSaveTplOpen(false);
   };
@@ -625,7 +806,15 @@ export function FinGPTPlanOutlineCard({
     const nextTpl: PlanOutlineTemplate = {
       id: `custom-${Date.now()}`,
       name: name.slice(0, 32),
-      items: active.map((it) => ({ text: it.text.trim() })),
+      items: active.map((it) => {
+        const subs = (it.subtasks || [])
+          .filter((s) => s.checked && s.text.trim())
+          .map((s) => s.text.trim());
+        return {
+          text: it.text.trim(),
+          ...(isDeepOrigin && subs.length ? { subtasks: subs } : {}),
+        };
+      }),
     };
     const nextList = [nextTpl, ...customTemplates.filter((t) => t.name !== nextTpl.name)].slice(0, 20);
     setCustomTemplates(nextList);
@@ -679,9 +868,18 @@ export function FinGPTPlanOutlineCard({
   };
 
   const handleReset = () => {
-    setItems(parsed.items.map((it) => ({ ...it })));
+    setItems(
+      parsed.items.map((it) => ({
+        ...it,
+        ...(it.subtasks ? { subtasks: it.subtasks.map((s) => ({ ...s })) } : {}),
+      })),
+    );
     setEditingId(null);
     setEditDraft('');
+    setEditingSubtask(null);
+    setSubEditDraft('');
+    setAddingSubForId(null);
+    setNewSubText('');
   };
 
   const handleToggleAll = () => {
@@ -734,6 +932,37 @@ export function FinGPTPlanOutlineCard({
         resolved = resolved.map((x) => (x.id === editingId ? { ...x, text: cleanEdit } : x));
       }
     }
+    if (editingSubtask) {
+      const cleanSubEdit = subEditDraft.trim();
+      if (cleanSubEdit) {
+        resolved = resolved.map((x) =>
+          x.id === editingSubtask.itemId
+            ? {
+                ...x,
+                subtasks: (x.subtasks || []).map((s) =>
+                  s.id === editingSubtask.subId ? { ...s, text: cleanSubEdit } : s,
+                ),
+              }
+            : x,
+        );
+      }
+    }
+    if (addingSubForId) {
+      const cleanNewSub = newSubText.trim();
+      if (cleanNewSub) {
+        resolved = resolved.map((x) =>
+          x.id === addingSubForId
+            ? {
+                ...x,
+                subtasks: [
+                  ...(x.subtasks || []),
+                  { id: `plan-sub-pending-${Date.now()}`, text: cleanNewSub.slice(0, 240), checked: true },
+                ].slice(0, 12),
+              }
+            : x,
+        );
+      }
+    }
     if (addingOpen) {
       const cleanNew = newItemText.trim();
       if (cleanNew) {
@@ -750,6 +979,20 @@ export function FinGPTPlanOutlineCard({
     const effective = resolveEffectiveItems().filter((it) => it.checked && it.text.trim().length > 0);
     if (!effective.length || busy || submitting) return;
     const chapters = effective.map((it) => it.text.trim()).filter(Boolean);
+    const chapterSpecs: ConfirmedOutlineChapterSpec[] = isDeepOrigin
+      ? effective
+          .map((it): ConfirmedOutlineChapterSpec | null => {
+            const checkedSubs = (it.subtasks || [])
+              .filter((s) => s.checked && s.text.trim().length > 0)
+              .map((s) => s.text.trim());
+            if (!checkedSubs.length) return null;
+            return {
+              title: it.text.trim(),
+              subtasks: checkedSubs,
+            };
+          })
+          .filter((x): x is ConfirmedOutlineChapterSpec => x !== null)
+      : [];
     const extra = supplementNote.trim();
     const effectiveUseDeep = isDeepOrigin ? useDeep : false;
     const isParallel = effectiveUseDeep && chapters.length >= 2;
@@ -761,6 +1004,7 @@ export function FinGPTPlanOutlineCard({
       chapters,
       ...(extra ? { supplementNote: extra } : {}),
       ...(sourceTurnId ? { sourceTurnId } : {}),
+      ...(chapterSpecs.length ? { chapterSpecs } : {}),
     };
     setSubmitting(true);
     try {
@@ -777,7 +1021,14 @@ export function FinGPTPlanOutlineCard({
   const handleRevise = async () => {
     const effective = resolveEffectiveItems().filter((it) => it.checked && it.text.trim().length > 0);
     if (!onReviseOutline || !effective.length || busy || submitting) return;
-    const chapterLines = effective.map((it, idx) => `${idx + 1}. ${it.text.trim()}`);
+    const chapterLines = effective.flatMap((it, idx) => {
+      const head = `${idx + 1}. ${it.text.trim()}`;
+      if (!isDeepOrigin) return [head];
+      const subs = (it.subtasks || [])
+        .filter((s) => s.checked && s.text.trim().length > 0)
+        .map((s, sIdx) => `  ${idx + 1}.${sIdx + 1} ${s.text.trim()}`);
+      return [head, ...subs];
+    });
     const extra = supplementNote.trim();
     const prompt = [
       '请结合我调整后的章节结构与补充说明，重新优化一版研究提纲（仍保持只读确认，暂不启动正式执行）：',
@@ -964,14 +1215,22 @@ export function FinGPTPlanOutlineCard({
           const parts = splitChapterDisplay(item.text);
           const isDragOver = dragOverId === item.id && draggedId !== item.id;
           const editRows = editDraft.includes('\n') || editDraft.length > 48 ? 2 : 1;
+          const subtasks = isDeepOrigin ? item.subtasks || [] : [];
+          const hasSubtasks = subtasks.length > 0;
+          const checkedSubCount = subtasks.filter((s) => s.checked && s.text.trim().length > 0).length;
+          const isExpanded = isDeepOrigin && Boolean(expandedChapters[item.id]) && (hasSubtasks || addingSubForId === item.id);
+          const subCountLabel =
+            checkedSubCount === subtasks.length
+              ? `${subtasks.length} 项`
+              : `${checkedSubCount}/${subtasks.length} 项`;
           return (
             <li
               key={item.id}
-              draggable={!isEditing}
+              draggable={!isEditing && editingSubtask?.itemId !== item.id && addingSubForId !== item.id}
               className={`fg-plan-outline-row${item.checked ? '' : ' is-unchecked'}${isEditing ? ' is-editing' : ''}${draggedId === item.id ? ' is-dragging' : ''}${isDragOver ? ' is-drag-over' : ''}`}
               data-plan-outline-row={item.id}
               onDragStart={(e) => {
-                if (isEditing) return;
+                if (isEditing || editingSubtask?.itemId === item.id || addingSubForId === item.id) return;
                 setDraggedId(item.id);
                 e.dataTransfer.effectAllowed = 'move';
                 e.dataTransfer.setData('text/plain', item.id);
@@ -997,141 +1256,292 @@ export function FinGPTPlanOutlineCard({
                 setDragOverId(null);
               }}
             >
-              <label className={`fg-plan-outline-checkbox${item.checked ? ' is-checked' : ''}`}>
-                <input
-                  type="checkbox"
-                  className="fg-plan-outline-check"
-                  aria-label={`勾选提纲项 ${item.text}`}
-                  checked={item.checked}
-                  onChange={(e) =>
-                    setItems((prev) =>
-                      prev.map((x) => (x.id === item.id ? { ...x, checked: e.target.checked } : x)),
-                    )
-                  }
-                />
-                <span className="fg-plan-outline-box" aria-hidden="true">
-                  {item.checked ? <ShellIcon name="check" /> : null}
-                </span>
-              </label>
-              <span className="fg-plan-outline-num is-num" aria-hidden="true">
-                {String(idx + 1).padStart(2, '0')}
-              </span>
-              {isEditing ? (
-                <div className="fg-plan-outline-editor-wrap">
-                  <textarea
-                    className="fg-plan-outline-editor"
-                    aria-label="编辑研究提纲条目"
-                    rows={editRows}
-                    autoFocus
-                    value={editDraft}
-                    onChange={(e) => setEditDraft(e.target.value)}
-                    onBlur={() => commitEdit(item.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                        e.preventDefault();
-                        commitEdit(item.id);
-                      } else if (e.key === 'Escape') {
-                        e.preventDefault();
-                        cancelEdit();
-                      }
-                    }}
+              <div className="fg-plan-outline-row-head">
+                <label className={`fg-plan-outline-checkbox${item.checked ? ' is-checked' : ''}`}>
+                  <input
+                    type="checkbox"
+                    className="fg-plan-outline-check"
+                    aria-label={`勾选提纲项 ${item.text}`}
+                    checked={item.checked}
+                    onChange={(e) =>
+                      setItems((prev) =>
+                        prev.map((x) => (x.id === item.id ? { ...x, checked: e.target.checked } : x)),
+                      )
+                    }
                   />
-                  <div className="fg-plan-outline-editor-bar">
-                    <span className="fg-plan-outline-editor-tip">Enter 保存 · Esc 取消</span>
-                    <div className="fg-plan-outline-editor-btns">
+                  <span className="fg-plan-outline-box" aria-hidden="true">
+                    {item.checked ? <ShellIcon name="check" /> : null}
+                  </span>
+                </label>
+                <span className="fg-plan-outline-num is-num" aria-hidden="true">
+                  {String(idx + 1).padStart(2, '0')}
+                </span>
+                {isEditing ? (
+                  <div className="fg-plan-outline-editor-wrap">
+                    <textarea
+                      className="fg-plan-outline-editor"
+                      aria-label="编辑研究提纲条目"
+                      rows={editRows}
+                      autoFocus
+                      value={editDraft}
+                      onChange={(e) => setEditDraft(e.target.value)}
+                      onBlur={() => commitEdit(item.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          commitEdit(item.id);
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          cancelEdit();
+                        }
+                      }}
+                    />
+                    <div className="fg-plan-outline-editor-bar">
+                      <span className="fg-plan-outline-editor-tip">Enter 保存 · Esc 取消</span>
+                      <div className="fg-plan-outline-editor-btns">
+                        <button
+                          type="button"
+                          className="fg-plan-outline-editor-btn"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => cancelEdit()}
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          className="fg-plan-outline-editor-btn is-primary"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => commitEdit(item.id)}
+                        >
+                          保存
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="fg-plan-outline-item-main">
+                    <button
+                      ref={(el) => {
+                        rowBtnRefs.current[item.id] = el;
+                      }}
+                      type="button"
+                      className="fg-plan-outline-text"
+                      data-plan-outline-edit={item.id}
+                      title="点击修改该章节，拖拽可调整顺序"
+                      onClick={() => startEdit(item)}
+                    >
+                      <span className="fg-plan-outline-item-title">{parts.title}</span>
+                      {parts.scope && (
+                        <>
+                          <span className="fg-plan-outline-item-delim">{parts.openDelim}</span>
+                          <span className="fg-plan-outline-item-scope">{parts.scope}</span>
+                          {parts.closeDelim && (
+                            <span className="fg-plan-outline-item-delim">{parts.closeDelim}</span>
+                          )}
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
+                {!isEditing && (
+                  <div className="fg-plan-outline-row-actions">
+                    {isDeepOrigin && hasSubtasks && (
                       <button
                         type="button"
-                        className="fg-plan-outline-editor-btn"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => cancelEdit()}
+                        className={`fg-plan-outline-sub-toggle is-num${isExpanded ? ' is-open' : ''}`}
+                        data-plan-outline-subtasks-toggle={item.id}
+                        aria-expanded={isExpanded}
+                        aria-label={`${isExpanded ? '收起' : '展开'}第 ${idx + 1} 章 ${subtasks.length} 项子任务`}
+                        onClick={() => toggleChapterExpanded(item.id)}
                       >
-                        取消
+                        <span>{subCountLabel}</span>
+                        <ShellIcon name="chevronDown" />
                       </button>
+                    )}
+                    {items.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          className="fg-plan-outline-move-btn"
+                          data-plan-outline-move-up={item.id}
+                          aria-label="上移该章节"
+                          data-tooltip="上移"
+                          disabled={idx === 0}
+                          onClick={() => moveItem(idx, -1)}
+                        >
+                          <ShellIcon name="chevronUp" />
+                        </button>
+                        <button
+                          type="button"
+                          className="fg-plan-outline-move-btn"
+                          data-plan-outline-move-down={item.id}
+                          aria-label="下移该章节"
+                          data-tooltip="下移"
+                          disabled={idx === items.length - 1}
+                          onClick={() => moveItem(idx, 1)}
+                        >
+                          <ShellIcon name="chevronDown" />
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      className="fg-plan-outline-edit-btn"
+                      data-plan-outline-edit-trigger={item.id}
+                      aria-label={`修改章节 ${item.text}`}
+                      data-tooltip="修改"
+                      onClick={() => startEdit(item)}
+                    >
+                      <ShellIcon name="pencil" />
+                    </button>
+                    <button
+                      type="button"
+                      className="fg-plan-outline-remove"
+                      aria-label="移除该提纲项"
+                      data-tooltip="移除"
+                      onClick={() => {
+                        setItems((prev) => prev.filter((x) => x.id !== item.id));
+                      }}
+                    >
+                      <ShellIcon name="close" />
+                    </button>
+                  </div>
+                )}
+              </div>
+              {isExpanded && (
+                <div
+                  className="fg-plan-outline-subtasks"
+                  data-plan-outline-subtasks={item.id}
+                  role="group"
+                  aria-label={`第 ${idx + 1} 章二级子任务`}
+                >
+                  {subtasks.map((sub, sIdx) => {
+                    const isSubEditing =
+                      editingSubtask?.itemId === item.id && editingSubtask?.subId === sub.id;
+                    return (
+                      <div
+                        key={sub.id}
+                        className={`fg-plan-subtask-row${sub.checked ? '' : ' is-unchecked'}${isSubEditing ? ' is-editing' : ''}`}
+                        data-plan-subtask-row={sub.id}
+                      >
+                        <label
+                          className={`fg-plan-outline-checkbox is-sub${sub.checked ? ' is-checked' : ''}`}
+                        >
+                          <input
+                            type="checkbox"
+                            className="fg-plan-outline-check"
+                            data-plan-subtask-check={sub.id}
+                            aria-label={`勾选子任务 ${idx + 1}.${sIdx + 1} ${sub.text}`}
+                            checked={sub.checked}
+                            onChange={(e) => handleToggleSubtask(item.id, sub.id, e.target.checked)}
+                          />
+                          <span className="fg-plan-outline-box" aria-hidden="true">
+                            {sub.checked ? <ShellIcon name="check" /> : null}
+                          </span>
+                        </label>
+                        <span className="fg-plan-subtask-num is-num" aria-hidden="true">
+                          {idx + 1}.{sIdx + 1}
+                        </span>
+                        {isSubEditing ? (
+                          <input
+                            type="text"
+                            className="fg-plan-subtask-input"
+                            data-plan-subtask-input={sub.id}
+                            aria-label={`编辑子任务 ${idx + 1}.${sIdx + 1}`}
+                            autoFocus
+                            value={subEditDraft}
+                            onChange={(e) => setSubEditDraft(e.target.value)}
+                            onBlur={() => commitSubtaskEdit(item.id, sub.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                                e.preventDefault();
+                                commitSubtaskEdit(item.id, sub.id);
+                              } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                cancelSubtaskEdit();
+                              }
+                            }}
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            className="fg-plan-subtask-text"
+                            data-plan-subtask-edit={sub.id}
+                            title="点击修改该子任务"
+                            onClick={() => startSubtaskEdit(item.id, sub)}
+                          >
+                            {sub.text}
+                          </button>
+                        )}
+                        {!isSubEditing && (
+                          <button
+                            type="button"
+                            className="fg-plan-subtask-remove"
+                            data-plan-subtask-remove={sub.id}
+                            aria-label={`移除子任务 ${idx + 1}.${sIdx + 1}`}
+                            data-tooltip="移除"
+                            onClick={() => handleRemoveSubtask(item.id, sub.id)}
+                          >
+                            <ShellIcon name="close" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {addingSubForId === item.id ? (
+                    <div className="fg-plan-subtask-add">
+                      <input
+                        ref={addSubInputRef}
+                        type="text"
+                        className="fg-plan-subtask-add-input"
+                        data-plan-subtask-add-input={item.id}
+                        aria-label={`新增第 ${idx + 1} 章子任务`}
+                        placeholder="输入二级子任务，按 Enter 确认…"
+                        value={newSubText}
+                        onChange={(e) => setNewSubText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                            e.preventDefault();
+                            handleAddSubtask(item.id);
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            closeAddSubtask();
+                          }
+                        }}
+                      />
                       <button
                         type="button"
                         className="fg-plan-outline-editor-btn is-primary"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => commitEdit(item.id)}
+                        data-plan-subtask-add-confirm={item.id}
+                        disabled={!newSubText.trim()}
+                        onClick={() => handleAddSubtask(item.id)}
                       >
-                        保存
+                        添加
+                      </button>
+                      <button
+                        type="button"
+                        className="fg-plan-outline-editor-btn"
+                        onClick={closeAddSubtask}
+                      >
+                        取消
                       </button>
                     </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="fg-plan-outline-item-main">
-                  <button
-                    ref={(el) => {
-                      rowBtnRefs.current[item.id] = el;
-                    }}
-                    type="button"
-                    className="fg-plan-outline-text"
-                    data-plan-outline-edit={item.id}
-                    title="点击修改该章节，拖拽可调整顺序"
-                    onClick={() => startEdit(item)}
-                  >
-                    <span className="fg-plan-outline-item-title">{parts.title}</span>
-                    {parts.scope && (
-                      <>
-                        <span className="fg-plan-outline-item-delim">{parts.openDelim}</span>
-                        <span className="fg-plan-outline-item-scope">{parts.scope}</span>
-                        {parts.closeDelim && (
-                          <span className="fg-plan-outline-item-delim">{parts.closeDelim}</span>
-                        )}
-                      </>
-                    )}
-                  </button>
-                </div>
-              )}
-              {!isEditing && (
-                <div className="fg-plan-outline-row-actions">
-                  {items.length > 1 && (
-                    <>
+                  ) : (
+                    subtasks.length < 12 && (
                       <button
                         type="button"
-                        className="fg-plan-outline-move-btn"
-                        data-plan-outline-move-up={item.id}
-                        aria-label="上移该章节"
-                        data-tooltip="上移"
-                        disabled={idx === 0}
-                        onClick={() => moveItem(idx, -1)}
+                        className="fg-plan-subtask-add-trigger"
+                        data-plan-subtask-add-trigger={item.id}
+                        onClick={() => {
+                          setAddingSubForId(item.id);
+                          setNewSubText('');
+                        }}
                       >
-                        <ShellIcon name="chevronUp" />
+                        <ShellIcon name="plus" />
+                        <span>添加子任务</span>
                       </button>
-                      <button
-                        type="button"
-                        className="fg-plan-outline-move-btn"
-                        data-plan-outline-move-down={item.id}
-                        aria-label="下移该章节"
-                        data-tooltip="下移"
-                        disabled={idx === items.length - 1}
-                        onClick={() => moveItem(idx, 1)}
-                      >
-                        <ShellIcon name="chevronDown" />
-                      </button>
-                    </>
+                    )
                   )}
-                  <button
-                    type="button"
-                    className="fg-plan-outline-edit-btn"
-                    data-plan-outline-edit-trigger={item.id}
-                    aria-label={`修改章节 ${item.text}`}
-                    data-tooltip="修改"
-                    onClick={() => startEdit(item)}
-                  >
-                    <ShellIcon name="pencil" />
-                  </button>
-                  <button
-                    type="button"
-                    className="fg-plan-outline-remove"
-                    aria-label="移除该提纲项"
-                    data-tooltip="移除"
-                    onClick={() => {
-                      setItems((prev) => prev.filter((x) => x.id !== item.id));
-                    }}
-                  >
-                    <ShellIcon name="close" />
-                  </button>
                 </div>
               )}
             </li>

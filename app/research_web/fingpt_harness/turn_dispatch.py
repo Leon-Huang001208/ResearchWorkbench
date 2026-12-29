@@ -191,6 +191,7 @@ def _launch_collaboration_turn(
     norm_tickers: list[dict[str, Any]],
     norm_inline_tokens: list[dict[str, Any]],
     is_steer: bool,
+    compare_mode: bool = False,
 ) -> dict[str, Any]:
     collaboration_meta = build_initial_collaboration_meta(spec, resolved_collab_workers)
     turn_meta = build_turn_meta(
@@ -203,6 +204,7 @@ def _launch_collaboration_turn(
         mode=effective_mode,
         deep_research=effective_deep,
         plan_first=False,
+        compare_mode=compare_mode,
         status="running",
         resumed_native=False,
         handoff_applied=handoff_applied,
@@ -310,6 +312,7 @@ def _launch_confirmed_outline_turn(
     norm_tickers: list[dict[str, Any]],
     norm_inline_tokens: list[dict[str, Any]],
     is_steer: bool,
+    compare_mode: bool = False,
 ) -> dict[str, Any]:
     lead_name = normalize_harness_display_name(spec.get("name") or spec["id"])
     initial_cm = {
@@ -338,6 +341,7 @@ def _launch_confirmed_outline_turn(
         mode=effective_mode,
         deep_research=effective_deep,
         plan_first=False,
+        compare_mode=compare_mode,
         status="running",
         resumed_native=False,
         handoff_applied=handoff_applied,
@@ -388,6 +392,7 @@ def _launch_confirmed_outline_turn(
             effective_deep=effective_deep,
             effective_as_of=effective_as_of,
             explicit_skills_block=explicit_skills_block,
+            compare_mode=compare_mode,
             max_concurrency=MAX_CONCURRENT_SUBAGENTS,
         ),
         name=f"fingpt-outline-{sid[:8]}-{turn_id}",
@@ -428,6 +433,7 @@ async def start_turn_flow(
     mode: str | None = None,
     deep_research: bool | None = None,
     plan_first: bool = False,
+    compare_mode: bool = False,
     confirmed_outline: dict[str, Any] | None = None,
     as_of: str | None = None,
     include_work_notes: bool = False,
@@ -618,6 +624,7 @@ async def start_turn_flow(
             norm_tickers=norm_tickers,
             norm_inline_tokens=norm_inline_tokens,
             is_steer=is_steer,
+            compare_mode=bool(compare_mode),
         )
 
     # Confirmed `/plan` outline deterministic parallel execution (default when deep_research=True)
@@ -649,6 +656,7 @@ async def start_turn_flow(
             norm_tickers=norm_tickers,
             norm_inline_tokens=norm_inline_tokens,
             is_steer=is_steer,
+            compare_mode=bool(compare_mode),
         )
 
     # If structured confirmed_outline was sent with deep_research=False (or 1 chapter),
@@ -668,6 +676,7 @@ async def start_turn_flow(
         explicit_skills_block=explicit_skills_block,
         deep_research=effective_deep,
         plan_first=bool(plan_first),
+        compare_mode=bool(compare_mode),
         existing_sources=(
             ledger.get("sources") if (not handoff_applied and not plan_first) else None
         ),
@@ -684,6 +693,7 @@ async def start_turn_flow(
         mode=effective_mode,
         deep_research=effective_deep,
         plan_first=bool(plan_first),
+        compare_mode=bool(compare_mode),
         status="running",
         resumed_native=resumed_native,
         handoff_applied=handoff_applied,

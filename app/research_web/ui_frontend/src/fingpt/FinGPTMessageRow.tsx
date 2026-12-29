@@ -15,6 +15,7 @@ import {
   formatUserMessageTime,
   safeImagePreviewSrc,
   splitSources,
+  stripLegacyCompareBoilerplate,
 } from './fingpt-helpers';
 import { FinGPTMarkdown } from './FinGPTMarkdown';
 import { Activity, ResearchTrail } from './FinGPTResearchTrail';
@@ -31,6 +32,8 @@ import type {
   TurnMeta,
   WorkspaceFile,
 } from './fingpt-types';
+
+export const stripLegacyCompareText = stripLegacyCompareBoilerplate;
 
 interface ConfirmedOutlineBubbleData {
   chapterCount: number;
@@ -670,8 +673,11 @@ export function FinGPTMessageFeed({
             ? m.inlineTokens.filter((tok) => tok.source_type === 'image_attachment')
             : [];
           const bubbleInlineTokens = Array.isArray(m.inlineTokens)
-            ? m.inlineTokens.filter((tok) => tok.source_type !== 'image_attachment')
+            ? m.inlineTokens
+                .filter((tok) => tok.source_type !== 'image_attachment')
+                .map((tok) => (tok.kind === 'text' && tok.text ? { ...tok, text: stripLegacyCompareText(tok.text) } : tok))
             : undefined;
+          const cleanUserText = stripLegacyCompareText(m.text);
           const userTurnMeta = m.turn?.turnMeta;
           const userTurnId = userTurnMeta?.turnId || m.turn?.turnId;
           const userHandoff = handoffBetweenMetas(findPrevTurnMetaBefore(i, userTurnId), userTurnMeta);
@@ -725,7 +731,7 @@ export function FinGPTMessageFeed({
                       {confirmedOutlineBubble ? (
                         <FinGPTConfirmedOutlineBubble data={confirmedOutlineBubble} />
                       ) : (
-                        <InlineTokenFlow tokens={bubbleInlineTokens} fallbackText={m.text} onClickQuoteCard={onJumpToQuotedTurn} />
+                        <InlineTokenFlow tokens={bubbleInlineTokens} fallbackText={cleanUserText} onClickQuoteCard={onJumpToQuotedTurn} />
                       )}
                     </article>
                   );
@@ -781,11 +787,12 @@ export function FinGPTMessageFeed({
           );
         }
 
-        const question =
+        const question = stripLegacyCompareText(
           t.messages
             .slice(0, i)
             .reverse()
-            .find((x) => x.role === 'user')?.text || currentQuestion;
+            .find((x) => x.role === 'user')?.text || currentQuestion,
+        );
         const turnMeta = m.turnMeta || m.turn?.turnMeta;
         const isCrossReview =
           (m.turnKind || turnMeta?.turnKind) === 'cross_review' || Boolean(m.crossReviewMeta || turnMeta?.crossReviewMeta);

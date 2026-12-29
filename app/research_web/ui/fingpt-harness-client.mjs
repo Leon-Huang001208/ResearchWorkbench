@@ -1853,29 +1853,54 @@ function projectTurnMeta(raw, fallbackDetail) {
       ? { deepResearch: Boolean(raw.deep_research ?? raw.deepResearch) }
       : {}),
     ...(raw.plan_first || raw.planFirst ? { planFirst: true } : {}),
-    ...(raw.confirmed_outline && typeof raw.confirmed_outline === 'object'
-      ? {
-          confirmedOutline: {
-            chapters: Array.isArray(raw.confirmed_outline.chapters)
-              ? raw.confirmed_outline.chapters.map((c) => safeText(c).trim()).filter(Boolean)
-              : [],
-            ...(safeText(raw.confirmed_outline.supplement_note || raw.confirmed_outline.supplementNote).trim()
-              ? { supplementNote: safeText(raw.confirmed_outline.supplement_note || raw.confirmed_outline.supplementNote).trim() }
-              : {}),
-          },
-        }
-      : raw.confirmedOutline && typeof raw.confirmedOutline === 'object'
-        ? {
-            confirmedOutline: {
-              chapters: Array.isArray(raw.confirmedOutline.chapters)
-                ? raw.confirmedOutline.chapters.map((c) => safeText(c).trim()).filter(Boolean)
-                : [],
-              ...(safeText(raw.confirmedOutline.supplementNote || raw.confirmedOutline.supplement_note).trim()
-                ? { supplementNote: safeText(raw.confirmedOutline.supplementNote || raw.confirmedOutline.supplement_note).trim() }
-                : {}),
-            },
-          }
-        : {}),
+    ...(raw.compare_mode !== undefined || raw.compareMode !== undefined
+      ? { compareMode: Boolean(raw.compare_mode ?? raw.compareMode) }
+      : {}),
+    ...(() => {
+      const rawOutline =
+        raw.confirmed_outline && typeof raw.confirmed_outline === 'object'
+          ? raw.confirmed_outline
+          : raw.confirmedOutline && typeof raw.confirmedOutline === 'object'
+            ? raw.confirmedOutline
+            : null;
+      if (!rawOutline) return {};
+      const chapters = Array.isArray(rawOutline.chapters)
+        ? rawOutline.chapters.map((c) => safeText(c).trim()).filter(Boolean)
+        : [];
+      const supplementNote = safeText(rawOutline.supplement_note ?? rawOutline.supplementNote).trim();
+      const rawSpecs = Array.isArray(rawOutline.chapter_specs ?? rawOutline.chapterSpecs)
+        ? (rawOutline.chapter_specs ?? rawOutline.chapterSpecs)
+            .map((sp) => {
+              if (!sp || typeof sp !== 'object') return null;
+              const title = safeText(sp.title).trim();
+              if (!title) return null;
+              const deliverables = Array.isArray(sp.deliverables)
+                ? sp.deliverables.map((d) => safeText(d).trim().toLowerCase()).filter(Boolean)
+                : [];
+              const skillId = safeText(sp.skill_id ?? sp.skillId).trim();
+              const skillName = safeText(sp.skill_name ?? sp.skillName).trim();
+              const subtasks = Array.isArray(sp.subtasks)
+                ? sp.subtasks.map((s) => safeText(s).trim()).filter(Boolean)
+                : [];
+              if (!deliverables.length && !skillId && !subtasks.length) return null;
+              return {
+                title,
+                ...(deliverables.length ? { deliverables } : {}),
+                ...(skillId ? { skillId } : {}),
+                ...(skillName ? { skillName } : {}),
+                ...(subtasks.length ? { subtasks } : {}),
+              };
+            })
+            .filter(Boolean)
+        : [];
+      return {
+        confirmedOutline: {
+          chapters,
+          ...(supplementNote ? { supplementNote } : {}),
+          ...(rawSpecs.length ? { chapterSpecs: rawSpecs } : {}),
+        },
+      };
+    })(),
     status: safeText(raw.status || ''),
     ...(safeText(raw.error || '').trim() ? { error: safeText(raw.error).trim() } : {}),
     resumedNative: Boolean(raw.resumed_native ?? raw.resumedNative),
@@ -4047,6 +4072,57 @@ export async function rerunBranch(
   });
 }
 
+export function normalizeConfirmedOutlinePayload(confirmedOutline) {
+  const rawOutline = confirmedOutline && typeof confirmedOutline === 'object' ? confirmedOutline : null;
+  if (!rawOutline) return undefined;
+  const outlineChapters = Array.isArray(rawOutline.chapters)
+    ? rawOutline.chapters.map((c) => safeText(c).trim()).filter(Boolean).slice(0, 12)
+    : [];
+  if (!outlineChapters.length) return undefined;
+  const rawOutlineSpecs = Array.isArray(rawOutline.chapterSpecs ?? rawOutline.chapter_specs)
+    ? (rawOutline.chapterSpecs ?? rawOutline.chapter_specs)
+        .map((sp) => {
+          if (!sp || typeof sp !== 'object') return null;
+          const title = safeText(sp.title).trim().slice(0, 240);
+          if (!title) return null;
+          const deliverables = Array.isArray(sp.deliverables)
+            ? Array.from(new Set(sp.deliverables.map((d) => safeText(d).trim().toLowerCase()).filter((d) => ['xlsx', 'chart', 'memo'].includes(d))))
+            : [];
+          const skillId = safeText(sp.skillId ?? sp.skill_id).trim().slice(0, 120);
+          const skillName = safeText(sp.skillName ?? sp.skill_name).trim().slice(0, 120);
+          const subtasks = Array.isArray(sp.subtasks)
+            ? Array.from(
+                new Set(
+                  sp.subtasks
+                    .map((s) => safeText(s).replace(/[\r\n]+/g, ' ').trim().slice(0, 240))
+                    .filter(Boolean),
+                ),
+              ).slice(0, 12)
+            : [];
+          if (!deliverables.length && !skillId && !subtasks.length) return null;
+          return {
+            title,
+            ...(deliverables.length ? { deliverables } : {}),
+            ...(skillId ? { skill_id: skillId } : {}),
+            ...(skillName ? { skill_name: skillName } : {}),
+            ...(subtasks.length ? { subtasks } : {}),
+          };
+        })
+        .filter(Boolean)
+        .slice(0, 12)
+    : [];
+  return {
+    chapters: outlineChapters,
+    ...(safeText(rawOutline.supplementNote ?? rawOutline.supplement_note).trim()
+      ? { supplement_note: safeText(rawOutline.supplementNote ?? rawOutline.supplement_note).trim().slice(0, 4000) }
+      : {}),
+    ...(safeText(rawOutline.sourceTurnId ?? rawOutline.source_turn_id).trim()
+      ? { source_turn_id: safeText(rawOutline.sourceTurnId ?? rawOutline.source_turn_id).trim().slice(0, 120) }
+      : {}),
+    ...(rawOutlineSpecs.length ? { chapter_specs: rawOutlineSpecs } : {}),
+  };
+}
+
 /**
  * Submit a FinGPT external-harness turn (`POST /api/research/fingpt-harness/sessions/{sid}/turns`),
  * supporting Agent-mode explicit multi-harness `collaboration` opt-in payload.
@@ -4061,6 +4137,7 @@ export async function startTurnStream(
     mode = 'quick',
     deepResearch,
     planFirst = false,
+    compareMode = false,
     confirmedOutline,
     asOf,
     selectedSkills,
@@ -4098,44 +4175,7 @@ export async function startTurnStream(
         }
       : undefined;
   const normalizedCollab = normalizeCollaborationPayload(collaboration);
-  const rawOutline = confirmedOutline && typeof confirmedOutline === 'object' ? confirmedOutline : null;
-  const outlineChapters = rawOutline && Array.isArray(rawOutline.chapters)
-    ? rawOutline.chapters.map((c) => safeText(c).trim()).filter(Boolean).slice(0, 12)
-    : [];
-  const rawOutlineSpecs = rawOutline && Array.isArray(rawOutline.chapterSpecs ?? rawOutline.chapter_specs)
-    ? (rawOutline.chapterSpecs ?? rawOutline.chapter_specs)
-        .map((sp) => {
-          if (!sp || typeof sp !== 'object') return null;
-          const title = safeText(sp.title).trim().slice(0, 240);
-          if (!title) return null;
-          const deliverables = Array.isArray(sp.deliverables)
-            ? Array.from(new Set(sp.deliverables.map((d) => safeText(d).trim().toLowerCase()).filter((d) => ['xlsx', 'chart', 'memo'].includes(d))))
-            : [];
-          const skillId = safeText(sp.skillId ?? sp.skill_id).trim().slice(0, 120);
-          const skillName = safeText(sp.skillName ?? sp.skill_name).trim().slice(0, 120);
-          if (!deliverables.length && !skillId) return null;
-          return {
-            title,
-            ...(deliverables.length ? { deliverables } : {}),
-            ...(skillId ? { skill_id: skillId } : {}),
-            ...(skillName ? { skill_name: skillName } : {}),
-          };
-        })
-        .filter(Boolean)
-        .slice(0, 12)
-    : [];
-  const confirmedOutlinePayload = outlineChapters.length
-    ? {
-        chapters: outlineChapters,
-        ...(safeText(rawOutline.supplementNote ?? rawOutline.supplement_note).trim()
-          ? { supplement_note: safeText(rawOutline.supplementNote ?? rawOutline.supplement_note).trim().slice(0, 4000) }
-          : {}),
-        ...(safeText(rawOutline.sourceTurnId ?? rawOutline.source_turn_id).trim()
-          ? { source_turn_id: safeText(rawOutline.sourceTurnId ?? rawOutline.source_turn_id).trim().slice(0, 120) }
-          : {}),
-        ...(rawOutlineSpecs.length ? { chapter_specs: rawOutlineSpecs } : {}),
-      }
-    : undefined;
+  const confirmedOutlinePayload = normalizeConfirmedOutlinePayload(confirmedOutline);
   const body = {
     prompt: cleanPrompt,
     ...(harnessId ? { harness_id: safeText(harnessId).trim() } : {}),
@@ -4144,6 +4184,7 @@ export async function startTurnStream(
     ...(mode ? { mode: safeText(mode).trim() } : {}),
     ...(typeof deepResearch === 'boolean' ? { deep_research: deepResearch } : {}),
     ...(planFirst ? { plan_first: true } : {}),
+    ...(compareMode ? { compare_mode: true } : {}),
     ...(confirmedOutlinePayload ? { confirmed_outline: confirmedOutlinePayload } : {}),
     ...(asOf ? { as_of: safeText(asOf).trim() } : {}),
     ...(Array.isArray(selectedSkills) && selectedSkills.length ? { selected_skills: selectedSkills } : {}),
