@@ -1323,6 +1323,7 @@ function installR1DomHarness() {
   return {
     doc,
     Event: FakeEvent,
+    hasWindowListener: type => Boolean(winListeners.get(type)?.size),
     observers,
     chartCalls,
     cleanup() {
@@ -1838,7 +1839,8 @@ test('site Dock renders permitted destinations and one current link per level', 
     const rail = appRail ?? primaryRailModel({ route: parseRoute(hash), account });
     const handle = shell.mountResearchShell(host, { children: h(shell.PrimaryRail, rail) });
     try {
-      await flushReact();
+      // The initial hash sync closes any open flyout. Focus only after the mount effect has run.
+      await t.waitFor(() => assert.ok(env.hasWindowListener('hashchange')), { interval: 1, timeout: 1000 });
       const links = host.querySelectorAll('.rwb-dock-module-btn');
       assert.deepEqual(active(links), [parent], context);
       const expected = ['#/fingpt?view=ask', '#/market', '#/assets/search', '#/intel/discovery', '#/frameworks',
