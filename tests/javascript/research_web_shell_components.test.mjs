@@ -1185,10 +1185,18 @@ function installR1DomHarness() {
     removeAttribute(name) {
       this.attributes.delete(name);
     }
+    closest(selector) {
+      for (let node = this; node; node = node.parentElement) {
+        if (selector.split(',').some(part => node.matches(part))) return node;
+      }
+      return null;
+    }
     matches(selector) {
       const s = selector.trim();
       if (s.startsWith('#')) return this.id === s.slice(1);
       if (s.startsWith('.')) return this.classList.contains(s.slice(1));
+      const compound = /^([a-z]+)(\[.+\])$/i.exec(s);
+      if (compound) return this.matches(compound[1]) && this.matches(compound[2]);
       const attrMatch = /^\[([a-z0-9_-]+)(?:="([^"]*)")?\]$/i.exec(s);
       if (attrMatch) {
         if (!this.hasAttribute(attrMatch[1])) return false;
@@ -1326,6 +1334,7 @@ function installR1DomHarness() {
   return {
     doc,
     Event: FakeEvent,
+    hasWindowListener: type => Boolean(winListeners.get(type)?.size),
     observers,
     chartCalls,
     cleanup() {
@@ -1815,6 +1824,94 @@ test('R1 createWorkbench mounts FinGPTWorkspace, MarketWorkspace, AssetWorkspace
   }
 });
 
+async function checkSettingsKeyboard(env, trigger, items, menu) {
+  const links = new Map(items.map(el => [el.getAttribute('href'), el]));
+  const failures = [];
+  function press(from, key, expected, profile) {
+    links.get(from).focus();
+    const event = Object.assign(new env.Event('keydown', { bubbles: true, cancelable: true }), { key });
+    env.doc.activeElement.dispatchEvent(event);
+    const actual = env.doc.activeElement.getAttribute('href');
+    if (!event.defaultPrevented || actual !== expected) failures.push({ profile, from, key, expected, actual });
+  }
+  // The harness has no layout engine. Model the two display:none links in server/profile.css.
+  for (const profile of ['local', 'server', 'server-rects']) {
+    const visible = menu.filter(url => profile === 'local' || !['#/settings/local', '#/settings/hot'].includes(url));
+    for (const [url, el] of links) {
+      const shown = visible.includes(url);
+      el.checkVisibility = profile === 'server-rects' ? undefined : () => shown;
+      el.getClientRects = () => shown ? [{}] : [];
+      el.focus = () => { if (shown) env.doc.activeElement = el; };
+    }
+    visible.forEach((from, i) => {
+      press(from, 'ArrowDown', visible[(i + 1) % visible.length], profile);
+      press(from, 'ArrowUp', visible.at(i - 1), profile);
+    });
+    press('#/settings/model', 'Home', visible[0], profile);
+    press('#/settings/channels', 'End', visible.at(-1), profile);
+  }
+  trigger.focus = () => { env.doc.activeElement = trigger; };
+  press('#/settings/model', 'Escape', trigger.getAttribute('href'), 'server');
+  assert.ok(env.doc.activeElement === trigger, 'Escape returns to the settings trigger');
+  await flushReact();
+  assert.equal(env.doc.querySelectorAll('.rwb-dock-flyout-item').length, 0);
+  env.doc.activeElement = null;
+  assert.deepEqual(failures, []);
+}
+
+test('site Dock renders permitted destinations and one current link per level', async t => {
+  if (!fs.existsSync(shellDistEntry)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') assert.fail('build-ui required');
+    return t.skip('unbuilt checkout');
+  }
+  const { siteCases, connectionCases, archivedDockCases } = await import('./helpers/site-navigation.mjs');
+  const env = installR1DomHarness();
+  t.after(env.cleanup);
+  const host = env.doc.createElement('div');
+  env.doc.body.appendChild(host);
+  for (const [key, value] of Object.entries({ location: { hash: '' }, innerHeight: 900 })) {
+    const before = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+    t.after(() => before ? Object.defineProperty(globalThis, key, before) : delete globalThis[key]);
+  }
+  const shell = await import(pathToFileURL(shellDistEntry).href);
+  const href = el => el.getAttribute('href');
+  const active = links => links.filter(el => el.getAttribute('aria-current') === 'page').map(href);
+  const cases = [...siteCases(), ...connectionCases(), ...archivedDockCases()];
+  for (const { account, hash, parent, menu, current, rail: appRail } of cases) {
+    const context = `${account?.id || 'guest'} ${hash}`;
+    location.hash = hash;
+    const rail = appRail ?? primaryRailModel({ route: parseRoute(hash), account });
+    const handle = shell.mountResearchShell(host, { children: h(shell.PrimaryRail, rail) });
+    try {
+      // The initial hash sync closes any open flyout. Focus only after the mount effect has run.
+      await t.waitFor(() => assert.ok(env.hasWindowListener('hashchange')), { interval: 1, timeout: 1000 });
+      const links = host.querySelectorAll('.rwb-dock-module-btn');
+      assert.deepEqual(active(links), [parent], context);
+      const expected = ['#/fingpt?view=ask', '#/today', '#/market', '#/assets/search', '#/intel/discovery', '#/frameworks',
+        '#/simulation/macro', '#/delivery', '#/topics', '#/skills', '#/settings/general',
+        account && !account.primary ? '#/reports?view=local' : '#/reports'];
+      if (account) expected.push('#/account');
+      assert.deepEqual(links.map(href).sort(), expected.sort(), context);
+      if (!menu) continue;
+      const trigger = links.find(el => href(el) === parent);
+      trigger.getBoundingClientRect = () => ({ top: 32, right: 50 });
+      trigger.closest = () => null;
+      trigger.dispatchEvent(new env.Event('focusin', { bubbles: true }));
+      await flushReact();
+      const items = env.doc.querySelectorAll('.rwb-dock-flyout-item');
+      assert.deepEqual(items.map(href).sort(), [...menu].sort(), context);
+      assert.deepEqual(active(items), current ? [current] : [], context);
+      if (account?.id === 'member' && hash === '#/settings/general') {
+        await t.test('settings keyboard cycles visible links in local and server profiles', () =>
+          checkSettingsKeyboard(env, trigger, items, menu));
+      }
+    } finally {
+      handle.dispose();
+    }
+  }
+});
+
 test('FinGPT mounts the actual pure-external terminal with a task, inline evidence, note count and safe clickable citations', async t=>{
   if (!fs.existsSync(shellDistEntry)) {
     if (process.env.RWB_REQUIRE_SHELL_DIST==='1') assert.fail('build-ui required');
@@ -2112,6 +2209,7 @@ test('M1 mounted shell honors homepage, settings persistence and independent doc
       await flushReact();
       assert.ok(host.querySelector('[href="#/today"]'));
       assert.equal(host.querySelector('[href="#/reports"]'), null);
+      assert.ok(host.querySelector('[href="#/reports?view=local"]'));
     } finally { handle.dispose(); }
   });
   const activeHrefs = items => items.filter(el => el.getAttribute('aria-current') === 'page').map(el => el.getAttribute('href'));
@@ -2129,7 +2227,7 @@ test('M1 mounted shell honors homepage, settings persistence and independent doc
       const model = primaryRailModel({ route: parseRoute(hash) });
       const handle = shell.mountResearchShell(host, { children: h(shell.PrimaryRail, model) });
       try {
-        await flushReact();
+        await t.waitFor(() => assert.ok(env.hasWindowListener('hashchange')), { interval: 1, timeout: 1000 });
         const links = host.querySelectorAll('.rwb-dock-module-btn');
         assert.deepEqual(activeHrefs(links), [parent]);
         if (!selected) return;

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "FinGPT Wave-2 增强：/deep 蓝图提纲卡支持二级子任务树（1.1/1.2）折叠编辑并端到端透传至 artifacts/todo.md 与分章子智能体，运行中支持 T3-Code 风格排队追问（虚线圆角卡、立即发送/编辑/移除与 FIFO 自动接续），并将 compare_mode 提升为一等后端布尔字段消除用户气泡模板污染；保留 origin/master README 最新工作区概览，未改变安装入口、端口、依赖或用户配置方式。",
+  "summary": "FinGPT Wave-2 增强：/deep 蓝图提纲卡支持二级子任务树（1.1/1.2）折叠编辑并端到端透传至 artifacts/todo.md 与分章子智能体，运行中支持 T3-Code 风格排队追问（虚线圆角卡、立即发送/编辑/移除与 FIFO 自动接续），并将 compare_mode 提升为一等后端布尔字段消除用户气泡模板污染；保留 origin/master README 最新工作区概览与左栏设置/账号入口，未改变安装入口、端口、依赖或用户配置方式。",
   "reason": "仅扩展既有 FinGPT 前后端交互与可选轮次请求字段，不改变 README 覆盖的安装、启动、端口、路由或依赖。"
 }
