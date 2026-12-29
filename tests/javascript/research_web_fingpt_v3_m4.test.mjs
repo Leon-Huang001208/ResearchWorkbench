@@ -3713,7 +3713,7 @@ test('FinGPT Terminal & Research Panel are isolated from app.mjs legacy DOM list
   assert.match(cssSrc, /\.fg-rich-editor\[data-empty='true'\]:not\(\[data-composing='true'\]\)::before/, 'CSS placeholder must hide while IME is composing');
 });
 
-test('User bubbles render T3-Code paired quote cards with context highlight and projectHarnessSession preserves quote fields', async () => {
+test('User bubbles render T3-Code paired quote cards with context highlight and projectHarnessSession preserves quote fields', async (t) => {
   const { projectHarnessSession } = await import('../../app/research_web/ui/fingpt-harness-client.mjs');
   const projected = projectHarnessSession({
     id: 's-quote-bubble',
@@ -3740,7 +3740,7 @@ test('User bubbles render T3-Code paired quote cards with context highlight and 
   });
   const u2 = projected.messages.find((m) => m.id === 'u2');
   assert.ok(u2 && Array.isArray(u2.inlineTokens), 'projectHarnessSessionDetail preserves inlineTokens on user turn');
-  const quoteToks = u2.inlineTokens.filter((t) => t.kind === 'quote');
+  const quoteToks = u2.inlineTokens.filter((tok) => tok.kind === 'quote');
   assert.equal(quoteToks.length, 2, 'projectHarnessSessionDetail keeps quote tokens');
   assert.equal(quoteToks[0].note, '测试，回答1');
   assert.equal(quoteToks[0].suffix, ' 2 3 4 5...');
@@ -3748,6 +3748,14 @@ test('User bubbles render T3-Code paired quote cards with context highlight and 
   assert.equal(quoteToks[0].heading, '结论');
   assert.equal(quoteToks[1].prefix, '...1 ');
   assert.equal(quoteToks[1].note, '测试，回答2');
+
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built in pre-build unit lane');
+    return;
+  }
 
   const env = createDomEnv();
   let wb = null;
