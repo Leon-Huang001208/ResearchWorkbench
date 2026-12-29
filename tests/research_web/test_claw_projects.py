@@ -1097,3 +1097,29 @@ def test_draft_capacity_keeps_prior_receipts_replayable(draft_api, monkeypatch):
     api.app.state.report_principal_resolver = lambda request: {"principal_id": "bob"}
     other = api.post(_DRAFTS, json=_NEW).json()
     assert other["id"] != first["id"] and api.get(_DRAFTS).json()["items"] == [other]
+
+
+def test_draft_rechecks_revocation_before_request_conflict(draft_api, monkeypatch):
+    from app.research_web import research_drafts
+
+    api = draft_api
+    first = api.post(_DRAFTS, json=_NEW).json()
+    detail = f"{_DRAFTS}/{first['id']}"
+    assert api.patch(detail, json=_EDIT).json()["question"] == _EDIT["question"]
+    store = api.app.state.research.store
+    before = store.index.read_bytes()
+
+    def revoked(owner, source_id, version):
+        raise StoreError("已撤权", "source_revoked", 403)
+
+    for save, target, body in ((api.post, _DRAFTS, _NEW), (api.patch, detail, _EDIT)):
+        changed = dict(body, question="同一请求键下的新问题")
+        conflict = save(target, json=changed)
+        assert (
+            conflict.status_code == 409 and conflict.json()["error"]["code"] == "request_conflict"
+        )
+        with monkeypatch.context() as patch:
+            patch.setattr(research_drafts, "resolve_source", revoked)
+            denied = save(target, json=changed)
+        assert denied.status_code == 403 and denied.json()["error"]["code"] == "source_revoked"
+        assert store.index.read_bytes() == before
