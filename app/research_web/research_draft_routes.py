@@ -9,6 +9,9 @@ from core.observability import get_logger
 from .report_workflows.draft_handoff import resolve_request_principal
 from .report_workflows.models import WorkflowError
 from .research_drafts import DraftCreate, DraftEdit, ResearchDrafts, SourceRef
+from .research_rsi import controls, service
+from .research_rsi import sources as material
+from .research_rsi.contracts import Command
 from .store import StoreError
 
 router = APIRouter(prefix="/api/research/research-drafts")
@@ -31,6 +34,7 @@ def _drafts(request: Request, response: Response) -> ResearchDrafts:
     ):
         log.warning("research_draft_identity_required")
         raise StoreError("无法核实当前账号", "draft_identity_required", 403)
+    material.bind_request(request)
     return ResearchDrafts(request.app.state.research.store, owner)
 
 
@@ -52,6 +56,54 @@ async def history(request: Request, response: Response):
 @router.post("", status_code=201)
 async def create(request: Request, response: Response, body: DraftCreate):
     return _drafts(request, response).save(body)
+
+
+def _research(request: Request, response: Response) -> service.Research:
+    return service.Research(
+        _drafts(request, response), getattr(request.app.state.research, "daily_host", None)
+    )
+
+
+@router.get("/rsi-controls")
+def current_controls(request: Request, response: Response):
+    drafts = _drafts(request, response)
+    with drafts.store.write_lock:
+        return controls.audit(drafts.store, drafts.owner)
+
+
+@router.post("/rsi-controls")
+def control(request: Request, response: Response, body: Command):
+    return controls.change(_drafts(request, response), body)
+
+
+@router.get("/review-inbox")
+def inbox(request: Request, response: Response):
+    return {"items": _research(request, response).inbox()}
+
+
+@router.get("/review-inbox/{assignment_id}")
+def assignment(request: Request, response: Response, assignment_id: str):
+    return _research(request, response).assignment(assignment_id)
+
+
+@router.post("/review-inbox/{assignment_id}")
+def submit_review(request: Request, response: Response, assignment_id: str, body: Command):
+    return _research(request, response).assignment(assignment_id, body)
+
+
+@router.get("/{draft_id}/rsi")
+def research(request: Request, response: Response, draft_id: DraftId):
+    return _research(request, response).view(draft_id)
+
+
+@router.post("/{draft_id}/rsi")
+def advance(request: Request, response: Response, draft_id: DraftId, body: Command):
+    return _research(request, response).execute(draft_id, body)
+
+
+@router.get("/{draft_id}/rsi/pages/{page}")
+def page_text(request: Request, response: Response, draft_id: DraftId, page: int):
+    return _research(request, response).page(draft_id, page)
 
 
 @router.get("/{draft_id}")

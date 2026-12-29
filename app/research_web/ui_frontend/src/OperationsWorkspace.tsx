@@ -10,7 +10,8 @@ import {
   notifyToast,
   type Tone,
 } from './components';
-import { ResearchDrafts } from './ResearchDrafts';
+import { ResearchDrafts, currentHash, subscribe } from './ResearchDrafts';
+import { ResearchRsi } from './ResearchRsi';
 import { ShellIcon } from './icons';
 import { SafeMarkdown, sanitizeHref } from './workspace-utils';
 import type {
@@ -592,6 +593,7 @@ function ResearchBotsSection({
 }
 
 function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
+  const hash = React.useSyncExternalStore(subscribe, currentHash, () => '');
   const claw = props.clawViews;
   const view = claw?.view || 'projects';
   const busy = Boolean(props.busy);
@@ -1007,6 +1009,10 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
         )}
       </div>
     );
+  }
+
+  if (claw.mode === 'fingpt' && new URLSearchParams(hash.split('?')[1]).has('rsi')) {
+    return <ResearchRsi hash={hash} />;
   }
 
   // Projects view (shared by #/claw?view=projects & #/fingpt?view=projects)

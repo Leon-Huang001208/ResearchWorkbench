@@ -2,13 +2,14 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { Badge, Button, Field, StatusBanner } from './components';
 import { resolveCurrentAccountId } from './device-prefs';
 import { withReportsBase } from './reports/report-workspace-helpers';
+import { stageUrl } from './rsi-navigation';
 import './styles/research-drafts.css';
 
 type Reference = { source_id: string; version: string };
 type Source = Reference & {
   title: string; origin: string; href: string; sample: boolean; sample_note?: string; allowed_use: string; output_location: string;
 };
-type Draft = {
+export type Draft = {
   id: string; status: 'draft'; source: Source; question: string; as_of: string; next_step: string;
 };
 const reasons = {
@@ -16,7 +17,7 @@ const reasons = {
   source_revoked: '材料授权已撤销，请重新申请访问权限。',
   source_missing: '原件或所选版本缺失，请核对原始链接。',
 };
-type Restricted = Pick<Draft, 'id' | 'status'> & { reason: keyof typeof reasons };
+export type Restricted = Pick<Draft, 'id' | 'status'> & { reason: keyof typeof reasons };
 type Preview = { source: Source; matches: Draft[]; alternatives: Source[] };
 type Props = { entry: 'today' | 'reports' | 'projects'; children?: ReactNode };
 type Screen =
@@ -28,11 +29,12 @@ type Screen =
   | { kind: 'error'; message: string; restricted?: Restricted };
 
 const directory = '#/reports?view=local';
+const reportLink = (source: Source) => source.sample ? source.href : `${directory}&${new URLSearchParams(reference(source))}`;
 const projects = '#/fingpt?view=projects';
 const reference = ({ source_id, version }: Reference) => ({ source_id, version });
 const detailPath = (id: string) => `/${encodeURIComponent(id)}`;
-const currentHash = () => globalThis.window?.location?.hash ?? '';
-function subscribe(notify: () => void) {
+export const currentHash = () => globalThis.window?.location?.hash ?? '';
+export function subscribe(notify: () => void) {
   window.addEventListener('hashchange', notify);
   window.addEventListener('focus', notify);
   return () => {
@@ -42,7 +44,7 @@ function subscribe(notify: () => void) {
 }
 
 // Use the host's request transport, including page identity, timeout and safe logging.
-async function request<T>(path: string, signal: AbortSignal, body?: object, method = body ? 'POST' : 'GET'): Promise<T> {
+export async function request<T>(path: string, signal: AbortSignal, body?: object, method = body ? 'POST' : 'GET'): Promise<T> {
   const account = resolveCurrentAccountId();
   const url = new URL(withReportsBase('/static/core.mjs'), window.location.origin);
   const core = await import(/* @vite-ignore */ url.href);
@@ -149,12 +151,13 @@ function DraftPanel({ entry, account, hash, source }: Props & { account: string;
         </>}
         <span>草稿 · {item.id}</span>
       </div>
+      {!('reason' in item) && <a href={stageUrl('evidence', item.id)}>原文证据</a>}
       <Button size="sm" disabled={'reason' in item} onClick={() => resume(item.id)}>续接</Button>
     </div>
   ));
   return <section className="rwb-drafts" data-research-drafts={entry} aria-label="研究草稿">
     {entry !== 'today' && <div className="rwb-draft-row">
-      <h2>{entry === 'projects' ? '研究草稿' : source ? '研报详情' : '研究项目 · 测试材料'}</h2>
+      <h2>{entry === 'projects' ? '研究草稿' : source ? '研报详情' : '研究项目 · 可用研报'}</h2>
       {source ? <a href={directory}>返回目录</a> : screen.kind === 'projects' && <a href="#/today">从今日页选择研报</a>}
     </div>}
     {screen.kind === 'unavailable' && <span role="status">当前账号暂不能使用研究草稿，请联系管理员确认访问权限。</span>}
@@ -170,9 +173,9 @@ function DraftPanel({ entry, account, hash, source }: Props & { account: string;
     {screen.kind === 'sources' && <>
       {!screen.items.length && <span>暂无可用研报。</span>}
       {screen.items.map(item => <div className="rwb-draft-row" key={item.href}>
-        <div className="rwb-draft-copy"><strong>{item.title}</strong><span>{item.origin} · 版本 {item.version}</span></div>
+        <div className="rwb-draft-copy"><strong>{item.title}</strong><span>{item.sample ? '样例' : '研报'} · {item.origin} · 版本 {item.version}</span></div>
         {entry === 'today' ? <Button size="sm" onClick={() => openPreview(item, 'preview')}>选择版本 {item.version}</Button>
-          : <a href={item.href}>查看版本 {item.version}</a>}
+          : <a href={reportLink(item)}>查看版本 {item.version}</a>}
       </div>)}
       {entry === 'today' && <Button size="sm" variant="ghost" onClick={reset}>取消</Button>}
     </>}
@@ -201,6 +204,7 @@ function DraftPanel({ entry, account, hash, source }: Props & { account: string;
         <StatusBanner tone="success" title="已保存草稿">{screen.draft.question}</StatusBanner>
         <span>研究时点 {screen.draft.as_of} · 下一步 {screen.draft.next_step}</span>
         <div className="rwb-draft-actions">
+          <a href={stageUrl('evidence', screen.draft.id)}>原文证据</a>
           <Button size="sm" onClick={() => resume(screen.draft.id)}>续接</Button>
           <Button size="sm" onClick={reset}>{entry === 'projects' ? '返回列表' : '完成'}</Button>
           {entry !== 'projects' && <a href={projects}>研究项目</a>}
@@ -223,8 +227,8 @@ function Material({ source, alternatives = [] }: { source: Source; alternatives?
       <dt>输出位置</dt><dd>{source.output_location}</dd>
     </dl>
     <div className="rwb-draft-actions">
-      {currentHash() !== source.href && <a href={source.href}>研报详情</a>}
-      {alternatives.map(other => <a href={other.href} key={other.href}>
+      {currentHash() !== source.href && <a href={source.sample ? source.href : withReportsBase(source.href)} target={source.sample ? undefined : '_blank'} rel="noopener noreferrer">{source.sample ? '研报详情' : '查看原件'}</a>}
+      {alternatives.map(other => <a href={reportLink(other)} key={other.href}>
         同名{source.source_id === other.source_id ? '异版' : '不同来源'} · {other.origin} · {other.source_id} · 版本 {other.version}
       </a>)}
     </div>
@@ -244,6 +248,7 @@ function DraftEditor({ source, draft, current, onCancel, onResult }: {
   const [asOf, setAsOf] = useState(draft?.as_of ?? localDate);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const [saveCopy, setSaveCopy] = useState(false);
   const [atCapacity, setAtCapacity] = useState(false);
   const [invalid, setInvalid] = useState(false);
   const requestId = useRef('');
@@ -263,7 +268,7 @@ function DraftEditor({ source, draft, current, onCancel, onResult }: {
     try {
       requestId.current ||= crypto.randomUUID();
       const body = { question: question.trim(), as_of: asOf, request_id: requestId.current };
-      const result = draft
+      const result = draft && !saveCopy
         ? await request<Draft>(detailPath(draft.id), signal, body, 'PATCH')
         : await request<Draft>('', signal, { ...reference(source), ...body });
       if (!current() || signal.aborted) return;
@@ -275,6 +280,12 @@ function DraftEditor({ source, draft, current, onCancel, onResult }: {
         : { kind: 'saved', draft: latest });
     } catch (err) {
       if (!current() || signal.aborted) return;
+      if (draft && !saveCopy && (err as { code?: string })?.code === 'draft_running') {
+        requestId.current = '';
+        setSaveCopy(true);
+        setError('原项目仍有未结束、在途或未对账的模拟。可另存为新项目，或取消修改，完成善后后再编辑。');
+        return;
+      }
       const message = failure(err);
       if (message && ![409, 422].includes((err as { status: number }).status)) {
         onResult({ kind: 'error', message });
@@ -307,7 +318,7 @@ function DraftEditor({ source, draft, current, onCancel, onResult }: {
     {error && <StatusBanner tone="danger">{error}</StatusBanner>}
     <div className="rwb-draft-actions">
       <Button type="submit" variant="primary" pending={pending} disabled={atCapacity}>
-        {atCapacity ? '已达保存上限' : pending ? '正在保存…' : error ? '重试保存' : draft ? '保存修改' : '保存草稿'}
+        {atCapacity ? '已达保存上限' : pending ? '正在保存…' : saveCopy ? '另存为新项目' : error ? '重试保存' : draft ? '保存修改' : '保存草稿'}
       </Button>
       <Button variant="ghost" disabled={pending} onClick={onCancel}>取消</Button>
     </div>

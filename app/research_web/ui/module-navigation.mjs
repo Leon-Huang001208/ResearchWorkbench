@@ -50,7 +50,24 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     }));
   } else if (key === 'fingpt') {
     rows = [['ask', '新建研究', '#/fingpt?view=ask'], ['projects', '研究项目', '#/fingpt?view=projects']];
-    selected = route.clawView === 'projects' ? 'projects' : 'ask';
+    const stages = [
+      ['evidence', '原文证据'],
+      ['coverage', '数据核验'],
+      ['reproduction', '策略复现'],
+      ['review', '研究验收'],
+      ['backtest', '账户回测'],
+      ['simulation', '模拟运行'],
+      ['improvement', '策略改进'],
+      ['inbox', '独立复核'],
+      ['controls', '全局急停'],
+    ];
+    for (const [stage, label] of stages) {
+      const draft = route.rsiDraft && !['inbox', 'controls'].includes(stage)
+        ? `&draft_id=${encodeURIComponent(route.rsiDraft)}` : '';
+      rows.push([`rsi-${stage}`, label, `#/fingpt?view=projects&rsi=${stage}${draft}`]);
+    }
+    selected = route.clawView !== 'projects' ? 'ask'
+      : stages.some(([stage]) => stage === route.rsiView) ? `rsi-${route.rsiView}` : 'projects';
   } else if (key === 'assets') {
     rows = assetTabs.map(row => [...row]);
     selected = activeAssetTab(route);

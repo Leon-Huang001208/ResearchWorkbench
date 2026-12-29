@@ -1,0 +1,141 @@
+import type { Stage } from './rsi-navigation';
+
+export const actions = {
+  extract: '提取证据', verify: '提交核验', check_data: '检查数据', assign_review: '指定复核人',
+  reproduce: '复现策略', compare: '比较版本', review: '提交独立意见', decide: '记录研究决定',
+  backtest: '运行回测', freeze: '冻结模拟条件', approve: '记录模拟审批', start: '启动模拟',
+  event: '登记模拟事件', reconcile: '核对账单', resume: '恢复本次模拟', correct: '追加更正', improve: '审议改进',
+  stop: '停止研究与模拟', resume_research: '仅恢复研究',
+};
+export type Action = keyof typeof actions;
+export const steps: Record<Stage, Action[]> = {
+  evidence: ['extract', 'verify'], coverage: ['check_data'], reproduction: ['assign_review', 'reproduce', 'compare'],
+  review: ['decide'], inbox: ['review'], backtest: ['backtest'], simulation: ['freeze', 'approve', 'start', 'event', 'reconcile', 'resume'],
+  improvement: ['correct', 'improve'], controls: ['stop', 'resume_research'],
+};
+export type Gap = { completed: string; blocked: string; impact: string; resume: string };
+type Ratio = { numerator: number; denominator: number | null };
+export type Evidence = {
+  id: string; page: number; locator: string; quote: string; kind: string; key: boolean; rule: string; data_rule?: unknown; inputs?: string; dependencies?: string; method?: string;
+  verification: { decision: string; reason?: string; actor?: string; at?: string };
+};
+export type Entry = {
+  question?: string; as_of?: string;
+  id: string; action: Action; current?: boolean; mode: string; created_at: string; actor: string; inputs: string[];
+  result: {
+    status: string; gaps: Gap[]; items?: Evidence[]; coverage?: Ratio; key_verification?: Ratio;
+    data_rule?: { fields: string[]; months: number; end_month: string }; fields?: { field: string; expected: number; available: number; missing: number }[];
+    target_market?: string; input_market?: string;
+    start_id?: string; pending?: string[]; reconciled?: boolean; expires_at?: string; invalidated?: boolean;
+    signal?: { id: string; period: string; target: number; used: boolean };
+    variant?: string; sample_use?: string; periods?: { period: string }[]; account?: { id: string } | string;
+    version?: string; run_id?: string; vehicle?: { symbol: string }; state?: string;
+  };
+};
+export type Snapshot = { superseded?: string[]; isolated_count?: number; mode: string; controls?: Pause; revision: number; draft_id: string; records: Entry[]; allowed_actions: Action[]; gaps: Gap[]; run_ids?: string[] };
+export function usableEntries(view: Snapshot) {
+  const superseded = new Set(view.superseded);
+  return view.records.filter(r => r.current !== false && !superseded.has(r.id)).reverse();
+}
+export function simulationRuns(view: Snapshot) {
+  const superseded = new Set(view.superseded);
+  const stop = view.controls;
+  const runs = new Map<string, { latest: Entry; stopped: boolean }>();
+  for (const row of view.records) {
+    if (row.current === false) continue;
+    const id = row.action === 'start' ? row.id : row.result.start_id;
+    if (!id || !['start', 'resume', 'event', 'reconcile'].includes(row.action)) continue;
+    const previous = runs.get(id);
+    if (!previous && row.action !== 'start') continue;
+    const restarted = ['start', 'resume'].includes(row.action) && row.result.status === 'complete' &&
+      row.result.state === 'running' && !!stop?.stop_at && row.created_at > stop.stop_at;
+    runs.set(id, { latest: row, stopped: !restarted && (previous?.stopped ?? !!stop?.simulation_paused) });
+  }
+  return Array.from(runs, ([id, { latest, stopped }]) => {
+    const result = latest.result;
+    const invalid = superseded.has(id) || result.invalidated || Date.parse(result.expires_at ?? '') <= Date.now();
+    const ended = result.state === 'ended';
+    const paused = stopped || stop?.research_paused || result.state !== 'running';
+    const resumable = !invalid && !ended && paused && !stop?.research_paused && latest.action === 'reconcile' &&
+      result.reconciled && (!stop?.stop_at || latest.created_at > stop.stop_at);
+    const label = `${result.account} · ${ended ? '已结束' : paused ? '暂停' : '运行中'}${invalid ? ' · 已失效' : ''} · 在途 ${result.pending?.length ?? 0} · ${result.reconciled ? '已对账' : '待对账'} · ${id}`;
+    return { id, label, latest, ended, resumable, restricted: invalid || paused };
+  }).reverse();
+}
+export type Pause = { stop_at?: string; research_paused: boolean; simulation_paused: boolean; reason: string };
+type Cost = {
+  reserved: number; charged: number; status: string; upper_bound: number; failure_charge: number; limit: number;
+};
+export type Controls = {
+  budget?: { reserved: number; charged: number; entries: Record<string, Cost> };
+  revision: number; global: Pause; projects: Record<string, Pause>
+};
+export type Assignment = { assignment_id: string; draft_id: string; expires_at: string; mode: string };
+export const modeName = (mode: string) => mode === 'sample' ? '隔离样例' : mode === 'real' ? '真实材料' : '性质未知';
+export const statusName = (status: string) => ({ complete: '已完成', partial: '部分完成', blocked: '已阻塞' }[status] ?? status);
+
+export function payloadFor(action: Action, data: FormData, items: Evidence[]): object {
+  const value = (key: string) => String(data.get(key) ?? '').trim();
+  const list = (key: string) => value(key).split(/[,，\n]/).map(s => s.trim()).filter(Boolean);
+  const numeric = (key: string) => Number(value(key));
+  const date = () => new Date(value('expires_at')).toISOString();
+  const decision = value('decision'), reason = value('reason'), start_id = value('start_id');
+  const sample_use = value('sample_use'), extract_id = value('extract_id');
+  const trade = (prefix: string) => {
+    const row: Record<string, string | boolean | number> = {};
+    for (const field of ['kind', 'order_id', 'signal_id', 'date', 'trading_day', 'suspended', 'price', 'quantity', 'fx', 'fee', 'tax', 'slippage', 'per_share', 'index_return']) {
+      const v = value(prefix + field);
+      if (v) row[field] = ['kind', 'order_id', 'signal_id', 'date'].includes(field) ? v : ['trading_day', 'suspended'].includes(field) ? v === 'yes' : Number(v);
+    }
+    return row;
+  };
+  switch (action) {
+    case 'extract': return value('method') === 'manual' ? {
+      items: [
+        ...items.map(({ kind, page, locator, quote, rule, key, data_rule, inputs, dependencies, method }) => ({ kind, page, locator, quote, rule, key, data_rule, inputs, dependencies, method })),
+        {
+          kind: value('kind'), page: numeric('page'), locator: value('locator'), quote: value('quote'), rule: value('rule'), key: value('key') === 'yes',
+          data_rule: value('fields') ? { fields: list('fields'), market: value('market') || undefined, strategy: value('strategy') || undefined, months: numeric('months'), end_month: value('end_month'), frequency: 'monthly', decision: 'month_end_utc' } : undefined
+        },
+      ]
+    } : {};
+    case 'verify': return { extract_id, item_id: value('item_id'), decision, reason };
+    case 'check_data': return { extract_id, fields: list('fields'), months: numeric('months'), end_month: value('end_month'), target_market: value('target_market') || undefined, sample_case: value('sample_case') || undefined };
+    case 'assign_review': return { reviewer_id: value('reviewer_id'), expires_at: date() };
+    case 'reproduce': {
+      const variant = value('variant');
+      const parameters = variant === 'original' ? {} : variant === 'migration' ? { market: value('market') } : { threshold: numeric('threshold') };
+      return {
+        coverage_id: value('coverage_id'), assignment_id: value('assignment_id'), variant, parameters, sample_use,
+        tolerance: { absolute: numeric('absolute'), relative: numeric('relative') }
+      };
+    }
+    case 'compare': return { run_ids: [value('baseline_id'), value('candidate_id')] };
+    case 'review': return { run_id: value('run_id'), counterexamples: value('counterexamples').split(/\n/).map(s => s.trim()).filter(Boolean), conclusion: value('conclusion'), sample_use };
+    case 'decide': return { review_id: value('review_id'), decision, reason, resume: value('resume') };
+    case 'backtest': return {
+      decision_id: value('decision_id'), vehicle: {
+        symbol: value('symbol'), kind: value('kind'), listed_at: value('listed_at'),
+        eligible: value('eligible') === 'yes', lot: numeric('lot'), currency: value('currency')
+      },
+      account: { id: value('account'), cash: numeric('cash') }, events: data.getAll('row').map(row => trade(`${row}.`)),
+    };
+    case 'freeze': return {
+      backtest_id: value('backtest_id'), account: value('account'), version: value('version'), duration: numeric('duration'),
+      required_events: data.getAll('required_events'), limits: { max_order_value: numeric('max_order_value') }
+    };
+    case 'approve': return { freeze_id: value('freeze_id'), decision, expires_at: date() };
+    case 'start': return { approval_id: value('approval_id') };
+    case 'event': return { start_id, event_id: value('event_id'), event: trade('') };
+    case 'reconcile': return {
+      start_id, statement: {
+        cash: numeric('cash'), fees: numeric('fees'), settlement: numeric('settlement'),
+        positions: value('symbol') ? { [value('symbol')]: numeric('quantity') } : {}, pending: list('pending')
+      }
+    };
+    case 'resume': return { start_id, reconciliation_id: value('reconciliation_id') };
+    case 'correct': return { record_id: value('record_id'), changes: { field: value('field'), period: value('period'), value: numeric('value') }, reason };
+    case 'improve': return { start_id, baseline_id: value('baseline_id'), candidate_id: value('candidate_id'), review_id: value('review_id'), decision, reason };
+    case 'stop': case 'resume_research': return { scope: value('draft_id') ? 'project' : 'global', draft_id: value('draft_id') || undefined, reason };
+  }
+}

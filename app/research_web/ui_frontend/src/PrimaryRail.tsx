@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { rsiStages, stageUrl, type Stage } from './rsi-navigation';
 import { hasShellIcon, ShellIcon } from './icons';
 
 export interface RailLinkItem {
@@ -51,6 +52,9 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     items: [
       { id: 'ask', label: '新建研究', href: '#/fingpt?view=ask', icon: 'compose' },
       { id: 'projects', label: '研究项目', href: '#/fingpt?view=projects', icon: 'layers' },
+      ...Object.entries(rsiStages).map(([stage, label]) => ({
+        id: `rsi-${stage}`, label, href: stageUrl(stage as Stage),
+      })),
     ],
   },
   {
@@ -222,7 +226,10 @@ function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: s
     const [path, query] = h.split('?');
     const params = new URLSearchParams(query);
     const view = activeView ?? params.get('view');
-    if (groupPage === 'fingpt') return item.id === (view === 'projects' ? 'projects' : 'ask');
+    if (groupPage === 'fingpt') {
+      const stage = params.get('rsi') || '';
+      return item.id === (view !== 'projects' ? 'ask' : Object.hasOwn(rsiStages, stage) ? `rsi-${stage}` : 'projects');
+    }
     const reportsPath = /^#\/reports(?:\/(local))?\/?$/.exec(path);
     const local = activeView ? activeView === 'local' : !params.has('q') && !params.has('status') &&
       reportsPath && (reportsPath[1] || view) === 'local';
