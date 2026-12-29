@@ -453,12 +453,19 @@ class Research:
                 return current.view(receipt["count"])
             # A receipt still lands after a concurrent stop or loss of approval,
             # but cannot certify uninterrupted observation under the old grant.
-            if controls.is_receipt(command) and (
-                current.stop != snapshot.stop
-                or inputs[0] in _superseded(current.records, current.attempts)
-            ):
-                result.update(observation_complete=False, sample_complete=False, invalidated=True)
-                size = len(canonical(record))
+            if controls.is_receipt(command):
+                stopped = current.stop["stop_at"] != snapshot.stop["stop_at"]
+                expired = ledger.instant(result["expires_at"]) <= datetime.now(UTC)
+                invalid = expired or inputs[0] in _superseded(current.records, current.attempts)
+                if invalid:
+                    result["invalidated"] = True
+                if stopped and result["state"] != "ended":
+                    result.update(state="paused", external_stop_at=current.stop["stop_at"])
+                elif stopped and result.get("event", {}).get("kind") == "end":
+                    result.update(ended_from="paused", external_stop_at=current.stop["stop_at"])
+                if stopped or invalid:
+                    result.update(observation_complete=False, sample_complete=False)
+                    size = len(canonical(record))
             extraction.reauthorize()
             self._data_access(owner, [record])
             project = current.project

@@ -482,6 +482,7 @@ def apply(action: str, payload: dict, context: dict) -> dict:
         "statement",
         "reconciliation_id",
         "evidence_refs",
+        "external_stop_at",
     ):
         result.pop(key, None)
     _bound(payload, result)
@@ -512,6 +513,8 @@ def apply(action: str, payload: dict, context: dict) -> dict:
         )
     ):
         result["state"] = "paused"
+        if action != "resume":
+            result["external_stop_at"] = stop
     if action == "resume":
         require(
             result["state"] == "paused" and now < instant(result["expires_at"]),
@@ -581,6 +584,16 @@ def verify_history(start: dict, history: list[dict], context: dict) -> bool:
         expected = {**previous, "gaps": []}
         for field in ("event", "event_id", "statement", "duplicate_of"):
             expected.pop(field, None)
+        # Stop is an account/project control, not a strategy event. Replay its
+        # server-side timestamp on receipts, including a stop during commit.
+        if current.get("external_stop_at"):
+            if expected["state"] == "ended" or not (
+                row["action"] == "reconcile"
+                or current.get("duplicate_of")
+                or current.get("event", {}).get("kind") in (*RECEIPTS, "end")
+            ):
+                return False
+            expected["state"] = "paused"
         if row["action"] == "event" and current.get("event"):
             if current["event_id"] in ids:
                 return False
@@ -595,6 +608,13 @@ def verify_history(start: dict, history: list[dict], context: dict) -> bool:
             if (
                 previous["state"] != "paused"
                 or not previous["reconciled"]
+                or not index
+                or history[index - 1]["action"] != "reconcile"
+                or current.get("reconciliation_id") != history[index - 1]["id"]
+                or (
+                    previous.get("external_stop_at")
+                    and prior_time <= instant(previous["external_stop_at"])
+                )
                 or now >= instant(previous["expires_at"])
             ):
                 return False
