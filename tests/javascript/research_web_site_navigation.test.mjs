@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { legacyRouteTarget, parseRoute } from '../../app/research_web/ui/core.mjs';
 import { renderModuleSidebar } from '../../app/research_web/ui/module-navigation.mjs';
+import { renderPrimaryRail } from '../../app/research_web/ui/shell.mjs';
 import { siteCases } from './helpers/site-navigation.mjs';
 
-function sidebar(hash, account) {
-  const html = renderModuleSidebar({ route: parseRoute(hash), account });
+function sidebar(hash, account, render = renderModuleSidebar) {
+  const html = render({ route: parseRoute(hash), account });
   const links = [...html.matchAll(/<a\b([^>]*)>/g)].map(([, attrs]) => ({
     href: attrs.match(/href="([^"]+)"/)[1].replaceAll('&amp;', '&'),
     active: attrs.includes('aria-current="page"'),
@@ -13,7 +14,14 @@ function sidebar(hash, account) {
   return { menu: links.map(x => x.href), current: links.filter(x => x.active).map(x => x.href) };
 }
 
-for (const { account, hash, menu, current } of siteCases()) {
+for (const { account, hash, parent, menu, current } of siteCases()) {
+  if (hash.startsWith('#/reports')) {
+    test(`legacy rail ${account.id} ${hash}`, () => {
+      const actual = sidebar(hash, account, renderPrimaryRail);
+      assert.deepEqual(actual.menu.filter(url => url.startsWith('#/reports')), [parent]);
+      assert.deepEqual(actual.current, [parent]);
+    });
+  }
   // The history workspace has its own active/deleted tabs after entering from settings.
   if (!menu || hash === '#/history') continue;
   test(`rendered sidebar ${account.id} ${hash}`, () => {

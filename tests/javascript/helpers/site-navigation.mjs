@@ -21,6 +21,12 @@ function* group(account, parent, menu, details = []) {
 }
 
 export function* siteCases() {
+  const market = ['#/market', '#/market?view=ranking', '#/market?view=sectors'];
+  yield* group(member, market[0], market, [
+    ['#/market?x=1&view=ranking', market[1]], ['#/market?x=1&view=sectors', market[2]],
+    ['#/market?view=dashboard&x=1', market[0]], ['#/market?view=overview', market[0]],
+    ['#/market?view=quotes&board_id=BK0420', market[0]],
+  ]);
   yield* group(member, assets[0], assets, [
     ['#/assets/search?asset=600000&view=news', assets[0]], ['#/assets?tab=watchlist', assets[1]],
     ['#/assets?asset=600000&view=announcements', assets[1]], ['#/assets/indexes?asset=000001', assets[2]],
