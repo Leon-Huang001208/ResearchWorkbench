@@ -2088,6 +2088,22 @@ test('M1 mounted shell honors homepage, settings persistence and independent doc
       if (name === 'bridge first') assert.equal(history.state.rwbBridgeLandingSeen, true);
     });
   }
+  for (const [label, href] of [
+    ['市场全景', '#/market'], ['今日总览', '#/today'],
+    ['研究项目', '#/fingpt?view=projects'], ['本机报告', '#/reports?view=local'],
+  ]) {
+    await t.test(`Command palette finds ${label}`, async () => {
+      const children = h(shell.Topbar, {
+        searchOpen: true, searchQuery: label, searchResults: { sessions: [], capabilities: [] },
+      });
+      const handle = shell.mountResearchShell(host, { children });
+      try {
+        await flushReact();
+        const commands = host.querySelectorAll('[data-global-result="command"]');
+        assert.deepEqual(commands.map(el => [el.querySelector('strong').textContent, el.getAttribute('href')]), [[label, href]]);
+      } finally { handle.dispose(); }
+    });
+  }
   await t.test('Restricted account cannot enter report workflows from the Dock', async () => {
     location.hash = '#/market';
     const model = primaryRailModel({ route: parseRoute(location.hash), account });
@@ -2106,6 +2122,7 @@ test('M1 mounted shell honors homepage, settings persistence and independent doc
     ['#/fingpt?project=default&view=projects', '#/fingpt?view=ask', '#/fingpt?view=projects'],
     ['#/reports', '#/reports', '#/reports'],
     ['#/reports?source_id=dividend-sample&view=local&version=A', '#/reports', '#/reports?view=local'],
+    ['#/reports/local?source_id=dividend-sample&version=A', '#/reports', '#/reports?view=local'],
   ]) {
     await t.test(`Dock ${hash}`, async () => {
       location.hash = hash;
