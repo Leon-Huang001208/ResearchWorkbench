@@ -88,6 +88,11 @@ Research Web 的 FinGPT 使用迁入的 AlphaDesk React 问答组件及 Node 研
 - **交互式图表（`*.chart.json`）与导出保底**：新增 `fingpt_harness/chart_spec.py` 校验 `line`/`bar`/`dual_axis`/`area`/`scatter` 规格并以纯 Python `Pillow`（内置 `NotoSansSC-Regular.ttf`）生成 `1200×640` 高清 PNG；`exporters.py` 导出 `.docx`/A4 `.pdf`/`.zip` 时优先复用同名 PNG，缺失时按 `.chart.json` 内存渲染嵌入；`workspace.py` 支持 `.chart.json` 血缘与安全 JSON 预览。
 - **AlphaEngine 产物组织与显式完成通知**：`notes.py` 解析 `todo.md` 为 `todo_progress` 并生成 `ai_note_groups`（兼容 `ai_notes`）；`events.py` 为来源补充 `query_group`/`institution`/`source_date`；`PATCH /sessions/{sid}/context` 新增默认关闭的 `notify_on_complete`/`notify_channel_ids`，仅显式启用且非空时由 `linkages.py::dispatch_completion_notification` 复用既有交付渠道异步投递。回归位于 `tests/research_web/test_fingpt_v2_m2_charts_and_notify.py` 与 `tests/research_web/test_fingpt_v2_m2_resume_and_notes.py`。
 
+## 外置 Harness 中断/交接/引导闭环与选材标题增强（2026-12-29）
+
+- **运行中引导（`POST /sessions/{sid}/steer`）富上下文透传**：`routes.py` 与 `orchestrator.py` 扩展 `/steer` 接受可选 `focus_selections` 与 `inline_tokens` 并原样透传至续跑轮次，同时持久化 `is_steer` 标记；进入续跑前清理同会话遗留的 `running` 轮次与流式占位，避免旧状态残留。
+- **中断恢复、跨底座交接与历史状态自愈**：`orchestrator.py` 修复续跑/追问读取工作区 `todo.md` 时统一调用 `parse_workspace_todo(ws, all_files=workspace_files)`；`resume_from_checkpoint` 改按 `last_executed_harness_id` 准确判定是否发生跨底座交接并支持无合成用户气泡的静默续跑；`list_sessions` 将重启后无活跃内存任务的陈旧 `running` 会话归一投影为 `interrupted`；`events.py::project_session_detail` 透出顶层与分轮次持久化 `error` 详情供前端渲染真实错误卡；`library_picker.py` 优先展示报告 `draft_manifest.name` 中文标题。
+
 ## FinGPT `@ticker` 422 修复与本地研究湖透传（2026-12-27）
 
 - **`routes.py` `@ticker` 提交 422 修复**：`InlineTokenPayload` 新增可选字段 `asset_type`，兼容前端 `@标的` 多资产令牌（`stock`/`etf`/`fund`/`index`/`bond`/`commodity`/`futures`）回传，消除 `extra="forbid"` 导致的 HTTP 422 校验失败；同步补齐 `tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py` 回归测试。

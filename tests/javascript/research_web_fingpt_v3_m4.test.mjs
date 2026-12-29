@@ -1142,6 +1142,7 @@ test('V3-M4 mounted UI: chart v2 multi-view/badges/reflines/1000pt-NAV, in-body 
     assert.ok(numericCells.length >= 6, 'numeric columns must receive .is-num class');
     const copyTableBtn = mdTableWrap.querySelector('[data-md-table-copy="true"]');
     assert.ok(copyTableBtn, 'Markdown table copy button must render');
+    assert.equal(copyTableBtn.getAttribute('data-tooltip'), null, 'Visible table copy button must not render duplicate hover tooltip');
     copyTableBtn.click();
     await flush(40);
     assert.equal(copyTableBtn.getAttribute('data-copied'), 'true');
@@ -1831,13 +1832,9 @@ test('Plan outline card filters out tool/methodology noise, supports supplement 
     assert.ok(assistantMsg, 'Assistant message renders');
     assert.doesNotMatch(assistantMsg.textContent || '', /最终报告/, 'Bogus 最终报告 header must not appear in assistant reply');
 
-    // Fullscreen reader action lives cleanly inside `···` menu and opens .fg-report-reader
-    const moreBtn = env.root.querySelector('.fg-actions button[aria-label="更多回答操作"]');
-    assert.ok(moreBtn, 'More answer actions button exists');
-    moreBtn.click();
-    await flush(30);
+    // Fullscreen reader is pinned in main action bar; 转为报告 & 摘录到笔记 live inside `···` menu
     const fsBtn = env.root.querySelector('.fg-actions button[aria-label="全屏阅读"]');
-    assert.ok(fsBtn, 'Fullscreen reader is available inside more menu');
+    assert.ok(fsBtn, 'Fullscreen reader is directly visible in main action bar');
     fsBtn.click();
     await flush(30);
     assert.ok(env.root.querySelector('.fg-report-reader'), 'Clicking 全屏阅读 opens report reader modal');
@@ -3542,7 +3539,7 @@ test('FinGPT UI polish: activity retry/thinking noise reduction, snapshot blank-
     // Verify 4: History sidebar collapses lightweight/system-seeded sessions behind quiet toggle
     const quickToggle = env.root.querySelector('[data-quick-sessions-toggle="true"]');
     assert.ok(quickToggle, 'Quiet 快速查询 toggle renders at bottom of history sidebar');
-    assert.match(quickToggle.textContent || '', /快速查询 · 2 条/);
+    assert.match(quickToggle.textContent || '', /快速查询\s*2/);
     assert.equal(quickToggle.getAttribute('aria-expanded'), 'false');
     assert.equal(env.root.querySelector('[data-quick-sessions-list="true"]'), null, 'Quick stubs are collapsed by default');
     const mainHistoryText = env.root.querySelector('.fg-history-list')?.textContent || '';
@@ -3686,6 +3683,138 @@ test('FinGPT UI polish: activity retry/thinking noise reduction, snapshot blank-
     assert.equal(actPanel.querySelector('[data-activity-terminal-failures]'), null, 'Terminal failure badge disappears once retry succeeds');
     assert.doesNotMatch(actPanel.textContent || '', /该轮无未解决失败步骤/, 'User is never trapped in empty failure-only view after mid-stream recovery');
     assert.match(actPanel.textContent || '', /一致预期与盈利预测/, 'Recovered action step renders normally in main activity stream');
+  } finally {
+    try { wb?.dispose?.(); } catch { /* ignore */ }
+    env.restore();
+  }
+});
+
+test('FinGPT Terminal & Research Panel are isolated from app.mjs legacy DOM listeners and suppress placeholder during IME composition', () => {
+  const appSrc = fs.readFileSync(path.join(ROOT, 'app/research_web/ui/app.mjs'), 'utf8');
+  const termSrc = fs.readFileSync(path.join(ROOT, 'app/research_web/ui_frontend/src/FinGPTTerminal.tsx'), 'utf8');
+  const panelSrc = fs.readFileSync(path.join(ROOT, 'app/research_web/ui_frontend/src/FinGPTResearchPanel.tsx'), 'utf8');
+  const composerSrc = fs.readFileSync(path.join(ROOT, 'app/research_web/ui_frontend/src/FinGPTRichComposer.tsx'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(ROOT, 'app/research_web/ui_frontend/src/styles/fingpt-terminal.css'), 'utf8');
+
+  assert.match(termSrc, /className="fg-terminal"\s+data-rwb-react-fingpt-terminal="true"/, 'FinGPTTerminal root must declare React ownership');
+  assert.doesNotMatch(termSrc, /className="fg-compose"[^>]*data-dropzone/, 'FinGPTTerminal composer must not emit legacy data-dropzone');
+  assert.doesNotMatch(termSrc, /className="fg-compose"[^>]*data-paste-support/, 'FinGPTTerminal composer must not emit legacy data-paste-support');
+  assert.match(panelSrc, /className="fg-desk-content fg-m2-panel"[^>]*data-rwb-react-fingpt-terminal="true"/, 'FinGPTResearchPanel root must declare React ownership');
+  assert.match(panelSrc, /data-drill-tree-splitter="true"/, 'FinGPTResearchPanel file reader must render resizable side file tree splitter');
+  assert.match(panelSrc, /onQuoteLines=\{onQuoteFromFile\}/, 'FinGPTResearchPanel must wire file line quoting into FinGPTCodeViewer');
+  assert.match(panelSrc, /data-drill-selection-quote="true"/, 'FinGPTResearchPanel must support Markdown text selection quoting');
+  assert.match(appSrc, /const REACT_WORKSPACE_SELECTOR = '\[data-rwb-react-fingpt-terminal\]/, 'app.mjs REACT_WORKSPACE_SELECTOR must isolate FinGPT Terminal');
+  assert.match(appSrc, /const REACT_SHELL_PASSTHROUGH_SELECTOR = '[^']*\[data-toggle-context\]/, 'app.mjs must keep narrow shell passthrough for [data-toggle-context]');
+  assert.match(appSrc, /root\.addEventListener\('dragover',\s*\(event\)\s*=>\s*\{\s*if \(inReactPhase3OwnedDom\(event\.target\)\) return;/s);
+  assert.match(appSrc, /root\.addEventListener\('drop',\s*\(event\)\s*=>\s*\{\s*if \(event\.defaultPrevented \|\| inReactPhase3OwnedDom\(event\.target\)\) return;/s);
+  assert.match(appSrc, /root\.addEventListener\('paste',\s*\(event\)\s*=>\s*\{\s*if \(event\.defaultPrevented \|\| inReactPhase3OwnedDom\(event\.target\)\) return;/s);
+  assert.match(appSrc, /root\.addEventListener\('pointerdown',\s*event\s*=>\s*\{\s*if \(inReactPhase3OwnedDom\(event\.target\)\) return;/s);
+  assert.match(composerSrc, /data-composing/, 'FinGPTRichComposer must toggle data-composing during IME composition');
+  assert.match(cssSrc, /\.fg-rich-editor\[data-empty='true'\]:not\(\[data-composing='true'\]\)::before/, 'CSS placeholder must hide while IME is composing');
+});
+
+test('User bubbles render T3-Code paired quote cards with context highlight and projectHarnessSession preserves quote fields', async (t) => {
+  const { projectHarnessSession } = await import('../../app/research_web/ui/fingpt-harness-client.mjs');
+  const projected = projectHarnessSession({
+    id: 's-quote-bubble',
+    title: '引用气泡投影测试',
+    status: 'completed',
+    messages: [
+      { id: 'u1', turn_id: 't1', role: 'user', text: '测试' },
+      { id: 'a1', turn_id: 't1', role: 'assistant', text: '1 2 3 4 5' },
+      {
+        id: 'u2',
+        turn_id: 't2',
+        role: 'user',
+        text: '1. 测试，回答1\n2. 测试，回答2',
+        inline_tokens: [
+          { kind: 'quote', id: 'q1', text: '1', suffix: ' 2 3 4 5...', note: '测试，回答1', turn_id: 't1', heading: '结论' },
+          { kind: 'text', text: ' ' },
+          { kind: 'quote', id: 'q2', text: '2', prefix: '...1 ', suffix: ' 3 4 5...', note: '测试，回答2', turn_id: 't1' },
+        ],
+      },
+    ],
+    turns: [],
+    steps: [],
+    sources: [],
+  });
+  const u2 = projected.messages.find((m) => m.id === 'u2');
+  assert.ok(u2 && Array.isArray(u2.inlineTokens), 'projectHarnessSessionDetail preserves inlineTokens on user turn');
+  const quoteToks = u2.inlineTokens.filter((tok) => tok.kind === 'quote');
+  assert.equal(quoteToks.length, 2, 'projectHarnessSessionDetail keeps quote tokens');
+  assert.equal(quoteToks[0].note, '测试，回答1');
+  assert.equal(quoteToks[0].suffix, ' 2 3 4 5...');
+  assert.equal(quoteToks[0].turn_id, 't1');
+  assert.equal(quoteToks[0].heading, '结论');
+  assert.equal(quoteToks[1].prefix, '...1 ');
+  assert.equal(quoteToks[1].note, '测试，回答2');
+
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built in pre-build unit lane');
+    return;
+  }
+
+  const env = createDomEnv();
+  let wb = null;
+  try {
+    const { createWorkbench } = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?quote-bubble=${Date.now()}`);
+    wb = createWorkbench(env.root);
+    const route = { page: 'fingpt', sessionId: 's-quote-bubble', terminal: true };
+    const detail = {
+      ...projected,
+      id: 's-quote-bubble',
+      title: '引用气泡投影测试',
+      session_family: 'external_harness',
+      fingpt_terminal: true,
+      status: 'completed',
+      turns: [],
+      steps: [],
+      sources: [],
+    };
+    const state = {
+      detail,
+      draft: '',
+      busy: false,
+      loading: false,
+      route,
+      toolIds: [],
+      methodIds: [],
+      sourceScope: ['all'],
+      attachments: [],
+      tabbitTabs: [],
+    };
+    const catalog = { runtime: { connected: true, model: 'gpt-5.4' }, models: [], sessions: [], capabilities: [], tools: [], harnesses: { allowed: true, access_allowed: true, items: [] }, harnessSessions: [] };
+    const term = terminalModel({
+      api: {},
+      controller: { state, setDraft() {}, cancel: async () => {}, setModel() {} },
+      catalog,
+      safeLog() {},
+      answerFeedback: new Map(),
+      openReferences: () => {},
+    });
+    term.skills = async () => [];
+    term.methods = async () => [];
+    term.messages = projected.messages;
+    wb.paint({
+      className: 'app-shell',
+      rail: primaryRailModel({ route }),
+      topbar: topbarModel({ route, contextOpen: false }),
+      page: '',
+      context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+      fingpt: fingptWorkspaceModel({ route, state, detail, catalog, terminal: term, session: null, isStandalone: true }),
+    });
+    await flush(60);
+    const cards = env.root.querySelectorAll('[data-user-quote-card="true"]');
+    const marks = env.root.querySelectorAll('.fg-user-quote-mark');
+    const notes = env.root.querySelectorAll('[data-user-quote-note="true"]');
+    assert.equal(cards.length, 2, 'renders 2 rounded inner quote cards in user bubble');
+    assert.equal(marks.length, 2, 'highlights quoted fragment with <mark> when surrounding context exists');
+    assert.equal(notes.length, 2, 'renders paired comment directly beneath each quote card');
+    assert.equal((notes[0].textContent || '').trim(), '测试，回答1');
+    assert.equal((notes[1].textContent || '').trim(), '测试，回答2');
   } finally {
     try { wb?.dispose?.(); } catch { /* ignore */ }
     env.restore();

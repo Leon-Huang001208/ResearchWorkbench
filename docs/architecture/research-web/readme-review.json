@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "升级 FinGPT 划词交互为极简 2 项浮条（引用 / 摘录到笔记）、原位无框批注浮框及 FinGPTRichComposer 原生行内引用 Token（支持多条同行混排、点击正上方修改、Backspace 原子删除及后端 focus_selections 多引用批注契约）；未改变安装入口、端口、依赖或用户配置方式。",
-  "reason": "仅在既有 Research Web FinGPT 外置 Harness 轮次请求契约与前端划词/富文本输入组件内增强行内引用批注流，并同步更新模块文档、Python 文件索引与自动化回归，不改变 README 覆盖的安装、启动、端口或依赖。"
+  "summary": "完成 FinGPT T3-Code 级交互与暗色主题精修、运行中断/跨底座上下文交接/运行中引导（含 /steer 富上下文透传）与多底座协同浮层重塑，移除表格复制重复按钮/提示，并将报告工作流静置草稿 editing 纳入常驻空闲判定集合 _TERMINAL_REPORTS；未改变安装入口、端口、依赖或用户配置方式。",
+  "reason": "仅精修既有 FinGPT 前端组件、外置 Harness 断点/引导链路与 /api/research/resident 空闲判定语义，不改变 README 覆盖的安装、启动、端口或依赖。"
 }

@@ -107,9 +107,9 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
   ),
   network: (
     <>
-      <circle cx="12" cy="5.5" r="2.5" fill="currentColor" fillOpacity="0.16" />
-      <circle cx="6" cy="17.5" r="2.25" fill="currentColor" fillOpacity="0.14" />
-      <circle cx="18" cy="17.5" r="2.25" fill="currentColor" fillOpacity="0.14" />
+      <circle cx="12" cy="5.5" r="2.5" />
+      <circle cx="6" cy="17.5" r="2.25" />
+      <circle cx="18" cy="17.5" r="2.25" />
       <path d="M10.9 7.8 7.1 15.4M13.1 7.8l3.8 7.6M8.25 17.5h7.5" />
     </>
   ),
@@ -212,8 +212,33 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
   chevronRight: <path d="m10 6 6 6-6 6" />,
   chevronDown: <path d="m6 9 6 6 6-6" />,
   arrowRight: <path d="M5 12h14m-6-6 6 6-6 6" />,
-  pencil: <path d="m16 3 5 5M4 20l4-1L21 6l-4-4L4 15v5Z" />,
-  stop: <rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none" />,
+  pencil: (
+    <>
+      <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" />
+      <path d="m15 5 4 4" />
+    </>
+  ),
+  stop: <rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none" />,
+  playSolid: (
+    <path
+      d="M7.5 5.4c0-.95 1.05-1.53 1.86-1.02l10.2 6.6c.73.47.73 1.57 0 2.04l-10.2 6.6c-.81.51-1.86-.07-1.86-1.02V5.4Z"
+      fill="currentColor"
+      stroke="none"
+    />
+  ),
+  stopCircle: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
+    </>
+  ),
+  switchArrows: <path d="M16 4l4 4-4 4M4 8h16M8 20l-4-4 4-4M20 16H4" />,
+  forward: (
+    <>
+      <path d="m14.5 7 5 5-5 5" />
+      <path d="M4.5 17.5V16a4 4 0 0 1 4-4h11" />
+    </>
+  ),
   check: <path d="m5 12 4 4L19 6" />,
   refresh: (
     <>
@@ -225,7 +250,7 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
   download: <path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />,
   book: (
     <>
-      <path d="M12 6.5v14M12 6.5c-2.6-2-6.2-2.2-8.5-1.4v13.2c2.3-.8 5.9-.6 8.5 1.7 2.6-2.3 6.2-2.5 8.5-1.7V5.1c-2.3-.8-5.9-.6-8.5 1.4Z" fill="currentColor" fillOpacity="0.1" />
+      <path d="M12 6.5v14M12 6.5c-2.6-2-6.2-2.2-8.5-1.4v13.2c2.3-.8 5.9-.6 8.5 1.7 2.6-2.3 6.2-2.5 8.5-1.7V5.1c-2.3-.8-5.9-.6-8.5 1.4Z" />
     </>
   ),
   terminal: (
@@ -249,8 +274,8 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
   ),
   quote: (
     <>
-      <path d="M10 11H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v6a4 4 0 0 1-4 4" />
-      <path d="M20 11h-4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v6a4 4 0 0 1-4 4" />
+      <path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z" />
+      <path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z" />
     </>
   ),
   layers: <path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5" />,
@@ -308,7 +333,7 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
   chevron: <path d="m7 10 5 5 5-5" />,
   document: (
     <>
-      <path d="M14 3.5H7A2.5 2.5 0 0 0 4.5 6v12A2.5 2.5 0 0 0 7 20.5h10a2.5 2.5 0 0 0 2.5-2.5V9l-5.5-5.5Z" fill="currentColor" fillOpacity="0.1" />
+      <path d="M14 3.5H7A2.5 2.5 0 0 0 4.5 6v12A2.5 2.5 0 0 0 7 20.5h10a2.5 2.5 0 0 0 2.5-2.5V9l-5.5-5.5Z" />
       <path d="M14 3.5V9h5.5M8.5 13h7M8.5 16.5h4.5" />
     </>
   ),
@@ -343,7 +368,7 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
   ),
   shield: (
     <>
-      <path d="M12 3 4.5 6.2v5.4c0 4.6 3.2 8.7 7.5 9.9 4.3-1.2 7.5-5.3 7.5-9.9V6.2L12 3Z" fill="currentColor" fillOpacity="0.1" />
+      <path d="M12 3 4.5 6.2v5.4c0 4.6 3.2 8.7 7.5 9.9 4.3-1.2 7.5-5.3 7.5-9.9V6.2L12 3Z" />
       <path d="m9.5 12.2 1.8 1.8 3.4-3.6" />
     </>
   ),

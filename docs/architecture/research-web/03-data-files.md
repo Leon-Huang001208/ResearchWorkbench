@@ -21,7 +21,9 @@
 
 账户索引 external_project_tasks 仅保存选中文件的会话、标识与摘要。交接时重验项目和原文件版本，最多 16 件，合计 96 KiB。成果以文本保存，所属会话永久删除时同步清理。
 
-> **2026-12-22 资讯中心缓存与外部媒体源清单**：`app/research_web/datahub/external_sources.json` 扩展至 69 个外部来源（含资讯中心全部 25 路 HTTPS 外部媒体源），不保存任何凭据或私钥；`app/research_web/discovery/news_center.py` 在当前账号存储根 `<store_root>/discovery/news-center-cache.json` 原子写入 48 小时滚动窗口 SWR 缓存（零数据库迁移、非主租户 fail-closed 不访问宿主机外网或共享缓存）。
+> **2026-12-22 资讯中心缓存与外部媒体源清单**：`app/research_web/datahub/external_sources.json` 扩展至 69 个外部来源（含资讯中心全部 25 路 HTTPS 外部媒体源），不保存任何凭据或私钥；`app/research_web/discovery/news-center.py` 在当前账号存储根 `<store_root>/discovery/news-center-cache.json` 原子写入 48 小时滚动窗口 SWR 缓存（零数据库迁移、非主租户 fail-closed 不访问宿主机外网或共享缓存）。
+
+> **2026-12-29 报告库只读材料视图中文标题补全**：`app/research_web/report_workflows/knowledge_views.py` 与 `app/research_web/fingpt_harness/library_picker.py` 在列出已生成报告产物供 FinGPT 材料选择器引用时，优先读取 `draft_manifest.name` 作为可读中文展示标题，不改变报告工作流存储路径、版本校验或只读边界。
 
 ## FinGPT 会话资料与导出
 

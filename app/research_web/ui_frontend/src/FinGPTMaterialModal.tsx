@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Badge, Button, GlassModal, notifyToast } from './components';
+import { Button, GlassModal, notifyToast } from './components';
+import { FileTypeIcon } from './FileTypeIcon';
 import { ShellIcon } from './icons';
 import type { FinGPTM2Api, LibraryKnowledgeItem, LibraryReportItem } from './fingpt-m2-types';
 
@@ -21,6 +22,62 @@ function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatMaterialTime(raw?: string | number | null): string {
+  if (raw === undefined || raw === null || raw === '') return '';
+  let d: Date | null = null;
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    d = new Date(raw > 1e12 ? raw : raw * 1000);
+  } else {
+    const str = String(raw).trim();
+    if (!str) return '';
+    if (/^\d{9,13}(?:\.\d+)?$/.test(str)) {
+      const n = Number(str);
+      if (Number.isFinite(n) && n > 0) {
+        d = new Date(n > 1e12 ? n : n * 1000);
+      }
+    } else {
+      const parsed = new Date(str);
+      if (!Number.isNaN(parsed.getTime())) d = parsed;
+      else return str;
+    }
+  }
+  if (!d || Number.isNaN(d.getTime())) return '';
+  const pad = (v: number) => String(v).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+const REPORT_STATUS_LABELS: Record<string, string> = {
+  pending: '待定稿',
+  draft: '草稿',
+  editing: '编辑中',
+  awaiting_review: '待审阅',
+  dispatched: '运行中',
+  blocked: '已阻断',
+  published: '',
+  finalized: '',
+  completed: '',
+};
+
+function formatMaterialVersionLabel(raw?: string): string {
+  const clean = String(raw || '').trim();
+  if (!clean) return '';
+  const lower = clean.toLowerCase();
+  if (lower in REPORT_STATUS_LABELS) return REPORT_STATUS_LABELS[lower];
+  return `版本 ${clean.slice(0, 12)}`;
+}
+
+function cleanReportTitle(title: string, periodLabel?: string): string {
+  let clean = String(title || '').trim();
+  const period = String(periodLabel || '').trim();
+  if (period) {
+    const suffix = ` (${period})`;
+    if (clean.endsWith(suffix)) {
+      clean = clean.slice(0, -suffix.length).trim();
+    }
+  }
+  return clean || title;
 }
 
 export interface FinGPTMaterialModalProps {
@@ -55,6 +112,8 @@ export function FinGPTMaterialModal({
   const [repItems, setRepItems] = useState<LibraryReportItem[]>([]);
   const [repLoading, setRepLoading] = useState(false);
   const [repSelected, setRepSelected] = useState<Set<string>>(() => new Set());
+  const [showUnavailableKb, setShowUnavailableKb] = useState(false);
+  const [showUnavailableRep, setShowUnavailableRep] = useState(false);
 
   const [attaching, setAttaching] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -65,6 +124,8 @@ export function FinGPTMaterialModal({
   useEffect(() => {
     if (!open) return;
     setError('');
+    setShowUnavailableKb(false);
+    setShowUnavailableRep(false);
   }, [open]);
 
   useEffect(() => {
@@ -209,14 +270,22 @@ export function FinGPTMaterialModal({
     }
   }
 
+  const availableKbItems = kbItems.filter((x) => x.available);
+  const unavailableKbItems = kbItems.filter((x) => !x.available);
+  const visibleKbItems = showUnavailableKb || availableKbItems.length === 0 ? kbItems : availableKbItems;
+
+  const availableRepItems = repItems.filter((x) => x.available);
+  const unavailableRepItems = repItems.filter((x) => !x.available);
+  const visibleRepItems = showUnavailableRep || availableRepItems.length === 0 ? repItems : availableRepItems;
+
   return (
     <GlassModal open={open} size="md" className="fg-material-modal" title="添加研究材料" onClose={onClose}>
       <div className="fg-material-dialog">
-        <div className="fg-m2-tabs" role="tablist" aria-label="材料来源">
+        <div className="fg-material-tabs" role="tablist" aria-label="材料来源">
           <button
             type="button"
             role="tab"
-            className="fg-m2-tab"
+            className="fg-material-tab"
             aria-selected={tab === 'upload'}
             data-material-tab="upload"
             onClick={() => setTab('upload')}
@@ -226,24 +295,26 @@ export function FinGPTMaterialModal({
           <button
             type="button"
             role="tab"
-            className="fg-m2-tab"
+            className="fg-material-tab"
             aria-selected={tab === 'knowledge'}
             data-material-tab="knowledge"
             disabled={!m2}
             onClick={() => setTab('knowledge')}
           >
-            知识库
+            <span>知识库</span>
+            {availableKbItems.length > 0 && <span className="fg-material-tab-count is-num">{availableKbItems.length}</span>}
           </button>
           <button
             type="button"
             role="tab"
-            className="fg-m2-tab"
+            className="fg-material-tab"
             aria-selected={tab === 'reports'}
             data-material-tab="reports"
             disabled={!m2}
             onClick={() => setTab('reports')}
           >
-            研报 / 报告库
+            <span>报告库</span>
+            {availableRepItems.length > 0 && <span className="fg-material-tab-count is-num">{availableRepItems.length}</span>}
           </button>
         </div>
 
@@ -266,10 +337,12 @@ export function FinGPTMaterialModal({
                 if (files.length) void handleFiles(files);
               }}
             >
-              <ShellIcon name="upload" />
-              <strong>拖拽文件到此处，或点击选择本地资料</strong>
-              <small>支持 PDF、Excel、CSV、Markdown、Word、图片等，单次最多 20 份（单文件不超过 30 MB）</small>
-              <Button variant="primary" size="sm" pending={uploading} onClick={() => fileInputRef.current?.click()}>
+              <span className="fg-upload-icon-badge" aria-hidden="true">
+                <ShellIcon name="upload" />
+              </span>
+              <strong>拖拽文件到此处，或选择本地资料</strong>
+              <small>支持 PDF、Word、Excel、CSV、Markdown 与图片，单次最多 20 份（单文件 ≤ 30 MB）</small>
+              <Button variant="primary" size="sm" className="fg-material-primary-btn" pending={uploading} onClick={() => fileInputRef.current?.click()}>
                 选择文件
               </Button>
               <input
@@ -302,116 +375,230 @@ export function FinGPTMaterialModal({
 
         {tab === 'knowledge' && (
           <div className="fg-material-pane" data-material-pane="knowledge">
-            <input
-              type="search"
-              className="rwb-input"
-              aria-label="搜索知识库"
-              placeholder="搜索知识库文档标题或主题…"
-              value={kbQuery}
-              onChange={(e) => setKbQuery(e.target.value)}
-            />
+            <div className="fg-material-search">
+              <ShellIcon name="search" className="fg-material-search-icon" />
+              <input
+                type="search"
+                className="fg-material-search-input"
+                aria-label="搜索知识库"
+                placeholder="搜索知识库文档标题或主题…"
+                value={kbQuery}
+                onChange={(e) => setKbQuery(e.target.value)}
+              />
+              {kbQuery && (
+                <button
+                  type="button"
+                  className="fg-material-search-clear"
+                  aria-label="清空搜索"
+                  onClick={() => setKbQuery('')}
+                >
+                  <ShellIcon name="close" />
+                </button>
+              )}
+            </div>
             {kbLoading ? (
               <p className="fg-empty" role="status">正在检索知识库…</p>
-            ) : kbItems.length === 0 ? (
+            ) : visibleKbItems.length === 0 ? (
               <p className="fg-empty">未找到匹配的知识库文档</p>
             ) : (
-              <ul className="fg-library-list">
-                {kbItems.map((item) => {
-                  const checked = kbSelected.has(item.sourceId);
-                  return (
-                    <li key={item.sourceId} className="fg-library-row" data-selected={checked}>
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={!item.available}
-                          onChange={() => toggleSelection(setKbSelected, item.sourceId)}
-                        />
-                        <div className="fg-library-body">
-                          <div className="fg-library-head">
-                            <strong>{item.title}</strong>
-                            {item.kbName && <Badge size="sm" tone="neutral">{item.kbName}</Badge>}
-                            {item.format && <Badge size="sm" tone="neutral">{item.format.toUpperCase()}</Badge>}
-                            {!item.available && <Badge size="sm" tone="warning">暂不可用</Badge>}
+              <div className="fg-library-scroll">
+                <ul className="fg-library-list">
+                  {visibleKbItems.map((item) => {
+                    const checked = kbSelected.has(item.sourceId);
+                    const metaParts = [
+                      item.kbName || '',
+                      formatMaterialVersionLabel(item.version),
+                      formatMaterialTime(item.updatedAt),
+                    ].filter(Boolean);
+                    return (
+                      <li key={item.sourceId} className="fg-library-row" data-selected={checked} data-unavailable={!item.available || undefined}>
+                        <label>
+                          <input
+                            type="checkbox"
+                            className="fg-library-check-input"
+                            checked={checked}
+                            disabled={!item.available}
+                            onChange={() => toggleSelection(setKbSelected, item.sourceId)}
+                          />
+                          <FileTypeIcon format={item.format} name={item.title} size={18} className="fg-library-type-icon" />
+                          <div className="fg-library-body">
+                            <div className="fg-library-head">
+                              <strong className="fg-library-title" title={item.title}>{item.title}</strong>
+                              <span className="fg-library-tags">
+                                {item.format && <span className="fg-library-fmt">{item.format.toUpperCase()}</span>}
+                                {!item.available && <span className="fg-library-warn">未就绪</span>}
+                              </span>
+                            </div>
+                            {item.excerpt && <p>{item.excerpt}</p>}
+                            {metaParts.length > 0 && <small className="is-num">{metaParts.join(' · ')}</small>}
                           </div>
-                          {item.excerpt && <p>{item.excerpt}</p>}
-                          <small>{[item.version ? `版本 ${item.version}` : '', item.updatedAt].filter(Boolean).join(' · ')}</small>
-                        </div>
-                      </label>
-                    </li>
-                  );
-                })}
-              </ul>
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {unavailableKbItems.length > 0 && availableKbItems.length > 0 && (
+                  <button
+                    type="button"
+                    className="fg-library-more-toggle"
+                    onClick={() => setShowUnavailableKb((prev) => !prev)}
+                  >
+                    {showUnavailableKb
+                      ? '收起未就绪记录'
+                      : `另有 ${unavailableKbItems.length} 份未就绪文档`}
+                  </button>
+                )}
+              </div>
             )}
             <div className="fg-material-footer">
-              <small>已选 <span className="is-num">{kbSelected.size}</span> 份</small>
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={kbSelected.size === 0 || attaching}
-                pending={attaching}
-                onClick={() => void attachSelected('knowledge')}
-              >
-                引用所选
-              </Button>
+              <div className="fg-material-footer-status">
+                <small>
+                  已选 <strong className="is-num" data-has-selection={kbSelected.size > 0 || undefined}>{kbSelected.size}</strong> 份
+                </small>
+                {kbSelected.size > 0 && (
+                  <button
+                    type="button"
+                    className="fg-material-clear-btn"
+                    onClick={() => setKbSelected(new Set())}
+                  >
+                    清空
+                  </button>
+                )}
+              </div>
+              <div className="fg-material-footer-actions">
+                <button type="button" className="fg-material-cancel-btn" onClick={onClose}>
+                  取消
+                </button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  className="fg-material-primary-btn"
+                  disabled={kbSelected.size === 0 || attaching}
+                  pending={attaching}
+                  onClick={() => void attachSelected('knowledge')}
+                >
+                  引用所选
+                </Button>
+              </div>
             </div>
           </div>
         )}
 
         {tab === 'reports' && (
           <div className="fg-material-pane" data-material-pane="reports">
-            <input
-              type="search"
-              className="rwb-input"
-              aria-label="搜索研报与报告库"
-              placeholder="搜索研报标题、周期或工作流…"
-              value={repQuery}
-              onChange={(e) => setRepQuery(e.target.value)}
-            />
+            <div className="fg-material-search">
+              <ShellIcon name="search" className="fg-material-search-icon" />
+              <input
+                type="search"
+                className="fg-material-search-input"
+                aria-label="搜索研报与报告库"
+                placeholder="搜索报告标题、周期或工作流…"
+                value={repQuery}
+                onChange={(e) => setRepQuery(e.target.value)}
+              />
+              {repQuery && (
+                <button
+                  type="button"
+                  className="fg-material-search-clear"
+                  aria-label="清空搜索"
+                  onClick={() => setRepQuery('')}
+                >
+                  <ShellIcon name="close" />
+                </button>
+              )}
+            </div>
             {repLoading ? (
               <p className="fg-empty" role="status">正在检索报告库…</p>
-            ) : repItems.length === 0 ? (
+            ) : visibleRepItems.length === 0 ? (
               <p className="fg-empty">未找到匹配的研报或报告</p>
             ) : (
-              <ul className="fg-library-list">
-                {repItems.map((item) => {
-                  const checked = repSelected.has(item.sourceId);
-                  return (
-                    <li key={item.sourceId} className="fg-library-row" data-selected={checked}>
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={!item.available}
-                          onChange={() => toggleSelection(setRepSelected, item.sourceId)}
-                        />
-                        <div className="fg-library-body">
-                          <div className="fg-library-head">
-                            <strong>{item.title}</strong>
-                            {item.periodLabel && <Badge size="sm" tone="neutral">{item.periodLabel}</Badge>}
-                            {item.format && <Badge size="sm" tone="neutral">{item.format.toUpperCase()}</Badge>}
-                            {!item.available && <Badge size="sm" tone="warning">暂不可用</Badge>}
+              <div className="fg-library-scroll">
+                <ul className="fg-library-list">
+                  {visibleRepItems.map((item) => {
+                    const checked = repSelected.has(item.sourceId);
+                    const displayTitle = cleanReportTitle(item.title, item.periodLabel);
+                    const statusLabel = formatMaterialVersionLabel(item.version);
+                    const formattedTime = formatMaterialTime(item.updatedAt);
+                    const showPeriod = Boolean(
+                      item.periodLabel &&
+                      !displayTitle.includes(item.periodLabel) &&
+                      !(formattedTime && formattedTime.startsWith(item.periodLabel)),
+                    );
+                    const metaParts = [
+                      showPeriod ? item.periodLabel : '',
+                      statusLabel,
+                      formattedTime,
+                    ].filter(Boolean);
+                    return (
+                      <li key={item.sourceId} className="fg-library-row" data-selected={checked} data-unavailable={!item.available || undefined}>
+                        <label>
+                          <input
+                            type="checkbox"
+                            className="fg-library-check-input"
+                            checked={checked}
+                            disabled={!item.available}
+                            onChange={() => toggleSelection(setRepSelected, item.sourceId)}
+                          />
+                          <FileTypeIcon format={item.format} name={displayTitle} size={18} className="fg-library-type-icon" />
+                          <div className="fg-library-body">
+                            <div className="fg-library-head">
+                              <strong className="fg-library-title" title={displayTitle}>{displayTitle}</strong>
+                              <span className="fg-library-tags">
+                                {item.format && <span className="fg-library-fmt">{item.format.toUpperCase()}</span>}
+                                {!item.available && <span className="fg-library-warn">未生成文件</span>}
+                              </span>
+                            </div>
+                            {item.excerpt && <p>{item.excerpt}</p>}
+                            {metaParts.length > 0 && <small className="is-num">{metaParts.join(' · ')}</small>}
                           </div>
-                          {item.excerpt && <p>{item.excerpt}</p>}
-                          <small>{[item.workflowId, item.version ? `版本 ${item.version}` : '', item.updatedAt].filter(Boolean).join(' · ')}</small>
-                        </div>
-                      </label>
-                    </li>
-                  );
-                })}
-              </ul>
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {unavailableRepItems.length > 0 && availableRepItems.length > 0 && (
+                  <button
+                    type="button"
+                    className="fg-library-more-toggle"
+                    onClick={() => setShowUnavailableRep((prev) => !prev)}
+                  >
+                    {showUnavailableRep
+                      ? '收起未生成文件的记录'
+                      : `另有 ${unavailableRepItems.length} 份未生成文件的历史记录`}
+                  </button>
+                )}
+              </div>
             )}
             <div className="fg-material-footer">
-              <small>已选 <span className="is-num">{repSelected.size}</span> 份</small>
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={repSelected.size === 0 || attaching}
-                pending={attaching}
-                onClick={() => void attachSelected('report')}
-              >
-                引用所选
-              </Button>
+              <div className="fg-material-footer-status">
+                <small>
+                  已选 <strong className="is-num" data-has-selection={repSelected.size > 0 || undefined}>{repSelected.size}</strong> 份
+                </small>
+                {repSelected.size > 0 && (
+                  <button
+                    type="button"
+                    className="fg-material-clear-btn"
+                    onClick={() => setRepSelected(new Set())}
+                  >
+                    清空
+                  </button>
+                )}
+              </div>
+              <div className="fg-material-footer-actions">
+                <button type="button" className="fg-material-cancel-btn" onClick={onClose}>
+                  取消
+                </button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  className="fg-material-primary-btn"
+                  disabled={repSelected.size === 0 || attaching}
+                  pending={attaching}
+                  onClick={() => void attachSelected('report')}
+                >
+                  引用所选
+                </Button>
+              </div>
             </div>
           </div>
         )}

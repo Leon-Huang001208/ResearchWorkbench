@@ -280,6 +280,11 @@ export function ContextPanel({
   }
   const panelRef = useRef<HTMLDivElement>(null);
   const lastHtml = useRef<{ node: HTMLDivElement; html: string } | null>(null);
+  const [spaceWide, setSpaceWide] = useState(false);
+
+  useEffect(() => {
+    if (!spaceOpen && spaceWide) setSpaceWide(false);
+  }, [spaceOpen, spaceWide]);
 
   useLayoutEffect(() => {
     const node = panelRef.current;
@@ -294,7 +299,7 @@ export function ContextPanel({
     <>
     <aside
       className={`context-panel ${mobileOpen ? 'mobile-open' : ''}`.trim()}
-      data-wide={referenceHost ? 'false' : undefined}
+      data-wide={referenceHost ? (spaceWide ? 'true' : 'false') : undefined}
       data-m2-space={m2FinGPT ? 'true' : undefined}
       onKeyDown={event => {
         if ((!choosing && !launcher) || event.ctrlKey || event.altKey || event.metaKey || event.nativeEvent.isComposing) return;
@@ -890,6 +895,19 @@ export function ContextPanel({
               </button>)}
             </div>
           </section>
+        )}
+        {spaceOpen && (
+          <button
+            type="button"
+            className="rwb-topbar-nav-btn fg-space-maximize"
+            data-space-maximize="true"
+            aria-label={spaceWide ? '还原研究空间' : '最大化研究空间'}
+            data-tooltip={spaceWide ? '还原研究空间' : '最大化研究空间'}
+            aria-pressed={spaceWide}
+            onClick={() => setSpaceWide((v) => !v)}
+          >
+            <ShellIcon name={spaceWide ? 'minimize' : 'maximize'} />
+          </button>
         )}
         <button type="button" className="rwb-topbar-nav-btn fg-space-toggle" data-toggle-context=""
           aria-label="研究空间" data-tooltip="研究空间" aria-expanded={!!spaceOpen}><ShellIcon name="panelRight"/></button>

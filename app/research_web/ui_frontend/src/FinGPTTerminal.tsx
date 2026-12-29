@@ -1,10 +1,11 @@
 import { createPortal } from 'react-dom';
 import { takePrompt } from './terminal-handoff';
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Badge, Button, GlassModal, notifyToast, SegmentedControl, Select, ToggleSwitch } from './components';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Badge, Button, GlassModal, notifyToast, SegmentedControl, Select } from './components';
 import { FinGPTModelPicker } from './FinGPTModelPicker';
 import { FinGPTInteractiveChartLoader } from './FinGPTInteractiveChart';
 import { classifyStepVisual, compactAgentBadgeLabel, FinGPTFilePreviewModal, FinGPTResearchPanel, unwrapStepDisplay } from './FinGPTResearchPanel';
+import type { FileQuotePayload } from './FinGPTCodeViewer';
 import { FinGPTMaterialModal } from './FinGPTMaterialModal';
 import { FinGPTHistorySidebar, formatStudyTime, smoothScrollToBottom, syncScrollEdgeFade } from './FinGPTHistorySidebar';
 import { FinGPTExportModal } from './FinGPTExportModal';
@@ -34,6 +35,7 @@ import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from './icons';
 import { wordDocument } from './FinGPTWord';
 import { exportImage, exportName, printReport, reportTitle, type ResearchExport } from './FinGPTExport';
 import { CitationHoverCard, type CitationHoverPayload } from './FinGPTCitationCard';
+import { FinGPTReaderSourcesPanel } from './FinGPTReaderSourcesPanel';
 import { SafeMarkdown, sanitizeHref, type SafeMarkdownFigureInfo, type SafeMarkdownLinkInfo } from './workspace-utils';
 import type { FinGPTWorkspaceProps } from './workspace-types';
 import type {
@@ -83,7 +85,7 @@ type TurnTokenUsage = {
   inputTokens?:number|null; outputTokens?:number|null; cacheReadTokens?:number|null; totalTokens?:number|null;
 };
 type TurnMeta = {
-  turnId?:string; turnKind?:string; harnessId?:string; harnessName?:string; model?:string; reasoningEffort?:string; transportUsed?:string; mode?:string; deepResearch?:boolean; planFirst?:boolean; status?:string;
+  turnId?:string; turnKind?:string; harnessId?:string; harnessName?:string; model?:string; reasoningEffort?:string; transportUsed?:string; mode?:string; deepResearch?:boolean; planFirst?:boolean; status?:string; error?:string;
   resumedNative?:boolean; handoffApplied?:boolean; durationMs?:number|null; startedAt?:string; completedAt?:string; tokenUsage?:TurnTokenUsage|null;
   crossReviewMeta?:CrossReviewMeta; collaborationMeta?:CollaborationMeta;
 };
@@ -94,7 +96,7 @@ type SkillField={type:string;description?:string;enum?:string[];default?:unknown
 type DeskSkill={execution?:string;id:string;name:string;desc:string;mode:string;category:string;available:boolean;inputSchema:{properties:Record<string,SkillField>;required?:string[]};steps:{tool:string}[]};
 type SkillChoice={id:string;arguments:Record<string,unknown>};
 type ResearchRound={id:number;roundNumber?:number;turnId?:string;question?:string;mode:string;status:string;plan:Step[];steps:Step[];timeline?:ResearchTimelineItem[];sources:Source[];notes:Note[];pct?:number;stage:string;duration?:number;suggestions:string[];skill?:string;answer:string;turnMeta?:TurnMeta};
-type Turn = {turn?:ResearchRound;turnMeta?:TurnMeta;turnKind?:string;crossReviewMeta?:CrossReviewMeta;collaborationMeta?:CollaborationMeta;inlineTokens?:InlineTokenPayload[];createdAt?:string|number;id:string;seq?:number;role:string;text:string;streaming?:boolean;feedback?:string;intermediate?:boolean};
+type Turn = {turn?:ResearchRound;turnMeta?:TurnMeta;turnKind?:string;crossReviewMeta?:CrossReviewMeta;collaborationMeta?:CollaborationMeta;inlineTokens?:InlineTokenPayload[];isSteer?:boolean;createdAt?:string|number;id:string;seq?:number;role:string;text:string;streaming?:boolean;feedback?:string;intermediate?:boolean};
 type Answer = {
   local?:boolean;sessionId?:string;mode?:string;
   question:string; answer:string; sources:Source[]; steps:Step[]; questions:string[];
@@ -134,7 +136,7 @@ export interface TerminalModel {
   messages:Turn[]; runError:string; errorReading:boolean; reopen:()=>Promise<void>;
   queryRows:(id:string,historyId?:string,offset?:number)=>Promise<Record<string,unknown>[]>;
   refreshHistory:()=>Promise<void>;
-  history:Study[]; sources:Source[]; steps:Step[]; plan:Step[]; notes:string[]; report:string;
+  history:Study[]; historyLoading?:boolean; sources:Source[]; steps:Step[]; plan:Step[]; notes:string[]; report:string;
   issues:string[]; quality?:string; files:{url:string;name:string}[];
   tools:Choice[]; capabilities:Choice[]; toolIds:string[]; methodIds:string[]; formats:string[]|null;
   directory:()=>Promise<Domain[]>;
@@ -1973,20 +1975,36 @@ function Markdown({
     const matched = findSourceByIndex(n);
     if (!matched) return;
     const show = () => {
+      const dialogHost = anchor.closest?.('dialog[open]') as HTMLElement | null;
       const rect = typeof anchor.getBoundingClientRect === 'function' ? anchor.getBoundingClientRect() : null;
       const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-      const cardW = Math.min(352, Math.max(240, vw - 24));
-      const below = !rect || rect.top < 180;
-      const top = rect ? (below ? rect.bottom + 8 : rect.top - 8) : 96;
-      const rawLeft = rect ? rect.left - 16 : 24;
-      const left = Math.max(12, Math.min(vw - cardW - 12, rawLeft));
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+      const hostRect = dialogHost && typeof dialogHost.getBoundingClientRect === 'function'
+        ? dialogHost.getBoundingClientRect()
+        : null;
+      const originX = hostRect ? hostRect.left : 0;
+      const originY = hostRect ? hostRect.top : 0;
+      const boundsW = hostRect ? hostRect.width : vw;
+      const boundsH = hostRect ? hostRect.height : vh;
+      const estW = Math.min(352, Math.max(240, boundsW - 24));
+      const relAnchorTop = rect ? rect.top - originY : 96;
+      const relAnchorBottom = rect ? rect.bottom - originY : 112;
+      const anchorCenterX = rect ? (rect.left - originX) + rect.width / 2 : 180;
+      const below = !rect || relAnchorTop < 180;
+      const rawTop = below ? relAnchorBottom + 8 : relAnchorTop - 8;
+      const top = Math.round(Math.max(12, Math.min(boundsH - 12, rawTop)));
+      const rawLeft = anchorCenterX - estW / 2;
+      const left = Math.round(Math.max(12, Math.min(boundsW - estW - 12, rawLeft)));
       setCitationHover({
         index: n,
         source: matched,
         detail: sourceDetails?.get(n),
         top,
         left,
+        anchorCenterX,
+        boundsWidth: boundsW,
         below,
+        portalContainer: dialogHost || null,
       });
     };
     clearCitationTimers();
@@ -2228,19 +2246,21 @@ export function FinGPTTerminal(p:FormProps) {
   const menuId=React.useId();
   const [prefill,setPrefill]=useState('');
   const [composerSegments,setComposerSegments]=useState<ComposerSegment[]>(() =>
-    p.draft ? [{kind:'text',text:p.draft}] : [],
+    p.draft && p.draft.trim() ? [{kind:'text',text:p.draft}] : [],
   );
   const serializedComposer=serializeComposerSegments(composerSegments);
   const draft=serializedComposer.plainText;
   const lastSyncedDraftRef=useRef<string>(p.draft);
   const lastDraftSessionIdRef=useRef<string | undefined>(p.sessionId);
   const syncDraftToHost=(nextPlainText:string)=>{
-    lastSyncedDraftRef.current=nextPlainText;
-    t.setDraft(nextPlainText);
+    const normalizedDraft=nextPlainText.trim() ? nextPlainText : '';
+    lastSyncedDraftRef.current=normalizedDraft;
+    t.setDraft(normalizedDraft);
   };
   const setPlainDraft=(nextText:string)=>{
-    lastSyncedDraftRef.current=nextText;
-    setComposerSegments(nextText ? [{kind:'text',text:nextText}] : []);
+    const cleanText=nextText && nextText.trim() ? nextText : '';
+    lastSyncedDraftRef.current=cleanText;
+    setComposerSegments(cleanText ? [{kind:'text',text:cleanText}] : []);
   };
   const [panel,setPanel]=useState('');
   const [localDesk,setWorkspace]=useState('refs');
@@ -2251,11 +2271,11 @@ export function FinGPTTerminal(p:FormProps) {
   const [requestedPanelFile,setRequestedPanelFile]=useState<{file:WorkspaceFile;nonce:number} | null>(null);
   const [requestedActivity,setRequestedActivity]=useState<{turnId?:string;step?:Step;branchId?:string;nonce:number} | null>(null);
   const [steering,setSteering]=useState(false);
+  const [pendingSteer,setPendingSteer]=useState<{text:string;tokens?:InlineTokenPayload[];images?:Array<{path:string;name:string;src:string}>;status:'pending'|'read'} | null>(null);
   const [resuming,setResuming]=useState(false);
-  const [resumeSwitchOpen,setResumeSwitchOpen]=useState(false);
-  const [selectionBar,setSelectionBar]=useState<{text:string;heading?:string;turnId?:string;top:number;left:number} | null>(null);
+  const [selectionBar,setSelectionBar]=useState<{text:string;heading?:string;turnId?:string;prefix?:string;suffix?:string;top:number;left:number} | null>(null);
   const [quoteEditor,setQuoteEditor]=useState<
-    | {mode:'new';text:string;heading?:string;turnId?:string;top:number;left:number;note:string}
+    | {mode:'new';text:string;heading?:string;turnId?:string;prefix?:string;suffix?:string;top:number;left:number;note:string}
     | {mode:'edit';quoteId:string;text:string;heading?:string;turnId?:string;note:string;anchorLeft?:number}
     | null
   >(null);
@@ -2290,6 +2310,7 @@ export function FinGPTTerminal(p:FormProps) {
   const [collabEnabled,setCollabEnabled]=useState(false);
   const [collabWorkers,setCollabWorkers]=useState<CollaborationWorkerSelection[]>([]);
   const [collabPickerOpen,setCollabPickerOpen]=useState(false);
+  const [collabModelMenuId,setCollabModelMenuId]=useState('');
   const [crossReviewTarget,setCrossReviewTarget]=useState<{turnId?:string;harnessId?:string;harnessName?:string;model?:string} | null>(null);
   const [crossReviewing,setCrossReviewing]=useState(false);
   const [crossReviewError,setCrossReviewError]=useState('');
@@ -2407,7 +2428,7 @@ export function FinGPTTerminal(p:FormProps) {
     return ()=>window.removeEventListener('rwb:fingpt-open-skill-picker',handler);
   },[skillCatalog.length]);
   useEffect(()=>{
-    if(!acMode && !asOfPickerOpen && !collabPickerOpen && !selectionBar && !quoteEditor && !resumeSwitchOpen)return;
+    if(!acMode && !asOfPickerOpen && !collabPickerOpen && !selectionBar && !quoteEditor)return;
     const onDown=(event:MouseEvent)=>{
       const target=event.target as HTMLElement | null;
       if(composerAnchorRef.current && target && !composerAnchorRef.current.contains(target)){
@@ -2421,9 +2442,6 @@ export function FinGPTTerminal(p:FormProps) {
       if(quoteEditor && target && !target.closest?.('[data-quote-popover="true"]') && !target.closest?.('[data-quote-edit]')){
         setQuoteEditor(null);
       }
-      if(resumeSwitchOpen && target && !target.closest?.('[data-resume-switch-menu="true"]') && !target.closest?.('[data-resume-switch="true"]')){
-        setResumeSwitchOpen(false);
-      }
     };
     const onKey=(event:KeyboardEvent)=>{
       if(event.key==='Escape'){
@@ -2433,7 +2451,6 @@ export function FinGPTTerminal(p:FormProps) {
         setCollabPickerOpen(false);
         setSelectionBar(null);
         setQuoteEditor(null);
-        setResumeSwitchOpen(false);
       }
     };
     document.addEventListener('mousedown',onDown);
@@ -2442,7 +2459,7 @@ export function FinGPTTerminal(p:FormProps) {
       document.removeEventListener('mousedown',onDown);
       document.removeEventListener('keydown',onKey,true);
     };
-  },[acMode,asOfPickerOpen,collabPickerOpen,selectionBar,quoteEditor,resumeSwitchOpen]);
+  },[acMode,asOfPickerOpen,collabPickerOpen,selectionBar,quoteEditor]);
   useEffect(()=>{
     if(quoteEditor){
       requestAnimationFrame(()=>{
@@ -2749,12 +2766,30 @@ export function FinGPTTerminal(p:FormProps) {
     },1200) as unknown as number;
   };
   const [full,setFull]=useState<{report:ResearchExport;roundId?:number}>();
+  const [readerSourcesOpen,setReaderSourcesOpen]=useState(false);
+  const [readerActiveSource,setReaderActiveSource]=useState<number | null>(null);
+  const [readerLocateToken,setReaderLocateToken]=useState(0);
+  const closeFullReader=()=>{
+    setFull(undefined);
+    setReaderSourcesOpen(false);
+    setReaderActiveSource(null);
+  };
+  const openReaderSource=(n:number)=>{
+    setReaderSourcesOpen(true);
+    setReaderActiveSource(n);
+    setReaderLocateToken((prev)=>prev+1);
+  };
   const [downloadReport,setDownloadReport]=useState<ResearchExport>();
   const [downloadTurnId,setDownloadTurnId]=useState<string|undefined>();
   const [saving,setSaving]=useState('');
   const [exportError,setExportError]=useState('');
   const [lightboxImage,setLightboxImage]=useState<{src:string;name:string}|null>(null);
   const [localImagePreviews,setLocalImagePreviews]=useState<Record<string,string>>({});
+  const [pendingSentImagePaths,setPendingSentImagePaths]=useState<string[]>([]);
+  const [pendingTurnImages,setPendingTurnImages]=useState<Array<{path:string;name:string;src:string}>>([]);
+  const [pendingInlineTokens,setPendingInlineTokens]=useState<InlineTokenPayload[]>([]);
+  const quoteLocateTimerRef=useRef<number | null>(null);
+  useEffect(()=>()=>{if(quoteLocateTimerRef.current!==null)globalThis.clearTimeout(quoteLocateTimerRef.current);},[]);
   const isImageAttachment=(name?:string,mimeType?:string):boolean=>{
     if(mimeType && /^image\//i.test(mimeType))return true;
     return /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i.test(name || '');
@@ -2768,6 +2803,8 @@ export function FinGPTTerminal(p:FormProps) {
   useEffect(()=>{
     setLocalImagePreviews({});
     setLightboxImage(null);
+    setPendingSentImagePaths([]);
+    setPendingTurnImages([]);
   },[p.sessionId]);
   const registerLocalImagePreviews=(files:File[])=>{
     if(typeof FileReader==='undefined' || typeof Blob==='undefined')return;
@@ -2950,7 +2987,7 @@ export function FinGPTTerminal(p:FormProps) {
     if (!m2Enabled) return;
     const sel = typeof globalThis.getSelection === 'function' ? globalThis.getSelection() : null;
     const text = sel && !sel.isCollapsed ? sel.toString().trim() : '';
-    if (text.length < 2) {
+    if (text.length < 1) {
       setSelectionBar(null);
       return;
     }
@@ -2978,6 +3015,38 @@ export function FinGPTTerminal(p:FormProps) {
     } catch {
       /* ignore */
     }
+    let prefix: string | undefined;
+    let suffix: string | undefined;
+    try {
+      const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+      if (range && typeof document !== 'undefined' && typeof document.createRange === 'function') {
+        const commonEl =
+          range.commonAncestorContainer.nodeType === 1
+            ? (range.commonAncestorContainer as HTMLElement)
+            : range.commonAncestorContainer.parentElement;
+        const blockEl =
+          commonEl?.closest?.('p, li, td, th, blockquote, pre, h1, h2, h3, h4, h5, h6') || bodyEl;
+        const scopeEl = bodyEl.contains(blockEl) ? blockEl : bodyEl;
+        const beforeRange = document.createRange();
+        beforeRange.setStart(scopeEl, 0);
+        beforeRange.setEnd(range.startContainer, range.startOffset);
+        const rawBefore = beforeRange.toString().replace(/\s+/g, ' ').replace(/^\s+/, '');
+        if (rawBefore.trim()) {
+          const tail = rawBefore.length > 42 ? rawBefore.slice(-42) : rawBefore;
+          prefix = `...${tail}`.slice(0, 160);
+        }
+        const afterRange = document.createRange();
+        afterRange.setStart(range.endContainer, range.endOffset);
+        afterRange.setEnd(scopeEl, scopeEl.childNodes.length);
+        const rawAfter = afterRange.toString().replace(/\s+/g, ' ').replace(/\s+$/, '');
+        if (rawAfter.trim()) {
+          const head = rawAfter.length > 42 ? rawAfter.slice(0, 42) : rawAfter;
+          suffix = `${head}...`.slice(0, 160);
+        }
+      }
+    } catch {
+      /* fallback without surrounding context */
+    }
     let top = 56;
     let left = 56;
     try {
@@ -2996,16 +3065,69 @@ export function FinGPTTerminal(p:FormProps) {
       text: text.slice(0, 8000),
       ...(heading ? { heading } : {}),
       ...(turnId ? { turnId } : {}),
+      ...(prefix ? { prefix } : {}),
+      ...(suffix ? { suffix } : {}),
       top,
       left,
     });
+  }
+
+  function jumpToQuotedTurn(token: InlineTokenPayload) {
+    if (token.path) {
+      const targetPath = token.path;
+      const matched = allAuditFiles.find((f) => f.path === targetPath) || {
+        path: targetPath,
+        name: targetPath.split('/').pop() || targetPath,
+        category: targetPath.startsWith('uploads/') ? 'uploads' : 'artifacts',
+        previewUrl: p.sessionId ? resolveFinGPTWorkspaceHref(targetPath, p.sessionId) || '' : '',
+      };
+      setM2Tab('files');
+      setRequestedPanelFile({ file: matched, nonce: Date.now() });
+      if (t.openReferences && !p.researchSpaceOpen) {
+        t.openReferences();
+      } else if (!t.openReferences) {
+        setHideDesk(false);
+        setWorkspace('refs');
+      }
+      return;
+    }
+    const container = feed.current;
+    if (!container) return;
+    let targetEl: HTMLElement | null = null;
+    if (token.turn_id) {
+      const candidates = Array.from(container.querySelectorAll<HTMLElement>('[data-assistant-turn-id]'));
+      targetEl = candidates.find((el) => el.getAttribute('data-assistant-turn-id') === token.turn_id) || null;
+    }
+    if (!targetEl && token.text) {
+      const needle = token.text.trim().slice(0, 60);
+      if (needle) {
+        const assistants = Array.from(container.querySelectorAll<HTMLElement>('.fg-assistant'));
+        targetEl = assistants.find((el) => (el.textContent || '').includes(needle)) || null;
+      }
+    }
+    if (!targetEl) return;
+    try {
+      targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } catch {
+      targetEl.scrollIntoView?.();
+    }
+    if (quoteLocateTimerRef.current !== null) {
+      globalThis.clearTimeout(quoteLocateTimerRef.current);
+      quoteLocateTimerRef.current = null;
+    }
+    container.querySelectorAll<HTMLElement>('[data-quote-locate="true"]').forEach((el) => el.removeAttribute('data-quote-locate'));
+    targetEl.setAttribute('data-quote-locate', 'true');
+    const located = targetEl;
+    quoteLocateTimerRef.current = globalThis.setTimeout(() => {
+      quoteLocateTimerRef.current = null;
+      located.removeAttribute('data-quote-locate');
+    }, 1500) as unknown as number;
   }
 
   async function submitResume(opts?: { harnessId?: string; model?: string; reasoningEffort?: string }) {
     const sid = p.sessionId;
     if (!sid || resuming || running || t.sessionFamily !== 'external_harness') return;
     setResuming(true);
-    setResumeSwitchOpen(false);
     setProblem('');
     notifyToast(opts?.harnessId ? '正在切换底座并从断点续跑…' : '正在从断点续跑…');
     try {
@@ -3240,7 +3362,13 @@ export function FinGPTTerminal(p:FormProps) {
   }
 
   async function submitSteer(instructionText = serializedComposer.prompt || draft) {
-    const clean = instructionText.trim();
+    const prevFocusList = serializedComposer.focusSelections;
+    const steerImageFiles = composerImageInputs;
+    const steerImageAtts = imageAttachments;
+    const clean =
+      instructionText.trim() ||
+      (prevFocusList.length > 0 ? synthesizePromptFromQuotes(prevFocusList) : '') ||
+      (steerImageFiles.length > 0 || steerImageAtts.length > 0 ? '请结合新上传的图片调整当前研究。' : '');
     const sid = p.sessionId;
     if (!canSteer || !clean || steering || !sid) return;
     const invalidErr = findInvalidAsOfError(composerSegments);
@@ -3252,26 +3380,90 @@ export function FinGPTTerminal(p:FormProps) {
     setProblem('');
     setAsOfError('');
     const prevSegments = composerSegments;
-    const prevFocus = serializedComposer.focusSelections[0] || null;
+    const prevFocus = prevFocusList[0] || null;
+    const steerImageTokens: InlineTokenPayload[] = [
+      ...steerImageFiles.map((f) => ({
+        kind: 'file' as const,
+        id: f.path,
+        path: f.path,
+        label: f.title || f.name,
+        source_type: 'image_attachment',
+      })),
+      ...steerImageAtts.map((a) => ({
+        kind: 'file' as const,
+        id: a.id,
+        path: a.id,
+        label: a.name,
+        source_type: 'image_attachment',
+      })),
+    ];
+    const combinedInlineTokens = [...steerImageTokens, ...serializedComposer.inlineTokens];
+    const prevInlineTokens = combinedInlineTokens.length ? combinedInlineTokens : undefined;
+    const prevPendingImages = [
+      ...steerImageFiles.map((f) => ({
+        path: f.path,
+        name: f.title || f.name,
+        src: safeImagePreviewSrc(
+          localImagePreviews[f.name] ||
+            f.previewUrl ||
+            resolveFinGPTWorkspaceHref(f.path, sid) ||
+            '',
+        ),
+      })),
+      ...steerImageAtts.map((a) => ({
+        path: a.id,
+        name: a.name,
+        src: safeImagePreviewSrc(localImagePreviews[a.name] || ''),
+      })),
+    ];
+    setPendingSteer({
+      text: clean,
+      tokens: prevInlineTokens,
+      images: prevPendingImages.length ? prevPendingImages : undefined,
+      status: 'pending',
+    });
+    if (steerImageFiles.length) {
+      const sentPaths = steerImageFiles.map((f) => f.path);
+      setPendingSentImagePaths((prev) => Array.from(new Set([...prev, ...sentPaths])));
+    }
     setComposerSegments([]);
     syncDraftToHost('');
-    notifyToast('已发送纠偏指令，正在衔接续写…');
     try {
-      const onEvent = (_eventType: string, _payload: Record<string, unknown>, seq: number) => {
+      const onEvent = (eventType: string, _payload: Record<string, unknown>, seq: number) => {
         if (seq > 0) {
           const prev = lastEventSeqRef.current.get(sid) || 0;
           if (seq > prev) lastEventSeqRef.current.set(sid, seq);
         }
+        if (
+          eventType === 'steered' ||
+          eventType === 'turn_started' ||
+          eventType === 'thinking' ||
+          eventType === 'step' ||
+          eventType === 'tool_call' ||
+          eventType === 'token' ||
+          eventType === 'done'
+        ) {
+          setPendingSteer((cur) => (cur && cur.status === 'pending' ? { ...cur, status: 'read' } : cur));
+        }
       };
       const activeSkillIds = serializedComposer.selectedSkills;
       const effectiveAsOf = serializedComposer.asOfDate || p.researchAsOf || undefined;
+      const activePicker = p.harnessPickerData?.active;
+      const activeHarnessId = activePicker?.harnessId || undefined;
+      const activeModelId = activePicker?.modelId || undefined;
+      const activeReasoning = activePicker?.reasoningEffort || undefined;
       if (m3Ref.current?.steerTurn) {
         await m3Ref.current.steerTurn({
           instruction: clean,
           mode: deepResearch ? 'agent' : 'quick',
+          ...(activeHarnessId ? { harnessId: activeHarnessId } : {}),
+          ...(activeModelId ? { model: activeModelId } : {}),
+          ...(activeReasoning ? { reasoningEffort: activeReasoning } : {}),
           asOf: effectiveAsOf,
           ...(activeSkillIds.length ? { selectedSkills: activeSkillIds } : {}),
           ...(prevFocus ? { focusSelection: prevFocus } : {}),
+          ...(prevFocusList.length ? { focusSelections: prevFocusList } : {}),
+          ...(prevInlineTokens ? { inlineTokens: prevInlineTokens } : {}),
           onEvent,
         });
       } else {
@@ -3288,17 +3480,32 @@ export function FinGPTTerminal(p:FormProps) {
             body: JSON.stringify({
               instruction: clean,
               mode: deepResearch ? 'agent' : 'quick',
+              ...(activeHarnessId ? { harness_id: activeHarnessId } : {}),
+              ...(activeModelId ? { model: activeModelId } : {}),
+              ...(activeReasoning ? { reasoning_effort: activeReasoning } : {}),
               ...(effectiveAsOf ? { as_of: effectiveAsOf } : {}),
               ...(activeSkillIds.length ? { selected_skills: activeSkillIds } : {}),
               ...(prevFocus
                 ? {
                     focus_selection: {
                       text: prevFocus.text,
+                      ...(prevFocus.note ? { note: prevFocus.note } : {}),
                       ...(prevFocus.heading ? { heading: prevFocus.heading } : {}),
                       ...(prevFocus.turnId ? { turn_id: prevFocus.turnId } : {}),
                     },
                   }
                 : {}),
+              ...(prevFocusList.length
+                ? {
+                    focus_selections: prevFocusList.map((fc) => ({
+                      text: fc.text,
+                      ...(fc.note ? { note: fc.note } : {}),
+                      ...(fc.heading ? { heading: fc.heading } : {}),
+                      ...(fc.turnId ? { turn_id: fc.turnId } : {}),
+                    })),
+                  }
+                : {}),
+              ...(prevInlineTokens ? { inline_tokens: prevInlineTokens } : {}),
             }),
           },
         );
@@ -3318,11 +3525,17 @@ export function FinGPTTerminal(p:FormProps) {
       }
       await reopenRef.current?.();
     } catch (err) {
+      setPendingSteer(null);
+      if (steerImageFiles.length) {
+        const sentSet = new Set(steerImageFiles.map((f) => f.path));
+        setPendingSentImagePaths((prev) => prev.filter((item) => !sentSet.has(item)));
+      }
       setComposerSegments(prevSegments);
       syncDraftToHost(serializeComposerSegments(prevSegments).plainText);
       failed(err);
     } finally {
       setSteering(false);
+      setPendingSteer(null);
     }
   }
   const enabled=!pending && !p.busy && !t.running && !p.loading && !loading;
@@ -3526,8 +3739,13 @@ export function FinGPTTerminal(p:FormProps) {
     const sessionChanged=p.sessionId!==lastDraftSessionIdRef.current;
     if(!sessionChanged && p.draft===lastSyncedDraftRef.current)return;
     lastDraftSessionIdRef.current=p.sessionId;
+    const cleanText=p.draft && p.draft.trim() ? p.draft : '';
+    setPlainDraft(cleanText);
     lastSyncedDraftRef.current=p.draft;
-    setPlainDraft(p.draft);
+    if(p.draft && !cleanText){
+      lastSyncedDraftRef.current='';
+      t.setDraft('');
+    }
   },[p.draft,p.sessionId]);
   function applyPrefill(prompt:string,replace=false) {
     const result=t.prefill(prompt,replace);
@@ -3598,7 +3816,7 @@ export function FinGPTTerminal(p:FormProps) {
     return ()=>abort.abort();
   },[panel,view,methodRetry,p.accountNamespace]);
   const allSkills=[...skills,...methods];
-  useEffect(()=>{follow.current=true;setFull(undefined);setDownloadReport(undefined);setRecord(undefined);setPinned(undefined);setHideDesk(false);setWorkspace('refs');setM2Tab('sources');setSide(false);setQuoteEditor(null);setSelectionBar(null);setResumeSwitchOpen(false);setCollabPickerOpen(false);setCrossReviewTarget(null);setCrossReviewError('');dismiss();return ()=>request.current?.abort();},[p.sessionId]);
+  useEffect(()=>{follow.current=true;setFull(undefined);setDownloadReport(undefined);setRecord(undefined);setPinned(undefined);setHideDesk(false);setWorkspace('refs');setM2Tab('sources');setSide(false);setQuoteEditor(null);setSelectionBar(null);setPendingSteer(null);setCollabPickerOpen(false);setCollabModelMenuId('');setCrossReviewTarget(null);setCrossReviewError('');dismiss();return ()=>request.current?.abort();},[p.sessionId]);
   useEffect(()=>{
     if(!p.requestedResearchTab)return;
     if(p.requestedResearchTab.tab==='activity' && p.requestedResearchTab.branchId){
@@ -3641,12 +3859,12 @@ export function FinGPTTerminal(p:FormProps) {
     if(focusClearTimerRef.current!==null)globalThis.clearTimeout(focusClearTimerRef.current);
   },[]);
   useEffect(()=>{
-    if(!focus)return;
+    if(!focus || m2Enabled)return;
     const frame=requestAnimationFrame(()=>{
       const node=document.getElementById('fg-source-'+focus);
       node?.scrollIntoView({behavior:'smooth',block:'center'});
     });return ()=>cancelAnimationFrame(frame);
-  },[focus,panel,workspace,hideDesk,pinned,p.referenceHost,m2Tab]);
+  },[focus,m2Enabled,panel,workspace,hideDesk,pinned,p.referenceHost,m2Tab]);
   function source(n:number,turnId?:number){
     if(!m2Enabled)setPinned(turnId);
     showSidebar('refs');
@@ -3664,7 +3882,7 @@ export function FinGPTTerminal(p:FormProps) {
       focusClearTimerRef.current=null;
       if(typeof window==='undefined' || typeof document==='undefined')return;
       setFocus(0);
-    },1600);
+    },2400);
     if(typeof timer==='object' && timer && 'unref' in timer && typeof (timer as {unref?:()=>void}).unref==='function'){
       (timer as {unref:()=>void}).unref();
     }
@@ -3711,6 +3929,8 @@ export function FinGPTTerminal(p:FormProps) {
         ...(cleanNote?{note:cleanNote.slice(0,2000)}:{}),
         ...(quoteEditor.heading?{heading:quoteEditor.heading.slice(0,240)}:{}),
         ...(quoteEditor.turnId?{turn_id:quoteEditor.turnId.slice(0,120)}:{}),
+        ...(quoteEditor.prefix?{prefix:quoteEditor.prefix.slice(0,160)}:{}),
+        ...(quoteEditor.suffix?{suffix:quoteEditor.suffix.slice(0,160)}:{}),
       };
       nextSegs=normalizeSegments([...composerSegments, quoteToken, {kind:'text',text:' '}]);
       if(!sendImmediately && composerRef.current){
@@ -3726,6 +3946,37 @@ export function FinGPTTerminal(p:FormProps) {
     }else{
       requestAnimationFrame(()=>composerRef.current?.focus());
     }
+  }
+  function handleQuoteFromFile(payload: FileQuotePayload) {
+    const cleanNote = (payload.note || '').trim();
+    const tokenId = `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const quoteToken: InlineTokenPayload = {
+      kind: 'quote',
+      id: tokenId,
+      text: payload.text.slice(0, 8000),
+      label: (cleanNote || payload.heading || payload.text).slice(0, 80),
+      ...(cleanNote ? { note: cleanNote.slice(0, 2000) } : {}),
+      ...(payload.heading ? { heading: payload.heading.slice(0, 240) } : {}),
+      ...(payload.path ? { path: payload.path.slice(0, 500) } : {}),
+      ...(payload.prefix ? { prefix: payload.prefix.slice(0, 160) } : {}),
+      ...(payload.suffix ? { suffix: payload.suffix.slice(0, 160) } : {}),
+    };
+    const nextSegs = normalizeSegments([...composerSegments, quoteToken, { kind: 'text', text: ' ' }]);
+    if (payload.sendImmediately && enabled && !local) {
+      setComposerSegments(nextSegs);
+      syncDraftToHost(serializeComposerSegments(nextSegs).plainText);
+      const maxBtn = document.querySelector<HTMLButtonElement>('.context-panel[data-wide="true"] [data-space-maximize="true"]');
+      if (maxBtn) maxBtn.click();
+      submit(undefined, nextSegs);
+      return;
+    }
+    if (composerRef.current) {
+      composerRef.current.insertToken(quoteToken);
+    } else {
+      setComposerSegments(nextSegs);
+      syncDraftToHost(serializeComposerSegments(nextSegs).plainText);
+    }
+    notifyToast(`已引用至输入框（${payload.heading}）`);
   }
   function submit(overrideQuestion?:string, overrideSegments?:ComposerSegment[]) {
     const currentSegs =
@@ -3781,11 +4032,57 @@ export function FinGPTTerminal(p:FormProps) {
       const isFirstTurnInSession=t.messages.length===0;
       const autoPlanForDeep=Boolean(m2Enabled && !local && deepResearch && isFirstTurnInSession && !activeCollab);
       const effectivePlanFirst=Boolean(planMode || serialized.planFirst || autoPlanForDeep);
-      const effectiveInlineTokens=
+      const turnImageFiles=overrideQuestion===undefined ? composerImageInputs : [];
+      const turnImageAtts=overrideQuestion===undefined ? imageAttachments : [];
+      const imageInlineTokens:InlineTokenPayload[]=[
+        ...turnImageFiles.map(f=>({
+          kind:'file' as const,
+          id:f.path,
+          path:f.path,
+          label:f.title || f.name,
+          source_type:'image_attachment',
+        })),
+        ...turnImageAtts.map(a=>({
+          kind:'file' as const,
+          id:a.id,
+          path:a.id,
+          label:a.name,
+          source_type:'image_attachment',
+        })),
+      ];
+      const baseInlineTokens=
         planMode && !serialized.inlineTokens.some(tok=>tok.kind==='plan')
           ? [{kind:'plan' as const,id:'plan',label:'Plan'},...serialized.inlineTokens]
           : serialized.inlineTokens;
+      const effectiveInlineTokens=imageInlineTokens.length
+        ? [...imageInlineTokens,...baseInlineTokens]
+        : baseInlineTokens;
       const hasRichTokens=effectiveInlineTokens.some(tok=>tok.kind!=='text');
+      const sentImagePathsThisTurn=turnImageFiles.map(f=>f.path);
+      const optimisticImagesThisTurn=[
+        ...turnImageFiles.map(f=>({
+          path:f.path,
+          name:f.title || f.name,
+          src:safeImagePreviewSrc(
+            localImagePreviews[f.name] ||
+            f.previewUrl ||
+            (p.sessionId ? resolveFinGPTWorkspaceHref(f.path,p.sessionId) : '') ||
+            '',
+          ),
+        })),
+        ...turnImageAtts.map(a=>({
+          path:a.id,
+          name:a.name,
+          src:safeImagePreviewSrc(localImagePreviews[a.name] || ''),
+        })),
+      ];
+      if(sentImagePathsThisTurn.length){
+        setPendingSentImagePaths(prev=>Array.from(new Set([...prev,...sentImagePathsThisTurn])));
+      }
+      if(optimisticImagesThisTurn.length){
+        setPendingTurnImages(optimisticImagesThisTurn);
+      }
+      setPendingInlineTokens(baseInlineTokens);
       const memoryMaterials:ReferencedMaterialPayload[]=
         overrideQuestion === undefined
           ? attachedMemories
@@ -3821,8 +4118,18 @@ export function FinGPTTerminal(p:FormProps) {
         setAttachedMemories([]);
         setMemoryRecall(null);
         setMemoryRecallExpanded(false);
+      } catch(err) {
+        if(sentImagePathsThisTurn.length){
+          const rollback=new Set(sentImagePathsThisTurn);
+          setPendingSentImagePaths(prev=>prev.filter(path=>!rollback.has(path)));
+        }
+        throw err;
       }
-      finally{setPending('');}
+      finally{
+        setPending('');
+        setPendingTurnImages([]);
+        setPendingInlineTokens([]);
+      }
     });
   }
   function chooseTool(id:string,kind:string){
@@ -3882,6 +4189,7 @@ export function FinGPTTerminal(p:FormProps) {
   const history=m2Enabled ? (
     <FinGPTHistorySidebar
       history={t.history}
+      loading={Boolean(t.historyLoading)}
       currentSessionId={p.sessionId}
       m2={t.m2}
       onStartNew={startNew}
@@ -3909,7 +4217,11 @@ export function FinGPTTerminal(p:FormProps) {
       <Button variant="ghost" aria-label="新建研究" data-tooltip="新建研究" onClick={startNew}><ShellIcon name="edit"/></Button>
     </div>
     <div className="fg-history-list">
-    {!visibleStudies.length && <p>{historyTerm || historyFilter!=='all'?'无匹配记录':'暂无研究记录'}</p>}
+    {!visibleStudies.length && (
+      t.historyLoading
+        ? <p role="status">正在加载…</p>
+        : <p>{historyTerm || historyFilter!=='all'?'无匹配记录':'暂无研究记录'}</p>
+    )}
     {[true,false].map(running=>{
       const group=running?'active':'past';
       const items=visibleStudies.filter(x=>x.running===running);
@@ -3961,17 +4273,14 @@ export function FinGPTTerminal(p:FormProps) {
       return [...prev,{harnessId:prov.id,harnessName:cleanName,...(defaultModel?{model:defaultModel}:{})}];
     });
   };
-  const toggleCollabEnabled=(next:boolean)=>{
-    setCollabEnabled(next);
-    if(next && collabWorkers.length===0){
-      const activeLeadId=p.harnessPickerData?.active?.harnessId || '';
-      const suggested=readyCollabProviders.find(prov=>prov.id!==activeLeadId) || readyCollabProviders[0];
-      if(suggested){
-        const cleanName=cleanHarnessDisplayName(suggested.name) || suggested.id;
-        const defaultModel=suggested.defaultModel || suggested.models?.[0]?.id || undefined;
-        setCollabWorkers([{harnessId:suggested.id,harnessName:cleanName,...(defaultModel?{model:defaultModel}:{})}]);
-      }
-    }
+  const updateCollabWorkerModel=(harnessId:string, modelId:string)=>{
+    setCollabWorkers(prev=>prev.map(w=>w.harnessId===harnessId ? {...w,model:modelId || undefined} : w));
+    setCollabModelMenuId('');
+  };
+  const clearCollabWorkers=()=>{
+    setCollabWorkers([]);
+    setCollabEnabled(false);
+    setCollabModelMenuId('');
   };
   const add=<>
     <Button variant="ghost" size="sm" className="fg-add" aria-label="添加材料与协同" data-tooltip="添加材料与协同"
@@ -3980,7 +4289,9 @@ export function FinGPTTerminal(p:FormProps) {
         const style=addMenu.current!.style;
         const below=window.innerHeight-box.bottom;
         const above=home ? below<80 && box.top>below : box.top>=80;
-        style.left=box.left+'px';
+        const menuW=Math.min(352, Math.max(180, window.innerWidth * 0.75));
+        const clampedLeft=Math.max(8, Math.min(box.left, Math.max(8, window.innerWidth - menuW - 8)));
+        style.left=Math.round(clampedLeft)+'px';
         style.top=above?'auto':box.bottom+4+'px';
         style.bottom=above?(window.innerHeight-box.top+4)+'px':'auto';
         style.maxHeight=Math.max(0,(above?box.top:below)-12)+'px';
@@ -4009,6 +4320,7 @@ export function FinGPTTerminal(p:FormProps) {
   </>;
   const handleComposerDrop=(event:React.DragEvent<HTMLDivElement>)=>{
     event.preventDefault();
+    event.stopPropagation();
     setComposerDragging(false);
     if(!enabled || local)return;
     const files=Array.from(event.dataTransfer?.files || []);
@@ -4155,7 +4467,7 @@ export function FinGPTTerminal(p:FormProps) {
         return;
       }
       openExport(
-        {markdown:latestAns,question:currentQuestion,sources:currentRound?.sources||refs,model:record?'本地检索':t.model},
+        {markdown:latestAns,question:currentQuestion,sources:resolveAnswerSources(currentRound?.sources),model:record?'本地检索':t.model},
         currentRound?.turnId,
       );
       return;
@@ -4213,15 +4525,189 @@ export function FinGPTTerminal(p:FormProps) {
   const readyExternalProviders=(p.harnessPickerData?.providers || []).filter(prov=>prov.available && !prov.disabled);
   const noExternalHarnessReady=Boolean(!local && !p.loading && !t.running && p.harnessesAllowed && readyExternalProviders.length===0);
   const hasInlineAsOfToken=composerSegments.some(seg=>seg.kind==='asof');
-  const hasUploadedImages=activeInputs.some(f=>isImageAttachment(f.name,f.mimeType)) || Boolean(p.attachments?.some(a=>isImageAttachment(a.name)));
+  const sentImagePathSet=useMemo(()=>{
+    const set=new Set<string>(pendingSentImagePaths);
+    for(const msg of t.messages){
+      if(msg.role!=='user' || !Array.isArray(msg.inlineTokens))continue;
+      for(const tok of msg.inlineTokens){
+        if(tok.source_type==='image_attachment'){
+          const key=(tok.path || tok.id || '').trim();
+          if(key)set.add(key);
+        }
+      }
+    }
+    return set;
+  },[t.messages,pendingSentImagePaths]);
+  const imageActiveInputs=activeInputs.filter(f=>isImageAttachment(f.name,f.mimeType));
+  const composerImageInputs=imageActiveInputs.filter(f=>!sentImagePathSet.has(f.path));
+  const nonImageActiveInputs=activeInputs.filter(f=>!isImageAttachment(f.name,f.mimeType));
+  const activeInputNameSet=new Set(activeInputs.map(f=>(f.name || '').trim().toLowerCase()).filter(Boolean));
+  const imageAttachments=(p.attachments || []).filter(a=>isImageAttachment(a.name) && !(m2Enabled && activeInputNameSet.has((a.name || '').trim().toLowerCase())));
+  const nonImageAttachments=(p.attachments || []).filter(a=>!isImageAttachment(a.name) && !(m2Enabled && activeInputNameSet.has((a.name || '').trim().toLowerCase())));
+  const syncedAttachmentKeysRef=useRef<Set<string>>(new Set());
+  const nonImageAttachmentSig=[
+    ...nonImageActiveInputs.map(f=>`input:${f.path}:${f.title || f.name}`),
+    ...nonImageAttachments.map(a=>`att:${a.id}:${a.name}`),
+  ].join('|');
+  useEffect(()=>{
+    syncedAttachmentKeysRef.current=new Set();
+  },[p.sessionId]);
+  useEffect(()=>{
+    const desired=new Map<string, InlineTokenPayload>();
+    for(const f of nonImageActiveInputs){
+      const key=`input:${f.path}`;
+      desired.set(key,{
+        kind:'file',
+        id:f.path,
+        path:f.path,
+        label:f.title || f.name,
+        source_type:'attachment',
+      });
+    }
+    for(const a of nonImageAttachments){
+      const key=`att:${a.id}`;
+      desired.set(key,{
+        kind:'file',
+        id:a.id,
+        path:a.id,
+        label:a.name,
+        source_type:'attachment',
+      });
+    }
+    setComposerSegments(prev=>{
+      const existingIds=new Set(
+        prev
+          .filter(s=>s.kind==='file' && s.source_type==='attachment')
+          .map(s=>s.path || s.id || ''),
+      );
+      const desiredIds=new Set(Array.from(desired.values(),tok=>tok.path || tok.id || ''));
+      let changed=false;
+      const filtered=prev.filter(s=>{
+        if(s.kind==='file' && s.source_type==='attachment'){
+          const id=s.path || s.id || '';
+          if(!desiredIds.has(id)){
+            changed=true;
+            return false;
+          }
+        }
+        return true;
+      });
+      const toAppend:ComposerSegment[]=[];
+      for(const [key,tok] of desired.entries()){
+        const id=tok.path || tok.id || '';
+        if(!existingIds.has(id) && !syncedAttachmentKeysRef.current.has(key)){
+          toAppend.push(tok,{kind:'text',text:' '});
+          syncedAttachmentKeysRef.current.add(key);
+          changed=true;
+        }
+      }
+      for(const oldKey of Array.from(syncedAttachmentKeysRef.current)){
+        if(!desired.has(oldKey))syncedAttachmentKeysRef.current.delete(oldKey);
+      }
+      if(!changed)return prev;
+      const merged=normalizeSegments([...filtered,...toAppend]);
+      if(merged.length>0 && merged[0].kind==='text' && !(merged[0].text||'').trim()){
+        merged.shift();
+      }
+      return merged;
+    });
+  },[nonImageAttachmentSig]);
+  const hasUploadedImages=composerImageInputs.length>0 || imageAttachments.length>0;
   const hasSendableInput=Boolean((serializedComposer.hasContent || hasUploadedImages || (compareMode && serializedComposer.referencedTickers.length >= 2)) && !asOfError);
+  const canResumeInterrupted=Boolean(
+    !running
+    && !t.canStop
+    && !local
+    && t.sessionFamily==='external_harness'
+    && p.sessionId
+    && (t.status==='cancelled' || t.status==='failed' || Boolean(t.runError)),
+  );
+  const resolveTurnModelLabel=(meta?:TurnMeta)=>{
+    if(!meta?.harnessId)return '';
+    const providers=p.harnessPickerData?.providers || [];
+    const prov=providers.find(provItem=>provItem.id===meta.harnessId);
+    const modelLabel=prov?.models?.find(mItem=>mItem.id===meta.model)?.label;
+    return modelLabel || meta.model || cleanHarnessDisplayName(meta.harnessName || meta.harnessId);
+  };
+  const handoffBetweenMetas=(prevMeta?:TurnMeta, nextMeta?:TurnMeta)=>{
+    if(!prevMeta?.harnessId || !nextMeta?.harnessId)return null;
+    const harnessChanged=nextMeta.harnessId!==prevMeta.harnessId;
+    const modelChanged=Boolean(nextMeta.model && prevMeta.model && nextMeta.model!==prevMeta.model);
+    if(!harnessChanged && !modelChanged)return null;
+    return {
+      fromHarnessId:prevMeta.harnessId,
+      fromLabel:resolveTurnModelLabel(prevMeta),
+      toHarnessId:nextMeta.harnessId,
+      toLabel:resolveTurnModelLabel(nextMeta),
+    };
+  };
+  const pendingHandoff=(()=>{
+    if(running || local || t.sessionFamily!=='external_harness' || !p.sessionId)return null;
+    const active=p.harnessPickerData?.active;
+    if(!active?.harnessId)return null;
+    const priorTurns=Array.isArray(t.turns)?t.turns:[];
+    let lastMeta:TurnMeta | undefined;
+    for(let i=priorTurns.length-1;i>=0;i-=1){
+      const tm=priorTurns[i]?.turnMeta;
+      if(tm?.harnessId && (tm.status==='completed' || tm.status==='cancelled')){
+        lastMeta=tm;
+        break;
+      }
+    }
+    if(!lastMeta){
+      for(let i=priorTurns.length-1;i>=0;i-=1){
+        if(priorTurns[i]?.turnMeta?.harnessId){
+          lastMeta=priorTurns[i].turnMeta;
+          break;
+        }
+      }
+    }
+    if(!lastMeta?.harnessId)return null;
+    const harnessChanged=active.harnessId!==lastMeta.harnessId;
+    const modelChanged=Boolean(active.modelId && lastMeta.model && active.modelId!==lastMeta.model);
+    if(!harnessChanged && !modelChanged)return null;
+    const fromLabel=resolveTurnModelLabel(lastMeta);
+    const toLabel=active.modelLabel || active.modelId || cleanHarnessDisplayName(active.harnessName || active.harnessId);
+    return {
+      fromHarnessId:lastMeta.harnessId,
+      fromLabel,
+      toHarnessId:active.harnessId,
+      toLabel,
+    };
+  })();
   const attachMemoryItems=(items:MemoryRecallItem[])=>{
     if(!items.length)return;
-    setAttachedMemories(prev=>{
-      const existing=new Set(prev.map(x=>x.key));
-      const added=items.filter(x=>!existing.has(x.key));
-      return added.length ? [...prev,...added] : prev;
-    });
+    const existingKeys=new Set(attachedMemories.map(x=>x.key));
+    const added=items.filter(x=>!existingKeys.has(x.key));
+    if(added.length){
+      setAttachedMemories(prev=>{
+        const seen=new Set(prev.map(x=>x.key));
+        const fresh=added.filter(x=>!seen.has(x.key));
+        return fresh.length ? [...prev,...fresh] : prev;
+      });
+      setComposerSegments(prev=>{
+        const existingMemIds=new Set(
+          prev
+            .filter(s=>s.source_type==='memory')
+            .map(s=>s.id || ''),
+        );
+        const tokensToAdd:ComposerSegment[]=[];
+        for(const mem of added){
+          if(existingMemIds.has(mem.id))continue;
+          tokensToAdd.push(
+            {
+              kind:mem.kind==='report'?'report':mem.kind==='knowledge'?'knowledge':'file',
+              id:mem.id,
+              label:`历史记忆 · ${mem.title}`,
+              source_type:'memory',
+              ...(mem.version?{version:mem.version}:{}),
+            },
+            {kind:'text',text:' '},
+          );
+        }
+        return tokensToAdd.length ? normalizeSegments([...prev,...tokensToAdd]) : prev;
+      });
+    }
     setMemoryRecall(prev=>{
       if(!prev)return null;
       const addedKeys=new Set(items.map(x=>x.key));
@@ -4236,7 +4722,7 @@ export function FinGPTTerminal(p:FormProps) {
     : local
       ? '输入资产名称、股票代码，或试试「什么是 ETF？」'
       : '想问什么都可以。@ 标的或文件，$ 使用技能，/ 输入命令';
-  const composer=<div ref={composerAnchorRef} className="fg-compose" data-dropzone="" data-paste-support="" data-dragging={composerDragging}
+  const composer=<div ref={composerAnchorRef} className="fg-compose" data-dragging={composerDragging}
     onDragOver={e=>{if(!enabled || local)return;e.preventDefault();if(!composerDragging)setComposerDragging(true);}}
     onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node | null))setComposerDragging(false);}}
     onDrop={handleComposerDrop}>
@@ -4383,57 +4869,129 @@ export function FinGPTTerminal(p:FormProps) {
           <div className="fg-collab-popover-title">
             <ShellIcon name="network"/>
             <strong>多底座协同</strong>
-            <span className="fg-collab-popover-count is-num">{collabWorkers.length}/2</span>
+            <span className={`fg-collab-popover-count is-num${activeCollabWorkers.length > 0 ? ' is-active' : ''}`}>
+              {activeCollabWorkers.length}/2
+            </span>
           </div>
           <div className="fg-collab-popover-controls">
-            <ToggleSwitch
-              label=""
-              aria-label="开启多底座协同"
-              checked={collabEnabled}
-              onChange={(e)=>toggleCollabEnabled(e.target.checked)}
-            />
-            <Button size="sm" variant="ghost" aria-label="关闭多底座协同设置" onClick={()=>setCollabPickerOpen(false)}>
+            {activeCollabWorkers.length > 0 && (
+              <button
+                type="button"
+                className="fg-collab-clear-link"
+                onClick={clearCollabWorkers}
+              >
+                清空
+              </button>
+            )}
+            <button
+              type="button"
+              className="fg-collab-close-btn"
+              aria-label="关闭多底座协同设置"
+              onClick={()=>{setCollabPickerOpen(false);setCollabModelMenuId('');}}
+            >
               <ShellIcon name="close"/>
-            </Button>
+            </button>
           </div>
         </div>
-        <p className="fg-collab-popover-hint">
-          默认关闭，显式开启后选择 1–2 个已就绪协作者与主底座并行分工并汇总（可与深度研究叠加）。
-        </p>
+        {p.harnessPickerData?.active?.harnessId && (
+          <div className="fg-collab-lead-bar" data-collab-lead-bar="true">
+            <span className="fg-collab-lead-label">主底座</span>
+            <span className="fg-collab-lead-info">
+              <ProviderIcon id={p.harnessPickerData.active.harnessId} size={13} className="ui-icon fg-collab-lead-icon"/>
+              <span className="fg-collab-lead-model">
+                {p.harnessPickerData.active.modelLabel || p.harnessPickerData.active.modelId || cleanHarnessDisplayName(p.harnessPickerData.active.harnessName || p.harnessPickerData.active.harnessId)}
+              </span>
+            </span>
+            <span className="fg-collab-lead-role">拆解与汇总</span>
+          </div>
+        )}
         {readyCollabProviders.length===0 ? (
-          <p className="fg-collab-popover-empty">暂无已就绪的外置 Harness，请前往 <a href="#/settings/agents">外部 Agent 设置</a> 配置。</p>
+          t.historyLoading ? (
+            <p className="fg-collab-popover-empty">正在读取可用底座…</p>
+          ) : (
+            <p className="fg-collab-popover-empty">暂无已就绪的外部 Agent，请前往 <a href="#/settings/agents">外部 Agent 设置</a> 配置。</p>
+          )
         ) : (
           <div className="fg-collab-worker-list" role="group" aria-label="选择协作者底座">
             {readyCollabProviders.map((prov)=>{
-              const checked=collabWorkers.some(w=>w.harnessId===prov.id);
+              const selectedWorker=collabWorkers.find(w=>w.harnessId===prov.id);
+              const checked=Boolean(collabEnabled && selectedWorker);
+              const atLimit=!checked && activeCollabWorkers.length>=2;
               const cleanName=cleanHarnessDisplayName(prov.name) || prov.id;
               const isLead=p.harnessPickerData?.active?.harnessId===prov.id;
+              const provModels=Array.isArray(prov.models) ? prov.models : [];
+              const activeModelId=selectedWorker?.model || prov.defaultModel || provModels[0]?.id || '';
+              const activeModelLabel=provModels.find(m=>m.id===activeModelId)?.label || activeModelId || '默认模型';
+              const modelMenuOpen=checked && provModels.length > 1 && collabModelMenuId===prov.id;
               return (
-                <button
+                <div
                   key={prov.id}
-                  type="button"
-                  role="checkbox"
-                  aria-checked={checked}
-                  className={`fg-collab-worker-row ${checked ? 'is-active' : ''}`.trim()}
-                  data-collab-worker-option={prov.id}
-                  data-selected={checked ? 'true' : undefined}
-                  onClick={()=>toggleCollabWorker(prov)}
+                  className={`fg-collab-worker-group${checked ? ' is-active' : ''}${atLimit ? ' is-dimmed' : ''}`}
                 >
-                  <ProviderIcon id={prov.id} size={16} className="fg-collab-worker-icon"/>
-                  <span className="fg-collab-worker-copy">
-                    <span className="fg-collab-worker-name">{cleanName}</span>
-                    <small>{isLead ? '当前主底座（可兼任分路）' : prov.defaultModel || prov.models?.[0]?.label || '默认模型'}</small>
-                  </span>
-                  <span className="fg-collab-worker-check" aria-hidden="true">
-                    {checked && <ShellIcon name="check"/>}
-                  </span>
-                </button>
+                  <div className="fg-collab-worker-item">
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={checked}
+                      className={`fg-collab-worker-row${checked ? ' is-active' : ''}`}
+                      data-collab-worker-option={prov.id}
+                      data-selected={checked ? 'true' : undefined}
+                      onClick={()=>{
+                        if(checked && collabModelMenuId===prov.id)setCollabModelMenuId('');
+                        toggleCollabWorker(prov);
+                      }}
+                    >
+                      <ProviderIcon id={prov.id} size={16} className="fg-collab-worker-icon"/>
+                      <span className="fg-collab-worker-name-line">
+                        <span className="fg-collab-worker-name">{cleanName}</span>
+                        {isLead && <span className="fg-collab-lead-tag">主底座</span>}
+                      </span>
+                    </button>
+                    {checked && provModels.length > 1 ? (
+                      <button
+                        type="button"
+                        className={`fg-collab-model-trigger${modelMenuOpen ? ' is-open' : ''}`}
+                        data-collab-worker-model={prov.id}
+                        aria-expanded={modelMenuOpen}
+                        aria-label={`${cleanName} 切换模型`}
+                        onClick={(e)=>{
+                          e.stopPropagation();
+                          setCollabModelMenuId(cur=>cur===prov.id ? '' : prov.id);
+                        }}
+                      >
+                        <span className="fg-collab-model-trigger-label">{activeModelLabel}</span>
+                        <ShellIcon name="chevronDown" className="ui-icon fg-collab-model-chevron"/>
+                      </button>
+                    ) : (
+                      <span className="fg-collab-worker-model-hint">{activeModelLabel}</span>
+                    )}
+                  </div>
+                  {modelMenuOpen && (
+                    <div className="fg-collab-model-drawer" role="listbox" aria-label={`${cleanName} 模型列表`}>
+                      {provModels.map((m)=>{
+                        const isCurModel=m.id===activeModelId;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            role="option"
+                            aria-selected={isCurModel}
+                            className={`fg-collab-model-opt${isCurModel ? ' is-current' : ''}`}
+                            onClick={(e)=>{
+                              e.stopPropagation();
+                              updateCollabWorkerModel(prov.id, m.id);
+                            }}
+                          >
+                            <span>{m.label || m.id}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>
-        )}
-        {collabEnabled && collabWorkers.length===0 && (
-          <small className="fg-collab-popover-warn" role="status">请至少选择 1 个协作者底座，否则将按单底座执行。</small>
         )}
       </div>
     )}
@@ -4498,23 +5056,10 @@ export function FinGPTTerminal(p:FormProps) {
           </div>
         </div>
       )}
-      {(activeCollabWorkers.length>0 || attachedMemories.length>0 || p.attachments?.length || activeInputs.length>0 || (p.researchAsOf && !hasInlineAsOfToken)) ?
+      {(activeCollabWorkers.length>0 || imageAttachments.length>0 || composerImageInputs.length>0 || (p.researchAsOf && !hasInlineAsOfToken)) ?
         <div className="fg-row fg-chips">
-          {attachedMemories.map(mem=>(
-            <Button
-              key={mem.key}
-              size="sm"
-              className="fg-memory-chip"
-              data-memory-chip={mem.id}
-              onClick={()=>setAttachedMemories(prev=>prev.filter(item=>item.key!==mem.key))}
-            >
-              <ShellIcon name="history"/>
-              <span>历史记忆 · {mem.title}</span>
-              <ShellIcon name="close"/>
-            </Button>
-          ))}
           {activeCollabWorkers.length>0 && (
-            <span className="fg-skill-chip fg-collab-chip" data-collab-chip="true">
+            <span className="fg-collab-chip" data-collab-chip="true">
               <button
                 type="button"
                 className="fg-collab-chip-trigger"
@@ -4522,120 +5067,119 @@ export function FinGPTTerminal(p:FormProps) {
                 aria-label="编辑多底座协同配置"
                 onClick={()=>setCollabPickerOpen(v=>!v)}
               >
-                <ShellIcon name="network"/>
-                <span className="fg-skill-chip-name">
-                  多底座协同 · {activeCollabWorkers.map(w=>`+${cleanHarnessDisplayName(w.harnessName || w.harnessId)}`).join(' ')}
+                <ShellIcon name="network" className="ui-icon fg-collab-chip-net"/>
+                <span className="fg-collab-chip-label">协同</span>
+                <span className="fg-collab-chip-sep" aria-hidden="true">·</span>
+                <span className="fg-collab-chip-workers">
+                  {activeCollabWorkers.map((w, idx)=>(
+                    <React.Fragment key={w.harnessId}>
+                      {idx > 0 && <span className="fg-collab-chip-sep" aria-hidden="true">·</span>}
+                      <span className="fg-collab-chip-worker">
+                        <ProviderIcon id={w.harnessId} size={13} className="ui-icon fg-collab-chip-picon"/>
+                        <span>{cleanHarnessDisplayName(w.harnessName || w.harnessId)}</span>
+                      </span>
+                    </React.Fragment>
+                  ))}
                 </span>
               </button>
               <button
                 type="button"
-                className="fg-chip-icon-btn"
+                className="fg-collab-chip-clear"
                 data-collab-clear="true"
                 aria-label="关闭多底座协同"
-                onClick={()=>{setCollabEnabled(false);setCollabPickerOpen(false);}}
+                onClick={()=>{setCollabEnabled(false);setCollabWorkers([]);setCollabPickerOpen(false);}}
               >
                 <ShellIcon name="close"/>
               </button>
             </span>
           )}
-          {activeInputs.map(f=>{
+          {composerImageInputs.map(f=>{
             const displayName=f.title || f.name;
-            if(isImageAttachment(f.name,f.mimeType)){
-              const imageSrc=safeImagePreviewSrc(
-                f.previewUrl ||
-                (p.sessionId ? resolveFinGPTWorkspaceHref(f.path,p.sessionId) : '') ||
-                localImagePreviews[f.name] ||
-                '',
-              );
-              return (
-                <span
-                  key={f.path}
-                  className="fg-composer-thumb"
-                  data-input-chip={f.path}
-                  data-composer-image-thumb={f.path}
-                >
-                  <button
-                    type="button"
-                    className="fg-composer-thumb-trigger"
-                    aria-label={`查看大图 ${displayName}`}
-                    data-tooltip={`${displayName} · 点击查看大图`}
-                    onClick={()=>{
-                      if(imageSrc)setLightboxImage({src:imageSrc,name:displayName});
-                      else showSidebar('files');
-                    }}
-                  >
-                    {imageSrc ? (
-                      <img src={imageSrc} alt={displayName} className="fg-composer-thumb-img"/>
-                    ) : (
-                      <FileTypeIcon name={f.name} mimeType={f.mimeType} sourceType={f.sourceType} size={20}/>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    className="fg-composer-thumb-remove"
-                    data-composer-image-remove={f.path}
-                    aria-label={`移除 ${displayName}`}
-                    onClick={(ev)=>{
-                      ev.stopPropagation();
-                      setLocalImagePreviews(prev=>{
-                        if(!(f.name in prev))return prev;
-                        const next={...prev};
-                        delete next[f.name];
-                        return next;
-                      });
-                      if(t.m2)void run(async()=>{await t.m2!.deleteInputFile(f.path);});
-                      else showSidebar('files');
-                    }}
-                  >
-                    <ShellIcon name="close"/>
-                  </button>
-                </span>
-              );
-            }
+            const imageSrc=safeImagePreviewSrc(
+              localImagePreviews[f.name] ||
+              f.previewUrl ||
+              (p.sessionId ? resolveFinGPTWorkspaceHref(f.path,p.sessionId) : '') ||
+              '',
+            );
             return (
-              <Button key={f.path} size="sm" data-input-chip={f.path} onClick={()=>{
-                if(t.m2)void run(async()=>{await t.m2!.deleteInputFile(f.path);});
-                else showSidebar('files');
-              }}><FileTypeIcon name={f.name} mimeType={f.mimeType} sourceType={f.sourceType} size={13}/>{displayName}<ShellIcon name="close"/></Button>
+              <span
+                key={f.path}
+                className="fg-composer-thumb"
+                data-input-chip={f.path}
+                data-composer-image-thumb={f.path}
+              >
+                <button
+                  type="button"
+                  className="fg-composer-thumb-trigger"
+                  aria-label={`查看大图 ${displayName}`}
+                  data-tooltip={`${displayName} · 点击查看大图`}
+                  onClick={()=>{
+                    if(imageSrc)setLightboxImage({src:imageSrc,name:displayName});
+                    else showSidebar('files');
+                  }}
+                >
+                  {imageSrc ? (
+                    <img src={imageSrc} alt={displayName} className="fg-composer-thumb-img"/>
+                  ) : (
+                    <FileTypeIcon name={f.name} mimeType={f.mimeType} sourceType={f.sourceType} size={20}/>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="fg-composer-thumb-remove"
+                  data-composer-image-remove={f.path}
+                  aria-label={`移除 ${displayName}`}
+                  onClick={(ev)=>{
+                    ev.stopPropagation();
+                    setLocalImagePreviews(prev=>{
+                      if(!(f.name in prev))return prev;
+                      const next={...prev};
+                      delete next[f.name];
+                      return next;
+                    });
+                    if(t.m2)void run(async()=>{await t.m2!.deleteInputFile(f.path);});
+                    else showSidebar('files');
+                  }}
+                >
+                  <ShellIcon name="close"/>
+                </button>
+              </span>
             );
           })}
-          {p.attachments?.map(a=>{
-            if(isImageAttachment(a.name)){
-              const imageSrc=localImagePreviews[a.name] || '';
-              return (
-                <span
-                  key={a.id}
-                  className="fg-composer-thumb"
-                  data-composer-image-thumb={a.id}
+          {imageAttachments.map(a=>{
+            const imageSrc=localImagePreviews[a.name] || '';
+            return (
+              <span
+                key={a.id}
+                className="fg-composer-thumb"
+                data-composer-image-thumb={a.id}
+              >
+                <button
+                  type="button"
+                  className="fg-composer-thumb-trigger"
+                  aria-label={`查看大图 ${a.name}`}
+                  data-tooltip={`${a.name} · 点击查看大图`}
+                  onClick={()=>{
+                    if(imageSrc)setLightboxImage({src:imageSrc,name:a.name});
+                  }}
                 >
-                  <button
-                    type="button"
-                    className="fg-composer-thumb-trigger"
-                    aria-label={`查看大图 ${a.name}`}
-                    data-tooltip={`${a.name} · 点击查看大图`}
-                    onClick={()=>{
-                      if(imageSrc)setLightboxImage({src:imageSrc,name:a.name});
-                    }}
-                  >
-                    {imageSrc ? (
-                      <img src={imageSrc} alt={a.name} className="fg-composer-thumb-img"/>
-                    ) : (
-                      <FileTypeIcon name={a.name} size={20}/>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    className="fg-composer-thumb-remove"
-                    data-composer-image-remove={a.id}
-                    aria-label={`移除 ${a.name}`}
-                    onClick={(ev)=>{ev.stopPropagation();t.remove(a.id);}}
-                  >
-                    <ShellIcon name="close"/>
-                  </button>
-                </span>
-              );
-            }
-            return <Button key={a.id} size="sm" onClick={()=>t.remove(a.id)}><FileTypeIcon name={a.name} size={13}/>{a.name}<ShellIcon name="close"/></Button>;
+                  {imageSrc ? (
+                    <img src={imageSrc} alt={a.name} className="fg-composer-thumb-img"/>
+                  ) : (
+                    <FileTypeIcon name={a.name} size={20}/>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="fg-composer-thumb-remove"
+                  data-composer-image-remove={a.id}
+                  aria-label={`移除 ${a.name}`}
+                  onClick={(ev)=>{ev.stopPropagation();t.remove(a.id);}}
+                >
+                  <ShellIcon name="close"/>
+                </button>
+              </span>
+            );
           })}
           {p.researchAsOf && !hasInlineAsOfToken && (
             <Button size="sm" className="fg-asof-chip" data-asof-chip="true" onClick={()=>handleAsOfPick('')}>
@@ -4661,6 +5205,39 @@ export function FinGPTTerminal(p:FormProps) {
           else if(liveTrigger.kind==='mention')fetchMentionsDebounced(liveTrigger.query);
         }}
         onSegmentsChange={(nextSegs, meta)=>{
+          const prevAttachmentIds=new Set(
+            composerSegments
+              .filter(s=>s.kind==='file' && s.source_type==='attachment')
+              .map(s=>s.path || s.id || ''),
+          );
+          const nextAttachmentIds=new Set(
+            nextSegs
+              .filter(s=>s.kind==='file' && s.source_type==='attachment')
+              .map(s=>s.path || s.id || ''),
+          );
+          for(const removedId of prevAttachmentIds){
+            if(!removedId || nextAttachmentIds.has(removedId))continue;
+            const matchedInput=nonImageActiveInputs.find(f=>f.path===removedId);
+            if(matchedInput){
+              if(t.m2)void run(async()=>{await t.m2!.deleteInputFile(matchedInput.path);});
+            }else{
+              const matchedAtt=nonImageAttachments.find(a=>a.id===removedId);
+              if(matchedAtt)t.remove(matchedAtt.id);
+            }
+          }
+          const prevMemIds=new Set(
+            composerSegments
+              .filter(s=>s.source_type==='memory')
+              .map(s=>s.id || ''),
+          );
+          const nextMemIds=new Set(
+            nextSegs
+              .filter(s=>s.source_type==='memory')
+              .map(s=>s.id || ''),
+          );
+          if(prevMemIds.size>nextMemIds.size){
+            setAttachedMemories(prev=>prev.filter(m=>nextMemIds.has(m.id)));
+          }
           setComposerSegments(nextSegs);
           syncDraftToHost(serializeComposerSegments(nextSegs).plainText);
           if(meta.convertedAsOfDate){
@@ -4730,7 +5307,7 @@ export function FinGPTTerminal(p:FormProps) {
           }
         }}
         onSubmit={()=>{
-          if(canSteer && serializedComposer.hasContent)void submitSteer();
+          if(canSteer && hasSendableInput)void submitSteer();
           else submit();
         }}
         editingQuoteId={quoteEditor && quoteEditor.mode==='edit' ? quoteEditor.quoteId : null}
@@ -4865,23 +5442,21 @@ export function FinGPTTerminal(p:FormProps) {
             void run(()=>t.upload(files));
           }
         }}/>
-        {canSteer && hasSendableInput && (
+        {canSteer && hasSendableInput ? (
           <Button
-            variant="ghost"
-            size="sm"
+            variant="primary"
             className="fg-send-btn fg-steer-btn"
             data-steer-turn="true"
             data-send-state="queue"
-            aria-label="纠偏"
-            data-tooltip="中断并按新要求无缝续写"
+            aria-label="引导"
+            data-tooltip="发送引导指令，中断并按新要求衔接"
             disabled={steering}
             pending={steering}
             onClick={() => void submitSteer()}
           >
-            <ShellIcon name="arrowUp"/>
+            <ShellIcon name="forward"/>
           </Button>
-        )}
-        {t.canStop ? (
+        ) : t.canStop ? (
           <Button
             variant="primary"
             className="fg-send-btn"
@@ -4892,6 +5467,28 @@ export function FinGPTTerminal(p:FormProps) {
             onClick={()=>void run(t.cancel)}
           >
             <ShellIcon name="stop"/>
+          </Button>
+        ) : !hasSendableInput && canResumeInterrupted ? (
+          <Button
+            variant="primary"
+            className="fg-send-btn"
+            data-send-state="resume"
+            data-resume-checkpoint="true"
+            aria-label="继续运行"
+            data-tooltip={pendingHandoff ? `交接上下文至 ${pendingHandoff.toLabel} 并继续` : '继续运行'}
+            disabled={resuming || !enabled || t.errorReading}
+            pending={resuming}
+            onClick={() => void submitResume(
+              p.harnessPickerData?.active
+                ? {
+                    harnessId: p.harnessPickerData.active.harnessId,
+                    model: p.harnessPickerData.active.modelId || undefined,
+                    reasoningEffort: p.harnessPickerData.active.reasoningEffort || undefined,
+                  }
+                : undefined,
+            )}
+          >
+            <ShellIcon name="playSolid"/>
           </Button>
         ) : (
           <Button
@@ -4955,6 +5552,8 @@ export function FinGPTTerminal(p:FormProps) {
       onExcerptToNotes={t.m2 && p.sessionId ? handleExcerptToNotes : undefined}
       onRerunBranch={t.sessionFamily==='external_harness' && p.sessionId ? submitRerunBranch : undefined}
       rerunningBranchId={rerunningBranchId}
+      onQuoteFromFile={m2Enabled ? handleQuoteFromFile : undefined}
+      canQuoteSend={Boolean(enabled && !local)}
       onOpenSource={(n)=>source(n,pinned)}
       onLog={t.log}
     />
@@ -5042,15 +5641,16 @@ export function FinGPTTerminal(p:FormProps) {
     {record?.local && <small>本地检索 · DataHub 原始快照</small>}
     {!sharedDesk && !deskOpen && refs.length>0 && <Button variant="ghost" onClick={()=>showSidebar('refs')}><ShellIcon name="panel"/>参考文件 · {refs.length}</Button>}
   </header>;
+  function resolveAnswerSources(roundSources?:Source[]):Source[]{
+    if(refs.length>0 && (m2Enabled || !roundSources?.length))return refs;
+    if(!roundSources?.length)return refs;
+    if(!refs.length)return roundSources;
+    const seen=new Set(roundSources.map(s=>s.id || s.datasetId || ''));
+    return [...roundSources,...refs.filter(s=>!seen.has(s.id || s.datasetId || ''))];
+  }
   function answerBody(text:string,question:string,round?:ResearchRound,streaming=false){
     if(!text)return null;
-    const answerSources = (()=>{
-      if(refs.length>0 && (m2Enabled || !round?.sources?.length))return refs;
-      if(!round?.sources?.length)return refs;
-      if(!refs.length)return round.sources;
-      const seen=new Set(round.sources.map(s=>s.id || s.datasetId || ''));
-      return [...round.sources,...refs.filter(s=>!seen.has(s.id || s.datasetId || ''))];
-    })();
+    const answerSources = resolveAnswerSources(round?.sources);
     const report:ResearchExport={markdown:text,question,sources:answerSources,
       model:record?'本地检索':t.model};
     const split=!streaming && (!round || round.status==='completed') ? splitSources(text,report.sources,hasWorkspaceFiles) : {text,details:new Map<number,string>()};
@@ -5068,8 +5668,67 @@ export function FinGPTTerminal(p:FormProps) {
     return body;
   }
   const prevSteps = (seq:number,next:number) => t.steps.filter(x=>x.seq!==undefined && x.seq>seq && x.seq<next);
-  const accessDenied=t.runError.startsWith('模型服务返回 HTTP 403');
-  const cliErrorInfo=!accessDenied && t.runError ? formatCliErrorBanner(t.runError) : null;
+  const lastAssistantMsg = [...t.messages].reverse().find(msg => msg.role === 'assistant');
+  const lastAssistantMeta = lastAssistantMsg?.turnMeta || lastAssistantMsg?.turn?.turnMeta;
+  const lastAssistantStatus = lastAssistantMeta?.status || lastAssistantMsg?.turn?.status || '';
+  const lastAssistantRenderedInterrupted = Boolean(
+    lastAssistantMsg && !lastAssistantMsg.streaming && lastAssistantStatus === 'cancelled',
+  );
+  const lastAssistantRenderedError = Boolean(
+    lastAssistantMsg && !lastAssistantMsg.streaming && lastAssistantStatus === 'failed',
+  );
+  const findPrevTurnMetaBefore=(idx:number, currentTurnId?:string):TurnMeta | undefined=>{
+    for(let j=idx-1;j>=0;j-=1){
+      const prevMsg=t.messages[j];
+      const pm=prevMsg?.turnMeta || prevMsg?.turn?.turnMeta;
+      const pTid=pm?.turnId || prevMsg?.turn?.turnId;
+      if(pm?.harnessId && (!currentTurnId || pTid!==currentTurnId))return pm;
+    }
+    return undefined;
+  };
+  const renderHandoffRecord=(handoff:{fromHarnessId:string;fromLabel:string;toHarnessId:string;toLabel:string}, key:string)=>(
+    <div key={key} className="fg-handoff-record-note" role="status" data-handoff-record="true">
+      <ShellIcon name="switchArrows"/>
+      <span>上下文交接</span>
+      <span className="fg-handoff-endpoint">
+        <ProviderIcon id={handoff.fromHarnessId} size={13}/>
+        <span>{handoff.fromLabel}</span>
+      </span>
+      <span className="fg-handoff-arrow" aria-hidden="true">→</span>
+      <span className="fg-handoff-endpoint is-next">
+        <ProviderIcon id={handoff.toHarnessId} size={13}/>
+        <span>{handoff.toLabel}</span>
+      </span>
+    </div>
+  );
+  const renderTurnErrorBlock=(rawErr:string, key:string)=>{
+    const is403=rawErr.startsWith('模型服务返回 HTTP 403');
+    const info=!is403 ? formatCliErrorBanner(rawErr) : null;
+    return (
+      <div key={key} role="alert" className="fg-error fg-run-error" data-turn-error-record="true" data-cli-error={info?.needsAgentSettings ? 'true' : undefined}>
+        {is403 ? <><strong>{t.model || '模型'} 请求被拒绝（HTTP 403）</strong>
+          <span>请在<a href="#/settings/model">模型设置</a>中核对服务地址、凭据和模型权限。切换模型后需新建研究。</span></>
+          : info ? <>
+            <strong>{info.title}</strong>
+            <span>{info.detail}</span>
+            {info.raw && info.raw !== info.detail && (
+              <details className="fg-cli-error-raw">
+                <summary>查看原始错误详情</summary>
+                <pre>{info.raw}</pre>
+              </details>
+            )}
+          </>
+          : rawErr}
+        {info?.needsAgentSettings && (
+          <div className="fg-row">
+            <a className="rwb-button" data-variant="ghost" data-size="sm" href="#/settings/agents" data-cli-error-settings="true">
+              <ShellIcon name="settings"/>前往外部 Agent 设置
+            </a>
+          </div>
+        )}
+      </div>
+    );
+  };
   const realFeed=<>
     {sessionLoading && !t.messages.length && !t.errorReading && !t.runError && (
       <div className="fg-session-loading" role="status" data-session-loading="true">
@@ -5079,7 +5738,16 @@ export function FinGPTTerminal(p:FormProps) {
     )}
     {t.messages.map((m,i)=>{
       const isCrossReviewRow=(m.turnKind || m.turnMeta?.turnKind || m.turn?.turnMeta?.turnKind)==='cross_review' || Boolean(m.crossReviewMeta || m.turnMeta?.crossReviewMeta);
-      if(m.intermediate || (!m.text && !(isCrossReviewRow && m.streaming)))return null;
+      const rowMeta=m.turnMeta || m.turn?.turnMeta;
+      const rowStatus=rowMeta?.status || m.turn?.status || '';
+      const keepEmptyAssistant=m.role==='assistant' && (
+        (isCrossReviewRow && m.streaming) ||
+        rowStatus==='cancelled' ||
+        rowStatus==='failed' ||
+        m.streaming ||
+        Boolean(rowMeta?.handoffApplied)
+      );
+      if(m.intermediate || (!m.text && !keepEmptyAssistant))return null;
       if(m.role==='user'){
         const next=t.messages.slice(i+1).find(x=>x.role==='user');
         const thisTurn=latest===m && (!pending || pending===m.text);
@@ -5087,9 +5755,58 @@ export function FinGPTTerminal(p:FormProps) {
         const turnTodoTree=thisTurn ? (t.todoTree && t.todoTree.length ? t.todoTree : t.todoProgress?.tree) : undefined;
         const userTimeLabel=formatUserMessageTime(m.createdAt || m.turn?.turnMeta?.startedAt || m.turn?.turnMeta?.completedAt);
         const isCopied=copiedUserMsgId===m.id;
+        const turnImageTokens=Array.isArray(m.inlineTokens)
+          ? m.inlineTokens.filter(tok=>tok.source_type==='image_attachment')
+          : [];
+        const bubbleInlineTokens=Array.isArray(m.inlineTokens)
+          ? m.inlineTokens.filter(tok=>tok.source_type!=='image_attachment')
+          : undefined;
+        const userTurnMeta=m.turn?.turnMeta;
+        const userTurnId=userTurnMeta?.turnId || m.turn?.turnId;
+        const userHandoff=handoffBetweenMetas(findPrevTurnMetaBefore(i,userTurnId),userTurnMeta);
         return <React.Fragment key={m.id}>
+          {userHandoff && renderHandoffRecord(userHandoff,`handoff-${m.id}`)}
           <div className="fg-user-turn" data-user-turn="true">
-            <article className="fg-msg fg-user"><InlineTokenFlow tokens={m.inlineTokens} fallbackText={m.text}/></article>
+            {m.isSteer && (
+              <div className="fg-user-steer-tag" data-steer-badge="read">
+                <ShellIcon name="forward"/>
+                <span>引导</span>
+              </div>
+            )}
+            {turnImageTokens.length > 0 && (
+              <div className="fg-user-images" data-user-images="true">
+                {turnImageTokens.map((imgTok, imgIdx)=>{
+                  const relPath=imgTok.path || imgTok.id || '';
+                  const imgName=imgTok.label || relPath.split('/').pop() || 'image.png';
+                  const matchedInput=inputFiles.find(f=>f.path===relPath || f.name===imgName);
+                  const imgSrc=safeImagePreviewSrc(
+                    localImagePreviews[imgName] ||
+                    matchedInput?.previewUrl ||
+                    (p.sessionId && relPath ? resolveFinGPTWorkspaceHref(relPath,p.sessionId) : '') ||
+                    '',
+                  );
+                  return (
+                    <button
+                      key={`${relPath || imgName}-${imgIdx}`}
+                      type="button"
+                      className="fg-user-image-card"
+                      data-user-image={relPath || imgName}
+                      aria-label={`查看大图 ${imgName}`}
+                      onClick={()=>{
+                        if(imgSrc)setLightboxImage({src:imgSrc,name:imgName});
+                      }}
+                    >
+                      {imgSrc ? (
+                        <img src={imgSrc} alt={imgName} className="fg-user-image-img"/>
+                      ) : (
+                        <FileTypeIcon name={imgName} size={24}/>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <article className="fg-msg fg-user"><InlineTokenFlow tokens={bubbleInlineTokens} fallbackText={m.text} onClickQuoteCard={jumpToQuotedTurn}/></article>
             <div className="fg-user-meta" data-user-meta="true">
               {userTimeLabel && <time className="fg-user-time is-num" data-user-time="true">{userTimeLabel}</time>}
               <button
@@ -5128,7 +5845,10 @@ export function FinGPTTerminal(p:FormProps) {
                 data-tooltip="修改"
                 disabled={!enabled}
                 onClick={()=>{
-                  const restored=inlineTokensToComposerSegments(m.inlineTokens,m.text);
+                  const editableTokens=Array.isArray(m.inlineTokens)
+                    ? m.inlineTokens.filter(tok=>tok.source_type!=='image_attachment')
+                    : undefined;
+                  const restored=inlineTokensToComposerSegments(editableTokens,m.text);
                   setComposerSegments(restored.segments);
                   syncDraftToHost(serializeComposerSegments(restored.segments).plainText);
                   if(restored.hasPlan)setPlanMode(true);
@@ -5206,6 +5926,7 @@ export function FinGPTTerminal(p:FormProps) {
           <article
             className="fg-msg fg-assistant fg-cross-review-wrap"
             data-turn-kind="cross_review"
+            data-assistant-turn-id={turnMeta?.turnId || m.turn?.turnId || m.id}
             onMouseUp={e=>captureReportSelection(e.target as HTMLElement | null, turnMeta?.turnId || m.turn?.turnId || m.id)}
             onKeyUp={e=>captureReportSelection(e.target as HTMLElement | null, turnMeta?.turnId || m.turn?.turnId || m.id)}
           >
@@ -5300,194 +6021,259 @@ export function FinGPTTerminal(p:FormProps) {
       const parsedPlanPreview=wasPlanTurn ? parsePlanOutline(m.text) : null;
       const showPlanBlueprint=Boolean(wasPlanTurn && parsedPlanPreview && parsedPlanPreview.items.length >= 2);
       const collapsedPlanView=showPlanBlueprint ? extractPlanMarkdownLead(m.text) : null;
-      return <article
-        key={m.id}
-        className="fg-msg fg-assistant"
-        data-turn-kind={turnMeta?.turnKind || 'standard'}
-        onMouseUp={e=>captureReportSelection(e.target as HTMLElement | null, turnMeta?.turnId || m.turn?.turnId || m.id)}
-        onKeyUp={e=>captureReportSelection(e.target as HTMLElement | null, turnMeta?.turnId || m.turn?.turnId || m.id)}
-      >
-        {collapsedPlanView?.hasCollapsedBody ? (
-          <div className="fg-plan-lead-wrap">
-            {collapsedPlanView.lead && answerBody(collapsedPlanView.lead,question,m.turn,false)}
-            <details className="fg-plan-raw-collapse" data-plan-raw-collapse="true">
-              <summary className="fg-plan-raw-summary">
-                <ShellIcon name="chevronDown"/>
-                <span>查看原始提纲全文</span>
-              </summary>
-              <div className="fg-plan-raw-body">
-                {answerBody(m.text,question,m.turn,false)}
-              </div>
-            </details>
-          </div>
-        ) : (
-          answerBody(m.text,question,m.turn,m.streaming)
-        )}
-        {showActions && <div className="fg-answer-footer" data-answer-footer="true">
-          <AnswerActions t={t} onExport={(r)=>openExport(r,turnMeta?.turnId || m.turn?.turnId)} onFullscreen={(r)=>setFull({report:r,roundId:m.turn?.id})} onPromoteReport={(r)=>void promoteToReportStudio(r,turnMeta?.turnId || m.turn?.turnId)} promotingReport={promotingReport} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
-            busy={!enabled} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
-            onExcerpt={m2Enabled && t.m2 && p.sessionId ? ()=>handleExcerptToNotes({text:m.text,sourceLabel:`回答 · ${question.slice(0,28)}`,sourceId:m.id}) : undefined}
-            onCrossReview={canCrossReview ? ()=>{
-              setCrossReviewError('');
-              setCrossReviewTarget({
-                turnId:turnMeta?.turnId || m.turn?.turnId,
-                harnessId:turnMeta?.harnessId || p.harnessPickerData?.active?.harnessId,
-                harnessName:turnMeta?.harnessName || p.harnessPickerData?.active?.harnessName,
-                model:turnMeta?.model || p.harnessPickerData?.active?.modelLabel,
-              });
-            } : undefined}
-            run={run}/>
-          {m2Enabled && !m.streaming && answerTimeLabel && (
-            <time className="fg-tl-ts is-num" data-answer-time="true">{answerTimeLabel}</time>
-          )}
-        </div>}
-        {!m2Enabled && !m.streaming && !running && !!m.turn?.sources?.length && <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setPinned(m.turn?.id);showSidebar('refs');if(deskScroll.current)deskScroll.current.scrollTop=0;}}>来源 {m.turn.sources.length}{!sharedDesk && !!m.turn.notes.length && ` · ${m.turn.notes.length} 篇笔记`}</Button>}
-        {showPlanBlueprint && (
-          <FinGPTPlanOutlineCard
-            sourceKey={m.id || String(i)}
-            sourceTurnId={m.turn?.turnId || turnMeta?.turnId}
-            markdown={m.text}
-            defaultDeepResearch={turnMeta?.deepResearch ?? deepResearch}
-            busy={!enabled}
-            availableSkills={skillCatalog}
-            onEnsureSkills={ensureSkillCatalogLoaded}
-            onConfirmRun={async (outlinePrompt, opts)=>{
-              if(opts.deepResearch !== deepResearch)toggleDeepResearch(opts.deepResearch);
-              setPlanMode(false);
-              let ok=false;
-              await run(async()=>{
-                await t.send(outlinePrompt,{
-                  deepResearch: opts.deepResearch,
-                  planFirst: false,
-                  confirmedOutline: opts.confirmedOutline,
-                  asOf: p.researchAsOf || undefined,
-                });
-                ok=true;
-              });
-              return ok;
-            }}
-            onReviseOutline={async (revisePrompt, opts)=>{
-              if(opts.deepResearch !== deepResearch)toggleDeepResearch(opts.deepResearch);
-              setPlanMode(false);
-              let ok=false;
-              await run(async()=>{
-                await t.send(revisePrompt,{
-                  deepResearch: opts.deepResearch,
-                  planFirst: true,
-                  asOf: p.researchAsOf || undefined,
-                });
-                ok=true;
-              });
-              return ok;
-            }}
+      const myTurnId=turnMeta?.turnId || m.turn?.turnId;
+      const prevMessage=i > 0 ? t.messages[i-1] : undefined;
+      const pairedWithPrevUser=Boolean(
+        prevMessage?.role==='user' && (
+          !myTurnId || !prevMessage.turn?.turnId || prevMessage.turn.turnId===myTurnId
+        ),
+      );
+      const standaloneHandoff=!pairedWithPrevUser
+        ? handoffBetweenMetas(findPrevTurnMetaBefore(i,myTurnId),turnMeta)
+        : null;
+      const turnStatus=turnMeta?.status || m.turn?.status || '';
+      const nextMessage=t.messages[i+1];
+      const supersededBySteer=Boolean(nextMessage?.role==='user' && nextMessage.isSteer);
+      const isTurnCancelled=!m.streaming && turnStatus==='cancelled' && !supersededBySteer;
+      const isTurnFailed=!m.streaming && turnStatus==='failed';
+      const turnErrorText=isTurnFailed
+        ? (turnMeta?.error || m.turn?.steps?.slice().reverse().find(st=>st.status==='failed' && st.detail)?.detail || (m===lastAssistantMsg ? t.runError : '') || '')
+        : '';
+      const showStandaloneTrail=Boolean(
+        !pairedWithPrevUser && (
+          m.streaming ||
+          (m.turn?.timeline && m.turn.timeline.length > 0) ||
+          (m.turn?.steps && m.turn.steps.length > 0) ||
+          (turnMeta?.durationMs && turnMeta.durationMs > 0)
+        ),
+      );
+      return <React.Fragment key={m.id}>
+        {standaloneHandoff && renderHandoffRecord(standaloneHandoff,`handoff-${m.id}`)}
+        {showStandaloneTrail && (
+          <ResearchTrail
+            steps={m.turn?.steps || []}
+            plan={m.turn?.plan || []}
+            timeline={m.turn?.timeline}
+            collaborationMeta={turnMeta?.collaborationMeta}
+            agent={m.turn ? m.turn.mode==='agent' : agent}
+            m2Mode={m2Enabled}
+            durationMs={turnMeta?.durationMs ?? m.turn?.duration}
+            startedAt={turnMeta?.startedAt}
+            completedAt={turnMeta?.completedAt}
+            stage={m.turn?.stage}
+            running={Boolean(m.streaming)}
+            turnId={myTurnId || (m.turn?.id !== undefined ? String(m.turn.id) : undefined)}
+            onOpenNotes={()=>showSidebar('notes')}
+            onOpenActivity={m2Enabled ? openActivityInPanel : undefined}
           />
         )}
-        {!m.streaming && !running && i===t.messages.length-1 && m.turn?.status==='completed' && !!m.turn.suggestions.length &&
-          <div className="fg-followups" role="group" aria-label="后续研究问题">
-            {m.turn.suggestions.map((q,i)=><Button key={i} variant="ghost" size="sm" onClick={()=>fill(q,true)}><span>{q}</span><ShellIcon name="arrowRight"/></Button>)}
-          </div>}
-      </article>;
+        {(Boolean(m.text) || m.streaming || showActions || showPlanBlueprint) && (
+          <article
+            className="fg-msg fg-assistant"
+            data-turn-kind={turnMeta?.turnKind || 'standard'}
+            data-assistant-turn-id={myTurnId || m.id}
+            onMouseUp={e=>captureReportSelection(e.target as HTMLElement | null, myTurnId || m.id)}
+            onKeyUp={e=>captureReportSelection(e.target as HTMLElement | null, myTurnId || m.id)}
+          >
+            {collapsedPlanView?.hasCollapsedBody ? (
+              <div className="fg-plan-lead-wrap">
+                {collapsedPlanView.lead && answerBody(collapsedPlanView.lead,question,m.turn,false)}
+                <details className="fg-plan-raw-collapse" data-plan-raw-collapse="true">
+                  <summary className="fg-plan-raw-summary">
+                    <ShellIcon name="chevronDown"/>
+                    <span>查看原始提纲全文</span>
+                  </summary>
+                  <div className="fg-plan-raw-body">
+                    {answerBody(m.text,question,m.turn,false)}
+                  </div>
+                </details>
+              </div>
+            ) : (
+              answerBody(m.text,question,m.turn,m.streaming)
+            )}
+            {showActions && <div className="fg-answer-footer" data-answer-footer="true">
+              <AnswerActions t={t} onExport={(r)=>openExport(r,turnMeta?.turnId || m.turn?.turnId)} onFullscreen={(r)=>setFull({report:r,roundId:m.turn?.id})} onPromoteReport={(r)=>void promoteToReportStudio(r,turnMeta?.turnId || m.turn?.turnId)} promotingReport={promotingReport} text={m.text} question={question} sources={resolveAnswerSources(m.turn?.sources)} sessionId={p.sessionId}
+                busy={!enabled} retry={()=>{if(draft.trim() && draft.trim()!==question.trim())setPrefill(question);else fill(question,false);}}
+                onExcerpt={m2Enabled && t.m2 && p.sessionId ? ()=>handleExcerptToNotes({text:m.text,sourceLabel:`回答 · ${question.slice(0,28)}`,sourceId:m.id}) : undefined}
+                onCrossReview={canCrossReview ? ()=>{
+                  setCrossReviewError('');
+                  setCrossReviewTarget({
+                    turnId:turnMeta?.turnId || m.turn?.turnId,
+                    harnessId:turnMeta?.harnessId || p.harnessPickerData?.active?.harnessId,
+                    harnessName:turnMeta?.harnessName || p.harnessPickerData?.active?.harnessName,
+                    model:turnMeta?.model || p.harnessPickerData?.active?.modelLabel,
+                  });
+                } : undefined}
+                run={run}/>
+              {m2Enabled && !m.streaming && answerTimeLabel && (
+                <time className="fg-tl-ts is-num" data-answer-time="true">{answerTimeLabel}</time>
+              )}
+            </div>}
+            {!m2Enabled && !m.streaming && !running && !!m.turn?.sources?.length && <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setPinned(m.turn?.id);showSidebar('refs');if(deskScroll.current)deskScroll.current.scrollTop=0;}}>来源 {m.turn.sources.length}{!sharedDesk && !!m.turn.notes.length && ` · ${m.turn.notes.length} 篇笔记`}</Button>}
+            {showPlanBlueprint && (
+              <FinGPTPlanOutlineCard
+                sourceKey={m.id || String(i)}
+                sourceTurnId={m.turn?.turnId || turnMeta?.turnId}
+                markdown={m.text}
+                defaultDeepResearch={turnMeta?.deepResearch ?? deepResearch}
+                busy={!enabled}
+                availableSkills={skillCatalog}
+                onEnsureSkills={ensureSkillCatalogLoaded}
+                onConfirmRun={async (outlinePrompt, opts)=>{
+                  if(opts.deepResearch !== deepResearch)toggleDeepResearch(opts.deepResearch);
+                  setPlanMode(false);
+                  let ok=false;
+                  await run(async()=>{
+                    await t.send(outlinePrompt,{
+                      deepResearch: opts.deepResearch,
+                      planFirst: false,
+                      confirmedOutline: opts.confirmedOutline,
+                      asOf: p.researchAsOf || undefined,
+                    });
+                    ok=true;
+                  });
+                  return ok;
+                }}
+                onReviseOutline={async (revisePrompt, opts)=>{
+                  if(opts.deepResearch !== deepResearch)toggleDeepResearch(opts.deepResearch);
+                  setPlanMode(false);
+                  let ok=false;
+                  await run(async()=>{
+                    await t.send(revisePrompt,{
+                      deepResearch: opts.deepResearch,
+                      planFirst: true,
+                      asOf: p.researchAsOf || undefined,
+                    });
+                    ok=true;
+                  });
+                  return ok;
+                }}
+              />
+            )}
+            {!m.streaming && !running && i===t.messages.length-1 && m.turn?.status==='completed' && !!m.turn.suggestions.length &&
+              <div className="fg-followups" role="group" aria-label="后续研究问题">
+                {m.turn.suggestions.map((q,i)=><Button key={i} variant="ghost" size="sm" onClick={()=>fill(q,true)}><span>{q}</span><ShellIcon name="arrowRight"/></Button>)}
+              </div>}
+          </article>
+        )}
+        {isTurnCancelled && (
+          <div className="fg-cancel-wrap" role="status" data-interrupted-record="true">
+            <div className="fg-cancel-bar fg-interrupted-note">
+              <ShellIcon name="stopCircle"/>
+              <span>运行已中断</span>
+            </div>
+          </div>
+        )}
+        {isTurnFailed && (
+          turnErrorText
+            ? renderTurnErrorBlock(turnErrorText,`err-${m.id}`)
+            : (
+              <div className="fg-cancel-wrap" role="status" data-turn-error-record="true">
+                <div className="fg-cancel-bar fg-interrupted-note">
+                  <ShellIcon name="stopCircle"/>
+                  <span>运行失败</span>
+                </div>
+              </div>
+            )
+        )}
+      </React.Fragment>;
     })}
     {pendingQuestion && <>
-      <article className="fg-msg fg-user">{currentQuestion}</article>
+      <div className="fg-user-turn" data-user-turn="true">
+        {pendingTurnImages.length > 0 && (
+          <div className="fg-user-images" data-user-images="true">
+            {pendingTurnImages.map((img, idx)=>(
+              <button
+                key={`${img.path}-${idx}`}
+                type="button"
+                className="fg-user-image-card"
+                data-user-image={img.path}
+                aria-label={`查看大图 ${img.name}`}
+                onClick={()=>{ if(img.src)setLightboxImage({src:img.src,name:img.name}); }}
+              >
+                {img.src ? (
+                  <img src={img.src} alt={img.name} className="fg-user-image-img"/>
+                ) : (
+                  <FileTypeIcon name={img.name} size={24}/>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+        <article className="fg-msg fg-user">
+          <InlineTokenFlow
+            tokens={pendingInlineTokens.length ? pendingInlineTokens : undefined}
+            fallbackText={currentQuestion}
+            onClickQuoteCard={jumpToQuotedTurn}
+          />
+        </article>
+      </div>
       <ResearchTrail steps={latest?[]:t.steps} plan={latest?[]:t.plan} agent={agent} m2Mode={m2Enabled} running stage={pending?'正在提交研究':'正在收集资料'}/>
     </>}
+    {pendingSteer && !(latest?.role==='user' && latest?.isSteer && latest.text.trim()===pendingSteer.text.trim()) && (
+      <div className="fg-user-turn" data-user-turn="true" data-pending-steer="true">
+        <div
+          className={`fg-user-steer-tag${pendingSteer.status === 'pending' ? ' is-pending' : ''}`}
+          data-steer-badge={pendingSteer.status}
+        >
+          <ShellIcon name="forward"/>
+          <span>{pendingSteer.status === 'pending' ? '引导 · 等待读取' : '引导'}</span>
+        </div>
+        {pendingSteer.images && pendingSteer.images.length > 0 && (
+          <div className="fg-user-images" data-user-images="true">
+            {pendingSteer.images.map((img, idx)=>(
+              <button
+                key={`${img.path}-${idx}`}
+                type="button"
+                className="fg-user-image-card"
+                data-user-image={img.path}
+                aria-label={`查看大图 ${img.name}`}
+                onClick={()=>{ if(img.src)setLightboxImage({src:img.src,name:img.name}); }}
+              >
+                {img.src ? (
+                  <img src={img.src} alt={img.name} className="fg-user-image-img"/>
+                ) : (
+                  <FileTypeIcon name={img.name} size={24}/>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+        <article className="fg-msg fg-user">
+          <InlineTokenFlow
+            tokens={pendingSteer.tokens?.filter(tok=>tok.source_type!=='image_attachment')}
+            fallbackText={pendingSteer.text}
+            onClickQuoteCard={jumpToQuotedTurn}
+          />
+        </article>
+      </div>
+    )}
     {!latest && !running && !!t.steps.length && <Activity steps={t.steps} m2Mode={m2Enabled}/>}
-    {t.runError && <div role="alert" className="fg-error fg-run-error" data-cli-error={cliErrorInfo?.needsAgentSettings ? 'true' : undefined}>
-      {accessDenied ? <><strong>{t.model || '模型'} 请求被拒绝（HTTP 403）</strong>
-        <span>请在<a href="#/settings/model">模型设置</a>中核对服务地址、凭据和模型权限。切换模型后需新建研究。</span></>
-        : cliErrorInfo ? <>
-          <strong>{cliErrorInfo.title}</strong>
-          <span>{cliErrorInfo.detail}</span>
-          {cliErrorInfo.raw && cliErrorInfo.raw !== cliErrorInfo.detail && (
-            <details className="fg-cli-error-raw">
-              <summary>查看原始错误详情</summary>
-              <pre>{cliErrorInfo.raw}</pre>
-            </details>
-          )}
-        </>
-        : t.runError}
-      <div className="fg-row">
-        {cliErrorInfo?.needsAgentSettings && (
-          <a className="rwb-button" data-variant="ghost" data-size="sm" href="#/settings/agents" data-cli-error-settings="true">
-            <ShellIcon name="settings"/>前往外部 Agent 设置
-          </a>
-        )}
-        {!running && t.sessionFamily==='external_harness' && p.sessionId && (
-          <>
-            <Button variant="primary" size="sm" data-resume-checkpoint="true" disabled={resuming} pending={resuming} onClick={()=>void submitResume()}>
-              <ShellIcon name="play"/>从断点续跑
-            </Button>
-            <Button variant="ghost" size="sm" data-resume-switch="true" aria-expanded={resumeSwitchOpen} disabled={resuming} onClick={()=>setResumeSwitchOpen(v=>!v)}>
-              <ShellIcon name="refresh"/>切换底座续跑
-            </Button>
-          </>
-        )}
-        {!running && latest?.text && t.sessionFamily==='external_harness' && <Button variant="ghost" size="sm" onClick={()=>submit(latest.text)}><ShellIcon name="refresh"/>重试本轮</Button>}
-        {!running && latest?.text && <Button variant="ghost" size="sm" onClick={()=>{setLocal(true);fill(latest.text);}}>改用本地检索</Button>}
-      </div>
-      {resumeSwitchOpen && !running && t.sessionFamily==='external_harness' && p.sessionId && (
-        <div className="fg-resume-switch-menu" role="group" aria-label="选择续跑底座" data-resume-switch-menu="true">
-          {(p.harnessPickerData?.providers || [])
-            .filter(prov => prov.available !== false && !prov.disabled)
-            .map(prov => {
-              const targetModel = prov.defaultModel || prov.models[0]?.id;
-              return (
-                <Button
-                  key={prov.id}
-                  size="sm"
-                  variant="ghost"
-                  data-resume-provider={prov.id}
-                  disabled={resuming}
-                  onClick={() => void submitResume({ harnessId: prov.id, model: targetModel })}
-                >
-                  <span>{prov.name}</span>
-                  {targetModel && <small>{targetModel}</small>}
-                </Button>
-              );
-            })}
-        </div>
-      )}
-    </div>}
+    {t.runError && !lastAssistantRenderedError && renderTurnErrorBlock(t.runError,'session-run-error')}
     {t.errorReading && <div className="fg-row"><Button onClick={()=>void run(t.reopen)}>重新读取</Button><Button onClick={startNew}>新建研究</Button></div>}
-    {t.status==='cancelled' && <div className="fg-cancel-wrap" role="status">
-      <div className="fg-row fg-cancel-bar">
-        <span>已停止研究 · 已保留中间步骤、来源与工作区文件</span>
-        {!running && t.sessionFamily==='external_harness' && p.sessionId && (
-          <>
-            <Button size="sm" variant="primary" data-resume-checkpoint="true" disabled={resuming} pending={resuming} onClick={()=>void submitResume()}>
-              <ShellIcon name="play"/>从断点续跑
-            </Button>
-            <Button size="sm" variant="ghost" data-resume-switch="true" aria-expanded={resumeSwitchOpen} disabled={resuming} onClick={()=>setResumeSwitchOpen(v=>!v)}>
-              <ShellIcon name="refresh"/>切换底座续跑
-            </Button>
-          </>
-        )}
-        {!running && latest?.text && <Button size="sm" variant="ghost" onClick={()=>submit(latest.text)}><ShellIcon name="refresh"/>重试本轮</Button>}
-      </div>
-      {resumeSwitchOpen && !running && t.sessionFamily==='external_harness' && p.sessionId && (
-        <div className="fg-resume-switch-menu" role="group" aria-label="选择续跑底座" data-resume-switch-menu="true">
-          {(p.harnessPickerData?.providers || [])
-            .filter(prov => prov.available !== false && !prov.disabled)
-            .map(prov => {
-              const targetModel = prov.defaultModel || prov.models[0]?.id;
-              return (
-                <Button
-                  key={prov.id}
-                  size="sm"
-                  variant="ghost"
-                  data-resume-provider={prov.id}
-                  disabled={resuming}
-                  onClick={() => void submitResume({ harnessId: prov.id, model: targetModel })}
-                >
-                  <span>{prov.name}</span>
-                  {targetModel && <small>{targetModel}</small>}
-                </Button>
-              );
-            })}
+    {((t.status==='cancelled' && !lastAssistantRenderedInterrupted) || (t.status==='failed' && !t.runError && !lastAssistantRenderedError)) && (
+      <div className="fg-cancel-wrap" role="status">
+        <div className="fg-cancel-bar fg-interrupted-note">
+          <ShellIcon name="stopCircle"/>
+          <span>{t.status==='failed' ? '运行失败' : '运行已中断'}</span>
         </div>
-      )}
-    </div>}
+      </div>
+    )}
+    {pendingHandoff && (
+      <div className="fg-handoff-pending-note" role="status" data-handoff-pending="true">
+        <ShellIcon name="switchArrows"/>
+        <span>上下文交接待处理</span>
+        <span className="fg-handoff-endpoint">
+          <ProviderIcon id={pendingHandoff.fromHarnessId} size={13}/>
+          <span>{pendingHandoff.fromLabel}</span>
+        </span>
+        <span className="fg-handoff-arrow" aria-hidden="true">→</span>
+        <span className="fg-handoff-endpoint is-next">
+          <ProviderIcon id={pendingHandoff.toHarnessId} size={13}/>
+          <span>{pendingHandoff.toLabel}</span>
+        </span>
+      </div>
+    )}
     {p.children}
   </>;
   const lookupFeed=record && <>
@@ -5498,7 +6284,7 @@ export function FinGPTTerminal(p:FormProps) {
     </article>
     <AnswerActions t={t} onExport={openExport} question={record.question} origin="本地检索" text={record.answer} sources={record.sources} run={run} busy={!enabled}/>
   </>;
-  return <div ref={terminal} className="fg-terminal" data-layout={docked?'dock':headerMode?'header':layout} data-home={home} data-desk={deskOpen}>
+  return <div ref={terminal} className="fg-terminal" data-rwb-react-fingpt-terminal="true" data-layout={docked?'dock':headerMode?'header':layout} data-home={home} data-desk={deskOpen}>
     <aside className="fg-history" aria-label="研究任务">{history}</aside>
     <div ref={mainContainerRef} className="fg-main" data-both-sidebars={Boolean(p.researchSpaceOpen || deskOpen) && !narrow ? 'true' : undefined}>
       {m2Enabled && selectionBar && !quoteEditor && (
@@ -5525,6 +6311,8 @@ export function FinGPTTerminal(p:FormProps) {
                 text: selectionBar.text,
                 ...(selectionBar.heading ? { heading: selectionBar.heading } : {}),
                 ...(selectionBar.turnId ? { turnId: selectionBar.turnId } : {}),
+                ...(selectionBar.prefix ? { prefix: selectionBar.prefix } : {}),
+                ...(selectionBar.suffix ? { suffix: selectionBar.suffix } : {}),
                 top: clampedTop,
                 left: clampedLeft,
                 note: '',
@@ -5714,53 +6502,69 @@ export function FinGPTTerminal(p:FormProps) {
       className="fg-report-reader"
       title="全屏阅读"
       headerActions={
-        full ? (
-          <div className="fg-reader-header-actions">
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-label="复制全文"
-              data-tooltip="复制全文"
-              onClick={() => {
-                if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-                  notifyToast('当前环境不支持自动复制', { tone: 'error' });
-                  return;
-                }
-                void navigator.clipboard
-                  .writeText(full.report.markdown)
-                  .then(() => notifyToast('已复制回答'))
-                  .catch(() => notifyToast('复制失败', { tone: 'error' }));
-              }}
-            >
-              <ShellIcon name="copy" />
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => openExport(full.report)}
-            >
-              <ShellIcon name="download" />
-              <span>导出</span>
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="fg-reader-promote-btn"
-              disabled={promotingReport}
-              pending={promotingReport}
-              data-fingpt-promote-report="true"
-              onClick={() => void promoteToReportStudio(full.report, full.roundId != null ? String(full.roundId) : undefined)}
-            >
-              <ShellIcon name="document" />
-              <span>转为报告</span>
-            </Button>
-          </div>
-        ) : undefined
+        full ? (() => {
+          const headerSourceCount = resolveAnswerSources(full.report.sources).length;
+          return (
+            <div className="fg-reader-header-actions">
+              <Button
+                size="sm"
+                variant="ghost"
+                className="fg-reader-sources-toggle"
+                aria-pressed={readerSourcesOpen}
+                data-reader-sources-toggle="true"
+                onClick={() => setReaderSourcesOpen((prev) => !prev)}
+              >
+                <ShellIcon name="book" />
+                <span>来源{headerSourceCount > 0 ? ` ${headerSourceCount}` : ''}</span>
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label="复制全文"
+                data-tooltip="复制全文"
+                onClick={() => {
+                  if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+                    notifyToast('当前环境不支持自动复制', { tone: 'error' });
+                    return;
+                  }
+                  void navigator.clipboard
+                    .writeText(full.report.markdown)
+                    .then(() => notifyToast('已复制回答'))
+                    .catch(() => notifyToast('复制失败', { tone: 'error' }));
+                }}
+              >
+                <ShellIcon name="copy" />
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => openExport(full.report)}
+              >
+                <ShellIcon name="download" />
+                <span>导出</span>
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="fg-reader-promote-btn"
+                disabled={promotingReport}
+                pending={promotingReport}
+                data-fingpt-promote-report="true"
+                onClick={() => void promoteToReportStudio(full.report, full.roundId != null ? String(full.roundId) : undefined)}
+              >
+                <ShellIcon name="document" />
+                <span>转为报告</span>
+              </Button>
+            </div>
+          );
+        })() : undefined
       }
-      onClose={() => setFull(undefined)}
+      onClose={closeFullReader}
     >
       {full && (() => {
-        const readerMarkdown = full.report.markdown || '';
+        const readerSources = resolveAnswerSources(full.report.sources);
+        const readerSplit = splitSources(full.report.markdown || '', readerSources, hasWorkspaceFiles);
+        const readerMarkdown = readerSplit.text;
         const tocItems: Array<{ level: 2 | 3; text: string }> = [];
         let inFence = false;
         for (const rawLine of readerMarkdown.split('\n')) {
@@ -5775,23 +6579,56 @@ export function FinGPTTerminal(p:FormProps) {
             if (clean) tocItems.push({ level: m[1].length as 2 | 3, text: clean });
           }
         }
-        const scrollToHeading = (targetIdx: number) => {
+        const scrollToHeading = (targetIdx: number, targetText: string) => {
           const dialogEl = document.querySelector('dialog.fg-report-reader[open]');
-          const headings = dialogEl?.querySelectorAll('.fg-body h2, .fg-body h3');
-          const el = headings?.[targetIdx];
-          if (el && typeof el.scrollIntoView === 'function') {
+          if (!dialogEl) return;
+          const norm = (s: string) => s.replace(/\s+/g, '').trim();
+          // Markdown shifts heading levels by +1 (# -> h2, ## -> h3, ### -> h4)
+          const h34 = Array.from(dialogEl.querySelectorAll<HTMLElement>('.fg-body h3, .fg-body h4'))
+            .filter((node) => !node.closest('.fg-chart-card'));
+          const allH = Array.from(dialogEl.querySelectorAll<HTMLElement>('.fg-body h2, .fg-body h3, .fg-body h4'))
+            .filter((node) => !node.closest('.fg-chart-card'));
+          const wanted = norm(targetText);
+          let el: HTMLElement | undefined = h34[targetIdx];
+          if (!el || (wanted && !norm(el.textContent || '').includes(wanted))) {
+            el = h34.find((node) => norm(node.textContent || '') === wanted)
+              || h34.find((node) => wanted && norm(node.textContent || '').startsWith(wanted))
+              || allH.find((node) => norm(node.textContent || '') === wanted)
+              || allH.find((node) => wanted && norm(node.textContent || '').includes(wanted))
+              || h34[targetIdx];
+          }
+          const tocButtons = dialogEl.querySelectorAll<HTMLButtonElement>('.fg-reader-toc button');
+          tocButtons.forEach((btn, i) => {
+            if (i === targetIdx) btn.setAttribute('data-active', 'true');
+            else btn.removeAttribute('data-active');
+          });
+          if (!el) return;
+          const scrollHost = dialogEl.querySelector<HTMLElement>('.fg-reader-article')
+            || dialogEl.querySelector<HTMLElement>('.rwb-dialog-body');
+          if (scrollHost && typeof scrollHost.scrollTo === 'function') {
+            const hostRect = scrollHost.getBoundingClientRect();
+            const elRect = el.getBoundingClientRect();
+            const nextTop = scrollHost.scrollTop + (elRect.top - hostRect.top) - 24;
+            scrollHost.scrollTo({ top: Math.max(0, nextTop), behavior: 'smooth' });
+          } else if (typeof el.scrollIntoView === 'function') {
             el.scrollIntoView({ behavior: 'smooth', block: 'start' });
           }
         };
+        const hasToc = tocItems.length >= 2;
+        const layoutClass = [
+          'fg-reader-layout',
+          hasToc ? 'has-toc' : '',
+          readerSourcesOpen ? 'has-sources' : '',
+        ].filter(Boolean).join(' ');
         return (
-          <div className={`fg-reader-layout${tocItems.length >= 2 ? ' has-toc' : ''}`}>
-            {tocItems.length >= 2 && (
+          <div className={layoutClass}>
+            {hasToc && (
               <nav className="fg-reader-toc" aria-label="报告目录">
                 <div className="fg-reader-toc-label">目录</div>
                 <ol>
                   {tocItems.map((item, idx) => (
                     <li key={`${item.text}-${idx}`} data-level={item.level}>
-                      <button type="button" onClick={() => scrollToHeading(idx)}>
+                      <button type="button" onClick={() => scrollToHeading(idx, item.text)}>
                         {item.text}
                       </button>
                     </li>
@@ -5802,17 +6639,28 @@ export function FinGPTTerminal(p:FormProps) {
             <div className="fg-reader-article">
               <Markdown
                 text={readerMarkdown}
-                sources={full.report.sources}
+                sources={readerSources}
+                sourceDetails={readerSplit.details}
                 queryRows={t.queryRows}
                 historyId={record?.sessionId || p.sessionId}
                 sessionId={p.sessionId}
                 workspaceFiles={allAuditFiles}
                 m2={t.m2}
                 onOpenAuditFile={m2Enabled ? (file) => setAuditPreviewFile(file) : undefined}
-                onOpenWorkspaceFile={m2Enabled ? (file) => { setFull(undefined); setAuditPreviewFile(file); } : undefined}
-                open={(n) => { setFull(undefined); source(n, full.roundId); }}
+                onOpenWorkspaceFile={m2Enabled ? (file) => { closeFullReader(); setAuditPreviewFile(file); } : undefined}
+                open={(n) => openReaderSource(n)}
               />
             </div>
+            {readerSourcesOpen && (
+              <FinGPTReaderSourcesPanel
+                sources={readerSources}
+                activeIndex={readerActiveSource}
+                locateToken={readerLocateToken}
+                historyId={record?.sessionId || p.sessionId}
+                queryRows={t.queryRows}
+                onClose={() => setReaderSourcesOpen(false)}
+              />
+            )}
           </div>
         );
       })()}
@@ -5983,34 +6831,44 @@ function AnswerActions({t,question,text,sources,sessionId,retry,onExcerpt,onCros
     setExpanded(false);
   }
   const report={question,markdown:text,sources,model:sessionId?t.model:origin||t.model};
-  const hasMoreActions=Boolean(onFullscreen || (onCrossReview && !busy));
+  const hasMoreActions=Boolean(onPromoteReport || onExcerpt || (onCrossReview && !busy));
   const action=(icon:string,name:string,fn:()=>void|Promise<void>)=>
     <Button size="sm" variant="ghost" aria-label={name} data-tooltip={name} onClick={()=>{collapse();void run(fn);}}><ShellIcon name={icon}/></Button>;
   return <div ref={toolbar} className="fg-row fg-actions" onKeyDown={e=>{if(expanded && e.key==='Escape'){e.stopPropagation();collapse();}}}>
     {action('copy','复制回答',async()=>{await navigator.clipboard.writeText(text);notifyToast('已复制回答');})}
     {action('download','导出',()=>onExport(report))}
-    {onPromoteReport && (
+    {onFullscreen && action('maximize','全屏阅读',()=>onFullscreen(report))}
+    {retry && !busy && (
       <Button
         size="sm"
         variant="ghost"
-        aria-label="转为报告"
-        data-tooltip="一键转为报告草稿并直达报告工作室（保留图表与 Excel 底稿）"
-        data-fingpt-promote-report="true"
-        disabled={busy || promotingReport}
-        pending={promotingReport}
-        onClick={()=>{collapse();onPromoteReport(report);}}
+        aria-label="重新回答"
+        data-tooltip="填入输入框重新回答"
+        onClick={()=>{collapse();void run(retry);}}
       >
-        <ShellIcon name="document"/>
+        <ShellIcon name="refresh"/>
       </Button>
     )}
-    {onExcerpt && action('bookmark','摘录到笔记',onExcerpt)}
-    {retry && !busy && action('refresh','重新回答',retry)}
     {hasMoreActions && (
       <Button size="sm" variant="ghost" aria-label="更多回答操作" data-tooltip="更多回答操作"
         aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}><ShellIcon name="more"/></Button>
     )}
     {expanded && hasMoreActions && <>
-      {onFullscreen && action('maximize','全屏阅读',()=>onFullscreen(report))}
+      {onPromoteReport && (
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label="转为报告"
+          data-tooltip="一键转为报告草稿并直达报告工作室（保留图表与 Excel 底稿）"
+          data-fingpt-promote-report="true"
+          disabled={busy || promotingReport}
+          pending={promotingReport}
+          onClick={()=>{collapse();onPromoteReport(report);}}
+        >
+          <ShellIcon name="document"/>
+        </Button>
+      )}
+      {onExcerpt && action('bookmark','摘录到笔记',onExcerpt)}
       {onCrossReview && !busy && (
         <Button
           size="sm"

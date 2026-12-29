@@ -95,15 +95,16 @@ let frameworkEmbedFrame = null;
 let lastBoundFrameworkFrame = null;
 let lastBoundFrameworkSlug = '';
 let lastBoundFrameworkRevision = '';
-const REACT_WORKSPACE_SELECTOR = '[data-rwb-react-market], [data-rwb-react-strategy], [data-rwb-react-logic], [data-rwb-react-intel], [data-rwb-react-simulation], [data-rwb-react-skills], [data-rwb-react-reports], [data-rwb-react-delivery], [data-rwb-react-operations], [data-rwb-react-claw-views], [data-rwb-react-progress], [data-rwb-react-account-history], [data-rwb-react-overlays], [data-rwb-react-plugins]';
-const inReactPhase3OwnedDom = (target) => Boolean(target?.closest?.(REACT_WORKSPACE_SELECTOR) && !target?.closest?.('[data-plugin-workspace]:not([data-rwb-react-plugins])'));
+const REACT_WORKSPACE_SELECTOR = '[data-rwb-react-fingpt-terminal], [data-rwb-react-market], [data-rwb-react-strategy], [data-rwb-react-logic], [data-rwb-react-intel], [data-rwb-react-simulation], [data-rwb-react-skills], [data-rwb-react-reports], [data-rwb-react-delivery], [data-rwb-react-operations], [data-rwb-react-claw-views], [data-rwb-react-progress], [data-rwb-react-account-history], [data-rwb-react-overlays], [data-rwb-react-plugins]';
+const REACT_SHELL_PASSTHROUGH_SELECTOR = '[data-plugin-workspace]:not([data-rwb-react-plugins]), [data-question-form], [data-toggle-context]';
+const inReactPhase3OwnedDom = (target) => Boolean(target?.closest?.(REACT_WORKSPACE_SELECTOR) && !target?.closest?.(REACT_SHELL_PASSTHROUGH_SELECTOR));
 const isReactPhase3OwnedEvent = (event) => {
   if (inReactPhase3OwnedDom(event?.target)) return true;
   const path = typeof event?.composedPath === 'function' ? event.composedPath() : null;
   if (Array.isArray(path)) {
     let inReact = false;
     for (const node of path) {
-      if (node?.matches?.('[data-plugin-workspace]:not([data-rwb-react-plugins])')) return false;
+      if (node?.matches?.(REACT_SHELL_PASSTHROUGH_SELECTOR)) return false;
       if (node?.matches?.(REACT_WORKSPACE_SELECTOR)) inReact = true;
     }
     if (inReact) return true;
@@ -1928,6 +1929,10 @@ function render() {
                   render();
                 }
               },
+              onApprovalAction: (approvalId, decision) => {
+                const sid = state.detail?.id;
+                if (sid && approvalId) void controller.action(() => api.approve(sid, approvalId, decision));
+              },
             })
           : null,
         market: isReactMarketPage ? marketHub.buildModel({ ...state.route, accountNamespace }) : null,
@@ -2299,7 +2304,7 @@ function render() {
     }
   }
   if (sameScenarioView) freshScenarioBody.scrollTop = scenarioScroll.top;
-  if (state.busy) root.querySelectorAll('[data-approval], [data-upload], .question-form button, #rename-form button').forEach((button) => { if (!button.closest?.('[data-rwb-react-fingpt]') && !button.closest?.('[data-rwb-react-overlays]')) button.disabled = true; });
+  if (state.busy) root.querySelectorAll('[data-approval], [data-upload], .question-form button, #rename-form button').forEach((button) => { if (!button.closest?.('[data-rwb-react-fingpt]') && !inReactPhase3OwnedDom(button)) button.disabled = true; });
   if (!workbench) {
     const projectDialog = root.querySelector('.nav-project-dialog');
     const scenarioPanel = scenarioController.state.open ? root.querySelector('.scenario-panel') : null;
@@ -3498,18 +3503,21 @@ root.addEventListener('drop', async event => {
   } catch { safeLog('navigation_drop_rejected'); }
 });
 root.addEventListener('dragover', (event) => {
+  if (inReactPhase3OwnedDom(event.target)) return;
   if (!event.target.closest('[data-dropzone]')) return;
   event.preventDefault();
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
 });
 
 root.addEventListener('drop', (event) => {
+  if (event.defaultPrevented || inReactPhase3OwnedDom(event.target)) return;
   if (!event.target.closest('[data-dropzone]')) return;
   event.preventDefault();
   void uploadFiles([...(event.dataTransfer?.files || [])]);
 });
 
 root.addEventListener('paste', (event) => {
+  if (event.defaultPrevented || inReactPhase3OwnedDom(event.target)) return;
   if (!event.target.closest('[data-paste-support]')) return;
   const files = [...(event.clipboardData?.files || [])];
   if (!files.length) return;
@@ -3739,6 +3747,7 @@ root.addEventListener('submit', async (event) => {
 let questionAdvanceUntil = 0;
 let questionAdvanceKey = '';
 root.addEventListener('pointerdown', event => {
+  if (inReactPhase3OwnedDom(event.target)) return;
   const form = event.target.closest?.('.codex-question-option')?.closest('[data-question-form]');
   if (form && questionAdvanceKey === questionStateKey(form.dataset.qSession, form.dataset.questionForm) && (event.detail > 1 || performance.now() < questionAdvanceUntil)) event.preventDefault();
 });

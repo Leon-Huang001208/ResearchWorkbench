@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Button, GlassModal, notifyToast, Select } from './components';
+import { Badge, Button, GlassModal, notifyToast } from './components';
 import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from './icons';
-import type { FinGPTM2Api, ResearchStudyItem, SessionFolderItem } from './fingpt-m2-types';
+import type { FinGPTM2Api, ResearchStudyItem } from './fingpt-m2-types';
 
 const HISTORY_BATCH_SIZE = 30;
 const UNREAD_DONE_STORAGE_KEY = 'rwb_fingpt_unread_done_v2';
@@ -186,6 +186,7 @@ function HighlightSnippet({ text, query }: { text: string; query: string }) {
 
 export interface FinGPTHistorySidebarProps {
   history: ResearchStudyItem[];
+  loading?: boolean;
   currentSessionId?: string;
   m2?: FinGPTM2Api;
   onStartNew: () => void;
@@ -197,6 +198,7 @@ export interface FinGPTHistorySidebarProps {
 
 export function FinGPTHistorySidebar({
   history,
+  loading = false,
   currentSessionId,
   m2,
   onStartNew,
@@ -206,9 +208,10 @@ export function FinGPTHistorySidebar({
   onRefreshHistory,
 }: FinGPTHistorySidebarProps) {
   const [query, setQuery] = useState('');
-  const [showArchived, setShowArchived] = useState(false);
-  const [selectedFolderId, setSelectedFolderId] = useState<string>('');
-  const [folders, setFolders] = useState<SessionFolderItem[]>([]);
+  const [archivedExpanded, setArchivedExpanded] = useState(false);
+  const [archivedRemoteItems, setArchivedRemoteItems] = useState<ResearchStudyItem[] | null>(null);
+  const [archivedLoading, setArchivedLoading] = useState(false);
+  const [archivedLoaded, setArchivedLoaded] = useState(false);
   const [searchResults, setSearchResults] = useState<ResearchStudyItem[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [historyLimit, setHistoryLimit] = useState(HISTORY_BATCH_SIZE);
@@ -261,16 +264,6 @@ export function FinGPTHistorySidebar({
     }
   }, [history, currentSessionId]);
 
-  // T3-style floating filter & topic folder popover
-  const [popoverOpen, setPopoverOpen] = useState(false);
-  const [folderQuery, setFolderQuery] = useState('');
-  const [creatingFolder, setCreatingFolder] = useState(false);
-  const [newFolderName, setNewFolderName] = useState('');
-  const [editingFolder, setEditingFolder] = useState<SessionFolderItem | null>(null);
-  const [folderRenameText, setFolderRenameText] = useState('');
-  const [folderError, setFolderError] = useState('');
-  const filterAnchorRef = useRef<HTMLDivElement>(null);
-
   // Per-session management modal state
   const [managing, setManaging] = useState<ResearchStudyItem | null>(null);
   const [manageTitle, setManageTitle] = useState('');
@@ -282,54 +275,36 @@ export function FinGPTHistorySidebar({
   m2Ref.current = m2;
   const hasM2 = Boolean(m2);
 
-  // Load folders once when m2 becomes available (never re-fetch on parent re-render with fresh m2 object)
+  // Lazy-load archived sessions when the bottom collapsible "已归档" drawer is expanded
   useEffect(() => {
-    if (!hasM2) return;
+    if (!archivedExpanded || !hasM2 || archivedLoaded) return;
     const api = m2Ref.current;
     if (!api) return;
     let cancelled = false;
+    setArchivedLoading(true);
     void api
-      .listFolders()
-      .then((items) => {
-        if (!cancelled) setFolders(items);
+      .searchSessions({ q: '', status: 'archived', mode: 'all', limit: 50 })
+      .then((res) => {
+        if (!cancelled) {
+          setArchivedRemoteItems(res.items);
+          setArchivedLoaded(true);
+        }
       })
       .catch(() => {
-        /* graceful fallback when folders endpoint unavailable */
+        if (!cancelled) setArchivedLoaded(true);
+      })
+      .finally(() => {
+        if (!cancelled) setArchivedLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [hasM2]);
+  }, [archivedExpanded, hasM2, archivedLoaded]);
 
-  // Dismiss floating filter popover on outside click or Escape
-  useEffect(() => {
-    if (!popoverOpen) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (filterAnchorRef.current && !filterAnchorRef.current.contains(event.target as Node)) {
-        setPopoverOpen(false);
-        setCreatingFolder(false);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        setPopoverOpen(false);
-        setCreatingFolder(false);
-      }
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown, true);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown, true);
-    };
-  }, [popoverOpen]);
-
-  // Backend search when query or archived toggle is active
+  // Backend search when query is active
   useEffect(() => {
     const q = query.trim();
-    const needsBackendSearch = Boolean(hasM2 && (q || showArchived));
-    if (!needsBackendSearch) {
+    if (!hasM2 || !q) {
       setSearchResults(null);
       setSearching(false);
       return;
@@ -345,9 +320,8 @@ export function FinGPTHistorySidebar({
       void api
         .searchSessions({
           q,
-          status: showArchived ? 'archived' : 'active',
+          status: 'active',
           mode: 'all',
-          ...(selectedFolderId ? { folderId: selectedFolderId } : {}),
           limit: 50,
         })
         .then((res) => {
@@ -364,49 +338,30 @@ export function FinGPTHistorySidebar({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [query, showArchived, selectedFolderId, hasM2]);
+  }, [query, hasM2]);
 
-  const folderNameById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const f of folders) map.set(f.id, f.name);
-    return map;
-  }, [folders]);
-
-  const folderCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const item of history) {
-      if (item.archived || !item.folderId) continue;
-      counts.set(item.folderId, (counts.get(item.folderId) || 0) + 1);
-    }
-    return counts;
-  }, [history]);
-
-  const filteredFolders = useMemo(() => {
-    const term = folderQuery.trim().toLowerCase();
-    if (!term) return folders;
-    return folders.filter((f) => f.name.toLowerCase().includes(term));
-  }, [folders, folderQuery]);
+  const localArchivedItems = useMemo(() => history.filter((item) => item.archived), [history]);
+  const archivedItems = useMemo(() => {
+    if (archivedRemoteItems !== null) return archivedRemoteItems;
+    return localArchivedItems;
+  }, [archivedRemoteItems, localArchivedItems]);
 
   const effectiveItems = useMemo(() => {
     const base = searchResults !== null ? searchResults : history;
     const term = query.trim().toLowerCase();
     return base.filter((item) => {
       if (searchResults === null) {
-        if (showArchived && !item.archived) return false;
-        if (!showArchived && item.archived) return false;
+        if (item.archived) return false;
         if (term) {
           const hay = `${item.title || ''} ${item.model || ''} ${item.harnessName || ''}`.toLowerCase();
           if (!hay.includes(term)) return false;
         }
       }
-      if (selectedFolderId && item.folderId !== selectedFolderId) return false;
       return true;
     });
-  }, [searchResults, history, query, showArchived, selectedFolderId]);
+  }, [searchResults, history, query]);
 
-  const isFlatMode = Boolean(query.trim()) || showArchived || Boolean(selectedFolderId);
-  const hasActiveFilter = Boolean(showArchived || selectedFolderId);
-  const activeFolder = selectedFolderId ? folders.find((f) => f.id === selectedFolderId) || null : null;
+  const isFlatMode = Boolean(query.trim());
 
   const grouped = useMemo(() => {
     if (isFlatMode) return null;
@@ -435,49 +390,11 @@ export function FinGPTHistorySidebar({
     }
   }, [currentSessionId, grouped]);
 
-  async function handleCreateFolder(e: React.FormEvent) {
-    e.preventDefault();
-    const name = newFolderName.trim();
-    if (!name || !m2) return;
-    setFolderError('');
-    try {
-      const res = await m2.createFolder(name);
-      setFolders(res.items);
-      setNewFolderName('');
-      setCreatingFolder(false);
-      notifyToast(`已创建专题「${name}」`);
-    } catch (err) {
-      setFolderError(errorText(err));
+  useEffect(() => {
+    if (currentSessionId && archivedItems.some((item) => item.id === currentSessionId)) {
+      setArchivedExpanded(true);
     }
-  }
-
-  async function handleRenameFolder() {
-    if (!editingFolder || !folderRenameText.trim() || !m2) return;
-    setFolderError('');
-    try {
-      const res = await m2.renameFolder(editingFolder.id, folderRenameText.trim());
-      setFolders(res.items);
-      setEditingFolder(null);
-      notifyToast('已重命名专题');
-    } catch (err) {
-      setFolderError(errorText(err));
-    }
-  }
-
-  async function handleDeleteFolder(folder: SessionFolderItem) {
-    if (!m2) return;
-    setFolderError('');
-    try {
-      const res = await m2.deleteFolder(folder.id);
-      setFolders(res.items);
-      if (selectedFolderId === folder.id) setSelectedFolderId('');
-      setEditingFolder(null);
-      notifyToast(`已删除专题「${folder.name}」（关联会话已解绑保留）`);
-      await onRefreshHistory?.();
-    } catch (err) {
-      setFolderError(errorText(err));
-    }
-  }
+  }, [currentSessionId, archivedItems]);
 
   async function updateOrg(
     item: ResearchStudyItem,
@@ -489,14 +406,29 @@ export function FinGPTHistorySidebar({
     try {
       await m2.updateOrganization(item.id, patch);
       if (patch.pinned !== undefined) notifyToast(patch.pinned ? '已置顶研究' : '已取消置顶');
-      if (patch.archived !== undefined) notifyToast(patch.archived ? '已归档研究' : '已恢复到活跃列表');
-      if (patch.folderId !== undefined) notifyToast(patch.folderId ? '已移入专题' : '已移出专题');
+      if (patch.archived !== undefined) {
+        notifyToast(patch.archived ? '已归档研究' : '已恢复到活跃列表');
+        if (archivedExpanded || archivedLoaded) {
+          try {
+            const refreshedArchived = await m2.searchSessions({
+              q: '',
+              status: 'archived',
+              mode: 'all',
+              limit: 50,
+            });
+            setArchivedRemoteItems(refreshedArchived.items);
+            setArchivedLoaded(true);
+          } catch {
+            /* keep optimistic fallback */
+          }
+        }
+        await onRefreshHistory?.();
+      }
       if (searchResults !== null) {
         const refreshed = await m2.searchSessions({
           q: query.trim(),
-          status: showArchived ? 'archived' : 'active',
+          status: 'active',
           mode: 'all',
-          ...(selectedFolderId ? { folderId: selectedFolderId } : {}),
           limit: 50,
         });
         setSearchResults(refreshed.items);
@@ -519,11 +451,10 @@ export function FinGPTHistorySidebar({
     const observer = new ResizeObserver(() => syncScrollEdgeFade(el));
     observer.observe(el);
     return () => observer.disconnect();
-  }, [effectiveItems.length, query, showArchived, selectedFolderId, historyLimit]);
+  }, [effectiveItems.length, archivedItems.length, archivedExpanded, quickExpanded, query, historyLimit]);
 
   function renderStudyRow(item: ResearchStudyItem) {
     const modelText = conciseModelLabel(item);
-    const folderLabel = !selectedFolderId && item.folderId ? folderNameById.get(item.folderId) : undefined;
     const isUnreadDone = !item.running && item.id !== currentSessionId && unreadDoneSet.has(item.id);
     return (
       <div
@@ -577,7 +508,6 @@ export function FinGPTHistorySidebar({
               className="fg-history-provider-icon"
             />
             {modelText && <span className="fg-history-model" data-tooltip={modelText}>{modelText}</span>}
-            {folderLabel && <span className="fg-history-folder-pill">{folderLabel}</span>}
           </small>
           {item.snippet && (
             <small className="fg-history-snippet">
@@ -612,7 +542,7 @@ export function FinGPTHistorySidebar({
 
   return (
     <div className="fg-tasks fg-m2-history">
-      <div className="fg-create" ref={filterAnchorRef}>
+      <div className="fg-create">
         <label className="fg-search">
           <ShellIcon name="search" />
           <input
@@ -629,184 +559,10 @@ export function FinGPTHistorySidebar({
             }}
           />
         </label>
-        {m2 && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="fg-filter-trigger"
-            aria-label="筛选与专题"
-            aria-expanded={popoverOpen}
-            pressed={hasActiveFilter}
-            data-active={hasActiveFilter ? 'true' : undefined}
-            data-tooltip={activeFolder ? `专题：${activeFolder.name}` : showArchived ? '已归档研究' : '筛选与专题'}
-            data-folder-filter-trigger="true"
-            onClick={() => {
-              setPopoverOpen((v) => !v);
-              setFolderError('');
-            }}
-          >
-            <ShellIcon name="listFilter" />
-          </Button>
-        )}
         <Button variant="ghost" aria-label="新建研究" data-tooltip="新建研究" onClick={onStartNew}>
           <ShellIcon name="edit" />
         </Button>
-
-        {m2 && popoverOpen && (
-          <div className="fg-folder-popover" role="dialog" aria-label="筛选与专题文件夹" data-folder-popover="true">
-            <div className="fg-folder-popover-search">
-              <ShellIcon name="search" />
-              <input
-                type="search"
-                aria-label="搜索专题"
-                placeholder="搜索专题…"
-                value={folderQuery}
-                onChange={(e) => setFolderQuery(e.target.value)}
-              />
-            </div>
-
-            {creatingFolder ? (
-              <form className="fg-folder-create-form" onSubmit={(e) => void handleCreateFolder(e)}>
-                <input
-                  className="rwb-input"
-                  aria-label="专题文件夹名称"
-                  placeholder="输入专题名称"
-                  maxLength={40}
-                  value={newFolderName}
-                  onChange={(e) => setNewFolderName(e.target.value)}
-                />
-                <Button type="submit" size="sm" variant="primary" disabled={!newFolderName.trim()}>创建</Button>
-                <Button type="button" size="sm" variant="ghost" onClick={() => setCreatingFolder(false)}>取消</Button>
-              </form>
-            ) : (
-              <button
-                type="button"
-                className="fg-folder-popover-row fg-folder-create-row"
-                data-folder-create-trigger="true"
-                onClick={() => {
-                  setCreatingFolder(true);
-                  setFolderError('');
-                }}
-              >
-                <ShellIcon name="plus" />
-                <span>新建专题</span>
-              </button>
-            )}
-
-            {folderError && <small role="alert" className="fg-error">{folderError}</small>}
-
-            <div className="fg-folder-popover-list">
-              <button
-                type="button"
-                className="fg-folder-popover-row"
-                data-folder-option="all"
-                aria-pressed={!selectedFolderId && !showArchived}
-                onClick={() => {
-                  setSelectedFolderId('');
-                  setShowArchived(false);
-                  setPopoverOpen(false);
-                }}
-              >
-                <ShellIcon name="layers" />
-                <span>全部专题</span>
-                {!selectedFolderId && !showArchived && <ShellIcon name="check" className="ui-icon fg-folder-check" />}
-              </button>
-
-              {filteredFolders.map((folder) => {
-                const count = folderCounts.get(folder.id) ?? 0;
-                const active = selectedFolderId === folder.id && !showArchived;
-                return (
-                  <div key={folder.id} className="fg-folder-row" data-folder-id={folder.id}>
-                    <button
-                      type="button"
-                      className="fg-folder-popover-row fg-folder-toggle"
-                      aria-pressed={active}
-                      onClick={() => {
-                        setSelectedFolderId(active ? '' : folder.id);
-                        setShowArchived(false);
-                        setPopoverOpen(false);
-                      }}
-                    >
-                      <ShellIcon name="folder" />
-                      <span>{folder.name}</span>
-                      <span className="fg-folder-count is-num">{count}</span>
-                    </button>
-                    <div className="fg-folder-actions fg-hover-actions">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="fg-icon-action"
-                        aria-label={`重命名文件夹 ${folder.name}`}
-                        data-tooltip="重命名"
-                        onClick={() => {
-                          setEditingFolder(folder);
-                          setFolderRenameText(folder.name);
-                          setFolderError('');
-                          setPopoverOpen(false);
-                        }}
-                      >
-                        <ShellIcon name="pencil" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="fg-icon-action"
-                        aria-label={`删除文件夹 ${folder.name}`}
-                        data-tooltip="删除"
-                        onClick={() => void handleDeleteFolder(folder)}
-                      >
-                        <ShellIcon name="trash" />
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })}
-
-              {folders.length > 0 && filteredFolders.length === 0 && (
-                <p className="fg-folder-popover-empty">无匹配专题</p>
-              )}
-            </div>
-
-            <div className="fg-folder-popover-footer">
-              <button
-                type="button"
-                className="fg-folder-popover-row fg-archive-toggle"
-                data-archive-toggle="true"
-                aria-pressed={showArchived}
-                onClick={() => {
-                  setShowArchived((v) => !v);
-                  setPopoverOpen(false);
-                }}
-              >
-                <ShellIcon name="archive" />
-                <span>{showArchived ? '返回活跃会话' : '查看已归档'}</span>
-                {showArchived && <ShellIcon name="check" className="ui-icon fg-folder-check" />}
-              </button>
-            </div>
-          </div>
-        )}
       </div>
-
-      {hasActiveFilter && (
-        <div className="fg-active-filter-bar" role="status" data-active-filter-bar="true">
-          <span className="fg-active-filter-label">
-            <ShellIcon name={showArchived ? 'archive' : 'folder'} />
-            <span>{showArchived ? '已归档研究' : activeFolder?.name || '专题筛选'}</span>
-          </span>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="fg-icon-action"
-            aria-label="清除筛选"
-            onClick={() => {
-              setSelectedFolderId('');
-              setShowArchived(false);
-            }}
-          >
-            <ShellIcon name="close" />
-          </Button>
-        </div>
-      )}
 
       {bgCompletedBanner && (
         <div className="fg-bg-complete-banner" role="status" data-bg-complete-banner="true">
@@ -840,8 +596,15 @@ export function FinGPTHistorySidebar({
         onScroll={(e) => syncScrollEdgeFade(e.currentTarget)}
       >
         {searching && <p role="status">正在检索…</p>}
-        {!searching && effectiveItems.length === 0 && (
-          <p>{query.trim() || hasActiveFilter ? '无匹配研究记录' : '暂无研究记录'}</p>
+        {!searching && loading && effectiveItems.length === 0 && (
+          <div className="fg-history-skeleton" role="status" aria-label="正在加载会话" data-history-loading="true">
+            <span className="fg-history-skel-row"><i /><i /></span>
+            <span className="fg-history-skel-row"><i /><i /></span>
+            <span className="fg-history-skel-row"><i /><i /></span>
+          </div>
+        )}
+        {!searching && !loading && effectiveItems.length === 0 && (
+          <p>{query.trim() ? '无匹配研究记录' : '暂无研究记录'}</p>
         )}
 
         {isFlatMode && (
@@ -874,6 +637,7 @@ export function FinGPTHistorySidebar({
           const todaySlice = take(grouped.today);
           const weekSlice = take(grouped.week);
           const olderSlice = take(grouped.older);
+          const recentSlice = [...todaySlice, ...weekSlice, ...olderSlice];
           const remaining = Math.max(0, grouped.mainTotal - historyLimit);
           return (
           <>
@@ -897,22 +661,9 @@ export function FinGPTHistorySidebar({
               </section>
             )}
 
-            {todaySlice.length > 0 && (
-              <section className="fg-history-group" data-group="today">
-                <header><span>今天</span></header>
-                {todaySlice.map(renderStudyRow)}
-              </section>
-            )}
-            {weekSlice.length > 0 && (
-              <section className="fg-history-group" data-group="week">
-                <header><span>近 7 天</span></header>
-                {weekSlice.map(renderStudyRow)}
-              </section>
-            )}
-            {olderSlice.length > 0 && (
-              <section className="fg-history-group" data-group="older">
-                <header><span>更早</span></header>
-                {olderSlice.map(renderStudyRow)}
+            {recentSlice.length > 0 && (
+              <section className="fg-history-group" data-group="recent">
+                {recentSlice.map(renderStudyRow)}
               </section>
             )}
             {remaining > 0 && (
@@ -930,18 +681,49 @@ export function FinGPTHistorySidebar({
               <section className="fg-history-group fg-history-quick-group" data-group="quick-stubs">
                 <button
                   type="button"
-                  className="fg-history-quick-toggle"
+                  className="fg-history-archived-toggle fg-history-quick-toggle"
                   data-quick-sessions-toggle="true"
                   data-quick-count={grouped.quickStubs.length}
                   aria-expanded={quickExpanded}
                   onClick={() => setQuickExpanded((v) => !v)}
                 >
-                  <ShellIcon name={quickExpanded ? 'chevronDown' : 'chevronRight'} />
-                  <span>快速查询 · {grouped.quickStubs.length} 条</span>
+                  <span>快速查询</span>
+                  <span className="fg-history-archived-right">
+                    <span className="is-num">{grouped.quickStubs.length}</span>
+                    <ShellIcon name={quickExpanded ? 'chevronDown' : 'chevronRight'} />
+                  </span>
                 </button>
                 {quickExpanded && (
                   <div className="fg-history-quick-list" data-quick-sessions-list="true">
                     {grouped.quickStubs.map(renderStudyRow)}
+                  </div>
+                )}
+              </section>
+            )}
+            {(hasM2 || archivedItems.length > 0) && (
+              <section className="fg-history-group fg-history-archived-group" data-group="archived">
+                <button
+                  type="button"
+                  className="fg-history-archived-toggle"
+                  data-archived-sessions-toggle="true"
+                  aria-expanded={archivedExpanded}
+                  onClick={() => setArchivedExpanded((v) => !v)}
+                >
+                  <span>已归档</span>
+                  <span className="fg-history-archived-right">
+                    {archivedItems.length > 0 && <span className="is-num">{archivedItems.length}</span>}
+                    <ShellIcon name={archivedExpanded ? 'chevronDown' : 'chevronRight'} />
+                  </span>
+                </button>
+                {archivedExpanded && (
+                  <div className="fg-history-archived-list" data-archived-sessions-list="true">
+                    {archivedLoading ? (
+                      <p className="fg-history-archived-empty" role="status">正在加载…</p>
+                    ) : archivedItems.length > 0 ? (
+                      archivedItems.map(renderStudyRow)
+                    ) : (
+                      <p className="fg-history-archived-empty">暂无已归档研究</p>
+                    )}
                   </div>
                 )}
               </section>
@@ -995,44 +777,27 @@ export function FinGPTHistorySidebar({
                 </label>
 
                 {m2 && (
-                  <>
-                    <label className="fg-manage-field" data-sidebar-manage-folder="true">
-                      <span>所属专题</span>
-                      <Select
-                        aria-label="选择所属专题"
-                        value={managing.folderId || ''}
-                        disabled={manageBusy}
-                        onChange={(e) => void updateOrg(managing, { folderId: e.target.value || '' })}
-                      >
-                        <option value="">未归类</option>
-                        {folders.map((f) => (
-                          <option key={f.id} value={f.id}>{f.name}</option>
-                        ))}
-                      </Select>
-                    </label>
-
-                    <div className="fg-manage-quick-actions">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={manageBusy}
-                        onClick={() => void updateOrg(managing, { pinned: !managing.pinned })}
-                      >
-                        <ShellIcon name="pin" />
-                        {managing.pinned ? '取消置顶' : '置顶研究'}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        data-sidebar-manage-archive="true"
-                        disabled={manageBusy}
-                        onClick={() => void updateOrg(managing, { archived: !managing.archived })}
-                      >
-                        <ShellIcon name="archive" />
-                        {managing.archived ? '恢复归档' : '归档会话'}
-                      </Button>
-                    </div>
-                  </>
+                  <div className="fg-manage-quick-actions">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={manageBusy}
+                      onClick={() => void updateOrg(managing, { pinned: !managing.pinned })}
+                    >
+                      <ShellIcon name="pin" />
+                      {managing.pinned ? '取消置顶' : '置顶研究'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      data-sidebar-manage-archive="true"
+                      disabled={manageBusy}
+                      onClick={() => void updateOrg(managing, { archived: !managing.archived })}
+                    >
+                      <ShellIcon name="archive" />
+                      {managing.archived ? '恢复归档' : '归档会话'}
+                    </Button>
+                  </div>
                 )}
 
                 <div className="fg-row">
@@ -1055,38 +820,6 @@ export function FinGPTHistorySidebar({
                 </div>
               </>
             )}
-          </div>
-        )}
-      </GlassModal>
-
-      {/* Folder Rename Modal */}
-      <GlassModal
-        open={Boolean(editingFolder)}
-        size="sm"
-        title="管理专题"
-        onClose={() => setEditingFolder(null)}
-      >
-        {editingFolder && (
-          <div className="fg-dialog fg-manage-dialog">
-            {folderError && <p role="alert" className="fg-error">{folderError}</p>}
-            <label className="fg-manage-field">
-              <span>专题名称</span>
-              <input
-                className="rwb-input"
-                aria-label="专题名称"
-                maxLength={40}
-                value={folderRenameText}
-                onChange={(e) => setFolderRenameText(e.target.value)}
-              />
-            </label>
-            <div className="fg-row">
-              <Button variant="primary" disabled={!folderRenameText.trim()} onClick={() => void handleRenameFolder()}>
-                重命名
-              </Button>
-              <Button variant="danger" onClick={() => void handleDeleteFolder(editingFolder)}>
-                删除专题
-              </Button>
-            </div>
           </div>
         )}
       </GlassModal>

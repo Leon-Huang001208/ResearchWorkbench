@@ -84,6 +84,8 @@ class InlineTokenPayload(BaseModel):
     note: str | None = Field(default=None, max_length=2000)
     heading: str | None = Field(default=None, max_length=240)
     turn_id: str | None = Field(default=None, max_length=120)
+    prefix: str | None = Field(default=None, max_length=160)
+    suffix: str | None = Field(default=None, max_length=160)
     symbol: str | None = Field(default=None, max_length=64)
     market: str | None = Field(default=None, max_length=32)
     asset_type: str | None = Field(default=None, max_length=32)
@@ -189,6 +191,8 @@ class SteerTurnRequest(BaseModel):
     selected_input_files: list[str] | None = Field(default=None, max_length=50)
     selected_skills: list[str] | None = Field(default=None, max_length=10)
     focus_selection: FocusSelectionPayload | None = None
+    focus_selections: list[FocusSelectionPayload] = Field(default_factory=list, max_length=12)
+    inline_tokens: list[InlineTokenPayload] = Field(default_factory=list, max_length=120)
 
 
 class ResumeTurnRequest(BaseModel):
@@ -779,6 +783,16 @@ def create_router(
                 selected_skills=body.selected_skills,
                 focus_selection=(
                     body.focus_selection.model_dump() if body.focus_selection is not None else None
+                ),
+                focus_selections=(
+                    [item.model_dump() for item in body.focus_selections]
+                    if body.focus_selections
+                    else None
+                ),
+                inline_tokens=(
+                    [item.model_dump() for item in body.inline_tokens]
+                    if body.inline_tokens
+                    else None
                 ),
             )
         except StoreError as exc:

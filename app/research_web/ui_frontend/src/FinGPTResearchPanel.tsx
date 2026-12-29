@@ -7,6 +7,7 @@ import { SafeMarkdown, sanitizeHref, type SafeMarkdownLinkInfo } from './workspa
 import { extractFinGPTWorkspaceFilePath, resolveFinGPTWorkspaceHref } from './fingpt-ticker-links';
 import { FinGPTInteractiveChart, parseInteractiveChartSpec } from './FinGPTInteractiveChart';
 import { FinGPTSpreadsheetViewer } from './FinGPTSpreadsheetViewer';
+import { FinGPTCodeViewer, type FileQuotePayload } from './FinGPTCodeViewer';
 import type {
   AiNoteGroup,
   AiNoteItem,
@@ -1583,6 +1584,8 @@ export interface FinGPTResearchPanelProps {
     refreshSynthesis?: boolean;
   }) => Promise<void> | void;
   rerunningBranchId?: string;
+  onQuoteFromFile?: (payload: FileQuotePayload) => void;
+  canQuoteSend?: boolean;
   onOpenSource?: (n: number) => void;
   onLog?: (event: string) => void;
 }
@@ -2185,12 +2188,35 @@ function PanelStepGroupRow({
   );
 }
 
+function renderMiddleTruncatedText(text: string): React.ReactNode {
+  if (!text || text.length < 15) return text;
+  const dotIdx = text.lastIndexOf('.');
+  const extLen = dotIdx > 0 && text.length - dotIdx <= 6 ? text.length - dotIdx : 0;
+  let tailLen = extLen > 0
+    ? Math.min(Math.max(extLen + 5, 8), 10)
+    : Math.min(8, Math.floor(text.length * 0.4));
+  const candidateTail = text.slice(-tailLen);
+  if (/[\u3400-\u9fff]/.test(candidateTail)) {
+    tailLen = extLen > 0 ? Math.min(extLen + 3, 8) : Math.min(5, tailLen);
+  }
+  if (text.length - tailLen < 6) return text;
+  const head = text.slice(0, text.length - tailLen);
+  const tail = text.slice(text.length - tailLen);
+  return (
+    <>
+      <span className="fg-mid-trunc-head">{head}</span>
+      <span className="fg-mid-trunc-tail">{tail}</span>
+    </>
+  );
+}
+
 function WorkspaceFileRowItem({
   file,
   isInput,
   busyPath,
   activeInTabs,
   treeDepth = 0,
+  showAttribution = false,
   onToggleInclude,
   onDeleteInput,
   onOpenTab,
@@ -2203,6 +2229,7 @@ function WorkspaceFileRowItem({
   m2?: FinGPTM2Api;
   activeInTabs?: boolean;
   treeDepth?: number;
+  showAttribution?: boolean;
   onToggleInclude?: (file: WorkspaceFileItem, next: boolean) => void;
   onDeleteInput?: (file: WorkspaceFileItem) => void;
   onOpenTab?: (file: WorkspaceFileItem) => void;
@@ -2241,8 +2268,11 @@ function WorkspaceFileRowItem({
         >
           <FileTypeIcon name={file.name} mimeType={file.mimeType} sourceType={file.sourceType} size={14} />
           <span className="fg-file-row-copy">
-            <span className="fg-workspace-file-name" data-tooltip={fullTooltip || file.path}>
-              {file.title || file.name}
+            <span
+              className={`fg-workspace-file-name${compactTreeLeaf ? ' fg-mid-trunc' : ''}`}
+              data-tooltip={fullTooltip || file.path}
+            >
+              {compactTreeLeaf ? renderMiddleTruncatedText(file.title || file.name) : (file.title || file.name)}
             </span>
             {!compactTreeLeaf && (
               <small className="fg-file-row-meta">
@@ -2252,13 +2282,15 @@ function WorkspaceFileRowItem({
                   <>
                     {isInput && file.sourceType && <span>{SOURCE_TYPE_LABELS[file.sourceType] || CATEGORY_LABELS[file.category] || file.category}</span>}
                     {formatFileSize(file.sizeBytes) && <span className="is-num">{formatFileSize(file.sizeBytes)}</span>}
-                    <AgentAttributionBadge agentLabel={file.agentLabel} harnessId={file.harnessId} collabBranchId={file.collabBranchId} />
+                    {showAttribution && (
+                      <AgentAttributionBadge agentLabel={file.agentLabel} harnessId={file.harnessId} collabBranchId={file.collabBranchId} />
+                    )}
                   </>
                 )}
               </small>
             )}
           </span>
-          {compactTreeLeaf && file.collabBranchId && (
+          {compactTreeLeaf && showAttribution && file.collabBranchId && (
             <AgentAttributionBadge agentLabel={file.agentLabel} harnessId={file.harnessId} collabBranchId={file.collabBranchId} />
           )}
         </button>
@@ -2524,7 +2556,7 @@ export function FinGPTFilePreviewModal({
                       />
                     </div>
                   ) : (
-                    <pre className="fg-preview-code">{previewData.text || ''}</pre>
+                    <FinGPTCodeViewer code={previewData.text || ''} filename={previewData.name} />
                   )}
                 </div>
               )}
@@ -2589,9 +2621,29 @@ export function FinGPTResearchPanel({
   onExcerptToNotes,
   onRerunBranch,
   rerunningBranchId,
+  onQuoteFromFile,
+  canQuoteSend = true,
   onLog,
 }: FinGPTResearchPanelProps) {
   const [sourceFilter, setSourceFilter] = useState<'all' | 'datahub' | 'web' | 'document'>('all');
+  const showAgentAttribution = useMemo(() => {
+    const harnesses = new Set<string>();
+    const add = (id?: string) => {
+      const clean = String(id || '').trim().toLowerCase();
+      if (clean) harnesses.add(clean);
+    };
+    add(turnMeta?.harnessId);
+    for (const br of turnMeta?.collaborationMeta?.branches || []) add(br.harnessId);
+    for (const t of turns || []) {
+      add(t.turnMeta?.harnessId);
+      for (const br of t.turnMeta?.collaborationMeta?.branches || []) add(br.harnessId);
+      for (const st of t.steps || []) add(st.harnessId);
+    }
+    for (const s of sources) add(s.harnessId);
+    for (const st of steps) add(st.harnessId);
+    for (const f of [...inputFiles, ...artifactFiles, ...workspaceFiles]) add(f.harnessId);
+    return harnesses.size >= 2;
+  }, [turnMeta, turns, sources, steps, inputFiles, artifactFiles, workspaceFiles]);
   const [selectedSourceDetail, setSelectedSourceDetail] = useState<{ item: ResearchSource; n: number } | null>(null);
   const [selectedSourceRows, setSelectedSourceRows] = useState<Record<string, unknown>[] | null>(null);
   const [selectedSourceLoading, setSelectedSourceLoading] = useState(false);
@@ -2632,11 +2684,198 @@ export function FinGPTResearchPanel({
   const [tabPreviews, setTabPreviews] = useState<Record<string, { data: FilePreviewResponse | null; loading: boolean; error: string }>>({});
   const tabReqIdsRef = useRef<Record<string, number>>({});
 
-  // T3 Code Collapsible File Tree state
+  // T3 Code Collapsible & Resizable File Tree state
   const [fileTreeQuery, setFileTreeQuery] = useState('');
   const [collapsedDirs, setCollapsedDirs] = useState<Record<string, boolean>>({});
   const [refreshedWorkspaceFiles, setRefreshedWorkspaceFiles] = useState<WorkspaceFileItem[] | null>(null);
   const [refreshingFiles, setRefreshingFiles] = useState(false);
+  const [sideTreeOpen, setSideTreeOpen] = useState(true);
+  const DRILL_TREE_WIDTH_KEY = 'rwb.fingpt.drill_tree_width';
+  const DRILL_TREE_MIN_WIDTH = 140;
+  const DRILL_TREE_DEFAULT_WIDTH = 232;
+  const DRILL_TREE_MAX_WIDTH = 440;
+  const DRILL_MIN_READER_WIDTH = 280;
+  const [drillTreePreferredWidth, setDrillTreePreferredWidth] = useState<number>(() => {
+    try {
+      const raw = globalThis.localStorage?.getItem(DRILL_TREE_WIDTH_KEY);
+      const parsed = raw ? Number(raw) : NaN;
+      if (Number.isFinite(parsed) && parsed >= DRILL_TREE_MIN_WIDTH && parsed <= DRILL_TREE_MAX_WIDTH) {
+        return Math.round(parsed);
+      }
+    } catch {
+      /* ignore storage errors */
+    }
+    return DRILL_TREE_DEFAULT_WIDTH;
+  });
+  const [drillSplitWidth, setDrillSplitWidth] = useState(0);
+  const [drillTreeDragging, setDrillTreeDragging] = useState(false);
+  const drillSplitRef = useRef<HTMLDivElement | null>(null);
+  const drillTreeDragRef = useRef<{ id: number; startX: number; startWidth: number } | null>(null);
+  const drillReaderRef = useRef<HTMLDivElement | null>(null);
+  const drillQuoteInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const [drillSelectionBar, setDrillSelectionBar] = useState<{
+    text: string;
+    prefix?: string;
+    suffix?: string;
+    heading: string;
+    path: string;
+    top: number;
+    left: number;
+  } | null>(null);
+  const [drillQuoteEditor, setDrillQuoteEditor] = useState<{
+    text: string;
+    prefix?: string;
+    suffix?: string;
+    heading: string;
+    path: string;
+    top: number;
+    left: number;
+    note: string;
+  } | null>(null);
+
+  useEffect(() => {
+    setDrillSelectionBar(null);
+    setDrillQuoteEditor(null);
+  }, [activeFileTabPath, sessionKey]);
+
+  useEffect(() => {
+    if (drillQuoteEditor) {
+      requestAnimationFrame(() => drillQuoteInputRef.current?.focus());
+    }
+  }, [drillQuoteEditor?.text, drillQuoteEditor?.path]);
+
+  useEffect(() => {
+    if (!drillSelectionBar && !drillQuoteEditor) return;
+    const onDocDown = (ev: MouseEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (drillSelectionBar && target && !target.closest?.('[data-drill-selection-toolbar="true"]')) {
+        setDrillSelectionBar(null);
+      }
+      if (drillQuoteEditor && target && !target.closest?.('[data-drill-quote-popover="true"]')) {
+        setDrillQuoteEditor(null);
+      }
+    };
+    const onDocKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setDrillSelectionBar(null);
+        setDrillQuoteEditor(null);
+      }
+    };
+    document.addEventListener('mousedown', onDocDown);
+    document.addEventListener('keydown', onDocKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      document.removeEventListener('keydown', onDocKey);
+    };
+  }, [drillSelectionBar, drillQuoteEditor]);
+
+  const captureDrillMarkdownSelection = (file: WorkspaceFileItem) => {
+    if (!onQuoteFromFile) return;
+    const sel = typeof globalThis.getSelection === 'function' ? globalThis.getSelection() : null;
+    const text = sel && !sel.isCollapsed ? sel.toString().trim() : '';
+    if (text.length < 1) {
+      setDrillSelectionBar(null);
+      return;
+    }
+    const readerEl = drillReaderRef.current;
+    if (!readerEl || !sel || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    const mdRoot =
+      (range.commonAncestorContainer.nodeType === 1
+        ? (range.commonAncestorContainer as HTMLElement)
+        : range.commonAncestorContainer.parentElement
+      )?.closest?.('.fg-drill-md, .fg-drill-todo-tree');
+    if (!mdRoot) {
+      setDrillSelectionBar(null);
+      return;
+    }
+    let prefix: string | undefined;
+    let suffix: string | undefined;
+    try {
+      const commonEl =
+        range.commonAncestorContainer.nodeType === 1
+          ? (range.commonAncestorContainer as HTMLElement)
+          : range.commonAncestorContainer.parentElement;
+      const blockEl = commonEl?.closest?.('p, li, td, th, blockquote, pre, h1, h2, h3, h4, h5, h6') || mdRoot;
+      const scopeEl = mdRoot.contains(blockEl) ? blockEl : mdRoot;
+      const beforeRange = document.createRange();
+      beforeRange.setStart(scopeEl, 0);
+      beforeRange.setEnd(range.startContainer, range.startOffset);
+      const rawBefore = beforeRange.toString().replace(/\s+/g, ' ').replace(/^\s+/, '');
+      if (rawBefore.trim()) prefix = `...${rawBefore.slice(-42)}`.slice(0, 160);
+      const afterRange = document.createRange();
+      afterRange.setStart(range.endContainer, range.endOffset);
+      afterRange.setEnd(scopeEl, scopeEl.childNodes.length);
+      const rawAfter = afterRange.toString().replace(/\s+/g, ' ').replace(/\s+$/, '');
+      if (rawAfter.trim()) suffix = `${rawAfter.slice(0, 42)}...`.slice(0, 160);
+    } catch {
+      /* fallback */
+    }
+    let top = 72;
+    let left = 24;
+    try {
+      const readerRect = readerEl.getBoundingClientRect();
+      const rect = range.getBoundingClientRect();
+      if (rect && (rect.width > 0 || rect.height > 0)) {
+        top = Math.max(48, Math.round(rect.top - readerRect.top - 40));
+        left = Math.max(12, Math.min(Math.round(rect.left - readerRect.left + rect.width / 2 - 44), Math.max(12, Math.round(readerRect.width - 120))));
+      }
+    } catch {
+      /* fallback */
+    }
+    setDrillSelectionBar({
+      text: text.slice(0, 8000),
+      ...(prefix ? { prefix } : {}),
+      ...(suffix ? { suffix } : {}),
+      heading: file.name,
+      path: file.path,
+      top,
+      left,
+    });
+  };
+
+  const drillTreeMaxWidth = useMemo(() => {
+    if (drillSplitWidth <= 0) return DRILL_TREE_MAX_WIDTH;
+    return Math.max(
+      DRILL_TREE_MIN_WIDTH,
+      Math.min(
+        DRILL_TREE_MAX_WIDTH,
+        Math.floor(drillSplitWidth * 0.45),
+        Math.floor(drillSplitWidth - DRILL_MIN_READER_WIDTH),
+      ),
+    );
+  }, [drillSplitWidth]);
+
+  const effectiveDrillTreeWidth = Math.max(
+    DRILL_TREE_MIN_WIDTH,
+    Math.min(drillTreePreferredWidth, drillTreeMaxWidth),
+  );
+
+  const updateDrillTreeWidth = (next: number, persist = false) => {
+    const clamped = Math.max(DRILL_TREE_MIN_WIDTH, Math.min(Math.round(next), drillTreeMaxWidth));
+    setDrillTreePreferredWidth(clamped);
+    if (persist) {
+      try {
+        globalThis.localStorage?.setItem(DRILL_TREE_WIDTH_KEY, String(clamped));
+      } catch {
+        /* ignore storage errors */
+      }
+    }
+    return clamped;
+  };
+
+  useLayoutEffect(() => {
+    const el = drillSplitRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const sync = () => {
+      const w = el.clientWidth;
+      if (w > 0) setDrillSplitWidth(w);
+    };
+    sync();
+    const obs = new ResizeObserver(sync);
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [activeFileTabPath, sideTreeOpen]);
 
   const drillFile = useMemo(
     () => (activeFileTabPath ? openFileTabs.find((f) => f.path === activeFileTabPath) || null : null),
@@ -2820,18 +3059,101 @@ export function FinGPTResearchPanel({
     return () => window.removeEventListener('keydown', onKey);
   }, [selectedSourceDetail, selectedActivityDetail, selectedSubagentRef]);
 
+  const [flashingSource, setFlashingSource] = useState(0);
+
   useEffect(() => {
     if (focusedSource > 0) {
       setSourceFilter('all');
       setSelectedSourceDetail(null);
       setActiveFileTabPath(null);
-      if (focusedSource > sourceLimit) setSourceLimit(focusedSource + 10);
+      setFlashingSource(0);
+      if (focusedSource > sourceLimit) {
+        setSourceLimit(focusedSource + 10);
+        return;
+      }
+      let cancelled = false;
+      let startTimer: number | null = null;
+      let endTimer: number | null = null;
+      let settleRaf: number | null = null;
+
+      const triggerFlash = (delayMs: number) => {
+        startTimer = window.setTimeout(() => {
+          if (cancelled) return;
+          setFlashingSource(focusedSource);
+          endTimer = window.setTimeout(() => {
+            if (cancelled) return;
+            setFlashingSource((prev) => (prev === focusedSource ? 0 : prev));
+          }, 1450);
+        }, delayMs);
+      };
+
+      const findScrollHost = (el: HTMLElement): HTMLElement | null => {
+        let cur = el.parentElement;
+        while (cur && cur !== document.body) {
+          const style = typeof window.getComputedStyle === 'function' ? window.getComputedStyle(cur) : null;
+          const oy = style?.overflowY || '';
+          if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && cur.scrollHeight > cur.clientHeight + 2) {
+            return cur;
+          }
+          cur = cur.parentElement;
+        }
+        return null;
+      };
+
       const frame = requestAnimationFrame(() => {
+        if (cancelled) return;
         const node = document.getElementById(`fg-source-${focusedSource}`);
-        node?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (!node) return;
+        const host = findScrollHost(node);
+        if (host) {
+          const hostRect = host.getBoundingClientRect();
+          const nodeRect = node.getBoundingClientRect();
+          const maxTop = Math.max(0, host.scrollHeight - host.clientHeight);
+          const rawTargetTop = host.scrollTop + (nodeRect.top - hostRect.top) - Math.max(0, (host.clientHeight - node.offsetHeight) / 2);
+          const targetTop = Math.max(0, Math.min(maxTop, rawTargetTop));
+          const distance = Math.abs(targetTop - host.scrollTop);
+          if (distance > host.clientHeight * 1.5) {
+            // Far jump: land immediately on the row, then illuminate once
+            host.scrollTop = targetTop;
+            triggerFlash(120);
+          } else if (distance > 4 && typeof host.scrollTo === 'function') {
+            host.scrollTo({ top: targetTop, behavior: 'smooth' });
+            let lastTop = host.scrollTop;
+            let stableFrames = 0;
+            const startedAt = Date.now();
+            const waitSettle = () => {
+              if (cancelled) return;
+              const curTop = host.scrollTop;
+              if (Math.abs(curTop - lastTop) < 1 || Math.abs(curTop - targetTop) < 2) {
+                stableFrames += 1;
+              } else {
+                stableFrames = 0;
+              }
+              lastTop = curTop;
+              if (stableFrames >= 2 || Date.now() - startedAt > 520) {
+                triggerFlash(80);
+              } else {
+                settleRaf = requestAnimationFrame(waitSettle);
+              }
+            };
+            settleRaf = requestAnimationFrame(waitSettle);
+          } else {
+            triggerFlash(80);
+          }
+        } else {
+          node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          triggerFlash(220);
+        }
       });
-      return () => cancelAnimationFrame(frame);
+      return () => {
+        cancelled = true;
+        cancelAnimationFrame(frame);
+        if (settleRaf !== null) cancelAnimationFrame(settleRaf);
+        if (startTimer !== null) window.clearTimeout(startTimer);
+        if (endTimer !== null) window.clearTimeout(endTimer);
+      };
     }
+    setFlashingSource(0);
   }, [focusedSource, sourceLimit]);
 
   const distinctQueryGroupCount = useMemo(() => {
@@ -3089,7 +3411,9 @@ export function FinGPTResearchPanel({
               }
             >
               <ShellIcon name={isCollapsed ? 'chevronRight' : 'chevronDown'} className="ui-icon fg-tree-chevron" />
-              <span className="fg-tree-dir-name">{node.name}</span>
+              <span className="fg-tree-dir-name fg-mid-trunc" data-tooltip={node.path}>
+                {renderMiddleTruncatedText(node.name)}
+              </span>
             </button>
             {!isCollapsed && node.children.length > 0 && (
               <ul className="fg-tree-children" role="group">
@@ -3109,6 +3433,7 @@ export function FinGPTResearchPanel({
           m2={m2}
           activeInTabs={activeFileTabPath === node.file.path}
           treeDepth={depth}
+          showAttribution={showAgentAttribution}
           onOpenTab={(file) => void openDrillInReader(file)}
           onFullscreenPreview={(file) => void openFullscreenPreview(file)}
         />
@@ -3393,7 +3718,7 @@ export function FinGPTResearchPanel({
   useEffect(() => () => releasePanelAutoFollow(), []);
 
   return (
-    <div className="fg-desk-content fg-m2-panel" key={sessionKey} data-m2-panel="true">
+    <div className="fg-desk-content fg-m2-panel" key={sessionKey} data-m2-panel="true" data-rwb-react-fingpt-terminal="true">
       {!sharedDesk && (
         <div className="fg-row fg-desk-title">
           <strong>研究空间</strong>
@@ -3426,6 +3751,7 @@ export function FinGPTResearchPanel({
             </button>
           );
         })}
+        <span className="fg-m2-tabs-tools-slot" aria-hidden="true" />
         {sharedDesk && (
           <button
             type="button"
@@ -3487,7 +3813,125 @@ export function FinGPTResearchPanel({
       )}
 
       {drillFile ? (
-        <div className="fg-drill-reader" data-drill-reader="true" data-drill-path={drillFile.path}>
+        <div ref={drillReaderRef} className="fg-drill-reader" data-drill-reader="true" data-drill-path={drillFile.path}>
+          {onQuoteFromFile && drillSelectionBar && !drillQuoteEditor && (
+            <div
+              className="fg-selection-bar fg-drill-selection-bar"
+              role="toolbar"
+              aria-label="引用文件内容"
+              data-drill-selection-toolbar="true"
+              style={{ top: `${drillSelectionBar.top}px`, left: `${drillSelectionBar.left}px` }}
+              onMouseDown={(e) => e.preventDefault()}
+            >
+              <button
+                type="button"
+                className="fg-selection-btn"
+                data-drill-selection-quote="true"
+                onClick={() => {
+                  const readerW = drillReaderRef.current?.getBoundingClientRect?.()?.width || 480;
+                  const popW = 340;
+                  const clampedLeft = Math.max(12, Math.min(drillSelectionBar.left, Math.max(12, Math.round(readerW - popW - 12))));
+                  setDrillQuoteEditor({
+                    ...drillSelectionBar,
+                    left: clampedLeft,
+                    note: '',
+                  });
+                  setDrillSelectionBar(null);
+                }}
+              >
+                <ShellIcon name="quote" />
+                <span>引用</span>
+              </button>
+            </div>
+          )}
+          {onQuoteFromFile && drillQuoteEditor && (
+            <div
+              className="fg-quote-popover fg-drill-quote-popover"
+              role="dialog"
+              aria-label="引用文件内容并提问"
+              data-drill-quote-popover="true"
+              style={{ top: `${drillQuoteEditor.top}px`, left: `${drillQuoteEditor.left}px` }}
+            >
+              <div className="fg-quote-popover-excerpt">
+                <ShellIcon name="quote" />
+                <span>{drillQuoteEditor.heading} · {drillQuoteEditor.text}</span>
+              </div>
+              <textarea
+                ref={drillQuoteInputRef}
+                className="fg-quote-popover-input"
+                data-drill-quote-input="true"
+                rows={2}
+                placeholder="添加评论..."
+                value={drillQuoteEditor.note}
+                onChange={(e) => setDrillQuoteEditor((prev) => (prev ? { ...prev, note: e.target.value } : null))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setDrillQuoteEditor(null);
+                  } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    onQuoteFromFile({
+                      text: drillQuoteEditor.text,
+                      ...(drillQuoteEditor.note.trim() ? { note: drillQuoteEditor.note.trim() } : {}),
+                      heading: drillQuoteEditor.heading,
+                      path: drillQuoteEditor.path,
+                      ...(drillQuoteEditor.prefix ? { prefix: drillQuoteEditor.prefix } : {}),
+                      ...(drillQuoteEditor.suffix ? { suffix: drillQuoteEditor.suffix } : {}),
+                      sendImmediately: Boolean(canQuoteSend),
+                    });
+                    setDrillQuoteEditor(null);
+                  }
+                }}
+              />
+              <div className="fg-quote-popover-foot">
+                <button type="button" className="fg-quote-cancel-btn" onClick={() => setDrillQuoteEditor(null)}>
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="fg-code-quote-insert-btn"
+                  data-drill-quote-insert="true"
+                  onClick={() => {
+                    onQuoteFromFile({
+                      text: drillQuoteEditor.text,
+                      ...(drillQuoteEditor.note.trim() ? { note: drillQuoteEditor.note.trim() } : {}),
+                      heading: drillQuoteEditor.heading,
+                      path: drillQuoteEditor.path,
+                      ...(drillQuoteEditor.prefix ? { prefix: drillQuoteEditor.prefix } : {}),
+                      ...(drillQuoteEditor.suffix ? { suffix: drillQuoteEditor.suffix } : {}),
+                      sendImmediately: false,
+                    });
+                    setDrillQuoteEditor(null);
+                  }}
+                >
+                  <ShellIcon name="quote" />
+                  <span>引用</span>
+                </button>
+                <button
+                  type="button"
+                  className="fg-code-quote-send-btn"
+                  data-drill-quote-send="true"
+                  aria-label="立即发送"
+                  data-tooltip="立即发送 (⌘⏎)"
+                  disabled={!canQuoteSend}
+                  onClick={() => {
+                    onQuoteFromFile({
+                      text: drillQuoteEditor.text,
+                      ...(drillQuoteEditor.note.trim() ? { note: drillQuoteEditor.note.trim() } : {}),
+                      heading: drillQuoteEditor.heading,
+                      path: drillQuoteEditor.path,
+                      ...(drillQuoteEditor.prefix ? { prefix: drillQuoteEditor.prefix } : {}),
+                      ...(drillQuoteEditor.suffix ? { suffix: drillQuoteEditor.suffix } : {}),
+                      sendImmediately: true,
+                    });
+                    setDrillQuoteEditor(null);
+                  }}
+                >
+                  <ShellIcon name="arrowUp" />
+                </button>
+              </div>
+            </div>
+          )}
           <div
             className="fg-file-tabs-bar fg-drill-bar"
             data-file-tabs-bar="true"
@@ -3632,8 +4076,26 @@ export function FinGPTResearchPanel({
               >
                 <ShellIcon name="maximize" />
               </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="fg-icon-action fg-drill-tree-toggle"
+                data-drill-tree-toggle="true"
+                aria-pressed={sideTreeOpen}
+                aria-label={sideTreeOpen ? '隐藏文件树' : '显示文件树'}
+                data-tooltip={sideTreeOpen ? '隐藏文件树' : '显示文件树'}
+                onClick={() => setSideTreeOpen((v) => !v)}
+              >
+                <ShellIcon name="panel" />
+              </Button>
             </div>
           </div>
+          <div
+            ref={drillSplitRef}
+            className="fg-drill-split"
+            data-side-tree-open={sideTreeOpen ? 'true' : 'false'}
+            data-resizing={drillTreeDragging ? 'true' : undefined}
+          >
           <div
             className="fg-desk-scroll fg-drill-body"
             ref={panelScrollRef}
@@ -3736,7 +4198,11 @@ export function FinGPTResearchPanel({
                       </ul>
                     </div>
                   ) : /\.md$/i.test(drillData.name) ? (
-                    <div className="fg-body fg-drill-md">
+                    <div
+                      className="fg-body fg-drill-md"
+                      onMouseUp={() => captureDrillMarkdownSelection(drillFile)}
+                      onKeyUp={() => captureDrillMarkdownSelection(drillFile)}
+                    >
                       <SafeMarkdown
                         content={drillData.text || ''}
                         resolveHref={(raw) => resolveFinGPTWorkspaceHref(raw, sessionId)}
@@ -3771,7 +4237,13 @@ export function FinGPTResearchPanel({
                       />
                     </div>
                   ) : (
-                    <pre className="fg-preview-code">{drillData.text || ''}</pre>
+                    <FinGPTCodeViewer
+                      code={drillData.text || ''}
+                      filename={drillData.name}
+                      filePath={drillFile.path}
+                      canSend={canQuoteSend}
+                      onQuoteLines={onQuoteFromFile}
+                    />
                   )
                 )}
                 {drillData.kind === 'pdf' && (
@@ -3785,6 +4257,161 @@ export function FinGPTResearchPanel({
                 )}
               </>
             )}
+          </div>
+          {sideTreeOpen && (
+            <>
+              <div
+                className="fg-drill-tree-splitter"
+                data-drill-tree-splitter="true"
+                data-dragging={drillTreeDragging ? 'true' : undefined}
+                role="separator"
+                tabIndex={0}
+                aria-orientation="vertical"
+                aria-label="调整文件树宽度"
+                aria-valuemin={DRILL_TREE_MIN_WIDTH}
+                aria-valuemax={drillTreeMaxWidth}
+                aria-valuenow={effectiveDrillTreeWidth}
+                onDoubleClick={() => {
+                  updateDrillTreeWidth(DRILL_TREE_DEFAULT_WIDTH, true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    updateDrillTreeWidth(effectiveDrillTreeWidth + 16, true);
+                  } else if (e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    updateDrillTreeWidth(effectiveDrillTreeWidth - 16, true);
+                  } else if (e.key === 'Home') {
+                    e.preventDefault();
+                    updateDrillTreeWidth(DRILL_TREE_MIN_WIDTH, true);
+                  } else if (e.key === 'End') {
+                    e.preventDefault();
+                    updateDrillTreeWidth(drillTreeMaxWidth, true);
+                  }
+                }}
+                onPointerDown={(e) => {
+                  if (!e.isPrimary || e.button !== 0) return;
+                  e.preventDefault();
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                  const liveSplitW = drillSplitRef.current?.clientWidth || drillSplitWidth;
+                  if (liveSplitW > 0 && liveSplitW !== drillSplitWidth) setDrillSplitWidth(liveSplitW);
+                  drillTreeDragRef.current = {
+                    id: e.pointerId,
+                    startX: e.clientX,
+                    startWidth: effectiveDrillTreeWidth,
+                  };
+                  setDrillTreeDragging(true);
+                }}
+                onPointerMove={(e) => {
+                  const drag = drillTreeDragRef.current;
+                  if (!drag || drag.id !== e.pointerId) return;
+                  const delta = drag.startX - e.clientX;
+                  updateDrillTreeWidth(drag.startWidth + delta, false);
+                }}
+                onPointerUp={(e) => {
+                  const drag = drillTreeDragRef.current;
+                  if (!drag || drag.id !== e.pointerId) return;
+                  const delta = drag.startX - e.clientX;
+                  updateDrillTreeWidth(drag.startWidth + delta, true);
+                  drillTreeDragRef.current = null;
+                  setDrillTreeDragging(false);
+                }}
+                onLostPointerCapture={() => {
+                  if (!drillTreeDragRef.current) return;
+                  drillTreeDragRef.current = null;
+                  setDrillTreeDragging(false);
+                }}
+              />
+              <aside
+                className="fg-drill-tree-aside"
+                data-drill-tree-aside="true"
+                aria-label="工作区文件树"
+                style={{ width: `${effectiveDrillTreeWidth}px` }}
+              >
+              <div className="fg-file-tree-toolbar" data-file-tree-toolbar="true">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="fg-icon-action"
+                  data-file-tree-refresh="true"
+                  pending={refreshingFiles}
+                  disabled={!m2?.listFiles || !sessionId}
+                  aria-label="刷新文件列表"
+                  data-tooltip="刷新文件列表"
+                  onClick={() => void handleRefreshFileTree()}
+                >
+                  <ShellIcon name="refresh" />
+                </Button>
+                <div className="fg-file-tree-search-wrap">
+                  <input
+                    type="search"
+                    className="fg-file-tree-search"
+                    data-file-tree-search="true"
+                    placeholder="搜索文件…"
+                    aria-label="搜索文件"
+                    value={fileTreeQuery}
+                    onChange={(e) => setFileTreeQuery(e.target.value)}
+                  />
+                  {fileTreeQuery && (
+                    <button
+                      type="button"
+                      className="fg-file-tree-clear"
+                      aria-label="清空搜索"
+                      onClick={() => setFileTreeQuery('')}
+                    >
+                      <ShellIcon name="close" />
+                    </button>
+                  )}
+                </div>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="fg-icon-action"
+                  data-file-tree-toggle-all="true"
+                  data-all-collapsed={allDirsCollapsed ? 'true' : 'false'}
+                  disabled={artifactTree.dirPaths.length === 0}
+                  aria-label={allDirsCollapsed ? '全部展开' : '全部折叠'}
+                  data-tooltip={allDirsCollapsed ? '全部展开' : '全部折叠'}
+                  onClick={toggleAllTreeDirs}
+                >
+                  <ShellIcon name="chevronsUpDown" />
+                </Button>
+              </div>
+              <div className="fg-drill-tree-scroll">
+                {effectiveInputs.length > 0 && (
+                  <div className="fg-panel-block fg-files-inputs-block" data-files-group="inputs">
+                    <div className="fg-panel-block-head">
+                      <h4>输入资料</h4>
+                      <span className="count is-num">{filteredInputs.length}</span>
+                    </div>
+                    {filteredInputs.length > 0 && (
+                      <ul className="fg-file-list">
+                        {filteredInputs.map((f) => (
+                          <WorkspaceFileRowItem
+                            key={f.path}
+                            file={f}
+                            isInput
+                            busyPath={busyPath}
+                            sessionId={sessionId}
+                            m2={m2}
+                            activeInTabs={activeFileTabPath === f.path}
+                            onToggleInclude={m2 ? handleToggleInput : undefined}
+                            onDeleteInput={m2 ? handleDeleteInput : undefined}
+                            onOpenTab={(file) => void openDrillInReader(file)}
+                            onFullscreenPreview={(file) => void openFullscreenPreview(file)}
+                          />
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+                <ul className="fg-file-tree" data-file-tree="true" role="tree" aria-label="工作区目录树">
+                  {renderTreeNodes(artifactTree.nodes, 0)}
+                </ul>
+              </div>
+            </aside>
+            </>
+          )}
           </div>
         </div>
       ) : (
@@ -4107,32 +4734,53 @@ export function FinGPTResearchPanel({
               sourceKindCounts.web,
               sourceKindCounts.document,
             ].filter((c) => c > 0).length;
-            const showKindFilters = activeSourceKinds >= 2;
-            const summaryHeadline =
-              activeSourceKinds === 1 && sourceKindCounts.datahub > 0
-                ? `${sourceKindCounts.datahub} 项数据快照`
-                : `共 ${sourceKindCounts.all} 项来源`;
+            const showKindFilters = sources.length > 0 && activeSourceKinds >= 2;
+            const showSourcesBar = showKindFilters || gaps.length > 0 || Boolean(legacyQuality);
             return (
               <>
-                {(sources.length > 0 || gaps.length > 0 || legacyQuality) && (
+                {showSourcesBar && (
                   <div className="fg-quality-strip fg-sources-subhead" data-has-gaps={gaps.length > 0}>
                     <div className="fg-sources-subhead-row">
-                      <span className="fg-sources-subhead-title">{summaryHeadline}</span>
-                      {legacyQuality && (
-                        <Badge size="sm" tone={legacyQuality === 'passed' ? 'success' : 'warning'}>
-                          {STATUS_LABELS[legacyQuality] || legacyQuality}
-                        </Badge>
+                      {showKindFilters && (
+                        <div className="fg-filter-pills" role="group" aria-label="按来源类型筛选">
+                          {SOURCE_FILTERS.filter((flt) => flt.id === 'all' || sourceKindCounts[flt.id] > 0).map((flt) => {
+                            const count = sourceKindCounts[flt.id];
+                            const active = effectiveSourceFilter === flt.id;
+                            return (
+                              <button
+                                key={flt.id}
+                                type="button"
+                                className="fg-filter-pill"
+                                data-source-filter={flt.id}
+                                aria-pressed={active}
+                                onClick={() => setSourceFilter(flt.id)}
+                              >
+                                {flt.label}
+                                {count > 0 && <span className="is-num">{count}</span>}
+                              </button>
+                            );
+                          })}
+                        </div>
                       )}
-                      {gaps.length > 0 && (
-                        <button
-                          type="button"
-                          className="fg-sources-gap-trigger"
-                          aria-expanded={gapsOpen}
-                          onClick={() => setGapsOpen((v) => !v)}
-                        >
-                          <ShellIcon name="warning" />
-                          <span className="is-num">{gaps.length} 项异常</span>
-                        </button>
+                      {(legacyQuality || gaps.length > 0) && (
+                        <div className="fg-sources-subhead-right">
+                          {legacyQuality && (
+                            <Badge size="sm" tone={legacyQuality === 'passed' ? 'success' : 'warning'}>
+                              {STATUS_LABELS[legacyQuality] || legacyQuality}
+                            </Badge>
+                          )}
+                          {gaps.length > 0 && (
+                            <button
+                              type="button"
+                              className="fg-sources-gap-trigger"
+                              aria-expanded={gapsOpen}
+                              onClick={() => setGapsOpen((v) => !v)}
+                            >
+                              <ShellIcon name="warning" />
+                              <span className="is-num">{gaps.length} 项异常</span>
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                     {gaps.length > 0 && (
@@ -4142,30 +4790,6 @@ export function FinGPTResearchPanel({
                         ))}
                       </ul>
                     )}
-                  </div>
-                )}
-
-                {sources.length > 0 && showKindFilters && (
-                  <div className="fg-sources-toolbar">
-                    <div className="fg-filter-pills" role="group" aria-label="按来源类型筛选">
-                      {SOURCE_FILTERS.filter((flt) => flt.id === 'all' || sourceKindCounts[flt.id] > 0).map((flt) => {
-                        const count = sourceKindCounts[flt.id];
-                        const active = effectiveSourceFilter === flt.id;
-                        return (
-                          <button
-                            key={flt.id}
-                            type="button"
-                            className="fg-filter-pill"
-                            data-source-filter={flt.id}
-                            aria-pressed={active}
-                            onClick={() => setSourceFilter(flt.id)}
-                          >
-                            {flt.label}
-                            {count > 0 && <span className="is-num">{count}</span>}
-                          </button>
-                        );
-                      })}
-                    </div>
                   </div>
                 )}
 
@@ -4181,9 +4805,14 @@ export function FinGPTResearchPanel({
                       <ol className="fg-sources">
                         {visibleSources.map((item) => {
                           const n = sourceNumber(item, sources.indexOf(item));
-                          const displayTitle = item.sourceKind === 'datahub'
+                          const rawDisplayTitle = item.sourceKind === 'datahub'
                             ? humanizeSourceTitle(item.title || item.id)
                             : (item.title || item.id);
+                          const displayTitle = String(rawDisplayTitle || '')
+                            .replace(/\[([^\]]+)\]\s*\([^)]+\)/g, '$1')
+                            .replace(/[*_`~]+/g, '')
+                            .replace(/\s+/g, ' ')
+                            .trim();
                           const providerLabel = humanizeSourceProvider(item);
                           const dateLabel = formatSourceDateShort(item.sourceDate || item.asof || '');
                           const machineExcerpt = item.sourceKind === 'datahub'
@@ -4195,6 +4824,7 @@ export function FinGPTResearchPanel({
                               : providerLabel || (item.sourceKind === 'web' ? '外部网页' : '文档');
                           const visitCount = Number(item.visitCount ?? 1) || 1;
                           const focused = focusedSource === n;
+                          const flashing = flashingSource === n;
                           return (
                             <li
                               key={`${item.id}-${item.datasetId || ''}-${n}`}
@@ -4202,6 +4832,7 @@ export function FinGPTResearchPanel({
                               className="fg-source-card fg-source-t3-row"
                               tabIndex={-1}
                               data-active={focused}
+                              data-flash={flashing ? 'true' : undefined}
                               data-source-index={n}
                               data-source-kind={item.sourceKind || undefined}
                             >
@@ -4218,7 +4849,7 @@ export function FinGPTResearchPanel({
                                   </div>
                                   <div className="fg-source-t3-line2">
                                     <span>{providerOrigin}</span>
-                                    {item.collabBranchId && (
+                                    {showAgentAttribution && item.collabBranchId && (
                                       <>
                                         <span aria-hidden="true">·</span>
                                         <AgentAttributionBadge agentLabel={item.agentLabel} harnessId={item.harnessId} collabBranchId={item.collabBranchId} />
@@ -4663,14 +5294,13 @@ export function FinGPTResearchPanel({
                                 data-subagent-rerun={br.collabBranchId}
                                 disabled={rerunDisabled}
                                 aria-label={`重跑本章：${br.taskTitle || br.agentLabel || br.collabBranchId}`}
-                                data-tooltip={rerunDisabled ? '会话运行中，暂不可重跑' : '重跑本章并刷新终稿'}
+                                data-tooltip={rerunDisabled ? '会话运行中，暂不可重跑' : '重跑本章'}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   openRerunEditor(br.collabBranchId, turnId, 'row');
                                 }}
                               >
                                 <ShellIcon name="refresh" className="ui-icon" />
-                                <span>重跑本章</span>
                               </button>
                             )}
                           </div>
@@ -4728,6 +5358,7 @@ export function FinGPTResearchPanel({
                 : actionSteps.map((st, idx) => ({ type: 'single' as const, key: String(st.callId || st.seq || idx), step: st }));
               const visible = entries.slice(0, stepLimit);
               const thinkingExpanded = Boolean(expandedThinkingStreams[streamKey]);
+              const effectiveHideBadge = hideBranchBadge || !showAgentAttribution;
 
               return (
                 <div className="fg-panel-steps">
@@ -4737,7 +5368,7 @@ export function FinGPTResearchPanel({
                         key={entry.key}
                         label={entry.label}
                         steps={entry.steps}
-                        hideBranchBadge={hideBranchBadge}
+                        hideBranchBadge={effectiveHideBadge}
                         onSelect={openStepDetail}
                       />
                     ) : (
@@ -4745,7 +5376,7 @@ export function FinGPTResearchPanel({
                         key={entry.key}
                         step={entry.step}
                         recoveredRetry={failureInfo.recoveredFailed.has(entry.step)}
-                        hideBranchBadge={hideBranchBadge}
+                        hideBranchBadge={effectiveHideBadge}
                         onSelect={openStepDetail}
                       />
                     ),
@@ -4794,7 +5425,7 @@ export function FinGPTResearchPanel({
                               key={st.callId || st.seq || `th-${idx}`}
                               step={st}
                               recoveredRetry={failureInfo.recoveredFailed.has(st)}
-                              hideBranchBadge={hideBranchBadge}
+                              hideBranchBadge={effectiveHideBadge}
                               onSelect={openStepDetail}
                             />
                           ))}
@@ -5672,7 +6303,7 @@ export function FinGPTResearchPanel({
                         />
                       </div>
                     ) : (
-                      <pre className="fg-preview-code">{previewData.text || ''}</pre>
+                      <FinGPTCodeViewer code={previewData.text || ''} filename={previewData.name} />
                     )}
                   </div>
                 )}

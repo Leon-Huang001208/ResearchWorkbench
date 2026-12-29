@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ShellIcon } from './icons';
 import { sanitizeHref } from './workspace-utils';
@@ -19,7 +19,18 @@ export interface CitationHoverPayload {
   detail?: string;
   top: number;
   left: number;
+  anchorCenterX?: number;
+  boundsWidth?: number;
   below: boolean;
+  portalContainer?: HTMLElement | null;
+}
+
+function stripInlineMarkdown(raw: string): string {
+  return String(raw || '')
+    .replace(/\[([^\]]+)\]\s*\([^)]+\)/g, '$1')
+    .replace(/[*_`~]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export function CitationHoverCard({
@@ -39,13 +50,29 @@ export function CitationHoverCard({
   onScheduleClose: () => void;
   onClose: () => void;
 }) {
-  const { index, source, detail, top, left, below } = payload;
+  const { index, source, detail, top, left, anchorCenterX, boundsWidth, below } = payload;
   const [rows, setRows] = useState<Record<string, unknown>[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [snapshotOpen, setSnapshotOpen] = useState(false);
+  const [resolvedLeft, setResolvedLeft] = useState<number>(left);
+  const cardRef = useRef<HTMLDivElement>(null);
   const activeKeyRef = useRef('');
   const cardKey = `${index}:${source.id}:${source.datasetId || ''}:${source.row_offset ?? ''}`;
+
+  useLayoutEffect(() => {
+    const el = cardRef.current;
+    const width = el?.offsetWidth || 0;
+    const containerW = boundsWidth || (typeof window !== 'undefined' ? window.innerWidth : 1280);
+    if (width > 0 && typeof anchorCenterX === 'number') {
+      const centered = anchorCenterX - width / 2;
+      setResolvedLeft(Math.round(Math.max(12, Math.min(containerW - width - 12, centered))));
+    } else if (width > 0) {
+      setResolvedLeft(Math.round(Math.max(12, Math.min(containerW - width - 12, left))));
+    } else {
+      setResolvedLeft(Math.round(left));
+    }
+  }, [left, anchorCenterX, boundsWidth, cardKey, snapshotOpen]);
 
   useEffect(() => {
     if (activeKeyRef.current !== cardKey) {
@@ -66,10 +93,11 @@ export function CitationHoverCard({
   }, [onClose]);
 
   const url = sanitizeHref(source.url);
-  const displayTitle =
+  const displayTitle = stripInlineMarkdown(
     source.sourceKind === 'datahub'
       ? humanizeSourceTitle(source.title || source.id)
-      : source.title || source.id;
+      : source.title || source.id,
+  );
   const providerOrigin =
     humanizeSourceProvider(source) ||
     (source.sourceKind === 'web' ? '外部网页' : source.sourceKind === 'document' ? '文档' : 'DataHub');
@@ -93,7 +121,8 @@ export function CitationHoverCard({
   if (dateLabel) pushUniqueMeta(dateLabel);
 
   const rawSummary = (machineExcerpt.isMachineDump ? detail || '' : source.excerpt || detail || '').trim();
-  const summaryText = parseDataHubMachineExcerpt(rawSummary).isMachineDump ? '' : rawSummary;
+  const cleanedSummary = parseDataHubMachineExcerpt(rawSummary).isMachineDump ? '' : stripInlineMarkdown(rawSummary);
+  const summaryText = cleanedSummary && cleanedSummary !== displayTitle ? cleanedSummary : '';
 
   const snapshotColumns = rows?.length ? pickSnapshotColumns(rows, 6) : [];
 
@@ -122,13 +151,18 @@ export function CitationHoverCard({
 
   if (typeof document === 'undefined' || !document.body) return null;
 
+  const inDialog = Boolean(payload.portalContainer && payload.portalContainer.isConnected);
+  const portalTarget = inDialog && payload.portalContainer ? payload.portalContainer : document.body;
+
   return createPortal(
     <div
+      ref={cardRef}
       className={`fg-citation-hover-card ${below ? 'is-below' : 'is-above'}`}
       role="dialog"
       aria-label={`引用 S${index} 来源溯源`}
       data-citation-hover-card={`S${index}`}
-      style={{ top: `${top}px`, left: `${left}px` }}
+      data-in-dialog={inDialog ? 'true' : undefined}
+      style={{ top: `${top}px`, left: `${resolvedLeft}px` }}
       onMouseEnter={onKeepOpen}
       onMouseLeave={onScheduleClose}
     >
@@ -244,6 +278,6 @@ export function CitationHoverCard({
         </button>
       </div>
     </div>,
-    document.body,
+    portalTarget,
   );
 }

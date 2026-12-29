@@ -915,8 +915,10 @@ test('FinGPTTerminal removes legacy manual AlphaDesk/DSH toggle and renders Sche
     });
     await flush();
     const cancelBar = container.querySelector('.fg-cancel-bar');
-    assert.ok(cancelBar, 'Cancelled external harness turn must show cancel preservation bar');
-    assert.match(cancelBar.textContent, /重试本轮/);
+    assert.ok(cancelBar, 'Cancelled external harness turn must show interrupted status line');
+    assert.match(cancelBar.textContent, /运行已中断/);
+    const resumePlayBtn = container.querySelector('.fg-send-btn[data-send-state="resume"][data-resume-checkpoint="true"]');
+    assert.ok(resumePlayBtn, 'Cancelled external harness turn must switch composer send button to ▶ resume');
     assert.ok(container.querySelector('.fg-workspace-files'), 'Workspace files remain preserved after cancel');
 
     wb.unmount?.();
