@@ -1,7 +1,22 @@
 /* FinGPT Terminal — Message Stream, Interleaved Timeline, Plan Outline & Citations */
 
-.fg-terminal[data-desk=true] .fg-feed { max-width:67.5rem; }
-.fg-feed { margin-inline:auto; max-width:54rem; position:relative; min-width:0; overflow-y: auto; min-height: 8rem; flex: 1; padding-block: var(--space-6); }
+.fg-terminal[data-desk=true] .fg-feed { --fg-feed-max: 67.5rem; }
+.fg-feed {
+  --fg-feed-max: 54rem;
+  --fg-feed-gutter: var(--fg-main-pad-x, var(--space-5));
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  position: relative;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 8rem;
+  flex: 1;
+  box-sizing: border-box;
+  padding-block: var(--space-6);
+  padding-inline: max(var(--fg-feed-gutter), calc((100% - var(--fg-feed-max)) / 2));
+}
 .fg-msg { margin-block-end: var(--space-6); }
 .fg-user {
   width: fit-content;
@@ -167,7 +182,7 @@
   width:var(--space-3-5);
   height:var(--space-3-5);
 }
-.fg-main .fg-feed { padding:var(--space-5) 0; }
+.fg-main .fg-feed { padding-block: var(--space-5); }
 .fg-trail[data-agent=false] .fg-think-body { max-height:22.5rem; padding:var(--space-0-5) var(--space-3) var(--space-2-5); overflow:auto; }
 #app .app-shell #main .fg-think { max-width:100%; flex-wrap:wrap; height:auto; min-height:var(--space-7); }
 .fg-think span.fg-partial { color:var(--color-warning); }

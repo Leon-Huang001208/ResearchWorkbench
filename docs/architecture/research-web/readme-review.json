@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "完成 FinGPT 前后端架构模块化重构与 T3-Code 左侧对话刻度尺升级：拆分 FinGPTTerminal.tsx（13 个子模块）、fingpt-terminal.css（9 个分域样式表并清理死选择器）、app.mjs FinGPT 宿主桥接（fingpt-host-bridge.mjs）与 fingpt_harness/orchestrator.py（6 个内部模块）；未改变安装入口、端口、依赖或用户配置方式。",
-  "reason": "本次为 FinGPT 既有前端组件、样式表、壳层桥接与外置 Harness 编排器的内部模块化重构及左侧对话刻度尺交互增强，不改变 README 覆盖的安装、启动、端口、路由或依赖。"
+  "summary": "修复 FinGPT 对话区左右留白区域无法滚轮/触控板滚动问题：将 .fg-feed 滚动容器扩展至对话区全宽并以对称内边距居中阅读列，保持左侧 T3-Code 对话刻度尺与回底按钮定位不变；未改变安装入口、端口、依赖或用户配置方式。",
+  "reason": "仅调整 FinGPT 对话滚动区 CSS 布局，不改变 README 覆盖的安装、启动、端口、路由或依赖。"
 }

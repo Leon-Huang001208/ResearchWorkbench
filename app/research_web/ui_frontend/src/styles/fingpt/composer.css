@@ -68,7 +68,7 @@
 }
 @container fg-main (width < 48rem) {
   :is(.fg-turn-rail, .fg-rail) { display:none; }
-  .fg-reader:has(:is(.fg-turn-rail, .fg-rail)) { padding-inline:0; }
+  .fg-reader:has(:is(.fg-turn-rail, .fg-rail)) .fg-feed { --fg-feed-gutter: var(--fg-main-pad-x, var(--space-5)); }
 }
 .fg-direct { margin-top: var(--space-2); }
 .fg-terminal[data-home=false] .fg-mode { margin-block:0; }
