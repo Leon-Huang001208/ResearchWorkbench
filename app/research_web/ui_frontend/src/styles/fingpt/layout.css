@@ -61,11 +61,18 @@
 .fg-mobile { display: none; }
 .fg-head { padding-bottom: var(--space-2); flex-wrap: nowrap; }
 .fg-head .rwb-button { flex-shrink: 0; }
-.fg-reader { position:relative; min-height:8rem; flex:1; display:flex; }
+.fg-reader {
+  position: relative;
+  min-height: 8rem;
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  margin-inline: calc(-1 * var(--fg-main-pad-x, var(--space-5)));
+}
 /* T3-Code Left-Edge Turn Minimap Ruler & Floating Q&A Preview Card */
 :is(.fg-turn-rail, .fg-rail) {
   position: absolute;
-  inset-inline-start: 0;
+  inset-inline-start: var(--fg-main-pad-x, var(--space-5));
   top: 50%;
   transform: translateY(-50%);
   max-height: 94%;
@@ -75,7 +82,6 @@
   gap: 1px;
   overflow: visible;
   scrollbar-width: none;
-  overscroll-behavior: contain;
   z-index: var(--z-raised);
 }
 :is(.fg-turn-rail, .fg-rail) :is(.fg-rail-tick, button) {
@@ -821,13 +827,15 @@ a.fg-icon-action.rwb-button:hover {
   font-size: var(--text-2xs);
 }
 .fg-main {
+  --fg-main-pad-x: var(--space-5);
   container: fg-main / inline-size;
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  overflow: auto;
-  padding: var(--space-5) var(--space-5);
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: var(--space-5) var(--fg-main-pad-x);
   position: relative;
 }
 .fg-batch-more {

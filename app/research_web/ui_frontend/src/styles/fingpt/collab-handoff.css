@@ -569,10 +569,9 @@ dialog.rwb-dialog.fg-cross-review-modal[open] .fg-cr-submit.rwb-button[data-vari
   color: var(--text);
   font-size: var(--text-xs);
   line-height: 1.35;
-  transition: background-color var(--duration-fast) var(--ease-standard);
 }
 .fg-collab-chip:hover {
-  background: var(--hover);
+  background: transparent;
 }
 .fg-collab-chip-trigger {
   display: inline-flex;
@@ -586,6 +585,12 @@ dialog.rwb-dialog.fg-cross-review-modal[open] .fg-cr-submit.rwb-button[data-vari
   font: inherit;
   cursor: pointer;
 }
+.fg-collab-chip-trigger:hover {
+  background: transparent;
+}
+.fg-collab-chip-trigger:hover .fg-collab-chip-label {
+  color: var(--text);
+}
 .fg-collab-chip-net {
   width: 0.875rem;
   height: 0.875rem;
@@ -596,6 +601,7 @@ dialog.rwb-dialog.fg-cross-review-modal[open] .fg-cr-submit.rwb-button[data-vari
   font-weight: var(--weight-medium);
   color: var(--muted);
   flex: none;
+  transition: color var(--duration-fast) var(--ease-standard);
 }
 .fg-collab-chip-sep {
   color: var(--muted);
@@ -633,11 +639,28 @@ dialog.rwb-dialog.fg-cross-review-modal[open] .fg-cr-submit.rwb-button[data-vari
   color: var(--muted);
   cursor: pointer;
   flex: none;
-  transition: color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+@media (hover: hover) {
+  .fg-collab-chip-clear {
+    pointer-events: none;
+  }
+}
+@media (hover: none) {
+  .fg-collab-chip-clear {
+    opacity: 0.72;
+    pointer-events: auto;
+  }
+}
+.fg-collab-chip:hover .fg-collab-chip-clear,
+.fg-collab-chip:focus-within .fg-collab-chip-clear {
+  opacity: 1;
+  pointer-events: auto;
 }
 .fg-collab-chip-clear:hover {
   color: var(--text);
-  background: color-mix(in srgb, var(--text) 10%, transparent);
+  background: transparent;
 }
 .fg-collab-chip-clear .ui-icon {
   width: var(--space-3);

@@ -32,6 +32,141 @@ import type {
   WorkspaceFile,
 } from './fingpt-types';
 
+interface ConfirmedOutlineBubbleData {
+  chapterCount: number;
+  isDeep: boolean;
+  chapters: string[];
+  supplementNote: string;
+}
+
+function parseConfirmedOutlineUserBubble(m: TerminalModel['messages'][number]): ConfirmedOutlineBubbleData | null {
+  const turnMeta = (m.turn?.turnMeta || m.turnMeta) as
+    | (TurnMeta & {
+        confirmedOutline?: { chapters?: string[]; supplementNote?: string; supplement_note?: string };
+        confirmed_outline?: { chapters?: string[]; supplementNote?: string; supplement_note?: string };
+      })
+    | undefined;
+  const structured = turnMeta?.confirmedOutline || turnMeta?.confirmed_outline;
+  const rawText = String(m.text || '').trim();
+
+  let chapters: string[] = [];
+  let supplementNote = '';
+  let isDeep = Boolean(turnMeta?.deepResearch || turnMeta?.collaborationMeta?.branches?.length);
+  let chapterCount = 0;
+
+  if (structured && Array.isArray(structured.chapters) && structured.chapters.length > 0) {
+    chapters = structured.chapters.map((c) => String(c || '').trim()).filter(Boolean);
+    chapterCount = chapters.length;
+    supplementNote = String(structured.supplementNote || structured.supplement_note || '').trim();
+    if (!supplementNote) {
+      const noteMatch = rawText.match(/(?:^|\n)补充(?:要求|说明|意见)[：:]\s*([\s\S]+)$/);
+      if (noteMatch) supplementNote = noteMatch[1].trim();
+    }
+    return { chapterCount, isDeep, chapters, supplementNote };
+  }
+
+  const compactMatch = rawText.match(
+    /^按已确认的\s*(\d+)\s*项研究提纲(启动分章并行深度研究|开始研究)(?:\s*\n+补充(?:要求|说明|意见)[：:]\s*([\s\S]+))?$/,
+  );
+  if (compactMatch) {
+    chapterCount = Number(compactMatch[1]) || 0;
+    isDeep = compactMatch[2].includes('并行') || isDeep;
+    supplementNote = (compactMatch[3] || '').trim();
+    const branchTitles = (turnMeta?.collaborationMeta?.branches || [])
+      .map((b) => String(b.taskTitle || b.agentLabel || b.collabBranchId || '').trim())
+      .filter(Boolean);
+    if (branchTitles.length > 0) chapters = branchTitles;
+    return { chapterCount: chapterCount || chapters.length, isDeep, chapters, supplementNote };
+  }
+
+  if (/^(?:请)?按以下(?:已)?(?:确认的)?研究提纲执行/.test(rawText)) {
+    const lines = rawText.split(/\r?\n/);
+    const noteLines: string[] = [];
+    let inNote = false;
+    for (let idx = 1; idx < lines.length; idx += 1) {
+      const line = lines[idx].trim();
+      if (!line) continue;
+      const noteHead = line.match(/^补充(?:要求|说明|意见)[：:]\s*(.*)$/);
+      if (noteHead) {
+        inNote = true;
+        if (noteHead[1].trim()) noteLines.push(noteHead[1].trim());
+        continue;
+      }
+      if (inNote) {
+        noteLines.push(line);
+        continue;
+      }
+      const numMatch = line.match(/^\d+[.．、)）]\s+(.+)$/);
+      if (numMatch) chapters.push(numMatch[1].trim());
+    }
+    if (chapters.length > 0 || noteLines.length > 0) {
+      chapterCount = chapters.length;
+      supplementNote = noteLines.join('\n').trim();
+      return { chapterCount, isDeep: isDeep || rawText.includes('并行') || rawText.includes('深度'), chapters, supplementNote };
+    }
+  }
+
+  return null;
+}
+
+function FinGPTConfirmedOutlineBubble({ data }: { data: ConfirmedOutlineBubbleData }) {
+  const [open, setOpen] = useState(false);
+  const hasDetails = data.chapters.length > 0 || Boolean(data.supplementNote);
+  const modeLabel = data.isDeep ? '深度并行' : '单轮执行';
+  const summaryText = `已确认研究提纲 · ${data.chapterCount} 章${modeLabel}`;
+
+  if (!hasDetails) {
+    return (
+      <div className="fg-confirmed-outline-bubble" data-confirmed-outline-bubble="true">
+        <div className="fg-confirmed-outline-head is-static">
+          <ShellIcon name="check" />
+          <span className="fg-confirmed-outline-title">{summaryText}</span>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="fg-confirmed-outline-bubble"
+      data-confirmed-outline-bubble="true"
+      data-open={open ? 'true' : 'false'}
+    >
+      <button
+        type="button"
+        className={`fg-confirmed-outline-head${open ? ' is-open' : ''}`}
+        data-confirmed-outline-toggle="true"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <ShellIcon name="check" />
+        <span className="fg-confirmed-outline-title">{summaryText}</span>
+        <ShellIcon name="chevronDown" />
+      </button>
+      {!open && data.supplementNote && (
+        <p className="fg-confirmed-outline-note-preview">{data.supplementNote}</p>
+      )}
+      {open && (
+        <div className="fg-confirmed-outline-body" data-confirmed-outline-body="true">
+          {data.chapters.length > 0 && (
+            <ol className="fg-confirmed-outline-chapters">
+              {data.chapters.map((ch, idx) => (
+                <li key={idx}>{ch}</li>
+              ))}
+            </ol>
+          )}
+          {data.supplementNote && (
+            <div className="fg-confirmed-outline-note">
+              <span className="fg-confirmed-outline-note-label">补充说明</span>
+              <p>{data.supplementNote}</p>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function SessionHeading({ title }: { title: string }) {
   const label = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -583,9 +718,18 @@ export function FinGPTMessageFeed({
                     })}
                   </div>
                 )}
-                <article className="fg-msg fg-user">
-                  <InlineTokenFlow tokens={bubbleInlineTokens} fallbackText={m.text} onClickQuoteCard={onJumpToQuotedTurn} />
-                </article>
+                {(() => {
+                  const confirmedOutlineBubble = !bubbleInlineTokens?.length ? parseConfirmedOutlineUserBubble(m) : null;
+                  return (
+                    <article className="fg-msg fg-user">
+                      {confirmedOutlineBubble ? (
+                        <FinGPTConfirmedOutlineBubble data={confirmedOutlineBubble} />
+                      ) : (
+                        <InlineTokenFlow tokens={bubbleInlineTokens} fallbackText={m.text} onClickQuoteCard={onJumpToQuotedTurn} />
+                      )}
+                    </article>
+                  );
+                })()}
                 <div className="fg-user-meta" data-user-meta="true">
                   {userTimeLabel && (
                     <time className="fg-user-time is-num" data-user-time="true">
@@ -952,7 +1096,16 @@ export function FinGPTMessageFeed({
                     sourceKey={m.id || String(i)}
                     sourceTurnId={m.turn?.turnId || turnMeta?.turnId}
                     markdown={m.text}
-                    defaultDeepResearch={turnMeta?.deepResearch ?? deepResearch}
+                    defaultDeepResearch={
+                      typeof turnMeta?.deepResearch === 'boolean'
+                        ? turnMeta.deepResearch
+                        : typeof m.turn?.turnMeta?.deepResearch === 'boolean'
+                          ? m.turn.turnMeta.deepResearch
+                          : prevUserForPlan?.inlineTokens?.some((tk) => tk.kind === 'plan') ||
+                              /(?:^|\s)\/plan(?:\s|$)/i.test(prevUserForPlan?.text || '')
+                            ? false
+                            : deepResearch
+                    }
                     busy={!enabled}
                     availableSkills={skillCatalog}
                     onEnsureSkills={onEnsureSkills}

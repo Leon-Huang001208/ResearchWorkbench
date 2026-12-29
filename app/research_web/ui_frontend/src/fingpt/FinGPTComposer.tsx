@@ -273,7 +273,7 @@ export function FinGPTComposer({
           const style = addMenuRef.current!.style;
           const below = window.innerHeight - box.bottom;
           const above = home ? below < 80 && box.top > below : box.top >= 80;
-          const menuW = Math.min(352, Math.max(180, window.innerWidth * 0.75));
+          const menuW = Math.min(200, Math.max(152, window.innerWidth * 0.75));
           const clampedLeft = Math.max(8, Math.min(box.left, Math.max(8, window.innerWidth - menuW - 8)));
           style.left = Math.round(clampedLeft) + 'px';
           style.top = above ? 'auto' : box.bottom + 4 + 'px';
@@ -308,9 +308,11 @@ export function FinGPTComposer({
         >
           <ShellIcon name="network" />
           <span>多底座协同</span>
-          <span className="fg-add-menu-state" data-active={collabEnabled && collabWorkers.length > 0 ? 'true' : undefined}>
-            {collabEnabled && collabWorkers.length > 0 ? `${collabWorkers.length} 协作者` : '关'}
-          </span>
+          {collabEnabled && collabWorkers.length > 0 && (
+            <span className="fg-add-menu-state" data-active="true">
+              {`已选 ${collabWorkers.length}`}
+            </span>
+          )}
         </Button>
       </div>
     </>
@@ -623,11 +625,11 @@ export function FinGPTComposer({
               type="button"
               className="fg-bar-mode-chip fg-bar-mode-chip--plan"
               data-plan-mode-chip="true"
-              aria-label="关闭 Plan 模式"
-              data-tooltip="Plan 模式已开启（先确认研究提纲，再单轮执行），点击关闭"
+              aria-label="关闭提纲规划模式"
+              data-tooltip="提纲规划模式已开启（先确认研究提纲，再单轮执行），点击关闭"
               onClick={onClosePlanMode}
             >
-              <span>Plan</span>
+              <span>提纲规划</span>
               <ShellIcon name="close" />
             </button>
           )}
