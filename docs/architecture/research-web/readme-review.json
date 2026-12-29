@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "完成 FinGPT 前后端架构模块化重构与 T3-Code 左侧对话刻度尺升级：拆分 FinGPTTerminal.tsx（13 个子模块）、fingpt-terminal.css（9 个分域样式表并清理死选择器）、app.mjs FinGPT 宿主桥接（fingpt-host-bridge.mjs）与 fingpt_harness/orchestrator.py（6 个内部模块）；未改变安装入口、端口、依赖或用户配置方式。",
-  "reason": "本次为 FinGPT 既有前端组件、样式表、壳层桥接与外置 Harness 编排器的内部模块化重构及左侧对话刻度尺交互增强，不改变 README 覆盖的安装、启动、端口、路由或依赖。"
+  "summary": "今日页、研究项目与本地研报版本详情共用账号私有的研究草稿，保存后可按原编号续接。",
+  "reason": "README 的 FinGPT 问答与外部编排入口仍适用。草稿只使用现有 Web 服务与索引，未引入安装步骤、端口、凭据或用户配置。测试材料范围及操作步骤见 Research Web 前端文档。"
 }
