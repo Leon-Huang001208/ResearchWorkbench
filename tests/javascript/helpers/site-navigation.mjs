@@ -1,3 +1,9 @@
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { parseRoute } from '../../../app/research_web/ui/core.mjs';
+import { resolveSettingsSection } from '../../../app/research_web/ui/settings.mjs';
+import { primaryRailModel } from '../../../app/research_web/ui/shell.mjs';
+
 // Expected destinations are independent of the application's navigation catalog.
 const owner = { id: 'owner', username: 'owner', role: 'admin', primary: true };
 const member = { id: 'member', username: 'member', role: 'user', primary: false };
@@ -56,4 +62,25 @@ export function* siteCases() {
   ]);
   for (const parent of ['#/delivery', '#/topics', '#/account']) yield { account: member, parent, hash: parent };
   yield { account: null, hash: settings[0], parent: settings[0] };
+}
+
+// Exercise the app's actual rail construction before and after the connection catalog loads.
+export function* connectionCases() {
+  const app = readFileSync(new URL('../../../app/research_web/ui/app.mjs', import.meta.url), 'utf8');
+  const section = app.match(/function currentSettingsSection\(\) \{[\s\S]*?\n\}/)[0];
+  const options = app.match(/const rail = \{[\s\S]*?\n    \};/)[0];
+  const paint = app.match(/rail:\s*(primaryRailModel\([^\n]*\)),/)[1];
+  const sources = [{ id: 'local_cache', group: 'local' }, { id: 'mysql', group: 'professional' }];
+  for (const [hash, catalogSources, expected] of [
+    ['#/settings?connection=local_cache', [], 'data'],
+    ['#/settings?connection=local_cache', sources, 'local'],
+    ['#/settings?connection=mysql', sources, 'data'],
+    ['#/settings/data?connection=local_cache', sources, 'data'],
+  ]) {
+    const rail = runInNewContext(`${section}\n${options}\n${paint}`, {
+      state: { route: parseRoute(hash) }, catalog: { connections: { sources: catalogSources } },
+      __RWB_ACCOUNT__: member, resolveSettingsSection, primaryRailModel, nativeFinGPT: () => false, qaActive: () => false,
+    });
+    yield { account: member, hash, parent: settings[0], menu: [...settings, '#/history'], current: `#/settings/${expected}`, rail };
+  }
 }

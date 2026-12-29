@@ -3,7 +3,13 @@ import test from 'node:test';
 import { legacyRouteTarget, parseRoute } from '../../app/research_web/ui/core.mjs';
 import { renderModuleSidebar } from '../../app/research_web/ui/module-navigation.mjs';
 import { renderPrimaryRail } from '../../app/research_web/ui/shell.mjs';
-import { siteCases } from './helpers/site-navigation.mjs';
+import { siteCases, connectionCases } from './helpers/site-navigation.mjs';
+
+for (const { hash, current, rail } of connectionCases()) {
+  test(`app settings rail ${hash} selects ${current}`, () => {
+    assert.deepEqual(rail.moduleItems.settings.filter(item => item.active).map(item => item.href), [current]);
+  });
+}
 
 function sidebar(hash, account, render = renderModuleSidebar) {
   const html = render({ route: parseRoute(hash), account });
