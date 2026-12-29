@@ -783,7 +783,7 @@ _DRAFTS = "/api/research/research-drafts"
 _A = {"source_id": "dividend-sample", "version": "A"}
 _B = dict(_A, version="B")
 _NEW = dict(_A, question=" 请核对原文月末减仓规则 ", as_of="2026-12-28", request_id="create")
-_EDIT = dict(question="复核月末规则", as_of="2026-12-29T08:30:00+08:00", request_id="edit")
+_EDIT = {"question": "复核月末规则", "as_of": "2026-12-29T08:30:00+08:00", "request_id": "edit"}
 
 
 @pytest.fixture
@@ -795,11 +795,11 @@ def draft_api(tmp_path, monkeypatch):
     from fastapi.responses import JSONResponse
     from fastapi.testclient import TestClient
 
-    from app.research_web.research_draft_routes import router
+    from app.research_web import research_draft_routes
 
     monkeypatch.delenv("RWB_TENANT_MODE", raising=False)
     app = FastAPI()
-    app.include_router(router)
+    app.include_router(research_draft_routes.router)
     app.state.research = SimpleNamespace(store=Store(tmp_path))
     app.state.report_principal_resolver = lambda request: {"principal_id": "alice"}
 
@@ -1026,3 +1026,31 @@ def test_draft_write_interruption_rolls_back_before_retry(draft_api, monkeypatch
         assert api.get(_DRAFTS).json()["items"] == [saved]
     api.app.state.research.store = Store(store.root)
     assert api.get(_DRAFTS).json()["items"] == [saved]
+
+
+def test_draft_preview_accounts_and_stale_tabs(draft_api, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from scripts.dev_preview import DevPreviewMiddleware
+
+    preview = DevPreviewMiddleware(draft_api.app, web_port=18088, dev_home=tmp_path)
+    origin = "http://127.0.0.1:18088"
+    with TestClient(preview, base_url=origin, headers={"Origin": origin}) as api:
+        api.cookies.set("rwb_dev_user", "dev-admin")
+        assert api.post(_DRAFTS, json=_NEW).status_code == 401
+        api.headers["X-RWB-Page-User"] = "dev-admin"
+        admin = api.post(_DRAFTS, json=_NEW).json()
+        detail = f"{_DRAFTS}/{admin['id']}"
+        api.cookies.set("rwb_dev_user", "dev-user")
+        assert api.get(detail).status_code == 401
+        assert api.post(_DRAFTS, json=_NEW).status_code == 401
+        assert api.patch(detail, json=_EDIT).status_code == 401
+        api.headers["X-RWB-Page-User"] = "dev-user"
+        assert api.get(_DRAFTS).json()["items"] == []
+        assert api.get(detail).status_code == 404
+        assert api.patch(detail, json=_EDIT).status_code == 404
+        user = api.post(_DRAFTS, json=_NEW).json()
+        assert user["id"] != admin["id"]
+        api.cookies.set("rwb_dev_user", "dev-admin")
+        api.headers["X-RWB-Page-User"] = "dev-admin"
+        assert api.get(_DRAFTS).json()["items"] == [admin]
