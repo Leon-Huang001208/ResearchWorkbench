@@ -51,7 +51,8 @@ class DraftCreate(DraftEdit, SourceRef):
 # Versioned reference cards authored for this workspace, readable by every verified
 # account. They contain no vendor text or inferred authorization for other reports.
 _SAMPLES = {
-    ("dividend-sample", version): "红利研究 · 月末减仓规则（测试材料）" for version in ("A", "B")
+    ("dividend-sample", "A"): "初版示范，用于记录月末减仓规则的核验问题。",
+    ("dividend-sample", "B"): "同名修订版示范，用于单独保存新问题并保留初版引用。",
 }
 _RESTRICTED = {"source_denied", "source_revoked", "source_missing"}
 
@@ -59,13 +60,14 @@ _RESTRICTED = {"source_denied", "source_revoked", "source_missing"}
 def resolve_source(owner: str, source_id: str, version: str) -> dict:
     if not owner:
         raise StoreError("未获材料授权", "source_denied", 403)
-    title = _SAMPLES.get((source_id, version))
-    if not title:
+    note = _SAMPLES.get((source_id, version))
+    if not note:
         raise StoreError("原件或所选版本缺失", "source_missing", 404)
     ref = {"source_id": source_id, "version": version}
     return {
         **ref,
-        "title": title,
+        "title": "红利研究 · 月末减仓规则（测试材料）",
+        "sample_note": note,
         "origin": "工作台本地测试材料",
         "href": "#/reports?view=local&" + urlencode(ref),
         "sample": True,
