@@ -1059,13 +1059,18 @@ def test_draft_preview_accounts_and_stale_tabs(draft_api, tmp_path):
 def test_draft_capacity_keeps_prior_receipts_replayable(draft_api, monkeypatch):
     from app.research_web import research_drafts
 
-    monkeypatch.setattr(research_drafts, "MAX_DRAFT_REQUESTS", 2)
+    assert research_drafts.MAX_DRAFT_REQUESTS == 10_000
     api = draft_api
     first = api.post(_DRAFTS, json=_NEW).json()
     detail = f"{_DRAFTS}/{first['id']}"
+    store = api.app.state.research.store
+    # Preload completed requests so only the boundary edit needs a disk write.
+    receipts = store.data["research_drafts"]["alice"]["requests"]
+    receipts.update({f"old-{i}": receipts[_NEW["request_id"]] for i in range(9_998)})
+    assert len(receipts) == 9_999
     edited = api.patch(detail, json=_EDIT).json()
     assert edited["id"] == first["id"] and edited["question"] == _EDIT["question"]
-    store = api.app.state.research.store
+    assert len(store.data["research_drafts"]["alice"]["requests"]) == 10_000
     before = store.index.read_bytes()
     api.app.state.research.store = Store(store.root)
     for save, target, body in ((api.post, _DRAFTS, _NEW), (api.patch, detail, _EDIT)):
@@ -1074,3 +1079,21 @@ def test_draft_capacity_keeps_prior_receipts_replayable(draft_api, monkeypatch):
         assert response.status_code == 409 and response.json()["error"]["code"] == "draft_capacity"
         assert api.get(_DRAFTS).json()["items"] == [edited]
         assert store.index.read_bytes() == before
+
+    conflict = api.post(_DRAFTS, json=dict(_NEW, question="另一意图"))
+    assert conflict.status_code == 409 and conflict.json()["error"]["code"] == "request_conflict"
+
+    def revoked(owner, source_id, version):
+        raise StoreError("已撤权", "source_revoked", 403)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(research_drafts, "resolve_source", revoked)
+        for response in (api.post(_DRAFTS, json=_NEW), api.patch(detail, json=_EDIT)):
+            assert (
+                response.status_code == 403 and response.json()["error"]["code"] == "source_revoked"
+            )
+    assert api.app.state.research.store.data == Store(store.root).data
+    assert store.index.read_bytes() == before
+    api.app.state.report_principal_resolver = lambda request: {"principal_id": "bob"}
+    other = api.post(_DRAFTS, json=_NEW).json()
+    assert other["id"] != first["id"] and api.get(_DRAFTS).json()["items"] == [other]
