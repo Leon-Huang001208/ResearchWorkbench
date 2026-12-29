@@ -50,11 +50,11 @@ test('R30.1C & R30.3C navigation catalog registers 6 core business workspaces, u
   assert.ok(PRIMARY_IA_GROUPS.managementEntry.routes.some((r) => r.href === '#/settings/channels'));
 
   // Preserve 100% of existing PRIMARY_NAVIGATION routes.
-  for (const requiredPage of ['fingpt', 'market', 'assets', 'intel', 'frameworks', 'simulation', 'reports', 'delivery', 'topics', 'skills']) {
+  for (const requiredPage of ['fingpt', 'today', 'market', 'assets', 'intel', 'frameworks', 'simulation', 'reports', 'delivery', 'topics', 'skills']) {
     assert.ok(PRIMARY_NAVIGATION.some((item) => item.page === requiredPage), `PRIMARY_NAVIGATION keeps ${requiredPage}`);
   }
 
-  // Optional Today workspace is registered and routable without polluting primary rail.
+  // Today remains optional as a homepage and is reachable directly from the rail.
   assert.ok(OPTIONAL_WORKSPACE_ROUTES.some((r) => r.page === 'today' && r.href === '#/today' && r.optional === true));
   const todayRoute = parseRoute('#/today');
   assert.equal(todayRoute.page, 'today');
@@ -110,8 +110,9 @@ test('R30 source contracts: all new P2 components obey UI_STANDARDS (no dangerou
 
   const settingsSrc = readRel('app/research_web/ui_frontend/src/SettingsWorkbench.tsx');
   const devicePrefsSrc = readRel('app/research_web/ui_frontend/src/device-prefs.ts');
-  assert.doesNotMatch(settingsSrc, /\['#\/today', '今日总览'\]/);
+  assert.doesNotMatch(settingsSrc, /'#\/today'\s*:\s*'#\/market'/);
   for (const href of [
+    '#/today',
     '#/fingpt?view=ask',
     '#/market',
     '#/assets/search',

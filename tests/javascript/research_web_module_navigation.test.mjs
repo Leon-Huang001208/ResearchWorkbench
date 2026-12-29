@@ -183,12 +183,20 @@ test('delivery requires permission and opens the precise production run', async 
   assert.equal(parseRoute(destinations[0]).reportRunId, source.id);
 });
 
-test('reports secondary navigation removes legacy 4-item submenu and silently maps legacy hashes', () => {
-  const items = secondaryEntries(parseRoute('#/reports'));
-  assert.deepEqual(
-    items.map(item => [item.id, item.label, item.href, item.active]),
-    [['reports', '报告', '#/reports', true]],
-  );
+test('FinGPT and reports keep their defaults with distinct project and local destinations', () => {
+  for (const [destinations, detail] of [
+    [[['ask', '新建研究', '#/fingpt?view=ask'], ['projects', '研究项目', '#/fingpt?view=projects']], '#/fingpt?project=default&view=projects'],
+    [[['reports', '报告', '#/reports'], ['local', '本机报告', '#/reports?view=local']], '#/reports?source_id=dividend-sample&version=A&view=local'],
+  ]) {
+    for (const [id, , href] of [...destinations, [destinations[1][0], '', detail]]) {
+      const items = secondaryEntries(parseRoute(href));
+      assert.deepEqual(items.map(item => [item.id, item.label, item.href]), destinations, href);
+      assert.deepEqual(items.filter(item => item.active).map(item => item.id), [id], href);
+    }
+  }
+});
+
+test('legacy report hashes remain compatible', () => {
   assert.equal(legacyRouteTarget('#/reports/library'), '#/reports?view=library');
   assert.equal(legacyRouteTarget('#/reports/templates'), '#/reports?view=templates');
   assert.equal(legacyRouteTarget('#/reports/workflows'), '#/reports?view=workflows');
