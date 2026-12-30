@@ -502,6 +502,88 @@ def read_source(store, owner, draft, *, page_range=None):
     return doc
 
 
+_PAGE_IMAGE_MIN_SCALE = 1.0
+_PAGE_IMAGE_MAX_SCALE = 2.5
+_PAGE_IMAGE_MAX_EDGE_PX = 2200.0
+
+
+def render_page_image(store, owner, source_or_draft, page: int, *, scale: float = 2.0) -> bytes:
+    """Render one account-authorized PDF page to PNG bytes via pypdfium2 + Pillow."""
+    import math
+
+    if not isinstance(source_or_draft, dict):
+        raise _unavailable()
+    source = (
+        source_or_draft["source"]
+        if isinstance(source_or_draft.get("source"), dict)
+        else source_or_draft
+    )
+    source_id = source.get("source_id")
+    version = source.get("version")
+    if not isinstance(source_id, str) or not isinstance(version, str):
+        raise _unavailable()
+
+    card = resolve_source(store, owner, source_id, version)
+    if card["sample"]:
+        raise StoreError("当前来源无 PDF 原页图像", "page_image_unavailable", 404)
+    if type(page) is not int or page < 1:
+        raise StoreError("未找到该页", "page_missing", 404)
+
+    raw, _ = read_upload_bytes(store, owner, version)
+    _upload(store, owner, source_id, version)
+
+    if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not math.isfinite(scale):
+        clamped_scale = 2.0
+    else:
+        clamped_scale = max(_PAGE_IMAGE_MIN_SCALE, min(_PAGE_IMAGE_MAX_SCALE, float(scale)))
+
+    import pypdfium2 as pdfium
+
+    pdf_doc = None
+    pdf_page = None
+    bitmap = None
+    pil_image = None
+    try:
+        pdf_doc = pdfium.PdfDocument(raw)
+        total_pages = len(pdf_doc)
+        if not 0 < total_pages <= 1000:
+            raise StoreError("PDF 页数超出可核验范围", "invalid_pages", 422)
+        if page > total_pages:
+            raise StoreError("未找到该页", "page_missing", 404)
+        pdf_page = pdf_doc[page - 1]
+        width_pt, height_pt = pdf_page.get_size()
+        longest_pt = max(float(width_pt), float(height_pt), 1.0)
+        effective_scale = min(clamped_scale, _PAGE_IMAGE_MAX_EDGE_PX / longest_pt)
+        bitmap = pdf_page.render(scale=effective_scale)
+        pil_image = bitmap.to_pil()
+        buffer = BytesIO()
+        pil_image.save(buffer, format="PNG")
+        return buffer.getvalue()
+    except StoreError:
+        raise
+    except (
+        pdfium.PdfiumError,
+        ValueError,
+        TypeError,
+        LookupError,
+        ArithmeticError,
+        OSError,
+        RuntimeError,
+    ) as exc:
+        log.warning("rsi_pdf_page_image_failed", error_type=type(exc).__name__, page=page)
+        raise StoreError("PDF 原页图像渲染失败", "page_image_failed", 422) from None
+    finally:
+        for resource in (pil_image, bitmap, pdf_page, pdf_doc):
+            if resource is None:
+                continue
+            close = getattr(resource, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except (pdfium.PdfiumError, OSError, RuntimeError) as exc:
+                    log.warning("rsi_pdf_page_image_close_failed", error_type=type(exc).__name__)
+
+
 def extraction_policy(store, owner, draft):
     """Only a server-side grant for this exact upload may enable dispatch."""
     from .grants import read_grant

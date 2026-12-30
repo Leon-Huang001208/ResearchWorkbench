@@ -223,6 +223,24 @@ def page_text(request: Request, response: Response, draft_id: DraftId, page: int
     return _research(request, response).page(draft_id, page)
 
 
+@router.get("/{draft_id}/rsi/pages/{page}/image")
+def page_image(
+    request: Request,
+    response: Response,
+    draft_id: DraftId,
+    page: Annotated[int, Path(description="原件页码（从 1 开始）")],
+):
+    png = _research(request, response).page_image(draft_id, page)
+    return Response(
+        content=png,
+        media_type="image/png",
+        headers={
+            "Cache-Control": "private, max-age=300",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @router.get("/{draft_id}/rsi/backtest/vehicles")
 def backtest_vehicles(
     request: Request,

@@ -8503,6 +8503,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/research-drafts/{draft_id}/rsi/pages/{page}/image",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/{draft_id}/rsi/pages/{page}/image",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/resident",
       "source": "app/research_web/main.py",
       "declaredPath": "/api/research/resident",

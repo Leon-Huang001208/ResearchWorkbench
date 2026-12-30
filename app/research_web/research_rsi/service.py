@@ -310,6 +310,16 @@ class Research:
                     }
         raise StoreError("未找到原文页", "page_missing", 404)
 
+    def page_image(self, draft_id: str, page: int, *, scale: float = 2.0) -> bytes:
+        draft = self.drafts.get(draft_id)
+        if "reason" in draft:
+            raise StoreError("材料不可读", "source_denied", 403)
+        png = sources.render_page_image(self.store, self.actor, draft, page, scale=scale)
+        with self.store.write_lock:
+            if draft != self.drafts.get(draft_id):
+                raise StoreError("材料权限或版本已变化", "source_changed", 409)
+        return png
+
     def _admit(self, snapshot: Snapshot, owner: str, command: Command, key: str):
         if "reason" in snapshot.draft:
             raise StoreError("材料不可读", snapshot.draft["reason"], 403)

@@ -23533,6 +23533,7 @@ Functions:
 - `research`
 - `advance`
 - `page_text`
+- `page_image`
 - `backtest_vehicles`
 - `backtest_plan`
 - `detail`
@@ -24252,7 +24253,7 @@ Classes:
 - `Snapshot`
   - methods: revision, records, view
 - `Research`
-  - methods: __init__, _data_access, _snapshot, view, inbox, assignment, page, _admit, execute
+  - methods: __init__, _data_access, _snapshot, view, inbox, assignment, page, page_image, _admit, execute
 - `_Extraction`
   - Bind a single dispatch to the policy observed before building a prompt.
   - methods: __init__, reauthorize, dispatch, __call__
@@ -24347,6 +24348,8 @@ Functions:
   - Split pages into bounded inclusive (start_page, end_page) slices under max_chars.
 - `_pdf`
 - `read_source`
+- `render_page_image`
+  - Render one account-authorized PDF page to PNG bytes via pypdfium2 + Pillow.
 - `extraction_policy`
   - Only a server-side grant for this exact upload may enable dispatch.
 - `_sample_inventory`
