@@ -98,12 +98,24 @@ def _invoke(query: BusinessQuery) -> Result:
     return invoke_worker("akshare", query)
 
 
-_CSI_INDEX_RE = re.compile(r"^((?:000[0-9]{3}|93[0-9]{4}|[HN][0-9]{5}))\.CSI$")
+_CSI_INDEX_RE = re.compile(r"^((?:000[0-9]{3}|93[0-9]{4}|95[0-9]{4}|[HNL][0-9]{5}))\.CSI$")
+_CNI_INDEX_RE = re.compile(r"^([A-Z0-9]{4,12})\.CNI$")
+_SSI_INDEX_RE = re.compile(r"^([A-Z0-9]{4,12})\.SSI$")
 _SW_INDEX_RE = re.compile(r"^(801[0-9]{3})\.SI$")
 
 
 def _csi_index_code(value: str) -> str | None:
     match = _CSI_INDEX_RE.fullmatch(str(value or "").strip().upper())
+    return match.group(1) if match else None
+
+
+def _cni_index_code(value: str) -> str | None:
+    match = _CNI_INDEX_RE.fullmatch(str(value or "").strip().upper())
+    return match.group(1) if match else None
+
+
+def _ssi_index_code(value: str) -> str | None:
+    match = _SSI_INDEX_RE.fullmatch(str(value or "").strip().upper())
     return match.group(1) if match else None
 
 
@@ -120,6 +132,12 @@ def _symbol(value: str) -> str:
     csi = _csi_index_code(upper)
     if csi:
         return csi
+    cni = _cni_index_code(upper)
+    if cni:
+        return cni
+    ssi = _ssi_index_code(upper)
+    if ssi:
+        return ssi
     sw = _sw_index_code(upper)
     if sw:
         return sw
@@ -285,8 +303,10 @@ def validate_supported_query(query: BusinessQuery, *, storage_read: bool = False
         if _frequency(parameters) != "daily":
             raise ProviderError("invalid_frequency")
         asset_val = str(parameters.get("asset") or "")
-        if _sw_index_code(asset_val) is not None and not storage_read:
-            # SW1 industry index daily bars (801xxx.SI) are served from the WorkDisk lake.
+        if (
+            _sw_index_code(asset_val) is not None or _ssi_index_code(asset_val) is not None
+        ) and not storage_read:
+            # SW1 (801xxx.SI) and Huazheng (.SSI) daily bars are served from the WorkDisk lake.
             raise ProviderError("data_not_equivalent")
     if query.capability == "market_snapshot":
         if parameters.get("asset_type", "stock") != "stock":
@@ -472,6 +492,37 @@ def _normalize_csindex_bars(rows: list[dict], query: BusinessQuery) -> list[dict
         if isinstance(name, str) and name.strip():
             item["name"] = name.strip()
         normalized.append(item)
+    return normalized
+
+
+def _normalize_cni_bars(rows: list[dict], query: BusinessQuery) -> list[dict]:
+    """Normalize CNI (国证) official index daily bars from `ak.index_hist_cni`."""
+    asset = str(query.parameters["asset"]).upper()
+    normalized = []
+    for row in rows:
+        day = _date(_pick(row, "日期", "date"))
+        if day is None:
+            continue
+        pct_raw = _number(_pick(row, "涨跌幅", "change_pct"))
+        # `ak.index_hist_cni` divides percentage strings by 100 (e.g. -0.0046 -> -0.46%).
+        change_pct = round(pct_raw * 100.0, 4) if pct_raw is not None else None
+        amount_yi = _number(_pick(row, "成交额", "amount"))
+        turnover_cny = round(amount_yi * 1e8, 2) if amount_yi is not None else None
+        normalized.append(
+            {
+                "asset": asset,
+                "date": day,
+                "open": _number(_pick(row, "开盘价", "开盘", "open")),
+                "close": _number(_pick(row, "收盘价", "收盘", "close")),
+                "high": _number(_pick(row, "最高价", "最高", "high")),
+                "low": _number(_pick(row, "最低价", "最低", "low")),
+                "change": None,
+                "change_pct": change_pct,
+                "volume": _number(_pick(row, "成交量", "volume")),
+                "turnover": turnover_cny,
+                "turnover_rate_pct": None,
+            }
+        )
     return normalized
 
 
@@ -1438,6 +1489,28 @@ def _invoke_sdk(query: BusinessQuery):
                     _normalize_csindex_bars,
                     "csindex",
                     ({"upstream": "csindex", "status": "complete"},),
+                )
+            cni_code = _cni_index_code(raw_asset)
+            if cni_code is not None:
+                try:
+                    cni_frame = ak.index_hist_cni(
+                        symbol=cni_code,
+                        start_date=start_date,
+                        end_date=end_date,
+                    )
+                except Exception as exc:  # noqa: BLE001 - upstream CNI endpoint drift
+                    log.warning(
+                        "datahub_akshare_cni_failed",
+                        symbol=cni_code,
+                        error_type=type(exc).__name__,
+                    )
+                    raise ProviderError("vendor_unreachable") from None
+                if cni_frame is None or cni_frame.empty:
+                    raise ProviderError("vendor_unreachable")
+                return cni_frame, _FeedNormalizer(
+                    _normalize_cni_bars,
+                    "cnindex",
+                    ({"upstream": "cnindex", "status": "complete"},),
                 )
             symbol = _exchange_symbol(raw_asset)
             frame = None

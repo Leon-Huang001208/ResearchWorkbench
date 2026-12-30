@@ -738,18 +738,70 @@ async def test_multi_asset_directory_fetches_caches_and_searches_etf_fund_cb(
             ],
         },
     }
+    csi_json = {
+        "data": [
+            {"indexCode": "950096", "indexName": "上海国企"},
+            {"indexCode": "H30269", "indexName": "红利低波"},
+        ]
+    }
+    cni_json = {
+        "data": {
+            "rows": [
+                {"indexcode": "980001", "indexname": "湾创100"},
+                {"indexcode": "480001", "indexname": "湾创100R"},
+            ]
+        }
+    }
+    hsi_json = {
+        "code": "0",
+        "data": [
+            {
+                "indexCode": "00001.00",
+                "indexName": "恒生指数",
+                "indexShortName": "HSI",
+                "indexType": "PI",
+            },
+            {
+                "indexCode": "00999.00",
+                "indexName": "恒生高股息率指数",
+                "indexShortName": "HSHDYI",
+                "indexType": "TRI_Grs",
+            },
+        ],
+    }
+    hz_json = {
+        "code": 200,
+        "data": {
+            "totalPages": 1,
+            "records": [
+                {"indexCode": "993508", "indexName": "国元证券长三角科技50"},
+                {"indexCode": "T93508", "indexName": "国元证券长三角科技50全"},
+            ],
+        },
+    }
     calls: list[str] = []
 
     def _handler(request: httpx.Request) -> httpx.Response:
-        calls.append(str(request.url))
-        if "fundcode_search.js" in str(request.url):
+        url = str(request.url)
+        calls.append(url)
+        if "fundcode_search.js" in url:
             return httpx.Response(200, text=fund_js)
-        return httpx.Response(200, json=cb_json)
+        if "RPT_BOND_CB_LIST" in url:
+            return httpx.Response(200, json=cb_json)
+        if "csindex-home" in url:
+            return httpx.Response(200, json=csi_json)
+        if "cnindex.com.cn" in url:
+            return httpx.Response(200, json=cni_json)
+        if "hsi.com.hk" in url:
+            return httpx.Response(200, json=hsi_json)
+        if "idmt.chindices.com" in url:
+            return httpx.Response(200, json=hz_json)
+        return httpx.Response(404)
 
     multi = MultiAssetDirectory(tmp_path, transport=httpx.MockTransport(_handler))
     await multi.ensure_loaded(timeout=3.0)
     stats = multi.stats()
-    assert stats["counts"] == {"etf": 2, "fund": 2, "bond": 2}
+    assert stats["counts"] == {"index": 8, "etf": 2, "fund": 2, "bond": 2}
     assert multi.cache_path.is_file()
 
     # Re-open from disk cache without issuing any network call
@@ -785,6 +837,23 @@ async def test_multi_asset_directory_fetches_caches_and_searches_etf_fund_cb(
     hs300_hits = search_tickers_for_mentions("hs300", research_service=fake_service, limit=6)
     assert hs300_hits[0]["symbol"] == "000300.SH"
     assert hs300_hits[1]["symbol"] == "510300.SH"
+
+    # Full-market CSI, CNI, HSI (Simplified Chinese), and Huazheng index lookups
+    csi_hit = search_tickers_for_mentions("950096", research_service=fake_service, limit=5)
+    assert csi_hit[0]["symbol"] == "950096.CSI"
+    assert csi_hit[0]["name"] == "上海国企"
+
+    cni_hit = search_tickers_for_mentions("980001", research_service=fake_service, limit=5)
+    assert cni_hit[0]["symbol"] == "980001.CNI"
+    assert cni_hit[0]["name"] == "湾创100"
+
+    hsi_hit = search_tickers_for_mentions("恒生高股息", research_service=fake_service, limit=5)
+    assert hsi_hit[0]["symbol"] == "HSI00999V00.HI"
+    assert "总回报" in hsi_hit[0]["name"]
+
+    hz_hit = search_tickers_for_mentions("t93508", research_service=fake_service, limit=5)
+    assert hz_hit[0]["symbol"] == "T93508.SSI"
+    assert hz_hit[0]["asset_type"] == "index"
 
     await multi.close()
     await multi_from_disk.close()
@@ -3665,7 +3734,15 @@ def test_mentions_and_compare_resolve_csi_total_return_and_sw1_indices():
     assert hits_synth and hits_synth[0]["symbol"] == "H00999.CSI"
     assert hits_synth[0]["asset_type"] == "index"
 
-    for sym in ("H00922.CSI", "000922.CSI", "932000.CSI", "801010.SI"):
+    for sym in (
+        "H00922.CSI",
+        "000922.CSI",
+        "932000.CSI",
+        "950096.CSI",
+        "980001.CNI",
+        "993508.SSI",
+        "801010.SI",
+    ):
         assert _CN_INDEX_RE.match(sym)
         assert _TICKER_TOKEN_RE.search(f"对比 {sym} 与 000300.SH")
         assert _infer_market_and_type(sym) == ("CN", "index")

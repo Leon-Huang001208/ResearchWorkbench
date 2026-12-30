@@ -7430,6 +7430,8 @@ Functions:
 - `_submit`
 - `_invoke`
 - `_csi_index_code`
+- `_cni_index_code`
+- `_ssi_index_code`
 - `_sw_index_code`
 - `_symbol`
 - `_market_code`
@@ -7450,6 +7452,8 @@ Functions:
 - `_normalize_assets`
 - `_normalize_csindex_bars`
   - Normalize CSI official index daily bars (supports price & H/N total-return indices).
+- `_normalize_cni_bars`
+  - Normalize CNI (国证) official index daily bars from `ak.index_hist_cni`.
 - `_normalize_bars`
 - `_normalize_sina_stock_bars`
 - `_normalize_em_stock_bars`
@@ -12637,7 +12641,7 @@ Functions:
 - `_format_ticker_item`
 - `_score_ticker_row`
 - `_synthesize_six_digit_multi_assets`
-  - Synthesize direct 6-digit ETF, index, bond, CSI/SW index, or public fund candidates when not in catalog.
+  - Synthesize direct 6-digit ETF, index, bond, CSI/CNI/Huazheng/SW index, or public fund candidates when not in catalog.
 - `_resolve_asset_directory`
 - `_resolve_multi_asset_directory`
 - `_watchlist_ticker_rows`
@@ -12653,13 +12657,15 @@ Functions:
 ## `app/research_web/fingpt_harness/multi_asset_directory.py`
 
 Module docstring:
-> Account-scoped full-market CN ETF, public fund, and active convertible bond directory.
+> Account-scoped full-market CN ETF, public fund, active convertible bond, and official index directory.
 
 Imports:
 - `__future__`
 - `asset_directory`
+- `asset_official_indices`
 - `asyncio`
 - `core.observability`
+- `datahub.overseas_index_identity`
 - `datetime`
 - `httpx`
 - `json`
@@ -12674,7 +12680,7 @@ Imports:
 
 Classes:
 - `MultiAssetDirectory`
-  - Lazy, TTL-cached directory for all CN ETFs, public funds, and active convertible bonds.
+  - Lazy, TTL-cached directory for CN ETFs, public funds, convertible bonds, and official indices.
   - methods: __init__, active, stats, _is_fresh, _compile_rows, _ensure_disk_loaded, _persist_cache, _fetch_all, _refresh_runner, trigger_refresh, ensure_loaded, search, close
 
 Functions:
@@ -12683,6 +12689,14 @@ Functions:
   - Parse `fundcode_search.js` into compact `[symbol, code, name, py_low, asset_type, market]` rows.
 - `parse_eastmoney_cb_rows`
   - Parse active listed SH/SZ convertible bonds from `RPT_BOND_CB_LIST`.
+- `parse_csindex_rows`
+  - Parse official CSI/SSE/BSE index rows from `csindex.com.cn/csindex-home/index-list/query-index-item`.
+- `parse_cni_index_rows`
+  - Parse official Shenzhen & CNI (国证) index rows from `cnindex.com.cn/index/indexList`.
+- `parse_hsi_schi_rows`
+  - Parse official Hang Seng Indexes Simplified Chinese catalog from `hsi.com.hk`.
+- `parse_huazheng_index_rows`
+  - Parse official Huazheng (华证) index rows from `idmt.chindices.com/idmt-backend/api/v2/index/query`.
 
 
 ## `app/research_web/fingpt_harness/notes.py`

@@ -478,7 +478,13 @@ test('quick search catalog and symbol helpers resolve CSI total-return and SW1 i
   assert.equal(detectAssetType('932000.CSI'), 'index');
   assert.equal(detectAssetType('801010.SI'), 'index');
   assert.equal(isSupportedAssetSymbol('H00922.CSI', 'index'), true);
+  assert.equal(isSupportedAssetSymbol('950096.CSI', 'index'), true);
+  assert.equal(isSupportedAssetSymbol('980001.CNI', 'index'), true);
+  assert.equal(isSupportedAssetSymbol('993508.SSI', 'index'), true);
   assert.equal(isSupportedAssetSymbol('801010.SI', 'index'), true);
+  assert.equal(searchMultiAssetCatalog('980001')[0]?.asset, '980001.CNI');
+  assert.equal(searchMultiAssetCatalog('T93508')[0]?.asset, 'T93508.SSI');
   assert.equal(marketTagForSymbol('H00922.CSI', 'CSI', 'index'), '指数');
+  assert.equal(marketTagForSymbol('980001.CNI', 'CNI', 'index'), '指数');
   assert.equal(marketTagForSymbol('801010.SI', 'SI', 'index'), '指数');
 });

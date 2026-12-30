@@ -264,7 +264,9 @@ export function searchMultiAssetCatalog(rawQuery, { limit = 6 } = {}) {
     else if (/^159\d{3}$/.test(q)) pushDirect(`${q}.SZ`, `深交所 ETF ${q}`, 'etf', 'SZ', 'ETF', 240);
     else if (/^399\d{3}$/.test(q)) pushDirect(`${q}.SZ`, `深证指数 ${q}`, 'index', 'SZ', '指数', 240);
     else if (/^899\d{3}$/.test(q)) pushDirect(`${q}.BJ`, `北证指数 ${q}`, 'index', 'BJ', '指数', 240);
-    else if (/^93\d{4}$/.test(q)) pushDirect(`${q}.CSI`, `中证指数 ${q}`, 'index', 'CSI', '指数', 240);
+    else if (/^9[35]\d{4}$/.test(q)) pushDirect(`${q}.CSI`, `中证指数 ${q}`, 'index', 'CSI', '指数', 240);
+    else if (/^(?:98|48|97|47|92)\d{4}$/.test(q)) pushDirect(`${q}.CNI`, `国证指数 ${q}`, 'index', 'CNI', '指数', 240);
+    else if (/^99\d{4}$/.test(q)) pushDirect(`${q}.SSI`, `华证指数 ${q}`, 'index', 'SSI', '指数', 240);
     else if (/^801\d{3}$/.test(q)) pushDirect(`${q}.SI`, `申万行业指数 ${q}`, 'index', 'SI', '指数', 240);
     else if (/^000\d{3}$/.test(q)) pushDirect(`${q}.SH`, `上证/中证指数 ${q}`, 'index', 'SH', '指数', 210);
     else if (/^(113|118)\d{3}$/.test(q)) pushDirect(`${q}.SH`, `上交所债券 ${q}`, 'bond', 'SH', '债券', 230);
@@ -274,12 +276,18 @@ export function searchMultiAssetCatalog(rawQuery, { limit = 6 } = {}) {
     }
   } else {
     const qUpper = q.toUpperCase();
-    const csiTrMatch = /^([HN]\d{5})(?:\.CSI)?$/.exec(qUpper);
+    const csiTrMatch = /^([HNL]\d{5})(?:\.CSI)?$/.exec(qUpper);
     if (csiTrMatch) {
       const code = csiTrMatch[1];
-      pushDirect(`${code}.CSI`, `中证全收益指数 ${code}`, 'index', 'CSI', '指数', 260);
-    } else if (/^(?:000\d{3}|93\d{4})\.CSI$/.test(qUpper)) {
+      pushDirect(`${code}.CSI`, `中证指数 ${code}`, 'index', 'CSI', '指数', 260);
+    } else if (/^(?:000\d{3}|9[35]\d{4})\.CSI$/.test(qUpper)) {
       pushDirect(qUpper, `中证指数 ${qUpper.split('.')[0]}`, 'index', 'CSI', '指数', 260);
+    } else if (/^((?:98|48|97|47|92)\d{4}|CN\d{4})(?:\.CNI)?$/.test(qUpper)) {
+      const code = qUpper.split('.')[0];
+      pushDirect(`${code}.CNI`, `国证指数 ${code}`, 'index', 'CNI', '指数', 260);
+    } else if (/^(99\d{4}|T\d{5})(?:\.SSI)?$/.test(qUpper)) {
+      const code = qUpper.split('.')[0];
+      pushDirect(`${code}.SSI`, `华证指数 ${code}`, 'index', 'SSI', '指数', 260);
     } else if (/^801\d{3}\.SI$/.test(qUpper)) {
       pushDirect(qUpper, `申万行业指数 ${qUpper.split('.')[0]}`, 'index', 'SI', '指数', 260);
     }
@@ -399,8 +407,9 @@ export function normalizeAssetSymbol(raw) {
   const hk = /^(\d{1,5})(?:\.HK)?$/.exec(text);
   if (hk) return `${hk[1].padStart(5, '0')}.HK`;
   if (GLOBAL_INDEX_SET.has(text)) return text;
-  if (/^(?:000[0-9]{3}|93[0-9]{4}|[HN][0-9]{5})\.CSI$/.test(text)) return text;
-  if (/^[HN][0-9]{5}$/.test(text)) return `${text}.CSI`;
+  if (/^(?:000[0-9]{3}|9[35][0-9]{4}|[HNL][0-9]{5})\.CSI$/.test(text)) return text;
+  if (/^[HNL][0-9]{5}$/.test(text)) return `${text}.CSI`;
+  if (/^[A-Z0-9]{4,12}\.(?:CNI|SSI)$/.test(text)) return text;
   if (/^801[0-9]{3}\.SI$/.test(text)) return text;
   if (/^[0-9]{6}\.(SH|SZ|BJ|OF|IB)$/.test(text)) return text;
   const prefixed = text.match(/^(SH|SZ|BJ|OF)([0-9]{6})$/);
@@ -481,7 +490,7 @@ export function detectAssetType(symbol, explicitType = '') {
   if (isOverseasEquitySymbol(upper) && (!explicit || explicit === 'stock')) return 'stock';
   if (['index', 'etf', 'fund', 'bond', 'futures', 'commodity'].includes(explicit)) return explicit;
   if (/^[0-9]{6}\.OF$/.test(upper)) return 'fund';
-  if (/^(?:000\d{3}\.SH|93\d{4}\.SH|399\d{3}\.SZ|899\d{3}\.BJ|(?:000\d{3}|93\d{4}|[HN]\d{5})\.CSI|801\d{3}\.SI)$/.test(upper)) return 'index';
+  if (/^(?:000\d{3}\.SH|93\d{4}\.SH|399\d{3}\.SZ|899\d{3}\.BJ|(?:000\d{3}|9[35]\d{4}|[HNL]\d{5})\.CSI|[A-Z0-9]{4,12}\.(?:CNI|SSI)|801\d{3}\.SI)$/.test(upper)) return 'index';
   if (/^(5[168]\d{4}\.SH|159\d{3}\.SZ)$/.test(upper)) return 'etf';
   if (/^(11\d{4}\.SH|12\d{4}\.SZ|[0-9]{6}\.IB)$/.test(upper)) return 'bond';
   if (COMMODITY_SPOT_SYMBOLS.has(upper) || (/^(AU|AG|PT)\d{4}$/.test(upper) && (upper.endsWith('9999') || upper.endsWith('9995')))) return 'commodity';
@@ -495,7 +504,7 @@ export function isSupportedAssetSymbol(symbol, assetType = 'stock') {
   const resolved = detectAssetType(upper, assetType);
   if (isOverseasEquitySymbol(upper)) return resolved === 'stock';
   if (resolved === 'stock') return isCnEquitySymbol(upper);
-  if (resolved === 'index') return isDirectoryIndex(upper) || GLOBAL_INDEX_SET.has(normalizeAssetSymbol(upper)) || /^(?:[0-9]{6}\.(?:SH|SZ|BJ)|(?:000[0-9]{3}|93[0-9]{4}|[HN][0-9]{5})\.CSI|801[0-9]{3}\.SI)$/.test(upper);
+  if (resolved === 'index') return isDirectoryIndex(upper) || GLOBAL_INDEX_SET.has(normalizeAssetSymbol(upper)) || /^(?:[0-9]{6}\.(?:SH|SZ|BJ)|(?:000[0-9]{3}|9[35][0-9]{4}|[HNL][0-9]{5})\.CSI|[A-Z0-9]{4,12}\.(?:CNI|SSI)|801[0-9]{3}\.SI)$/.test(upper);
   if (resolved === 'etf' || resolved === 'fund') return /^[0-9]{6}(?:\.(SH|SZ|BJ|OF))?$/.test(upper);
   if (resolved === 'bond') return /^[0-9]{6}(?:\.(SH|SZ|IB))?$/.test(upper);
   if (resolved === 'futures' || resolved === 'commodity') return /^[A-Z0-9._-]{2,20}$/.test(upper);
@@ -1861,9 +1870,9 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         }
       })(),
       (async () => {
-        // CSI total-return/price (.CSI) and Shenwan SW1 (.SI) are EOD series served by get_index_kline;
+        // CSI (.CSI), CNI (.CNI), Huazheng (.SSI), and Shenwan SW1 (.SI) are EOD series served by get_index_kline;
         // their quote header is populated directly from the trailing daily bars below.
-        if (/^(?:(?:000\d{3}|93\d{4}|[HN]\d{5})\.CSI|801\d{3}\.SI)$/i.test(symbol)) return;
+        if (/^(?:(?:000\d{3}|9[35]\d{4}|[HNL]\d{5})\.CSI|[A-Z0-9]{4,12}\.(?:CNI|SSI)|801\d{3}\.SI)$/i.test(symbol)) return;
         try {
           const quoteArgs = isDirectoryIndex(symbol) ? { index: symbol } : { index_set: isGlobal ? 'global-v1' : 'core-v1' };
           let res = await callTool('get_index_quote', quoteArgs, { scope: 'market', refresh, signal });

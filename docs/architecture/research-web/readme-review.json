@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "将 9 只核心中证官方全收益/宽基指数（.CSI，如 H00922.CSI）与 31 只申万一级行业指数（801xxx.SI）同步纳入全局快捷搜索、资产页加载、FinGPT @ 提及目录及 Compare Studio 选标/预取，并支持直达输入合法 .CSI/.SI 代码，保持 README 安装入口、端口与权限体系不变。",
-  "reason": "README 描述的安装入口、Web 流程、端口、账号与权限体系均未变化，本次属于全站多资产目录与搜索索引对已打通中证/申万指数的补全。"
+  "summary": "在 MultiAssetDirectory 与 WorkDisk 研究湖中全量接入中证(~3,035)、国证(~1,483)、恒生简体中文(~776)、华证(~714)、申万一级(31)、核心全收益与全球主要大盘指数及中债收益率曲线，打通 .CSI/.CNI/.SSI/.HI/.SI 全站搜索、资产页、Compare 预取与每日盘前/盘后增量同步，保持 README 安装入口、端口与权限体系不变。",
+  "reason": "README 描述的安装入口、Web 流程、端口、账号与权限体系均未变化，本次属于全市场指数目录、DataHub 指数契约与 WorkDisk 每日增量同步的扩展。"
 }

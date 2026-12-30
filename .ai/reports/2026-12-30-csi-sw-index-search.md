@@ -19,5 +19,6 @@
 ### Web UI / Search 独立评审（`ui`）
 - 仅在 `asset-datahub.mjs`、`AssetSearchBox.tsx`、`asset-candidates.ts` 内扩展目录与 symbol 规则，未改动任何视觉样式、布局或 CSS Token（`check_ui_tokens.mjs` 保持 PASS）。
 
-<!-- architecture-review {"group":"alphadesk-qa","structure":"unchanged","reason":"在既有 fingpt_harness/mentions.py 与 compare_prefetch.py 内扩充中证 .CSI 与申万 .SI 指数目录及代码识别正则，不改动 HTTP 路由、鉴权或持久化结构。","diagrams":[]} -->
-<!-- architecture-review {"group":"ui","structure":"unchanged","reason":"在既有 ui/asset-datahub.mjs 与 ui_frontend/src/{AssetSearchBox.tsx,asset-candidates.ts} 内扩充指数目录、归一化与直达搜索匹配，不改动页面结构、视觉样式或状态流。","diagrams":[]} -->
+<!-- architecture-review {"group":"alphadesk-qa","structure":"unchanged","reason":"在既有 MultiAssetDirectory、mentions.py 与 compare_prefetch.py 内接入中证/国证/恒生简体中文/华证官方全量目录与 .CSI/.CNI/.SSI 代码识别，沿用 24h 账号级磁盘缓存与毫秒内存搜索，不改动 HTTP 路由、鉴权或存储架构。","diagrams":[]} -->
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"在既有 task_contracts.py、providers_akshare.py 与 local_store/reader.py 内扩展 .CSI（含 95xxxx/Lxxxxx）、.CNI（免密钥 index_hist_cni）与 .SSI（WorkDisk 每日快照读穿）指数契约，不新增外部依赖、独立服务或表结构。","diagrams":[]} -->
+<!-- architecture-review {"group":"ui","structure":"unchanged","reason":"在既有 ui/asset-datahub.mjs 与 ui_frontend/src/{AssetSearchBox.tsx,asset-candidates.ts} 内扩充 .CSI/.CNI/.SSI/.SI 指数目录、归一化与直达搜索匹配，不改动页面结构、视觉样式或状态流。","diagrams":[]} -->

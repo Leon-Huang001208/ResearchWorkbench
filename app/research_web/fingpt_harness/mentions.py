@@ -675,6 +675,248 @@ _FALLBACK_TICKERS: tuple[dict[str, Any], ...] = (
         "asset_type": "index",
         "aliases": ("932000", "zz2000", "csi2000", "中证2000"),
     },
+    # Extended verified core CSI H-prefix total-return & flagship indices
+    {
+        "symbol": "H00985.CSI",
+        "code": "H00985",
+        "name": "中证全指全收益指数",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("h00985", "zzqzqsy", "中证全指全收益"),
+    },
+    {
+        "symbol": "H00906.CSI",
+        "code": "H00906",
+        "name": "中证800全收益指数",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("h00906", "zz800qsy", "中证800全收益"),
+    },
+    {
+        "symbol": "H00903.CSI",
+        "code": "H00903",
+        "name": "中证A100全收益指数",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("h00903", "zza100qsy", "中证a100全收益"),
+    },
+    {
+        "symbol": "H00015.CSI",
+        "code": "H00015",
+        "name": "上证红利全收益指数",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("h00015", "szhlqsy", "上证红利全收益"),
+    },
+    {
+        "symbol": "H00932.CSI",
+        "code": "H00932",
+        "name": "中证主要消费全收益指数",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("h00932", "zyxfqsy", "主要消费全收益"),
+    },
+    {
+        "symbol": "H00933.CSI",
+        "code": "H00933",
+        "name": "中证医药卫生全收益指数",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("h00933", "yywsqsy", "医药卫生全收益"),
+    },
+    {
+        "symbol": "H00986.CSI",
+        "code": "H00986",
+        "name": "中证全指能源全收益指数",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("h00986", "qznyqsy", "全指能源全收益"),
+    },
+    {
+        "symbol": "H00987.CSI",
+        "code": "H00987",
+        "name": "中证全指原材料全收益指数",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("h00987", "qzyclqsy", "全指材料全收益"),
+    },
+    {
+        "symbol": "H00988.CSI",
+        "code": "H00988",
+        "name": "中证全指工业全收益指数",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("h00988", "qzgyqsy", "全指工业全收益"),
+    },
+    {
+        "symbol": "H00989.CSI",
+        "code": "H00989",
+        "name": "中证全指可选消费全收益指数",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("h00989", "qzkxqsy", "全指可选消费全收益"),
+    },
+    {
+        "symbol": "H00990.CSI",
+        "code": "H00990",
+        "name": "中证全指主要消费全收益指数",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("h00990", "qzxfqsy", "全指消费全收益"),
+    },
+    {
+        "symbol": "H00991.CSI",
+        "code": "H00991",
+        "name": "中证全指医药卫生全收益指数",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("h00991", "qzyyqsy", "全指医药全收益"),
+    },
+    {
+        "symbol": "H00992.CSI",
+        "code": "H00992",
+        "name": "中证全指金融地产全收益指数",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("h00992", "qzjrdcqsy", "金融地产全收益"),
+    },
+    {
+        "symbol": "H00993.CSI",
+        "code": "H00993",
+        "name": "中证全指信息技术全收益指数",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("h00993", "qzxxjsqsy", "全指信息全收益"),
+    },
+    {
+        "symbol": "H00994.CSI",
+        "code": "H00994",
+        "name": "中证全指通信服务全收益指数",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("h00994", "qztxqsy", "全指通信全收益"),
+    },
+    {
+        "symbol": "H00995.CSI",
+        "code": "H00995",
+        "name": "中证全指公用事业全收益指数",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("h00995", "qzgysyqsy", "全指公用全收益"),
+    },
+    {
+        "symbol": "H30184.CSI",
+        "code": "H30184",
+        "name": "中证全指半导体产品与设备指数",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("h30184", "bdt", "中华半导体", "中证半导体"),
+    },
+    {
+        "symbol": "H30533.CSI",
+        "code": "H30533",
+        "name": "中证海外中国互联网50指数",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("h30533", "zghl50", "中国互联网50", "中概互联50"),
+    },
+    {
+        "symbol": "H30094.CSI",
+        "code": "H30094",
+        "name": "中证主要消费红利指数",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("h30094", "xfhl", "消费红利"),
+    },
+    {
+        "symbol": "H11136.CSI",
+        "code": "H11136",
+        "name": "中证海外中国互联网指数",
+        "market": "CN",
+        "asset_type": "index",
+        "aliases": ("h11136", "zghl", "中国互联网"),
+    },
+    # Global major market indices beyond US/HK core
+    {
+        "symbol": "HXC",
+        "code": "HXC",
+        "name": "纳斯达克中国金龙指数",
+        "market": "US",
+        "asset_type": "index",
+        "aliases": ("hxc", "zgjl", "金龙指数", "中概金龙"),
+    },
+    {
+        "symbol": "N225.GI",
+        "code": "N225",
+        "name": "日经225指数",
+        "market": "JP",
+        "asset_type": "index",
+        "aliases": ("n225", "nky", "rj225", "日经225", "日经"),
+    },
+    {
+        "symbol": "GDAXI.GI",
+        "code": "GDAXI",
+        "name": "德国DAX30指数",
+        "market": "DE",
+        "asset_type": "index",
+        "aliases": ("gdaxi", "dax", "dgdax", "德国dax"),
+    },
+    {
+        "symbol": "FTSE.GI",
+        "code": "FTSE",
+        "name": "英国富时100指数",
+        "market": "UK",
+        "asset_type": "index",
+        "aliases": ("ftse", "ukx", "fs100", "富时100"),
+    },
+    {
+        "symbol": "FCHI.GI",
+        "code": "FCHI",
+        "name": "法国CAC40指数",
+        "market": "FR",
+        "asset_type": "index",
+        "aliases": ("fchi", "cac40", "cac", "法国cac40"),
+    },
+    {
+        "symbol": "KS11.GI",
+        "code": "KS11",
+        "name": "韩国KOSPI综合指数",
+        "market": "KR",
+        "asset_type": "index",
+        "aliases": ("ks11", "kospi", "hg", "韩国综合"),
+    },
+    {
+        "symbol": "BSESN.GI",
+        "code": "BSESN",
+        "name": "印度孟买SENSEX指数",
+        "market": "IN",
+        "asset_type": "index",
+        "aliases": ("bsesn", "sensex", "yd", "印度sensex"),
+    },
+    {
+        "symbol": "TWII.GI",
+        "code": "TWII",
+        "name": "台湾加权指数",
+        "market": "TW",
+        "asset_type": "index",
+        "aliases": ("twii", "twse", "tw", "台湾加权"),
+    },
+    {
+        "symbol": "FTSE_A50",
+        "code": "FTSE_A50",
+        "name": "富时中国A50指数",
+        "market": "SG",
+        "asset_type": "index",
+        "aliases": ("a50", "fsa50", "ftsea50", "富时a50"),
+    },
+    {
+        "symbol": "DXY",
+        "code": "DXY",
+        "name": "美元指数",
+        "market": "US",
+        "asset_type": "index",
+        "aliases": ("dxy", "myzs", "美元指数", "usdindex"),
+    },
     # 31 Shenwan SW1 industry indices (synced to local WorkDisk lake)
     {
         "symbol": "801010.SI",
@@ -1366,9 +1608,9 @@ def _score_ticker_row(row: dict[str, Any], q_low: str) -> int:
 
 
 def _synthesize_six_digit_multi_assets(q_low: str) -> list[tuple[int, dict[str, Any]]]:
-    """Synthesize direct 6-digit ETF, index, bond, CSI/SW index, or public fund candidates when not in catalog."""
+    """Synthesize direct 6-digit ETF, index, bond, CSI/CNI/Huazheng/SW index, or public fund candidates when not in catalog."""
     q_up = q_low.upper()
-    csi_tr_match = re.fullmatch(r"([HN]\d{5})(?:\.CSI)?", q_up)
+    csi_tr_match = re.fullmatch(r"([HNL]\d{5})(?:\.CSI)?", q_up)
     if csi_tr_match:
         code = csi_tr_match.group(1)
         return [
@@ -1377,13 +1619,13 @@ def _synthesize_six_digit_multi_assets(q_low: str) -> list[tuple[int, dict[str, 
                 {
                     "symbol": f"{code}.CSI",
                     "code": code,
-                    "name": f"中证全收益指数 {code}",
+                    "name": f"中证指数 {code}",
                     "market": "CN",
                     "asset_type": "index",
                 },
             )
         ]
-    if re.fullmatch(r"(?:000\d{3}|93\d{4})\.CSI", q_up):
+    if re.fullmatch(r"(?:000\d{3}|93\d{4}|95\d{4})\.CSI", q_up):
         code = q_up.split(".", 1)[0]
         return [
             (
@@ -1392,6 +1634,36 @@ def _synthesize_six_digit_multi_assets(q_low: str) -> list[tuple[int, dict[str, 
                     "symbol": q_up,
                     "code": code,
                     "name": f"中证指数 {code}",
+                    "market": "CN",
+                    "asset_type": "index",
+                },
+            )
+        ]
+    cni_match = re.fullmatch(r"((?:98|48|97|47|92)\d{4}|CN\d{4})(?:\.CNI)?", q_up)
+    if cni_match:
+        code = cni_match.group(1)
+        return [
+            (
+                870,
+                {
+                    "symbol": f"{code}.CNI",
+                    "code": code,
+                    "name": f"国证指数 {code}",
+                    "market": "CN",
+                    "asset_type": "index",
+                },
+            )
+        ]
+    hz_match = re.fullmatch(r"(99\d{4}|T\d{5})(?:\.SSI)?", q_up)
+    if hz_match:
+        code = hz_match.group(1)
+        return [
+            (
+                870,
+                {
+                    "symbol": f"{code}.SSI",
+                    "code": code,
+                    "name": f"华证指数 {code}",
                     "market": "CN",
                     "asset_type": "index",
                 },
@@ -1466,7 +1738,7 @@ def _synthesize_six_digit_multi_assets(q_low: str) -> list[tuple[int, dict[str, 
                 },
             )
         )
-    elif re.match(r"^93\d{4}$", q_low):
+    elif re.match(r"^9[35]\d{4}$", q_low):
         out.append(
             (
                 850,
@@ -1602,7 +1874,7 @@ def _watchlist_ticker_rows(research_service: Any) -> list[dict[str, Any]]:
             if not market:
                 market = (
                     "CN"
-                    if suffix in {"SH", "SZ", "BJ", "CSI", "SI"}
+                    if suffix in {"SH", "SZ", "BJ", "CSI", "SI", "CNI", "SSI"}
                     else (
                         "HK"
                         if suffix in {"HK", "HI"}

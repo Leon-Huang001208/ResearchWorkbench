@@ -1,8 +1,9 @@
-"""Account-scoped full-market CN ETF, public fund, and active convertible bond directory.
+"""Account-scoped full-market CN ETF, public fund, active convertible bond, and official index directory.
 
-Uses two already-registered read-only Eastmoney endpoints (`fundcode_search.js` and
-`RPT_BOND_CB_LIST`), persists a compact 0600 JSON cache with a 24h TTL under the
-account's Store root, and serves millisecond in-memory pinyin/code/name searches.
+Uses official read-only public endpoints (Eastmoney ETF/fund/CB, CSI official index list,
+CNI/SZSE official index list, Hang Seng Indexes Simplified Chinese metadata, and Huazheng
+Index Explorer v2), persists a compact 0600 JSON cache with a 24h TTL under the account's
+Store root, and serves millisecond in-memory pinyin/code/name searches.
 """
 
 from __future__ import annotations
@@ -23,6 +24,8 @@ import httpx
 from core.observability import get_logger
 
 from ..asset_directory import pinyin_abbr
+from ..asset_official_indices import KNOWN as OFFICIAL_INDEX_KNOWN
+from ..datahub.overseas_index_identity import HSI_PRICE_CODES
 from ..tenant_policy import local_data_bridge_required
 
 log = get_logger(__name__)
@@ -30,22 +33,36 @@ log = get_logger(__name__)
 FUND_SEARCH_URL = "https://fund.eastmoney.com/js/fundcode_search.js"
 CB_LIST_URL = "https://datacenter-web.eastmoney.com/api/data/v1/get"
 CB_COLUMNS = "SECURITY_CODE,SECURITY_NAME_ABBR,TRADE_MARKET,LISTING_DATE,DELIST_DATE"
+CSI_INDEX_LIST_URL = "https://www.csindex.com.cn/csindex-home/index-list/query-index-item"
+CNI_INDEX_LIST_URL = "https://www.cnindex.com.cn/index/indexList"
+HSI_SCHI_INDEX_LIST_URL = (
+    "https://www.hsi.com.hk/api/wsit-hsi-ddoc-ea-public-website-proxy/v1/"
+    "product-data/pub/indexes/metadata/v2?data=allIndexes&language=schi"
+)
+HUAZHENG_INDEX_LIST_URL = "https://idmt.chindices.com/idmt-backend/api/v2/index/query"
 
 TTL_SECONDS = 24 * 60 * 60
 MAX_FUND_BYTES = 8 * 1024 * 1024
+MAX_INDEX_BYTES = 8 * 1024 * 1024
 MAX_CB_PAGES = 6
 CB_PAGE_SIZE = 500
-CACHE_SCHEMA_VERSION = 1
+HUAZHENG_PAGE_SIZE = 200
+MAX_HUAZHENG_PAGES = 8
+CACHE_SCHEMA_VERSION = 2
 
 _FUND_ARRAY_RE = re.compile(r"var\s+r\s*=\s*(\[.*\])\s*;", re.DOTALL)
 _SSE_ETF_RE = re.compile(r"^(?:51[0-8]\d{3}|56\d{4}|58\d{4})$")
 _SZSE_ETF_RE = re.compile(r"^159\d{3}$")
 _SIX_DIGITS_RE = re.compile(r"^\d{6}$")
+_CSI_CODE_RE = re.compile(r"^(?:000\d{3}|399\d{3}|899\d{3}|93\d{4}|95\d{4}|[HNL]\d{5})$")
+_CNI_CODE_RE = re.compile(r"^[A-Z0-9]{4,12}$")
+_HUAZHENG_CODE_RE = re.compile(r"^[A-Z0-9]{4,12}$")
 
 # Tuple shape in memory: (symbol, code, name, name_low, py_low, asset_type, market)
 _IndexRow = tuple[str, str, str, str, str, str, str]
 
 _TYPE_PRIORITY = {
+    "index": 4,
     "etf": 3,
     "bond": 2,
     "fund": 1,
@@ -222,8 +239,119 @@ def parse_eastmoney_cb_rows(raw_rows: list[dict[str, Any]]) -> list[list[str]]:
     return rows
 
 
+def parse_csindex_rows(raw_rows: list[dict[str, Any]]) -> list[list[str]]:
+    """Parse official CSI/SSE/BSE index rows from `csindex.com.cn/csindex-home/index-list/query-index-item`."""
+    rows: list[list[str]] = []
+    seen: set[str] = set()
+    for entry in raw_rows or []:
+        if not isinstance(entry, dict):
+            continue
+        code = str(entry.get("indexCode") or "").strip().upper()
+        name = str(entry.get("indexName") or "").strip()
+        if not code or not name or not _CSI_CODE_RE.match(code):
+            continue
+        if code.startswith("000"):
+            symbol = f"{code}.SH"
+        elif code.startswith("399"):
+            symbol = f"{code}.SZ"
+        elif code.startswith("899"):
+            symbol = f"{code}.BJ"
+        else:
+            symbol = f"{code}.CSI"
+        if symbol in seen:
+            continue
+        seen.add(symbol)
+        py_low = _name_pinyin_abbr(name)
+        rows.append([symbol, code, name, py_low, "index", "CN"])
+    return rows
+
+
+def parse_cni_index_rows(raw_rows: list[dict[str, Any]]) -> list[list[str]]:
+    """Parse official Shenzhen & CNI (国证) index rows from `cnindex.com.cn/index/indexList`."""
+    rows: list[list[str]] = []
+    seen: set[str] = set()
+    for entry in raw_rows or []:
+        if not isinstance(entry, dict):
+            continue
+        code = str(entry.get("indexcode") or "").strip().upper()
+        name = str(entry.get("indexname") or "").strip()
+        if not code or not name or not _CNI_CODE_RE.match(code):
+            continue
+        symbol = f"{code}.SZ" if re.fullmatch(r"399\d{3}", code) else f"{code}.CNI"
+        if symbol in seen:
+            continue
+        seen.add(symbol)
+        py_low = _name_pinyin_abbr(name)
+        rows.append([symbol, code, name, py_low, "index", "CN"])
+    return rows
+
+
+def parse_hsi_schi_rows(raw_rows: list[dict[str, Any]]) -> list[list[str]]:
+    """Parse official Hang Seng Indexes Simplified Chinese catalog from `hsi.com.hk`."""
+    rows: list[list[str]] = []
+    seen: set[str] = set()
+    known_hk = OFFICIAL_INDEX_KNOWN.get("HK") or {}
+    for entry in raw_rows or []:
+        if not isinstance(entry, dict):
+            continue
+        official_code = str(entry.get("indexCode") or "").strip()
+        name = str(entry.get("indexName") or "").strip()
+        short = str(entry.get("indexShortName") or "").strip().upper()
+        idx_type = str(entry.get("indexType") or "").strip()
+        if not official_code or not name or not re.fullmatch(r"[0-9]{5}\.[0-9]{2}", official_code):
+            continue
+        if official_code in known_hk:
+            symbol = known_hk[official_code]
+            code = short or symbol.split(".", 1)[0]
+        elif official_code in HSI_PRICE_CODES and idx_type == "PI":
+            mapped_short, _ = HSI_PRICE_CODES[official_code]
+            symbol = f"{mapped_short}.HI"
+            code = mapped_short
+        else:
+            symbol = f"HSI{official_code.replace('.', 'V')}.HI"
+            code = short or symbol.split(".", 1)[0]
+        if symbol in seen:
+            continue
+        seen.add(symbol)
+        # Preserve return-basis clarity for TRI variants when name doesn't already distinguish it
+        display_name = name
+        if idx_type == "TRI_Grs" and "全收益" not in display_name and "总回报" not in display_name:
+            display_name = f"{display_name}（总回报）"
+        elif (
+            idx_type == "TRI_Net" and "净回报" not in display_name and "净收益" not in display_name
+        ):
+            display_name = f"{display_name}（净回报）"
+        py_parts = [_name_pinyin_abbr(name)]
+        if short:
+            py_parts.append(short.lower())
+        py_parts.append(official_code.lower())
+        py_low = " ".join(p for p in py_parts if p)
+        rows.append([symbol, code, display_name, py_low, "index", "HK"])
+    return rows
+
+
+def parse_huazheng_index_rows(raw_rows: list[dict[str, Any]]) -> list[list[str]]:
+    """Parse official Huazheng (华证) index rows from `idmt.chindices.com/idmt-backend/api/v2/index/query`."""
+    rows: list[list[str]] = []
+    seen: set[str] = set()
+    for entry in raw_rows or []:
+        if not isinstance(entry, dict):
+            continue
+        code = str(entry.get("indexCode") or "").strip().upper()
+        name = str(entry.get("indexName") or entry.get("fullName") or "").strip()
+        if not code or not name or not _HUAZHENG_CODE_RE.match(code):
+            continue
+        symbol = f"{code}.SSI"
+        if symbol in seen:
+            continue
+        seen.add(symbol)
+        py_low = _name_pinyin_abbr(name)
+        rows.append([symbol, code, name, py_low, "index", "CN"])
+    return rows
+
+
 class MultiAssetDirectory:
-    """Lazy, TTL-cached directory for all CN ETFs, public funds, and active convertible bonds."""
+    """Lazy, TTL-cached directory for CN ETFs, public funds, convertible bonds, and official indices."""
 
     def __init__(
         self,
@@ -238,7 +366,7 @@ class MultiAssetDirectory:
         self._transport = transport
         self._index: list[_IndexRow] = []
         self._retrieved_epoch: float = 0.0
-        self._counts: dict[str, int] = {"etf": 0, "fund": 0, "bond": 0}
+        self._counts: dict[str, int] = {"index": 0, "etf": 0, "fund": 0, "bond": 0}
         self._task: asyncio.Task[None] | None = None
         self._closed = False
         self._disk_checked = False
@@ -263,13 +391,18 @@ class MultiAssetDirectory:
 
     def _compile_rows(self, compact_rows: list[list[str]]) -> None:
         compiled: list[_IndexRow] = []
-        counts = {"etf": 0, "fund": 0, "bond": 0}
+        counts = {"index": 0, "etf": 0, "fund": 0, "bond": 0}
+        seen_symbols: set[str] = set()
         for row in compact_rows:
             if not isinstance(row, list) or len(row) < 6:
                 continue
             symbol, code, name, py_low, asset_type, market = (str(v) for v in row[:6])
             if not symbol or not name:
                 continue
+            sym_key = symbol.upper()
+            if sym_key in seen_symbols:
+                continue
+            seen_symbols.add(sym_key)
             compiled.append((symbol, code, name, name.lower(), py_low.lower(), asset_type, market))
             if asset_type in counts:
                 counts[asset_type] += 1
@@ -405,10 +538,149 @@ class MultiAssetDirectory:
                 )
                 return []
 
-        async with httpx.AsyncClient(**client_kwargs) as client:
-            fund_rows, cb_rows = await asyncio.gather(_load_funds(), _load_cbs())
+        async def _load_csindex() -> list[list[str]]:
+            try:
+                resp = await client.post(
+                    CSI_INDEX_LIST_URL,
+                    json={
+                        "sorter": {"sortField": "null", "sortOrder": None},
+                        "pager": {"pageNum": 1, "pageSize": 5000},
+                        "indexFilter": {"indexSeries": None},
+                    },
+                    headers={"Content-Type": "application/json;charset=UTF-8"},
+                )
+                resp.raise_for_status()
+                if len(resp.content) > MAX_INDEX_BYTES:
+                    raise ValueError("csindex_catalog_too_large")
+                payload = resp.json()
+                raw_rows = payload.get("data") if isinstance(payload, dict) else None
+                if not isinstance(raw_rows, list):
+                    return []
+                return await asyncio.to_thread(parse_csindex_rows, raw_rows)
+            except Exception as exc:  # noqa: BLE001 - partial load still useful
+                log.warning(
+                    "multi_asset_directory_csindex_fetch_failed",
+                    error_type=type(exc).__name__,
+                )
+                return []
 
-        combined = [*cb_rows, *fund_rows]
+        async def _load_cni() -> list[list[str]]:
+            try:
+                resp = await client.get(
+                    CNI_INDEX_LIST_URL,
+                    params={"channelCode": "-1", "rows": "2000", "pageNum": "1"},
+                )
+                resp.raise_for_status()
+                payload = resp.json()
+                data_obj = payload.get("data") if isinstance(payload, dict) else None
+                raw_rows = data_obj.get("rows") if isinstance(data_obj, dict) else None
+                if not isinstance(raw_rows, list):
+                    return []
+                return await asyncio.to_thread(parse_cni_index_rows, raw_rows)
+            except Exception as exc:  # noqa: BLE001 - partial load still useful
+                log.warning(
+                    "multi_asset_directory_cni_fetch_failed",
+                    error_type=type(exc).__name__,
+                )
+                return []
+
+        async def _load_hsi_schi() -> list[list[str]]:
+            try:
+                resp = await client.get(HSI_SCHI_INDEX_LIST_URL)
+                resp.raise_for_status()
+                payload = resp.json()
+                if not isinstance(payload, dict) or str(payload.get("code", "")) != "0":
+                    return []
+                raw_rows = payload.get("data")
+                if not isinstance(raw_rows, list):
+                    return []
+                return await asyncio.to_thread(parse_hsi_schi_rows, raw_rows)
+            except Exception as exc:  # noqa: BLE001 - partial load still useful
+                log.warning(
+                    "multi_asset_directory_hsi_fetch_failed",
+                    error_type=type(exc).__name__,
+                )
+                return []
+
+        async def _load_huazheng() -> list[list[str]]:
+            try:
+                base_filters = {
+                    "assetClass": [],
+                    "indexCategory": [],
+                    "usesExternalData": None,
+                    "isBranded": None,
+                    "productCodeOrName": None,
+                    "ioscoFlag": None,
+                    "indexType": None,
+                    "marketCoverage": [],
+                    "weightingMethod": [],
+                    "componentCount": [],
+                    "adjustFrequency": [],
+                    "hotspot": [],
+                }
+
+                async def _hz_page(page: int) -> tuple[list[dict[str, Any]], int]:
+                    resp = await client.post(
+                        HUAZHENG_INDEX_LIST_URL,
+                        json={
+                            "queryParam": "",
+                            "filters": base_filters,
+                            "pageable": {
+                                "page": page,
+                                "size": HUAZHENG_PAGE_SIZE,
+                                "sort": {"field": None, "direction": "asc"},
+                            },
+                        },
+                        headers={"Accept-Language": "zh-CN"},
+                    )
+                    resp.raise_for_status()
+                    payload = resp.json()
+                    data_obj = payload.get("data") if isinstance(payload, dict) else None
+                    recs = data_obj.get("records") if isinstance(data_obj, dict) else None
+                    total_pages = (
+                        int(data_obj.get("totalPages") or 1) if isinstance(data_obj, dict) else 1
+                    )
+                    if not isinstance(recs, list):
+                        return [], total_pages
+                    return [r for r in recs if isinstance(r, dict)], total_pages
+
+                first_recs, total_pages = await _hz_page(1)
+                all_recs = list(first_recs)
+                capped = min(total_pages, MAX_HUAZHENG_PAGES)
+                if capped >= 2:
+                    extra = await asyncio.gather(
+                        *(_hz_page(p) for p in range(2, capped + 1)),
+                        return_exceptions=True,
+                    )
+                    for item in extra:
+                        if isinstance(item, tuple):
+                            all_recs.extend(item[0])
+                return await asyncio.to_thread(parse_huazheng_index_rows, all_recs)
+            except Exception as exc:  # noqa: BLE001 - partial load still useful
+                log.warning(
+                    "multi_asset_directory_huazheng_fetch_failed",
+                    error_type=type(exc).__name__,
+                )
+                return []
+
+        async with httpx.AsyncClient(**client_kwargs) as client:
+            (
+                fund_rows,
+                cb_rows,
+                csi_rows,
+                cni_rows,
+                hsi_rows,
+                hz_rows,
+            ) = await asyncio.gather(
+                _load_funds(),
+                _load_cbs(),
+                _load_csindex(),
+                _load_cni(),
+                _load_hsi_schi(),
+                _load_huazheng(),
+            )
+
+        combined = [*csi_rows, *cni_rows, *hsi_rows, *hz_rows, *cb_rows, *fund_rows]
         if not combined:
             raise RuntimeError("multi_asset_directory_empty")
         return combined
@@ -426,6 +698,7 @@ class MultiAssetDirectory:
             log.info(
                 "multi_asset_directory_refreshed",
                 total=len(self._index),
+                index=self._counts["index"],
                 etf=self._counts["etf"],
                 fund=self._counts["fund"],
                 bond=self._counts["bond"],
@@ -478,18 +751,24 @@ class MultiAssetDirectory:
         scored: list[tuple[int, int, int, _IndexRow]] = []
         for row in self._index:
             symbol, code, name, name_low, py_low, asset_type, _market = row
-            if q_low not in py_low and q_low not in name_low and q_low not in code:
-                continue
+            code_low = code.lower()
             sym_low = symbol.lower()
-            if q_low == code or q_low == sym_low or q_low == name_low:
+            if (
+                q_low not in py_low
+                and q_low not in name_low
+                and q_low not in code_low
+                and q_low not in sym_low
+            ):
+                continue
+            if q_low == code_low or q_low == sym_low or q_low == name_low:
                 score = 1000
-            elif py_low and q_low == py_low:
+            elif py_low and (q_low == py_low or q_low in py_low.split()):
                 score = 950
-            elif code.startswith(q_low):
+            elif code_low.startswith(q_low) or sym_low.startswith(q_low):
                 score = 820
             elif name_low.startswith(q_low):
                 score = 780
-            elif py_low.startswith(q_low):
+            elif py_low.startswith(q_low) or any(tok.startswith(q_low) for tok in py_low.split()):
                 score = 740
             elif q_low in name_low:
                 score = 540
