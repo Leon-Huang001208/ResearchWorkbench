@@ -1756,7 +1756,14 @@ def test_local_store_routes_serve_unified_lake_status_gaps_and_guard_legacy_sync
         assert body["initialized"] is True
         assert body["open_gaps_count"] == 1
         assert len(body["datasets"]) >= 25
-        assert any(d["dataset_id"] == "bars_daily_raw" for d in body["datasets"])
+        ds_ids = [d["dataset_id"] for d in body["datasets"]]
+        assert "bars_daily_raw" in ds_ids
+        assert ds_ids.index("bars_daily_raw") < ds_ids.index("data_catalog")
+        assert ds_ids.index("dim_assets") < ds_ids.index("dq_quarantine")
+        assert body["scheduler"]["active"] is True
+        assert body["scheduler"]["mode"] == "external_pit_lake"
+        assert body["scheduler"]["last_tick_at"] == "2026-12-30T09:17:00Z"
+        assert body["scheduler"]["in_flight_tasks"] == 0
         assert any(
             w["dataset_id"] == "bars_daily_raw" and w["record_count"] == 15227380
             for w in body["watermarks"]

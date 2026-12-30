@@ -15,10 +15,21 @@ export function WarehouseModule({ warehouse, localStore }: WarehouseModuleProps)
   const workdisk = localStore?.workdisk || {};
   const recordedFacts = warehouse?.recorded_facts || null;
 
-  const watermarkMap = new Map<string, { count: number; start: string; end: string; status: string }>();
+  const isUnifiedLake = localStore?.storage_backend === 'option_a_unified_lake';
+
+  const watermarkMap = new Map<
+    string,
+    { count: number; hasWildcard: boolean; start: string; end: string; status: string }
+  >();
   for (const wm of watermarks) {
     const prev = watermarkMap.get(wm.dataset_id);
-    const count = (prev?.count || 0) + (wm.record_count || 0);
+    const isWildcard = wm.scope_key === '*';
+    const count = isWildcard
+      ? wm.record_count || 0
+      : prev?.hasWildcard
+        ? prev.count
+        : (prev?.count || 0) + (wm.record_count || 0);
+    const hasWildcard = isWildcard || Boolean(prev?.hasWildcard);
     const start =
       prev?.start && wm.coverage_start
         ? prev.start < wm.coverage_start
@@ -32,7 +43,7 @@ export function WarehouseModule({ warehouse, localStore }: WarehouseModuleProps)
           : wm.coverage_end || wm.watermark_date || prev.end
         : wm.coverage_end || wm.watermark_date || prev?.end || '--';
     const status = wm.last_status === 'failed' ? 'failed' : prev?.status === 'failed' ? 'failed' : wm.last_status;
-    watermarkMap.set(wm.dataset_id, { count, start, end, status });
+    watermarkMap.set(wm.dataset_id, { count, hasWildcard, start, end, status });
   }
 
   return (
@@ -77,7 +88,10 @@ export function WarehouseModule({ warehouse, localStore }: WarehouseModuleProps)
         <dl className="rwb-dhc-kv-grid">
           <div className="rwb-dhc-kv">
             <dt>排序与可见性契约</dt>
-            <dd className="rwb-dhc-mono">
+            <dd
+              className="rwb-dhc-mono rwb-dhc-ellipsis"
+              data-tooltip={recordedFacts?.revision_order || 'available_at_desc_ingested_at_desc'}
+            >
               {recordedFacts?.revision_order || 'available_at_desc_ingested_at_desc'}
             </dd>
           </div>
@@ -125,7 +139,14 @@ export function WarehouseModule({ warehouse, localStore }: WarehouseModuleProps)
       {/* Storage footprint & read-only diagnostics */}
       <section className="rwb-dhc-section" data-warehouse-diagnostics="" aria-label="存储占用与只读诊断">
         <div className="rwb-dhc-section-head">
-          <h3 className="rwb-dhc-section-title">存储占用与只读诊断</h3>
+          <h3 className="rwb-dhc-section-title">
+            <span>存储占用与只读诊断</span>
+            {isUnifiedLake ? (
+              <Badge tone="neutral" size="sm">
+                Option-A 统一湖
+              </Badge>
+            ) : null}
+          </h3>
           <Badge tone={workdisk.verified ? 'success' : 'warning'} size="sm">
             {workdisk.verified ? 'WorkDisk 已验签' : 'WorkDisk 未验签/未挂载'}
           </Badge>
@@ -194,15 +215,19 @@ export function WarehouseModule({ warehouse, localStore }: WarehouseModuleProps)
                   const wm = watermarkMap.get(ds.dataset_id);
                   return (
                     <tr key={ds.dataset_id} data-warehouse-dataset={ds.dataset_id}>
-                      <td className="rwb-dhc-mono">{ds.dataset_id}</td>
+                      <td className="rwb-dhc-mono-nowrap" data-tooltip={ds.dataset_id}>
+                        {ds.dataset_id}
+                      </td>
                       <td>
                         {ds.category} · {ds.frequency} · {ds.adjustment}
                       </td>
-                      <td className="rwb-dhc-mono">{ds.default_source}</td>
-                      <td className="rwb-dhc-num">
-                        {wm ? `${wm.start} ~ ${wm.end}` : '--'}
+                      <td className="rwb-dhc-mono-nowrap" data-tooltip={ds.default_source}>
+                        {ds.default_source}
                       </td>
-                      <td className="rwb-dhc-num">{wm ? wm.count.toLocaleString() : '--'}</td>
+                      <td className="rwb-dhc-num rwb-dhc-nowrap">
+                        {wm && (wm.start !== '--' || wm.end !== '--') ? `${wm.start} ~ ${wm.end}` : '--'}
+                      </td>
+                      <td className="is-num">{wm && wm.count > 0 ? wm.count.toLocaleString() : '--'}</td>
                       <td>
                         <Badge
                           tone={wm?.status === 'failed' ? 'danger' : wm?.status === 'ok' || wm?.status === 'complete' ? 'success' : 'neutral'}
