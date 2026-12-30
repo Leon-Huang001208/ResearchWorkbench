@@ -1016,3 +1016,45 @@ def test_live_harness_bridge_english_slash_commands_and_honest_unavailable(
         assert any(n == "error" and "未就绪" in str(d.get("message") or "") for n, d in err_events)
     finally:
         app.state.office_companion_allow_live_in_tests = False
+
+
+def test_companion_partial_json_unicode_and_ppt_replace_normalization():
+    # Unicode escape decoding (including truncated trailing \u sequence in partial stream)
+    partial = '{"reply": "\\u4e2d\\u6587\\n\\u6d4b\\u8bd5\\u4e'
+    assert office_companion._extract_partial_json_reply(partial) == "中文\n测试"
+    complete = '{"reply": "\\u5df2\\u5b8c\\u6210\\r\\n\\u6da6\\u8272", "operations": []}'
+    assert office_companion._extract_partial_json_reply(complete) == "已完成\r\n润色"
+
+    # ppt_replace_text normalization resolves object_id, scrubs text, and populates diff_segments
+    raw = json.dumps(
+        {
+            "reply": "已优化幻灯片表述。",
+            "operations": [
+                {
+                    "kind": "ppt_replace_text",
+                    "target_index": 0,
+                    "new_text": "全市场股票型 ETF 本周净流入 12.5 亿元，同比增 18.4%。",
+                    "reason": "精简标题",
+                }
+            ],
+        },
+        ensure_ascii=False,
+    )
+    reply, ops = office_companion._parse_companion_llm_output(
+        raw,
+        run_paragraphs=[
+            {
+                "index": 0,
+                "object_id": "ppt/slides/slide1.xml:shape2",
+                "text": "股票型 ETF 净流入 12.5 亿元。",
+            }
+        ],
+        document_context=None,
+        selection=None,
+    )
+    assert reply == "已优化幻灯片表述。"
+    assert len(ops) == 1
+    assert ops[0]["kind"] == "ppt_replace_text"
+    assert ops[0]["object_id"] == "ppt/slides/slide1.xml:shape2"
+    assert ops[0]["original_text"] == "股票型 ETF 净流入 12.5 亿元。"
+    assert ops[0]["diff_segments"]

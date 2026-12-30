@@ -298,6 +298,9 @@ export function useReaderOfficeState({
     setPage(0);
     setActive('');
     setBook('');
+    setChanges({});
+    setCollision(undefined);
+    setResolutions({});
     setPreviewError('');
     setPreviewLoading(false);
     previewLoadId.current++;
@@ -366,7 +369,7 @@ export function useReaderOfficeState({
         if (!rendered.pdf_ready) {
           setPreviewError(rendered.reason || '高保真排版生成未完成，已切换为可读结构化降级视图');
         }
-        if (force) {
+        if (force || rendered.pdf_ready) {
           setPreviewNonce((n) => n + 1);
         }
       } catch (err) {
@@ -1515,9 +1518,14 @@ export function ReportReaderCanvas({
   const pdfPageCount = office.previewInfo?.page_count || 0;
 
   useEffect(() => {
+    setEditingId(null);
+    setSelectedQuote(null);
+  }, [filename]);
+
+  useEffect(() => {
     setActivePdfPage(1);
     setFailedPdfPages({});
-  }, [filename, pdfPageCount, office.previewNonce]);
+  }, [filename, pdfPageCount, office.previewNonce, office.previewInfo]);
 
   const spreadsheetPreview = useMemo(() => {
     if (!office.isSpreadsheet || !file) return null;

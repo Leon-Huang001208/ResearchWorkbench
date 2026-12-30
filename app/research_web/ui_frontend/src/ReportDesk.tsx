@@ -721,7 +721,7 @@ export function ReportDesk({
         todo += 1;
       } else if (row.statusLabel === '已定稿') {
         finalized += 1;
-      } else {
+      } else if (row.statusLabel === '进行中') {
         inProgress += 1;
       }
       if (row.isPeriodic) series += 1;
@@ -1521,11 +1521,12 @@ export function ReportDesk({
             <input
               className="rwb-input"
               autoFocus
+              maxLength={160}
               disabled={mutatingRow}
               value={renameDraft}
               onChange={(e) => setRenameDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   void handleConfirmRename();
                 }
@@ -1559,7 +1560,7 @@ export function ReportDesk({
               data-report-delete-confirm=""
               onClick={() => void handleConfirmDelete()}
             >
-              确认删除
+              删除
             </Button>
           </div>
         }

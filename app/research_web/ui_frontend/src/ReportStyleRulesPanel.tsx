@@ -211,7 +211,7 @@ export function ReportStyleRulesPanel({ base }: { base: string }) {
         </div>
         <div className="rwb-action-row">
           <Button size="sm" variant="ghost" onClick={() => openCreateModal('propose_from_diff')}>
-            <ShellIcon name="sparkle" />
+            <ShellIcon name="spark" />
             <span>对比提炼</span>
           </Button>
           <Button size="sm" variant="primary" onClick={() => openCreateModal('create')}>
@@ -481,7 +481,7 @@ export function ReportStyleRulesPanel({ base }: { base: string }) {
                   setFormError('');
                 }}
               >
-                <ShellIcon name="sparkle" />
+                <ShellIcon name="spark" />
                 <span>对比提炼</span>
               </button>
 

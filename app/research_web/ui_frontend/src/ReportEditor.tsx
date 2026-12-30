@@ -310,6 +310,13 @@ export function ReportEditor({
     }
   }
 
+  useEffect(
+    () => () => {
+      batchCancelRef.current = true;
+    },
+    [],
+  );
+
   async function handleBatchFillPlaceholders(onlyFailed = false) {
     if (locked || batchFill?.running) return;
     const explicitSlots = placeholders.filter((s) => Boolean(s.placeholder_key) || Boolean(s.has_custom_rule));

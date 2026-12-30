@@ -792,17 +792,39 @@ export function ReportClaudeSidebar({
     setAcIndex(0);
   }, [activeTrigger?.kind, activeTrigger?.query, autocompleteItems.length]);
 
-  const stageCommandToken = useCallback((command: string, label: string) => {
-    setSegments((prev) => {
-      const kept = prev.filter((seg) => seg.kind !== 'plan');
-      const hasTrailingText = kept.some((seg) => seg.kind !== 'text' || Boolean((seg.text || '').trim()));
-      return hasTrailingText
-        ? [{ kind: 'plan', id: command, label }, { kind: 'text', text: ' ' }, ...kept]
-        : [{ kind: 'plan', id: command, label }, { kind: 'text', text: ' ' }];
-    });
-    setActiveTrigger(null);
-    window.requestAnimationFrame(() => composerRef.current?.focus());
-  }, []);
+  const stageCommandToken = useCallback(
+    (command: string, label: string, stripTrigger?: ActiveTrigger | null) => {
+      setSegments((prev) => {
+        const cleaned = prev
+          .map((seg, idx) => {
+            if (
+              stripTrigger &&
+              idx === stripTrigger.segmentIndex &&
+              seg.kind === 'text' &&
+              typeof seg.text === 'string'
+            ) {
+              const before = seg.text.slice(0, stripTrigger.startIndex);
+              const after = seg.text.slice(
+                stripTrigger.startIndex + stripTrigger.rawMatch.length,
+              );
+              return { ...seg, text: `${before}${after}` };
+            }
+            return seg;
+          })
+          .filter(
+            (seg) =>
+              seg.kind !== 'plan' &&
+              (seg.kind !== 'text' || Boolean((seg.text || '').trim())),
+          );
+        return cleaned.length > 0
+          ? [{ kind: 'plan', id: command, label }, { kind: 'text', text: ' ' }, ...cleaned]
+          : [{ kind: 'plan', id: command, label }, { kind: 'text', text: ' ' }];
+      });
+      setActiveTrigger(null);
+      window.requestAnimationFrame(() => composerRef.current?.focus());
+    },
+    [],
+  );
 
   const selectAutocompleteItem = useCallback(
     (item: ReportAutocompleteItem) => {
@@ -813,7 +835,7 @@ export function ReportClaudeSidebar({
         const chipLabel =
           starter?.title ||
           (item.slashCommand.command === '/compliance' ? '合规自检' : item.slashCommand.label);
-        stageCommandToken(item.slashCommand.command, chipLabel);
+        stageCommandToken(item.slashCommand.command, chipLabel, activeTrigger);
         return;
       }
       if (item.token) {
@@ -1130,13 +1152,16 @@ export function ReportClaudeSidebar({
                         className="rwb-claude-plus-item"
                         onClick={() => {
                           setPlusMenuOpen(false);
+                          const hasPrev = segments.length > 0;
+                          const nextSegIdx = segments.length;
+                          const nextText = hasPrev ? ' @' : '@';
                           setSegments((prev) => [...prev, { kind: 'text', text: prev.length ? ' @' : '@' }]);
                           setActiveTrigger({
                             kind: 'mention',
                             query: '',
                             rawMatch: '@',
-                            startIndex: 0,
-                            segmentIndex: 0,
+                            startIndex: nextText.indexOf('@'),
+                            segmentIndex: nextSegIdx,
                           });
                           composerRef.current?.focus();
                         }}

@@ -2270,7 +2270,7 @@
   background: var(--color-danger-bg);
   color: var(--color-danger);
   text-decoration: line-through;
-  text-decoration-thickness: 1.5px;
+  text-decoration-thickness: 2px;
   border-radius: var(--radius-xs);
   padding-inline: 2px;
 }
@@ -2279,7 +2279,7 @@
   background: var(--color-success-bg);
   color: var(--color-success);
   text-decoration: underline;
-  text-decoration-thickness: 1.5px;
+  text-decoration-thickness: 2px;
   text-underline-offset: 2px;
   border-radius: var(--radius-xs);
   padding-inline: 2px;

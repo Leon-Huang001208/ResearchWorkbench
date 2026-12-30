@@ -74,9 +74,23 @@ function canReuseRun(run: Period): boolean {
 
 function buildScheduleForFrequency(freq: Exclude<ReportFrequency, 'once'>): Record<string, unknown> {
   if (freq === 'monthly' || freq === 'quarterly') {
-    return { enabled: true, frequency: 'monthly', day_of_month: 1, time: '09:00' };
+    return {
+      kind: 'monthly',
+      enabled: true,
+      day_of_month: 1,
+      hour: 9,
+      minute: 0,
+      dispatch_mode: 'mcp_pull',
+    };
   }
-  return { enabled: true, frequency: 'weekly', weekday: 0, time: '09:00' };
+  return {
+    kind: 'weekly',
+    enabled: true,
+    weekday: 0,
+    hour: 9,
+    minute: 0,
+    dispatch_mode: 'mcp_pull',
+  };
 }
 
 function fileIconMeta(name: string): { icon: string; tone: string } {

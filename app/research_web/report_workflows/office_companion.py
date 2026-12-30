@@ -1448,7 +1448,12 @@ def _parse_companion_llm_output(
                 continue
             op = copy.deepcopy(item)
             op["op_id"] = str(op.get("op_id") or f"op_{uuid.uuid4().hex[:10]}")
-            if kind in {"word_replace_paragraph", "word_insert_after", "word_add_comment"}:
+            if kind in {
+                "word_replace_paragraph",
+                "word_insert_after",
+                "word_add_comment",
+                "ppt_replace_text",
+            }:
                 raw_idx = op.get("target_index")
                 if raw_idx is None and selection and selection.paragraph_index is not None:
                     raw_idx = selection.paragraph_index
@@ -1463,7 +1468,7 @@ def _parse_companion_llm_output(
                 elif not op.get("object_id") and selection and selection.object_id:
                     op["object_id"] = selection.object_id
 
-                if kind == "word_replace_paragraph":
+                if kind in {"word_replace_paragraph", "ppt_replace_text"}:
                     orig = str(op.get("original_text") or "").strip()
                     if not orig and para_ref:
                         orig = str(para_ref.get("text") or "").strip()
@@ -1474,7 +1479,8 @@ def _parse_companion_llm_output(
                         continue
                     op["original_text"] = orig
                     op["new_text"] = new_txt
-                    op["use_track_changes"] = True
+                    if kind == "word_replace_paragraph":
+                        op["use_track_changes"] = True
                     op["diff_segments"] = build_diff_segments(orig, new_txt)
                 elif kind == "word_insert_after":
                     new_txt = _scrub(str(op.get("new_text") or "").strip())
@@ -1589,13 +1595,50 @@ def _extract_partial_json_reply(buf: str) -> str:
             nxt = buf[i + 1]
             if nxt == "n":
                 out.append("\n")
+                i += 2
+            elif nxt == "r":
+                out.append("\r")
+                i += 2
             elif nxt == "t":
                 out.append("\t")
+                i += 2
+            elif nxt == "b":
+                out.append("\b")
+                i += 2
+            elif nxt == "f":
+                out.append("\f")
+                i += 2
             elif nxt in {'"', "\\", "/"}:
                 out.append(nxt)
+                i += 2
+            elif nxt == "u":
+                if i + 6 > n:
+                    break
+                hex_part = buf[i + 2 : i + 6]
+                try:
+                    code = int(hex_part, 16)
+                except ValueError:
+                    out.append(nxt)
+                    i += 2
+                    continue
+                if 0xD800 <= code <= 0xDBFF:
+                    if i + 12 > n:
+                        break
+                    if buf[i + 6 : i + 8] == "\\u":
+                        try:
+                            low = int(buf[i + 8 : i + 12], 16)
+                            if 0xDC00 <= low <= 0xDFFF:
+                                cp = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
+                                out.append(chr(cp))
+                                i += 12
+                                continue
+                        except ValueError:
+                            pass
+                out.append(chr(code))
+                i += 6
             else:
                 out.append(nxt)
-            i += 2
+                i += 2
             continue
         if ch == '"':
             break
@@ -1792,8 +1835,13 @@ async def _run_local_cli_async(
     except asyncio.CancelledError:
         with suppress(OSError):
             proc.terminate()
-        with suppress(Exception):
+        try:
             await asyncio.wait_for(proc.wait(), timeout=2.0)
+        except Exception:  # noqa: BLE001
+            with suppress(OSError):
+                proc.kill()
+            with suppress(Exception):
+                await asyncio.wait_for(proc.wait(), timeout=1.0)
         raise
 
     stdout = (stdout_b or b"").decode("utf-8", errors="replace")
