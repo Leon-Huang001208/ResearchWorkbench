@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Badge, Button, StateView, StatusBanner, type Tone } from '../components';
 import { ShellIcon } from '../icons';
 import '../styles/rsi-workbench-m2m4.css';
+import '../styles/rsi-evidence-polish.css';
 
 export interface CoveragePoint {
   period: string;
@@ -91,9 +92,155 @@ const COVERAGE_FIELD_LABELS: Record<string, CoverageFieldLabel> = {
   market_return: { label: '中证全指月收益', group: '波动复合' },
   mfi_14: { label: 'MFI(14) 资金流量', group: '价量' },
   mfi_signal: { label: 'MFI(14) 资金流量', group: '价量' },
+  rsi_14: { label: 'RSI(14) 相对强弱', group: '技术指标' },
+  macd_hist: { label: 'MACD 柱状线', group: '技术指标' },
+  ma_spread: { label: '均线偏离 MA20/60', group: '技术指标' },
   index_return: { label: '指数月收益', group: '基准' },
   composite_score: { label: '综合得分', group: '多因子' },
 };
+
+export interface TemplateReadinessItem {
+  id: 'gf_five_dim' | 'technical_indicators' | 'benchmark_return';
+  label: string;
+  requiredFields: readonly string[];
+  readyFields: string[];
+  missingFields: string[];
+  readyCount: number;
+  totalCount: number;
+  ready: boolean;
+  tone: Tone;
+  statusText: string;
+}
+
+export interface TemplateReadinessSummary {
+  gfFiveDim: TemplateReadinessItem;
+  technicalIndicators: TemplateReadinessItem;
+  benchmarkReturn: TemplateReadinessItem;
+  items: TemplateReadinessItem[];
+  inlineText: string;
+}
+
+const GF_FIVE_DIM_CORE_FIELDS = [
+  'cpi_yoy',
+  'cgb_1y_ytm',
+  'pb',
+  'dividend_fund_aum',
+  'dividend_fund_share',
+  'volatility',
+  'market_return',
+  'mfi_14',
+] as const;
+
+const TECH_INDICATOR_FIELDS = ['mfi_14', 'rsi_14', 'macd_hist', 'ma_spread'] as const;
+
+const BENCHMARK_RETURN_FIELDS = ['index_return'] as const;
+
+const FIELD_CANONICAL_ALIASES: Record<string, string> = {
+  pb_lf: 'pb',
+  mfi_signal: 'mfi_14',
+};
+
+function isCoverageFieldReady(item?: CoverageFieldSummary): boolean {
+  if (!item) return false;
+  const expected = Math.max(0, Number(item.expected) || 0);
+  const available = Math.max(0, Number(item.available) || 0);
+  const missing = Math.max(0, Number(item.missing) || 0);
+  return expected > 0 && missing === 0 && available >= expected;
+}
+
+export function summarizeTemplateReadiness(
+  fields: readonly CoverageFieldSummary[],
+): TemplateReadinessSummary {
+  const byCanonical = new Map<string, CoverageFieldSummary>();
+  for (const item of fields) {
+    const rawKey = (item.field || '').trim().toLowerCase();
+    if (!rawKey) continue;
+    const canonical = FIELD_CANONICAL_ALIASES[rawKey] ?? rawKey;
+    const existing = byCanonical.get(canonical);
+    if (!existing || (isCoverageFieldReady(item) && !isCoverageFieldReady(existing))) {
+      byCanonical.set(canonical, item);
+    }
+  }
+
+  function evaluateGroup(
+    id: TemplateReadinessItem['id'],
+    label: string,
+    requiredFields: readonly string[],
+    mode: 'fraction' | 'benchmark',
+  ): TemplateReadinessItem {
+    const readyFields: string[] = [];
+    const missingFields: string[] = [];
+    let hasPresentGap = false;
+
+    for (const field of requiredFields) {
+      const entry = byCanonical.get(field);
+      if (isCoverageFieldReady(entry)) {
+        readyFields.push(field);
+      } else {
+        missingFields.push(field);
+        if (entry) hasPresentGap = true;
+      }
+    }
+
+    const readyCount = readyFields.length;
+    const totalCount = requiredFields.length;
+    const ready = totalCount > 0 && readyCount === totalCount;
+
+    let tone: Tone = 'neutral';
+    if (ready) {
+      tone = 'success';
+    } else if (readyCount > 0 || hasPresentGap) {
+      tone = hasPresentGap && readyCount === 0 ? 'danger' : 'warning';
+    }
+
+    const statusText =
+      mode === 'benchmark'
+        ? ready
+          ? '已入库'
+          : hasPresentGap
+            ? '有缺口'
+            : '未入库'
+        : `${readyCount}/${totalCount}`;
+
+    return {
+      id,
+      label,
+      requiredFields,
+      readyFields,
+      missingFields,
+      readyCount,
+      totalCount,
+      ready,
+      tone,
+      statusText,
+    };
+  }
+
+  const gfFiveDim = evaluateGroup('gf_five_dim', '广发五维度', GF_FIVE_DIM_CORE_FIELDS, 'fraction');
+  const technicalIndicators = evaluateGroup(
+    'technical_indicators',
+    '技术指标',
+    TECH_INDICATOR_FIELDS,
+    'fraction',
+  );
+  const benchmarkReturn = evaluateGroup(
+    'benchmark_return',
+    '基准收益',
+    BENCHMARK_RETURN_FIELDS,
+    'benchmark',
+  );
+
+  const items = [gfFiveDim, technicalIndicators, benchmarkReturn];
+  const inlineText = `模板适配：${items.map((item) => `${item.label} ${item.statusText}`).join(' · ')}`;
+
+  return {
+    gfFiveDim,
+    technicalIndicators,
+    benchmarkReturn,
+    items,
+    inlineText,
+  };
+}
 
 export function formatCoverageFieldLabel(field: string): CoverageFieldLabel {
   const trimmed = (field || '').trim();
@@ -306,6 +453,11 @@ export function RsiCoverageMatrix({
     [activeField],
   );
 
+  const templateReadiness = useMemo(
+    () => summarizeTemplateReadiness(fields),
+    [fields],
+  );
+
   useEffect(() => {
     setInspectedPoint(null);
   }, [activeField?.field]);
@@ -410,6 +562,35 @@ export function RsiCoverageMatrix({
               缺口
             </span>
           </div>
+        </div>
+        <div
+          className="rsi-template-readiness-strip"
+          data-rsi-template-readiness=""
+          aria-label="策略模板字段适配状态"
+        >
+          <span className="rsi-template-readiness-prefix">模板适配：</span>
+          {templateReadiness.items.map((tpl, idx) => (
+            <span key={tpl.id} className="rsi-template-readiness-entry">
+              {idx > 0 ? (
+                <span className="rsi-template-readiness-sep" aria-hidden="true">
+                  ·
+                </span>
+              ) : null}
+              <span
+                className="rsi-template-readiness-item"
+                data-template-id={tpl.id}
+                data-tone={tpl.tone}
+                data-tooltip={
+                  tpl.missingFields.length > 0
+                    ? `${tpl.label} 待补字段：${tpl.missingFields.map((f) => formatCoverageFieldLabel(f).label).join('、')}`
+                    : `${tpl.label} 所需字段全部就绪`
+                }
+              >
+                {tpl.label}{' '}
+                <strong className="rsi-m2-num-inline">{tpl.statusText}</strong>
+              </span>
+            </span>
+          ))}
         </div>
         {readiness.missingItems.length > 0 ? (
           <div className="rsi-coverage-readiness-missing">
