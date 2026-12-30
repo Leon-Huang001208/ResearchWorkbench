@@ -198,11 +198,13 @@ def test_strategy_templates_registry_metadata_single_source_of_truth():
         "composite_score_timing",
         "sector_rotation_top_k",
         "gf_five_dim_dividend",
+        "technical_indicator_timing",
     }
     assert templates["pb_lf_60_inclusive_full"]["label"] == "PB 分位择时"
     assert templates["composite_score_timing"]["label"] == "多因子综合择时"
     assert templates["sector_rotation_top_k"]["label"] == "行业轮动 Top-K"
     assert templates["gf_five_dim_dividend"]["label"] == "广发五维度红利择时"
+    assert templates["technical_indicator_timing"]["label"] == "经典技术指标择时"
     for tid, meta in templates.items():
         assert meta["id"] == tid
         assert meta["description"] and meta["required_fields_hint"]

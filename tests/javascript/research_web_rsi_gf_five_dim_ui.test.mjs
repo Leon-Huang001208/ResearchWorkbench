@@ -58,6 +58,7 @@ test('GF 5-Dim UI: rsi-model exports gf_five_dim_dividend with zero runtime impo
     'composite_score_timing',
     'sector_rotation_top_k',
     'gf_five_dim_dividend',
+    'technical_indicator_timing',
   ]);
   assert.equal(RSI_STRATEGY_TEMPLATES.gf_five_dim_dividend.label, '广发五维度红利择时');
   assert.equal(isStrategyTemplateId('gf_five_dim_dividend'), true);

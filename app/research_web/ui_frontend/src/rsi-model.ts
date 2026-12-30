@@ -98,11 +98,67 @@ export type ExtractAiPayload = {
   chunk_pages?: number;
 };
 
+export type TechIndicatorId = 'mfi_14' | 'rsi_14' | 'macd_hist' | 'ma_spread';
+export type TechSignalMode = 'threshold' | 'sign';
+
+export const TECH_INDICATOR_OPTIONS: readonly {
+  id: TechIndicatorId;
+  label: string;
+  defaultMode: TechSignalMode;
+  defaultLower: number;
+  defaultUpper: number;
+  defaultNeutralWeight: number;
+  hint: string;
+}[] = [
+  {
+    id: 'mfi_14',
+    label: 'MFI(14) 资金流量',
+    defaultMode: 'threshold',
+    defaultLower: 20,
+    defaultUpper: 80,
+    defaultNeutralWeight: 1.0,
+    hint: '广发默认阈值模式：≤20 触发空仓，>20 保持满仓',
+  },
+  {
+    id: 'rsi_14',
+    label: 'RSI(14) 相对强弱',
+    defaultMode: 'threshold',
+    defaultLower: 30,
+    defaultUpper: 70,
+    defaultNeutralWeight: 0.5,
+    hint: '默认三态阈值模式：≤30 看空、30–70 中性、≥70 看多',
+  },
+  {
+    id: 'macd_hist',
+    label: 'MACD 柱状线',
+    defaultMode: 'sign',
+    defaultLower: 0,
+    defaultUpper: 0,
+    defaultNeutralWeight: 0.5,
+    hint: '默认符号模式：>0 看多满仓，≤0 看空空仓',
+  },
+  {
+    id: 'ma_spread',
+    label: '双均线偏离',
+    defaultMode: 'sign',
+    defaultLower: 0,
+    defaultUpper: 0,
+    defaultNeutralWeight: 0.5,
+    hint: '默认符号模式：>0 多头满仓，≤0 空头空仓',
+  },
+];
+
+export const TECH_SIGNAL_MODE_OPTIONS: readonly { id: TechSignalMode; label: string }[] = [
+  { id: 'threshold', label: '区间阈值（threshold）' },
+  { id: 'sign', label: '正负符号（sign）' },
+];
+
 export type StrategyTemplateId =
   | 'pb_lf_60_inclusive_full'
   | 'composite_score_timing'
   | 'sector_rotation_top_k'
-  | 'gf_five_dim_dividend';
+  | 'gf_five_dim_dividend'
+  | 'technical_indicator_timing';
 
 export type StrategyParams = {
   market?: string;
@@ -124,6 +180,11 @@ export type StrategyParams = {
   mfi_oversold?: number;
   enabled_dimensions?: string[];
   active_only_equal_weight?: boolean;
+  indicator?: TechIndicatorId | string;
+  signal_mode?: TechSignalMode | string;
+  lower_threshold?: number;
+  upper_threshold?: number;
+  hold_in_band?: boolean;
   [key: string]: unknown;
 };
 
@@ -175,6 +236,21 @@ export const RSI_STRATEGY_TEMPLATES: Record<StrategyTemplateId, StrategyTemplate
       enabled_dimensions: ['macro', 'valuation', 'crowding', 'volatility', 'price_volume'],
     },
     requiredFieldsHint: 'cpi_yoy, cgb_1y_ytm, pb, dividend_fund_aum, dividend_fund_share, volatility, market_return, mfi_14（支持按维度子集配置）',
+  },
+  technical_indicator_timing: {
+    id: 'technical_indicator_timing',
+    label: '经典技术指标择时',
+    description: '基于 MFI(14)/RSI(14)/MACD 柱状线/双均线偏离等技术指标，按阈值或正负符号月度择时',
+    defaultParams: {
+      indicator: 'mfi_14',
+      signal_mode: 'threshold',
+      lower_threshold: 20,
+      upper_threshold: 80,
+      bullish_weight: 1.0,
+      neutral_weight: 1.0,
+      bearish_weight: 0.0,
+    },
+    requiredFieldsHint: 'mfi_14、rsi_14、macd_hist 或 ma_spread（与所选指标一致，月频完整无缺口）',
   },
 };
 
@@ -243,6 +319,9 @@ export type Entry = {
       dimension_weights?: Record<string, number>;
       dimension_signals?: Record<string, DimensionSignalDetail>;
       active_dimensions?: string[];
+      indicator?: string;
+      signal_mode?: string;
+      indicator_value?: number | null;
       effective?: string;
     }[];
     account?: { id: string; cash?: number | null; nav?: number | null } | string | null;
@@ -369,6 +448,24 @@ export function payloadFor(action: Action, data: FormData, items: Evidence[]): o
         ),
       );
       if (dims.length > 0) params.enabled_dimensions = dims;
+    } else if (strategy === 'technical_indicator_timing') {
+      const indicator = value('indicator');
+      if (indicator) params.indicator = indicator;
+      const signalMode = value('signal_mode');
+      if (signalMode) params.signal_mode = signalMode;
+      for (const key of [
+        'lower_threshold',
+        'upper_threshold',
+        'bullish_weight',
+        'neutral_weight',
+        'bearish_weight',
+      ] as const) {
+        const parsed = optionalNumeric(key);
+        if (parsed !== undefined) params[key] = parsed;
+      }
+      const holdInBand = value('hold_in_band');
+      if (holdInBand === 'yes') params.hold_in_band = true;
+      else if (holdInBand === 'no') params.hold_in_band = false;
     }
     return params;
   };
@@ -460,7 +557,8 @@ export function payloadFor(action: Action, data: FormData, items: Evidence[]): o
       } else if (
         template === 'composite_score_timing' ||
         template === 'sector_rotation_top_k' ||
-        template === 'gf_five_dim_dividend'
+        template === 'gf_five_dim_dividend' ||
+        template === 'technical_indicator_timing'
       ) {
         parameters = collectTemplateParams(template);
       } else {

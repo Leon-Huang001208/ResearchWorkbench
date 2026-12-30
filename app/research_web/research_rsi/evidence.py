@@ -18,6 +18,7 @@ from .strategy_templates import (
     RULE_COMPOSITE_SCORE_TIMING,
     RULE_PB_LF_60,
     RULE_SECTOR_ROTATION_TOP_K,
+    RULE_TECH_INDICATOR,
     validate_template_rule,
 )
 
@@ -55,6 +56,7 @@ class Window(BaseModel):
             "composite_score_timing",
             "sector_rotation_top_k",
             "gf_five_dim_dividend",
+            "technical_indicator_timing",
         ]
         | None
     ) = None
@@ -320,6 +322,11 @@ _SECTOR_AFFIRMATIVE_RE = re.compile(
 _GF_FIVE_DIM_AFFIRMATIVE_RE = re.compile(
     r"(?:五维度|五类(?:指标|维度|各占)|仓位管理|择时|分位(?:数)?|空仓|减仓|等权|各占20%|mfi|five_dim)"
 )
+_TECH_INDICATOR_AFFIRMATIVE_RE = re.compile(
+    r"(?:mfi(?:\(?\d+\)?)?|资金流量(?:指标)?|rsi(?:\(?\d+\)?)?|相对强弱(?:指标)?|"
+    r"macd|指数平滑异同移动平均|双均线|均线(?:偏离|择时|交叉|多头|空头)?|ma_?spread|"
+    r"技术指标(?:择时)?|金叉|死叉|超买|超卖|technical_indicator)"
+)
 _COMMON_TEMPLATE_CONFLICTS = (
     _INVALIDATION_RE,
     re.compile(r"(?:模型|策略|规则)(?:已)?(?:无效|作废|废止|失效|停用|暂停|禁止使用)"),
@@ -359,6 +366,24 @@ _GF_FIVE_DIM_CONFLICTS = (
         r"(?:并非|不是|不再|不可|不得|无需|未|不|非|取消|禁止|否定)(?:空仓|清仓|减仓|降仓)"
     ),
     re.compile(r"(?:当月|本月|立即|当日)(?:空仓|清仓|减仓|降仓|执行)"),
+)
+_TECH_INDICATOR_CONFLICTS = (
+    *_COMMON_TEMPLATE_CONFLICTS,
+    re.compile(
+        r"(?:技术指标|mfi(?:\(?\d+\)?)?|rsi(?:\(?\d+\)?)?|macd|双均线|均线|超买|超卖|金叉|死叉)"
+        r"(?:择时)?(?:模型|指标|策略|信号|规则)?(?:已)?(?:失效|作废|废止|无效|停用)"
+    ),
+    re.compile(
+        r"(?:并非|不是|不再|不可|不得|禁止|取消|否定)(?:使用|采用|执行|按)?"
+        r"(?:技术指标|mfi(?:\(?\d+\)?)?|rsi(?:\(?\d+\)?)?|macd|双均线|均线|超买|超卖|金叉|死叉)"
+    ),
+    re.compile(r"(?:当月|本月|立即|当日)(?:空仓|清仓|减仓|降仓|买入|卖出|开仓|平仓|执行)"),
+    re.compile(
+        r"(?:下一个月|下个月|下月|次月|下期)(?:则|即)?(?:仓位|信号)?"
+        r"(?:并非|不是|不再|不可|不得|无需|未|不|非|取消|禁止|否定)(?:空仓|清仓|减仓|降仓|满仓|买入|卖出|执行)"
+    ),
+    re.compile(r"(?:invalidated|deprecated|disabled|revoked|donotuse)"),
+    re.compile(r"(?:samedayexecution|same-dayexecution|immediateexecution|intradayexecution)"),
 )
 
 
@@ -583,7 +608,11 @@ def _supported(rule, confirmed, pages):
             return False
         return not _has_template_conflict((*raw_quotes, *raw_pages), _GF_FIVE_DIM_CONFLICTS)
 
-    if strategy in (RULE_COMPOSITE_SCORE_TIMING, RULE_SECTOR_ROTATION_TOP_K):
+    if strategy in (
+        RULE_COMPOSITE_SCORE_TIMING,
+        RULE_SECTOR_ROTATION_TOP_K,
+        RULE_TECH_INDICATOR,
+    ):
         if not quotes or validate_template_rule(rule):
             return False
         if not _market_supported(rule["market"], quotes):
@@ -596,9 +625,12 @@ def _supported(rule, confirmed, pages):
         if strategy == RULE_COMPOSITE_SCORE_TIMING:
             affirmative = _COMPOSITE_AFFIRMATIVE_RE
             conflicts = _COMPOSITE_CONFLICTS
-        else:
+        elif strategy == RULE_SECTOR_ROTATION_TOP_K:
             affirmative = _SECTOR_AFFIRMATIVE_RE
             conflicts = _SECTOR_CONFLICTS
+        else:
+            affirmative = _TECH_INDICATOR_AFFIRMATIVE_RE
+            conflicts = _TECH_INDICATOR_CONFLICTS
         if not _has_affirmative(raw_quotes, affirmative):
             return False
         return not _has_template_conflict(all_texts, conflicts)
