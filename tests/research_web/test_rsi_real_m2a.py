@@ -267,8 +267,24 @@ def test_upload_validation_local_primary_and_missing_file_fail_closed(m2a_api, m
     )
     assert api.get(f"{DRAFTS}/sources/upload/{sha}/preview").status_code == 403
 
-    # Atomic rollback if store.save fails during upload.
+    # Restore authenticated principal for long filename and rollback checks.
     api.app.state.report_principal_resolver = lambda request: {"principal_id": "alice"}
+
+    # Long broker PDF filename (>160 chars) truncates stem cleanly and preserves .pdf suffix.
+    long_name = "招商证券_金融工程_" + ("行业轮动与估值周期深度研究报告" * 14) + ".pdf"
+    assert len(long_name) > 160
+    long_uploaded = _ok(
+        api.post(
+            f"{DRAFTS}/uploads",
+            files={"file": (long_name, raw, "application/pdf")},
+        ),
+        201,
+    )
+    assert long_uploaded["upload"]["filename"].endswith(".pdf")
+    assert len(long_uploaded["upload"]["filename"]) <= 160
+    assert api.get(long_uploaded["source"]["href"]).status_code == 200
+
+    # Atomic rollback if store.save fails during upload.
     raw2 = _make_pdf_bytes("Rollback test PDF")
     sha2 = hashlib.sha256(raw2).hexdigest()
     with monkeypatch.context() as patch:
@@ -755,6 +771,65 @@ def test_operator_grant_enables_real_ai_extract_and_revoke_isolates(m2a_api, mon
     after_revoke = _ok(api.get(url))
     assert after_revoke["isolated_count"] == 1
 
+    # Out-of-process CLI grant/revoke on dedicated sidecar is immediately visible to an
+    # already-instantiated live Store and survives live_store.save() on index.json.
+    live_store = api.app.state.research.store
+    sidecar_path = grants.grants_file_path(live_store)
+    assert sidecar_path.is_file()
+    assert (sidecar_path.stat().st_mode & 0o777) == 0o600
+
+    rc, _, _ = _run_grants_cli(
+        [
+            "grant",
+            "--store-root",
+            str(live_store.root),
+            "--owner",
+            "alice",
+            "--version",
+            sha,
+            "--recipient",
+            "https://mock.local/v1/chat/completions",
+            "--model",
+            "mock-model",
+            "--preference-version",
+            "pref-live-2",
+            "--expires-at",
+            "2099-12-31T00:00:00+00:00",
+            "--free",
+            "--json",
+        ]
+    )
+    assert rc == 0
+    # Unrelated live_store.save() overwrites index.json, never wiping sidecar grant.
+    live_store.save()
+    req = SimpleNamespace(app=api.app, state=SimpleNamespace())
+    sources.bind_request(req)
+    live_policy = sources.extraction_policy(
+        live_store, "alice", {"source": {"source_id": f"upload:{sha}", "version": sha}}
+    )
+    assert live_policy["allowed"] is True and live_policy["preference_version"] == "pref-live-2"
+
+    # Out-of-process revoke is immediately visible to live_store without restart.
+    rc, _, _ = _run_grants_cli(
+        [
+            "revoke",
+            "--store-root",
+            str(live_store.root),
+            "--owner",
+            "alice",
+            "--version",
+            sha,
+            "--reason",
+            "live-revoked",
+            "--json",
+        ]
+    )
+    assert rc == 0
+    revoked_policy = sources.extraction_policy(
+        live_store, "alice", {"source": {"source_id": f"upload:{sha}", "version": sha}}
+    )
+    assert revoked_policy == {"allowed": False}
+
     # Browser has no self-grant API.
     assert api.post(f"{DRAFTS}/grants", json={}).status_code in (404, 405)
 
@@ -856,12 +931,17 @@ def test_evidence_real_broker_pb_report_and_fail_closed_conflicts():
     assert passed["status"] == "complete" and not passed["gaps"]
     assert passed["data_rule"] == data_rule
 
-    # Fail-closed on unquoted conflicts/negations anywhere in the PDF.
+    # Fail-closed on unquoted conflicts/negations anywhere in the PDF (including mid-clause negations).
     conflict_notes = [
         "注：该规则已废止。",
         "补充说明：实际计算不含当期。",
         "交易安排：改为当期执行。",
         "修正：未触发时维持80%。",
+        "修正：未触发时不再维持100%。",
+        "修正：未触发时不维持100%。",
+        "修正：PB分位≥80%时不减仓。",
+        "修正：不再由100%减仓20个百分点。",
+        "修正：其余模块不再满仓。",
         "修正：PB分位达到80%时减仓30个百分点。",
         "注：并非其余模块满仓。",
     ]
@@ -984,3 +1064,58 @@ def test_evidence_strategy_none_broker_report_and_manual_edit_delete():
         )
     assert latest["status"] == "complete" and not latest["gaps"]
     assert latest["data_rule"] == data_rule
+
+    # Fail-closed for strategy=None when an unquoted page invalidates the rule.
+    invalidated_doc = {
+        **doc,
+        "pages": [
+            doc["pages"][0],
+            {"page": 2, "text": doc["pages"][1]["text"] + " 注：该行业轮动规则已失效。"},
+        ],
+    }
+    inv_ctx = {
+        "actor": "alice",
+        "mode": "real",
+        "draft": {"source": {"source_id": doc["source_id"], "version": doc["version"]}},
+        "records": [],
+        "now": "2026-12-30T00:00:00+00:00",
+        "read_source": lambda _: invalidated_doc,
+    }
+    raw_pair = [
+        {
+            "kind": "text",
+            "page": 1,
+            "locator": "标题",
+            "quote": "“预期共振”行业轮动模型八月最新推荐—行业轮动策略月报20260731",
+            "rule": "行业轮动月报",
+            "key": True,
+        },
+        {
+            "kind": "rule",
+            "page": 2,
+            "locator": "模型说明",
+            "quote": "模型基于近12个月行业景气与动量信号，于2026年7月末输出八月行业推荐组合。",
+            "rule": "月度行业打分",
+            "key": True,
+            "data_rule": data_rule,
+        },
+    ]
+    inv_ext = evidence.apply("extract", {"items": raw_pair}, inv_ctx)
+    inv_ctx["records"].append({"id": "e3", "action": "extract", "mode": "real", "result": inv_ext})
+    inv_latest = inv_ext
+    for entry in inv_ext["items"]:
+        inv_latest = evidence.apply(
+            "verify",
+            {
+                "extract_id": "e3",
+                "item_id": entry["id"],
+                "decision": "confirmed",
+                "reason": "核对原页",
+            },
+            inv_ctx,
+        )
+        inv_ctx["records"].append(
+            {"id": entry["id"], "action": "verify", "mode": "real", "result": inv_latest}
+        )
+    assert inv_latest["status"] == "partial" and inv_latest["gaps"]
+    assert "data_rule" not in inv_latest

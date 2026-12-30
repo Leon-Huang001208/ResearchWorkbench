@@ -136,9 +136,10 @@ def save_upload(store, owner: str, filename: str, raw: bytes) -> dict:
     raw_name = Path(filename or "").name.strip()
     if not raw_name or not raw_name.lower().endswith(".pdf"):
         raise StoreError("仅支持上传 PDF 原件（.pdf）", "invalid_upload_extension", 422)
-    safe_name = _SAFE_NAME_RE.sub("_", raw_name)[:160]
-    if not safe_name.lower().endswith(".pdf") or len(safe_name) <= 4:
+    stem = _SAFE_NAME_RE.sub("_", Path(raw_name).stem).strip("._")[:156]
+    if not stem:
         raise StoreError("PDF 文件名无效", "invalid_upload_extension", 422)
+    safe_name = f"{stem}.pdf"
     if not isinstance(raw, (bytes, bytearray)) or len(raw) == 0:
         raise StoreError("上传的 PDF 文件为空", "empty_upload", 422)
     if len(raw) > _MAX_BYTES:
@@ -492,13 +493,13 @@ def read_source(store, owner, draft, *, page_range=None):
 
 def extraction_policy(store, owner, draft):
     """Only a server-side grant for this exact upload may enable dispatch."""
+    from .grants import read_grant
+
     source = draft["source"]
     source_id, version = source["source_id"], source["version"]
     if resolve_source(store, owner, source_id, version)["sample"]:
         return {"recipient": "sample", "allowed": True, "free": True}
-    grant = (
-        store.data.get("research_rsi_grants", {}).get(owner, {}).get(source_id, {}).get(version, {})
-    )
+    grant = read_grant(store, owner, source_id, version)
     if not grant or grant.get("allowed") is not True:
         return {"allowed": False}
     return dict(grant)

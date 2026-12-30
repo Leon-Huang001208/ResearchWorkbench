@@ -48,7 +48,7 @@ def _add_common_flags(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rsi_grants.py",
-        description="Manage server-side RSI model extraction grants in Store index.json.",
+        description="Manage server-side RSI model extraction grants in research_rsi_grants.json.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

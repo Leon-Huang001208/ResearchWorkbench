@@ -1,19 +1,130 @@
 """Server-side operator grants and revocations for RSI model extraction."""
 
+import json
+import os
 import re
+import stat
+import tempfile
+from contextlib import contextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from urllib.parse import urlsplit
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX fallback
+    fcntl = None
 
 from core.observability import get_logger
 
 from ..store import StoreError
 from . import controls
-from .contracts import now, persist
+from .contracts import now
 
 log = get_logger(__name__)
 GRANT_SECTION = "research_rsi_grants"
+GRANT_FILENAME = "research_rsi_grants.json"
+_LOCK_FILENAME = ".research_rsi_grants.lock"
 _SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _is_reparse(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    return path.is_symlink() or bool(getattr(info, "st_file_attributes", 0) & reparse_flag)
+
+
+def grants_file_path(store) -> Path:
+    return Path(store.root) / GRANT_FILENAME
+
+
+@contextmanager
+def _grants_lock(store):
+    lock_obj = getattr(store, "write_lock", None)
+    lock_path = Path(store.root) / _LOCK_FILENAME
+    if _is_reparse(lock_path):
+        raise StoreError("授权锁文件非法", "invalid_grant_store", 500)
+    if lock_obj is not None:
+        lock_obj.acquire()
+    lock_fd = None
+    try:
+        lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        os.chmod(lock_path, 0o600)
+        if fcntl is not None:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        if lock_fd is not None:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            finally:
+                os.close(lock_fd)
+        if lock_obj is not None:
+            lock_obj.release()
+
+
+def load_grants_sidecar(store) -> dict | None:
+    """Read dedicated sidecar research_rsi_grants.json fresh from disk, or None if absent."""
+    root = getattr(store, "root", None)
+    if root is None:
+        return None
+    path = Path(root) / GRANT_FILENAME
+    if _is_reparse(path):
+        log.warning("research_rsi_grants_sidecar_symlink")
+        return {}
+    if not path.exists():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        log.warning("research_rsi_grants_sidecar_unreadable", error_type=type(exc).__name__)
+        return {}
+    if not isinstance(raw, dict):
+        log.warning("research_rsi_grants_sidecar_invalid")
+        return {}
+    return raw
+
+
+def _write_grants_sidecar(store, data: dict) -> None:
+    path = grants_file_path(store)
+    if _is_reparse(path):
+        raise StoreError("授权文件非法", "invalid_grant_store", 500)
+    tmp_name: str | None = None
+    try:
+        fd, tmp_name = tempfile.mkstemp(prefix="rsi-grants-", dir=store.root)
+        os.chmod(tmp_name, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(data, stream, ensure_ascii=False, sort_keys=True)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp_name, path)
+        os.chmod(path, 0o600)
+        tmp_name = None
+    except OSError as exc:
+        log.error("research_rsi_grants_write_failed", error_type=type(exc).__name__)
+        raise StoreError("授权保存失败，请重试", "grant_save_failed", 503) from exc
+    finally:
+        if tmp_name is not None and os.path.exists(tmp_name):
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+
+def read_grant(store, owner: str, source_id: str, version: str) -> dict | None:
+    """Resolve grant from live disk sidecar first, falling back to in-memory store.data."""
+    sidecar = load_grants_sidecar(store)
+    if sidecar is not None:
+        entry = sidecar.get(owner, {}).get(source_id, {}).get(version)
+        if isinstance(entry, dict):
+            return dict(entry)
+    memory = store.data.get(GRANT_SECTION, {}).get(owner, {}).get(source_id, {}).get(version)
+    return dict(memory) if isinstance(memory, dict) else None
 
 
 def _require_text(value: object, label: str, *, max_len: int = 128) -> str:
@@ -185,16 +296,21 @@ def grant_extraction(
         failure_charge=failure_charge,
         note=note,
     )
-    with store.write_lock:
+    with _grants_lock(store):
         if require_upload and not _has_owner_upload(store, clean_owner, clean_version):
             raise StoreError("目标账号尚未上传该版本原件", "upload_missing", 404)
-        owner_grants = store.data.get(GRANT_SECTION, {}).get(clean_owner, {})
+        sidecar = load_grants_sidecar(store)
+        current_all = (
+            dict(sidecar) if sidecar is not None else dict(store.data.get(GRANT_SECTION, {}))
+        )
+        owner_grants = current_all.get(clean_owner, {})
         source_grants = owner_grants.get(clean_source_id, {})
         updated_owner = {
             **owner_grants,
             clean_source_id: {**source_grants, clean_version: grant},
         }
-        persist(store, GRANT_SECTION, clean_owner, updated_owner)
+        updated_all = {**current_all, clean_owner: updated_owner}
+        _write_grants_sidecar(store, updated_all)
     log.info(
         "research_rsi_grant_saved",
         owner=clean_owner,
@@ -219,15 +335,26 @@ def revoke_extraction(
     source_id: str | None = None,
     reason: str = "",
 ) -> dict:
-    """Atomically revoke an existing server-side extraction grant under store.write_lock."""
+    """Atomically revoke an existing server-side extraction grant in the sidecar store."""
     clean_owner = _validate_owner(owner)
     clean_source_id, clean_version = _validate_source(version, source_id)
     if not isinstance(reason, str) or len(reason.strip()) > 500 or _CONTROL_RE.search(reason):
         raise StoreError("撤权原因无效或超长", "invalid_grant", 422)
-    with store.write_lock:
-        owner_grants = store.data.get(GRANT_SECTION, {}).get(clean_owner, {})
+    with _grants_lock(store):
+        sidecar = load_grants_sidecar(store)
+        current_all = (
+            dict(sidecar) if sidecar is not None else dict(store.data.get(GRANT_SECTION, {}))
+        )
+        owner_grants = current_all.get(clean_owner, {})
         source_grants = owner_grants.get(clean_source_id, {})
         existing = source_grants.get(clean_version)
+        if not isinstance(existing, dict):
+            existing = (
+                store.data.get(GRANT_SECTION, {})
+                .get(clean_owner, {})
+                .get(clean_source_id, {})
+                .get(clean_version)
+            )
         if not isinstance(existing, dict):
             raise StoreError("未找到对应的模型提取授权", "grant_not_found", 404)
         revoked = {
@@ -241,7 +368,8 @@ def revoke_extraction(
             **owner_grants,
             clean_source_id: {**source_grants, clean_version: revoked},
         }
-        persist(store, GRANT_SECTION, clean_owner, updated_owner)
+        updated_all = {**current_all, clean_owner: updated_owner}
+        _write_grants_sidecar(store, updated_all)
     log.info(
         "research_rsi_grant_revoked",
         owner=clean_owner,
@@ -261,8 +389,9 @@ def list_grants(store, *, owner: str | None = None, include_revoked: bool = Fals
     filter_owner = _validate_owner(owner) if owner is not None else None
     current_utc = datetime.now(UTC)
     results: list[dict] = []
-    with store.write_lock:
-        section = store.data.get(GRANT_SECTION, {})
+    with _grants_lock(store):
+        sidecar = load_grants_sidecar(store)
+        section = sidecar if sidecar is not None else store.data.get(GRANT_SECTION, {})
         for acct, by_source in sorted(section.items()):
             if filter_owner is not None and acct != filter_owner:
                 continue

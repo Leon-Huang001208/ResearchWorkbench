@@ -165,9 +165,14 @@ _PB_CONFLICTS = (
         r"(?!100%(?!\d))(?:\d+(?:\.\d+)?%|空仓)"
     ),
     re.compile(
+        r"(?:否则|未触发时?|pb(?:\(lf\))?分位(?:<|低于)80%时)(?:仓位)?"
+        r"(?:不再|不可|不得|无需|未|不|非)(?:维持|保持|为)?100%"
+    ),
+    re.compile(
         r"默认(?:持仓|配置|仓位)(?:维持|保持|为)?(?!100%(?!\d)|满仓)(?:\d+(?:\.\d+)?%|空仓)"
     ),
     re.compile(r"(?:其余|其他)模块(?:维持|保持|为)?(?:空仓|(?!100%(?!\d))\d+(?:\.\d+)?%)"),
+    re.compile(r"(?:其余|其他)模块(?:不再|不可|不得|无需|未|不|非)(?:保持|维持|均为|为)?满仓"),
     re.compile(
         r"pb(?:\(lf\))?分位(?:≥|>=|达到|高于等于|不低于)(?!80%(?!\d))\d+(?:\.\d+)?%时(?:由100%)?减仓"
     ),
@@ -175,7 +180,16 @@ _PB_CONFLICTS = (
         r"pb(?:\(lf\))?分位(?:≥|>=|达到|高于等于|不低于)80%时(?:由100%)?减仓"
         r"(?!20个百分点)\d+(?:\.\d+)?(?:个百分点|%)"
     ),
+    re.compile(
+        r"pb(?:\(lf\))?分位(?:≥|>=|达到|高于等于|不低于)80%时(?:由100%)?"
+        r"(?:不再|不可|不得|无需|未|不|非)(?:由100%)?减仓"
+    ),
+    re.compile(r"(?:不再|不可|不得|无需|未|不|非)由100%减仓(?:20个百分点)?"),
+    re.compile(r"(?:不再|不可|不得|无需|未|不|非)下期执行"),
     re.compile(r"pb(?:\(lf\))?分位(?:[=为]|定义为|等于)(?:近|过去)?(?!60个月)\d+个月"),
+    re.compile(
+        r"pb(?:\(lf\))?分位(?:不再|不可|不得|无需|未|不|非)(?:按|以|为|=)(?:近|过去)?60个月"
+    ),
 )
 _MARKET_ALIASES = {
     "H00922.CSI": ("h00922.csi", "h00922", "000922", "中证红利"),
@@ -239,9 +253,12 @@ def _supported(rule, confirmed, pages):
     quotes = [_normalize(i["quote"]) for i in confirmed]
     if not rule.get("strategy"):
         # Human-confirmed structured data_rule without an executable strategy:
-        # fail closed on explicit rule invalidation, but never reject real broker
-        # prose merely for lacking literal "utc" or exact ticker substrings.
-        return bool(quotes) and not any(_INVALIDATION_RE.search(q) for q in quotes)
+        # fail closed on explicit rule invalidation anywhere in quotes or full pages,
+        # without rejecting real broker prose for lacking literal "utc" or exact ticker codes.
+        page_texts = [_normalize(page["text"]) for page in pages]
+        return bool(quotes) and not any(
+            _INVALIDATION_RE.search(text) for text in (*quotes, *page_texts)
+        )
 
     if rule.get("market") != "H00922.CSI" or rule["months"] < 60 or "pb" not in rule["fields"]:
         return False
