@@ -6,6 +6,7 @@ import bisect
 import json
 import math
 import os
+import re
 import sqlite3
 import uuid
 import zlib
@@ -58,6 +59,7 @@ _LAKE_SOURCE_TO_DATAHUB: dict[str, str] = {
     "baostock": "baostock",
     "baostock_gap_backfill": "baostock",
     "akshare": "akshare",
+    "akshare_csindex": "akshare",
     "akshare_sina_bj": "akshare",
     "akshare_sina_etf": "akshare",
     "akshare_sina_etf_daily": "akshare",
@@ -1615,6 +1617,11 @@ class LocalDataReader:
             type_clause = "+asset_type = 'etf'"
         elif asset_type == "index":
             type_clause = "+asset_type IN ('benchmark', 'sw1', 'global_index', 'index')"
+            # Price-index .SH <-> .CSI equivalence in lake (never cross-match H/N total-return).
+            if re.fullmatch(r"(?:000[0-9]{3}|93[0-9]{4})\.SH", asset):
+                query_symbols = [asset, f"{asset[:6]}.CSI"]
+            elif re.fullmatch(r"(?:000[0-9]{3}|93[0-9]{4})\.CSI", asset):
+                query_symbols = [asset, f"{asset[:6]}.SH"]
         else:
             return None
 
