@@ -1116,6 +1116,11 @@ test('createWorkbench mounts and switches all Phase 3 workspaces, preserves ifra
     assert.ok(container.querySelector('[data-report-workspace]'));
     const reportNav = container.querySelector('[data-report-nav-shell]');
     assert.ok(reportNav);
+    const reportSearchTrigger = reportNav.querySelector('[data-report-search-trigger]');
+    if (reportSearchTrigger) {
+      reportSearchTrigger.click();
+      await flush();
+    }
     assert.ok(reportNav.querySelector('input[aria-label="搜索报告和期次"]'));
     assert.equal(container.querySelector('#main').querySelectorAll('script').length, 0);
 

@@ -725,16 +725,20 @@ test('Phase R-1 runtime via shell-dist: tab rename, single-row toolbar, error de
     assert.equal(railReportsBtn.getAttribute('aria-label'), '报告');
     assert.equal(railReportsBtn.getAttribute('aria-expanded'), 'false');
 
-    // Top bar has renamed tab "模板与复盘" (no "资产"), left-right layout, and compact search
+    // Top bar is pure 1-page homepage (inline status filters on left, no "资产" or "模板与复盘" tab), with search, filter, view toggle, more tools (...), and create
     const topBar = host.querySelector('[data-report-top-bar]');
     assert.ok(topBar, 'Reports top bar must render');
-    const tabLabels = topBar.querySelectorAll('[role="tab"]').map((el) => el.textContent.trim());
-    assert.deepEqual(tabLabels, ['报告', '模板与复盘']);
-    assert.equal(tabLabels.includes('资产'), false);
-    assert.ok(topBar.querySelector('.rwb-rep-top-left .rwb-rep-top-sep'));
-    assert.ok(topBar.querySelector('.rwb-rep-top-right .rwb-rep-top-search'));
+    const statusTabs = topBar.querySelector('[data-report-status-tabs]');
+    assert.ok(statusTabs, 'Reports top bar must render inline status filter group');
+    assert.match(statusTabs.textContent, /全部/);
+    assert.match(statusTabs.textContent, /待处理/);
+    assert.equal(topBar.querySelectorAll('[role="tab"]').length, 0);
+    assert.equal(topBar.textContent.includes('资产'), false);
+    assert.ok(topBar.querySelector('.rwb-rep-top-right [data-report-search-trigger]'));
+    assert.ok(topBar.querySelector('.rwb-rep-top-right [data-report-filter-menu]'));
+    assert.ok(topBar.querySelector('.rwb-rep-top-right [data-report-view-toggle]'));
+    assert.ok(topBar.querySelector('.rwb-rep-top-right [data-report-more-trigger]'));
     assert.ok(topBar.querySelector('.rwb-rep-top-right [data-report-unified-create]'));
-    assert.ok(topBar.querySelector('.rwb-rep-top-right .rwb-refresh-btn'));
 
     // Error deduplication: EXACTLY ONE Chinese error StatusBanner (never 2, never raw account_store_failed)
     const dangerBanners = host.querySelectorAll('.rwb-status[data-tone="danger"]');
@@ -796,9 +800,14 @@ test('Phase R-1 runtime via shell-dist: tab rename, single-row toolbar, error de
 
     // Scenario B: Subsequent 503 failure preserves cached '2026-W52' period info (no degradation to "-")
     periodsMode = 'fail503';
-    const refreshIconBtn = host.querySelector('.rwb-rep-top-right .rwb-refresh-btn');
+    const moreTriggerBtn = host.querySelector('.rwb-rep-top-right [data-report-more-trigger]');
+    assert.ok(moreTriggerBtn, 'More tools popover trigger must render');
+    moreTriggerBtn.click();
+    await flush();
+    const refreshMenuBtn = host.querySelector('.rwb-rep-top-right [data-refresh-report-workspace]');
+    assert.ok(refreshMenuBtn, 'More tools popover must provide refresh action');
     const fetchesAfterRecovery = periodsFetchCount;
-    refreshIconBtn.click();
+    refreshMenuBtn.click();
     await waitForPeriods(() => {
       assert.ok(periodsFetchCount > fetchesAfterRecovery, 'Refresh must re-fetch /editor/periods');
       assert.equal(host.querySelectorAll('.rwb-status[data-tone="danger"]').length, 1);
@@ -807,7 +816,18 @@ test('Phase R-1 runtime via shell-dist: tab rename, single-row toolbar, error de
     assert.match(huaanAfterFail.textContent, /2026-W52/, 'Cached period info must survive subsequent 503');
     assert.doesNotMatch(huaanAfterFail.textContent, /点击进入工作室或派发首期/);
 
-    // Scenario C: Legacy hash #/reports/templates renders 模板与复盘 tab cleanly with no dead link
+    // Scenario B2: Toggle between List and Gallery views cleanly
+    const galleryBtn = host.querySelector('[data-report-view-toggle] [data-view-mode="gallery"]');
+    assert.ok(galleryBtn, 'Gallery toggle button must render');
+    galleryBtn.click();
+    await flush();
+    assert.ok(host.querySelector('[data-report-view-canvas="gallery"]'), 'Gallery view canvas must render');
+    const listBtn = host.querySelector('[data-report-view-toggle] [data-view-mode="list"]');
+    listBtn.click();
+    await flush();
+    assert.ok(host.querySelector('[data-report-view-canvas="list"]'), 'List view canvas must render');
+
+    // Scenario C: Legacy hash #/reports/templates renders secondary tools view cleanly with back button and no dead link
     wb.paint({
       ...baseShell('#/reports/templates'),
       page: '',
@@ -817,8 +837,9 @@ test('Phase R-1 runtime via shell-dist: tab rename, single-row toolbar, error de
       }),
     });
     await flush();
-    assert.ok(host.textContent.includes('模板与复盘'));
-    assert.ok(host.textContent.includes('模板与规则'));
+    assert.ok(host.querySelector('[data-report-back-home]'), 'Secondary tool view must provide back-to-reports link');
+    assert.ok(host.textContent.includes('通用模板'));
+    assert.ok(host.textContent.includes('写作规则'));
     assert.ok(host.textContent.includes('观点复盘'));
     assert.equal(host.textContent.includes('报告项目不存在'), false);
 

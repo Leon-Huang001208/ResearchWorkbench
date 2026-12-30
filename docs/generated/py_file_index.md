@@ -22251,6 +22251,7 @@ Imports:
 - `__future__`
 - `asyncio`
 - `collections.abc`
+- `contextlib`
 - `copy`
 - `core.observability`
 - `difflib`
@@ -22261,6 +22262,7 @@ Imports:
 - `json`
 - `models`
 - `office_edits`
+- `os`
 - `pathlib`
 - `pydantic`
 - `re`
@@ -22311,6 +22313,20 @@ Functions:
   - Return (workflow_id, docx_paragraphs, workbook_metric_snippets) from a linked run.
 - `_synthesize_operations`
   - Produce structured OfficeOperation[] and concise reply when offline/deterministic.
+- `_build_companion_prompt`
+  - Build a structured FinGPT institutional report editing prompt for live external Harnesses.
+- `_extract_json_object`
+- `_parse_companion_llm_output`
+  - Parse structured FinGPT reply & OfficeOperation[] from live external Harness output.
+- `_resolve_live_harness_profile`
+  - Resolve an executable external Harness profile from unified HarnessRegistryService.
+- `_extract_partial_json_reply`
+  - Best-effort extraction of the streaming `reply` field from a partial JSON payload.
+- `_stream_openai_compatible_async`
+  - Real SSE streaming against an OpenAI-compatible HTTP endpoint (1-3s TTFT).
+- `_run_local_cli_async`
+  - Cancellable async local CLI execution so Stop immediately terminates the subprocess.
+- `_execute_live_harness_sync`
 - `_enrich_operations_with_checks`
 - `_sse_frame`
 - `_run_office_stream`
