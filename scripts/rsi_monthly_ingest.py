@@ -51,6 +51,7 @@ from app.research_web.market_store import MarketStoreError
 DEFAULT_WORKDISK_LAKE_DB = Path(
     "/Volumes/WorkDisk/Data/RWB/a_share_research_lake/lake/research.sqlite3"
 )
+DEFAULT_WORKDISK_GF_SOURCE_DIR = Path("/Volumes/WorkDisk/Data/RWB/hsscsoy-timing/20261223")
 WORKDISK_MOUNT = "/Volumes/WorkDisk"
 EXPECTED_WORKDISK_UUID = "2BC466D2-FD62-4395-86AC-45CFF653BC51"
 DISKUTIL_BIN = "/usr/sbin/diskutil"
@@ -959,6 +960,478 @@ def _ingest_workdisk_gf_dims(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
+def _period_index(period: str) -> int:
+    return int(period[:4]) * 12 + int(period[5:7])
+
+
+def _resolve_in_month_pit_date(
+    row_date: date, visible_date: date | None, close_hour_utc: int
+) -> tuple[date, datetime] | None:
+    """Resolve `(observed_trading_date, available_at)` strictly within `row_date`'s month.
+
+    Returns `None` if `visible_date > row_date` (refuses any lookahead!).
+    When `visible_date` lies in the same calendar month (`<= row_date`), preserves that exact
+    release/visibility date. When `visible_date` is from an earlier month (e.g. quarterly fund
+    filing already publicly available prior to this month), anchors the monthly snapshot at
+    `row_date` so `RsiMonthlyStore`'s same-month observation invariant holds with zero lookahead.
+    """
+    if visible_date is None:
+        return row_date, _close_utc(row_date, close_hour_utc)
+    if visible_date > row_date:
+        return None
+    if visible_date.year == row_date.year and visible_date.month == row_date.month:
+        return visible_date, _close_utc(visible_date, close_hour_utc)
+    return row_date, _close_utc(row_date, close_hour_utc)
+
+
+def _load_optional_fund_history(fund_history_csv: Path) -> list[tuple[date, float, float]]:
+    """Load optional quarterly `backtest_abc/fund_history.csv` sorted by `available` date."""
+    if not fund_history_csv.is_file():
+        return []
+    raw_bytes = fund_history_csv.read_bytes()
+    rows = list(csv.DictReader(raw_bytes.decode("utf-8-sig").splitlines()))
+    parsed: list[tuple[date, float, float]] = []
+    for row in rows:
+        avail_raw = str(row.get("available") or "").strip()
+        aum = _parse_float(row.get("cn_dividend_nav_cny"))
+        share = _parse_float(row.get("cn_dividend_pct"))
+        cnt = _parse_float(row.get("cn_dividend_count"))
+        if not avail_raw or aum is None or share is None:
+            continue
+        if cnt is not None and cnt <= 0:
+            continue
+        parsed.append((_parse_date(avail_raw), aum, share))
+    parsed.sort(key=lambda item: item[0])
+    return parsed
+
+
+def _ingest_workdisk_gf_full(args: argparse.Namespace) -> dict[str, Any]:
+    """Read-only extract all 9 real GF 5-dimension + benchmark monthly fields from WorkDisk CSVs.
+
+    Never mutates `source_dir`, enforces WorkDisk APFS VolumeUUID when reading under
+    `/Volumes/WorkDisk`, computes exact 14-day MFI from daily OHLCV, and writes strictly under
+    honest `historical_vintage` provenance without spoofing `ingested_at`/`recorded_at`.
+    """
+    source_dir = Path(args.source_dir)
+    workdisk_identity = _verify_workdisk_apfs_uuid_if_needed(source_dir)
+    if not source_dir.is_dir():
+        raise FileNotFoundError(f"gf_source_dir_not_found:{source_dir}")
+
+    monthly_csv = source_dir / "csi_dividend_monthly.csv"
+    daily_csv = source_dir / "csi_dividend_daily.csv"
+    fund_history_csv = source_dir / "backtest_abc" / "fund_history.csv"
+    if not monthly_csv.is_file():
+        raise FileNotFoundError(f"gf_monthly_csv_not_found:{monthly_csv}")
+    if not daily_csv.is_file():
+        raise FileNotFoundError(f"gf_daily_csv_not_found:{daily_csv}")
+
+    monthly_bytes = monthly_csv.read_bytes()
+    daily_bytes = daily_csv.read_bytes()
+    monthly_sha256 = hashlib.sha256(monthly_bytes).hexdigest()
+    daily_sha256 = hashlib.sha256(daily_bytes).hexdigest()
+
+    fund_history_rows = _load_optional_fund_history(fund_history_csv)
+    fund_history_sha256 = (
+        hashlib.sha256(fund_history_csv.read_bytes()).hexdigest() if fund_history_rows else None
+    )
+
+    mrows_raw = list(csv.DictReader(monthly_bytes.decode("utf-8-sig").splitlines()))
+    parsed_monthly: list[tuple[date, str, dict[str, str]]] = []
+    for row in mrows_raw:
+        raw_date = str(row.get("date") or "").strip()
+        if not raw_date:
+            continue
+        obs_date = _parse_date(raw_date)
+        parsed_monthly.append((obs_date, obs_date.isoformat()[:7], row))
+    parsed_monthly.sort(key=lambda item: item[0])
+
+    # Deduplicate by period keeping the latest trading date in each calendar month.
+    monthly_by_period: dict[str, tuple[date, dict[str, str]]] = {}
+    for obs_date, period, row in parsed_monthly:
+        prev = monthly_by_period.get(period)
+        if prev is None or obs_date >= prev[0]:
+            monthly_by_period[period] = (obs_date, row)
+
+    latest_monthly_date = max((item[0] for item in monthly_by_period.values()), default=None)
+
+    field_obs: dict[str, list[dict[str, Any]]] = {
+        "cpi_yoy": [],
+        "cgb_1y_ytm": [],
+        "pb": [],
+        "dividend_fund_aum": [],
+        "dividend_fund_share": [],
+        "volatility": [],
+        "market_return": [],
+        "mfi_14": [],
+        "index_return": [],
+    }
+    lookahead_skipped: dict[str, int] = {}
+
+    prev_tri_period: str | None = None
+    prev_tri_val: float | None = None
+    fund_history_backfilled_months = 0
+
+    for period in sorted(monthly_by_period):
+        obs_date, row = monthly_by_period[period]
+        tri_val = _parse_float(row.get("csi_div_tri"))
+
+        if _is_incomplete_final_month(
+            period, obs_date, latest_monthly_date, bool(args.include_incomplete_last_month)
+        ):
+            if tri_val is not None and tri_val > 0:
+                prev_tri_period = period
+                prev_tri_val = tri_val
+            continue
+
+        in_range = _filter_period(period, args.start_month, args.end_month)
+        if in_range:
+            # 1. cpi_yoy with exact cpi_release date
+            cpi_val = _parse_float(row.get("cpi_yoy_pct"))
+            cpi_rel_raw = str(row.get("cpi_release") or "").strip()
+            if cpi_val is not None:
+                cpi_rel = _parse_date(cpi_rel_raw) if cpi_rel_raw else None
+                pit_ts = _resolve_in_month_pit_date(obs_date, cpi_rel, args.close_hour_utc)
+                if pit_ts is None:
+                    lookahead_skipped["cpi_yoy"] = lookahead_skipped.get("cpi_yoy", 0) + 1
+                else:
+                    field_obs["cpi_yoy"].append(
+                        {
+                            "period": period,
+                            "observed_trading_date": pit_ts[0],
+                            "available_at": pit_ts[1],
+                            "values": {"cpi_yoy": cpi_val},
+                        }
+                    )
+
+            # 2. cgb_1y_ytm with exact cgb_1y_pct_date
+            cgb_val = _parse_float(row.get("cgb_1y_pct"))
+            cgb_dt_raw = str(row.get("cgb_1y_pct_date") or "").strip()
+            if cgb_val is not None:
+                cgb_dt = _parse_date(cgb_dt_raw) if cgb_dt_raw else None
+                pit_ts = _resolve_in_month_pit_date(obs_date, cgb_dt, args.close_hour_utc)
+                if pit_ts is None:
+                    lookahead_skipped["cgb_1y_ytm"] = lookahead_skipped.get("cgb_1y_ytm", 0) + 1
+                else:
+                    field_obs["cgb_1y_ytm"].append(
+                        {
+                            "period": period,
+                            "observed_trading_date": pit_ts[0],
+                            "available_at": pit_ts[1],
+                            "values": {"cgb_1y_ytm": cgb_val},
+                        }
+                    )
+
+            # 3. pb (PB-LF)
+            pb_val = _parse_float(row.get("pb_lf"))
+            if pb_val is not None:
+                field_obs["pb"].append(
+                    {
+                        "period": period,
+                        "observed_trading_date": obs_date,
+                        "available_at": _close_utc(obs_date, args.close_hour_utc),
+                        "values": {"pb": pb_val},
+                    }
+                )
+
+            # 4 & 5. dividend_fund_aum & dividend_fund_share (exact quarterly available date,
+            # optionally backfilling missing early months strictly from backtest_abc/fund_history.csv
+            # with available <= obs_date)
+            aum_val = _parse_float(row.get("cn_dividend_nav_cny"))
+            share_val = _parse_float(row.get("cn_dividend_pct"))
+            fund_avail_raw = str(row.get("available") or "").strip()
+            fund_avail: date | None = _parse_date(fund_avail_raw) if fund_avail_raw else None
+
+            if (aum_val is None or share_val is None) and fund_history_rows:
+                eligible_funds = [entry for entry in fund_history_rows if entry[0] <= obs_date]
+                if eligible_funds:
+                    hist_avail, hist_aum, hist_share = eligible_funds[-1]
+                    if aum_val is None:
+                        aum_val = hist_aum
+                    if share_val is None:
+                        share_val = hist_share
+                    if fund_avail is None:
+                        fund_avail = hist_avail
+                    fund_history_backfilled_months += 1
+
+            if aum_val is not None:
+                pit_ts = _resolve_in_month_pit_date(obs_date, fund_avail, args.close_hour_utc)
+                if pit_ts is None:
+                    lookahead_skipped["dividend_fund_aum"] = (
+                        lookahead_skipped.get("dividend_fund_aum", 0) + 1
+                    )
+                else:
+                    field_obs["dividend_fund_aum"].append(
+                        {
+                            "period": period,
+                            "observed_trading_date": pit_ts[0],
+                            "available_at": pit_ts[1],
+                            "values": {"dividend_fund_aum": aum_val},
+                        }
+                    )
+
+            if share_val is not None:
+                pit_ts = _resolve_in_month_pit_date(obs_date, fund_avail, args.close_hour_utc)
+                if pit_ts is None:
+                    lookahead_skipped["dividend_fund_share"] = (
+                        lookahead_skipped.get("dividend_fund_share", 0) + 1
+                    )
+                else:
+                    field_obs["dividend_fund_share"].append(
+                        {
+                            "period": period,
+                            "observed_trading_date": pit_ts[0],
+                            "available_at": pit_ts[1],
+                            "values": {"dividend_fund_share": share_val},
+                        }
+                    )
+
+            # 6. volatility (60-day realized volatility of H00922.CSI total return)
+            vol_val = _parse_float(row.get("tri_vol60d_pct"))
+            if vol_val is not None:
+                field_obs["volatility"].append(
+                    {
+                        "period": period,
+                        "observed_trading_date": obs_date,
+                        "available_at": _close_utc(obs_date, args.close_hour_utc),
+                        "values": {"volatility": vol_val},
+                    }
+                )
+
+            # 7. market_return (000985.CSI monthly return as decimal, market_return_pct / 100.0)
+            mkt_pct = _parse_float(row.get("market_return_pct"))
+            if mkt_pct is not None:
+                field_obs["market_return"].append(
+                    {
+                        "period": period,
+                        "observed_trading_date": obs_date,
+                        "available_at": _close_utc(obs_date, args.close_hour_utc),
+                        "values": {"market_return": round(mkt_pct / 100.0, 8)},
+                    }
+                )
+
+            # 9. index_return (consecutive month-end H00922.CSI TRI total return)
+            if (
+                tri_val is not None
+                and tri_val > 0
+                and prev_tri_val is not None
+                and prev_tri_val > 0
+                and prev_tri_period is not None
+                and _period_index(period) == _period_index(prev_tri_period) + 1
+            ):
+                field_obs["index_return"].append(
+                    {
+                        "period": period,
+                        "observed_trading_date": obs_date,
+                        "available_at": _close_utc(obs_date, args.close_hour_utc),
+                        "values": {"index_return": round(tri_val / prev_tri_val - 1.0, 8)},
+                    }
+                )
+
+        if tri_val is not None and tri_val > 0:
+            prev_tri_period = period
+            prev_tri_val = tri_val
+
+    # 8. mfi_14 computed strictly from daily OHLCV (high, low, csi_div_close, volume),
+    # sampled at each calendar month's last trading date (zero lookahead).
+    drows_raw = list(csv.DictReader(daily_bytes.decode("utf-8-sig").splitlines()))
+    ohlcv_by_day: dict[date, tuple[date, float, float, float, float]] = {}
+    for row in drows_raw:
+        raw_date = str(row.get("date") or "").strip()
+        if not raw_date:
+            continue
+        d_obs = _parse_date(raw_date)
+        h_val = _parse_float(row.get("high"))
+        l_val = _parse_float(row.get("low"))
+        c_val = _parse_float(row.get("csi_div_close"))
+        v_val = _parse_float(row.get("volume"))
+        if (
+            h_val is not None
+            and l_val is not None
+            and c_val is not None
+            and v_val is not None
+            and v_val >= 0
+        ):
+            ohlcv_by_day[d_obs] = (d_obs, h_val, l_val, c_val, v_val)
+
+    ohlcv_bars = [ohlcv_by_day[d] for d in sorted(ohlcv_by_day)]
+    mfi_by_day = _compute_mfi14_by_day(ohlcv_bars)
+    latest_daily_date = ohlcv_bars[-1][0] if ohlcv_bars else None
+    last_daily_by_month: dict[str, date] = {}
+    for d_obs, _, _, _, _ in ohlcv_bars:
+        last_daily_by_month[d_obs.isoformat()[:7]] = d_obs
+
+    for period in sorted(last_daily_by_month):
+        obs_date = last_daily_by_month[period]
+        if _is_incomplete_final_month(
+            period, obs_date, latest_daily_date, bool(args.include_incomplete_last_month)
+        ):
+            continue
+        if not _filter_period(period, args.start_month, args.end_month):
+            continue
+        mfi_val = mfi_by_day.get(obs_date)
+        if mfi_val is None:
+            continue
+        field_obs["mfi_14"].append(
+            {
+                "period": period,
+                "observed_trading_date": obs_date,
+                "available_at": _close_utc(obs_date, args.close_hour_utc),
+                "values": {"mfi_14": mfi_val},
+            }
+        )
+
+    ingested_fields: dict[str, Any] = {}
+    is_post_hoc = args.vintage_grade == "post_hoc_export_unverified"
+    if not args.dry_run:
+        store = RsiMonthlyStore(Path(args.store_root))
+        for field_name, obs_list in field_obs.items():
+            if not obs_list:
+                continue
+            raw_manifest = json.dumps(
+                {
+                    "kind": "workdisk_gf_full_extract_v1",
+                    "source_dir": source_dir.name,
+                    "monthly_csv_sha256": monthly_sha256,
+                    "daily_csv_sha256": daily_sha256,
+                    "fund_history_csv_sha256": fund_history_sha256,
+                    "market": args.market,
+                    "field": field_name,
+                    "period_count": len(obs_list),
+                    "start_month": obs_list[0]["period"],
+                    "end_month": obs_list[-1]["period"],
+                    "values_sha256": hashlib.sha256(
+                        json.dumps(
+                            [
+                                [
+                                    o["period"],
+                                    o["observed_trading_date"].isoformat(),
+                                    o["values"][field_name],
+                                ]
+                                for o in obs_list
+                            ],
+                            sort_keys=True,
+                        ).encode("utf-8")
+                    ).hexdigest(),
+                },
+                sort_keys=True,
+            ).encode("utf-8")
+            res = store.ingest_monthly_observations(
+                market=args.market,
+                source_id=args.source_id,
+                source_origin=args.source_origin,
+                observations=obs_list,
+                provenance_mode="historical_vintage",
+                vintage_grade=args.vintage_grade,
+                source_version=args.source_version,
+                post_hoc_export_unverified=is_post_hoc,
+                post_hoc_acknowledged=bool(args.acknowledge_post_hoc),
+                acknowledgement_reason=args.ack_reason or "",
+                raw_payload=raw_manifest,
+                market_code="CN",
+            )
+            ingested_fields[field_name] = res["fields"][field_name]
+
+    field_source_specs: dict[str, tuple[str, str]] = {
+        "cpi_yoy": ("csi_dividend_monthly.csv:cpi_yoy_pct", "exact_cpi_release_date"),
+        "cgb_1y_ytm": ("csi_dividend_monthly.csv:cgb_1y_pct", "exact_cgb_1y_pct_date"),
+        "pb": ("csi_dividend_monthly.csv:pb_lf", "month_end_trading_date"),
+        "dividend_fund_aum": (
+            "csi_dividend_monthly.csv:cn_dividend_nav_cny",
+            "quarterly_available_date_pit",
+        ),
+        "dividend_fund_share": (
+            "csi_dividend_monthly.csv:cn_dividend_pct",
+            "quarterly_available_date_pit",
+        ),
+        "volatility": ("csi_dividend_monthly.csv:tri_vol60d_pct", "month_end_trading_date"),
+        "market_return": (
+            "csi_dividend_monthly.csv:market_return_pct/100",
+            "month_end_trading_date",
+        ),
+        "mfi_14": ("csi_dividend_daily.csv:mfi14_ohlcv", "last_trading_day_of_month_mfi14"),
+        "index_return": (
+            "csi_dividend_monthly.csv:csi_div_tri_monthly_return",
+            "consecutive_month_end_tri_ratio",
+        ),
+    }
+
+    fields_report: dict[str, dict[str, Any]] = {}
+    for fname, obs_list in field_obs.items():
+        src_col, pit_rule = field_source_specs[fname]
+        if obs_list:
+            fields_report[fname] = {
+                "status": "ready_to_ingest" if args.dry_run else "ingested",
+                "source_column": src_col,
+                "pit_rule": pit_rule,
+                "count": len(obs_list),
+                "start_month": obs_list[0]["period"],
+                "end_month": obs_list[-1]["period"],
+            }
+        else:
+            fields_report[fname] = {
+                "status": "absent",
+                "source_column": src_col,
+                "pit_rule": pit_rule,
+                "count": 0,
+                "start_month": None,
+                "end_month": None,
+            }
+
+    def _dim_status(names: tuple[str, ...]) -> str:
+        statuses = {fields_report[n]["status"] for n in names}
+        ready_tags = {"ingested", "ready_to_ingest"}
+        if statuses <= ready_tags:
+            return "ready_to_ingest" if args.dry_run else "ingested"
+        if statuses & ready_tags:
+            return "partial"
+        return "absent"
+
+    dim_fields = {
+        "macro": ("cpi_yoy", "cgb_1y_ytm"),
+        "valuation": ("pb",),
+        "crowding": ("dividend_fund_aum", "dividend_fund_share"),
+        "volatility": ("volatility", "market_return"),
+        "price_volume": ("mfi_14",),
+    }
+    dimensions_report: dict[str, dict[str, Any]] = {
+        dim: {
+            "status": _dim_status(fnames),
+            "fields": {n: fields_report[n] for n in fnames},
+        }
+        for dim, fnames in dim_fields.items()
+    }
+    ingested_dims = [
+        d
+        for d, info in dimensions_report.items()
+        if info["status"] in ("ingested", "ready_to_ingest")
+    ]
+    partial_dims = [d for d, info in dimensions_report.items() if info["status"] == "partial"]
+    absent_dims = [d for d, info in dimensions_report.items() if info["status"] == "absent"]
+
+    return {
+        "source_dir": str(source_dir),
+        "workdisk_identity": workdisk_identity,
+        "store_root": str(Path(args.store_root)),
+        "market": args.market,
+        "source_id": args.source_id,
+        "source_origin": args.source_origin,
+        "provenance_mode": "historical_vintage",
+        "vintage_grade": args.vintage_grade,
+        "post_hoc_export_unverified": is_post_hoc,
+        "dry_run": bool(args.dry_run),
+        "fund_history_used": bool(fund_history_rows),
+        "fund_history_backfilled_months": fund_history_backfilled_months,
+        "daily_bars_read": len(ohlcv_bars),
+        "lookahead_skipped": lookahead_skipped,
+        "ingested_dimensions": ingested_dims,
+        "partial_dimensions": partial_dims,
+        "absent_dimensions": absent_dims,
+        "dimensions": dimensions_report,
+        "fields": fields_report,
+        "ingested_fields": ingested_fields,
+    }
+
+
 def _grant_binding(args: argparse.Namespace) -> dict[str, Any]:
     fields = tuple(f.strip() for f in args.fields.split(",") if f.strip())
     store = RsiMonthlyStore(Path(args.store_root))
@@ -1093,6 +1566,44 @@ def build_parser() -> argparse.ArgumentParser:
     p_wd.add_argument("--dry-run", action="store_true")
     p_wd.add_argument("--json", action="store_true")
 
+    p_gf_full = sub.add_parser(
+        "ingest-workdisk-gf-full",
+        help=(
+            "Read-only extract all 9 GF 5-dimension + benchmark monthly fields from WorkDisk "
+            "hsscsoy-timing CSVs (with APFS UUID check) into an explicit SQLite monthly store."
+        ),
+    )
+    p_gf_full.add_argument("--store-root", required=True, help="Target Research Web store root")
+    p_gf_full.add_argument(
+        "--source-dir",
+        default=str(DEFAULT_WORKDISK_GF_SOURCE_DIR),
+        help=(
+            "Directory containing csi_dividend_monthly.csv, csi_dividend_daily.csv, "
+            "and optional backtest_abc/fund_history.csv"
+        ),
+    )
+    p_gf_full.add_argument("--market", default="H00922.CSI")
+    p_gf_full.add_argument("--source-id", default="workdisk_gf_full")
+    p_gf_full.add_argument("--source-origin", default="hsscsoy-timing/20261223")
+    p_gf_full.add_argument(
+        "--vintage-grade",
+        choices=(
+            "immutable_exchange_close",
+            "official_vintage_archive",
+            "post_hoc_export_unverified",
+        ),
+        default="official_vintage_archive",
+    )
+    p_gf_full.add_argument("--source-version", default="20261223")
+    p_gf_full.add_argument("--close-hour-utc", type=int, default=7)
+    p_gf_full.add_argument("--start-month", default=None)
+    p_gf_full.add_argument("--end-month", default=None)
+    p_gf_full.add_argument("--include-incomplete-last-month", action="store_true")
+    p_gf_full.add_argument("--acknowledge-post-hoc", action="store_true")
+    p_gf_full.add_argument("--ack-reason", default="")
+    p_gf_full.add_argument("--dry-run", action="store_true")
+    p_gf_full.add_argument("--json", action="store_true")
+
     p_grant = sub.add_parser("grant-binding", help="Grant account-scoped monthly binding.")
     p_grant.add_argument("--store-root", required=True)
     p_grant.add_argument("--owner", required=True, help="Account ID (rejects local_primary)")
@@ -1131,6 +1642,7 @@ def main(argv: list[str] | None = None) -> int:
         "ingest-csv": _ingest_csv,
         "ingest-hsscsoy-raw": _ingest_hsscsoy_raw,
         "ingest-workdisk-gf-dims": _ingest_workdisk_gf_dims,
+        "ingest-workdisk-gf-full": _ingest_workdisk_gf_full,
         "grant-binding": _grant_binding,
         "revoke-binding": _revoke_binding,
         "status": _status,

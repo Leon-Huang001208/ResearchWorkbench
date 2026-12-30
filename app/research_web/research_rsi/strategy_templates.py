@@ -852,6 +852,16 @@ def _pb_series(coverage: dict[str, Any]) -> list[dict[str, Any]]:
     return points
 
 
+def _quantize_weight(value: float) -> float:
+    """Quantize portfolio/dimension weights to 6 decimal places, clamped to [0.0, 1.0].
+
+    Preserves exact finite decimals (0.0, 0.1, 0.2, 0.4, 0.5, 0.6, 0.8, 1.0) bit-for-bit
+    while ensuring arbitrary N-dimension / Top-K weights (e.g. 1/3 -> 0.333333, 2/3 -> 0.666667)
+    satisfy `ledger.amount()`'s strict 8-decimal accounting invariant.
+    """
+    return round(max(0.0, min(1.0, float(value))), 6)
+
+
 def _replay_pb(run_result: dict[str, Any], coverage_result: dict[str, Any]) -> list[dict[str, Any]]:
     points = _pb_series(coverage_result)
     parameters = run_result["parameters"]
@@ -862,6 +872,7 @@ def _replay_pb(run_result: dict[str, Any], coverage_result: dict[str, Any]) -> l
         rank = sum(p["value"] <= current["value"] for p in window)
         percentile = rank / PB_WINDOW
         triggered = percentile >= parameters["threshold"]
+        target = _quantize_weight(1.0 - float(parameters["reduction"])) if triggered else 1.0
         periods.append(
             {
                 "period": current["period"],
@@ -872,7 +883,7 @@ def _replay_pb(run_result: dict[str, Any], coverage_result: dict[str, Any]) -> l
                 "rank": rank,
                 "percentile": percentile,
                 "triggered": triggered,
-                "target": 1 - parameters["reduction"] if triggered else 1.0,
+                "target": target,
                 "effective": "next_tradable_time",
             }
         )
@@ -901,9 +912,9 @@ def _replay_composite_score_timing(
 
     bull_th = float(params["bullish_threshold"])
     bear_th = float(params["bearish_threshold"])
-    bull_w = float(params["bullish_weight"])
-    neut_w = float(params["neutral_weight"])
-    bear_w = float(params["bearish_weight"])
+    bull_w = _quantize_weight(float(params["bullish_weight"]))
+    neut_w = _quantize_weight(float(params["neutral_weight"]))
+    bear_w = _quantize_weight(float(params["bearish_weight"]))
     factor_weights = params.get("factor_weights")
     score_field = str(params.get("score_field", "composite_score"))
 
@@ -978,7 +989,7 @@ def _replay_sector_rotation_top_k(
     universe_fields = list(params["universe_fields"])
     min_score = params.get("min_score")
     min_floor = float(min_score) if min_score is not None else None
-    slot_weight = 1.0 / top_k
+    slot_weight = _quantize_weight(1.0 / top_k)
 
     window_start = period_order[0]
     periods: list[dict[str, Any]] = []
@@ -1001,8 +1012,8 @@ def _replay_sector_rotation_top_k(
             selected = [name for name, _ in top_candidates]
 
         sector_weights = {name: slot_weight for name in selected}
-        target_weight = min(1.0, round(len(selected) / top_k, 12))
-        cash_weight = max(0.0, round(1.0 - target_weight, 12))
+        target_weight = _quantize_weight(len(selected) / top_k)
+        cash_weight = _quantize_weight(1.0 - target_weight)
 
         periods.append(
             {
@@ -1069,8 +1080,10 @@ def _replay_gf_five_dim_dividend(
             active_dims = enabled_dims
 
         dim_budget = 1.0 / len(active_dims)
+        dim_budget_q = _quantize_weight(dim_budget)
         dimension_signals: dict[str, dict[str, Any]] = {}
         dimension_weights: dict[str, float] = {}
+        raw_dimension_weights: dict[str, float] = {}
         active_points: dict[str, dict[str, Any]] = {}
 
         for dim in active_dims:
@@ -1086,7 +1099,9 @@ def _replay_gf_five_dim_dividend(
                 cpi_trig = cpi_pct >= pct_threshold
                 cgb_trig = cgb_pct >= pct_threshold
                 cash_frac = (0.5 if cpi_trig else 0.0) + (0.5 if cgb_trig else 0.0)
-                w = round(dim_budget * (1.0 - cash_frac), 12)
+                raw_w = dim_budget * (1.0 - cash_frac)
+                w = _quantize_weight(raw_w)
+                raw_dimension_weights[dim] = raw_w
                 dimension_weights[dim] = w
                 dimension_signals[dim] = {
                     "triggered": cpi_trig or cgb_trig,
@@ -1100,7 +1115,7 @@ def _replay_gf_five_dim_dividend(
                         "cgb_rank": cgb_rank,
                         "cgb_percentile": round(cgb_pct, 12),
                         "cgb_triggered": cgb_trig,
-                        "budget": round(dim_budget, 12),
+                        "budget": dim_budget_q,
                     },
                 }
             elif dim == "valuation":
@@ -1109,7 +1124,9 @@ def _replay_gf_five_dim_dividend(
                 pb_vals = [float(p["value"]) for p in pb_pts]
                 pb_rank, pb_pct = _inclusive_percentile(pb_vals)
                 pb_trig = pb_pct >= pct_threshold
-                w = 0.0 if pb_trig else round(dim_budget, 12)
+                raw_w = 0.0 if pb_trig else dim_budget
+                w = _quantize_weight(raw_w)
+                raw_dimension_weights[dim] = raw_w
                 dimension_weights[dim] = w
                 dimension_signals[dim] = {
                     "triggered": pb_trig,
@@ -1119,7 +1136,7 @@ def _replay_gf_five_dim_dividend(
                         "pb": pb_vals[-1],
                         "rank": pb_rank,
                         "percentile": round(pb_pct, 12),
-                        "budget": round(dim_budget, 12),
+                        "budget": dim_budget_q,
                     },
                 }
             elif dim == "crowding":
@@ -1134,7 +1151,9 @@ def _replay_gf_five_dim_dividend(
                 aum_trig = aum_pct >= pct_threshold
                 shr_trig = shr_pct >= pct_threshold
                 cash_frac = (0.5 if aum_trig else 0.0) + (0.5 if shr_trig else 0.0)
-                w = round(dim_budget * (1.0 - cash_frac), 12)
+                raw_w = dim_budget * (1.0 - cash_frac)
+                w = _quantize_weight(raw_w)
+                raw_dimension_weights[dim] = raw_w
                 dimension_weights[dim] = w
                 dimension_signals[dim] = {
                     "triggered": aum_trig or shr_trig,
@@ -1148,7 +1167,7 @@ def _replay_gf_five_dim_dividend(
                         "share_rank": shr_rank,
                         "share_percentile": round(shr_pct, 12),
                         "share_triggered": shr_trig,
-                        "budget": round(dim_budget, 12),
+                        "budget": dim_budget_q,
                     },
                 }
             elif dim == "volatility":
@@ -1162,7 +1181,9 @@ def _replay_gf_five_dim_dividend(
                 mkt_ret = float(mkt_pt["value"])
                 mkt_down = mkt_ret < 0.0
                 vol_trig = vol_high and mkt_down
-                w = 0.0 if vol_trig else round(dim_budget, 12)
+                raw_w = 0.0 if vol_trig else dim_budget
+                w = _quantize_weight(raw_w)
+                raw_dimension_weights[dim] = raw_w
                 dimension_weights[dim] = w
                 dimension_signals[dim] = {
                     "triggered": vol_trig,
@@ -1174,7 +1195,7 @@ def _replay_gf_five_dim_dividend(
                         "vol_high": vol_high,
                         "market_return": mkt_ret,
                         "market_down": mkt_down,
-                        "budget": round(dim_budget, 12),
+                        "budget": dim_budget_q,
                     },
                 }
             elif dim == "price_volume":
@@ -1187,7 +1208,7 @@ def _replay_gf_five_dim_dividend(
                         "field": "mfi_14",
                         "mfi_14": mfi_val,
                         "mfi_oversold": mfi_oversold,
-                        "budget": round(dim_budget, 12),
+                        "budget": dim_budget_q,
                     }
                 else:
                     sig_pt = _gf_field_ready_point(series_by_field, "mfi_signal", idx)
@@ -1199,9 +1220,11 @@ def _replay_gf_five_dim_dividend(
                     pv_detail = {
                         "field": "mfi_signal",
                         "mfi_signal": sig_val,
-                        "budget": round(dim_budget, 12),
+                        "budget": dim_budget_q,
                     }
-                w = 0.0 if pv_trig else round(dim_budget, 12)
+                raw_w = 0.0 if pv_trig else dim_budget
+                w = _quantize_weight(raw_w)
+                raw_dimension_weights[dim] = raw_w
                 dimension_weights[dim] = w
                 dimension_signals[dim] = {
                     "triggered": pv_trig,
@@ -1219,7 +1242,7 @@ def _replay_gf_five_dim_dividend(
             if has_rolling_active and idx + 1 >= window_months
             else period_order[0]
         )
-        target_weight = round(max(0.0, min(1.0, math.fsum(dimension_weights.values()))), 12)
+        target_weight = _quantize_weight(math.fsum(raw_dimension_weights.values()))
         any_triggered = any(sig["triggered"] for sig in dimension_signals.values())
 
         periods.append(
