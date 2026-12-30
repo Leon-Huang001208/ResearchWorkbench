@@ -3054,7 +3054,11 @@ export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', f
       };
     },
 
-    async previewCompare(sessionId, { tickers = [], window = '1y', dimensions = [], asOf } = {}, { signal } = {}) {
+    async previewCompare(
+      sessionId,
+      { tickers = [], window = '1y', dimensions = [], startDate, endDate, asOf } = {},
+      { signal } = {},
+    ) {
       const body = {
         tickers: asArray(tickers)
           .filter((item) => item && safeText(item.symbol).trim())
@@ -3067,6 +3071,8 @@ export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', f
           })),
         window: safeText(window || '1y').trim() || '1y',
         ...(Array.isArray(dimensions) && dimensions.length ? { dimensions } : {}),
+        ...(startDate ? { start_date: safeText(startDate).trim() } : {}),
+        ...(endDate ? { end_date: safeText(endDate).trim() } : {}),
         ...(asOf ? { as_of: safeText(asOf).trim() } : {}),
       };
       const res = await runFetch(`${base}/sessions/${encodeURIComponent(sessionId)}/compare-preview`, {

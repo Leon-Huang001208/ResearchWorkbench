@@ -24,10 +24,14 @@ from .workspace import SessionWorkspace
 log = get_logger(__name__)
 
 COMPARE_WINDOWS: dict[str, tuple[int, str]] = {
+    "1m": (31, "近1月"),
     "3m": (92, "近3月"),
     "6m": (183, "近6月"),
+    "ytd": (0, "今年以来"),
     "1y": (366, "近1年"),
     "3y": (1096, "近3年"),
+    "5y": (1827, "近5年"),
+    "custom": (0, "自定义区间"),
 }
 DEFAULT_COMPARE_WINDOW = "1y"
 
@@ -51,6 +55,30 @@ _CN_INDEX_RE = re.compile(
 _CN_ETF_RE = re.compile(r"^(?:5[168][0-9]{4}\.SH|159[0-9]{3}\.SZ)$", re.IGNORECASE)
 
 
+def _parse_iso_date_str(raw: Any) -> str | None:
+    if isinstance(raw, date):
+        return raw.isoformat()
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text).isoformat()
+    except ValueError:
+        return None
+
+
+def _format_custom_window_label(start_str: str | None, end_str: str | None) -> str:
+    if start_str and end_str:
+        if start_str[:4] == end_str[:4]:
+            return f"{start_str} ~ {end_str[5:]}"
+        return f"{start_str[2:]} ~ {end_str[2:]}"
+    if start_str:
+        return f"{start_str} 至今"
+    return COMPARE_WINDOWS["custom"][1]
+
+
 def normalize_compare_options(raw: Any) -> dict[str, Any]:
     """Validate and normalize user-provided `/compare` timeframe and dimension options."""
     if not isinstance(raw, dict):
@@ -58,9 +86,18 @@ def normalize_compare_options(raw: Any) -> dict[str, Any]:
             "window": DEFAULT_COMPARE_WINDOW,
             "window_label": COMPARE_WINDOWS[DEFAULT_COMPARE_WINDOW][1],
             "dimensions": list(COMPARE_DIMENSIONS),
+            "start_date": None,
+            "end_date": None,
         }
     window_raw = str(raw.get("window") or DEFAULT_COMPARE_WINDOW).strip().lower()
-    window = window_raw if window_raw in COMPARE_WINDOWS else DEFAULT_COMPARE_WINDOW
+    start_str = _parse_iso_date_str(raw.get("start_date"))
+    end_str = _parse_iso_date_str(raw.get("end_date"))
+    if start_str:
+        window = "custom"
+    elif window_raw in COMPARE_WINDOWS and window_raw != "custom":
+        window = window_raw
+    else:
+        window = DEFAULT_COMPARE_WINDOW
     dims_raw = raw.get("dimensions")
     dims: list[str] = []
     if isinstance(dims_raw, list):
@@ -70,10 +107,17 @@ def normalize_compare_options(raw: Any) -> dict[str, Any]:
                 dims.append(key)
     if not dims:
         dims = list(COMPARE_DIMENSIONS)
+    window_label = (
+        _format_custom_window_label(start_str, end_str)
+        if window == "custom"
+        else COMPARE_WINDOWS[window][1]
+    )
     return {
         "window": window,
-        "window_label": COMPARE_WINDOWS[window][1],
+        "window_label": window_label,
         "dimensions": dims,
+        "start_date": start_str if window == "custom" else None,
+        "end_date": end_str if window == "custom" else None,
     }
 
 
@@ -839,21 +883,45 @@ async def run_compare_prefetch(
     window = opts["window"]
     window_days, window_label = COMPARE_WINDOWS[window]
     dimensions = opts["dimensions"]
+    custom_start_str = opts.get("start_date")
+    custom_end_str = opts.get("end_date")
 
     today = date.today()
     if as_of:
         try:
-            end_dt = date.fromisoformat(as_of)
+            ceiling_dt = min(date.fromisoformat(as_of), today)
         except ValueError:
-            end_dt = today - timedelta(days=1)
+            ceiling_dt = today
+    else:
+        ceiling_dt = today
+
+    if window == "custom" and custom_start_str:
+        start_dt = date.fromisoformat(custom_start_str)
+        if custom_end_str:
+            end_dt = min(date.fromisoformat(custom_end_str), ceiling_dt)
+            is_historical_pit = end_dt < today
+            kline_end_dt = min(end_dt, today - timedelta(days=1)) if end_dt >= today else end_dt
+        else:
+            end_dt = ceiling_dt
+            is_historical_pit = end_dt < today
+            kline_end_dt = min(end_dt, today - timedelta(days=1))
+        if start_dt >= kline_end_dt:
+            start_dt = kline_end_dt - timedelta(days=31)
+        window_label = _format_custom_window_label(
+            start_dt.isoformat(),
+            end_dt.isoformat() if custom_end_str else None,
+        )
+    else:
+        end_dt = ceiling_dt
         is_historical_pit = end_dt < today
         kline_end_dt = min(end_dt, today - timedelta(days=1))
-    else:
-        is_historical_pit = False
-        kline_end_dt = today - timedelta(days=1)
-        end_dt = today
+        if window == "ytd":
+            start_dt = date(kline_end_dt.year, 1, 1)
+            if start_dt >= kline_end_dt:
+                start_dt = kline_end_dt - timedelta(days=31)
+        else:
+            start_dt = kline_end_dt - timedelta(days=window_days)
 
-    start_dt = kline_end_dt - timedelta(days=window_days)
     start_str = start_dt.isoformat()
     kline_end_str = kline_end_dt.isoformat()
     cutoff_str = end_dt.isoformat()
@@ -1245,6 +1313,8 @@ async def run_compare_prefetch(
         "version": 1,
         "window": window,
         "window_label": window_label,
+        "start_date": start_str if window == "custom" else None,
+        "end_date": cutoff_str if (window == "custom" and custom_end_str) else None,
         "dimensions": dimensions,
         "as_of": as_of or cutoff_str,
         "base_symbol": base_symbol,

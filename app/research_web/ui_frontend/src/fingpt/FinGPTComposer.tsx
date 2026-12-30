@@ -102,8 +102,10 @@ export function FinGPTComposer({
   planMode,
   compareMode,
   compareWindow,
+  compareStartDate,
+  compareEndDate,
   referencedTickers,
-  onSelectCompareWindow,
+  onSelectCompareTimeframe,
   onPickCompareTicker,
   onRemoveCompareTicker,
   onSearchCompareTickers,
@@ -218,8 +220,10 @@ export function FinGPTComposer({
   planMode: boolean;
   compareMode: boolean;
   compareWindow: CompareWindowId;
+  compareStartDate?: string;
+  compareEndDate?: string;
   referencedTickers: ReferencedTickerPayload[];
-  onSelectCompareWindow: (next: CompareWindowId) => void;
+  onSelectCompareTimeframe: (next: { window: CompareWindowId; startDate?: string; endDate?: string }) => void;
   onPickCompareTicker: (ticker: ReferencedTickerPayload) => void;
   onRemoveCompareTicker: (symbol: string) => void;
   onSearchCompareTickers: (query: string, signal?: AbortSignal) => Promise<MentionTickerItem[]>;
@@ -668,7 +672,9 @@ export function FinGPTComposer({
           <FinGPTCompareBar
             tickers={referencedTickers}
             windowId={compareWindow}
-            onSelectWindow={onSelectCompareWindow}
+            startDate={compareStartDate}
+            endDate={compareEndDate}
+            onSelectTimeframe={onSelectCompareTimeframe}
             onPickTicker={onPickCompareTicker}
             onRemoveTicker={onRemoveCompareTicker}
             onSearchTickers={onSearchCompareTickers}

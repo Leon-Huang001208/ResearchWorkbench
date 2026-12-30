@@ -8,11 +8,14 @@ import type {
   ReferencedTickerPayload,
 } from '../fingpt-m2-types';
 
-const WINDOW_OPTIONS: ReadonlyArray<{ id: CompareWindowId; label: string }> = [
+const WINDOW_OPTIONS: ReadonlyArray<{ id: Exclude<CompareWindowId, 'custom'>; label: string }> = [
+  { id: '1m', label: '近1月' },
   { id: '3m', label: '近3月' },
   { id: '6m', label: '近6月' },
+  { id: 'ytd', label: '今年以来' },
   { id: '1y', label: '近1年' },
   { id: '3y', label: '近3年' },
+  { id: '5y', label: '近5年' },
 ];
 
 export const DEFAULT_COMPARE_WINDOW: CompareWindowId = '1y';
@@ -23,10 +26,46 @@ export const DEFAULT_COMPARE_DIMENSIONS: CompareDimensionId[] = [
   'risk',
 ];
 
+function todayIsoDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function defaultCustomStartIso(): string {
+  const now = new Date();
+  now.setMonth(now.getMonth() - 6);
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function formatCompareRangeLabel(
+  windowId: CompareWindowId,
+  startDate?: string,
+  endDate?: string,
+): string {
+  if (windowId === 'custom' && startDate) {
+    if (endDate) {
+      if (startDate.slice(0, 4) === endDate.slice(0, 4)) {
+        return `${startDate} ~ ${endDate.slice(5)}`;
+      }
+      return `${startDate.slice(2)} ~ ${endDate.slice(2)}`;
+    }
+    return `${startDate} 起`;
+  }
+  return WINDOW_OPTIONS.find((w) => w.id === windowId)?.label || '近1年';
+}
+
 export function FinGPTCompareBar({
   tickers,
   windowId,
-  onSelectWindow,
+  startDate,
+  endDate,
+  onSelectTimeframe,
   onPickTicker,
   onRemoveTicker,
   onSearchTickers,
@@ -34,13 +73,19 @@ export function FinGPTCompareBar({
 }: {
   tickers: ReferencedTickerPayload[];
   windowId: CompareWindowId;
-  onSelectWindow: (next: CompareWindowId) => void;
+  startDate?: string;
+  endDate?: string;
+  onSelectTimeframe: (next: { window: CompareWindowId; startDate?: string; endDate?: string }) => void;
   onPickTicker: (ticker: ReferencedTickerPayload) => void;
   onRemoveTicker: (symbol: string) => void;
   onSearchTickers: (query: string, signal?: AbortSignal) => Promise<MentionTickerItem[]>;
   onDoneSearch?: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [customView, setCustomView] = useState(false);
+  const [draftStart, setDraftStart] = useState(() => startDate || defaultCustomStartIso());
+  const [draftEnd, setDraftEnd] = useState(() => endDate || '');
+  const [dateError, setDateError] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<MentionTickerItem[]>([]);
@@ -52,7 +97,8 @@ export function FinGPTCompareBar({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
   const canAddMore = tickers.length < 6;
-  const activeWindowLabel = WINDOW_OPTIONS.find((w) => w.id === windowId)?.label || '近1年';
+  const activeWindowLabel = formatCompareRangeLabel(windowId, startDate, endDate);
+  const maxIso = todayIsoDate();
 
   const trimmedQuery = query.trim();
   const selectedSet = new Set(tickers.map((t) => t.symbol.trim().toUpperCase()));
@@ -75,7 +121,11 @@ export function FinGPTCompareBar({
   }, [canAddMore, searchOpen]);
 
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!menuOpen) {
+      setCustomView(false);
+      setDateError('');
+      return;
+    }
     const onPointerDown = (ev: MouseEvent) => {
       if (menuWrapRef.current && !menuWrapRef.current.contains(ev.target as Node)) {
         setMenuOpen(false);
@@ -169,6 +219,30 @@ export function FinGPTCompareBar({
     } else {
       requestAnimationFrame(() => searchInputRef.current?.focus());
     }
+  };
+
+  const applyCustomDates = () => {
+    const s = draftStart.trim();
+    const e = draftEnd.trim();
+    if (!s) {
+      setDateError('请选择开始日期');
+      return;
+    }
+    if (s > maxIso) {
+      setDateError('开始日期不能晚于今天');
+      return;
+    }
+    if (e && e > maxIso) {
+      setDateError('截止日期不能晚于今天');
+      return;
+    }
+    if (e && s >= e) {
+      setDateError('开始日期必须早于截止日期');
+      return;
+    }
+    setDateError('');
+    onSelectTimeframe({ window: 'custom', startDate: s, endDate: e || undefined });
+    setMenuOpen(false);
   };
 
   return (
@@ -351,38 +425,147 @@ export function FinGPTCompareBar({
           data-compare-opts-trigger="true"
           aria-haspopup="menu"
           aria-expanded={menuOpen}
-          aria-label="选择对比时间周期"
+          aria-label="选择对比时间周期或起止日期"
           onClick={() => {
             setSearchOpen(false);
             setMenuOpen((v) => !v);
           }}
         >
-          <span>{activeWindowLabel}</span>
+          <span className={windowId === 'custom' ? 'is-num' : undefined}>{activeWindowLabel}</span>
           <ShellIcon name="chevronDown" className="ui-icon fg-compare-opts-chev" />
         </button>
 
         {menuOpen && (
-          <div className="fg-compare-win-menu" role="menu" aria-label="对比时间周期" data-compare-opts-popover="true">
-            {WINDOW_OPTIONS.map((opt) => {
-              const active = windowId === opt.id;
-              return (
+          <div
+            className={`fg-compare-win-menu${customView ? ' is-custom' : ''}`}
+            role={customView ? 'dialog' : 'menu'}
+            aria-label="对比时间选择"
+            data-compare-opts-popover="true"
+          >
+            {!customView ? (
+              <>
+                {WINDOW_OPTIONS.map((opt) => {
+                  const active = windowId === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={active}
+                      className={`fg-compare-win-item${active ? ' is-active' : ''}`}
+                      data-compare-window={opt.id}
+                      onClick={() => {
+                        onSelectTimeframe({ window: opt.id });
+                        setMenuOpen(false);
+                      }}
+                    >
+                      <span>{opt.label}</span>
+                      {active && <ShellIcon name="check" className="ui-icon fg-compare-win-check" />}
+                    </button>
+                  );
+                })}
+                <div className="fg-compare-win-divider" role="separator" />
                 <button
-                  key={opt.id}
                   type="button"
-                  role="menuitemradio"
-                  aria-checked={active}
-                  className={`fg-compare-win-item${active ? ' is-active' : ''}`}
-                  data-compare-window={opt.id}
+                  role="menuitem"
+                  className={`fg-compare-win-item fg-compare-win-custom-entry${windowId === 'custom' ? ' is-active' : ''}`}
+                  data-compare-window-custom="true"
                   onClick={() => {
-                    onSelectWindow(opt.id);
-                    setMenuOpen(false);
+                    setDraftStart(startDate || defaultCustomStartIso());
+                    setDraftEnd(endDate || '');
+                    setDateError('');
+                    setCustomView(true);
                   }}
                 >
-                  <span>{opt.label}</span>
-                  {active && <ShellIcon name="check" className="ui-icon fg-compare-win-check" />}
+                  <span>自定义区间…</span>
+                  {windowId === 'custom' && <ShellIcon name="check" className="ui-icon fg-compare-win-check" />}
                 </button>
-              );
-            })}
+              </>
+            ) : (
+              <div className="fg-compare-date-panel" data-compare-date-panel="true">
+                <button
+                  type="button"
+                  className="fg-compare-date-back"
+                  onClick={() => {
+                    setDateError('');
+                    setCustomView(false);
+                  }}
+                >
+                  ← 返回预设
+                </button>
+                <label className="fg-compare-date-field">
+                  <span className="fg-compare-date-label">起始</span>
+                  <input
+                    type="date"
+                    className="fg-compare-date-input is-num"
+                    data-compare-date-start="true"
+                    value={draftStart}
+                    max={draftEnd || maxIso}
+                    onChange={(e) => {
+                      setDraftStart(e.target.value);
+                      setDateError('');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        applyCustomDates();
+                      }
+                    }}
+                  />
+                </label>
+                <label className="fg-compare-date-field">
+                  <span className="fg-compare-date-label">截止</span>
+                  <input
+                    type="date"
+                    className="fg-compare-date-input is-num"
+                    data-compare-date-end="true"
+                    value={draftEnd}
+                    min={draftStart || undefined}
+                    max={maxIso}
+                    placeholder="至今"
+                    onChange={(e) => {
+                      setDraftEnd(e.target.value);
+                      setDateError('');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        applyCustomDates();
+                      }
+                    }}
+                  />
+                </label>
+                {dateError && (
+                  <div className="fg-compare-date-error" role="alert">
+                    {dateError}
+                  </div>
+                )}
+                <div className="fg-compare-date-actions">
+                  {draftEnd ? (
+                    <button
+                      type="button"
+                      className="fg-compare-date-clear"
+                      onClick={() => {
+                        setDraftEnd('');
+                        setDateError('');
+                      }}
+                    >
+                      设至今日
+                    </button>
+                  ) : (
+                    <span className="fg-compare-date-note">截止留空即至今</span>
+                  )}
+                  <button
+                    type="button"
+                    className="fg-compare-date-apply"
+                    data-compare-date-apply="true"
+                    onClick={applyCustomDates}
+                  >
+                    应用
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

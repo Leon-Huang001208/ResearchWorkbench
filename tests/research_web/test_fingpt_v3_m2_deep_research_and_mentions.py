@@ -2467,6 +2467,51 @@ async def test_compare_studio_deterministic_prefetch_and_turn_wiring(
         assert prev_bundle["window"] == "3m"
         assert prev_bundle["window_label"] == "近3月"
         assert prev_bundle["bundle_path"] is None  # preview does not mutate workspace artifacts
+
+        # Custom exact date range (`start_date` ~ `end_date`) & YTD preset + 422 guard
+        r_custom = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/compare-preview",
+            json={
+                "tickers": [
+                    {
+                        "symbol": "300308.SZ",
+                        "name": "中际旭创",
+                        "market": "CN",
+                        "asset_type": "stock",
+                    },
+                    {
+                        "symbol": "300502.SZ",
+                        "name": "新易盛",
+                        "market": "CN",
+                        "asset_type": "stock",
+                    },
+                ],
+                "window": "custom",
+                "start_date": "2026-06-01",
+                "end_date": "2026-06-05",
+            },
+        )
+        assert r_custom.status_code == 200, r_custom.text
+        custom_bundle = r_custom.json()["compare_bundle"]
+        assert custom_bundle["window"] == "custom"
+        assert custom_bundle["start_date"] == "2026-06-01"
+        assert custom_bundle["end_date"] == "2026-06-05"
+        assert custom_bundle["window_label"] == "2026-06-01 ~ 06-05"
+
+        r_bad = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/compare-preview",
+            json={
+                "tickers": [
+                    {"symbol": "300308.SZ", "name": "中际旭创"},
+                    {"symbol": "300502.SZ", "name": "新易盛"},
+                ],
+                "window": "custom",
+                "start_date": "2026-06-10",
+                "end_date": "2026-06-01",
+            },
+        )
+        assert r_bad.status_code == 422
+        assert r_bad.json()["error"]["code"] == "invalid_compare_date_range"
         assert (
             len((await client.get(f"/api/research/fingpt-harness/sessions/{sid}")).json()["turns"])
             == turns_before

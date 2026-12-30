@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { notifyToast } from '../components';
 import { FinGPTInteractiveChart, parseInteractiveChartSpec } from '../FinGPTInteractiveChart';
 import { ShellIcon } from '../icons';
@@ -19,12 +19,28 @@ const DIMENSION_LABELS: Record<string, string> = {
   profitability: '盈利与成长',
 };
 
-const WINDOW_TABS: ReadonlyArray<{ id: CompareWindowId; label: string }> = [
+const WINDOW_TABS: ReadonlyArray<{ id: Exclude<CompareWindowId, 'custom'>; label: string }> = [
+  { id: '1m', label: '近1月' },
   { id: '3m', label: '近3月' },
   { id: '6m', label: '近6月' },
+  { id: 'ytd', label: '今年' },
   { id: '1y', label: '近1年' },
   { id: '3y', label: '近3年' },
+  { id: '5y', label: '近5年' },
 ];
+
+function todayIsoDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function buildWindowCacheKey(windowId: CompareWindowId, startDate?: string, endDate?: string): string {
+  if (windowId === 'custom') return `custom:${startDate || ''}:${endDate || ''}`;
+  return windowId;
+}
 
 function formatSignedPct(val: number | null | undefined): string {
   if (typeof val !== 'number' || !Number.isFinite(val)) return '--';
@@ -132,20 +148,51 @@ export function FinGPTCompareCard({
       tickers: ReferencedTickerPayload[];
       window: CompareWindowId;
       dimensions?: CompareDimensionId[];
+      startDate?: string;
+      endDate?: string;
       asOf?: string;
     },
     opts?: { signal?: AbortSignal },
   ) => Promise<CompareBundle>;
 }) {
   const initialWindow = (bundle?.window as CompareWindowId) || '1y';
-  const [bundleCache, setBundleCache] = useState<Partial<Record<CompareWindowId, CompareBundle>>>(() => ({
-    [initialWindow]: bundle,
+  const initialKey = buildWindowCacheKey(initialWindow, bundle?.start_date || undefined, bundle?.end_date || undefined);
+  const [bundleCache, setBundleCache] = useState<Record<string, CompareBundle>>(() => ({
+    [initialKey]: bundle,
   }));
-  const [selectedWindow, setSelectedWindow] = useState<CompareWindowId>(initialWindow);
-  const [switchingWindow, setSwitchingWindow] = useState<CompareWindowId | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string>(initialKey);
+  const [switchingKey, setSwitchingKey] = useState<string | null>(null);
+  const [customOpen, setCustomOpen] = useState(false);
+  const [draftStart, setDraftStart] = useState(() => bundle?.start_date || bundle?.date_range?.start || '');
+  const [draftEnd, setDraftEnd] = useState(() => bundle?.end_date || bundle?.date_range?.end || '');
+  const [dateError, setDateError] = useState('');
   const abortRef = useRef<AbortController | null>(null);
+  const customWrapRef = useRef<HTMLDivElement | null>(null);
 
-  const activeBundle = bundleCache[selectedWindow] || bundle;
+  const activeBundle = bundleCache[selectedKey] || bundle;
+  const selectedWindow = (activeBundle?.window as CompareWindowId) || initialWindow;
+  const maxIso = todayIsoDate();
+
+  useEffect(() => {
+    if (!customOpen) return;
+    const onPointerDown = (ev: MouseEvent) => {
+      if (customWrapRef.current && !customWrapRef.current.contains(ev.target as Node)) {
+        setCustomOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.stopPropagation();
+        setCustomOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [customOpen]);
   const assets = useMemo(() => (Array.isArray(activeBundle?.assets) ? activeBundle.assets : []), [activeBundle]);
   const metrics = useMemo(() => (Array.isArray(activeBundle?.metrics) ? activeBundle.metrics : []), [activeBundle]);
   const parsedChartSpec = useMemo(
@@ -196,17 +243,21 @@ export function FinGPTCompareCard({
       }
     : undefined;
 
-  const handleSelectWindow = async (nextWin: CompareWindowId) => {
-    if (nextWin === selectedWindow && !switchingWindow) return;
-    if (bundleCache[nextWin]) {
-      setSelectedWindow(nextWin);
+  const handleSelectWindow = async (
+    nextWin: CompareWindowId,
+    customRange?: { startDate: string; endDate?: string },
+  ) => {
+    const cacheKey = buildWindowCacheKey(nextWin, customRange?.startDate, customRange?.endDate);
+    if (cacheKey === selectedKey && !switchingKey) return;
+    if (bundleCache[cacheKey]) {
+      setSelectedKey(cacheKey);
       return;
     }
     if (!onPreviewCompare) return;
     abortRef.current?.abort();
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     abortRef.current = ctrl;
-    setSwitchingWindow(nextWin);
+    setSwitchingKey(cacheKey);
     try {
       const tickers: ReferencedTickerPayload[] = assets.map((a) => ({
         symbol: a.symbol,
@@ -222,19 +273,45 @@ export function FinGPTCompareCard({
           tickers,
           window: nextWin,
           dimensions: dims,
+          startDate: nextWin === 'custom' ? customRange?.startDate : undefined,
+          endDate: nextWin === 'custom' ? customRange?.endDate : undefined,
           asOf: activeBundle.as_of || undefined,
         },
         { signal: ctrl?.signal },
       );
       if (ctrl?.signal.aborted) return;
-      setBundleCache((prev) => ({ ...prev, [nextWin]: fresh }));
-      setSelectedWindow(nextWin);
+      setBundleCache((prev) => ({ ...prev, [cacheKey]: fresh }));
+      setSelectedKey(cacheKey);
     } catch (err) {
       if (ctrl?.signal.aborted) return;
       notifyToast(err instanceof Error ? err.message : '切换时间窗口失败');
     } finally {
-      if (!ctrl?.signal.aborted) setSwitchingWindow(null);
+      if (!ctrl?.signal.aborted) setSwitchingKey(null);
     }
+  };
+
+  const applyCardCustomDates = () => {
+    const s = draftStart.trim();
+    const e = draftEnd.trim();
+    if (!s) {
+      setDateError('请选择开始日期');
+      return;
+    }
+    if (s > maxIso) {
+      setDateError('开始日期不能晚于今天');
+      return;
+    }
+    if (e && e > maxIso) {
+      setDateError('截止日期不能晚于今天');
+      return;
+    }
+    if (e && s >= e) {
+      setDateError('开始日期必须早于截止日期');
+      return;
+    }
+    setDateError('');
+    setCustomOpen(false);
+    void handleSelectWindow('custom', { startDate: s, endDate: e || undefined });
   };
 
   const handleCopyMatrix = async () => {
@@ -275,7 +352,7 @@ export function FinGPTCompareCard({
 
   return (
     <section
-      className={`fg-compare-studio${switchingWindow ? ' is-loading' : ''}`}
+      className={`fg-compare-studio${switchingKey ? ' is-loading' : ''}`}
       data-compare-studio="true"
       data-compare-active-window={selectedWindow}
       aria-label="多标的同口径对比看板"
@@ -286,14 +363,14 @@ export function FinGPTCompareCard({
           {onPreviewCompare ? (
             <div className="fg-compare-studio-win-bar" role="tablist" aria-label="切换对比时间窗口" data-compare-card-windows="true">
               {WINDOW_TABS.map((wt) => {
-                const isActive = (switchingWindow || selectedWindow) === wt.id;
+                const isActive = (switchingKey ? switchingKey === wt.id : selectedWindow === wt.id);
                 return (
                   <button
                     key={wt.id}
                     type="button"
                     role="tab"
                     aria-selected={isActive}
-                    disabled={Boolean(switchingWindow)}
+                    disabled={Boolean(switchingKey)}
                     className={`fg-compare-studio-win-btn${isActive ? ' is-active' : ''}`}
                     data-compare-card-window={wt.id}
                     onClick={() => void handleSelectWindow(wt.id)}
@@ -311,10 +388,97 @@ export function FinGPTCompareCard({
               </>
             )
           )}
-          {switchingWindow ? (
+          {switchingKey ? (
             <span className="fg-compare-studio-range" role="status">
               刷新中…
             </span>
+          ) : onPreviewCompare ? (
+            <div className="fg-compare-card-custom-wrap" ref={customWrapRef}>
+              <button
+                type="button"
+                className={`fg-compare-studio-range fg-compare-studio-range-btn is-num${selectedWindow === 'custom' ? ' is-active' : ''}`}
+                data-compare-card-custom-trigger="true"
+                aria-haspopup="dialog"
+                aria-expanded={customOpen}
+                aria-label="自定义对比起止日期"
+                onClick={() => {
+                  setDraftStart(activeBundle.start_date || dr.start || '');
+                  setDraftEnd(activeBundle.end_date || dr.end || '');
+                  setDateError('');
+                  setCustomOpen((v) => !v);
+                }}
+              >
+                <span>
+                  {rangeText || '自定义日期'}
+                  {typeof dr.trading_days === 'number' && dr.trading_days > 0 ? `（${dr.trading_days} 日）` : ''}
+                </span>
+                <ShellIcon name="chevronDown" className="ui-icon fg-compare-range-chev" />
+              </button>
+              {customOpen && (
+                <div className="fg-compare-card-date-pop" role="dialog" aria-label="自定义对比起止日期" data-compare-card-date-pop="true">
+                  <div className="fg-compare-date-panel">
+                    <label className="fg-compare-date-field">
+                      <span className="fg-compare-date-label">起始</span>
+                      <input
+                        type="date"
+                        className="fg-compare-date-input is-num"
+                        data-compare-card-date-start="true"
+                        value={draftStart}
+                        max={draftEnd || maxIso}
+                        onChange={(e) => {
+                          setDraftStart(e.target.value);
+                          setDateError('');
+                        }}
+                      />
+                    </label>
+                    <label className="fg-compare-date-field">
+                      <span className="fg-compare-date-label">截止</span>
+                      <input
+                        type="date"
+                        className="fg-compare-date-input is-num"
+                        data-compare-card-date-end="true"
+                        value={draftEnd}
+                        min={draftStart || undefined}
+                        max={maxIso}
+                        onChange={(e) => {
+                          setDraftEnd(e.target.value);
+                          setDateError('');
+                        }}
+                      />
+                    </label>
+                    {dateError && (
+                      <div className="fg-compare-date-error" role="alert">
+                        {dateError}
+                      </div>
+                    )}
+                    <div className="fg-compare-date-actions">
+                      {draftEnd ? (
+                        <button
+                          type="button"
+                          className="fg-compare-date-clear"
+                          onClick={() => {
+                            setDraftEnd('');
+                            setDateError('');
+                          }}
+                        >
+                          设至今日
+                        </button>
+                      ) : (
+                        <span className="fg-compare-date-note">留空即至今</span>
+                      )}
+                      <button
+                        type="button"
+                        className="fg-compare-date-apply"
+                        data-compare-card-date-apply="true"
+                        onClick={applyCardCustomDates}
+                      >
+                        应用
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           ) : (
             rangeText && (
               <span className="fg-compare-studio-range is-num">

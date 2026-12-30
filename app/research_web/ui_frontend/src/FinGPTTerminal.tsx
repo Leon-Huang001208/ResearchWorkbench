@@ -174,6 +174,8 @@ export function FinGPTTerminal(p:FormProps) {
   const [compareMode,setCompareMode]=useState(false);
   const [compareTickers,setCompareTickers]=useState<ReferencedTickerPayload[]>([]);
   const [compareWindow,setCompareWindow]=useState<CompareWindowId>(DEFAULT_COMPARE_WINDOW);
+  const [compareStartDate,setCompareStartDate]=useState('');
+  const [compareEndDate,setCompareEndDate]=useState('');
   const [memoryRecall,setMemoryRecall]=useState<MemoryRecallState | null>(null);
   const [memoryRecallExpanded,setMemoryRecallExpanded]=useState(false);
   const [dismissedRecallSymbols,setDismissedRecallSymbols]=useState<Record<string,boolean>>({});
@@ -253,6 +255,11 @@ export function FinGPTTerminal(p:FormProps) {
     }
     setCompareMode(next);
   };
+  const handleSelectCompareTimeframe=useCallback((next:{window:CompareWindowId;startDate?:string;endDate?:string})=>{
+    setCompareWindow(next.window);
+    setCompareStartDate(next.window==='custom' ? (next.startDate || '') : '');
+    setCompareEndDate(next.window==='custom' ? (next.endDate || '') : '');
+  },[]);
   const handlePickCompareTicker=useCallback((ticker:ReferencedTickerPayload)=>{
     const sym=ticker.symbol.trim().toUpperCase();
     if(!sym)return;
@@ -2092,7 +2099,7 @@ export function FinGPTTerminal(p:FormProps) {
           await t.send(question,{
             deepResearch,
             ...(effectivePlanFirst?{planFirst:true}:{}),
-            ...(useCompareWorkflow?{compareMode:true,compareOptions:{window:compareWindow,dimensions:DEFAULT_COMPARE_DIMENSIONS}}:{}),
+            ...(useCompareWorkflow?{compareMode:true,compareOptions:{window:compareWindow,dimensions:DEFAULT_COMPARE_DIMENSIONS,...(compareWindow==='custom'&&compareStartDate?{start_date:compareStartDate}:{}),...(compareWindow==='custom'&&compareEndDate?{end_date:compareEndDate}:{})}}:{}),
             ...(sendSkillIds.length?{selectedSkills:sendSkillIds}:{}),
             ...(pinnedSkillIds.length?{pinnedSkills:pinnedSkillIds}:{}),
             ...(mergedReferencedTickers.length?{referencedTickers:mergedReferencedTickers}:{}),
@@ -2860,8 +2867,10 @@ export function FinGPTTerminal(p:FormProps) {
       planMode={planMode}
       compareMode={compareMode}
       compareWindow={compareWindow}
+      compareStartDate={compareStartDate}
+      compareEndDate={compareEndDate}
       referencedTickers={activeCompareTickers}
-      onSelectCompareWindow={setCompareWindow}
+      onSelectCompareTimeframe={handleSelectCompareTimeframe}
       onPickCompareTicker={handlePickCompareTicker}
       onRemoveCompareTicker={handleRemoveCompareTicker}
       onSearchCompareTickers={handleSearchCompareTickers}

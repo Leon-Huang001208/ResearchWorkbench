@@ -153,23 +153,30 @@ class ConfirmedOutlinePayload(BaseModel):
     )
 
 
+CompareWindowLiteral = Literal["1m", "3m", "6m", "ytd", "1y", "3y", "5y", "custom"]
+
+
 class CompareOptionsPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    window: Literal["3m", "6m", "1y", "3y"] | None = None
+    window: CompareWindowLiteral | None = None
     dimensions: list[Literal["performance", "profitability", "valuation", "risk"]] = Field(
         default_factory=list, max_length=6
     )
+    start_date: str | date | None = None
+    end_date: str | date | None = None
 
 
 class ComparePreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     tickers: list[ReferencedTickerPayload] = Field(..., min_length=2, max_length=6)
-    window: Literal["3m", "6m", "1y", "3y"] = "1y"
+    window: CompareWindowLiteral = "1y"
     dimensions: list[Literal["performance", "profitability", "valuation", "risk"]] = Field(
         default_factory=list, max_length=6
     )
+    start_date: str | date | None = None
+    end_date: str | date | None = None
     as_of: str | date | None = None
 
 
@@ -632,7 +639,7 @@ def create_router(
                 plan_first=body.plan_first,
                 compare_mode=body.compare_mode,
                 compare_options=(
-                    body.compare_options.model_dump(exclude_none=True)
+                    body.compare_options.model_dump(mode="json", exclude_none=True)
                     if body.compare_options is not None
                     else None
                 ),
@@ -671,6 +678,20 @@ def create_router(
             orch._check_access()
             orch._assert_external_session_row(sid)
             validated_as_of = validate_as_of_date(body.as_of)
+            validated_start = (
+                validate_as_of_date(body.start_date) if body.start_date is not None else None
+            )
+            validated_end = (
+                validate_as_of_date(body.end_date) if body.end_date is not None else None
+            )
+            if body.window == "custom" and not validated_start:
+                raise HarnessRuntimeError(
+                    "自定义对比区间必须指定起始日期", "invalid_compare_date_range", 422
+                )
+            if validated_start and validated_end and validated_start >= validated_end:
+                raise HarnessRuntimeError(
+                    "对比起始日期必须早于截止日期", "invalid_compare_date_range", 422
+                )
             req_app = getattr(request, "app", None)
             req_state = getattr(req_app, "state", None) if req_app is not None else None
             req_research = getattr(req_state, "research", None) if req_state is not None else None
@@ -684,6 +705,8 @@ def create_router(
                 compare_options={
                     "window": body.window,
                     "dimensions": list(body.dimensions),
+                    **({"start_date": validated_start} if validated_start else {}),
+                    **({"end_date": validated_end} if validated_end else {}),
                 },
                 as_of=validated_as_of,
             )

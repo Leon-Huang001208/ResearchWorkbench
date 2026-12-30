@@ -116,12 +116,16 @@ export interface ConfirmedOutlineInput {
   chapterSpecs?: ConfirmedOutlineChapterSpec[];
 }
 
-export type CompareWindowId = '3m' | '6m' | '1y' | '3y';
+export type CompareWindowId = '1m' | '3m' | '6m' | 'ytd' | '1y' | '3y' | '5y' | 'custom';
 export type CompareDimensionId = 'performance' | 'profitability' | 'valuation' | 'risk';
 
 export interface CompareOptionsPayload {
   window?: CompareWindowId;
   dimensions?: CompareDimensionId[];
+  start_date?: string;
+  end_date?: string;
+  startDate?: string;
+  endDate?: string;
 }
 
 export interface CompareBundleAsset {
@@ -165,6 +169,8 @@ export interface CompareBundle {
   version?: number;
   window?: CompareWindowId | string;
   window_label?: string;
+  start_date?: string | null;
+  end_date?: string | null;
   dimensions?: string[];
   as_of?: string;
   base_symbol?: string | null;
@@ -749,6 +755,8 @@ export interface FinGPTM2Api {
       tickers: ReferencedTickerPayload[];
       window: CompareWindowId;
       dimensions?: CompareDimensionId[];
+      startDate?: string;
+      endDate?: string;
       asOf?: string;
     },
     opts?: { signal?: AbortSignal },
