@@ -915,3 +915,146 @@ def test_r3_fingpt_one_click_handoff_preserves_chart_json_xlsx_and_studio_url(
         },
     )
     assert bad_chart.status_code == 422
+
+
+def test_live_harness_bridge_english_slash_commands_and_honest_unavailable(
+    office_app, monkeypatch: pytest.MonkeyPatch
+):
+    client = office_app.client
+    app = office_app.app
+    app.state.office_companion_executor = None
+    app.state.office_companion_allow_live_in_tests = True
+    try:
+        captured: dict = {}
+
+        def _fake_resolve(_request, harness_id):
+            return (
+                {
+                    "id": harness_id or "codex",
+                    "name": "Codex CLI",
+                    "kind": "local_cli",
+                    "model": "ds/flash-fast",
+                    "available": True,
+                },
+                {},
+                "",
+            )
+
+        def _fake_exec(**kwargs):
+            captured.update(kwargs)
+            payload = {
+                "reply": "已按买方投研口径润色第 1 段，保留 12.5亿元 与 18.4% 原始数值。",
+                "operations": [
+                    {
+                        "kind": "word_replace_paragraph",
+                        "target_index": 0,
+                        "original_text": "本期全市场股票型 ETF 净流入 12.5亿元，同比增速 18.4%。",
+                        "new_text": "本期全市场股票型 ETF 录得净流入 12.5亿元，同比增长 18.4%，资金配置意愿显著增强。",
+                        "reason": "提升买方研报表达密度",
+                    }
+                ],
+            }
+            return f"```json\n{json.dumps(payload, ensure_ascii=False)}\n```", ""
+
+        monkeypatch.setattr(office_companion, "_resolve_live_harness_profile", _fake_resolve)
+        monkeypatch.setattr(office_companion, "_execute_live_harness_sync", _fake_exec)
+
+        resp = client.post(
+            "/api/research/office-addin/stream",
+            json={
+                "host": "web_preview",
+                "doc_key": "live-bridge-001",
+                "instruction": "/polish 润色第 1 段",
+                "slash_command": "/polish",
+                "harness_id": "codex",
+                "model_override": "ds/flash-fast",
+                "reasoning_effort": "high",
+                "selection": {
+                    "text": "本期全市场股票型 ETF 净流入 12.5亿元，同比增速 18.4%。",
+                    "paragraph_index": 0,
+                },
+                "document_context": {
+                    "title": "ETF 周报",
+                    "paragraphs": [
+                        {
+                            "index": 0,
+                            "text": "本期全市场股票型 ETF 净流入 12.5亿元，同比增速 18.4%。",
+                        }
+                    ],
+                },
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        events = _parse_sse(resp.text)
+        op_ev = next(d for n, d in events if n == "operations")
+        assert op_ev["numeric_check"]["status"] == "consistent"
+        assert len(op_ev["operations"]) == 1
+        assert op_ev["operations"][0]["kind"] == "word_replace_paragraph"
+        assert op_ev["operations"][0]["use_track_changes"] is True
+        assert "/polish" in captured["prompt"]
+        assert captured["model_override"] == "ds/flash-fast"
+        assert captured["reasoning_effort"] == "high"
+
+        # Honest unavailable error (never silently fall back to fake stub in live mode)
+        monkeypatch.setattr(
+            office_companion,
+            "_resolve_live_harness_profile",
+            lambda _req, _hid: (None, {}, "外置底座当前未就绪"),
+        )
+        err_resp = client.post(
+            "/api/research/office-addin/stream",
+            json={
+                "host": "web_preview",
+                "doc_key": "live-bridge-002",
+                "instruction": "/summary",
+                "slash_command": "/summary",
+                "harness_id": "codex",
+            },
+        )
+        assert err_resp.status_code == 200
+        err_events = _parse_sse(err_resp.text)
+        assert any(n == "error" and "未就绪" in str(d.get("message") or "") for n, d in err_events)
+    finally:
+        app.state.office_companion_allow_live_in_tests = False
+
+
+def test_companion_partial_json_unicode_and_ppt_replace_normalization():
+    # Unicode escape decoding (including truncated trailing \u sequence in partial stream)
+    partial = '{"reply": "\\u4e2d\\u6587\\n\\u6d4b\\u8bd5\\u4e'
+    assert office_companion._extract_partial_json_reply(partial) == "中文\n测试"
+    complete = '{"reply": "\\u5df2\\u5b8c\\u6210\\r\\n\\u6da6\\u8272", "operations": []}'
+    assert office_companion._extract_partial_json_reply(complete) == "已完成\r\n润色"
+
+    # ppt_replace_text normalization resolves object_id, scrubs text, and populates diff_segments
+    raw = json.dumps(
+        {
+            "reply": "已优化幻灯片表述。",
+            "operations": [
+                {
+                    "kind": "ppt_replace_text",
+                    "target_index": 0,
+                    "new_text": "全市场股票型 ETF 本周净流入 12.5 亿元，同比增 18.4%。",
+                    "reason": "精简标题",
+                }
+            ],
+        },
+        ensure_ascii=False,
+    )
+    reply, ops = office_companion._parse_companion_llm_output(
+        raw,
+        run_paragraphs=[
+            {
+                "index": 0,
+                "object_id": "ppt/slides/slide1.xml:shape2",
+                "text": "股票型 ETF 净流入 12.5 亿元。",
+            }
+        ],
+        document_context=None,
+        selection=None,
+    )
+    assert reply == "已优化幻灯片表述。"
+    assert len(ops) == 1
+    assert ops[0]["kind"] == "ppt_replace_text"
+    assert ops[0]["object_id"] == "ppt/slides/slide1.xml:shape2"
+    assert ops[0]["original_text"] == "股票型 ETF 净流入 12.5 亿元。"
+    assert ops[0]["diff_segments"]

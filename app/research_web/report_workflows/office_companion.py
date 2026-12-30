@@ -7,6 +7,7 @@ import copy
 import difflib
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -14,6 +15,7 @@ import threading
 import time
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -105,7 +107,7 @@ _OFFICE_APPS_BY_SUFFIX: dict[str, str] = {
 _OFFICE_ADDIN_MANIFEST_ID = "8f4c2b91-5a7e-4c63-9d12-7e3a4b5c6d01"
 
 OfficeHostKind = Literal["word", "excel", "powerpoint", "web_preview"]
-ReasoningEffort = Literal["", "off", "low", "medium", "high", "max"]
+ReasoningEffort = Literal["", "off", "none", "low", "medium", "high", "max", "ultra", "persistent"]
 _DEFAULT_REASONING_LEVELS: tuple[dict[str, str], ...] = (
     {"id": "low", "label": "低"},
     {"id": "medium", "label": "中"},
@@ -147,7 +149,7 @@ class WebApplyOperationItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     op_id: str = Field(min_length=1, max_length=80)
-    kind: Literal["word_replace_paragraph", "word_insert_after"]
+    kind: Literal["word_replace_paragraph", "word_insert_after", "ppt_replace_text"]
     object_id: str | None = Field(default=None, max_length=512)
     target_index: int | None = Field(default=None, ge=0, le=50000)
     new_text: str = Field(min_length=1, max_length=50000)
@@ -568,13 +570,47 @@ def _discover_harnesses_readonly(request: Request) -> tuple[list[dict[str, Any]]
             ):
                 available_models.insert(0, effective_model)
             raw_levels = item.get("model_reasoning_levels")
-            model_reasoning_levels = (
+            model_reasoning_levels: dict[str, list[dict[str, str]]] = (
                 copy.deepcopy(raw_levels) if isinstance(raw_levels, dict) else {}
             )
             raw_default_map = item.get("model_default_reasoning")
-            model_default_reasoning = (
+            model_default_reasoning: dict[str, str] = (
                 copy.deepcopy(raw_default_map) if isinstance(raw_default_map, dict) else {}
             )
+            raw_labels = item.get("model_labels")
+            model_labels: dict[str, str] = (
+                {
+                    str(k).strip(): str(v).strip()
+                    for k, v in raw_labels.items()
+                    if str(k).strip() and str(v).strip()
+                }
+                if isinstance(raw_labels, dict)
+                else {}
+            )
+            raw_entries = item.get("model_entries")
+            if isinstance(raw_entries, list):
+                for entry in raw_entries:
+                    if not isinstance(entry, dict):
+                        continue
+                    mid = str(entry.get("id") or "").strip()
+                    if not mid:
+                        continue
+                    lbl = str(entry.get("label") or "").strip()
+                    if lbl and mid not in model_labels:
+                        model_labels[mid] = lbl
+                    lvls = entry.get("reasoning_levels")
+                    if isinstance(lvls, list) and lvls and mid not in model_reasoning_levels:
+                        model_reasoning_levels[mid] = [
+                            {
+                                "id": str(lv.get("id") or "").strip(),
+                                "label": str(lv.get("label") or lv.get("id") or "").strip(),
+                            }
+                            for lv in lvls
+                            if isinstance(lv, dict) and str(lv.get("id") or "").strip()
+                        ]
+                    def_r = str(entry.get("default_reasoning_effort") or "").strip()
+                    if def_r and mid not in model_default_reasoning:
+                        model_default_reasoning[mid] = def_r
             default_effort = (
                 str(model_default_reasoning.get(effective_model) or "").strip()
                 or str(item.get("default_reasoning_effort") or "").strip()
@@ -588,6 +624,7 @@ def _discover_harnesses_readonly(request: Request) -> tuple[list[dict[str, Any]]
                     "model": effective_model,
                     "default_model": effective_model,
                     "available_models": available_models,
+                    "model_labels": model_labels,
                     "model_reasoning_levels": model_reasoning_levels,
                     "model_default_reasoning": model_default_reasoning,
                     "default_reasoning_effort": default_effort,
@@ -1104,14 +1141,17 @@ def _synthesize_operations(
         new_text = f"{orig_text}，整体呈现买方配置主导特征{rule_suffix}。"
 
     ops = []
-    want_summary = clean_slash == "/生成摘要" or any(
-        k in clean_instr for k in ("/生成摘要", "生成摘要", "执行摘要")
+    lower_slash = clean_slash.lower()
+    lower_instr = clean_instr.lower()
+    want_summary = lower_slash in {"/summary", "/生成摘要"} or any(
+        k in lower_instr for k in ("/summary", "/生成摘要", "生成摘要", "执行摘要")
     )
-    want_compliance = clean_slash == "/合规自检" or any(
-        k in clean_instr for k in ("/合规自检", "合规自检", "合规扫描")
+    want_compliance = lower_slash in {"/compliance", "/合规自检"} or any(
+        k in lower_instr for k in ("/compliance", "/合规自检", "合规自检", "合规扫描")
     )
+    want_check = lower_slash in {"/check", "/核对口径"} or "/check" in lower_instr
     want_insert = want_summary or any(
-        k in clean_instr for k in ("补充", "新增", "续写", "插入一段", "insert")
+        k in lower_instr for k in ("补充", "新增", "续写", "插入一段", "insert")
     )
     if want_insert:
         insert_text = (
@@ -1129,7 +1169,7 @@ def _synthesize_operations(
                 "style": "Normal",
                 "use_track_changes": True,
                 "reason": (
-                    "按 /生成摘要 指令插入核心摘要段落"
+                    "按 /summary 指令插入核心摘要段落"
                     if want_summary
                     else f"按指令「{clean_instr[:40]}」在目标段落后补充结论"
                 ),
@@ -1152,8 +1192,8 @@ def _synthesize_operations(
 
     if (
         want_compliance
-        or clean_slash == "/核对口径"
-        or any(k in clean_instr for k in ("批注", "核对", "审阅", "逻辑", "comment", "review"))
+        or want_check
+        or any(k in lower_instr for k in ("批注", "核对", "审阅", "逻辑", "comment", "review"))
         or len(paras) >= 2
     ):
         comment_idx = target_idx if len(paras) < 2 else min(target_idx + 1, len(paras) - 1)
@@ -1190,6 +1230,678 @@ def _synthesize_operations(
         + "，核心数值与口径均已核验一致。"
     )
     return reply, ops
+
+
+_SLASH_DIRECTIVES: dict[str, str] = {
+    "/polish": "润色目标段落或全文表达，采用专业买方投研口径，严格保留全部原始数字、单位与统计期间，通过 word_replace_paragraph 返回修订。",
+    "/check": "核对文档关键数字、单位、同比/环比口径及配套 Excel 底稿的一致性，对存在疑点或口径冲突处通过 word_add_comment 给出精准批注。",
+    "/compliance": "执行合规自检：排查绝对化承诺用语、夸大表述、缺少风险提示或未替换的 {{占位符}}，通过 word_add_comment 逐条标出问题并给出修改建议。",
+    "/rerun": "结合配套 Excel 底稿与 @引用资料重新撰写当前选中段落或占位符内容，通过 word_replace_paragraph 返回更新。",
+    "/summary": "基于全文核心观点、关键数据与风险提示提炼精炼执行摘要，通过 word_insert_after（target_index: 0）插入文首。",
+    "/润色": "润色目标段落或全文表达，采用专业买方投研口径，严格保留全部原始数字、单位与统计期间。",
+    "/核对口径": "核对文档关键数字、单位、期间与配套底稿一致性，并通过 word_add_comment 标出疑点。",
+    "/合规自检": "排查绝对化用语、风险提示缺口与残留占位符，并通过 word_add_comment 标出问题。",
+    "/重跑本段": "结合最新底稿与引用资料重新撰写目标段落，通过 word_replace_paragraph 返回修订。",
+    "/生成摘要": "提炼全文核心结论与数据生成执行摘要，通过 word_insert_after 插入文首。",
+}
+
+_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", re.IGNORECASE)
+_ALLOWED_LIVE_OP_KINDS = {
+    "word_replace_paragraph",
+    "word_insert_after",
+    "word_add_comment",
+    "excel_set_values",
+    "excel_add_note",
+    "ppt_replace_text",
+}
+
+
+def _build_companion_prompt(
+    *,
+    host: OfficeHostKind,
+    instruction: str,
+    selection: OfficeSelection | None,
+    document_context: dict[str, Any] | None,
+    run_paragraphs: list[dict[str, Any]],
+    workbook_snippets: list[str],
+    style_rules: list[dict[str, Any]],
+    prior_turns: list[dict[str, Any]],
+    slash_command: str = "",
+    referenced_materials: list[dict[str, Any]] | None = None,
+    referenced_tickers: list[dict[str, Any]] | None = None,
+    selected_skills: list[str] | None = None,
+) -> str:
+    """Build a structured FinGPT institutional report editing prompt for live external Harnesses."""
+    ctx = document_context or {}
+    ctx_paras = ctx.get("paragraphs") if isinstance(ctx.get("paragraphs"), list) else []
+    paras: list[dict[str, Any]] = [
+        p for p in ctx_paras if isinstance(p, dict) and str(p.get("text") or "").strip()
+    ] or run_paragraphs
+
+    blocks: list[str] = [
+        "你是 FinGPT（华安投研报告协作专家），正在协助研究员审阅和修订当前机构研报。",
+        f"宿主类型：{host}",
+    ]
+    title = str(ctx.get("title") or "").strip()
+    if title:
+        blocks.append(f"文档标题：{title}")
+
+    clean_slash = slash_command.strip().lower()
+    directive = _SLASH_DIRECTIVES.get(clean_slash) or _SLASH_DIRECTIVES.get(slash_command.strip())
+    if directive:
+        blocks.append(f"激活的快捷指令（{slash_command.strip()}）：{directive}")
+
+    if style_rules:
+        rule_lines = [
+            f"- {str(r.get('title') or '').strip()}: {str(r.get('rule_text') or '').strip()}"
+            for r in style_rules[:8]
+            if str(r.get("rule_text") or "").strip()
+        ]
+        if rule_lines:
+            blocks.append("必须遵循的长期写作规则：\n" + "\n".join(rule_lines))
+
+    if selection and (
+        selection.text or selection.location or selection.paragraph_index is not None
+    ):
+        sel_parts: list[str] = []
+        if selection.paragraph_index is not None:
+            sel_parts.append(f"段落索引={selection.paragraph_index}")
+        if selection.location:
+            sel_parts.append(f"位置={selection.location}")
+        if selection.object_id:
+            sel_parts.append(f"object_id={selection.object_id}")
+        sel_head = "、".join(sel_parts) or "当前选区"
+        blocks.append(f"用户当前选中内容（{sel_head}）：\n{selection.text or ''}")
+
+    if paras:
+        para_lines: list[str] = []
+        budget = 7000
+        used = 0
+        for p in paras[:60]:
+            idx = int(p.get("index", len(para_lines)))
+            txt = str(p.get("text") or "").strip()
+            if not txt:
+                continue
+            line = f"[{idx}] {txt}"
+            if used + len(line) > budget and para_lines:
+                para_lines.append("...（后续段落已截断）")
+                break
+            para_lines.append(line)
+            used += len(line) + 1
+        blocks.append("当前文档正文（方括号内为 target_index）：\n" + "\n".join(para_lines))
+
+    if workbook_snippets:
+        blocks.append("配套 Excel 底稿数据摘录：\n" + "\n".join(workbook_snippets[:24]))
+
+    if referenced_materials:
+        ref_lines = [
+            f"- {str(m.get('title') or m.get('id') or '').strip()} ({m.get('source_type') or 'ref'!s})"
+            for m in referenced_materials[:8]
+        ]
+        blocks.append("用户 @ 引用的材料：\n" + "\n".join(ref_lines))
+
+    if referenced_tickers:
+        tick_lines = [
+            f"- {str(t.get('symbol') or '').strip()} {str(t.get('name') or '').strip()}".strip()
+            for t in referenced_tickers[:8]
+        ]
+        blocks.append("用户 $ 关注的标的：\n" + "\n".join(tick_lines))
+
+    if selected_skills:
+        blocks.append("用户指定的审稿技能：" + "、".join(selected_skills[:6]))
+
+    if prior_turns:
+        hist_lines: list[str] = []
+        for turn in prior_turns[-4:]:
+            role_lbl = "用户" if turn.get("role") == "user" else "FinGPT"
+            content = str(turn.get("content") or "").strip()[:400]
+            if content:
+                hist_lines.append(f"{role_lbl}：{content}")
+        if hist_lines:
+            blocks.append("近期对话上下文：\n" + "\n".join(hist_lines))
+
+    blocks.append(f"本次用户指令：\n{instruction.strip()}")
+    blocks.append(
+        "输出要求（严格遵守）：\n"
+        "1. 绝不编造任何未经文档或底稿证实的数字；若缺少数据，请如实指出。\n"
+        "2. 请仅输出一个 ```json 代码块，结构如下：\n"
+        "```json\n"
+        "{\n"
+        '  "reply": "用简洁专业的中文回复用户（说明修改要点或直接回答问题）",\n'
+        '  "operations": [\n'
+        "    {\n"
+        '      "kind": "word_replace_paragraph | word_insert_after | word_add_comment",\n'
+        '      "target_index": 0,\n'
+        '      "original_text": "word_replace_paragraph 必填：对应段落原文",\n'
+        '      "new_text": "word_replace_paragraph 或 word_insert_after 必填：修订后完整段落",\n'
+        '      "comment_text": "word_add_comment 必填：批注内容",\n'
+        '      "reason": "简短修订/批注理由（20字以内）"\n'
+        "    }\n"
+        "  ]\n"
+        "}\n"
+        "```\n"
+        "3. 若用户仅是在提问、咨询或讨论且不需要改动文档，请将 operations 设为 []，在 reply 中完整回答。"
+    )
+    return "\n\n".join(blocks)
+
+
+def _extract_json_object(raw_text: str) -> dict[str, Any] | None:
+    text = (raw_text or "").strip()
+    if not text:
+        return None
+    for match in _JSON_FENCE_RE.finditer(text):
+        try:
+            parsed = json.loads(match.group(1))
+            if isinstance(parsed, dict):
+                return parsed
+        except ValueError:
+            continue
+    if text.startswith("{") and text.endswith("}"):
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                return parsed
+        except ValueError:
+            pass
+    first = text.find("{")
+    last = text.rfind("}")
+    if first >= 0 and last > first:
+        try:
+            parsed = json.loads(text[first : last + 1])
+            if isinstance(parsed, dict) and ("reply" in parsed or "operations" in parsed):
+                return parsed
+        except ValueError:
+            pass
+    return None
+
+
+def _parse_companion_llm_output(
+    raw_text: str,
+    *,
+    run_paragraphs: list[dict[str, Any]],
+    document_context: dict[str, Any] | None,
+    selection: OfficeSelection | None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Parse structured FinGPT reply & OfficeOperation[] from live external Harness output."""
+    ctx = document_context or {}
+    ctx_paras = ctx.get("paragraphs") if isinstance(ctx.get("paragraphs"), list) else []
+    paras: list[dict[str, Any]] = [
+        p for p in ctx_paras if isinstance(p, dict) and str(p.get("text") or "").strip()
+    ] or run_paragraphs
+    para_by_idx: dict[int, dict[str, Any]] = {
+        int(p.get("index", i)): p for i, p in enumerate(paras)
+    }
+
+    parsed = _extract_json_object(raw_text)
+    if not parsed:
+        return _scrub(raw_text.strip()), []
+
+    reply = _scrub(str(parsed.get("reply") or parsed.get("text") or "").strip())
+    raw_ops = parsed.get("operations")
+    normalized: list[dict[str, Any]] = []
+    if isinstance(raw_ops, list):
+        for item in raw_ops[:24]:
+            if not isinstance(item, dict):
+                continue
+            kind = str(item.get("kind") or "").strip()
+            if kind not in _ALLOWED_LIVE_OP_KINDS:
+                continue
+            op = copy.deepcopy(item)
+            op["op_id"] = str(op.get("op_id") or f"op_{uuid.uuid4().hex[:10]}")
+            if kind in {
+                "word_replace_paragraph",
+                "word_insert_after",
+                "word_add_comment",
+                "ppt_replace_text",
+            }:
+                raw_idx = op.get("target_index")
+                if raw_idx is None and selection and selection.paragraph_index is not None:
+                    raw_idx = selection.paragraph_index
+                try:
+                    t_idx = max(0, int(raw_idx if raw_idx is not None else 0))
+                except (TypeError, ValueError):
+                    t_idx = 0
+                op["target_index"] = t_idx
+                para_ref = para_by_idx.get(t_idx)
+                if para_ref and not op.get("object_id"):
+                    op["object_id"] = para_ref.get("object_id")
+                elif not op.get("object_id") and selection and selection.object_id:
+                    op["object_id"] = selection.object_id
+
+                if kind in {"word_replace_paragraph", "ppt_replace_text"}:
+                    orig = str(op.get("original_text") or "").strip()
+                    if not orig and para_ref:
+                        orig = str(para_ref.get("text") or "").strip()
+                    if not orig and selection and selection.text:
+                        orig = selection.text.strip()
+                    new_txt = _scrub(str(op.get("new_text") or "").strip())
+                    if not new_txt:
+                        continue
+                    op["original_text"] = orig
+                    op["new_text"] = new_txt
+                    if kind == "word_replace_paragraph":
+                        op["use_track_changes"] = True
+                    op["diff_segments"] = build_diff_segments(orig, new_txt)
+                elif kind == "word_insert_after":
+                    new_txt = _scrub(str(op.get("new_text") or "").strip())
+                    if not new_txt:
+                        continue
+                    op["new_text"] = new_txt
+                    op.setdefault("style", "Normal")
+                    op["use_track_changes"] = True
+                elif kind == "word_add_comment":
+                    comment_txt = _scrub(str(op.get("comment_text") or "").strip())
+                    if not comment_txt:
+                        continue
+                    op["comment_text"] = comment_txt
+                    if not op.get("anchor_text"):
+                        base_txt = (
+                            str(para_ref.get("text") or "")
+                            if para_ref
+                            else (selection.text if selection else "")
+                        )
+                        op["anchor_text"] = base_txt[:48]
+            op["reason"] = _scrub(str(op.get("reason") or "").strip()[:120])
+            normalized.append(op)
+
+    if not reply:
+        if normalized:
+            reply = f"已完成分析并生成 {len(normalized)} 项文档建议，请审阅后确认应用。"
+        else:
+            reply = _scrub(raw_text.strip())
+    return reply, normalized
+
+
+def _resolve_live_harness_profile(
+    request: Request,
+    harness_id: str,
+) -> tuple[dict[str, Any] | None, dict[str, str], str]:
+    """Resolve an executable external Harness profile from unified HarnessRegistryService."""
+    in_pytest = bool(os.environ.get("PYTEST_CURRENT_TEST"))
+    allow_in_tests = bool(getattr(request.app.state, "office_companion_allow_live_in_tests", False))
+    if in_pytest and not allow_in_tests:
+        return None, {}, ""
+
+    try:
+        from . import agent_executors
+
+        registry = agent_executors._registry_service(request)
+        target_id = harness_id.strip()
+        if target_id:
+            profile, secrets = registry.get_report_agent_with_secrets(target_id)
+        else:
+            listing = agent_executors.list_agents(request)
+            default_id = str(
+                listing.get("effective_default_agent_id") or listing.get("default_agent_id") or ""
+            )
+            profile, secrets = (
+                registry.get_report_agent_with_secrets(default_id) if default_id else (None, {})
+            )
+        if not profile:
+            listing = agent_executors.list_agents(request)
+            for item in listing.get("items") or []:
+                if (
+                    isinstance(item, dict)
+                    and item.get("kind") in {"local_cli", "openai_compatible", "webhook"}
+                    and item.get("available")
+                ):
+                    profile, secrets = registry.get_report_agent_with_secrets(str(item["id"]))
+                    if profile:
+                        break
+        if not profile:
+            return (
+                None,
+                {},
+                "尚未配置可用的外置 Agent 底座，请前往「设置 → 外置 Agent」配置 Codex CLI、Claude Code 或模型 API。",
+            )
+        kind = str(profile.get("kind") or "")
+        if kind not in {"local_cli", "openai_compatible", "webhook"}:
+            return (
+                None,
+                {},
+                f"当前底座「{profile.get('name') or target_id}」（{kind}）暂不支持侧栏实时改稿，请切换至 Codex CLI、Claude Code 或 OpenAI 兼容 API。",
+            )
+        if not profile.get("available"):
+            return (
+                None,
+                {},
+                f"外置底座「{profile.get('name') or target_id}」当前未就绪（{profile.get('status_label') or '离线'}），请前往「设置 → 外置 Agent」检查。",
+            )
+        return profile, secrets, ""
+    except Exception as exc:  # noqa: BLE001
+        log.warning("office_companion_resolve_harness_failed", error_type=type(exc).__name__)
+        return None, {}, f"读取外置底座配置失败：{type(exc).__name__}"
+
+
+def _extract_partial_json_reply(buf: str) -> str:
+    """Best-effort extraction of the streaming `reply` field from a partial JSON payload."""
+    idx = buf.find('"reply"')
+    if idx < 0:
+        return ""
+    colon = buf.find(":", idx + 7)
+    if colon < 0:
+        return ""
+    quote = buf.find('"', colon + 1)
+    if quote < 0:
+        return ""
+    out: list[str] = []
+    i = quote + 1
+    n = len(buf)
+    while i < n:
+        ch = buf[i]
+        if ch == "\\":
+            if i + 1 >= n:
+                break
+            nxt = buf[i + 1]
+            if nxt == "n":
+                out.append("\n")
+                i += 2
+            elif nxt == "r":
+                out.append("\r")
+                i += 2
+            elif nxt == "t":
+                out.append("\t")
+                i += 2
+            elif nxt == "b":
+                out.append("\b")
+                i += 2
+            elif nxt == "f":
+                out.append("\f")
+                i += 2
+            elif nxt in {'"', "\\", "/"}:
+                out.append(nxt)
+                i += 2
+            elif nxt == "u":
+                if i + 6 > n:
+                    break
+                hex_part = buf[i + 2 : i + 6]
+                try:
+                    code = int(hex_part, 16)
+                except ValueError:
+                    out.append(nxt)
+                    i += 2
+                    continue
+                if 0xD800 <= code <= 0xDBFF:
+                    if i + 12 > n:
+                        break
+                    if buf[i + 6 : i + 8] == "\\u":
+                        try:
+                            low = int(buf[i + 8 : i + 12], 16)
+                            if 0xDC00 <= low <= 0xDFFF:
+                                cp = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
+                                out.append(chr(cp))
+                                i += 12
+                                continue
+                        except ValueError:
+                            pass
+                out.append(chr(code))
+                i += 6
+            else:
+                out.append(nxt)
+                i += 2
+            continue
+        if ch == '"':
+            break
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+async def _stream_openai_compatible_async(
+    *,
+    profile: dict[str, Any],
+    secrets: dict[str, str],
+    prompt: str,
+    model_override: str,
+    reasoning_effort: str,
+) -> AsyncIterator[tuple[str, str]]:
+    """Real SSE streaming against an OpenAI-compatible HTTP endpoint (1-3s TTFT)."""
+    import httpx
+
+    from . import agent_executors
+
+    base_url = agent_executors._validate_url(profile.get("base_url", ""), "API Base URL").rstrip(
+        "/"
+    )
+    endpoint = (
+        base_url if base_url.endswith("/chat/completions") else f"{base_url}/chat/completions"
+    )
+    model = (
+        model_override
+        or str(profile.get("default_model") or "").strip()
+        or str(profile.get("model") or "").strip()
+    )
+    if not model:
+        raise RuntimeError("未配置模型名称")
+    effort = agent_executors.normalize_reasoning_effort(reasoning_effort)
+    headers = {"Content-Type": "application/json", **dict(profile.get("headers") or {})}
+    token = agent_executors._resolve_secret_token(profile, secrets)
+    if token and "Authorization" not in headers:
+        headers["Authorization"] = f"Bearer {token}"
+    messages: list[dict[str, str]] = []
+    if profile.get("system_prompt"):
+        messages.append({"role": "system", "content": str(profile["system_prompt"])})
+    messages.append({"role": "user", "content": prompt})
+    request_body: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "temperature": 0.2,
+        "stream": True,
+    }
+    if effort and effort not in {"off", "none"}:
+        request_body["reasoning_effort"] = effort
+    timeout_s = float(profile.get("timeout_seconds") or 120)
+
+    collected: list[str] = []
+    emitted_reply_len = 0
+    async with (
+        httpx.AsyncClient(timeout=timeout_s, trust_env=False) as client,
+        client.stream("POST", endpoint, json=request_body, headers=headers) as resp,
+    ):
+        if resp.status_code >= 400:
+            err_body = (await resp.aread()).decode("utf-8", errors="replace")[:300]
+            raise RuntimeError(f"模型 API 返回 HTTP {resp.status_code}：{err_body}")
+        ctype = (resp.headers.get("content-type") or "").lower()
+        if "event-stream" not in ctype:
+            raw_json = json.loads((await resp.aread()).decode("utf-8", errors="replace"))
+            choices = raw_json.get("choices") if isinstance(raw_json, dict) else None
+            if isinstance(choices, list) and choices:
+                msg = choices[0].get("message") if isinstance(choices[0], dict) else None
+                content = msg.get("content") if isinstance(msg, dict) else None
+                if isinstance(content, str) and content.strip():
+                    yield ("final", agent_executors._clean_agent_output(content))
+                    return
+            raise RuntimeError("模型 API 响应中缺少 choices[0].message.content")
+        async for raw_line in resp.aiter_lines():
+            line = raw_line.strip()
+            if not line or not line.startswith("data:"):
+                continue
+            payload_str = line[5:].strip()
+            if payload_str == "[DONE]":
+                break
+            try:
+                chunk = json.loads(payload_str)
+            except ValueError:
+                continue
+            choices = chunk.get("choices") if isinstance(chunk, dict) else None
+            if not isinstance(choices, list) or not choices:
+                continue
+            delta = choices[0].get("delta") if isinstance(choices[0], dict) else None
+            piece = delta.get("content") if isinstance(delta, dict) else None
+            if not isinstance(piece, str) or not piece:
+                continue
+            collected.append(piece)
+            joined = "".join(collected)
+            partial_reply = _extract_partial_json_reply(joined)
+            if len(partial_reply) > emitted_reply_len:
+                new_slice = partial_reply[emitted_reply_len:]
+                emitted_reply_len = len(partial_reply)
+                yield ("reply_delta", new_slice)
+
+    full_raw = agent_executors._clean_agent_output("".join(collected))
+    if not full_raw:
+        raise RuntimeError("模型 API 未返回正文内容")
+    yield ("final", full_raw)
+
+
+async def _run_local_cli_async(
+    *,
+    profile: dict[str, Any],
+    prompt: str,
+    model_override: str,
+    reasoning_effort: str,
+) -> tuple[str, str]:
+    """Cancellable async local CLI execution so Stop immediately terminates the subprocess."""
+    from . import agent_executors
+
+    resolved = agent_executors.resolve_executable(profile.get("command", ""))
+    if not resolved:
+        raise RuntimeError(f"本机未找到可执行命令：{profile.get('command', '')}")
+    model = (
+        model_override
+        or str(profile.get("default_model") or "").strip()
+        or str(profile.get("model") or "").strip()
+    )
+    effort = agent_executors.normalize_reasoning_effort(reasoning_effort)
+    model_flag = str(profile.get("model_flag") or "").strip()
+    input_mode = profile.get("input_mode") or "arg"
+    raw_args = list(profile.get("args") or [])
+    argv: list[str] = [resolved]
+    if model and model_flag and model_flag not in raw_args:
+        argv.extend([model_flag, model])
+
+    effort_injected = False
+    prompt_injected = False
+    for token in raw_args:
+        rendered = str(token).replace("{model}", model)
+        if "{reasoning_effort}" in rendered:
+            rendered = rendered.replace("{reasoning_effort}", effort)
+            effort_injected = True
+        if "{prompt}" in rendered:
+            rendered = rendered.replace("{prompt}", prompt)
+            prompt_injected = True
+        argv.append(rendered)
+
+    if effort and not effort_injected:
+        hid = str(profile.get("id") or "").strip().lower()
+        cmd_base = Path(str(profile.get("command") or "")).name.strip().lower()
+        is_codex = "codex" in hid or cmd_base == "codex"
+        is_claude_or_agy = hid in {
+            "claude_code",
+            "claude",
+            "builtin-claude",
+            "antigravity",
+            "agy",
+            "builtin-agy",
+        } or cmd_base in {"claude", "agy"}
+        if is_claude_or_agy and effort not in {"off", "none"}:
+            if "--effort" not in argv:
+                argv.extend(["--effort", effort])
+        elif is_codex and not any("model_reasoning_effort" in str(a) for a in argv):
+            codex_effort = "none" if effort in {"off", "none"} else effort
+            argv.extend(["-c", f'model_reasoning_effort="{codex_effort}"'])
+
+    stdin_bytes: bytes | None = (
+        prompt.encode("utf-8") if (input_mode == "stdin" or not prompt_injected) else None
+    )
+    cwd = str(profile.get("working_dir") or "").strip() or None
+    if cwd and not Path(cwd).is_dir():
+        cwd = None
+    timeout_s = float(profile.get("timeout_seconds") or 120)
+    env = {**os.environ, "PATH": agent_executors._search_path()}
+    if effort:
+        env["RWB_FINGPT_REASONING_EFFORT"] = effort
+        env["RWB_REPORT_REASONING_EFFORT"] = effort
+
+    proc = await asyncio.create_subprocess_exec(
+        *argv,
+        stdin=asyncio.subprocess.PIPE if stdin_bytes is not None else asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        cwd=cwd,
+        env=env,
+    )
+    try:
+        stdout_b, stderr_b = await asyncio.wait_for(
+            proc.communicate(input=stdin_bytes),
+            timeout=timeout_s,
+        )
+    except TimeoutError as exc:
+        with suppress(OSError):
+            proc.kill()
+        with suppress(Exception):
+            await proc.communicate()
+        raise RuntimeError(f"外部 CLI 执行超时（>{int(timeout_s)} 秒）") from exc
+    except asyncio.CancelledError:
+        with suppress(OSError):
+            proc.terminate()
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=2.0)
+        except Exception:  # noqa: BLE001
+            with suppress(OSError):
+                proc.kill()
+            with suppress(Exception):
+                await asyncio.wait_for(proc.wait(), timeout=1.0)
+        raise
+
+    stdout = (stdout_b or b"").decode("utf-8", errors="replace")
+    stderr = (stderr_b or b"").decode("utf-8", errors="replace")
+    if proc.returncode != 0:
+        err_snip = (stderr or stdout or "").strip()[:600]
+        raise RuntimeError(f"外部 CLI 退出码 {proc.returncode}：{err_snip or '无错误详情'}")
+    output_text = agent_executors._clean_agent_output(stdout)
+    if not output_text:
+        raise RuntimeError(f"外部 CLI 未返回正文内容（stderr: {stderr.strip()[:300]}）")
+    return output_text, stderr.strip()[:1000]
+
+
+def _execute_live_harness_sync(
+    *,
+    profile: dict[str, Any],
+    secrets: dict[str, str],
+    prompt: str,
+    model_override: str,
+    reasoning_effort: str,
+    doc_key: str,
+    instruction: str,
+) -> tuple[str, str]:
+    from . import agent_executors
+
+    kind = str(profile.get("kind") or "")
+    job_id = f"companion_{uuid.uuid4().hex[:10]}"
+    if kind == "local_cli":
+        return agent_executors._run_local_cli(
+            job_id,
+            profile,
+            prompt,
+            model_override,
+            reasoning_effort,
+        )
+    if kind == "openai_compatible":
+        return agent_executors._run_openai_compatible(
+            profile,
+            secrets,
+            prompt,
+            model_override,
+            reasoning_effort,
+        )
+    if kind == "webhook":
+        return agent_executors._run_webhook(
+            profile,
+            secrets,
+            {
+                "job_id": job_id,
+                "doc_key": doc_key,
+                "instruction": instruction,
+                "prompt": prompt,
+                "model": model_override or str(profile.get("model") or ""),
+                "reasoning_effort": reasoning_effort,
+            },
+        )
+    raise RuntimeError(f"不支持的外置底座类型：{kind}")
+
+
+_DEFAULT_EXECUTE_LIVE_HARNESS_SYNC = _execute_live_harness_sync
 
 
 def _enrich_operations_with_checks(
@@ -1353,24 +2065,113 @@ async def _run_office_stream(
                     if isinstance(res.get("token_usage"), dict):
                         token_usage.update(res["token_usage"])
         else:
-            reply_text, raw_operations = _synthesize_operations(
-                host=body.host,
-                instruction=body.instruction,
-                selection=body.selection,
-                document_context=body.document_context,
-                run_paragraphs=run_paragraphs,
-                style_rules=style_rules,
-                evidence_texts=wb_snippets,
-                slash_command=body.slash_command,
-                referenced_materials=body.referenced_materials,
-                referenced_tickers=body.referenced_tickers,
+            live_profile, live_secrets, unavail_reason = _resolve_live_harness_profile(
+                request, harness_id
             )
-            chunk_sz = max(14, len(reply_text) // 4)
-            for i in range(0, len(reply_text), chunk_sz):
-                piece = reply_text[i : i + chunk_sz]
-                reply_chunks.append(piece)
-                yield _sse_frame("delta", {"turn_id": assistant_turn_id, "text": piece})
-                await asyncio.sleep(0)
+            if unavail_reason:
+                yield _sse_frame(
+                    "error",
+                    {
+                        "turn_id": assistant_turn_id,
+                        "code": "office_companion_harness_unavailable",
+                        "message": unavail_reason,
+                    },
+                )
+                return
+
+            if live_profile is not None:
+                live_name = str(live_profile.get("name") or harness_id or "外置底座")
+                live_kind = str(live_profile.get("kind") or "")
+                live_model = (
+                    model_override
+                    or model
+                    or str(live_profile.get("default_model") or live_profile.get("model") or "")
+                )
+                channel_tag = "直连流式" if live_kind == "openai_compatible" else live_name
+                yield _emit_step(
+                    "harness",
+                    f"正在调用 {channel_tag}" + (f"（{live_model}）" if live_model else ""),
+                )
+                prompt_text = _build_companion_prompt(
+                    host=body.host,
+                    instruction=body.instruction,
+                    selection=body.selection,
+                    document_context=body.document_context,
+                    run_paragraphs=run_paragraphs,
+                    workbook_snippets=wb_snippets,
+                    style_rules=style_rules,
+                    prior_turns=prior_turns,
+                    slash_command=body.slash_command,
+                    referenced_materials=list(body.referenced_materials),
+                    referenced_tickers=list(body.referenced_tickers),
+                    selected_skills=list(body.selected_skills),
+                )
+                streamed_live_reply = False
+                raw_output = ""
+                if live_kind == "openai_compatible":
+                    async for ev_kind, ev_payload in _stream_openai_compatible_async(
+                        profile=live_profile,
+                        secrets=live_secrets,
+                        prompt=prompt_text,
+                        model_override=live_model,
+                        reasoning_effort=reasoning_effort,
+                    ):
+                        if ev_kind == "reply_delta" and ev_payload:
+                            piece = _scrub(ev_payload)
+                            reply_chunks.append(piece)
+                            streamed_live_reply = True
+                            yield _sse_frame("delta", {"turn_id": assistant_turn_id, "text": piece})
+                        elif ev_kind == "final":
+                            raw_output = ev_payload
+                elif (
+                    live_kind == "local_cli"
+                    and _execute_live_harness_sync is _DEFAULT_EXECUTE_LIVE_HARNESS_SYNC
+                ):
+                    raw_output, _stderr = await _run_local_cli_async(
+                        profile=live_profile,
+                        prompt=prompt_text,
+                        model_override=live_model,
+                        reasoning_effort=reasoning_effort,
+                    )
+                else:
+                    raw_output, _stderr = await asyncio.to_thread(
+                        _execute_live_harness_sync,
+                        profile=live_profile,
+                        secrets=live_secrets,
+                        prompt=prompt_text,
+                        model_override=live_model,
+                        reasoning_effort=reasoning_effort,
+                        doc_key=clean_key,
+                        instruction=body.instruction,
+                    )
+                reply_text, raw_operations = _parse_companion_llm_output(
+                    raw_output,
+                    run_paragraphs=run_paragraphs,
+                    document_context=body.document_context,
+                    selection=body.selection,
+                )
+                if streamed_live_reply:
+                    reply_text = ""
+            else:
+                reply_text, raw_operations = _synthesize_operations(
+                    host=body.host,
+                    instruction=body.instruction,
+                    selection=body.selection,
+                    document_context=body.document_context,
+                    run_paragraphs=run_paragraphs,
+                    style_rules=style_rules,
+                    evidence_texts=wb_snippets,
+                    slash_command=body.slash_command,
+                    referenced_materials=body.referenced_materials,
+                    referenced_tickers=body.referenced_tickers,
+                )
+            if reply_text:
+                chunk_sz = max(14, len(reply_text) // 4)
+                for i in range(0, len(reply_text), chunk_sz):
+                    piece = reply_text[i : i + chunk_sz]
+                    reply_chunks.append(piece)
+                    yield _sse_frame("delta", {"turn_id": assistant_turn_id, "text": piece})
+                    await asyncio.sleep(0)
     except asyncio.CancelledError:
         log.info("office_companion_stream_cancelled", doc_key=clean_key, turn_id=assistant_turn_id)
         raise
@@ -1381,12 +2182,13 @@ async def _run_office_stream(
             harness_id=harness_id,
             error_type=type(exc).__name__,
         )
+        err_detail = _scrub(str(exc)).strip()[:240]
         yield _sse_frame(
             "error",
             {
                 "turn_id": assistant_turn_id,
                 "code": "office_companion_failed",
-                "message": f"助手执行失败：{type(exc).__name__}",
+                "message": f"FinGPT 执行失败：{err_detail or type(exc).__name__}",
             },
         )
         return
@@ -1502,19 +2304,24 @@ def apply_web_operations(
 
         target_name = (body.filename or "").strip()
         if not target_name:
-            for art in row.get("artifacts") or []:
-                aname = str(art.get("name") or "")
-                if art.get("valid", True) and Path(aname).suffix.lower() == ".docx":
-                    target_name = aname
+            for ext in (".docx", ".pptx", ".md"):
+                for art in row.get("artifacts") or []:
+                    aname = str(art.get("name") or "")
+                    if art.get("valid", True) and Path(aname).suffix.lower() == ext:
+                        target_name = aname
+                        break
+                if target_name:
                     break
         if not target_name:
             raise WorkflowError(
-                "本期没有可写回的 Word (.docx) 稿件", "docx_artifact_not_found", 404
+                "本期没有可写回的 Word / PPT / Markdown 稿件", "docx_artifact_not_found", 404
             )
 
         raw = editor._current(manager, row, target_name, body.expected_revision)
         doc = OfficeDocument(target_name, raw)
-        text_ids = [item["id"] for item in doc.items.values() if item.get("kind") == "text"]
+        text_ids = [
+            item["id"] for item in doc.items.values() if item.get("kind") in {"text", "chart_text"}
+        ]
 
         applied_ids: list[str] = []
         for op in body.operations:
@@ -1527,7 +2334,7 @@ def apply_web_operations(
                     "target_paragraph_not_found",
                     404,
                 )
-            if op.kind == "word_replace_paragraph":
+            if op.kind in {"word_replace_paragraph", "ppt_replace_text"}:
                 doc.change(obj_id, op.new_text)
             elif op.kind == "word_insert_after":
                 existing = str(doc.items[obj_id].get("value") or "")

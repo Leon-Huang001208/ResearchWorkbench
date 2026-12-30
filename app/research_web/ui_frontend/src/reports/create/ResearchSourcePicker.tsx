@@ -34,6 +34,7 @@ export interface ResearchSourcePickerProps {
   title: string;
   period: string;
   prompt: string;
+  hideCoreFields?: boolean;
   onKindFilterChange: (kind: string) => void;
   onQueryChange: (query: string) => void;
   onToggleSource: (item: ResearchSourceItem) => void;
@@ -71,6 +72,7 @@ export function ResearchSourcePicker({
   title,
   period,
   prompt,
+  hideCoreFields,
   onKindFilterChange,
   onQueryChange,
   onToggleSource,
@@ -221,40 +223,44 @@ export function ResearchSourcePicker({
         </div>
       ) : null}
 
-      <div className="rwb-report-form-grid">
-        <Field label="报告标题">
-          {(attrs) => (
-            <input
-              {...attrs}
-              placeholder="留空按首条成果命名"
-              maxLength={160}
-              value={title}
-              onChange={(e) => onTitleChange(e.target.value)}
-            />
-          )}
-        </Field>
-        <Field label="报告期" required>
-          {(attrs) => (
-            <input
-              {...attrs}
-              value={period}
-              maxLength={80}
-              onChange={(e) => onPeriodChange(e.target.value)}
-            />
-          )}
-        </Field>
-      </div>
-      <Field label="整理要求">
-        {(attrs) => (
-          <input
-            {...attrs}
-            maxLength={4000}
-            placeholder="可选，如按核心结论、数据拆解与风险提示组织"
-            value={prompt}
-            onChange={(e) => onPromptChange(e.target.value)}
-          />
-        )}
-      </Field>
+      {!hideCoreFields ? (
+        <>
+          <div className="rwb-report-form-grid">
+            <Field label="报告标题">
+              {(attrs) => (
+                <input
+                  {...attrs}
+                  placeholder="留空按首条成果命名"
+                  maxLength={160}
+                  value={title}
+                  onChange={(e) => onTitleChange(e.target.value)}
+                />
+              )}
+            </Field>
+            <Field label="报告期" required>
+              {(attrs) => (
+                <input
+                  {...attrs}
+                  value={period}
+                  maxLength={80}
+                  onChange={(e) => onPeriodChange(e.target.value)}
+                />
+              )}
+            </Field>
+          </div>
+          <Field label="整理要求">
+            {(attrs) => (
+              <input
+                {...attrs}
+                maxLength={4000}
+                placeholder="可选，如按核心结论、数据拆解与风险提示组织"
+                value={prompt}
+                onChange={(e) => onPromptChange(e.target.value)}
+              />
+            )}
+          </Field>
+        </>
+      ) : null}
     </div>
   );
 }

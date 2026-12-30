@@ -192,6 +192,39 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
       <path d="M10 9H8M16 13H8M16 17H8" />
     </>
   ),
+  fileDocx: (
+    <>
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" />
+      <path d="M14 3v5h5" />
+      <path d="M8.5 11.75h4.5M8.5 14.75h7M8.5 17.75h5.5" />
+    </>
+  ),
+  filePptx: (
+    <>
+      <rect x="3" y="4" width="18" height="12.5" rx="2" />
+      <path d="M12 16.5v4M8.5 20.5h7" />
+      <path d="M8 13v-2.25M12 13V8.25M16 13v-3.5" />
+    </>
+  ),
+  fileXlsx: (
+    <>
+      <rect x="3.5" y="4" width="17" height="16" rx="2" />
+      <path d="M3.5 9.5h17M3.5 14.75h17M9.5 9.5V20" />
+    </>
+  ),
+  fileMd: (
+    <>
+      <path d="M3.5 16.5v-9l4 4.8 4-4.8v9" />
+      <path d="M17.5 7.5v9m-3-3 3 3 3-3" />
+    </>
+  ),
+  filePdf: (
+    <>
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" />
+      <path d="M14 3v5h5" />
+      <path d="M8.5 13h7M8.5 16.5h4" />
+    </>
+  ),
   pin: <path d="m8 3 8 0-1 6 4 4v2H5v-2l4-4-1-6ZM12 15v7" />,
   arrowUp: <path d="M12 20V4m-6 6 6-6 6 6" />,
   arrowDown: <path d="M12 4v16m-6-6 6 6 6-6" />,
@@ -218,6 +251,7 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
       <path d="m15 5 4 4" />
     </>
   ),
+  alignLeft: <path d="M4 6h16M4 12h11M4 18h14" />,
   stop: <rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none" />,
   playSolid: (
     <path
@@ -325,6 +359,12 @@ const ICON_ELEMENTS: Record<string, ReactNode> = {
     <>
       <rect x="3" y="4" width="18" height="16" rx="2" />
       <path d="M15 4v16" />
+    </>
+  ),
+  splitColumns: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M12 4v16" />
     </>
   ),
   close: <path d="m6 6 12 12M6 18 18 6" />,

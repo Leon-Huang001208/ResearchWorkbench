@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
   Button,
@@ -14,9 +14,9 @@ import { ShellIcon } from './icons';
 import { reportRequest, type StyleRuleItem } from './report-editor-api';
 
 const STATUS_OPTIONS = [
-  { value: 'all', label: '全部规则' },
-  { value: 'proposed', label: '待确认建议' },
-  { value: 'confirmed', label: '已生效规则' },
+  { value: 'all', label: '全部' },
+  { value: 'proposed', label: '待确认' },
+  { value: 'confirmed', label: '已生效' },
   { value: 'archived', label: '已归档' },
 ] as const;
 
@@ -55,6 +55,20 @@ export function ReportStyleRulesPanel({ base }: { base: string }) {
   const [afterText, setAfterText] = useState('');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
+  const [catMenuOpen, setCatMenuOpen] = useState(false);
+  const [scopePanelOpen, setScopePanelOpen] = useState(false);
+  const catMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!catMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (catMenuRef.current && !catMenuRef.current.contains(e.target as Node)) {
+        setCatMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [catMenuOpen]);
 
   const loadRules = useCallback(
     async ({ silent = false }: { silent?: boolean } = {}) => {
@@ -97,6 +111,8 @@ export function ReportStyleRulesPanel({ base }: { base: string }) {
     setRuleText('');
     setBeforeText('');
     setAfterText('');
+    setCatMenuOpen(false);
+    setScopePanelOpen(false);
     setFormError('');
     setCreateOpen(true);
   }
@@ -195,14 +211,14 @@ export function ReportStyleRulesPanel({ base }: { base: string }) {
         </div>
         <div className="rwb-action-row">
           <Button size="sm" variant="ghost" onClick={() => openCreateModal('propose_from_diff')}>
-            <ShellIcon name="sparkle" />
-            <span>从修改对比提炼</span>
+            <ShellIcon name="spark" />
+            <span>对比提炼</span>
           </Button>
           <Button size="sm" variant="primary" onClick={() => openCreateModal('create')}>
             <ShellIcon name="plus" />
-            <span>新建长期规则</span>
+            <span>新建</span>
           </Button>
-          <RefreshButton loading={refreshing} onClick={() => void loadRules({ silent: true })} />
+          <RefreshButton size="sm" iconOnly loading={refreshing} onClick={() => void loadRules({ silent: true })} />
         </div>
       </div>
 
@@ -277,116 +293,235 @@ export function ReportStyleRulesPanel({ base }: { base: string }) {
       )}
 
       <GlassModal
-        title={createMode === 'propose_from_diff' ? '从人工修改提炼规则建议' : '新建写作风格与长期规则'}
-        size="lg"
+        className="rwb-composer-dialog"
+        title={createMode === 'propose_from_diff' ? '对比提炼规则' : '新建写作规则'}
+        size="md"
         open={createOpen}
         onClose={() => {
           if (!saving) setCreateOpen(false);
         }}
-        footer={
-          <>
-            <Button disabled={saving} onClick={() => setCreateOpen(false)}>
-              取消
-            </Button>
-            <Button variant="primary" pending={saving} onClick={() => void submitCreate()}>
-              {createMode === 'propose_from_diff' ? '生成待确认建议' : '保存并生效'}
-            </Button>
-          </>
-        }
       >
-        <div className="rwb-stack-sm rwb-report-form">
-          <SegmentedControl
-            label="创建方式"
-            hideLegend
-            size="sm"
-            value={createMode}
-            options={[
-              { value: 'create', label: '手动编写规则' },
-              { value: 'propose_from_diff', label: '对比初稿与人工稿提炼' },
-            ]}
-            onChange={(v) => setCreateMode(v as 'create' | 'propose_from_diff')}
-          />
+        <div
+          className="rwb-composer-wrap"
+          onKeyDown={(e) => {
+            const ready =
+              createMode === 'propose_from_diff'
+                ? Boolean(beforeText.trim() && afterText.trim())
+                : Boolean(title.trim() && ruleText.trim());
+            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && ready && !saving) {
+              e.preventDefault();
+              void submitCreate();
+            }
+          }}
+        >
           {formError && <StatusBanner tone="danger">{formError}</StatusBanner>}
-          <div className="rwb-report-form-grid">
-            <label>
-              规则名称
-              <input
-                className="rwb-input"
-                placeholder={createMode === 'propose_from_diff' ? '留空自动命名' : '例如：ETF周报客户版开篇风格'}
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-              />
-            </label>
-            <label>
-              规则类别
-              <Select
-                value={category}
-                onChange={(e) => setCategory(e.target.value as StyleRuleItem['category'])}
-              >
-                {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
-                  <option key={k} value={k}>
-                    {label}
-                  </option>
-                ))}
-              </Select>
-            </label>
-          </div>
-          <div className="rwb-report-form-grid">
-            <label>
-              适用章节
-              <input
-                className="rwb-input"
-                placeholder="例如：全部章节 / A股市场回顾 / 资金流向"
-                value={sectionScope}
-                onChange={(e) => setSectionScope(e.target.value)}
-              />
-            </label>
-            <label>
-              目标读者（可选）
-              <input
-                className="rwb-input"
-                placeholder="例如：内部投研 / 客户周报 / 路演页"
-                value={audience}
-                onChange={(e) => setAudience(e.target.value)}
-              />
-            </label>
-          </div>
 
-          {createMode === 'propose_from_diff' ? (
-            <>
-              <label>
-                修改前原文（Agent 初稿或旧版）
-                <textarea
-                  rows={3}
-                  placeholder="粘贴修改前的原段落"
-                  value={beforeText}
-                  onChange={(e) => setBeforeText(e.target.value)}
-                />
-              </label>
-              <label>
-                人工修改后的定稿
-                <textarea
-                  rows={3}
-                  placeholder="粘贴人工润色后的段落，系统将提炼待确认建议"
-                  value={afterText}
-                  onChange={(e) => setAfterText(e.target.value)}
-                />
-              </label>
-              <small className="rwb-muted-sm">
-                按长期规则约定，提炼出的建议默认为「待确认」，需你明确点击「确认生效」后才对后续期次生效。
-              </small>
-            </>
-          ) : (
-            <label>
-              长期规则要求
+          <div className="rwb-composer-canvas">
+            <input
+              type="text"
+              className="rwb-composer-title"
+              data-autofocus=""
+              aria-label="规则名称"
+              placeholder={
+                createMode === 'propose_from_diff'
+                  ? '规则名称（留空自动命名）'
+                  : '规则名称，如：ETF 周报客户版开篇风格'
+              }
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+            {createMode === 'create' && (
               <textarea
+                className="rwb-composer-body"
                 rows={4}
-                placeholder="例如：先给出本期总量与分项环比变化，再拆解核心贡献与风险提示，避免通用套话开篇。"
+                aria-label="长期规则要求"
+                placeholder="例如：先给出本期总量与分项环比变化，再拆解核心贡献与风险提示，避免通用套话开篇…"
                 value={ruleText}
                 onChange={(e) => setRuleText(e.target.value)}
               />
-            </label>
+            )}
+
+            {((sectionScope.trim() && sectionScope.trim() !== '全部章节') || audience.trim()) && (
+              <div className="rwb-composer-pills">
+                {sectionScope.trim() && sectionScope.trim() !== '全部章节' && (
+                  <span className="rwb-composer-pill">
+                    <span>章节 · {sectionScope.trim()}</span>
+                    <button
+                      type="button"
+                      className="rwb-composer-pill-x"
+                      aria-label="重置适用章节"
+                      onClick={() => setSectionScope('全部章节')}
+                    >
+                      <ShellIcon name="close" />
+                    </button>
+                  </span>
+                )}
+                {audience.trim() && (
+                  <span className="rwb-composer-pill">
+                    <span>读者 · {audience.trim()}</span>
+                    <button
+                      type="button"
+                      className="rwb-composer-pill-x"
+                      aria-label="清空目标读者"
+                      onClick={() => setAudience('')}
+                    >
+                      <ShellIcon name="close" />
+                    </button>
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {createMode === 'propose_from_diff' && (
+            <div className="rwb-composer-panel">
+              <div className="rwb-stack-sm">
+                <div className="rwb-stack-xs">
+                  <span className="rwb-muted-sm">修改前原文（Agent 初稿或旧版）</span>
+                  <textarea
+                    rows={3}
+                    aria-label="修改前原文"
+                    placeholder="粘贴修改前的原段落…"
+                    value={beforeText}
+                    onChange={(e) => setBeforeText(e.target.value)}
+                  />
+                </div>
+                <div className="rwb-stack-xs">
+                  <span className="rwb-muted-sm">人工修改后的定稿</span>
+                  <textarea
+                    rows={3}
+                    aria-label="人工修改后的定稿"
+                    placeholder="粘贴人工润色后的段落，系统将提炼待确认建议…"
+                    value={afterText}
+                    onChange={(e) => setAfterText(e.target.value)}
+                  />
+                </div>
+                <small className="rwb-muted-sm">
+                  提炼出的建议默认为「待确认」，需点击「确认生效」后才对后续期次生效。
+                </small>
+              </div>
+            </div>
           )}
+
+          {scopePanelOpen && (
+            <div className="rwb-composer-panel">
+              <div className="rwb-report-form-grid">
+                <div className="rwb-stack-xs">
+                  <span className="rwb-muted-sm">适用章节</span>
+                  <input
+                    className="rwb-input"
+                    aria-label="适用章节"
+                    placeholder="全部章节 / 市场回顾 / 资金流向"
+                    value={sectionScope}
+                    onChange={(e) => setSectionScope(e.target.value)}
+                  />
+                </div>
+                <div className="rwb-stack-xs">
+                  <span className="rwb-muted-sm">目标读者（可选）</span>
+                  <input
+                    className="rwb-input"
+                    aria-label="目标读者"
+                    placeholder="内部投研 / 客户周报 / 路演页"
+                    value={audience}
+                    onChange={(e) => setAudience(e.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          <footer className="rwb-composer-foot">
+            <div className="rwb-composer-tools">
+              <div className="rwb-composer-menu-wrap" ref={catMenuRef}>
+                <button
+                  type="button"
+                  className={`rwb-composer-tool${catMenuOpen ? ' is-active' : ''}`}
+                  aria-haspopup="menu"
+                  aria-expanded={catMenuOpen}
+                  onClick={() => setCatMenuOpen((v) => !v)}
+                >
+                  <span>{CATEGORY_LABELS[category]}</span>
+                  <span
+                    className={`rwb-composer-chev${catMenuOpen ? ' is-open' : ''}`}
+                    aria-hidden="true"
+                  >
+                    <ShellIcon name="chevronDown" />
+                  </span>
+                </button>
+                {catMenuOpen && (
+                  <div className="rwb-composer-menu" role="menu" aria-label="规则类别">
+                    {(Object.entries(CATEGORY_LABELS) as Array<[StyleRuleItem['category'], string]>).map(
+                      ([k, label]) => (
+                        <button
+                          key={k}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={category === k}
+                          className={`rwb-composer-menu-opt${category === k ? ' is-active' : ''}`}
+                          onClick={() => {
+                            setCategory(k);
+                            setCatMenuOpen(false);
+                          }}
+                        >
+                          {label}
+                        </button>
+                      ),
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <span className="rwb-composer-sep" aria-hidden="true" />
+
+              <button
+                type="button"
+                className={`rwb-composer-tool${createMode === 'propose_from_diff' ? ' is-active' : ''}`}
+                onClick={() => {
+                  setCreateMode((m) => (m === 'create' ? 'propose_from_diff' : 'create'));
+                  setFormError('');
+                }}
+              >
+                <ShellIcon name="spark" />
+                <span>对比提炼</span>
+              </button>
+
+              <button
+                type="button"
+                className={`rwb-composer-tool rwb-composer-tool-icon${
+                  scopePanelOpen || Boolean(audience.trim()) || sectionScope.trim() !== '全部章节'
+                    ? ' is-active'
+                    : ''
+                }`}
+                aria-label="适用范围与读者"
+                data-tooltip="适用章节与目标读者"
+                onClick={() => setScopePanelOpen((v) => !v)}
+              >
+                <ShellIcon name="more" />
+              </button>
+            </div>
+
+            <div className="rwb-composer-actions">
+              <Button
+                size="sm"
+                variant="primary"
+                pending={saving}
+                disabled={
+                  createMode === 'propose_from_diff'
+                    ? !beforeText.trim() || !afterText.trim()
+                    : !title.trim() || !ruleText.trim()
+                }
+                onClick={() => void submitCreate()}
+              >
+                <span>{createMode === 'propose_from_diff' ? '提炼' : '保存'}</span>
+                {!saving &&
+                (createMode === 'propose_from_diff'
+                  ? Boolean(beforeText.trim() && afterText.trim())
+                  : Boolean(title.trim() && ruleText.trim())) ? (
+                  <kbd className="rwb-composer-kbd">⌘↵</kbd>
+                ) : null}
+              </Button>
+            </div>
+          </footer>
         </div>
       </GlassModal>
     </div>

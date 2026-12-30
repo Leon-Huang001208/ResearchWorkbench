@@ -60,8 +60,10 @@ _NUMBER_RE = re.compile(
     r"(?:[+＋﹢−－﹣-][ \t\u00a0\u3000]*)?\d+(?:[,，]\d{3})*(?:[.．]\d+)?[%％]?"
 )
 
-ReasoningEffort = Literal["", "off", "low", "medium", "high", "max"]
-_VALID_REASONING_EFFORTS: frozenset[str] = frozenset({"", "off", "low", "medium", "high", "max"})
+ReasoningEffort = Literal["", "off", "none", "low", "medium", "high", "max", "ultra", "persistent"]
+_VALID_REASONING_EFFORTS: frozenset[str] = frozenset(
+    {"", "off", "none", "low", "medium", "high", "max", "ultra", "persistent"}
+)
 
 
 def normalize_reasoning_effort(raw: Any) -> str:
@@ -69,7 +71,7 @@ def normalize_reasoning_effort(raw: Any) -> str:
     cleaned = str(raw or "").strip().lower()
     if cleaned not in _VALID_REASONING_EFFORTS:
         raise WorkflowError(
-            f"不支持的思考档位「{cleaned}」，仅允许 low / medium / high / max",
+            f"不支持的思考档位「{cleaned}」，仅允许 off / none / low / medium / high / max / ultra / persistent",
             "invalid_reasoning_effort",
             422,
         )
@@ -416,16 +418,24 @@ def _run_local_cli(
             prompt_injected = True
         argv.append(rendered)
 
-    if effort and effort != "off" and not effort_injected:
+    if effort and not effort_injected:
         hid = str(profile.get("id") or "").strip().lower()
         cmd_base = Path(str(profile.get("command") or "")).name.strip().lower()
-        if hid in {"claude_code", "claude", "antigravity", "agy"} or cmd_base in {"claude", "agy"}:
+        is_codex = "codex" in hid or cmd_base == "codex"
+        is_claude_or_agy = hid in {
+            "claude_code",
+            "claude",
+            "builtin-claude",
+            "antigravity",
+            "agy",
+            "builtin-agy",
+        } or cmd_base in {"claude", "agy"}
+        if is_claude_or_agy and effort not in {"off", "none"}:
             if "--effort" not in argv:
                 argv.extend(["--effort", effort])
-        elif (hid == "codex" or cmd_base == "codex") and not any(
-            "model_reasoning_effort" in str(a) for a in argv
-        ):
-            argv.extend(["-c", f'model_reasoning_effort="{effort}"'])
+        elif is_codex and not any("model_reasoning_effort" in str(a) for a in argv):
+            codex_effort = "none" if effort in {"off", "none"} else effort
+            argv.extend(["-c", f'model_reasoning_effort="{codex_effort}"'])
 
     stdin_payload: str | None = None
     if input_mode == "stdin" or not prompt_injected:

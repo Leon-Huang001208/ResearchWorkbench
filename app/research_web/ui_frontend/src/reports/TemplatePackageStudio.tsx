@@ -41,8 +41,20 @@ export interface TemplatePackageStudioProps {
 const FORMAT_LABELS: Record<TemplatePackageFormat, string> = {
   docx: 'Word (.docx)',
   pptx: 'PPT (.pptx)',
-  xlsx: 'Excel (.xlsx)',
+  xlsx: 'Excel 底稿 (.xlsx)',
 };
+
+const FORMAT_SHORT: Record<TemplatePackageFormat, string> = {
+  docx: 'Word',
+  pptx: 'PPT',
+  xlsx: 'Excel 底稿',
+};
+
+function formatIconName(fmt: TemplatePackageFormat): 'fileDocx' | 'filePptx' | 'fileXlsx' {
+  if (fmt === 'pptx') return 'filePptx';
+  if (fmt === 'xlsx') return 'fileXlsx';
+  return 'fileDocx';
+}
 
 const REASONING_OPTIONS: Array<{ value: ReasoningEffortLevel; label: string }> = [
   { value: '', label: '默认档位' },
@@ -227,11 +239,26 @@ export function TemplatePackageStudio({ api, projects }: TemplatePackageStudioPr
   const [newWorkflowId, setNewWorkflowId] = useState('');
   const [newDescription, setNewDescription] = useState('');
   const [newSectionsText, setNewSectionsText] = useState('核心结论\n市场与数据跟踪\n风险提示');
-  const [newSheetsText, setNewSheetsText] = useState('核心数据\n图表底稿');
+  const [newSheetsText, setNewSheetsText] = useState('核心数据\n公式计算\n图表底稿');
   const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [formatMenuOpen, setFormatMenuOpen] = useState(false);
+  const [projectPanelOpen, setProjectPanelOpen] = useState(false);
+  const formatMenuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
+
+  useEffect(() => {
+    if (!formatMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (formatMenuRef.current && !formatMenuRef.current.contains(e.target as Node)) {
+        setFormatMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [formatMenuOpen]);
 
   // Detail Drawer
   const [detail, setDetail] = useState<TemplatePackageDetailResponse | null>(null);
@@ -325,8 +352,21 @@ export function TemplatePackageStudio({ api, projects }: TemplatePackageStudioPr
     setNewWorkflowId('');
     setNewDescription('');
     setUploadFile(null);
+    setDragOver(false);
+    setFormatMenuOpen(false);
+    setProjectPanelOpen(false);
     setCreateError('');
     setCreateOpen(true);
+  }
+
+  function applyChosenFile(chosen: File | null) {
+    if (!chosen) return;
+    setUploadFile(chosen);
+    setCreateMode('upload');
+    setCreateError('');
+    if (!newName.trim()) {
+      setNewName(chosen.name.replace(/\.(docx|pptx|xlsx)$/i, ''));
+    }
   }
 
   async function handleCreateSubmit() {
@@ -474,6 +514,20 @@ export function TemplatePackageStudio({ api, projects }: TemplatePackageStudioPr
     return Object.values(slots);
   }, [detail]);
 
+  const canSubmitCreate =
+    Boolean(newName.trim()) && (createMode === 'scaffold' || Boolean(uploadFile));
+  const linkedProjectName = useMemo(
+    () => projects.find((p) => p.id === newWorkflowId)?.name || '',
+    [projects, newWorkflowId],
+  );
+  const uploadFileExt: TemplatePackageFormat | null = useMemo(() => {
+    if (!uploadFile) return null;
+    const lower = uploadFile.name.toLowerCase();
+    if (lower.endsWith('.pptx')) return 'pptx';
+    if (lower.endsWith('.xlsx')) return 'xlsx';
+    return 'docx';
+  }, [uploadFile]);
+
   return (
     <div className="rwb-stack-md" data-template-package-studio="">
       <div className="rwb-rd-subbar">
@@ -483,10 +537,10 @@ export function TemplatePackageStudio({ api, projects }: TemplatePackageStudioPr
           size="sm"
           value={formatFilter}
           options={[
-            { value: 'all', label: '全部格式' },
-            { value: 'docx', label: 'Word (.docx)' },
-            { value: 'pptx', label: 'PPT (.pptx)' },
-            { value: 'xlsx', label: 'Excel (.xlsx)' },
+            { value: 'all', label: '全部' },
+            { value: 'docx', label: 'Word' },
+            { value: 'pptx', label: 'PPT' },
+            { value: 'xlsx', label: 'Excel 底稿' },
           ]}
           onChange={(val) => setFormatFilter(val as 'all' | TemplatePackageFormat)}
         />
@@ -494,7 +548,7 @@ export function TemplatePackageStudio({ api, projects }: TemplatePackageStudioPr
           <RefreshButton
             size="sm"
             iconOnly
-            label="刷新模板包"
+            label="刷新母版与底稿"
             loading={refreshing}
             onClick={() => void loadPackages({ silent: true })}
           />
@@ -505,7 +559,7 @@ export function TemplatePackageStudio({ api, projects }: TemplatePackageStudioPr
             onClick={() => openCreateModal('upload')}
           >
             <ShellIcon name="upload" />
-            <span>上传母版</span>
+            <span>上传</span>
           </Button>
           <Button
             size="sm"
@@ -514,7 +568,7 @@ export function TemplatePackageStudio({ api, projects }: TemplatePackageStudioPr
             onClick={() => openCreateModal('scaffold')}
           >
             <ShellIcon name="plus" />
-            <span>新建模板包</span>
+            <span>新建</span>
           </Button>
         </div>
       </div>
@@ -522,15 +576,15 @@ export function TemplatePackageStudio({ api, projects }: TemplatePackageStudioPr
       {error && <StatusBanner tone="danger">{error}</StatusBanner>}
 
       {loading && packages.length === 0 ? (
-        <StateView variant="loading" layout="feed" title="正在读取版本化模板包" />
+        <StateView variant="loading" layout="feed" title="正在读取母版与计算底稿" />
       ) : packages.length === 0 ? (
         <StateView
           variant="empty"
-          title="暂无版本化模板包"
+          title="暂无母版或计算底稿"
           action={
             <div className="rwb-action-row">
               <Button size="sm" variant="primary" onClick={() => openCreateModal('upload')}>
-                上传 Word / PPT / Excel 母版
+                上传母版 / 底稿
               </Button>
               <Button size="sm" variant="ghost" onClick={() => openCreateModal('scaffold')}>
                 新建脚手架
@@ -539,8 +593,8 @@ export function TemplatePackageStudio({ api, projects }: TemplatePackageStudioPr
           }
         >
           <p className="rwb-muted-sm">
-            支持上传机构 .docx / .pptx / .xlsx 母版或创建新模板包，外置 Harness 可通过自然语言调整母版并原子同步
-            placeholders.json，自动保留 v1 → vN 版本对比与一键回滚。
+            存放可复用的 Word / PPT 报告母版，以及含公式计算的 Excel 底稿（供后续经 Excel Relay 刷新重算）；支持自然语言微调并自动同步
+            placeholders.json 与版本回滚。
           </p>
         </StateView>
       ) : (
@@ -549,9 +603,12 @@ export function TemplatePackageStudio({ api, projects }: TemplatePackageStudioPr
             <div key={pkg.id} className="rwb-report-period" data-template-package-id={pkg.id}>
               <div className="rwb-report-tpl-info">
                 <div className="rwb-action-row">
+                  <span className={`rwb-rd-fmt-icon is-${pkg.format}`} aria-hidden="true">
+                    <ShellIcon name={formatIconName(pkg.format)} />
+                  </span>
                   <strong>{pkg.name}</strong>
                   <Badge size="sm" tone="neutral">
-                    {pkg.format.toUpperCase()}
+                    {FORMAT_SHORT[pkg.format]}
                   </Badge>
                   <Badge size="sm" tone="info">
                     v{pkg.current_version}
@@ -573,14 +630,14 @@ export function TemplatePackageStudio({ api, projects }: TemplatePackageStudioPr
                   onClick={() => void openPackageDetail(pkg.id)}
                 >
                   <ShellIcon name="spark" />
-                  <span>AI 调整与版本</span>
+                  <span>调整</span>
                 </Button>
                 <a
                   className="rwb-button rwb-button--sm rwb-button--ghost"
                   href={getTemplatePackageDownloadUrl(api, pkg.id, pkg.current_version)}
                 >
                   <ShellIcon name="download" />
-                  <span>下载 v{pkg.current_version}</span>
+                  <span>下载</span>
                 </a>
               </div>
             </div>
@@ -588,141 +645,263 @@ export function TemplatePackageStudio({ api, projects }: TemplatePackageStudioPr
         </div>
       )}
 
-      {/* Create / Upload Modal */}
+      {/* Create / Upload Modal (Linear Frameless Composer standard) */}
       <GlassModal
+        className="rwb-composer-dialog"
         open={createOpen}
         size="md"
-        title={createMode === 'upload' ? '上传机构母版为版本化模板包' : '新建版本化模板包'}
+        title={createMode === 'upload' ? '上传母版或底稿' : '新建母版或底稿'}
         onClose={() => {
           if (!creating) setCreateOpen(false);
         }}
-        footer={
-          <>
-            <Button size="sm" disabled={creating} onClick={() => setCreateOpen(false)}>
-              取消
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              pending={creating}
-              data-submit-template-package=""
-              onClick={() => void handleCreateSubmit()}
-            >
-              创建 v1
-            </Button>
-          </>
-        }
       >
-        <div className="rwb-stack-md rwb-report-form">
-          {createError && <StatusBanner tone="danger">{createError}</StatusBanner>}
-
-          <SegmentedControl
-            label="创建方式"
-            hideLegend
-            size="sm"
-            value={createMode}
-            options={[
-              { value: 'upload', label: '上传既有母版' },
-              { value: 'scaffold', label: '创建标准脚手架' },
-            ]}
-            onChange={(val) => {
-              setCreateMode(val as 'upload' | 'scaffold');
-              setCreateError('');
-            }}
+        <div
+          className="rwb-composer-wrap"
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && canSubmitCreate && !creating) {
+              e.preventDefault();
+              void handleCreateSubmit();
+            }
+          }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOver(false);
+            const dropped = e.dataTransfer.files?.[0] || null;
+            if (dropped) applyChosenFile(dropped);
+          }}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            hidden
+            accept=".docx,.pptx,.xlsx"
+            onChange={(e) => applyChosenFile(e.target.files?.[0] || null)}
           />
 
-          <label>
-            模板包名称
+          {createError && <StatusBanner tone="danger">{createError}</StatusBanner>}
+
+          <div className="rwb-composer-canvas">
             <input
-              className="rwb-input"
+              type="text"
+              className="rwb-composer-title"
+              data-autofocus=""
               maxLength={160}
-              placeholder="例如：华安 ETF 周报机构母版"
+              placeholder="母版或计算底稿名称…"
+              aria-label="模板包名称"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
             />
-          </label>
+            <textarea
+              className="rwb-composer-body"
+              rows={2}
+              maxLength={200}
+              placeholder="说明适用报告口径、公式用途或母版规范（可选）…"
+              aria-label="模板包说明"
+              value={newDescription}
+              onChange={(e) => setNewDescription(e.target.value)}
+            />
+
+            {(uploadFile || linkedProjectName) && (
+              <div className="rwb-composer-pills">
+                {uploadFile && uploadFileExt && (
+                  <span className="rwb-composer-pill">
+                    <span className={`rwb-composer-pill-fmt is-${uploadFileExt}`}>
+                      <ShellIcon name={formatIconName(uploadFileExt)} />
+                    </span>
+                    <span className="rwb-ellipsis" data-tooltip={uploadFile.name}>
+                      {uploadFile.name}
+                    </span>
+                    <button
+                      type="button"
+                      className="rwb-composer-pill-x"
+                      aria-label="移除文件"
+                      onClick={() => setUploadFile(null)}
+                    >
+                      <ShellIcon name="close" />
+                    </button>
+                  </span>
+                )}
+                {linkedProjectName && (
+                  <span className="rwb-composer-pill">
+                    <ShellIcon name="layers" />
+                    <span className="rwb-ellipsis">关联 · {linkedProjectName}</span>
+                    <button
+                      type="button"
+                      className="rwb-composer-pill-x"
+                      aria-label="取消关联项目"
+                      onClick={() => setNewWorkflowId('')}
+                    >
+                      <ShellIcon name="close" />
+                    </button>
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
 
           {createMode === 'upload' ? (
-            <div className="rwb-report-upload-row">
-              <input
-                ref={fileInputRef}
-                type="file"
-                hidden
-                accept=".docx,.pptx,.xlsx"
-                onChange={(e) => {
-                  const chosen = e.target.files?.[0] || null;
-                  setUploadFile(chosen);
-                  if (chosen && !newName.trim()) {
-                    setNewName(chosen.name.replace(/\.(docx|pptx|xlsx)$/i, ''));
-                  }
-                }}
-              />
-              <Button size="sm" variant="secondary" onClick={() => fileInputRef.current?.click()}>
-                <ShellIcon name="upload" />
-                <span>选择 .docx / .pptx / .xlsx 文件</span>
-              </Button>
-              <span className="rwb-muted-sm">
-                {uploadFile ? uploadFile.name : '上传后自动解析占位符、图表与公式生成 v1'}
-              </span>
+            <div className="rwb-composer-panel">
+              <div className={`rwb-composer-dropzone${dragOver ? ' is-dragover' : ''}`}>
+                <div className="rwb-stack-xs">
+                  <strong className="rwb-composer-drop-title">
+                    {uploadFile
+                      ? `${uploadFile.name}（${(uploadFile.size / 1024).toFixed(1)} KB）`
+                      : '拖拽或选择 .docx / .pptx / .xlsx 文件'}
+                  </strong>
+                  <span className="rwb-muted-sm">
+                    自动解析占位符、图表与 Excel 公式，生成可回滚的 v1 版本
+                  </span>
+                </div>
+                <Button size="sm" variant="primary" onClick={() => fileInputRef.current?.click()}>
+                  {uploadFile ? '更换' : '选择'}
+                </Button>
+              </div>
             </div>
           ) : (
-            <>
-              <label>
-                模板格式
-                <Select
-                  value={newFormat}
-                  onChange={(e) => setNewFormat(e.target.value as TemplatePackageFormat)}
-                >
-                  <option value="docx">Word 文档 (.docx)</option>
-                  <option value="pptx">PowerPoint 演示 (.pptx)</option>
-                  <option value="xlsx">Excel 底稿 (.xlsx)</option>
-                </Select>
-              </label>
-              {newFormat === 'xlsx' ? (
-                <label>
-                  初始 Sheet 列表（每行一个）
+            <div className="rwb-composer-panel">
+              <div className="rwb-stack-xs">
+                <span className="rwb-muted-sm">
+                  {newFormat === 'xlsx'
+                    ? '初始 Sheet 列表（每行一个，支持后续通过 Excel Relay 刷新计算）'
+                    : '初始章节 / 页面结构（每行一个）'}
+                </span>
+                {newFormat === 'xlsx' ? (
                   <textarea
                     rows={3}
+                    aria-label="初始 Sheet 列表"
                     value={newSheetsText}
                     onChange={(e) => setNewSheetsText(e.target.value)}
                   />
-                </label>
-              ) : (
-                <label>
-                  初始章节 / 页面（每行一个）
+                ) : (
                   <textarea
                     rows={3}
+                    aria-label="初始章节或页面"
                     value={newSectionsText}
                     onChange={(e) => setNewSectionsText(e.target.value)}
                   />
-                </label>
-              )}
-            </>
+                )}
+              </div>
+            </div>
           )}
 
-          <div className="rwb-report-form-grid">
-            <label>
-              关联报告项目（可选）
-              <Select value={newWorkflowId} onChange={(e) => setNewWorkflowId(e.target.value)}>
-                <option value="">通用模板包</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </Select>
-            </label>
-            <label>
-              说明（可选）
-              <input
-                className="rwb-input"
-                maxLength={200}
-                placeholder="适用口径或母版规范"
-                value={newDescription}
-                onChange={(e) => setNewDescription(e.target.value)}
-              />
-            </label>
-          </div>
+          {projectPanelOpen && (
+            <div className="rwb-composer-panel">
+              <div className="rwb-stack-xs">
+                <span className="rwb-muted-sm">关联报告项目（不选则为全站通用）</span>
+                <Select
+                  aria-label="关联报告项目"
+                  value={newWorkflowId}
+                  onChange={(e) => setNewWorkflowId(e.target.value)}
+                >
+                  <option value="">通用模板 / 底稿</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            </div>
+          )}
+
+          <footer className="rwb-composer-foot">
+            <div className="rwb-composer-tools">
+              <button
+                type="button"
+                className={`rwb-composer-tool${createMode === 'upload' ? ' is-active' : ''}`}
+                onClick={() => {
+                  setCreateMode('upload');
+                  setCreateError('');
+                }}
+              >
+                <ShellIcon name="upload" />
+                <span>上传文件</span>
+              </button>
+              <button
+                type="button"
+                className={`rwb-composer-tool${createMode === 'scaffold' ? ' is-active' : ''}`}
+                onClick={() => {
+                  setCreateMode('scaffold');
+                  setCreateError('');
+                }}
+              >
+                <ShellIcon name="document" />
+                <span>空白新建</span>
+              </button>
+
+              {createMode === 'scaffold' && (
+                <>
+                  <span className="rwb-composer-sep" aria-hidden="true" />
+                  <div className="rwb-composer-menu-wrap" ref={formatMenuRef}>
+                    <button
+                      type="button"
+                      className={`rwb-composer-tool${formatMenuOpen ? ' is-active' : ''}`}
+                      aria-haspopup="menu"
+                      aria-expanded={formatMenuOpen}
+                      onClick={() => setFormatMenuOpen((v) => !v)}
+                    >
+                      <ShellIcon name={formatIconName(newFormat)} />
+                      <span>{FORMAT_SHORT[newFormat]}</span>
+                      <span
+                        className={`rwb-composer-chev${formatMenuOpen ? ' is-open' : ''}`}
+                        aria-hidden="true"
+                      >
+                        <ShellIcon name="chevronDown" />
+                      </span>
+                    </button>
+                    {formatMenuOpen && (
+                      <div className="rwb-composer-menu" role="menu" aria-label="模板格式">
+                        {(['docx', 'pptx', 'xlsx'] as TemplatePackageFormat[]).map((fmt) => (
+                          <button
+                            key={fmt}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={newFormat === fmt}
+                            className={`rwb-composer-menu-opt${newFormat === fmt ? ' is-active' : ''}`}
+                            onClick={() => {
+                              setNewFormat(fmt);
+                              setFormatMenuOpen(false);
+                            }}
+                          >
+                            {FORMAT_LABELS[fmt]}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              <span className="rwb-composer-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className={`rwb-composer-tool${projectPanelOpen || Boolean(newWorkflowId) ? ' is-active' : ''}`}
+                onClick={() => setProjectPanelOpen((v) => !v)}
+              >
+                <ShellIcon name="layers" />
+                <span>关联项目</span>
+              </button>
+            </div>
+
+            <div className="rwb-composer-actions">
+              <Button
+                size="sm"
+                variant="primary"
+                pending={creating}
+                disabled={!canSubmitCreate}
+                data-submit-template-package=""
+                onClick={() => void handleCreateSubmit()}
+              >
+                <span>创建 v1</span>
+                {canSubmitCreate && !creating ? <kbd className="rwb-composer-kbd">⌘↵</kbd> : null}
+              </Button>
+            </div>
+          </footer>
         </div>
       </GlassModal>
 
