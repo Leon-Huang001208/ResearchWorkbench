@@ -2630,9 +2630,9 @@ export function FinGPTTerminal(p:FormProps) {
     notifyToast(`已挂载 ${items.length} 篇历史研究为本轮参考上下文`);
   };
   const lastMessage = t.messages[t.messages.length - 1];
-  const hasPendingPlanBlueprint = useMemo(() => {
-    if (running || !lastMessage || lastMessage.role !== 'assistant' || lastMessage.streaming) return false;
-    if (lastMessage.turn?.status !== 'completed') return false;
+  const pendingPlanOrigin = useMemo<'deep' | 'plan' | null>(() => {
+    if (running || !lastMessage || lastMessage.role !== 'assistant' || lastMessage.streaming) return null;
+    if (lastMessage.turn?.status !== 'completed') return null;
     const prevUser = t.messages
       .slice(0, -1)
       .reverse()
@@ -2644,8 +2644,15 @@ export function FinGPTTerminal(p:FormProps) {
         prevUser?.inlineTokens?.some((tk) => tk.kind === 'plan') ||
         /(?:^|\s)\/plan(?:\s|$)/i.test(prevUser?.text || ''),
     );
-    if (!wasPlanTurn) return false;
-    return parsePlanOutline(lastMessage.text).items.length >= 2;
+    if (!wasPlanTurn) return null;
+    if (parsePlanOutline(lastMessage.text).items.length < 2) return null;
+    const isDeepPlan =
+      typeof turnMeta?.deepResearch === 'boolean'
+        ? turnMeta.deepResearch
+        : typeof lastMessage.turn?.turnMeta?.deepResearch === 'boolean'
+          ? lastMessage.turn.turnMeta.deepResearch
+          : /(?:^|\s)\/deep(?:\s|$)/i.test(prevUser?.text || '');
+    return isDeepPlan ? 'deep' : 'plan';
   }, [running, lastMessage, t.messages]);
   const composerPlaceholder=canSteer
     ? '运行中，可输入补充要求随时纠偏…'
@@ -2653,9 +2660,11 @@ export function FinGPTTerminal(p:FormProps) {
       ? '输入资产名称、股票代码，或试试「什么是 ETF？」'
       : compareMode
         ? '横向对比模式：用 @ 选中 2 只及以上标的，或补充对比维度…'
-        : hasPendingPlanBlueprint
+        : pendingPlanOrigin === 'deep'
           ? '可直接调整上方提纲并点「开始研究」，或在此补充要求…'
-          : '想问什么都可以。@ 标的或文件，$ 使用技能，/ 输入命令';
+          : pendingPlanOrigin === 'plan'
+            ? '可直接调整上方提纲并点「开始执行」，或在此补充要求…'
+            : '想问什么都可以。@ 标的或文件，$ 使用技能，/ 输入命令';
   const composer = (
     <FinGPTComposer
       p={p}
