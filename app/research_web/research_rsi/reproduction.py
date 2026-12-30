@@ -134,6 +134,12 @@ def _reproduce(payload: dict, context: dict) -> dict:
 
     # Preserve exact PB(LF) validation & error semantics (100% backward compatible).
     if strategy == RULE:
+        if param_errors:
+            return _blocked_run(
+                run,
+                "；".join(param_errors),
+                "核实原文窗口、分位算法、模块规则和目标市场数据后重算",
+            )
         require(coverage.get("status") in ("complete", "partial"), "数据核验未完成，禁止缩窗")
         required_name = strategy_templates.required_field_names(RULE, params, fields)[0]
         points = strategy_templates._pb_series(coverage)
@@ -173,12 +179,12 @@ def _reproduce(payload: dict, context: dict) -> dict:
         run["periods"] = replay(run, coverage)
         return run
 
-    # Multi-asset Phase-2 templates: composite_score_timing & sector_rotation_top_k.
+    # Multi-asset / multi-dimension templates: composite_score_timing, sector_rotation_top_k, gf_five_dim_dividend.
     if param_errors:
         return _blocked_run(
             run,
             "；".join(param_errors),
-            "核实策略模板阈值、行业池及参数后重新复算",
+            "核实策略模板阈值、维度、行业池及参数后重新复算",
         )
 
     series_by_field, period_order, cov_error = strategy_templates.validate_coverage_for_template(
@@ -188,10 +194,13 @@ def _reproduce(payload: dict, context: dict) -> dict:
         return _blocked_run(
             run,
             cov_error,
-            "补齐全部必需因子或行业月度核验数据后重新复算",
+            "补齐全部必需因子、维度或行业月度核验数据后重新复算",
         )
 
     required_names = set(series_by_field)
+    active_only = strategy == strategy_templates.RULE_GF_FIVE_DIM and bool(
+        params.get("active_only_equal_weight", False)
+    )
     bound = (
         bool(rule.get("market"))
         and coverage.get("target_market") == target
@@ -200,7 +209,8 @@ def _reproduce(payload: dict, context: dict) -> dict:
             point.get("market") == input_market
             for field in fields
             for point in field["points"]
-            if field["field"] in required_names or point.get("status") == "ready"
+            if (field["field"] in required_names and not active_only)
+            or point.get("status") == "ready"
         )
     )
     if not rule.get("market") or (not sample and not bound):

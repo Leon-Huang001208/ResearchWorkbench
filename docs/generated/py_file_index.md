@@ -23566,6 +23566,7 @@ Functions:
 - `research`
 - `advance`
 - `page_text`
+- `page_image`
 - `backtest_vehicles`
 - `backtest_plan`
 - `detail`
@@ -24026,6 +24027,7 @@ Imports:
 - `copy`
 - `core.observability`
 - `datetime`
+- `math`
 - `pydantic`
 - `re`
 - `store`
@@ -24040,6 +24042,7 @@ Classes:
   - methods: nonblank
 
 Functions:
+- `_is_finite_number`
 - `locate`
   - Find an exact excerpt in one page, never across page boundaries.
 - `_gap`
@@ -24047,13 +24050,20 @@ Functions:
 - `_verify`
 - `_normalize`
 - `_iter_clauses`
+- `_iter_sentences`
 - `_has_pb_conflict`
-  - Return True if any clause contains an explicit negation, invalidation or competing PB rule.
+  - Return True if any clause or sentence contains explicit negation, invalidation or competing PB rules.
 - `_has_template_conflict`
   - Return True if any clause invalidates, contradicts, or negates the template rule.
 - `_has_affirmative`
 - `_pb_clauses`
   - Return True when all required affirmative PB clauses appear without competing instructions.
+- `_pb_broker_clauses`
+  - Accept real broker PB phrasing (e.g. GF p.10 60m rolling pct >=80% -> next month cash).
+- `_validate_pb_strategy_params`
+  - Validate optional strategy_params for pb_lf_60_inclusive_full (`reduction` in (0, 1]).
+- `_validate_gf_five_dim_params`
+  - Validate structured rule & optional strategy_params for gf_five_dim_dividend.
 - `_market_supported`
 - `_supported`
   - Validate confirmed evidence support for structured data_rule and executable strategies.
@@ -24276,7 +24286,7 @@ Classes:
 - `Snapshot`
   - methods: revision, records, view
 - `Research`
-  - methods: __init__, _data_access, _snapshot, view, inbox, assignment, page, _admit, execute
+  - methods: __init__, _data_access, _snapshot, view, inbox, assignment, page, page_image, _admit, execute
 - `_Extraction`
   - Bind a single dispatch to the policy observed before building a prompt.
   - methods: __init__, reauthorize, dispatch, __call__
@@ -24343,6 +24353,7 @@ Imports:
 - `store`
 - `subprocess`
 - `tempfile`
+- `time`
 - `urllib.parse`
 
 Functions:
@@ -24370,9 +24381,17 @@ Functions:
   - Split pages into bounded inclusive (start_page, end_page) slices under max_chars.
 - `_pdf`
 - `read_source`
+- `render_page_image`
+  - Render one account-authorized PDF page to PNG bytes via pypdfium2 + Pillow.
 - `extraction_policy`
   - Only a server-side grant for this exact upload may enable dispatch.
 - `_sample_inventory`
+- `_build_extract_prompt`
+- `_monotonic`
+- `normalize_chunk_pages`
+  - Validate optional bounded harness page-chunk size (1..6).
+- `_build_harness_page_chunks`
+  - Split pages sequentially into bounded slices by both page count and JSON char cap.
 - `_redact_cli_text`
 - `_resolve_harness_registry`
 - `_match_allowed_harness_model`
@@ -24412,6 +24431,8 @@ Functions:
 - `_validate_field_name`
 - `_validate_composite_params`
 - `_validate_sector_params`
+- `_validate_gf_params`
+- `_gf_missing_rule_fields`
 - `build_base_params`
   - Merge template defaults with rule.strategy_params and validate structurally.
 - `validate_template_rule`
@@ -24422,6 +24443,12 @@ Functions:
   - Return the exact field names required to execute the template.
 - `_validate_monthly_series`
   - Validate one coverage field's monthly continuity and readiness.
+- `_validate_monthly_series_relaxed`
+  - Validate period continuity and finite ready values for active-only equal-weight mode.
+- `_gf_field_ready_window`
+- `_gf_field_ready_point`
+- `_gf_active_dimensions_at`
+- `_gf_candidate_field_names`
 - `validate_coverage_for_template`
   - Validate coverage inputs for a non-PB template without mutating inputs.
 - `_pb_series`
@@ -24430,6 +24457,8 @@ Functions:
 - `_combined_version`
 - `_replay_composite_score_timing`
 - `_replay_sector_rotation_top_k`
+- `_inclusive_percentile`
+- `_replay_gf_five_dim_dividend`
 - `replay`
   - Dispatch deterministic monthly replay for any supported strategy template.
 - `_close_under_both`
@@ -40307,9 +40336,13 @@ Imports:
 - `contextlib`
 - `csv`
 - `datetime`
+- `hashlib`
 - `json`
 - `math`
 - `pathlib`
+- `plistlib`
+- `sqlite3`
+- `subprocess`
 - `sys`
 - `typing`
 
@@ -40320,6 +40353,15 @@ Functions:
 - `_close_utc`
 - `_ingest_csv`
 - `_ingest_hsscsoy_raw`
+- `_is_under_workdisk`
+- `_verify_workdisk_apfs_uuid_if_needed`
+  - Verify WorkDisk APFS VolumeUUID whenever reading under `/Volumes/WorkDisk`.
+- `_table_exists`
+- `_is_incomplete_final_month`
+- `_filter_period`
+- `_compute_mfi14_by_day`
+  - Compute standard 14-day Money Flow Index from daily (date, high, low, close, volume).
+- `_ingest_workdisk_gf_dims`
 - `_grant_binding`
 - `_revoke_binding`
 - `_status`

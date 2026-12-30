@@ -1120,3 +1120,68 @@ def test_evidence_strategy_none_broker_report_and_manual_edit_delete():
         )
     assert inv_latest["status"] == "partial" and inv_latest["gaps"]
     assert "data_rule" not in inv_latest
+
+
+def test_rsi_page_image_endpoint_renders_png_and_enforces_account_isolation(m2a_api):
+    api = m2a_api
+    raw = _make_pdf_bytes(
+        "Page 1: Dividend PB timing framework.",
+        "Page 2: Rolling 60-month 80% threshold.",
+    )
+    uploaded = _ok(
+        api.post(
+            f"{DRAFTS}/uploads",
+            files={"file": ("gf_dividend_20261106.pdf", raw, "application/pdf")},
+        ),
+        201,
+    )
+    draft = _ok(
+        api.post(
+            DRAFTS,
+            json={
+                "source_id": uploaded["source"]["source_id"],
+                "version": uploaded["source"]["version"],
+                "question": "Verify crisp PDF page PNG rendering",
+                "as_of": "2026-10-31",
+                "request_id": "img-draft-1",
+            },
+        ),
+        201,
+    )
+
+    # Owner gets crisp PNG image with safe private cache headers.
+    img_resp = api.get(f"{DRAFTS}/{draft['id']}/rsi/pages/1/image")
+    assert img_resp.status_code == 200
+    assert img_resp.headers["content-type"].startswith("image/png")
+    assert img_resp.headers["cache-control"] == "private, max-age=300"
+    assert img_resp.headers["x-content-type-options"] == "nosniff"
+    assert img_resp.content[:8] == b"\x89PNG\r\n\x1a\n"
+    assert len(img_resp.content) > 200
+
+    # Out-of-range pages return 404 cleanly.
+    assert api.get(f"{DRAFTS}/{draft['id']}/rsi/pages/0/image").status_code == 404
+    assert api.get(f"{DRAFTS}/{draft['id']}/rsi/pages/3/image").status_code == 404
+
+    # Cross-account access fails closed (403/404).
+    api.app.state.report_principal_resolver = lambda request: {"principal_id": "bob"}
+    cross_resp = api.get(f"{DRAFTS}/{draft['id']}/rsi/pages/1/image")
+    assert cross_resp.status_code in (403, 404)
+
+    # Sample text-only draft returns 404 page_image_unavailable cleanly.
+    api.app.state.report_principal_resolver = lambda request: {"principal_id": "alice"}
+    sample_draft = _ok(
+        api.post(
+            DRAFTS,
+            json={
+                "source_id": "rsi-sample",
+                "version": "1",
+                "question": "Sample text-only draft",
+                "as_of": "2024-12-31",
+                "request_id": "img-sample-1",
+            },
+        ),
+        201,
+    )
+    sample_resp = api.get(f"{DRAFTS}/{sample_draft['id']}/rsi/pages/1/image")
+    assert sample_resp.status_code == 404
+    assert sample_resp.json()["error"]["code"] == "page_image_unavailable"

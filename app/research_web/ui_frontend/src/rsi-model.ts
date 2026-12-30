@@ -69,10 +69,40 @@ export type CoveragePointInfo = {
   acknowledgement_reason?: string;
   version?: string;
 };
+export type GfDimensionId = 'macro' | 'valuation' | 'crowding' | 'volatility' | 'price_volume';
+
+export const GF_FIVE_DIMENSIONS: readonly { id: GfDimensionId; label: string; hint: string }[] = [
+  { id: 'macro', label: '宏观', hint: 'CPI 同比 + 1Y 国债 YTM 60月分位' },
+  { id: 'valuation', label: '估值', hint: 'PB(LF) 60月分位' },
+  { id: 'crowding', label: '资金', hint: '红利基金规模与占比 60月分位' },
+  { id: 'volatility', label: '波动', hint: '60日波动率分位 + 全A月度收益' },
+  { id: 'price_volume', label: '价量', hint: 'MFI(14) 超卖择时信号' },
+];
+
+export const GF_DIMENSION_LABELS: Record<GfDimensionId, string> = {
+  macro: '宏观',
+  valuation: '估值',
+  crowding: '资金',
+  volatility: '波动',
+  price_volume: '价量',
+};
+
+export type DimensionSignalDetail = {
+  triggered?: boolean;
+  weight?: number;
+  detail?: Record<string, unknown>;
+};
+
+export type ExtractAiPayload = {
+  page_range?: [number, number];
+  chunk_pages?: number;
+};
+
 export type StrategyTemplateId =
   | 'pb_lf_60_inclusive_full'
   | 'composite_score_timing'
-  | 'sector_rotation_top_k';
+  | 'sector_rotation_top_k'
+  | 'gf_five_dim_dividend';
 
 export type StrategyParams = {
   market?: string;
@@ -89,6 +119,11 @@ export type StrategyParams = {
   top_k?: number;
   min_score?: number;
   universe_fields?: string[];
+  pct_threshold?: number;
+  window_months?: number;
+  mfi_oversold?: number;
+  enabled_dimensions?: string[];
+  active_only_equal_weight?: boolean;
   [key: string]: unknown;
 };
 
@@ -96,7 +131,7 @@ export type StrategyTemplateMeta = {
   id: StrategyTemplateId;
   label: string;
   description: string;
-  defaultParams: Record<string, number | string>;
+  defaultParams: Record<string, number | string | readonly string[]>;
   requiredFieldsHint: string;
 };
 
@@ -128,6 +163,18 @@ export const RSI_STRATEGY_TEMPLATES: Record<StrategyTemplateId, StrategyTemplate
     description: '按月度行业得分排序等权配置前 K 个行业，低于下限则保留现金',
     defaultParams: { top_k: 5 },
     requiredFieldsHint: '至少 K 个行业得分字段（如 sector_bank, sector_energy）',
+  },
+  gf_five_dim_dividend: {
+    id: 'gf_five_dim_dividend',
+    label: '广发五维度红利择时',
+    description: '宏观/估值/资金/波动/价量五维度等权择时，触发高分位或超卖信号对应维度切换现金',
+    defaultParams: {
+      pct_threshold: 0.8,
+      window_months: 60,
+      mfi_oversold: 20,
+      enabled_dimensions: ['macro', 'valuation', 'crowding', 'volatility', 'price_volume'],
+    },
+    requiredFieldsHint: 'cpi_yoy, cgb_1y_ytm, pb, dividend_fund_aum, dividend_fund_share, volatility, market_return, mfi_14（支持按维度子集配置）',
   },
 };
 
@@ -193,6 +240,9 @@ export type Entry = {
       sector_weights?: Record<string, number>;
       selected_sectors?: string[];
       sector_scores?: Record<string, number | null>;
+      dimension_weights?: Record<string, number>;
+      dimension_signals?: Record<string, DimensionSignalDetail>;
+      active_dimensions?: string[];
       effective?: string;
     }[];
     account?: { id: string; cash?: number | null; nav?: number | null } | string | null;
@@ -289,9 +339,12 @@ export function payloadFor(action: Action, data: FormData, items: Evidence[]): o
     const parsed = Number(raw);
     return Number.isFinite(parsed) ? parsed : undefined;
   };
-  const collectTemplateParams = (strategy: string): Record<string, number> => {
-    const params: Record<string, number> = {};
-    if (strategy === 'composite_score_timing') {
+  const collectTemplateParams = (strategy: string): StrategyParams => {
+    const params: StrategyParams = {};
+    if (strategy === 'pb_lf_60_inclusive_full') {
+      const reduction = optionalNumeric('reduction');
+      if (reduction !== undefined) params.reduction = reduction;
+    } else if (strategy === 'composite_score_timing') {
       for (const key of ['bullish_threshold', 'bearish_threshold', 'neutral_weight'] as const) {
         const parsed = optionalNumeric(key);
         if (parsed !== undefined) params[key] = parsed;
@@ -301,6 +354,21 @@ export function payloadFor(action: Action, data: FormData, items: Evidence[]): o
         const parsed = optionalNumeric(key);
         if (parsed !== undefined) params[key] = parsed;
       }
+    } else if (strategy === 'gf_five_dim_dividend') {
+      for (const key of ['pct_threshold', 'window_months', 'mfi_oversold'] as const) {
+        const parsed = optionalNumeric(key);
+        if (parsed !== undefined) params[key] = parsed;
+      }
+      const dims = Array.from(
+        new Set(
+          data
+            .getAll('enabled_dimensions')
+            .flatMap(entry => String(entry).split(/[,，\n]/))
+            .map(s => s.trim())
+            .filter(Boolean),
+        ),
+      );
+      if (dims.length > 0) params.enabled_dimensions = dims;
     }
     return params;
   };
@@ -320,8 +388,12 @@ export function payloadFor(action: Action, data: FormData, items: Evidence[]): o
       if (value('method') !== 'manual') {
         const startPage = value('start_page');
         const endPage = value('end_page');
-        if (startPage && endPage) return { page_range: [Number(startPage), Number(endPage)] };
-        return {};
+        const chunkPages = optionalNumeric('chunk_pages');
+        const aiPayload: ExtractAiPayload = {
+          ...(startPage && endPage ? { page_range: [Number(startPage), Number(endPage)] } : {}),
+          ...(chunkPages !== undefined ? { chunk_pages: Math.min(6, Math.max(1, Math.round(chunkPages))) } : {}),
+        };
+        return aiPayload;
       }
       const op = value('manual_op') || 'add';
       const targetId = value('target_id');
@@ -385,10 +457,24 @@ export function payloadFor(action: Action, data: FormData, items: Evidence[]): o
         parameters = {};
       } else if (variant === 'migration') {
         parameters = { market: value('market') };
-      } else if (template === 'composite_score_timing' || template === 'sector_rotation_top_k') {
+      } else if (
+        template === 'composite_score_timing' ||
+        template === 'sector_rotation_top_k' ||
+        template === 'gf_five_dim_dividend'
+      ) {
         parameters = collectTemplateParams(template);
       } else {
-        parameters = { threshold: numeric('threshold') };
+        const pbThreshold = optionalNumeric('threshold');
+        const pbReduction = optionalNumeric('reduction');
+        if (pbThreshold !== undefined && pbReduction !== undefined) {
+          parameters = { threshold: pbThreshold, reduction: pbReduction };
+        } else if (pbReduction !== undefined) {
+          parameters = { reduction: pbReduction };
+        } else if (pbThreshold !== undefined) {
+          parameters = { threshold: pbThreshold };
+        } else {
+          parameters = { threshold: numeric('threshold') };
+        }
       }
       return {
         coverage_id: value('coverage_id'), assignment_id: value('assignment_id'), variant, parameters, sample_use,

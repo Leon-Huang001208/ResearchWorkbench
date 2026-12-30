@@ -2,6 +2,12 @@ import { useMemo, useState } from 'react';
 import { Badge, Button, SegmentedControl, StateView, StatusBanner, type Tone } from '../components';
 import '../styles/rsi-workbench-m2m4.css';
 
+export interface DimensionSignalDetail {
+  triggered?: boolean;
+  weight?: number;
+  detail?: Record<string, unknown>;
+}
+
 export interface ReproductionPeriod {
   period: string;
   window_start?: string;
@@ -19,6 +25,9 @@ export interface ReproductionPeriod {
   sector_weights?: Record<string, number>;
   selected_sectors?: string[];
   sector_scores?: Record<string, number | null>;
+  dimension_weights?: Record<string, number>;
+  dimension_signals?: Record<string, DimensionSignalDetail>;
+  active_dimensions?: string[];
   effective?: string;
 }
 
@@ -50,6 +59,11 @@ export interface ReproductionRun {
     top_k?: number;
     min_score?: number;
     universe_fields?: string[];
+    pct_threshold?: number;
+    window_months?: number;
+    mfi_oversold?: number;
+    enabled_dimensions?: string[];
+    active_only_equal_weight?: boolean;
     [key: string]: unknown;
   };
   tolerance?: { absolute?: number; relative?: number };
@@ -111,7 +125,24 @@ const STRATEGY_TEMPLATE_LABELS: Record<string, string> = {
   pb_lf_60_inclusive_full: 'PB 分位择时',
   composite_score_timing: '多因子综合择时',
   sector_rotation_top_k: '行业轮动 Top-K',
+  gf_five_dim_dividend: '广发五维度红利择时',
 };
+
+const GF_DIMENSION_LABELS: Record<string, string> = {
+  macro: '宏观',
+  valuation: '估值',
+  crowding: '资金',
+  volatility: '波动',
+  price_volume: '价量',
+};
+
+const GF_DIMENSION_ORDER: readonly string[] = [
+  'macro',
+  'valuation',
+  'crowding',
+  'volatility',
+  'price_volume',
+];
 
 const PARAM_LABELS: Record<string, string> = {
   market: '标的',
@@ -129,6 +160,11 @@ const PARAM_LABELS: Record<string, string> = {
   top_k: 'Top-K 行业数',
   min_score: '最低入选得分',
   universe_fields: '行业候选池',
+  pct_threshold: '分位阈值',
+  window_months: '滚动窗口',
+  mfi_oversold: 'MFI 超卖阈值',
+  enabled_dimensions: '启用维度',
+  active_only_equal_weight: '仅活跃维度等权',
 };
 
 const DIFF_FIELD_LABELS: Record<string, string> = {
@@ -148,6 +184,9 @@ const DIFF_FIELD_LABELS: Record<string, string> = {
   sector_weights: '行业权重',
   selected_sectors: '入选行业',
   sector_scores: '行业得分',
+  dimension_weights: '五维度权重',
+  dimension_signals: '五维度信号',
+  active_dimensions: '活跃维度',
   effective: '生效时点',
 };
 
@@ -170,6 +209,15 @@ export interface SectorWeightItem {
 export interface FactorBreakdownItem {
   factor: string;
   value: number | null;
+}
+
+export interface DimensionWeightItem {
+  dimension: string;
+  label: string;
+  weight: number;
+  triggered: boolean | null;
+  active: boolean;
+  tooltip: string;
 }
 
 export function resolveEffectiveRunParams(run: ReproductionRun): Record<string, unknown> {
@@ -199,6 +247,18 @@ export function resolveRunStrategyTemplate(
   let id = explicitId;
   if (!id) {
     const periods = run.periods || [];
+    const hasGfFiveDimSignal =
+      'pct_threshold' in params ||
+      'window_months' in params ||
+      'mfi_oversold' in params ||
+      'enabled_dimensions' in params ||
+      'active_only_equal_weight' in params ||
+      periods.some(
+        (p) =>
+          (p.dimension_weights && Object.keys(p.dimension_weights).length > 0) ||
+          (p.dimension_signals && Object.keys(p.dimension_signals).length > 0) ||
+          (Array.isArray(p.active_dimensions) && p.active_dimensions.length > 0),
+      );
     const hasSectorSignal =
       'top_k' in params ||
       'universe_fields' in params ||
@@ -215,11 +275,13 @@ export function resolveRunStrategyTemplate(
           (p.factor_breakdown && Object.keys(p.factor_breakdown).length > 0) ||
           typeof p.composite_score === 'number',
       );
-    id = hasSectorSignal
-      ? 'sector_rotation_top_k'
-      : hasCompositeSignal
-        ? 'composite_score_timing'
-        : 'pb_lf_60_inclusive_full';
+    id = hasGfFiveDimSignal
+      ? 'gf_five_dim_dividend'
+      : hasSectorSignal
+        ? 'sector_rotation_top_k'
+        : hasCompositeSignal
+          ? 'composite_score_timing'
+          : 'pb_lf_60_inclusive_full';
   }
 
   const label =
@@ -256,6 +318,76 @@ export function extractPeriodFactorBreakdown(point?: ReproductionPeriod): Factor
       value: typeof value === 'number' && Number.isFinite(value) ? value : null,
     }))
     .sort((a, b) => a.factor.localeCompare(b.factor));
+}
+
+export function formatDimensionLabel(dim: string): string {
+  return GF_DIMENSION_LABELS[dim] || dim;
+}
+
+export function formatDimensionDetail(detail: Record<string, unknown> | undefined): string {
+  if (!detail || typeof detail !== 'object') return '';
+  const parts: string[] = [];
+  for (const [key, val] of Object.entries(detail)) {
+    if (val === null || val === undefined || val === '') continue;
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      const formatted = Number.isInteger(val) ? String(val) : val.toFixed(2);
+      parts.push(`${key}=${formatted}`);
+    } else if (typeof val === 'boolean') {
+      parts.push(`${key}=${val ? '是' : '否'}`);
+    } else if (typeof val === 'string') {
+      parts.push(`${key}=${val}`);
+    }
+  }
+  return parts.join(', ');
+}
+
+export function extractPeriodDimensionWeights(point?: ReproductionPeriod): DimensionWeightItem[] {
+  const weights = point?.dimension_weights;
+  const signals = point?.dimension_signals;
+  const activeSet = Array.isArray(point?.active_dimensions) ? new Set(point.active_dimensions) : null;
+  const keys = new Set<string>();
+  if (weights && typeof weights === 'object') {
+    for (const key of Object.keys(weights)) keys.add(key);
+  }
+  if (signals && typeof signals === 'object') {
+    for (const [key, sig] of Object.entries(signals)) {
+      if (sig && typeof sig.weight === 'number' && Number.isFinite(sig.weight)) {
+        keys.add(key);
+      }
+    }
+  }
+  if (keys.size === 0) return [];
+
+  const sortedKeys = Array.from(keys).sort((a, b) => {
+    const idxA = GF_DIMENSION_ORDER.indexOf(a);
+    const idxB = GF_DIMENSION_ORDER.indexOf(b);
+    if (idxA >= 0 && idxB >= 0) return idxA - idxB;
+    if (idxA >= 0) return -1;
+    if (idxB >= 0) return 1;
+    return a.localeCompare(b);
+  });
+
+  const items: DimensionWeightItem[] = [];
+  for (const dim of sortedKeys) {
+    const rawWeight = weights?.[dim];
+    const sig = signals?.[dim];
+    const weight =
+      typeof rawWeight === 'number' && Number.isFinite(rawWeight)
+        ? rawWeight
+        : typeof sig?.weight === 'number' && Number.isFinite(sig.weight)
+          ? sig.weight
+          : null;
+    if (weight === null) continue;
+    const label = formatDimensionLabel(dim);
+    const triggered = typeof sig?.triggered === 'boolean' ? sig.triggered : null;
+    const active = activeSet ? activeSet.has(dim) : true;
+    const statusText =
+      triggered === true ? '触发减仓/现金' : triggered === false ? '未触发（持仓）' : '状态未明';
+    const detailText = formatDimensionDetail(sig?.detail);
+    const tooltip = `${label}（${dim}）· 权重 ${formatTargetPct(weight)} · ${statusText}${!active ? ' · 非活跃' : ''}${detailText ? ` · ${detailText}` : ''}`;
+    items.push({ dimension: dim, label, weight, triggered, active, tooltip });
+  }
+  return items;
 }
 
 export function formatFactorScore(value: number | null | undefined): string {
@@ -322,6 +454,7 @@ export function formatParamValue(key: string, value: unknown): string {
   }
   if (
     key === 'threshold' ||
+    key === 'pct_threshold' ||
     key === 'reduction' ||
     key === 'bullish_weight' ||
     key === 'neutral_weight' ||
@@ -329,8 +462,21 @@ export function formatParamValue(key: string, value: unknown): string {
   ) {
     return typeof value === 'number' && Number.isFinite(value) ? `${(value * 100).toFixed(0)}%` : String(value);
   }
-  if (key === 'window') {
+  if (key === 'window' || key === 'window_months') {
     return typeof value === 'number' && Number.isFinite(value) ? `${value} 月` : String(value);
+  }
+  if (key === 'mfi_oversold') {
+    return typeof value === 'number' && Number.isFinite(value)
+      ? Number.isInteger(value)
+        ? String(value)
+        : value.toFixed(1)
+      : String(value);
+  }
+  if (key === 'enabled_dimensions' && Array.isArray(value)) {
+    return value.length ? value.map((d) => formatDimensionLabel(String(d))).join('、') : '--';
+  }
+  if (key === 'active_only_equal_weight' && typeof value === 'boolean') {
+    return value ? '是' : '否';
   }
   if (key === 'top_k') {
     return typeof value === 'number' && Number.isFinite(value) ? `Top ${value}` : String(value);
@@ -361,6 +507,7 @@ export interface PeriodCompareRow {
   triggeredByRunId: Record<string, boolean | null>;
   sectorWeightsByRunId: Record<string, SectorWeightItem[]>;
   factorBreakdownByRunId: Record<string, FactorBreakdownItem[]>;
+  dimensionWeightsByRunId: Record<string, DimensionWeightItem[]>;
   compositeScoreByRunId: Record<string, number | null>;
   diffFields: string[];
   actionChanged: boolean;
@@ -476,6 +623,7 @@ export function computeVersionComparisonModel(
     const triggeredByRunId: Record<string, boolean | null> = {};
     const sectorWeightsByRunId: Record<string, SectorWeightItem[]> = {};
     const factorBreakdownByRunId: Record<string, FactorBreakdownItem[]> = {};
+    const dimensionWeightsByRunId: Record<string, DimensionWeightItem[]> = {};
     const compositeScoreByRunId: Record<string, number | null> = {};
     const fieldSet = new Set<string>(impactByPeriod.get(period)?.fields || []);
     let actionChanged = Boolean(impactByPeriod.get(period)?.actionChanged);
@@ -486,13 +634,15 @@ export function computeVersionComparisonModel(
       const triggered = typeof point?.triggered === 'boolean' ? point.triggered : null;
       const sectorWeights = extractPeriodSectorWeights(point);
       const factorBreakdown = extractPeriodFactorBreakdown(point);
-      if (sectorWeights.length > 0 || factorBreakdown.length > 0) {
+      const dimensionWeights = extractPeriodDimensionWeights(point);
+      if (sectorWeights.length > 0 || factorBreakdown.length > 0 || dimensionWeights.length > 0) {
         hasRichBreakdown = true;
       }
       targetsByRunId[run.id] = target;
       triggeredByRunId[run.id] = triggered;
       sectorWeightsByRunId[run.id] = sectorWeights;
       factorBreakdownByRunId[run.id] = factorBreakdown;
+      dimensionWeightsByRunId[run.id] = dimensionWeights;
       compositeScoreByRunId[run.id] =
         typeof point?.composite_score === 'number' && Number.isFinite(point.composite_score)
           ? point.composite_score
@@ -518,6 +668,16 @@ export function computeVersionComparisonModel(
           if (!stableRecordEqual(basePoint.sector_weights, point.sector_weights)) {
             fieldSet.add('sector_weights');
             actionChanged = true;
+          }
+          if (!stableRecordEqual(basePoint.dimension_weights, point.dimension_weights)) {
+            fieldSet.add('dimension_weights');
+            actionChanged = true;
+          }
+          if (JSON.stringify(basePoint.dimension_signals || null) !== JSON.stringify(point.dimension_signals || null)) {
+            fieldSet.add('dimension_signals');
+          }
+          if (JSON.stringify(basePoint.active_dimensions || null) !== JSON.stringify(point.active_dimensions || null)) {
+            fieldSet.add('active_dimensions');
           }
           if (!stableRecordEqual(basePoint.factor_breakdown, point.factor_breakdown)) {
             fieldSet.add('factor_breakdown');
@@ -564,6 +724,7 @@ export function computeVersionComparisonModel(
       triggeredByRunId,
       sectorWeightsByRunId,
       factorBreakdownByRunId,
+      dimensionWeightsByRunId,
       compositeScoreByRunId,
       diffFields,
       actionChanged,
@@ -664,8 +825,9 @@ export function RsiReproductionCompare({
     const target = row.targetsByRunId[runId];
     const sectorWeights = row.sectorWeightsByRunId[runId] || [];
     const factorBreakdown = row.factorBreakdownByRunId[runId] || [];
+    const dimensionWeights = row.dimensionWeightsByRunId[runId] || [];
 
-    if (!sectorWeights.length && !factorBreakdown.length) {
+    if (!sectorWeights.length && !factorBreakdown.length && !dimensionWeights.length) {
       return formatTargetPct(target);
     }
 
@@ -677,6 +839,27 @@ export function RsiReproductionCompare({
     return (
       <div className="rsi-compare-cell-stack">
         <span>{formatTargetPct(target)}</span>
+        {dimensionWeights.length > 0 ? (
+          <div className="rsi-period-badges" data-rsi-dimension-weights="">
+            {dimensionWeights.map((item) => {
+              const weightText = formatTargetPct(item.weight);
+              return (
+                <span
+                  key={item.dimension}
+                  className="rsi-period-chip rsi-dim-weight-chip"
+                  data-rsi-dim-chip={item.dimension}
+                  data-triggered={
+                    item.triggered === true ? 'true' : item.triggered === false ? 'false' : undefined
+                  }
+                  data-tooltip={item.tooltip}
+                >
+                  <span className="rsi-period-chip-label">{item.label}</span>
+                  <span className="rsi-period-chip-val">{weightText}</span>
+                </span>
+              );
+            })}
+          </div>
+        ) : null}
         {visibleSectors.length > 0 ? (
           <div className="rsi-period-badges" data-rsi-sector-weights="">
             {visibleSectors.map((item) => {
@@ -846,12 +1029,44 @@ export function RsiReproductionCompare({
                     <dt>覆盖期数</dt>
                     <dd>{periods.length ? `${periods.length} 期` : '--'}</dd>
                   </>
+                ) : strategy.id === 'gf_five_dim_dividend' ? (
+                  <>
+                    <dt>滚动窗口</dt>
+                    <dd>{formatParamValue('window_months', effectiveParams.window_months ?? 60)}</dd>
+                    <dt>分位阈值</dt>
+                    <dd>{formatParamValue('pct_threshold', effectiveParams.pct_threshold ?? 0.8)}</dd>
+                    <dt>MFI 超卖阈值</dt>
+                    <dd>{formatParamValue('mfi_oversold', effectiveParams.mfi_oversold ?? 20)}</dd>
+                    <dt>启用维度</dt>
+                    <dd
+                      className="rsi-m2-ellipsis"
+                      data-tooltip={formatParamValue(
+                        'enabled_dimensions',
+                        effectiveParams.enabled_dimensions ?? GF_DIMENSION_ORDER,
+                      )}
+                    >
+                      {formatParamValue(
+                        'enabled_dimensions',
+                        effectiveParams.enabled_dimensions ?? GF_DIMENSION_ORDER,
+                      )}
+                    </dd>
+                    <dt>触发期数</dt>
+                    <dd>
+                      {periods.length ? `${triggeredCount} / ${periods.length} 期` : '--'}
+                    </dd>
+                  </>
                 ) : (
                   <>
                     <dt>滚动窗口</dt>
                     <dd>{formatParamValue('window', effectiveParams.window)}</dd>
                     <dt>触发分位</dt>
                     <dd>{formatParamValue('threshold', effectiveParams.threshold)}</dd>
+                    {effectiveParams.reduction !== undefined ? (
+                      <>
+                        <dt>减仓幅度</dt>
+                        <dd>{formatParamValue('reduction', effectiveParams.reduction)}</dd>
+                      </>
+                    ) : null}
                     <dt>触发期数</dt>
                     <dd>
                       {periods.length ? `${triggeredCount} / ${periods.length} 期` : '--'}
