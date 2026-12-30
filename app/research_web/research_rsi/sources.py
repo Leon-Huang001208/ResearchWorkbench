@@ -121,6 +121,13 @@ def _valid_upload_receipt(store, owner: str, sha: str, receipt: object) -> tuple
     return receipt["filename"], receipt["path"]
 
 
+def _truncate_utf8(text: str, max_bytes: int) -> str:
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    return encoded[:max_bytes].decode("utf-8", errors="ignore").strip("._")
+
+
 def save_upload(store, owner: str, filename: str, raw: bytes) -> dict:
     """Persist an account-scoped PDF upload and atomically record its receipt."""
     if (
@@ -136,7 +143,7 @@ def save_upload(store, owner: str, filename: str, raw: bytes) -> dict:
     raw_name = Path(filename or "").name.strip()
     if not raw_name or not raw_name.lower().endswith(".pdf"):
         raise StoreError("仅支持上传 PDF 原件（.pdf）", "invalid_upload_extension", 422)
-    stem = _SAFE_NAME_RE.sub("_", Path(raw_name).stem).strip("._")[:156]
+    stem = _truncate_utf8(_SAFE_NAME_RE.sub("_", Path(raw_name).stem).strip("._"), 156)
     if not stem:
         raise StoreError("PDF 文件名无效", "invalid_upload_extension", 422)
     safe_name = f"{stem}.pdf"

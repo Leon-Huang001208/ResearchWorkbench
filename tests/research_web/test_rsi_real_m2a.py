@@ -282,6 +282,7 @@ def test_upload_validation_local_primary_and_missing_file_fail_closed(m2a_api, m
     )
     assert long_uploaded["upload"]["filename"].endswith(".pdf")
     assert len(long_uploaded["upload"]["filename"]) <= 160
+    assert len(long_uploaded["upload"]["filename"].encode("utf-8")) <= 160
     assert api.get(long_uploaded["source"]["href"]).status_code == 200
 
     # Atomic rollback if store.save fails during upload.
