@@ -559,6 +559,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_local_data_bridge.py",
             "test_rsi_real_m2a.py",
             "test_rsi_agy_harness_extract.py",
+            "test_rsi_gf_pb_and_chunking.py",
         ),
     ),
     (
@@ -575,6 +576,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_report_external_agents_and_preview.py",
             "test_report_workflow_external_harness.py",
             "test_rsi_agy_harness_extract.py",
+            "test_rsi_gf_pb_and_chunking.py",
         ),
     ),
     (

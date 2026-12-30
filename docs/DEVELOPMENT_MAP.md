@@ -1,8 +1,8 @@
 # Research Workbench Development Map
 
-## RSI Wave 1–4 真实模式、工作台与多资产复用（2026-12-30）
+## RSI Wave 1–5 真实模式、工作台与多资产模板（2026-12-30）
 
-- 接入 `research_draft_routes.py`、`research_rsi/{grants,account_verifier,local_catalog,etf_backtest_builder,strategy_templates}.py`（含 `harness://` AGY 提取）、`datahub/rsi_monthly_store.py`、`scripts/rsi_*.py`、`service.py` 及 `ui_frontend/src/rsi/*`，登记 `test_rsi_*`（372 项分片）；见[Wave 1](../.ai/reports/2026-12-30-rsi-wave1-real-mode.md)、[Wave 2+3](../.ai/reports/2026-12-30-rsi-wave23-workbench.md)与[Wave 4](../.ai/reports/2026-12-30-rsi-wave4-phase2-agy.md)。
+- 接入 `research_draft_routes.py`、`research_rsi/{grants,account_verifier,local_catalog,etf_backtest_builder,strategy_templates}.py`（AGY 分段/五维度）、`datahub/rsi_monthly_store.py`、`scripts/rsi_*.py`、`service.py`、`ui_frontend/src/rsi/*`，登记 `test_rsi_*`（374 项）；见[W1](../.ai/reports/2026-12-30-rsi-wave1-real-mode.md)、[W2-3](../.ai/reports/2026-12-30-rsi-wave23-workbench.md)、[W4](../.ai/reports/2026-12-30-rsi-wave4-phase2-agy.md)、[W5](../.ai/reports/2026-12-30-rsi-wave5-gf-fivedim.md)。
 
 ## P1 Public Routes：分析、交付、团队交接、策略权限与仓库血缘接线（2026-12-25）
 
