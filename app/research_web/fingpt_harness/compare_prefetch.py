@@ -6,6 +6,7 @@ import asyncio
 import json
 import math
 import re
+import time
 from datetime import date, timedelta
 from typing import Any
 from uuid import uuid4
@@ -17,6 +18,7 @@ from ..datahub.contract_policy import (
     prepare_business_tool_arguments,
     validate_business_tool_arguments,
 )
+from ..datahub.contracts import BusinessQuery
 from ..store import StoreError
 from .mentions import _FALLBACK_TICKERS
 from .workspace import SessionWorkspace
@@ -43,6 +45,11 @@ _SECONDARY_CALL_TIMEOUT_SECONDS = 7.0
 _MAX_CHART_POINTS = 900
 _COMMODITY_CHUNK_DAYS = 620
 _FLOW_LOOKBACK_CAL_DAYS = 25
+_DEBT_CACHE_TTL_SECONDS = 3600.0
+_DEBT_CACHE_MAX_ENTRIES = 256
+# Bounded in-process cache of DataHub-verified CN `debt_to_asset_pct` per `(symbol, report_key)`
+# so live window/benchmark switches do not repeatedly hit THS balance-ratio upstream.
+_CN_DEBT_RATIO_CACHE: dict[tuple[str, str], tuple[float, float]] = {}
 
 _GLOBAL_COMMODITY_META: dict[str, tuple[str, str, str, str]] = {
     # symbol: (default_name, market, currency, unit)
@@ -777,8 +784,10 @@ def _compute_annual_returns(
     aligned_dates: list[str],
     aligned_prices: dict[str, list[float]],
     symbols: list[str],
+    *,
+    current_year: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Compute calendar-year return breakdown across all covered years on aligned trading dates."""
+    """Compute calendar-year return breakdown with partial-year annotations across aligned trading dates."""
     if len(aligned_dates) < 2 or not aligned_prices:
         return []
 
@@ -794,6 +803,10 @@ def _compute_annual_returns(
     if not years:
         return []
 
+    ref_year = current_year if current_year is not None else date.today().year
+    first_year = years[0]
+    last_year = years[-1]
+
     out: list[dict[str, Any]] = []
     prev_year_last_idx: int | None = None
     for yr in years:
@@ -803,6 +816,26 @@ def _compute_annual_returns(
         if base_idx == end_idx:
             prev_year_last_idx = end_idx
             continue
+        trading_days = len(idxs)
+        first_d = aligned_dates[idxs[0]]
+        last_d = aligned_dates[end_idx]
+
+        partial_start = yr == first_year and first_d[5:] > "01-15"
+        partial_end = yr == last_year and (
+            last_d[5:] < "12-25" or (yr == ref_year and last_d[5:] < "12-31")
+        )
+        is_partial = bool(partial_start or partial_end)
+        label_suffix: str | None = None
+        if partial_start and not partial_end:
+            label_suffix = f"{trading_days}日" if trading_days < 15 else f"{first_d[5:]}起"
+        elif partial_end and not partial_start:
+            label_suffix = "今年以来" if yr == ref_year else f"至{last_d[5:]}"
+        elif partial_start and partial_end:
+            if trading_days < 15:
+                label_suffix = f"{trading_days}日"
+            else:
+                label_suffix = f"{first_d[5:]}~{last_d[5:]}"
+
         values: dict[str, float | None] = {}
         numeric_pairs: list[tuple[str, float]] = []
         for sym in symbols:
@@ -825,7 +858,16 @@ def _compute_annual_returns(
             if 0 < len(cands) < len(numeric_pairs):
                 best_symbols = cands
         if numeric_pairs:
-            out.append({"year": yr, "values": values, "best_symbols": best_symbols})
+            out.append(
+                {
+                    "year": yr,
+                    "trading_days": trading_days,
+                    "is_partial": is_partial,
+                    "label_suffix": label_suffix,
+                    "values": values,
+                    "best_symbols": best_symbols,
+                }
+            )
         prev_year_last_idx = end_idx
     return out
 
@@ -915,10 +957,10 @@ def _align_benchmark_to_dates(
     *,
     symbol: str,
     name: str,
-) -> dict[str, Any] | None:
+) -> tuple[dict[str, Any] | None, list[float | None]]:
     """Align benchmark prices onto `aligned_dates` without shrinking primary assets or introducing lookahead."""
     if not aligned_dates or len(bm_pmap) < 2:
-        return None
+        return None, []
     bm_dates_sorted = sorted(bm_pmap.keys())
     bm_ptr = 0
     last_bm_price: float | None = None
@@ -936,7 +978,7 @@ def _align_benchmark_to_dates(
             active_prices.append(last_bm_price)
 
     if len(active_prices) < 2 or active_prices[0] <= 0:
-        return None
+        return None, []
 
     base_p = active_prices[0]
     nav_full: list[float | None] = [
@@ -944,16 +986,64 @@ def _align_benchmark_to_dates(
     ]
     sampled_nav = [nav_full[i] for i in sample_idxs]
     stats = _compute_series_analytics(active_dates, active_prices)
-    return {
-        "symbol": symbol,
-        "name": name,
-        "normalized_series": sampled_nav,
-        "total_return_pct": stats["period_return_pct"],
-        "max_drawdown_pct": stats["max_drawdown_pct"],
-        "start_date": active_dates[0],
-        "end_date": active_dates[-1],
-        "trading_days": len(active_dates),
-    }
+    return (
+        {
+            "symbol": symbol,
+            "name": name,
+            "normalized_series": sampled_nav,
+            "total_return_pct": stats["period_return_pct"],
+            "max_drawdown_pct": stats["max_drawdown_pct"],
+            "start_date": active_dates[0],
+            "end_date": active_dates[-1],
+            "trading_days": len(active_dates),
+        },
+        bm_aligned,
+    )
+
+
+def _compute_benchmark_relative_metrics(
+    asset_prices: list[float],
+    bm_aligned: list[float | None],
+    *,
+    bm_total_return_pct: float | None,
+) -> tuple[float | None, float | None, float | None]:
+    """Compute excess return (%), Beta, and annualized Information Ratio vs benchmark on exact overlapping dates."""
+    if not asset_prices or not bm_aligned or len(asset_prices) != len(bm_aligned):
+        return None, None, None
+    pairs = [
+        (a, b)
+        for a, b in zip(asset_prices, bm_aligned, strict=True)
+        if a is not None and a > 0 and b is not None and b > 0
+    ]
+    if len(pairs) < 2:
+        return None, None, None
+
+    a_span_ret = ((pairs[-1][0] / pairs[0][0]) - 1.0) * 100.0
+    bm_span_ret = (
+        bm_total_return_pct
+        if bm_total_return_pct is not None
+        else ((pairs[-1][1] / pairs[0][1]) - 1.0) * 100.0
+    )
+    excess_return_pct = round(a_span_ret - bm_span_ret, 2)
+
+    r_a = _compute_daily_returns([p[0] for p in pairs])
+    r_b = _compute_daily_returns([p[1] for p in pairs])
+    n = min(len(r_a), len(r_b))
+    if n < 20:
+        return excess_return_pct, None, None
+
+    mean_a = sum(r_a[:n]) / n
+    mean_b = sum(r_b[:n]) / n
+    cov = sum((r_a[i] - mean_a) * (r_b[i] - mean_b) for i in range(n)) / (n - 1)
+    var_b = sum((r_b[i] - mean_b) ** 2 for i in range(n)) / (n - 1)
+    beta = round(cov / var_b, 2) if var_b > 1e-12 else None
+
+    diffs = [r_a[i] - r_b[i] for i in range(n)]
+    mean_d = sum(diffs) / n
+    var_d = sum((d - mean_d) ** 2 for d in diffs) / (n - 1)
+    std_d = math.sqrt(max(0.0, var_d))
+    ir = round((mean_d / std_d) * math.sqrt(252.0), 2) if std_d > 1e-12 else None
+    return excess_return_pct, beta, ir
 
 
 def _extract_cn_financials(
@@ -1424,7 +1514,17 @@ def _build_compare_chart_spec(
             peer_label = peer["name"] if peer["name"] != peer_sym else peer_sym
             peer_nav = nav_by_symbol[peer_sym]
             rs_vals = [
-                round((base_nav[i] / peer_nav[i]) * 100.0, 2) if peer_nav[i] > 0 else None
+                (
+                    round((base_nav[i] / peer_nav[i]) * 100.0, 2)
+                    if (
+                        i < len(base_nav)
+                        and i < len(peer_nav)
+                        and math.isfinite(base_nav[i])
+                        and math.isfinite(peer_nav[i])
+                        and peer_nav[i] > 0
+                    )
+                    else None
+                )
                 for i in sample_idxs
             ]
             last_rs = next((v for v in reversed(rs_vals) if v is not None), None)
@@ -1441,7 +1541,17 @@ def _build_compare_chart_spec(
                 peer_label = peer["name"] if peer["name"] != peer_sym else peer_sym
                 peer_nav = nav_by_symbol[peer_sym]
                 rs_vals = [
-                    round((peer_nav[i] / base_nav[i]) * 100.0, 2) if base_nav[i] > 0 else None
+                    (
+                        round((peer_nav[i] / base_nav[i]) * 100.0, 2)
+                        if (
+                            i < len(peer_nav)
+                            and i < len(base_nav)
+                            and math.isfinite(peer_nav[i])
+                            and math.isfinite(base_nav[i])
+                            and base_nav[i] > 0
+                        )
+                        else None
+                    )
                     for i in sample_idxs
                 ]
                 last_rs = next((v for v in reversed(rs_vals) if v is not None), None)
@@ -1513,6 +1623,7 @@ def _build_metric_rows(
     *,
     dimensions: list[str],
     compare_profile: str,
+    has_benchmark: bool = False,
 ) -> list[dict[str, Any]]:
     """Build asset-class-adaptive grouped comparison matrix rows with best-in-row direction."""
     has_stock = any(a.get("asset_class") == "stock" for a in assets)
@@ -1527,7 +1638,7 @@ def _build_metric_rows(
     )
 
     # (group, group_label, dimension, key, label, format, unit, better, omit_if_empty, scope)
-    # scope: 'all' | 'stock' | 'fund'
+    # scope: 'all' | 'stock' | 'fund' | 'benchmark'
     all_specs: list[tuple[str, str, str, str, str, str, str, str | None, bool, str]] = [
         # Group 1: Market & Liquidity
         (
@@ -1686,6 +1797,42 @@ def _build_metric_rows(
             None,
             True,
             "all",
+        ),
+        (
+            "risk",
+            "风险与夏普",
+            "risk",
+            "excess_return_pct",
+            "超额收益 (vs 基准)",
+            "signed_pct",
+            "%",
+            "high",
+            False,
+            "benchmark",
+        ),
+        (
+            "risk",
+            "风险与夏普",
+            "risk",
+            "beta",
+            "Beta (vs 基准)",
+            "ratio",
+            "",
+            None,
+            False,
+            "benchmark",
+        ),
+        (
+            "risk",
+            "风险与夏普",
+            "risk",
+            "information_ratio",
+            "信息比率 (IR)",
+            "ratio",
+            "",
+            "high",
+            False,
+            "benchmark",
         ),
         # Group 3: Valuation & Forward Consensus (stocks only)
         (
@@ -1978,6 +2125,8 @@ def _build_metric_rows(
         if scope == "stock" and not has_stock:
             continue
         if scope == "fund" and not has_fund:
+            continue
+        if scope == "benchmark" and not has_benchmark:
             continue
 
         values: dict[str, float | str | None] = {}
@@ -2583,6 +2732,74 @@ async def run_compare_prefetch(
                     "资产负债率 / 每股净资产 / 现金流",
                 )
 
+        # WorkDisk `financial_records_pit` (`eastmoney_pit_cpd`) lacks balance-sheet debt ratio;
+        # enrich real `资产负债率` from DataHub `akshare` THS `stock_financial_abstract_ths` with bounded TTL cache.
+        if parsed.get("debt_to_asset_pct") is None:
+            debt_cache_key = (sym, str(parsed.get("report_date") or cutoff_str))
+            now_mono = time.monotonic()
+            cached_debt = _CN_DEBT_RATIO_CACHE.get(debt_cache_key)
+            if cached_debt is not None and (now_mono - cached_debt[1]) < _DEBT_CACHE_TTL_SECONDS:
+                parsed["debt_to_asset_pct"] = cached_debt[0]
+            elif callable(getattr(datahub, "execute_internal_business_query", None)):
+                ths_query = BusinessQuery(
+                    capability="financials",
+                    source="akshare",
+                    allow_fallback=False,
+                    parameters={"asset": sym, "statements": ["indicators"], "periods": 8},
+                    refresh=True,
+                )
+                try:
+                    async with cn_market_sem:
+                        ths_out = await asyncio.wait_for(
+                            datahub.execute_internal_business_query(
+                                session_id, f"cmp-ths-{uuid4().hex[:8]}", ths_query
+                            ),
+                            timeout=_SECONDARY_CALL_TIMEOUT_SECONDS,
+                        )
+                except (
+                    TimeoutError,
+                    StoreError,
+                    OSError,
+                    ValueError,
+                    TypeError,
+                    RuntimeError,
+                ) as exc:
+                    log.debug("compare_prefetch_ths_debt_skipped", symbol=sym, error=str(exc))
+                    ths_out = None
+                if isinstance(ths_out, dict) and str(ths_out.get("status") or "").lower() not in {
+                    "failed",
+                    "error",
+                    "quiet_hours",
+                }:
+                    ths_rows: list[dict[str, Any]] = []
+                    ths_ds_id = str(ths_out.get("dataset_id") or "")
+                    if ths_ds_id and callable(getattr(datahub, "rows", None)):
+                        try:
+                            page = datahub.rows(session_id, ths_ds_id, 0, 16)
+                            items = page.get("items") if isinstance(page, dict) else None
+                            if isinstance(items, list):
+                                ths_rows = [r for r in items if isinstance(r, dict)]
+                        except (StoreError, OSError, ValueError, TypeError, RuntimeError):
+                            ths_rows = []
+                    if not ths_rows and isinstance(ths_out.get("sample"), list):
+                        ths_rows = [r for r in ths_out["sample"] if isinstance(r, dict)]
+                    if ths_rows:
+                        ths_supp = _extract_cn_indicators_supplement(
+                            ths_rows, cutoff_date=cutoff_str
+                        )
+                        debt_val = ths_supp.get("debt_to_asset_pct")
+                        if debt_val is not None:
+                            parsed["debt_to_asset_pct"] = debt_val
+                            if len(_CN_DEBT_RATIO_CACHE) >= _DEBT_CACHE_MAX_ENTRIES:
+                                _CN_DEBT_RATIO_CACHE.clear()
+                            _CN_DEBT_RATIO_CACHE[debt_cache_key] = (debt_val, now_mono)
+                            _record_source(
+                                f"{target['name']}({sym}) 资产负债率 (同花顺摘要)",
+                                str(ths_out.get("provider") or ths_out.get("source") or "akshare"),
+                                ths_ds_id,
+                                f"资产负债率 {debt_val:.2f}%",
+                            )
+
         report_period = str(parsed.get("report_date") or "").strip()
         if report_period:
             async with baostock_sem:
@@ -2866,12 +3083,13 @@ async def run_compare_prefetch(
 
     sample_idxs = _downsample_indices(len(aligned_dates), _MAX_CHART_POINTS)
     benchmark_payload: dict[str, Any] | None = None
+    bm_aligned_prices: list[float | None] = []
     if requested_benchmark:
         bm_bmap, bm_meta, _ = benchmark_res
         bm_name = _BENCHMARK_DISPLAY_NAMES.get(requested_benchmark, requested_benchmark)
         if bm_bmap and aligned_dates:
             bm_pmap = {d: row["close"] for d, row in bm_bmap.items()}
-            benchmark_payload = _align_benchmark_to_dates(
+            benchmark_payload, bm_aligned_prices = _align_benchmark_to_dates(
                 aligned_dates,
                 sample_idxs,
                 bm_pmap,
@@ -3109,6 +3327,16 @@ async def run_compare_prefetch(
             else:
                 corr_vs_base = _compute_pearson_corr(base_returns, daily_returns_by_symbol[sym])
 
+        excess_return_pct: float | None = None
+        beta_vs_bm: float | None = None
+        info_ratio_vs_bm: float | None = None
+        if benchmark_payload is not None and prices and bm_aligned_prices:
+            excess_return_pct, beta_vs_bm, info_ratio_vs_bm = _compute_benchmark_relative_metrics(
+                prices,
+                bm_aligned_prices,
+                bm_total_return_pct=benchmark_payload.get("total_return_pct"),
+            )
+
         asset_summaries.append(
             {
                 "symbol": sym,
@@ -3129,6 +3357,9 @@ async def run_compare_prefetch(
                 "calmar_ratio": analytics["calmar_ratio"],
                 "win_rate_pct": analytics["win_rate_pct"],
                 "corr_vs_base": corr_vs_base,
+                "excess_return_pct": excess_return_pct,
+                "beta": beta_vs_bm,
+                "information_ratio": info_ratio_vs_bm,
                 "avg_daily_amount_yi": avg_daily_amount_yi,
                 "period_turnover_pct": period_turnover_pct,
                 "net_inflow_yi": flow.get("net_inflow_yi") if is_stock else None,
@@ -3170,7 +3401,9 @@ async def run_compare_prefetch(
         )
 
     compare_profile = _resolve_compare_profile(asset_summaries)
-    annual_returns = _compute_annual_returns(aligned_dates, aligned_prices, target_symbols)
+    annual_returns = _compute_annual_returns(
+        aligned_dates, aligned_prices, target_symbols, current_year=today.year
+    )
     correlation_matrix = _compute_correlation_matrix(target_symbols, daily_returns_by_symbol)
 
     pairwise_corr: float | None = None
@@ -3195,6 +3428,7 @@ async def run_compare_prefetch(
         asset_summaries,
         dimensions=dimensions,
         compare_profile=compare_profile,
+        has_benchmark=(benchmark_payload is not None),
     )
 
     chart_rel_path: str | None = None

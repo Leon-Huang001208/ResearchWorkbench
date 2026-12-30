@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "合入 RSI Wave 5 四轨实现及 M2 Evidence V2 整页纸张 PNG 查看器（GET /api/research/research-drafts/{draft_id}/rsi/pages/{page}/image、高密度一键核验工作台与 7 步流程条），并同步最新主线 PR #674（FinGPT /compare Studio V2 与 DataHub/WorkDisk 本地读路径优化）；不改变安装入口、端口、依赖或权限体系。",
+  "summary": "合入 RSI Wave 5 四轨实现及 M2 Evidence V2 整页纸张 PNG 查看器（GET /api/research/research-drafts/{draft_id}/rsi/pages/{page}/image、高密度一键核验工作台与 7 步流程条），并同步最新主线 FinGPT `/compare` Studio V2.1（线性/对数坐标、Alpha/Beta/IR 与 HiDPI 导出）；不改变安装入口、端口、依赖或权限体系。",
   "reason": "仅在既有 RSI 与 FinGPT 模块内扩展策略模板、整页 PNG 渲染接口与交互视图，未新增 HTTP 端口、安装流程、核心依赖或部署拓扑。"
 }
