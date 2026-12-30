@@ -106,7 +106,7 @@
 
 .rwb-rsi .rsi-project-title {
   margin: 0;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-inline-size: 0;
   font-size: var(--text-sm);
   font-weight: var(--weight-semibold);
@@ -115,7 +115,8 @@
 }
 
 .rwb-rsi .rsi-project-source {
-  flex: 0 1 26rem;
+  flex: 0 1 auto;
+  max-inline-size: 28rem;
   min-inline-size: 0;
   color: var(--text);
   font-weight: var(--weight-medium);

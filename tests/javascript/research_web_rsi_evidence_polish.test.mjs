@@ -57,6 +57,8 @@ test('M2 Evidence V2: CSS stylesheets strictly satisfy UI_STANDARDS token, hairl
   assert.match(rsiCss, /\.rwb-rsi\s+form\s+fieldset/);
   assert.match(rsiCss, /rwb-single-sidebar-shell:not\(\.navigation-open\):has\(\.rwb-rsi\)/);
   assert.match(rsiCss, /\.rsi-workflow-stepper/);
+  assert.match(rsiCss, /\.rwb-rsi\s+\.rsi-project-source\s*\{[^}]*flex:\s*0\s+1\s+auto;[^}]*max-inline-size:\s*28rem;/);
+  assert.match(rsiCss, /\.rwb-rsi\s+\.rsi-project-title\s*\{[^}]*flex:\s*0\s+1\s+auto;/);
   assert.doesNotMatch(rsiCss, /^\.rwb-rsi\s+:is\(input,\s*select,\s*textarea\)/m);
 
   // rsi-evidence-polish.css defines single-row stepper, full-width paper PDF canvas, and compact checklist
@@ -65,6 +67,7 @@ test('M2 Evidence V2: CSS stylesheets strictly satisfy UI_STANDARDS token, hairl
   assert.match(polishCss, /\.rwb-rsi\s+\.rsi-page-select\s*\{[^}]*width:\s*auto/);
   assert.match(polishCss, /\.rwb-rsi\s+\.rsi-pdf-canvas\s*\{/);
   assert.match(polishCss, /\.rwb-rsi\s+\.rsi-pdf-page-image\s*\{/);
+  assert.match(polishCss, /\.rwb-rsi\s+\.rsi-evidence-list\s*\{[^}]*padding-block-end:\s*var\(--space-12\)/);
   assert.match(polishCss, /\.rwb-rsi\s+\.rsi-evidence-card-compact\s*\{/);
   assert.match(polishCss, /font-family:\s*var\(--font-num\)/);
   assert.match(polishCss, /font-variant-numeric:\s*tabular-nums/);
