@@ -737,6 +737,15 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("app/research_web/integrations/", ("test_integration_coordinator.py",)),
     ("app/research_web/p3_platform/", ("test_p3_knowledge_caps_cutover.py",)),
     (
+        "app/research_web/research_rsi/",
+        (
+            "test_rsi_",
+            "test_claw_projects.py",
+            "test_api_parameter_docs.py",
+            "test_documentation.py",
+        ),
+    ),
+    (
         "research_engine/ingest/",
         (
             "test_mcp_harness_pit_tools.py",

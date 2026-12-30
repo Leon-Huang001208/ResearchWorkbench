@@ -5,8 +5,8 @@
 以下各页可从左栏进入。先检查当前账号、项目编号和材料类型。样例用于练习，真实研究须逐段取得证据，研究复核和用户批准分别记录。
 
 - 练习时选「月末估值与仓位（可执行样例）」，研究时点应覆盖 2024 年 12 月末。逐项核完四页材料后，分别查看缺失和完整两组数据，保留两次结果。
-- 使用真实材料时，可通过「研究项目」页直接上传本账号私有 PDF（`POST /api/research/research-drafts/uploads`）或从当前账号有权读取的会话 PDF 中选版；原件预览经账号回执与 SHA-256 校验（`GET /api/research/research-drafts/sources/upload/{version}/preview`）。本地目录有同名文件不能证明授权。大文档可按起止页范围分段提取，无法解析的扫描件保留缺页信息。
-- 服务端操作员通过 `scripts/rsi_grants.py` 将模型提取许可原子写入 `<store.root>/research_rsi_grants.json`（`0o600`），通过 `scripts/rsi_monthly_ingest.py` 写入 `<store.root>/rsi_monthly_facts.sqlite3` 并授予账号级月度数据绑定；账户回测与模拟对账在只读核对 WorkDisk PIT 湖与账号对账单回执后放行。
+- 使用真实材料时，可通过「研究项目」页直接上传本账号私有 PDF（`POST /api/research/research-drafts/uploads`）、经「从本地研报库导入」只读浏览 WorkDisk 受验归档并按本账号隔离导入（`GET /api/research/research-drafts/local-catalog`、`POST /api/research/research-drafts/local-catalog/import`），或从当前账号有权读取的会话 PDF 中选版；原件预览经账号回执与 SHA-256 校验（`GET /api/research/research-drafts/sources/upload/{version}/preview`）。本地目录有同名文件不能证明授权。大文档可按起止页范围分段提取，无法解析的扫描件保留缺页信息。
+- 服务端操作员通过 `scripts/rsi_grants.py` 将模型提取许可原子写入 `<store.root>/research_rsi_grants.json`（`0o600`），通过 `scripts/rsi_monthly_ingest.py` 写入 `<store.root>/rsi_monthly_facts.sqlite3` 并授予账号级月度数据绑定；账户回测支持基于 WorkDisk PIT 湖只读 ETF 行情与拆分安全分红一键生成回测方案（`GET /api/research/research-drafts/{draft_id}/rsi/backtest/vehicles`、`POST /api/research/research-drafts/{draft_id}/rsi/backtest/plan`）并可选绑定仅限 M5 的 `pit_lake_replay` 凭据，模拟对账仍严格要求券商对账单回执。
 - 安排独立复核前，真实材料的复核人须用自己的账号上传同版 PDF，并具备相应数据的读取权限。系统按文件内容比对版本，各自检查上传记录。样例的复核人须先用自己的账号保存过研究草稿。
 - 模型不可用时可先查阅原页、登记逐字引文及位置。手工登记后仍须逐条核验。规则缺少字段、窗口或决策时点时，先补证再检查数据。
 
@@ -54,4 +54,4 @@
 
 ## 材料不足时
 
-记录已完成的检查、阻塞事项、影响范围和恢复条件。取得新材料后追加复验结果，保留原结论。可以先准备独立资料或演练样例。参见[本轮材料登记](../.ai/reports/2026-12-30-rsi.md)和[研究草稿接口](architecture/research-web/04-api.md#研究草稿)。
+记录已完成的检查、阻塞事项、影响范围和恢复条件。取得新材料后追加复验结果，保留原结论。可以先准备独立资料或演练样例。参见[本轮材料登记](../.ai/reports/2026-12-30-rsi.md)、[Wave 2+3 工作台结构复核](../.ai/reports/2026-12-30-rsi-wave23-workbench.md)和[研究草稿接口](architecture/research-web/04-api.md#研究草稿)。

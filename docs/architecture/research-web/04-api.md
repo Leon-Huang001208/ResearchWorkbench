@@ -1390,6 +1390,8 @@ M1 支持单机模式和 18088 开发预览。预览使用服务端选定的模�
 | --- | --- |
 | `GET /sources` | 列出可读材料及版本。`sample` 标明测试材料，`href` 回到对应版本。 |
 | `POST /uploads` | 按已核实独立账号上传真实 PDF（`.pdf` + `%PDF-` + ≤30 MiB），在写锁内落盘并返回 `source` 与 `upload` 回执，拒绝 `local_primary`。 |
+| `GET /local-catalog` | 只读浏览本机 WorkDisk 受验研报归档目录（校验 APFS UUID、支持 `q`/`broker`/`limit` 筛选），拒绝符号链接与 `local_primary`。 |
+| `POST /local-catalog/import` | 将 WorkDisk 目录中选定 PDF 按当前独立账号隔离导入为 `upload:<sha256>` 原件，返回同 `POST /uploads` 的 `source` 与 `upload` 回执。 |
 | `GET /sources/upload/{version}/preview` | 按当前登录账号复核上传回执与 SHA-256 后返回原件 PDF，附带 `private, no-store` 与沙箱 CSP；跨账号或缺失返回 403/404。 |
 | `POST /preview` | 按 `source_id` 与 `version` 返回选中材料、同账号同版草稿 `matches` 及可比较的 `alternatives`，不写项目。 |
 | `GET` 根路径、`GET /{draft_id}` | 列表及详情重新核权。单项受限仅返回编号、草稿状态和原因，不影响其余可读项目。 |
@@ -1413,6 +1415,8 @@ Store 按账号在 `research_drafts` 下保存 `items` 和 `requests`。旧索�
 | `GET /{draft_id}/rsi` | 查看项目修订号、操作历史、可执行动作与缺口。 |
 | `POST /{draft_id}/rsi` | 按项目追加一次操作。结果及依赖项随项目保留。 |
 | `GET /{draft_id}/rsi/pages/{page}` | 重新核对阅读权限，按项目绑定的版本读原页。 |
+| `GET /{draft_id}/rsi/backtest/vehicles` | 只读查询 WorkDisk PIT 湖可交易 ETF 载体与日线/净值覆盖范围（支持 `q`/`limit`），不构造成交或行情。 |
+| `POST /{draft_id}/rsi/backtest/plan` | 基于已批准策略期间与 PIT 湖真实日线/拆分安全分红生成 M5 回测方案与三栏净值预览，可选绑定仅限 M5 的 `pit_lake_replay` 凭据（M6 仍严格要求券商对账单）。 |
 | `GET /review-inbox` | 列出当前受派者可见的复核任务。 |
 | `GET /review-inbox/{assignment_id}` | 读取对应的复核材料。项目归属不转移。 |
 | `POST /review-inbox/{assignment_id}` | 受派者提交复核意见。用户决定和模拟批准另行提交。 |

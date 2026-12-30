@@ -1,6 +1,6 @@
 # GitHub Actions 免费额度治理
 
-> **2026-12-30 RSI Wave 1 分片登记**：登记 `test_rsi_real_m2a.py` 与 `test_rsi_real_data_and_account.py`（367→369），不改拓扑或时限。
+> **2026-12-30 RSI Wave 1–3 分片**：登记 `test_rsi_{real_m2a,real_data_and_account,local_catalog_and_etf_backtest}.py`（367→370）及 `research_rsi/` 范围，不改拓扑。
 
 > **2026-12-27 DataHub 契约与 RSI 分片登记**：登记 `test_datahub_contract_policy_matrix.py`、`test_datahub_rsi.py`、`test_datahub_rsi_routes.py`（364→367），不改工作流拓扑或时限。
 

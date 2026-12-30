@@ -14,7 +14,61 @@ export const steps: Record<Stage, Action[]> = {
   improvement: ['correct', 'improve'], controls: ['stop', 'resume_research'],
 };
 export type Gap = { completed: string; blocked: string; impact: string; resume: string };
-type Ratio = { numerator: number; denominator: number | null };
+export type Ratio = {
+  numerator: number;
+  denominator: number | null;
+  unit?: string;
+  pages?: number | null;
+  addressed?: number;
+  missing?: number[];
+};
+export type LocalCatalogEntry = {
+  rel_path: string;
+  broker: string;
+  filename: string;
+  size_bytes: number;
+  modified_at: string;
+  imported: boolean;
+  root_group?: string;
+};
+export type LocalCatalogSummary = {
+  available: boolean;
+  root_label: string;
+  brokers: string[];
+  items: LocalCatalogEntry[];
+  reason?: string;
+};
+export type BacktestVehicleInfo = {
+  symbol: string;
+  name: string;
+  listed_at: string;
+  bar_count: number;
+  bar_start: string;
+  bar_end: string;
+  nav_count: number;
+  lot: number;
+  currency: string;
+  kind?: 'etf' | 'stock' | 'fund';
+};
+export type CoveragePointInfo = {
+  period: string;
+  status: 'ready' | 'pending' | 'blocked' | string;
+  reason?: string;
+  value?: number | null;
+  cutoff?: string;
+  available_at?: string | null;
+  ingested_at?: string | null;
+  visible_at?: string | null;
+  observed_trading_date?: string | null;
+  recorded_at?: string | null;
+  provenance_mode?: 'realtime_captured' | 'historical_vintage' | string;
+  vintage_grade?: string;
+  source_origin?: string;
+  post_hoc_export_unverified?: boolean;
+  post_hoc_acknowledged?: boolean;
+  acknowledgement_reason?: string;
+  version?: string;
+};
 export type DataRule = {
   market?: string;
   strategy?: string;
@@ -34,13 +88,36 @@ export type Entry = {
   id: string; action: Action; current?: boolean; mode: string; created_at: string; actor: string; inputs: string[];
   result: {
     status: string; gaps: Gap[]; items?: Evidence[]; coverage?: Ratio; key_verification?: Ratio;
-    data_rule?: { fields: string[]; months: number; end_month: string }; fields?: { field: string; expected: number; available: number; missing: number }[];
-    target_market?: string; input_market?: string;
+    data_rule?: { fields: string[]; months: number; end_month: string };
+    fields?: {
+      field: string; expected: number; available: number; missing: number;
+      available_frequencies?: string[]; missing_reasons?: Record<string, number>; points?: CoveragePointInfo[];
+    }[];
+    start_month?: string; end_month?: string; as_of?: string;
+    source_market?: string; target_market?: string | null; input_market?: string; sample_market_proxy?: boolean;
+    parameters?: Record<string, unknown>; tolerance?: { absolute?: number; relative?: number };
+    run_ids?: string[]; first_difference?: string | Record<string, unknown> | null; reason?: string;
+    parameter_differences?: { run_id: string; changes: Record<string, [unknown, unknown]> }[];
+    impact?: { period: string; run_id: string; fields: string[]; values: Record<string, [unknown, unknown]>; action_changed?: boolean }[];
+    versions?: {
+      variant: string; input_market?: string; sample_market_proxy?: boolean; sample_use?: string;
+      parameters?: Record<string, unknown>; tolerance?: { absolute?: number; relative?: number }; coverage_id?: string;
+    }[];
+    effectiveness?: string; decision?: string; activated?: boolean; requires_revalidation?: boolean;
     start_id?: string; pending?: string[]; reconciled?: boolean; expires_at?: string; invalidated?: boolean;
     started_at?: string; duration?: number; missing_periods?: string[]; missing_days?: number;
     signal?: { id: string; observation_month?: string; period: string; target: number; used: boolean };
-    variant?: string; sample_use?: string; periods?: { period: string }[]; account?: { id: string } | string;
-    version?: string; run_id?: string; vehicle?: { symbol: string }; state?: string;
+    variant?: string; sample_use?: string;
+    periods?: {
+      period: string; window_start?: string; cutoff?: string; version?: string;
+      pb?: number | null; rank?: number | null; percentile?: number | null; triggered?: boolean; target?: number | null; effective?: string;
+    }[];
+    account?: { id: string; cash?: number | null; nav?: number | null } | string | null;
+    version?: string; run_id?: string;
+    vehicle?: { symbol: string; kind?: string; listed_at?: string; lot?: number; currency?: string; name?: string; nav?: number | null } | null;
+    theory?: Record<string, unknown> | null; ledger?: Record<string, unknown> | null;
+    differences?: Record<string, unknown> | null; entries?: Record<string, unknown>[]; curve?: Record<string, unknown>[];
+    state?: string;
   };
 };
 export type Snapshot = { superseded?: string[]; isolated_count?: number; mode: string; controls?: Pause; revision: number; draft_id: string; records: Entry[]; allowed_actions: Action[]; gaps: Gap[]; run_ids?: string[] };
