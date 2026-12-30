@@ -29,6 +29,7 @@ from app.research_web.research_rsi import (
     ledger,
     reproduction,
     review,
+    simulation,
     sources,
     strategy_templates,
 )
@@ -1212,6 +1213,97 @@ def test_ingest_workdisk_gf_full_end_to_end_5dim_replay_audit_and_backtest(tmp_p
     )
     assert plan["preview"]["account"]["nav"] > 0
     assert len(plan["preview"]["curve"]) >= 7
+
+    # M6 simulation signal event works on non-PB gf_five_dim_dividend runs (percentile=None).
+    bt_rec = {
+        "id": "bt_5dim",
+        "action": "backtest",
+        "mode": "real",
+        "actor": "alice",
+        "created_at": "2025-01-01T08:00:00+00:00",
+        "result": {
+            "status": "complete",
+            "version": "run_5dim",
+            "vehicle": plan["vehicle"],
+            "account": plan["account"],
+        },
+    }
+    sim_records = [*audit_ctx["records"], bt_rec]
+    sim_ctx = {
+        **audit_ctx,
+        "records": sim_records,
+        "now": "2025-01-02T08:00:00+00:00",
+        "replay_window": cov,
+    }
+    frz = simulation.apply(
+        "freeze",
+        {
+            "backtest_id": "bt_5dim",
+            "account": "acct-5dim",
+            "version": "run_5dim",
+            "duration": 30,
+            "required_events": ["signal", "order", "fill", "settle"],
+            "limits": {"max_order_value": 100000},
+        },
+        sim_ctx,
+    )
+    sim_records.append(
+        {
+            "id": "frz_5dim",
+            "action": "freeze",
+            "mode": "real",
+            "actor": "alice",
+            "created_at": "2025-01-02T08:00:00+00:00",
+            "result": frz,
+        }
+    )
+    sim_ctx["now"] = "2025-01-03T08:00:00+00:00"
+    app = simulation.apply(
+        "approve",
+        {
+            "freeze_id": "frz_5dim",
+            "decision": "approve",
+            "expires_at": "2025-12-31T00:00:00+00:00",
+        },
+        sim_ctx,
+    )
+    sim_records.append(
+        {
+            "id": "app_5dim",
+            "action": "approve",
+            "mode": "real",
+            "actor": "alice",
+            "created_at": "2025-01-03T08:00:00+00:00",
+            "result": app,
+        }
+    )
+    sim_ctx["now"] = "2025-01-04T08:00:00+00:00"
+    started = simulation.apply("start", {"approval_id": "app_5dim"}, sim_ctx)
+    assert started["first_period"] == "2024-12"
+    sim_records.append(
+        {
+            "id": "start_5dim",
+            "action": "start",
+            "mode": "real",
+            "actor": "alice",
+            "created_at": "2025-01-04T08:00:00+00:00",
+            "result": started,
+        }
+    )
+    sim_ctx["now"] = "2025-01-05T08:00:00+00:00"
+    sig = simulation.apply(
+        "event",
+        {
+            "start_id": "start_5dim",
+            "event_id": "sig-2024-12",
+            "event": {"kind": "signal", "symbol": "515080.SH"},
+        },
+        sim_ctx,
+    )
+    assert sig["status"] == "complete"
+    assert sig["signal"]["period"] == "2024-12"
+    assert sig["signal"]["target"] == run["periods"][-1]["target"]
+    assert sig["signal"]["percentile"] is None
 
 
 def test_ingest_workdisk_gf_full_uuid_guard_lookahead_and_optional_fund_history(tmp_path):

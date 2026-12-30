@@ -194,7 +194,7 @@ def _decision(result, context, now, window):
         "period": period,
         "observation_month": now.date().isoformat()[:7],
         "target": decision["target"],
-        "percentile": decision["percentile"],
+        "percentile": decision.get("percentile"),
         "cutoff": decision["cutoff"],
         "data_version": decision["version"],
         "variant": run["variant"],
