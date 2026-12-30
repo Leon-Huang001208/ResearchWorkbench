@@ -403,6 +403,7 @@
     "tests/research_web/test_resident_volume_identity.py": 0.159,
     "tests/research_web/test_rsi_agy_harness_extract.py": 2.5,
     "tests/research_web/test_rsi_gf_five_dim.py": 2.5,
+    "tests/research_web/test_rsi_gf_full_5dim_ingest.py": 2.5,
     "tests/research_web/test_rsi_gf_pb_and_chunking.py": 2.5,
     "tests/research_web/test_rsi_local_catalog_and_etf_backtest.py": 2.5,
     "tests/research_web/test_rsi_phase2_multi_asset.py": 2.5,

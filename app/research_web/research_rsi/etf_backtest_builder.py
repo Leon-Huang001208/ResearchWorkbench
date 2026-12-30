@@ -103,6 +103,21 @@ def _round8(value: Decimal) -> float:
     return float(round(value, 8))
 
 
+def _quantize_signal_target(value: Any) -> Any:
+    """Defensive 6-decimal quantization for valid [0, 1] signal weights before ledger posting.
+
+    Leaves out-of-range or non-finite values untouched so `ledger.amount()` still fails closed.
+    """
+    if (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and 0.0 <= float(value) <= 1.0
+    ):
+        return round(float(value), 6)
+    return value
+
+
 # ----------------------------------------------------------------------
 # Vehicle discovery (GET /{draft_id}/rsi/backtest/vehicles)
 # ----------------------------------------------------------------------
@@ -800,7 +815,7 @@ def build_etf_backtest_plan(
 
     for idx, row in enumerate(eligible_periods):
         period = row["period"]
-        target_dec = ledger.amount(row["target"])
+        target_dec = ledger.amount(_quantize_signal_target(row["target"]))
         signal_dt = _month_end_date(period).isoformat()
 
         # Before emitting a new month's signal, mark the month that just finished (if after first signal).
@@ -1002,8 +1017,28 @@ def build_etf_backtest_plan(
         "account": account,
         "events": events,
     }
+    dry_records: list[dict[str, Any]] = []
+    for rec in review_ctx["records"]:
+        if (
+            rec.get("id") == version
+            and rec.get("action") == "reproduce"
+            and isinstance(rec.get("result"), dict)
+            and isinstance(rec["result"].get("periods"), list)
+        ):
+            q_periods = [
+                (
+                    {**p, "target": _quantize_signal_target(p.get("target"))}
+                    if isinstance(p, dict) and "target" in p
+                    else p
+                )
+                for p in rec["result"]["periods"]
+            ]
+            dry_records.append({**rec, "result": {**rec["result"], "periods": q_periods}})
+        else:
+            dry_records.append(rec)
     dry_ctx = {
         **review_ctx,
+        "records": dry_records,
         "verify_account": lambda _action, payload, _ctx: {
             **payload,
             "evidence_refs": deduped_refs or [f"pit-dryrun:{events_sha256[:16]}"],

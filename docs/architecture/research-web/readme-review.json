@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "DataHub 中心本地仓接口改接直读真实 WorkDisk Option-A 统一数据湖（data_catalog / sync_watermarks / sync_runs / sync_gaps / 磁盘占用）并防护误建旧 market-data 目录，同时彻底移除已废弃的 core/connectors/、services/market_data_scheduler.py 及 13 个旧连接器单测，将 layer-boundaries.json 遗留白名单由 6 收紧至 5。",
-  "reason": "复用既有 /api/research/data/local-store/* HTTP 路由与 DataHubCenterWorkspace 前端契约，移除无生产使用的第一代遗留连接器代码，未新增 HTTP 路由、端口、安装流程、核心依赖或部署拓扑。"
+  "summary": "合入 RSI Wave 7（Track A 策略模板 N 维仓位权重 6 位小数精确量化、全 5/5 维度广发 WorkDisk 9 字段只读入湖 CLI `ingest-workdisk-gf-full` 与 M6 非 PB 模板信号修复；Track B M6/M7 V3 极简视觉升级）及对应 CI 分片/文档同步，并合入最新主线 DataHub 统一湖状态接线、旧 `core/connectors/` 清理与阶段 A/B 数据层重构，不改变安装入口、端口、核心依赖、账本精度不变量或权限边界。",
+  "reason": "复用既有 RSI 策略模板、ETF 回测构建器、月度事实入湖脚本与前端壳层路由，并同步既有主线 DataHub 统一湖与数据层清理，未新增 HTTP 路由、端口、安装流程、第三方依赖或账本放松。"
 }

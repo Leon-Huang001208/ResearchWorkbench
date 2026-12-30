@@ -3,6 +3,7 @@ import { Badge, StateView, StatusBanner } from '../components';
 import { ShellIcon } from '../icons';
 import { usableEntries, type Entry, type Gap, type Snapshot } from '../rsi-model';
 import '../styles/rsi-workbench-m5m7.css';
+import '../styles/rsi-m6m7-editorial.css';
 
 export interface RsiImprovementCardProps {
   snapshot: Snapshot;
@@ -44,7 +45,10 @@ export interface ImprovementSummaryModel {
   pairedPeriods: number | null;
   totalFees: number | null;
   totalSlippage: number | null;
+  cumulativeCashDeviation: number | null;
+  causeCategories: string[];
   failureCount: number;
+  failures: string[];
   deviations: CostDeviationRow[];
   periodDiffs: PeriodTargetDiff[];
   gaps: Gap[];
@@ -174,6 +178,11 @@ function toneClass(value: number | null): string {
   return value > 0 ? 'rsi-num-pos' : 'rsi-num-neg';
 }
 
+function fmtShortStamp(iso: string): string {
+  if (!iso || iso === '--') return '--';
+  return iso.length >= 16 ? iso.slice(0, 16).replace('T', ' ') : iso;
+}
+
 export function buildImprovementSummary(record: Entry | undefined): ImprovementSummaryModel | null {
   if (!record || record.action !== 'improve') return null;
   const raw = record.result as unknown as RawImproveResult;
@@ -197,6 +206,21 @@ export function buildImprovementSummary(record: Entry | undefined): ImprovementS
     };
   });
 
+  const cashDiffValues = deviations
+    .map((row) => row.cashDifference)
+    .filter((v): v is number => v !== null && Number.isFinite(v));
+  const cumulativeCashDeviation =
+    cashDiffValues.length > 0 ? cashDiffValues.reduce((sum, v) => sum + v, 0) : null;
+
+  const causeSet = new Set<string>();
+  for (const row of deviations) {
+    if (!row.cause || row.cause === '--') continue;
+    for (const part of row.cause.split(/[、,，;；]/)) {
+      const cleaned = part.trim();
+      if (cleaned) causeSet.add(cleaned);
+    }
+  }
+
   const periodDiffs: PeriodTargetDiff[] = (control.differences ?? []).map((row) => {
     const before = toFinite(row.before);
     const after = toFinite(row.after);
@@ -207,6 +231,10 @@ export function buildImprovementSummary(record: Entry | undefined): ImprovementS
       delta: before !== null && after !== null ? after - before : null,
     };
   });
+
+  const failures = Array.isArray(raw.failures)
+    ? raw.failures.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    : [];
 
   return {
     recordId: record.id,
@@ -225,7 +253,10 @@ export function buildImprovementSummary(record: Entry | undefined): ImprovementS
     pairedPeriods: toFinite(control.paired),
     totalFees: toFinite(raw.cost?.fees),
     totalSlippage: toFinite(raw.cost?.slippage),
-    failureCount: Array.isArray(raw.failures) ? raw.failures.length : 0,
+    cumulativeCashDeviation,
+    causeCategories: Array.from(causeSet),
+    failureCount: failures.length,
+    failures,
     deviations,
     periodDiffs,
     gaps: Array.isArray(raw.gaps) ? raw.gaps : [],
@@ -265,11 +296,15 @@ export function extractCounterfactualImpact(record: Entry | undefined): Counterf
 }
 
 const FACTOR_LABELS: Record<string, string> = {
-  threshold: '策略触发阈值 (threshold)',
+  threshold: '策略触发阈值',
+  window: '滚动窗口期数',
+  reduction: '触发减仓幅度',
+  top_k: '轮动持仓数量',
+  pct_threshold: '分位触发阈值',
 };
 
 const DECISION_LABELS: Record<string, string> = {
-  adopt: '建议采用（须重验）',
+  adopt: '建议采用 · 须重验',
   reject: '拒绝候选',
 };
 
@@ -287,46 +322,67 @@ export function RsiImprovementCard({
 
   if (!improvement && !counterfactual) {
     return (
-      <section className="rsi-m5m7-section" aria-label="M7 偏差归因与反事实复盘" data-rsi-m7-card="">
-        <div className="rsi-m5m7-header">
-          <div className="rsi-m5m7-title-group">
+      <section
+        className="rsi-m5m7-section rsi-m7-editorial"
+        aria-label="M7 偏差归因与反事实复盘"
+        data-rsi-m7-card=""
+      >
+        <div className="rsi-editorial-head">
+          <div className="rsi-editorial-title-row">
             <ShellIcon name="sliders" className="ui-icon" />
-            <h2 className="rsi-m5m7-title">单因子改进审议与反事实更正视图</h2>
+            <h2 className="rsi-editorial-title">持续复盘与单因子改进</h2>
           </div>
         </div>
         <StateView variant="empty" title="暂无改进审议或反事实更正记录">
-          完成模拟偏差审议（improve）或历史快照隔离更正（correct）后，将在此展示单因子参数对照、成本滑点归因与下游失效范围。
+          完成模拟偏差审议或历史快照隔离更正后，将在此展示累计偏差归因、单因子版本对照与下游失效范围。
         </StateView>
       </section>
     );
   }
 
   return (
-    <section className="rsi-m5m7-section" aria-label="M7 偏差归因与反事实复盘" data-rsi-m7-card="">
+    <section
+      className="rsi-m5m7-section rsi-m7-editorial"
+      aria-label="M7 偏差归因与反事实复盘"
+      data-rsi-m7-card=""
+    >
       {improvement ? (
-        <div className="rsi-m5m7-subblock" data-rsi-m7-improvement="">
-          <div className="rsi-m5m7-header">
-            <div className="rsi-m5m7-title-group">
+        <div className="rsi-m7-block" data-rsi-m7-improvement="">
+          {/* Editorial Header */}
+          <div className="rsi-editorial-head">
+            <div className="rsi-editorial-title-row">
               <ShellIcon name="sliders" className="ui-icon" />
-              <h2 className="rsi-m5m7-title">单因子候选改进对照</h2>
+              <h2 className="rsi-editorial-title">单因子改进审议</h2>
               <Badge
-                tone={improvement.decision === 'adopt' ? 'info' : improvement.decision === 'reject' ? 'neutral' : 'warning'}
+                tone={
+                  improvement.decision === 'adopt'
+                    ? 'info'
+                    : improvement.decision === 'reject'
+                      ? 'neutral'
+                      : 'warning'
+                }
                 size="sm"
               >
-                {improvement.decision ? DECISION_LABELS[improvement.decision] || improvement.decision : '待补齐观察证据'}
+                {improvement.decision
+                  ? DECISION_LABELS[improvement.decision] || improvement.decision
+                  : '待补齐观察证据'}
               </Badge>
             </div>
-            <Badge tone="neutral" size="sm" data-rsi-m7-activated-badge="">
-              {improvement.activated ? 'activated: true' : 'activated: false · 未自动切换'}
+            <Badge
+              tone={improvement.activated ? 'danger' : 'neutral'}
+              size="sm"
+              data-rsi-m7-activated-badge=""
+            >
+              {improvement.activated ? '已激活 · activated: true' : '未自动切换 · activated: false'}
             </Badge>
           </div>
 
           <StatusBanner
             tone={improvement.activated ? 'danger' : 'info'}
-            title="安全护栏：未自动切换运行版本 (activated: false)"
+            title="安全护栏：未自动切换运行版本（activated: false）"
             data-rsi-m7-guardrail=""
           >
-            改进审议结论不会自动替换当前模拟或实盘版本；任何候选策略生效前均须完成独立复核、账户回测、重新冻结与模拟审批。
+            改进审议结论不会自动替换当前模拟或实盘版本；候选策略生效前须重新完成独立复核、账户回测、条件冻结与模拟审批。
             {improvement.reason ? ` 复盘说明：${improvement.reason}` : ''}
           </StatusBanner>
 
@@ -336,57 +392,154 @@ export function RsiImprovementCard({
             </StatusBanner>
           ) : null}
 
-          <div className="rsi-m7-diff-strip" data-rsi-m7-factor-diff="">
-            <div className="rsi-m7-diff-cell">
-              <span className="rsi-m7-diff-label">单一变动因子</span>
-              <div className="rsi-m7-diff-value">
-                <span>{FACTOR_LABELS[improvement.factor] || improvement.factor}</span>
+          {/* 4-Column Elevated Editorial KPI Strip (--text-3xl) */}
+          <div className="rsi-editorial-kpi-grid" data-rsi-m7-factor-diff="">
+            <div className="rsi-editorial-kpi">
+              <span className="rsi-editorial-kpi-label">累计偏差</span>
+              <div className="rsi-editorial-kpi-value" data-rsi-m7-cumulative-deviation="">
+                <span className={toneClass(improvement.cumulativeCashDeviation)}>
+                  {fmtSigned(improvement.cumulativeCashDeviation, 2)}
+                </span>
+              </div>
+              <span className="rsi-editorial-kpi-sub rsi-num-inline">
+                费用 {fmtNum(improvement.totalFees, 2)} · 滑点 {fmtNum(improvement.totalSlippage, 2)}
+              </span>
+            </div>
+
+            <div className="rsi-editorial-kpi">
+              <span className="rsi-editorial-kpi-label">根因分类</span>
+              <div className="rsi-editorial-kpi-value" data-rsi-m7-cause-count="">
+                <span>{improvement.causeCategories.length > 0 ? fmtNum(improvement.causeCategories.length, 0) : '--'}</span>
+                {improvement.causeCategories.length > 0 ? (
+                  <span className="rsi-editorial-kpi-unit">类</span>
+                ) : null}
               </div>
               <span
-                className="rsi-m5m7-subtitle rsi-ellipsis"
+                className="rsi-editorial-kpi-sub rsi-ellipsis"
+                data-tooltip={
+                  improvement.causeCategories.length > 0
+                    ? improvement.causeCategories.join('、')
+                    : '暂无偏差归因记录'
+                }
+              >
+                {improvement.causeCategories.length > 0
+                  ? improvement.causeCategories.join('、')
+                  : '--'}
+              </span>
+            </div>
+
+            <div className="rsi-editorial-kpi">
+              <span className="rsi-editorial-kpi-label">受影响记录</span>
+              <div className="rsi-editorial-kpi-value" data-rsi-m7-affected-count="">
+                <span>
+                  {improvement.pairedPeriods !== null || improvement.periodDiffs.length > 0
+                    ? fmtNum(improvement.periodDiffs.length, 0)
+                    : '--'}
+                </span>
+                {improvement.pairedPeriods !== null ? (
+                  <span className="rsi-editorial-kpi-unit">/ {fmtNum(improvement.pairedPeriods, 0)} 期</span>
+                ) : null}
+              </div>
+              <span className="rsi-editorial-kpi-sub rsi-num-inline">
+                偏差明细 {fmtNum(improvement.deviations.length, 0)} 条 · 失败 {fmtNum(improvement.failureCount, 0)} 条
+              </span>
+            </div>
+
+            <div className="rsi-editorial-kpi">
+              <span className="rsi-editorial-kpi-label">改进版本对照</span>
+              <div className="rsi-editorial-kpi-value">
+                <span>{fmtNum(improvement.beforeValue, 4)}</span>
+                <ShellIcon name="arrowRight" className="ui-icon" />
+                <span>{fmtNum(improvement.afterValue, 4)}</span>
+              </div>
+              <span
+                className="rsi-editorial-kpi-sub rsi-num-inline rsi-ellipsis"
+                data-tooltip={`${FACTOR_LABELS[improvement.factor] || improvement.factor} · ${improvement.baselineId} → ${improvement.candidateId}`}
+              >
+                <span className={toneClass(improvement.factorDelta)}>
+                  {fmtSigned(improvement.factorDelta, 4)}
+                </span>{' '}
+                · {FACTOR_LABELS[improvement.factor] || improvement.factor}
+              </span>
+            </div>
+          </div>
+
+          {/* Structured 2-Column Hairline Attribution Overview */}
+          <div className="rsi-m7-attr-grid" data-rsi-m7-attribution-summary="">
+            <div className="rsi-m7-attr-row">
+              <span className="rsi-m7-attr-key">偏差幅度</span>
+              <span
+                className={`rsi-m7-attr-val rsi-num-inline ${toneClass(improvement.cumulativeCashDeviation)}`}
+              >
+                {fmtSigned(improvement.cumulativeCashDeviation, 2)}
+              </span>
+            </div>
+
+            <div className="rsi-m7-attr-row">
+              <span className="rsi-m7-attr-key">归因原因</span>
+              <span
+                className="rsi-m7-attr-val rsi-ellipsis"
+                data-tooltip={
+                  improvement.causeCategories.length > 0
+                    ? improvement.causeCategories.join('、')
+                    : '--'
+                }
+              >
+                {improvement.causeCategories.length > 0
+                  ? improvement.causeCategories.join('、')
+                  : '--'}
+              </span>
+            </div>
+
+            <div className="rsi-m7-attr-row">
+              <span className="rsi-m7-attr-key">对照基线</span>
+              <span
+                className="rsi-m7-attr-val rsi-num-inline rsi-ellipsis"
                 data-tooltip={`基准 ${improvement.baselineId} → 候选 ${improvement.candidateId}`}
               >
                 {improvement.baselineId} → {improvement.candidateId}
               </span>
             </div>
 
-            <div className="rsi-m7-diff-cell">
-              <span className="rsi-m7-diff-label">参数变化 (before → after)</span>
-              <div className="rsi-m7-diff-value">
-                <span>{fmtNum(improvement.beforeValue, 4)}</span>
-                <ShellIcon name="arrowRight" className="ui-icon" />
-                <span>{fmtNum(improvement.afterValue, 4)}</span>
-              </div>
-              <span className={`rsi-num-inline ${toneClass(improvement.factorDelta)}`}>
-                变动 {fmtSigned(improvement.factorDelta, 4)}
+            <div className="rsi-m7-attr-row">
+              <span className="rsi-m7-attr-key">受影响历史记录</span>
+              <span className="rsi-m7-attr-val rsi-num-inline">
+                {improvement.deviations.length > 0 || improvement.periodDiffs.length > 0
+                  ? `偏差 ${fmtNum(improvement.deviations.length, 0)} 条 · 仓位分歧 ${fmtNum(improvement.periodDiffs.length, 0)} 期`
+                  : '--'}
               </span>
             </div>
 
-            <div className="rsi-m7-diff-cell">
-              <span className="rsi-m7-diff-label">累计成本与滑点</span>
-              <div className="rsi-m7-diff-value">
-                <span>费用 {fmtNum(improvement.totalFees, 2)}</span>
-              </div>
-              <span className="rsi-m5m7-subtitle rsi-num-inline">
-                滑点 {fmtNum(improvement.totalSlippage, 2)} · 失败记录 {fmtNum(improvement.failureCount, 0)}
+            <div className="rsi-m7-attr-row">
+              <span className="rsi-m7-attr-key">改进成本与失败记录</span>
+              <span
+                className="rsi-m7-attr-val rsi-num-inline rsi-ellipsis"
+                data-tooltip={
+                  improvement.failures.length > 0
+                    ? `失败明细：${improvement.failures.join('；')}`
+                    : `费用 ${fmtNum(improvement.totalFees, 2)} · 滑点 ${fmtNum(improvement.totalSlippage, 2)} · 失败 ${fmtNum(improvement.failureCount, 0)} 条`
+                }
+              >
+                费用 {fmtNum(improvement.totalFees, 2)} · 滑点 {fmtNum(improvement.totalSlippage, 2)} · 失败{' '}
+                {fmtNum(improvement.failureCount, 0)}
               </span>
             </div>
 
-            <div className="rsi-m7-diff-cell">
-              <span className="rsi-m7-diff-label">配对期数 / 仓位分歧</span>
-              <div className="rsi-m7-diff-value">
-                <span>
-                  {fmtNum(improvement.periodDiffs.length, 0)} / {fmtNum(improvement.pairedPeriods, 0)}
-                </span>
-              </div>
-              <span className="rsi-m5m7-subtitle">相同输入快照严格配对</span>
+            <div className="rsi-m7-attr-row">
+              <span className="rsi-m7-attr-key">单一变动因子</span>
+              <span className="rsi-m7-attr-val rsi-ellipsis" data-tooltip={improvement.factor}>
+                {FACTOR_LABELS[improvement.factor] || improvement.factor}
+              </span>
             </div>
           </div>
 
           {improvement.deviations.length > 0 ? (
-            <div className="rsi-m5m7-subblock">
-              <div className="rsi-m5m7-subhead">
-                <h3>成本与滑点偏差归因 ({improvement.deviations.length})</h3>
+            <div className="rsi-m7-table-block">
+              <div className="rsi-editorial-subhead">
+                <h3>成本与滑点偏差明细</h3>
+                <span className="rsi-editorial-meta rsi-num-inline">
+                  {improvement.deviations.length} 条记录
+                </span>
               </div>
               <div className="rsi-m5m7-table-scroll">
                 <table className="rsi-m5m7-table" data-rsi-m7-cost-table="">
@@ -417,8 +570,12 @@ export function RsiImprovementCard({
                           </span>
                         </td>
                         <td className="rsi-num">{fmtNum(row.taxAndFees, 2)}</td>
-                        <td className={`rsi-num ${toneClass(row.priceDiff)}`}>{fmtSigned(row.priceDiff, 2)}</td>
-                        <td className={`rsi-num ${toneClass(row.fxChange)}`}>{fmtSigned(row.fxChange, 2)}</td>
+                        <td className={`rsi-num ${toneClass(row.priceDiff)}`}>
+                          {fmtSigned(row.priceDiff, 2)}
+                        </td>
+                        <td className={`rsi-num ${toneClass(row.fxChange)}`}>
+                          {fmtSigned(row.fxChange, 2)}
+                        </td>
                         <td className="rsi-num">{fmtNum(row.slippage, 2)}</td>
                         <td className={`rsi-num ${toneClass(row.cashDifference)}`}>
                           {fmtSigned(row.cashDifference, 2)}
@@ -432,9 +589,12 @@ export function RsiImprovementCard({
           ) : null}
 
           {improvement.periodDiffs.length > 0 ? (
-            <div className="rsi-m5m7-subblock">
-              <div className="rsi-m5m7-subhead">
-                <h3>逐期目标仓位变动 ({improvement.periodDiffs.length})</h3>
+            <div className="rsi-m7-table-block">
+              <div className="rsi-editorial-subhead">
+                <h3>逐期目标仓位对照</h3>
+                <span className="rsi-editorial-meta rsi-num-inline">
+                  {improvement.periodDiffs.length} 个策略月
+                </span>
               </div>
               <div className="rsi-m5m7-table-scroll">
                 <table className="rsi-m5m7-table" data-rsi-m7-period-table="">
@@ -452,7 +612,9 @@ export function RsiImprovementCard({
                         <td className="rsi-num-inline">{row.period}</td>
                         <td className="rsi-num">{fmtPct(row.before)}</td>
                         <td className="rsi-num">{fmtPct(row.after)}</td>
-                        <td className={`rsi-num ${toneClass(row.delta)}`}>{fmtPct(row.delta, true)}</td>
+                        <td className={`rsi-num ${toneClass(row.delta)}`}>
+                          {fmtPct(row.delta, true)}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -464,13 +626,16 @@ export function RsiImprovementCard({
       ) : null}
 
       {counterfactual ? (
-        <div className="rsi-m5m7-subblock" data-rsi-m7-counterfactual="">
-          <div className="rsi-m5m7-header">
-            <div className="rsi-m5m7-title-group">
+        <div
+          className={`rsi-m7-block ${improvement ? 'rsi-m7-block-separated' : ''}`}
+          data-rsi-m7-counterfactual=""
+        >
+          <div className="rsi-editorial-head">
+            <div className="rsi-editorial-title-row">
               <ShellIcon name="history" className="ui-icon" />
-              <h2 className="rsi-m5m7-title">反事实历史更正影响 (correct)</h2>
+              <h2 className="rsi-editorial-title">反事实历史更正影响</h2>
               <Badge tone="warning" size="sm">
-                {counterfactual.isolated ? '隔离快照 · 原 as_of 完好保留' : '快照状态待核'}
+                {counterfactual.isolated ? '隔离快照 · 原时点完好保留' : '快照状态待核'}
               </Badge>
             </div>
             <Badge tone="neutral" size="sm">
@@ -478,42 +643,47 @@ export function RsiImprovementCard({
             </Badge>
           </div>
 
-          <div className="rsi-m7-cf-grid">
-            <div className="rsi-m7-cf-col">
-              <span className="rsi-m7-diff-label">原 as_of 快照（完整保留，不可覆写）</span>
-              <strong className="rsi-ellipsis" data-tooltip={counterfactual.sourceRecordId}>
-                快照 {counterfactual.sourceRecordId}
-              </strong>
-              <span className="rsi-m5m7-subtitle rsi-num-inline">
-                原始记录时间：{counterfactual.originalAt}
+          {counterfactual.reason ? (
+            <p className="rsi-editorial-meta">更正原因：{counterfactual.reason}</p>
+          ) : null}
+
+          {/* Borderless 2-Column Counterfactual Comparison */}
+          <div className="rsi-m7-cf-compare">
+            <div className="rsi-m7-cf-side">
+              <span className="rsi-editorial-kpi-label">原时点快照（完整保留，不可覆写）</span>
+              <span className="rsi-m7-cf-num">{fmtNum(counterfactual.beforeValue, 4)}</span>
+              <span className="rsi-editorial-meta rsi-ellipsis" data-tooltip={counterfactual.sourceRecordId}>
+                快照 {counterfactual.sourceRecordId} · 字段 {counterfactual.field} · 期间 {counterfactual.period}
               </span>
-              <span className="rsi-m5m7-subtitle">
-                字段 {counterfactual.field} · 期间 {counterfactual.period} · 原值{' '}
-                <strong className="rsi-num-inline">{fmtNum(counterfactual.beforeValue, 4)}</strong>
+              <span className="rsi-editorial-meta rsi-num-inline">
+                原始记录时间 {fmtShortStamp(counterfactual.originalAt)}
               </span>
             </div>
 
-            <div className="rsi-m7-cf-col">
-              <span className="rsi-m7-diff-label">修订后反事实快照（隔离保存）</span>
-              <strong className="rsi-ellipsis" data-tooltip={counterfactual.recordId}>
+            <div className="rsi-m7-cf-side">
+              <span className="rsi-editorial-kpi-label">修订后反事实快照（隔离保存）</span>
+              <div className="rsi-editorial-kpi-value">
+                <span className="rsi-m7-cf-num">{fmtNum(counterfactual.afterValue, 4)}</span>
+                <span className={`rsi-editorial-kpi-unit ${toneClass(counterfactual.valueDelta)}`}>
+                  差额 {fmtSigned(counterfactual.valueDelta, 4)}
+                </span>
+              </div>
+              <span className="rsi-editorial-meta rsi-ellipsis" data-tooltip={counterfactual.recordId}>
                 更正记录 {counterfactual.recordId}
-              </strong>
-              <span className="rsi-m5m7-subtitle rsi-num-inline">
-                修订时间：{counterfactual.correctedAt}
               </span>
-              <span className="rsi-m5m7-subtitle">
-                更正值 <strong className="rsi-num-inline">{fmtNum(counterfactual.afterValue, 4)}</strong> · 差额{' '}
-                <strong className={`rsi-num-inline ${toneClass(counterfactual.valueDelta)}`}>
-                  {fmtSigned(counterfactual.valueDelta, 4)}
-                </strong>
+              <span className="rsi-editorial-meta rsi-num-inline">
+                修订时间 {fmtShortStamp(counterfactual.correctedAt)}
               </span>
             </div>
           </div>
 
           {counterfactual.replays.length > 0 ? (
-            <div className="rsi-m5m7-subblock">
-              <div className="rsi-m5m7-subhead">
-                <h3>首次分歧日期对照 ({counterfactual.replays.length})</h3>
+            <div className="rsi-m7-table-block">
+              <div className="rsi-editorial-subhead">
+                <h3>首次分歧期对照</h3>
+                <span className="rsi-editorial-meta rsi-num-inline">
+                  {counterfactual.replays.length} 个复现版本
+                </span>
               </div>
               <div className="rsi-m5m7-table-scroll">
                 <table className="rsi-m5m7-table" data-rsi-m7-cf-replays="">
@@ -546,22 +716,29 @@ export function RsiImprovementCard({
             </div>
           ) : null}
 
-          <div className="rsi-m5m7-subblock" data-rsi-m7-invalidated="">
-            <div className="rsi-m5m7-subhead">
-              <h3>失效下游记录与审批 ({counterfactual.affectedIds.length})</h3>
-              <span className="rsi-m5m7-subtitle">下游结论须基于新快照重验，不可直接沿用</span>
+          <div className="rsi-m7-table-block" data-rsi-m7-invalidated="">
+            <div className="rsi-editorial-subhead">
+              <h3>失效下游记录与审批</h3>
+              <span className="rsi-editorial-meta">
+                共 {counterfactual.affectedIds.length} 项 · 下游结论须基于新快照重验
+              </span>
             </div>
             {counterfactual.affectedIds.length > 0 ? (
-              <div className="rsi-m7-affected-list">
+              <div className="rsi-m7-affected-rows">
                 {counterfactual.affectedIds.map((id) => (
-                  <span key={id} className="rsi-m7-affected-chip rsi-ellipsis" data-tooltip={`下游已失效，需重验：${id}`}>
-                    <ShellIcon name="warning" className="ui-icon" />
-                    <span>{id}</span>
+                  <span
+                    key={id}
+                    className="rsi-m7-affected-entry"
+                    data-tooltip={`下游已失效，需重验：${id}`}
+                  >
+                    <ShellIcon name="warning" className="ui-icon rsi-m6-icon-warn" />
+                    <span className="rsi-m7-affected-id rsi-ellipsis">{id}</span>
+                    <span className="rsi-m7-affected-status">需重验</span>
                   </span>
                 ))}
               </div>
             ) : (
-              <span className="rsi-m5m7-subtitle">暂无下游依赖记录受本次更正影响。</span>
+              <span className="rsi-editorial-meta">暂无下游依赖记录受本次更正影响。</span>
             )}
           </div>
         </div>
