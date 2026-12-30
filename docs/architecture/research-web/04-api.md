@@ -127,6 +127,8 @@ sequenceDiagram
 
 > **2026-12-25 FinGPT V3-M4 专业电子表格预览与 `.chart.json` v2 多视图路由**：`fingpt_harness/routes.py` 扩展 `GET /api/research/fingpt-harness/sessions/{sid}/files/{rel_path:path}/preview`（新增 `max_cols` 查询参数并保留 V2 `kind="table"` 兼容）并新增无路径歧义别名 `GET /api/research/fingpt-harness/sessions/{sid}/file-preview`（`path`/`sheet`/`max_rows`/`max_cols` 全附 OpenAPI 说明，主管理员 `403` 与严格路径穿越/符号链接 `403` 守卫），经 `spreadsheet_preview.py` 输出 `.xlsx` 多工作表样式/合并单元格/列宽 `grid` 与 `.csv`/`.tsv` 有界 `raw_text`；`.chart.json` 升级 v2 多视图协议（`views[]`/`default_view`/`reference_lines[]`/`series[].badge`/`data_labels`/`footnote`、上限 2,500 点并同步 `Pillow` 导出）。
 
+> **2026-12-30 FinGPT `/compare` Studio 零 LLM 窗口重算路由**：`fingpt_harness/routes.py` 新增 `POST /api/research/fingpt-harness/sessions/{sid}/compare-preview`（主管理员/单用户 `403 external_harness_forbidden`、`ComparePreviewRequest` `extra="forbid"`，接收 2–6 个标的与 `window`/`dimensions`），不触发 LLM 也不落盘写工作区，直接经 `compare_prefetch.prefetch_compare_bundle()` 实时重算多标的对比矩阵（含 `baostock` 盈利能力补全毛利率/PE TTM/市值与日收益 Pearson 相关系数）及三视图 `.chart.json`（归一化走势 / 收益与回撤 / 相对强弱）。
+
 > **2026-12-14 V3 Wave 2 · Track V3-B 接口不变说明**：仅在 `app/research_web/pit_cockpit_routes.py` 同步 V3 分类衰减阈值（`defensive_shield` vs `equity_offensive`）与双档 Meta-Regime（`right_side_high_beta`/`aggressive` vs `steady_balanced`/`balanced`）只读投影兼容，保持纯标准库 `mode=ro`、零 `research_engine` 导入及既有 `/api/research/pit-cockpit/*` 7 条端点与 OpenAPI 契约完全不变。
 
 > **2026-12-13 Track C Phase C2 接口不变说明**：本轮仅在 `FrameworkService` 增加内部领域方法 `live_charts()` / `refresh_live_charts()`，并在独立子模块扩展 Python API（统一仓适配、四大报告引擎、热文件夹/Bot 摄入、活图表与底稿模板闭环），未新增或修改任何公开 HTTP 路由或 OpenAPI 契约。

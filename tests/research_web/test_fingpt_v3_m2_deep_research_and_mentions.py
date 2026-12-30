@@ -2200,3 +2200,332 @@ async def test_compare_mode_first_class_and_confirmed_outline_two_level_subtasks
         await _wait_for_idle(orch, sid)
         assert "1.1 TAM 测算" in captured_ctxs[-1].prompt
         assert "1.2 渗透率拐点" in captured_ctxs[-1].prompt
+
+
+@pytest.mark.asyncio
+async def test_compare_studio_deterministic_prefetch_and_turn_wiring(
+    tmp_path: Path,
+) -> None:
+    """Verify Route A `/compare` Studio: pure quantitative analytics, PIT cutoff, fail-safe gaps, artifacts, and turn_meta persistence."""
+    from app.research_web.fingpt_harness.compare_prefetch import (
+        _align_price_maps,
+        _compute_series_analytics,
+        normalize_compare_options,
+        resolve_compare_targets,
+    )
+
+    # 1. Options normalization & target resolution (anchored + raw codes + Chinese names)
+    opts = normalize_compare_options({"window": "6m", "dimensions": ["performance", "risk", "bad"]})
+    assert opts["window"] == "6m"
+    assert opts["dimensions"] == ["performance", "risk"]
+
+    targets_from_names = resolve_compare_targets([], "深度对比中际旭创和新易盛的业绩与回撤")
+    assert [t["symbol"] for t in targets_from_names] == ["300308.SZ", "300502.SZ"]
+
+    # 2. Exact intersection vs cross-market forward-fill alignment & analytics math
+    dates_exact, aligned_exact, mode_exact = _align_price_maps(
+        {
+            "A.SH": {
+                "2026-01-02": 100.0,
+                "2026-01-03": 110.0,
+                "2026-01-04": 99.0,
+                "2026-01-05": 120.0,
+                "2026-01-06": 125.0,
+            },
+            "B.SZ": {
+                "2026-01-02": 50.0,
+                "2026-01-03": 52.0,
+                "2026-01-04": 48.0,
+                "2026-01-05": 55.0,
+                "2026-01-06": 60.0,
+            },
+        }
+    )
+    assert mode_exact == "exact_intersection"
+    assert len(dates_exact) == 5
+    stats_a = _compute_series_analytics(dates_exact, aligned_exact["A.SH"])
+    assert stats_a["nav_series"] == [100.0, 110.0, 99.0, 120.0, 125.0]
+    assert stats_a["period_return_pct"] == 25.0
+    assert stats_a["max_drawdown_pct"] == -10.0
+    assert stats_a["return_drawdown_ratio"] == 2.5
+
+    # Cross-market sparse overlap uses forward-fill union without lookahead
+    dates_ff, aligned_ff, mode_ff = _align_price_maps(
+        {
+            "300308.SZ": {"2026-01-02": 100.0, "2026-01-05": 110.0},
+            "NVDA.US": {"2026-01-02": 200.0, "2026-01-03": 210.0, "2026-01-05": 220.0},
+        }
+    )
+    assert mode_ff == "ffill_union"
+    assert dates_ff == ["2026-01-02", "2026-01-03", "2026-01-05"]
+    assert aligned_ff["300308.SZ"] == [100.0, 100.0, 110.0]
+
+    # 3. End-to-end turn with deterministic mock DataHub (including PIT filter + partial financial failure)
+    class _FakeCompareDataHub:
+        def __init__(self) -> None:
+            self._datasets: dict[str, list[dict[str, Any]]] = {}
+
+        async def execute_tool(
+            self, session_id: str, call_id: str, tool_name: str, args: dict[str, Any]
+        ) -> dict[str, Any]:
+            ds_id = f"ds-{call_id}"
+            if tool_name == "get_stock_kline":
+                sym = str(args.get("asset") or "")
+                base_prices = (
+                    [100.0, 105.0, 102.0, 115.0, 120.0, 130.0]
+                    if sym == "300308.SZ"
+                    else [50.0, 48.0, 45.0, 47.0, 52.0, 55.0]
+                )
+                dates = [
+                    "2026-06-01",
+                    "2026-06-02",
+                    "2026-06-03",
+                    "2026-06-04",
+                    "2026-06-05",
+                    "2026-07-10",  # strictly after as_of=2026-06-30 -> must be filtered out
+                ]
+                rows = [{"asset": sym, "date": d, "close": p} for d, p in zip(dates, base_prices)]
+                self._datasets[ds_id] = rows
+                return {
+                    "status": "complete",
+                    "provider": "akshare",
+                    "dataset_id": ds_id,
+                    "row_count": len(rows),
+                }
+            if tool_name == "get_stock_financials":
+                sym = str(args.get("asset") or "")
+                dataset = str(args.get("dataset") or "")
+                if sym == "300502.SZ":
+                    return {
+                        "status": "failed",
+                        "error": "上游接口超时",
+                        "provider": "ext_eastmoney",
+                    }
+                if dataset == "profitability":
+                    rows = [
+                        {
+                            "asset": sym,
+                            "statDate": "2026-03-31",
+                            "gpMargin": 0.463947,
+                            "npMargin": 0.30,
+                            "roeAvg": 0.185,
+                            "epsTTM": 20.0,
+                            "totalShare": 1_000_000_000.0,
+                        }
+                    ]
+                    self._datasets[ds_id] = rows
+                    return {
+                        "status": "complete",
+                        "provider": "baostock",
+                        "dataset_id": ds_id,
+                        "row_count": 1,
+                    }
+                rows = [
+                    {
+                        "SECURITY_CODE": "300308",
+                        "REPORTDATE": "2026-09-30 00:00:00",  # future vs as_of=2026-06-30 -> ignored
+                        "TOTAL_OPERATE_INCOME": 999e8,
+                        "PARENT_NETPROFIT": 333e8,
+                        "WEIGHTAVG_ROE": 99.0,
+                    },
+                    {
+                        "SECURITY_CODE": "300308",
+                        "REPORTDATE": "2026-03-31 00:00:00",
+                        "TOTAL_OPERATE_INCOME": 200e8,
+                        "PARENT_NETPROFIT": 60e8,
+                        "WEIGHTAVG_ROE": 18.5,
+                    },
+                    {
+                        "SECURITY_CODE": "300308",
+                        "REPORTDATE": "2025-03-31 00:00:00",
+                        "TOTAL_OPERATE_INCOME": 100e8,
+                        "PARENT_NETPROFIT": 25e8,
+                        "WEIGHTAVG_ROE": 12.0,
+                    },
+                ]
+                self._datasets[ds_id] = rows
+                return {
+                    "status": "snapshot",
+                    "provider": "ext_eastmoney",
+                    "dataset_id": ds_id,
+                    "row_count": len(rows),
+                }
+            return {"status": "failed", "error": "unsupported"}
+
+        def rows(self, session_id: str, dataset_id: str, offset: int, limit: int) -> dict[str, Any]:
+            all_rows = self._datasets.get(dataset_id, [])
+            return {"items": all_rows[offset : offset + limit], "total": len(all_rows)}
+
+    store = Store(tmp_path / "sessions_compare_studio")
+    captured_ctxs: list[AdapterContext] = []
+
+    async def _handler(ctx: AdapterContext) -> AsyncIterator[AdapterEvent]:
+        captured_ctxs.append(ctx)
+        yield AdapterEvent("answer_final", {"text": "基于同口径实证数据包完成分歧归因与风险排序。"})
+
+    fake_research = SimpleNamespace(datahub=_FakeCompareDataHub())
+    orch = FinGPTHarnessOrchestrator(
+        store,
+        harness_registry=_FakeRegistry(),
+        adapter_factory=lambda _spec: _RecordingAdapter(_handler),
+        research_service=fake_research,
+    )
+    app = FastAPI()
+    app.include_router(create_router(orchestrator_resolver=lambda _req: orch))
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        r_sess = await client.post(
+            "/api/research/fingpt-harness/sessions",
+            json={"harness_id": "builtin-codex", "mode": "quick"},
+        )
+        assert r_sess.status_code == 201
+        sid = r_sess.json()["id"]
+
+        r_turn = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/turns",
+            json={
+                "prompt": "对比中际旭创与新易盛",
+                "compare_mode": True,
+                "compare_options": {
+                    "window": "6m",
+                    "dimensions": ["performance", "profitability", "risk"],
+                },
+                "as_of": "2026-06-30",
+                "referenced_tickers": [
+                    {
+                        "symbol": "300308.SZ",
+                        "name": "中际旭创",
+                        "market": "CN",
+                        "asset_type": "stock",
+                    },
+                    {
+                        "symbol": "300502.SZ",
+                        "name": "新易盛",
+                        "market": "CN",
+                        "asset_type": "stock",
+                    },
+                ],
+            },
+        )
+        assert r_turn.status_code == 202, r_turn.text
+        await _wait_for_idle(orch, sid)
+
+        # Reload straight from disk to verify compare_bundle & compare_options persistence
+        orch.ledgers.invalidate(sid)
+        reloaded = (await client.get(f"/api/research/fingpt-harness/sessions/{sid}")).json()
+        turn_rec = reloaded["turns"][-1]
+        assert turn_rec["compare_mode"] is True
+        assert turn_rec["compare_options"]["window"] == "6m"
+        bundle = turn_rec["compare_bundle"]
+        assert bundle["date_range"]["end"] == "2026-06-05"  # 2026-07-10 excluded by PIT as_of!
+        assert bundle["date_range"]["trading_days"] == 5
+        a0 = next(a for a in bundle["assets"] if a["symbol"] == "300308.SZ")
+        a1 = next(a for a in bundle["assets"] if a["symbol"] == "300502.SZ")
+        assert a0["period_return_pct"] == 20.0
+        assert a0["report_date"] == "2026-03-31"  # 2026-09-30 excluded by PIT as_of!
+        assert a0["revenue_yoy_pct"] == 100.0
+        assert a0["net_profit_yoy_pct"] == 140.0
+        assert a0["gross_margin_pct"] == 46.39
+        assert a0["pe_ttm"] == 6.0  # 120.0 / 20.0 derived from epsTTM
+        assert a0["market_cap_yi"] == 1200.0  # 120.0 * 1e9 / 1e8 derived from totalShare
+        assert a1["period_return_pct"] == 4.0
+        assert a1["revenue_yi"] is None  # graceful missing value, never fabricated
+        assert any("新易盛" in g for g in bundle["gaps"])
+        assert bundle["chart_spec"]["version"] == 2
+        assert [v["id"] for v in bundle["chart_spec"]["views"]] == [
+            "nav",
+            "return_drawdown",
+            "relative_strength",
+        ]
+
+        # Zero-LLM live window switch endpoint (`POST /sessions/{sid}/compare-preview`)
+        turns_before = len(reloaded["turns"])
+        r_prev = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/compare-preview",
+            json={
+                "tickers": [
+                    {
+                        "symbol": "300308.SZ",
+                        "name": "中际旭创",
+                        "market": "CN",
+                        "asset_type": "stock",
+                    },
+                    {
+                        "symbol": "300502.SZ",
+                        "name": "新易盛",
+                        "market": "CN",
+                        "asset_type": "stock",
+                    },
+                ],
+                "window": "3m",
+                "dimensions": ["performance", "valuation", "risk"],
+                "as_of": "2026-06-30",
+            },
+        )
+        assert r_prev.status_code == 200, r_prev.text
+        prev_bundle = r_prev.json()["compare_bundle"]
+        assert prev_bundle["window"] == "3m"
+        assert prev_bundle["window_label"] == "近3月"
+        assert prev_bundle["bundle_path"] is None  # preview does not mutate workspace artifacts
+
+        # Custom exact date range (`start_date` ~ `end_date`) & YTD preset + 422 guard
+        r_custom = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/compare-preview",
+            json={
+                "tickers": [
+                    {
+                        "symbol": "300308.SZ",
+                        "name": "中际旭创",
+                        "market": "CN",
+                        "asset_type": "stock",
+                    },
+                    {
+                        "symbol": "300502.SZ",
+                        "name": "新易盛",
+                        "market": "CN",
+                        "asset_type": "stock",
+                    },
+                ],
+                "window": "custom",
+                "start_date": "2026-06-01",
+                "end_date": "2026-06-05",
+            },
+        )
+        assert r_custom.status_code == 200, r_custom.text
+        custom_bundle = r_custom.json()["compare_bundle"]
+        assert custom_bundle["window"] == "custom"
+        assert custom_bundle["start_date"] == "2026-06-01"
+        assert custom_bundle["end_date"] == "2026-06-05"
+        assert custom_bundle["window_label"] == "2026-06-01 ~ 06-05"
+
+        r_bad = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/compare-preview",
+            json={
+                "tickers": [
+                    {"symbol": "300308.SZ", "name": "中际旭创"},
+                    {"symbol": "300502.SZ", "name": "新易盛"},
+                ],
+                "window": "custom",
+                "start_date": "2026-06-10",
+                "end_date": "2026-06-01",
+            },
+        )
+        assert r_bad.status_code == 422
+        assert r_bad.json()["error"]["code"] == "invalid_compare_date_range"
+        assert (
+            len((await client.get(f"/api/research/fingpt-harness/sessions/{sid}")).json()["turns"])
+            == turns_before
+        )
+
+        # Workspace artifacts persisted
+        ws_root = orch._workspace(sid).root
+        assert (ws_root / "artifacts" / "compare_nav.chart.json").is_file()
+        assert (ws_root / "artifacts" / "compare_bundle.json").is_file()
+
+        # Timeline & prompt injection verified
+        assert any(
+            item.get("tool_name") == "compare_prefetch" for item in (reloaded.get("timeline") or [])
+        )
+        assert "同口径实证看板已就绪" in captured_ctxs[-1].system_instructions
+        assert "工作台已并行预取的同口径对比实证数据包" in captured_ctxs[-1].prompt
+        assert "+100.00%" in captured_ctxs[-1].prompt

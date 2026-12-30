@@ -386,6 +386,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     searchSessions: (opts) => m2Api.searchSessions(opts),
     listSkills: (q) => m2Api.listSkills(q),
     searchMentions: (q, opts = {}) => m2Api.searchMentions(q, { sessionId: sid || opts.sessionId, limit: opts.limit, signal: opts.signal }),
+    previewCompare: (payload, opts = {}) => m2Api.previewCompare(session(), payload, opts),
     updateContext: async (payload) => {
       const targetId = session();
       const updated = await m2Api.updateContext(targetId, payload);
@@ -570,6 +571,25 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
       const mode = deepResearch ? 'agent' : 'quick';
       const planFirst = Boolean(sendOpts?.planFirst);
       const compareMode = Boolean(sendOpts?.compareMode);
+      const compareOptions =
+        compareMode && sendOpts?.compareOptions && typeof sendOpts.compareOptions === 'object'
+          ? {
+              ...(sendOpts.compareOptions.window ? { window: String(sendOpts.compareOptions.window).trim() } : {}),
+              ...(Array.isArray(sendOpts.compareOptions.dimensions) && sendOpts.compareOptions.dimensions.length
+                ? { dimensions: sendOpts.compareOptions.dimensions.map((d) => String(d).trim()).filter(Boolean) }
+                : {}),
+              ...(sendOpts.compareOptions.start_date
+                ? { start_date: String(sendOpts.compareOptions.start_date).trim() }
+                : sendOpts.compareOptions.startDate
+                  ? { start_date: String(sendOpts.compareOptions.startDate).trim() }
+                  : {}),
+              ...(sendOpts.compareOptions.end_date
+                ? { end_date: String(sendOpts.compareOptions.end_date).trim() }
+                : sendOpts.compareOptions.endDate
+                  ? { end_date: String(sendOpts.compareOptions.endDate).trim() }
+                  : {}),
+            }
+          : undefined;
       const confirmedOutline = normalizeConfirmedOutlinePayload(sendOpts?.confirmedOutline);
       const asOf = (sendOpts?.asOf !== undefined ? sendOpts.asOf : s.researchAsOf) || undefined;
       const selectedSkills = Array.isArray(sendOpts?.selectedSkills) && sendOpts.selectedSkills.length
@@ -635,6 +655,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
         deep_research: deepResearch,
         ...(planFirst ? { plan_first: true } : {}),
         ...(compareMode ? { compare_mode: true } : {}),
+        ...(compareOptions ? { compare_options: compareOptions } : {}),
         ...(confirmedOutline ? { confirmed_outline: confirmedOutline } : {}),
         as_of: asOf,
         ...(selectedSkills ? { selected_skills: selectedSkills } : {}),

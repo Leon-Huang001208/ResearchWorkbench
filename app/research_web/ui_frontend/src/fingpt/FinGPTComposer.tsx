@@ -16,13 +16,16 @@ import { resolveFinGPTWorkspaceHref } from '../fingpt-ticker-links';
 import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from '../icons';
 import type {
   CollaborationWorkerSelection,
+  CompareWindowId,
   FinGPTSkillItem,
   InlineTokenPayload,
+  MentionTickerItem,
   ReferencedTickerPayload,
 } from '../fingpt-m2-types';
 import type { FinGPTWorkspaceProps } from '../workspace-types';
 import { FinGPTAutocompleteList } from './FinGPTAutocompleteList';
 import { FinGPTAsOfPopover, FinGPTCollabPopover } from './FinGPTCollabPopover';
+import { FinGPTCompareBar } from './FinGPTCompareBar';
 import { safeImagePreviewSrc } from './fingpt-helpers';
 import { FinGPTMemoryRecallBar } from './FinGPTMemoryRecallBar';
 import { FinGPTQuotePopover } from './FinGPTQuotePopover';
@@ -98,7 +101,15 @@ export function FinGPTComposer({
   deepResearch,
   planMode,
   compareMode,
+  compareWindow,
+  compareStartDate,
+  compareEndDate,
   referencedTickers,
+  onSelectCompareTimeframe,
+  onPickCompareTicker,
+  onRemoveCompareTicker,
+  onSearchCompareTickers,
+  onDoneCompareSearch,
   modelValue,
   modelGroups,
   canSteer,
@@ -208,7 +219,15 @@ export function FinGPTComposer({
   deepResearch: boolean;
   planMode: boolean;
   compareMode: boolean;
+  compareWindow: CompareWindowId;
+  compareStartDate?: string;
+  compareEndDate?: string;
   referencedTickers: ReferencedTickerPayload[];
+  onSelectCompareTimeframe: (next: { window: CompareWindowId; startDate?: string; endDate?: string }) => void;
+  onPickCompareTicker: (ticker: ReferencedTickerPayload) => void;
+  onRemoveCompareTicker: (symbol: string) => void;
+  onSearchCompareTickers: (query: string, signal?: AbortSignal) => Promise<MentionTickerItem[]>;
+  onDoneCompareSearch?: () => void;
   modelValue: string;
   modelGroups: Map<string, FinGPTWorkspaceProps['modelOptions']>;
   canSteer: boolean;
@@ -649,6 +668,19 @@ export function FinGPTComposer({
             )}
           </div>
         ) : null}
+        {compareMode && m2Enabled && !local && (
+          <FinGPTCompareBar
+            tickers={referencedTickers}
+            windowId={compareWindow}
+            startDate={compareStartDate}
+            endDate={compareEndDate}
+            onSelectTimeframe={onSelectCompareTimeframe}
+            onPickTicker={onPickCompareTicker}
+            onRemoveTicker={onRemoveCompareTicker}
+            onSearchTickers={onSearchCompareTickers}
+            onDoneSearch={onDoneCompareSearch}
+          />
+        )}
         <FinGPTRichComposer
           ref={composerRef}
           segments={composerSegments}
