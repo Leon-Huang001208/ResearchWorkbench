@@ -1773,14 +1773,8 @@
 .fg-plan-q-nav {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-1);
   margin-left: auto;
-}
-.fg-plan-q-progress {
-  font-size: var(--text-xs);
-  color: var(--muted);
-  opacity: 0.72;
-  margin-right: var(--space-1);
 }
 .fg-plan-q-nav-btn {
   display: inline-flex;

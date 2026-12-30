@@ -1105,7 +1105,7 @@ export function FinGPTPlanOutlineCard({
 
   const notePlaceholder =
     parsed.questions.length > 0 && answeredQuestionCount > 0
-      ? `已逐题补充 ${answeredQuestionCount}/${parsed.questions.length} 项；如需其他要求可在此补充（选填）…`
+      ? '其他补充要求（选填）…'
       : parsed.questions.length > 0
         ? `其他补充要求（选填，上方 ${parsed.questions.length} 项待确认问题可展开逐题回复）…`
         : '补充额外关注点、口径偏好或输出要求（选填）…';
@@ -1698,9 +1698,6 @@ export function FinGPTPlanOutlineCard({
                   })}
                 </div>
                 <div className="fg-plan-q-nav">
-                  <span className="fg-plan-q-progress is-num">
-                    {safeQuestionIdx + 1} / {parsed.questions.length}
-                  </span>
                   <button
                     type="button"
                     className="fg-plan-q-nav-btn"
