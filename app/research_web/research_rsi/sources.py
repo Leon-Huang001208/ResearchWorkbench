@@ -937,7 +937,7 @@ def _invoke_harness_extract(plan: dict, *, system_prompt: str, user_prompt: str)
     if plan.get("adapter_type") in {"antigravity", "agy"}:
         stdin_payload = (
             json.dumps(
-                {"type": "user", "message": {"role": "user", "content": stdin_prompt}},
+                {"event": "user", "message": {"role": "user", "content": stdin_prompt}},
                 ensure_ascii=False,
             )
             + "\n"

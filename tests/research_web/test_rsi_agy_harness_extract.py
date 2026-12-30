@@ -430,7 +430,7 @@ def test_extract_agy_direct_json_and_fenced_wrapper_and_dispatch_order(tmp_path,
         "gemini-4-neon-high",
     ]
     stdin_msg = json.loads(call["stdin_input"].strip())
-    assert stdin_msg["type"] == "user"
+    assert stdin_msg["event"] == "user"
     assert stdin_msg["message"]["role"] == "user"
     assert "中证红利 PB 分位策略正文引文" in stdin_msg["message"]["content"]
     assert "中证红利" not in " ".join(call["argv"])
