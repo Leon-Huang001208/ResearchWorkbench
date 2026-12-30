@@ -24,16 +24,19 @@ import time
 from pathlib import Path
 from typing import Any, Self
 
+from core import lake_common as _lake_common
 from core.observability import get_logger
 
 from .models import LocalStoreError, WorkDiskStatus
 
 log = get_logger(__name__)
 
-WORKDISK_UUID = "2BC466D2-FD62-4395-86AC-45CFF653BC51"
-WORKDISK_MOUNT_POINT = Path("/Volumes/WorkDisk")
+WORKDISK_UUID = _lake_common.WORKDISK_APFS_UUID
+WORKDISK_MOUNT_POINT = _lake_common.WORKDISK_MOUNT_POINT
+DISKUTIL_BIN = _lake_common.DISKUTIL_BIN
+_is_under_workdisk = _lake_common.is_under_workdisk
+
 DEFAULT_WORKDISK_ROOT = Path("/Volumes/WorkDisk/Data/RWB/market-data")
-DISKUTIL_BIN = "/usr/sbin/diskutil"
 MANIFEST_FILENAME = ".rwb-market-data-manifest.json"
 DEFAULT_MIN_FREE_BYTES = 2 * 1024**3
 
@@ -60,11 +63,6 @@ def resolve_local_store_root(root: Path | str | None = None) -> Path:
             raise LocalStoreError("aborted_workdisk", "empty_local_store_root")
     expanded = os.path.expanduser(raw)
     return Path(os.path.abspath(expanded))
-
-
-def _is_under_workdisk(root: Path) -> bool:
-    normalized = Path(os.path.normpath(str(root)))
-    return normalized == WORKDISK_MOUNT_POINT or WORKDISK_MOUNT_POINT in normalized.parents
 
 
 def _check_no_symlinks(root: Path, *, allow_darwin_system_prefixes: bool) -> Path | None:

@@ -18,7 +18,6 @@ import argparse
 import concurrent.futures
 import json
 import logging
-import math
 import re
 import socket
 import time
@@ -29,6 +28,8 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import requests
+
+from core.lake_common import safe_float as _safe_float
 
 from .daily_equity_sync import BAR_COLS, DIM_ASSET_COLS, strip_proxies
 from .lake_store import (
@@ -168,25 +169,6 @@ _CHINABOND_TENORS: tuple[tuple[str, str], ...] = (
 )
 _CSI_CODE_RE = re.compile(r"^(?:000\d{3}|399\d{3}|899\d{3}|93\d{4}|95\d{4}|[HNL]\d{5})$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-
-
-def _safe_float(val: Any) -> float | None:
-    if val is None:
-        return None
-    if isinstance(val, str):
-        s = val.strip().replace(",", "").replace("%", "")
-        if not s or s.lower() in {"nan", "none", "null", "--", "-"}:
-            return None
-        try:
-            num = float(s)
-            return num if math.isfinite(num) else None
-        except ValueError:
-            return None
-    try:
-        num = float(val)
-        return num if math.isfinite(num) else None
-    except (TypeError, ValueError):
-        return None
 
 
 def _today_cn() -> date:

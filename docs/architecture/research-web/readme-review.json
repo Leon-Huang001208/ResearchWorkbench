@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "阶段 A 数据层零风险提速加固：统一为 WorkDisk SQLite 连接配置 128 MiB cache / 2 GiB mmap / WAL NORMAL 高吞吐 PRAGMA，将 LocalDataReader 改为按文件 inode 绑定的线程本地只读连接池并短路不存在的旧 market-data 目录，优化中证/国证全量回补查重为主键 JOIN 并补齐 DuckDB staging 异常清理。",
-  "reason": "纯内部存储读穿与离线同步性能优化，不改变安装入口、HTTP 路由、端口、依赖、权限边界或部署拓扑。"
+  "summary": "阶段 B 数据层架构收口：新增纯标准库 L0 共享内核 core/lake_common.py 统一收口 WorkDisk UUID、SQLite PRAGMA、来源映射表与基础解析工具，并将 LocalDataReader 中的 Option-A Unified Lake 读穿引擎拆分为独立 unified_lake_reader.py（reader.py 3159→1461 行），同时沉淀 DataHub 之前遗留栈的精确引用与退旧清单。",
+  "reason": "纯内部模块重构与公共内核下沉，保持 LocalDataReader 全部公开/测试兼容接口不变，未新增 HTTP 路由、端口、安装流程、核心依赖或部署拓扑。"
 }

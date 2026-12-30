@@ -1676,3 +1676,24 @@ def test_export_duckdb_parquet_cleans_staging_file_on_error(
 
     leftovers = list((lake_root / "lake").glob("research.duckdb.tmp.*"))
     assert leftovers == []
+
+
+def test_phase_b_shared_lake_common_ssot_and_unified_reader_split() -> None:
+    from app.research_web.local_store import reader as reader_mod
+    from app.research_web.local_store import unified_lake_reader as ulr_mod
+    from app.research_web.local_store import workdisk as wd_mod
+    from core import lake_common as lc
+    from research_engine.ingest import lake_store as ls_mod
+
+    assert issubclass(reader_mod.LocalDataReader, ulr_mod.UnifiedLakeReaderMixin)
+    assert reader_mod.LocalReadThroughPlan is ulr_mod.LocalReadThroughPlan
+    assert reader_mod._lake_dynamic_adjust_rows is ulr_mod._lake_dynamic_adjust_rows
+    assert reader_mod._LAKE_SOURCE_TO_DATAHUB is lc.LAKE_SOURCE_TO_DATAHUB
+    assert ulr_mod._LAKE_SOURCE_TO_DATAHUB is lc.LAKE_SOURCE_TO_DATAHUB
+    assert wd_mod.WORKDISK_UUID == ls_mod.WORKDISK_APFS_UUID == lc.WORKDISK_APFS_UUID
+    assert wd_mod.WORKDISK_MOUNT_POINT == ls_mod.WORKDISK_MOUNT_POINT == lc.WORKDISK_MOUNT_POINT
+    assert lc.safe_float("12.34%") == pytest.approx(12.34)
+    assert lc.safe_float("--") is None
+    assert lc.safe_float(True) is None
+    assert lc.is_under_workdisk(Path("/Volumes/WorkDisk/Data/RWB/a_share_research_lake")) is True
+    assert lc.is_under_workdisk(Path("/tmp/not_workdisk")) is False

@@ -39,18 +39,22 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from core.lake_common import (
+    DISKUTIL_BIN,
+    WORKDISK_APFS_UUID,
+    WORKDISK_MOUNT_POINT,
+    apply_sqlite_perf_pragmas,
+    is_under_workdisk,
+)
 from core.symbols import classify_a_share_board, normalize_canonical_symbol  # noqa: F401
 from research_engine import DB_PATH, KNOWLEDGE_DB_PATH, LAKE_ROOT
 
 log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# Authoritative constants: WorkDisk identity, 5-tier PIT taxonomy, table catalog
+# Authoritative constants: 5-tier PIT taxonomy, table catalog
+# (WorkDisk identity constants live in pure-stdlib `core.lake_common`.)
 # ---------------------------------------------------------------------------
-
-WORKDISK_MOUNT_POINT = Path("/Volumes/WorkDisk")
-WORKDISK_APFS_UUID = "2BC466D2-FD62-4395-86AC-45CFF653BC51"
-DISKUTIL_BIN = "/usr/sbin/diskutil"
 
 # Exact 5-tier PIT taxonomy matching app/research_web/local_store/models.py::VALID_BASES
 VALID_PIT_BASES: frozenset[str] = frozenset(
@@ -248,9 +252,7 @@ def validate_pit_basis(basis: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _is_under_workdisk(path: Path) -> bool:
-    norm = Path(os.path.normpath(str(path)))
-    return norm == WORKDISK_MOUNT_POINT or WORKDISK_MOUNT_POINT in norm.parents
+_is_under_workdisk = is_under_workdisk
 
 
 def verify_workdisk_identity(
@@ -1337,31 +1339,8 @@ def ensure_databases(
 
 
 def _apply_sqlite_perf_pragmas(conn: sqlite3.Connection, *, readonly: bool) -> None:
-    """Apply high-throughput SQLite PRAGMAs tuned for the multi-GB WorkDisk PIT lake."""
-    try:
-        cache_kb = max(2000, int(os.environ.get("RWB_SQLITE_CACHE_KB", "131072")))
-    except ValueError:
-        cache_kb = 131072
-    try:
-        mmap_bytes = max(0, int(os.environ.get("RWB_SQLITE_MMAP_BYTES", str(2 * 1024**3))))
-    except ValueError:
-        mmap_bytes = 2 * 1024**3
-
-    pragmas = [
-        f"PRAGMA cache_size=-{cache_kb}",
-        f"PRAGMA mmap_size={mmap_bytes}",
-        "PRAGMA temp_store=MEMORY",
-    ]
-    if readonly:
-        pragmas.extend(["PRAGMA query_only=ON", "PRAGMA busy_timeout=5000"])
-    else:
-        pragmas.extend(["PRAGMA synchronous=NORMAL", "PRAGMA busy_timeout=60000"])
-
-    for stmt in pragmas:
-        try:
-            conn.execute(stmt)
-        except sqlite3.Error as exc:
-            log.debug("sqlite_pragma_skipped stmt=%s error=%s", stmt, exc)
+    """Apply high-throughput SQLite PRAGMAs via shared L0 kernel `core.lake_common`."""
+    apply_sqlite_perf_pragmas(conn, readonly=readonly)
 
 
 @contextmanager
