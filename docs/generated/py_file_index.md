@@ -11838,6 +11838,8 @@ Imports:
 - `workspace`
 
 Functions:
+- `_parse_iso_date_str`
+- `_format_custom_window_label`
 - `normalize_compare_options`
   - Validate and normalize user-provided `/compare` timeframe and dimension options.
 - `_infer_market_and_type`
