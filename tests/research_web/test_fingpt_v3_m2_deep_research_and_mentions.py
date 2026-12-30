@@ -3639,3 +3639,33 @@ async def test_compare_studio_v2_1_polish_annual_partial_benchmark_alpha_beta_ir
     # Verify relative_strength series has zero None gaps
     rs_view = next(v for v in b_bm["chart_spec"]["views"] if v["id"] == "relative_strength")
     assert all(v is not None for s in rs_view["series"] for v in s["data"])
+
+
+def test_mentions_and_compare_resolve_csi_total_return_and_sw1_indices():
+    from app.research_web.fingpt_harness.compare_prefetch import (
+        _CN_INDEX_RE,
+        _TICKER_TOKEN_RE,
+        _infer_market_and_type,
+    )
+    from app.research_web.fingpt_harness.mentions import search_tickers_for_mentions
+
+    hits = search_tickers_for_mentions("H00922", limit=5)
+    assert hits and hits[0]["symbol"] == "H00922.CSI"
+    assert hits[0]["asset_type"] == "index"
+    assert "中证红利全收益" in hits[0]["name"]
+
+    hits_name = search_tickers_for_mentions("中证红利全收益", limit=5)
+    assert hits_name and hits_name[0]["symbol"] == "H00922.CSI"
+
+    hits_sw1 = search_tickers_for_mentions("801010", limit=5)
+    assert hits_sw1 and hits_sw1[0]["symbol"] == "801010.SI"
+    assert hits_sw1[0]["name"] == "农林牧渔"
+
+    hits_synth = search_tickers_for_mentions("H00999", limit=5)
+    assert hits_synth and hits_synth[0]["symbol"] == "H00999.CSI"
+    assert hits_synth[0]["asset_type"] == "index"
+
+    for sym in ("H00922.CSI", "000922.CSI", "932000.CSI", "801010.SI"):
+        assert _CN_INDEX_RE.match(sym)
+        assert _TICKER_TOKEN_RE.search(f"对比 {sym} 与 000300.SH")
+        assert _infer_market_and_type(sym) == ("CN", "index")

@@ -11,6 +11,12 @@ import {
   readRecentHistory,
   recordRecentHistory,
 } from '../../app/research_web/ui/global-quick-search.mjs';
+import {
+  detectAssetType,
+  isSupportedAssetSymbol,
+  normalizeAssetSymbol,
+  searchMultiAssetCatalog,
+} from '../../app/research_web/ui/asset-datahub.mjs';
 
 test('normalizeTickerIndices merges global-v1 and core-v1 without duplicating SSE/CSI300/CHINEXT', () => {
   const globalRows = [
@@ -446,4 +452,33 @@ test('global dock omits invalid arguments.refresh on news refresh and patches in
   assert.equal(indicesHtmlWrites, writesAfterInit);
 
   dock.dispose();
+});
+
+test('quick search catalog and symbol helpers resolve CSI total-return and SW1 indices', () => {
+  const h00922 = searchMultiAssetCatalog('H00922');
+  assert.equal(h00922[0]?.asset, 'H00922.CSI');
+  assert.equal(h00922[0]?.name, '中证红利全收益指数');
+  assert.equal(h00922[0]?.asset_type, 'index');
+
+  const byName = searchMultiAssetCatalog('中证红利全收益');
+  assert.equal(byName[0]?.asset, 'H00922.CSI');
+
+  const sw1 = searchMultiAssetCatalog('801010');
+  assert.equal(sw1[0]?.asset, '801010.SI');
+  assert.equal(sw1[0]?.name, '农林牧渔');
+
+  const synthesized = searchMultiAssetCatalog('H00999');
+  assert.equal(synthesized[0]?.asset, 'H00999.CSI');
+  assert.equal(synthesized[0]?.asset_type, 'index');
+
+  assert.equal(normalizeAssetSymbol('h00922'), 'H00922.CSI');
+  assert.equal(normalizeAssetSymbol('H00922.CSI'), 'H00922.CSI');
+  assert.equal(normalizeAssetSymbol('801010.SI'), '801010.SI');
+  assert.equal(detectAssetType('H00922.CSI'), 'index');
+  assert.equal(detectAssetType('932000.CSI'), 'index');
+  assert.equal(detectAssetType('801010.SI'), 'index');
+  assert.equal(isSupportedAssetSymbol('H00922.CSI', 'index'), true);
+  assert.equal(isSupportedAssetSymbol('801010.SI', 'index'), true);
+  assert.equal(marketTagForSymbol('H00922.CSI', 'CSI', 'index'), '指数');
+  assert.equal(marketTagForSymbol('801010.SI', 'SI', 'index'), '指数');
 });

@@ -12637,7 +12637,7 @@ Functions:
 - `_format_ticker_item`
 - `_score_ticker_row`
 - `_synthesize_six_digit_multi_assets`
-  - Synthesize direct 6-digit ETF, index, bond, or public fund candidates when not in catalog.
+  - Synthesize direct 6-digit ETF, index, bond, CSI/SW index, or public fund candidates when not in catalog.
 - `_resolve_asset_directory`
 - `_resolve_multi_asset_directory`
 - `_watchlist_ticker_rows`
