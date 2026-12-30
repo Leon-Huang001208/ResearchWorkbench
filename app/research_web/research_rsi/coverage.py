@@ -13,6 +13,21 @@ from .data_adapter import month_end
 
 log = get_logger(__name__)
 _TIMES = ("available_at", "ingested_at", "known_at", "ready_at", "visible_at")
+_META_KEYS = (
+    "source_id",
+    "scope_key",
+    "dataset_key",
+    "available_frequency",
+    "market",
+    "provenance_mode",
+    "vintage_grade",
+    "source_origin",
+    "observed_trading_date",
+    "recorded_at",
+    "post_hoc_export_unverified",
+    "post_hoc_acknowledged",
+    "acknowledgement_reason",
+)
 
 
 def _instant(raw: str) -> datetime:
@@ -76,27 +91,60 @@ def _sample(case, field, period, cutoff):
     }
 
 
-def _validate(raw, period, cutoff, market):
+def _validate(raw, period, cutoff, market, *, audit_cutoff=None, require_realtime=False):
     if not isinstance(raw, dict):
         return {"status": "blocked", "reason": "missing_evidence"}
-    point = {
-        k: raw[k]
-        for k in ("source_id", "scope_key", "dataset_key", "available_frequency", "market")
-        if k in raw
-    }
+    point = {k: raw[k] for k in _META_KEYS if k in raw}
     if raw.get("status") != "ready":
         status = "pending" if raw.get("status") == "pending" else "blocked"
         return {**point, "status": status, "reason": raw.get("reason") or "missing_evidence"}
     if raw.get("period", period) != period or ("market" in raw and raw["market"] != market):
         return {**point, "status": "blocked", "reason": "identity_mismatch"}
+    provenance_mode = raw.get("provenance_mode", "realtime_captured")
+    if provenance_mode not in ("realtime_captured", "historical_vintage"):
+        return {**point, "status": "blocked", "reason": "invalid_provenance_mode"}
+    if require_realtime and provenance_mode != "realtime_captured":
+        return {**point, "status": "blocked", "reason": "realtime_capture_required"}
     try:
         times = [_instant(raw[k]) for k in _TIMES]
     except (KeyError, TypeError, ValueError, OverflowError):
         return {**point, "status": "blocked", "reason": "unknown_time"}
-    if max(times) > cutoff:
-        return {**point, "status": "blocked", "reason": "after_cutoff"}
-    if times != sorted(times):
-        return {**point, "status": "blocked", "reason": "inconsistent_time"}
+
+    if provenance_mode == "historical_vintage":
+        available_at, ingested_at, known_at, ready_at, visible_at = times
+        try:
+            recorded_at = _instant(raw["recorded_at"])
+            obs_date = date.fromisoformat(raw["observed_trading_date"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return {**point, "status": "blocked", "reason": "unknown_time"}
+        period_end = month_end(period)
+        if (
+            obs_date > period_end
+            or obs_date.year != period_end.year
+            or obs_date.month != period_end.month
+        ):
+            return {**point, "status": "blocked", "reason": "observed_date_out_of_period"}
+        if available_at > cutoff or visible_at > cutoff:
+            return {**point, "status": "blocked", "reason": "after_cutoff"}
+        if (
+            visible_at != available_at
+            or available_at.date() < obs_date
+            or not (available_at <= ingested_at <= known_at <= ready_at <= recorded_at)
+        ):
+            return {**point, "status": "blocked", "reason": "inconsistent_time"}
+        if audit_cutoff is not None and recorded_at > audit_cutoff:
+            return {**point, "status": "blocked", "reason": "after_project_cutoff"}
+        if (
+            raw.get("post_hoc_export_unverified") is True
+            and raw.get("post_hoc_acknowledged") is not True
+        ):
+            return {**point, "status": "blocked", "reason": "post_hoc_export_unverified"}
+    else:
+        if max(times) > cutoff:
+            return {**point, "status": "blocked", "reason": "after_cutoff"}
+        if times != sorted(times):
+            return {**point, "status": "blocked", "reason": "inconsistent_time"}
+
     value, refs, version = raw.get("value"), raw.get("evidence_refs"), raw.get("version")
     if (
         type(value) not in (int, float)
@@ -111,10 +159,21 @@ def _validate(raw, period, cutoff, market):
     return {**raw, "evidence_refs": list(refs)}
 
 
-def _check(field, periods, frozen, case, read, market):
+def _check(
+    field,
+    periods,
+    frozen,
+    case,
+    read,
+    market,
+    *,
+    audit_cutoff=None,
+    realtime_after=None,
+):
     points = []
     for period in periods:
         cutoff = datetime.combine(month_end(period), time.max, UTC)
+        require_realtime = bool(not case and realtime_after is not None and period > realtime_after)
         if cutoff > frozen:
             raw = {"status": "blocked", "reason": "after_project_cutoff"}
         elif case:
@@ -136,7 +195,14 @@ def _check(field, periods, frozen, case, read, market):
             and (not market or raw.get("market") != market)
         ):
             raw = {"status": "blocked", "reason": "identity_mismatch"}
-        point = _validate(raw, period, cutoff, market)
+        point = _validate(
+            raw,
+            period,
+            cutoff,
+            market,
+            audit_cutoff=audit_cutoff,
+            require_realtime=require_realtime,
+        )
         points.append({**point, "period": period, "cutoff": cutoff.isoformat()})
     available = sum(point["status"] == "ready" for point in points)
     reasons = Counter(p["reason"] for p in points if p["status"] != "ready")
@@ -228,16 +294,37 @@ def apply(action: str, payload: dict, context: dict) -> dict:
         else _instant(raw)
     )
     frozen = min(as_of, _instant(context["now"]))
-    return _collect(context, latest["id"], rule, periods, frozen, case, target)
+    return _collect(context, latest["id"], rule, periods, frozen, case, target, audit_cutoff=frozen)
 
 
-def _collect(context, extract_id, rule, periods, frozen, case, target):
+def _collect(
+    context,
+    extract_id,
+    rule,
+    periods,
+    frozen,
+    case,
+    target,
+    *,
+    audit_cutoff=None,
+    realtime_after=None,
+):
     original = rule.get("market")
     read = context.get("readiness")
     if target and read is not None:
         read = partial(read, target_market=target)
     fields = [
-        _check(field, periods, frozen, case, read, target or original) for field in rule["fields"]
+        _check(
+            field,
+            periods,
+            frozen,
+            case,
+            read,
+            target or original,
+            audit_cutoff=audit_cutoff,
+            realtime_after=realtime_after,
+        )
+        for field in rule["fields"]
     ]
     gaps = []
     for row in fields:
@@ -254,6 +341,16 @@ def _collect(context, extract_id, rule, periods, frozen, case, target):
                 detail = "DataHub 未绑定该月度字段"
             elif "access_denied" in reasons:
                 detail = "无法核实 DataHub 读取权限"
+            elif "post_hoc_export_unverified" in reasons:
+                detail = (
+                    "历史事后导出数据未经原始时点核验（post_hoc_export_unverified），"
+                    "默认阻断，须显式确认修订风险或补齐权威历史版本"
+                )
+            elif "realtime_capture_required" in reasons:
+                detail = (
+                    "前向模拟观察期仅接受实时采集（realtime_captured）数据，"
+                    "拒绝历史回填或事后导出"
+                )
             elif "after_project_cutoff" in reasons:
                 detail = "决策期晚于冻结时点"
             gaps.append(
@@ -309,9 +406,22 @@ def simulation_window(context: dict, coverage: dict, period: str) -> dict:
     if not periods or period < original[-1]:
         raise StoreError("模拟决策期不能早于获批窗口", "invalid_simulation_period", 409)
     cutoff = datetime.combine(month_end(period), time.max, UTC)
-    if cutoff >= _instant(context["now"]):
+    now_utc = _instant(context["now"])
+    if cutoff >= now_utc:
         raise StoreError("模拟决策月尚未结束", "future_simulation_period", 409)
-    snapshot = _collect(context, coverage["extract_id"], rule, periods, cutoff, case, target)
+    # Forward M6 periods (strictly after approved end_month) MUST satisfy
+    # realtime_captured (ingested_at <= cutoff) and can never accept post-hoc exports.
+    snapshot = _collect(
+        context,
+        coverage["extract_id"],
+        rule,
+        periods,
+        cutoff,
+        case,
+        target,
+        audit_cutoff=now_utc,
+        realtime_after=original[-1],
+    )
     for before, after in zip(coverage["fields"], snapshot["fields"], strict=True):
         previous = {point["period"]: point for point in before["points"]}
         if list(previous) != original or len(before["points"]) != len(original):
