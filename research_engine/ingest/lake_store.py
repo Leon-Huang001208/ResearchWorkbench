@@ -39,8 +39,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from core.symbols import classify_a_share_board as classify_a_share_board
-from core.symbols import normalize_canonical_symbol as normalize_canonical_symbol
+from core.symbols import classify_a_share_board, normalize_canonical_symbol  # noqa: F401
 from research_engine import DB_PATH, KNOWLEDGE_DB_PATH, LAKE_ROOT
 
 log = logging.getLogger(__name__)
@@ -235,6 +234,7 @@ DATA_CATALOG_SEED: tuple[tuple[str, str, str, int, str], ...] = (
     ("raw_originals", "analytics_data", "governance", 0, "内容寻址不可变原始载荷哈希登记表"),
     ("dq_quarantine", "analytics_data", "governance", 0, "DQ Firewall 6项硬校验拦截的脏数据隔离表"),
 )
+
 
 def validate_pit_basis(basis: str) -> str:
     text = str(basis or "").strip()
@@ -1336,15 +1336,43 @@ def ensure_databases(
             conn.commit()
 
 
+def _apply_sqlite_perf_pragmas(conn: sqlite3.Connection, *, readonly: bool) -> None:
+    """Apply high-throughput SQLite PRAGMAs tuned for the multi-GB WorkDisk PIT lake."""
+    try:
+        cache_kb = max(2000, int(os.environ.get("RWB_SQLITE_CACHE_KB", "131072")))
+    except ValueError:
+        cache_kb = 131072
+    try:
+        mmap_bytes = max(0, int(os.environ.get("RWB_SQLITE_MMAP_BYTES", str(2 * 1024**3))))
+    except ValueError:
+        mmap_bytes = 2 * 1024**3
+
+    pragmas = [
+        f"PRAGMA cache_size=-{cache_kb}",
+        f"PRAGMA mmap_size={mmap_bytes}",
+        "PRAGMA temp_store=MEMORY",
+    ]
+    if readonly:
+        pragmas.extend(["PRAGMA query_only=ON", "PRAGMA busy_timeout=5000"])
+    else:
+        pragmas.extend(["PRAGMA synchronous=NORMAL", "PRAGMA busy_timeout=60000"])
+
+    for stmt in pragmas:
+        try:
+            conn.execute(stmt)
+        except sqlite3.Error as exc:
+            log.debug("sqlite_pragma_skipped stmt=%s error=%s", stmt, exc)
+
+
 @contextmanager
 def connect_research(db_path: Path = DB_PATH, readonly: bool = False):
     if not readonly:
         if not db_path.exists():
             ensure_databases(db_path=db_path)
         conn = sqlite3.connect(db_path, timeout=60.0)
-        conn.execute("PRAGMA busy_timeout=60000")
     else:
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=60.0)
+    _apply_sqlite_perf_pragmas(conn, readonly=readonly)
     conn.row_factory = sqlite3.Row
     try:
         yield conn
@@ -1360,9 +1388,9 @@ def connect_knowledge(db_path: Path = KNOWLEDGE_DB_PATH, readonly: bool = False)
         if not db_path.exists():
             ensure_databases(knowledge_path=db_path)
         conn = sqlite3.connect(db_path, timeout=60.0)
-        conn.execute("PRAGMA busy_timeout=60000")
     else:
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=60.0)
+    _apply_sqlite_perf_pragmas(conn, readonly=readonly)
     conn.row_factory = sqlite3.Row
     try:
         yield conn

@@ -8,6 +8,7 @@ import math
 import os
 import re
 import sqlite3
+import threading
 import uuid
 import zlib
 from collections.abc import Callable, Sequence
@@ -514,6 +515,9 @@ class LocalDataReader:
         self.news_ttl_seconds = max(1.0, float(news_ttl_seconds))
         self.allow_stale_ttl_seconds = max(1.0, float(allow_stale_ttl_seconds))
         self.clock = clock or (lambda: datetime.now(UTC))
+        self._lake_tls = threading.local()
+        self._lake_conns_lock = threading.Lock()
+        self._lake_conns: set[sqlite3.Connection] = set()
 
         # Option-A unified research lake root (pure stdlib read-only SQLite WAL).
         # Explicitly isolated when `root` is provided in unit tests unless `lake_root` or env is set.
@@ -533,6 +537,8 @@ class LocalDataReader:
 
     def _store_ready(self) -> bool:
         if not self.enabled:
+            return False
+        if not self.root.is_symlink() and not self.root.exists():
             return False
         try:
             self._store.verify_root(use_cache=True)
@@ -1499,12 +1505,40 @@ class LocalDataReader:
             log.debug("unified_lake_unavailable", error=str(exc))
             return None
 
+    @staticmethod
+    def _apply_lake_ro_pragmas(conn: sqlite3.Connection) -> None:
+        """Tune read-only SQLite connection for multi-GB WAL reads."""
+        try:
+            cache_kb = max(2000, int(os.environ.get("RWB_SQLITE_RO_CACHE_KB", "131072")))
+        except ValueError:
+            cache_kb = 131072
+        try:
+            mmap_bytes = max(
+                0,
+                int(os.environ.get("RWB_SQLITE_RO_MMAP_BYTES", str(2 * 1024**3))),
+            )
+        except ValueError:
+            mmap_bytes = 2 * 1024**3
+
+        for stmt in (
+            "PRAGMA query_only=ON",
+            f"PRAGMA cache_size=-{cache_kb}",
+            f"PRAGMA mmap_size={mmap_bytes}",
+            "PRAGMA temp_store=MEMORY",
+            "PRAGMA busy_timeout=5000",
+        ):
+            try:
+                conn.execute(stmt)
+            except sqlite3.Error:
+                continue
+
     def _open_lake_ro(self) -> sqlite3.Connection | None:
         db_path = self._lake_db_path()
         if db_path is None:
             return None
         try:
             conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5.0)
+            self._apply_lake_ro_pragmas(conn)
             conn.row_factory = sqlite3.Row
             has_v2 = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='bars_daily_raw'"
@@ -1516,6 +1550,83 @@ class LocalDataReader:
         except sqlite3.Error as exc:
             log.debug("unified_lake_open_failed", error=str(exc))
             return None
+
+    def _invalidate_lake_ro(self) -> None:
+        """Drop and close the calling thread's cached unified-lake RO connection."""
+        cached_conn: sqlite3.Connection | None = getattr(self._lake_tls, "conn", None)
+        self._lake_tls.conn = None
+        self._lake_tls.file_key = None
+        self._lake_tls.non_v2_sig = None
+        if cached_conn is not None:
+            with self._lake_conns_lock:
+                self._lake_conns.discard(cached_conn)
+            try:
+                cached_conn.close()
+            except sqlite3.Error:
+                pass
+
+    def _get_lake_ro(self) -> sqlite3.Connection | None:
+        """Borrow a thread-local cached RO connection to the unified lake (auto-heals on inode change)."""
+        db_path = self._lake_db_path()
+        if db_path is None:
+            self._invalidate_lake_ro()
+            return None
+        try:
+            st = db_path.stat()
+        except OSError:
+            self._invalidate_lake_ro()
+            return None
+
+        file_key = (str(db_path), st.st_dev, st.st_ino)
+        cached_conn: sqlite3.Connection | None = getattr(self._lake_tls, "conn", None)
+        if cached_conn is not None and getattr(self._lake_tls, "file_key", None) == file_key:
+            return cached_conn
+
+        non_v2_sig = (file_key, st.st_mtime_ns, st.st_size)
+        if cached_conn is None and getattr(self._lake_tls, "non_v2_sig", None) == non_v2_sig:
+            return None
+
+        self._invalidate_lake_ro()
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5.0)
+            self._apply_lake_ro_pragmas(conn)
+            conn.row_factory = sqlite3.Row
+            has_v2 = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='bars_daily_raw'"
+            ).fetchone()
+            if has_v2 is None:
+                conn.close()
+                self._lake_tls.non_v2_sig = non_v2_sig
+                return None
+            self._lake_tls.conn = conn
+            self._lake_tls.file_key = file_key
+            self._lake_tls.non_v2_sig = None
+            with self._lake_conns_lock:
+                self._lake_conns.add(conn)
+            return conn
+        except sqlite3.Error as exc:
+            log.debug("unified_lake_open_failed", error=str(exc))
+            return None
+
+    def close(self) -> None:
+        """Close all cached thread-local unified-lake read-only connections."""
+        with self._lake_conns_lock:
+            conns = list(self._lake_conns)
+            self._lake_conns.clear()
+        self._lake_tls.conn = None
+        self._lake_tls.file_key = None
+        self._lake_tls.non_v2_sig = None
+        for conn in conns:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception as exc:  # noqa: BLE001 - interpreter shutdown safety
+            log.debug("local_data_reader_del_cleanup_ignored", error=str(exc))
 
     @staticmethod
     def _lake_has_market_calendar(conn: sqlite3.Connection, market: str) -> bool:
@@ -2828,7 +2939,7 @@ class LocalDataReader:
             return None
 
         # 1. Try Option-A Unified Research Lake (if configured/mounted)
-        lake_conn = self._open_lake_ro()
+        lake_conn = self._get_lake_ro()
         if lake_conn is not None:
             try:
                 if query.capability == "market_bars":
@@ -2850,10 +2961,11 @@ class LocalDataReader:
                     )
                     if plan is not None:
                         return plan
-            except (sqlite3.Error, ValueError, LocalStoreError) as exc:
+            except sqlite3.Error as exc:
+                self._invalidate_lake_ro()
                 log.debug("unified_lake_read_miss", capability=query.capability, error=str(exc))
-            finally:
-                lake_conn.close()
+            except (ValueError, LocalStoreError) as exc:
+                log.debug("unified_lake_read_miss", capability=query.capability, error=str(exc))
 
         # 2. Fall back to partitioned LocalDataStore (preserving 100% existing behavior + partial gap planning)
         if not self._store_ready():

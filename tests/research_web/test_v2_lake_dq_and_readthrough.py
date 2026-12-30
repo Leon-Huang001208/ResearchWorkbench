@@ -1489,3 +1489,190 @@ def test_datahub_query_bj_920000_auto_readthrough(
     assert reader.plan_read_through(adjusted, allowed_sources={"akshare"}) is None
     assert reader.plan_read_through(adjusted.model_copy(update={"source": "akshare"})) is None
     assert reader.plan_read_through(q).local_result.metadata["local_store_sources"] == ["akshare"]
+
+
+def test_connect_research_and_reader_apply_sqlite_perf_pragmas(tmp_path: Path) -> None:
+    lake_root = tmp_path / "lake_pragmas"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    ensure_databases(db_path=db_path, knowledge_path=lake_root / "knowledge" / "knowledge.sqlite3")
+
+    with connect_research(db_path=db_path, readonly=False) as rw_conn:
+        assert int(rw_conn.execute("PRAGMA cache_size").fetchone()[0]) == -131072
+        assert int(rw_conn.execute("PRAGMA synchronous").fetchone()[0]) == 1  # NORMAL
+        assert int(rw_conn.execute("PRAGMA temp_store").fetchone()[0]) == 2  # MEMORY
+
+    with connect_research(db_path=db_path, readonly=True) as ro_conn:
+        assert int(ro_conn.execute("PRAGMA cache_size").fetchone()[0]) == -131072
+        assert int(ro_conn.execute("PRAGMA query_only").fetchone()[0]) == 1
+
+    reader = LocalDataReader(
+        root=tmp_path / "nonexistent_legacy_store",
+        lake_root=lake_root,
+        enabled=True,
+        require_workdisk=False,
+    )
+    try:
+        assert reader._store_ready() is False
+        conn1 = reader._get_lake_ro()
+        conn2 = reader._get_lake_ro()
+        assert conn1 is not None
+        assert conn1 is conn2
+        assert int(conn1.execute("PRAGMA query_only").fetchone()[0]) == 1
+        assert int(conn1.execute("PRAGMA cache_size").fetchone()[0]) == -131072
+    finally:
+        reader.close()
+
+
+def test_local_data_reader_ro_pool_reopens_on_atomic_inode_swap(tmp_path: Path) -> None:
+    lake_root = tmp_path / "lake_swap"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    ensure_databases(db_path=db_path, knowledge_path=lake_root / "knowledge" / "knowledge.sqlite3")
+    with connect_research(db_path) as conn:
+        conn.execute(
+            "INSERT INTO trading_calendar(market, trade_date, is_trading_day, source) VALUES ('CN', '2026-12-10', 1, 'akshare')"
+        )
+
+    reader = LocalDataReader(
+        root=tmp_path / "unused_legacy",
+        lake_root=lake_root,
+        enabled=True,
+        require_workdisk=False,
+    )
+    try:
+        c1 = reader._get_lake_ro()
+        assert c1 is not None
+        assert c1.execute("SELECT COUNT(*) FROM trading_calendar").fetchone()[0] == 1
+
+        # Build a brand-new SQLite file at a fresh inode, checkpoint WAL, and atomically swap it into place
+        staged = lake_root / "lake" / "research.sqlite3.new"
+        ensure_databases(
+            db_path=staged, knowledge_path=lake_root / "knowledge" / "knowledge.sqlite3"
+        )
+        with connect_research(staged) as conn:
+            conn.executemany(
+                "INSERT INTO trading_calendar(market, trade_date, is_trading_day, source) VALUES ('CN', ?, 1, 'akshare')",
+                [("2026-12-10",), ("2026-12-11",)],
+            )
+            conn.commit()
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        for sidecar in (Path(f"{db_path}-wal"), Path(f"{db_path}-shm")):
+            if sidecar.exists():
+                sidecar.unlink()
+        staged.replace(db_path)
+
+        c2 = reader._get_lake_ro()
+        assert c2 is not None
+        assert c2 is not c1
+        assert c2.execute("SELECT COUNT(*) FROM trading_calendar").fetchone()[0] == 2
+    finally:
+        reader.close()
+        assert len(reader._lake_conns) == 0
+
+
+def test_index_universe_backfill_join_dedup_excludes_non_universe_stocks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from research_engine.ingest import index_universe_sync as ius
+
+    lake_root = tmp_path / "lake_idx_dedup"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    ensure_databases(db_path=db_path, knowledge_path=lake_root / "knowledge" / "knowledge.sqlite3")
+
+    with connect_research(db_path) as conn:
+        # 1 stock (NOT in csindex_universe) with 60 baostock rows + 2 CSI indices (1 done, 1 pending)
+        conn.executemany(
+            "INSERT INTO dim_assets(symbol, code, name, asset_type, exchange, board_type, tag, as_of_date, source) "
+            "VALUES (?, ?, ?, ?, ?, 'MAIN', ?, '2026-12-30', 'test')",
+            [
+                ("600519.SH", "600519", "贵州茅台", "stock", "SH", "a_share_stock"),
+                ("H00922.CSI", "H00922", "中证红利全收益", "benchmark", "CSI", "csindex_universe"),
+                ("950096.CSI", "950096", "上证科创芯片", "benchmark", "CSI", "csindex_universe"),
+            ],
+        )
+        bar_rows = []
+        for idx_day in range(55):
+            dt = f"2026-{(idx_day // 28) + 1:02d}-{(idx_day % 28) + 1:02d}"
+            bar_rows.append(("600519.SH", dt, "stock", "baostock"))
+            bar_rows.append(("H00922.CSI", dt, "benchmark", "akshare_csindex"))
+        conn.executemany(
+            "INSERT INTO bars_daily_raw(symbol, trade_date, asset_type, open, high, low, close, available_at, pit_basis, source) "
+            "VALUES (?, ?, ?, 100.0, 101.0, 99.0, 100.5, '2026-12-30', 'vendor_native', ?)",
+            bar_rows,
+        )
+
+    fetched: list[str] = []
+
+    def fake_fetch(sym: str, code: str, s: str, e: str, avail: str):
+        fetched.append(sym)
+        return (
+            sym,
+            [
+                (
+                    sym,
+                    "2026-12-30",
+                    "benchmark",
+                    1000.0,
+                    1010.0,
+                    990.0,
+                    1005.0,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    0,
+                    avail,
+                    "vendor_native",
+                    "akshare_csindex",
+                    None,
+                )
+            ],
+            None,
+        )
+
+    monkeypatch.setattr(ius, "_fetch_one_csi_history", fake_fetch)
+    res = ius.backfill_csi_universe_history(
+        db_path=db_path,
+        lake_root=lake_root,
+        pause_seconds=0.0,
+        workers=1,
+    )
+    assert res["status"] == "ok"
+    assert fetched == ["950096.CSI"]  # H00922.CSI skipped via indexed JOIN
+    with connect_research(db_path, readonly=True) as conn:
+        ckpt = conn.execute(
+            "SELECT completed_items, total_items, status FROM sync_checkpoints WHERE checkpoint_key = 'backfill:csi_universe_history'"
+        ).fetchone()
+    assert ckpt is not None
+    assert int(ckpt["total_items"]) == 2
+    assert int(ckpt["completed_items"]) == 2  # Must NOT include 600519.SH stock!
+
+
+def test_export_duckdb_parquet_cleans_staging_file_on_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("duckdb")
+    from research_engine.ingest import export_duckdb_parquet as edp
+
+    lake_root = tmp_path / "lake_duck_err"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    ensure_databases(db_path=db_path, knowledge_path=lake_root / "knowledge" / "knowledge.sqlite3")
+
+    def boom(*_args: Any, **_kwargs: Any) -> int:
+        raise RuntimeError("simulated_parquet_failure")
+
+    monkeypatch.setattr(edp, "_stream_sqlite_table_to_parquet", boom)
+    with pytest.raises(RuntimeError, match="simulated_parquet_failure"):
+        edp.export_lake_to_parquet_and_duckdb(
+            db_path=db_path,
+            knowledge_path=lake_root / "knowledge" / "knowledge.sqlite3",
+            lake_root=lake_root,
+        )
+
+    leftovers = list((lake_root / "lake").glob("research.duckdb.tmp.*"))
+    assert leftovers == []
