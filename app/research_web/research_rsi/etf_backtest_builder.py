@@ -1087,6 +1087,8 @@ def build_etf_backtest_plan(
             "theory": bt_result["theory"],
             "vehicle": bt_result["vehicle"],
             "account": bt_result["account"],
+            "ledger": bt_result["ledger"],
+            "entries": bt_result["entries"],
             "differences": bt_result["differences"],
             "curve": curve,
             "gaps": all_gaps,

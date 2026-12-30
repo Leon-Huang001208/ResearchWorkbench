@@ -776,6 +776,10 @@ def test_etf_backtest_plan_clean_dividends_index_return_and_real_m5_dispatch(tmp
         assert preview["theory"]["nav"] is not None
         assert preview["vehicle"]["nav"] is not None
         assert preview["account"]["nav"] > 100000.0
+        assert preview["ledger"]["nav"] == preview["account"]["nav"]
+        assert isinstance(preview["entries"], list) and len(preview["entries"]) == len(
+            plan["events"]
+        )
         assert preview["gaps"] == []
         assert set(preview["differences"]) == {
             "tracking",
@@ -931,6 +935,17 @@ def test_etf_backtest_plan_unlisted_suspended_and_limit_locked_dates(tmp_path, m
         assert curve_by_date["2024-12-02"]["posted"] is False
         assert curve_by_date["2024-12-02"]["reason"] == "涨跌停限制"
         assert curve_by_date["2025-01-02"]["posted"] is True
+        assert isinstance(plan["preview"]["ledger"], dict)
+        unfilled_reasons = {
+            e["event"]["date"]: e["reason"]
+            for e in plan["preview"]["entries"]
+            if e["event"]["kind"] == "fill" and not e["posted"]
+        }
+        assert unfilled_reasons == {
+            "2024-10-08": "尚未上市",
+            "2024-11-01": "停牌或状态未知",
+            "2024-12-02": "涨跌停限制",
+        }
 
         # Bound pit_lake_replay receipt verifies cleanly through real M5 backtest!
         view = _ok(api.get(f"{DRAFTS}/{draft_id}/rsi"))
