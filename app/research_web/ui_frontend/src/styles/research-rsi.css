@@ -1,4 +1,9 @@
 .rwb-rsi { align-content: start; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+
+/* Keep collapsed FinGPT secondary sidebar icons from bleeding over single-sidebar RSI pages */
+#app .app-shell.rwb-single-sidebar-shell:not(.navigation-open):has(.rwb-rsi) .navigation-column .secondary-sidebar {
+  display: none;
+}
 .rwb-rsi > header {
   display: flex;
   align-items: center;
