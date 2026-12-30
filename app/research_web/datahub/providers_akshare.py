@@ -1471,7 +1471,10 @@ def _invoke_sdk(query: BusinessQuery):
             csi_code = _csi_index_code(raw_asset)
             if csi_code is not None:
                 try:
-                    csi_frame = ak.stock_zh_index_hist_csindex(
+                    _csindex_fn = (
+                        getattr(ak, "index_hist_csindex", None) or ak.stock_zh_index_hist_csindex
+                    )
+                    csi_frame = _csindex_fn(
                         symbol=csi_code,
                         start_date=start_date,
                         end_date=end_date,
@@ -1540,7 +1543,10 @@ def _invoke_sdk(query: BusinessQuery):
                 and raw_asset[:3] in {"000", "930", "931", "932"}
             ):
                 try:
-                    csi_fallback = ak.stock_zh_index_hist_csindex(
+                    _csindex_fn = (
+                        getattr(ak, "index_hist_csindex", None) or ak.stock_zh_index_hist_csindex
+                    )
+                    csi_fallback = _csindex_fn(
                         symbol=raw_asset[:6],
                         start_date=start_date,
                         end_date=end_date,

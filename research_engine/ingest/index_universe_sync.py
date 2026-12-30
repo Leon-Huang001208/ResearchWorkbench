@@ -1025,7 +1025,8 @@ def _fetch_one_csi_history(
     import akshare as ak
 
     try:
-        df = ak.stock_zh_index_hist_csindex(symbol=csi_code, start_date=start_ymd, end_date=end_ymd)
+        _csindex_fn = getattr(ak, "index_hist_csindex", None) or ak.stock_zh_index_hist_csindex
+        df = _csindex_fn(symbol=csi_code, start_date=start_ymd, end_date=end_ymd)
         if df is None or df.empty:
             return symbol, [], None
         rows: list[tuple[Any, ...]] = []

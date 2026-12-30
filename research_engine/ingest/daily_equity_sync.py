@@ -311,7 +311,10 @@ def sync_csi_official_indices_incremental(
         last_exc: Exception | None = None
         for attempt in range(2):
             try:
-                df = ak.stock_zh_index_hist_csindex(
+                _csindex_fn = (
+                    getattr(ak, "index_hist_csindex", None) or ak.stock_zh_index_hist_csindex
+                )
+                df = _csindex_fn(
                     symbol=csi_code,
                     start_date=start_compact,
                     end_date=end_compact,
