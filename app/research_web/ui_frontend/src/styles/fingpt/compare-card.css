@@ -1237,7 +1237,7 @@
   position: sticky;
   left: 0;
   z-index: 1;
-  background: var(--surface);
+  background: var(--canvas);
 }
 
 .fg-compare-matrix-table thead th.fg-compare-col-dim {

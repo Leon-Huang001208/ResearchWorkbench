@@ -939,7 +939,7 @@ export function FinGPTCompareCard({
           return (
             <div key={asset.symbol} className="fg-compare-kpi-cell" data-compare-kpi={asset.symbol}>
               <div className="fg-compare-kpi-head">
-                <strong className="fg-compare-kpi-name" title={asset.name}>
+                <strong className="fg-compare-kpi-name" data-tooltip={asset.name}>
                   {asset.name}
                 </strong>
                 <span className="fg-compare-kpi-code is-num">{asset.symbol}</span>
