@@ -3221,3 +3221,178 @@ async def test_compare_studio_v2_five_pillars_cross_asset_and_intervals(
         assert "分年度收益概览" in captured_ctxs[-1].prompt
         assert "叠加市场基准：沪深300(000300.SH)" in captured_ctxs[-1].prompt
         assert "日收益相关性矩阵" in captured_ctxs[-1].prompt
+
+
+@pytest.mark.asyncio
+async def test_compare_v2_qa_fixes_broker_routing_and_cn_serialization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify V2 QA fixes:
+    1. CN `get_stock_financials(dataset='indicators')` skips US `ext_sec_edgar` and selects `akshare`.
+    2. CN `get_index_kline('000300.SH')` skips `tinysoft` in auto mode and routes cleanly to `akshare`.
+    3. `run_compare_prefetch` serializes CN quotes/klines/indicators/flow behind `cn_market_sem`
+       and completes primary K-lines + benchmark before secondary enrichments."""
+    from app.research_web.datahub import BusinessQuery, catalog
+    from app.research_web.datahub.broker import resolve
+    from app.research_web.datahub.task_contracts import business_query
+    from app.research_web.fingpt_harness.compare_prefetch import run_compare_prefetch
+
+    monkeypatch.setattr(catalog, "_dependency_status", lambda *_args: (True, None))
+
+    # 1. CN `indicators` must never hijack to `ext_sec_edgar`
+    _, q_ind = business_query(
+        "get_stock_financials",
+        {"request_id": "qa-1", "asset": "300308.SZ", "dataset": "indicators", "periods": 8},
+    )
+    res_ind = resolve(q_ind, environ={}, connection_statuses={})
+    assert res_ind.provider_id == "akshare"
+    assert any(
+        a["source"] == "ext_sec_edgar" and a["reason"] == "data_not_equivalent"
+        for a in res_ind.attempted_sources
+    )
+
+    # Explicit SEC EDGAR CIK query still resolves to `ext_sec_edgar`
+    res_sec = resolve(
+        BusinessQuery(
+            capability="financials",
+            source="ext_sec_edgar",
+            parameters={"asset": "0000320193"},
+        ),
+        environ={},
+        connection_statuses={},
+    )
+    assert res_sec.provider_id == "ext_sec_edgar"
+
+    # 2. CN index kline (`000300.SH`) routes to `akshare` even when `tinysoft` is configured & ready
+    ts_ready = {"tinysoft": {"configured": True, "secret_configured": True}}
+    _, q_idx = business_query(
+        "get_index_kline",
+        {
+            "request_id": "qa-2",
+            "index": "000300.SH",
+            "start_date": "2025-01-01",
+            "end_date": "2026-01-01",
+        },
+    )
+    res_idx = resolve(q_idx, environ={}, connection_statuses=ts_ready)
+    assert res_idx.provider_id == "akshare"
+    assert any(
+        a["source"] == "tinysoft" and a["reason"] == "data_not_equivalent"
+        for a in res_idx.attempted_sources
+    )
+
+    # CN stock kline still resolves to `tinysoft` when configured
+    _, q_stk = business_query(
+        "get_stock_kline",
+        {
+            "request_id": "qa-3",
+            "asset": "300308.SZ",
+            "start_date": "2025-01-01",
+            "end_date": "2026-01-01",
+            "adjustment": "qfq",
+        },
+    )
+    res_stk = resolve(q_stk, environ={}, connection_statuses=ts_ready)
+    assert res_stk.provider_id == "tinysoft"
+
+    # 3. `run_compare_prefetch` never overlaps CN akshare/tinysoft calls and runs Phase 1 before Phase 2
+    cn_gated_tools = {
+        "get_stock_kline",
+        "get_index_kline",
+        "get_stock_quote",
+        "get_stock_flow_margin",
+    }
+
+    class _SerializedAuditHub:
+        def __init__(self) -> None:
+            self.active_cn = 0
+            self.max_cn = 0
+            self.event_log: list[str] = []
+            self._ds: dict[str, list[dict[str, Any]]] = {}
+
+        async def execute_tool(
+            self, session_id: str, call_id: str, tool_name: str, args: dict[str, Any]
+        ) -> dict[str, Any]:
+            is_cn_gated = tool_name in cn_gated_tools or (
+                tool_name == "get_stock_financials" and args.get("dataset") == "indicators"
+            )
+            if is_cn_gated:
+                self.active_cn += 1
+                self.max_cn = max(self.max_cn, self.active_cn)
+            self.event_log.append(f"start:{tool_name}:{args.get('dataset') or ''}")
+            await asyncio.sleep(0.01)
+            try:
+                ds_id = f"ds-{call_id}"
+                if tool_name in {"get_stock_kline", "get_index_kline"}:
+                    rows = [
+                        {"date": "2026-06-01", "close": 100.0, "turnover": 1.0e9},
+                        {"date": "2026-06-02", "close": 102.0, "turnover": 1.1e9},
+                        {"date": "2026-06-03", "close": 105.0, "turnover": 1.2e9},
+                        {"date": "2026-06-04", "close": 103.0, "turnover": 1.0e9},
+                        {"date": "2026-06-05", "close": 108.0, "turnover": 1.3e9},
+                    ]
+                    self._ds[ds_id] = rows
+                    return {"status": "complete", "provider": "akshare", "dataset_id": ds_id}
+                if tool_name == "get_stock_quote":
+                    sym = (args.get("assets") or [""])[0]
+                    rows = [{"asset": sym, "close": 108.0, "pe_ttm": 25.0, "pb_mrq": 5.0}]
+                    self._ds[ds_id] = rows
+                    return {"status": "snapshot", "provider": "tinysoft", "dataset_id": ds_id}
+                if tool_name == "get_stock_financials" and args.get("dataset") == "indicators":
+                    rows = [
+                        {
+                            "report_period": "2026-03-31",
+                            "资产负债率": "30.0%",
+                            "每股净资产": "20.0元",
+                        }
+                    ]
+                    self._ds[ds_id] = rows
+                    return {"status": "complete", "provider": "akshare", "dataset_id": ds_id}
+                if tool_name == "get_stock_flow_margin" and args.get("dataset") == "fund_flow":
+                    rows = [{"date": "2026-06-05", "main_net": 5e7}]
+                    self._ds[ds_id] = rows
+                    return {"status": "complete", "provider": "akshare", "dataset_id": ds_id}
+                return {"status": "failed", "error": "unused"}
+            finally:
+                self.event_log.append(f"end:{tool_name}:{args.get('dataset') or ''}")
+                if is_cn_gated:
+                    self.active_cn -= 1
+
+        def rows(self, session_id: str, dataset_id: str, offset: int, limit: int) -> dict[str, Any]:
+            all_rows = self._ds.get(dataset_id, [])
+            return {"items": all_rows[offset : offset + limit], "total": len(all_rows)}
+
+    audit_hub = _SerializedAuditHub()
+    out = await run_compare_prefetch(
+        research_service=SimpleNamespace(datahub=audit_hub),
+        workspace=None,
+        session_id="sess-serial",
+        referenced_tickers=[
+            {"symbol": "300308.SZ", "name": "中际旭创", "market": "CN", "asset_type": "stock"},
+            {"symbol": "300502.SZ", "name": "新易盛", "market": "CN", "asset_type": "stock"},
+            {"symbol": "300394.SZ", "name": "天孚通信", "market": "CN", "asset_type": "stock"},
+        ],
+        prompt="",
+        compare_options={"window": "1y", "benchmark_symbol": "000300.SH"},
+    )
+    assert out is not None
+    assert audit_hub.max_cn == 1  # ZERO concurrent CN akshare/tinysoft bursts!
+    last_primary_end = max(
+        i
+        for i, ev in enumerate(audit_hub.event_log)
+        if ev in {"end:get_stock_kline:", "end:get_index_kline:"}
+    )
+    first_secondary_start = min(
+        i
+        for i, ev in enumerate(audit_hub.event_log)
+        if ev.startswith(
+            (
+                "start:get_stock_quote:",
+                "start:get_stock_financials:indicators",
+                "start:get_stock_flow_margin:",
+            )
+        )
+    )
+    assert last_primary_end < first_secondary_start
+    assert out["compare_bundle"]["benchmark"] is not None
+    assert out["compare_bundle"]["benchmark"]["symbol"] == "000300.SH"

@@ -315,7 +315,10 @@ def resolve(
         if (
             (
                 selected == "ext_finance_mcp"
-                or (selected == "ext_alphadesk" and query.parameters.get("dataset") != "skill_library")
+                or (
+                    selected == "ext_alphadesk"
+                    and query.parameters.get("dataset") != "skill_library"
+                )
                 or (
                     selected == "ext_gjresearch"
                     and query.parameters.get("dataset") == "index_constituents"
@@ -424,6 +427,16 @@ def resolve(
             assets = query.parameters.get("assets")
             if not isinstance(assets, list) or len(assets) != 1:
                 reason = "single_asset_required"
+        if (
+            reason is None
+            and source_id == "tinysoft"
+            and query.capability == "market_bars"
+            and query.parameters.get("asset_type") == "index"
+            and query.source == "auto"
+        ):
+            # CN index daily bars are verified via akshare (`index_daily`);
+            # tinysoft `get_market_data` only carries stock `daily_quotes`.
+            reason = "data_not_equivalent"
         if reason is None and excluded_sources and not storage_read:
             # Matching qfq/hfq names do not prove matching factor anchors. Until
             # a canonical merge proof exists, runtime failover is raw daily stock
@@ -436,6 +449,13 @@ def resolve(
                 and query.capability == "market_bars"
                 and query.parameters.get("asset_type") == "stock"
                 and query.parameters.get("adjustment") == "none"
+                and query.parameters.get("frequency") in {"1d", "daily", "day"}
+            )
+            reviewed_cn_index_bars = (
+                source_id in {"akshare", "tinysoft"}
+                and query.capability == "market_bars"
+                and query.parameters.get("asset_type") == "index"
+                and query.parameters.get("adjustment", "none") == "none"
                 and query.parameters.get("frequency") in {"1d", "daily", "day"}
             )
             reviewed_bond_bars = (
@@ -455,7 +475,12 @@ def resolve(
                 and gold_resolved[0] == "XAUUSD"
                 and source_id in {"ext_global_commodity", "mysql"}
             )
-            if not (reviewed_raw_bars or reviewed_bond_bars or reviewed_gold_spot):
+            if not (
+                reviewed_raw_bars
+                or reviewed_cn_index_bars
+                or reviewed_bond_bars
+                or reviewed_gold_spot
+            ):
                 reason = "data_not_equivalent"
         if reason is None and source_id == "ext_finance_mcp" and query.capability == "market_bars":
             from .providers_finance_market import validate_supported_query as validate_finance_query
@@ -660,6 +685,20 @@ def resolve(
                 "stock-company-profile",
                 "stock-company-operations",
             }:
+                reason = "data_not_equivalent"
+        if (
+            reason is None
+            and query.capability == "financials"
+            and source_id == "ext_sec_edgar"
+            and query.source == "auto"
+        ):
+            statements = query.parameters.get("statements") or []
+            if not (
+                isinstance(statements, list)
+                and statements
+                and all(s in {"submissions", "companyfacts"} for s in statements)
+            ):
+                # SEC EDGAR only serves US XBRL/submissions; never hijack CN/HK `indicators` etc.
                 reason = "data_not_equivalent"
         attempts.append(
             {
