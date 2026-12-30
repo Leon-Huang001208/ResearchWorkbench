@@ -116,7 +116,7 @@ BUILTIN_HARNESSES: list[dict[str, Any]] = [
         "custom_models": [],
         "model_flag": "-m",
         "working_dir": "",
-        "timeout_seconds": 150,
+        "timeout_seconds": 600,
         "supports_streaming": True,
         "supports_session_resume": True,
         "supports_mcp": True,
@@ -148,7 +148,7 @@ BUILTIN_HARNESSES: list[dict[str, Any]] = [
         "custom_models": [],
         "model_flag": "--model",
         "working_dir": "",
-        "timeout_seconds": 150,
+        "timeout_seconds": 600,
         "supports_streaming": True,
         "supports_session_resume": True,
         "supports_mcp": True,
@@ -180,7 +180,7 @@ BUILTIN_HARNESSES: list[dict[str, Any]] = [
         "custom_models": [],
         "model_flag": "--model",
         "working_dir": "",
-        "timeout_seconds": 150,
+        "timeout_seconds": 600,
         "supports_streaming": True,
         "supports_session_resume": True,
         "supports_mcp": True,
@@ -215,7 +215,7 @@ BUILTIN_HARNESSES: list[dict[str, Any]] = [
         "working_dir": "",
         "auth_env": "",
         "headers": {},
-        "timeout_seconds": 180,
+        "timeout_seconds": 600,
         "supports_streaming": True,
         "supports_session_resume": True,
         "supports_mcp": True,
@@ -247,7 +247,7 @@ BUILTIN_HARNESSES: list[dict[str, Any]] = [
         "custom_models": [],
         "model_flag": "-m",
         "working_dir": "",
-        "timeout_seconds": 150,
+        "timeout_seconds": 600,
         "supports_streaming": True,
         "supports_session_resume": False,
         "supports_mcp": True,
@@ -279,7 +279,7 @@ BUILTIN_HARNESSES: list[dict[str, Any]] = [
         "custom_models": [],
         "model_flag": "",
         "working_dir": "",
-        "timeout_seconds": 150,
+        "timeout_seconds": 600,
         "supports_streaming": True,
         "supports_session_resume": False,
         "supports_mcp": True,
@@ -311,7 +311,7 @@ BUILTIN_HARNESSES: list[dict[str, Any]] = [
         "custom_models": [],
         "model_flag": "--model",
         "working_dir": "",
-        "timeout_seconds": 150,
+        "timeout_seconds": 600,
         "supports_streaming": True,
         "supports_session_resume": False,
         "supports_mcp": True,
@@ -436,7 +436,7 @@ class SaveHarnessRequest(BaseModel):
     auth_token: str | None = Field(default=None, max_length=400)
     system_prompt: str = Field(default="", max_length=4000)
     headers: dict[str, str] = Field(default_factory=dict)
-    timeout_seconds: int = Field(default=150, ge=10, le=600)
+    timeout_seconds: int = Field(default=600, ge=10, le=1800)
     enabled: bool = True
     fingpt_supported: bool | None = None
     supports_streaming: bool | None = None
@@ -480,7 +480,7 @@ class UpdateHarnessRequest(BaseModel):
     auth_token: str | None = Field(default=None, max_length=400)
     system_prompt: str | None = Field(default=None, max_length=4000)
     headers: dict[str, str] | None = None
-    timeout_seconds: int | None = Field(default=None, ge=10, le=600)
+    timeout_seconds: int | None = Field(default=None, ge=10, le=1800)
     enabled: bool | None = None
     fingpt_supported: bool | None = None
     supports_streaming: bool | None = None
@@ -553,7 +553,7 @@ class ResolvedHarnessSpec(BaseModel):
     base_model: str = ""
     reasoning_effort: str = ""
     model_flag: str = "--model"
-    timeout_seconds: int = 150
+    timeout_seconds: int = 600
     headers: dict[str, str] = Field(default_factory=dict)
     auth_token: str = ""
     supports_streaming: bool = True

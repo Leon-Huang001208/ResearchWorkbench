@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "FinGPT `/compare` Studio V2.1 打磨：规整 Y 轴刻度与 `线性|对数` 坐标、修复相对强弱参考线遮挡、统一顶栏日期区间浮层、补齐分年度残年标注与基准 Alpha/Beta/IR、真实资产负债率 THS 回退及 2× HiDPI PNG 导出，保持 README 安装入口、端口与权限体系不变。",
-  "reason": "README 描述的安装入口、Web 流程、端口、账号与权限体系均未变化，本次属于 FinGPT Compare Studio V2.1 图表、交互与量化口径打磨。"
+  "summary": "提升 FinGPT 本地 CLI Harness（含 builtin-codex）默认单步超时 150s→600s（上限 1800s），并打通中证全收益/价格指数（.CSI，如 H00922.CSI）、申万一级行业指数（801xxx.SI WorkDisk 读穿）及北证指数（899xxx.BJ）行情与 K 线支持，保持 README 安装入口、端口与权限体系不变。",
+  "reason": "README 描述的安装入口、Web 流程、端口、账号与权限体系均未变化，本次属于 Harness 默认超时调优与 DataHub 指数契约/本地湖读穿补全。"
 }
