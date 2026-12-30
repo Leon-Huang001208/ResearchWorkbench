@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "合入 RSI Wave 2+3 完整研究员工作台与 M5 一键 ETF 自动回测：新增 WorkDisk 只读本地研报目录与账号隔离导入 API、PIT 湖只读 ETF 载体查询与自动回测方案规划器（仅限 M5 的 pit_lake_replay 凭据，M6 仍严格要求券商对账单），并在 React 前端落地 M1–M7 六阶段工作台组件与接线；不改变安装入口、端口、依赖或默认运行方式。",
-  "reason": "仅在既有 research_draft_routes、research_rsi 后端与 React ui_frontend 内部扩展研究员工作台界面与只读 PIT 湖回测规划能力，不改变 README 覆盖的安装、启动、端口、核心依赖或部署拓扑。"
+  "summary": "合入 RSI Wave 4 三轨实现：新增多资产策略模板注册与执行引擎（PB 分位、多因子综合择时、行业轮动 Top-K）、前端三模板参数编辑与分歧对照面板、以及基于白名单 CLI Harness（harness://builtin-agy）的严格隔离 PDF 证据提取能力，并同步 CI 分片（370→372）与文档；不改变安装入口、端口、依赖或默认运行方式。",
+  "reason": "仅在既有 RSI 后端模块与前端工作台内扩展策略模板与受控 CLI 提取通道，未新增 HTTP 端口、安装流程、核心依赖或部署拓扑。"
 }

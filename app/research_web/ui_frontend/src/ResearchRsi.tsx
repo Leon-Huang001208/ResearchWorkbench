@@ -256,6 +256,10 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
       input_market: r.result.input_market,
       sample_market_proxy: r.result.sample_market_proxy,
       sample_use: r.result.sample_use,
+      rule: r.result.rule,
+      strategy_template: r.result.strategy_template,
+      strategy_label: r.result.strategy_label,
+      template_params: r.result.template_params,
       parameters: r.result.parameters,
       tolerance: r.result.tolerance,
       periods: r.result.periods,
@@ -266,6 +270,9 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
   const latestComparison: ReproductionCompareResult | null = latestCompareEntry ? {
     status: latestCompareEntry.result.status,
     run_ids: latestCompareEntry.result.run_ids ?? latestCompareEntry.inputs,
+    strategy_template: latestCompareEntry.result.strategy_template,
+    strategy_label: latestCompareEntry.result.strategy_label,
+    template_params: latestCompareEntry.result.template_params,
     first_difference: typeof latestCompareEntry.result.first_difference === 'string'
       ? latestCompareEntry.result.first_difference
       : null,

@@ -23932,12 +23932,13 @@ Imports:
 - `pydantic`
 - `re`
 - `store`
+- `strategy_templates`
 - `typing`
 - `unicodedata`
 
 Classes:
 - `Window`
-  - methods: check_fields, valid_month
+  - methods: check_fields, valid_month, check_strategy_params
 - `Candidate`
   - methods: nonblank
 
@@ -23951,11 +23952,14 @@ Functions:
 - `_iter_clauses`
 - `_has_pb_conflict`
   - Return True if any clause contains an explicit negation, invalidation or competing PB rule.
+- `_has_template_conflict`
+  - Return True if any clause invalidates, contradicts, or negates the template rule.
+- `_has_affirmative`
 - `_pb_clauses`
   - Return True when all required affirmative PB clauses appear without competing instructions.
 - `_market_supported`
 - `_supported`
-  - Validate confirmed evidence support for structured data_rule and executable PB strategies.
+  - Validate confirmed evidence support for structured data_rule and executable strategies.
 - `_text_coverage`
 - `_summarize`
 - `apply`
@@ -23992,6 +23996,8 @@ Functions:
 - `_require_text`
 - `_validate_owner`
 - `_validate_source`
+- `parse_harness_recipient`
+  - Extract and strictly validate `<harness_id>` from a `harness://<harness_id>` URI.
 - `_validate_recipient`
 - `_validate_expiry`
 - `_has_owner_upload`
@@ -24109,13 +24115,12 @@ Functions:
 ## `app/research_web/research_rsi/reproduction.py`
 
 Module docstring:
-> Frozen PB(LF) rule, month-end decisions and field-level version comparison.
+> Pluggable strategy reproduction, month-end decisions and field-level version comparison.
 
 Imports:
+- `copy`
 - `core.observability`
 - `datetime`
-- `math`
-- `re`
 - `store`
 
 Functions:
@@ -24123,13 +24128,10 @@ Functions:
 - `record`
 - `assignment`
 - `_number`
-- `_parameters`
-- `_required_field_name`
-  - Select the single required strategy field (`pb` or `pb_lf`) consumed by `replay()`.
-- `_series`
-  - Validate and extract the required strategy series without blocking on display-only fields.
+- `_strategy_for_run`
 - `replay`
-  - Recompute immutable decisions, including corrections supplied by M7.
+  - Recompute immutable decisions across all supported strategy templates.
+- `_blocked_run`
 - `_reproduce`
 - `_compare`
 - `apply`
@@ -24228,6 +24230,7 @@ Module docstring:
 
 Imports:
 - `asyncio`
+- `contextlib`
 - `contextvars`
 - `contracts`
 - `core.observability`
@@ -24238,8 +24241,10 @@ Imports:
 - `os`
 - `pathlib`
 - `re`
+- `signal`
 - `stat`
 - `store`
+- `subprocess`
 - `tempfile`
 - `urllib.parse`
 
@@ -24271,8 +24276,71 @@ Functions:
 - `extraction_policy`
   - Only a server-side grant for this exact upload may enable dispatch.
 - `_sample_inventory`
+- `_redact_cli_text`
+- `_resolve_harness_registry`
+- `_match_allowed_harness_model`
+  - Validate requested_model against the harness's enabled models and resolve (concrete, base, effort).
+- `_build_harness_cli_argv`
+- `_resolve_harness_execution`
+  - Resolve and strictly validate a `harness://<id>` recipient and model (fail closed).
+- `_terminate_subprocess_group`
+- `_parse_json_dict_text`
+- `_unwrap_harness_payload`
+- `_parse_harness_json_output`
+- `_invoke_harness_extract`
 - `extract`
   - The default connector supports explicit free or per-request fixed tariffs only.
+
+
+## `app/research_web/research_rsi/strategy_templates.py`
+
+Module docstring:
+> Pluggable, strictly fail-closed strategy template registry for RSI reproduction.
+
+Imports:
+- `__future__`
+- `contracts`
+- `copy`
+- `core.observability`
+- `math`
+- `re`
+- `store`
+- `typing`
+
+Functions:
+- `is_finite_number`
+- `_require`
+- `get_template_meta`
+- `strategy_label`
+- `_validate_field_name`
+- `_validate_composite_params`
+- `_validate_sector_params`
+- `build_base_params`
+  - Merge template defaults with rule.strategy_params and validate structurally.
+- `validate_template_rule`
+  - Validate structured data_rule parameters for evidence confirmation.
+- `resolve_parameters`
+  - Resolve parameters for original, migration, or single-parameter innovation.
+- `required_field_names`
+  - Return the exact field names required to execute the template.
+- `_validate_monthly_series`
+  - Validate one coverage field's monthly continuity and readiness.
+- `validate_coverage_for_template`
+  - Validate coverage inputs for a non-PB template without mutating inputs.
+- `_pb_series`
+  - Preserve exact PB series validation & StoreError(422) semantics.
+- `_replay_pb`
+- `_combined_version`
+- `_replay_composite_score_timing`
+- `_replay_sector_rotation_top_k`
+- `replay`
+  - Dispatch deterministic monthly replay for any supported strategy template.
+- `_close_under_both`
+- `_dicts_differ_weights`
+- `_breakdowns_differ`
+- `_score_maps_differ`
+- `compare_period`
+  - Compare two period records and return `(diff_fields, action_changed)`.
 
 
 ## `app/research_web/research_skills/__init__.py`
