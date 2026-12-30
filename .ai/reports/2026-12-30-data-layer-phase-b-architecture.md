@@ -1,6 +1,7 @@
 # Data Layer Phase B: L0 Shared Kernel & UnifiedLakeReader Split (2026-12-30)
 
 <!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"将跨 Web/离线引擎重复维护的 WorkDisk 身份、SQLite PRAGMA、来源映射表下沉至纯标准库 L0 内核 core/lake_common.py，并将 LocalDataReader 内部 Option-A 读穿逻辑拆出为 unified_lake_reader.py，保持外部契约、路由、依赖与边界不变。","diagrams":[]} -->
+<!-- architecture-review {"group":"dual-runtime","structure":"unchanged","reason":"Dockerfile 同步将纯标准库 core/lake_common.py 加入既有 core/ 拷贝闭包，不新增镜像层、依赖、端口或运行节点。","diagrams":[]} -->
 
 ## Scope & Structure Decision
 
