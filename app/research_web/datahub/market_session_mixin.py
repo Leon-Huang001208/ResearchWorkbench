@@ -7,13 +7,21 @@ import math
 import os
 import re
 import sys
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from core.observability import get_logger
 
 from ..store import StoreError
 from .contracts import BusinessQuery
+
+if TYPE_CHECKING:
+    from .host_protocol import DataHubHostProtocol
+
+    _MixinBase = DataHubHostProtocol
+else:
+    _MixinBase = object
 
 log = get_logger(__name__)
 
@@ -26,11 +34,11 @@ def bounded_sample(rows: list[dict], budget: int = 32768) -> list[dict]:
     return _hub_pkg().bounded_sample(rows, budget=budget)
 
 
-class DataHubMarketSessionMixin:
+class DataHubMarketSessionMixin(_MixinBase):
     """Mixin encapsulating market pre-open fallback policy and last-valid session caching."""
 
     @staticmethod
-    def _is_preopen_empty_market_quotes(rows) -> bool:
+    def _is_preopen_empty_market_quotes(rows: list[dict[str, Any]]) -> bool:
         if not rows:
             return True
         has_pos_amount = False
@@ -78,7 +86,7 @@ class DataHubMarketSessionMixin:
         return not has_pos_amount and not has_nonzero_pct
 
     @staticmethod
-    def _is_preopen_empty_sector_flows(rows) -> bool:
+    def _is_preopen_empty_sector_flows(rows: list[dict[str, Any]]) -> bool:
         if not rows:
             return True
         for row in rows:
@@ -89,7 +97,7 @@ class DataHubMarketSessionMixin:
                 return False
         return True
 
-    def _read_snapshot_rows(self, sid: str, dataset_id: str | None):
+    def _read_snapshot_rows(self, sid: str, dataset_id: str | None) -> list[dict[str, Any]]:
         if not isinstance(dataset_id, str) or not dataset_id:
             return []
         try:
@@ -99,13 +107,15 @@ class DataHubMarketSessionMixin:
         except (StoreError, ValueError, TypeError):
             return []
 
-    def _last_valid_session_path(self, fingerprint: str):
+    def _last_valid_session_path(self, fingerprint: str) -> Path | None:
         safe_fp = re.sub(r"[^a-zA-Z0-9_-]", "", str(fingerprint or ""))[:64]
         if not safe_fp:
             return None
         return self.store.root / "market-cache" / "last-valid-sessions" / f"{safe_fp}.json"
 
-    def _save_last_valid_market_session(self, fingerprint: str, current: dict, rows) -> None:
+    def _save_last_valid_market_session(
+        self, fingerprint: str, current: dict[str, Any], rows: list[dict[str, Any]]
+    ) -> None:
         path = self._last_valid_session_path(fingerprint)
         if path is None or not rows:
             return
@@ -152,7 +162,9 @@ class DataHubMarketSessionMixin:
             )
         return None
 
-    def _market_history_authorized(self, sid, query, candidate):
+    def _market_history_authorized(
+        self, sid: str, query: BusinessQuery, candidate: dict[str, Any]
+    ) -> bool:
         meta = candidate.get("provider_metadata", {})
         if not isinstance(meta, dict) or candidate.get("query_fingerprint") != query.fingerprint():
             return False

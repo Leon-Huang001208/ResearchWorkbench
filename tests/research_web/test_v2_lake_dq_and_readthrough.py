@@ -1793,3 +1793,371 @@ def test_local_store_routes_serve_unified_lake_status_gaps_and_guard_legacy_sync
         assert not unused_legacy_root.exists()
     finally:
         reader.close()
+
+
+def test_unified_lake_status_disk_usage_ttl_cache_and_write_invalidation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lake_root = tmp_path / "lake_ttl_cache"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    ensure_databases(db_path=db_path, knowledge_path=lake_root / "knowledge" / "knowledge.sqlite3")
+    (lake_root / "lake" / "bronze").mkdir(parents=True, exist_ok=True)
+    (lake_root / "lake" / "bronze" / "part1.parquet").write_bytes(b"a" * 256)
+
+    now = [datetime(2026, 12, 30, 12, 0, 0, tzinfo=UTC)]
+    reader = LocalDataReader(
+        root=tmp_path / "unused_legacy",
+        lake_root=lake_root,
+        enabled=True,
+        require_workdisk=False,
+        clock=lambda: now[0],
+    )
+    scan_calls = 0
+    orig_scan = LocalDataReader._safe_dir_bytes
+
+    def counting_scan(path: Path) -> int:
+        nonlocal scan_calls
+        scan_calls += 1
+        return orig_scan(path)
+
+    monkeypatch.setattr(reader, "_safe_dir_bytes", counting_scan)
+    try:
+        # 1. Cold call scans bronze/silver/gold/snapshots (4 dir scans)
+        s1 = reader.unified_lake_status_summary()
+        assert s1 is not None
+        assert s1["disk_usage"]["partitions_bytes"] == 256
+        assert scan_calls == 4
+
+        # 2. Second call within 60s hits cache -> 0 new rglob scans
+        now[0] = datetime(2026, 12, 30, 12, 0, 30, tzinfo=UTC)
+        s2 = reader.unified_lake_status_summary()
+        assert s2 is not None
+        assert s2["disk_usage"] == s1["disk_usage"]
+        assert scan_calls == 4
+
+        # 3. Advancing past 60s TTL triggers fresh scan
+        (lake_root / "lake" / "bronze" / "part2.parquet").write_bytes(b"b" * 128)
+        now[0] = datetime(2026, 12, 30, 12, 1, 5, tzinfo=UTC)
+        s3 = reader.unified_lake_status_summary()
+        assert s3 is not None
+        assert s3["disk_usage"]["partitions_bytes"] == 384
+        assert scan_calls == 8
+
+        # 4. Writing to SQLite DB auto-invalidates cache immediately even within 60s
+        with connect_research(db_path) as conn:
+            conn.execute(
+                "INSERT INTO trading_calendar(market, trade_date, is_trading_day, source) "
+                "VALUES ('CN', '2026-12-30', 1, 'akshare')"
+            )
+            conn.commit()
+        (lake_root / "lake" / "bronze" / "part3.parquet").write_bytes(b"c" * 64)
+        now[0] = datetime(2026, 12, 30, 12, 1, 10, tzinfo=UTC)
+        s4 = reader.unified_lake_status_summary()
+        assert s4 is not None
+        assert s4["disk_usage"]["partitions_bytes"] == 448
+        assert scan_calls == 12
+    finally:
+        reader.close()
+
+
+def test_unified_lake_status_asset_coverage_summary(tmp_path: Path) -> None:
+    lake_root = tmp_path / "lake_asset_cov"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    ensure_databases(db_path=db_path, knowledge_path=lake_root / "knowledge" / "knowledge.sqlite3")
+
+    with connect_research(db_path) as conn:
+        conn.executemany(
+            """
+            INSERT INTO dim_assets
+            (symbol, code, name, asset_type, exchange, board_type, list_date, as_of_date, source)
+            VALUES (?, ?, ?, ?, ?, 'MAIN', ?, ?, 'test')
+            """,
+            [
+                ("600519.SH", "600519", "贵州茅台", "stock", "SH", "2001-08-27", "2026-12-30"),
+                ("000001.SZ", "000001", "平安银行", "stock", "SZ", "1991-04-03", "2026-12-30"),
+                (
+                    "H00922.CSI",
+                    "H00922",
+                    "中证红利全收益",
+                    "benchmark",
+                    "CSI",
+                    "2008-05-26",
+                    "2026-12-30",
+                ),
+                ("399300.CNI", "399300", "国证300", "benchmark", "CNI", "2005-04-08", "2026-12-30"),
+                ("801010.SI", "801010", "农林牧渔", "sw1", "SI", "1999-12-30", "2026-12-30"),
+                ("000300.SH", "000300", "沪深300", "benchmark", "SH", "2005-04-08", "2026-12-30"),
+                ("510300.SH", "510300", "沪深300ETF", "etf", "SH", "2012-05-28", "2026-12-30"),
+                ("000001.OF", "000001", "华夏成长", "fund", "OF", "2001-12-18", "2026-12-30"),
+                ("113050.SH", "113050", "南银转债", "bond", "SH", "2021-07-01", "2026-12-30"),
+                ("00700.HK", "00700", "腾讯控股", "hk_stock", "HK", "2004-06-16", "2026-12-30"),
+                ("AAPL.US", "AAPL", "Apple", "us_stock", "US", "1980-12-12", "2026-12-30"),
+                ("AU0.FUT", "AU0", "沪金主连", "futures", "SHFE", "2008-01-09", "2026-12-30"),
+            ],
+        )
+        conn.executemany(
+            """
+            INSERT INTO bars_daily_raw
+            (symbol, trade_date, asset_type, open, high, low, close, available_at, pit_basis, source)
+            VALUES (?, ?, ?, 10.0, 11.0, 9.0, 10.5, ?, 'vendor_native', 'baostock')
+            """,
+            [
+                ("600519.SH", "2010-01-04", "stock", "2010-01-04"),
+                ("600519.SH", "2026-12-30", "stock", "2026-12-30"),
+                ("510300.SH", "2015-01-05", "etf", "2015-01-05"),
+                ("510300.SH", "2026-12-29", "etf", "2026-12-29"),
+                ("H00922.CSI", "2009-01-05", "benchmark", "2009-01-05"),
+                ("H00922.CSI", "2026-12-30", "benchmark", "2026-12-30"),
+            ],
+        )
+        conn.execute(
+            "UPDATE data_catalog SET min_date = '2020-01-02', max_date = '2026-12-28' "
+            "WHERE table_name = 'bond_daily_raw'"
+        )
+        conn.execute(
+            "UPDATE data_catalog SET min_date = '2018-01-02', max_date = '2026-12-27' "
+            "WHERE table_name = 'fund_records_pit'"
+        )
+
+    reader = LocalDataReader(
+        root=tmp_path / "unused_legacy",
+        lake_root=lake_root,
+        enabled=True,
+        require_workdisk=False,
+    )
+    try:
+        status = reader.unified_lake_status_summary(include_disk_usage=False)
+        assert status is not None
+        cov = status["asset_coverage_summary"]
+        assert isinstance(cov, list)
+        by_key = {item["key"]: item for item in cov}
+        assert [item["key"] for item in cov] == [
+            "a_shares",
+            "csi_indices",
+            "cni_indices",
+            "sw_indices",
+            "cn_indices",
+            "etfs",
+            "funds",
+            "bonds",
+            "overseas",
+            "derivatives",
+        ]
+        assert by_key["a_shares"]["count"] == 2
+        assert by_key["a_shares"]["min_date"] == "2010-01-04"
+        assert by_key["a_shares"]["max_date"] == "2026-12-30"
+        assert by_key["etfs"]["count"] == 1
+        assert by_key["etfs"]["min_date"] == "2015-01-05"
+        assert by_key["etfs"]["max_date"] == "2026-12-29"
+        assert by_key["csi_indices"]["count"] == 1
+        assert by_key["csi_indices"]["min_date"] == "2009-01-05"
+        assert by_key["cni_indices"]["count"] == 1
+        assert by_key["sw_indices"]["count"] == 1
+        assert by_key["sw_indices"]["min_date"] == "1999-12-30"
+        assert by_key["funds"]["count"] == 1
+        assert by_key["funds"]["min_date"] == "2018-01-02"
+        assert by_key["bonds"]["count"] == 1
+        assert by_key["bonds"]["min_date"] == "2020-01-02"
+        assert by_key["overseas"]["count"] == 2
+        assert by_key["derivatives"]["count"] == 1
+    finally:
+        reader.close()
+
+
+def test_read_bars_batch_single_query_dynamic_adjustment_and_compare_prefetch_wiring(
+    tmp_path: Path,
+) -> None:
+    from types import SimpleNamespace
+
+    from app.research_web.fingpt_harness.compare_prefetch import run_compare_prefetch
+
+    lake_root = tmp_path / "lake_batch_bars"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    ensure_databases(db_path=db_path, knowledge_path=lake_root / "knowledge" / "knowledge.sqlite3")
+
+    dates = [
+        "2026-12-01",
+        "2026-12-02",
+        "2026-12-03",
+        "2026-12-04",
+        "2026-12-07",
+        "2026-12-08",
+    ]
+    with connect_research(db_path) as conn:
+        for i, d in enumerate(dates):
+            conn.execute(
+                """
+                INSERT INTO bars_daily_raw
+                (symbol, trade_date, asset_type, open, high, low, close, preclose, volume, amount,
+                 turnover_rate_pct, pct_chg, available_at, pit_basis, source)
+                VALUES (?, ?, 'stock', ?, ?, ?, ?, ?, 10000, 1.5e8, 1.2, 0.5, ?, 'vendor_native', 'baostock')
+                """,
+                ("600519.SH", d, 100.0 + i, 102.0 + i, 99.0 + i, 100.0 + i, 99.5 + i, d),
+            )
+            conn.execute(
+                """
+                INSERT INTO bars_daily_raw
+                (symbol, trade_date, asset_type, open, high, low, close, preclose, volume, amount,
+                 turnover_rate_pct, pct_chg, available_at, pit_basis, source)
+                VALUES (?, ?, 'stock', ?, ?, ?, ?, ?, 20000, 2.0e8, 2.1, 1.0, ?, 'vendor_native', 'baostock')
+                """,
+                (
+                    "300308.SZ",
+                    d,
+                    50.0 + i * 2,
+                    52.0 + i * 2,
+                    49.0 + i * 2,
+                    50.0 + i * 2,
+                    49.0 + i * 2,
+                    d,
+                ),
+            )
+            # Store 000300 as .CSI in lake to test .SH <-> .CSI alias resolution
+            conn.execute(
+                """
+                INSERT INTO bars_daily_raw
+                (symbol, trade_date, asset_type, open, high, low, close, preclose, volume, amount,
+                 available_at, pit_basis, source)
+                VALUES (?, ?, 'benchmark', ?, ?, ?, ?, ?, 50000, 3.0e9, ?, 'vendor_native', 'akshare_csindex')
+                """,
+                (
+                    "000300.CSI",
+                    d,
+                    3800.0 + i * 10,
+                    3820.0 + i * 10,
+                    3790.0 + i * 10,
+                    3800.0 + i * 10,
+                    3795.0 + i * 10,
+                    d,
+                ),
+            )
+        conn.executemany(
+            """
+            INSERT INTO adjustment_factors
+            (symbol, trade_date, adj_factor, cum_factor, ex_div_date, factor_contract, available_at, pit_basis, source)
+            VALUES (?, ?, ?, ?, ?, 'baostock_fore_v1', ?, 'vendor_native', 'baostock')
+            """,
+            [
+                ("600519.SH", "2026-12-01", 0.50, 1.0, None, "2026-12-01"),
+                ("600519.SH", "2026-12-04", 1.00, 2.0, "2026-12-04", "2026-12-04"),
+            ],
+        )
+
+    reader = LocalDataReader(
+        root=tmp_path / "unused_legacy",
+        lake_root=lake_root,
+        enabled=True,
+        require_workdisk=False,
+    )
+    try:
+        batch_qfq = reader.read_bars_batch(
+            ["600519.SH", "300308.SZ", "000300.SH", "999999.SH"],
+            "2026-12-01",
+            "2026-12-08",
+            adjust="qfq",
+        )
+        assert set(batch_qfq.keys()) == {"600519.SH", "300308.SZ", "000300.SH"}
+        assert len(batch_qfq["600519.SH"]) == 6
+        assert batch_qfq["600519.SH"][0]["close"] == pytest.approx(50.0, abs=1e-8)
+        assert batch_qfq["600519.SH"][3]["close"] == pytest.approx(103.0, abs=1e-8)
+        assert batch_qfq["300308.SZ"][0]["close"] == pytest.approx(50.0, abs=1e-8)
+        assert batch_qfq["000300.SH"][0]["asset"] == "000300.SH"
+        assert batch_qfq["000300.SH"][0]["close"] == pytest.approx(3800.0, abs=1e-8)
+
+        batch_none = reader.read_bars_batch(
+            ["600519.SH"], "2026-12-01", "2026-12-08", adjust="none"
+        )
+        assert batch_none["600519.SH"][0]["close"] == pytest.approx(100.0, abs=1e-8)
+
+        # Strict PIT as_of excludes later bars & later ex-div factors
+        batch_pit = reader.read_bars_batch(
+            ["600519.SH"], "2026-12-01", "2026-12-08", adjust="qfq", as_of="2026-12-03"
+        )
+        assert [r["date"] for r in batch_pit["600519.SH"]] == [
+            "2026-12-01",
+            "2026-12-02",
+            "2026-12-03",
+        ]
+        assert batch_pit["600519.SH"][0]["close"] == pytest.approx(100.0, abs=1e-8)
+
+        with pytest.raises(ValueError, match="unsupported_adjustment"):
+            reader.read_bars_batch(["600519.SH"], "2026-12-01", "2026-12-08", adjust="bad")
+
+        # End-to-end compare_prefetch batch lake hit + fallback for missing symbol
+        kline_tool_calls: list[tuple[str, str]] = []
+
+        class _BatchCompareHub:
+            def __init__(self, local_reader: LocalDataReader) -> None:
+                self.local_reader = local_reader
+                self._ds: dict[str, list[dict[str, Any]]] = {}
+
+            async def execute_tool(
+                self, session_id: str, call_id: str, tool_name: str, args: dict[str, Any]
+            ) -> dict[str, Any]:
+                if tool_name in {"get_stock_kline", "get_index_kline"}:
+                    sym = str(args.get("asset") or args.get("index") or "")
+                    kline_tool_calls.append((tool_name, sym))
+                    if sym == "000858.SZ":
+                        ds_id = f"ds-{call_id}"
+                        self._ds[ds_id] = [
+                            {"asset": sym, "date": d, "close": 140.0 + i, "turnover": 1.0e8}
+                            for i, d in enumerate(dates)
+                        ]
+                        return {"status": "complete", "provider": "akshare", "dataset_id": ds_id}
+                return {"status": "failed", "error": "unused"}
+
+            def rows(
+                self, session_id: str, dataset_id: str, offset: int, limit: int
+            ) -> dict[str, Any]:
+                items = self._ds.get(dataset_id, [])
+                return {"items": items[offset : offset + limit], "total": len(items)}
+
+        hub = _BatchCompareHub(reader)
+        out = asyncio.run(
+            run_compare_prefetch(
+                research_service=SimpleNamespace(datahub=hub),
+                workspace=None,
+                session_id="sess-batch-lake",
+                referenced_tickers=[
+                    {
+                        "symbol": "600519.SH",
+                        "name": "贵州茅台",
+                        "market": "CN",
+                        "asset_type": "stock",
+                    },
+                    {
+                        "symbol": "300308.SZ",
+                        "name": "中际旭创",
+                        "market": "CN",
+                        "asset_type": "stock",
+                    },
+                    {
+                        "symbol": "000858.SZ",
+                        "name": "五粮液",
+                        "market": "CN",
+                        "asset_type": "stock",
+                    },
+                ],
+                prompt="",
+                compare_options={
+                    "window": "custom",
+                    "start_date": "2026-12-01",
+                    "end_date": "2026-12-08",
+                    "benchmark_symbol": "000300.SH",
+                },
+                as_of="2026-12-08",
+            )
+        )
+        assert out is not None
+        # 600519.SH, 300308.SZ, and benchmark 000300.SH were served by read_bars_batch (0 DataHub kline calls!)
+        # Only missing symbol 000858.SZ fell back to DataHub get_stock_kline!
+        assert kline_tool_calls == [("get_stock_kline", "000858.SZ")]
+        bundle = out["compare_bundle"]
+        assert [a["symbol"] for a in bundle["assets"]] == ["600519.SH", "300308.SZ", "000858.SZ"]
+        assert bundle["date_range"]["trading_days"] == 6
+        assert bundle["benchmark"] is not None
+        assert bundle["benchmark"]["symbol"] == "000300.SH"
+        assert bundle["chart_spec"] is not None
+    finally:
+        reader.close()

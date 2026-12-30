@@ -7,30 +7,40 @@ import hashlib
 import json
 import os
 import re
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from core.observability import get_logger
 
 from ..store import StoreError
 from . import providers
 
+if TYPE_CHECKING:
+    from .host_protocol import DataHubHostProtocol
+
+    _MixinBase = DataHubHostProtocol
+else:
+    _MixinBase = object
+
 log = get_logger(__name__)
 
 
-class DataHubWeeklyReportMixin:
+class DataHubWeeklyReportMixin(_MixinBase):
     """Mixin encapsulating weekly report data collection and frozen input registration."""
 
     async def collect_report_weekly(
         self,
-        sid,
-        call_id,
-        cutoff,
+        sid: str,
+        call_id: str,
+        cutoff: Any,
         *,
-        provider=None,
-        verification_receipts=None,
-        run_root=None,
-        manifest=None,
-        prepare_excel=None,
-    ):
+        provider: Any = None,
+        verification_receipts: dict[str, Any] | None = None,
+        run_root: str | Path | None = None,
+        manifest: Any = None,
+        prepare_excel: Callable[[], Awaitable[Any]] | None = None,
+    ) -> dict[str, Any]:
         """Private Host-only collection with ordinary ownership and raw snapshots.
 
         No HTTP route or DSH Tool accepts this request. Comparison inputs are
@@ -394,9 +404,8 @@ class DataHubWeeklyReportMixin:
             if task.done():
                 self.tasks.pop((sid, call_id), None)
 
-    def _report_weekly_run_context(self, sid, run_root, manifest):
+    def _report_weekly_run_context(self, sid: str, run_root: str | Path, manifest: Any) -> str:
         """Bind private source resources to the exact owned report Run."""
-        from pathlib import Path
 
         row = self.store.session(sid)
         binding = row.get("report_workflow", {})
@@ -461,7 +470,15 @@ class DataHubWeeklyReportMixin:
             else "formal"
         )
 
-    def register_report_weekly_inputs(self, sid, call_id, cutoff, *, run_root, manifest):
+    def register_report_weekly_inputs(
+        self,
+        sid: str,
+        call_id: str,
+        cutoff: Any,
+        *,
+        run_root: str | Path,
+        manifest: Any,
+    ) -> dict[str, str]:
         """Register actual Run Excel bytes for first calibration, never pass flags."""
         from ..report_workflows.weekly_data import build_weekly_data_contract
         from ..report_workflows.weekly_sources import capture_excel_comparison

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.observability import get_logger
 
@@ -13,6 +13,13 @@ from ..market_store import MarketStoreError
 from ..store import StoreError
 from . import providers
 from .contracts import BusinessQuery, is_concrete_source
+
+if TYPE_CHECKING:
+    from .host_protocol import DataHubHostProtocol
+
+    _MixinBase = DataHubHostProtocol
+else:
+    _MixinBase = object
 
 log = get_logger(__name__)
 
@@ -35,10 +42,10 @@ def _valid_gap_response(
     )
 
 
-class DataHubLocalReadThroughMixin:
+class DataHubLocalReadThroughMixin(_MixinBase):
     """Mixin encapsulating WorkDisk unified lake / warehouse read-through and gap stitching."""
 
-    def _can_plan_wind_gaps(self, query):
+    def _can_plan_wind_gaps(self, query: BusinessQuery) -> bool:
         """Only trusted warehouse raw-bar planning may defer the original span cap."""
         if (
             self.warehouse is None
@@ -62,7 +69,14 @@ class DataHubLocalReadThroughMixin:
             return str(exc) == "workload_too_large"
         return False
 
-    async def _warehouse_read(self, sid, query, initial, *, system_scope=False):
+    async def _warehouse_read(
+        self,
+        sid: str,
+        query: BusinessQuery,
+        initial: Any,
+        *,
+        system_scope: bool = False,
+    ) -> tuple[providers.Result | None, Any]:
         if self.warehouse is None or self.storage_runner is None:
             return None, initial
         resolution = initial
@@ -136,13 +150,13 @@ class DataHubLocalReadThroughMixin:
 
     async def _local_store_read(
         self,
-        sid,
-        query,
-        initial,
+        sid: str,
+        query: BusinessQuery,
+        initial: Any,
         *,
         call_id: str | None = None,
         system_scope: bool = False,
-    ):
+    ) -> tuple[providers.Result | None, Any]:
         if self.local_reader is None or not isinstance(query, BusinessQuery) or query.refresh:
             return None, initial
         plan_fn = getattr(self.local_reader, "plan_read_through", None)
@@ -288,7 +302,7 @@ class DataHubLocalReadThroughMixin:
 
     async def _stitch_local_gaps(
         self,
-        sid,
+        sid: str,
         call_id: str,
         query: BusinessQuery,
         local_result: providers.Result,
@@ -342,7 +356,7 @@ class DataHubLocalReadThroughMixin:
                 )
                 return None
 
-            if not _valid_gap_response(
+            if not local_result.provider_id or not _valid_gap_response(
                 gap_res, local_result.provider_id, gap_resolution.provider_id, required
             ):
                 log.warning(
