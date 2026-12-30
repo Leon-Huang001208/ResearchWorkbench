@@ -6,9 +6,14 @@ import { stageUrl } from './rsi-navigation';
 import './styles/research-drafts.css';
 
 type Reference = { source_id: string; version: string };
-type Source = Reference & {
+export type Source = Reference & {
   title: string; origin: string; href: string; sample: boolean; sample_note?: string; allowed_use: string; output_location: string;
 };
+export type UploadResponse = {
+  source: Source;
+  upload: { owner: string; sha256: string; filename: string; size_bytes: number; uploaded_at: string };
+};
+const MAX_UPLOAD_BYTES = 30 * 1024 * 1024;
 export type Draft = {
   id: string; status: 'draft'; source: Source; question: string; as_of: string; next_step: string;
 };
@@ -88,8 +93,87 @@ export function ResearchDrafts({ entry, children }: Props) {
   </>;
 }
 
+export function PdfUploadControl({ current, onUploaded }: {
+  current: () => boolean;
+  onUploaded?: (source: Source) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const active = useRef<AbortController | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [feedback, setFeedback] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => () => active.current?.abort(), []);
+
+  async function handleFile(file: File | undefined) {
+    if (!file || uploading || !current()) return;
+    setFeedback('');
+    setError('');
+    if (!file.name.toLowerCase().endsWith('.pdf')) {
+      setError('仅支持上传 PDF 原件（.pdf）。');
+      return;
+    }
+    if (file.size <= 0) {
+      setError('所选 PDF 文件为空。');
+      return;
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setError('单个 PDF 不得超过 30 MB。');
+      return;
+    }
+    const controller = active.current = new AbortController();
+    setUploading(true);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      const result = await request<UploadResponse>('/uploads', controller.signal, form, 'POST');
+      if (controller.signal.aborted || !current()) return;
+      setFeedback(`已上传 ${result.source.title} · 版本 ${result.source.version.slice(0, 12)}`);
+      onUploaded?.(result.source);
+    } catch (err) {
+      if (controller.signal.aborted || !current()) return;
+      const { status, code, message } = (err ?? {}) as { status?: number; code?: string; message?: string };
+      if (status === 403 && code === 'upload_identity_required') {
+        setError('上传真实原件需要已核实的独立账号。');
+      } else {
+        setError(message || failure(err) || '上传 PDF 失败，请核对文件后重试。');
+      }
+    } finally {
+      active.current = null;
+      if (!controller.signal.aborted && current()) setUploading(false);
+      if (inputRef.current) inputRef.current.value = '';
+    }
+  }
+
+  return <div className="rsi-upload-control" data-rsi-upload="">
+    <input
+      ref={inputRef}
+      type="file"
+      accept="application/pdf,.pdf"
+      className="rsi-upload-input"
+      aria-label="上传研报 PDF"
+      data-rsi-upload-input=""
+      onChange={event => { void handleFile(event.currentTarget.files?.[0]); }}
+    />
+    <div className="rwb-draft-actions">
+      <Button
+        size="sm"
+        variant="secondary"
+        pending={uploading}
+        disabled={uploading}
+        data-rsi-upload-btn=""
+        onClick={() => inputRef.current?.click()}
+      >
+        {uploading ? '正在上传…' : '上传 PDF'}
+      </Button>
+    </div>
+    {feedback && <StatusBanner tone="success" data-rsi-upload-feedback="">{feedback}</StatusBanner>}
+    {error && <StatusBanner tone="danger" data-rsi-upload-error="">{error}</StatusBanner>}
+  </div>;
+}
+
 function DraftPanel({ entry, account, hash, source }: Props & { account: string; hash: string; source?: Reference }) {
   const [screen, setScreen] = useState<Screen>({ kind: 'loading' });
+  const [uploadNotice, setUploadNotice] = useState('');
   const active = useRef<AbortController | null>(null);
   const current = () => account === resolveCurrentAccountId() && hash === currentHash();
 
@@ -113,9 +197,18 @@ function DraftPanel({ entry, account, hash, source }: Props & { account: string;
     }
   }
 
-  const listSources = () => load(async signal => ({
-    kind: entry === 'today' ? 'ready' : 'sources', items: (await request<{ items: Source[] }>('/sources', signal)).items,
+  const listSources = (forceSources = false) => load(async signal => ({
+    kind: entry === 'today' && !forceSources ? 'ready' : 'sources',
+    items: (await request<{ items: Source[] }>('/sources', signal)).items,
   }));
+  const handleUploaded = (uploaded: Source) => {
+    setUploadNotice(`已上传 ${uploaded.title} · 版本 ${uploaded.version.slice(0, 12)}`);
+    if (entry === 'projects') {
+      void openPreview(uploaded, 'preview');
+    } else {
+      void listSources(true);
+    }
+  };
   const openPreview = (ref: Reference, kind: 'preview' | 'report') => load(async signal => {
     if (!ref.source_id || !ref.version) return { kind: 'error', message: '研报链接缺少唯一的来源或版本，请核对链接。' };
     const preview = await request<Preview>('/preview', signal, reference(ref));
@@ -158,19 +251,30 @@ function DraftPanel({ entry, account, hash, source }: Props & { account: string;
   return <section className="rwb-drafts" data-research-drafts={entry} aria-label="研究草稿">
     {entry !== 'today' && <div className="rwb-draft-row">
       <h2>{entry === 'projects' ? '研究草稿' : source ? '研报详情' : '研究项目 · 可用研报'}</h2>
-      {source ? <a href={directory}>返回目录</a> : screen.kind === 'projects' && <a href="#/today">从今日页选择研报</a>}
+      <div className="rwb-draft-actions">
+        {!source && screen.kind !== 'unavailable' && <PdfUploadControl current={current} onUploaded={handleUploaded} />}
+        {source ? <a href={directory}>返回目录</a> : screen.kind === 'projects' && <a href="#/today">从今日页选择研报</a>}
+      </div>
     </div>}
+    {uploadNotice && <StatusBanner tone="success" onDismiss={() => setUploadNotice('')} data-rsi-upload-notice="">{uploadNotice}</StatusBanner>}
     {screen.kind === 'unavailable' && <span role="status">当前账号暂不能使用研究草稿，请联系管理员确认访问权限。</span>}
-    {screen.kind === 'ready' && !screen.items.length && <span>暂无可用研报。</span>}
+    {screen.kind === 'ready' && !screen.items.length && <div className="rwb-draft-row">
+      <span>暂无可用研报。</span>
+      <PdfUploadControl current={current} onUploaded={handleUploaded} />
+    </div>}
     {screen.kind === 'ready' && screen.items.length > 0 && <div className="rwb-draft-row">
       <div className="rwb-draft-copy"><strong>新建研究项目</strong><span>从研报保存问题，稍后核验原文。</span></div>
-      <Button size="sm" variant="primary" onClick={() => setScreen({ kind: 'sources', items: screen.items })}>选择研报</Button>
+      <div className="rwb-draft-actions">
+        <PdfUploadControl current={current} onUploaded={handleUploaded} />
+        <Button size="sm" variant="primary" onClick={() => setScreen({ kind: 'sources', items: screen.items })}>选择研报</Button>
+      </div>
     </div>}
     {screen.kind === 'loading' && <span role="status">正在核对访问权限…</span>}
     {screen.kind === 'error' && <StatusBanner tone="warning" actions={<Button size="sm" onClick={reset}>返回</Button>}>
       {screen.restricted && <>草稿 · {screen.restricted.id} · </>}{screen.message}
     </StatusBanner>}
     {screen.kind === 'sources' && <>
+      {entry === 'today' && <PdfUploadControl current={current} onUploaded={handleUploaded} />}
       {!screen.items.length && <span>暂无可用研报。</span>}
       {screen.items.map(item => <div className="rwb-draft-row" key={item.href}>
         <div className="rwb-draft-copy"><strong>{item.title}</strong><span>{item.sample ? '样例' : '研报'} · {item.origin} · 版本 {item.version}</span></div>
@@ -214,6 +318,15 @@ function DraftPanel({ entry, account, hash, source }: Props & { account: string;
   </section>;
 }
 
+function previewHref(source: Source) {
+  if (source.sample) return source.href;
+  const base = withReportsBase(source.href);
+  const pageUser = (globalThis as { __RWB_USER_ID__?: string }).__RWB_USER_ID__;
+  if (!pageUser) return base;
+  const sep = base.includes('?') ? '&' : '?';
+  return `${base}${sep}rwb_user=${encodeURIComponent(String(pageUser))}`;
+}
+
 function Material({ source, alternatives = [] }: { source: Source; alternatives?: Source[] }) {
   return <div className="rwb-draft-material">
     <div className="rwb-draft-row">
@@ -227,7 +340,7 @@ function Material({ source, alternatives = [] }: { source: Source; alternatives?
       <dt>输出位置</dt><dd>{source.output_location}</dd>
     </dl>
     <div className="rwb-draft-actions">
-      {currentHash() !== source.href && <a href={source.sample ? source.href : withReportsBase(source.href)} target={source.sample ? undefined : '_blank'} rel="noopener noreferrer">{source.sample ? '研报详情' : '查看原件'}</a>}
+      {currentHash() !== source.href && <a href={previewHref(source)} target={source.sample ? undefined : '_blank'} rel="noopener noreferrer">{source.sample ? '研报详情' : '查看原件'}</a>}
       {alternatives.map(other => <a href={reportLink(other)} key={other.href}>
         同名{source.source_id === other.source_id ? '异版' : '不同来源'} · {other.origin} · {other.source_id} · 版本 {other.version}
       </a>)}

@@ -1391,6 +1391,8 @@ M1 支持单机模式和 18088 开发预览。预览使用服务端选定的模�
 | 相对路径 | 用途 |
 | --- | --- |
 | `GET /sources` | 列出可读材料及版本。`sample` 标明测试材料，`href` 回到对应版本。 |
+| `POST /uploads` | 按已核实独立账号上传真实 PDF（`.pdf` + `%PDF-` + ≤30 MiB），在写锁内落盘并返回 `source` 与 `upload` 回执，拒绝 `local_primary`。 |
+| `GET /sources/upload/{version}/preview` | 按当前登录账号复核上传回执与 SHA-256 后返回原件 PDF，附带 `private, no-store` 与沙箱 CSP；跨账号或缺失返回 403/404。 |
 | `POST /preview` | 按 `source_id` 与 `version` 返回选中材料、同账号同版草稿 `matches` 及可比较的 `alternatives`，不写项目。 |
 | `GET` 根路径、`GET /{draft_id}` | 列表及详情重新核权。单项受限仅返回编号、草稿状态和原因，不影响其余可读项目。 |
 | `POST` 根路径 | 明确新建，提交 `source_id`、`version`、`question`、`as_of` 与 `request_id`。 |

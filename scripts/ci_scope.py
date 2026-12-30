@@ -306,6 +306,7 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_multiuser_gateway.py",
         "tests/research_web/test_report_phase3_automation_delivery.py",
         "tests/research_web/test_p1_production_e2e_journeys.py",
+        "tests/research_web/test_rsi_real_data_and_account.py",
     ),
     "app/research_web/multiuser/team_handoff_routes.py": (
         "tests/research_web/test_multiuser_security.py",
@@ -556,6 +557,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_research_bots.py",
             "test_scenario_review_regressions.py",
             "test_local_data_bridge.py",
+            "test_rsi_real_m2a.py",
         ),
     ),
     (

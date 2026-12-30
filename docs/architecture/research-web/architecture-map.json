@@ -8420,6 +8420,20 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/research-drafts/sources/upload/{version}/preview",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/sources/upload/{version}/preview",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/research-drafts/uploads",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/uploads",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/research-drafts/{draft_id}",
       "source": "app/research_web/research_draft_routes.py",
       "declaredPath": "/{draft_id}",
