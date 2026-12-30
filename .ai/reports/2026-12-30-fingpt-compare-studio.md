@@ -22,3 +22,6 @@
 
 ### FinGPT / AlphaDesk QA 独立评审（`alphadesk-qa`）
 - 边界与口径核验：已覆盖 PIT `as_of` 过滤未来行/财报、跨市场稀疏日期前值对齐无前视偏差、单标的财报超时降级与 `gaps` 显式披露、A 股 `akshare` 单飞防繁忙、`datahub.rows` 分页读取与账本持久化重载校验；零越层引入 `pit_lake`/`market_store`。
+
+<!-- architecture-review {"group":"ui","structure":"unchanged","reason":"在既有 FinGPT React 工作区与模块化样式表中新增 FinGPTCompareBar、FinGPTCompareCard 与 compare-card.css，复用既有 FinGPTInteractiveChart、@ 标的检索与 fingpt-harness-client.mjs 桥接层，不新增路由、独立服务或外部依赖。","diagrams":[]} -->
+<!-- architecture-review {"group":"alphadesk-qa","structure":"unchanged","reason":"在既有 app/research_web/fingpt_harness 包内新增 compare_prefetch.py 并扩展 StartTurnRequest/turn_meta 可选 compare_options 与 compare_bundle 字段，严格经由既有 research_service.datahub.execute_tool 与 contract_policy 获取数据并落盘当前会话 artifacts/，不改变执行器边界、存储结构或外部依赖。","diagrams":[]} -->
