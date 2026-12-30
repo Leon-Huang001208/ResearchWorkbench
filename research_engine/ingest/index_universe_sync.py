@@ -1085,8 +1085,10 @@ def backfill_csi_universe_history(
     lake_root: Path = LAKE_ROOT,
     start_date: str = "2005-01-01",
     end_date: str | None = None,
-    workers: int = 3,
-    batch_size: int = 25,
+    workers: int = 1,
+    batch_size: int = 20,
+    pause_seconds: float = 0.6,
+    max_consecutive_errors: int = 5,
     max_symbols: int | None = None,
 ) -> dict[str, Any]:
     """Checkpoint-resumable full historical backfill for all ~3,035 CSI official indices."""
@@ -1105,7 +1107,6 @@ def backfill_csi_universe_history(
                 "SELECT symbol, code FROM dim_assets WHERE tag = 'csindex_universe' ORDER BY symbol"
             ).fetchall()
         ]
-        # Skip symbols already holding >= 200 historical bars from akshare_csindex/baostock
         already_done = {str(r[0]) for r in conn.execute("""
                 SELECT symbol FROM bars_daily_raw
                 WHERE source IN ('akshare_csindex', 'baostock')
@@ -1119,42 +1120,89 @@ def backfill_csi_universe_history(
     completed = len(already_done)
     written_total = 0
     errors: list[str] = []
+    consecutive_errors = 0
+    rate_limited = False
+    processed_now = 0
 
     for offset in range(0, len(pending), batch_size):
+        if rate_limited:
+            break
         chunk = pending[offset : offset + batch_size]
         batch_rows: list[tuple[Any, ...]] = []
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-            futs = [
-                pool.submit(_fetch_one_csi_history, sym, code, start_ymd, end_ymd, available_at)
-                for sym, code in chunk
-            ]
-            for fut in concurrent.futures.as_completed(futs):
-                sym, sym_rows, err = fut.result()
+        last_sym = chunk[0][0]
+        if workers <= 1:
+            for sym, code in chunk:
+                last_sym = sym
+                _, sym_rows, err = _fetch_one_csi_history(
+                    sym, code, start_ymd, end_ymd, available_at
+                )
+                processed_now += 1
                 if err:
                     errors.append(f"{sym}:{err}")
+                    consecutive_errors += 1
+                    if consecutive_errors >= max_consecutive_errors:
+                        log.warning(
+                            "csi_backfill_circuit_breaker_tripped symbol=%s consecutive=%d",
+                            sym,
+                            consecutive_errors,
+                        )
+                        rate_limited = True
+                        break
                 else:
+                    consecutive_errors = 0
                     batch_rows.extend(sym_rows)
-                completed += 1
+                    completed += 1
+                if pause_seconds > 0:
+                    time.sleep(pause_seconds)
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                futs = [
+                    pool.submit(_fetch_one_csi_history, sym, code, start_ymd, end_ymd, available_at)
+                    for sym, code in chunk
+                ]
+                for fut in concurrent.futures.as_completed(futs):
+                    sym, sym_rows, err = fut.result()
+                    last_sym = sym
+                    processed_now += 1
+                    if err:
+                        errors.append(f"{sym}:{err}")
+                        consecutive_errors += 1
+                    else:
+                        consecutive_errors = 0
+                        batch_rows.extend(sym_rows)
+                        completed += 1
+            if consecutive_errors >= max_consecutive_errors:
+                rate_limited = True
+            if pause_seconds > 0:
+                time.sleep(pause_seconds)
         with lake_write_lock(lake_root), connect_research(db_path) as conn:
             if batch_rows:
                 written_total += upsert_many(conn, "bars_daily_raw", BAR_COLS, batch_rows)
+            ckpt_status = (
+                "rate_limited_paused"
+                if rate_limited
+                else (
+                    "completed"
+                    if (offset + batch_size) >= len(pending) and not errors
+                    else "running"
+                )
+            )
             upsert_checkpoint(
                 conn,
                 checkpoint_key=ckpt_key,
                 dataset_key="bars_daily_raw:csi_universe_history",
-                cursor_value=chunk[-1][0],
+                cursor_value=last_sym,
                 completed_items=completed,
                 total_items=total,
-                status="completed" if (offset + batch_size) >= len(pending) else "running",
+                status=ckpt_status,
                 detail={"written_total": written_total, "errors": len(errors)},
             )
             conn.commit()
-        time.sleep(0.3)
 
     return {
-        "status": "ok" if not errors else "partial",
+        "status": "rate_limited_paused" if rate_limited else ("ok" if not errors else "partial"),
         "total_targets": total,
-        "processed_now": len(pending),
+        "processed_now": processed_now,
         "rows_written": written_total,
         "error_count": len(errors),
         "elapsed_seconds": round(time.monotonic() - t0, 2),
@@ -1222,8 +1270,10 @@ def backfill_cni_universe_history(
     lake_root: Path = LAKE_ROOT,
     start_date: str = "2010-01-01",
     end_date: str | None = None,
-    workers: int = 2,
+    workers: int = 1,
     batch_size: int = 10,
+    pause_seconds: float = 0.8,
+    max_consecutive_errors: int = 5,
     max_symbols: int | None = None,
 ) -> dict[str, Any]:
     """Checkpoint-resumable full historical backfill for all ~1,483 CNI/SZSE official indices."""
@@ -1255,42 +1305,89 @@ def backfill_cni_universe_history(
     completed = len(already_done)
     written_total = 0
     errors: list[str] = []
+    consecutive_errors = 0
+    rate_limited = False
+    processed_now = 0
 
     for offset in range(0, len(pending), batch_size):
+        if rate_limited:
+            break
         chunk = pending[offset : offset + batch_size]
         batch_rows: list[tuple[Any, ...]] = []
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-            futs = [
-                pool.submit(_fetch_one_cni_history, sym, code, start_ymd, end_ymd, available_at)
-                for sym, code in chunk
-            ]
-            for fut in concurrent.futures.as_completed(futs):
-                sym, sym_rows, err = fut.result()
+        last_sym = chunk[0][0]
+        if workers <= 1:
+            for sym, code in chunk:
+                last_sym = sym
+                _, sym_rows, err = _fetch_one_cni_history(
+                    sym, code, start_ymd, end_ymd, available_at
+                )
+                processed_now += 1
                 if err:
                     errors.append(f"{sym}:{err}")
+                    consecutive_errors += 1
+                    if consecutive_errors >= max_consecutive_errors:
+                        log.warning(
+                            "cni_backfill_circuit_breaker_tripped symbol=%s consecutive=%d",
+                            sym,
+                            consecutive_errors,
+                        )
+                        rate_limited = True
+                        break
                 else:
+                    consecutive_errors = 0
                     batch_rows.extend(sym_rows)
-                completed += 1
+                    completed += 1
+                if pause_seconds > 0:
+                    time.sleep(pause_seconds)
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                futs = [
+                    pool.submit(_fetch_one_cni_history, sym, code, start_ymd, end_ymd, available_at)
+                    for sym, code in chunk
+                ]
+                for fut in concurrent.futures.as_completed(futs):
+                    sym, sym_rows, err = fut.result()
+                    last_sym = sym
+                    processed_now += 1
+                    if err:
+                        errors.append(f"{sym}:{err}")
+                        consecutive_errors += 1
+                    else:
+                        consecutive_errors = 0
+                        batch_rows.extend(sym_rows)
+                        completed += 1
+            if consecutive_errors >= max_consecutive_errors:
+                rate_limited = True
+            if pause_seconds > 0:
+                time.sleep(pause_seconds)
         with lake_write_lock(lake_root), connect_research(db_path) as conn:
             if batch_rows:
                 written_total += upsert_many(conn, "bars_daily_raw", BAR_COLS, batch_rows)
+            ckpt_status = (
+                "rate_limited_paused"
+                if rate_limited
+                else (
+                    "completed"
+                    if (offset + batch_size) >= len(pending) and not errors
+                    else "running"
+                )
+            )
             upsert_checkpoint(
                 conn,
                 checkpoint_key=ckpt_key,
                 dataset_key="bars_daily_raw:cni_universe_history",
-                cursor_value=chunk[-1][0],
+                cursor_value=last_sym,
                 completed_items=completed,
                 total_items=total,
-                status="completed" if (offset + batch_size) >= len(pending) else "running",
+                status=ckpt_status,
                 detail={"written_total": written_total, "errors": len(errors)},
             )
             conn.commit()
-        time.sleep(0.4)
 
     return {
-        "status": "ok" if not errors else "partial",
+        "status": "rate_limited_paused" if rate_limited else ("ok" if not errors else "partial"),
         "total_targets": total,
-        "processed_now": len(pending),
+        "processed_now": processed_now,
         "rows_written": written_total,
         "error_count": len(errors),
         "elapsed_seconds": round(time.monotonic() - t0, 2),
@@ -1315,7 +1412,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--lake-root", type=Path, default=LAKE_ROOT)
     parser.add_argument("--start-date", default="2005-01-01")
     parser.add_argument("--end-date", default=None)
-    parser.add_argument("--workers", type=int, default=3)
+    parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--max-symbols", type=int, default=None)
     args = parser.parse_args(argv)
 
