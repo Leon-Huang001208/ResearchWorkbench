@@ -2349,6 +2349,11 @@ async def run_compare_prefetch(
             gaps.append(f"{target['name']}({sym}) 历史行情暂缺（{res.get('error') or '无数据'}）")
         return sym, bar_map, meta, res.get("provider", "")
 
+    # Single-flight gate for CN akshare/tinysoft upstream calls so we never trip
+    # `tinysoft_provider_busy` or `datahub_akshare_incomplete`.
+    cn_market_sem = asyncio.Semaphore(1)
+    baostock_sem = asyncio.Semaphore(1)
+
     async def _fetch_quotes() -> dict[str, dict[str, Any]]:
         if is_historical_pit:
             return {}
@@ -2367,10 +2372,11 @@ async def run_compare_prefetch(
         ]
         fx_targets = [t["symbol"] for t in targets if t["asset_type"] == "fx"]
 
-        jobs: list[tuple[str, dict[str, Any], str]] = []
-        # Single-asset CN quote calls unlock `tinysoft` pe_ttm/pb_mrq/ps_ttm/market_cap
+        cn_jobs: list[tuple[str, dict[str, Any], str]] = []
+        # Single-asset CN quote calls unlock `tinysoft` pe_ttm/pb_mrq/ps_ttm/market_cap,
+        # and MUST execute sequentially to avoid tripping `tinysoft_provider_busy`.
         for sym in cn_stocks:
-            jobs.append(
+            cn_jobs.append(
                 (
                     "get_stock_quote",
                     {
@@ -2380,8 +2386,12 @@ async def run_compare_prefetch(
                     f"{sym} A股实时快照",
                 )
             )
+        if cn_indices:
+            cn_jobs.append(("get_index_quote", {"assets": cn_indices}, "指数实时快照"))
+
+        other_jobs: list[tuple[str, dict[str, Any], str]] = []
         if hk_stocks:
-            jobs.append(
+            other_jobs.append(
                 (
                     "get_stock_quote",
                     {"assets": hk_stocks, "view": "tencent_overseas"},
@@ -2389,35 +2399,19 @@ async def run_compare_prefetch(
                 )
             )
         if us_stocks:
-            jobs.append(
+            other_jobs.append(
                 (
                     "get_stock_quote",
                     {"assets": us_stocks, "view": "tencent_overseas"},
                     "美股实时快照",
                 )
             )
-        if cn_indices:
-            jobs.append(("get_index_quote", {"assets": cn_indices}, "指数实时快照"))
         for fx_sym in fx_targets:
-            jobs.append(("get_index_quote", {"index": fx_sym}, f"{fx_sym} 实时汇率快照"))
+            other_jobs.append(("get_index_quote", {"index": fx_sym}, f"{fx_sym} 实时汇率快照"))
 
-        results = await asyncio.gather(
-            *[
-                _call_datahub(
-                    datahub,
-                    session_id=session_id,
-                    tool_name=tool,
-                    raw_args=args,
-                    max_rows=50,
-                    timeout_seconds=_SECONDARY_CALL_TIMEOUT_SECONDS,
-                )
-                for tool, args, _ in jobs
-            ],
-            return_exceptions=True,
-        )
-        for (_, _, label), res in zip(jobs, results, strict=False):
+        def _ingest_quote_result(label: str, res: Any) -> None:
             if isinstance(res, Exception) or not isinstance(res, dict) or not res.get("ok"):
-                continue
+                return
             provider_name = str(res.get("provider") or "")
             _record_source(
                 label,
@@ -2437,16 +2431,50 @@ async def run_compare_prefetch(
                     enriched_row = dict(row)
                     enriched_row["_provider"] = provider_name
                     quote_map[sym] = enriched_row
+
+        async def _run_cn_quotes_seq() -> None:
+            async with cn_market_sem:
+                for tool, args, label in cn_jobs:
+                    res = await _call_datahub(
+                        datahub,
+                        session_id=session_id,
+                        tool_name=tool,
+                        raw_args=args,
+                        max_rows=50,
+                        timeout_seconds=_SECONDARY_CALL_TIMEOUT_SECONDS,
+                    )
+                    _ingest_quote_result(label, res)
+
+        async def _run_other_quotes() -> None:
+            if not other_jobs:
+                return
+            results = await asyncio.gather(
+                *[
+                    _call_datahub(
+                        datahub,
+                        session_id=session_id,
+                        tool_name=tool,
+                        raw_args=args,
+                        max_rows=50,
+                        timeout_seconds=_SECONDARY_CALL_TIMEOUT_SECONDS,
+                    )
+                    for tool, args, _ in other_jobs
+                ],
+                return_exceptions=True,
+            )
+            for (_, _, label), res in zip(other_jobs, results, strict=False):
+                _ingest_quote_result(label, res)
+
+        await asyncio.gather(_run_cn_quotes_seq(), _run_other_quotes())
         return quote_map
 
-    baostock_sem = asyncio.Semaphore(1)
-
-    async def _fetch_financials(target: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    async def _fetch_primary_financials(target: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        """Phase 1 financials: non-akshare/tinysoft sources (`ext_eastmoney` highlights & overseas ratios/cf)."""
         sym = target["symbol"]
         if target["asset_class"] != "stock":
             return sym, {}
         if target["market"] == "CN":
-            hl_coro = _call_datahub(
+            hl_res = await _call_datahub(
                 datahub,
                 session_id=session_id,
                 tool_name="get_stock_financials",
@@ -2454,16 +2482,6 @@ async def run_compare_prefetch(
                 max_rows=40,
                 timeout_seconds=_PRIMARY_CALL_TIMEOUT_SECONDS,
             )
-            ind_coro = _call_datahub(
-                datahub,
-                session_id=session_id,
-                tool_name="get_stock_financials",
-                raw_args={"asset": sym, "dataset": "indicators", "periods": 8},
-                max_rows=16,
-                timeout_seconds=_SECONDARY_CALL_TIMEOUT_SECONDS,
-            )
-            hl_res, ind_res = await asyncio.gather(hl_coro, ind_coro, return_exceptions=True)
-
             parsed: dict[str, Any] = {}
             if isinstance(hl_res, dict) and hl_res.get("ok"):
                 parsed = _extract_cn_financials(hl_res["rows"], cutoff_date=cutoff_str)
@@ -2474,87 +2492,7 @@ async def run_compare_prefetch(
                         hl_res.get("dataset_id", ""),
                         f"报告期 {parsed.get('report_date') or '--'}",
                     )
-
-            if isinstance(ind_res, dict) and ind_res.get("ok"):
-                ind_supp = _extract_cn_indicators_supplement(
-                    ind_res["rows"], cutoff_date=cutoff_str
-                )
-                if ind_supp:
-                    for key in (
-                        "debt_to_asset_pct",
-                        "bps",
-                        "ocf_per_share",
-                        "ocf_raw",
-                        "gross_margin_pct",
-                        "net_margin_pct",
-                        "roe_pct",
-                    ):
-                        if ind_supp.get(key) is not None and parsed.get(key) is None:
-                            parsed[key] = ind_supp[key]
-                    _record_source(
-                        f"{target['name']}({sym}) 核心财务指标",
-                        ind_res.get("provider", ""),
-                        ind_res.get("dataset_id", ""),
-                        "资产负债率 / 每股净资产 / 现金流",
-                    )
-
-            report_period = str(parsed.get("report_date") or "").strip()
-            if report_period:
-                async with baostock_sem:
-                    prof_res = await _call_datahub(
-                        datahub,
-                        session_id=session_id,
-                        tool_name="get_stock_financials",
-                        raw_args={
-                            "asset": sym,
-                            "dataset": "profitability",
-                            "periods": [report_period],
-                        },
-                        max_rows=10,
-                        timeout_seconds=_SECONDARY_CALL_TIMEOUT_SECONDS,
-                    )
-                    cf_res = await _call_datahub(
-                        datahub,
-                        session_id=session_id,
-                        tool_name="get_stock_financials",
-                        raw_args={
-                            "asset": sym,
-                            "dataset": "cash_flow",
-                            "periods": [report_period],
-                        },
-                        max_rows=10,
-                        timeout_seconds=_SECONDARY_CALL_TIMEOUT_SECONDS,
-                    )
-                if prof_res["ok"]:
-                    supp = _extract_cn_profitability_supplement(prof_res["rows"])
-                    for key in ("gross_margin_pct", "net_margin_pct", "roe_pct"):
-                        if supp.get(key) is not None and parsed.get(key) is None:
-                            parsed[key] = supp[key]
-                    if supp.get("eps_ttm") is not None:
-                        parsed["eps_ttm"] = supp["eps_ttm"]
-                    if supp.get("total_share") is not None:
-                        parsed["total_share"] = supp["total_share"]
-                    _record_source(
-                        f"{target['name']}({sym}) 盈利能力与股本 ({report_period})",
-                        prof_res.get("provider", ""),
-                        prof_res.get("dataset_id", ""),
-                        "毛利率 / EPS(TTM) / 总股本",
-                    )
-                if cf_res["ok"]:
-                    cf_supp = _extract_cn_cashflow_supplement(cf_res["rows"])
-                    if cf_supp.get("ocf_to_net_profit") is not None:
-                        parsed["ocf_to_net_profit"] = cf_supp["ocf_to_net_profit"]
-                        _record_source(
-                            f"{target['name']}({sym}) 现金流质量 ({report_period})",
-                            cf_res.get("provider", ""),
-                            cf_res.get("dataset_id", ""),
-                            "收现比 CFOToNP",
-                        )
-
-            if parsed:
-                return sym, parsed
-            gaps.append(f"{target['name']}({sym}) 财务摘要暂缺")
-            return sym, {}
+            return sym, parsed
 
         # Overseas stocks (HK / US)
         ratios_coro = _call_datahub(
@@ -2595,6 +2533,102 @@ async def run_compare_prefetch(
                 parsed["ocf_to_net_profit"] = cf_parsed["ocf_to_net_profit"]
         return sym, parsed
 
+    async def _enrich_cn_financials_secondary(
+        target: dict[str, Any],
+        parsed: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Phase 2 CN financial enrichment (`indicators` via akshare + `profitability`/`cash_flow` via baostock)."""
+        sym = target["symbol"]
+        if target["asset_class"] != "stock" or target["market"] != "CN":
+            return parsed
+
+        async with cn_market_sem:
+            ind_res = await _call_datahub(
+                datahub,
+                session_id=session_id,
+                tool_name="get_stock_financials",
+                raw_args={"asset": sym, "dataset": "indicators", "periods": 8},
+                max_rows=16,
+                timeout_seconds=_SECONDARY_CALL_TIMEOUT_SECONDS,
+            )
+        if isinstance(ind_res, dict) and ind_res.get("ok"):
+            ind_supp = _extract_cn_indicators_supplement(ind_res["rows"], cutoff_date=cutoff_str)
+            if ind_supp:
+                for key in (
+                    "debt_to_asset_pct",
+                    "bps",
+                    "ocf_per_share",
+                    "ocf_raw",
+                    "gross_margin_pct",
+                    "net_margin_pct",
+                    "roe_pct",
+                ):
+                    if ind_supp.get(key) is not None and parsed.get(key) is None:
+                        parsed[key] = ind_supp[key]
+                _record_source(
+                    f"{target['name']}({sym}) 核心财务指标",
+                    ind_res.get("provider", ""),
+                    ind_res.get("dataset_id", ""),
+                    "资产负债率 / 每股净资产 / 现金流",
+                )
+
+        report_period = str(parsed.get("report_date") or "").strip()
+        if report_period:
+            async with baostock_sem:
+                prof_res = await _call_datahub(
+                    datahub,
+                    session_id=session_id,
+                    tool_name="get_stock_financials",
+                    raw_args={
+                        "asset": sym,
+                        "dataset": "profitability",
+                        "periods": [report_period],
+                    },
+                    max_rows=10,
+                    timeout_seconds=_SECONDARY_CALL_TIMEOUT_SECONDS,
+                )
+                cf_res = await _call_datahub(
+                    datahub,
+                    session_id=session_id,
+                    tool_name="get_stock_financials",
+                    raw_args={
+                        "asset": sym,
+                        "dataset": "cash_flow",
+                        "periods": [report_period],
+                    },
+                    max_rows=10,
+                    timeout_seconds=_SECONDARY_CALL_TIMEOUT_SECONDS,
+                )
+            if prof_res["ok"]:
+                supp = _extract_cn_profitability_supplement(prof_res["rows"])
+                for key in ("gross_margin_pct", "net_margin_pct", "roe_pct"):
+                    if supp.get(key) is not None and parsed.get(key) is None:
+                        parsed[key] = supp[key]
+                if supp.get("eps_ttm") is not None:
+                    parsed["eps_ttm"] = supp["eps_ttm"]
+                if supp.get("total_share") is not None:
+                    parsed["total_share"] = supp["total_share"]
+                _record_source(
+                    f"{target['name']}({sym}) 盈利能力与股本 ({report_period})",
+                    prof_res.get("provider", ""),
+                    prof_res.get("dataset_id", ""),
+                    "毛利率 / EPS(TTM) / 总股本",
+                )
+            if cf_res["ok"]:
+                cf_supp = _extract_cn_cashflow_supplement(cf_res["rows"])
+                if cf_supp.get("ocf_to_net_profit") is not None:
+                    parsed["ocf_to_net_profit"] = cf_supp["ocf_to_net_profit"]
+                    _record_source(
+                        f"{target['name']}({sym}) 现金流质量 ({report_period})",
+                        cf_res.get("provider", ""),
+                        cf_res.get("dataset_id", ""),
+                        "收现比 CFOToNP",
+                    )
+
+        if not parsed:
+            gaps.append(f"{target['name']}({sym}) 财务摘要暂缺")
+        return parsed
+
     async def _fetch_consensus(target: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         sym = target["symbol"]
         if target["asset_class"] != "stock" or target["market"] != "CN":
@@ -2622,37 +2656,38 @@ async def run_compare_prefetch(
         return sym, parsed
 
     async def _fetch_flow_margin(target: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        """Phase 2 CN flow & margin enrichment, strictly serialized behind `cn_market_sem`."""
         sym = target["symbol"]
         if target["asset_class"] != "stock" or target["market"] != "CN":
             return sym, {}
         flow_start = (kline_end_dt - timedelta(days=_FLOW_LOOKBACK_CAL_DAYS)).isoformat()
-        ff_coro = _call_datahub(
-            datahub,
-            session_id=session_id,
-            tool_name="get_stock_flow_margin",
-            raw_args={
-                "asset": sym,
-                "dataset": "fund_flow",
-                "start_date": flow_start,
-                "end_date": kline_end_str,
-            },
-            max_rows=60,
-            timeout_seconds=_SECONDARY_CALL_TIMEOUT_SECONDS,
-        )
-        mg_coro = _call_datahub(
-            datahub,
-            session_id=session_id,
-            tool_name="get_stock_flow_margin",
-            raw_args={
-                "asset": sym,
-                "dataset": "margin_trading",
-                "start_date": flow_start,
-                "end_date": kline_end_str,
-            },
-            max_rows=60,
-            timeout_seconds=_SECONDARY_CALL_TIMEOUT_SECONDS,
-        )
-        ff_res, mg_res = await asyncio.gather(ff_coro, mg_coro, return_exceptions=True)
+        async with cn_market_sem:
+            ff_res = await _call_datahub(
+                datahub,
+                session_id=session_id,
+                tool_name="get_stock_flow_margin",
+                raw_args={
+                    "asset": sym,
+                    "dataset": "fund_flow",
+                    "start_date": flow_start,
+                    "end_date": kline_end_str,
+                },
+                max_rows=60,
+                timeout_seconds=_SECONDARY_CALL_TIMEOUT_SECONDS,
+            )
+            mg_res = await _call_datahub(
+                datahub,
+                session_id=session_id,
+                tool_name="get_stock_flow_margin",
+                raw_args={
+                    "asset": sym,
+                    "dataset": "margin_trading",
+                    "start_date": flow_start,
+                    "end_date": kline_end_str,
+                },
+                max_rows=60,
+                timeout_seconds=_SECONDARY_CALL_TIMEOUT_SECONDS,
+            )
         out: dict[str, Any] = {}
         if isinstance(ff_res, dict) and ff_res.get("ok"):
             valid_nets: list[float] = []
@@ -2724,10 +2759,6 @@ async def run_compare_prefetch(
             )
         return sym, parsed
 
-    # Serialize CN market-bar/snapshot calls to respect DataHub's single-flight akshare gate,
-    # while running financials, consensus, flow, fund profiles, and overseas calls concurrently.
-    cn_market_sem = asyncio.Semaphore(1)
-
     async def _fetch_kline_guarded(
         target: dict[str, Any],
     ) -> tuple[str, dict[str, dict[str, Any]], dict[str, Any], str]:
@@ -2745,27 +2776,44 @@ async def run_compare_prefetch(
                 return await _fetch_index_bars(requested_benchmark, bm_name)
         return await _fetch_index_bars(requested_benchmark, bm_name)
 
-    async def _fetch_quotes_guarded() -> dict[str, dict[str, Any]]:
-        async with cn_market_sem:
-            return await _fetch_quotes()
-
+    # Phase 1: Primary K-lines + Benchmark (CN serialized on `cn_market_sem`),
+    # concurrently with non-conflicting providers (Eastmoney highlights, overseas financials,
+    # Eastmoney fund profile, Zhiqiu consensus).
     (
         kline_results,
-        quote_map,
-        fin_results,
+        primary_fin_results,
         consensus_results,
-        flow_results,
         fund_profile_results,
         benchmark_res,
     ) = await asyncio.gather(
         asyncio.gather(*[_fetch_kline_guarded(t) for t in targets], return_exceptions=True),
-        _fetch_quotes_guarded(),
-        asyncio.gather(*[_fetch_financials(t) for t in targets], return_exceptions=True),
+        asyncio.gather(*[_fetch_primary_financials(t) for t in targets], return_exceptions=True),
         asyncio.gather(*[_fetch_consensus(t) for t in targets], return_exceptions=True),
-        asyncio.gather(*[_fetch_flow_margin(t) for t in targets], return_exceptions=True),
         asyncio.gather(*[_fetch_fund_profile(t) for t in targets], return_exceptions=True),
         _fetch_benchmark_guarded(),
     )
+
+    fin_map: dict[str, dict[str, Any]] = {}
+    for item in primary_fin_results:
+        if isinstance(item, tuple) and len(item) == 2 and item[1]:
+            fin_map[item[0]] = item[1]
+
+    # Phase 2: Secondary CN vendor enrichments (quotes, indicators/profitability/cash_flow,
+    # flow/margin) run strictly AFTER primary K-lines complete and serialized on `cn_market_sem`,
+    # eliminating `tinysoft_provider_busy` and `datahub_akshare_incomplete` bursts.
+    quote_map = await _fetch_quotes()
+    for t in targets:
+        if t["asset_class"] == "stock" and t["market"] == "CN":
+            enriched = await _enrich_cn_financials_secondary(t, fin_map.get(t["symbol"]) or {})
+            if enriched:
+                fin_map[t["symbol"]] = enriched
+
+    flow_map: dict[str, dict[str, Any]] = {}
+    for t in targets:
+        if t["asset_class"] == "stock" and t["market"] == "CN":
+            sym_f, flow_data = await _fetch_flow_margin(t)
+            if flow_data:
+                flow_map[sym_f] = flow_data
 
     bar_maps: dict[str, dict[str, dict[str, Any]]] = {}
     bar_meta_map: dict[str, dict[str, Any]] = {}
@@ -2778,20 +2826,10 @@ async def run_compare_prefetch(
                 bar_maps[sym] = bmap
                 price_maps[sym] = {d: row["close"] for d, row in bmap.items()}
 
-    fin_map: dict[str, dict[str, Any]] = {}
-    for item in fin_results:
-        if isinstance(item, tuple) and len(item) == 2 and item[1]:
-            fin_map[item[0]] = item[1]
-
     consensus_map: dict[str, dict[str, Any]] = {}
     for item in consensus_results:
         if isinstance(item, tuple) and len(item) == 2 and item[1]:
             consensus_map[item[0]] = item[1]
-
-    flow_map: dict[str, dict[str, Any]] = {}
-    for item in flow_results:
-        if isinstance(item, tuple) and len(item) == 2 and item[1]:
-            flow_map[item[0]] = item[1]
 
     fund_profile_map: dict[str, dict[str, Any]] = {}
     for item in fund_profile_results:
