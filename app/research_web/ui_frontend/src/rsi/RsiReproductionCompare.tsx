@@ -166,6 +166,7 @@ const STRATEGY_TEMPLATE_LABELS: Record<string, string> = {
   composite_score_timing: '多因子综合择时',
   sector_rotation_top_k: '行业轮动 Top-K',
   gf_five_dim_dividend: '广发五维度红利择时',
+  technical_indicator_timing: '经典技术指标择时',
 };
 
 const GF_DIMENSION_LABELS: Record<string, string> = {
@@ -205,6 +206,11 @@ const PARAM_LABELS: Record<string, string> = {
   mfi_oversold: 'MFI 超卖阈值',
   enabled_dimensions: '启用维度',
   active_only_equal_weight: '仅活跃维度等权',
+  indicator: '技术指标',
+  signal_mode: '信号模式',
+  lower_threshold: '下沿阈值',
+  upper_threshold: '上沿阈值',
+  hold_in_band: '区间沿用前仓',
 };
 
 const DIFF_FIELD_LABELS: Record<string, string> = {
@@ -227,6 +233,7 @@ const DIFF_FIELD_LABELS: Record<string, string> = {
   dimension_weights: '五维度权重',
   dimension_signals: '五维度信号',
   active_dimensions: '活跃维度',
+  indicator_value: '指标读数',
   effective: '生效时点',
 };
 

@@ -324,6 +324,37 @@ export type Entry = {
       indicator_value?: number | null;
       effective?: string;
     }[];
+    performance?: {
+      return_periods: number;
+      annualized_months?: number;
+      start_period: string;
+      end_period: string;
+      cumulative_return: number;
+      cagr: number | null;
+      annual_volatility: number;
+      max_drawdown: number;
+      sharpe_zero_rf: number | null;
+      benchmark_cumulative_return: number;
+      benchmark_cagr: number | null;
+      benchmark_annual_volatility: number;
+      benchmark_max_drawdown: number;
+      excess_cumulative_return: number;
+      drawdown_reduction_pct: number | null;
+      annual_returns: {
+        year: string;
+        months: number;
+        strategy_return: number;
+        benchmark_return: number;
+        excess_return: number;
+        avg_weight: number;
+      }[];
+      theory_curve: {
+        period: string;
+        strategy_nav: number;
+        benchmark_nav: number;
+        target_weight: number;
+      }[];
+    } | null;
     account?: { id: string; cash?: number | null; nav?: number | null } | string | null;
     version?: string; run_id?: string;
     vehicle?: { symbol: string; kind?: string; listed_at?: string; lot?: number; currency?: string; name?: string; nav?: number | null } | null;

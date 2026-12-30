@@ -12,6 +12,7 @@ import {
   type Restricted,
   type Source,
 } from './ResearchDrafts';
+import { RsiAdminGrantDrawer } from './rsi/RsiAdminGrantDrawer';
 import { RsiBacktestPanel } from './rsi/RsiBacktestPanel';
 import { RsiCoverageMatrix, type CoverageSnapshot } from './rsi/RsiCoverageMatrix';
 import {
@@ -143,8 +144,9 @@ function StopPanel({ draft, scope, onChange }: { draft?: string; scope: Scope; o
   </section>;
 }
 function Projects({ stage, scope }: { stage: Stage; scope: Scope }) {
-  const { data, state } = useRead<{ items: (Draft | Restricted)[] }>('', scope);
+  const { data, state, reload } = useRead<{ items: (Draft | Restricted)[] }>('', scope);
   const [uploaded, setUploaded] = useState<Source | null>(null);
+  const [adminDrawerOpen, setAdminDrawerOpen] = useState(false);
   return <>
     <div className="rwb-draft-row">
       <h2>选择研究项目</h2>
@@ -168,10 +170,28 @@ function Projects({ stage, scope }: { stage: Stage; scope: Scope }) {
               <ShellIcon name="externalLink" className="ui-icon" />
               <span>从今日页选择研报</span>
             </a>
+            <button
+              type="button"
+              role="menuitem"
+              className="rsi-menu-item"
+              data-rsi-open-admin-grants=""
+              onClick={e => {
+                setAdminDrawerOpen(true);
+                closeDetailsMenu(e.currentTarget);
+              }}
+            >
+              <ShellIcon name="key" className="ui-icon" />
+              <span>授权与数据绑定</span>
+            </button>
           </div>
         </details>
       </div>
     </div>
+    <RsiAdminGrantDrawer
+      open={adminDrawerOpen}
+      onClose={() => setAdminDrawerOpen(false)}
+      onChanged={reload}
+    />
     {uploaded && <StatusBanner tone="success" onDismiss={() => setUploaded(null)} data-rsi-uploaded-banner="">
       已上传 {uploaded.title}（版本 {uploaded.version.slice(0, 12)}）。
       <a href={`#/reports?view=local&${new URLSearchParams({ source_id: uploaded.source_id, version: uploaded.version })}`}>新建研究草稿</a>
@@ -339,6 +359,7 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
   const [workbenchError, setWorkbenchError] = useState('');
   const [dispatchPending, setDispatchPending] = useState(false);
   const [extractDrawerOpen, setExtractDrawerOpen] = useState(false);
+  const [adminDrawerOpen, setAdminDrawerOpen] = useState(false);
   const [actionDrawerOverride, setActionDrawerOverride] = useState<boolean | null>(null);
   const [batchPending, setBatchPending] = useState(false);
   const [draftMeta, setDraftMeta] = useState<DraftMeta | null>(null);
@@ -507,9 +528,14 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
       parameters: r.result.parameters,
       tolerance: r.result.tolerance,
       periods: r.result.periods,
+      performance: r.result.performance ?? null,
       created_at: r.created_at,
       gaps: r.result.gaps,
     }));
+  const currentMarket = coverageSnapshot?.input_market
+    || reproRuns[0]?.input_market
+    || reproRuns[0]?.source_market
+    || undefined;
   const latestCompareEntry = usable.find(r => r.action === 'compare');
   const latestComparison: ReproductionCompareResult | null = latestCompareEntry ? {
     status: latestCompareEntry.result.status,
@@ -919,6 +945,21 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
                   type="button"
                   role="menuitem"
                   className="rsi-menu-item"
+                  data-rsi-open-admin-grants=""
+                  onClick={e => {
+                    setAdminDrawerOpen(true);
+                    closeDetailsMenu(e.currentTarget);
+                  }}
+                >
+                  <ShellIcon name="key" className="ui-icon" />
+                  <span>授权与数据绑定</span>
+                </button>
+              ) : null}
+              {!reviewer ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="rsi-menu-item"
                   onClick={e => {
                     closeDetailsMenu(e.currentTarget);
                     const ctrl = document.querySelector<HTMLDetailsElement>('[data-rsi-utility="controls"]');
@@ -1161,6 +1202,14 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
         </details>
       )}
     </section>
+    {!reviewer ? (
+      <RsiAdminGrantDrawer
+        open={adminDrawerOpen}
+        onClose={() => setAdminDrawerOpen(false)}
+        currentMarket={currentMarket}
+        onChanged={reload}
+      />
+    ) : null}
   </>;
 }
 export function ResearchRsi({ hash }: { hash: string }) {

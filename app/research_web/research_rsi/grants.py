@@ -170,8 +170,8 @@ def read_grant(store, owner: str, source_id: str, version: str) -> dict | None:
     ):
         if sidecar is not None:
             wildcard = sidecar.get(owner, {}).get(WILDCARD_SOURCE_ID, {}).get(WILDCARD_VERSION)
-            if isinstance(wildcard, dict) and wildcard.get("allowed") is True:
-                return dict(wildcard)
+            if isinstance(wildcard, dict):
+                return dict(wildcard) if wildcard.get("allowed") is True else None
         mem_wildcard = (
             store.data.get(GRANT_SECTION, {})
             .get(owner, {})
