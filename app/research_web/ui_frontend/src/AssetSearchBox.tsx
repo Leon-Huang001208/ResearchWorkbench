@@ -24,7 +24,11 @@ function detectAssetTypeFallback(symbol: string): string {
   if (['HSI', 'HSTECH', 'HSCEI', 'DJI', 'NASDAQ', 'NDX.GI', 'SP500', 'SSE', 'CSI300', 'CHINEXT'].includes(upper)) {
     return 'index';
   }
-  if (/^(?:000001|000300|000688|000905|000852)\.SH$|^(?:399001|399006|399300)\.SZ$|^899050\.BJ$/.test(upper)) {
+  if (
+    /^(?:000001|000300|000688|000905|000852|000016)\.SH$|^(?:399001|399006|399300)\.SZ$|^899050\.BJ$|^(?:000\d{3}|9[35]\d{4}|[HNL]\d{5})\.CSI$|^[A-Z0-9]{4,12}\.(?:CNI|SSI)$|^801\d{3}\.SI$/.test(
+      upper,
+    )
+  ) {
     return 'index';
   }
   if (/^(?:51|56|58)\d{4}\.SH$|^159\d{3}\.SZ$/.test(upper)) return 'etf';

@@ -126,6 +126,15 @@ _BENCHMARK_DISPLAY_NAMES: dict[str, str] = {
     "399001.SZ": "深证成指",
     "399006.SZ": "创业板指",
     "899050.BJ": "北证50",
+    "H00922.CSI": "中证红利全收益指数",
+    "000922.CSI": "中证红利指数",
+    "H00300.CSI": "沪深300全收益指数",
+    "H00905.CSI": "中证小盘500全收益指数",
+    "H00852.CSI": "中证1000全收益指数",
+    "H00016.CSI": "上证50全收益指数",
+    "H30269.CSI": "中证红利低波动指数",
+    "000510.CSI": "中证A500指数",
+    "932000.CSI": "中证2000指数",
     "SPX": "标普500",
     "SP500": "标普500",
     "SP500.GI": "标普500",
@@ -157,6 +166,9 @@ _NAMED_SYMBOL_ALTS = "|".join(
 _TICKER_TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9])("
     r"[0-9]{6}\.(?:SH|SZ|BJ|OF)"
+    r"|(?:000[0-9]{3}|9[35][0-9]{4}|[HNL][0-9]{5})\.CSI"
+    r"|[A-Z0-9]{4,12}\.(?:CNI|SSI)"
+    r"|801[0-9]{3}\.SI"
     r"|[0-9]{4,5}\.HK"
     r"|[A-Z]{1,6}(?:\.[A-Z]{1,2})?\.(?:US|HI|GI)"
     rf"|(?:{_NAMED_SYMBOL_ALTS})"
@@ -164,7 +176,9 @@ _TICKER_TOKEN_RE = re.compile(
     re.IGNORECASE,
 )
 _CN_INDEX_RE = re.compile(
-    r"^(?:000[0-9]{3}\.SH|93[0-9]{4}\.SH|399[0-9]{3}\.SZ|899[0-9]{3}\.BJ)$",
+    r"^(?:000[0-9]{3}\.SH|93[0-9]{4}\.SH|399[0-9]{3}\.SZ|899[0-9]{3}\.BJ"
+    r"|(?:000[0-9]{3}|9[35][0-9]{4}|[HNL][0-9]{5})\.CSI"
+    r"|[A-Z0-9]{4,12}\.(?:CNI|SSI)|801[0-9]{3}\.SI)$",
     re.IGNORECASE,
 )
 _CN_ETF_RE = re.compile(r"^(?:5[168][0-9]{4}\.SH|159[0-9]{3}\.SZ)$", re.IGNORECASE)
@@ -278,7 +292,7 @@ def _infer_market_and_type(symbol: str, market: str = "", asset_type: str = "") 
         return m or "OF", t or "fund"
 
     if not m:
-        if sym.endswith((".SH", ".SZ", ".BJ")):
+        if sym.endswith((".SH", ".SZ", ".BJ", ".CSI", ".CNI", ".SSI", ".SI")):
             m = "CN"
         elif sym.endswith((".HK", ".HI")):
             m = "HK"

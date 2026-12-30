@@ -120,6 +120,48 @@ export const MULTI_ASSET_CATALOG = Object.freeze([
   { asset: '000852.SH', name: '中证1000', asset_type: 'index', exchange: 'SH', tag: '指数', aliases: 'zz1000 csi1000' },
   { asset: '000016.SH', name: '上证50', asset_type: 'index', exchange: 'SH', tag: '指数', aliases: 'sz50 sse50' },
   { asset: '899050.BJ', name: '北证50', asset_type: 'index', exchange: 'BJ', tag: '指数', aliases: 'bz50 bj899050' },
+  // Core CSI official total-return & broad indices (synced to local WorkDisk lake)
+  { asset: 'H00922.CSI', name: '中证红利全收益指数', asset_type: 'index', exchange: 'CSI', tag: '指数', aliases: 'h00922 zzhlqsy 红利全收益 中证红利全收益 中证红利' },
+  { asset: '000922.CSI', name: '中证红利指数', asset_type: 'index', exchange: 'CSI', tag: '指数', aliases: '000922 zzhl csidividend 中证红利' },
+  { asset: 'H00300.CSI', name: '沪深300全收益指数', asset_type: 'index', exchange: 'CSI', tag: '指数', aliases: 'h00300 hs300qsy 沪深300全收益' },
+  { asset: 'H00905.CSI', name: '中证小盘500全收益指数', asset_type: 'index', exchange: 'CSI', tag: '指数', aliases: 'h00905 zz500qsy 中证500全收益' },
+  { asset: 'H00852.CSI', name: '中证1000全收益指数', asset_type: 'index', exchange: 'CSI', tag: '指数', aliases: 'h00852 zz1000qsy 中证1000全收益' },
+  { asset: 'H00016.CSI', name: '上证50全收益指数', asset_type: 'index', exchange: 'CSI', tag: '指数', aliases: 'h00016 sz50qsy 上证50全收益' },
+  { asset: 'H30269.CSI', name: '中证红利低波动指数', asset_type: 'index', exchange: 'CSI', tag: '指数', aliases: 'h30269 hldb 红利低波 红利低波全收益' },
+  { asset: '000510.CSI', name: '中证A500指数', asset_type: 'index', exchange: 'CSI', tag: '指数', aliases: '000510 zza500 a500 中证a500' },
+  { asset: '932000.CSI', name: '中证2000指数', asset_type: 'index', exchange: 'CSI', tag: '指数', aliases: '932000 zz2000 csi2000 中证2000' },
+  // 31 Shenwan SW1 industry indices (synced to local WorkDisk lake)
+  { asset: '801010.SI', name: '农林牧渔', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'nlmy sw1 申万农林牧渔 农业' },
+  { asset: '801030.SI', name: '基础化工', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'jchg sw1 申万基础化工 化工' },
+  { asset: '801040.SI', name: '钢铁', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'gt sw1 申万钢铁' },
+  { asset: '801050.SI', name: '有色金属', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'ysjs sw1 申万有色金属 有色' },
+  { asset: '801080.SI', name: '电子', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'dz sw1 申万电子' },
+  { asset: '801110.SI', name: '家用电器', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'jydq sw1 申万家用电器 家电' },
+  { asset: '801120.SI', name: '食品饮料', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'spyl sw1 申万食品饮料 消费' },
+  { asset: '801130.SI', name: '纺织服饰', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'fzfs sw1 申万纺织服饰' },
+  { asset: '801140.SI', name: '轻工制造', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'qgzz sw1 申万轻工制造' },
+  { asset: '801150.SI', name: '医药生物', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'yysw sw1 申万医药生物 医药' },
+  { asset: '801160.SI', name: '公用事业', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'gysy sw1 申万公用事业' },
+  { asset: '801170.SI', name: '交通运输', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'jtys sw1 申万交通运输 交运' },
+  { asset: '801180.SI', name: '房地产', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'fdc sw1 申万房地产 地产' },
+  { asset: '801200.SI', name: '商贸零售', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'smls sw1 申万商贸零售' },
+  { asset: '801210.SI', name: '社会服务', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'shfw sw1 申万社会服务' },
+  { asset: '801230.SI', name: '综合', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'zh sw1 申万综合' },
+  { asset: '801710.SI', name: '建筑材料', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'jzcl sw1 申万建筑材料 建材' },
+  { asset: '801720.SI', name: '建筑装饰', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'jzzs sw1 申万建筑装饰' },
+  { asset: '801730.SI', name: '电力设备', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'dlsb sw1 申万电力设备 电新' },
+  { asset: '801740.SI', name: '国防军工', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'gfjg sw1 申万国防军工 军工' },
+  { asset: '801750.SI', name: '计算机', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'jsj sw1 申万计算机' },
+  { asset: '801760.SI', name: '传媒', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'cm sw1 申万传媒' },
+  { asset: '801770.SI', name: '通信', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'tx sw1 申万通信' },
+  { asset: '801780.SI', name: '银行', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'yh sw1 申万银行' },
+  { asset: '801790.SI', name: '非银金融', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'fyjr sw1 申万非银金融 非银 券商' },
+  { asset: '801880.SI', name: '汽车', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'qc sw1 申万汽车' },
+  { asset: '801890.SI', name: '机械设备', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'jxsb sw1 申万机械设备 机械' },
+  { asset: '801950.SI', name: '煤炭', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'mt sw1 申万煤炭' },
+  { asset: '801960.SI', name: '石油石化', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'sysh sw1 申万石油石化' },
+  { asset: '801970.SI', name: '环保', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'hb sw1 申万环保' },
+  { asset: '801980.SI', name: '美容护理', asset_type: 'index', exchange: 'SI', tag: '指数', aliases: 'mrhl sw1 申万美容护理 美护' },
   { asset: 'HSI', name: '恒生指数', asset_type: 'index', exchange: 'HK', tag: '港指', aliases: 'hz hszs 恒指 hang seng' },
   { asset: 'HSTECH', name: '恒生科技', asset_type: 'index', exchange: 'HK', tag: '港指', aliases: 'hk hskj 恒科 恒生科技指数' },
   { asset: 'HSCEI', name: '恒生国企', asset_type: 'index', exchange: 'HK', tag: '港指', aliases: 'gq hsgq 国企指数 恒生国企指数' },
@@ -212,21 +254,42 @@ export function searchMultiAssetCatalog(rawQuery, { limit = 6 } = {}) {
       scored.push({ score, item });
     }
   }
+  const pushDirect = (asset, name, assetType, exchange, tag, score) => {
+    if (seen.has(asset)) return;
+    seen.add(asset);
+    scored.push({ score, item: { asset, name, asset_type: assetType, exchange, tag } });
+  };
   if (/^\d{6}$/.test(q)) {
-    const pushDirect = (asset, name, assetType, exchange, tag, score) => {
-      if (seen.has(asset)) return;
-      seen.add(asset);
-      scored.push({ score, item: { asset, name, asset_type: assetType, exchange, tag } });
-    };
     if (/^(51|56|58)\d{4}$/.test(q)) pushDirect(`${q}.SH`, `上交所 ETF ${q}`, 'etf', 'SH', 'ETF', 240);
     else if (/^159\d{3}$/.test(q)) pushDirect(`${q}.SZ`, `深交所 ETF ${q}`, 'etf', 'SZ', 'ETF', 240);
     else if (/^399\d{3}$/.test(q)) pushDirect(`${q}.SZ`, `深证指数 ${q}`, 'index', 'SZ', '指数', 240);
     else if (/^899\d{3}$/.test(q)) pushDirect(`${q}.BJ`, `北证指数 ${q}`, 'index', 'BJ', '指数', 240);
+    else if (/^9[35]\d{4}$/.test(q)) pushDirect(`${q}.CSI`, `中证指数 ${q}`, 'index', 'CSI', '指数', 240);
+    else if (/^(?:98|48|97|47|92)\d{4}$/.test(q)) pushDirect(`${q}.CNI`, `国证指数 ${q}`, 'index', 'CNI', '指数', 240);
+    else if (/^99\d{4}$/.test(q)) pushDirect(`${q}.SSI`, `华证指数 ${q}`, 'index', 'SSI', '指数', 240);
+    else if (/^801\d{3}$/.test(q)) pushDirect(`${q}.SI`, `申万行业指数 ${q}`, 'index', 'SI', '指数', 240);
     else if (/^000\d{3}$/.test(q)) pushDirect(`${q}.SH`, `上证/中证指数 ${q}`, 'index', 'SH', '指数', 210);
     else if (/^(113|118)\d{3}$/.test(q)) pushDirect(`${q}.SH`, `上交所债券 ${q}`, 'bond', 'SH', '债券', 230);
     else if (/^(123|127|128)\d{3}$/.test(q)) pushDirect(`${q}.SZ`, `深交所债券 ${q}`, 'bond', 'SZ', '债券', 230);
     if (/^(0[0-9]|1[016]|2[0-9]|3[0-9]|4[0-9]|5[0168])\d{4}$/.test(q)) {
       pushDirect(`${q}.OF`, `公募基金 ${q}`, 'fund', 'OF', '基金', 160);
+    }
+  } else {
+    const qUpper = q.toUpperCase();
+    const csiTrMatch = /^([HNL]\d{5})(?:\.CSI)?$/.exec(qUpper);
+    if (csiTrMatch) {
+      const code = csiTrMatch[1];
+      pushDirect(`${code}.CSI`, `中证指数 ${code}`, 'index', 'CSI', '指数', 260);
+    } else if (/^(?:000\d{3}|9[35]\d{4})\.CSI$/.test(qUpper)) {
+      pushDirect(qUpper, `中证指数 ${qUpper.split('.')[0]}`, 'index', 'CSI', '指数', 260);
+    } else if (/^((?:98|48|97|47|92)\d{4}|CN\d{4})(?:\.CNI)?$/.test(qUpper)) {
+      const code = qUpper.split('.')[0];
+      pushDirect(`${code}.CNI`, `国证指数 ${code}`, 'index', 'CNI', '指数', 260);
+    } else if (/^(99\d{4}|T\d{5})(?:\.SSI)?$/.test(qUpper)) {
+      const code = qUpper.split('.')[0];
+      pushDirect(`${code}.SSI`, `华证指数 ${code}`, 'index', 'SSI', '指数', 260);
+    } else if (/^801\d{3}\.SI$/.test(qUpper)) {
+      pushDirect(qUpper, `申万行业指数 ${qUpper.split('.')[0]}`, 'index', 'SI', '指数', 260);
     }
   }
   scored.sort((a, b) => b.score - a.score || a.item.asset.localeCompare(b.item.asset));
@@ -344,6 +407,10 @@ export function normalizeAssetSymbol(raw) {
   const hk = /^(\d{1,5})(?:\.HK)?$/.exec(text);
   if (hk) return `${hk[1].padStart(5, '0')}.HK`;
   if (GLOBAL_INDEX_SET.has(text)) return text;
+  if (/^(?:000[0-9]{3}|9[35][0-9]{4}|[HNL][0-9]{5})\.CSI$/.test(text)) return text;
+  if (/^[HNL][0-9]{5}$/.test(text)) return `${text}.CSI`;
+  if (/^[A-Z0-9]{4,12}\.(?:CNI|SSI)$/.test(text)) return text;
+  if (/^801[0-9]{3}\.SI$/.test(text)) return text;
   if (/^[0-9]{6}\.(SH|SZ|BJ|OF|IB)$/.test(text)) return text;
   const prefixed = text.match(/^(SH|SZ|BJ|OF)([0-9]{6})$/);
   if (prefixed) return `${prefixed[2]}.${prefixed[1]}`;
@@ -423,7 +490,7 @@ export function detectAssetType(symbol, explicitType = '') {
   if (isOverseasEquitySymbol(upper) && (!explicit || explicit === 'stock')) return 'stock';
   if (['index', 'etf', 'fund', 'bond', 'futures', 'commodity'].includes(explicit)) return explicit;
   if (/^[0-9]{6}\.OF$/.test(upper)) return 'fund';
-  if (/^(000\d{3}\.SH|399\d{3}\.SZ|899\d{3}\.BJ)$/.test(upper)) return 'index';
+  if (/^(?:000\d{3}\.SH|93\d{4}\.SH|399\d{3}\.SZ|899\d{3}\.BJ|(?:000\d{3}|9[35]\d{4}|[HNL]\d{5})\.CSI|[A-Z0-9]{4,12}\.(?:CNI|SSI)|801\d{3}\.SI)$/.test(upper)) return 'index';
   if (/^(5[168]\d{4}\.SH|159\d{3}\.SZ)$/.test(upper)) return 'etf';
   if (/^(11\d{4}\.SH|12\d{4}\.SZ|[0-9]{6}\.IB)$/.test(upper)) return 'bond';
   if (COMMODITY_SPOT_SYMBOLS.has(upper) || (/^(AU|AG|PT)\d{4}$/.test(upper) && (upper.endsWith('9999') || upper.endsWith('9995')))) return 'commodity';
@@ -437,7 +504,7 @@ export function isSupportedAssetSymbol(symbol, assetType = 'stock') {
   const resolved = detectAssetType(upper, assetType);
   if (isOverseasEquitySymbol(upper)) return resolved === 'stock';
   if (resolved === 'stock') return isCnEquitySymbol(upper);
-  if (resolved === 'index') return isDirectoryIndex(upper) || GLOBAL_INDEX_SET.has(normalizeAssetSymbol(upper)) || /^[0-9]{6}\.(SH|SZ|BJ)$/.test(upper);
+  if (resolved === 'index') return isDirectoryIndex(upper) || GLOBAL_INDEX_SET.has(normalizeAssetSymbol(upper)) || /^(?:[0-9]{6}\.(?:SH|SZ|BJ)|(?:000[0-9]{3}|9[35][0-9]{4}|[HNL][0-9]{5})\.CSI|[A-Z0-9]{4,12}\.(?:CNI|SSI)|801[0-9]{3}\.SI)$/.test(upper);
   if (resolved === 'etf' || resolved === 'fund') return /^[0-9]{6}(?:\.(SH|SZ|BJ|OF))?$/.test(upper);
   if (resolved === 'bond') return /^[0-9]{6}(?:\.(SH|SZ|IB))?$/.test(upper);
   if (resolved === 'futures' || resolved === 'commodity') return /^[A-Z0-9._-]{2,20}$/.test(upper);
@@ -1803,6 +1870,9 @@ export function createAssetDataHubController({ api, onChange = () => {}, retryDe
         }
       })(),
       (async () => {
+        // CSI (.CSI), CNI (.CNI), Huazheng (.SSI), and Shenwan SW1 (.SI) are EOD series served by get_index_kline;
+        // their quote header is populated directly from the trailing daily bars below.
+        if (/^(?:(?:000\d{3}|9[35]\d{4}|[HNL]\d{5})\.CSI|[A-Z0-9]{4,12}\.(?:CNI|SSI)|801\d{3}\.SI)$/i.test(symbol)) return;
         try {
           const quoteArgs = isDirectoryIndex(symbol) ? { index: symbol } : { index_set: isGlobal ? 'global-v1' : 'core-v1' };
           let res = await callTool('get_index_quote', quoteArgs, { scope: 'market', refresh, signal });

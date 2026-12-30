@@ -311,7 +311,10 @@ def sync_csi_official_indices_incremental(
         last_exc: Exception | None = None
         for attempt in range(2):
             try:
-                df = ak.stock_zh_index_hist_csindex(
+                _csindex_fn = (
+                    getattr(ak, "index_hist_csindex", None) or ak.stock_zh_index_hist_csindex
+                )
+                df = _csindex_fn(
                     symbol=csi_code,
                     start_date=start_compact,
                     end_date=end_compact,
@@ -1116,6 +1119,9 @@ def run_daily_equity_and_signal_incremental(
             "steps": [
                 "benchmarks_and_global_tencent",
                 "csi_official_indices",
+                "full_index_universe_daily",
+                "extended_csi_total_return",
+                "chinabond_yield_curve",
                 "sw31_and_core_etfs",
                 "all_a_shares_sina_snapshot",
                 "lhb_and_margin_incremental",
@@ -1139,6 +1145,29 @@ def run_daily_equity_and_signal_incremental(
     except Exception as exc:  # noqa: BLE001
         log.warning("daily_equity_sync_csi_official_failed error=%s", exc)
         steps["csi_official_indices"] = {
+            "status": "failed_isolated",
+            "error": f"{type(exc).__name__}:{exc}",
+        }
+
+    try:
+        from .index_universe_sync import (
+            sync_chinabond_yield_curve_incremental,
+            sync_extended_csi_total_return_incremental,
+            sync_full_index_universe_daily_snapshot,
+        )
+
+        steps["full_index_universe_daily"] = sync_full_index_universe_daily_snapshot(
+            db_path=db_path, lake_root=lake_root, trade_date_override=target_dt
+        )
+        steps["extended_csi_total_return"] = sync_extended_csi_total_return_incremental(
+            db_path=db_path, lake_root=lake_root
+        )
+        steps["chinabond_yield_curve"] = sync_chinabond_yield_curve_incremental(
+            db_path=db_path, lake_root=lake_root
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("daily_equity_sync_full_index_universe_failed error=%s", exc)
+        steps["full_index_universe_daily"] = {
             "status": "failed_isolated",
             "error": f"{type(exc).__name__}:{exc}",
         }
