@@ -845,9 +845,10 @@ export function FinGPTInteractiveChart({
 
   return (
     <figure
-      className={`fg-ichart${compact ? ' fg-ichart-compact' : ''}${embedded ? ' fg-ichart--embedded' : ''}`}
+      className={`fg-ichart${compact ? ' fg-ichart-compact' : ''}${embedded ? ' fg-ichart--embedded' : ''}${wide ? ' fg-ichart--wide' : ''}`}
       data-interactive-chart="true"
       data-chart-embedded={embedded ? 'true' : undefined}
+      data-chart-wide={wide ? 'true' : undefined}
       data-chart-type={effectiveType}
       data-chart-version={spec.version || 1}
       data-active-view={activeView?.id || undefined}
@@ -1160,8 +1161,8 @@ export function FinGPTInteractiveChart({
                 }
                 const pillX = anchor === 'start' ? leftPillX : rightPillX;
                 const textX = anchor === 'start' ? pillX + pillPadX : pillX + pillW - pillPadX;
-                const textY = pillY + 11.5;
-                const showRefPill = !embedded || hasAnyBars;
+                const textY = wide ? pillY + 10.5 : pillY + 11.5;
+                const showRefPill = !wide && (!embedded || hasAnyBars);
                 return (
                   <g key={`ref-${idx}`}>
                     <line
@@ -1198,11 +1199,11 @@ export function FinGPTInteractiveChart({
                       className="fg-ichart-refline-label is-num"
                       data-reference-line-label={ref.value}
                       style={{
-                        ...(showRefPill
+                        ...(showRefPill || wide
                           ? {
                               paintOrder: 'stroke',
                               stroke: 'var(--surface)',
-                              strokeWidth: 2,
+                              strokeWidth: wide ? 3 : 2,
                               strokeLinejoin: 'round',
                             }
                           : {}),

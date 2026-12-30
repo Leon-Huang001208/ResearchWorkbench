@@ -1,4 +1,146 @@
-.rwb-rsi { align-content: start; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+.rwb-rsi {
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+}
+
+/* Centered editorial gallery canvas for single-column stages & Projects landing; full-width for M2-A split */
+.rwb-rsi[data-rsi-layout='gallery'] {
+  max-inline-size: 74rem;
+  inline-size: 100%;
+  margin-inline: auto;
+  padding-inline: var(--space-4);
+}
+
+.rwb-rsi[data-rsi-layout='split'] {
+  max-inline-size: none;
+  inline-size: 100%;
+}
+
+/* BG-3 Pure-Text Editorial Standard: eliminate capsule pills & boxed badges across all RSI stages */
+.rwb-rsi .rwb-badge {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+  font-weight: var(--weight-medium);
+}
+
+/* Pure-Text Underline Tabs for SegmentedControl inside RSI (zero gray capsule backgrounds) */
+.rwb-rsi .rwb-segments {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3-5);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.rwb-rsi .rwb-segments label,
+.rwb-rsi .rwb-segments .rwb-segment {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: var(--space-1) 0;
+  border-block-end: 2px solid transparent;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  box-shadow: none;
+  transition: color var(--duration-fast) var(--glass-ease), border-color var(--duration-fast) var(--glass-ease);
+}
+
+.rwb-rsi .rwb-segments label:hover,
+.rwb-rsi .rwb-segments .rwb-segment:hover {
+  background: transparent;
+  color: var(--text);
+}
+
+.rwb-rsi .rwb-segments label:has(input:checked),
+.rwb-rsi .rwb-segments .rwb-segment[data-checked='true'],
+.rwb-rsi .rwb-segments .rwb-segment[aria-checked='true'] {
+  background: transparent;
+  border-block-end-color: var(--accent);
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+  box-shadow: none;
+}
+
+/* FT / Linear Wide Interactive Chart Editorial Chrome (strictly scoped to wide RSI charts) */
+.rwb-rsi .fg-ichart--wide .fg-ichart-head {
+  gap: var(--space-2-5);
+  padding-block-end: var(--space-2);
+}
+
+.rwb-rsi .fg-ichart--wide .fg-ichart-legend {
+  gap: var(--space-1-5) var(--space-5);
+}
+
+.rwb-rsi .fg-ichart--wide .fg-ichart-legend-btn {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+  gap: var(--space-1-5);
+  box-shadow: none;
+}
+
+.rwb-rsi .fg-ichart--wide .fg-ichart-legend-btn:hover {
+  background: transparent;
+  opacity: 0.82;
+}
+
+.rwb-rsi .fg-ichart--wide .fg-ichart-swatch {
+  inline-size: 0.75rem;
+  block-size: 2px;
+  border-radius: 1px;
+  flex-shrink: 0;
+}
+
+.rwb-rsi .fg-ichart--wide .fg-ichart-swatch--dashed {
+  inline-size: 0.75rem;
+  block-size: 0;
+  border-block-start-width: 2px;
+  border-block-start-style: dashed;
+  border-radius: 0;
+  background: transparent;
+}
+
+.rwb-rsi .fg-ichart--wide .fg-ichart-views {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.rwb-rsi .fg-ichart--wide .fg-ichart-view-btn {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: var(--space-1) 0;
+  border-block-end: 2px solid transparent;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  box-shadow: none;
+}
+
+.rwb-rsi .fg-ichart--wide .fg-ichart-view-btn:hover {
+  background: transparent;
+  color: var(--text);
+}
+
+.rwb-rsi .fg-ichart--wide .fg-ichart-view-btn[data-active='true'] {
+  background: transparent;
+  border-block-end-color: var(--accent);
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+  box-shadow: none;
+}
 
 /* Keep collapsed FinGPT secondary sidebar icons from bleeding over single-sidebar RSI pages */
 #app .app-shell.rwb-single-sidebar-shell:not(.navigation-open):has(.rwb-rsi) .navigation-column .secondary-sidebar {
@@ -27,12 +169,12 @@
 .rwb-rsi dt { color: var(--muted); }
 .rwb-rsi dd { margin: 0; font-variant-numeric: tabular-nums; }
 
-/* Quiet institutional 2-row compact project header with RSI workflow stepper */
+/* Quiet institutional 2-row compact project header — the ONLY primary hairline divider on the page */
 .rwb-rsi .rsi-project-header {
   display: grid;
-  gap: var(--space-2);
-  padding-block-end: var(--space-2-5);
-  border-block-end: 1px solid var(--line);
+  gap: var(--space-2-5);
+  padding-block-end: var(--space-3);
+  border-block-end: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
   min-inline-size: 0;
 }
 
@@ -99,15 +241,24 @@
 .rwb-rsi .rsi-header-row-context {
   display: flex;
   align-items: baseline;
-  flex-wrap: nowrap;
-  gap: var(--space-2);
+  flex-wrap: wrap;
+  gap: var(--space-1-5) var(--space-3);
   min-inline-size: 0;
   font-size: var(--text-xs);
   color: var(--muted);
 }
 
+.rwb-rsi .rsi-context-meta-group {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  min-inline-size: 0;
+  color: var(--muted);
+}
+
 .rwb-rsi .rsi-context-dot {
   color: var(--muted);
+  opacity: 0.5;
   flex-shrink: 0;
 }
 
@@ -115,8 +266,9 @@
   margin: 0;
   flex: 0 1 auto;
   min-inline-size: 0;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.01em;
   color: var(--text);
   line-height: var(--leading-snug);
 }
@@ -125,8 +277,8 @@
   flex: 0 1 auto;
   max-inline-size: 28rem;
   min-inline-size: 0;
-  color: var(--text);
-  font-weight: var(--weight-medium);
+  color: var(--muted);
+  font-weight: var(--weight-normal);
 }
 
 .rwb-rsi .rsi-project-meta-item {
@@ -284,20 +436,19 @@
   border-block-start: 1px solid var(--line);
 }
 
-/* Clean Editorial Projects Entry List (Wave 6) */
+/* Clean Editorial Projects Entry List (Wave 6 V3 — minimal whitespace, zero boxed clutter) */
 .rwb-rsi .rsi-project-list {
   display: grid;
   min-inline-size: 0;
-  border-block-start: 1px solid var(--line);
 }
 
 .rwb-rsi .rsi-project-list-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-2);
-  border-block-end: 1px solid var(--line);
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-2);
+  border-block-end: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
   min-inline-size: 0;
   transition: background-color var(--duration-fast) var(--glass-ease);
 }
@@ -380,15 +531,15 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Step 2 Researcher-Grade Coverage Matrix Additions (Unified Readiness Bar & Group Chips) */
+/* Step 2 Researcher-Grade Coverage Matrix Additions (Borderless Typographic Strip) */
 .rwb-rsi .rsi-coverage-readiness {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-4);
-  padding: var(--space-2-5) 0;
-  border-block-end: 1px solid var(--line);
+  padding: 0;
+  border: 0;
   background: transparent;
   font-size: var(--text-xs);
   min-inline-size: 0;
@@ -481,9 +632,9 @@
 
 .rwb-rsi .rsi-kpi-group {
   flex-shrink: 0;
-  padding: var(--space-0-5) var(--space-1);
-  border-radius: var(--radius-xs);
-  background: var(--color-well);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--muted);
   font-size: var(--text-2xs);
   font-weight: var(--weight-medium);
@@ -508,18 +659,18 @@
   text-decoration: none;
 }
 
-/* Hairline collapsed utility disclosures below the workbench (UI_STANDARDS Module 10) */
+/* Whisper-quiet collapsed utility disclosures below the workbench (whitespace-first) */
 .rwb-rsi .rsi-utility-footer {
   display: grid;
   min-inline-size: 0;
-  margin-block-start: var(--space-2);
-  border-block-start: 1px solid var(--line);
+  margin-block-start: var(--space-7);
+  border-block-start: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
 }
 
 #app .app-shell #main .rwb-rsi details.rsi-utility-details,
 .rwb-rsi details.rsi-utility-details {
   border: 0;
-  border-block-end: 1px solid var(--line);
+  border-block-end: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
   border-radius: 0;
   background: transparent;
   overflow: visible;

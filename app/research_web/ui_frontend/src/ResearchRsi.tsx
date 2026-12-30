@@ -938,19 +938,23 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
       </div>
 
       <div className="rsi-header-row-context">
-        <Badge tone={data.mode === 'sample' ? 'warning' : 'neutral'}>{modeName(data.mode)}</Badge>
-        {showSourceSubtitle ? (
-          <span className="rsi-project-source rsi-m2-ellipsis" data-tooltip={sourceTitle || cleanSourceTitle}>
-            {cleanSourceTitle}
-          </span>
-        ) : null}
-        {showSourceSubtitle ? <span className="rsi-context-dot" aria-hidden="true">·</span> : null}
         <h2
           className="rsi-project-title rsi-m2-ellipsis"
           data-tooltip={`${projectTitle}（项目编号 ${data.draft_id}）`}
         >
           {projectTitle}
         </h2>
+        <span className="rsi-context-meta-group">
+          <Badge tone={data.mode === 'sample' ? 'warning' : 'neutral'}>{modeName(data.mode)}</Badge>
+          {showSourceSubtitle ? (
+            <>
+              <span className="rsi-context-dot" aria-hidden="true">·</span>
+              <span className="rsi-project-source rsi-m2-ellipsis" data-tooltip={sourceTitle || cleanSourceTitle}>
+                {cleanSourceTitle}
+              </span>
+            </>
+          ) : null}
+        </span>
         {asOf ? (
           <span
             className="rsi-project-meta-item rsi-m2-num-inline"
@@ -1170,7 +1174,7 @@ export function ResearchRsi({ hash }: { hash: string }) {
   const path = review ? `${inbox}/${encodeURIComponent(id)}` : `/${encodeURIComponent(id)}/rsi`;
   if (!Object.hasOwn(rsiStages, stage)) return <a href={projects}>返回研究项目</a>;
   const hasProject = stage !== 'controls' && Boolean(id && !['.', '..'].includes(id));
-  return <div key={JSON.stringify(scope)} className="rwb-ops-stack rwb-sp-ops-editorial rwb-drafts rwb-rsi" data-rsi-stage={stage}>
+  return <div key={JSON.stringify(scope)} className="rwb-ops-stack rwb-sp-ops-editorial rwb-drafts rwb-rsi" data-rsi-stage={stage} data-rsi-layout={hasProject && stage === 'evidence' ? 'split' : 'gallery'}>
     {!hasProject ? (
       <header className="rsi-stage-header">
         <h1>{rsiStages[stage]}</h1>

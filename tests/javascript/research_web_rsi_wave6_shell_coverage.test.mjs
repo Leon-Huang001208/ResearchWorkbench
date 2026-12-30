@@ -43,15 +43,20 @@ test('Wave 6 Track 1: research-rsi.css strictly obeys UI_STANDARDS token, zero-d
     assert.ok(allowedPx.has(match[0]), `research-rsi.css contains disallowed bare pixel value: ${match[0]}`);
   }
 
-  // --accent only allowed on persistent selected/active states (workflow active step & checkbox)
+  // --accent only allowed on persistent selected/active states (workflow active step, active tabs & checkbox)
   for (const match of clean.matchAll(/([^{}]+)\{([^{}]*var\(--accent\)[^{}]*)\}/g)) {
     const selector = match[1].trim();
     assert.match(
       selector,
-      /data-active='true'|input\[type='checkbox'\]/,
+      /data-active='true'|input\[type='checkbox'\]|input:checked|data-checked='true'|aria-checked='true'/,
       `Unexpected --accent usage on transient selector: ${selector}`,
     );
   }
+
+  // Wave 6 V3 centered editorial gallery & FT/Linear wide chart rules
+  assert.match(clean, /\.rwb-rsi\[data-rsi-layout='gallery'\]\s*\{[^}]*max-inline-size:\s*74rem;/);
+  assert.match(clean, /\.rwb-rsi\s+\.rwb-badge\s*\{[^}]*background:\s*transparent;/);
+  assert.match(clean, /\.rwb-rsi\s+\.fg-ichart--wide\s+\.fg-ichart-legend-btn\s*\{[^}]*border:\s*0;/);
 
   // New Wave 6 layout & coverage styles live in research-rsi.css
   assert.match(clean, /\.rsi-inline-action-panel/);

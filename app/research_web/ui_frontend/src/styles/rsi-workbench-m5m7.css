@@ -9,9 +9,9 @@
 .rsi-m5m7-section {
   display: grid;
   min-inline-size: 0;
-  gap: var(--space-4);
-  padding-block: var(--space-3);
-  border-block-start: 1px solid var(--line);
+  gap: var(--space-6);
+  padding-block: 0;
+  border-block-start: 0;
 }
 
 .rsi-m5m7-header {
@@ -199,15 +199,15 @@
   font-weight: var(--weight-medium);
 }
 
-/* Collapsible 1-line Parameter Summary Strip when backtest results exist */
+/* Collapsible 1-line Parameter Summary Strip when backtest results exist (whitespace-first, zero dividers) */
 .rsi-m5-summary-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-3);
-  padding: var(--space-2) 0;
-  border-block-end: 1px solid var(--line);
+  padding: 0;
+  border-block-end: 0;
   font-size: var(--text-xs);
   color: var(--muted);
   min-inline-size: 0;
@@ -248,20 +248,20 @@
   min-inline-size: 0;
 }
 
-/* 4-Item Hairline Quant Performance KPI Strip (no vertical dividers, no outer borders) */
+/* 4-Item Editorial Quant Performance KPI Strip (whitespace hierarchy, zero dividers) */
 .rsi-m5-kpi-strip {
   display: grid;
   min-inline-size: 0;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 11.5rem), 1fr));
-  gap: var(--space-5);
-  padding-block: var(--space-3-5);
-  border-block-end: 1px solid var(--line);
+  gap: var(--space-6);
+  padding-block: 0;
+  border-block: 0;
 }
 
 .rsi-m5-kpi-item {
   display: grid;
   min-inline-size: 0;
-  gap: var(--space-1);
+  gap: var(--space-1-5);
   align-content: start;
 }
 
@@ -274,11 +274,11 @@
 .rsi-m5-kpi-value {
   font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
-  font-size: var(--text-2xl);
-  font-weight: var(--weight-semibold);
-  letter-spacing: -0.02em;
+  font-size: var(--text-3xl);
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.025em;
   color: var(--text);
-  line-height: var(--leading-tight);
+  line-height: 1.15;
 }
 
 .rsi-m5-kpi-value.rsi-num-pos {
@@ -308,16 +308,16 @@
 
 .rsi-m5-chart-block .fg-ichart {
   margin: 0;
-  padding: var(--space-2) 0 var(--space-3);
+  padding: 0;
   border: 0;
-  border-block-end: 1px solid var(--line);
+  border-block-end: 0;
   border-radius: 0;
   background: transparent;
 }
 
 .rsi-m5-chart-empty {
   padding-block: var(--space-3);
-  border-block-end: 1px solid var(--line);
+  border-block-end: 0;
   font-size: var(--text-xs);
   color: var(--muted);
 }
@@ -328,14 +328,14 @@
   }
 }
 
-/* 3-Column Hairline KPI Summary (no vertical dividers, no outer card borders) */
+/* 3-Column Editorial NAV Summary (whitespace hierarchy, zero boxed borders) */
 .rsi-m5-summary-strip {
   display: grid;
   min-inline-size: 0;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-  gap: var(--space-4);
-  padding-block: var(--space-3);
-  border-block: 1px solid var(--line);
+  gap: var(--space-6);
+  padding-block: var(--space-2);
+  border-block: 0;
 }
 
 .rsi-m5-summary-col {
@@ -414,7 +414,7 @@
 .rsi-m5m7-subblock {
   display: grid;
   min-inline-size: 0;
-  gap: var(--space-2);
+  gap: var(--space-6);
 }
 
 .rsi-m5m7-subhead {
