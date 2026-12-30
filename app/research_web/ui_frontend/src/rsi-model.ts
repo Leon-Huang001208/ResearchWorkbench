@@ -15,8 +15,18 @@ export const steps: Record<Stage, Action[]> = {
 };
 export type Gap = { completed: string; blocked: string; impact: string; resume: string };
 type Ratio = { numerator: number; denominator: number | null };
+export type DataRule = {
+  market?: string;
+  strategy?: string;
+  fields: string[];
+  months: number;
+  end_month: string;
+  frequency?: string;
+  decision?: string;
+};
 export type Evidence = {
-  id: string; page: number; locator: string; quote: string; kind: string; key: boolean; rule: string; data_rule?: unknown; inputs?: string; dependencies?: string; method?: string;
+  id: string; page: number; locator: string; quote: string; kind: string; key: boolean; rule: string;
+  offset?: number; data_rule?: DataRule; inputs?: string; dependencies?: string; method?: string;
   verification: { decision: string; reason?: string; actor?: string; at?: string };
 };
 export type Entry = {
@@ -75,6 +85,33 @@ export type Assignment = { assignment_id: string; draft_id: string; expires_at: 
 export const modeName = (mode: string) => mode === 'sample' ? '隔离样例' : mode === 'real' ? '真实材料' : '性质未知';
 export const statusName = (status: string) => ({ complete: '已完成', partial: '部分完成', blocked: '已阻塞' }[status] ?? status);
 
+function serializeEvidenceItem(item: Evidence): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    kind: item.kind,
+    page: item.page,
+    locator: item.locator,
+    quote: item.quote,
+    rule: item.rule,
+    key: item.key,
+  };
+  if (typeof item.inputs === 'string') out.inputs = item.inputs;
+  if (typeof item.dependencies === 'string') out.dependencies = item.dependencies;
+  if (typeof item.method === 'string') out.method = item.method;
+  if (item.data_rule && typeof item.data_rule === 'object') {
+    const rule: Record<string, unknown> = {
+      fields: item.data_rule.fields,
+      months: item.data_rule.months,
+      end_month: item.data_rule.end_month,
+      frequency: item.data_rule.frequency || 'monthly',
+      decision: item.data_rule.decision || 'month_end_utc',
+    };
+    if (item.data_rule.market) rule.market = item.data_rule.market;
+    if (item.data_rule.strategy) rule.strategy = item.data_rule.strategy;
+    out.data_rule = rule;
+  }
+  return out;
+}
+
 export function payloadFor(action: Action, data: FormData, items: Evidence[]): object {
   const value = (key: string) => String(data.get(key) ?? '').trim();
   const list = (key: string) => value(key).split(/[,，\n]/).map(s => s.trim()).filter(Boolean);
@@ -91,15 +128,57 @@ export function payloadFor(action: Action, data: FormData, items: Evidence[]): o
     return row;
   };
   switch (action) {
-    case 'extract': return value('method') === 'manual' ? {
-      items: [
-        ...items.map(({ kind, page, locator, quote, rule, key, data_rule, inputs, dependencies, method }) => ({ kind, page, locator, quote, rule, key, data_rule, inputs, dependencies, method })),
-        {
-          kind: value('kind'), page: numeric('page'), locator: value('locator'), quote: value('quote'), rule: value('rule'), key: value('key') === 'yes',
-          data_rule: value('fields') ? { fields: list('fields'), market: value('market') || undefined, strategy: value('strategy') || undefined, months: numeric('months'), end_month: value('end_month'), frequency: 'monthly', decision: 'month_end_utc' } : undefined
-        },
-      ]
-    } : {};
+    case 'extract': {
+      if (value('method') !== 'manual') {
+        const startPage = value('start_page');
+        const endPage = value('end_page');
+        if (startPage && endPage) return { page_range: [Number(startPage), Number(endPage)] };
+        return {};
+      }
+      const op = value('manual_op') || 'add';
+      const targetId = value('target_id');
+      if (op === 'delete' && targetId) {
+        return {
+          items: items.filter(item => item.id !== targetId).map(serializeEvidenceItem),
+        };
+      }
+      const draftItem: Record<string, unknown> = {
+        kind: value('kind'),
+        page: numeric('page'),
+        locator: value('locator'),
+        quote: value('quote'),
+        rule: value('rule'),
+        key: value('key') === 'yes',
+      };
+      if (value('fields')) {
+        const rule: Record<string, unknown> = {
+          fields: list('fields'),
+          months: numeric('months'),
+          end_month: value('end_month'),
+          frequency: 'monthly',
+          decision: 'month_end_utc',
+        };
+        if (value('market')) rule.market = value('market');
+        if (value('strategy')) rule.strategy = value('strategy');
+        draftItem.data_rule = rule;
+      }
+      if (op === 'edit' && targetId) {
+        let replaced = false;
+        const nextItems = items.map(item => {
+          if (item.id !== targetId) return serializeEvidenceItem(item);
+          replaced = true;
+          const preserved: Record<string, unknown> = {};
+          if (typeof item.inputs === 'string') preserved.inputs = item.inputs;
+          if (typeof item.dependencies === 'string') preserved.dependencies = item.dependencies;
+          if (typeof item.method === 'string') preserved.method = item.method;
+          return { ...preserved, ...draftItem };
+        });
+        return { items: replaced ? nextItems : [...nextItems, draftItem] };
+      }
+      return {
+        items: [...items.map(serializeEvidenceItem), draftItem],
+      };
+    }
     case 'verify': return { extract_id, item_id: value('item_id'), decision, reason };
     case 'check_data': return { extract_id, fields: list('fields'), months: numeric('months'), end_month: value('end_month'), target_market: value('target_market') || undefined, sample_case: value('sample_case') || undefined };
     case 'assign_review': return { reviewer_id: value('reviewer_id'), expires_at: date() };

@@ -147,67 +147,127 @@ def _verify(payload, context, version_hash, document):
 # This executable strategy only supports unambiguous affirmative clauses. An
 # occurrence inside a denial, example or exception cannot justify an action.
 _PB_CLAUSES = (
-    r"pb\(?lf\)?分位[=为](?:近|过去)?60个月中?pb(?:不高于|小于等于|≤|<=)当期的?月数(?:/|除以)60",
+    r"pb(?:\(lf\))?分位(?:[=为]|定义为|等于)(?:近|过去)?60个月中?pb(?:不高于|小于等于|≤|<=)当期的?月数(?:/|除以)60",
     r"(?:包)?含当期",
-    r"其余模块满仓",
-    r"pb分位(?:≥|>=|达到)80%时(?:由100%)?减仓20个百分点",
-    r"(?:否则|未触发时|pb分位(?:<|低于)80%时)(?:仓位)?(?:维持|保持|为)100%",
+    r"(?:其余|其他)模块(?:保持|维持|均为|为)?满仓",
+    r"pb(?:\(lf\))?分位(?:≥|>=|达到|高于等于|不低于)80%时(?:由100%)?减仓20个百分点",
+    r"(?:否则|未触发时?|pb(?:\(lf\))?分位(?:<|低于)80%时)(?:仓位)?(?:维持|保持|为)100%",
     r"下期执行",
 )
-_PB_TERM = re.compile(
-    r"(?:pb(?:\(?lf\)?)?分位|含当期|其余模块|其他模块|减仓|仓位|满仓|未触发|不触发|"
-    r"否则|默认持仓|默认配置|下期执行|当期执行|立即执行|规则(?:已)?(?:无效|作废|废止|失效))"
+_NEGATION_PREFIX = re.compile(r"(?:并非|不是|不再|不可|不得|无需|未|不|非|取消|禁止|否定)$")
+_INVALIDATION_RE = re.compile(r"规则(?:已)?(?:无效|作废|废止|失效)")
+_PB_CONFLICTS = (
+    _INVALIDATION_RE,
+    re.compile(r"(?:不(?:包)?含|剔除|排除)当期"),
+    re.compile(r"(?:当期|立即|当日)执行"),
+    re.compile(
+        r"(?:否则|未触发时?|pb(?:\(lf\))?分位(?:<|低于)80%时)(?:仓位)?(?:维持|保持|为|降至|减至)"
+        r"(?!100%(?!\d))(?:\d+(?:\.\d+)?%|空仓)"
+    ),
+    re.compile(
+        r"默认(?:持仓|配置|仓位)(?:维持|保持|为)?(?!100%(?!\d)|满仓)(?:\d+(?:\.\d+)?%|空仓)"
+    ),
+    re.compile(r"(?:其余|其他)模块(?:维持|保持|为)?(?:空仓|(?!100%(?!\d))\d+(?:\.\d+)?%)"),
+    re.compile(
+        r"pb(?:\(lf\))?分位(?:≥|>=|达到|高于等于|不低于)(?!80%(?!\d))\d+(?:\.\d+)?%时(?:由100%)?减仓"
+    ),
+    re.compile(
+        r"pb(?:\(lf\))?分位(?:≥|>=|达到|高于等于|不低于)80%时(?:由100%)?减仓"
+        r"(?!20个百分点)\d+(?:\.\d+)?(?:个百分点|%)"
+    ),
+    re.compile(r"pb(?:\(lf\))?分位(?:[=为]|定义为|等于)(?:近|过去)?(?!60个月)\d+个月"),
 )
+_MARKET_ALIASES = {
+    "H00922.CSI": ("h00922.csi", "h00922", "000922", "中证红利"),
+    "HSSCSOY": ("hsscsoy", "港股通高股息", "恒生港股通高股息"),
+}
+_FIELD_ALIASES = {
+    "pb": ("pb", "市净率"),
+    "volatility": ("volatility", "波动率"),
+}
 
 
 def _normalize(text):
     return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text).lower())
 
 
-def _pb_clauses(texts):
-    """Return supported statements, failing closed on competing instructions."""
-    found = set()
+def _iter_clauses(texts):
     for text in texts:
-        for clause in re.split(r"[。,;]", _normalize(text)):
-            if not clause:
+        for clause in re.split(r"[。,;!?]", _normalize(text)):
+            if clause:
+                yield clause
+
+
+def _has_pb_conflict(texts) -> bool:
+    """Return True if any clause contains an explicit negation, invalidation or competing PB rule."""
+    for clause in _iter_clauses(texts):
+        if any(pattern.search(clause) for pattern in _PB_CONFLICTS):
+            return True
+        for pattern in _PB_CLAUSES:
+            for match in re.finditer(pattern, clause):
+                if _NEGATION_PREFIX.search(clause[: match.start()]):
+                    return True
+    return False
+
+
+def _pb_clauses(texts):
+    """Return True when all required affirmative PB clauses appear without competing instructions."""
+    if _has_pb_conflict(texts):
+        return False
+    found = set()
+    for clause in _iter_clauses(texts):
+        for pattern in _PB_CLAUSES:
+            if pattern in found:
                 continue
-            for pattern in _PB_CLAUSES:
-                if re.fullmatch(pattern, clause):
-                    found.add(pattern)
-                    break
-            else:
-                if _PB_TERM.search(clause):
-                    return False
+            match = re.search(pattern, clause)
+            if match and not _NEGATION_PREFIX.search(clause[: match.start()]):
+                found.add(pattern)
     return len(found) == len(_PB_CLAUSES)
 
 
+def _market_supported(market: str, quotes: list[str]) -> bool:
+    candidates = set(_MARKET_ALIASES.get(market, ()))
+    lower = market.lower()
+    candidates.add(lower)
+    if "." in lower:
+        candidates.add(lower.split(".", 1)[0])
+    return any(alias in quote for alias in candidates for quote in quotes)
+
+
 def _supported(rule, confirmed, pages):
-    """The executable PB rule needs positive, quoted evidence for each parameter."""
+    """Validate confirmed evidence support for structured data_rule and executable PB strategies."""
     quotes = [_normalize(i["quote"]) for i in confirmed]
+    if not rule.get("strategy"):
+        # Human-confirmed structured data_rule without an executable strategy:
+        # fail closed on explicit rule invalidation, but never reject real broker
+        # prose merely for lacking literal "utc" or exact ticker substrings.
+        return bool(quotes) and not any(_INVALIDATION_RE.search(q) for q in quotes)
+
+    if rule.get("market") != "H00922.CSI" or rule["months"] < 60 or "pb" not in rule["fields"]:
+        return False
+
     year, month = rule["end_month"].split("-")
+    month_patterns = [rf"(?<!\d){rule['months']}个?月"]
+    if rule["months"] % 12 == 0:
+        years = rule["months"] // 12
+        month_patterns.append(rf"(?<!\d){years}年")
     window = (
-        rf"(?<!\d){rule['months']}个月",
-        rf"{year}[-年./]0?{int(month)}(?!\d)",
-        r"utc",
-        r"月末",
+        "(?:" + "|".join(month_patterns) + ")",
+        rf"{year}[-年./]?0?{int(month)}(?!\d)",
+        r"(?:月末|月度|每月|月底|月频)",
     )
     if not all(any(re.search(pattern, q) for q in quotes) for pattern in window):
         return False
-    if rule.get("market") and not any(rule["market"].lower() in q for q in quotes):
+    if rule.get("market") and not _market_supported(rule["market"], quotes):
         return False
-    aliases = {"pb": ("pb", "市净率"), "volatility": ("volatility", "波动率")}
     if any(
-        not any(name in quote for name in aliases.get(field, (field,)) for quote in quotes)
+        not any(name in quote for name in _FIELD_ALIASES.get(field, (field,)) for quote in quotes)
         for field in rule["fields"]
     ):
         return False
-    if not rule.get("strategy"):
-        return True
-    if rule.get("market") != "H00922.CSI" or rule["months"] < 60 or "pb" not in rule["fields"]:
-        return False
     # Re-read complete page contexts too. Selecting only a positive substring
     # must not hide a negation, a correction or a conflicting default elsewhere.
-    return _pb_clauses(quotes) and _pb_clauses(page["text"] for page in pages)
+    return _pb_clauses(quotes) and not _has_pb_conflict(page["text"] for page in pages)
 
 
 def _text_coverage(pages, items):
@@ -337,17 +397,45 @@ def apply(action: str, payload: dict, context: dict) -> dict:
             payload, context, result["document_hash"], document
         )
     else:
-        if payload and (
-            set(payload) != {"items"} or context["mode"] != "real" or not payload["items"]
-        ):
-            raise StoreError("请核对手工登记清单", "invalid_inventory", 422)
-        method = "manual" if payload else ("sample" if context["mode"] == "sample" else "ai")
+        manual_items = None
+        extract_page_range = None
+        if payload:
+            if context["mode"] != "real":
+                raise StoreError("请核对手工登记清单", "invalid_inventory", 422)
+            keys = set(payload)
+            if keys == {"items"}:
+                if not payload["items"]:
+                    raise StoreError("请核对手工登记清单", "invalid_inventory", 422)
+                manual_items = payload["items"]
+            elif keys == {"page_range"} or keys == {"start_page", "end_page"}:
+                from .sources import normalize_page_range
+
+                raw_range = (
+                    payload["page_range"]
+                    if keys == {"page_range"}
+                    else {"start_page": payload["start_page"], "end_page": payload["end_page"]}
+                )
+                extract_page_range = normalize_page_range(raw_range, total)
+            else:
+                raise StoreError("请核对手工登记清单", "invalid_inventory", 422)
+        method = (
+            "manual"
+            if manual_items is not None
+            else ("sample" if context["mode"] == "sample" else "ai")
+        )
         result["method"] = method
         extractor = context.get("extract")
-        if payload:
-            raw = payload["items"]
+        if manual_items is not None:
+            raw = manual_items
         elif callable(extractor) and any(p["text"].strip() for p in pages):
-            raw = extractor(document)
+            if extract_page_range is not None:
+                start, end = extract_page_range
+                scoped_pages = [p for p in pages if start <= p["page"] <= end]
+                scoped_doc = {**document, "pages": scoped_pages, "page_range": [start, end]}
+                result["page_range"] = [start, end]
+                raw = extractor(scoped_doc)
+            else:
+                raw = extractor(document)
         else:
             raw = []
         if not raw:

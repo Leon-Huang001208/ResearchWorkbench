@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { Badge, Button, StatusBanner } from './components';
 import { resolveCurrentAccountId } from './device-prefs';
-import { currentHash, request, subscribe, type Draft, type Restricted } from './ResearchDrafts';
+import { currentHash, PdfUploadControl, request, subscribe, type Draft, type Restricted, type Source } from './ResearchDrafts';
 import { RsiFields } from './RsiFields';
 import { EvidencePanel, ObservationSummary, Results } from './RsiResults';
 import { actions, modeName, payloadFor, steps, simulationRuns, usableEntries, type Action, type Assignment, type Controls, type Snapshot } from './rsi-model';
@@ -105,8 +105,19 @@ function StopPanel({ draft, scope, onChange }: { draft?: string; scope: Scope; o
 }
 function Projects({ stage, scope }: { stage: Stage; scope: Scope }) {
   const { data, state } = useRead<{ items: (Draft | Restricted)[] }>('', scope);
+  const [uploaded, setUploaded] = useState<Source | null>(null);
   return <>
-    <div className="rwb-draft-row"><h2>选择研究项目</h2><a href="#/today">从今日页选择研报</a></div>
+    <div className="rwb-draft-row">
+      <h2>选择研究项目</h2>
+      <div className="rwb-draft-actions">
+        <PdfUploadControl current={() => valid(scope)} onUploaded={setUploaded} />
+        <a href="#/today">从今日页选择研报</a>
+      </div>
+    </div>
+    {uploaded && <StatusBanner tone="success" onDismiss={() => setUploaded(null)} data-rsi-uploaded-banner="">
+      已上传 {uploaded.title}（版本 {uploaded.version.slice(0, 12)}）。
+      <a href={`#/reports?view=local&${new URLSearchParams({ source_id: uploaded.source_id, version: uploaded.version })}`}>新建研究草稿</a>
+    </StatusBanner>}
     {state}{data && !data.items.length && <span>暂无项目，请先保存研究草稿。</span>}
     {data?.items.map(item => <div className="rwb-draft-row" key={item.id}>
       {'reason' in item ? <span>草稿 {item.id} · 材料不可用</span> : <>
