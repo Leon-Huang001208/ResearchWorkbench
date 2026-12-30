@@ -17,20 +17,35 @@ log = get_logger(__name__)
 RULE_PB_LF_60 = "pb_lf_60_inclusive_full"
 RULE_COMPOSITE_SCORE_TIMING = "composite_score_timing"
 RULE_SECTOR_ROTATION_TOP_K = "sector_rotation_top_k"
+RULE_GF_FIVE_DIM = "gf_five_dim_dividend"
 
 SUPPORTED_STRATEGIES = (
     RULE_PB_LF_60,
     RULE_COMPOSITE_SCORE_TIMING,
     RULE_SECTOR_ROTATION_TOP_K,
+    RULE_GF_FIVE_DIM,
 )
 
 PB_WINDOW = 60
 PB_REQUIRED_FIELDS = ("pb", "pb_lf")
 
+GF_DIMENSIONS = (
+    "macro",
+    "valuation",
+    "crowding",
+    "volatility",
+    "price_volume",
+)
+_GF_ROLLING_DIMENSIONS = frozenset({"macro", "valuation", "crowding", "volatility"})
+_GF_DEFAULT_WINDOW = 60
+_GF_DEFAULT_PCT_THRESHOLD = 0.8
+_GF_DEFAULT_MFI_OVERSOLD = 20.0
+
 _FIELD_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _MARKET_RE = re.compile(r"^[A-Z0-9.]{1,32}$")
 _PERIOD_RE = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$")
 
+_PB_ALLOWED_PARAMS = frozenset({"reduction"})
 _COMPOSITE_ALLOWED_PARAMS = frozenset(
     {
         "bullish_threshold",
@@ -43,6 +58,15 @@ _COMPOSITE_ALLOWED_PARAMS = frozenset(
     }
 )
 _SECTOR_ALLOWED_PARAMS = frozenset({"top_k", "universe_fields", "min_score"})
+_GF_ALLOWED_PARAMS = frozenset(
+    {
+        "enabled_dimensions",
+        "pct_threshold",
+        "window_months",
+        "mfi_oversold",
+        "active_only_equal_weight",
+    }
+)
 
 STRATEGY_TEMPLATES: dict[str, dict[str, Any]] = {
     RULE_PB_LF_60: {
@@ -93,6 +117,27 @@ STRATEGY_TEMPLATES: dict[str, dict[str, Any]] = {
         },
         "required_fields_hint": "universe_fields 对应的全部行业得分字段（数量 ≥ top_k，月频完整无缺口）",
         "innovation_params": ("top_k", "min_score"),
+    },
+    RULE_GF_FIVE_DIM: {
+        "id": RULE_GF_FIVE_DIM,
+        "label": "广发五维度红利择时",
+        "description": (
+            "广发证券五维度等权红利绝对收益仓位管理（宏观/估值/资金/波动/价量各占 20%），"
+            "触发维度的对应权重（双子指标各半）下期转为现金，支持子集维度与 active-only 等权"
+        ),
+        "default_params": {
+            "enabled_dimensions": list(GF_DIMENSIONS),
+            "pct_threshold": _GF_DEFAULT_PCT_THRESHOLD,
+            "window_months": _GF_DEFAULT_WINDOW,
+            "mfi_oversold": _GF_DEFAULT_MFI_OVERSOLD,
+            "active_only_equal_weight": False,
+        },
+        "required_fields_hint": (
+            "按 enabled_dimensions 需提供对应月度字段：macro(cpi_yoy, cgb_1y_ytm)、"
+            "valuation(pb)、crowding(dividend_fund_aum, dividend_fund_share)、"
+            "volatility(volatility, market_return)、price_volume(mfi_14 或 mfi_signal)"
+        ),
+        "innovation_params": ("pct_threshold", "window_months", "mfi_oversold"),
     },
 }
 
@@ -205,14 +250,95 @@ def _validate_sector_params(
     return errors
 
 
+def _validate_gf_params(
+    params: dict[str, Any], *, rule_fields: list[str] | None = None
+) -> list[str]:
+    errors: list[str] = []
+    dims = params.get("enabled_dimensions")
+    if (
+        not isinstance(dims, list)
+        or not dims
+        or len(set(dims)) != len(dims)
+        or any(not isinstance(d, str) or d not in GF_DIMENSIONS for d in dims)
+    ):
+        errors.append(
+            "enabled_dimensions 必须为非空且无重复的合法维度列表（macro/valuation/crowding/volatility/price_volume）"
+        )
+
+    pct_th = params.get("pct_threshold")
+    if not is_finite_number(pct_th) or not (0.0 < float(pct_th) <= 1.0):
+        errors.append("pct_threshold 必须在 (0, 1] 范围内")
+
+    win = params.get("window_months")
+    if type(win) is not int or not (2 <= win <= 240):
+        errors.append("window_months 必须为 2 至 240 之间的整数")
+
+    mfi_os = params.get("mfi_oversold")
+    if not is_finite_number(mfi_os) or not (0.0 <= float(mfi_os) <= 100.0):
+        errors.append("mfi_oversold 必须在 [0, 100] 范围内")
+
+    active_only = params.get("active_only_equal_weight")
+    if not isinstance(active_only, bool):
+        errors.append("active_only_equal_weight 必须为布尔值")
+
+    if (
+        rule_fields is not None
+        and isinstance(dims, list)
+        and all(d in GF_DIMENSIONS for d in dims)
+        and active_only is False
+    ):
+        missing = _gf_missing_rule_fields(dims, rule_fields)
+        if missing:
+            errors.append(f"数据规则字段缺少启用维度必需字段: {', '.join(missing)}")
+    return errors
+
+
+def _gf_missing_rule_fields(dims: list[str], available_fields: list[str]) -> list[str]:
+    present = set(available_fields)
+    missing: list[str] = []
+    for dim in dims:
+        if dim == "macro":
+            for fname in ("cpi_yoy", "cgb_1y_ytm"):
+                if fname not in present:
+                    missing.append(fname)
+        elif dim == "valuation":
+            if not any(fname in present for fname in PB_REQUIRED_FIELDS):
+                missing.append("pb")
+        elif dim == "crowding":
+            for fname in ("dividend_fund_aum", "dividend_fund_share"):
+                if fname not in present:
+                    missing.append(fname)
+        elif dim == "volatility":
+            for fname in ("volatility", "market_return"):
+                if fname not in present:
+                    missing.append(fname)
+        elif dim == "price_volume" and ("mfi_14" not in present and "mfi_signal" not in present):
+            missing.append("mfi_14")
+    return list(dict.fromkeys(missing))
+
+
 def build_base_params(strategy: str, rule: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """Merge template defaults with rule.strategy_params and validate structurally."""
     if strategy == RULE_PB_LF_60:
         raw = rule.get("strategy_params")
+        merged = deepcopy(STRATEGY_TEMPLATES[RULE_PB_LF_60]["default_params"])
         errors: list[str] = []
-        if raw not in (None, {}):
-            errors.append("PB 分位择时原版不允许自定义 strategy_params")
-        return deepcopy(STRATEGY_TEMPLATES[RULE_PB_LF_60]["default_params"]), errors
+        if raw in (None, {}):
+            return merged, errors
+        if not isinstance(raw, dict):
+            errors.append("PB 分位择时 strategy_params 必须为对象")
+            return merged, errors
+        unknown = sorted(set(raw) - _PB_ALLOWED_PARAMS)
+        if unknown:
+            errors.append("PB 分位择时原版仅允许可选的 reduction 参数")
+            return merged, errors
+        if "reduction" in raw:
+            red = raw["reduction"]
+            if not is_finite_number(red) or not (0.0 < float(red) <= 1.0):
+                errors.append("PB 分位择时减仓幅度 reduction 必须在 (0, 1] 范围内")
+            else:
+                merged["reduction"] = float(red)
+        return merged, errors
 
     raw = rule.get("strategy_params")
     if raw is not None and not isinstance(raw, dict):
@@ -242,6 +368,16 @@ def build_base_params(strategy: str, rule: dict[str, Any]) -> tuple[dict[str, An
             merged["market"] = rule["market"]
         return merged, _validate_sector_params(merged, rule_fields=rule_fields)
 
+    if strategy == RULE_GF_FIVE_DIM:
+        unknown = sorted(set(raw_params) - _GF_ALLOWED_PARAMS)
+        if unknown:
+            return {}, [f"gf_five_dim_dividend 含未知参数: {', '.join(unknown)}"]
+        merged = deepcopy(STRATEGY_TEMPLATES[RULE_GF_FIVE_DIM]["default_params"])
+        merged.update(deepcopy(raw_params))
+        if rule.get("market"):
+            merged["market"] = rule["market"]
+        return merged, _validate_gf_params(merged, rule_fields=rule_fields)
+
     return {}, ["未知策略模板"]
 
 
@@ -269,7 +405,9 @@ def resolve_parameters(
     _require(variant in ("original", "migration", "innovation"), "未知复现版本")
 
     if strategy == RULE_PB_LF_60:
-        market, threshold, reduction = "H00922.CSI", 0.8, 0.2
+        base_pb, base_errors = build_base_params(RULE_PB_LF_60, rule)
+        base_reduction = base_pb["reduction"]
+        market, threshold, reduction = "H00922.CSI", 0.8, base_reduction
         if variant == "original":
             _require(not options, "原文参数不可改动，请另存创新版")
         elif variant == "migration":
@@ -295,7 +433,9 @@ def resolve_parameters(
             else:
                 reduction = options["reduction"]
                 _require(
-                    is_finite_number(reduction) and 0 < reduction <= 1 and reduction != 0.2,
+                    is_finite_number(reduction)
+                    and 0 < reduction <= 1
+                    and reduction != base_reduction,
                     "请指定不同的创新减仓幅度",
                 )
         return (
@@ -305,7 +445,7 @@ def resolve_parameters(
                 "window": PB_WINDOW,
                 "reduction": reduction,
             },
-            [],
+            base_errors,
         )
 
     base, base_errors = build_base_params(strategy, rule)
@@ -350,9 +490,22 @@ def resolve_parameters(
                 )
                 _require(val != params.get("min_score"), "请指定不同的创新参数 min_score")
                 params["min_score"] = val
+        elif strategy == RULE_GF_FIVE_DIM:
+            if key == "window_months":
+                _require(type(val) is int, "创新参数 window_months 必须为整数")
+                _require(val != params.get("window_months"), "请指定不同的创新参数 window_months")
+                params["window_months"] = val
+            elif key == "pct_threshold":
+                _require(is_finite_number(val), "创新参数 pct_threshold 必须为有限数值")
+                _require(val != params.get("pct_threshold"), "请指定不同的创新参数 pct_threshold")
+                params["pct_threshold"] = val
+            else:
+                _require(is_finite_number(val), "创新参数 mfi_oversold 必须为有限数值")
+                _require(val != params.get("mfi_oversold"), "请指定不同的创新参数 mfi_oversold")
+                params["mfi_oversold"] = val
 
     # Re-validate after applying overrides so invalid combinations (e.g. bearish >= bullish,
-    # top_k < 1, top_k > len(universe_fields)) fail closed cleanly.
+    # top_k < 1, top_k > len(universe_fields), window_months < 2) fail closed cleanly.
     rule_fields = rule.get("fields") if isinstance(rule.get("fields"), list) else None
     if base_errors:
         return params, base_errors
@@ -360,6 +513,8 @@ def resolve_parameters(
         return params, _validate_composite_params(params, rule_fields=rule_fields)
     if strategy == RULE_SECTOR_ROTATION_TOP_K:
         return params, _validate_sector_params(params, rule_fields=rule_fields)
+    if strategy == RULE_GF_FIVE_DIM:
+        return params, _validate_gf_params(params, rule_fields=rule_fields)
     return params, ["未知策略模板"]
 
 
@@ -382,6 +537,29 @@ def required_field_names(strategy: str, params: dict[str, Any], fields: list[dic
     if strategy == RULE_SECTOR_ROTATION_TOP_K:
         universe = params.get("universe_fields") or []
         return list(universe)
+
+    if strategy == RULE_GF_FIVE_DIM:
+        dims = params.get("enabled_dimensions") or list(GF_DIMENSIONS)
+        available = {f.get("field") for f in fields if isinstance(f, dict)}
+        req: list[str] = []
+        for dim in dims:
+            if dim == "macro":
+                req.extend(["cpi_yoy", "cgb_1y_ytm"])
+            elif dim == "valuation":
+                matched_pb = [name for name in PB_REQUIRED_FIELDS if name in available]
+                req.append(matched_pb[0] if len(matched_pb) == 1 else "pb")
+            elif dim == "crowding":
+                req.extend(["dividend_fund_aum", "dividend_fund_share"])
+            elif dim == "volatility":
+                req.extend(["volatility", "market_return"])
+            elif dim == "price_volume":
+                if "mfi_14" in available:
+                    req.append("mfi_14")
+                elif "mfi_signal" in available:
+                    req.append("mfi_signal")
+                else:
+                    req.append("mfi_14")
+        return list(dict.fromkeys(req))
 
     raise StoreError("未知策略模板", "invalid_strategy_template", 422)
 
@@ -411,6 +589,116 @@ def _validate_monthly_series(field_obj: dict[str, Any]) -> tuple[list[dict[str, 
     return points, None
 
 
+def _validate_monthly_series_relaxed(
+    field_obj: dict[str, Any],
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Validate period continuity and finite ready values for active-only equal-weight mode."""
+    points = field_obj.get("points")
+    if not isinstance(points, list) or not points:
+        return [], f"字段 {field_obj.get('field')} 缺少有效月度数据"
+    previous = None
+    for point in points:
+        period = point.get("period")
+        if not isinstance(period, str) or not _PERIOD_RE.fullmatch(period):
+            return [], f"字段 {field_obj.get('field')} 需逐月数据"
+        index = int(period[:4]) * 12 + int(period[-2:])
+        if previous is not None and index != previous + 1:
+            return [], f"字段 {field_obj.get('field')} 存在重期或缺期"
+        if point.get("status") == "ready" and not is_finite_number(point.get("value")):
+            return [], f"字段 {field_obj.get('field')} 在 {period} 存在非有限数值"
+        previous = index
+    return points, None
+
+
+def _gf_field_ready_window(
+    series_by_field: dict[str, list[dict[str, Any]]],
+    field_name: str,
+    idx: int,
+    window: int,
+) -> list[dict[str, Any]] | None:
+    points = series_by_field.get(field_name)
+    if points is None or idx + 1 < window:
+        return None
+    window_points = points[idx - window + 1 : idx + 1]
+    if all(p.get("status") == "ready" and is_finite_number(p.get("value")) for p in window_points):
+        return window_points
+    return None
+
+
+def _gf_field_ready_point(
+    series_by_field: dict[str, list[dict[str, Any]]],
+    field_name: str,
+    idx: int,
+) -> dict[str, Any] | None:
+    points = series_by_field.get(field_name)
+    if points is None or idx < 0 or idx >= len(points):
+        return None
+    point = points[idx]
+    if point.get("status") == "ready" and is_finite_number(point.get("value")):
+        return point
+    return None
+
+
+def _gf_active_dimensions_at(
+    enabled_dims: list[str],
+    series_by_field: dict[str, list[dict[str, Any]]],
+    idx: int,
+    window_months: int,
+) -> list[str]:
+    active: list[str] = []
+    for dim in enabled_dims:
+        if dim == "macro":
+            if (
+                _gf_field_ready_window(series_by_field, "cpi_yoy", idx, window_months) is not None
+                and _gf_field_ready_window(series_by_field, "cgb_1y_ytm", idx, window_months)
+                is not None
+            ):
+                active.append(dim)
+        elif dim == "valuation":
+            pb_field = "pb" if "pb" in series_by_field else "pb_lf"
+            if _gf_field_ready_window(series_by_field, pb_field, idx, window_months) is not None:
+                active.append(dim)
+        elif dim == "crowding":
+            if (
+                _gf_field_ready_window(series_by_field, "dividend_fund_aum", idx, window_months)
+                is not None
+                and _gf_field_ready_window(
+                    series_by_field, "dividend_fund_share", idx, window_months
+                )
+                is not None
+            ):
+                active.append(dim)
+        elif dim == "volatility":
+            if (
+                _gf_field_ready_window(series_by_field, "volatility", idx, window_months)
+                is not None
+                and _gf_field_ready_point(series_by_field, "market_return", idx) is not None
+            ):
+                active.append(dim)
+        elif dim == "price_volume" and (
+            _gf_field_ready_point(series_by_field, "mfi_14", idx) is not None
+            or _gf_field_ready_point(series_by_field, "mfi_signal", idx) is not None
+        ):
+            active.append(dim)
+    return active
+
+
+def _gf_candidate_field_names(enabled_dims: list[str], available_names: set[str]) -> list[str]:
+    candidates: list[str] = []
+    for dim in enabled_dims:
+        if dim == "macro":
+            candidates.extend(["cpi_yoy", "cgb_1y_ytm"])
+        elif dim == "valuation":
+            candidates.extend([n for n in PB_REQUIRED_FIELDS if n in available_names])
+        elif dim == "crowding":
+            candidates.extend(["dividend_fund_aum", "dividend_fund_share"])
+        elif dim == "volatility":
+            candidates.extend(["volatility", "market_return"])
+        elif dim == "price_volume":
+            candidates.extend([n for n in ("mfi_14", "mfi_signal") if n in available_names])
+    return [n for n in dict.fromkeys(candidates) if n in available_names]
+
+
 def validate_coverage_for_template(
     strategy: str,
     params: dict[str, Any],
@@ -433,6 +721,78 @@ def validate_coverage_for_template(
         return {}, [], "数据窗口存在重复字段"
 
     by_name = {f["field"]: f for f in fields}
+
+    if strategy == RULE_GF_FIVE_DIM:
+        dims = list(params.get("enabled_dimensions") or GF_DIMENSIONS)
+        window_months = int(params.get("window_months", _GF_DEFAULT_WINDOW))
+        active_only = bool(params.get("active_only_equal_weight", False))
+
+        if "valuation" in dims and "pb" in by_name and "pb_lf" in by_name:
+            return {}, [], "valuation 维度不可同时包含 pb 与 pb_lf 字段"
+
+        if active_only:
+            cand_names = _gf_candidate_field_names(dims, set(by_name))
+            if not cand_names:
+                return {}, [], "数据快照缺少任意启用维度的字段（active_dimensions=0）"
+            series_by_field: dict[str, list[dict[str, Any]]] = {}
+            period_order: list[str] | None = None
+            for name in cand_names:
+                points, err = _validate_monthly_series_relaxed(by_name[name])
+                if err:
+                    return {}, [], err
+                periods = [p["period"] for p in points]
+                if period_order is None:
+                    period_order = periods
+                elif periods != period_order:
+                    return {}, [], f"字段 {name} 与其他维度字段的月度期间不一致"
+                series_by_field[name] = points
+            if not period_order:
+                return {}, [], "缺少可复算的月度期间"
+            has_any_active = any(
+                bool(_gf_active_dimensions_at(dims, series_by_field, idx, window_months))
+                for idx in range(len(period_order))
+            )
+            if not has_any_active:
+                return (
+                    {},
+                    [],
+                    "启用维度均无满足完整历史窗口的有效数据（active_dimensions=0），禁止编造或缩窗",
+                )
+            return series_by_field, period_order, None
+
+        req_names = required_field_names(strategy, params, fields)
+        missing_fields = [name for name in req_names if name not in by_name]
+        if missing_fields:
+            return {}, [], f"数据快照缺少必需字段: {', '.join(missing_fields)}"
+
+        series_by_field = {}
+        period_order = None
+        field_errors: list[str] = []
+        for name in req_names:
+            points, err = _validate_monthly_series(by_name[name])
+            if err:
+                field_errors.append(err)
+                continue
+            periods = [p["period"] for p in points]
+            if period_order is None:
+                period_order = periods
+            elif periods != period_order:
+                field_errors.append(f"字段 {name} 与其他必需字段的月度期间不一致")
+                continue
+            series_by_field[name] = points
+        if field_errors:
+            return {}, [], "；".join(field_errors)
+        if not period_order:
+            return {}, [], "缺少可复算的月度期间"
+        needs_rolling = any(dim in _GF_ROLLING_DIMENSIONS for dim in dims)
+        if needs_rolling and len(period_order) < window_months:
+            return (
+                {},
+                [],
+                f"有效月数（{len(period_order)}）少于滚动窗口 window_months（{window_months}），禁止缩窗",
+            )
+        return series_by_field, period_order, None
+
     req_names = required_field_names(strategy, params, fields)
     if not req_names:
         return {}, [], "缺少策略必需字段定义"
@@ -441,8 +801,8 @@ def validate_coverage_for_template(
     if missing_fields:
         return {}, [], f"数据快照缺少必需字段: {', '.join(missing_fields)}"
 
-    series_by_field: dict[str, list[dict[str, Any]]] = {}
-    period_order: list[str] | None = None
+    series_by_field = {}
+    period_order = None
 
     for name in req_names:
         points, err = _validate_monthly_series(by_name[name])
@@ -664,6 +1024,224 @@ def _replay_sector_rotation_top_k(
     return periods
 
 
+def _inclusive_percentile(values: list[float]) -> tuple[int, float]:
+    current = values[-1]
+    rank = sum(v <= current for v in values)
+    return rank, rank / len(values)
+
+
+def _replay_gf_five_dim_dividend(
+    run_result: dict[str, Any], coverage_result: dict[str, Any]
+) -> list[dict[str, Any]]:
+    params = run_result["parameters"]
+    param_errors = _validate_gf_params(params)
+    _require(not param_errors, "; ".join(param_errors))
+
+    series_by_field, period_order, err = validate_coverage_for_template(
+        RULE_GF_FIVE_DIM, params, coverage_result
+    )
+    _require(not err, err or "五维度红利数据校验失败")
+
+    enabled_dims = list(params["enabled_dimensions"])
+    pct_threshold = float(params["pct_threshold"])
+    window_months = int(params["window_months"])
+    mfi_oversold = float(params["mfi_oversold"])
+    active_only = bool(params.get("active_only_equal_weight", False))
+    pb_field = "pb" if "pb" in series_by_field else "pb_lf"
+
+    if active_only:
+        indices = range(len(period_order))
+    else:
+        needs_rolling = any(dim in _GF_ROLLING_DIMENSIONS for dim in enabled_dims)
+        start_idx = (window_months - 1) if needs_rolling else 0
+        indices = range(start_idx, len(period_order))
+
+    periods: list[dict[str, Any]] = []
+    for idx in indices:
+        period = period_order[idx]
+        if active_only:
+            active_dims = _gf_active_dimensions_at(
+                enabled_dims, series_by_field, idx, window_months
+            )
+            if not active_dims:
+                continue
+        else:
+            active_dims = enabled_dims
+
+        dim_budget = 1.0 / len(active_dims)
+        dimension_signals: dict[str, dict[str, Any]] = {}
+        dimension_weights: dict[str, float] = {}
+        active_points: dict[str, dict[str, Any]] = {}
+
+        for dim in active_dims:
+            if dim == "macro":
+                cpi_pts = series_by_field["cpi_yoy"][idx - window_months + 1 : idx + 1]
+                cgb_pts = series_by_field["cgb_1y_ytm"][idx - window_months + 1 : idx + 1]
+                active_points["cpi_yoy"] = cpi_pts[-1]
+                active_points["cgb_1y_ytm"] = cgb_pts[-1]
+                cpi_vals = [float(p["value"]) for p in cpi_pts]
+                cgb_vals = [float(p["value"]) for p in cgb_pts]
+                cpi_rank, cpi_pct = _inclusive_percentile(cpi_vals)
+                cgb_rank, cgb_pct = _inclusive_percentile(cgb_vals)
+                cpi_trig = cpi_pct >= pct_threshold
+                cgb_trig = cgb_pct >= pct_threshold
+                cash_frac = (0.5 if cpi_trig else 0.0) + (0.5 if cgb_trig else 0.0)
+                w = round(dim_budget * (1.0 - cash_frac), 12)
+                dimension_weights[dim] = w
+                dimension_signals[dim] = {
+                    "triggered": cpi_trig or cgb_trig,
+                    "weight": w,
+                    "detail": {
+                        "cpi_yoy": cpi_vals[-1],
+                        "cpi_rank": cpi_rank,
+                        "cpi_percentile": round(cpi_pct, 12),
+                        "cpi_triggered": cpi_trig,
+                        "cgb_1y_ytm": cgb_vals[-1],
+                        "cgb_rank": cgb_rank,
+                        "cgb_percentile": round(cgb_pct, 12),
+                        "cgb_triggered": cgb_trig,
+                        "budget": round(dim_budget, 12),
+                    },
+                }
+            elif dim == "valuation":
+                pb_pts = series_by_field[pb_field][idx - window_months + 1 : idx + 1]
+                active_points[pb_field] = pb_pts[-1]
+                pb_vals = [float(p["value"]) for p in pb_pts]
+                pb_rank, pb_pct = _inclusive_percentile(pb_vals)
+                pb_trig = pb_pct >= pct_threshold
+                w = 0.0 if pb_trig else round(dim_budget, 12)
+                dimension_weights[dim] = w
+                dimension_signals[dim] = {
+                    "triggered": pb_trig,
+                    "weight": w,
+                    "detail": {
+                        "field": pb_field,
+                        "pb": pb_vals[-1],
+                        "rank": pb_rank,
+                        "percentile": round(pb_pct, 12),
+                        "budget": round(dim_budget, 12),
+                    },
+                }
+            elif dim == "crowding":
+                aum_pts = series_by_field["dividend_fund_aum"][idx - window_months + 1 : idx + 1]
+                shr_pts = series_by_field["dividend_fund_share"][idx - window_months + 1 : idx + 1]
+                active_points["dividend_fund_aum"] = aum_pts[-1]
+                active_points["dividend_fund_share"] = shr_pts[-1]
+                aum_vals = [float(p["value"]) for p in aum_pts]
+                shr_vals = [float(p["value"]) for p in shr_pts]
+                aum_rank, aum_pct = _inclusive_percentile(aum_vals)
+                shr_rank, shr_pct = _inclusive_percentile(shr_vals)
+                aum_trig = aum_pct >= pct_threshold
+                shr_trig = shr_pct >= pct_threshold
+                cash_frac = (0.5 if aum_trig else 0.0) + (0.5 if shr_trig else 0.0)
+                w = round(dim_budget * (1.0 - cash_frac), 12)
+                dimension_weights[dim] = w
+                dimension_signals[dim] = {
+                    "triggered": aum_trig or shr_trig,
+                    "weight": w,
+                    "detail": {
+                        "dividend_fund_aum": aum_vals[-1],
+                        "aum_rank": aum_rank,
+                        "aum_percentile": round(aum_pct, 12),
+                        "aum_triggered": aum_trig,
+                        "dividend_fund_share": shr_vals[-1],
+                        "share_rank": shr_rank,
+                        "share_percentile": round(shr_pct, 12),
+                        "share_triggered": shr_trig,
+                        "budget": round(dim_budget, 12),
+                    },
+                }
+            elif dim == "volatility":
+                vol_pts = series_by_field["volatility"][idx - window_months + 1 : idx + 1]
+                mkt_pt = series_by_field["market_return"][idx]
+                active_points["volatility"] = vol_pts[-1]
+                active_points["market_return"] = mkt_pt
+                vol_vals = [float(p["value"]) for p in vol_pts]
+                vol_rank, vol_pct = _inclusive_percentile(vol_vals)
+                vol_high = vol_pct >= pct_threshold
+                mkt_ret = float(mkt_pt["value"])
+                mkt_down = mkt_ret < 0.0
+                vol_trig = vol_high and mkt_down
+                w = 0.0 if vol_trig else round(dim_budget, 12)
+                dimension_weights[dim] = w
+                dimension_signals[dim] = {
+                    "triggered": vol_trig,
+                    "weight": w,
+                    "detail": {
+                        "volatility": vol_vals[-1],
+                        "vol_rank": vol_rank,
+                        "vol_percentile": round(vol_pct, 12),
+                        "vol_high": vol_high,
+                        "market_return": mkt_ret,
+                        "market_down": mkt_down,
+                        "budget": round(dim_budget, 12),
+                    },
+                }
+            elif dim == "price_volume":
+                mfi_pt = _gf_field_ready_point(series_by_field, "mfi_14", idx)
+                if mfi_pt is not None:
+                    active_points["mfi_14"] = mfi_pt
+                    mfi_val = float(mfi_pt["value"])
+                    pv_trig = mfi_val <= mfi_oversold
+                    pv_detail = {
+                        "field": "mfi_14",
+                        "mfi_14": mfi_val,
+                        "mfi_oversold": mfi_oversold,
+                        "budget": round(dim_budget, 12),
+                    }
+                else:
+                    sig_pt = _gf_field_ready_point(series_by_field, "mfi_signal", idx)
+                    _require(sig_pt is not None, f"期间 {period} 缺少价量维度 MFI 信号")
+                    assert sig_pt is not None
+                    active_points["mfi_signal"] = sig_pt
+                    sig_val = float(sig_pt["value"])
+                    pv_trig = sig_val <= 0.0
+                    pv_detail = {
+                        "field": "mfi_signal",
+                        "mfi_signal": sig_val,
+                        "budget": round(dim_budget, 12),
+                    }
+                w = 0.0 if pv_trig else round(dim_budget, 12)
+                dimension_weights[dim] = w
+                dimension_signals[dim] = {
+                    "triggered": pv_trig,
+                    "weight": w,
+                    "detail": pv_detail,
+                }
+
+        cutoffs = {p["cutoff"] for p in active_points.values()}
+        _require(len(cutoffs) == 1, f"期间 {period} 各维度截止时点不一致")
+        cutoff = next(iter(cutoffs))
+
+        has_rolling_active = any(dim in _GF_ROLLING_DIMENSIONS for dim in active_dims)
+        win_start = (
+            period_order[idx - window_months + 1]
+            if has_rolling_active and idx + 1 >= window_months
+            else period_order[0]
+        )
+        target_weight = round(max(0.0, min(1.0, math.fsum(dimension_weights.values()))), 12)
+        any_triggered = any(sig["triggered"] for sig in dimension_signals.values())
+
+        periods.append(
+            {
+                "period": period,
+                "window_start": win_start,
+                "cutoff": cutoff,
+                "version": _combined_version(active_points),
+                "triggered": any_triggered,
+                "target": target_weight,
+                "target_weight": target_weight,
+                "dimension_weights": dimension_weights,
+                "dimension_signals": dimension_signals,
+                "active_dimensions": list(active_dims),
+                "effective": "next_tradable_time",
+            }
+        )
+
+    _require(bool(periods), "无任何维度具备完整历史数据（active_dimensions=0），无法复算")
+    return periods
+
+
 def replay(
     strategy: str, run_result: dict[str, Any], coverage_result: dict[str, Any]
 ) -> list[dict[str, Any]]:
@@ -674,6 +1252,8 @@ def replay(
         return _replay_composite_score_timing(run_result, coverage_result)
     if strategy == RULE_SECTOR_ROTATION_TOP_K:
         return _replay_sector_rotation_top_k(run_result, coverage_result)
+    if strategy == RULE_GF_FIVE_DIM:
+        return _replay_gf_five_dim_dividend(run_result, coverage_result)
     log.warning("rsi_unknown_strategy_template", strategy=strategy)
     raise StoreError("未知策略模板", "invalid_strategy_template", 422)
 
@@ -819,6 +1399,55 @@ def compare_period(
         )
         return fields, action_changed
 
+    if strategy == RULE_GF_FIVE_DIM:
+        for name in (
+            "cutoff",
+            "window_start",
+            "version",
+            "active_dimensions",
+            "triggered",
+            "effective",
+        ):
+            if base.get(name) != other.get(name):
+                fields.append(name)
+        if not math.isclose(
+            float(base["target_weight"]),
+            float(other["target_weight"]),
+            abs_tol=1e-12,
+            rel_tol=0.0,
+        ):
+            fields.append("target_weight")
+        if _dicts_differ_weights(
+            base.get("dimension_weights") or {},
+            other.get("dimension_weights") or {},
+        ):
+            fields.append("dimension_weights")
+        base_sigs = base.get("dimension_signals") or {}
+        other_sigs = other.get("dimension_signals") or {}
+        if set(base_sigs) != set(other_sigs) or any(
+            base_sigs[d].get("triggered") != other_sigs[d].get("triggered")
+            or not math.isclose(
+                float(base_sigs[d].get("weight", 0.0)),
+                float(other_sigs[d].get("weight", 0.0)),
+                abs_tol=1e-12,
+                rel_tol=0.0,
+            )
+            for d in base_sigs
+        ):
+            fields.append("dimension_signals")
+        action_changed = bool(
+            {
+                "period",
+                "active_dimensions",
+                "triggered",
+                "target",
+                "target_weight",
+                "dimension_weights",
+                "effective",
+            }.intersection(fields)
+        )
+        return fields, action_changed
+
     # Mixed-template fallback: compare common decision fields safely.
     for name in ("cutoff", "window_start", "version", "triggered", "effective"):
         if base.get(name) != other.get(name):
@@ -833,6 +1462,11 @@ def compare_period(
         fields.append("target_weight")
     if (base.get("sector_weights") or {}) != (other.get("sector_weights") or {}):
         fields.append("sector_weights")
+    if _dicts_differ_weights(
+        base.get("dimension_weights") or {},
+        other.get("dimension_weights") or {},
+    ):
+        fields.append("dimension_weights")
     action_changed = bool(
         {
             "period",
@@ -840,6 +1474,7 @@ def compare_period(
             "target",
             "target_weight",
             "sector_weights",
+            "dimension_weights",
             "effective",
         }.intersection(fields)
     )
