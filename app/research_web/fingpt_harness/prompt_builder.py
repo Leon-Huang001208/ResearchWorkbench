@@ -33,6 +33,7 @@ def build_mode_instructions(
     deep_research: bool | None = None,
     plan_first: bool = False,
     compare_mode: bool = False,
+    compare_bundle_ready: bool = False,
     existing_sources: list[dict[str, Any]] | None = None,
 ) -> str:
     """Build adaptive V3-M2 FinGPT instructions (free Agent by default vs 2-level AlphaEngine Deep Research & /plan)."""
@@ -75,6 +76,16 @@ def build_mode_instructions(
                 "- 请在研究提纲中明确涵盖：(1) 统一时间基准与统计口径的标准化横向对比表维度；"
                 "(2) 至少一张以基期=100 归一化相对走势或核心指标对比的交互活图（`artifacts/*.chart.json` v2）规划；"
                 "(3) 核心分歧归因与风险/配置排序结论。"
+            )
+        elif compare_bundle_ready:
+            compare_clause = (
+                "\n\n【多标的横向对比工作流（`compare_mode=true`）— 同口径实证看板已就绪】\n"
+                "- 工作台已并行预取所有标的同区间历史行情与核心财务摘要，并直接在前端顶部对比看板渲染了基期=100 归一化活图（`artifacts/compare_nav.chart.json`）与核心对比矩阵（`artifacts/compare_bundle.json`）。\n"
+                "- **请勿重复拉取相同区间的日线 K 线，也不要在正文重复贴出同一张基期=100 走势图**；请直接基于预取实证数据深入分析：\n"
+                "  1. 走势与业绩分化的核心驱动归因；\n"
+                "  2. 商业模式、产品结构、护城河与竞争位次对比；\n"
+                "  3. 对预取矩阵中显示为 `--` 的关键估值/业务指标按需补充核验，拆解当前估值隐含的预期差；\n"
+                "  4. 给出清晰的风险排序与不同投资偏好下的配置结论。"
             )
         else:
             compare_clause = (

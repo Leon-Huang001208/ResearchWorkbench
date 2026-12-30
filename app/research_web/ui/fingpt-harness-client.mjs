@@ -1856,6 +1856,16 @@ function projectTurnMeta(raw, fallbackDetail) {
     ...(raw.compare_mode !== undefined || raw.compareMode !== undefined
       ? { compareMode: Boolean(raw.compare_mode ?? raw.compareMode) }
       : {}),
+    ...(raw.compare_options && typeof raw.compare_options === 'object'
+      ? { compareOptions: raw.compare_options }
+      : raw.compareOptions && typeof raw.compareOptions === 'object'
+        ? { compareOptions: raw.compareOptions }
+        : {}),
+    ...(raw.compare_bundle && typeof raw.compare_bundle === 'object'
+      ? { compareBundle: raw.compare_bundle }
+      : raw.compareBundle && typeof raw.compareBundle === 'object'
+        ? { compareBundle: raw.compareBundle }
+        : {}),
     ...(() => {
       const rawOutline =
         raw.confirmed_outline && typeof raw.confirmed_outline === 'object'
@@ -3044,6 +3054,40 @@ export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', f
       };
     },
 
+    async previewCompare(
+      sessionId,
+      { tickers = [], window = '1y', dimensions = [], startDate, endDate, asOf } = {},
+      { signal } = {},
+    ) {
+      const body = {
+        tickers: asArray(tickers)
+          .filter((item) => item && safeText(item.symbol).trim())
+          .slice(0, 6)
+          .map((item) => ({
+            symbol: safeText(item.symbol).trim(),
+            ...(item.name ? { name: safeText(item.name).trim() } : {}),
+            ...(item.market ? { market: safeText(item.market).trim() } : {}),
+            ...(item.asset_type ? { asset_type: safeText(item.asset_type).trim() } : {}),
+          })),
+        window: safeText(window || '1y').trim() || '1y',
+        ...(Array.isArray(dimensions) && dimensions.length ? { dimensions } : {}),
+        ...(startDate ? { start_date: safeText(startDate).trim() } : {}),
+        ...(endDate ? { end_date: safeText(endDate).trim() } : {}),
+        ...(asOf ? { as_of: safeText(asOf).trim() } : {}),
+      };
+      const res = await runFetch(`${base}/sessions/${encodeURIComponent(sessionId)}/compare-preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        ...(signal ? { signal } : {}),
+      });
+      const data = await parseJsonResponse(res, '刷新同口径对比看板失败');
+      if (!data?.compare_bundle || typeof data.compare_bundle !== 'object') {
+        throw new Error('对比数据为空');
+      }
+      return data.compare_bundle;
+    },
+
     async updateContext(sessionId, { pinnedSkills, asOf, clearAsOf, notifyOnComplete, notifyChannelIds } = {}) {
       const body = {};
       if (Array.isArray(pinnedSkills)) body.pinned_skills = pinnedSkills.map((s) => safeText(s).trim()).filter(Boolean);
@@ -4138,6 +4182,7 @@ export async function startTurnStream(
     deepResearch,
     planFirst = false,
     compareMode = false,
+    compareOptions,
     confirmedOutline,
     asOf,
     selectedSkills,
@@ -4185,6 +4230,9 @@ export async function startTurnStream(
     ...(typeof deepResearch === 'boolean' ? { deep_research: deepResearch } : {}),
     ...(planFirst ? { plan_first: true } : {}),
     ...(compareMode ? { compare_mode: true } : {}),
+    ...(compareMode && compareOptions && typeof compareOptions === 'object'
+      ? { compare_options: compareOptions }
+      : {}),
     ...(confirmedOutlinePayload ? { confirmed_outline: confirmedOutlinePayload } : {}),
     ...(asOf ? { as_of: safeText(asOf).trim() } : {}),
     ...(Array.isArray(selectedSkills) && selectedSkills.length ? { selected_skills: selectedSkills } : {}),

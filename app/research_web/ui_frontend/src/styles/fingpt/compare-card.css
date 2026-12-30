@@ -1,0 +1,1242 @@
+/* FinGPT `/compare` Studio — Swiss Editorial Minimalist Bar & Quantitative Comparison Card
+ * Strictly zero boxes, zero gray hover fog, zero capsule pills, semantic tokens only.
+ */
+
+/* ---------------------------------------------------------------------------
+ * Composer Inline Compare Bar (`FinGPTCompareBar`) — Sibling to `.fg-collab-chip`
+ * Single airy row, zero divider hairline, zero inline form clutter.
+ * ------------------------------------------------------------------------- */
+.fg-compare-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-1) 0 var(--space-1-5);
+  margin-bottom: var(--space-1);
+  border: 0;
+  background: transparent;
+  font-size: var(--text-xs);
+  line-height: 1.35;
+}
+
+.fg-compare-targets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.fg-compare-vs {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  opacity: 0.55;
+  user-select: none;
+}
+
+.fg-compare-target {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--fg-token-ticker);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+.fg-compare-target .fg-token-icon {
+  flex: none;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.fg-compare-target-name {
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.fg-compare-target-code {
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.84;
+  white-space: nowrap;
+}
+
+.fg-compare-target-remove {
+  display: inline-grid;
+  place-items: center;
+  width: 0;
+  height: var(--space-3-5);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    width var(--duration-fast) var(--ease-standard),
+    opacity var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-target:hover .fg-compare-target-remove,
+.fg-compare-target:focus-within .fg-compare-target-remove,
+.fg-compare-target-remove:focus-visible {
+  width: var(--space-3-5);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.fg-compare-target-remove:hover {
+  color: var(--text);
+}
+
+.fg-compare-target-remove .ui-icon {
+  width: var(--space-3);
+  height: var(--space-3);
+}
+
+.fg-compare-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-add-btn.is-icon-only {
+  width: var(--space-4);
+  height: var(--space-4);
+  justify-content: center;
+  margin-inline-start: var(--space-0-5);
+}
+
+.fg-compare-add-btn:hover,
+.fg-compare-add-btn:focus-visible {
+  color: var(--text);
+  outline: none;
+}
+
+.fg-compare-add-btn .ui-icon {
+  width: 0.78rem;
+  height: 0.78rem;
+}
+
+.fg-compare-hint {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  opacity: 0.65;
+}
+
+/* Inline ticker search right inside CompareBar */
+.fg-compare-search-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+#app .app-shell #main .fg-compare-search-input,
+.fg-compare-search-input {
+  width: 9rem;
+  min-width: 5.5rem;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  outline: none;
+}
+
+#app .app-shell #main .fg-compare-search-input:focus,
+.fg-compare-search-input:focus {
+  border: 0;
+  box-shadow: none;
+  outline: none;
+}
+
+.fg-compare-search-input::placeholder {
+  color: var(--muted);
+  opacity: 0.72;
+}
+
+.fg-compare-search-menu {
+  position: absolute;
+  top: calc(100% + var(--space-1-5));
+  left: 0;
+  z-index: var(--z-overlay);
+  min-width: 17rem;
+  max-width: min(22rem, 80vw);
+  max-height: 16rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-menu);
+  background: var(--surface);
+  box-shadow: var(--glass-menu-shadow);
+  color: var(--text);
+}
+
+.fg-terminal[data-home='false'] .fg-compare-search-menu {
+  top: auto;
+  bottom: calc(100% + var(--space-1-5));
+}
+
+.fg-compare-search-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-1-5) var(--space-2-5);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-xs);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-search-item:hover,
+.fg-compare-search-item.is-active {
+  background: var(--hover);
+}
+
+.fg-compare-search-item-main {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.fg-compare-search-item-name {
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fg-compare-search-item-code {
+  opacity: 0.82;
+  white-space: nowrap;
+}
+
+.fg-compare-search-item-meta {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  white-space: nowrap;
+  flex: none;
+}
+
+.fg-compare-search-empty {
+  padding: var(--space-2-5) var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* Right-side quiet options trigger + popover */
+.fg-compare-opts-wrap {
+  position: relative;
+  flex: none;
+  padding-top: 2px;
+}
+
+.fg-compare-opts-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-opts-trigger:hover,
+.fg-compare-opts-wrap[data-open='true'] .fg-compare-opts-trigger {
+  color: var(--text);
+}
+
+.fg-compare-opts-trigger:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.fg-compare-opts-chev {
+  width: 0.75rem;
+  height: 0.75rem;
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-opts-wrap[data-open='true'] .fg-compare-opts-chev {
+  transform: rotate(180deg);
+}
+
+.fg-compare-win-menu {
+  position: absolute;
+  top: calc(100% + var(--space-1-5));
+  right: 0;
+  z-index: var(--z-overlay);
+  min-width: 8.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-menu);
+  background: var(--surface);
+  box-shadow: var(--glass-menu-shadow);
+  color: var(--text);
+}
+
+.fg-compare-win-menu.is-custom {
+  min-width: 17.5rem;
+  padding: var(--space-3);
+}
+
+.fg-terminal[data-home='false'] .fg-compare-win-menu {
+  top: auto;
+  bottom: calc(100% + var(--space-1-5));
+}
+
+.fg-compare-win-divider {
+  height: 1px;
+  margin: var(--space-1) var(--space-1-5);
+  background: var(--line);
+}
+
+.fg-compare-win-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-1-5) var(--space-2-5);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-win-item:hover,
+.fg-compare-win-item:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+  outline: none;
+}
+
+.fg-compare-win-item.is-active {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.fg-compare-win-check {
+  width: 0.78rem;
+  height: 0.78rem;
+  color: var(--text);
+  flex: none;
+}
+
+/* Custom Swiss Range Calendar (`FinGPTDateRangeCalendar`) */
+.fg-cal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  width: 16.5rem;
+  user-select: none;
+}
+
+.fg-cal-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.fg-cal-back {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-cal-back:hover {
+  color: var(--text);
+}
+
+.fg-cal-title {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.fg-cal-slots {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+}
+
+.fg-cal-slot {
+  padding: 0 0 2px;
+  border: 0;
+  border-bottom: 1.5px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-cal-slot:hover {
+  color: var(--text);
+}
+
+.fg-cal-slot.is-active {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--text);
+}
+
+.fg-cal-slot-sep {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  opacity: 0.6;
+}
+
+.fg-cal-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+}
+
+.fg-cal-nav-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-cal-nav-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.fg-cal-nav-btn:disabled {
+  opacity: 0.28;
+  cursor: not-allowed;
+}
+
+.fg-cal-ym-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-0-5) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-cal-ym-btn:hover,
+.fg-cal-ym-btn.is-open {
+  background: var(--hover);
+}
+
+.fg-cal-ym-chev {
+  width: 0.72rem;
+  height: 0.72rem;
+  color: var(--muted);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.fg-cal-ym-btn.is-open .fg-cal-ym-chev {
+  transform: rotate(180deg);
+}
+
+.fg-cal-ym-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  padding: var(--space-1) 0;
+}
+
+.fg-cal-year-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-1);
+  max-height: 7.5rem;
+  overflow-y: auto;
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.fg-cal-month-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+
+.fg-cal-ym-cell {
+  padding: var(--space-1-5) 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-cal-ym-cell:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.fg-cal-ym-cell.is-active {
+  background: var(--text);
+  color: var(--surface);
+  font-weight: 600;
+}
+
+.fg-cal-ym-cell:disabled {
+  opacity: 0.25;
+  cursor: not-allowed;
+}
+
+.fg-cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+}
+
+.fg-cal-weekday {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  padding: var(--space-0-5) 0;
+}
+
+.fg-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  row-gap: 2px;
+}
+
+.fg-cal-day {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 100%;
+  height: 1.85rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-cal-day-num {
+  position: relative;
+  z-index: 1;
+  display: inline-grid;
+  place-items: center;
+  width: 1.65rem;
+  height: 1.65rem;
+  border-radius: var(--radius-sm);
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-cal-day.is-outside {
+  color: color-mix(in srgb, var(--muted) 45%, transparent);
+}
+
+.fg-cal-day:disabled {
+  color: color-mix(in srgb, var(--muted) 30%, transparent);
+  cursor: not-allowed;
+}
+
+.fg-cal-day:not(:disabled):not(.is-start):not(.is-end):hover .fg-cal-day-num {
+  background: var(--hover);
+}
+
+.fg-cal-day.is-today:not(.is-start):not(.is-end) .fg-cal-day-num {
+  font-weight: 600;
+  box-sizing: border-box;
+  border: 1px dashed color-mix(in srgb, var(--text) 34%, transparent);
+}
+
+.fg-cal-day.is-in-range {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+
+.fg-cal-day.has-range-right::after,
+.fg-cal-day.has-range-left::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 50%;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  pointer-events: none;
+}
+
+.fg-cal-day.has-range-right::after {
+  right: 0;
+}
+
+.fg-cal-day.has-range-left::before {
+  left: 0;
+}
+
+.fg-cal-day.is-start .fg-cal-day-num,
+.fg-cal-day.is-end .fg-cal-day-num {
+  background: var(--text);
+  color: var(--surface);
+  font-weight: 600;
+}
+
+.fg-cal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+.fg-cal-foot-left {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.fg-cal-hint {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.fg-cal-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-cal-link:hover {
+  color: var(--text);
+}
+
+.fg-cal-apply {
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--text);
+  color: var(--surface);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  flex: none;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+
+.fg-cal-apply:hover:not(:disabled) {
+  opacity: 0.86;
+}
+
+.fg-cal-apply:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+}
+
+.fg-compare-card-custom-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.fg-compare-studio-range-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  border: 0;
+  border-bottom: 1.5px solid transparent;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-studio-range-btn:hover,
+.fg-compare-studio-range-btn.is-active {
+  color: var(--text);
+}
+
+.fg-compare-studio-range-btn.is-active {
+  border-bottom-color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.fg-compare-range-chev {
+  width: 0.72rem;
+  height: 0.72rem;
+  opacity: 0.7;
+}
+
+.fg-compare-card-date-pop {
+  position: absolute;
+  top: calc(100% + var(--space-1-5));
+  left: 0;
+  z-index: var(--z-overlay);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-menu);
+  background: var(--surface);
+  box-shadow: var(--glass-menu-shadow);
+  color: var(--text);
+}
+
+/* ---------------------------------------------------------------------------
+ * Assistant Turn Deterministic Studio Card (`FinGPTCompareCard`)
+ * ------------------------------------------------------------------------- */
+.fg-compare-studio {
+  margin: 0 0 var(--space-4);
+  padding: var(--space-2-5) 0 var(--space-2-5);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-studio.is-loading {
+  opacity: 0.72;
+}
+
+.fg-compare-studio-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+
+.fg-compare-studio-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+
+.fg-compare-studio-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: 0.01em;
+}
+
+.fg-compare-studio-win-bar {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.fg-compare-studio-win-btn {
+  padding: 0 0 2px;
+  border: 0;
+  border-bottom: 1.5px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 450;
+  cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-studio-win-btn:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.fg-compare-studio-win-btn.is-active {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--text);
+}
+
+.fg-compare-studio-sep {
+  color: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+
+.fg-compare-studio-window,
+.fg-compare-studio-range {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.fg-compare-studio-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3-5, var(--space-3));
+  flex-shrink: 0;
+}
+
+.fg-compare-studio-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.fg-compare-studio-tab {
+  padding: 0 0 2px;
+  border: 0;
+  border-bottom: 1.5px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 450;
+  cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-studio-tab:hover {
+  color: var(--text);
+}
+
+.fg-compare-studio-tab.is-active {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--text);
+}
+
+.fg-compare-studio-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2-5);
+}
+
+.fg-compare-studio-action {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-studio-action:hover {
+  color: var(--text);
+}
+
+.fg-compare-studio-action .ui-icon {
+  width: 0.8rem;
+  height: 0.8rem;
+}
+
+/* KPI Strip — Equal Borderless Columns with Vertical Hairline Separators */
+.fg-compare-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(var(--fg-cmp-cols, 2), minmax(0, 1fr));
+  gap: var(--space-2-5) 0;
+  padding: var(--space-2-5) 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+
+.fg-compare-kpi-cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  min-width: 0;
+  padding-inline: var(--space-3);
+  border-left: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+
+.fg-compare-kpi-cell:first-child {
+  padding-inline-start: 0;
+  border-left: 0;
+}
+
+.fg-compare-kpi-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.fg-compare-kpi-name {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fg-compare-kpi-code {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.fg-compare-kpi-values {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.fg-compare-kpi-price {
+  font-size: 1.25rem;
+  font-weight: 650;
+  color: var(--text);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.fg-compare-kpi-ret {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.fg-compare-kpi-ret.is-up,
+.fg-compare-val-cell.is-up {
+  color: var(--color-up);
+}
+
+.fg-compare-kpi-ret.is-down,
+.fg-compare-val-cell.is-down {
+  color: var(--color-down);
+}
+
+.fg-compare-kpi-sub {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Chart Pane — Seamless Borderless Fog-Free Embedded Chart */
+.fg-compare-chart-pane {
+  padding-top: var(--space-1);
+}
+
+.fg-compare-chart-pane .fg-ichart,
+.fg-compare-chart-pane .fg-ichart-figure {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  padding: var(--space-1-5) 0 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.fg-ichart--embedded .fg-ichart-head {
+  gap: 0;
+  margin-bottom: var(--space-1);
+}
+
+.fg-ichart--embedded .fg-ichart-embedded-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.fg-ichart--embedded .fg-ichart-legend {
+  gap: var(--space-3);
+}
+
+.fg-ichart--embedded .fg-ichart-legend-btn {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--text-xs);
+  color: var(--text);
+  gap: var(--space-1-5);
+}
+
+.fg-ichart--embedded .fg-ichart-legend-btn:hover {
+  background: transparent;
+  opacity: 0.78;
+}
+
+.fg-ichart--embedded .fg-ichart-legend-btn[data-hidden='true'] {
+  opacity: 0.35;
+}
+
+.fg-ichart--embedded .fg-ichart-swatch {
+  width: 0.75rem;
+  height: 2px;
+  border-radius: 1px;
+}
+
+.fg-ichart--embedded .fg-ichart-legend-badge {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.fg-ichart--embedded .fg-ichart-views {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.fg-ichart--embedded .fg-ichart-view-btn {
+  padding: 0 0 2px;
+  border: 0;
+  border-bottom: 1.5px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 450;
+}
+
+.fg-ichart--embedded .fg-ichart-view-btn:hover {
+  background: transparent;
+  color: var(--text);
+}
+
+.fg-ichart--embedded .fg-ichart-view-btn[data-active='true'] {
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--text);
+}
+
+/* Institutional Matrix Table — Compact Swiss Rhythm */
+.fg-compare-matrix-pane {
+  padding-top: var(--space-1);
+}
+
+.fg-compare-matrix-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.fg-compare-matrix-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-xs);
+}
+
+.fg-compare-matrix-table thead th {
+  padding: var(--space-1-5) var(--space-2);
+  border-bottom: 1px solid var(--line);
+  font-weight: 550;
+  color: var(--muted);
+  vertical-align: bottom;
+}
+
+.fg-compare-matrix-table thead th.fg-compare-col-dim,
+.fg-compare-matrix-table tbody td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+
+.fg-compare-matrix-table thead th.fg-compare-col-dim {
+  text-align: left;
+  min-width: 7.5rem;
+  width: 34%;
+  padding-inline-start: 0;
+  white-space: nowrap;
+}
+
+.fg-compare-matrix-table thead th.fg-compare-col-asset {
+  text-align: right;
+  min-width: 7rem;
+}
+
+.fg-compare-matrix-table thead th:last-child,
+.fg-compare-matrix-table tbody td:last-child {
+  padding-inline-end: 0;
+}
+
+.fg-compare-th-name {
+  display: block;
+  font-size: var(--text-sm);
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.fg-compare-th-code {
+  display: block;
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.fg-compare-group-row th {
+  padding: var(--space-2) 0 var(--space-0-5);
+  text-align: left;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.03em;
+  border-bottom: 0;
+}
+
+.fg-compare-matrix-table tbody tr:not(.fg-compare-group-row) {
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
+}
+
+.fg-compare-row-label {
+  padding: var(--space-1-5) var(--space-2) var(--space-1-5) 0;
+  text-align: left;
+  font-weight: 450;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.fg-compare-val-cell {
+  padding: var(--space-1-5) var(--space-2);
+  text-align: right;
+  color: var(--text);
+  white-space: nowrap;
+  font-size: var(--text-sm);
+}
+
+.fg-compare-val-cell.is-best {
+  font-weight: 650;
+  padding-inline-end: var(--space-2);
+  box-shadow: inset -2px 0 0 color-mix(in srgb, currentColor 55%, transparent);
+}
+
+.fg-compare-matrix-table tbody td.fg-compare-val-cell.is-best:last-child {
+  padding-inline-end: var(--space-2);
+}
+
+.fg-compare-val-cell.is-missing {
+  color: color-mix(in srgb, var(--muted) 65%, transparent);
+}
+
+.fg-compare-studio-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding-top: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.fg-compare-studio-gaps {
+  color: var(--muted);
+}
+
+@container fg-main (width < 36rem) {
+  .fg-compare-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fg-compare-kpi-cell:nth-child(odd) {
+    padding-inline-start: 0;
+    border-left: 0;
+  }
+}

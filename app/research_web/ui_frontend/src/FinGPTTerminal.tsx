@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import { takePrompt } from './terminal-handoff';
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, GlassModal, notifyToast } from './components';
 import { FinGPTFilePreviewModal, FinGPTResearchPanel } from './FinGPTResearchPanel';
 import type { FileQuotePayload } from './FinGPTCodeViewer';
@@ -29,9 +29,11 @@ import type { FinGPTWorkspaceProps } from './workspace-types';
 import type {
   CollaborationConfig,
   CollaborationWorkerSelection,
+  CompareWindowId,
   FinGPTSkillItem,
   FocusSelection,
   InlineTokenPayload,
+  MentionTickerItem,
   MentionsResponse,
   ReferencedMaterialPayload,
   ReferencedTickerPayload,
@@ -81,6 +83,7 @@ import {
   synthesizePromptFromQuotes,
   timeOf,
 } from './fingpt/fingpt-helpers';
+import { DEFAULT_COMPARE_DIMENSIONS, DEFAULT_COMPARE_WINDOW } from './fingpt/FinGPTCompareBar';
 import { FinGPTComposer, type QueuedFollowUp } from './fingpt/FinGPTComposer';
 import { FinGPTFullscreenReader, FinGPTImageLightbox } from './fingpt/FinGPTFullscreenReader';
 import { FinGPTLegacyDesk, FinGPTLegacyHistory } from './fingpt/FinGPTLegacyDesk';
@@ -169,6 +172,10 @@ export function FinGPTTerminal(p:FormProps) {
   const [deepResearchOverride,setDeepResearchOverride]=useState<boolean | null>(null);
   const [planMode,setPlanMode]=useState(false);
   const [compareMode,setCompareMode]=useState(false);
+  const [compareTickers,setCompareTickers]=useState<ReferencedTickerPayload[]>([]);
+  const [compareWindow,setCompareWindow]=useState<CompareWindowId>(DEFAULT_COMPARE_WINDOW);
+  const [compareStartDate,setCompareStartDate]=useState('');
+  const [compareEndDate,setCompareEndDate]=useState('');
   const [memoryRecall,setMemoryRecall]=useState<MemoryRecallState | null>(null);
   const [memoryRecallExpanded,setMemoryRecallExpanded]=useState(false);
   const [dismissedRecallSymbols,setDismissedRecallSymbols]=useState<Record<string,boolean>>({});
@@ -192,13 +199,14 @@ export function FinGPTTerminal(p:FormProps) {
   const propDeepResearch=p.researchDepth==='agent' || p.researchDepth==='deep';
   const deepResearch=deepResearchOverride!==null ? deepResearchOverride : propDeepResearch;
   useEffect(()=>{setDeepResearchOverride(null);setRequestedPanelFile(null);},[p.researchDepth,p.sessionId]);
-  useEffect(()=>{autoDequeueArmedSessionRef.current=null;setPlanMode(false);setCompareMode(false);setMemoryRecall(null);setMemoryRecallExpanded(false);setDismissedRecallSymbols({});setAttachedMemories([]);},[p.sessionId]);
+  useEffect(()=>{autoDequeueArmedSessionRef.current=null;setPlanMode(false);setCompareMode(false);setCompareTickers([]);setCompareWindow(DEFAULT_COMPARE_WINDOW);setCompareStartDate('');setCompareEndDate('');setMemoryRecall(null);setMemoryRecallExpanded(false);setDismissedRecallSymbols({});setAttachedMemories([]);},[p.sessionId]);
   const toggleDeepResearch=(next?:boolean)=>{
     const target=typeof next==='boolean' ? next : !deepResearch;
     setLocal(false);
     if(target){
       setPlanMode(false);
       setCompareMode(false);
+      setCompareTickers([]);
     }
     setDeepResearchOverride(target);
     p.onResearchDepthChange?.(target ? 'agent' : 'quick');
@@ -207,8 +215,90 @@ export function FinGPTTerminal(p:FormProps) {
     if(next){
       setPlanMode(false);
       if(deepResearch)toggleDeepResearch(false);
+      // Lift any inline ticker tokens already in composer straight into CompareBar's dedicated pool (no duplication)
+      setComposerSegments((prev)=>{
+        const lifted:ReferencedTickerPayload[]=[];
+        const kept:ComposerSegment[]=[];
+        for(const seg of prev){
+          if(seg.kind==='ticker' && seg.symbol){
+            lifted.push({
+              symbol: seg.symbol,
+              name: seg.label || seg.symbol,
+              market: seg.market,
+              asset_type: seg.asset_type,
+            });
+          }else{
+            kept.push(seg);
+          }
+        }
+        if(lifted.length>0){
+          setCompareTickers((cur)=>{
+            const seen=new Set(cur.map((t)=>t.symbol.toUpperCase()));
+            const merged=[...cur];
+            for(const item of lifted){
+              const key=item.symbol.toUpperCase();
+              if(!seen.has(key) && merged.length<6){
+                seen.add(key);
+                merged.push(item);
+              }
+            }
+            return merged;
+          });
+          const nextSegs=normalizeSegments(kept);
+          syncDraftToHost(serializeComposerSegments(nextSegs).plainText);
+          return nextSegs;
+        }
+        return prev;
+      });
+    }else{
+      setCompareTickers([]);
+      setCompareWindow(DEFAULT_COMPARE_WINDOW);
+      setCompareStartDate('');
+      setCompareEndDate('');
     }
     setCompareMode(next);
+  };
+  const handleSelectCompareTimeframe=useCallback((next:{window:CompareWindowId;startDate?:string;endDate?:string})=>{
+    setCompareWindow(next.window);
+    setCompareStartDate(next.window==='custom' ? (next.startDate || '') : '');
+    setCompareEndDate(next.window==='custom' ? (next.endDate || '') : '');
+  },[]);
+  const handlePickCompareTicker=useCallback((ticker:ReferencedTickerPayload)=>{
+    const sym=ticker.symbol.trim().toUpperCase();
+    if(!sym)return;
+    setCompareTickers((prev)=>{
+      if(prev.some((x)=>x.symbol.trim().toUpperCase()===sym) || prev.length>=6)return prev;
+      return [...prev,{
+        symbol: ticker.symbol.trim(),
+        name: ticker.name || ticker.symbol.trim(),
+        market: ticker.market,
+        asset_type: ticker.asset_type,
+      }];
+    });
+  },[]);
+  const handleSearchCompareTickers=useCallback(async (query:string,signal?:AbortSignal):Promise<MentionTickerItem[]>=>{
+    const api=m2ApiRef.current;
+    if(!api?.searchMentions)return [];
+    try{
+      const resp=await api.searchMentions(query,{sessionId:p.sessionId,limit:12,signal});
+      return Array.isArray(resp?.tickers) ? resp.tickers : [];
+    }catch{
+      return [];
+    }
+  },[p.sessionId]);
+  const handleDoneCompareSearch=useCallback(()=>{
+    requestAnimationFrame(()=>composerRef.current?.focus());
+  },[]);
+  const handleRemoveCompareTicker=(symbol:string)=>{
+    const target=symbol.trim().toUpperCase();
+    setCompareTickers((prev)=>prev.filter((item)=>item.symbol.trim().toUpperCase()!==target));
+    setComposerSegments((prev)=>{
+      const next=normalizeSegments(
+        prev.filter((seg)=>!(seg.kind==='ticker' && String(seg.symbol || '').trim().toUpperCase()===target)),
+      );
+      syncDraftToHost(serializeComposerSegments(next).plainText);
+      return next;
+    });
   };
   const mountedPinnedKey=(t.mountedCapabilities?.pinnedSkills || []).map(s=>s.id).join(',');
   useEffect(()=>{
@@ -601,7 +691,7 @@ export function FinGPTTerminal(p:FormProps) {
     while(node&&node!==e.currentTarget){
       if(
         node.matches?.(
-          'dialog, [role="dialog"], [role="menu"], [role="listbox"], .fg-add-menu, .fg-picker-pop, .fg-collab-popover, .fg-ac-list, .fg-quote-popover',
+          'dialog, [role="dialog"], [role="menu"], [role="listbox"], .fg-add-menu, .fg-picker-pop, .fg-collab-popover, .fg-compare-win-menu, .fg-compare-search-menu, .fg-ac-list, .fg-quote-popover',
         )
       ) {
         return;
@@ -1889,12 +1979,24 @@ export function FinGPTTerminal(p:FormProps) {
       (overrideQuestion === undefined && activeQuotes.length > 0 ? synthesizePromptFromQuotes(activeQuotes) : '') ||
       (overrideQuestion === undefined && !preserveComposer && hasUploadedImages ? '请分析已上传的图片。' : '');
     const useCompareWorkflow = overrideQuestion === undefined && !preserveComposer && compareMode;
+    const mergedReferencedTickers: ReferencedTickerPayload[] = (() => {
+      const base = useCompareWorkflow ? [...compareTickers, ...serialized.referencedTickers] : serialized.referencedTickers;
+      const seen = new Set<string>();
+      const out: ReferencedTickerPayload[] = [];
+      for (const item of base) {
+        const key = String(item.symbol || '').trim().toUpperCase();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        out.push(item);
+      }
+      return out;
+    })();
     const hasProseText = overrideQuestion !== undefined
       ? Boolean(overrideQuestion.trim())
       : serialized.plainText.trim().length > 0;
     let baseQuestion = rawQuestion;
-    if (useCompareWorkflow && !hasProseText && serialized.referencedTickers.length >= 2) {
-      const tickerList = serialized.referencedTickers
+    if (useCompareWorkflow && !hasProseText && mergedReferencedTickers.length >= 2) {
+      const tickerList = mergedReferencedTickers
         .map((item) => (item.name && item.name !== item.symbol ? `${item.name}(${item.symbol})` : item.symbol))
         .filter(Boolean);
       baseQuestion = `对 ${tickerList.join('、')} 进行横向对比分析`;
@@ -2000,10 +2102,10 @@ export function FinGPTTerminal(p:FormProps) {
           await t.send(question,{
             deepResearch,
             ...(effectivePlanFirst?{planFirst:true}:{}),
-            ...(useCompareWorkflow?{compareMode:true}:{}),
+            ...(useCompareWorkflow?{compareMode:true,compareOptions:{window:compareWindow,dimensions:DEFAULT_COMPARE_DIMENSIONS,...(compareWindow==='custom'&&compareStartDate?{start_date:compareStartDate}:{}),...(compareWindow==='custom'&&compareEndDate?{end_date:compareEndDate}:{})}}:{}),
             ...(sendSkillIds.length?{selectedSkills:sendSkillIds}:{}),
             ...(pinnedSkillIds.length?{pinnedSkills:pinnedSkillIds}:{}),
-            ...(serialized.referencedTickers.length?{referencedTickers:serialized.referencedTickers}:{}),
+            ...(mergedReferencedTickers.length?{referencedTickers:mergedReferencedTickers}:{}),
             ...(mergedReferencedMaterials.length?{referencedMaterials:mergedReferencedMaterials}:{}),
             ...(hasRichTokens?{inlineTokens:effectiveInlineTokens}:{}),
             ...(effectiveAsOf?{asOf:effectiveAsOf}:{}),
@@ -2019,6 +2121,7 @@ export function FinGPTTerminal(p:FormProps) {
           syncDraftToHost('');
           setPlanMode(false);
           setCompareMode(false);
+          setCompareTickers([]);
           setAttachedMemories([]);
           setMemoryRecall(null);
           setMemoryRecallExpanded(false);
@@ -2260,6 +2363,42 @@ export function FinGPTTerminal(p:FormProps) {
           subtitle: item.subtitle,
         }),
       );
+      if(compareMode){
+        const nextSym=item.token.symbol.trim().toUpperCase();
+        setCompareTickers((prev)=>{
+          if(prev.some((t)=>t.symbol.trim().toUpperCase()===nextSym) || prev.length>=6)return prev;
+          return [
+            ...prev,
+            {
+              symbol: item.token.symbol!,
+              name: item.title || item.token.symbol!,
+              market: item.token.market,
+              asset_type: item.token.asset_type,
+            },
+          ];
+        });
+        if(activeTrigger?.kind==='mention' && activeTrigger.rawMatch){
+          setComposerSegments((prev)=>{
+            const next=normalizeSegments(
+              prev.map((seg, idx)=>{
+                if(idx!==activeTrigger.segmentIndex || seg.kind!=='text')return seg;
+                const raw=seg.text || '';
+                const before=raw.slice(0, activeTrigger.startIndex);
+                const after=raw.slice(activeTrigger.startIndex + activeTrigger.rawMatch.length);
+                return {...seg, text: `${before}${after}`};
+              }),
+            );
+            syncDraftToHost(serializeComposerSegments(next).plainText);
+            return next;
+          });
+        }
+        setAcMode(null);
+        setActiveTrigger(null);
+        setAcQuery('');
+        setAcIndex(0);
+        setMentionCategory('全部');
+        return;
+      }
     }
     composerRef.current?.insertToken(item.token,activeTrigger);
     setAcMode(null);
@@ -2323,7 +2462,6 @@ export function FinGPTTerminal(p:FormProps) {
       });
       const next=!compareMode;
       toggleCompareMode(next);
-      notifyToast(next ? '已开启「横向对比」工作流（标准化对比表 + 归一化活图 + 差异结论）' : '已关闭「横向对比」工作流');
       requestAnimationFrame(()=>composerRef.current?.focus());
       return;
     }
@@ -2524,8 +2662,22 @@ export function FinGPTTerminal(p:FormProps) {
       return merged;
     });
   },[nonImageAttachmentSig]);
+  const activeCompareTickers = useMemo(() => {
+    const merged = compareMode
+      ? [...compareTickers, ...serializedComposer.referencedTickers]
+      : serializedComposer.referencedTickers;
+    const seen = new Set<string>();
+    const out: ReferencedTickerPayload[] = [];
+    for (const item of merged) {
+      const key = String(item.symbol || '').trim().toUpperCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+    }
+    return out;
+  }, [compareMode, compareTickers, serializedComposer.referencedTickers]);
   const hasUploadedImages=composerImageInputs.length>0 || imageAttachments.length>0;
-  const hasSendableInput=Boolean((serializedComposer.hasContent || hasUploadedImages || (compareMode && serializedComposer.referencedTickers.length >= 2)) && !asOfError);
+  const hasSendableInput=Boolean((serializedComposer.hasContent || hasUploadedImages || (compareMode && activeCompareTickers.length >= 2)) && !asOfError);
   const canResumeInterrupted=Boolean(
     !running
     && !t.canStop
@@ -2659,7 +2811,7 @@ export function FinGPTTerminal(p:FormProps) {
     : local
       ? '输入资产名称、股票代码，或试试「什么是 ETF？」'
       : compareMode
-        ? '横向对比模式：用 @ 选中 2 只及以上标的，或补充对比维度…'
+        ? '输入关注的问题，或直接发送对比…'
         : pendingPlanOrigin === 'deep'
           ? '可直接调整上方提纲并点「开始研究」，或在此补充要求…'
           : pendingPlanOrigin === 'plan'
@@ -2717,7 +2869,15 @@ export function FinGPTTerminal(p:FormProps) {
       deepResearch={deepResearch}
       planMode={planMode}
       compareMode={compareMode}
-      referencedTickers={serializedComposer.referencedTickers}
+      compareWindow={compareWindow}
+      compareStartDate={compareStartDate}
+      compareEndDate={compareEndDate}
+      referencedTickers={activeCompareTickers}
+      onSelectCompareTimeframe={handleSelectCompareTimeframe}
+      onPickCompareTicker={handlePickCompareTicker}
+      onRemoveCompareTicker={handleRemoveCompareTicker}
+      onSearchCompareTickers={handleSearchCompareTickers}
+      onDoneCompareSearch={handleDoneCompareSearch}
       modelValue={modelValue}
       modelGroups={modelGroups}
       canSteer={canSteer}
