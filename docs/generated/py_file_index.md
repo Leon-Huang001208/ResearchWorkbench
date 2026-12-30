@@ -24155,6 +24155,7 @@ Functions:
 - `_owner_dir_name`
 - `_resolve_upload_file`
 - `_valid_upload_receipt`
+- `_truncate_utf8`
 - `save_upload`
   - Persist an account-scoped PDF upload and atomically record its receipt.
 - `_uploads`
