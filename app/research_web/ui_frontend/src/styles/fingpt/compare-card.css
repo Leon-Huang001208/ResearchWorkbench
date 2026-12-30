@@ -780,6 +780,17 @@
   color: var(--text);
 }
 
+.fg-compare-pop-presets {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-1-5) var(--space-2);
+  padding-bottom: var(--space-2-5);
+  margin-bottom: var(--space-2-5);
+  border-bottom: 1px solid var(--line);
+}
+
 /* ---------------------------------------------------------------------------
  * Assistant Turn Deterministic Studio Card (`FinGPTCompareCard`)
  * ------------------------------------------------------------------------- */
@@ -1170,6 +1181,25 @@
   font-weight: 500;
 }
 
+.fg-ichart--embedded .fg-ichart-view-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  flex-wrap: wrap;
+}
+
+.fg-ichart--embedded .fg-ichart-controls-sep {
+  color: color-mix(in srgb, var(--muted) 42%, transparent);
+  font-size: var(--text-xs);
+  user-select: none;
+}
+
+.fg-ichart--embedded .fg-ichart-scale-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 :root[data-theme] .fg-compare-chart-pane .fg-ichart--embedded .fg-ichart-views,
 .fg-ichart--embedded .fg-ichart-views {
   display: inline-flex;
@@ -1363,6 +1393,13 @@
   max-width: 11rem;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.fg-compare-annual-suffix {
+  margin-inline-start: var(--space-1);
+  font-size: var(--text-2xs);
+  font-weight: 400;
+  color: color-mix(in srgb, var(--muted) 78%, transparent);
 }
 
 /* Correlation Matrix — Restrained Swiss Monochrome & Cool-Negative Ink Opacity */

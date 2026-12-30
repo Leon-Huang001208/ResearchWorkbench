@@ -254,22 +254,177 @@ function estimateSvgTextWidth(text: string): number {
   return Math.ceil(width);
 }
 
-function computeNiceBounds(values: number[], includeZero = false): { min: number; max: number } {
+interface NumericAxisScale {
+  min: number;
+  max: number;
+  ticks: number[];
+  step: number;
+  isLog: boolean;
+}
+
+const NICE_STEP_MULTIPLIERS = [1, 2, 2.5, 5, 10] as const;
+
+function roundTickPrecision(val: number): number {
+  if (Math.abs(val) < 1e-10) return 0;
+  return Number(val.toPrecision(10));
+}
+
+function formatAxisTick(value: number, step: number, isLog = false): string {
+  if (!Number.isFinite(value)) return '';
+  if (Math.abs(value) < 1e-9) return '0';
+  const abs = Math.abs(value);
+  if (abs >= 1e8) return `${Number((value / 1e8).toFixed(1))}亿`;
+  if (abs >= 1e4) return `${Number((value / 1e4).toFixed(1))}万`;
+  if (isLog) {
+    if (abs >= 10) return Math.round(value).toString();
+    if (abs >= 1) return Number(value.toFixed(1)).toString();
+    return Number(value.toFixed(2)).toString();
+  }
+  if (step >= 1) return Math.round(value).toString();
+  if (step >= 0.1) return Number(value.toFixed(1)).toString();
+  return Number(value.toFixed(2)).toString();
+}
+
+export function computeNiceLinearScale(
+  values: number[],
+  opts: { includeZero?: boolean; clampMinZero?: boolean; targetTicks?: number } = {},
+): NumericAxisScale {
+  const { includeZero = false, clampMinZero = false, targetTicks = 5 } = opts;
   const valid = values.filter((v) => Number.isFinite(v));
-  if (!valid.length) return { min: 0, max: 100 };
-  let min = Math.min(...valid);
-  let max = Math.max(...valid);
+  if (!valid.length) {
+    return { min: 0, max: 100, ticks: [0, 25, 50, 75, 100], step: 25, isLog: false };
+  }
+  let rawMin = Math.min(...valid);
+  let rawMax = Math.max(...valid);
   if (includeZero) {
-    if (min > 0) min = 0;
-    if (max < 0) max = 0;
+    if (rawMin > 0) rawMin = 0;
+    if (rawMax < 0) rawMax = 0;
   }
-  if (min === max) {
-    const pad = Math.abs(min) * 0.1 || 1;
-    return { min: min - pad, max: max + pad };
+  if (rawMin === rawMax) {
+    const pad = Math.abs(rawMin) * 0.1 || 1;
+    rawMin -= pad;
+    rawMax += pad;
   }
-  const span = max - min;
-  const pad = span * 0.08;
-  return { min: includeZero && min === 0 ? 0 : min - pad, max: includeZero && max === 0 ? 0 : max + pad };
+  if (clampMinZero && rawMin < 0) rawMin = 0;
+
+  const span = Math.max(rawMax - rawMin, 1e-9);
+  const roughStep = span / Math.max(2, targetTicks - 1);
+  let mag = Math.pow(10, Math.floor(Math.log10(roughStep)));
+  const norm = roughStep / mag;
+  let multIdx = NICE_STEP_MULTIPLIERS.findIndex((m) => m >= norm - 1e-9);
+  if (multIdx < 0) multIdx = NICE_STEP_MULTIPLIERS.length - 1;
+
+  let step = NICE_STEP_MULTIPLIERS[multIdx] * mag;
+  let niceMin = Math.floor(rawMin / step) * step;
+  if (clampMinZero && niceMin < 0) niceMin = 0;
+  let niceMax = Math.ceil(rawMax / step) * step;
+  if (niceMax <= niceMin) niceMax = niceMin + step;
+
+  let count = Math.round((niceMax - niceMin) / step) + 1;
+  while (count > 7) {
+    if (multIdx < NICE_STEP_MULTIPLIERS.length - 1) {
+      multIdx += 1;
+    } else {
+      multIdx = 1; // 2 * next decade
+      mag *= 10;
+    }
+    step = NICE_STEP_MULTIPLIERS[multIdx] * mag;
+    niceMin = Math.floor(rawMin / step) * step;
+    if (clampMinZero && niceMin < 0) niceMin = 0;
+    niceMax = Math.ceil(rawMax / step) * step;
+    if (niceMax <= niceMin) niceMax = niceMin + step;
+    count = Math.round((niceMax - niceMin) / step) + 1;
+  }
+
+  const ticks: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    ticks.push(roundTickPrecision(niceMin + i * step));
+  }
+  return {
+    min: roundTickPrecision(niceMin),
+    max: roundTickPrecision(niceMax),
+    ticks,
+    step,
+    isLog: false,
+  };
+}
+
+export function computeNiceLogScale(values: number[]): NumericAxisScale {
+  const pos = values.filter((v) => Number.isFinite(v) && v > 0);
+  if (!pos.length) {
+    return { min: 10, max: 1000, ticks: [10, 20, 50, 100, 200, 500, 1000], step: 1, isLog: true };
+  }
+  let rawMin = Math.min(...pos);
+  let rawMax = Math.max(...pos);
+  if (rawMin === rawMax) {
+    rawMin *= 0.8;
+    rawMax *= 1.25;
+  }
+  const minDecade = Math.floor(Math.log10(rawMin)) - 1;
+  const maxDecade = Math.ceil(Math.log10(rawMax)) + 1;
+
+  const buildCandidates = (mults: readonly number[]): number[] => {
+    const arr: number[] = [];
+    for (let d = minDecade; d <= maxDecade; d += 1) {
+      const base = Math.pow(10, d);
+      for (const m of mults) {
+        arr.push(roundTickPrecision(m * base));
+      }
+    }
+    return arr;
+  };
+
+  const ratio = rawMax / rawMin;
+  const baseMults: readonly number[] =
+    ratio < 2.2 ? [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8] : [1, 2, 5];
+  const candidates = buildCandidates(baseMults);
+  let niceMin = candidates[0];
+  for (const c of candidates) {
+    if (c <= rawMin * (1 + 1e-9)) niceMin = c;
+    else break;
+  }
+  let niceMax = candidates[candidates.length - 1];
+  for (const c of candidates) {
+    if (c >= rawMax * (1 - 1e-9)) {
+      niceMax = c;
+      break;
+    }
+  }
+  if (niceMax <= niceMin) niceMax = niceMin * 2;
+
+  let ticks = candidates.filter((c) => c >= niceMin * (1 - 1e-9) && c <= niceMax * (1 + 1e-9));
+  if (ticks.length > 7) {
+    const coarse = buildCandidates([1, 2, 5]).filter(
+      (c) => c >= niceMin * (1 - 1e-9) && c <= niceMax * (1 + 1e-9),
+    );
+    if (coarse.length >= 3 && coarse.length <= 7) {
+      ticks = coarse;
+    } else {
+      const sparser = buildCandidates([1, 5]).filter(
+        (c) => c >= niceMin * (1 - 1e-9) && c <= niceMax * (1 + 1e-9),
+      );
+      if (sparser.length >= 3 && sparser.length <= 7) {
+        ticks = sparser;
+      } else {
+        const powers = buildCandidates([1]).filter(
+          (c) => c >= niceMin * (1 - 1e-9) && c <= niceMax * (1 + 1e-9),
+        );
+        ticks = Array.from(new Set([niceMin, ...powers, niceMax])).sort((a, b) => a - b);
+      }
+    }
+  }
+  return {
+    min: niceMin,
+    max: niceMax,
+    ticks,
+    step: 1,
+    isLog: true,
+  };
+}
+
+function computeNiceBounds(values: number[], includeZero = false): { min: number; max: number } {
+  const s = computeNiceLinearScale(values, { includeZero });
+  return { min: s.min, max: s.max };
 }
 
 function pickKeyLabelIndices(values: Array<{ pIdx: number; yVal: number }>): Set<number> {
@@ -315,20 +470,24 @@ export interface FinGPTInteractiveChartProps {
   spec: InteractiveChartSpec;
   compact?: boolean;
   embedded?: boolean;
+  allowLogScale?: boolean;
   lineageFile?: WorkspaceFileItem;
   onZoom?: () => void;
   onOpenLineageFile?: (relPath: string) => void;
   onActiveViewChange?: (viewId: string) => void;
+  onScaleChange?: (scale: 'linear' | 'log') => void;
 }
 
 export function FinGPTInteractiveChart({
   spec,
   compact = false,
   embedded = false,
+  allowLogScale = false,
   lineageFile,
   onZoom,
   onOpenLineageFile,
   onActiveViewChange,
+  onScaleChange,
 }: FinGPTInteractiveChartProps) {
   const views = spec.views && spec.views.length > 0 ? spec.views : null;
   const initialViewId = useMemo(() => {
@@ -340,6 +499,7 @@ export function FinGPTInteractiveChart({
   const [activeViewId, setActiveViewId] = useState(initialViewId);
   const [hiddenSeries, setHiddenSeries] = useState<Record<number, boolean>>({});
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [yScaleMode, setYScaleMode] = useState<'linear' | 'log'>('linear');
   const svgRef = useRef<SVGSVGElement>(null);
 
   useEffect(() => {
@@ -418,7 +578,12 @@ export function FinGPTInteractiveChart({
     [effectiveSeries, hiddenSeries, seriesPalette],
   );
 
-  const { leftBounds, rightBounds, scatterXBounds } = useMemo(() => {
+  const {
+    leftScale,
+    rightScale,
+    scatterXBounds,
+    canUseLogScale,
+  } = useMemo(() => {
     const leftVals: number[] = [];
     const rightVals: number[] = [];
     const xVals: number[] = [];
@@ -448,14 +613,73 @@ export function FinGPTInteractiveChart({
         else leftVals.push(ref.value);
       }
     }
+
+    const viewId = activeView?.id || '';
+    const isPositiveDomainView = viewId === 'nav' || viewId === 'relative_strength';
+    const allLeftNonNegative = leftVals.length > 0 && leftVals.every((v) => v >= 0);
+    const allLeftPositive = leftVals.length > 0 && leftVals.every((v) => v > 0);
+    const allRightNonNegative = rightVals.length > 0 && rightVals.every((v) => v >= 0);
+
+    const logEligible = Boolean(
+      allowLogScale &&
+        !isScatter &&
+        !hasBarLeft &&
+        !hasRightAxis &&
+        (isPositiveDomainView || !views) &&
+        allLeftPositive,
+    );
+    const useLog = logEligible && yScaleMode === 'log';
+
+    const computedLeftScale = useLog
+      ? computeNiceLogScale(leftVals)
+      : computeNiceLinearScale(leftVals, {
+          includeZero: hasBarLeft,
+          clampMinZero: isPositiveDomainView || allLeftNonNegative,
+          targetTicks: 5,
+        });
+    const computedRightScale = computeNiceLinearScale(rightVals.length ? rightVals : leftVals, {
+      includeZero: hasBarRight,
+      clampMinZero: allRightNonNegative,
+      targetTicks: computedLeftScale.ticks.length,
+    });
+
     return {
-      leftBounds: computeNiceBounds(leftVals, hasBarLeft),
-      rightBounds: computeNiceBounds(rightVals.length ? rightVals : leftVals, hasBarRight),
+      leftScale: computedLeftScale,
+      rightScale: computedRightScale,
       scatterXBounds: computeNiceBounds(xVals.length ? xVals : [0, 1], false),
+      canUseLogScale: logEligible,
     };
-  }, [visibleSeries, effectiveType, hasRightAxis, isScatter, effectiveRefLines]);
+  }, [
+    visibleSeries,
+    effectiveType,
+    hasRightAxis,
+    isScatter,
+    effectiveRefLines,
+    activeView?.id,
+    allowLogScale,
+    views,
+    yScaleMode,
+  ]);
+
+  const isLogScale = canUseLogScale && yScaleMode === 'log';
+
+  useEffect(() => {
+    onScaleChange?.(isLogScale ? 'log' : 'linear');
+  }, [isLogScale, onScaleChange]);
+
+  const leftBounds = leftScale;
+  const rightBounds = rightScale;
 
   const mapY = (val: number, axis: 'left' | 'right' = 'left') => {
+    if (axis === 'left' && leftScale.isLog) {
+      const safeMin = Math.max(leftScale.min, 1e-9);
+      const safeMax = Math.max(leftScale.max, safeMin * 1.01);
+      const clamped = Math.max(safeMin, val);
+      const ratio =
+        (Math.log10(clamped) - Math.log10(safeMin)) /
+        (Math.log10(safeMax) - Math.log10(safeMin) || 1);
+      return padTop + plotH - ratio * plotH;
+    }
     const b = axis === 'right' && hasRightAxis ? rightBounds : leftBounds;
     const ratio = (val - b.min) / (b.max - b.min || 1);
     return padTop + plotH - ratio * plotH;
@@ -515,7 +739,7 @@ export function FinGPTInteractiveChart({
     return rects;
   }, [barSeriesList, plotW, pointCount, hasRightAxis, leftBounds, rightBounds, padLeft, padTop, plotH]);
 
-  const yTicks = [0, 0.25, 0.5, 0.75, 1];
+  const leftTicks = leftScale.ticks;
   const xTickIndices = useMemo(() => computeSampledXTicks(pointCount, compact ? 5 : 7), [pointCount, compact]);
 
   const toggleSeries = (idx: number) => {
@@ -625,6 +849,7 @@ export function FinGPTInteractiveChart({
       data-chart-type={effectiveType}
       data-chart-version={spec.version || 1}
       data-active-view={activeView?.id || undefined}
+      data-chart-scale={isLogScale ? 'log' : 'linear'}
     >
       <div className="fg-ichart-head">
         {!embedded && (
@@ -690,25 +915,65 @@ export function FinGPTInteractiveChart({
               );
             })}
           </div>
-          {embedded && views && views.length > 1 && (
-            <div className="fg-ichart-views" role="tablist" aria-label="图表视图切换" data-chart-views="true">
-              {views.map((v) => {
-                const isActive = v.id === activeView?.id;
-                return (
-                  <button
-                    key={v.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    className="fg-ichart-view-btn"
-                    data-chart-view-id={v.id}
-                    data-active={isActive ? 'true' : undefined}
-                    onClick={() => handleSelectView(v.id)}
+          {embedded && ((views && views.length > 1) || canUseLogScale) && (
+            <div className="fg-ichart-view-controls">
+              {views && views.length > 1 && (
+                <div className="fg-ichart-views" role="tablist" aria-label="图表视图切换" data-chart-views="true">
+                  {views.map((v) => {
+                    const isActive = v.id === activeView?.id;
+                    return (
+                      <button
+                        key={v.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        className="fg-ichart-view-btn"
+                        data-chart-view-id={v.id}
+                        data-active={isActive ? 'true' : undefined}
+                        onClick={() => handleSelectView(v.id)}
+                      >
+                        {v.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {canUseLogScale && (
+                <>
+                  {views && views.length > 1 && (
+                    <span className="fg-ichart-controls-sep" aria-hidden="true">
+                      |
+                    </span>
+                  )}
+                  <div
+                    className="fg-ichart-scale-toggle"
+                    role="group"
+                    aria-label="纵轴刻度切换"
+                    data-chart-scale-toggle="true"
                   >
-                    {v.label}
-                  </button>
-                );
-              })}
+                    <button
+                      type="button"
+                      className="fg-ichart-view-btn"
+                      data-chart-scale-btn="linear"
+                      data-active={!isLogScale ? 'true' : undefined}
+                      aria-pressed={!isLogScale}
+                      onClick={() => setYScaleMode('linear')}
+                    >
+                      线性
+                    </button>
+                    <button
+                      type="button"
+                      className="fg-ichart-view-btn"
+                      data-chart-scale-btn="log"
+                      data-active={isLogScale ? 'true' : undefined}
+                      aria-pressed={isLogScale}
+                      onClick={() => setYScaleMode('log')}
+                    >
+                      对数
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>
@@ -724,13 +989,13 @@ export function FinGPTInteractiveChart({
           onMouseMove={handlePointerMove}
           onMouseLeave={() => setHoverIdx(null)}
         >
-          {/* Horizontal gridlines & left/right Y axis labels */}
-          {yTicks.map((ratio, idx) => {
-            const y = padTop + plotH - ratio * plotH;
-            const leftVal = leftBounds.min + ratio * (leftBounds.max - leftBounds.min);
-            const rightVal = rightBounds.min + ratio * (rightBounds.max - rightBounds.min);
+          {/* Horizontal gridlines & left/right Y axis labels (clean round intervals) */}
+          {leftTicks.map((leftVal, idx) => {
+            const y = mapY(leftVal, 'left');
+            const normPos = leftTicks.length > 1 ? idx / (leftTicks.length - 1) : 0;
+            const rightVal = rightScale.min + normPos * (rightScale.max - rightScale.min);
             return (
-              <g key={idx}>
+              <g key={`${leftVal}-${idx}`}>
                 <line
                   x1={padLeft}
                   y1={y}
@@ -738,12 +1003,18 @@ export function FinGPTInteractiveChart({
                   y2={y}
                   className="fg-ichart-grid"
                 />
-                <text x={padLeft - 8} y={y + 3} textAnchor="end" className="fg-ichart-axis-label">
-                  {formatAxisNumber(leftVal)}
+                <text
+                  x={padLeft - 8}
+                  y={y + 3}
+                  textAnchor="end"
+                  className="fg-ichart-axis-label"
+                  data-chart-ytick={formatAxisTick(leftVal, leftScale.step, leftScale.isLog)}
+                >
+                  {formatAxisTick(leftVal, leftScale.step, leftScale.isLog)}
                 </text>
                 {hasRightAxis && (
                   <text x={width - padRight + 8} y={y + 3} textAnchor="start" className="fg-ichart-axis-label">
-                    {formatAxisNumber(rightVal)}
+                    {formatAxisTick(rightVal, rightScale.step, false)}
                   </text>
                 )}
               </g>
@@ -848,6 +1119,101 @@ export function FinGPTInteractiveChart({
               </g>
             );
           })}
+
+          {/* Horizontal reference threshold lines (after bars so bars never cover labels, before lines so curves never break) */}
+          {effectiveRefLines.length > 0 && (
+            <g data-chart-reference-lines="true">
+              {effectiveRefLines.map((ref, idx) => {
+                const axis = ref.axis === 'right' && hasRightAxis ? 'right' : 'left';
+                const y = mapY(ref.value, axis);
+                const labelText = ref.label || formatAxisNumber(ref.value);
+                const defaultAnchor: 'start' | 'end' = axis === 'right' ? 'start' : 'end';
+                const pillH = 16;
+                const pillPadX = 6;
+                const pillW = Math.min(Math.max(24, plotW - 12), estimateSvgTextWidth(labelText) + pillPadX * 2);
+                const pillY =
+                  y - pillH - 3 >= padTop
+                    ? y - pillH - 3
+                    : Math.min(padTop + plotH - pillH - 2, y + 3);
+                const leftPillX = padLeft + 4;
+                const rightPillX = width - padRight - 4 - pillW;
+                const countOverlap = (px: number) =>
+                  barBounds.reduce(
+                    (acc, r) =>
+                      acc +
+                      (r.x2 >= px - 2 && r.x1 <= px + pillW + 2 && r.y2 >= pillY - 1 && r.y1 <= pillY + pillH + 1
+                        ? 1
+                        : 0),
+                    0,
+                  );
+                let anchor: 'start' | 'end' = defaultAnchor;
+                if (barBounds.length > 0) {
+                  const rightHits = countOverlap(rightPillX);
+                  const leftHits = countOverlap(leftPillX);
+                  if (defaultAnchor === 'end' && rightHits > leftHits) {
+                    anchor = 'start';
+                  } else if (defaultAnchor === 'start' && leftHits > rightHits) {
+                    anchor = 'end';
+                  }
+                }
+                const pillX = anchor === 'start' ? leftPillX : rightPillX;
+                const textX = anchor === 'start' ? pillX + pillPadX : pillX + pillW - pillPadX;
+                const textY = pillY + 11.5;
+                const showRefPill = !embedded || hasAnyBars;
+                return (
+                  <g key={`ref-${idx}`}>
+                    <line
+                      x1={padLeft}
+                      y1={y}
+                      x2={width - padRight}
+                      y2={y}
+                      className={ref.style === 'solid' ? 'fg-ichart-refline fg-ichart-refline-solid' : 'fg-ichart-refline'}
+                      data-reference-line={ref.value}
+                      data-reference-style={ref.style || 'dashed'}
+                    />
+                    {showRefPill && (
+                      <rect
+                        x={pillX}
+                        y={pillY}
+                        width={pillW}
+                        height={pillH}
+                        rx={4}
+                        className="fg-ichart-refline-pill"
+                        data-reference-line-pill={ref.value}
+                        style={{
+                          fill: 'var(--surface)',
+                          fillOpacity: 0.92,
+                          stroke: 'var(--line)',
+                          strokeWidth: 0.75,
+                          pointerEvents: 'none',
+                        }}
+                      />
+                    )}
+                    <text
+                      x={textX}
+                      y={textY}
+                      textAnchor={anchor}
+                      className="fg-ichart-refline-label is-num"
+                      data-reference-line-label={ref.value}
+                      style={{
+                        ...(showRefPill
+                          ? {
+                              paintOrder: 'stroke',
+                              stroke: 'var(--surface)',
+                              strokeWidth: 2,
+                              strokeLinejoin: 'round',
+                            }
+                          : {}),
+                        pointerEvents: 'none',
+                      }}
+                    >
+                      {labelText}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          )}
 
           {/* Area / Line / Scatter series */}
           {visibleSeries.map(({ series, idx, color, isBenchmark, isDashed }) => {
@@ -969,94 +1335,6 @@ export function FinGPTInteractiveChart({
               </g>
             );
           })}
-
-          {/* Horizontal reference threshold lines (rendered above series with readable token-based pill) */}
-          {effectiveRefLines.length > 0 && (
-            <g data-chart-reference-lines="true">
-              {effectiveRefLines.map((ref, idx) => {
-                const axis = ref.axis === 'right' && hasRightAxis ? 'right' : 'left';
-                const y = mapY(ref.value, axis);
-                const labelText = ref.label || formatAxisNumber(ref.value);
-                const defaultAnchor: 'start' | 'end' = axis === 'right' ? 'start' : 'end';
-                const pillH = 16;
-                const pillPadX = 6;
-                const pillW = Math.min(Math.max(24, plotW - 12), estimateSvgTextWidth(labelText) + pillPadX * 2);
-                const pillY =
-                  y - pillH - 3 >= padTop
-                    ? y - pillH - 3
-                    : Math.min(padTop + plotH - pillH - 2, y + 3);
-                const leftPillX = padLeft + 4;
-                const rightPillX = width - padRight - 4 - pillW;
-                const countOverlap = (px: number) =>
-                  barBounds.reduce(
-                    (acc, r) =>
-                      acc +
-                      (r.x2 >= px - 2 && r.x1 <= px + pillW + 2 && r.y2 >= pillY - 1 && r.y1 <= pillY + pillH + 1
-                        ? 1
-                        : 0),
-                    0,
-                  );
-                let anchor: 'start' | 'end' = defaultAnchor;
-                if (barBounds.length > 0) {
-                  const rightHits = countOverlap(rightPillX);
-                  const leftHits = countOverlap(leftPillX);
-                  if (defaultAnchor === 'end' && rightHits > leftHits) {
-                    anchor = 'start';
-                  } else if (defaultAnchor === 'start' && leftHits > rightHits) {
-                    anchor = 'end';
-                  }
-                }
-                const pillX = anchor === 'start' ? leftPillX : rightPillX;
-                const textX = anchor === 'start' ? pillX + pillPadX : pillX + pillW - pillPadX;
-                const textY = pillY + 11.5;
-                return (
-                  <g key={`ref-${idx}`}>
-                    <line
-                      x1={padLeft}
-                      y1={y}
-                      x2={width - padRight}
-                      y2={y}
-                      className={ref.style === 'solid' ? 'fg-ichart-refline fg-ichart-refline-solid' : 'fg-ichart-refline'}
-                      data-reference-line={ref.value}
-                      data-reference-style={ref.style || 'dashed'}
-                    />
-                    <rect
-                      x={pillX}
-                      y={pillY}
-                      width={pillW}
-                      height={pillH}
-                      rx={4}
-                      className="fg-ichart-refline-pill"
-                      data-reference-line-pill={ref.value}
-                      style={{
-                        fill: 'var(--surface)',
-                        fillOpacity: 0.92,
-                        stroke: 'var(--line)',
-                        strokeWidth: 0.75,
-                        pointerEvents: 'none',
-                      }}
-                    />
-                    <text
-                      x={textX}
-                      y={textY}
-                      textAnchor={anchor}
-                      className="fg-ichart-refline-label is-num"
-                      data-reference-line-label={ref.value}
-                      style={{
-                        paintOrder: 'stroke',
-                        stroke: 'var(--surface)',
-                        strokeWidth: 2,
-                        strokeLinejoin: 'round',
-                        pointerEvents: 'none',
-                      }}
-                    >
-                      {labelText}
-                    </text>
-                  </g>
-                );
-              })}
-            </g>
-          )}
 
           {/* Hover vertical crosshair */}
           {hoverX !== null && (

@@ -67,7 +67,266 @@ const DIRECTIONAL_METRIC_KEYS = new Set([
   'net_profit_yoy_pct',
   'consensus_growth_pct',
   'net_inflow_yi',
+  'excess_return_pct',
 ]);
+
+const UNITLESS_RATIO_KEYS = new Set([
+  'sharpe_ratio',
+  'calmar_ratio',
+  'beta',
+  'information_ratio',
+]);
+
+const CHART_VIEW_LABELS: Record<string, string> = {
+  nav: '归一化走势',
+  return_drawdown: '收益与回撤',
+  relative_strength: '相对强弱',
+};
+
+function shortIsoDate(iso: string): string {
+  return iso.length === 10 ? iso.slice(2) : iso;
+}
+
+function resolveCssVar(style: CSSStyleDeclaration, expr: string, fallback = ''): string {
+  const m = expr.trim().match(/^var\(\s*(--[a-zA-Z0-9_-]+)(?:\s*,\s*([^)]+))?\s*\)$/);
+  if (!m) return expr;
+  const val = style.getPropertyValue(m[1]).trim();
+  if (val) return val;
+  return m[2] ? m[2].trim() : fallback;
+}
+
+function resolveSvgForCanvas(svgEl: SVGSVGElement, hostEl: HTMLElement): string {
+  const clone = svgEl.cloneNode(true) as SVGSVGElement;
+  const hostStyle = window.getComputedStyle(hostEl);
+  const rootStyle = window.getComputedStyle(document.documentElement);
+  const pick = (varName: string, fb: string) =>
+    hostStyle.getPropertyValue(varName).trim() || rootStyle.getPropertyValue(varName).trim() || fb;
+
+  const fontNum = pick('--font-num', hostStyle.fontFamily || 'sans-serif');
+  const textCol = pick('--text', '#111114');
+  const mutedCol = pick('--muted', '#6c6c78');
+  const lineCol = pick('--line', '#e6e6eb');
+  const surfaceCol = pick('--surface', '#ffffff');
+
+  const vb = svgEl.getAttribute('viewBox') || '0 0 720 256';
+  const [, , vbW, vbH] = vb.split(/\s+/).map(Number);
+  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  clone.setAttribute('width', String(vbW || 720));
+  clone.setAttribute('height', String(vbH || 256));
+
+  const nodes = [clone, ...Array.from(clone.querySelectorAll('*'))];
+  for (const node of nodes) {
+    if (!(node instanceof Element)) continue;
+    const cls = node.getAttribute('class') || '';
+    if (cls.includes('fg-ichart-crosshair')) {
+      node.remove();
+      continue;
+    }
+    for (const attr of ['stroke', 'fill']) {
+      const raw = node.getAttribute(attr);
+      if (raw && raw.includes('var(')) {
+        const resolved = resolveCssVar(hostStyle, raw) || resolveCssVar(rootStyle, raw, textCol);
+        node.setAttribute(attr, resolved);
+      }
+    }
+    if (cls.includes('fg-ichart-grid')) {
+      node.setAttribute('stroke', lineCol);
+      node.setAttribute('stroke-width', '1');
+      node.setAttribute('stroke-opacity', '0.65');
+    } else if (cls.includes('fg-ichart-axis-label') || cls.includes('fg-ichart-axis-unit')) {
+      node.setAttribute('fill', mutedCol);
+      node.setAttribute('font-size', '10.5');
+      node.setAttribute('font-family', fontNum);
+    } else if (cls.includes('fg-ichart-refline-pill')) {
+      node.setAttribute('fill', surfaceCol);
+      node.setAttribute('fill-opacity', '0.92');
+      node.setAttribute('stroke', lineCol);
+      node.setAttribute('stroke-width', '0.75');
+      node.removeAttribute('style');
+    } else if (cls.includes('fg-ichart-refline-label')) {
+      node.setAttribute('fill', mutedCol);
+      node.setAttribute('font-size', '10');
+      node.setAttribute('font-family', fontNum);
+      node.removeAttribute('style');
+    } else if (cls.includes('fg-ichart-refline')) {
+      node.setAttribute('stroke', mutedCol);
+      node.setAttribute('stroke-width', '1');
+      node.setAttribute('stroke-opacity', '0.65');
+      if (!cls.includes('fg-ichart-refline-solid')) {
+        node.setAttribute('stroke-dasharray', '4 3');
+      }
+    } else if (cls.includes('fg-ichart-data-label')) {
+      node.setAttribute('fill', textCol);
+      node.setAttribute('font-size', '10');
+      node.setAttribute('font-family', fontNum);
+    }
+  }
+  return new XMLSerializer().serializeToString(clone);
+}
+
+export async function exportCompareChartPng(opts: {
+  container: HTMLElement;
+  title: string;
+  subtitle: string;
+  footnote: string;
+  filename: string;
+}): Promise<boolean> {
+  const { container, title, subtitle, footnote, filename } = opts;
+  const svgEl = container.querySelector('svg.fg-ichart-svg') as SVGSVGElement | null;
+  if (!svgEl) return false;
+
+  const hostStyle = window.getComputedStyle(container);
+  const rootStyle = window.getComputedStyle(document.documentElement);
+  const pick = (varName: string, fb: string) =>
+    hostStyle.getPropertyValue(varName).trim() || rootStyle.getPropertyValue(varName).trim() || fb;
+
+  const bgCol = pick('--canvas', pick('--surface', '#fafafa'));
+  const textCol = pick('--text', '#111114');
+  const mutedCol = pick('--muted', '#6c6c78');
+  const lineCol = pick('--line', '#e6e6eb');
+  const fontUi = hostStyle.fontFamily || '-apple-system, BlinkMacSystemFont, sans-serif';
+
+  const legendButtons = Array.from(container.querySelectorAll('.fg-ichart-legend-btn'));
+  const legendItems = legendButtons
+    .filter((btn) => btn.getAttribute('data-hidden') !== 'true')
+    .map((btn) => {
+      const swatch = btn.querySelector('.fg-ichart-swatch') as HTMLElement | null;
+      const isDashed = Boolean(swatch?.classList.contains('fg-ichart-swatch--dashed'));
+      const rawColor = swatch
+        ? (isDashed ? swatch.style.borderTopColor : swatch.style.backgroundColor) || ''
+        : '';
+      const resolvedColor = rawColor.includes('var(')
+        ? resolveCssVar(hostStyle, rawColor) || resolveCssVar(rootStyle, rawColor, mutedCol)
+        : rawColor || mutedCol;
+      const name = btn.getAttribute('data-chart-legend-item') || btn.textContent?.trim() || '';
+      const badge = btn.querySelector('.fg-ichart-legend-badge')?.textContent?.trim() || '';
+      return { name, badge, color: resolvedColor, isDashed };
+    });
+
+  const vb = (svgEl.getAttribute('viewBox') || '0 0 720 256').split(/\s+/).map(Number);
+  const svgW = vb[2] || 720;
+  const svgH = vb[3] || 256;
+  const padX = 24;
+  const headerH = legendItems.length > 0 ? 64 : 42;
+  const footerH = footnote ? 28 : 16;
+  const totalW = svgW + padX * 2;
+  const totalH = headerH + svgH + footerH;
+  const scale = 2;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = totalW * scale;
+  canvas.height = totalH * scale;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return false;
+
+  ctx.scale(scale, scale);
+  ctx.fillStyle = bgCol;
+  ctx.fillRect(0, 0, totalW, totalH);
+
+  // Header title & period/scale subtitle
+  ctx.fillStyle = textCol;
+  ctx.font = `600 14px ${fontUi}`;
+  ctx.textBaseline = 'top';
+  ctx.fillText(title, padX, 14);
+
+  if (subtitle) {
+    ctx.fillStyle = mutedCol;
+    ctx.font = `400 11px ${fontUi}`;
+    const subWidth = ctx.measureText(subtitle).width;
+    ctx.fillText(subtitle, Math.max(padX + 220, totalW - padX - subWidth), 16);
+  }
+
+  // Legend row
+  if (legendItems.length > 0) {
+    let curX = padX;
+    const legY = 40;
+    ctx.font = `500 11px ${fontUi}`;
+    for (const item of legendItems) {
+      ctx.save();
+      ctx.strokeStyle = item.color;
+      ctx.lineWidth = 2;
+      if (item.isDashed) ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(curX, legY + 6);
+      ctx.lineTo(curX + 14, legY + 6);
+      ctx.stroke();
+      ctx.restore();
+      curX += 19;
+
+      ctx.fillStyle = item.isDashed ? mutedCol : textCol;
+      ctx.font = `500 11px ${fontUi}`;
+      ctx.fillText(item.name, curX, legY);
+      curX += ctx.measureText(item.name).width + 5;
+
+      if (item.badge) {
+        ctx.fillStyle = mutedCol;
+        ctx.font = `400 11px ${fontUi}`;
+        ctx.fillText(item.badge, curX, legY);
+        curX += ctx.measureText(item.badge).width + 14;
+      } else {
+        curX += 12;
+      }
+      if (curX > totalW - padX - 80) break;
+    }
+  }
+
+  // Hairline header separator
+  ctx.strokeStyle = lineCol;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(padX, headerH - 4);
+  ctx.lineTo(totalW - padX, headerH - 4);
+  ctx.stroke();
+
+  // Render serialized standalone SVG into canvas
+  const svgMarkup = resolveSvgForCanvas(svgEl, container);
+  const svgBlob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
+  const svgUrl = URL.createObjectURL(svgBlob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('SVG 渲染失败'));
+      el.src = svgUrl;
+    });
+    ctx.drawImage(img, padX, headerH, svgW, svgH);
+  } finally {
+    URL.revokeObjectURL(svgUrl);
+  }
+
+  if (footnote) {
+    ctx.fillStyle = mutedCol;
+    ctx.font = `400 10.5px ${fontUi}`;
+    ctx.fillText(footnote, padX, headerH + svgH + 8);
+  }
+
+  const downloadBlob = (blob: Blob) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  if (typeof canvas.toBlob === 'function') {
+    const pngBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (pngBlob) {
+      downloadBlob(pngBlob);
+      return true;
+    }
+  }
+  const dataUrl = canvas.toDataURL('image/png');
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  return true;
+}
 
 function normalizeBenchmarkId(raw: string | null | undefined): string {
   const s = String(raw || '').trim().toUpperCase();
@@ -125,7 +384,7 @@ function formatMetricValue(val: number | string | null | undefined, row: Compare
   if (row.format === 'signed_pct') return formatSignedPct(val);
   if (row.format === 'pct') return `${val.toFixed(2)}%`;
   if (row.format === 'ratio') {
-    const suffix = row.unit !== undefined ? row.unit : 'x';
+    const suffix = row.unit !== undefined ? row.unit : UNITLESS_RATIO_KEYS.has(row.key) ? '' : 'x';
     return `${val.toFixed(2)}${suffix}`;
   }
   if (row.format === 'number_yi') {
@@ -231,7 +490,8 @@ export function buildCompareCsv(bundle: CompareBundle): string {
         const v = row.values?.[a.symbol];
         return typeof v === 'number' && Number.isFinite(v) ? formatSignedPct(v) : '';
       });
-      lines.push([String(row.year), ...cells].map(csvEscape).join(','));
+      const yearLabel = row.label_suffix ? `${row.year} (${row.label_suffix})` : String(row.year);
+      lines.push([yearLabel, ...cells].map(csvEscape).join(','));
     }
   }
 
@@ -346,8 +606,10 @@ export function FinGPTCompareCard({
   const [cardSearchOpen, setCardSearchOpen] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [hoverCorr, setHoverCorr] = useState<{ r: number; c: number } | null>(null);
+  const [activeChartScale, setActiveChartScale] = useState<'linear' | 'log'>('linear');
   const abortRef = useRef<AbortController | null>(null);
   const customWrapRef = useRef<HTMLDivElement | null>(null);
+  const chartPaneRef = useRef<HTMLDivElement | null>(null);
 
   const activeBundle = bundleCache[selectedKey] || bundle;
   const selectedWindow = (activeBundle?.window as CompareWindowId) || initialWindow;
@@ -470,8 +732,12 @@ export function FinGPTCompareCard({
   })();
 
   const dr = activeBundle.date_range || {};
-  const rangeText = dr.start && dr.end ? `${dr.start} — ${dr.end}` : '';
+  const rangeText =
+    dr.start && dr.end ? `${shortIsoDate(dr.start)} ~ ${shortIsoDate(dr.end)}` : '';
+  const daysSuffix =
+    typeof dr.trading_days === 'number' && dr.trading_days > 0 ? ` (${dr.trading_days}日)` : '';
   const windowLabel = activeBundle.window_label || activeBundle.window || '';
+  const triggerDateLabel = rangeText ? `${rangeText}${daysSuffix}` : windowLabel || '选择区间';
   const providersText =
     Array.isArray(activeBundle.providers) && activeBundle.providers.length
       ? activeBundle.providers.slice(0, 3).join(' / ')
@@ -666,6 +932,32 @@ export function FinGPTCompareCard({
     }
   };
 
+  const handleExportPng = async () => {
+    const paneEl = chartPaneRef.current;
+    if (!paneEl) return;
+    const title = assets.map((a) => a.name || a.symbol).join(' vs ');
+    const viewName = CHART_VIEW_LABELS[activeChartView] || '走势对比';
+    const scaleTag = activeChartScale === 'log' ? '对数刻度' : '线性刻度';
+    const subtitleBits = [triggerDateLabel, viewName];
+    if (activeChartView === 'nav' || activeChartView === 'relative_strength') {
+      subtitleBits.push(scaleTag);
+    }
+    const footnote = `来源：${providersText} · Research Workbench FinGPT`;
+    const filename = `compare-${selectedWindow}.png`;
+    try {
+      const ok = await exportCompareChartPng({
+        container: paneEl,
+        title,
+        subtitle: subtitleBits.filter(Boolean).join(' · '),
+        footnote,
+        filename,
+      });
+      notifyToast(ok ? '已导出 PNG 图表' : '导出 PNG 失败');
+    } catch {
+      notifyToast('导出 PNG 失败');
+    }
+  };
+
   const activeBenchmarkOverlay = activeBundle.benchmark || null;
   const showBenchmarkBar =
     effectiveTab === 'chart' &&
@@ -688,41 +980,6 @@ export function FinGPTCompareCard({
       <header className="fg-compare-studio-head">
         <div className="fg-compare-studio-meta">
           <span className="fg-compare-studio-title">同口径对比</span>
-          {onPreviewCompare ? (
-            <div
-              className="fg-compare-studio-win-bar"
-              role="tablist"
-              aria-label="切换对比时间窗口"
-              data-compare-card-windows="true"
-            >
-              {WINDOW_TABS.map((wt) => {
-                const isActive = selectedWindow === wt.id;
-                return (
-                  <button
-                    key={wt.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    disabled={Boolean(switchingKey)}
-                    className={`fg-compare-studio-win-btn${isActive ? ' is-active' : ''}`}
-                    data-compare-card-window={wt.id}
-                    onClick={() => handleSelectWindow(wt.id)}
-                  >
-                    {wt.label}
-                  </button>
-                );
-              })}
-            </div>
-          ) : (
-            windowLabel && (
-              <>
-                <span className="fg-compare-studio-sep" aria-hidden="true">
-                  ·
-                </span>
-                <span className="fg-compare-studio-window">{windowLabel}</span>
-              </>
-            )
-          )}
           {switchingKey ? (
             <span className="fg-compare-studio-range" role="status">
               刷新中…
@@ -731,26 +988,51 @@ export function FinGPTCompareCard({
             <div className="fg-compare-card-custom-wrap" ref={customWrapRef}>
               <button
                 type="button"
-                className={`fg-compare-studio-range fg-compare-studio-range-btn is-num${selectedWindow === 'custom' ? ' is-active' : ''}`}
+                className={`fg-compare-studio-range fg-compare-studio-range-btn is-num${customOpen ? ' is-active' : ''}`}
                 data-compare-card-custom-trigger="true"
                 aria-haspopup="dialog"
                 aria-expanded={customOpen}
-                aria-label="自定义对比起止日期"
+                aria-label="切换对比时间周期或自定义起止日期"
+                data-tooltip="切换对比周期或自定义日期区间"
                 onClick={() => setCustomOpen((v) => !v)}
               >
-                <span>
-                  {rangeText || '自定义日期'}
-                  {typeof dr.trading_days === 'number' && dr.trading_days > 0 ? `（${dr.trading_days} 日）` : ''}
-                </span>
+                <span>{triggerDateLabel}</span>
                 <ShellIcon name="chevronDown" className="ui-icon fg-compare-range-chev" />
               </button>
               {customOpen && (
                 <div
                   className="fg-compare-card-date-pop"
                   role="dialog"
-                  aria-label="自定义对比起止日期"
+                  aria-label="选择对比时间周期或自定义起止日期"
                   data-compare-card-date-pop="true"
                 >
+                  <div
+                    className="fg-compare-pop-presets"
+                    role="tablist"
+                    aria-label="快捷时间窗口"
+                    data-compare-card-windows="true"
+                  >
+                    {WINDOW_TABS.map((wt) => {
+                      const isActive = selectedWindow === wt.id;
+                      return (
+                        <button
+                          key={wt.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={isActive}
+                          disabled={Boolean(switchingKey)}
+                          className={`fg-compare-studio-win-btn${isActive ? ' is-active' : ''}`}
+                          data-compare-card-window={wt.id}
+                          onClick={() => {
+                            setCustomOpen(false);
+                            handleSelectWindow(wt.id);
+                          }}
+                        >
+                          {wt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                   <FinGPTDateRangeCalendar
                     initialStart={activeBundle.start_date || dr.start || undefined}
                     initialEnd={activeBundle.end_date || dr.end || undefined}
@@ -763,12 +1045,7 @@ export function FinGPTCompareCard({
               )}
             </div>
           ) : (
-            rangeText && (
-              <span className="fg-compare-studio-range is-num">
-                {rangeText}
-                {typeof dr.trading_days === 'number' && dr.trading_days > 0 ? `（${dr.trading_days} 日）` : ''}
-              </span>
-            )
+            <span className="fg-compare-studio-range is-num">{triggerDateLabel}</span>
           )}
         </div>
         <div className="fg-compare-studio-controls">
@@ -821,10 +1098,24 @@ export function FinGPTCompareCard({
             )}
           </div>
           <div className="fg-compare-studio-actions">
+            {effectiveTab === 'chart' && parsedChartSpec && (
+              <button
+                type="button"
+                className="fg-compare-studio-action"
+                data-compare-export-png="true"
+                data-tooltip="导出 PNG 图表"
+                aria-label="导出 PNG 图表"
+                onClick={() => void handleExportPng()}
+              >
+                <ShellIcon name="image" />
+                <span>PNG</span>
+              </button>
+            )}
             <button
               type="button"
               className="fg-compare-studio-action"
               data-compare-copy="true"
+              data-tooltip="复制 Markdown 对比表"
               onClick={() => void handleCopyMatrix()}
             >
               <ShellIcon name={copied ? 'check' : 'copy'} />
@@ -834,6 +1125,7 @@ export function FinGPTCompareCard({
               type="button"
               className="fg-compare-studio-action"
               data-compare-export-csv="true"
+              data-tooltip="导出 CSV 完整数据"
               onClick={handleExportCsv}
             >
               <ShellIcon name="download" />
@@ -844,6 +1136,7 @@ export function FinGPTCompareCard({
                 type="button"
                 className="fg-compare-studio-action"
                 data-compare-open-bundle="true"
+                data-tooltip="查看原始底表 JSON"
                 onClick={() => onOpenAuditFile(activeBundle.bundle_path!)}
               >
                 <ShellIcon name="table" />
@@ -969,7 +1262,7 @@ export function FinGPTCompareCard({
       </div>
 
       {effectiveTab === 'chart' && parsedChartSpec && (
-        <div className="fg-compare-chart-pane" data-compare-pane="chart">
+        <div className="fg-compare-chart-pane" data-compare-pane="chart" ref={chartPaneRef}>
           {showBenchmarkBar && (
             <div className="fg-compare-chart-subbar" data-compare-benchmark-bar="true">
               <div className="fg-compare-chart-subbar-group" role="group" aria-label="叠加市场基准">
@@ -1036,9 +1329,11 @@ export function FinGPTCompareCard({
           <FinGPTInteractiveChart
             spec={parsedChartSpec}
             embedded
+            allowLogScale
             lineageFile={chartLineageFile}
             onOpenLineageFile={onOpenAuditFile}
             onActiveViewChange={setActiveChartView}
+            onScaleChange={setActiveChartScale}
           />
         </div>
       )}
@@ -1164,7 +1459,12 @@ export function FinGPTCompareCard({
                   return (
                     <tr key={row.year} data-compare-annual-year={row.year}>
                       <th scope="row" className="fg-compare-row-label is-num">
-                        {row.year}
+                        <span>{row.year}</span>
+                        {row.label_suffix && (
+                          <span className="fg-compare-annual-suffix" data-compare-annual-partial="true">
+                            · {row.label_suffix}
+                          </span>
+                        )}
                       </th>
                       {assets.map((asset) => {
                         const rawVal = row.values?.[asset.symbol];
