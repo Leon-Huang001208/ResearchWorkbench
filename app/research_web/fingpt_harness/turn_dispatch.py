@@ -11,11 +11,13 @@ from uuid import uuid4
 
 from core.observability import get_logger
 
+from ..store import StoreError
 from .collaboration import (
     build_initial_collaboration_meta,
     run_collaboration_turn,
     validate_collaboration_config,
 )
+from .compare_prefetch import normalize_compare_options, run_compare_prefetch
 from .event_bus import _ActiveTurn
 from .events import (
     HarnessRuntimeError,
@@ -192,6 +194,8 @@ def _launch_collaboration_turn(
     norm_inline_tokens: list[dict[str, Any]],
     is_steer: bool,
     compare_mode: bool = False,
+    compare_options: dict[str, Any] | None = None,
+    compare_bundle: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     collaboration_meta = build_initial_collaboration_meta(spec, resolved_collab_workers)
     turn_meta = build_turn_meta(
@@ -205,6 +209,8 @@ def _launch_collaboration_turn(
         deep_research=effective_deep,
         plan_first=False,
         compare_mode=compare_mode,
+        compare_options=compare_options,
+        compare_bundle=compare_bundle,
         status="running",
         resumed_native=False,
         handoff_applied=handoff_applied,
@@ -313,6 +319,8 @@ def _launch_confirmed_outline_turn(
     norm_inline_tokens: list[dict[str, Any]],
     is_steer: bool,
     compare_mode: bool = False,
+    compare_options: dict[str, Any] | None = None,
+    compare_bundle: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     lead_name = normalize_harness_display_name(spec.get("name") or spec["id"])
     initial_cm = {
@@ -342,6 +350,8 @@ def _launch_confirmed_outline_turn(
         deep_research=effective_deep,
         plan_first=False,
         compare_mode=compare_mode,
+        compare_options=compare_options,
+        compare_bundle=compare_bundle,
         status="running",
         resumed_native=False,
         handoff_applied=handoff_applied,
@@ -434,6 +444,7 @@ async def start_turn_flow(
     deep_research: bool | None = None,
     plan_first: bool = False,
     compare_mode: bool = False,
+    compare_options: dict[str, Any] | None = None,
     confirmed_outline: dict[str, Any] | None = None,
     as_of: str | None = None,
     include_work_notes: bool = False,
@@ -599,6 +610,83 @@ async def start_turn_flow(
         )
         orch._publish(sid, "source", copy.deepcopy(src_doc))
 
+    # Deterministic parallel DataHub prefetch for `/compare` Studio (non-plan turns).
+    norm_compare_opts = normalize_compare_options(compare_options) if compare_mode else None
+    compare_bundle: dict[str, Any] | None = None
+    if compare_mode and not plan_first:
+        req_app = getattr(request, "app", None)
+        req_state = getattr(req_app, "state", None) if req_app is not None else None
+        req_research = getattr(req_state, "research", None) if req_state is not None else None
+        active_research = orch._research_service or req_research
+        if active_research is not None:
+            t_cmp = time.monotonic()
+            try:
+                prefetch_out = await asyncio.wait_for(
+                    run_compare_prefetch(
+                        research_service=active_research,
+                        workspace=ws,
+                        session_id=sid,
+                        referenced_tickers=norm_tickers,
+                        prompt=clean_prompt,
+                        compare_options=norm_compare_opts,
+                        as_of=effective_as_of,
+                    ),
+                    timeout=18.0,
+                )
+            except (TimeoutError, StoreError, OSError, ValueError, TypeError, RuntimeError) as exc:
+                log.warning(
+                    "fingpt_compare_prefetch_failed",
+                    session_id=sid,
+                    turn_id=turn_id,
+                    error=str(exc),
+                )
+                prefetch_out = None
+            if isinstance(prefetch_out, dict) and isinstance(
+                prefetch_out.get("compare_bundle"), dict
+            ):
+                compare_bundle = prefetch_out["compare_bundle"]
+                cmp_ms = int((time.monotonic() - t_cmp) * 1000)
+                asset_names = [
+                    str(a.get("name") or a.get("symbol") or "")
+                    for a in (compare_bundle.get("assets") or [])
+                    if isinstance(a, dict)
+                ]
+                dr = compare_bundle.get("date_range") or {}
+                upsert_timeline_item(
+                    ledger,
+                    item_id=f"tl-compare-prefetch-{turn_id}",
+                    turn_id=turn_id,
+                    item_type="action",
+                    kind="datahub",
+                    status="completed",
+                    summary=f"同口径并行预取 · {' vs '.join(asset_names[:4])}",
+                    detail=(
+                        f"{compare_bundle.get('window_label') or ''}（{dr.get('start') or '--'} ~ {dr.get('end') or '--'}，"
+                        f"{dr.get('trading_days') or 0} 个对齐交易日）"
+                    ),
+                    tool_name="compare_prefetch",
+                    inner_tool_name="compare_prefetch",
+                    duration_ms=cmp_ms,
+                )
+                for src_entry in prefetch_out.get("sources") or []:
+                    if not isinstance(src_entry, dict):
+                        continue
+                    rec = append_source(
+                        ledger,
+                        turn_id=turn_id,
+                        source_kind="datahub",
+                        title=str(src_entry.get("title") or "同口径对比数据"),
+                        provider=str(src_entry.get("provider") or "DataHub"),
+                        dataset_id=src_entry.get("dataset_id"),
+                        excerpt=str(src_entry.get("excerpt") or ""),
+                    )
+                    orch._publish(sid, "source", copy.deepcopy(rec))
+                prompt_block = str(prefetch_out.get("prompt_block") or "").strip()
+                if prompt_block:
+                    composed_prompt = (
+                        f"{composed_prompt}\n\n{prompt_block}" if composed_prompt else prompt_block
+                    )
+
     # Explicit multi-harness Collaboration path
     if resolved_collab_workers is not None:
         return _launch_collaboration_turn(
@@ -625,6 +713,8 @@ async def start_turn_flow(
             norm_inline_tokens=norm_inline_tokens,
             is_steer=is_steer,
             compare_mode=bool(compare_mode),
+            compare_options=norm_compare_opts,
+            compare_bundle=compare_bundle,
         )
 
     # Confirmed `/plan` outline deterministic parallel execution (default when deep_research=True)
@@ -657,6 +747,8 @@ async def start_turn_flow(
             norm_inline_tokens=norm_inline_tokens,
             is_steer=is_steer,
             compare_mode=bool(compare_mode),
+            compare_options=norm_compare_opts,
+            compare_bundle=compare_bundle,
         )
 
     # If structured confirmed_outline was sent with deep_research=False (or 1 chapter),
@@ -677,6 +769,7 @@ async def start_turn_flow(
         deep_research=effective_deep,
         plan_first=bool(plan_first),
         compare_mode=bool(compare_mode),
+        compare_bundle_ready=bool(compare_bundle is not None),
         existing_sources=(
             ledger.get("sources") if (not handoff_applied and not plan_first) else None
         ),
@@ -694,6 +787,8 @@ async def start_turn_flow(
         deep_research=effective_deep,
         plan_first=bool(plan_first),
         compare_mode=bool(compare_mode),
+        compare_options=norm_compare_opts,
+        compare_bundle=compare_bundle,
         status="running",
         resumed_native=resumed_native,
         handoff_applied=handoff_applied,

@@ -116,6 +116,71 @@ export interface ConfirmedOutlineInput {
   chapterSpecs?: ConfirmedOutlineChapterSpec[];
 }
 
+export type CompareWindowId = '3m' | '6m' | '1y' | '3y';
+export type CompareDimensionId = 'performance' | 'profitability' | 'valuation' | 'risk';
+
+export interface CompareOptionsPayload {
+  window?: CompareWindowId;
+  dimensions?: CompareDimensionId[];
+}
+
+export interface CompareBundleAsset {
+  symbol: string;
+  name: string;
+  market?: string;
+  asset_type?: string;
+  currency?: string;
+  latest_price?: number | null;
+  change_pct?: number | null;
+  period_return_pct?: number | null;
+  annualized_vol_pct?: number | null;
+  max_drawdown_pct?: number | null;
+  return_drawdown_ratio?: number | null;
+  market_cap_yi?: number | null;
+  pe_ttm?: number | null;
+  pb?: number | null;
+  report_date?: string | null;
+  revenue_yi?: number | null;
+  net_profit_yi?: number | null;
+  revenue_yoy_pct?: number | null;
+  net_profit_yoy_pct?: number | null;
+  gross_margin_pct?: number | null;
+  net_margin_pct?: number | null;
+  roe_pct?: number | null;
+}
+
+export interface CompareBundleMetricRow {
+  key: string;
+  dimension: CompareDimensionId | string;
+  label: string;
+  format: 'signed_pct' | 'pct' | 'ratio' | 'number_yi' | string;
+  unit?: string;
+  better?: 'high' | 'low' | null;
+  values: Record<string, number | null | undefined>;
+  best_symbols?: string[];
+}
+
+export interface CompareBundle {
+  version?: number;
+  window?: CompareWindowId | string;
+  window_label?: string;
+  dimensions?: string[];
+  as_of?: string;
+  date_range?: {
+    start?: string;
+    end?: string;
+    trading_days?: number;
+    alignment_mode?: string;
+  };
+  assets: CompareBundleAsset[];
+  metrics: CompareBundleMetricRow[];
+  chart_path?: string | null;
+  bundle_path?: string | null;
+  chart_spec?: InteractiveChartSpec | null;
+  providers?: string[];
+  gaps?: string[];
+}
+
 export interface FocusSelection {
   text: string;
   note?: string | null;

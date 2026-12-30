@@ -570,6 +570,15 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
       const mode = deepResearch ? 'agent' : 'quick';
       const planFirst = Boolean(sendOpts?.planFirst);
       const compareMode = Boolean(sendOpts?.compareMode);
+      const compareOptions =
+        compareMode && sendOpts?.compareOptions && typeof sendOpts.compareOptions === 'object'
+          ? {
+              ...(sendOpts.compareOptions.window ? { window: String(sendOpts.compareOptions.window).trim() } : {}),
+              ...(Array.isArray(sendOpts.compareOptions.dimensions) && sendOpts.compareOptions.dimensions.length
+                ? { dimensions: sendOpts.compareOptions.dimensions.map((d) => String(d).trim()).filter(Boolean) }
+                : {}),
+            }
+          : undefined;
       const confirmedOutline = normalizeConfirmedOutlinePayload(sendOpts?.confirmedOutline);
       const asOf = (sendOpts?.asOf !== undefined ? sendOpts.asOf : s.researchAsOf) || undefined;
       const selectedSkills = Array.isArray(sendOpts?.selectedSkills) && sendOpts.selectedSkills.length
@@ -635,6 +644,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
         deep_research: deepResearch,
         ...(planFirst ? { plan_first: true } : {}),
         ...(compareMode ? { compare_mode: true } : {}),
+        ...(compareOptions ? { compare_options: compareOptions } : {}),
         ...(confirmedOutline ? { confirmed_outline: confirmedOutline } : {}),
         as_of: asOf,
         ...(selectedSkills ? { selected_skills: selectedSkills } : {}),

@@ -4238,3 +4238,277 @@ test('Plan outline parser handles 待确认 status tag on H1 title, pre-check ig
     env.restore();
   }
 });
+
+test('Compare Studio: borderless CompareBar options & native CompareCard chart/matrix tabs, best-in-row highlight, missing -- and copy', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built');
+    return;
+  }
+
+  const env = createDomEnv();
+  let wb = null;
+  try {
+    const shell = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?cmp_studio=${Date.now()}`);
+    const sampleBundle = {
+      version: 1,
+      window: '6m',
+      window_label: '近6月',
+      dimensions: ['performance', 'profitability', 'risk'],
+      date_range: { start: '2026-06-29', end: '2026-12-29', trading_days: 126, alignment_mode: 'exact_intersection' },
+      assets: [
+        {
+          symbol: '300308.SZ',
+          name: '中际旭创',
+          market: 'CN',
+          latest_price: 382.32,
+          period_return_pct: 18.4,
+          max_drawdown_pct: -14.2,
+          market_cap_yi: 4221.9,
+          revenue_yoy_pct: 178.13,
+          roe_pct: 44.26,
+          report_date: '2026-09-30',
+        },
+        {
+          symbol: '300502.SZ',
+          name: '新易盛',
+          market: 'CN',
+          latest_price: 161.0,
+          period_return_pct: -5.6,
+          max_drawdown_pct: -22.5,
+          market_cap_yi: 2020.11,
+          revenue_yoy_pct: 92.97,
+          roe_pct: null,
+          report_date: '2026-09-30',
+        },
+      ],
+      metrics: [
+        {
+          key: 'period_return_pct',
+          dimension: 'performance',
+          label: '区间涨跌幅',
+          format: 'signed_pct',
+          unit: '%',
+          better: 'high',
+          values: { '300308.SZ': 18.4, '300502.SZ': -5.6 },
+          best_symbols: ['300308.SZ'],
+        },
+        {
+          key: 'roe_pct',
+          dimension: 'profitability',
+          label: 'ROE',
+          format: 'pct',
+          unit: '%',
+          better: 'high',
+          values: { '300308.SZ': 44.26, '300502.SZ': null },
+          best_symbols: [],
+        },
+      ],
+      chart_path: 'artifacts/compare_nav.chart.json',
+      bundle_path: 'artifacts/compare_bundle.json',
+      chart_spec: {
+        version: 2,
+        type: 'line',
+        title: '中际旭创 vs 新易盛 相对走势对比',
+        default_view: 'nav',
+        x_axis: { categories: ['2026-06-29', '2026-09-30', '2026-12-29'] },
+        y_axis: { label: '净值指数', unit: '' },
+        series: [
+          { name: '中际旭创', data: [100, 112.5, 118.4], badge: '+18.4%' },
+          { name: '新易盛', data: [100, 96.2, 94.4], badge: '-5.6%' },
+        ],
+        reference_lines: [{ value: 100, label: '基期 100', style: 'dashed' }],
+        views: [
+          {
+            id: 'nav',
+            label: '归一化走势',
+            type: 'line',
+            x_axis: { categories: ['2026-06-29', '2026-09-30', '2026-12-29'] },
+            series: [
+              { name: '中际旭创', data: [100, 112.5, 118.4], badge: '+18.4%' },
+              { name: '新易盛', data: [100, 96.2, 94.4], badge: '-5.6%' },
+            ],
+          },
+          {
+            id: 'return_drawdown',
+            label: '收益与回撤',
+            type: 'bar',
+            x_axis: { categories: ['中际旭创', '新易盛'] },
+            series: [
+              { name: '区间涨跌幅', data: [18.4, -5.6], unit: '%' },
+              { name: '最大回撤', data: [-14.2, -22.5], unit: '%' },
+            ],
+          },
+        ],
+      },
+      providers: ['akshare', 'ext_eastmoney'],
+      gaps: ['新易盛(300502.SZ) ROE 暂缺'],
+    };
+
+    const rawSession = {
+      id: 's-cmp-studio',
+      title: '光模块双雄横向对比',
+      session_family: 'external_harness',
+      harness_id: 'builtin-codex',
+      harness_name: 'Codex CLI',
+      model: 'gpt-5.4',
+      mode: 'quick',
+      status: 'completed',
+      fingpt_terminal: true,
+      input_files: [],
+      artifact_files: [
+        { path: 'artifacts/compare_nav.chart.json', name: 'compare_nav.chart.json', category: 'artifacts', size_bytes: 1200 },
+        { path: 'artifacts/compare_bundle.json', name: 'compare_bundle.json', category: 'artifacts', size_bytes: 2400 },
+      ],
+      workspace_files: [
+        { path: 'artifacts/compare_nav.chart.json', name: 'compare_nav.chart.json', category: 'artifacts', size_bytes: 1200 },
+        { path: 'artifacts/compare_bundle.json', name: 'compare_bundle.json', category: 'artifacts', size_bytes: 2400 },
+      ],
+      sources: [],
+      turns: [
+        {
+          id: 't-cmp-1',
+          turn_id: 't-cmp-1',
+          round_number: 1,
+          question: '对比中际旭创和新易盛',
+          harness_id: 'builtin-codex',
+          harness_name: 'Codex CLI',
+          model: 'gpt-5.4',
+          mode: 'quick',
+          status: 'completed',
+          answer: '核心分化源于 1.6T 放量节奏与客户结构差异。',
+          sources: [],
+          compare_mode: true,
+          compare_options: { window: '6m', dimensions: ['performance', 'profitability', 'risk'] },
+          compare_bundle: sampleBundle,
+        },
+      ],
+      messages: [
+        { id: 'u-cmp-1', role: 'user', text: '对比中际旭创和新易盛', turn_id: 't-cmp-1' },
+        { id: 'a-cmp-1', role: 'assistant', text: '核心分化源于 1.6T 放量节奏与客户结构差异。', turn_id: 't-cmp-1' },
+      ],
+      plan: [],
+      steps: [],
+    };
+
+    const projected = projectHarnessSession(rawSession);
+    assert.equal(projected.turns[0].turnMeta.compareMode, true);
+    assert.equal(projected.turns[0].turnMeta.compareOptions.window, '6m');
+    assert.equal(projected.turns[0].turnMeta.compareBundle.assets.length, 2);
+
+    const route = { page: 'fingpt', terminal: true, sessionId: 's-cmp-studio' };
+    const state = {
+      route,
+      detail: rawSession,
+      draft: '',
+      busy: false,
+      running: false,
+      researchMode: 'quick',
+      researchAsOf: '',
+      selectedHarnessId: 'builtin-codex',
+      selectedHarnessModel: 'gpt-5.4',
+      selectedReasoningEffort: '',
+      toolIds: [],
+      methodIds: [],
+    };
+    const catalog = {
+      harnesses: {
+        allowed: true,
+        access_allowed: true,
+        items: [
+          {
+            id: 'builtin-codex',
+            name: 'Codex CLI',
+            available: true,
+            status: 'ready',
+            model_entries: [{ id: 'gpt-5.4', label: 'GPT-5.4', enabled: true }],
+          },
+        ],
+        preference: { effective_harness_id: 'builtin-codex', effective_model: 'gpt-5.4' },
+      },
+      harnessSessions: [rawSession],
+      sessions: [],
+      tools: [],
+      capabilities: [],
+      modelProfiles: [],
+      models: [],
+      runtime: { connected: true, credential_configured: true },
+    };
+    const term = terminalModel({
+      api: {},
+      controller: { state, setDraft() {}, cancel: async () => {}, setModel() {} },
+      catalog,
+      safeLog() {},
+      answerFeedback: new Map(),
+      openReferences: () => {},
+    });
+    term.skills = async () => [];
+    term.methods = async () => [];
+    term.m2 = {
+      previewFile: async () => ({ path: '', name: '', kind: 'text', text: '' }),
+      listFiles: async () => [],
+      uploadFiles: async () => ({ uploaded: [], inputFiles: [] }),
+      toggleInputInclusion: async () => ({ item: null, inputFiles: [] }),
+      deleteInputFile: async () => ({ removed: '', inputFiles: [] }),
+      searchKnowledge: async () => [],
+      searchReports: async () => [],
+      addReference: async () => ({ item: null, inputFiles: [] }),
+      getNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      saveNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      excerptToNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      notesExportUrl: () => '',
+      listFolders: async () => [],
+      createFolder: async () => ({ item: null, items: [] }),
+      renameFolder: async () => ({ item: null, items: [] }),
+      deleteFolder: async () => ({ deleted: '', unboundSessionIds: [], items: [] }),
+      updateOrganization: async () => ({ sessionId: 's-cmp-studio', title: '', organization: { pinned: false, archived: false, folderId: null } }),
+      searchSessions: async () => ({ total: 0, items: [] }),
+      listSkills: async () => [],
+      searchMentions: async () => ({ query: '', tickers: [], sessionFiles: [], knowledge: [], reports: [] }),
+      updateContext: async () => ({}),
+    };
+
+    wb = shell.createWorkbench(env.root);
+    wb.paint({
+      className: 'app-shell',
+      rail: primaryRailModel({ route }),
+      topbar: topbarModel({ route, contextOpen: false }),
+      page: '',
+      context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+      fingpt: fingptWorkspaceModel({ route, state, detail: rawSession, catalog, terminal: term }),
+    });
+    await flush(80);
+
+    // 1. Native CompareCard renders KPI strip + interactive normalized chart by default
+    const studio = env.root.querySelector('[data-compare-studio="true"]');
+    assert.ok(studio, 'Compare Studio card must render above /compare answer');
+    assert.ok(studio.querySelector('[data-compare-kpi="300308.SZ"]'), 'KPI cell renders for 300308.SZ');
+    assert.ok(studio.querySelector('[data-compare-kpi="300502.SZ"]'), 'KPI cell renders for 300502.SZ');
+    assert.equal(studio.querySelector('[data-compare-return="300308.SZ"]')?.textContent, '+18.40%');
+    assert.ok(studio.querySelector('[data-compare-pane="chart"] [data-interactive-chart="true"]'), 'Default chart tab embeds FinGPTInteractiveChart');
+    assert.match(studio.querySelector('[data-compare-gaps="true"]')?.textContent || '', /新易盛\(300502\.SZ\) ROE 暂缺/);
+
+    // 2. Switch to Core Matrix tab -> best-in-row highlight, missing --, and 1-click Markdown copy
+    studio.querySelector('[data-compare-tab="matrix"]').click();
+    await flush(30);
+    const matrixTable = studio.querySelector('[data-compare-matrix-table="true"]');
+    assert.ok(matrixTable, 'Core Matrix table renders on tab click');
+    const retRow = matrixTable.querySelector('[data-compare-metric="period_return_pct"]');
+    assert.equal(retRow.querySelectorAll('[data-compare-best="true"]').length, 1, 'Best-in-row marks leading ticker');
+    const roeRow = matrixTable.querySelector('[data-compare-metric="roe_pct"]');
+    assert.match(roeRow.textContent || '', /44\.26%/);
+    assert.match(roeRow.textContent || '', /--/);
+
+    studio.querySelector('[data-compare-copy="true"]').click();
+    await flush(30);
+    assert.ok(
+      env.clipboardWrites.some((txt) => txt.includes('| 区间涨跌幅 | +18.40% | -5.60% |')),
+      'Copy button writes clean Markdown comparison table',
+    );
+  } finally {
+    try { wb?.dispose?.(); } catch { /* ignore */ }
+    env.restore();
+  }
+});

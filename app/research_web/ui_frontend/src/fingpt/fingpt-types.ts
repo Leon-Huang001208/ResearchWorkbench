@@ -6,6 +6,8 @@ import type {
   AiNoteItem,
   CollaborationConfig,
   CollaborationMeta,
+  CompareBundle,
+  CompareOptionsPayload,
   ConfirmedOutlineInput,
   CrossReviewMeta,
   FinGPTM2Api,
@@ -93,6 +95,8 @@ export type TurnMeta = {
   deepResearch?: boolean;
   planFirst?: boolean;
   compareMode?: boolean;
+  compareOptions?: CompareOptionsPayload;
+  compareBundle?: CompareBundle;
   confirmedOutline?: ConfirmedOutlineInput;
   status?: string;
   error?: string;
@@ -277,6 +281,7 @@ export interface TerminalModel {
       deepResearch?: boolean;
       planFirst?: boolean;
       compareMode?: boolean;
+      compareOptions?: CompareOptionsPayload;
       confirmedOutline?: ConfirmedOutlineInput;
       selectedSkills?: string[];
       pinnedSkills?: string[];

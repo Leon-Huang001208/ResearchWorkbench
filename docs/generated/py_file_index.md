@@ -11817,6 +11817,59 @@ Functions:
   - Execute the 3-stage explicit multi-harness collaboration pipeline.
 
 
+## `app/research_web/fingpt_harness/compare_prefetch.py`
+
+Module docstring:
+> Deterministic parallel DataHub prefetcher & quantitative comparator for FinGPT `/compare` Studio.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `core.observability`
+- `datahub.contract_policy`
+- `datetime`
+- `json`
+- `math`
+- `mentions`
+- `re`
+- `store`
+- `typing`
+- `uuid`
+- `workspace`
+
+Functions:
+- `normalize_compare_options`
+  - Validate and normalize user-provided `/compare` timeframe and dimension options.
+- `_infer_market_and_type`
+- `_lookup_fallback_by_symbol`
+- `resolve_compare_targets`
+  - Resolve 2–6 structured comparison targets from `@` ticker anchors and explicit prompt mentions.
+- `_safe_float`
+- `_extract_date_str`
+- `_extract_price`
+- `_normalize_symbol_key`
+- `_call_datahub`
+  - Execute one DataHub business tool with contract normalization and bounded timeout.
+- `_compute_series_analytics`
+  - Compute base=100 NAV curve, period return, annualized volatility, max drawdown, and efficiency ratio.
+- `_align_price_maps`
+  - Align multi-asset daily price series onto a common trading calendar without lookahead.
+- `_downsample_indices`
+- `_extract_cn_financials`
+  - Extract latest PIT-compliant CN financial metrics and deterministic YoY growth from financial_highlights.
+- `_extract_overseas_financials`
+  - Extract best-effort overseas financial ratios/highlights without fabricating unavailable values.
+- `_build_compare_chart_spec`
+  - Build RWB v2 multi-view InteractiveChartSpec (normalized NAV curve + return/drawdown bar view).
+- `_build_metric_rows`
+  - Build structured comparison matrix rows with best-in-row semantic direction.
+- `run_compare_prefetch`
+  - Concurrently prefetch aligned market bars, quotes, and financials for `/compare` Studio.
+- `_fmt_metric_cell`
+- `format_compare_bundle_for_prompt`
+  - Format the verified pre-fetched comparison bundle into a concise grounded prompt block.
+
+
 ## `app/research_web/fingpt_harness/cross_review.py`
 
 Module docstring:
@@ -12742,6 +12795,7 @@ Classes:
 - `RerunBranchRequest`
 - `ConfirmedOutlineChapterSpecPayload`
 - `ConfirmedOutlinePayload`
+- `CompareOptionsPayload`
 - `StartTurnRequest`
 - `SteerTurnRequest`
 - `ResumeTurnRequest`
@@ -12863,6 +12917,7 @@ Imports:
 - `__future__`
 - `asyncio`
 - `collaboration`
+- `compare_prefetch`
 - `copy`
 - `core.observability`
 - `event_bus`
@@ -12870,6 +12925,7 @@ Imports:
 - `harness_resolution`
 - `pathlib`
 - `prompt_builder`
+- `store`
 - `subagents`
 - `time`
 - `typing`

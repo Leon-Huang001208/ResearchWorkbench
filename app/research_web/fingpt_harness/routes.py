@@ -152,6 +152,15 @@ class ConfirmedOutlinePayload(BaseModel):
     )
 
 
+class CompareOptionsPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    window: Literal["3m", "6m", "1y", "3y"] | None = None
+    dimensions: list[Literal["performance", "profitability", "valuation", "risk"]] = Field(
+        default_factory=list, max_length=6
+    )
+
+
 class StartTurnRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -163,6 +172,7 @@ class StartTurnRequest(BaseModel):
     deep_research: bool | None = None
     plan_first: bool = False
     compare_mode: bool = False
+    compare_options: CompareOptionsPayload | None = None
     confirmed_outline: ConfirmedOutlinePayload | None = None
     as_of: str | date | None = None
     attachments: list[str] = Field(default_factory=list, max_length=20)
@@ -609,6 +619,11 @@ def create_router(
                 deep_research=body.deep_research,
                 plan_first=body.plan_first,
                 compare_mode=body.compare_mode,
+                compare_options=(
+                    body.compare_options.model_dump(exclude_none=True)
+                    if body.compare_options is not None
+                    else None
+                ),
                 confirmed_outline=(
                     body.confirmed_outline.model_dump() if body.confirmed_outline else None
                 ),

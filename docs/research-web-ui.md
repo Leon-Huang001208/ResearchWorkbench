@@ -62,6 +62,8 @@ FinGPT 模型菜单按设置中的服务商名称分组，勾选当前选择，�
 
 > **2026-12-29 FinGPT Wave-2（`/deep` 二级子任务树、运行中排队追问与干净 `compareMode`）**：① `/deep` 蓝图提纲卡（`FinGPTPlanOutlineCard.tsx`、`messages-timeline.css`）解析并挂载父章节下的 `1.1`/`1.2` 子任务，默认折叠为 `N 项 ⌄` 保持卡片轻盈，展开后支持逐条勾选、无框原地编辑、悬停移除与 `+ 添加子任务`，确认时透传 `chapterSpecs[].subtasks`（`/plan` 保持纯单层极简）；② 运行中新增 T3-Code 风格排队追问（`FinGPTTerminal.tsx`、`FinGPTComposer.tsx`、`composer.css`、`dark-overrides.css`），按会话隔离排队队列并在输入框上方右对齐展示虚线圆角卡与 `↑ 立即发送` / `✎` / `×` 微操作，当前轮正常完成后 FIFO 自动接续，手动停止或失败时保留队列；③ `/compare` 接入一等后端 `compare_mode` 布尔字段，与 `/plan`、`/deep` 互斥切换、切会话自动复位、支持专属输入占位提示并经 `stripLegacyCompareBoilerplate` 防御性清洗历史会话遗留模板文本。0 新增裸 `px`/色值违规，回归见 `tests/javascript/research_web_fingpt_{m3,v3_m2,v3_m4}.test.mjs`。
 
+> **2026-12-30 FinGPT `/compare` 同口径对比工作台（路线 A）**：将 `/compare` 升级为确定性多标的对比模式——① 输入框内嵌极简无框对比条（`FinGPTCompareBar.tsx`、`compare-card.css`），展示 `标的 A vs 标的 B`（悬停显隐 `×` 移除、`+ 添加标的` 复用 `@` 标的检索）、底线时间窗口切换（`近3月 | 近6月 | 近1年 | 近3年`）与分析维度轻开关（`走势 · 盈利 · 估值 · 风险`），提交时透传 `compare_options`；② 回答顶部原生渲染瑞士极简风格对比看板（`FinGPTCompareCard.tsx`），无灰雾无胶囊，呈现等宽竖线 KPI 顶栏（最新价、区间涨跌幅遵循 `--color-up`/`--color-down`、市值与最大回撤）、底线双视图切换（`走势对比` 直接内嵌 `<FinGPTInteractiveChart>` 归一化基期=100 活图 + 收益/回撤柱图；`核心矩阵` 分组展示同口径指标、同行最优加粗下划线、`--` 缺口标注与一键复制 Markdown 表）及静默来源/缺口底注；0 新增裸 `px`/色值违规，回归见 `tests/javascript/research_web_fingpt_v3_m4.test.mjs`。
+
 ## FinGPT 问答与研究工作台
 
 FinGPT 快速问答汇总成功、失败和未确认的调用次数。展开检索记录可查看每次耗时和失败原因，包括数据源繁忙、超时、调用达到上限和请求被拒。旧会话保留当时记录的错误码。本地检索的日线默认截止到上海时区前一日，盘中价格另查报价。

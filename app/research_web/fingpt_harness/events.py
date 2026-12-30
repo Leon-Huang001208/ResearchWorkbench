@@ -1345,6 +1345,8 @@ def build_turn_meta(
     deep_research: bool | None = None,
     plan_first: bool = False,
     compare_mode: bool = False,
+    compare_options: dict[str, Any] | None = None,
+    compare_bundle: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     clean_transport = str(transport_used or "").strip().lower()
     if clean_transport not in {"acp", "cli", "http"}:
@@ -1374,6 +1376,10 @@ def build_turn_meta(
     }
     if compare_mode:
         meta["compare_mode"] = True
+    if isinstance(compare_options, dict) and compare_options:
+        meta["compare_options"] = copy.deepcopy(compare_options)
+    if isinstance(compare_bundle, dict) and compare_bundle:
+        meta["compare_bundle"] = copy.deepcopy(compare_bundle)
     if isinstance(cross_review_meta, dict):
         meta["cross_review_meta"] = copy.deepcopy(cross_review_meta)
     if isinstance(collaboration_meta, dict):

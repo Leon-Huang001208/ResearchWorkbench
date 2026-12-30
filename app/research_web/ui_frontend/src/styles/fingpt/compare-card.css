@@ -1,0 +1,525 @@
+/* FinGPT `/compare` Studio — Swiss Editorial Minimalist Bar & Quantitative Comparison Card
+ * Strictly zero boxes, zero gray hover fog, zero capsule pills, semantic tokens only.
+ */
+
+/* ---------------------------------------------------------------------------
+ * Composer Inline Compare Bar (`FinGPTCompareBar`)
+ * ------------------------------------------------------------------------- */
+.fg-compare-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  padding: 0 0 var(--space-2-5);
+  margin-bottom: var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.fg-compare-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.fg-compare-targets {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.fg-compare-vs {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  font-style: italic;
+  user-select: none;
+  padding-inline: var(--space-0-5);
+}
+
+.fg-compare-target {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  color: var(--text);
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+}
+
+.fg-compare-target-name {
+  font-weight: 550;
+  color: var(--text);
+}
+
+.fg-compare-target-code {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.fg-compare-target-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  margin-inline-start: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-target:hover .fg-compare-target-remove,
+.fg-compare-target:focus-within .fg-compare-target-remove,
+.fg-compare-target-remove:focus-visible {
+  opacity: 1;
+}
+
+.fg-compare-target-remove:hover {
+  color: var(--text);
+}
+
+.fg-compare-target-remove .ui-icon {
+  width: 0.72rem;
+  height: 0.72rem;
+}
+
+.fg-compare-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-add-btn:hover,
+.fg-compare-add-btn:focus-visible {
+  color: var(--text);
+  outline: none;
+}
+
+.fg-compare-add-btn .ui-icon {
+  width: 0.78rem;
+  height: 0.78rem;
+}
+
+.fg-compare-hint {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.fg-compare-windows {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-shrink: 0;
+}
+
+.fg-compare-win-tab {
+  position: relative;
+  padding: 0 0 3px;
+  border: 0;
+  border-bottom: 1.5px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 450;
+  cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-win-tab:hover {
+  color: var(--text);
+}
+
+.fg-compare-win-tab.is-active {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--text);
+}
+
+.fg-compare-bar-dims {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--text-xs);
+}
+
+.fg-compare-dims-label {
+  color: var(--muted);
+  margin-inline-end: var(--space-1);
+  user-select: none;
+}
+
+.fg-compare-dim-sep {
+  color: color-mix(in srgb, var(--muted) 45%, transparent);
+  user-select: none;
+}
+
+.fg-compare-dim-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--muted) 58%, transparent);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-dim-btn:hover {
+  color: var(--text);
+}
+
+.fg-compare-dim-btn.is-active {
+  color: var(--text);
+  font-weight: 550;
+}
+
+/* ---------------------------------------------------------------------------
+ * Assistant Turn Deterministic Studio Card (`FinGPTCompareCard`)
+ * ------------------------------------------------------------------------- */
+.fg-compare-studio {
+  margin: 0 0 var(--space-5);
+  padding: var(--space-3) 0 var(--space-3);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+}
+
+.fg-compare-studio-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding-bottom: var(--space-2-5);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+
+.fg-compare-studio-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.fg-compare-studio-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: 0.01em;
+}
+
+.fg-compare-studio-sep {
+  color: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+
+.fg-compare-studio-window,
+.fg-compare-studio-range {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.fg-compare-studio-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex-shrink: 0;
+}
+
+.fg-compare-studio-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.fg-compare-studio-tab {
+  padding: 0 0 3px;
+  border: 0;
+  border-bottom: 1.5px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 450;
+  cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-studio-tab:hover {
+  color: var(--text);
+}
+
+.fg-compare-studio-tab.is-active {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--text);
+}
+
+.fg-compare-studio-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2-5);
+}
+
+.fg-compare-studio-action {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-studio-action:hover {
+  color: var(--text);
+}
+
+.fg-compare-studio-action .ui-icon {
+  width: 0.82rem;
+  height: 0.82rem;
+}
+
+/* KPI Strip — Equal Borderless Columns with Vertical Hairline Separators */
+.fg-compare-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(var(--fg-cmp-cols, 2), minmax(0, 1fr));
+  gap: var(--space-3) 0;
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+
+.fg-compare-kpi-cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding-inline: var(--space-3);
+  border-left: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+
+.fg-compare-kpi-cell:first-child {
+  padding-inline-start: 0;
+  border-left: 0;
+}
+
+.fg-compare-kpi-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.fg-compare-kpi-name {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fg-compare-kpi-code {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.fg-compare-kpi-values {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.fg-compare-kpi-price {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+
+.fg-compare-kpi-ret {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.fg-compare-kpi-ret.is-up,
+.fg-compare-val-cell.is-up {
+  color: var(--color-up);
+}
+
+.fg-compare-kpi-ret.is-down,
+.fg-compare-val-cell.is-down {
+  color: var(--color-down);
+}
+
+.fg-compare-kpi-sub {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Chart Pane — Seamless Borderless Embed of FinGPTInteractiveChart */
+.fg-compare-chart-pane {
+  padding-top: var(--space-1);
+}
+
+.fg-compare-chart-pane .fg-ichart,
+.fg-compare-chart-pane .fg-ichart-figure {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  padding: var(--space-2) 0 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* Institutional Matrix Table */
+.fg-compare-matrix-pane {
+  padding-top: var(--space-2);
+}
+
+.fg-compare-matrix-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.fg-compare-matrix-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.fg-compare-matrix-table thead th {
+  padding: var(--space-2) var(--space-2-5);
+  border-bottom: 1px solid var(--line);
+  font-weight: 550;
+  color: var(--muted);
+  vertical-align: bottom;
+}
+
+.fg-compare-matrix-table thead th.fg-compare-col-dim {
+  text-align: left;
+  min-width: 7rem;
+  padding-inline-start: 0;
+  white-space: nowrap;
+}
+
+.fg-compare-matrix-table thead th.fg-compare-col-asset {
+  text-align: right;
+  min-width: 7.5rem;
+}
+
+.fg-compare-matrix-table thead th:last-child,
+.fg-compare-matrix-table tbody td:last-child {
+  padding-inline-end: 0;
+}
+
+.fg-compare-th-name {
+  display: block;
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.fg-compare-th-code {
+  display: block;
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.fg-compare-group-row th {
+  padding: var(--space-3) 0 var(--space-1);
+  text-align: left;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.03em;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+
+.fg-compare-matrix-table tbody tr:not(.fg-compare-group-row) {
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
+}
+
+.fg-compare-row-label {
+  padding: var(--space-2) var(--space-2-5) var(--space-2) 0;
+  text-align: left;
+  font-weight: 450;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.fg-compare-val-cell {
+  padding: var(--space-2) var(--space-2-5);
+  text-align: right;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.fg-compare-val-cell.is-best {
+  font-weight: 650;
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 0.25rem;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+}
+
+.fg-compare-val-cell.is-missing {
+  color: color-mix(in srgb, var(--muted) 65%, transparent);
+}
+
+.fg-compare-studio-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding-top: var(--space-2-5);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.fg-compare-studio-gaps {
+  color: var(--muted);
+}
+
+@container fg-main (width < 36rem) {
+  .fg-compare-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fg-compare-kpi-cell:nth-child(odd) {
+    padding-inline-start: 0;
+    border-left: 0;
+  }
+}

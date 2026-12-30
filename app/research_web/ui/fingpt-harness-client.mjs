@@ -1856,6 +1856,16 @@ function projectTurnMeta(raw, fallbackDetail) {
     ...(raw.compare_mode !== undefined || raw.compareMode !== undefined
       ? { compareMode: Boolean(raw.compare_mode ?? raw.compareMode) }
       : {}),
+    ...(raw.compare_options && typeof raw.compare_options === 'object'
+      ? { compareOptions: raw.compare_options }
+      : raw.compareOptions && typeof raw.compareOptions === 'object'
+        ? { compareOptions: raw.compareOptions }
+        : {}),
+    ...(raw.compare_bundle && typeof raw.compare_bundle === 'object'
+      ? { compareBundle: raw.compare_bundle }
+      : raw.compareBundle && typeof raw.compareBundle === 'object'
+        ? { compareBundle: raw.compareBundle }
+        : {}),
     ...(() => {
       const rawOutline =
         raw.confirmed_outline && typeof raw.confirmed_outline === 'object'
@@ -4138,6 +4148,7 @@ export async function startTurnStream(
     deepResearch,
     planFirst = false,
     compareMode = false,
+    compareOptions,
     confirmedOutline,
     asOf,
     selectedSkills,
@@ -4185,6 +4196,9 @@ export async function startTurnStream(
     ...(typeof deepResearch === 'boolean' ? { deep_research: deepResearch } : {}),
     ...(planFirst ? { plan_first: true } : {}),
     ...(compareMode ? { compare_mode: true } : {}),
+    ...(compareMode && compareOptions && typeof compareOptions === 'object'
+      ? { compare_options: compareOptions }
+      : {}),
     ...(confirmedOutlinePayload ? { confirmed_outline: confirmedOutlinePayload } : {}),
     ...(asOf ? { as_of: safeText(asOf).trim() } : {}),
     ...(Array.isArray(selectedSkills) && selectedSkills.length ? { selected_skills: selectedSkills } : {}),

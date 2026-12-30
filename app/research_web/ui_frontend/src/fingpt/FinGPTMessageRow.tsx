@@ -18,6 +18,7 @@ import {
   stripLegacyCompareBoilerplate,
 } from './fingpt-helpers';
 import { FinGPTMarkdown } from './FinGPTMarkdown';
+import { FinGPTCompareCard } from './FinGPTCompareCard';
 import { Activity, ResearchTrail } from './FinGPTResearchTrail';
 import type {
   Answer,
@@ -997,6 +998,7 @@ export function FinGPTMessageFeed({
             (m === lastAssistantMsg ? t.runError : '') ||
             ''
           : '';
+        const compareBundle = turnMeta?.compareBundle || m.turn?.turnMeta?.compareBundle;
         const showStandaloneTrail = Boolean(
           !pairedWithPrevUser &&
             (m.streaming ||
@@ -1026,7 +1028,7 @@ export function FinGPTMessageFeed({
                 onOpenActivity={m2Enabled ? onOpenActivity : undefined}
               />
             )}
-            {(Boolean(m.text) || m.streaming || showActions || showPlanBlueprint) && (
+            {(Boolean(m.text) || m.streaming || showActions || showPlanBlueprint || Boolean(compareBundle)) && (
               <article
                 className="fg-msg fg-assistant"
                 data-turn-kind={turnMeta?.turnKind || 'standard'}
@@ -1034,6 +1036,24 @@ export function FinGPTMessageFeed({
                 onMouseUp={(e) => onCaptureReportSelection(e.target as HTMLElement | null, myTurnId || m.id)}
                 onKeyUp={(e) => onCaptureReportSelection(e.target as HTMLElement | null, myTurnId || m.id)}
               >
+                {compareBundle && (
+                  <FinGPTCompareCard
+                    bundle={compareBundle}
+                    onOpenAuditFile={
+                      m2Enabled
+                        ? (relPath: string) => {
+                            const clean = relPath.replace(/^\.\//, '');
+                            const matched = allAuditFiles.find((f) => f.path === clean) || {
+                              path: clean,
+                              name: clean.split('/').pop() || clean,
+                              category: 'artifacts' as const,
+                            };
+                            onOpenAuditFile(matched);
+                          }
+                        : undefined
+                    }
+                  />
+                )}
                 {collapsedPlanView?.hasCollapsedBody ? (
                   <div className="fg-plan-lead-wrap">
                     {collapsedPlanView.lead && answerBody(collapsedPlanView.lead, question, m.turn, false)}

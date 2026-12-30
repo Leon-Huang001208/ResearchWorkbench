@@ -29,6 +29,8 @@ import type { FinGPTWorkspaceProps } from './workspace-types';
 import type {
   CollaborationConfig,
   CollaborationWorkerSelection,
+  CompareDimensionId,
+  CompareWindowId,
   FinGPTSkillItem,
   FocusSelection,
   InlineTokenPayload,
@@ -81,6 +83,7 @@ import {
   synthesizePromptFromQuotes,
   timeOf,
 } from './fingpt/fingpt-helpers';
+import { DEFAULT_COMPARE_DIMENSIONS, DEFAULT_COMPARE_WINDOW } from './fingpt/FinGPTCompareBar';
 import { FinGPTComposer, type QueuedFollowUp } from './fingpt/FinGPTComposer';
 import { FinGPTFullscreenReader, FinGPTImageLightbox } from './fingpt/FinGPTFullscreenReader';
 import { FinGPTLegacyDesk, FinGPTLegacyHistory } from './fingpt/FinGPTLegacyDesk';
@@ -169,6 +172,8 @@ export function FinGPTTerminal(p:FormProps) {
   const [deepResearchOverride,setDeepResearchOverride]=useState<boolean | null>(null);
   const [planMode,setPlanMode]=useState(false);
   const [compareMode,setCompareMode]=useState(false);
+  const [compareWindow,setCompareWindow]=useState<CompareWindowId>(DEFAULT_COMPARE_WINDOW);
+  const [compareDimensions,setCompareDimensions]=useState<CompareDimensionId[]>(DEFAULT_COMPARE_DIMENSIONS);
   const [memoryRecall,setMemoryRecall]=useState<MemoryRecallState | null>(null);
   const [memoryRecallExpanded,setMemoryRecallExpanded]=useState(false);
   const [dismissedRecallSymbols,setDismissedRecallSymbols]=useState<Record<string,boolean>>({});
@@ -209,6 +214,35 @@ export function FinGPTTerminal(p:FormProps) {
       if(deepResearch)toggleDeepResearch(false);
     }
     setCompareMode(next);
+  };
+  const toggleCompareDimension=(dim:CompareDimensionId)=>{
+    setCompareDimensions((prev)=>{
+      if(prev.includes(dim)){
+        return prev.length <= 1 ? prev : prev.filter((d)=>d!==dim);
+      }
+      return [...prev, dim];
+    });
+  };
+  const handleAddCompareTicker=()=>{
+    setAsOfPickerOpen(false);
+    setCollabPickerOpen(false);
+    setActiveTrigger(null);
+    setAcMode('mention');
+    setAcQuery('');
+    setMentionCategory('标的');
+    setAcIndex(0);
+    fetchMentionsDebounced('');
+    composerRef.current?.focus();
+  };
+  const handleRemoveCompareTicker=(symbol:string)=>{
+    const target=symbol.trim().toUpperCase();
+    setComposerSegments((prev)=>{
+      const next=normalizeSegments(
+        prev.filter((seg)=>!(seg.kind==='ticker' && String(seg.symbol || '').trim().toUpperCase()===target)),
+      );
+      syncDraftToHost(serializeComposerSegments(next).plainText);
+      return next;
+    });
   };
   const mountedPinnedKey=(t.mountedCapabilities?.pinnedSkills || []).map(s=>s.id).join(',');
   useEffect(()=>{
@@ -2000,7 +2034,7 @@ export function FinGPTTerminal(p:FormProps) {
           await t.send(question,{
             deepResearch,
             ...(effectivePlanFirst?{planFirst:true}:{}),
-            ...(useCompareWorkflow?{compareMode:true}:{}),
+            ...(useCompareWorkflow?{compareMode:true,compareOptions:{window:compareWindow,dimensions:compareDimensions}}:{}),
             ...(sendSkillIds.length?{selectedSkills:sendSkillIds}:{}),
             ...(pinnedSkillIds.length?{pinnedSkills:pinnedSkillIds}:{}),
             ...(serialized.referencedTickers.length?{referencedTickers:serialized.referencedTickers}:{}),
@@ -2708,7 +2742,13 @@ export function FinGPTTerminal(p:FormProps) {
       deepResearch={deepResearch}
       planMode={planMode}
       compareMode={compareMode}
+      compareWindow={compareWindow}
+      compareDimensions={compareDimensions}
       referencedTickers={serializedComposer.referencedTickers}
+      onSelectCompareWindow={setCompareWindow}
+      onToggleCompareDimension={toggleCompareDimension}
+      onAddCompareTicker={handleAddCompareTicker}
+      onRemoveCompareTicker={handleRemoveCompareTicker}
       modelValue={modelValue}
       modelGroups={modelGroups}
       canSteer={canSteer}

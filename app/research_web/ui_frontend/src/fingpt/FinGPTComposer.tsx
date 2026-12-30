@@ -16,6 +16,8 @@ import { resolveFinGPTWorkspaceHref } from '../fingpt-ticker-links';
 import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from '../icons';
 import type {
   CollaborationWorkerSelection,
+  CompareDimensionId,
+  CompareWindowId,
   FinGPTSkillItem,
   InlineTokenPayload,
   ReferencedTickerPayload,
@@ -23,6 +25,7 @@ import type {
 import type { FinGPTWorkspaceProps } from '../workspace-types';
 import { FinGPTAutocompleteList } from './FinGPTAutocompleteList';
 import { FinGPTAsOfPopover, FinGPTCollabPopover } from './FinGPTCollabPopover';
+import { FinGPTCompareBar } from './FinGPTCompareBar';
 import { safeImagePreviewSrc } from './fingpt-helpers';
 import { FinGPTMemoryRecallBar } from './FinGPTMemoryRecallBar';
 import { FinGPTQuotePopover } from './FinGPTQuotePopover';
@@ -98,7 +101,13 @@ export function FinGPTComposer({
   deepResearch,
   planMode,
   compareMode,
+  compareWindow,
+  compareDimensions,
   referencedTickers,
+  onSelectCompareWindow,
+  onToggleCompareDimension,
+  onAddCompareTicker,
+  onRemoveCompareTicker,
   modelValue,
   modelGroups,
   canSteer,
@@ -208,7 +217,13 @@ export function FinGPTComposer({
   deepResearch: boolean;
   planMode: boolean;
   compareMode: boolean;
+  compareWindow: CompareWindowId;
+  compareDimensions: CompareDimensionId[];
   referencedTickers: ReferencedTickerPayload[];
+  onSelectCompareWindow: (next: CompareWindowId) => void;
+  onToggleCompareDimension: (dim: CompareDimensionId) => void;
+  onAddCompareTicker: () => void;
+  onRemoveCompareTicker: (symbol: string) => void;
   modelValue: string;
   modelGroups: Map<string, FinGPTWorkspaceProps['modelOptions']>;
   canSteer: boolean;
@@ -649,6 +664,17 @@ export function FinGPTComposer({
             )}
           </div>
         ) : null}
+        {compareMode && m2Enabled && !local && (
+          <FinGPTCompareBar
+            tickers={referencedTickers}
+            windowId={compareWindow}
+            dimensions={compareDimensions}
+            onSelectWindow={onSelectCompareWindow}
+            onToggleDimension={onToggleCompareDimension}
+            onAddTicker={onAddCompareTicker}
+            onRemoveTicker={onRemoveCompareTicker}
+          />
+        )}
         <FinGPTRichComposer
           ref={composerRef}
           segments={composerSegments}
