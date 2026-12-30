@@ -69,9 +69,80 @@ export type CoveragePointInfo = {
   acknowledgement_reason?: string;
   version?: string;
 };
+export type StrategyTemplateId =
+  | 'pb_lf_60_inclusive_full'
+  | 'composite_score_timing'
+  | 'sector_rotation_top_k';
+
+export type StrategyParams = {
+  market?: string;
+  threshold?: number;
+  window?: number;
+  reduction?: number;
+  bullish_threshold?: number;
+  bearish_threshold?: number;
+  bullish_weight?: number;
+  neutral_weight?: number;
+  bearish_weight?: number;
+  score_field?: string;
+  factor_weights?: Record<string, number>;
+  top_k?: number;
+  min_score?: number;
+  universe_fields?: string[];
+  [key: string]: unknown;
+};
+
+export type StrategyTemplateMeta = {
+  id: StrategyTemplateId;
+  label: string;
+  description: string;
+  defaultParams: Record<string, number | string>;
+  requiredFieldsHint: string;
+};
+
+export const RSI_STRATEGY_TEMPLATES: Record<StrategyTemplateId, StrategyTemplateMeta> = {
+  pb_lf_60_inclusive_full: {
+    id: 'pb_lf_60_inclusive_full',
+    label: 'PB 分位择时',
+    description: 'PB LF 含当期 60 月按 ≤ 计数，分位 ≥ 80% 下期减仓 20 个百分点，其余满仓',
+    defaultParams: { window: 60, threshold: 0.8, reduction: 0.2 },
+    requiredFieldsHint: 'pb（可选 volatility）',
+  },
+  composite_score_timing: {
+    id: 'composite_score_timing',
+    label: '多因子综合择时',
+    description: '基于综合得分或因子加权得分，按看多/看空阈值映射目标仓位',
+    defaultParams: {
+      bullish_threshold: 0.5,
+      bearish_threshold: -0.5,
+      bullish_weight: 1.0,
+      neutral_weight: 0.5,
+      bearish_weight: 0.0,
+      score_field: 'composite_score',
+    },
+    requiredFieldsHint: 'composite_score 或多个已核验因子字段',
+  },
+  sector_rotation_top_k: {
+    id: 'sector_rotation_top_k',
+    label: '行业轮动 Top-K',
+    description: '按月度行业得分排序等权配置前 K 个行业，低于下限则保留现金',
+    defaultParams: { top_k: 5 },
+    requiredFieldsHint: '至少 K 个行业得分字段（如 sector_bank, sector_energy）',
+  },
+};
+
+export function isStrategyTemplateId(value: string | null | undefined): value is StrategyTemplateId {
+  return Boolean(value && Object.prototype.hasOwnProperty.call(RSI_STRATEGY_TEMPLATES, value));
+}
+
+export function getStrategyTemplateMeta(strategy: string | null | undefined): StrategyTemplateMeta | null {
+  return isStrategyTemplateId(strategy) ? RSI_STRATEGY_TEMPLATES[strategy] : null;
+}
+
 export type DataRule = {
   market?: string;
-  strategy?: string;
+  strategy?: StrategyTemplateId | string;
+  strategy_params?: StrategyParams;
   fields: string[];
   months: number;
   end_month: string;
@@ -88,20 +159,25 @@ export type Entry = {
   id: string; action: Action; current?: boolean; mode: string; created_at: string; actor: string; inputs: string[];
   result: {
     status: string; gaps: Gap[]; items?: Evidence[]; coverage?: Ratio; key_verification?: Ratio;
-    data_rule?: { fields: string[]; months: number; end_month: string };
+    data_rule?: DataRule;
+    rule?: string;
+    strategy_template?: StrategyTemplateId | string;
+    strategy_label?: string;
+    template_params?: StrategyParams;
     fields?: {
       field: string; expected: number; available: number; missing: number;
       available_frequencies?: string[]; missing_reasons?: Record<string, number>; points?: CoveragePointInfo[];
     }[];
     start_month?: string; end_month?: string; as_of?: string;
     source_market?: string; target_market?: string | null; input_market?: string; sample_market_proxy?: boolean;
-    parameters?: Record<string, unknown>; tolerance?: { absolute?: number; relative?: number };
+    parameters?: StrategyParams; tolerance?: { absolute?: number; relative?: number };
     run_ids?: string[]; first_difference?: string | Record<string, unknown> | null; reason?: string;
     parameter_differences?: { run_id: string; changes: Record<string, [unknown, unknown]> }[];
     impact?: { period: string; run_id: string; fields: string[]; values: Record<string, [unknown, unknown]>; action_changed?: boolean }[];
     versions?: {
-      variant: string; input_market?: string; sample_market_proxy?: boolean; sample_use?: string;
-      parameters?: Record<string, unknown>; tolerance?: { absolute?: number; relative?: number }; coverage_id?: string;
+      variant: string; strategy_template?: StrategyTemplateId | string; strategy_label?: string; template_params?: StrategyParams;
+      input_market?: string; sample_market_proxy?: boolean; sample_use?: string;
+      parameters?: StrategyParams; tolerance?: { absolute?: number; relative?: number }; coverage_id?: string;
     }[];
     effectiveness?: string; decision?: string; activated?: boolean; requires_revalidation?: boolean;
     start_id?: string; pending?: string[]; reconciled?: boolean; expires_at?: string; invalidated?: boolean;
@@ -110,7 +186,14 @@ export type Entry = {
     variant?: string; sample_use?: string;
     periods?: {
       period: string; window_start?: string; cutoff?: string; version?: string;
-      pb?: number | null; rank?: number | null; percentile?: number | null; triggered?: boolean; target?: number | null; effective?: string;
+      pb?: number | null; rank?: number | null; percentile?: number | null; triggered?: boolean;
+      target?: number | null; target_weight?: number | null;
+      composite_score?: number | null; regime?: string;
+      factor_breakdown?: Record<string, number | null>;
+      sector_weights?: Record<string, number>;
+      selected_sectors?: string[];
+      sector_scores?: Record<string, number | null>;
+      effective?: string;
     }[];
     account?: { id: string; cash?: number | null; nav?: number | null } | string | null;
     version?: string; run_id?: string;
@@ -184,6 +267,13 @@ function serializeEvidenceItem(item: Evidence): Record<string, unknown> {
     };
     if (item.data_rule.market) rule.market = item.data_rule.market;
     if (item.data_rule.strategy) rule.strategy = item.data_rule.strategy;
+    if (
+      item.data_rule.strategy_params &&
+      typeof item.data_rule.strategy_params === 'object' &&
+      Object.keys(item.data_rule.strategy_params).length > 0
+    ) {
+      rule.strategy_params = item.data_rule.strategy_params;
+    }
     out.data_rule = rule;
   }
   return out;
@@ -193,6 +283,27 @@ export function payloadFor(action: Action, data: FormData, items: Evidence[]): o
   const value = (key: string) => String(data.get(key) ?? '').trim();
   const list = (key: string) => value(key).split(/[,，\n]/).map(s => s.trim()).filter(Boolean);
   const numeric = (key: string) => Number(value(key));
+  const optionalNumeric = (key: string): number | undefined => {
+    const raw = value(key);
+    if (!raw) return undefined;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  };
+  const collectTemplateParams = (strategy: string): Record<string, number> => {
+    const params: Record<string, number> = {};
+    if (strategy === 'composite_score_timing') {
+      for (const key of ['bullish_threshold', 'bearish_threshold', 'neutral_weight'] as const) {
+        const parsed = optionalNumeric(key);
+        if (parsed !== undefined) params[key] = parsed;
+      }
+    } else if (strategy === 'sector_rotation_top_k') {
+      for (const key of ['top_k', 'min_score'] as const) {
+        const parsed = optionalNumeric(key);
+        if (parsed !== undefined) params[key] = parsed;
+      }
+    }
+    return params;
+  };
   const date = () => new Date(value('expires_at')).toISOString();
   const decision = value('decision'), reason = value('reason'), start_id = value('start_id');
   const sample_use = value('sample_use'), extract_id = value('extract_id');
@@ -236,7 +347,14 @@ export function payloadFor(action: Action, data: FormData, items: Evidence[]): o
           decision: 'month_end_utc',
         };
         if (value('market')) rule.market = value('market');
-        if (value('strategy')) rule.strategy = value('strategy');
+        const strategy = value('strategy');
+        if (strategy) {
+          rule.strategy = strategy;
+          const strategyParams = collectTemplateParams(strategy);
+          if (Object.keys(strategyParams).length > 0) {
+            rule.strategy_params = strategyParams;
+          }
+        }
         draftItem.data_rule = rule;
       }
       if (op === 'edit' && targetId) {
@@ -261,7 +379,17 @@ export function payloadFor(action: Action, data: FormData, items: Evidence[]): o
     case 'assign_review': return { reviewer_id: value('reviewer_id'), expires_at: date() };
     case 'reproduce': {
       const variant = value('variant');
-      const parameters = variant === 'original' ? {} : variant === 'migration' ? { market: value('market') } : { threshold: numeric('threshold') };
+      const template = value('strategy_template') || 'pb_lf_60_inclusive_full';
+      let parameters: Record<string, unknown>;
+      if (variant === 'original') {
+        parameters = {};
+      } else if (variant === 'migration') {
+        parameters = { market: value('market') };
+      } else if (template === 'composite_score_timing' || template === 'sector_rotation_top_k') {
+        parameters = collectTemplateParams(template);
+      } else {
+        parameters = { threshold: numeric('threshold') };
+      }
       return {
         coverage_id: value('coverage_id'), assignment_id: value('assignment_id'), variant, parameters, sample_use,
         tolerance: { absolute: numeric('absolute'), relative: numeric('relative') }

@@ -1,11 +1,23 @@
 import { useState } from 'react';
 import { Button, Field } from './components';
-import { actions, statusName, type simulationRuns, type Action, type Entry, type Evidence } from './rsi-model';
+import {
+  RSI_STRATEGY_TEMPLATES,
+  actions,
+  isStrategyTemplateId,
+  statusName,
+  type Action,
+  type Entry,
+  type Evidence,
+  type StrategyParams,
+  type StrategyTemplateId,
+  type simulationRuns,
+} from './rsi-model';
 
 function input(name: string, label: string, type = 'text', initial?: string | number, optional = false) {
+  const inputClass = type === 'number' ? 'rwb-input rsi-m2-num' : 'rwb-input';
   return <Field required={!optional} label={label}>{attrs => type === 'textarea'
     ? <textarea {...attrs} className="rwb-input" name={name} rows={3} required={!optional} defaultValue={initial} />
-    : <input {...attrs} className="rwb-input" name={name} required={!optional} type={type} step={type === 'number' ? 'any' : undefined} defaultValue={initial} />}</Field>;
+    : <input {...attrs} className={inputClass} name={name} required={!optional} type={type} step={type === 'number' ? 'any' : undefined} defaultValue={initial} />}</Field>;
 }
 function select(name: string, label: string, options: Record<string, string>, initial = '', change?: (v: string) => void) {
   return <Field label={label} required>{attrs => <select {...attrs} className="rwb-input" required name={name}
@@ -23,6 +35,53 @@ const uses = { holdout: '独立保留', development: '开发验证', tuning: '�
 const outcomes = { defer: '暂缓', reject: '拒绝', supplement: '补证' };
 const variants = { original: '原版', migration: '迁移', innovation: '创新' };
 const evidenceKinds = { formula: '公式', table: '表格', footnote: '脚注', reference: '引用', rule: '规则', chart: '图表', text: '正文' };
+const templateList = Object.values(RSI_STRATEGY_TEMPLATES);
+
+function optionalParamNumber(params: StrategyParams | undefined, key: keyof StrategyParams): number | undefined {
+  const raw = params?.[key];
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined;
+}
+
+function StrategyTemplateParamsFields({
+  template,
+  defaults,
+  mode,
+}: {
+  template: string;
+  defaults?: StrategyParams;
+  mode: 'data_rule' | 'innovation';
+}) {
+  if (template === 'composite_score_timing') {
+    const suffix = mode === 'innovation' ? '（创新覆盖，可选）' : '（可选）';
+    return <div className="rsi-template-params" data-rsi-template-params="composite_score_timing">
+      <span className="rsi-template-params-head">多因子综合择时参数 · 留空使用模板默认（看多 0.5 / 看空 -0.5 / 中性仓位 0.5）</span>
+      <div className="rsi-grid">
+        {input('bullish_threshold', `看多阈值${suffix}`, 'number', mode === 'data_rule' ? optionalParamNumber(defaults, 'bullish_threshold') : undefined, true)}
+        {input('bearish_threshold', `看空阈值${suffix}`, 'number', mode === 'data_rule' ? optionalParamNumber(defaults, 'bearish_threshold') : undefined, true)}
+        {input('neutral_weight', `中性仓位${suffix}`, 'number', mode === 'data_rule' ? optionalParamNumber(defaults, 'neutral_weight') : undefined, true)}
+      </div>
+    </div>;
+  }
+  if (template === 'sector_rotation_top_k') {
+    const suffix = mode === 'innovation' ? '（创新覆盖，可选）' : '（可选）';
+    return <div className="rsi-template-params" data-rsi-template-params="sector_rotation_top_k">
+      <span className="rsi-template-params-head">行业轮动 Top-K 参数 · 留空使用模板默认（Top-5，不设得分下限）</span>
+      <div className="rsi-grid">
+        <Field label={`持仓行业数 Top-K${suffix}`}>{attrs => <input
+          {...attrs}
+          className="rwb-input rsi-m2-num"
+          name="top_k"
+          type="number"
+          min={1}
+          step={1}
+          defaultValue={mode === 'data_rule' ? optionalParamNumber(defaults, 'top_k') : undefined}
+        />}</Field>
+        {input('min_score', `最低入选得分${suffix}`, 'number', mode === 'data_rule' ? optionalParamNumber(defaults, 'min_score') : undefined, true)}
+      </div>
+    </div>;
+  }
+  return null;
+}
 
 function TradeFields({ row, sample = false, date, run }: { row?: number; sample?: boolean; date?: string; run?: ReturnType<typeof simulationRuns>[number] }) {
   const historical = row !== undefined;
@@ -85,6 +144,8 @@ export function RsiFields({ action, records, sample, draft, items, runIds, runs 
   const [manual, setManual] = useState(false);
   const [manualOp, setManualOp] = useState<'add' | 'edit' | 'delete'>('add');
   const [targetId, setTargetId] = useState('');
+  const [manualStrategy, setManualStrategy] = useState<string>('');
+  const [reproTemplate, setReproTemplate] = useState<StrategyTemplateId | ''>('');
   const rows = (type: Action) => records.filter(r => r.action === type && r.result.status !== 'blocked' &&
     (type !== 'reproduce' || !runIds || runIds.includes(r.id)));
   const ref = (type: Action, name: string, label: string, onChange?: (value: string) => void, index = 0) => {
@@ -106,11 +167,14 @@ export function RsiFields({ action, records, sample, draft, items, runIds, runs 
       const targetItem = targetIndex >= 0 ? items[targetIndex] : undefined;
       const effectiveOp = targetItem ? manualOp : 'add';
       const activeRule = effectiveOp === 'edit' ? targetItem?.data_rule : undefined;
+      const activeStrategy = manualStrategy;
+      const activeStrategyMeta = isStrategyTemplateId(activeStrategy) ? RSI_STRATEGY_TEMPLATES[activeStrategy] : null;
+      const resetManualAdd = () => { setManualOp('add'); setTargetId(''); setManualStrategy(''); };
       return <>
         <span>AI 候选需逐条核验。付费调用需先确认上界、额度、预留与失败结算方式。</span>
         {!sample && <>{select('method', '登记方式', { ai: 'AI 提取', manual: '人工登记' }, manual ? 'manual' : 'ai', m => {
           setManual(m === 'manual');
-          if (m !== 'manual') { setManualOp('add'); setTargetId(''); }
+          if (m !== 'manual') resetManualAdd();
         })}
           {!manual && <div className="rsi-grid">
             {input('start_page', '起始页码（超大 PDF 分段可选）', 'number', '', true)}
@@ -122,7 +186,7 @@ export function RsiFields({ action, records, sample, draft, items, runIds, runs 
             {items.length > 0 && <div className="rsi-manual-list" data-rsi-manual-list="">
               <div className="rwb-draft-row">
                 <strong>已登记引文 · {items.length} 条</strong>
-                {effectiveOp !== 'add' && <Button size="sm" variant="ghost" data-rsi-manual-add="" onClick={() => { setManualOp('add'); setTargetId(''); }}>新增条目</Button>}
+                {effectiveOp !== 'add' && <Button size="sm" variant="ghost" data-rsi-manual-add="" onClick={resetManualAdd}>新增条目</Button>}
               </div>
               {items.map((item, idx) => <div key={item.id} className="rsi-manual-item" data-rsi-manual-item={item.id}>
                 <div className="rwb-draft-copy">
@@ -133,7 +197,7 @@ export function RsiFields({ action, records, sample, draft, items, runIds, runs 
                   <span className="rsi-manual-quote">{item.quote.slice(0, 80)}</span>
                 </div>
                 <div className="rwb-draft-actions">
-                  <Button size="sm" variant="secondary" data-rsi-manual-edit={item.id} onClick={() => { setManualOp('edit'); setTargetId(item.id); }}>编辑</Button>
+                  <Button size="sm" variant="secondary" data-rsi-manual-edit={item.id} onClick={() => { setManualOp('edit'); setTargetId(item.id); setManualStrategy(item.data_rule?.strategy ?? ''); }}>编辑</Button>
                   <Button size="sm" variant="danger" data-rsi-manual-delete={item.id} disabled={items.length <= 1} onClick={() => { setManualOp('delete'); setTargetId(item.id); }}>删除</Button>
                 </div>
               </div>)}
@@ -144,14 +208,14 @@ export function RsiFields({ action, records, sample, draft, items, runIds, runs 
               <span>{targetItem.quote.slice(0, 120)}</span>
               <div className="rwb-draft-actions">
                 <span>点击下方提交按钮后生效，剩余 {items.length - 1} 条需重新核验。</span>
-                <Button size="sm" variant="ghost" data-rsi-manual-cancel="" onClick={() => { setManualOp('add'); setTargetId(''); }}>取消</Button>
+                <Button size="sm" variant="ghost" data-rsi-manual-cancel="" onClick={resetManualAdd}>取消</Button>
               </div>
             </div> : <div key={`${effectiveOp}-${targetItem?.id ?? 'new'}`} className="rsi-manual-editor">
               <div className="rwb-draft-row">
                 <span>{effectiveOp === 'edit' && targetItem
                   ? `正在编辑第 ${targetIndex + 1} 条（提交后将替换该条，全部条目需重新核验）。`
                   : '新快照将保留现有条目并追加此条，全部需要重新核验。'}</span>
-                {effectiveOp === 'edit' && <Button size="sm" variant="ghost" data-rsi-manual-cancel="" onClick={() => { setManualOp('add'); setTargetId(''); }}>取消</Button>}
+                {effectiveOp === 'edit' && <Button size="sm" variant="ghost" data-rsi-manual-cancel="" onClick={resetManualAdd}>取消</Button>}
               </div>
               {select('kind', '证据类别', evidenceKinds, effectiveOp === 'edit' ? targetItem?.kind ?? '' : '')}
               {input('page', '原文页码', 'number', effectiveOp === 'edit' ? targetItem?.page : undefined)}
@@ -160,9 +224,24 @@ export function RsiFields({ action, records, sample, draft, items, runIds, runs 
               {input('rule', '原文含义', 'textarea', effectiveOp === 'edit' ? targetItem?.rule : undefined)}
               {select('key', '关键依据', yesNo, effectiveOp === 'edit' ? (targetItem?.key ? 'yes' : 'no') : '')}
               <span>仅当原文明确指定月末 UTC 窗口时填写下列信息。</span>
-              <Field label="策略规则（仅限原文明示）">{attrs => <select {...attrs} className="rwb-input" name="strategy" defaultValue={activeRule?.strategy ?? ''}>
-                <option value="">未指定</option><option value="pb_lf_60_inclusive_full">PB LF 含当期 60 月按 ≤ 计数，分位 ≥ 80% 下期减仓 20 个百分点，其余满仓</option>
+              <Field label="策略规则（仅限原文明示）">{attrs => <select
+                {...attrs}
+                className="rwb-input"
+                name="strategy"
+                data-rsi-strategy-select="data_rule"
+                value={activeStrategy}
+                onChange={e => setManualStrategy(e.currentTarget.value)}
+              >
+                <option value="">未指定</option>
+                {templateList.map(tpl => <option key={tpl.id} value={tpl.id}>{tpl.label} — {tpl.description}</option>)}
               </select>}</Field>
+              {activeStrategyMeta && <span className="rsi-m2-subtitle">字段提示：{activeStrategyMeta.requiredFieldsHint}</span>}
+              <StrategyTemplateParamsFields
+                key={`rule-${activeStrategy}-${targetItem?.id ?? 'new'}`}
+                template={activeStrategy}
+                defaults={activeRule?.strategy_params}
+                mode="data_rule"
+              />
               {input('fields', '字段（逗号分隔）', 'text', activeRule?.fields?.join(',') ?? '', true)}
               {input('market', '市场代码', 'text', activeRule?.market ?? '', true)}
               {input('months', '窗口月数', 'number', activeRule?.months ?? '', true)}
@@ -195,8 +274,30 @@ export function RsiFields({ action, records, sample, draft, items, runIds, runs 
       const migration = variant === 'migration';
       const snapshots = rows('check_data').filter(r => sample || !!r.result.target_market === migration);
       const snapshot = snapshots.find(r => r.id === selection) ?? snapshots[0];
+      const snapshotStrategy = snapshot?.result.data_rule?.strategy;
+      const effectiveTemplate: StrategyTemplateId = reproTemplate
+        || (isStrategyTemplateId(snapshotStrategy) ? snapshotStrategy : 'pb_lf_60_inclusive_full');
+      const effectiveTemplateMeta = RSI_STRATEGY_TEMPLATES[effectiveTemplate];
       return <>
       {select('variant', '策略版本', variants, variant, v => { setVariant(v); setSelection(''); })}
+      <Field label="策略模板" required>{attrs => <select
+        {...attrs}
+        className="rwb-input"
+        required
+        name="strategy_template"
+        data-rsi-strategy-select="reproduce"
+        value={effectiveTemplate}
+        onChange={e => {
+          const next = e.currentTarget.value;
+          setReproTemplate(isStrategyTemplateId(next) ? next : 'pb_lf_60_inclusive_full');
+        }}
+      >
+        {templateList.map(tpl => <option key={tpl.id} value={tpl.id}>{tpl.label}</option>)}
+      </select>}</Field>
+      <span className="rsi-m2-subtitle">
+        {effectiveTemplateMeta.label} · 字段提示：{effectiveTemplateMeta.requiredFieldsHint}
+        {variant !== 'innovation' && effectiveTemplate !== 'pb_lf_60_inclusive_full' ? ' · 切换至「创新」可覆盖模板参数。' : ''}
+      </span>
       <div key={variant}>{select('coverage_id', '数据快照', Object.fromEntries(snapshots.map(r =>
         [r.id, `${r.result.input_market || '数据核验'} · ${statusName(r.result.status)} · ${r.created_at} · ${r.id}`])), snapshot?.id, setSelection)}</div>
       {ref('assign_review', 'assignment_id', '复核委派')}
@@ -204,7 +305,13 @@ export function RsiFields({ action, records, sample, draft, items, runIds, runs 
         <input type="hidden" name="market" value={snapshot?.result.target_market ?? ''} />
         <span>{snapshot ? `迁移市场 · ${snapshot.result.target_market}` : '请先在数据核验中检查迁移目标市场。'}</span>
       </>)}
-      {variant === 'innovation' && input('threshold', '创新阈值（小数）', 'number', sample ? 0.9 : '')}
+      {variant === 'innovation' && effectiveTemplate === 'pb_lf_60_inclusive_full' && input('threshold', '创新阈值（小数）', 'number', sample ? 0.9 : '')}
+      {variant === 'innovation' && effectiveTemplate !== 'pb_lf_60_inclusive_full' && <StrategyTemplateParamsFields
+        key={`repro-${effectiveTemplate}`}
+        template={effectiveTemplate}
+        defaults={snapshot?.result.data_rule?.strategy_params}
+        mode="innovation"
+      />}
       {input('absolute', '绝对容差', 'number', 0)}{input('relative', '相对容差', 'number', 0)}{sampleUse()}
     </>;
     }

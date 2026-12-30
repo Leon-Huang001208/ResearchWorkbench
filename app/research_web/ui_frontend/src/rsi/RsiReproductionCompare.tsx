@@ -12,6 +12,13 @@ export interface ReproductionPeriod {
   percentile?: number | null;
   triggered?: boolean;
   target?: number | null;
+  target_weight?: number | null;
+  composite_score?: number | null;
+  regime?: string;
+  factor_breakdown?: Record<string, number | null>;
+  sector_weights?: Record<string, number>;
+  selected_sectors?: string[];
+  sector_scores?: Record<string, number | null>;
   effective?: string;
 }
 
@@ -19,6 +26,10 @@ export interface ReproductionRun {
   id: string;
   variant: 'original' | 'migration' | 'innovation' | string;
   status: 'complete' | 'partial' | 'blocked' | string;
+  rule?: string;
+  strategy_template?: string;
+  strategy_label?: string;
+  template_params?: Record<string, unknown>;
   source_market?: string;
   target_market?: string | null;
   input_market?: string;
@@ -29,6 +40,16 @@ export interface ReproductionRun {
     threshold?: number;
     window?: number;
     reduction?: number;
+    bullish_threshold?: number;
+    bearish_threshold?: number;
+    bullish_weight?: number;
+    neutral_weight?: number;
+    bearish_weight?: number;
+    score_field?: string;
+    factor_weights?: Record<string, number>;
+    top_k?: number;
+    min_score?: number;
+    universe_fields?: string[];
     [key: string]: unknown;
   };
   tolerance?: { absolute?: number; relative?: number };
@@ -52,6 +73,9 @@ export interface CompareImpactRow {
 
 export interface CompareVersionMeta {
   variant: string;
+  strategy_template?: string;
+  strategy_label?: string;
+  template_params?: Record<string, unknown>;
   input_market?: string;
   sample_market_proxy?: boolean;
   sample_use?: string;
@@ -65,6 +89,9 @@ export interface ReproductionCompareResult {
   run_ids: string[];
   first_difference: string | null;
   reason?: string;
+  strategy_template?: string;
+  strategy_label?: string;
+  template_params?: Record<string, unknown>;
   parameter_differences?: CompareParameterDifference[];
   impact?: CompareImpactRow[];
   versions?: CompareVersionMeta[];
@@ -80,11 +107,28 @@ export interface RsiReproductionCompareProps {
   onTriggerCompare?: (runIds: string[]) => void;
 }
 
+const STRATEGY_TEMPLATE_LABELS: Record<string, string> = {
+  pb_lf_60_inclusive_full: 'PB 分位择时',
+  composite_score_timing: '多因子综合择时',
+  sector_rotation_top_k: '行业轮动 Top-K',
+};
+
 const PARAM_LABELS: Record<string, string> = {
   market: '标的',
   threshold: '触发分位',
   window: '滚动窗口',
   reduction: '减仓幅度',
+  strategy_template: '策略模板',
+  bullish_threshold: '看多阈值',
+  bearish_threshold: '看空阈值',
+  bullish_weight: '看多仓位',
+  neutral_weight: '中性仓位',
+  bearish_weight: '看空仓位',
+  score_field: '得分字段',
+  factor_weights: '因子权重',
+  top_k: 'Top-K 行业数',
+  min_score: '最低入选得分',
+  universe_fields: '行业候选池',
 };
 
 const DIFF_FIELD_LABELS: Record<string, string> = {
@@ -97,6 +141,13 @@ const DIFF_FIELD_LABELS: Record<string, string> = {
   percentile: 'PB 分位',
   triggered: '触发状态',
   target: '目标仓位',
+  target_weight: '目标仓位',
+  composite_score: '综合得分',
+  regime: '择时区间',
+  factor_breakdown: '因子拆解',
+  sector_weights: '行业权重',
+  selected_sectors: '入选行业',
+  sector_scores: '行业得分',
   effective: '生效时点',
 };
 
@@ -105,6 +156,134 @@ const VARIANT_ORDER: Record<string, number> = {
   migration: 1,
   innovation: 2,
 };
+
+export interface StrategyTemplateDisplay {
+  id: string;
+  label: string;
+}
+
+export interface SectorWeightItem {
+  sector: string;
+  weight: number;
+}
+
+export interface FactorBreakdownItem {
+  factor: string;
+  value: number | null;
+}
+
+export function resolveEffectiveRunParams(run: ReproductionRun): Record<string, unknown> {
+  return {
+    ...(run.template_params || {}),
+    ...(run.parameters || {}),
+  };
+}
+
+export function resolveRunStrategyTemplate(
+  run: ReproductionRun,
+  comparison?: ReproductionCompareResult | null,
+): StrategyTemplateDisplay {
+  const params = resolveEffectiveRunParams(run);
+  const versionIdx = comparison?.run_ids?.indexOf(run.id) ?? -1;
+  const versionMeta = versionIdx >= 0 ? comparison?.versions?.[versionIdx] : undefined;
+
+  const explicitId =
+    run.strategy_template ||
+    run.rule ||
+    (typeof params.strategy_template === 'string' ? params.strategy_template : '') ||
+    (typeof params.strategy === 'string' ? params.strategy : '') ||
+    versionMeta?.strategy_template ||
+    comparison?.strategy_template ||
+    '';
+
+  let id = explicitId;
+  if (!id) {
+    const periods = run.periods || [];
+    const hasSectorSignal =
+      'top_k' in params ||
+      'universe_fields' in params ||
+      'min_score' in params ||
+      periods.some((p) => p.sector_weights && Object.keys(p.sector_weights).length > 0);
+    const hasCompositeSignal =
+      'bullish_threshold' in params ||
+      'bearish_threshold' in params ||
+      'neutral_weight' in params ||
+      'score_field' in params ||
+      'factor_weights' in params ||
+      periods.some(
+        (p) =>
+          (p.factor_breakdown && Object.keys(p.factor_breakdown).length > 0) ||
+          typeof p.composite_score === 'number',
+      );
+    id = hasSectorSignal
+      ? 'sector_rotation_top_k'
+      : hasCompositeSignal
+        ? 'composite_score_timing'
+        : 'pb_lf_60_inclusive_full';
+  }
+
+  const label =
+    (typeof run.strategy_label === 'string' && run.strategy_label.trim()) ||
+    (typeof versionMeta?.strategy_label === 'string' && versionMeta.strategy_label.trim()) ||
+    STRATEGY_TEMPLATE_LABELS[id] ||
+    id;
+
+  return { id, label };
+}
+
+export function resolvePeriodTarget(point?: ReproductionPeriod): number | null {
+  if (!point) return null;
+  if (typeof point.target === 'number' && Number.isFinite(point.target)) return point.target;
+  if (typeof point.target_weight === 'number' && Number.isFinite(point.target_weight)) return point.target_weight;
+  return null;
+}
+
+export function extractPeriodSectorWeights(point?: ReproductionPeriod): SectorWeightItem[] {
+  const raw = point?.sector_weights;
+  if (!raw || typeof raw !== 'object') return [];
+  return Object.entries(raw)
+    .filter((entry): entry is [string, number] => typeof entry[1] === 'number' && Number.isFinite(entry[1]))
+    .map(([sector, weight]) => ({ sector, weight }))
+    .sort((a, b) => (b.weight !== a.weight ? b.weight - a.weight : a.sector.localeCompare(b.sector)));
+}
+
+export function extractPeriodFactorBreakdown(point?: ReproductionPeriod): FactorBreakdownItem[] {
+  const raw = point?.factor_breakdown;
+  if (!raw || typeof raw !== 'object') return [];
+  return Object.entries(raw)
+    .map(([factor, value]) => ({
+      factor,
+      value: typeof value === 'number' && Number.isFinite(value) ? value : null,
+    }))
+    .sort((a, b) => a.factor.localeCompare(b.factor));
+}
+
+export function formatFactorScore(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '--';
+  if (Math.abs(value) < 1e-9) return '0.00';
+  return `${value > 0 ? '+' : ''}${value.toFixed(2)}`;
+}
+
+function stableRecordEqual(
+  left: Record<string, unknown> | undefined,
+  right: Record<string, unknown> | undefined,
+): boolean {
+  const leftKeys = left ? Object.keys(left).sort() : [];
+  const rightKeys = right ? Object.keys(right).sort() : [];
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (let i = 0; i < leftKeys.length; i += 1) {
+    const key = leftKeys[i];
+    if (key !== rightKeys[i]) return false;
+    const lv = left?.[key];
+    const rv = right?.[key];
+    if (typeof lv === 'number' && typeof rv === 'number') {
+      if (Math.abs(lv - rv) > 1e-6) return false;
+    } else if (lv !== rv) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export function variantDisplayMeta(
   run: Pick<ReproductionRun, 'variant' | 'input_market' | 'target_market' | 'parameters'>,
@@ -135,13 +314,35 @@ export function formatSignedDeltaPct(delta: number | null | undefined): string {
   return `${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`;
 }
 
-function formatParamValue(key: string, value: unknown): string {
+export function formatParamValue(key: string, value: unknown): string {
   if (value === null || value === undefined || value === '') return '--';
-  if (key === 'threshold' || key === 'reduction') {
+  if (key === 'strategy_template') {
+    const id = String(value);
+    return STRATEGY_TEMPLATE_LABELS[id] || id;
+  }
+  if (
+    key === 'threshold' ||
+    key === 'reduction' ||
+    key === 'bullish_weight' ||
+    key === 'neutral_weight' ||
+    key === 'bearish_weight'
+  ) {
     return typeof value === 'number' && Number.isFinite(value) ? `${(value * 100).toFixed(0)}%` : String(value);
   }
   if (key === 'window') {
     return typeof value === 'number' && Number.isFinite(value) ? `${value} 月` : String(value);
+  }
+  if (key === 'top_k') {
+    return typeof value === 'number' && Number.isFinite(value) ? `Top ${value}` : String(value);
+  }
+  if (key === 'bullish_threshold' || key === 'bearish_threshold' || key === 'min_score') {
+    return typeof value === 'number' && Number.isFinite(value) ? formatFactorScore(value) : String(value);
+  }
+  if (key === 'universe_fields' && Array.isArray(value)) {
+    return `${value.length} 个行业`;
+  }
+  if (key === 'factor_weights' && typeof value === 'object') {
+    return `${Object.keys(value as Record<string, unknown>).length} 因子`;
   }
   return String(value);
 }
@@ -158,6 +359,9 @@ export interface PeriodCompareRow {
   targetsByRunId: Record<string, number | null>;
   deltasByRunId: Record<string, number | null>;
   triggeredByRunId: Record<string, boolean | null>;
+  sectorWeightsByRunId: Record<string, SectorWeightItem[]>;
+  factorBreakdownByRunId: Record<string, FactorBreakdownItem[]>;
+  compositeScoreByRunId: Record<string, number | null>;
   diffFields: string[];
   actionChanged: boolean;
   isFirstDivergence: boolean;
@@ -166,10 +370,12 @@ export interface PeriodCompareRow {
 export interface VersionComparisonModel {
   orderedRuns: ReproductionRun[];
   baselineRun: ReproductionRun | null;
+  strategyByRunId: Record<string, StrategyTemplateDisplay>;
   firstDivergencePeriod: string | null;
   firstDivergenceCause: string;
   paramDiffsByRunId: Record<string, Array<{ key: string; label: string; before: string; after: string }>>;
   rows: PeriodCompareRow[];
+  hasRichBreakdown: boolean;
   divergentCount: number;
   actionChangedCount: number;
 }
@@ -192,6 +398,11 @@ export function computeVersionComparisonModel(
     orderedRuns[0] ||
     null;
 
+  const strategyByRunId: Record<string, StrategyTemplateDisplay> = {};
+  for (const run of orderedRuns) {
+    strategyByRunId[run.id] = resolveRunStrategyTemplate(run, comparison);
+  }
+
   const paramDiffsByRunId: VersionComparisonModel['paramDiffsByRunId'] = {};
   if (comparison?.parameter_differences?.length) {
     for (const diff of comparison.parameter_differences) {
@@ -203,19 +414,25 @@ export function computeVersionComparisonModel(
       }));
     }
   } else if (baselineRun) {
-    const baseParams = baselineRun.parameters || {};
+    const baseParams = resolveEffectiveRunParams(baselineRun);
     for (const run of orderedRuns) {
       if (run.id === baselineRun.id) continue;
-      const runParams = run.parameters || {};
+      const runParams = resolveEffectiveRunParams(run);
       const keys = Array.from(new Set([...Object.keys(baseParams), ...Object.keys(runParams)]));
       const changes: Array<{ key: string; label: string; before: string; after: string }> = [];
       for (const key of keys) {
-        if (baseParams[key] !== runParams[key]) {
+        const beforeVal = baseParams[key];
+        const afterVal = runParams[key];
+        const changed =
+          typeof beforeVal === 'object' && beforeVal !== null && typeof afterVal === 'object' && afterVal !== null
+            ? JSON.stringify(beforeVal) !== JSON.stringify(afterVal)
+            : beforeVal !== afterVal;
+        if (changed) {
           changes.push({
             key,
             label: PARAM_LABELS[key] || key,
-            before: formatParamValue(key, baseParams[key]),
-            after: formatParamValue(key, runParams[key]),
+            before: formatParamValue(key, beforeVal),
+            after: formatParamValue(key, afterVal),
           });
         }
       }
@@ -247,24 +464,39 @@ export function computeVersionComparisonModel(
   let derivedFirstPeriod: string | null = comparison?.first_difference ?? null;
   let derivedFirstFields: string[] = [];
 
+  let hasRichBreakdown = false;
+
   const rows: PeriodCompareRow[] = sortedPeriods.map((period) => {
     const basePoint = baselineRun ? periodMaps.get(baselineRun.id)?.get(period) : undefined;
-    const baselineTarget =
-      typeof basePoint?.target === 'number' && Number.isFinite(basePoint.target) ? basePoint.target : null;
+    const baselineTarget = resolvePeriodTarget(basePoint);
     const baselineTriggered = typeof basePoint?.triggered === 'boolean' ? basePoint.triggered : null;
 
     const targetsByRunId: Record<string, number | null> = {};
     const deltasByRunId: Record<string, number | null> = {};
     const triggeredByRunId: Record<string, boolean | null> = {};
+    const sectorWeightsByRunId: Record<string, SectorWeightItem[]> = {};
+    const factorBreakdownByRunId: Record<string, FactorBreakdownItem[]> = {};
+    const compositeScoreByRunId: Record<string, number | null> = {};
     const fieldSet = new Set<string>(impactByPeriod.get(period)?.fields || []);
     let actionChanged = Boolean(impactByPeriod.get(period)?.actionChanged);
 
     for (const run of orderedRuns) {
       const point = periodMaps.get(run.id)?.get(period);
-      const target = typeof point?.target === 'number' && Number.isFinite(point.target) ? point.target : null;
+      const target = resolvePeriodTarget(point);
       const triggered = typeof point?.triggered === 'boolean' ? point.triggered : null;
+      const sectorWeights = extractPeriodSectorWeights(point);
+      const factorBreakdown = extractPeriodFactorBreakdown(point);
+      if (sectorWeights.length > 0 || factorBreakdown.length > 0) {
+        hasRichBreakdown = true;
+      }
       targetsByRunId[run.id] = target;
       triggeredByRunId[run.id] = triggered;
+      sectorWeightsByRunId[run.id] = sectorWeights;
+      factorBreakdownByRunId[run.id] = factorBreakdown;
+      compositeScoreByRunId[run.id] =
+        typeof point?.composite_score === 'number' && Number.isFinite(point.composite_score)
+          ? point.composite_score
+          : null;
       deltasByRunId[run.id] =
         baselineTarget !== null && target !== null
           ? Math.round((target - baselineTarget) * 1e6) / 1e6
@@ -275,13 +507,27 @@ export function computeVersionComparisonModel(
           fieldSet.add('period');
           actionChanged = true;
         } else {
-          if (basePoint.target !== point.target) {
+          if (baselineTarget !== target) {
             fieldSet.add('target');
             actionChanged = true;
           }
           if (basePoint.triggered !== point.triggered) {
             fieldSet.add('triggered');
             actionChanged = true;
+          }
+          if (!stableRecordEqual(basePoint.sector_weights, point.sector_weights)) {
+            fieldSet.add('sector_weights');
+            actionChanged = true;
+          }
+          if (!stableRecordEqual(basePoint.factor_breakdown, point.factor_breakdown)) {
+            fieldSet.add('factor_breakdown');
+          }
+          if (
+            typeof basePoint.composite_score === 'number' &&
+            typeof point.composite_score === 'number' &&
+            Math.abs(basePoint.composite_score - point.composite_score) > 1e-6
+          ) {
+            fieldSet.add('composite_score');
           }
           if (
             typeof basePoint.percentile === 'number' &&
@@ -316,6 +562,9 @@ export function computeVersionComparisonModel(
       targetsByRunId,
       deltasByRunId,
       triggeredByRunId,
+      sectorWeightsByRunId,
+      factorBreakdownByRunId,
+      compositeScoreByRunId,
       diffFields,
       actionChanged,
       isFirstDivergence: false,
@@ -340,10 +589,12 @@ export function computeVersionComparisonModel(
   return {
     orderedRuns,
     baselineRun,
+    strategyByRunId,
     firstDivergencePeriod: derivedFirstPeriod,
     firstDivergenceCause,
     paramDiffsByRunId,
     rows,
+    hasRichBreakdown,
     divergentCount: rows.filter((r) => r.diffFields.length > 0).length,
     actionChangedCount: rows.filter((r) => r.actionChanged).length,
   };
@@ -399,6 +650,88 @@ export function RsiReproductionCompare({
   ];
 
   const candidateRuns = model.orderedRuns.filter((r) => r.id !== model.baselineRun?.id);
+
+  const paramDiffStripItems = candidateRuns.flatMap((run) => {
+    const title = variantDisplayMeta(run).title;
+    return (model.paramDiffsByRunId[run.id] || []).map((diff) => ({
+      runId: run.id,
+      title,
+      ...diff,
+    }));
+  });
+
+  const renderPeriodTargetCell = (runId: string, row: PeriodCompareRow) => {
+    const target = row.targetsByRunId[runId];
+    const sectorWeights = row.sectorWeightsByRunId[runId] || [];
+    const factorBreakdown = row.factorBreakdownByRunId[runId] || [];
+
+    if (!sectorWeights.length && !factorBreakdown.length) {
+      return formatTargetPct(target);
+    }
+
+    const visibleSectors = sectorWeights.slice(0, 5);
+    const extraSectors = sectorWeights.slice(5);
+    const visibleFactors = factorBreakdown.slice(0, 4);
+    const extraFactors = factorBreakdown.slice(4);
+
+    return (
+      <div className="rsi-compare-cell-stack">
+        <span>{formatTargetPct(target)}</span>
+        {visibleSectors.length > 0 ? (
+          <div className="rsi-period-badges" data-rsi-sector-weights="">
+            {visibleSectors.map((item) => {
+              const weightText = formatTargetPct(item.weight);
+              const tip = `${item.sector}：${weightText}`;
+              return (
+                <span key={item.sector} className="rsi-period-chip" data-tooltip={tip}>
+                  <span className="rsi-period-chip-label">{item.sector}</span>
+                  <span className="rsi-period-chip-val">{weightText}</span>
+                </span>
+              );
+            })}
+            {extraSectors.length > 0 ? (
+              <span
+                className="rsi-period-chip"
+                data-tooltip={extraSectors.map((s) => `${s.sector}: ${formatTargetPct(s.weight)}`).join(' · ')}
+              >
+                <span className="rsi-period-chip-val">+{extraSectors.length}</span>
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+        {visibleFactors.length > 0 ? (
+          <div className="rsi-period-badges" data-rsi-factor-breakdown="">
+            {visibleFactors.map((item) => {
+              const scoreText = formatFactorScore(item.value);
+              const sign =
+                typeof item.value === 'number' && item.value > 0
+                  ? 'pos'
+                  : typeof item.value === 'number' && item.value < 0
+                    ? 'neg'
+                    : undefined;
+              const tip = `${item.factor}：${scoreText}`;
+              return (
+                <span key={item.factor} className="rsi-period-chip" data-tooltip={tip}>
+                  <span className="rsi-period-chip-label">{item.factor}</span>
+                  <span className="rsi-period-chip-val" data-sign={sign}>
+                    {scoreText}
+                  </span>
+                </span>
+              );
+            })}
+            {extraFactors.length > 0 ? (
+              <span
+                className="rsi-period-chip"
+                data-tooltip={extraFactors.map((f) => `${f.factor}: ${formatFactorScore(f.value)}`).join(' · ')}
+              >
+                <span className="rsi-period-chip-val">+{extraFactors.length}</span>
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
 
   return (
     <section
@@ -459,6 +792,8 @@ export function RsiReproductionCompare({
           }
 
           const meta = variantDisplayMeta(matched);
+          const strategy = model.strategyByRunId[matched.id] || resolveRunStrategyTemplate(matched, comparison);
+          const effectiveParams = resolveEffectiveRunParams(matched);
           const diffs = model.paramDiffsByRunId[matched.id] || [];
           const periods = matched.periods || [];
           const triggeredCount = periods.filter((p) => p.triggered).length;
@@ -473,21 +808,56 @@ export function RsiReproductionCompare({
             <div key={matched.id} className="rsi-compare-version-col" data-variant-slot={slot.variant}>
               <div className="rsi-compare-version-head">
                 <span className="rsi-compare-version-title">{meta.title}</span>
-                <Badge tone={statusTone}>
-                  {matched.status === 'complete' ? '已完成' : matched.status === 'partial' ? '部分完成' : '已阻塞'}
-                </Badge>
+                <div className="rsi-compare-version-badges">
+                  <Badge tone="neutral" data-rsi-strategy-badge={strategy.id}>
+                    {strategy.label}
+                  </Badge>
+                  <Badge tone={statusTone}>
+                    {matched.status === 'complete' ? '已完成' : matched.status === 'partial' ? '部分完成' : '已阻塞'}
+                  </Badge>
+                </div>
               </div>
               <dl className="rsi-compare-param-list">
                 <dt>标的</dt>
-                <dd>{matched.parameters?.market || matched.input_market || '--'}</dd>
-                <dt>滚动窗口</dt>
-                <dd>{formatParamValue('window', matched.parameters?.window)}</dd>
-                <dt>触发分位</dt>
-                <dd>{formatParamValue('threshold', matched.parameters?.threshold)}</dd>
-                <dt>触发期数</dt>
-                <dd>
-                  {periods.length ? `${triggeredCount} / ${periods.length} 期` : '--'}
-                </dd>
+                <dd>{String(effectiveParams.market || matched.input_market || '--')}</dd>
+                {strategy.id === 'composite_score_timing' ? (
+                  <>
+                    <dt>看多阈值</dt>
+                    <dd>{formatParamValue('bullish_threshold', effectiveParams.bullish_threshold ?? 0.5)}</dd>
+                    <dt>看空阈值</dt>
+                    <dd>{formatParamValue('bearish_threshold', effectiveParams.bearish_threshold ?? -0.5)}</dd>
+                    <dt>中性仓位</dt>
+                    <dd>{formatParamValue('neutral_weight', effectiveParams.neutral_weight ?? 0.5)}</dd>
+                    <dt>覆盖期数</dt>
+                    <dd>{periods.length ? `${periods.length} 期` : '--'}</dd>
+                  </>
+                ) : strategy.id === 'sector_rotation_top_k' ? (
+                  <>
+                    <dt>Top-K 行业数</dt>
+                    <dd>{formatParamValue('top_k', effectiveParams.top_k ?? 5)}</dd>
+                    <dt>最低入选得分</dt>
+                    <dd>{formatParamValue('min_score', effectiveParams.min_score)}</dd>
+                    {Array.isArray(effectiveParams.universe_fields) ? (
+                      <>
+                        <dt>行业候选池</dt>
+                        <dd>{formatParamValue('universe_fields', effectiveParams.universe_fields)}</dd>
+                      </>
+                    ) : null}
+                    <dt>覆盖期数</dt>
+                    <dd>{periods.length ? `${periods.length} 期` : '--'}</dd>
+                  </>
+                ) : (
+                  <>
+                    <dt>滚动窗口</dt>
+                    <dd>{formatParamValue('window', effectiveParams.window)}</dd>
+                    <dt>触发分位</dt>
+                    <dd>{formatParamValue('threshold', effectiveParams.threshold)}</dd>
+                    <dt>触发期数</dt>
+                    <dd>
+                      {periods.length ? `${triggeredCount} / ${periods.length} 期` : '--'}
+                    </dd>
+                  </>
+                )}
               </dl>
               {diffs.length > 0 ? (
                 <div className="rsi-compare-diff-badges" data-param-diffs={matched.id}>
@@ -517,6 +887,20 @@ export function RsiReproductionCompare({
           );
         })}
       </div>
+
+      {/* Template Parameter Diff Strip */}
+      {paramDiffStripItems.length > 0 ? (
+        <div className="rsi-compare-diff-strip" data-rsi-param-diff-strip="">
+          <span className="rsi-compare-diff-strip-label">模板参数差异</span>
+          <div className="rsi-compare-diff-badges">
+            {paramDiffStripItems.map((item) => (
+              <Badge key={`${item.runId}-${item.key}`} tone="warning">
+                {item.title} · {item.label}: <span className="rsi-m2-num-inline">{item.before} → {item.after}</span>
+              </Badge>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {/* Period-by-Period Target Position Comparison Table */}
       <div className="rsi-compare-table-bar">
@@ -594,11 +978,11 @@ export function RsiReproductionCompare({
                     ) : null}
                   </td>
                   {model.baselineRun ? (
-                    <td className="is-num">{formatTargetPct(row.baselineTarget)}</td>
+                    <td className="is-num">{renderPeriodTargetCell(model.baselineRun.id, row)}</td>
                   ) : null}
                   {candidateRuns.map((run) => (
                     <td key={`${row.period}-${run.id}-target`} className="is-num">
-                      {formatTargetPct(row.targetsByRunId[run.id])}
+                      {renderPeriodTargetCell(run.id, row)}
                     </td>
                   ))}
                   {candidateRuns.map((run) => {
