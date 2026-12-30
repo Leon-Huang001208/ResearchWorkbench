@@ -270,6 +270,11 @@ export interface ReportObject {
   align?: string;
   formula?: string;
   source?: string;
+  table_id?: string;
+  table_row?: number;
+  table_col?: number;
+  point_index?: number;
+  anchor_after?: string;
 }
 
 export interface DraftFile {
@@ -2020,7 +2025,7 @@ export interface OfficeCompanionStreamCallbacks {
 
 export interface ApplyWebCompanionOperationItem {
   op_id: string;
-  kind: 'word_replace_paragraph' | 'word_insert_after';
+  kind: 'word_replace_paragraph' | 'word_insert_after' | 'ppt_replace_text';
   object_id?: string | null;
   target_index?: number | null;
   new_text: string;

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "Track 1 收口：DataHub 统一数据湖状态接入真实 pit_lake_schedule / launchd 调度器心跳与业务优先级排序，前端本地仓与同步页适配 Option-A 统一湖展示、消除通配符水位重复计数与字段断词换行，每日同步收尾自动刷新 data_catalog 统计，并修复 export_duckdb_parquet.py 首片全空列 schema 漂移。",
-  "reason": "在既有 /api/research/data/local-store/status 与 DataHubCenterWorkspace 前端组件内完善统一湖状态展示与 Parquet 导出稳健性，未新增路由、端口、安装流程、核心依赖或部署拓扑。"
+  "summary": "升级 Research Web 报告首页（通栏五列对齐、顶栏直达状态标签、真实类型/期次展示、行内/卡片重命名与删除管理）与文档工作室（居中三栏顶栏、无框双栏对照联动滚动、左侧目录/文件标签、缓存免刷新文件切换、简化占位符规则面板、FinGPT 原生 Plan 风格指令输入与审阅/交付精简），并修复流式 JSON Unicode 转义及 `ppt_replace_text` 归一化；同步 `UI_STANDARDS.md` 无框创作台规范与生成的 Python 文件索引，不改变安装入口、端口、依赖或权限边界。",
+  "reason": "全部变更严格复用既有报告工作流路由（含重命名与删除接口）、Office Companion 接口与前端 React 壳层，未新增外部服务、端口、安装流程或第三方依赖。"
 }

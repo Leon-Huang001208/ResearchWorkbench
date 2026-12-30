@@ -65,6 +65,7 @@ class OfficeDocument:
         self.roots: dict[str, etree._Element] = {}
         self.dirty: set[str] = set()
         self.cells: dict[tuple[str, str], str] = {}
+        self.chart_anchors: dict[str, str] = {}
         self.has_formulas = False
         self.headers: list[str] = []
         self.footers: list[str] = []
@@ -221,26 +222,57 @@ class OfficeDocument:
         for page, part in enumerate(parts, 1):
             root = self.roots[part] = _xml(self.parts[part])
             group = "正文" if word else f"第 {page} 页"
+            table_meta_by_p: dict[Any, dict[str, Any]] = {}
+            rid_to_chart_part: dict[str, str] = {}
+            if word:
+                rels_part = "word/_rels/document.xml.rels"
+                if rels_part in self.parts:
+                    for rel in _xml(self.parts[rels_part]):
+                        rid = rel.get("Id") or ""
+                        target = (rel.get("Target") or "").replace("\\", "/").lstrip("/")
+                        if rid and "charts/chart" in target:
+                            chart_part = target if target.startswith("word/") else f"word/{target}"
+                            rid_to_chart_part[rid] = chart_part
+                for tbl_idx, tbl in enumerate(root.iter(f"{{{W}}}tbl")):
+                    for row_idx, tr in enumerate(tbl.findall(f"./{{{W}}}tr")):
+                        for col_idx, tc in enumerate(tr.findall(f"./{{{W}}}tc")):
+                            for cell_p in tc.iter(f"{{{W}}}p"):
+                                table_meta_by_p[cell_p] = {
+                                    "table_id": f"tbl-{tbl_idx}",
+                                    "table_row": row_idx,
+                                    "table_col": col_idx,
+                                }
+            last_text_id = ""
             for i, paragraph in enumerate(root.iter(f"{{{ns}}}p"), 1):
                 nodes = paragraph.findall(f"./{{{ns}}}r/{{{ns}}}t")
                 value = "".join(n.text or "" for n in nodes)
-                if not nodes:
-                    continue
-                style = paragraph.find("w:pPr/w:pStyle", NS)
-                if style is not None and re.match(
-                    r"^(heading|标题|[1-3]$)", style.get(f"{{{W}}}val", ""), re.IGNORECASE
-                ):
-                    group = value[:60]
-                self._add(
-                    f"{part}:p{i}",
-                    part,
-                    paragraph,
-                    group,
-                    f"段落 {i}",
-                    value,
-                    "text",
-                    **self._style(paragraph),
-                )
+                emitted_id = ""
+                if nodes:
+                    style = paragraph.find("w:pPr/w:pStyle", NS)
+                    if style is not None and re.match(
+                        r"^(heading|标题|[1-3]$)", style.get(f"{{{W}}}val", ""), re.IGNORECASE
+                    ):
+                        group = value[:60]
+                    emitted_id = f"{part}:p{i}"
+                    self._add(
+                        emitted_id,
+                        part,
+                        paragraph,
+                        group,
+                        f"段落 {i}",
+                        value,
+                        "text",
+                        **self._style(paragraph),
+                        **table_meta_by_p.get(paragraph, {}),
+                    )
+                    if value.strip():
+                        last_text_id = emitted_id
+                if word and rid_to_chart_part:
+                    for chart_el in paragraph.iter(f"{{{C}}}chart"):
+                        rid = chart_el.get(f"{{{R}}}id") or ""
+                        chart_part = rid_to_chart_part.get(rid)
+                        if chart_part and chart_part not in self.chart_anchors:
+                            self.chart_anchors[chart_part] = emitted_id or last_text_id
             for frame in root.iter(f"{{{P}}}graphicFrame"):
                 transform = frame.find("p:xfrm", NS)
                 if transform is None:
@@ -359,6 +391,9 @@ class OfficeDocument:
                 book = self._chart_book(part, external)
                 self.chart_books[part] = book
             group = f"图表 {match[1]}"
+            anchor_meta = (
+                {"anchor_after": self.chart_anchors[part]} if self.chart_anchors.get(part) else {}
+            )
             for i, paragraph in enumerate(root.iter(f"{{{A}}}p")):
                 value = "".join(n.text or "" for n in paragraph.findall("a:r/a:t", NS))
                 if value:
@@ -371,6 +406,7 @@ class OfficeDocument:
                         value,
                         "text",
                         **self._style(paragraph),
+                        **anchor_meta,
                     )
             for i, series in enumerate(root.iter(f"{{{C}}}ser"), 1):
                 for field, label in (
@@ -393,6 +429,7 @@ class OfficeDocument:
                             f"系列 {i} · 图例",
                             literal.text or "",
                             "chart_text",
+                            **anchor_meta,
                         )
                     formula = source.findtext(".//c:f", default="", namespaces=NS)
                     sheet, coords = _coordinates(formula)
@@ -420,6 +457,7 @@ class OfficeDocument:
                             point_index=idx,
                             sheet=sheet,
                             coord=coord,
+                            **anchor_meta,
                         )
 
     def change(

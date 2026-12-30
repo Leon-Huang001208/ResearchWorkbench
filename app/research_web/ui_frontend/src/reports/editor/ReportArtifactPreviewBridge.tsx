@@ -70,7 +70,8 @@ export function buildReportSpreadsheetPreviewFromOfficeItems(
 
   let maxRow = 0;
   let maxCol = 0;
-  const placed: Array<{ r: number; c: number; cell: SpreadsheetGridCell }> = [];
+  const headerByCol = new Map<number, string>();
+  const rawPlaced: Array<{ r: number; c: number; item: ReportObject }> = [];
   let fallbackRow = 0;
 
   for (const item of sheetItems) {
@@ -78,22 +79,56 @@ export function buildReportSpreadsheetPreviewFromOfficeItems(
     const match = CELL_COORD_RE.exec(coord);
     const r = match ? Math.max(0, Number(match[2]) - 1) : fallbackRow++;
     const c = match ? excelColToIndex(match[1]) : 0;
-    if (r >= 200 || c >= 40) continue;
+    if (r >= 300 || c >= 40) continue;
     maxRow = Math.max(maxRow, r + 1);
     maxCol = Math.max(maxCol, c + 1);
-    const val = String(item.value ?? '');
-    const isNum = item.kind === 'number' || item.kind === 'formula';
-    placed.push({
-      r,
-      c,
-      cell: {
-        v: val,
-        bold: Boolean(item.bold) || r === 0,
-        isNum,
-        align: isNum ? 'right' : undefined,
-      },
-    });
+    if (r === 0) headerByCol.set(c, String(item.value ?? '').trim());
+    rawPlaced.push({ r, c, item });
   }
+
+  const placed: Array<{ r: number; c: number; cell: SpreadsheetGridCell }> = rawPlaced.map(
+    ({ r, c, item }) => {
+      const rawVal = String(item.value ?? '');
+      const isNum = item.kind === 'number' || item.kind === 'formula';
+      let displayVal = rawVal;
+      if (r > 0 && isNum && rawVal.trim()) {
+        const num = Number(rawVal.trim());
+        const colHeader = headerByCol.get(c) || '';
+        if (Number.isFinite(num)) {
+          const looksDate =
+            /日期|时间|date|time/i.test(colHeader) &&
+            Number.isInteger(num) &&
+            num >= 35000 &&
+            num <= 60000;
+          const looksPercent =
+            /涨跌|涨幅|跌幅|收益|占比|比例|同比|环比|胜率|换手|%/.test(colHeader) &&
+            Math.abs(num) <= 5;
+          if (looksDate) {
+            const dt = new Date(Date.UTC(1899, 11, 30) + num * 86400000);
+            if (!Number.isNaN(dt.getTime())) displayVal = dt.toISOString().slice(0, 10);
+          } else if (looksPercent) {
+            const pct = num * 100;
+            const sign = /涨跌|涨幅|跌幅|同比|环比|收益/.test(colHeader) && pct > 0 ? '+' : '';
+            displayVal = `${sign}${pct.toFixed(2)}%`;
+          } else if (/[eE][+-]?\d+/.test(rawVal) || /\.\d{5,}/.test(rawVal)) {
+            displayVal = Number(num.toFixed(4)).toLocaleString('zh-CN', {
+              maximumFractionDigits: 4,
+            });
+          }
+        }
+      }
+      return {
+        r,
+        c,
+        cell: {
+          v: displayVal,
+          bold: Boolean(item.bold) || r === 0,
+          isNum,
+          align: isNum ? 'right' : undefined,
+        },
+      };
+    },
+  );
 
   const rows: SpreadsheetGridCell[][] = Array.from({ length: maxRow }, () =>
     Array.from({ length: maxCol }, () => ({ v: '' })),

@@ -1,7 +1,12 @@
 import { ResearchDrafts } from './ResearchDrafts';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import './styles/reports.css';
-import { ReportDesk, type ReportDeskStatusFilter } from './ReportDesk';
+import {
+  ReportDesk,
+  type ReportDeskKindFilter,
+  type ReportDeskStatusFilter,
+  type ReportDeskViewMode,
+} from './ReportDesk';
 import { ReportCreateModal, type ReportCreatePreset } from './ReportCreateModal';
 import { ReportTemplateLibrary } from './ReportTemplateLibrary';
 import { ReportStyleRulesPanel } from './ReportStyleRulesPanel';
@@ -9,12 +14,10 @@ import type { Period } from './report-editor-api';
 import {
   Button,
   GlassModal,
-  RefreshButton,
   SegmentedControl,
   StateView,
   StatusBanner,
   Tabs,
-  TightSelect,
 } from './components';
 import { ShellIcon } from './icons';
 import { SafeMarkdown, sanitizeHref } from './workspace-utils';
@@ -58,7 +61,7 @@ export interface ReportsWorkspaceComponentProps extends ReportsWorkspaceProps {
 type ReportsTopSection = 'reports' | 'assets';
 type ReportsSourceKind = 'mine' | 'team' | 'local';
 type AssetsSubTab = 'templates_rules' | 'viewpoints';
-type TemplateRuleFilter = 'smart' | 'team' | 'rules';
+type TemplateRuleFilter = 'packages' | 'smart' | 'team' | 'rules';
 type GovernanceDrawerTab = 'production' | 'configuration' | 'governance';
 
 const LEGACY_REPORT_PROJECT_VIEWS = new Set([
@@ -69,6 +72,18 @@ const LEGACY_REPORT_PROJECT_VIEWS = new Set([
   'local',
   'team',
 ]);
+
+const HOME_VIEW_STORAGE_KEY = 'rwb.reports.home_view_mode';
+
+function readStoredHomeViewMode(): ReportDeskViewMode {
+  try {
+    const raw = window.localStorage.getItem(HOME_VIEW_STORAGE_KEY);
+    if (raw === 'gallery' || raw === 'list') return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 'list';
+}
 
 export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
   const currentAccount = (
@@ -97,11 +112,68 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
         ? 'local'
         : 'mine';
 
-  const [statusFilter, setStatusFilter] = useState<ReportDeskStatusFilter>(() =>
+  const [statusFilter, setStatusFilter] = useState<ReportDeskStatusFilter>('all');
+  const [kindFilter, setKindFilter] = useState<ReportDeskKindFilter>(() =>
     topView === 'workflows' && !effectiveProjectId ? 'series' : 'all',
   );
+  const [homeViewMode, setHomeViewMode] = useState<ReportDeskViewMode>(readStoredHomeViewMode);
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchExpanded, setSearchExpanded] = useState(false);
+  const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const filterMenuRef = useRef<HTMLDivElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const [deskRefreshTick, setDeskRefreshTick] = useState(0);
+
+  const handleChangeHomeViewMode = useCallback((next: ReportDeskViewMode) => {
+    setHomeViewMode(next);
+    try {
+      window.localStorage.setItem(HOME_VIEW_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (searchExpanded) {
+      requestAnimationFrame(() => searchInputRef.current?.focus());
+    }
+  }, [searchExpanded]);
+
+  useEffect(() => {
+    if (!filterMenuOpen && !moreMenuOpen) return;
+    const onDocPointerDown = (event: MouseEvent) => {
+      if (
+        filterMenuOpen &&
+        filterMenuRef.current &&
+        event.target instanceof Node &&
+        !filterMenuRef.current.contains(event.target)
+      ) {
+        setFilterMenuOpen(false);
+      }
+      if (
+        moreMenuOpen &&
+        moreMenuRef.current &&
+        event.target instanceof Node &&
+        !moreMenuRef.current.contains(event.target)
+      ) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const onDocKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setFilterMenuOpen(false);
+        setMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocPointerDown);
+    document.addEventListener('keydown', onDocKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocPointerDown);
+      document.removeEventListener('keydown', onDocKeyDown);
+    };
+  }, [filterMenuOpen, moreMenuOpen]);
   const [deskError, setDeskError] = useState<string | null>(null);
   const handleDeskErrorChange = useCallback((nextError: string | null) => {
     setDeskError(nextError);
@@ -114,14 +186,16 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
   const [deskCounts, setDeskCounts] = useState<{
     all: number;
     todo: number;
+    inProgress: number;
     series: number;
     finalized: number;
-  }>({ all: 0, todo: 0, series: 0, finalized: 0 });
+  }>({ all: 0, todo: 0, inProgress: 0, series: 0, finalized: 0 });
   const handleCountsChange = useCallback(
-    (next: { all: number; todo: number; series: number; finalized: number }) => {
+    (next: { all: number; todo: number; inProgress: number; series: number; finalized: number }) => {
       setDeskCounts((prev) =>
         prev.all === next.all &&
         prev.todo === next.todo &&
+        prev.inProgress === next.inProgress &&
         prev.series === next.series &&
         prev.finalized === next.finalized
           ? prev
@@ -134,13 +208,13 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
   const [assetsSubTab, setAssetsSubTab] = useState<AssetsSubTab>(() =>
     topView === 'library' ? 'viewpoints' : 'templates_rules',
   );
-  const [templateFilter, setTemplateFilter] = useState<TemplateRuleFilter>('smart');
+  const [templateFilter, setTemplateFilter] = useState<TemplateRuleFilter>('packages');
 
   // Sync route changes to clean sub-states
   useEffect(() => {
     if (topView === 'templates') setAssetsSubTab('templates_rules');
     else if (topView === 'library' && props.allowed) setAssetsSubTab('viewpoints');
-    else if (topView === 'workflows' && !effectiveProjectId) setStatusFilter('series');
+    else if (topView === 'workflows' && !effectiveProjectId) setKindFilter('series');
   }, [topView, effectiveProjectId, props.allowed]);
 
   useEffect(() => {
@@ -729,49 +803,57 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
   } else if (topSection === 'assets') {
     if (assetsSubTab === 'viewpoints' && props.allowed) {
       mainContent = (
-        <ReportDesk
-          projects={allItems}
-          library
-          hideHeader
-          base={base}
-          refresh={props.onRefresh}
-        />
+        <div className="rwb-rd-centered">
+          <ReportDesk
+            projects={allItems}
+            library
+            hideHeader
+            base={base}
+            refresh={props.onRefresh}
+          />
+        </div>
+      );
+    } else if (templateFilter === 'rules' && props.allowed) {
+      mainContent = (
+        <div className="rwb-rd-centered" aria-label="风格与长期规则">
+          <ReportStyleRulesPanel base={base} />
+        </div>
       );
     } else {
-      const effectiveTplFilter: TemplateRuleFilter = props.allowed ? templateFilter : 'team';
+      const showTeamOnly = !props.allowed || templateFilter === 'team';
+      const activeTemplateTab: 'packages' | 'smart' | 'team' =
+        templateFilter === 'team' ? 'team' : templateFilter === 'smart' ? 'smart' : 'packages';
       mainContent = (
-        <div className="rwb-rd-shell rwb-stack-md" aria-label="模板与规则">
+        <div className="rwb-rd-centered" aria-label="通用模板库">
           {props.allowed ? (
             <div className="rwb-rep-assets-bar">
               <SegmentedControl
-                label="模板与规则分类"
+                label="模板类型"
                 hideLegend
                 size="sm"
-                value={effectiveTplFilter}
+                value={activeTemplateTab}
                 onChange={(val) => setTemplateFilter(val as TemplateRuleFilter)}
                 options={[
-                  { value: 'smart', label: '智能模板' },
-                  { value: 'team', label: '团队模板' },
-                  { value: 'rules', label: '写作规则' },
+                  { value: 'packages', label: '母版与底稿' },
+                  { value: 'smart', label: '智能提取' },
+                  { value: 'team', label: '团队共享' },
                 ]}
               />
             </div>
           ) : null}
 
-          {effectiveTplFilter === 'smart' && props.allowed ? (
+          {!showTeamOnly ? (
             <ReportTemplateLibrary
               base={base}
               projects={allItems}
+              externalView={activeTemplateTab === 'smart' ? 'smart' : 'packages'}
+              hideViewSwitch
               onCreatedDraft={(created: Period) => {
                 props.onRefresh?.();
                 const params = new URLSearchParams({ run: created.id, tab: 'production', view: 'edit' });
                 window.location.hash = `#/reports/${encodeURIComponent(created.workflow)}?${params.toString()}`;
               }}
             />
-          ) : effectiveTplFilter === 'rules' && props.allowed ? (
-            <div className="rwb-stack-md" aria-label="风格与长期规则">
-              <ReportStyleRulesPanel base={base} />
-            </div>
           ) : (
             <div className="rwb-stack-md" aria-label="智能模板库 · 团队只读模板">
               <SharedReportTemplatesSection
@@ -819,6 +901,8 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
           suppressErrorBanner
           onErrorChange={handleDeskErrorChange}
           statusFilter={statusFilter}
+          kindFilter={kindFilter}
+          viewMode={homeViewMode}
           externalQuery={searchQuery}
           refreshTick={deskRefreshTick}
           base={base}
@@ -840,7 +924,7 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
       data-report-workspace=""
       aria-label="研报工作空间"
     >
-      {/* Single edge-to-edge top bar (Zero 220px left tree — aligned with Market & Intel) */}
+      {/* Ultra-minimal edge-to-edge top bar (4-5 controls max; aligned with UI_STANDARDS) */}
       <header
         className="rwb-rep-top-bar rwb-sticky-page-head"
         data-report-top-bar=""
@@ -848,115 +932,376 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
         aria-label="报告顶栏"
       >
         <div className="rwb-rep-top-left">
-          <Tabs
-            label="报告视图"
-            gliding
-            value={topSection}
-            onChange={(next) => {
-              if (next === 'assets') {
-                setAssetsSubTab('templates_rules');
-                navigateView('templates');
-              } else {
-                navigateView('desk');
-              }
-            }}
-            items={[
-              { value: 'reports', label: '报告' },
-              { value: 'assets', label: '模板与复盘' },
-            ]}
-          />
-
-          <span className="rwb-rep-top-sep" aria-hidden="true" />
-
           {topSection === 'reports' ? (
-            <>
-              {reportSource === 'mine' && props.allowed ? (
-                <SegmentedControl
-                  label="报告状态筛选"
-                  hideLegend
-                  size="sm"
-                  value={statusFilter}
-                  onChange={(val) => setStatusFilter(val as ReportDeskStatusFilter)}
-                  options={[
-                    { value: 'all', label: '全部' },
-                    {
-                      value: 'todo',
-                      label: deskCounts.todo > 0 ? `待处理 ${deskCounts.todo}` : '待处理',
-                    },
-                    { value: 'series', label: '定期' },
-                    { value: 'finalized', label: '已定稿' },
-                  ]}
-                />
-              ) : null}
-
-              <div className="rwb-rep-source-select" data-report-source-select="">
-                <TightSelect
-                  name="report_source"
-                  label="报告来源"
-                  value={reportSource}
-                  options={
-                    props.allowed
-                      ? [
-                          ['mine', '我的'],
-                          ['team', '团队'],
-                          ['local', '本机'],
-                        ]
-                      : [
-                          ['local', '本机'],
-                          ['team', '团队'],
-                        ]
-                  }
-                  onChange={(next) => {
-                    if (next === 'team') navigateView('team');
-                    else if (next === 'local') navigateView('local');
-                    else navigateView('desk');
-                  }}
-                />
+            reportSource === 'mine' && props.allowed ? (
+              <div
+                className="rwb-rep-status-tabs"
+                role="group"
+                aria-label="报告状态筛选"
+                data-report-status-tabs=""
+              >
+                {(
+                  [
+                    ['all', '全部', deskCounts.all],
+                    ['todo', '待处理', deskCounts.todo],
+                    ['in_progress', '进行中', deskCounts.inProgress],
+                    ['finalized', '已定稿', deskCounts.finalized],
+                  ] as Array<[ReportDeskStatusFilter, string, number]>
+                ).map(([val, label, count]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    aria-pressed={statusFilter === val}
+                    className={`rwb-rep-status-tab${statusFilter === val ? ' is-active' : ''}`}
+                    data-filter-status={val}
+                    onClick={() => setStatusFilter(val)}
+                  >
+                    <span>{label}</span>
+                    <span className="rwb-rep-status-tab-count">{count}</span>
+                  </button>
+                ))}
               </div>
-            </>
+            ) : (
+              <span className="rwb-rep-top-title" data-report-home-title="">
+                {reportSource === 'team' ? '团队报告' : reportSource === 'local' ? '本机报告' : '报告'}
+              </span>
+            )
           ) : (
-            <SegmentedControl
-              label="模板与复盘栏目"
-              hideLegend
-              size="sm"
-              value={assetsSubTab}
-              onChange={(val) => {
-                const next = val as AssetsSubTab;
-                setAssetsSubTab(next);
-                navigateView(next === 'viewpoints' ? 'library' : 'templates');
-              }}
-              options={[
-                { value: 'templates_rules', label: '模板与规则' },
-                ...(props.allowed ? [{ value: 'viewpoints', label: '观点复盘' }] : []),
-              ]}
-            />
+            <>
+              <button
+                type="button"
+                className="rwb-rep-top-ghost-btn"
+                data-report-back-home=""
+                onClick={() => navigateView('desk')}
+              >
+                <ShellIcon name="arrowLeft" />
+                <span>报告</span>
+              </button>
+              <span className="rwb-rep-top-sep" aria-hidden="true" />
+              <Tabs
+                label="工具库栏目"
+                gliding
+                value={
+                  assetsSubTab === 'viewpoints'
+                    ? 'viewpoints'
+                    : templateFilter === 'rules'
+                      ? 'rules'
+                      : 'templates'
+                }
+                onChange={(next) => {
+                  if (next === 'viewpoints') {
+                    setAssetsSubTab('viewpoints');
+                    navigateView('library');
+                  } else if (next === 'rules') {
+                    setAssetsSubTab('templates_rules');
+                    setTemplateFilter('rules');
+                    navigateView('templates');
+                  } else {
+                    setAssetsSubTab('templates_rules');
+                    setTemplateFilter('packages');
+                    navigateView('templates');
+                  }
+                }}
+                items={[
+                  { value: 'templates', label: '通用模板' },
+                  ...(props.allowed ? [{ value: 'rules', label: '写作规则' }] : []),
+                  ...(props.allowed ? [{ value: 'viewpoints', label: '观点复盘' }] : []),
+                ]}
+              />
+            </>
           )}
         </div>
 
         <div className="rwb-rep-top-right">
-          {topSection === 'reports' &&
-          reportSource === 'mine' &&
-          props.allowed &&
-          (statusFilter === 'todo' || deskCounts.todo > 0) ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              data-open-correction-scan=""
-              onClick={() => setCorrectionScanOpen(true)}
+          {topSection === 'reports' && reportSource === 'mine' && props.allowed ? (
+            <div className={`rwb-rep-search-wrap${searchExpanded || searchQuery ? ' is-open' : ''}`}>
+              {searchExpanded || searchQuery ? (
+                <div className="rwb-rep-search-input-box">
+                  <input
+                    ref={searchInputRef}
+                    type="search"
+                    className="rwb-rd-search-input rwb-rep-top-search"
+                    aria-label="搜索报告和期次"
+                    placeholder="搜索报告或期次..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onBlur={() => {
+                      if (!searchQuery.trim()) setSearchExpanded(false);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        if (searchQuery) {
+                          setSearchQuery('');
+                        } else {
+                          setSearchExpanded(false);
+                        }
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="rwb-rep-search-clear"
+                    aria-label="关闭搜索"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setSearchQuery('');
+                      setSearchExpanded(false);
+                    }}
+                  >
+                    <ShellIcon name="close" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="rwb-rep-top-ghost-btn"
+                  data-report-search-trigger=""
+                  aria-label="搜索报告和期次"
+                  onClick={() => setSearchExpanded(true)}
+                >
+                  <ShellIcon name="search" />
+                  <span>搜索</span>
+                </button>
+              )}
+            </div>
+          ) : null}
+
+          {topSection === 'reports' ? (
+            <div
+              ref={filterMenuRef}
+              className="rwb-rep-filter-menu"
+              data-report-filter-menu=""
             >
-              更正影响扫描
-            </Button>
+              <button
+                type="button"
+                className={`rwb-rep-top-ghost-btn rwb-rep-filter-trigger${
+                  filterMenuOpen || kindFilter !== 'all' || reportSource !== 'mine' ? ' is-filtered' : ''
+                }`}
+                aria-label="筛选范围与类型"
+                aria-expanded={filterMenuOpen}
+                aria-haspopup="menu"
+                data-report-filter-trigger=""
+                onClick={() => setFilterMenuOpen((open) => !open)}
+              >
+                <ShellIcon name="listFilter" />
+                <span>
+                  {reportSource === 'team'
+                    ? '团队'
+                    : reportSource === 'local'
+                      ? '本机'
+                      : kindFilter === 'series'
+                        ? '定期系列'
+                        : kindFilter === 'standalone'
+                          ? '专题报告'
+                          : '筛选'}
+                </span>
+                <span className={`rwb-rep-filter-chevron${filterMenuOpen ? ' is-open' : ''}`} aria-hidden="true">
+                  <ShellIcon name="chevronDown" />
+                </span>
+              </button>
+              {filterMenuOpen ? (
+                <div className="rwb-rep-filter-popover" role="menu" aria-label="筛选范围与类型">
+                  {reportSource === 'mine' && props.allowed ? (
+                    <div className="rwb-rep-filter-section">
+                      <div className="rwb-rep-filter-label">类型</div>
+                      {(
+                        [
+                          ['all', '全部类型', deskCounts.all],
+                          ['series', '定期系列', deskCounts.series],
+                          ['standalone', '专题报告', Math.max(0, deskCounts.all - deskCounts.series)],
+                        ] as Array<[ReportDeskKindFilter, string, number]>
+                      ).map(([val, label, count]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={kindFilter === val}
+                          className={`rwb-rep-filter-option${kindFilter === val ? ' is-active' : ''}`}
+                          data-filter-kind={val}
+                          onClick={() => {
+                            setKindFilter(val);
+                            setFilterMenuOpen(false);
+                          }}
+                        >
+                          <span>{label}</span>
+                          <span className="rwb-rep-filter-count">{count}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+
+                  <div className="rwb-rep-filter-section" data-report-source-select="">
+                    <div className="rwb-rep-filter-label">范围</div>
+                    {(
+                      (props.allowed
+                        ? [
+                            ['mine', '我的'],
+                            ['team', '团队'],
+                            ['local', '本机'],
+                          ]
+                        : [
+                            ['local', '本机'],
+                            ['team', '团队'],
+                          ]) as Array<[ReportsSourceKind, string]>
+                    ).map(([val, label]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={reportSource === val}
+                        className={`rwb-rep-filter-option${reportSource === val ? ' is-active' : ''}`}
+                        data-filter-source={val}
+                        onClick={() => {
+                          setFilterMenuOpen(false);
+                          if (val === 'team') navigateView('team');
+                          else if (val === 'local') navigateView('local');
+                          else navigateView('desk');
+                        }}
+                      >
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </div>
           ) : null}
 
           {topSection === 'reports' && reportSource === 'mine' && props.allowed ? (
-            <input
-              type="search"
-              className="rwb-rd-search-input rwb-rep-top-search"
-              aria-label="搜索报告和期次"
-              placeholder="搜索报告或期次..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
+            <div
+              className="rwb-rep-view-toggle"
+              role="group"
+              aria-label="报告视图切换"
+              data-report-view-toggle=""
+            >
+              <button
+                type="button"
+                className={`rwb-rep-view-btn${homeViewMode === 'list' ? ' is-active' : ''}`}
+                aria-label="极简列表视图"
+                aria-pressed={homeViewMode === 'list'}
+                data-tooltip="列表视图"
+                data-view-mode="list"
+                onClick={() => handleChangeHomeViewMode('list')}
+              >
+                <ShellIcon name="listChecks" />
+              </button>
+              <button
+                type="button"
+                className={`rwb-rep-view-btn${homeViewMode === 'gallery' ? ' is-active' : ''}`}
+                aria-label="卡片画廊视图"
+                aria-pressed={homeViewMode === 'gallery'}
+                data-tooltip="卡片画廊"
+                data-view-mode="gallery"
+                onClick={() => handleChangeHomeViewMode('gallery')}
+              >
+                <ShellIcon name="grid" />
+              </button>
+            </div>
+          ) : null}
+
+          {topSection === 'reports' ? (
+            <div
+              ref={moreMenuRef}
+              className="rwb-rep-filter-menu"
+              data-report-more-menu=""
+            >
+              <button
+                type="button"
+                className={`rwb-rep-top-ghost-btn rwb-rep-top-icon-btn${moreMenuOpen ? ' is-filtered' : ''}`}
+                aria-label="更多工具"
+                aria-expanded={moreMenuOpen}
+                aria-haspopup="menu"
+                data-tooltip="模板、规则与复盘"
+                data-report-more-trigger=""
+                onClick={() => {
+                  setFilterMenuOpen(false);
+                  setMoreMenuOpen((open) => !open);
+                }}
+              >
+                <ShellIcon name="more" />
+              </button>
+              {moreMenuOpen ? (
+                <div className="rwb-rep-filter-popover" role="menu" aria-label="报告工具库">
+                  <div className="rwb-rep-filter-section">
+                    <div className="rwb-rep-filter-label">工具库</div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="rwb-rep-filter-option"
+                      data-open-report-templates=""
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setAssetsSubTab('templates_rules');
+                        setTemplateFilter(props.allowed ? 'packages' : 'team');
+                        navigateView('templates');
+                      }}
+                    >
+                      <span>通用模板库</span>
+                    </button>
+                    {props.allowed ? (
+                      <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="rwb-rep-filter-option"
+                          data-open-report-rules=""
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            setAssetsSubTab('templates_rules');
+                            setTemplateFilter('rules');
+                            navigateView('templates');
+                          }}
+                        >
+                          <span>全局写作规则</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="rwb-rep-filter-option"
+                          data-open-report-viewpoints=""
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            setAssetsSubTab('viewpoints');
+                            navigateView('library');
+                          }}
+                        >
+                          <span>历史观点复盘</span>
+                        </button>
+                      </>
+                    ) : null}
+                  </div>
+                  {reportSource === 'mine' && props.allowed ? (
+                    <div className="rwb-rep-filter-section">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="rwb-rep-filter-option"
+                        data-open-correction-scan=""
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          setCorrectionScanOpen(true);
+                        }}
+                      >
+                        <span>更正影响扫描</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="rwb-rep-filter-option"
+                        data-refresh-report-workspace=""
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          setDeskRefreshTick((t) => t + 1);
+                          props.onRefresh?.();
+                        }}
+                      >
+                        <span>刷新列表</span>
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           ) : null}
 
           {props.allowed ? (
@@ -969,20 +1314,8 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
               onClick={handleOpenCreate}
             >
               <ShellIcon name="plus" />
-              <span>新建报告</span>
+              <span>新建</span>
             </Button>
-          ) : null}
-
-          {topSection === 'reports' && reportSource === 'mine' && props.allowed ? (
-            <RefreshButton
-              iconOnly
-              size="sm"
-              loading={Boolean(props.loading)}
-              onClick={() => {
-                setDeskRefreshTick((t) => t + 1);
-                props.onRefresh?.();
-              }}
-            />
           ) : null}
         </div>
       </header>
