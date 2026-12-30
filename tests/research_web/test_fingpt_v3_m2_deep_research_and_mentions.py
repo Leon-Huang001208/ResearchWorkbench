@@ -3408,3 +3408,234 @@ def test_compare_prefetch_latest_completed_cn_session_alignment() -> None:
     assert _latest_completed_cn_session(_date(2026, 12, 28)) == _date(2026, 12, 25)  # Mon -> Fri
     assert _latest_completed_cn_session(_date(2026, 12, 27)) == _date(2026, 12, 25)  # Sun -> Fri
     assert _latest_completed_cn_session(_date(2026, 12, 26)) == _date(2026, 12, 25)  # Sat -> Fri
+
+
+@pytest.mark.asyncio
+async def test_compare_studio_v2_1_polish_annual_partial_benchmark_alpha_beta_ir_and_debt_ratio() -> (
+    None
+):
+    """Verify Compare Studio V2.1 backend upgrades:
+    1. Partial-year annotations (`trading_days`, `is_partial`, `label_suffix`) on `annual_returns`.
+    2. Benchmark `excess_return_pct`, `beta`, `information_ratio` on `assets[]` and `metrics[]`
+       ONLY when benchmark is active (and strict `None` for beta/IR when <20 return days).
+    3. `debt_to_asset_pct` enrichment via DataHub `execute_internal_business_query` (`akshare` THS)
+       with bounded TTL cache reuse and strict `None` on failure.
+    4. Continuous `relative_strength` curve with zero `None` gaps on aligned positive series."""
+    from datetime import date as _date
+    from datetime import timedelta as _timedelta
+
+    from app.research_web.fingpt_harness.compare_prefetch import (
+        _CN_DEBT_RATIO_CACHE,
+        _compute_annual_returns,
+        _compute_benchmark_relative_metrics,
+        run_compare_prefetch,
+    )
+
+    _CN_DEBT_RATIO_CACHE.clear()
+
+    # 1. Partial-year annotations on `annual_returns`
+    dates_multi = [
+        "2021-12-28",
+        "2021-12-29",
+        "2021-12-30",
+        "2021-12-31",
+        "2022-01-04",
+        "2022-12-30",
+        "2026-01-05",
+        "2026-12-29",
+    ]
+    prices_multi = {
+        "A.SZ": [100.0, 101.0, 102.0, 105.0, 106.0, 126.0, 130.0, 189.0],
+        "B.SZ": [50.0, 50.5, 51.0, 51.0, 52.0, 56.1, 57.0, 67.32],
+    }
+    ann = _compute_annual_returns(dates_multi, prices_multi, ["A.SZ", "B.SZ"], current_year=2026)
+    assert [r["year"] for r in ann] == [2021, 2022, 2026]
+    assert ann[0]["trading_days"] == 4
+    assert ann[0]["is_partial"] is True
+    assert ann[0]["label_suffix"] == "4日"
+    assert ann[1]["is_partial"] is False
+    assert ann[1]["label_suffix"] is None
+    assert ann[2]["is_partial"] is True
+    assert ann[2]["label_suffix"] == "今年以来"
+
+    # Past-year partial start (>=15 trading days -> "06-01起") and partial end (< Dec 25 -> "至06-30")
+    dates_past = [
+        *[f"2024-06-{d:02d}" for d in range(1, 21)],
+        "2025-01-02",
+        "2025-06-30",
+    ]
+    prices_past = {
+        "A.SZ": [100.0 + i for i in range(len(dates_past))],
+        "B.SZ": [50.0 + i * 0.5 for i in range(len(dates_past))],
+    }
+    ann_past = _compute_annual_returns(dates_past, prices_past, ["A.SZ", "B.SZ"], current_year=2026)
+    assert ann_past[0]["is_partial"] is True
+    assert ann_past[0]["label_suffix"] == "06-01起"
+    assert ann_past[1]["is_partial"] is True
+    assert ann_past[1]["label_suffix"] == "至06-30"
+
+    # 2. Pure math check for `_compute_benchmark_relative_metrics`
+    # <20 return days -> excess_return_pct computed, beta & IR strictly None
+    ex_short, beta_short, ir_short = _compute_benchmark_relative_metrics(
+        [100.0, 105.0, 110.0, 120.0],
+        [1000.0, 1010.0, 1020.0, 1050.0],
+        bm_total_return_pct=5.0,
+    )
+    assert ex_short == 15.0
+    assert beta_short is None
+    assert ir_short is None
+
+    # >=25 return days with deterministic beta ~= 1.5 and positive alpha
+    bm_returns = [0.012 if i % 3 == 0 else (-0.008 if i % 3 == 1 else 0.005) for i in range(30)]
+    bm_series = [1000.0]
+    a_series = [100.0]
+    for i, rb in enumerate(bm_returns):
+        bm_series.append(bm_series[-1] * (1.0 + rb))
+        ra = 1.5 * rb + 0.002 + (0.0005 if i % 2 == 0 else -0.0005)
+        a_series.append(a_series[-1] * (1.0 + ra))
+    bm_tot = round(((bm_series[-1] / bm_series[0]) - 1.0) * 100.0, 2)
+    ex_long, beta_long, ir_long = _compute_benchmark_relative_metrics(
+        a_series, bm_series, bm_total_return_pct=bm_tot
+    )
+    assert ex_long is not None and ex_long > 0
+    assert beta_long is not None and 1.45 <= beta_long <= 1.55
+    assert ir_long is not None and ir_long > 0
+
+    # 3. End-to-end `run_compare_prefetch` with 30 trading days + benchmark + THS debt ratio + cache reuse
+    base_dt = _date(2026, 4, 1)
+    sim_dates: list[str] = []
+    cur = base_dt
+    while len(sim_dates) < 31:
+        if cur.weekday() < 5:
+            sim_dates.append(cur.isoformat())
+        cur += _timedelta(days=1)
+
+    b_series = [50.0]
+    for i, rb in enumerate(bm_returns):
+        b_series.append(b_series[-1] * (1.0 + 0.8 * rb - 0.001))
+
+    class _V21PolishHub:
+        def __init__(self) -> None:
+            self.ths_calls: list[str] = []
+            self._ds: dict[str, list[dict[str, Any]]] = {}
+
+        async def execute_tool(
+            self, session_id: str, call_id: str, tool_name: str, args: dict[str, Any]
+        ) -> dict[str, Any]:
+            ds_id = f"ds-{call_id}"
+            if tool_name == "get_stock_kline":
+                sym = str(args.get("asset") or "")
+                px = a_series if sym == "300308.SZ" else b_series
+                rows = [{"asset": sym, "date": d, "close": p} for d, p in zip(sim_dates, px)]
+                self._ds[ds_id] = rows
+                return {"status": "complete", "provider": "akshare", "dataset_id": ds_id}
+            if tool_name == "get_index_kline" and args.get("index") == "000300.SH":
+                rows = [{"date": d, "close": p} for d, p in zip(sim_dates, bm_series)]
+                self._ds[ds_id] = rows
+                return {"status": "complete", "provider": "akshare", "dataset_id": ds_id}
+            if tool_name == "get_stock_financials":
+                sym = str(args.get("asset") or "")
+                ds = str(args.get("dataset") or "")
+                if ds == "financial_highlights":
+                    rows = [
+                        {
+                            "SECURITY_CODE": sym[:6],
+                            "REPORTDATE": "2026-03-31 00:00:00",
+                            "TOTAL_OPERATE_INCOME": 200e8,
+                            "PARENT_NETPROFIT": 50e8,
+                            "WEIGHTAVG_ROE": 20.0,
+                        }
+                    ]
+                    self._ds[ds_id] = rows
+                    return {"status": "complete", "provider": "ext_eastmoney", "dataset_id": ds_id}
+                if ds == "indicators":
+                    # Simulates WorkDisk lake hit (has bps/ocf_per_share, debt_to_assets=None)
+                    rows = [
+                        {
+                            "asset": sym,
+                            "report_period": "2026-03-31",
+                            "bps": 80.11,
+                            "ocf_per_share": 6.80,
+                            "debt_to_assets": None,
+                        }
+                    ]
+                    self._ds[ds_id] = rows
+                    return {"status": "complete", "provider": "akshare", "dataset_id": ds_id}
+            return {"status": "failed", "error": "unused"}
+
+        async def execute_internal_business_query(
+            self, session_id: str, call_id: str, query: Any
+        ) -> dict[str, Any]:
+            sym = str(query.parameters.get("asset") or "")
+            self.ths_calls.append(sym)
+            if sym == "300308.SZ":
+                ds_id = f"ths-{call_id}"
+                self._ds[ds_id] = [{"report_period": "2026-03-31", "资产负债率": "23.46%"}]
+                return {"status": "complete", "provider": "akshare", "dataset_id": ds_id}
+            return {"status": "failed", "error": "ths_unavailable"}
+
+        def rows(self, session_id: str, dataset_id: str, offset: int, limit: int) -> dict[str, Any]:
+            all_rows = self._ds.get(dataset_id, [])
+            return {"items": all_rows[offset : offset + limit], "total": len(all_rows)}
+
+    hub = _V21PolishHub()
+    tickers2 = [
+        {"symbol": "300308.SZ", "name": "中际旭创", "market": "CN", "asset_type": "stock"},
+        {"symbol": "300502.SZ", "name": "新易盛", "market": "CN", "asset_type": "stock"},
+    ]
+
+    # Run WITHOUT benchmark -> excess/beta/IR strictly None & omitted from metrics[]
+    out_no_bm = await run_compare_prefetch(
+        research_service=SimpleNamespace(datahub=hub),
+        workspace=None,
+        session_id="sess-v21-nobm",
+        referenced_tickers=tickers2,
+        prompt="",
+        compare_options={"window": "3m"},
+        as_of="2026-06-30",
+    )
+    assert out_no_bm is not None
+    b_nobm = out_no_bm["compare_bundle"]
+    a0_nb = next(a for a in b_nobm["assets"] if a["symbol"] == "300308.SZ")
+    a1_nb = next(a for a in b_nobm["assets"] if a["symbol"] == "300502.SZ")
+    assert a0_nb["debt_to_asset_pct"] == 23.46
+    assert a1_nb["debt_to_asset_pct"] is None  # THS failed -> strict None
+    assert (
+        a0_nb["excess_return_pct"] is None
+        and a0_nb["beta"] is None
+        and a0_nb["information_ratio"] is None
+    )
+    nobm_metric_keys = {m["key"] for m in b_nobm["metrics"]}
+    assert "excess_return_pct" not in nobm_metric_keys
+    assert "beta" not in nobm_metric_keys
+    assert "information_ratio" not in nobm_metric_keys
+    assert hub.ths_calls.count("300308.SZ") == 1
+
+    # Run WITH benchmark -> excess/beta/IR populated + 3 risk rows emitted + 300308.SZ debt cached (no 2nd THS call!)
+    out_bm = await run_compare_prefetch(
+        research_service=SimpleNamespace(datahub=hub),
+        workspace=None,
+        session_id="sess-v21-bm",
+        referenced_tickers=tickers2,
+        prompt="",
+        compare_options={"window": "3m", "benchmark_symbol": "000300.SH"},
+        as_of="2026-06-30",
+    )
+    assert out_bm is not None
+    b_bm = out_bm["compare_bundle"]
+    a0 = next(a for a in b_bm["assets"] if a["symbol"] == "300308.SZ")
+    assert a0["debt_to_asset_pct"] == 23.46
+    assert hub.ths_calls.count("300308.SZ") == 1  # served from TTL cache!
+    assert a0["excess_return_pct"] == ex_long
+    assert a0["beta"] == beta_long
+    assert a0["information_ratio"] == ir_long
+    bm_metrics_by_key = {m["key"]: m for m in b_bm["metrics"]}
+    assert bm_metrics_by_key["excess_return_pct"]["group"] == "risk"
+    assert bm_metrics_by_key["excess_return_pct"]["format"] == "signed_pct"
+    assert bm_metrics_by_key["beta"]["group"] == "risk"
+    assert bm_metrics_by_key["beta"]["better"] is None
+    assert bm_metrics_by_key["information_ratio"]["group"] == "risk"
+    assert bm_metrics_by_key["information_ratio"]["better"] == "high"
+    # Verify relative_strength series has zero None gaps
+    rs_view = next(v for v in b_bm["chart_spec"]["views"] if v["id"] == "relative_strength")
+    assert all(v is not None for s in rs_view["series"] for v in s["data"])
