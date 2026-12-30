@@ -1874,7 +1874,7 @@ test('Plan outline card filters out tool/methodology noise, supports supplement 
     const composerEditor = env.root.querySelector('.fg-rich-editor');
     assert.equal(
       composerEditor?.getAttribute('data-placeholder'),
-      '可直接调整上方提纲并点「开始研究」，或在此补充要求…',
+      '可直接调整上方提纲并点「开始执行」，或在此补充要求…',
       'Composer placeholder guides user to confirm outline above while blueprint is pending',
     );
 

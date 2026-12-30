@@ -1169,7 +1169,7 @@
 #app .app-shell #main .fg-plan-outline-card textarea.fg-plan-outline-editor:focus-visible {
   outline: none;
   border: 0;
-  border-bottom: 1px solid var(--text);
+  border-bottom: 1px solid color-mix(in srgb, var(--text) 36%, transparent);
   box-shadow: none;
 }
 .fg-plan-outline-editor-bar {
@@ -1400,7 +1400,7 @@
 #app .app-shell #main .fg-plan-outline-card input.fg-plan-subtask-input:focus-visible {
   outline: none;
   border: 0;
-  border-bottom: 1px solid var(--text);
+  border-bottom: 1px solid color-mix(in srgb, var(--text) 36%, transparent);
   box-shadow: none;
 }
 .fg-plan-subtask-remove {
@@ -1497,7 +1497,7 @@
 #app .app-shell #main .fg-plan-outline-card input.fg-plan-subtask-add-input:focus-visible {
   outline: none;
   border: 0;
-  border-bottom: 1px solid var(--text);
+  border-bottom: 1px solid color-mix(in srgb, var(--text) 36%, transparent);
   box-shadow: none;
 }
 @media (hover: none) {
@@ -1578,7 +1578,7 @@
 #app .app-shell #main .fg-plan-outline-card input.fg-plan-outline-add-input:focus-visible {
   outline: none;
   border: 0;
-  border-bottom: 1px solid var(--text);
+  border-bottom: 1px solid color-mix(in srgb, var(--text) 36%, transparent);
   box-shadow: none;
 }
 .fg-plan-outline-questions {
@@ -1711,7 +1711,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-2) 0 var(--space-1);
+  padding: var(--space-2) 0 var(--space-2-5);
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -1738,7 +1738,7 @@
   font-size: var(--text-xs);
   font-weight: var(--weight-normal);
   letter-spacing: 0.04em;
-  opacity: 0.42;
+  opacity: 0.34;
   cursor: pointer;
   transition: color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard);
 }
@@ -1748,8 +1748,7 @@
 }
 .fg-plan-q-tab.is-answered {
   color: var(--text);
-  opacity: 0.72;
-  border-bottom-color: color-mix(in srgb, var(--text) 28%, transparent);
+  opacity: 0.78;
 }
 .fg-plan-q-tab.is-active {
   color: var(--text);
@@ -1770,13 +1769,13 @@
   gap: var(--space-3);
   padding: var(--space-0-5) 0 var(--space-1-5);
   border: 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
   border-radius: 0;
   background: transparent;
   transition: border-color var(--duration-fast) var(--ease-standard);
 }
 .fg-plan-q-input-wrap:focus-within {
-  border-bottom-color: var(--text);
+  border-bottom-color: color-mix(in srgb, var(--text) 36%, transparent);
 }
 .fg-plan-q-input,
 #app .app-shell #main .fg-plan-outline-card textarea.fg-plan-q-input {
