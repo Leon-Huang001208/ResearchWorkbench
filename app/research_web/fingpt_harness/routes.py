@@ -165,6 +165,8 @@ class CompareOptionsPayload(BaseModel):
     )
     start_date: str | date | None = None
     end_date: str | date | None = None
+    benchmark_symbol: str | None = Field(default=None, max_length=64)
+    base_symbol: str | None = Field(default=None, max_length=64)
 
 
 class ComparePreviewRequest(BaseModel):
@@ -178,6 +180,8 @@ class ComparePreviewRequest(BaseModel):
     start_date: str | date | None = None
     end_date: str | date | None = None
     as_of: str | date | None = None
+    benchmark_symbol: str | None = Field(default=None, max_length=64)
+    base_symbol: str | None = Field(default=None, max_length=64)
 
 
 class StartTurnRequest(BaseModel):
@@ -707,6 +711,16 @@ def create_router(
                     "dimensions": list(body.dimensions),
                     **({"start_date": validated_start} if validated_start else {}),
                     **({"end_date": validated_end} if validated_end else {}),
+                    **(
+                        {"benchmark_symbol": body.benchmark_symbol.strip()}
+                        if isinstance(body.benchmark_symbol, str) and body.benchmark_symbol.strip()
+                        else {}
+                    ),
+                    **(
+                        {"base_symbol": body.base_symbol.strip()}
+                        if isinstance(body.base_symbol, str) and body.base_symbol.strip()
+                        else {}
+                    ),
                 },
                 as_of=validated_as_of,
             )

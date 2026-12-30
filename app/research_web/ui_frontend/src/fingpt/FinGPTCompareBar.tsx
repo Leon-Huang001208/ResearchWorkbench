@@ -69,6 +69,234 @@ export function formatCompareRangeLabel(
   return `${shortIsoDate(start)} ~ ${shortIsoDate(end)}`;
 }
 
+export function FinGPTInlineTickerSearch({
+  selectedSymbols,
+  showVsPrefix = false,
+  menuDirection = 'auto',
+  placeholder = '输入代码或名称…',
+  onSearchTickers,
+  onPick,
+  onClose,
+  onBackspaceEmpty,
+  keepOpenOnPick = false,
+  inputDataAttr = 'data-compare-search-input',
+  menuDataAttr = 'data-compare-search-menu',
+}: {
+  selectedSymbols: string[];
+  showVsPrefix?: boolean;
+  menuDirection?: 'auto' | 'down';
+  placeholder?: string;
+  onSearchTickers: (query: string, signal?: AbortSignal) => Promise<MentionTickerItem[]>;
+  onPick: (ticker: ReferencedTickerPayload) => void;
+  onClose: () => void;
+  onBackspaceEmpty?: () => void;
+  keepOpenOnPick?: boolean;
+  inputDataAttr?: string;
+  menuDataAttr?: string;
+}) {
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<MentionTickerItem[]>([]);
+  const [resultsQuery, setResultsQuery] = useState<string | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const trimmedQuery = query.trim();
+  const selectedSet = new Set(selectedSymbols.map((s) => s.trim().toUpperCase()));
+  const queryLower = trimmedQuery.toLowerCase();
+  const filteredResults = results.filter((item) => {
+    if (selectedSet.has(item.symbol.trim().toUpperCase())) return false;
+    if (!queryLower) return true;
+    if (resultsQuery === trimmedQuery) return true;
+    return (
+      item.symbol.toLowerCase().includes(queryLower) ||
+      (item.name || '').toLowerCase().includes(queryLower)
+    );
+  });
+
+  useEffect(() => {
+    const onPointerDown = (ev: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(ev.target as Node)) {
+        onClose();
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [onClose]);
+
+  useEffect(() => {
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, []);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    const timer = window.setTimeout(() => {
+      abortRef.current?.abort();
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+      setSearching(true);
+      void onSearchTickers(trimmed, ctrl.signal)
+        .then((items) => {
+          if (ctrl.signal.aborted) return;
+          setResults(items);
+          setResultsQuery(trimmed);
+          setActiveIdx(0);
+        })
+        .catch(() => {
+          if (ctrl.signal.aborted) return;
+          setResults([]);
+          setResultsQuery(trimmed);
+        })
+        .finally(() => {
+          if (!ctrl.signal.aborted) setSearching(false);
+        });
+    }, trimmed ? 120 : 0);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [query, onSearchTickers]);
+
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+    },
+    [],
+  );
+
+  const commitCandidate = (item: MentionTickerItem) => {
+    onPick({
+      symbol: item.symbol,
+      name: item.name || item.symbol,
+      market: item.market,
+      asset_type: item.assetType,
+    });
+    setQuery('');
+    setActiveIdx(0);
+    if (keepOpenOnPick) {
+      requestAnimationFrame(() => inputRef.current?.focus());
+    } else {
+      onClose();
+    }
+  };
+
+  const inputExtraProps = { [inputDataAttr]: 'true' };
+  const menuExtraProps = { [menuDataAttr]: 'true' };
+
+  return (
+    <div
+      className={`fg-compare-search-wrap${menuDirection === 'down' ? ' is-down' : ''}`}
+      ref={wrapRef}
+      data-compare-search-open="true"
+    >
+      {showVsPrefix && (
+        <span className="fg-compare-vs" aria-hidden="true">
+          vs
+        </span>
+      )}
+      <input
+        ref={inputRef}
+        type="text"
+        className="fg-compare-search-input"
+        {...inputExtraProps}
+        value={query}
+        placeholder={placeholder}
+        aria-label="搜索并添加对比标的"
+        aria-autocomplete="list"
+        aria-expanded="true"
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setActiveIdx(0);
+        }}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (filteredResults.length > 0) {
+              setActiveIdx((i) => (i + 1) % filteredResults.length);
+            }
+            return;
+          }
+          if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (filteredResults.length > 0) {
+              setActiveIdx((i) => (i - 1 + filteredResults.length) % filteredResults.length);
+            }
+            return;
+          }
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            const picked = filteredResults[activeIdx] || filteredResults[0];
+            if (picked) commitCandidate(picked);
+            return;
+          }
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            onClose();
+            return;
+          }
+          if (e.key === 'Backspace' && !query && onBackspaceEmpty) {
+            e.preventDefault();
+            onBackspaceEmpty();
+          }
+        }}
+      />
+
+      <div className="fg-compare-search-menu" role="listbox" aria-label="匹配标的" {...menuExtraProps}>
+        {searching && filteredResults.length === 0 ? (
+          <div className="fg-compare-search-empty">正在检索标的…</div>
+        ) : filteredResults.length === 0 ? (
+          <div className="fg-compare-search-empty">
+            {query.trim() ? `未找到「${query.trim()}」` : '输入代码、简称或拼音检索'}
+          </div>
+        ) : (
+          filteredResults.slice(0, 8).map((item, idx) => {
+            const title = item.name && item.name !== item.symbol ? item.name : item.symbol;
+            const active = idx === activeIdx;
+            return (
+              <button
+                key={item.symbol}
+                type="button"
+                role="option"
+                aria-selected={active}
+                className={`fg-compare-search-item${active ? ' is-active' : ''}`}
+                data-compare-search-option={item.symbol}
+                onMouseEnter={() => setActiveIdx(idx)}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  commitCandidate(item);
+                }}
+              >
+                <span className="fg-compare-search-item-main fg-inline-token--ticker">
+                  <InlineTokenGlyph
+                    token={{
+                      kind: 'ticker',
+                      symbol: item.symbol,
+                      label: title,
+                      asset_type: item.assetType,
+                      market: item.market,
+                    }}
+                    size={14}
+                  />
+                  <span className="fg-compare-search-item-name">{title}</span>
+                  {item.name && item.name !== item.symbol && (
+                    <span className="fg-compare-search-item-code is-num">{item.symbol}</span>
+                  )}
+                </span>
+                {item.market && <span className="fg-compare-search-item-meta">{item.market}</span>}
+              </button>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function FinGPTCompareBar({
   tickers,
   windowId,
@@ -93,36 +321,14 @@ export function FinGPTCompareBar({
   const [menuOpen, setMenuOpen] = useState(false);
   const [customView, setCustomView] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<MentionTickerItem[]>([]);
-  const [resultsQuery, setResultsQuery] = useState<string | null>(null);
-  const [searching, setSearching] = useState(false);
-  const [activeIdx, setActiveIdx] = useState(0);
   const menuWrapRef = useRef<HTMLDivElement | null>(null);
-  const searchWrapRef = useRef<HTMLDivElement | null>(null);
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const searchAbortRef = useRef<AbortController | null>(null);
   const canAddMore = tickers.length < 6;
   const resolvedBounds = resolveCompareDateBounds(windowId, startDate, endDate);
   const activeWindowLabel = `${shortIsoDate(resolvedBounds.start)} ~ ${shortIsoDate(resolvedBounds.end)}`;
 
-  const trimmedQuery = query.trim();
-  const selectedSet = new Set(tickers.map((t) => t.symbol.trim().toUpperCase()));
-  const queryLower = trimmedQuery.toLowerCase();
-  const filteredResults = results.filter((item) => {
-    if (selectedSet.has(item.symbol.trim().toUpperCase())) return false;
-    if (!queryLower) return true;
-    if (resultsQuery === trimmedQuery) return true;
-    return (
-      item.symbol.toLowerCase().includes(queryLower) ||
-      (item.name || '').toLowerCase().includes(queryLower)
-    );
-  });
-
   useEffect(() => {
     if (!canAddMore && searchOpen) {
       setSearchOpen(false);
-      setQuery('');
     }
   }, [canAddMore, searchOpen]);
 
@@ -149,82 +355,6 @@ export function FinGPTCompareBar({
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [menuOpen]);
-
-  useEffect(() => {
-    if (!searchOpen) {
-      searchAbortRef.current?.abort();
-      searchAbortRef.current = null;
-      return;
-    }
-    const onPointerDown = (ev: MouseEvent) => {
-      if (searchWrapRef.current && !searchWrapRef.current.contains(ev.target as Node)) {
-        setSearchOpen(false);
-        setQuery('');
-      }
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-    };
-  }, [searchOpen]);
-
-  useEffect(() => {
-    if (!searchOpen) return;
-    requestAnimationFrame(() => searchInputRef.current?.focus());
-  }, [searchOpen]);
-
-  useEffect(() => {
-    if (!searchOpen) return;
-    const trimmed = query.trim();
-    const timer = window.setTimeout(() => {
-      searchAbortRef.current?.abort();
-      const ctrl = new AbortController();
-      searchAbortRef.current = ctrl;
-      setSearching(true);
-      void onSearchTickers(trimmed, ctrl.signal)
-        .then((items) => {
-          if (ctrl.signal.aborted) return;
-          setResults(items);
-          setResultsQuery(trimmed);
-          setActiveIdx(0);
-        })
-        .catch(() => {
-          if (ctrl.signal.aborted) return;
-          setResults([]);
-          setResultsQuery(trimmed);
-        })
-        .finally(() => {
-          if (!ctrl.signal.aborted) setSearching(false);
-        });
-    }, trimmed ? 120 : 0);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [searchOpen, query, onSearchTickers]);
-
-  useEffect(
-    () => () => {
-      searchAbortRef.current?.abort();
-    },
-    [],
-  );
-
-  const commitCandidate = (item: MentionTickerItem) => {
-    onPickTicker({
-      symbol: item.symbol,
-      name: item.name || item.symbol,
-      market: item.market,
-      asset_type: item.assetType,
-    });
-    setQuery('');
-    setActiveIdx(0);
-    if (tickers.length + 1 >= 6) {
-      setSearchOpen(false);
-      onDoneSearch?.();
-    } else {
-      requestAnimationFrame(() => searchInputRef.current?.focus());
-    }
-  };
 
   return (
     <div className="fg-compare-bar" data-compare-bar="true" role="region" aria-label="横向对比配置">
@@ -267,112 +397,28 @@ export function FinGPTCompareBar({
         })}
 
         {canAddMore && searchOpen && (
-          <div className="fg-compare-search-wrap" ref={searchWrapRef} data-compare-search-open="true">
-            {tickers.length > 0 && (
-              <span className="fg-compare-vs" aria-hidden="true">
-                vs
-              </span>
-            )}
-            <input
-              ref={searchInputRef}
-              type="text"
-              className="fg-compare-search-input"
-              data-compare-search-input="true"
-              value={query}
-              placeholder="输入代码或名称…"
-              aria-label="搜索并添加对比标的"
-              aria-autocomplete="list"
-              aria-expanded="true"
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setActiveIdx(0);
-              }}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return;
-                if (e.key === 'ArrowDown') {
-                  e.preventDefault();
-                  if (filteredResults.length > 0) {
-                    setActiveIdx((i) => (i + 1) % filteredResults.length);
-                  }
-                  return;
-                }
-                if (e.key === 'ArrowUp') {
-                  e.preventDefault();
-                  if (filteredResults.length > 0) {
-                    setActiveIdx((i) => (i - 1 + filteredResults.length) % filteredResults.length);
-                  }
-                  return;
-                }
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  const picked = filteredResults[activeIdx] || filteredResults[0];
-                  if (picked) commitCandidate(picked);
-                  return;
-                }
-                if (e.key === 'Escape') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setSearchOpen(false);
-                  setQuery('');
-                  onDoneSearch?.();
-                  return;
-                }
-                if (e.key === 'Backspace' && !query && tickers.length > 0) {
-                  e.preventDefault();
-                  const last = tickers[tickers.length - 1];
-                  if (last) onRemoveTicker(last.symbol);
-                }
-              }}
-            />
-
-            <div className="fg-compare-search-menu" role="listbox" aria-label="匹配标的" data-compare-search-menu="true">
-              {searching && filteredResults.length === 0 ? (
-                <div className="fg-compare-search-empty">正在检索标的…</div>
-              ) : filteredResults.length === 0 ? (
-                <div className="fg-compare-search-empty">
-                  {query.trim() ? `未找到「${query.trim()}」` : '输入代码、简称或拼音检索'}
-                </div>
-              ) : (
-                filteredResults.slice(0, 8).map((item, idx) => {
-                  const title = item.name && item.name !== item.symbol ? item.name : item.symbol;
-                  const active = idx === activeIdx;
-                  return (
-                    <button
-                      key={item.symbol}
-                      type="button"
-                      role="option"
-                      aria-selected={active}
-                      className={`fg-compare-search-item${active ? ' is-active' : ''}`}
-                      data-compare-search-option={item.symbol}
-                      onMouseEnter={() => setActiveIdx(idx)}
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        commitCandidate(item);
-                      }}
-                    >
-                      <span className="fg-compare-search-item-main fg-inline-token--ticker">
-                        <InlineTokenGlyph
-                          token={{
-                            kind: 'ticker',
-                            symbol: item.symbol,
-                            label: title,
-                            asset_type: item.assetType,
-                            market: item.market,
-                          }}
-                          size={14}
-                        />
-                        <span className="fg-compare-search-item-name">{title}</span>
-                        {item.name && item.name !== item.symbol && (
-                          <span className="fg-compare-search-item-code is-num">{item.symbol}</span>
-                        )}
-                      </span>
-                      {item.market && <span className="fg-compare-search-item-meta">{item.market}</span>}
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
+          <FinGPTInlineTickerSearch
+            selectedSymbols={tickers.map((t) => t.symbol)}
+            showVsPrefix={tickers.length > 0}
+            menuDirection="auto"
+            keepOpenOnPick={tickers.length + 1 < 6}
+            onSearchTickers={onSearchTickers}
+            onPick={(picked) => {
+              onPickTicker(picked);
+              if (tickers.length + 1 >= 6) {
+                setSearchOpen(false);
+                onDoneSearch?.();
+              }
+            }}
+            onClose={() => {
+              setSearchOpen(false);
+              onDoneSearch?.();
+            }}
+            onBackspaceEmpty={() => {
+              const last = tickers[tickers.length - 1];
+              if (last) onRemoveTicker(last.symbol);
+            }}
+          />
         )}
 
         {canAddMore && !searchOpen && (

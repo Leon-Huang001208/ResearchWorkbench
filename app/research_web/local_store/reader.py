@@ -1982,7 +1982,11 @@ class LocalDataReader:
 
             raw_periods = params.get("periods")
             req_periods: set[str] = set()
-            if isinstance(raw_periods, str) and raw_periods.strip():
+            period_limit: int | None = None
+            if isinstance(raw_periods, int) and not isinstance(raw_periods, bool):
+                if raw_periods > 0:
+                    period_limit = raw_periods
+            elif isinstance(raw_periods, str) and raw_periods.strip():
                 req_periods.add(normalize_date_str(raw_periods.strip()))
             elif isinstance(raw_periods, (list, tuple, set)):
                 req_periods = {
@@ -1990,6 +1994,144 @@ class LocalDataReader:
                 }
 
             req_schema = str(params.get("schema_version") or "").strip() or None
+
+            # CN A-share `indicators` / `metrics` read-through from WorkDisk `financial_records_pit`
+            # (`eastmoney_pit_cpd` rows carry ROE, gross/net margin, revenue, net profit, YoY, BPS, OCF/share).
+            if (
+                req_stmts in ({"indicators"}, {"metrics"})
+                and req_schema is None
+                and asset.endswith((".SH", ".SZ", ".BJ"))
+                and exact_source in (None, "akshare")
+                and (allowed_sources is None or "akshare" in allowed_sources)
+            ):
+                ind_clauses = [
+                    "symbol = ?",
+                    "report_type = 'profit'",
+                    "source = 'eastmoney_pit_cpd'",
+                ]
+                ind_params: list[Any] = [asset]
+                if as_of_day is not None:
+                    ind_clauses.append("available_at <= ?")
+                    ind_clauses.append("business_date <= ?")
+                    ind_params.extend([as_of_day, as_of_day])
+                if req_periods:
+                    ordered_p = sorted(req_periods)
+                    ind_clauses.append(f"business_date IN ({','.join(['?'] * len(ordered_p))})")
+                    ind_params.extend(ordered_p)
+
+                ind_rows_db = conn.execute(
+                    f"""
+                    SELECT symbol, business_date, available_at, pit_basis,
+                           roe_avg, net_profit, np_margin, gp_margin, eps_ttm,
+                           yoy_ni, raw_json, source
+                    FROM financial_records_pit
+                    WHERE {' AND '.join(ind_clauses)}
+                    ORDER BY business_date DESC, available_at DESC
+                    """,
+                    ind_params,
+                ).fetchall()
+                if ind_rows_db:
+                    # Deduplicate by reporting period keeping latest available_at within PIT cutoff
+                    dedup_rows: list[Any] = []
+                    seen_dates: set[str] = set()
+                    for row in ind_rows_db:
+                        bdate = str(row["business_date"])
+                        if bdate in seen_dates:
+                            continue
+                        seen_dates.add(bdate)
+                        dedup_rows.append(row)
+                        if period_limit is not None and len(dedup_rows) >= period_limit:
+                            break
+                    if not req_periods or req_periods.issubset(seen_dates):
+
+                        def _opt_f(val: Any) -> float | None:
+                            if val is None or isinstance(val, bool):
+                                return None
+                            try:
+                                num = float(val)
+                            except (TypeError, ValueError):
+                                return None
+                            return num if math.isfinite(num) else None
+
+                        def _pct_or_ratio(pct_val: Any, ratio_val: Any) -> float | None:
+                            pv = _opt_f(pct_val)
+                            if pv is not None:
+                                return round(pv, 4)
+                            rv = _opt_f(ratio_val)
+                            return round(rv * 100.0, 4) if rv is not None else None
+
+                        ind_out: list[dict[str, Any]] = []
+                        for r in dedup_rows:
+                            rj: dict[str, Any] = {}
+                            raw_txt = r["raw_json"]
+                            if isinstance(raw_txt, str) and raw_txt.strip():
+                                try:
+                                    parsed_rj = json.loads(raw_txt)
+                                    if isinstance(parsed_rj, dict):
+                                        rj = parsed_rj
+                                except ValueError:
+                                    rj = {}
+                            np_m = _opt_f(r["np_margin"])
+                            ind_out.append(
+                                {
+                                    "asset": str(r["symbol"]),
+                                    "report_period": str(r["business_date"]),
+                                    "pub_date": str(r["available_at"]),
+                                    "statement": "indicators",
+                                    "revenue": _opt_f(rj.get("revenue")),
+                                    "net_profit": (
+                                        _opt_f(rj.get("parent_netprofit"))
+                                        if _opt_f(rj.get("parent_netprofit")) is not None
+                                        else _opt_f(r["net_profit"])
+                                    ),
+                                    "roe": _pct_or_ratio(rj.get("weightavg_roe_pct"), r["roe_avg"]),
+                                    "gross_profit_margin": _pct_or_ratio(
+                                        rj.get("gross_margin_pct"), r["gp_margin"]
+                                    ),
+                                    "net_profit_margin": (
+                                        round(np_m * 100.0, 4) if np_m is not None else None
+                                    ),
+                                    "revenue_yoy": _opt_f(rj.get("yoy_rev_pct")),
+                                    "net_profit_yoy": _pct_or_ratio(
+                                        rj.get("yoy_ni_pct"), r["yoy_ni"]
+                                    ),
+                                    "eps": _opt_f(rj.get("basic_eps")),
+                                    "eps_ttm": _opt_f(r["eps_ttm"]),
+                                    "bps": _opt_f(rj.get("bps")),
+                                    "ocf_per_share": _opt_f(rj.get("ocf_ps")),
+                                    # Not stored in `eastmoney_pit_cpd`; strictly None (never fabricated)
+                                    "debt_to_assets": None,
+                                }
+                            )
+                        raw_bytes = [canonical_json_bytes(ind_out)]
+                        ind_res = providers.Result(
+                            rows=ind_out,
+                            raw=raw_bytes,
+                            source_url="unified-lake://financial_records_pit/eastmoney_pit_cpd",
+                            status="complete",
+                            pages_fetched=1,
+                            provider_total=len(ind_out),
+                            pagination_complete=True,
+                            fields={},
+                            as_of=max((str(r["business_date"]) for r in dedup_rows), default=None),
+                            raw_bytes=sum(len(b) for b in raw_bytes),
+                            provider_id="akshare",
+                            metadata={
+                                "local_store_hit": True,
+                                "unified_lake_hit": True,
+                                "local_store_sources": ["akshare"],
+                                "local_store_dataset_id": "unified_lake.financial_records_pit.indicators",
+                                "lake_raw_source": "eastmoney_pit_cpd",
+                                "availability_basis": str(
+                                    dedup_rows[0]["pit_basis"] or "official_release"
+                                ),
+                                "historical_point_in_time": True,
+                                "quality_accepted": True,
+                            },
+                        )
+                        return LocalReadThroughPlan(
+                            status="complete", local_result=ind_res, source="akshare"
+                        )
 
             clauses = ["symbol = ?"]
             sql_params = [asset]
@@ -2100,6 +2242,142 @@ class LocalDataReader:
                 metadata=metadata,
             )
             return LocalReadThroughPlan(status="complete", local_result=res, source=mapped_source)
+
+        if (
+            cap == "external_data"
+            and query.source == "ext_eastmoney"
+            and str(params.get("dataset") or "").strip() == "stock-financial-highlights"
+            and exact_source in (None, "ext_eastmoney")
+            and (allowed_sources is None or "ext_eastmoney" in allowed_sources)
+        ):
+            args_raw = params.get("arguments_json")
+            code6 = ""
+            page_num = 1
+            if isinstance(args_raw, str) and args_raw.strip():
+                try:
+                    parsed_args = json.loads(args_raw)
+                    inner = parsed_args.get("params") if isinstance(parsed_args, dict) else None
+                    if isinstance(inner, dict):
+                        code6 = str(inner.get("code") or "").strip().upper().split(".")[0]
+                        page_num = int(inner.get("page") or 1)
+                except (ValueError, TypeError):
+                    code6 = ""
+            if len(code6) == 6 and code6.isdigit() and page_num == 1:
+                hl_clauses = [
+                    "symbol IN (?, ?, ?)",
+                    "report_type = 'profit'",
+                    "source = 'eastmoney_pit_cpd'",
+                ]
+                hl_params: list[Any] = [f"{code6}.SH", f"{code6}.SZ", f"{code6}.BJ"]
+                if as_of_day is not None:
+                    hl_clauses.append("available_at <= ?")
+                    hl_clauses.append("business_date <= ?")
+                    hl_params.extend([as_of_day, as_of_day])
+                hl_rows_db = conn.execute(
+                    f"""
+                    SELECT symbol, business_date, available_at, pit_basis,
+                           roe_avg, net_profit, np_margin, gp_margin, yoy_ni, raw_json
+                    FROM financial_records_pit
+                    WHERE {' AND '.join(hl_clauses)}
+                    ORDER BY business_date DESC, available_at DESC
+                    """,
+                    hl_params,
+                ).fetchall()
+                if hl_rows_db:
+                    dedup_hl: list[Any] = []
+                    seen_hl_dates: set[str] = set()
+                    for row in hl_rows_db:
+                        sym_str = str(row["symbol"]).upper()
+                        if not sym_str.endswith((".SH", ".SZ", ".BJ")):
+                            continue
+                        bdate = str(row["business_date"])
+                        if bdate in seen_hl_dates:
+                            continue
+                        seen_hl_dates.add(bdate)
+                        dedup_hl.append(row)
+                        if len(dedup_hl) >= 20:
+                            break
+                    if dedup_hl:
+
+                        def _opt_hl(val: Any) -> float | None:
+                            if val is None or isinstance(val, bool):
+                                return None
+                            try:
+                                num = float(val)
+                            except (TypeError, ValueError):
+                                return None
+                            return num if math.isfinite(num) else None
+
+                        def _pct_hl(pct_val: Any, ratio_val: Any) -> float | None:
+                            pv = _opt_hl(pct_val)
+                            if pv is not None:
+                                return round(pv, 4)
+                            rv = _opt_hl(ratio_val)
+                            return round(rv * 100.0, 4) if rv is not None else None
+
+                        hl_out: list[dict[str, Any]] = []
+                        for r in dedup_hl:
+                            rj = {}
+                            raw_txt = r["raw_json"]
+                            if isinstance(raw_txt, str) and raw_txt.strip():
+                                try:
+                                    parsed_rj = json.loads(raw_txt)
+                                    if isinstance(parsed_rj, dict):
+                                        rj = parsed_rj
+                                except ValueError:
+                                    rj = {}
+                            np_m = _opt_hl(r["np_margin"])
+                            hl_out.append(
+                                {
+                                    "SECURITY_CODE": code6,
+                                    "REPORTDATE": f"{r['business_date']} 00:00:00",
+                                    "NOTICE_DATE": str(r["available_at"]),
+                                    "TOTAL_OPERATE_INCOME": _opt_hl(rj.get("revenue")),
+                                    "PARENT_NETPROFIT": (
+                                        _opt_hl(rj.get("parent_netprofit"))
+                                        if _opt_hl(rj.get("parent_netprofit")) is not None
+                                        else _opt_hl(r["net_profit"])
+                                    ),
+                                    "WEIGHTAVG_ROE": _pct_hl(
+                                        rj.get("weightavg_roe_pct"), r["roe_avg"]
+                                    ),
+                                    "XSMLL": _pct_hl(rj.get("gross_margin_pct"), r["gp_margin"]),
+                                    "XSJLL": round(np_m * 100.0, 4) if np_m is not None else None,
+                                    "TOTALOPERATEREVETZ": _opt_hl(rj.get("yoy_rev_pct")),
+                                    "PARENTNETPROFITTZ": _pct_hl(rj.get("yoy_ni_pct"), r["yoy_ni"]),
+                                    "BPS": _opt_hl(rj.get("bps")),
+                                    "MGJYXJJE": _opt_hl(rj.get("ocf_ps")),
+                                }
+                            )
+                        raw_bytes = [canonical_json_bytes(hl_out)]
+                        hl_res = providers.Result(
+                            rows=hl_out,
+                            raw=raw_bytes,
+                            source_url="unified-lake://financial_records_pit/eastmoney_pit_cpd",
+                            status="complete",
+                            pages_fetched=1,
+                            provider_total=len(hl_out),
+                            pagination_complete=True,
+                            fields={},
+                            as_of=max((str(r["business_date"]) for r in dedup_hl), default=None),
+                            raw_bytes=sum(len(b) for b in raw_bytes),
+                            provider_id="ext_eastmoney",
+                            metadata={
+                                "local_store_hit": True,
+                                "unified_lake_hit": True,
+                                "local_store_sources": ["ext_eastmoney"],
+                                "local_store_dataset_id": "unified_lake.financial_records_pit.highlights",
+                                "lake_raw_source": "eastmoney_pit_cpd",
+                                "availability_basis": str(
+                                    dedup_hl[0]["pit_basis"] or "official_release"
+                                ),
+                                "historical_point_in_time": True,
+                                "quality_accepted": True,
+                            },
+                        )
+                        return LocalReadThroughPlan(
+                            status="complete", local_result=hl_res, source="ext_eastmoney"
+                        )
 
         if cap == "derivatives_data":
             raw_asset = str(params.get("asset") or params.get("symbol") or "").strip().upper()
