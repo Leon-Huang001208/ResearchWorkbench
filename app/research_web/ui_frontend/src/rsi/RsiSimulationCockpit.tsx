@@ -4,6 +4,7 @@ import { ShellIcon } from '../icons';
 import { simulationRuns, usableEntries, type Entry, type Gap, type Snapshot } from '../rsi-model';
 import { stageUrl } from '../rsi-navigation';
 import '../styles/rsi-workbench-m5m7.css';
+import '../styles/rsi-m6m7-editorial.css';
 
 export interface RsiSimulationCockpitProps {
   snapshot: Snapshot;
@@ -41,6 +42,7 @@ export interface SimulationRunTimeline {
   runId: string;
   account: string;
   state: string;
+  stateLabel: string;
   isSample: boolean;
   observationComplete: boolean;
   sampleComplete: boolean;
@@ -48,6 +50,11 @@ export interface SimulationRunTimeline {
   expiresAt: string;
   durationDays: number | null;
   elapsedDays: number | null;
+  remainingDays: number | null;
+  progressRatio: number | null;
+  latestTargetWeight: number | null;
+  latestSignalPeriod: string;
+  requiredEvents: string[];
   missingPeriods: string[];
   missingReconciliationDays: number | null;
   missingEvents: string[];
@@ -107,11 +114,25 @@ const EVENT_LABELS: Record<string, string> = {
   settle: '结算',
   cancel: '撤单',
   pause: '暂停',
+  end: '结束',
   mark: '估值',
   dividend: '分红',
   fee: '费用',
   fx: '汇兑',
 };
+
+const SIM_STATE_LABELS: Record<string, string> = {
+  running: '运行中',
+  paused: '已暂停',
+  ended: '已结束',
+  stopped: '已停止',
+  approved: '已批准',
+  unknown: '状态未知',
+};
+
+export function formatSimState(state: string): string {
+  return SIM_STATE_LABELS[state] ?? '状态未知';
+}
 
 function fmtNum(value: unknown, digits = 0): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '--';
@@ -119,6 +140,19 @@ function fmtNum(value: unknown, digits = 0): string {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   });
+}
+
+function fmtPct(value: number | null, digits = 1): string {
+  if (value === null || !Number.isFinite(value)) return '--';
+  return `${(value * 100).toLocaleString('en-US', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })}%`;
+}
+
+function fmtShortDate(iso: string): string {
+  if (!iso || iso === '--') return '--';
+  return iso.length >= 10 ? iso.slice(0, 10) : iso;
 }
 
 function accountText(raw: RawSimResult['account']): string {
@@ -182,8 +216,8 @@ export function buildFreezeChecklist(snapshot: Snapshot): FreezeConditionItem[] 
         duration !== null
           ? typeof source?.missing_days === 'number' && source.missing_days > 0
             ? `尚缺 ${fmtNum(source.missing_days)} 个对账日`
-            : '须按自然日持续逐日对账至期满'
-          : '请先在冻结模拟条件中设定 1–3650 天观察期',
+            : '按自然日逐日对账至观察期满'
+          : '先在冻结模拟条件中设定 1–3650 天观察期',
       progressRatio: durationRatio,
     },
     {
@@ -193,22 +227,22 @@ export function buildFreezeChecklist(snapshot: Snapshot): FreezeConditionItem[] 
       summary:
         requiredEvents.length > 0
           ? missingEvents.length === 0
-            ? `已齐备 (${requiredEvents.length} 项)`
-            : `尚缺 ${missingEvents.length} / ${requiredEvents.length} 项`
+            ? `已齐备 ${requiredEvents.length} 项`
+            : `待补 ${missingEvents.length} / ${requiredEvents.length} 项`
           : '未冻结',
       detail:
         requiredEvents.length > 0
           ? missingEvents.length > 0
             ? `待补：${missingEvents.map((k) => EVENT_LABELS[k] || k).join('、')}`
             : `必经：${requiredEvents.map((k) => EVENT_LABELS[k] || k).join('、')}`
-          : '须至少勾选一项模拟必经事件',
+          : '至少勾选一项模拟必经事件',
     },
     {
       key: 'risk_limits',
       label: '风险限额',
       satisfied: limitsOk,
       summary: limitsOk ? `单笔上限 ${fmtNum(maxOrderValue, 2)}` : '未设置',
-      detail: limitsOk ? '委托金额与成交额均受冻结限额约束' : '须明确单笔委托上限 (max_order_value)',
+      detail: limitsOk ? '委托金额与成交额均受冻结限额约束' : '须明确单笔委托金额上限',
     },
     {
       key: 'approved_version',
@@ -216,10 +250,10 @@ export function buildFreezeChecklist(snapshot: Snapshot): FreezeConditionItem[] 
       satisfied: versionOk,
       summary: boundVersion ? boundVersion : '未绑定',
       detail: latestRun
-        ? `已由独立模拟审批启动 · 账户 ${accountText(source?.account)}`
+        ? `独立模拟审批已启动 · 账户 ${accountText(source?.account)}`
         : approveValid
-          ? `模拟审批有效至 ${approveRes?.expires_at}`
-          : '须在研究批准之外完成独立的模拟审批',
+          ? `模拟审批有效至 ${fmtShortDate(String(approveRes?.expires_at ?? ''))}`
+          : '须在研究批准之外完成独立模拟审批',
     },
   ];
 }
@@ -236,6 +270,20 @@ export function extractSimulationTimelines(snapshot: Snapshot): SimulationRunTim
           (['event', 'reconcile', 'resume'].includes(row.action) && row.result.start_id === id)),
     );
     const latestRes = latest.result as unknown as RawSimResult;
+    const durationDays = typeof latestRes.duration === 'number' && Number.isFinite(latestRes.duration)
+      ? latestRes.duration
+      : null;
+    const elapsedDays = typeof latestRes.elapsed_days === 'number' && Number.isFinite(latestRes.elapsed_days)
+      ? latestRes.elapsed_days
+      : null;
+    const remainingDays =
+      durationDays !== null && elapsedDays !== null ? Math.max(0, durationDays - elapsedDays) : null;
+    const progressRatio =
+      durationDays !== null && durationDays > 0 && elapsedDays !== null
+        ? Math.max(0, Math.min(1, elapsedDays / durationDays))
+        : null;
+
+    const requiredEvents = Array.isArray(latestRes.required_events) ? latestRes.required_events : [];
     const missingPeriods = Array.isArray(latestRes.missing_periods) ? latestRes.missing_periods : [];
     const missingDays = typeof latestRes.missing_days === 'number' ? latestRes.missing_days : null;
     const missingEvents = Array.isArray(latestRes.missing_events) ? latestRes.missing_events : [];
@@ -259,17 +307,27 @@ export function extractSimulationTimelines(snapshot: Snapshot): SimulationRunTim
     >();
 
     const makeDefaultStages = (): Record<'signal' | 'order' | 'fill' | 'settle', StageStepStatus> => ({
-      signal: { kind: 'signal', label: '信号 (signal)', state: 'pending', timestamp: '--', detail: '待登记' },
-      order: { kind: 'order', label: '委托 (order)', state: 'pending', timestamp: '--', detail: '待登记' },
-      fill: { kind: 'fill', label: '成交 (fill)', state: 'pending', timestamp: '--', detail: '待回执' },
-      settle: { kind: 'settle', label: '结算 (settle)', state: 'pending', timestamp: '--', detail: '待结算' },
+      signal: { kind: 'signal', label: '信号', state: 'pending', timestamp: '--', detail: '待登记' },
+      order: { kind: 'order', label: '委托', state: 'pending', timestamp: '--', detail: '待登记' },
+      fill: { kind: 'fill', label: '成交', state: 'pending', timestamp: '--', detail: '待回执' },
+      settle: { kind: 'settle', label: '结算', state: 'pending', timestamp: '--', detail: '待结算' },
     });
 
     let currentStrategyMonth = latestRes.signal?.period || '--';
+    let latestTargetWeight: number | null =
+      typeof latestRes.signal?.target === 'number' && Number.isFinite(latestRes.signal.target)
+        ? latestRes.signal.target
+        : null;
+    let latestSignalPeriod = latestRes.signal?.period || '--';
+
     for (const row of history) {
       const res = row.result as unknown as RawSimResult;
       const obsMonth = res.signal?.observation_month || row.created_at.slice(0, 7) || '--';
       if (res.signal?.period) currentStrategyMonth = res.signal.period;
+      if (typeof res.signal?.target === 'number' && Number.isFinite(res.signal.target)) {
+        latestTargetWeight = res.signal.target;
+        latestSignalPeriod = res.signal.period || obsMonth;
+      }
       const stratMonth = res.signal?.period || currentStrategyMonth;
       const bucketKey = `${obsMonth}|${stratMonth}`;
       let bucket = monthBuckets.get(bucketKey);
@@ -292,7 +350,7 @@ export function extractSimulationTimelines(snapshot: Snapshot): SimulationRunTim
         if (res.signal_window) {
           bucket.stages.signal = {
             kind: 'signal',
-            label: '信号 (signal)',
+            label: '信号',
             state: 'blocked',
             timestamp: stamp,
             detail: blockReason,
@@ -303,7 +361,7 @@ export function extractSimulationTimelines(snapshot: Snapshot): SimulationRunTim
       } else if (kind === 'signal') {
         bucket.stages.signal = {
           kind: 'signal',
-          label: '信号 (signal)',
+          label: '信号',
           state: 'done',
           timestamp: stamp,
           detail:
@@ -314,7 +372,7 @@ export function extractSimulationTimelines(snapshot: Snapshot): SimulationRunTim
       } else if (kind === 'order') {
         bucket.stages.order = {
           kind: 'order',
-          label: '委托 (order)',
+          label: '委托',
           state: 'done',
           timestamp: stamp,
           detail: `委托 ${ev?.order_id || '--'} · 数量 ${fmtNum(ev?.quantity)}`,
@@ -322,7 +380,7 @@ export function extractSimulationTimelines(snapshot: Snapshot): SimulationRunTim
       } else if (kind === 'fill') {
         bucket.stages.fill = {
           kind: 'fill',
-          label: '成交 (fill)',
+          label: '成交',
           state: 'done',
           timestamp: stamp,
           detail: `成交价 ${fmtNum(ev?.price, 4)} · 数量 ${fmtNum(ev?.quantity)}`,
@@ -330,7 +388,7 @@ export function extractSimulationTimelines(snapshot: Snapshot): SimulationRunTim
       } else if (kind === 'settle') {
         bucket.stages.settle = {
           kind: 'settle',
-          label: '结算 (settle)',
+          label: '结算',
           state: 'done',
           timestamp: stamp,
           detail: `委托 ${ev?.order_id || '--'} 已结算`,
@@ -360,18 +418,25 @@ export function extractSimulationTimelines(snapshot: Snapshot): SimulationRunTim
 
     // Sample runs NEVER count as real observation_complete.
     const realObservationComplete = !isSample && Boolean(latestRes.observation_complete);
+    const rawState = latestRes.state || 'unknown';
 
     return {
       runId: id,
       account: accountText(latestRes.account),
-      state: latestRes.state || 'unknown',
+      state: rawState,
+      stateLabel: formatSimState(rawState),
       isSample,
       observationComplete: realObservationComplete,
       sampleComplete: isSample && Boolean(latestRes.sample_complete),
       startedAt: latestRes.started_at || '--',
       expiresAt: latestRes.expires_at || '--',
-      durationDays: typeof latestRes.duration === 'number' ? latestRes.duration : null,
-      elapsedDays: typeof latestRes.elapsed_days === 'number' ? latestRes.elapsed_days : null,
+      durationDays,
+      elapsedDays,
+      remainingDays,
+      progressRatio,
+      latestTargetWeight,
+      latestSignalPeriod,
+      requiredEvents,
       missingPeriods,
       missingReconciliationDays: missingDays,
       missingEvents,
@@ -425,20 +490,22 @@ export function RsiSimulationCockpit({
   );
   const interruptedRun = timelines.find((run) => run.credentialInterrupted);
   const mismatchRun = timelines.find((run) => run.reconcileMismatch);
+  const hasPausedRun = stopPaused || timelines.some((run) => run.state === 'paused' || run.state === 'stopped');
 
   return (
     <section
-      className="rsi-m5m7-section"
+      className="rsi-m5m7-section rsi-m6-editorial"
       aria-label="M6 模拟观察驾驶舱"
       data-rsi-m6-cockpit=""
     >
-      <div className="rsi-m5m7-header">
-        <div className="rsi-m5m7-title-group">
+      {/* Editorial Header */}
+      <div className="rsi-editorial-head">
+        <div className="rsi-editorial-title-row">
           <ShellIcon name="activity" className="ui-icon" />
-          <h2 className="rsi-m5m7-title">模拟观察驾驶舱（独立审批与 UTC 逐月台账）</h2>
+          <h2 className="rsi-editorial-title">模拟运行与逐日对账</h2>
           {snapshot.mode === 'sample' ? (
             <Badge tone="neutral" size="sm" data-rsi-m6-sample-badge="">
-              隔离样例模式 · 不计入真实观察
+              隔离样例 · 不计入真实观察
             </Badge>
           ) : (
             <Badge tone="info" size="sm">
@@ -448,10 +515,65 @@ export function RsiSimulationCockpit({
         </div>
         {onRefresh ? (
           <div className="rsi-m5m7-actions">
-            <Button size="sm" variant="secondary" onClick={onRefresh}>
-              刷新状态
+            <Button size="sm" variant="ghost" onClick={onRefresh}>
+              <ShellIcon name="refresh" className="ui-icon" />
+              刷新
             </Button>
           </div>
+        ) : null}
+      </div>
+
+      {/* Compact 1-line Approval & Control Summary Strip */}
+      <div className="rsi-m6-status-strip" data-rsi-m6-approval-separation="">
+        <div className="rsi-m6-approval-pair">
+          <span className="rsi-m6-approval-entry">
+            <ShellIcon
+              name={studyApproved ? 'checkCircle' : 'clock'}
+              className={studyApproved ? 'ui-icon rsi-m6-icon-ok' : 'ui-icon rsi-m6-icon-muted'}
+            />
+            <span className="rsi-m6-approval-name">研究验收批准</span>
+            <Badge tone={studyApproved ? 'success' : 'warning'} size="sm">
+              {studyApproved ? '已批准' : '未完成'}
+            </Badge>
+            <span
+              className="rsi-ellipsis"
+              data-tooltip={
+                studyApproved
+                  ? `记录 ${latestDecide?.id} · 仅限历史回测，不可替代模拟审批`
+                  : '须先在研究复核阶段完成批准'
+              }
+            >
+              {studyApproved ? `${latestDecide?.id} · 不替代模拟审批` : '待研究复核'}
+            </span>
+          </span>
+
+          <span className="rsi-m6-approval-entry">
+            <ShellIcon
+              name={simApproved ? 'checkCircle' : 'clock'}
+              className={simApproved ? 'ui-icon rsi-m6-icon-ok' : 'ui-icon rsi-m6-icon-muted'}
+            />
+            <span className="rsi-m6-approval-name">独立模拟审批</span>
+            <Badge tone={simApproved ? 'success' : 'warning'} size="sm">
+              {simApproved ? '已独立授权' : '待审批'}
+            </Badge>
+            <span
+              className="rsi-num-inline rsi-ellipsis"
+              data-tooltip={
+                simApproved
+                  ? `独立模拟审批有效期至 ${simApproveRes?.expires_at}`
+                  : '冻结 4 项观察条件后单独签署模拟审批'
+              }
+            >
+              {simApproved ? `有效至 ${fmtShortDate(String(simApproveRes?.expires_at ?? ''))}` : '须先冻结条件'}
+            </span>
+          </span>
+        </div>
+
+        {hasPausedRun ? (
+          <a className="rsi-editorial-link" href={controlsUrl} data-rsi-m6-controls-link="">
+            <span>前往停止与恢复</span>
+            <ShellIcon name="arrowRight" className="ui-icon" />
+          </a>
         ) : null}
       </div>
 
@@ -461,7 +583,12 @@ export function RsiSimulationCockpit({
           tone="danger"
           title="全局或项目已触发停止控制"
           data-rsi-m6-stop-banner=""
-          actions={<a href={controlsUrl}>查看停止与恢复</a>}
+          actions={
+            <a className="rsi-editorial-link" href={controlsUrl}>
+              <span>查看停止与恢复</span>
+              <ShellIcon name="arrowRight" className="ui-icon" />
+            </a>
+          }
         >
           {snapshot.controls?.reason || '研究或模拟已暂停。恢复研究后仍须逐次核清对账并单独恢复模拟。'}
         </StatusBanner>
@@ -487,72 +614,28 @@ export function RsiSimulationCockpit({
         </StatusBanner>
       ) : null}
 
-      {/* Study approval vs Simulation approval separation */}
-      <div className="rsi-m6-approval-bar" data-rsi-m6-approval-separation="">
-        <div className="rsi-m6-approval-item">
-          <div className="rsi-m6-approval-top">
-            <span className="rsi-m5m7-subtitle">研究验收批准（仅限历史回测）</span>
-            <Badge tone={studyApproved ? 'success' : 'warning'} size="sm">
-              {studyApproved ? '已批准研究' : '未完成研究批准'}
-            </Badge>
-          </div>
-          <span className="rsi-m5m7-subtitle">
-            {studyApproved
-              ? `记录 ${latestDecide?.id} · 不可直接代替模拟审批`
-              : '请先在研究复核阶段完成用户批准'}
-          </span>
-        </div>
-
-        <div className="rsi-m6-approval-item">
-          <div className="rsi-m6-approval-top">
-            <span className="rsi-m5m7-subtitle">模拟运行批准（独立授权）</span>
-            <Badge tone={simApproved ? 'success' : 'warning'} size="sm">
-              {simApproved ? '已独立批准模拟' : '待独立审批'}
-            </Badge>
-          </div>
-          <span className="rsi-m5m7-subtitle">
-            {simApproved
-              ? `有效期至 ${simApproveRes?.expires_at}`
-              : '须先冻结 4 项观察条件，再单独签署模拟审批有效期'}
-          </span>
-        </div>
-      </div>
-
-      {/* 4-Condition Freeze Checklist */}
-      <div className="rsi-m5m7-subblock">
-        <div className="rsi-m5m7-subhead">
-          <h3>四项冻结条件核查</h3>
-          <span className="rsi-m5m7-subtitle">
+      {/* Borderless 4-Condition Freeze Checklist */}
+      <div className="rsi-m6-freeze-block">
+        <div className="rsi-editorial-subhead">
+          <h3>四项冻结条件</h3>
+          <span className="rsi-editorial-meta rsi-num-inline">
             已满足 {checklist.filter((item) => item.satisfied).length} / {checklist.length}
           </span>
         </div>
-        <div className="rsi-m6-checklist" data-rsi-m6-checklist="">
+        <div className="rsi-m6-freeze-grid" data-rsi-m6-checklist="">
           {checklist.map((item) => (
-            <div key={item.key} className="rsi-m6-check-item" data-rsi-freeze-check={item.key}>
-              <div className="rsi-m6-check-head">
-                <span className="rsi-m6-check-label">
-                  <ShellIcon
-                    name={item.satisfied ? 'checkCircle' : 'warning'}
-                    className={item.satisfied ? 'ui-icon rsi-m6-icon-ok' : 'ui-icon rsi-m6-icon-warn'}
-                  />
-                  <span>{item.label}</span>
-                </span>
-                <span
-                  className="rsi-num-inline rsi-ellipsis"
-                  data-tooltip={item.summary}
-                >
-                  {item.summary}
-                </span>
+            <div key={item.key} className="rsi-m6-freeze-item" data-rsi-freeze-check={item.key}>
+              <div className="rsi-m6-freeze-head">
+                <ShellIcon
+                  name={item.satisfied ? 'checkCircle' : 'warning'}
+                  className={item.satisfied ? 'ui-icon rsi-m6-icon-ok' : 'ui-icon rsi-m6-icon-warn'}
+                />
+                <span>{item.label}</span>
               </div>
-              {typeof item.progressRatio === 'number' ? (
-                <div className="rsi-m6-progress-track" aria-hidden="true">
-                  <div
-                    className="rsi-m6-progress-fill"
-                    style={{ transform: `scaleX(${item.progressRatio})` }}
-                  />
-                </div>
-              ) : null}
-              <span className="rsi-m5m7-subtitle rsi-ellipsis" data-tooltip={item.detail}>
+              <span className="rsi-m6-freeze-value rsi-ellipsis" data-tooltip={item.summary}>
+                {item.summary}
+              </span>
+              <span className="rsi-editorial-meta rsi-ellipsis" data-tooltip={item.detail}>
                 {item.detail}
               </span>
             </div>
@@ -560,121 +643,271 @@ export function RsiSimulationCockpit({
         </div>
       </div>
 
-      {/* UTC Monthly Timeline Cards */}
+      {/* Simulation Runs */}
       {timelines.length === 0 ? (
         <StateView variant="empty" title="尚未启动模拟观察运行">
-          完成账户回测、四项条件冻结与独立模拟审批后，启动模拟即可在此追踪 UTC 逐月信号→委托→成交→结算流水。
+          完成账户回测、四项条件冻结与独立模拟审批后，启动模拟即可在此追踪观察月（UTC）信号、委托、成交与结算台账。
         </StateView>
       ) : (
-        timelines.map((run) => (
-          <div key={run.runId} className="rsi-m6-run-block" data-rsi-m6-run={run.runId}>
-            <div className="rsi-m5m7-header">
-              <div className="rsi-m5m7-title-group">
-                <ShellIcon name="calendarClock" className="ui-icon" />
-                <strong className="rsi-ellipsis" data-tooltip={`运行编号 ${run.runId}`}>
-                  账户 {run.account} · {run.runId}
-                </strong>
-                <Badge
-                  tone={run.observationComplete ? 'success' : run.isSample ? 'neutral' : 'warning'}
-                  size="sm"
-                  data-rsi-m6-obs-badge=""
-                >
-                  {run.isSample
-                    ? '样例流程（不计入真实观察）'
-                    : run.observationComplete
-                      ? '真实观察已完成'
-                      : '观察未完成'}
-                </Badge>
+        timelines.map((run) => {
+          const hasGaps =
+            run.missingPeriods.length > 0 ||
+            (run.missingReconciliationDays !== null && run.missingReconciliationDays > 0) ||
+            run.missingEvents.length > 0;
+          const missingSet = new Set(run.missingEvents);
+
+          return (
+            <div key={run.runId} className="rsi-m6-run-editorial" data-rsi-m6-run={run.runId}>
+              {/* Run Identity Row */}
+              <div className="rsi-m6-run-head">
+                <div className="rsi-m6-run-identity">
+                  <ShellIcon name="calendarClock" className="ui-icon" />
+                  <span className="rsi-m6-run-account rsi-ellipsis" data-tooltip={`账户 ${run.account}`}>
+                    账户 {run.account}
+                  </span>
+                  <span className="rsi-editorial-mono rsi-ellipsis" data-tooltip={`运行编号 ${run.runId}`}>
+                    {run.runId}
+                  </span>
+                  <Badge
+                    tone={
+                      run.state === 'running'
+                        ? 'success'
+                        : run.state === 'paused' || run.state === 'stopped'
+                          ? 'warning'
+                          : 'neutral'
+                    }
+                    size="sm"
+                  >
+                    {run.stateLabel}
+                  </Badge>
+                </div>
+
+                <div className="rsi-m6-run-badges">
+                  <Badge
+                    tone={run.observationComplete ? 'success' : run.isSample ? 'neutral' : 'warning'}
+                    size="sm"
+                    data-rsi-m6-obs-badge=""
+                  >
+                    {run.isSample
+                      ? '样例流程（不计入真实观察）'
+                      : run.observationComplete
+                        ? '真实观察已完成'
+                        : '观察进行中'}
+                  </Badge>
+                  <Badge tone={run.reconciled ? 'success' : 'warning'} size="sm">
+                    {run.reconciled ? '已对账' : '待对账'}
+                  </Badge>
+                </div>
               </div>
-              <Badge tone={run.reconciled ? 'success' : 'warning'} size="sm">
-                {run.reconciled ? '已对账' : '待对账'}
-              </Badge>
-            </div>
 
-            <div className="rsi-m6-run-kpis">
-              <span className="rsi-m6-run-kpi">
-                运行状态 <strong>{run.state}</strong>
-              </span>
-              <span className="rsi-m6-run-kpi">
-                已过 / 冻结天数{' '}
-                <strong className="rsi-num-inline">
-                  {fmtNum(run.elapsedDays)} / {fmtNum(run.durationDays)}
-                </strong>
-              </span>
-              <span className="rsi-m6-run-kpi">
-                缺少对账天数{' '}
-                <strong
-                  className={`rsi-num-inline ${
-                    run.missingReconciliationDays && run.missingReconciliationDays > 0
-                      ? 'rsi-num-danger'
-                      : ''
-                  }`}
-                  data-rsi-m6-missing-days=""
-                >
-                  {fmtNum(run.missingReconciliationDays)}
-                </strong>
-              </span>
-              <span className="rsi-m6-run-kpi">
-                遗漏策略月{' '}
-                <strong data-rsi-m6-missing-periods="">
-                  {run.missingPeriods.length > 0 ? run.missingPeriods.join('、') : '无'}
-                </strong>
-              </span>
-              <span className="rsi-m6-run-kpi">
-                在途委托 <strong className="rsi-num-inline">{fmtNum(run.pendingOrders.length)}</strong>
-              </span>
-              <span className="rsi-m6-run-kpi">
-                批准有效期 <strong className="rsi-num-inline">{run.expiresAt}</strong>
-              </span>
-            </div>
-
-            <div className="rsi-m6-timeline-list">
-              {run.months.map((month) => (
-                <div key={month.key} className="rsi-m6-month-card" data-rsi-m6-month={month.observationMonth}>
-                  <div className="rsi-m6-month-head">
-                    <span className="rsi-m5m7-title-group">
-                      <strong>UTC 观察月 {month.observationMonth}</strong>
-                      <span className="rsi-m5m7-subtitle">策略月 {month.strategyMonth}</span>
+              {/* Clean Thin 3px Observation Progress Track */}
+              {run.progressRatio !== null ? (
+                <div className="rsi-m6-obs-bar-wrap" data-rsi-m6-progress="">
+                  <div className="rsi-m6-obs-track" aria-hidden="true">
+                    <div
+                      className="rsi-m6-obs-progress-fill"
+                      style={{ transform: `scaleX(${run.progressRatio})` }}
+                    />
+                  </div>
+                  <div className="rsi-m6-obs-caption">
+                    <span className="rsi-num-inline">
+                      观察进度 {Math.round(run.progressRatio * 100)}% · 起算 {fmtShortDate(run.startedAt)}
                     </span>
-                    {month.reconciled !== null ? (
-                      <Badge tone={month.reconciled ? 'success' : 'warning'} size="sm">
-                        {month.reconciled ? '当月已对账' : '当月对账未清'}
-                      </Badge>
+                    <span className="rsi-num-inline">
+                      审批有效期至 {fmtShortDate(run.expiresAt)}
+                    </span>
+                  </div>
+                </div>
+              ) : null}
+
+              {/* 4-Column Elevated Editorial KPI Strip (--text-3xl) */}
+              <div className="rsi-editorial-kpi-grid" data-rsi-m6-kpi-strip="">
+                <div className="rsi-editorial-kpi">
+                  <span className="rsi-editorial-kpi-label">观察进度天数</span>
+                  <div className="rsi-editorial-kpi-value">
+                    <span>{fmtNum(run.elapsedDays)}</span>
+                    {run.durationDays !== null ? (
+                      <span className="rsi-editorial-kpi-unit">/ {fmtNum(run.durationDays)} 天</span>
                     ) : null}
                   </div>
+                  <span className="rsi-editorial-kpi-sub rsi-num-inline">
+                    起算 {fmtShortDate(run.startedAt)}
+                  </span>
+                </div>
 
-                  <div className="rsi-m6-stage-track">
-                    {month.stages.map((step) => (
-                      <div
-                        key={step.kind}
-                        className="rsi-m6-stage-node"
-                        data-stage-state={step.state}
-                      >
-                        <div className="rsi-m6-stage-top">
-                          <span>{step.label}</span>
-                          <ShellIcon name={stageIconName(step.state)} className={stageIconClass(step.state)} />
-                        </div>
-                        <span className="rsi-m6-stage-detail rsi-num-inline">{step.timestamp}</span>
-                        <span className="rsi-m6-stage-detail rsi-ellipsis" data-tooltip={step.detail}>
-                          {step.detail}
-                        </span>
-                      </div>
-                    ))}
+                <div className="rsi-editorial-kpi">
+                  <span className="rsi-editorial-kpi-label">剩余天数</span>
+                  <div className="rsi-editorial-kpi-value">
+                    <span>{fmtNum(run.remainingDays)}</span>
+                    {run.remainingDays !== null ? (
+                      <span className="rsi-editorial-kpi-unit">天</span>
+                    ) : null}
                   </div>
+                  <span className="rsi-editorial-kpi-sub rsi-num-inline">
+                    {run.remainingDays === 0 ? '已达观察时长' : `审批有效至 ${fmtShortDate(run.expiresAt)}`}
+                  </span>
+                </div>
 
-                  {month.extraNotes.length > 0 ? (
+                <div className="rsi-editorial-kpi">
+                  <span className="rsi-editorial-kpi-label">缺失对账天数</span>
+                  <div className="rsi-editorial-kpi-value">
                     <span
-                      className="rsi-m5m7-subtitle rsi-ellipsis"
-                      data-tooltip={month.extraNotes.join('；')}
+                      className={
+                        run.missingReconciliationDays && run.missingReconciliationDays > 0
+                          ? 'rsi-num-danger'
+                          : ''
+                      }
+                      data-rsi-m6-missing-days=""
                     >
-                      附加记录：{month.extraNotes.join('；')}
+                      {fmtNum(run.missingReconciliationDays)}
                     </span>
+                    {run.missingReconciliationDays !== null ? (
+                      <span className="rsi-editorial-kpi-unit">天</span>
+                    ) : null}
+                  </div>
+                  <span className="rsi-editorial-kpi-sub rsi-num-inline">
+                    在途委托 {fmtNum(run.pendingOrders.length)} 笔
+                  </span>
+                </div>
+
+                <div className="rsi-editorial-kpi">
+                  <span className="rsi-editorial-kpi-label">最新目标仓位</span>
+                  <div className="rsi-editorial-kpi-value" data-rsi-m6-latest-target="">
+                    <span>{fmtPct(run.latestTargetWeight, 1)}</span>
+                  </div>
+                  <span className="rsi-editorial-kpi-sub rsi-num-inline">
+                    {run.latestTargetWeight !== null
+                      ? `策略月 ${run.latestSignalPeriod}`
+                      : '尚无已登记信号'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Borderless Required-Events Checklist (pure checkCircle / clock ShellIcon, zero dots) */}
+              {run.requiredEvents.length > 0 ? (
+                <div className="rsi-m6-req-block" data-rsi-m6-required-events="">
+                  <div className="rsi-editorial-subhead">
+                    <h3>必经事件核验</h3>
+                    <span className="rsi-editorial-meta rsi-num-inline">
+                      已达 {run.requiredEvents.length - run.missingEvents.length} / {run.requiredEvents.length} 项
+                    </span>
+                  </div>
+                  <div className="rsi-m6-req-list">
+                    {run.requiredEvents.map((evKey) => {
+                      const satisfied = !missingSet.has(evKey);
+                      return (
+                        <span key={evKey} className="rsi-m6-req-item" data-rsi-m6-event-item={evKey}>
+                          <ShellIcon
+                            name={satisfied ? 'checkCircle' : 'clock'}
+                            className={satisfied ? 'ui-icon rsi-m6-icon-ok' : 'ui-icon rsi-m6-icon-muted'}
+                          />
+                          <span>{EVENT_LABELS[evKey] || evKey}</span>
+                          <span className="rsi-m6-req-state" data-satisfied={satisfied ? 'true' : 'false'}>
+                            {satisfied ? '已齐备' : '待登记'}
+                          </span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Clean Gap / Reconciliation Alert — rendered ONLY when gaps exist */}
+              {hasGaps ? (
+                <div className="rsi-m6-gap-alert" data-rsi-m6-gap-alert="">
+                  <div className="rsi-m6-gap-copy">
+                    <span className="rsi-m6-gap-label">
+                      <ShellIcon name="warning" className="ui-icon rsi-m6-icon-warn" />
+                      <span>存在观察或对账缺口</span>
+                    </span>
+                    {run.missingPeriods.length > 0 ? (
+                      <span data-rsi-m6-missing-periods="">
+                        遗漏策略月：{run.missingPeriods.join('、')}
+                      </span>
+                    ) : null}
+                    {run.missingReconciliationDays !== null && run.missingReconciliationDays > 0 ? (
+                      <span className="rsi-num-inline">
+                        缺少对账 {fmtNum(run.missingReconciliationDays)} 天
+                      </span>
+                    ) : null}
+                    {run.missingEvents.length > 0 ? (
+                      <span>
+                        待补事件：{run.missingEvents.map((k) => EVENT_LABELS[k] || k).join('、')}
+                      </span>
+                    ) : null}
+                  </div>
+                  {run.state === 'paused' || run.state === 'stopped' || stopPaused ? (
+                    <a className="rsi-editorial-link" href={controlsUrl}>
+                      <span>停止与恢复</span>
+                      <ShellIcon name="arrowRight" className="ui-icon" />
+                    </a>
                   ) : null}
                 </div>
-              ))}
+              ) : null}
+
+              {/* Hairline UTC Monthly Timeline */}
+              {run.months.length > 0 ? (
+                <div className="rsi-m6-month-list">
+                  <div className="rsi-editorial-subhead">
+                    <h3>逐月执行与对账流水</h3>
+                    <span className="rsi-editorial-meta rsi-num-inline">{run.months.length} 个观察月</span>
+                  </div>
+                  {run.months.map((month) => (
+                    <div
+                      key={month.key}
+                      className="rsi-m6-month-row"
+                      data-rsi-m6-month={month.observationMonth}
+                    >
+                      <div className="rsi-m6-month-top">
+                        <span className="rsi-editorial-title-row">
+                          <span className="rsi-m6-month-title rsi-num-inline">
+                            观察月（UTC） {month.observationMonth}
+                          </span>
+                          <span className="rsi-editorial-meta rsi-num-inline">
+                            策略月 {month.strategyMonth}
+                          </span>
+                        </span>
+                        {month.reconciled !== null ? (
+                          <Badge tone={month.reconciled ? 'success' : 'warning'} size="sm">
+                            {month.reconciled ? '当月已对账' : '当月对账未清'}
+                          </Badge>
+                        ) : null}
+                      </div>
+
+                      <div className="rsi-m6-stage-grid">
+                        {month.stages.map((step) => (
+                          <div
+                            key={step.kind}
+                            className="rsi-m6-stage-item"
+                            data-stage-state={step.state}
+                          >
+                            <span className="rsi-m6-stage-head">
+                              <ShellIcon name={stageIconName(step.state)} className={stageIconClass(step.state)} />
+                              <span>{step.label}</span>
+                            </span>
+                            <span className="rsi-m6-stage-meta rsi-num-inline">{step.timestamp}</span>
+                            <span className="rsi-m6-stage-meta rsi-ellipsis" data-tooltip={step.detail}>
+                              {step.detail}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+
+                      {month.extraNotes.length > 0 ? (
+                        <span
+                          className="rsi-editorial-meta rsi-ellipsis"
+                          data-tooltip={month.extraNotes.join('；')}
+                        >
+                          附加记录：{month.extraNotes.join('；')}
+                        </span>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
             </div>
-          </div>
-        ))
+          );
+        })
       )}
     </section>
   );
