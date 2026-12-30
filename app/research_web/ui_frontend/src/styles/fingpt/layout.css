@@ -1066,6 +1066,10 @@ a.fg-icon-action.rwb-button:hover {
 .rwb-md-table-wrap > .market-table-scroll {
   margin: 0;
 }
+.rwb-md-table th:first-child,
+.rwb-md-table td:first-child {
+  min-width: 6.5rem;
+}
 .rwb-md-table th.is-num,
 .rwb-md-table td.is-num {
   text-align: right;

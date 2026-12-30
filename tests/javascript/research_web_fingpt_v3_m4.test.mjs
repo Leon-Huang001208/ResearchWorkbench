@@ -1867,14 +1867,14 @@ test('Plan outline card filters out tool/methodology noise, supports supplement 
     questionsToggle.click();
     await flush(20);
     assert.equal(questionsBar.getAttribute('data-open'), 'true');
-    assert.match(questionsBar.textContent || '', /Q1/);
-    assert.match(questionsBar.textContent || '', /Q2/);
+    assert.equal((card.querySelector('[data-plan-outline-question="1"]')?.textContent || '').trim(), '01');
+    assert.equal((card.querySelector('[data-plan-outline-question="2"]')?.textContent || '').trim(), '02');
 
     // Smart bottom composer placeholder while outline blueprint awaits confirmation
     const composerEditor = env.root.querySelector('.fg-rich-editor');
     assert.equal(
       composerEditor?.getAttribute('data-placeholder'),
-      '可直接调整上方提纲并点「开始研究」，或在此补充要求…',
+      '可直接调整上方提纲并点「开始执行」，或在此补充要求…',
       'Composer placeholder guides user to confirm outline above while blueprint is pending',
     );
 
@@ -4233,6 +4233,180 @@ test('Plan outline parser handles 待确认 status tag on H1 title, pre-check ig
     const bodyText = env.root.querySelector('[data-confirmed-outline-body="true"]')?.textContent || '';
     assert.match(bodyText, /公司基本面与盈利质量/);
     assert.match(bodyText, /盈利预测与估值区间/);
+  } finally {
+    try { wb?.dispose?.(); } catch { /* ignore */ }
+    env.restore();
+  }
+});
+
+test('FinGPTPlanOutlineCard step-by-step question stepper answers one question at a time, strips backticks, and merges structured answers cleanly', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built in pre-build unit lane');
+    return;
+  }
+
+  const env = createDomEnv();
+  let wb = null;
+  try {
+    const { createWorkbench } = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?step-q=${Date.now()}`);
+    wb = createWorkbench(env.root);
+    const route = { page: 'fingpt', sessionId: 's-step-q', terminal: true };
+    const planMarkdown = [
+      '## 研究提纲',
+      '1. 公司定位与行业格局',
+      '   1.1 梳理 DRAM 全球份额与产能爬坡',
+      '2. 财务质量与盈利弹性',
+      '3. 估值锚与核心风险',
+      '',
+      '## 待确认问题',
+      '1. 是否确认以 `688825.SH` 长鑫科技集团股份有限公司 作为唯一研究标的？',
+      '2. 投资期限希望偏 12 个月交易视角，还是 3—5 年产业成长视角？',
+      '3. HBM 是否需要作为重点专题单列？',
+    ].join('\n');
+    const detail = {
+      id: 's-step-q',
+      title: '长鑫科技逐题回答测试',
+      session_family: 'external_harness',
+      fingpt_terminal: true,
+      status: 'completed',
+      messages: [
+        { id: 'u1', turn_id: 't1', role: 'user', text: '/deep 分析长鑫科技' },
+        { id: 'a1', turn_id: 't1', role: 'assistant', text: planMarkdown },
+      ],
+      turns: [{ turn_id: 't1', status: 'completed', plan_first: true, deep_research: true }],
+      steps: [],
+      sources: [],
+    };
+    const state = {
+      detail,
+      draft: '',
+      busy: false,
+      loading: false,
+      route,
+      toolIds: [],
+      methodIds: [],
+      sourceScope: ['all'],
+      attachments: [],
+      tabbitTabs: [],
+    };
+    const catalog = {
+      runtime: { connected: true, model: 'ds/flash-fast' },
+      models: [],
+      sessions: [],
+      capabilities: [],
+      tools: [],
+      harnesses: { allowed: true, access_allowed: true, items: [] },
+      harnessSessions: [],
+    };
+    let sentPayload = null;
+    const term = terminalModel({
+      api: {},
+      controller: { state, setDraft() {}, cancel: async () => {}, setModel() {} },
+      catalog,
+      safeLog() {},
+      answerFeedback: new Map(),
+      openReferences: () => {},
+    });
+    term.skills = async () => [];
+    term.methods = async () => [];
+    term.send = async (prompt, opts) => {
+      sentPayload = { prompt, opts };
+      return true;
+    };
+    term.messages = [
+      { id: 'u1', role: 'user', text: '/deep 分析长鑫科技' },
+      {
+        id: 'a1',
+        role: 'assistant',
+        text: planMarkdown,
+        turn: {
+          turnId: 't1',
+          status: 'completed',
+          steps: [],
+          plan: [],
+          sources: [],
+          suggestions: [],
+          turnMeta: { turnId: 't1', status: 'completed', planFirst: true, deepResearch: true },
+        },
+      },
+    ];
+    wb.paint({
+      className: 'app-shell',
+      rail: primaryRailModel({ route }),
+      topbar: topbarModel({ route, contextOpen: false }),
+      page: '',
+      context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+      fingpt: fingptWorkspaceModel({ route, state, detail, catalog, terminal: term, session: null, isStandalone: true }),
+    });
+    await flush(60);
+
+    const card = env.root.querySelector('[data-plan-outline-card="true"]');
+    assert.ok(card, 'Plan outline card mounts');
+    const questionsBar = card.querySelector('[data-plan-outline-questions="true"]');
+    assert.equal(questionsBar.getAttribute('data-open'), 'false');
+    assert.match(questionsBar.textContent || '', /可选口径补充 · 3 项（不填将按默认执行）/);
+    assert.equal(card.querySelector('[data-plan-outline-stepper="true"]'), null);
+
+    // Open stepper -> shows ONLY Q1 prompt with backticks stripped
+    card.querySelector('[data-plan-outline-questions-toggle="true"]').click();
+    await flush(20);
+    assert.equal(questionsBar.getAttribute('data-open'), 'true');
+    assert.ok(card.querySelector('[data-plan-outline-stepper="true"]'));
+    const q1Prompt = card.querySelector('[data-plan-outline-question-prompt="1"]');
+    assert.ok(q1Prompt, 'Q1 prompt renders individually');
+    assert.doesNotMatch(q1Prompt.textContent || '', /`/, 'Inline backticks are stripped from question text');
+    assert.match(q1Prompt.textContent || '', /688825\.SH 长鑫科技集团股份有限公司/);
+    assert.equal(card.querySelector('[data-plan-outline-question-prompt="2"]'), null, 'Q2 is hidden until stepped');
+
+    // Type Q1 answer and press Enter -> advances to Q2 without polluting bottom supplement note
+    const q1Input = card.querySelector('[data-plan-outline-question-input="1"]');
+    assert.ok(q1Input, 'Dedicated Q1 input renders');
+    q1Input.value = '确认，仅聚焦长鑫科技';
+    q1Input._valueTracker?.setValue?.('');
+    q1Input.dispatchEvent(new env.DomEvent('input', { bubbles: true }));
+    await flush(15);
+    assert.equal(card.querySelector('[data-plan-outline-note="true"]').value, '', 'Bottom note stays clean');
+    q1Input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flush(20);
+
+    // Now on Q2; Q1 tab marked answered; leaving Q2 blank and clicking 下一题 skips cleanly to Q3
+    assert.equal(card.querySelector('[data-plan-outline-question="1"]')?.getAttribute('data-answered'), 'true');
+    assert.ok(card.querySelector('[data-plan-outline-question-prompt="2"]'), 'Enter advances cleanly to Q2');
+    card.querySelector('[data-plan-outline-question-next="true"]').click();
+    await flush(20);
+
+    // Now on Q3 (last question); answer and click 完成 -> collapses with live summary
+    assert.ok(card.querySelector('[data-plan-outline-question-prompt="3"]'), 'Skip advances to Q3');
+    const q3Input = card.querySelector('[data-plan-outline-question-input="3"]');
+    q3Input.value = '需要单列 HBM 技术路线';
+    q3Input._valueTracker?.setValue?.('');
+    q3Input.dispatchEvent(new env.DomEvent('input', { bubbles: true }));
+    await flush(15);
+    card.querySelector('[data-plan-outline-question-next="true"]').click();
+    await flush(20);
+
+    assert.equal(questionsBar.getAttribute('data-open'), 'false', 'Completing last question collapses stepper');
+    assert.match(questionsBar.textContent || '', /可选口径补充 · 已答 2 \/ 3 项/);
+    assert.equal(card.querySelector('[data-plan-outline-revise="true"]').disabled, false, 'Answering questions enables 再改一版');
+
+    // Add optional bottom general note and run -> structured Q&A + general note both submitted
+    const noteBox = card.querySelector('[data-plan-outline-note="true"]');
+    noteBox.value = '附带可比公司估值表';
+    noteBox._valueTracker?.setValue?.('');
+    noteBox.dispatchEvent(new env.DomEvent('input', { bubbles: true }));
+    await flush(15);
+    card.querySelector('[data-plan-outline-run="true"]').click();
+    await flush(40);
+
+    assert.ok(sentPayload, 'Submitting sends structured prompt + confirmedOutline');
+    const note = sentPayload.opts?.confirmedOutline?.supplementNote || '';
+    assert.match(note, /问题1（是否确认以 688825\.SH 长鑫科技集团股份有限公司 作为唯一研究标的？）：确认，仅聚焦长鑫科技/);
+    assert.doesNotMatch(note, /问题2（/, 'Skipped Q2 is omitted cleanly');
+    assert.match(note, /问题3（HBM 是否需要作为重点专题单列？）：需要单列 HBM 技术路线/);
+    assert.match(note, /附带可比公司估值表/);
   } finally {
     try { wb?.dispose?.(); } catch { /* ignore */ }
     env.restore();
