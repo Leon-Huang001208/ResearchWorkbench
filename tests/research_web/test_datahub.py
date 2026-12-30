@@ -1435,7 +1435,7 @@ def test_asset_registry_ssot_and_datahub_modular_split():
         classify_asset_symbol,
         resolve_benchmark_index,
     )
-    from app.research_web.fingpt_harness import compare_prefetch
+    from core.asset_registry import benchmark_display_names, overseas_index_meta
 
     summary = DataHub.asset_registry_summary()
     assert summary["schema"] == "rwb_asset_source_registry_v1"
@@ -1457,5 +1457,5 @@ def test_asset_registry_ssot_and_datahub_modular_split():
     assert h00922 is not None and h00922.name == "中证红利全收益指数"
     spx = resolve_benchmark_index("SPX")
     assert spx is not None and spx.symbol == "SP500.GI"
-    assert compare_prefetch._BENCHMARK_DISPLAY_NAMES["H00922.CSI"] == "中证红利全收益指数"
-    assert compare_prefetch._OVERSEAS_INDEX_META["HSI"][0] == "恒生指数"
+    assert benchmark_display_names()["H00922.CSI"] == "中证红利全收益指数"
+    assert overseas_index_meta()["HSI"][0] == "恒生指数"
