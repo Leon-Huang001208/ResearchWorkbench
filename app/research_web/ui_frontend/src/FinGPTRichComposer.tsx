@@ -663,14 +663,82 @@ function createTokenIconDom(doc: Document, token: InlineTokenPayload): SVGElemen
   }
   if (token.kind === 'plan') {
     const svg = makeSvg(doc, '0 0 16 16', 14, 'fg-token-icon fg-token-icon--plan');
-    addSvgChild(doc, svg, 'path', {
-      d: 'M3 4.5h10M3 8h7M3 11.5h5M11.2 10.6l1.3 1.3 2.3-2.6',
-      stroke: 'currentColor',
-      'stroke-width': '1.4',
-      'stroke-linecap': 'round',
-      'stroke-linejoin': 'round',
-      fill: 'none',
-    });
+    const cmdId = (token.id || '').toLowerCase();
+    if (cmdId === '/polish') {
+      addSvgChild(doc, svg, 'path', {
+        d: 'M3 4.5h10M3 8h7M3 11.5h9',
+        stroke: 'currentColor',
+        'stroke-width': '1.4',
+        'stroke-linecap': 'round',
+        fill: 'none',
+      });
+    } else if (cmdId === '/check') {
+      addSvgChild(doc, svg, 'circle', {
+        cx: '8',
+        cy: '8',
+        r: '5.5',
+        stroke: 'currentColor',
+        'stroke-width': '1.35',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'path', {
+        d: 'M5.6 8.1l1.6 1.6 3.2-3.4',
+        stroke: 'currentColor',
+        'stroke-width': '1.35',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+        fill: 'none',
+      });
+    } else if (cmdId === '/rerun') {
+      addSvgChild(doc, svg, 'rect', {
+        x: '2.4',
+        y: '2.8',
+        width: '11.2',
+        height: '10.4',
+        rx: '1.8',
+        stroke: 'currentColor',
+        'stroke-width': '1.35',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'path', {
+        d: 'M2.6 6.4h10.8M6.6 6.4v6.6',
+        stroke: 'currentColor',
+        'stroke-width': '1.3',
+        fill: 'none',
+      });
+    } else if (cmdId === '/summary') {
+      addSvgChild(doc, svg, 'path', {
+        d: 'M4 2.5h5.2L12.5 5.8V13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1Z',
+        stroke: 'currentColor',
+        'stroke-width': '1.3',
+        'stroke-linejoin': 'round',
+        fill: 'none',
+      });
+      addSvgChild(doc, svg, 'path', {
+        d: 'M5.5 8h5M5.5 10.6h3.5',
+        stroke: 'currentColor',
+        'stroke-width': '1.3',
+        'stroke-linecap': 'round',
+        fill: 'none',
+      });
+    } else if (cmdId === '/compliance') {
+      addSvgChild(doc, svg, 'path', {
+        d: 'M8 2.2 13 4.2v3.6c0 3.1-2.1 5.2-5 6.1-2.9-.9-5-3-5-6.1V4.2L8 2.2Z',
+        stroke: 'currentColor',
+        'stroke-width': '1.3',
+        'stroke-linejoin': 'round',
+        fill: 'none',
+      });
+    } else {
+      addSvgChild(doc, svg, 'path', {
+        d: 'M3 4.5h10M3 8h7M3 11.5h5M11.2 10.6l1.3 1.3 2.3-2.6',
+        stroke: 'currentColor',
+        'stroke-width': '1.4',
+        'stroke-linecap': 'round',
+        'stroke-linejoin': 'round',
+        fill: 'none',
+      });
+    }
     return svg;
   }
   return createFileTypeIconDom(doc, token.path || token.label || token.id, {
@@ -878,6 +946,7 @@ export function InlineTokenGlyph({ token, size = 14 }: { token: InlineTokenPaylo
     );
   }
   if (token.kind === 'plan') {
+    const cmdId = (token.id || '').toLowerCase();
     return (
       <svg
         className="fg-token-icon fg-token-icon--plan"
@@ -887,13 +956,50 @@ export function InlineTokenGlyph({ token, size = 14 }: { token: InlineTokenPaylo
         fill="none"
         aria-hidden="true"
       >
-        <path
-          d="M3 4.5h10M3 8h7M3 11.5h5M11.2 10.6l1.3 1.3 2.3-2.6"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
+        {cmdId === '/polish' ? (
+          <path d="M3 4.5h10M3 8h7M3 11.5h9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+        ) : cmdId === '/check' ? (
+          <>
+            <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeWidth="1.35" />
+            <path
+              d="M5.6 8.1l1.6 1.6 3.2-3.4"
+              stroke="currentColor"
+              strokeWidth="1.35"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </>
+        ) : cmdId === '/rerun' ? (
+          <>
+            <rect x="2.4" y="2.8" width="11.2" height="10.4" rx="1.8" stroke="currentColor" strokeWidth="1.35" />
+            <path d="M2.6 6.4h10.8M6.6 6.4v6.6" stroke="currentColor" strokeWidth="1.3" />
+          </>
+        ) : cmdId === '/summary' ? (
+          <>
+            <path
+              d="M4 2.5h5.2L12.5 5.8V13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1Z"
+              stroke="currentColor"
+              strokeWidth="1.3"
+              strokeLinejoin="round"
+            />
+            <path d="M5.5 8h5M5.5 10.6h3.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+          </>
+        ) : cmdId === '/compliance' ? (
+          <path
+            d="M8 2.2 13 4.2v3.6c0 3.1-2.1 5.2-5 6.1-2.9-.9-5-3-5-6.1V4.2L8 2.2Z"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeLinejoin="round"
+          />
+        ) : (
+          <path
+            d="M3 4.5h10M3 8h7M3 11.5h5M11.2 10.6l1.3 1.3 2.3-2.6"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
       </svg>
     );
   }

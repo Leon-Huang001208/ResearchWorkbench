@@ -63,13 +63,18 @@ export function ReportTemplateLibrary({
   base,
   projects,
   onCreatedDraft,
+  externalView,
+  hideViewSwitch = false,
 }: {
   base: string;
   projects: ReportProjectSummary[];
   onCreatedDraft: (period: Period) => void;
+  externalView?: 'packages' | 'smart';
+  hideViewSwitch?: boolean;
 }) {
   const api = base + '/api/research';
   const [libraryView, setLibraryView] = useState<'packages' | 'smart'>('packages');
+  const activeView = externalView ?? libraryView;
   const [items, setItems] = useState<SmartTemplateItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -350,67 +355,112 @@ export function ReportTemplateLibrary({
 
   return (
     <div className="rwb-rd-shell rwb-stack-md" data-smart-template-library="">
-      <header className="rwb-rd-page-head">
-        <div className="rwb-rd-page-title">
-          <h1>{libraryView === 'packages' ? 'AI 版本化模板包' : '智能模板库'}</h1>
-          {libraryView === 'smart' && <span className="rwb-rd-page-count">{visibleItems.length}</span>}
+      {!hideViewSwitch ? (
+        <header className="rwb-rd-page-head">
+          <div className="rwb-rd-page-title">
+            <h1>{activeView === 'packages' ? 'AI 版本化模板包' : '智能模板库'}</h1>
+            {activeView === 'smart' && <span className="rwb-rd-page-count">{visibleItems.length}</span>}
+          </div>
+          <div className="rwb-rd-bar-right">
+            <SegmentedControl
+              label="模板管理视图"
+              hideLegend
+              size="sm"
+              value={activeView}
+              options={[
+                { value: 'packages', label: '版本化模板包 (Word/PPT/Excel)' },
+                { value: 'smart', label: '智能提取模板' },
+              ]}
+              onChange={(val) => setLibraryView(val as 'packages' | 'smart')}
+            />
+            {activeView === 'smart' && (
+              <>
+                <TightSelect
+                  name="template_scope"
+                  label="模板粒度"
+                  value={scopeFilter}
+                  options={SCOPE_OPTIONS.map((opt): [string, string] => [opt.value, opt.label])}
+                  onChange={setScopeFilter}
+                />
+                <TightSelect
+                  name="template_dimension"
+                  label="按复用维度筛选"
+                  value={dimensionFilter}
+                  options={[
+                    ['all', '全部维度'] as [string, string],
+                    ...DIMENSION_META.map((dim): [string, string] => [dim.id, `含${dim.label}规则`]),
+                  ]}
+                  onChange={setDimensionFilter}
+                />
+                <input
+                  type="search"
+                  className="rwb-rd-search-input"
+                  aria-label="搜索智能模板"
+                  placeholder="搜索模板或章节…"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+                <RefreshButton
+                  size="sm"
+                  iconOnly
+                  label="刷新模板库"
+                  loading={refreshing}
+                  onClick={() => void loadTemplates({ silent: true })}
+                />
+                <Button size="sm" variant="primary" data-extract-smart-template="" onClick={openExtract}>
+                  <ShellIcon name="spark" />
+                  <span>提取</span>
+                </Button>
+              </>
+            )}
+          </div>
+        </header>
+      ) : activeView === 'smart' ? (
+        <div className="rwb-rd-subbar">
+          <div className="rwb-action-row">
+            <TightSelect
+              name="template_scope"
+              label="模板粒度"
+              value={scopeFilter}
+              options={SCOPE_OPTIONS.map((opt): [string, string] => [opt.value, opt.label])}
+              onChange={setScopeFilter}
+            />
+            <TightSelect
+              name="template_dimension"
+              label="按复用维度筛选"
+              value={dimensionFilter}
+              options={[
+                ['all', '全部维度'] as [string, string],
+                ...DIMENSION_META.map((dim): [string, string] => [dim.id, `含${dim.label}规则`]),
+              ]}
+              onChange={setDimensionFilter}
+            />
+            <input
+              type="search"
+              className="rwb-rd-search-input"
+              aria-label="搜索智能模板"
+              placeholder="搜索模板或章节…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          <div className="rwb-action-row">
+            <RefreshButton
+              size="sm"
+              iconOnly
+              label="刷新模板库"
+              loading={refreshing}
+              onClick={() => void loadTemplates({ silent: true })}
+            />
+            <Button size="sm" variant="primary" data-extract-smart-template="" onClick={openExtract}>
+              <ShellIcon name="spark" />
+              <span>提取</span>
+            </Button>
+          </div>
         </div>
-        <div className="rwb-rd-bar-right">
-          <SegmentedControl
-            label="模板管理视图"
-            hideLegend
-            size="sm"
-            value={libraryView}
-            options={[
-              { value: 'packages', label: '版本化模板包 (Word/PPT/Excel)' },
-              { value: 'smart', label: '智能提取模板' },
-            ]}
-            onChange={(val) => setLibraryView(val as 'packages' | 'smart')}
-          />
-          {libraryView === 'smart' && (
-            <>
-              <TightSelect
-                name="template_scope"
-                label="模板粒度"
-                value={scopeFilter}
-                options={SCOPE_OPTIONS.map((opt): [string, string] => [opt.value, opt.label])}
-                onChange={setScopeFilter}
-              />
-              <TightSelect
-                name="template_dimension"
-                label="按复用维度筛选"
-                value={dimensionFilter}
-                options={[
-                  ['all', '全部维度'] as [string, string],
-                  ...DIMENSION_META.map((dim): [string, string] => [dim.id, `含${dim.label}规则`]),
-                ]}
-                onChange={setDimensionFilter}
-              />
-              <input
-                type="search"
-                className="rwb-rd-search-input"
-                aria-label="搜索智能模板"
-                placeholder="搜索模板或章节…"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-              <RefreshButton
-                size="sm"
-                iconOnly
-                label="刷新模板库"
-                loading={refreshing}
-                onClick={() => void loadTemplates({ silent: true })}
-              />
-              <Button size="sm" variant="primary" data-extract-smart-template="" onClick={openExtract}>
-                <ShellIcon name="spark" />
-                <span>从报告提取</span>
-              </Button>
-            </>
-          )}
-        </div>
-      </header>
+      ) : null}
 
-      {libraryView === 'packages' ? (
+      {activeView === 'packages' ? (
         <TemplatePackageStudio api={api} projects={projects} />
       ) : (
         <>
@@ -589,7 +639,7 @@ export function ReportTemplateLibrary({
                             />
                             <span className="rwb-report-source-copy">
                               <strong>
-                                {run.period || new Date(run.updated * 1000).toLocaleDateString('zh-CN')}
+                                {run.period || new Date(run.updated * 1000).toLocaleDateString('sv-SE')}
                                 <Badge size="sm" tone={run.final === 'finalized' ? 'success' : 'neutral'}>
                                   {run.final === 'finalized' ? '已定稿' : run.status}
                                 </Badge>

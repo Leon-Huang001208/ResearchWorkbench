@@ -25,6 +25,7 @@ export interface TemplateSourcePickerProps {
   period: string;
   audience: string;
   prompt: string;
+  hideCoreFields?: boolean;
   onWorkflowIdChange: (value: string) => void;
   onSelectSmartTemplate: (id: string) => void;
   onSelectSharedTemplate: (id: string) => void;
@@ -49,6 +50,7 @@ export function TemplateSourcePicker({
   period,
   audience,
   prompt,
+  hideCoreFields,
   onWorkflowIdChange,
   onSelectSmartTemplate,
   onSelectSharedTemplate,
@@ -97,7 +99,7 @@ export function TemplateSourcePicker({
               action={<a href="#/reports?view=templates">前往模板库提取</a>}
             />
           ) : (
-            <div className="rwb-report-form-grid">
+            <div className={hideCoreFields ? 'rwb-stack-sm' : 'rwb-report-form-grid'}>
               <Field label="智能模板" required>
                 {() => (
                   <TightSelect
@@ -112,17 +114,19 @@ export function TemplateSourcePicker({
                   />
                 )}
               </Field>
-              <Field label="报告标题">
-                {(attrs) => (
-                  <input
-                    {...attrs}
-                    placeholder="默认沿用模板名"
-                    maxLength={160}
-                    value={title}
-                    onChange={(e) => onTitleChange(e.target.value)}
-                  />
-                )}
-              </Field>
+              {!hideCoreFields ? (
+                <Field label="报告标题">
+                  {(attrs) => (
+                    <input
+                      {...attrs}
+                      placeholder="默认沿用模板名"
+                      maxLength={160}
+                      value={title}
+                      onChange={(e) => onTitleChange(e.target.value)}
+                    />
+                  )}
+                </Field>
+              ) : null}
             </div>
           )}
         </>
@@ -138,7 +142,7 @@ export function TemplateSourcePicker({
               action={<a href="#/reports?view=templates">查看模板库</a>}
             />
           ) : (
-            <div className="rwb-report-form-grid">
+            <div className={hideCoreFields ? 'rwb-stack-sm' : 'rwb-report-form-grid'}>
               <Field label="团队模板" required>
                 {() => (
                   <TightSelect
@@ -160,58 +164,64 @@ export function TemplateSourcePicker({
                   />
                 )}
               </Field>
-              <Field label="报告标题">
-                {(attrs) => (
-                  <input
-                    {...attrs}
-                    placeholder="默认沿用模板名"
-                    maxLength={160}
-                    value={title}
-                    onChange={(e) => onTitleChange(e.target.value)}
-                  />
-                )}
-              </Field>
+              {!hideCoreFields ? (
+                <Field label="报告标题">
+                  {(attrs) => (
+                    <input
+                      {...attrs}
+                      placeholder="默认沿用模板名"
+                      maxLength={160}
+                      value={title}
+                      onChange={(e) => onTitleChange(e.target.value)}
+                    />
+                  )}
+                </Field>
+              ) : null}
             </div>
           )}
         </>
       )}
 
-      <div className="rwb-report-form-grid">
-        <Field label="报告期" required>
-          {(attrs) => (
-            <input
-              {...attrs}
-              value={period}
-              maxLength={80}
-              onChange={(e) => onPeriodChange(e.target.value)}
-            />
-          )}
-        </Field>
-        <Field label="目标读者">
-          {(attrs) => (
-            <input
-              {...attrs}
-              placeholder="可选"
-              maxLength={120}
-              value={audience}
-              onChange={(e) => onAudienceChange(e.target.value)}
-            />
-          )}
-        </Field>
-      </div>
-      <Field label="补充要求">
-        {(attrs) => (
-          <textarea
-            {...attrs}
-            className="rwb-re-well-area"
-            rows={2}
-            maxLength={4000}
-            placeholder="如 重点突出资金流向和行业轮动（可选）"
-            value={prompt}
-            onChange={(e) => onPromptChange(e.target.value)}
-          />
-        )}
-      </Field>
+      {!hideCoreFields ? (
+        <>
+          <div className="rwb-report-form-grid">
+            <Field label="报告期" required>
+              {(attrs) => (
+                <input
+                  {...attrs}
+                  value={period}
+                  maxLength={80}
+                  onChange={(e) => onPeriodChange(e.target.value)}
+                />
+              )}
+            </Field>
+            <Field label="目标读者">
+              {(attrs) => (
+                <input
+                  {...attrs}
+                  placeholder="可选"
+                  maxLength={120}
+                  value={audience}
+                  onChange={(e) => onAudienceChange(e.target.value)}
+                />
+              )}
+            </Field>
+          </div>
+          <Field label="补充要求">
+            {(attrs) => (
+              <textarea
+                {...attrs}
+                className="rwb-re-well-area"
+                rows={2}
+                maxLength={4000}
+                placeholder="如 重点突出资金流向和行业轮动（可选）"
+                value={prompt}
+                onChange={(e) => onPromptChange(e.target.value)}
+              />
+            )}
+          </Field>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -223,6 +233,7 @@ export interface HistoryPeriodPickerProps {
   sourceRunId: string;
   period: string;
   prompt: string;
+  hideCoreFields?: boolean;
   onWorkflowIdChange: (value: string) => void;
   onSourceRunIdChange: (value: string) => void;
   onPeriodChange: (value: string) => void;
@@ -236,6 +247,7 @@ export function HistoryPeriodPicker({
   sourceRunId,
   period,
   prompt,
+  hideCoreFields,
   onWorkflowIdChange,
   onSourceRunIdChange,
   onPeriodChange,
@@ -263,48 +275,73 @@ export function HistoryPeriodPicker({
                 />
               )}
             </Field>
-            <Field label="新报告期" required>
-              {(attrs) => (
-                <input
-                  {...attrs}
-                  value={period}
-                  maxLength={80}
-                  onChange={(e) => onPeriodChange(e.target.value)}
-                />
-              )}
-            </Field>
+            {hideCoreFields ? (
+              <Field label="来源历史期次" required>
+                {() => (
+                  <TightSelect
+                    name="hist_source_run"
+                    label="来源历史期次"
+                    value={sourceRunId}
+                    options={
+                      reusableRuns.length
+                        ? reusableRuns.map((r): [string, string] => [
+                            r.id,
+                            `${r.period || new Date(r.updated * 1000).toLocaleDateString('sv-SE')} · ${r.final === 'finalized' ? '已定稿' : r.status}`,
+                          ])
+                        : [['', '暂无可续写的 Office 历史稿']]
+                    }
+                    onChange={onSourceRunIdChange}
+                  />
+                )}
+              </Field>
+            ) : (
+              <Field label="新报告期" required>
+                {(attrs) => (
+                  <input
+                    {...attrs}
+                    value={period}
+                    maxLength={80}
+                    onChange={(e) => onPeriodChange(e.target.value)}
+                  />
+                )}
+              </Field>
+            )}
           </div>
-          <Field label="来源历史期次" required>
-            {() => (
-              <TightSelect
-                name="hist_source_run"
-                label="来源历史期次"
-                value={sourceRunId}
-                options={
-                  reusableRuns.length
-                    ? reusableRuns.map((r): [string, string] => [
-                        r.id,
-                        `${r.period || new Date(r.updated * 1000).toLocaleDateString('zh-CN')} · ${r.final === 'finalized' ? '已定稿' : r.status}`,
-                      ])
-                    : [['', '暂无可续写的 Office 历史稿']]
-                }
-                onChange={onSourceRunIdChange}
-              />
-            )}
-          </Field>
-          <Field label="本期更新重点">
-            {(attrs) => (
-              <textarea
-                {...attrs}
-                className="rwb-re-well-area"
-                rows={2}
-                maxLength={4000}
-                placeholder="如 沿用上期版式，更新本周数据与判断（可选）"
-                value={prompt}
-                onChange={(e) => onPromptChange(e.target.value)}
-              />
-            )}
-          </Field>
+          {!hideCoreFields ? (
+            <>
+              <Field label="来源历史期次" required>
+                {() => (
+                  <TightSelect
+                    name="hist_source_run"
+                    label="来源历史期次"
+                    value={sourceRunId}
+                    options={
+                      reusableRuns.length
+                        ? reusableRuns.map((r): [string, string] => [
+                            r.id,
+                            `${r.period || new Date(r.updated * 1000).toLocaleDateString('sv-SE')} · ${r.final === 'finalized' ? '已定稿' : r.status}`,
+                          ])
+                        : [['', '暂无可续写的 Office 历史稿']]
+                    }
+                    onChange={onSourceRunIdChange}
+                  />
+                )}
+              </Field>
+              <Field label="本期更新重点">
+                {(attrs) => (
+                  <textarea
+                    {...attrs}
+                    className="rwb-re-well-area"
+                    rows={2}
+                    maxLength={4000}
+                    placeholder="如 沿用上期版式，更新本周数据与判断（可选）"
+                    value={prompt}
+                    onChange={(e) => onPromptChange(e.target.value)}
+                  />
+                )}
+              </Field>
+            </>
+          ) : null}
         </>
       )}
     </div>

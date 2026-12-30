@@ -7,10 +7,14 @@ import {
   fetchRunPlaceholders,
   openRunInOffice,
   reportRequest,
+  rerunRunPlaceholderSlot,
+  sanitizePlaceholderRulePayload,
+  saveRunPlaceholderRule,
   type CorrectionEventInput,
   type ModernExportCapabilities,
   type Period,
   type PlaceholderSlotRule,
+  type PlaceholderSlotRulePayload,
 } from './report-editor-api';
 import { PlaceholderRulePanel } from './reports/PlaceholderRulePanel';
 import { ReportCorrectionCenterModal } from './reports/ReportCorrectionCenterModal';
@@ -80,12 +84,17 @@ export function ReportEditor({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [rightTab, setRightTab] = useState<SidebarTab>('ai');
+  const [fingptFocusSeed, setFingptFocusSeed] = useState<{
+    seq: number;
+    label: string;
+    prompt?: string;
+  } | null>(null);
   const initialPrimaryFile =
     initial.editor?.assignment?.filename ||
     filenames.find((name) => /\.(docx|pptx|md|markdown)$/i.test(name)) ||
     filenames[0] ||
     '';
-  const [canvasMode, setCanvasMode] = useState<'edit' | 'pdf'>(() =>
+  const [canvasMode, setCanvasMode] = useState<'edit' | 'pdf' | 'split'>(() =>
     /\.(docx|pptx)$/i.test(initialPrimaryFile) ? 'pdf' : 'edit',
   );
 
@@ -93,6 +102,15 @@ export function ReportEditor({
   const [placeholders, setPlaceholders] = useState<PlaceholderSlotRule[]>([]);
   const [placeholdersLoading, setPlaceholdersLoading] = useState(false);
   const [activeRuleSlot, setActiveRuleSlot] = useState<PlaceholderSlotRule | null>(null);
+  const [batchFill, setBatchFill] = useState<{
+    running: boolean;
+    total: number;
+    completed: number;
+    currentLabel: string;
+    failed: Array<{ slotId: string; label: string; error: string }>;
+  } | null>(null);
+  const batchCancelRef = useRef(false);
+  const [chartSyncing, setChartSyncing] = useState(false);
 
   // Phase R-2: Modern MD Export (PDF + Reference-DOCX)
   const [exportCapabilities, setExportCapabilities] = useState<ModernExportCapabilities | null>(null);
@@ -284,10 +302,195 @@ export function ReportEditor({
   function openSlotRuleByObject(objectId: string) {
     const found =
       placeholders.find((s) => s.object_id === objectId || s.slot_id === objectId) ||
+      placeholders.find((s) => Boolean(s.placeholder_key)) ||
       placeholders[0] ||
       null;
     if (found) {
       setActiveRuleSlot(found);
+    }
+  }
+
+  async function handleBatchFillPlaceholders(onlyFailed = false) {
+    if (locked || batchFill?.running) return;
+    const explicitSlots = placeholders.filter((s) => Boolean(s.placeholder_key) || Boolean(s.has_custom_rule));
+    const targetSlots = onlyFailed && batchFill?.failed.length
+      ? explicitSlots.filter((s) => batchFill.failed.some((f) => f.slotId === s.slot_id))
+      : explicitSlots;
+    if (targetSlots.length === 0) {
+      notifyToast('当前文档没有可批量填充的占位符槽位', { tone: 'info' });
+      return;
+    }
+
+    batchCancelRef.current = false;
+    setBatchFill({
+      running: true,
+      total: targetSlots.length,
+      completed: 0,
+      currentLabel: targetSlots[0].label || targetSlots[0].slot_id,
+      failed: [],
+    });
+
+    let currentRev = office.file?.revision || '';
+    const failedList: Array<{ slotId: string; label: string; error: string }> = [];
+    let succeededCount = 0;
+
+    for (let idx = 0; idx < targetSlots.length; idx += 1) {
+      if (batchCancelRef.current) break;
+      const slot = targetSlots[idx];
+      const slotLabel = slot.label || slot.slot_id;
+      setBatchFill({
+        running: true,
+        total: targetSlots.length,
+        completed: idx,
+        currentLabel: slotLabel,
+        failed: [...failedList],
+      });
+      try {
+        const res = await rerunRunPlaceholderSlot(api, run.id, slot.slot_id, {
+          filename: office.filename || slot.filename,
+          revision: currentRev,
+          mode: 'agent',
+          agent_id: companion.selectedHarnessId || '',
+          reasoning_effort: 'low',
+          auto_apply: true,
+          preserve_numbers: Boolean(slot.constraints?.preserve_numbers),
+        });
+        if (res.revision) currentRev = res.revision;
+        if (res.run) setRun(res.run);
+        if (res.status === 'completed') {
+          succeededCount += 1;
+        } else {
+          failedList.push({
+            slotId: slot.slot_id,
+            label: slotLabel,
+            error: (res as { error?: string }).error || '生成未完成',
+          });
+        }
+      } catch (err) {
+        failedList.push({
+          slotId: slot.slot_id,
+          label: slotLabel,
+          error: (err as Error).message || '请求失败',
+        });
+      }
+    }
+
+    const cancelledNow = batchCancelRef.current;
+    setBatchFill({
+      running: false,
+      total: targetSlots.length,
+      completed: succeededCount,
+      currentLabel: '',
+      failed: failedList,
+    });
+    await office.readOffice();
+    await loadPlaceholders();
+    if (/\.(docx|pptx)$/i.test(office.filename) && office.previewInfo?.available !== false) {
+      void office.triggerPreviewRender(true);
+    }
+    notifyToast(
+      cancelledNow
+        ? `已停止批量填稿：完成 ${succeededCount}/${targetSlots.length} 项`
+        : failedList.length
+          ? `批量填稿完成：成功 ${succeededCount} 项，失败 ${failedList.length} 项`
+          : `已完成全部 ${succeededCount} 项占位符填稿并刷新预览`,
+      { tone: failedList.length ? 'warning' : 'success' },
+    );
+  }
+
+  async function handleImportPlaceholderRulesJson(inputFile: File) {
+    if (locked) return;
+    try {
+      const rawText = await inputFile.text();
+      const parsed = JSON.parse(rawText) as unknown;
+      const entries: Array<{ matchKey: string; payload: Partial<PlaceholderSlotRulePayload> }> = [];
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (!item || typeof item !== 'object') continue;
+          const obj = item as Record<string, unknown>;
+          const key = String(obj.placeholder_key || obj.slot_id || obj.label || '').trim();
+          if (key) entries.push({ matchKey: key, payload: obj as Partial<PlaceholderSlotRulePayload> });
+        }
+      } else if (parsed && typeof parsed === 'object') {
+        const record = parsed as Record<string, unknown>;
+        const rulesMap =
+          record.rules && typeof record.rules === 'object' && !Array.isArray(record.rules)
+            ? (record.rules as Record<string, unknown>)
+            : record;
+        for (const [k, v] of Object.entries(rulesMap)) {
+          if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+          entries.push({ matchKey: k.trim(), payload: v as Partial<PlaceholderSlotRulePayload> });
+        }
+      } else {
+        throw new Error('JSON 根结构需为对象或数组');
+      }
+
+      const norm = (s: string) => s.replace(/^\{+|\}+$/g, '').replace(/\s+/g, '').toLowerCase();
+      let imported = 0;
+      for (const entry of entries) {
+        const needle = norm(entry.matchKey);
+        if (!needle) continue;
+        const matched = placeholders.find(
+          (slot) =>
+            norm(slot.placeholder_key || '') === needle ||
+            norm(slot.slot_id || '') === needle ||
+            norm(slot.label || '') === needle,
+        );
+        if (!matched) continue;
+        const clean = sanitizePlaceholderRulePayload({
+          ...matched,
+          ...entry.payload,
+          slot_id: matched.slot_id,
+          filename: office.filename || matched.filename,
+        });
+        await saveRunPlaceholderRule(api, run.id, matched.slot_id, clean);
+        imported += 1;
+      }
+      await loadPlaceholders();
+      notifyToast(
+        imported > 0
+          ? `已导入 ${imported}/${entries.length} 条占位符 JSON 规则`
+          : '未匹配到当前文档的占位符，请核对 JSON 键名',
+        { tone: imported > 0 ? 'success' : 'warning' },
+      );
+    } catch (err) {
+      notifyToast(`导入 JSON 规则失败：${(err as Error).message || '格式错误'}`, { tone: 'error' });
+    }
+  }
+
+  function handleExportPlaceholderRulesJson() {
+    const target = placeholders.filter((s) => Boolean(s.placeholder_key) || Boolean(s.has_custom_rule));
+    const list = target.length ? target : placeholders;
+    const exported: Record<string, PlaceholderSlotRulePayload> = {};
+    for (const slot of list) {
+      const key = slot.placeholder_key || slot.label || slot.slot_id;
+      exported[key] = sanitizePlaceholderRulePayload({ ...slot, filename: office.filename || slot.filename });
+    }
+    const blob = new Blob([JSON.stringify(exported, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${run.workflow || 'report'}-placeholder-rules.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    notifyToast(`已导出 ${Object.keys(exported).length} 条占位符规则 JSON`, { tone: 'success' });
+  }
+
+  async function handleSyncChartsInline() {
+    if (chartSyncing || locked || !office.workbook) return;
+    setChartSyncing(true);
+    try {
+      await office.refreshChartsFromWorkbook();
+      if (/\.(docx|pptx)$/i.test(office.filename) && office.previewInfo?.available !== false) {
+        void office.triggerPreviewRender(true);
+      }
+      notifyToast(`已从底稿「${office.workbook}」同步图表并刷新预览`, { tone: 'success' });
+    } catch (err) {
+      setError((err as Error).message || '底稿图表同步失败');
+    } finally {
+      setChartSyncing(false);
     }
   }
 
@@ -345,6 +548,8 @@ export function ReportEditor({
           setRightTab('delivery');
           if (layoutPrefs.rightCollapsed) updateLayoutPrefs({ rightCollapsed: false });
         }}
+        showOutlinePane={showOutlinePane}
+        onToggleOutline={() => updateLayoutPrefs({ leftCollapsed: showOutlinePane })}
         showAssistantPane={showAssistantPane}
         onToggleAssistant={() => updateLayoutPrefs({ rightCollapsed: showAssistantPane })}
       />
@@ -360,15 +565,36 @@ export function ReportEditor({
           locked={locked}
           disabled={busy || office.syncing}
           office={office}
+          filenames={filenames}
           placeholders={placeholders}
           placeholdersLoading={placeholdersLoading}
           onSelectGroup={(nextGroup) => {
             office.setGroup(nextGroup);
-            setCanvasMode('edit');
+            if (!(office.isSpreadsheet && !nextGroup.startsWith('图表'))) {
+              setCanvasMode((prev) => (prev === 'split' ? 'split' : 'edit'));
+            }
           }}
           onUploadWorkbook={(input) => void perform(() => office.uploadWorkbook(input))}
           onOpenPlaceholderRule={(slot) => setActiveRuleSlot(slot)}
+          onAskFinGPT={({ objectId, label, isPlaceholder }) => {
+            if (objectId) office.locateObject(objectId);
+            setRightTab('ai');
+            if (layoutPrefs.rightCollapsed) updateLayoutPrefs({ rightCollapsed: false });
+            setFingptFocusSeed({
+              seq: Date.now(),
+              label,
+              prompt: isPlaceholder ? `/rerun 请结合最新底稿撰写 ${label}：` : `/polish 请优化「${label}」：`,
+            });
+          }}
           onRefreshPlaceholders={() => void loadPlaceholders()}
+          batchFill={batchFill}
+          onBatchFill={() => void handleBatchFillPlaceholders(false)}
+          onRetryFailedBatchFill={() => void handleBatchFillPlaceholders(true)}
+          onStopBatchFill={() => {
+            batchCancelRef.current = true;
+          }}
+          onImportPlaceholderJson={(f) => void handleImportPlaceholderRulesJson(f)}
+          onExportPlaceholderJson={handleExportPlaceholderRulesJson}
           onToggleCollapse={() => updateLayoutPrefs({ leftCollapsed: showOutlinePane })}
         />
 
@@ -388,6 +614,14 @@ export function ReportEditor({
             onRejectOp={(opId) => companion.rejectOps([opId])}
             onDismissComment={(opId) => companion.rejectOps([opId])}
             onOpenSlotRuleByObject={openSlotRuleByObject}
+            chartSyncing={chartSyncing}
+            onSyncCharts={() => void handleSyncChartsInline()}
+            onAskFinGPT={({ objectId, label, prompt }) => {
+              if (objectId) office.locateObject(objectId);
+              setRightTab('ai');
+              if (layoutPrefs.rightCollapsed) updateLayoutPrefs({ rightCollapsed: false });
+              setFingptFocusSeed({ seq: Date.now(), label, prompt });
+            }}
           />
         </section>
 
@@ -401,6 +635,7 @@ export function ReportEditor({
             fileUrl={office.officeUrl}
             file={office.file}
             activeItemId={office.active}
+            activeItemLabel={office.currentItem?.label || ''}
             activeParagraphIndex={office.currentParagraphIndex}
             activeSelectionText={activeSelectionText}
             activeSectionLabel={office.currentItem?.group || office.group || ''}
@@ -421,6 +656,8 @@ export function ReportEditor({
             onNotesChange={setNotes}
             onReview={(d) => void perform(() => handleReview(d))}
             history={history}
+            filenames={filenames}
+            versions={versions}
             books={office.books}
             workbook={office.workbook}
             onSelectWorkbook={office.setBook}
@@ -451,6 +688,10 @@ export function ReportEditor({
             onMutated={async () => {
               await office.readOffice();
             }}
+            onBatchFill={() => void handleBatchFillPlaceholders(false)}
+            onModernExport={(format) => void handleModernExport(format, false)}
+            exportingFormat={exportingFormat}
+            focusSeed={fingptFocusSeed}
           />
         )}
       </div>
@@ -470,6 +711,8 @@ export function ReportEditor({
           setActiveRuleSlot(nextSlot);
           if (nextSlot.object_id) office.locateObject(nextSlot.object_id);
         }}
+        onImportJson={(f) => void handleImportPlaceholderRulesJson(f)}
+        onExportJson={handleExportPlaceholderRulesJson}
         onClose={() => setActiveRuleSlot(null)}
         onSaved={async () => {
           await loadPlaceholders();

@@ -28,10 +28,11 @@ test('R1+R2 ReportEditor uses paper canvas, 3-tab drawer, switchable external ag
   assert.match(editor, /rwb-re-paper/);
   assert.match(editor, /rwb-re-prose-view/);
   assert.match(editor, /PDF 预览/);
-  assert.match(editor, /AI 助手/);
+  assert.match(editor, /label:\s*'FinGPT'/);
   assert.match(editor, /label:\s*'审阅'/);
   assert.match(editor, /label:\s*'交付'/);
-  assert.match(editor, /TightSelect/);
+  assert.match(editor, /data-period-crumb-trigger/);
+  assert.match(editor, /data-canvas-file-switcher/);
   assert.match(editor, /streamOfficeCompanion/);
   assert.match(editor, /applyWebCompanionOperations/);
   assert.match(editor, /openRunInOffice/);

@@ -14,7 +14,15 @@ import type {
   Revision,
 } from '../../report-editor-api';
 
-export type ReportReasoningEffort = 'low' | 'medium' | 'high' | 'max';
+export type ReportReasoningEffort =
+  | 'off'
+  | 'none'
+  | 'low'
+  | 'medium'
+  | 'high'
+  | 'max'
+  | 'ultra'
+  | 'persistent';
 
 export interface ReasoningLevelOption {
   id: ReportReasoningEffort;
@@ -31,6 +39,7 @@ export const REPORT_REASONING_LEVELS: ReadonlyArray<ReasoningLevelOption> = [
 export interface CompanionHarnessOption extends OfficeBootstrapHarness {
   default_model?: string;
   available_models?: string[];
+  model_labels?: Record<string, string>;
   model_reasoning_levels?: Record<string, Array<{ id: string; label?: string }>>;
   model_default_reasoning?: Record<string, string>;
   default_reasoning_effort?: string;
@@ -62,34 +71,34 @@ export interface ReportSlashCommand {
 
 export const REPORT_SLASH_COMMANDS: ReadonlyArray<ReportSlashCommand> = [
   {
-    command: '/核对口径',
-    label: '/核对口径',
+    command: '/polish',
+    label: '/polish',
+    description: '按买方机构研报口径润色表达，严格保留全部原始数字',
+    instructionTemplate: '请按 /polish 以资深买方投研报告口径润色当前段落，严格保留全部数字与统计期间，并以修订模式呈现。',
+  },
+  {
+    command: '/check',
+    label: '/check',
     description: '核对数值、单位、期间与配套底稿一致性并插入疑点批注',
-    instructionTemplate: '请按 /核对口径 核对当前文档与配套底稿的数值、单位和期间口径一致性，并对存疑处插入审阅批注。',
+    instructionTemplate: '请按 /check 核对当前文档与配套底稿的数值、单位和期间口径一致性，并对存疑处插入审阅批注。',
   },
   {
-    command: '/合规自检',
-    label: '/合规自检',
+    command: '/compliance',
+    label: '/compliance',
     description: '检查绝对化承诺用语、风险提示缺口与未替换占位符',
-    instructionTemplate: '请按 /合规自检 扫描全文合规禁用词、夸大表述、风险提示与残留占位符，并逐条给出批注与修正建议。',
+    instructionTemplate: '请按 /compliance 扫描全文合规禁用词、夸大表述、风险提示与残留占位符，并逐条给出批注与修正建议。',
   },
   {
-    command: '/重跑本段',
-    label: '/重跑本段',
+    command: '/rerun',
+    label: '/rerun',
     description: '结合选中段落与最新底稿重跑本段并生成红删绿增修订',
-    instructionTemplate: '请按 /重跑本段 结合最新底稿和引用材料重新撰写当前选中段落，并以修订模式标出修改。',
+    instructionTemplate: '请按 /rerun 结合最新底稿和引用材料重新撰写当前选中段落，并以修订模式标出修改。',
   },
   {
-    command: '/润色',
-    label: '/润色',
-    description: '按买方机构研报风格润色表达，严格保留全部原始数字',
-    instructionTemplate: '请按 /润色 以资深买方投研报告口径润色当前段落，严格保留全部数字与统计期间，并以修订模式呈现。',
-  },
-  {
-    command: '/生成摘要',
-    label: '/生成摘要',
+    command: '/summary',
+    label: '/summary',
     description: '基于全文核心数据与结论生成精炼执行摘要并插入文首',
-    instructionTemplate: '请按 /生成摘要 提炼全文核心观点、关键数据和风险提示，生成可直接插入报告的执行摘要段落。',
+    instructionTemplate: '请按 /summary 提炼全文核心观点、关键数据和风险提示，生成可直接插入报告的执行摘要段落。',
   },
 ];
 
@@ -110,7 +119,16 @@ export const CURATED_REPORT_SKILLS: ReadonlyArray<{ id: string; name: string; de
   { id: 'macro-etf-weekly', name: 'ETF 周报口径', description: '按宽基与行业资金流口径规范周报表达' },
 ];
 
-const VALID_EFFORTS = new Set<string>(['low', 'medium', 'high', 'max']);
+const VALID_EFFORTS = new Set<string>([
+  'off',
+  'none',
+  'low',
+  'medium',
+  'high',
+  'max',
+  'ultra',
+  'persistent',
+]);
 
 export function normalizeReasoningEffort(raw?: string | null, fallback: ReportReasoningEffort = 'medium'): ReportReasoningEffort {
   const cleaned = String(raw || '').trim().toLowerCase();
@@ -362,8 +380,10 @@ export async function fetchRemoteSkills(
 
 export function extractLeadingSlashCommand(text: string): ReportSlashCommand | null {
   const trimmed = text.trim();
+  const lower = trimmed.toLowerCase();
   for (const cmd of REPORT_SLASH_COMMANDS) {
-    if (trimmed === cmd.command || trimmed.startsWith(`${cmd.command} `)) {
+    const target = cmd.command.toLowerCase();
+    if (lower === target || lower.startsWith(`${target} `)) {
       return cmd;
     }
   }
@@ -396,10 +416,18 @@ export function serializeReportComposerForSend(segments: ComposerSegment[], over
 
   const serialized = serializeComposerSegments(segments);
   const rawPrompt = serialized.prompt;
-  const matchedCmd = extractLeadingSlashCommand(rawPrompt);
-  const instruction =
-    matchedCmd && rawPrompt === matchedCmd.command
-      ? matchedCmd.instructionTemplate
+  const planToken = segments.find(
+    (seg) => seg.kind === 'plan' && Boolean(seg.id && extractLeadingSlashCommand(seg.id)),
+  );
+  const tokenCmd = planToken?.id ? extractLeadingSlashCommand(planToken.id) : null;
+  const textCmd = extractLeadingSlashCommand(rawPrompt);
+  const matchedCmd = tokenCmd || textCmd;
+  const instruction = tokenCmd
+    ? rawPrompt
+      ? `${tokenCmd.command} ${rawPrompt}`
+      : tokenCmd.instructionTemplate
+    : textCmd && rawPrompt === textCmd.command
+      ? textCmd.instructionTemplate
       : rawPrompt;
 
   return {

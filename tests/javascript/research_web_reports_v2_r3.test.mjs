@@ -32,8 +32,8 @@ test('R-3: ReportClaudeSidebar aligns with FinGPT V3 harness, model_override, re
   assert.match(sidebar, /reasoning_effort/);
   assert.match(sidebar, /#\/settings\/agents/);
 
-  // All 5 Report Studio slash commands & low/medium/high/max levels
-  for (const cmd of ['/核对口径', '/合规自检', '/重跑本段', '/润色', '/生成摘要']) {
+  // All 5 Report Studio English slash commands & low/medium/high/max levels
+  for (const cmd of ['/polish', '/check', '/compliance', '/rerun', '/summary']) {
     assert.ok(tokensHelper.includes(cmd), `Missing slash command ${cmd}`);
   }
   for (const level of ["'low'", "'medium'", "'high'", "'max'"]) {

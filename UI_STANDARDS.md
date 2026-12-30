@@ -254,6 +254,7 @@
 - **折叠面板 `<details>`**：极简上下发丝线通栏结构，点击平滑展开，不套厚重卡片框。
 - **`SafeMarkdown`（`app/research_web/ui_frontend/src/workspace-utils.tsx`）**：阅读行宽约束 `max-width: 66ch`（或 `48rem`），引用块采用 `2px` 中性灰竖线（绝不用彩色边），代码块配悬停显形复制按钮，严格 `sanitizeHref` 拦截危险协议，严禁 `dangerouslySetInnerHTML`。
 - **`GlassModal`（弹窗 / 右侧抽屉）**：原生 `<dialog>` + `showModal()` 液态玻璃容器，三档宽度 `sm`（`24rem`）/ `md`（`32rem`）/ `lg`（`44rem`）；**紧凑确认/表单弹窗底部操作区无分割横线**，长滚动右侧抽屉（`drawer={true}`）保留底部 `1px` 顶部分割线；强制不可关闭弹窗不得显示误导性关闭按钮。
+  - **无框创作台弹窗（`GlassModal className="rwb-composer-dialog"`，全站新建/撰写/投稿类弹窗唯一标准范式）**：定义于 `app/research_web/ui_frontend/src/styles/shell.css`。适用于「新建报告 / 规则 / 模板 / 主线 / 档案 / 方法论 / 投稿 / 决策记录」等创作入口——顶眉用 `--text-xs` / `--muted` 轻标题，正文直出 `18px` 纯无框大标题（`.rwb-composer-title`，打开自动聚焦、零描边、零标签、零红星 `*`）与纯无框多行正文（`.rwb-composer-body`），已挂文件/模板/周期以紧凑柔槽芯片（`.rwb-composer-pill`）贴底展示；可选扩展面板（`.rwb-composer-panel`）按需以 `1px solid var(--line)` 上发丝线原地展开，严禁套娃卡片框；底部收束为**单行统一工具栏**（`.rwb-composer-foot`，左置无框属性下拉与附加入口，右置 2 字核心动词并支持 `⌘/Ctrl + Enter` 快捷提交，绝不堆叠双层底栏）。
 - **`Cmd+K` Spotlight（`app/research_web/ui/global-quick-search.mjs`）**：居中液态玻璃命令面板，选项滑行高亮，键盘上下巡航。
 - **`Icon Dock` 悬停弹出**：主侧栏收起态悬停图标后延迟 `120ms` 弹出液态玻璃二级菜单，支持平滑移入不闪烁与滑行高亮。
 - **辅助侧栏边缘折叠柄（H-1a 无接缝光刃 `.rwb-edge-handle`）**：贴合分栏线居中悬浮 `2×22px` 垂直极细光刃（父层统一透明避免中间叠加亮点），Hover 提亮并以 `--glass-spring` 弹性折弯为 `<` 或 `>` 指示展开/收起方向。
@@ -273,6 +274,7 @@
 | **分段 / 页签** | `32px` 高；T2 下划线 `1.5px` `--accent` | `SegmentedControl` & 切换项**静态无框无雾纯明暗**（仅 Hover 显微雾）；T2 底部滑行线 | 工具栏必传 `hideLegend`；支持方向键 | 禁静态雾底块、禁主题色内套框、禁左侧彩色竖条 |
 | **开关 / 滑块** | SW-1 `32×18px`；SL-3 `4px` 轨 + `14px` 空心环 | 轨/环消费 `--accent`，滑块 `--on-accent` | 设置行左文右控；滑块支持双击/`↺` 复位 | 禁把开关放左侧灰框内、禁分档粗糙跳变 |
 | **标签 / 横幅 / Toast** | BG-3 纯字无框；SB-3 上下 `1px` 发丝；Toast 底部居中 | **全站零圆点**；语义色与 `--accent` 严格隔离 | 非错误 Toast 自动消失无 `×`；错误持久带 `×` | 禁实心圆点、禁给 `info` 上 `--accent` |
+| **创作台弹窗（`.rwb-composer-dialog`）** | `md`（`32rem`），`18px` 无框大标题 + `13px` 无框正文，单行 `28px` 底栏 | 顶眉 `--muted` 轻标题；标题与正文透明零描边；底栏动作透明无框 + Hover 微雾 + `scale(0.96)`；扩展面板 `1px` 发丝线直出 | 打开自动聚焦大标题；支持 `⌘↵` 提交；2 字主动词 | 禁表单标签与红星 `*`、禁输入框黑框/描边、禁双层底栏、禁套娃卡片框 |
 | **画布 / 设置 / 表格 / 抽屉** | 主列表与设置分组均无外框；表头 `sticky`；设置页 `46rem` | 数值列 `--font-num` 右对齐 + 净锐 `400`；设置页 `.rwb-sp-card` 零外框零横线（纯靠组间留白与次级分组标题分层）；预览选卡仅选中态亮 `1.5px` `--accent` | 行操作悬停显形（触控常驻）；数值表头排序箭头置左；设置行左右 `0px` 齐平 | 禁 KPI 加竖线、禁层层套卡片外框、禁设置页加圆角大边框或悬空行横线、禁左侧彩边 |
 
 ---

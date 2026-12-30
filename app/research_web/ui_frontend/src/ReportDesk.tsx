@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Badge,
   Button,
+  GlassModal,
   RefreshButton,
   SegmentedControl,
   StateView,
   StatusBanner,
+  notifyToast,
 } from './components';
 import { ShellIcon } from './icons';
 import type { ReportProjectSummary } from './workspace-types';
@@ -51,7 +53,9 @@ function writeCachedPeriods(key: string, items: Period[]): void {
   }
 }
 
-export type ReportDeskStatusFilter = 'all' | 'todo' | 'series' | 'finalized';
+export type ReportDeskStatusFilter = 'all' | 'todo' | 'in_progress' | 'series' | 'finalized';
+export type ReportDeskKindFilter = 'all' | 'series' | 'standalone';
+export type ReportDeskViewMode = 'list' | 'gallery';
 
 function isEditableRun(run: Period): boolean {
   if (typeof run.editable === 'boolean') return run.editable;
@@ -85,27 +89,28 @@ const statuses: Record<string, string> = {
   blocked_approval: '待审批',
 };
 
-function statusTone(
+function simplifiedRunStatus(
   run: Period,
-): 'neutral' | 'info' | 'success' | 'warning' | 'danger' {
-  if (run.final === 'finalized' || run.status === 'completed') return 'success';
-  if (run.status === 'failed' || run.final === 'invalidated') return 'danger';
-  if (
-    run.status === 'blocked_data' ||
-    run.status === 'delivery_incomplete' ||
-    run.status === 'quality_incomplete' ||
-    run.status === 'revision_requested'
-  ) {
-    return 'warning';
+): { label: '待处理' | '进行中' | '已定稿'; tone: 'warning' | 'neutral' | 'success' } {
+  if (run.final === 'finalized' || run.status === 'completed') {
+    return { label: '已定稿', tone: 'success' };
   }
   if (
-    run.status === 'awaiting_review' ||
-    run.status === 'running' ||
-    run.status === 'editing'
+    runCorrectionHint(run) ||
+    run.final === 'invalidated' ||
+    [
+      'blocked_data',
+      'delivery_incomplete',
+      'quality_incomplete',
+      'revision_requested',
+      'blocked_approval',
+      'awaiting_review',
+      'failed',
+    ].includes(run.status)
   ) {
-    return 'info';
+    return { label: '待处理', tone: 'warning' };
   }
-  return 'neutral';
+  return { label: '进行中', tone: 'neutral' };
 }
 
 function humanizeGapItem(raw: string): string {
@@ -166,23 +171,107 @@ function projectCorrectionHint(project: ReportProjectSummary): CorrectionHint | 
   return null;
 }
 
-function formatRunSummary(run: Period): string {
-  if (run.notes && run.notes.trim()) return run.notes.trim();
+function formatUniformPeriodLabel(period?: string, updated?: number): string {
+  const raw = String(period || '').trim();
+  if (raw) {
+    // Normalize YYYY/M/D or YYYY-M-D -> YYYY-MM-DD
+    const dateMatch = raw.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+    if (dateMatch) {
+      return `${dateMatch[1]}-${dateMatch[2].padStart(2, '0')}-${dateMatch[3].padStart(2, '0')}`;
+    }
+    // Normalize YYYY-W# -> YYYY-W##
+    const weekMatch = raw.match(/^(\d{4})-?W(\d{1,2})$/i);
+    if (weekMatch) {
+      return `${weekMatch[1]}-W${weekMatch[2].padStart(2, '0')}`;
+    }
+    if (raw === '—' || raw === '-' || raw === '--') return '';
+    return raw;
+  }
+  if (updated && Number.isFinite(updated) && updated > 0) {
+    const d = new Date(updated * 1000);
+    if (!Number.isNaN(d.getTime())) {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
+  }
+  return '';
+}
+
+function joinPeriodAndNote(periodLabel: string, note: string): string {
+  const p = periodLabel.trim();
+  const n = note.trim();
+  if (p && n) return `${p} · ${n}`;
+  return p || n;
+}
+
+function isRawFormatNoise(text: string): boolean {
+  const s = text.trim();
+  if (!s) return true;
+  if (/缺少交付格式|交付格式|missing_format/i.test(s)) return true;
+  if (/\.(md|html|docx|pptx|xlsx|pdf)\b/i.test(s)) return true;
+  if (/^(?:docx|pptx|xlsx|html|md|pdf)(?:\s*[·、,/|]\s*(?:docx|pptx|xlsx|html|md|pdf))*$/i.test(s)) {
+    return true;
+  }
+  return false;
+}
+
+type ReportFormatTag = 'DOCX' | 'PPTX' | 'XLSX' | 'MD' | 'PDF';
+
+function inferFormatTag(run?: Period, project?: ReportProjectSummary): ReportFormatTag {
+  const files = [
+    ...(run?.artifacts || []),
+    ...(project?.deliveryFormats || []),
+  ].map((s) => String(s || '').toLowerCase());
+  if (files.some((f) => f.endsWith('.pptx') || f.endsWith('.ppt') || f === 'pptx' || f === 'ppt')) return 'PPTX';
+  if (files.some((f) => f.endsWith('.docx') || f.endsWith('.doc') || f === 'docx' || f === 'doc' || f === 'word')) return 'DOCX';
+  if (files.some((f) => f.endsWith('.xlsx') || f.endsWith('.xls') || f === 'xlsx' || f === 'xls' || f === 'excel')) return 'XLSX';
+  if (files.some((f) => f.endsWith('.md') || f.endsWith('.markdown') || f === 'md' || f === 'markdown')) return 'MD';
+  if (files.some((f) => f.endsWith('.pdf') || f === 'pdf')) return 'PDF';
+  return 'DOCX';
+}
+
+const FORMAT_VISUAL: Record<ReportFormatTag, { icon: string; tone: string; label: string }> = {
+  DOCX: { icon: 'fileDocx', tone: 'docx', label: 'Word 文档 (.docx)' },
+  PPTX: { icon: 'filePptx', tone: 'pptx', label: 'PPT 演示文稿 (.pptx)' },
+  XLSX: { icon: 'fileXlsx', tone: 'xlsx', label: 'Excel 表格 (.xlsx)' },
+  MD: { icon: 'fileMd', tone: 'md', label: 'Markdown 文档 (.md)' },
+  PDF: { icon: 'filePdf', tone: 'pdf', label: 'PDF 文档 (.pdf)' },
+};
+
+function formatRunNote(run: Period): string {
+  const hint = runCorrectionHint(run);
+  if (hint?.kind === 'invalidated') return '引用已失效，建议核对来源';
+  if (hint?.kind === 'correction_review') return '上游数据已更正，待复核';
+
   const missing = run.missing || [];
   if (missing.length > 0) {
     const blockCount = missing.filter((m) => String(m).startsWith('block:')).length;
-    const readable = missing.map(humanizeGapItem).filter(Boolean);
-    if (blockCount > 0) readable.unshift(`待补齐 ${blockCount} 个章节`);
+    const hasWorkbook = missing.some((m) => String(m).startsWith('workbooks/'));
+    if (hasWorkbook && blockCount > 0) return `底稿待更新，待补齐 ${blockCount} 个章节`;
+    if (hasWorkbook) return '底稿待更新';
+    if (blockCount > 0) return `待补齐 ${blockCount} 个章节`;
+    const readable = missing.map(humanizeGapItem).filter((s) => s && !isRawFormatNoise(s));
     if (readable.length > 0) return readable.slice(0, 2).join(' · ');
   }
-  if (run.artifacts.length > 0) {
-    const names = run.artifacts.slice(0, 2).join('、');
-    const suffix = run.artifacts.length > 2 ? ` 等 ${run.artifacts.length} 项` : '';
-    return `${names}${suffix}`;
+
+  const st = String(run.status || '').toLowerCase();
+  if (run.final === 'finalized' || st === 'completed') return '本期已归档';
+  if (st === 'awaiting_review') return '草稿待审阅';
+  if (st === 'dispatched' || st === 'pending_claim' || st === 'awaiting_claim') {
+    return '已派发待认领';
   }
-  if (run.status === 'cancelled') return '已取消';
-  if (run.status === 'failed') return '执行异常，点击查看详情或重跑';
-  return '';
+  if (['running', 'queued', 'preparing_data', 'validating'].includes(st)) return '正在生产内容';
+  if (st === 'editing') return '正在工作室编辑';
+  if (st === 'blocked_data') return '底稿待更新';
+  if (st === 'cancelled') return '本期已取消';
+  if (st === 'failed') return '执行异常待重试';
+
+  if (run.notes && !isRawFormatNoise(run.notes)) {
+    return run.notes.trim();
+  }
+  return '最新期次';
 }
 
 function bucket(run: Period): 'todo' | 'running' | 'recent' {
@@ -203,20 +292,26 @@ function bucketRank(run: Period): number {
 
 function isPeriodicProject(project?: ReportProjectSummary): boolean {
   if (!project) return false;
-  return Boolean(
-    project.scheduleEnabled ||
-      (project.scheduleKind && project.scheduleKind !== 'manual') ||
-      (project.currentVersion && project.currentVersion > 0) ||
-      (project.runCount && project.runCount > 1),
-  );
+  if (project.scheduleEnabled) return true;
+  if (project.scheduleKind && project.scheduleKind !== 'manual') return true;
+  if (project.runCount && project.runCount > 1) return true;
+  if (project.currentVersion && project.currentVersion > 1) return true;
+  const label = `${project.id || ''} ${project.name || ''}`;
+  if (/(?:weekly|monthly|daily|quarterly|周报|月报|日报|季报|年报|双周报|旬报|定期)/i.test(label)) {
+    return true;
+  }
+  return false;
 }
 
 interface UnifiedStreamRow {
   key: string;
   workflowId: string;
   title: string;
+  note: string;
   summary: string;
+  formatTag: ReportFormatTag;
   periodLabel: string;
+  periodCount: number;
   updated: number;
   isPeriodic: boolean;
   editable: boolean;
@@ -240,6 +335,8 @@ export function ReportDesk({
   suppressErrorBanner,
   onErrorChange,
   statusFilter,
+  kindFilter = 'all',
+  viewMode = 'list',
   externalQuery,
   refreshTick,
   base,
@@ -260,12 +357,20 @@ export function ReportDesk({
   suppressErrorBanner?: boolean;
   onErrorChange?: (error: string | null) => void;
   statusFilter?: ReportDeskStatusFilter;
+  kindFilter?: ReportDeskKindFilter;
+  viewMode?: ReportDeskViewMode;
   externalQuery?: string;
   refreshTick?: number;
   base: string;
   refresh?: () => void;
   externalCreateTrigger?: number;
-  onCountsChange?: (counts: { all: number; todo: number; series: number; finalized: number }) => void;
+  onCountsChange?: (counts: {
+    all: number;
+    todo: number;
+    inProgress: number;
+    series: number;
+    finalized: number;
+  }) => void;
   onOpenGovernance?: (workflowId: string, runId?: string) => void;
   onTriggerPeriod?: (workflowId: string) => void;
   onQuickCreateSeries?: (name: string, cadence?: string) => Promise<void> | void;
@@ -286,9 +391,84 @@ export function ReportDesk({
   const [correctionScanOpen, setCorrectionScanOpen] = useState(false);
   const [attachingId, setAttachingId] = useState('');
   const [attachError, setAttachError] = useState('');
+  const [openMenuRowKey, setOpenMenuRowKey] = useState<string | null>(null);
+  const [renameTarget, setRenameTarget] = useState<{ workflowId: string; title: string } | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<{ workflowId: string; title: string } | null>(null);
+  const [mutatingRow, setMutatingRow] = useState(false);
+  const [deletedIds, setDeletedIds] = useState<Record<string, boolean>>({});
+  const [renamedMap, setRenamedMap] = useState<Record<string, string>>({});
   const attachAttemptedRef = useRef<Set<string>>(new Set());
   const onErrorChangeRef = useRef(onErrorChange);
   onErrorChangeRef.current = onErrorChange;
+
+  useEffect(() => {
+    if (!openMenuRowKey) return;
+    const onPointerDown = (ev: MouseEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest('[data-report-row-menu-wrap]')) return;
+      setOpenMenuRowKey(null);
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setOpenMenuRowKey(null);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openMenuRowKey]);
+
+  async function handleConfirmRename() {
+    if (!renameTarget || mutatingRow) return;
+    const nextName = renameDraft.trim();
+    if (!nextName) {
+      notifyToast('报告名称不能为空', { tone: 'warning' });
+      return;
+    }
+    setMutatingRow(true);
+    try {
+      await reportRequest(`${api}/report-workflows/${encodeURIComponent(renameTarget.workflowId)}/rename`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name: nextName }),
+      });
+      setRenamedMap((prev) => ({ ...prev, [renameTarget.workflowId]: nextName }));
+      notifyToast(`已重命名为「${nextName}」`, { tone: 'success' });
+      setRenameTarget(null);
+      refresh?.();
+      reload((g) => g + 1);
+    } catch (err) {
+      notifyToast(humanizeReportError(err).message || '重命名失败', { tone: 'error' });
+    } finally {
+      setMutatingRow(false);
+    }
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget || mutatingRow) return;
+    setMutatingRow(true);
+    try {
+      await reportRequest(`${api}/report-workflows/${encodeURIComponent(deleteTarget.workflowId)}`, {
+        method: 'DELETE',
+      });
+      const wid = deleteTarget.workflowId;
+      setDeletedIds((prev) => ({ ...prev, [wid]: true }));
+      setRuns((prev) => {
+        const next = prev.filter((r) => r.workflow !== wid);
+        writeCachedPeriods(cacheKey, next);
+        return next;
+      });
+      notifyToast(`已删除「${deleteTarget.title}」`, { tone: 'success' });
+      setDeleteTarget(null);
+      refresh?.();
+      reload((g) => g + 1);
+    } catch (err) {
+      notifyToast(humanizeReportError(err).message || '删除报告失败', { tone: 'error' });
+    } finally {
+      setMutatingRow(false);
+    }
+  }
 
   const available = useMemo(
     () => projects.filter((p) => p.currentVersion && p.status !== 'disabled'),
@@ -366,7 +546,9 @@ export function ReportDesk({
   const { unifiedRows, counts } = useMemo(() => {
     const sortedRuns = [...runs].sort((a, b) => (b.updated || 0) - (a.updated || 0));
     const latestByWorkflow = new Map<string, Period>();
+    const runCountByWorkflow = new Map<string, number>();
     for (const run of sortedRuns) {
+      runCountByWorkflow.set(run.workflow, (runCountByWorkflow.get(run.workflow) || 0) + 1);
       if (!latestByWorkflow.has(run.workflow)) {
         latestByWorkflow.set(run.workflow, run);
       }
@@ -378,29 +560,34 @@ export function ReportDesk({
     // First, represent every periodic series once using its latest period (1-hop into Studio with period switcher)
     for (const project of projects) {
       const latestRun = latestByWorkflow.get(project.id);
+      const wfRunCount = Math.max(project.runCount || 0, runCountByWorkflow.get(project.id) || 0);
       if (latestRun) {
         coveredWorkflows.add(project.id);
         const hint = runCorrectionHint(latestRun);
         const editable = isEditableRun(latestRun);
+        const simp = simplifiedRunStatus(latestRun);
+        const periodLabel = formatUniformPeriodLabel(latestRun.period, latestRun.updated);
+        const runNote =
+          formatRunNote(latestRun) ||
+          (!isRawFormatNoise(project.description || '') ? project.description || '' : '');
         rows.push({
           key: latestRun.id,
           workflowId: project.id,
-          title: project.name,
-          summary: formatRunSummary(latestRun) || project.description || '',
-          periodLabel:
-            latestRun.period || new Date(latestRun.updated * 1000).toLocaleDateString('zh-CN'),
+          title: renamedMap[project.id] || project.name,
+          note: runNote,
+          summary: joinPeriodAndNote(periodLabel, runNote),
+          formatTag: inferFormatTag(latestRun, project),
+          periodLabel,
+          periodCount: wfRunCount,
           updated: latestRun.updated || 0,
-          isPeriodic: isPeriodicProject(project),
+          isPeriodic: isPeriodicProject(project) || wfRunCount > 1,
           editable,
           href: studioHref(project.id, latestRun.id),
           run: latestRun,
           correctionHint: hint,
-          statusLabel:
-            latestRun.final === 'finalized'
-              ? '已定稿'
-              : statuses[latestRun.status] || latestRun.status,
-          statusBadgeTone: statusTone(latestRun),
-          rank: bucketRank(latestRun),
+          statusLabel: simp.label,
+          statusBadgeTone: simp.tone,
+          rank: simp.label === '待处理' ? 0 : simp.label === '进行中' ? 1 : 2,
         });
       } else {
         coveredWorkflows.add(project.id);
@@ -414,11 +601,14 @@ export function ReportDesk({
           rows.push({
             key: `series:${project.id}`,
             workflowId: project.id,
-            title: project.name,
-            summary: project.description || '',
+            title: renamedMap[project.id] || project.name,
+            note: project.description || '定期报告系列',
+            summary: project.description || '定期报告系列',
+            formatTag: inferFormatTag(undefined, project),
             periodLabel: '',
+            periodCount: wfRunCount,
             updated: 0,
-            isPeriodic: isPeriodicProject(project) || true,
+            isPeriodic: isPeriodicProject(project),
             editable: false,
             href: studioHref(project.id, project.latestRun?.id),
             correctionHint: hint,
@@ -431,39 +621,61 @@ export function ReportDesk({
           rows.push({
             key: `series:${project.id}`,
             workflowId: project.id,
-            title: project.name,
-            summary: project.description || '',
+            title: renamedMap[project.id] || project.name,
+            note: project.description || '正在同步期次信息',
+            summary: project.description || '正在同步期次信息',
+            formatTag: inferFormatTag(undefined, project),
             periodLabel: '',
+            periodCount: wfRunCount,
             updated: 0,
-            isPeriodic: isPeriodicProject(project) || true,
+            isPeriodic: isPeriodicProject(project),
             editable: false,
             href: studioHref(project.id, project.latestRun?.id),
             correctionHint: hint,
-            statusLabel: '加载中',
+            statusLabel: '进行中',
             statusBadgeTone: 'neutral',
-            rank: project.isDue || hint ? 0 : 2,
+            rank: project.isDue || hint ? 0 : 1,
           });
         } else {
+          const isFinal =
+            project.latestRun?.finalizationStatus === 'finalized' ||
+            project.latestRun?.status === 'completed';
+          const isTodo = Boolean(
+            hint ||
+              project.isDue ||
+              ['blocked_data', 'awaiting_review', 'failed', 'delivery_incomplete', 'quality_incomplete'].includes(
+                String(project.latestRun?.status || ''),
+              ),
+          );
+          const periodLabel = formatUniformPeriodLabel(knownPeriodLabel);
+          const fallbackNote =
+            (!isRawFormatNoise(project.description || '') ? project.description : '') ||
+            (hasKnownPeriod
+              ? isFinal
+                ? '本期已归档'
+                : isTodo
+                  ? '草稿待审阅'
+                  : '已派发待认领'
+              : isDraft
+                ? '尚未派发首期'
+                : '待派发首期');
           rows.push({
             key: `series:${project.id}`,
             workflowId: project.id,
-            title: project.name,
-            summary:
-              project.description ||
-              (hasKnownPeriod
-                ? ''
-                : isDraft
-                  ? '待发布规范并派发首期'
-                  : '点击进入工作室或派发首期'),
-            periodLabel: knownPeriodLabel || '—',
+            title: renamedMap[project.id] || project.name,
+            note: fallbackNote,
+            summary: joinPeriodAndNote(periodLabel, fallbackNote),
+            formatTag: inferFormatTag(undefined, project),
+            periodLabel,
+            periodCount: wfRunCount,
             updated: 0,
-            isPeriodic: true,
+            isPeriodic: isPeriodicProject(project),
             editable: false,
             href: studioHref(project.id, project.latestRun?.id),
             correctionHint: hint,
-            statusLabel: knownStatusLabel || (isDraft ? '草稿' : '待首期'),
-            statusBadgeTone: project.isDue ? 'warning' : 'neutral',
-            rank: project.isDue || hint ? 0 : 2,
+            statusLabel: isFinal ? '已定稿' : isTodo ? '待处理' : '进行中',
+            statusBadgeTone: isFinal ? 'success' : isTodo ? 'warning' : 'neutral',
+            rank: isTodo ? 0 : isFinal ? 2 : 1,
           });
         }
       }
@@ -475,43 +687,51 @@ export function ReportDesk({
       const project = projectMap.get(run.workflow);
       const hint = runCorrectionHint(run);
       const editable = isEditableRun(run);
+      const simp = simplifiedRunStatus(run);
+      const periodLabel = formatUniformPeriodLabel(run.period, run.updated);
+      const standaloneNote = formatRunNote(run);
       rows.push({
         key: run.id,
         workflowId: run.workflow,
-        title: names.get(run.workflow) || run.workflow,
-        summary: formatRunSummary(run),
-        periodLabel: run.period || new Date(run.updated * 1000).toLocaleDateString('zh-CN'),
+        title: renamedMap[run.workflow] || names.get(run.workflow) || run.workflow,
+        note: standaloneNote,
+        summary: joinPeriodAndNote(periodLabel, standaloneNote),
+        formatTag: inferFormatTag(run, project),
+        periodLabel,
+        periodCount: runCountByWorkflow.get(run.workflow) || 1,
         updated: run.updated || 0,
         isPeriodic: isPeriodicProject(project),
         editable,
         href: studioHref(run.workflow, run.id),
         run,
         correctionHint: hint,
-        statusLabel:
-          run.final === 'finalized' ? '已定稿' : statuses[run.status] || run.status,
-        statusBadgeTone: statusTone(run),
-        rank: bucketRank(run),
+        statusLabel: simp.label,
+        statusBadgeTone: simp.tone,
+        rank: simp.label === '待处理' ? 0 : simp.label === '进行中' ? 1 : 2,
       });
     }
 
+    const activeRows = rows.filter((row) => !deletedIds[row.workflowId]);
     let todo = 0;
+    let inProgress = 0;
     let series = 0;
     let finalized = 0;
-    for (const row of rows) {
-      if (row.correctionHint || (row.run && bucket(row.run) === 'todo') || (!row.run && row.rank === 0)) {
+    for (const row of activeRows) {
+      if (row.statusLabel === '待处理' || row.correctionHint) {
         todo += 1;
+      } else if (row.statusLabel === '已定稿') {
+        finalized += 1;
+      } else {
+        inProgress += 1;
       }
       if (row.isPeriodic) series += 1;
-      if (row.run && (row.run.final === 'finalized' || row.run.status === 'completed')) {
-        finalized += 1;
-      }
     }
 
     return {
-      unifiedRows: rows,
-      counts: { all: rows.length, todo, series, finalized },
+      unifiedRows: activeRows,
+      counts: { all: activeRows.length, todo, inProgress, series, finalized },
     };
-  }, [runs, projects, projectMap, names, periodsFailed, periodsLoaded, loading]);
+  }, [runs, projects, projectMap, names, periodsFailed, periodsLoaded, loading, deletedIds, renamedMap]);
 
   const onCountsChangeRef = useRef(onCountsChange);
   onCountsChangeRef.current = onCountsChange;
@@ -548,18 +768,16 @@ export function ReportDesk({
     return unifiedRows
       .filter((row) => {
         if (effectiveFilter === 'todo') {
-          const isTodo = Boolean(
-            row.correctionHint ||
-              (row.run ? bucket(row.run) === 'todo' : row.rank === 0),
-          );
-          if (!isTodo) return false;
+          if (row.statusLabel !== '待处理' && !row.correctionHint) return false;
+        } else if (effectiveFilter === 'in_progress') {
+          if (row.statusLabel !== '进行中') return false;
         } else if (effectiveFilter === 'series') {
           if (!row.isPeriodic) return false;
         } else if (effectiveFilter === 'finalized') {
-          if (!row.run || (row.run.final !== 'finalized' && row.run.status !== 'completed')) {
-            return false;
-          }
+          if (row.statusLabel !== '已定稿') return false;
         }
+        if (kindFilter === 'series' && !row.isPeriodic) return false;
+        if (kindFilter === 'standalone' && row.isPeriodic) return false;
         if (!q) return true;
         const text = [
           row.title,
@@ -576,7 +794,7 @@ export function ReportDesk({
         }
         return b.updated - a.updated;
       });
-  }, [unifiedRows, effectiveFilter, effectiveQuery]);
+  }, [unifiedRows, effectiveFilter, kindFilter, effectiveQuery]);
 
   // 1-Hop Direct-to-Studio resolution (handles both explicit editorId and projectId studioMode)
   const inStudio = Boolean(editorId || (studioMode && projectId));
@@ -903,37 +1121,240 @@ export function ReportDesk({
               : '支持空白起草与全站汇稿、上传原稿改写，或新建定期报告系列。'}
           </p>
         </StateView>
+      ) : viewMode === 'gallery' ? (
+        (() => {
+          const isTodoRow = (row: UnifiedStreamRow) =>
+            Boolean(row.periodLoadFailed || row.correctionHint || row.rank === 0);
+          const todoRows = visible.filter(isTodoRow);
+          const otherRows = visible.filter((row) => !isTodoRow(row));
+          const shouldGroup =
+            effectiveFilter === 'all' &&
+            !effectiveQuery.trim() &&
+            todoRows.length > 0 &&
+            otherRows.length > 0;
+          const groups = shouldGroup
+            ? [
+                { id: 'todo', label: '需要处理', rows: todoRows },
+                { id: 'all', label: '全部报告', rows: otherRows },
+              ]
+            : [{ id: 'single', label: effectiveFilter === 'todo' ? '需要处理' : '', rows: visible }];
+
+          const renderCard = (row: UnifiedStreamRow) => (
+            <article
+              key={row.key}
+              className={`rwb-rd-gallery-card${row.periodLoadFailed ? ' is-period-failed' : ''}${
+                openMenuRowKey === row.key ? ' is-menu-open' : ''
+              }`}
+              data-report-stream-row={row.workflowId}
+            >
+              <div className="rwb-rd-gallery-head">
+                <a className="rwb-rd-gallery-head-link" href={row.href}>
+                  <span
+                    className={`rwb-rd-thumb-fmt is-${FORMAT_VISUAL[row.formatTag].tone}`}
+                    data-report-format-icon={row.formatTag}
+                  >
+                    <ShellIcon name={FORMAT_VISUAL[row.formatTag].icon} />
+                    <span>{row.formatTag}</span>
+                  </span>
+                  <span className="rwb-rd-thumb-dot" aria-hidden="true">·</span>
+                  <span className="rwb-rd-thumb-tag">
+                    {row.isPeriodic ? '定期系列' : '专题报告'}
+                  </span>
+                </a>
+                <div className="rwb-rd-row-menu-wrap" data-report-row-menu-wrap="">
+                  <button
+                    type="button"
+                    className={`rwb-rd-row-menu-btn${openMenuRowKey === row.key ? ' is-open' : ''}`}
+                    aria-label={`操作 ${row.title}`}
+                    aria-expanded={openMenuRowKey === row.key}
+                    data-report-row-menu-trigger={row.workflowId}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setOpenMenuRowKey((prev) => (prev === row.key ? null : row.key));
+                    }}
+                  >
+                    <ShellIcon name="more" />
+                  </button>
+                  {openMenuRowKey === row.key && (
+                    <div className="rwb-rd-row-menu" role="menu" data-report-row-menu="">
+                      <a
+                        role="menuitem"
+                        className="rwb-rd-row-menu-item"
+                        href={row.href}
+                        onClick={() => setOpenMenuRowKey(null)}
+                      >
+                        打开工作室
+                      </a>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="rwb-rd-row-menu-item"
+                        data-report-row-rename={row.workflowId}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setOpenMenuRowKey(null);
+                          setRenameTarget({ workflowId: row.workflowId, title: row.title });
+                          setRenameDraft(row.title);
+                        }}
+                      >
+                        重命名
+                      </button>
+                      <div className="rwb-rd-row-menu-sep" role="separator" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="rwb-rd-row-menu-item is-danger"
+                        data-report-row-delete={row.workflowId}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setOpenMenuRowKey(null);
+                          setDeleteTarget({ workflowId: row.workflowId, title: row.title });
+                        }}
+                      >
+                        删除报告
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+              <a className="rwb-rd-doc-link rwb-rd-gallery-link" href={row.href}>
+                <div className="rwb-rd-gallery-body">
+                  <strong
+                    className="rwb-rd-gallery-title"
+                    title={row.title.length > 26 ? row.title : undefined}
+                  >
+                    {row.title}
+                  </strong>
+                  {row.note ? (
+                    <span className="rwb-rd-gallery-desc rwb-ellipsis">
+                      {row.note}
+                    </span>
+                  ) : null}
+                </div>
+                {!row.periodLoadFailed ? (
+                  <div className="rwb-rd-gallery-foot">
+                    <span className="rwb-rd-cell-period">
+                      {row.periodLabel || '待派发'}
+                      {row.isPeriodic && row.periodCount > 1 ? (
+                        <span className="rwb-rd-period-count"> · {row.periodCount}期</span>
+                      ) : null}
+                    </span>
+                    <span className="rwb-rd-doc-status">
+                      {row.correctionHint ? (
+                        <span
+                          className={`rwb-rep-correction-hint is-${row.correctionHint.tone}`}
+                          data-report-correction-hint={row.correctionHint.kind}
+                        >
+                          {row.correctionHint.label}
+                        </span>
+                      ) : row.statusLabel ? (
+                        <Badge size="sm" tone={row.statusBadgeTone}>
+                          {row.statusLabel}
+                        </Badge>
+                      ) : null}
+                    </span>
+                  </div>
+                ) : null}
+              </a>
+              {row.periodLoadFailed ? (
+                <div className="rwb-rd-gallery-retry-wrap">
+                  <button
+                    type="button"
+                    className="rwb-rd-period-retry"
+                    data-retry-periods=""
+                    onClick={handleRetryPeriods}
+                  >
+                    期次加载失败 · 点击重试
+                  </button>
+                </div>
+              ) : null}
+            </article>
+          );
+
+          return (
+            <section
+              className="rwb-rd-gallery-shell"
+              data-report-view-canvas="gallery"
+              aria-label="报告卡片画廊"
+            >
+              {groups.map((grp) => (
+                <div key={grp.id} className="rwb-rd-group">
+                  {grp.label ? (
+                    <div className="rwb-rd-group-head">
+                      <span>{grp.label}</span>
+                      <span className="rwb-rd-group-count">{grp.rows.length}</span>
+                    </div>
+                  ) : null}
+                  <div className="rwb-rd-gallery-grid">{grp.rows.map(renderCard)}</div>
+                </div>
+              ))}
+            </section>
+          );
+        })()
       ) : (
-        <section className="rwb-rd-stream-sec" aria-label="文档列表">
-          <div className="rwb-rd-stream">
-            {visible.map((row) => (
+        (() => {
+          const isTodoRow = (row: UnifiedStreamRow) =>
+            Boolean(row.periodLoadFailed || row.correctionHint || row.rank === 0);
+          const todoRows = visible.filter(isTodoRow);
+          const otherRows = visible.filter((row) => !isTodoRow(row));
+          const shouldGroup =
+            effectiveFilter === 'all' &&
+            !effectiveQuery.trim() &&
+            todoRows.length > 0 &&
+            otherRows.length > 0;
+          const groups = shouldGroup
+            ? [
+                { id: 'todo', label: '需要处理', rows: todoRows },
+                { id: 'all', label: '全部报告', rows: otherRows },
+              ]
+            : [{ id: 'single', label: '', rows: visible }];
+
+          const renderRow = (row: UnifiedStreamRow) => {
+            const fmtMeta = FORMAT_VISUAL[row.formatTag];
+            return (
               <div
                 key={row.key}
-                className={`rwb-rd-doc-row${row.periodLoadFailed ? ' is-period-failed' : ''}`}
+                className={`rwb-rd-doc-row${row.periodLoadFailed ? ' is-period-failed' : ''}${
+                  openMenuRowKey === row.key ? ' is-menu-open' : ''
+                }`}
                 data-report-stream-row={row.workflowId}
               >
                 <a className="rwb-rd-doc-link" href={row.href}>
-                  <span className="rwb-rd-doc-icon" aria-hidden="true">
-                    <ShellIcon
-                      name={row.isPeriodic ? 'calendar' : row.editable ? 'compose' : 'document'}
-                    />
+                  <span className="rwb-rd-doc-title-cell">
+                    <span
+                      className={`rwb-rd-fmt-icon is-${fmtMeta.tone}`}
+                      data-report-format-icon={row.formatTag}
+                      aria-label={fmtMeta.label}
+                    >
+                      <ShellIcon name={fmtMeta.icon} />
+                    </span>
+                    <span className="rwb-rd-doc-main">
+                      <strong
+                        className="rwb-rd-doc-title rwb-ellipsis"
+                        title={row.title.length > 42 ? row.title : undefined}
+                      >
+                        {row.title}
+                      </strong>
+                      {row.note ? (
+                        <span className="rwb-rd-doc-summary rwb-ellipsis">{row.note}</span>
+                      ) : null}
+                    </span>
                   </span>
-                  <div className="rwb-rd-doc-main">
-                    <strong className="rwb-ellipsis" data-tooltip={row.title}>
-                      {row.title}
-                    </strong>
-                    {row.isPeriodic && <span className="rwb-rd-series-tag">定期</span>}
-                    {row.summary && (
-                      <span className="rwb-rd-doc-summary rwb-ellipsis" data-tooltip={row.summary}>
-                        {row.summary}
-                      </span>
-                    )}
-                  </div>
+                  <span className="rwb-rd-cell-kind">
+                    <span>{row.isPeriodic ? '定期系列' : '专题报告'}</span>
+                    <span className="rwb-rd-kind-fmt">· {row.formatTag}</span>
+                  </span>
+                  <span className="rwb-rd-cell-period">
+                    {row.periodLabel || '—'}
+                    {row.isPeriodic && row.periodCount > 1 ? (
+                      <span className="rwb-rd-period-count"> · {row.periodCount}期</span>
+                    ) : null}
+                  </span>
                   {!row.periodLoadFailed ? (
                     <div className="rwb-rd-doc-meta">
-                      {row.periodLabel ? (
-                        <span className="rwb-rd-cell-period">{row.periodLabel}</span>
-                      ) : null}
                       <span className="rwb-rd-doc-status">
                         {row.correctionHint ? (
                           <span
@@ -949,7 +1370,9 @@ export function ReportDesk({
                         ) : null}
                       </span>
                     </div>
-                  ) : null}
+                  ) : (
+                    <span className="rwb-rd-doc-meta" />
+                  )}
                 </a>
                 {row.periodLoadFailed ? (
                   <button
@@ -961,20 +1384,95 @@ export function ReportDesk({
                     期次加载失败 · 点击重试
                   </button>
                 ) : null}
-                <div className="rwb-rd-doc-actions">
-                  <a className="rwb-rd-action-link" href={row.href}>
-                    {row.editable ? '编辑' : '打开'}
-                  </a>
-                  {row.run && canReuse(row.run) && available.some((p) => p.id === row.workflowId) && (
-                    <Button size="sm" variant="ghost" onClick={() => startFromRun(row.run!)}>
-                      新一期
-                    </Button>
+                <div className="rwb-rd-row-menu-wrap" data-report-row-menu-wrap="">
+                  <button
+                    type="button"
+                    className={`rwb-rd-row-menu-btn${openMenuRowKey === row.key ? ' is-open' : ''}`}
+                    aria-label={`操作 ${row.title}`}
+                    aria-expanded={openMenuRowKey === row.key}
+                    data-report-row-menu-trigger={row.workflowId}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setOpenMenuRowKey((prev) => (prev === row.key ? null : row.key));
+                    }}
+                  >
+                    <ShellIcon name="more" />
+                  </button>
+                  {openMenuRowKey === row.key && (
+                    <div className="rwb-rd-row-menu" role="menu" data-report-row-menu="">
+                      <a
+                        role="menuitem"
+                        className="rwb-rd-row-menu-item"
+                        href={row.href}
+                        onClick={() => setOpenMenuRowKey(null)}
+                      >
+                        打开工作室
+                      </a>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="rwb-rd-row-menu-item"
+                        data-report-row-rename={row.workflowId}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setOpenMenuRowKey(null);
+                          setRenameTarget({ workflowId: row.workflowId, title: row.title });
+                          setRenameDraft(row.title);
+                        }}
+                      >
+                        重命名
+                      </button>
+                      <div className="rwb-rd-row-menu-sep" role="separator" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="rwb-rd-row-menu-item is-danger"
+                        data-report-row-delete={row.workflowId}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setOpenMenuRowKey(null);
+                          setDeleteTarget({ workflowId: row.workflowId, title: row.title });
+                        }}
+                      >
+                        删除报告
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>
-            ))}
-          </div>
-        </section>
+            );
+          };
+
+          return (
+            <section
+              className="rwb-rd-stream-sec rwb-rd-centered"
+              data-report-view-canvas="list"
+              aria-label="文档列表"
+            >
+              <div className="rwb-rd-table-head" aria-hidden="true">
+                <span>报告名称</span>
+                <span>类型与格式</span>
+                <span className="is-right">最新期次</span>
+                <span className="is-right">状态</span>
+                <span />
+              </div>
+              {groups.map((grp) => (
+                <div key={grp.id} className="rwb-rd-group">
+                  {grp.label ? (
+                    <div className="rwb-rd-group-head">
+                      <span>{grp.label}</span>
+                      <span className="rwb-rd-group-count">{grp.rows.length}</span>
+                    </div>
+                  ) : null}
+                  <div className="rwb-rd-stream">{grp.rows.map(renderRow)}</div>
+                </div>
+              ))}
+            </section>
+          );
+        })()
       )}
 
       <ReportCreateModal
@@ -987,6 +1485,89 @@ export function ReportDesk({
         onCreated={handleCreated}
         onQuickCreateSeries={onQuickCreateSeries}
       />
+
+      <GlassModal
+        open={Boolean(renameTarget)}
+        size="sm"
+        title="重命名报告"
+        onClose={() => {
+          if (!mutatingRow) setRenameTarget(null);
+        }}
+        footer={
+          <div className="rwb-action-row">
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={mutatingRow}
+              onClick={() => setRenameTarget(null)}
+            >
+              取消
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              pending={mutatingRow}
+              data-report-rename-confirm=""
+              onClick={() => void handleConfirmRename()}
+            >
+              保存
+            </Button>
+          </div>
+        }
+      >
+        <div className="rwb-stack-sm">
+          <label className="rwb-field">
+            <span>报告名称</span>
+            <input
+              className="rwb-input"
+              autoFocus
+              disabled={mutatingRow}
+              value={renameDraft}
+              onChange={(e) => setRenameDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleConfirmRename();
+                }
+              }}
+            />
+          </label>
+        </div>
+      </GlassModal>
+
+      <GlassModal
+        open={Boolean(deleteTarget)}
+        size="sm"
+        title="删除报告"
+        onClose={() => {
+          if (!mutatingRow) setDeleteTarget(null);
+        }}
+        footer={
+          <div className="rwb-action-row">
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={mutatingRow}
+              onClick={() => setDeleteTarget(null)}
+            >
+              取消
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              pending={mutatingRow}
+              data-report-delete-confirm=""
+              onClick={() => void handleConfirmDelete()}
+            >
+              确认删除
+            </Button>
+          </div>
+        }
+      >
+        <p className="rwb-muted-sm">
+          确定删除「{deleteTarget?.title}」及其全部期次草稿与配套底稿？此操作不可撤销。
+        </p>
+      </GlassModal>
 
       <ReportCorrectionCenterModal
         open={correctionScanOpen}

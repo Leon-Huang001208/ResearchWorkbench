@@ -192,6 +192,402 @@
   border-block-start-color: var(--line);
 }
 
+/* Module 10 — Frameless Composer Modal (.rwb-composer-dialog, Linear / Apple standard) */
+dialog.rwb-dialog.rwb-composer-dialog > .rwb-dialog-surface {
+  overflow: visible;
+  padding: var(--space-4) var(--space-5) var(--space-3-5);
+}
+
+dialog.rwb-dialog.rwb-composer-dialog > .rwb-dialog-surface > header {
+  align-items: center;
+  margin-block-end: var(--space-1-5);
+}
+
+dialog.rwb-dialog.rwb-composer-dialog > .rwb-dialog-surface > header > h2 {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+
+.rwb-composer {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.rwb-composer-canvas {
+  display: grid;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+#app .app-shell #main dialog.rwb-dialog.rwb-composer-dialog input.rwb-composer-title,
+#app .app-shell dialog.rwb-dialog.rwb-composer-dialog input.rwb-composer-title,
+dialog.rwb-dialog.rwb-composer-dialog input.rwb-composer-title {
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  padding: var(--space-0-5) 0;
+  border: 0;
+  border-color: transparent;
+  border-radius: 0;
+  background: transparent;
+  background-color: transparent;
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-snug);
+  letter-spacing: -0.01em;
+  box-shadow: none;
+  outline: none;
+}
+
+#app .app-shell #main dialog.rwb-dialog.rwb-composer-dialog input.rwb-composer-title::placeholder,
+dialog.rwb-dialog.rwb-composer-dialog input.rwb-composer-title::placeholder {
+  color: var(--placeholder);
+  font-weight: var(--weight-medium);
+}
+
+#app .app-shell #main dialog.rwb-dialog.rwb-composer-dialog input.rwb-composer-title:hover,
+#app .app-shell #main dialog.rwb-dialog.rwb-composer-dialog input.rwb-composer-title:focus,
+#app .app-shell #main dialog.rwb-dialog.rwb-composer-dialog input.rwb-composer-title:focus-visible,
+dialog.rwb-dialog.rwb-composer-dialog input.rwb-composer-title:hover,
+dialog.rwb-dialog.rwb-composer-dialog input.rwb-composer-title:focus,
+dialog.rwb-dialog.rwb-composer-dialog input.rwb-composer-title:focus-visible {
+  border: 0;
+  border-color: transparent;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+  background-color: transparent;
+}
+
+#app .app-shell #main dialog.rwb-dialog.rwb-composer-dialog textarea.rwb-composer-body,
+#app .app-shell dialog.rwb-dialog.rwb-composer-dialog textarea.rwb-composer-body,
+dialog.rwb-dialog.rwb-composer-dialog textarea.rwb-composer-body {
+  width: 100%;
+  min-height: 4.5rem;
+  padding: 0;
+  border: 0;
+  border-color: transparent;
+  border-radius: 0;
+  background: transparent;
+  background-color: transparent;
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-md);
+  line-height: var(--leading-relaxed);
+  resize: none;
+  box-shadow: none;
+  outline: none;
+}
+
+#app .app-shell #main dialog.rwb-dialog.rwb-composer-dialog textarea.rwb-composer-body::placeholder,
+dialog.rwb-dialog.rwb-composer-dialog textarea.rwb-composer-body::placeholder {
+  color: var(--placeholder);
+}
+
+#app .app-shell #main dialog.rwb-dialog.rwb-composer-dialog textarea.rwb-composer-body:hover,
+#app .app-shell #main dialog.rwb-dialog.rwb-composer-dialog textarea.rwb-composer-body:focus,
+#app .app-shell #main dialog.rwb-dialog.rwb-composer-dialog textarea.rwb-composer-body:focus-visible,
+dialog.rwb-dialog.rwb-composer-dialog textarea.rwb-composer-body:hover,
+dialog.rwb-dialog.rwb-composer-dialog textarea.rwb-composer-body:focus,
+dialog.rwb-dialog.rwb-composer-dialog textarea.rwb-composer-body:focus-visible {
+  border: 0;
+  border-color: transparent;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+  background-color: transparent;
+}
+
+.rwb-composer-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding-top: var(--space-1);
+}
+
+.rwb-composer-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  height: var(--space-6);
+  max-width: 16rem;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-well);
+  color: var(--text);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+
+.rwb-composer-pill svg {
+  inline-size: var(--space-3-5);
+  block-size: var(--space-3-5);
+  flex-shrink: 0;
+}
+
+.rwb-composer-pill-fmt {
+  display: inline-flex;
+  align-items: center;
+}
+
+.rwb-composer-pill-fmt.is-docx { color: var(--color-info); }
+.rwb-composer-pill-fmt.is-pptx { color: var(--color-warning); }
+.rwb-composer-pill-fmt.is-xlsx { color: var(--color-success); }
+.rwb-composer-pill-fmt.is-pdf { color: var(--color-danger); }
+.rwb-composer-pill-fmt.is-md { color: var(--muted); }
+
+.rwb-composer-pill-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--space-4);
+  block-size: var(--space-4);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.rwb-composer-pill-x:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.rwb-composer-pill-x svg {
+  inline-size: var(--space-3);
+  block-size: var(--space-3);
+}
+
+.rwb-composer-panel {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+  background: transparent;
+  display: grid;
+  gap: var(--space-2-5);
+}
+
+.rwb-composer-panel .rwb-field {
+  gap: var(--space-1);
+}
+
+.rwb-composer-panel .rwb-field > label,
+.rwb-composer-panel .rwb-field-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+dialog.rwb-dialog.rwb-composer-dialog .rwb-composer-panel input:not([type='checkbox']):not([type='radio']) {
+  height: var(--space-8);
+  padding: 0 var(--space-2-5);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  color: var(--text);
+  font-size: var(--text-sm);
+  box-shadow: none;
+}
+
+dialog.rwb-dialog.rwb-composer-dialog .rwb-composer-panel textarea {
+  padding: var(--space-2) var(--space-2-5);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  color: var(--text);
+  font-size: var(--text-sm);
+  resize: none;
+  box-shadow: none;
+}
+
+dialog.rwb-dialog.rwb-composer-dialog .rwb-composer-panel input:focus-visible,
+dialog.rwb-dialog.rwb-composer-dialog .rwb-composer-panel textarea:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 32%, transparent);
+}
+
+.rwb-composer-dropzone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px dashed var(--control-line);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  transition:
+    border-color var(--duration-fast) var(--glass-ease),
+    background-color var(--duration-fast) var(--glass-ease);
+}
+
+.rwb-composer-dropzone.is-dragover,
+.rwb-composer.is-dragging .rwb-composer-dropzone {
+  border-color: var(--accent);
+  background: var(--hover);
+}
+
+.rwb-composer-drop-title {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.rwb-composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-top: var(--space-2-5);
+  border-top: 1px solid var(--line);
+}
+
+.rwb-composer-tools {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rwb-composer-sep {
+  inline-size: 1px;
+  block-size: var(--space-3);
+  background: var(--line);
+  margin: 0 var(--space-1);
+  flex-shrink: 0;
+}
+
+.rwb-composer-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--space-7);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--glass-ease),
+    color var(--duration-fast) var(--glass-ease),
+    transform var(--duration-fast) var(--glass-ease);
+}
+
+.rwb-composer-tool-icon {
+  inline-size: var(--space-7);
+  padding: 0;
+  justify-content: center;
+}
+
+.rwb-composer-tool svg {
+  inline-size: var(--space-3-5);
+  block-size: var(--space-3-5);
+  flex-shrink: 0;
+}
+
+.rwb-composer-tool:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.rwb-composer-tool:active {
+  transform: scale(0.96);
+}
+
+.rwb-composer-tool.is-active {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.rwb-composer-chev {
+  display: inline-flex;
+  align-items: center;
+  transition: transform var(--duration-fast) var(--glass-ease);
+}
+
+.rwb-composer-chev.is-open {
+  transform: rotate(180deg);
+}
+
+.rwb-composer-chev svg {
+  inline-size: var(--space-3);
+  block-size: var(--space-3);
+}
+
+.rwb-composer-menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.rwb-composer-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + var(--space-1));
+  z-index: var(--z-overlay);
+  min-width: 10.5rem;
+  padding: var(--space-1);
+  border-radius: var(--radius-menu);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--glass-menu-shadow);
+  display: grid;
+  gap: 2px;
+}
+
+.rwb-composer-menu-opt {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: var(--space-1-5) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--glass-ease), color var(--duration-fast) var(--glass-ease);
+}
+
+.rwb-composer-menu-opt:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.rwb-composer-menu-opt.is-active {
+  background: var(--hover);
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.rwb-composer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  flex-shrink: 0;
+}
+
+.rwb-composer-kbd {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-normal);
+  color: var(--muted);
+  margin-left: var(--space-1);
+}
+
 .rwb-button, .rwb-select, .rwb-secret-input input, .rwb-tabs [role='tab'] {
   min-height: var(--space-8);
   padding: var(--space-1) var(--space-3);
