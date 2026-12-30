@@ -163,6 +163,15 @@ export function FinGPTCompareCard({
   const selectedWindow = (activeBundle?.window as CompareWindowId) || initialWindow;
 
   useEffect(() => {
+    const nextWin = (bundle?.window as CompareWindowId) || '1y';
+    const nextKey = buildWindowCacheKey(nextWin, bundle?.start_date || undefined, bundle?.end_date || undefined);
+    setBundleCache({ [nextKey]: bundle });
+    setSelectedKey(nextKey);
+    setSwitchingKey(null);
+    setCustomOpen(false);
+  }, [bundle]);
+
+  useEffect(() => {
     if (!customOpen) return;
     const onPointerDown = (ev: MouseEvent) => {
       if (customWrapRef.current && !customWrapRef.current.contains(ev.target as Node)) {

@@ -961,7 +961,13 @@ async def run_compare_prefetch(
                 "end_date": kline_end_str,
                 "adjustment": "qfq" if market == "CN" else "none",
             }
-        res = await _call_datahub(datahub, session_id=session_id, tool_name=tool, raw_args=args)
+        res = await _call_datahub(
+            datahub,
+            session_id=session_id,
+            tool_name=tool,
+            raw_args=args,
+            max_rows=6000,
+        )
         pmap: dict[str, float] = {}
         if res["ok"]:
             for row in res["rows"]:

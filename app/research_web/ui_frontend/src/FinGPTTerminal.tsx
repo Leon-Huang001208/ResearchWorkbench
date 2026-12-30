@@ -199,7 +199,7 @@ export function FinGPTTerminal(p:FormProps) {
   const propDeepResearch=p.researchDepth==='agent' || p.researchDepth==='deep';
   const deepResearch=deepResearchOverride!==null ? deepResearchOverride : propDeepResearch;
   useEffect(()=>{setDeepResearchOverride(null);setRequestedPanelFile(null);},[p.researchDepth,p.sessionId]);
-  useEffect(()=>{autoDequeueArmedSessionRef.current=null;setPlanMode(false);setCompareMode(false);setCompareTickers([]);setMemoryRecall(null);setMemoryRecallExpanded(false);setDismissedRecallSymbols({});setAttachedMemories([]);},[p.sessionId]);
+  useEffect(()=>{autoDequeueArmedSessionRef.current=null;setPlanMode(false);setCompareMode(false);setCompareTickers([]);setCompareWindow(DEFAULT_COMPARE_WINDOW);setCompareStartDate('');setCompareEndDate('');setMemoryRecall(null);setMemoryRecallExpanded(false);setDismissedRecallSymbols({});setAttachedMemories([]);},[p.sessionId]);
   const toggleDeepResearch=(next?:boolean)=>{
     const target=typeof next==='boolean' ? next : !deepResearch;
     setLocal(false);
@@ -252,6 +252,9 @@ export function FinGPTTerminal(p:FormProps) {
       });
     }else{
       setCompareTickers([]);
+      setCompareWindow(DEFAULT_COMPARE_WINDOW);
+      setCompareStartDate('');
+      setCompareEndDate('');
     }
     setCompareMode(next);
   };
