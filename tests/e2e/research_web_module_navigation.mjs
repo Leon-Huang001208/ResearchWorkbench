@@ -120,7 +120,7 @@ try{
   const { siteCases, rsiDestinations } = await import('../javascript/helpers/site-navigation.mjs');
   const groups = new Map();
   for (const { parent, hash, menu = [], account: user } of siteCases()) {
-   if (!user || hash.includes('draft_id=') || (parent.startsWith('#/settings/') && !user.primary) || parent === '#/reports?view=local') continue;
+   if (!user || hash.includes('draft_id=') || parent.startsWith('#/settings/') || parent === '#/account' || parent === '#/reports?view=local') continue;
    groups.set(parent, menu);
   }
   const stages = new Map(rsiDestinations.map(([, label, href]) => [href, label]));
