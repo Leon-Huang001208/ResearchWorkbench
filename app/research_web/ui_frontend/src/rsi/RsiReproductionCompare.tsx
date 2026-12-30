@@ -34,6 +34,42 @@ export interface ReproductionPeriod {
   effective?: string;
 }
 
+export interface ReproductionAnnualReturn {
+  year: string;
+  months: number;
+  strategy_return: number;
+  benchmark_return: number;
+  excess_return: number;
+  avg_weight: number;
+}
+
+export interface ReproductionTheoryCurvePoint {
+  period: string;
+  strategy_nav: number;
+  benchmark_nav: number;
+  target_weight: number;
+}
+
+export interface ReproductionPerformance {
+  return_periods: number;
+  annualized_months?: number;
+  start_period: string;
+  end_period: string;
+  cumulative_return: number;
+  cagr: number | null;
+  annual_volatility: number;
+  max_drawdown: number;
+  sharpe_zero_rf: number | null;
+  benchmark_cumulative_return: number;
+  benchmark_cagr: number | null;
+  benchmark_annual_volatility: number;
+  benchmark_max_drawdown: number;
+  excess_cumulative_return: number;
+  drawdown_reduction_pct: number | null;
+  annual_returns: ReproductionAnnualReturn[];
+  theory_curve: ReproductionTheoryCurvePoint[];
+}
+
 export interface ReproductionRun {
   id: string;
   variant: 'original' | 'migration' | 'innovation' | string;
@@ -71,6 +107,7 @@ export interface ReproductionRun {
   };
   tolerance?: { absolute?: number; relative?: number };
   periods?: ReproductionPeriod[];
+  performance?: ReproductionPerformance | null;
   created_at?: string;
   gaps?: Array<{ completed: string; blocked: string; impact: string; resume: string }>;
 }
@@ -129,6 +166,7 @@ const STRATEGY_TEMPLATE_LABELS: Record<string, string> = {
   composite_score_timing: '多因子综合择时',
   sector_rotation_top_k: '行业轮动 Top-K',
   gf_five_dim_dividend: '广发五维度红利择时',
+  technical_indicator_timing: '经典技术指标择时',
 };
 
 const GF_DIMENSION_LABELS: Record<string, string> = {
@@ -168,6 +206,11 @@ const PARAM_LABELS: Record<string, string> = {
   mfi_oversold: 'MFI 超卖阈值',
   enabled_dimensions: '启用维度',
   active_only_equal_weight: '仅活跃维度等权',
+  indicator: '技术指标',
+  signal_mode: '信号模式',
+  lower_threshold: '下沿阈值',
+  upper_threshold: '上沿阈值',
+  hold_in_band: '区间沿用前仓',
 };
 
 const DIFF_FIELD_LABELS: Record<string, string> = {
@@ -190,6 +233,7 @@ const DIFF_FIELD_LABELS: Record<string, string> = {
   dimension_weights: '五维度权重',
   dimension_signals: '五维度信号',
   active_dimensions: '活跃维度',
+  indicator_value: '指标读数',
   effective: '生效时点',
 };
 
@@ -779,6 +823,45 @@ export function formatKpiPct(value: number | null | undefined): string {
   return `${value.toFixed(1)}%`;
 }
 
+export function formatSignedReturnPct(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '--';
+  const pct = value * 100;
+  if (Math.abs(pct) < 1e-9) return '0.00%';
+  return `${pct > 0 ? '+' : ''}${pct.toFixed(2)}%`;
+}
+
+export function formatDrawdownReductionPct(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '--';
+  const pct = value * 100;
+  if (Math.abs(pct) < 1e-9) return '0.0%';
+  return `${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`;
+}
+
+export function formatPerformanceRatio(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '--';
+  return value.toFixed(2);
+}
+
+export function signedReturnToneClass(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '';
+  if (value > 1e-9) return 'rsi-delta-pos';
+  if (value < -1e-9) return 'rsi-delta-neg';
+  return '';
+}
+
+export function hasValidPerformance(
+  perf: ReproductionPerformance | null | undefined,
+): perf is ReproductionPerformance {
+  return Boolean(
+    perf &&
+      typeof perf.return_periods === 'number' &&
+      Number.isFinite(perf.return_periods) &&
+      perf.return_periods >= 2 &&
+      Array.isArray(perf.theory_curve) &&
+      perf.theory_curve.length >= 2,
+  );
+}
+
 export function computeReproductionKpis(run: ReproductionRun | undefined): ReproductionKpis {
   if (!run || !Array.isArray(run.periods) || run.periods.length === 0) {
     return {
@@ -931,7 +1014,20 @@ export function buildReproductionPositionChartSpec(
           2,
     );
 
-  let views: ChartViewSpec[] | undefined;
+  const positionView: ChartViewSpec = {
+    id: 'position',
+    label: '目标仓位走势',
+    type: 'line',
+    subtitle: positionSubtitle,
+    footnote,
+    x_axis: { categories: periods },
+    y_axis: { label: '目标仓位', unit: '%' },
+    series: positionSeries,
+    reference_lines: referenceLines,
+  };
+
+  const extraViews: ChartViewSpec[] = [];
+
   if (gfRun) {
     const triggeredCounts: Array<number | null> = [];
     const activeCounts: Array<number | null> = [];
@@ -954,47 +1050,82 @@ export function buildReproductionPositionChartSpec(
     }
 
     if (validDimPeriods >= 2) {
-      views = [
-        {
-          id: 'position',
-          label: '目标仓位走势',
-          type: 'line',
-          subtitle: positionSubtitle,
-          footnote,
-          x_axis: { categories: periods },
-          y_axis: { label: '目标仓位', unit: '%' },
-          series: positionSeries,
-          reference_lines: referenceLines,
-        },
-        {
-          id: 'dimensions',
-          label: '五维度触发统计',
-          type: 'bar',
-          subtitle: `${variantDisplayMeta(gfRun).title} · 逐月活跃维度数与触发减仓维度数`,
-          footnote: '每触发 1 个维度即按该维度等权切入现金；悬停可查看当期活跃与触发维度数',
-          x_axis: { categories: periods },
-          y_axis: { label: '维度数', unit: '维' },
-          series: [
-            {
-              name: '触发减仓维度数',
-              type: 'bar',
-              axis: 'left',
-              unit: '维',
-              data: triggeredCounts,
-            },
-            {
-              name: '活跃维度数',
-              type: 'line',
-              axis: 'left',
-              unit: '维',
-              style: 'dashed',
-              data: activeCounts,
-            },
-          ],
-        },
-      ];
+      extraViews.push({
+        id: 'dimensions',
+        label: '五维度触发统计',
+        type: 'bar',
+        subtitle: `${variantDisplayMeta(gfRun).title} · 逐月活跃维度数与触发减仓维度数`,
+        footnote: '每触发 1 个维度即按该维度等权切入现金；悬停可查看当期活跃与触发维度数',
+        x_axis: { categories: periods },
+        y_axis: { label: '维度数', unit: '维' },
+        series: [
+          {
+            name: '触发减仓维度数',
+            type: 'bar',
+            axis: 'left',
+            unit: '维',
+            data: triggeredCounts,
+          },
+          {
+            name: '活跃维度数',
+            type: 'line',
+            axis: 'left',
+            unit: '维',
+            style: 'dashed',
+            data: activeCounts,
+          },
+        ],
+      });
     }
   }
+
+  // Optional 3rd view (or 2nd when not GF 5-dim) for honest index_return theory equity curve
+  const perf = primaryRun.performance;
+  if (hasValidPerformance(perf)) {
+    const curvePeriods = perf.theory_curve.map((pt) => pt.period);
+    const stratNavSeries = perf.theory_curve.map((pt) =>
+      typeof pt.strategy_nav === 'number' && Number.isFinite(pt.strategy_nav)
+        ? Math.round(pt.strategy_nav * 10000) / 10000
+        : null,
+    );
+    const benchNavSeries = perf.theory_curve.map((pt) =>
+      typeof pt.benchmark_nav === 'number' && Number.isFinite(pt.benchmark_nav)
+        ? Math.round(pt.benchmark_nav * 10000) / 10000
+        : null,
+    );
+    extraViews.push({
+      id: 'nav',
+      label: '理论净值走势',
+      type: 'line',
+      subtitle: `${variantDisplayMeta(primaryRun).title} · 理论净值对照（基期 1.00，月末信号对应下月收益）`,
+      footnote: `收益统计期：${perf.start_period} 至 ${perf.end_period}（共 ${perf.return_periods} 个月）· 现金按零无风险利率计 · 不含交易成本`,
+      x_axis: { categories: curvePeriods },
+      y_axis: { label: '理论净值' },
+      series: [
+        {
+          name: '策略理论净值',
+          type: 'line',
+          axis: 'left',
+          badge: formatSignedReturnPct(perf.cumulative_return),
+          data: stratNavSeries,
+        },
+        {
+          name: '买入持有基准',
+          type: 'line',
+          axis: 'left',
+          is_benchmark: true,
+          style: 'dashed',
+          badge: formatSignedReturnPct(perf.benchmark_cumulative_return),
+          data: benchNavSeries,
+        },
+      ],
+      reference_lines: [
+        { value: 1, label: '1.00 基准起点', axis: 'left', style: 'dashed' },
+      ],
+    });
+  }
+
+  const views = extraViews.length > 0 ? [positionView, ...extraViews] : undefined;
 
   return {
     version: 2,
@@ -1080,6 +1211,9 @@ export function RsiReproductionCompare({
   const completedRuns = model.orderedRuns.filter((r) => r.status === 'complete');
   const candidateRuns = model.orderedRuns.filter((r) => r.id !== model.baselineRun?.id);
   const baselineTitle = model.baselineRun ? variantDisplayMeta(model.baselineRun).title : '基准版本';
+  const baselinePerformance = hasValidPerformance(model.baselineRun?.performance)
+    ? model.baselineRun.performance
+    : null;
 
   const expectedSlots: Array<{ variant: 'original' | 'migration' | 'innovation'; fallbackTitle: string }> = [
     { variant: 'original', fallbackTitle: 'H00922.CSI 原版' },
@@ -1320,6 +1454,123 @@ export function RsiReproductionCompare({
       {positionChartSpec ? (
         <div className="rsi-repro-chart-section" data-rsi-repro-chart="">
           <FinGPTInteractiveChart spec={positionChartSpec} compact wide />
+        </div>
+      ) : null}
+
+      {/* V3 Ultra-Minimalist Theory Performance KPIs & Year-by-Year Benchmark Table */}
+      {baselinePerformance ? (
+        <div className="rsi-repro-perf" data-rsi-repro-performance="">
+          <div className="rsi-repro-perf-head">
+            <h4 className="rsi-repro-perf-title">理论绩效与年度收益对照</h4>
+            <span
+              className="rsi-repro-perf-meta rsi-m2-num-inline"
+              data-tooltip={`严格零前视：月末信号作用于下月指数收益（${baselinePerformance.start_period} 至 ${baselinePerformance.end_period}，共 ${baselinePerformance.return_periods} 个月）`}
+            >
+              {baselinePerformance.start_period} 至 {baselinePerformance.end_period} ·{' '}
+              {baselinePerformance.return_periods} 个月 · 年化波动{' '}
+              {formatKpiPct(baselinePerformance.annual_volatility * 100)} · 夏普{' '}
+              {formatPerformanceRatio(baselinePerformance.sharpe_zero_rf)}
+            </span>
+          </div>
+
+          <div className="rsi-repro-kpis" data-rsi-repro-perf-kpis="">
+            <div className="rsi-repro-kpi-item">
+              <span className="rsi-repro-kpi-label">策略年化 CAGR</span>
+              <span
+                className={`rsi-repro-kpi-value ${signedReturnToneClass(baselinePerformance.cagr)}`.trim()}
+              >
+                {formatSignedReturnPct(baselinePerformance.cagr)}
+              </span>
+              <span className="rsi-repro-kpi-sub">
+                买入持有 {formatSignedReturnPct(baselinePerformance.benchmark_cagr)}
+              </span>
+            </div>
+            <div className="rsi-repro-kpi-item">
+              <span className="rsi-repro-kpi-label">最大回撤</span>
+              <span
+                className={`rsi-repro-kpi-value ${signedReturnToneClass(baselinePerformance.max_drawdown)}`.trim()}
+              >
+                {formatSignedReturnPct(baselinePerformance.max_drawdown)}
+              </span>
+              <span className="rsi-repro-kpi-sub">
+                买入持有 {formatSignedReturnPct(baselinePerformance.benchmark_max_drawdown)}
+              </span>
+            </div>
+            <div className="rsi-repro-kpi-item">
+              <span className="rsi-repro-kpi-label">回撤压缩幅度</span>
+              <span
+                className={`rsi-repro-kpi-value ${signedReturnToneClass(baselinePerformance.drawdown_reduction_pct)}`.trim()}
+              >
+                {formatDrawdownReductionPct(baselinePerformance.drawdown_reduction_pct)}
+              </span>
+              <span className="rsi-repro-kpi-sub">
+                年化波动 {formatKpiPct(baselinePerformance.annual_volatility * 100)} vs 基准{' '}
+                {formatKpiPct(baselinePerformance.benchmark_annual_volatility * 100)}
+              </span>
+            </div>
+            <div className="rsi-repro-kpi-item">
+              <span className="rsi-repro-kpi-label">相对买入持有超额</span>
+              <span
+                className={`rsi-repro-kpi-value ${signedReturnToneClass(baselinePerformance.excess_cumulative_return)}`.trim()}
+              >
+                {formatSignedReturnPct(baselinePerformance.excess_cumulative_return)}
+              </span>
+              <span className="rsi-repro-kpi-sub">
+                累计 {formatSignedReturnPct(baselinePerformance.cumulative_return)} vs{' '}
+                {formatSignedReturnPct(baselinePerformance.benchmark_cumulative_return)}
+              </span>
+            </div>
+          </div>
+
+          {Array.isArray(baselinePerformance.annual_returns) &&
+          baselinePerformance.annual_returns.length > 0 ? (
+            <div
+              className="market-table-scroll rsi-repro-annual-scroll"
+              tabIndex={0}
+              role="region"
+              aria-label="分年度收益对照表"
+            >
+              <table
+                className="rsi-compare-table rsi-repro-annual-table"
+                data-rsi-repro-annual-table=""
+              >
+                <thead>
+                  <tr>
+                    <th scope="col">年份</th>
+                    <th scope="col" className="is-num">月数</th>
+                    <th scope="col" className="is-num">策略收益</th>
+                    <th scope="col" className="is-num">买入持有</th>
+                    <th scope="col" className="is-num">超额收益</th>
+                    <th scope="col" className="is-num">平均仓位</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {baselinePerformance.annual_returns.map((yr) => (
+                    <tr key={yr.year} data-annual-year={yr.year}>
+                      <td className="rsi-m2-num-inline">{yr.year}</td>
+                      <td className="is-num">{yr.months}</td>
+                      <td
+                        className={`is-num ${signedReturnToneClass(yr.strategy_return)}`.trim()}
+                      >
+                        {formatSignedReturnPct(yr.strategy_return)}
+                      </td>
+                      <td
+                        className={`is-num ${signedReturnToneClass(yr.benchmark_return)}`.trim()}
+                      >
+                        {formatSignedReturnPct(yr.benchmark_return)}
+                      </td>
+                      <td
+                        className={`is-num ${signedReturnToneClass(yr.excess_return)}`.trim()}
+                      >
+                        {formatSignedReturnPct(yr.excess_return)}
+                      </td>
+                      <td className="is-num">{formatTargetPct(yr.avg_weight)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
         </div>
       ) : null}
 

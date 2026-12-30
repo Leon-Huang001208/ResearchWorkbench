@@ -18,16 +18,60 @@ RULE_PB_LF_60 = "pb_lf_60_inclusive_full"
 RULE_COMPOSITE_SCORE_TIMING = "composite_score_timing"
 RULE_SECTOR_ROTATION_TOP_K = "sector_rotation_top_k"
 RULE_GF_FIVE_DIM = "gf_five_dim_dividend"
+RULE_TECH_INDICATOR = "technical_indicator_timing"
 
 SUPPORTED_STRATEGIES = (
     RULE_PB_LF_60,
     RULE_COMPOSITE_SCORE_TIMING,
     RULE_SECTOR_ROTATION_TOP_K,
     RULE_GF_FIVE_DIM,
+    RULE_TECH_INDICATOR,
 )
 
 PB_WINDOW = 60
 PB_REQUIRED_FIELDS = ("pb", "pb_lf")
+
+TECH_INDICATORS = ("mfi_14", "rsi_14", "macd_hist", "ma_spread")
+TECH_SIGNAL_MODES = ("threshold", "sign")
+_TECH_BOUNDED_INDICATORS = frozenset({"mfi_14", "rsi_14"})
+_TECH_INDICATOR_DEFAULTS: dict[str, dict[str, Any]] = {
+    "mfi_14": {
+        "signal_mode": "threshold",
+        "lower_threshold": 20.0,
+        "upper_threshold": 80.0,
+        "bullish_weight": 1.0,
+        "neutral_weight": 1.0,
+        "bearish_weight": 0.0,
+        "hold_in_band": False,
+    },
+    "rsi_14": {
+        "signal_mode": "threshold",
+        "lower_threshold": 30.0,
+        "upper_threshold": 70.0,
+        "bullish_weight": 1.0,
+        "neutral_weight": 0.5,
+        "bearish_weight": 0.0,
+        "hold_in_band": False,
+    },
+    "macd_hist": {
+        "signal_mode": "sign",
+        "lower_threshold": 0.0,
+        "upper_threshold": 0.0,
+        "bullish_weight": 1.0,
+        "neutral_weight": 0.5,
+        "bearish_weight": 0.0,
+        "hold_in_band": False,
+    },
+    "ma_spread": {
+        "signal_mode": "sign",
+        "lower_threshold": 0.0,
+        "upper_threshold": 0.0,
+        "bullish_weight": 1.0,
+        "neutral_weight": 0.5,
+        "bearish_weight": 0.0,
+        "hold_in_band": False,
+    },
+}
 
 GF_DIMENSIONS = (
     "macro",
@@ -65,6 +109,18 @@ _GF_ALLOWED_PARAMS = frozenset(
         "window_months",
         "mfi_oversold",
         "active_only_equal_weight",
+    }
+)
+_TECH_ALLOWED_PARAMS = frozenset(
+    {
+        "indicator",
+        "signal_mode",
+        "lower_threshold",
+        "upper_threshold",
+        "bullish_weight",
+        "neutral_weight",
+        "bearish_weight",
+        "hold_in_band",
     }
 )
 
@@ -138,6 +194,33 @@ STRATEGY_TEMPLATES: dict[str, dict[str, Any]] = {
             "volatility(volatility, market_return)、price_volume(mfi_14 或 mfi_signal)"
         ),
         "innovation_params": ("pct_threshold", "window_months", "mfi_oversold"),
+    },
+    RULE_TECH_INDICATOR: {
+        "id": RULE_TECH_INDICATOR,
+        "label": "经典技术指标择时",
+        "description": (
+            "经典技术指标月度择时（覆盖广发 125 指标体系中的 MFI(14)/RSI(14)/MACD 柱状线/双均线偏离），"
+            "支持区间阈值与正负符号两种信号模式，按月末信号下期执行"
+        ),
+        "default_params": {
+            "indicator": "mfi_14",
+            "signal_mode": "threshold",
+            "lower_threshold": 20.0,
+            "upper_threshold": 80.0,
+            "bullish_weight": 1.0,
+            "neutral_weight": 1.0,
+            "bearish_weight": 0.0,
+            "hold_in_band": False,
+        },
+        "required_fields_hint": (
+            "与 indicator 一致的月度指标字段：mfi_14、rsi_14、macd_hist 或 ma_spread（月频完整无缺口）"
+        ),
+        "innovation_params": (
+            "lower_threshold",
+            "upper_threshold",
+            "neutral_weight",
+            "bearish_weight",
+        ),
     },
 }
 
@@ -317,6 +400,49 @@ def _gf_missing_rule_fields(dims: list[str], available_fields: list[str]) -> lis
     return list(dict.fromkeys(missing))
 
 
+def _validate_tech_indicator_params(
+    params: dict[str, Any], *, rule_fields: list[str] | None = None
+) -> list[str]:
+    errors: list[str] = []
+    indicator = params.get("indicator")
+    if not isinstance(indicator, str) or indicator not in TECH_INDICATORS:
+        errors.append("indicator 必须为 mfi_14、rsi_14、macd_hist 或 ma_spread 之一")
+
+    signal_mode = params.get("signal_mode")
+    if not isinstance(signal_mode, str) or signal_mode not in TECH_SIGNAL_MODES:
+        errors.append("signal_mode 必须为 threshold 或 sign")
+
+    lower = params.get("lower_threshold")
+    upper = params.get("upper_threshold")
+    if not is_finite_number(lower) or not is_finite_number(upper):
+        errors.append("技术指标择时阈值 lower_threshold 与 upper_threshold 必须为有限数值")
+    elif signal_mode == "threshold":
+        if float(lower) >= float(upper):
+            errors.append("threshold 模式下必须满足 lower_threshold < upper_threshold")
+        elif indicator in _TECH_BOUNDED_INDICATORS and (float(lower) < 0.0 or float(upper) > 100.0):
+            errors.append(f"{indicator} 在 threshold 模式下的阈值必须在 [0, 100] 范围内")
+    elif signal_mode == "sign" and float(lower) > float(upper):
+        errors.append("sign 模式下必须满足 lower_threshold <= upper_threshold")
+
+    for key in ("bullish_weight", "neutral_weight", "bearish_weight"):
+        weight = params.get(key)
+        if not is_finite_number(weight) or not (0.0 <= float(weight) <= 1.0):
+            errors.append(f"仓位权重 {key} 必须在 [0, 1] 范围内")
+
+    hold_in_band = params.get("hold_in_band")
+    if type(hold_in_band) is not bool:
+        errors.append("hold_in_band 必须为布尔值")
+
+    if (
+        rule_fields is not None
+        and isinstance(indicator, str)
+        and indicator in TECH_INDICATORS
+        and indicator not in rule_fields
+    ):
+        errors.append(f"数据规则字段缺少必需技术指标字段: {indicator}")
+    return errors
+
+
 def build_base_params(strategy: str, rule: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """Merge template defaults with rule.strategy_params and validate structurally."""
     if strategy == RULE_PB_LF_60:
@@ -377,6 +503,22 @@ def build_base_params(strategy: str, rule: dict[str, Any]) -> tuple[dict[str, An
         if rule.get("market"):
             merged["market"] = rule["market"]
         return merged, _validate_gf_params(merged, rule_fields=rule_fields)
+
+    if strategy == RULE_TECH_INDICATOR:
+        unknown = sorted(set(raw_params) - _TECH_ALLOWED_PARAMS)
+        if unknown:
+            return {}, [f"technical_indicator_timing 含未知参数: {', '.join(unknown)}"]
+        raw_indicator = raw_params.get("indicator", "mfi_14")
+        if not isinstance(raw_indicator, str) or raw_indicator not in TECH_INDICATORS:
+            return {}, ["indicator 必须为 mfi_14、rsi_14、macd_hist 或 ma_spread 之一"]
+        merged = {
+            "indicator": raw_indicator,
+            **deepcopy(_TECH_INDICATOR_DEFAULTS[raw_indicator]),
+        }
+        merged.update(deepcopy(raw_params))
+        if rule.get("market"):
+            merged["market"] = rule["market"]
+        return merged, _validate_tech_indicator_params(merged, rule_fields=rule_fields)
 
     return {}, ["未知策略模板"]
 
@@ -503,6 +645,12 @@ def resolve_parameters(
                 _require(is_finite_number(val), "创新参数 mfi_oversold 必须为有限数值")
                 _require(val != params.get("mfi_oversold"), "请指定不同的创新参数 mfi_oversold")
                 params["mfi_oversold"] = val
+        elif strategy == RULE_TECH_INDICATOR:
+            _require(is_finite_number(val), f"创新参数 {key} 必须为有限数值")
+            _require(val != params.get(key), f"请指定不同的创新参数 {key}")
+            if key in ("neutral_weight", "bearish_weight"):
+                _require(0.0 <= float(val) <= 1.0, f"{key} 必须在 [0, 1] 范围内")
+            params[key] = float(val)
 
     # Re-validate after applying overrides so invalid combinations (e.g. bearish >= bullish,
     # top_k < 1, top_k > len(universe_fields), window_months < 2) fail closed cleanly.
@@ -515,6 +663,8 @@ def resolve_parameters(
         return params, _validate_sector_params(params, rule_fields=rule_fields)
     if strategy == RULE_GF_FIVE_DIM:
         return params, _validate_gf_params(params, rule_fields=rule_fields)
+    if strategy == RULE_TECH_INDICATOR:
+        return params, _validate_tech_indicator_params(params, rule_fields=rule_fields)
     return params, ["未知策略模板"]
 
 
@@ -560,6 +710,14 @@ def required_field_names(strategy: str, params: dict[str, Any], fields: list[dic
                 else:
                     req.append("mfi_14")
         return list(dict.fromkeys(req))
+
+    if strategy == RULE_TECH_INDICATOR:
+        indicator = params.get("indicator", "mfi_14")
+        _require(
+            isinstance(indicator, str) and indicator in TECH_INDICATORS,
+            "未知技术指标字段",
+        )
+        return [str(indicator)]
 
     raise StoreError("未知策略模板", "invalid_strategy_template", 422)
 
@@ -1265,6 +1423,78 @@ def _replay_gf_five_dim_dividend(
     return periods
 
 
+def _replay_tech_indicator_timing(
+    run_result: dict[str, Any], coverage_result: dict[str, Any]
+) -> list[dict[str, Any]]:
+    params = run_result["parameters"]
+    param_errors = _validate_tech_indicator_params(params)
+    _require(not param_errors, "; ".join(param_errors))
+
+    series_by_field, period_order, err = validate_coverage_for_template(
+        RULE_TECH_INDICATOR, params, coverage_result
+    )
+    _require(not err, err or "技术指标数据校验失败")
+
+    indicator = str(params["indicator"])
+    signal_mode = str(params["signal_mode"])
+    lower_th = float(params["lower_threshold"])
+    upper_th = float(params["upper_threshold"])
+    bull_w = _quantize_weight(float(params["bullish_weight"]))
+    neut_w = _quantize_weight(float(params["neutral_weight"]))
+    bear_w = _quantize_weight(float(params["bearish_weight"]))
+    hold_in_band = bool(params.get("hold_in_band", False))
+
+    points = series_by_field[indicator]
+    window_start = period_order[0]
+    periods: list[dict[str, Any]] = []
+    prev_regime: str | None = None
+    prev_weight: float | None = None
+
+    for idx, period in enumerate(period_order):
+        pt = points[idx]
+        val = float(pt["value"])
+
+        if val <= lower_th:
+            regime = "bearish"
+            target_weight = bear_w
+            triggered = True
+        elif (signal_mode == "threshold" and val >= upper_th) or (
+            signal_mode == "sign" and val > upper_th
+        ):
+            regime = "bullish"
+            target_weight = bull_w
+            triggered = True
+        elif hold_in_band and prev_regime is not None and prev_weight is not None:
+            regime = prev_regime
+            target_weight = prev_weight
+            triggered = False
+        else:
+            regime = "neutral"
+            target_weight = neut_w
+            triggered = False
+
+        prev_regime = regime
+        prev_weight = target_weight
+
+        periods.append(
+            {
+                "period": period,
+                "window_start": window_start,
+                "cutoff": pt["cutoff"],
+                "version": _combined_version({indicator: pt}),
+                "indicator": indicator,
+                "signal_mode": signal_mode,
+                "indicator_value": val,
+                "regime": regime,
+                "triggered": triggered,
+                "target": target_weight,
+                "target_weight": target_weight,
+                "effective": "next_tradable_time",
+            }
+        )
+    return periods
+
+
 def replay(
     strategy: str, run_result: dict[str, Any], coverage_result: dict[str, Any]
 ) -> list[dict[str, Any]]:
@@ -1277,6 +1507,8 @@ def replay(
         return _replay_sector_rotation_top_k(run_result, coverage_result)
     if strategy == RULE_GF_FIVE_DIM:
         return _replay_gf_five_dim_dividend(run_result, coverage_result)
+    if strategy == RULE_TECH_INDICATOR:
+        return _replay_tech_indicator_timing(run_result, coverage_result)
     log.warning("rsi_unknown_strategy_template", strategy=strategy)
     raise StoreError("未知策略模板", "invalid_strategy_template", 422)
 
@@ -1466,6 +1698,45 @@ def compare_period(
                 "target",
                 "target_weight",
                 "dimension_weights",
+                "effective",
+            }.intersection(fields)
+        )
+        return fields, action_changed
+
+    if strategy == RULE_TECH_INDICATOR:
+        for name in (
+            "cutoff",
+            "window_start",
+            "version",
+            "indicator",
+            "signal_mode",
+            "regime",
+            "triggered",
+            "effective",
+        ):
+            if base.get(name) != other.get(name):
+                fields.append(name)
+        if not _close_under_both(
+            float(base["indicator_value"]),
+            float(other["indicator_value"]),
+            base_tol,
+            other_tol,
+        ):
+            fields.append("indicator_value")
+        if not math.isclose(
+            float(base["target_weight"]),
+            float(other["target_weight"]),
+            abs_tol=1e-12,
+            rel_tol=0.0,
+        ):
+            fields.append("target_weight")
+        action_changed = bool(
+            {
+                "period",
+                "regime",
+                "triggered",
+                "target",
+                "target_weight",
                 "effective",
             }.intersection(fields)
         )

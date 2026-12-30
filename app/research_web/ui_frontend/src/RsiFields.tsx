@@ -3,6 +3,8 @@ import { Button, Field } from './components';
 import {
   GF_FIVE_DIMENSIONS,
   RSI_STRATEGY_TEMPLATES,
+  TECH_INDICATOR_OPTIONS,
+  TECH_SIGNAL_MODE_OPTIONS,
   actions,
   isStrategyTemplateId,
   statusName,
@@ -11,6 +13,7 @@ import {
   type Evidence,
   type StrategyParams,
   type StrategyTemplateId,
+  type TechIndicatorId,
   type simulationRuns,
 } from './rsi-model';
 
@@ -138,6 +141,115 @@ function GfFiveDimParamsFields({
   </div>;
 }
 
+function resolveInitialTechIndicator(params: StrategyParams | undefined): TechIndicatorId {
+  const raw = params?.indicator;
+  if (typeof raw === 'string' && TECH_INDICATOR_OPTIONS.some(opt => opt.id === raw)) {
+    return raw as TechIndicatorId;
+  }
+  return 'mfi_14';
+}
+
+function TechIndicatorParamsFields({
+  defaults,
+  mode,
+}: {
+  defaults?: StrategyParams;
+  mode: 'data_rule' | 'innovation';
+}) {
+  const [indicator, setIndicator] = useState<TechIndicatorId>(() => resolveInitialTechIndicator(defaults));
+  const selectedMeta = TECH_INDICATOR_OPTIONS.find(opt => opt.id === indicator) ?? TECH_INDICATOR_OPTIONS[0];
+  const suffix = mode === 'innovation' ? '（创新覆盖，可选）' : '（可选）';
+  const initialSignalMode = typeof defaults?.signal_mode === 'string' ? defaults.signal_mode : '';
+
+  return <div className="rsi-template-params" data-rsi-template-params="technical_indicator_timing">
+    <span className="rsi-template-params-head">
+      {mode === 'innovation'
+        ? `经典技术指标择时参数 · 当前参考指标 ${selectedMeta.label}（创新版每次仅改一项：下阈值 / 上阈值 / 中性仓位 / 看空仓位）`
+        : `经典技术指标择时参数 · ${selectedMeta.hint}`}
+    </span>
+    {mode === 'data_rule' && <div className="rsi-grid">
+      <Field label="技术指标">{attrs => <select
+        {...attrs}
+        className="rwb-input"
+        name="indicator"
+        data-rsi-tech-indicator=""
+        value={indicator}
+        onChange={e => {
+          const next = e.currentTarget.value;
+          if (TECH_INDICATOR_OPTIONS.some(opt => opt.id === next)) {
+            setIndicator(next as TechIndicatorId);
+          }
+        }}
+      >
+        {TECH_INDICATOR_OPTIONS.map(opt => <option key={opt.id} value={opt.id}>{opt.label}</option>)}
+      </select>}</Field>
+      <Field label="信号模式（可选）">{attrs => <select
+        {...attrs}
+        className="rwb-input"
+        name="signal_mode"
+        data-rsi-tech-signal-mode=""
+        defaultValue={initialSignalMode}
+      >
+        <option value="">默认按指标匹配（{selectedMeta.defaultMode}）</option>
+        {TECH_SIGNAL_MODE_OPTIONS.map(opt => <option key={opt.id} value={opt.id}>{opt.label}</option>)}
+      </select>}</Field>
+    </div>}
+    <div className="rsi-grid">
+      <Field label={`下阈值 lower_threshold${suffix}`}>{attrs => <input
+        {...attrs}
+        className="rwb-input rsi-m2-num"
+        name="lower_threshold"
+        type="number"
+        step="any"
+        placeholder={String(selectedMeta.defaultLower)}
+        defaultValue={mode === 'data_rule' ? optionalParamNumber(defaults, 'lower_threshold') : undefined}
+      />}</Field>
+      <Field label={`上阈值 upper_threshold${suffix}`}>{attrs => <input
+        {...attrs}
+        className="rwb-input rsi-m2-num"
+        name="upper_threshold"
+        type="number"
+        step="any"
+        placeholder={String(selectedMeta.defaultUpper)}
+        defaultValue={mode === 'data_rule' ? optionalParamNumber(defaults, 'upper_threshold') : undefined}
+      />}</Field>
+      {mode === 'data_rule' && <Field label={`看多仓位 bullish_weight${suffix}`}>{attrs => <input
+        {...attrs}
+        className="rwb-input rsi-m2-num"
+        name="bullish_weight"
+        type="number"
+        min={0}
+        max={1}
+        step="any"
+        placeholder="1"
+        defaultValue={optionalParamNumber(defaults, 'bullish_weight')}
+      />}</Field>}
+      <Field label={`中性仓位 neutral_weight${suffix}`}>{attrs => <input
+        {...attrs}
+        className="rwb-input rsi-m2-num"
+        name="neutral_weight"
+        type="number"
+        min={0}
+        max={1}
+        step="any"
+        placeholder={String(selectedMeta.defaultNeutralWeight)}
+        defaultValue={mode === 'data_rule' ? optionalParamNumber(defaults, 'neutral_weight') : undefined}
+      />}</Field>
+      <Field label={`看空仓位 bearish_weight${suffix}`}>{attrs => <input
+        {...attrs}
+        className="rwb-input rsi-m2-num"
+        name="bearish_weight"
+        type="number"
+        min={0}
+        max={1}
+        step="any"
+        placeholder="0"
+        defaultValue={mode === 'data_rule' ? optionalParamNumber(defaults, 'bearish_weight') : undefined}
+      />}</Field>
+    </div>
+  </div>;
+}
+
 function StrategyTemplateParamsFields({
   template,
   defaults,
@@ -196,6 +308,9 @@ function StrategyTemplateParamsFields({
   }
   if (template === 'gf_five_dim_dividend') {
     return <GfFiveDimParamsFields defaults={defaults} mode={mode} />;
+  }
+  if (template === 'technical_indicator_timing') {
+    return <TechIndicatorParamsFields defaults={defaults} mode={mode} />;
   }
   return null;
 }

@@ -23712,8 +23712,12 @@ Module docstring:
 
 Imports:
 - `core.observability`
+- `datahub.rsi_monthly_store`
 - `fastapi`
+- `hashlib`
+- `pathlib`
 - `pydantic`
+- `re`
 - `report_workflow_routes`
 - `report_workflows.draft_handoff`
 - `report_workflows.models`
@@ -23725,6 +23729,9 @@ Imports:
 - `urllib.parse`
 
 Classes:
+- `RsiAdminExtractionGrantBody`
+  - methods: _reject_bool_int
+- `RsiAdminDataBindingBody`
 - `LocalCatalogImportBody`
 - `EtfBacktestPlanBody`
   - methods: _reject_bool_numeric
@@ -23732,6 +23739,14 @@ Classes:
 Functions:
 - `_drafts`
 - `_authenticated_upload_drafts`
+- `_require_rsi_admin`
+  - Fail-closed admin guard matching multiuser admin contract (never trusts client headers).
+- `_binding_id`
+- `_open_existing_monthly_store`
+- `_serialize_data_binding`
+- `_summarize_monthly_store`
+- `_resolve_store_binding_target`
+  - Validate requested market/fields strictly against existing SQLite monthly facts.
 - `list_local_catalog`
 - `import_local_catalog`
 - `sources`
@@ -23743,6 +23758,11 @@ Functions:
 - `_research`
 - `current_controls`
 - `control`
+- `admin_list_grants`
+- `admin_grant_extraction`
+- `admin_revoke_extraction`
+- `admin_grant_data_binding`
+- `admin_revoke_data_binding`
 - `inbox`
 - `assignment`
 - `submit_review`
@@ -24267,6 +24287,7 @@ Imports:
 - `contracts`
 - `core.observability`
 - `datetime`
+- `hashlib`
 - `json`
 - `os`
 - `pathlib`
@@ -24275,6 +24296,7 @@ Imports:
 - `store`
 - `tempfile`
 - `urllib.parse`
+- `uuid`
 
 Functions:
 - `_is_reparse`
@@ -24301,6 +24323,19 @@ Functions:
   - Atomically revoke an existing server-side extraction grant in the sidecar store.
 - `list_grants`
   - List persisted extraction grants without mutating store state.
+- `_deterministic_grant_id`
+- `resolve_grant_id`
+- `validate_selfserve_recipient`
+  - Strictly validate a self-service admin recipient against an explicit allowlist.
+- `validate_selfserve_model`
+- `serialize_admin_grant`
+  - Return an explicit non-secret view of an extraction grant (never exposes secrets/tokens).
+- `list_admin_grants`
+  - List sanitized non-secret extraction grants for the admin self-service UI.
+- `grant_admin_extraction`
+  - Atomically write an admin self-service extraction grant to the 0o600 sidecar.
+- `revoke_admin_extraction_grant`
+  - Atomically revoke an extraction grant by its ID in the 0o600 sidecar.
 
 
 ## `app/research_web/research_rsi/improvement.py`
@@ -24412,14 +24447,26 @@ Module docstring:
 Imports:
 - `copy`
 - `core.observability`
+- `data_adapter`
 - `datetime`
+- `math`
+- `re`
 - `store`
+- `typing`
 
 Functions:
 - `require`
 - `record`
 - `assignment`
 - `_number`
+- `_period_index`
+- `_next_period`
+- `_parse_utc_instant`
+- `_period_target_weight`
+- `_extract_index_returns`
+  - Read verified monthly index_return values without fabricating or looking ahead.
+- `compute_performance`
+  - Compute honest zero-lookahead theory performance vs 100% buy-and-hold.
 - `_strategy_for_run`
 - `replay`
   - Recompute immutable decisions across all supported strategy templates.
@@ -24618,6 +24665,7 @@ Functions:
 - `_validate_sector_params`
 - `_validate_gf_params`
 - `_gf_missing_rule_fields`
+- `_validate_tech_indicator_params`
 - `build_base_params`
   - Merge template defaults with rule.strategy_params and validate structurally.
 - `validate_template_rule`
@@ -24646,6 +24694,7 @@ Functions:
 - `_replay_sector_rotation_top_k`
 - `_inclusive_percentile`
 - `_replay_gf_five_dim_dividend`
+- `_replay_tech_indicator_timing`
 - `replay`
   - Dispatch deterministic monthly replay for any supported strategy template.
 - `_close_under_both`

@@ -790,6 +790,47 @@
   background: transparent;
 }
 
+.rsi-repro-perf {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-4);
+  padding-block-start: var(--space-4);
+  border-block-start: 1px solid var(--line);
+}
+
+.rsi-repro-perf-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-1-5) var(--space-4);
+}
+
+.rsi-repro-perf-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.rsi-repro-perf-meta {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.rsi-repro-annual-scroll {
+  border-block-start: 1px solid var(--line);
+}
+
+.rsi-repro-annual-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.rsi-repro-annual-table tbody tr:last-child td {
+  border-block-end: 0;
+}
+
 .rsi-compare-versions {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
@@ -1100,11 +1141,13 @@
   background: var(--color-well);
 }
 
-.rsi-delta-pos {
+.rsi-delta-pos,
+.rsi-repro-kpi-value.rsi-delta-pos {
   color: var(--color-up);
 }
 
-.rsi-delta-neg {
+.rsi-delta-neg,
+.rsi-repro-kpi-value.rsi-delta-neg {
   color: var(--color-down);
 }
 

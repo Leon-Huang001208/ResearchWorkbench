@@ -1425,6 +1425,11 @@ Store 按账号在 `research_drafts` 下保存 `items` 和 `requests`。旧索�
 | `POST /review-inbox/{assignment_id}` | 受派者提交复核意见。用户决定和模拟批准另行提交。 |
 | `GET /rsi-controls` | 查看当前账号的全局及项目停止状态和控制修订号。 |
 | `POST /rsi-controls` | `stop` 或 `resume_research`。`payload` 包含 `scope` 和 `reason`，范围为 `project` 时另传 `draft_id`，范围为 `global` 时覆盖当前账号。恢复研究不会自动恢复模拟。 |
+| `GET /rsi-admin/grants` | 仅主管理员可访问（非管理员/未登录/`local_primary`/伪造头一律 403 失败关闭，`private, no-store`）；返回当前账号 AI 解读授权（非密钥白名单投影）、月度数据绑定及本地 SQLite 月度事实仓覆盖摘要。 |
+| `POST /rsi-admin/grants/extraction` | 仅主管理员自助授予当前账号级 AI 研报解读许可，严格限制接收方为内置白名单 `harness://builtin-agy\|builtin-claude\|builtin-codex` 及整型预算上限（`1..100000` 分），原子写入 `0o600` sidecar。 |
+| `DELETE /rsi-admin/grants/extraction/{grant_id}` | 仅主管理员撤销指定 AI 研报解读授权（含通配授权撤权遮蔽与幂等 404）。 |
+| `POST /rsi-admin/grants/data-binding` | 仅主管理员将已核验的本地 SQLite 月度事实仓字段（须真实存在且通过血缘校验）绑定至当前账号。 |
+| `DELETE /rsi-admin/grants/data-binding/{binding_id}` | 仅主管理员解除指定月度数据源绑定。 |
 
 以上 POST 均提交 `request_id`、`expected_revision`、`action` 和对象 `payload`。请求编号最长 128 字符，修订号为非负整数。响应丢失时原样重试。相同编号对应不同请求返回 `409 request_conflict`，新请求使用过期修订号返回 `409 revision_conflict`，应先读取最新状态再决定。项目与停止控制各用自己的修订号。操作完成、独立复核、用户决定及模拟批准分别记录。
 

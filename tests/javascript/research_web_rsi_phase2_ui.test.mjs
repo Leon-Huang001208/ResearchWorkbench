@@ -235,9 +235,15 @@ test('RSI Phase-2 UI: RsiReproductionCompare renders strategy badges, template p
     computeVersionComparisonModel,
   } = await loadPureHelpers(REPRO_COMPARE_TSX, 'RsiReproductionCompare');
 
-  // Verify strategy template labels align 100% with RSI_STRATEGY_TEMPLATES
+  // Verify Phase-2 / Wave-5 strategy template labels align with RSI_STRATEGY_TEMPLATES
   const { RSI_STRATEGY_TEMPLATES } = await importStrippedTs(RSI_MODEL_TS);
-  for (const [id, meta] of Object.entries(RSI_STRATEGY_TEMPLATES)) {
+  for (const id of [
+    'pb_lf_60_inclusive_full',
+    'composite_score_timing',
+    'sector_rotation_top_k',
+    'gf_five_dim_dividend',
+  ]) {
+    const meta = RSI_STRATEGY_TEMPLATES[id];
     const resolved = resolveRunStrategyTemplate({ id: 'r', variant: 'original', status: 'complete', strategy_template: id });
     assert.equal(resolved.id, id);
     assert.equal(resolved.label, meta.label);

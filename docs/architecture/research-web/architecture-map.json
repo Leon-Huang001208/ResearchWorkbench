@@ -8419,6 +8419,41 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/research-drafts/rsi-admin/grants",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/rsi-admin/grants",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/research-drafts/rsi-admin/grants/data-binding",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/rsi-admin/grants/data-binding",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/research/research-drafts/rsi-admin/grants/data-binding/{binding_id}",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/rsi-admin/grants/data-binding/{binding_id}",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/research-drafts/rsi-admin/grants/extraction",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/rsi-admin/grants/extraction",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/research/research-drafts/rsi-admin/grants/extraction/{grant_id}",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/rsi-admin/grants/extraction/{grant_id}",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/research-drafts/rsi-controls",
       "source": "app/research_web/research_draft_routes.py",
       "declaredPath": "/rsi-controls",
