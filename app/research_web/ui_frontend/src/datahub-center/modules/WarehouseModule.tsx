@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Badge, CopyableCode, StateView, StatusBanner } from '../../components';
 import { formatBytesCompact } from '../model';
 import type { LocalStoreStatusData, WarehouseStatusData } from '../types';
@@ -7,13 +8,66 @@ export interface WarehouseModuleProps {
   localStore: LocalStoreStatusData | null;
 }
 
-export function WarehouseModule({ warehouse, localStore }: WarehouseModuleProps) {
+const COMPACT_CATEGORY_LABELS: Record<string, string> = {
+  stock_data: '股票',
+  market: '行情',
+  index_data: '指数',
+  etf_data: 'ETF',
+  fund_data: '基金',
+  bond_data: '债券',
+  macro: '宏观',
+  macro_data: '宏观',
+  economic_data: '宏观',
+  financial_data: '财务',
+  quant_factor_data: '因子',
+  derivatives_data: '衍生品',
+  industry_alt_data: '另类',
+  alternative: '另类',
+  analytics_data: '分析',
+  ops: '运维',
+  metadata: '元数据',
+};
+
+const COMPACT_FREQ_LABELS: Record<string, string> = {
+  daily: '日',
+  weekly: '周',
+  monthly: '月',
+  quarterly: '季',
+  yearly: '年',
+  minute: '分',
+  tick: '笔',
+  event: '事件',
+};
+
+const COMPACT_ADJ_LABELS: Record<string, string> = {
+  dynamic_qfq: '动态前复权',
+  qfq: '前复权',
+  hfq: '后复权',
+};
+
+function formatCompactCategory(category: string): string {
+  return COMPACT_CATEGORY_LABELS[category.toLowerCase()] || category;
+}
+
+function formatCompactFreq(frequency: string): string {
+  return COMPACT_FREQ_LABELS[frequency.toLowerCase()] || frequency;
+}
+
+function formatCompactSource(source: string): string {
+  if (!source) return '--';
+  return source.replace(/^unified_lake\//i, 'lake/');
+}
+
+function WarehouseModuleImpl({ warehouse, localStore }: WarehouseModuleProps) {
   const datasets = localStore?.datasets || [];
   const watermarks = localStore?.watermarks || [];
   const disk = localStore?.disk_usage || {};
   const originals = localStore?.originals || {};
   const workdisk = localStore?.workdisk || {};
   const recordedFacts = warehouse?.recorded_facts || null;
+  const assetCoverage = Array.isArray(localStore?.asset_coverage_summary)
+    ? localStore.asset_coverage_summary.filter((item) => item && typeof item.count === 'number' && item.count > 0)
+    : [];
 
   const isUnifiedLake = localStore?.storage_backend === 'option_a_unified_lake';
 
@@ -70,6 +124,50 @@ export function WarehouseModule({ warehouse, localStore }: WarehouseModuleProps)
           <span className="rwb-dhc-kpi-val rwb-dhc-num">{originals.count ?? 0}</span>
         </div>
       </div>
+
+      {/* Borderless Asset Coverage Strip (renders gracefully only when present & non-empty) */}
+      {assetCoverage.length > 0 ? (
+        <section
+          className="rwb-dhc-coverage-section"
+          data-warehouse-asset-coverage=""
+          aria-label="资产维度覆盖摘要"
+        >
+          <div className="rwb-dhc-coverage-head">
+            <span className="rwb-dhc-section-meta">资产维度覆盖</span>
+            <span className="rwb-dhc-section-meta rwb-dhc-num">
+              {assetCoverage.length} 类 · 合计{' '}
+              {assetCoverage.reduce((sum, item) => sum + item.count, 0).toLocaleString()} 只
+            </span>
+          </div>
+          <div className="rwb-dhc-coverage-strip">
+            {assetCoverage.map((item) => {
+              const range =
+                item.min_date && item.max_date
+                  ? `${item.min_date} ~ ${item.max_date}`
+                  : item.max_date || item.min_date || '--';
+              const tooltip = `${item.label} (${item.asset_type}) · ${item.count.toLocaleString()} 只 · ${range}`;
+              return (
+                <div
+                  key={item.key}
+                  className="rwb-dhc-coverage-item"
+                  data-asset-coverage-key={item.key}
+                  data-tooltip={tooltip}
+                >
+                  <div className="rwb-dhc-coverage-row">
+                    <span className="rwb-dhc-coverage-label rwb-dhc-ellipsis">{item.label}</span>
+                    <span className="rwb-dhc-coverage-count rwb-dhc-num">
+                      {item.count.toLocaleString()}
+                    </span>
+                  </div>
+                  <span className="rwb-dhc-coverage-dates rwb-dhc-num rwb-dhc-ellipsis">
+                    {range}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
 
       {/* recorded_facts provenance metadata wired in P1 */}
       <section className="rwb-dhc-section" data-warehouse-recorded-facts="" aria-label="recorded_facts 血缘与版本元数据">
@@ -199,12 +297,23 @@ export function WarehouseModule({ warehouse, localStore }: WarehouseModuleProps)
           </StateView>
         ) : (
           <div className="rwb-dhc-table-scroll">
-            <table className="rwb-dhc-table" data-warehouse-datasets-table="">
+            <table
+              className="rwb-dhc-table rwb-dhc-warehouse-table"
+              data-warehouse-datasets-table=""
+            >
+              <colgroup>
+                <col className="rwb-dhc-wh-col-id" />
+                <col className="rwb-dhc-wh-col-spec" />
+                <col className="rwb-dhc-wh-col-source" />
+                <col className="rwb-dhc-wh-col-range" />
+                <col className="rwb-dhc-wh-col-count" />
+                <col className="rwb-dhc-wh-col-status" />
+              </colgroup>
               <thead>
                 <tr>
                   <th>数据集 ID</th>
-                  <th>分类 / 频率 / 复权</th>
-                  <th>默认来源</th>
+                  <th>分类 / 规格</th>
+                  <th>来源</th>
                   <th>覆盖区间</th>
                   <th className="is-num">记录数</th>
                   <th>状态</th>
@@ -213,24 +322,47 @@ export function WarehouseModule({ warehouse, localStore }: WarehouseModuleProps)
               <tbody>
                 {datasets.map((ds) => {
                   const wm = watermarkMap.get(ds.dataset_id);
+                  const rawSpec = `${ds.category} · ${ds.frequency} · ${ds.adjustment}`;
+                  const compactAdj = COMPACT_ADJ_LABELS[ds.adjustment.toLowerCase()];
+                  const rangeText =
+                    wm && (wm.start !== '--' || wm.end !== '--') ? `${wm.start} ~ ${wm.end}` : '--';
+                  const countText = wm && wm.count > 0 ? wm.count.toLocaleString() : '--';
                   return (
                     <tr key={ds.dataset_id} data-warehouse-dataset={ds.dataset_id}>
-                      <td className="rwb-dhc-mono-nowrap" data-tooltip={ds.dataset_id}>
+                      <td className="rwb-dhc-mono rwb-dhc-ellipsis" data-tooltip={ds.dataset_id}>
                         {ds.dataset_id}
                       </td>
-                      <td>
-                        {ds.category} · {ds.frequency} · {ds.adjustment}
+                      <td className="rwb-dhc-wh-spec-cell" data-tooltip={rawSpec}>
+                        <span className="rwb-dhc-wh-tag">{formatCompactCategory(ds.category)}</span>
+                        <span className="rwb-dhc-wh-tag is-muted">{formatCompactFreq(ds.frequency)}</span>
+                        {compactAdj ? (
+                          <span className="rwb-dhc-wh-tag is-muted">{compactAdj}</span>
+                        ) : null}
                       </td>
-                      <td className="rwb-dhc-mono-nowrap" data-tooltip={ds.default_source}>
-                        {ds.default_source}
+                      <td
+                        className="rwb-dhc-mono rwb-dhc-ellipsis"
+                        data-tooltip={ds.default_source}
+                      >
+                        {formatCompactSource(ds.default_source)}
                       </td>
-                      <td className="rwb-dhc-num rwb-dhc-nowrap">
-                        {wm && (wm.start !== '--' || wm.end !== '--') ? `${wm.start} ~ ${wm.end}` : '--'}
+                      <td
+                        className="rwb-dhc-num rwb-dhc-ellipsis rwb-dhc-wh-range-cell"
+                        data-tooltip={rangeText !== '--' ? rangeText : undefined}
+                      >
+                        {rangeText}
                       </td>
-                      <td className="is-num">{wm && wm.count > 0 ? wm.count.toLocaleString() : '--'}</td>
-                      <td>
+                      <td className="is-num rwb-dhc-nowrap" data-tooltip={countText !== '--' ? countText : undefined}>
+                        {countText}
+                      </td>
+                      <td className="rwb-dhc-nowrap">
                         <Badge
-                          tone={wm?.status === 'failed' ? 'danger' : wm?.status === 'ok' || wm?.status === 'complete' ? 'success' : 'neutral'}
+                          tone={
+                            wm?.status === 'failed'
+                              ? 'danger'
+                              : wm?.status === 'ok' || wm?.status === 'complete'
+                                ? 'success'
+                                : 'neutral'
+                          }
                           size="sm"
                         >
                           {wm?.status || 'registered'}
@@ -247,3 +379,5 @@ export function WarehouseModule({ warehouse, localStore }: WarehouseModuleProps)
     </div>
   );
 }
+
+export const WarehouseModule = memo(WarehouseModuleImpl);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, RefreshButton, StateView, StatusBanner, Tabs } from '../components';
 import { withBase } from '../AccountHistoryWorkspace';
 import { DataHubTriageBanner } from './DataHubTriageBanner';
@@ -20,6 +20,7 @@ import {
   buildSourceCatalogView,
   buildTriageNotifications,
   classifyQualityIssues,
+  countActionableQualityIssues,
   redactPotentialSecrets,
 } from './model';
 import { AuditLogModule } from './modules/AuditLogModule';
@@ -140,7 +141,7 @@ function seedCatalogFromConnections(
   };
 }
 
-export function DataHubCenterWorkspace({
+function DataHubCenterWorkspaceImpl({
   initialModule = 'overview',
   sourcesContent,
   connectionsSources,
@@ -262,20 +263,26 @@ export function DataHubCenterWorkspace({
         if (rsiData && typeof rsiData.total_events === 'number') setRsiStatus(rsiData);
         if (lsData && ('workdisk' in lsData || 'datasets' in lsData || 'initialized' in lsData)) {
           setLocalStore(lsData);
-          const firstDatasets = (lsData.datasets || []).slice(0, 3);
-          if ((lsData.open_gaps_count ?? 0) > 0 && firstDatasets.length > 0) {
-            const gapResponses = await Promise.all(
-              firstDatasets.map((ds) =>
-                safeFetchJson<{ items?: LocalStoreGapItem[] }>(
-                  fetchFn,
-                  withBase(`/api/research/data/local-store/datasets/${encodeURIComponent(ds.dataset_id)}/gaps?limit=50`),
-                  controller.signal,
+          const openGaps = lsData.open_gaps_count ?? 0;
+          const skipUnifiedLakeGapsFanout =
+            lsData.storage_backend === 'option_a_unified_lake' && openGaps === 0;
+          if (skipUnifiedLakeGapsFanout || openGaps === 0) {
+            setGaps([]);
+          } else {
+            const firstDatasets = (lsData.datasets || []).slice(0, 3);
+            if (firstDatasets.length > 0) {
+              const gapResponses = await Promise.all(
+                firstDatasets.map((ds) =>
+                  safeFetchJson<{ items?: LocalStoreGapItem[] }>(
+                    fetchFn,
+                    withBase(`/api/research/data/local-store/datasets/${encodeURIComponent(ds.dataset_id)}/gaps?limit=50`),
+                    controller.signal,
+                  ),
                 ),
-              ),
-            );
-            if (!controller.signal.aborted) {
-              const merged = gapResponses.flatMap((r) => r?.items || []);
-              if (merged.length > 0) setGaps(merged);
+              );
+              if (!controller.signal.aborted) {
+                setGaps(gapResponses.flatMap((r) => r?.items || []));
+              }
             }
           }
         }
@@ -472,14 +479,19 @@ export function DataHubCenterWorkspace({
     [catalog, fetcher],
   );
 
+  const actionableQualityCount = useMemo(
+    () => countActionableQualityIssues(qualityIssues),
+    [qualityIssues],
+  );
+
   const tabItems = useMemo(
     () =>
       DATAHUB_MODULES.map((mod) => {
         let badge: string | number | undefined;
         if (mod.id === 'overview' && impact.affectedItems.length > 0) {
           badge = impact.affectedItems.length;
-        } else if (mod.id === 'quality' && qualityIssues.length > 0) {
-          badge = qualityIssues.length;
+        } else if (mod.id === 'quality' && actionableQualityCount > 0) {
+          badge = actionableQualityCount;
         } else if (mod.id === 'audit' && auditEntries.length > 0) {
           badge = auditEntries.length;
         }
@@ -490,7 +502,7 @@ export function DataHubCenterWorkspace({
           dataAttrs: { 'data-datahub-tab': mod.id },
         };
       }),
-    [impact.affectedItems.length, qualityIssues.length, auditEntries.length],
+    [impact.affectedItems.length, actionableQualityCount, auditEntries.length],
   );
 
   const roleLabel = account?.role === 'admin' ? '管理员' : account?.role ? '标准成员' : '当前会话角色';
@@ -671,3 +683,5 @@ export function DataHubCenterWorkspace({
     </section>
   );
 }
+
+export const DataHubCenterWorkspace = memo(DataHubCenterWorkspaceImpl);

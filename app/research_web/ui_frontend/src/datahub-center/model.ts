@@ -119,6 +119,48 @@ export function redactPotentialSecrets(text: string): string {
   );
 }
 
+const SHANGHAI_DT_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+/**
+ * Format an ISO timestamp explicitly in Asia/Shanghai (`YYYY-MM-DD HH:mm CST`).
+ * Returns `--` for empty values and falls back to a safe slice if unparseable.
+ */
+export function formatShanghaiTimestamp(iso?: string | null): string {
+  if (!iso) return '--';
+  const raw = String(iso).trim();
+  if (!raw) return '--';
+  const ms = Date.parse(raw);
+  if (!Number.isFinite(ms)) {
+    return raw.replace('T', ' ').slice(0, 16);
+  }
+  const parts = SHANGHAI_DT_FORMATTER.formatToParts(new Date(ms));
+  let year = '';
+  let month = '';
+  let day = '';
+  let hour = '';
+  let minute = '';
+  for (const part of parts) {
+    if (part.type === 'year') year = part.value;
+    else if (part.type === 'month') month = part.value;
+    else if (part.type === 'day') day = part.value;
+    else if (part.type === 'hour') hour = part.value;
+    else if (part.type === 'minute') minute = part.value;
+  }
+  if (!year || !month || !day || !hour || !minute) {
+    return raw.replace('T', ' ').slice(0, 16);
+  }
+  const normalizedHour = hour === '24' ? '00' : hour;
+  return `${year}-${month}-${day} ${normalizedHour}:${minute} CST`;
+}
+
 export function formatBytesCompact(bytes?: number | null): string {
   if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '--';
   if (bytes === 0) return '0 B';
@@ -518,6 +560,59 @@ export function buildImpactSummary(
 }
 
 const MARKET_ANOMALY_PATTERN = /(halt|suspend|停牌|holiday|非交易日|limit|涨跌停|delist|退市|no_trade)/i;
+const METADATA_DATASET_PATTERN =
+  /^(dim_|sync_|dq_|raw_originals|data_catalog|quant_factor_catalog|doc_metadata|framework_backtest|trade_decision_journal|pattern_probability_cards|event_timeline|waves_dual_level|sector_divergence_events|pattern_events_pit)|(_catalog|_metadata|_journal|_ledger|_checkpoints?|_watermarks?|_runs|_gaps)$/i;
+const METADATA_CATEGORIES = new Set([
+  'ops',
+  'metadata',
+  'system',
+  'catalog',
+  'dimension',
+  'journal',
+  'reference',
+  'audit',
+]);
+const LOW_FREQUENCY_CADENCES = new Set([
+  'weekly',
+  'monthly',
+  'quarterly',
+  'yearly',
+  'annual',
+  'irregular',
+  'event',
+  'static',
+  'on_demand',
+  'adhoc',
+]);
+const LOW_FREQUENCY_DATASET_PATTERN =
+  /(financial|fundamental|balance|income|cashflow|macro|edb|dividend|shareholder|holder|earnings|forecast|consensus|announcement|report|filing|cpi|gdp|pmi|bond|credit|fund_nav|fund_holding|etf_holding|valuation_pit|rotation|allocation|risk_metrics|cne6|quant_factor)/i;
+
+function isSourceDisabled(src: CatalogSourceItem | undefined): boolean {
+  if (!src) return false;
+  const state = src.readiness?.integration_state || '';
+  return state === 'disabled' || src.readiness?.failure_code === 'disabled';
+}
+
+function isSourceUnconfigured(src: CatalogSourceItem | undefined): boolean {
+  if (!src) return false;
+  const state = src.readiness?.integration_state || '';
+  if (state === 'blocked_config' || state === 'blocked_dependency') return true;
+  const configured = Boolean(src.configured ?? src.readiness?.configured);
+  return !configured && Boolean(src.auth_type) && src.auth_type !== 'none';
+}
+
+export function isActionableQualityIssue(item: QualityIssueItem): boolean {
+  if (typeof item.actionable === 'boolean') return item.actionable;
+  return item.kind === 'true_error' || item.kind === 'freshness_lag';
+}
+
+export function countActionableQualityIssues(issues: ReadonlyArray<QualityIssueItem>): number {
+  let count = 0;
+  for (const item of issues) {
+    if (isActionableQualityIssue(item)) count += 1;
+  }
+  return count;
+}
 
 export function classifyQualityIssues(
   catalog: CatalogResponseData | null | undefined,
@@ -525,6 +620,8 @@ export function classifyQualityIssues(
   gaps: LocalStoreGapItem[],
 ): QualityIssueItem[] {
   const issues: QualityIssueItem[] = [];
+  const datasetMetaById = new Map((localStore?.datasets || []).map((ds) => [ds.dataset_id, ds]));
+  const sourceById = new Map((catalog?.sources || []).map((src) => [src.id, src]));
 
   // 1. Classify recorded gaps: true errors vs market anomalies
   for (const gap of gaps) {
@@ -534,6 +631,7 @@ export function classifyQualityIssues(
       id: `gap-${gap.dataset_id}-${gap.scope_key}-${gap.missing_date}-${gap.source}`,
       kind: isMarketAnomaly ? 'market_anomaly' : 'true_error',
       severity: isMarketAnomaly ? 'info' : 'critical',
+      actionable: !isMarketAnomaly,
       datasetId: gap.dataset_id,
       scopeKey: gap.scope_key,
       sourceId: gap.source,
@@ -545,57 +643,165 @@ export function classifyQualityIssues(
     });
   }
 
-  // 2. Watermark errors & freshness lag
+  // 2. Watermark errors & freshness lag (separate low-frequency / metadata / unconfigured noise)
   const nowMs = Date.now();
-  for (const wm of localStore?.watermarks || []) {
-    if (wm.last_status === 'failed' || wm.last_error_code) {
-      issues.push({
-        id: `wm-err-${wm.dataset_id}-${wm.scope_key}-${wm.source}`,
-        kind: 'true_error',
-        severity: 'critical',
-        datasetId: wm.dataset_id,
-        scopeKey: wm.scope_key,
-        sourceId: wm.source,
-        title: `入库失败 · ${wm.dataset_id}`,
-        detail: redactPotentialSecrets(wm.last_error_message || wm.last_error_code || '同步写入失败'),
-        detectedAt: wm.last_attempt_at || wm.updated_at || null,
-      });
-    } else if (wm.last_success_at) {
+  const watermarks = localStore?.watermarks || [];
+  const freshWildcardDatasets = new Set<string>();
+  for (const wm of watermarks) {
+    if (
+      wm.scope_key === '*' &&
+      wm.last_status !== 'failed' &&
+      !wm.last_error_code &&
+      wm.last_success_at
+    ) {
       const parsed = Date.parse(wm.last_success_at);
-      if (Number.isFinite(parsed) && nowMs - parsed > 3 * 86400 * 1000) {
-        const lagDays = Math.floor((nowMs - parsed) / (86400 * 1000));
-        issues.push({
-          id: `wm-lag-${wm.dataset_id}-${wm.scope_key}-${wm.source}`,
-          kind: 'freshness_lag',
-          severity: 'warning',
-          datasetId: wm.dataset_id,
-          scopeKey: wm.scope_key,
-          sourceId: wm.source,
-          title: `新鲜度滞后 ${lagDays} 天 · ${wm.dataset_id}`,
-          detail: `最近成功同步：${wm.last_success_at}，覆盖至 ${wm.coverage_end || wm.watermark_date || '--'}`,
-          detectedAt: wm.last_success_at,
-        });
+      if (Number.isFinite(parsed) && nowMs - parsed <= 3 * 86400 * 1000) {
+        freshWildcardDatasets.add(wm.dataset_id);
       }
     }
   }
 
-  // 3. Degraded/unavailable sources as true errors (ignore intentionally disabled sources)
+  const seenLagDatasets = new Set<string>();
+  for (const wm of watermarks) {
+    const dsMeta = datasetMetaById.get(wm.dataset_id);
+    const srcMeta = sourceById.get(wm.source);
+    const disabledSource = isSourceDisabled(srcMeta);
+    const unconfiguredSource = isSourceUnconfigured(srcMeta);
+
+    if (wm.last_status === 'failed' || wm.last_error_code) {
+      if (disabledSource || unconfiguredSource) {
+        issues.push({
+          id: `wm-low-${wm.dataset_id}-${wm.scope_key}-${wm.source}`,
+          kind: 'low_priority',
+          severity: 'info',
+          actionable: false,
+          categoryReason: disabledSource ? 'disabled' : 'unconfigured',
+          datasetId: wm.dataset_id,
+          scopeKey: wm.scope_key,
+          sourceId: wm.source,
+          title: `${disabledSource ? '已禁用源' : '未配置源'}跳过 · ${wm.dataset_id}`,
+          detail: redactPotentialSecrets(wm.last_error_message || wm.last_error_code || '来源未配置或已禁用'),
+          detectedAt: wm.last_attempt_at || wm.updated_at || null,
+        });
+      } else {
+        issues.push({
+          id: `wm-err-${wm.dataset_id}-${wm.scope_key}-${wm.source}`,
+          kind: 'true_error',
+          severity: 'critical',
+          actionable: true,
+          datasetId: wm.dataset_id,
+          scopeKey: wm.scope_key,
+          sourceId: wm.source,
+          title: `入库失败 · ${wm.dataset_id}`,
+          detail: redactPotentialSecrets(wm.last_error_message || wm.last_error_code || '同步写入失败'),
+          detectedAt: wm.last_attempt_at || wm.updated_at || null,
+        });
+      }
+    } else if (wm.last_success_at) {
+      const parsed = Date.parse(wm.last_success_at);
+      if (Number.isFinite(parsed) && nowMs - parsed > 3 * 86400 * 1000) {
+        // Avoid spamming sub-scope lag entries when dataset-level wildcard watermark is fresh or already reported.
+        if (wm.scope_key !== '*' && (freshWildcardDatasets.has(wm.dataset_id) || seenLagDatasets.has(wm.dataset_id))) {
+          continue;
+        }
+        seenLagDatasets.add(wm.dataset_id);
+
+        const lagDays = Math.floor((nowMs - parsed) / (86400 * 1000));
+        const category = (dsMeta?.category || '').toLowerCase();
+        const cadence = (dsMeta?.cadence || '').toLowerCase();
+        const frequency = (dsMeta?.frequency || '').toLowerCase();
+        const isMetadata =
+          METADATA_CATEGORIES.has(category) || METADATA_DATASET_PATTERN.test(wm.dataset_id);
+        const isLowFrequency =
+          LOW_FREQUENCY_CADENCES.has(cadence) ||
+          LOW_FREQUENCY_CADENCES.has(frequency) ||
+          LOW_FREQUENCY_DATASET_PATTERN.test(wm.dataset_id);
+        const isEmpty = typeof wm.record_count === 'number' && wm.record_count === 0;
+
+        if (disabledSource || unconfiguredSource || isMetadata || isLowFrequency || isEmpty) {
+          const categoryReason: NonNullable<QualityIssueItem['categoryReason']> = disabledSource
+            ? 'disabled'
+            : unconfiguredSource
+              ? 'unconfigured'
+              : isMetadata
+                ? 'metadata'
+                : isEmpty
+                  ? 'empty'
+                  : 'low_frequency';
+          const reasonLabel =
+            categoryReason === 'disabled'
+              ? '已禁用源'
+              : categoryReason === 'unconfigured'
+                ? '未配置源'
+                : categoryReason === 'metadata'
+                  ? '元数据/系统表'
+                  : categoryReason === 'empty'
+                    ? '空表未启用'
+                    : '低频数据集';
+          issues.push({
+            id: `wm-low-lag-${wm.dataset_id}-${wm.scope_key}-${wm.source}`,
+            kind: 'low_priority',
+            severity: 'info',
+            actionable: false,
+            categoryReason,
+            datasetId: wm.dataset_id,
+            scopeKey: wm.scope_key,
+            sourceId: wm.source,
+            title: `${reasonLabel} · ${wm.dataset_id}（${lagDays} 天未更新）`,
+            detail: `最近同步：${formatShanghaiTimestamp(wm.last_success_at)}，覆盖至 ${wm.coverage_end || wm.watermark_date || '--'}（不计入告警）`,
+            detectedAt: wm.last_success_at,
+          });
+        } else {
+          issues.push({
+            id: `wm-lag-${wm.dataset_id}-${wm.scope_key}-${wm.source}`,
+            kind: 'freshness_lag',
+            severity: 'warning',
+            actionable: true,
+            datasetId: wm.dataset_id,
+            scopeKey: wm.scope_key,
+            sourceId: wm.source,
+            title: `新鲜度滞后 ${lagDays} 天 · ${wm.dataset_id}`,
+            detail: `最近成功同步：${formatShanghaiTimestamp(wm.last_success_at)}，覆盖至 ${wm.coverage_end || wm.watermark_date || '--'}`,
+            detectedAt: wm.last_success_at,
+          });
+        }
+      }
+    }
+  }
+
+  // 3. Degraded/unavailable sources: separate unconfigured/disabled sources from actionable true errors
   for (const src of catalog?.sources || []) {
-    const state = src.readiness?.integration_state || '';
-    if (state === 'disabled' || src.readiness?.failure_code === 'disabled') continue;
+    if (isSourceDisabled(src)) continue;
     const h = src.readiness?.health || src.probe_status;
     if (h === 'unavailable' || h === 'degraded') {
-      issues.push({
-        id: `src-health-${src.id}`,
-        kind: 'true_error',
-        severity: h === 'unavailable' ? 'critical' : 'warning',
-        datasetId: 'source_connectivity',
-        scopeKey: src.id,
-        sourceId: src.id,
-        title: `数据源${h === 'unavailable' ? '不可用' : '降级'} · ${src.name}`,
-        detail: src.readiness?.failure_code || '最近健康探测异常',
-        detectedAt: src.readiness?.last_checked_at || null,
-      });
+      if (isSourceUnconfigured(src)) {
+        issues.push({
+          id: `src-low-unconfigured-${src.id}`,
+          kind: 'low_priority',
+          severity: 'info',
+          actionable: false,
+          categoryReason: 'unconfigured',
+          datasetId: 'source_connectivity',
+          scopeKey: src.id,
+          sourceId: src.id,
+          title: `未配置数据源 · ${src.name}`,
+          detail: src.readiness?.failure_code || '尚未配置凭据或依赖，不计入阻断告警',
+          detectedAt: src.readiness?.last_checked_at || null,
+        });
+      } else {
+        issues.push({
+          id: `src-health-${src.id}`,
+          kind: 'true_error',
+          severity: h === 'unavailable' ? 'critical' : 'warning',
+          actionable: true,
+          datasetId: 'source_connectivity',
+          scopeKey: src.id,
+          sourceId: src.id,
+          title: `数据源${h === 'unavailable' ? '不可用' : '降级'} · ${src.name}`,
+          detail: src.readiness?.failure_code || '最近健康探测异常',
+          detectedAt: src.readiness?.last_checked_at || null,
+        });
+      }
     }
   }
 

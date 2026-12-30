@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Badge, Button, StateView, StatusBanner, ToggleSwitch } from '../../components';
+import { formatShanghaiTimestamp } from '../model';
 import type { AggregatedSyncJob, LocalStoreStatusData } from '../types';
 
 export interface SyncJobsModuleProps {
@@ -9,7 +10,7 @@ export interface SyncJobsModuleProps {
   onTriggerSync?: (options: { datasetId?: string; dryRun: boolean }) => Promise<string>;
 }
 
-export function SyncJobsModule({
+function SyncJobsModuleImpl({
   localStore,
   jobs,
   onTogglePauseJob,
@@ -22,10 +23,6 @@ export function SyncJobsModule({
   const recentRuns = localStore?.recent_runs || [];
   const inFlightTasks = scheduler?.in_flight_tasks ?? 0;
   const isUnifiedLake = localStore?.storage_backend === 'option_a_unified_lake';
-  const formatTimestampCompact = (iso?: string | null): string => {
-    if (!iso) return '--';
-    return iso.replace('T', ' ').slice(0, 16);
-  };
 
   const handleRun = async (datasetId?: string, dryRun = true) => {
     if (!onTriggerSync || syncPendingId) return;
@@ -93,9 +90,10 @@ export function SyncJobsModule({
           <span className="rwb-dhc-kpi-label">最近心跳时间</span>
           <span
             className="rwb-dhc-kpi-val rwb-dhc-num rwb-dhc-nowrap"
+            data-sync-last-tick=""
             data-tooltip={scheduler?.last_tick_at || undefined}
           >
-            {formatTimestampCompact(scheduler?.last_tick_at)}
+            {formatShanghaiTimestamp(scheduler?.last_tick_at)}
           </span>
         </div>
       </div>
@@ -171,8 +169,12 @@ export function SyncJobsModule({
                     <td className="is-num" data-sync-retry-count={job.datasetId}>
                       {job.retryCount}
                     </td>
-                    <td className="rwb-dhc-num rwb-dhc-nowrap" data-tooltip={job.lastSuccessAt || undefined}>
-                      {formatTimestampCompact(job.lastSuccessAt)}
+                    <td
+                      className="rwb-dhc-num rwb-dhc-nowrap"
+                      data-sync-last-success={job.datasetId}
+                      data-tooltip={job.lastSuccessAt || undefined}
+                    >
+                      {formatShanghaiTimestamp(job.lastSuccessAt)}
                     </td>
                     <td>
                       {isUnifiedLake ? (
@@ -231,9 +233,9 @@ export function SyncJobsModule({
                     </Badge>
                     <span className="rwb-dhc-subtitle">{run.mode}</span>
                   </div>
-                  <span className="rwb-dhc-subtitle rwb-dhc-num">
-                    开始：{run.started_at} · 成功 {run.datasets_succeeded ?? 0}/{run.datasets_attempted ?? 0} · 新增{' '}
-                    {run.records_inserted ?? 0} 条
+                  <span className="rwb-dhc-subtitle rwb-dhc-num" data-tooltip={run.started_at || undefined}>
+                    开始：{formatShanghaiTimestamp(run.started_at)} · 成功 {run.datasets_succeeded ?? 0}/
+                    {run.datasets_attempted ?? 0} · 新增 {run.records_inserted ?? 0} 条
                   </span>
                 </div>
               </div>
@@ -244,3 +246,5 @@ export function SyncJobsModule({
     </div>
   );
 }
+
+export const SyncJobsModule = memo(SyncJobsModuleImpl);

@@ -383,6 +383,142 @@
   background: var(--hover);
 }
 
+/* Warehouse compact 6-column table (fits 1440px Settings modal without horizontal scroll) */
+.rwb-dhc-warehouse-table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.rwb-dhc-wh-col-id {
+  width: 25%;
+}
+
+.rwb-dhc-wh-col-spec {
+  width: 19%;
+}
+
+.rwb-dhc-wh-col-source {
+  width: 14%;
+}
+
+.rwb-dhc-wh-col-range {
+  width: 21%;
+}
+
+.rwb-dhc-wh-col-count {
+  width: 12%;
+}
+
+.rwb-dhc-wh-col-status {
+  width: 9%;
+}
+
+.rwb-dhc-warehouse-table th,
+.rwb-dhc-warehouse-table td {
+  padding: var(--space-2) var(--space-1-5);
+  vertical-align: middle;
+}
+
+.rwb-dhc-warehouse-table th:first-child,
+.rwb-dhc-warehouse-table td:first-child {
+  padding-inline-start: 0;
+}
+
+.rwb-dhc-warehouse-table th:last-child,
+.rwb-dhc-warehouse-table td:last-child {
+  padding-inline-end: 0;
+  text-align: right;
+}
+
+.rwb-dhc-wh-spec-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.rwb-dhc-wh-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--text) 4.8%, transparent);
+  color: var(--text);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-snug);
+  white-space: nowrap;
+}
+
+.rwb-dhc-wh-tag.is-muted {
+  background: transparent;
+  color: var(--muted);
+  padding-inline: 0;
+}
+
+.rwb-dhc-wh-range-cell {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* Borderless Asset Coverage Strip (flat on canvas, zero nested frames, zero vertical lines) */
+.rwb-dhc-coverage-section {
+  display: grid;
+  gap: var(--space-2);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.rwb-dhc-coverage-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.rwb-dhc-coverage-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.25rem, 1fr));
+  gap: var(--space-2) var(--space-3-5);
+  min-width: 0;
+}
+
+.rwb-dhc-coverage-item {
+  display: grid;
+  gap: var(--space-0-5);
+  padding: var(--space-1-5) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text) 3.2%, transparent);
+  min-width: 0;
+}
+
+.rwb-dhc-coverage-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.rwb-dhc-coverage-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.rwb-dhc-coverage-count {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  flex-shrink: 0;
+}
+
+.rwb-dhc-coverage-dates {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+}
+
 /* List rows */
 .rwb-dhc-list {
   display: grid;
