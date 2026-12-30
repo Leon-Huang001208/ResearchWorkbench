@@ -168,6 +168,9 @@ export interface CompareBundleAsset {
   calmar_ratio?: number | null;
   win_rate_pct?: number | null;
   corr_vs_base?: number | null;
+  excess_return_pct?: number | null;
+  beta?: number | null;
+  information_ratio?: number | null;
   avg_daily_amount_yi?: number | null;
   period_turnover_pct?: number | null;
   net_inflow_yi?: number | null;
@@ -219,6 +222,9 @@ export interface CompareAnnualReturnRow {
   year: number;
   values: Record<string, number | null | undefined>;
   best_symbols?: string[];
+  trading_days?: number;
+  is_partial?: boolean;
+  label_suffix?: string | null;
 }
 
 export interface CompareCorrelationMatrix {

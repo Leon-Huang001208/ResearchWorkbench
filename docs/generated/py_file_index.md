@@ -11884,12 +11884,14 @@ Imports:
 - `asyncio`
 - `core.observability`
 - `datahub.contract_policy`
+- `datahub.contracts`
 - `datetime`
 - `json`
 - `math`
 - `mentions`
 - `re`
 - `store`
+- `time`
 - `typing`
 - `uuid`
 - `workspace`
@@ -11928,7 +11930,7 @@ Functions:
 - `_compute_series_analytics`
   - Compute base=100 NAV curve, period/annualized return, volatility, max drawdown, Sharpe, Calmar, and win rate.
 - `_compute_annual_returns`
-  - Compute calendar-year return breakdown across all covered years on aligned trading dates.
+  - Compute calendar-year return breakdown with partial-year annotations across aligned trading dates.
 - `_compute_correlation_matrix`
   - Compute symmetric N×N daily-return Pearson correlation matrix on aligned trading dates.
 - `_align_price_maps`
@@ -11936,6 +11938,8 @@ Functions:
 - `_downsample_indices`
 - `_align_benchmark_to_dates`
   - Align benchmark prices onto `aligned_dates` without shrinking primary assets or introducing lookahead.
+- `_compute_benchmark_relative_metrics`
+  - Compute excess return (%), Beta, and annualized Information Ratio vs benchmark on exact overlapping dates.
 - `_extract_cn_financials`
   - Extract latest PIT-compliant CN financial metrics, YoY growth, and exact TTM revenue.
 - `_extract_cn_indicators_supplement`

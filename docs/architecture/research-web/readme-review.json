@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "FinGPT `/compare` Studio V2 升级跨资产自适应对比、大盘基准虚线叠加、相对强弱基准切换、分组核心矩阵、分年度收益、N×N 相关性矩阵与看板内零 LLM 增删标的，并修正 DataHub Broker 自动选源与 WorkDisk 本地 PIT 研究湖优先命中，保持 README 安装入口、端口与权限体系不变。",
-  "reason": "README 描述的安装入口、Web 流程、端口、账号与权限体系均未变化，本次属于 FinGPT 对比工作台 V2 功能增强与 DataHub/WorkDisk 本地读路径优化。"
+  "summary": "FinGPT `/compare` Studio V2.1 打磨：规整 Y 轴刻度与 `线性|对数` 坐标、修复相对强弱参考线遮挡、统一顶栏日期区间浮层、补齐分年度残年标注与基准 Alpha/Beta/IR、真实资产负债率 THS 回退及 2× HiDPI PNG 导出，保持 README 安装入口、端口与权限体系不变。",
+  "reason": "README 描述的安装入口、Web 流程、端口、账号与权限体系均未变化，本次属于 FinGPT Compare Studio V2.1 图表、交互与量化口径打磨。"
 }

@@ -4688,10 +4688,20 @@ test('Compare Studio: borderless CompareBar options & native CompareCard chart/m
     assert.match(studio.querySelector('[data-compare-gaps="true"]')?.textContent || '', /新易盛\(300502\.SZ\) ROE 暂缺/);
     assert.ok(studio.querySelector('[data-compare-export-csv="true"]'), 'CSV export button renders');
 
-    // 1b. Zero-LLM in-card live window switching (`近1年`)
+    // 1b. Zero-LLM in-card live window switching via unified date trigger popover (`近1年`)
+    assert.equal(
+      studio.querySelector('[data-compare-card-window="1y"]'),
+      null,
+      'De-cluttered header hides inline preset tabs until date trigger popover opens',
+    );
+    const dateTrigger = studio.querySelector('[data-compare-card-custom-trigger="true"]');
+    assert.ok(dateTrigger, 'Unified YY-MM-DD ~ YY-MM-DD (N日) date trigger renders');
+    assert.match(dateTrigger.textContent || '', /26-06-29 ~ 26-12-29 \(126日\)/);
+    dateTrigger.click();
+    await flush(30);
     studio.querySelector('[data-compare-card-window="1y"]').click();
     await flush(50);
-    assert.equal(previewCompareCalls.length, 1, 'In-card window tab triggers zero-LLM previewCompare');
+    assert.equal(previewCompareCalls.length, 1, 'In-card popover preset triggers zero-LLM previewCompare');
     assert.equal(previewCompareCalls[0].window, '1y');
     assert.equal(studio.getAttribute('data-compare-active-window'), '1y');
 
@@ -4809,7 +4819,7 @@ test('Compare Studio V2: client previewCompare V2 params, layered tabs (chart+be
       }));
       const navSeries = assets.map((a, idx) => ({
         name: a.name,
-        data: [100, 120 - idx * 4, 142.5 - idx * 14],
+        data: [100, 950 - idx * 200, 4800 - idx * 1400],
         badge: `+${(42.5 - idx * 14).toFixed(1)}%`,
       }));
       const benchmarkObj = benchmarkSymbol
@@ -4892,6 +4902,46 @@ test('Compare Studio V2: client previewCompare V2 params, layered tabs (chart+be
             values: Object.fromEntries(assets.map((a) => [a.symbol, a.sharpe_ratio])),
             best_symbols: [assets[0].symbol],
           },
+          ...(benchmarkObj
+            ? [
+                {
+                  key: 'excess_return_pct',
+                  dimension: 'risk',
+                  group: 'risk',
+                  group_label: '风险与夏普',
+                  label: '超额收益 (vs 基准)',
+                  format: 'signed_pct',
+                  unit: '%',
+                  better: 'high',
+                  values: Object.fromEntries(assets.map((a, idx) => [a.symbol, 31.3 - idx * 14])),
+                  best_symbols: [assets[0].symbol],
+                },
+                {
+                  key: 'beta',
+                  dimension: 'risk',
+                  group: 'risk',
+                  group_label: '风险与夏普',
+                  label: 'Beta (vs 基准)',
+                  format: 'ratio',
+                  unit: '',
+                  better: null,
+                  values: Object.fromEntries(assets.map((a, idx) => [a.symbol, 1.35 - idx * 0.12])),
+                  best_symbols: [],
+                },
+                {
+                  key: 'information_ratio',
+                  dimension: 'risk',
+                  group: 'risk',
+                  group_label: '风险与夏普',
+                  label: '信息比率 (IR)',
+                  format: 'ratio',
+                  unit: '',
+                  better: 'high',
+                  values: Object.fromEntries(assets.map((a, idx) => [a.symbol, 1.18 - idx * 0.25])),
+                  best_symbols: [assets[0].symbol],
+                },
+              ]
+            : []),
           {
             key: 'dividend_yield_pct',
             dimension: 'valuation',
@@ -4919,17 +4969,34 @@ test('Compare Studio V2: client previewCompare V2 params, layered tabs (chart+be
         ],
         annual_returns: [
           {
+            year: 2021,
+            trading_days: 4,
+            is_partial: true,
+            label_suffix: '4日',
+            values: Object.fromEntries(assets.map((a, idx) => [a.symbol, 2.1 - idx * 0.5])),
+            best_symbols: [assets[0].symbol],
+          },
+          {
             year: 2024,
+            trading_days: 242,
+            is_partial: false,
+            label_suffix: null,
             values: Object.fromEntries(assets.map((a, idx) => [a.symbol, 36.2 - idx * 8])),
             best_symbols: [assets[0].symbol],
           },
           {
             year: 2025,
+            trading_days: 243,
+            is_partial: false,
+            label_suffix: null,
             values: Object.fromEntries(assets.map((a, idx) => [a.symbol, -6.4 + idx * 14])),
             best_symbols: [assets[assets.length - 1].symbol],
           },
           {
             year: 2026,
+            trading_days: 241,
+            is_partial: true,
+            label_suffix: '今年以来',
             values: Object.fromEntries(assets.map((a, idx) => [a.symbol, 18.4 - idx * 5])),
             best_symbols: [assets[0].symbol],
           },
@@ -5221,11 +5288,68 @@ test('Compare Studio V2: client previewCompare V2 params, layered tabs (chart+be
     const stockStudio = studios[0];
     const mixedStudio = studios[1];
 
-    // 2. Layered Swiss tabs auto-visibility
+    // 2. Layered Swiss tabs auto-visibility + PNG export button on chart tab + clean Y-axis & Log scale
     assert.ok(stockStudio.querySelector('[data-compare-tab="chart"]'), '3-stock shows chart tab');
     assert.ok(stockStudio.querySelector('[data-compare-tab="matrix"]'), '3-stock shows matrix tab');
     assert.ok(stockStudio.querySelector('[data-compare-tab="annual"]'), '3-stock shows 分年度 tab (>=2 years)');
     assert.ok(stockStudio.querySelector('[data-compare-tab="correlation"]'), '3-stock shows 相关性 tab (>=3 assets)');
+    const pngBtn = stockStudio.querySelector('[data-compare-export-png="true"]');
+    assert.ok(pngBtn, 'Chart view renders one-click PNG export button');
+    assert.equal(pngBtn.getAttribute('data-tooltip'), '导出 PNG 图表');
+    const compareCardSrc = fs.readFileSync(
+      path.join(ROOT, 'app/research_web/ui_frontend/src/fingpt/FinGPTCompareCard.tsx'),
+      'utf8',
+    );
+    assert.match(
+      compareCardSrc,
+      /data:image\/svg\+xml;charset=utf-8,\$\{encodeURIComponent\(svgMarkup\)\}/,
+      'PNG export must load SVG via data: URI to comply with CSP img-src self data:',
+    );
+    assert.doesNotMatch(
+      compareCardSrc,
+      /image\/svg\+xml[\s\S]{0,120}createObjectURL/,
+      'PNG export must never load SVG via blob: URL blocked by CSP',
+    );
+
+    // 2b. Clean round Y-axis ticks clamped >= 0 (no negative -309) + refline behind line curves (zero occlusion)
+    const chartFig = stockStudio.querySelector('[data-compare-pane="chart"] [data-interactive-chart="true"]');
+    const linearTicks = Array.from(chartFig.querySelectorAll('[data-chart-ytick]')).map((el) =>
+      Number(el.getAttribute('data-chart-ytick')),
+    );
+    assert.ok(linearTicks.length >= 4 && linearTicks.length <= 7, `Expected 4-7 nice linear ticks, got ${linearTicks}`);
+    assert.ok(
+      linearTicks.every((v) => Number.isFinite(v) && v >= 0 && v % 500 === 0),
+      `Positive NAV ticks must be clean round non-negative numbers, got ${linearTicks}`,
+    );
+    const chartSvg = chartFig.querySelector('svg.fg-ichart-svg');
+    const refGroup = chartSvg.querySelector('g[data-chart-reference-lines="true"]');
+    const firstLineGroup = chartSvg.querySelector('g[data-series-name="中际旭创"]');
+    assert.ok(refGroup && firstLineGroup, 'Reference line group and data line group render');
+    const chartSvgKids = Array.from(chartSvg.children);
+    assert.ok(
+      chartSvgKids.indexOf(refGroup) < chartSvgKids.indexOf(firstLineGroup),
+      'Reference line paints BEFORE line curves so curves are never occluded',
+    );
+    assert.equal(
+      refGroup.querySelector('[data-reference-line-pill]'),
+      null,
+      'Embedded line chart omits opaque reference-line pill rect',
+    );
+
+    // 2c. Inline 线性 | 对数 scale toggle switches cleanly to log ticks
+    assert.equal(chartFig.getAttribute('data-chart-scale'), 'linear');
+    const logBtn = chartFig.querySelector('[data-chart-scale-btn="log"]');
+    assert.ok(logBtn, 'Log scale toggle renders on positive NAV chart');
+    logBtn.click();
+    await flush(30);
+    assert.equal(chartFig.getAttribute('data-chart-scale'), 'log');
+    const logTicks = Array.from(chartFig.querySelectorAll('[data-chart-ytick]')).map((el) =>
+      Number(el.getAttribute('data-chart-ytick')),
+    );
+    assert.ok(logTicks.includes(100) && logTicks.includes(1000), `Expected clean log ticks incl. 100 & 1000, got ${logTicks}`);
+    chartFig.querySelector('[data-chart-scale-btn="linear"]').click();
+    await flush(20);
+    assert.equal(chartFig.getAttribute('data-chart-scale'), 'linear');
 
     // 3. Benchmark overlay toggle triggers previewCompare and renders dashed benchmark series
     const bmBtn = stockStudio.querySelector('[data-compare-benchmark="000300.SH"]');
@@ -5252,9 +5376,10 @@ test('Compare Studio V2: client previewCompare V2 params, layered tabs (chart+be
     assert.equal(previewCompareCalls[1].base_symbol, '300502.SZ');
     assert.equal(stockStudio.getAttribute('data-compare-base-symbol'), '300502.SZ');
 
-    // 5. Core Matrix grouped V2 rows, signed_yi, unitless Sharpe ratio, and strict --
+    // 5. Core Matrix grouped V2 rows, signed_yi, unitless Sharpe/Beta/IR, excess_return_pct, and strict --
     stockStudio.querySelector('[data-compare-tab="matrix"]').click();
     await flush(30);
+    assert.equal(stockStudio.querySelector('[data-compare-export-png="true"]'), null, 'PNG button hidden on matrix tab');
     assert.ok(stockStudio.querySelector('[data-compare-group="market_liquidity"]'));
     assert.ok(stockStudio.querySelector('[data-compare-group="risk"]'));
     assert.ok(stockStudio.querySelector('[data-compare-group="valuation"]'));
@@ -5262,16 +5387,26 @@ test('Compare Studio V2: client previewCompare V2 params, layered tabs (chart+be
     assert.match(stockStudio.querySelector('[data-compare-metric="net_inflow_yi"]')?.textContent || '', /\+12\.60亿/);
     assert.match(stockStudio.querySelector('[data-compare-metric="sharpe_ratio"]')?.textContent || '', /1\.45/);
     assert.doesNotMatch(stockStudio.querySelector('[data-compare-metric="sharpe_ratio"]')?.textContent || '', /1\.45x/);
+    assert.match(stockStudio.querySelector('[data-compare-metric="excess_return_pct"]')?.textContent || '', /\+31\.30%/);
+    assert.match(stockStudio.querySelector('[data-compare-metric="beta"]')?.textContent || '', /1\.35/);
+    assert.doesNotMatch(stockStudio.querySelector('[data-compare-metric="beta"]')?.textContent || '', /1\.35x/);
+    assert.match(stockStudio.querySelector('[data-compare-metric="information_ratio"]')?.textContent || '', /1\.18/);
     assert.match(stockStudio.querySelector('[data-compare-metric="dividend_yield_pct"]')?.textContent || '', /--/);
 
-    // 6. Annual returns tab
+    // 6. Annual returns tab with partial-year annotations
     stockStudio.querySelector('[data-compare-tab="annual"]').click();
     await flush(30);
     const annualTable = stockStudio.querySelector('[data-compare-annual-table="true"]');
     assert.ok(annualTable, '分年度 table renders');
+    const row2021 = annualTable.querySelector('[data-compare-annual-year="2021"]');
+    assert.ok(row2021, 'Partial start year 2021 renders');
+    assert.match(row2021.querySelector('[data-compare-annual-partial="true"]')?.textContent || '', /4日/);
     assert.ok(annualTable.querySelector('[data-compare-annual-year="2024"]'));
+    assert.equal(annualTable.querySelector('[data-compare-annual-year="2024"] [data-compare-annual-partial="true"]'), null);
     assert.ok(annualTable.querySelector('[data-compare-annual-year="2025"]'));
-    assert.ok(annualTable.querySelector('[data-compare-annual-year="2026"]'));
+    const row2026 = annualTable.querySelector('[data-compare-annual-year="2026"]');
+    assert.ok(row2026);
+    assert.match(row2026.querySelector('[data-compare-annual-partial="true"]')?.textContent || '', /今年以来/);
 
     // 7. Correlation matrix tab (3×3 symmetric)
     stockStudio.querySelector('[data-compare-tab="correlation"]').click();
@@ -5292,7 +5427,11 @@ test('Compare Studio V2: client previewCompare V2 params, layered tabs (chart+be
     const csvBytes = new Uint8Array(await capturedBlobs[0].arrayBuffer());
     assert.deepEqual(Array.from(csvBytes.slice(0, 3)), [0xef, 0xbb, 0xbf], 'CSV starts with UTF-8 BOM bytes');
     const csvText = await capturedBlobs[0].text();
+    assert.match(csvText, /超额收益 \(vs 基准\)/);
+    assert.match(csvText, /Beta \(vs 基准\)/);
+    assert.match(csvText, /信息比率 \(IR\)/);
     assert.match(csvText, /分年度收益/);
+    assert.match(csvText, /2021 \(4日\)/);
     assert.match(csvText, /相关性矩阵/);
     assert.match(csvText, /沪深300 \(基准\)/);
 
