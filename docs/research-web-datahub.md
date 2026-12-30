@@ -6,6 +6,10 @@
 
 <!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"阶段 C 仅做 DataHub 内部 4 个 Mixin 子模块拆分与纯标准库 L0 资产/基准单一注册表下沉（core/asset_registry.py），不改变外部 HTTP/MCP 路由、数据契约、权限边界或部署拓扑。","diagrams":[]} -->
 
+> **2026-12-31 Track 1 统一数据湖调度状态、核心表优先排序与 Parquet Schema 加固**：`UnifiedLakeReaderMixin.unified_lake_status_summary()` 新增 `_DATASET_DISPLAY_PRIORITY`（核心行情/资产/财报/宏观表置顶，治理表殿后）与 `_detect_external_pit_scheduler()`（汇总 `sync_runs` 与 WorkDisk 宿主 `com.rwb.pit-lake.*.plist` / 日志心跳，消除「后台调度器未激活」误报），`local_store/routes.py` 保留统一湖真实调度状态；`daily_equity_sync.py` 盘后收尾自动刷新 `data_catalog` 统计并扩展 Parquet 增量导出表清单；`export_duckdb_parquet.py` 改由 SQLite `PRAGMA table_info` 显式构造 PyArrow Schema，彻底修复多千万行导出首片全空列 `cast_null` 漂移。
+
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"复用既有 /api/research/data/local-store/status 契约透出统一湖调度心跳与优先级排序，并在离线同步/导出链路内部加固 data_catalog 刷新与 PyArrow Schema，无新增路由、依赖或部署拓扑。","diagrams":[]} -->
+
 > **2026-12-31 DataHub 中心本地仓改接统一湖 & 退役第一代遗留连接器**：`UnifiedLakeReaderMixin` 新增 `unified_lake_status_summary()` 与 `unified_lake_list_open_gaps()`，`/api/research/data/local-store/{status,datasets/{id}/gaps}` 在未初始化旧 `market-data` 目录时直读真实 WorkDisk Option-A 统一数据湖（`data_catalog`/`sync_watermarks`/`sync_runs`/`sync_gaps`/`raw_originals` 与真实磁盘体积），`POST /sync` 增加 409 防护避免误建旧目录；同步物理删除已废弃的 `core/connectors/`、`services/market_data_scheduler.py` 及 13 个旧连接器单测，并将 `layer-boundaries.json` `core_legacy_ratchet` 白名单由 6 收紧至 5。
 
 <!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"复用既有 /api/research/data/local-store/* 接口与前端 LocalStoreStatusData 契约直读 Option-A 统一数据湖，并删除零生产使用的第一代遗留连接器模块，不新增路由、依赖或部署拓扑。","diagrams":[]} -->

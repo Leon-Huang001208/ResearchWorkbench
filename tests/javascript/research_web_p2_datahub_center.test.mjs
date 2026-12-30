@@ -984,6 +984,44 @@ test('P2-R8 mounted bundle: non-admin routing edit is denied & audited, and Sett
     assert.equal(container.querySelectorAll('[data-datahub-tab]').length, 8, 'Must expose all 8 DataHub Center module tabs');
     assert.ok(container.querySelector('[data-datahub-nl-permission-disclosure]'));
     assert.ok(container.querySelector('input[aria-label="搜索数据源"]'), 'Existing DataSourcesSettingsTab must remain mounted');
+
+    // 3. Option-A Unified Lake mode: hides legacy sync trigger, displays managed badge, and avoids wildcard double-count
+    const unifiedData = buildRichInitialData();
+    unifiedData.localStore = {
+      storage_backend: 'option_a_unified_lake',
+      initialized: true,
+      workdisk: { verified: true },
+      datasets: [
+        { dataset_id: 'bars_daily_raw', category: 'stock_data', cadence: 'daily', default_source: 'unified_lake/bronze', adjustment: 'dynamic_qfq', frequency: 'daily' },
+      ],
+      watermarks: [
+        { dataset_id: 'bars_daily_raw', scope_key: '*', source: 'unified_lake/bronze', coverage_start: '1991-01-02', coverage_end: '2026-12-30', record_count: 35000000, last_status: 'ok', last_success_at: '2026-12-30T21:20:00Z' },
+        { dataset_id: 'bars_daily_raw', scope_key: 'csindex_universe', source: 'unified_lake', coverage_end: '2026-12-30', record_count: 10815211, last_status: 'ok', last_success_at: '2026-12-30T22:49:00Z' },
+      ],
+      recent_runs: [],
+      scheduler: {
+        active: true,
+        mode: 'launchd_pit_lake',
+        schedule_label: '盘前 08:30 · 盘后 17:15（6 个 launchd 作业）',
+        launchd_jobs: ['com.rwb.pit-lake.pre-market', 'com.rwb.pit-lake.daily-post-close'],
+        last_tick_at: '2026-12-30T17:31:00Z',
+        in_flight_tasks: 0,
+      },
+    };
+    const unifiedJobs = shell.aggregateSyncJobs(unifiedData.localStore, {});
+    assert.equal(unifiedJobs[0].recordCount, 35000000, 'Wildcard watermark must be authoritative without double-counting sub-scopes');
+
+    handle.render({
+      children: h(shell.DataHubCenterWorkspace, {
+        initialModule: 'sync',
+        initialData: unifiedData,
+        disableAutoFetch: true,
+      }),
+    });
+    await flush();
+    assert.ok(container.querySelector('[data-sync-unified-managed]'), 'Unified Lake sync view must show managed badge');
+    assert.equal(container.querySelector('[data-sync-dry-run-all]'), null, 'Unified Lake sync view must not show legacy sync trigger');
+    assert.match(container.textContent, /运行中/);
   } finally {
     handle?.dispose?.();
     await flush();

@@ -88,6 +88,29 @@ def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
     return row is not None
 
 
+def _sqlite_decl_to_arrow(decl_type: str) -> Any:
+    """Map SQLite declared column affinity to a concrete PyArrow type (never pa.null())."""
+    import pyarrow as pa
+
+    upper = str(decl_type or "").strip().upper()
+    if "INT" in upper:
+        return pa.int64()
+    if any(tok in upper for tok in ("REAL", "FLOA", "DOUB", "NUM", "DEC")):
+        return pa.float64()
+    if "BLOB" in upper:
+        return pa.binary()
+    return pa.string()
+
+
+def _sqlite_arrow_schema(sconn: sqlite3.Connection, table: str) -> Any:
+    """Build an explicit PyArrow schema from `PRAGMA table_info` to avoid chunk-1 null-type drift."""
+    import pyarrow as pa
+
+    cols = sconn.execute(f'PRAGMA table_info("{table}")').fetchall()
+    fields = [pa.field(str(row[1]), _sqlite_decl_to_arrow(str(row[2] or ""))) for row in cols]
+    return pa.schema(fields) if fields else None
+
+
 def _stream_sqlite_table_to_parquet(
     sconn: sqlite3.Connection,
     table: str,
@@ -101,23 +124,30 @@ def _stream_sqlite_table_to_parquet(
     pq_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = pq_path.with_suffix(f".parquet.tmp.{os.getpid()}")
     writer: pq.ParquetWriter | None = None
-    schema: pa.Schema | None = None
+    schema: pa.Schema | None = _sqlite_arrow_schema(sconn, table)
     total = 0
     try:
         for chunk in pd.read_sql_query(f'SELECT * FROM "{table}"', sconn, chunksize=chunksize):
             if chunk.empty:
                 continue
-            tbl = pa.Table.from_pandas(chunk, preserve_index=False)
-            if writer is None:
-                schema = tbl.schema
-                writer = pq.ParquetWriter(str(tmp_path), schema, compression="zstd")
+            if schema is not None:
+                tbl = pa.Table.from_pandas(chunk, schema=schema, preserve_index=False, safe=False)
             else:
-                tbl = tbl.cast(schema, safe=False)
+                tbl = pa.Table.from_pandas(chunk, preserve_index=False)
+                schema = tbl.schema
+            if writer is None:
+                writer = pq.ParquetWriter(str(tmp_path), schema, compression="zstd")
             writer.write_table(tbl)
             total += len(chunk)
         if writer is None:
             empty_df = pd.read_sql_query(f'SELECT * FROM "{table}" LIMIT 0', sconn)
-            empty_df.to_parquet(tmp_path, index=False, compression="zstd")
+            if schema is not None:
+                empty_tbl = pa.Table.from_pandas(
+                    empty_df, schema=schema, preserve_index=False, safe=False
+                )
+                pq.write_table(empty_tbl, str(tmp_path), compression="zstd")
+            else:
+                empty_df.to_parquet(tmp_path, index=False, compression="zstd")
         else:
             writer.close()
             writer = None

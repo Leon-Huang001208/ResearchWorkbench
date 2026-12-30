@@ -239,6 +239,7 @@ export interface LocalStoreGapItem {
 }
 
 export interface LocalStoreStatusData {
+  storage_backend?: string;
   workdisk?: {
     root?: string;
     exists?: boolean;
@@ -267,6 +268,9 @@ export interface LocalStoreStatusData {
   };
   scheduler?: {
     active?: boolean;
+    mode?: string;
+    schedule_label?: string;
+    launchd_jobs?: string[];
     last_tick_at?: string | null;
     in_flight_tasks?: number;
   };
