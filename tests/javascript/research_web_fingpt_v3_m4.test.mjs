@@ -1867,8 +1867,8 @@ test('Plan outline card filters out tool/methodology noise, supports supplement 
     questionsToggle.click();
     await flush(20);
     assert.equal(questionsBar.getAttribute('data-open'), 'true');
-    assert.match(questionsBar.textContent || '', /Q1/);
-    assert.match(questionsBar.textContent || '', /Q2/);
+    assert.equal((card.querySelector('[data-plan-outline-question="1"]')?.textContent || '').trim(), '01');
+    assert.equal((card.querySelector('[data-plan-outline-question="2"]')?.textContent || '').trim(), '02');
 
     // Smart bottom composer placeholder while outline blueprint awaits confirmation
     const composerEditor = env.root.querySelector('.fg-rich-editor');

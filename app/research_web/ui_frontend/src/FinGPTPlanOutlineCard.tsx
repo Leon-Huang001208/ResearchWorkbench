@@ -1663,20 +1663,19 @@ export function FinGPTPlanOutlineCard({
                   const isAns = Boolean((questionAnswers[qIdx] || '').trim());
                   const isCur = qIdx === safeQuestionIdx;
                   return (
-                    <button
-                      key={qIdx}
-                      type="button"
-                      role="tab"
-                      className={`fg-plan-q-tab${isCur ? ' is-active' : ''}${isAns ? ' is-answered' : ''}`}
-                      data-plan-outline-question={qIdx + 1}
-                      data-answered={isAns ? 'true' : undefined}
-                      aria-selected={isCur}
-                      aria-label={`问题 ${qIdx + 1}：${q}`}
-                      onClick={() => setActiveQuestionIdx(qIdx)}
-                    >
-                      {isAns && <ShellIcon name="check" />}
-                      <span className="is-num">Q{qIdx + 1}</span>
-                    </button>
+                      <button
+                        key={qIdx}
+                        type="button"
+                        role="tab"
+                        className={`fg-plan-q-tab is-num${isCur ? ' is-active' : ''}${isAns ? ' is-answered' : ''}`}
+                        data-plan-outline-question={qIdx + 1}
+                        data-answered={isAns ? 'true' : undefined}
+                        aria-selected={isCur}
+                        aria-label={`问题 ${qIdx + 1}：${q}`}
+                        onClick={() => setActiveQuestionIdx(qIdx)}
+                      >
+                        {String(qIdx + 1).padStart(2, '0')}
+                      </button>
                   );
                 })}
               </div>
