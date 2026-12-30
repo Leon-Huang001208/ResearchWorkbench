@@ -15456,14 +15456,13 @@ Functions:
 ## `app/research_web/local_store/reader.py`
 
 Module docstring:
-> Read-only priority hit layer for WorkDisk-backed LocalDataStore.
+> Read-only priority hit layer for WorkDisk-backed LocalDataStore & Unified Research Lake.
 
 Imports:
 - `__future__`
-- `bisect`
 - `collections.abc`
+- `core.lake_common`
 - `core.observability`
-- `dataclasses`
 - `datahub`
 - `datahub.contracts`
 - `datahub.providers`
@@ -15473,7 +15472,6 @@ Imports:
 - `datahub.providers_bea_archive`
 - `datahub.providers_external`
 - `datahub.providers_kapsarc`
-- `datahub.providers_public_phase2`
 - `datahub.providers_wgc`
 - `datetime`
 - `json`
@@ -15481,39 +15479,21 @@ Imports:
 - `models`
 - `os`
 - `pathlib`
-- `re`
 - `sqlite3`
 - `storage`
+- `threading`
 - `typing`
+- `unified_lake_reader`
 - `uuid`
-- `workdisk`
 - `zlib`
-- `zoneinfo`
 
 Classes:
-- `LocalReadThroughPlan`
-  - Read-through execution plan returned by `LocalDataReader.plan_read_through`.
 - `LocalDataReader`
   - Fast, read-only WorkDisk local-store reader with strict PIT, semantics, and TTL gates.
-  - methods: __init__, _store_ready, _read_raw_originals, _calendar_dates_from_store, _has_open_gaps, _resolve_targets, _filter_target_records, _ranked_source_candidates, _check_coverage_and_freshness, _build_provider_result, _lake_db_path, _open_lake_ro, _lake_has_market_calendar, _lake_calendar_dates, _lake_plan_bars_daily, _lake_plan_non_bar_query, plan_read_through, read_for_business_query, read_market_overview
+  - methods: __init__, _store_ready, _read_raw_originals, _calendar_dates_from_store, _has_open_gaps, _resolve_targets, _filter_target_records, _ranked_source_candidates, _check_coverage_and_freshness, _build_provider_result, plan_read_through, read_for_business_query, read_market_overview
 
 Functions:
-- `_lake_asset_list_date`
-  - Read official listing date from `dim_assets` when present (never synthesize from MIN(trade_date)).
-- `_lake_window_has_coverage_gap`
-  - Return True when lake rows do not cover the requested window and should miss to upstream.
-- `_resolve_global_commodity_lake_candidates`
-  - Resolve DataHub global commodity codes/aliases (incl. COMEXGC <-> GC.CMX) to lake symbols.
-- `_map_lake_source`
-- `_is_live_stock_quote_query`
-  - Live stock quote queries (`get_stock_quote`) must bypass local read-through and hit upstream.
-- `_group_contiguous_date_ranges`
-  - Coalesce sorted ISO dates into compact `(start_date, end_date)` ranges.
-- `_lake_dynamic_adjust_rows`
-  - Pure-stdlib dynamic QFQ/HFQ calculation matching `lake_store.apply_dynamic_adjustment`.
 - `_parse_intraday_bound`
-- `_utc_now`
-- `_weekday_dates`
 - `_all_dates`
 - `_units_dict`
 - `_unit_name_and_currency`
@@ -15644,6 +15624,62 @@ Functions:
 - `_weekday_dates`
 
 
+## `app/research_web/local_store/unified_lake_reader.py`
+
+Module docstring:
+> Option-A Unified Research Lake read-through mixin (pure stdlib RO SQLite WAL).
+
+Imports:
+- `__future__`
+- `bisect`
+- `collections.abc`
+- `core`
+- `core.observability`
+- `dataclasses`
+- `datahub`
+- `datahub.contracts`
+- `datahub.providers`
+- `datahub.providers_akshare`
+- `datahub.providers_baostock`
+- `datahub.providers_baostock_cashflow`
+- `datahub.providers_public_phase2`
+- `datetime`
+- `json`
+- `math`
+- `models`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `threading`
+- `typing`
+- `workdisk`
+- `zoneinfo`
+
+Classes:
+- `LocalReadThroughPlan`
+  - Read-through execution plan returned by `LocalDataReader.plan_read_through`.
+- `UnifiedLakeReaderMixin`
+  - Thread-local RO connection pool and Option-A unified lake read-through methods.
+  - methods: _lake_db_path, _apply_lake_ro_pragmas, _open_lake_ro, _invalidate_lake_ro, _get_lake_ro, close, __del__, _lake_has_market_calendar, _lake_calendar_dates, _lake_plan_bars_daily, _lake_plan_non_bar_query
+
+Functions:
+- `_utc_now`
+- `_weekday_dates`
+- `_lake_asset_list_date`
+  - Read official listing date from `dim_assets` when present (never synthesize from MIN(trade_date)).
+- `_lake_window_has_coverage_gap`
+  - Return True when lake rows do not cover the requested window and should miss to upstream.
+- `_resolve_global_commodity_lake_candidates`
+  - Resolve DataHub global commodity codes/aliases (incl. COMEXGC <-> GC.CMX) to lake symbols.
+- `_map_lake_source`
+- `_is_live_stock_quote_query`
+  - Live stock quote queries (`get_stock_quote`) must bypass local read-through and hit upstream.
+- `_group_contiguous_date_ranges`
+  - Coalesce sorted ISO dates into compact `(start_date, end_date)` ranges.
+- `_lake_dynamic_adjust_rows`
+  - Pure-stdlib dynamic QFQ/HFQ calculation matching `lake_store.apply_dynamic_adjustment`.
+
+
 ## `app/research_web/local_store/workdisk.py`
 
 Module docstring:
@@ -15651,6 +15687,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `core`
 - `core.observability`
 - `errno`
 - `models`
@@ -15675,7 +15712,6 @@ Functions:
   - Clear the in-process TTL cache for diskutil verification (primarily for tests).
 - `resolve_local_store_root`
   - Resolve local store root without collapsing symlinks via Path.resolve().
-- `_is_under_workdisk`
 - `_check_no_symlinks`
   - Inspect root and every existing ancestor with lstat; return deepest existing directory.
 - `_query_diskutil_plist`
@@ -29682,6 +29718,31 @@ Classes:
 - `WebSearchProvider`
   - 网页搜索 provider 抽象基类.
   - methods: search
+
+
+## `core/lake_common.py`
+
+Module docstring:
+> Pure-stdlib shared kernel for WorkDisk PIT research lake & DataHub read-through.
+
+Imports:
+- `__future__`
+- `logging`
+- `math`
+- `os`
+- `pathlib`
+- `sqlite3`
+- `typing`
+
+Functions:
+- `is_under_workdisk`
+  - Return True when normalized `path` equals or resides under `/Volumes/WorkDisk`.
+- `safe_float`
+  - Parse finite float from numeric or formatted string values; return None on blank/NaN/inf.
+- `strip_proxies`
+  - Clear HTTP/HTTPS/ALL proxy environment variables for direct domestic market requests.
+- `apply_sqlite_perf_pragmas`
+  - Apply high-throughput SQLite WAL PRAGMAs tuned for the multi-GB WorkDisk PIT lake.
 
 
 ## `core/model_gateway/__init__.py`

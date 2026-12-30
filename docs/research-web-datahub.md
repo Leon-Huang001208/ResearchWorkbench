@@ -2,6 +2,14 @@
 
 `WarehouseBridge.read` 在行渲染和来源元数据回调完成后复核原主体的读取权与导出权。普通查询和历史时点查询均需通过复核才能返回原件及结果行。
 
+> **2026-12-30 数据层阶段 B 读穿拆分与 L0 共享内核收口**：新增纯标准库 `core/lake_common.py`（零 `pydantic`/上层依赖）作为 `WORKDISK_APFS_UUID`、`LAKE_SOURCE_TO_DATAHUB`、`apply_sqlite_perf_pragmas`、`safe_float`、`strip_proxies` 单一真相源，同时被 `app/research_web/local_store/` 与 `research_engine/ingest/` 共用；将 `app/research_web/local_store/reader.py`（3,159 行）中的主力 Option-A Unified Lake 读穿引擎拆分为独立 `app/research_web/local_store/unified_lake_reader.py`（`reader.py` 降至 1,461 行，100% 兼容既有接口）。
+
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"阶段 B 仅做纯标准库 L0 公共内核下沉与 LocalDataReader 内部拆分（reader.py + unified_lake_reader.py），不改变外部路由、数据契约、权限边界或部署拓扑。","diagrams":[]} -->
+
+> **2026-12-30 数据层阶段 A 读穿与同步提速**：`LocalDataReader` 新增按 `(path, st_dev, st_ino)` 绑定的线程本地只读长连接池（自动感知原子替换与异常自愈、提供 `close()` 回收）并统一启用 `128 MiB cache + 2 GiB mmap + query_only=ON`，同时对不存在的旧 `market-data` 目录直接短路跳过冗余校验；离线侧 `lake_store.py` 同步启用高性能 SQLite PRAGMA，`index_universe_sync.py` 将全表扫描改为主键 `JOIN dim_assets` 查重，`export_duckdb_parquet.py` 补齐失败分支 staging 清理。
+
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"阶段 A 仅在既有 LocalDataReader 与离线 lake_store 内部优化 SQLite PRAGMA、线程本地只读连接复用、主键 JOIN 查重与 DuckDB 临时文件清理，不改变路由、存储拓扑、依赖或权限边界。","diagrams":[]} -->
+
 > **2026-12-24 市场模块公开行情扩展**：`get_index_quote` 新增 `global-extended-v1`（含 `STAR_ALL`/`HXC`）与 `macro-tape-v1`（含 `FTSE_A50`/`USDCNH`/`COMEXGC`/`DXY`）；`get_stock_board` 新增东财 4 个情绪复盘池（`broken_limit_pool`、`limit_down_pool`、`prev_limit_up_pool`、`daily_billboard`）；`get_stock_quote` 新增 `view="tencent_overseas"` 批量获取港股/美股精选行情，全部复用既有外部源注册表与超时熔断契约。
 
 ## 历史事实与当前证据权限

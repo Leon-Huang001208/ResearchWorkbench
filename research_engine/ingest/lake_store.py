@@ -39,19 +39,22 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from core.symbols import classify_a_share_board as classify_a_share_board
-from core.symbols import normalize_canonical_symbol as normalize_canonical_symbol
+from core.lake_common import (
+    DISKUTIL_BIN,
+    WORKDISK_APFS_UUID,
+    WORKDISK_MOUNT_POINT,
+    apply_sqlite_perf_pragmas,
+    is_under_workdisk,
+)
+from core.symbols import classify_a_share_board, normalize_canonical_symbol  # noqa: F401
 from research_engine import DB_PATH, KNOWLEDGE_DB_PATH, LAKE_ROOT
 
 log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# Authoritative constants: WorkDisk identity, 5-tier PIT taxonomy, table catalog
+# Authoritative constants: 5-tier PIT taxonomy, table catalog
+# (WorkDisk identity constants live in pure-stdlib `core.lake_common`.)
 # ---------------------------------------------------------------------------
-
-WORKDISK_MOUNT_POINT = Path("/Volumes/WorkDisk")
-WORKDISK_APFS_UUID = "2BC466D2-FD62-4395-86AC-45CFF653BC51"
-DISKUTIL_BIN = "/usr/sbin/diskutil"
 
 # Exact 5-tier PIT taxonomy matching app/research_web/local_store/models.py::VALID_BASES
 VALID_PIT_BASES: frozenset[str] = frozenset(
@@ -236,6 +239,7 @@ DATA_CATALOG_SEED: tuple[tuple[str, str, str, int, str], ...] = (
     ("dq_quarantine", "analytics_data", "governance", 0, "DQ Firewall 6项硬校验拦截的脏数据隔离表"),
 )
 
+
 def validate_pit_basis(basis: str) -> str:
     text = str(basis or "").strip()
     if text not in VALID_PIT_BASES:
@@ -248,9 +252,7 @@ def validate_pit_basis(basis: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _is_under_workdisk(path: Path) -> bool:
-    norm = Path(os.path.normpath(str(path)))
-    return norm == WORKDISK_MOUNT_POINT or WORKDISK_MOUNT_POINT in norm.parents
+_is_under_workdisk = is_under_workdisk
 
 
 def verify_workdisk_identity(
@@ -1336,15 +1338,20 @@ def ensure_databases(
             conn.commit()
 
 
+def _apply_sqlite_perf_pragmas(conn: sqlite3.Connection, *, readonly: bool) -> None:
+    """Apply high-throughput SQLite PRAGMAs via shared L0 kernel `core.lake_common`."""
+    apply_sqlite_perf_pragmas(conn, readonly=readonly)
+
+
 @contextmanager
 def connect_research(db_path: Path = DB_PATH, readonly: bool = False):
     if not readonly:
         if not db_path.exists():
             ensure_databases(db_path=db_path)
         conn = sqlite3.connect(db_path, timeout=60.0)
-        conn.execute("PRAGMA busy_timeout=60000")
     else:
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=60.0)
+    _apply_sqlite_perf_pragmas(conn, readonly=readonly)
     conn.row_factory = sqlite3.Row
     try:
         yield conn
@@ -1360,9 +1367,9 @@ def connect_knowledge(db_path: Path = KNOWLEDGE_DB_PATH, readonly: bool = False)
         if not db_path.exists():
             ensure_databases(knowledge_path=db_path)
         conn = sqlite3.connect(db_path, timeout=60.0)
-        conn.execute("PRAGMA busy_timeout=60000")
     else:
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=60.0)
+    _apply_sqlite_perf_pragmas(conn, readonly=readonly)
     conn.row_factory = sqlite3.Row
     try:
         yield conn

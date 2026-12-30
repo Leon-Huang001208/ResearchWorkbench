@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "合入 RSI Wave 7（Track A 策略模板 N 维仓位权重 6 位小数精确量化与全 5/5 维度广发 WorkDisk 9 字段只读入湖 CLI `ingest-workdisk-gf-full`；Track B M6 模拟运行驾驶舱与 M7 持续复盘改进卡 V3 极简机构级视觉升级）及对应 CI 分片/文档同步，不改变安装入口、端口、核心依赖、账本精度不变量或权限边界。",
-  "reason": "复用既有 RSI 策略模板、ETF 回测构建器、月度事实入湖脚本与前端壳层路由，未新增 HTTP 路由、端口、安装流程、第三方依赖或账本放松。"
+  "summary": "合入 RSI Wave 7（Track A 策略模板 N 维仓位权重 6 位小数精确量化、全 5/5 维度广发 WorkDisk 9 字段只读入湖 CLI `ingest-workdisk-gf-full` 与 M6 非 PB 模板信号修复；Track B M6/M7 V3 极简视觉升级）及对应 CI 分片/文档同步，并合入主线阶段 A/B 数据层重构（`core/lake_common.py` L0 内核与 `unified_lake_reader.py` 拆分），不改变安装入口、端口、核心依赖、账本精度不变量或权限边界。",
+  "reason": "复用既有 RSI 策略模板、ETF 回测构建器、月度事实入湖脚本与前端壳层路由，并同步既有主线数据层内部重构，未新增 HTTP 路由、端口、安装流程、第三方依赖或账本放松。"
 }

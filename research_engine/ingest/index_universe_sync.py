@@ -18,8 +18,8 @@ import argparse
 import concurrent.futures
 import json
 import logging
-import math
 import re
+import socket
 import time
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta
@@ -28,6 +28,8 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import requests
+
+from core.lake_common import safe_float as _safe_float
 
 from .daily_equity_sync import BAR_COLS, DIM_ASSET_COLS, strip_proxies
 from .lake_store import (
@@ -167,25 +169,6 @@ _CHINABOND_TENORS: tuple[tuple[str, str], ...] = (
 )
 _CSI_CODE_RE = re.compile(r"^(?:000\d{3}|399\d{3}|899\d{3}|93\d{4}|95\d{4}|[HNL]\d{5})$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-
-
-def _safe_float(val: Any) -> float | None:
-    if val is None:
-        return None
-    if isinstance(val, str):
-        s = val.strip().replace(",", "").replace("%", "")
-        if not s or s.lower() in {"nan", "none", "null", "--", "-"}:
-            return None
-        try:
-            num = float(s)
-            return num if math.isfinite(num) else None
-        except ValueError:
-            return None
-    try:
-        num = float(val)
-        return num if math.isfinite(num) else None
-    except (TypeError, ValueError):
-        return None
 
 
 def _today_cn() -> date:
@@ -1087,7 +1070,7 @@ def backfill_csi_universe_history(
     end_date: str | None = None,
     workers: int = 1,
     batch_size: int = 20,
-    pause_seconds: float = 0.6,
+    pause_seconds: float = 2.8,
     max_consecutive_errors: int = 5,
     max_symbols: int | None = None,
 ) -> dict[str, Any]:
@@ -1107,10 +1090,13 @@ def backfill_csi_universe_history(
                 "SELECT symbol, code FROM dim_assets WHERE tag = 'csindex_universe' ORDER BY symbol"
             ).fetchall()
         ]
+        # Join via dim_assets so SQLite uses PRIMARY KEY (symbol, trade_date) instead of scanning bars_daily_raw.
         already_done = {str(r[0]) for r in conn.execute("""
-                SELECT symbol FROM bars_daily_raw
-                WHERE source IN ('akshare_csindex', 'baostock')
-                GROUP BY symbol HAVING COUNT(*) >= 50
+                SELECT b.symbol FROM bars_daily_raw b
+                JOIN dim_assets d ON d.symbol = b.symbol
+                WHERE d.tag = 'csindex_universe'
+                  AND b.source IN ('akshare_csindex', 'baostock')
+                GROUP BY b.symbol HAVING COUNT(*) >= 50
                 """).fetchall()}
 
     pending = [(sym, code) for sym, code in all_targets if sym not in already_done]
@@ -1292,10 +1278,13 @@ def backfill_cni_universe_history(
                 "SELECT symbol, code FROM dim_assets WHERE tag = 'cnindex_universe' ORDER BY symbol"
             ).fetchall()
         ]
+        # Join via dim_assets so SQLite uses PRIMARY KEY (symbol, trade_date) instead of scanning bars_daily_raw.
         already_done = {str(r[0]) for r in conn.execute("""
-                SELECT symbol FROM bars_daily_raw
-                WHERE source IN ('akshare_cni', 'baostock')
-                GROUP BY symbol HAVING COUNT(*) >= 50
+                SELECT b.symbol FROM bars_daily_raw b
+                JOIN dim_assets d ON d.symbol = b.symbol
+                WHERE d.tag = 'cnindex_universe'
+                  AND b.source IN ('akshare_cni', 'baostock')
+                GROUP BY b.symbol HAVING COUNT(*) >= 50
                 """).fetchall()}
 
     pending = [(sym, code) for sym, code in all_targets if sym not in already_done]
@@ -1447,6 +1436,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             end_date=args.end_date,
         )
     elif args.mode == "backfill_csi_all":
+        socket.setdefaulttimeout(35.0)
         out = backfill_csi_universe_history(
             db_path=args.db_path,
             lake_root=args.lake_root,
@@ -1456,6 +1446,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             max_symbols=args.max_symbols,
         )
     else:
+        socket.setdefaulttimeout(35.0)
         out = backfill_cni_universe_history(
             db_path=args.db_path,
             lake_root=args.lake_root,
