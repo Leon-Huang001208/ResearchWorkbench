@@ -14,7 +14,7 @@ test('UI route integrity checker passes across PrimaryRail, Topbar, page guides,
   assert.equal(result.status, 'PASS', JSON.stringify(result.problems, null, 2));
   assert.deepEqual(result.problems, []);
   assert.equal(result.primaryModules, 11, 'Today is a separate business module alongside Market');
-  assert.equal(result.managementModules, 2, 'settings and account are audited separately');
+  assert.equal(result.managementModules, 0, 'settings and account stay in the top-right header, not duplicated in left Dock');
   assert.ok(result.activeSubpages >= 19, 'all active PrimaryRail subpages should be audited');
   assert.ok(result.quickCommands >= result.activeSubpages, 'Topbar QUICK_COMMANDS must cover every active subpage');
   assert.ok(result.checkedLinks > 50, 'internal hash link scan must inspect repository links');

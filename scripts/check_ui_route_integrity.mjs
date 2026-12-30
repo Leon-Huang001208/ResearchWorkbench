@@ -251,16 +251,15 @@ export async function runRouteIntegrityCheck(rootDir = DEFAULT_ROOT) {
     problems.push('Topbar.tsx: failed to extract QUICK_COMMANDS');
   }
 
-  // The ordered business catalog is followed by two management entries. Account is login-only.
+  // PrimaryRail contains only the ordered business catalog; settings/account live in the top-right header.
   const catalogPages = PRIMARY_NAVIGATION.map((m) => m.page);
   const businessPages = railModules.slice(0, catalogPages.length).map((m) => m.page);
   if (JSON.stringify(businessPages) !== JSON.stringify(catalogPages)) {
     problems.push(`PrimaryRail pages ${JSON.stringify(businessPages)} != navigation-catalog PRIMARY_NAVIGATION ${JSON.stringify(catalogPages)}`);
   }
   const management = railModules.slice(catalogPages.length).map(({ page, href }) => [page, href]);
-  const expectedManagement = [['settings', '#/settings/general'], ['account', '#/account']];
-  if (JSON.stringify(management) !== JSON.stringify(expectedManagement)) {
-    problems.push(`PrimaryRail management entries ${JSON.stringify(management)} != ${JSON.stringify(expectedManagement)}`);
+  if (management.length > 0) {
+    problems.push(`PrimaryRail should not duplicate topbar management entries: ${JSON.stringify(management)}`);
   }
   for (const account of [null, { role: 'member' }, { role: 'admin' }]) {
     const role = account?.role || 'anonymous';

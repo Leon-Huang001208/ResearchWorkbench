@@ -1824,7 +1824,7 @@ test('R1 createWorkbench mounts FinGPTWorkspace, MarketWorkspace, AssetWorkspace
   }
 });
 
-async function checkSettingsKeyboard(env, trigger, items, menu) {
+async function checkFlyoutKeyboard(env, trigger, items, menu) {
   const links = new Map(items.map(el => [el.getAttribute('href'), el]));
   const failures = [];
   function press(from, key, expected, profile) {
@@ -1834,12 +1834,13 @@ async function checkSettingsKeyboard(env, trigger, items, menu) {
     const actual = env.doc.activeElement.getAttribute('href');
     if (!event.defaultPrevented || actual !== expected) failures.push({ profile, from, key, expected, actual });
   }
-  // The harness has no layout engine. Model the two display:none links in server/profile.css.
-  for (const profile of ['local', 'server', 'server-rects']) {
-    const visible = menu.filter(url => profile === 'local' || !['#/settings/local', '#/settings/hot'].includes(url));
+  // Verify keyboard cycling skips hidden menu items via both checkVisibility and getClientRects.
+  const hiddenHrefs = [menu[1], menu[2]];
+  for (const profile of ['all', 'filtered', 'filtered-rects']) {
+    const visible = menu.filter(url => profile === 'all' || !hiddenHrefs.includes(url));
     for (const [url, el] of links) {
       const shown = visible.includes(url);
-      el.checkVisibility = profile === 'server-rects' ? undefined : () => shown;
+      el.checkVisibility = profile === 'filtered-rects' ? undefined : () => shown;
       el.getClientRects = () => shown ? [{}] : [];
       el.focus = () => { if (shown) env.doc.activeElement = el; };
     }
@@ -1847,19 +1848,23 @@ async function checkSettingsKeyboard(env, trigger, items, menu) {
       press(from, 'ArrowDown', visible[(i + 1) % visible.length], profile);
       press(from, 'ArrowUp', visible.at(i - 1), profile);
     });
-    press('#/settings/model', 'Home', visible[0], profile);
-    press('#/settings/channels', 'End', visible.at(-1), profile);
+    press(visible.at(-1), 'Home', visible[0], profile);
+    press(visible[0], 'End', visible.at(-1), profile);
   }
   trigger.focus = () => { env.doc.activeElement = trigger; };
-  press('#/settings/model', 'Escape', trigger.getAttribute('href'), 'server');
-  assert.ok(env.doc.activeElement === trigger, 'Escape returns to the settings trigger');
+  press(visibleFirst(menu), 'Escape', trigger.getAttribute('href'), 'filtered');
+  assert.ok(env.doc.activeElement === trigger, 'Escape returns to the dock trigger');
   await flushReact();
   assert.equal(env.doc.querySelectorAll('.rwb-dock-flyout-item').length, 0);
   env.doc.activeElement = null;
   assert.deepEqual(failures, []);
 }
 
-test('site Dock renders permitted destinations and one current link per level', async t => {
+function visibleFirst(menu) {
+  return menu[0];
+}
+
+test('site Dock renders permitted business destinations without duplicating topbar settings/account', async t => {
   if (!fs.existsSync(shellDistEntry)) {
     if (process.env.RWB_REQUIRE_SHELL_DIST === '1') assert.fail('build-ui required');
     return t.skip('unbuilt checkout');
@@ -1887,12 +1892,26 @@ test('site Dock renders permitted destinations and one current link per level', 
       // The initial hash sync closes any open flyout. Focus only after the mount effect has run.
       await t.waitFor(() => assert.ok(env.hasWindowListener('hashchange')), { interval: 1, timeout: 1000 });
       const links = host.querySelectorAll('.rwb-dock-module-btn');
-      assert.deepEqual(active(links), [parent], context);
       const expected = ['#/fingpt?view=ask', '#/today', '#/market', '#/assets/search', '#/intel/discovery', '#/frameworks',
-        '#/simulation/macro', '#/delivery', '#/topics', '#/skills', '#/settings/general',
+        '#/simulation/macro', '#/delivery', '#/topics', '#/skills',
         account && !account.primary ? '#/reports?view=local' : '#/reports'];
-      if (account) expected.push('#/account');
       assert.deepEqual(links.map(href).sort(), expected.sort(), context);
+      const isTopbarManagement = parent === '#/settings/general' || parent === '#/account';
+      if (isTopbarManagement) {
+        globalThis.sessionStorage?.removeItem('rwb.last_non_settings_hash');
+        handle.render({ children: h(shell.PrimaryRail, { ...rail }) });
+        await flushReact();
+        assert.deepEqual(active(host.querySelectorAll('.rwb-dock-module-btn')), [], context);
+        if (hash === '#/settings/general' && account?.id === 'owner') {
+          globalThis.sessionStorage?.setItem('rwb.last_non_settings_hash', '#/fingpt?view=ask');
+          handle.render({ children: h(shell.PrimaryRail, { ...rail }) });
+          await flushReact();
+          assert.deepEqual(active(host.querySelectorAll('.rwb-dock-module-btn')), ['#/fingpt?view=ask'], `${context} keeps background module active`);
+          globalThis.sessionStorage?.removeItem('rwb.last_non_settings_hash');
+        }
+        continue;
+      }
+      assert.deepEqual(active(links), [parent], context);
       if (!menu) continue;
       const trigger = links.find(el => href(el) === parent);
       trigger.getBoundingClientRect = () => ({ top: 32, right: 50 });
@@ -1902,9 +1921,9 @@ test('site Dock renders permitted destinations and one current link per level', 
       const items = env.doc.querySelectorAll('.rwb-dock-flyout-item');
       assert.deepEqual(items.map(href).sort(), [...menu].sort(), context);
       assert.deepEqual(active(items), current ? [current] : [], context);
-      if (account?.id === 'member' && hash === '#/settings/general') {
-        await t.test('settings keyboard cycles visible links in local and server profiles', () =>
-          checkSettingsKeyboard(env, trigger, items, menu));
+      if (account?.id === 'member' && hash === '#/simulation/macro') {
+        await t.test('dock flyout keyboard cycles visible links across hidden items', () =>
+          checkFlyoutKeyboard(env, trigger, items, menu));
       }
     } finally {
       handle.dispose();

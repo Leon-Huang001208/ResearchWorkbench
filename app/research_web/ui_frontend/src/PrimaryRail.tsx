@@ -156,8 +156,6 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
       { id: 'connector', label: '连接器', href: '#/skills?kind=connector', icon: 'plug' },
     ],
   },
-  { page: 'settings', title: '设置', href: '#/settings/general', icon: 'settings', items: [] },
-  { page: 'account', title: '账号', href: '#/account', icon: 'user', items: [] },
 ];
 
 const CORE_BUSINESS_PAGES = new Set([
@@ -175,7 +173,7 @@ function resolveActiveModule(page: string, links: RailLinkItem[], currentHash = 
   if (/^#\/market\/?\?(?:[^#]*&)?view=(?:cockpit|macro)(?:&|$)/i.test(h)) return 'simulation';
   if (/^#\/assets\/(?:indexes|funds|bonds)(?:[/?#]|$)/i.test(h)) return 'assets';
   if (page === 'qa' || page === 'specialist') return 'fingpt';
-  if (page === 'today' || page === 'settings' || page === 'account') return page;
+  if (page === 'today') return 'today';
   const activeLink = links.find((l) => l.active);
   if (activeLink) {
     const seg = activeLink.href.replace(/^#\/?/, '').split(/[/?]/)[0];
@@ -184,6 +182,18 @@ function resolveActiveModule(page: string, links: RailLinkItem[], currentHash = 
   }
   if (page === 'aihot') return 'intel';
   if (MODULE_GROUPS.some((g) => g.page === page)) return page;
+  if (page === 'settings' || page === 'account') {
+    try {
+      const saved =
+        typeof window !== 'undefined' ? window.sessionStorage?.getItem('rwb.last_non_settings_hash') || '' : '';
+      const savedSeg = saved.replace(/^#\/?/, '').split(/[/?]/)[0];
+      if (savedSeg === 'aihot') return 'intel';
+      if (MODULE_GROUPS.some((g) => g.page === savedSeg)) return savedSeg;
+    } catch {
+      /* ignore storage errors */
+    }
+    return '';
+  }
   return 'market';
 }
 
@@ -288,7 +298,7 @@ export function PrimaryRail({ page, links, moduleItems, activeView, account, rep
   );
   const activeModule = resolveActiveModule(page, links, currentHash);
   const reportsAllowed = reportWorkflowsAllowed ?? (!account || (account.role === 'admin' && account.primary === true));
-  const groups = MODULE_GROUPS.filter((group) => group.page !== 'account' || account).map((group) => {
+  const groups = MODULE_GROUPS.map((group) => {
     const items = moduleItems?.[group.page] ?? group.items;
     if (group.page !== 'reports') return { ...group, items };
     const href = links.find((link) => link.href.startsWith('#/reports'))?.href ?? group.href;
@@ -305,19 +315,7 @@ export function PrimaryRail({ page, links, moduleItems, activeView, account, rep
   const unmountTimerRef = useRef<number | null>(null);
   const triggerRef = useRef<HTMLAnchorElement | null>(null);
   const flyoutBodyRef = useRef<HTMLDivElement | null>(null);
-  const returnFocusRef = useRef<HTMLAnchorElement | null>(null);
   const touchRef = useRef(false);
-  const modalOpen = /^#\/(settings|account)(?:[/?]|$)/.test(currentHash);
-  useEffect(() => {
-    if (!returnFocusRef.current) return;
-    if (modalOpen) {
-      document.querySelector<HTMLElement>('[data-settings-sidebar-search]')?.focus();
-    } else {
-      returnFocusRef.current.focus();
-      setOverlay(null);
-      returnFocusRef.current = null;
-    }
-  }, [modalOpen, page]);
 
   const clearCloseTimer = useCallback(() => {
     if (closeTimerRef.current !== null && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
@@ -560,7 +558,6 @@ export function PrimaryRail({ page, links, moduleItems, activeView, account, rep
                   openModuleFlyout(group, event.currentTarget);
                   return;
                 }
-                if (group.page === 'settings' || group.page === 'account') returnFocusRef.current = event.currentTarget;
                 closeImmediately();
               }}
             >
@@ -633,10 +630,7 @@ export function PrimaryRail({ page, links, moduleItems, activeView, account, rep
                               role="menuitem"
                               className={`rwb-dock-flyout-item ${active ? 'active' : ''}`.trim()}
                               aria-current={active ? 'page' : undefined}
-                              onClick={() => {
-                                if (item.href.startsWith('#/settings/')) returnFocusRef.current = triggerRef.current;
-                                closeImmediately();
-                              }}
+                              onClick={closeImmediately}
                             >
                               <span className="rwb-dock-flyout-label">{item.label}</span>
                             </a>
