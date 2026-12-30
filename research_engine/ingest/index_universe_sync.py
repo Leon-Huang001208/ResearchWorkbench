@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
+import logging
 import math
 import re
 import time
@@ -27,8 +28,6 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import requests
-
-from core.observability import get_logger
 
 from .daily_equity_sync import BARS_COLS, DIM_ASSET_COLS, strip_proxies
 from .lake_store import (
@@ -42,8 +41,31 @@ from .lake_store import (
     utc_now_iso,
 )
 
-log = get_logger(__name__)
+log = logging.getLogger(__name__)
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+
+# Self-contained HK official code mappings so WorkDisk's minimal ingest venv has zero FastAPI/pydantic imports.
+_HSI_KNOWN_HK: dict[str, str] = {
+    "00001.00": "HSI",
+    "00014.00": "HSCEI",
+    "02083.00": "HSTECH",
+    "00011.00": "HSCI.HI",
+}
+_HSI_PRICE_SHORTS: dict[str, str] = {
+    "02033.00": "HSHYLV",
+    "02053.00": "HSMCHYI",
+    "02055.00": "HSSCHKY",
+    "02222.00": "HSIT",
+    "02223.00": "HSITI",
+    "02238.00": "HSSEHDE",
+    "02096.00": "HSTECH2L",
+    "02284.00": "HSBIO2L",
+    "02285.00": "HSBIOS",
+    "02286.00": "HSB2SI",
+    "02287.00": "HSB2LT",
+    "02288.00": "HSCEISC",
+    "02289.00": "HSTECHSC",
+}
 
 CSI_INDEX_LIST_URL = "https://www.csindex.com.cn/csindex-home/index-list/query-index-item"
 CNI_INDEX_LIST_URL = "https://www.cnindex.com.cn/index/indexList"
@@ -178,7 +200,7 @@ def _latest_cn_trade_date(conn: Any, fallback: str) -> str:
         if row and row[0] and _ISO_DATE_RE.match(str(row[0])):
             return str(row[0])
     except Exception as exc:  # noqa: BLE001
-        log.debug("index_universe_latest_trade_date_fallback", error_type=type(exc).__name__)
+        log.debug("index_universe_latest_trade_date_fallback error=%s", type(exc).__name__)
     return fallback
 
 
@@ -335,7 +357,9 @@ def sync_full_index_universe_daily_snapshot(
                 hsi_raw = res
         except Exception as exc:  # noqa: BLE001 - isolate each publisher
             log.warning(
-                "index_universe_catalog_fetch_failed", publisher=label, error=str(exc)[:160]
+                "index_universe_catalog_fetch_failed publisher=%s error=%s",
+                label,
+                str(exc)[:160],
             )
             errors.append(f"{label}:{type(exc).__name__}")
 
@@ -570,10 +594,6 @@ def sync_full_index_universe_daily_snapshot(
                 counts["huazheng_bars"] += 1
 
         # 4. Hang Seng Simplified Chinese metadata (~776)
-        from app.research_web.asset_official_indices import KNOWN as OFFICIAL_INDEX_KNOWN
-        from app.research_web.datahub.overseas_index_identity import HSI_PRICE_CODES
-
-        known_hk = OFFICIAL_INDEX_KNOWN.get("HK") or {}
         for row in hsi_raw:
             official_code = str(row.get("indexCode") or "").strip()
             name = str(row.get("indexName") or "").strip()
@@ -585,11 +605,11 @@ def sync_full_index_universe_daily_snapshot(
                 or not re.fullmatch(r"[0-9]{5}\.[0-9]{2}", official_code)
             ):
                 continue
-            if official_code in known_hk:
-                symbol = known_hk[official_code]
+            if official_code in _HSI_KNOWN_HK:
+                symbol = _HSI_KNOWN_HK[official_code]
                 code = short or symbol.split(".", 1)[0]
-            elif official_code in HSI_PRICE_CODES and idx_type == "PI":
-                mapped_short, _ = HSI_PRICE_CODES[official_code]
+            elif official_code in _HSI_PRICE_SHORTS and idx_type == "PI":
+                mapped_short = _HSI_PRICE_SHORTS[official_code]
                 symbol = f"{mapped_short}.HI"
                 code = mapped_short
             else:
@@ -642,11 +662,11 @@ def sync_full_index_universe_daily_snapshot(
 
     elapsed = round(time.monotonic() - t0, 2)
     log.info(
-        "full_index_universe_daily_synced",
-        dim_written=dim_written,
-        bars_written=total_bars_written,
-        elapsed_seconds=elapsed,
-        errors=len(errors),
+        "full_index_universe_daily_synced dim=%d bars=%d elapsed=%.2fs errors=%d",
+        dim_written,
+        total_bars_written,
+        elapsed,
+        len(errors),
     )
     return {
         "status": "ok" if not errors else "partial",
@@ -746,10 +766,10 @@ def sync_chinabond_yield_curve_incremental(
                         )
         except Exception as exc:  # noqa: BLE001
             log.warning(
-                "chinabond_yield_chunk_failed",
-                start=cursor.isoformat(),
-                end=chunk_end.isoformat(),
-                error=str(exc)[:140],
+                "chinabond_yield_chunk_failed start=%s end=%s error=%s",
+                cursor.isoformat(),
+                chunk_end.isoformat(),
+                str(exc)[:140],
             )
             errors.append(f"{cursor.isoformat()}:{type(exc).__name__}")
         cursor = chunk_end + timedelta(days=1)
@@ -873,7 +893,7 @@ def sync_global_indices_daily_incremental(
                     )
                 )
         except Exception as exc:  # noqa: BLE001
-            log.warning("global_index_tencent_failed", symbol=symbol, error=str(exc)[:120])
+            log.warning("global_index_tencent_failed symbol=%s error=%s", symbol, str(exc)[:120])
             errors.append(f"{symbol}:{type(exc).__name__}")
 
     # 2. Sina global quotes (9 indices in 1 batched call)
@@ -963,7 +983,7 @@ def sync_global_indices_daily_incremental(
                     )
                 )
     except Exception as exc:  # noqa: BLE001
-        log.warning("global_index_sina_failed", error=str(exc)[:140])
+        log.warning("global_index_sina_failed error=%s", str(exc)[:140])
         errors.append(f"sina_global:{type(exc).__name__}")
 
     written = 0
