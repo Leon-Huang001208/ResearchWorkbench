@@ -417,6 +417,10 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_v3_feishu_ws_and_p0_queue.py",
     ),
     "scripts/feishu_personal_bot.py": ("tests/research_web/test_v3_feishu_ws_and_p0_queue.py",),
+    "scripts/rsi_monthly_ingest.py": (
+        "tests/research_web/test_rsi_gf_full_5dim_ingest.py",
+        "tests/research_web/test_rsi_real_data_and_account.py",
+    ),
     "deploy/launchd/com.rwb.feishu-personal-bot.plist": (
         "tests/research_web/test_v3_feishu_ws_and_p0_queue.py",
     ),

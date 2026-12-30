@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "合入 RSI Wave 6 V3 极简机构级前端视觉与壳层升级（步骤 2–7 顶栏主 CTA 与液态玻璃溢出菜单统一、居中画廊与无胶囊排版、M2-A 无框原文流、M2-B 低饱和覆盖矩阵与就绪度诊断、M3 仓位走势活图与量化 KPI、M5 单行折叠参数条与 4 序列交互净值曲线），并同步最新主线全市场指数目录与 WorkDisk 每日增量同步，不改变安装入口、端口、依赖或权限体系。",
-  "reason": "纯前端 UI 与文档同步迭代并合入既有主线更新，全部复用既有 RSI API 与 FinGPTInteractiveChart 组件，未新增 HTTP 路由、端口、安装流程、核心依赖或部署拓扑。"
+  "summary": "合入 RSI Wave 7（Track A 策略模板 N 维仓位权重 6 位小数精确量化与全 5/5 维度广发 WorkDisk 9 字段只读入湖 CLI `ingest-workdisk-gf-full`；Track B M6 模拟运行驾驶舱与 M7 持续复盘改进卡 V3 极简机构级视觉升级）及对应 CI 分片/文档同步，不改变安装入口、端口、核心依赖、账本精度不变量或权限边界。",
+  "reason": "复用既有 RSI 策略模板、ETF 回测构建器、月度事实入湖脚本与前端壳层路由，未新增 HTTP 路由、端口、安装流程、第三方依赖或账本放松。"
 }

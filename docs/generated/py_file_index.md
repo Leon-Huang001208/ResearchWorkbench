@@ -24021,6 +24021,8 @@ Functions:
 - `_dec`
 - `_round6`
 - `_round8`
+- `_quantize_signal_target`
+  - Defensive 6-decimal quantization for valid [0, 1] signal weights before ledger posting.
 - `list_backtest_vehicles`
   - Discover tradable ETFs from the read-only WorkDisk PIT lake.
 - `_load_symbol_bars`
@@ -24472,6 +24474,8 @@ Functions:
   - Validate coverage inputs for a non-PB template without mutating inputs.
 - `_pb_series`
   - Preserve exact PB series validation & StoreError(422) semantics.
+- `_quantize_weight`
+  - Quantize portfolio/dimension weights to 6 decimal places, clamped to [0.0, 1.0].
 - `_replay_pb`
 - `_combined_version`
 - `_replay_composite_score_timing`
@@ -40381,6 +40385,13 @@ Functions:
 - `_compute_mfi14_by_day`
   - Compute standard 14-day Money Flow Index from daily (date, high, low, close, volume).
 - `_ingest_workdisk_gf_dims`
+- `_period_index`
+- `_resolve_in_month_pit_date`
+  - Resolve `(observed_trading_date, available_at)` strictly within `row_date`'s month.
+- `_load_optional_fund_history`
+  - Load optional quarterly `backtest_abc/fund_history.csv` sorted by `available` date.
+- `_ingest_workdisk_gf_full`
+  - Read-only extract all 9 real GF 5-dimension + benchmark monthly fields from WorkDisk CSVs.
 - `_grant_binding`
 - `_revoke_binding`
 - `_status`
