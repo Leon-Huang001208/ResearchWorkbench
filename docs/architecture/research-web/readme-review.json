@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "合入 RSI Wave 6 V3 极简机构级前端视觉与壳层升级（步骤 2–7 顶栏主 CTA 与液态玻璃溢出菜单统一、居中画廊与无胶囊排版、M2-A 无框原文流、M2-B 低饱和覆盖矩阵与就绪度诊断、M3 仓位走势活图与量化 KPI、M5 单行折叠参数条与 4 序列交互净值曲线），并同步最新主线全市场指数目录与 WorkDisk 每日增量同步，不改变安装入口、端口、依赖或权限体系。",
-  "reason": "纯前端 UI 与文档同步迭代并合入既有主线更新，全部复用既有 RSI API 与 FinGPTInteractiveChart 组件，未新增 HTTP 路由、端口、安装流程、核心依赖或部署拓扑。"
+  "summary": "阶段 A 数据层零风险提速加固：统一为 WorkDisk SQLite 连接配置 128 MiB cache / 2 GiB mmap / WAL NORMAL 高吞吐 PRAGMA，将 LocalDataReader 改为按文件 inode 绑定的线程本地只读连接池并短路不存在的旧 market-data 目录，优化中证/国证全量回补查重为主键 JOIN 并补齐 DuckDB staging 异常清理。",
+  "reason": "纯内部存储读穿与离线同步性能优化，不改变安装入口、HTTP 路由、端口、依赖、权限边界或部署拓扑。"
 }
