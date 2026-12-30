@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Badge, Button, SegmentedControl, StateView, StatusBanner, type Tone } from '../components';
+import { FinGPTInteractiveChart } from '../FinGPTInteractiveChart';
+import type { ChartSeriesSpec, ChartViewSpec, InteractiveChartSpec } from '../fingpt-m2-types';
 import '../styles/rsi-workbench-m2m4.css';
 
 export interface DimensionSignalDetail {
@@ -761,6 +763,252 @@ export function computeVersionComparisonModel(
   };
 }
 
+export type CompareViewModel = VersionComparisonModel;
+
+export interface ReproductionKpis {
+  periodCount: number;
+  avgWeightPct: number | null;
+  fullInvestedPct: number | null;
+  triggeredCount: number;
+  minWeightPct: number | null;
+}
+
+export function formatKpiPct(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '--';
+  return `${value.toFixed(1)}%`;
+}
+
+export function computeReproductionKpis(run: ReproductionRun | undefined): ReproductionKpis {
+  if (!run || !Array.isArray(run.periods) || run.periods.length === 0) {
+    return {
+      periodCount: 0,
+      avgWeightPct: null,
+      fullInvestedPct: null,
+      triggeredCount: 0,
+      minWeightPct: null,
+    };
+  }
+  const periods = run.periods;
+  const weights: number[] = [];
+  let triggeredCount = 0;
+  for (const point of periods) {
+    const target = resolvePeriodTarget(point);
+    if (target !== null) {
+      weights.push(target);
+    }
+    if (typeof point.triggered === 'boolean') {
+      if (point.triggered) triggeredCount += 1;
+    } else if (target !== null && target < 0.999) {
+      triggeredCount += 1;
+    }
+  }
+  if (weights.length === 0) {
+    return {
+      periodCount: periods.length,
+      avgWeightPct: null,
+      fullInvestedPct: null,
+      triggeredCount,
+      minWeightPct: null,
+    };
+  }
+  const sum = weights.reduce((acc, w) => acc + w, 0);
+  const fullCount = weights.filter((w) => w >= 0.999).length;
+  const minWeight = Math.min(...weights);
+  return {
+    periodCount: periods.length,
+    avgWeightPct: Math.round((sum / weights.length) * 1000) / 10,
+    fullInvestedPct: Math.round((fullCount / weights.length) * 1000) / 10,
+    triggeredCount,
+    minWeightPct: Math.round(minWeight * 1000) / 10,
+  };
+}
+
+export function buildReproductionSubtitle(model: VersionComparisonModel): string {
+  const baseline = model.baselineRun || model.orderedRuns[0];
+  if (!baseline) {
+    return '对比各复算版本的参数差异与逐期目标仓位';
+  }
+  const strategyLabel =
+    model.strategyByRunId[baseline.id]?.label || resolveRunStrategyTemplate(baseline).label;
+  const effectiveParams = resolveEffectiveRunParams(baseline);
+  const market = String(
+    effectiveParams.market || baseline.input_market || baseline.target_market || '',
+  ).trim();
+  const periodCount = model.rows.length || (baseline.periods?.length ?? 0);
+
+  if (model.orderedRuns.length === 1) {
+    const parts = [strategyLabel];
+    if (market) parts.push(market);
+    parts.push(periodCount > 0 ? `共 ${periodCount} 期逐月目标仓位` : '尚未产出逐月目标仓位');
+    return parts.join(' · ');
+  }
+
+  const titles = model.orderedRuns.map((run) => variantDisplayMeta(run).title);
+  const joinedTitles =
+    titles.length === 2
+      ? `${titles[0]}与${titles[1]}`
+      : `${titles.slice(0, -1).join('、')}与${titles[titles.length - 1]}`;
+  return `对比 ${joinedTitles} · ${strategyLabel} · 参数差异与逐期目标仓位`;
+}
+
+export function buildReproductionPositionChartSpec(
+  model: CompareViewModel,
+): InteractiveChartSpec | null {
+  const completedRuns = model.orderedRuns.filter((r) => r.status === 'complete');
+  if (!completedRuns.length || model.rows.length < 2) return null;
+
+  const validRows = model.rows.filter((row) =>
+    completedRuns.some((run) => {
+      const val = row.targetsByRunId[run.id];
+      return typeof val === 'number' && Number.isFinite(val);
+    }),
+  );
+  if (validRows.length < 2) return null;
+
+  const periods = validRows.map((row) => row.period);
+  const positionSeries: ChartSeriesSpec[] = [];
+
+  for (const run of completedRuns) {
+    let finiteCount = 0;
+    let sumPct = 0;
+    const data = validRows.map((row) => {
+      const target = row.targetsByRunId[run.id];
+      if (typeof target !== 'number' || !Number.isFinite(target)) return null;
+      const pct = Math.round(target * 1000) / 10;
+      finiteCount += 1;
+      sumPct += pct;
+      return pct;
+    });
+    if (finiteCount < 2) continue;
+    const avgPct = Math.round((sumPct / finiteCount) * 10) / 10;
+    positionSeries.push({
+      name: variantDisplayMeta(run).title,
+      type: 'line',
+      axis: 'left',
+      unit: '%',
+      badge: `均 ${avgPct.toFixed(1)}%`,
+      data,
+    });
+  }
+
+  if (!positionSeries.length) return null;
+
+  const primaryRun =
+    (model.baselineRun && completedRuns.find((r) => r.id === model.baselineRun?.id)) ||
+    completedRuns[0];
+  const primaryStrategy =
+    model.strategyByRunId[primaryRun.id] || resolveRunStrategyTemplate(primaryRun);
+
+  const referenceLines = [
+    { value: 50, label: '50% 中性仓位', axis: 'left' as const, style: 'dashed' as const },
+  ];
+
+  const rangeText = `${periods[0]} 至 ${periods[periods.length - 1]}`;
+  const footnote = model.firstDivergencePeriod
+    ? `首次分歧期：${model.firstDivergencePeriod}（${model.firstDivergenceCause}） · 共 ${periods.length} 期（${rangeText}）`
+    : completedRuns.length >= 2
+      ? `各完成版本在全部 ${periods.length} 期（${rangeText}）容差内一致`
+      : `共 ${periods.length} 期逐月目标仓位（${rangeText}）`;
+
+  const positionSubtitle = `${primaryStrategy.label} · 逐月目标仓位（0%–100%）`;
+
+  // Optional 2nd view for gf_five_dim_dividend runs showing active & triggered dimension counts
+  const gfRun =
+    completedRuns.find(
+      (run) =>
+        run.id === primaryRun.id &&
+        (model.strategyByRunId[run.id]?.id || resolveRunStrategyTemplate(run).id) ===
+          'gf_five_dim_dividend' &&
+        validRows.filter((row) => (row.dimensionWeightsByRunId[run.id] || []).length > 0).length >=
+          2,
+    ) ||
+    completedRuns.find(
+      (run) =>
+        (model.strategyByRunId[run.id]?.id || resolveRunStrategyTemplate(run).id) ===
+          'gf_five_dim_dividend' &&
+        validRows.filter((row) => (row.dimensionWeightsByRunId[run.id] || []).length > 0).length >=
+          2,
+    );
+
+  let views: ChartViewSpec[] | undefined;
+  if (gfRun) {
+    const triggeredCounts: Array<number | null> = [];
+    const activeCounts: Array<number | null> = [];
+    let validDimPeriods = 0;
+
+    for (const row of validRows) {
+      const dims = row.dimensionWeightsByRunId[gfRun.id] || [];
+      if (!dims.length) {
+        triggeredCounts.push(null);
+        activeCounts.push(null);
+        continue;
+      }
+      validDimPeriods += 1;
+      const activeCount = dims.filter((d) => d.active).length;
+      const triggeredCount = dims.filter(
+        (d) => d.triggered === true || (d.triggered === null && d.active && d.weight <= 1e-6),
+      ).length;
+      activeCounts.push(activeCount);
+      triggeredCounts.push(triggeredCount);
+    }
+
+    if (validDimPeriods >= 2) {
+      views = [
+        {
+          id: 'position',
+          label: '目标仓位走势',
+          type: 'line',
+          subtitle: positionSubtitle,
+          footnote,
+          x_axis: { categories: periods },
+          y_axis: { label: '目标仓位', unit: '%' },
+          series: positionSeries,
+          reference_lines: referenceLines,
+        },
+        {
+          id: 'dimensions',
+          label: '五维度触发统计',
+          type: 'bar',
+          subtitle: `${variantDisplayMeta(gfRun).title} · 逐月活跃维度数与触发减仓维度数`,
+          footnote: '每触发 1 个维度即按该维度等权切入现金；悬停可查看当期活跃与触发维度数',
+          x_axis: { categories: periods },
+          y_axis: { label: '维度数', unit: '维' },
+          series: [
+            {
+              name: '触发减仓维度数',
+              type: 'bar',
+              axis: 'left',
+              unit: '维',
+              data: triggeredCounts,
+            },
+            {
+              name: '活跃维度数',
+              type: 'line',
+              axis: 'left',
+              unit: '维',
+              style: 'dashed',
+              data: activeCounts,
+            },
+          ],
+        },
+      ];
+    }
+  }
+
+  return {
+    version: 2,
+    type: 'line',
+    title: '策略仓位走势图',
+    subtitle: positionSubtitle,
+    x_axis: { categories: periods },
+    y_axis: { label: '目标仓位', unit: '%' },
+    series: positionSeries,
+    reference_lines: referenceLines,
+    footnote,
+    ...(views ? { views, default_view: 'position' } : {}),
+  };
+}
+
 export function RsiReproductionCompare({
   runs,
   comparison,
@@ -775,6 +1023,18 @@ export function RsiReproductionCompare({
     () => computeVersionComparisonModel(runs, comparison),
     [runs, comparison],
   );
+
+  const baselineKpis = useMemo(
+    () => computeReproductionKpis(model.baselineRun ?? undefined),
+    [model.baselineRun],
+  );
+
+  const positionChartSpec = useMemo(
+    () => buildReproductionPositionChartSpec(model),
+    [model],
+  );
+
+  const dynamicSubtitle = useMemo(() => buildReproductionSubtitle(model), [model]);
 
   if (loading && !runs.length) {
     return <StateView variant="loading" layout="table" title="正在加载策略版本对比…" />;
@@ -801,16 +1061,29 @@ export function RsiReproductionCompare({
   }
 
   const completedRuns = model.orderedRuns.filter((r) => r.status === 'complete');
-  const displayRows =
-    rowFilter === 'divergent' ? model.rows.filter((r) => r.diffFields.length > 0) : model.rows;
+  const candidateRuns = model.orderedRuns.filter((r) => r.id !== model.baselineRun?.id);
+  const isSingleRun = model.orderedRuns.length === 1;
+  const baselineTitle = model.baselineRun ? variantDisplayMeta(model.baselineRun).title : '基准版本';
+
+  const displayRows = useMemo(() => {
+    if (rowFilter !== 'divergent') return model.rows;
+    if (isSingleRun && model.baselineRun) {
+      const baseId = model.baselineRun.id;
+      return model.rows.filter((row) => {
+        const trig = row.triggeredByRunId[baseId];
+        if (typeof trig === 'boolean') return trig;
+        const target = row.targetsByRunId[baseId];
+        return typeof target === 'number' && target < 0.999;
+      });
+    }
+    return model.rows.filter((r) => r.diffFields.length > 0);
+  }, [rowFilter, isSingleRun, model.baselineRun, model.rows]);
 
   const expectedSlots: Array<{ variant: 'original' | 'migration' | 'innovation'; fallbackTitle: string }> = [
     { variant: 'original', fallbackTitle: 'H00922.CSI 原版' },
     { variant: 'migration', fallbackTitle: 'HSSCSOY 迁移' },
     { variant: 'innovation', fallbackTitle: '创新版' },
   ];
-
-  const candidateRuns = model.orderedRuns.filter((r) => r.id !== model.baselineRun?.id);
 
   const paramDiffStripItems = candidateRuns.flatMap((run) => {
     const title = variantDisplayMeta(run).title;
@@ -924,9 +1197,11 @@ export function RsiReproductionCompare({
     >
       <div className="rsi-m2-header">
         <div className="rsi-m2-header-copy">
-          <h3 className="rsi-m2-title">三版本复现与首次分歧对比</h3>
-          <p className="rsi-m2-subtitle">
-            对比 H00922.CSI 原版、HSSCSOY 迁移版与创新版的参数差异与逐期目标仓位
+          <h3 className="rsi-m2-title">
+            {isSingleRun ? '策略复现概览与仓位走势' : '策略复现与多版本分歧对比'}
+          </h3>
+          <p className="rsi-m2-subtitle" data-rsi-repro-subtitle="" data-tooltip={dynamicSubtitle}>
+            {dynamicSubtitle}
           </p>
         </div>
         {onTriggerCompare && completedRuns.length >= 2 ? (
@@ -939,6 +1214,74 @@ export function RsiReproductionCompare({
             重新生成正式对比记录
           </Button>
         ) : null}
+      </div>
+
+      {/* Quant Summary KPI Strip (flat 4-column hairline, zero vertical dividers) */}
+      <div className="rsi-repro-kpis" data-rsi-repro-kpis="">
+        <div className="rsi-repro-kpi-item">
+          <span className="rsi-repro-kpi-label">平均目标仓位</span>
+          <span className="rsi-repro-kpi-value">{formatKpiPct(baselineKpis.avgWeightPct)}</span>
+          <span className="rsi-repro-kpi-sub">
+            复算 {baselineKpis.periodCount} 期 · 最低 {formatKpiPct(baselineKpis.minWeightPct)}
+          </span>
+        </div>
+        <div className="rsi-repro-kpi-item">
+          <span className="rsi-repro-kpi-label">满仓期占比</span>
+          <span className="rsi-repro-kpi-value">{formatKpiPct(baselineKpis.fullInvestedPct)}</span>
+          <span className="rsi-repro-kpi-sub">目标仓位 ≥ 99.9%</span>
+        </div>
+        <div className="rsi-repro-kpi-item">
+          <span className="rsi-repro-kpi-label">触发减仓 / 空仓</span>
+          <span className="rsi-repro-kpi-value">
+            {baselineKpis.periodCount > 0
+              ? `${baselineKpis.triggeredCount} / ${baselineKpis.periodCount} 期`
+              : '--'}
+          </span>
+          <span className="rsi-repro-kpi-sub rsi-m2-ellipsis" data-tooltip={`基准：${baselineTitle}`}>
+            基准 {baselineTitle}
+          </span>
+        </div>
+        <div className="rsi-repro-kpi-item">
+          <span className="rsi-repro-kpi-label">
+            {completedRuns.length < 2
+              ? '版本对照状态'
+              : model.firstDivergencePeriod
+                ? '首次分歧期'
+                : '版本对照状态'}
+          </span>
+          <span
+            className="rsi-repro-kpi-value"
+            data-tone={
+              completedRuns.length < 2
+                ? undefined
+                : model.firstDivergencePeriod
+                  ? 'warning'
+                  : 'success'
+            }
+          >
+            {completedRuns.length < 2
+              ? '单版本基线'
+              : model.firstDivergencePeriod
+                ? model.firstDivergencePeriod
+                : '版本一致'}
+          </span>
+          <span
+            className="rsi-repro-kpi-sub rsi-m2-ellipsis"
+            data-tooltip={
+              completedRuns.length < 2
+                ? `已完成 ${completedRuns.length} 个版本 · 满 2 版自动定位分歧`
+                : model.firstDivergencePeriod
+                  ? `${model.firstDivergenceCause} · 累计分歧 ${model.divergentCount} 期`
+                  : `全部 ${model.rows.length} 期容差内一致`
+            }
+          >
+            {completedRuns.length < 2
+              ? `已完成 ${completedRuns.length} 版 · 满 2 版自动比对`
+              : model.firstDivergencePeriod
+                ? `分歧 ${model.divergentCount} 期 · ${model.firstDivergenceCause}`
+                : `全部 ${model.rows.length} 期容差内一致`}
+          </span>
+        </div>
       </div>
 
       {/* First Divergence Highlight Banner */}
@@ -959,17 +1302,26 @@ export function RsiReproductionCompare({
       )}
 
       {/* 3-Version Summary Columns (flat hairline, zero vertical dividers) */}
-      <div className="rsi-compare-versions" data-rsi-compare-versions="">
+      <div
+        className="rsi-compare-versions"
+        data-rsi-compare-versions=""
+        data-single-run={isSingleRun ? 'true' : undefined}
+      >
         {expectedSlots.map((slot) => {
           const matched = model.orderedRuns.find((r) => r.variant === slot.variant);
           if (!matched) {
             return (
-              <div key={slot.variant} className="rsi-compare-version-col" data-variant-slot={slot.variant}>
+              <div
+                key={slot.variant}
+                className="rsi-compare-version-col rsi-compare-version-col-empty"
+                data-variant-slot={slot.variant}
+                data-empty="true"
+              >
                 <div className="rsi-compare-version-head">
                   <span className="rsi-compare-version-title">{slot.fallbackTitle}</span>
                   <Badge tone="neutral">未复算</Badge>
                 </div>
-                <span className="rsi-m2-subtitle">尚未运行该版本复算。</span>
+                <span className="rsi-m2-subtitle">可选对照版本，按需运行后自动接入对比。</span>
               </div>
             );
           }
@@ -1117,10 +1469,19 @@ export function RsiReproductionCompare({
         </div>
       ) : null}
 
+      {/* Interactive Monthly Strategy Position Timeline Chart */}
+      {positionChartSpec ? (
+        <div className="rsi-repro-chart-section" data-rsi-repro-chart="">
+          <FinGPTInteractiveChart spec={positionChartSpec} compact />
+        </div>
+      ) : null}
+
       {/* Period-by-Period Target Position Comparison Table */}
       <div className="rsi-compare-table-bar">
         <span className="rsi-m2-subtitle">
-          逐期目标仓位对照（共 {model.rows.length} 期 · 分歧 {model.divergentCount} 期）
+          {isSingleRun
+            ? `逐期目标仓位明细（共 ${model.rows.length} 期 · 触发减仓 ${baselineKpis.triggeredCount} 期）`
+            : `逐期目标仓位对照（共 ${model.rows.length} 期 · 分歧 ${model.divergentCount} 期）`}
         </span>
         <SegmentedControl
           label="筛选逐期对比行"
@@ -1128,17 +1489,30 @@ export function RsiReproductionCompare({
           size="sm"
           value={rowFilter}
           onChange={(next) => setRowFilter(next as 'all' | 'divergent')}
-          options={[
-            { value: 'all', label: '全部期次', badge: model.rows.length },
-            { value: 'divergent', label: '仅看分歧期', badge: model.divergentCount },
-          ]}
+          options={
+            isSingleRun
+              ? [
+                  { value: 'all', label: '全部期次', badge: model.rows.length },
+                  { value: 'divergent', label: '仅看减仓期', badge: baselineKpis.triggeredCount },
+                ]
+              : [
+                  { value: 'all', label: '全部期次', badge: model.rows.length },
+                  { value: 'divergent', label: '仅看分歧期', badge: model.divergentCount },
+                ]
+          }
         />
       </div>
 
       {!displayRows.length ? (
         <StateView
           variant="empty"
-          title={rowFilter === 'divergent' ? '无分歧期次' : '暂无逐期目标仓位数据'}
+          title={
+            rowFilter === 'divergent'
+              ? isSingleRun
+                ? '无触发减仓期次'
+                : '无分歧期次'
+              : '暂无逐期目标仓位数据'
+          }
           action={
             rowFilter === 'divergent' ? (
               <Button size="sm" onClick={() => setRowFilter('all')}>
@@ -1148,11 +1522,18 @@ export function RsiReproductionCompare({
           }
         >
           {rowFilter === 'divergent'
-            ? '当前对比版本在全部窗口内一致。'
+            ? isSingleRun
+              ? '当前基准版本在全部窗口内均保持满仓持有。'
+              : '当前对比版本在全部窗口内一致。'
             : '请确认复算状态为「已完成」且包含逐期输出。'}
         </StateView>
       ) : (
-        <div className="market-table-scroll" tabIndex={0} role="region" aria-label="逐期目标仓位对比表">
+        <div
+          className="market-table-scroll rsi-compare-table-scroll"
+          tabIndex={0}
+          role="region"
+          aria-label="逐期目标仓位对比表"
+        >
           <table className="rsi-compare-table" data-rsi-compare-table="">
             <thead>
               <tr>
@@ -1172,58 +1553,79 @@ export function RsiReproductionCompare({
                     {variantDisplayMeta(run).title} 差值
                   </th>
                 ))}
-                <th scope="col">分歧字段</th>
+                <th scope="col">{isSingleRun ? '信号状态' : '分歧字段'}</th>
               </tr>
             </thead>
             <tbody>
-              {displayRows.map((row) => (
-                <tr
-                  key={row.period}
-                  data-compare-period={row.period}
-                  data-first-divergence={row.isFirstDivergence ? 'true' : undefined}
-                  data-action-changed={row.actionChanged ? 'true' : undefined}
-                >
-                  <td className="rsi-m2-num-inline">
-                    {row.period}
-                    {row.isFirstDivergence ? (
-                      <>
-                        {' '}
-                        <Badge tone="warning">首次分歧</Badge>
-                      </>
-                    ) : null}
-                  </td>
-                  {model.baselineRun ? (
-                    <td className="is-num">{renderPeriodTargetCell(model.baselineRun.id, row)}</td>
-                  ) : null}
-                  {candidateRuns.map((run) => (
-                    <td key={`${row.period}-${run.id}-target`} className="is-num">
-                      {renderPeriodTargetCell(run.id, row)}
+              {displayRows.map((row) => {
+                const singleTriggered =
+                  isSingleRun && model.baselineRun
+                    ? row.triggeredByRunId[model.baselineRun.id]
+                    : null;
+                const singleTarget =
+                  isSingleRun && model.baselineRun ? row.targetsByRunId[model.baselineRun.id] : null;
+                const singleReduced =
+                  singleTriggered === true ||
+                  (singleTriggered === null && typeof singleTarget === 'number' && singleTarget < 0.999);
+                return (
+                  <tr
+                    key={row.period}
+                    data-compare-period={row.period}
+                    data-first-divergence={row.isFirstDivergence ? 'true' : undefined}
+                    data-action-changed={row.actionChanged ? 'true' : undefined}
+                  >
+                    <td className="rsi-m2-num-inline">
+                      {row.period}
+                      {row.isFirstDivergence ? (
+                        <>
+                          {' '}
+                          <Badge tone="warning">首次分歧</Badge>
+                        </>
+                      ) : null}
                     </td>
-                  ))}
-                  {candidateRuns.map((run) => {
-                    const delta = row.deltasByRunId[run.id];
-                    const cls =
-                      typeof delta === 'number' && delta > 0
-                        ? 'is-num rsi-delta-pos'
-                        : typeof delta === 'number' && delta < 0
-                          ? 'is-num rsi-delta-neg'
-                          : 'is-num';
-                    return (
-                      <td key={`${row.period}-${run.id}-delta`} className={cls}>
-                        {formatSignedDeltaPct(delta)}
+                    {model.baselineRun ? (
+                      <td className="is-num">{renderPeriodTargetCell(model.baselineRun.id, row)}</td>
+                    ) : null}
+                    {candidateRuns.map((run) => (
+                      <td key={`${row.period}-${run.id}-target`} className="is-num">
+                        {renderPeriodTargetCell(run.id, row)}
                       </td>
-                    );
-                  })}
-                  <td>
-                    <span
-                      className="rsi-m2-ellipsis"
-                      data-tooltip={translateDiffFields(row.diffFields)}
-                    >
-                      {translateDiffFields(row.diffFields)}
-                    </span>
-                  </td>
-                </tr>
-              ))}
+                    ))}
+                    {candidateRuns.map((run) => {
+                      const delta = row.deltasByRunId[run.id];
+                      const cls =
+                        typeof delta === 'number' && delta > 0
+                          ? 'is-num rsi-delta-pos'
+                          : typeof delta === 'number' && delta < 0
+                            ? 'is-num rsi-delta-neg'
+                            : 'is-num';
+                      return (
+                        <td key={`${row.period}-${run.id}-delta`} className={cls}>
+                          {formatSignedDeltaPct(delta)}
+                        </td>
+                      );
+                    })}
+                    <td>
+                      {isSingleRun ? (
+                        singleTarget === null ? (
+                          <Badge tone="neutral">--</Badge>
+                        ) : singleReduced ? (
+                          <Badge tone="warning">触发减仓</Badge>
+                        ) : (
+                          <Badge tone="success">满仓持有</Badge>
+                        )
+                      ) : (
+                        <span
+                          className="rsi-m2-ellipsis"
+                          data-tooltip={translateDiffFields(row.diffFields)}
+                        >
+                          {translateDiffFields(row.diffFields)}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
