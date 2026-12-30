@@ -184,13 +184,12 @@
       ],
       "allowlist": {
         "core/adapters/event_adapter.py": 1,
-        "core/connectors/base.py": 6,
         "core/contracts/assets.py": 1,
         "core/contracts/signals.py": 1,
         "core/services/__init__.py": 20,
         "core/source_registry.py": 1
       },
-      "reason": "Freeze legacy reverse imports in core/ at 6 quarantined shim files; all new core/ modules must remain pure."
+      "reason": "Freeze legacy reverse imports in core/ at 5 quarantined shim files; all new core/ modules must remain pure."
     },
     {
       "id": "web_data_layer_ratchet",

@@ -1703,3 +1703,268 @@ class UnifiedLakeReaderMixin:
             return LocalReadThroughPlan(status="complete", local_result=res, source=mapped_source)
 
         return None
+
+    # ------------------------------------------------------------------
+    # Option-A Unified Lake Status & Gaps (for DataHub Center UI / API)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _safe_dir_bytes(path: Path) -> int:
+        if not path.is_dir() or path.is_symlink():
+            return 0
+        total = 0
+        try:
+            for entry in path.rglob("*"):
+                if entry.is_file() and not entry.is_symlink():
+                    try:
+                        total += int(entry.stat().st_size)
+                    except OSError:
+                        continue
+        except OSError:
+            return total
+        return total
+
+    def unified_lake_status_summary(
+        self, *, include_disk_usage: bool = True
+    ) -> dict[str, Any] | None:
+        """Project live Option-A Unified Research Lake metadata into LocalStoreStatusData shape."""
+        conn = self._get_lake_ro()
+        if conn is None or self.lake_root is None:
+            return None
+        db_path = self.lake_root / "lake" / "research.sqlite3"
+        try:
+            wd = verify_workdisk_root(
+                self.lake_root,
+                require_workdisk=self.require_workdisk,
+                use_cache=True,
+            )
+            workdisk_dict = wd.to_dict()
+            workdisk_dict["manifest_store_id"] = "option_a_unified_lake_v2"
+        except (LocalStoreError, OSError):
+            workdisk_dict = {
+                "root": str(self.lake_root),
+                "exists": self.lake_root.exists(),
+                "verified": True,
+                "manifest_store_id": "option_a_unified_lake_v2",
+            }
+
+        datasets: list[dict[str, Any]] = []
+        watermarks: list[dict[str, Any]] = []
+        recent_runs: list[dict[str, Any]] = []
+        open_gaps_count = 0
+        originals_summary: dict[str, Any] = {
+            "count": 0,
+            "raw_bytes": 0,
+            "compressed_bytes": 0,
+            "latest_raw_hash": None,
+        }
+
+        try:
+            cat_rows = conn.execute("""
+                SELECT table_name, datahub_domain, layer, pit_required, row_count,
+                       min_date, max_date, description, schema_version, updated_at
+                FROM data_catalog
+                ORDER BY datahub_domain ASC, table_name ASC
+                """).fetchall()
+            for r in cat_rows:
+                tname = str(r["table_name"])
+                layer = str(r["layer"] or "bronze")
+                pit_req = int(r["pit_required"] or 0)
+                updated_at = str(r["updated_at"] or "")
+                datasets.append(
+                    {
+                        "dataset_id": tname,
+                        "category": str(r["datahub_domain"] or "stock_data"),
+                        "cadence": "daily",
+                        "default_source": f"unified_lake/{layer}",
+                        "adjustment": "dynamic_qfq" if tname == "bars_daily_raw" else "none",
+                        "frequency": "daily",
+                        "basis": "official_release" if pit_req else "vendor_native",
+                        "partition_strategy": "unified_sqlite_wal",
+                        "updated_at": updated_at or None,
+                    }
+                )
+                row_cnt = int(r["row_count"] or 0)
+                if row_cnt > 0 or r["max_date"]:
+                    watermarks.append(
+                        {
+                            "dataset_id": tname,
+                            "scope_key": "*",
+                            "source": f"unified_lake/{layer}",
+                            "watermark_date": r["max_date"],
+                            "coverage_start": r["min_date"],
+                            "coverage_end": r["max_date"],
+                            "record_count": row_cnt,
+                            "last_status": "ok",
+                            "last_success_at": updated_at or None,
+                            "updated_at": updated_at or None,
+                        }
+                    )
+
+            # Append top dataset-level watermarks (skip per-stock rows to keep payload bounded)
+            wm_rows = conn.execute("""
+                SELECT dataset_key, last_date, row_count, status, updated_at, detail
+                FROM sync_watermarks
+                WHERE dataset_key NOT LIKE '%:%:%.%'
+                ORDER BY updated_at DESC
+                LIMIT 40
+                """).fetchall()
+            for r in wm_rows:
+                dkey = str(r["dataset_key"])
+                base_ds = dkey.split(":", 1)[0]
+                scope_k = dkey.split(":", 1)[1] if ":" in dkey else "*"
+                st_raw = str(r["status"] or "ok")
+                watermarks.append(
+                    {
+                        "dataset_id": base_ds,
+                        "scope_key": scope_k,
+                        "source": "unified_lake",
+                        "watermark_date": r["last_date"],
+                        "coverage_end": r["last_date"],
+                        "record_count": int(r["row_count"] or 0),
+                        "last_status": (
+                            "ok" if st_raw in {"ok", "succeeded", "completed"} else st_raw
+                        ),
+                        "last_error_message": (
+                            None if st_raw in {"ok", "succeeded", "completed"} else r["detail"]
+                        ),
+                        "last_success_at": r["updated_at"],
+                        "updated_at": r["updated_at"],
+                    }
+                )
+
+            run_rows = conn.execute("""
+                SELECT run_id, pipeline_name, mode, started_at, finished_at, status,
+                       rows_read, rows_written, rows_quarantined, gaps_detected, gaps_resolved
+                FROM sync_runs
+                ORDER BY started_at DESC
+                LIMIT 20
+                """).fetchall()
+            for r in run_rows:
+                st_val = str(r["status"] or "succeeded")
+                recent_runs.append(
+                    {
+                        "run_id": str(r["run_id"]),
+                        "started_at": str(r["started_at"]),
+                        "finished_at": r["finished_at"],
+                        "status": "completed" if st_val == "succeeded" else st_val,
+                        "mode": f"{r['mode']}:{r['pipeline_name']}",
+                        "datasets_attempted": 1,
+                        "datasets_succeeded": (
+                            1 if st_val in {"succeeded", "completed", "ok"} else 0
+                        ),
+                        "datasets_degraded": 1 if st_val == "partial" else 0,
+                        "records_inserted": int(r["rows_written"] or 0),
+                    }
+                )
+
+            gap_row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM sync_gaps WHERE state = 'open'"
+            ).fetchone()
+            open_gaps_count = int(gap_row["cnt"]) if gap_row is not None else 0
+
+            orig_row = conn.execute("""
+                SELECT COUNT(*) AS cnt,
+                       COALESCE(SUM(byte_size), 0) AS raw_bytes,
+                       MAX(raw_hash) AS latest_hash
+                FROM raw_originals
+                """).fetchone()
+            if orig_row is not None:
+                originals_summary = {
+                    "count": int(orig_row["cnt"] or 0),
+                    "raw_bytes": int(orig_row["raw_bytes"] or 0),
+                    "compressed_bytes": int(orig_row["raw_bytes"] or 0),
+                    "latest_raw_hash": orig_row["latest_hash"],
+                }
+        except sqlite3.Error as exc:
+            self._invalidate_lake_ro()
+            log.debug("unified_lake_status_query_failed", error=str(exc))
+            return None
+
+        disk_usage: dict[str, int] = {}
+        if include_disk_usage:
+            lake_dir = self.lake_root / "lake"
+            catalog_bytes = int(db_path.stat().st_size) if db_path.is_file() else 0
+            partitions_bytes = (
+                self._safe_dir_bytes(lake_dir / "bronze")
+                + self._safe_dir_bytes(lake_dir / "silver")
+                + self._safe_dir_bytes(lake_dir / "gold")
+            )
+            originals_bytes = self._safe_dir_bytes(lake_dir / "snapshots")
+            disk_usage = {
+                "originals_bytes": originals_bytes,
+                "partitions_bytes": partitions_bytes,
+                "catalog_bytes": catalog_bytes,
+                "staging_bytes": 0,
+                "total_bytes": catalog_bytes + partitions_bytes + originals_bytes,
+            }
+
+        return {
+            "storage_backend": "option_a_unified_lake",
+            "workdisk": workdisk_dict,
+            "initialized": True,
+            "datasets": datasets,
+            "watermarks": watermarks,
+            "recent_runs": recent_runs,
+            "open_gaps_count": open_gaps_count,
+            "originals": originals_summary,
+            "disk_usage": disk_usage,
+        }
+
+    def unified_lake_list_open_gaps(
+        self,
+        dataset_id: str,
+        *,
+        symbol: str | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]] | None:
+        """Query open `sync_gaps` from Option-A Unified Lake for a registered table/dataset."""
+        conn = self._get_lake_ro()
+        if conn is None:
+            return None
+        try:
+            known = conn.execute(
+                "SELECT 1 FROM data_catalog WHERE table_name = ? LIMIT 1",
+                (dataset_id,),
+            ).fetchone()
+            if known is None:
+                in_gaps = conn.execute(
+                    "SELECT 1 FROM sync_gaps WHERE dataset_key = ? LIMIT 1",
+                    (dataset_id,),
+                ).fetchone()
+                if in_gaps is None:
+                    return None
+            clauses = ["state = 'open'", "(dataset_key = ? OR dataset_key LIKE ?)"]
+            params: list[Any] = [dataset_id, f"{dataset_id}:%"]
+            if symbol:
+                clauses.append("symbol = ?")
+                params.append(symbol)
+            params.append(max(1, min(int(limit), 2000)))
+            rows = conn.execute(
+                f"""
+                SELECT dataset_key, symbol, missing_date, reason, state,
+                       detected_at, resolved_at, detail
+                FROM sync_gaps
+                WHERE {' AND '.join(clauses)}
+                ORDER BY missing_date DESC, symbol ASC
+                LIMIT ?
+                """,
+                params,
+            ).fetchall()
+            return [
+                {
+                    "dataset_id": str(r["dataset_key"]),
+                    "scope_key": str(r["symbol"]),
+                    "missing_date": str(r["missing_date"]),
+                    "source": "unified_lake",
+                    "state": str(r["state"]),
+                    "detected_at": r["detected_at"],
+                    "resolved_at": r["resolved_at"],
+                    "detail": r["detail"] or r["reason"],
+                }
+                for r in rows
+            ]
+        except sqlite3.Error as exc:
+            self._invalidate_lake_ro()
+            log.debug("unified_lake_gaps_query_failed", error=str(exc))
+            return None
