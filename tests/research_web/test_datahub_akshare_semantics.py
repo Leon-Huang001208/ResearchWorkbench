@@ -790,3 +790,81 @@ class AKShareSemanticsTests(unittest.TestCase):
         for parameters in ({"asset_type": "crypto"}, {"frequency": "arbitrary"}):
             with self.assertRaises(ProviderError):
                 provider.validate_supported_query(self.query(**parameters))
+
+    def test_csi_total_return_index_kline_quote_and_sw1_storage_validation(self):
+        from app.research_web.datahub.task_contracts import business_query
+
+        # 1) CSI total-return (H00922.CSI) & price (.CSI) & SW1 (.SI) & BSE (899050.BJ) accepted
+        for idx in ("H00922.CSI", "H00300.CSI", "000922.CSI", "932000.CSI", "801010.SI"):
+            _, q_k = business_query(
+                "get_index_kline",
+                {
+                    "request_id": "csi-k",
+                    "index": idx,
+                    "start_date": "2026-12-01",
+                    "end_date": "2026-12-29",
+                },
+            )
+            self.assertEqual(q_k.capability, "market_bars")
+            if idx.endswith(".SI"):
+                with self.assertRaises(ProviderError):
+                    provider.validate_supported_query(q_k, storage_read=False)
+                provider.validate_supported_query(q_k, storage_read=True)
+            else:
+                provider.validate_supported_query(q_k, storage_read=False)
+
+        # 2) get_index_quote accepts H00922.CSI, 801010.SI, and 899050.BJ
+        _, q_q = business_query("get_index_quote", {"request_id": "csi-q", "index": "H00922.CSI"})
+        self.assertEqual(q_q.capability, "market_bars")
+        self.assertEqual(q_q.parameters["asset"], "H00922.CSI")
+        _, q_bj = business_query("get_index_quote", {"request_id": "bj-q", "index": "899050.BJ"})
+        self.assertEqual(q_bj.capability, "index_data")
+
+        # 3) _invoke_sdk routes .CSI to stock_zh_index_hist_csindex and normalizes units/PE cleanly
+        called = {}
+
+        class _FakeFrame:
+            empty = False
+
+            def __init__(self, rows):
+                self._rows = rows
+
+            def to_dict(self, orient="records"):
+                return list(self._rows)
+
+        def fake_csindex(**kwargs):
+            called.update(kwargs)
+            return _FakeFrame(
+                [
+                    {
+                        "日期": "2026-12-29",
+                        "指数代码": "H00922",
+                        "指数中文全称": "中证红利全收益指数",
+                        "开盘": float("nan"),
+                        "最高": float("nan"),
+                        "最低": float("nan"),
+                        "收盘": 12238.22,
+                        "涨跌": -5.23,
+                        "涨跌幅": -0.04,
+                        "成交量": 4983398120.0,
+                        "成交金额": 494.33,
+                        "样本数量": 100.0,
+                        "滚动市盈率": 9.22,
+                    }
+                ]
+            )
+
+        q_h = self.query(asset="H00922.CSI", asset_type="index", adjustment="none")
+        with patch.dict(
+            sys.modules, {"akshare": SimpleNamespace(stock_zh_index_hist_csindex=fake_csindex)}
+        ):
+            frame, normalize = provider._invoke_sdk(q_h)
+        self.assertEqual(called["symbol"], "H00922")
+        rows = normalize(frame.to_dict(orient="records"), q_h)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["asset"], "H00922.CSI")
+        self.assertEqual(rows[0]["close"], 12238.22)
+        self.assertIsNone(rows[0]["open"])
+        self.assertEqual(rows[0]["turnover"], 49433000000.0)
+        self.assertEqual(rows[0]["pe_ttm"], 9.22)
+        self.assertEqual(rows[0]["name"], "中证红利全收益指数")

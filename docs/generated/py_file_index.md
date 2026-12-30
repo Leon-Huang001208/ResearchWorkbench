@@ -7429,6 +7429,8 @@ Functions:
 - `_submit_work`
 - `_submit`
 - `_invoke`
+- `_csi_index_code`
+- `_sw_index_code`
 - `_symbol`
 - `_market_code`
 - `_market_symbol`
@@ -7446,6 +7448,8 @@ Functions:
 - `_iso_date`
 - `_number`
 - `_normalize_assets`
+- `_normalize_csindex_bars`
+  - Normalize CSI official index daily bars (supports price & H/N total-return indices).
 - `_normalize_bars`
 - `_normalize_sina_stock_bars`
 - `_normalize_em_stock_bars`
@@ -15463,6 +15467,7 @@ Imports:
 - `models`
 - `os`
 - `pathlib`
+- `re`
 - `sqlite3`
 - `storage`
 - `typing`

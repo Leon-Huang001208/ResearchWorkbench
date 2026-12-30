@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "合入 RSI Wave 5 四轨实现及 M2 Evidence V2 整页纸张 PNG 查看器（GET /api/research/research-drafts/{draft_id}/rsi/pages/{page}/image、高密度一键核验工作台与 7 步流程条），并同步最新主线 FinGPT `/compare` Studio V2.1（线性/对数坐标、Alpha/Beta/IR 与 HiDPI 导出）；不改变安装入口、端口、依赖或权限体系。",
-  "reason": "仅在既有 RSI 与 FinGPT 模块内扩展策略模板、整页 PNG 渲染接口与交互视图，未新增 HTTP 端口、安装流程、核心依赖或部署拓扑。"
+  "summary": "提升 FinGPT 本地 CLI Harness（含 builtin-codex）默认单步超时 150s→600s（上限 1800s），打通中证全收益/价格指数（.CSI，如 H00922.CSI）、申万一级行业指数（801xxx.SI WorkDisk 读穿）与北证指数（899xxx.BJ）查询，并将 12 只核心中证全收益与宽基指数接入 WorkDisk 全历史回补及 daily_equity_sync 每日增量同步，保持 README 安装入口、端口与权限体系不变。",
+  "reason": "README 描述的安装入口、Web 流程、端口、账号与权限体系均未变化，本次属于 Harness 默认超时调优、DataHub 指数契约补全与 WorkDisk 每日指数增量扩展。"
 }

@@ -2632,3 +2632,149 @@ async def test_workdisk_lake_priority_hit_fixes_baostock_stitch_and_financials_p
     assert stitched_res.metadata["local_store_stitched"] is True
     assert stitched_res.metadata["local_store_sources"] == ["akshare", "baostock"]
     assert set(stitched_res.metadata["local_source_digests"].keys()) == {"akshare", "baostock"}
+
+
+def test_unified_lake_index_sh_csi_equivalence_and_sw1_without_total_return_aliasing(
+    tmp_path: Path,
+) -> None:
+    """Price index .SH <-> .CSI resolves in lake, SW1 801xxx.SI hits, H00xxx.CSI never aliases."""
+    import sqlite3
+
+    lake_root = tmp_path / "lake_idx"
+    lake_dir = lake_root / "lake"
+    lake_dir.mkdir(parents=True)
+    db_path = lake_dir / "research.sqlite3"
+    conn = sqlite3.connect(db_path)
+    conn.executescript("""
+        CREATE TABLE dim_assets (
+            symbol TEXT PRIMARY KEY,
+            name TEXT,
+            asset_type TEXT,
+            list_date TEXT
+        );
+        CREATE TABLE bars_daily_raw (
+            symbol TEXT,
+            trade_date TEXT,
+            asset_type TEXT,
+            open REAL,
+            high REAL,
+            low REAL,
+            close REAL,
+            preclose REAL,
+            volume REAL,
+            amount REAL,
+            turnover_rate_pct REAL,
+            pct_chg REAL,
+            pe_ttm REAL,
+            pb_mrq REAL,
+            ps_ttm REAL,
+            is_st INTEGER,
+            available_at TEXT,
+            pit_basis TEXT,
+            source TEXT
+        );
+        CREATE TABLE adjustment_factors (
+            symbol TEXT,
+            trade_date TEXT,
+            adj_factor REAL,
+            source TEXT
+        );
+        """)
+    conn.execute(
+        "INSERT INTO dim_assets VALUES ('000922.CSI', '中证红利', 'benchmark', '2008-05-26')"
+    )
+    conn.execute("INSERT INTO dim_assets VALUES ('801010.SI', '农林牧渔', 'sw1', '1999-12-30')")
+    for sym, atype, src, px in (
+        ("000922.CSI", "benchmark", "tencent_fqkline", 5597.65),
+        ("801010.SI", "sw1", "akshare_sw_daily", 2710.12),
+    ):
+        for dt in ("2026-12-28", "2026-12-29"):
+            conn.execute(
+                """
+                INSERT INTO bars_daily_raw VALUES (
+                    ?, ?, ?, ?, ?, ?, ?, ?, 1000, 50000000, NULL, 0.1, NULL, NULL, NULL,
+                    0, ?, 'eod_close', ?
+                )
+                """,
+                (sym, dt, atype, px, px, px, px, px, f"{dt}T15:00:00+08:00", src),
+            )
+    conn.commit()
+    conn.close()
+
+    reader = LocalDataReader(
+        root=tmp_path / "store",
+        lake_root=lake_root,
+        enabled=True,
+        require_workdisk=False,
+    )
+    # 1) 000922.SH price index hits 000922.CSI in lake
+    q_price = BusinessQuery(
+        capability="market_bars",
+        source="auto",
+        parameters={
+            "asset": "000922.SH",
+            "asset_type": "index",
+            "start_date": "2026-12-28",
+            "end_date": "2026-12-29",
+            "frequency": "daily",
+            "adjustment": "none",
+        },
+    )
+    plan_price = reader.plan_read_through(q_price)
+    assert plan_price is not None and plan_price.status == "complete"
+    assert len(plan_price.local_result.rows) == 2
+
+    # 2) H00922.CSI total-return index must NEVER alias 000922.CSI price index
+    q_tr = BusinessQuery(
+        capability="market_bars",
+        source="auto",
+        parameters={
+            "asset": "H00922.CSI",
+            "asset_type": "index",
+            "start_date": "2026-12-28",
+            "end_date": "2026-12-29",
+            "frequency": "daily",
+            "adjustment": "none",
+        },
+    )
+    assert reader.plan_read_through(q_tr) is None
+
+    # 3) 801010.SI SW1 industry index hits directly from lake
+    q_sw1 = BusinessQuery(
+        capability="market_bars",
+        source="auto",
+        parameters={
+            "asset": "801010.SI",
+            "asset_type": "index",
+            "start_date": "2026-12-28",
+            "end_date": "2026-12-29",
+            "frequency": "daily",
+            "adjustment": "none",
+        },
+    )
+    plan_sw1 = reader.plan_read_through(q_sw1)
+    assert plan_sw1 is not None and plan_sw1.status == "complete"
+    assert len(plan_sw1.local_result.rows) == 2
+
+    # 4) Once H00922.CSI is persisted with source='akshare_csindex', LocalDataReader hits directly
+    conn2 = sqlite3.connect(db_path)
+    conn2.execute(
+        "INSERT INTO dim_assets VALUES ('H00922.CSI', '中证红利全收益', 'benchmark', '2008-05-26')"
+    )
+    for dt, px in (("2026-12-28", 12243.44), ("2026-12-29", 12238.22)):
+        conn2.execute(
+            """
+            INSERT INTO bars_daily_raw VALUES (
+                'H00922.CSI', ?, 'benchmark', NULL, NULL, NULL, ?, NULL, 4983398120,
+                49433000000, NULL, -0.04, 9.22, NULL, NULL, 0, ?, 'exchange_close', 'akshare_csindex'
+            )
+            """,
+            (dt, px, f"{dt}T15:00:00+08:00"),
+        )
+    conn2.commit()
+    conn2.close()
+    plan_tr = reader.plan_read_through(q_tr)
+    assert plan_tr is not None and plan_tr.status == "complete"
+    assert plan_tr.local_result.provider_id == "akshare"
+    assert len(plan_tr.local_result.rows) == 2
+    assert plan_tr.local_result.rows[-1]["close"] == 12238.22

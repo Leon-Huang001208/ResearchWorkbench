@@ -98,11 +98,32 @@ def _invoke(query: BusinessQuery) -> Result:
     return invoke_worker("akshare", query)
 
 
+_CSI_INDEX_RE = re.compile(r"^((?:000[0-9]{3}|93[0-9]{4}|[HN][0-9]{5}))\.CSI$")
+_SW_INDEX_RE = re.compile(r"^(801[0-9]{3})\.SI$")
+
+
+def _csi_index_code(value: str) -> str | None:
+    match = _CSI_INDEX_RE.fullmatch(str(value or "").strip().upper())
+    return match.group(1) if match else None
+
+
+def _sw_index_code(value: str) -> str | None:
+    match = _SW_INDEX_RE.fullmatch(str(value or "").strip().upper())
+    return match.group(1) if match else None
+
+
 def _symbol(value: str) -> str:
-    match = re.fullmatch(r"([0-9]{6})(?:\.(?:SH|SZ|BJ))?", value.upper())
-    if not match:
-        raise ProviderError("invalid_asset")
-    return match.group(1)
+    upper = value.upper()
+    match = re.fullmatch(r"([0-9]{6})(?:\.(?:SH|SZ|BJ))?", upper)
+    if match:
+        return match.group(1)
+    csi = _csi_index_code(upper)
+    if csi:
+        return csi
+    sw = _sw_index_code(upper)
+    if sw:
+        return sw
+    raise ProviderError("invalid_asset")
 
 
 def _market_code(symbol: str) -> str:
@@ -263,6 +284,10 @@ def validate_supported_query(query: BusinessQuery, *, storage_read: bool = False
             raise ProviderError("invalid_adjustment")
         if _frequency(parameters) != "daily":
             raise ProviderError("invalid_frequency")
+        asset_val = str(parameters.get("asset") or "")
+        if _sw_index_code(asset_val) is not None and not storage_read:
+            # SW1 industry index daily bars (801xxx.SI) are served from the WorkDisk lake.
+            raise ProviderError("data_not_equivalent")
     if query.capability == "market_snapshot":
         if parameters.get("asset_type", "stock") != "stock":
             raise ProviderError("data_not_equivalent")
@@ -415,6 +440,38 @@ def _normalize_assets(rows: list[dict], query: BusinessQuery) -> list[dict]:
                 "asset_type": asset_type,
             }
         )
+    return normalized
+
+
+def _normalize_csindex_bars(rows: list[dict], query: BusinessQuery) -> list[dict]:
+    """Normalize CSI official index daily bars (supports price & H/N total-return indices)."""
+    asset = str(query.parameters["asset"]).upper()
+    normalized = []
+    for row in rows:
+        day = _date(_pick(row, "日期", "date"))
+        if day is None:
+            continue
+        amount_yi = _number(_pick(row, "成交金额", "amount"))
+        turnover_cny = round(amount_yi * 1e8, 2) if amount_yi is not None else None
+        item: dict[str, Any] = {
+            "asset": asset,
+            "date": day,
+            "open": _number(_pick(row, "开盘", "open")),
+            "close": _number(_pick(row, "收盘", "close")),
+            "high": _number(_pick(row, "最高", "high")),
+            "low": _number(_pick(row, "最低", "low")),
+            "change": _number(_pick(row, "涨跌", "change")),
+            "change_pct": _number(_pick(row, "涨跌幅", "change_pct")),
+            "volume": _number(_pick(row, "成交量", "volume")),
+            "turnover": turnover_cny,
+            "turnover_rate_pct": None,
+            "pe_ttm": _number(_pick(row, "滚动市盈率", "pe_ttm")),
+            "constituent_count": _number(_pick(row, "样本数量", "constituent_count")),
+        }
+        name = _pick(row, "指数中文全称", "指数中文简称", "name")
+        if isinstance(name, str) and name.strip():
+            item["name"] = name.strip()
+        normalized.append(item)
     return normalized
 
 
@@ -1359,7 +1416,30 @@ def _invoke_sdk(query: BusinessQuery):
         # Index and ETF codes must not fall through to the stock endpoint: it
         # maps bare codes into the stock pool and returns wrong instruments.
         if asset_type == "index":
-            symbol = _exchange_symbol(str(parameters["asset"]))
+            raw_asset = str(parameters["asset"]).strip().upper()
+            csi_code = _csi_index_code(raw_asset)
+            if csi_code is not None:
+                try:
+                    csi_frame = ak.stock_zh_index_hist_csindex(
+                        symbol=csi_code,
+                        start_date=start_date,
+                        end_date=end_date,
+                    )
+                except Exception as exc:  # noqa: BLE001 - upstream CSI endpoint drift
+                    log.warning(
+                        "datahub_akshare_csindex_failed",
+                        symbol=csi_code,
+                        error_type=type(exc).__name__,
+                    )
+                    raise ProviderError("vendor_unreachable") from None
+                if csi_frame is None or csi_frame.empty:
+                    raise ProviderError("vendor_unreachable")
+                return csi_frame, _FeedNormalizer(
+                    _normalize_csindex_bars,
+                    "csindex",
+                    ({"upstream": "csindex", "status": "complete"},),
+                )
+            symbol = _exchange_symbol(raw_asset)
             frame = None
             # Leave time for both alternates within the owned public worker deadline.
             try:
@@ -1381,6 +1461,29 @@ def _invoke_sdk(query: BusinessQuery):
                     candidate = None
                 if candidate is not None and not candidate.empty and "date" in candidate.columns:
                     frame = candidate
+            if (
+                frame is None
+                and raw_asset.endswith(".SH")
+                and raw_asset[:3] in {"000", "930", "931", "932"}
+            ):
+                try:
+                    csi_fallback = ak.stock_zh_index_hist_csindex(
+                        symbol=raw_asset[:6],
+                        start_date=start_date,
+                        end_date=end_date,
+                    )
+                except Exception:  # noqa: BLE001 - optional CSI fallback
+                    csi_fallback = None
+                if csi_fallback is not None and not csi_fallback.empty:
+                    return csi_fallback, _FeedNormalizer(
+                        _normalize_csindex_bars,
+                        "csindex",
+                        (
+                            {"upstream": "sina", "status": "failed"},
+                            {"upstream": "eastmoney", "status": "failed"},
+                            {"upstream": "csindex", "status": "complete"},
+                        ),
+                    )
             if frame is None:
                 raise ProviderError("vendor_unreachable")
             start_iso, end_iso = _iso_date(start_date), _iso_date(end_date)

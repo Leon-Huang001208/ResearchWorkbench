@@ -1673,3 +1673,31 @@ async def test_four_first_class_adapters_aliyun_deepseek_mcp_and_acp_fallback(
         )
     finally:
         mcp_cfg.cleanup()
+
+
+def test_builtin_fingpt_harnesses_default_to_600s_timeout_and_accept_extended_cap(
+    tmp_path: Path,
+) -> None:
+    """Prevent 150s idle kills on long FinGPT deep-research / multi-subagent turns."""
+    from app.research_web.harness_registry.models import BUILTIN_HARNESSES, UpdateHarnessRequest
+
+    for hid in (
+        "builtin-codex",
+        "builtin-claude",
+        "builtin-agy",
+        "builtin-external-dsh",
+        "builtin-opencode",
+        "builtin-openclaw",
+        "builtin-hermes",
+    ):
+        spec = next(item for item in BUILTIN_HARNESSES if item["id"] == hid)
+        assert spec["timeout_seconds"] == 600, f"{hid} should default to 600s"
+
+    req = UpdateHarnessRequest(timeout_seconds=1200)
+    assert req.timeout_seconds == 1200
+
+    client, _ = _make_harness_app(tmp_path)
+    res = client.get("/api/research/harnesses")
+    assert res.status_code == 200
+    codex = next(it for it in res.json()["items"] if it["id"] == "builtin-codex")
+    assert codex["timeout_seconds"] == 600
