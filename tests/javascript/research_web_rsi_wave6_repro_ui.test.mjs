@@ -358,6 +358,17 @@ test('Wave 6 M3 Repro UI: TSX & CSS contracts obey UI_STANDARDS.md strictly', ()
   assert.doesNotMatch(src, /dangerouslySetInnerHTML/);
   assert.doesNotMatch(src, /\bwindow\.(?:confirm|alert|prompt)\b/);
 
+  // React Rules of Hooks guard: zero hooks called after first early return in component body
+  const compStart = src.indexOf('export function RsiReproductionCompare(');
+  const compBody = src.slice(compStart);
+  const firstReturnIdx = compBody.indexOf('if (loading && !runs.length)');
+  assert.ok(firstReturnIdx > 0, 'Expected early loading guard in RsiReproductionCompare');
+  assert.doesNotMatch(
+    compBody.slice(firstReturnIdx),
+    /\buse(?:State|Memo|Effect|Callback|Ref|Reducer|Context|LayoutEffect)\s*\(/,
+    'No React hooks may be called after conditional early returns in RsiReproductionCompare',
+  );
+
   // CSS token & structural compliance
   assert.doesNotMatch(uncommentedCss, /#[0-9a-fA-F]{3,8}\b/, 'Zero bare hex allowed');
   assert.doesNotMatch(uncommentedCss, /\brgba?\s*\(/i, 'Zero bare rgb/rgba allowed');

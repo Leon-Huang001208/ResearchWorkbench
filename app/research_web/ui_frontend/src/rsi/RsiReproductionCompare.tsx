@@ -1036,6 +1036,22 @@ export function RsiReproductionCompare({
 
   const dynamicSubtitle = useMemo(() => buildReproductionSubtitle(model), [model]);
 
+  const isSingleRun = model.orderedRuns.length === 1;
+
+  const displayRows = useMemo(() => {
+    if (rowFilter !== 'divergent') return model.rows;
+    if (isSingleRun && model.baselineRun) {
+      const baseId = model.baselineRun.id;
+      return model.rows.filter((row) => {
+        const trig = row.triggeredByRunId[baseId];
+        if (typeof trig === 'boolean') return trig;
+        const target = row.targetsByRunId[baseId];
+        return typeof target === 'number' && target < 0.999;
+      });
+    }
+    return model.rows.filter((r) => r.diffFields.length > 0);
+  }, [rowFilter, isSingleRun, model.baselineRun, model.rows]);
+
   if (loading && !runs.length) {
     return <StateView variant="loading" layout="table" title="正在加载策略版本对比…" />;
   }
@@ -1062,22 +1078,7 @@ export function RsiReproductionCompare({
 
   const completedRuns = model.orderedRuns.filter((r) => r.status === 'complete');
   const candidateRuns = model.orderedRuns.filter((r) => r.id !== model.baselineRun?.id);
-  const isSingleRun = model.orderedRuns.length === 1;
   const baselineTitle = model.baselineRun ? variantDisplayMeta(model.baselineRun).title : '基准版本';
-
-  const displayRows = useMemo(() => {
-    if (rowFilter !== 'divergent') return model.rows;
-    if (isSingleRun && model.baselineRun) {
-      const baseId = model.baselineRun.id;
-      return model.rows.filter((row) => {
-        const trig = row.triggeredByRunId[baseId];
-        if (typeof trig === 'boolean') return trig;
-        const target = row.targetsByRunId[baseId];
-        return typeof target === 'number' && target < 0.999;
-      });
-    }
-    return model.rows.filter((r) => r.diffFields.length > 0);
-  }, [rowFilter, isSingleRun, model.baselineRun, model.rows]);
 
   const expectedSlots: Array<{ variant: 'original' | 'migration' | 'innovation'; fallbackTitle: string }> = [
     { variant: 'original', fallbackTitle: 'H00922.CSI 原版' },
