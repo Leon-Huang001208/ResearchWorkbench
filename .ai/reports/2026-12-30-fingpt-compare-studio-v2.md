@@ -22,7 +22,11 @@
 - 交互与可读性：看板内 `+ 标的` 复用 `FinGPTInlineTickerSearch` 与现有 `@` 检索源；矩阵表保留首列粘性固定与 `2px` 行内最优竖标，相关性热图仅用令牌透明度与行列十字悬停。
 
 ### FinGPT / AlphaDesk QA 独立评审（`alphadesk-qa`）
-- 边界与口径核验：已覆盖 5 大支柱与跨资产分流单元测试（XAUUSD + ETF、3 股 3 年分年度收益、3×3 相关性、`base_symbol` 切换、`000300.SH`/`SPX`→`SP500` 基准叠加、天软万元市值、无密钥回退、期货/外汇与严格 `None` 守卫）；严格经由 `research_service.datahub.execute_tool` 访问数据，零编造字段与零越层导入。
+- 边界与口径核验：已覆盖 5 大支柱与跨资产分流单元测试（XAUUSD + ETF、3 股 3 年分年度收益、3×3 相关性、`base_symbol` 切换、`000300.SH`/`SPX`→`SP500` 基准叠加、天软万元市值、无密钥回退、期货/外汇与严格 `None` 守卫）；`compare_prefetch.py` 拆分为 Phase 1（主 K 线与基准经 `cn_market_sem` 串行优先）与 Phase 2（单标的 CN `get_stock_quote`、`indicators`、`baostock` 与 `get_stock_flow_margin` 严格串行），彻底消除并发冲击下的 `tinysoft_provider_busy` 与 `datahub_akshare_incomplete`。
+
+### DataHub 独立评审（`datahub`）
+- 选源边界核验：`app/research_web/datahub/broker.py` 仅在 `source="auto"` 下收紧两处等价性守卫（`market_bars` 指数跳过 `tinysoft` 并启用 `reviewed_cn_index_bars` 故障切换至 `akshare`；`financials` 非 `submissions`/`companyfacts` 报表跳过 `ext_sec_edgar`），显式 `source` 参数 100% 保持原语义，不新增 Provider、接口或持久化状态。
 
 <!-- architecture-review {"group":"ui","structure":"unchanged","reason":"在既有 FinGPT React 对比组件（FinGPTCompareCard、FinGPTCompareBar、FinGPTInteractiveChart、FinGPTMessageRow、FinGPTTerminal）与 compare-card.css 中扩展 V2 分层视图、基准叠加与看板内增删标的交互，复用既有 fingpt-harness-client.mjs 桥接与设计令牌，不新增路由、独立服务或外部依赖。","diagrams":[]} -->
 <!-- architecture-review {"group":"alphadesk-qa","structure":"unchanged","reason":"在既有 app/research_web/fingpt_harness/compare_prefetch.py、routes.py 与 prompt_builder.py 内扩展 Compare Studio V2 跨资产路由与量化矩阵，仅在既有 CompareOptionsPayload/ComparePreviewRequest 增加可选 benchmark_symbol 与 base_symbol 字段，严格经由既有 DataHub execute_tool 执行，不改变执行器边界、存储结构或外部依赖。","diagrams":[]} -->
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"在既有 app/research_web/datahub/broker.py 内为 auto 模式下的国内指数 K 线与非 SEC 财报查询收紧 data_not_equivalent 过滤与 reviewed_cn_index_bars 故障切换，保持显式 source 语义、注册表、契约和外部依赖完全不变。","diagrams":[]} -->
