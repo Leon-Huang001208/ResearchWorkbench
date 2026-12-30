@@ -691,13 +691,16 @@ def sync_extended_csi_total_return_incremental(
     """Sync the 31 verified core CSI H-prefix total-return & flagship indices into `bars_daily_raw`."""
     from .daily_equity_sync import sync_csi_official_indices_incremental
 
+    symbols_5 = tuple(
+        (sym, code, "benchmark", exch, name) for sym, code, name, exch in EXTENDED_CSI_TR_INDEX_LIST
+    )
     return sync_csi_official_indices_incremental(
         db_path=db_path,
         lake_root=lake_root,
         lookback_days=lookback_days,
         start_date=start_date,
         end_date=end_date,
-        symbols=EXTENDED_CSI_TR_INDEX_LIST,
+        symbols=symbols_5,
         pause_seconds=pause_seconds,
     )
 
