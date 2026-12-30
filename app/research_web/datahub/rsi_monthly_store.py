@@ -1172,33 +1172,7 @@ class RsiMonthlyStore:
             out.append(RecordedValidation(recorded, evidence))
         return tuple(out)
 
-    def _lookup_provenance(
-        self,
-        scope: StoreScope,
-        dataset: DatasetIdentity,
-        key: EvidenceKey,
-        _cutoff: datetime,
-    ) -> MonthlyProvenance | None:
-        cscope, dkey = _storage_key(scope, dataset)
-        with self._lock:
-            conn = self._connect()
-            try:
-                rows = conn.execute(
-                    """
-                    SELECT * FROM monthly_receipts
-                    WHERE catalog_scope_key = ?
-                      AND dataset_key = ?
-                      AND target_period = ?
-                      AND version = ?
-                    ORDER BY id DESC
-                    """,
-                    (cscope, dkey, key.target_period.isoformat(), key.version),
-                ).fetchall()
-            finally:
-                conn.close()
-        if not rows:
-            return None
-        row = rows[0]
+    def _row_to_provenance(self, key: EvidenceKey, row: sqlite3.Row) -> MonthlyProvenance:
         return MonthlyProvenance(
             key=key,
             provenance_mode=row["provenance_mode"],
@@ -1218,6 +1192,71 @@ class RsiMonthlyStore:
             post_hoc_acknowledged=bool(row["post_hoc_acknowledged"]),
             acknowledgement_reason=row["acknowledgement_reason"] or "",
         )
+
+    def _lookup_realtime_provenance(
+        self,
+        scope: StoreScope,
+        dataset: DatasetIdentity,
+        key: EvidenceKey,
+        cutoff: datetime,
+    ) -> MonthlyProvenance | None:
+        cscope, dkey = _storage_key(scope, dataset)
+        limit = _utc(cutoff)
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM monthly_receipts
+                    WHERE catalog_scope_key = ?
+                      AND dataset_key = ?
+                      AND target_period = ?
+                      AND version = ?
+                      AND provenance_mode = 'realtime_captured'
+                    ORDER BY id ASC
+                    """,
+                    (cscope, dkey, key.target_period.isoformat(), key.version),
+                ).fetchall()
+            finally:
+                conn.close()
+        selected: tuple[datetime, MonthlyProvenance] | None = None
+        for row in rows:
+            recorded = _utc(datetime.fromisoformat(row["recorded_at"]))
+            if recorded > limit:
+                continue
+            prov = self._row_to_provenance(key, row)
+            if selected is None or recorded >= selected[0]:
+                selected = (recorded, prov)
+        return selected[1] if selected is not None else None
+
+    def _lookup_provenance(
+        self,
+        scope: StoreScope,
+        dataset: DatasetIdentity,
+        key: EvidenceKey,
+        _cutoff: datetime,
+    ) -> MonthlyProvenance | None:
+        cscope, dkey = _storage_key(scope, dataset)
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM monthly_receipts
+                    WHERE catalog_scope_key = ?
+                      AND dataset_key = ?
+                      AND target_period = ?
+                      AND version = ?
+                      AND provenance_mode = 'historical_vintage'
+                    ORDER BY id DESC
+                    """,
+                    (cscope, dkey, key.target_period.isoformat(), key.version),
+                ).fetchall()
+            finally:
+                conn.close()
+        if not rows:
+            return None
+        return self._row_to_provenance(key, rows[0])
 
     def resolve_binding(
         self,
@@ -1295,6 +1334,9 @@ class RsiMonthlyStore:
             receipts=lambda key, cutoff: self._lookup_receipts(scope, dataset, key, cutoff),
             provenance_mode=entry["provenance_mode"],
             provenance_lookup=lambda key, cutoff: self._lookup_provenance(
+                scope, dataset, key, cutoff
+            ),
+            realtime_provenance_lookup=lambda key, cutoff: self._lookup_realtime_provenance(
                 scope, dataset, key, cutoff
             ),
             allow_post_hoc_acknowledged=bool(entry["allow_post_hoc_acknowledged"]),

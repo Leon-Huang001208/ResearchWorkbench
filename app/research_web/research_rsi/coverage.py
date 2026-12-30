@@ -293,8 +293,11 @@ def apply(action: str, payload: dict, context: dict) -> dict:
         if len(raw) == 10
         else _instant(raw)
     )
-    frozen = min(as_of, _instant(context["now"]))
-    return _collect(context, latest["id"], rule, periods, frozen, case, target, audit_cutoff=frozen)
+    now_utc = _instant(context["now"])
+    frozen = min(as_of, now_utc)
+    return _collect(
+        context, latest["id"], rule, periods, frozen, case, target, audit_cutoff=now_utc
+    )
 
 
 def _collect(

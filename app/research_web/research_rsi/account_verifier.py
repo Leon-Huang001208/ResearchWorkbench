@@ -245,10 +245,13 @@ class WorkDiskAccountVerifier:
             """
             SELECT symbol, trade_date, open, high, low, close, volume, available_at, source
             FROM bars_daily_raw
-            WHERE symbol = ? AND trade_date = ?
+            WHERE symbol = ?
+              AND trade_date = ?
+              AND (available_at IS NULL OR substr(available_at, 1, 10) <= ?)
+            ORDER BY available_at DESC
             LIMIT 1
             """,
-            (symbol, trade_date),
+            (symbol, trade_date, as_of_date.isoformat()),
         ).fetchone()
         if row is None:
             return None
@@ -269,11 +272,14 @@ class WorkDiskAccountVerifier:
             """
             SELECT symbol, business_date, available_at, record_type, unit_nav, acc_nav, source
             FROM fund_records_pit
-            WHERE symbol = ? AND business_date = ? AND unit_nav IS NOT NULL
+            WHERE symbol = ?
+              AND business_date = ?
+              AND unit_nav IS NOT NULL
+              AND (available_at IS NULL OR substr(available_at, 1, 10) <= ?)
             ORDER BY available_at DESC
             LIMIT 1
             """,
-            (symbol, business_date),
+            (symbol, business_date, as_of_date.isoformat()),
         ).fetchone()
         if row is None:
             return None

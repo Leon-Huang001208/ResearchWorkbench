@@ -69,6 +69,9 @@ class MonthlyReadinessBinding(BoundReadiness):
 
     provenance_mode: Literal["realtime_captured", "historical_vintage"] = "realtime_captured"
     provenance_lookup: Callable[[EvidenceKey, datetime], MonthlyProvenance | None] | None = None
+    realtime_provenance_lookup: (
+        Callable[[EvidenceKey, datetime], MonthlyProvenance | None] | None
+    ) = None
     allow_post_hoc_acknowledged: bool = False
     monthly_store: Any | None = None
 
@@ -174,11 +177,17 @@ def _read_realtime(reader, field, target, cutoff):
     }
     if isinstance(reader, MonthlyReadinessBinding):
         point["provenance_mode"] = "realtime_captured"
-        lookup = reader.provenance_lookup
-        if callable(lookup):
-            prov = lookup(key, cutoff)
+        rt_lookup = reader.realtime_provenance_lookup
+        if callable(rt_lookup):
+            prov = rt_lookup(key, cutoff)
             reader.service.require_read_access(actor, scope)
-            if isinstance(prov, MonthlyProvenance) and prov.key == key:
+            if (
+                isinstance(prov, MonthlyProvenance)
+                and prov.key == key
+                and prov.provenance_mode == "realtime_captured"
+                and prov.validation_ref == proof.validation_ref
+                and _utc(prov.recorded_at) <= cutoff
+            ):
                 point["vintage_grade"] = prov.vintage_grade
                 point["source_origin"] = prov.source_origin
                 point["observed_trading_date"] = prov.observed_trading_date.isoformat()

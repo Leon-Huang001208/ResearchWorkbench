@@ -1404,3 +1404,305 @@ def test_real_workdisk_readonly_smoke_if_mounted(tmp_path):
     assert verified is not None
     assert any(r.startswith("pit-bar:510880.SH") for r in verified["evidence_refs"])
     assert any(r.startswith("stmt-bt:wd-smoke-1") for r in verified["evidence_refs"])
+
+
+def test_historical_draft_as_of_2024_with_unspoofed_2026_ingest(tmp_path):
+    """Regression (#23-1): draft.as_of=2024-12-31 must accept unspoofed 2026 historical_vintage
+    facts whose available_at <= cutoff <= draft.as_of and recorded_at <= now."""
+    store = RsiMonthlyStore(tmp_path)
+    ingested = datetime(2026, 12, 30, 8, 0, 0, tzinfo=UTC)
+    obs = _make_monthly_observations(_periods(2020, 60))
+    store.ingest_monthly_observations(
+        market="H00922.CSI",
+        source_id="csi_hist",
+        source_origin="official_csi_dump",
+        observations=obs,
+        provenance_mode="historical_vintage",
+        vintage_grade="immutable_exchange_close",
+        ingested_at=ingested,
+        recorded_at=ingested,
+    )
+    store.grant_binding(
+        "alice",
+        "H00922.CSI",
+        role="original",
+        source_id="csi_hist",
+        fields=("pb", "volatility"),
+        provenance_mode="historical_vintage",
+    )
+    ctx = _coverage_context(SimpleNamespace(root=tmp_path), "alice", as_of="2024-12-31")
+    res = coverage.apply(
+        "check_data",
+        {"extract_id": "v1", "fields": ["pb", "volatility"], "end_month": "2024-12", "months": 60},
+        ctx,
+    )
+    assert res["status"] == "complete" and not res["gaps"]
+    assert res["as_of"].startswith("2024-12-31")
+    last_pt = res["fields"][0]["points"][-1]
+    assert last_pt["available_at"] <= last_pt["cutoff"]
+    assert last_pt["ingested_at"] == ingested.isoformat()
+    assert last_pt["recorded_at"] == ingested.isoformat()
+
+    # Future recorded_at > context["now"] still fails closed as after_project_cutoff.
+    early_now_ctx = {**ctx, "now": "2026-12-29T00:00:00+00:00"}
+    blocked = coverage.apply(
+        "check_data",
+        {"extract_id": "v1", "fields": ["pb", "volatility"], "end_month": "2024-12", "months": 60},
+        early_now_ctx,
+    )
+    assert blocked["status"] == "blocked"
+    assert all(f["missing_reasons"] == {"after_project_cutoff": 60} for f in blocked["fields"])
+
+
+def test_realtime_provenance_lookup_respects_cutoff_and_fail_closed_rejected_receipt(tmp_path):
+    """Regression (#23-2): realtime provenance lookup must never leak post-cutoff recorded_at,
+    and historical_vintage must remain fail-closed when the latest receipt has accepted=0."""
+    store = RsiMonthlyStore(tmp_path)
+    rt_ts = datetime(2025, 1, 27, 8, 0, 0, tzinfo=UTC)
+    store.ingest_monthly_observations(
+        market="H00922.CSI",
+        source_id="csi_rt",
+        source_origin="live_exchange_close",
+        observations=[
+            {
+                "period": "2025-01",
+                "observed_trading_date": date(2025, 1, 27),
+                "available_at": datetime(2025, 1, 27, 7, 0, tzinfo=UTC),
+                "values": {"pb": 1.42},
+            }
+        ],
+        provenance_mode="realtime_captured",
+        vintage_grade="realtime_captured",
+        source_version="live_202501",
+        ingested_at=rt_ts,
+        recorded_at=rt_ts,
+    )
+    # Append a post-cutoff receipt row for the same version (e.g. recorded in 2025-02).
+    conn = sqlite3.connect(str(store.db_path))
+    row = conn.execute("SELECT * FROM monthly_receipts LIMIT 1").fetchone()
+    assert row is not None
+    later_ts = "2025-02-15T00:00:00+00:00"
+    conn.execute(
+        """
+        INSERT INTO monthly_receipts (
+            catalog_scope_key, dataset_key, target_period, version,
+            recorded_at, captured_at, capture_ref, validated_at,
+            validation_ref, ruleset, accepted,
+            provenance_mode, vintage_grade, source_origin,
+            observed_trading_date, available_at, ingested_at,
+            post_hoc_export_unverified, post_hoc_acknowledged, acknowledgement_reason
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            row[1],
+            row[2],
+            row[3],
+            row[4],
+            later_ts,
+            row[6],
+            row[7],
+            later_ts,
+            "post_cutoff_val_ref_1234",
+            row[10],
+            1,
+            "realtime_captured",
+            "realtime_captured",
+            "post_cutoff_origin",
+            row[15],
+            row[16],
+            row[17],
+            0,
+            0,
+            "",
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+    store.grant_binding(
+        "alice",
+        "H00922.CSI",
+        role="original",
+        source_id="csi_rt",
+        fields=("pb",),
+        provenance_mode="realtime_captured",
+    )
+    binding = store.resolve_binding("alice", "pb")
+    assert binding is not None
+    cutoff = datetime(2025, 1, 31, 23, 59, 59, 999999, tzinfo=UTC)
+    point = read_monthly_fact(lambda: binding, "alice", "pb", date(2025, 1, 31), cutoff)
+    assert point["status"] == "ready"
+    assert point["provenance_mode"] == "realtime_captured"
+    assert point["recorded_at"] == rt_ts.isoformat()
+    assert point["source_origin"] == "live_exchange_close"
+
+    # Historical_vintage latest receipt with accepted=0 must fail closed.
+    hist_store = RsiMonthlyStore(tmp_path / "hist_reject")
+    ingested = datetime(2026, 12, 30, 8, 0, 0, tzinfo=UTC)
+    hist_store.ingest_monthly_observations(
+        market="H00922.CSI",
+        source_id="csi_hv",
+        source_origin="official_csi_dump",
+        observations=_make_monthly_observations(["2024-12"], include_volatility=False),
+        provenance_mode="historical_vintage",
+        vintage_grade="immutable_exchange_close",
+        ingested_at=ingested,
+        recorded_at=ingested,
+    )
+    conn2 = sqlite3.connect(str(hist_store.db_path))
+    hrow = conn2.execute("SELECT * FROM monthly_receipts LIMIT 1").fetchone()
+    conn2.execute(
+        """
+        INSERT INTO monthly_receipts (
+            catalog_scope_key, dataset_key, target_period, version,
+            recorded_at, captured_at, capture_ref, validated_at,
+            validation_ref, ruleset, accepted,
+            provenance_mode, vintage_grade, source_origin,
+            observed_trading_date, available_at, ingested_at,
+            post_hoc_export_unverified, post_hoc_acknowledged, acknowledgement_reason
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            hrow[1],
+            hrow[2],
+            hrow[3],
+            hrow[4],
+            "2026-12-30T09:00:00+00:00",
+            hrow[6],
+            hrow[7],
+            "2026-12-30T09:00:00+00:00",
+            "revoked_verdict_ref_9999",
+            hrow[10],
+            0,
+            "historical_vintage",
+            "immutable_exchange_close",
+            hrow[14],
+            hrow[15],
+            hrow[16],
+            hrow[17],
+            0,
+            0,
+            "",
+        ),
+    )
+    conn2.commit()
+    conn2.close()
+    hist_store.grant_binding(
+        "alice",
+        "H00922.CSI",
+        role="original",
+        source_id="csi_hv",
+        fields=("pb",),
+        provenance_mode="historical_vintage",
+    )
+    hbinding = hist_store.resolve_binding("alice", "pb")
+    assert hbinding is not None
+    hcutoff = datetime(2024, 12, 31, 23, 59, 59, 999999, tzinfo=UTC)
+    denied = read_monthly_fact(lambda: hbinding, "alice", "pb", date(2024, 12, 31), hcutoff)
+    assert denied["status"] == "blocked" and denied["reason"] == "evidence_mismatch"
+
+
+def test_account_verifier_pit_nav_prefilter_ignores_future_revision(tmp_path):
+    """Regression (#23-3): a later fund_records_pit revision (available_at > as_of_date) must not
+    hide an earlier valid PIT NAV row via SQL LIMIT 1 before date filtering."""
+    db_path = _create_pit_lake(tmp_path / "research.sqlite3")
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        "INSERT INTO fund_records_pit VALUES "
+        "('510880.SH', '2025-01-07', '2025-01-20', 'official_release', 'nav', 'revised', 3.99, 3.99, 'pit_fixture')"
+    )
+    conn.commit()
+    conn.close()
+
+    store_obj = SimpleNamespace(root=tmp_path / "web")
+    store_obj.root.mkdir()
+    verifier = build_default_account_verifier(store_obj, lake_db_path=db_path)
+
+    vehicle = {
+        "symbol": "510880.SH",
+        "kind": "etf",
+        "listed_at": "2007-01-18",
+        "eligible": True,
+        "lot": 100,
+        "currency": "CNY",
+    }
+    account = {"id": "acct-pit", "cash": 10000}
+    pit_events = [
+        {"kind": "signal", "date": "2024-12-31"},
+        {
+            "kind": "fill",
+            "date": "2025-01-02",
+            "trading_day": True,
+            "suspended": False,
+            "price": 3.12,
+            "quantity": 1000,
+            "fee": 5,
+        },
+        {"kind": "mark", "date": "2025-01-07", "price": 3.25, "index_return": 0.03},
+    ]
+    write_account_receipt_json(
+        verifier.receipt_root,
+        "alice",
+        "acct-pit",
+        {
+            "backtests": [
+                {
+                    "receipt_id": "bt-pit-nav-1",
+                    "account_id": "acct-pit",
+                    "symbol": "510880.SH",
+                    "opening_cash": 10000,
+                    "events_sha256": rsi_digest(pit_events),
+                }
+            ]
+        },
+    )
+    as_of_ctx = {
+        "owner": "alice",
+        "actor": "alice",
+        "mode": "real",
+        "now": "2025-01-10T08:00:00+00:00",
+        "records": [],
+    }
+    # At as_of=2025-01-10, the valid 2025-01-07 NAV (3.25) verifies cleanly.
+    ok_res = verifier(
+        "backtest",
+        {"decision_id": "dec1", "vehicle": vehicle, "account": account, "events": pit_events},
+        as_of_ctx,
+    )
+    assert ok_res is not None
+    assert any(r.startswith("pit-nav:510880.SH:2025-01-07") for r in ok_res["evidence_refs"])
+
+    # Claiming the future 2025-01-20 revision (3.99) at as_of=2025-01-10 MUST fail closed!
+    future_events = [
+        *pit_events[:2],
+        {"kind": "mark", "date": "2025-01-07", "price": 3.99, "index_return": 0.03},
+    ]
+    write_account_receipt_json(
+        verifier.receipt_root,
+        "alice",
+        "acct-pit",
+        {
+            "backtests": [
+                {
+                    "receipt_id": "bt-pit-nav-future",
+                    "account_id": "acct-pit",
+                    "symbol": "510880.SH",
+                    "opening_cash": 10000,
+                    "events_sha256": rsi_digest(future_events),
+                }
+            ]
+        },
+    )
+    assert (
+        verifier(
+            "backtest",
+            {
+                "decision_id": "dec1",
+                "vehicle": vehicle,
+                "account": account,
+                "events": future_events,
+            },
+            as_of_ctx,
+        )
+        is None
+    )
