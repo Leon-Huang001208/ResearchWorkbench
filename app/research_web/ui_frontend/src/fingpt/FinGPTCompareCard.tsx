@@ -278,21 +278,16 @@ export async function exportCompareChartPng(opts: {
   ctx.lineTo(totalW - padX, headerH - 4);
   ctx.stroke();
 
-  // Render serialized standalone SVG into canvas
+  // Render serialized standalone SVG into canvas via data: URI (CSP img-src 'self' data: compliant)
   const svgMarkup = resolveSvgForCanvas(svgEl, container);
-  const svgBlob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
-  const svgUrl = URL.createObjectURL(svgBlob);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('SVG 渲染失败'));
-      el.src = svgUrl;
-    });
-    ctx.drawImage(img, padX, headerH, svgW, svgH);
-  } finally {
-    URL.revokeObjectURL(svgUrl);
-  }
+  const svgDataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`;
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('SVG 渲染失败'));
+    el.src = svgDataUrl;
+  });
+  ctx.drawImage(img, padX, headerH, svgW, svgH);
 
   if (footnote) {
     ctx.fillStyle = mutedCol;
