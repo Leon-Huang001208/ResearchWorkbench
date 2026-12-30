@@ -500,7 +500,7 @@ def resolve(
         if reason is None and source_id in {"akshare", "baostock"}:
             try:
                 if source_id == "baostock":
-                    validate_baostock_query(query)
+                    validate_baostock_query(query, storage_read=storage_read)
                 else:
                     validate_supported_query(query, storage_read=storage_read)
             except ProviderError as exc:

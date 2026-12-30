@@ -169,6 +169,14 @@ _CN_BOND_RE = re.compile(
 _LEADING_NUM_RE = re.compile(r"[-+]?\d+(?:,\d{3})*(?:\.\d+)?")
 
 
+def _latest_completed_cn_session(ref_date: date) -> date:
+    """Return the latest completed weekday strictly before `ref_date` (avoids unclosed intraday gaps)."""
+    d = ref_date - timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d
+
+
 def _parse_iso_date_str(raw: Any) -> str | None:
     if isinstance(raw, date):
         return raw.isoformat()
@@ -1037,6 +1045,8 @@ def _extract_cn_financials(
         "gross_margin_pct": round(gross_margin, 2) if gross_margin is not None else None,
         "net_margin_pct": round(net_margin, 2) if net_margin is not None else None,
         "roe_pct": round(roe, 2) if roe is not None else None,
+        "bps": _safe_float(latest.get("BPS") or latest.get("bps")),
+        "ocf_per_share": _safe_float(latest.get("MGJYXJJE") or latest.get("ocf_per_share")),
     }
 
 
@@ -2052,6 +2062,7 @@ async def run_compare_prefetch(
     requested_base = opts.get("base_symbol")
 
     today = date.today()
+    latest_completed_day = _latest_completed_cn_session(today)
     if as_of:
         try:
             ceiling_dt = min(date.fromisoformat(as_of), today)
@@ -2065,11 +2076,11 @@ async def run_compare_prefetch(
         if custom_end_str:
             end_dt = min(date.fromisoformat(custom_end_str), ceiling_dt)
             is_historical_pit = end_dt < today
-            kline_end_dt = min(end_dt, today - timedelta(days=1)) if end_dt >= today else end_dt
+            kline_end_dt = min(end_dt, latest_completed_day) if end_dt >= today else end_dt
         else:
             end_dt = ceiling_dt
             is_historical_pit = end_dt < today
-            kline_end_dt = min(end_dt, today - timedelta(days=1))
+            kline_end_dt = min(end_dt, latest_completed_day) if end_dt >= today else end_dt
         if start_dt >= kline_end_dt:
             start_dt = kline_end_dt - timedelta(days=31)
         window_label = _format_custom_window_label(
@@ -2079,7 +2090,7 @@ async def run_compare_prefetch(
     else:
         end_dt = ceiling_dt
         is_historical_pit = end_dt < today
-        kline_end_dt = min(end_dt, today - timedelta(days=1))
+        kline_end_dt = min(end_dt, latest_completed_day) if end_dt >= today else end_dt
         if window == "ytd":
             start_dt = date(kline_end_dt.year, 1, 1)
             if start_dt >= kline_end_dt:

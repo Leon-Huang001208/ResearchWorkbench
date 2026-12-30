@@ -1192,12 +1192,7 @@ class DataHub:
             meta.update(local_store_sources=sources, local_source_digests=digests)
             if plan_status == "complete":
                 return result, resolution
-            if (
-                not missing_ranges
-                or not missing_dates
-                or query.as_of is not None
-                or len(sources) != 1
-            ):
+            if not missing_ranges or not missing_dates or query.as_of is not None or not sources:
                 return None, initial
 
             # Partial local hit: fetch ONLY the missing calendar/today gap ranges from upstream & stitch
@@ -1211,10 +1206,21 @@ class DataHub:
                 system_scope=system_scope,
             )
             if stitched is not None:
-                if self.source_configuration_digest(hit_source) != digests[hit_source]:
+                if any(self.source_configuration_digest(k) != v for k, v in digests.items()):
                     raise StoreError(
                         "补缺期间来源授权已变化", "data_source_authorization_changed", 409
                     )
+                stitched_meta = stitched.metadata
+                if isinstance(stitched_meta, dict):
+                    stitched_sources = sorted(
+                        set(sources) | set(stitched_meta.get("local_store_gap_sources") or ())
+                    )
+                    stitched_digests = dict(digests)
+                    for g_src in stitched_sources:
+                        if g_src not in stitched_digests and is_concrete_source(g_src):
+                            stitched_digests[g_src] = self.source_configuration_digest(g_src)
+                    stitched_meta["local_store_sources"] = stitched_sources
+                    stitched_meta["local_source_digests"] = stitched_digests
                 return stitched, resolution
             return None, initial
         return None, initial
