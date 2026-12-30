@@ -930,22 +930,6 @@ export function FinGPTPlanOutlineCard({
     }
   };
 
-  const handleQuestionSkip = () => {
-    setQuestionAnswers((prev) => {
-      if (!(safeQuestionIdx in prev)) return prev;
-      const next = { ...prev };
-      delete next[safeQuestionIdx];
-      return next;
-    });
-    handleQuestionAdvance();
-  };
-
-  const handleQuestionStep = (delta: -1 | 1) => {
-    const nextIdx = safeQuestionIdx + delta;
-    if (nextIdx < 0 || nextIdx >= parsed.questions.length) return;
-    setActiveQuestionIdx(nextIdx);
-  };
-
   const buildCombinedSupplementNote = (): string => {
     const qaLines = parsed.questions
       .map((q, idx) => {
@@ -1674,51 +1658,27 @@ export function FinGPTPlanOutlineCard({
           </button>
           {questionsOpen && (
             <div className="fg-plan-q-stepper" data-plan-outline-stepper="true">
-              <div className="fg-plan-q-stepper-head">
-                <div className="fg-plan-q-tabs" role="tablist" aria-label="待确认问题列表">
-                  {parsed.questions.map((q, qIdx) => {
-                    const isAns = Boolean((questionAnswers[qIdx] || '').trim());
-                    const isCur = qIdx === safeQuestionIdx;
-                    return (
-                      <button
-                        key={qIdx}
-                        type="button"
-                        role="tab"
-                        className={`fg-plan-q-tab${isCur ? ' is-active' : ''}${isAns ? ' is-answered' : ''}`}
-                        data-plan-outline-question={qIdx + 1}
-                        data-answered={isAns ? 'true' : undefined}
-                        aria-selected={isCur}
-                        aria-label={`问题 ${qIdx + 1}：${q}`}
-                        onClick={() => setActiveQuestionIdx(qIdx)}
-                      >
-                        {isAns && <ShellIcon name="check" />}
-                        <span className="is-num">Q{qIdx + 1}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="fg-plan-q-nav">
-                  <button
-                    type="button"
-                    className="fg-plan-q-nav-btn"
-                    data-plan-outline-question-prev="true"
-                    aria-label="上一题"
-                    disabled={safeQuestionIdx === 0}
-                    onClick={() => handleQuestionStep(-1)}
-                  >
-                    <ShellIcon name="chevronLeft" />
-                  </button>
-                  <button
-                    type="button"
-                    className="fg-plan-q-nav-btn"
-                    data-plan-outline-question-next-arrow="true"
-                    aria-label="下一题"
-                    disabled={isLastQuestion}
-                    onClick={() => handleQuestionStep(1)}
-                  >
-                    <ShellIcon name="chevronRight" />
-                  </button>
-                </div>
+              <div className="fg-plan-q-tabs" role="tablist" aria-label="待确认问题列表">
+                {parsed.questions.map((q, qIdx) => {
+                  const isAns = Boolean((questionAnswers[qIdx] || '').trim());
+                  const isCur = qIdx === safeQuestionIdx;
+                  return (
+                    <button
+                      key={qIdx}
+                      type="button"
+                      role="tab"
+                      className={`fg-plan-q-tab${isCur ? ' is-active' : ''}${isAns ? ' is-answered' : ''}`}
+                      data-plan-outline-question={qIdx + 1}
+                      data-answered={isAns ? 'true' : undefined}
+                      aria-selected={isCur}
+                      aria-label={`问题 ${qIdx + 1}：${q}`}
+                      onClick={() => setActiveQuestionIdx(qIdx)}
+                    >
+                      {isAns && <ShellIcon name="check" />}
+                      <span className="is-num">Q{qIdx + 1}</span>
+                    </button>
+                  );
+                })}
               </div>
 
               <div
@@ -1741,8 +1701,8 @@ export function FinGPTPlanOutlineCard({
                   }
                   placeholder={
                     isLastQuestion
-                      ? '输入你的口径，按 Enter 完成（留空按默认）…'
-                      : '输入你的口径，按 Enter 下一题（留空按默认）…'
+                      ? '输入你的口径，Enter 完成（留空按默认）'
+                      : '输入你的口径，Enter 下一题（留空按默认）'
                   }
                   value={currentQuestionAnswer}
                   onChange={(e) => handleQuestionAnswerChange(e.target.value)}
@@ -1760,43 +1720,15 @@ export function FinGPTPlanOutlineCard({
                     }
                   }}
                 />
-              </div>
-
-              <div className="fg-plan-q-stepper-foot">
-                <span className="fg-plan-q-hint">
-                  {isLastQuestion
-                    ? 'Enter 完成 · Shift+Enter 换行'
-                    : 'Enter 下一题 · Shift+Enter 换行'}
-                </span>
-                <div className="fg-plan-q-actions">
-                  {currentQuestionAnswer.trim().length > 0 && (
-                    <button
-                      type="button"
-                      className="fg-plan-q-action-btn"
-                      data-plan-outline-question-clear="true"
-                      onClick={() => handleQuestionAnswerChange('')}
-                    >
-                      清空
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="fg-plan-q-action-btn"
-                    data-plan-outline-question-skip="true"
-                    onClick={handleQuestionSkip}
-                  >
-                    跳过
-                  </button>
-                  <button
-                    type="button"
-                    className="fg-plan-q-action-btn is-next"
-                    data-plan-outline-question-next="true"
-                    onClick={handleQuestionAdvance}
-                  >
-                    <span>{isLastQuestion ? '完成' : '下一题'}</span>
-                    {!isLastQuestion && <ShellIcon name="arrowRight" />}
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className="fg-plan-q-next-btn"
+                  data-plan-outline-question-next="true"
+                  onClick={handleQuestionAdvance}
+                >
+                  <span>{isLastQuestion ? '完成' : '下一题'}</span>
+                  {!isLastQuestion && <ShellIcon name="arrowRight" />}
+                </button>
               </div>
             </div>
           )}

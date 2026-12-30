@@ -4372,10 +4372,10 @@ test('FinGPTPlanOutlineCard step-by-step question stepper answers one question a
     q1Input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await flush(20);
 
-    // Now on Q2; Q1 tab marked answered; skip Q2 -> advances to Q3
+    // Now on Q2; Q1 tab marked answered; leaving Q2 blank and clicking 下一题 skips cleanly to Q3
     assert.equal(card.querySelector('[data-plan-outline-question="1"]')?.getAttribute('data-answered'), 'true');
     assert.ok(card.querySelector('[data-plan-outline-question-prompt="2"]'), 'Enter advances cleanly to Q2');
-    card.querySelector('[data-plan-outline-question-skip="true"]').click();
+    card.querySelector('[data-plan-outline-question-next="true"]').click();
     await flush(20);
 
     // Now on Q3 (last question); answer and click 完成 -> collapses with live summary
