@@ -1,17 +1,16 @@
-"""Frozen PB(LF) rule, month-end decisions and field-level version comparison."""
+"""Pluggable strategy reproduction, month-end decisions and field-level version comparison."""
 
-import math
-import re
+from copy import deepcopy
 from datetime import datetime
 
 from core.observability import get_logger
 
 from ..store import StoreError
+from . import strategy_templates
 
 log = get_logger(__name__)
-WINDOW = 60
-RULE = "pb_lf_60_inclusive_full"
-_REQUIRED_PB_FIELDS = ("pb", "pb_lf")
+WINDOW = strategy_templates.PB_WINDOW
+RULE = strategy_templates.RULE_PB_LF_60
 
 
 def require(condition: object, message: str) -> None:
@@ -40,98 +39,37 @@ def assignment(context: dict, key: str) -> str:
 
 
 def _number(value: object) -> bool:
+    return strategy_templates.is_finite_number(value)
+
+
+def _strategy_for_run(run_result: dict, coverage_result: dict | None = None) -> str:
     return (
-        isinstance(value, (int, float)) and not isinstance(value, bool) and -1e308 < value < 1e308
+        run_result.get("strategy_template")
+        or run_result.get("rule")
+        or ((coverage_result or {}).get("data_rule") or {}).get("strategy")
+        or RULE
     )
-
-
-def _parameters(variant: str, options: dict) -> dict:
-    require(isinstance(options, dict), "需要参数对象")
-    market, threshold = "H00922.CSI", 0.8
-    if variant == "original":
-        require(not options, "原文参数不可改动，请另存创新版")
-    elif variant == "migration":
-        market = options.get("market")
-        require(
-            set(options) == {"market"}
-            and isinstance(market, str)
-            and re.fullmatch(r"[A-Z0-9.]{1,32}", market)
-            and market != "H00922.CSI",
-            "请明确迁移目标市场",
-        )
-    elif variant == "innovation":
-        threshold = options.get("threshold")
-        require(
-            set(options) == {"threshold"}
-            and _number(threshold)
-            and 0 < threshold <= 1
-            and threshold != 0.8,
-            "请指定不同的创新分位阈值",
-        )
-    else:
-        raise StoreError("未知复现版本", "invalid_variant", 422)
-    return {"market": market, "threshold": threshold, "window": WINDOW, "reduction": 0.2}
-
-
-def _required_field_name(fields: list[dict]) -> str:
-    """Select the single required strategy field (`pb` or `pb_lf`) consumed by `replay()`."""
-    names = [f.get("field") for f in fields]
-    require(len(names) == len(set(names)), "数据窗口有缺口或字段重复")
-    matched = [name for name in _REQUIRED_PB_FIELDS if name in names]
-    require(len(matched) == 1, "缺少策略必需的 PB 字段")
-    return matched[0]
-
-
-def _series(coverage: dict) -> list[dict]:
-    """Validate and extract the required strategy series without blocking on display-only fields."""
-    fields = coverage.get("fields", [])
-    require(coverage.get("status") in ("complete", "partial") and fields, "完整核验数据后方可复算")
-    required_name = _required_field_name(fields)
-    required_field = next(f for f in fields if f["field"] == required_name)
-    points = required_field["points"]
-    require(
-        len(points) == required_field["available"] == required_field["expected"]
-        and not required_field["missing"],
-        "必需策略字段存在缺口，禁止缩窗",
-    )
-    previous = None
-    for point in points:
-        period = point["period"]
-        require(re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", period), "需逐月数据")
-        index = int(period[:4]) * 12 + int(period[-2:])
-        require(previous is None or index == previous + 1, "存在重期或缺期")
-        require(point["status"] == "ready" and _number(point["value"]), "存在未核实数值")
-        previous = index
-    require(len(points) >= WINDOW, "PB 未满 60 个月，不缩窗")
-    return points
 
 
 def replay(run_result: dict, coverage_result: dict) -> list[dict]:
-    """Recompute immutable decisions, including corrections supplied by M7."""
-    points = _series(coverage_result)
-    parameters = run_result["parameters"]
-    periods = []
-    for end in range(WINDOW, len(points) + 1):
-        window = points[end - WINDOW : end]
-        current = window[-1]
-        rank = sum(p["value"] <= current["value"] for p in window)
-        percentile = rank / WINDOW
-        triggered = percentile >= parameters["threshold"]
-        periods.append(
+    """Recompute immutable decisions across all supported strategy templates."""
+    strategy = _strategy_for_run(run_result, coverage_result)
+    return strategy_templates.replay(strategy, run_result, coverage_result)
+
+
+def _blocked_run(run: dict, blocked_reason: str, resume_hint: str) -> dict:
+    run.update(
+        status="blocked",
+        gaps=[
             {
-                "period": current["period"],
-                "window_start": window[0]["period"],
-                "cutoff": current["cutoff"],
-                "version": current["version"],
-                "pb": current["value"],
-                "rank": rank,
-                "percentile": percentile,
-                "triggered": triggered,
-                "target": 1 - parameters["reduction"] if triggered else 1.0,
-                "effective": "next_tradable_time",
+                "completed": "已登记数据快照、参数、容差和复核人",
+                "blocked": blocked_reason,
+                "impact": "无法计算该版本目标，不能晋升",
+                "resume": resume_hint,
             }
-        )
-    return periods
+        ],
+    )
+    return run
 
 
 def _reproduce(payload: dict, context: dict) -> dict:
@@ -142,7 +80,6 @@ def _reproduce(payload: dict, context: dict) -> dict:
     )
     coverage = record(context, payload["coverage_id"], "check_data")["result"]
     reviewer = assignment(context, payload["assignment_id"])
-    params = _parameters(payload["variant"], payload["parameters"])
     tolerance = payload["tolerance"]
     require(
         isinstance(tolerance, dict)
@@ -151,15 +88,23 @@ def _reproduce(payload: dict, context: dict) -> dict:
         "需冻结绝对与相对容差",
     )
     require(payload["sample_use"] in ("holdout", "tuning", "development"), "未知样本用途")
-    # Display-only fields (e.g. volatility) may be incomplete without blocking
-    # replay(), but the required strategy field (pb / pb_lf) must be 100% complete.
-    require(coverage.get("status") in ("complete", "partial"), "数据核验未完成，禁止缩窗")
-    fields = coverage.get("fields", [])
-    required_name = _required_field_name(fields)
-    points = _series(coverage)
+
+    rule = coverage.get("data_rule") or {}
+    raw_strategy = rule.get("strategy")
+    supported = (
+        isinstance(raw_strategy, str) and raw_strategy in strategy_templates.STRATEGY_TEMPLATES
+    )
+    strategy: str = raw_strategy if supported else RULE
+
+    params, param_errors = strategy_templates.resolve_parameters(
+        strategy, payload["variant"], payload["parameters"], rule
+    )
     run = {
         **payload,
         "parameters": params,
+        "strategy_template": strategy if supported else (raw_strategy or RULE),
+        "strategy_label": strategy_templates.strategy_label(strategy if supported else None),
+        "template_params": deepcopy(params),
         "reviewer": reviewer,
         "frozen_at": context["now"],
         "source": {
@@ -174,51 +119,112 @@ def _reproduce(payload: dict, context: dict) -> dict:
         "attempt": 1 + sum(r["action"] == "reproduce" for r in context["records"]),
         "mode": context["mode"],
     }
-    rule = coverage.get("data_rule") or {}
+
+    if not supported:
+        return _blocked_run(
+            run,
+            "缺少已核实且匹配目标市场的可执行规则",
+            "核实原文窗口、策略模板参数和目标市场数据后重算",
+        )
+
     sample = context["mode"] == "sample"
+    fields = coverage.get("fields", [])
     target = params["market"] if payload["variant"] == "migration" else None
     input_market = rule.get("market") if sample else coverage.get("input_market")
+
+    # Preserve exact PB(LF) validation & error semantics (100% backward compatible).
+    if strategy == RULE:
+        require(coverage.get("status") in ("complete", "partial"), "数据核验未完成，禁止缩窗")
+        required_name = strategy_templates.required_field_names(RULE, params, fields)[0]
+        points = strategy_templates._pb_series(coverage)
+        bound = (
+            coverage.get("target_market") == target
+            and input_market == params["market"]
+            and all(
+                point.get("market") == input_market
+                for field in fields
+                for point in field["points"]
+                if field["field"] == required_name or point.get("status") == "ready"
+            )
+        )
+        if rule.get("market") != "H00922.CSI" or (not sample and not bound):
+            return _blocked_run(
+                run,
+                "缺少已核实且匹配目标市场的可执行规则",
+                "核实原文窗口、分位算法、模块规则和目标市场数据后重算",
+            )
+        skipped_display = [
+            field["field"]
+            for field in fields
+            if field["field"] != required_name and field.get("missing")
+        ]
+        run.update(
+            rule=RULE,
+            source_market=rule["market"],
+            target_market=target,
+            input_market=input_market,
+            sample_market_proxy=sample and target is not None,
+            sample_start=points[0]["period"],
+            sample_end=points[-1]["period"],
+            cutoff=points[-1]["cutoff"],
+        )
+        if skipped_display:
+            run["incomplete_display_fields"] = skipped_display
+        run["periods"] = replay(run, coverage)
+        return run
+
+    # Multi-asset Phase-2 templates: composite_score_timing & sector_rotation_top_k.
+    if param_errors:
+        return _blocked_run(
+            run,
+            "；".join(param_errors),
+            "核实策略模板阈值、行业池及参数后重新复算",
+        )
+
+    series_by_field, period_order, cov_error = strategy_templates.validate_coverage_for_template(
+        strategy, params, coverage
+    )
+    if cov_error:
+        return _blocked_run(
+            run,
+            cov_error,
+            "补齐全部必需因子或行业月度核验数据后重新复算",
+        )
+
+    required_names = set(series_by_field)
     bound = (
-        coverage.get("target_market") == target
-        and input_market == params["market"]
+        bool(rule.get("market"))
+        and coverage.get("target_market") == target
+        and input_market == params.get("market")
         and all(
             point.get("market") == input_market
             for field in fields
             for point in field["points"]
-            if field["field"] == required_name or point.get("status") == "ready"
+            if field["field"] in required_names or point.get("status") == "ready"
         )
     )
-    if (
-        rule.get("strategy") != RULE
-        or rule.get("market") != "H00922.CSI"
-        or (not sample and not bound)
-    ):
-        run.update(
-            status="blocked",
-            gaps=[
-                {
-                    "completed": "已登记数据快照、参数、容差和复核人",
-                    "blocked": "缺少已核实且匹配目标市场的可执行规则",
-                    "impact": "无法计算该版本目标，不能晋升",
-                    "resume": "核实原文窗口、分位算法、模块规则和目标市场数据后重算",
-                }
-            ],
+    if not rule.get("market") or (not sample and not bound):
+        return _blocked_run(
+            run,
+            "缺少已核实且匹配目标市场的可执行规则",
+            "核实原文市场代码、模板规则和目标市场数据后重算",
         )
-        return run
+
     skipped_display = [
         field["field"]
         for field in fields
-        if field["field"] != required_name and field.get("missing")
+        if field["field"] not in required_names and field.get("missing")
     ]
+    anchor_series = next(iter(series_by_field.values()))
     run.update(
-        rule=RULE,
+        rule=strategy,
         source_market=rule["market"],
         target_market=target,
         input_market=input_market,
         sample_market_proxy=sample and target is not None,
-        sample_start=points[0]["period"],
-        sample_end=points[-1]["period"],
-        cutoff=points[-1]["cutoff"],
+        sample_start=period_order[0],
+        sample_end=period_order[-1],
+        cutoff=anchor_series[-1]["cutoff"],
     )
     if skipped_display:
         run["incomplete_display_fields"] = skipped_display
@@ -238,37 +244,29 @@ def _compare(payload: dict, context: dict) -> dict:
         raise StoreError("请选择两至十个不同的复算记录", "invalid_reproduction", 422)
     runs = [record(context, key, "reproduce")["result"] for key in ids]
     require(all(r["status"] == "complete" for r in runs), "仅可比较已复算的版本")
+    templates = [_strategy_for_run(r) for r in runs]
+    primary_template = templates[0] if len(set(templates)) == 1 else "mixed"
+    primary_label = (
+        strategy_templates.strategy_label(primary_template)
+        if primary_template in strategy_templates.STRATEGY_TEMPLATES
+        else "跨模板对比"
+    )
     series = [{p["period"]: p for p in r["periods"]} for r in runs]
     differences = []
     for period in sorted(set().union(*series)):
         base = series[0].get(period)
-        for key, run, points in zip(ids[1:], runs[1:], series[1:]):
+        for key, run, run_template, points in zip(ids[1:], runs[1:], templates[1:], series[1:]):
             other = points.get(period)
-            fields = []
             if base is None and other is None:
                 continue
             if not base or not other:
-                fields.append("period")
+                fields = ["period"]
+                action_changed = True
             else:
-                for name in (
-                    "cutoff",
-                    "window_start",
-                    "version",
-                    "rank",
-                    "triggered",
-                    "target",
-                    "effective",
-                ):
-                    if base[name] != other[name]:
-                        fields.append(name)
-                for name in ("pb", "percentile"):
-                    if not all(
-                        math.isclose(
-                            base[name], other[name], abs_tol=t["absolute"], rel_tol=t["relative"]
-                        )
-                        for t in (runs[0]["tolerance"], run["tolerance"])
-                    ):
-                        fields.append(name)
+                pair_strategy = templates[0] if templates[0] == run_template else "mixed"
+                fields, action_changed = strategy_templates.compare_period(
+                    pair_strategy, base, other, runs[0]["tolerance"], run["tolerance"]
+                )
             if fields:
                 differences.append(
                     {
@@ -279,25 +277,31 @@ def _compare(payload: dict, context: dict) -> dict:
                             field: [(base or {}).get(field), (other or {}).get(field)]
                             for field in fields
                         },
-                        "action_changed": bool(
-                            {"period", "triggered", "target", "effective"}.intersection(fields)
-                        ),
+                        "action_changed": action_changed,
                     }
                 )
+
+    def _param_changes(base_params: dict, other_params: dict) -> dict:
+        keys = list(dict.fromkeys([*base_params.keys(), *other_params.keys()]))
+        return {
+            name: [base_params.get(name), other_params.get(name)]
+            for name in keys
+            if base_params.get(name) != other_params.get(name)
+        }
+
     return {
         "status": "complete",
         "gaps": [],
         "run_ids": ids,
+        "strategy_template": primary_template,
+        "strategy_label": primary_label,
+        "template_params": deepcopy(runs[0].get("template_params") or runs[0]["parameters"]),
         "first_difference": differences[0]["period"] if differences else None,
         "reason": "、".join(differences[0]["fields"]) if differences else "冻结容差内一致",
         "parameter_differences": [
             {
                 "run_id": key,
-                "changes": {
-                    name: [runs[0]["parameters"][name], value]
-                    for name, value in r["parameters"].items()
-                    if runs[0]["parameters"][name] != value
-                },
+                "changes": _param_changes(runs[0]["parameters"], r["parameters"]),
             }
             for key, r in zip(ids[1:], runs[1:])
         ],
@@ -305,19 +309,24 @@ def _compare(payload: dict, context: dict) -> dict:
         "effectiveness": "unverified",
         "versions": [
             {
-                k: r[k]
-                for k in (
-                    "source",
-                    "coverage_id",
-                    "input_market",
-                    "sample_market_proxy",
-                    "variant",
-                    "parameters",
-                    "sample_use",
-                    "tolerance",
-                )
+                **{
+                    k: r[k]
+                    for k in (
+                        "source",
+                        "coverage_id",
+                        "input_market",
+                        "sample_market_proxy",
+                        "variant",
+                        "parameters",
+                        "sample_use",
+                        "tolerance",
+                    )
+                },
+                "strategy_template": tmpl,
+                "strategy_label": strategy_templates.strategy_label(tmpl),
+                "template_params": deepcopy(r.get("template_params") or r["parameters"]),
             }
-            for r in runs
+            for r, tmpl in zip(runs, templates)
         ],
     }
 

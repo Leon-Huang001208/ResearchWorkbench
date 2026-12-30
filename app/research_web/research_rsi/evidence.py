@@ -5,21 +5,35 @@ import unicodedata
 from collections import defaultdict
 from copy import deepcopy
 from datetime import date
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from core.observability import get_logger
 
 from ..store import StoreError
-from .contracts import digest
+from .contracts import canonical, digest
+from .strategy_templates import (
+    RULE_COMPOSITE_SCORE_TIMING,
+    RULE_PB_LF_60,
+    RULE_SECTOR_ROTATION_TOP_K,
+    validate_template_rule,
+)
 
 log = get_logger(__name__)
 
 
 class Window(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    strategy: Literal["pb_lf_60_inclusive_full"] | None = None
+    strategy: (
+        Literal[
+            "pb_lf_60_inclusive_full",
+            "composite_score_timing",
+            "sector_rotation_top_k",
+        ]
+        | None
+    ) = None
+    strategy_params: dict[str, Any] | None = None
     market: str | None = Field(default=None, min_length=1, max_length=64)
     fields: list[str] = Field(min_length=1, max_length=8)
     end_month: str = Field(pattern=r"^\d{4}-\d{2}$")
@@ -41,6 +55,21 @@ class Window(BaseModel):
     def valid_month(cls, month):
         date.fromisoformat(month + "-01")
         return month
+
+    @field_validator("strategy_params")
+    @classmethod
+    def check_strategy_params(cls, value):
+        if value is None:
+            return None
+        if any(not isinstance(k, str) or not k or len(k) > 64 for k in value):
+            raise ValueError("invalid strategy_params key")
+        try:
+            encoded = canonical(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("invalid strategy_params value") from exc
+        if len(encoded) > 16 * 1024:
+            raise ValueError("strategy_params too large")
+        return value
 
 
 class Candidate(BaseModel):
@@ -199,6 +228,38 @@ _FIELD_ALIASES = {
     "pb": ("pb", "市净率"),
     "volatility": ("volatility", "波动率"),
 }
+_MONTHLY_CADENCE_RE = re.compile(r"(?:月末|月度|每月|月底|月频|monthly)")
+_COMPOSITE_AFFIRMATIVE_RE = re.compile(
+    r"(?:综合得分|多因子|择时|打分|因子|看多|看空|中性|仓位|composite|timing|score)"
+)
+_SECTOR_AFFIRMATIVE_RE = re.compile(
+    r"(?:行业轮动|板块轮动|轮动|top\d+|前\d+(?:个|大)?行业|等权|预期共振|rotation)"
+)
+_COMMON_TEMPLATE_CONFLICTS = (
+    _INVALIDATION_RE,
+    re.compile(r"(?:模型|策略|规则)(?:已)?(?:无效|作废|废止|失效|停用|暂停|禁止使用)"),
+    re.compile(
+        r"(?:不再|不可|不得|禁止|取消|否定)(?:使用|采用|执行|按)(?:该|此|上述)?(?:模型|策略|规则)"
+    ),
+    re.compile(r"(?:当期|立即|当日)执行"),
+    re.compile(r"(?:并非|不是|不再|不可|不得|无需|未|不|非)下期执行"),
+    re.compile(r"(?:相互矛盾|规则冲突|口径冲突|规则矛盾|不适用该模型|不适用于该策略)"),
+)
+_COMPOSITE_CONFLICTS = (
+    *_COMMON_TEMPLATE_CONFLICTS,
+    re.compile(r"(?:择时|打分|综合得分|多因子)(?:模型|策略)?(?:已)?(?:失效|作废|废止|无效|停用)"),
+    re.compile(
+        r"(?:并非|不是|不再|不可|不得|禁止|取消|否定)(?:使用|采用|执行|按)?(?:多因子|综合得分|择时)"
+    ),
+)
+_SECTOR_CONFLICTS = (
+    *_COMMON_TEMPLATE_CONFLICTS,
+    re.compile(r"(?:行业轮动|板块轮动|轮动)(?:模型|策略)?(?:已)?(?:失效|作废|废止|无效|停用)"),
+    re.compile(
+        r"(?:并非|不是|不再|不可|不得|禁止|取消|否定)(?:使用|采用|执行|按)?(?:行业轮动|板块轮动|轮动|等权)"
+    ),
+    re.compile(r"(?:并非|不是|不再|不可|不得|非|不)等权"),
+)
 
 
 def _normalize(text):
@@ -221,6 +282,22 @@ def _has_pb_conflict(texts) -> bool:
             for match in re.finditer(pattern, clause):
                 if _NEGATION_PREFIX.search(clause[: match.start()]):
                     return True
+    return False
+
+
+def _has_template_conflict(texts, conflicts) -> bool:
+    """Return True if any clause invalidates, contradicts, or negates the template rule."""
+    for clause in _iter_clauses(texts):
+        if any(pattern.search(clause) for pattern in conflicts):
+            return True
+    return False
+
+
+def _has_affirmative(texts, pattern) -> bool:
+    for clause in _iter_clauses(texts):
+        for match in pattern.finditer(clause):
+            if not _NEGATION_PREFIX.search(clause[: match.start()]):
+                return True
     return False
 
 
@@ -249,42 +326,72 @@ def _market_supported(market: str, quotes: list[str]) -> bool:
 
 
 def _supported(rule, confirmed, pages):
-    """Validate confirmed evidence support for structured data_rule and executable PB strategies."""
+    """Validate confirmed evidence support for structured data_rule and executable strategies."""
     quotes = [_normalize(i["quote"]) for i in confirmed]
-    if not rule.get("strategy"):
+    strategy = rule.get("strategy")
+    if not strategy:
         # Human-confirmed structured data_rule without an executable strategy:
         # fail closed on explicit rule invalidation anywhere in quotes or full pages,
         # without rejecting real broker prose for lacking literal "utc" or exact ticker codes.
+        if rule.get("strategy_params"):
+            return False
         page_texts = [_normalize(page["text"]) for page in pages]
         return bool(quotes) and not any(
             _INVALIDATION_RE.search(text) for text in (*quotes, *page_texts)
         )
 
-    if rule.get("market") != "H00922.CSI" or rule["months"] < 60 or "pb" not in rule["fields"]:
-        return False
+    if strategy == RULE_PB_LF_60:
+        if rule.get("strategy_params") not in (None, {}):
+            return False
+        if rule.get("market") != "H00922.CSI" or rule["months"] < 60 or "pb" not in rule["fields"]:
+            return False
 
-    year, month = rule["end_month"].split("-")
-    month_patterns = [rf"(?<!\d){rule['months']}个?月"]
-    if rule["months"] % 12 == 0:
-        years = rule["months"] // 12
-        month_patterns.append(rf"(?<!\d){years}年")
-    window = (
-        "(?:" + "|".join(month_patterns) + ")",
-        rf"{year}[-年./]?0?{int(month)}(?!\d)",
-        r"(?:月末|月度|每月|月底|月频)",
-    )
-    if not all(any(re.search(pattern, q) for q in quotes) for pattern in window):
-        return False
-    if rule.get("market") and not _market_supported(rule["market"], quotes):
-        return False
-    if any(
-        not any(name in quote for name in _FIELD_ALIASES.get(field, (field,)) for quote in quotes)
-        for field in rule["fields"]
-    ):
-        return False
-    # Re-read complete page contexts too. Selecting only a positive substring
-    # must not hide a negation, a correction or a conflicting default elsewhere.
-    return _pb_clauses(quotes) and not _has_pb_conflict(page["text"] for page in pages)
+        year, month = rule["end_month"].split("-")
+        month_patterns = [rf"(?<!\d){rule['months']}个?月"]
+        if rule["months"] % 12 == 0:
+            years = rule["months"] // 12
+            month_patterns.append(rf"(?<!\d){years}年")
+        window = (
+            "(?:" + "|".join(month_patterns) + ")",
+            rf"{year}[-年./]?0?{int(month)}(?!\d)",
+            r"(?:月末|月度|每月|月底|月频)",
+        )
+        if not all(any(re.search(pattern, q) for q in quotes) for pattern in window):
+            return False
+        if rule.get("market") and not _market_supported(rule["market"], quotes):
+            return False
+        if any(
+            not any(
+                name in quote for name in _FIELD_ALIASES.get(field, (field,)) for quote in quotes
+            )
+            for field in rule["fields"]
+        ):
+            return False
+        # Re-read complete page contexts too. Selecting only a positive substring
+        # must not hide a negation, a correction or a conflicting default elsewhere.
+        return _pb_clauses(quotes) and not _has_pb_conflict(page["text"] for page in pages)
+
+    if strategy in (RULE_COMPOSITE_SCORE_TIMING, RULE_SECTOR_ROTATION_TOP_K):
+        if not quotes or validate_template_rule(rule):
+            return False
+        if not _market_supported(rule["market"], quotes):
+            return False
+        if not any(_MONTHLY_CADENCE_RE.search(q) for q in quotes):
+            return False
+        raw_quotes = [i["quote"] for i in confirmed]
+        raw_pages = [page["text"] for page in pages]
+        all_texts = (*raw_quotes, *raw_pages)
+        if strategy == RULE_COMPOSITE_SCORE_TIMING:
+            affirmative = _COMPOSITE_AFFIRMATIVE_RE
+            conflicts = _COMPOSITE_CONFLICTS
+        else:
+            affirmative = _SECTOR_AFFIRMATIVE_RE
+            conflicts = _SECTOR_CONFLICTS
+        if not _has_affirmative(raw_quotes, affirmative):
+            return False
+        return not _has_template_conflict(all_texts, conflicts)
+
+    return False
 
 
 def _text_coverage(pages, items):
