@@ -17,9 +17,9 @@ from research_workbench_entrypoint.resident.admission import admission as reside
 
 from ..store import StoreError
 from . import providers
-from .broker import resolve
-from .catalog import catalog_detail
-from .connection_center import build_connection_center
+from .broker import resolve as _default_resolve
+from .catalog import catalog_detail as _default_catalog_detail
+from .connection_center import build_connection_center as _default_build_connection_center
 from .connections import SUPPORTED_CONFIGURATION_SOURCES, canonical_source_id
 from .contracts import BusinessQuery
 from .reliability import failure_code
@@ -192,7 +192,8 @@ class DataHubProbeMixin:
         return result
 
     def connection_center(self):
-        return build_connection_center(self.catalog(), self.connections)
+        builder = getattr(_hub_pkg(), "build_connection_center", _default_build_connection_center)
+        return builder(self.catalog(), self.connections)
 
     def directory_fingerprint(self) -> str:
         """Reauthorize the account's explicit Tinysoft stock search without a session."""
@@ -204,7 +205,8 @@ class DataHubProbeMixin:
             allow_fallback=False,
             parameters={"query": "", "asset_type": "stock"},
         )
-        resolution = resolve(
+        resolve_fn = getattr(_hub_pkg(), "resolve", _default_resolve)
+        resolution = resolve_fn(
             query, probes=self._latest_probes(), connection_statuses=self.connections.statuses()
         )
         if resolution.provider_id != "tinysoft":
@@ -213,8 +215,9 @@ class DataHubProbeMixin:
 
     async def asset_directory(self) -> dict:
         """Load authorized directory data only; never create a research session."""
+        admission_fn = getattr(_hub_pkg(), "resident_admission", resident_admission)
         try:
-            with resident_admission():
+            with admission_fn():
                 return await self._asset_directory()
         except MaintenanceBusy as exc:
             log.info("datahub_directory_deployment_busy")
@@ -295,14 +298,17 @@ class DataHubProbeMixin:
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def catalog_capability(self, capability_id):
-        return catalog_detail("capability", capability_id, catalog=self.catalog())
+        detail_fn = getattr(_hub_pkg(), "catalog_detail", _default_catalog_detail)
+        return detail_fn("capability", capability_id, catalog=self.catalog())
 
     def catalog_source(self, source_id):
-        return catalog_detail("source", source_id, catalog=self.catalog())
+        detail_fn = getattr(_hub_pkg(), "catalog_detail", _default_catalog_detail)
+        return detail_fn("source", source_id, catalog=self.catalog())
 
     def _probe_source_descriptor(self, source_id):
         # Probing needs only registration and admission, never session evidence.
-        return catalog_detail("source", source_id, catalog=self.admission_catalog())
+        detail_fn = getattr(_hub_pkg(), "catalog_detail", _default_catalog_detail)
+        return detail_fn("source", source_id, catalog=self.admission_catalog())
 
     def start_probe(self, source_id, idempotency_key):
         return self._start_probe(source_id, idempotency_key, wait=False)
