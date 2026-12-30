@@ -1,5 +1,7 @@
 # GitHub Actions 免费额度治理
 
+> **2026-12-30 RSI Wave 1 分片登记**：登记 `test_rsi_real_m2a.py` 与 `test_rsi_real_data_and_account.py`（367→369），不改拓扑或时限。
+
 > **2026-12-27 DataHub 契约与 RSI 分片登记**：登记 `test_datahub_contract_policy_matrix.py`、`test_datahub_rsi.py`、`test_datahub_rsi_routes.py`（364→367），不改工作流拓扑或时限。
 
 成果交付中心将离线用例 `tests/research_web/test_delivery_center.py` 纳入 `FULL_CI_SELECTORS`，全量模块由 341 增至 342。双源日频 Host 另将离线用例 `tests/research_web/test_datahub_daily_host.py` 纳入 `FULL_CI_SELECTORS`（343 → 344）及 `scripts/ci_scope.py` 的 `app/research_web/automation/` 范围；报告模块 Phase 1-3 另将三项离线用例纳入 `FULL_CI_SELECTORS`（344 → 347）及 `scripts/ci_scope.py`。沿用四路加权分片和默认缺权估算，保持现有工作流、执行器、作业时限与配额门槛。

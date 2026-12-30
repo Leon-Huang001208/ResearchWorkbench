@@ -1,5 +1,9 @@
 # Research Workbench Development Map
 
+## RSI Wave 1 真实模式双轨集成（2026-12-30）
+
+- 接入 `research_draft_routes.py` 账号级上传/预览、`research_rsi/{grants,account_verifier}.py`、`datahub/rsi_monthly_store.py`、`scripts/rsi_{grants,monthly_ingest}.py` 与 `service.py` 接线，登记 `test_rsi_real_{m2a,data_and_account}.py`（369 项分片）；见[复核](../.ai/reports/2026-12-30-rsi-wave1-real-mode.md)。
+
 ## P1 Public Routes：分析、交付、团队交接、策略权限与仓库血缘接线（2026-12-25）
 
 - 新增 `analytics_routes.py`（`/api/research/analytics/*` 11 项路由）与 `multiuser/team_handoff_routes.py`（`/api/server/team-handoff/*` R33.1 RBAC 与私人笔记隔离）；`delivery_center.py` 与 `report_workflow_routes.py` 接入 `delivery_{presend,corrections,tracking,notifications}` 非外发核验接口；`strategy_experiments.py`/`strategy_validation/routes.py`/`project_plans.py` 接入 `strategy_experiment_access`；`datahub/{warehouse,research_warehouse}.py` 接入 `recorded_facts` 血缘与单期读取。

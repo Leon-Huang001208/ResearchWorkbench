@@ -53,7 +53,7 @@ function TradeFields({ row, sample = false, date, run }: { row?: number; sample?
     {['fee', 'fill', 'dividend'].includes(kind) && amount('tax', '税金', undefined, true)}
     {kind === 'fill' && amount('slippage', '每份滑点', undefined, true)}
     {kind === 'dividend' && amount('per_share', '每份分红', 0.1)}
-    {kind === 'mark' && historical && amount('index_return', '指数收益率（小数）', 0.08)}
+    {kind === 'mark' && historical && amount('index_return', '指数收益率（小数，中间估值行可留空）', 0.08, true)}
     {['order', 'fill', 'mark', 'dividend', 'fee', 'fx'].includes(kind) && amount('fx', '汇率（外币必填）', undefined, kind !== 'fx')}
   </div>;
 }
@@ -83,6 +83,8 @@ export function RsiFields({ action, records, sample, draft, items, runIds, runs 
   const [variant, setVariant] = useState('original');
   const [selection, setSelection] = useState('');
   const [manual, setManual] = useState(false);
+  const [manualOp, setManualOp] = useState<'add' | 'edit' | 'delete'>('add');
+  const [targetId, setTargetId] = useState('');
   const rows = (type: Action) => records.filter(r => r.action === type && r.result.status !== 'blocked' &&
     (type !== 'reproduce' || !runIds || runIds.includes(r.id)));
   const ref = (type: Action, name: string, label: string, onChange?: (value: string) => void, index = 0) => {
@@ -99,21 +101,77 @@ export function RsiFields({ action, records, sample, draft, items, runIds, runs 
   const compare = () => <>{ref('reproduce', 'baseline_id', '基准版本', undefined, 1)}{ref('reproduce', 'candidate_id', '候选版本')}</>;
   const sampleUse = (initial?: string) => select('sample_use', '样本用途', uses, initial);
   switch (action) {
-    case 'extract': return <>
-      <span>AI 候选需逐条核验。付费调用需先确认上界、额度、预留与失败结算方式。</span>
-      {!sample && <>{select('method', '登记方式', { ai: 'AI 提取', manual: '人工登记' }, 'ai', m => setManual(m === 'manual'))}
-        {manual && <><span>新快照将保留现有条目并追加此条，全部需要重新核验。</span>
-          {select('kind', '证据类别', evidenceKinds)}{input('page', '原文页码', 'number')}{input('locator', '页内位置')}
-          {input('quote', '逐字引文', 'textarea')}{input('rule', '原文含义', 'textarea')}{select('key', '关键依据', yesNo)}
-          <span>仅当原文明确指定月末 UTC 窗口时填写下列信息。</span>
-          <Field label="策略规则（仅限原文明示）">{attrs => <select {...attrs} className="rwb-input" name="strategy">
-            <option value="">未指定</option><option value="pb_lf_60_inclusive_full">PB LF 含当期 60 月按 ≤ 计数，分位 ≥ 80% 下期减仓 20 个百分点，其余满仓</option>
-          </select>}</Field>
-          {input('fields', '字段（逗号分隔）', 'text', '', true)}{input('market', '市场代码', 'text', '', true)}
-          {input('months', '窗口月数', 'number', '', true)}{input('end_month', '窗口末月', 'month', '', true)}
+    case 'extract': {
+      const targetIndex = items.findIndex(item => item.id === targetId);
+      const targetItem = targetIndex >= 0 ? items[targetIndex] : undefined;
+      const effectiveOp = targetItem ? manualOp : 'add';
+      const activeRule = effectiveOp === 'edit' ? targetItem?.data_rule : undefined;
+      return <>
+        <span>AI 候选需逐条核验。付费调用需先确认上界、额度、预留与失败结算方式。</span>
+        {!sample && <>{select('method', '登记方式', { ai: 'AI 提取', manual: '人工登记' }, manual ? 'manual' : 'ai', m => {
+          setManual(m === 'manual');
+          if (m !== 'manual') { setManualOp('add'); setTargetId(''); }
+        })}
+          {!manual && <div className="rsi-grid">
+            {input('start_page', '起始页码（超大 PDF 分段可选）', 'number', '', true)}
+            {input('end_page', '结束页码（超大 PDF 分段可选）', 'number', '', true)}
+          </div>}
+          {manual && <>
+            <input type="hidden" name="manual_op" value={effectiveOp} />
+            <input type="hidden" name="target_id" value={effectiveOp === 'add' ? '' : targetId} />
+            {items.length > 0 && <div className="rsi-manual-list" data-rsi-manual-list="">
+              <div className="rwb-draft-row">
+                <strong>已登记引文 · {items.length} 条</strong>
+                {effectiveOp !== 'add' && <Button size="sm" variant="ghost" data-rsi-manual-add="" onClick={() => { setManualOp('add'); setTargetId(''); }}>新增条目</Button>}
+              </div>
+              {items.map((item, idx) => <div key={item.id} className="rsi-manual-item" data-rsi-manual-item={item.id}>
+                <div className="rwb-draft-copy">
+                  <strong>
+                    {idx + 1} · 第 {item.page} 页 · {item.locator}
+                    {item.offset === -1 && <span className="rsi-mismatch-tag"> · 引文未命中</span>}
+                  </strong>
+                  <span className="rsi-manual-quote">{item.quote.slice(0, 80)}</span>
+                </div>
+                <div className="rwb-draft-actions">
+                  <Button size="sm" variant="secondary" data-rsi-manual-edit={item.id} onClick={() => { setManualOp('edit'); setTargetId(item.id); }}>编辑</Button>
+                  <Button size="sm" variant="danger" data-rsi-manual-delete={item.id} disabled={items.length <= 1} onClick={() => { setManualOp('delete'); setTargetId(item.id); }}>删除</Button>
+                </div>
+              </div>)}
+              {items.length <= 1 && <span className="rwb-muted-sm">仅剩 1 条引文时不可删除，可直接编辑修正。</span>}
+            </div>}
+            {effectiveOp === 'delete' && targetItem ? <div className="rwb-draft-material" data-rsi-manual-delete-confirm={targetItem.id}>
+              <strong>将删除第 {targetIndex + 1} 条引文（第 {targetItem.page} 页 · {targetItem.locator}）</strong>
+              <span>{targetItem.quote.slice(0, 120)}</span>
+              <div className="rwb-draft-actions">
+                <span>点击下方提交按钮后生效，剩余 {items.length - 1} 条需重新核验。</span>
+                <Button size="sm" variant="ghost" data-rsi-manual-cancel="" onClick={() => { setManualOp('add'); setTargetId(''); }}>取消</Button>
+              </div>
+            </div> : <div key={`${effectiveOp}-${targetItem?.id ?? 'new'}`} className="rsi-manual-editor">
+              <div className="rwb-draft-row">
+                <span>{effectiveOp === 'edit' && targetItem
+                  ? `正在编辑第 ${targetIndex + 1} 条（提交后将替换该条，全部条目需重新核验）。`
+                  : '新快照将保留现有条目并追加此条，全部需要重新核验。'}</span>
+                {effectiveOp === 'edit' && <Button size="sm" variant="ghost" data-rsi-manual-cancel="" onClick={() => { setManualOp('add'); setTargetId(''); }}>取消</Button>}
+              </div>
+              {select('kind', '证据类别', evidenceKinds, effectiveOp === 'edit' ? targetItem?.kind ?? '' : '')}
+              {input('page', '原文页码', 'number', effectiveOp === 'edit' ? targetItem?.page : undefined)}
+              {input('locator', '页内位置', 'text', effectiveOp === 'edit' ? targetItem?.locator : undefined)}
+              {input('quote', '逐字引文', 'textarea', effectiveOp === 'edit' ? targetItem?.quote : undefined)}
+              {input('rule', '原文含义', 'textarea', effectiveOp === 'edit' ? targetItem?.rule : undefined)}
+              {select('key', '关键依据', yesNo, effectiveOp === 'edit' ? (targetItem?.key ? 'yes' : 'no') : '')}
+              <span>仅当原文明确指定月末 UTC 窗口时填写下列信息。</span>
+              <Field label="策略规则（仅限原文明示）">{attrs => <select {...attrs} className="rwb-input" name="strategy" defaultValue={activeRule?.strategy ?? ''}>
+                <option value="">未指定</option><option value="pb_lf_60_inclusive_full">PB LF 含当期 60 月按 ≤ 计数，分位 ≥ 80% 下期减仓 20 个百分点，其余满仓</option>
+              </select>}</Field>
+              {input('fields', '字段（逗号分隔）', 'text', activeRule?.fields?.join(',') ?? '', true)}
+              {input('market', '市场代码', 'text', activeRule?.market ?? '', true)}
+              {input('months', '窗口月数', 'number', activeRule?.months ?? '', true)}
+              {input('end_month', '窗口末月', 'month', activeRule?.end_month ?? '', true)}
+            </div>}
+          </>}
         </>}
-      </>}
-    </>;
+      </>;
+    }
     case 'verify': return <>
       <input type="hidden" name="extract_id" value={rows('extract')[0]?.id || ''} />
       {select('item_id', '待核验条目', Object.fromEntries(items.map((item, i) => [item.id, `${i + 1} · 第 ${item.page} 页 · ${item.locator} · ${item.quote.slice(0, 55)}`])), items.find(i => i.verification?.decision === 'pending')?.id)}

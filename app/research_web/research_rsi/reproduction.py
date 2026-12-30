@@ -11,6 +11,7 @@ from ..store import StoreError
 log = get_logger(__name__)
 WINDOW = 60
 RULE = "pb_lf_60_inclusive_full"
+_REQUIRED_PB_FIELDS = ("pb", "pb_lf")
 
 
 def require(condition: object, message: str) -> None:
@@ -72,29 +73,37 @@ def _parameters(variant: str, options: dict) -> dict:
     return {"market": market, "threshold": threshold, "window": WINDOW, "reduction": 0.2}
 
 
+def _required_field_name(fields: list[dict]) -> str:
+    """Select the single required strategy field (`pb` or `pb_lf`) consumed by `replay()`."""
+    names = [f.get("field") for f in fields]
+    require(len(names) == len(set(names)), "数据窗口有缺口或字段重复")
+    matched = [name for name in _REQUIRED_PB_FIELDS if name in names]
+    require(len(matched) == 1, "缺少策略必需的 PB 字段")
+    return matched[0]
+
+
 def _series(coverage: dict) -> list[dict]:
+    """Validate and extract the required strategy series without blocking on display-only fields."""
     fields = coverage.get("fields", [])
-    require(coverage.get("status") == "complete" and fields, "完整核验数据后方可复算")
-    series = {}
-    for field in fields:
-        points = field["points"]
-        require(
-            field["field"] not in series
-            and len(points) == field["available"] == field["expected"]
-            and not field["missing"],
-            "数据窗口有缺口或字段重复",
-        )
-        previous = None
-        for point in points:
-            period = point["period"]
-            require(re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", period), "需逐月数据")
-            index = int(period[:4]) * 12 + int(period[-2:])
-            require(previous is None or index == previous + 1, "存在重期或缺期")
-            require(point["status"] == "ready" and _number(point["value"]), "存在未核实数值")
-            previous = index
-        series[field["field"]] = points
-    require(len(series.get("pb", [])) >= WINDOW, "PB 未满 60 个月，不缩窗")
-    return series["pb"]
+    require(coverage.get("status") in ("complete", "partial") and fields, "完整核验数据后方可复算")
+    required_name = _required_field_name(fields)
+    required_field = next(f for f in fields if f["field"] == required_name)
+    points = required_field["points"]
+    require(
+        len(points) == required_field["available"] == required_field["expected"]
+        and not required_field["missing"],
+        "必需策略字段存在缺口，禁止缩窗",
+    )
+    previous = None
+    for point in points:
+        period = point["period"]
+        require(re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", period), "需逐月数据")
+        index = int(period[:4]) * 12 + int(period[-2:])
+        require(previous is None or index == previous + 1, "存在重期或缺期")
+        require(point["status"] == "ready" and _number(point["value"]), "存在未核实数值")
+        previous = index
+    require(len(points) >= WINDOW, "PB 未满 60 个月，不缩窗")
+    return points
 
 
 def replay(run_result: dict, coverage_result: dict) -> list[dict]:
@@ -142,7 +151,12 @@ def _reproduce(payload: dict, context: dict) -> dict:
         "需冻结绝对与相对容差",
     )
     require(payload["sample_use"] in ("holdout", "tuning", "development"), "未知样本用途")
-    require(coverage["status"] == "complete", "数据核验未完成，禁止缩窗")
+    # Display-only fields (e.g. volatility) may be incomplete without blocking
+    # replay(), but the required strategy field (pb / pb_lf) must be 100% complete.
+    require(coverage.get("status") in ("complete", "partial"), "数据核验未完成，禁止缩窗")
+    fields = coverage.get("fields", [])
+    required_name = _required_field_name(fields)
+    points = _series(coverage)
     run = {
         **payload,
         "parameters": params,
@@ -169,8 +183,9 @@ def _reproduce(payload: dict, context: dict) -> dict:
         and input_market == params["market"]
         and all(
             point.get("market") == input_market
-            for field in coverage["fields"]
+            for field in fields
             for point in field["points"]
+            if field["field"] == required_name or point.get("status") == "ready"
         )
     )
     if (
@@ -190,7 +205,11 @@ def _reproduce(payload: dict, context: dict) -> dict:
             ],
         )
         return run
-    points = _series(coverage)
+    skipped_display = [
+        field["field"]
+        for field in fields
+        if field["field"] != required_name and field.get("missing")
+    ]
     run.update(
         rule=RULE,
         source_market=rule["market"],
@@ -201,6 +220,8 @@ def _reproduce(payload: dict, context: dict) -> dict:
         sample_end=points[-1]["period"],
         cutoff=points[-1]["cutoff"],
     )
+    if skipped_display:
+        run["incomplete_display_fields"] = skipped_display
     run["periods"] = replay(run, coverage)
     return run
 

@@ -3916,8 +3916,8 @@ class DevPreviewMiddleware:
                 await self._send_json_error(send, status_code, payload)
                 return
 
-        # The preview shares one Host across simulated accounts. Bind drafts to
-        # the same server-selected user as the shell, rejecting stale tabs.
+        # The preview shares one Host across simulated accounts. Bind drafts (including
+        # account-scoped uploads and previews) to the server-selected user, rejecting stale tabs.
         drafts = "/api/research/research-drafts"
         if path == drafts or path.startswith(drafts + "/"):
             from types import SimpleNamespace
@@ -3926,7 +3926,12 @@ class DevPreviewMiddleware:
 
             from app.research_web.multiuser.gateway import page_matches
 
-            user = SimpleNamespace(id=dev_user["id"])
+            user = SimpleNamespace(
+                id=dev_user["id"],
+                role=dev_user.get("role", "user"),
+                is_admin=dev_user.get("role") == "admin",
+                is_primary=bool(is_primary),
+            )
             if (
                 logged_out
                 or not dev_user.get("enabled", True)

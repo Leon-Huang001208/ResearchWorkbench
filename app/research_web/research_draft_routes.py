@@ -1,11 +1,13 @@
 """Web-only draft API. Re-resolve the signed-in account on each request."""
 
 from typing import Annotated
+from urllib.parse import quote
 
-from fastapi import APIRouter, Path, Request, Response
+from fastapi import APIRouter, File, Path, Request, Response, UploadFile
 
 from core.observability import get_logger
 
+from .report_workflow_routes import upload_principal
 from .report_workflows.draft_handoff import resolve_request_principal
 from .report_workflows.models import WorkflowError
 from .research_drafts import DraftCreate, DraftEdit, ResearchDrafts, SourceRef
@@ -17,6 +19,10 @@ from .store import StoreError
 router = APIRouter(prefix="/api/research/research-drafts")
 log = get_logger(__name__)
 DraftId = Annotated[str, Path(description="研究项目草稿编号")]
+UploadVersion = Annotated[str, Path(description="已上传原件的 SHA-256 版本")]
+_PREVIEW_CSP = (
+    "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
+)
 
 
 def _drafts(request: Request, response: Response) -> ResearchDrafts:
@@ -38,9 +44,65 @@ def _drafts(request: Request, response: Response) -> ResearchDrafts:
     return ResearchDrafts(request.app.state.research.store, owner)
 
 
+def _authenticated_upload_drafts(request: Request, response: Response) -> ResearchDrafts:
+    drafts = _drafts(request, response)
+    try:
+        principal = upload_principal(request)
+    except WorkflowError as exc:
+        raise StoreError(
+            "上传或预览真实原件需要已核实的独立账号", "upload_identity_required", 403
+        ) from exc
+    if not principal or principal != drafts.owner or drafts.owner == "local_primary":
+        log.warning("research_draft_upload_identity_required")
+        raise StoreError("上传或预览真实原件需要已核实的独立账号", "upload_identity_required", 403)
+    return drafts
+
+
 @router.get("/sources")
 async def sources(request: Request, response: Response):
     return {"items": _drafts(request, response).sources()}
+
+
+@router.post("/uploads", status_code=201)
+async def upload_pdf(
+    request: Request,
+    response: Response,
+    file: Annotated[UploadFile, File()],
+):
+    drafts = _authenticated_upload_drafts(request, response)
+    try:
+        raw = await file.read(material._MAX_BYTES + 1)
+    finally:
+        await file.close()
+    saved = material.save_upload(drafts.store, drafts.owner, file.filename or "", raw)
+    receipt = saved["upload"]
+    return {
+        "source": saved["source"],
+        "upload": {
+            "owner": receipt["owner"],
+            "sha256": receipt["sha256"],
+            "filename": receipt["filename"],
+            "size_bytes": receipt["size_bytes"],
+            "uploaded_at": receipt["uploaded_at"],
+        },
+    }
+
+
+@router.get("/sources/upload/{version}/preview")
+def preview_upload(request: Request, response: Response, version: UploadVersion):
+    drafts = _authenticated_upload_drafts(request, response)
+    raw, filename = material.read_upload_bytes(drafts.store, drafts.owner, version)
+    log.info("research_draft_upload_preview", owner=drafts.owner, version=version[:12])
+    return Response(
+        content=raw,
+        media_type="application/pdf",
+        headers={
+            "Cache-Control": "private, no-store",
+            "Content-Security-Policy": _PREVIEW_CSP,
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": f"inline; filename*=utf-8''{quote(filename)}",
+        },
+    )
 
 
 @router.post("/preview")
