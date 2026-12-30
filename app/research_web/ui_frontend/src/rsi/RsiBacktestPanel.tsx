@@ -1335,7 +1335,7 @@ export function RsiBacktestPanel({
 
           <div className="rsi-m5-chart-block" data-rsi-m5-chart="">
             {equityChartSpec ? (
-              <FinGPTInteractiveChart spec={equityChartSpec} />
+              <FinGPTInteractiveChart spec={equityChartSpec} wide />
             ) : (
               <div className="rsi-m5-chart-empty">
                 当前记录有效净值观测点不足 2 个，暂不绘制净值曲线（未补造中间数据）。

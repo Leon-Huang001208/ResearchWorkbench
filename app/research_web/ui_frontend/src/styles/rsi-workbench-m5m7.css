@@ -231,6 +231,14 @@
   line-height: var(--leading-tight);
 }
 
+.rsi-m5-kpi-value.rsi-num-pos {
+  color: var(--color-up);
+}
+
+.rsi-m5-kpi-value.rsi-num-neg {
+  color: var(--color-down);
+}
+
 .rsi-m5-kpi-meta {
   display: flex;
   align-items: baseline;

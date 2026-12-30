@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "合入 RSI Wave 5 四轨实现及 M2 Evidence V2 整页纸张 PNG 查看器（GET /api/research/research-drafts/{draft_id}/rsi/pages/{page}/image、高密度一键核验工作台与 7 步流程条），并同步最新主线 FinGPT `/compare` Studio V2.1（线性/对数坐标、Alpha/Beta/IR 与 HiDPI 导出）；不改变安装入口、端口、依赖或权限体系。",
-  "reason": "仅在既有 RSI 与 FinGPT 模块内扩展策略模板、整页 PNG 渲染接口与交互视图，未新增 HTTP 端口、安装流程、核心依赖或部署拓扑。"
+  "summary": "合入 RSI Wave 6 三轨前端视觉与壳层升级（步骤 2–7 顶栏 CTA 与折叠工具区统一、项目极简编辑行、M2-B 数据覆盖就绪度诊断与中文化指标头、M3 策略复现交互仓位曲线/五维度触发图与量化 KPI、M5 账户回测 4 序列交互净值曲线与紧凑配置条），不改变安装入口、端口、后端 API、依赖或权限体系。",
+  "reason": "纯前端 UI 与文档同步迭代，全部复用既有 RSI API 与 FinGPTInteractiveChart 组件，未新增 HTTP 路由、端口、安装流程、核心依赖或部署拓扑。"
 }

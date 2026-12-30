@@ -54,4 +54,4 @@
 
 ## 材料不足时
 
-记录已完成的检查、阻塞事项、影响范围和恢复条件。取得新材料后追加复验结果，保留原结论。可以先准备独立资料或演练样例。参见[本轮材料登记](../.ai/reports/2026-12-30-rsi.md)、[Wave 2+3 工作台结构复核](../.ai/reports/2026-12-30-rsi-wave23-workbench.md)、[Wave 4 多资产与 AGY 提取结构复核](../.ai/reports/2026-12-30-rsi-wave4-phase2-agy.md)、[Wave 5 五维度红利与 M2 体验重塑复核](../.ai/reports/2026-12-30-rsi-wave5-gf-fivedim.md)和[研究草稿接口](architecture/research-web/04-api.md#研究草稿)。
+记录已完成的检查、阻塞事项、影响范围和恢复条件。取得新材料后追加复验结果，保留原结论。可以先准备独立资料或演练样例。参见[本轮材料登记](../.ai/reports/2026-12-30-rsi.md)、[Wave 2+3 工作台结构复核](../.ai/reports/2026-12-30-rsi-wave23-workbench.md)、[Wave 4 多资产与 AGY 提取结构复核](../.ai/reports/2026-12-30-rsi-wave4-phase2-agy.md)、[Wave 5 五维度红利与 M2 体验重塑复核](../.ai/reports/2026-12-30-rsi-wave5-gf-fivedim.md)、[Wave 6 M2–M5 壳层统一与可视化工作台复核](../.ai/reports/2026-12-30-rsi-wave6-m3m5-workbench.md)和[研究草稿接口](architecture/research-web/04-api.md#研究草稿)。

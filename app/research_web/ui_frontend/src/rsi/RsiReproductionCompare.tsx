@@ -1302,6 +1302,13 @@ export function RsiReproductionCompare({
         </StatusBanner>
       )}
 
+      {/* Interactive Monthly Strategy Position Timeline Chart */}
+      {positionChartSpec ? (
+        <div className="rsi-repro-chart-section" data-rsi-repro-chart="">
+          <FinGPTInteractiveChart spec={positionChartSpec} compact wide />
+        </div>
+      ) : null}
+
       {/* 3-Version Summary Columns (flat hairline, zero vertical dividers) */}
       <div
         className="rsi-compare-versions"
@@ -1467,13 +1474,6 @@ export function RsiReproductionCompare({
               </Badge>
             ))}
           </div>
-        </div>
-      ) : null}
-
-      {/* Interactive Monthly Strategy Position Timeline Chart */}
-      {positionChartSpec ? (
-        <div className="rsi-repro-chart-section" data-rsi-repro-chart="">
-          <FinGPTInteractiveChart spec={positionChartSpec} compact />
         </div>
       ) : null}
 

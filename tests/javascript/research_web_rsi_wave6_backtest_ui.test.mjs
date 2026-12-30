@@ -248,7 +248,7 @@ test('Wave 6 M5 pure Chinese attribution labels, decision label formatting & UI 
 
   const src = fs.readFileSync(BACKTEST_TSX, 'utf-8');
   assert.match(src, /import\s+\{\s*FinGPTInteractiveChart\s*\}\s+from\s+'\.\.\/FinGPTInteractiveChart'/);
-  assert.match(src, /<FinGPTInteractiveChart\s+spec=\{equityChartSpec\}\s*\/>/);
+  assert.match(src, /<FinGPTInteractiveChart\s+spec=\{equityChartSpec\}(?:\s+wide)?\s*\/>/);
   assert.match(src, /data-rsi-m5-config-bar=""/);
   assert.match(src, /data-rsi-m5-advanced=""/);
   assert.match(src, /交易成本与执行口径/);
