@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "合入 RSI Wave 8（主管理员自助授权与月度数据绑定 5 项 `/rsi-admin/grants*` 接口与 V3 抽屉；M3 零前视理论绩效、分年度收益对照表与理论净值走势图；`technical_indicator_timing` 第 5 套策略模板）及 CI 分片/API 文档同步，并合入最新主线 Reports Home & Document Studio UI/UX 升级与 DataHub 统一湖修复，不改变安装入口、端口、核心依赖或账本精度不变量。",
-  "reason": "复用既有 RSI 路由前缀、授权 sidecar、月度事实仓、策略模板引擎、报告工作流路由与 React 壳层，新增 5 条主管理员严格 fail-closed 授权接口并同步文档中心，未改变安装流程、端口或核心依赖。"
+  "summary": "合入 RSI Wave 8（主管理员自助授权与月度数据绑定 5 项 `/rsi-admin/grants*` 接口与 V3 抽屉；M3 零前视理论绩效、分年度收益对照表与理论净值走势图；`technical_indicator_timing` 第 5 套策略模板）及 CI 分片/API 文档同步，并合入最新主线 DataHub 阶段 C 模块化拆解与 L0 `asset_registry` 注册表、Reports Home & Studio UI 升级及统一湖修复，不改变安装入口、端口、核心依赖或账本精度不变量。",
+  "reason": "复用既有 RSI 路由前缀、授权 sidecar、月度事实仓、策略模板引擎、DataHub/报告工作流路由与 React 壳层，新增 5 条主管理员严格 fail-closed 授权接口并同步文档中心，未改变安装流程、端口或核心依赖。"
 }
