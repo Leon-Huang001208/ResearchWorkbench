@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { rsiDestinations } from './helpers/site-navigation.mjs';
 import assert from 'node:assert/strict';
 import { createDeliverySourceOpener, legacyRouteTarget, parseRoute } from '../../app/research_web/ui/core.mjs';
 import { PRIMARY_NAVIGATION, moduleKey, secondaryEntries, createModulePreferences, renderModuleSidebar, closesSecondaryDrawer, focusModuleSelection, trapSecondaryFocus } from '../../app/research_web/ui/module-navigation.mjs';
@@ -197,7 +198,7 @@ test('report menu keeps one default and limits workflow entries to the primary a
 
 test('FinGPT and reports keep their defaults with distinct project and local destinations', () => {
   for (const [destinations, detailId, detail] of [
-    [[['ask', '新建研究', '#/fingpt?view=ask'], ['projects', '研究项目', '#/fingpt?view=projects']], 'projects', '#/fingpt?project=default&view=projects'],
+    [[['ask', '新建研究', '#/fingpt?view=ask'], ['projects', '研究项目', '#/fingpt?view=projects'], ...rsiDestinations], 'projects', '#/fingpt?project=default&view=projects'],
     [[
       ['reports', '我的报告', '#/reports'], ['team', '团队报告', '#/reports?view=team'],
       ['local', '本机报告', '#/reports?view=local'], ['templates', '模板与规则', '#/reports?view=templates'],

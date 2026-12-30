@@ -512,7 +512,7 @@ def test_one_snapshot_preserves_all_operation_anchors():
         for method, path in headers:
             snapshot_ops.add(f"{method} {path}")
 
-    assert len(operations) == 847
+    assert len(operations) == 855
     assert snapshot_ops == live_ops
     assert {
         "GET /api/research/research-drafts/sources",
@@ -521,6 +521,14 @@ def test_one_snapshot_preserves_all_operation_anchors():
         "POST /api/research/research-drafts",
         "GET /api/research/research-drafts/{draft_id}",
         "PATCH /api/research/research-drafts/{draft_id}",
+        "GET /api/research/research-drafts/review-inbox",
+        "GET /api/research/research-drafts/review-inbox/{assignment_id}",
+        "POST /api/research/research-drafts/review-inbox/{assignment_id}",
+        "GET /api/research/research-drafts/rsi-controls",
+        "POST /api/research/research-drafts/rsi-controls",
+        "GET /api/research/research-drafts/{draft_id}/rsi",
+        "POST /api/research/research-drafts/{draft_id}/rsi",
+        "GET /api/research/research-drafts/{draft_id}/rsi/pages/{page}",
         "GET /api/research/projects/{project_id}/plan",
         "PUT /api/research/projects/{project_id}/plan",
         "GET /api/research/analytics/metrics",
@@ -585,10 +593,10 @@ def test_one_snapshot_preserves_all_operation_anchors():
     for requirement in ("X-Research-User-Action: ?1", "Content-Length", "64 KiB"):
         assert requirement in section.split("\n### ", 1)[0]
     assert snapshot["summary"] == {
-        "operations": 847,
+        "operations": 855,
         "parameters": live_params,
         "named_response_schemas": 9,
-        "untyped_response_operations": 838,
+        "untyped_response_operations": 846,
     }
     datahub_domain = next(d for d in snapshot["domains"] if d["slug"] == "datahub")
     for route in (
@@ -600,7 +608,7 @@ def test_one_snapshot_preserves_all_operation_anchors():
     assert operations == document("api-manual.html").operations
     api_manual = (ARTIFACTS / "api-manual.html").read_text()
     assert (
-        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 838 个操作的响应结构尚未登记"
+        f"{live_params} 个业务参数说明与 9 个已登记命名 2xx 响应结构；其余 846 个操作的响应结构尚未登记"
         in api_manual
     )
 
@@ -1040,7 +1048,7 @@ def test_navigation_json_and_summary_pages_match_live_counts_and_fail_on_drift(
     nav_text = (ROOT / "docs/manual/navigation.json").read_text(encoding="utf-8")
     for stale in ("841 个 HTTP 操作", "933 个参数说明", "454 个", "433 个", "99 项", "73 工具"):
         assert stale not in nav_text, stale
-    for live in ("847 个 HTTP 操作", "935 个参数说明", "179 项内置能力", "10 域 48 工具契约"):
+    for live in ("855 个 HTTP 操作", "941 个参数说明", "179 项内置能力", "10 域 48 工具契约"):
         assert live in nav_text, live
 
     # Verify --check catches stale hardcoded counts when navigation.json drifts.

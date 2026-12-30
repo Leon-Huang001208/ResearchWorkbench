@@ -6,6 +6,21 @@ import pytest
 
 from app.research_web.claw_projects import ClawProjects
 from app.research_web.store import Store, StoreError
+from tests.research_web.research_rsi_boundary_cases import RsiBoundaryCases
+from tests.research_web.research_rsi_cases import RsiApiCases
+from tests.research_web.research_rsi_flow_cases import RsiFlowCases, RsiRepairCases
+
+
+class TestRsiRepair(RsiRepairCases):
+    """Rejection and unwinding scenarios."""
+
+
+class TestRsiBoundary(RsiBoundaryCases):
+    """Cross-project and account boundaries."""
+
+
+class TestRsi(RsiApiCases, RsiFlowCases):
+    """Run the isolated research scenarios with the draft route guards below."""
 
 
 @pytest.fixture
