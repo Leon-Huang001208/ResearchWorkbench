@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import { takePrompt } from './terminal-handoff';
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, GlassModal, notifyToast } from './components';
 import { FinGPTFilePreviewModal, FinGPTResearchPanel } from './FinGPTResearchPanel';
 import type { FileQuotePayload } from './FinGPTCodeViewer';
@@ -29,11 +29,11 @@ import type { FinGPTWorkspaceProps } from './workspace-types';
 import type {
   CollaborationConfig,
   CollaborationWorkerSelection,
-  CompareDimensionId,
   CompareWindowId,
   FinGPTSkillItem,
   FocusSelection,
   InlineTokenPayload,
+  MentionTickerItem,
   MentionsResponse,
   ReferencedMaterialPayload,
   ReferencedTickerPayload,
@@ -174,7 +174,6 @@ export function FinGPTTerminal(p:FormProps) {
   const [compareMode,setCompareMode]=useState(false);
   const [compareTickers,setCompareTickers]=useState<ReferencedTickerPayload[]>([]);
   const [compareWindow,setCompareWindow]=useState<CompareWindowId>(DEFAULT_COMPARE_WINDOW);
-  const [compareDimensions,setCompareDimensions]=useState<CompareDimensionId[]>(DEFAULT_COMPARE_DIMENSIONS);
   const [memoryRecall,setMemoryRecall]=useState<MemoryRecallState | null>(null);
   const [memoryRecallExpanded,setMemoryRecallExpanded]=useState(false);
   const [dismissedRecallSymbols,setDismissedRecallSymbols]=useState<Record<string,boolean>>({});
@@ -254,25 +253,32 @@ export function FinGPTTerminal(p:FormProps) {
     }
     setCompareMode(next);
   };
-  const toggleCompareDimension=(dim:CompareDimensionId)=>{
-    setCompareDimensions((prev)=>{
-      if(prev.includes(dim)){
-        return prev.length <= 1 ? prev : prev.filter((d)=>d!==dim);
-      }
-      return [...prev, dim];
+  const handlePickCompareTicker=useCallback((ticker:ReferencedTickerPayload)=>{
+    const sym=ticker.symbol.trim().toUpperCase();
+    if(!sym)return;
+    setCompareTickers((prev)=>{
+      if(prev.some((x)=>x.symbol.trim().toUpperCase()===sym) || prev.length>=6)return prev;
+      return [...prev,{
+        symbol: ticker.symbol.trim(),
+        name: ticker.name || ticker.symbol.trim(),
+        market: ticker.market,
+        asset_type: ticker.asset_type,
+      }];
     });
-  };
-  const handleAddCompareTicker=()=>{
-    setAsOfPickerOpen(false);
-    setCollabPickerOpen(false);
-    setActiveTrigger(null);
-    setAcMode('mention');
-    setAcQuery('');
-    setMentionCategory('标的');
-    setAcIndex(0);
-    fetchMentionsDebounced('');
-    composerRef.current?.focus();
-  };
+  },[]);
+  const handleSearchCompareTickers=useCallback(async (query:string,signal?:AbortSignal):Promise<MentionTickerItem[]>=>{
+    const api=m2ApiRef.current;
+    if(!api?.searchMentions)return [];
+    try{
+      const resp=await api.searchMentions(query,{sessionId:p.sessionId,limit:12,signal});
+      return Array.isArray(resp?.tickers) ? resp.tickers : [];
+    }catch{
+      return [];
+    }
+  },[p.sessionId]);
+  const handleDoneCompareSearch=useCallback(()=>{
+    requestAnimationFrame(()=>composerRef.current?.focus());
+  },[]);
   const handleRemoveCompareTicker=(symbol:string)=>{
     const target=symbol.trim().toUpperCase();
     setCompareTickers((prev)=>prev.filter((item)=>item.symbol.trim().toUpperCase()!==target));
@@ -675,7 +681,7 @@ export function FinGPTTerminal(p:FormProps) {
     while(node&&node!==e.currentTarget){
       if(
         node.matches?.(
-          'dialog, [role="dialog"], [role="menu"], [role="listbox"], .fg-add-menu, .fg-picker-pop, .fg-collab-popover, .fg-compare-opts-pop, .fg-ac-list, .fg-quote-popover',
+          'dialog, [role="dialog"], [role="menu"], [role="listbox"], .fg-add-menu, .fg-picker-pop, .fg-collab-popover, .fg-compare-win-menu, .fg-compare-search-menu, .fg-ac-list, .fg-quote-popover',
         )
       ) {
         return;
@@ -2086,7 +2092,7 @@ export function FinGPTTerminal(p:FormProps) {
           await t.send(question,{
             deepResearch,
             ...(effectivePlanFirst?{planFirst:true}:{}),
-            ...(useCompareWorkflow?{compareMode:true,compareOptions:{window:compareWindow,dimensions:compareDimensions}}:{}),
+            ...(useCompareWorkflow?{compareMode:true,compareOptions:{window:compareWindow,dimensions:DEFAULT_COMPARE_DIMENSIONS}}:{}),
             ...(sendSkillIds.length?{selectedSkills:sendSkillIds}:{}),
             ...(pinnedSkillIds.length?{pinnedSkills:pinnedSkillIds}:{}),
             ...(mergedReferencedTickers.length?{referencedTickers:mergedReferencedTickers}:{}),
@@ -2854,12 +2860,12 @@ export function FinGPTTerminal(p:FormProps) {
       planMode={planMode}
       compareMode={compareMode}
       compareWindow={compareWindow}
-      compareDimensions={compareDimensions}
       referencedTickers={activeCompareTickers}
       onSelectCompareWindow={setCompareWindow}
-      onToggleCompareDimension={toggleCompareDimension}
-      onAddCompareTicker={handleAddCompareTicker}
+      onPickCompareTicker={handlePickCompareTicker}
       onRemoveCompareTicker={handleRemoveCompareTicker}
+      onSearchCompareTickers={handleSearchCompareTickers}
+      onDoneCompareSearch={handleDoneCompareSearch}
       modelValue={modelValue}
       modelGroups={modelGroups}
       canSteer={canSteer}

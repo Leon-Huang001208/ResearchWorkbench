@@ -8,7 +8,7 @@
  * ------------------------------------------------------------------------- */
 .fg-compare-bar {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-1) 0 var(--space-1-5);
@@ -136,10 +136,134 @@
   opacity: 0.65;
 }
 
+/* Inline ticker search right inside CompareBar */
+.fg-compare-search-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+#app .app-shell #main .fg-compare-search-input,
+.fg-compare-search-input {
+  width: 9rem;
+  min-width: 5.5rem;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0 0 1px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  outline: none;
+  transition: border-color var(--duration-fast) var(--ease-standard);
+}
+
+#app .app-shell #main .fg-compare-search-input:focus,
+.fg-compare-search-input:focus {
+  border: 0;
+  border-bottom: 1px solid var(--text);
+  box-shadow: none;
+  outline: none;
+}
+
+.fg-compare-search-input::placeholder {
+  color: var(--muted);
+  opacity: 0.72;
+}
+
+.fg-compare-search-menu {
+  position: absolute;
+  top: calc(100% + var(--space-1-5));
+  left: 0;
+  z-index: var(--z-overlay);
+  min-width: 17rem;
+  max-width: min(22rem, 80vw);
+  max-height: 16rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-menu);
+  background: var(--surface);
+  box-shadow: var(--glass-menu-shadow);
+  color: var(--text);
+}
+
+.fg-terminal[data-home='false'] .fg-compare-search-menu {
+  top: auto;
+  bottom: calc(100% + var(--space-1-5));
+}
+
+.fg-compare-search-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-1-5) var(--space-2-5);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-xs);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-search-item:hover,
+.fg-compare-search-item.is-active {
+  background: var(--hover);
+}
+
+.fg-compare-search-item-main {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.fg-compare-search-item-name {
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fg-compare-search-item-code {
+  opacity: 0.82;
+  white-space: nowrap;
+}
+
+.fg-compare-search-item-meta {
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  white-space: nowrap;
+  flex: none;
+}
+
+.fg-compare-search-empty {
+  padding: var(--space-2-5) var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
 /* Right-side quiet options trigger + popover */
 .fg-compare-opts-wrap {
   position: relative;
   flex: none;
+  padding-top: 2px;
 }
 
 .fg-compare-opts-trigger {
@@ -177,104 +301,65 @@
   transform: rotate(180deg);
 }
 
-.fg-compare-opts-pop {
+.fg-compare-win-menu {
   position: absolute;
-  bottom: calc(100% + var(--space-2-5));
+  top: calc(100% + var(--space-1-5));
   right: 0;
   z-index: var(--z-overlay);
-  min-width: 15.5rem;
+  min-width: 7.25rem;
   display: flex;
   flex-direction: column;
-  gap: var(--space-2-5);
-  padding: var(--space-3) var(--space-3-5);
+  gap: 1px;
+  padding: var(--space-1);
   border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-menu);
   background: var(--surface);
   box-shadow: var(--glass-menu-shadow);
   color: var(--text);
 }
 
-.fg-compare-opts-group {
+.fg-terminal[data-home='false'] .fg-compare-win-menu {
+  top: auto;
+  bottom: calc(100% + var(--space-1-5));
+}
+
+.fg-compare-win-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-4);
-}
-
-.fg-compare-opts-heading {
-  font-size: var(--text-xs);
-  color: var(--muted);
-  flex: none;
-  user-select: none;
-}
-
-.fg-compare-windows {
-  display: inline-flex;
-  align-items: center;
   gap: var(--space-3);
-  flex-shrink: 0;
-}
-
-.fg-compare-win-tab {
-  position: relative;
-  padding: 0 0 2px;
+  width: 100%;
+  padding: var(--space-1-5) var(--space-2-5);
   border: 0;
-  border-bottom: 1.5px solid transparent;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   font: inherit;
   font-size: var(--text-xs);
-  font-weight: 450;
+  text-align: left;
+  white-space: nowrap;
   cursor: pointer;
   transition:
-    color var(--duration-fast) var(--ease-standard),
-    border-color var(--duration-fast) var(--ease-standard);
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
 }
 
-.fg-compare-win-tab:hover {
+.fg-compare-win-item:hover,
+.fg-compare-win-item:focus-visible {
+  background: var(--hover);
   color: var(--text);
+  outline: none;
 }
 
-.fg-compare-win-tab.is-active {
-  color: var(--text);
-  font-weight: 600;
-  border-bottom-color: var(--text);
-}
-
-.fg-compare-bar-dims {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2-5);
-  font-size: var(--text-xs);
-}
-
-.fg-compare-dim-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: color-mix(in srgb, var(--muted) 48%, transparent);
-  font: inherit;
-  font-size: var(--text-xs);
-  cursor: pointer;
-  transition: color var(--duration-fast) var(--ease-standard);
-}
-
-.fg-compare-dim-btn:hover {
-  color: var(--text);
-}
-
-.fg-compare-dim-btn.is-active {
+.fg-compare-win-item.is-active {
   color: var(--text);
   font-weight: var(--weight-medium);
 }
 
-.fg-compare-dim-check {
-  width: 0.6875rem;
-  height: 0.6875rem;
-  color: var(--muted);
+.fg-compare-win-check {
+  width: 0.78rem;
+  height: 0.78rem;
+  color: var(--text);
   flex: none;
 }
 

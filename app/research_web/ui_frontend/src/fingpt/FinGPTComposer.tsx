@@ -16,10 +16,10 @@ import { resolveFinGPTWorkspaceHref } from '../fingpt-ticker-links';
 import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from '../icons';
 import type {
   CollaborationWorkerSelection,
-  CompareDimensionId,
   CompareWindowId,
   FinGPTSkillItem,
   InlineTokenPayload,
+  MentionTickerItem,
   ReferencedTickerPayload,
 } from '../fingpt-m2-types';
 import type { FinGPTWorkspaceProps } from '../workspace-types';
@@ -102,12 +102,12 @@ export function FinGPTComposer({
   planMode,
   compareMode,
   compareWindow,
-  compareDimensions,
   referencedTickers,
   onSelectCompareWindow,
-  onToggleCompareDimension,
-  onAddCompareTicker,
+  onPickCompareTicker,
   onRemoveCompareTicker,
+  onSearchCompareTickers,
+  onDoneCompareSearch,
   modelValue,
   modelGroups,
   canSteer,
@@ -218,12 +218,12 @@ export function FinGPTComposer({
   planMode: boolean;
   compareMode: boolean;
   compareWindow: CompareWindowId;
-  compareDimensions: CompareDimensionId[];
   referencedTickers: ReferencedTickerPayload[];
   onSelectCompareWindow: (next: CompareWindowId) => void;
-  onToggleCompareDimension: (dim: CompareDimensionId) => void;
-  onAddCompareTicker: () => void;
+  onPickCompareTicker: (ticker: ReferencedTickerPayload) => void;
   onRemoveCompareTicker: (symbol: string) => void;
+  onSearchCompareTickers: (query: string, signal?: AbortSignal) => Promise<MentionTickerItem[]>;
+  onDoneCompareSearch?: () => void;
   modelValue: string;
   modelGroups: Map<string, FinGPTWorkspaceProps['modelOptions']>;
   canSteer: boolean;
@@ -668,11 +668,11 @@ export function FinGPTComposer({
           <FinGPTCompareBar
             tickers={referencedTickers}
             windowId={compareWindow}
-            dimensions={compareDimensions}
             onSelectWindow={onSelectCompareWindow}
-            onToggleDimension={onToggleCompareDimension}
-            onAddTicker={onAddCompareTicker}
+            onPickTicker={onPickCompareTicker}
             onRemoveTicker={onRemoveCompareTicker}
+            onSearchTickers={onSearchCompareTickers}
+            onDoneSearch={onDoneCompareSearch}
           />
         )}
         <FinGPTRichComposer
