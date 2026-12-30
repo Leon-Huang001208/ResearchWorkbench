@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "DataHub 中心本地仓接口改接直读真实 WorkDisk Option-A 统一数据湖（data_catalog / sync_watermarks / sync_runs / sync_gaps / 磁盘占用）并防护误建旧 market-data 目录，同时彻底移除已废弃的 core/connectors/、services/market_data_scheduler.py 及 13 个旧连接器单测，将 layer-boundaries.json 遗留白名单由 6 收紧至 5。",
-  "reason": "复用既有 /api/research/data/local-store/* HTTP 路由与 DataHubCenterWorkspace 前端契约，移除无生产使用的第一代遗留连接器代码，未新增 HTTP 路由、端口、安装流程、核心依赖或部署拓扑。"
+  "summary": "阶段 C 架构提纯：新增纯标准库 L0 资产族与基准指数单一注册表 core/asset_registry.py（同步加入 Dockerfile 闭包并接入 DataHub 与 compare_prefetch），并将 app/research_web/datahub/__init__.py（3,360 行）按职责拆分为 probe_mixin / local_readthrough_mixin / market_session_mixin / weekly_report_mixin 四个子模块。",
+  "reason": "仅做内部模块化拆解与纯标准库资产注册表下沉，保持 100% 既有 HTTP/MCP 路由、公共导出与安装部署契约不变。"
 }

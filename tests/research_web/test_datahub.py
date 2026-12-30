@@ -1425,3 +1425,37 @@ async def test_cnstock_missing_archive_and_bridge(hub_module, monkeypatch):
     monkeypatch.setattr(tenant_policy, "local_data_bridge_required", lambda: True)
     monkeypatch.setattr(bridge_client, "bridge_execute", bridge)
     assert (await providers.fetch(q)).status == "empty"
+
+
+def test_asset_registry_ssot_and_datahub_modular_split():
+    from app.research_web.datahub import (
+        ASSET_FAMILY_SPECS,
+        CORE_BENCHMARK_INDICES,
+        DataHub,
+        classify_asset_symbol,
+        resolve_benchmark_index,
+    )
+    from app.research_web.fingpt_harness import compare_prefetch
+
+    summary = DataHub.asset_registry_summary()
+    assert summary["schema"] == "rwb_asset_source_registry_v1"
+    assert summary["asset_families_count"] == len(ASSET_FAMILY_SPECS) >= 12
+    assert summary["core_benchmark_indices_count"] == len(CORE_BENCHMARK_INDICES) >= 20
+    assert summary["lake_source_mappings_count"] >= 20
+
+    assert classify_asset_symbol("600519.SH").family_id == "cn_stock"
+    assert classify_asset_symbol("510300.SH").family_id == "cn_etf"
+    assert classify_asset_symbol("H00922.CSI").family_id == "csi_index"
+    assert classify_asset_symbol("399300.CNI").family_id == "cni_index"
+    assert classify_asset_symbol("801010.SI").family_id == "sw_index"
+    assert classify_asset_symbol("HSI").family_id == "hk_index"
+    assert classify_asset_symbol("SPX").family_id == "us_global_index"
+    assert classify_asset_symbol("00700.HK").family_id == "hk_us_stock"
+    assert classify_asset_symbol("113050.SH").family_id == "cn_bond"
+
+    h00922 = resolve_benchmark_index("H00922.CSI")
+    assert h00922 is not None and h00922.name == "中证红利全收益指数"
+    spx = resolve_benchmark_index("SPX")
+    assert spx is not None and spx.symbol == "SP500.GI"
+    assert compare_prefetch._BENCHMARK_DISPLAY_NAMES["H00922.CSI"] == "中证红利全收益指数"
+    assert compare_prefetch._OVERSEAS_INDEX_META["HSI"][0] == "恒生指数"

@@ -2,6 +2,10 @@
 
 `WarehouseBridge.read` 在行渲染和来源元数据回调完成后复核原主体的读取权与导出权。普通查询和历史时点查询均需通过复核才能返回原件及结果行。
 
+> **2026-12-31 阶段 C · DataHub 模块化拆分与单一 Asset/Source 注册表（SSOT）**：新增纯标准库 L0 内核 `core/asset_registry.py` 统一收敛 12 大资产族（A 股/ETF/场外基金/中证/国证/申万/交易所宽基/港指/美指/港美股/债券/衍生品与大宗）及核心基准指数元数据，`DataHub`、`fingpt_harness/compare_prefetch.py` 与离线引擎共用同一真相源；将 `app/research_web/datahub/__init__.py`（3,360 行）按职责拆分为 `probe_mixin.py`、`local_readthrough_mixin.py`、`market_session_mixin.py` 与 `weekly_report_mixin.py`（`__init__.py` 降至 1,594 行，100% 保持公共导出与测试 monkeypatch 兼容）。
+
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"阶段 C 仅做 DataHub 内部 4 个 Mixin 子模块拆分与纯标准库 L0 资产/基准单一注册表下沉（core/asset_registry.py），不改变外部 HTTP/MCP 路由、数据契约、权限边界或部署拓扑。","diagrams":[]} -->
+
 > **2026-12-31 DataHub 中心本地仓改接统一湖 & 退役第一代遗留连接器**：`UnifiedLakeReaderMixin` 新增 `unified_lake_status_summary()` 与 `unified_lake_list_open_gaps()`，`/api/research/data/local-store/{status,datasets/{id}/gaps}` 在未初始化旧 `market-data` 目录时直读真实 WorkDisk Option-A 统一数据湖（`data_catalog`/`sync_watermarks`/`sync_runs`/`sync_gaps`/`raw_originals` 与真实磁盘体积），`POST /sync` 增加 409 防护避免误建旧目录；同步物理删除已废弃的 `core/connectors/`、`services/market_data_scheduler.py` 及 13 个旧连接器单测，并将 `layer-boundaries.json` `core_legacy_ratchet` 白名单由 6 收紧至 5。
 
 <!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"复用既有 /api/research/data/local-store/* 接口与前端 LocalStoreStatusData 契约直读 Option-A 统一数据湖，并删除零生产使用的第一代遗留连接器模块，不新增路由、依赖或部署拓扑。","diagrams":[]} -->
