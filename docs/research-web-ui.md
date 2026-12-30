@@ -242,7 +242,7 @@ AI 资讯仍从情报页内进入。旧链接保留原有转向、筛选和权�
 
 ## RSI 真实材料上传与证据核验交互（2026-12-30）
 
-研究草稿页（`ResearchDrafts.tsx`）与 RSI 项目选择页（`ResearchRsi.tsx`）提供账号私有的真实 PDF 上传控件（`PdfUploadControl`）与 WorkDisk 本地研报目录导入弹窗（`LocalReportPickerModal`/`LocalReportImportControl`），上传或导入成功后刷新来源列表并回显版本摘要。RSI 六阶段工作台（`src/rsi/` + `styles/rsi-workbench-m2m4.css` + `styles/rsi-workbench-m5m7.css`）在既有审计日志与表单上方分别挂载：M2-A 原文分屏核验台（`RsiEvidenceWorkbench`，支持逐页 `<mark>` 高亮、安全原件预览链接、覆盖/核验发丝线进度条与内联快速核验）、M2-B 60 个月数据覆盖矩阵（`RsiCoverageMatrix`，年×12 语义格网与 `data-tooltip` 溯源）、M3 三版本复现分歧对照（`RsiReproductionCompare`，原版/迁移/创新首次分歧与一键 `compare` 派发）、M5 一键 ETF 自动回测（`RsiBacktestPanel`，PIT 载体检索、方案预演、三栏净值与六维归因及可折叠手工流水回退）、M6 模拟驾驶舱（`RsiSimulationCockpit`，急停/凭据/对账横幅、四条件冻结清单与月度事件时间轴）及 M7 偏差到单因子改进卡（`RsiImprovementCard`，强制 `activated: false` 护栏与 `correct` 反事实影响视图），全量遵循 `UI_STANDARDS.md` Token 约束。
+研究草稿页（`ResearchDrafts.tsx`）与 RSI 项目选择页（`ResearchRsi.tsx`）提供账号私有的真实 PDF 上传控件（`PdfUploadControl`）与 WorkDisk 本地研报目录导入弹窗（`LocalReportPickerModal`/`LocalReportImportControl`），上传或导入成功后刷新来源列表并回显版本摘要。RSI 六阶段工作台（`src/rsi/` + `styles/rsi-workbench-m2m4.css` + `styles/rsi-workbench-m5m7.css`）在既有审计日志与表单上方分别挂载：M2-A 原文分屏核验台（`RsiEvidenceWorkbench`，支持逐页 `<mark>` 高亮、安全原件预览链接、覆盖/核验发丝线进度条与内联快速核验）、M2-B 60 个月数据覆盖矩阵（`RsiCoverageMatrix`，年×12 语义格网与 `data-tooltip` 溯源）、M3 三版本复现分歧对照（`RsiReproductionCompare`，支持 `pb_lf_60_inclusive_full` / `composite_score_timing` / `sector_rotation_top_k` 三模板指标与因子/行业拆解、原版/迁移/创新首次分歧与一键 `compare` 派发，配合 `RsiFields.tsx` 模板参数编辑器）、M5 一键 ETF 自动回测（`RsiBacktestPanel`，PIT 载体检索、方案预演、三栏净值与六维归因及可折叠手工流水回退）、M6 模拟驾驶舱（`RsiSimulationCockpit`，急停/凭据/对账横幅、四条件冻结清单与月度事件时间轴）及 M7 偏差到单因子改进卡（`RsiImprovementCard`，强制 `activated: false` 护栏与 `correct` 反事实影响视图），全量遵循 `UI_STANDARDS.md` Token 约束。
 
 ## 统一模块导航（2026-11-06）
 

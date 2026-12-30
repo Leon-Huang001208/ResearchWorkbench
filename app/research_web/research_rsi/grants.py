@@ -27,6 +27,8 @@ GRANT_FILENAME = "research_rsi_grants.json"
 _LOCK_FILENAME = ".research_rsi_grants.lock"
 _SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+HARNESS_URI_PREFIX = "harness://"
+HARNESS_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
 def _is_reparse(path: Path) -> bool:
@@ -156,13 +158,40 @@ def _validate_source(version: object, source_id: object = None) -> tuple[str, st
     return sid, ver
 
 
+def parse_harness_recipient(recipient: object) -> str:
+    """Extract and strictly validate `<harness_id>` from a `harness://<harness_id>` URI."""
+    if not isinstance(recipient, str):
+        raise StoreError("Harness 接收方地址须为字符串", "invalid_grant", 422)
+    if (
+        any(ch.isspace() for ch in recipient)
+        or _CONTROL_RE.search(recipient)
+        or not recipient.startswith(HARNESS_URI_PREFIX)
+    ):
+        raise StoreError("Harness 接收方地址格式无效", "invalid_grant", 422)
+    harness_id = recipient[len(HARNESS_URI_PREFIX) :]
+    if not HARNESS_ID_RE.fullmatch(harness_id):
+        raise StoreError(
+            "Harness 接收方标识须匹配 harness://<harness_id>（仅小写字母、数字、下划线或连字符，1-64位）",
+            "invalid_grant",
+            422,
+        )
+    return harness_id
+
+
 def _validate_recipient(recipient: object) -> str:
     url = _require_text(recipient, "接收方地址", max_len=512)
     if any(ch.isspace() for ch in url):
         raise StoreError("接收方地址不能包含空白字符", "invalid_grant", 422)
+    if url.startswith(HARNESS_URI_PREFIX):
+        parse_harness_recipient(url)
+        return url
     parsed = urlsplit(url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise StoreError("接收方地址须为有效的 HTTP/HTTPS URL", "invalid_grant", 422)
+        raise StoreError(
+            "接收方地址须为有效的 HTTP/HTTPS URL 或 harness://<harness_id>",
+            "invalid_grant",
+            422,
+        )
     return url
 
 
