@@ -1425,3 +1425,5 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 > **2026-12-30 FinGPT `/compare` Studio V2.1 视觉打磨与量化体验升级（`FinGPTInteractiveChart.tsx`、`FinGPTCompareCard.tsx`、`fingpt-m2-types.ts`、`compare-card.css`）**：
 > - **整洁 Y 轴刻度与对数坐标**：将原始非整数刻度替换为 `1/2/2.5/5 × 10^n` 规整刻度并对正值域视图（`nav`/`relative_strength`）硬钳位 `>= 0`；新增无框内联 `线性 | 对数` 切换（`Math.log10` 对数刻度）；将折线图参考线绘制移至数据曲线之前并移除嵌入式参考线不透明底框，彻底消除「基期 100」遮挡相对强弱曲线的视觉断点；
 > - **顶栏减负、残年标注、基准 Alpha/Beta/IR 与 2× PNG 导出**：看板顶栏移除 7 个并排区间按钮，统一收口为 `YY-MM-DD ~ YY-MM-DD (N日) ▾` 轻触发器（展开含 7 预设与中文区间日历浮层）；`分年度` 表格及 CSV 呈现后端残年标注（如 `· 4日`、`· 今年以来`）；`核心矩阵` 与 CSV 同步展示基准 `超额收益`/`Beta`/`信息比率 (IR)`；`走势对比` 新增零依赖 2× HiDPI `PNG` 导出（跟随当前 Light/Dark `--canvas` 主题底色）。回归见 `tests/javascript/research_web_fingpt_v3_m4.test.mjs`。
+
+> **2026-12-30 底部全局搜索、资产页与选标组件补齐中证全收益（`.CSI`）与申万一级行业（`.SI`）指数（`asset-datahub.mjs`、`AssetSearchBox.tsx`、`asset-candidates.ts`）**：将 9 只核心中证官方指数（含 `H00922.CSI` 中证红利全收益等）与 31 只申万一级行业指数（`801010.SI`–`801980.SI`）加入前端 `MULTI_ASSET_CATALOG`，扩展直达代码合成、`normalizeAssetSymbol`、`detectAssetType`、`isSupportedAssetSymbol` 与候选精排，并在资产页加载 `.CSI`/`.SI` 时跳过 `core-v1` 快照请求、直接由 `get_index_kline` 驱动 K 线图与点位头。回归见 `tests/javascript/research_web_global_dock.test.mjs`。
