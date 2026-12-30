@@ -3,6 +3,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { Field, GlassCard, Select } from './components';
 import { ContextPanel, type ContextPanelProps } from './ContextPanel';
+import { applyStartupDefaultHome } from './device-prefs';
 import { PrimaryRail, type PrimaryRailProps } from './PrimaryRail';
 import { SecondarySidebar, type SecondarySidebarProps } from './SecondarySidebar';
 import { AssetWorkspace } from './AssetWorkspace';
@@ -124,15 +125,29 @@ function normalizeSidebar(sidebar: WorkbenchProps['sidebar']): SecondarySidebarP
 }
 
 const FINGPT_PANEL_WIDTH_KEY = 'rwb.fingpt.panel_width';
+const FINGPT_MIN_SPACE_WIDTH = 336;
+const FINGPT_MIN_CENTER_WIDTH = 320;
 
 function readStoredPanelWidth(): number | null {
   try {
     const raw = globalThis.localStorage?.getItem(FINGPT_PANEL_WIDTH_KEY);
     const num = raw ? Number(raw) : NaN;
-    return Number.isFinite(num) && num >= 264 && num <= 960 ? Math.round(num) : null;
+    return Number.isFinite(num) && num >= FINGPT_MIN_SPACE_WIDTH && num <= 4096 ? Math.round(num) : null;
   } catch {
     return null;
   }
+}
+
+function measureSpaceWidthLimit(shell: HTMLElement | null): number {
+  const available = shell?.clientWidth ?? 0;
+  if (available <= 0) return 600;
+  const navEl = shell?.querySelector<HTMLElement>('.navigation-column');
+  const navWidth = shell?.classList.contains('sidebar-collapsed')
+    ? 0
+    : (navEl?.getBoundingClientRect().width || 60);
+  const historyEl = shell?.querySelector<HTMLElement>('.fg-history');
+  const historyWidth = historyEl ? historyEl.getBoundingClientRect().width : 0;
+  return Math.max(FINGPT_MIN_SPACE_WIDTH, Math.floor(available - navWidth - historyWidth - FINGPT_MIN_CENTER_WIDTH));
 }
 
 // Keep the handle mounted on the main column even when the panel is closed.
@@ -142,8 +157,7 @@ function ResearchSplitter({ open }: { open: boolean }) {
   const [preferred, setPreferred] = useState<number | null>(() => readStoredPanelWidth());
   const [defaultWidth, setDefaultWidth] = useState(400);
   const [limit, setLimit] = useState(600);
-  const widthLimit = (available:number) => Math.max(264, Math.min(960, Math.floor(available - 752)));
-  const width = Math.min(preferred ?? defaultWidth, limit);
+  const width = Math.max(FINGPT_MIN_SPACE_WIDTH, Math.min(preferred ?? defaultWidth, limit));
   const persistPreferred = (nextWidth: number | null) => {
     setPreferred(nextWidth);
     if (nextWidth !== null) {
@@ -157,12 +171,18 @@ function ResearchSplitter({ open }: { open: boolean }) {
   useLayoutEffect(() => {
     const shell = handle.current?.parentElement;
     if (!shell || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => {
-      // Reserve room for the history, composer and navigation rail.
-      setDefaultWidth(Math.max(264, Math.round(entry.contentRect.width * 37 / 96)));
-      setLimit(widthLimit(entry.contentRect.width));
-    });
+    const syncBounds = () => {
+      const shellWidth = shell.clientWidth;
+      if (shellWidth > 0) {
+        setDefaultWidth(Math.max(FINGPT_MIN_SPACE_WIDTH, Math.round(shellWidth * 37 / 96)));
+      }
+      setLimit(measureSpaceWidthLimit(shell));
+    };
+    syncBounds();
+    const observer = new ResizeObserver(() => syncBounds());
     observer.observe(shell);
+    const historyEl = shell.querySelector<HTMLElement>('.fg-history');
+    if (historyEl) observer.observe(historyEl);
     return () => observer.disconnect();
   }, []);
   useLayoutEffect(() => {
@@ -173,9 +193,11 @@ function ResearchSplitter({ open }: { open: boolean }) {
   function toggle() {
     handle.current?.parentElement?.querySelector<HTMLButtonElement>('.fg-space-toggle')?.click();
   }
-  function resize(next: number) {
+  function resize(next: number, explicitLimit?: number) {
+    const activeLimit = explicitLimit ?? measureSpaceWidthLimit(handle.current?.parentElement ?? null);
+    if (activeLimit !== limit) setLimit(activeLimit);
     const visible = next > (open ? 120 : 148);
-    if (visible) persistPreferred(Math.max(264, Math.min(limit, next)));
+    if (visible) persistPreferred(Math.max(FINGPT_MIN_SPACE_WIDTH, Math.min(activeLimit, next)));
     else if (drag.current) persistPreferred(drag.current.preferred);
     if (visible !== open) toggle();
   }
@@ -189,13 +211,17 @@ function ResearchSplitter({ open }: { open: boolean }) {
           if (!open) toggle();
           else {
             // A key event can arrive before ResizeObserver after a viewport change.
-            const liveLimit = widthLimit(e.currentTarget.parentElement?.clientWidth ?? limit + 752);
-            if (width < Math.min(limit, liveLimit)) resize(Math.min(width + 24, liveLimit));
+            const liveLimit = measureSpaceWidthLimit(e.currentTarget.parentElement);
+            if (width < liveLimit) resize(Math.min(width + 24, liveLimit), liveLimit);
           }
           break;
-        case 'ArrowRight': if (open) resize(width <= 264 ? 0 : width - 24); break;
+        case 'ArrowRight': if (open) resize(width <= FINGPT_MIN_SPACE_WIDTH ? 0 : width - 24); break;
         case 'Home': resize(0); break;
-        case 'End': resize(limit); break;
+        case 'End': {
+          const liveLimit = measureSpaceWidthLimit(e.currentTarget.parentElement);
+          resize(liveLimit, liveLimit);
+          break;
+        }
         case 'Enter': toggle(); break;
         default: return;
       }
@@ -205,6 +231,8 @@ function ResearchSplitter({ open }: { open: boolean }) {
     onPointerDown={e => {
       if (!e.isPrimary || e.button !== 0) return;
       e.currentTarget.setPointerCapture(e.pointerId);
+      const liveLimit = measureSpaceWidthLimit(e.currentTarget.parentElement);
+      if (liveLimit !== limit) setLimit(liveLimit);
       drag.current = { id: e.pointerId, x: e.clientX, width: open ? width : 0, preferred, moved: false };
     }}
     onPointerMove={e => {
@@ -366,7 +394,12 @@ function Workbench({
     return () => screen.removeEventListener('change', update);
   }, [reactFinGPT]);
   const [referenceHost, setReferenceHost] = useState<HTMLDivElement | null>(null);
-  const [requestedResearchTab, setRequestedResearchTab] = useState<{ tab: 'sources' | 'activity' | 'files' | 'notes'; seq: number } | null>(null);
+  const [requestedResearchTab, setRequestedResearchTab] = useState<{
+    tab: 'sources' | 'activity' | 'files' | 'notes';
+    seq: number;
+    turnId?: string;
+    branchId?: string;
+  } | null>(null);
   const sharedDesk = Boolean(reactFinGPT && fingpt?.terminal?.openReferences);
 
   const researchHistory = sharedDesk;
@@ -472,7 +505,6 @@ function Workbench({
     className: string;
     topbarProps: TopbarProps;
     sidebarProps: SecondarySidebarProps | null;
-    rail: PrimaryRailProps;
     main: React.ReactNode;
     hash: string;
     hideLeft: boolean;
@@ -497,7 +529,6 @@ function Workbench({
       className,
       topbarProps,
       sidebarProps,
-      rail,
       main: nonSettingsMain,
       hash: savedHash,
       hideLeft,
@@ -512,7 +543,6 @@ function Workbench({
   const effectiveClassName = bg ? bg.className : className;
   const effectiveTopbar = bg ? bg.topbarProps : topbarProps;
   const effectiveSidebar = bg ? bg.sidebarProps : sidebarProps;
-  const effectiveRail: PrimaryRailProps = bg ? { ...bg.rail, page: rail.page } : rail;
   const effectiveHideLeft = bg ? bg.hideLeft : hideLeft;
   const effectiveSharedDesk = bg ? bg.sharedDesk : sharedDesk;
   const effectiveResearchHistory = bg ? bg.researchHistory : researchHistory;
@@ -530,17 +560,17 @@ function Workbench({
           {...effectiveTopbar}
           hasContextControl={!effectiveSharedDesk && effectiveTopbar.hasContextControl}
           hasSidebarControl={true}
-          showManagement={Boolean(effectiveRail.account)}
-          account={effectiveRail.account}
+          showManagement={Boolean(rail.account)}
+          account={rail.account}
           secondaryOpen={effectiveResearchHistory ? (historyMobile ? historyDrawer[0] : !historyCollapsed) : effectiveTopbar.secondaryOpen}
           onToggleResearchHistory={effectiveResearchHistory ? () => {
             if (historyMobile) historyDrawer[1](open => !open);
             else setHistoryCollapsed(collapsed => !collapsed);
           } : undefined}
-          settingsActive={effectiveRail.page === 'settings' || effectiveRail.page === 'account'}
+          settingsActive={rail.page === 'settings' || rail.page === 'account'}
         />
         <div className="navigation-column">
-          <PrimaryRail {...effectiveRail} />
+          <PrimaryRail {...rail} />
           {showConversationSidebar && effectiveSidebar ? (
             <SecondarySidebar {...effectiveSidebar} />
           ) : null}
@@ -558,7 +588,7 @@ function Workbench({
         {effectiveContextProps ? <ContextPanel {...effectiveContextProps} spaceOpen={!!effectiveTopbar.contextOpen}
           study={effectiveResearchHistory && effectiveFingpt ? effectiveFingpt : undefined}
           referenceHost={effectiveSharedDesk ? setReferenceHost : undefined}
-          onOpenResearchTab={effectiveSharedDesk ? (tab) => setRequestedResearchTab((prev) => ({ tab, seq: (prev?.seq || 0) + 1 })) : undefined} /> : null}
+          onOpenResearchTab={effectiveSharedDesk ? (tab, opts) => setRequestedResearchTab((prev) => ({ tab, seq: (prev?.seq || 0) + 1, turnId: opts?.turnId, branchId: opts?.branchId })) : undefined} /> : null}
       </div>
       {backdropOpen ? (
         <button
@@ -585,6 +615,7 @@ export function createWorkbench(element: HTMLElement) {
   const root = createRoot(element);
   let lastProps: WorkbenchProps | null = null;
   return {
+    applyStartupDefaultHome,
     paint(props: WorkbenchProps) {
       lastProps = props;
       // The app restores scroll, focus and module mounts immediately after paint.

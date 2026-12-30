@@ -10,6 +10,8 @@ import {
   notifyToast,
   type Tone,
 } from './components';
+import { ResearchDrafts, currentHash, subscribe } from './ResearchDrafts';
+import { ResearchRsi } from './ResearchRsi';
 import { ShellIcon } from './icons';
 import { SafeMarkdown, sanitizeHref } from './workspace-utils';
 import type {
@@ -591,6 +593,7 @@ function ResearchBotsSection({
 }
 
 function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
+  const hash = React.useSyncExternalStore(subscribe, currentHash, () => '');
   const claw = props.clawViews;
   const view = claw?.view || 'projects';
   const busy = Boolean(props.busy);
@@ -1008,6 +1011,10 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
     );
   }
 
+  if (claw.mode === 'fingpt' && new URLSearchParams(hash.split('?')[1]).has('rsi')) {
+    return <ResearchRsi hash={hash} />;
+  }
+
   // Projects view (shared by #/claw?view=projects & #/fingpt?view=projects)
   const detail = claw.projectDetail;
   const activeProjects = claw.projects.filter((p) => !p.archived);
@@ -1045,6 +1052,8 @@ function ClawViewsSection({ props }: { props: OperationsWorkspaceProps }) {
       </div>
 
       {renderNoticeStack(props.notices, props.error, props.message)}
+
+      {claw.mode === 'fingpt' && <ResearchDrafts key={selectedProjectId} entry="projects" />}
 
       <section className="rwb-sp-ops-section" aria-label="项目切换与新建">
         <div className="rwb-sp-ops-sec-head">

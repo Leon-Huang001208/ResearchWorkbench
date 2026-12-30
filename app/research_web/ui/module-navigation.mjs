@@ -2,7 +2,7 @@ import { PRIMARY_NAVIGATION, QA_NAVIGATION, settingsSections, intelPrimaryTabs, 
 import { escapeHTML as e } from './markdown.mjs';
 import { icon, hasIcon } from './icons.mjs';
 import { safeLog } from './core.mjs';
-import { progressHref } from './progress.mjs';
+import { canUseReportWorkflows } from './weekly-production.mjs';
 
 export { PRIMARY_NAVIGATION, QA_NAVIGATION } from './navigation-catalog.mjs';
 // Reject bad primary glyphs rather than silently falling back to a document.
@@ -39,6 +39,7 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
         ? 'operations'
         : (settingsSection || route.settingsSection || 'general');
     selected = settingsRows.some(([id]) => id === requested) ? requested : 'general';
+    settingsRows.push(['history', '活动历史', '#/history', '项目', 'history']);
     return settingsRows.map(([id, label, href, group, iconName]) => ({
       id,
       label,
@@ -47,6 +48,26 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
       icon: iconName,
       active: id === selected,
     }));
+  } else if (key === 'fingpt') {
+    rows = [['ask', '新建研究', '#/fingpt?view=ask'], ['projects', '研究项目', '#/fingpt?view=projects']];
+    const stages = [
+      ['evidence', '原文证据'],
+      ['coverage', '数据核验'],
+      ['reproduction', '策略复现'],
+      ['review', '研究验收'],
+      ['backtest', '账户回测'],
+      ['simulation', '模拟运行'],
+      ['improvement', '策略改进'],
+      ['inbox', '独立复核'],
+      ['controls', '全局急停'],
+    ];
+    for (const [stage, label] of stages) {
+      const draft = route.rsiDraft && !['inbox', 'controls'].includes(stage)
+        ? `&draft_id=${encodeURIComponent(route.rsiDraft)}` : '';
+      rows.push([`rsi-${stage}`, label, `#/fingpt?view=projects&rsi=${stage}${draft}`]);
+    }
+    selected = route.clawView !== 'projects' ? 'ask'
+      : stages.some(([stage]) => stage === route.rsiView) ? `rsi-${route.rsiView}` : 'projects';
   } else if (key === 'assets') {
     rows = assetTabs.map(row => [...row]);
     selected = activeAssetTab(route);
@@ -83,18 +104,31 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
     }
     selected = route.simulationView || 'macro';
   } else if (key === 'reports') {
-    rows = [['reports', '报告', '#/reports']];
-    selected = 'reports';
+    const allowed = canUseReportWorkflows(globalThis.__RWB_USER_ID__, account);
+    rows = [
+      ['team', '团队报告', '#/reports?view=team'],
+      ['local', '本机报告', '#/reports?view=local'],
+      ['templates', allowed ? '模板与规则' : '团队模板', '#/reports?view=templates'],
+    ];
+    if (allowed) {
+      rows.unshift(['reports', '我的报告', '#/reports']);
+      rows.push(['library', '观点复盘', '#/reports?view=library']);
+    }
+    selected = rows.some(([id]) => id === route.reportView) ? route.reportView : allowed ? 'reports' : 'local';
   } else if (key === 'topics') {
     rows = topicsTabs.map(row => [...row]);
     selected = route.topicSection || 'embeds';
   } else if (key === 'skills') {
-    const kind = route.capabilityKind || 'skill', view = route.capabilityView || 'library';
-    rows = [['skill','技能'],['connector','连接器'],['plugin','插件']].map(([id,label])=>[id,label,`#/skills?kind=${id}`]);
-    selected = kind;
-    const subviews = kind === 'skill' ? [['mine','我的技能']] : kind === 'connector' ? [['market','添加 MCP'],['connections','连接状态']] : [];
-    rows.push(...subviews.map(([id,label])=>[id,label,`#/skills?kind=${kind}&view=${id}`]));
-    if (subviews.some(([id])=>id===view)) selected=view;
+    rows = [
+      ['skill', '技能', '#/skills?kind=skill'],
+      ['mine', '我的技能', '#/skills?kind=skill&view=mine'],
+      ['connector', '连接器', '#/skills?kind=connector'],
+      ['market', '添加 MCP', '#/skills?kind=connector&view=market'],
+      ['connections', '连接状态', '#/skills?kind=connector&view=connections'],
+      ['plugin', '插件', '#/skills?kind=plugin'],
+    ];
+    selected = ['mine', 'market', 'connections'].includes(route.capabilityView)
+      ? route.capabilityView : route.capabilityKind;
   } else if (key === 'today') {
     rows = [['today', '今日总览', '#/today']];
     selected = 'today';

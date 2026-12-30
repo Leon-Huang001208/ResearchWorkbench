@@ -5822,6 +5822,74 @@ Functions:
 - `canonical_source_id`
 
 
+## `app/research_web/datahub/contract_policy.py`
+
+Module docstring:
+> Declarative single-source-of-truth contract policy layer for DataHub business tools.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contracts`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `json`
+- `pydantic`
+- `re`
+- `task_contracts`
+- `threading`
+- `typing`
+- `zoneinfo`
+
+Classes:
+- `ContractViolationError`
+  - Structured DataHub tool contract validation error.
+  - methods: __init__, to_details
+- `ViewPolicy`
+  - Declarative per-view parameter stripping and guard rules.
+- `SourceSwitchRule`
+  - Declarative source-switching rule triggered by archive-only filters.
+- `DeclarativeToolPolicy`
+  - Declarative contract policy for a single DataHub business tool.
+
+Functions:
+- `_infer_latest_cn_quarter_end`
+  - Infer a conservative always-published CN financial report quarter-end date (YYYY-MM-DD).
+- `_infer_cn_stock_suffix`
+  - Append ``.SH``/``.SZ``/``.BJ`` to a bare 6-digit CN stock code.
+- `_infer_cn_index_suffix`
+  - Append ``.SH``/``.SZ``/``.BJ`` to a bare supported CN index code.
+- `_extract_tool_assets`
+- `_apply_field_aliases`
+- `_apply_code_normalizers`
+- `_apply_numeric_bounds`
+- `_apply_source_switch`
+- `_apply_auto_overseas_view`
+- `_apply_view_policy`
+- `_apply_financial_cross_market`
+- `_apply_kline_history_policy`
+- `register_rsi_overlay_provider`
+  - Register (or clear with ``None``) the active DataHub RSI overlay snapshot provider.
+- `get_rsi_overlay_snapshot`
+  - Return the active RSI overlay snapshot, or ``None`` when no provider is registered.
+- `_apply_rsi_overlay`
+- `prepare_business_tool_arguments`
+  - Return a normalized copy of ``arguments`` and the list of applied adjustments.
+- `concise_tool_schema`
+  - Build a compact parameter schema summary from ``describe_business_tool``.
+- `build_fallback_guidance`
+  - Return explicit non-retry fallback guidance for quiet_hours, bad date ranges, and outages.
+- `_resolve_business_error_hint`
+  - Resolve declarative tool-aware Chinese guidance and optional suggested replacement tool.
+- `validate_business_tool_arguments`
+  - Validate DataHub business tool arguments and raise rich ``ContractViolationError`` on failure.
+- `build_compact_catalog`
+  - Return a full or compacted DataHub catalog guaranteed safe for MCP double-serialization.
+- `build_mcp_instructions`
+  - Build MCP ``initialize`` instructions directly from ``TOOL_CONTRACT_POLICIES``.
+
+
 ## `app/research_web/datahub/contracts.py`
 
 Module docstring:
@@ -6832,6 +6900,45 @@ Classes:
   - methods: __init__, _identity, _recheck, _metadata, indices
 
 
+## `app/research_web/datahub/monthly_facts.py`
+
+Module docstring:
+> Read-only monthly facts bound to the exact revision verified by DataHub.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `market_store`
+- `market_store.models`
+- `math`
+- `readiness`
+- `readiness_receipts`
+- `typing`
+
+Classes:
+- `MonthlyProvenance`
+  - Trusted provenance receipt for a monthly fact revision.
+- `MonthlyReadinessBinding`
+  - BoundReadiness extension carrying explicit monthly provenance policy.
+
+Functions:
+- `_authorize`
+- `authorized_identity`
+  - Recheck the active entitlement before returning a snapshot identity.
+- `_blocked`
+- `_utc`
+- `_scalar_value`
+- `_read_realtime`
+- `_read_historical_vintage`
+- `_has_historical_vintage_receipt`
+- `_read`
+- `read_monthly_fact`
+  - Resolve the current Host grant and return only an independently verified fact.
+
+
 ## `app/research_web/datahub/onboarding/__init__.py`
 
 Module docstring:
@@ -7322,6 +7429,10 @@ Functions:
 - `_submit_work`
 - `_submit`
 - `_invoke`
+- `_csi_index_code`
+- `_cni_index_code`
+- `_ssi_index_code`
+- `_sw_index_code`
 - `_symbol`
 - `_market_code`
 - `_market_symbol`
@@ -7339,6 +7450,10 @@ Functions:
 - `_iso_date`
 - `_number`
 - `_normalize_assets`
+- `_normalize_csindex_bars`
+  - Normalize CSI official index daily bars (supports price & H/N total-return indices).
+- `_normalize_cni_bars`
+  - Normalize CNI (国证) official index daily bars from `ak.index_hist_cni`.
 - `_normalize_bars`
 - `_normalize_sina_stock_bars`
 - `_normalize_em_stock_bars`
@@ -9092,6 +9207,263 @@ Functions:
 - `cancel`
 - `model_connection`
   - Instance-private public facts; credentials never cross this HTTP channel.
+
+
+## `app/research_web/datahub/rsi/__init__.py`
+
+Module docstring:
+> DataHub Tool-Contract Recursive Self-Improvement (RSI) engine package.
+
+Imports:
+- `__future__`
+- `diagnoser`
+- `models`
+- `service`
+- `store`
+- `verifier`
+
+
+## `app/research_web/datahub/rsi/diagnoser.py`
+
+Module docstring:
+> Deterministic friction-event clustering & contract proposal synthesis for DataHub RSI.
+
+Imports:
+- `__future__`
+- `collections`
+- `collections.abc`
+- `contract_policy`
+- `core.observability`
+- `hashlib`
+- `models`
+- `re`
+- `task_contracts`
+- `uuid`
+
+Functions:
+- `_fingerprint`
+- `_static_alias_map`
+- `_static_drop_fields`
+- `_schema_fields`
+- `_resolve_alias_target`
+  - Resolve an unknown key to a canonical schema field when evidence is unambiguous.
+- `_build_instruction_note`
+- `_build_fallback_guidance`
+- `_build_route_recommendation`
+- `diagnose_friction_events`
+  - Deterministically cluster telemetry friction events into candidate RSI proposals.
+
+
+## `app/research_web/datahub/rsi/models.py`
+
+Module docstring:
+> Data models, redaction helpers, and domain errors for DataHub Tool-Contract RSI.
+
+Imports:
+- `__future__`
+- `dataclasses`
+- `datetime`
+- `re`
+- `typing`
+
+Classes:
+- `RsiError`
+  - Structured domain error for DataHub RSI operations.
+  - methods: __init__
+- `ToolFrictionEvent`
+  - Single recorded DataHub tool invocation telemetry event.
+  - methods: __post_init__, to_dict, from_dict
+- `RsiVerificationReport`
+  - Sandbox verification result for an RSI contract proposal.
+  - methods: to_dict
+- `RsiProposal`
+  - Candidate or active contract self-improvement proposal.
+  - methods: to_dict, from_dict
+- `RsiOverlaySnapshot`
+  - Immutable compiled snapshot of active RSI contract overlays.
+  - methods: empty, to_dict
+
+Functions:
+- `now_iso`
+  - Return current UTC timestamp in ISO-8601 Z format.
+- `contains_secret`
+  - Return True when ``text`` appears to contain credential or secret material.
+- `redact_text`
+  - Redact secret patterns from ``text`` and optionally clamp its length.
+- `_sanitize_value`
+- `sanitize_sample_args`
+  - Return a secret-redacted, size-bounded copy of tool arguments safe for storage & replay.
+
+
+## `app/research_web/datahub/rsi/service.py`
+
+Module docstring:
+> Thread-safe orchestration service for DataHub Tool-Contract RSI.
+
+Imports:
+- `__future__`
+- `collections`
+- `collections.abc`
+- `core.observability`
+- `dataclasses`
+- `diagnoser`
+- `models`
+- `pathlib`
+- `sqlite3`
+- `store`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+- `verifier`
+
+Classes:
+- `DataHubRSIService`
+  - Lazy, thread-safe RSI service coordinating telemetry, diagnosis, verification & overlays.
+  - methods: __init__, db_path, _invalidate_overlay_locked, get_overlay_snapshot, record_invocation, maybe_auto_evaluate, get_telemetry, list_proposals, get_proposal, get_status, evaluate_cycle, approve_proposal, reject_proposal, rollback_proposal
+
+Functions:
+- `_normalize_str_tuple`
+
+
+## `app/research_web/datahub/rsi/store.py`
+
+Module docstring:
+> Strict-lazy SQLite (or in-memory) persistence for DataHub Tool-Contract RSI.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `core.observability`
+- `json`
+- `models`
+- `os`
+- `pathlib`
+- `sqlite3`
+- `threading`
+- `typing`
+- `uuid`
+
+Classes:
+- `RsiStore`
+  - Thread-safe lazy SQLite / in-memory store for RSI telemetry, proposals, and audits.
+  - methods: __init__, db_path, _ensure_initialized, _has_existing_db, _tx, _row_to_event, _row_to_proposal, append_event, list_events, get_events_by_ids, count_events, get_proposal, get_proposal_by_fingerprint, save_proposal, list_proposals, append_audit, list_audit_log
+
+
+## `app/research_web/datahub/rsi/verifier.py`
+
+Module docstring:
+> Sandbox replay verification for DataHub Tool-Contract RSI proposals.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contract_policy`
+- `core.observability`
+- `models`
+- `task_contracts`
+- `typing`
+
+Functions:
+- `_static_alias_map`
+- `_static_drop_fields`
+- `_make_check`
+- `_verify_alias_mapping`
+- `_verify_drop_unknown_field`
+- `_verify_instruction_note`
+- `_verify_fallback_guidance`
+- `_verify_source_route_hint`
+- `verify_proposal`
+  - Verify a candidate RSI proposal in a read-only sandbox before activation or review.
+
+
+## `app/research_web/datahub/rsi_monthly_store.py`
+
+Module docstring:
+> Persistent pure-stdlib SQLite monthly MarketStore and account binding registry.
+
+Imports:
+- `__future__`
+- `calendar`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `json`
+- `market_store`
+- `market_store.models`
+- `market_store.operation`
+- `math`
+- `monthly_facts`
+- `pathlib`
+- `re`
+- `readiness`
+- `readiness_receipts`
+- `sqlite3`
+- `threading`
+- `typing`
+
+Classes:
+- `RsiMonthlyStore`
+  - SQLite-backed append-only monthly MarketStore + provenance & binding registry.
+  - methods: __init__, _connect, _init_schema, _load_batches, history, commit_batch, version, watermark, read_range, find_gaps, freeze, export_restore, ingest_monthly_observations, grant_binding, revoke_binding, _row_to_binding_dict, get_binding, list_bindings, _is_active_binding, can_read_scope_keys, _lookup_receipts, _row_to_provenance, _lookup_realtime_provenance, _lookup_provenance, resolve_binding, status
+
+Functions:
+- `calendar_month_end`
+  - Return calendar month-end date for `YYYY-MM`.
+- `default_config_digest`
+- `default_semantic_digest`
+- `monthly_dataset_identity`
+- `_storage_key`
+  - Canonical storage key independent of per-user `owner_id` so authorized
+- `_validate_owner`
+- `_utc`
+
+
+## `app/research_web/datahub/rsi_routes.py`
+
+Module docstring:
+> HTTP routes for DataHub Tool-Contract RSI (Recursive Self-Improvement).
+
+Imports:
+- `__future__`
+- `contract_policy`
+- `core.observability`
+- `fastapi`
+- `fastapi.responses`
+- `pathlib`
+- `pydantic`
+- `rsi.models`
+- `rsi.service`
+- `starlette.concurrency`
+- `typing`
+
+Classes:
+- `_StrictModel`
+- `EvaluateCycleRequest`
+- `ProposalDecisionRequest`
+
+Functions:
+- `_error`
+- `_enforce_write_guard`
+- `get_or_init_rsi_service`
+  - Return or lazily attach a ``DataHubRSIService`` and register its overlay provider.
+- `_rsi_service`
+- `_wrap_collection`
+- `get_rsi_status`
+  - 查看 DataHub 工具契约自进化（RSI）汇总状态与高频摩擦工具榜（惰性只读）。
+- `list_rsi_telemetry`
+  - 查询 DataHub 工具调用摩擦遥测记录（惰性只读）。
+- `list_rsi_proposals`
+  - 列出工具契约自进化提案与已生效/已回滚规则。
+- `evaluate_rsi_cycle`
+  - 运行一轮工具契约摩擦聚类诊断、沙箱回放验证与低风险提案自动激活。
+- `approve_rsi_proposal`
+  - 显式批准待审批的契约自进化提案并激活热更新。
+- `reject_rsi_proposal`
+  - 拒绝待审批的契约自进化提案。
+- `rollback_rsi_proposal`
+  - 一键回滚已生效的契约自进化规则，立即撤销对应热更新。
 
 
 ## `app/research_web/datahub/security.py`
@@ -11275,6 +11647,76 @@ Functions:
 - `ctx_name`
 
 
+## `app/research_web/fingpt_harness/branch_rerun.py`
+
+Module docstring:
+> Single-Chapter Subagent Rerun + Lead Synthesis Refresh for FinGPT Harness.
+
+Imports:
+- `__future__`
+- `adapters`
+- `asyncio`
+- `collaboration`
+- `copy`
+- `core.observability`
+- `events`
+- `mcp_bridge`
+- `pathlib`
+- `subagents`
+- `time`
+- `typing`
+- `uuid`
+
+Functions:
+- `_branch_matches`
+- `resolve_branch_rerun_target`
+  - Locate the target collaboration turn, branch entry, and branch index in the session ledger.
+- `_read_branch_summary_text`
+  - Read a branch's persisted `summary.md` safely within workspace bounds, falling back to `summary_excerpt`.
+- `build_branch_rerun_prompt`
+  - Assemble targeted single-chapter rerun prompt preserving original mission and sibling boundaries.
+- `build_rerun_synthesis_prompt`
+  - Build lead synthesis refresh prompt merging the updated chapter with all preserved sibling chapters.
+- `_build_rerun_synthesis_instructions`
+- `run_branch_rerun`
+  - Re-execute one chapter branch in-place, preserve siblings, and optionally refresh lead synthesis.
+
+
+## `app/research_web/fingpt_harness/chart_renderer.py`
+
+Module docstring:
+> Deterministic institutional-grade high-DPI `.chart.json` (v1/v2) PNG renderer.
+
+Imports:
+- `__future__`
+- `chart_spec`
+- `core.observability`
+- `dataclasses`
+- `io`
+- `math`
+- `pathlib`
+- `threading`
+- `typing`
+
+Classes:
+- `RenderedChart`
+  - High-DPI rendered chart PNG bytes plus normalized caption/footnote metadata.
+
+Functions:
+- `resolve_cjk_font_stack`
+  - Register bundled CJK TTF with matplotlib and return (primary_font_path, family_chain).
+- `_make_font_props`
+- `_format_axis_header`
+- `_render_matplotlib_png`
+  - Render a resolved single-view chart payload to high-DPI PNG bytes via OO Agg Figure.
+- `render_chart_spec`
+  - Validate & render a `.chart.json` v1/v2 spec into a high-DPI institutional PNG.
+- `render_chart_spec_png`
+  - Render a `.chart.json` v1/v2 spec directly to high-DPI PNG bytes.
+- `render_chart_file`
+  - Read, validate, and render a `.chart.json` file from disk safely.
+
+
 ## `app/research_web/fingpt_harness/chart_spec.py`
 
 Module docstring:
@@ -11327,6 +11769,73 @@ Functions:
   - Render a validated `.chart.json` v1/v2 spec (or specific view) to crisp HD PNG bytes.
 
 
+## `app/research_web/fingpt_harness/citations.py`
+
+Module docstring:
+> Authoritative 1:1 citation ledger injection and deterministic reconciliation for FinGPT Harness.
+
+Imports:
+- `__future__`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `events`
+- `re`
+- `typing`
+- `urllib.parse`
+
+Classes:
+- `LocalLegendEntry`
+- `CitationReconciliationResult`
+- `_SourceProfile`
+
+Functions:
+- `build_citation_discipline_rule`
+  - Return the canonical Chinese anti-renumbering citation instruction clause.
+- `_compact_date`
+- `_compact_url_hint`
+- `_source_signal_priority`
+  - Compute a deterministic priority tuple (higher is more important) for budget selection.
+- `_format_authoritative_source_line`
+  - Format a single compact, high-signal authoritative `[S#]` ledger entry.
+- `_select_prioritized_sources`
+  - Select up to `max_entries` sources preserving branch/group diversity, sorted by citation index.
+- `build_authoritative_source_ledger_block`
+  - Build a compact, deduplicated, budget-capped `[S#]` source index for prompt injection.
+- `_compute_fenced_line_mask`
+  - Linear-time O(N) mask marking lines inside or bounding fenced code blocks.
+- `_extract_urls`
+- `_extract_artifact_paths`
+- `_extract_tickers`
+  - Return (full_tickers, base_codes) extracted from text.
+- `_is_workspace_artifact_entry`
+- `_extract_categories`
+- `_extract_providers`
+- `_extract_lexical_tokens`
+- `_extract_dates`
+- `_extract_hostnames`
+- `_parse_local_legend`
+  - Detect a local `[S#]` legend/appendix block and return (entries, legend_line_indices).
+- `_build_source_profile`
+- `_score_entry_vs_profile`
+  - Return (similarity_score, has_hard_conflict) for a local legend entry vs a session source.
+- `_detect_legend_divergence`
+  - Return True if the local legend diverges from the session's authoritative source ledger.
+- `_build_workspace_doc_title`
+- `_register_clean_source`
+  - Register a clean document/web source into ledger (if provided) or cloned working_sources.
+- `_rewrite_inline_citations_in_segment`
+  - Rewrite or strip `[S#]` tokens in a non-code prose segment (preserving inline code).
+- `_rewrite_legend_line`
+  - Update a local legend definition line to use its authoritative `[S<m>]` ID (or drop broken ID).
+- `_attach_uncited_source_urls`
+  - Append `[S<n>]` after inline links/bare URLs matching captured sources (skip code & images).
+- `reconcile_report_citations`
+  - Deterministically align report `[S#]` citations 1:1 with the authoritative session ledger.
+- `align_report_citations`
+  - Reconcile local `[S#]` legends, strip dangling out-of-range tags, and attach captured URL tags.
+
+
 ## `app/research_web/fingpt_harness/collaboration.py`
 
 Module docstring:
@@ -11336,6 +11845,7 @@ Imports:
 - `__future__`
 - `adapters`
 - `asyncio`
+- `citations`
 - `collections.abc`
 - `copy`
 - `core.observability`
@@ -11372,6 +11882,98 @@ Functions:
   - Execute the 3-stage explicit multi-harness collaboration pipeline.
 
 
+## `app/research_web/fingpt_harness/compare_prefetch.py`
+
+Module docstring:
+> Deterministic parallel DataHub prefetcher & quantitative comparator for FinGPT `/compare` Studio V2.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `core.observability`
+- `datahub.contract_policy`
+- `datahub.contracts`
+- `datetime`
+- `json`
+- `math`
+- `mentions`
+- `re`
+- `store`
+- `time`
+- `typing`
+- `uuid`
+- `workspace`
+
+Functions:
+- `_latest_completed_cn_session`
+  - Return the latest completed weekday strictly before `ref_date` (avoids unclosed intraday gaps).
+- `_parse_iso_date_str`
+- `_format_custom_window_label`
+- `normalize_compare_options`
+  - Validate and normalize user-provided `/compare` timeframe, dimension, base, and benchmark options.
+- `_infer_market_and_type`
+- `_normalize_asset_class`
+- `_default_currency_and_unit`
+- `_resolve_compare_profile`
+- `_lookup_fallback_by_symbol`
+- `resolve_compare_targets`
+  - Resolve 2–6 structured comparison targets from `@` ticker anchors and explicit prompt mentions.
+- `_safe_float`
+- `_parse_cn_number`
+  - Parse numeric or Chinese-suffixed strings (e.g. '42.15%', '3615.42亿元', '-5600万元', 'False').
+- `_parse_yi_value`
+  - Parse a value expressed in Chinese units into 亿元 (or plain float if already numeric).
+- `_extract_date_str`
+- `_extract_price`
+- `_extract_bar_amount`
+- `_extract_bar_turnover_rate`
+- `_normalize_symbol_key`
+- `_split_date_chunks`
+  - Split a date span into inclusive <=max_days chunks (guards `limit=500` on commodity/futures).
+- `_resolve_index_kline_candidates`
+- `_call_datahub`
+  - Execute one DataHub business tool with contract normalization and bounded timeout.
+- `_compute_daily_returns`
+- `_compute_pearson_corr`
+- `_compute_series_analytics`
+  - Compute base=100 NAV curve, period/annualized return, volatility, max drawdown, Sharpe, Calmar, and win rate.
+- `_compute_annual_returns`
+  - Compute calendar-year return breakdown with partial-year annotations across aligned trading dates.
+- `_compute_correlation_matrix`
+  - Compute symmetric N×N daily-return Pearson correlation matrix on aligned trading dates.
+- `_align_price_maps`
+  - Align multi-asset daily price series onto a common trading calendar without lookahead.
+- `_downsample_indices`
+- `_align_benchmark_to_dates`
+  - Align benchmark prices onto `aligned_dates` without shrinking primary assets or introducing lookahead.
+- `_compute_benchmark_relative_metrics`
+  - Compute excess return (%), Beta, and annualized Information Ratio vs benchmark on exact overlapping dates.
+- `_extract_cn_financials`
+  - Extract latest PIT-compliant CN financial metrics, YoY growth, and exact TTM revenue.
+- `_extract_cn_indicators_supplement`
+  - Extract debt_to_asset_pct, BPS, OCF per share / OCF, and margin backups from `indicators`.
+- `_extract_cn_profitability_supplement`
+  - Extract gross margin, EPS TTM, and total share count from baostock profitability rows.
+- `_extract_cn_cashflow_supplement`
+  - Extract OCF/Net Profit ratio (`CFOToNP`) from baostock cash_flow rows.
+- `_extract_overseas_financials`
+  - Extract best-effort overseas financial ratios/highlights without fabricating unavailable values.
+- `_extract_overseas_cashflow`
+- `_extract_fund_profile`
+  - Parse Eastmoney `get_fund_detail(dataset='profile')` field/value rows cleanly.
+- `_extract_consensus_expect`
+  - Extract FY1/FY2 consensus EPS & net profit from `get_stock_consensus(view='expect')`.
+- `_build_compare_chart_spec`
+  - Build RWB v2 multi-view InteractiveChartSpec (normalized NAV + optional benchmark, return/drawdown, relative strength).
+- `_build_metric_rows`
+  - Build asset-class-adaptive grouped comparison matrix rows with best-in-row direction.
+- `run_compare_prefetch`
+  - Concurrently prefetch aligned multi-asset bars, quotes, financials, consensus, flow, fund profiles, and benchmark.
+- `_fmt_metric_cell`
+- `format_compare_bundle_for_prompt`
+  - Format the verified V2 pre-fetched comparison bundle into a concise grounded prompt block.
+
+
 ## `app/research_web/fingpt_harness/cross_review.py`
 
 Module docstring:
@@ -11381,6 +11983,7 @@ Imports:
 - `__future__`
 - `adapters`
 - `asyncio`
+- `citations`
 - `copy`
 - `core.observability`
 - `events`
@@ -11399,6 +12002,41 @@ Functions:
 - `build_cross_review_prompt`
 - `run_cross_review_turn`
   - Execute an independent cross-review turn without mutating any prior turn or report.
+
+
+## `app/research_web/fingpt_harness/event_bus.py`
+
+Module docstring:
+> FinGPT External Harness SSE ring-buffer event bus, live streaming, and completion notifications.
+
+Imports:
+- `__future__`
+- `adapters`
+- `asyncio`
+- `collections`
+- `collections.abc`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `time`
+- `typing`
+
+Classes:
+- `_SessionEventStream`
+- `_ActiveTurn`
+  - methods: register_adapter, register_task, all_adapters
+
+Functions:
+- `prune_event_buffers`
+  - Evict expired or excess idle session event ring buffers.
+- `publish_session_event`
+  - Append event to session ring buffer and fan out to all live SSE subscriber queues.
+- `dispatch_completion_notification`
+  - Fail-safe lazy completion notification dispatcher; never raises or blocks turn completion.
+- `stream_session_events`
+  - Replay buffered events (seq > after_seq) and stream live events until turn completion.
+- `subscribe_session_events`
+  - Async generator yielding ('snapshot', detail), granular events, or ('heartbeat', None).
 
 
 ## `app/research_web/fingpt_harness/events.py`
@@ -11467,6 +12105,8 @@ Functions:
 - `_web_title_domain_key`
 - `_merge_web_source`
 - `_source_citation_index`
+- `format_subagent_live_action`
+  - Build a crisp Chinese live-action line for a running subagent row.
 - `normalize_harness_display_name`
   - Remove legacy '(agy)' / '(dsh)' parenthetical abbreviations from unmodified default labels.
 - `strip_mcp_tool_prefix`
@@ -11481,10 +12121,13 @@ Functions:
   - Map an unwrapped tool name onto the locked V2-M1 timeline `kind` taxonomy.
 - `is_meta_or_error_source`
   - Return True if a source entry came from a meta/discovery tool or failed/error tool response.
+- `_format_mcp_error_code_and_message`
 - `unwrap_mcp_error_message`
   - Extract a clean, human-readable Chinese error reason from raw MCP CallToolResult envelopes or dicts.
 - `normalize_focus_selection`
   - Validate and normalize a partial follow-up focus selection payload.
+- `normalize_focus_selections`
+  - Normalize a list of quoted report excerpts + optional annotations.
 - `_normalize_institution`
 - `_extract_source_date`
 - `format_source_query_group`
@@ -11495,7 +12138,7 @@ Functions:
 - `deduplicate_sources`
   - Purify meta/error sources and deduplicate web sources by canonical URL or (title, domain).
 - `align_report_citations`
-  - Append matching [S<n>] tags after inline links/bare URLs matching captured sources (skip code & images).
+  - Reconcile local `[S#]` legends, strip dangling out-of-range tags, and attach captured URL tags.
 - `normalize_reasoning_effort`
 - `_attach_attribution`
 - `apply_file_attributions`
@@ -11555,6 +12198,7 @@ Module docstring:
 Imports:
 - `PIL`
 - `__future__`
+- `chart_renderer`
 - `chart_spec`
 - `core.observability`
 - `csv`
@@ -11564,6 +12208,7 @@ Imports:
 - `html`
 - `io`
 - `json`
+- `math`
 - `orchestrator`
 - `pathlib`
 - `re`
@@ -11606,9 +12251,25 @@ Functions:
 - `_infer_numeric_alignments`
 - `_classify_callout`
 - `_parse_markdown_blocks`
+- `_format_citation_cluster`
+  - Normalize `[S1]`, `[S2][S3]`, `[1](#fg-source-1)` clusters into clean `1,2` superscript text.
 - `_tokenize_inline`
   - Split inline Markdown text into (kind, value) tokens: text/bold/italic/code/citation/link.
+- `_humanize_source_param`
+- `_strip_machine_dump`
+- `humanize_source_title`
+  - Humanize machine tool/DataHub source titles and strip raw field dumps.
+- `humanize_source_provider`
+  - Convert internal provider codes (e.g. `eastmoney_market`, `ext_alphadesk`) into clean labels.
+- `_format_source_date_short`
+- `_prepare_bibliography_sources`
+  - Deduplicate sources and build a 1:1 raw-ID -> sequential bibliography index `[1]..[N]` map.
+- `_resolve_export_sources`
+  - Ensure deduplicated bibliography sources & citation_map exist even for synthetic ExportContext.
+- `_structured_source_entry`
 - `_format_source_entry`
+- `_markdown_has_equivalent_bibliography`
+  - Return True if the markdown already ends with an equivalent bibliography section.
 - `render_report_markdown`
   - Render standalone Markdown report or personal notes with metadata and bibliography.
 - `_docx_set_font`
@@ -11619,6 +12280,7 @@ Functions:
 - `_docx_add_inline_runs`
 - `_docx_add_callout`
 - `_docx_add_three_line_table`
+- `_fallback_image_notice`
 - `_docx_add_chart`
 - `_build_cover_meta_rows`
 - `render_report_docx`
@@ -11653,6 +12315,44 @@ Imports:
 Functions:
 - `structured_file_preview`
   - Return structured JSON preview for a workspace file (image, CSV/XLSX table, text/code, PDF, binary).
+
+
+## `app/research_web/fingpt_harness/harness_resolution.py`
+
+Module docstring:
+> FinGPT External Harness access checks, harness/transport resolution, and skill catalog helpers.
+
+Imports:
+- `__future__`
+- `adapters`
+- `collections.abc`
+- `copy`
+- `core.observability`
+- `events`
+- `os`
+- `tenant_policy`
+- `typing`
+
+Functions:
+- `is_external_harness_allowed`
+  - Fail-closed access check: only primary/trusted single-user/admin accounts may use external harnesses.
+- `require_external_harness_access`
+- `is_builtin_engine_id`
+- `coerce_harness_spec`
+  - Normalize a registry object or dict into a mutable harness spec dict.
+- `resolve_harness_spec`
+  - Resolve and validate an external harness spec, effective model, effort, and transport.
+- `select_turn_adapter`
+  - Select primary adapter, optional ACP->CLI fallback adapter, and canonical transport label.
+- `normalize_skill_id_list`
+  - Deduplicate, trim, and bound explicit skill IDs.
+- `list_available_skills`
+  - List enabled public skills from the workbench capability catalog for the `/` Skill picker.
+- `resolve_skill_records`
+  - Resolve full Skill instructions & companion files from workbench capabilities.
+- `lookup_skill_name`
+- `build_mounted_capabilities`
+  - Build the session-level mounted MCP modules and active/pinned skills projection.
 
 
 ## `app/research_web/fingpt_harness/history_store.py`
@@ -11820,6 +12520,7 @@ Imports:
 - `collections.abc`
 - `core.observability`
 - `dataclasses`
+- `datahub.contract_policy`
 - `datahub.task_contracts`
 - `events`
 - `fastapi`
@@ -11895,12 +12596,12 @@ Functions:
 - `_extract_bearer`
 - `_local_mcp_access_allowed`
 - `_summarize_tool_title`
-- `_concise_tool_schema`
-  - Build a compact parameter schema summary from describe_business_tool for LLM self-correction.
-- `_build_fallback_guidance`
-  - Return explicit non-retry fallback instructions for quiet_hours, invalid_date_range, and outages.
 - `_validate_business_tool_args`
-  - Pre-validate DataHub business tool arguments and raise actionable MCPToolError on failure.
+  - Delegate business tool validation to contract_policy and wrap violations into MCPToolError.
+- `_detect_market_hint`
+  - Best-effort market hint (CN/HK/US/MACRO/UNKNOWN) from tool name and raw arguments.
+- `_record_rsi_telemetry`
+  - Record tool invocation friction telemetry to DataHubRSIService (best-effort, never raises).
 - `_execute_local_datahub_tool`
 - `_decode_skill_file_bytes`
 - `_collect_skill_companion_files`
@@ -11940,7 +12641,7 @@ Functions:
 - `_format_ticker_item`
 - `_score_ticker_row`
 - `_synthesize_six_digit_multi_assets`
-  - Synthesize direct 6-digit ETF, index, bond, or public fund candidates when not in catalog.
+  - Synthesize direct 6-digit ETF, index, bond, CSI/CNI/Huazheng/SW index, or public fund candidates when not in catalog.
 - `_resolve_asset_directory`
 - `_resolve_multi_asset_directory`
 - `_watchlist_ticker_rows`
@@ -11956,13 +12657,15 @@ Functions:
 ## `app/research_web/fingpt_harness/multi_asset_directory.py`
 
 Module docstring:
-> Account-scoped full-market CN ETF, public fund, and active convertible bond directory.
+> Account-scoped full-market CN ETF, public fund, active convertible bond, and official index directory.
 
 Imports:
 - `__future__`
 - `asset_directory`
+- `asset_official_indices`
 - `asyncio`
 - `core.observability`
+- `datahub.overseas_index_identity`
 - `datetime`
 - `httpx`
 - `json`
@@ -11977,7 +12680,7 @@ Imports:
 
 Classes:
 - `MultiAssetDirectory`
-  - Lazy, TTL-cached directory for all CN ETFs, public funds, and active convertible bonds.
+  - Lazy, TTL-cached directory for CN ETFs, public funds, convertible bonds, and official indices.
   - methods: __init__, active, stats, _is_fresh, _compile_rows, _ensure_disk_loaded, _persist_cache, _fetch_all, _refresh_runner, trigger_refresh, ensure_loaded, search, close
 
 Functions:
@@ -11986,6 +12689,14 @@ Functions:
   - Parse `fundcode_search.js` into compact `[symbol, code, name, py_low, asset_type, market]` rows.
 - `parse_eastmoney_cb_rows`
   - Parse active listed SH/SZ convertible bonds from `RPT_BOND_CB_LIST`.
+- `parse_csindex_rows`
+  - Parse official CSI/SSE/BSE index rows from `csindex.com.cn/csindex-home/index-list/query-index-item`.
+- `parse_cni_index_rows`
+  - Parse official Shenzhen & CNI (国证) index rows from `cnindex.com.cn/index/indexList`.
+- `parse_hsi_schi_rows`
+  - Parse official Hang Seng Indexes Simplified Chinese catalog from `hsi.com.hk`.
+- `parse_huazheng_index_rows`
+  - Parse official Huazheng (华证) index rows from `idmt.chindices.com/idmt-backend/api/v2/index/query`.
 
 
 ## `app/research_web/fingpt_harness/notes.py`
@@ -12053,41 +12764,51 @@ Imports:
 - `__future__`
 - `adapters`
 - `asyncio`
-- `collaboration`
-- `collections`
 - `collections.abc`
-- `copy`
 - `core.observability`
-- `cross_review`
-- `dataclasses`
+- `event_bus`
 - `events`
 - `file_preview`
+- `harness_resolution`
 - `json`
 - `linkages`
 - `mcp_bridge`
 - `notes`
-- `os`
 - `pathlib`
+- `prompt_builder`
+- `resume_handoff`
 - `store`
-- `tenant_policy`
+- `subagents`
 - `time`
+- `turn_dispatch`
+- `turn_streaming`
 - `typing`
-- `uuid`
 - `workspace`
 
 Classes:
-- `_SessionEventStream`
-- `_ActiveTurn`
-  - methods: register_adapter, register_task, all_adapters
 - `FinGPTHarnessOrchestrator`
   - Manages external-harness FinGPT sessions, instant switching, handoff, and streaming turns.
-  - methods: __init__, get_history_store, get_multi_asset_directory, get_library_picker, _check_access, _resolve_harness_spec, _coerce_spec, _assert_external_session_row, _workspace, _get_event_stream, _last_event_seq, _prune_event_buffers, _publish, _publish_snapshot, has_active_turn, list_sessions, create_session, _normalize_skill_id_list, list_available_skills, _resolve_skill_records, _lookup_skill_name, _build_mounted_capabilities, update_context, switch_harness, _session_organization, detail, list_workspace_files, read_workspace_file_preview, structured_preview, upload_files, set_input_included, remove_input, add_library_reference, get_notes, update_notes, append_note_excerpt, export_notes, resolve_workspace_file, record_mcp_datahub_call, start_turn, _run_turn, _maybe_dispatch_completion_notification, start_cross_review, stop_turn, steer_turn, resume_turn, stream_session_events, subscribe_events, close
+  - methods: __init__, _register_turn_subagents, _unregister_turn_subagents, handle_subagent_mcp_call, get_history_store, get_multi_asset_directory, get_library_picker, _check_access, _resolve_harness_spec, _coerce_spec, _assert_external_session_row, _workspace, _get_event_stream, _last_event_seq, _prune_event_buffers, _publish, _publish_snapshot, has_active_turn, list_sessions, create_session, _normalize_skill_id_list, list_available_skills, _resolve_skill_records, _lookup_skill_name, _build_mounted_capabilities, update_context, switch_harness, _session_organization, detail, list_workspace_files, read_workspace_file_preview, structured_preview, upload_files, set_input_included, remove_input, add_library_reference, _project_notes_payload, get_notes, update_notes, append_note_excerpt, export_notes, resolve_workspace_file, record_mcp_datahub_call, start_turn, _run_turn, _maybe_dispatch_completion_notification, start_cross_review, start_branch_rerun, stop_turn, steer_turn, resume_turn, stream_session_events, subscribe_events, close
+
+
+## `app/research_web/fingpt_harness/prompt_builder.py`
+
+Module docstring:
+> FinGPT External Harness prompt, instruction, handoff, and AdapterContext builders.
+
+Imports:
+- `__future__`
+- `adapters`
+- `citations`
+- `core.observability`
+- `events`
+- `notes`
+- `pathlib`
+- `subagents`
+- `typing`
+- `workspace`
 
 Functions:
-- `is_external_harness_allowed`
-  - Fail-closed access check: only primary/trusted single-user/admin accounts may use external harnesses.
-- `require_external_harness_access`
-- `is_builtin_engine_id`
 - `build_mode_instructions`
   - Build adaptive V3-M2 FinGPT instructions (free Agent by default vs 2-level AlphaEngine Deep Research & /plan).
 - `build_referenced_tickers_block`
@@ -12095,13 +12816,62 @@ Functions:
 - `build_referenced_materials_block`
   - Format explicit `@` referenced workspace files / frozen knowledge & report materials.
 - `build_focus_selection_block`
-  - Format a targeted partial-revision contract for a user-selected report excerpt.
+  - Format a targeted partial-revision contract for one or multiple quoted report excerpts.
 - `build_checkpoint_resume_prefix`
   - Compile a Host checkpoint resume prompt preserving completed steps, sources, files, and unfinished items.
 - `build_included_inputs_manifest`
   - Format included workspace uploads & frozen library references for prompt injection.
 - `build_handoff_prompt`
   - Assemble Host authoritative cross-harness handoff context from the session ledger.
+- `build_explicit_skills_contract`
+  - Sync skill companion assets into workspace and format the explicit skills prompt block.
+- `build_branch_rerun_skills_block`
+  - Format pinned session skills block for branch rerun prompts.
+- `build_outline_single_agent_instruction`
+  - Format a confirmed `/plan` outline for single-agent execution.
+- `build_steer_prefix`
+  - Build concise mid-run steering notice referencing preserved partial steps and files.
+- `compose_turn_prompt`
+  - Select native resume vs cross-harness handoff vs fresh prompt and prepend reference blocks.
+- `build_adapter_context`
+  - Build a normalized AdapterContext from a resolved harness spec.
+
+
+## `app/research_web/fingpt_harness/resume_handoff.py`
+
+Module docstring:
+> FinGPT External Harness cross-review, branch rerun, stop, steer, checkpoint resume, and teardown flows.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `branch_rerun`
+- `copy`
+- `core.observability`
+- `cross_review`
+- `event_bus`
+- `events`
+- `harness_resolution`
+- `notes`
+- `prompt_builder`
+- `time`
+- `typing`
+- `uuid`
+- `workspace`
+
+Functions:
+- `start_cross_review_flow`
+  - Start an independent one-click Cross-Review / Red-Team turn without mutating prior turns.
+- `start_branch_rerun_flow`
+  - Re-execute a single chapter/worker branch and optionally refresh lead synthesis.
+- `stop_turn_flow`
+  - Stop active turn cleanly (SIGTERM -> SIGKILL all process groups) while preserving partial artifacts.
+- `steer_turn_flow`
+  - Interrupt active turn (preserving partial progress/files), record steered step, and start continuation turn.
+- `resume_turn_flow`
+  - Resume an interrupted/failed session from its latest checkpoint (same harness or switched harness).
+- `close_orchestrator_flow`
+  - Terminate all running external harness subprocess groups cleanly on shutdown.
 
 
 ## `app/research_web/fingpt_harness/routes.py`
@@ -12112,6 +12882,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `collections.abc`
+- `compare_prefetch`
 - `core.observability`
 - `datetime`
 - `events`
@@ -12136,6 +12907,11 @@ Classes:
 - `CollaborationWorkerPayload`
 - `CollaborationConfigPayload`
 - `CrossReviewRequest`
+- `RerunBranchRequest`
+- `ConfirmedOutlineChapterSpecPayload`
+- `ConfirmedOutlinePayload`
+- `CompareOptionsPayload`
+- `ComparePreviewRequest`
 - `StartTurnRequest`
 - `SteerTurnRequest`
 - `ResumeTurnRequest`
@@ -12199,6 +12975,127 @@ Functions:
 - `_estimate_col_width_px`
 - `preview_xlsx_spreadsheet`
   - Safely parse multi-sheet `.xlsx`/`.xlsm` with styled grid, merges, widths, and legacy table compat.
+
+
+## `app/research_web/fingpt_harness/subagents.py`
+
+Module docstring:
+> Unified single-level subagent engine for FinGPT Harness.
+
+Imports:
+- `__future__`
+- `adapters`
+- `asyncio`
+- `citations`
+- `collaboration`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `events`
+- `mcp_bridge`
+- `pathlib`
+- `re`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `_SubagentHandle`
+- `TurnSubagentSession`
+  - Manages all bounded-concurrency single-level subagents spawned within one parent turn.
+  - methods: __init__, _is_cancelled, ensure_collaboration_meta, _sync_and_publish_meta, _scan_workspace_diff, spawn, _run_subagent, wait, wait_all_unbounded, total_usage, cancel_all
+
+Functions:
+- `_slugify_subagent_token`
+- `is_synthesis_chapter`
+  - Return True when an outline chapter represents final synthesis/outlook rather than independent research.
+- `partition_outline_chapters`
+  - Split confirmed outline chapters into (independent_research_chapters, synthesis_chapters).
+- `strip_subtask_number_prefix`
+  - Strip an optional leading `1.1 ` / `2.3、` prefix from a subtask label.
+- `format_confirmed_outline_todo_markdown`
+  - Render a confirmed 2-level outline into `artifacts/todo.md` compatible with `parse_todo_tree`.
+- `normalize_confirmed_outline`
+  - Validate and normalize structured `confirmed_outline` payload from POST /turns.
+- `format_chapter_spec_directives`
+  - Render explicit per-chapter deliverable and skill perspective directives.
+- `_build_subagent_system_instructions`
+- `run_confirmed_outline_turn`
+  - Execute a confirmed `/plan` outline via parallel chapter subagents (cap 5) + lead synthesis.
+
+
+## `app/research_web/fingpt_harness/turn_dispatch.py`
+
+Module docstring:
+> FinGPT External Harness turn dispatch: material attachment, collab, outline-parallel, and single-harness launch.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `collaboration`
+- `compare_prefetch`
+- `copy`
+- `core.observability`
+- `event_bus`
+- `events`
+- `harness_resolution`
+- `pathlib`
+- `prompt_builder`
+- `store`
+- `subagents`
+- `time`
+- `typing`
+- `uuid`
+- `workspace`
+
+Functions:
+- `_attach_referenced_materials`
+  - Validate workspace files and freeze referenced knowledge/report materials before turn start.
+- `_record_explicit_skill_timeline`
+- `_build_user_message_entry`
+- `_launch_collaboration_turn`
+- `_launch_confirmed_outline_turn`
+- `start_turn_flow`
+  - Start one streaming external-harness turn (202 accepted).
+
+
+## `app/research_web/fingpt_harness/turn_streaming.py`
+
+Module docstring:
+> FinGPT External Harness single-turn event streaming loop and MCP DataHub call recording.
+
+Imports:
+- `__future__`
+- `adapters`
+- `asyncio`
+- `citations`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `events`
+- `mcp_bridge`
+- `pathlib`
+- `time`
+- `typing`
+- `uuid`
+- `workspace`
+
+Classes:
+- `_TurnStreamState`
+
+Functions:
+- `record_mcp_datahub_call`
+  - Host-side /mcp/harness call interceptor: purifies sources, unwraps tools/skills, and updates timeline.
+- `_find_assistant_msg`
+- `_update_turn_record`
+- `_scan_workspace_diff`
+- `_handle_tool_call_event`
+- `_handle_tool_result_event`
+- `_handle_discrete_event`
+  - Process one non-delta adapter event against a freshly loaded session ledger.
+- `_finalize_turn`
+- `run_single_harness_turn`
+  - Execute one single-harness streaming turn with ACP->CLI fallback and deterministic finalization.
 
 
 ## `app/research_web/fingpt_harness/workspace.py`
@@ -14559,14 +15456,13 @@ Functions:
 ## `app/research_web/local_store/reader.py`
 
 Module docstring:
-> Read-only priority hit layer for WorkDisk-backed LocalDataStore.
+> Read-only priority hit layer for WorkDisk-backed LocalDataStore & Unified Research Lake.
 
 Imports:
 - `__future__`
-- `bisect`
 - `collections.abc`
+- `core.lake_common`
 - `core.observability`
-- `dataclasses`
 - `datahub`
 - `datahub.contracts`
 - `datahub.providers`
@@ -14576,7 +15472,6 @@ Imports:
 - `datahub.providers_bea_archive`
 - `datahub.providers_external`
 - `datahub.providers_kapsarc`
-- `datahub.providers_public_phase2`
 - `datahub.providers_wgc`
 - `datetime`
 - `json`
@@ -14586,36 +15481,19 @@ Imports:
 - `pathlib`
 - `sqlite3`
 - `storage`
+- `threading`
 - `typing`
+- `unified_lake_reader`
 - `uuid`
-- `workdisk`
 - `zlib`
-- `zoneinfo`
 
 Classes:
-- `LocalReadThroughPlan`
-  - Read-through execution plan returned by `LocalDataReader.plan_read_through`.
 - `LocalDataReader`
   - Fast, read-only WorkDisk local-store reader with strict PIT, semantics, and TTL gates.
-  - methods: __init__, _store_ready, _read_raw_originals, _calendar_dates_from_store, _has_open_gaps, _resolve_targets, _filter_target_records, _ranked_source_candidates, _check_coverage_and_freshness, _build_provider_result, _lake_db_path, _open_lake_ro, _lake_has_market_calendar, _lake_calendar_dates, _lake_plan_bars_daily, _lake_plan_non_bar_query, plan_read_through, read_for_business_query, read_market_overview
+  - methods: __init__, _store_ready, _read_raw_originals, _calendar_dates_from_store, _has_open_gaps, _resolve_targets, _filter_target_records, _ranked_source_candidates, _check_coverage_and_freshness, _build_provider_result, plan_read_through, read_for_business_query, read_market_overview
 
 Functions:
-- `_lake_asset_list_date`
-  - Read official listing date from `dim_assets` when present (never synthesize from MIN(trade_date)).
-- `_lake_window_has_coverage_gap`
-  - Return True when lake rows do not cover the requested window and should miss to upstream.
-- `_resolve_global_commodity_lake_candidates`
-  - Resolve DataHub global commodity codes/aliases (incl. COMEXGC <-> GC.CMX) to lake symbols.
-- `_map_lake_source`
-- `_is_live_stock_quote_query`
-  - Live stock quote queries (`get_stock_quote`) must bypass local read-through and hit upstream.
-- `_group_contiguous_date_ranges`
-  - Coalesce sorted ISO dates into compact `(start_date, end_date)` ranges.
-- `_lake_dynamic_adjust_rows`
-  - Pure-stdlib dynamic QFQ/HFQ calculation matching `lake_store.apply_dynamic_adjustment`.
 - `_parse_intraday_bound`
-- `_utc_now`
-- `_weekday_dates`
 - `_all_dates`
 - `_units_dict`
 - `_unit_name_and_currency`
@@ -14650,6 +15528,8 @@ Classes:
   - methods: check_categories, check_datasets, check_cadences, check_symbols, check_calendar_date, check_date_order
 
 Functions:
+- `_resolve_reader`
+- `_legacy_store_initialized`
 - `_resolve_store`
 - `_resolve_engine`
 - `local_store_status`
@@ -14746,6 +15626,62 @@ Functions:
 - `_weekday_dates`
 
 
+## `app/research_web/local_store/unified_lake_reader.py`
+
+Module docstring:
+> Option-A Unified Research Lake read-through mixin (pure stdlib RO SQLite WAL).
+
+Imports:
+- `__future__`
+- `bisect`
+- `collections.abc`
+- `core`
+- `core.observability`
+- `dataclasses`
+- `datahub`
+- `datahub.contracts`
+- `datahub.providers`
+- `datahub.providers_akshare`
+- `datahub.providers_baostock`
+- `datahub.providers_baostock_cashflow`
+- `datahub.providers_public_phase2`
+- `datetime`
+- `json`
+- `math`
+- `models`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `threading`
+- `typing`
+- `workdisk`
+- `zoneinfo`
+
+Classes:
+- `LocalReadThroughPlan`
+  - Read-through execution plan returned by `LocalDataReader.plan_read_through`.
+- `UnifiedLakeReaderMixin`
+  - Thread-local RO connection pool and Option-A unified lake read-through methods.
+  - methods: _lake_db_path, _apply_lake_ro_pragmas, _open_lake_ro, _invalidate_lake_ro, _get_lake_ro, close, __del__, _lake_has_market_calendar, _lake_calendar_dates, _lake_plan_bars_daily, _lake_plan_non_bar_query, _safe_dir_bytes, unified_lake_status_summary, unified_lake_list_open_gaps
+
+Functions:
+- `_utc_now`
+- `_weekday_dates`
+- `_lake_asset_list_date`
+  - Read official listing date from `dim_assets` when present (never synthesize from MIN(trade_date)).
+- `_lake_window_has_coverage_gap`
+  - Return True when lake rows do not cover the requested window and should miss to upstream.
+- `_resolve_global_commodity_lake_candidates`
+  - Resolve DataHub global commodity codes/aliases (incl. COMEXGC <-> GC.CMX) to lake symbols.
+- `_map_lake_source`
+- `_is_live_stock_quote_query`
+  - Live stock quote queries (`get_stock_quote`) must bypass local read-through and hit upstream.
+- `_group_contiguous_date_ranges`
+  - Coalesce sorted ISO dates into compact `(start_date, end_date)` ranges.
+- `_lake_dynamic_adjust_rows`
+  - Pure-stdlib dynamic QFQ/HFQ calculation matching `lake_store.apply_dynamic_adjustment`.
+
+
 ## `app/research_web/local_store/workdisk.py`
 
 Module docstring:
@@ -14753,6 +15689,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `core`
 - `core.observability`
 - `errno`
 - `models`
@@ -14777,7 +15714,6 @@ Functions:
   - Clear the in-process TTL cache for diskutil verification (primarily for tests).
 - `resolve_local_store_root`
   - Resolve local store root without collapsing symlinks via Path.resolve().
-- `_is_under_workdisk`
 - `_check_no_symlinks`
   - Inspect root and every existing ancestor with lstat; return deepest existing directory.
 - `_query_diskutil_plist`
@@ -15263,14 +16199,14 @@ Imports:
 - `datahub.governance_routes`
 - `datahub.onboarding_routes`
 - `datahub.routes`
+- `datahub.rsi_routes`
 - `datetime`
 - `delivery_center`
 - `discovery.routes`
 - `documentation`
 - `dossier_signal_routes`
 - `dossiers.routes`
-- `event_datahub_bridge`
-- ... 69 more
+- ... 71 more
 
 Classes:
 - `NewSession`
@@ -16100,8 +17036,10 @@ Imports:
 - `__future__`
 - `asyncio`
 - `backend`
+- `contextvars`
 - `core.observability`
 - `dataclasses`
+- `datahub.contract_policy`
 - `datahub.task_contracts`
 - `fastapi`
 - `fastapi.responses`
@@ -16118,6 +17056,7 @@ Imports:
 - `re`
 - `secrets`
 - `sqlite3`
+- `time`
 - `tools`
 - `typing`
 - `uuid`
@@ -16132,7 +17071,7 @@ Classes:
   - Strict per-user DataHub + Skills backend; never falls back to another account's runtime.
 - `HarnessMCP`
   - Stateless Streamable HTTP MCP handler for authenticated external agents.
-  - methods: __init__, _check_rate_limit, _authenticate, _report_owner, _recheck_configured_grant, _project_task, _report_edit, _call_tool, _dispatch_one, handle
+  - methods: __init__, _check_rate_limit, _authenticate, _report_owner, _recheck_configured_grant, _project_task, _report_edit, _record_rsi_telemetry, _extract_validation_fields, _execute_business_tool, _call_tool, _dispatch_one, handle
 
 Functions:
 - `_resolve_harness_rate_limit_per_min`
@@ -22640,6 +23579,86 @@ Functions:
   - Recheck whole bytes before a scoped result-cache lookup; no status is cached.
 
 
+## `app/research_web/research_draft_routes.py`
+
+Module docstring:
+> Web-only draft API. Re-resolve the signed-in account on each request.
+
+Imports:
+- `core.observability`
+- `fastapi`
+- `pydantic`
+- `report_workflow_routes`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `research_drafts`
+- `research_rsi`
+- `research_rsi.contracts`
+- `store`
+- `typing`
+- `urllib.parse`
+
+Classes:
+- `LocalCatalogImportBody`
+- `EtfBacktestPlanBody`
+  - methods: _reject_bool_numeric
+
+Functions:
+- `_drafts`
+- `_authenticated_upload_drafts`
+- `list_local_catalog`
+- `import_local_catalog`
+- `sources`
+- `upload_pdf`
+- `preview_upload`
+- `preview`
+- `history`
+- `create`
+- `_research`
+- `current_controls`
+- `control`
+- `inbox`
+- `assignment`
+- `submit_review`
+- `research`
+- `advance`
+- `page_text`
+- `page_image`
+- `backtest_vehicles`
+- `backtest_plan`
+- `detail`
+- `edit`
+
+
+## `app/research_web/research_drafts.py`
+
+Module docstring:
+> Account-private research questions. No execution or handoff resources are created.
+
+Imports:
+- `core.observability`
+- `datetime`
+- `hashlib`
+- `json`
+- `pydantic`
+- `re`
+- `research_rsi`
+- `store`
+- `urllib.parse`
+- `uuid`
+
+Classes:
+- `SourceRef`
+- `DraftEdit`
+  - methods: validate_as_of
+- `DraftCreate`
+- `ResearchDrafts`
+  - methods: __init__, resolve, sources, _account, _row, _view, _read, get, history, preview, save
+
+Functions:
+- `resolve_source`
+
+
 ## `app/research_web/research_evidence.py`
 
 Module docstring:
@@ -22809,6 +23828,706 @@ Functions:
   - Resolve a download against Host-owned hashes, never a model manifest.
 - `check_quality`
   - Authenticated native check, with one durable repair authorization per task.
+
+
+## `app/research_web/research_rsi/__init__.py`
+
+Module docstring:
+> Versioned, account-scoped research on saved draft material.
+
+
+## `app/research_web/research_rsi/account_verifier.py`
+
+Module docstring:
+> Read-only WorkDisk PIT lake + authoritative statement receipt account verifier.
+
+Imports:
+- `__future__`
+- `calendar`
+- `contracts`
+- `core.observability`
+- `csv`
+- `datahub`
+- `datetime`
+- `decimal`
+- `hashlib`
+- `json`
+- `math`
+- `os`
+- `pathlib`
+- `plistlib`
+- `re`
+- `sqlite3`
+- `subprocess`
+- `tempfile`
+- `threading`
+- `time`
+- `typing`
+- `urllib.parse`
+
+Classes:
+- `WorkDiskAccountVerifier`
+  - Read-only PIT lake + authoritative statement verifier for M5/M6 real accounts.
+  - methods: __init__, _verify_workdisk_uuid, _open_lake_ro, _symbol_known, _first_bar_date, _fetch_bar, _fetch_nav, _check_trading_day, _verify_market_event, _load_receipts, _event_matches_receipt, _load_pit_replay_receipts, _effective_source, _match_statement, _verify_backtest, _find_start, _verify_simulation_event, _verify_reconcile, __call__
+
+Functions:
+- `_dec`
+- `_close_enough`
+- `_safe_segment`
+- `_table_exists`
+- `_ref_id`
+- `_normalize_date_str`
+- `_context_today`
+- `write_account_receipt_json`
+  - Operator/test helper to write an authoritative JSON statement receipt file.
+- `write_pit_replay_receipt_json`
+  - Atomically persist a tamper-evident `pit_lake_replay` receipt usable ONLY for M5 backtest.
+- `build_default_account_verifier`
+  - Build default read-only WorkDisk PIT lake + statement account verifier for `service.py`.
+
+
+## `app/research_web/research_rsi/assignments.py`
+
+Module docstring:
+> Independent review grants limited to the frozen research evidence.
+
+Imports:
+- `datetime`
+- `research_drafts`
+- `store`
+
+Functions:
+- `authorize`
+- `active`
+- `find`
+- `limited`
+
+
+## `app/research_web/research_rsi/backtest.py`
+
+Module docstring:
+> Daily historical replay of a reviewed strategy, a vehicle and a funded account.
+
+Imports:
+- `calendar`
+- `core.observability`
+- `datetime`
+- `decimal`
+- `ledger`
+- `store`
+
+Functions:
+- `restriction`
+- `_review`
+- `apply`
+
+
+## `app/research_web/research_rsi/contracts.py`
+
+Module docstring:
+> Shared API envelope, receipts and copy-on-write persistence.
+
+Imports:
+- `core.observability`
+- `datetime`
+- `hashlib`
+- `json`
+- `pydantic`
+- `store`
+
+Classes:
+- `Command`
+  - methods: bounded, replay
+
+Functions:
+- `now`
+- `canonical`
+- `digest`
+- `persist`
+  - Caller holds write_lock. Never mutate a nested object reachable from the old root.
+
+
+## `app/research_web/research_rsi/controls.py`
+
+Module docstring:
+> Account and project stops, and dispatch reservations in integer minor units.
+
+Imports:
+- `contracts`
+- `core.observability`
+- `store`
+
+Functions:
+- `state`
+- `audit`
+- `effective`
+- `change`
+- `terms_for`
+- `reserve`
+- `settle`
+- `paused`
+- `check`
+- `claim`
+  - A dropped response must never grant a second dispatch for a reserved key.
+- `is_receipt`
+
+
+## `app/research_web/research_rsi/coverage.py`
+
+Module docstring:
+> Freeze evidence-derived month-end decisions and retain every missing period.
+
+Imports:
+- `collections`
+- `core.observability`
+- `data_adapter`
+- `datahub.monthly_facts`
+- `datetime`
+- `functools`
+- `re`
+- `store`
+
+Functions:
+- `_instant`
+- `_window`
+- `_sample`
+- `_validate`
+- `_check`
+- `apply`
+- `_collect`
+- `simulation_window`
+  - Re-read a rolling decision window without moving the approved research snapshot.
+
+
+## `app/research_web/research_rsi/data_adapter.py`
+
+Module docstring:
+> Read an authorized monthly fact and prove it is the same revision DataHub validated.
+
+Imports:
+- `__future__`
+- `calendar`
+- `collections.abc`
+- `core.observability`
+- `datahub.monthly_facts`
+- `datahub.rsi_monthly_store`
+- `datetime`
+- `functools`
+- `pathlib`
+- `typing`
+
+Classes:
+- `RsiDataBindings`
+  - Default Host callbacks for original and migration-target monthly facts.
+
+Functions:
+- `month_end`
+- `_persistent_store`
+  - Return a cached SQLite monthly store only when its DB file already exists.
+- `_resolve_persistent`
+- `build_default_rsi_data_bindings`
+  - Build default persistent SQLite monthly binding resolvers for `service.py` wiring.
+- `_binding`
+- `can_read`
+  - Reauthorize each distinct dataset before showing a stored snapshot.
+- `readiness`
+  - Single-period Host callback. No network, fallback interpolation or writes.
+
+
+## `app/research_web/research_rsi/etf_backtest_builder.py`
+
+Module docstring:
+> Read-only WorkDisk PIT lake M5 ETF auto-backtest planner & dry-run engine.
+
+Imports:
+- `__future__`
+- `account_verifier`
+- `calendar`
+- `contracts`
+- `core.observability`
+- `datetime`
+- `decimal`
+- `math`
+- `sqlite3`
+- `store`
+- `typing`
+
+Functions:
+- `_resolve_verifier`
+- `_month_end_date`
+- `_next_month_end_date`
+- `_dec`
+- `_round6`
+- `_round8`
+- `_quantize_signal_target`
+  - Defensive 6-decimal quantization for valid [0, 1] signal weights before ledger posting.
+- `list_backtest_vehicles`
+  - Discover tradable ETFs from the read-only WorkDisk PIT lake.
+- `_load_symbol_bars`
+- `_load_symbol_navs`
+- `_load_trading_calendar`
+- `_load_index_closes`
+  - Load exact-symbol PIT index closes strictly read-only. Never cross-substitutes.
+- `detect_split_safe_dividends`
+  - Detect verified cash dividends per share without fabricating on split-ambiguous ETFs.
+- `_lookup_prev_or_on_index_close`
+- `build_etf_backtest_plan`
+  - Build a deterministic, PIT-verified M5 ETF backtest plan + dry-run preview.
+
+
+## `app/research_web/research_rsi/evidence.py`
+
+Module docstring:
+> Version-bound, replayable evidence inventories and explicit human decisions.
+
+Imports:
+- `collections`
+- `contracts`
+- `copy`
+- `core.observability`
+- `datetime`
+- `math`
+- `pydantic`
+- `re`
+- `store`
+- `strategy_templates`
+- `typing`
+- `unicodedata`
+
+Classes:
+- `Window`
+  - methods: check_fields, valid_month, check_strategy_params
+- `Candidate`
+  - methods: nonblank
+
+Functions:
+- `_is_finite_number`
+- `locate`
+  - Find an exact excerpt in one page, never across page boundaries.
+- `_gap`
+- `_candidates`
+- `_verify`
+- `_normalize`
+- `_iter_clauses`
+- `_iter_sentences`
+- `_has_pb_conflict`
+  - Return True if any clause or sentence contains explicit negation, invalidation or competing PB rules.
+- `_has_template_conflict`
+  - Return True if any clause invalidates, contradicts, or negates the template rule.
+- `_has_affirmative`
+- `_pb_clauses`
+  - Return True when all required affirmative PB clauses appear without competing instructions.
+- `_pb_broker_clauses`
+  - Accept real broker PB phrasing (e.g. GF p.10 60m rolling pct >=80% -> next month cash).
+- `_validate_pb_strategy_params`
+  - Validate optional strategy_params for pb_lf_60_inclusive_full (`reduction` in (0, 1]).
+- `_validate_gf_five_dim_params`
+  - Validate structured rule & optional strategy_params for gf_five_dim_dividend.
+- `_market_supported`
+- `_supported`
+  - Validate confirmed evidence support for structured data_rule and executable strategies.
+- `_text_coverage`
+- `_summarize`
+- `apply`
+
+
+## `app/research_web/research_rsi/grants.py`
+
+Module docstring:
+> Server-side operator grants and revocations for RSI model extraction.
+
+Imports:
+- `contextlib`
+- `contracts`
+- `core.observability`
+- `datetime`
+- `json`
+- `os`
+- `pathlib`
+- `re`
+- `stat`
+- `store`
+- `tempfile`
+- `urllib.parse`
+
+Functions:
+- `_is_reparse`
+- `grants_file_path`
+- `_grants_lock`
+- `load_grants_sidecar`
+  - Read dedicated sidecar research_rsi_grants.json fresh from disk, or None if absent.
+- `_write_grants_sidecar`
+- `read_grant`
+  - Resolve grant from live disk sidecar first, falling back to in-memory store.data.
+- `_require_text`
+- `_validate_owner`
+- `_validate_source`
+- `parse_harness_recipient`
+  - Extract and strictly validate `<harness_id>` from a `harness://<harness_id>` URI.
+- `_validate_recipient`
+- `_validate_expiry`
+- `_has_owner_upload`
+- `validate_grant_terms`
+  - Validate and normalize an operator extraction grant before persistence.
+- `grant_extraction`
+  - Atomically write a server-side extraction grant under store.write_lock.
+- `revoke_extraction`
+  - Atomically revoke an existing server-side extraction grant in the sidecar store.
+- `list_grants`
+  - List persisted extraction grants without mutating store state.
+
+
+## `app/research_web/research_rsi/improvement.py`
+
+Module docstring:
+> Isolated historical corrections and paired post-simulation research opinions.
+
+Imports:
+- `copy`
+- `core.observability`
+- `decimal`
+- `ledger`
+- `reproduction`
+- `review`
+- `store`
+
+Functions:
+- `_require`
+- `_record`
+- `_affected`
+- `_correct`
+- `_compare`
+- `_signal_pair`
+- `_events`
+- `_improve`
+- `apply`
+
+
+## `app/research_web/research_rsi/ledger.py`
+
+Module docstring:
+> Deterministic CNY cash ledger shared by replay and isolated paper accounts.
+
+Imports:
+- `contracts`
+- `core.observability`
+- `datetime`
+- `decimal`
+- `math`
+- `store`
+
+Functions:
+- `require`
+- `identifier`
+- `day`
+- `instant`
+- `amount`
+- `money`
+- `record`
+- `references`
+  - Only the bound reader can attest to a real statement or market event.
+- `gap`
+- `unavailable`
+- `opening`
+- `quantity`
+- `exchange`
+- `post`
+  - Post unadjusted prices and local-currency costs. Leave prior snapshots intact.
+
+
+## `app/research_web/research_rsi/local_catalog.py`
+
+Module docstring:
+> Read-only WorkDisk local report PDF catalog and fail-closed per-account importer.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `datetime`
+- `hashlib`
+- `os`
+- `pathlib`
+- `plistlib`
+- `stat`
+- `store`
+- `subprocess`
+- `threading`
+- `time`
+- `typing`
+
+Functions:
+- `clear_workdisk_uuid_cache`
+  - Reset cached WorkDisk APFS VolumeUUID probe results (for isolated tests).
+- `_is_reparse`
+- `_verify_workdisk_uuid`
+  - Enforce APFS VolumeUUID whenever reading under `/Volumes/WorkDisk`.
+- `_normalize_roots`
+  - Resolve configured `(prefix, directory)` roots and human-readable label.
+- `_owner_upload_shas_by_size`
+  - Index caller's own valid upload SHA-256 digests by byte size (A10 isolated).
+- `_hash_pdf_if_safe`
+  - Compute SHA-256 of a regular non-symlink PDF without following symlinks.
+- `_scan_root`
+  - Non-symlink-following walk collecting PDF metadata under a single root.
+- `list_catalog`
+  - List readable local PDF reports with per-account `imported` state.
+- `_resolve_catalog_target`
+  - Strictly validate and resolve a catalog `rel_path` without following symlinks.
+- `import_catalog_pdf`
+  - Read a verified local catalog PDF read-only and save it into caller's private uploads.
+
+
+## `app/research_web/research_rsi/reproduction.py`
+
+Module docstring:
+> Pluggable strategy reproduction, month-end decisions and field-level version comparison.
+
+Imports:
+- `copy`
+- `core.observability`
+- `datetime`
+- `store`
+
+Functions:
+- `require`
+- `record`
+- `assignment`
+- `_number`
+- `_strategy_for_run`
+- `replay`
+  - Recompute immutable decisions across all supported strategy templates.
+- `_blocked_run`
+- `_reproduce`
+- `_compare`
+- `apply`
+
+
+## `app/research_web/research_rsi/review.py`
+
+Module docstring:
+> Separate the assigned researcher's opinion from the owner's decision.
+
+Imports:
+- `core.observability`
+- `reproduction`
+- `store`
+
+Functions:
+- `_validate`
+- `_text`
+- `_overlaps`
+- `contaminated`
+  - Check owner-scoped history, including superseded generations and other drafts.
+- `audit`
+- `_review`
+- `_decide`
+- `apply`
+
+
+## `app/research_web/research_rsi/service.py`
+
+Module docstring:
+> Research command admission, immutable snapshots and account-private replay.
+
+Imports:
+- `contracts`
+- `copy`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `functools`
+- `research_drafts`
+- `store`
+- `uuid`
+
+Classes:
+- `Snapshot`
+  - methods: revision, records, view
+- `Research`
+  - methods: __init__, _data_access, _snapshot, view, inbox, assignment, page, page_image, _admit, execute
+- `_Extraction`
+  - Bind a single dispatch to the policy observed before building a prompt.
+  - methods: __init__, reauthorize, dispatch, __call__
+
+Functions:
+- `_inputs`
+- `_superseded`
+- `_permitted`
+
+
+## `app/research_web/research_rsi/simulation.py`
+
+Module docstring:
+> Approval-bound paper journal. No broker dispatch or personal-account writes.
+
+Imports:
+- `backtest`
+- `contracts`
+- `core.observability`
+- `datetime`
+- `ledger`
+- `reproduction`
+
+Functions:
+- `_bound`
+- `unsettled`
+  - Each run owns its own outstanding receipts, even on a reused account.
+- `_freeze`
+- `_authorize`
+- `_month`
+- `_periods`
+- `_decision`
+- `_signal`
+- `_order`
+- `_receipt`
+- `_event`
+- `_reconcile`
+- `_observe`
+- `apply`
+- `verify_history`
+  - Recheck the paper journal locally against the immutable approved strategy.
+
+
+## `app/research_web/research_rsi/sources.py`
+
+Module docstring:
+> Read account-owned, receipt-bound PDF uploads. Reading grants no model access.
+
+Imports:
+- `asyncio`
+- `contextlib`
+- `contextvars`
+- `contracts`
+- `core.observability`
+- `datetime`
+- `hashlib`
+- `io`
+- `json`
+- `os`
+- `pathlib`
+- `re`
+- `signal`
+- `stat`
+- `store`
+- `subprocess`
+- `tempfile`
+- `time`
+- `urllib.parse`
+
+Functions:
+- `bind_request`
+  - Per-request context, propagated by the route's worker thread bridge.
+- `_unavailable`
+- `_is_reparse`
+- `_owner_dir_name`
+- `_resolve_upload_file`
+- `_valid_upload_receipt`
+- `_truncate_utf8`
+- `save_upload`
+  - Persist an account-scoped PDF upload and atomically record its receipt.
+- `_uploads`
+  - Each reviewer needs a separate personal receipt for identical content.
+- `_upload`
+- `resolve_source`
+- `_card`
+- `list_sources`
+- `read_upload_bytes`
+  - Read raw PDF bytes for an owner-verified upload version, failing closed otherwise.
+- `normalize_page_range`
+  - Validate an inclusive 1-based page range against total_pages.
+- `chunk_pages`
+  - Split pages into bounded inclusive (start_page, end_page) slices under max_chars.
+- `_pdf`
+- `read_source`
+- `render_page_image`
+  - Render one account-authorized PDF page to PNG bytes via pypdfium2 + Pillow.
+- `extraction_policy`
+  - Only a server-side grant for this exact upload may enable dispatch.
+- `_sample_inventory`
+- `_build_extract_prompt`
+- `_monotonic`
+- `normalize_chunk_pages`
+  - Validate optional bounded harness page-chunk size (1..6).
+- `_build_harness_page_chunks`
+  - Split pages sequentially into bounded slices by both page count and JSON char cap.
+- `_redact_cli_text`
+- `_resolve_harness_registry`
+- `_match_allowed_harness_model`
+  - Validate requested_model against the harness's enabled models and resolve (concrete, base, effort).
+- `_build_harness_cli_argv`
+- `_resolve_harness_execution`
+  - Resolve and strictly validate a `harness://<id>` recipient and model (fail closed).
+- `_terminate_subprocess_group`
+- `_parse_json_dict_text`
+- `_unwrap_harness_payload`
+- `_parse_harness_json_output`
+- `_invoke_harness_extract`
+- `extract`
+  - The default connector supports explicit free or per-request fixed tariffs only.
+
+
+## `app/research_web/research_rsi/strategy_templates.py`
+
+Module docstring:
+> Pluggable, strictly fail-closed strategy template registry for RSI reproduction.
+
+Imports:
+- `__future__`
+- `contracts`
+- `copy`
+- `core.observability`
+- `math`
+- `re`
+- `store`
+- `typing`
+
+Functions:
+- `is_finite_number`
+- `_require`
+- `get_template_meta`
+- `strategy_label`
+- `_validate_field_name`
+- `_validate_composite_params`
+- `_validate_sector_params`
+- `_validate_gf_params`
+- `_gf_missing_rule_fields`
+- `build_base_params`
+  - Merge template defaults with rule.strategy_params and validate structurally.
+- `validate_template_rule`
+  - Validate structured data_rule parameters for evidence confirmation.
+- `resolve_parameters`
+  - Resolve parameters for original, migration, or single-parameter innovation.
+- `required_field_names`
+  - Return the exact field names required to execute the template.
+- `_validate_monthly_series`
+  - Validate one coverage field's monthly continuity and readiness.
+- `_validate_monthly_series_relaxed`
+  - Validate period continuity and finite ready values for active-only equal-weight mode.
+- `_gf_field_ready_window`
+- `_gf_field_ready_point`
+- `_gf_active_dimensions_at`
+- `_gf_candidate_field_names`
+- `validate_coverage_for_template`
+  - Validate coverage inputs for a non-PB template without mutating inputs.
+- `_pb_series`
+  - Preserve exact PB series validation & StoreError(422) semantics.
+- `_quantize_weight`
+  - Quantize portfolio/dimension weights to 6 decimal places, clamped to [0.0, 1.0].
+- `_replay_pb`
+- `_combined_version`
+- `_replay_composite_score_timing`
+- `_replay_sector_rotation_top_k`
+- `_inclusive_percentile`
+- `_replay_gf_five_dim_dividend`
+- `replay`
+  - Dispatch deterministic monthly replay for any supported strategy template.
+- `_close_under_both`
+- `_dicts_differ_weights`
+- `_breakdowns_differ`
+- `_score_maps_differ`
+- `compare_period`
+  - Compare two period records and return `(diff_fields, action_changed)`.
 
 
 ## `app/research_web/research_skills/__init__.py`
@@ -26287,78 +28006,6 @@ Functions:
 - `_coerce_impact_direction`
 
 
-## `core/connectors/__init__.py`
-
-Module docstring:
-> 数据源连接器 — BaseConnector + DocumentConnector + MarketDataConnector + ConnectorRegistry.
-
-Imports:
-- `core.connectors.base`
-- `core.connectors.registry`
-
-
-## `core/connectors/base.py`
-
-Module docstring:
-> 统一数据源连接器基类 — BaseConnector → DocumentConnector / MarketDataConnector.
-
-Imports:
-- `__future__`
-- `abc`
-- `core.contracts.ingestion_record`
-- `core.observability`
-- `dataclasses`
-- `datetime`
-- `decimal`
-- `typing`
-
-Classes:
-- `DiscoveryItem`
-  - 发现的可抓取对象 — discover() 的返回类型.
-- `RawObject`
-  - 原始数据对象 — fetch() 的返回类型.
-- `ParsedDocument`
-  - 解析后的文档 — DocumentConnector.parse_document() 的返回类型.
-- `ParsedTable`
-  - 解析后的表格数据 — MarketDataConnector.parse_table() 的返回类型.
-- `BaseConnector`
-  - 数据源连接器抽象基类 — 统一生命周期.
-  - methods: __init__, source, datasets, asset_type, health_check, discover, fetch, save_raw, get_metadata, validate_existing, run, _fetch_with_retry, _process_item, _compute_hash
-- `DocumentConnector`
-  - 文档型数据源连接器 — 处理非结构化内容（公告、研报、新闻等）.
-  - methods: asset_type, parse_document, normalize_metadata, persist, _process_item, _process_envelope_json
-- `MarketDataConnector`
-  - 市场数据连接器 — 处理结构化时间序列（行情、估值、成分股等）.
-  - methods: asset_type, parse_table, normalize_bars, _daily_bar_datasets, _build_daily_bar_row, _persist_extra_records, persist, _format_date, _to_decimal, _parse_date, validate_time_series, _process_item
-
-
-## `core/connectors/registry.py`
-
-Module docstring:
-> Connector Registry — 已实例化的数据源连接器注册表.
-
-Imports:
-- `__future__`
-- `core.connectors.base`
-- `core.contracts.ingestion_record`
-- `core.observability`
-- `typing`
-
-Classes:
-- `DatasetRouter`
-  - 数据集级多源路由 — 按 fallback 组优先级自动降级.
-  - methods: __init__, build, get_chain, get_chain_for_source, run_with_fallback, list_groups
-- `ConnectorRegistry`
-  - 数据源连接器注册表 — 管理 connector 实例的注册、发现和生命周期.
-  - methods: __init__, router, run_with_fallback, register, register_class, discover_all, _import_class, get_connector, get_connector_or_raise, get_all_connectors, list_sources, list_datasets, get_health, get_all_health, get_health_summary, stop_all, clear
-
-Functions:
-- `get_connector_registry`
-  - 获取全局 ConnectorRegistry 单例.
-- `reset_connector_registry`
-  - 重置全局注册表（主要用于测试）.
-
-
 ## `core/contracts/__init__.py`
 
 Imports:
@@ -28001,6 +29648,31 @@ Classes:
 - `WebSearchProvider`
   - 网页搜索 provider 抽象基类.
   - methods: search
+
+
+## `core/lake_common.py`
+
+Module docstring:
+> Pure-stdlib shared kernel for WorkDisk PIT research lake & DataHub read-through.
+
+Imports:
+- `__future__`
+- `logging`
+- `math`
+- `os`
+- `pathlib`
+- `sqlite3`
+- `typing`
+
+Functions:
+- `is_under_workdisk`
+  - Return True when normalized `path` equals or resides under `/Volumes/WorkDisk`.
+- `safe_float`
+  - Parse finite float from numeric or formatted string values; return None on blank/NaN/inf.
+- `strip_proxies`
+  - Clear HTTP/HTTPS/ALL proxy environment variables for direct domestic market requests.
+- `apply_sqlite_perf_pragmas`
+  - Apply high-throughput SQLite WAL PRAGMAs tuned for the multi-GB WorkDisk PIT lake.
 
 
 ## `core/model_gateway/__init__.py`
@@ -38639,6 +40311,82 @@ Functions:
   - Restore a PostgreSQL backup using psql.
 - `restore_sqlite`
   - Restore a SQLite backup.
+- `main`
+
+
+## `scripts/rsi_grants.py`
+
+Module docstring:
+> Server-side operator CLI for RSI real-PDF extraction grants (never exposed to browser).
+
+Imports:
+- `app.research_web.research_rsi.grants`
+- `app.research_web.store`
+- `argparse`
+- `contextlib`
+- `json`
+- `os`
+- `pathlib`
+- `sys`
+
+Functions:
+- `_resolve_store_root`
+- `_add_common_flags`
+- `build_parser`
+- `_emit`
+- `main`
+
+
+## `scripts/rsi_monthly_ingest.py`
+
+Module docstring:
+> Explicit operator CLI for RSI persistent SQLite monthly facts & account bindings.
+
+Imports:
+- `__future__`
+- `app.research_web.datahub.rsi_monthly_store`
+- `app.research_web.market_store`
+- `argparse`
+- `contextlib`
+- `csv`
+- `datetime`
+- `hashlib`
+- `json`
+- `math`
+- `pathlib`
+- `plistlib`
+- `sqlite3`
+- `subprocess`
+- `sys`
+- `typing`
+
+Functions:
+- `_parse_date`
+- `_parse_float`
+- `_parse_field_map`
+- `_close_utc`
+- `_ingest_csv`
+- `_ingest_hsscsoy_raw`
+- `_is_under_workdisk`
+- `_verify_workdisk_apfs_uuid_if_needed`
+  - Verify WorkDisk APFS VolumeUUID whenever reading under `/Volumes/WorkDisk`.
+- `_table_exists`
+- `_is_incomplete_final_month`
+- `_filter_period`
+- `_compute_mfi14_by_day`
+  - Compute standard 14-day Money Flow Index from daily (date, high, low, close, volume).
+- `_ingest_workdisk_gf_dims`
+- `_period_index`
+- `_resolve_in_month_pit_date`
+  - Resolve `(observed_trading_date, available_at)` strictly within `row_date`'s month.
+- `_load_optional_fund_history`
+  - Load optional quarterly `backtest_abc/fund_history.csv` sorted by `available` date.
+- `_ingest_workdisk_gf_full`
+  - Read-only extract all 9 real GF 5-dimension + benchmark monthly fields from WorkDisk CSVs.
+- `_grant_binding`
+- `_revoke_binding`
+- `_status`
+- `build_parser`
 - `main`
 
 

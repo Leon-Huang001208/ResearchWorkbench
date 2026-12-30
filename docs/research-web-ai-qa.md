@@ -12,7 +12,7 @@
 
 侧栏首个入口 `#/fingpt?view=ask` 使用同一账号会话 API。新研究默认走项目已有 AlphaDesk 问答编排。旧 `#/qa`、原生工作台和专业协作继续遵循原有开关、预算与历史归属。
 
-- 选好技能后可上传附件、粘贴截图或拖入文件。首次创建会话时，终端会把问题、技能和参数移动到新会话草稿，不在首页重复保留。当前标签页刷新后可恢复同一账号、同一会话的未发送草稿。提交结果未知时，按原参数重试沿用同一请求标识，系统不会自动重发。
+- 选好技能后可上传附件、粘贴截图或拖入文件。首次创建会话时，终端会把问题、技能和参数移动到新会话草稿，不在首页重复保留。当前标签页刷新后可恢复同一账号、同一会话的未发送草稿。提交结果未知时，按原参数重试沿用同一请求标识，系统不会自动重发。外置 Harness 工作区的 `uploads/` 与 `references/` 为只读用户输入目录：`list_partitioned_files` 仅将 `uploads/` 与已登记在 `fingpt_inputs.json` 的引用归为 `input_files`，Skill 自动同步的 `references/skills/` 保留为内部只读参考资产，Agent 误写入 `references/` 的未登记文件归入 `artifact_files` 而不再冒充知识库附件；深度研究提示词同时要求每完成子项或专题过程笔记立即把 `artifacts/todo.md` 勾选为 `- [x]`。
 - 普通 FinGPT 会话的模型明确返回正文达到长度上限时，最多再续写一段。续写只处理文字，不再检索，也不会写入新工具结果。模型过滤、未完成的工具调用和中途断线不会触发续写。仍未完成的稿件不能作为最终报告导出。
 - 快速问答至多两轮模型选工具，普通问题最多六次业务读取，综合研究最多十四次，目录查询单独计数。匹配配方时按指定步骤取证，宿主每轮仍限制 48 次工具调用。最后一轮关闭选工具，直接给出判断和局限。
 - 普通本机问答遇到临时故障、来源未配置、空结果或部分覆盖时，通过 [DataHub 补查](DATA_SOURCES.md#fingpt-本机临时故障补查)。授权拒绝、历史时点、用户指定供应商的查询不扩大范围。结果按原始快照和记录编号引用，研报书目与 PDF 首页分别标注。
@@ -88,6 +88,17 @@ Research Web 的 FinGPT 使用迁入的 AlphaDesk React 问答组件及 Node 研
 - **交互式图表（`*.chart.json`）与导出保底**：新增 `fingpt_harness/chart_spec.py` 校验 `line`/`bar`/`dual_axis`/`area`/`scatter` 规格并以纯 Python `Pillow`（内置 `NotoSansSC-Regular.ttf`）生成 `1200×640` 高清 PNG；`exporters.py` 导出 `.docx`/A4 `.pdf`/`.zip` 时优先复用同名 PNG，缺失时按 `.chart.json` 内存渲染嵌入；`workspace.py` 支持 `.chart.json` 血缘与安全 JSON 预览。
 - **AlphaEngine 产物组织与显式完成通知**：`notes.py` 解析 `todo.md` 为 `todo_progress` 并生成 `ai_note_groups`（兼容 `ai_notes`）；`events.py` 为来源补充 `query_group`/`institution`/`source_date`；`PATCH /sessions/{sid}/context` 新增默认关闭的 `notify_on_complete`/`notify_channel_ids`，仅显式启用且非空时由 `linkages.py::dispatch_completion_notification` 复用既有交付渠道异步投递。回归位于 `tests/research_web/test_fingpt_v2_m2_charts_and_notify.py` 与 `tests/research_web/test_fingpt_v2_m2_resume_and_notes.py`。
 
+## 外置 Harness 中断/交接/引导闭环与选材标题增强（2026-12-29）
+
+- **运行中引导（`POST /sessions/{sid}/steer`）富上下文透传**：`routes.py` 与 `orchestrator.py` 扩展 `/steer` 接受可选 `focus_selections` 与 `inline_tokens` 并原样透传至续跑轮次，同时持久化 `is_steer` 标记；进入续跑前清理同会话遗留的 `running` 轮次与流式占位，避免旧状态残留。
+- **中断恢复、跨底座交接与历史状态自愈**：`orchestrator.py` 修复续跑/追问读取工作区 `todo.md` 时统一调用 `parse_workspace_todo(ws, all_files=workspace_files)`；`resume_from_checkpoint` 改按 `last_executed_harness_id` 准确判定是否发生跨底座交接并支持无合成用户气泡的静默续跑；`list_sessions` 将重启后无活跃内存任务的陈旧 `running` 会话归一投影为 `interrupted`；`events.py::project_session_detail` 透出顶层与分轮次持久化 `error` 详情供前端渲染真实错误卡；`library_picker.py` 优先展示报告 `draft_manifest.name` 中文标题。
+
+## FinGPT `@ticker` 422 修复与本地研究湖透传（2026-12-27）
+
+- **`routes.py` `@ticker` 提交 422 修复**：`InlineTokenPayload` 新增可选字段 `asset_type`，兼容前端 `@标的` 多资产令牌（`stock`/`etf`/`fund`/`index`/`bond`/`commodity`/`futures`）回传，消除 `extra="forbid"` 导致的 HTTP 422 校验失败；同步补齐 `tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py` 回归测试。
+- **`mcp_bridge.py` & `events.py` 本地研究湖与公告标题透传**：单行公告正文快照自动提取 `notice_title`；DataHub 命中本地研究湖时将 `local_lake_hit` 透传至来源账本与前端投影，供研究空间「来源」如实标注「本地研究湖 · 上游来源」。
+- **`scripts/dev_preview.py` 开发预览本地研究湖自动挂载**：`build_dev_env` 在未显式覆盖 `RWB_LOCAL_DATA_READ_ENABLED` 且 WorkDisk 研究湖文件存在时默认开启本地读穿，与正式环境口径对齐。
+
 ## V3-M1 全仓彻底去内置化（2026-12-25）
 
 - **内置引擎完全卸载**：删除 `app/research_web/qa_worker/`、`qa_frontend/`、`qa_bridge.py`、`qa_execution.py`、`qa_model.py`、`qa_tools.py`、`qa_assets.py`、`ui/qa-mount.mjs`、`ui/qa-navigation.mjs`，以及内置 DSH (`3081`) 运行时与打包链（`vendor/dsh-tabbit/`、`runtimes/dsh/`、`services/hot/`、`docker/stage_dsh.py`、`scripts/dsh/`、`launch_runtime.py`、`staged_runtime.py`、`runtime_auth.py`）。
@@ -107,3 +118,55 @@ Research Web 的 FinGPT 使用迁入的 AlphaDesk React 问答组件及 Node 研
 
 - **`.chart.json` v2 多视图协议与 Pillow 导出同步**：`fingpt_harness/chart_spec.py` 与 `exporters.py` 扩展支持 `views[]`/`default_view` 多视图切换、`reference_lines[]` 水平参考阈值虚线、`series[].badge` 图例绩效角标、`series[].data_labels`/`show_data_labels`、`footnote` 及最高 2,500 点高频日频净值曲线（100% 兼容 v1 单视图）；`render_chart_png(..., view_id=None)` 在 `.docx`/A4 `.pdf` 导出时自动绘制活跃视图、参考线与图例角标；`orchestrator.py` 提示词同步指导生成 v2 活图、样式表格与 `artifacts/` 工作区直链。
 - **多 Sheet 原样 `.xlsx` 与 `.csv`/`.tsv` 预览后端**：新增 `fingpt_harness/spreadsheet_preview.py`（复用既有 `openpyxl`、零新增依赖、先校验 zip 解压上限 `<= 32 MiB`），通过 `file_preview.py`、`routes.py`（保留 `GET /sessions/{sid}/files/{rel_path:path}/preview` `kind="table"` 兼容并新增 `max_cols` 与无歧义别名 `GET /sessions/{sid}/file-preview`）返回 `.xlsx` 合并单元格/样式/列宽 `grid` 与 `.csv`/`.tsv` UTF-8/GB18030 解码及有界 `raw_text`；`workspace.py` 为工作区列表补充 `updated_at`/`extension`/`file_kind`。回归位于 `tests/research_web/test_fingpt_v3_m4_previews_and_charts_v2.py`。
+
+## MCP 跨市场参数归一化与报错详情透传（2026-12-27）
+
+- **本地 Harness MCP 桥接层安全参数归一化与引导增强（`fingpt_harness/mcp_bridge.py`）**：在 `_execute_local_datahub_tool` 校验前新增 `_normalize_harness_business_args`（自动剥离 `get_intel_feed.code` 的 `.SH/.SZ/.BJ` 后缀、港美股 `get_stock_kline` 自动归一化 `adjustment="none"`、清理日线历史查询的冗余 `begin_date`/`count`、跨时区 `end_date == 标的所在市场当日` 自动吸附至前一日、为裸 6 位受支持沪深指数代码补齐后缀）；同步补全 `daily_history_requires_prior_session`、`unsupported_cn_financial_dataset`、`financial_period_required`、`invalid_index_identity` 等错误码的中文修正提示与 MCP `initialize.instructions` 跨市场口径摘要，不放松底层 DataHub 核心契约。
+- **保留真实参数报错详情（`fingpt_harness/events.py`）**：`unwrap_mcp_error_message` 在处理 `invalid_tool_arguments` 等错误码时保留 MCP 返回的具体字段校验原因，不再覆盖为泛化的「工具参数不完整或无效」。回归位于 `tests/research_web/test_fingpt_v2_m1_timeline.py`。
+
+## 出版级报告导出：高 DPI 图表渲染、学术上标引用与结构化参考文献（2026-12-28）
+
+- **确定性高 DPI `.chart.json` 渲染器（`fingpt_harness/chart_renderer.py`）**：基于线程安全的 matplotlib OO Agg 后端（复用内置 `NotoSansSC-Regular.ttf` 与 macOS/Linux 系统 CJK 字体回退，零新增依赖、防豆腐块），支持 RWB v1/v2 全部 5 类图表（`line`/`bar`/`dual_axis`/`area`/`scatter`）、`views`/`default_view` 多视图、`reference_lines`、数据标签、图例角标与 `footnote`，并在异常时优雅回退至既有 `chart_spec.py` Pillow 渲染器。
+- **内联图表嵌入、学术上标与去重参考文献（`fingpt_harness/exporters.py`）**：`.docx` 与 A4 `.pdf` 导出器在解析独立行及段内 `.chart.json` 图表引用和工作区图片时内联嵌入高清 PNG 并呈现图题与图表脚注，彻底消除原始 Markdown 图片语法残留，遇到损坏或缺失图表时优雅降级为 `[图表暂不可用：...]`；将 `[S1]`、`[S2][S3]` 与 `#fg-source-1` 锚点引用统一转为 `.docx` 原生上标（`w:vertAlign w:val="superscript"`）与 `.pdf` ReportLab `<super>` 上标（如 `1`、`2,3`），并在文末自动追加人性化、去重且过滤原始机器字段转储（`字段: ...`）的 `[1]..[N]` `参考文献与数据来源`（若 Markdown 末尾已含等价书目则自动跳过避免重复）。回归位于 `tests/test_fingpt_pro_export.py` 与 `tests/research_web/test_fingpt_m3_exports.py`。
+
+## 统一单层子智能体引擎与确认提纲 5 路分章并行汇总（2026-12-27）
+
+- **受控单层子智能体引擎（`fingpt_harness/subagents.py`、`mcp_bridge.py`、`orchestrator.py`、`routes.py`）**：默认并发上限 `MAX_CONCURRENT_SUBAGENTS=5`，同轮单层 `depth=1`（通过 `TurnTokenRecord.allow_subagents=False` 协议层硬拦截子智能体嵌套派生，禁止无限套娃），复用当前选中底座/模型，各子智能体独立干净上下文运行、产物落盘至 `artifacts/subagents/<branch_id>/`，步骤/来源/产物实时归属并推流至父轮次账本。
+- **双入口复用**：① 主轮次 `/mcp/harness` 暴露异步工具 `spawn_research_subagent` 与 `wait_research_subagents`（分片等待最长 90s 防外置 CLI 超时），通吃普通提问多维对比、`/plan` 只读摸底与深度研究汇总补查；② `POST /turns` 新增结构化 `confirmed_outline`，在深度研究开启时默认触发 `run_confirmed_outline_turn`（自动识别末尾「结论/前瞻」章节归总智能体收口，其余独立章节 5 路并行执行再进全新总智能体汇总上下文，同时保留紧凑用户气泡）。为保证所有外部底座体验一致并统一追踪子智能体活动与来源，`CodexAdapter`（含 `exec` 与 `exec resume`）显式禁用 CLI 私有 `multi_agent`（`--disable multi_agent -c features.multi_agent=false`），`ClaudeCodeAdapter` 通过 `--disallowedTools Agent,Task` 禁用私有子代理，强制统一走工作台 MCP 子智能体协议。回归位于 `tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py` 与 `tests/research_web/test_fingpt_v2_m1_mcp_and_skills.py`。
+
+- **1:1 来源编号注入与确定性引用对齐（`citations.py`、`collaboration.py`、`subagents.py`、`orchestrator.py`、`cross_review.py`、`events.py`）**：① 提示层 `build_authoritative_source_ledger_block` 与 `build_citation_discipline_rule` 将去重后的权威 `[S#]` 来源账本按高信号优先级与字符预算注入分章汇总、多底座汇总、跨底座交接、交叉复核及多轮追问上下文，明确禁止模型自编局部 `[S1]..[Sk]` 编号或把工作区底稿写成自定义 `[S#]`；② 后处理层 `reconcile_report_citations` / `align_report_citations` 在终稿落盘与 `project_session_detail` 投影阶段识别偏离真实账本的局部 `[S#]` 清单，按 URL/标的/工具域/机构/标题相似度确定性重映射至真实 `[S<m>]`，为指向真实工作区文件（如 `artifacts/...`）的底稿条目自动登记干净的 `document` 来源，清理越界悬空 `[S#]`，并严守围栏代码块、行内代码、Markdown 链接及已对齐编号不变。回归位于 `tests/test_fingpt_citation_alignment.py`。
+
+## 单章子智能体定向重跑与终稿刷新（2026-12-28）
+
+- **独立端点与守卫**：`app/research_web/fingpt_harness/routes.py` 新增 `POST /api/research/fingpt-harness/sessions/{sid}/branches/{branch_id}/rerun`（接受 `{ turn_id?, instruction?, refresh_synthesis=true }`），严格校验外置 Harness 权限、`X-Research-User-Action: ?1`（缺失返回 `403 user_action_required`）、会话存在性（`404 session_not_found`）、分支与轮次存在性（`404 branch_not_found`/`turn_not_found`）以及会话空闲态（运行中返回 `409 session_busy`）。
+- **单章隔离重跑与终稿刷新**：`app/research_web/fingpt_harness/branch_rerun.py` 与 `orchestrator.py::start_branch_rerun` 仅在同会话工作区内重跑目标分支（完整保留兄弟章节产物、摘要与状态，并将可选 `instruction` 注入修订提示词），按序发布 `collab_branch_started`、`collab_branch_progress`、`collab_branch_completed`/`collab_branch_failed`、`collab_branch_status`、`turn_meta` 与工作区文件/来源事件；分支成功且 `refresh_synthesis=true` 时触发 Lead Synthesis 融合更新章节与全部保留兄弟章节并发布 `collab_synthesis`（`reset_answer=true`）与流式 `delta`/`turn_end`/`done`，分支失败时跳过汇总并保留原有终稿正文。回归位于 `tests/test_fingpt_chapter_rerun.py` 与 `tests/javascript/research_web_fingpt_chapter_rerun.test.mjs`。
+
+## 划词行内引用 Token 与多条批注契约（2026-12-28）
+
+- **多引用批注与行内 Token 持久化（`events.py`、`orchestrator.py`、`routes.py`）**：`FocusSelectionPayload` 新增可选批注 `note`（最长 2,000 字符），`StartTurnRequest` 新增向后兼容的 `focus_selections`（最多 12 条）；`InlineTokenPayload` 与 `VALID_INLINE_TOKEN_KINDS` 新增 `quote` 类型（保留 `text`/`note`/`heading`/`turn_id`）；`build_focus_selection_block` 自动将多条引用原文与对应用户批注编译为结构化定向核验/修订契约并写入 `turn_meta` 与 `user` 消息记录，零新增端点或外部依赖。回归位于 `tests/test_fingpt_inline_quote_annotations.py`。
+
+## 外置 Harness 编排器内部模块化拆分（2026-12-29）
+
+- **职责解耦与对外零破坏（`app/research_web/fingpt_harness/`）**：将 `orchestrator.py`（`4,095` → `1,098` 行）按运行期职责拆分为同包 6 个内部模块——`event_bus.py`（SSE 事件总线与环形缓冲分发）、`harness_resolution.py`（底座解析、能力探测与权限守卫）、`prompt_builder.py`（系统提示、提纲与来源账本提示词拼装）、`resume_handoff.py`（断点续跑与跨底座上下文交接）、`turn_dispatch.py`（轮次入队、引导与任务调度；同步在单 Agent `start_turn_flow` 的 `turn_meta` 持久化 `confirmed_outline` 供前端确认气泡还原章节结构）与 `turn_streaming.py`（流式输出消费与落盘收尾）；`FinGPTHarnessOrchestrator` 对外方法签名、路由契约与账本格式 100% 保持兼容，同步更新 `docs/generated/py_file_index.md`。
+
+## Wave-2：确认提纲二级子任务树与一等 `compare_mode`（2026-12-29）
+
+- **确认提纲二级子任务树透传（`routes.py`、`subagents.py`、`prompt_builder.py`）**：`ConfirmedOutlineChapterSpecPayload` 新增可选字段 `subtasks: list[str]`（`extra="forbid"`），`normalize_confirmed_outline` 规范化后在 `run_confirmed_outline_turn` 启动阶段以 fail-safe 方式写入精确二级缩进 `artifacts/todo.md`，并将每章已确认的二级子任务清单同步注入并行子智能体任务契约、总智能体汇总章节及单 Agent 执行提示词。
+- **一等后端 `compare_mode: bool`（`routes.py`、`orchestrator.py`、`turn_dispatch.py`、`events.py`、`prompt_builder.py`、`subagents.py`）**：`StartTurnRequest` 新增可选 `compare_mode: bool = False`，全链路透传并持久化至 `turn_meta["compare_mode"]`；启用时由 `prompt_builder.py::build_mode_instructions` 在服务端注入标准化多标的横向对比输出契约（同口径对比表、100 基数净值活图与关键分歧/风险结论），彻底消除前端向用户提问正文拼接原始模板指令的污染。回归位于 `tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py`。
+
+## `/compare` 确定性同口径对比工作台（2026-12-30）
+
+- **确定性 DataHub 预取引擎与免模型切窗预览（`app/research_web/fingpt_harness/compare_prefetch.py`、`routes.py`）**：在非 `/plan` 的 `compare_mode=true` 轮次启动阶段自动识别 2–6 只对比标的（支持 `@` 锚定、显式证券代码及常见中文简称），严格经 `research_service.datahub.execute_tool` + `contract_policy` 统一拉取同区间日线行情（A 股前复权、港美股不复权、ETF 走 `get_fund_kline`、指数走 `get_index_kline`，对 A 股 `akshare` 市场调用与 `baostock` 盈利能力接口施加单飞信号量避免并发冲突）、实时快照与财报摘要（A 股联动 `profitability` 补齐毛利率、`epsTTM` 派生 PE(TTM) 与 `totalShare` 派生总市值），全程遵守 `as_of` PIT 截止约束与单标的失败降级（缺口如实记入 `gaps`，绝不编造）。另提供只读无写盘接口 `POST /api/research/fingpt-harness/sessions/{sid}/compare-preview`，支持前端看板 2 秒原地切换 `近3月/近6月/近1年/近3年` 而零消耗大模型 Token。
+- **纯 Python 量化对齐与三视图产物**：在服务端确定性完成共同交易日对齐（跨市场稀疏交集采用无前视偏差前值对齐）、基期=100 归一化净值曲线、区间涨跌幅、最大回撤、年化波动率、收益/回撤比、日收益皮尔逊相关系数与同报告期 YoY 增速测算；落盘 `artifacts/compare_nav.chart.json`（RWB v2 三视图交互活图：归一化走势 + 收益与回撤 + 相对强弱 A/B）与 `artifacts/compare_bundle.json`，写入 `turn_meta["compare_bundle"]` 与 `turn_meta["compare_options"]`（`routes.py` 新增 `CompareOptionsPayload` / `ComparePreviewRequest`），并将已核验实证矩阵注入大模型提示词（`prompt_builder.py` 启用 `compare_bundle_ready=True` 契约），让底座直奔分歧归因、护城河对比与风险排序。回归位于 `tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py`。
+
+## `/compare` Studio V2 跨资产深度对比与免模型交互升级（2026-12-30）
+
+- **五大后端量化与跨资产支柱（`app/research_web/fingpt_harness/compare_prefetch.py`、`routes.py`、`prompt_builder.py`）**：`compare_bundle` 升级至 `version: 2`（向后兼容 V1 字段），并在 `CompareOptionsPayload` 与 `ComparePreviewRequest` 新增可选 `benchmark_symbol` 与 `base_symbol`：
+  1. **跨资产自适应分流**：识别 `stock`/`etf`/`fund`/`index`/`commodity`/`futures`/`fx`（含 `XAUUSD` 等全球商品 `<=620d` 分段 `get_commodity_spot` 与客户端 PIT 裁剪、国内期货 `get_futures_kline`、ETF `get_fund_kline(period="day")` + NAV 回退及 `get_fund_detail(dataset="profile")` 概况解析、外汇仅取实时快照绝不编造历史曲线），输出 `asset_class`/`currency`/`unit` 与顶层 `compare_profile`（`stock`/`etf`/`commodity`/`mixed`），非股票标的自动跳过股票财务调用。
+  2. **财务质量与股东回报**：补齐经营现金流 `ocf_yi`、收现比 `ocf_to_net_profit`、资产负债率 `debt_to_asset_pct`，不可得指标（如缺源股息率 `dividend_yield_pct`）严格返回 `None` 绝不以分红率近似替代。
+  3. **估值深度与一致预期**：修正天软 `close`/万元市值口径并保留无密钥 `pb = price/bps`、`ps_ttm = mcap/rev_ttm` 回退；接入 A 股 `get_stock_consensus(view="expect")` 派生 `forward_pe`、`consensus_growth_pct`、`peg`；DataHub 无历史日度 PE/PB 分位序列时 `pe_percentile_3y`/`pb_percentile_3y` 严格置 `None`。
+  4. **流动性与风险调整收益**：计算 `avg_daily_amount_yi`、`period_turnover_pct`、年化 `sharpe_ratio`（无风险利率 `Rf=2%`）、`calmar_ratio`、`win_rate_pct`，并按 `<60d` 守卫接入 A 股 `get_stock_flow_margin`（`net_inflow_yi`/`margin_balance_yi`）。
+  5. **区间深度与多资产交互**：输出分自然年收益拆解 `annual_returns`、对称 `N×N` 日收益 Pearson `correlation_matrix`、可实时切换的 `base_symbol`（联动 `corr_vs_base` 与相对强弱曲线）以及大盘基准叠加 `benchmark`（支持 `000300.SH`/`SPX`→`SP500`/`HSTECH` 等，在 `chart_spec` 附带 `is_benchmark: true` 虚线序列并如实披露短窗缺口）；`prompt_builder.py` 同步引导大模型精炼引用 V2 维度而不重复贴表。回归位于 `tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py`。
+- **V2.1 量化精度与实证补齐（`compare_prefetch.py`）**：(1) `annual_returns[]` 补充 `trading_days`、`is_partial` 与 `label_suffix`（如 `4日`、`06-01起`、`今年以来`、`至06-30`）；(2) 激活 `benchmark` 时基于严格重叠交易日收益派生 `excess_return_pct`、`beta`、`information_ratio`（`<20` 交易日或零方差严格置 `None`）并仅在存在基准时追加至 `risk` 分组矩阵；(3) WorkDisk `financial_records_pit` 缺资产负债率时，经 DataHub 内部查询回退 `akshare` 同花顺财务摘要补齐真实 `debt_to_asset_pct`（带 1 小时有界 TTL 缓存，不可得严格置 `None`）；(4) `relative_strength` 序列补充有限/正值守卫。回归位于 `tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py`。
+- **外置 Harness 默认单步超时对齐（`harness_registry/models.py`、`store.py`，2026-12-30）**：将 `builtin-codex`、`builtin-claude`、`builtin-agy`、`builtin-external-dsh`、`builtin-opencode`、`builtin-openclaw`、`builtin-hermes` 及 `ResolvedHarnessSpec` 的默认 `timeout_seconds` 由 `150`/`180` 秒统一提升至 `600` 秒（可配置上限放宽至 `1800` 秒），消除深度研究与多子智能体最终汇总思考超过 150 秒时被 `readline()` 超时误杀的问题。回归位于 `tests/research_web/test_harness_registry.py`。
+- **中证全收益与申万行业指数 `@` 提及与 `/compare` 补全（`fingpt_harness/mentions.py`、`compare_prefetch.py`，2026-12-30）**：将 9 只核心中证官方全收益/宽基指数（`H00922.CSI`、`000922.CSI`、`H00300.CSI`、`H00905.CSI`、`H00852.CSI`、`H00016.CSI`、`H30269.CSI`、`000510.CSI`、`932000.CSI`）与 31 只申万一级行业指数（`801010.SI`–`801980.SI`）纳入 `@` 提及目录并支持直接输入任意合法 `.CSI`/`.SI` 代码实时合成候选；同步扩展 `compare_prefetch.py` 代码识别与基准显示名。回归位于 `tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py`。

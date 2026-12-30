@@ -140,6 +140,7 @@ function expectedGuideIdForHref(href) {
   const view = (params.get('view') || '').toLowerCase();
   const kind = (params.get('kind') || '').toLowerCase();
   if (p === 'today') return 'today';
+  if (p === 'fingpt' && view === 'projects') return 'fingpt-projects';
   if (p === 'fingpt' && view === 'ask') return 'fingpt-terminal';
   if (p === 'history' && params.get('mode') === 'fingpt') return 'fingpt-history';
   if (p === 'market') {
@@ -229,8 +230,9 @@ export async function runRouteIntegrityCheck(rootDir = DEFAULT_ROOT) {
   const coreUrl = pathToFileURL(path.join(rootDir, 'app/research_web/ui/core.mjs')).href;
   const navCatalogUrl = pathToFileURL(path.join(rootDir, 'app/research_web/ui/navigation-catalog.mjs')).href;
   const settingsUrl = pathToFileURL(path.join(rootDir, 'app/research_web/ui/settings.mjs')).href;
-  const [{ parseRoute, legacyRouteTarget }, { PRIMARY_NAVIGATION, settingsSections }, { resolveSettingsSection }] =
-    await Promise.all([import(coreUrl), import(navCatalogUrl), import(settingsUrl)]);
+  const shellUrl = pathToFileURL(path.join(rootDir, 'app/research_web/ui/shell.mjs')).href;
+  const [{ parseRoute, legacyRouteTarget }, { PRIMARY_NAVIGATION, settingsSections }, { resolveSettingsSection }, { primaryRailModel }] =
+    await Promise.all([import(coreUrl), import(navCatalogUrl), import(settingsUrl), import(shellUrl)]);
 
   const primaryRailSrc = readRel(rootDir, 'app/research_web/ui_frontend/src/PrimaryRail.tsx');
   const topbarSrc = readRel(rootDir, 'app/research_web/ui_frontend/src/Topbar.tsx');
@@ -249,11 +251,31 @@ export async function runRouteIntegrityCheck(rootDir = DEFAULT_ROOT) {
     problems.push('Topbar.tsx: failed to extract QUICK_COMMANDS');
   }
 
-  // PrimaryRail vs navigation-catalog PRIMARY_NAVIGATION parity
-  const railPages = railModules.map((m) => m.page);
+  // PrimaryRail contains only the ordered business catalog; settings/account live in the top-right header.
   const catalogPages = PRIMARY_NAVIGATION.map((m) => m.page);
-  if (JSON.stringify(railPages) !== JSON.stringify(catalogPages)) {
-    problems.push(`PrimaryRail pages ${JSON.stringify(railPages)} != navigation-catalog PRIMARY_NAVIGATION ${JSON.stringify(catalogPages)}`);
+  const businessPages = railModules.slice(0, catalogPages.length).map((m) => m.page);
+  if (JSON.stringify(businessPages) !== JSON.stringify(catalogPages)) {
+    problems.push(`PrimaryRail pages ${JSON.stringify(businessPages)} != navigation-catalog PRIMARY_NAVIGATION ${JSON.stringify(catalogPages)}`);
+  }
+  const management = railModules.slice(catalogPages.length).map(({ page, href }) => [page, href]);
+  if (management.length > 0) {
+    problems.push(`PrimaryRail should not duplicate topbar management entries: ${JSON.stringify(management)}`);
+  }
+  for (const account of [null, { role: 'member' }, { role: 'admin' }]) {
+    const role = account?.role || 'anonymous';
+    const model = primaryRailModel({ route: parseRoute('#/settings/general'), account });
+    const expected = settingsSections
+      .filter(section => (!section.accountOnly || account) && (!section.adminOnly || role === 'admin'))
+      .map(section => `#/settings/${section.id}`);
+    expected.push('#/history');
+    const actual = model.moduleItems?.settings?.map(item => item.href);
+    if (model.page !== 'settings' || JSON.stringify(actual) !== JSON.stringify(expected)) {
+      problems.push(`PrimaryRail settings for ${role}: ${JSON.stringify(actual)} != ${JSON.stringify(expected)}`);
+    }
+    const profile = primaryRailModel({ route: parseRoute('#/account'), account });
+    if (profile.page !== 'account' || Boolean(profile.account) !== Boolean(account)) {
+      problems.push(`PrimaryRail account projection is inconsistent for ${role}`);
+    }
   }
 
   // Topbar QUICK_COMMANDS covers every active PrimaryRail subpage & excludes retired routes
@@ -290,6 +312,7 @@ export async function runRouteIntegrityCheck(rootDir = DEFAULT_ROOT) {
     }
   }
   for (const requiredResolver of [
+    "path === 'fingpt' && view === 'projects') return PAGE_GUIDE_CATALOG['fingpt-projects']",
     "view === 'cockpit'",
     "path === 'simulation/strategies'",
     "path === 'simulation/events'",
@@ -412,7 +435,8 @@ export async function runRouteIntegrityCheck(rootDir = DEFAULT_ROOT) {
 
   return {
     status: problems.length ? 'FAIL' : 'PASS',
-    primaryModules: railModules.length,
+    primaryModules: businessPages.length,
+    managementModules: management.length,
     activeSubpages: railSubItems.length,
     quickCommands: quickCommands.length,
     pageGuides: guideKeys.size,

@@ -1903,10 +1903,14 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
 .message-body,
 .rwb-md-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   color: var(--text);
   line-height: 1.65;
   overflow-wrap: anywhere;
+}
+.rwb-md-body > * {
+  min-width: 0;
 }
 
 .rwb-md-h2,
@@ -3671,7 +3675,8 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
   align-items: center;
   justify-content: flex-start;
   gap: 0.4375rem;
-  overflow: visible;
+  overflow-y: auto;
+  scrollbar-width: none;
 }
 
 #app .app-shell.rwb-single-sidebar-shell .navigation-column .primary-rail .primary-nav.rwb-dock-modules::-webkit-scrollbar {
@@ -3849,7 +3854,9 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
 }
 
 .rwb-dock-flyout-viewport {
-  overflow: hidden;
+  max-block-size: calc(100dvh - var(--space-9));
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .rwb-dock-flyout-viewport.is-gliding {
@@ -3926,6 +3933,20 @@ dialog .rwb-tabs[data-glider-ready='true'] [role='tab'][aria-selected='true'],
   text-decoration: none;
   white-space: nowrap;
   transition: background-color 120ms ease, color 120ms ease, transform 140ms ease;
+}
+
+.rwb-dock-module-btn:focus-visible,
+.rwb-dock-flyout-item:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: -2px;
+}
+
+@media (pointer: coarse) {
+  .rwb-dock-module-btn,
+  .rwb-dock-flyout-item {
+    min-block-size: var(--space-10);
+    min-inline-size: var(--space-10);
+  }
 }
 
 .rwb-dock-flyout-item .ui-icon {

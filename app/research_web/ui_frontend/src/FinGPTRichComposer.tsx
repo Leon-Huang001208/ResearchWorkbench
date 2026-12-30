@@ -2,6 +2,7 @@ import React, { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, use
 import { createFileTypeIconDom, FileTypeIcon } from './FileTypeIcon';
 import { InteractiveTickerToken } from './FinGPTTickerCard';
 import type {
+  FocusSelection,
   InlineTokenKind,
   InlineTokenPayload,
   ReferencedMaterialPayload,
@@ -34,6 +35,7 @@ export interface SerializedComposer {
   selectedSkills: string[];
   referencedTickers: ReferencedTickerPayload[];
   referencedMaterials: ReferencedMaterialPayload[];
+  focusSelections: FocusSelection[];
   asOfDate: string;
   planFirst: boolean;
   inlineTokens: InlineTokenPayload[];
@@ -303,7 +305,9 @@ export function replaceTriggerWithToken(
     const before = txt.slice(0, start);
     const after = txt.slice(end);
     const replacement: ComposerSegment[] = [];
-    if (before) replacement.push({ kind: 'text', text: before });
+    const hasPrecedingContent = trigger.segmentIndex > 0;
+    const cleanBefore = !hasPrecedingContent && !before.trim() ? '' : before;
+    if (cleanBefore) replacement.push({ kind: 'text', text: cleanBefore });
     replacement.push({ ...token });
     replacement.push({ kind: 'text', text: after.startsWith(' ') ? after : ` ${after}` });
     working.splice(trigger.segmentIndex, 1, ...replacement);
@@ -329,6 +333,11 @@ export function replaceTriggerWithToken(
     }
     return normalizeSegments([{ ...token }, { kind: 'text', text: ' ' }, ...working]);
   }
+  if (token.kind === 'quote') {
+    working.push({ ...token });
+    working.push({ kind: 'text', text: ' ' });
+    return normalizeSegments(working);
+  }
   const lastIdx = working.length - 1;
   if (lastIdx >= 0 && working[lastIdx].kind === 'text') {
     const cleaned = (working[lastIdx].text || '').replace(
@@ -349,6 +358,7 @@ export function serializeComposerSegments(segments: ComposerSegment[]): Serializ
   const skillSet = new Set<string>();
   const tickerMap = new Map<string, ReferencedTickerPayload>();
   const materialMap = new Map<string, ReferencedMaterialPayload>();
+  const focusSelections: FocusSelection[] = [];
   let asOfDate = '';
   let planFirst = false;
 
@@ -374,6 +384,21 @@ export function serializeComposerSegments(segments: ComposerSegment[]): Serializ
       }
       promptParts.push(name && name !== symbol ? `${name} (${symbol})` : symbol);
     } else if (seg.kind === 'file' || seg.kind === 'knowledge' || seg.kind === 'report') {
+      if (seg.source_type === 'memory') continue;
+      if (seg.source_type === 'attachment') {
+        const id = String(seg.id || seg.path || '').trim();
+        const title = String(seg.label || seg.path || id).trim();
+        const key = `session_file:${id}`;
+        if (id && !materialMap.has(key)) {
+          materialMap.set(key, {
+            source_type: 'session_file',
+            id,
+            ...(title ? { title } : {}),
+            ...(seg.path ? { path: seg.path } : {}),
+          });
+        }
+        continue;
+      }
       const sourceType: 'session_file' | 'knowledge' | 'report' =
         seg.kind === 'file' ? 'session_file' : seg.kind;
       const id = String(seg.id || seg.path || '').trim();
@@ -393,12 +418,25 @@ export function serializeComposerSegments(segments: ComposerSegment[]): Serializ
       if (seg.date) asOfDate = seg.date;
     } else if (seg.kind === 'plan') {
       planFirst = true;
+    } else if (seg.kind === 'quote') {
+      const qText = String(seg.text || seg.label || '').trim();
+      if (qText && focusSelections.length < 12) {
+        const cleanNote = String(seg.note || '').trim();
+        const cleanHeading = String(seg.heading || '').trim();
+        const cleanTurnId = String(seg.turn_id || '').trim();
+        focusSelections.push({
+          text: qText.slice(0, 8000),
+          ...(cleanNote ? { note: cleanNote.slice(0, 2000) } : {}),
+          ...(cleanHeading ? { heading: cleanHeading.slice(0, 240) } : {}),
+          ...(cleanTurnId ? { turnId: cleanTurnId.slice(0, 120) } : {}),
+        });
+      }
     }
   }
 
   const prompt = promptParts.join('').replace(/\s+/g, ' ').trim();
   const plainText = plainParts.join('');
-  const hasContent = Boolean(prompt.length > 0);
+  const hasContent = Boolean(prompt.length > 0 || focusSelections.length > 0);
   const inlineTokens: InlineTokenPayload[] = normalized
     .filter((seg) => seg.kind !== 'text' || Boolean(seg.text))
     .slice(0, 120);
@@ -410,6 +448,7 @@ export function serializeComposerSegments(segments: ComposerSegment[]): Serializ
     selectedSkills: [...skillSet],
     referencedTickers: [...tickerMap.values()].slice(0, 20),
     referencedMaterials: [...materialMap.values()].slice(0, 20),
+    focusSelections,
     asOfDate,
     planFirst,
     inlineTokens,
@@ -741,6 +780,58 @@ function createTokenIconDom(doc: Document, token: InlineTokenPayload): SVGElemen
     }
     return svg;
   }
+  if (token.kind === 'quote') {
+    const svg = makeSvg(doc, '0 0 24 24', 14, 'fg-token-icon fg-token-icon--quote');
+    addSvgChild(doc, svg, 'path', {
+      d: 'M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z',
+      stroke: 'currentColor',
+      'stroke-width': '1.8',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      fill: 'none',
+    });
+    addSvgChild(doc, svg, 'path', {
+      d: 'M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z',
+      stroke: 'currentColor',
+      'stroke-width': '1.8',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      fill: 'none',
+    });
+    return svg;
+  }
+  if (token.source_type === 'attachment') {
+    const svg = makeSvg(doc, '0 0 24 24', 14, 'fg-token-icon fg-token-icon--attachment');
+    addSvgChild(doc, svg, 'path', {
+      d: 'm21.44 11.05-8.49 8.49a6 6 0 0 1-8.49-8.49l8.49-8.49a4 4 0 1 1 5.66 5.66l-8.5 8.49a2 2 0 1 1-2.82-2.83l7.78-7.78',
+      stroke: 'currentColor',
+      'stroke-width': '1.8',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      fill: 'none',
+    });
+    return svg;
+  }
+  if (token.source_type === 'memory') {
+    const svg = makeSvg(doc, '0 0 24 24', 14, 'fg-token-icon fg-token-icon--memory');
+    addSvgChild(doc, svg, 'path', {
+      d: 'M3 12a9 9 0 1 0 3-6.7L3 8',
+      stroke: 'currentColor',
+      'stroke-width': '1.8',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      fill: 'none',
+    });
+    addSvgChild(doc, svg, 'path', {
+      d: 'M3 3v5h5M12 7v5l3 2',
+      stroke: 'currentColor',
+      'stroke-width': '1.8',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      fill: 'none',
+    });
+    return svg;
+  }
   return createFileTypeIconDom(doc, token.path || token.label || token.id, {
     format: token.ext,
     sourceType: token.source_type || (token.kind === 'knowledge' ? 'knowledge' : token.kind === 'report' ? 'report' : undefined),
@@ -749,35 +840,87 @@ function createTokenIconDom(doc: Document, token: InlineTokenPayload): SVGElemen
   });
 }
 
-function buildTokenDomElement(doc: Document, token: InlineTokenPayload): HTMLSpanElement {
+function buildTokenDomElement(doc: Document, token: InlineTokenPayload, editingQuoteId?: string | null): HTMLSpanElement {
   const span = doc.createElement('span');
-  span.className = `fg-inline-token fg-inline-token--${token.kind}`;
+  const extraVariant =
+    token.source_type === 'attachment'
+      ? ' fg-inline-token--attachment'
+      : token.source_type === 'memory'
+        ? ' fg-inline-token--memory'
+        : '';
+  span.className = `fg-inline-token fg-inline-token--${token.kind}${extraVariant}`;
   span.setAttribute('contenteditable', 'false');
   span.setAttribute('data-inline-token', token.kind);
   if (token.id) span.setAttribute('data-token-id', token.id);
   if (token.symbol) span.setAttribute('data-token-symbol', token.symbol);
   if (token.date) span.setAttribute('data-token-date', token.date);
+  if (token.source_type === 'attachment' && (token.path || token.id)) {
+    span.setAttribute('data-input-chip', token.path || token.id || '');
+    span.setAttribute('data-tooltip', `${token.label || token.path || token.id} · 按退格键移除`);
+  }
+  if (token.source_type === 'memory' && token.id) {
+    span.setAttribute('data-memory-chip', token.id);
+    span.setAttribute('data-tooltip', `${token.label || token.id} · 按退格键移除`);
+  }
+  if (token.kind === 'quote') {
+    span.setAttribute('data-focus-selection-chip', 'true');
+    if (token.id) span.setAttribute('data-quote-edit', token.id);
+    if (editingQuoteId && token.id === editingQuoteId) {
+      span.setAttribute('data-editing', 'true');
+    }
+    const qTip = token.note
+      ? `${token.heading ? `${token.heading} · ` : ''}引用原文：${token.text || ''}`
+      : `${token.heading ? `${token.heading} · ` : ''}${token.text || token.label || ''}`;
+    if (qTip) span.setAttribute('data-tooltip', qTip);
+  }
   span.setAttribute('data-token-json', JSON.stringify(token));
 
   span.appendChild(createTokenIconDom(doc, token));
 
+  const textWrap = doc.createElement('span');
+  textWrap.className = 'fg-inline-token-text';
   const labelEl = doc.createElement('span');
   labelEl.className = 'fg-inline-token-label';
   labelEl.textContent =
-    token.kind === 'asof'
-      ? token.label || (token.date ? `截至 ${token.date}` : '历史时点')
-      : token.kind === 'plan'
-        ? !token.label || /^\/?plan$/i.test(token.label.trim())
-          ? 'Plan'
-          : token.label.replace(/^\/+/, '')
-        : token.label || token.symbol || token.id || '';
-  span.appendChild(labelEl);
+    token.kind === 'quote'
+      ? (token.note || token.text || token.label || '').trim()
+      : token.kind === 'asof'
+        ? token.label || (token.date ? `截至 ${token.date}` : '历史时点')
+        : token.kind === 'plan'
+          ? !token.label || /^\/?plan$/i.test(token.label.trim())
+            ? 'Plan'
+            : token.label.replace(/^\/+/, '')
+          : token.label || token.symbol || token.id || '';
+  textWrap.appendChild(labelEl);
 
   if (token.kind === 'ticker' && token.symbol && token.label && token.label !== token.symbol) {
+    textWrap.appendChild(doc.createTextNode(' '));
     const codeEl = doc.createElement('span');
-    codeEl.className = 'fg-inline-token-code is-num';
+    codeEl.className = 'fg-inline-token-code';
     codeEl.textContent = token.symbol;
-    span.appendChild(codeEl);
+    textWrap.appendChild(codeEl);
+  }
+  span.appendChild(textWrap);
+
+  if (token.kind === 'quote') {
+    const pencil = makeSvg(doc, '0 0 24 24', 13, 'fg-token-icon fg-inline-token-pencil');
+    addSvgChild(doc, pencil, 'path', {
+      d: 'M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z',
+      stroke: 'currentColor',
+      'stroke-width': '1.8',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      fill: 'none',
+    });
+    addSvgChild(doc, pencil, 'path', {
+      d: 'm15 5 4 4',
+      stroke: 'currentColor',
+      'stroke-width': '1.8',
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      fill: 'none',
+    });
+    span.appendChild(pencil);
   }
   return span;
 }
@@ -833,7 +976,11 @@ function parseDomToSegments(editor: HTMLElement): ComposerSegment[] {
   for (const child of Array.from(editor.childNodes)) {
     walk(child);
   }
-  return normalizeSegments(out);
+  const normalized = normalizeSegments(out);
+  if (normalized.length === 1 && normalized[0].kind === 'text' && normalized[0].text === '\n') {
+    return [];
+  }
+  return normalized;
 }
 
 /**
@@ -1003,6 +1150,80 @@ export function InlineTokenGlyph({ token, size = 14 }: { token: InlineTokenPaylo
       </svg>
     );
   }
+  if (token.kind === 'quote') {
+    return (
+      <svg
+        className="fg-token-icon fg-token-icon--quote"
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        aria-hidden="true"
+      >
+        <path
+          d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  if (token.source_type === 'attachment') {
+    return (
+      <svg
+        className="fg-token-icon fg-token-icon--attachment"
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        aria-hidden="true"
+      >
+        <path
+          d="m21.44 11.05-8.49 8.49a6 6 0 0 1-8.49-8.49l8.49-8.49a4 4 0 1 1 5.66 5.66l-8.5 8.49a2 2 0 1 1-2.82-2.83l7.78-7.78"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  if (token.source_type === 'memory') {
+    return (
+      <svg
+        className="fg-token-icon fg-token-icon--memory"
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        aria-hidden="true"
+      >
+        <path
+          d="M3 12a9 9 0 1 0 3-6.7L3 8"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M3 3v5h5M12 7v5l3 2"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
   return (
     <FileTypeIcon
       name={token.path || token.label || token.id}
@@ -1019,13 +1240,15 @@ export function InlineTokenGlyph({ token, size = 14 }: { token: InlineTokenPaylo
 
 export function InlineTokenPill({ token }: { token: InlineTokenPayload }) {
   const labelText =
-    token.kind === 'asof'
-      ? token.label || (token.date ? `截至 ${token.date}` : '历史时点')
-      : token.kind === 'plan'
-        ? !token.label || /^\/?plan$/i.test(token.label.trim())
-          ? 'Plan'
-          : token.label.replace(/^\/+/, '')
-        : token.label || token.symbol || token.id || '';
+    token.kind === 'quote'
+      ? (token.note || token.text || token.label || '').trim()
+      : token.kind === 'asof'
+        ? token.label || (token.date ? `截至 ${token.date}` : '历史时点')
+        : token.kind === 'plan'
+          ? !token.label || /^\/?plan$/i.test(token.label.trim())
+            ? 'Plan'
+            : token.label.replace(/^\/+/, '')
+          : token.label || token.symbol || token.id || '';
   if (token.kind === 'ticker' && (token.symbol || token.id)) {
     return (
       <InteractiveTickerToken
@@ -1036,19 +1259,30 @@ export function InlineTokenPill({ token }: { token: InlineTokenPayload }) {
       />
     );
   }
+  const extraVariant =
+    token.source_type === 'attachment'
+      ? ' fg-inline-token--attachment'
+      : token.source_type === 'memory'
+        ? ' fg-inline-token--memory'
+        : '';
   return (
     <span
-      className={`fg-inline-token fg-inline-token--${token.kind}`}
+      className={`fg-inline-token fg-inline-token--${token.kind}${extraVariant}`}
       data-inline-token={token.kind}
       data-token-id={token.id || undefined}
       data-token-symbol={token.symbol || undefined}
       data-token-date={token.date || undefined}
     >
       <InlineTokenGlyph token={token} size={14} />
-      <span className="fg-inline-token-label">{labelText}</span>
-      {token.kind === 'ticker' && token.symbol && token.label && token.label !== token.symbol && (
-        <span className="fg-inline-token-code is-num">{token.symbol}</span>
-      )}
+      <span className="fg-inline-token-text">
+        <span className="fg-inline-token-label">{labelText}</span>
+        {token.kind === 'ticker' && token.symbol && token.label && token.label !== token.symbol && (
+          <>
+            {' '}
+            <span className="fg-inline-token-code">{token.symbol}</span>
+          </>
+        )}
+      </span>
     </span>
   );
 }
@@ -1056,21 +1290,114 @@ export function InlineTokenPill({ token }: { token: InlineTokenPayload }) {
 export function InlineTokenFlow({
   tokens,
   fallbackText,
+  onClickQuoteCard,
 }: {
   tokens?: InlineTokenPayload[];
   fallbackText: string;
+  onClickQuoteCard?: (token: InlineTokenPayload) => void;
 }) {
   if (!tokens || tokens.length === 0) return <>{fallbackText}</>;
+  const hasQuoteTokens = tokens.some((seg) => seg.kind === 'quote');
+  if (!hasQuoteTokens) {
+    return (
+      <span className="fg-inline-token-flow" data-user-inline-tokens="true">
+        {tokens.map((seg, idx) =>
+          seg.kind === 'text' ? (
+            <React.Fragment key={`t-${idx}`}>{seg.text || ''}</React.Fragment>
+          ) : (
+            <InlineTokenPill key={`${seg.kind}-${seg.id || idx}-${idx}`} token={seg} />
+          ),
+        )}
+      </span>
+    );
+  }
+
+  const blocks: React.ReactNode[] = [];
+  let inlineBuf: InlineTokenPayload[] = [];
+  const flushInlineBuf = (keyPrefix: string) => {
+    if (!inlineBuf.length) return;
+    const hasMeaningful = inlineBuf.some((s) => s.kind !== 'text' || Boolean((s.text || '').trim()));
+    if (hasMeaningful) {
+      // Trim outer leading/trailing whitespace on boundary text segments so quote cards stack tightly.
+      const trimmed = inlineBuf.map((seg, idx) => {
+        if (seg.kind !== 'text') return seg;
+        let nextText = seg.text || '';
+        if (idx === 0) nextText = nextText.replace(/^\s+/, '');
+        if (idx === inlineBuf.length - 1) nextText = nextText.replace(/\s+$/, '');
+        return { ...seg, text: nextText };
+      });
+      blocks.push(
+        <div key={keyPrefix} className="fg-user-quote-text" data-user-quote-text="true">
+          {trimmed.map((seg, idx) =>
+            seg.kind === 'text' ? (
+              <React.Fragment key={`${keyPrefix}-t-${idx}`}>{seg.text || ''}</React.Fragment>
+            ) : (
+              <InlineTokenPill key={`${keyPrefix}-${seg.kind}-${seg.id || idx}-${idx}`} token={seg} />
+            ),
+          )}
+        </div>,
+      );
+    }
+    inlineBuf = [];
+  };
+
+  tokens.forEach((seg, idx) => {
+    if (seg.kind !== 'quote') {
+      inlineBuf.push(seg);
+      return;
+    }
+    flushInlineBuf(`pre-${idx}`);
+    const quoteBody = (seg.text || seg.label || '').replace(/\s+/g, ' ').trim();
+    const prefix = typeof seg.prefix === 'string' && seg.prefix.trim() ? seg.prefix : '';
+    const suffix = typeof seg.suffix === 'string' && seg.suffix.trim() ? seg.suffix : '';
+    const hasContext = Boolean(prefix || suffix);
+    const noteText = (seg.note || '').trim();
+    const fileHeading = seg.path && seg.heading ? seg.heading : '';
+    blocks.push(
+      <button
+        key={`quote-${seg.id || idx}-${idx}`}
+        type="button"
+        className="fg-user-quote-card"
+        data-user-quote-card="true"
+        data-inline-token="quote"
+        data-quote-turn-id={seg.turn_id || undefined}
+        data-quote-file-path={seg.path || undefined}
+        aria-label={seg.heading ? `引用自 ${seg.heading}：${quoteBody}` : `引用原文：${quoteBody}`}
+        data-tooltip={
+          seg.path
+            ? `引用自「${seg.heading || seg.path}」· 点击打开文件`
+            : seg.heading
+              ? `引用自「${seg.heading}」· 点击定位原文`
+              : '点击定位原文'
+        }
+        onClick={() => onClickQuoteCard?.(seg)}
+      >
+        {fileHeading ? <span className="fg-user-quote-file-ref is-num">{fileHeading}</span> : null}
+        <span className="fg-user-quote-card-inner">
+          {prefix ? <span className="fg-user-quote-ctx">{prefix}</span> : null}
+          {hasContext ? (
+            <mark className="fg-user-quote-mark">{quoteBody}</mark>
+          ) : (
+            <span className="fg-user-quote-plain">{quoteBody}</span>
+          )}
+          {suffix ? <span className="fg-user-quote-ctx">{suffix}</span> : null}
+        </span>
+      </button>,
+    );
+    if (noteText) {
+      blocks.push(
+        <div key={`quote-note-${seg.id || idx}-${idx}`} className="fg-user-quote-note" data-user-quote-note="true">
+          {noteText}
+        </div>,
+      );
+    }
+  });
+  flushInlineBuf('post');
+
   return (
-    <span className="fg-inline-token-flow" data-user-inline-tokens="true">
-      {tokens.map((seg, idx) =>
-        seg.kind === 'text' ? (
-          <React.Fragment key={`t-${idx}`}>{seg.text || ''}</React.Fragment>
-        ) : (
-          <InlineTokenPill key={`${seg.kind}-${seg.id || idx}-${idx}`} token={seg} />
-        ),
-      )}
-    </span>
+    <div className="fg-inline-token-flow fg-user-quote-flow" data-user-inline-tokens="true" data-has-quotes="true">
+      {blocks}
+    </div>
   );
 }
 
@@ -1091,6 +1418,8 @@ export interface FinGPTRichComposerProps {
   onKeyDown?: (event: React.KeyboardEvent<HTMLDivElement>) => void;
   onSubmit?: () => void;
   onAsOfTokenRemoved?: () => void;
+  editingQuoteId?: string | null;
+  onClickQuoteToken?: (token: InlineTokenPayload, el: HTMLElement) => void;
 }
 
 export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRichComposerProps>(
@@ -1105,6 +1434,8 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
       onKeyDown,
       onSubmit,
       onAsOfTokenRemoved,
+      editingQuoteId,
+      onClickQuoteToken,
     },
     ref,
   ) {
@@ -1170,7 +1501,7 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
         if (seg.kind === 'text') {
           el.appendChild(doc.createTextNode(seg.text || ''));
         } else {
-          el.appendChild(buildTokenDomElement(doc, seg));
+          el.appendChild(buildTokenDomElement(doc, seg, editingQuoteId));
         }
       }
       lastDomSigRef.current = sig;
@@ -1185,6 +1516,21 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
       pendingCaretAfterIndexRef.current = null;
       syncDomFromSegments(segments, targetIdx);
     }, [segments]);
+
+    useEffect(() => {
+      const el = editorRef.current;
+      if (!el) return;
+      const quoteEls = el.querySelectorAll('[data-inline-token="quote"]');
+      quoteEls.forEach((node) => {
+        const htmlEl = node as HTMLElement;
+        const tid = htmlEl.getAttribute('data-token-id');
+        if (editingQuoteId && tid === editingQuoteId) {
+          htmlEl.setAttribute('data-editing', 'true');
+        } else {
+          htmlEl.removeAttribute('data-editing');
+        }
+      });
+    }, [editingQuoteId, segments]);
 
     const detectTriggerFromCaret = (segs: ComposerSegment[]): ActiveTrigger | null => {
       const el = editorRef.current;
@@ -1248,6 +1594,9 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
       if (!el) return;
       const hadAsOfBefore = segmentsRef.current.some((s) => s.kind === 'asof');
       const domSegs = parseDomToSegments(el);
+      if (domSegs.length === 0 && el.childNodes.length > 0) {
+        while (el.firstChild) el.removeChild(el.firstChild);
+      }
       const domSig = segmentsSignature(domSegs);
       const shimVal = (el as unknown as { _value?: string })._value;
       const shimChanged =
@@ -1342,6 +1691,7 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
         const baseSegs =
           wasComposing && editorRef.current ? parseDomToSegments(editorRef.current) : segmentsRef.current;
         composingRef.current = false;
+        editorRef.current?.removeAttribute?.('data-composing');
         if (wasComposing) lastDomSigRef.current = '';
         const nextSegs = replaceTriggerWithToken(baseSegs, token, trigger);
         const insertedIdx = nextSegs.findIndex(
@@ -1390,7 +1740,22 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
             }
             if (tokenToRemove) {
               event.preventDefault();
+              const nextSib = tokenToRemove.nextSibling;
+              const prevSib = tokenToRemove.previousSibling;
               tokenToRemove.parentNode?.removeChild(tokenToRemove);
+              if (nextSib && nextSib.nodeType === 3) {
+                const nv = nextSib.nodeValue || '';
+                if (nv.startsWith(' ') && (!prevSib || (prevSib.nodeType === 3 && !(prevSib.nodeValue || '').trim()))) {
+                  nextSib.nodeValue = nv.replace(/^ +/, '');
+                  if (!nextSib.nodeValue) nextSib.parentNode?.removeChild(nextSib);
+                }
+              }
+              if (el.firstChild && el.firstChild.nodeType === 3 && !(el.firstChild.nodeValue || '').trim()) {
+                const nextAfterSpace = el.firstChild.nextSibling;
+                if (!nextAfterSpace || (nextAfterSpace.nodeType === 1 && (nextAfterSpace as HTMLElement).hasAttribute('data-inline-token'))) {
+                  el.removeChild(el.firstChild);
+                }
+              }
               readDomAndEmit();
               return true;
             }
@@ -1409,7 +1774,22 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
             }
             if (tokenToRemove) {
               event.preventDefault();
+              const nextSib = tokenToRemove.nextSibling;
+              const prevSib = tokenToRemove.previousSibling;
               tokenToRemove.parentNode?.removeChild(tokenToRemove);
+              if (nextSib && nextSib.nodeType === 3) {
+                const nv = nextSib.nodeValue || '';
+                if (nv.startsWith(' ') && (!prevSib || (prevSib.nodeType === 3 && !(prevSib.nodeValue || '').trim()))) {
+                  nextSib.nodeValue = nv.replace(/^ +/, '');
+                  if (!nextSib.nodeValue) nextSib.parentNode?.removeChild(nextSib);
+                }
+              }
+              if (el.firstChild && el.firstChild.nodeType === 3 && !(el.firstChild.nodeValue || '').trim()) {
+                const nextAfterSpace = el.firstChild.nextSibling;
+                if (!nextAfterSpace || (nextAfterSpace.nodeType === 1 && (nextAfterSpace as HTMLElement).hasAttribute('data-inline-token'))) {
+                  el.removeChild(el.firstChild);
+                }
+              }
               readDomAndEmit();
               return true;
             }
@@ -1448,6 +1828,7 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
       }
       if (pastedFiles.length) {
         event.preventDefault();
+        event.stopPropagation();
         onPasteFiles?.(pastedFiles);
         return;
       }
@@ -1505,15 +1886,18 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
       };
       const onNativeCompStart = () => {
         composingRef.current = true;
+        el.setAttribute?.('data-composing', 'true');
       };
       const onNativeCompUpdate = () => {
         if (composingRef.current) {
+          el.setAttribute?.('data-composing', 'true');
           const live = detectLiveComposingTrigger();
           if (live) onLiveTriggerChange?.(live);
         }
       };
       const onNativeCompEnd = () => {
         composingRef.current = false;
+        el.removeAttribute?.('data-composing');
         readDomAndEmit();
       };
       el.addEventListener('change', onNativeChange);
@@ -1545,27 +1929,57 @@ export const FinGPTRichComposer = forwardRef<FinGPTRichComposerHandle, FinGPTRic
         data-empty={isEmpty ? 'true' : undefined}
         onCompositionStart={() => {
           composingRef.current = true;
+          editorRef.current?.setAttribute?.('data-composing', 'true');
         }}
         onCompositionUpdate={() => {
           if (composingRef.current) {
+            editorRef.current?.setAttribute?.('data-composing', 'true');
             const live = detectLiveComposingTrigger();
             if (live) onLiveTriggerChange?.(live);
           }
         }}
         onCompositionEnd={() => {
           composingRef.current = false;
+          editorRef.current?.removeAttribute?.('data-composing');
           readDomAndEmit();
         }}
-        onInput={() => {
-          if (composingRef.current) {
+        onInput={(e) => {
+          const nativeComposing = Boolean((e?.nativeEvent as InputEvent | undefined)?.isComposing);
+          if (composingRef.current || nativeComposing) {
+            if (nativeComposing) composingRef.current = true;
+            editorRef.current?.setAttribute?.('data-composing', 'true');
             const live = detectLiveComposingTrigger();
             if (live) onLiveTriggerChange?.(live);
             return;
           }
+          editorRef.current?.removeAttribute?.('data-composing');
           readDomAndEmit();
         }}
         onPaste={handlePaste}
         onKeyDown={handleKeyDown}
+        onClick={(e) => {
+          if (!onClickQuoteToken) return;
+          const target = e.target as HTMLElement | null;
+          const quoteEl = target?.closest?.('[data-inline-token="quote"]') as HTMLElement | null;
+          if (!quoteEl) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const rawJson = quoteEl.getAttribute('data-token-json');
+          if (rawJson) {
+            try {
+              const parsed = JSON.parse(rawJson) as InlineTokenPayload;
+              if (parsed && parsed.kind === 'quote') {
+                onClickQuoteToken(parsed, quoteEl);
+                return;
+              }
+            } catch {
+              /* ignore */
+            }
+          }
+          const tid = quoteEl.getAttribute('data-token-id') || '';
+          const matched = segmentsRef.current.find((s) => s.kind === 'quote' && s.id === tid);
+          if (matched) onClickQuoteToken(matched, quoteEl);
+        }}
       />
     );
   },

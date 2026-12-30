@@ -32,7 +32,7 @@ export interface ContextPanelProps {
   spaceOpen?: boolean;
   showLauncher?: boolean;
   referenceHost?: (node: HTMLDivElement | null) => void;
-  onOpenResearchTab?: (tab: ResearchPanelTabId) => void;
+  onOpenResearchTab?: (tab: ResearchPanelTabId, opts?: { turnId?: string; branchId?: string }) => void;
   mobileOpen: boolean;
   badgeLabel: string;
   selectedTab: ContextTabId;
@@ -63,6 +63,27 @@ const COLLAB_BRANCH_STATUS_LABELS: Record<string, string> = {
 function collabStatusLabel(status?: string): string {
   const key = (status || 'pending').toLowerCase();
   return COLLAB_BRANCH_STATUS_LABELS[key] || status || '等待中';
+}
+
+function formatCollabBranchMetrics(branch: CollaborationBranchState): string {
+  const parts: string[] = [];
+  if (typeof branch.stepCount === 'number' && branch.stepCount > 0) {
+    parts.push(`${branch.stepCount} 步`);
+  }
+  const dur = formatInspectorDuration(branch.elapsedMs);
+  if (dur) parts.push(dur);
+  const tok = formatCompactTokens(extractUsageTotalTokens(branch.usage));
+  if (tok) parts.push(tok);
+  return parts.join(' · ');
+}
+
+function formatCollabBranchCompactTrail(branch: CollaborationBranchState): string {
+  const st = (branch.status || 'pending').toLowerCase();
+  if (st === 'running' || st === 'in_progress') return '工作中';
+  if (st === 'pending' || st === 'queued') return '等待中';
+  if (st === 'failed') return '失败';
+  if (st === 'cancelled') return '已停止';
+  return formatInspectorDuration(branch.elapsedMs) || '已完成';
 }
 
 function formatCollabBranchTrail(branch: CollaborationBranchState): string {
@@ -136,7 +157,7 @@ function aggregateInspectorMetrics(rows: Array<{ round: number; meta: ResearchTu
 }
 
 export function ContextPanel({
-  spaceOpen, referenceHost, onOpenResearchTab: _onOpenResearchTab, showLauncher,
+  spaceOpen, referenceHost, onOpenResearchTab, showLauncher,
   study, terminalTabs,
   mobileOpen,
   badgeLabel,
@@ -157,6 +178,10 @@ export function ContextPanel({
   const [notifyEnabled, setNotifyEnabled] = useState(Boolean(terminal?.notifyOnComplete));
   const [notifyChannelIds, setNotifyChannelIds] = useState<string[]>(terminal?.notifyChannelIds || []);
   const [orgBusy, setOrgBusy] = useState(false);
+  const [showAllSubagents, setShowAllSubagents] = useState(false);
+  useEffect(() => {
+    setShowAllSubagents(false);
+  }, [study?.sessionId]);
   const notifyKey = `${study?.sessionId || ''}:${Boolean(terminal?.notifyOnComplete)}:${(terminal?.notifyChannelIds || []).join(',')}`;
   useEffect(() => {
     setNotifyEnabled(Boolean(terminal?.notifyOnComplete));
@@ -255,6 +280,11 @@ export function ContextPanel({
   }
   const panelRef = useRef<HTMLDivElement>(null);
   const lastHtml = useRef<{ node: HTMLDivElement; html: string } | null>(null);
+  const [spaceWide, setSpaceWide] = useState(false);
+
+  useEffect(() => {
+    if (!spaceOpen && spaceWide) setSpaceWide(false);
+  }, [spaceOpen, spaceWide]);
 
   useLayoutEffect(() => {
     const node = panelRef.current;
@@ -269,7 +299,8 @@ export function ContextPanel({
     <>
     <aside
       className={`context-panel ${mobileOpen ? 'mobile-open' : ''}`.trim()}
-      data-wide={referenceHost ? 'false' : undefined}
+      data-wide={referenceHost ? (spaceWide ? 'true' : 'false') : undefined}
+      data-m2-space={m2FinGPT ? 'true' : undefined}
       onKeyDown={event => {
         if ((!choosing && !launcher) || event.ctrlKey || event.altKey || event.metaKey || event.nativeEvent.isComposing) return;
         const match = tabs.find(([id]) => panelTools[id][1] === event.key.toUpperCase());
@@ -281,12 +312,8 @@ export function ContextPanel({
       }}
       aria-label="研究活动、资料与文件"
     >
-      <header className="context-header">
-        {m2FinGPT ? (
-          <div className="fg-space-nav fg-space-nav-m2">
-            <h2 className="fg-space-heading">研究空间</h2>
-          </div>
-        ) : referenceHost ? <div className="fg-space-nav">
+      {!m2FinGPT && <header className="context-header">
+        {referenceHost ? <div className="fg-space-nav">
           <div className="fg-open-panels" ref={strip} role="group" aria-label="已打开的面板">
             {!launcher && opened.map(id => {
               const tab = tabs.find(([key]) => key === id);
@@ -339,7 +366,7 @@ export function ContextPanel({
         >
           <ShellIcon name={referenceHost ? "panelRight" : "close"}/>
         </button>
-      </header>
+      </header>}
       {!referenceHost && tabs.length > 1 && <div className="context-tabs" role="tablist">
         {tabs.map(([id, label]) => (
           <button
@@ -694,7 +721,13 @@ export function ContextPanel({
                       const dur = !isTurnRunning ? formatInspectorDuration(meta.durationMs) : '';
                       const turnKind = meta.turnKind || (meta.crossReviewMeta ? 'cross_review' : meta.collaborationMeta?.enabled ? 'collaboration' : 'standard');
                       const isCrossReview = turnKind === 'cross_review';
-                      const isCollab = turnKind === 'collaboration' && Boolean(meta.collaborationMeta?.branches?.length);
+                      const collabMeta = meta.collaborationMeta;
+                      const dispatchMode = collabMeta?.dispatchMode || 'multi_harness';
+                      const isSubagentCollab = Boolean(
+                        collabMeta?.enabled &&
+                        (dispatchMode === 'outline_parallel' || dispatchMode === 'dynamic_subagents'),
+                      );
+                      const isCollab = turnKind === 'collaboration' && Boolean(collabMeta?.branches?.length);
                       const trailText = isTurnRunning
                         ? '工作中'
                         : dur || (meta.status === 'cancelled' ? '已停止' : meta.status === 'failed' ? '失败' : '已完成');
@@ -708,7 +741,16 @@ export function ContextPanel({
                       const perspectiveShort = isCrossReview
                         ? meta.crossReviewMeta?.perspectiveLabel || '独立复核'
                         : '';
-                      const branches = meta.collaborationMeta?.branches || [];
+                      const branches = collabMeta?.branches || [];
+                      const subagentTag = isSubagentCollab
+                        ? `${dispatchMode === 'outline_parallel' ? '分章并行' : '子智能体'}${collabMeta?.maxConcurrency ? ` · 并发 ${collabMeta.maxConcurrency}` : ''}`
+                        : '';
+                      const showSynthInInspector = Boolean(
+                        isSubagentCollab &&
+                        (collabMeta?.stage === 'synthesis' || collabMeta?.stage === 'completed' || collabMeta?.synthesisStatus),
+                      );
+                      const synthStatus = (collabMeta?.synthesisStatus || (collabMeta?.stage === 'completed' ? 'completed' : 'running')).toLowerCase();
+                      const synthDur = formatInspectorDuration(collabMeta?.lead?.elapsedMs);
                       return (
                         <React.Fragment key={meta.turnId || round}>
                           <div
@@ -720,39 +762,113 @@ export function ContextPanel({
                             <span className="fg-inspector-row-main">
                               {isCrossReview
                                 ? `独立复核 · ${hName}`
-                                : isCollab
-                                  ? `第 ${round} 轮 · ${hName}（主底座）`
-                                  : `第 ${round} 轮 · ${hName}`}
+                                : isSubagentCollab
+                                  ? `第 ${round} 轮 · ${hName}`
+                                  : isCollab
+                                    ? `第 ${round} 轮 · ${hName}（主底座）`
+                                    : `第 ${round} 轮 · ${hName}`}
                               {perspectiveShort && <small className="fg-inspector-turn-sub"> · {perspectiveShort}</small>}
+                              {subagentTag && <small className="fg-inspector-turn-sub"> · {subagentTag}</small>}
                             </span>
                             <span className="fg-inspector-row-trail is-num" data-turn-status={meta.status || 'completed'}>
                               {trailText}
                             </span>
                           </div>
-                          {branches.map((branch) => {
-                            const bName = cleanHarnessDisplayName(branch.harnessName || branch.agentLabel || branch.harnessId) || '协作者';
-                            const bRole = branch.role || branch.taskTitle || '';
+                          {branches.length > 0 && (() => {
+                            const visibleBranches =
+                              isSubagentCollab && !showAllSubagents && branches.length > 6
+                                ? branches.slice(0, 6)
+                                : branches;
+                            const hiddenCount = branches.length - visibleBranches.length;
                             return (
-                              <div
-                                key={`${meta.turnId || round}-${branch.collabBranchId}`}
-                                className="fg-inspector-row fg-inspector-collab-row"
-                                data-inspector-collaborator={branch.collabBranchId}
-                                data-collab-status={branch.status}
-                              >
-                                <ProviderIcon id={branch.harnessId || '__builtin__'} size={14} className="fg-inspector-icon" />
-                                <span className="fg-inspector-row-main">
-                                  {bName}
-                                  {bRole && <small className="fg-inspector-turn-sub"> · {bRole}</small>}
-                                </span>
-                                <span
-                                  className={`fg-inspector-row-trail is-num ${branch.status === 'failed' ? 'fg-inspector-trail-danger' : ''}`.trim()}
-                                  data-collab-trail-status={branch.status}
-                                >
-                                  {formatCollabBranchTrail(branch)}
-                                </span>
+                              <div className={isSubagentCollab ? 'fg-inspector-collab-roster' : 'fg-inspector-collab-group'} data-inspector-collab-track={isSubagentCollab ? 'true' : undefined}>
+                                {visibleBranches.map((branch) => {
+                                  const bName = cleanHarnessDisplayName(branch.harnessName || branch.agentLabel || branch.harnessId) || '协作者';
+                                  const bRole = branch.role || branch.taskTitle || '';
+                                  const bTitle = isSubagentCollab
+                                    ? (branch.taskTitle || branch.agentLabel || bName)
+                                    : bName;
+                                  const metricsTip = isSubagentCollab ? formatCollabBranchMetrics(branch) : '';
+                                  const fullTooltip = isSubagentCollab
+                                    ? [bTitle, metricsTip, branch.status === 'failed' && branch.error ? `失败：${branch.error}` : ''].filter(Boolean).join(' · ')
+                                    : undefined;
+                                  const canInspect = Boolean(onOpenResearchTab && branch.collabBranchId);
+                                  const handleInspectBranch = () => {
+                                    if (!canInspect) return;
+                                    summary.current?.hidePopover();
+                                    onOpenResearchTab?.('activity', {
+                                      turnId: meta.turnId,
+                                      branchId: branch.collabBranchId,
+                                    });
+                                  };
+                                  if (isSubagentCollab) {
+                                    return (
+                                      <button
+                                        key={`${meta.turnId || round}-${branch.collabBranchId}`}
+                                        type="button"
+                                        className="fg-inspector-row fg-inspector-row-action fg-inspector-subagent-row"
+                                        data-inspector-collaborator={branch.collabBranchId}
+                                        data-collab-status={branch.status}
+                                        data-tooltip={fullTooltip}
+                                        disabled={!canInspect}
+                                        onClick={handleInspectBranch}
+                                      >
+                                        <ProviderIcon id={branch.harnessId || hId} size={14} className="fg-inspector-icon" />
+                                        <span className="fg-inspector-row-main">{bTitle}</span>
+                                        <span
+                                          className={`fg-inspector-row-trail is-num ${branch.status === 'failed' ? 'fg-inspector-trail-danger' : ''}`.trim()}
+                                          data-collab-trail-status={branch.status}
+                                        >
+                                          {formatCollabBranchCompactTrail(branch)}
+                                        </span>
+                                      </button>
+                                    );
+                                  }
+                                  return (
+                                    <div
+                                      key={`${meta.turnId || round}-${branch.collabBranchId}`}
+                                      className="fg-inspector-row fg-inspector-collab-row"
+                                      data-inspector-collaborator={branch.collabBranchId}
+                                      data-collab-status={branch.status}
+                                    >
+                                      <ProviderIcon id={branch.harnessId || '__builtin__'} size={14} className="fg-inspector-icon" />
+                                      <span className="fg-inspector-row-main">
+                                        {bName}
+                                        {bRole && <small className="fg-inspector-turn-sub"> · {bRole}</small>}
+                                      </span>
+                                      <span
+                                        className={`fg-inspector-row-trail is-num ${branch.status === 'failed' ? 'fg-inspector-trail-danger' : ''}`.trim()}
+                                        data-collab-trail-status={branch.status}
+                                      >
+                                        {formatCollabBranchTrail(branch)}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                                {hiddenCount > 0 && (
+                                  <button
+                                    type="button"
+                                    className="fg-inspector-row fg-inspector-row-action fg-inspector-more-btn"
+                                    onClick={() => setShowAllSubagents(true)}
+                                  >
+                                    <ShellIcon name="plus" className="ui-icon fg-inspector-icon" />
+                                    <span className="fg-inspector-row-main">再显示 {hiddenCount} 个</span>
+                                  </button>
+                                )}
+                                {showSynthInInspector && (
+                                  <div className="fg-inspector-row fg-inspector-subagent-row is-synthesis" data-inspector-synthesis={synthStatus}>
+                                    <ShellIcon name="layers" className="ui-icon fg-inspector-icon" />
+                                    <span className="fg-inspector-row-main">
+                                      {synthStatus === 'completed' ? '总智能体汇总' : synthStatus === 'failed' ? '汇总失败' : '总智能体汇总中'}
+                                    </span>
+                                    <span className="fg-inspector-row-trail is-num">
+                                      {synthDur || (synthStatus === 'completed' ? '已完成' : '工作中')}
+                                    </span>
+                                  </div>
+                                )}
                               </div>
                             );
-                          })}
+                          })()}
                         </React.Fragment>
                       );
                     })}
@@ -779,6 +895,19 @@ export function ContextPanel({
               </button>)}
             </div>
           </section>
+        )}
+        {spaceOpen && (
+          <button
+            type="button"
+            className="rwb-topbar-nav-btn fg-space-maximize"
+            data-space-maximize="true"
+            aria-label={spaceWide ? '还原研究空间' : '最大化研究空间'}
+            data-tooltip={spaceWide ? '还原研究空间' : '最大化研究空间'}
+            aria-pressed={spaceWide}
+            onClick={() => setSpaceWide((v) => !v)}
+          >
+            <ShellIcon name={spaceWide ? 'minimize' : 'maximize'} />
+          </button>
         )}
         <button type="button" className="rwb-topbar-nav-btn fg-space-toggle" data-toggle-context=""
           aria-label="研究空间" data-tooltip="研究空间" aria-expanded={!!spaceOpen}><ShellIcon name="panelRight"/></button>

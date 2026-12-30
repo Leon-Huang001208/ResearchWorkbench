@@ -1,15 +1,13 @@
 import { trapTabFocus } from './focus-trap.mjs';
 import { applyConnectionWorkspaceFilters, forgetConfigurationSecrets } from './connection-workspace.mjs';
 import { isNativeFinGPTEntry, nativeFinGPT, renderFinGPT, mountFinGPT, paintFinGPTShell } from './fingpt-workspace.mjs';
-import { terminalModel } from './fingpt-terminal.mjs';
-import { applyHarnessesCatalog, bindHarnessesCatalogSync, createOptimisticModelSwitcher, emptyHarnessesCatalog, fetchCatalogEntry, handleHarnessesCatalogError } from './fingpt-harness-client.mjs';
+import { createFinGPTHostBridge } from './fingpt-host-bridge.mjs';
+import { applyHarnessesCatalog, emptyHarnessesCatalog, fetchCatalogEntry, handleHarnessesCatalogError } from './fingpt-harness-client.mjs';
 import { moduleKey, renderModuleSidebar, createModulePreferences, trapSecondaryFocus, closesSecondaryDrawer, focusModuleSelection } from './module-navigation.mjs';
-import { renderSpecialistPanel, handleSpecialistBudgetChange } from './specialist-panel.mjs';
-import { closedComposerMenu, openComposerMenu, composerMenuRows, composerMenuKey, composerSlashQuery, consumeComposerSlash, nextComposerFormats } from './composer-menu.mjs';
+import { renderSpecialistPanel } from './specialist-panel.mjs';
 import { sessionMenuPosition } from './conversation-menus.mjs';
 import { createConversationNavigation } from './conversation-navigation.mjs';
-import { captureQuestionForm, actionQuestion, collectQuestionGroup, questionStateKey } from './questionnaire.mjs';
-import { createAPI, createController, parseRoute, legacyRouteTarget, isDataWorkspaceRoute, isRunning, researchSessionPage, sessionRetryBlockReason, sessionSendBlockReason, safeLog, collectQuestionAnswers, reconcileSessionSummary, sessionHash, buildDeliveryWorkspaceModel, routeDocumentTitle, waitForDataProbe, waitForIntegrationBatch, waitForLocalIntegrationProbe, waitForLocalIntegrationVerification } from './core.mjs';
+import { createAPI, createController, parseRoute, legacyRouteTarget, isDataWorkspaceRoute, isRunning, researchSessionPage, sessionRetryBlockReason, sessionSendBlockReason, safeLog, reconcileSessionSummary, sessionHash, buildDeliveryWorkspaceModel, routeDocumentTitle, waitForDataProbe, waitForIntegrationBatch, waitForLocalIntegrationProbe, waitForLocalIntegrationVerification } from './core.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { createWarehousePanel } from './research-warehouse.mjs';
 import { mountKnowledgeSettings } from './knowledge-settings.mjs';
@@ -17,7 +15,6 @@ import { createDisclosureState } from './disclosures.mjs';
 import { createAccountMenu } from './server/account-menu.mjs';
 import { createPluginWorkspace } from './plugins-workspace.mjs';
 import { createAccountWorkspace, renderAccountProfile } from './server/account-workspace.mjs';
-import { canUploadToSession, createUploadHandler } from './uploads.mjs';
 import { createClipboardActions } from './clipboard-actions.mjs';
 import { createDatasetReference } from './dataset-reference.mjs';
 import { createLocalIntegrationFilter } from './local-integration-filter.mjs';
@@ -26,15 +23,14 @@ import { createSourceConnections } from './source-connections.mjs';
 import { createAssetForms } from './asset-forms.mjs';
 import { createAutomationForms } from './automation-forms.mjs';
 import { createSessionSearch } from './session-search.mjs';
-import { downloadAnswer } from './answer-actions.mjs';
-import { empty, isClawWelcome, renderClawWelcome, renderConversation, copyResearchText, renderHistory, renderHistoryPage } from './views.mjs';
+import { empty, isClawWelcome, renderClawWelcome, renderConversation, renderHistory, renderHistoryPage } from './views.mjs';
 import { icon } from './icons.mjs';
 import { renderReportWorkspace, reportHref } from './report-workspace.mjs';
 import { createReportOperations, createReportPageController } from './report-operations.mjs';
-import { researchRecipes, renderResearchRecipes } from './research-report.mjs';
-import { renderComposer, renderQuickSkills, removeTabbitMentionQuery, slashKey, skillMatches, tabbitKey, tabbitMentionQuery } from './composer.mjs';
+import { renderResearchRecipes } from './research-report.mjs';
+import { renderComposer, renderQuickSkills } from './composer.mjs';
 import { catalogLabel, focusContextControl, focusSidebarControl, renderGlobalResults, renderResearchAttention, renderContextPanel, primaryRailModel, renderAppearancePicker, renderPrimaryRail, renderSidebar, renderTopbar, runtimeLabel } from './shell.mjs';
-import { assetWorkspaceModel, contextPanelModel, createAssetReorderCallbacks, createPhase3ModelBuilders, fingptWorkspaceModel, logicWorkspaceModel, pickDefaultReportWorkflowId, sidebarModel, strategyWorkspaceModel, topbarModel, workspaceNoticesModel } from './shell-bridge.mjs';
+import { assetWorkspaceModel, contextPanelModel, createAssetReorderCallbacks, createPhase3ModelBuilders, logicWorkspaceModel, pickDefaultReportWorkflowId, sidebarModel, strategyWorkspaceModel, topbarModel, workspaceNoticesModel } from './shell-bridge.mjs';
 
 import { createCapabilityController } from './capability-controller.mjs';
 import { renderCreationArtifacts } from './capabilities.mjs';
@@ -95,15 +91,16 @@ let frameworkEmbedFrame = null;
 let lastBoundFrameworkFrame = null;
 let lastBoundFrameworkSlug = '';
 let lastBoundFrameworkRevision = '';
-const REACT_WORKSPACE_SELECTOR = '[data-rwb-react-market], [data-rwb-react-strategy], [data-rwb-react-logic], [data-rwb-react-intel], [data-rwb-react-simulation], [data-rwb-react-skills], [data-rwb-react-reports], [data-rwb-react-delivery], [data-rwb-react-operations], [data-rwb-react-claw-views], [data-rwb-react-progress], [data-rwb-react-account-history], [data-rwb-react-overlays], [data-rwb-react-plugins]';
-const inReactPhase3OwnedDom = (target) => Boolean(target?.closest?.(REACT_WORKSPACE_SELECTOR) && !target?.closest?.('[data-plugin-workspace]:not([data-rwb-react-plugins])'));
+const REACT_WORKSPACE_SELECTOR = '[data-rwb-react-fingpt-terminal], [data-rwb-react-market], [data-rwb-react-strategy], [data-rwb-react-logic], [data-rwb-react-intel], [data-rwb-react-simulation], [data-rwb-react-skills], [data-rwb-react-reports], [data-rwb-react-delivery], [data-rwb-react-operations], [data-rwb-react-claw-views], [data-rwb-react-progress], [data-rwb-react-account-history], [data-rwb-react-overlays], [data-rwb-react-plugins]';
+const REACT_SHELL_PASSTHROUGH_SELECTOR = '[data-plugin-workspace]:not([data-rwb-react-plugins]), [data-question-form], [data-toggle-context]';
+const inReactPhase3OwnedDom = (target) => Boolean(target?.closest?.(REACT_WORKSPACE_SELECTOR) && !target?.closest?.(REACT_SHELL_PASSTHROUGH_SELECTOR));
 const isReactPhase3OwnedEvent = (event) => {
   if (inReactPhase3OwnedDom(event?.target)) return true;
   const path = typeof event?.composedPath === 'function' ? event.composedPath() : null;
   if (Array.isArray(path)) {
     let inReact = false;
     for (const node of path) {
-      if (node?.matches?.('[data-plugin-workspace]:not([data-rwb-react-plugins])')) return false;
+      if (node?.matches?.(REACT_SHELL_PASSTHROUGH_SELECTOR)) return false;
       if (node?.matches?.(REACT_WORKSPACE_SELECTOR)) inReact = true;
     }
     if (inReact) return true;
@@ -256,14 +253,9 @@ function finishCatalogRequest(name) {
   }
 }
 const modulePreferences = createModulePreferences();
-let selectedWorkspace = ''; let selectedPreview = null; let historyFilter = ''; let success = ''; let sidebarOpen = false; let sidebarCollapsed = false; let clawSidebarView = 'sessions'; let contextOpen = false; let contextTab = 'activity'; let researchStage = null; let globalSearch = ''; let slashOpen = false;
-let searchOpen = false; let slashIndex = 0; let contextCollapsed = true;
-const answerFeedback = new Map(); let copiedTransient = '';
-let tabbitOpen = false; let tabbitLoading = false; let tabbitIndex = 0; let tabbitCandidates = []; let tabbitRequest = 0;
-let composerMenu = closedComposerMenu();
-const tabbitGrants = new Set();
-let quickCategory = '';
-let researchDraftRoute = { page: 'fingpt', sessionId: null };
+let selectedWorkspace = ''; let selectedPreview = null; let historyFilter = ''; let success = ''; let sidebarOpen = false; let sidebarCollapsed = false; let clawSidebarView = 'sessions'; let contextOpen = false; let contextTab = 'activity'; let globalSearch = '';
+let searchOpen = false; let contextCollapsed = true;
+let copiedTransient = '';
 let workbenchQueries = []; let workbenchContext = {}; let workbenchBusy = false;
 let workbenchLoadGeneration = 0;
 const workbenchDrafts = new Map();
@@ -335,7 +327,6 @@ const executionEvidenceExpiry = createExecutionEvidenceExpiry({ getSources: () =
 let frameworkState = { status: 'idle', catalog: null, data: null, slug: '', error: '' };
 let frameworkBot = { open: false, mode: 'explain', sessionId: '', detail: null, draft: '', busy: false, error: '', errorCode: '' };
 let closeFrameworkStream = () => {};
-const workflowVersions = new Map();
 let pageGeneration = 0;
 const reportOperations = createReportOperations({
   api, scope: () => ({ generation: pageGeneration, page: state.route.page, projectId: state.route.reportProjectId }),
@@ -818,7 +809,7 @@ const mcpController = createMCPController({
   getState: () => state,
   getCapabilityState: () => capabilityState,
   getPageGeneration: () => pageGeneration,
-  getDraftSessionId: () => researchDraftRoute.sessionId,
+  getDraftSessionId: () => fingptHost.getResearchDraftRoute().sessionId,
   render: () => render(),
   safeLog,
   confirm: (message) => confirmDialog.confirm(message),
@@ -845,7 +836,7 @@ const capabilityActions = createCapabilityActions({
   getCatalog: () => catalog,
   getState: () => state,
   getPageGeneration: () => pageGeneration,
-  getDraftRoute: () => researchDraftRoute,
+  getDraftRoute: () => fingptHost.getResearchDraftRoute(),
   getReportWorkflowBusy: () => reportWorkflowBusy,
   getAutomationBusy: () => automationBusy,
   setAutomationBusy: value => { automationBusy = value; },
@@ -858,7 +849,7 @@ const capabilityActions = createCapabilityActions({
   showRoute: () => showRoute(),
   render: () => render(),
   setSuccess: value => { success = value; },
-  clearSearchAndMenus: () => { slashOpen = false; globalSearch = ''; searchOpen = false; nativeSessionSearch.close(); },
+  clearSearchAndMenus: () => { fingptHost.clearSlash(); globalSearch = ''; searchOpen = false; nativeSessionSearch.close(); },
   safeLog,
   confirm: (message) => confirmDialog.confirm(message),
 });
@@ -983,20 +974,43 @@ function closeConnectionDrawer(workbench, { restoreFocus = true } = {}) {
 
 const sendBlockReason = () => sessionSendBlockReason({ dossierDraftOpening, state, catalog });
 const retryBlockReason = () => sessionRetryBlockReason({ dossierDraftOpening, state, catalog });
+const fingptHost = createFinGPTHostBridge({
+  api, root, controller, state, catalog, questionDrafts, researchBots,
+  capabilityActions, clipboardActions, datasetReference, confirmDialog,
+  getSelectedWorkspace: () => selectedWorkspace,
+  getDossierDraftOpening: () => dossierDraftOpening,
+  getPageGeneration: () => pageGeneration,
+  getGlobalSearch: () => globalSearch,
+  closeGlobalSearch,
+  getCopiedTransient: () => copiedTransient,
+  setSuccess: value => { success = value; },
+  isContextOpen,
+  openContextPanel: ({ tab, keepOpenState = false }) => {
+    contextTab = tab;
+    if (!keepOpenState) {
+      contextOpen = isMobileViewport();
+      contextCollapsed = false;
+      sidebarOpen = false;
+    }
+    render();
+  },
+  sendBlockReason, retryBlockReason, loadCatalog, showRoute, render, safeLog,
+});
+const loadWorkflowVersion = () => fingptHost.loadWorkflowVersion();
 
 function composer() {
   const disabled = dossierDraftOpening || state.busy || state.loading || Boolean(state.route.sessionId && !state.detail);
-  const taskPending = state.detail && (isRunning(state.detail.status) || state.detail.can_cancel || state.detail.can_recheck_stop || ['pending', 'admission_unknown'].includes(state.detail.delivery?.status));
+  const taskPending = fingptHost.composerTaskPending();
   const runtimePending = catalog.pending.has('runtime');
   const runtimeReady = !runtimePending && catalog.runtime?.connected === true && catalog.runtime?.credential_configured !== false;
-  return `<button type="button" class="button" data-scenario-open>选择研究场景</button>` + renderComposer({ models: catalog.models, model: catalog.runtime?.model, modelEndpoint: catalog.runtime?.connection?.base_url, modelProvider: catalog.runtime?.provider, page: state.route.page, draft: state.draft, attachments: state.attachments, tabbitTabs: state.tabbitTabs, tabbitCandidates, tabbitOpen, tabbitLoading, tabbitIndex, sourceScope: state.sourceScope, researchDepth: state.researchDepth, researchMode: state.researchMode, researchAsOf: state.researchAsOf, specialistBudget: state.specialistBudget, expectedFormats: state.expectedFormats, skills: catalog.capabilities, skillId: state.skillId, disabled, busy: state.busy, stopping: state.stopping, taskPending, detail: state.detail, slashOpen, slashIndex, composerMenu, capability: state.capability, toolIds: state.toolIds, tools: catalog.tools, methods: catalog.capabilities.filter(item => item.kind === 'method'), methodIds: state.methodIds, runtimeReady, runtimePending, omitDraftValue: Boolean(workbench) });
+  return `<button type="button" class="button" data-scenario-open>选择研究场景</button>` + renderComposer({ ...fingptHost.composerRenderState(), models: catalog.models, model: catalog.runtime?.model, modelEndpoint: catalog.runtime?.connection?.base_url, modelProvider: catalog.runtime?.provider, page: state.route.page, draft: state.draft, attachments: state.attachments, tabbitTabs: state.tabbitTabs, sourceScope: state.sourceScope, researchDepth: state.researchDepth, researchMode: state.researchMode, researchAsOf: state.researchAsOf, specialistBudget: state.specialistBudget, expectedFormats: state.expectedFormats, skills: catalog.capabilities, skillId: state.skillId, disabled, busy: state.busy, stopping: state.stopping, taskPending, detail: state.detail, capability: state.capability, toolIds: state.toolIds, tools: catalog.tools, methods: catalog.capabilities.filter(item => item.kind === 'method'), methodIds: state.methodIds, runtimeReady, runtimePending, omitDraftValue: Boolean(workbench) });
 }
 
 function landing() {
   const claw = state.route.page === 'claw';
   if (state.route.page === 'specialist') return `<div class="landing"><div class="greeting"><h1>专业协作</h1><p class="landing-subtitle">按确认预算并行研究，独立复核成果。</p></div>${composer()}</div>`;
   if (claw) return `<div class="landing claw-landing">${state.busy ? '<div class="claw-welcome-pending" role="status">正在连接会话…</div>' : state.error || state.streamError ? '<div class="claw-welcome-pending" aria-hidden="true"></div>' : renderClawWelcome()}<div class="claw-landing-editor">${composer()}</div></div>`;
-  return `<div class="landing fingpt-landing"><div class="greeting"><h1>从一个问题，开始研究。</h1><p class="landing-subtitle">读懂资料，比较公司，探索行业。</p></div>${renderResearchRecipes({ busy: state.busy })}${composer()}${renderQuickSkills(catalog.capabilities, { page: state.route.page, category: quickCategory })}</div>`;
+  return `<div class="landing fingpt-landing"><div class="greeting"><h1>从一个问题，开始研究。</h1><p class="landing-subtitle">读懂资料，比较公司，探索行业。</p></div>${renderResearchRecipes({ busy: state.busy })}${composer()}${renderQuickSkills(catalog.capabilities, { page: state.route.page, category: fingptHost.getQuickCategory() })}</div>`;
 }
 
 
@@ -1010,7 +1024,7 @@ function researchPage() {
   const welcomeBlocked = state.busy || state.stopping || Boolean(state.error || state.streamError);
   if (isClawWelcome(detail, { busy: welcomeBlocked, extraEntries: cards.entries }) && !cards.unpositionedDrafts.length && !cards.unpositionedRuns.length) return landing();
   const toolNames = Object.fromEntries((catalog.tools || []).map((tool) => [tool.id, tool.name]).filter(([id, name]) => typeof id === 'string' && typeof name === 'string'));
-  const canvas = `<div id="messages" class="messages" aria-label="会话消息">${renderConversation(detail, questionDrafts, { busy: welcomeBlocked || Boolean(cards.unpositionedDrafts.length || cards.unpositionedRuns.length), toolNames, feedback: Object.fromEntries(answerFeedback), copied: copiedTransient, retryAllowed: !retryBlockReason(), extraEntries: cards.entries })}</div>`;
+  const canvas = `<div id="messages" class="messages" aria-label="会话消息">${renderConversation(detail, questionDrafts, { busy: welcomeBlocked || Boolean(cards.unpositionedDrafts.length || cards.unpositionedRuns.length), toolNames, feedback: Object.fromEntries(fingptHost.answerFeedback), copied: copiedTransient, retryAllowed: !retryBlockReason(), extraEntries: cards.entries })}</div>`;
   const sourceLabels = { required: '能力必需', 'user-selected': '用户选择', recommended: '能力推荐', 'model-supplemented': '模型补选' };
   const methodSummary = (detail.methods || []).length ? `<p class="small muted" data-method-adoption>采用方法：${detail.methods.map(item => `${e(item.title || item.method_id)} · ${e(sourceLabels[item.source] || item.source)}`).join('；')}</p>` : '';
   const methodWarning = detail.method_trace_incomplete ? notice('部分推荐或模型补选方法缺少调用证据；本次结果已降级标记 method_trace_incomplete。', 'warning') : '';
@@ -1548,7 +1562,7 @@ function capabilityPage() {
     cap: capabilityState, catalog, messages: notice(capabilityState.error) + notice(capabilityState.success, 'success'),
     conversationBusy: state.busy, workspaceBusy: reportWorkflowBusy || automationBusy,
     running: catalog.sessions.some(session => isRunning(session.status)), automationFormOpen,
-    mcpMarketplace: mcpController.state, currentSessionId: researchDraftRoute.sessionId,
+    mcpMarketplace: mcpController.state, currentSessionId: fingptHost.getResearchDraftRoute().sessionId,
   });
 }
 
@@ -1616,11 +1630,11 @@ function contextPanelOptions() {
     selectedTab: contextTab,
     terminalEntry: state.route.terminal,
     onTabFallback: tab => { contextTab = tab; },
-    researchStage,
+    researchStage: fingptHost.getResearchStage(),
     mobileOpen: contextOpen,
     selectedPreview,
     busy: state.busy,
-    workflow: state.detail?.capability ? workflowVersions.get(`${state.detail.capability.id}:${state.detail.capability.version}`) : null,
+    workflow: fingptHost.getWorkflowVersion(state.detail?.capability),
   };
 }
 
@@ -1737,6 +1751,7 @@ function render() {
       sidebarCollapsed ? 'sidebar-collapsed' : 'has-secondary', sidebarOpen && 'navigation-open',
       hasContext && 'context-open'].filter(Boolean).join(' ');
     const rail = {
+      settingsSection: state.route.page === 'settings' ? currentSettingsSection() : '',
       route: nativeFinGPT() && state.route.page === 'fingpt' ? { ...state.route, page: 'qa' } : state.route,
       account: globalThis.__RWB_ACCOUNT__, runtime: catalog.runtime, qaEnabled: qaActive(),
     };
@@ -1845,91 +1860,7 @@ function render() {
         preserveFinGPT,
         appearance: null,
         settings: isSettingsPage ? buildSettingsModel() : null,
-        fingpt: isReactFinGPTPage
-          ? fingptWorkspaceModel({
-              terminal: terminalModel({api, catalog, controller, researchBots, loadCatalog, ensureSession,
-                openReferences: () => {
-                  contextTab = 'references';
-                  contextOpen = isMobileViewport();
-                  contextCollapsed = false;
-                  sidebarOpen = false;
-                  render();
-                },
-                showRoute, render, uploadFiles, sendBlockReason, safeLog, answerFeedback}),
-              page: state.route.page,
-              accountNamespace,
-              route: state.route,
-              state,
-              detail: state.detail,
-              catalog,
-              contextExpanded: isContextOpen(),
-              notices,
-              answerFeedback,
-              copiedTransient,
-              slashOpen,
-              tabbitOpen,
-              tabbitCandidates,
-              composerMenu,
-              clawCommandRows: composerMenu.entry ? currentComposerRows() : [],
-              questionDrafts,
-              quickSkills: state.quickSkills || [],
-              landingRecipes: Object.entries(researchRecipes || {}).map(([id, prompt]) => ({
-                id,
-                title: id,
-                description: prompt,
-                prompt,
-              })),
-              specialist:
-                state.route.page === 'specialist'
-                  ? { active: true, ...(state.specialist || {}) }
-                  : state.specialist || null,
-              onSelectSession: (id) => {
-                location.hash = sessionHash({
-                  id,
-                  mode: state.route.page === 'qa' ? 'fingpt' : state.route.page,
-                });
-              },
-              onModelChange: (modelVal) => {
-                if (modelVal) void configureComposerModel(modelVal);
-              },
-              onResearchDepthChange: (mode) => {
-                try { controller.setResearchMode(mode); }
-                catch (err) { state.error = err.message; }
-                render();
-              },
-              onResearchAsOfChange: (asOf) => {
-                try { controller.setResearchAsOf(asOf); }
-                catch (err) { state.error = err.message; }
-                render();
-              },
-              onResearchSourceChange: (scope, checked) => {
-                try {
-                  const next = checked === undefined
-                    ? (state.sourceScope.includes(scope)
-                        ? state.sourceScope.filter(s => s !== scope)
-                        : [...state.sourceScope, scope])
-                    : (checked
-                        ? [...state.sourceScope, scope]
-                        : state.sourceScope.filter(s => s !== scope));
-                  if (next.length) controller.setSourceScope(next);
-                } catch (err) {
-                  state.error = err.message;
-                }
-                render();
-              },
-              onSelectSkill: (skillId, promptText) => {
-                if (!skillId) {
-                  controller.setCapability(null);
-                  render();
-                } else if (catalog.capabilities.some(c => c.id === skillId)) {
-                  void capabilityActions.selectCapability(skillId);
-                } else if (promptText) {
-                  controller.setDraft(promptText);
-                  render();
-                }
-              },
-            })
-          : null,
+        fingpt: isReactFinGPTPage ? fingptHost.buildWorkspaceModel({ accountNamespace, notices }) : null,
         market: isReactMarketPage ? marketHub.buildModel({ ...state.route, accountNamespace }) : null,
         assets: isReactAssetPage
           ? assetWorkspaceModel({
@@ -2299,7 +2230,7 @@ function render() {
     }
   }
   if (sameScenarioView) freshScenarioBody.scrollTop = scenarioScroll.top;
-  if (state.busy) root.querySelectorAll('[data-approval], [data-upload], .question-form button, #rename-form button').forEach((button) => { if (!button.closest?.('[data-rwb-react-fingpt]') && !button.closest?.('[data-rwb-react-overlays]')) button.disabled = true; });
+  if (state.busy) root.querySelectorAll('[data-approval], [data-upload], .question-form button, #rename-form button').forEach((button) => { if (!button.closest?.('[data-rwb-react-fingpt]') && !inReactPhase3OwnedDom(button)) button.disabled = true; });
   if (!workbench) {
     const projectDialog = root.querySelector('.nav-project-dialog');
     const scenarioPanel = scenarioController.state.open ? root.querySelector('.scenario-panel') : null;
@@ -2879,7 +2810,6 @@ async function showRoute() {
   strategyHub.cancel();
   assetBridge.cancel(requestedRoute);
   aihotController.cancel();
-  quickCategory = '';
   if(!(requestedRoute.page==='intel'&&requestedRoute.intelTab==='hot'||requestedRoute.page==='settings'&&requestedRoute.settingsSection==='hot'))hotController.deactivate();
   if (requestedRoute.page !== 'frameworks' || requestedRoute.frameworkSlug !== state.route.frameworkSlug) {
     closeFrameworkStream(); closeFrameworkStream = () => {};
@@ -2887,9 +2817,9 @@ async function showRoute() {
   }
   const requestedMarket = requestedRoute.page === 'skills' && requestedRoute.capabilityKind === 'connector' && requestedRoute.capabilityView === 'market';
   if (!requestedMarket) mcpController.invalidateRequests();
-  composerMenu = closedComposerMenu();
+  fingptHost.resetOnRoute();
   clearTimeout(reportRefreshTimer);
-  const ticket = ++pageGeneration; workbenchBusy = false; nativeSessionSearch.close(); success = ''; selectedPreview = null; sidebarOpen = false; clawSidebarView = 'sessions'; contextOpen = false; contextTab = requestedRoute.terminal ? (requestedRoute.sessionId ? 'references' : null) : 'activity'; researchStage = null; slashOpen = false; slashIndex = 0; tabbitOpen = false; tabbitLoading = false; tabbitIndex = 0; tabbitCandidates = []; tabbitRequest += 1; globalSearch = ''; searchOpen = false; sessionActions.resetOnRoute(); reactOverlays.rename = null; reactOverlays.del = null; reactOverlays.purge = null; conversationNavigation.closeEditors(); if (scenarioController.state.open) scenarioController.close({ silent: true }); answerFeedback.clear(); copiedTransient = '';
+  const ticket = ++pageGeneration; workbenchBusy = false; nativeSessionSearch.close(); success = ''; selectedPreview = null; sidebarOpen = false; clawSidebarView = 'sessions'; contextOpen = false; contextTab = requestedRoute.terminal ? (requestedRoute.sessionId ? 'references' : null) : 'activity'; globalSearch = ''; searchOpen = false; sessionActions.resetOnRoute(); reactOverlays.rename = null; reactOverlays.del = null; reactOverlays.purge = null; conversationNavigation.closeEditors(); if (scenarioController.state.open) scenarioController.close({ silent: true }); copiedTransient = '';
   sidebarCollapsed = isNativeFinGPTEntry(requestedRoute) ? true : ['claw','fingpt'].includes(requestedRoute.page) ? conversationNavigation.state(requestedRoute.page).view.collapsed : modulePreferences.get(moduleKey(requestedRoute));
   sessionActions.cancelProjectMenuTimers();
   let previousSkillsView = capabilityState.view;
@@ -2926,7 +2856,7 @@ async function showRoute() {
   if (isNativeFinGPTEntry(state.route)) { render(); return; }
   if (state.route.page === 'progress') return progress.open();
   if (state.route.settingsSectionFallback) safeLog('settings_section_fallback');
-  if (['fingpt', 'claw', 'qa', 'specialist'].includes(state.route.page)) researchDraftRoute = { ...state.route };
+  if (['fingpt', 'claw', 'qa', 'specialist'].includes(state.route.page)) fingptHost.setResearchDraftRoute({ ...state.route });
   document.querySelector('#main')?.scrollTo({ top: 0 });
   await loadWorkflowVersion();
   if (ticket !== pageGeneration) return;
@@ -3043,52 +2973,6 @@ async function loadConnectionConfiguration(sourceId) {
   render();
 }
 
-async function ensureSession(engine) {
-  if (dossierDraftOpening) return false;
-  if (state.detail) return true;
-  if (state.route.sessionId) return false;
-  const result = await controller.create(['qa', 'specialist'].includes(state.route.page) ? 'fingpt' : state.route.page, selectedWorkspace, state.route.projectId, engine);
-  if (!result?.id) return false;
-  await showRoute(); await loadCatalog(['sessions']);
-  return state.detail?.id === result.id;
-}
-
-async function loadTabbitCandidates(query) {
-  let request;
-  try {
-    if (!await ensureSession()) throw new Error('请先创建或打开一个研究会话。');
-    request = ++tabbitRequest;
-    tabbitOpen = true; tabbitLoading = true; tabbitIndex = 0; tabbitCandidates = []; slashOpen = false; render();
-    const id = state.detail?.id;
-    if (!id) throw new Error('当前会话不可用。');
-    if (!tabbitGrants.has(id)) {
-      const approved = globalThis.confirm?.('允许当前研究会话读取所选 Tabbit 实例的标签页标题和 URL 吗？授权仅在本次 Runtime 生命周期内有效。') !== false;
-      if (!approved) { await api.tabbitAccess(id, 'deny'); tabbitOpen = false; return; }
-      const access = await api.tabbitAccess(id, 'approve');
-      if (access.accepted !== true) throw new Error('Tabbit 页面访问授权未生效。');
-      tabbitGrants.add(id);
-    }
-    const result = await api.tabbitTabs(id, query, 50);
-    if (request !== tabbitRequest) return;
-    tabbitCandidates = Array.isArray(result.items) ? result.items.filter((item) => !state.tabbitTabs.some((selected) => selected.tab_id === item.tab_id && selected.instance_id === item.instance_id)) : [];
-  } catch (error) {
-    if (request === undefined || request === tabbitRequest) state.error = error?.message || 'Tabbit 标签页列表不可用。';
-  } finally {
-    if (request === undefined || request === tabbitRequest) { tabbitLoading = false; render(); }
-  }
-}
-
-function selectTabbit(tabId) {
-  const item = tabbitCandidates.find((candidate) => candidate.tab_id === Number(tabId));
-  if (!item) return;
-  try {
-    controller.addTabbit(item);
-    controller.setDraft(removeTabbitMentionQuery(state.draft));
-    tabbitOpen = false; tabbitCandidates = []; tabbitIndex = 0; render();
-    document.querySelector('#prompt')?.focus();
-  } catch (error) { state.error = error.message; render(); }
-}
-
 function handleInput(event) {
   if (inReactPhase3OwnedDom(event.target)) return;
   if (event.target.closest?.('[data-bot-form]')) { void researchBots.handle(event); return; }
@@ -3106,25 +2990,7 @@ function handleInput(event) {
   const modelForm = event.target.closest?.('#settings-form');
   if (modelForm) modelForm.dataset.dirty = 'true';
   if (event.target.id === 'framework-bot-input') frameworkBot.draft = event.target.value;
-  if (event.target.id === 'composer-command-search') { composerMenu.query = event.target.value; composerMenu.index = 0; if (!event.isComposing) render(); return; }
-  if (event.target.id === 'prompt') {
-    controller.setDraft(event.target.value);
-    for (const button of root.querySelectorAll('[data-retry-round]')) button.disabled = Boolean(retryBlockReason());
-    const wasCommandOpen = Boolean(composerMenu.entry);
-    if (state.route.page === 'claw' && !state.detail?.execution_context && !event.isComposing) {
-      const query = composerSlashQuery(event.target.value);
-      composerMenu = query === null ? closedComposerMenu() : openComposerMenu('slash', 'root', query);
-      if (composerMenu.entry) { tabbitOpen = false; tabbitCandidates = []; tabbitRequest += 1; }
-    }
-    const wasOpen = slashOpen; slashOpen = state.route.page !== 'claw' && event.target.value.trimStart().startsWith('/'); slashIndex = 0;
-    const query = state.route.page === 'qa' || state.route.terminal ? null : tabbitMentionQuery(event.target.value);
-    if (query !== null && !slashOpen && !composerMenu.entry) void loadTabbitCandidates(query);
-    else {
-      const wasTabbitOpen = tabbitOpen;
-      tabbitOpen = false; tabbitLoading = false; tabbitCandidates = []; tabbitRequest += 1;
-      if (slashOpen || wasOpen || wasTabbitOpen || composerMenu.entry || wasCommandOpen) render();
-    }
-  }
+  if (fingptHost.handleInput(event)) return;
   if (event.target.closest('#cap-editor-form')) capabilityActions.captureEditor();
   if (event.target.closest('#cap-creation-form')) capabilityState.goal = event.target.value;
   if (event.target.closest('#cap-copy-form')) capabilityState.copy = { name: document.querySelector('#cap-copy-name')?.value || '', slug: document.querySelector('#cap-copy-slug')?.value || '' };
@@ -3139,15 +3005,9 @@ function handleInput(event) {
     if (state.route.page === 'claw') nativeSessionSearch.update(globalSearch, 'claw');
     else updateGlobalSearchResults();
   }
-  if (sessionActions.handleInput(event.target)) return;
   if ('connectionSearch' in (event.target.dataset || {})) applyConnectionWorkspaceFilters(event.target.closest('[data-connection-workbench]'));
   const projectEditor = event.target.closest?.('[data-nav-project-form]');
   if (projectEditor && conversationNavigation.state(state.route.page)?.editor) { conversationNavigation.state(state.route.page).editor.name = event.target.value; return; }
-  const form = event.target.closest('[data-question-form]');
-  if (form) {
-    const question = state.detail?.questions?.find((item) => item.id === form.dataset.questionForm);
-    if (question) captureQuestionForm(form, questionDrafts, state.detail.id, question);
-  }
   if (event.target.id === 'history-search') {
     historyFilter = event.target.value;
     const view = state.route.historyView || 'active';
@@ -3170,9 +3030,7 @@ root.addEventListener('compositionend', event => {
 
 root.addEventListener('keydown', (event) => {
   if (inReactPhase3OwnedDom(event.target)) return;
-  if (event.key === 'Escape' && root.querySelector('.fg-overview:popover-open')) return;
-  if (event.key === 'Escape' && event.target.closest?.('.fg-terminal select') &&
-      CSS.supports('selector(:open)') && event.target.closest('select').matches(':open')) return;
+  if (fingptHost.shouldIgnoreEscapeKey(event)) return;
   if (sidebarOpen) { trapSecondaryFocus(event, root); if (event.defaultPrevented) return; }
   if (contextOpen) {
     const mobileContext = root.querySelector('.context-panel.mobile-open');
@@ -3192,46 +3050,12 @@ root.addEventListener('keydown', (event) => {
     });
     return;
   }
-  if (state.route.page === 'claw' && composerMenu.entry && (event.target.id === 'prompt' || event.target.closest?.('#claw-composer-menu'))) {
-    if (event.isComposing || event.keyCode === 229) return;
-    if (event.key === 'Enter' && event.target.closest?.('[data-cm-back], [data-cm-done]')) return;
-    const rows = currentComposerRows();
-    const clickedIndex = event.target.dataset?.cmRow;
-    const index = clickedIndex === undefined ? composerMenu.index : Number(clickedIndex);
-    const result = composerMenuKey(event.key, index, rows);
-    if (result.handled) {
-      event.preventDefault();
-      if (result.back) backComposerMenu();
-      else if (result.select) void activateComposerRow(result.select);
-      else if (result.index !== undefined) {
-        composerMenu.index = result.index; render();
-        if (clickedIndex !== undefined) document.getElementById(`composer-command-${result.index}`)?.focus({ preventScroll: true });
-        document.getElementById(`composer-command-${result.index}`)?.scrollIntoView({ block: 'nearest' });
-      }
-      return;
-    }
-  }
+  if (fingptHost.handleClawComposerKeydown(event)) return;
 
   if (assetBridge.handleKeydown(event)) return;
   if (state.route.page === 'aihot' && event.key === 'Escape') root.querySelectorAll('.aihot-faces[open]').forEach(item => { item.open = false; });
   if (event.isComposing || event.keyCode === 229) return;
-  if (event.target.type === 'radio' && event.target.matches?.('.codex-question-option input') && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
-    event.preventDefault();
-    const form = event.target.closest('[data-question-form]');
-    const question = state.detail?.questions?.find(item => item.id === form.dataset.questionForm);
-    if (!question || form.dataset.qSession !== state.detail.id || state.busy) return;
-    const inputs = [...form.querySelectorAll('input[type="radio"]')];
-    const direction = ['ArrowUp', 'ArrowLeft'].includes(event.key) ? -1 : 1;
-    const next = inputs[(inputs.indexOf(event.target) + direction + inputs.length) % inputs.length];
-    try { next.checked = true; captureQuestionForm(form, questionDrafts, state.detail.id, question); next.focus(); }
-    catch (error) { safeLog('question_option_failed'); state.error = error.message || '无法保存选项，请重试。'; render(); }
-    return;
-  }
-  if (['radio', 'checkbox'].includes(event.target.type) && event.target.matches?.('.codex-question-option input') && ['Enter', ' '].includes(event.key)) {
-    event.preventDefault();
-    if (!event.repeat) event.target.click();
-    return;
-  }
+  if (fingptHost.handleQuestionKeydown(event)) return;
   if (searchOpen && event.key === 'Escape') { event.preventDefault(); closeGlobalSearch(); return; }
   const assetTab = event.target.closest?.('[data-asset-tab]');
   const nextAssetTopic = assetTab && (['Enter', ' '].includes(event.key) ? assetTab.dataset.assetTab : assetTopicKey(event.key, assetTab.dataset.assetTab));
@@ -3270,20 +3094,7 @@ root.addEventListener('keydown', (event) => {
     event.preventDefault(); const id = projectMenuState.menu; projectMenuState.menu = null; render();
     [...root.querySelectorAll('[data-nav-project-menu]')].find(node => node.dataset.navProjectMenu === id)?.focus?.({ preventScroll: true }); return;
   }
-  const modelMenu = root.querySelector('.composer-model-menu[open]');
-  if (event.key === 'Escape' && modelMenu) { event.preventDefault(); modelMenu.open = false; modelMenu.querySelector('summary')?.focus(); return; }
-  if (modelMenu && event.target.closest?.('.composer-model-menu') && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
-    const choices = [...modelMenu.querySelectorAll('[data-composer-model]:not(:disabled)')];
-    if (choices.length) {
-      event.preventDefault();
-      const current = choices.indexOf(document.activeElement);
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? choices.length - 1 : current < 0 ? (event.key === 'ArrowUp' ? choices.length - 1 : 0) : (current + (event.key === 'ArrowUp' ? -1 : 1) + choices.length) % choices.length;
-      choices[next].focus();
-    }
-    return;
-  }
-  const legacyComposerMenu = root.querySelector('.composer-more[open]');
-  if (event.key === 'Escape' && legacyComposerMenu) { event.preventDefault(); legacyComposerMenu.open = false; legacyComposerMenu.querySelector('summary')?.focus(); return; }
+  if (fingptHost.handleComposerOverlayKeydown(event)) return;
   if (state.route.page === 'intel' && event.key === 'Escape' && intelController.state.detailId) { event.preventDefault(); intelController.closeDetail(); focusModuleSelection(document); return; }
   if (mcpController.state.detail && event.key === 'Tab') {
     const dialog = document.querySelector('.mcp-server-dialog');
@@ -3323,25 +3134,7 @@ root.addEventListener('keydown', (event) => {
     }
     return;
   }
-  if (event.target.id === 'prompt' && tabbitOpen && !event.isComposing) {
-    const result = tabbitKey(event.key, tabbitIndex, tabbitCandidates);
-    if (result.handled) {
-      event.preventDefault();
-      if (result.select !== undefined) selectTabbit(result.select);
-      else { if (result.close) tabbitOpen = false; if (result.index !== undefined) tabbitIndex = result.index; render(); }
-      return;
-    }
-  }
-  if (state.route.page !== 'claw' && event.target.id === 'prompt' && (slashOpen || state.draft.trimStart().startsWith('/')) && !event.isComposing) {
-    const result = slashKey(event.key, slashIndex, currentSlashMatches());
-    if (result.handled) {
-      event.preventDefault();
-      if (result.select) void capabilityActions.selectCapability(result.select);
-      else { if (result.close) slashOpen = false; if (result.index !== undefined) slashIndex = result.index; render(); }
-      return;
-    }
-  }
-  if (event.target.id === 'prompt' && event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); document.querySelector('#composer')?.requestSubmit(); }
+  if (fingptHost.handlePromptKeydown(event)) return;
   if (event.target.id === 'global-search' && ['ArrowDown', 'Enter'].includes(event.key)) {
     const first = document.querySelector('#global-search-results [data-global-result]');
     if (first) { event.preventDefault(); if (event.key === 'Enter') first.click(); else first.focus(); }
@@ -3363,7 +3156,7 @@ root.addEventListener('keydown', (event) => {
     reactOverlays.rename = null; reactOverlays.del = null; reactOverlays.purge = null;
     const wasSidebarOpen = sidebarOpen;
     const wasContextOpen = contextOpen;
-    sidebarOpen = false; contextOpen = false; slashOpen = false; tabbitOpen = false; tabbitCandidates = []; tabbitRequest += 1; globalSearch = ''; searchOpen = false;
+    sidebarOpen = false; contextOpen = false; fingptHost.resetOnEscape(); globalSearch = ''; searchOpen = false;
     render();
     if (wasSearchOpen) focusSearchTrigger();
     if (focusSession) document.querySelector(`[data-session-menu="${focusSession}"]`)?.focus({ preventScroll: true });
@@ -3371,13 +3164,6 @@ root.addEventListener('keydown', (event) => {
     else if (wasContextOpen) focusContextControl(document, lastContextTrigger);
   }
 });
-
-const configureComposerModel = createOptimisticModelSwitcher({
-  state, catalog, api, render, safeLog,
-  notify: (message, options) => globalThis.__RWB_TOAST__?.show?.(message, options),
-  onBuiltinEngineChange: (engine) => { if (!state.route.sessionId) { try { controller.setTerminalOptions(engine); } catch {} } },
-});
-bindHarnessesCatalogSync({ loadCatalog, catalog, state, render });
 
 root.addEventListener('change', async (event) => {
   if (inReactPhase3OwnedDom(event.target)) return;
@@ -3405,25 +3191,15 @@ root.addEventListener('change', async (event) => {
   }
   if (event.target.closest?.('.intel-page') && await intelController.handle(event)) return;
   const target = event.target;
-  const questionForm = target.closest?.('[data-question-form]');
-  if (questionForm) { const question = state.detail?.questions?.find(q => q.id === questionForm.dataset.questionForm); if (question) captureQuestionForm(questionForm, questionDrafts, state.detail.id, question); }
+  fingptHost.captureQuestionChange(target);
   if (target.matches?.('[data-nav-move-session]')) { const mode = state.route.page; sessionActions.sessionMenu = null; await conversationNavigation.moveSession(mode, target.dataset.navMoveSession, target.value); return; }
   if('hotMaterial' in (target.dataset||{})){hotController.selectMaterial(target.value,target.checked);return;}
 
   if (await clawActions.handleChange(target)) return;
   if (sessionActions.handleChange(target)) return;
   if ('connectionStatus' in (target.dataset || {})) applyConnectionWorkspaceFilters(target.closest('[data-connection-workbench]'));
-  if ('researchSource' in target.dataset && !target.closest?.('[data-rwb-react-fingpt]')) {
-    if (target.tagName === 'SELECT') { if (target.value) controller.setSourceScope([target.value]); }
-    else { const values = target.checked ? [...state.sourceScope, target.dataset.researchSource] : state.sourceScope.filter(s => s !== target.dataset.researchSource); if (values.length) controller.setSourceScope(values); }
-    render();
-  }
-  if (handleSpecialistBudgetChange(target, controller)) { render(); return; }
-  if (target.id === 'research-depth' && !target.closest?.('[data-rwb-react-fingpt]')) { controller.setResearchMode(target.value); render(); }
-  if (target.id === 'research-as-of' && !target.closest?.('[data-rwb-react-fingpt]')) { controller.setResearchAsOf(target.value); render(); }
+  if (await fingptHost.handleChange(target)) return;
   if (target.id === 'workspace-select' && !workbench) { selectedWorkspace = target.value; render(); }
-  if ('quickCategory' in target.dataset) { quickCategory = target.value; render(); }
-  if (target.id === 'skill-select' && !target.closest?.('[data-rwb-react-fingpt]')) { if (target.value) await capabilityActions.selectCapability(target.value); else { controller.setCapability(null); render(); } }
 
   if ('capSource' in target.dataset) { capabilityState.source = target.value; render(); }
   if ('capCategory' in target.dataset) { capabilityState.category = target.value; render(); }
@@ -3435,21 +3211,11 @@ root.addEventListener('change', async (event) => {
   if (await mcpController.handleChange(target)) return;
   if (target.closest('#cap-editor-form')) capabilityActions.captureEditor();
   if (target.id === 'cap-import-file' && target.files?.length) await capabilityController.import(target.files[0]);
-  if ('autoFormats' in target.dataset) { controller.setFormats(target.checked ? null : []); render(); }
-  if ('format' in target.dataset) {
-    const selected = [...root.querySelectorAll('[data-format]:checked')].map((input) => input.dataset.format);
-    controller.setFormats(selected); render();
-    root.querySelector('.format-picker')?.setAttribute('open', '');
-  }
   if (target.id === 'provider' || target.name === 'credential_mode') { syncModelForm(target.closest('form'), { clearKey: true }); target.closest('form').dataset.dirty = 'true'; }
   if (target.id === 'settings-model' && target.value) {
     try { const selected = JSON.parse(target.value); document.querySelector('#provider').value = selected.provider; document.querySelector('#model-id').value = selected.model; syncModelForm(target.closest('form'), { clearKey: true }); target.closest('form').dataset.dirty = 'true'; }
     catch { safeLog('invalid_model_selection'); }
   }
-  if (target.id === 'model-select' && target.value && !target.closest?.('[data-rwb-react-fingpt]')) {
-    await configureComposerModel(target.value);
-  }
-  if (target.id === 'file-input' && target.files?.length) await uploadFiles([...target.files]);
 });
 
 root.addEventListener('toggle', (event) => {
@@ -3469,14 +3235,6 @@ root.addEventListener('error', (event) => {
   if (inReactPhase3OwnedDom(event.target)) return;
   if (event.target.matches?.('.aihot-page img')) event.target.hidden = true;
 }, true);
-
-const uploadFiles = createUploadHandler({
-  state, ensureSession,
-  upload: (id, files) => controller.action(() => api.upload(id, files)),
-  accept: (id, files) => controller.addAttachmentsForSession(id, files),
-  notify: message => { state.error = message; render(); },
-  logger: safeLog,
-});
 
 root.addEventListener('dragstart', event => {
   const row = event.target.closest?.('[data-nav-sortable]');
@@ -3498,23 +3256,26 @@ root.addEventListener('drop', async event => {
   } catch { safeLog('navigation_drop_rejected'); }
 });
 root.addEventListener('dragover', (event) => {
+  if (inReactPhase3OwnedDom(event.target)) return;
   if (!event.target.closest('[data-dropzone]')) return;
   event.preventDefault();
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
 });
 
 root.addEventListener('drop', (event) => {
+  if (event.defaultPrevented || inReactPhase3OwnedDom(event.target)) return;
   if (!event.target.closest('[data-dropzone]')) return;
   event.preventDefault();
-  void uploadFiles([...(event.dataTransfer?.files || [])]);
+  void fingptHost.uploadFiles([...(event.dataTransfer?.files || [])]);
 });
 
 root.addEventListener('paste', (event) => {
+  if (event.defaultPrevented || inReactPhase3OwnedDom(event.target)) return;
   if (!event.target.closest('[data-paste-support]')) return;
   const files = [...(event.clipboardData?.files || [])];
   if (!files.length) return;
   event.preventDefault();
-  void uploadFiles(files);
+  void fingptHost.uploadFiles(files);
 });
 
 root.addEventListener('submit', async (event) => {
@@ -3663,37 +3424,7 @@ root.addEventListener('submit', async (event) => {
     if (result?.id) { capabilityController.close(); await showRoute(); await loadCatalog(['sessions']); }
     return;
   }
-  if (await sessionActions.handleSubmit(event.target)) return;
-  if (event.target.dataset.questionForm) {
-    const id = state.detail?.id; const question = state.detail?.questions?.find((item) => item.id === event.target.dataset.questionForm);
-    if (!id || !question?.items?.length) return;
-    if (state.busy) return;
-    captureQuestionForm(event.target, questionDrafts, id, question);
-    let answers;
-    try { answers = collectQuestionGroup(questionDrafts, id, question); }
-    catch (error) { state.error = error.message; render(); return; }
-    const result = await controller.action(() => api.answer(id, question.id, answers));
-    if (result) { questionDrafts.delete(questionStateKey(id, question.id)); render(); }
-  }
-  if (event.target.id === 'composer') {
-    if (state.route.page === 'claw' && !state.detail?.execution_context && (composerMenu.entry || composerSlashQuery(state.draft) !== null)) { if (!composerMenu.entry) composerMenu = openComposerMenu('slash', 'root', composerSlashQuery(state.draft)); render(); return; }
-    if (state.route.page !== 'claw' && state.draft.trimStart().startsWith('/')) { slashOpen = true; slashIndex = 0; render(); return; }
-    if (!state.draft.trim() || state.busy || slashOpen) return;
-    const blocked = sendBlockReason();
-    if (blocked) { state.error = blocked; render(); return; }
-    if (await ensureSession()) { await controller.send(); await loadCatalog(['sessions']); }
-  }
-  if (event.target.id === 'tabbit-settings-form') {
-    const values = new FormData(event.target);
-    const instance = String(values.get('instance_id') || '').trim();
-    const result = await controller.action(() => api.configureTabbit({
-      browser_enabled: values.get('browser_enabled') === 'on',
-      web_fetch_enabled: values.get('web_fetch_enabled') === 'on',
-      instance_id: instance || null,
-    }), { refreshAfter: false });
-    if (result) { success = 'Tabbit 配置已保存；Runtime 空闲并重启后应用。'; await loadCatalog(['tabbit']); }
-    return;
-  }
+  if (await fingptHost.handleSubmit(event.target)) return;
   if (event.target.id === 'settings-form') {
     const values = new FormData(event.target);
     // Every submit clears the password, including payload-validation failures.
@@ -3736,11 +3467,9 @@ root.addEventListener('submit', async (event) => {
   }
 });
 
-let questionAdvanceUntil = 0;
-let questionAdvanceKey = '';
 root.addEventListener('pointerdown', event => {
-  const form = event.target.closest?.('.codex-question-option')?.closest('[data-question-form]');
-  if (form && questionAdvanceKey === questionStateKey(form.dataset.qSession, form.dataset.questionForm) && (event.detail > 1 || performance.now() < questionAdvanceUntil)) event.preventDefault();
+  if (inReactPhase3OwnedDom(event.target)) return;
+  fingptHost.handlePointerdown(event);
 });
 root.addEventListener('click', async (event) => {
   if (isReactPhase3OwnedEvent(event)) return;
@@ -3767,123 +3496,15 @@ root.addEventListener('click', async (event) => {
   }
   if (event.target.closest?.('[data-dossier-workspace]') && await dossierController.handle(event)) return;
   if (await assetBridge.handleClick(event)) return;
-
-  const commandTrigger = event.target.closest?.('[data-cm-open]');
-  if (state.route.page === 'claw' && commandTrigger && Object.hasOwn(commandTrigger.dataset, 'cmOpen')) {
-    if (commandTrigger.disabled || state.detail?.execution_restricted) return;
-    const view = commandTrigger.dataset.cmOpen;
-    if (composerMenu.entry && composerMenu.view === view) closeComposerMenu();
-    else {
-      composerMenu = openComposerMenu('add', view);
-      slashOpen = false; tabbitOpen = false; tabbitCandidates = []; tabbitRequest += 1;
-      root.querySelectorAll('.composer-model-menu[open], .composer-more[open]').forEach(item => { item.open = false; });
-      safeLog('claw_composer_menu_opened'); focusComposerMenu();
-    }
-    return;
-  }
-  if (state.route.page === 'claw' && event.target.closest?.('#claw-composer-menu')) {
-    if (event.target.closest('[data-cm-back]')) backComposerMenu();
-    else if (event.target.closest('[data-cm-done]')) closeComposerMenu(true);
-    else {
-      const button = event.target.closest('[data-cm-row]');
-      if (button && !button.disabled) { composerMenu.index = Number(button.dataset.cmRow); await activateComposerRow(currentComposerRows()[composerMenu.index]); }
-    }
-    return;
-  }
-  if (composerMenu.entry && !event.target.closest?.('#claw-composer-menu') && !(composerMenu.entry === 'slash' && event.target.id === 'prompt')) { composerMenu = closedComposerMenu(); render(); }
+  if (await fingptHost.handleComposerMenuClick(event)) return;
 
   if (searchOpen && !event.target.closest?.('.search-popover, [data-toggle-search]')) {
     event.preventDefault(); event.stopPropagation(); closeGlobalSearch(); return;
   }
-  const askTerminal = event.target.closest?.('[data-ask-fingpt]');
-  if (askTerminal && Object.hasOwn(askTerminal.dataset, 'askFingpt')) {
-    event.preventDefault();
-    const question = globalSearch.trim();
-    closeGlobalSearch();
-    history.pushState(null, '', '#/fingpt?view=ask');
-    await showRoute();
-    if (state.route.terminal && !state.route.sessionId && question) {
-      controller.setDraft([state.draft.trim(), question].filter(Boolean).join('\n\n'));
-      render();
-      requestAnimationFrame(() => document.getElementById('fingpt-question')?.focus());
-    }
-    return;
-  }
+  if (await fingptHost.handleAskFinGPTClick(event)) return;
   const closeSearchButton = event.target.closest?.('[data-close-search]');
   if (closeSearchButton && Object.hasOwn(closeSearchButton.dataset, 'closeSearch')) { closeGlobalSearch(); return; }
-  const questionOption = event.target.closest?.('.codex-question-option');
-  const questionInput = questionOption?.querySelector?.('input');
-  if (questionInput) {
-    const input = questionInput;
-    const form = questionOption.closest('[data-question-form]');
-    const question = state.detail?.questions?.find(item => item.id === form?.dataset.questionForm);
-    const key = form && questionStateKey(form.dataset.qSession, form.dataset.questionForm);
-    if (!question || form.dataset.qSession !== state.detail.id || state.busy || event.detail > 1 || (event.detail > 0 && key === questionAdvanceKey && performance.now() < questionAdvanceUntil)) { event.preventDefault(); return; }
-    // Checkboxes keep native toggle/keyboard semantics; change captures their draft.
-    if (input?.type !== 'radio') return;
-    if (event.target !== input) { event.preventDefault(); input.checked = true; }
-    try {
-      captureQuestionForm(form, questionDrafts, state.detail.id, question);
-      const next = Number(form.dataset.qIndex) < question.items.length - 1;
-      if (next) {
-        actionQuestion(questionDrafts, state.detail.id, question, 'next');
-        questionAdvanceKey = key;
-        questionAdvanceUntil = performance.now() + 300;
-        safeLog('question_option_advanced');
-      }
-      state.error = ''; render();
-      const nextForm = [...root.querySelectorAll('[data-question-form]')].find(item => item.dataset.questionForm === question.id);
-      if (next) nextForm?.querySelector('legend')?.focus({ preventScroll: true });
-      else [...(nextForm?.querySelectorAll('input[type="radio"]') || [])].find(item => item.value === input.value)?.focus({ preventScroll: true });
-    } catch (error) { safeLog('question_option_failed'); state.error = error.message || '无法保存选项，请重试。'; render(); }
-    return;
-  }
-  const modelMenu = root.querySelector('.composer-model-menu[open]');
-  if (modelMenu && !event.target.closest?.('.composer-model-menu')) modelMenu.open = false;
-  const legacyComposerMenu = root.querySelector('.composer-more[open]');
-  if (legacyComposerMenu && !event.target.closest?.('.composer-more')) legacyComposerMenu.open = false;
-  const modelChoice = event.target.closest?.('[data-composer-model]');
-  if (modelChoice && Object.hasOwn(modelChoice.dataset, 'composerModel')) {
-    if (modelChoice.disabled) return;
-    const picker = modelChoice.closest('.composer-model-menu'); if (picker) picker.open = false;
-    await configureComposerModel(modelChoice.dataset.composerModel); return;
-  }
-  const answerAction = event.target.closest?.('[data-claw-answer-action]');
-  if (answerAction && Object.hasOwn(answerAction.dataset, 'clawAnswerAction')) {
-    const index = Number(answerAction.dataset.answerIndex);
-    const detail = state.detail;
-    if (answerAction.disabled || detail?.mode !== 'claw' || answerAction.dataset.answerSession !== detail.id || !Number.isInteger(index) || index < 0 || detail.messages?.[index]?.role !== 'assistant') return;
-    const message = detail.messages[index];
-    const action = answerAction.dataset.clawAnswerAction;
-    const ticket = pageGeneration;
-    try {
-      if (action === 'download') downloadAnswer(message.text);
-      else if (action === 'share') {
-        await copyResearchText(globalThis.location.href);
-        if (ticket === pageGeneration && answerAction.isConnected) { answerAction.title = '已复制本机链接'; answerAction.setAttribute('aria-label', '已复制本机链接'); }
-      } else if (['sources', 'files', 'process'].includes(action)) {
-        contextTab = { sources: 'datasets', files: 'files', process: 'activity' }[action];
-        contextCollapsed = false; contextOpen = isMobileViewport(); sidebarOpen = false; render();
-        root.querySelector('.context-tabs [aria-selected="true"]')?.focus();
-      } else if (action === 'retry') {
-        const blocked = retryBlockReason();
-        if (detail.execution_restricted || blocked) throw new Error(blocked || '此执行会话不能重新发起研究，请返回原对话操作。');
-        const source = detail.messages.slice(0, index).findLast(item => item.role === 'user');
-        if (source?.text) { controller.setDraft(source.text); await controller.send(); }
-      }
-    } catch (error) { safeLog('claw_answer_action_failed'); if (ticket === pageGeneration) { state.error = error.message || '操作失败，请重试。'; render(); } }
-    return;
-  }
-  const copy = event.target.closest?.('[data-copy-message]');
-  if (copy && Object.hasOwn(copy.dataset,'copyMessage')) {
-    const index = Number(copy.dataset.copyMessage);
-    const detail = state.detail;
-    if (copy.dataset.copySession !== detail?.id || !Number.isInteger(index) || index < 0 || detail.messages?.[index]?.role !== 'assistant') return;
-    const ticket = pageGeneration;
-    try { await copyResearchText(detail.messages[index].text); if (ticket === pageGeneration && copy.isConnected) { copy.title = '已复制'; copy.setAttribute('aria-label', '已复制回复'); } }
-    catch (error) { if (ticket === pageGeneration) { state.error = error.message; render(); } }
-    return;
-  }
+  if (await fingptHost.handleResearchClick(event)) return;
   if (state.route.page === 'aihot') {
     const sourceEdit=event.target.closest?.('[data-news-source]');
     if(sourceEdit){await aihotController.management.action('source.detail',{id:sourceEdit.dataset.newsSource});return;}
@@ -3933,8 +3554,7 @@ root.addEventListener('click', async (event) => {
       return;
     }
   }
-  const recipe = event.target.closest?.('[data-research-recipe]')?.dataset.researchRecipe;
-  if (recipe && researchRecipes[recipe]) { if (state.busy) return; controller.setDraft(researchRecipes[recipe] + '\n' + state.draft); render(); root.querySelector('#prompt')?.focus(); return; }
+  if (fingptHost.handleRecipeClick(event)) return;
   const clickTarget = event.target;
   const clickedNavigationRect = clickTarget?.closest?.('.session-row, .nav-project-row')?.getBoundingClientRect?.();
   const hotAction=clickTarget?.closest?.('[data-hot-action]');
@@ -3986,17 +3606,7 @@ root.addEventListener('click', async (event) => {
   const data = button.dataset;
   const mode = state.route.page;
   const nav = conversationNavigation.state(mode);
-  if (['qPage', 'qClose', 'qOpen', 'qSkip'].some(name => name in data)) {
-    const form = button.closest('[data-question-form]');
-    const question = state.detail?.questions?.find(q => q.id === form?.dataset.questionForm);
-    if (!question || form.dataset.qSession !== state.detail.id || state.busy) return;
-    questionAdvanceUntil = 0; questionAdvanceKey = '';
-    captureQuestionForm(form, questionDrafts, state.detail.id, question);
-    actionQuestion(questionDrafts, state.detail.id, question, data.qPage || ('qClose' in data ? 'close' : 'qOpen' in data ? 'open' : 'skip'));
-    state.error = ''; render();
-    const nextForm = [...root.querySelectorAll('[data-question-form]')].find(f => f.dataset.questionForm === question.id);
-    nextForm?.querySelector('legend, [data-q-open], textarea')?.focus?.({ preventScroll: true }); return;
-  }
+  if (fingptHost.handleQuestionButtonClick(button, data)) return;
   if (nav && 'navMoveMenu' in data && sessionActions.sessionMenu?.id === data.navMoveMenu) {
     sessionActions.openProjectMenu(button, true); return;
   }
@@ -4250,15 +3860,9 @@ root.addEventListener('click', async (event) => {
     return;
   }
   if (await capabilityActions.handleClick(data)) return;
-  if ('tabbitRefresh' in data) { await loadCatalog(['tabbit']); return; }
-  if ('tabbitSelect' in data) { selectTabbit(data.tabbitSelect); return; }
-  if ('removeTabbit' in data) { controller.removeTabbit(data.removeTabbit); render(); return; }
   if ('retryNativeSearch' in data && state.route.page === 'claw') { nativeSessionSearch.update(globalSearch, 'claw'); return; }
   if ('toggleSearch' in data) { if (searchOpen) { closeGlobalSearch(); return; } searchOpen = true; sidebarOpen = false; contextOpen = false; if (state.route.page === 'claw') nativeSessionSearch.update(globalSearch, 'claw'); render(); document.querySelector('#global-search')?.focus(); }
   if ('clearCapability' in data) { controller.setCapability(null); render(); }
-  if ('removeTool' in data) { controller.setTools(state.toolIds.filter(id => id !== data.removeTool)); render(); }
-  if ('removeMethod' in data) { controller.setMethods(state.methodIds.filter(id => id !== data.removeMethod)); render(); }
-  if ('new' in data) { history.pushState(null, '', `#/${state.route.page === 'claw' ? 'claw' : state.route.page === 'specialist' ? 'specialist' : state.route.terminal ? 'fingpt?view=ask' : 'fingpt'}`); await showRoute(); controller.setDraft(''); render(); document.querySelector('#prompt')?.focus(); }
   if ('refresh' in data) {
     success = '';
     state.error = '';
@@ -4358,7 +3962,6 @@ root.addEventListener('click', async (event) => {
     } catch (error) { if (current()) state.error = error.message; safeLog('business_handoff_failed', { section, code: error.code || 'request_failed' }); }
     finally { if (current()) { workbenchBusy = false; render(); } }
   }
-  if (await clawActions.handleClick(data)) return;
   if ('reloadSession' in data) await showRoute();
   if ('toggleSidebar' in data) {
     if (isNativeFinGPTEntry(state.route)) return;
@@ -4401,16 +4004,8 @@ root.addEventListener('click', async (event) => {
     render();
     document.querySelector(`[data-claw-sidebar-view="${clawSidebarView}"]`)?.focus({ preventScroll: true });
   }
-  if (await clawActions.handleClick(data)) return;
   if ('showAttention' in data) { contextOpen = isMobileViewport(); contextCollapsed = false; contextTab = 'activity'; render(); }
-  if ('continueResearch' in data && state.detail?.mode === 'fingpt' && state.detail.research_quality?.status === 'incomplete') {
-    if (state.busy || state.stopping || isRunning(state.detail.status) || state.detail.can_cancel || state.detail.can_recheck_stop || state.detail.execution_restricted) return;
-    if (!state.draft.trim()) controller.setDraft('请基于本会话已有研究和新补充资料，继续核验尚未通过的质量检查项；保留原报告并生成新版本。');
-    safeLog('research_continuation_draft_prepared', {});
-    render(); document.querySelector('#prompt')?.focus(); return;
-  }
-  if ('reportStage' in data && state.detail?.research_report?.sections?.some(section => section.id === data.reportStage)) { researchStage = data.reportStage; contextTab = 'notes'; render(); }
-  if ('contextTab' in data) { researchStage = null; contextTab = data.contextTab; contextOpen = isMobileViewport(); contextCollapsed = false; render(); }
+  if ('contextTab' in data) { fingptHost.setResearchStage(null); contextTab = data.contextTab; contextOpen = isMobileViewport(); contextCollapsed = false; render(); }
   if ('closeDrawers' in data) {
     const wasSidebarOpen = sidebarOpen;
     const wasContextOpen = contextOpen;
@@ -4418,145 +4013,12 @@ root.addEventListener('click', async (event) => {
     if (wasSidebarOpen) focusSidebarControl(document, isMobileViewport());
     else if (wasContextOpen) focusContextControl(document, lastContextTrigger);
   }
-  if ('upload' in data) document.querySelector('#file-input')?.click();
-  if ('slashSearch' in data) { if (legacyComposerMenu) legacyComposerMenu.open = false; slashOpen = !slashOpen; tabbitOpen = false; tabbitCandidates = []; tabbitRequest += 1; slashIndex = 0; render(); document.querySelector('#prompt')?.focus(); }
-  if ('removeAttachment' in data) controller.removeAttachment(data.removeAttachment);
-  if ('noFormats' in data) { controller.setFormats([]); render(); }
-  if (await sessionActions.handleClick({ event, data, button, clickedNavigationRect })) return;
   if ('preview' in data) { selectedPreview = data.preview; render(); }
   if ('closePreview' in data) { selectedPreview = null; render(); }
-  const id = state.detail?.id;
-  if (!id) return;
-  if ('docRef' in data) {
-    datasetReference.focus(data.docRef);
-    return;
-  }
-  if ('copyAnswer' in data) {
-    await clipboardActions.copyAnswer(data.copyAnswer);
-    return;
-  }
-  if ('shareSession' in data) {
-    await clipboardActions.shareSession();
-    return;
-  }
-  if ('retryRound' in data) {
-    const source = (state.detail?.messages || []).find((item) => item.id === data.retryRound && item.role === 'user');
-    const blocked = retryBlockReason();
-    if (blocked) { state.error = blocked; render(); return; }
-    if (source?.text) {
-      controller.setDraft(source.text);
-      await controller.send();
-    }
-    return;
-  }
-  if ('answerFeedback' in data) {
-    const messageId = data.message;
-    const value = ['good', 'bad'].includes(data.answerFeedback) ? data.answerFeedback : null;
-    if (messageId && value) {
-      answerFeedback.set(messageId, answerFeedback.get(messageId) === value ? null : value);
-      render();
-    }
-    return;
-  }
-  if ('specialistRefresh' in data) { await controller.refresh(); return; }
-  if ('specialistResume' in data) { await controller.resumeSpecialist(await confirmDialog.confirm('确认创建关联的新尝试继续研究？旧的已受理或未知请求不会重发。', { tone: 'default', confirmText: '继续研究' })); return; }
-  if ('cancel' in data) { await controller.cancel(); await loadCatalog(['sessions']); }
-  if ('approval' in data) await controller.action(() => api.approve(id, data.approval, data.decision));
-  if ('upgrade' in data) {
-    const upgraded = await controller.upgrade();
-    if (upgraded?.id) { await showRoute(); await loadCatalog(['sessions']); }
-  }
-  if ('refreshFiles' in data) {
-    const result = await controller.action(() => api.files(id), { refreshAfter: false });
-    if (result?.items && state.detail?.id === id) { state.detail.files = result.items; render(); }
-  }
+  if (await fingptHost.handleActionClick(data)) return;
 });
 
-function collectAnswers(form, question) {
-  try { return collectQuestionAnswers(new FormData(form), question.items); }
-  catch (error) { safeLog('invalid_question_selection'); state.error = error.message; render(); return null; }
-}
-
-function composerTaskPending() { return Boolean(state.detail && (isRunning(state.detail.status) || state.detail.can_cancel || state.detail.can_recheck_stop || ['pending', 'admission_unknown'].includes(state.detail.delivery?.status))); }
-function currentComposerRows() {
-  return composerMenuRows(composerMenu, { skills: catalog.capabilities, methods: catalog.capabilities.filter(item => item.kind === 'method'), methodIds: state.methodIds, expectedFormats: state.expectedFormats, models: catalog.models, model: catalog.runtime?.model, modelProvider: catalog.runtime?.provider, modelEndpoint: catalog.runtime?.connection?.base_url, disabled: Boolean(state.busy || state.loading || state.route.sessionId && !state.detail || state.detail?.execution_restricted || state.detail?.execution_context), busy: state.busy || state.stopping || composerTaskPending(), uploadsAllowed: canUploadToSession(state.detail, state.sourceScope) });
-}
-function closeComposerMenu(consume = false) {
-  const entry = composerMenu.entry;
-  const modelView = composerMenu.view === 'models';
-  if (consume && entry === 'slash') controller.setDraft(consumeComposerSlash(state.draft));
-  composerMenu = closedComposerMenu(); render();
-  document.getElementById(entry === 'slash' ? 'prompt' : modelView ? 'composer-model' : 'composer-add')?.focus({ preventScroll: true });
-}
-function focusComposerMenu() {
-  const rows = currentComposerRows();
-  if (!rows[composerMenu.index] || rows[composerMenu.index].disabled) composerMenu.index = Math.max(0, rows.findIndex(row => !row.disabled));
-  render();
-  const row = document.getElementById(`composer-command-${composerMenu.index}`);
-  (document.getElementById('composer-command-search') || (row && !row.disabled ? row : null) || document.getElementById('claw-composer-menu'))?.focus({ preventScroll: true });
-}
-function backComposerMenu() {
-  if (composerMenu.view === 'root') { closeComposerMenu(); return; }
-  composerMenu = openComposerMenu(composerMenu.entry, 'root', composerMenu.entry === 'slash' ? composerSlashQuery(state.draft) || '' : '');
-  render();
-  const prompt = document.getElementById('prompt');
-  if (composerMenu.entry === 'slash' && prompt && !prompt.disabled) prompt.focus({ preventScroll: true });
-  else focusComposerMenu();
-}
-async function activateComposerRow(row) {
-  if (!row || row.disabled || state.detail?.execution_restricted || state.detail?.execution_context) return;
-  try {
-    if (row.action === 'view') {
-      composerMenu = openComposerMenu(composerMenu.entry, row.value); focusComposerMenu(); return;
-    }
-    if (state.busy || state.stopping || composerTaskPending()) return;
-    if (row.action === 'upload') {
-      if (!canUploadToSession(state.detail, state.sourceScope)) return;
-      closeComposerMenu(true); document.getElementById('file-input')?.click(); return;
-    }
-    if (row.action === 'capability') {
-      await capabilityActions.selectCapability(row.value);
-      if (state.capability?.id === row.value) closeComposerMenu();
-      return;
-    }
-    if (row.action === 'method') {
-      const ids = state.methodIds;
-      if (!ids.includes(row.value) && ids.length >= 3) return;
-      controller.setMethods(ids.includes(row.value) ? ids.filter(id => id !== row.value) : [...ids, row.value]);
-    } else if (row.action === 'format') controller.setFormats(nextComposerFormats(state.expectedFormats, row.value));
-    else if (row.action === 'model') {
-      const menu = composerMenu, generation = pageGeneration, draft = state.draft;
-      const pending = configureComposerModel(row.value);
-      document.getElementById('claw-composer-menu')?.focus({ preventScroll: true });
-      const configured = await pending;
-      if (configured && generation === pageGeneration && menu === composerMenu && draft === state.draft) closeComposerMenu(true);
-      return;
-    }
-    safeLog('claw_composer_selection_changed'); render();
-    document.getElementById(`composer-command-${composerMenu.index}`)?.focus({ preventScroll: true });
-  } catch { safeLog('claw_composer_selection_failed'); state.error = '无法应用所选选项，请刷新目录后重试。'; render(); }
-}
-
-function currentSlashMatches() {
-  return skillMatches(state.draft.trimStart().replace(/^\//, ''), catalog.capabilities).slice(0, 6);
-}
-
-async function loadWorkflowVersion() {
-  const ref = state.detail?.capability;
-  if (ref?.kind !== 'workflow') return;
-  const key = `${ref.id}:${ref.version}`;
-  if (workflowVersions.has(key)) return;
-  workflowVersions.set(key, { ...ref, steps: [] });
-  const versionError = '未能读取本次 Workflow 的不可变版本步骤；实际活动仍以 DSH 为准。';
-  try {
-    const version = await api.capabilityVersion(ref.id, ref.version);
-    workflowVersions.set(key, { ...version, kind: 'workflow' });
-    if (state.error === versionError) state.error = '';
-  } catch { workflowVersions.delete(key); safeLog('workflow_version_read_failed'); state.error = versionError; }
-  render();
-}
-
-controller.subscribe(() => { catalog.sessions = reconcileSessionSummary(catalog.sessions, state.detail); render(); void loadWorkflowVersion(); });
+controller.subscribe(() => { catalog.sessions = reconcileSessionSummary(catalog.sessions, state.detail); render(); void fingptHost.loadWorkflowVersion(); });
 window.addEventListener('hashchange', () => { clearTimeout(localStatusExpiryTimer); executionEvidenceExpiry.cancel(); void showRoute(); });
 window.addEventListener('pagehide', () => executionEvidenceExpiry.cancel());
 bindValuationLifecycle(valuation, () => state.route);
@@ -4586,13 +4048,17 @@ if ((!rawInitialHash || rawInitialHash === '#' || rawInitialHash === '#/') && ty
     if (!globalThis.__rwbBridgeLandingSeen && !history?.state?.rwbBridgeLandingSeen) {
       const r = await fetch(`${globalThis.__RWB_BASE_PATH__ || ''}/api/server/data-bridge/status`, { credentials: 'same-origin', cache: 'no-store' });
       const info = r.ok ? await r.json() : null;
-      if (info?.required === true && info.connected !== true) {
+      if (info?.required === true && info.connected !== true && location.hash === rawInitialHash) {
         globalThis.__rwbBridgeLandingSeen = true;
         try { history?.replaceState?.({ ...(history.state || {}), rwbBridgeLandingSeen: true }, ''); } catch {}
         location.hash = '#/settings/data';
       }
     }
   } catch {}
+}
+if (location.hash === rawInitialHash) {
+  try { workbench?.applyStartupDefaultHome?.(reportWorkflowsAllowed); }
+  catch { safeLog('startup_home_unavailable'); }
 }
 const researchEntry = ['fingpt', 'qa', 'specialist'].includes(parseRoute(location.hash).page);
 if (researchEntry) await loadCatalog(['runtime']);

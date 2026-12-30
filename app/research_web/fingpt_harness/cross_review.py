@@ -12,12 +12,15 @@ from uuid import uuid4
 from core.observability import get_logger
 
 from .adapters import AcpHandshakeError, AdapterContext, HarnessAdapter
+from .citations import (
+    build_authoritative_source_ledger_block,
+    build_citation_discipline_rule,
+    reconcile_report_citations,
+)
 from .events import (
     HarnessRuntimeError,
-    align_report_citations,
     append_source,
     classify_tool_timeline_kind,
-    deduplicate_sources,
     empty_token_usage,
     extract_skill_identity,
     format_source_query_group,
@@ -188,6 +191,7 @@ def build_cross_review_instructions(
         "  3. **逻辑漏洞与反方风险**（未覆盖的下行情景、口径偏差或证伪触发条件）\n"
         "  4. **可执行修订建议**（按优先级列出应补数、重算或改写的具体章节）\n"
         "- **禁止在复核正文末尾重复罗列「外部网页来源」裸 URL 清单或「交付文件」路径表**。\n"
+        f"{build_citation_discipline_rule()}\n"
         "- 「一边执行、一边说明」：在复核取数或读文件步骤间，用 1-2 句简洁中文说明当前核查点与下一步。\n"
         f"- 严守工作区隔离边界：仅限访问当前会话工作目录 `{workspace_dir}`。"
         f"{as_of_clause}"
@@ -230,25 +234,13 @@ def build_cross_review_prompt(
 
     sections.append(f"## 待复核原报告全文（只读）\n{target_report_text[:60000]}")
 
-    deduped = deduplicate_sources([s for s in sources if isinstance(s, dict)])
-    if deduped:
-        src_lines: list[str] = []
-        for s in deduped[:60]:
-            kind = s.get("source_kind", "document")
-            if kind == "datahub":
-                detail = f"DataHub | provider={s.get('provider') or 'DataHub'}"
-                if s.get("dataset_id"):
-                    detail += f" | dataset_id={s['dataset_id']}"
-                if s.get("as_of"):
-                    detail += f" | as_of={s['as_of']}"
-            elif kind == "web":
-                detail = f"外部网页 | url={s.get('url') or ''} | accessed_at={s.get('accessed_at') or ''}"
-            else:
-                detail = f"文档 | provider={s.get('provider') or 'Workspace'}"
-            src_lines.append(f"- [{s.get('id')}] {s.get('title')} ({detail})")
-        sections.append(
-            "## 本会话已采集的权威来源账本（只读，供核对与引用）\n" + "\n".join(src_lines)
-        )
+    source_ledger_block = build_authoritative_source_ledger_block(
+        sources,
+        workspace_files=workspace_files,
+        heading="## 本会话已采集的权威来源账本（只读，唯一合法 `[S#]` 引用索引）",
+    )
+    if source_ledger_block:
+        sections.append(source_ledger_block)
 
     # Highlight verifiable workspace artifacts (.csv, .py, .md, .chart.json) first.
     artifact_paths: list[str] = []
@@ -706,7 +698,14 @@ async def run_cross_review_turn(
             final_answer_override if final_answer_override is not None else "".join(answer_chunks)
         )
         if final_text and ledger.get("sources"):
-            final_text = align_report_citations(final_text, ledger["sources"])
+            reconciled = reconcile_report_citations(
+                final_text,
+                ledger["sources"],
+                ledger=ledger,
+                turn_id=turn_id,
+                workspace_files=ledger.get("workspace_files"),
+            )
+            final_text = reconciled.text
 
         msg = _assistant_msg()
         if msg is not None:

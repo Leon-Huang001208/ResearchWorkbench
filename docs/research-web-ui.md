@@ -18,7 +18,7 @@
 
 FinGPT 研究空间按面板宽度排版。来源按检索问题分组，S 编号对应正文引用。活动按事件顺序展示，失败详情默认展开。资料保留状态与记录数，展开后核对取数范围、限制、下载和校验值。文件页将新建文档与已有文件分开，预览和导出沿用完整性检查。证据索引区分资料、文件和其他来源，展开可核对原始标识。取得来源不等于事实核验通过。
 
-FinGPT 回答下方保留复制、重新回答、导出，分享、保存和跟踪收进更多操作。最近一轮完成后，追问靠左横排，空间不足时自然换行。点击仅填入并聚焦输入框，保留已有草稿，用户确认发送后才执行。非 JSON 的 HTTP 502 区分读取失败与提交结果未知，不自动重发。
+FinGPT 回答下方保留复制、重新回答、导出、转为报告（图标入口，失败时将 `primary_administrator_required`、`explicit_user_action_required` 与 `handoff_identity_required` 等后端错误码映射为清晰中文提示），分享、保存和跟踪收进更多操作。最近一轮完成后，追问靠左横排，空间不足时自然换行。点击仅填入并聚焦输入框，保留已有草稿，用户确认发送后才执行。非 JSON 的 HTTP 502 区分读取失败与提交结果未知，不自动重发。
 
 会话有两轮及以上提问时，正文左侧显示跳转刻度。悬停或键盘聚焦可预览提问，点击定位到对应轮次，滚动时高亮当前轮次。左侧研究记录用于切换会话。桌面点左上角按钮收起或展开左栏，刻度跟随会话区左边界，窄屏点同一按钮打开研究记录抽屉。
 
@@ -28,7 +28,7 @@ FinGPT 回答下方保留复制、重新回答、导出，分享、保存和跟�
 
 FinGPT 新研究页将华安图标、标题和输入区一起居中。浅色模式下输入框采用白底、浅边线和轻阴影，聚焦时保留白底，圆形发送键随可发送状态切换明暗。输入草稿或上传附件时保留居中布局，提交问题后输入区移至对话底部。通过模式下拉框切换快速问答、研究模式和 Agent 模式。输入框「＋」可上传资料、选择工具与方法、选择 AlphaDesk 技能或调整研究设置。新研究和已有对话均在输入框左侧选择模式，右侧选择模型。两项均以文字显示，不带箭头。新会话的模式、模型和「＋」菜单优先向下展开，底部输入区的模式、模型和「＋」菜单向上展开。侧栏顶部可直接搜索标题，右侧的三横线按全部、正在研究或历史研究筛选，使用标准编辑图标（E2 SquarePen）新建研究。搜索聚焦时仅外层显示焦点环。记录首行显示标题和时间或运行进度，次行显示模式、模型和状态或时间。历史会话直接列出。FinGPT 不再提供独立历史研究页，旧书签转到新研究页，已删除会话从设置里的会话回收站恢复。按标题搜索时展开正在研究的匹配记录，清空搜索恢复折叠状态。窄屏从「研究记录」打开侧栏。
 
-FinGPT 模型菜单按设置中的服务商名称分组，勾选当前选择，单独保留「本地检索」。仅在没有已保存连接时使用运行目录。同名模型显示连接名称。切换已保存的连接时按连接 ID 激活，新研究使用新的默认模型，已有会话保留原模型。缺少必需凭据、凭据状态未知或提交结果未知的连接显示原因且不可选。连接列表读取失败时保留运行时模型名称。
+FinGPT 模型菜单按设置中的服务商名称分组，勾选当前选择，单独保留「本地检索」。外部 Harness 目录仍在首屏加载时显示轻量禁用占位（新研究显示「加载模型…」，已有会话直接显示当前会话模型），避免首屏先闪现降级 `<select>` 的「本地检索」；加载完成且确无外部 Harness 权限时再回退至「本地检索」。开始回答且尚未收到首条思考/工具事件流时，研究轨迹显示「正在理解研究需求并准备工具…」，不再露出「外置 Harness 执行中」等内部术语；研究模式收口为「普通提问 / Plan / 深度研究」三档互斥阶梯：输入栏 `/plan` 与 `/deep` 互斥切换，其中「深度研究」升级为旗舰形态——新会话首轮自动进入只读提纲确认（`turn_meta.plan_first` + `deep_research` 透传，不向用户气泡塞入冗余 `Plan` 胶囊），正文重复提纲自动收进轻折叠（只露开头轻量核查结论），下方呈现旗舰蓝图提纲卡（双层主副标题目录排版、任意条目原地编辑、拖拽与 `↑`/`↓` 排序、脏状态一键重置、待确认问题直嵌一键回复、单章指定必出 `Excel 底表`/`交互活图`/`专题笔记` 与专属投研视角并全链路透传 `chapter_specs` 至并行子智能体、常用模板收藏与套用、`单轮执行 | 深度并行` 分段切换及「再改一版」/ `开始研究 ⌘↵ →`），确认后直接派发最多 5 路子智能体并行研究与独立汇总，同会话后续追问则直接执行不重复弹卡；深度研究在中栏采用进度视图互斥收口且全链路去框：当存在子智能体/协同分支轨道时，中栏以与 `任务 X/Y` 同源的纯单色 Swarm 清单展示分章/子智能体协作进度（`✓ / ◉ / ○` 三态图标、任务名与运行中实时动作，移走步数/耗时/Token/并发等监控噪音，隐藏重复的 `todo.md` 任务清单并保留轻「笔记」跳转），完整子智能体编队、并发数、单行耗时状态及点击直钻活动轨迹收敛至右上角「会话概览」；仅在纯单 Agent 深度研究时中栏以无框纯单色 `任务 X/Y` 极简清单呈现（顶行仅清单图标 + `任务 X/Y · 当前项` + 右侧轻箭头，一级任务默认紧凑展开、二级子项按需点开，任务完成后随研究过程自动收起），完整 `todo.md` 树与专题过程笔记在右侧「笔记」面板集中浏览；`references/` 目录仅将用户显式登记的材料归入「输入资料」与输入框附件，Agent 自行下载到 `references/` 的文件归入「工作区产出」；正文行内工作区文件链接去除静态蓝底雾化药丸（纯透明文件图标 + 链接色文字，基线与中文正文零偏差对齐，扩展至 39 种专业文件类型图标），点击后先弹出居中文件预览弹窗（支持多 Sheet `.xlsx`/`.csv`/`.chart.json`/Markdown/代码/图片预览），右上角提供「在面板中打开」一键关闭弹窗并停靠进右侧研究空间「文件」多标签区。仅在没有已保存连接时使用运行目录。同名模型显示连接名称。切换已保存的连接时按连接 ID 激活，新研究使用新的默认模型，已有会话保留原模型。缺少必需凭据、凭据状态未知或提交结果未知的连接显示原因且不可选。连接列表读取失败时保留运行时模型名称。
 
 从资讯中心或策略方法论转入 FinGPT 时，只在同一账号的新研究页预填。待接收的问题仅在当前页面内存中保留两分钟，领取一次或刷新后失效。已有草稿、附件或技能配置时，选择「保留草稿」或「替换草稿」。替换解除附件关联，不删除文件，也不自动发送。已有普通研究会话可从终端发起外部委托。专题「见证逆潮」显示离线历史快照日期，未收录的年限提示缺失。
 
@@ -51,6 +51,20 @@ FinGPT 模型菜单按设置中的服务商名称分组，勾选当前选择，�
 > **2026-12-26 DataHub 八模块统一管理中心（R8，`#/settings/data`）**：在 `ui_frontend/src/datahub-center/` 与 `styles/datahub-center.css` 新增 DataHub 统一管理中心并无损挂载至 `SettingsWorkbench.tsx` 的「数据源」页签（默认保持 `sources` 视图兼容既有连接编辑与本机桥接）：涵盖「概览（下游影响优先 + 依赖图未知显式标 `unknown`）」「数据源连接（零密钥泄露凭据就绪、限额与支持域）」「数据目录（默认研究对象 8 大类视角 + 一键切换数据来源视角 + 四态可用性 + 多源并排对比预览 `MultiSourceComparePanel`）」「本地仓库（已存数据集、快照 SHA-256、P1 `recorded_facts` 血缘元数据与占用诊断）」「同步任务（计划、状态、聚合重试与不中断在途任务的安全暂停披露）」「数据质量（真实错误与市场异动分流 + `datahub/correction_registry` 更正事件）」「选源与路由策略（保存前强制 Before/After 差异确认预览）」「审计日志（只读时间线）」，顶部配 `DataHubTriageBanner` 声明自然语言/FinGPT 与页面共用角色权限边界并提供四级通知分诊（阻断/待处理/提示/归档历史）。0 新增裸 `px`/色值债，回归见 `tests/javascript/research_web_p2_datahub_center.test.mjs`。
 
 > **2026-12-25 FinGPT V2-M3 多底座交叉复核与 Agent 显式多底座协同**：在已完成回答的 `…` 菜单内新增「交叉复核」入口（底部零新增常驻图标）与 `FinGPTCrossReviewModal.tsx`（亮/暗 Token、自动推荐异构外置底座、三视角单选），对话流渲染独立 **`独立复核 · <底座/模型>`** 专项卡（不篡改原报告）；仅在 `Agent` 模式 `+` 菜单提供默认关闭的「多底座协同」1–2 协作者选择器与输入框可关闭芯片，交错时间线呈现三阶段并行轨道与分支失败透明提示；`FinGPTResearchPanel.tsx` 三栏展示协作者/复核归属徽标，`ContextPanel.tsx` 第 3 段「轮次与协作」平铺呈现独立复核与各协作者实时状态与耗时；`app.mjs` 未修改（保持 `<= 256 KiB`），0 新增 CSS Token 违规，回归见 `tests/javascript/research_web_fingpt_v2_m3.test.mjs`。
+
+> **2026-12-27 FinGPT 研究空间四页签 T3 Code 极简打磨与交互收口**：统一 `FinGPTResearchPanel.tsx`、`FinGPTTerminal.tsx`、`ContextPanel.tsx`、`icons.tsx`、`fingpt-harness-client.mjs` 与 `fingpt-terminal.css` 全面对齐 `UI_STANDARDS.md` 模块 7/8「无框无雾纯明暗」规范（顶栏 4 页签、来源筛选、活动多轮透明无框 `<Select>` 下拉与多文件标签全部清零静态灰雾与边框，选中纯高亮加粗、未选淡化）；新增正圆 `⌄` 回底按钮、用户气泡悬停时间/复制/修改栏、极简左对齐回答底栏、粘贴图片 `64×64` 缩略图卡与点击放大灯箱、以及研究空间防双重切换修复；① 来源落地无框列表、论文式 `[1]..[N]` 编号、48+ DataHub/PIT 全量中文化映射、多品类金融表格格式化（含市场后缀补全、个股 K 线涨跌自动派生与红绿涨跌色、公告全文阅读卡、本地研究湖归属标注、点击表头排序与单击复制单元格）；② 活动落地极细单色线性图标（技能全链路统一 `bookOpen`）、静默过滤零信息量空壳 `exec`、思考 4px 分节节奏、思考整页 `SafeMarkdown` 下钻及主对话 ↔ 活动双向跳转联动；③ 文件移除空「输入资料 0」占位、补齐目录缩进竖线、合并单行预览顶栏、修复 SVG/大图自适应防裁切并补齐代码横向滚动与一键复制；④ 笔记清除与活动重复的裸「推理思考」刷屏与残留 `CLI` 后缀，落地方案 A 无框柔槽编辑器、Markdown 预览/编辑一键切换、自动撑高与底部静默字数统计。0 新增裸 `px`/色值违规。
+
+> **2026-12-28 FinGPT 降噪与细节精修（Track 1）**：① 活动页签（`FinGPTResearchPanel.tsx`、`fingpt-terminal.css`）经 `classifyActivityFailures` 区分可恢复中间重试/探针失败与未解决终态失败，顶部红标仅统计未解决失败并提供无框 `显示 N 次重试` 切换；原始内部 `thinking` 轨迹默认收起在 `展开 N 条思考记录` 轻量开关后，主轨迹优先突出有效研究动作；② 快照表格（`FinGPTResearchPanel.tsx`、`FinGPTCitationCard.tsx`）经共享 `pickSnapshotColumns` 自动隐藏全空列（如 AKShare 空 `名称` 列），`formatSnapshotCell` 将 `-0.00%` 及绝对值 `< 0.005` 的负零值统一归中性 `0.00%`（无负号、无绿跌色）；③ `linkifyTickersInMarkdown`（`fingpt-ticker-links.ts` 与 `fingpt-harness-client.mjs` 同步）支持将行内独立代码形式的带后缀证券代码（如 `` `300750.SZ` ``、`` `002594.SZ` ``、`` `TSLA.US` ``、`` `00700.HK` ``）转为可点击标的链接，同时继续严格跳过围栏代码块、多词代码片段、既有链接、URL、引用与普通缩写；④ 左侧历史侧栏（`FinGPTHistorySidebar.tsx`、`fingpt-terminal.css`）经 `isLightweightQuickSession` 识别系统预置或空壳轻量会话（如 `研究台 · market`、0 轮/空闲占位会话），默认在列表底部折叠为无框 `快速查询 · N 条` 开关。0 新增裸 `px`/色值违规，回归见 `tests/javascript/research_web_fingpt_m3.test.mjs` 与 `tests/javascript/research_web_fingpt_v3_m4.test.mjs`。
+
+> **2026-12-29 FinGPT T3-Code 级交互精修、中断/交接/引导闭环与多底座协同重塑**：① 输入与阅读体验全面收口：`FinGPTHistorySidebar.tsx` 移除手动专题浮窗与时间分段并在首屏呈现 3 行骨架屏；`FinGPTRichComposer.tsx` 与 `app.mjs` 隔离旧壳粘贴/拖放并支持行内引用/文件/记忆/图片配对气泡；`FinGPTCodeViewer.tsx` 与右侧文件双栏分割器支持行号 `+` 划词引用，最大化右栏消除左侧双缝；「添加研究材料」弹窗采用无框主题色点亮列表并展示报告真实中文标题；回答底栏将「全屏阅读」常驻、「重新回答」改为预填草稿；全屏阅读支持三栏锁高滚动、目录跳转、独立来源抽屉与 Top Layer 引用居中悬停卡。② 运行中单圆键 5 态（红圆 `■` 中断 / 蓝圆 `↪` 引导 / 蓝圆 `▶` 无合成气泡续跑 / 蓝圆 `↑` 发送 / 灰圆禁用）与对话流持久化记录（`⊙ 运行已中断`、`⇄ 上下文交接`、`↪ 引导 · 等待读取 → ↪ 引导` 及失败错误卡），`/steer` 端到端透传 `focus_selections`、`inline_tokens` 与图片附件。③ 「多底座协同」浮层去除毛玻璃灰雾、勾选框与原生 `<select>`，改用主题色微亮选中行、无框内联模型触发器与缩进模型抽屉，亮/暗双主题均通过 Chrome 实测。0 新增裸 `px`/色值违规。
+
+> **2026-12-29 FinGPT 前端模块化重构与 T3-Code 左侧对话刻度尺**：① `FinGPTTerminal.tsx` 拆分为 `src/fingpt/` 下 13 个高内聚子模块（`fingpt-types.ts`、`fingpt-helpers.ts`、`FinGPTAutocompleteList.tsx`、`FinGPTCollabPopover.tsx`、`FinGPTComposer.tsx`、`FinGPTFullscreenReader.tsx`、`FinGPTLegacyDesk.tsx`、`FinGPTMarkdown.tsx`、`FinGPTMemoryRecallBar.tsx`、`FinGPTMessageRow.tsx`、`FinGPTQuotePopover.tsx`、`FinGPTResearchTrail.tsx` 与 `FinGPTTurnRail.tsx`），体积减半并清理不可达旧分支；② `fingpt-terminal.css` 拆分为 `src/styles/fingpt/` 下 9 个分域样式表并移除 99 个无效选择器；③ `app/research_web/ui/app.mjs` 中的 FinGPT 宿主桥接抽离至 `fingpt-host-bridge.mjs`（`app.mjs` 降至约 `225 KB`）；④ 左侧对话刻度尺升级为 T3-Code 风格磁吸波浪刻度（`data-wave-dist="0|1|2|3"`）与上下限幅 Q&A 预览卡（`.fg-rail-card`，含提问与去 Markdown/表格的 3 行答复摘要，支持 1 轮及以上显示并适配亮/暗主题与减弱动效）；⑤ `.fg-feed` 滚动容器铺满对话区全宽并通过对称 `padding-inline` 居中正文，同时 `.fg-main` 将顶部标题栏、左侧刻度尺及底部输入栏左右/下方空白处的滚轮/触控板事件平滑透传至 `.fg-feed`（保留弹窗/菜单与溢出编辑器的独立滚动），确保整个对话主区空白处均可流畅滚动且左侧对话刻度尺固定不随消息滚动；⑥ 深度研究与 `/plan` 提纲规划卡实现清晰分流：`/plan` 呈现极简单轮卡片（`提纲规划 · 单轮直出`、隐藏模板与模式切换、`开始执行 ⌘↵ →`），`/deep` 保留旗舰蓝图卡（`深度研究 · 分章并行 · N 路`、`模板 ⌄`、`单轮执行 | 深度并行` 与 `开始研究 ⌘↵ →`）；移除冗余单章配置抽屉，章节行悬停收敛为 2 枚轻图标（`修改`/`移除`，`↑`/`↓` 保留键盘聚焦），行内编辑升级为无灰底单面轻编辑框并消除鼠标点击方形焦点框；可选待确认问题默认折叠为低压力 `可选口径补充 · N 项（不填将按默认执行）` 开关、`再改一版` 未改动且无补充要求时禁用防误触、已确认提纲的用户气泡收口为可折叠精简确认卡，且提纲待确认期间底部输入框自动显示引导提示。0 新增裸 `px`/色值违规。
+
+> **2026-12-29 FinGPT Wave-2（`/deep` 二级子任务树、运行中排队追问与干净 `compareMode`）**：① `/deep` 蓝图提纲卡（`FinGPTPlanOutlineCard.tsx`、`messages-timeline.css`）解析并挂载父章节下的 `1.1`/`1.2` 子任务，默认折叠为 `N 项 ⌄` 保持卡片轻盈，展开后支持逐条勾选、无框原地编辑、悬停移除与 `+ 添加子任务`，确认时透传 `chapterSpecs[].subtasks`（`/plan` 保持纯单层极简）；② 运行中新增 T3-Code 风格排队追问（`FinGPTTerminal.tsx`、`FinGPTComposer.tsx`、`composer.css`、`dark-overrides.css`），按会话隔离排队队列并在输入框上方右对齐展示虚线圆角卡与 `↑ 立即发送` / `✎` / `×` 微操作，当前轮正常完成后 FIFO 自动接续，手动停止或失败时保留队列；③ `/compare` 接入一等后端 `compare_mode` 布尔字段，与 `/plan`、`/deep` 互斥切换、切会话自动复位、支持专属输入占位提示并经 `stripLegacyCompareBoilerplate` 防御性清洗历史会话遗留模板文本。0 新增裸 `px`/色值违规，回归见 `tests/javascript/research_web_fingpt_{m3,v3_m2,v3_m4}.test.mjs`。
+
+> **2026-12-30 FinGPT 提纲卡「可选口径补充」逐题步进问答、全卡去雾去框去胶囊与对比表首列防折行**：`FinGPTPlanOutlineCard.tsx`、`FinGPTTerminal.tsx`、`messages-timeline.css` 与 `layout.css` 将提纲确认卡的待确认问题升级为极简 3 行无框逐题步进卡片（默认收起，展开后一次仅展示当前 1 题、顶部以与章节同源的 `01`..`0N` 双位数字刻度仅在当前题呈现唯一滑行底线、已答常规墨色、未答浅灰，无框柔和底线单题输入与行尾 `下一题 →`/`完成`，按 `Enter` 自动跳下一题、`Shift+Enter` 换行、留空前进即跳过，末题完成后自动收起回显 `已答 M / N 项`），自动剥离问题文本中的行内裸反引号（如 `` `688825.SH` ``），提交「开始研究」或「再改一版」时按 `问题N（原题）：回答` 结构化汇总并与底部通用补充要求分离；底部输入区占位文案自动随 `/plan`（「开始执行」）与 `/deep`（「开始研究」）对齐；全卡移除章节/子任务行悬停灰雾、`N 项 ^` 胶囊底纹以及章节编辑/子任务新增/章节新增/模板命名输入框与 `保存`/`添加` 按钮的矩形外框与胶囊边线，屏蔽全局 `workspace-polish.css` 的 `input/textarea:focus` 多余外框；同时为 `.rwb-md-table` 首列补充 `min-width: 6.5rem` 避免横向对比表中 4–6 字维度名出现孤字折行。0 新增裸 `px`/色值违规，回归见 `tests/javascript/research_web_fingpt_v3_m4.test.mjs`。
+
+> **2026-12-30 FinGPT `/compare` 同口径对比工作台（路线 A 旗舰精修）**：将 `/compare` 升级为确定性多标的对比模式——① 输入框内嵌极简无框对比条（`FinGPTCompareBar.tsx`、`compare-card.css`），在 `/compare` 模式下独立托管 2–6 只标的池（`标的 A vs 标的 B`，悬停显隐 `×` 移除、`+ 添加标的` 复用 `@` 检索，消除正文区重复红芯片）、底线时间窗口切换（`近3月 | 近6月 | 近1年 | 近3年`）与分析维度轻开关（`走势 · 盈利 · 估值 · 风险`），提交时透传 `compare_options`；② 回答顶部原生渲染瑞士极简风格对比看板（`FinGPTCompareCard.tsx`），无框无雾无胶囊，顶栏支持免大模型 2 秒原地切窗（`POST /sessions/{sid}/compare-preview` + 客户端按窗缓存）、等宽竖线 KPI 顶栏（最新价、区间涨跌幅遵循 `--color-up`/`--color-down`、总市值/PE/回撤）、底线双视图切换（`走势对比` 通过 `<FinGPTInteractiveChart embedded>` 去重标题/去图例框与视图灰底，支持 `归一化走势 | 收益与回撤 | 相对强弱` 三视图并修复 X 轴末日期截断；`核心矩阵` 紧凑排版展示估值/毛利率/相关性与同行最优右侧细竖标、`--` 缺口、一键复制 Markdown 表及一键导出 UTF-8 CSV 底表）及静默来源/相关系数/缺口底注；0 新增裸 `px`/色值违规，回归见 `tests/javascript/research_web_fingpt_v3_m4.test.mjs`。
 
 ## FinGPT 问答与研究工作台
 
@@ -216,6 +230,21 @@ Research Bot 从主导航进入，提供配置、启停、立即运行及分页�
 ## WeKnora 数据设置卡片（2026-11-06）
 
 既有 `#/settings/data` 在研究仓旁挂载 `knowledge-settings.mjs`，不新增导航分类。用户先自行在WeKnora用真实邮箱注册，再从RWB卡片以邮箱／密码登录已有账号；原JWT高级绑定保留，空间ID仍为正整数字符串。密码／JWT提交即清空；密码不保存，仅JWT沿受保护凭据后端持久化，不进入草稿、浏览器存储、日志或原始错误显示。卡片读取本机绑定和同步状态，显式读取知识库后选择自有库；启用／停用及立即扫描均要求明确动作。状态展示固定目录、current／pending／error计数、最近扫描和有界跳过原因，失败保留错误码和旧current；切换账号不能承接旧同步配置。忙碌时拒绝重复提交，离页销毁并忽略迟到响应。管理链接只允许安全HTTP(S)，远端库名转义。配置、连接、模型、零生成及完整报告各自显示实际证据，不由已绑定状态推定通过。[资料合同](research-web-weknora.md)
+
+## 左侧导航与账号权限（2026-12-30）
+
+左侧图标栏仅保留业务模块（FinGPT、今日、市场、资产、情报、逻辑、策略、报告、成果、专题、能力），悬停或触摸带子菜单的模块图标可展开菜单。键盘聚焦图标后按 → 或 ↓ 进入菜单，用 ↑ 和 ↓ 选择可见项，按 ← 或 Esc 返回图标。设置与账号统一保留在顶部右侧齿轮与账号入口，不在左侧栏重复展示；设置或账号浮层打开期间，左栏保留原业务模块高亮，关闭后返回原业务页。
+
+- **资产**将全市场看盘 `#/assets/search` 与自选终端 `#/assets` 分开高亮。指数、基金、债券分别进入 `#/assets/indexes`、`#/assets/funds`、`#/assets/bonds`。债券沿用原有功能限制。财务、股东、公告等详情需先选标的。
+- **报告**按工作流权限显示入口。有权限时可选我的报告、团队报告、本机报告、模板与规则、观点复盘。受限账号仍可访问团队报告、本机报告和团队模板，打开报告首页或观点复盘链接时回到本机报告。报告运行详情从对应报告进入。
+- **能力**提供技能、我的技能、插件、连接器、添加 MCP 和连接状态。添加 MCP 与连接状态分别使用 `#/skills?kind=connector&view=market` 和 `#/skills?kind=connector&view=connections`。
+- **设置与账号（右上角入口）**沿用设置页的分组和权限。服务器模式下，所有登录账号均可打开数据源，只有管理员可见用户管理、安全与审计。独立本地环境另有本机应用、热点与事件两个入口。`#/operations` 对应运行与用量，`#/progress` 与 `#/progress/changelog` 共用研发进展入口。活动历史 `#/history` 可直接打开，已删除记录从历史归档进入。**账号**仅登录后可见。
+
+AI 资讯仍从情报页内进入。旧链接保留原有转向、筛选和权限限制，已归档工作区继续由历史归档访问。菜单可见性不替代服务端鉴权。
+
+## RSI 真实材料上传与证据核验交互（2026-12-30）
+
+研究草稿页（`ResearchDrafts.tsx`）与 RSI 项目选择页（`ResearchRsi.tsx`）提供账号私有的真实 PDF 上传控件（`PdfUploadControl`）与 WorkDisk 本地研报目录导入弹窗（`LocalReportPickerModal`/`LocalReportImportControl`），上传或导入成功后刷新来源列表并回显版本摘要。RSI 六阶段工作台（`src/rsi/` + `styles/rsi-workbench-m2m4.css` + `styles/rsi-evidence-polish.css` + `styles/rsi-workbench-m5m7.css`）在 2026-12-30 Wave 6 完成步骤 2–7 统一壳层与视觉重塑：项目入口升级为极简细线编辑行（清理标题与样品/真实徽标、原文件名与哈希沉入 `data-tooltip`、`进入研究 →` 操作按钮），步骤 2–7 顶栏统一配备主 CTA 与内联操作抽屉（`.rsi-inline-action-panel`，空态自动展开）、步骤 4 精简复核摘要及底部统一折叠工具区（`.rsi-utility-footer` 收纳 `<Results>`、次级表单与停止恢复），并在主视区分别挂载：M2-A 原文分屏核验台（`RsiEvidenceWorkbench`，默认内嵌真实 PDF 原页预览并可切换纯文本逐字 `<mark>` 高亮、单行横向翻页器、全中文类型标签与紧凑缺页区间、关键要点优先与结论先行折叠摘录卡及 `chunk_pages` 长研报分段提示）、M2-B 60 个月数据覆盖矩阵（`RsiCoverageMatrix`，新增就绪度诊断汇总条与 12 类中文化投研指标分组标题、保留 `data-tooltip` 溯源与纯中文时点文案）、M3 策略复现与三版本对照（`RsiReproductionCompare`，新增 `<FinGPTInteractiveChart>` 仓位时序与广发五维度触发统计双视图活图、4 列量化 KPI 细线带、动态副标题、单版本紧凑空位布局、可滚动粘性表头周期表与四模板拆解）、M5 一键 ETF 自动回测（`RsiBacktestPanel`，新增 4 序列双视图交互净值曲线活图与历史回放回退、4 项量化 KPI 细线带、单行紧凑配置条与可折叠交易成本口径、纯中文六维归因及三栏净值、SHA256 沉入徽标 `data-tooltip`）、M6 模拟驾驶舱（`RsiSimulationCockpit`，急停/凭据/对账横幅、四条件冻结清单与月度事件时间轴）及 M7 偏差到单因子改进卡（`RsiImprovementCard`，强制 `activated: false` 护栏与 `correct` 反事实影响视图），全量遵循 `UI_STANDARDS.md` Token 约束（0 新增裸 `px`/色值违规）。
 
 ## 统一模块导航（2026-11-06）
 
@@ -407,7 +436,11 @@ DataHub响应新增data_success及仓库/实际尝试元数据，前台必须区
 
 - **一级导航收束与固定常用项（R30.1C）**：`PrimaryRail.tsx` 与 `navigation-catalog.mjs` 在完全保留既有 `PRIMARY_NAVIGATION` 路由兼容的基础上，提供 6 个核心业务工作区、能力中心、统一管理中心入口（`#/settings/general` 及数据源/渠道/运行/模型子入口）和账号同步的可固定常用项（支持固定任意业务或管理视图）。
 - **个人偏好与共享配置拆分（R30.2B / R30.7C）**：`Topbar.tsx` 挂载 `AvatarPrefsPopover.tsx`，标注「仅当前个人账号生效」，提供即时生效的个人可逆偏好（主题外观、图表涨跌色、字号密度、启动视图）；团队与系统共享配置通过 `SharedConfigDiffModal.tsx` 先展示变更前后差异、影响范围与 `saved` / `pending` / `active` / `failed` 生命周期状态，且绝不强制重启正在运行的任务。
-- **启动优先级与可选今日总览（R30.3C）**：新增可选视图 `#/today`（`TodayWorkspace.tsx`），启动解析按「有效深链接 → 核权后恢复上次视图 → 个人默认首页/今日页」顺序执行。
+- **启动页与左侧导航（M1）**：市场 `#/market` 和今日 `#/today` 各有独立入口，按当前页面分别高亮。启动优先保留有权访问的有效深链。空白入口首次检查到必须连接的数据桥尚未连接时，先打开数据源设置 `#/settings/data`。其余情况下按当前账号的首页偏好启动，明确选择今日时打开今日，未设置或无权访问所选首页时默认打开市场。启动时不使用无法确认账号归属的旧设备历史恢复上次视图。
+- **研究入口（M1）**：从左侧导航进入「FinGPT → 研究项目」`#/fingpt?view=projects` 或「报告 → 本机报告」`#/reports?view=local`。无报告工作流权限的账号点击「报告」直接进入「本机报告」，不显示工作流入口。具体草稿与材料版本从列表或历史链接打开，打开时重新核权。
+- **今日页与研究草稿（M1）**：`#/today` 分为重要风险、关键变化、等我决定、继续工作。从「继续工作」选择红利研报测试材料，核对来源、版本、允许用途、输出位置和研究时点，填写「请核对原文月末减仓规则」。预览和取消均不建项目。已有同版本草稿时可续接，也可为另一问题明确新建。保存后记下项目编号和下一步「原文核验」。
+- **跨入口续接**：从研究项目 `#/fingpt?view=projects` 打开草稿，或通过 `#/reports?view=local&source_id=…&version=…` 重开原版本详情并选择续接。修改问题后按编号核对。注意同名版本 B 不能替换 A。写入失败时保留输入重试，撤权或原件缺失时只能查看获准保留的状态。测试材料不代表真实卖方研报，原有本机目录仍可单独使用。详见[研究草稿接口](architecture/research-web/04-api.md#研究草稿)。
+- **研究项目后续操作（M2–M7）**：在 FinGPT 左栏选「原文证据」「数据核验」「策略复现」「研究验收」「账户回测」「模拟运行」或「策略改进」。例如 `#/fingpt?view=projects&rsi=evidence` 进入原文证据，带 `&draft_id=…` 续接指定项目。受派账号从「独立复核」进入，账号级控制见「全局急停」。仅恢复研究不会恢复模拟。材料、审批和复验要求见[研究项目操作指引](research-rsi.md)。
 - **安全返回原段落（R30.5C）**：`safe-return.ts` 记录 `{ route, documentId, paragraphId, versionHash, hasUnsavedDraft }`，返回前先比对 `versionHash`，版本变更时提示差异对比，绝不静默覆盖未保存草稿。
 - **行动归并全局待办（R30.6B）**：`GlobalInboxDrawer.tsx` 由顶栏触发、经 `OverlaysHost.tsx` 挂载；同根因延迟重试归并为单条待办并保留全部尝试记录，独立审批分项列示，待处理行动与已读/历史独立，深链接经核权后跳转。
 - **账号与设备偏好分离及撤权清理（R30.8C）**：`device-prefs.ts` 与 `navigation.py` 区分账号同步偏好与本机布局状态，并通过 `purgeRevokedReferences` 即时清除已撤权资源标题、搜索提示、最近访问与收藏引用。
@@ -448,10 +481,14 @@ DataHub响应新增data_success及仓库/实际尝试元数据，前台必须区
 
 FinGPT 与 Claw 收起桌面会话栏后，展开按钮位于主内容区左上角；展开时从会话栏标题旁收起。搜索图标与文字始终保留，导航项切换前后不移位。切换及跨越 65.625rem 断点时，焦点恢复到可见控件；主动离开控件后不抢回焦点。移动端继续使用原抽屉入口，模式独立保存展开状态。
 
-私网多用户的账号入口位于主导航左下角，替换该模式的设置按钮；单用户本地模式仍保留设置按钮。
+当前左栏保留设置入口，登录后还会显示独立的账号入口。旧版页面在多用户模式下通过导航底部的账号菜单打开设置。
 首字头像读取当前登录用户名；菜单顶部身份区域可点击进入应用内 `#/account`，其下只有“设置 / 退出登录”，不再重复“我的账号”。
 账号资料不属于设置分类。管理员在 `#/settings/users` 邀请用户、管理启停与密码；普通用户和本地模式不出现该分类，也不请求管理员列表。旧 `/account` 与 `#/settings/account` 兼容进入 `/#/account`；`/auth` 保持独立登录。
-服务器模式的“数据源”入口 `#/settings/data` 仅对 `/api/server/me` 明确返回 `primary === true` 的主账号显示。身份包装在加载 `profile.css` 前写入该布尔标记；普通用户、非主管理员及字符串 `"true"` 均不获得该入口。这里只修正主账号的菜单可见性，后端租户权限和其他受限入口保持原合同。既有 Mac Bootstrap 对两个服务器资源与相邻回归测试显式触发，并在原静态资源冒烟步骤核对 wheel 中的 `server/session.mjs`、`server/profile.css` 与 checkout 字节；该打包检查不替代登录页面验收。
+服务器模式下，主账号、非主管理员和普通用户都可进入「设置 → 数据源」`#/settings/data`。非主账号通过 `/api/server/data-bridge/sources` 浏览目录，只能通过本人的数据桥读取或修改个人配置，不继承管理员配置。桥接离线时仍可浏览目录，保存、删除和测源需等待桥接上线。详见[数据桥接口](architecture/research-web/04-api.md)。
+
+服务器会话加载 `server/profile.css` 后，对所有角色隐藏「本机应用」`#/settings/local` 和「热点与事件」`#/settings/hot`。独立本地环境保留这两个入口。服务端继续按账号和部署模式鉴权。
+
+既有 Mac Bootstrap 对两个服务器资源与相邻回归测试显式触发，并在原静态资源冒烟步骤核对 wheel 中的 `server/session.mjs`、`server/profile.css` 与 checkout 字节；该打包检查不替代登录页面验收。
 菜单独立于导航裁切层，随页面重绘重新绑定头像；支持外部点击、Esc 返回头像、方向键/Home/End和Tab离开。
 退出期间禁用重复提交，15秒超时或请求失败显示可重试错误；不自动重试，不记录用户名、凭据或响应内容。
 菜单脚本与样式由网关自有`ui/server/`资源提供，不依赖受保护主账号的旧版静态模块；
@@ -1357,3 +1394,38 @@ submit 监听器原有 434 行、26 个分支。七个表单批量抽离为两�
 > **2026-12-26 FinGPT 投研工作站体验深化**：新增 `FinGPTCitationCard.tsx` 正文 `[S1]` 悬浮溯源卡（支持弹层内直查 DataHub 原始快照、打开外链与定位来源栏）、跨会话历史研究记忆自动唤醒条（输入 `@标的` 自动匹配历史会话/研报/知识库并一键挂载为上下文）、`/compare` 多标的标准化横向对比工作流（含双标的自动轻建议芯片），以及窄屏 / iPad / 手机 Tailscale 远程访问响应式与触控适配（0 新增裸 `px`/色值）。回归位于 `tests/javascript/research_web_fingpt_v3_m2.test.mjs`。
 
 > **2026-12-26 左侧主导航栏、顶栏、通知抽屉、默认首页与数据源首屏极简收口**：移除 `PrimaryRail.tsx` 底部重复 ⚙️「管理中心」与 📌「固定常用项」（回归 10 图标）；移除 `Topbar.tsx` 冗余 `AvatarPrefsPopover` 并下线重复的「今日总览」前台入口；将全局提醒更名为「通知」，按 `UI_STANDARDS.md` 重构为 `25.5rem` 极简全高抽屉（分类筛选、日期分组、整行直达、悬停快捷图标、相对时间），并通过 `live-inbox-feed.ts` 接入 5 路真实只读后端接口；同步 `SettingsWorkbench.tsx`「设置 / 通用 -> 默认首页」10 模块并在 `entry.tsx` 壳层启动空 hash 时落地（`app.mjs` 保持零改动）；收口 `DataHubCenterWorkspace.tsx` 与 `DataHubTriageBanner.tsx` 首屏（去除冗余大标题与顶部多行权限横幅、「数据源」置第 1 顺位且 8 个短标签一行展示、分诊条默认折叠为单行摘要、修正已停用来源不再误报为阻断）。回归于 `tests/javascript/research_web_p2_ia_nav.test.mjs` 与 `tests/javascript/research_web_p2_datahub_center.test.mjs`。
+
+> **2026-12-27 前端 CSS 语法与未定义 Token 修复**：移除 `phase3-skills-reports.css` 中误插入 `:root[data-theme='light'][data-glass='solid'] .rwb-connector-empty` 选择器的重复 `@media (pointer: coarse)` 块，消除 Vite/`esbuild` 构建时的 `Unexpected "@media"` 压缩告警并恢复 `.rwb-connector-empty` 实色/浅色透明覆盖规则；同步将 `fingpt-terminal.css` `.fg-memory-recall` 中未定义的 `var(--shadow-xs)` 修正为标准 `var(--shadow-sm)`。
+
+> **2026-12-27 FinGPT Plan 提纲确认卡重构与冗余报告头清除**：`FinGPTTerminal.tsx` 整块移除旧版 `.fg-report > header`（复读提问 + `最终报告 / 全屏 / Markdown / 导出`），仅在回答中途中断时保留一行轻量草稿提示，「全屏阅读」收归回答底栏 `···` 菜单；`FinGPTPlanOutlineCard.tsx` 升级为分段语义解析 `parsePlanOutline`（仅抽取 `研究提纲` 章节，自动过滤 `轻量核查`、`数据来源/取数方案`、工具名、`关键口径`、`1.1` 子条目并分离 `待您确认的问题`），视觉按 `UI_STANDARDS.md` 改为无框发丝线分层、定制圆角勾选框、自然换行点击原地编辑、悬停显 `×`、柔槽补充回复框、SW-1 `深度研究` 开关、高反差实心「开始研究」按钮及提交后一行回执，并以结构化 `confirmedOutline` 提交保持紧凑用户气泡；`CollaborationTimelineTrack` 与 `FinGPTResearchPanel.tsx` 接入 T3 Code 风格子智能体进度轨、活动面板子智能体清单及点击直达独立执行记录下钻视图（含可点击产物直链与分支结论）；`workspace-utils.tsx` 为有序列表透传 `<ol start={N}>` 修复分段穿插后的编号重置。回归见 `tests/javascript/research_web_fingpt_v3_m4.test.mjs`。
+
+> **2026-12-28 FinGPT 全链路无雾视觉精修、动态分栏、纯个人笔记页签与 1:1 学术角标溯源**：
+> 1. **Hooks 顺序修复（`ReportReaderCanvas.tsx`）**：将 `previewFallbackReason` 的 `useMemo` 前移至 `if (!file)` 早返回之前，消除报告文档加载过渡期的 React `#310` 错误；
+> 2. **零灰雾视觉与弹窗收口（`fingpt-terminal.css`、`FileTypeIcon.tsx`、`FinGPTHistorySidebar.tsx`、`FinGPTCrossReviewModal.tsx`、`FinGPTExportModal.tsx`、`FinGPTResearchPanel.tsx`、`FinGPTTerminal.tsx`）**：提升 `.fg-trail-v2 .fg-tl-header` 选择器权重清除「工作了 XX ⌄」悬停/点击灰雾并移除冗余「完整轨迹 ↗」入口，统一侧栏、文件列表（输入资料以轻态图标按钮替代常驻勾选框）、来源、活动、笔记、导出/交叉复核弹窗与全屏阅读弹窗（顶栏收敛复制/导出/转为报告并配目录导航）为无框无雾视觉，同时移除表格预览弹窗顶栏与底部工作表标签重复的 `<Select aria-label="选择工作表">`；
+> 3. **动态右栏宽度与边缘铺满（`workbench.tsx`、`shell.css`）**：`ResearchSplitter` 改由 `measureSpaceWidthLimit` 按容器、导航与历史侧栏实时宽度动态计算右栏上限并监听 `.fg-history` 尺寸变化，解除 960px 硬上限；`.message-body` / `.rwb-md-body` 补充 `grid-template-columns: minmax(0, 1fr)` 与子项 `min-width: 0` 防止宽内容撑破布局；
+> 4. **方案 A 纯个人笔记页签（`FinGPTResearchPanel.tsx`）**：移除「笔记」页签中与「文件/活动」重复的 `todo.md` 进度块与 AI 专题过程笔记分组，聚焦个人笔记编辑、上下文注入开关与导出；
+> 5. **活动树层级与来源列表精简（`FinGPTResearchPanel.tsx`、`fingpt-terminal.css`）**：优化活动/协作树层级缩进与来源筛选计数展示；
+> 6. **1:1 学术角标溯源与瞬时定位闪亮（`FinGPTTerminal.tsx`、`FinGPTCitationCard.tsx`）**：将 `[S1, S2]` 组合引用拆分为 1:1 独立上标角标并与来源列表对齐，悬浮溯源卡升级为 `[N]` 标号、可读化来源摘要及格式化 DataHub 快照表格，点击角标平滑滚动至右栏来源并触发 1.6s 瞬时高亮闪亮。回归同步覆盖 `research_web_fingpt_{m2,v2_m2,v2_m3,v3_m2}.test.mjs`。
+
+> **2026-12-28 FinGPT 单章子智能体定向重跑与终稿刷新（`fingpt-harness-client.mjs`、`fingpt-terminal.mjs`、`fingpt-m2-types.ts`、`FinGPTResearchPanel.tsx`、`FinGPTTerminal.tsx`、`fingpt-terminal.css`）**：
+> - 客户端新增 `rerunBranch(sessionId, branchId, opts)`（携带 `X-Research-User-Action: ?1`）与 SSE 归约支持（`collab_branch_started`、`collab_branch_progress`、`collab_branch_completed`、`collab_branch_failed` 及 `collab_synthesis` `reset_answer`）；
+> - 右侧「活动」面板子智能体行悬停动作与子智能体详情页顶栏新增极简无框「重跑本章」按钮（会话运行中自动禁用，支持轻量化行内修订说明输入与「同步刷新终稿」勾选项），点击后平滑进入实时进度流。回归见 `tests/javascript/research_web_fingpt_chapter_rerun.test.mjs`。
+
+> **2026-12-28 FinGPT 划词行内引用 Token 与原位批注浮框（`FinGPTRichComposer.tsx`、`FinGPTTerminal.tsx`、`fingpt-terminal.mjs`、`fingpt-m2-types.ts`、`icons.tsx`、`fingpt-terminal.css`）**：
+> - 将报告正文划词浮条收口为极简 2 项（`引用`、`摘录到笔记`），移除预设 Prompt 模板横条与输入框上方独立引用芯片栏；
+> - 点击 `引用` 在选区处弹出无内框批注浮框（`添加批注（可选）...` + `取消` / `保存 ↵` / `发送 ⌘↵`），保存后作为原生行内 `quote` Token（`❞ 批注/原文 ✎`）直接插入 `FinGPTRichComposer` 文本流，支持多条引用与输入文字同行混排、`Backspace`/`Delete` 原子删除、点击亮起聚焦框并在正上方浮框二次修改，以及仅含引用 Token 时直接发送；发送时同步转发 `focus_selection` 与 `focus_selections` 及 `inline_tokens`，严守 `UI_STANDARDS.md` 零新增裸 `px`/色值。回归见 `tests/javascript/research_web_fingpt_v2_m2.test.mjs`。
+
+> **2026-12-29 Markdown 表格复制按钮去重提示、左侧栏极简收口、行内文件/记忆 Token、历史研究卡去雾与 T3 风格双栏代码阅读器（`workspace-utils.tsx`、`FinGPTHistorySidebar.tsx`、`FinGPTRichComposer.tsx`、`FinGPTTerminal.tsx`、`FinGPTCodeViewer.tsx`、`FinGPTResearchPanel.tsx`、`fingpt-terminal.css`）**：移除 `.rwb-md-table-copy` 按钮上与可见文案重复的 `data-tooltip`；精简左侧历史栏，移除顶部 `≡` 筛选触发器、手动专题文件夹浮窗与「所属专题」下拉，并将底部「快速查询」与「已归档」统一为右对齐数量+箭头的折叠行；将非图片上传文件与挂载的历史研究记忆整合为 `FinGPTRichComposer` 原生行内 Token（`📎 文件名` / `↺ 历史记忆 · …`），并清除 `.fg-memory-recall` 卡片内灰雾底；新增零依赖 `FinGPTCodeViewer.tsx` 为代码预览提供纯白底、等宽行号与设计令牌语法高亮，在右侧研究空间宽屏下并排常驻可折叠工作区文件树（窄屏自动回退 `< 文件` 返回模式），并保持中间输入框底栏在窄列下单行不折行。回归见 `tests/javascript/research_web_fingpt_{m2,v3_m2,v3_m3,v3_m4}.test.mjs`。
+
+> **2026-12-30 FinGPT `/compare` Studio V2 分层瑞士极简对比看板（`FinGPTCompareCard.tsx`、`FinGPTCompareBar.tsx`、`FinGPTInteractiveChart.tsx`、`FinGPTMessageRow.tsx`、`FinGPTTerminal.tsx`、`fingpt-harness-client.mjs`、`fingpt-terminal.mjs`、`fingpt-m2-types.ts`、`compare-card.css`）**：
+> - **四层极简视图切换（`走势对比 | 核心矩阵 | 分年度 | 相关性`）**：`分年度`（覆盖 ≥2 个自然年自动显示）呈现实证年度收益表并标出当年领涨标的；`相关性`（≥3 只标的自动显示）呈现对称 `N×N` 皮尔逊相关系数矩阵与行列悬停高亮；
+> - **走势基准叠加与相对强弱切基准**：`走势对比` 内联「叠加基准（无 / 沪深300 / 标普500 / 恒生科技）」经免模型 `previewCompare` 实时拉取并在 `FinGPTInteractiveChart` 中以克制中性虚线绘制；`相对强弱` 模式下点击任意标的即可实时切换 `base_symbol`；
+> - **跨资产自适应分组矩阵与看板内免模型增删标的**：`核心矩阵` 按 `compare_profile`（`stock`/`etf`/`commodity`/`mixed`）分组展示「行情与流动性/波动」「风险与夏普」「估值与预期」「盈利与现金流质量」「基金概况」，混合对比下展示标的币种/单位标识并支持折叠类目专属行，缺失值严格输出 `--`；看板顶栏复用共享无框 `FinGPTInlineTickerSearch` 支持 `+ 标的` 实时追加与悬停 `×` 移除（最少保留 2 只），UTF-8 BOM CSV 导出同步涵盖核心矩阵、分年度收益、相关性矩阵与基准净值序列，Light/Dark 双主题 0 新增裸 `px`/色值。回归见 `tests/javascript/research_web_fingpt_v3_m4.test.mjs`。
+
+> **2026-12-30 FinGPT `/compare` Studio V2.1 视觉打磨与量化体验升级（`FinGPTInteractiveChart.tsx`、`FinGPTCompareCard.tsx`、`fingpt-m2-types.ts`、`compare-card.css`）**：
+> - **整洁 Y 轴刻度与对数坐标**：将原始非整数刻度替换为 `1/2/2.5/5 × 10^n` 规整刻度并对正值域视图（`nav`/`relative_strength`）硬钳位 `>= 0`；新增无框内联 `线性 | 对数` 切换（`Math.log10` 对数刻度）；将折线图参考线绘制移至数据曲线之前并移除嵌入式参考线不透明底框，彻底消除「基期 100」遮挡相对强弱曲线的视觉断点；
+> - **顶栏减负、残年标注、基准 Alpha/Beta/IR 与 2× PNG 导出**：看板顶栏移除 7 个并排区间按钮，统一收口为 `YY-MM-DD ~ YY-MM-DD (N日) ▾` 轻触发器（展开含 7 预设与中文区间日历浮层）；`分年度` 表格及 CSV 呈现后端残年标注（如 `· 4日`、`· 今年以来`）；`核心矩阵` 与 CSV 同步展示基准 `超额收益`/`Beta`/`信息比率 (IR)`；`走势对比` 新增零依赖 2× HiDPI `PNG` 导出（跟随当前 Light/Dark `--canvas` 主题底色）。回归见 `tests/javascript/research_web_fingpt_v3_m4.test.mjs`。
+
+> **2026-12-30 底部全局搜索、资产页与选标组件补齐中证全收益（`.CSI`）与申万一级行业（`.SI`）指数（`asset-datahub.mjs`、`AssetSearchBox.tsx`、`asset-candidates.ts`）**：将 9 只核心中证官方指数（含 `H00922.CSI` 中证红利全收益等）与 31 只申万一级行业指数（`801010.SI`–`801980.SI`）加入前端 `MULTI_ASSET_CATALOG`，扩展直达代码合成、`normalizeAssetSymbol`、`detectAssetType`、`isSupportedAssetSymbol` 与候选精排，并在资产页加载 `.CSI`/`.SI` 时跳过 `core-v1` 快照请求、直接由 `get_index_kline` 驱动 K 线图与点位头。回归见 `tests/javascript/research_web_global_dock.test.mjs`。
+
+> **2026-12-30 RSI Wave 7 M6 模拟运行驾驶舱与 M7 持续复盘改进卡 V3 极简机构级视觉升级（`RsiSimulationCockpit.tsx`、`RsiImprovementCard.tsx`、`rsi-m6m7-editorial.css`）**：全面对齐 V3 无胶囊、无冗余分割线与高反差编辑排版标准——① M6 收口为单行审批/状态摘要带、3px `--accent` 观察进度条、4 列 `--text-3xl` 等宽 KPI（观察进度天数 / 剩余天数 / 缺失对账天数 / 最新目标仓位）、无框 `ShellIcon` 必经事件清单及仅在缺口出现时呈现的简洁对账告警与恢复入口；② M7 收口为极简偏差归因摘要、发丝线结构化归因列表（偏差幅度 / 根因分类 / 对照基线 / 受影响历史记录 / 改进成本与失败记录）及诚实 `--` 空态；全套样式 0 新增裸 `px`/色值、0 装饰圆点、0 内联 `<svg>`，回归见 `tests/javascript/research_web_rsi_wave7_m6m7_ui.test.mjs`。

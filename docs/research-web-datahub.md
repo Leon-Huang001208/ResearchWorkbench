@@ -2,9 +2,25 @@
 
 `WarehouseBridge.read` 在行渲染和来源元数据回调完成后复核原主体的读取权与导出权。普通查询和历史时点查询均需通过复核才能返回原件及结果行。
 
+> **2026-12-31 DataHub 中心本地仓改接统一湖 & 退役第一代遗留连接器**：`UnifiedLakeReaderMixin` 新增 `unified_lake_status_summary()` 与 `unified_lake_list_open_gaps()`，`/api/research/data/local-store/{status,datasets/{id}/gaps}` 在未初始化旧 `market-data` 目录时直读真实 WorkDisk Option-A 统一数据湖（`data_catalog`/`sync_watermarks`/`sync_runs`/`sync_gaps`/`raw_originals` 与真实磁盘体积），`POST /sync` 增加 409 防护避免误建旧目录；同步物理删除已废弃的 `core/connectors/`、`services/market_data_scheduler.py` 及 13 个旧连接器单测，并将 `layer-boundaries.json` `core_legacy_ratchet` 白名单由 6 收紧至 5。
+
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"复用既有 /api/research/data/local-store/* 接口与前端 LocalStoreStatusData 契约直读 Option-A 统一数据湖，并删除零生产使用的第一代遗留连接器模块，不新增路由、依赖或部署拓扑。","diagrams":[]} -->
+
+> **2026-12-30 数据层阶段 B 读穿拆分与 L0 共享内核收口**：新增纯标准库 `core/lake_common.py`（零 `pydantic`/上层依赖）作为 `WORKDISK_APFS_UUID`、`LAKE_SOURCE_TO_DATAHUB`、`apply_sqlite_perf_pragmas`、`safe_float`、`strip_proxies` 单一真相源，同时被 `app/research_web/local_store/` 与 `research_engine/ingest/` 共用；将 `app/research_web/local_store/reader.py`（3,159 行）中的主力 Option-A Unified Lake 读穿引擎拆分为独立 `app/research_web/local_store/unified_lake_reader.py`（`reader.py` 降至 1,461 行，100% 兼容既有接口）。
+
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"阶段 B 仅做纯标准库 L0 公共内核下沉与 LocalDataReader 内部拆分（reader.py + unified_lake_reader.py），不改变外部路由、数据契约、权限边界或部署拓扑。","diagrams":[]} -->
+
+> **2026-12-30 数据层阶段 A 读穿与同步提速**：`LocalDataReader` 新增按 `(path, st_dev, st_ino)` 绑定的线程本地只读长连接池（自动感知原子替换与异常自愈、提供 `close()` 回收）并统一启用 `128 MiB cache + 2 GiB mmap + query_only=ON`，同时对不存在的旧 `market-data` 目录直接短路跳过冗余校验；离线侧 `lake_store.py` 同步启用高性能 SQLite PRAGMA，`index_universe_sync.py` 将全表扫描改为主键 `JOIN dim_assets` 查重，`export_duckdb_parquet.py` 补齐失败分支 staging 清理。
+
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"阶段 A 仅在既有 LocalDataReader 与离线 lake_store 内部优化 SQLite PRAGMA、线程本地只读连接复用、主键 JOIN 查重与 DuckDB 临时文件清理，不改变路由、存储拓扑、依赖或权限边界。","diagrams":[]} -->
+
 > **2026-12-24 市场模块公开行情扩展**：`get_index_quote` 新增 `global-extended-v1`（含 `STAR_ALL`/`HXC`）与 `macro-tape-v1`（含 `FTSE_A50`/`USDCNH`/`COMEXGC`/`DXY`）；`get_stock_board` 新增东财 4 个情绪复盘池（`broken_limit_pool`、`limit_down_pool`、`prev_limit_up_pool`、`daily_billboard`）；`get_stock_quote` 新增 `view="tencent_overseas"` 批量获取港股/美股精选行情，全部复用既有外部源注册表与超时熔断契约。
 
 ## 历史事实与当前证据权限
+
+研究项目通过 `datahub.monthly_facts.read_monthly_fact` 核验月度事实。服务端为当前账号绑定 `BoundReadiness`，迁移时另核目标市场。读取器先查目标期在截止时点的就绪状态，再从 MarketStore 读取同一时点的数据集，按全组指标重算版本并核对采集与验证回执。只有发布、入仓和核验时间符合截止要求且当前仍有读权，才返回该字段的值、版本和证据引用。
+
+未绑定目标市场、频率不符或证据版本不一致时，保留该期缺口和原因。撤权时停止返回事实。样例、日线事实或事后修订不能补作当时可见的月度输入。操作员可通过 `scripts/rsi_monthly_ingest.py` 维护 `<store.root>/rsi_monthly_facts.sqlite3`（`datahub/rsi_monthly_store.py`）与账号级原始/目标市场绑定；历史回溯支持显式选择 `historical_vintage` 合同（保留真实 `ingested_at`/`recorded_at`，强制 `available_at <= cutoff` 与当月交易日映射，未验证事后导出默认失败关闭），前向 M6 观察期继续强制 `realtime_captured`。按月重算与缺期处理见[研究项目操作指引](research-rsi.md)。
 
 单期就绪查询可通过 `RecordedFacts` 同时按发布时间和入仓时间筛选。假设一项更正标注周一发布，周三才入仓，重放周二时仍选当时已入仓的版本。双源核验需要在同一只读快照中读取事实与原件。
 
@@ -1045,3 +1061,15 @@ Host 使用 `datahub.corroboration.compare_daily(primary, reference, target_peri
 4. **10 维场景质量评分、异常与错误分离及全市场缺口分级修复（R6.2 / R18，`quality_engine.py`）**：`ScenarioQualityScorer` 支持 `intraday_monitor`、`backtest_pit`、`weekly_report`、`fundamental_model` 四类加权场景预设与硬门槛拦截（区分 `verified`/`unverified`/`gate_failed`/`low_quality`）；`AnomalyErrorClassifier` 将 20%/30% 涨跌停与停牌归类为 `market_anomaly` 并保护原值，将负成交量与 `high < low` 等归类为 `data_error`；`GapReconciliationEngine` 按理论/授权/实际三层覆盖与原始分区对账识别目录漏登与北交所 4 日缺口，按 `tier1_idempotent_retry -> tier2_fallback_source -> tier3_manual_escalation` 分级闭环且严禁伪造合成价格。
 
 离线与 HTTP 回归见 `tests/research_web/test_p3_dict_semantic_quality.py`。
+
+## 声明式工具契约策略与 RSI 自进化闭环（2026-12-27）
+
+- **声明式契约真相源（`app/research_web/datahub/contract_policy.py`）**：将 48 个 DataHub 业务工具的参数归一化、视图/数据源切换规则、结构化 `ContractViolationError` 纠偏错误、精简 Schema、0.35× 阈值目录压缩（`build_compact_catalog`）与 MCP `initialize` 指令统一收敛至 DataHub 内单一模块，同时保持 `task_contracts.py` 内部严格契约不变；`fingpt_harness/mcp_bridge.py` 与 `mcp_facade/harness.py` 共享同一套契约逻辑。矩阵回归见 `tests/research_web/test_datahub_contract_policy_matrix.py`。
+- **工具契约 RSI 自进化引擎（`app/research_web/datahub/rsi/` + `rsi_routes.py`）**：严格惰性 SQLite（`__init__` 零文件系统 I/O、WAL 模式、遥测滚动留存上限 5,000 条、密钥脱敏）实现「观测遥测 → 确定性摩擦聚类提案 → 沙箱回放验证门禁 → 运行态 Overlay 热更新与一键回滚」四段闭环。低风险提案（安全别名、MCP 指令增补、降级提示）经沙箱零冲突/零回归验证后可自动生效；中/高风险提案（忽略冗余字段、跨市场/源路由建议）强制经 `/api/research/datahub/rsi/*`（`X-Research-User-Action: ?1` + `<= 64 KiB`）人工确认生效，全部生效规则支持一键回滚。回归见 `tests/research_web/test_datahub_rsi.py` 与 `tests/research_web/test_datahub_rsi_routes.py`。
+
+## Broker 自动路由与 WorkDisk 本地湖优先命中修正（2026-12-30）
+
+- **国内指数 K 线与 A 股财务指标自动选源（`app/research_web/datahub/broker.py`）**：`source="auto"` 下，(1) `market_bars` 在 `asset_type == "index"` 时跳过 `tinysoft`（记 `data_not_equivalent` 并启用 `reviewed_cn_index_bars` 故障切换），确保 `000300.SH` 等国内指数在已配置天软时仍优先走 `akshare` 正常返回行情（显式 `source="tinysoft"` 不受影响）；(2) `financials` 在 `statements` 非严格 `submissions`/`companyfacts` 时跳过 `ext_sec_edgar`（记 `data_not_equivalent`），避免 A 股 `get_stock_financials(dataset="indicators")` 误路由至美股 SEC EDGAR 触发 `sec_cik_invalid`（显式 `source="ext_sec_edgar"` 不受影响）。
+- **WorkDisk 本地湖长区间/多源拼接放行（`providers_baostock.py`、`broker.py`、`datahub/__init__.py`）**：`providers_baostock.validate_supported_query(query, storage_read=...)` 在纯本地磁盘只读（`storage_read=True`）时豁免实时拉取的 `>1464` 天跨度上限并放行国内指数血缘（`000/93/399/899`），同时保持联网查询（`storage_read=False`）100% 严格不变；`DataHub._local_store_read` 允许来自多源血缘（如 `['akshare', 'baostock']`）的本地命中执行增量缺口拼接（`_stitch_local_gaps`），并完整保留与复核所有贡献源的 `local_store_sources`/`local_source_digests`。回归见 `tests/research_web/test_datahub_broker.py`、`tests/research_web/test_datahub_baostock.py` 与 `tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py`。
+- **中证全收益/价格指数（`.CSI`）、申万一级行业指数（`801xxx.SI`）与北证指数（`899xxx.BJ`）打通及 WorkDisk 落库同步（`task_contracts.py`、`providers_akshare.py`、`local_store/reader.py`、`daily_equity_sync.py`，2026-12-30）**：(1) 扩展 `_CN_INDEX_PATTERN` 与 `_CN_INDEX_QUOTE_PATTERN` 支持 `(?:000xxx|93xxxx|[HN]xxxxx).CSI`（如 `H00922.CSI` 中证红利全收益、`H00300.CSI` 沪深 300 全收益、`932000.CSI` 中证 2000）、`801xxx.SI`（31 个申万一级行业指数）及 `899xxx.BJ`（北证 50 快照）；(2) `providers_akshare.py` 对 `.CSI` 指数直连中证官方接口 `ak.stock_zh_index_hist_csindex`（并将 `成交金额` 亿元规范换算为 CNY 元、保留 `pe_ttm` 滚动市盈率与 `NaN`→`None` 严格空值，同时作为 `000/93xxxx.SH` 故障兜底），并对 `801xxx.SI` 仅在 `storage_read=True` 放行 WorkDisk 本地湖读穿；(3) `daily_equity_sync.py` 新增 `sync_csi_official_indices_incremental` 覆盖 12 只核心中证全收益与宽基指数（`source="akshare_csindex"`，接入每日盘后自动增量并完成 WorkDisk 全历史回补），`LocalDataReader` 登记 `akshare_csindex -> akshare` 血统映射并对同口径价格指数支持 `.SH`↔`.CSI` 湖内检索（严禁将 `H/N` 全收益指数与价格指数交叉别名）。回归见 `tests/research_web/test_datahub_akshare_semantics.py` 与 `tests/research_web/test_local_store_integration.py`。
+- **全市场指数体系（中证/国证/恒生简体中文/华证/全球大盘/中债收益率曲线）全量落库与每日增量（`task_contracts.py`、`providers_akshare.py`、`local_store/reader.py`、`research_engine/ingest/index_universe_sync.py`，2026-12-30）**：(1) 扩展 `.CSI`（增补 `95xxxx`/`Lxxxxx`）、`.CNI`（接入免密钥 `ak.index_hist_cni`）与 `.SSI`（`storage_read=True` 本地湖读穿）指数契约；(2) `LocalDataReader` 补齐 `akshare_cni`、`csindex_daily_snapshot`、`cnindex_daily_snapshot`、`huazheng_daily_snapshot`、`sina_global_index_daily`、`akshare_bond_china_yield` 血缘映射；(3) 新增 `research_engine/ingest/index_universe_sync.py` 接入中证（~3,035）+ 国证（~1,483）+ 华证（~714）+ 恒生简体中文（~776）全量名录与每日盘后快照、31 只扩展中证全收益、中债收益率曲线（3M–30Y）及盘前全球 17 指数同步，并提供中证/国证全历史断点续传回补入口。回归见 `tests/research_web/test_fingpt_v3_m2_deep_research_and_mentions.py`、`tests/research_web/test_datahub_akshare_semantics.py` 与 `tests/research_web/test_local_store_integration.py`。

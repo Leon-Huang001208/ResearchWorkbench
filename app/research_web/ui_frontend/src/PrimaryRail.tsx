@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { rsiStages, stageUrl, type Stage } from './rsi-navigation';
 import { hasShellIcon, ShellIcon } from './icons';
 
 export interface RailLinkItem {
@@ -20,6 +21,9 @@ export interface RailAccountSummary {
 export interface PrimaryRailProps {
   page: string;
   links: RailLinkItem[];
+  moduleItems?: Record<string, SubNavEntry[]>;
+  activeView?: string;
+  reportWorkflowsAllowed?: boolean;
   account?: RailAccountSummary | null;
 }
 
@@ -27,7 +31,8 @@ interface SubNavEntry {
   id: string;
   label: string;
   href: string;
-  icon: string;
+  icon?: string;
+  active?: boolean;
 }
 
 interface ModuleGroupDef {
@@ -46,7 +51,18 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     icon: 'chat',
     items: [
       { id: 'ask', label: '新建研究', href: '#/fingpt?view=ask', icon: 'compose' },
+      { id: 'projects', label: '研究项目', href: '#/fingpt?view=projects', icon: 'layers' },
+      ...Object.entries(rsiStages).map(([stage, label]) => ({
+        id: `rsi-${stage}`, label, href: stageUrl(stage as Stage),
+      })),
     ],
+  },
+  {
+    page: 'today',
+    title: '今日',
+    href: '#/today',
+    icon: 'calendarClock',
+    items: [{ id: 'today', label: '今日总览', href: '#/today', icon: 'calendarClock' }],
   },
   {
     page: 'market',
@@ -111,6 +127,7 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     icon: 'navReports',
     items: [
       { id: 'reports', label: '报告', href: '#/reports', icon: 'navReports' },
+      { id: 'local', label: '本机报告', href: '#/reports?view=local', icon: 'document' },
     ],
   },
   {
@@ -156,6 +173,7 @@ function resolveActiveModule(page: string, links: RailLinkItem[], currentHash = 
   if (/^#\/market\/?\?(?:[^#]*&)?view=(?:cockpit|macro)(?:&|$)/i.test(h)) return 'simulation';
   if (/^#\/assets\/(?:indexes|funds|bonds)(?:[/?#]|$)/i.test(h)) return 'assets';
   if (page === 'qa' || page === 'specialist') return 'fingpt';
+  if (page === 'today') return 'today';
   const activeLink = links.find((l) => l.active);
   if (activeLink) {
     const seg = activeLink.href.replace(/^#\/?/, '').split(/[/?]/)[0];
@@ -179,11 +197,13 @@ function resolveActiveModule(page: string, links: RailLinkItem[], currentHash = 
   return 'market';
 }
 
-function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: string, groupPage: string): boolean {
+function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: string, groupPage: string, activeView?: string): boolean {
   if (activeModule !== groupPage) return false;
+  if (item.active !== undefined) return item.active;
   const h = (currentHash || '#/market').trim();
-  if (item.href === '#/market') {
-    return h === '#/market' || h === '#/market/' || h === '#/market?view=dashboard' || h === '';
+  if (groupPage === 'market') {
+    const view = new URLSearchParams(h.split('?')[1]).get('view');
+    return item.id === (view === 'ranking' || view === 'sectors' ? view : 'dashboard');
   }
   if (item.href === '#/frameworks') {
     return h === '#/frameworks' || h === '#/frameworks/' || h === '#/frameworks/pulse' || h.startsWith('#/frameworks/pulse?');
@@ -212,8 +232,18 @@ function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: s
   if (item.href === '#/assets') {
     return h === '#/assets' || h === '#/assets/' || h.startsWith('#/assets?tab=');
   }
-  if (item.href === '#/reports') {
-    return h === '#/reports' || h.startsWith('#/reports?') || h.startsWith('#/reports/');
+  if (groupPage === 'reports' || groupPage === 'fingpt') {
+    const [path, query] = h.split('?');
+    const params = new URLSearchParams(query);
+    const view = activeView ?? params.get('view');
+    if (groupPage === 'fingpt') {
+      const stage = params.get('rsi') || '';
+      return item.id === (view !== 'projects' ? 'ask' : Object.hasOwn(rsiStages, stage) ? `rsi-${stage}` : 'projects');
+    }
+    const reportsPath = /^#\/reports(?:\/(local))?\/?$/.exec(path);
+    const local = activeView ? activeView === 'local' : !params.has('q') && !params.has('status') &&
+      reportsPath && (reportsPath[1] || view) === 'local';
+    return item.id === (local ? 'local' : 'reports');
   }
   if (item.href === '#/skills?kind=skill') {
     return h === '#/skills' || h.startsWith('#/skills?kind=skill');
@@ -224,6 +254,16 @@ function isSubItemActive(item: SubNavEntry, currentHash: string, activeModule: s
     h.startsWith(`${item.href}&`) ||
     h.startsWith(`${item.href}/`)
   );
+}
+
+function focusableFlyoutLinks(root: HTMLElement | null): HTMLAnchorElement[] {
+  if (!root) return [];
+  return Array.from(root.querySelectorAll<HTMLAnchorElement>('a[href]')).filter((link) => {
+    if (link.closest('[hidden], [inert], [aria-hidden="true"], [aria-disabled="true"], [disabled]')) return false;
+    if (link.hasAttribute('tabindex') && link.tabIndex < 0) return false;
+    if (typeof link.checkVisibility === 'function') return link.checkVisibility({ visibilityProperty: true });
+    return typeof link.getClientRects !== 'function' || link.getClientRects().length > 0;
+  });
 }
 
 function normalizeRouteHash(raw: string): string {
@@ -252,16 +292,30 @@ interface TooltipState {
 
 type DockOverlayState = FlyoutState | TooltipState | null;
 
-export function PrimaryRail({ page, links }: PrimaryRailProps) {
+export function PrimaryRail({ page, links, moduleItems, activeView, account, reportWorkflowsAllowed }: PrimaryRailProps) {
   const [currentHash, setCurrentHash] = useState(() =>
     normalizeRouteHash(typeof window !== 'undefined' ? window.location?.hash || '' : ''),
   );
   const activeModule = resolveActiveModule(page, links, currentHash);
+  const reportsAllowed = reportWorkflowsAllowed ?? (!account || (account.role === 'admin' && account.primary === true));
+  const groups = MODULE_GROUPS.map((group) => {
+    const items = moduleItems?.[group.page] ?? group.items;
+    if (group.page !== 'reports') return { ...group, items };
+    const href = links.find((link) => link.href.startsWith('#/reports'))?.href ?? group.href;
+    if (reportsAllowed) return { ...group, href, items };
+    return {
+      ...group,
+      href: '#/reports?view=local',
+      items: items.filter((item) => ['team', 'local', 'templates'].includes(item.id)),
+    };
+  });
   const [overlay, setOverlay] = useState<DockOverlayState>(null);
   const [flyoutHeight, setFlyoutHeight] = useState<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const unmountTimerRef = useRef<number | null>(null);
+  const triggerRef = useRef<HTMLAnchorElement | null>(null);
   const flyoutBodyRef = useRef<HTMLDivElement | null>(null);
+  const touchRef = useRef(false);
 
   const clearCloseTimer = useCallback(() => {
     if (closeTimerRef.current !== null && typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
@@ -282,6 +336,7 @@ export function PrimaryRail({ page, links }: PrimaryRailProps) {
     }
     closeTimerRef.current = window.setTimeout(() => {
       closeTimerRef.current = null;
+      if (flyoutBodyRef.current?.contains(document.activeElement)) return;
       setOverlay((prev) => {
         if (!prev) return null;
         if (prev.kind === 'module') {
@@ -320,6 +375,7 @@ export function PrimaryRail({ page, links }: PrimaryRailProps) {
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (flyoutBodyRef.current?.contains(document.activeElement)) triggerRef.current?.focus();
         clearCloseTimer();
         setOverlay(null);
         setFlyoutHeight(null);
@@ -335,17 +391,35 @@ export function PrimaryRail({ page, links }: PrimaryRailProps) {
     };
   }, [clearCloseTimer]);
 
+  useEffect(() => {
+    if (!overlay) return;
+    const dismissOutside = (event: Event) => {
+      const target = event.target as Element | null;
+      if (!target?.closest?.('.rwb-icon-dock, .rwb-dock-flyout')) closeImmediately();
+    };
+    document.addEventListener('pointerdown', dismissOutside);
+    document.addEventListener('focusin', dismissOutside);
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside);
+      document.removeEventListener('focusin', dismissOutside);
+    };
+  }, [overlay, closeImmediately]);
+
   const flyoutPageKey = overlay?.kind === 'module' ? overlay.group.page : null;
+  const flyoutItems = groups.find((group) => group.page === flyoutPageKey)?.items ?? [];
   useLayoutEffect(() => {
     if (!flyoutPageKey || !flyoutBodyRef.current) return;
     const nextHeight = flyoutBodyRef.current.offsetHeight;
     if (nextHeight > 0) {
       setFlyoutHeight(nextHeight);
+      const maxTop = Math.max(12, window.innerHeight - nextHeight - 16);
+      setOverlay((prev) => prev?.kind === 'module' && prev.top > maxTop ? { ...prev, top: maxTop } : prev);
     }
   }, [flyoutPageKey]);
 
   const openModuleFlyout = useCallback(
-    (group: ModuleGroupDef, el: HTMLElement) => {
+    (group: ModuleGroupDef, el: HTMLAnchorElement) => {
+      triggerRef.current = el;
       clearCloseTimer();
       const rect = el.getBoundingClientRect();
       const railRect = el.closest('.rwb-icon-dock')?.getBoundingClientRect();
@@ -448,7 +522,7 @@ export function PrimaryRail({ page, links }: PrimaryRailProps) {
       <div className="rwb-dock-sep" aria-hidden="true" />
 
       <div className="primary-nav rwb-dock-modules">
-        {MODULE_GROUPS.map((group) => {
+        {groups.map((group) => {
           const isCurrent = activeModule === group.page;
           const isHovered = hoveredModulePage === group.page;
           const hasFlyout = group.items.length > 1;
@@ -467,10 +541,25 @@ export function PrimaryRail({ page, links }: PrimaryRailProps) {
               aria-label={group.title}
               aria-current={isCurrent ? 'page' : undefined}
               aria-expanded={hasFlyout ? isHovered : undefined}
+              aria-haspopup={hasFlyout ? 'menu' : undefined}
+              onPointerDown={(event) => { touchRef.current = event.pointerType === 'touch'; }}
               onMouseEnter={(e) => (hasFlyout ? openModuleFlyout(group, e.currentTarget) : openSimpleTooltip(group.title, e.currentTarget))}
               onMouseLeave={scheduleClose}
               onFocus={(e) => (hasFlyout ? openModuleFlyout(group, e.currentTarget) : openSimpleTooltip(group.title, e.currentTarget))}
-              onClick={closeImmediately}
+              onKeyDown={(event) => {
+                if (!hasFlyout || !['ArrowRight', 'ArrowDown'].includes(event.key)) return;
+                event.preventDefault();
+                openModuleFlyout(group, event.currentTarget);
+                window.requestAnimationFrame(() => focusableFlyoutLinks(flyoutBodyRef.current)[0]?.focus());
+              }}
+              onClick={(event) => {
+                if (hasFlyout && event.detail !== 0 && (touchRef.current || window.matchMedia?.('(hover: none)').matches)) {
+                  event.preventDefault();
+                  openModuleFlyout(group, event.currentTarget);
+                  return;
+                }
+                closeImmediately();
+              }}
             >
               <span className="rwb-dock-module-glyph" aria-hidden="true">
                 <ShellIcon name={iconName} />
@@ -487,6 +576,26 @@ export function PrimaryRail({ page, links }: PrimaryRailProps) {
                 key="rwb-dock-flyout"
                 className={`rwb-dock-flyout${overlay.gliding ? ' is-gliding' : ''}${overlay.closing ? ' is-closing' : ''}`}
                 role="menu"
+                onKeyDown={(event) => {
+                  if (!['ArrowUp', 'ArrowDown', 'Home', 'End', 'ArrowLeft', 'Escape'].includes(event.key)) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  if (event.key === 'ArrowLeft' || event.key === 'Escape') {
+                    triggerRef.current?.focus();
+                    closeImmediately();
+                    return;
+                  }
+                  const items = focusableFlyoutLinks(event.currentTarget);
+                  if (!items.length) return;
+                  if (event.key === 'Home' || event.key === 'End') {
+                    items[event.key === 'Home' ? 0 : items.length - 1]?.focus();
+                    return;
+                  }
+                  const index = items.indexOf(document.activeElement as HTMLAnchorElement);
+                  const step = event.key === 'ArrowDown' ? 1 : -1;
+                  const start = index < 0 && step < 0 ? 0 : index;
+                  items[(start + step + items.length) % items.length]?.focus();
+                }}
                 aria-label={`${overlay.group.title}子功能`}
                 style={{ top: 0, left: `${overlay.left}px`, transform: `translate3d(0, ${overlay.top}px, 0)` }}
                 onMouseEnter={() => {
@@ -512,8 +621,8 @@ export function PrimaryRail({ page, links }: PrimaryRailProps) {
                         <span className="rwb-dock-flyout-title">{overlay.group.title}</span>
                       </div>
                       <div className="rwb-dock-flyout-list">
-                        {overlay.group.items.map((item) => {
-                          const active = isSubItemActive(item, currentHash, activeModule, overlay.group.page);
+                        {flyoutItems.map((item) => {
+                          const active = isSubItemActive(item, currentHash, activeModule, overlay.group.page, activeView);
                           return (
                             <a
                               key={item.href}

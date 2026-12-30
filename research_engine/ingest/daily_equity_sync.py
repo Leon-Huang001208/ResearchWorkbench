@@ -85,6 +85,42 @@ BENCHMARK_TENCENT_MAP: tuple[tuple[str, str, str, str], ...] = (
     ("DJI.US", "us.DJI", "global_index", "道琼斯"),
 )
 
+# Verified official CSI index pool (total-return + broad/dividend/small-cap) synced via
+# keyless `ak.stock_zh_index_hist_csindex` (includes authoritative rolling `pe_ttm`).
+CSI_OFFICIAL_INDEX_LIST: tuple[tuple[str, str, str, str, str], ...] = (
+    ("H00922.CSI", "H00922", "benchmark", "CSI", "中证红利全收益"),
+    ("H00300.CSI", "H00300", "benchmark", "CSI", "沪深300全收益"),
+    ("H00905.CSI", "H00905", "benchmark", "CSI", "中证500全收益"),
+    ("H00852.CSI", "H00852", "benchmark", "CSI", "中证1000全收益"),
+    ("H00016.CSI", "H00016", "benchmark", "CSI", "上证50全收益"),
+    ("H30269.CSI", "H30269", "benchmark", "CSI", "中证红利低波动"),
+    ("000922.CSI", "000922", "benchmark", "CSI", "中证红利"),
+    ("000510.CSI", "000510", "benchmark", "CSI", "中证A500"),
+    ("932000.CSI", "932000", "benchmark", "CSI", "中证2000"),
+    ("000688.SH", "000688", "benchmark", "SH", "科创50"),
+    ("000016.SH", "000016", "benchmark", "SH", "上证50"),
+    ("899050.BJ", "899050", "benchmark", "BJ", "北证50"),
+)
+
+DIM_ASSET_COLS: list[str] = [
+    "symbol",
+    "code",
+    "name",
+    "asset_type",
+    "exchange",
+    "board_type",
+    "sector_sw1",
+    "sector_sw2",
+    "list_date",
+    "delist_date",
+    "is_st",
+    "is_golden_50",
+    "tag",
+    "as_of_date",
+    "source",
+    "extra_json",
+]
+
 
 def _f(val: Any) -> float | None:
     if val is None or isinstance(val, bool) or val == "":
@@ -231,6 +267,187 @@ def sync_benchmarks_and_global_incremental(
         "status": "succeeded" if written > 0 else "empty",
         "rows_written": written,
         "latest_a_share_trade_date": latest_a_date,
+        "errors": errors,
+    }
+
+
+def sync_csi_official_indices_incremental(
+    *,
+    db_path: Path = DB_PATH,
+    lake_root: Path = LAKE_ROOT,
+    lookback_days: int = 25,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    symbols: tuple[tuple[str, str, str, str, str], ...] = CSI_OFFICIAL_INDEX_LIST,
+    pause_seconds: float = 0.35,
+) -> dict[str, Any]:
+    """Incrementally sync or historically backfill core CSI total-return & broad indices.
+
+    Uses keyless official CSI (`ak.stock_zh_index_hist_csindex`), preserving rolling `pe_ttm`
+    and converting `成交金额` (亿元) into CNY 元. Never fabricates OHLC when official total-return
+    series publish `close` only.
+    """
+    import akshare as ak
+
+    end_d = end_date or date.today().isoformat()
+    start_d = (
+        start_date
+        or (date.fromisoformat(end_d) - timedelta(days=max(10, lookback_days))).isoformat()
+    )
+    start_compact = start_d.replace("-", "")
+    end_compact = end_d.replace("-", "")
+
+    rows_to_write: list[tuple[Any, ...]] = []
+    dim_rows: list[tuple[Any, ...]] = []
+    latest_date: str | None = None
+    per_symbol: dict[str, int] = {}
+    errors: list[str] = []
+
+    strip_proxies()
+    for idx_i, (sym, csi_code, asset_type, exchange, default_name) in enumerate(symbols):
+        if idx_i > 0 and pause_seconds > 0:
+            time.sleep(pause_seconds)
+        df = None
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            try:
+                _csindex_fn = (
+                    getattr(ak, "index_hist_csindex", None) or ak.stock_zh_index_hist_csindex
+                )
+                df = _csindex_fn(
+                    symbol=csi_code,
+                    start_date=start_compact,
+                    end_date=end_compact,
+                )
+                last_exc = None
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                if attempt == 0:
+                    time.sleep(max(1.0, pause_seconds * 3))
+        if last_exc is not None or df is None or getattr(df, "empty", True):
+            err_tag = f"{type(last_exc).__name__}" if last_exc is not None else "empty"
+            log.warning("daily_sync_csi_index_failed symbol=%s error=%s", sym, err_tag)
+            errors.append(f"{sym}:{err_tag}")
+            continue
+
+        prev_c: float | None = None
+        sym_count = 0
+        first_dt: str | None = None
+        sym_last_dt: str | None = None
+        official_name = default_name
+        for rec in df.to_dict(orient="records"):
+            raw_dt = rec.get("日期") or rec.get("date")
+            if raw_dt is None:
+                continue
+            dt = str(raw_dt).strip()[:10]
+            if len(dt) != 10:
+                continue
+            c = _f(rec.get("收盘") if rec.get("收盘") is not None else rec.get("close"))
+            if c is None or c <= 0:
+                continue
+            o = _f(rec.get("开盘") if rec.get("开盘") is not None else rec.get("open"))
+            h = _f(rec.get("最高") if rec.get("最高") is not None else rec.get("high"))
+            lo = _f(rec.get("最低") if rec.get("最低") is not None else rec.get("low"))
+            close_only = o is None or h is None or lo is None
+            o_db = o if o is not None else c
+            h_db = h if h is not None else c
+            lo_db = lo if lo is not None else c
+            extra = json.dumps({"ohlc_basis": "close_only"}) if close_only else None
+            v = _f(rec.get("成交量") if rec.get("成交量") is not None else rec.get("volume"))
+            amt_yi = _f(
+                rec.get("成交金额") if rec.get("成交金额") is not None else rec.get("amount")
+            )
+            amt_cny = round(amt_yi * 1e8, 2) if amt_yi is not None else None
+            pct = _f(rec.get("涨跌幅") if rec.get("涨跌幅") is not None else rec.get("pct_chg"))
+            if pct is None and prev_c and prev_c > 0:
+                pct = round((c / prev_c - 1.0) * 100.0, 4)
+            pe_ttm = _f(
+                rec.get("滚动市盈率") if rec.get("滚动市盈率") is not None else rec.get("pe_ttm")
+            )
+            nm = rec.get("指数中文全称") or rec.get("指数中文简称")
+            if isinstance(nm, str) and nm.strip():
+                official_name = nm.strip()
+
+            rows_to_write.append(
+                (
+                    sym,
+                    dt,
+                    asset_type,
+                    o_db,
+                    h_db,
+                    lo_db,
+                    c,
+                    prev_c,
+                    v,
+                    amt_cny,
+                    None,
+                    pct,
+                    pe_ttm,
+                    None,
+                    None,
+                    0,
+                    dt,
+                    "exchange_close",
+                    "akshare_csindex",
+                    extra,
+                )
+            )
+            prev_c = c
+            sym_count += 1
+            if first_dt is None or dt < first_dt:
+                first_dt = dt
+            if sym_last_dt is None or dt > sym_last_dt:
+                sym_last_dt = dt
+            if latest_date is None or dt > latest_date:
+                latest_date = dt
+
+        if sym_count > 0:
+            per_symbol[sym] = sym_count
+            dim_rows.append(
+                (
+                    sym,
+                    csi_code,
+                    official_name,
+                    asset_type,
+                    exchange,
+                    "total_return_index" if csi_code.startswith("H") else "price_index",
+                    None,
+                    None,
+                    first_dt,
+                    None,
+                    0,
+                    0,
+                    "csi_official_core",
+                    sym_last_dt or end_d,
+                    "akshare_csindex",
+                    None,
+                )
+            )
+
+    written = 0
+    if rows_to_write:
+        with lake_write_lock(lake_root), connect_research(db_path=db_path, readonly=False) as conn:
+            written = upsert_many(conn, "bars_daily_raw", BAR_COLS, rows_to_write)
+            if dim_rows:
+                upsert_many(conn, "dim_assets", DIM_ASSET_COLS, dim_rows)
+            if latest_date:
+                update_watermark(
+                    conn,
+                    "bars_daily_raw:csi_official_indices_daily",
+                    latest_date,
+                    written,
+                    "ok" if not errors else "partial",
+                )
+
+    return {
+        "status": (
+            "succeeded" if written > 0 and not errors else ("partial" if written > 0 else "empty")
+        ),
+        "rows_written": written,
+        "symbols_synced": len(per_symbol),
+        "per_symbol": per_symbol,
+        "latest_trade_date": latest_date,
         "errors": errors,
     }
 
@@ -901,6 +1118,10 @@ def run_daily_equity_and_signal_incremental(
             "status": "dry_run_plan_only",
             "steps": [
                 "benchmarks_and_global_tencent",
+                "csi_official_indices",
+                "full_index_universe_daily",
+                "extended_csi_total_return",
+                "chinabond_yield_curve",
                 "sw31_and_core_etfs",
                 "all_a_shares_sina_snapshot",
                 "lhb_and_margin_incremental",
@@ -916,6 +1137,40 @@ def run_daily_equity_and_signal_incremental(
     bench = sync_benchmarks_and_global_incremental(db_path=db_path, lake_root=lake_root)
     steps["benchmarks_and_global"] = bench
     target_dt = bench.get("latest_a_share_trade_date")
+
+    try:
+        steps["csi_official_indices"] = sync_csi_official_indices_incremental(
+            db_path=db_path, lake_root=lake_root
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("daily_equity_sync_csi_official_failed error=%s", exc)
+        steps["csi_official_indices"] = {
+            "status": "failed_isolated",
+            "error": f"{type(exc).__name__}:{exc}",
+        }
+
+    try:
+        from .index_universe_sync import (
+            sync_chinabond_yield_curve_incremental,
+            sync_extended_csi_total_return_incremental,
+            sync_full_index_universe_daily_snapshot,
+        )
+
+        steps["full_index_universe_daily"] = sync_full_index_universe_daily_snapshot(
+            db_path=db_path, lake_root=lake_root, trade_date_override=target_dt
+        )
+        steps["extended_csi_total_return"] = sync_extended_csi_total_return_incremental(
+            db_path=db_path, lake_root=lake_root
+        )
+        steps["chinabond_yield_curve"] = sync_chinabond_yield_curve_incremental(
+            db_path=db_path, lake_root=lake_root
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.warning("daily_equity_sync_full_index_universe_failed error=%s", exc)
+        steps["full_index_universe_daily"] = {
+            "status": "failed_isolated",
+            "error": f"{type(exc).__name__}:{exc}",
+        }
 
     try:
         steps["sw31_and_etfs"] = sync_sw31_and_etfs_incremental(

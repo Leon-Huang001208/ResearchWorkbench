@@ -17,6 +17,7 @@ export interface ResearchSource {
   datasetId?: string;
   row_offset?: number;
   cached?: boolean;
+  localLakeHit?: boolean;
   count?: number;
   visitCount?: number;
   collabBranchId?: string;
@@ -54,24 +55,36 @@ export interface CollaborationConfig {
 }
 
 export interface CollaborationBranchState {
+  subagentId?: string;
   collabBranchId: string;
   agentLabel?: string;
   role?: string;
   taskTitle?: string;
+  taskPrompt?: string;
+  readOnly?: boolean;
+  stepCount?: number;
   harnessId: string;
   harnessName?: string;
   modelId?: string;
   status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | string;
+  currentAction?: string;
   elapsedMs?: number | null;
   usage?: ResearchTurnTokenUsage | null;
   error?: string;
   artifactDir?: string;
+  summaryFile?: string;
   artifactPaths?: string[];
   summaryExcerpt?: string;
+  summaryTruncated?: boolean;
+  rerunCount?: number;
 }
 
 export interface CollaborationMeta {
   enabled: boolean;
+  dispatchMode?: 'outline_parallel' | 'dynamic_subagents' | 'multi_harness' | string;
+  maxConcurrency?: number;
+  outlineChapters?: string[];
+  synthesisChapters?: string[];
   stage?: 'plan' | 'workers' | 'synthesis' | 'completed' | 'failed' | 'cancelled' | string;
   lead?: {
     harnessId?: string;
@@ -86,8 +99,184 @@ export interface CollaborationMeta {
   failedBranches?: string[];
 }
 
+export type ConfirmedOutlineDeliverable = 'xlsx' | 'chart' | 'memo';
+
+export interface ConfirmedOutlineChapterSpec {
+  title: string;
+  deliverables?: ConfirmedOutlineDeliverable[];
+  skillId?: string;
+  skillName?: string;
+  subtasks?: string[];
+}
+
+export interface ConfirmedOutlineInput {
+  chapters: string[];
+  supplementNote?: string;
+  sourceTurnId?: string;
+  chapterSpecs?: ConfirmedOutlineChapterSpec[];
+}
+
+export type CompareWindowId = '1m' | '3m' | '6m' | 'ytd' | '1y' | '3y' | '5y' | 'custom';
+export type CompareDimensionId = 'performance' | 'profitability' | 'valuation' | 'risk';
+export type CompareProfileId = 'stock' | 'etf' | 'commodity' | 'mixed';
+export type CompareAssetClass = 'stock' | 'etf' | 'fund' | 'index' | 'commodity' | 'fx';
+
+export interface CompareOptionsPayload {
+  window?: CompareWindowId;
+  dimensions?: CompareDimensionId[];
+  start_date?: string;
+  end_date?: string;
+  startDate?: string;
+  endDate?: string;
+  benchmark_symbol?: string | null;
+  benchmarkSymbol?: string | null;
+  base_symbol?: string | null;
+  baseSymbol?: string | null;
+}
+
+export interface ComparePreviewPayload {
+  tickers: ReferencedTickerPayload[];
+  window: CompareWindowId;
+  dimensions?: CompareDimensionId[];
+  startDate?: string;
+  endDate?: string;
+  start_date?: string;
+  end_date?: string;
+  asOf?: string;
+  benchmarkSymbol?: string | null;
+  benchmark_symbol?: string | null;
+  baseSymbol?: string | null;
+  base_symbol?: string | null;
+}
+
+export interface CompareBundleAsset {
+  symbol: string;
+  name: string;
+  market?: string;
+  asset_type?: string;
+  asset_class?: CompareAssetClass | string;
+  currency?: string;
+  unit?: string | null;
+  latest_price?: number | null;
+  change_pct?: number | null;
+  period_return_pct?: number | null;
+  annualized_return_pct?: number | null;
+  annualized_vol_pct?: number | null;
+  max_drawdown_pct?: number | null;
+  return_drawdown_ratio?: number | null;
+  sharpe_ratio?: number | null;
+  calmar_ratio?: number | null;
+  win_rate_pct?: number | null;
+  corr_vs_base?: number | null;
+  excess_return_pct?: number | null;
+  beta?: number | null;
+  information_ratio?: number | null;
+  avg_daily_amount_yi?: number | null;
+  period_turnover_pct?: number | null;
+  net_inflow_yi?: number | null;
+  margin_balance_yi?: number | null;
+  market_cap_yi?: number | null;
+  pe_ttm?: number | null;
+  pb?: number | null;
+  ps_ttm?: number | null;
+  dividend_yield_pct?: number | null;
+  forward_pe?: number | null;
+  consensus_growth_pct?: number | null;
+  peg?: number | null;
+  pe_percentile_3y?: number | null;
+  pb_percentile_3y?: number | null;
+  report_date?: string | null;
+  revenue_yi?: number | null;
+  net_profit_yi?: number | null;
+  revenue_yoy_pct?: number | null;
+  net_profit_yoy_pct?: number | null;
+  gross_margin_pct?: number | null;
+  net_margin_pct?: number | null;
+  roe_pct?: number | null;
+  ocf_yi?: number | null;
+  ocf_to_net_profit?: number | null;
+  debt_to_asset_pct?: number | null;
+  fund_aum_yi?: number | null;
+  management_fee_pct?: number | null;
+  custody_fee_pct?: number | null;
+  total_fee_pct?: number | null;
+  tracking_target?: string | null;
+  fund_benchmark?: string | null;
+  fund_manager?: string | null;
+}
+
+export interface CompareBundleMetricRow {
+  key: string;
+  dimension: CompareDimensionId | string;
+  group?: 'market_liquidity' | 'risk' | 'valuation' | 'quality' | 'fund_profile' | string;
+  group_label?: string;
+  label: string;
+  format: 'signed_pct' | 'pct' | 'ratio' | 'number_yi' | 'signed_yi' | 'corr' | 'text' | string;
+  unit?: string;
+  better?: 'high' | 'low' | null;
+  values: Record<string, number | string | null | undefined>;
+  best_symbols?: string[];
+}
+
+export interface CompareAnnualReturnRow {
+  year: number;
+  values: Record<string, number | null | undefined>;
+  best_symbols?: string[];
+  trading_days?: number;
+  is_partial?: boolean;
+  label_suffix?: string | null;
+}
+
+export interface CompareCorrelationMatrix {
+  symbols: string[];
+  matrix: Array<Array<number | null>>;
+}
+
+export interface CompareBenchmarkOverlay {
+  symbol: string;
+  name: string;
+  normalized_series: Array<number | null>;
+  total_return_pct?: number | null;
+  max_drawdown_pct?: number | null;
+  start_date?: string | null;
+  end_date?: string | null;
+  trading_days?: number;
+}
+
+export interface CompareBundle {
+  version?: number;
+  compare_profile?: CompareProfileId | string;
+  window?: CompareWindowId | string;
+  window_label?: string;
+  start_date?: string | null;
+  end_date?: string | null;
+  dimensions?: string[];
+  as_of?: string;
+  base_symbol?: string | null;
+  benchmark_symbol?: string | null;
+  risk_free_rate_pct?: number | null;
+  pairwise_correlation?: number | null;
+  date_range?: {
+    start?: string;
+    end?: string;
+    trading_days?: number;
+    alignment_mode?: string;
+  };
+  assets: CompareBundleAsset[];
+  metrics: CompareBundleMetricRow[];
+  annual_returns?: CompareAnnualReturnRow[];
+  correlation_matrix?: CompareCorrelationMatrix | null;
+  benchmark?: CompareBenchmarkOverlay | null;
+  chart_path?: string | null;
+  bundle_path?: string | null;
+  chart_spec?: InteractiveChartSpec | null;
+  providers?: string[];
+  gaps?: string[];
+}
+
 export interface FocusSelection {
   text: string;
+  note?: string | null;
   heading?: string | null;
   turnId?: string | null;
 }
@@ -115,6 +304,8 @@ export interface ChartSeriesSpec {
   type?: 'line' | 'bar' | 'area' | 'scatter';
   badge?: string;
   data_labels?: boolean | Array<string | number | null>;
+  is_benchmark?: boolean;
+  style?: 'dashed' | 'solid';
 }
 
 export interface ChartViewSpec {
@@ -228,13 +419,19 @@ export type InlineTokenKind =
   | 'knowledge'
   | 'report'
   | 'asof'
-  | 'plan';
+  | 'plan'
+  | 'quote';
 
 export interface InlineTokenPayload {
   kind: InlineTokenKind;
   text?: string;
   id?: string;
   label?: string;
+  note?: string;
+  heading?: string;
+  turn_id?: string;
+  prefix?: string;
+  suffix?: string;
   symbol?: string;
   market?: string;
   asset_type?: string;
@@ -422,6 +619,10 @@ export interface ResearchTurnMeta {
   reasoningEffort?: string;
   transportUsed?: string;
   mode?: string;
+  deepResearch?: boolean;
+  planFirst?: boolean;
+  compareMode?: boolean;
+  confirmedOutline?: ConfirmedOutlineInput;
   status?: string;
   resumedNative?: boolean;
   handoffApplied?: boolean;
@@ -605,6 +806,8 @@ export interface ResearchStudyItem {
   sessionFamily?: 'external_harness' | 'builtin' | string;
   status: string;
   progress?: number;
+  turnCount?: number;
+  deepResearch?: boolean;
   pinned?: boolean;
   archived?: boolean;
   folderId?: string | null;
@@ -633,6 +836,10 @@ export interface FinGPTM2Api {
   searchSessions: (opts?: { q?: string; status?: string; mode?: string; folderId?: string; limit?: number }) => Promise<{ total: number; items: ResearchStudyItem[] }>;
   listSkills?: (query?: string) => Promise<FinGPTSkillItem[]>;
   searchMentions?: (query?: string, opts?: { sessionId?: string; limit?: number; signal?: AbortSignal }) => Promise<MentionsResponse>;
+  previewCompare?: (
+    payload: ComparePreviewPayload,
+    opts?: { signal?: AbortSignal },
+  ) => Promise<CompareBundle>;
   updateContext?: (payload: {
     pinnedSkills?: string[];
     asOf?: string;
@@ -789,6 +996,17 @@ export interface FinGPTM3Api {
     onDone?: (finalEvent?: { eventType: string; payload: Record<string, unknown>; lastSeq: number }) => void;
     signal?: AbortSignal;
   }) => Promise<{ lastSeq: number; status: string }>;
+  rerunBranch?: (
+    branchId: string,
+    payload?: {
+      turnId?: string;
+      instruction?: string;
+      refreshSynthesis?: boolean;
+      onEvent?: (eventType: string, payload: Record<string, unknown>, seq: number) => void;
+      onDone?: (finalEvent?: { eventType: string; payload: Record<string, unknown>; lastSeq: number }) => void;
+      signal?: AbortSignal;
+    },
+  ) => Promise<{ lastSeq: number; status: string }>;
   startTurnStream?: (payload: {
     prompt: string;
     harnessId?: string;
@@ -804,6 +1022,7 @@ export interface FinGPTM3Api {
     referencedMaterials?: ReferencedMaterialPayload[];
     inlineTokens?: InlineTokenPayload[];
     focusSelection?: FocusSelection;
+    focusSelections?: FocusSelection[];
     attachments?: string[];
     collaboration?: CollaborationConfig;
     onEvent?: (eventType: string, payload: Record<string, unknown>, seq: number) => void;

@@ -503,7 +503,7 @@ def _public_profile(
     item.setdefault("model_flag", "--model")
     item.setdefault("working_dir", "")
     item.setdefault("description", "")
-    item.setdefault("timeout_seconds", 150)
+    item.setdefault("timeout_seconds", 600)
 
     has_secret = bool(resolve_secret_token(item, secrets))
     item["has_secret"] = has_secret
@@ -1780,7 +1780,7 @@ class HarnessRegistryService:
                 if "model_flag" in profile and profile["model_flag"] is not None
                 else "--model"
             ),
-            timeout_seconds=int(profile.get("timeout_seconds") or 150),
+            timeout_seconds=int(profile.get("timeout_seconds") or 600),
             headers=dict(profile.get("headers") or {}),
             auth_token=token,
             supports_streaming=bool(profile.get("supports_streaming", True)),

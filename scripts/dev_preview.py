@@ -482,6 +482,15 @@ def build_dev_env(
     )
     if validated_origin is not None:
         env[DEV_PRIVATE_ORIGIN_ENV] = validated_origin
+    if base_env is None and "RWB_LOCAL_DATA_READ_ENABLED" not in env:
+        pit_root = env.get("RWB_PIT_LAKE_ROOT")
+        lake_db = (
+            Path(pit_root) / "lake" / "research.sqlite3"
+            if pit_root
+            else Path("/Volumes/WorkDisk/Data/RWB/a_share_research_lake/lake/research.sqlite3")
+        )
+        if lake_db.is_file():
+            env["RWB_LOCAL_DATA_READ_ENABLED"] = "1"
     return env
 
 
@@ -3906,6 +3915,34 @@ class DevPreviewMiddleware:
                 status_code, payload = isolated_response
                 await self._send_json_error(send, status_code, payload)
                 return
+
+        # The preview shares one Host across simulated accounts. Bind drafts (including
+        # account-scoped uploads and previews) to the server-selected user, rejecting stale tabs.
+        drafts = "/api/research/research-drafts"
+        if path == drafts or path.startswith(drafts + "/"):
+            from types import SimpleNamespace
+
+            from starlette.requests import Request
+
+            from app.research_web.multiuser.gateway import page_matches
+
+            user = SimpleNamespace(
+                id=dev_user["id"],
+                role=dev_user.get("role", "user"),
+                is_admin=dev_user.get("role") == "admin",
+                is_primary=bool(is_primary),
+            )
+            if (
+                logged_out
+                or not dev_user.get("enabled", True)
+                or not page_matches(Request(working_scope), user)
+            ):
+                await self._send_json_error(send, 401, {"error": {"code": "account_changed"}})
+                return
+            working_scope = {
+                **working_scope,
+                "state": {**working_scope.get("state", {}), "user": user},
+            }
 
         if (method, path) not in STAGE2_BUFFERED_ROUTES:
             await self.app(working_scope, receive, send)

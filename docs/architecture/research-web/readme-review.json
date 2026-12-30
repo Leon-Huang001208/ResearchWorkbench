@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "复核报告模块 V2 全量交付（含已合入的 Phase R-1/R-3/R-4 及 Phase R-2 占位符 JSON 规则与单节重跑、OOXML 内嵌原生图表与 Excel 写回、现代 Markdown 出版级导出 PDF/DOCX、AI 辅助版本化模板包与一键回滚、退场 Office.js 插件与预览降级兜底）；安装入口与配置方式与 README 保持一致。",
-  "reason": "全部后端能力复用已安装 Python 依赖（零新增 pip 包）与既有外置 Harness 注册中心，未改变公共安装入口、端口或部署方式。"
+  "summary": "合入 RSI Wave 7（Track A 策略模板 N 维仓位权重 6 位小数精确量化、全 5/5 维度广发 WorkDisk 9 字段只读入湖 CLI `ingest-workdisk-gf-full` 与 M6 非 PB 模板信号修复；Track B M6/M7 V3 极简视觉升级）及对应 CI 分片/文档同步，并合入最新主线 DataHub 统一湖状态接线、旧 `core/connectors/` 清理与阶段 A/B 数据层重构，不改变安装入口、端口、核心依赖、账本精度不变量或权限边界。",
+  "reason": "复用既有 RSI 策略模板、ETF 回测构建器、月度事实入湖脚本与前端壳层路由，并同步既有主线 DataHub 统一湖与数据层清理，未新增 HTTP 路由、端口、安装流程、第三方依赖或账本放松。"
 }

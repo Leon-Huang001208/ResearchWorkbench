@@ -2338,3 +2338,443 @@ def test_gateway_observation_rechecks_primary_admin(monkeypatch):
     assert verify.call_args.kwargs["use_cache"] is False
     accounts.get_user.side_effect = [admin, SimpleNamespace(id="a", enabled=False, role="admin")]
     assert asyncio.run(monitor("a")) == {}
+
+
+@pytest.mark.asyncio
+async def test_workdisk_lake_priority_hit_fixes_baostock_stitch_and_financials_pit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify all 3 local lake priority-hit fixes:
+    1. `providers_baostock.validate_supported_query(..., storage_read=True)` exempts >1464d cap
+       and allows CN index lineage while keeping `storage_read=False` strictly unchanged.
+    2. Multi-source local lake hits (`['akshare', 'baostock']`) stitch missing gap days via
+       `hit_source` while preserving all contributing `local_store_sources` and `local_source_digests`.
+    3. `LocalDataReader` reads WorkDisk `financial_records_pit` (`eastmoney_pit_cpd`) for both
+       CN `indicators` and `financial_highlights` with strict PIT safety and `debt_to_assets=None`.
+    """
+    import sqlite3
+
+    from app.research_web.datahub import catalog, providers
+    from app.research_web.datahub.providers import ProviderError
+    from app.research_web.datahub.providers_baostock import (
+        validate_supported_query as validate_baostock,
+    )
+    from app.research_web.local_store.reader import LocalReadThroughPlan
+
+    # 1. BaoStock validation: strict on live (`storage_read=False`), exempt on `storage_read=True`
+    q_5y_stock = BusinessQuery(
+        capability="market_bars",
+        source="baostock",
+        parameters={
+            "asset": "300308.SZ",
+            "asset_type": "stock",
+            "start_date": "2021-01-04",
+            "end_date": "2026-12-29",
+            "frequency": "daily",
+            "adjustment": "none",
+        },
+    )
+    with pytest.raises(ProviderError, match="invalid_date_range"):
+        validate_baostock(q_5y_stock, storage_read=False)
+    validate_baostock(q_5y_stock, storage_read=True)
+
+    q_5y_index = BusinessQuery(
+        capability="market_bars",
+        source="baostock",
+        parameters={
+            "asset": "000300.SH",
+            "asset_type": "index",
+            "start_date": "2021-01-04",
+            "end_date": "2026-12-29",
+            "frequency": "daily",
+            "adjustment": "none",
+        },
+    )
+    with pytest.raises(ProviderError, match="data_not_equivalent"):
+        validate_baostock(q_5y_index, storage_read=False)
+    validate_baostock(q_5y_index, storage_read=True)
+
+    # Even with storage_read=True, reversed dates still fail closed
+    q_bad_dates = q_5y_stock.model_copy(
+        update={"parameters": {**q_5y_stock.parameters, "start_date": "2026-12-30"}}
+    )
+    with pytest.raises(ProviderError, match="invalid_date_range"):
+        validate_baostock(q_bad_dates, storage_read=True)
+
+    # 2. Build minimal synthetic unified lake SQLite for `financial_records_pit` + multi-source stitching
+    monkeypatch.setattr(catalog, "_dependency_status", lambda *_args: (True, None))
+    lake_root = tmp_path / "lake_root"
+    (lake_root / "lake").mkdir(parents=True)
+    db_path = lake_root / "lake" / "research.sqlite3"
+    conn = sqlite3.connect(db_path)
+    conn.execute("CREATE TABLE bars_daily_raw (symbol TEXT, trade_date TEXT)")
+    conn.execute("""
+        CREATE TABLE financial_records_pit (
+            symbol TEXT NOT NULL,
+            business_date TEXT NOT NULL,
+            available_at TEXT NOT NULL,
+            pit_basis TEXT NOT NULL DEFAULT 'official_release',
+            report_type TEXT NOT NULL,
+            metric_key TEXT NOT NULL DEFAULT 'summary',
+            value_num REAL,
+            value_text TEXT,
+            currency TEXT DEFAULT 'CNY',
+            unit_scale TEXT DEFAULT 'yuan',
+            roe_avg REAL,
+            net_profit REAL,
+            np_margin REAL,
+            gp_margin REAL,
+            eps_ttm REAL,
+            yoy_ni REAL,
+            yoy_equity REAL,
+            cash_div_ps REAL,
+            forecast_type TEXT,
+            forecast_chg_up REAL,
+            forecast_chg_down REAL,
+            raw_json TEXT,
+            source TEXT NOT NULL
+        )
+        """)
+    raw_q3 = json.dumps(
+        {
+            "revenue": 69547057722.09,
+            "parent_netprofit": 22237939006.75,
+            "basic_eps": 19.78,
+            "weightavg_roe_pct": 44.26,
+            "gross_margin_pct": 46.3947,
+            "yoy_rev_pct": 178.13,
+            "yoy_ni_pct": 211.81,
+            "bps": 80.11,
+            "ocf_ps": 6.80,
+        },
+        ensure_ascii=False,
+    )
+    raw_h1 = json.dumps(
+        {
+            "revenue": 41777861795.03,
+            "parent_netprofit": 13651149693.27,
+            "basic_eps": 12.31,
+            "weightavg_roe_pct": 37.62,
+            "gross_margin_pct": 46.25,
+            "yoy_rev_pct": 182.49,
+            "yoy_ni_pct": 241.70,
+            "bps": 35.74,
+            "ocf_ps": 1.61,
+        },
+        ensure_ascii=False,
+    )
+    conn.executemany(
+        """
+        INSERT INTO financial_records_pit (
+            symbol, business_date, available_at, pit_basis, report_type,
+            roe_avg, net_profit, np_margin, gp_margin, eps_ttm, yoy_ni, raw_json, source
+        ) VALUES (?, ?, ?, 'official_release', 'profit', ?, ?, ?, ?, NULL, ?, ?, 'eastmoney_pit_cpd')
+        """,
+        [
+            (
+                "300308.SZ",
+                "2026-09-30",
+                "2026-10-30",
+                0.4426,
+                22237939006.75,
+                0.3198,
+                0.4639,
+                2.1181,
+                raw_q3,
+            ),
+            (
+                "300308.SZ",
+                "2026-06-30",
+                "2026-08-22",
+                0.3762,
+                13651149693.27,
+                0.3268,
+                0.4625,
+                2.4170,
+                raw_h1,
+            ),
+        ],
+    )
+    conn.commit()
+    conn.close()
+
+    store = Store(tmp_path / "sessions_lake_hits")
+    sid = store.create("fingpt", "lake-test")["id"]
+    reader = LocalDataReader(lake_root=lake_root, require_workdisk=False, enabled=True)
+    hub = DataHub(store, local_reader=reader)
+
+    # 3a. CN `indicators` read-through from `financial_records_pit`
+    out_ind = await hub.execute_tool(
+        sid,
+        "call-ind",
+        "get_stock_financials",
+        {"asset": "300308.SZ", "dataset": "indicators", "periods": 8},
+    )
+    assert out_ind["status"] == "complete"
+    assert out_ind["row_count"] == 2
+    ind_rows = hub.rows(sid, out_ind["dataset_id"], 0, 10)["items"]
+    assert ind_rows[0]["report_period"] == "2026-09-30"
+    assert ind_rows[0]["bps"] == 80.11
+    assert ind_rows[0]["ocf_per_share"] == 6.8
+    assert ind_rows[0]["roe"] == 44.26
+    assert ind_rows[0]["gross_profit_margin"] == 46.3947
+    assert ind_rows[0]["net_profit_margin"] == 31.98
+    assert ind_rows[0]["debt_to_assets"] is None  # strictly None, never fabricated
+    m_ind = next((tmp_path / "sessions_lake_hits").rglob(f"{out_ind['dataset_id']}/manifest.json"))
+    meta_ind = json.loads(m_ind.read_text())["provider_metadata"]
+    assert meta_ind["local_store_hit"] is True
+    assert meta_ind["unified_lake_hit"] is True
+
+    # 3b. Strict PIT safety on `indicators` (`as_of=2026-09-15` excludes 2026-10-30 release!)
+    pit_plan = reader.plan_read_through(
+        BusinessQuery(
+            capability="financials",
+            source="auto",
+            parameters={"asset": "300308.SZ", "statements": ["indicators"], "periods": 8},
+            as_of="2026-09-15T00:00:00+00:00",
+        )
+    )
+    assert pit_plan is not None
+    assert [r["report_period"] for r in pit_plan.local_result.rows] == ["2026-06-30"]
+
+    # 3c. CN `financial_highlights` read-through from `financial_records_pit`
+    out_hl = await hub.execute_tool(
+        sid,
+        "call-hl",
+        "get_stock_financials",
+        {"asset": "300308.SZ", "dataset": "financial_highlights"},
+    )
+    assert out_hl["status"] == "complete"
+    assert out_hl["row_count"] == 2
+    hl_rows = hub.rows(sid, out_hl["dataset_id"], 0, 10)["items"]
+    assert hl_rows[0]["REPORTDATE"] == "2026-09-30 00:00:00"
+    assert hl_rows[0]["BPS"] == 80.11
+    assert hl_rows[0]["MGJYXJJE"] == 6.8
+    m_hl = next((tmp_path / "sessions_lake_hits").rglob(f"{out_hl['dataset_id']}/manifest.json"))
+    assert json.loads(m_hl.read_text())["provider_metadata"]["local_store_hit"] is True
+
+    # 4. Multi-source local lake gap-stitching (`['akshare', 'baostock']`) preserves all sources & digests
+    local_partial_result = providers.Result(
+        rows=[
+            {"asset": "300308.SZ", "date": "2021-01-04", "close": 50.0},
+            {"asset": "300308.SZ", "date": "2026-12-29", "close": 198.0},
+        ],
+        raw=[b"[]"],
+        source_url="unified-lake://bars_daily_raw/akshare",
+        status="partial",
+        pages_fetched=1,
+        provider_total=2,
+        pagination_complete=False,
+        fields={},
+        as_of="2026-12-29",
+        raw_bytes=2,
+        provider_id="akshare",
+        metadata={
+            "local_store_hit": True,
+            "unified_lake_hit": True,
+            "local_store_sources": ["akshare", "baostock"],
+            "local_store_dataset_id": "unified_lake.bars_daily_raw.qfq",
+        },
+    )
+    partial_plan = LocalReadThroughPlan(
+        status="partial_gaps",
+        local_result=local_partial_result,
+        missing_ranges=(("2026-12-30", "2026-12-30"),),
+        missing_dates=("2026-12-30",),
+        expected_dates=("2021-01-04", "2026-12-29", "2026-12-30"),
+        source="akshare",
+    )
+    monkeypatch.setattr(reader, "plan_read_through", lambda _q, **_kw: partial_plan)
+
+    gap_queries_seen: list[BusinessQuery] = []
+
+    async def _fake_exec_business(_sid, _cid, q, initial, **_kw):
+        gap_queries_seen.append(q)
+        return (
+            providers.Result(
+                rows=[{"asset": "300308.SZ", "date": "2026-12-30", "close": 201.5}],
+                raw=[b"[]"],
+                source_url="akshare://gap",
+                status="complete",
+                pages_fetched=1,
+                provider_total=1,
+                pagination_complete=True,
+                fields={},
+                as_of="2026-12-30",
+                raw_bytes=2,
+                provider_id="akshare",
+                metadata={},
+            ),
+            initial,
+        )
+
+    monkeypatch.setattr(hub, "_execute_business", _fake_exec_business)
+    q_stitch = BusinessQuery(
+        capability="market_bars",
+        source="auto",
+        parameters={
+            "asset": "300308.SZ",
+            "asset_type": "stock",
+            "start_date": "2021-01-04",
+            "end_date": "2026-12-30",
+            "frequency": "daily",
+            "adjustment": "qfq",
+        },
+    )
+    stitched_res, _ = await hub._local_store_read(sid, q_stitch, None, call_id="stitch-test")
+    assert stitched_res is not None
+    assert stitched_res.status == "complete"
+    assert [r["date"] for r in stitched_res.rows] == ["2021-01-04", "2026-12-29", "2026-12-30"]
+    assert len(gap_queries_seen) == 1
+    assert gap_queries_seen[0].source == "akshare"
+    assert gap_queries_seen[0].parameters["start_date"] == "2026-12-30"
+    assert stitched_res.metadata["local_store_stitched"] is True
+    assert stitched_res.metadata["local_store_sources"] == ["akshare", "baostock"]
+    assert set(stitched_res.metadata["local_source_digests"].keys()) == {"akshare", "baostock"}
+
+
+def test_unified_lake_index_sh_csi_equivalence_and_sw1_without_total_return_aliasing(
+    tmp_path: Path,
+) -> None:
+    """Price index .SH <-> .CSI resolves in lake, SW1 801xxx.SI hits, H00xxx.CSI never aliases."""
+    import sqlite3
+
+    lake_root = tmp_path / "lake_idx"
+    lake_dir = lake_root / "lake"
+    lake_dir.mkdir(parents=True)
+    db_path = lake_dir / "research.sqlite3"
+    conn = sqlite3.connect(db_path)
+    conn.executescript("""
+        CREATE TABLE dim_assets (
+            symbol TEXT PRIMARY KEY,
+            name TEXT,
+            asset_type TEXT,
+            list_date TEXT
+        );
+        CREATE TABLE bars_daily_raw (
+            symbol TEXT,
+            trade_date TEXT,
+            asset_type TEXT,
+            open REAL,
+            high REAL,
+            low REAL,
+            close REAL,
+            preclose REAL,
+            volume REAL,
+            amount REAL,
+            turnover_rate_pct REAL,
+            pct_chg REAL,
+            pe_ttm REAL,
+            pb_mrq REAL,
+            ps_ttm REAL,
+            is_st INTEGER,
+            available_at TEXT,
+            pit_basis TEXT,
+            source TEXT
+        );
+        CREATE TABLE adjustment_factors (
+            symbol TEXT,
+            trade_date TEXT,
+            adj_factor REAL,
+            source TEXT
+        );
+        """)
+    conn.execute(
+        "INSERT INTO dim_assets VALUES ('000922.CSI', '中证红利', 'benchmark', '2008-05-26')"
+    )
+    conn.execute("INSERT INTO dim_assets VALUES ('801010.SI', '农林牧渔', 'sw1', '1999-12-30')")
+    for sym, atype, src, px in (
+        ("000922.CSI", "benchmark", "tencent_fqkline", 5597.65),
+        ("801010.SI", "sw1", "akshare_sw_daily", 2710.12),
+    ):
+        for dt in ("2026-12-28", "2026-12-29"):
+            conn.execute(
+                """
+                INSERT INTO bars_daily_raw VALUES (
+                    ?, ?, ?, ?, ?, ?, ?, ?, 1000, 50000000, NULL, 0.1, NULL, NULL, NULL,
+                    0, ?, 'eod_close', ?
+                )
+                """,
+                (sym, dt, atype, px, px, px, px, px, f"{dt}T15:00:00+08:00", src),
+            )
+    conn.commit()
+    conn.close()
+
+    reader = LocalDataReader(
+        root=tmp_path / "store",
+        lake_root=lake_root,
+        enabled=True,
+        require_workdisk=False,
+    )
+    # 1) 000922.SH price index hits 000922.CSI in lake
+    q_price = BusinessQuery(
+        capability="market_bars",
+        source="auto",
+        parameters={
+            "asset": "000922.SH",
+            "asset_type": "index",
+            "start_date": "2026-12-28",
+            "end_date": "2026-12-29",
+            "frequency": "daily",
+            "adjustment": "none",
+        },
+    )
+    plan_price = reader.plan_read_through(q_price)
+    assert plan_price is not None and plan_price.status == "complete"
+    assert len(plan_price.local_result.rows) == 2
+
+    # 2) H00922.CSI total-return index must NEVER alias 000922.CSI price index
+    q_tr = BusinessQuery(
+        capability="market_bars",
+        source="auto",
+        parameters={
+            "asset": "H00922.CSI",
+            "asset_type": "index",
+            "start_date": "2026-12-28",
+            "end_date": "2026-12-29",
+            "frequency": "daily",
+            "adjustment": "none",
+        },
+    )
+    assert reader.plan_read_through(q_tr) is None
+
+    # 3) 801010.SI SW1 industry index hits directly from lake
+    q_sw1 = BusinessQuery(
+        capability="market_bars",
+        source="auto",
+        parameters={
+            "asset": "801010.SI",
+            "asset_type": "index",
+            "start_date": "2026-12-28",
+            "end_date": "2026-12-29",
+            "frequency": "daily",
+            "adjustment": "none",
+        },
+    )
+    plan_sw1 = reader.plan_read_through(q_sw1)
+    assert plan_sw1 is not None and plan_sw1.status == "complete"
+    assert len(plan_sw1.local_result.rows) == 2
+
+    # 4) Once H00922.CSI is persisted with source='akshare_csindex', LocalDataReader hits directly
+    conn2 = sqlite3.connect(db_path)
+    conn2.execute(
+        "INSERT INTO dim_assets VALUES ('H00922.CSI', '中证红利全收益', 'benchmark', '2008-05-26')"
+    )
+    for dt, px in (("2026-12-28", 12243.44), ("2026-12-29", 12238.22)):
+        conn2.execute(
+            """
+            INSERT INTO bars_daily_raw VALUES (
+                'H00922.CSI', ?, 'benchmark', NULL, NULL, NULL, ?, NULL, 4983398120,
+                49433000000, NULL, -0.04, 9.22, NULL, NULL, 0, ?, 'exchange_close', 'akshare_csindex'
+            )
+            """,
+            (dt, px, f"{dt}T15:00:00+08:00"),
+        )
+    conn2.commit()
+    conn2.close()
+    plan_tr = reader.plan_read_through(q_tr)
+    assert plan_tr is not None and plan_tr.status == "complete"
+    assert plan_tr.local_result.provider_id == "akshare"
+    assert len(plan_tr.local_result.rows) == 2
+    assert plan_tr.local_result.rows[-1]["close"] == 12238.22

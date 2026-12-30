@@ -127,6 +127,8 @@ sequenceDiagram
 
 > **2026-12-25 FinGPT V3-M4 专业电子表格预览与 `.chart.json` v2 多视图路由**：`fingpt_harness/routes.py` 扩展 `GET /api/research/fingpt-harness/sessions/{sid}/files/{rel_path:path}/preview`（新增 `max_cols` 查询参数并保留 V2 `kind="table"` 兼容）并新增无路径歧义别名 `GET /api/research/fingpt-harness/sessions/{sid}/file-preview`（`path`/`sheet`/`max_rows`/`max_cols` 全附 OpenAPI 说明，主管理员 `403` 与严格路径穿越/符号链接 `403` 守卫），经 `spreadsheet_preview.py` 输出 `.xlsx` 多工作表样式/合并单元格/列宽 `grid` 与 `.csv`/`.tsv` 有界 `raw_text`；`.chart.json` 升级 v2 多视图协议（`views[]`/`default_view`/`reference_lines[]`/`series[].badge`/`data_labels`/`footnote`、上限 2,500 点并同步 `Pillow` 导出）。
 
+> **2026-12-30 FinGPT `/compare` Studio V1/V2 零 LLM 窗口重算路由**：`fingpt_harness/routes.py` 新增 `POST /api/research/fingpt-harness/sessions/{sid}/compare-preview`（主管理员/单用户 `403 external_harness_forbidden`、`ComparePreviewRequest` `extra="forbid"`，接收 2–6 个标的、`window`/`dimensions`/`start_date`/`end_date`/`as_of` 以及 V2 新增的 `benchmark_symbol` 与 `base_symbol`；`CompareOptionsPayload` 同步透传相同可选字段），不触发 LLM 也不落盘写工作区，直接经 `compare_prefetch.prefetch_compare_bundle()` 实时重算 `version: 2` 跨资产多标的对比矩阵（覆盖股票/ETF/基金/指数/大宗商品/期货/外汇分流、财务现金流与估值一致预期、流动性与夏普/卡玛/胜率风险指标、分年度收益拆解、N×N 日收益 Pearson 相关性矩阵、可切换基准标的与大盘基准叠加）及三视图 `.chart.json`（归一化走势含虚线基准曲线 / 收益与回撤 / 相对强弱）。
+
 > **2026-12-14 V3 Wave 2 · Track V3-B 接口不变说明**：仅在 `app/research_web/pit_cockpit_routes.py` 同步 V3 分类衰减阈值（`defensive_shield` vs `equity_offensive`）与双档 Meta-Regime（`right_side_high_beta`/`aggressive` vs `steady_balanced`/`balanced`）只读投影兼容，保持纯标准库 `mode=ro`、零 `research_engine` 导入及既有 `/api/research/pit-cockpit/*` 7 条端点与 OpenAPI 契约完全不变。
 
 > **2026-12-13 Track C Phase C2 接口不变说明**：本轮仅在 `FrameworkService` 增加内部领域方法 `live_charts()` / `refresh_live_charts()`，并在独立子模块扩展 Python API（统一仓适配、四大报告引擎、热文件夹/Bot 摄入、活图表与底稿模板闭环），未新增或修改任何公开 HTTP 路由或 OpenAPI 契约。
@@ -1363,6 +1365,10 @@ F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时�
 
 `app/research_web/datahub/onboarding_routes.py` 在 `main.py` 挂载 `/api/research/datahub/onboarding/*`（9 项操作：`GET/POST /tasks`、`GET /tasks/{task_id}`、`POST /tasks/{task_id}/{decisions/{decision_id},resume,mapping,verify,drift-check,promote-default}`）。所有写操作纳入 `main.py` 显式写保护（`X-Research-User-Action: ?1` + 明确 `Content-Length <= 64 KiB`）；全部路径与查询参数已在 `api_parameter_docs.py` 与 `architecture-map.json` 登记；长期默认源晋升严格拒绝未显式批准或自动晋升请求（`403`/`409`）。
 
+## DataHub 工具契约自进化（RSI，2026-12-27）
+
+`app/research_web/datahub/rsi_routes.py` 在 `main.py` 挂载 `/api/research/datahub/rsi/*`（7 项操作：`GET /status`、`GET /telemetry`、`GET /proposals`、`POST /evaluate`、`POST /proposals/{proposal_id}/{approve,reject,rollback}`），由严格惰性 SQLite 初始化的 `DataHubRSIService` 驱动，并向 `app/research_web/datahub/contract_policy.py` 注册运行态热插拔 Overlay。所有写操作纳入 `main.py` `local_boundary` 与显式写保护（`X-Research-User-Action: ?1` + `Content-Length <= 64 KiB`），全部路径与查询参数已在 `api_parameter_docs.py` 与 `architecture-map.json` 登记；中/高风险提案（如忽略未知字段、路由建议）严禁自动生效，全部生效规则支持一键即时回滚。
+
 ## Phase P3 平台深化接口（`/api/research/platform-v3/*`，2026-12-26）
 
 `app/research_web/p3_platform/routes.py` 挂载 21 个端点（全部写操作均受 `main.py` 统一 `X-Research-User-Action: ?1` 与 `Content-Length <= 64 KiB` 写守卫保护，且 `PlatformV3Service` 严格懒初始化、构造期零文件系统 I/O）：
@@ -1375,3 +1381,71 @@ F5 与 F9 优先展示报价返回的 `provider`。该字段缺失或为空时�
 ## 报告模块 V2 Phase R-2 接口（2026-12-26）
 
 新增 `GET/PUT/DELETE /api/research/report-runs/{run_id}/placeholders*` 与 `POST .../placeholders/{slot_id}/rerun` 提供占位符/章节 JSON 规则管理与单节重跑；`GET/POST /api/research/report-runs/{run_id}/ooxml/{filename}/{charts,charts/update,workbook/writeback}` 提供 `.docx`/`.pptx` 内嵌原生图表无头更新与 `.xlsx` DataHub/PIT 写回；`GET /api/research/report-runs/export/capabilities` 与 `POST /api/research/report-runs/{run_id}/export/modern` 提供现代 Markdown 出版级 PDF/Word 导出（`save_as_artifact=true` 受 `X-Research-User-Action: ?1` 与主账号管理员边界保护）；`GET/POST /api/research/report-template-packages*` 提供 `.docx`/`.pptx`/`.xlsx` 版本化模板包创建、上传、外置 Harness AI 调整（原子同步 `placeholders.json`）、差异/PPT 防溢出校验、RFC 5987 下载与一键回滚。所有写入接口严格执行 `X-Research-User-Action: ?1` 与 `draft_handoff.py` 主账号管理员边界。
+
+## 研究草稿
+
+`/api/research/research-drafts` 只保存当前账号的研究意图。服务端确定账号、材料许可和历史链接。来源与版本一旦保存即固定，标题不参与身份判定。`dividend-sample` 的 A、B 两张同名测试材料卡仅用于验证草稿流程。其他来源按账号和版本解析，可用范围以材料许可为准。
+
+M1 支持单机模式和 18088 开发预览。预览使用服务端选定的模拟账号，写请求通过 `X-RWB-Page-User` 对照页面账号，旧标签页账号不匹配时返回 401。租户网关须能核实主账号身份，实际部署和账号可用性另验。身份核验失败时返回 `403 draft_identity_required`，禁止回退到单机账号。
+
+| 相对路径 | 用途 |
+| --- | --- |
+| `GET /sources` | 列出可读材料及版本。`sample` 标明测试材料，`href` 回到对应版本。 |
+| `POST /uploads` | 按已核实独立账号上传真实 PDF（`.pdf` + `%PDF-` + ≤30 MiB），在写锁内落盘并返回 `source` 与 `upload` 回执，拒绝 `local_primary`。 |
+| `GET /local-catalog` | 只读浏览本机 WorkDisk 受验研报归档目录（校验 APFS UUID、支持 `q`/`broker`/`limit` 筛选），拒绝符号链接与 `local_primary`。 |
+| `POST /local-catalog/import` | 将 WorkDisk 目录中选定 PDF 按当前独立账号隔离导入为 `upload:<sha256>` 原件，返回同 `POST /uploads` 的 `source` 与 `upload` 回执。 |
+| `GET /sources/upload/{version}/preview` | 按当前登录账号复核上传回执与 SHA-256 后返回原件 PDF，附带 `private, no-store` 与沙箱 CSP；跨账号或缺失返回 403/404。 |
+| `POST /preview` | 按 `source_id` 与 `version` 返回选中材料、同账号同版草稿 `matches` 及可比较的 `alternatives`，不写项目。 |
+| `GET` 根路径、`GET /{draft_id}` | 列表及详情重新核权。单项受限仅返回编号、草稿状态和原因，不影响其余可读项目。 |
+| `POST` 根路径 | 明确新建，提交 `source_id`、`version`、`question`、`as_of` 与 `request_id`。 |
+| `PATCH /{draft_id}` | 续接原编号，仅提交问题、研究时点和请求键。 |
+
+同一账号重试相同操作、目标和内容须复用原请求键。响应丢失后重试返回原编号对应的当前草稿，保留其他入口随后保存的修改。更改输入或另建项目须换键，复用原键提交不同意图时返回 `409 request_conflict`。问题去除首尾空白后须为 1 至 2000 个字符，时点使用日期或带时区的时间，输入不合法返回 422。
+
+每个账号最多保留 10,000 个成功保存的不同请求键，新建和修改共用额度。预览、失败和重复提交不占用新额度。满额后，新键返回 `409 draft_capacity`，内存和磁盘索引均保持不变，已有回执全部保留。使用原键重试相同请求时，服务端仍会重新核权，通过后返回该项目的当前草稿。
+
+Store 按账号在 `research_drafts` 下保存 `items` 和 `requests`。旧索引缺少该字段时按空集合读取。草稿和请求记录在同一写锁内一起保存，写入失败恢复原内存状态并返回 `503 draft_save_failed`，可按原请求重试。
+
+跨账号读取返回 404。预览或写入时未获授权、授权撤回返回 403，原件缺失返回 404。所有者重开时可据 `source_denied`、`source_revoked` 或 `source_missing` 确认原因，不能继续编辑或自动换版。保存结果为 `draft`，后续核验须重新确认原件和许可。
+
+### 研究项目的证据与后续操作
+
+以下路径沿用 `/api/research/research-drafts` 前缀。每次按当前登录身份读取，响应设为 `private, no-store`。保存草稿不会触发这些操作。参见[使用说明](../../research-rsi.md)。
+
+| 方法与相对路径 | 用途 |
+|---|---|
+| `GET /{draft_id}/rsi` | 查看项目修订号、操作历史、可执行动作与缺口。 |
+| `POST /{draft_id}/rsi` | 按项目追加一次操作。结果及依赖项随项目保留。 |
+| `GET /{draft_id}/rsi/pages/{page}` | 重新核对阅读权限，按项目绑定的版本读原页。 |
+| `GET /{draft_id}/rsi/pages/{page}/image` | 重新核对账号阅读权限并通过 `pypdfium2` 将已上传 PDF 指定原页渲染为清晰 PNG 图像（`private, max-age=300`；样例与越权页失败关闭）。 |
+| `GET /{draft_id}/rsi/backtest/vehicles` | 只读查询 WorkDisk PIT 湖可交易 ETF 载体与日线/净值覆盖范围（支持 `q`/`limit`），不构造成交或行情。 |
+| `POST /{draft_id}/rsi/backtest/plan` | 基于已批准策略期间（目标仓位经 6 位小数确定性量化以严守账本 8 位小数护栏）与 PIT 湖真实日线/拆分安全分红生成 M5 回测方案与三栏净值预览，可选绑定仅限 M5 的 `pit_lake_replay` 凭据（M6 仍严格要求券商对账单）。 |
+| `GET /review-inbox` | 列出当前受派者可见的复核任务。 |
+| `GET /review-inbox/{assignment_id}` | 读取对应的复核材料。项目归属不转移。 |
+| `POST /review-inbox/{assignment_id}` | 受派者提交复核意见。用户决定和模拟批准另行提交。 |
+| `GET /rsi-controls` | 查看当前账号的全局及项目停止状态和控制修订号。 |
+| `POST /rsi-controls` | `stop` 或 `resume_research`。`payload` 包含 `scope` 和 `reason`，范围为 `project` 时另传 `draft_id`，范围为 `global` 时覆盖当前账号。恢复研究不会自动恢复模拟。 |
+
+以上 POST 均提交 `request_id`、`expected_revision`、`action` 和对象 `payload`。请求编号最长 128 字符，修订号为非负整数。响应丢失时原样重试。相同编号对应不同请求返回 `409 request_conflict`，新请求使用过期修订号返回 `409 revision_conflict`，应先读取最新状态再决定。项目与停止控制各用自己的修订号。操作完成、独立复核、用户决定及模拟批准分别记录。
+
+项目视图含 `draft_id`、`mode`、`revision`、`records`、`allowed_actions`、`controls` 和 `gaps`。操作历史保留 `id`、`actor`、`created_at`、`action`、`inputs` 与 `result`。提交时使用本项目中对应类型的记录编号，服务端重新检查版本和权限。`complete` 仅表示本次操作已完成。`partial` 和 `blocked` 需回看缺口中的 `completed`、`blocked`、`impact` 和 `resume`。
+
+真实 PDF 以 `upload:<sha256>` 为 `source_id`，`version` 为相同文件摘要。`local_primary` 无法列取真实上传。复核人须持有自己账号的同版上传回执和数据权限。授权独立复核不会转移项目所有人的材料访问权。
+
+模型提取使用服务端按账号、来源和版本登记的许可，检查 `allowed`、`recipient`、`model`、`expires_at` 和 `preference_version`。除显式 `free=true` 外，当前连接器还需按整数分配置 `limit`、`upper_bound`、`fixed_charge` 和 `failure_charge`。客户端不能通过 `payload` 签发许可。外部调用结果未知时保留预留额。
+
+`coverage.numerator` 为定位成功且去重的非空白字符数，`denominator` 为全文非空白字符数，材料不完整或页数不明时为 `null`。`addressed` 统计有引文的页数，`pages` 记录原件页数，`missing` 列出未定位页码。`key_verification` 单独统计关键项的人工确认情况。
+
+| 操作 | 输入关联与限制 |
+|---|---|
+| `extract`、`verify` | `rsi-sample` 版本 `1` 是独立演练材料。真实会话 PDF 以上传记录及 SHA-256 核权。`extract` 的空对象请求提取，手工登记则传 `items`。`verify` 引用提取记录 `extract_id` 和 `item_id`，提交 `decision`、`reason`。未匹配原页的引文不能确认。 |
+| `check_data` | 此处 `extract_id` 指最新人工核验记录的编号。`fields`、`months`、`end_month` 须与原文窗口一致。仅样例可传 `sample_case` 选 `partial` 或 `complete`。真实迁移另传 `target_market` 并单独冻结目标市场数据。 |
+| `assign_review`、`reproduce`、`compare` | 先提交独立账号 `reviewer_id` 及带时区的 `expires_at`。复算绑定 `coverage_id` 和 `assignment_id`，冻结版本、参数、容差及样本用途。真实迁移的 `parameters.market` 须与 `coverage_id` 对应的目标及各点标的一致。比较传 `run_ids`。 |
+| `review`、`decide`、`backtest` | 复核通过受派入口引用 `run_id`。项目所有人引用 `review_id` 登记决定，账户回测需引用已批准的 `decision_id`。 |
+| `freeze`、`approve`、`start` | 分别依赖 `backtest_id`、`freeze_id`、`approval_id`。观察时长、必经事件、风险限制和版本随账户冻结。 |
+| `event`、`reconcile`、`resume` | 绑定 `start_id`，事件按 `event_id` 区分。`order` 须以 `signal_id` 引用同次运行、当前策略月的未用信号。受限时只允许在途处理、对账和结束。恢复还需同一运行的 `reconciliation_id`。 |
+| `correct`、`improve` | 更正指向原数据记录 `record_id`。改进关联 `start_id`、`baseline_id`、`candidate_id` 和 `review_id`，保留原版本和审议结果。 |
+
+`event.kind=signal` 由服务端按 UTC 观察月确定策略月。真实运行使用上一个已结束的 UTC 月，样例首期对应获批快照末月。`signal.observation_month` 和 `signal.period` 分列这两个日期，`signal_window` 保存当期滚动窗口。缺数据时记录 `blocked` 和缺口，不产生信号事件。同月补齐后使用新的 `request_id` 重新核验并对账。不同月份使用不同的 `event_id`，过期信号不能发起新委托。
+
+`missing_periods`、`missing_days` 和 `missing_events` 分别记录遗漏的策略月、未完成对账的天数和缺少的必经事件。账户凭据缺失导致的 `blocked` 记录会保留首次中断时间。即使随后对账一致，该次运行也不能通过持续观察。结束时冻结观察区间，后到回执只用于善后。`sample_complete` 仅适用于样例，不能据此推断 `observation_complete`。

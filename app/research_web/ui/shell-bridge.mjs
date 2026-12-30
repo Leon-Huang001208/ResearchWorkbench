@@ -6,7 +6,7 @@ import {
   recentNavigationSessions,
 } from './conversation-navigation.mjs';
 import { isRunning, researchSessionPage, sessionHash } from './core.mjs';
-import { buildGroupedComposerModelOptions, buildHarnessPickerData } from './fingpt-harness-client.mjs';
+import { buildGroupedComposerModelOptions, buildHarnessPickerData, harnessesCatalogLoading } from './fingpt-harness-client.mjs';
 import { escapeHTML as e } from './markdown.mjs';
 import { moduleKey, moduleTitle, secondaryEntries } from './module-navigation.mjs';
 import { renderWorkflowPlan } from './capabilities.mjs';
@@ -545,6 +545,7 @@ export function fingptWorkspaceModel({
   onPromptChange = undefined,
   onRemoveAttachment = undefined,
   onConfirmSpecialist = undefined,
+  onApprovalAction = undefined,
 } = {}) {
   const sessionId = safeText(detail?.id || route?.sessionId || state.route?.sessionId || state.activeSessionId || '');
   const sessionTitle = safeText(detail?.title || state.activeSessionTitle || '');
@@ -795,6 +796,7 @@ export function fingptWorkspaceModel({
     modelOptions,
     sessionFamily: groupedModels.sessionFamily,
     harnessesAllowed: groupedModels.harnessesAllowed,
+    harnessesLoading: page === 'fingpt' && harnessesCatalogLoading(catalog),
     harnessPickerData,
     researchDepth: resolvedResearchMode,
     researchDepthOptions,
@@ -844,6 +846,7 @@ export function fingptWorkspaceModel({
     onPromptChange,
     onRemoveAttachment,
     onConfirmSpecialist,
+    onApprovalAction,
   };
 }
 

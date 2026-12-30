@@ -507,6 +507,16 @@ class ResearchService(ModelProfilesMixin):
 
         self.daily_readiness_host = ProductionDailyReadinessHost(self)
         self.daily_host = self.daily_readiness_host.default_host
+        from .research_rsi.account_verifier import build_default_account_verifier
+        from .research_rsi.data_adapter import build_default_rsi_data_bindings
+
+        rsi_bindings = build_default_rsi_data_bindings(store)
+        if getattr(store, "rsi_data_binding", None) is None:
+            store.rsi_data_binding = rsi_bindings.rsi_data_binding
+        if getattr(store, "rsi_target_binding", None) is None:
+            store.rsi_target_binding = rsi_bindings.rsi_target_binding
+        if getattr(store, "rsi_verify_account", None) is None:
+            store.rsi_verify_account = build_default_account_verifier(store)
         readiness_provider = daily_provider(
             daily_readiness_resolver
             if daily_readiness_resolver is not None

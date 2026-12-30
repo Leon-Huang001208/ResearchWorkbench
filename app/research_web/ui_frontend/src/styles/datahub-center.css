@@ -615,3 +615,115 @@
   color: var(--text);
   cursor: pointer;
 }
+
+/* Shared panel header copy & compact header button badge */
+.rwb-dhc-head-copy {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.rwb-dhc-eyebrow {
+  margin: 0;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.rwb-dhc-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  line-height: var(--leading-tight);
+}
+
+.rwb-dhc-subtitle {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+}
+
+.rwb-dhc-btn-badge {
+  margin-left: var(--space-1);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  color: var(--muted);
+}
+
+.rwb-dhc-btn-badge.is-warning {
+  color: var(--color-warning);
+}
+
+/* Tool-Contract Self-Evolution (RSI) Governance Panel — 100% design-token compliant */
+.rwb-rsi-root {
+  padding-block: var(--space-3-5) var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.rwb-rsi-kpi-band {
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+}
+
+.rwb-rsi-sections {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.rwb-rsi-num-warn {
+  color: var(--color-warning);
+}
+
+.rwb-rsi-code-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.rwb-rsi-code-chip {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  padding: 0 var(--space-1-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+}
+
+.rwb-rsi-proposal-row {
+  gap: var(--space-3);
+}
+
+.rwb-rsi-patch-preview {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text);
+  padding: var(--space-0-5) var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  width: fit-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.rwb-rsi-verify-line {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+}
+
+.rwb-rsi-verify-line.is-passed {
+  color: var(--color-success);
+}
+
+.rwb-rsi-verify-line.is-failed {
+  color: var(--color-danger);
+}

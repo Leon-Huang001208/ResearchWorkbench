@@ -4,6 +4,10 @@
 
 Mac mini Native 的 `resident_gateway_owner_unverified` 与跨重启 `rwb resident recover` 的 APFS `st_dev` 刷新只涉及本机常驻控制器，不改变 Docker 服务、镜像、卷或容器恢复流程。排查时保留现有 Docker 服务与数据卷，容器重建无法解除原生网关的归属校验。
 
+> **2026-12-30 镜像 Python 闭包同步**：`Dockerfile` 的 `core/` 最小拷贝行补入纯标准库共享模块 `core/lake_common.py`，不改变基础镜像、依赖、端口、数据卷或运行拓扑。
+
+<!-- architecture-review {"group":"dual-runtime","structure":"unchanged","reason":"Dockerfile 仅向既有 core/ 拷贝列表补入纯标准库模块 core/lake_common.py 以保持最终镜像导入闭包完整，不改变镜像拓扑、依赖或运行时配置。","diagrams":[]} -->
+
 > **2026-12-17 兼容说明**：`scripts/setup_web.py` 新增的 `--pip-index-url` 仅限 Native 安装使用，Docker 模式显式返回 `docker_pip_index_url_unsupported`，不改变 Docker 镜像、卷或构建链。
 
 附接 MCP 保全的围栏内前版复核属于既有 Native 联合操作员，不增加 Docker 部署模式。

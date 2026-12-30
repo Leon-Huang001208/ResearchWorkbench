@@ -3307,8 +3307,22 @@ def create_gateway(
             ):
                 return error("primary_administrator_required", 403)
             handoff = report_handoff_route(request.method, request.url.path)
-            if handoff and (
-                not report_admin or not backend.key or not getattr(backend, "service_only", False)
+            pool_service_only = bool(
+                getattr(
+                    pool,
+                    "service_only",
+                    getattr(getattr(pool, "config", None), "service_only", False),
+                )
+            )
+            use_handoff_bridge = handoff and (
+                pool_service_only
+                or bool(getattr(backend, "service_only", False))
+                or bool(backend.key)
+            )
+            if handoff and not report_admin:
+                return error("primary_administrator_required", 403)
+            if use_handoff_bridge and (
+                not backend.key or not getattr(backend, "service_only", False)
             ):
                 return error("primary_administrator_required", 403)
             query = httpx.QueryParams(request.url.query).remove("rwb_user")
@@ -3319,7 +3333,7 @@ def create_gateway(
             # httpx's shared cookie jar may have learned a backend Set-Cookie.
             # Backend authentication is exclusively the per-instance header.
             outbound.headers.pop("cookie", None)
-            if handoff:
+            if use_handoff_bridge:
                 if any(
                     len(request.headers.getlist(h)) > 1 for h in report_handoff_bridge.BOUND_HEADERS
                 ):

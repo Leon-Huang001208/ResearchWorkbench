@@ -844,22 +844,37 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     assert.ok(userBubble.querySelector('[data-inline-token="file"] [data-file-type-icon="pdf"]'));
     assert.ok(userBubble.querySelector('[data-inline-token="asof"][data-token-date="2024-09-30"]'));
 
-    // 3. 2-Level hierarchical todo.md in main chat stream & right Research Space
+    // 3. Minimalist monochrome `任务 X/Y` checklist in main chat stream & full tree in right Research Space
+    const trailToggleBtn = env.root.querySelector('.fg-trail-v2 .fg-tl-header');
+    if (trailToggleBtn && trailToggleBtn.getAttribute('aria-expanded') === 'false') {
+      trailToggleBtn.click();
+      await flush(30);
+    }
     const streamTree = env.root.querySelector('[data-todo-tree-stream="true"]');
-    assert.ok(streamTree, 'Main chat stream must render collapsible Level-1 topic progress tree');
+    assert.ok(streamTree, 'Main chat stream must render collapsible monochrome task checklist');
+    assert.equal(streamTree.getAttribute('data-expanded'), 'true', 'Compact Level-1 task checklist starts open cleanly');
     assert.equal(streamTree.querySelectorAll('[data-todo-topic]').length, 2);
+    assert.equal(streamTree.querySelectorAll('[data-todo-subitem]').length, 0, 'Subitems stay collapsed until clicked');
+    // Click both topics to expand all 4 subitems on demand
+    for (const btn of streamTree.querySelectorAll('[data-todo-topic] .fg-stream-todo-topic-btn')) {
+      btn.click();
+    }
+    await flush(30);
     assert.equal(streamTree.querySelectorAll('[data-todo-subitem]').length, 4);
     assert.match(streamTree.textContent, /行业格局与竞争壁垒/);
     assert.match(streamTree.textContent, /1\.1/);
+    // Clicking header collapses cleanly to 1 line
+    const streamToggle = streamTree.querySelector('[data-todo-stream-toggle="true"]');
+    assert.ok(streamToggle, 'Checklist header toggle button renders');
+    streamToggle.click();
+    await flush(30);
+    assert.equal(streamTree.getAttribute('data-expanded'), 'false', 'Checklist collapses cleanly on click');
 
     const notesTabBtn = env.root.querySelector('[data-panel-tab="notes"]');
     notesTabBtn.click();
     await flush(50);
-    const panelTree = env.root.querySelector('[data-panel-view="notes"] [data-todo-tree="true"]');
-    assert.ok(panelTree, 'Research Space Notes tab must render indented 2-level todo.md tree');
-    assert.equal(panelTree.querySelectorAll('[data-todo-level="1"]').length, 2);
-    assert.equal(panelTree.querySelectorAll('[data-todo-level="2"]').length, 4);
-    assert.ok(env.root.querySelector('[data-panel-view="notes"] [data-file-type-icon="markdown"]'));
+    assert.ok(env.root.querySelector('[data-panel-view="notes"] .fg-user-notes-editor'), 'Notes tab stays focused on personal notes');
+    assert.equal(env.root.querySelector('[data-panel-view="notes"] [data-todo-tree="true"]'), null, 'Notes tab omits duplicate todo tree');
 
     const filesTabBtn = env.root.querySelector('[data-panel-tab="files"]');
     filesTabBtn.click();
@@ -1034,8 +1049,76 @@ test('V3-M2 mounted UI: composer overhaul, deep-research pill, 2-item + menu, in
     compareSendBtn.click();
     await flush(80);
     assert.equal(sentCalls.length, 2);
-    assert.match(sentCalls[1].payload.prompt, /\[横向对比工作流\]/);
+    assert.doesNotMatch(
+      sentCalls[1].payload.prompt,
+      /\[横向对比工作流\]/,
+      'Compare workflow prompt must NEVER pollute user prompt/bubble with raw [横向对比工作流] boilerplate',
+    );
+    assert.match(sentCalls[1].payload.prompt, /600519\.SH/);
+    assert.match(sentCalls[1].payload.prompt, /518880\.SH/);
     assert.equal(env.root.querySelector('[data-compare-mode-chip="true"]'), null, 'Compare mode resets cleanly after submit');
+
+    // 9b2. First-class compare_mode & chapter_specs[].subtasks forwarding via terminal.send + startTurnStream + projectHarnessSession
+    await term.send('对比茅台与五粮液毛利率与估值', {
+      compareMode: true,
+      confirmedOutline: {
+        chapters: ['盈利质量', '估值对比'],
+        chapterSpecs: [{ title: '盈利质量', subtasks: ['ROE 拆解', '现金流质量'] }],
+      },
+    });
+    assert.equal(sentCalls.length, 3);
+    assert.equal(sentCalls[2].payload.compare_mode, true, 'terminal.send forwards first-class compare_mode: true');
+    assert.equal(sentCalls[2].payload.prompt, '对比茅台与五粮液毛利率与估值');
+    assert.deepEqual(sentCalls[2].payload.confirmed_outline.chapter_specs, [
+      { title: '盈利质量', subtasks: ['ROE 拆解', '现金流质量'] },
+    ]);
+
+    const { startTurnStream, projectHarnessSession } = await import(
+      pathToFileURL(path.join(ROOT, 'app/research_web/ui/fingpt-harness-client.mjs')).href
+    );
+    let capturedBody = null;
+    await startTurnStream('sess-cmp', {
+      prompt: '横向对比两只 ETF',
+      compareMode: true,
+      confirmedOutline: {
+        chapters: ['费率与流动性', '跟踪误差'],
+        chapterSpecs: [{ title: '费率与流动性', subtasks: ['管理费与托管费', '日均成交额'] }],
+      },
+      fetcher: async (_url, opts) => {
+        capturedBody = JSON.parse(opts.body);
+        return {
+          ok: true,
+          status: 202,
+          headers: new Map([['content-type', 'application/json']]),
+          json: async () => ({ status: 'running', last_event_seq: 1 }),
+        };
+      },
+    });
+    assert.equal(capturedBody.compare_mode, true, 'startTurnStream sends compare_mode: true');
+    assert.deepEqual(capturedBody.confirmed_outline.chapter_specs, [
+      { title: '费率与流动性', subtasks: ['管理费与托管费', '日均成交额'] },
+    ]);
+    const projCmp = projectHarnessSession({
+      id: 'sess-cmp',
+      session_family: 'external_harness',
+      turns: [
+        {
+          turn_id: 't-cmp',
+          mode: 'quick',
+          status: 'completed',
+          compare_mode: true,
+          confirmed_outline: {
+            chapters: ['费率与流动性'],
+            chapter_specs: [{ title: '费率与流动性', subtasks: ['管理费与托管费'] }],
+          },
+        },
+      ],
+      messages: [],
+    });
+    assert.equal(projCmp.turns[0].turnMeta?.compareMode, true, 'projectTurnMeta projects compare_mode -> compareMode');
+    assert.deepEqual(projCmp.turns[0].turnMeta?.confirmedOutline?.chapterSpecs, [
+      { title: '费率与流动性', subtasks: ['管理费与托管费'] },
+    ]);
 
     // 9c. Inline [S1] citation hover provenance card renders on focus/hover & locates source
     const citeLink = env.root.querySelector('.fg-body a[href="#fg-source-1"]');
@@ -1093,9 +1176,14 @@ test('V3-M2 hard gates: zero bare hex/px, FileTypeIcon coverage, A-share RED tic
   const ftiSrc = fs.readFileSync(path.join(ROOT, 'app/research_web/ui_frontend/src/FileTypeIcon.tsx'), 'utf8');
   assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(ftiSrc), false, 'FileTypeIcon.tsx must use tokens.css variables with ZERO bare #hex');
   for (const kind of [
-    'python', 'markdown', 'spreadsheet', 'json', 'chart', 'yaml', 'js', 'ts', 'react',
-    'css', 'html', 'agent', 'pdf', 'word', 'ppt', 'image', 'sql', 'shell', 'archive', 'knowledge', 'report',
+    'python', 'notebook', 'markdown', 'spreadsheet', 'csv', 'parquet', 'json', 'chart',
+    'yaml', 'toml', 'xml', 'js', 'ts', 'react', 'css', 'html', 'rust', 'go', 'java', 'cpp',
+    'agent', 'pdf', 'word', 'ppt', 'text', 'image', 'svg', 'audio', 'video',
+    'sql', 'shell', 'env', 'docker', 'git', 'lock', 'archive', 'knowledge', 'report',
   ]) {
-    assert.ok(ftiSrc.includes(`case '${kind}':`), `FileTypeIcon.tsx must handle kind=${kind}`);
+    assert.ok(
+      ftiSrc.includes(`case '${kind}':`) || ftiSrc.includes(`\n  ${kind}:`),
+      `FileTypeIcon.tsx must handle kind=${kind}`,
+    );
   }
 });

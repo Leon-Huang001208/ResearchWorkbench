@@ -1,6 +1,6 @@
 import { safeLog } from './core.mjs';
 import { assetHref } from './asset-navigation.mjs';
-import { assetTabs, intelPrimaryTabs, intelTabs } from './navigation-catalog.mjs';
+import { activeAssetTab, assetTabs, intelPrimaryTabs, intelTabs } from './navigation-catalog.mjs';
 import {
   filterIntelEvents,
   filterIntelPosts,
@@ -137,11 +137,12 @@ export function resolveIntelView(route = {}) {
 export function intelNavTabs(view, route = {}) {
   if (view === 'aihot') return [];
   if (view === 'dossiers' && route?.page === 'assets') {
+    const selected = activeAssetTab(route);
     return assetTabs.map(([id, label, href]) => ({
       id,
       label,
       href,
-      active: id === 'dossiers' || assetTabs.length === 1,
+      active: id === selected,
     }));
   }
   const activeId =

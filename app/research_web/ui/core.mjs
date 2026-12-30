@@ -124,6 +124,10 @@ export function parseRoute(hash = '') {
     route.projectId = /^(default|project-[a-f0-9]{32})$/.test(params.get('project') || '') ? params.get('project') : 'default';
   }
   if (['claw', 'fingpt'].includes(page) && (params.has('view') || params.has('project'))) {
+    if (page === 'fingpt' && params.get('view') === 'projects' && params.has('rsi')) {
+      route.rsiView = params.get('rsi');
+      if (params.getAll('draft_id').length === 1) route.rsiDraft = params.get('draft_id');
+    }
     route.clawView = (page === 'claw' ? ['projects','plans','skills'] : ['projects']).includes(params.get('view')) ? params.get('view') : 'sessions';
     route.projectId = /^(default|project-[a-f0-9]{32})$/.test(params.get('project') || '') ? params.get('project') : 'default';
   }
@@ -168,6 +172,7 @@ export function parseRoute(hash = '') {
     }
   }
   if (page === 'assets') route.section = !extraSegments.length && ['indexes', 'funds', 'bonds'].includes(sectionSegment) ? sectionSegment : 'assets';
+  if (page === 'assets' && sectionSegment?.toLowerCase() === 'search') route.landingMode = 'search';
   if (route.section === 'indexes' && page === 'assets') route.asset = cleanAsset(params.get('asset'));
   if (['assets', 'workbench'].includes(page) && route.section === 'assets') {
     route.asset = cleanAsset(params.get('asset'));
@@ -176,7 +181,10 @@ export function parseRoute(hash = '') {
     if (route.assetView === 'dossiers') route.dossierId = /^[a-f0-9]{32}$/.test(params.get('dossier') || '') ? params.get('dossier') : null;
   }
   if (page === 'simulation') {
-    if (!extraSegments.length && ['macro', 'cockpit', 'journal', 'etf', 'methods', 'etf-legacy', 'events', 'scores', 'strategies'].includes(sectionSegment)) {
+    const activeView = ['macro', 'cockpit', 'journal', 'etf', 'methods'].includes(sectionSegment);
+    const legacyView = ['etf-legacy', 'events', 'scores', 'strategies'].includes(sectionSegment);
+    const trailingSlash = extraSegments.length === 1 && extraSegments[0] === '';
+    if ((activeView && (!extraSegments.length || trailingSlash)) || (legacyView && !extraSegments.length)) {
       route.simulationView = sectionSegment;
     } else if (!sectionSegment && !extraSegments.length) {
       route.simulationView = 'macro';
@@ -350,7 +358,7 @@ export function buildDeliveryWorkspaceModel({ accountNamespace, currentAccountId
 
 const ROUTE_PAGE_TITLES = {
   fingpt: 'FinGPT', qa: 'FinGPT', specialist: '专业协作', claw: 'Claw',
-  reports: '报告生产', delivery: '成果交付中心', topics: '专题研究', market: '全市场概览',
+  today: '今日', reports: '报告生产', delivery: '成果交付中心', topics: '专题研究', market: '全市场概览',
   assets: '资产观察', simulation: '策略模拟', frameworks: '研究框架', history: '研究历史',
   skills: '能力中心', operations: '运行与用量', intel: '研究情报', aihot: 'AI 资讯',
   settings: '设置', account: '账号资料', progress: '研发进展',

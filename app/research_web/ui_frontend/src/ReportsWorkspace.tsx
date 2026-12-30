@@ -1,3 +1,4 @@
+import { ResearchDrafts } from './ResearchDrafts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import './styles/reports.css';
 import {
@@ -885,7 +886,9 @@ export function ReportsWorkspace(props: ReportsWorkspaceComponentProps) {
   } else if (reportSource === 'local' || !props.allowed) {
     mainContent = (
       <div className="rwb-rd-shell rwb-stack-md">
-        <LocalReportsSection onPublishedToTeam={() => navigateView('team')} />
+        <ResearchDrafts entry="reports">
+          <LocalReportsSection onPublishedToTeam={() => navigateView('team')} />
+        </ResearchDrafts>
       </div>
     );
   } else {

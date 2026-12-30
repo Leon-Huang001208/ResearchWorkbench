@@ -978,15 +978,14 @@ test('V3-M3 mounted UI: DeepSeek Thinking Level picker, Minimal 2-Section Sessio
     await flush(50);
     assert.ok(contextCalls.some((c) => Array.isArray(c.pinnedSkills) && c.pinnedSkills.length === 0));
 
-    // 3. Left History Sidebar session management modal exposes 所属专题 & 归档会话
+    // 3. Left History Sidebar session management modal exposes 归档会话 without manual 所属专题 selector
     const manageBtn = Array.from(env.root.querySelectorAll('.fg-m2-history button')).find((b) =>
       String(b.getAttribute('aria-label') || '').startsWith('管理 '),
     );
     assert.ok(manageBtn, 'Sidebar session row has manage action button');
     manageBtn.click();
     await flush(60);
-    const folderField = env.root.querySelector('[data-sidebar-manage-folder="true"]');
-    assert.ok(folderField && folderField.textContent.includes('所属专题'), 'Sidebar modal exposes 所属专题 selector');
+    assert.equal(env.root.querySelector('[data-sidebar-manage-folder="true"]'), null, 'Sidebar modal omits unused manual 所属专题 selector');
     const archiveBtn = env.root.querySelector('[data-sidebar-manage-archive="true"]');
     assert.ok(archiveBtn && archiveBtn.textContent.includes('归档会话'), 'Sidebar modal exposes 归档会话 action');
     archiveBtn.click();
@@ -1018,7 +1017,7 @@ test('V3-M3 mounted UI: DeepSeek Thinking Level picker, Minimal 2-Section Sessio
       reasoningEffort: 'low',
     });
 
-    wb.unmount?.();
+    wb.destroy?.();
   } finally {
     env.restore();
   }
@@ -1088,8 +1087,10 @@ test('V3-M3 mounted UI: T3 Code smooth ⌄ 滚动到底部 pill & overflow-aware
     const feedEl = env.root.querySelector('.fg-feed');
     const feedPill = env.root.querySelector('[data-scroll-bottom-pill="feed"]');
     assert.ok(feedEl, '.fg-feed mounted');
-    assert.ok(feedPill, 'Floating ⌄ 滚动到底部 pill mounted inside .fg-reader');
-    assert.equal(feedPill.textContent.trim(), '滚动到底部');
+    assert.ok(feedPill, 'Floating circular ⌄ scroll-to-bottom button mounted inside .fg-reader');
+    assert.equal(feedPill.textContent.trim(), '');
+    assert.equal(feedPill.getAttribute('aria-label'), '滚动到底部');
+    assert.equal(feedPill.getAttribute('data-tooltip'), '滚动到底部');
     assert.equal(feedPill.getAttribute('data-visible'), 'false', 'Hidden when resting at bottom / no overflow');
 
     // No overflow: both fade attributes absent
@@ -1168,8 +1169,10 @@ test('V3-M3 mounted UI: T3 Code smooth ⌄ 滚动到底部 pill & overflow-aware
     const rpScroll = env.root.querySelector('.fg-m2-panel-body');
     const rpPill = env.root.querySelector('[data-scroll-bottom-pill="research"]');
     assert.ok(rpScroll, 'Research Space .fg-m2-panel-body mounted');
-    assert.ok(rpPill, 'Research Space ⌄ 滚动到底部 pill mounted');
-    assert.equal(rpPill.textContent.trim(), '滚动到底部');
+    assert.ok(rpPill, 'Research Space circular ⌄ scroll-to-bottom button mounted');
+    assert.equal(rpPill.textContent.trim(), '');
+    assert.equal(rpPill.getAttribute('aria-label'), '滚动到底部');
+    assert.equal(rpPill.getAttribute('data-tooltip'), '滚动到底部');
     rpScroll.scrollHeight = 1600;
     rpScroll.clientHeight = 500;
     rpScroll.scrollTop = 250;
@@ -1183,7 +1186,23 @@ test('V3-M3 mounted UI: T3 Code smooth ⌄ 滚动到底部 pill & overflow-aware
     await flush(30);
     assert.deepEqual(rpScroll._scrollToCalls[0], { top: 1600, behavior: 'smooth' });
 
-    wb.unmount?.();
+    // 4. User bubble hover metadata/action bar (time + copy + edit)
+    const userTurn = env.root.querySelector('[data-user-turn="true"]');
+    assert.ok(userTurn, 'User bubble wrapped in .fg-user-turn');
+    const userMeta = userTurn.querySelector('[data-user-meta="true"]');
+    assert.ok(userMeta, 'User hover meta bar mounted below user bubble');
+    const userCopyBtn = userMeta.querySelector('[data-user-copy="true"]');
+    const userEditBtn = userMeta.querySelector('[data-user-edit="true"]');
+    assert.ok(userCopyBtn && userEditBtn, 'Copy and Edit buttons exist below user bubble');
+    userCopyBtn.click();
+    await flush(30);
+    assert.equal(userCopyBtn.getAttribute('data-copied'), 'true', 'Copy button enters copied state');
+    userEditBtn.click();
+    await flush(40);
+    const editorEl = env.root.querySelector('#fingpt-question');
+    assert.ok((editorEl?.textContent || '').trim().length > 0, 'Clicking Edit refills original prompt into composer');
+
+    wb.destroy?.();
   } finally {
     env.restore();
   }
@@ -1208,6 +1227,8 @@ test('V3-M3 hard frontend gates: app.mjs <= 262,144 B, token-only V3-M3 CSS, pop
   assert.match(v3m3Css, /mask-image:\s*linear-gradient\(/);
 
   assert.match(css, /#app \.app-shell \.fg-bottom\[data-visible='true'\]/);
+  assert.match(css, /#app \.app-shell \.fg-bottom\s*\{[^}]*left:\s*0;\s*right:\s*0;\s*margin-inline:\s*auto;/s);
+  assert.match(css, /#app \.app-shell \.fg-bottom\[data-visible='true'\]:active:not\(:disabled\)\s*\{[^}]*transform:\s*translate3d\(0,\s*0,\s*0\)\s*scale\(0\.96\);/s);
   assert.match(css, /#app \.fg-overview\.fg-session-inspector:not\(:popover-open\)\s*\{[^}]*display:\s*none;/);
   assert.match(css, /#app \.fg-overview\.fg-session-inspector:popover-open\s*\{[^}]*display:\s*flex;/);
 });

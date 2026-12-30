@@ -848,6 +848,7 @@ export function GlassModal({
   children,
   drawer,
   size = 'md',
+  headerActions,
   footer,
   closeLabel = '×',
   closeOnBackdrop = true,
@@ -862,6 +863,7 @@ export function GlassModal({
   children: ReactNode;
   drawer?: boolean;
   size?: ControlSize | 'xl';
+  headerActions?: ReactNode;
   footer?: ReactNode;
   closeLabel?: string;
   closeOnBackdrop?: boolean;
@@ -1049,16 +1051,19 @@ export function GlassModal({
       <div className="rwb-dialog-surface">
         <header>
           <h2 id={heading}>{title}</h2>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="rwb-dialog-close-btn"
-            onClick={requestModalClose}
-            aria-label={closeLabel === '×' ? '关闭' : closeLabel}
-            data-tooltip={closeLabel === '×' || closeLabel === '关闭' ? '关闭 (Esc)' : closeLabel}
-          >
-            {closeLabel === '×' || closeLabel === '关闭' ? <ShellIcon name="close" /> : closeLabel}
-          </Button>
+          <div className="rwb-dialog-header-actions">
+            {headerActions}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="rwb-dialog-close-btn"
+              onClick={requestModalClose}
+              aria-label={closeLabel === '×' ? '关闭' : closeLabel}
+              data-tooltip={closeLabel === '×' || closeLabel === '关闭' ? '关闭 (Esc)' : closeLabel}
+            >
+              {closeLabel === '×' || closeLabel === '关闭' ? <ShellIcon name="close" /> : closeLabel}
+            </Button>
+          </div>
         </header>
         <div className="rwb-dialog-body">{children}</div>
         {footer ? <footer className="rwb-dialog-footer">{footer}</footer> : null}

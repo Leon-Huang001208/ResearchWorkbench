@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { rsiDestinations } from './helpers/site-navigation.mjs';
 import assert from 'node:assert/strict';
 import { createDeliverySourceOpener, legacyRouteTarget, parseRoute } from '../../app/research_web/ui/core.mjs';
 import { PRIMARY_NAVIGATION, moduleKey, secondaryEntries, createModulePreferences, renderModuleSidebar, closesSecondaryDrawer, focusModuleSelection, trapSecondaryFocus } from '../../app/research_web/ui/module-navigation.mjs';
@@ -183,12 +184,36 @@ test('delivery requires permission and opens the precise production run', async 
   assert.equal(parseRoute(destinations[0]).reportRunId, source.id);
 });
 
-test('reports secondary navigation removes legacy 4-item submenu and silently maps legacy hashes', () => {
-  const items = secondaryEntries(parseRoute('#/reports'));
-  assert.deepEqual(
-    items.map(item => [item.id, item.label, item.href, item.active]),
-    [['reports', '报告', '#/reports', true]],
-  );
+test('report menu keeps one default and limits workflow entries to the primary admin', () => {
+  for (const view of ['desk', 'team', 'templates', 'library', 'local']) {
+    const hash = `#/reports?view=${view}`;
+    const items = secondaryEntries(parseRoute(hash));
+    assert.deepEqual(items.filter(item => item.active).map(item => item.id), [view === 'desk' ? 'reports' : view], hash);
+  }
+  const restricted = secondaryEntries(parseRoute('#/reports'), { account: { role: 'user' } });
+  assert.deepEqual(restricted.map(item => [item.label, item.active]), [
+    ['团队报告', false], ['本机报告', true], ['团队模板', false],
+  ]);
+});
+
+test('FinGPT and reports keep their defaults with distinct project and local destinations', () => {
+  for (const [destinations, detailId, detail] of [
+    [[['ask', '新建研究', '#/fingpt?view=ask'], ['projects', '研究项目', '#/fingpt?view=projects'], ...rsiDestinations], 'projects', '#/fingpt?project=default&view=projects'],
+    [[
+      ['reports', '我的报告', '#/reports'], ['team', '团队报告', '#/reports?view=team'],
+      ['local', '本机报告', '#/reports?view=local'], ['templates', '模板与规则', '#/reports?view=templates'],
+      ['library', '观点复盘', '#/reports?view=library'],
+    ], 'local', '#/reports?source_id=dividend-sample&version=A&view=local'],
+  ]) {
+    for (const [id, , href] of [...destinations, [detailId, '', detail]]) {
+      const items = secondaryEntries(parseRoute(href));
+      assert.deepEqual(items.map(item => [item.id, item.label, item.href]), destinations, href);
+      assert.deepEqual(items.filter(item => item.active).map(item => item.id), [id], href);
+    }
+  }
+});
+
+test('legacy report hashes remain compatible', () => {
   assert.equal(legacyRouteTarget('#/reports/library'), '#/reports?view=library');
   assert.equal(legacyRouteTarget('#/reports/templates'), '#/reports?view=templates');
   assert.equal(legacyRouteTarget('#/reports/workflows'), '#/reports?view=workflows');

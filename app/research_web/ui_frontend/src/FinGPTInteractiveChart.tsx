@@ -52,6 +52,9 @@ function normalizeSeriesList(rawSeries: unknown): ChartSeriesSpec[] {
           item == null ? null : typeof item === 'number' ? item : String(item),
         );
       }
+      const isBenchmark = Boolean(e.is_benchmark);
+      const rawStyle = String(e.style || '').trim().toLowerCase();
+      const seriesStyle = rawStyle === 'dashed' || rawStyle === 'solid' ? rawStyle : undefined;
       return {
         name: String(e.name || `系列 ${idx + 1}`).trim(),
         data,
@@ -60,6 +63,8 @@ function normalizeSeriesList(rawSeries: unknown): ChartSeriesSpec[] {
         type: seriesType,
         ...(badge ? { badge } : {}),
         ...(dataLabels !== undefined ? { data_labels: dataLabels } : {}),
+        ...(isBenchmark ? { is_benchmark: true } : {}),
+        ...(seriesStyle ? { style: seriesStyle } : {}),
       };
     })
     .filter((item): item is ChartSeriesSpec => item !== null);
@@ -234,22 +239,192 @@ function formatAxisNumber(value: number): string {
   return Number(value.toFixed(3)).toString();
 }
 
-function computeNiceBounds(values: number[], includeZero = false): { min: number; max: number } {
+function estimateSvgTextWidth(text: string): number {
+  let width = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code >= 0x2e80) {
+      width += 10.6;
+    } else if (code > 0x7f) {
+      width += 7.5;
+    } else {
+      width += 6.2;
+    }
+  }
+  return Math.ceil(width);
+}
+
+interface NumericAxisScale {
+  min: number;
+  max: number;
+  ticks: number[];
+  step: number;
+  isLog: boolean;
+}
+
+const NICE_STEP_MULTIPLIERS = [1, 2, 2.5, 5, 10] as const;
+
+function roundTickPrecision(val: number): number {
+  if (Math.abs(val) < 1e-10) return 0;
+  return Number(val.toPrecision(10));
+}
+
+function formatAxisTick(value: number, step: number, isLog = false): string {
+  if (!Number.isFinite(value)) return '';
+  if (Math.abs(value) < 1e-9) return '0';
+  const abs = Math.abs(value);
+  if (abs >= 1e8) return `${Number((value / 1e8).toFixed(1))}亿`;
+  if (abs >= 1e4) return `${Number((value / 1e4).toFixed(1))}万`;
+  if (isLog) {
+    if (abs >= 10) return Math.round(value).toString();
+    if (abs >= 1) return Number(value.toFixed(1)).toString();
+    return Number(value.toFixed(2)).toString();
+  }
+  if (step >= 1) return Math.round(value).toString();
+  if (step >= 0.1) return Number(value.toFixed(1)).toString();
+  return Number(value.toFixed(2)).toString();
+}
+
+export function computeNiceLinearScale(
+  values: number[],
+  opts: { includeZero?: boolean; clampMinZero?: boolean; targetTicks?: number } = {},
+): NumericAxisScale {
+  const { includeZero = false, clampMinZero = false, targetTicks = 5 } = opts;
   const valid = values.filter((v) => Number.isFinite(v));
-  if (!valid.length) return { min: 0, max: 100 };
-  let min = Math.min(...valid);
-  let max = Math.max(...valid);
+  if (!valid.length) {
+    return { min: 0, max: 100, ticks: [0, 25, 50, 75, 100], step: 25, isLog: false };
+  }
+  let rawMin = Math.min(...valid);
+  let rawMax = Math.max(...valid);
   if (includeZero) {
-    if (min > 0) min = 0;
-    if (max < 0) max = 0;
+    if (rawMin > 0) rawMin = 0;
+    if (rawMax < 0) rawMax = 0;
   }
-  if (min === max) {
-    const pad = Math.abs(min) * 0.1 || 1;
-    return { min: min - pad, max: max + pad };
+  if (rawMin === rawMax) {
+    const pad = Math.abs(rawMin) * 0.1 || 1;
+    rawMin -= pad;
+    rawMax += pad;
   }
-  const span = max - min;
-  const pad = span * 0.08;
-  return { min: includeZero && min === 0 ? 0 : min - pad, max: includeZero && max === 0 ? 0 : max + pad };
+  if (clampMinZero && rawMin < 0) rawMin = 0;
+
+  const span = Math.max(rawMax - rawMin, 1e-9);
+  const roughStep = span / Math.max(2, targetTicks - 1);
+  let mag = Math.pow(10, Math.floor(Math.log10(roughStep)));
+  const norm = roughStep / mag;
+  let multIdx = NICE_STEP_MULTIPLIERS.findIndex((m) => m >= norm - 1e-9);
+  if (multIdx < 0) multIdx = NICE_STEP_MULTIPLIERS.length - 1;
+
+  let step = NICE_STEP_MULTIPLIERS[multIdx] * mag;
+  let niceMin = Math.floor(rawMin / step) * step;
+  if (clampMinZero && niceMin < 0) niceMin = 0;
+  let niceMax = Math.ceil(rawMax / step) * step;
+  if (niceMax <= niceMin) niceMax = niceMin + step;
+
+  let count = Math.round((niceMax - niceMin) / step) + 1;
+  while (count > 7) {
+    if (multIdx < NICE_STEP_MULTIPLIERS.length - 1) {
+      multIdx += 1;
+    } else {
+      multIdx = 1; // 2 * next decade
+      mag *= 10;
+    }
+    step = NICE_STEP_MULTIPLIERS[multIdx] * mag;
+    niceMin = Math.floor(rawMin / step) * step;
+    if (clampMinZero && niceMin < 0) niceMin = 0;
+    niceMax = Math.ceil(rawMax / step) * step;
+    if (niceMax <= niceMin) niceMax = niceMin + step;
+    count = Math.round((niceMax - niceMin) / step) + 1;
+  }
+
+  const ticks: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    ticks.push(roundTickPrecision(niceMin + i * step));
+  }
+  return {
+    min: roundTickPrecision(niceMin),
+    max: roundTickPrecision(niceMax),
+    ticks,
+    step,
+    isLog: false,
+  };
+}
+
+export function computeNiceLogScale(values: number[]): NumericAxisScale {
+  const pos = values.filter((v) => Number.isFinite(v) && v > 0);
+  if (!pos.length) {
+    return { min: 10, max: 1000, ticks: [10, 20, 50, 100, 200, 500, 1000], step: 1, isLog: true };
+  }
+  let rawMin = Math.min(...pos);
+  let rawMax = Math.max(...pos);
+  if (rawMin === rawMax) {
+    rawMin *= 0.8;
+    rawMax *= 1.25;
+  }
+  const minDecade = Math.floor(Math.log10(rawMin)) - 1;
+  const maxDecade = Math.ceil(Math.log10(rawMax)) + 1;
+
+  const buildCandidates = (mults: readonly number[]): number[] => {
+    const arr: number[] = [];
+    for (let d = minDecade; d <= maxDecade; d += 1) {
+      const base = Math.pow(10, d);
+      for (const m of mults) {
+        arr.push(roundTickPrecision(m * base));
+      }
+    }
+    return arr;
+  };
+
+  const ratio = rawMax / rawMin;
+  const baseMults: readonly number[] =
+    ratio < 2.2 ? [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8] : [1, 2, 5];
+  const candidates = buildCandidates(baseMults);
+  let niceMin = candidates[0];
+  for (const c of candidates) {
+    if (c <= rawMin * (1 + 1e-9)) niceMin = c;
+    else break;
+  }
+  let niceMax = candidates[candidates.length - 1];
+  for (const c of candidates) {
+    if (c >= rawMax * (1 - 1e-9)) {
+      niceMax = c;
+      break;
+    }
+  }
+  if (niceMax <= niceMin) niceMax = niceMin * 2;
+
+  let ticks = candidates.filter((c) => c >= niceMin * (1 - 1e-9) && c <= niceMax * (1 + 1e-9));
+  if (ticks.length > 7) {
+    const coarse = buildCandidates([1, 2, 5]).filter(
+      (c) => c >= niceMin * (1 - 1e-9) && c <= niceMax * (1 + 1e-9),
+    );
+    if (coarse.length >= 3 && coarse.length <= 7) {
+      ticks = coarse;
+    } else {
+      const sparser = buildCandidates([1, 5]).filter(
+        (c) => c >= niceMin * (1 - 1e-9) && c <= niceMax * (1 + 1e-9),
+      );
+      if (sparser.length >= 3 && sparser.length <= 7) {
+        ticks = sparser;
+      } else {
+        const powers = buildCandidates([1]).filter(
+          (c) => c >= niceMin * (1 - 1e-9) && c <= niceMax * (1 + 1e-9),
+        );
+        ticks = Array.from(new Set([niceMin, ...powers, niceMax])).sort((a, b) => a - b);
+      }
+    }
+  }
+  return {
+    min: niceMin,
+    max: niceMax,
+    ticks,
+    step: 1,
+    isLog: true,
+  };
+}
+
+function computeNiceBounds(values: number[], includeZero = false): { min: number; max: number } {
+  const s = computeNiceLinearScale(values, { includeZero });
+  return { min: s.min, max: s.max };
 }
 
 function pickKeyLabelIndices(values: Array<{ pIdx: number; yVal: number }>): Set<number> {
@@ -294,17 +469,27 @@ function computeSampledXTicks(pointCount: number, maxTicks = 6): number[] {
 export interface FinGPTInteractiveChartProps {
   spec: InteractiveChartSpec;
   compact?: boolean;
+  embedded?: boolean;
+  wide?: boolean;
+  allowLogScale?: boolean;
   lineageFile?: WorkspaceFileItem;
   onZoom?: () => void;
   onOpenLineageFile?: (relPath: string) => void;
+  onActiveViewChange?: (viewId: string) => void;
+  onScaleChange?: (scale: 'linear' | 'log') => void;
 }
 
 export function FinGPTInteractiveChart({
   spec,
   compact = false,
+  embedded = false,
+  wide = false,
+  allowLogScale = false,
   lineageFile,
   onZoom,
   onOpenLineageFile,
+  onActiveViewChange,
+  onScaleChange,
 }: FinGPTInteractiveChartProps) {
   const views = spec.views && spec.views.length > 0 ? spec.views : null;
   const initialViewId = useMemo(() => {
@@ -316,6 +501,7 @@ export function FinGPTInteractiveChart({
   const [activeViewId, setActiveViewId] = useState(initialViewId);
   const [hiddenSeries, setHiddenSeries] = useState<Record<number, boolean>>({});
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [yScaleMode, setYScaleMode] = useState<'linear' | 'log'>('linear');
   const svgRef = useRef<SVGSVGElement>(null);
 
   useEffect(() => {
@@ -346,12 +532,12 @@ export function FinGPTInteractiveChart({
     effectiveSeries.some((s) => s.axis === 'right') ||
     effectiveRefLines.some((r) => r.axis === 'right');
 
-  const width = 720;
-  const height = compact ? 270 : 320;
+  const width = wide ? 1120 : 720;
+  const height = wide ? (compact ? 265 : 280) : embedded ? 256 : compact ? 270 : 320;
   const padLeft = 56;
-  const padRight = hasRightAxis ? 56 : 24;
+  const padRight = hasRightAxis ? 56 : 28;
   const padTop = 22;
-  const padBottom = 40;
+  const padBottom = 36;
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
@@ -366,15 +552,40 @@ export function FinGPTInteractiveChart({
     return Array.from({ length: pointCount }, (_, idx) => (raw[idx] !== undefined ? String(raw[idx]) : String(idx + 1)));
   }, [effectiveXAxis?.categories, pointCount]);
 
+  const seriesPalette = useMemo(() => {
+    let colorIdx = 0;
+    return effectiveSeries.map((s) => {
+      const isBenchmark = Boolean(s.is_benchmark);
+      const isDashed = s.style === 'dashed' || isBenchmark;
+      if (isBenchmark) {
+        return { color: 'var(--muted)', isBenchmark: true, isDashed: true };
+      }
+      const color = SERIES_COLOR_VARS[colorIdx % SERIES_COLOR_VARS.length];
+      colorIdx += 1;
+      return { color, isBenchmark: false, isDashed };
+    });
+  }, [effectiveSeries]);
+
   const visibleSeries = useMemo(
     () =>
       effectiveSeries
-        .map((s, idx) => ({ series: s, idx, color: SERIES_COLOR_VARS[idx % SERIES_COLOR_VARS.length] }))
+        .map((s, idx) => ({
+          series: s,
+          idx,
+          color: seriesPalette[idx]?.color || SERIES_COLOR_VARS[idx % SERIES_COLOR_VARS.length],
+          isBenchmark: Boolean(seriesPalette[idx]?.isBenchmark),
+          isDashed: Boolean(seriesPalette[idx]?.isDashed),
+        }))
         .filter(({ idx }) => !hiddenSeries[idx]),
-    [effectiveSeries, hiddenSeries],
+    [effectiveSeries, hiddenSeries, seriesPalette],
   );
 
-  const { leftBounds, rightBounds, scatterXBounds } = useMemo(() => {
+  const {
+    leftScale,
+    rightScale,
+    scatterXBounds,
+    canUseLogScale,
+  } = useMemo(() => {
     const leftVals: number[] = [];
     const rightVals: number[] = [];
     const xVals: number[] = [];
@@ -404,14 +615,73 @@ export function FinGPTInteractiveChart({
         else leftVals.push(ref.value);
       }
     }
+
+    const viewId = activeView?.id || '';
+    const isPositiveDomainView = viewId === 'nav' || viewId === 'relative_strength';
+    const allLeftNonNegative = leftVals.length > 0 && leftVals.every((v) => v >= 0);
+    const allLeftPositive = leftVals.length > 0 && leftVals.every((v) => v > 0);
+    const allRightNonNegative = rightVals.length > 0 && rightVals.every((v) => v >= 0);
+
+    const logEligible = Boolean(
+      allowLogScale &&
+        !isScatter &&
+        !hasBarLeft &&
+        !hasRightAxis &&
+        (isPositiveDomainView || !views) &&
+        allLeftPositive,
+    );
+    const useLog = logEligible && yScaleMode === 'log';
+
+    const computedLeftScale = useLog
+      ? computeNiceLogScale(leftVals)
+      : computeNiceLinearScale(leftVals, {
+          includeZero: hasBarLeft,
+          clampMinZero: isPositiveDomainView || allLeftNonNegative,
+          targetTicks: 5,
+        });
+    const computedRightScale = computeNiceLinearScale(rightVals.length ? rightVals : leftVals, {
+      includeZero: hasBarRight,
+      clampMinZero: allRightNonNegative,
+      targetTicks: computedLeftScale.ticks.length,
+    });
+
     return {
-      leftBounds: computeNiceBounds(leftVals, hasBarLeft),
-      rightBounds: computeNiceBounds(rightVals.length ? rightVals : leftVals, hasBarRight),
+      leftScale: computedLeftScale,
+      rightScale: computedRightScale,
       scatterXBounds: computeNiceBounds(xVals.length ? xVals : [0, 1], false),
+      canUseLogScale: logEligible,
     };
-  }, [visibleSeries, effectiveType, hasRightAxis, isScatter, effectiveRefLines]);
+  }, [
+    visibleSeries,
+    effectiveType,
+    hasRightAxis,
+    isScatter,
+    effectiveRefLines,
+    activeView?.id,
+    allowLogScale,
+    views,
+    yScaleMode,
+  ]);
+
+  const isLogScale = canUseLogScale && yScaleMode === 'log';
+
+  useEffect(() => {
+    onScaleChange?.(isLogScale ? 'log' : 'linear');
+  }, [isLogScale, onScaleChange]);
+
+  const leftBounds = leftScale;
+  const rightBounds = rightScale;
 
   const mapY = (val: number, axis: 'left' | 'right' = 'left') => {
+    if (axis === 'left' && leftScale.isLog) {
+      const safeMin = Math.max(leftScale.min, 1e-9);
+      const safeMax = Math.max(leftScale.max, safeMin * 1.01);
+      const clamped = Math.max(safeMin, val);
+      const ratio =
+        (Math.log10(clamped) - Math.log10(safeMin)) /
+        (Math.log10(safeMax) - Math.log10(safeMin) || 1);
+      return padTop + plotH - ratio * plotH;
+    }
     const b = axis === 'right' && hasRightAxis ? rightBounds : leftBounds;
     const ratio = (val - b.min) / (b.max - b.min || 1);
     return padTop + plotH - ratio * plotH;
@@ -443,7 +713,35 @@ export function FinGPTInteractiveChart({
     return effective === 'bar';
   });
 
-  const yTicks = [0, 0.25, 0.5, 0.75, 1];
+  const barBounds = useMemo(() => {
+    const rects: Array<{ x1: number; x2: number; y1: number; y2: number }> = [];
+    if (!barSeriesList.length) return rects;
+    const bandW = plotW / Math.max(1, pointCount);
+    const groupW = bandW * 0.68;
+    const singleW = Math.max(3, groupW / Math.max(1, barSeriesList.length) - 2);
+    barSeriesList.forEach(({ series }, barOrder) => {
+      const axis = series.axis === 'right' && hasRightAxis ? 'right' : 'left';
+      const zeroY = mapY(0, axis);
+      series.data.forEach((pt, pIdx) => {
+        const yVal = extractNumericY(pt);
+        if (yVal === null) return;
+        const yPos = mapY(yVal, axis);
+        const rectY = Math.min(yPos, zeroY);
+        const rectH = Math.max(1, Math.abs(zeroY - yPos));
+        const x =
+          padLeft +
+          bandW * pIdx +
+          (bandW - groupW) / 2 +
+          barOrder * (groupW / Math.max(1, barSeriesList.length));
+        const extraTop = yVal >= 0 ? 14 : 0;
+        const extraBottom = yVal < 0 ? 14 : 0;
+        rects.push({ x1: x, x2: x + singleW, y1: rectY - extraTop, y2: rectY + rectH + extraBottom });
+      });
+    });
+    return rects;
+  }, [barSeriesList, plotW, pointCount, hasRightAxis, leftBounds, rightBounds, padLeft, padTop, plotH]);
+
+  const leftTicks = leftScale.ticks;
   const xTickIndices = useMemo(() => computeSampledXTicks(pointCount, compact ? 5 : 7), [pointCount, compact]);
 
   const toggleSeries = (idx: number) => {
@@ -459,6 +757,7 @@ export function FinGPTInteractiveChart({
     setActiveViewId(viewId);
     setHiddenSeries({});
     setHoverIdx(null);
+    onActiveViewChange?.(viewId);
   };
 
   const handlePointerMove = (event: React.MouseEvent<SVGSVGElement>) => {
@@ -506,13 +805,14 @@ export function FinGPTInteractiveChart({
 
   const hoverTooltipRows = useMemo(() => {
     if (hoverIdx === null) return [];
-    return visibleSeries.map(({ series, color }) => {
+    return visibleSeries.map(({ series, color, isDashed }) => {
       const pt = series.data[hoverIdx];
       const y = pt !== undefined ? extractNumericY(pt) : null;
       const unit = series.unit || (series.axis === 'right' ? effectiveYAxisRight?.unit : effectiveYAxis?.unit) || '';
       return {
         name: series.name,
         color,
+        isDashed,
         valueText: y === null ? '--' : `${formatAxisNumber(y)}${unit ? ` ${unit}` : ''}`,
       };
     });
@@ -527,68 +827,158 @@ export function FinGPTInteractiveChart({
 
   const dataPath = lineageFile?.lineage?.dataPaths?.[0];
   const scriptPath = lineageFile?.lineage?.scriptPath;
-  const showAuditBar = Boolean(onZoom || (onOpenLineageFile && (dataPath || scriptPath)));
+  const showAuditBar = Boolean(!embedded && (onZoom || (onOpenLineageFile && (dataPath || scriptPath))));
+  const allIsoDates = useMemo(
+    () => categories.length >= 2 && categories.every((c) => /^\d{4}-\d{2}-\d{2}$/.test(c)),
+    [categories],
+  );
+  const sameIsoYear = useMemo(
+    () => allIsoDates && new Set(categories.map((c) => c.slice(0, 4))).size === 1,
+    [allIsoDates, categories],
+  );
+  const formatXAxisLabel = (raw: string): string => {
+    if (allIsoDates && /^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      return sameIsoYear ? raw.slice(5) : raw.slice(2);
+    }
+    return raw.slice(0, 12);
+  };
 
   return (
     <figure
-      className={`fg-ichart${compact ? ' fg-ichart-compact' : ''}`}
+      className={`fg-ichart${compact ? ' fg-ichart-compact' : ''}${embedded ? ' fg-ichart--embedded' : ''}${wide ? ' fg-ichart--wide' : ''}`}
       data-interactive-chart="true"
+      data-chart-embedded={embedded ? 'true' : undefined}
+      data-chart-wide={wide ? 'true' : undefined}
       data-chart-type={effectiveType}
       data-chart-version={spec.version || 1}
       data-active-view={activeView?.id || undefined}
+      data-chart-scale={isLogScale ? 'log' : 'linear'}
     >
       <div className="fg-ichart-head">
-        <div className="fg-ichart-head-top">
-          <div className="fg-ichart-title-wrap">
-            <strong className="fg-ichart-title">{spec.title}</strong>
-            {effectiveSubtitle && <span className="fg-ichart-subtitle">{effectiveSubtitle}</span>}
+        {!embedded && (
+          <div className="fg-ichart-head-top">
+            <div className="fg-ichart-title-wrap">
+              <strong className="fg-ichart-title">{spec.title}</strong>
+              {effectiveSubtitle && <span className="fg-ichart-subtitle">{effectiveSubtitle}</span>}
+            </div>
+            {views && views.length > 1 && (
+              <div className="fg-ichart-views" role="tablist" aria-label="图表视图切换" data-chart-views="true">
+                {views.map((v) => {
+                  const isActive = v.id === activeView?.id;
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      className="fg-ichart-view-btn"
+                      data-chart-view-id={v.id}
+                      data-active={isActive ? 'true' : undefined}
+                      onClick={() => handleSelectView(v.id)}
+                    >
+                      {v.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
-          {views && views.length > 1 && (
-            <div className="fg-ichart-views" role="tablist" aria-label="图表视图切换" data-chart-views="true">
-              {views.map((v) => {
-                const isActive = v.id === activeView?.id;
-                return (
-                  <button
-                    key={v.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    className="fg-ichart-view-btn"
-                    data-chart-view-id={v.id}
-                    data-active={isActive ? 'true' : undefined}
-                    onClick={() => handleSelectView(v.id)}
+        )}
+        <div className={embedded ? 'fg-ichart-embedded-bar' : undefined}>
+          <div className="fg-ichart-legend" role="group" aria-label="图例系列切换">
+            {effectiveSeries.map((s, idx) => {
+              const off = Boolean(hiddenSeries[idx]);
+              const meta = seriesPalette[idx];
+              const color = meta?.color || SERIES_COLOR_VARS[idx % SERIES_COLOR_VARS.length];
+              const isBenchmark = Boolean(meta?.isBenchmark);
+              const isDashed = Boolean(meta?.isDashed);
+              return (
+                <button
+                  key={`${s.name}-${idx}`}
+                  type="button"
+                  className={`fg-ichart-legend-btn${isBenchmark ? ' is-benchmark' : ''}`}
+                  data-chart-legend-item={s.name}
+                  data-chart-series-benchmark={isBenchmark ? 'true' : undefined}
+                  aria-pressed={!off}
+                  data-hidden={off ? 'true' : undefined}
+                  onClick={() => toggleSeries(idx)}
+                >
+                  <span
+                    className={`fg-ichart-swatch${isDashed ? ' fg-ichart-swatch--dashed' : ''}`}
+                    style={isDashed ? { borderTopColor: color } : { backgroundColor: color }}
+                    aria-hidden="true"
+                  />
+                  <span>{s.name}</span>
+                  {s.badge && (
+                    <span className="fg-ichart-legend-badge is-num" data-chart-badge={s.badge}>
+                      {s.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          {embedded && ((views && views.length > 1) || canUseLogScale) && (
+            <div className="fg-ichart-view-controls">
+              {views && views.length > 1 && (
+                <div className="fg-ichart-views" role="tablist" aria-label="图表视图切换" data-chart-views="true">
+                  {views.map((v) => {
+                    const isActive = v.id === activeView?.id;
+                    return (
+                      <button
+                        key={v.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        className="fg-ichart-view-btn"
+                        data-chart-view-id={v.id}
+                        data-active={isActive ? 'true' : undefined}
+                        onClick={() => handleSelectView(v.id)}
+                      >
+                        {v.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {canUseLogScale && (
+                <>
+                  {views && views.length > 1 && (
+                    <span className="fg-ichart-controls-sep" aria-hidden="true">
+                      |
+                    </span>
+                  )}
+                  <div
+                    className="fg-ichart-scale-toggle"
+                    role="group"
+                    aria-label="纵轴刻度切换"
+                    data-chart-scale-toggle="true"
                   >
-                    {v.label}
-                  </button>
-                );
-              })}
+                    <button
+                      type="button"
+                      className="fg-ichart-view-btn"
+                      data-chart-scale-btn="linear"
+                      data-active={!isLogScale ? 'true' : undefined}
+                      aria-pressed={!isLogScale}
+                      onClick={() => setYScaleMode('linear')}
+                    >
+                      线性
+                    </button>
+                    <button
+                      type="button"
+                      className="fg-ichart-view-btn"
+                      data-chart-scale-btn="log"
+                      data-active={isLogScale ? 'true' : undefined}
+                      aria-pressed={isLogScale}
+                      onClick={() => setYScaleMode('log')}
+                    >
+                      对数
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           )}
-        </div>
-        <div className="fg-ichart-legend" role="group" aria-label="图例系列切换">
-          {effectiveSeries.map((s, idx) => {
-            const off = Boolean(hiddenSeries[idx]);
-            const color = SERIES_COLOR_VARS[idx % SERIES_COLOR_VARS.length];
-            return (
-              <button
-                key={`${s.name}-${idx}`}
-                type="button"
-                className="fg-ichart-legend-btn"
-                data-chart-legend-item={s.name}
-                aria-pressed={!off}
-                data-hidden={off ? 'true' : undefined}
-                onClick={() => toggleSeries(idx)}
-              >
-                <span className="fg-ichart-swatch" style={{ backgroundColor: color }} aria-hidden="true" />
-                <span>{s.name}</span>
-                {s.badge && (
-                  <span className="fg-ichart-legend-badge is-num" data-chart-badge={s.badge}>
-                    {s.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
         </div>
       </div>
 
@@ -602,13 +992,13 @@ export function FinGPTInteractiveChart({
           onMouseMove={handlePointerMove}
           onMouseLeave={() => setHoverIdx(null)}
         >
-          {/* Horizontal gridlines & left/right Y axis labels */}
-          {yTicks.map((ratio, idx) => {
-            const y = padTop + plotH - ratio * plotH;
-            const leftVal = leftBounds.min + ratio * (leftBounds.max - leftBounds.min);
-            const rightVal = rightBounds.min + ratio * (rightBounds.max - rightBounds.min);
+          {/* Horizontal gridlines & left/right Y axis labels (clean round intervals) */}
+          {leftTicks.map((leftVal, idx) => {
+            const y = mapY(leftVal, 'left');
+            const normPos = leftTicks.length > 1 ? idx / (leftTicks.length - 1) : 0;
+            const rightVal = rightScale.min + normPos * (rightScale.max - rightScale.min);
             return (
-              <g key={idx}>
+              <g key={`${leftVal}-${idx}`}>
                 <line
                   x1={padLeft}
                   y1={y}
@@ -616,12 +1006,18 @@ export function FinGPTInteractiveChart({
                   y2={y}
                   className="fg-ichart-grid"
                 />
-                <text x={padLeft - 8} y={y + 3} textAnchor="end" className="fg-ichart-axis-label">
-                  {formatAxisNumber(leftVal)}
+                <text
+                  x={padLeft - 8}
+                  y={y + 3}
+                  textAnchor="end"
+                  className="fg-ichart-axis-label"
+                  data-chart-ytick={formatAxisTick(leftVal, leftScale.step, leftScale.isLog)}
+                >
+                  {formatAxisTick(leftVal, leftScale.step, leftScale.isLog)}
                 </text>
                 {hasRightAxis && (
                   <text x={width - padRight + 8} y={y + 3} textAnchor="start" className="fg-ichart-axis-label">
-                    {formatAxisNumber(rightVal)}
+                    {formatAxisTick(rightVal, rightScale.step, false)}
                   </text>
                 )}
               </g>
@@ -640,49 +1036,25 @@ export function FinGPTInteractiveChart({
             </text>
           )}
 
-          {/* X Axis sampled labels */}
+          {/* X Axis sampled labels (flush-aligned edge ticks prevent right-edge truncation) */}
           {!isScatter &&
-            xTickIndices.map((idx) => {
+            xTickIndices.map((idx, tickPos) => {
               const cat = categories[idx] || '';
               const x = mapCategoryX(idx, hasAnyBars);
+              const anchor: 'start' | 'middle' | 'end' =
+                !hasAnyBars && xTickIndices.length >= 2
+                  ? tickPos === 0
+                    ? 'start'
+                    : tickPos === xTickIndices.length - 1
+                      ? 'end'
+                      : 'middle'
+                  : 'middle';
               return (
-                <text key={idx} x={x} y={height - 14} textAnchor="middle" className="fg-ichart-axis-label">
-                  {cat.slice(0, 12)}
+                <text key={idx} x={x} y={height - 12} textAnchor={anchor} className="fg-ichart-axis-label">
+                  {formatXAxisLabel(cat)}
                 </text>
               );
             })}
-
-          {/* Horizontal reference threshold lines */}
-          {effectiveRefLines.length > 0 && (
-            <g data-chart-reference-lines="true">
-              {effectiveRefLines.map((ref, idx) => {
-                const axis = ref.axis === 'right' && hasRightAxis ? 'right' : 'left';
-                const y = mapY(ref.value, axis);
-                const labelText = ref.label || formatAxisNumber(ref.value);
-                return (
-                  <g key={`ref-${idx}`}>
-                    <line
-                      x1={padLeft}
-                      y1={y}
-                      x2={width - padRight}
-                      y2={y}
-                      className={ref.style === 'solid' ? 'fg-ichart-refline fg-ichart-refline-solid' : 'fg-ichart-refline'}
-                      data-reference-line={ref.value}
-                      data-reference-style={ref.style || 'dashed'}
-                    />
-                    <text
-                      x={axis === 'right' ? padLeft + 6 : width - padRight - 6}
-                      y={y - 4}
-                      textAnchor={axis === 'right' ? 'start' : 'end'}
-                      className="fg-ichart-refline-label is-num"
-                    >
-                      {labelText}
-                    </text>
-                  </g>
-                );
-              })}
-            </g>
-          )}
 
           {/* Bar series */}
           {barSeriesList.map(({ series, idx, color }, barOrder) => {
@@ -751,8 +1123,103 @@ export function FinGPTInteractiveChart({
             );
           })}
 
+          {/* Horizontal reference threshold lines (after bars so bars never cover labels, before lines so curves never break) */}
+          {effectiveRefLines.length > 0 && (
+            <g data-chart-reference-lines="true">
+              {effectiveRefLines.map((ref, idx) => {
+                const axis = ref.axis === 'right' && hasRightAxis ? 'right' : 'left';
+                const y = mapY(ref.value, axis);
+                const labelText = ref.label || formatAxisNumber(ref.value);
+                const defaultAnchor: 'start' | 'end' = axis === 'right' ? 'start' : 'end';
+                const pillH = 16;
+                const pillPadX = 6;
+                const pillW = Math.min(Math.max(24, plotW - 12), estimateSvgTextWidth(labelText) + pillPadX * 2);
+                const pillY =
+                  y - pillH - 3 >= padTop
+                    ? y - pillH - 3
+                    : Math.min(padTop + plotH - pillH - 2, y + 3);
+                const leftPillX = padLeft + 4;
+                const rightPillX = width - padRight - 4 - pillW;
+                const countOverlap = (px: number) =>
+                  barBounds.reduce(
+                    (acc, r) =>
+                      acc +
+                      (r.x2 >= px - 2 && r.x1 <= px + pillW + 2 && r.y2 >= pillY - 1 && r.y1 <= pillY + pillH + 1
+                        ? 1
+                        : 0),
+                    0,
+                  );
+                let anchor: 'start' | 'end' = defaultAnchor;
+                if (barBounds.length > 0) {
+                  const rightHits = countOverlap(rightPillX);
+                  const leftHits = countOverlap(leftPillX);
+                  if (defaultAnchor === 'end' && rightHits > leftHits) {
+                    anchor = 'start';
+                  } else if (defaultAnchor === 'start' && leftHits > rightHits) {
+                    anchor = 'end';
+                  }
+                }
+                const pillX = anchor === 'start' ? leftPillX : rightPillX;
+                const textX = anchor === 'start' ? pillX + pillPadX : pillX + pillW - pillPadX;
+                const textY = wide ? pillY + 10.5 : pillY + 11.5;
+                const showRefPill = !wide && (!embedded || hasAnyBars);
+                return (
+                  <g key={`ref-${idx}`}>
+                    <line
+                      x1={padLeft}
+                      y1={y}
+                      x2={width - padRight}
+                      y2={y}
+                      className={ref.style === 'solid' ? 'fg-ichart-refline fg-ichart-refline-solid' : 'fg-ichart-refline'}
+                      data-reference-line={ref.value}
+                      data-reference-style={ref.style || 'dashed'}
+                    />
+                    {showRefPill && (
+                      <rect
+                        x={pillX}
+                        y={pillY}
+                        width={pillW}
+                        height={pillH}
+                        rx={4}
+                        className="fg-ichart-refline-pill"
+                        data-reference-line-pill={ref.value}
+                        style={{
+                          fill: 'var(--surface)',
+                          fillOpacity: 0.92,
+                          stroke: 'var(--line)',
+                          strokeWidth: 0.75,
+                          pointerEvents: 'none',
+                        }}
+                      />
+                    )}
+                    <text
+                      x={textX}
+                      y={textY}
+                      textAnchor={anchor}
+                      className="fg-ichart-refline-label is-num"
+                      data-reference-line-label={ref.value}
+                      style={{
+                        ...(showRefPill || wide
+                          ? {
+                              paintOrder: 'stroke',
+                              stroke: 'var(--surface)',
+                              strokeWidth: wide ? 3 : 2,
+                              strokeLinejoin: 'round',
+                            }
+                          : {}),
+                        pointerEvents: 'none',
+                      }}
+                    >
+                      {labelText}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          )}
+
           {/* Area / Line / Scatter series */}
-          {visibleSeries.map(({ series, idx, color }) => {
+          {visibleSeries.map(({ series, idx, color, isBenchmark, isDashed }) => {
             const effective =
               series.type ||
               (effectiveType === 'dual_axis' ? (series.axis === 'right' ? 'line' : 'bar') : effectiveType);
@@ -809,10 +1276,24 @@ export function FinGPTInteractiveChart({
               wantsLabels && !Array.isArray(series.data_labels) ? pickKeyLabelIndices(coords) : null;
 
             return (
-              <g key={`ln-${idx}`} data-series-name={series.name}>
+              <g
+                key={`ln-${idx}`}
+                data-series-name={series.name}
+                data-chart-series-benchmark={isBenchmark ? 'true' : undefined}
+              >
                 {areaPath && <path d={areaPath} fill={color} fillOpacity={0.14} />}
-                <path d={linePath} fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+                <path
+                  d={linePath}
+                  fill="none"
+                  stroke={color}
+                  strokeWidth={isBenchmark ? 1.5 : 2}
+                  strokeOpacity={isBenchmark ? 0.85 : 1}
+                  strokeDasharray={isDashed ? '5 4' : undefined}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
                 {!isDense &&
+                  !isBenchmark &&
                   coords.map((c) => (
                     <circle
                       key={c.pIdx}
@@ -822,11 +1303,11 @@ export function FinGPTInteractiveChart({
                       fill={color}
                     />
                   ))}
-                {isDense && hoveredPoint && (
+                {(isDense || isBenchmark) && hoveredPoint && (
                   <circle
                     cx={hoveredPoint.x}
                     cy={hoveredPoint.y}
-                    r={4.5}
+                    r={isBenchmark ? 3.5 : 4.5}
                     fill={color}
                     data-chart-hover-dot="true"
                   />
@@ -878,7 +1359,11 @@ export function FinGPTInteractiveChart({
             <ul className="fg-ichart-tooltip-list">
               {hoverTooltipRows.map((row) => (
                 <li key={row.name} className="fg-ichart-tooltip-row">
-                  <span className="fg-ichart-swatch" style={{ backgroundColor: row.color }} aria-hidden="true" />
+                  <span
+                    className={`fg-ichart-swatch${row.isDashed ? ' fg-ichart-swatch--dashed' : ''}`}
+                    style={row.isDashed ? { borderTopColor: row.color } : { backgroundColor: row.color }}
+                    aria-hidden="true"
+                  />
                   <span className="fg-ichart-tooltip-name">{row.name}</span>
                   <strong className="is-num">{row.valueText}</strong>
                 </li>
@@ -888,7 +1373,7 @@ export function FinGPTInteractiveChart({
         )}
       </div>
 
-      {(effectiveFootnote || showAuditBar) && (
+      {!embedded && (effectiveFootnote || showAuditBar) && (
         <figcaption className="fg-ichart-foot">
           {effectiveFootnote && (
             <span className="fg-ichart-source" data-chart-footnote="true">

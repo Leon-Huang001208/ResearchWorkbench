@@ -275,6 +275,11 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_p3_ai_onboarding.py",
         "tests/research_web/test_api_parameter_docs.py",
     ),
+    "app/research_web/datahub/rsi_routes.py": (
+        "tests/research_web/test_datahub_rsi.py",
+        "tests/research_web/test_datahub_rsi_routes.py",
+        "tests/research_web/test_api_parameter_docs.py",
+    ),
     "app/research_web/fingpt_retirement.py": (
         "tests/research_web/test_fingpt_retirement.py",
         "tests/research_web/test_fingpt_identity.py",
@@ -301,6 +306,7 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_multiuser_gateway.py",
         "tests/research_web/test_report_phase3_automation_delivery.py",
         "tests/research_web/test_p1_production_e2e_journeys.py",
+        "tests/research_web/test_rsi_real_data_and_account.py",
     ),
     "app/research_web/multiuser/team_handoff_routes.py": (
         "tests/research_web/test_multiuser_security.py",
@@ -411,6 +417,11 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_v3_feishu_ws_and_p0_queue.py",
     ),
     "scripts/feishu_personal_bot.py": ("tests/research_web/test_v3_feishu_ws_and_p0_queue.py",),
+    "scripts/rsi_monthly_ingest.py": (
+        "tests/research_web/test_rsi_gf_five_dim.py",
+        "tests/research_web/test_rsi_gf_full_5dim_ingest.py",
+        "tests/research_web/test_rsi_real_data_and_account.py",
+    ),
     "deploy/launchd/com.rwb.feishu-personal-bot.plist": (
         "tests/research_web/test_v3_feishu_ws_and_p0_queue.py",
     ),
@@ -433,6 +444,8 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_mcp_facade",
             "test_mcp_harness_pit_tools.py",
             "test_fingpt_v2_m1_mcp_and_skills.py",
+            "test_fingpt_v3_m2_deep_research_and_mentions.py",
+            "test_datahub_rsi_routes.py",
             "test_v2_lake_dq_and_readthrough.py",
             "test_v2_track_d_skills_mcp_and_ops.py",
             "test_mcp_skills_and_telemetry.py",
@@ -549,6 +562,9 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_research_bots.py",
             "test_scenario_review_regressions.py",
             "test_local_data_bridge.py",
+            "test_rsi_real_m2a.py",
+            "test_rsi_agy_harness_extract.py",
+            "test_rsi_gf_pb_and_chunking.py",
         ),
     ),
     (
@@ -564,6 +580,8 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_fingpt_v3_m3_dsh_reasoning.py",
             "test_report_external_agents_and_preview.py",
             "test_report_workflow_external_harness.py",
+            "test_rsi_agy_harness_extract.py",
+            "test_rsi_gf_pb_and_chunking.py",
         ),
     ),
     (
@@ -583,6 +601,7 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "test_fingpt_v2_m3_cross_review.py",
             "test_fingpt_v3_m2_deep_research_and_mentions.py",
             "test_fingpt_v3_m3_dsh_reasoning.py",
+            "test_datahub_rsi_routes.py",
             "test_fingpt_v3_m4_previews_and_charts_v2.py",
             "test_harness_registry.py",
             "test_fingpt_terminal.py",
@@ -726,6 +745,15 @@ DOMAIN_PREFIX_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     ("app/research_web/integrations/", ("test_integration_coordinator.py",)),
     ("app/research_web/p3_platform/", ("test_p3_knowledge_caps_cutover.py",)),
+    (
+        "app/research_web/research_rsi/",
+        (
+            "test_rsi_",
+            "test_claw_projects.py",
+            "test_api_parameter_docs.py",
+            "test_documentation.py",
+        ),
+    ),
     (
         "research_engine/ingest/",
         (

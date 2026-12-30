@@ -1,0 +1,498 @@
+/* Wave 5 V2 — M2「原文证据」Workbench Researcher-Grade Polish.
+ * Strictly obeys UI_STANDARDS.md:
+ * - Zero bare hex/rgb/rgba color literals
+ * - Zero bare px > 3px (only 0px..3px hairline exceptions)
+ * - Zero circular decorative status dots
+ * - --accent reserved strictly for persistent active states
+ * - Tabular financial numbers & dual reduced-motion support
+ */
+
+/* ── Split-Pane Desktop Layout (NotebookLM / Linear proportion) ────────────── */
+
+.rwb-rsi .rsi-evidence-split-v2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+  min-inline-size: 0;
+}
+
+.rwb-rsi .rsi-evidence-pane-left,
+.rwb-rsi .rsi-evidence-pane-right {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-2);
+  align-content: start;
+}
+
+/* ── Single-Row Compact 36px PDF Toolbar & Zoom Controls ───────────────────── */
+
+.rwb-rsi .rsi-page-toolbar-compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: var(--space-2);
+  min-block-size: var(--space-8);
+  padding-block-end: var(--space-1);
+  border-block-end: 0;
+}
+
+.rwb-rsi .rsi-page-stepper {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: var(--space-1);
+  flex: 0 0 auto;
+}
+
+.rwb-rsi .rsi-page-stepper > .rwb-button {
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.rwb-rsi .rsi-page-select {
+  width: auto;
+  min-inline-size: 7.25rem;
+  max-inline-size: 10rem;
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-medium);
+}
+
+.rwb-rsi .rsi-page-jump-input {
+  width: 4.75rem;
+  max-inline-size: 5.5rem;
+  flex: 0 0 auto;
+}
+
+.rwb-rsi .rsi-page-toolbar-right {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: var(--space-1-5);
+  margin-inline-start: auto;
+}
+
+.rwb-rsi .rsi-pdf-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-0-5);
+  padding-inline: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.rwb-rsi .rsi-pdf-zoom-readout {
+  min-inline-size: 2.75rem;
+  padding: var(--space-0-5) var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--glass-ease), color var(--duration-fast) var(--glass-ease);
+}
+
+.rwb-rsi .rsi-pdf-zoom-readout:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.rwb-rsi .rsi-pdf-zoom-readout:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rwb-rsi .rwb-segments {
+  display: inline-flex;
+}
+
+.rwb-rsi .rwb-segments input {
+  width: 1px;
+  max-width: 1px;
+}
+
+.rwb-rsi .rsi-pdf-raw-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-1-5);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color var(--duration-fast) var(--glass-ease), color var(--duration-fast) var(--glass-ease);
+}
+
+.rwb-rsi .rsi-pdf-raw-link:hover {
+  background: var(--hover);
+  color: var(--text);
+  text-decoration: none;
+}
+
+/* ── Full-Width Crisp Paper PDF Canvas (Zero Black Box!) ───────────────────── */
+
+.rwb-rsi .rsi-pdf-locate-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-well);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.rwb-rsi .rsi-pdf-locate-copy {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  flex: 1 1 auto;
+}
+
+.rwb-rsi .rsi-pdf-locate-locator {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.rwb-rsi .rsi-pdf-canvas {
+  position: relative;
+  min-inline-size: 0;
+  block-size: calc(100vh - 13.5rem);
+  min-block-size: 36rem;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  overflow: auto;
+}
+
+.rwb-rsi .rsi-pdf-page-image {
+  display: block;
+  margin-inline: auto;
+  max-inline-size: none;
+  block-size: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-sm);
+}
+
+.rwb-rsi .rsi-page-reader {
+  block-size: calc(100vh - 13.5rem);
+  min-block-size: 24rem;
+  max-block-size: calc(100vh - 13.5rem);
+  overflow-y: auto;
+}
+
+/* ── Right Pane: Crisp 2-Line Header & High-Density Strategy Checklist ─────── */
+
+.rwb-rsi .rsi-checklist-header {
+  display: grid;
+  gap: var(--space-2);
+  padding-block-end: var(--space-2);
+  border-block-end: 0;
+  min-inline-size: 0;
+}
+
+.rwb-rsi .rsi-checklist-summary {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  min-block-size: var(--space-6);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.rwb-rsi .rsi-summary-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+}
+
+.rwb-rsi .rsi-summary-metric strong {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+.rwb-rsi .rsi-summary-sep {
+  color: var(--muted);
+  opacity: 0.5;
+}
+
+.rwb-rsi .rsi-checklist-filter-bar {
+  display: flex;
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.rwb-rsi .rsi-evidence-list {
+  padding-block-end: var(--space-12);
+}
+
+.rwb-rsi .rsi-evidence-list-v2 {
+  display: grid;
+  gap: 0;
+  align-content: start;
+  max-block-size: calc(100vh - 16.5rem);
+  min-block-size: 24rem;
+  overflow-y: auto;
+  padding-inline-end: var(--space-1);
+  padding-block-end: var(--space-12);
+}
+
+.rwb-rsi .rsi-evidence-card-compact {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3-5) var(--space-2);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  transition: background-color var(--duration-fast) var(--glass-ease);
+}
+
+.rwb-rsi .rsi-evidence-card-compact + .rsi-evidence-card-compact {
+  border-block-start: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+
+.rwb-rsi .rsi-evidence-card-compact:hover {
+  background: var(--hover);
+}
+
+.rwb-rsi .rsi-evidence-card-compact[data-active='true'] {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+.rwb-rsi .rsi-evidence-card-compact .rsi-evidence-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.rwb-rsi .rsi-evidence-kind {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  min-inline-size: 0;
+  flex: 1 1 auto;
+}
+
+.rwb-rsi .rsi-evidence-kind-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+.rwb-rsi .rsi-evidence-card-compact .rsi-evidence-locator {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+
+.rwb-rsi .rsi-evidence-badges {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--space-1-5);
+}
+
+.rwb-rsi .rsi-page-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-tight);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--glass-ease);
+}
+
+.rwb-rsi .rsi-page-pill:hover {
+  color: var(--accent);
+}
+
+.rwb-rsi .rsi-page-pill:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rwb-rsi .rsi-evidence-rule {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-normal);
+  color: var(--text);
+  line-height: var(--leading-relaxed);
+  overflow-wrap: anywhere;
+}
+
+.rwb-rsi .rsi-evidence-actions-compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-block-start: var(--space-0-5);
+}
+
+.rwb-rsi .rsi-quick-verify-group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+#app .app-shell #main .rwb-rsi details.rsi-card-more-menu,
+.rwb-rsi details.rsi-card-more-menu {
+  position: relative;
+  display: inline-block;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+#app .app-shell #main .rwb-rsi details.rsi-card-more-menu > summary.rsi-card-more-trigger,
+.rwb-rsi details.rsi-card-more-menu > summary.rsi-card-more-trigger {
+  list-style: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: var(--space-7);
+  padding-inline: var(--space-1);
+  color: var(--muted);
+}
+
+.rwb-rsi details.rsi-card-more-menu > summary.rsi-card-more-trigger::-webkit-details-marker {
+  display: none;
+}
+
+#app .app-shell #main .rwb-rsi details.rsi-card-more-menu > summary.rsi-card-more-trigger::after,
+.rwb-rsi details.rsi-card-more-menu > summary.rsi-card-more-trigger::after {
+  content: none;
+  display: none;
+}
+
+.rwb-rsi .rsi-card-more-panel {
+  position: absolute;
+  inset-block-start: calc(100% + var(--space-1));
+  inset-inline-end: 0;
+  z-index: 25;
+  display: grid;
+  min-inline-size: 8.5rem;
+  padding: var(--space-1);
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-menu);
+  background: var(--glass-overlay);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: var(--shadow-md);
+  gap: var(--space-0-5);
+}
+
+@media (hover: none) {
+  .rwb-rsi .rsi-card-more-trigger,
+  .rwb-rsi .rsi-evidence-quote-toggle {
+    opacity: 1;
+  }
+}
+
+.rwb-rsi .rsi-evidence-quote-toggle {
+  padding: var(--space-0-5) 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--glass-ease);
+}
+
+.rwb-rsi .rsi-evidence-quote-toggle:hover {
+  color: var(--text);
+}
+
+.rwb-rsi .rsi-evidence-quote-toggle:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rwb-rsi .rsi-evidence-quote-block {
+  display: grid;
+  min-inline-size: 0;
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius-sm);
+  background: var(--color-well);
+}
+
+.rwb-rsi .rsi-evidence-quote {
+  margin: 0;
+  padding-inline-start: var(--space-2);
+  border-inline-start: 2px solid var(--line);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+}
+
+/* ── Responsive & Dual Reduced-Motion Guardrails ────────────────────────────── */
+
+@media (max-width: 65.625rem) {
+  .rwb-rsi .rsi-evidence-split-v2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rwb-rsi .rsi-pdf-canvas {
+    block-size: 55vh;
+    min-block-size: 24rem;
+  }
+
+  .rwb-rsi .rsi-evidence-list-v2 {
+    max-block-size: none;
+    min-block-size: 0;
+    overflow-y: visible;
+    padding-inline-end: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rwb-rsi .rsi-workflow-step,
+  .rwb-rsi .rsi-pdf-zoom-readout,
+  .rwb-rsi .rsi-pdf-raw-link,
+  .rwb-rsi .rsi-evidence-card-compact,
+  .rwb-rsi .rsi-page-pill,
+  .rwb-rsi .rsi-evidence-quote-toggle {
+    transition: none;
+  }
+}
+
+:root[data-motion='reduced'] .rwb-rsi .rsi-workflow-step,
+:root[data-motion='reduced'] .rwb-rsi .rsi-pdf-zoom-readout,
+:root[data-motion='reduced'] .rwb-rsi .rsi-pdf-raw-link,
+:root[data-motion='reduced'] .rwb-rsi .rsi-evidence-card-compact,
+:root[data-motion='reduced'] .rwb-rsi .rsi-page-pill,
+:root[data-motion='reduced'] .rwb-rsi .rsi-evidence-quote-toggle {
+  transition: none;
+}

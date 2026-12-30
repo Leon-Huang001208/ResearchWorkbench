@@ -156,21 +156,6 @@ def _start_data_acquisition_schedulers() -> None:
     """自动启动数据获取调度器"""
     logger = get_logger(__name__)
 
-    # 尝试启动市场数据调度器
-    try:
-        from services.market_data_scheduler import get_market_data_scheduler
-
-        scheduler = get_market_data_scheduler()
-        if not scheduler.running:
-            scheduler.start()
-            logger.info("市场数据调度器已启动")
-        else:
-            logger.info("市场数据调度器已在运行中")
-    except ImportError as e:
-        logger.warning("无法导入市场数据调度器: %s", e)
-    except Exception:
-        logger.exception("启动市场数据调度器失败")
-
     # 尝试启动爬虫调度器
     try:
         from services.crawl_scheduler import get_crawl_scheduler
@@ -190,7 +175,7 @@ def _start_data_acquisition_schedulers() -> None:
         from services.daily_market_commentary_scheduler import get_daily_market_commentary_scheduler
 
         get_daily_market_commentary_scheduler().start()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - startup scheduler guard
         logger.warning("每日市场点评调度器未启动", error_type=type(exc).__name__)
 
     # 检查 APScheduler 可用性
@@ -243,19 +228,6 @@ def _stop_data_acquisition_schedulers() -> None:
     """停止数据获取调度器"""
     logger = get_logger(__name__)
 
-    # 尝试停止市场数据调度器
-    try:
-        from services.market_data_scheduler import get_market_data_scheduler
-
-        scheduler = get_market_data_scheduler()
-        if scheduler.running:
-            scheduler.stop()
-            logger.info("市场数据调度器已停止")
-    except (ImportError, AttributeError):
-        pass
-    except Exception:
-        logger.exception("停止市场数据调度器失败")
-
     # 尝试停止爬虫调度器
     try:
         from services.crawl_scheduler import get_crawl_scheduler
@@ -273,7 +245,7 @@ def _stop_data_acquisition_schedulers() -> None:
         from services.daily_market_commentary_scheduler import get_daily_market_commentary_scheduler
 
         get_daily_market_commentary_scheduler().stop()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - shutdown must remain best-effort
         logger.warning("每日市场点评调度器停止失败", error_type=type(exc).__name__)
 
 

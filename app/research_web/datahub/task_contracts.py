@@ -81,10 +81,20 @@ _GLOBAL_INDEX_IDS = frozenset(
 _EXTENDED_GLOBAL_INDEX_IDS = frozenset({"STAR_ALL", "HXC"})
 _SINA_MACRO_QUOTE_IDS = frozenset({"FTSE_A50", "USDCNH", "COMEXGC", "DXY"})
 _ALL_GLOBAL_QUOTE_IDS = _GLOBAL_INDEX_IDS | _EXTENDED_GLOBAL_INDEX_IDS | _SINA_MACRO_QUOTE_IDS
+_CSI_INDEX_PATTERN = re.compile(r"^(?:000[0-9]{3}|93[0-9]{4}|95[0-9]{4}|[HNL][0-9]{5})\.CSI$")
+_CNI_INDEX_PATTERN = re.compile(r"^[A-Z0-9]{4,12}\.CNI$")
+_SSI_INDEX_PATTERN = re.compile(r"^[A-Z0-9]{4,12}\.SSI$")
+_SW_INDEX_PATTERN = re.compile(r"^801[0-9]{3}\.SI$")
 _CN_INDEX_PATTERN = re.compile(
-    r"^(?:000[0-9]{3}\.SH|93[0-9]{4}\.SH|399[0-9]{3}\.SZ|899[0-9]{3}\.BJ)$"
+    r"^(?:000[0-9]{3}\.SH|93[0-9]{4}\.SH|399[0-9]{3}\.SZ|899[0-9]{3}\.BJ"
+    r"|(?:000[0-9]{3}|93[0-9]{4}|95[0-9]{4}|[HNL][0-9]{5})\.CSI"
+    r"|[A-Z0-9]{4,12}\.(?:CNI|SSI)|801[0-9]{3}\.SI)$"
 )
-_CN_INDEX_QUOTE_PATTERN = re.compile(r"^(?:000[0-9]{3}\.SH|93[0-9]{4}\.SH|399[0-9]{3}\.SZ)$")
+_CN_INDEX_QUOTE_PATTERN = re.compile(
+    r"^(?:000[0-9]{3}\.SH|93[0-9]{4}\.SH|399[0-9]{3}\.SZ|899[0-9]{3}\.BJ"
+    r"|(?:000[0-9]{3}|93[0-9]{4}|95[0-9]{4}|[HNL][0-9]{5})\.CSI"
+    r"|[A-Z0-9]{4,12}\.(?:CNI|SSI)|801[0-9]{3}\.SI)$"
+)
 
 
 def _single_windcode(value: str | None) -> str | None:
@@ -172,7 +182,9 @@ def _asset_market(symbol: str) -> str | None:
         return "HK"
     if symbol in {"SP500", "NASDAQ", "DJI"} or symbol.endswith((".US", ".GI")):
         return "US"
-    if symbol in {"SSE", "CSI300", "CHINEXT"} or symbol.endswith((".SH", ".SZ", ".BJ")):
+    if symbol in {"SSE", "CSI300", "CHINEXT"} or symbol.endswith(
+        (".SH", ".SZ", ".BJ", ".CSI", ".CNI", ".SSI", ".SI")
+    ):
         return "CN"
     return None
 
@@ -2813,6 +2825,27 @@ def business_query(name: str, arguments: dict) -> tuple[str, BusinessQuery]:
                     "dataset": dataset,
                     "index": target,
                     "index_set": "global-extended-v1",
+                },
+            )
+        if (
+            _CSI_INDEX_PATTERN.fullmatch(target)
+            or _CNI_INDEX_PATTERN.fullmatch(target)
+            or _SSI_INDEX_PATTERN.fullmatch(target)
+            or _SW_INDEX_PATTERN.fullmatch(target)
+        ):
+            today_cn = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+            start_cn = today_cn - timedelta(days=20)
+            return request_id, BusinessQuery(
+                capability="market_bars",
+                source="auto",
+                refresh=values["refresh"],
+                parameters={
+                    "asset": target,
+                    "asset_type": "index",
+                    "start_date": start_cn.isoformat(),
+                    "end_date": today_cn.isoformat(),
+                    "frequency": "daily",
+                    "adjustment": "none",
                 },
             )
         return request_id, BusinessQuery(

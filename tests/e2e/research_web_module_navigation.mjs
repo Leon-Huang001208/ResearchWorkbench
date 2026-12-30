@@ -60,6 +60,9 @@ const mime={'.html':'text/html','.css':'text/css','.mjs':'text/javascript','.js'
 function payload(p){
  if(p==='/runtime')return {connected:true,credential_configured:true,model:'offline-fixture'};
  if(p==='/models')return {groups:[],failures:[]};
+ if(p==='/discovery/news-center')return {events:[],sources:[],hot:[],words:[],digest:{}};
+ if(p==='/research-drafts/rsi-controls')return {revision:0,global:{research_paused:false,simulation_paused:false},projects:{}};
+ if(p==='/api/server/me')return account;
  if(p==='/data/catalog')return {summary:{},capabilities:[],sources:[],bindings:[]};
  if(p==='/connections')return {sources:[],summary:{}};
  if(p.startsWith('/navigation/'))return {mode:p.split('/').at(-1),revision:0,pinned:[],project_order:[]};
@@ -113,6 +116,65 @@ try{
    return rail?.getBoundingClientRect().width===expected&&link&&getComputedStyle(link).flexDirection==='column';
   },null,{timeout:5000});
  }
+ await check('RSI and all left dock destinations via real clicks', async () => {
+  const { siteCases, rsiDestinations } = await import('../javascript/helpers/site-navigation.mjs');
+  const groups = new Map();
+  for (const { parent, hash, menu = [], account: user } of siteCases()) {
+   if (!user || hash.includes('draft_id=') || parent.startsWith('#/settings/') || parent === '#/account' || parent === '#/reports?view=local') continue;
+   groups.set(parent, menu);
+  }
+  const stages = new Map(rsiDestinations.map(([, label, href]) => [href, label]));
+  const dock = page.locator('.rwb-dock-module-btn');
+  // Today requests fresh index quotes automatically. Keep those reads inside this isolated page.
+  const quotes = `${origin}/api/research/data/tools/get_index_quote/execute`;
+  await page.route(quotes, route => {
+   const request = route.request();
+   if (request.method() !== 'POST' || request.postDataJSON()?.session_id) return route.fallback();
+   return route.fulfill({ json: { data_success: true, status: 'complete', payload: { items: [] }, rows: [] } });
+  });
+  await page.goto(origin + '/#/today');
+  await dock.first().waitFor();
+  assert.deepEqual(new Set(await dock.evaluateAll(links => links.map(link => link.hash))), new Set(groups.keys()));
+  for (const [parent, menu] of groups) {
+   const trigger = page.locator(`.rwb-dock-module-btn[href="${parent}"]`);
+   const open = async () => {
+    await page.mouse.move(1100, 300);
+    await trigger.hover();
+    await page.getByRole('menu', { name: `${await trigger.getAttribute('aria-label')}子功能` }).waitFor();
+   };
+   if (menu.length) {
+    await open();
+    const items = page.locator('.rwb-dock-flyout [role="menuitem"]');
+    assert.deepEqual(new Set(await items.evaluateAll(links => links.map(link => link.hash))), new Set(menu), parent);
+   }
+   for (const [index, href] of [parent, ...menu].entries()) {
+    const child = index > 0;
+    const item = page.locator(`.rwb-dock-flyout a[href="${href}"]`);
+    if (child) await open();
+    await (child ? item : trigger).click();
+    await page.waitForURL(url => url.hash === href);
+    if (href === '#/skills?kind=connector&view=market') {
+     await page.locator('.rwb-editor-backdrop[data-rwb-react-skills]').waitFor();
+     await page.goBack();
+     await page.locator('.rwb-editor-backdrop[data-rwb-react-skills]').waitFor({ state: 'hidden' });
+    } else if (href.startsWith('#/settings/')) {
+     await page.locator(`[data-settings-modal] a[href="${href}"][aria-current="page"]`).waitFor();
+     await page.locator('[data-settings-close]').click();
+     await page.locator('[data-settings-modal]').waitFor({ state: 'hidden' });
+    } else {
+     await page.waitForFunction(() => document.querySelector('#main')?.innerText.trim());
+     if (child) {
+      await open();
+      await page.locator(`.rwb-dock-flyout a[href="${href}"][aria-current="page"]`).waitFor();
+      await page.mouse.move(1100, 300);
+     }
+     if (stages.has(href)) await page.getByRole('heading', { name: stages.get(href), exact: true, level: 1 }).waitFor();
+    }
+    await appendFile(path.join(output, 'dock.jsonl'), JSON.stringify({ parent, href, child }) + '\n');
+   }
+  }
+  await page.unroute(quotes);
+ });
  await check('market sidebar retains six visible clickable destinations under the actual full-shell CSS',async()=>{
   const destinations=[['综合总览','#/market'],['行情分析','#/market?view=overview'],['沪深北行情','#/market?view=quotes'],['板块与资金','#/market?view=sectors'],['财经日历','#/market?view=calendar'],['研究工作台','#/market?view=workbench']];
   await go('#/market');

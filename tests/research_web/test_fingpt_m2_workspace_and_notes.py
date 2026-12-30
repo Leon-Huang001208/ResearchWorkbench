@@ -758,3 +758,46 @@ async def test_m2_delegated_routes_and_non_primary_tenant_403(
             assert resp.json()["error"]["code"] == "external_harness_forbidden"
 
     await orch.close()
+
+
+def test_agent_written_references_do_not_masquerade_as_user_input_files(tmp_path):
+    """Only manifested references and user uploads belong in input_files; agent scratch files in references/ go to artifact_files."""
+    ws = SessionWorkspace("s-ref-guard", tmp_path / "session")
+    # 1. Legitimate user upload
+    ws.save_upload("user_notes.txt", b"user uploaded note")
+    # 2. Legitimate user-attached knowledge reference (registered in fingpt_inputs.json)
+    kb_path = ws.resolve_safe_path("references/kb_memo.md", must_exist=False)
+    kb_path.write_text("# User KB Memo\n", encoding="utf-8")
+    ws.register_reference_metadata(
+        {
+            "path": "references/kb_memo.md",
+            "source_type": "knowledge",
+            "source_id": "kb-1",
+            "title": "User KB Memo",
+        }
+    )
+    # 3. Companion skill asset synced into references/skills/ (NOT user input, NOT artifact)
+    ws.sync_skill_assets("demo-skill", [{"path": "references/checklist.md", "content": "# ok\n"}])
+    # 4. Agent-downloaded files written directly into references/ without manifest registration
+    agent_pdf = ws.resolve_safe_path("references/2026_q3_report.pdf", must_exist=False)
+    agent_pdf.write_bytes(b"%PDF-1.4\nagent downloaded\n")
+    agent_json = ws.resolve_safe_path("references/market/kline.json", must_exist=False)
+    agent_json.parent.mkdir(parents=True, exist_ok=True)
+    agent_json.write_text('{"close": 10.5}\n', encoding="utf-8")
+
+    all_files, input_files, artifact_files = ws.list_partitioned_files()
+    input_paths = {item["path"] for item in input_files}
+    artifact_paths = {item["path"] for item in artifact_files}
+    all_paths = {item["path"] for item in all_files}
+
+    assert any(p.startswith("uploads/user_notes") for p in input_paths)
+    assert "references/kb_memo.md" in input_paths
+    assert "references/2026_q3_report.pdf" not in input_paths
+    assert "references/market/kline.json" not in input_paths
+    assert "references/skills/demo-skill/references/checklist.md" not in input_paths
+
+    assert "references/2026_q3_report.pdf" in artifact_paths
+    assert "references/market/kline.json" in artifact_paths
+    assert "references/skills/demo-skill/references/checklist.md" not in artifact_paths
+    assert "references/skills/demo-skill/references/checklist.md" in all_paths
+    assert {item["path"] for item in ws.included_input_files()} == input_paths

@@ -47,6 +47,8 @@ from .datahub.external_sources import dev_local_request
 from .datahub.governance_routes import router as datahub_governance_router
 from .datahub.onboarding_routes import router as datahub_onboarding_router
 from .datahub.routes import router as datahub_router
+from .datahub.rsi_routes import get_or_init_rsi_service
+from .datahub.rsi_routes import router as datahub_rsi_router
 from .delivery_center import router as delivery_center_router
 from .discovery.routes import router as discovery_router
 from .documentation import DOCUMENT_NAMES
@@ -96,6 +98,7 @@ from .report_workflows.models import WorkflowError
 from .research_bot_diagnostics import diagnostic as research_bot_diagnostic
 from .research_bots import research_bot_configuration
 from .research_bots import router as research_bots_router
+from .research_draft_routes import router as research_draft_router
 from .schemas_responses import AppearanceStateDoc
 from .service import ResearchService
 from .specialists.contracts import Budget as SpecialistBudget
@@ -380,6 +383,7 @@ _TERMINAL_REPORTS = {
     "delivery_incomplete",
     "quality_incomplete",
     "skipped_overlap",
+    "editing",
 }
 
 
@@ -513,6 +517,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             auto_probe_on_start=not tenant_mode_enabled(),
         )
         app.state.research = active
+        app.state.datahub_rsi = get_or_init_rsi_service(app)
         if not tenant_mode_enabled():
             app.state.ai_news = create_ai_news_service(
                 Path(__file__).resolve().parents[2],
@@ -576,6 +581,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     app.include_router(datahub_execution_router)
     app.include_router(datahub_governance_router)
     app.include_router(datahub_onboarding_router)
+    app.include_router(datahub_rsi_router)
     app.include_router(delivery_center_router)
     app.include_router(local_store_router)
     app.include_router(knowledge_router)
@@ -610,6 +616,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
     app.include_router(research_bots_router)
     app.include_router(claw_router)
     app.include_router(project_task_router)
+    app.include_router(research_draft_router)
     app.include_router(workbench_router)
     app.include_router(operations_router)
     app.include_router(p3_platform_router)
@@ -739,6 +746,7 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
                     "/api/research/datahub/execution",
                     "/api/research/datahub/governance",
                     "/api/research/datahub/onboarding",
+                    "/api/research/datahub/rsi",
                     "/api/research/platform-v3",
                 )
             )

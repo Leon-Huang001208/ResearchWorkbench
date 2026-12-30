@@ -39,10 +39,18 @@ def active_futures():
         return tuple(future for future in _FUTURES if not future.done())
 
 
-def _asset(value):
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{6}\.(SH|SZ)", value.upper()):
+def _asset(value, *, allow_index: bool = False):
+    if not isinstance(value, str):
         raise ProviderError("invalid_asset")
-    code, market = value.upper().split(".")
+    upper = value.upper().strip()
+    if allow_index and re.fullmatch(
+        r"(?:000[0-9]{3}\.SH|93[0-9]{4}\.SH|399[0-9]{3}\.SZ|899[0-9]{3}\.BJ)", upper
+    ):
+        code, market = upper.split(".")
+        return f"{market.lower()}.{code}"
+    if not re.fullmatch(r"[0-9]{6}\.(SH|SZ)", upper):
+        raise ProviderError("invalid_asset")
+    code, market = upper.split(".")
     if (market == "SH" and not code.startswith("6")) or (
         market == "SZ" and not code.startswith(("00", "30"))
     ):
@@ -50,19 +58,21 @@ def _asset(value):
     return f"{market.lower()}.{code}"
 
 
-def _bounds(parameters):
+def _bounds(parameters, *, storage_read: bool = False):
     try:
         start, end = date.fromisoformat(valid_date(parameters["start_date"])), date.fromisoformat(
             valid_date(parameters["end_date"])
         )
     except (KeyError, ValueError, TypeError):
         raise ProviderError("invalid_date_range") from None
-    if start > end or (end - start).days > 1464:
+    if start > end:
+        raise ProviderError("invalid_date_range")
+    if not storage_read and (end - start).days > 1464:
         raise ProviderError("invalid_date_range")
     return start.isoformat(), end.isoformat()
 
 
-def validate_supported_query(query: BusinessQuery):
+def validate_supported_query(query: BusinessQuery, *, storage_read: bool = False):
     parameters = query.parameters
     if query.capability == "financials":
         statement = (
@@ -70,18 +80,24 @@ def validate_supported_query(query: BusinessQuery):
         )
         _financial_period(query, statement=statement)
     elif query.capability == "market_bars":
-        _asset(parameters.get("asset"))
-        if parameters.get("asset_type", "stock") != "stock":
-            raise ProviderError("data_not_equivalent")
+        asset_type = parameters.get("asset_type", "stock")
+        if storage_read:
+            if asset_type not in {"stock", "index"}:
+                raise ProviderError("data_not_equivalent")
+            _asset(parameters.get("asset"), allow_index=(asset_type == "index"))
+        else:
+            _asset(parameters.get("asset"))
+            if asset_type != "stock":
+                raise ProviderError("data_not_equivalent")
         if parameters.get("adjustment", "none") != "none":
             raise ProviderError("invalid_adjustment")
         if parameters.get("frequency", "daily") not in {"daily", "day", "1d"}:
             raise ProviderError("invalid_frequency")
-        _bounds(parameters)
+        _bounds(parameters, storage_read=storage_read)
     elif query.capability == "trading_calendar":
         if parameters.get("market", "CN") not in {"CN", "A股", "沪深A股"}:
             raise ProviderError("data_not_equivalent")
-        _bounds(parameters)
+        _bounds(parameters, storage_read=storage_read)
     elif query.capability == "search_assets":
         if parameters.get("asset_type", "stock") != "stock" or parameters.get(
             "market", "CN"

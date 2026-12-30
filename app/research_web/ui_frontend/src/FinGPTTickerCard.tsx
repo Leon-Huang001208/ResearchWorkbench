@@ -315,10 +315,15 @@ export function InteractiveTickerToken({
         onBlur={handleLeave}
       >
         {glyph}
-        <span className="fg-inline-token-label">{labelText}</span>
-        {symbol && labelText && labelText !== symbol && (
-          <span className="fg-inline-token-code is-num">{symbol}</span>
-        )}
+        <span className="fg-inline-token-text">
+          <span className="fg-inline-token-label">{labelText}</span>
+          {symbol && labelText && labelText !== symbol && (
+            <>
+              {' '}
+              <span className="fg-inline-token-code">{symbol}</span>
+            </>
+          )}
+        </span>
       </a>
       {popover}
     </>

@@ -50,6 +50,10 @@ class CodexAdapter(HarnessAdapter):
                 "--skip-git-repo-check",
                 "--web-search",
                 "live",
+                "--disable",
+                "multi_agent",
+                "-c",
+                "features.multi_agent=false",
             ]
             if ctx.model:
                 argv.extend(["-m", ctx.model])
@@ -67,6 +71,10 @@ class CodexAdapter(HarnessAdapter):
             "--skip-git-repo-check",
             "--web-search",
             "live",
+            "--disable",
+            "multi_agent",
+            "-c",
+            "features.multi_agent=false",
             "-s",
             ctx.policy.codex_sandbox,
             "-C",

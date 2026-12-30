@@ -1,22 +1,16 @@
 import { createPortal } from 'react-dom';
 import { takePrompt } from './terminal-handoff';
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Badge, Button, GlassModal, notifyToast, SegmentedControl, Select, ToggleSwitch } from './components';
-import { FinGPTModelPicker } from './FinGPTModelPicker';
-import { FinGPTInteractiveChartLoader } from './FinGPTInteractiveChart';
-import { classifyStepVisual, compactAgentBadgeLabel, FinGPTFilePreviewModal, FinGPTResearchPanel, unwrapStepDisplay } from './FinGPTResearchPanel';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Button, GlassModal, notifyToast } from './components';
+import { FinGPTFilePreviewModal, FinGPTResearchPanel } from './FinGPTResearchPanel';
+import type { FileQuotePayload } from './FinGPTCodeViewer';
 import { FinGPTMaterialModal } from './FinGPTMaterialModal';
 import { FinGPTHistorySidebar, smoothScrollToBottom, syncScrollEdgeFade } from './FinGPTHistorySidebar';
 import { FinGPTExportModal } from './FinGPTExportModal';
 import { FinGPTCrossReviewModal, type FinGPTCrossReviewSubmitPayload } from './FinGPTCrossReviewModal';
-import { FinGPTPlanOutlineCard } from './FinGPTPlanOutlineCard';
-import { FileTypeIcon } from './FileTypeIcon';
 import {
-  FinGPTRichComposer,
   findInvalidAsOfError,
   getAsOfPresets,
-  InlineTokenFlow,
-  InlineTokenGlyph,
   normalizeSegments,
   parseAsOfDate,
   serializeComposerSegments,
@@ -25,1852 +19,80 @@ import {
   type ComposerSegment,
   type FinGPTRichComposerHandle,
 } from './FinGPTRichComposer';
-import { extractFinGPTWorkspaceFilePath, linkifyTickersInMarkdown, parseInboundFinGPTParams, resolveFinGPTWorkspaceHref } from './fingpt-ticker-links';
-import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from './icons';
+import { parseInboundFinGPTParams, resolveFinGPTWorkspaceHref } from './fingpt-ticker-links';
+import { parsePlanOutline } from './FinGPTPlanOutlineCard';
+import { cleanHarnessDisplayName, ShellIcon } from './icons';
 import { wordDocument } from './FinGPTWord';
 import { exportImage, exportName, printReport, reportTitle, type ResearchExport } from './FinGPTExport';
-import { CitationHoverCard, type CitationHoverPayload } from './FinGPTCitationCard';
-import { SafeMarkdown, sanitizeHref, type SafeMarkdownFigureInfo, type SafeMarkdownLinkInfo } from './workspace-utils';
+import { sanitizeHref } from './workspace-utils';
 import type { FinGPTWorkspaceProps } from './workspace-types';
 import type {
-  AiNoteGroup,
-  AiNoteItem,
-  CollaborationBranchState,
   CollaborationConfig,
-  CollaborationMeta,
   CollaborationWorkerSelection,
-  CrossReviewMeta,
-  FinGPTM2Api,
-  FinGPTM3Api,
+  CompareWindowId,
   FinGPTSkillItem,
   FocusSelection,
   InlineTokenPayload,
+  MentionTickerItem,
   MentionsResponse,
-  MountedCapabilities,
-  QualitySummary,
   ReferencedMaterialPayload,
   ReferencedTickerPayload,
   ResearchPanelTabId,
   ResearchStudyItem,
-  ResearchTimelineItem,
   ResearchTurnActivity,
-  SessionOrganization,
-  TodoProgress,
-  TodoTreeTopic,
-  UserNotesState,
-  WorkspaceFileItem,
 } from './fingpt-m2-types';
-
-type Source = {
-  id:string; title:string; url?:string; provider?:string; asof?:string;
-  accessedAt?:string; sourceKind?:'datahub'|'web'|'document'; turnId?:string;
-  excerpt?:string; channel?:string; datasetId?:string; row_offset?:number; cached?:boolean; count?:number; visitCount?:number;
-  collabBranchId?:string; agentLabel?:string; harnessId?:string; modelId?:string;
-};
-type Step = {
-  title:string; detail?:string; args?:string; status:string; kind?:string; name?:string;
-  innerToolName?:string; skillId?:string; skillName?:string;
-  sourceIds?:string[]; callId?:string; at?:number; ms?:number; subId?:string;
-  seq?:number; reason?:string; hint?:string; group?:string; pct?:number; turnId?:string;
-  collabBranchId?:string; agentLabel?:string; harnessId?:string; modelId?:string;
-};
-type TurnTokenUsage = {
-  inputTokens?:number|null; outputTokens?:number|null; cacheReadTokens?:number|null; totalTokens?:number|null;
-};
-type TurnMeta = {
-  turnId?:string; turnKind?:string; harnessId?:string; harnessName?:string; model?:string; reasoningEffort?:string; transportUsed?:string; mode?:string; status?:string;
-  resumedNative?:boolean; handoffApplied?:boolean; durationMs?:number|null; startedAt?:string; completedAt?:string; tokenUsage?:TurnTokenUsage|null;
-  crossReviewMeta?:CrossReviewMeta; collaborationMeta?:CollaborationMeta;
-};
-type WorkspaceFile = WorkspaceFileItem;
-type Study = ResearchStudyItem;
-type Note = {title:string;body:string;at?:number;subId?:string};
-type SkillField={type:string;description?:string;enum?:string[];default?:unknown;unit?:string;maxLength?:number;items?:{type:string}};
-type DeskSkill={execution?:string;id:string;name:string;desc:string;mode:string;category:string;available:boolean;inputSchema:{properties:Record<string,SkillField>;required?:string[]};steps:{tool:string}[]};
-type SkillChoice={id:string;arguments:Record<string,unknown>};
-type ResearchRound={id:number;roundNumber?:number;turnId?:string;question?:string;mode:string;status:string;plan:Step[];steps:Step[];timeline?:ResearchTimelineItem[];sources:Source[];notes:Note[];pct?:number;stage:string;duration?:number;suggestions:string[];skill?:string;answer:string;turnMeta?:TurnMeta};
-type Turn = {turn?:ResearchRound;turnMeta?:TurnMeta;turnKind?:string;crossReviewMeta?:CrossReviewMeta;collaborationMeta?:CollaborationMeta;inlineTokens?:InlineTokenPayload[];id:string;seq?:number;role:string;text:string;streaming?:boolean;feedback?:string;intermediate?:boolean};
-type Answer = {
-  local?:boolean;sessionId?:string;mode?:string;
-  question:string; answer:string; sources:Source[]; steps:Step[]; questions:string[];
-  suggestions:string[]; timeline?:Step[]; notes?:Note[];
-};
-type Choice = {id:string; name:string; description:string; availability:string; kind?:string};
-type DataResult = {rows: Record<string,unknown>[]; tool_name:string; source:string; provider:string; as_of:string; retrieved_at:string; limitations:string[]; export_url?:string};
-type Domain = {name:string; tools:{name:string; description:string; input_schema:{properties:Record<string,unknown>; required?:string[]}}[]};
-
-export interface TerminalModel {
-  openReferences?:()=>void;
-  sessionFamily?:'external_harness'|'builtin'|null;
-  boundaryHint?:string;
-  mountedCapabilities?:MountedCapabilities;
-  turns?:ResearchRound[];
-  workspaceFiles?:WorkspaceFile[];
-  inputFiles?:WorkspaceFile[];
-  artifactFiles?:WorkspaceFile[];
-  userNotes?:UserNotesState;
-  aiNotes?:AiNoteItem[];
-  todoProgress?:TodoProgress | null;
-  todoTree?:TodoTreeTopic[];
-  aiNoteGroups?:AiNoteGroup[];
-  deepResearch?:boolean;
-  notifyOnComplete?:boolean;
-  notifyChannelIds?:string[];
-  hasConfiguredDeliveryChannels?:boolean;
-  organization?:SessionOrganization;
-  qualitySummary?:QualitySummary;
-  m2?:FinGPTM2Api;
-  m3?:FinGPTM3Api;
-  engine:string;desk?:ResearchRound;recipe?:SkillChoice;
-  options:(engine:string,skill?:SkillChoice)=>void;
-  skills:(signal:AbortSignal)=>Promise<DeskSkill[]>;
-  methods:(signal:AbortSignal)=>Promise<DeskSkill[]>;
-  ready:boolean; loading?:boolean; model:string; lastMode:string; running:boolean; canStop:boolean; status:string; duration:number; skillName:string;
-  messages:Turn[]; runError:string; errorReading:boolean; reopen:()=>Promise<void>;
-  queryRows:(id:string,historyId?:string,offset?:number)=>Promise<Record<string,unknown>[]>;
-  refreshHistory:()=>Promise<void>;
-  history:Study[]; sources:Source[]; steps:Step[]; plan:Step[]; notes:string[]; report:string;
-  issues:string[]; quality?:string; files:{url:string;name:string}[];
-  tools:Choice[]; capabilities:Choice[]; toolIds:string[]; methodIds:string[]; formats:string[]|null;
-  directory:()=>Promise<Domain[]>;
-  summarize:(question:string,result:DataResult)=>Answer;
-  lookup:(question:string,signal:AbortSignal)=>Promise<DataResult>;
-  query:(name:string,args:Record<string,unknown>,signal:AbortSignal)=>Promise<DataResult>;
-  send:(question:string,opts?:{
-    deepResearch?:boolean;
-    planFirst?:boolean;
-    selectedSkills?:string[];
-    pinnedSkills?:string[];
-    referencedTickers?:ReferencedTickerPayload[];
-    referencedMaterials?:ReferencedMaterialPayload[];
-    inlineTokens?:InlineTokenPayload[];
-    asOf?:string;
-    focusSelection?:FocusSelection;
-    collaboration?:CollaborationConfig;
-  })=>Promise<void>; cancel:()=>Promise<void>; reset:()=>Promise<void>;
-  prefill:(text:string,replace?:boolean)=>'blocked'|'confirm'|'applied';
-  setDraft:(text:string)=>void; upload:(files:File[])=>Promise<void>; remove:(id:string)=>void;
-  rename:(id:string,title:string)=>Promise<void>; trash:(id:string)=>Promise<void>;
-  choose:(kind:string,id:string)=>void; format:(formats:string[]|null)=>void;
-  vote:(id:string,value:string)=>void; save:(text:string)=>Promise<void>;
-  track:(q:string)=>void; log:(event:string)=>void;
-}
-
-const SLASH_COMMANDS: ReadonlyArray<{ id: string; command: string; description: string }> = [
-  { id: 'deep', command: '/deep', description: '开启或关闭「深度研究」两级树状工作流' },
-  { id: 'plan', command: '/plan', description: '本轮先出研究提纲确认再执行' },
-  { id: 'compare', command: '/compare', description: '多标的标准化横向对比（表格 + 归一化活图 + 差异结论）' },
-  { id: 'collab', command: '/collab', description: '开启或配置多底座协同' },
-  { id: 'model', command: '/model', description: '切换当前会话使用的底座与模型' },
-  { id: 'asof', command: '/asof', description: '设定历史研究时点（PIT 回溯）' },
-  { id: 'attach', command: '/attach', description: '上传本地文件或引用知识库/研报库材料' },
-  { id: 'export', command: '/export', description: '打开导出与沉淀弹层' },
-  { id: 'clear', command: '/clear', description: '新建一条空白研究会话' },
-];
-
-interface MemoryRecallItem {
-  key: string;
-  kind: 'session' | 'report' | 'knowledge';
-  id: string;
-  title: string;
-  subtitle: string;
-  href?: string;
-  version?: string;
-}
-
-interface MemoryRecallState {
-  symbol: string;
-  label: string;
-  items: MemoryRecallItem[];
-}
-
-function buildCompareWorkflowPrompt(rawQuestion: string, tickers: ReferencedTickerPayload[]): string {
-  const tickerList = tickers
-    .map((item) => (item.name && item.name !== item.symbol ? `${item.name}(${item.symbol})` : item.symbol))
-    .filter(Boolean);
-  const targetLabel = tickerList.length >= 2 ? tickerList.join('、') : tickerList[0] || '所选标的';
-  const trimmed = rawQuestion.trim();
-  const directive =
-    '[横向对比工作流] 请严格输出：(1) 标准化横向对比表（覆盖核心财务/估值/增长或费率与跟踪误差等关键口径并统一时间基准）；(2) 至少一张归一化相对走势或核心指标对比交互图表（.chart.json v2）；(3) 核心差异归因与明确配置结论。';
-  if (!trimmed) {
-    return `对 ${targetLabel} 进行标准化横向对比分析。\n\n${directive}`;
-  }
-  return `${trimmed}\n\n${directive}`;
-}
-
-function buildMemoryContextBlock(memories: MemoryRecallItem[]): string {
-  if (!memories.length) return '';
-  const lines = memories.map((m, idx) => {
-    const kindLabel = m.kind === 'session' ? '历史会话' : m.kind === 'report' ? '内部研报' : '知识库文档';
-    const meta = m.subtitle ? `（${m.subtitle}）` : '';
-    return `${idx + 1}. [${kindLabel}] ${m.title}${meta}`;
-  });
-  return `[已挂载历史研究记忆] 请先核对并衔接以下历史研究上下文，指出最新变化与延续/反转结论：\n${lines.join('\n')}`;
-}
-
-type MentionRowItem =
-  | {
-      rowKind: 'ticker';
-      key: string;
-      title: string;
-      subtitle: string;
-      groupLabel: string;
-      token: InlineTokenPayload;
-    }
-  | {
-      rowKind: 'session_file' | 'knowledge' | 'report';
-      key: string;
-      title: string;
-      subtitle: string;
-      groupLabel: '会话文件' | '知识库' | '研报库';
-      fileName: string;
-      format?: string;
-      sourceType?: string;
-      token: InlineTokenPayload;
-    };
-
-function tickerCategoryBadge(assetType?: string): string {
-  const key = String(assetType || '').trim().toLowerCase();
-  if (key === 'etf') return 'ETF';
-  if (key === 'fund') return '基金';
-  if (key === 'index') return '指数';
-  if (key === 'bond') return '债券';
-  if (key === 'commodity') return '商品';
-  if (key === 'futures') return '期货';
-  if (key === 'stock') return '股票';
-  return '标的';
-}
-
-const RECENT_MENTION_TICKERS_KEY = 'rwb:fingpt:recent-tickers:v1';
-
-interface RecentMentionTicker {
-  symbol: string;
-  name: string;
-  market?: string;
-  assetType?: string;
-  subtitle?: string;
-}
-
-function loadRecentMentionTickers(): RecentMentionTicker[] {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return [];
-    const raw = window.localStorage.getItem(RECENT_MENTION_TICKERS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((x) => x && typeof x.symbol === 'string' && x.symbol.trim())
-      .slice(0, 6)
-      .map((x) => ({
-        symbol: String(x.symbol).trim(),
-        name: String(x.name || x.symbol).trim(),
-        ...(x.market ? { market: String(x.market) } : {}),
-        ...(x.assetType ? { assetType: String(x.assetType) } : {}),
-        ...(x.subtitle ? { subtitle: String(x.subtitle) } : {}),
-      }));
-  } catch {
-    return [];
-  }
-}
-
-function saveRecentMentionTicker(item: RecentMentionTicker): RecentMentionTicker[] {
-  const prev = loadRecentMentionTickers().filter((x) => x.symbol.toUpperCase() !== item.symbol.toUpperCase());
-  const next = [item, ...prev].slice(0, 6);
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(RECENT_MENTION_TICKERS_KEY, JSON.stringify(next));
-    }
-  } catch {
-    // ignore storage quota errors
-  }
-  return next;
-}
-
-function buildOrderedMentionRows(
-  mentions: MentionsResponse | null,
-  query: string,
-  recentTickers: RecentMentionTicker[] = [],
-): MentionRowItem[] {
-  if (!mentions && recentTickers.length === 0) return [];
-  const tickerRows: MentionRowItem[] = (mentions?.tickers || []).map((item) => ({
-    rowKind: 'ticker',
-    key: `ticker:${item.symbol}`,
-    title: item.name || item.symbol,
-    subtitle: item.subtitle || [item.symbol, item.market].filter(Boolean).join(' · '),
-    groupLabel: tickerCategoryBadge(item.assetType),
-    token: {
-      kind: 'ticker',
-      id: item.symbol,
-      symbol: item.symbol,
-      label: item.name || item.symbol,
-      ...(item.market ? { market: item.market } : {}),
-      ...(item.assetType ? { asset_type: item.assetType } : {}),
-    },
-  }));
-  const fileRows: MentionRowItem[] = (mentions?.sessionFiles || []).map((item) => {
-    const ext = item.name.includes('.') ? item.name.split('.').pop()?.toLowerCase() : undefined;
-    return {
-      rowKind: 'session_file',
-      key: `file:${item.path}`,
-      title: item.title || item.name,
-      subtitle: item.subtitle || item.path,
-      groupLabel: '会话文件',
-      fileName: item.name || item.path,
-      sourceType: 'session_file',
-      token: {
-        kind: 'file',
-        id: item.path,
-        path: item.path,
-        label: item.name || item.title,
-        ...(ext ? { ext } : {}),
-        source_type: 'session_file',
-      },
-    };
-  });
-  const knowledgeRows: MentionRowItem[] = (mentions?.knowledge || []).map((item) => ({
-    rowKind: 'knowledge',
-    key: `knowledge:${item.id}`,
-    title: item.title,
-    subtitle: item.subtitle || item.kbName || '',
-    groupLabel: '知识库',
-    fileName: item.title,
-    format: item.format,
-    sourceType: 'knowledge',
-    token: {
-      kind: 'knowledge',
-      id: item.sourceId || item.id,
-      label: item.title,
-      ...(item.format ? { ext: item.format } : {}),
-      ...(item.version ? { version: item.version } : {}),
-      source_type: 'knowledge',
-    },
-  }));
-  const reportRows: MentionRowItem[] = (mentions?.reports || []).map((item) => ({
-    rowKind: 'report',
-    key: `report:${item.id}`,
-    title: item.title,
-    subtitle: item.subtitle || item.periodLabel || '',
-    groupLabel: '研报库',
-    fileName: item.title,
-    format: item.format,
-    sourceType: 'report',
-    token: {
-      kind: 'report',
-      id: item.sourceId || item.id,
-      label: item.title,
-      ...(item.format ? { ext: item.format } : {}),
-      ...(item.version ? { version: item.version } : {}),
-      source_type: 'report',
-    },
-  }));
-
-  if (query.trim().length > 0 && tickerRows.length > 0) {
-    return [...tickerRows, ...fileRows, ...knowledgeRows, ...reportRows];
-  }
-  // Empty `@`: prioritize session files -> recently mentioned tickers -> knowledge/reports -> watchlist/benchmark tickers
-  const recentRows: MentionRowItem[] = recentTickers.slice(0, 3).map((item) => ({
-    rowKind: 'ticker',
-    key: `ticker:${item.symbol}`,
-    title: item.name || item.symbol,
-    subtitle: item.subtitle || [item.symbol, item.market].filter(Boolean).join(' · '),
-    groupLabel: tickerCategoryBadge(item.assetType),
-    token: {
-      kind: 'ticker',
-      id: item.symbol,
-      symbol: item.symbol,
-      label: item.name || item.symbol,
-      ...(item.market ? { market: item.market } : {}),
-      ...(item.assetType ? { asset_type: item.assetType } : {}),
-    },
-  }));
-  const seenKeys = new Set<string>(recentRows.map((r) => r.key.toUpperCase()));
-  const dedupedTickers = tickerRows.filter((r) => !seenKeys.has(r.key.toUpperCase()));
-  return [...fileRows, ...recentRows, ...knowledgeRows, ...reportRows, ...dedupedTickers];
-}
-
-function skillBadgeMeta(sk: FinGPTSkillItem): { icon: string; label: string } {
-  const raw = `${sk.instituteGroup || ''} ${sk.instituteGroupName || ''} ${sk.category || ''} ${sk.id}`.toLowerCase();
-  if (/investor|perspective|大师|视角/.test(raw)) return { icon: 'user', label: '投资大师' };
-  if (/personal|custom|user|个人/.test(raw)) return { icon: 'spark', label: '个人技能' };
-  if (/system|workflow|ops|tool|系统|流程/.test(raw)) return { icon: 'slidersHorizontal', label: '系统技能' };
-  return { icon: 'bookOpen', label: '投研技能' };
-}
-
-function FinGPTAutocompleteList({
-  mode,
-  loading,
-  query,
-  mentions,
-  mentionCategories,
-  mentionCategory,
-  onSelectMentionCategory,
-  skills,
-  commands,
-  asOfPresets,
-  selectedSkillIds,
-  activeIndex,
-  onHoverIndex,
-  onPickMention,
-  onPickSkill,
-  onPickAsOfPreset,
-  onRunCommand,
-}: {
-  mode: 'mention' | 'skill' | 'slash' | 'asof';
-  loading: boolean;
-  query: string;
-  mentions: MentionRowItem[];
-  mentionCategories?: string[];
-  mentionCategory?: string;
-  onSelectMentionCategory?: (cat: string) => void;
-  skills: FinGPTSkillItem[];
-  commands: ReadonlyArray<{ id: string; command: string; description: string }>;
-  asOfPresets: AsOfPreset[];
-  selectedSkillIds: Set<string>;
-  activeIndex: number;
-  onHoverIndex: (idx: number) => void;
-  onPickMention: (item: MentionRowItem) => void;
-  onPickSkill: (skill: FinGPTSkillItem) => void;
-  onPickAsOfPreset: (preset: AsOfPreset) => void;
-  onRunCommand: (cmdId: string) => void;
-}) {
-  const listRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const activeEl = listRef.current?.querySelector<HTMLElement>('[data-active="true"]');
-    activeEl?.scrollIntoView?.({ block: 'nearest' });
-  }, [activeIndex, mode, query]);
-
-  const ariaLabel =
-    mode === 'mention'
-      ? '引用标的、文件、知识库或研报'
-      : mode === 'skill'
-        ? '选择投研技能'
-        : mode === 'asof'
-          ? '选择历史研究时点'
-          : '快捷指令';
-
-  return (
-    <div
-      ref={listRef}
-      className="fg-ac-popover"
-      role="listbox"
-      aria-label={ariaLabel}
-      data-autocomplete-popover={mode}
-      data-mention-popover={mode === 'mention' ? 'true' : undefined}
-      data-skill-popover={mode === 'skill' ? 'true' : undefined}
-      data-slash-popover={mode === 'slash' ? 'true' : undefined}
-      data-asof-presets-popover={mode === 'asof' ? 'true' : undefined}
-    >
-      {mode === 'mention' ? (
-        loading && mentions.length === 0 ? (
-          <p className="fg-ac-empty">正在检索标的与投研资料…</p>
-        ) : mentions.length === 0 ? (
-          <p className="fg-ac-empty">{query ? `未找到匹配「${query}」的标的或资料` : '暂无可引用的会话文件或资料'}</p>
-        ) : (
-          <>
-            {mentionCategories && mentionCategories.length >= 2 && onSelectMentionCategory && (
-              <div className="fg-ac-filter-bar" role="tablist" aria-label="按品类筛选候选" data-mention-filter-bar="true">
-                {['全部', ...mentionCategories].map((cat) => {
-                  const selected = (mentionCategory || '全部') === cat;
-                  return (
-                    <button
-                      key={cat}
-                      type="button"
-                      role="tab"
-                      aria-selected={selected}
-                      className="fg-ac-filter-chip"
-                      data-mention-filter={cat}
-                      data-active={selected ? 'true' : undefined}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => onSelectMentionCategory(cat)}
-                    >
-                      {cat}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            <div className="fg-ac-scroll-list">
-            {mentions.map((item, idx) => {
-              const active = idx === activeIndex;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  role="option"
-                  aria-selected={active}
-                  className="fg-ac-row"
-                  data-ac-index={idx}
-                  data-mention-option={item.key}
-                  data-mention-kind={item.rowKind}
-                  data-active={active ? 'true' : undefined}
-                  onMouseEnter={() => onHoverIndex(idx)}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => onPickMention(item)}
-                >
-                  <span className="fg-ac-lead-icon" data-mention-icon={item.rowKind}>
-                    {item.rowKind === 'ticker' ? (
-                      <InlineTokenGlyph token={item.token} size={15} />
-                    ) : (
-                      <FileTypeIcon
-                        name={item.fileName}
-                        format={item.format}
-                        sourceType={item.sourceType}
-                        size={15}
-                      />
-                    )}
-                  </span>
-                  <span className="fg-ac-title">{item.title}</span>
-                  {item.subtitle && <span className="fg-ac-desc is-num">{item.subtitle}</span>}
-                  <span className="fg-ac-badge" data-mention-badge={item.groupLabel}>
-                    <span>{item.groupLabel}</span>
-                  </span>
-                </button>
-              );
-            })}
-            </div>
-          </>
-        )
-      ) : mode === 'skill' ? (
-        loading ? (
-          <p className="fg-ac-empty">正在读取投研技能目录…</p>
-        ) : skills.length === 0 ? (
-          <p className="fg-ac-empty">{query ? `未找到匹配「${query}」的技能` : '暂无可用投研技能'}</p>
-        ) : (
-          skills.map((sk, idx) => {
-            const active = idx === activeIndex;
-            const chosen = selectedSkillIds.has(sk.id);
-            const badge = skillBadgeMeta(sk);
-            return (
-              <button
-                key={sk.id}
-                type="button"
-                role="option"
-                aria-selected={active}
-                className="fg-ac-row"
-                data-ac-index={idx}
-                data-skill-option={sk.id}
-                data-active={active ? 'true' : undefined}
-                data-selected={chosen ? 'true' : undefined}
-                onMouseEnter={() => onHoverIndex(idx)}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => onPickSkill(sk)}
-              >
-                <span className="fg-ac-lead-icon fg-ac-lead-icon--skill">
-                  <InlineTokenGlyph token={{ kind: 'skill', id: sk.id, label: sk.name }} size={14} />
-                </span>
-                <span className="fg-ac-title">{sk.name || sk.id}</span>
-                {sk.description && <span className="fg-ac-desc">{sk.description}</span>}
-                <span className="fg-ac-badge" data-skill-badge={badge.label}>
-                  <ShellIcon name={badge.icon} />
-                  <span>{badge.label}</span>
-                </span>
-              </button>
-            );
-          })
-        )
-      ) : mode === 'asof' ? (
-        <>
-          {asOfPresets.map((preset, idx) => {
-            const active = idx === activeIndex;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                role="option"
-                aria-selected={active}
-                className="fg-ac-row"
-                data-ac-index={idx}
-                data-asof-preset={preset.date}
-                data-active={active ? 'true' : undefined}
-                onMouseEnter={() => onHoverIndex(idx)}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => onPickAsOfPreset(preset)}
-              >
-                <span className="fg-ac-lead-icon fg-ac-lead-icon--asof">
-                  <InlineTokenGlyph token={{ kind: 'asof', date: preset.date, label: preset.label }} size={14} />
-                </span>
-                <span className="fg-ac-title">{preset.name}</span>
-                <span className="fg-ac-desc is-num">{preset.date}</span>
-                <span className="fg-ac-badge">历史时点</span>
-              </button>
-            );
-          })}
-          <p className="fg-ac-hint">支持直接输入 YYYY-MM-DD / YYYYMMDD / YYYY/MM/DD（合法历史日期自动成块）</p>
-        </>
-      ) : commands.length === 0 ? (
-        <p className="fg-ac-empty">未找到匹配指令</p>
-      ) : (
-        commands.map((cmd, idx) => {
-          const active = idx === activeIndex;
-          return (
-            <button
-              key={cmd.id}
-              type="button"
-              role="option"
-              aria-selected={active}
-              className="fg-ac-row"
-              data-ac-index={idx}
-              data-slash-option={cmd.id}
-              data-active={active ? 'true' : undefined}
-              onMouseEnter={() => onHoverIndex(idx)}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onRunCommand(cmd.id)}
-            >
-              <span className="fg-ac-title">{cmd.command}</span>
-              <span className="fg-ac-desc">{cmd.description}</span>
-            </button>
-          );
-        })
-      )}
-    </div>
-  );
-}
-
-const researchModes = [
-  {value:'quick', label:'常规对话'},
-  {value:'deep', label:'深度研究'},
-  {value:'agent', label:'深度研究'},
-];
-const labels:Record<string,string> = {completed:'已完成',done:'已完成',success:'已完成',failed:'失败',running:'执行中',in_progress:'执行中',pending:'待处理',cancelled:'已停止',passed:'核验通过',incomplete:'有待核实',invalid:'检查未通过',unavailable:'不可用',limited:'受限',available:'可用',credential_required:'需要授权',blocked_config:'待配置'};
-const errorText = (err:unknown)=>err instanceof Error ? err.message : '操作未完成，请重试。';
-function sourceNumber(s:Source,i:number) {
-  return /^S[1-9]\d*$/.test(s.id)?Number(s.id.slice(1)):i+1;
-}
-
-const citationPattern=/\[(S\d+|(?:dataset|file):[^\]\s]+)\]/;
-
-// Only strip complete trailing bibliographies / redundant appendix lists when Research Space already shows them.
-// Keep mid-report prose, code blocks, and raw exports intact.
-function stripTrailingAppendixSections(text:string,hasRefs:boolean,hasFiles:boolean):string {
-  if(!hasRefs && !hasFiles)return text;
-  const lines=text.split(/\r?\n/);
-  let inFence=false;
-  const headingIndices:number[]=[];
-  for(let i=0;i<lines.length;i++){
-    if(/^\s*(```|~~~)/.test(lines[i])){inFence=!inFence;continue;}
-    if(!inFence && /^#{1,6}\s+/.test(lines[i]))headingIndices.push(i);
-  }
-  let cutEnd=lines.length;
-  for(let h=headingIndices.length-1;h>=0;h--){
-    const idx=headingIndices[h];
-    const heading=lines[idx].replace(/^#{1,6}\s+/,'').replace(/[：:]\s*$/,'').trim();
-    const isWebAppendix=hasRefs && /^(?:外部网页来源(?:（[^）]*）|\([^)]*\))?|网页来源(?:（[^）]*）|\([^)]*\))?|外部参考链接|参考网页)$/.test(heading);
-    const isFilesAppendix=hasFiles && /^(?:交付文件|产物清单|工作区文件|输出文件|生成文件|附件清单)(?:（[^）]*）|\([^)]*\))?$/.test(heading);
-    if(!isWebAppendix && !isFilesAppendix)break;
-    const bodyLines=lines.slice(idx+1,cutEnd).map(l=>l.trim()).filter(Boolean);
-    if(!bodyLines.length){cutEnd=idx;continue;}
-    const looksLikeList=bodyLines.every(l=>/^([-*+]\s|\d+[.)]\s|\|)/.test(l));
-    const hasUrlsOrFiles=isWebAppendix
-      ? bodyLines.some(l=>/https?:\/\//i.test(l))
-      : bodyLines.some(l=>/\b(?:artifacts|uploads|references)\/|\.(?:png|csv|xlsx?|py|md|pdf|docx|json)\b/i.test(l));
-    if(looksLikeList && hasUrlsOrFiles){
-      cutEnd=idx;
-      continue;
-    }
-    break;
-  }
-  return cutEnd<lines.length ? lines.slice(0,cutEnd).join('\n').trim() : text;
-}
-
-function splitSources(text:string,refs:Source[],hasWorkspaceFiles=false) {
-  const details=new Map<number,string>();
-  const cleanedTail=stripTrailingAppendixSections(text,refs.length>0,hasWorkspaceFiles);
-  const original={text:cleanedTail,details};
-  const lines=cleanedTail.split(/\r?\n/);
-  const start=lines.findIndex(line=>/^#{1,6}\s+(来源|来源与证据范围|参考来源|参考资料)\s*[：:]?\s*$/.test(line));
-  if(start<0 || lines.slice(0,start).some(line=>/^\s*(```|~~~)/.test(line)))return original;
-  const ids=new Set(refs.map(item=>item.id));
-  const entries=new Map<number,string>();
-  let end=start+1;
-  for(;end<lines.length;end++){
-    const line=lines[end];
-    if(!line.trim())continue;
-    const match=line.match(/^[-*+]\s+(?:\*\*)?\[S([1-9]\d*)\](?:\*\*)?\s+(.+)$/);
-    if(!match){
-      if(/^\s*(?:[-*+]\s|\d+[.)]\s|\[S|\s)/.test(line))return original;
-      break;
-    }
-    const n=Number(match[1]);
-    if(!ids.has('S'+match[1]) || entries.has(n) || citationPattern.test(match[2]))return original;
-    entries.set(n,match[2]);
-  }
-  if(!entries.size)return original;
-  const withoutBib=[...lines.slice(0,start),'',...lines.slice(end)].join('\n').trim();
-  return {text:stripTrailingAppendixSections(withoutBib,refs.length>0,hasWorkspaceFiles),details:entries};
-}
-
-function SourceCard({item,n,t,focused,historyId,detail}:{detail?:string;item:Source;n:number;t:TerminalModel;focused:boolean;historyId?:string}) {
-  const [rows,setRows]=useState<Record<string,unknown>[]>();
-  const [loading,setLoading]=useState(false);
-  const [error,setError]=useState('');
-  const [expanded,setExpanded]=useState(false);
-  const url=sanitizeHref(item.url);
-  async function inspect() {
-    if(rows || !item.datasetId){setExpanded(!expanded);return;}
-    setLoading(true);setError('');
-    try{
-      const result=await t.queryRows(item.datasetId,historyId,item.row_offset);
-      if(!result.length)throw new Error('这条快照记录暂时无法读取。');
-      setRows(result);setExpanded(true);
-    }
-    catch(e){setError(errorText(e));t.log('source_unavailable');}
-    finally{setLoading(false);}
-  }
-  const label=item.provider==='ext_alphadesk'?'AlphaDesk':item.provider;
-  const kindBadge=item.sourceKind==='datahub'
-    ? <Badge size="sm" tone="info" className="fg-source-kind" data-source-kind="datahub">DataHub</Badge>
-    : item.sourceKind==='web'
-      ? <Badge size="sm" tone="warning" className="fg-source-kind" data-source-kind="web">外部网页</Badge>
-      : item.sourceKind==='document'
-        ? <Badge size="sm" tone="neutral" className="fg-source-kind" data-source-kind="document">文档</Badge>
-        : null;
-  const metaParts=[item.channel,label,item.asof,item.accessedAt?`访问时间 ${item.accessedAt}`:''].filter(v=>v && v!==item.title);
-  return <li id={'fg-source-'+n} tabIndex={-1} data-active={focused} data-source-kind={item.sourceKind || undefined}>
-    <span className="fg-source-id" aria-label={'S'+n}>S{n}</span>
-    <div className="fg-source-body" data-snapshot={Boolean(item.datasetId)}>
-      <div className="fg-source-head">
-        <strong>{url ? <a href={url} target="_blank" rel="noopener noreferrer">{item.title || item.id}{item.sourceKind==='web' && <ShellIcon name="externalLink"/>}</a> : item.title || item.id}</strong>
-        {kindBadge}
-      </div>
-
-      {detail ? <details className="fg-source-detail">
-        <summary>{detail.split(/\s+·\s+/).filter(part=>/日期|时间|截至|核验|验证|\d{4}-\d\d-/.test(part)).join(' · ') || '来源详情'}</summary>
-        <small>{[item.channel,label].filter(v=>v && !detail.includes(v)).join(' · ')}</small>
-        <p>{detail}</p>
-        {item.asof && <small>来源时间 {item.asof}</small>}
-      </details> : <small className="fg-ref-meta">{metaParts.join(' · ')}</small>}
-      {item.excerpt && <p>{item.excerpt}</p>}
-      {item.datasetId && <Button size="sm" variant="ghost" className="fg-preview-data" aria-label={expanded?'收起数据':'查看数据'} data-tooltip={expanded?'收起数据':'查看数据'} pending={loading} onClick={()=>void inspect()}>
-        {expanded?'收起':'查看'}</Button>}
-      {error && <small role="alert">{error}</small>}
-      {expanded && rows && <div className="fg-source-rows"><small>{item.row_offset===undefined?'快照前 '+rows.length+' 条':'原始快照第 '+(item.row_offset+1)+' 条'}</small>
-        <pre>{JSON.stringify(rows,null,2)}</pre></div>}
-    </div>
-  </li>;
-}
-
-function formatMetaDuration(durationMs?:number|null) {
-  if(typeof durationMs!=='number' || !Number.isFinite(durationMs) || durationMs<0)return '--';
-  return durationMs<1000?`${Math.round(durationMs)}ms`:`${(durationMs/1000).toFixed(1)}s`;
-}
-
-function formatMetaTokensSummary(usage?:TurnTokenUsage|null) {
-  if(!usage)return '';
-  const input=typeof usage.inputTokens==='number' && Number.isFinite(usage.inputTokens) ? usage.inputTokens : null;
-  const output=typeof usage.outputTokens==='number' && Number.isFinite(usage.outputTokens) ? usage.outputTokens : null;
-  const total=typeof usage.totalTokens==='number' && Number.isFinite(usage.totalTokens) ? usage.totalTokens : null;
-  const fmt=(n:number)=>n.toLocaleString('en-US');
-  if(input!==null || output!==null){
-    return `Token ${input!==null?fmt(input):'--'} / ${output!==null?fmt(output):'--'}`;
-  }
-  if(total!==null)return `Token ${fmt(total)}`;
-  return '';
-}
-
-function collabBranchStateBadge(status?:string):{label:string;tone:'neutral'|'success'|'warning'|'danger'} {
-  const key=(status || 'pending').toLowerCase();
-  if(key==='running' || key==='in_progress')return {label:'工作中',tone:'neutral'};
-  if(key==='completed' || key==='done')return {label:'已完成',tone:'success'};
-  if(key==='failed')return {label:'失败降级',tone:'danger'};
-  if(key==='cancelled')return {label:'已停止',tone:'warning'};
-  return {label:'等待中',tone:'neutral'};
-}
-
-function formatWorkedDuration(durationMs?:number|null) {
-  if(typeof durationMs!=='number' || !Number.isFinite(durationMs) || durationMs<=0)return '';
-  const totalSec=Math.max(1,Math.round(durationMs/1000));
-  if(totalSec<60)return `${(durationMs/1000).toFixed(1)} 秒`;
-  const mins=Math.floor(totalSec/60);
-  const secs=totalSec%60;
-  return secs>0?`${mins} 分 ${secs} 秒`:`${mins} 分钟`;
-}
-
-function formatLiveTimer(elapsedSec:number) {
-  const safe=Math.max(0,Math.floor(elapsedSec));
-  const mins=String(Math.floor(safe/60)).padStart(2,'0');
-  const secs=String(safe%60).padStart(2,'0');
-  return `${mins}:${secs}`;
-}
-
-function formatCompletedClock(rawTs?:string) {
-  if(!rawTs)return '';
-  const dt=new Date(rawTs);
-  if(Number.isNaN(dt.valueOf()))return '';
-  return dt.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
-}
-
-function formatCliErrorBanner(rawError:string):{title:string;detail:string;raw:string;needsAgentSettings:boolean}|null {
-  const raw=rawError.trim();
-  if(!raw)return null;
-  if(/MISSING_CREDENTIAL|ANTHROPIC_API_KEY|OPENAI_API_KEY|DEEPSEEK_API_KEY|api[_ ]?key.*missing|未配置.*凭据/i.test(raw)){
-    return {title:'外部 Agent 凭据未配置或已失效',detail:'请在「设置 → 外部 Agent」检查 API Key 或重新登录对应 CLI 工具。',raw,needsAgentSettings:true};
-  }
-  if(/ENOENT|command not found|missing_binary|not installed|未安装|未检测到.*CLI/i.test(raw)){
-    return {title:'未检测到外部 Agent CLI 可执行文件',detail:'请确认本机已安装对应 CLI，或在「设置 → 外部 Agent」中检查命令路径并重新探测。',raw,needsAgentSettings:true};
-  }
-  if(/HTTP\s*40[13]|unauthorized|authentication|invalid[_ ]?api[_ ]?key|token expired|login required|认证失败|登录已过期/i.test(raw)){
-    return {title:'外部 Agent 认证失效或权限不足',detail:'当前外部 Agent 登录态已过期或无模型权限，请在「设置 → 外部 Agent」重新探测或更新凭据。',raw,needsAgentSettings:true};
-  }
-  if(/HTTP\s*429|rate[_ ]?limit|quota|insufficient_quota|billing|额度不足|限流/i.test(raw)){
-    return {title:'外部 Agent 额度不足或触发限流',detail:'当前模型请求达到限流或配额上限，可切换其他底座/模型后重试本轮。',raw,needsAgentSettings:true};
-  }
-  if(/timeout|timed out|deadline exceeded|执行超时/i.test(raw)){
-    return {title:'外部 Agent 执行超时',detail:'已保留已完成步骤与中间产物，可适当缩小研究范围或直接重试本轮。',raw,needsAgentSettings:false};
-  }
-  if(/ECONNREFUSED|unreachable|connect error|network error|connection reset/i.test(raw)){
-    return {title:'无法连接外部 Agent 服务',detail:'请检查本地服务或网络代理状态，并在「设置 → 外部 Agent」重新探测连接。',raw,needsAgentSettings:true};
-  }
-  return {title:'本轮研究未完成',detail:raw,raw,needsAgentSettings:false};
-}
-
-function workspaceFileIcon(name:string, mime?:string) {
-  const lower=name.toLowerCase();
-  if((mime && mime.startsWith('image/')) || /\.(png|jpe?g|svg|webp|gif)$/.test(lower))return 'image';
-  if(/\.(py|js|mjs|ts|tsx|json|sh|sql)$/.test(lower))return 'code';
-  if(/\.(csv|xlsx?|tsv)$/.test(lower))return 'table';
-  return 'document';
-}
-
-function formatFileSize(bytes?:number|null) {
-  if(typeof bytes!=='number' || !Number.isFinite(bytes) || bytes<0)return '';
-  if(bytes<1024)return `${bytes} B`;
-  if(bytes<1024*1024)return `${(bytes/1024).toFixed(1)} KB`;
-  return `${(bytes/(1024*1024)).toFixed(1)} MB`;
-}
-
-const categoryLabels:Record<string,string>={uploads:'上传',references:'引用',artifacts:'产出'};
-
-function WorkspaceFileRow({file}:{file:WorkspaceFile}) {
-  const [open,setOpen]=useState(false);
-  const [previewText,setPreviewText]=useState<string|null>(null);
-  const [previewError,setPreviewError]=useState('');
-  const [loadingPreview,setLoadingPreview]=useState(false);
-  const previewHref=sanitizeHref(file.previewUrl);
-  const downloadHref=sanitizeHref(file.downloadUrl || file.previewUrl);
-  const isImage=(file.mimeType && file.mimeType.startsWith('image/')) || /\.(png|jpe?g|svg|webp|gif)$/i.test(file.name);
-  const isTextPreviewable=!isImage && /\.(md|txt|py|csv|json|js|mjs|ts|tsx|log|yaml|yml|sql|html|css)$/i.test(file.name);
-
-  async function togglePreview() {
-    if(open){setOpen(false);return;}
-    setOpen(true);
-    if(isImage || !isTextPreviewable || previewText!==null || !previewHref)return;
-    setLoadingPreview(true);setPreviewError('');
-    try{
-      const res=await fetch(previewHref,{credentials:'same-origin'});
-      if(!res.ok)throw new Error(`无法预览（HTTP ${res.status}）`);
-      setPreviewText((await res.text()).slice(0,24000));
-    }catch(err){setPreviewError(errorText(err));}
-    finally{setLoadingPreview(false);}
-  }
-
-  return <li className="fg-workspace-file-row" data-workspace-file={file.path}>
-    <div className="fg-workspace-file-head">
-      <ShellIcon name={workspaceFileIcon(file.name,file.mimeType)}/>
-      <span className="fg-workspace-file-name" data-tooltip={file.path}>{file.name}</span>
-      <Badge size="sm" tone="neutral">{categoryLabels[file.category] || file.category}</Badge>
-      {formatFileSize(file.sizeBytes) && <small className="is-num">{formatFileSize(file.sizeBytes)}</small>}
-      <div className="fg-workspace-file-actions">
-        {previewHref && (isImage || isTextPreviewable) && <Button size="sm" variant="ghost" aria-expanded={open} pending={loadingPreview} onClick={()=>void togglePreview()}>
-          {open?'收起':'预览'}
-        </Button>}
-        {downloadHref && <a className="rwb-button" data-variant="ghost" data-size="sm" href={downloadHref} download={file.name} aria-label={`下载 ${file.name}`} data-tooltip="下载">
-          <ShellIcon name="download"/>
-        </a>}
-      </div>
-    </div>
-    {open && <div className="fg-workspace-preview">
-      {isImage && previewHref && <img src={previewHref} alt={file.name}/>}
-      {previewError && <small role="alert" className="fg-error">{previewError}</small>}
-      {!isImage && previewText!==null && <pre>{previewText}</pre>}
-    </div>}
-  </li>;
-}
-
-const kinds:Record<string,string>={'金融数据库':'基础数据库','宏观数据库':'基础数据库','公告资讯':'研究调研','指标':'基础数据库'};
-function toolGroup(s:Step) {
-  if(s.group)return kinds[s.group]||s.group;
-  if(/news|announcements|intel|reports|transcript|wechat/.test(s.name||''))return '研究调研';
-  if(/skill|agent|strategy|glossary|framework|pressure|signal/.test((s.name||'')+(s.hint||'')))return '研究洞察';
-  return '基础数据库';
-}
-function toolQuery(s:Step) {
-  if(s.hint)return s.hint;
-  try {
-    const a=JSON.parse(s.args || '{}');
-    const query=a.query || a.keyword || a.code || a.codes || a.asset || a.assets || a.symbol || a.series || a.index || a.metric || a.dataset || s.title;
-    return Array.isArray(query)?query.join('、'):String(query);
-  } catch {return s.title;}
-}
-function durationLabel(ms?:number) {
-  if(ms===undefined || !Number.isFinite(ms) || ms<0)return '';
-  return ms<1000?`${ms} 毫秒`:`${(ms/1000).toFixed(1)} 秒`;
-}
-function StepLine({step:s,m2Mode=false}:{step:Step;m2Mode?:boolean}) {
-  const [expanded,setExpanded]=useState(false);
-  const query=toolQuery(s);
-  const visual=classifyStepVisual(s,{legacyAlphaDesk:!m2Mode});
-  const isRunning=s.status==='running' || s.status==='in_progress';
-  const iconName=isRunning?'loaderDashed':visual.icon;
-  if(s.kind==='summary'||s.kind==='note')return <div className="fg-intro">{s.detail || s.title}</div>;
-  const special=s.name && /^(research_|skill|subagent|ask_user|rwb_record)/.test(s.name);
-  const displayQuery=s.kind==='file' && !m2Mode
-    ? '完成'+s.title.replace(/^新建 /,'创建文件 ').replace(/^更新 /,'修改文件 ')
-    : (visual.cleanTitle && visual.cleanTitle !== s.title ? visual.cleanTitle : query);
-  return <div className="fg-step" data-status={s.status} data-kind={s.kind || 'tool'} data-step-icon={iconName}>
-    <Button variant="ghost" size="sm" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}
-      data-tooltip={[s.kind==='thinking'?'思考过程':toolGroup(s),s.name,query,s.reason].filter(Boolean).join(' · ')}>
-      <ShellIcon name={iconName}/>
-      {s.kind==='thinking' ? <span className="fg-step-query">{s.title || '思考过程'}</span>
-        : s.kind==='tool' && !special ? <>
-        {visual.verb && <span>{visual.verb}</span>}<span className="fg-step-query">{displayQuery}</span>
-      </> : <>
-        {m2Mode && visual.verb && <span>{visual.verb}</span>}<span className="fg-step-query">{displayQuery}</span>
-      </>}
-      {s.reason && s.reason!=='未确认完成' && <span className="fg-reason">{s.reason}</span>}
-      {(s.agentLabel || s.collabBranchId) && (() => {
-        const { display, full } = compactAgentBadgeLabel(s.agentLabel, s.harnessId, s.collabBranchId);
-        return display ? (
-          <span className="fg-branch-badge" data-branch-badge={full} title={full}>
-            {s.harnessId && <ProviderIcon id={s.harnessId} size={12} />}
-            <span>{display}</span>
-          </span>
-        ) : null;
-      })()}
-      {(s.kind==='tool' || s.kind==='step') && durationLabel(s.ms) && <span className="fg-elapsed">{durationLabel(s.ms)}</span>}
-    </Button>
-    {expanded && <div className="fg-detail">
-      <strong>{s.name || s.title}</strong> · {labels[s.status] || s.status}
-      {s.kind==='tool' && <> · {toolGroup(s)}</>}
-      {s.args && s.args!=='{}' && <pre>{s.args}</pre>}{s.detail && <div className="fg-step-body">{s.detail}</div>}
-    </div>}
-  </div>;
-}
-function Activity({steps,m2Mode=false}:{steps:Step[];m2Mode?:boolean}) {
-  return <div className="fg-steps">{steps.map((s,i)=><StepLine key={s.callId||s.seq||i} step={s} m2Mode={m2Mode}/>)}</div>;
-}
-const GENERIC_THINKING_RE=/^(?:推理思考|思考过程|思考中|thinking|reasoning|分析中)\.{0,3}$/i;
-
-function isEmptyGenericThinking(item:{kind?:string;title?:string;summary?:string;detail?:string}) {
-  if((item.kind || '').toLowerCase()!=='thinking')return false;
-  const text=(item.summary || item.title || '').trim();
-  const detail=(item.detail || '').trim();
-  if(detail)return false;
-  return !text || GENERIC_THINKING_RE.test(text);
-}
-
-type TimelineGroupCategory='tool'|'command'|'file_write'|'file_read'|'web_search'|'skill'|'thinking'|'mixed';
-
-function timelineActionCategory(item:ResearchTimelineItem):TimelineGroupCategory {
-  const kind=(item.kind || '').toLowerCase();
-  const tool=(item.innerToolName || item.toolName || '').toLowerCase();
-  if(kind==='thinking')return 'thinking';
-  if(kind==='skill' || item.skillId || item.skillName)return 'skill';
-  if(kind==='command' || /^(exec|bash|shell|run_command|execute_command)$/.test(tool))return 'command';
-  if(kind==='file_write' || /^(write|edit|multiedit|write_file|edit_file|create_file|update_file|apply_patch)$/.test(tool))return 'file_write';
-  if(kind==='file_read' || /^(read|read_file|view_file|cat|head|grep|glob|ls|list_dir)$/.test(tool))return 'file_read';
-  if(kind==='web_search' || /web_?search|web_?fetch|tavily|search_web/.test(tool))return 'web_search';
-  return 'tool';
-}
-
-function timelineItemToStep(item:ResearchTimelineItem):Step {
-  return {
-    callId:item.id,
-    seq:item.seq,
-    kind:item.kind==='thinking'?'thinking':item.kind==='skill'?'skill':item.kind==='command'?'command':item.kind==='file_write'?'file_write':item.kind==='file_read'?'file_read':item.kind==='web_search'?'web_search':'tool',
-    name:item.innerToolName || item.toolName || '',
-    innerToolName:item.innerToolName,
-    skillId:item.skillId,
-    skillName:item.skillName,
-    title:item.summary || item.innerToolName || item.toolName || '执行步骤',
-    status:item.status || 'completed',
-    args:item.args,
-    detail:item.detail,
-    ms:item.durationMs,
-    turnId:item.turnId,
-    collabBranchId:item.collabBranchId,
-    agentLabel:item.agentLabel,
-    harnessId:item.harnessId,
-    modelId:item.modelId,
-  };
-}
-
-function stepToTimelineItem(s:Step,idx:number):ResearchTimelineItem {
-  const unwrapped=unwrapStepDisplay(s);
-  const rawKind=(s.kind || 'tool').toLowerCase();
-  const kind=rawKind==='thinking'?'thinking'
-    :rawKind==='skill'||unwrapped.skillName?'skill'
-      :rawKind==='file'?'file_write'
-        :rawKind==='tool'?'tool_call'
-          :rawKind;
-  return {
-    id:s.callId || `step-${s.seq || idx+1}`,
-    seq:s.seq || idx+1,
-    turnId:s.turnId,
-    type:'action',
-    kind,
-    toolName:unwrapped.realToolName || s.name,
-    innerToolName:s.innerToolName || unwrapped.realToolName,
-    skillId:s.skillId,
-    skillName:s.skillName || unwrapped.skillName,
-    status:s.status || 'completed',
-    summary:unwrapped.displayLabel || s.title,
-    detail:s.detail,
-    args:s.args,
-    durationMs:s.ms,
-    collabBranchId:s.collabBranchId,
-    agentLabel:s.agentLabel,
-    harnessId:s.harnessId,
-    modelId:s.modelId,
-  };
-}
-
-type TimelineRenderBlock=
-  | {type:'narration';key:string;item:ResearchTimelineItem}
-  | {type:'milestone';key:string;item:ResearchTimelineItem}
-  | {type:'single';key:string;item:ResearchTimelineItem}
-  | {type:'group';key:string;category:TimelineGroupCategory;items:ResearchTimelineItem[]};
-
-function groupTimelineBlocks(items:ResearchTimelineItem[]):TimelineRenderBlock[] {
-  const filtered=items.filter(item=>item.type!=='final_answer' && item.kind!=='final_answer' && !isEmptyGenericThinking(item));
-  const blocks:TimelineRenderBlock[]=[];
-  let pendingItems:ResearchTimelineItem[]=[];
-  let pendingCats:TimelineGroupCategory[]=[];
-
-  const flushPending=()=>{
-    if(!pendingItems.length)return;
-    if(pendingItems.length===1){
-      blocks.push({type:'single',key:pendingItems[0].id,item:pendingItems[0]});
-    }else{
-      const uniqueCats=Array.from(new Set(pendingCats));
-      const groupCategory:TimelineGroupCategory=uniqueCats.length===1 ? uniqueCats[0] : 'mixed';
-      blocks.push({
-        type:'group',
-        key:`grp-${pendingItems[0].id}-${pendingItems.length}`,
-        category:groupCategory,
-        items:[...pendingItems],
-      });
-    }
-    pendingItems=[];
-    pendingCats=[];
-  };
-
-  for(const item of filtered){
-    if(item.type==='narration' || item.kind==='narration'){
-      flushPending();
-      if(item.summary?.trim()){
-        blocks.push({type:'narration',key:item.id,item});
-      }
-      continue;
-    }
-    if(item.type==='system_milestone' || ['compaction','handoff','steer','collab_plan','collab_synthesis'].includes((item.kind||'').toLowerCase())){
-      flushPending();
-      blocks.push({type:'milestone',key:item.id,item});
-      continue;
-    }
-    const cat=timelineActionCategory(item);
-    if(cat==='thinking' || cat==='skill'){
-      flushPending();
-      blocks.push({type:'single',key:item.id,item});
-      continue;
-    }
-    pendingItems.push(item);
-    pendingCats.push(cat);
-  }
-  flushPending();
-  return blocks;
-}
-
-function summarizeCategoryClause(category:TimelineGroupCategory,items:ResearchTimelineItem[],hasRunning:boolean):string {
-  const count=items.length;
-  const names=Array.from(new Set(items.map(it=>it.skillName || it.innerToolName || it.toolName || it.summary).filter(Boolean)));
-  const preview=names.slice(0,2).join('、');
-  if(category==='command'){
-    return hasRunning?`正在运行 ${count} 条命令`:`已运行 ${count} 条命令`;
-  }
-  if(category==='file_write'){
-    return hasRunning?`正在更改 ${count} 个文件`:`已更改 ${count} 个文件`;
-  }
-  if(category==='file_read'){
-    return hasRunning?`正在读取 ${count} 个文件`:`已读取 ${count} 个文件`;
-  }
-  if(category==='web_search'){
-    return hasRunning?`正在联网搜索 ${count} 次`:`已联网搜索 ${count} 次`;
-  }
-  if(category==='skill'){
-    return preview?`已调用技能 · ${preview}${names.length>2?` 等 ${count} 项`:''}`:`已调用 ${count} 项技能`;
-  }
-  return preview?`已调用 ${preview} 等 ${count} 项工具`:`已调用 ${count} 项工具`;
-}
-
-function summarizeActionGroup(category:TimelineGroupCategory,items:ResearchTimelineItem[]):{icon:string;label:string} {
-  const hasRunning=items.some(it=>it.status==='running' || it.status==='in_progress');
-  if(category==='mixed'){
-    const buckets=new Map<TimelineGroupCategory,ResearchTimelineItem[]>();
-    for(const it of items){
-      const c=timelineActionCategory(it);
-      const list=buckets.get(c) || [];
-      list.push(it);
-      buckets.set(c,list);
-    }
-    const clauses=Array.from(buckets.entries()).map(([c,list])=>
-      summarizeCategoryClause(c,list,list.some(it=>it.status==='running' || it.status==='in_progress')),
-    );
-    const primaryCat=Array.from(buckets.keys())[0];
-    const icon=hasRunning?'loaderDashed':primaryCat==='file_write'?'fileEdit':primaryCat==='command'?'hammer':'hammer';
-    return {icon,label:clauses.join(' 和 ')};
-  }
-  const label=summarizeCategoryClause(category,items,hasRunning);
-  if(category==='command')return {icon:hasRunning?'loaderDashed':'terminal',label};
-  if(category==='file_write')return {icon:hasRunning?'loaderDashed':'fileEdit',label};
-  if(category==='file_read')return {icon:hasRunning?'loaderDashed':'eye',label};
-  if(category==='web_search')return {icon:hasRunning?'loaderDashed':'globe',label};
-  if(category==='skill')return {icon:hasRunning?'loaderDashed':'zap',label};
-  const hasDatahub=items.some(it=>/rwb_|search_assets|get_stock_|get_index_|search_announcements|search_research_reports|get_financial_news|datahub|pit_/i.test(`${it.innerToolName||''} ${it.toolName||''}`));
-  return {icon:hasRunning?'loaderDashed':hasDatahub?'database':'hammer',label};
-}
-
-function TimelineActionGroup({category,items}:{category:TimelineGroupCategory;items:ResearchTimelineItem[]}) {
-  const [open,setOpen]=useState(false);
-  const {icon,label}=summarizeActionGroup(category,items);
-  const failedCount=items.filter(it=>it.status==='failed').length;
-  const groupClock=formatCompletedClock(items.at(-1)?.createdAt);
-  return <div className="fg-tl-group" data-tl-group={category} data-open={open || undefined}>
-    <button type="button" className="fg-tl-group-trigger" aria-expanded={open} data-step-icon={icon} onClick={()=>setOpen(v=>!v)}>
-      <ShellIcon name={icon}/>
-      <span className="fg-tl-group-label">{label}</span>
-      {failedCount>0 && <span className="fg-tl-group-fail is-num">{failedCount} 项失败</span>}
-      {groupClock && <time className="fg-tl-group-ts is-num">{groupClock}</time>}
-    </button>
-    {open && <div className="fg-tl-group-items">
-      {items.map((item,idx)=><StepLine key={item.id || idx} step={timelineItemToStep(item)} m2Mode/>)}
-    </div>}
-  </div>;
-}
-
-function CollaborationTimelineTrack({meta}:{meta:CollaborationMeta}) {
-  const leadName=cleanHarnessDisplayName(meta.lead?.harnessName || meta.lead?.harnessId || '') || '主底座';
-  const leadId=meta.lead?.harnessId || 'custom';
-  const branches:CollaborationBranchState[]=meta.branches || [];
-  const failedBranches=branches.filter(b=>b.status==='failed');
-  const failedIds=meta.failedBranches?.length ? meta.failedBranches : failedBranches.map(b=>b.collabBranchId);
-  const showSynthesis=Boolean(
-    meta.stage==='synthesis' ||
-    meta.stage==='completed' ||
-    meta.synthesisStatus,
-  );
-  const synthStatus=(meta.synthesisStatus || (meta.stage==='completed' ? 'completed' : 'running')).toLowerCase();
-  const synthLabel=synthStatus==='completed'
-    ? (failedIds.length>0 ? `已完成汇总（已披露 ${failedIds.length} 路失败降级）` : '已完成主底座汇总')
-    : synthStatus==='failed'
-      ? '汇总失败'
-      : synthStatus==='cancelled'
-        ? '汇总已停止'
-        : '主底座正在汇总各分支结论…';
-  return (
-    <div className="fg-collab-track" data-collab-timeline="true" data-collab-stage={meta.stage || 'plan'}>
-      <div className="fg-collab-stage-row" data-collab-milestone="plan">
-        <ShellIcon name="network" className="ui-icon fg-collab-stage-icon" />
-        <ProviderIcon id={leadId} size={14} />
-        <span className="fg-collab-stage-title">主底座拆解 · {leadName}</span>
-        {branches.length>0 && <span className="fg-collab-stage-meta is-num">派发 {branches.length} 路并行</span>}
-      </div>
-
-      {branches.length>0 && (
-        <div className="fg-collab-branches">
-          {branches.map((branch)=>{
-            const st=collabBranchStateBadge(branch.status);
-            const cleanName=cleanHarnessDisplayName(branch.harnessName || branch.agentLabel || branch.harnessId) || '协作者';
-            const durText=typeof branch.elapsedMs==='number' && Number.isFinite(branch.elapsedMs) ? formatMetaDuration(branch.elapsedMs) : '';
-            const tokText=formatMetaTokensSummary(branch.usage);
-            const isRunning=branch.status==='running' || branch.status==='in_progress';
-            return (
-              <div
-                key={branch.collabBranchId}
-                className="fg-collab-branch-row"
-                data-collab-branch={branch.collabBranchId}
-                data-branch-status={branch.status}
-              >
-                <div className="fg-collab-branch-main">
-                  <ProviderIcon id={branch.harnessId || 'custom'} size={14} className="fg-collab-branch-icon" />
-                  <span className="fg-collab-branch-name">{branch.agentLabel || cleanName}</span>
-                  {(branch.taskTitle || branch.role) && (
-                    <span className="fg-collab-branch-task">{branch.taskTitle || branch.role}</span>
-                  )}
-                  <span className="fg-collab-branch-right">
-                    {isRunning && <ShellIcon name="loaderDashed" className="ui-icon fg-collab-spin" />}
-                    <Badge size="sm" tone={st.tone} data-branch-state-badge={branch.status}>{st.label}</Badge>
-                    {durText && <span className="fg-collab-branch-metric is-num">{durText}</span>}
-                    {tokText && <span className="fg-collab-branch-metric is-num">{tokText}</span>}
-                  </span>
-                </div>
-                {branch.status==='failed' && branch.error && (
-                  <div className="fg-collab-branch-error" role="status" data-branch-error="true">
-                    <ShellIcon name="warning" />
-                    <span>分支失败降级：{branch.error}</span>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {showSynthesis && (
-        <div className="fg-collab-stage-row fg-collab-synthesis-row" data-collab-milestone="synthesis" data-synthesis-status={synthStatus}>
-          <ShellIcon name={synthStatus==='running' ? 'loaderDashed' : 'layers'} className="ui-icon fg-collab-stage-icon" />
-          <ProviderIcon id={leadId} size={14} />
-          <span className="fg-collab-stage-title">{synthLabel}</span>
-          {typeof meta.lead?.elapsedMs==='number' && Number.isFinite(meta.lead.elapsedMs) && (
-            <span className="fg-collab-stage-meta is-num">{formatMetaDuration(meta.lead.elapsedMs)}</span>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function TodoTreeStreamCard({
-  tree,
-  running,
-  onOpenNotes,
-}: {
-  tree: TodoTreeTopic[];
-  running: boolean;
-  onOpenNotes?: () => void;
-}) {
-  const [collapsedTopics, setCollapsedTopics] = useState<Record<string, boolean>>({});
-  if (!tree.length) return null;
-  const totalCount = tree.reduce((acc, topic) => acc + (topic.totalCount || topic.children.length || 1), 0);
-  const completedCount = tree.reduce((acc, topic) => acc + (topic.completedCount || 0), 0);
-  const pct = Math.min(100, Math.round((completedCount / Math.max(1, totalCount)) * 100));
-
-  return (
-    <div className="fg-stream-todo-tree" data-todo-tree-stream="true">
-      <div className="fg-stream-todo-head">
-        <FileTypeIcon name="todo.md" size={14} />
-        <span className="fg-stream-todo-title">两级研究进度</span>
-        <span className="fg-stream-todo-count is-num">{completedCount}/{totalCount}</span>
-        {onOpenNotes && (
-          <button type="button" className="fg-stream-todo-open" onClick={onOpenNotes}>
-            查看笔记
-            <ShellIcon name="chevronRight" />
-          </button>
-        )}
-      </div>
-      <div className="fg-todo-bar-track" aria-hidden="true">
-        <div className="fg-todo-bar-fill" style={{ width: `${pct}%` }} />
-      </div>
-      <ul className="fg-stream-todo-topics">
-        {tree.map((topic) => {
-          const isCollapsed = Boolean(collapsedTopics[topic.id]);
-          const inProgress = !topic.done && running && topic.completedCount > 0;
-          return (
-            <li
-              key={topic.id}
-              className="fg-stream-todo-topic"
-              data-todo-topic={topic.id}
-              data-done={topic.done ? 'true' : 'false'}
-            >
-              <button
-                type="button"
-                className="fg-stream-todo-topic-btn"
-                aria-expanded={!isCollapsed}
-                onClick={() => setCollapsedTopics((prev) => ({ ...prev, [topic.id]: !isCollapsed }))}
-              >
-                <ShellIcon name={isCollapsed ? 'chevronRight' : 'chevronDown'} className="ui-icon fg-stream-todo-chev" />
-                <ShellIcon
-                  name={topic.done ? 'checkCircle' : inProgress ? 'loaderDashed' : 'completedCircle'}
-                  className="ui-icon fg-stream-todo-status"
-                />
-                <span className="fg-todo-tree-num is-num">{topic.number}.</span>
-                <span className="fg-stream-todo-topic-title">{topic.title}</span>
-                <span className="fg-todo-tree-ratio is-num">
-                  {topic.completedCount}/{topic.totalCount}
-                </span>
-              </button>
-              {!isCollapsed && topic.children.length > 0 && (
-                <ul className="fg-stream-todo-children">
-                  {topic.children.map((child) => (
-                    <li
-                      key={child.id}
-                      className="fg-stream-todo-child"
-                      data-todo-subitem={child.id}
-                      data-done={child.done ? 'true' : 'false'}
-                    >
-                      <ShellIcon name={child.done ? 'checkCircle' : 'completedCircle'} />
-                      <span className="fg-todo-tree-num is-num">{child.number}</span>
-                      <span className="fg-stream-todo-child-title">{child.title}</span>
-                      {child.notePath && onOpenNotes && (
-                        <button
-                          type="button"
-                          className="fg-todo-note-link"
-                          data-stream-subnote={child.notePath}
-                          onClick={onOpenNotes}
-                        >
-                          <FileTypeIcon name={child.notePath} size={12} />
-                        </button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-    </div>
-  );
-}
-
-function ResearchTrail({steps,plan,timeline,todoTree,collaborationMeta,running,agent,stage,startedAt,completedAt,m2Mode=false,durationMs,onOpenNotes}:{
-  steps:Step[];plan:Step[];timeline?:ResearchTimelineItem[];todoTree?:TodoTreeTopic[];collaborationMeta?:CollaborationMeta;running:boolean;agent:boolean;stage?:string;startedAt?:string;completedAt?:string;m2Mode?:boolean;durationMs?:number;onOpenNotes?:()=>void
-}) {
-  const [expand,setExpand]=useState<boolean|null>(null);
-  const hasCollab=Boolean(collaborationMeta?.enabled);
-  const hasTodoTree=Boolean(todoTree && todoTree.length>0);
-  const expanded=expand??(m2Mode?(running || hasCollab || hasTodoTree):(agent||running));
-  const [elapsedSec,setElapsedSec]=useState<number>(() => {
-    if(startedAt){
-      const startMs=Date.parse(startedAt);
-      if(!Number.isNaN(startMs))return Math.max(0,Math.floor((Date.now()-startMs)/1000));
-    }
-    return 0;
-  });
-  useEffect(()=>{
-    if(!m2Mode || !running)return;
-    const baseMs=startedAt && !Number.isNaN(Date.parse(startedAt)) ? Date.parse(startedAt) : Date.now();
-    const tick=()=>setElapsedSec(Math.max(0,Math.floor((Date.now()-baseMs)/1000)));
-    tick();
-    const timer=globalThis.setInterval(tick,1000);
-    return ()=>globalThis.clearInterval(timer);
-  },[m2Mode,running,startedAt]);
-  const body=useRef<HTMLDivElement>(null);
-  const end=useRef(true);
-  const rawTimeline=m2Mode
-    ? (timeline && timeline.length ? timeline : steps.filter(s=>s.kind!=='plan' && s.title!=='研究完成').map(stepToTimelineItem))
-    : [];
-  const tlBlocks=m2Mode ? groupTimelineBlocks(rawTimeline) : [];
-  useLayoutEffect(()=>{const el=body.current;if(el&&end.current)el.scrollTop=el.scrollHeight;},[steps.length,rawTimeline.length,expanded]);
-  if(!steps.length && !running && !plan.length && !tlBlocks.length && !hasCollab && !hasTodoTree)return null;
-
-  // M2 V2-M1 T3 Code「一边执行、一边说明」Interleaved Timeline
-  if(m2Mode){
-    const workedText=formatWorkedDuration(durationMs);
-    const headerText=running
-      ? `${hasCollab ? '多底座协同工作中' : '正在工作'} · ${formatLiveTimer(elapsedSec)}`
-      : workedText
-        ? `${hasCollab ? '多底座协同 · ' : ''}工作了 ${workedText}`
-        : rawTimeline.length>0
-          ? `已执行 ${rawTimeline.length} 项操作`
-          : hasCollab
-            ? '多底座协同过程'
-            : '执行过程';
-    return <section className="fg-trail fg-trail-v2" aria-label="研究过程" data-agent={agent} data-active={running} data-collab={hasCollab ? 'true' : undefined}>
-      <div className="fg-tl-header-row">
-        <Button variant="ghost" className="fg-think fg-tl-header" size="sm" aria-expanded={expanded} onClick={()=>setExpand(!expanded)}>
-          {(running || hasCollab) && <ShellIcon name={running?'loaderDashed':'network'}/>}
-          <span className="is-num">{headerText}</span>
-          <ShellIcon name={expanded?'chevronDown':'chevronRight'} className="ui-icon fg-tl-header-chevron"/>
-        </Button>
-      </div>
-      {expanded && <div className="fg-think-body fg-tl-body" ref={body}>
-        {hasTodoTree && todoTree && <TodoTreeStreamCard tree={todoTree} running={running} onOpenNotes={onOpenNotes}/>}
-        {hasCollab && collaborationMeta && <CollaborationTimelineTrack meta={collaborationMeta}/>}
-        {!tlBlocks.length && !plan.length && !hasCollab && !hasTodoTree && running && <div className="fg-tl-narration">{stage || '正在理解研究需求并准备工具…'}</div>}
-        {plan.length>0 && <div className="fg-tl-plan">
-          {plan.map((p,i)=><div className="fg-task-q" key={p.subId || i} data-status={p.status}>
-            <span>{p.status==='completed'?<ShellIcon name="check"/>:p.status==='failed'?<ShellIcon name="errorCircle"/>:p.status==='interrupted'||p.status==='cancelled'?<ShellIcon name="stop"/>:p.status==='in_progress'?<ShellIcon name="loaderDashed"/>:<ShellIcon name="clock"/>}</span>
-            <strong>{p.title}</strong>
-          </div>)}
-        </div>}
-        {tlBlocks.map(block=>{
-          if(block.type==='narration'){
-            return <div key={block.key} className="fg-tl-narration" data-timeline-kind="narration">
-              <SafeMarkdown content={block.item.summary} />
-            </div>;
-          }
-          if(block.type==='milestone'){
-            const kind=(block.item.kind || '').toLowerCase();
-            const mIcon=kind==='compaction'?'arrowUpDown':kind==='collab_plan'?'network':kind==='collab_synthesis'?'layers':'refresh';
-            const mLabel=block.item.summary || (kind==='compaction'?'上下文已压缩':kind==='handoff'?'已跨底座接续':kind==='collab_plan'?'主底座已拆解协同子任务':kind==='collab_synthesis'?'主底座正在汇总协同结论':'已收到纠偏指令');
-            return <div key={block.key} className="fg-tl-milestone" data-timeline-kind={kind || 'milestone'}>
-              <ShellIcon name={mIcon}/>
-              <span>{mLabel}</span>
-            </div>;
-          }
-          if(block.type==='group'){
-            return <TimelineActionGroup key={block.key} category={block.category} items={block.items}/>;
-          }
-          return <StepLine key={block.key} step={timelineItemToStep(block.item)} m2Mode/>;
-        })}
-      </div>}
-    </section>;
-  }
-
-  // Legacy AlphaDesk / built-in ResearchTrail (without obsolete .fg-runbar)
-  const tools=steps.filter(s=>s.kind==='tool');
-  const succeeded=tools.filter(s=>s.status==='completed').length;
-  const failed=tools.filter(s=>s.status==='failed' && s.reason!=='未确认完成').length;
-  const unresolved=tools.length-succeeded-failed;
-  const hasIssue=failed>0 || (!running && unresolved>0);
-  const grouped=new Set(plan.map((p,i)=>p.subId || String(i+1)));
-  const items=steps.filter(s=>s.kind!=='plan' && s.title!=='研究完成');
-  const loose=items.filter(s=>!s.subId||!grouped.has(s.subId));
-  const intro=loose.filter(s=>s.kind==='summary' && s.title!=='研究小结');
-  const other=loose.filter(s=>!intro.includes(s));
-  const opCount=items.length || plan.length;
-  const durText=typeof durationMs==='number' && Number.isFinite(durationMs) && durationMs>0 ? formatMetaDuration(durationMs) : '';
-  return <section className="fg-trail" aria-label="研究过程" data-agent={agent} data-active={running}>
-    <Button variant="ghost" className="fg-think" size="sm" aria-expanded={expanded} onClick={()=>setExpand(!expanded)}>
-      <ShellIcon name={running?'loaderDashed':agent?'hammer':hasIssue?'search':'checkCircle'}/>
-      {agent ? (
-        <>
-          {running?'正在执行研究':opCount>0?`已执行 ${opCount} 项操作`:'执行过程'}
-          {durText && <span className="is-num">· {durText}</span>}
-        </>
-      ) : (
-        <>
-          {running?'分析中':tools.length?'检索记录':'分析过程'}
-          {succeeded>0 && <span>{succeeded} 次成功</span>}
-          {failed>0 && <span className={failed===tools.length?'fg-reason':'fg-partial'}>{failed} 次失败</span>}
-          {unresolved>0 && <span>{unresolved} 次{running?'进行中':'未确认'}</span>}
-        </>
-      )}
-      <ShellIcon name={expanded?'chevronUp':'chevronDown'}/>
-    </Button>
-    {expanded && <div className="fg-think-body" ref={body} onScroll={e=>{const el=e.currentTarget;end.current=el.scrollTop+el.clientHeight>=el.scrollHeight-36;}}>
-      {agent && !steps.length && !plan.length && running && <div className="fg-intro">正在理解您的需求并规划任务…</div>}
-      {!agent && !steps.length && running && <div className="fg-intro">{stage || '资料搜集中…'}</div>}
-      {agent && <Activity steps={intro} m2Mode={false}/>}
-      {plan.map((p,i)=>{
-        const matched=items.filter(s=>s.subId===(p.subId||String(i+1)));
-        const note=matched.find(s=>s.kind==='note');
-        return <section className="fg-task" key={i}>
-          <div className="fg-task-q" data-status={p.status}>
-            <span>{p.status==='completed'?<ShellIcon name="check"/>:p.status==='failed'?<ShellIcon name="errorCircle"/>:p.status==='interrupted'||p.status==='cancelled'?<ShellIcon name="stop"/>:p.status==='in_progress'?<ShellIcon name="loaderDashed"/>:<ShellIcon name="clock"/>}</span>
-            <strong>{!agent && (i+1)+'. '}{p.title}</strong>
-          </div>
-          <div className="fg-task-steps"><Activity steps={matched.filter(s=>s.kind!=='note')} m2Mode={false}/>
-            {note?.detail && <p>{note.detail.replace(/\[S\d+\]|[*#|>]/g,'').replace(/\s+/g,' ').slice(0,90)}…</p>}
-          </div>
-        </section>;
-      })}
-      <Activity steps={agent?other:loose} m2Mode={false}/>
-    </div>}
-  </section>;
-}
-
-function groupedSources(sources:Source[],steps:Step[],agent:boolean,question:string) {
-  const seen=new Set<string>();
-  const groups:{name:string;kind:string;items:Source[]}[]=[];
-  if(agent)for(const step of steps.filter(s=>s.kind==='tool')){
-    const items=sources.filter(s=>step.sourceIds?.includes(s.id)&&!seen.has(s.id));
-    if(!items.length)continue;
-    items.forEach(s=>seen.add(s.id));
-    groups.push({name:toolQuery(step),kind:toolGroup(step),items});
-  }
-  const rest=sources.filter(s=>!seen.has(s.id));
-  if(rest.length||!agent)groups.push({name:agent?'其他参考文件':question,kind:agent?'数据来源':'',items:rest});
-  return groups;
-}
-
-function parseStreamFrames(buffer: string) {
-  const normalized = buffer.replace(/\r\n/g, '\n');
-  const blocks = normalized.split('\n\n');
-  const remainder = blocks.pop() ?? '';
-  const events: Array<{ eventType: string; payload: Record<string, unknown>; seq: number }> = [];
-  for (const block of blocks) {
-    if (!block.trim()) continue;
-    let eventType = 'message';
-    let idStr = '';
-    const dataLines: string[] = [];
-    for (const line of block.split('\n')) {
-      if (!line || line.startsWith(':')) continue;
-      const idx = line.indexOf(':');
-      const field = idx >= 0 ? line.slice(0, idx).trim() : line.trim();
-      const val = idx >= 0 ? line.slice(idx + 1).replace(/^ /, '') : '';
-      if (field === 'event') eventType = val || 'message';
-      else if (field === 'id') idStr = val;
-      else if (field === 'data') dataLines.push(val);
-    }
-    if (!dataLines.length) continue;
-    const raw = dataLines.join('\n');
-    let payload: Record<string, unknown>;
-    try {
-      const parsed = JSON.parse(raw);
-      payload = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : { text: raw };
-    } catch {
-      payload = { text: raw };
-    }
-    const seqNum = Number(payload.seq ?? idStr);
-    const seq = Number.isFinite(seqNum) && seqNum > 0 ? Math.trunc(seqNum) : 0;
-    events.push({ eventType, payload, seq });
-  }
-  return { events, remainder };
-}
-
-const TERMINAL_STREAM_TYPES = new Set(['done', 'turn_end', 'cancelled', 'error']);
-
-async function consumeStreamBody(
-  res: Response,
-  opts: {
-    lastSeq: number;
-    onEvent?: (eventType: string, payload: Record<string, unknown>, seq: number) => void;
-    signal?: AbortSignal;
-  },
-) {
-  let currentSeq = opts.lastSeq;
-  let terminal: { eventType: string; payload: Record<string, unknown>; lastSeq: number } | null = null;
-  const emit = (frame: { eventType: string; payload: Record<string, unknown>; seq: number }) => {
-    if (frame.seq > 0 && frame.seq <= currentSeq) return;
-    if (frame.seq > currentSeq) currentSeq = frame.seq;
-    opts.onEvent?.(frame.eventType, frame.payload, frame.seq);
-    if (TERMINAL_STREAM_TYPES.has(frame.eventType)) {
-      terminal = { eventType: frame.eventType, payload: frame.payload, lastSeq: currentSeq };
-    }
-  };
-  if (res.body && typeof res.body.getReader === 'function') {
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    try {
-      while (true) {
-        if (opts.signal?.aborted) break;
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += typeof value === 'string' ? value : decoder.decode(value, { stream: true });
-        const parsed = parseStreamFrames(buffer);
-        buffer = parsed.remainder;
-        for (const frame of parsed.events) emit(frame);
-        if (terminal) break;
-      }
-      if (!opts.signal?.aborted) {
-        buffer += decoder.decode();
-        if (buffer.trim()) {
-          for (const frame of parseStreamFrames(`${buffer}\n\n`).events) emit(frame);
-        }
-      }
-    } finally {
-      try { await reader.cancel(); } catch { /* ignore */ }
-    }
-  } else if (typeof res.text === 'function') {
-    const raw = await res.text();
-    for (const frame of parseStreamFrames(`${raw}\n\n`).events) emit(frame);
-  }
-  return { lastSeq: currentSeq, terminal };
-}
-
-function buildWorkspaceFileLookup(
-  rawPath: string,
-  resolvedHref: string | undefined,
-  files: WorkspaceFile[],
-  sessionId?: string,
-): WorkspaceFile {
-  const normalized = rawPath.replace(/^\.\//, '');
-  const matched = files.find(
-    (f) => f.path === normalized || (resolvedHref && f.previewUrl === resolvedHref) || f.name === normalized.split('/').pop(),
-  );
-  if (matched) return matched;
-  const name = normalized.split('/').pop() || normalized;
-  const previewUrl = resolvedHref || resolveFinGPTWorkspaceHref(normalized, sessionId) || '';
-  return {
-    path: normalized,
-    name,
-    category: normalized.startsWith('uploads/') ? 'uploads' : normalized.startsWith('references/') ? 'references' : 'artifacts',
-    previewUrl,
-    downloadUrl: previewUrl ? `${previewUrl}${previewUrl.includes('?') ? '&' : '?'}download=1` : '',
-  };
-}
-
-function Markdown({
-  text,
-  sources,
-  open,
-  sessionId,
-  workspaceFiles,
-  m2,
-  onOpenAuditFile,
-  onOpenWorkspaceFile,
-  sourceDetails,
-  queryRows,
-  historyId,
-}: {
-  text:string;
-  sources:Source[];
-  open:(index:number)=>void;
-  sessionId?:string;
-  workspaceFiles?:WorkspaceFile[];
-  m2?:FinGPTM2Api;
-  onOpenAuditFile?:(file:WorkspaceFile)=>void;
-  onOpenWorkspaceFile?:(file:WorkspaceFile)=>void;
-  sourceDetails?:Map<number,string>;
-  queryRows?:TerminalModel['queryRows'];
-  historyId?:string;
-}) {
-  const [citationHover, setCitationHover] = useState<CitationHoverPayload | null>(null);
-  const citeOpenTimerRef = useRef<number | null>(null);
-  const citeCloseTimerRef = useRef<number | null>(null);
-
-  const clearCitationTimers = () => {
-    if (citeOpenTimerRef.current !== null) {
-      window.clearTimeout(citeOpenTimerRef.current);
-      citeOpenTimerRef.current = null;
-    }
-    if (citeCloseTimerRef.current !== null) {
-      window.clearTimeout(citeCloseTimerRef.current);
-      citeCloseTimerRef.current = null;
-    }
-  };
-
-  useEffect(() => () => clearCitationTimers(), []);
-
-  const findSourceByIndex = (n: number): Source | undefined =>
-    sources.find((s, i) => sourceNumber(s, i) === n) || sources[n - 1];
-
-  const openCitationHoverForAnchor = (anchor: HTMLAnchorElement, immediate = false) => {
-    const href = anchor.getAttribute('href') || '';
-    if (!href.startsWith('#fg-source-')) return;
-    const n = Number(href.slice(11));
-    if (!Number.isFinite(n) || n <= 0) return;
-    const matched = findSourceByIndex(n);
-    if (!matched) return;
-    const show = () => {
-      const rect = typeof anchor.getBoundingClientRect === 'function' ? anchor.getBoundingClientRect() : null;
-      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-      const cardW = Math.min(352, Math.max(240, vw - 24));
-      const below = !rect || rect.top < 180;
-      const top = rect ? (below ? rect.bottom + 8 : rect.top - 8) : 96;
-      const rawLeft = rect ? rect.left - 16 : 24;
-      const left = Math.max(12, Math.min(vw - cardW - 12, rawLeft));
-      setCitationHover({
-        index: n,
-        source: matched,
-        detail: sourceDetails?.get(n),
-        top,
-        left,
-        below,
-      });
-    };
-    clearCitationTimers();
-    if (immediate) show();
-    else citeOpenTimerRef.current = window.setTimeout(show, 180);
-  };
-
-  const scheduleCitationClose = () => {
-    clearCitationTimers();
-    citeCloseTimerRef.current = window.setTimeout(() => setCitationHover(null), 220);
-  };
-
-  const withCitations = text.replace(new RegExp(citationPattern.source+String.raw`(?!\()`, 'g'),(token:string,id:string)=>{
-    const index = sources.findIndex((s,i)=>s.id===id || 'S'+sourceNumber(s,i)===id || (s.datasetId && 'dataset:'+s.datasetId===id));
-    if(index<0)return token; const n=sourceNumber(sources[index],index);return '['+n+'](#fg-source-'+n+')';
-  });
-  const content = linkifyTickersInMarkdown(withCitations);
-  const resolveWorkspace = (raw:string) => resolveFinGPTWorkspaceHref(raw, sessionId);
-  const allFiles = workspaceFiles || [];
-
-  const handleFigureClick = onOpenAuditFile
-    ? (fig: SafeMarkdownFigureInfo) => {
-        onOpenAuditFile(buildWorkspaceFileLookup(fig.rawSrc, fig.resolvedSrc, allFiles, sessionId));
-      }
-    : undefined;
-
-  const renderCustomFigure = (fig: SafeMarkdownFigureInfo) => {
-    if (!/\.chart\.json$/i.test(fig.rawSrc)) return null;
-    const matched = buildWorkspaceFileLookup(fig.rawSrc, fig.resolvedSrc, allFiles, sessionId);
-    return (
-      <FinGPTInteractiveChartLoader
-        rawPath={fig.rawSrc}
-        resolvedUrl={fig.resolvedSrc}
-        alt={fig.alt}
-        sessionId={sessionId}
-        m2={m2}
-        lineageFile={matched}
-        onZoom={onOpenAuditFile}
-        onOpenLineageFile={
-          onOpenAuditFile
-            ? (relPath) => onOpenAuditFile(buildWorkspaceFileLookup(relPath, undefined, allFiles, sessionId))
-            : undefined
-        }
-      />
-    );
-  };
-
-  const renderLink = onOpenWorkspaceFile
-    ? (link: SafeMarkdownLinkInfo) => {
-        const relPath = extractFinGPTWorkspaceFilePath(link.rawHref, allFiles);
-        if (!relPath) return null;
-        const matched = buildWorkspaceFileLookup(relPath, link.resolvedHref, allFiles, sessionId);
-        const safeHref = sanitizeHref(link.resolvedHref || matched.previewUrl || resolveWorkspace(matched.path)) || '#';
-        return (
-          <a
-            className="fg-inline-file-link"
-            href={safeHref}
-            data-workspace-file-link={matched.path}
-            data-tooltip={matched.path}
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onOpenWorkspaceFile(matched);
-            }}
-          >
-            <FileTypeIcon name={matched.name} mimeType={matched.mimeType} sourceType={matched.sourceType} size={14} />
-            <span className="fg-inline-file-link-label">{link.label}</span>
-          </a>
-        );
-      }
-    : undefined;
-
-  const renderFigureFooter = onOpenAuditFile
-    ? (fig: SafeMarkdownFigureInfo) => {
-        const matched = buildWorkspaceFileLookup(fig.rawSrc, fig.resolvedSrc, allFiles, sessionId);
-        const dataPath = matched.lineage?.dataPaths?.[0];
-        const scriptPath = matched.lineage?.scriptPath;
-        return (
-          <div className="fg-figure-audit" data-figure-audit="">
-            <Button
-              size="sm"
-              variant="ghost"
-              className="fg-figure-audit-btn"
-              data-figure-action="zoom"
-              onClick={() => onOpenAuditFile(matched)}
-            >
-              <ShellIcon name="maximize" />
-              放大原图
-            </Button>
-            {dataPath && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="fg-figure-audit-btn"
-                data-figure-action="data"
-                data-lineage-path={dataPath}
-                onClick={() => onOpenAuditFile(buildWorkspaceFileLookup(dataPath, undefined, allFiles, sessionId))}
-              >
-                <ShellIcon name="table" />
-                查看数据
-              </Button>
-            )}
-            {scriptPath && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="fg-figure-audit-btn"
-                data-figure-action="script"
-                data-lineage-path={scriptPath}
-                onClick={() => onOpenAuditFile(buildWorkspaceFileLookup(scriptPath, undefined, allFiles, sessionId))}
-              >
-                <ShellIcon name="code" />
-                查看脚本
-              </Button>
-            )}
-          </div>
-        );
-      }
-    : undefined;
-
-  return <>
-    <div
-      className="fg-body"
-      onClick={event=>{
-        const href=(event.target as HTMLElement).closest('a')?.getAttribute('href');
-        if(href?.startsWith('#fg-source-')) {
-          event.preventDefault();
-          clearCitationTimers();
-          setCitationHover(null);
-          open(Number(href.slice(11)));
-        }
-      }}
-      onMouseOver={event=>{
-        const anchor=(event.target as HTMLElement | null)?.closest?.('a[href^="#fg-source-"]') as HTMLAnchorElement | null;
-        if(!anchor)return;
-        openCitationHoverForAnchor(anchor, false);
-      }}
-      onMouseOut={event=>{
-        const anchor=(event.target as HTMLElement | null)?.closest?.('a[href^="#fg-source-"]');
-        if(!anchor)return;
-        const related=event.relatedTarget as HTMLElement | null;
-        if(related && anchor.contains(related))return;
-        scheduleCitationClose();
-      }}
-      onFocusCapture={event=>{
-        const anchor=(event.target as HTMLElement | null)?.closest?.('a[href^="#fg-source-"]') as HTMLAnchorElement | null;
-        if(!anchor)return;
-        openCitationHoverForAnchor(anchor, true);
-      }}
-      onBlurCapture={event=>{
-        const anchor=(event.target as HTMLElement | null)?.closest?.('a[href^="#fg-source-"]');
-        if(!anchor)return;
-        scheduleCitationClose();
-      }}
-    >
-      <SafeMarkdown content={content} resolveHref={resolveWorkspace} resolveImageSrc={resolveWorkspace} onFigureClick={handleFigureClick} renderFigureFooter={renderFigureFooter} renderCustomFigure={renderCustomFigure} renderLink={renderLink}/>
-    </div>
-    {citationHover && (
-      <CitationHoverCard
-        payload={citationHover}
-        historyId={historyId || sessionId}
-        queryRows={queryRows}
-        onLocateSource={open}
-        onKeepOpen={clearCitationTimers}
-        onScheduleClose={scheduleCitationClose}
-        onClose={() => {
-          clearCitationTimers();
-          setCitationHover(null);
-        }}
-      />
-    )}
-  </>;
-}
-
-function NoteFile({name,body,refs,open}:{name:string;body:string;refs:Source[];open:(n:number)=>void}){
-  const [expanded,setExpanded]=useState(false);
-  const filename=name.replace(/[\\/:*?"<>|\r\n]/g,'_').slice(0,72).replace(/\.md$/i,'')+'.md';
-  return <div className="fg-note">
-    <Button size="sm" variant="ghost" className="fg-note-button" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>
-      {name}
-    </Button>
-    {expanded && <div className="fg-note-body">
-      <Markdown text={body} sources={refs} open={open}/>
-      <Button size="sm" onClick={()=>download(new Blob([body],{type:'text/markdown;charset=utf-8'}),filename)}>
-        下载
-      </Button>
-    </div>}
-  </div>;
-}
-
-function studyStatus(status:string){
-  const names:Record<string,string>={queued:'排队中',running:'运行中',completed:'已完成',failed:'失败',interrupted:'已中断',cancelled:'已停止',blocked:'受限',waiting_input:'待确认'};
-  return names[status] || '';
-}
-
-function timeOf(seconds:number) {
-  const d=new Date(seconds>1e12?seconds:seconds*1000);
-  if(Number.isNaN(d.valueOf()))return '';
-  return d.toDateString()===new Date().toDateString()
-    ?d.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})
-    :d.toLocaleDateString('zh-CN',{month:'numeric',day:'numeric'});
-}
-
-type FormProps = FinGPTWorkspaceProps & {terminal: TerminalModel;delegation?:React.ReactNode;children:React.ReactNode};
-function SessionHeading({ title }: { title:string }) {
-  const label=useRef<HTMLElement>(null);
-  useLayoutEffect(()=>{
-    const node=label.current;
-    if(!node || typeof ResizeObserver==='undefined')return;
-    const measure=()=>{
-      if(node.scrollWidth>node.clientWidth)node.setAttribute('data-overflow','');
-      else node.removeAttribute('data-overflow');
-    };
-    measure();
-    const observer=new ResizeObserver(measure);
-    observer.observe(node);
-    return ()=>observer.disconnect();
-  },[title]);
-  return <header className="fg-session-title">
-    <span>FinGPT</span><span aria-hidden="true">/</span><strong ref={label} title={title}>{title}</strong>
-  </header>;
-}
+import type {
+  Answer,
+  DataResult,
+  FormProps,
+  FullReaderState,
+  LightboxImageState,
+  MemoryRecallItem,
+  MemoryRecallState,
+  MentionRowItem,
+  Note,
+  PendingSteerState,
+  QuoteEditorState,
+  RecentMentionTicker,
+  ResearchRound,
+  SelectionBarState,
+  Source,
+  Step,
+  Study,
+  TerminalModel,
+  Turn,
+  TurnMeta,
+  WorkspaceFile,
+} from './fingpt/fingpt-types';
+import {
+  buildMemoryContextBlock,
+  buildOrderedMentionRows,
+  consumeStreamBody,
+  downloadBlob,
+  errorText,
+  groupedSources,
+  inlineTokensToComposerSegments,
+  isImageAttachment,
+  loadRecentMentionTickers,
+  reportWithSources,
+  researchModes,
+  safeImagePreviewSrc,
+  saveRecentMentionTicker,
+  SLASH_COMMANDS,
+  splitSources,
+  synthesizePromptFromQuotes,
+  timeOf,
+} from './fingpt/fingpt-helpers';
+import { DEFAULT_COMPARE_DIMENSIONS, DEFAULT_COMPARE_WINDOW } from './fingpt/FinGPTCompareBar';
+import { FinGPTComposer, type QueuedFollowUp } from './fingpt/FinGPTComposer';
+import { FinGPTFullscreenReader, FinGPTImageLightbox } from './fingpt/FinGPTFullscreenReader';
+import { FinGPTLegacyDesk, FinGPTLegacyHistory } from './fingpt/FinGPTLegacyDesk';
+import { FinGPTMarkdown } from './fingpt/FinGPTMarkdown';
+import { FinGPTLookupFeed, FinGPTMessageFeed, SessionHeading, stripLegacyCompareText } from './fingpt/FinGPTMessageRow';
+import { FinGPTQuotePopover, FinGPTSelectionToolbar } from './fingpt/FinGPTQuotePopover';
+import { FinGPTTurnRail, type TurnRailItem } from './fingpt/FinGPTTurnRail';
+
+export type { TerminalModel } from './fingpt/fingpt-types';
 
 export function FinGPTTerminal(p:FormProps) {
   const t=p.terminal;
@@ -1888,19 +110,21 @@ export function FinGPTTerminal(p:FormProps) {
   const menuId=React.useId();
   const [prefill,setPrefill]=useState('');
   const [composerSegments,setComposerSegments]=useState<ComposerSegment[]>(() =>
-    p.draft ? [{kind:'text',text:p.draft}] : [],
+    p.draft && p.draft.trim() ? [{kind:'text',text:p.draft}] : [],
   );
   const serializedComposer=serializeComposerSegments(composerSegments);
   const draft=serializedComposer.plainText;
   const lastSyncedDraftRef=useRef<string>(p.draft);
   const lastDraftSessionIdRef=useRef<string | undefined>(p.sessionId);
   const syncDraftToHost=(nextPlainText:string)=>{
-    lastSyncedDraftRef.current=nextPlainText;
-    t.setDraft(nextPlainText);
+    const normalizedDraft=nextPlainText.trim() ? nextPlainText : '';
+    lastSyncedDraftRef.current=normalizedDraft;
+    t.setDraft(normalizedDraft);
   };
   const setPlainDraft=(nextText:string)=>{
-    lastSyncedDraftRef.current=nextText;
-    setComposerSegments(nextText ? [{kind:'text',text:nextText}] : []);
+    const cleanText=nextText && nextText.trim() ? nextText : '';
+    lastSyncedDraftRef.current=cleanText;
+    setComposerSegments(cleanText ? [{kind:'text',text:cleanText}] : []);
   };
   const [panel,setPanel]=useState('');
   const [localDesk,setWorkspace]=useState('refs');
@@ -1909,11 +133,23 @@ export function FinGPTTerminal(p:FormProps) {
   const [composerDragging,setComposerDragging]=useState(false);
   const [auditPreviewFile,setAuditPreviewFile]=useState<WorkspaceFile | null>(null);
   const [requestedPanelFile,setRequestedPanelFile]=useState<{file:WorkspaceFile;nonce:number} | null>(null);
+  const [requestedActivity,setRequestedActivity]=useState<{turnId?:string;step?:Step;branchId?:string;nonce:number} | null>(null);
   const [steering,setSteering]=useState(false);
+  const [pendingSteer,setPendingSteer]=useState<{text:string;tokens?:InlineTokenPayload[];images?:Array<{path:string;name:string;src:string}>;status:'pending'|'read'} | null>(null);
+  const [queuedBySession,setQueuedBySession]=useState<Record<string,QueuedFollowUp[]>>({});
+  const queuedBySessionRef=useRef<Record<string,QueuedFollowUp[]>>(queuedBySession);
+  queuedBySessionRef.current=queuedBySession;
+  const autoDequeueArmedSessionRef=useRef<string | null>(null);
+  const queueSessionKey=p.sessionId || '__new__';
+  const queuedFollowUps=queuedBySession[queueSessionKey] || [];
   const [resuming,setResuming]=useState(false);
-  const [resumeSwitchOpen,setResumeSwitchOpen]=useState(false);
-  const [focusSelection,setFocusSelection]=useState<FocusSelection | null>(null);
-  const [selectionBar,setSelectionBar]=useState<{text:string;heading?:string;turnId?:string;top:number;left:number} | null>(null);
+  const [selectionBar,setSelectionBar]=useState<{text:string;heading?:string;turnId?:string;prefix?:string;suffix?:string;top:number;left:number} | null>(null);
+  const [quoteEditor,setQuoteEditor]=useState<
+    | {mode:'new';text:string;heading?:string;turnId?:string;prefix?:string;suffix?:string;top:number;left:number;note:string}
+    | {mode:'edit';quoteId:string;text:string;heading?:string;turnId?:string;note:string;anchorLeft?:number}
+    | null
+  >(null);
+  const quoteInputRef=useRef<HTMLTextAreaElement | null>(null);
   const mainContainerRef=useRef<HTMLDivElement>(null);
   const [pinnedSkillIds,setPinnedSkillIds]=useState<string[]>([]);
   const [acMode,setAcMode]=useState<'mention'|'skill'|'slash'|'asof'|null>(null);
@@ -1930,9 +166,16 @@ export function FinGPTTerminal(p:FormProps) {
   const mentionTimerRef=useRef<number | null>(null);
   const [asOfPickerOpen,setAsOfPickerOpen]=useState(false);
   const [asOfError,setAsOfError]=useState('');
+  const [copiedUserMsgId,setCopiedUserMsgId]=useState('');
+  const copiedUserTimerRef=useRef<number | null>(null);
+  useEffect(()=>()=>{if(copiedUserTimerRef.current!==null)globalThis.clearTimeout(copiedUserTimerRef.current);},[]);
   const [deepResearchOverride,setDeepResearchOverride]=useState<boolean | null>(null);
   const [planMode,setPlanMode]=useState(false);
   const [compareMode,setCompareMode]=useState(false);
+  const [compareTickers,setCompareTickers]=useState<ReferencedTickerPayload[]>([]);
+  const [compareWindow,setCompareWindow]=useState<CompareWindowId>(DEFAULT_COMPARE_WINDOW);
+  const [compareStartDate,setCompareStartDate]=useState('');
+  const [compareEndDate,setCompareEndDate]=useState('');
   const [memoryRecall,setMemoryRecall]=useState<MemoryRecallState | null>(null);
   const [memoryRecallExpanded,setMemoryRecallExpanded]=useState(false);
   const [dismissedRecallSymbols,setDismissedRecallSymbols]=useState<Record<string,boolean>>({});
@@ -1941,9 +184,11 @@ export function FinGPTTerminal(p:FormProps) {
   const [collabEnabled,setCollabEnabled]=useState(false);
   const [collabWorkers,setCollabWorkers]=useState<CollaborationWorkerSelection[]>([]);
   const [collabPickerOpen,setCollabPickerOpen]=useState(false);
+  const [collabModelMenuId,setCollabModelMenuId]=useState('');
   const [crossReviewTarget,setCrossReviewTarget]=useState<{turnId?:string;harnessId?:string;harnessName?:string;model?:string} | null>(null);
   const [crossReviewing,setCrossReviewing]=useState(false);
   const [crossReviewError,setCrossReviewError]=useState('');
+  const [rerunningBranchId,setRerunningBranchId]=useState('');
   const composerAnchorRef=useRef<HTMLDivElement>(null);
   const lastEventSeqRef=useRef<Map<string,number>>(new Map());
   const workspace=t.openReferences ? (p.workNotesOpen?'notes':'refs') : localDesk;
@@ -1954,12 +199,106 @@ export function FinGPTTerminal(p:FormProps) {
   const propDeepResearch=p.researchDepth==='agent' || p.researchDepth==='deep';
   const deepResearch=deepResearchOverride!==null ? deepResearchOverride : propDeepResearch;
   useEffect(()=>{setDeepResearchOverride(null);setRequestedPanelFile(null);},[p.researchDepth,p.sessionId]);
-  useEffect(()=>{setPlanMode(false);setCompareMode(false);setMemoryRecall(null);setMemoryRecallExpanded(false);setDismissedRecallSymbols({});setAttachedMemories([]);},[p.sessionId]);
+  useEffect(()=>{autoDequeueArmedSessionRef.current=null;setPlanMode(false);setCompareMode(false);setCompareTickers([]);setCompareWindow(DEFAULT_COMPARE_WINDOW);setCompareStartDate('');setCompareEndDate('');setMemoryRecall(null);setMemoryRecallExpanded(false);setDismissedRecallSymbols({});setAttachedMemories([]);},[p.sessionId]);
   const toggleDeepResearch=(next?:boolean)=>{
     const target=typeof next==='boolean' ? next : !deepResearch;
     setLocal(false);
+    if(target){
+      setPlanMode(false);
+      setCompareMode(false);
+      setCompareTickers([]);
+    }
     setDeepResearchOverride(target);
     p.onResearchDepthChange?.(target ? 'agent' : 'quick');
+  };
+  const toggleCompareMode=(next:boolean)=>{
+    if(next){
+      setPlanMode(false);
+      if(deepResearch)toggleDeepResearch(false);
+      // Lift any inline ticker tokens already in composer straight into CompareBar's dedicated pool (no duplication)
+      setComposerSegments((prev)=>{
+        const lifted:ReferencedTickerPayload[]=[];
+        const kept:ComposerSegment[]=[];
+        for(const seg of prev){
+          if(seg.kind==='ticker' && seg.symbol){
+            lifted.push({
+              symbol: seg.symbol,
+              name: seg.label || seg.symbol,
+              market: seg.market,
+              asset_type: seg.asset_type,
+            });
+          }else{
+            kept.push(seg);
+          }
+        }
+        if(lifted.length>0){
+          setCompareTickers((cur)=>{
+            const seen=new Set(cur.map((t)=>t.symbol.toUpperCase()));
+            const merged=[...cur];
+            for(const item of lifted){
+              const key=item.symbol.toUpperCase();
+              if(!seen.has(key) && merged.length<6){
+                seen.add(key);
+                merged.push(item);
+              }
+            }
+            return merged;
+          });
+          const nextSegs=normalizeSegments(kept);
+          syncDraftToHost(serializeComposerSegments(nextSegs).plainText);
+          return nextSegs;
+        }
+        return prev;
+      });
+    }else{
+      setCompareTickers([]);
+      setCompareWindow(DEFAULT_COMPARE_WINDOW);
+      setCompareStartDate('');
+      setCompareEndDate('');
+    }
+    setCompareMode(next);
+  };
+  const handleSelectCompareTimeframe=useCallback((next:{window:CompareWindowId;startDate?:string;endDate?:string})=>{
+    setCompareWindow(next.window);
+    setCompareStartDate(next.window==='custom' ? (next.startDate || '') : '');
+    setCompareEndDate(next.window==='custom' ? (next.endDate || '') : '');
+  },[]);
+  const handlePickCompareTicker=useCallback((ticker:ReferencedTickerPayload)=>{
+    const sym=ticker.symbol.trim().toUpperCase();
+    if(!sym)return;
+    setCompareTickers((prev)=>{
+      if(prev.some((x)=>x.symbol.trim().toUpperCase()===sym) || prev.length>=6)return prev;
+      return [...prev,{
+        symbol: ticker.symbol.trim(),
+        name: ticker.name || ticker.symbol.trim(),
+        market: ticker.market,
+        asset_type: ticker.asset_type,
+      }];
+    });
+  },[]);
+  const handleSearchCompareTickers=useCallback(async (query:string,signal?:AbortSignal):Promise<MentionTickerItem[]>=>{
+    const api=m2ApiRef.current;
+    if(!api?.searchMentions)return [];
+    try{
+      const resp=await api.searchMentions(query,{sessionId:p.sessionId,limit:12,signal});
+      return Array.isArray(resp?.tickers) ? resp.tickers : [];
+    }catch{
+      return [];
+    }
+  },[p.sessionId]);
+  const handleDoneCompareSearch=useCallback(()=>{
+    requestAnimationFrame(()=>composerRef.current?.focus());
+  },[]);
+  const handleRemoveCompareTicker=(symbol:string)=>{
+    const target=symbol.trim().toUpperCase();
+    setCompareTickers((prev)=>prev.filter((item)=>item.symbol.trim().toUpperCase()!==target));
+    setComposerSegments((prev)=>{
+      const next=normalizeSegments(
+        prev.filter((seg)=>!(seg.kind==='ticker' && String(seg.symbol || '').trim().toUpperCase()===target)),
+      );
+      syncDraftToHost(serializeComposerSegments(next).plainText);
+      return next;
+    });
   };
   const mountedPinnedKey=(t.mountedCapabilities?.pinnedSkills || []).map(s=>s.id).join(',');
   useEffect(()=>{
@@ -2056,7 +395,7 @@ export function FinGPTTerminal(p:FormProps) {
     return ()=>window.removeEventListener('rwb:fingpt-open-skill-picker',handler);
   },[skillCatalog.length]);
   useEffect(()=>{
-    if(!acMode && !asOfPickerOpen && !collabPickerOpen && !selectionBar && !resumeSwitchOpen)return;
+    if(!acMode && !asOfPickerOpen && !collabPickerOpen && !selectionBar && !quoteEditor)return;
     const onDown=(event:MouseEvent)=>{
       const target=event.target as HTMLElement | null;
       if(composerAnchorRef.current && target && !composerAnchorRef.current.contains(target)){
@@ -2067,8 +406,8 @@ export function FinGPTTerminal(p:FormProps) {
       if(selectionBar && target && !target.closest?.('[data-selection-toolbar="true"]')){
         setSelectionBar(null);
       }
-      if(resumeSwitchOpen && target && !target.closest?.('[data-resume-switch-menu="true"]') && !target.closest?.('[data-resume-switch="true"]')){
-        setResumeSwitchOpen(false);
+      if(quoteEditor && target && !target.closest?.('[data-quote-popover="true"]') && !target.closest?.('[data-quote-edit]')){
+        setQuoteEditor(null);
       }
     };
     const onKey=(event:KeyboardEvent)=>{
@@ -2078,7 +417,7 @@ export function FinGPTTerminal(p:FormProps) {
         setAsOfPickerOpen(false);
         setCollabPickerOpen(false);
         setSelectionBar(null);
-        setResumeSwitchOpen(false);
+        setQuoteEditor(null);
       }
     };
     document.addEventListener('mousedown',onDown);
@@ -2087,22 +426,27 @@ export function FinGPTTerminal(p:FormProps) {
       document.removeEventListener('mousedown',onDown);
       document.removeEventListener('keydown',onKey,true);
     };
-  },[acMode,asOfPickerOpen,collabPickerOpen,selectionBar,resumeSwitchOpen]);
+  },[acMode,asOfPickerOpen,collabPickerOpen,selectionBar,quoteEditor]);
+  useEffect(()=>{
+    if(quoteEditor){
+      requestAnimationFrame(()=>{
+        const el=quoteInputRef.current;
+        if(el){
+          el.focus();
+          const len=el.value.length;
+          if(typeof el.setSelectionRange==='function')el.setSelectionRange(len,len);
+        }
+      });
+    }
+  },[quoteEditor?.mode, quoteEditor && quoteEditor.mode==='edit' ? quoteEditor.quoteId : quoteEditor?.text]);
   const [narrow,setNarrow]=useState(()=>window.matchMedia('(max-width: 74rem)').matches);
   const [pending,setPending]=useState('');
-  const [methods,setMethods]=useState<DeskSkill[]>([]);
-  const [methodStatus,setMethodStatus]=useState('idle');
-  const [methodRetry,setMethodRetry]=useState(0);
   useEffect(()=>{
-    setSkills([]);setMethods([]);setMethodStatus('idle');setSelected(undefined);setRecord(undefined);
+    setSelected(undefined);setRecord(undefined);
   },[p.accountNamespace]);
   const [selected,setSelected]=useState<Study>();
   const [title,setTitle]=useState('');
   const [pinned,setPinned]=useState<number>();
-  const [skills,setSkills]=useState<DeskSkill[]>([]);
-  const recipe=t.recipe;
-  const [editing,setEditing]=useState<DeskSkill>();
-  const [fields,setFields]=useState<Record<string,string>>({});
   const [record,setRecord]=useState<Answer>();
   const [output,setOutput]=useState<DataResult>();
   const [problem,setProblem]=useState('');
@@ -2216,17 +560,12 @@ export function FinGPTTerminal(p:FormProps) {
     },220);
     return ()=>{cancelled=true;window.clearTimeout(timer);};
   },[m2Enabled,local,referencedTickerKey,p.sessionId,dismissedRecallSymbols,attachedMemories.length]);
-  const [search,setSearch]=useState('');
   const localDrawer=useState(false);
   const [side,setSide]=p.historyDrawer ?? localDrawer;
   const [historyQuery,setHistoryQuery]=useState('');
   const [historyFilter,setHistoryFilter]=useState('all');
   const [activeCollapsed,setActiveCollapsed]=useState(false);
-  const [view,setView]=useState('tool');
   const [focus,setFocus]=useState(0);
-  const [direct,setDirect]=useState('');
-  const [args,setArgs]=useState('{}');
-  const [domains,setDomains]=useState<Domain[]>([]);
   const terminal=useRef<HTMLDivElement>(null);
   const composerRef=useRef<FinGPTRichComposerHandle>(null);
   const attach=useRef<HTMLInputElement>(null);
@@ -2342,6 +681,34 @@ export function FinGPTTerminal(p:FormProps) {
     },1200) as unknown as number;
   };
 
+  const handleMainWheel=(e:React.WheelEvent<HTMLDivElement>)=>{
+    const feedEl=feed.current;
+    if(!feedEl||e.ctrlKey||!e.deltaY)return;
+    if(feedEl.scrollHeight<=feedEl.clientHeight+1)return;
+    const target=e.target as HTMLElement|null;
+    if(!target||feedEl.contains(target))return;
+    let node:HTMLElement|null=target;
+    while(node&&node!==e.currentTarget){
+      if(
+        node.matches?.(
+          'dialog, [role="dialog"], [role="menu"], [role="listbox"], .fg-add-menu, .fg-picker-pop, .fg-collab-popover, .fg-compare-win-menu, .fg-compare-search-menu, .fg-ac-list, .fg-quote-popover',
+        )
+      ) {
+        return;
+      }
+      const oy=globalThis.getComputedStyle?.(node).overflowY;
+      if((oy==='auto'||oy==='scroll'||oy==='overlay')&&node.scrollHeight>node.clientHeight+1){
+        const canScrollUp=e.deltaY<0&&node.scrollTop>0;
+        const canScrollDown=e.deltaY>0&&node.scrollTop+node.clientHeight<node.scrollHeight-1;
+        if(canScrollUp||canScrollDown)return;
+      }
+      node=node.parentElement;
+    }
+    const dy=e.deltaMode===1?e.deltaY*16:e.deltaMode===2?e.deltaY*feedEl.clientHeight:e.deltaY;
+    if(dy<0)releaseFeedAutoFollow();
+    feedEl.scrollTop+=dy;
+  };
+
   const handleDeskScroll=(el:HTMLDivElement)=>{
     syncScrollEdgeFade(el);
     const nearBottom=el.scrollHeight-el.clientHeight-el.scrollTop<65;
@@ -2382,10 +749,68 @@ export function FinGPTTerminal(p:FormProps) {
     },1200) as unknown as number;
   };
   const [full,setFull]=useState<{report:ResearchExport;roundId?:number}>();
+  const [readerSourcesOpen,setReaderSourcesOpen]=useState(false);
+  const [readerActiveSource,setReaderActiveSource]=useState<number | null>(null);
+  const [readerLocateToken,setReaderLocateToken]=useState(0);
+  const closeFullReader=()=>{
+    setFull(undefined);
+    setReaderSourcesOpen(false);
+    setReaderActiveSource(null);
+  };
+  const openReaderSource=(n:number)=>{
+    setReaderSourcesOpen(true);
+    setReaderActiveSource(n);
+    setReaderLocateToken((prev)=>prev+1);
+  };
   const [downloadReport,setDownloadReport]=useState<ResearchExport>();
   const [downloadTurnId,setDownloadTurnId]=useState<string|undefined>();
   const [saving,setSaving]=useState('');
   const [exportError,setExportError]=useState('');
+  const [lightboxImage,setLightboxImage]=useState<{src:string;name:string}|null>(null);
+  const [localImagePreviews,setLocalImagePreviews]=useState<Record<string,string>>({});
+  const [pendingSentImagePaths,setPendingSentImagePaths]=useState<string[]>([]);
+  const [pendingTurnImages,setPendingTurnImages]=useState<Array<{path:string;name:string;src:string}>>([]);
+  const [pendingInlineTokens,setPendingInlineTokens]=useState<InlineTokenPayload[]>([]);
+  const quoteLocateTimerRef=useRef<number | null>(null);
+  useEffect(()=>()=>{if(quoteLocateTimerRef.current!==null)globalThis.clearTimeout(quoteLocateTimerRef.current);},[]);
+  useEffect(()=>{
+    setLocalImagePreviews({});
+    setLightboxImage(null);
+    setPendingSentImagePaths([]);
+    setPendingTurnImages([]);
+  },[p.sessionId]);
+  const registerLocalImagePreviews=(files:File[])=>{
+    if(typeof FileReader==='undefined' || typeof Blob==='undefined')return;
+    for(const file of files){
+      if(!isImageAttachment(file.name,file.type))continue;
+      if(!(file instanceof Blob))continue;
+      const key=file.name || 'image.png';
+      try {
+        const reader=new FileReader();
+        reader.onload=()=>{
+          if(typeof reader.result==='string' && /^data:image\/(?:png|jpe?g|webp|gif|bmp|avif);base64,/i.test(reader.result)){
+            const dataUrl=reader.result;
+            setLocalImagePreviews(prev=>prev[key]===dataUrl ? prev : {...prev,[key]:dataUrl});
+          }
+        };
+        reader.readAsDataURL(file);
+      } catch {
+        // Ignore synthetic non-Blob test objects
+      }
+    }
+  };
+  useEffect(()=>{
+    if(!lightboxImage || typeof window==='undefined')return;
+    const onKey=(ev:KeyboardEvent)=>{
+      if(ev.key==='Escape'){
+        ev.preventDefault();
+        ev.stopPropagation();
+        setLightboxImage(null);
+      }
+    };
+    window.addEventListener('keydown',onKey,true);
+    return ()=>window.removeEventListener('keydown',onKey,true);
+  },[lightboxImage]);
   const readMode=record?.mode || mode.value;
   const notes:Note[]=record?.notes || currentRound?.notes || t.notes.map((body,i)=>({title:'研究笔记 '+(i+1),body}));
   const sharedDesk=!!t.openReferences;
@@ -2401,11 +826,41 @@ export function FinGPTTerminal(p:FormProps) {
   const fileItems=record?[]:t.files;
   const latest=t.messages.filter(m=>m.role==='user').at(-1);
   const pendingQuestion=running && (!latest || (pending && latest.text!==pending));
-  const questions=record?[]:t.messages.filter(m=>m.role==='user' && !m.intermediate && m.text).map(m=>m.text);
-  if(pendingQuestion)questions.push(currentQuestion);
+  const railTurns:TurnRailItem[]=(()=>{
+    if(record)return [];
+    const items:TurnRailItem[]=[];
+    for(let i=0;i<t.messages.length;i+=1){
+      const msg=t.messages[i];
+      if(msg.role!=='user' || msg.intermediate || !msg.text)continue;
+      let answerText='';
+      for(let j=i+1;j<t.messages.length;j+=1){
+        const candidate=t.messages[j];
+        if(candidate.role==='user' && !candidate.intermediate && candidate.text)break;
+        if(candidate.role!=='assistant' || candidate.intermediate || !candidate.text)continue;
+        const isCrossReview=
+          (candidate.turnKind || candidate.turnMeta?.turnKind || candidate.turn?.turnMeta?.turnKind)==='cross_review' ||
+          Boolean(candidate.crossReviewMeta || candidate.turnMeta?.crossReviewMeta);
+        if(!isCrossReview || !answerText)answerText=candidate.text;
+      }
+      if(!answerText && msg.turn?.answer)answerText=msg.turn.answer;
+      items.push({
+        id:msg.id || `turn-${items.length}`,
+        question:stripLegacyCompareText(msg.text),
+        answer:answerText || undefined,
+      });
+    }
+    if(pendingQuestion){
+      items.push({
+        id:`pending-${items.length}`,
+        question:stripLegacyCompareText(currentQuestion),
+      });
+    }
+    return items;
+  })();
   const [activeQuestion,setActiveQuestion]=useState(0);
   function trackQuestion(el:HTMLDivElement){
-    if(questions.length<2)return;
+    if(railTurns.length<1)return;
+    if(railTurns.length===1){setActiveQuestion(0);return;}
     const nodes=el.querySelectorAll<HTMLElement>('.fg-user');
     let index=nodes.length-1;
     if(el.scrollTop+el.clientHeight<el.scrollHeight-1){
@@ -2418,7 +873,7 @@ export function FinGPTTerminal(p:FormProps) {
     const el=feed.current;
     const target=el?.querySelectorAll<HTMLElement>('.fg-user')[index];
     if(!el || !target)return;
-    follow.current=index===questions.length-1;
+    follow.current=index===railTurns.length-1;
     el.scrollTop=Math.max(0,target.offsetTop-12);
     setActiveQuestion(index);
   }
@@ -2439,6 +894,10 @@ export function FinGPTTerminal(p:FormProps) {
   const openWorkspaceFileInPanel=(file:WorkspaceFile)=>{
     showSidebar('files');
     setRequestedPanelFile({file,nonce:Date.now()+Math.random()});
+  };
+  const openActivityInPanel=(opts?:{turnId?:string;step?:Step;branchId?:string})=>{
+    showSidebar('activity');
+    setRequestedActivity({turnId:opts?.turnId,step:opts?.step,branchId:opts?.branchId,nonce:Date.now()+Math.random()});
   };
   async function handleExcerptToNotes(payload:{text:string;sourceLabel?:string;sourceId?:string}) {
     if(!t.m2 || !p.sessionId)return;
@@ -2531,7 +990,7 @@ export function FinGPTTerminal(p:FormProps) {
     if (!m2Enabled) return;
     const sel = typeof globalThis.getSelection === 'function' ? globalThis.getSelection() : null;
     const text = sel && !sel.isCollapsed ? sel.toString().trim() : '';
-    if (text.length < 2) {
+    if (text.length < 1) {
       setSelectionBar(null);
       return;
     }
@@ -2559,6 +1018,38 @@ export function FinGPTTerminal(p:FormProps) {
     } catch {
       /* ignore */
     }
+    let prefix: string | undefined;
+    let suffix: string | undefined;
+    try {
+      const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+      if (range && typeof document !== 'undefined' && typeof document.createRange === 'function') {
+        const commonEl =
+          range.commonAncestorContainer.nodeType === 1
+            ? (range.commonAncestorContainer as HTMLElement)
+            : range.commonAncestorContainer.parentElement;
+        const blockEl =
+          commonEl?.closest?.('p, li, td, th, blockquote, pre, h1, h2, h3, h4, h5, h6') || bodyEl;
+        const scopeEl = bodyEl.contains(blockEl) ? blockEl : bodyEl;
+        const beforeRange = document.createRange();
+        beforeRange.setStart(scopeEl, 0);
+        beforeRange.setEnd(range.startContainer, range.startOffset);
+        const rawBefore = beforeRange.toString().replace(/\s+/g, ' ').replace(/^\s+/, '');
+        if (rawBefore.trim()) {
+          const tail = rawBefore.length > 42 ? rawBefore.slice(-42) : rawBefore;
+          prefix = `...${tail}`.slice(0, 160);
+        }
+        const afterRange = document.createRange();
+        afterRange.setStart(range.endContainer, range.endOffset);
+        afterRange.setEnd(scopeEl, scopeEl.childNodes.length);
+        const rawAfter = afterRange.toString().replace(/\s+/g, ' ').replace(/\s+$/, '');
+        if (rawAfter.trim()) {
+          const head = rawAfter.length > 42 ? rawAfter.slice(0, 42) : rawAfter;
+          suffix = `${head}...`.slice(0, 160);
+        }
+      }
+    } catch {
+      /* fallback without surrounding context */
+    }
     let top = 56;
     let left = 56;
     try {
@@ -2577,16 +1068,69 @@ export function FinGPTTerminal(p:FormProps) {
       text: text.slice(0, 8000),
       ...(heading ? { heading } : {}),
       ...(turnId ? { turnId } : {}),
+      ...(prefix ? { prefix } : {}),
+      ...(suffix ? { suffix } : {}),
       top,
       left,
     });
+  }
+
+  function jumpToQuotedTurn(token: InlineTokenPayload) {
+    if (token.path) {
+      const targetPath = token.path;
+      const matched = allAuditFiles.find((f) => f.path === targetPath) || {
+        path: targetPath,
+        name: targetPath.split('/').pop() || targetPath,
+        category: targetPath.startsWith('uploads/') ? 'uploads' : 'artifacts',
+        previewUrl: p.sessionId ? resolveFinGPTWorkspaceHref(targetPath, p.sessionId) || '' : '',
+      };
+      setM2Tab('files');
+      setRequestedPanelFile({ file: matched, nonce: Date.now() });
+      if (t.openReferences && !p.researchSpaceOpen) {
+        t.openReferences();
+      } else if (!t.openReferences) {
+        setHideDesk(false);
+        setWorkspace('refs');
+      }
+      return;
+    }
+    const container = feed.current;
+    if (!container) return;
+    let targetEl: HTMLElement | null = null;
+    if (token.turn_id) {
+      const candidates = Array.from(container.querySelectorAll<HTMLElement>('[data-assistant-turn-id]'));
+      targetEl = candidates.find((el) => el.getAttribute('data-assistant-turn-id') === token.turn_id) || null;
+    }
+    if (!targetEl && token.text) {
+      const needle = token.text.trim().slice(0, 60);
+      if (needle) {
+        const assistants = Array.from(container.querySelectorAll<HTMLElement>('.fg-assistant'));
+        targetEl = assistants.find((el) => (el.textContent || '').includes(needle)) || null;
+      }
+    }
+    if (!targetEl) return;
+    try {
+      targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } catch {
+      targetEl.scrollIntoView?.();
+    }
+    if (quoteLocateTimerRef.current !== null) {
+      globalThis.clearTimeout(quoteLocateTimerRef.current);
+      quoteLocateTimerRef.current = null;
+    }
+    container.querySelectorAll<HTMLElement>('[data-quote-locate="true"]').forEach((el) => el.removeAttribute('data-quote-locate'));
+    targetEl.setAttribute('data-quote-locate', 'true');
+    const located = targetEl;
+    quoteLocateTimerRef.current = globalThis.setTimeout(() => {
+      quoteLocateTimerRef.current = null;
+      located.removeAttribute('data-quote-locate');
+    }, 1500) as unknown as number;
   }
 
   async function submitResume(opts?: { harnessId?: string; model?: string; reasoningEffort?: string }) {
     const sid = p.sessionId;
     if (!sid || resuming || running || t.sessionFamily !== 'external_harness') return;
     setResuming(true);
-    setResumeSwitchOpen(false);
     setProblem('');
     notifyToast(opts?.harnessId ? '正在切换底座并从断点续跑…' : '正在从断点续跑…');
     try {
@@ -2719,40 +1263,215 @@ export function FinGPTTerminal(p:FormProps) {
     }
   }
 
-  async function submitSteer(instructionText = serializedComposer.prompt || draft) {
-    const clean = instructionText.trim();
+  async function submitRerunBranch(payload: {
+    branchId: string;
+    turnId?: string;
+    instruction?: string;
+    refreshSynthesis?: boolean;
+  }) {
     const sid = p.sessionId;
-    if (!canSteer || !clean || steering || !sid) return;
-    const invalidErr = findInvalidAsOfError(composerSegments);
+    if (!sid || running || crossReviewing || rerunningBranchId || t.sessionFamily !== 'external_harness') return;
+    setRerunningBranchId(payload.branchId);
+    setProblem('');
+    let terminalStatus = '';
+    let streamError = '';
+    try {
+      const onEvent = (eventType: string, evPayload: Record<string, unknown>, seq: number) => {
+        if (seq > 0) {
+          const prev = lastEventSeqRef.current.get(sid) || 0;
+          if (seq > prev) lastEventSeqRef.current.set(sid, seq);
+        }
+        if (eventType === 'error' || eventType === 'collab_branch_failed') {
+          const msg =
+            typeof evPayload?.message === 'string'
+              ? evPayload.message
+              : typeof evPayload?.error === 'string'
+                ? evPayload.error
+                : '';
+          if (msg) streamError = msg;
+          terminalStatus = 'failed';
+        } else if (eventType === 'done' || eventType === 'turn_end' || eventType === 'cancelled') {
+          const st =
+            typeof evPayload?.status === 'string'
+              ? evPayload.status.toLowerCase()
+              : eventType === 'cancelled'
+                ? 'cancelled'
+                : '';
+          if (st) terminalStatus = st;
+          if (typeof evPayload?.error === 'string' && evPayload.error) {
+            streamError = evPayload.error;
+          }
+        }
+      };
+      notifyToast(payload.refreshSynthesis === false ? '已开始重跑本章…' : '已开始重跑本章并将在完成后刷新终稿…');
+      if (m3Ref.current?.rerunBranch) {
+        const res = await m3Ref.current.rerunBranch(payload.branchId, {
+          turnId: payload.turnId,
+          instruction: payload.instruction,
+          refreshSynthesis: payload.refreshSynthesis,
+          onEvent,
+        });
+        if (!terminalStatus && res?.status) {
+          terminalStatus = String(res.status).toLowerCase();
+        }
+      } else {
+        const res = await globalThis.fetch(
+          `/api/research/fingpt-harness/sessions/${encodeURIComponent(sid)}/branches/${encodeURIComponent(payload.branchId)}/rerun`,
+          {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'text/event-stream',
+              'X-Research-User-Action': '?1',
+            },
+            body: JSON.stringify({
+              ...(payload.turnId ? { turn_id: payload.turnId } : {}),
+              ...(payload.instruction ? { instruction: payload.instruction } : {}),
+              refresh_synthesis: payload.refreshSynthesis !== false,
+            }),
+          },
+        );
+        if (!res.ok) {
+          let errMsg = `单章重跑请求失败（HTTP ${res.status}）`;
+          try {
+            const errPayload = await res.json();
+            if (typeof errPayload?.error?.message === 'string') errMsg = errPayload.error.message;
+            else if (typeof errPayload?.detail === 'string') errMsg = errPayload.detail;
+            else if (typeof errPayload?.message === 'string') errMsg = errPayload.message;
+          } catch { /* ignore */ }
+          throw new Error(errMsg);
+        }
+        const out = await consumeStreamBody(res, { lastSeq: 0, onEvent });
+        if (out.lastSeq > (lastEventSeqRef.current.get(sid) || 0)) {
+          lastEventSeqRef.current.set(sid, out.lastSeq);
+        }
+      }
+      await reopenRef.current?.();
+      if (terminalStatus === 'failed' || terminalStatus === 'error' || streamError) {
+        const errMsg = streamError || '单章重跑失败';
+        setProblem(errMsg);
+        notifyToast(errMsg, { tone: 'error' });
+      } else if (terminalStatus === 'stopped' || terminalStatus === 'cancelled') {
+        notifyToast('已停止单章重跑');
+      } else {
+        notifyToast(payload.refreshSynthesis === false ? '单章重跑已完成' : '单章重跑与终稿刷新已完成');
+      }
+    } catch (err) {
+      failed(err);
+    } finally {
+      setRerunningBranchId('');
+    }
+  }
+
+  async function submitSteer(instructionText?: string, overrideSegments?: ComposerSegment[]): Promise<boolean> {
+    const fromQueued = overrideSegments !== undefined;
+    const sourceSegments = fromQueued ? overrideSegments : composerSegments;
+    const sourceSerialized = fromQueued ? serializeComposerSegments(sourceSegments) : serializedComposer;
+    const prevFocusList = sourceSerialized.focusSelections;
+    const steerImageFiles = fromQueued ? [] : composerImageInputs;
+    const steerImageAtts = fromQueued ? [] : imageAttachments;
+    const clean =
+      (instructionText ?? (sourceSerialized.prompt || draft)).trim() ||
+      (prevFocusList.length > 0 ? synthesizePromptFromQuotes(prevFocusList) : '') ||
+      (steerImageFiles.length > 0 || steerImageAtts.length > 0 ? '请结合新上传的图片调整当前研究。' : '');
+    const sid = p.sessionId;
+    if (!canSteer || !clean || steering || !sid) return false;
+    const invalidErr = findInvalidAsOfError(sourceSegments);
     if (invalidErr) {
       setAsOfError(invalidErr);
-      return;
+      return false;
     }
     setSteering(true);
     setProblem('');
     setAsOfError('');
     const prevSegments = composerSegments;
-    const prevFocus = focusSelection;
-    setComposerSegments([]);
-    syncDraftToHost('');
-    setFocusSelection(null);
-    notifyToast('已发送纠偏指令，正在衔接续写…');
+    const prevFocus = prevFocusList[0] || null;
+    const steerImageTokens: InlineTokenPayload[] = [
+      ...steerImageFiles.map((f) => ({
+        kind: 'file' as const,
+        id: f.path,
+        path: f.path,
+        label: f.title || f.name,
+        source_type: 'image_attachment',
+      })),
+      ...steerImageAtts.map((a) => ({
+        kind: 'file' as const,
+        id: a.id,
+        path: a.id,
+        label: a.name,
+        source_type: 'image_attachment',
+      })),
+    ];
+    const combinedInlineTokens = [...steerImageTokens, ...sourceSerialized.inlineTokens];
+    const prevInlineTokens = combinedInlineTokens.length ? combinedInlineTokens : undefined;
+    const prevPendingImages = [
+      ...steerImageFiles.map((f) => ({
+        path: f.path,
+        name: f.title || f.name,
+        src: safeImagePreviewSrc(
+          localImagePreviews[f.name] ||
+            f.previewUrl ||
+            resolveFinGPTWorkspaceHref(f.path, sid) ||
+            '',
+        ),
+      })),
+      ...steerImageAtts.map((a) => ({
+        path: a.id,
+        name: a.name,
+        src: safeImagePreviewSrc(localImagePreviews[a.name] || ''),
+      })),
+    ];
+    setPendingSteer({
+      text: clean,
+      tokens: prevInlineTokens,
+      images: prevPendingImages.length ? prevPendingImages : undefined,
+      status: 'pending',
+    });
+    if (steerImageFiles.length) {
+      const sentPaths = steerImageFiles.map((f) => f.path);
+      setPendingSentImagePaths((prev) => Array.from(new Set([...prev, ...sentPaths])));
+    }
+    if (!fromQueued) {
+      setComposerSegments([]);
+      syncDraftToHost('');
+    }
     try {
-      const onEvent = (_eventType: string, _payload: Record<string, unknown>, seq: number) => {
+      const onEvent = (eventType: string, _payload: Record<string, unknown>, seq: number) => {
         if (seq > 0) {
           const prev = lastEventSeqRef.current.get(sid) || 0;
           if (seq > prev) lastEventSeqRef.current.set(sid, seq);
         }
+        if (
+          eventType === 'steered' ||
+          eventType === 'turn_started' ||
+          eventType === 'thinking' ||
+          eventType === 'step' ||
+          eventType === 'tool_call' ||
+          eventType === 'token' ||
+          eventType === 'done'
+        ) {
+          setPendingSteer((cur) => (cur && cur.status === 'pending' ? { ...cur, status: 'read' } : cur));
+        }
       };
-      const activeSkillIds = serializedComposer.selectedSkills;
-      const effectiveAsOf = serializedComposer.asOfDate || p.researchAsOf || undefined;
+      const activeSkillIds = sourceSerialized.selectedSkills;
+      const effectiveAsOf = sourceSerialized.asOfDate || p.researchAsOf || undefined;
+      const activePicker = p.harnessPickerData?.active;
+      const activeHarnessId = activePicker?.harnessId || undefined;
+      const activeModelId = activePicker?.modelId || undefined;
+      const activeReasoning = activePicker?.reasoningEffort || undefined;
       if (m3Ref.current?.steerTurn) {
         await m3Ref.current.steerTurn({
           instruction: clean,
           mode: deepResearch ? 'agent' : 'quick',
+          ...(activeHarnessId ? { harnessId: activeHarnessId } : {}),
+          ...(activeModelId ? { model: activeModelId } : {}),
+          ...(activeReasoning ? { reasoningEffort: activeReasoning } : {}),
           asOf: effectiveAsOf,
           ...(activeSkillIds.length ? { selectedSkills: activeSkillIds } : {}),
           ...(prevFocus ? { focusSelection: prevFocus } : {}),
+          ...(prevFocusList.length ? { focusSelections: prevFocusList } : {}),
+          ...(prevInlineTokens ? { inlineTokens: prevInlineTokens } : {}),
           onEvent,
         });
       } else {
@@ -2769,17 +1488,32 @@ export function FinGPTTerminal(p:FormProps) {
             body: JSON.stringify({
               instruction: clean,
               mode: deepResearch ? 'agent' : 'quick',
+              ...(activeHarnessId ? { harness_id: activeHarnessId } : {}),
+              ...(activeModelId ? { model: activeModelId } : {}),
+              ...(activeReasoning ? { reasoning_effort: activeReasoning } : {}),
               ...(effectiveAsOf ? { as_of: effectiveAsOf } : {}),
               ...(activeSkillIds.length ? { selected_skills: activeSkillIds } : {}),
               ...(prevFocus
                 ? {
                     focus_selection: {
                       text: prevFocus.text,
+                      ...(prevFocus.note ? { note: prevFocus.note } : {}),
                       ...(prevFocus.heading ? { heading: prevFocus.heading } : {}),
                       ...(prevFocus.turnId ? { turn_id: prevFocus.turnId } : {}),
                     },
                   }
                 : {}),
+              ...(prevFocusList.length
+                ? {
+                    focus_selections: prevFocusList.map((fc) => ({
+                      text: fc.text,
+                      ...(fc.note ? { note: fc.note } : {}),
+                      ...(fc.heading ? { heading: fc.heading } : {}),
+                      ...(fc.turnId ? { turn_id: fc.turnId } : {}),
+                    })),
+                  }
+                : {}),
+              ...(prevInlineTokens ? { inline_tokens: prevInlineTokens } : {}),
             }),
           },
         );
@@ -2798,17 +1532,25 @@ export function FinGPTTerminal(p:FormProps) {
         }
       }
       await reopenRef.current?.();
+      return true;
     } catch (err) {
-      setComposerSegments(prevSegments);
-      syncDraftToHost(serializeComposerSegments(prevSegments).plainText);
-      if (prevFocus) setFocusSelection(prevFocus);
+      setPendingSteer(null);
+      if (steerImageFiles.length) {
+        const sentSet = new Set(steerImageFiles.map((f) => f.path));
+        setPendingSentImagePaths((prev) => prev.filter((item) => !sentSet.has(item)));
+      }
+      if (!fromQueued) {
+        setComposerSegments(prevSegments);
+        syncDraftToHost(serializeComposerSegments(prevSegments).plainText);
+      }
       failed(err);
+      return false;
     } finally {
       setSteering(false);
+      setPendingSteer(null);
     }
   }
   const enabled=!pending && !p.busy && !t.running && !p.loading && !loading;
-  const picked=[...t.toolIds,...t.methodIds,p.selectedSkill].filter(Boolean);
   const modelValue=local?'local':p.model;
   const modelGroups=new Map<string,typeof p.modelOptions>();
   for(const option of p.modelOptions){
@@ -2817,7 +1559,6 @@ export function FinGPTTerminal(p:FormProps) {
     modelGroups.get(group)?.push(option);
   }
 
-  const functions=[...t.tools,...t.capabilities];
   const openExport=(report:ResearchExport,turnId?:string)=>{setExportError('');setDownloadTurnId(turnId);setDownloadReport(report);};
   const [promotingReport,setPromotingReport]=useState(false);
 
@@ -2912,8 +1653,19 @@ export function FinGPTTerminal(p:FormProps) {
         }),
       });
       if(!resp.ok){
-        const errBody=await resp.json().catch(()=>({})) as {error?:{message?:string};message?:string;detail?:string};
-        throw new Error(errBody.error?.message || errBody.message || errBody.detail || `转为报告失败（HTTP ${resp.status}）`);
+        const rawErr=await resp.json().catch(()=>null);
+        const errBody=(rawErr && typeof rawErr==='object' ? rawErr : {}) as {error?:string | {code?:string;message?:string};message?:string;detail?:string};
+        const errCode=typeof errBody.error==='string' ? errBody.error : (errBody.error?.code || (typeof errBody.detail==='string' ? errBody.detail : ''));
+        const errMsg=typeof errBody.error==='object' && errBody.error?.message ? errBody.error.message : (errBody.message || (typeof errBody.detail==='string' ? errBody.detail : ''));
+        const friendly=
+          errCode==='primary_administrator_required'
+            ? '仅主账号管理员可执行「转为报告」操作'
+            : errCode==='explicit_user_action_required'
+              ? '需要明确用户操作确认后才能转为报告'
+              : errCode==='handoff_identity_required'
+                ? '当前会话缺少主账号身份上下文，请刷新页面后重试'
+                : errMsg || `转为报告失败（HTTP ${resp.status}）`;
+        throw new Error(friendly);
       }
       const saved=await resp.json() as {
         workflow_id?:string;
@@ -2955,9 +1707,9 @@ export function FinGPTTerminal(p:FormProps) {
     const file=exportName(report);
     try{
       if(format==='pdf')printReport(report);
-      else if(format==='png')download(await exportImage(report),file+'.png');
-      else if(format==='docx')download(wordDocument(report),file+'.docx');
-      else download(new Blob([reportWithSources(report)],{type:'text/markdown;charset=utf-8'}),file+'.md');
+      else if(format==='png')downloadBlob(await exportImage(report),file+'.png');
+      else if(format==='docx')downloadBlob(wordDocument(report),file+'.docx');
+      else downloadBlob(new Blob([reportWithSources(report)],{type:'text/markdown;charset=utf-8'}),file+'.md');
       setDownloadReport(undefined);
     }catch(error){t.log('report_export_failed');setExportError(errorText(error));}
     finally{setSaving('');}
@@ -2966,7 +1718,7 @@ export function FinGPTTerminal(p:FormProps) {
   function dismiss() {
     request.current?.abort();request.current=null;setLoading(false);setPanel('');
     if(!record?.local)setOutput(undefined);
-    setProblem('');setFocus(0);setDirect('');
+    setProblem('');setFocus(0);
   }
   const failed=(err:unknown)=>{t.log('action_failed');setProblem(errorText(err));};
   async function run(action:()=>void|Promise<void>){
@@ -2978,7 +1730,7 @@ export function FinGPTTerminal(p:FormProps) {
     requestAnimationFrame(()=>{composerRef.current?.focus();});
   }
   function startNew(){
-    setPinned(undefined);setLocal(false);setAsOfError('');
+    setPinned(undefined);setLocal(false);setAsOfError('');setPlanMode(false);setCompareMode(false);
     dismiss();setRecord(undefined);setPending('');setSide(false);
     void run(async()=>{await t.reset();lastSyncedDraftRef.current='';setComposerSegments([]);});
   }
@@ -2997,8 +1749,13 @@ export function FinGPTTerminal(p:FormProps) {
     const sessionChanged=p.sessionId!==lastDraftSessionIdRef.current;
     if(!sessionChanged && p.draft===lastSyncedDraftRef.current)return;
     lastDraftSessionIdRef.current=p.sessionId;
+    const cleanText=p.draft && p.draft.trim() ? p.draft : '';
+    setPlainDraft(cleanText);
     lastSyncedDraftRef.current=p.draft;
-    setPlainDraft(p.draft);
+    if(p.draft && !cleanText){
+      lastSyncedDraftRef.current='';
+      t.setDraft('');
+    }
   },[p.draft,p.sessionId]);
   function applyPrefill(prompt:string,replace=false) {
     const result=t.prefill(prompt,replace);
@@ -3049,29 +1806,13 @@ export function FinGPTTerminal(p:FormProps) {
     observer.observe(dock);observer.observe(container);
     return ()=>{observer.disconnect();container.style.removeProperty('--fg-dock-inset');};
   },[]);
-  useEffect(()=>{
-    const abort=new AbortController();
-    void t.skills(abort.signal).then(rows=>{if(!abort.signal.aborted)setSkills(rows);})
-      .catch(()=>{if(!abort.signal.aborted)t.log('skills_unavailable');});
-    return ()=>abort.abort();
-  },[p.accountNamespace]);
-  useEffect(()=>{
-    if(panel!=='tools' || view!=='desk')return;
-    const abort=new AbortController();
-    setMethodStatus('loading');
-    void t.methods(abort.signal).then(rows=>{
-      if(abort.signal.aborted)return;
-      setMethods(rows);setMethodStatus('loaded');
-    }).catch(()=>{
-      if(abort.signal.aborted)return;
-      t.log('strategy_directory_unavailable');setMethods([]);setMethodStatus('failed');
-    });
-    return ()=>abort.abort();
-  },[panel,view,methodRetry,p.accountNamespace]);
-  const allSkills=[...skills,...methods];
-  useEffect(()=>{follow.current=true;setFull(undefined);setDownloadReport(undefined);setRecord(undefined);setPinned(undefined);setHideDesk(false);setWorkspace('refs');setM2Tab('sources');setSide(false);setFocusSelection(null);setSelectionBar(null);setResumeSwitchOpen(false);setCollabPickerOpen(false);setCrossReviewTarget(null);setCrossReviewError('');dismiss();return ()=>request.current?.abort();},[p.sessionId]);
+  useEffect(()=>{follow.current=true;setFull(undefined);setDownloadReport(undefined);setRecord(undefined);setPinned(undefined);setHideDesk(false);setWorkspace('refs');setM2Tab('sources');setSide(false);setQuoteEditor(null);setSelectionBar(null);setPendingSteer(null);setCollabPickerOpen(false);setCollabModelMenuId('');setCrossReviewTarget(null);setCrossReviewError('');dismiss();return ()=>request.current?.abort();},[p.sessionId]);
   useEffect(()=>{
     if(!p.requestedResearchTab)return;
+    if(p.requestedResearchTab.tab==='activity' && p.requestedResearchTab.branchId){
+      openActivityInPanel({turnId:p.requestedResearchTab.turnId,branchId:p.requestedResearchTab.branchId});
+      return;
+    }
     setM2Tab(p.requestedResearchTab.tab);
     setHideDesk(false);
     setFocus(0);
@@ -3082,7 +1823,7 @@ export function FinGPTTerminal(p:FormProps) {
     if(follow.current && !feedProgrammaticScroll.current)el.scrollTop=el.scrollHeight;
     trackQuestion(el);
     syncScrollEdgeFade(el);
-  },[p.messages,t.steps.length,t.desk?.answer.length,record,questions.length]);
+  },[p.messages,t.steps.length,t.desk?.answer.length,record,railTurns.length]);
   useLayoutEffect(()=>{
     const el=feed.current;
     if(!el)return;
@@ -3101,24 +1842,41 @@ export function FinGPTTerminal(p:FormProps) {
     if(notesScroll.current && !deskProgrammaticScroll.current && !focus && running)el.scrollTop=el.scrollHeight;
     syncScrollEdgeFade(el);
   },[refs.length,notes.length,running,workspace,focus]);
+  const focusClearTimerRef=useRef<number | null>(null);
   useEffect(()=>()=>{
     if(feedScrollTimer.current!==null)globalThis.clearTimeout(feedScrollTimer.current);
     if(deskScrollTimer.current!==null)globalThis.clearTimeout(deskScrollTimer.current);
+    if(focusClearTimerRef.current!==null)globalThis.clearTimeout(focusClearTimerRef.current);
   },[]);
   useEffect(()=>{
-    if(!focus)return;
+    if(!focus || m2Enabled)return;
     const frame=requestAnimationFrame(()=>{
       const node=document.getElementById('fg-source-'+focus);
-      node?.scrollIntoView({block:'center'});node?.focus({preventScroll:true});
+      node?.scrollIntoView({behavior:'smooth',block:'center'});
     });return ()=>cancelAnimationFrame(frame);
-  },[focus,panel,workspace,hideDesk,pinned,p.referenceHost,m2Tab]);
+  },[focus,m2Enabled,panel,workspace,hideDesk,pinned,p.referenceHost,m2Tab]);
   function source(n:number,turnId?:number){
     if(!m2Enabled)setPinned(turnId);
-    showSidebar('refs');setFocus(n);
-    if(sharedDesk && p.researchSpaceOpen===false){
-      document.querySelector<HTMLButtonElement>('.fg-space-toggle')?.click();
+    showSidebar('refs');
+    if(focusClearTimerRef.current!==null){
+      globalThis.clearTimeout(focusClearTimerRef.current);
+      focusClearTimerRef.current=null;
     }
-    if(focus===n)document.getElementById('fg-source-'+n)?.scrollIntoView({block:'center'});
+    if(focus===n){
+      setFocus(0);
+      requestAnimationFrame(()=>setFocus(n));
+    }else{
+      setFocus(n);
+    }
+    const timer = globalThis.setTimeout(()=>{
+      focusClearTimerRef.current=null;
+      if(typeof window==='undefined' || typeof document==='undefined')return;
+      setFocus(0);
+    },2400);
+    if(typeof timer==='object' && timer && 'unref' in timer && typeof (timer as {unref?:()=>void}).unref==='function'){
+      (timer as {unref:()=>void}).unref();
+    }
+    focusClearTimerRef.current=timer as unknown as number;
   }
   async function fetchFor(name:string,task:(signal:AbortSignal)=>Promise<void>){
     request.current?.abort();
@@ -3126,15 +1884,124 @@ export function FinGPTTerminal(p:FormProps) {
     try {await task(abort.signal);} catch(err){if(!abort.signal.aborted)failed(err);}
     finally{if(request.current===abort)setLoading(false);}
   }
-  function submit(overrideQuestion?:string) {
-    const currentSegs = overrideQuestion !== undefined ? [{kind:'text' as const,text:overrideQuestion}] : composerSegments;
+  function saveQuoteEditor(sendImmediately = false){
+    if(!quoteEditor)return;
+    const cleanNote=quoteEditor.note.trim();
+    let nextSegs:ComposerSegment[];
+    if(quoteEditor.mode==='edit'){
+      nextSegs=normalizeSegments(
+        composerSegments.map(seg=>
+          seg.kind==='quote' && seg.id===quoteEditor.quoteId
+            ? {
+                ...seg,
+                note: cleanNote || undefined,
+                label: (cleanNote || seg.text || '').slice(0,80),
+              }
+            : seg,
+        ),
+      );
+      setComposerSegments(nextSegs);
+      syncDraftToHost(serializeComposerSegments(nextSegs).plainText);
+    }else{
+      const tokenId=`q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,6)}`;
+      const quoteToken:InlineTokenPayload={
+        kind:'quote',
+        id:tokenId,
+        text:quoteEditor.text.slice(0,8000),
+        label:(cleanNote || quoteEditor.text).slice(0,80),
+        ...(cleanNote?{note:cleanNote.slice(0,2000)}:{}),
+        ...(quoteEditor.heading?{heading:quoteEditor.heading.slice(0,240)}:{}),
+        ...(quoteEditor.turnId?{turn_id:quoteEditor.turnId.slice(0,120)}:{}),
+        ...(quoteEditor.prefix?{prefix:quoteEditor.prefix.slice(0,160)}:{}),
+        ...(quoteEditor.suffix?{suffix:quoteEditor.suffix.slice(0,160)}:{}),
+      };
+      nextSegs=normalizeSegments([...composerSegments, quoteToken, {kind:'text',text:' '}]);
+      if(!sendImmediately && composerRef.current){
+        composerRef.current.insertToken(quoteToken);
+      }else{
+        setComposerSegments(nextSegs);
+        syncDraftToHost(serializeComposerSegments(nextSegs).plainText);
+      }
+    }
+    setQuoteEditor(null);
+    if(sendImmediately && enabled && !local){
+      submit(undefined, nextSegs);
+    }else{
+      requestAnimationFrame(()=>composerRef.current?.focus());
+    }
+  }
+  function handleQuoteFromFile(payload: FileQuotePayload) {
+    const cleanNote = (payload.note || '').trim();
+    const tokenId = `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const quoteToken: InlineTokenPayload = {
+      kind: 'quote',
+      id: tokenId,
+      text: payload.text.slice(0, 8000),
+      label: (cleanNote || payload.heading || payload.text).slice(0, 80),
+      ...(cleanNote ? { note: cleanNote.slice(0, 2000) } : {}),
+      ...(payload.heading ? { heading: payload.heading.slice(0, 240) } : {}),
+      ...(payload.path ? { path: payload.path.slice(0, 500) } : {}),
+      ...(payload.prefix ? { prefix: payload.prefix.slice(0, 160) } : {}),
+      ...(payload.suffix ? { suffix: payload.suffix.slice(0, 160) } : {}),
+    };
+    const nextSegs = normalizeSegments([...composerSegments, quoteToken, { kind: 'text', text: ' ' }]);
+    if (payload.sendImmediately && enabled && !local) {
+      setComposerSegments(nextSegs);
+      syncDraftToHost(serializeComposerSegments(nextSegs).plainText);
+      const maxBtn = document.querySelector<HTMLButtonElement>('.context-panel[data-wide="true"] [data-space-maximize="true"]');
+      if (maxBtn) maxBtn.click();
+      submit(undefined, nextSegs);
+      return;
+    }
+    if (composerRef.current) {
+      composerRef.current.insertToken(quoteToken);
+    } else {
+      setComposerSegments(nextSegs);
+      syncDraftToHost(serializeComposerSegments(nextSegs).plainText);
+    }
+    notifyToast(`已引用至输入框（${payload.heading}）`);
+  }
+  function submit(
+    overrideQuestion?: string,
+    overrideSegments?: ComposerSegment[],
+    submitOpts?: { preserveComposer?: boolean },
+  ) {
+    const preserveComposer = Boolean(submitOpts?.preserveComposer);
+    const currentSegs =
+      overrideQuestion !== undefined
+        ? [{kind:'text' as const,text:overrideQuestion}]
+        : (overrideSegments !== undefined ? overrideSegments : composerSegments);
     const serialized = serializeComposerSegments(currentSegs);
-    const rawQuestion = (overrideQuestion !== undefined ? overrideQuestion : serialized.prompt).trim();
-    const useCompareWorkflow = overrideQuestion === undefined && compareMode;
-    const baseQuestion = useCompareWorkflow
-      ? buildCompareWorkflowPrompt(rawQuestion, serialized.referencedTickers)
-      : rawQuestion;
-    const memoryBlock = overrideQuestion === undefined ? buildMemoryContextBlock(attachedMemories) : '';
+    const activeQuotes = serialized.focusSelections;
+    const trimmedPrompt = (overrideQuestion !== undefined ? overrideQuestion : serialized.prompt).trim();
+    const rawQuestion =
+      trimmedPrompt ||
+      (overrideQuestion === undefined && activeQuotes.length > 0 ? synthesizePromptFromQuotes(activeQuotes) : '') ||
+      (overrideQuestion === undefined && !preserveComposer && hasUploadedImages ? '请分析已上传的图片。' : '');
+    const useCompareWorkflow = overrideQuestion === undefined && !preserveComposer && compareMode;
+    const mergedReferencedTickers: ReferencedTickerPayload[] = (() => {
+      const base = useCompareWorkflow ? [...compareTickers, ...serialized.referencedTickers] : serialized.referencedTickers;
+      const seen = new Set<string>();
+      const out: ReferencedTickerPayload[] = [];
+      for (const item of base) {
+        const key = String(item.symbol || '').trim().toUpperCase();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        out.push(item);
+      }
+      return out;
+    })();
+    const hasProseText = overrideQuestion !== undefined
+      ? Boolean(overrideQuestion.trim())
+      : serialized.plainText.trim().length > 0;
+    let baseQuestion = rawQuestion;
+    if (useCompareWorkflow && !hasProseText && mergedReferencedTickers.length >= 2) {
+      const tickerList = mergedReferencedTickers
+        .map((item) => (item.name && item.name !== item.symbol ? `${item.name}(${item.symbol})` : item.symbol))
+        .filter(Boolean);
+      baseQuestion = `对 ${tickerList.join('、')} 进行横向对比分析`;
+    }
+    const memoryBlock = overrideQuestion === undefined && !preserveComposer ? buildMemoryContextBlock(attachedMemories) : '';
     const question = memoryBlock && baseQuestion ? `${baseQuestion}\n\n${memoryBlock}` : baseQuestion;
     if(overrideQuestion === undefined){
       const invalidErr = findInvalidAsOfError(currentSegs);
@@ -3142,10 +2009,10 @@ export function FinGPTTerminal(p:FormProps) {
         setAsOfError(invalidErr);
         return;
       }
-      if(asOfError) return;
+      if(!preserveComposer && asOfError) return;
     }
     if(!enabled || t.errorReading || !question)return;
-    setAsOfError('');
+    if(!preserveComposer)setAsOfError('');
     if(local) {
       void fetchFor('lookup',async signal=>{
         const result=await t.lookup(question,signal);
@@ -3162,20 +2029,66 @@ export function FinGPTTerminal(p:FormProps) {
       setPending(question);setHideDesk(false);setWorkspace('refs');
       setPinned(undefined);
       const sendSkillIds=Array.from(new Set([...serialized.selectedSkills,...pinnedSkillIds]));
-      const currentFocus=focusSelection;
+      const currentFocusList:FocusSelection[]=activeQuotes;
+      const currentFocus=currentFocusList[0] || null;
       const effectiveAsOf=serialized.asOfDate || p.researchAsOf || undefined;
       const activeCollab:CollaborationConfig | undefined=
         m2Enabled && !local && collabEnabled && collabWorkers.length>0
           ? {enabled:true,workers:collabWorkers.slice(0,2)}
           : undefined;
-      const effectivePlanFirst=planMode || serialized.planFirst;
-      const effectiveInlineTokens=
-        planMode && !serialized.inlineTokens.some(tok=>tok.kind==='plan')
-          ? [{kind:'plan' as const,id:'plan',label:'Plan'},...serialized.inlineTokens]
-          : serialized.inlineTokens;
+      const isFirstTurnInSession=t.messages.length===0;
+      const autoPlanForDeep=Boolean(m2Enabled && !local && deepResearch && !useCompareWorkflow && isFirstTurnInSession && !activeCollab);
+      const effectivePlanFirst=Boolean((!preserveComposer && planMode) || serialized.planFirst || autoPlanForDeep);
+      const turnImageFiles=overrideQuestion===undefined && !preserveComposer ? composerImageInputs : [];
+      const turnImageAtts=overrideQuestion===undefined && !preserveComposer ? imageAttachments : [];
+      const imageInlineTokens:InlineTokenPayload[]=[
+        ...turnImageFiles.map(f=>({
+          kind:'file' as const,
+          id:f.path,
+          path:f.path,
+          label:f.title || f.name,
+          source_type:'image_attachment',
+        })),
+        ...turnImageAtts.map(a=>({
+          kind:'file' as const,
+          id:a.id,
+          path:a.id,
+          label:a.name,
+          source_type:'image_attachment',
+        })),
+      ];
+      const baseInlineTokens=serialized.inlineTokens;
+      const effectiveInlineTokens=imageInlineTokens.length
+        ? [...imageInlineTokens,...baseInlineTokens]
+        : baseInlineTokens;
       const hasRichTokens=effectiveInlineTokens.some(tok=>tok.kind!=='text');
+      const sentImagePathsThisTurn=turnImageFiles.map(f=>f.path);
+      const optimisticImagesThisTurn=[
+        ...turnImageFiles.map(f=>({
+          path:f.path,
+          name:f.title || f.name,
+          src:safeImagePreviewSrc(
+            localImagePreviews[f.name] ||
+            f.previewUrl ||
+            (p.sessionId ? resolveFinGPTWorkspaceHref(f.path,p.sessionId) : '') ||
+            '',
+          ),
+        })),
+        ...turnImageAtts.map(a=>({
+          path:a.id,
+          name:a.name,
+          src:safeImagePreviewSrc(localImagePreviews[a.name] || ''),
+        })),
+      ];
+      if(sentImagePathsThisTurn.length){
+        setPendingSentImagePaths(prev=>Array.from(new Set([...prev,...sentImagePathsThisTurn])));
+      }
+      if(optimisticImagesThisTurn.length){
+        setPendingTurnImages(optimisticImagesThisTurn);
+      }
+      setPendingInlineTokens(baseInlineTokens);
       const memoryMaterials:ReferencedMaterialPayload[]=
-        overrideQuestion === undefined
+        overrideQuestion === undefined && !preserveComposer
           ? attachedMemories
               .filter((m): m is MemoryRecallItem & {kind:'report'|'knowledge'} => m.kind==='report' || m.kind==='knowledge')
               .map(m=>({source_type:m.kind,id:m.id,title:m.title,...(m.version?{version:m.version}:{})}))
@@ -3189,67 +2102,162 @@ export function FinGPTTerminal(p:FormProps) {
           await t.send(question,{
             deepResearch,
             ...(effectivePlanFirst?{planFirst:true}:{}),
+            ...(useCompareWorkflow?{compareMode:true,compareOptions:{window:compareWindow,dimensions:DEFAULT_COMPARE_DIMENSIONS,...(compareWindow==='custom'&&compareStartDate?{start_date:compareStartDate}:{}),...(compareWindow==='custom'&&compareEndDate?{end_date:compareEndDate}:{})}}:{}),
             ...(sendSkillIds.length?{selectedSkills:sendSkillIds}:{}),
             ...(pinnedSkillIds.length?{pinnedSkills:pinnedSkillIds}:{}),
-            ...(serialized.referencedTickers.length?{referencedTickers:serialized.referencedTickers}:{}),
+            ...(mergedReferencedTickers.length?{referencedTickers:mergedReferencedTickers}:{}),
             ...(mergedReferencedMaterials.length?{referencedMaterials:mergedReferencedMaterials}:{}),
             ...(hasRichTokens?{inlineTokens:effectiveInlineTokens}:{}),
             ...(effectiveAsOf?{asOf:effectiveAsOf}:{}),
             ...(currentFocus?{focusSelection:currentFocus}:{}),
+            ...(currentFocusList.length?{focusSelections:currentFocusList}:{}),
             ...(activeCollab?{collaboration:activeCollab}:{}),
           });
         }else{
           await t.send(question);
         }
-        setComposerSegments([]);
-        syncDraftToHost('');
-        setPlanMode(false);
-        setCompareMode(false);
-        setAttachedMemories([]);
-        setMemoryRecall(null);
-        setMemoryRecallExpanded(false);
-        if(currentFocus)setFocusSelection(null);
+        if(!preserveComposer){
+          setComposerSegments([]);
+          syncDraftToHost('');
+          setPlanMode(false);
+          setCompareMode(false);
+          setCompareTickers([]);
+          setAttachedMemories([]);
+          setMemoryRecall(null);
+          setMemoryRecallExpanded(false);
+        }
+      } catch(err) {
+        if(sentImagePathsThisTurn.length){
+          const rollback=new Set(sentImagePathsThisTurn);
+          setPendingSentImagePaths(prev=>prev.filter(path=>!rollback.has(path)));
+        }
+        throw err;
       }
-      finally{setPending('');}
+      finally{
+        setPending('');
+        setPendingTurnImages([]);
+        setPendingInlineTokens([]);
+      }
     });
   }
-  function chooseTool(id:string,kind:string){
-    void run(()=>t.choose(kind,id));
-  }
-  function menu(kind='tool'){
-    setEditing(undefined);setView(kind);setSearch('');openPanel('tools');
-    if(!domains.length) void run(async()=>setDomains(await t.directory()));
-  }
-  function editSkill(skill:DeskSkill){
-    setEditing(skill);setProblem('');
-    const values=Object.fromEntries(Object.entries(skill.inputSchema.properties||{}).map(([id,f])=>{
-      const initial=recipe?.id===skill.id?recipe.arguments[id]:f.default;
-      if(Array.isArray(initial))return [id,initial.map(x=>f.unit==='percent'?Number(x)*100:x).join(', ')];
-      return [id,id==='query'&&draft?draft:String(initial??'')];
-    }));
-    setFields(values);
-  }
-  function useSkill(){
-    if(!editing)return;
-    const args:Record<string,unknown>={};
-    for(const [id,field] of Object.entries(editing.inputSchema.properties||{})){
-      const text=fields[id]?.trim()||'';
-      if(!text && editing.inputSchema.required?.includes(id)){setProblem('请填写'+(field.description||id));return;}
-      if(field.type==='array'){
-        const rows=text.split(/[,，\s]+/).filter(Boolean);
-        if(field.items?.type==='number'){
-          const values=rows.map(x=>Number(x)/(field.unit==='percent'?100:1));
-          if(values.some(v=>!Number.isFinite(v))){setProblem('请输入数值序列');return;}
-          args[id]=values;
-        }else args[id]=rows;
-      }else args[id]=field.type==='integer'?Number(text):text;
+  const enqueueFollowUp = () => {
+    const invalidErr = findInvalidAsOfError(composerSegments);
+    if (invalidErr) {
+      setAsOfError(invalidErr);
+      return;
     }
-    try{t.options('external_harness',{id:editing.id,arguments:args});}
-    catch(error){failed(error);return;}
-    setLocal(false);p.onResearchDepthChange?.(editing.mode);
-    if(!draft.trim())fill(editing.name+' · '+(fields.query || fields.codes || fields.code || fields.focus || '依据当前可用数据研究'));
-    dismiss();
-  }
+    const serialized = serializeComposerSegments(composerSegments);
+    const displayText =
+      serialized.prompt.trim() ||
+      serialized.plainText.trim() ||
+      (serialized.focusSelections.length > 0 ? synthesizePromptFromQuotes(serialized.focusSelections) : '');
+    if (!displayText) return;
+    const snapshotSegments = composerSegments.map((seg) => ({ ...seg }));
+    const nextItem: QueuedFollowUp = {
+      id: `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      text: displayText,
+      segments: snapshotSegments,
+      createdAt: Date.now(),
+      expanded: false,
+    };
+    setQueuedBySession((prev) => ({
+      ...prev,
+      [queueSessionKey]: [...(prev[queueSessionKey] || []), nextItem],
+    }));
+    setAsOfError('');
+    setComposerSegments([]);
+    syncDraftToHost('');
+    requestAnimationFrame(() => composerRef.current?.focus());
+  };
+  const handleRemoveQueuedItem = (id: string) => {
+    setQueuedBySession((prev) => {
+      const cur = prev[queueSessionKey] || [];
+      const filtered = cur.filter((x) => x.id !== id);
+      if (filtered.length === cur.length) return prev;
+      if (filtered.length === 0) {
+        const next = { ...prev };
+        delete next[queueSessionKey];
+        return next;
+      }
+      return { ...prev, [queueSessionKey]: filtered };
+    });
+  };
+  const handleToggleQueueExpand = (id: string) => {
+    setQueuedBySession((prev) => {
+      const cur = prev[queueSessionKey] || [];
+      return {
+        ...prev,
+        [queueSessionKey]: cur.map((x) => (x.id === id ? { ...x, expanded: !x.expanded } : x)),
+      };
+    });
+  };
+  const handleEditQueuedItem = (item: QueuedFollowUp) => {
+    handleRemoveQueuedItem(item.id);
+    const restored = item.segments.map((seg) => ({ ...seg }));
+    setComposerSegments(restored);
+    syncDraftToHost(serializeComposerSegments(restored).plainText);
+    setAsOfError('');
+    requestAnimationFrame(() => composerRef.current?.focus());
+  };
+  const handleSendQueuedNow = (item: QueuedFollowUp) => {
+    const key = queueSessionKey;
+    handleRemoveQueuedItem(item.id);
+    if (canSteer) {
+      void submitSteer(item.text, item.segments).then((ok) => {
+        if (!ok) {
+          setQueuedBySession((prev) => ({
+            ...prev,
+            [key]: [item, ...(prev[key] || [])],
+          }));
+        }
+      });
+      return;
+    }
+    if (enabled && !t.errorReading) {
+      submit(undefined, item.segments, { preserveComposer: true });
+    }
+  };
+  const handleCancelRun = () => {
+    autoDequeueArmedSessionRef.current = null;
+    void run(t.cancel);
+  };
+  useEffect(() => {
+    if (running) {
+      if (!steering && !resuming) {
+        autoDequeueArmedSessionRef.current = queueSessionKey;
+      }
+      return;
+    }
+    if (autoDequeueArmedSessionRef.current !== queueSessionKey) return;
+    if (steering || resuming || t.canStop) return;
+    const failedOrStopped =
+      Boolean(t.runError) ||
+      Boolean(t.errorReading) ||
+      t.status === 'cancelled' ||
+      t.status === 'failed' ||
+      t.status === 'interrupted';
+    if (failedOrStopped) {
+      autoDequeueArmedSessionRef.current = null;
+      return;
+    }
+    if (t.status !== 'completed') return;
+    if (!enabled || local) return;
+    autoDequeueArmedSessionRef.current = null;
+    const queue = queuedBySessionRef.current[queueSessionKey];
+    if (!queue || queue.length === 0) return;
+    const nextItem = queue[0];
+    setQueuedBySession((prev) => {
+      const cur = prev[queueSessionKey] || [];
+      const filtered = cur.filter((x) => x.id !== nextItem.id);
+      if (filtered.length === 0) {
+        const next = { ...prev };
+        delete next[queueSessionKey];
+        return next;
+      }
+      return { ...prev, [queueSessionKey]: filtered };
+    });
+    submit(undefined, nextItem.segments, { preserveComposer: true });
+  }, [running, t.status, t.runError, t.errorReading, t.canStop, enabled, local, steering, resuming, queueSessionKey]);
   const background=t.history.some(item=>item.running && item.id!==p.sessionId);
   useEffect(()=>{
     if(!background)return;
@@ -3263,70 +2271,34 @@ export function FinGPTTerminal(p:FormProps) {
     timer=window.setTimeout(refresh,3000);
     return ()=>{stopped=true;window.clearTimeout(timer);};
   },[background,p.sessionId]);
-  const historyTerm=historyQuery.trim().toLowerCase();
-  const visibleStudies=t.history.filter(x=>
-    (historyFilter==='all' || x.running===(historyFilter==='active')) &&
-    (x.title || '未命名研究').toLowerCase().includes(historyTerm));
-  const history=m2Enabled ? (
+  const history = m2Enabled ? (
     <FinGPTHistorySidebar
       history={t.history}
+      loading={Boolean(t.historyLoading)}
       currentSessionId={p.sessionId}
       m2={t.m2}
       onStartNew={startNew}
-      onSelectStudy={()=>{setRecord(undefined);setSide(false);}}
-      onRename={(id,nextTitle)=>t.rename(id,nextTitle)}
-      onTrash={(id)=>t.trash(id)}
+      onSelectStudy={() => { setRecord(undefined); setSide(false); }}
+      onRename={(id, nextTitle) => t.rename(id, nextTitle)}
+      onTrash={(id) => t.trash(id)}
       onRefreshHistory={t.refreshHistory}
     />
-  ) : <div className="fg-tasks">
-    <div className="fg-create">
-      <label className="fg-search">
-        <ShellIcon name="search"/>
-        <input type="search" aria-label="搜索研究标题" placeholder="搜索" value={historyQuery}
-          onChange={e=>setHistoryQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Escape' && historyQuery){e.stopPropagation();setHistoryQuery('');}}}/>
-      </label>
-      <div className="fg-history-filter" data-active={historyFilter!=='all'}
-        data-tooltip={historyFilter==='all'?'筛选研究':historyFilter==='active'?'正在研究':'历史研究'}>
-        <ShellIcon name="listFilter"/>
-        <Select aria-label="筛选研究" value={historyFilter} onChange={e=>setHistoryFilter(e.target.value)}>
-          <option value="all">全部研究</option>
-          <option value="active">正在研究</option>
-          <option value="past">历史研究</option>
-        </Select>
-      </div>
-      <Button variant="ghost" aria-label="新建研究" data-tooltip="新建研究" onClick={startNew}><ShellIcon name="edit"/></Button>
-    </div>
-    <div className="fg-history-list">
-    {!visibleStudies.length && <p>{historyTerm || historyFilter!=='all'?'无匹配记录':'暂无研究记录'}</p>}
-    {[true,false].map(running=>{
-      const group=running?'active':'past';
-      const items=visibleStudies.filter(x=>x.running===running);
-      if(!items.length)return null;
-      const expanded=!running || !!historyTerm || !activeCollapsed;
-      return <section key={group}>
-        {running && <header><button type="button" aria-expanded={expanded} disabled={!!historyTerm}
-          onClick={()=>setActiveCollapsed(prev=>!prev)}>
-          正在研究<span className="is-num">{items.length}</span>
-        </button></header>}
-        {expanded && items.map(item=><div className="fg-study" key={item.id} data-selected={item.id===p.sessionId}>
-          <a href={item.href} aria-current={item.id===p.sessionId?'page':undefined} data-tooltip={item.title} onClick={()=>{setRecord(undefined);setSide(false);}}>
-            <span className="fg-history-title">
-              <strong>{item.title || '未命名研究'}</strong>
-              {item.running ? <small>{item.progress!==undefined?item.progress+'%':studyStatus(item.status) || '运行中'}</small> : <time>{timeOf(item.time)}</time>}
-            </span>
-            <small className="fg-history-meta">
-              <span>{researchModes.find(x=>x.value===item.mode)?.label}</span>
-              {item.model && <span className="fg-history-model" data-tooltip={item.model}>{item.model}</span>}
-              {item.running ? <time>{timeOf(item.time)}</time> : <span>{studyStatus(item.status)}</span>}
-            </small>
-          </a>
-          <Button size="sm" variant="ghost" aria-label="管理研究" data-tooltip="管理研究"
-            onClick={()=>{setSelected(item);setTitle(item.title);setSide(false);openPanel('manage');}}><ShellIcon name="more"/></Button>
-        </div>)}
-      </section>;
-    })}
-    </div>
-  </div>;
+  ) : (
+    <FinGPTLegacyHistory
+      studies={t.history}
+      historyLoading={Boolean(t.historyLoading)}
+      currentSessionId={p.sessionId}
+      historyQuery={historyQuery}
+      historyFilter={historyFilter}
+      activeCollapsed={activeCollapsed}
+      onChangeQuery={setHistoryQuery}
+      onChangeFilter={setHistoryFilter}
+      onToggleActiveCollapsed={() => setActiveCollapsed((prev) => !prev)}
+      onStartNew={startNew}
+      onSelectStudy={() => { setRecord(undefined); setSide(false); }}
+      onManageStudy={(item) => { setSelected(item); setTitle(item.title); setSide(false); openPanel('manage'); }}
+    />
+  );
   const message=<div role="alert" className="fg-error">{problem}</div>;
   const readyCollabProviders=(p.harnessPickerData?.providers || []).filter(prov=>prov.available && !prov.disabled);
   const isCollabAvailable=Boolean(m2Enabled && !local);
@@ -3349,58 +2321,23 @@ export function FinGPTTerminal(p:FormProps) {
       return [...prev,{harnessId:prov.id,harnessName:cleanName,...(defaultModel?{model:defaultModel}:{})}];
     });
   };
-  const toggleCollabEnabled=(next:boolean)=>{
-    setCollabEnabled(next);
-    if(next && collabWorkers.length===0){
-      const activeLeadId=p.harnessPickerData?.active?.harnessId || '';
-      const suggested=readyCollabProviders.find(prov=>prov.id!==activeLeadId) || readyCollabProviders[0];
-      if(suggested){
-        const cleanName=cleanHarnessDisplayName(suggested.name) || suggested.id;
-        const defaultModel=suggested.defaultModel || suggested.models?.[0]?.id || undefined;
-        setCollabWorkers([{harnessId:suggested.id,harnessName:cleanName,...(defaultModel?{model:defaultModel}:{})}]);
-      }
-    }
+  const updateCollabWorkerModel=(harnessId:string, modelId:string)=>{
+    setCollabWorkers(prev=>prev.map(w=>w.harnessId===harnessId ? {...w,model:modelId || undefined} : w));
+    setCollabModelMenuId('');
   };
-  const add=<>
-    <Button variant="ghost" size="sm" className="fg-add" aria-label="添加材料与协同" data-tooltip="添加材料与协同"
-      disabled={!enabled} popoverTarget={menuId} aria-controls={menuId} onClick={e=>{
-        const box=e.currentTarget.getBoundingClientRect();
-        const style=addMenu.current!.style;
-        const below=window.innerHeight-box.bottom;
-        const above=home ? below<80 && box.top>below : box.top>=80;
-        style.left=box.left+'px';
-        style.top=above?'auto':box.bottom+4+'px';
-        style.bottom=above?(window.innerHeight-box.top+4)+'px':'auto';
-        style.maxHeight=Math.max(0,(above?box.top:below)-12)+'px';
-      }}><ShellIcon name="plus"/></Button>
-    <div id={menuId} ref={addMenu} popover="auto" className="fg-add-menu" role="group" aria-label="添加材料与协同">
-      <Button variant="ghost" disabled={!enabled || local} data-add-material="true" data-tooltip={local?'本地检索不支持附件':undefined}
-        onClick={()=>{
-          addMenu.current?.hidePopover();
-          if(m2Enabled)setMaterialModalOpen(true);
-          else attach.current?.click();
-        }}><ShellIcon name="paperclip"/><span>添加材料</span></Button>
-      <Button variant="ghost" disabled={!enabled || local} data-add-collab="true"
-        onClick={()=>{
-          addMenu.current?.hidePopover();
-          setAcMode(null);
-          setAsOfPickerOpen(false);
-          setCollabPickerOpen(true);
-        }}>
-        <ShellIcon name="network"/>
-        <span>多底座协同</span>
-        <span className="fg-add-menu-state" data-active={collabEnabled && collabWorkers.length>0 ? 'true' : undefined}>
-          {collabEnabled && collabWorkers.length>0 ? `${collabWorkers.length} 协作者` : '关'}
-        </span>
-      </Button>
-    </div>
-  </>;
+  const clearCollabWorkers=()=>{
+    setCollabWorkers([]);
+    setCollabEnabled(false);
+    setCollabModelMenuId('');
+  };
   const handleComposerDrop=(event:React.DragEvent<HTMLDivElement>)=>{
     event.preventDefault();
+    event.stopPropagation();
     setComposerDragging(false);
     if(!enabled || local)return;
     const files=Array.from(event.dataTransfer?.files || []);
     if(files.length){
+      registerLocalImagePreviews(files);
       void run(async()=>{
         await t.upload(files);
         notifyToast(`已添加 ${files.length} 份材料`);
@@ -3409,6 +2346,7 @@ export function FinGPTTerminal(p:FormProps) {
   };
   const handlePasteFiles=(pastedFiles:File[])=>{
     if(!enabled || local || !pastedFiles.length)return;
+    registerLocalImagePreviews(pastedFiles);
     void run(async()=>{
       await t.upload(pastedFiles);
       notifyToast(`已粘贴上传 ${pastedFiles.length} 份文件`);
@@ -3425,6 +2363,42 @@ export function FinGPTTerminal(p:FormProps) {
           subtitle: item.subtitle,
         }),
       );
+      if(compareMode){
+        const nextSym=item.token.symbol.trim().toUpperCase();
+        setCompareTickers((prev)=>{
+          if(prev.some((t)=>t.symbol.trim().toUpperCase()===nextSym) || prev.length>=6)return prev;
+          return [
+            ...prev,
+            {
+              symbol: item.token.symbol!,
+              name: item.title || item.token.symbol!,
+              market: item.token.market,
+              asset_type: item.token.asset_type,
+            },
+          ];
+        });
+        if(activeTrigger?.kind==='mention' && activeTrigger.rawMatch){
+          setComposerSegments((prev)=>{
+            const next=normalizeSegments(
+              prev.map((seg, idx)=>{
+                if(idx!==activeTrigger.segmentIndex || seg.kind!=='text')return seg;
+                const raw=seg.text || '';
+                const before=raw.slice(0, activeTrigger.startIndex);
+                const after=raw.slice(activeTrigger.startIndex + activeTrigger.rawMatch.length);
+                return {...seg, text: `${before}${after}`};
+              }),
+            );
+            syncDraftToHost(serializeComposerSegments(next).plainText);
+            return next;
+          });
+        }
+        setAcMode(null);
+        setActiveTrigger(null);
+        setAcQuery('');
+        setAcIndex(0);
+        setMentionCategory('全部');
+        return;
+      }
     }
     composerRef.current?.insertToken(item.token,activeTrigger);
     setAcMode(null);
@@ -3469,8 +2443,12 @@ export function FinGPTTerminal(p:FormProps) {
         return next;
       });
       const next=!planMode;
+      if(next){
+        if(deepResearch)toggleDeepResearch(false);
+        setCompareMode(false);
+      }
       setPlanMode(next);
-      notifyToast(next ? '已开启「Plan」模式（先出研究提纲确认再执行）' : '已关闭「Plan」模式');
+      notifyToast(next ? '已开启「Plan」模式（先确认研究提纲，再单轮执行）' : '已关闭「Plan」模式');
       requestAnimationFrame(()=>composerRef.current?.focus());
       return;
     }
@@ -3483,8 +2461,7 @@ export function FinGPTTerminal(p:FormProps) {
         return next;
       });
       const next=!compareMode;
-      setCompareMode(next);
-      notifyToast(next ? '已开启「横向对比」工作流（标准化对比表 + 归一化活图 + 差异结论）' : '已关闭「横向对比」工作流');
+      toggleCompareMode(next);
       requestAnimationFrame(()=>composerRef.current?.focus());
       return;
     }
@@ -3512,7 +2489,7 @@ export function FinGPTTerminal(p:FormProps) {
       });
       const next=!deepResearch;
       toggleDeepResearch(next);
-      notifyToast(next ? '已开启「深度研究」模式' : '已关闭「深度研究」，恢复常规对话');
+      notifyToast(next ? '已开启「深度研究」（首轮先确认研究提纲，再分章并行深研）' : '已关闭「深度研究」，恢复常规对话');
       requestAnimationFrame(()=>composerRef.current?.focus());
       return;
     }
@@ -3540,7 +2517,7 @@ export function FinGPTTerminal(p:FormProps) {
         return;
       }
       openExport(
-        {markdown:latestAns,question:currentQuestion,sources:currentRound?.sources||refs,model:record?'本地检索':t.model},
+        {markdown:latestAns,question:currentQuestion,sources:resolveAnswerSources(currentRound?.sources),model:record?'本地检索':t.model},
         currentRound?.turnId,
       );
       return;
@@ -3598,14 +2575,203 @@ export function FinGPTTerminal(p:FormProps) {
   const readyExternalProviders=(p.harnessPickerData?.providers || []).filter(prov=>prov.available && !prov.disabled);
   const noExternalHarnessReady=Boolean(!local && !p.loading && !t.running && p.harnessesAllowed && readyExternalProviders.length===0);
   const hasInlineAsOfToken=composerSegments.some(seg=>seg.kind==='asof');
-  const hasSendableInput=Boolean((serializedComposer.hasContent || (compareMode && serializedComposer.referencedTickers.length >= 2)) && !asOfError);
+  const sentImagePathSet=useMemo(()=>{
+    const set=new Set<string>(pendingSentImagePaths);
+    for(const msg of t.messages){
+      if(msg.role!=='user' || !Array.isArray(msg.inlineTokens))continue;
+      for(const tok of msg.inlineTokens){
+        if(tok.source_type==='image_attachment'){
+          const key=(tok.path || tok.id || '').trim();
+          if(key)set.add(key);
+        }
+      }
+    }
+    return set;
+  },[t.messages,pendingSentImagePaths]);
+  const imageActiveInputs=activeInputs.filter(f=>isImageAttachment(f.name,f.mimeType));
+  const composerImageInputs=imageActiveInputs.filter(f=>!sentImagePathSet.has(f.path));
+  const nonImageActiveInputs=activeInputs.filter(f=>!isImageAttachment(f.name,f.mimeType));
+  const activeInputNameSet=new Set(activeInputs.map(f=>(f.name || '').trim().toLowerCase()).filter(Boolean));
+  const imageAttachments=(p.attachments || []).filter(a=>isImageAttachment(a.name) && !(m2Enabled && activeInputNameSet.has((a.name || '').trim().toLowerCase())));
+  const nonImageAttachments=(p.attachments || []).filter(a=>!isImageAttachment(a.name) && !(m2Enabled && activeInputNameSet.has((a.name || '').trim().toLowerCase())));
+  const syncedAttachmentKeysRef=useRef<Set<string>>(new Set());
+  const nonImageAttachmentSig=[
+    ...nonImageActiveInputs.map(f=>`input:${f.path}:${f.title || f.name}`),
+    ...nonImageAttachments.map(a=>`att:${a.id}:${a.name}`),
+  ].join('|');
+  useEffect(()=>{
+    syncedAttachmentKeysRef.current=new Set();
+  },[p.sessionId]);
+  useEffect(()=>{
+    const desired=new Map<string, InlineTokenPayload>();
+    for(const f of nonImageActiveInputs){
+      const key=`input:${f.path}`;
+      desired.set(key,{
+        kind:'file',
+        id:f.path,
+        path:f.path,
+        label:f.title || f.name,
+        source_type:'attachment',
+      });
+    }
+    for(const a of nonImageAttachments){
+      const key=`att:${a.id}`;
+      desired.set(key,{
+        kind:'file',
+        id:a.id,
+        path:a.id,
+        label:a.name,
+        source_type:'attachment',
+      });
+    }
+    setComposerSegments(prev=>{
+      const existingIds=new Set(
+        prev
+          .filter(s=>s.kind==='file' && s.source_type==='attachment')
+          .map(s=>s.path || s.id || ''),
+      );
+      const desiredIds=new Set(Array.from(desired.values(),tok=>tok.path || tok.id || ''));
+      let changed=false;
+      const filtered=prev.filter(s=>{
+        if(s.kind==='file' && s.source_type==='attachment'){
+          const id=s.path || s.id || '';
+          if(!desiredIds.has(id)){
+            changed=true;
+            return false;
+          }
+        }
+        return true;
+      });
+      const toAppend:ComposerSegment[]=[];
+      for(const [key,tok] of desired.entries()){
+        const id=tok.path || tok.id || '';
+        if(!existingIds.has(id) && !syncedAttachmentKeysRef.current.has(key)){
+          toAppend.push(tok,{kind:'text',text:' '});
+          syncedAttachmentKeysRef.current.add(key);
+          changed=true;
+        }
+      }
+      for(const oldKey of Array.from(syncedAttachmentKeysRef.current)){
+        if(!desired.has(oldKey))syncedAttachmentKeysRef.current.delete(oldKey);
+      }
+      if(!changed)return prev;
+      const merged=normalizeSegments([...filtered,...toAppend]);
+      if(merged.length>0 && merged[0].kind==='text' && !(merged[0].text||'').trim()){
+        merged.shift();
+      }
+      return merged;
+    });
+  },[nonImageAttachmentSig]);
+  const activeCompareTickers = useMemo(() => {
+    const merged = compareMode
+      ? [...compareTickers, ...serializedComposer.referencedTickers]
+      : serializedComposer.referencedTickers;
+    const seen = new Set<string>();
+    const out: ReferencedTickerPayload[] = [];
+    for (const item of merged) {
+      const key = String(item.symbol || '').trim().toUpperCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(item);
+    }
+    return out;
+  }, [compareMode, compareTickers, serializedComposer.referencedTickers]);
+  const hasUploadedImages=composerImageInputs.length>0 || imageAttachments.length>0;
+  const hasSendableInput=Boolean((serializedComposer.hasContent || hasUploadedImages || (compareMode && activeCompareTickers.length >= 2)) && !asOfError);
+  const canResumeInterrupted=Boolean(
+    !running
+    && !t.canStop
+    && !local
+    && t.sessionFamily==='external_harness'
+    && p.sessionId
+    && (t.status==='cancelled' || t.status==='failed' || Boolean(t.runError)),
+  );
+  const resolveTurnModelLabel=(meta?:TurnMeta)=>{
+    if(!meta?.harnessId)return '';
+    const providers=p.harnessPickerData?.providers || [];
+    const prov=providers.find(provItem=>provItem.id===meta.harnessId);
+    const modelLabel=prov?.models?.find(mItem=>mItem.id===meta.model)?.label;
+    return modelLabel || meta.model || cleanHarnessDisplayName(meta.harnessName || meta.harnessId);
+  };
+  const handoffBetweenMetas=(prevMeta?:TurnMeta, nextMeta?:TurnMeta)=>{
+    if(!prevMeta?.harnessId || !nextMeta?.harnessId)return null;
+    const harnessChanged=nextMeta.harnessId!==prevMeta.harnessId;
+    const modelChanged=Boolean(nextMeta.model && prevMeta.model && nextMeta.model!==prevMeta.model);
+    if(!harnessChanged && !modelChanged)return null;
+    return {
+      fromHarnessId:prevMeta.harnessId,
+      fromLabel:resolveTurnModelLabel(prevMeta),
+      toHarnessId:nextMeta.harnessId,
+      toLabel:resolveTurnModelLabel(nextMeta),
+    };
+  };
+  const pendingHandoff=(()=>{
+    if(running || local || t.sessionFamily!=='external_harness' || !p.sessionId)return null;
+    const active=p.harnessPickerData?.active;
+    if(!active?.harnessId)return null;
+    const priorTurns=Array.isArray(t.turns)?t.turns:[];
+    let lastMeta:TurnMeta | undefined;
+    for(let i=priorTurns.length-1;i>=0;i-=1){
+      const tm=priorTurns[i]?.turnMeta;
+      if(tm?.harnessId && (tm.status==='completed' || tm.status==='cancelled')){
+        lastMeta=tm;
+        break;
+      }
+    }
+    if(!lastMeta){
+      for(let i=priorTurns.length-1;i>=0;i-=1){
+        if(priorTurns[i]?.turnMeta?.harnessId){
+          lastMeta=priorTurns[i].turnMeta;
+          break;
+        }
+      }
+    }
+    if(!lastMeta?.harnessId)return null;
+    const harnessChanged=active.harnessId!==lastMeta.harnessId;
+    const modelChanged=Boolean(active.modelId && lastMeta.model && active.modelId!==lastMeta.model);
+    if(!harnessChanged && !modelChanged)return null;
+    const fromLabel=resolveTurnModelLabel(lastMeta);
+    const toLabel=active.modelLabel || active.modelId || cleanHarnessDisplayName(active.harnessName || active.harnessId);
+    return {
+      fromHarnessId:lastMeta.harnessId,
+      fromLabel,
+      toHarnessId:active.harnessId,
+      toLabel,
+    };
+  })();
   const attachMemoryItems=(items:MemoryRecallItem[])=>{
     if(!items.length)return;
-    setAttachedMemories(prev=>{
-      const existing=new Set(prev.map(x=>x.key));
-      const added=items.filter(x=>!existing.has(x.key));
-      return added.length ? [...prev,...added] : prev;
-    });
+    const existingKeys=new Set(attachedMemories.map(x=>x.key));
+    const added=items.filter(x=>!existingKeys.has(x.key));
+    if(added.length){
+      setAttachedMemories(prev=>{
+        const seen=new Set(prev.map(x=>x.key));
+        const fresh=added.filter(x=>!seen.has(x.key));
+        return fresh.length ? [...prev,...fresh] : prev;
+      });
+      setComposerSegments(prev=>{
+        const existingMemIds=new Set(
+          prev
+            .filter(s=>s.source_type==='memory')
+            .map(s=>s.id || ''),
+        );
+        const tokensToAdd:ComposerSegment[]=[];
+        for(const mem of added){
+          if(existingMemIds.has(mem.id))continue;
+          tokensToAdd.push(
+            {
+              kind:mem.kind==='report'?'report':mem.kind==='knowledge'?'knowledge':'file',
+              id:mem.id,
+              label:`历史记忆 · ${mem.title}`,
+              source_type:'memory',
+              ...(mem.version?{version:mem.version}:{}),
+            },
+            {kind:'text',text:' '},
+          );
+        }
+        return tokensToAdd.length ? normalizeSegments([...prev,...tokensToAdd]) : prev;
+      });
+    }
     setMemoryRecall(prev=>{
       if(!prev)return null;
       const addedKeys=new Set(items.map(x=>x.key));
@@ -3615,525 +2781,309 @@ export function FinGPTTerminal(p:FormProps) {
     setMemoryRecallExpanded(false);
     notifyToast(`已挂载 ${items.length} 篇历史研究为本轮参考上下文`);
   };
+  const lastMessage = t.messages[t.messages.length - 1];
+  const pendingPlanOrigin = useMemo<'deep' | 'plan' | null>(() => {
+    if (running || !lastMessage || lastMessage.role !== 'assistant' || lastMessage.streaming) return null;
+    if (lastMessage.turn?.status !== 'completed') return null;
+    const prevUser = t.messages
+      .slice(0, -1)
+      .reverse()
+      .find((msg) => msg.role === 'user');
+    const turnMeta = lastMessage.turnMeta || lastMessage.turn?.turnMeta;
+    const wasPlanTurn = Boolean(
+      turnMeta?.planFirst ||
+        lastMessage.turn?.turnMeta?.planFirst ||
+        prevUser?.inlineTokens?.some((tk) => tk.kind === 'plan') ||
+        /(?:^|\s)\/plan(?:\s|$)/i.test(prevUser?.text || ''),
+    );
+    if (!wasPlanTurn) return null;
+    if (parsePlanOutline(lastMessage.text).items.length < 2) return null;
+    const isDeepPlan =
+      typeof turnMeta?.deepResearch === 'boolean'
+        ? turnMeta.deepResearch
+        : typeof lastMessage.turn?.turnMeta?.deepResearch === 'boolean'
+          ? lastMessage.turn.turnMeta.deepResearch
+          : /(?:^|\s)\/deep(?:\s|$)/i.test(prevUser?.text || '');
+    return isDeepPlan ? 'deep' : 'plan';
+  }, [running, lastMessage, t.messages]);
   const composerPlaceholder=canSteer
     ? '运行中，可输入补充要求随时纠偏…'
     : local
       ? '输入资产名称、股票代码，或试试「什么是 ETF？」'
-      : '想问什么都可以。@ 标的或文件，$ 使用技能，/ 输入命令';
-  const composer=<div ref={composerAnchorRef} className="fg-compose" data-dropzone="" data-paste-support="" data-dragging={composerDragging}
-    onDragOver={e=>{if(!enabled || local)return;e.preventDefault();if(!composerDragging)setComposerDragging(true);}}
-    onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node | null))setComposerDragging(false);}}
-    onDrop={handleComposerDrop}>
-    {noExternalHarnessReady && (
-      <div className="fg-no-harness-guide" role="status" data-fingpt-no-harness="true">
-        <span className="fg-no-harness-copy">
-          <ShellIcon name="info"/>
-          <span><strong>尚未就绪外部 Agent</strong> · FinGPT 由本机外部 Agent 驱动，请先完成检测或登录。</span>
-        </span>
-        <a className="fg-no-harness-link" href="#/settings/agents">
-          前往设置外部 Agent
-          <ShellIcon name="arrowRight"/>
-        </a>
-      </div>
-    )}
-    {composerDragging && <div className="fg-drop-overlay" aria-live="polite"><ShellIcon name="upload"/><span>松开即可上传到当前研究</span></div>}
-    {m2Enabled && !local && memoryRecall && memoryRecall.items.length > 0 && (
-      <div
-        className={`fg-memory-recall ${memoryRecallExpanded ? 'is-expanded' : ''}`.trim()}
-        role="region"
-        aria-label="历史研究记忆唤醒"
-        data-memory-recall-bar="true"
-      >
-        <div className="fg-memory-recall-row">
-          <button
-            type="button"
-            className="fg-memory-recall-summary"
-            data-memory-recall-toggle="true"
-            aria-expanded={memoryRecallExpanded}
-            onClick={() => setMemoryRecallExpanded((v) => !v)}
-          >
-            <span className="fg-memory-recall-lead-icon" aria-hidden="true">
-              <ShellIcon name="history" />
-            </span>
-            <span className="fg-memory-recall-copy">
-              <span>发现</span>
-              <strong className="is-num">{memoryRecall.items.length}</strong>
-              <span>篇关于</span>
-              <span className="fg-memory-recall-target">{memoryRecall.label}</span>
-              <span>的历史研究</span>
-            </span>
-            <ShellIcon name={memoryRecallExpanded ? 'chevronUp' : 'chevronDown'} />
-          </button>
-          <div className="fg-memory-recall-actions">
-            <button
-              type="button"
-              className="fg-memory-recall-btn"
-              data-memory-recall-attach="true"
-              onClick={() => attachMemoryItems(memoryRecall.items)}
-            >
-              一键挂载
-            </button>
-            <button
-              type="button"
-              className="fg-memory-recall-dismiss"
-              data-memory-recall-dismiss="true"
-              aria-label="忽略此历史研究提示"
-              onClick={() => {
-                setDismissedRecallSymbols((prev) => ({ ...prev, [memoryRecall.symbol]: true }));
-                setMemoryRecall(null);
-                setMemoryRecallExpanded(false);
-              }}
-            >
-              <ShellIcon name="close" />
-            </button>
-          </div>
-        </div>
-        {memoryRecallExpanded && (
-          <ul className="fg-memory-recall-list" data-memory-recall-list="true">
-            {memoryRecall.items.map((item) => {
-              const kindIcon = item.kind === 'session' ? 'chat' : item.kind === 'report' ? 'document' : 'book';
-              const kindText = item.kind === 'session' ? '历史会话' : item.kind === 'report' ? '内部研报' : '知识库';
-              return (
-                <li key={item.key} className="fg-memory-recall-item">
-                  <span className={`fg-memory-recall-item-icon is-${item.kind}`} aria-hidden="true">
-                    <ShellIcon name={kindIcon} />
-                  </span>
-                  <div className="fg-memory-recall-item-body">
-                    <span className="fg-memory-recall-title" title={item.title}>{item.title}</span>
-                    <small className="fg-memory-recall-meta">
-                      {[kindText, item.subtitle].filter(Boolean).join(' · ')}
-                    </small>
-                  </div>
-                  <button
-                    type="button"
-                    className="fg-memory-recall-pick"
-                    data-memory-recall-pick={item.id}
-                    onClick={() => attachMemoryItems([item])}
-                  >
-                    + 挂载
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
-    )}
-    {m2Enabled && acMode && (
-      <FinGPTAutocompleteList
-        mode={acMode}
-        loading={acMode==='mention'?mentionLoading:skillCatalogLoading}
-        query={acQuery}
-        mentions={orderedMentionRows}
-        mentionCategories={mentionCategories}
-        mentionCategory={activeMentionCategory}
-        onSelectMentionCategory={cat=>{setMentionCategory(cat);setAcIndex(0);}}
-        skills={filteredSkills}
-        commands={filteredSlashCommands}
-        asOfPresets={asOfPresets}
-        selectedSkillIds={selectedSkillIdSet}
-        activeIndex={clampedAcIndex}
-        onHoverIndex={setAcIndex}
-        onPickMention={handlePickMention}
-        onPickSkill={handlePickSkill}
-        onPickAsOfPreset={handlePickAsOfPreset}
-        onRunCommand={handleRunSlashCommand}
-      />
-    )}
-    {m2Enabled && asOfPickerOpen && (
-      <div className="fg-asof-popover" role="dialog" aria-label="设定研究时点" data-asof-popover="true">
-        <div className="fg-asof-popover-row">
-          <ShellIcon name="calendar"/>
-          <span>研究截止时点 (as_of)</span>
-          <input
-            type="date"
-            className="rwb-input fg-asof-input"
-            aria-label="研究时点日期"
-            value={p.researchAsOf}
-            onChange={e=>handleAsOfPick(e.target.value)}
-          />
-          {p.researchAsOf && (
-            <Button size="sm" variant="ghost" onClick={()=>handleAsOfPick('')}>清除</Button>
-          )}
-          <Button size="sm" variant="ghost" aria-label="关闭时点选择" onClick={()=>setAsOfPickerOpen(false)}>
-            <ShellIcon name="close"/>
-          </Button>
-        </div>
-      </div>
-    )}
-    {isCollabAvailable && collabPickerOpen && (
-      <div className="fg-collab-popover" role="dialog" aria-label="多底座协同配置" data-collab-popover="true">
-        <div className="fg-collab-popover-head">
-          <div className="fg-collab-popover-title">
-            <ShellIcon name="network"/>
-            <strong>多底座协同</strong>
-            <span className="fg-collab-popover-count is-num">{collabWorkers.length}/2</span>
-          </div>
-          <div className="fg-collab-popover-controls">
-            <ToggleSwitch
-              label=""
-              aria-label="开启多底座协同"
-              checked={collabEnabled}
-              onChange={(e)=>toggleCollabEnabled(e.target.checked)}
-            />
-            <Button size="sm" variant="ghost" aria-label="关闭多底座协同设置" onClick={()=>setCollabPickerOpen(false)}>
-              <ShellIcon name="close"/>
-            </Button>
-          </div>
-        </div>
-        <p className="fg-collab-popover-hint">
-          默认关闭，显式开启后选择 1–2 个已就绪协作者与主底座并行分工并汇总（可与深度研究叠加）。
-        </p>
-        {readyCollabProviders.length===0 ? (
-          <p className="fg-collab-popover-empty">暂无已就绪的外置 Harness，请前往 <a href="#/settings/agents">外部 Agent 设置</a> 配置。</p>
-        ) : (
-          <div className="fg-collab-worker-list" role="group" aria-label="选择协作者底座">
-            {readyCollabProviders.map((prov)=>{
-              const checked=collabWorkers.some(w=>w.harnessId===prov.id);
-              const cleanName=cleanHarnessDisplayName(prov.name) || prov.id;
-              const isLead=p.harnessPickerData?.active?.harnessId===prov.id;
-              return (
-                <button
-                  key={prov.id}
-                  type="button"
-                  role="checkbox"
-                  aria-checked={checked}
-                  className={`fg-collab-worker-row ${checked ? 'is-active' : ''}`.trim()}
-                  data-collab-worker-option={prov.id}
-                  data-selected={checked ? 'true' : undefined}
-                  onClick={()=>toggleCollabWorker(prov)}
-                >
-                  <ProviderIcon id={prov.id} size={16} className="fg-collab-worker-icon"/>
-                  <span className="fg-collab-worker-copy">
-                    <span className="fg-collab-worker-name">{cleanName}</span>
-                    <small>{isLead ? '当前主底座（可兼任分路）' : prov.defaultModel || prov.models?.[0]?.label || '默认模型'}</small>
-                  </span>
-                  <span className="fg-collab-worker-check" aria-hidden="true">
-                    {checked && <ShellIcon name="check"/>}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-        {collabEnabled && collabWorkers.length===0 && (
-          <small className="fg-collab-popover-warn" role="status">请至少选择 1 个协作者底座，否则将按单底座执行。</small>
-        )}
-      </div>
-    )}
-    <div className="fg-input" data-asof-invalid={asOfError ? 'true' : undefined}>
-      {focusSelection && (
-        <div className="fg-focus-chip" data-focus-selection-chip="true">
-          <ShellIcon name="spark" />
-          <span className="fg-focus-chip-text" title={focusSelection.text}>
-            针对「{focusSelection.text.slice(0, 32)}{focusSelection.text.length > 32 ? '…' : ''}」局部追问
-          </span>
-          <button
-            type="button"
-            className="fg-chip-icon-btn"
-            data-focus-selection-clear="true"
-            aria-label="清除局部追问引用"
-            onClick={() => setFocusSelection(null)}
-          >
-            <ShellIcon name="close" />
-          </button>
-        </div>
-      )}
-      {(activeCollabWorkers.length>0 || attachedMemories.length>0 || p.attachments?.length || activeInputs.length>0 || (p.researchAsOf && !hasInlineAsOfToken)) ?
-        <div className="fg-row fg-chips">
-          {attachedMemories.map(mem=>(
-            <Button
-              key={mem.key}
-              size="sm"
-              className="fg-memory-chip"
-              data-memory-chip={mem.id}
-              onClick={()=>setAttachedMemories(prev=>prev.filter(item=>item.key!==mem.key))}
-            >
-              <ShellIcon name="history"/>
-              <span>历史记忆 · {mem.title}</span>
-              <ShellIcon name="close"/>
-            </Button>
-          ))}
-          {activeCollabWorkers.length>0 && (
-            <span className="fg-skill-chip fg-collab-chip" data-collab-chip="true">
-              <button
-                type="button"
-                className="fg-collab-chip-trigger"
-                data-collab-chip-edit="true"
-                aria-label="编辑多底座协同配置"
-                onClick={()=>setCollabPickerOpen(v=>!v)}
-              >
-                <ShellIcon name="network"/>
-                <span className="fg-skill-chip-name">
-                  多底座协同 · {activeCollabWorkers.map(w=>`+${cleanHarnessDisplayName(w.harnessName || w.harnessId)}`).join(' ')}
-                </span>
-              </button>
-              <button
-                type="button"
-                className="fg-chip-icon-btn"
-                data-collab-clear="true"
-                aria-label="关闭多底座协同"
-                onClick={()=>{setCollabEnabled(false);setCollabPickerOpen(false);}}
-              >
-                <ShellIcon name="close"/>
-              </button>
-            </span>
-          )}
-          {activeInputs.map(f=><Button key={f.path} size="sm" data-input-chip={f.path} onClick={()=>{
-            if(t.m2)void run(async()=>{await t.m2!.deleteInputFile(f.path);});
-            else showSidebar('files');
-          }}><FileTypeIcon name={f.name} mimeType={f.mimeType} sourceType={f.sourceType} size={13}/>{f.title || f.name}<ShellIcon name="close"/></Button>)}
-          {p.attachments?.map(a=><Button key={a.id} size="sm" onClick={()=>t.remove(a.id)}><FileTypeIcon name={a.name} size={13}/>{a.name}<ShellIcon name="close"/></Button>)}
-          {p.researchAsOf && !hasInlineAsOfToken && (
-            <Button size="sm" className="fg-asof-chip" data-asof-chip="true" onClick={()=>handleAsOfPick('')}>
-              <InlineTokenGlyph token={{kind:'asof',date:p.researchAsOf}} size={13}/>
-              <span>截至 {p.researchAsOf}</span>
-              <ShellIcon name="close"/>
-            </Button>
-          )}
-        </div>:null}
-      <FinGPTRichComposer
-        ref={composerRef}
-        segments={composerSegments}
-        placeholder={composerPlaceholder}
-        disabled={Boolean(t.errorReading)}
-        onLiveTriggerChange={liveTrigger=>{
-          if(!m2Enabled || local || !liveTrigger)return;
-          setAsOfPickerOpen(false);
-          setActiveTrigger(liveTrigger);
-          setAcMode(liveTrigger.kind);
-          setAcQuery(liveTrigger.query);
-          setAcIndex(0);
-          if(liveTrigger.kind==='skill')ensureSkillCatalogLoaded();
-          else if(liveTrigger.kind==='mention')fetchMentionsDebounced(liveTrigger.query);
-        }}
-        onSegmentsChange={(nextSegs, meta)=>{
-          setComposerSegments(nextSegs);
-          syncDraftToHost(serializeComposerSegments(nextSegs).plainText);
-          if(meta.convertedAsOfDate){
-            setAsOfError('');
-            setAcMode(null);
-            setActiveTrigger(null);
-            handleAsOfPick(meta.convertedAsOfDate);
-            return;
-          }
-          if(meta.liveAsOfError){
-            setAsOfError(meta.liveAsOfError);
-          }else if(asOfError && !findInvalidAsOfError(nextSegs)){
-            setAsOfError('');
-          }
-          if(!m2Enabled || local){
-            if(acMode){setAcMode(null);setActiveTrigger(null);setAcQuery('');}
-            return;
-          }
-          if(meta.trigger){
-            setAsOfPickerOpen(false);
-            setActiveTrigger(meta.trigger);
-            setAcMode(meta.trigger.kind);
-            setAcQuery(meta.trigger.query);
-            setAcIndex(0);
-            if(meta.trigger.kind==='skill')ensureSkillCatalogLoaded();
-            else if(meta.trigger.kind==='mention')fetchMentionsDebounced(meta.trigger.query);
-          }else if(acMode){
-            setAcMode(null);
-            setActiveTrigger(null);
-            setAcQuery('');
-          }
-        }}
-        onAsOfTokenRemoved={()=>{
+      : compareMode
+        ? '输入关注的问题，或直接发送对比…'
+        : pendingPlanOrigin === 'deep'
+          ? '可直接调整上方提纲并点「开始研究」，或在此补充要求…'
+          : pendingPlanOrigin === 'plan'
+            ? '可直接调整上方提纲并点「开始执行」，或在此补充要求…'
+            : '想问什么都可以。@ 标的或文件，$ 使用技能，/ 输入命令';
+  const composer = (
+    <FinGPTComposer
+      p={p}
+      t={t}
+      composerAnchorRef={composerAnchorRef}
+      composerRef={composerRef}
+      addMenuRef={addMenu}
+      attachRef={attach}
+      quoteInputRef={quoteInputRef}
+      menuId={menuId}
+      home={home}
+      m2Enabled={m2Enabled}
+      local={local}
+      enabled={enabled}
+      pending={pending}
+      composerDragging={composerDragging}
+      noExternalHarnessReady={noExternalHarnessReady}
+      memoryRecall={memoryRecall}
+      memoryRecallExpanded={memoryRecallExpanded}
+      acMode={acMode}
+      acQuery={acQuery}
+      mentionLoading={mentionLoading}
+      skillCatalogLoading={skillCatalogLoading}
+      orderedMentionRows={orderedMentionRows}
+      mentionCategories={mentionCategories}
+      activeMentionCategory={activeMentionCategory}
+      filteredSkills={filteredSkills}
+      filteredSlashCommands={filteredSlashCommands}
+      asOfPresets={asOfPresets}
+      selectedSkillIdSet={selectedSkillIdSet}
+      clampedAcIndex={clampedAcIndex}
+      asOfPickerOpen={asOfPickerOpen}
+      asOfError={asOfError}
+      isCollabAvailable={isCollabAvailable}
+      collabPickerOpen={collabPickerOpen}
+      collabEnabled={collabEnabled}
+      collabWorkers={collabWorkers}
+      activeCollabWorkers={activeCollabWorkers}
+      collabModelMenuId={collabModelMenuId}
+      readyCollabProviders={readyCollabProviders}
+      quoteEditor={quoteEditor}
+      composerSegments={composerSegments}
+      composerPlaceholder={composerPlaceholder}
+      composerImageInputs={composerImageInputs}
+      imageAttachments={imageAttachments}
+      nonImageActiveInputs={nonImageActiveInputs}
+      nonImageAttachments={nonImageAttachments}
+      localImagePreviews={localImagePreviews}
+      hasInlineAsOfToken={hasInlineAsOfToken}
+      deepResearch={deepResearch}
+      planMode={planMode}
+      compareMode={compareMode}
+      compareWindow={compareWindow}
+      compareStartDate={compareStartDate}
+      compareEndDate={compareEndDate}
+      referencedTickers={activeCompareTickers}
+      onSelectCompareTimeframe={handleSelectCompareTimeframe}
+      onPickCompareTicker={handlePickCompareTicker}
+      onRemoveCompareTicker={handleRemoveCompareTicker}
+      onSearchCompareTickers={handleSearchCompareTickers}
+      onDoneCompareSearch={handleDoneCompareSearch}
+      modelValue={modelValue}
+      modelGroups={modelGroups}
+      canSteer={canSteer}
+      hasSendableInput={hasSendableInput}
+      steering={steering}
+      queuedFollowUps={queuedFollowUps}
+      canResumeInterrupted={canResumeInterrupted}
+      resuming={resuming}
+      pendingHandoff={pendingHandoff}
+      panel={panel}
+      problem={problem}
+      onSetComposerDragging={setComposerDragging}
+      onDrop={handleComposerDrop}
+      onToggleMemoryRecallExpanded={() => setMemoryRecallExpanded((v) => !v)}
+      onAttachMemoryItems={attachMemoryItems}
+      onDismissMemoryRecall={() => {
+        if (memoryRecall) {
+          setDismissedRecallSymbols((prev) => ({ ...prev, [memoryRecall.symbol]: true }));
+        }
+        setMemoryRecall(null);
+        setMemoryRecallExpanded(false);
+      }}
+      onSelectMentionCategory={(cat) => { setMentionCategory(cat); setAcIndex(0); }}
+      onHoverAcIndex={setAcIndex}
+      onPickMention={handlePickMention}
+      onPickSkill={handlePickSkill}
+      onPickAsOfPreset={handlePickAsOfPreset}
+      onRunSlashCommand={handleRunSlashCommand}
+      onAsOfPick={handleAsOfPick}
+      onCloseAsOfPicker={() => setAsOfPickerOpen(false)}
+      onToggleCollabModelMenu={(provId) => setCollabModelMenuId((cur) => (cur === provId ? '' : provId))}
+      onToggleCollabWorker={toggleCollabWorker}
+      onUpdateCollabWorkerModel={updateCollabWorkerModel}
+      onClearCollabWorkers={clearCollabWorkers}
+      onCloseCollabPicker={() => { setCollabPickerOpen(false); setCollabModelMenuId(''); }}
+      onToggleCollabPicker={() => setCollabPickerOpen((v) => !v)}
+      onOpenCollabFromAddMenu={() => {
+        setAcMode(null);
+        setAsOfPickerOpen(false);
+        setCollabPickerOpen(true);
+      }}
+      onOpenMaterialFromAddMenu={() => {
+        if (m2Enabled) setMaterialModalOpen(true);
+        else attach.current?.click();
+      }}
+      onQuoteNoteChange={(nextNote) => setQuoteEditor((prev) => (prev ? { ...prev, note: nextNote } : null))}
+      onCancelQuoteEditor={() => setQuoteEditor(null)}
+      onSaveQuoteEditor={(sendImmediately) => saveQuoteEditor(sendImmediately)}
+      onOpenLightbox={setLightboxImage}
+      onShowSidebar={showSidebar}
+      onRemoveLocalImagePreview={(name) => {
+        setLocalImagePreviews((prev) => {
+          if (!(name in prev)) return prev;
+          const next = { ...prev };
+          delete next[name];
+          return next;
+        });
+      }}
+      onOpenQuoteTokenEditor={(tok, tokenEl) => {
+        const inputBox = tokenEl.closest?.('.fg-input');
+        let anchorLeft = 0;
+        if (inputBox) {
+          const boxR = inputBox.getBoundingClientRect();
+          const tokR = tokenEl.getBoundingClientRect();
+          anchorLeft = Math.max(0, Math.min(Math.round(tokR.left - boxR.left), Math.max(0, Math.round(boxR.width - 360))));
+        }
+        setSelectionBar(null);
+        setQuoteEditor({
+          mode: 'edit',
+          quoteId: tok.id || '',
+          text: tok.text || tok.label || '',
+          heading: tok.heading || undefined,
+          turnId: tok.turn_id || undefined,
+          note: tok.note || '',
+          anchorLeft,
+        });
+      }}
+      onSegmentsChange={(nextSegs, meta, _removedAttachmentIds, nextMemIds) => {
+        const prevMemCount = composerSegments.filter((s) => s.source_type === 'memory').length;
+        if (prevMemCount > nextMemIds.size) {
+          setAttachedMemories((prev) => prev.filter((m) => nextMemIds.has(m.id)));
+        }
+        setComposerSegments(nextSegs);
+        syncDraftToHost(serializeComposerSegments(nextSegs).plainText);
+        if (meta.convertedAsOfDate) {
           setAsOfError('');
-          handleAsOfPick('');
-        }}
-        onPasteFiles={handlePasteFiles}
-        onKeyDown={event=>{
-          if(acMode && activeAcCount>0){
-            if(event.key==='ArrowDown'){
-              event.preventDefault();event.stopPropagation();
-              setAcIndex(prev=>(prev+1)%activeAcCount);
-              return;
+          setAcMode(null);
+          setActiveTrigger(null);
+          handleAsOfPick(meta.convertedAsOfDate);
+          return;
+        }
+        if (meta.liveAsOfError) {
+          setAsOfError(meta.liveAsOfError);
+        } else if (asOfError && !findInvalidAsOfError(nextSegs)) {
+          setAsOfError('');
+        }
+        if (!m2Enabled || local) {
+          if (acMode) { setAcMode(null); setActiveTrigger(null); setAcQuery(''); }
+          return;
+        }
+        if (meta.trigger) {
+          setAsOfPickerOpen(false);
+          setActiveTrigger(meta.trigger);
+          setAcMode(meta.trigger.kind);
+          setAcQuery(meta.trigger.query);
+          setAcIndex(0);
+          if (meta.trigger.kind === 'skill') ensureSkillCatalogLoaded();
+          else if (meta.trigger.kind === 'mention') fetchMentionsDebounced(meta.trigger.query);
+        } else if (acMode) {
+          setAcMode(null);
+          setActiveTrigger(null);
+          setAcQuery('');
+        }
+      }}
+      onLiveTriggerChange={(liveTrigger) => {
+        if (!m2Enabled || local || !liveTrigger) return;
+        setAsOfPickerOpen(false);
+        setActiveTrigger(liveTrigger);
+        setAcMode(liveTrigger.kind);
+        setAcQuery(liveTrigger.query);
+        setAcIndex(0);
+        if (liveTrigger.kind === 'skill') ensureSkillCatalogLoaded();
+        else if (liveTrigger.kind === 'mention') fetchMentionsDebounced(liveTrigger.query);
+      }}
+      onAsOfTokenRemoved={() => {
+        setAsOfError('');
+        handleAsOfPick('');
+      }}
+      onPasteFiles={handlePasteFiles}
+      onKeyDown={(event) => {
+        if (acMode && activeAcCount > 0) {
+          if (event.key === 'ArrowDown') {
+            event.preventDefault(); event.stopPropagation();
+            setAcIndex((prev) => (prev + 1) % activeAcCount);
+            return;
+          }
+          if (event.key === 'ArrowUp') {
+            event.preventDefault(); event.stopPropagation();
+            setAcIndex((prev) => (prev - 1 + activeAcCount) % activeAcCount);
+            return;
+          }
+          if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey) {
+            event.preventDefault(); event.stopPropagation();
+            if (acMode === 'mention' && orderedMentionRows[clampedAcIndex]) {
+              handlePickMention(orderedMentionRows[clampedAcIndex]);
+            } else if (acMode === 'skill' && filteredSkills[clampedAcIndex]) {
+              handlePickSkill(filteredSkills[clampedAcIndex]);
+            } else if (acMode === 'asof' && asOfPresets[clampedAcIndex]) {
+              handlePickAsOfPreset(asOfPresets[clampedAcIndex]);
+            } else if (acMode === 'slash' && filteredSlashCommands[clampedAcIndex]) {
+              handleRunSlashCommand(filteredSlashCommands[clampedAcIndex].id);
             }
-            if(event.key==='ArrowUp'){
-              event.preventDefault();event.stopPropagation();
-              setAcIndex(prev=>(prev-1+activeAcCount)%activeAcCount);
-              return;
-            }
-            if((event.key==='Enter' || event.key==='Tab') && !event.shiftKey){
-              event.preventDefault();event.stopPropagation();
-              if(acMode==='mention' && orderedMentionRows[clampedAcIndex]){
-                handlePickMention(orderedMentionRows[clampedAcIndex]);
-              }else if(acMode==='skill' && filteredSkills[clampedAcIndex]){
-                handlePickSkill(filteredSkills[clampedAcIndex]);
-              }else if(acMode==='asof' && asOfPresets[clampedAcIndex]){
-                handlePickAsOfPreset(asOfPresets[clampedAcIndex]);
-              }else if(acMode==='slash' && filteredSlashCommands[clampedAcIndex]){
-                handleRunSlashCommand(filteredSlashCommands[clampedAcIndex].id);
+            return;
+          }
+        }
+        if (event.key === 'Escape' && (acMode || asOfPickerOpen || collabPickerOpen)) {
+          event.preventDefault(); event.stopPropagation();
+          setAcMode(null); setActiveTrigger(null); setAsOfPickerOpen(false); setCollabPickerOpen(false);
+        }
+      }}
+      onSubmit={() => submit()}
+      onEnqueueFollowUp={enqueueFollowUp}
+      onSendQueuedNow={handleSendQueuedNow}
+      onEditQueuedItem={handleEditQueuedItem}
+      onRemoveQueuedItem={handleRemoveQueuedItem}
+      onToggleQueueExpand={handleToggleQueueExpand}
+      onCancelRun={handleCancelRun}
+      onSubmitResume={() =>
+        void submitResume(
+          p.harnessPickerData?.active
+            ? {
+                harnessId: p.harnessPickerData.active.harnessId,
+                model: p.harnessPickerData.active.modelId || undefined,
+                reasoningEffort: p.harnessPickerData.active.reasoningEffort || undefined,
               }
-              return;
-            }
-          }
-          if(event.key==='Escape' && (acMode || asOfPickerOpen || collabPickerOpen)){
-            event.preventDefault();event.stopPropagation();
-            setAcMode(null);setActiveTrigger(null);setAsOfPickerOpen(false);setCollabPickerOpen(false);
-          }
-        }}
-        onSubmit={()=>{
-          if(canSteer && serializedComposer.hasContent)void submitSteer();
-          else submit();
-        }}
-      />
-      {asOfError && (
-        <div className="fg-asof-inline-error" role="alert" data-asof-error="true">
-          <ShellIcon name="warning"/>
-          <span>{asOfError}</span>
-        </div>
-      )}
-      <div className="fg-row fg-bar">
-        {add}
-        {deepResearch && (
-          <button
-            type="button"
-            className="fg-bar-mode-chip fg-bar-mode-chip--deep"
-            data-deep-research-chip="true"
-            aria-label="关闭深度研究"
-            data-tooltip="深度研究已开启（两级树状 todo.md 协议），点击关闭"
-            onClick={()=>toggleDeepResearch(false)}
-          >
-            <span>深度研究</span>
-            <ShellIcon name="close"/>
-          </button>
-        )}
-        {planMode && (
-          <button
-            type="button"
-            className="fg-bar-mode-chip fg-bar-mode-chip--plan"
-            data-plan-mode-chip="true"
-            aria-label="关闭 Plan 模式"
-            data-tooltip="Plan 模式已开启（先出研究提纲确认再执行），点击关闭"
-            onClick={()=>setPlanMode(false)}
-          >
-            <span>Plan</span>
-            <ShellIcon name="close"/>
-          </button>
-        )}
-        {compareMode && (
-          <button
-            type="button"
-            className="fg-bar-mode-chip fg-bar-mode-chip--compare"
-            data-compare-mode-chip="true"
-            aria-label="关闭横向对比工作流"
-            data-tooltip="横向对比工作流已开启（标准化对比表 + 归一化活图 + 差异结论），点击关闭"
-            onClick={()=>setCompareMode(false)}
-          >
-            <span>横向对比</span>
-            <ShellIcon name="close"/>
-          </button>
-        )}
-        {!compareMode && m2Enabled && !local && serializedComposer.referencedTickers.length >= 2 && (
-          <button
-            type="button"
-            className="fg-compare-suggest-chip"
-            data-compare-suggest-chip="true"
-            aria-label={`一键横向对比 ${serializedComposer.referencedTickers.length} 只标的`}
-            data-tooltip="开启 /compare 标准化多标的横向对比工作流"
-            onClick={()=>{
-              setCompareMode(true);
-              notifyToast('已开启「横向对比」工作流（标准化对比表 + 归一化活图 + 差异结论）');
-            }}
-          >
-            <span>横向对比 {serializedComposer.referencedTickers.length} 只标的</span>
-          </button>
-        )}
-        {p.harnessesAllowed && p.harnessPickerData ? (
-          <FinGPTModelPicker
-            data={p.harnessPickerData}
-            local={local}
-            currentValue={modelValue}
-            disabled={t.running || p.loading || Boolean(pending)}
-            home={home}
-            boundaryHint={t.boundaryHint}
-            onSelect={(value) => {
-              setLocal(value === 'local');
-              if (value !== 'local' && value !== p.model) p.onModelChange?.(value);
-            }}
-          />
-        ) : (
-          <Select className="fg-model" aria-label="选择模型" value={modelValue}
-            data-session-family={t.sessionFamily || p.sessionFamily || 'new'}
-            data-tooltip={t.boundaryHint || undefined}
-            disabled={t.running || p.loading || Boolean(pending)} onChange={e=>{
-            const value=e.target.value;
-            setLocal(value==='local');
-            if(value!=='local' && value!==p.model)p.onModelChange?.(value);
-          }}>
-            {Array.from(modelGroups,([group,items])=>{
-              const choices=items.map(m=><option key={m.value} value={m.value} disabled={m.disabled} title={m.disabledReason || undefined}>{m.label}</option>);
-              return group?<optgroup key={group} label={group}>{choices}</optgroup>:choices;
-            })}
-            <option value="local">本地检索</option>
-          </Select>
-        )}
-        <input hidden type="file" ref={attach} multiple onChange={e=>{
-          const files=Array.from(e.target.files||[]);e.target.value='';if(files.length)void run(()=>t.upload(files));
-        }}/>
-        {canSteer && hasSendableInput && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="fg-send-btn fg-steer-btn"
-            data-steer-turn="true"
-            data-send-state="queue"
-            aria-label="纠偏"
-            data-tooltip="中断并按新要求无缝续写"
-            disabled={steering}
-            pending={steering}
-            onClick={() => void submitSteer()}
-          >
-            <ShellIcon name="arrowUp"/>
-          </Button>
-        )}
-        {t.canStop ? (
-          <Button
-            variant="primary"
-            className="fg-send-btn"
-            data-send-state="stop"
-            aria-label="停止"
-            data-tooltip="停止"
-            disabled={p.busy}
-            onClick={()=>void run(t.cancel)}
-          >
-            <ShellIcon name="stop"/>
-          </Button>
-        ) : (
-          <Button
-            variant="primary"
-            className="fg-send-btn"
-            data-send-state={hasSendableInput && enabled && !t.errorReading ? 'ready' : 'empty'}
-            aria-label={local?'检索':'发送'}
-            data-tooltip={asOfError || (local?'检索':'发送')}
-            disabled={!hasSendableInput || !enabled || t.errorReading}
-            onClick={()=>submit()}
-          >
-            <ShellIcon name="arrowUp"/>
-          </Button>
-        )}
-      </div>
-    </div>
-    {!panel && problem && message}
-    {p.error && <div className="fg-error">{p.error}</div>}
-    {!t.ready && problem && <a href="#/settings/agents">打开外部 Agent 设置</a>}
-  </div>;
-  const hasWorkspaceFiles=Boolean(allAuditFiles.length || fileItems.length);
-  const sourceDetails=splitSources(record?.answer || currentRound?.answer || '',refs,hasWorkspaceFiles).details;
-  const referenceGroups=groupedSources(refs,deskSteps,agent,currentQuestion);
-  const hasWorkNotes=visibleNotes>0;
-  const desk=m2Enabled ? (
+            : undefined,
+        )
+      }
+      onToggleDeepResearch={(next) => toggleDeepResearch(next)}
+      onClosePlanMode={() => setPlanMode(false)}
+      onToggleCompareMode={(next) => toggleCompareMode(next)}
+      onSelectModel={(value) => {
+        setLocal(value === 'local');
+        if (value !== 'local' && value !== p.model) p.onModelChange?.(value);
+      }}
+      onUploadFiles={(files) => {
+        registerLocalImagePreviews(files);
+        void run(() => t.upload(files));
+      }}
+      run={run}
+    />
+  );
+
+  const hasWorkspaceFiles = Boolean(allAuditFiles.length || fileItems.length);
+  const sourceDetails = splitSources(record?.answer || currentRound?.answer || '', refs, hasWorkspaceFiles).details;
+  const referenceGroups = groupedSources(refs, deskSteps, agent, currentQuestion);
+  const hasWorkNotes = visibleNotes > 0;
+
+  const desk = m2Enabled ? (
     <FinGPTResearchPanel
       sessionId={p.sessionId}
-      sessionKey={[p.sessionId,record?.sessionId,record?.question,currentRound?.id].join(':')}
+      sessionKey={[p.sessionId, record?.sessionId, record?.question, currentRound?.id].join(':')}
       sharedDesk={sharedDesk}
       activeTab={m2Tab}
-      onTabChange={(nextTab)=>{setM2Tab(nextTab);setFocus(0);}}
-      onClose={()=>{setHideDesk(true);dismiss();}}
+      onTabChange={(nextTab) => { setM2Tab(nextTab); setFocus(0); }}
+      onClose={() => { setHideDesk(true); dismiss(); }}
       running={running}
       sources={refs}
       sourceDetails={sourceDetails}
@@ -4148,7 +3098,7 @@ export function FinGPTTerminal(p:FormProps) {
       artifactFiles={artifactFiles}
       workspaceFiles={workspaceFiles}
       legacyFiles={fileItems}
-      userNotes={t.userNotes || {content:'',injectToContext:true,updatedAt:0}}
+      userNotes={t.userNotes || { content: '', injectToContext: true, updatedAt: 0 }}
       aiNotes={t.aiNotes || []}
       todoProgress={t.todoProgress}
       todoTree={t.todoTree}
@@ -4160,872 +3110,486 @@ export function FinGPTTerminal(p:FormProps) {
       m2={t.m2}
       m3={t.m3}
       requestedFile={requestedPanelFile}
-      onOpenMaterialModal={()=>setMaterialModalOpen(true)}
+      requestedActivity={requestedActivity}
+      onOpenMaterialModal={() => setMaterialModalOpen(true)}
       onExcerptToNotes={t.m2 && p.sessionId ? handleExcerptToNotes : undefined}
-      onOpenSource={(n)=>source(n,pinned)}
+      onRerunBranch={t.sessionFamily === 'external_harness' && p.sessionId ? submitRerunBranch : undefined}
+      rerunningBranchId={rerunningBranchId}
+      onQuoteFromFile={m2Enabled ? handleQuoteFromFile : undefined}
+      canQuoteSend={Boolean(enabled && !local)}
+      onOpenSource={(n) => source(n, pinned)}
       onLog={t.log}
     />
-  ) : <div className="fg-desk-content" key={[p.sessionId,record?.sessionId,record?.question,currentRound?.id].join(':')}>
-    {!sharedDesk && <div className="fg-row fg-desk-title">
-      <strong>{agent?'Agent 工作空间':'参考文件'}</strong>
-      <Button size="sm" variant="ghost" aria-label="关闭工作台" data-tooltip="关闭工作台" onClick={()=>{setHideDesk(true);dismiss();}}><ShellIcon name="close"/></Button>
-    </div>}
-    {(hasWorkNotes || sharedDesk) && <div className="fg-row fg-ref-tools">
-      <span>{workspace==='refs'?'引用来源':'工作笔记'} <span className="count">{workspace==='refs'?refs.length:visibleNotes}</span></span>
-      {!sharedDesk && hasWorkNotes && <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setWorkspace(workspace==='refs'?'notes':'refs');notesScroll.current=false;}}>
-        {workspace==='refs'?'工作笔记':'返回来源'}
-      </Button>}
-    </div>}
-    <div
-      className="fg-desk-scroll"
-      key={workspace}
-      ref={deskScroll}
-      onWheel={e=>{if(e.deltaY<0)releaseDeskAutoFollow();}}
-      onTouchStart={e=>{deskTouchStartY.current=e.touches?.[0]?.clientY??0;}}
-      onTouchMove={e=>{const curY=e.touches?.[0]?.clientY;if(curY===undefined||curY>deskTouchStartY.current)releaseDeskAutoFollow();}}
-      onScroll={e=>handleDeskScroll(e.currentTarget)}
-    >
-      {workspace==='refs' || (!sharedDesk && !hasWorkNotes)?<>
-        {refs.length===0 && !fileItems.length && !workspaceFiles.length && <p className="fg-empty">{running?'正在收集资料…':'本轮暂无参考文件'}</p>}
-        {referenceGroups.filter(group=>group.items.length).map((group,i)=><div key={i} className="fg-group">
-          <div className="fg-query"><ShellIcon name="search"/><span>{group.name}</span>{group.kind && <b>{group.kind}</b>}</div>
-          <ol className="fg-sources">{group.items.map(item=>{
-            const n=sourceNumber(item,refs.indexOf(item));
-            return <SourceCard key={[record?.sessionId||p.sessionId,record?.question,currentRound?.id,item.datasetId,item.id].join('/')} detail={sourceDetails.get(n)} historyId={record?.sessionId} item={item} n={n} focused={focus===n} t={t}/>;
-          })}</ol>
-        </div>)}
-        {!!workspaceFiles.length && <section className="fg-workspace-files" aria-label="会话工作区文件">
-          <div className="fg-query"><ShellIcon name="folder"/><span>工作区文件</span><span className="count">{workspaceFiles.length}</span></div>
-          <ul>{workspaceFiles.map(f=><WorkspaceFileRow key={f.path} file={f}/>)}</ul>
-        </section>}
-        {!!fileItems.length && <details className="fg-source-detail"><summary>会话文件 {fileItems.length}</summary>{fileItems.map(f=><a className="fg-row fg-file" key={f.url} href={sanitizeHref(f.url)} download>{f.name}</a>)}</details>}
-      </>:<>
-        {!hasWorkNotes && <p className="fg-empty">本轮暂无工作笔记</p>}
-        {tasks.map((item,i)=>{
-          const id=item.subId || String(i+1);
-          const files=deskSteps.filter(s=>s.kind==='file' && s.subId===id && /^新建 /.test(s.title));
-          const fileNames=files.map(file=>file.title.slice(3));
-          const taskNotes=notes.filter(n=>n.subId===id);
-          const noteTitle=fileNames.find(name=>name!=='最终报告.md' && name!=='todo.md' && name.endsWith('.md'));
-          return <div key={id} className="fg-group">
-            <div className="fg-query" data-tooltip={item.title}>{i+1}. {item.title.slice(0,40)}</div>
-            {agent && item.status!=='pending' && deskSteps.some(s=>s.kind==='file' && s.title.endsWith('todo.md')) &&
-              <NoteFile name="todo.md" body={taskText} refs={refs} open={n=>source(n,pinned)}/>}
-            {taskNotes.map((n,j)=><NoteFile key={j} name={j===0 && noteTitle?noteTitle:n.title} body={n.body} refs={refs} open={n=>source(n,pinned)}/>)}
-            {fileNames.includes('最终报告.md') && noteReport && !showWriting &&
-              <NoteFile name="最终报告.md" body={noteReport} refs={refs} open={n=>source(n,pinned)}/>}
-          </div>;
-        })}
-        {notes.filter(n=>!tasks.some((item,i)=>n.subId===(item.subId||String(i+1)))).map((n,i)=>
-          <NoteFile key={i} name={n.title} body={n.body} refs={refs} open={n=>source(n,pinned)}/>)}
-        {!record && t.quality && <p className="fg-file">{labels[t.quality] || t.quality}</p>}
-        {!record && t.issues.map((item,i)=><p key={i}>{item}</p>)}
-        {(!record && t.report) && <Markdown text={t.report} sources={refs} open={source}/>}
-      </>}
-    </div>
-    <Button
-      size="sm"
-      variant="ghost"
-      className="fg-bottom"
-      data-scroll-bottom-pill="desk"
-      data-visible={deskAway ? 'true' : 'false'}
-      aria-label="滚动到底部"
-      aria-hidden={!deskAway}
-      tabIndex={deskAway ? 0 : -1}
-      onClick={handleDeskScrollToBottom}
-    >
-      <ShellIcon name="chevronDown" />
-      <span>滚动到底部</span>
-    </Button>
-  </div>;
-  const exitLookup=(q='')=>{
-    setRecord(undefined);setOutput(undefined);dismiss();setPinned(undefined);
-    if(!q)return;
-    if(p.sessionId && !draft.trim() && !p.attachments?.length){
-      void run(async()=>{await t.reset();fill(q);});
-    }else fill(q,true);
+  ) : (
+    <FinGPTLegacyDesk
+      t={t}
+      sessionId={p.sessionId}
+      record={record}
+      currentRound={currentRound}
+      sharedDesk={sharedDesk}
+      agent={agent}
+      workspace={workspace}
+      running={running}
+      refs={refs}
+      sourceDetails={sourceDetails}
+      referenceGroups={referenceGroups}
+      workspaceFiles={workspaceFiles}
+      fileItems={fileItems}
+      notes={notes}
+      tasks={tasks}
+      deskSteps={deskSteps}
+      visibleNotes={visibleNotes}
+      hasWorkNotes={hasWorkNotes}
+      taskText={taskText}
+      noteReport={noteReport}
+      showWriting={showWriting}
+      focus={focus}
+      pinned={pinned}
+      deskAway={deskAway}
+      deskScrollRef={deskScroll}
+      deskTouchStartYRef={deskTouchStartY}
+      onClose={() => { setHideDesk(true); dismiss(); }}
+      onSwitchWorkspace={(next) => { setFocus(0); setWorkspace(next); notesScroll.current = false; }}
+      onReleaseAutoFollow={releaseDeskAutoFollow}
+      onDeskScroll={handleDeskScroll}
+      onScrollToBottom={handleDeskScrollToBottom}
+      onOpenSource={source}
+    />
+  );
+
+  const exitLookup = (q = '') => {
+    setRecord(undefined); setOutput(undefined); dismiss(); setPinned(undefined);
+    if (!q) return;
+    if (p.sessionId && !draft.trim() && !p.attachments?.length) {
+      void run(async () => { await t.reset(); fill(q); });
+    } else fill(q, true);
   };
-  const requestHeader=<header className="fg-row fg-head">
-    {record?.local && <small>本地检索 · DataHub 原始快照</small>}
-    {!sharedDesk && !deskOpen && refs.length>0 && <Button variant="ghost" onClick={()=>showSidebar('refs')}><ShellIcon name="panel"/>参考文件 · {refs.length}</Button>}
-  </header>;
-  function answerBody(text:string,question:string,round?:ResearchRound,streaming=false){
-    if(!text)return null;
-    const report:ResearchExport={markdown:text,question,sources:round?.sources||refs,
-      model:record?'本地检索':t.model};
-    const split=!streaming && (!round || round.status==='completed') ? splitSources(text,report.sources,hasWorkspaceFiles) : {text,details:new Map<number,string>()};
-    const display=split.text;
-    const body=<Markdown text={display} sources={report.sources} sourceDetails={split.details} queryRows={t.queryRows} historyId={record?.sessionId || p.sessionId} sessionId={p.sessionId} workspaceFiles={allAuditFiles} m2={t.m2} onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} onOpenWorkspaceFile={m2Enabled ? openWorkspaceFileInPanel : undefined} open={n=>source(n,round?.id)}/>;
-    if(!(round?.mode?round.mode==='agent':agent))return body;
-    // Never prematurely wrap streaming mid-run text inside a `最终报告 · 撰写中` box when no real report heading/structure exists yet
-    if(streaming && m2Enabled && !/^#{1,3}\s+/m.test(text) && text.trim().length<260)return body;
-    const title=reportTitle(report);
-    const incomplete=round ? !['completed','running'].includes(round.status) :
-      !record && ['blocked','cancelled','failed','interrupted','incomplete'].includes(t.status);
-    const blocked=streaming || incomplete;
-    return <section className="fg-report">
-      <header className="fg-row"><ShellIcon name="document"/><strong data-tooltip={title}>{title}</strong>
-        <small>{incomplete?'未完成的草稿':blocked?'撰写中':'最终报告'}</small>
-        <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>setFull({report,roundId:round?.id})}><ShellIcon name="maximize"/>全屏</Button>
-        <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>download(new Blob([text],{type:'text/markdown;charset=utf-8'}),exportName(report)+'.md')}><ShellIcon name="download"/>Markdown</Button>
-        <Button variant="ghost" size="sm" disabled={!!blocked} onClick={()=>openExport(report,round?.turnId)}>导出</Button>
-      </header>
-      {body}
-    </section>;
+
+  const requestHeader = (
+    <header className="fg-row fg-head">
+      {record?.local && <small>本地检索 · DataHub 原始快照</small>}
+      {!sharedDesk && !deskOpen && refs.length > 0 && (
+        <Button variant="ghost" onClick={() => showSidebar('refs')}>
+          <ShellIcon name="panel" />参考文件 · {refs.length}
+        </Button>
+      )}
+    </header>
+  );
+
+  function resolveAnswerSources(roundSources?: Source[]): Source[] {
+    if (refs.length > 0 && (m2Enabled || !roundSources?.length)) return refs;
+    if (!roundSources?.length) return refs;
+    if (!refs.length) return roundSources;
+    const seen = new Set(roundSources.map((s) => s.id || s.datasetId || ''));
+    return [...roundSources, ...refs.filter((s) => !seen.has(s.id || s.datasetId || ''))];
   }
-  const prevSteps = (seq:number,next:number) => t.steps.filter(x=>x.seq!==undefined && x.seq>seq && x.seq<next);
-  const accessDenied=t.runError.startsWith('模型服务返回 HTTP 403');
-  const cliErrorInfo=!accessDenied && t.runError ? formatCliErrorBanner(t.runError) : null;
-  const realFeed=<>
-    {sessionLoading && !t.messages.length && !t.errorReading && !t.runError && (
-      <div className="fg-session-loading" role="status" data-session-loading="true">
-        <ShellIcon name="loaderDashed" />
-        <span>正在读取研究会话…</span>
-      </div>
-    )}
-    {t.messages.map((m,i)=>{
-      const isCrossReviewRow=(m.turnKind || m.turnMeta?.turnKind || m.turn?.turnMeta?.turnKind)==='cross_review' || Boolean(m.crossReviewMeta || m.turnMeta?.crossReviewMeta);
-      if(m.intermediate || (!m.text && !(isCrossReviewRow && m.streaming)))return null;
-      if(m.role==='user'){
-        const next=t.messages.slice(i+1).find(x=>x.role==='user');
-        const thisTurn=latest===m && (!pending || pending===m.text);
-        const actionRows=prevSteps(m.seq??-1,next?.seq??Infinity);
-        const turnTodoTree=thisTurn ? (t.todoTree && t.todoTree.length ? t.todoTree : t.todoProgress?.tree) : undefined;
-        return <React.Fragment key={m.id}><article className="fg-msg fg-user"><InlineTokenFlow tokens={m.inlineTokens} fallbackText={m.text}/></article>
-          <ResearchTrail
-            steps={m.turn?.steps||actionRows}
-            plan={m.turn?.plan||(thisTurn?t.plan:[])}
-            timeline={m.turn?.timeline}
-            todoTree={turnTodoTree}
-            collaborationMeta={m.turn?.turnMeta?.collaborationMeta}
-            agent={m.turn?m.turn.mode==='agent':agent}
-            m2Mode={m2Enabled}
-            durationMs={m.turn?.turnMeta?.durationMs ?? m.turn?.duration}
-            startedAt={m.turn?.turnMeta?.startedAt}
-            completedAt={m.turn?.turnMeta?.completedAt}
-            stage={m.turn?.stage}
-            running={thisTurn && running}
-            onOpenNotes={()=>showSidebar('notes')}
-          />
-        </React.Fragment>;
-      }
-      const question=t.messages.slice(0,i).reverse().find(x=>x.role==='user')?.text || currentQuestion;
-      const turnMeta=m.turnMeta || m.turn?.turnMeta;
-      const isCrossReview=(m.turnKind || turnMeta?.turnKind)==='cross_review' || Boolean(m.crossReviewMeta || turnMeta?.crossReviewMeta);
-      const crossMeta=m.crossReviewMeta || turnMeta?.crossReviewMeta;
-      const showActions=!m.streaming && !running && (m.turn?m.turn.status==='completed':!t.runError && t.status!=='cancelled');
-      const isLastMsg=i===t.messages.length-1;
-      const turnSourcesCount=m.turn?.sources?.length || (isLastMsg ? refs.length : 0);
-      const artifactCount=isLastMsg
-        ? (artifactFiles.length + (t.aiNotes?.length || 0))
-        : (m.turn?.notes?.length || 0);
-      const openSpaceTab=(tab:'refs'|'files'|'notes')=>{
-        if(tab==='refs'){setFocus(0);setPinned(m.turn?.id);}
-        showSidebar(tab);
-        if(sharedDesk && p.researchSpaceOpen===false){
-          document.querySelector<HTMLButtonElement>('.fg-space-toggle')?.click();
-        }
-        if(tab==='refs' && deskScroll.current)deskScroll.current.scrollTop=0;
-      };
-      if(isCrossReview){
-        const reviewerId=crossMeta?.reviewerHarnessId || turnMeta?.harnessId || 'custom';
-        const reviewerName=cleanHarnessDisplayName(crossMeta?.reviewerHarnessName || turnMeta?.harnessName || reviewerId) || '独立复核';
-        const reviewerModel=crossMeta?.reviewerModel || turnMeta?.model || '';
-        const perspective=crossMeta?.perspective || 'comprehensive';
-        const perspectiveLabel=crossMeta?.perspectiveLabel || ({data_audit:'数据口径与数字核验',red_team:'反方质疑与逻辑漏洞',comprehensive:'综合独立复核'}[perspective] || '综合独立复核');
-        const targetName=cleanHarnessDisplayName(crossMeta?.targetHarnessName || crossMeta?.targetHarnessId || '');
-        const durSummary=!m.streaming && typeof turnMeta?.durationMs==='number' && Number.isFinite(turnMeta.durationMs) ? formatMetaDuration(turnMeta.durationMs) : '';
-        const tokSummary=!m.streaming ? formatMetaTokensSummary(turnMeta?.tokenUsage) : '';
-        const reviewMetrics=[durSummary,tokSummary].filter(Boolean).join(' · ');
-        const reviewSources=m.turn?.sources?.length ? m.turn.sources : refs;
-        const reviewReport:ResearchExport={
-          markdown:m.text,
-          question:`独立复核 · ${reviewerName}（${perspectiveLabel}）`,
-          sources:reviewSources,
-          model:[reviewerName,reviewerModel].filter(Boolean).join(' · '),
-        };
-        return <React.Fragment key={m.id}>
-          {((m.turn?.timeline?.length || m.turn?.steps?.length || m.streaming) ? (
-            <ResearchTrail
-              steps={m.turn?.steps || []}
-              plan={m.turn?.plan || []}
-              timeline={m.turn?.timeline}
-              agent={false}
-              m2Mode={m2Enabled}
-              durationMs={turnMeta?.durationMs ?? m.turn?.duration}
-              startedAt={turnMeta?.startedAt}
-              completedAt={turnMeta?.completedAt}
-              stage="正在执行独立交叉复核…"
-              running={Boolean(m.streaming)}
-            />
-          ) : null)}
-          <article
-            className="fg-msg fg-assistant fg-cross-review-wrap"
-            data-turn-kind="cross_review"
-            onMouseUp={e=>captureReportSelection(e.target as HTMLElement | null, turnMeta?.turnId || m.turn?.turnId || m.id)}
-            onKeyUp={e=>captureReportSelection(e.target as HTMLElement | null, turnMeta?.turnId || m.turn?.turnId || m.id)}
-          >
-            <section className="fg-cross-review-card" data-cross-review-card="true" data-perspective={perspective}>
-              <header className="fg-cross-review-head">
-                <div className="fg-cross-review-title-row">
-                  <ProviderIcon id={reviewerId} size={16} className="fg-cross-review-icon" />
-                  <strong className="fg-cross-review-title">
-                    独立复核 · {reviewerName}{reviewerModel ? ` · ${reviewerModel}` : ''}
-                  </strong>
-                  <Badge size="sm" tone="neutral" className="fg-cross-review-pill" data-cross-review-perspective={perspective}>
-                    {perspectiveLabel}
-                  </Badge>
-                </div>
-                <div className="fg-cross-review-meta-row">
-                  {targetName && (
-                    <span className="fg-cross-review-target">核验对象：{targetName}{crossMeta?.targetModel ? ` (${crossMeta.targetModel})` : ''} · 原稿未修改</span>
-                  )}
-                  {reviewMetrics && <span className="fg-cross-review-metrics is-num" data-cross-review-metrics="true">{reviewMetrics}</span>}
-                </div>
-              </header>
-              <div className="fg-cross-review-body">
-                {m.text ? (
-                  <Markdown
-                    text={m.text}
-                    sources={reviewSources}
-                    sessionId={p.sessionId}
-                    workspaceFiles={allAuditFiles}
-                    m2={t.m2}
-                    onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined}
-                    onOpenWorkspaceFile={m2Enabled ? openWorkspaceFileInPanel : undefined}
-                    open={n=>source(n,m.turn?.id)}
-                  />
-                ) : (
-                  <p className="fg-empty-inline">正在独立重读原报告、来源与工作区产物…</p>
-                )}
-              </div>
-              {showActions && (
-                <footer className="fg-cross-review-foot">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label="复制复核结论"
-                    data-tooltip="复制复核结论"
-                    onClick={()=>void run(async()=>{await navigator.clipboard.writeText(m.text);notifyToast('已复制复核结论');})}
-                  >
-                    <ShellIcon name="copy"/>复制
-                  </Button>
-                  {m2Enabled && t.m2 && p.sessionId && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label="摘录复核结论到笔记"
-                      data-tooltip="摘录到笔记"
-                      onClick={()=>void run(()=>handleExcerptToNotes({text:m.text,sourceLabel:`独立复核 · ${reviewerName}（${perspectiveLabel}）`,sourceId:m.id}))}
-                    >
-                      <ShellIcon name="bookmark"/>摘录到笔记
-                    </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label="导出复核报告"
-                    data-tooltip="导出"
-                    onClick={()=>openExport(reviewReport,turnMeta?.turnId || m.turn?.turnId)}
-                  >
-                    <ShellIcon name="download"/>导出
-                  </Button>
-                </footer>
-              )}
-            </section>
-          </article>
-        </React.Fragment>;
-      }
-      const canCrossReview=Boolean(
-        m2Enabled &&
-        t.sessionFamily==='external_harness' &&
-        p.sessionId &&
-        showActions &&
-        !crossReviewing,
-      );
-      return <article
-        key={m.id}
-        className="fg-msg fg-assistant"
-        data-turn-kind={turnMeta?.turnKind || 'standard'}
-        onMouseUp={e=>captureReportSelection(e.target as HTMLElement | null, turnMeta?.turnId || m.turn?.turnId || m.id)}
-        onKeyUp={e=>captureReportSelection(e.target as HTMLElement | null, turnMeta?.turnId || m.turn?.turnId || m.id)}
+
+  function renderLookupAnswerBody(text: string, question: string, round?: ResearchRound, streaming = false) {
+    if (!text) return null;
+    const answerSources = resolveAnswerSources(round?.sources);
+    const split = !streaming && (!round || round.status === 'completed')
+      ? splitSources(text, answerSources, hasWorkspaceFiles)
+      : { text, details: new Map<number, string>() };
+    return (
+      <FinGPTMarkdown
+        text={split.text}
+        sources={answerSources}
+        sourceDetails={split.details}
+        queryRows={t.queryRows}
+        historyId={record?.sessionId || p.sessionId}
+        sessionId={p.sessionId}
+        workspaceFiles={allAuditFiles}
+        m2={t.m2}
+        onOpenAuditFile={m2Enabled ? (file) => setAuditPreviewFile(file) : undefined}
+        onOpenWorkspaceFile={m2Enabled ? (file) => setAuditPreviewFile(file) : undefined}
+        open={(n) => source(n, round?.id)}
+      />
+    );
+  }
+
+  const handleCopyUserMessage = (m: Turn) => {
+    const copyText = stripLegacyCompareText(m.text || '').trim();
+    if (!copyText) return;
+    const mark = () => {
+      setCopiedUserMsgId(m.id);
+      if (copiedUserTimerRef.current !== null) globalThis.clearTimeout(copiedUserTimerRef.current);
+      copiedUserTimerRef.current = globalThis.setTimeout(() => {
+        copiedUserTimerRef.current = null;
+        if (typeof window === 'undefined') return;
+        setCopiedUserMsgId((prev) => (prev === m.id ? '' : prev));
+      }, 1600) as unknown as number;
+    };
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(copyText).then(mark).catch(mark);
+    } else {
+      mark();
+    }
+  };
+
+  const handleEditUserMessage = (m: Turn) => {
+    const editableTokens = Array.isArray(m.inlineTokens)
+      ? m.inlineTokens
+          .filter((tok) => tok.source_type !== 'image_attachment')
+          .map((tok) => (tok.kind === 'text' && tok.text ? { ...tok, text: stripLegacyCompareText(tok.text) } : tok))
+      : undefined;
+    const cleanText = stripLegacyCompareText(m.text || '');
+    const restored = inlineTokensToComposerSegments(editableTokens, cleanText);
+    setComposerSegments(restored.segments);
+    syncDraftToHost(serializeComposerSegments(restored.segments).plainText);
+    const turnCompareMode = Boolean(
+      m.turn?.turnMeta?.compareMode ||
+        m.turnMeta?.compareMode ||
+        String(m.text || '').includes('[横向对比工作流]'),
+    );
+    if (turnCompareMode) toggleCompareMode(true);
+    else if (restored.hasPlan) setPlanMode(true);
+    if (restored.asOfDate) handleAsOfPick(restored.asOfDate);
+    requestAnimationFrame(() => composerRef.current?.focus());
+  };
+
+  return (
+    <div
+      ref={terminal}
+      className="fg-terminal"
+      data-rwb-react-fingpt-terminal="true"
+      data-layout={docked ? 'dock' : headerMode ? 'header' : layout}
+      data-home={home}
+      data-desk={deskOpen}
+    >
+      <aside className="fg-history" aria-label="研究任务">{history}</aside>
+      <div
+        ref={mainContainerRef}
+        className="fg-main"
+        data-both-sidebars={Boolean(p.researchSpaceOpen || deskOpen) && !narrow ? 'true' : undefined}
+        onWheel={handleMainWheel}
       >
-        {answerBody(m.text,question,m.turn,m.streaming)}
-        {showActions && <div className="fg-answer-footer">
-          {m2Enabled && (turnSourcesCount>0 || artifactCount>0) && (
-            <div className="fg-depth-pills" data-depth-pills="true">
-              {turnSourcesCount>0 && (
-                <button
-                  type="button"
-                  className="fg-depth-pill"
-                  data-depth-pill="sources"
-                  onClick={()=>openSpaceTab('refs')}
-                >
-                  <ShellIcon name="globe"/>
-                  <span className="is-num">参考 {turnSourcesCount} 份来源</span>
-                  <ShellIcon name="chevronRight"/>
-                </button>
-              )}
-              {artifactCount>0 && (
-                <button
-                  type="button"
-                  className="fg-depth-pill"
-                  data-depth-pill="artifacts"
-                  onClick={()=>openSpaceTab(artifactFiles.length ? 'files' : 'notes')}
-                >
-                  <ShellIcon name="folder"/>
-                  <span className="is-num">生成 {artifactCount} 份产物</span>
-                  <ShellIcon name="chevronRight"/>
-                </button>
-              )}
-            </div>
-          )}
-          <AnswerActions t={t} onExport={(r)=>openExport(r,turnMeta?.turnId || m.turn?.turnId)} onPromoteReport={(r)=>void promoteToReportStudio(r,turnMeta?.turnId || m.turn?.turnId)} promotingReport={promotingReport} text={m.text} question={question} sources={m.turn?.sources||refs} sessionId={p.sessionId}
-            busy={!enabled} retry={()=>{if(draft.trim())fill(question,true);else submit(question);}}
-            onExcerpt={m2Enabled && t.m2 && p.sessionId ? ()=>handleExcerptToNotes({text:m.text,sourceLabel:`回答 · ${question.slice(0,28)}`,sourceId:m.id}) : undefined}
-            onCrossReview={canCrossReview ? ()=>{
-              setCrossReviewError('');
-              setCrossReviewTarget({
-                turnId:turnMeta?.turnId || m.turn?.turnId,
-                harnessId:turnMeta?.harnessId || p.harnessPickerData?.active?.harnessId,
-                harnessName:turnMeta?.harnessName || p.harnessPickerData?.active?.harnessName,
-                model:turnMeta?.model || p.harnessPickerData?.active?.modelLabel,
-              });
-            } : undefined}
-            run={run}/>
-          {m2Enabled && !m.streaming && formatCompletedClock(m.turn?.turnMeta?.completedAt || turnMeta?.completedAt) && (
-            <time className="fg-tl-ts is-num">{formatCompletedClock(m.turn?.turnMeta?.completedAt || turnMeta?.completedAt)}</time>
-          )}
-        </div>}
-        {!m2Enabled && !m.streaming && !running && !!m.turn?.sources?.length && <Button size="sm" variant="ghost" onClick={()=>{setFocus(0);setPinned(m.turn?.id);showSidebar('refs');if(deskScroll.current)deskScroll.current.scrollTop=0;}}>来源 {m.turn.sources.length}{!sharedDesk && !!m.turn.notes.length && ` · ${m.turn.notes.length} 篇笔记`}</Button>}
-        {!m.streaming && !running && i===t.messages.length-1 && m.turn?.status==='completed' && (() => {
-          const prevUser=t.messages.slice(0,i).reverse().find(msg=>msg.role==='user');
-          const wasPlanTurn=Boolean(
-            prevUser?.inlineTokens?.some(tk=>tk.kind==='plan')
-            || /(?:^|\s)\/plan(?:\s|$)/i.test(prevUser?.text || ''),
-          );
-          if(!wasPlanTurn)return null;
-          return (
-            <FinGPTPlanOutlineCard
-              sourceKey={m.id || String(i)}
-              markdown={m.text}
-              defaultDeepResearch={deepResearch}
-              busy={!enabled}
-              onConfirmRun={(outlinePrompt, opts)=>{
-                if(opts.deepResearch !== deepResearch)toggleDeepResearch(opts.deepResearch);
-                setPlanMode(false);
-                void run(async()=>{
-                  await t.send(outlinePrompt,{
-                    deepResearch: opts.deepResearch,
-                    planFirst: false,
-                    asOf: p.researchAsOf || undefined,
-                  });
-                });
-              }}
-            />
-          );
-        })()}
-        {!m.streaming && !running && i===t.messages.length-1 && m.turn?.status==='completed' && !!m.turn.suggestions.length &&
-          <div className="fg-followups" role="group" aria-label="后续研究问题">
-            {m.turn.suggestions.map((q,i)=><Button key={i} variant="ghost" size="sm" onClick={()=>fill(q,true)}><span>{q}</span><ShellIcon name="arrowRight"/></Button>)}
-          </div>}
-      </article>;
-    })}
-    {pendingQuestion && <>
-      <article className="fg-msg fg-user">{currentQuestion}</article>
-      <ResearchTrail steps={latest?[]:t.steps} plan={latest?[]:t.plan} agent={agent} m2Mode={m2Enabled} running stage={pending?'正在提交研究':'正在收集资料'}/>
-    </>}
-    {!latest && !running && !!t.steps.length && <Activity steps={t.steps} m2Mode={m2Enabled}/>}
-    {t.runError && <div role="alert" className="fg-error fg-run-error" data-cli-error={cliErrorInfo?.needsAgentSettings ? 'true' : undefined}>
-      {accessDenied ? <><strong>{t.model || '模型'} 请求被拒绝（HTTP 403）</strong>
-        <span>请在<a href="#/settings/model">模型设置</a>中核对服务地址、凭据和模型权限。切换模型后需新建研究。</span></>
-        : cliErrorInfo ? <>
-          <strong>{cliErrorInfo.title}</strong>
-          <span>{cliErrorInfo.detail}</span>
-          {cliErrorInfo.raw && cliErrorInfo.raw !== cliErrorInfo.detail && (
-            <details className="fg-cli-error-raw">
-              <summary>查看原始错误详情</summary>
-              <pre>{cliErrorInfo.raw}</pre>
-            </details>
-          )}
-        </>
-        : t.runError}
-      <div className="fg-row">
-        {cliErrorInfo?.needsAgentSettings && (
-          <a className="rwb-button" data-variant="ghost" data-size="sm" href="#/settings/agents" data-cli-error-settings="true">
-            <ShellIcon name="settings"/>前往外部 Agent 设置
-          </a>
-        )}
-        {!running && t.sessionFamily==='external_harness' && p.sessionId && (
-          <>
-            <Button variant="primary" size="sm" data-resume-checkpoint="true" disabled={resuming} pending={resuming} onClick={()=>void submitResume()}>
-              <ShellIcon name="play"/>从断点续跑
-            </Button>
-            <Button variant="ghost" size="sm" data-resume-switch="true" aria-expanded={resumeSwitchOpen} disabled={resuming} onClick={()=>setResumeSwitchOpen(v=>!v)}>
-              <ShellIcon name="refresh"/>切换底座续跑
-            </Button>
-          </>
-        )}
-        {!running && latest?.text && t.sessionFamily==='external_harness' && <Button variant="ghost" size="sm" onClick={()=>submit(latest.text)}><ShellIcon name="refresh"/>重试本轮</Button>}
-        {!running && latest?.text && <Button variant="ghost" size="sm" onClick={()=>{setLocal(true);fill(latest.text);}}>改用本地检索</Button>}
-      </div>
-      {resumeSwitchOpen && !running && t.sessionFamily==='external_harness' && p.sessionId && (
-        <div className="fg-resume-switch-menu" role="group" aria-label="选择续跑底座" data-resume-switch-menu="true">
-          {(p.harnessPickerData?.providers || [])
-            .filter(prov => prov.available !== false && !prov.disabled)
-            .map(prov => {
-              const targetModel = prov.defaultModel || prov.models[0]?.id;
-              return (
-                <Button
-                  key={prov.id}
-                  size="sm"
-                  variant="ghost"
-                  data-resume-provider={prov.id}
-                  disabled={resuming}
-                  onClick={() => void submitResume({ harnessId: prov.id, model: targetModel })}
-                >
-                  <span>{prov.name}</span>
-                  {targetModel && <small>{targetModel}</small>}
-                </Button>
-              );
-            })}
-        </div>
-      )}
-    </div>}
-    {t.errorReading && <div className="fg-row"><Button onClick={()=>void run(t.reopen)}>重新读取</Button><Button onClick={startNew}>新建研究</Button></div>}
-    {t.status==='cancelled' && <div className="fg-cancel-wrap" role="status">
-      <div className="fg-row fg-cancel-bar">
-        <span>已停止研究 · 已保留中间步骤、来源与工作区文件</span>
-        {!running && t.sessionFamily==='external_harness' && p.sessionId && (
-          <>
-            <Button size="sm" variant="primary" data-resume-checkpoint="true" disabled={resuming} pending={resuming} onClick={()=>void submitResume()}>
-              <ShellIcon name="play"/>从断点续跑
-            </Button>
-            <Button size="sm" variant="ghost" data-resume-switch="true" aria-expanded={resumeSwitchOpen} disabled={resuming} onClick={()=>setResumeSwitchOpen(v=>!v)}>
-              <ShellIcon name="refresh"/>切换底座续跑
-            </Button>
-          </>
-        )}
-        {!running && latest?.text && <Button size="sm" variant="ghost" onClick={()=>submit(latest.text)}><ShellIcon name="refresh"/>重试本轮</Button>}
-      </div>
-      {resumeSwitchOpen && !running && t.sessionFamily==='external_harness' && p.sessionId && (
-        <div className="fg-resume-switch-menu" role="group" aria-label="选择续跑底座" data-resume-switch-menu="true">
-          {(p.harnessPickerData?.providers || [])
-            .filter(prov => prov.available !== false && !prov.disabled)
-            .map(prov => {
-              const targetModel = prov.defaultModel || prov.models[0]?.id;
-              return (
-                <Button
-                  key={prov.id}
-                  size="sm"
-                  variant="ghost"
-                  data-resume-provider={prov.id}
-                  disabled={resuming}
-                  onClick={() => void submitResume({ harnessId: prov.id, model: targetModel })}
-                >
-                  <span>{prov.name}</span>
-                  {targetModel && <small>{targetModel}</small>}
-                </Button>
-              );
-            })}
-        </div>
-      )}
-    </div>}
-    {p.children}
-  </>;
-  const lookupFeed=record && <>
-    <article className="fg-msg fg-user">{record.question}</article>
-    <article className="fg-recording">
-      <ResearchTrail steps={record.steps} plan={[]} agent={false} running={false} stage="检索过程"/>
-      {answerBody(record.answer,record.question)}
-    </article>
-    <AnswerActions t={t} onExport={openExport} question={record.question} origin="本地检索" text={record.answer} sources={record.sources} run={run} busy={!enabled}/>
-  </>;
-  return <div ref={terminal} className="fg-terminal" data-layout={docked?'dock':headerMode?'header':layout} data-home={home} data-desk={deskOpen}>
-    <aside className="fg-history" aria-label="研究任务">{history}</aside>
-    <div ref={mainContainerRef} className="fg-main" data-both-sidebars={Boolean(p.researchSpaceOpen || deskOpen) && !narrow ? 'true' : undefined}>
-      {m2Enabled && selectionBar && (
-        <div
-          className="fg-selection-bar"
-          role="toolbar"
-          aria-label="选中文本操作"
-          data-selection-toolbar="true"
-          style={{ top: `${selectionBar.top}px`, left: `${selectionBar.left}px` }}
-          onMouseDown={(e) => e.preventDefault()}
-        >
-          <button
-            type="button"
-            className="fg-selection-btn"
-            data-selection-followup="true"
-            onClick={() => {
-              setFocusSelection({
+        {m2Enabled && selectionBar && !quoteEditor && (
+          <FinGPTSelectionToolbar
+            selectionBar={selectionBar}
+            canExcerpt={Boolean(t.m2 && p.sessionId)}
+            onQuote={() => {
+              const containerW = mainContainerRef.current?.getBoundingClientRect?.()?.width || 720;
+              const popW = 360;
+              const clampedLeft = Math.max(12, Math.min(selectionBar.left, Math.max(12, Math.round(containerW - popW - 12))));
+              const clampedTop = Math.max(12, selectionBar.top);
+              setQuoteEditor({
+                mode: 'new',
                 text: selectionBar.text,
                 ...(selectionBar.heading ? { heading: selectionBar.heading } : {}),
                 ...(selectionBar.turnId ? { turnId: selectionBar.turnId } : {}),
+                ...(selectionBar.prefix ? { prefix: selectionBar.prefix } : {}),
+                ...(selectionBar.suffix ? { suffix: selectionBar.suffix } : {}),
+                top: clampedTop,
+                left: clampedLeft,
+                note: '',
               });
               setSelectionBar(null);
-              requestAnimationFrame(() => composerRef.current?.focus());
             }}
+            onExcerpt={() => {
+              const excerptPayload = {
+                text: selectionBar.text,
+                sourceLabel: selectionBar.heading ? `选区 · ${selectionBar.heading}` : `选区 · ${currentQuestion.slice(0, 24)}`,
+              };
+              setSelectionBar(null);
+              void run(() => handleExcerptToNotes(excerptPayload));
+            }}
+          />
+        )}
+        {m2Enabled && quoteEditor && quoteEditor.mode === 'new' && (
+          <FinGPTQuotePopover
+            editor={quoteEditor}
+            inputRef={quoteInputRef}
+            canSend={Boolean(enabled && !local)}
+            onNoteChange={(nextNote) => setQuoteEditor((prev) => (prev ? { ...prev, note: nextNote } : null))}
+            onCancel={() => setQuoteEditor(null)}
+            onSave={(sendImmediately) => saveQuoteEditor(sendImmediately)}
+          />
+        )}
+        {sharedDesk && <SessionHeading title={stripLegacyCompareText(record?.question || p.sessionTitle || t.messages.find((m) => m.role === 'user')?.text || '新研究')} />}
+        <div className="fg-mobile">
+          <Button variant="ghost" onClick={() => setSide(true)}><ShellIcon name="sidebar" />研究记录</Button>
+          <Button variant="ghost" onClick={startNew}><ShellIcon name="edit" />新建研究</Button>
+        </div>
+        {p.notices?.filter((n, i, a) => a.findIndex((x) => x.text === n.text) === i).map((n, i) => (
+          <div className="fg-notice" key={i} role="status">{n.text}</div>
+        ))}
+        {home ? (
+          <div className="fg-home">
+            <header className="fg-welcome">
+              <h1>
+                <span className="brand-mark"><img src="/static/assets/brand/brand-mark.png" alt="华安" width={108} height={120} /></span>
+                <span>今天想在FinGPT研究什么</span>
+              </h1>
+            </header>
+            {composer}
+            {p.sessionId && p.children}
+          </div>
+        ) : (
+          <>
+            {requestHeader}
+            <div className="fg-reader">
+              <FinGPTTurnRail turns={railTurns} activeIndex={activeQuestion} onJump={jumpQuestion} />
+              <div
+                className="fg-feed"
+                ref={feed}
+                onWheel={(e) => { if (e.deltaY < 0) releaseFeedAutoFollow(); }}
+                onTouchStart={(e) => { feedTouchStartY.current = e.touches?.[0]?.clientY ?? 0; }}
+                onTouchMove={(e) => {
+                  const curY = e.touches?.[0]?.clientY;
+                  if (curY === undefined || curY > feedTouchStartY.current) releaseFeedAutoFollow();
+                }}
+                onScroll={(e) => handleFeedScroll(e.currentTarget)}
+              >
+                {record ? (
+                  <FinGPTLookupFeed
+                    record={record}
+                    t={t}
+                    enabled={enabled}
+                    renderAnswerBody={renderLookupAnswerBody}
+                    onExport={openExport}
+                    run={run}
+                  />
+                ) : (
+                  <FinGPTMessageFeed
+                    t={t}
+                    sessionId={p.sessionId}
+                    sessionLoading={sessionLoading}
+                    m2Enabled={m2Enabled}
+                    sharedDesk={sharedDesk}
+                    agent={agent}
+                    running={running}
+                    enabled={enabled}
+                    pending={pending}
+                    pendingQuestion={Boolean(pendingQuestion)}
+                    pendingTurnImages={pendingTurnImages}
+                    pendingInlineTokens={pendingInlineTokens}
+                    pendingSteer={pendingSteer}
+                    pendingHandoff={pendingHandoff}
+                    latest={latest}
+                    currentQuestion={currentQuestion}
+                    draft={draft}
+                    refs={refs}
+                    inputFiles={inputFiles}
+                    allAuditFiles={allAuditFiles}
+                    localImagePreviews={localImagePreviews}
+                    copiedUserMsgId={copiedUserMsgId}
+                    crossReviewing={crossReviewing}
+                    promotingReport={promotingReport}
+                    deepResearch={deepResearch}
+                    researchAsOf={p.researchAsOf}
+                    skillCatalog={skillCatalog}
+                    activeHarnessPicker={p.harnessPickerData?.active}
+                    hasWorkspaceFiles={hasWorkspaceFiles}
+                    recordSessionId={undefined}
+                    handoffBetweenMetas={handoffBetweenMetas}
+                    resolveAnswerSources={resolveAnswerSources}
+                    onOpenAuditFile={(file) => setAuditPreviewFile(file)}
+                    onOpenLightbox={setLightboxImage}
+                    onCopyUserMessage={handleCopyUserMessage}
+                    onEditUserMessage={handleEditUserMessage}
+                    onJumpToQuotedTurn={jumpToQuotedTurn}
+                    onCaptureReportSelection={captureReportSelection}
+                    onShowSidebar={showSidebar}
+                    onOpenActivity={openActivityInPanel}
+                    onOpenSource={source}
+                    onOpenExport={openExport}
+                    onOpenFullscreen={(report, roundId) => setFull({ report, roundId })}
+                    onPromoteReport={(report, turnId) => void promoteToReportStudio(report, turnId)}
+                    onExcerptToNotes={handleExcerptToNotes}
+                    onOpenCrossReview={(target) => {
+                      setCrossReviewError('');
+                      setCrossReviewTarget(target);
+                    }}
+                    onRetryQuestion={(question) => {
+                      if (draft.trim() && draft.trim() !== question.trim()) setPrefill(question);
+                      else fill(question, false);
+                    }}
+                    onFillFollowup={(q) => fill(q, true)}
+                    onEnsureSkills={ensureSkillCatalogLoaded}
+                    onToggleDeepResearch={(next) => toggleDeepResearch(next)}
+                    onClearPlanMode={() => setPlanMode(false)}
+                    onPinLegacyTurn={(turnId) => {
+                      setFocus(0);
+                      setPinned(turnId);
+                      showSidebar('refs');
+                      if (deskScroll.current) deskScroll.current.scrollTop = 0;
+                    }}
+                    onStartNew={startNew}
+                    onSearchTickers={handleSearchCompareTickers}
+                    run={run}
+                  >
+                    {p.children}
+                  </FinGPTMessageFeed>
+                )}
+              </div>
+              <Button
+                className="fg-bottom"
+                size="sm"
+                variant="ghost"
+                data-scroll-bottom-pill="feed"
+                data-visible={away ? 'true' : 'false'}
+                aria-label="滚动到底部"
+                data-tooltip="滚动到底部"
+                aria-hidden={!away}
+                tabIndex={away ? 0 : -1}
+                onClick={handleFeedScrollToBottom}
+              >
+                <ShellIcon name="chevronDown" />
+              </Button>
+            </div>
+            {record?.local ? (
+              <div className="fg-row fg-controls">
+                <Button variant="ghost" onClick={() => openPanel('lookup')}>查看原始数据</Button>
+                <Button variant="ghost" onClick={() => exitLookup()}>返回提问</Button>
+                <Button variant="primary" onClick={() => { setLocal(false); exitLookup(); }}>用模型研究</Button>
+              </div>
+            ) : composer}
+          </>
+        )}
+      </div>
+      {sharedDesk && p.referenceHost && createPortal(desk, p.referenceHost)}
+      <FinGPTImageLightbox image={lightboxImage} onClose={() => setLightboxImage(null)} />
+      {deskOpen && <aside className="fg-desk" aria-label="研究工作台">{desk}</aside>}
+      <GlassModal open={!!prefill && !p.sessionId} size="sm" title="替换当前草稿？" onClose={() => setPrefill('')}>
+        <div className="fg-dialog">
+          <p>替换将清除原问题和研究配置，解除附件关联。原文件仍会保留，新问题不会自动发送。</p>
+          <p>{prefill.slice(0, 160)}{prefill.length > 160 ? '…' : ''}</p>
+          <div className="fg-row">
+            <Button onClick={() => setPrefill('')}>保留草稿</Button>
+            <Button variant="danger" disabled={!enabled} onClick={() => applyPrefill(prefill, true)}>替换草稿</Button>
+          </div>
+        </div>
+      </GlassModal>
+      <FinGPTFullscreenReader
+        full={full}
+        sourcesOpen={readerSourcesOpen}
+        activeSource={readerActiveSource}
+        locateToken={readerLocateToken}
+        hasWorkspaceFiles={hasWorkspaceFiles}
+        sessionId={p.sessionId}
+        historyId={record?.sessionId}
+        allAuditFiles={allAuditFiles}
+        m2={t.m2}
+        m2Enabled={m2Enabled}
+        queryRows={t.queryRows}
+        resolveAnswerSources={resolveAnswerSources}
+        promoteButton={full ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="fg-reader-promote-btn"
+            disabled={promotingReport}
+            pending={promotingReport}
+            data-fingpt-promote-report="true"
+            onClick={() => void promoteToReportStudio(full.report, full.roundId != null ? String(full.roundId) : undefined)}
           >
-            <ShellIcon name="spark" />
-            <span>局部追问</span>
-          </button>
-          {([
-            {
-              id: 'verify',
-              label: '核验数据',
-              icon: 'checkCircle',
-              prompt: '请逐项核验上述选区中的数据口径、原始出处与最新时点，标出任何偏差或未经证实的数字。',
-            },
-            {
-              id: 'critique',
-              label: '反向挑刺',
-              icon: 'alertCircle',
-              prompt: '请从空头与反方视角质疑上述选区的核心假设、隐含前提与潜在证伪条件。',
-            },
-            {
-              id: 'summarize',
-              label: '提炼要点',
-              icon: 'list',
-              prompt: '请将上述选区提炼为 3 条面向投委会的高密度核心结论，保留关键数字与边界条件。',
-            },
-          ] as const).map((act) => (
-            <button
-              key={act.id}
-              type="button"
-              className="fg-selection-btn"
-              data-selection-action={act.id}
-              onClick={() => {
-                const nextFocus: FocusSelection = {
-                  text: selectionBar.text,
-                  ...(selectionBar.heading ? { heading: selectionBar.heading } : {}),
-                  ...(selectionBar.turnId ? { turnId: selectionBar.turnId } : {}),
-                };
-                setSelectionBar(null);
-                if (running || !enabled || local) {
-                  setFocusSelection(nextFocus);
-                  setPlainDraft(act.prompt);
-                  requestAnimationFrame(() => composerRef.current?.focus());
-                  return;
-                }
-                follow.current = true;
-                void run(async () => {
-                  await t.send(act.prompt, {
-                    deepResearch,
-                    planFirst: false,
-                    focusSelection: nextFocus,
-                    asOf: p.researchAsOf || undefined,
-                  });
-                });
-              }}
-            >
-              <ShellIcon name={act.icon} />
-              <span>{act.label}</span>
-            </button>
-          ))}
-          {t.m2 && p.sessionId && (
-            <button
-              type="button"
-              className="fg-selection-btn"
-              data-selection-excerpt="true"
-              onClick={() => {
-                const excerptPayload = {
-                  text: selectionBar.text,
-                  sourceLabel: selectionBar.heading ? `选区 · ${selectionBar.heading}` : `选区 · ${currentQuestion.slice(0, 24)}`,
-                };
-                setSelectionBar(null);
-                void run(() => handleExcerptToNotes(excerptPayload));
-              }}
-            >
-              <ShellIcon name="bookmark" />
-              <span>摘录到笔记</span>
-            </button>
+            <ShellIcon name="document" />
+            <span>转为报告</span>
+          </Button>
+        ) : undefined}
+        onToggleSources={() => setReaderSourcesOpen((prev) => !prev)}
+        onCloseSources={() => setReaderSourcesOpen(false)}
+        onOpenSource={(n) => openReaderSource(n)}
+        onOpenExport={(report) => openExport(report)}
+        onOpenAuditFile={(file) => setAuditPreviewFile(file)}
+        onClose={closeFullReader}
+      />
+      {m2Enabled && t.m3 && p.sessionId ? (
+        <FinGPTExportModal
+          open={Boolean(downloadReport)}
+          report={downloadReport}
+          turnId={downloadTurnId}
+          sessionId={p.sessionId}
+          isExternalSession={t.sessionFamily === 'external_harness'}
+          m3={t.m3}
+          onClose={() => { setDownloadReport(undefined); setDownloadTurnId(undefined); }}
+          onLog={t.log}
+        />
+      ) : (
+        <GlassModal open={!!downloadReport} size="sm" title="导出报告" onClose={() => { if (!saving) setDownloadReport(undefined); }}>
+          {downloadReport && (
+            <div className="fg-dialog fg-export-options">
+              <strong>{reportTitle(downloadReport)}</strong>
+              {Object.entries({ docx: 'Word 文档', pdf: '打印 / PDF', png: '长图 PNG', md: 'Markdown' }).map(([format, name]) => (
+                <Button key={format} variant="ghost" disabled={!!saving} pending={saving === format} onClick={() => void saveReport(format)}>
+                  <ShellIcon name={saving === format ? 'spinner' : 'download'} />{saving === format ? '导出中…' : name}
+                </Button>
+              ))}
+              {exportError && <p className="fg-error" role="alert">{exportError}</p>}
+            </div>
+          )}
+        </GlassModal>
+      )}
+      <FinGPTCrossReviewModal
+        open={Boolean(crossReviewTarget)}
+        targetTurnId={crossReviewTarget?.turnId}
+        targetHarnessId={crossReviewTarget?.harnessId}
+        targetHarnessName={crossReviewTarget?.harnessName}
+        targetModel={crossReviewTarget?.model}
+        providers={p.harnessPickerData?.providers || []}
+        busy={crossReviewing}
+        error={crossReviewError}
+        onClose={() => { setCrossReviewTarget(null); setCrossReviewError(''); }}
+        onSubmit={submitCrossReview}
+      />
+      <FinGPTFilePreviewModal
+        file={auditPreviewFile}
+        sessionId={p.sessionId}
+        m2={t.m2}
+        onClose={() => setAuditPreviewFile(null)}
+        onOpenInPanel={(target) => {
+          setAuditPreviewFile(null);
+          openWorkspaceFileInPanel(target);
+        }}
+      />
+      <FinGPTMaterialModal
+        open={materialModalOpen}
+        onClose={() => setMaterialModalOpen(false)}
+        m2={t.m2}
+        onUploadFallback={(files) => t.upload(files)}
+        onMaterialsAdded={() => { if (m2Enabled && !home) setM2Tab('files'); }}
+      />
+      <GlassModal open={side} title="研究任务" drawer onClose={() => setSide(false)}>{side && history}</GlassModal>
+      <GlassModal
+        open={Boolean(panel)}
+        size="lg"
+        drawer={panel === 'detail'}
+        onClose={dismiss}
+        title={({ manage: '管理研究', trash: '删除研究', detail: '研究详情', lookup: 'DataHub 检索' } as Record<string, string>)[panel] || 'FinGPT'}
+      >
+        <div className="fg-dialog">
+          {problem && message}
+          {loading && <p role="status">正在读取 DataHub…</p>}
+          {selected && panel === 'manage' && (
+            <>
+              <input className="rwb-input" aria-label="研究标题" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80} />
+              <div className="fg-row">
+                <Button variant="primary" disabled={!title.trim()} onClick={() => void run(async () => { await t.rename(selected.id, title.trim()); dismiss(); })}>重命名</Button>
+                <Button disabled={selected.running} variant="danger" onClick={() => openPanel('trash')}>删除</Button>
+              </div>
+            </>
+          )}
+          {selected && panel === 'trash' && (
+            <>
+              <p>将「{selected.title}」移到回收站？</p>
+              <div className="fg-row">
+                <Button onClick={dismiss}>取消</Button>
+                <Button variant="danger" onClick={() => void run(async () => { await t.trash(selected.id); dismiss(); })}>删除</Button>
+              </div>
+            </>
+          )}
+          {panel === 'detail' && !deskOpen && desk}
+          {panel === 'lookup' && output && (
+            <>
+              <strong>{output.tool_name} · {output.provider || output.source}</strong>
+              <small>{output.as_of || output.retrieved_at}</small>
+              {output.rows.map((r, i) => <pre key={i}>{JSON.stringify(r, null, 2)}</pre>)}
+              {output.limitations?.map((v, i) => <small key={i}>{v}</small>)}
+              {output.export_url && <a href={sanitizeHref(output.export_url)} download>下载 CSV</a>}
+            </>
           )}
         </div>
-      )}
-      {sharedDesk && <SessionHeading title={record?.question || p.sessionTitle || t.messages.find(m=>m.role==='user')?.text || '新研究'}/>}
-      <div className="fg-mobile"><Button variant="ghost" onClick={()=>setSide(true)}><ShellIcon name="sidebar"/>研究记录</Button><Button variant="ghost" onClick={startNew}><ShellIcon name="edit"/>新建研究</Button></div>
-      {p.notices?.filter((n,i,a)=>a.findIndex(x=>x.text===n.text)===i).map((n,i)=><div className="fg-notice" key={i} role="status">{n.text}</div>)}
-      {home?<div className="fg-home">
-        <header className="fg-welcome">
-          <h1><span className="brand-mark"><img src="/static/assets/brand/brand-mark.png" alt="华安" width={108} height={120}/></span><span>今天想在FinGPT研究什么</span></h1>
-        </header>
-        {composer}
-        {p.sessionId && p.children}
-      </div>:<>
-        {requestHeader}
-        <div className="fg-reader">
-        {questions.length>1 && <nav className="fg-turn-rail" aria-label="本次会话提问">
-          {questions.map((text,index)=>{
-            const label=`第 ${index+1} 轮 · ${text.trim().replace(/\s+/g,' ').slice(0,80)}`;
-            return <button type="button" key={index} data-tooltip={label} aria-label={label}
-              aria-current={index===activeQuestion?'location':undefined} onClick={()=>jumpQuestion(index)}/>;
-          })}
-        </nav>}
-        <div
-          className="fg-feed"
-          ref={feed}
-          onWheel={e=>{if(e.deltaY<0)releaseFeedAutoFollow();}}
-          onTouchStart={e=>{feedTouchStartY.current=e.touches?.[0]?.clientY??0;}}
-          onTouchMove={e=>{const curY=e.touches?.[0]?.clientY;if(curY===undefined||curY>feedTouchStartY.current)releaseFeedAutoFollow();}}
-          onScroll={e=>handleFeedScroll(e.currentTarget)}
-        >
-          {record ? lookupFeed:realFeed}
-        </div>
-        <Button
-          className="fg-bottom"
-          size="sm"
-          variant="ghost"
-          data-scroll-bottom-pill="feed"
-          data-visible={away ? 'true' : 'false'}
-          aria-label="滚动到底部"
-          aria-hidden={!away}
-          tabIndex={away ? 0 : -1}
-          onClick={handleFeedScrollToBottom}
-        >
-          <ShellIcon name="chevronDown"/>
-          <span>滚动到底部</span>
-        </Button>
-        </div>
-        {record?.local?<div className="fg-row fg-controls">
-          <Button variant="ghost" onClick={()=>openPanel('lookup')}>查看原始数据</Button>
-          <Button variant="ghost" onClick={()=>exitLookup()}>返回提问</Button>
-          <Button variant="primary" onClick={()=>{setLocal(false);exitLookup();}}>用模型研究</Button>
-        </div>:composer}
-      </>}
-    </div>
-    {sharedDesk && p.referenceHost && createPortal(desk,p.referenceHost)}
-    {deskOpen && <aside className="fg-desk" aria-label="研究工作台">{desk}</aside>}
-    <GlassModal open={!!prefill && !p.sessionId} size="sm" title="替换当前草稿？" onClose={()=>setPrefill('')}>
-      <div className="fg-dialog">
-        <p>替换将清除原问题和研究配置，解除附件关联。原文件仍会保留，新问题不会自动发送。</p>
-        <p>{prefill.slice(0,160)}{prefill.length>160?'…':''}</p>
-        <div className="fg-row">
-          <Button onClick={()=>setPrefill('')}>保留草稿</Button>
-          <Button variant="danger" disabled={!enabled} onClick={()=>applyPrefill(prefill,true)}>替换草稿</Button>
-        </div>
-      </div>
-    </GlassModal>
-    <GlassModal open={Boolean(full)} size="lg" className="fg-report-reader" title={full?reportTitle(full.report):'最终报告'} onClose={()=>setFull(undefined)}>
-      {full && <>
-        <div className="fg-row fg-reader-actions">
-          <Button size="sm" variant="primary" disabled={promotingReport} pending={promotingReport} data-fingpt-promote-report="true" onClick={()=>void promoteToReportStudio(full.report,full.roundId!=null?String(full.roundId):undefined)}>
-            <ShellIcon name="document"/>转为报告
-          </Button>
-          <Button size="sm" variant="ghost" onClick={()=>openExport(full.report)}>
-            <ShellIcon name="download"/>导出
-          </Button>
-        </div>
-        <Markdown text={full.report.markdown} sources={full.report.sources} queryRows={t.queryRows} historyId={record?.sessionId || p.sessionId} sessionId={p.sessionId} workspaceFiles={allAuditFiles} m2={t.m2} onOpenAuditFile={m2Enabled ? (file)=>setAuditPreviewFile(file) : undefined} onOpenWorkspaceFile={m2Enabled ? (file)=>{setFull(undefined);openWorkspaceFileInPanel(file);} : undefined} open={n=>{setFull(undefined);source(n,full.roundId);}}/>
-      </>}
-    </GlassModal>
-    {m2Enabled && t.m3 && p.sessionId ? (
-      <FinGPTExportModal
-        open={Boolean(downloadReport)}
-        report={downloadReport}
-        turnId={downloadTurnId}
-        sessionId={p.sessionId}
-        isExternalSession={t.sessionFamily==='external_harness'}
-        m3={t.m3}
-        onClose={()=>{setDownloadReport(undefined);setDownloadTurnId(undefined);}}
-        onLog={t.log}
-      />
-    ) : (
-      <GlassModal open={!!downloadReport} size="sm" title="导出报告" onClose={()=>{if(!saving)setDownloadReport(undefined);}}>
-        {downloadReport && <div className="fg-dialog fg-export-options">
-          <strong>{reportTitle(downloadReport)}</strong>
-          {Object.entries({docx:'Word 文档',pdf:'打印 / PDF',png:'长图 PNG',md:'Markdown'}).map(([format,name])=>
-            <Button key={format} variant="ghost" disabled={!!saving} pending={saving===format} onClick={()=>void saveReport(format)}>
-              <ShellIcon name={saving===format?'spinner':'download'}/>{saving===format?'导出中…':name}
-            </Button>)}
-          {exportError && <p className="fg-error" role="alert">{exportError}</p>}
-        </div>}
       </GlassModal>
-    )}
-    <FinGPTCrossReviewModal
-      open={Boolean(crossReviewTarget)}
-      targetTurnId={crossReviewTarget?.turnId}
-      targetHarnessId={crossReviewTarget?.harnessId}
-      targetHarnessName={crossReviewTarget?.harnessName}
-      targetModel={crossReviewTarget?.model}
-      providers={p.harnessPickerData?.providers || []}
-      busy={crossReviewing}
-      error={crossReviewError}
-      onClose={()=>{setCrossReviewTarget(null);setCrossReviewError('');}}
-      onSubmit={submitCrossReview}
-    />
-    <FinGPTFilePreviewModal
-      file={auditPreviewFile}
-      sessionId={p.sessionId}
-      m2={t.m2}
-      onClose={() => setAuditPreviewFile(null)}
-    />
-    <FinGPTMaterialModal
-      open={materialModalOpen}
-      onClose={()=>setMaterialModalOpen(false)}
-      m2={t.m2}
-      onUploadFallback={(files)=>t.upload(files)}
-      onMaterialsAdded={()=>{if(m2Enabled && !home)setM2Tab('files');}}
-    />
-    <GlassModal open={side} title="研究任务" drawer onClose={()=>setSide(false)}>{side && history}</GlassModal>
-    <GlassModal open={Boolean(panel)} size="lg" drawer={panel==='detail'} onClose={dismiss}
-      title={({manage:'管理研究',trash:'删除研究',tools:'工具与技能',detail:'研究详情',lookup:'DataHub 检索',} as Record<string,string>)[panel] || 'FinGPT'}>
-      <div className="fg-dialog">
-        {problem && message}
-        {loading && <p role="status">正在读取 DataHub…</p>}
-        {selected && panel==='manage' && <>
-          <input className="rwb-input" aria-label="研究标题" value={title} onChange={e=>setTitle(e.target.value)} maxLength={80}/>
-          <div className="fg-row">
-            <Button variant="primary" disabled={!title.trim()} onClick={()=>void run(async()=>{await t.rename(selected.id,title.trim());dismiss();})}>重命名</Button>
-            <Button disabled={selected.running} variant="danger" onClick={()=>openPanel('trash')}>删除</Button>
-          </div>
-        </>}
-        {selected && panel==='trash' && <>
-          <p>将「{selected.title}」移到回收站？</p>
-          <div className="fg-row"><Button onClick={dismiss}>取消</Button><Button variant="danger" onClick={()=>void run(async()=>{await t.trash(selected.id);dismiss();})}>删除</Button></div>
-        </>}
-        {panel==='tools' && <>
-          <SegmentedControl label="能力类型" hideLegend value={view} onChange={v=>{setView(v);setSearch('');setDirect('');setEditing(undefined);setProblem('');}}
-            options={[{value:'desk',label:'AlphaDesk · '+allSkills.length},{value:'tool',label:'工具 · '+t.tools.length},{value:'skill',label:'技能'},{value:'method',label:'方法'},{value:'apps',label:'工作台'}]}/>
-          {view==='desk'?<>
-            {editing?<div className="fg-direct">
-              <strong>{editing.name}</strong><p>{editing.desc}</p>
-              {editing.execution==='method-reference' && <small>从 DataHub 读取方法原文和标的行情，按实际证据核对。不会运行原生策略或交易。</small>}
-              {Object.entries(editing.inputSchema.properties||{}).map(([id,f])=><label className="fg-param" key={id}>
-                {f.description||({focus:'研究方向',query:'研究问题',periods:'年化期数',country:'国家地区'} as Record<string,string>)[id]||id}
-                {f.enum?<Select value={fields[id]||''} onChange={e=>setFields({...fields,[id]:e.target.value})}>{f.enum.filter(v=>!(id==='period' && v==='5y')).map(v=><option key={v} value={v}>{v}</option>)}</Select>:
-                <input className="rwb-input" maxLength={f.maxLength} value={fields[id]||''} onChange={e=>setFields({...fields,[id]:e.target.value})}/>}
-              </label>)}
-              <small>原版步骤 · {editing.steps.map(a=>a.tool).join(' → ')}</small>
-              <div className="fg-row"><Button onClick={()=>setEditing(undefined)}>返回</Button><Button variant="primary" onClick={useSkill}>选用</Button></div>
-            </div>:<>
-              <input className="rwb-input" aria-label="搜索投研技能" type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="搜索技能、研究主题或分类"/>
-              {!skills.length && <p>原技能目录未连接，请检查 DataHub 中的本机研究库。</p>}
-              <div className="fg-row">
-                <small>{skills.length} 个固定技能 · {methodStatus==='loading'?'读取策略方法中…':methodStatus==='failed'?'本机策略库未连接':methods.length+' 个策略方法'}</small>
-                {methodStatus==='failed' && <Button size="sm" variant="ghost" onClick={()=>setMethodRetry(v=>v+1)}>重试</Button>}
-              </div>
-              <div className="fg-options">{allSkills.filter(s=>(s.name+s.id+s.category+s.desc).toLowerCase().includes(search.trim().toLowerCase())).map(s=><section key={s.id}>
-                <div className="fg-row"><strong>{s.name}</strong><small>{s.category} · {researchModes.find(x=>x.value===s.mode)?.label}</small><Button size="sm" onClick={()=>editSkill(s)}>配置</Button></div>
-                <small>{s.desc}{s.execution==='method-reference'?' · 方法参考，使用项目行情核对，不运行外部代码':''}{!s.available?' · 原 iFinD 步骤仅有部分替代':''}</small>
-              </section>)}</div>
-            </>}
-          </>:view==='apps'?<div className="fg-links">{[['资产研究','assets'],['资讯发现','intel/discovery'],['研究框架','frameworks'],['策略','simulation/macro'],['报告','reports'],['跟踪任务','research-bots'],['能力中心','skills'],['知识库','settings/knowledge']].map(([name,href])=><a key={href} href={'#/'+href}>{name}<ShellIcon name="arrowRight"/></a>)}</div>:<>
-            <input className="rwb-input" type="search" placeholder="搜索名称、用途或工具 ID" aria-label="搜索工具与技能" value={search} onChange={e=>setSearch(e.target.value)}/>
-            <small>{view==='tool'?'外部 Agent 按需调用，也可以指定最多 3 个优先工具。数据工具可直接检索。':view==='method'?'每次可选择 3 种研究方法。':'选择一项技能接入当前研究。'}</small>
-            <div className="fg-options">
-              {(view==='tool'?t.tools:t.capabilities.filter(c=>view==='method'?c.kind==='method':c.kind!=='method')).filter(item=>(item.id+item.name+item.description).toLowerCase().includes(search.toLowerCase().trim())).map(item=>{
-                const schema=domains.flatMap(d=>d.tools).find(tool=>tool.name===item.id)?.input_schema;
-                return <section key={item.id}>
-                  <div className="fg-row"><strong>{item.name}</strong><small>{labels[item.availability] || ''}</small>
-                    {schema && <Button size="sm" variant="ghost" onClick={()=>{setDirect(direct===item.id?'':item.id);setArgs('{}');}}>直接查</Button>}
-                    <Button size="sm" pressed={picked.includes(item.id)} onClick={()=>chooseTool(item.id,item.kind||view)}>{picked.includes(item.id)?'移除':'选用'}</Button>
-                  </div>
-                  <small>{item.id} · {item.description}</small>
-                  {direct===item.id && schema && <div className="fg-direct">
-                    <small>参数 {Object.keys(schema.properties).filter(k=>k!=='request_id').join('、')}</small>
-                    <textarea aria-label="业务参数 JSON" className="rwb-input" rows={3} value={args} onChange={e=>setArgs(e.target.value)}/>
-                    <Button onClick={()=>void run(async()=>{
-                      const values=JSON.parse(args);if(!values||Array.isArray(values)||typeof values!=='object')throw new Error('请输入 JSON 对象。');
-                      await fetchFor('lookup',async signal=>{const r=await t.query(item.id,values,signal);if(!signal.aborted)setOutput(r);});
-                    })}>从 DataHub 获取</Button>
-                  </div>}
-                </section>;
-              })}
-            </div>
-            <div className="fg-row"><Button variant="primary" onClick={dismiss}>完成</Button><small>已选 {picked.length} 项</small></div>
-          </>}
-        </>}
-        {panel==='detail' && !deskOpen && desk}
-        {panel==='lookup' && output && <>
-          <strong>{output.tool_name} · {output.provider || output.source}</strong><small>{output.as_of || output.retrieved_at}</small>
-          {output.rows.map((r,i)=><pre key={i}>{JSON.stringify(r,null,2)}</pre>)}
-          {output.limitations?.map((v,i)=><small key={i}>{v}</small>)}
-          {output.export_url && <a href={sanitizeHref(output.export_url)} download>下载 CSV</a>}
-        </>}
-
-      </div>
-    </GlassModal>
-  </div>;
-}
-
-function download(blob:Blob,filename:string) {
-  const href=URL.createObjectURL(blob);
-  const a=document.createElement('a');a.href=href;a.download=filename;a.click();
-  window.setTimeout(()=>URL.revokeObjectURL(href),1000);
-}
-
-function reportWithSources({question,markdown,sources}:ResearchExport){
-  const citations=sources.map((s,i)=>'[S'+sourceNumber(s,i)+'] '+[s.title,s.provider,s.asof,(s as Source).url].filter(Boolean).join(' · '));
-  return [question,markdown,...citations].join('\n\n');
-}
-
-function AnswerActions({t,question,text,sources,sessionId,retry,onExcerpt,onCrossReview,onPromoteReport,promotingReport,run,busy,origin,onExport}:{
-  onExport:(report:ResearchExport)=>void;
-  onPromoteReport?:(report:ResearchExport)=>void;
-  promotingReport?:boolean;
-  t:TerminalModel;question:string;text:string;sources:Source[];sessionId?:string;origin?:string;
-  retry?:()=>void;
-  onExcerpt?:()=>Promise<void>;
-  onCrossReview?:()=>void;
-  run:(f:()=>Promise<void>|void)=>Promise<void>;busy:boolean;
-}) {
-  const [expanded,setExpanded]=useState(false);
-  const toolbar=useRef<HTMLDivElement>(null);
-  function collapse(){
-    if(!expanded)return;
-    const group=toolbar.current;
-    const more=group?.querySelector<HTMLButtonElement>('button[aria-expanded]');
-    if(more && document.activeElement && group?.contains(document.activeElement) && (more.compareDocumentPosition(document.activeElement) & Node.DOCUMENT_POSITION_FOLLOWING))more.focus();
-    setExpanded(false);
-  }
-  const report={question,markdown:text,sources,model:sessionId?t.model:origin||t.model};
-  const body=reportWithSources(report);
-  const action=(icon:string,name:string,fn:()=>void|Promise<void>)=>
-    <Button size="sm" variant="ghost" aria-label={name} data-tooltip={name} onClick={()=>{collapse();void run(fn);}}><ShellIcon name={icon}/></Button>;
-  return <div ref={toolbar} className="fg-row fg-actions" onKeyDown={e=>{if(expanded && e.key==='Escape'){e.stopPropagation();collapse();}}}>
-    {action('copy','复制回答',async()=>{await navigator.clipboard.writeText(text);notifyToast('已复制回答');})}
-    {action('download','导出',()=>onExport(report))}
-    {onPromoteReport && (
-      <Button
-        size="sm"
-        variant="ghost"
-        aria-label="转为报告"
-        data-tooltip="一键转为报告草稿并直达报告工作室（保留图表与 Excel 底稿）"
-        data-fingpt-promote-report="true"
-        disabled={busy || promotingReport}
-        pending={promotingReport}
-        onClick={()=>{collapse();onPromoteReport(report);}}
-      >
-        <ShellIcon name="document"/>
-        <span>转为报告</span>
-      </Button>
-    )}
-    {onExcerpt && action('bookmark','摘录到笔记',onExcerpt)}
-    {retry && !busy && action('refresh','重新回答',retry)}
-    <Button size="sm" variant="ghost" aria-label="更多回答操作" data-tooltip="更多回答操作"
-      aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}><ShellIcon name="more"/></Button>
-    {expanded && <>
-      {onCrossReview && !busy && (
-        <Button
-          size="sm"
-          variant="ghost"
-          className="fg-more-cross-review"
-          aria-label="交叉复核"
-          data-tooltip="由另一外置底座独立核验本轮结论"
-          data-answer-cross-review="true"
-          onClick={()=>{collapse();onCrossReview();}}
-        >
-          <ShellIcon name="shield"/>
-          <span>交叉复核</span>
-        </Button>
-      )}
-      {action('share','分享含出处的回答',async()=>{
-        if(navigator.share)await navigator.share({title:question,text:body});
-        else {await navigator.clipboard.writeText(body);notifyToast('已复制回答与来源');}
-      })}
-      {sessionId && !busy && action('save','保存到会话文件',async()=>{await t.save(body);notifyToast('已保存到会话文件');})}
-      {action('bell','创建跟踪草稿',()=>t.track(question))}
-    </>}
-  </div>;
+    </div>
+  );
 }

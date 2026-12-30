@@ -14,7 +14,9 @@ import os
 import re
 import secrets
 import sqlite3
+import time
 import uuid
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,6 +27,10 @@ from pydantic import ValidationError
 
 from core.observability import get_logger
 
+from ..datahub.contract_policy import (
+    build_compact_catalog,
+    prepare_business_tool_arguments,
+)
 from ..datahub.task_contracts import (
     TASKS,
     browse_business_domains,
@@ -41,6 +47,7 @@ from .pit_routes import PIT_TOOLS, validate_arguments
 from .tools import CONDITIONAL_DEFAULT_FIELDS, SKILL_GUIDE_DESCRIPTION, SKILL_LIST_DESCRIPTION
 
 log = get_logger(__name__)
+_CURRENT_RSI_SERVICE: ContextVar[Any] = ContextVar("_CURRENT_RSI_SERVICE", default=None)
 
 HARNESS_CLIENT_ID = "rwb-harness-pat"
 HARNESS_PATH = "/mcp/harness"
@@ -1019,8 +1026,175 @@ class HarnessMCP:
             body={"grant_id": record.grant_id, "task_id": args["task_id"], "value": args["value"]},
         )
 
+    @staticmethod
+    def _record_rsi_telemetry(
+        rsi: Any,
+        *,
+        tool_name: str,
+        outcome: str,
+        error_code: str = "",
+        missing_fields: tuple[str, ...] = (),
+        unknown_fields: tuple[str, ...] = (),
+        invalid_fields: tuple[str, ...] = (),
+        adjustments: list[str] | tuple[str, ...] = (),
+        raw_args: dict[str, Any] | None = None,
+        provider: str = "",
+        client_hint: str = "HarnessMCP",
+        latency_ms: int = 0,
+        trigger_auto_evaluate: bool = False,
+    ) -> None:
+        if rsi is None:
+            return
+        record_fn = getattr(rsi, "record_invocation", None)
+        if not callable(record_fn):
+            return
+        args = raw_args or {}
+        try:
+            record_fn(
+                tool_name=tool_name,
+                outcome=outcome,
+                error_code=error_code,
+                missing_fields=missing_fields,
+                unknown_fields=unknown_fields,
+                invalid_fields=invalid_fields,
+                adjustments=tuple(adjustments),
+                arg_keys=tuple(sorted(str(k) for k in args)),
+                sample_args=args,
+                provider=provider,
+                client_hint=client_hint,
+                latency_ms=max(0, int(latency_ms)),
+            )
+            if trigger_auto_evaluate:
+                auto_fn = getattr(rsi, "maybe_auto_evaluate", None)
+                if callable(auto_fn):
+                    auto_fn(tool_name)
+        except Exception as exc:  # noqa: BLE001 - RSI telemetry must never break MCP tool calls
+            log.debug(
+                "mcp_harness_rsi_telemetry_failed",
+                tool_name=tool_name,
+                error_type=type(exc).__name__,
+            )
+
+    @staticmethod
+    def _extract_validation_fields(
+        exc: ValidationError,
+    ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+        missing: list[str] = []
+        unknown: list[str] = []
+        invalid: list[str] = []
+        for err in exc.errors():
+            loc = ".".join(str(part) for part in err.get("loc") or ())
+            etype = str(err.get("type") or "")
+            if not loc:
+                continue
+            if etype == "missing":
+                missing.append(loc)
+            elif etype == "extra_forbidden":
+                unknown.append(loc)
+            else:
+                invalid.append(loc)
+        return tuple(missing), tuple(unknown), tuple(invalid)
+
+    async def _execute_business_tool(
+        self,
+        record: TokenRecord,
+        tool_name: str,
+        raw_args: dict[str, Any],
+        *,
+        rsi_service: Any = None,
+    ) -> dict[str, Any]:
+        cleaned = dict(raw_args)
+        conditional_field = CONDITIONAL_DEFAULT_FIELDS.get(tool_name)
+        if conditional_field is not None and cleaned.get(conditional_field) is None:
+            cleaned.pop(conditional_field, None)
+        cleaned, adjustments = prepare_business_tool_arguments(tool_name, cleaned)
+        rsi = (
+            rsi_service
+            or _CURRENT_RSI_SERVICE.get()
+            or getattr(self.datahub, "datahub_rsi", None)
+            or getattr(self, "datahub_rsi", None)
+        )
+        client_hint = str(getattr(record, "client_id", None) or "HarnessMCP")
+        started_mono = time.monotonic()
+        try:
+            result = await self.datahub.task_query(record, tool_name, cleaned)
+        except (ReadError, ValueError, ValidationError) as exc:
+            missing_f: tuple[str, ...] = ()
+            unknown_f: tuple[str, ...] = ()
+            invalid_f: tuple[str, ...] = ()
+            if isinstance(exc, ValidationError):
+                missing_f, unknown_f, invalid_f = self._extract_validation_fields(exc)
+            self._record_rsi_telemetry(
+                rsi,
+                tool_name=tool_name,
+                outcome="runtime_error" if isinstance(exc, ReadError) else "contract_violation",
+                error_code=str(exc) if isinstance(exc, ReadError) else "invalid_tool_arguments",
+                missing_fields=missing_f,
+                unknown_fields=unknown_f,
+                invalid_fields=invalid_f,
+                adjustments=adjustments,
+                raw_args=raw_args,
+                client_hint=client_hint,
+                latency_ms=int((time.monotonic() - started_mono) * 1000),
+                trigger_auto_evaluate=True,
+            )
+            raise
+        latency_ms = int((time.monotonic() - started_mono) * 1000)
+        provider = (
+            str(result.get("provider") or result.get("source") or "")
+            if isinstance(result, dict)
+            else ""
+        )
+        is_failed = isinstance(result, dict) and (
+            result.get("data_success") is False
+            or str(result.get("status") or "").lower() in {"failed", "error", "quiet_hours"}
+            or bool(result.get("error_code"))
+        )
+        if is_failed:
+            self._record_rsi_telemetry(
+                rsi,
+                tool_name=tool_name,
+                outcome="runtime_error",
+                error_code=str(result.get("error_code") or result.get("status") or "runtime_error"),
+                adjustments=adjustments,
+                raw_args=raw_args,
+                provider=provider,
+                client_hint=client_hint,
+                latency_ms=latency_ms,
+                trigger_auto_evaluate=True,
+            )
+        elif isinstance(result, dict) and result.get("row_count") == 0:
+            self._record_rsi_telemetry(
+                rsi,
+                tool_name=tool_name,
+                outcome="empty_result",
+                adjustments=adjustments,
+                raw_args=raw_args,
+                provider=provider,
+                client_hint=client_hint,
+                latency_ms=latency_ms,
+                trigger_auto_evaluate=True,
+            )
+        else:
+            self._record_rsi_telemetry(
+                rsi,
+                tool_name=tool_name,
+                outcome="normalized_ok" if adjustments else "ok",
+                adjustments=adjustments,
+                raw_args=raw_args,
+                provider=provider,
+                client_hint=client_hint,
+                latency_ms=latency_ms,
+            )
+        return result
+
     async def _call_tool(
-        self, record: TokenRecord, name: str, arguments: dict[str, Any]
+        self,
+        record: TokenRecord,
+        name: str,
+        arguments: dict[str, Any],
+        *,
+        rsi_service: Any = None,
     ) -> dict[str, Any]:
         if name == "rwb_datahub_browse_domains":
             domain_id = arguments.get("domain_id")
@@ -1042,12 +1216,7 @@ class HarnessMCP:
 
         if name == "rwb_datahub_catalog":
             catalog = await self.datahub.configured_catalog(record)
-            directory = business_directory(list(TASKS))
-            return {
-                **catalog,
-                "business_directory_format": directory["format"],
-                "business_domains": directory["domains"],
-            }
+            return build_compact_catalog(catalog, max_response_bytes=HARNESS_RESPONSE_BYTES)
 
         if name == "rwb_datahub_execute_tool":
             tool_name = arguments.get("tool_name")
@@ -1056,7 +1225,9 @@ class HarnessMCP:
                 raise ReadError("unknown_business_tool")
             if tool_args is not None and not isinstance(tool_args, dict):
                 raise ValueError("invalid_tool_arguments")
-            return await self.datahub.task_query(record, tool_name, dict(tool_args or {}))
+            return await self._execute_business_tool(
+                record, tool_name, dict(tool_args or {}), rsi_service=rsi_service
+            )
 
         if name == "rwb_datahub_status":
             query_id = arguments.get("query_id")
@@ -1267,15 +1438,19 @@ class HarnessMCP:
             return result
 
         if name in TASKS:
-            cleaned = dict(arguments)
-            conditional_field = CONDITIONAL_DEFAULT_FIELDS.get(name)
-            if conditional_field is not None and cleaned.get(conditional_field) is None:
-                cleaned.pop(conditional_field, None)
-            return await self.datahub.task_query(record, name, cleaned)
+            return await self._execute_business_tool(
+                record, name, dict(arguments), rsi_service=rsi_service
+            )
 
         raise ReadError("tool_not_found")
 
-    async def _dispatch_one(self, record: TokenRecord, msg: Any) -> dict[str, Any] | None:
+    async def _dispatch_one(
+        self,
+        record: TokenRecord,
+        msg: Any,
+        *,
+        rsi_service: Any = None,
+    ) -> dict[str, Any] | None:
         if (
             not isinstance(msg, dict)
             or msg.get("jsonrpc") != "2.0"
@@ -1354,7 +1529,9 @@ class HarnessMCP:
                 elif tool_name in REPORT_EDIT_NAMES:
                     payload = await self._report_edit(record, tool_name, tool_args)
                 else:
-                    payload = await self._call_tool(record, tool_name, tool_args)
+                    payload = await self._call_tool(
+                        record, tool_name, tool_args, rsi_service=rsi_service
+                    )
             except (ReadError, ValueError, ValidationError) as exc:
                 code = str(exc) if isinstance(exc, ReadError) else "invalid_tool_arguments"
                 log.warning("mcp_harness_tool_failed", tool=tool_name, code=code)
@@ -1435,22 +1612,29 @@ class HarnessMCP:
                     _rpc_error(None, -32600, "claim_requires_single_request"), status_code=400
                 )
 
+        app_state = getattr(getattr(request, "app", None), "state", None)
+        rsi_service = getattr(app_state, "datahub_rsi", None)
+
         responses = []
         protected_indexes = []
-        for item in parsed[:32] if batch else [parsed]:
-            out = await self._dispatch_one(record, item)
-            if out is None:
-                continue
-            if (
-                out.get("result", {}).get("isError") is False
-                and item["method"] == "tools/call"
-                and (
-                    item["params"]["name"] in PROJECT_ACTIONS
-                    or item["params"]["name"] in _PROTECTED_READ_TOOLS
-                )
-            ):
-                protected_indexes.append(len(responses))
-            responses.append(out)
+        rsi_tok = _CURRENT_RSI_SERVICE.set(rsi_service)
+        try:
+            for item in parsed[:32] if batch else [parsed]:
+                out = await self._dispatch_one(record, item)
+                if out is None:
+                    continue
+                if (
+                    out.get("result", {}).get("isError") is False
+                    and item["method"] == "tools/call"
+                    and (
+                        item["params"]["name"] in PROJECT_ACTIONS
+                        or item["params"]["name"] in _PROTECTED_READ_TOOLS
+                    )
+                ):
+                    protected_indexes.append(len(responses))
+                responses.append(out)
+        finally:
+            _CURRENT_RSI_SERVICE.reset(rsi_tok)
         if not responses:
             return Response(status_code=202)
 

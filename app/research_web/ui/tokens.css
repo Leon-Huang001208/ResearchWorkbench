@@ -155,8 +155,8 @@
   --fg-send-empty-bg: color-mix(in srgb, var(--text) 9%, var(--surface));
   --fg-send-empty-border: color-mix(in srgb, var(--text) 20%, transparent);
   --fg-send-empty-fg: color-mix(in srgb, var(--text) 56%, var(--surface));
-  --fg-send-stop-bg: var(--text);
-  --fg-send-stop-fg: var(--surface);
+  --fg-send-stop-bg: var(--color-danger);
+  --fg-send-stop-fg: var(--fg-send-fg);
   --fg-deep-active-bg: color-mix(in srgb, var(--fg-send-bg) 12%, var(--surface));
   --fg-deep-active-border: color-mix(in srgb, var(--fg-send-bg) 42%, transparent);
   --fg-deep-active-fg: #1d4ed8;
@@ -283,8 +283,8 @@
   --fg-send-empty-bg: color-mix(in srgb, var(--text) 14%, var(--surface));
   --fg-send-empty-border: color-mix(in srgb, var(--text) 28%, transparent);
   --fg-send-empty-fg: color-mix(in srgb, var(--text) 72%, var(--surface));
-  --fg-send-stop-bg: var(--text);
-  --fg-send-stop-fg: var(--surface);
+  --fg-send-stop-bg: var(--color-danger);
+  --fg-send-stop-fg: var(--fg-send-fg);
   --fg-deep-active-bg: color-mix(in srgb, var(--fg-send-bg) 22%, var(--surface));
   --fg-deep-active-border: color-mix(in srgb, var(--fg-send-bg) 52%, transparent);
   --fg-deep-active-fg: #93c5fd;

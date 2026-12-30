@@ -945,10 +945,10 @@ test('V2-M1 FinGPT UI: T3 interleaved timeline, zero .fg-runbar/TurnMetaBar, tra
     assert.match(groupSteps[1].textContent, /get_stock_financials · 300308\.SZ/);
     assert.equal(groupSteps[2].getAttribute('data-status'), 'failed');
 
-    // Skill item uses zap icon + real skill name
+    // Skill item uses bookOpen icon + real skill name
     const skillStep = container.querySelector('.fg-tl-body .fg-step[data-kind="skill"]');
     assert.ok(skillStep, 'Skill step renders cleanly in timeline');
-    assert.equal(skillStep.getAttribute('data-step-icon'), 'zap');
+    assert.equal(skillStep.getAttribute('data-step-icon'), 'bookOpen');
     assert.match(skillStep.textContent, /赛思·克拉曼视角/);
 
     // Compaction milestone

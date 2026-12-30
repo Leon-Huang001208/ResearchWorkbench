@@ -2138,11 +2138,22 @@ def run_pre_market_overseas_incremental(
     if dry_run:
         return {
             "status": "DRY_RUN",
-            "planned": ["global_commodities", "overseas_universe", "hk_us_full_market_daily"],
+            "planned": [
+                "global_indices_daily",
+                "global_commodities",
+                "overseas_universe",
+                "hk_us_full_market_daily",
+            ],
         }
 
     stages: dict[str, Any] = {}
+    from .index_universe_sync import sync_global_indices_daily_incremental
+
     for name, fn in (
+        (
+            "global_indices_daily",
+            lambda: sync_global_indices_daily_incremental(db_path=db_path, lake_root=lake_root),
+        ),
         (
             "global_commodities",
             lambda: sync_global_commodities_incremental(db_path=db_path, lake_root=lake_root),

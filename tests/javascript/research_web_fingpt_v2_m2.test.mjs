@@ -920,7 +920,7 @@ test('V2-M2 mounted UI: Selection Floating Bar, Focus Quote Chip, Interactive SV
     assert.ok(chartEl.querySelector('[data-figure-action="data"]'));
     assert.ok(chartEl.querySelector('[data-figure-action="script"]'));
 
-    // 2. Selection Floating Bar (`局部追问` / `摘录到笔记`) & Focus Quote Chip
+    // 2. Selection Floating Bar (`引用` / `在侧聊中提问` / `摘录到笔记`), In-Place Annotation Popover & Multi-Quote Inline List
     const assistantArticle = env.root.querySelector('.fg-assistant');
     const bodyEl = assistantArticle.querySelector('.fg-body');
     assert.ok(bodyEl);
@@ -936,6 +936,8 @@ test('V2-M2 mounted UI: Selection Floating Bar, Focus Quote Chip, Interactive SV
 
     const selBar = env.root.querySelector('[data-selection-toolbar="true"]');
     assert.ok(selBar, 'selecting report text should show floating selection toolbar');
+    assert.ok(selBar.querySelector('[data-selection-quote="true"]'), 'selection toolbar should expose 引用');
+    assert.equal(selBar.querySelector('[data-selection-sidechat="true"]'), null, 'selection toolbar stays focused on 2 core actions without side chat');
     const excerptBtn = selBar.querySelector('[data-selection-excerpt="true"]');
     assert.ok(excerptBtn);
     excerptBtn.click();
@@ -943,70 +945,88 @@ test('V2-M2 mounted UI: Selection Floating Bar, Focus Quote Chip, Interactive SV
     assert.equal(calls.excerptCalls.length, 1);
     assert.equal(calls.excerptCalls[0].text, 'PE-TTM 处于 23.5x 低位区间');
 
-    // Trigger selection again and click `局部追问`
+    // Trigger selection again, click `引用`, add annotation in popover, and save into inline composer flow
     assistantArticle.dispatchEvent(new env.DomEvent('mouseup', { bubbles: true }));
     await flush(40);
-    const followupBtn = env.root.querySelector('[data-selection-followup="true"]');
-    assert.ok(followupBtn);
-    followupBtn.click();
+    const quoteBtn = env.root.querySelector('[data-selection-quote="true"]');
+    assert.ok(quoteBtn);
+    quoteBtn.click();
     await flush(40);
 
-    const focusChip = env.root.querySelector('[data-focus-selection-chip="true"]');
-    assert.ok(focusChip, 'clicking 局部追问 should attach focus quote chip above composer');
-    assert.match(focusChip.textContent, /针对「PE-TTM 处于 23\.5x 低位区间」局部追问/);
+    const quotePopover = env.root.querySelector('[data-quote-popover="true"]');
+    assert.ok(quotePopover, 'clicking 引用 should open in-place annotation popover');
+    const noteInput = quotePopover.querySelector('[data-quote-note-input="true"]');
+    assert.ok(noteInput);
+    noteInput._value = '批注一：核对历史分位';
+    noteInput.dispatchEvent(new env.DomEvent('input', { bubbles: true }));
+    noteInput.dispatchEvent(new env.DomEvent('change', { bubbles: true }));
+    await flush(30);
+    const saveQuoteBtn = quotePopover.querySelector('[data-quote-save="true"]');
+    assert.ok(saveQuoteBtn);
+    saveQuoteBtn.click();
+    await flush(40);
 
-    // Submit follow-up and verify `focusSelection` forwarded to `terminal.send`
-    const textarea = env.root.querySelector('#fingpt-question');
-    textarea._value = '拆解一下这个低位估值对应的安全边际';
-    textarea.dispatchEvent(new env.DomEvent('input', { bubbles: true }));
-    textarea.dispatchEvent(new env.DomEvent('change', { bubbles: true }));
-    await flush(50);
+    const focusChip = env.root.querySelector('#fingpt-question [data-inline-token="quote"]');
+    assert.ok(focusChip, 'saving quote annotation should insert inline quote token directly inside composer');
+    assert.match(focusChip.textContent, /批注一：核对历史分位/);
+
+    // Trigger a second selection and accumulate multiple inline quote tokens in the same flow
+    env.setGlobal('getSelection', () => ({
+      isCollapsed: false,
+      anchorNode: bodyEl,
+      rangeCount: 1,
+      toString: () => '贵州茅台自由现金流覆盖率超过 120%',
+      getRangeAt: () => ({ getBoundingClientRect: () => ({ top: 180, left: 160, width: 200, height: 18 }) }),
+    }));
+    assistantArticle.dispatchEvent(new env.DomEvent('mouseup', { bubbles: true }));
+    await flush(40);
+    env.root.querySelector('[data-selection-quote="true"]')?.click();
+    await flush(40);
+    env.root.querySelector('[data-quote-save="true"]')?.click();
+    await flush(40);
+    assert.equal(env.root.querySelectorAll('#fingpt-question [data-inline-token="quote"]').length, 2, 'should accumulate multiple inline quote tokens');
+
+    // Submit follow-up and verify both `focusSelection` and `focusSelections` forwarded to `terminal.send`
     const sendBtn = env.root.querySelector('button[aria-label="发送"]');
     assert.ok(sendBtn);
     sendBtn.click();
     await flush(60);
     assert.equal(sentCalls.length, 1);
     assert.equal(sentCalls[0].opts.focusSelection.text, 'PE-TTM 处于 23.5x 低位区间');
+    assert.equal(sentCalls[0].opts.focusSelection.note, '批注一：核对历史分位');
+    assert.equal(sentCalls[0].opts.focusSelections.length, 2);
+    assert.equal(sentCalls[0].opts.focusSelections[1].text, '贵州茅台自由现金流覆盖率超过 120%');
 
-    // 3. AlphaEngine Item 4: Bottom Minimal Research Depth Pills
-    const sourcesPill = env.root.querySelector('[data-depth-pill="sources"]');
-    const artifactsPill = env.root.querySelector('[data-depth-pill="artifacts"]');
-    assert.ok(sourcesPill, 'should render minimal sources depth pill');
-    assert.match(sourcesPill.textContent, /参考 2 份来源/);
-    assert.ok(artifactsPill, 'should render minimal artifacts depth pill');
-    assert.match(artifactsPill.textContent, /生成 3 份产物/);
+    // 3. Minimalist answer footer: no clunky boxed depth pills below answer; clean action bar + timestamp
+    assert.equal(env.root.querySelector('[data-depth-pill="sources"]'), null, 'boxed sources depth pill removed for minimalist answer footer');
+    assert.equal(env.root.querySelector('[data-depth-pill="artifacts"]'), null, 'boxed artifacts depth pill removed for minimalist answer footer');
+    assert.ok(env.root.querySelector('[data-answer-footer="true"]'), 'minimalist left-aligned answer footer must render');
 
-    // 4. AlphaEngine Item 3: Sources Grouped-by-Query View + Institution & SourceDate
-    const sourceGroups = env.root.querySelectorAll('[data-source-group]');
-    assert.equal(sourceGroups.length, 2, 'sources should default to grouped-by-query when queryGroup is present');
+    // 4. Compact flat Sources list with Institution & SourceDate (zero redundant grouped headers)
+    assert.equal(env.root.querySelectorAll('[data-source-group]').length, 0, 'sources render as compact flat list without redundant group headers');
     assert.match(env.root.textContent, /华安研究所 · 食品饮料组/);
     assert.match(env.root.textContent, /2026-04-20/);
-    const listToggleBtn = env.root.querySelector('[data-source-view-mode="list"]');
-    assert.ok(listToggleBtn);
-    listToggleBtn.click();
-    await flush(30);
-    assert.equal(env.root.querySelectorAll('[data-source-group]').length, 0, 'switching to list view removes groups');
 
-    // 5. AlphaEngine Item 2: Dynamic todo.md Checklist & Subtask-Grouped Process Notes in `笔记` tab
+    // 5. Orthogonal `笔记` tab: personal notes only (zero duplicate todo.md / AI process draft sections)
     const notesTab = env.root.querySelector('[data-panel-tab="notes"]');
     assert.ok(notesTab);
     notesTab.click();
     await flush(40);
-    const todoBlock = env.root.querySelector('[data-todo-progress="true"]');
-    assert.ok(todoBlock, 'notes tab should render dynamic todo.md checklist');
-    assert.match(todoBlock.textContent, /2\s*\/\s*3/);
-    const noteGroupsEl = env.root.querySelector('[data-ai-note-groups="true"]');
-    assert.ok(noteGroupsEl, 'notes tab should render subtask-grouped process notes');
-    assert.match(noteGroupsEl.textContent, /估值与盈利拆解/);
+    assert.ok(env.root.querySelector('[data-panel-view="notes"] .fg-user-notes-editor'), 'notes tab renders clean personal notes editor');
+    assert.equal(env.root.querySelector('[data-todo-progress="true"]'), null, 'notes tab omits duplicate todo progress block');
+    assert.equal(env.root.querySelector('[data-ai-note-groups="true"]'), null, 'notes tab omits duplicate topic note groups');
 
-    // 6. AlphaEngine Item 1: Right-Panel Drill-In Reader (`< <filename>` back button)
-    const drillNoteBtn = env.root.querySelector('[data-drill-note="notes/valuation_notes.md"]');
-    assert.ok(drillNoteBtn);
-    drillNoteBtn.click();
+    // 6. AlphaEngine Item 1: Right-Panel Drill-In Reader (`< <filename>` back button) via Files tab
+    const filesTab = env.root.querySelector('[data-panel-tab="files"]');
+    assert.ok(filesTab);
+    filesTab.click();
+    await flush(40);
+    const drillFileBtn = env.root.querySelector('[data-panel-view="files"] .fg-file-row-main');
+    assert.ok(drillFileBtn, 'files tab renders workspace file row to open Drill-In Reader');
+    drillFileBtn.click();
     await flush(60);
     const drillReader = env.root.querySelector('[data-drill-reader="true"]');
-    assert.ok(drillReader, 'clicking note file should enter in-place Drill-In Reader');
-    assert.match(drillReader.textContent, /估值分析笔记|valuation_notes\.md/);
+    assert.ok(drillReader, 'clicking workspace file should enter in-place Drill-In Reader');
     const backBtn = drillReader.querySelector('[data-drill-back="true"]');
     assert.ok(backBtn);
     backBtn.click();
@@ -1161,24 +1181,13 @@ test('V2-M2 mounted UI: Concurrency indicators, Unread Done banner, Session Insp
     await flush(40);
     assert.equal(env.root.querySelectorAll('.fg-sources > li').length, 45);
 
-    // 3. Checkpoint Resume (`从断点续跑` & `切换底座续跑`)
-    const resumeBtn = env.root.querySelector('[data-resume-checkpoint="true"]');
-    assert.ok(resumeBtn, 'failed external harness session should render 从断点续跑 button');
+    // 3. T3-Code style Checkpoint Resume via composer ▶ button (uses active composer harness/model)
+    const resumeBtn = env.root.querySelector('.fg-send-btn[data-send-state="resume"][data-resume-checkpoint="true"]');
+    assert.ok(resumeBtn, 'failed external harness session should turn empty composer send button into ▶ resume');
     resumeBtn.click();
     await flush(50);
     assert.equal(calls.resumeCalls.length, 1);
-
-    const switchBtn = env.root.querySelector('[data-resume-switch="true"]');
-    assert.ok(switchBtn, 'failed external harness session should render 切换底座续跑 button');
-    switchBtn.click();
-    await flush(40);
-    const claudeResumeBtn = env.root.querySelector('[data-resume-provider="builtin-claude"]');
-    assert.ok(claudeResumeBtn, 'switching harness resume menu should list ready external providers');
-    claudeResumeBtn.click();
-    await flush(50);
-    assert.equal(calls.resumeCalls.length, 2);
-    assert.equal(calls.resumeCalls[1].harnessId, 'builtin-claude');
-    assert.equal(calls.resumeCalls[1].model, 'claude-sonnet-4-6');
+    assert.equal(env.root.querySelector('[data-resume-switch="true"]'), null, 'redundant 切换底座续跑 button should be removed in favor of composer model picker');
 
     // 4. Session Inspector `完成通知` toggle: default OFF, zero unsolicited fetch on mount
     const notifyRow = env.root.querySelector('[data-inspector-notify="true"]');

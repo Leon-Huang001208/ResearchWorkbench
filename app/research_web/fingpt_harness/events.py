@@ -30,7 +30,7 @@ VALID_MODES = ("quick", "deep", "agent")
 VALID_PLAN_STATUSES = ("pending", "in_progress", "completed", "failed")
 VALID_SOURCE_KINDS = ("datahub", "web", "document")
 VALID_INLINE_TOKEN_KINDS = frozenset(
-    {"text", "skill", "ticker", "file", "knowledge", "report", "asof", "plan"}
+    {"text", "skill", "ticker", "file", "knowledge", "report", "asof", "plan", "quote"}
 )
 INVALID_AS_OF_MESSAGE = "请输入有效的历史研究时点（YYYY-MM-DD，不能晚于今天）"
 _AS_OF_ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z")
@@ -182,9 +182,14 @@ _INLINE_TOKEN_LIMITS: dict[str, int] = {
     "text": 10000,
     "id": 256,
     "label": 240,
+    "note": 2000,
+    "heading": 240,
+    "turn_id": 120,
+    "prefix": 160,
+    "suffix": 160,
     "symbol": 64,
     "market": 32,
-    "asset_type": 24,
+    "asset_type": 32,
     "path": 500,
     "ext": 32,
     "source_type": 32,
@@ -209,9 +214,10 @@ def normalize_inline_tokens(raw: Any) -> list[dict[str, Any]]:
             val = entry.get(field_name)
             if not isinstance(val, str):
                 continue
-            if field_name == "text":
-                # Preserve whitespace inside text segments between atomic tokens
-                item["text"] = val[:max_len]
+            if field_name in {"text", "prefix", "suffix"}:
+                # Preserve whitespace inside text segments and surrounding quote context
+                if val:
+                    item[field_name] = val[:max_len]
             elif val.strip():
                 item[field_name] = val.strip()[:max_len]
         out.append(item)
@@ -567,15 +573,66 @@ _FRIENDLY_TOOL_LABELS: dict[str, str] = {
     "get_stock_financials": "财务报表",
     "get_stock_valuation": "个股估值",
     "get_stock_profile": "公司概况",
+    "get_stock_consensus": "一致预期",
+    "get_stock_flow_margin": "资金流向",
+    "get_stock_holders_events": "股东与事件",
+    "get_stock_risk_metrics": "个股风险指标",
+    "get_index_quote": "指数行情",
+    "get_index_kline": "指数 K 线",
+    "get_etf_kline": "ETF K 线",
+    "get_etf_quote": "ETF 行情",
+    "search_fund_info": "基金检索",
+    "get_fund_nav": "基金净值",
+    "get_trading_calendar": "交易日历",
+    "search_announcements": "公司公告",
+    "get_financial_news": "财经资讯",
     "search_assets": "标的检索",
     "get_intel_feed": "情报流",
     "get_economic_calendar": "财经日历",
+    "get_economic_series": "宏观经济序列",
     "search_knowledge": "知识库检索",
     "read_knowledge_doc": "知识库文档",
     "search_report_library": "研报库检索",
     "read_report_artifact": "研报库读取",
     "web_search": "联网搜索",
+    "tool_search": "检索可用工具",
+    "rwb_datahub_status": "数据中心状态",
+    "rwb_datahub_describe_tool": "读取接口契约",
+    "rwb_datahub_browse_domains": "浏览数据域",
+    "list_skills": "检索投研技能",
+    "get_skill_guide": "读取技能指南",
+    "read_skill_asset": "读取技能资产",
+    "update_plan": "更新研究计划",
+    "spawn_research_subagent": "派发子智能体",
+    "wait_research_subagents": "等待子智能体",
 }
+
+
+def format_subagent_live_action(
+    tool_name: str,
+    summary_label: str,
+    *,
+    done: bool = False,
+    failed: bool = False,
+) -> str:
+    """Build a crisp Chinese live-action line for a running subagent row."""
+    base = strip_mcp_tool_prefix(tool_name).lower()
+    prefix = "调用异常：" if failed else ("已完成 " if done else "正在执行 ")
+    if base in {"shell", "exec", "bash", "run_command", "execute_command"}:
+        if failed:
+            return "脚本执行异常，正在修正…"
+        return "已完成数据脚本计算" if done else "正在运行数据计算脚本…"
+    friendly = _FRIENDLY_TOOL_LABELS.get(base)
+    if friendly:
+        # Preserve trailing target/param if present after `·`
+        parts = str(summary_label or "").split("·", 1)
+        tail = parts[1].strip() if len(parts) == 2 else ""
+        if tail and not tail.startswith("/bin/"):
+            return f"{prefix}{friendly} · {tail}"[:88]
+        return f"{prefix}{friendly}"[:88]
+    clean = str(summary_label or base or "研究步骤").strip()
+    return f"{prefix}{clean}"[:88]
+
 
 _ERROR_CODE_ZH: dict[str, str] = {
     "quiet_hours": "数据源处于静默时段",
@@ -594,6 +651,7 @@ _ERROR_CODE_ZH: dict[str, str] = {
 _HARNESS_LABEL_CLEANUP: dict[str, str] = {
     "antigravity (agy)": "Antigravity",
     "deepseek harness (dsh)": "DeepSeek Harness",
+    "codex cli": "Codex",
 }
 
 
@@ -805,6 +863,22 @@ def is_meta_or_error_source(src: dict[str, Any]) -> bool:
     )
 
 
+def _format_mcp_error_code_and_message(code: str, msg: str) -> str:
+    zh = _ERROR_CODE_ZH.get(code, "")
+    clean_msg = " ".join(str(msg or "").split()).strip()
+    if clean_msg and clean_msg.lower() not in {
+        "invalid_data_query",
+        "invalid_tool_arguments",
+        code,
+    }:
+        if not zh or zh in clean_msg or clean_msg.startswith("工具"):
+            return clean_msg[:220]
+        return f"{zh}：{clean_msg}"[:220]
+    if zh:
+        return zh
+    return code
+
+
 def unwrap_mcp_error_message(raw_text: Any) -> str:
     """Extract a clean, human-readable Chinese error reason from raw MCP CallToolResult envelopes or dicts."""
     text = str(raw_text or "").strip()
@@ -827,12 +901,9 @@ def unwrap_mcp_error_message(raw_text: Any) -> str:
                 err = obj["error"]
                 code = str(err.get("code") or "").strip().lower()
                 msg = str(err.get("message") or "").strip()
-                if code in _ERROR_CODE_ZH:
-                    return _ERROR_CODE_ZH[code]
-                if msg and msg not in {"invalid_data_query", "invalid_tool_arguments"}:
-                    return msg
-                if code:
-                    return code
+                formatted = _format_mcp_error_code_and_message(code, msg)
+                if formatted:
+                    return formatted
             if isinstance(obj.get("structuredContent"), dict):
                 found = _from_obj(obj["structuredContent"], depth + 1)
                 if found:
@@ -845,10 +916,9 @@ def unwrap_mcp_error_message(raw_text: Any) -> str:
                             return found
             code = str(obj.get("code") or "").strip().lower()
             msg = str(obj.get("message") or obj.get("detail") or "").strip()
-            if code in _ERROR_CODE_ZH:
-                return _ERROR_CODE_ZH[code]
-            if msg:
-                return msg
+            formatted = _format_mcp_error_code_and_message(code, msg)
+            if formatted:
+                return formatted
         return ""
 
     # 1. Try direct JSON or Python literal dict parsing
@@ -864,20 +934,22 @@ def unwrap_mcp_error_message(raw_text: Any) -> str:
     if parsed is not None:
         extracted = _from_obj(parsed)
         if extracted:
-            return extracted[:120]
+            return extracted[:220]
 
     # 2. Truncated MCP CallToolResult dict repr fallback via regex extraction
     if text.startswith(("{'content':", '{"content":')) or '"error":' in text:
         code_m = re.search(r'["\']code["\']\s*:\s*["\']([A-Za-z0-9_.-]+)["\']', text)
-        if code_m:
-            code_val = code_m.group(1).lower()
-            if code_val in _ERROR_CODE_ZH:
-                return _ERROR_CODE_ZH[code_val]
-        msg_m = re.search(r'["\']message["\']\s*:\s*["\']([^"\'\\]{2,140})', text)
-        if msg_m:
-            return msg_m.group(1).strip()[:120]
-        if code_m:
-            return code_m.group(1)
+        # Match either double-quoted or single-quoted JSON/Python string without chopping on inner opposite quotes
+        msg_m = re.search(
+            r'["\']message["\']\s*:\s*(?:"((?:\\.|[^"\\]){2,320})"|\'((?:\\.|[^\'\\]){2,320})\')',
+            text,
+        )
+        code_val = code_m.group(1).lower() if code_m else ""
+        raw_msg = (msg_m.group(1) or msg_m.group(2)) if msg_m else ""
+        msg_val = raw_msg.replace('\\"', '"').replace("\\'", "'").strip()
+        formatted = _format_mcp_error_code_and_message(code_val, msg_val)
+        if formatted:
+            return formatted
         return "工具调用失败"
 
     # 3. Direct code keyword lookup for plain strings
@@ -909,11 +981,38 @@ def normalize_focus_selection(raw: Any) -> dict[str, Any] | None:
         if isinstance(turn_id_raw, str) and turn_id_raw.strip()
         else None
     )
-    return {
+    note_raw = raw.get("note")
+    note = str(note_raw).strip()[:2000] if isinstance(note_raw, str) and note_raw.strip() else None
+    normalized: dict[str, Any] = {
         "text": text[:8000],
         "heading": heading,
         "turn_id": turn_id,
     }
+    if note is not None:
+        normalized["note"] = note
+    return normalized
+
+
+def normalize_focus_selections(
+    raw_list: Any,
+    *,
+    fallback_single: Any = None,
+    max_items: int = 12,
+) -> list[dict[str, Any]]:
+    """Normalize a list of quoted report excerpts + optional annotations."""
+    items: list[dict[str, Any]] = []
+    if isinstance(raw_list, list):
+        for entry in raw_list:
+            norm = normalize_focus_selection(entry)
+            if norm is not None:
+                items.append(norm)
+            if len(items) >= max_items:
+                break
+    if not items and fallback_single is not None:
+        single = normalize_focus_selection(fallback_single)
+        if single is not None:
+            items.append(single)
+    return items
 
 
 _INSTITUTION_KEYWORD_MAP: tuple[tuple[str, str], ...] = (
@@ -1133,80 +1232,24 @@ def deduplicate_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
-_FENCED_CODE_SPLIT_RE = re.compile(r"(```[\s\S]*?```|~~~[\s\S]*?~~~)")
-_ALIGN_INLINE_TOKEN_RE = re.compile(
-    r"(`[^`\n]+`)"
-    r"|(!\[[^\]]*\]\([^)\n]+\))"
-    r"|(\[[^\]\n]+\]\((https?://[^)\s]+)(?:\s+\"[^\"]*\")?\))"
-    r"|(https?://[^\s<>)\]]+)"
-)
-_FOLLOWING_CITATION_RE = re.compile(r"^\s*\[(?:S\d+|\d+)\]")
+def align_report_citations(
+    markdown: str,
+    sources: list[dict[str, Any]],
+    *,
+    ledger: dict[str, Any] | None = None,
+    turn_id: str = "",
+    workspace_files: list[dict[str, Any]] | None = None,
+) -> str:
+    """Reconcile local `[S#]` legends, strip dangling out-of-range tags, and attach captured URL tags."""
+    from .citations import align_report_citations as _align_report_citations
 
-
-def align_report_citations(markdown: str, sources: list[dict[str, Any]]) -> str:
-    """Append matching [S<n>] tags after inline links/bare URLs matching captured sources (skip code & images)."""
-    text = str(markdown or "")
-    if not text or not sources:
-        return text
-
-    deduped = deduplicate_sources(sources)
-    url_to_tag: dict[str, str] = {}
-    for idx, src in enumerate(deduped, start=1):
-        cit_idx = _source_citation_index(src, idx)
-        tag = f"S{cit_idx}"
-        primary_norm = normalize_web_url(src.get("url"))
-        if primary_norm and primary_norm not in url_to_tag:
-            url_to_tag[primary_norm] = tag
-        for alias in src.get("alias_urls") or []:
-            alias_norm = normalize_web_url(alias) if "://" in str(alias) else str(alias).strip()
-            if alias_norm and alias_norm not in url_to_tag:
-                url_to_tag[alias_norm] = tag
-
-    if not url_to_tag:
-        return text
-
-    def _align_segment(segment: str) -> str:
-        out: list[str] = []
-        pos = 0
-        for match in _ALIGN_INLINE_TOKEN_RE.finditer(segment):
-            if match.start() > pos:
-                out.append(segment[pos : match.start()])
-            inline_code, md_img, md_link, link_url, bare_url = match.groups()
-            token = match.group(0)
-            if inline_code or md_img:
-                out.append(token)
-                pos = match.end()
-                continue
-
-            tail = segment[match.end() :]
-            already_cited = bool(_FOLLOWING_CITATION_RE.match(tail))
-
-            if md_link and link_url:
-                tag = url_to_tag.get(normalize_web_url(link_url))
-                if tag and not already_cited:
-                    out.append(f"{token} [{tag}]")
-                else:
-                    out.append(token)
-            elif bare_url:
-                stripped_url = bare_url.rstrip(".,;:!?)。，；：！？】》")
-                trailing_punct = bare_url[len(stripped_url) :]
-                tag = url_to_tag.get(normalize_web_url(stripped_url))
-                if tag and not already_cited:
-                    out.append(f"{stripped_url} [{tag}]{trailing_punct}")
-                else:
-                    out.append(token)
-            else:
-                out.append(token)
-            pos = match.end()
-
-        if pos < len(segment):
-            out.append(segment[pos:])
-        return "".join(out)
-
-    parts = _FENCED_CODE_SPLIT_RE.split(text)
-    for idx in range(0, len(parts), 2):
-        parts[idx] = _align_segment(parts[idx])
-    return "".join(parts)
+    return _align_report_citations(
+        markdown,
+        sources,
+        ledger=ledger,
+        turn_id=turn_id,
+        workspace_files=workspace_files,
+    )
 
 
 @dataclass(frozen=True)
@@ -1301,6 +1344,9 @@ def build_turn_meta(
     collaboration_meta: dict[str, Any] | None = None,
     deep_research: bool | None = None,
     plan_first: bool = False,
+    compare_mode: bool = False,
+    compare_options: dict[str, Any] | None = None,
+    compare_bundle: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     clean_transport = str(transport_used or "").strip().lower()
     if clean_transport not in {"acp", "cli", "http"}:
@@ -1328,6 +1374,12 @@ def build_turn_meta(
         "duration_ms": _safe_int(duration_ms),
         "token_usage": normalize_token_usage(token_usage),
     }
+    if compare_mode:
+        meta["compare_mode"] = True
+    if isinstance(compare_options, dict) and compare_options:
+        meta["compare_options"] = copy.deepcopy(compare_options)
+    if isinstance(compare_bundle, dict) and compare_bundle:
+        meta["compare_bundle"] = copy.deepcopy(compare_bundle)
     if isinstance(cross_review_meta, dict):
         meta["cross_review_meta"] = copy.deepcopy(cross_review_meta)
     if isinstance(collaboration_meta, dict):
@@ -1496,6 +1548,7 @@ def append_source(
     query_group: str | None = None,
     institution: str | None = None,
     source_date: str | None = None,
+    local_lake_hit: bool = False,
     collab_branch_id: str | None = None,
     agent_label: str | None = None,
     harness_id: str | None = None,
@@ -1569,6 +1622,8 @@ def append_source(
         item["institution"] = str(institution).strip()[:80]
     if source_date and str(source_date).strip():
         item["source_date"] = str(source_date).strip()[:32]
+    if local_lake_hit:
+        item["local_lake_hit"] = True
     _attach_attribution(
         item,
         collab_branch_id=collab_branch_id,
@@ -2052,6 +2107,18 @@ def project_session_detail(
         if not t_timeline:
             t_timeline = _synthesize_legacy_timeline_for_turn(tid, raw_steps)
         t_copy["timeline"] = t_timeline
+        if (
+            str(t_copy.get("status") or "") == "failed"
+            and not str(t_copy.get("error") or "").strip()
+        ):
+            for st in reversed(raw_steps):
+                if (
+                    st.get("turn_id") == tid
+                    and st.get("status") == "failed"
+                    and str(st.get("summary") or "").strip()
+                ):
+                    t_copy["error"] = str(st.get("summary") or "").strip()
+                    break
         projected_turns.append(t_copy)
         turns_by_id[tid] = t_copy
 
@@ -2060,6 +2127,13 @@ def project_session_detail(
         if raw_timeline
         else [item for t in projected_turns for item in t.get("timeline", [])]
     )
+
+    file_attributions = (
+        ledger.get("file_attributions") if isinstance(ledger.get("file_attributions"), dict) else {}
+    )
+    attributed_workspace_files = apply_file_attributions(workspace_files, file_attributions)
+
+    from .citations import reconcile_report_citations
 
     messages: list[dict[str, Any]] = []
     for msg in ledger.get("messages", []):
@@ -2077,13 +2151,16 @@ def project_session_detail(
                 if isinstance(turn_rec.get("collaboration_meta"), dict):
                     item["collaboration_meta"] = copy.deepcopy(turn_rec["collaboration_meta"])
             if not item.get("streaming") and deduped_sources and isinstance(item.get("text"), str):
-                item["text"] = align_report_citations(item["text"], deduped_sources)
+                reconciled = reconcile_report_citations(
+                    item["text"],
+                    deduped_sources,
+                    turn_id=str(tid or ""),
+                    workspace_files=attributed_workspace_files,
+                    allow_register=True,
+                )
+                item["text"] = reconciled.text
+                deduped_sources = reconciled.sources
         messages.append(item)
-
-    file_attributions = (
-        ledger.get("file_attributions") if isinstance(ledger.get("file_attributions"), dict) else {}
-    )
-    attributed_workspace_files = apply_file_attributions(workspace_files, file_attributions)
 
     resolved_inputs = (
         copy.deepcopy(input_files)
@@ -2175,6 +2252,24 @@ def project_session_detail(
         else mode in {"deep", "agent"}
     )
 
+    session_error: str | None = None
+    if status == "failed" and active_turn_id is None:
+        latest_turn = projected_turns[-1] if projected_turns else None
+        if isinstance(latest_turn, dict):
+            turn_err = str(latest_turn.get("error") or "").strip()
+            if turn_err:
+                session_error = turn_err
+            else:
+                latest_tid = str(latest_turn.get("turn_id") or "")
+                for st in reversed(raw_steps):
+                    if (
+                        st.get("turn_id") == latest_tid
+                        and st.get("status") == "failed"
+                        and str(st.get("summary") or "").strip()
+                    ):
+                        session_error = str(st.get("summary") or "").strip()
+                        break
+
     return {
         "id": row["id"],
         "title": row.get("title") or "新研究会话",
@@ -2188,6 +2283,7 @@ def project_session_detail(
         "mode": mode,
         "deep_research": deep_research,
         "status": status,
+        "error": session_error,
         "active_turn_id": active_turn_id,
         "last_event_seq": max(0, int(last_event_seq)),
         "can_cancel": bool(active_turn_id),

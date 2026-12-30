@@ -283,6 +283,16 @@ def _register_duckdb_compat_views(con_duck: Any) -> None:
     """)
 
 
+def _cleanup_staging_duckdb(path: Path) -> None:
+    """Remove temporary DuckDB staging file and any WAL/tmp sidecars safely."""
+    for candidate in (path, Path(f"{path}.wal")):
+        try:
+            if candidate.exists():
+                candidate.unlink()
+        except OSError as exc:
+            log.debug("duckdb_staging_cleanup_failed path=%s error=%s", candidate, exc)
+
+
 def export_lake_to_parquet_and_duckdb(
     db_path: Path = DB_PATH,
     knowledge_path: Path = KNOWLEDGE_DB_PATH,
@@ -298,12 +308,12 @@ def export_lake_to_parquet_and_duckdb(
     duckdb_path = parquet_root / "research.duckdb"
     knowledge_duckdb_path = root / "knowledge" / "knowledge.duckdb"
     staging_duckdb = parquet_root / f"research.duckdb.tmp.{os.getpid()}"
-    if staging_duckdb.exists():
-        staging_duckdb.unlink()
+    _cleanup_staging_duckdb(staging_duckdb)
 
     exported: dict[str, dict[str, Any]] = {}
     selected = set(tables) if tables else None
     con_duck = duckdb.connect(str(staging_duckdb))
+    published_main = False
     try:
         with connect_research(db_path=db_path, readonly=True) as sconn:
             has_v2 = _table_exists(sconn, "bars_daily_raw")
@@ -360,23 +370,37 @@ def export_lake_to_parquet_and_duckdb(
                 f"CREATE OR REPLACE VIEW wisdom_verification_cards AS SELECT * FROM read_parquet('{kpq.as_posix()}')"
             )
             staging_kduck = knowledge_duckdb_path.with_suffix(f".duckdb.tmp.{os.getpid()}")
-            if staging_kduck.exists():
-                staging_kduck.unlink()
+            _cleanup_staging_duckdb(staging_kduck)
             kduck = duckdb.connect(str(staging_kduck))
+            published_knowledge = False
             try:
                 kduck.execute(
                     f"CREATE OR REPLACE VIEW wisdom_verification_cards AS SELECT * FROM read_parquet('{kpq.as_posix()}')"
                 )
-            finally:
                 kduck.close()
-            os.replace(staging_kduck, knowledge_duckdb_path)
+                os.replace(staging_kduck, knowledge_duckdb_path)
+                published_knowledge = True
+            finally:
+                try:
+                    kduck.close()
+                except Exception as exc:  # noqa: BLE001
+                    log.debug("duckdb_knowledge_close_ignored error=%s", exc)
+                if not published_knowledge:
+                    _cleanup_staging_duckdb(staging_kduck)
             exported["wisdom_verification_cards"] = {
                 "layer": "knowledge",
                 "rows": int(krows),
                 "parquet_kb": round(kpq.stat().st_size / 1024.0, 1),
             }
-    finally:
         con_duck.close()
+        os.replace(staging_duckdb, duckdb_path)
+        published_main = True
+    finally:
+        try:
+            con_duck.close()
+        except Exception as exc:  # noqa: BLE001
+            log.debug("duckdb_main_close_ignored error=%s", exc)
+        if not published_main:
+            _cleanup_staging_duckdb(staging_duckdb)
 
-    os.replace(staging_duckdb, duckdb_path)
     return exported

@@ -286,7 +286,12 @@ export interface FinGPTWorkspaceProps {
   historyDrawer?: [boolean, (open: boolean) => void];
   workNotesOpen?: boolean;
   referenceHost?: HTMLDivElement | null;
-  requestedResearchTab?: { tab: 'sources' | 'activity' | 'files' | 'notes'; seq: number } | null;
+  requestedResearchTab?: {
+    tab: 'sources' | 'activity' | 'files' | 'notes';
+    seq: number;
+    turnId?: string;
+    branchId?: string;
+  } | null;
   contextExpanded?: boolean;
   canUpgrade?: boolean;
   upgradeDisabled?: boolean;
@@ -303,6 +308,7 @@ export interface FinGPTWorkspaceProps {
   modelOptions: (WorkspaceOption & { group?: string })[];
   sessionFamily?: 'external_harness' | 'builtin' | null;
   harnessesAllowed?: boolean;
+  harnessesLoading?: boolean;
   harnessPickerData?: HarnessPickerData | null;
   researchDepth: string;
   researchDepthOptions: WorkspaceOption[];

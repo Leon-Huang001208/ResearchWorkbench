@@ -1,6 +1,7 @@
 /* Shared presentation metadata; routes and permissions remain authoritative. */
 export const PRIMARY_NAVIGATION = [
   { page: 'fingpt', glyph: 'chat', title: '问答', name: 'FinGPT', href: '#/fingpt?view=ask' },
+  { page: 'today', glyph: 'calendarClock', title: '今日', href: '#/today' },
   { page: 'market', glyph: 'globe', title: '市场', href: '#/market' },
   { page: 'assets', glyph: 'candles', title: '资产', href: '#/assets' },
   { page: 'intel', glyph: 'radar', title: '情报', href: '#/intel/discovery' },
@@ -96,10 +97,15 @@ export const intelPrimaryTabs = [
 ];
 
 export const assetTabs = [
-  ['assets', '全市场看盘', '#/assets'],
+  ['search', '全市场看盘', '#/assets/search'],
+  ['assets', '自选终端', '#/assets'],
+  ['indexes', '指数', '#/assets/indexes'],
+  ['funds', '基金', '#/assets/funds'],
+  ['bonds', '债券', '#/assets/bonds'],
 ];
-export function activeAssetTab() {
-  return 'assets';
+export function activeAssetTab(route = {}) {
+  if (['indexes', 'funds', 'bonds'].includes(route.section)) return route.section;
+  return route.landingMode === 'search' ? 'search' : 'assets';
 }
 export function renderAssetTabs(active) {
   return `<nav class="workbench-tabs" aria-label="资产观察视图">${assetTabs.map(([id, title, href]) => `<a href="${href}" class="${id === active ? 'active' : ''}" ${id === active ? 'aria-current="page"' : ''}>${title}</a>`).join('')}</nav>`;

@@ -1,5 +1,9 @@
 # Research Workbench Development Map
 
+## RSI Wave 1–7（2026-12-30）
+
+- 接入 `research_draft_routes.py`、`research_rsi/*`（AGY/5维/6位量化）、`rsi_monthly_store.py`、`scripts/rsi_*.py`（含 `ingest-workdisk-gf-full`）、`ui_frontend/src/rsi/*`（M2–M7），登记 `test_rsi_*`（375项）；见[W5](../.ai/reports/2026-12-30-rsi-wave5-gf-fivedim.md)、[W6](../.ai/reports/2026-12-30-rsi-wave6-m3m5-workbench.md)、[W7](../.ai/reports/2026-12-30-rsi-wave7-5dim-and-m6m7.md)。
+
 ## P1 Public Routes：分析、交付、团队交接、策略权限与仓库血缘接线（2026-12-25）
 
 - 新增 `analytics_routes.py`（`/api/research/analytics/*` 11 项路由）与 `multiuser/team_handoff_routes.py`（`/api/server/team-handoff/*` R33.1 RBAC 与私人笔记隔离）；`delivery_center.py` 与 `report_workflow_routes.py` 接入 `delivery_{presend,corrections,tracking,notifications}` 非外发核验接口；`strategy_experiments.py`/`strategy_validation/routes.py`/`project_plans.py` 接入 `strategy_experiment_access`；`datahub/{warehouse,research_warehouse}.py` 接入 `recorded_facts` 血缘与单期读取。

@@ -9,6 +9,7 @@ import {
   harnessesAuthorized,
   isHarnessAllowedForFinGPT,
   normalizeCollaborationPayload,
+  normalizeConfirmedOutlinePayload,
   projectHarnessSession,
   resolveSessionFamily,
 } from './fingpt-harness-client.mjs';
@@ -232,6 +233,8 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
       id: t.id, title: t.title || '外置研究', mode: active ? (d.mode || d.research_mode || 'quick') : (t.mode || t.research_mode || 'quick'),
       model: harnessLabel || t.model, harnessId: t.harness_id || '', harnessName: cleanName,
       running, status, sessionFamily: 'external_harness',
+      turnCount: typeof t.turn_count === 'number' ? t.turn_count : undefined,
+      deepResearch: typeof t.deep_research === 'boolean' ? t.deep_research : undefined,
       pinned: Boolean(org.pinned ?? t.pinned),
       archived: Boolean(org.archived ?? t.archived),
       folderId: (org.folder_id ?? t.folder_id) || null,
@@ -383,6 +386,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     searchSessions: (opts) => m2Api.searchSessions(opts),
     listSkills: (q) => m2Api.listSkills(q),
     searchMentions: (q, opts = {}) => m2Api.searchMentions(q, { sessionId: sid || opts.sessionId, limit: opts.limit, signal: opts.signal }),
+    previewCompare: (payload, opts = {}) => m2Api.previewCompare(session(), payload, opts),
     updateContext: async (payload) => {
       const targetId = session();
       const updated = await m2Api.updateContext(targetId, payload);
@@ -395,6 +399,44 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
       return updated;
     },
   } : undefined;
+  const runLiveStreamAction = async (invoke, payload = {}) => {
+    const targetId = session();
+    const userOnEvent = payload?.onEvent;
+    const userOnDone = payload?.onDone;
+    const prevStatus = s.detail?.id === targetId ? s.detail.status : null;
+    const prevCanCancel = s.detail?.id === targetId ? s.detail.can_cancel : false;
+    const prevError = s.detail?.id === targetId ? s.detail.error : '';
+    if (s.detail && s.detail.id === targetId) {
+      s.detail = { ...s.detail, status: 'running', can_cancel: true, error: '' };
+      render();
+    }
+    try {
+      return await invoke(targetId, {
+        ...payload,
+        onEvent: (eventType, eventPayload, seq) => {
+          if (s.detail && s.detail.id === targetId && eventPayload && typeof eventPayload === 'object') {
+            s.detail = applyHarnessEvent(s.detail, eventType, eventPayload);
+            if (!['done', 'turn_end', 'cancelled', 'error'].includes(eventType)) {
+              s.detail.status = 'running';
+              s.detail.can_cancel = true;
+            }
+            render();
+          }
+          userOnEvent?.(eventType, eventPayload, seq);
+        },
+        onDone: (finalEvt) => {
+          void loadCatalog(['harnessSessions']);
+          userOnDone?.(finalEvt);
+        },
+      });
+    } catch (err) {
+      if (s.detail && s.detail.id === targetId && prevStatus !== null) {
+        s.detail = { ...s.detail, status: prevStatus, can_cancel: prevCanCancel, error: prevError };
+        render();
+      }
+      throw err;
+    }
+  };
   const m3 = m3Api ? {
     exportSession: (payload) => m3Api.exportSession(session(), payload),
     listLinkageTargets: () => m3Api.listLinkageTargets(),
@@ -402,46 +444,11 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     sendToDelivery: (payload) => m3Api.sendToDelivery(session(), payload),
     handoffToReportProject: (payload) => m3Api.handoffToReportProject(session(), payload),
     getAutomationPrefill: (payload) => m3Api.getAutomationPrefill(session(), payload),
-    steerTurn: (payload) => m3Api.steerTurn(session(), payload),
-    resumeTurn: (payload) => m3Api.resumeTurn(session(), payload),
+    steerTurn: (payload) => runLiveStreamAction((tid, opts) => m3Api.steerTurn(tid, opts), payload),
+    resumeTurn: (payload) => runLiveStreamAction((tid, opts) => m3Api.resumeTurn(tid, opts), payload),
     resumeStream: (opts) => m3Api.resumeStream(session(), opts),
-    startCrossReviewStream: async (payload = {}) => {
-      const targetId = session();
-      const userOnEvent = payload?.onEvent;
-      const userOnDone = payload?.onDone;
-      const prevStatus = s.detail?.id === targetId ? s.detail.status : null;
-      const prevCanCancel = s.detail?.id === targetId ? s.detail.can_cancel : false;
-      if (s.detail && s.detail.id === targetId) {
-        s.detail = { ...s.detail, status: 'running', can_cancel: true };
-        render();
-      }
-      try {
-        return await m3Api.startCrossReviewStream(targetId, {
-          ...payload,
-          onEvent: (eventType, eventPayload, seq) => {
-            if (s.detail && s.detail.id === targetId && eventPayload && typeof eventPayload === 'object') {
-              s.detail = applyHarnessEvent(s.detail, eventType, eventPayload);
-              if (!['done', 'turn_end', 'cancelled', 'error'].includes(eventType)) {
-                s.detail.status = 'running';
-                s.detail.can_cancel = true;
-              }
-              render();
-            }
-            userOnEvent?.(eventType, eventPayload, seq);
-          },
-          onDone: (finalEvt) => {
-            void loadCatalog(['harnessSessions']);
-            userOnDone?.(finalEvt);
-          },
-        });
-      } catch (err) {
-        if (s.detail && s.detail.id === targetId && prevStatus !== null) {
-          s.detail = { ...s.detail, status: prevStatus, can_cancel: prevCanCancel };
-          render();
-        }
-        throw err;
-      }
-    },
+    startCrossReviewStream: (payload) => runLiveStreamAction((tid, opts) => m3Api.startCrossReviewStream(tid, opts), payload),
+    rerunBranch: (branchId, payload) => runLiveStreamAction((tid, opts) => m3Api.rerunBranch(tid, branchId, opts), payload),
     startTurnStream: (payload) => m3Api.startTurnStream(session(), payload),
   } : undefined;
   return {
@@ -478,6 +485,12 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     running: isRunning(d.status) || Boolean(d.can_cancel) || Boolean(isExternalSession && d.active_turn_id),
     status: d.status, canStop: Boolean(d.can_cancel || isRunning(d.status) || (isExternalSession && d.active_turn_id)),
     history: mergedHistory,
+    historyLoading: Boolean(
+      catalog.pending?.has?.('sessions')
+      || catalog.pending?.has?.('harnessSessions')
+      || catalog.pending?.has?.('harnesses')
+      || catalog.harnesses?.loaded === false,
+    ),
     refreshHistory:()=>loadCatalog(harnessesAuthorized(catalog) ? ['sessions', 'harnessSessions'] : ['sessions']),
     loading: Boolean(s.loading || (s.route.sessionId && s.detail?.id !== s.route.sessionId && !s.error)),
     sources, steps:actions, errorReading: Boolean(s.route.sessionId && !s.loading && !s.detail),
@@ -486,8 +499,8 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
       feedback:answerFeedback.get(m.id),intermediate:actions.some(a=>a.kind==='summary' && m.seq===a.seq),
     })),
     queryRows: async (datasetId,historyId,offset) => {
-      const exact=Number.isSafeInteger(offset) && offset>=0 && offset<20;
-      const page=exact?[offset,1]:[0,10];
+      const exact=Number.isSafeInteger(offset) && offset>=0 && offset<50;
+      const page=exact?[offset,1]:[0,50];
       if(historyId && historyId!==sid){
         const item=list(catalog.sessions).find(row=>row.fingpt_terminal && row.id===historyId && !row.deleted_at);
         if(!item)throw new Error('当前研究无法读取来源。');
@@ -542,7 +555,10 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     prefill: (text,replace)=>controller.prefillTerminal(text,replace),
     setDraft: value=>controller.setDraft(value),
     async send(text, sendOpts = {}) {
-      if (s.route.page!=='fingpt' || !s.route.terminal || (sid && sid!==s.detail?.id)) throw new Error('会话已切换，未发送。');
+      const inTerminal =
+        s.route.page === 'fingpt' &&
+        (s.detail ? (s.detail.fingpt_terminal === true || resolveSessionFamily(s.detail) === 'external_harness') : s.route.terminal);
+      if (!inTerminal || (sid && sid!==s.detail?.id)) throw new Error('会话已切换，未发送。');
       if (!text.trim()) return;
       const fallbackReady = readyHarnessItems[0];
       const harnessId = s.selectedHarnessId || d.harness_id || catalog?.harnesses?.preference?.effective_harness_id || catalog?.harnesses?.preference?.harness_id || fallbackReady?.id;
@@ -554,6 +570,37 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
           : s.researchMode === 'deep' || s.researchMode === 'agent';
       const mode = deepResearch ? 'agent' : 'quick';
       const planFirst = Boolean(sendOpts?.planFirst);
+      const compareMode = Boolean(sendOpts?.compareMode);
+      const compareOptions =
+        compareMode && sendOpts?.compareOptions && typeof sendOpts.compareOptions === 'object'
+          ? {
+              ...(sendOpts.compareOptions.window ? { window: String(sendOpts.compareOptions.window).trim() } : {}),
+              ...(Array.isArray(sendOpts.compareOptions.dimensions) && sendOpts.compareOptions.dimensions.length
+                ? { dimensions: sendOpts.compareOptions.dimensions.map((d) => String(d).trim()).filter(Boolean) }
+                : {}),
+              ...(sendOpts.compareOptions.start_date
+                ? { start_date: String(sendOpts.compareOptions.start_date).trim() }
+                : sendOpts.compareOptions.startDate
+                  ? { start_date: String(sendOpts.compareOptions.startDate).trim() }
+                  : {}),
+              ...(sendOpts.compareOptions.end_date
+                ? { end_date: String(sendOpts.compareOptions.end_date).trim() }
+                : sendOpts.compareOptions.endDate
+                  ? { end_date: String(sendOpts.compareOptions.endDate).trim() }
+                  : {}),
+              ...(sendOpts.compareOptions.benchmark_symbol
+                ? { benchmark_symbol: String(sendOpts.compareOptions.benchmark_symbol).trim() }
+                : sendOpts.compareOptions.benchmarkSymbol
+                  ? { benchmark_symbol: String(sendOpts.compareOptions.benchmarkSymbol).trim() }
+                  : {}),
+              ...(sendOpts.compareOptions.base_symbol
+                ? { base_symbol: String(sendOpts.compareOptions.base_symbol).trim() }
+                : sendOpts.compareOptions.baseSymbol
+                  ? { base_symbol: String(sendOpts.compareOptions.baseSymbol).trim() }
+                  : {}),
+            }
+          : undefined;
+      const confirmedOutline = normalizeConfirmedOutlinePayload(sendOpts?.confirmedOutline);
       const asOf = (sendOpts?.asOf !== undefined ? sendOpts.asOf : s.researchAsOf) || undefined;
       const selectedSkills = Array.isArray(sendOpts?.selectedSkills) && sendOpts.selectedSkills.length
         ? sendOpts.selectedSkills
@@ -570,14 +617,20 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
       const inlineTokens = Array.isArray(sendOpts?.inlineTokens) && sendOpts.inlineTokens.length
         ? sendOpts.inlineTokens.slice(0, 120)
         : undefined;
-      const rawFocus = sendOpts?.focusSelection;
-      const focusSelection = rawFocus && typeof rawFocus === 'object' && String(rawFocus.text || '').trim()
-        ? {
-            text: String(rawFocus.text).trim().slice(0, 8000),
-            ...(rawFocus.heading ? { heading: String(rawFocus.heading).trim() } : {}),
-            ...(rawFocus.turnId || rawFocus.turn_id ? { turn_id: String(rawFocus.turnId || rawFocus.turn_id).trim() } : {}),
-          }
-        : undefined;
+      const normalizeFocusEntry = (raw) => {
+        if (!raw || typeof raw !== 'object' || !String(raw.text || '').trim()) return null;
+        return {
+          text: String(raw.text).trim().slice(0, 8000),
+          ...(raw.note && String(raw.note).trim() ? { note: String(raw.note).trim().slice(0, 2000) } : {}),
+          ...(raw.heading ? { heading: String(raw.heading).trim() } : {}),
+          ...(raw.turnId || raw.turn_id ? { turn_id: String(raw.turnId || raw.turn_id).trim() } : {}),
+        };
+      };
+      const rawFocusList = Array.isArray(sendOpts?.focusSelections)
+        ? sendOpts.focusSelections.map(normalizeFocusEntry).filter(Boolean).slice(0, 12)
+        : [];
+      const focusSelection = rawFocusList[0] || normalizeFocusEntry(sendOpts?.focusSelection) || undefined;
+      const focusSelections = rawFocusList.length ? rawFocusList : (focusSelection ? [focusSelection] : undefined);
       const collaboration = normalizeCollaborationPayload(sendOpts?.collaboration);
       if (!harnessId) {
         throw new Error('暂无已就绪的外部 Agent，请前往「设置 → 外部 Agent」完成配置。');
@@ -611,6 +664,9 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
         mode,
         deep_research: deepResearch,
         ...(planFirst ? { plan_first: true } : {}),
+        ...(compareMode ? { compare_mode: true } : {}),
+        ...(compareOptions ? { compare_options: compareOptions } : {}),
+        ...(confirmedOutline ? { confirmed_outline: confirmedOutline } : {}),
         as_of: asOf,
         ...(selectedSkills ? { selected_skills: selectedSkills } : {}),
         ...(pinnedSkills ? { pinned_skills: pinnedSkills } : {}),
@@ -618,6 +674,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
         ...(referencedMaterials ? { referenced_materials: referencedMaterials } : {}),
         ...(inlineTokens ? { inline_tokens: inlineTokens } : {}),
         ...(focusSelection ? { focus_selection: focusSelection } : {}),
+        ...(focusSelections ? { focus_selections: focusSelections } : {}),
         ...(collaboration ? { collaboration } : {}),
         ...(s.attachments?.length ? { attachments: s.attachments.map(a => a.id) } : {}),
       });

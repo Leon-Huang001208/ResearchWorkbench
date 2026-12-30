@@ -216,7 +216,11 @@ export function createTableEnhancer({
       const prevBar = host.previousElementSibling;
       const dockTarget = prevBar?.matches?.(HEADER_DOCK_SELECTOR) ? prevBar : null;
       const existingOwner = dockTarget || host;
-      if (!existingOwner.querySelector?.('.rwb-table-copy-btn')) {
+      const hasBuiltInCopy = Boolean(
+        table.closest?.('.rwb-md-table-wrap, [data-md-table-wrap], [data-rwb-table-has-copy]')
+        || existingOwner.querySelector?.('.rwb-table-copy-btn, .rwb-md-table-copy, [data-md-table-copy]'),
+      );
+      if (!hasBuiltInCopy) {
         const copyBtn = doc.createElement('button');
         copyBtn.type = 'button';
         copyBtn.className = dockTarget ? 'rwb-table-copy-btn is-docked' : 'rwb-table-copy-btn';

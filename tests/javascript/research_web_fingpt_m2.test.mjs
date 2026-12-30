@@ -744,9 +744,13 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     await flush();
     assert.ok(m2Calls.some(([fn, p]) => fn === 'excerptToNotes' && p.sourceId === 'S1'));
 
-    // Excerpt from assistant answer action bar
+    // Excerpt from assistant answer action bar (inside 更多回答操作)
+    const moreActionsBtn = container.querySelector('.fg-actions button[aria-label="更多回答操作"]');
+    assert.ok(moreActionsBtn, 'Assistant answer bar must expose 更多回答操作');
+    moreActionsBtn.click();
+    await flush();
     const answerExcerptBtn = container.querySelector('.fg-actions button[aria-label="摘录到笔记"]');
-    assert.ok(answerExcerptBtn, 'Assistant answer bar must expose 1-click 摘录到笔记');
+    assert.ok(answerExcerptBtn, 'Assistant answer more menu must expose 摘录到笔记');
     answerExcerptBtn.click();
     await flush();
     assert.ok(m2Calls.some(([fn, p]) => fn === 'excerptToNotes' && p.sourceId === 'a1'));
@@ -763,21 +767,17 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     desk.querySelector('[data-panel-tab="files"]').click();
     await flush();
     const filesView = desk.querySelector('[data-panel-view="files"]');
-    const includeCheckbox = filesView.querySelector('input[aria-label="本轮包含 brief.pdf"]');
-    assert.ok(includeCheckbox);
-    includeCheckbox.click();
+    assert.equal(filesView.querySelector('input[type="checkbox"][aria-label="本轮包含 brief.pdf"]'), null, 'Input file row must not render heavy resting checkbox');
+    const includeToggleBtn = filesView.querySelector('button[aria-label="本轮包含 brief.pdf"]');
+    assert.ok(includeToggleBtn);
+    includeToggleBtn.click();
     await flush();
     assert.ok(m2Calls.some(([fn, path, inc]) => fn === 'toggleInputInclusion' && path === 'uploads/brief.pdf' && inc === false));
 
-    // Inline structured table preview via click-row-to-preview button (calls m2.previewFile, renders <table>)
+    // File tree stays pure navigation (no redundant inline preview toggle inside tree rows)
     const artifactRow = filesView.querySelector('[data-workspace-file="artifacts/dcf_model.xlsx"]');
     assert.ok(artifactRow);
-    const inlineBtn = artifactRow.querySelector('[data-inline-preview="artifacts/dcf_model.xlsx"]');
-    assert.ok(inlineBtn, 'Click-row-to-preview button must render for CSV/XLSX artifacts');
-    inlineBtn.click();
-    await flush(100);
-    assert.ok(artifactRow.querySelector('table.fg-mini-table'), 'Inline preview for CSV/XLSX must render structured HTML table');
-    assert.match(artifactRow.querySelector('table.fg-mini-table').textContent, /78\.5/);
+    assert.equal(artifactRow.querySelector('[data-inline-preview="artifacts/dcf_model.xlsx"]'), null, 'Tree file rows must not render redundant inline preview eye toggle');
 
     // Open fullscreen preview for Excel artifact
     filesView.querySelector('button[aria-label="全屏预览 dcf_model.xlsx"]').click();
@@ -786,11 +786,11 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     assert.ok(previewModal, 'Fullscreen preview modal opens');
     assert.match(previewModal.textContent, /240 行.*预览前 200 行/);
     assert.match(previewModal.textContent, /78\.5/);
-    // Switch sheet
-    const sheetSelect = previewModal.querySelector('select[aria-label="选择工作表"]');
-    assert.ok(sheetSelect);
-    sheetSelect.value = '估值表';
-    sheetSelect.dispatchEvent(new env.Event('change', { bubbles: true }));
+    // Switch sheet via bottom Excel sheet tab (no duplicate top select dropdown)
+    assert.equal(previewModal.querySelector('select[aria-label="选择工作表"]'), null, 'Duplicate top sheet select must not render alongside bottom sheet tabs');
+    const sheetTab = previewModal.querySelector('[data-sheet-tab="估值表"]');
+    assert.ok(sheetTab, 'Bottom Excel sheet tab must render for multi-sheet workbook');
+    sheetTab.click();
     await flush(80);
     assert.ok(m2Calls.some(([fn, p, sh]) => fn === 'previewFile' && p === 'artifacts/dcf_model.xlsx' && sh === '估值表'));
     // Close preview modal
@@ -799,20 +799,19 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     closeBtn.click();
     await flush();
 
-    // 4. Notes Tab: SW-1 inject toggle, export links, AI process notes & excerpt
+    // 4. Notes Tab: dedicated personal notes only (SW-1 inject toggle, export links, zero redundant AI process blocks)
     desk.querySelector('[data-panel-tab="notes"]').click();
     await flush();
     const notesView = desk.querySelector('[data-panel-view="notes"]');
     assert.ok(notesView.querySelector('a[href*="format=md"]'));
     assert.ok(notesView.querySelector('a[href*="format=docx"]'));
+    assert.equal(notesView.querySelector('.fg-ai-notes-block'), null, 'Notes tab must not duplicate workspace AI drafts');
+    assert.equal(notesView.querySelector('[data-ai-note-groups="true"]'), null, 'Notes tab must not nest redundant topic note groups');
     const injectToggle = notesView.querySelector('input[role="switch"]');
     assert.ok(injectToggle);
     injectToggle.click();
     await flush();
     assert.ok(m2Calls.some(([fn, p]) => fn === 'saveNotes' && p.injectToContext === false));
-    notesView.querySelector('button[aria-label="摘录 盈利质量笔记 到笔记"]').click();
-    await flush();
-    assert.ok(m2Calls.some(([fn, p]) => fn === 'excerptToNotes' && p.sourceId === 'ai-1'));
 
     // 5. 3-Tab Material Picker Modal (opened from Files tab "+ 添加材料")
     desk.querySelector('[data-panel-tab="files"]').click();
@@ -850,41 +849,31 @@ test('FinGPTTerminal M2 UI: 4-tab panel, fullscreen preview, dual notes autosave
     await flush(80);
     assert.ok(m2Calls.some(([fn, names]) => fn === 'uploadFiles' && names[0] === 'screenshot.png'));
 
-    // 7. Slim T3-Style Left History Sidebar: 2-icon top bar (filter popover + new study), floating folder/archive popover, zero permanent folder bloat, zero bold 外置 tag
+    // 7. Slim T3-Style Left History Sidebar: 1-icon top bar (search + new study only), no manual topic folder popover, bottom collapsible 已归档 drawer
     const historyAside = container.querySelector('.fg-m2-history');
     assert.ok(historyAside, 'Enhanced M2 history sidebar renders');
     assert.equal(historyAside.querySelector('.fg-status-pills'), null, 'Sidebar must have 0 status segmented filter buttons');
     assert.equal(historyAside.querySelector('.fg-mode-filter'), null, 'Sidebar must have 0 mode dropdown select');
     const topBarBtns = historyAside.querySelectorAll('.fg-create > button');
-    assert.equal(topBarBtns.length, 2, 'T3-style sidebar top bar must have ONLY 2 icon buttons (filter popover + new study)');
+    assert.equal(topBarBtns.length, 1, 'Minimal sidebar top bar must have ONLY 1 icon button (new study alongside search)');
+    assert.equal(historyAside.querySelector('[data-folder-filter-trigger="true"]'), null, 'Manual topic folder filter trigger is removed');
+    assert.equal(historyAside.querySelector('[data-folder-popover="true"]'), null, 'Manual topic folder popover is removed');
     assert.equal(historyAside.querySelector('[data-group="folders"]'), null, 'Main list must NOT show permanent empty folder bloat');
     assert.equal(historyAside.querySelector('.fg-family-tag[data-family="external"]'), null, 'External session rows must NOT show redundant bold 外置 tag');
     assert.ok(historyAside.querySelector('.fg-history-provider-icon'), 'External session rows must render ProviderIcon');
 
-    // Open T3-style floating filter & folder popover
-    const filterTrigger = historyAside.querySelector('[data-folder-filter-trigger="true"]');
-    assert.ok(filterTrigger, 'Filter & topic folder popover trigger must exist');
-    filterTrigger.click();
-    await flush(60);
-    const folderPopover = historyAside.querySelector('[data-folder-popover="true"]');
-    assert.ok(folderPopover, 'Floating filter & folder popover must open');
-    const folderRow = folderPopover.querySelector('[data-folder-id="fld-1"]');
-    assert.ok(folderRow, 'Topic folder row renders inside popover');
-    assert.match(folderRow.querySelector('.fg-folder-toggle').textContent, /白酒专题.*1/, 'Pinned session inside topic folder must keep folder count = 1');
-    assert.ok(folderRow.querySelector('button[aria-label="重命名文件夹 白酒专题"]'), 'Topic folder exposes hover-revealed rename icon button');
-    assert.ok(folderRow.querySelector('button[aria-label="删除文件夹 白酒专题"]'), 'Topic folder exposes hover-revealed delete icon button');
-
-    // Toggle Archived inside popover -> closes popover, triggers backend searchSessions(status='archived'), shows compact removable active filter bar
-    const archiveToggle = folderPopover.querySelector('[data-archive-toggle="true"]');
-    assert.ok(archiveToggle, 'Archive toggle must live inside filter popover');
-    assert.equal(archiveToggle.getAttribute('aria-pressed'), 'false');
-    archiveToggle.click();
-    await flush(240);
-    assert.ok(historyAside.querySelector('[data-active-filter-bar="true"]'), 'Compact removable filter bar renders when archive filter is active');
+    // Bottom collapsible 已归档 drawer lazily loads archived sessions on expand
+    const archivedToggle = historyAside.querySelector('[data-archived-sessions-toggle="true"]');
+    assert.ok(archivedToggle, 'Bottom collapsible 已归档 toggle must render');
+    assert.equal(archivedToggle.getAttribute('aria-expanded'), 'false');
+    archivedToggle.click();
+    await flush(120);
+    assert.equal(archivedToggle.getAttribute('aria-expanded'), 'true');
     assert.ok(m2Calls.some(([fn, opts]) => fn === 'searchSessions' && opts.status === 'archived'));
-    historyAside.querySelector('[data-active-filter-bar="true"] button[aria-label="清除筛选"]').click();
-    await flush(100);
-    assert.equal(historyAside.querySelector('[data-active-filter-bar="true"]'), null, 'Clicking clear button removes archive filter bar');
+    assert.ok(historyAside.querySelector('[data-archived-sessions-list="true"]'), 'Archived list expands inline at bottom of sidebar');
+    archivedToggle.click();
+    await flush(60);
+    assert.equal(archivedToggle.getAttribute('aria-expanded'), 'false');
 
     const searchInput = historyAside.querySelector('input[aria-label="搜索研究标题"]');
     assert.equal(searchInput.getAttribute('placeholder'), '搜索');
@@ -1239,28 +1228,31 @@ test('FinGPT #177 polish: multi-turn activity switcher, real CSV/PNG inline prev
     await flush();
 
     const actView = desk.querySelector('[data-panel-view="activity"]');
-    const roundPills = Array.from(actView.querySelectorAll('[data-activity-turn]'), (b) => ({
-      key: b.getAttribute('data-activity-turn'),
-      text: b.textContent,
+    const roundSelect = actView.querySelector('select[data-activity-turn-select="true"]');
+    assert.ok(roundSelect, 'Multi-turn switcher renders compact <Select> dropdown');
+    const roundOptions = Array.from(roundSelect.querySelectorAll('option[data-activity-turn]'), (o) => ({
+      key: o.getAttribute('data-activity-turn'),
+      text: o.textContent,
     }));
-    assert.equal(roundPills.length, 3, 'Multi-turn switcher renders 全部 + Turn 2 + Turn 1');
-    assert.equal(roundPills[0].key, 'all');
-    assert.match(roundPills[0].text, /全部\(5\)/);
-    assert.equal(roundPills[1].key, 'turn-2');
-    assert.match(roundPills[1].text, /第 2 轮 · Claude/);
-    assert.equal(roundPills[2].key, 'turn-1');
-    assert.match(roundPills[2].text, /第 1 轮 · Codex/);
+    assert.equal(roundOptions.length, 3, 'Multi-turn dropdown renders 全部轮次 + Turn 2 + Turn 1');
+    assert.equal(roundOptions[0].key, 'all');
+    assert.match(roundOptions[0].text, /全部\s*2\s*轮/);
+    assert.equal(roundOptions[1].key, 'turn-2');
+    assert.match(roundOptions[1].text, /第 2 轮 · Claude/);
+    assert.equal(roundOptions[2].key, 'turn-1');
+    assert.match(roundOptions[2].text, /第 1 轮 · Codex/);
 
     // Newest round first, Turn 1's 3 steps & plan directly visible in default 'all' view
     const roundSections = Array.from(actView.querySelectorAll('.fg-activity-round'), (el) => el.getAttribute('data-turn-id'));
     assert.deepEqual(roundSections, ['turn-2', 'turn-1']);
     assert.match(actView.textContent, /Read valuation_metrics\.csv/);
     assert.match(actView.textContent, /运行 matplotlib 绘图脚本/);
-    assert.match(actView.textContent, /305\.6s/);
-    assert.match(actView.textContent, /949,117 \/ 10,214/);
+    assert.match(actView.textContent, /5m 6s/);
+    assert.match(actView.textContent, /959K tok/);
 
     // Switching to Turn 1 focuses solely on Turn 1
-    actView.querySelector('[data-activity-turn="turn-1"]').click();
+    roundSelect.value = 'turn-1';
+    roundSelect.dispatchEvent(new env.Event('change', { bubbles: true }));
     await flush();
     assert.deepEqual(
       Array.from(actView.querySelectorAll('.fg-activity-round'), (el) => el.getAttribute('data-turn-id')),
@@ -1268,37 +1260,43 @@ test('FinGPT #177 polish: multi-turn activity switcher, real CSV/PNG inline prev
     );
     assert.match(actView.textContent, /导出 valuation_metrics\.csv/);
 
-    // D. Files tab: clicking valuation_metrics.csv calls real /preview endpoint, clears spinner, renders table.fg-mini-table
+    // D. Files tab: clicking valuation_metrics.csv opens the clean in-panel drill reader (no tree-inline expansion)
     desk.querySelector('[data-panel-tab="files"]').click();
     await flush();
     const filesView = desk.querySelector('[data-panel-view="files"]');
     const csvRow = filesView.querySelector('[data-workspace-file="artifacts/valuation_metrics.csv"]');
     assert.ok(csvRow);
-    const csvBtn = csvRow.querySelector('[data-inline-preview="artifacts/valuation_metrics.csv"]');
-    csvBtn.click();
-    await flush(80);
-    assert.ok(previewCalls.some((u) => u.includes('/files/artifacts/valuation_metrics.csv/preview?max_rows=50')));
-    assert.equal(csvBtn.getAttribute('data-loading'), null, 'Loading spinner attribute must clear after preview resolves');
-    assert.equal(csvRow.querySelector('.fg-inline-loading'), null, 'Loading status banner must clear after preview resolves');
-    const csvTable = csvRow.querySelector('table.fg-mini-table');
-    assert.ok(csvTable, 'Real CSV preview must render inline table.fg-mini-table immediately');
+    assert.equal(csvRow.querySelector('[data-inline-preview="artifacts/valuation_metrics.csv"]'), null, 'Tree rows stay clean without inline eye toggle');
+    const csvOpenBtn = csvRow.querySelector('[data-open-file-tab="artifacts/valuation_metrics.csv"]');
+    assert.ok(csvOpenBtn);
+    csvOpenBtn.click();
+    await flush(100);
+    assert.ok(previewCalls.some((u) => u.includes('/files/artifacts/valuation_metrics.csv/preview')));
+    const drillReader = desk.querySelector('[data-drill-reader="true"]');
+    assert.ok(drillReader, 'Clicking CSV row opens in-panel drill reader');
+    const csvTable = drillReader.querySelector('table.fg-sheet-table, table.fg-mini-table');
+    assert.ok(csvTable, 'Clicking CSV row must render structured table in file detail viewer');
     assert.match(csvTable.textContent, /600519\.SH/);
     assert.match(csvTable.textContent, /300750\.SZ/);
 
-    // Clicking CSV row again collapses cleanly
-    csvBtn.click();
+    // Return to file tree and open PNG artifact in detail viewer
+    const backTreeBtn = drillReader.querySelector('[data-drill-back="true"]');
+    assert.ok(backTreeBtn, 'Back-to-tree button must be available in drill reader bar');
+    backTreeBtn.click();
     await flush();
-    assert.equal(csvRow.querySelector('table.fg-mini-table'), null, 'Second click must collapse inline CSV preview');
-
-    // Clicking PNG row expands framed inline image immediately without spinner
-    const pngRow = filesView.querySelector('[data-workspace-file="artifacts/valuation_comparison.png"]');
-    const pngBtn = pngRow.querySelector('[data-inline-preview="artifacts/valuation_comparison.png"]');
-    pngBtn.click();
-    await flush();
-    assert.equal(pngBtn.getAttribute('data-loading'), null);
-    const inlineImg = pngRow.querySelector('.fg-inline-image-frame img');
-    assert.ok(inlineImg, 'PNG row click must expand framed inline thumbnail immediately');
-    assert.match(inlineImg.getAttribute('src'), /valuation_comparison\.png$/);
+    const filesViewAgain = desk.querySelector('[data-panel-view="files"]');
+    const pngRow = filesViewAgain.querySelector('[data-workspace-file="artifacts/valuation_comparison.png"]');
+    assert.ok(pngRow);
+    assert.equal(pngRow.querySelector('[data-inline-preview="artifacts/valuation_comparison.png"]'), null);
+    const pngOpenBtn = pngRow.querySelector('[data-open-file-tab="artifacts/valuation_comparison.png"]');
+    assert.ok(pngOpenBtn);
+    pngOpenBtn.click();
+    await flush(80);
+    const pngReader = desk.querySelector('[data-drill-reader="true"]');
+    assert.ok(pngReader, 'Clicking PNG row opens in-panel drill reader');
+    const detailImg = pngReader.querySelector('img');
+    assert.ok(detailImg, 'Clicking PNG row must show framed image in file detail viewer');
+    assert.match(detailImg.getAttribute('src'), /valuation_comparison\.png$/);
 
     wb.unmount?.();
   } finally {
