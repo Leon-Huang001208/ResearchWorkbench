@@ -1697,3 +1697,92 @@ def test_phase_b_shared_lake_common_ssot_and_unified_reader_split() -> None:
     assert lc.safe_float(True) is None
     assert lc.is_under_workdisk(Path("/Volumes/WorkDisk/Data/RWB/a_share_research_lake")) is True
     assert lc.is_under_workdisk(Path("/tmp/not_workdisk")) is False
+
+
+def test_local_store_routes_serve_unified_lake_status_gaps_and_guard_legacy_sync(
+    tmp_path: Path,
+) -> None:
+    import types
+
+    from fastapi.responses import JSONResponse
+
+    from app.research_web.local_store.routes import router as ls_router
+    from app.research_web.store import StoreError
+
+    lake_root = tmp_path / "unified_lake_routes"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    ensure_databases(db_path=db_path, knowledge_path=lake_root / "knowledge" / "knowledge.sqlite3")
+    with connect_research(db_path) as conn:
+        conn.execute(
+            "UPDATE data_catalog SET row_count = 15227380, min_date = '1991-01-02', max_date = '2026-12-30' "
+            "WHERE table_name = 'bars_daily_raw'"
+        )
+        conn.execute(
+            "INSERT INTO sync_watermarks(dataset_key, last_date, row_count, status, updated_at, detail) "
+            "VALUES ('bars_daily_raw:full_index_universe_daily', '2026-12-30', 4499, 'ok', '2026-12-30T14:49:18Z', 'ok')"
+        )
+        conn.execute(
+            "INSERT INTO sync_runs(run_id, pipeline_name, mode, started_at, finished_at, status, rows_read, rows_written) "
+            "VALUES ('run_u1', 'daily_post_close', 'incremental', '2026-12-30T09:15:00Z', '2026-12-30T09:17:00Z', 'succeeded', 5000, 4950)"
+        )
+        conn.execute(
+            "INSERT INTO sync_gaps(dataset_key, symbol, missing_date, reason, state, detected_at, detail) "
+            "VALUES ('bars_daily_raw', '000001.SZ', '2026-12-29', 'missing_trading_day', 'open', '2026-12-30T10:00:00Z', 'gap_test')"
+        )
+
+    unused_legacy_root = tmp_path / "nonexistent_market_data"
+    reader = LocalDataReader(
+        root=unused_legacy_root,
+        lake_root=lake_root,
+        enabled=True,
+        require_workdisk=False,
+    )
+    app = FastAPI()
+    app.add_exception_handler(
+        StoreError,
+        lambda _req, exc: JSONResponse(
+            {"error": {"code": exc.code, "message": str(exc)}}, status_code=exc.status
+        ),
+    )
+    app.state.research = types.SimpleNamespace(local_reader=reader, local_sync=None)
+    app.include_router(ls_router)
+
+    try:
+        client = TestClient(app)
+        status_resp = client.get("/api/research/data/local-store/status")
+        assert status_resp.status_code == 200
+        body = status_resp.json()
+        assert body["storage_backend"] == "option_a_unified_lake"
+        assert body["initialized"] is True
+        assert body["open_gaps_count"] == 1
+        assert len(body["datasets"]) >= 25
+        assert any(d["dataset_id"] == "bars_daily_raw" for d in body["datasets"])
+        assert any(
+            w["dataset_id"] == "bars_daily_raw" and w["record_count"] == 15227380
+            for w in body["watermarks"]
+        )
+        assert body["recent_runs"][0]["run_id"] == "run_u1"
+        assert body["disk_usage"]["catalog_bytes"] > 0
+
+        gaps_resp = client.get("/api/research/data/local-store/datasets/bars_daily_raw/gaps")
+        assert gaps_resp.status_code == 200
+        gaps_body = gaps_resp.json()
+        assert gaps_body["count"] == 1
+        assert gaps_body["items"][0]["scope_key"] == "000001.SZ"
+        assert gaps_body["items"][0]["missing_date"] == "2026-12-29"
+
+        # Unknown dataset still returns 404
+        unknown_resp = client.get("/api/research/data/local-store/datasets/does_not_exist/gaps")
+        assert unknown_resp.status_code == 404
+
+        # POST /sync refuses cleanly with 409 and never creates a zombie legacy market-data dir
+        sync_resp = client.post(
+            "/api/research/data/local-store/sync",
+            headers={"X-Research-User-Action": "?1"},
+            json={"dry_run": False},
+        )
+        assert sync_resp.status_code == 409
+        assert sync_resp.json()["error"]["code"] == "unified_lake_managed_externally"
+        assert not unused_legacy_root.exists()
+    finally:
+        reader.close()
