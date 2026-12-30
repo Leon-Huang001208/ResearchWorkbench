@@ -11877,7 +11877,7 @@ Functions:
 ## `app/research_web/fingpt_harness/compare_prefetch.py`
 
 Module docstring:
-> Deterministic parallel DataHub prefetcher & quantitative comparator for FinGPT `/compare` Studio.
+> Deterministic parallel DataHub prefetcher & quantitative comparator for FinGPT `/compare` Studio V2.
 
 Imports:
 - `__future__`
@@ -11898,39 +11898,66 @@ Functions:
 - `_parse_iso_date_str`
 - `_format_custom_window_label`
 - `normalize_compare_options`
-  - Validate and normalize user-provided `/compare` timeframe and dimension options.
+  - Validate and normalize user-provided `/compare` timeframe, dimension, base, and benchmark options.
 - `_infer_market_and_type`
+- `_normalize_asset_class`
+- `_default_currency_and_unit`
+- `_resolve_compare_profile`
 - `_lookup_fallback_by_symbol`
 - `resolve_compare_targets`
   - Resolve 2–6 structured comparison targets from `@` ticker anchors and explicit prompt mentions.
 - `_safe_float`
+- `_parse_cn_number`
+  - Parse numeric or Chinese-suffixed strings (e.g. '42.15%', '3615.42亿元', '-5600万元', 'False').
+- `_parse_yi_value`
+  - Parse a value expressed in Chinese units into 亿元 (or plain float if already numeric).
 - `_extract_date_str`
 - `_extract_price`
+- `_extract_bar_amount`
+- `_extract_bar_turnover_rate`
 - `_normalize_symbol_key`
+- `_split_date_chunks`
+  - Split a date span into inclusive <=max_days chunks (guards `limit=500` on commodity/futures).
+- `_resolve_index_kline_candidates`
 - `_call_datahub`
   - Execute one DataHub business tool with contract normalization and bounded timeout.
 - `_compute_daily_returns`
 - `_compute_pearson_corr`
 - `_compute_series_analytics`
-  - Compute base=100 NAV curve, period return, annualized volatility, max drawdown, and efficiency ratio.
+  - Compute base=100 NAV curve, period/annualized return, volatility, max drawdown, Sharpe, Calmar, and win rate.
+- `_compute_annual_returns`
+  - Compute calendar-year return breakdown across all covered years on aligned trading dates.
+- `_compute_correlation_matrix`
+  - Compute symmetric N×N daily-return Pearson correlation matrix on aligned trading dates.
 - `_align_price_maps`
   - Align multi-asset daily price series onto a common trading calendar without lookahead.
 - `_downsample_indices`
+- `_align_benchmark_to_dates`
+  - Align benchmark prices onto `aligned_dates` without shrinking primary assets or introducing lookahead.
 - `_extract_cn_financials`
-  - Extract latest PIT-compliant CN financial metrics and deterministic YoY growth from financial_highlights.
+  - Extract latest PIT-compliant CN financial metrics, YoY growth, and exact TTM revenue.
+- `_extract_cn_indicators_supplement`
+  - Extract debt_to_asset_pct, BPS, OCF per share / OCF, and margin backups from `indicators`.
 - `_extract_cn_profitability_supplement`
   - Extract gross margin, EPS TTM, and total share count from baostock profitability rows.
+- `_extract_cn_cashflow_supplement`
+  - Extract OCF/Net Profit ratio (`CFOToNP`) from baostock cash_flow rows.
 - `_extract_overseas_financials`
   - Extract best-effort overseas financial ratios/highlights without fabricating unavailable values.
+- `_extract_overseas_cashflow`
+- `_extract_fund_profile`
+  - Parse Eastmoney `get_fund_detail(dataset='profile')` field/value rows cleanly.
+- `_extract_consensus_expect`
+  - Extract FY1/FY2 consensus EPS & net profit from `get_stock_consensus(view='expect')`.
 - `_build_compare_chart_spec`
-  - Build RWB v2 multi-view InteractiveChartSpec (normalized NAV curve + return/drawdown bar view).
+  - Build RWB v2 multi-view InteractiveChartSpec (normalized NAV + optional benchmark, return/drawdown, relative strength).
 - `_build_metric_rows`
-  - Build structured comparison matrix rows with best-in-row semantic direction.
+  - Build asset-class-adaptive grouped comparison matrix rows with best-in-row direction.
 - `run_compare_prefetch`
-  - Concurrently prefetch aligned market bars, quotes, and financials for `/compare` Studio.
+  - Concurrently prefetch aligned multi-asset bars, quotes, financials, consensus, flow, fund profiles, and benchmark.
 - `_fmt_metric_cell`
 - `format_compare_bundle_for_prompt`
-  - Format the verified pre-fetched comparison bundle into a concise grounded prompt block.
+  - Format the verified V2 pre-fetched comparison bundle into a concise grounded prompt block.
 
 
 ## `app/research_web/fingpt_harness/cross_review.py`
