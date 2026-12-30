@@ -151,11 +151,10 @@ async def local_store_status(request: Request) -> dict[str, Any]:
         summary = await asyncio.to_thread(reader.unified_lake_status_summary)
     if summary is None:
         summary = await asyncio.to_thread(store.status_summary)
-    summary["scheduler"] = (
-        local_sync.activity_witness()
-        if local_sync is not None
-        else {"active": False, "last_tick_at": None, "in_flight_tasks": 0}
-    )
+    if local_sync is not None:
+        summary["scheduler"] = local_sync.activity_witness()
+    elif not isinstance(summary.get("scheduler"), dict):
+        summary["scheduler"] = {"active": False, "last_tick_at": None, "in_flight_tasks": 0}
     return summary
 
 

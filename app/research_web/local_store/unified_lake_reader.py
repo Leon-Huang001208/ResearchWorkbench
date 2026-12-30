@@ -16,7 +16,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from zoneinfo import ZoneInfo
 
 from core import lake_common as _lake_common
@@ -1708,6 +1708,101 @@ class UnifiedLakeReaderMixin:
     # Option-A Unified Lake Status & Gaps (for DataHub Center UI / API)
     # ------------------------------------------------------------------
 
+    _DATASET_DISPLAY_PRIORITY: ClassVar[dict[str, int]] = {
+        "bars_daily_raw": 1,
+        "dim_assets": 2,
+        "adjustment_factors": 3,
+        "trading_calendar": 4,
+        "financial_records_pit": 5,
+        "holders_events_pit": 6,
+        "flow_margin_pit": 7,
+        "consensus_pit": 8,
+        "fund_records_pit": 9,
+        "industry_membership_pit": 10,
+        "macro_series_pit": 11,
+        "bond_daily_raw": 12,
+        "derivatives_daily_raw": 13,
+        "commodity_spot_fundamentals_pit": 14,
+        "industry_alt_series_pit": 15,
+        "economic_calendar_pit": 16,
+        "market_regime_daily": 17,
+        "veto_flags_daily": 18,
+        "macro_allocation_signals": 19,
+        "risk_metrics_daily": 20,
+        "cne6_risk_daily": 21,
+        "quant_factor_catalog": 22,
+        "quant_factor_values": 23,
+        "rotation_signals_daily": 24,
+        "pattern_events_pit": 25,
+        "pattern_probability_cards": 26,
+        "waves_dual_level": 27,
+        "sector_divergence_events": 28,
+        "framework_backtest_ledgers": 29,
+        "trade_decision_journal": 30,
+        "doc_metadata_index": 31,
+        "event_timeline_pit": 32,
+        "bars_minute_raw": 33,
+        "sync_runs": 90,
+        "sync_watermarks": 91,
+        "sync_checkpoints": 92,
+        "sync_gaps": 93,
+        "raw_originals": 94,
+        "dq_quarantine": 95,
+        "data_catalog": 96,
+    }
+
+    @staticmethod
+    def _detect_external_pit_scheduler(
+        lake_root: Path,
+        recent_runs: Sequence[dict[str, Any]],
+        in_flight_tasks: int,
+    ) -> dict[str, Any]:
+        """Inspect Option-A PIT Lake scheduler health (sync_runs + host LaunchAgents if on WorkDisk)."""
+        launchd_jobs: list[str] = []
+        latest_ts_candidates: list[str] = []
+
+        for run in recent_runs[:5]:
+            ts = run.get("finished_at") or run.get("started_at")
+            if isinstance(ts, str) and ts.strip():
+                latest_ts_candidates.append(ts.strip())
+
+        if _lake_common.is_under_workdisk(lake_root):
+            home = Path.home()
+            launch_dir = home / "Library" / "LaunchAgents"
+            if launch_dir.is_dir():
+                try:
+                    for plist in sorted(launch_dir.glob("com.rwb.pit-lake.*.plist")):
+                        if plist.is_file():
+                            launchd_jobs.append(plist.stem)
+                except OSError:
+                    pass
+            log_dir = home / ".research-workbench" / "logs" / "pit-lake"
+            if log_dir.is_dir():
+                try:
+                    for lf in log_dir.glob("*.out.log"):
+                        if lf.is_file():
+                            mtime = datetime.fromtimestamp(lf.stat().st_mtime, tz=UTC)
+                            latest_ts_candidates.append(mtime.isoformat(timespec="seconds"))
+                except OSError:
+                    pass
+
+        last_tick_at = max(latest_ts_candidates) if latest_ts_candidates else None
+        active = bool(launchd_jobs or in_flight_tasks > 0 or last_tick_at)
+        mode = "launchd_pit_lake" if launchd_jobs else "external_pit_lake"
+        schedule_label = (
+            f"盘前 08:30 · 盘中巡检 · 盘后 17:15（{len(launchd_jobs)} 个 launchd 作业）"
+            if launchd_jobs
+            else "盘前 08:30 · 盘后 17:15（pit_lake_schedule.py）"
+        )
+        return {
+            "active": active,
+            "mode": mode,
+            "schedule_label": schedule_label,
+            "launchd_jobs": launchd_jobs,
+            "last_tick_at": last_tick_at,
+            "in_flight_tasks": max(0, int(in_flight_tasks)),
+        }
+
     @staticmethod
     def _safe_dir_bytes(path: Path) -> int:
         if not path.is_dir() or path.is_symlink():
@@ -1766,6 +1861,13 @@ class UnifiedLakeReaderMixin:
                 FROM data_catalog
                 ORDER BY datahub_domain ASC, table_name ASC
                 """).fetchall()
+            cat_rows = sorted(
+                cat_rows,
+                key=lambda r: (
+                    self._DATASET_DISPLAY_PRIORITY.get(str(r["table_name"]), 100),
+                    str(r["table_name"]),
+                ),
+            )
             for r in cat_rows:
                 tname = str(r["table_name"])
                 layer = str(r["layer"] or "bronze")
@@ -1858,6 +1960,11 @@ class UnifiedLakeReaderMixin:
                     }
                 )
 
+            in_flight_row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM sync_runs WHERE status = 'running'"
+            ).fetchone()
+            in_flight_tasks = int(in_flight_row["cnt"]) if in_flight_row is not None else 0
+
             gap_row = conn.execute(
                 "SELECT COUNT(*) AS cnt FROM sync_gaps WHERE state = 'open'"
             ).fetchone()
@@ -1899,6 +2006,12 @@ class UnifiedLakeReaderMixin:
                 "total_bytes": catalog_bytes + partitions_bytes + originals_bytes,
             }
 
+        scheduler_info = self._detect_external_pit_scheduler(
+            self.lake_root,
+            recent_runs,
+            in_flight_tasks,
+        )
+
         return {
             "storage_backend": "option_a_unified_lake",
             "workdisk": workdisk_dict,
@@ -1909,6 +2022,7 @@ class UnifiedLakeReaderMixin:
             "open_gaps_count": open_gaps_count,
             "originals": originals_summary,
             "disk_usage": disk_usage,
+            "scheduler": scheduler_info,
         }
 
     def unified_lake_list_open_gaps(

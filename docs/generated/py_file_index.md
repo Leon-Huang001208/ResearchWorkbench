@@ -15662,7 +15662,7 @@ Classes:
   - Read-through execution plan returned by `LocalDataReader.plan_read_through`.
 - `UnifiedLakeReaderMixin`
   - Thread-local RO connection pool and Option-A unified lake read-through methods.
-  - methods: _lake_db_path, _apply_lake_ro_pragmas, _open_lake_ro, _invalidate_lake_ro, _get_lake_ro, close, __del__, _lake_has_market_calendar, _lake_calendar_dates, _lake_plan_bars_daily, _lake_plan_non_bar_query, _safe_dir_bytes, unified_lake_status_summary, unified_lake_list_open_gaps
+  - methods: _lake_db_path, _apply_lake_ro_pragmas, _open_lake_ro, _invalidate_lake_ro, _get_lake_ro, close, __del__, _lake_has_market_calendar, _lake_calendar_dates, _lake_plan_bars_daily, _lake_plan_non_bar_query, _detect_external_pit_scheduler, _safe_dir_bytes, unified_lake_status_summary, unified_lake_list_open_gaps
 
 Functions:
 - `_utc_now`

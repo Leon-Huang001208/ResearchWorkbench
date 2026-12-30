@@ -6,6 +6,10 @@
 
 报告生产页的「核验并登记」分别显示登记与送达数量。检查缺件、版本变化和审批限制后再重试，登记不会向外部渠道发送文件。详见[交付版本](delivery-versions.md)。
 
+> **2026-12-31 DataHub 中心本地仓与同步页 Option-A 统一湖展示打磨**：`WarehouseModule.tsx`、`SyncJobsModule.tsx`、`model.ts`、`types.ts` 与 `datahub-center.css` 识别 `storage_backend === 'option_a_unified_lake'`，优先展示真实的 `pit_lake_schedule` / `launchd` 调度状态与紧凑心跳时间并隐藏会返回 409 的旧版同步触发按钮；修复 `scope_key='*'` 通配水位与子作用域叠加重复计数，并消除 `unified_lake/governance` 与 `available_at_desc_ingested_at_desc` 断词换行。0 新增裸 `px`/色值债，回归见 `tests/javascript/research_web_p2_datahub_center.test.mjs`。
+
+<!-- architecture-review {"group":"ui","structure":"unchanged","reason":"仅在现有 DataHubCenterWorkspace 的 WarehouseModule 与 SyncJobsModule 内适配 Option-A 统一湖状态字段与表格排版，复用既有 CSS Token 与组件，无新增页面、路由、服务或依赖。","diagrams":[]} -->
+
 > **2026-12-24 市场模块 Phase 1 & Phase 2 重构（`#/market`）**：将 `MarketWorkspace.tsx` 拆分为 `MarketDashboardView`、`MarketRankingView`、`MarketSectorsView`、`MarketPreviewDrawer` 与 `MarketBriefPushModal`；总览页采用 3-3-3 全球指数、单行 8 锚点跨资产条、PIT 五态土壤徽章、宽基/广度内嵌切换、持仓与自选动态及南向/两融静默底注；热点页新增 5-KPI 情绪打板台、5 池下划线页签（涨停/炸板/跌停/昨涨停/龙虎榜）、申万一级 31 行业、Logic OS 主线徽章及板块钻取动作（`FinGPT 问板块`/`送入逻辑拆解`）；综合排名页新增港美精选与单行精简顶栏（`A股 · 港股精选 · 美股精选` + 无框 `全A ⌄` 下拉 + 外置 `持仓/自选` + 玻璃浮层 `筛选`）。
 
 情报 → 产业图谱（`#/intel/chain`）读取随包的 `ui/industry-chain.json` 示例。快照按整理日期展示公司业务归属，不表示供货关系。可按公司名称或代码跨链搜索，选中后链接保存 `chain`、`stage`、`company`，刷新可回到同一环节。链编号全局唯一，环节编号在链内唯一。快照无效时页面提示重试。资产概览复用 F9，港美股须先在证券目录精确匹配。
