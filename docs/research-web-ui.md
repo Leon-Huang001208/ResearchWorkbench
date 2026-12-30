@@ -62,6 +62,8 @@ FinGPT 模型菜单按设置中的服务商名称分组，勾选当前选择，�
 
 > **2026-12-29 FinGPT Wave-2（`/deep` 二级子任务树、运行中排队追问与干净 `compareMode`）**：① `/deep` 蓝图提纲卡（`FinGPTPlanOutlineCard.tsx`、`messages-timeline.css`）解析并挂载父章节下的 `1.1`/`1.2` 子任务，默认折叠为 `N 项 ⌄` 保持卡片轻盈，展开后支持逐条勾选、无框原地编辑、悬停移除与 `+ 添加子任务`，确认时透传 `chapterSpecs[].subtasks`（`/plan` 保持纯单层极简）；② 运行中新增 T3-Code 风格排队追问（`FinGPTTerminal.tsx`、`FinGPTComposer.tsx`、`composer.css`、`dark-overrides.css`），按会话隔离排队队列并在输入框上方右对齐展示虚线圆角卡与 `↑ 立即发送` / `✎` / `×` 微操作，当前轮正常完成后 FIFO 自动接续，手动停止或失败时保留队列；③ `/compare` 接入一等后端 `compare_mode` 布尔字段，与 `/plan`、`/deep` 互斥切换、切会话自动复位、支持专属输入占位提示并经 `stripLegacyCompareBoilerplate` 防御性清洗历史会话遗留模板文本。0 新增裸 `px`/色值违规，回归见 `tests/javascript/research_web_fingpt_{m3,v3_m2,v3_m4}.test.mjs`。
 
+> **2026-12-30 FinGPT 提纲卡「可选口径补充」逐题步进问答**：`FinGPTPlanOutlineCard.tsx` 与 `messages-timeline.css` 将提纲确认卡的待确认问题由“点击后全部拼接进底部单个文本框”升级为逐题步进卡片（默认收起，展开后一次仅展示当前 1 题、顶部 `Q1`..`QN` 题签与 `1 / N` 翻页、独立单题输入、按 `Enter` 自动跳下一题、`Shift+Enter` 换行、`跳过`/`清空` 与末题自动收起回显 `已答 M / N 项`），自动剥离问题文本中的行内裸反引号（如 `` `688825.SH` ``），提交「开始研究」或「再改一版」时按 `问题N（原题）：回答` 结构化汇总并与底部通用补充要求分离；同时以高特异性焦点规则屏蔽全局 `workspace-polish.css` 的 `textarea:focus` 多余外框，0 新增裸 `px`/色值违规，回归见 `tests/javascript/research_web_fingpt_v3_m4.test.mjs`。
+
 ## FinGPT 问答与研究工作台
 
 FinGPT 快速问答汇总成功、失败和未确认的调用次数。展开检索记录可查看每次耗时和失败原因，包括数据源繁忙、超时、调用达到上限和请求被拒。旧会话保留当时记录的错误码。本地检索的日线默认截止到上海时区前一日，盘中价格另查报价。

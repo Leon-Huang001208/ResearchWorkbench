@@ -187,6 +187,10 @@ function cleanOutlineText(raw: string): string {
     .trim();
 }
 
+function cleanQuestionText(raw: string): string {
+  return cleanOutlineText(raw).replace(/`([^`\n]+)`/g, '$1').trim();
+}
+
 function isTechnicalNoiseLine(text: string): boolean {
   // Skip DataHub / MCP tool lists or pure methodology/convention specs
   const toolTokens = text.match(/`[a-z][a-z0-9_]{3,}`/g);
@@ -301,7 +305,7 @@ export function parsePlanOutline(markdown: string): ParsedPlanOutline {
     if (section === 'questions') {
       const qRaw = checkMatch?.[1] || topNumMatch?.[1] || bulletMatch?.[1] || '';
       if (qRaw) {
-        const cleanQ = cleanOutlineText(qRaw);
+        const cleanQ = cleanQuestionText(qRaw);
         if (cleanQ.length >= 4 && cleanQ.length <= 220 && questions.length < 6) {
           questions.push(cleanQ);
         }
@@ -551,6 +555,8 @@ export function FinGPTPlanOutlineCard({
   const [addingOpen, setAddingOpen] = useState(false);
   const [newItemText, setNewItemText] = useState('');
   const [questionsOpen, setQuestionsOpen] = useState(false);
+  const [activeQuestionIdx, setActiveQuestionIdx] = useState(0);
+  const [questionAnswers, setQuestionAnswers] = useState<Record<number, string>>({});
   const [supplementNote, setSupplementNote] = useState('');
   const [useDeep, setUseDeep] = useState(isDeepOrigin);
   const [submitting, setSubmitting] = useState(false);
@@ -561,6 +567,7 @@ export function FinGPTPlanOutlineCard({
   const cardRef = useRef<HTMLElement | null>(null);
   const addInputRef = useRef<HTMLInputElement | null>(null);
   const addSubInputRef = useRef<HTMLInputElement | null>(null);
+  const questionInputRef = useRef<HTMLTextAreaElement | null>(null);
   const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
   const saveTplInputRef = useRef<HTMLInputElement | null>(null);
   const rowBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -582,6 +589,8 @@ export function FinGPTPlanOutlineCard({
     setAddingOpen(false);
     setNewItemText('');
     setQuestionsOpen(false);
+    setActiveQuestionIdx(0);
+    setQuestionAnswers({});
     setSupplementNote('');
     setSubmitting(false);
     setSubmittedCount(null);
@@ -589,6 +598,17 @@ export function FinGPTPlanOutlineCard({
     setDraggedId(null);
     setDragOverId(null);
   }, [sourceKey, markdown]);
+
+  useEffect(() => {
+    if (!questionsOpen) return;
+    queueMicrotask(() => {
+      const el = questionInputRef.current;
+      if (!el) return;
+      el.focus();
+      const len = el.value.length;
+      el.setSelectionRange?.(len, len);
+    });
+  }, [questionsOpen, activeQuestionIdx]);
 
   useEffect(() => {
     setUseDeep(Boolean(defaultDeepResearch));
@@ -887,20 +907,55 @@ export function FinGPTPlanOutlineCard({
     setItems((prev) => prev.map((x) => ({ ...x, checked: !allChecked })));
   };
 
-  const handleQuickReplyQuestion = (idx: number) => {
-    const prefix = `问题${idx + 1}：`;
-    setSupplementNote((prev) => {
-      const trimmed = prev.trim();
-      if (trimmed.includes(prefix)) return prev;
-      return trimmed ? `${trimmed}\n${prefix}` : prefix;
+  const safeQuestionIdx = parsed.questions.length
+    ? Math.min(Math.max(activeQuestionIdx, 0), parsed.questions.length - 1)
+    : 0;
+  const currentQuestion = parsed.questions[safeQuestionIdx] || '';
+  const currentQuestionAnswer = questionAnswers[safeQuestionIdx] || '';
+  const isLastQuestion = safeQuestionIdx >= parsed.questions.length - 1;
+  const answeredQuestionCount = parsed.questions.reduce(
+    (acc, _, idx) => acc + ((questionAnswers[idx] || '').trim() ? 1 : 0),
+    0,
+  );
+
+  const handleQuestionAnswerChange = (value: string) => {
+    setQuestionAnswers((prev) => ({ ...prev, [safeQuestionIdx]: value }));
+  };
+
+  const handleQuestionAdvance = () => {
+    if (!isLastQuestion) {
+      setActiveQuestionIdx(safeQuestionIdx + 1);
+    } else {
+      setQuestionsOpen(false);
+    }
+  };
+
+  const handleQuestionSkip = () => {
+    setQuestionAnswers((prev) => {
+      if (!(safeQuestionIdx in prev)) return prev;
+      const next = { ...prev };
+      delete next[safeQuestionIdx];
+      return next;
     });
-    queueMicrotask(() => {
-      const el = noteInputRef.current;
-      if (!el) return;
-      el.focus();
-      const len = el.value.length;
-      el.setSelectionRange?.(len, len);
-    });
+    handleQuestionAdvance();
+  };
+
+  const handleQuestionStep = (delta: -1 | 1) => {
+    const nextIdx = safeQuestionIdx + delta;
+    if (nextIdx < 0 || nextIdx >= parsed.questions.length) return;
+    setActiveQuestionIdx(nextIdx);
+  };
+
+  const buildCombinedSupplementNote = (): string => {
+    const qaLines = parsed.questions
+      .map((q, idx) => {
+        const ans = (questionAnswers[idx] || '').trim();
+        if (!ans) return '';
+        return `问题${idx + 1}（${q}）：${ans}`;
+      })
+      .filter(Boolean);
+    const freeNote = supplementNote.trim();
+    return [...qaLines, ...(freeNote ? [freeNote] : [])].join('\n');
   };
 
   const closeAdd = () => {
@@ -993,7 +1048,7 @@ export function FinGPTPlanOutlineCard({
           })
           .filter((x): x is ConfirmedOutlineChapterSpec => x !== null)
       : [];
-    const extra = supplementNote.trim();
+    const extra = buildCombinedSupplementNote();
     const effectiveUseDeep = isDeepOrigin ? useDeep : false;
     const isParallel = effectiveUseDeep && chapters.length >= 2;
     const header = isParallel
@@ -1029,7 +1084,7 @@ export function FinGPTPlanOutlineCard({
         .map((s, sIdx) => `  ${idx + 1}.${sIdx + 1} ${s.text.trim()}`);
       return [head, ...subs];
     });
-    const extra = supplementNote.trim();
+    const extra = buildCombinedSupplementNote();
     const prompt = [
       '请结合我调整后的章节结构与补充说明，重新优化一版研究提纲（仍保持只读确认，暂不启动正式执行）：',
       ...chapterLines,
@@ -1049,9 +1104,11 @@ export function FinGPTPlanOutlineCard({
   };
 
   const notePlaceholder =
-    parsed.questions.length > 0
-      ? `回复上方 ${parsed.questions.length} 项待确认问题，或补充口径与交付要求（选填）…`
-      : '补充额外关注点、口径偏好或输出要求（选填）…';
+    parsed.questions.length > 0 && answeredQuestionCount > 0
+      ? `已逐题补充 ${answeredQuestionCount}/${parsed.questions.length} 项；如需其他要求可在此补充（选填）…`
+      : parsed.questions.length > 0
+        ? `其他补充要求（选填，上方 ${parsed.questions.length} 项待确认问题可展开逐题回复）…`
+        : '补充额外关注点、口径偏好或输出要求（选填）…';
   const noteRows = supplementNote.includes('\n') || supplementNote.length > 52 ? 2 : 1;
   const headerTitle = isDeepOrigin ? '深度研究' : '提纲规划';
   const parallelBadge = !isDeepOrigin
@@ -1062,7 +1119,7 @@ export function FinGPTPlanOutlineCard({
         ? '深度研究'
         : '单轮执行';
   const primaryCtaLabel = isDeepOrigin ? '开始研究' : '开始执行';
-  const canRevise = Boolean(isDirty || supplementNote.trim());
+  const canRevise = Boolean(isDirty || supplementNote.trim() || answeredQuestionCount > 0);
 
   return (
     <section
@@ -1598,38 +1655,147 @@ export function FinGPTPlanOutlineCard({
         >
           <button
             type="button"
-            className={`fg-plan-outline-questions-toggle${questionsOpen ? ' is-open' : ''}`}
+            className={`fg-plan-outline-questions-toggle${questionsOpen ? ' is-open' : ''}${answeredQuestionCount > 0 ? ' has-answers' : ''}`}
             data-plan-outline-questions-toggle="true"
             aria-expanded={questionsOpen}
             onClick={() => setQuestionsOpen((v) => !v)}
           >
             <span className="fg-plan-outline-questions-label">
-              可选口径补充 · {parsed.questions.length} 项（不填将按默认执行）
+              {answeredQuestionCount > 0
+                ? `可选口径补充 · 已答 ${answeredQuestionCount} / ${parsed.questions.length} 项`
+                : `可选口径补充 · ${parsed.questions.length} 项（不填将按默认执行）`}
             </span>
             <ShellIcon name="chevronDown" />
           </button>
           {questionsOpen && (
-            <div className="fg-plan-outline-questions-list">
-              {parsed.questions.map((q, qIdx) => {
-                const answered = new RegExp(`(?:问题\\s*${qIdx + 1}\\s*[：:]|Q\\s*${qIdx + 1}\\b)`, 'i').test(
-                  supplementNote,
-                );
-                return (
+            <div className="fg-plan-q-stepper" data-plan-outline-stepper="true">
+              <div className="fg-plan-q-stepper-head">
+                <div className="fg-plan-q-tabs" role="tablist" aria-label="待确认问题列表">
+                  {parsed.questions.map((q, qIdx) => {
+                    const isAns = Boolean((questionAnswers[qIdx] || '').trim());
+                    const isCur = qIdx === safeQuestionIdx;
+                    return (
+                      <button
+                        key={qIdx}
+                        type="button"
+                        role="tab"
+                        className={`fg-plan-q-tab${isCur ? ' is-active' : ''}${isAns ? ' is-answered' : ''}`}
+                        data-plan-outline-question={qIdx + 1}
+                        data-answered={isAns ? 'true' : undefined}
+                        aria-selected={isCur}
+                        aria-label={`问题 ${qIdx + 1}：${q}`}
+                        onClick={() => setActiveQuestionIdx(qIdx)}
+                      >
+                        {isAns && <ShellIcon name="check" />}
+                        <span className="is-num">Q{qIdx + 1}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="fg-plan-q-nav">
+                  <span className="fg-plan-q-progress is-num">
+                    {safeQuestionIdx + 1} / {parsed.questions.length}
+                  </span>
                   <button
-                    key={qIdx}
                     type="button"
-                    className={`fg-plan-outline-question-btn${answered ? ' is-answered' : ''}`}
-                    data-plan-outline-question={qIdx + 1}
-                    data-answered={answered ? 'true' : undefined}
-                    onClick={() => handleQuickReplyQuestion(qIdx)}
+                    className="fg-plan-q-nav-btn"
+                    data-plan-outline-question-prev="true"
+                    aria-label="上一题"
+                    disabled={safeQuestionIdx === 0}
+                    onClick={() => handleQuestionStep(-1)}
                   >
-                    <span className="fg-plan-outline-question-tag is-num">
-                      {answered ? <ShellIcon name="check" /> : `Q${qIdx + 1}`}
-                    </span>
-                    <span className="fg-plan-outline-question-text">{q}</span>
+                    <ShellIcon name="chevronLeft" />
                   </button>
-                );
-              })}
+                  <button
+                    type="button"
+                    className="fg-plan-q-nav-btn"
+                    data-plan-outline-question-next-arrow="true"
+                    aria-label="下一题"
+                    disabled={isLastQuestion}
+                    onClick={() => handleQuestionStep(1)}
+                  >
+                    <ShellIcon name="chevronRight" />
+                  </button>
+                </div>
+              </div>
+
+              <div
+                className="fg-plan-q-prompt"
+                data-plan-outline-question-prompt={safeQuestionIdx + 1}
+              >
+                {currentQuestion}
+              </div>
+
+              <div className="fg-plan-q-input-wrap">
+                <textarea
+                  ref={questionInputRef}
+                  className="fg-plan-q-input"
+                  data-plan-outline-question-input={safeQuestionIdx + 1}
+                  aria-label={`回答问题 ${safeQuestionIdx + 1}`}
+                  rows={
+                    currentQuestionAnswer.includes('\n') || currentQuestionAnswer.length > 48
+                      ? 2
+                      : 1
+                  }
+                  placeholder={
+                    isLastQuestion
+                      ? '输入你的口径，按 Enter 完成（留空按默认）…'
+                      : '输入你的口径，按 Enter 下一题（留空按默认）…'
+                  }
+                  value={currentQuestionAnswer}
+                  onChange={(e) => handleQuestionAnswerChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleRun();
+                    } else if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      handleQuestionAdvance();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setQuestionsOpen(false);
+                    }
+                  }}
+                />
+              </div>
+
+              <div className="fg-plan-q-stepper-foot">
+                <span className="fg-plan-q-hint">
+                  {isLastQuestion
+                    ? 'Enter 完成 · Shift+Enter 换行'
+                    : 'Enter 下一题 · Shift+Enter 换行'}
+                </span>
+                <div className="fg-plan-q-actions">
+                  {currentQuestionAnswer.trim().length > 0 && (
+                    <button
+                      type="button"
+                      className="fg-plan-q-action-btn"
+                      data-plan-outline-question-clear="true"
+                      onClick={() => handleQuestionAnswerChange('')}
+                    >
+                      清空
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="fg-plan-q-action-btn"
+                    data-plan-outline-question-skip="true"
+                    onClick={handleQuestionSkip}
+                  >
+                    跳过
+                  </button>
+                  <button
+                    type="button"
+                    className="fg-plan-q-action-btn is-next"
+                    data-plan-outline-question-next="true"
+                    onClick={handleQuestionAdvance}
+                  >
+                    <span>{isLastQuestion ? '完成' : '下一题'}</span>
+                    {!isLastQuestion && <ShellIcon name="arrowRight" />}
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </div>
