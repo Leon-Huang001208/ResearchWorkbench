@@ -27,13 +27,37 @@ export const DEFAULT_COMPARE_DIMENSIONS: CompareDimensionId[] = [
   'risk',
 ];
 
-function defaultCustomStartIso(): string {
-  const now = new Date();
-  now.setMonth(now.getMonth() - 6);
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function toIsoDate(d: Date): string {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function resolveCompareDateBounds(
+  windowId: CompareWindowId,
+  startDate?: string,
+  endDate?: string,
+): { start: string; end: string } {
+  const today = new Date();
+  const todayStr = toIsoDate(today);
+  if (windowId === 'custom' && startDate) {
+    return { start: startDate, end: endDate || todayStr };
+  }
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  if (windowId === '1m') start.setMonth(start.getMonth() - 1);
+  else if (windowId === '3m') start.setMonth(start.getMonth() - 3);
+  else if (windowId === '6m') start.setMonth(start.getMonth() - 6);
+  else if (windowId === 'ytd') start.setMonth(0, 1);
+  else if (windowId === '3y') start.setFullYear(start.getFullYear() - 3);
+  else if (windowId === '5y') start.setFullYear(start.getFullYear() - 5);
+  else start.setFullYear(start.getFullYear() - 1);
+  return { start: toIsoDate(start), end: todayStr };
+}
+
+function shortIsoDate(iso: string): string {
+  return iso.length === 10 ? iso.slice(2) : iso;
 }
 
 export function formatCompareRangeLabel(
@@ -41,16 +65,8 @@ export function formatCompareRangeLabel(
   startDate?: string,
   endDate?: string,
 ): string {
-  if (windowId === 'custom' && startDate) {
-    if (endDate) {
-      if (startDate.slice(0, 4) === endDate.slice(0, 4)) {
-        return `${startDate} ~ ${endDate.slice(5)}`;
-      }
-      return `${startDate.slice(2)} ~ ${endDate.slice(2)}`;
-    }
-    return `${startDate} 起`;
-  }
-  return WINDOW_OPTIONS.find((w) => w.id === windowId)?.label || '近1年';
+  const { start, end } = resolveCompareDateBounds(windowId, startDate, endDate);
+  return `${shortIsoDate(start)} ~ ${shortIsoDate(end)}`;
 }
 
 export function FinGPTCompareBar({
@@ -87,7 +103,8 @@ export function FinGPTCompareBar({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
   const canAddMore = tickers.length < 6;
-  const activeWindowLabel = formatCompareRangeLabel(windowId, startDate, endDate);
+  const resolvedBounds = resolveCompareDateBounds(windowId, startDate, endDate);
+  const activeWindowLabel = `${shortIsoDate(resolvedBounds.start)} ~ ${shortIsoDate(resolvedBounds.end)}`;
 
   const trimmedQuery = query.trim();
   const selectedSet = new Set(tickers.map((t) => t.symbol.trim().toUpperCase()));
@@ -395,7 +412,7 @@ export function FinGPTCompareBar({
             setMenuOpen((v) => !v);
           }}
         >
-          <span className={windowId === 'custom' ? 'is-num' : undefined}>{activeWindowLabel}</span>
+          <span className="is-num">{activeWindowLabel}</span>
           <ShellIcon name="chevronDown" className="ui-icon fg-compare-opts-chev" />
         </button>
 
@@ -442,8 +459,8 @@ export function FinGPTCompareBar({
               </>
             ) : (
               <FinGPTDateRangeCalendar
-                initialStart={startDate || defaultCustomStartIso()}
-                initialEnd={endDate}
+                initialStart={resolvedBounds.start}
+                initialEnd={windowId === 'custom' ? endDate : undefined}
                 onBack={() => setCustomView(false)}
                 onApply={({ startDate: s, endDate: e }) => {
                   onSelectTimeframe({ window: 'custom', startDate: s, endDate: e });
