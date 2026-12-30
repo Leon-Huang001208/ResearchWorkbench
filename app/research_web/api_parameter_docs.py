@@ -105,6 +105,7 @@ DEFAULTS: dict[str, str] = {
     "query:automation_id": "按自动化任务 ID 筛选",
     "query:before": "上一页返回的 next_before 运行 ID；返回该运行之后的较早记录",
     "query:beta_stage": "按主线 Beta 周期阶段筛选（startup、resonance、exhausted、overseas_suppressed、ebbing、watch）",
+    "query:broker": "按本地研报库券商目录筛选",
     "query:category": "分类筛选",
     "query:code": "证券代码",
     "query:cursor": "分页游标；续页时沿用上页返回的游标",
@@ -170,6 +171,30 @@ PREFIX_OVERRIDES: tuple[tuple[str, str, str, str], ...] = (
         "DataHub 超额纳入更新计划的审批单 ID",
     ),
     ("path", "draft_id", "/api/research/strategy-experiments/", "策略实验工作草稿 ID"),
+    (
+        "query",
+        "q",
+        "/api/research/research-drafts/local-catalog",
+        "按本地研报库文件名或路径关键词筛选",
+    ),
+    (
+        "query",
+        "limit",
+        "/api/research/research-drafts/local-catalog",
+        "本地研报库返回条数上限（1–200，默认 50）",
+    ),
+    (
+        "query",
+        "q",
+        "/api/research/research-drafts/",
+        "按 PIT 湖 ETF 代码或名称关键词筛选",
+    ),
+    (
+        "query",
+        "limit",
+        "/api/research/research-drafts/",
+        "回测载体返回条数上限（1–200，默认 50）",
+    ),
     (
         "query",
         "status",

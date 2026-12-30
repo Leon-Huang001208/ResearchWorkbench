@@ -23433,6 +23433,7 @@ Module docstring:
 Imports:
 - `core.observability`
 - `fastapi`
+- `pydantic`
 - `report_workflow_routes`
 - `report_workflows.draft_handoff`
 - `report_workflows.models`
@@ -23443,9 +23444,16 @@ Imports:
 - `typing`
 - `urllib.parse`
 
+Classes:
+- `LocalCatalogImportBody`
+- `EtfBacktestPlanBody`
+  - methods: _reject_bool_numeric
+
 Functions:
 - `_drafts`
 - `_authenticated_upload_drafts`
+- `list_local_catalog`
+- `import_local_catalog`
 - `sources`
 - `upload_pdf`
 - `preview_upload`
@@ -23461,6 +23469,8 @@ Functions:
 - `research`
 - `advance`
 - `page_text`
+- `backtest_vehicles`
+- `backtest_plan`
 - `detail`
 - `edit`
 
@@ -23688,11 +23698,13 @@ Imports:
 - `hashlib`
 - `json`
 - `math`
+- `os`
 - `pathlib`
 - `plistlib`
 - `re`
 - `sqlite3`
 - `subprocess`
+- `tempfile`
 - `threading`
 - `time`
 - `typing`
@@ -23701,7 +23713,7 @@ Imports:
 Classes:
 - `WorkDiskAccountVerifier`
   - Read-only PIT lake + authoritative statement verifier for M5/M6 real accounts.
-  - methods: __init__, _verify_workdisk_uuid, _open_lake_ro, _symbol_known, _fetch_bar, _fetch_nav, _check_trading_day, _verify_market_event, _load_receipts, _event_matches_receipt, _match_statement, _verify_backtest, _find_start, _verify_simulation_event, _verify_reconcile, __call__
+  - methods: __init__, _verify_workdisk_uuid, _open_lake_ro, _symbol_known, _first_bar_date, _fetch_bar, _fetch_nav, _check_trading_day, _verify_market_event, _load_receipts, _event_matches_receipt, _load_pit_replay_receipts, _effective_source, _match_statement, _verify_backtest, _find_start, _verify_simulation_event, _verify_reconcile, __call__
 
 Functions:
 - `_dec`
@@ -23713,6 +23725,8 @@ Functions:
 - `_context_today`
 - `write_account_receipt_json`
   - Operator/test helper to write an authoritative JSON statement receipt file.
+- `write_pit_replay_receipt_json`
+  - Atomically persist a tamper-evident `pit_lake_replay` receipt usable ONLY for M5 backtest.
 - `build_default_account_verifier`
   - Build default read-only WorkDisk PIT lake + statement account verifier for `service.py`.
 
@@ -23865,6 +23879,45 @@ Functions:
   - Single-period Host callback. No network, fallback interpolation or writes.
 
 
+## `app/research_web/research_rsi/etf_backtest_builder.py`
+
+Module docstring:
+> Read-only WorkDisk PIT lake M5 ETF auto-backtest planner & dry-run engine.
+
+Imports:
+- `__future__`
+- `account_verifier`
+- `calendar`
+- `contracts`
+- `core.observability`
+- `datetime`
+- `decimal`
+- `math`
+- `sqlite3`
+- `store`
+- `typing`
+
+Functions:
+- `_resolve_verifier`
+- `_month_end_date`
+- `_next_month_end_date`
+- `_dec`
+- `_round6`
+- `_round8`
+- `list_backtest_vehicles`
+  - Discover tradable ETFs from the read-only WorkDisk PIT lake.
+- `_load_symbol_bars`
+- `_load_symbol_navs`
+- `_load_trading_calendar`
+- `_load_index_closes`
+  - Load exact-symbol PIT index closes strictly read-only. Never cross-substitutes.
+- `detect_split_safe_dividends`
+  - Detect verified cash dividends per share without fabricating on split-ambiguous ETFs.
+- `_lookup_prev_or_on_index_close`
+- `build_etf_backtest_plan`
+  - Build a deterministic, PIT-verified M5 ETF backtest plan + dry-run preview.
+
+
 ## `app/research_web/research_rsi/evidence.py`
 
 Module docstring:
@@ -24008,6 +24061,49 @@ Functions:
 - `exchange`
 - `post`
   - Post unadjusted prices and local-currency costs. Leave prior snapshots intact.
+
+
+## `app/research_web/research_rsi/local_catalog.py`
+
+Module docstring:
+> Read-only WorkDisk local report PDF catalog and fail-closed per-account importer.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `core.observability`
+- `datetime`
+- `hashlib`
+- `os`
+- `pathlib`
+- `plistlib`
+- `stat`
+- `store`
+- `subprocess`
+- `threading`
+- `time`
+- `typing`
+
+Functions:
+- `clear_workdisk_uuid_cache`
+  - Reset cached WorkDisk APFS VolumeUUID probe results (for isolated tests).
+- `_is_reparse`
+- `_verify_workdisk_uuid`
+  - Enforce APFS VolumeUUID whenever reading under `/Volumes/WorkDisk`.
+- `_normalize_roots`
+  - Resolve configured `(prefix, directory)` roots and human-readable label.
+- `_owner_upload_shas_by_size`
+  - Index caller's own valid upload SHA-256 digests by byte size (A10 isolated).
+- `_hash_pdf_if_safe`
+  - Compute SHA-256 of a regular non-symlink PDF without following symlinks.
+- `_scan_root`
+  - Non-symlink-following walk collecting PDF metadata under a single root.
+- `list_catalog`
+  - List readable local PDF reports with per-account `imported` state.
+- `_resolve_catalog_target`
+  - Strictly validate and resolve a catalog `rel_path` without following symlinks.
+- `import_catalog_pdf`
+  - Read a verified local catalog PDF read-only and save it into caller's private uploads.
 
 
 ## `app/research_web/research_rsi/reproduction.py`
