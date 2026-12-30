@@ -248,6 +248,9 @@
         "tests/javascript/research_web_pit_cockpit.test.mjs",
         "tests/javascript/research_web_logic_os.test.mjs",
         "tests/javascript/research_web_logic_os_phase2.test.mjs",
+        "tests/javascript/research_web_rsi_m2a_ui.test.mjs",
+        "tests/javascript/research_web_rsi_m2m4_ui.test.mjs",
+        "tests/javascript/research_web_rsi_m5m7_ui.test.mjs",
         "app/research_web/ui_frontend/tests/report-schedule-simulation.test.mjs",
         "app/research_web/ui_frontend/tests/system-diagnostics.test.mjs"
       ]
@@ -353,7 +356,10 @@
         "tests/research_web/test_delivery_center.py",
         "tests/research_web/test_strategy_validation_engine.py",
         "tests/research_web/test_report_revision.py",
-        "tests/research_web/test_p3_knowledge_caps_cutover.py"
+        "tests/research_web/test_p3_knowledge_caps_cutover.py",
+        "tests/research_web/test_rsi_real_m2a.py",
+        "tests/research_web/test_rsi_real_data_and_account.py",
+        "tests/research_web/test_rsi_local_catalog_and_etf_backtest.py"
       ]
     },
     {
@@ -8370,6 +8376,20 @@
       "prefix": "/api/research/research-drafts"
     },
     {
+      "method": "GET",
+      "path": "/api/research/research-drafts/local-catalog",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/local-catalog",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/research-drafts/local-catalog/import",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/local-catalog/import",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
       "method": "POST",
       "path": "/api/research/research-drafts/preview",
       "source": "app/research_web/research_draft_routes.py",
@@ -8458,6 +8478,20 @@
       "path": "/api/research/research-drafts/{draft_id}/rsi",
       "source": "app/research_web/research_draft_routes.py",
       "declaredPath": "/{draft_id}/rsi",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/research-drafts/{draft_id}/rsi/backtest/plan",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/{draft_id}/rsi/backtest/plan",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/research-drafts/{draft_id}/rsi/backtest/vehicles",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/{draft_id}/rsi/backtest/vehicles",
       "prefix": "/api/research/research-drafts"
     },
     {

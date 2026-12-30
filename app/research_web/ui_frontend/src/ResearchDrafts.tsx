@@ -2,8 +2,11 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { Badge, Button, Field, StatusBanner } from './components';
 import { resolveCurrentAccountId } from './device-prefs';
 import { withReportsBase } from './reports/report-workspace-helpers';
+import { LocalReportImportControl, LocalReportPickerModal } from './rsi/LocalReportPickerModal';
 import { stageUrl } from './rsi-navigation';
 import './styles/research-drafts.css';
+
+export { LocalReportImportControl, LocalReportPickerModal };
 
 type Reference = { source_id: string; version: string };
 export type Source = Reference & {
@@ -209,6 +212,14 @@ function DraftPanel({ entry, account, hash, source }: Props & { account: string;
       void listSources(true);
     }
   };
+  const handleLocalImported = (imported: Source) => {
+    setUploadNotice(`已导入 ${imported.title} · 版本 ${imported.version.slice(0, 12)}`);
+    if (entry === 'projects') {
+      void openPreview(imported, 'preview');
+    } else {
+      void listSources(true);
+    }
+  };
   const openPreview = (ref: Reference, kind: 'preview' | 'report') => load(async signal => {
     if (!ref.source_id || !ref.version) return { kind: 'error', message: '研报链接缺少唯一的来源或版本，请核对链接。' };
     const preview = await request<Preview>('/preview', signal, reference(ref));
@@ -252,7 +263,10 @@ function DraftPanel({ entry, account, hash, source }: Props & { account: string;
     {entry !== 'today' && <div className="rwb-draft-row">
       <h2>{entry === 'projects' ? '研究草稿' : source ? '研报详情' : '研究项目 · 可用研报'}</h2>
       <div className="rwb-draft-actions">
-        {!source && screen.kind !== 'unavailable' && <PdfUploadControl current={current} onUploaded={handleUploaded} />}
+        {!source && screen.kind !== 'unavailable' && <>
+          <PdfUploadControl current={current} onUploaded={handleUploaded} />
+          <LocalReportImportControl current={current} onImported={handleLocalImported} />
+        </>}
         {source ? <a href={directory}>返回目录</a> : screen.kind === 'projects' && <a href="#/today">从今日页选择研报</a>}
       </div>
     </div>}
@@ -260,12 +274,16 @@ function DraftPanel({ entry, account, hash, source }: Props & { account: string;
     {screen.kind === 'unavailable' && <span role="status">当前账号暂不能使用研究草稿，请联系管理员确认访问权限。</span>}
     {screen.kind === 'ready' && !screen.items.length && <div className="rwb-draft-row">
       <span>暂无可用研报。</span>
-      <PdfUploadControl current={current} onUploaded={handleUploaded} />
+      <div className="rwb-draft-actions">
+        <PdfUploadControl current={current} onUploaded={handleUploaded} />
+        <LocalReportImportControl current={current} onImported={handleLocalImported} />
+      </div>
     </div>}
     {screen.kind === 'ready' && screen.items.length > 0 && <div className="rwb-draft-row">
       <div className="rwb-draft-copy"><strong>新建研究项目</strong><span>从研报保存问题，稍后核验原文。</span></div>
       <div className="rwb-draft-actions">
         <PdfUploadControl current={current} onUploaded={handleUploaded} />
+        <LocalReportImportControl current={current} onImported={handleLocalImported} />
         <Button size="sm" variant="primary" onClick={() => setScreen({ kind: 'sources', items: screen.items })}>选择研报</Button>
       </div>
     </div>}
@@ -274,7 +292,10 @@ function DraftPanel({ entry, account, hash, source }: Props & { account: string;
       {screen.restricted && <>草稿 · {screen.restricted.id} · </>}{screen.message}
     </StatusBanner>}
     {screen.kind === 'sources' && <>
-      {entry === 'today' && <PdfUploadControl current={current} onUploaded={handleUploaded} />}
+      {entry === 'today' && <div className="rwb-draft-actions">
+        <PdfUploadControl current={current} onUploaded={handleUploaded} />
+        <LocalReportImportControl current={current} onImported={handleLocalImported} />
+      </div>}
       {!screen.items.length && <span>暂无可用研报。</span>}
       {screen.items.map(item => <div className="rwb-draft-row" key={item.href}>
         <div className="rwb-draft-copy"><strong>{item.title}</strong><span>{item.sample ? '样例' : '研报'} · {item.origin} · 版本 {item.version}</span></div>

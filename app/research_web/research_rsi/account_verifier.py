@@ -20,10 +20,12 @@ import csv
 import hashlib
 import json
 import math
+import os
 import plistlib
 import re
 import sqlite3
 import subprocess
+import tempfile
 import threading
 import time
 from calendar import monthrange
@@ -43,6 +45,9 @@ log = get_logger(__name__)
 EXPECTED_WORKDISK_UUID = "2BC466D2-FD62-4395-86AC-45CFF653BC51"
 WORKDISK_MOUNT = "/Volumes/WorkDisk"
 RECEIPTS_DIRNAME = "rsi_account_receipts"
+SOURCE_BROKER_STATEMENT = "broker_statement"
+SOURCE_PIT_LAKE_REPLAY = "pit_lake_replay"
+_MAX_PIT_REPLAY_ENTRIES = 50
 _UUID_CACHE_TTL_SEC = 60.0
 _PRICE_TOL = Decimal("0.0001")
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
@@ -128,6 +133,89 @@ def write_account_receipt_json(
         **{k: v for k, v in document.items() if k not in ("schema", "owner", "account_id")},
     }
     target.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    return target
+
+
+def write_pit_replay_receipt_json(
+    receipt_root: Path,
+    owner: str,
+    account_id: str,
+    backtest_entry: dict[str, Any],
+) -> Path:
+    """Atomically persist a tamper-evident `pit_lake_replay` receipt usable ONLY for M5 backtest.
+
+    Stored separately from broker statements (`<account_id>.pit_replay.json`) so it never
+    clobbers an operator's broker statement file and is never consulted by M6 simulation/reconcile.
+    """
+    clean_owner = _safe_segment(owner)
+    clean_account = _safe_segment(account_id)
+    if not clean_owner or clean_owner == "local_primary" or not clean_account:
+        raise ValueError("invalid_account_receipt_identity")
+    if not isinstance(backtest_entry, dict):
+        raise TypeError("invalid_pit_replay_entry")
+    events_sha = str(backtest_entry.get("events_sha256") or "").strip()
+    symbol = str(backtest_entry.get("symbol") or "").strip()
+    rid = str(backtest_entry.get("receipt_id") or "").strip()
+    if not events_sha or not symbol or not rid:
+        raise ValueError("incomplete_pit_replay_entry")
+
+    account_dir = Path(receipt_root) / clean_owner
+    account_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    target = account_dir / f"{clean_account}.pit_replay.json"
+
+    existing_entries: list[dict[str, Any]] = []
+    if target.is_file():
+        try:
+            prev = json.loads(target.read_text(encoding="utf-8"))
+            if (
+                isinstance(prev, dict)
+                and prev.get("schema") == "rsi-account-receipts-v1"
+                and prev.get("source") == SOURCE_PIT_LAKE_REPLAY
+                and prev.get("owner") == clean_owner
+                and prev.get("account_id") == clean_account
+                and isinstance(prev.get("backtests"), list)
+            ):
+                existing_entries = [
+                    e
+                    for e in prev["backtests"]
+                    if isinstance(e, dict) and e.get("events_sha256") != events_sha
+                ]
+        except (OSError, ValueError):
+            existing_entries = []
+
+    normalized_entry = {
+        **backtest_entry,
+        "source": SOURCE_PIT_LAKE_REPLAY,
+        "account_id": clean_account,
+        "symbol": symbol,
+        "receipt_id": rid,
+        "events_sha256": events_sha,
+    }
+    entries = [*existing_entries[-(_MAX_PIT_REPLAY_ENTRIES - 1) :], normalized_entry]
+    payload = {
+        "schema": "rsi-account-receipts-v1",
+        "source": SOURCE_PIT_LAKE_REPLAY,
+        "owner": clean_owner,
+        "account_id": clean_account,
+        "backtests": entries,
+    }
+    encoded = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
+    tmp_name: str | None = None
+    try:
+        fd, tmp_name = tempfile.mkstemp(prefix="pit-replay-", dir=account_dir)
+        os.chmod(tmp_name, 0o600)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(encoded)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp_name, target)
+        tmp_name = None
+    finally:
+        if tmp_name is not None and os.path.exists(tmp_name):
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
     return target
 
 
@@ -236,14 +324,27 @@ class WorkDiskAccountVerifier:
                 return True
         return False
 
+    def _first_bar_date(self, conn: sqlite3.Connection, symbol: str) -> str | None:
+        if not _table_exists(conn, "bars_daily_raw"):
+            return None
+        row = conn.execute(
+            "SELECT MIN(trade_date) AS first_date FROM bars_daily_raw WHERE symbol = ?",
+            (symbol,),
+        ).fetchone()
+        if row is None or not row["first_date"]:
+            return None
+        return _normalize_date_str(str(row["first_date"]))
+
     def _fetch_bar(
         self, conn: sqlite3.Connection, symbol: str, trade_date: str, as_of_date: date
     ) -> dict[str, Any] | None:
         if not _table_exists(conn, "bars_daily_raw"):
             return None
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(bars_daily_raw)").fetchall()}
+        pct_expr = "pct_chg" if "pct_chg" in cols else "NULL AS pct_chg"
         row = conn.execute(
-            """
-            SELECT symbol, trade_date, open, high, low, close, volume, available_at, source
+            f"""
+            SELECT symbol, trade_date, open, high, low, close, volume, {pct_expr}, available_at, source
             FROM bars_daily_raw
             WHERE symbol = ?
               AND trade_date = ?
@@ -331,13 +432,43 @@ class WorkDiskAccountVerifier:
         if kind in ("fill", "order"):
             if event.get("adjusted", False) is not False or "index_price" in event:
                 return None
-            # For restricted/unexecuted fills in backtest, check calendar consistency
+            # For restricted/unexecuted fills in backtest, check calendar/listing/limit consistency.
             if kind == "fill" and (
-                event.get("trading_day") is False or event.get("suspended") is True
+                event.get("trading_day") is False
+                or event.get("suspended") is True
+                or event.get("eligible") is False
+                or event.get("limit_locked") is True
             ):
                 cal = self._check_trading_day(conn, ev_date)
                 if event.get("trading_day") is False and cal is True:
                     return None
+                if event.get("eligible") is False:
+                    first_date = self._first_bar_date(conn, symbol)
+                    if first_date is not None and ev_date >= first_date:
+                        bar = self._fetch_bar(conn, symbol, ev_date, as_of_date)
+                        if bar is not None:
+                            return None
+                    return _ref_id("pit-restricted", symbol, ev_date, "unlisted")
+                if event.get("limit_locked") is True:
+                    bar = self._fetch_bar(conn, symbol, ev_date, as_of_date)
+                    if bar is None:
+                        return None
+                    pct = _dec(bar.get("pct_chg"))
+                    low, high = _dec(bar.get("low")), _dec(bar.get("high"))
+                    price = _dec(event.get("price"))
+                    if (
+                        price is not None
+                        and low is not None
+                        and high is not None
+                        and not (low - _PRICE_TOL <= price <= high + _PRICE_TOL)
+                    ):
+                        return None
+                    if pct is not None:
+                        if abs(pct) < Decimal("9.9"):
+                            return None
+                    elif low is None or high is None or not _close_enough(low, high):
+                        return None
+                    return _ref_id("pit-restricted", symbol, ev_date, "limit_locked")
                 return _ref_id("pit-restricted", symbol, ev_date, str(kind))
             bar = self._fetch_bar(conn, symbol, ev_date, as_of_date)
             if bar is None:
@@ -533,12 +664,54 @@ class WorkDiskAccountVerifier:
                 return False
         return True
 
+    def _load_pit_replay_receipts(self, owner: str, account_id: str) -> dict[str, Any] | None:
+        """Load M5-only `pit_lake_replay` receipts from `<account_id>.pit_replay.json`."""
+        clean_owner = _safe_segment(owner)
+        clean_account = _safe_segment(account_id)
+        if not clean_owner or clean_owner == "local_primary" or not clean_account:
+            return None
+        path = self.receipt_root / clean_owner / f"{clean_account}.pit_replay.json"
+        if not path.is_file():
+            return None
+        try:
+            raw_bytes = path.read_bytes()
+            doc = json.loads(raw_bytes.decode("utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError):
+            log.warning("rsi_account_pit_replay_receipt_invalid")
+            return None
+        if (
+            not isinstance(doc, dict)
+            or doc.get("schema") != "rsi-account-receipts-v1"
+            or doc.get("source") != SOURCE_PIT_LAKE_REPLAY
+            or doc.get("owner") != clean_owner
+            or doc.get("account_id") != clean_account
+        ):
+            log.warning("rsi_account_pit_replay_identity_mismatch")
+            return None
+        doc["_file_sha256"] = hashlib.sha256(raw_bytes).hexdigest()
+        return doc
+
+    @staticmethod
+    def _effective_source(doc: dict[str, Any], entry: dict[str, Any] | None = None) -> str:
+        raw = (
+            entry.get("source")
+            if isinstance(entry, dict) and entry.get("source") not in (None, "")
+            else doc.get("source")
+        )
+        if raw in (None, ""):
+            return SOURCE_BROKER_STATEMENT
+        return str(raw).strip()
+
     def _match_statement(self, statement: dict[str, Any], receipts: dict[str, Any]) -> str | None:
         if not isinstance(statement, dict):
+            return None
+        if self._effective_source(receipts) != SOURCE_BROKER_STATEMENT:
             return None
         file_sha = receipts.get("_file_sha256", "")
         for entry in receipts.get("statements") or []:
             if not isinstance(entry, dict):
+                continue
+            if self._effective_source(receipts, entry) != SOURCE_BROKER_STATEMENT:
                 continue
             rid = entry.get("receipt_id")
             if not isinstance(rid, str) or not rid.strip():
@@ -581,7 +754,8 @@ class WorkDiskAccountVerifier:
             return None
 
         receipts = self._load_receipts(owner, account_id)
-        if receipts is None:
+        pit_replay_receipts = self._load_pit_replay_receipts(owner, account_id)
+        if receipts is None and pit_replay_receipts is None:
             return None
 
         conn = self._open_lake_ro()
@@ -605,35 +779,51 @@ class WorkDiskAccountVerifier:
                 if mref:
                     refs.append(mref)
 
-            # 2. Verify account ledger events against authoritative statement receipts.
-            file_sha = receipts.get("_file_sha256", "")
+            # 2. Verify account ledger events against broker statements OR M5-only pit_lake_replay receipts.
             events_digest = digest(events)
             bt_matched = False
-            for entry in receipts.get("backtests") or []:
-                if not isinstance(entry, dict):
-                    continue
-                rid = entry.get("receipt_id")
-                if not isinstance(rid, str) or not rid.strip():
-                    continue
-                if (
-                    entry.get("account_id", account_id) == account_id
-                    and entry.get("symbol") == symbol
-                    and _close_enough(
-                        entry.get("opening_cash"), account.get("cash"), Decimal("1e-8")
-                    )
-                    and (
-                        entry.get("events_sha256") == events_digest
-                        or (
-                            isinstance(entry.get("events"), list)
-                            and canonical(entry["events"]) == canonical(events)
+
+            candidate_docs = [doc for doc in (receipts, pit_replay_receipts) if doc is not None]
+            for doc in candidate_docs:
+                file_sha = doc.get("_file_sha256", "")
+                for entry in doc.get("backtests") or []:
+                    if not isinstance(entry, dict):
+                        continue
+                    src = self._effective_source(doc, entry)
+                    if src not in (SOURCE_BROKER_STATEMENT, SOURCE_PIT_LAKE_REPLAY):
+                        continue
+                    rid = entry.get("receipt_id")
+                    if not isinstance(rid, str) or not rid.strip():
+                        continue
+                    if (
+                        entry.get("account_id", account_id) != account_id
+                        or entry.get("symbol") != symbol
+                        or not _close_enough(
+                            entry.get("opening_cash"), account.get("cash"), Decimal("1e-8")
                         )
-                    )
-                ):
-                    refs.append(_ref_id("stmt-bt", rid.strip(), file_sha[:16]))
-                    bt_matched = True
+                    ):
+                        continue
+                    if src == SOURCE_PIT_LAKE_REPLAY:
+                        # Tamper-evident PIT replay receipts strictly require exact events_sha256 match.
+                        if entry.get("events_sha256") != events_digest:
+                            continue
+                        refs.append(_ref_id("pit-replay-bt", rid.strip(), file_sha[:16]))
+                        bt_matched = True
+                        break
+                    if entry.get("events_sha256") == events_digest or (
+                        isinstance(entry.get("events"), list)
+                        and canonical(entry["events"]) == canonical(events)
+                    ):
+                        refs.append(_ref_id("stmt-bt", rid.strip(), file_sha[:16]))
+                        bt_matched = True
+                        break
+                if bt_matched:
                     break
 
             if not bt_matched:
+                if receipts is None or self._effective_source(receipts) != SOURCE_BROKER_STATEMENT:
+                    return None
+                file_sha = receipts.get("_file_sha256", "")
                 receipt_events = receipts.get("events") or []
                 monetary_events = [
                     ev for ev in events if ev.get("kind") in ("fill", "dividend", "fee", "fx")
@@ -646,7 +836,8 @@ class WorkDiskAccountVerifier:
                         (
                             entry
                             for entry in receipt_events
-                            if self._event_matches_receipt(ev, entry, symbol=symbol)
+                            if self._effective_source(receipts, entry) == SOURCE_BROKER_STATEMENT
+                            and self._event_matches_receipt(ev, entry, symbol=symbol)
                         ),
                         None,
                     )
@@ -695,19 +886,20 @@ class WorkDiskAccountVerifier:
             return None
 
         receipts = self._load_receipts(owner, account_id)
-        if receipts is None:
+        if receipts is None or self._effective_source(receipts) != SOURCE_BROKER_STATEMENT:
             return None
 
         as_of_date = _context_today(context)
         default_date = as_of_date.isoformat()
         refs: list[str] = []
 
-        # Verify authoritative statement receipt for this event.
+        # Verify authoritative broker statement receipt for this event (never pit_lake_replay).
         matched = next(
             (
                 entry
                 for entry in (receipts.get("events") or [])
-                if self._event_matches_receipt(
+                if self._effective_source(receipts, entry) == SOURCE_BROKER_STATEMENT
+                and self._event_matches_receipt(
                     event,
                     entry,
                     symbol=symbol,
@@ -755,7 +947,7 @@ class WorkDiskAccountVerifier:
         if not isinstance(account_id, str) or not isinstance(statement, dict):
             return None
         receipts = self._load_receipts(owner, account_id)
-        if receipts is None:
+        if receipts is None or self._effective_source(receipts) != SOURCE_BROKER_STATEMENT:
             return None
         ref = self._match_statement(statement, receipts)
         if not ref:

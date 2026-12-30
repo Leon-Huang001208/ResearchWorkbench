@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "FinGPT `/compare` 升级为确定性多标的对比工作台（零 LLM 窗口/自定义区间重算、原生标的搜索条、中文区间日历与瑞士极简看板），合入最新主线 PR #670 后同步 API 手册与生成索引，保持 README 安装入口、端口与权限体系不变。",
+  "summary": "FinGPT `/compare` 升级为确定性多标的对比工作台（零 LLM 窗口/自定义区间重算、原生标的搜索条、中文区间日历与瑞士极简看板），合入最新主线 PR #671 后同步 API 手册与生成索引，保持 README 安装入口、端口与权限体系不变。",
   "reason": "README 描述的安装入口、Web 流程、端口、账号与权限体系均未变化，本次属于 FinGPT 对比模式的功能增强与视觉升级。"
 }
