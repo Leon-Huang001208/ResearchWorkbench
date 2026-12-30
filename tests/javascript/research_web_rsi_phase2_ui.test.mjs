@@ -52,11 +52,13 @@ test('RSI Phase-2 UI: rsi-model exports RSI_STRATEGY_TEMPLATES with zero runtime
     payloadFor,
   } = await importStrippedTs(RSI_MODEL_TS);
 
-  assert.deepEqual(Object.keys(RSI_STRATEGY_TEMPLATES), [
+  for (const key of [
     'pb_lf_60_inclusive_full',
     'composite_score_timing',
     'sector_rotation_top_k',
-  ]);
+  ]) {
+    assert.ok(Object.prototype.hasOwnProperty.call(RSI_STRATEGY_TEMPLATES, key), `Missing Phase-2 template: ${key}`);
+  }
   assert.equal(RSI_STRATEGY_TEMPLATES.pb_lf_60_inclusive_full.label, 'PB 分位择时');
   assert.equal(RSI_STRATEGY_TEMPLATES.composite_score_timing.label, '多因子综合择时');
   assert.equal(RSI_STRATEGY_TEMPLATES.sector_rotation_top_k.label, '行业轮动 Top-K');

@@ -2755,3 +2755,26 @@ def test_unified_lake_index_sh_csi_equivalence_and_sw1_without_total_return_alia
     plan_sw1 = reader.plan_read_through(q_sw1)
     assert plan_sw1 is not None and plan_sw1.status == "complete"
     assert len(plan_sw1.local_result.rows) == 2
+
+    # 4) Once H00922.CSI is persisted with source='akshare_csindex', LocalDataReader hits directly
+    conn2 = sqlite3.connect(db_path)
+    conn2.execute(
+        "INSERT INTO dim_assets VALUES ('H00922.CSI', '中证红利全收益', 'benchmark', '2008-05-26')"
+    )
+    for dt, px in (("2026-12-28", 12243.44), ("2026-12-29", 12238.22)):
+        conn2.execute(
+            """
+            INSERT INTO bars_daily_raw VALUES (
+                'H00922.CSI', ?, 'benchmark', NULL, NULL, NULL, ?, NULL, 4983398120,
+                49433000000, NULL, -0.04, 9.22, NULL, NULL, 0, ?, 'exchange_close', 'akshare_csindex'
+            )
+            """,
+            (dt, px, f"{dt}T15:00:00+08:00"),
+        )
+    conn2.commit()
+    conn2.close()
+    plan_tr = reader.plan_read_through(q_tr)
+    assert plan_tr is not None and plan_tr.status == "complete"
+    assert plan_tr.local_result.provider_id == "akshare"
+    assert len(plan_tr.local_result.rows) == 2
+    assert plan_tr.local_result.rows[-1]["close"] == 12238.22

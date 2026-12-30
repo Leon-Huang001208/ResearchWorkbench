@@ -59,6 +59,7 @@ _LAKE_SOURCE_TO_DATAHUB: dict[str, str] = {
     "baostock": "baostock",
     "baostock_gap_backfill": "baostock",
     "akshare": "akshare",
+    "akshare_csindex": "akshare",
     "akshare_sina_bj": "akshare",
     "akshare_sina_etf": "akshare",
     "akshare_sina_etf_daily": "akshare",

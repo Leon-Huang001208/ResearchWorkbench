@@ -1,5 +1,6 @@
 """Version-bound, replayable evidence inventories and explicit human decisions."""
 
+import math
 import re
 import unicodedata
 from collections import defaultdict
@@ -22,6 +23,29 @@ from .strategy_templates import (
 
 log = get_logger(__name__)
 
+RULE_GF_FIVE_DIM_DIVIDEND = "gf_five_dim_dividend"
+_GF_FIVE_DIM_DIMENSIONS = frozenset(
+    {"macro", "valuation", "crowding", "volatility", "price_volume"}
+)
+_GF_FIVE_DIM_ALLOWED_PARAMS = frozenset(
+    {
+        "enabled_dimensions",
+        "pct_threshold",
+        "window_months",
+        "mfi_oversold",
+        "active_only_equal_weight",
+    }
+)
+
+
+def _is_finite_number(value: object) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and -1e308 < value < 1e308
+    )
+
 
 class Window(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -30,6 +54,7 @@ class Window(BaseModel):
             "pb_lf_60_inclusive_full",
             "composite_score_timing",
             "sector_rotation_top_k",
+            "gf_five_dim_dividend",
         ]
         | None
     ) = None
@@ -187,8 +212,14 @@ _NEGATION_PREFIX = re.compile(r"(?:并非|不是|不再|不可|不得|无需|未
 _INVALIDATION_RE = re.compile(r"规则(?:已)?(?:无效|作废|废止|失效)")
 _PB_CONFLICTS = (
     _INVALIDATION_RE,
+    re.compile(r"(?:模型|策略|规则)(?:已)?(?:无效|作废|废止|失效|停用|暂停|禁止使用)"),
+    re.compile(
+        r"(?:并非|不是|不再|不可|不得|禁止|取消|否定)(?:使用|采用|执行|按)(?:该|此|上述)?(?:模型|策略|规则)"
+    ),
+    re.compile(r"(?:相互矛盾|规则冲突|口径冲突|规则矛盾)"),
     re.compile(r"(?:不(?:包)?含|剔除|排除)当期"),
     re.compile(r"(?:当期|立即|当日)执行"),
+    re.compile(r"(?:当月|本月|立即|当日)(?:空仓|清仓|减仓|降仓|执行)"),
     re.compile(
         r"(?:否则|未触发时?|pb(?:\(lf\))?分位(?:<|低于)80%时)(?:仓位)?(?:维持|保持|为|降至|减至)"
         r"(?!100%(?!\d))(?:\d+(?:\.\d+)?%|空仓)"
@@ -206,10 +237,6 @@ _PB_CONFLICTS = (
         r"pb(?:\(lf\))?分位(?:≥|>=|达到|高于等于|不低于)(?!80%(?!\d))\d+(?:\.\d+)?%时(?:由100%)?减仓"
     ),
     re.compile(
-        r"pb(?:\(lf\))?分位(?:≥|>=|达到|高于等于|不低于)80%时(?:由100%)?减仓"
-        r"(?!20个百分点)\d+(?:\.\d+)?(?:个百分点|%)"
-    ),
-    re.compile(
         r"pb(?:\(lf\))?分位(?:≥|>=|达到|高于等于|不低于)80%时(?:由100%)?"
         r"(?:不再|不可|不得|无需|未|不|非)(?:由100%)?减仓"
     ),
@@ -219,6 +246,60 @@ _PB_CONFLICTS = (
     re.compile(
         r"pb(?:\(lf\))?分位(?:不再|不可|不得|无需|未|不|非)(?:按|以|为|=)(?:近|过去)?60个月"
     ),
+    re.compile(
+        r"(?:下一个月|下个月|下月|次月|下期)(?:则|即)?(?:该(?:模块|维度|部分)|估值(?:模块|维度)|仓位)?"
+        r"(?:并非|不是|不再|不可|不得|无需|未|不|非|取消|禁止|否定)(?:空仓|清仓|降为0%|降至0%|减至0%|减仓|降仓)"
+    ),
+    re.compile(
+        r"(?:并非|不是|不再|不可|不得|无需|未|不|非|取消|禁止|否定)"
+        r"(?:下一个月|下个月|下月|次月|下期)?(?:空仓|清仓)"
+    ),
+    re.compile(
+        r"(?:月末|月底|月度|分位|pb(?:\(lf\))?分位|市净率(?:lf|\(lf\))?分位)?"
+        r"(?:达到|≥|>=|高于等于|不低于)80%时?"
+        r"(?:并非|不是|不再|不可|不得|无需|未|不|非|取消|禁止|否定)(?:触发|空仓|清仓|减仓|降仓)"
+    ),
+    re.compile(r"(?:改为|调整为|修正为|变更为)(?:滚动|近|过去)?(?!60个月)\d+个月分位"),
+)
+_PB_REDUCTION_VALUE_RE = re.compile(
+    r"pb(?:\(lf\))?分位(?:≥|>=|达到|高于等于|不低于)80%时(?:由100%)?减仓"
+    r"(\d+(?:\.\d+)?)(?:个百分点|%)"
+)
+_PB_TRANSITION_80_RE = re.compile(r"(?:由)?100%(?:->|→|降至|减至)80%(?!\d)")
+_PB_SENTENCE_CONFLICTS = (
+    re.compile(
+        r"(?:(?:pb(?:\(lf\))?|市净率(?:lf|\(lf\))?)?分位(?:数)?|月末|月底)"
+        r"(?:≥|>=|达到|高于等于|不低于|大于等于|超过)(?!80%(?!\d))\d+(?:\.\d+)?%"
+        r"[^。;!?]{0,16}(?:空仓|清仓|减仓|降仓|降至)"
+    ),
+    re.compile(
+        r"(?:滚动|近|过去)(?!60个月)\d+个月(?:历史)?(?:pb(?:\(lf\))?|市净率(?:lf|\(lf\))?)分位"
+    ),
+    re.compile(r"(?:市净率|pb)[^。;!?]{0,24}(?:滚动|近|过去)(?!60个月)\d+个月分位"),
+)
+_BROKER_PB_REQUIRED_PATTERNS = (
+    re.compile(r"(?:pb(?:\(lf\))?|市净率(?:lf|\(lf\))?)"),
+    re.compile(
+        r"(?:(?:滚动|近|过去)?60个月(?:历史)?(?:pb(?:\(lf\))?|市净率(?:lf|\(lf\))?)?分位(?:数)?"
+        r"|pb(?:\(lf\))?分位(?:[=为]|定义为|等于)(?:近|过去)?60个月)"
+    ),
+    re.compile(
+        r"(?:(?:pb(?:\(lf\))?|市净率(?:lf|\(lf\))?)?分位(?:数)?|月末|月底|月度|当)?"
+        r"(?:≥|>=|达到|高于等于|不低于|大于等于|超过)80%(?!\d)"
+    ),
+    re.compile(
+        r"(?:"
+        r"(?:下一个月|下个月|下月|次月|下期)(?:则|即)?"
+        r"(?:该(?:模块|维度|部分)|估值(?:模块|维度)|仓位)?"
+        r"(?:空仓|清仓|降为0%|降至0%|减至0%|转为现金|持有现金|持现金)"
+        r"|(?:空仓|清仓|降为0%|降至0%|减至0%|转为现金)"
+        r"(?:下一个月|下个月|下月|次月|下期)执行"
+        r"|(?:下一个月|下个月|下月|次月|下期)(?:则|即)?"
+        r"(?:仓位)?(?:由)?100%(?:->|→|降至|减至)(?:0%|80%)(?!\d)"
+        r"|(?:仓位)?(?:由)?100%(?:->|→|降至|减至)(?:0%|80%)(?!\d)"
+        r"(?:下一个月|下个月|下月|次月|下期)(?:执行|生效)"
+        r")"
+    ),
 )
 _MARKET_ALIASES = {
     "H00922.CSI": ("h00922.csi", "h00922", "000922", "中证红利"),
@@ -226,6 +307,7 @@ _MARKET_ALIASES = {
 }
 _FIELD_ALIASES = {
     "pb": ("pb", "市净率"),
+    "pb_lf": ("pb_lf", "pb(lf)", "市净率lf", "市净率(lf)", "市净率", "pb"),
     "volatility": ("volatility", "波动率"),
 }
 _MONTHLY_CADENCE_RE = re.compile(r"(?:月末|月度|每月|月底|月频|monthly)")
@@ -234,6 +316,9 @@ _COMPOSITE_AFFIRMATIVE_RE = re.compile(
 )
 _SECTOR_AFFIRMATIVE_RE = re.compile(
     r"(?:行业轮动|板块轮动|轮动|top\d+|前\d+(?:个|大)?行业|等权|预期共振|rotation)"
+)
+_GF_FIVE_DIM_AFFIRMATIVE_RE = re.compile(
+    r"(?:五维度|五类(?:指标|维度|各占)|仓位管理|择时|分位(?:数)?|空仓|减仓|等权|各占20%|mfi|five_dim)"
 )
 _COMMON_TEMPLATE_CONFLICTS = (
     _INVALIDATION_RE,
@@ -260,6 +345,21 @@ _SECTOR_CONFLICTS = (
     ),
     re.compile(r"(?:并非|不是|不再|不可|不得|非|不)等权"),
 )
+_GF_FIVE_DIM_CONFLICTS = (
+    *_COMMON_TEMPLATE_CONFLICTS,
+    re.compile(
+        r"(?:五维度|五类|红利择时|仓位管理)(?:模型|框架|策略|规则)?(?:已)?(?:失效|作废|废止|无效|停用)"
+    ),
+    re.compile(
+        r"(?:并非|不是|不再|不可|不得|禁止|取消|否定)(?:使用|采用|执行|按)?(?:五维度|五类|红利择时|仓位管理|等权|空仓)"
+    ),
+    re.compile(r"(?:并非|不是|不再|不可|不得|非|不)等权"),
+    re.compile(
+        r"(?:下一个月|下个月|下月|次月|下期)(?:则|即)?(?:该(?:模块|维度|部分)|估值(?:模块|维度)|仓位)?"
+        r"(?:并非|不是|不再|不可|不得|无需|未|不|非|取消|禁止|否定)(?:空仓|清仓|减仓|降仓)"
+    ),
+    re.compile(r"(?:当月|本月|立即|当日)(?:空仓|清仓|减仓|降仓|执行)"),
+)
 
 
 def _normalize(text):
@@ -273,13 +373,36 @@ def _iter_clauses(texts):
                 yield clause
 
 
-def _has_pb_conflict(texts) -> bool:
-    """Return True if any clause contains an explicit negation, invalidation or competing PB rule."""
-    for clause in _iter_clauses(texts):
+def _iter_sentences(texts):
+    for text in texts:
+        for sentence in re.split(r"[。;!?]", _normalize(text)):
+            if sentence:
+                yield sentence
+
+
+def _has_pb_conflict(texts, *, reduction: float = 0.2) -> bool:
+    """Return True if any clause or sentence contains explicit negation, invalidation or competing PB rules."""
+    text_list = list(texts)
+    expected_pct = reduction * 100.0
+    for sentence in _iter_sentences(text_list):
+        if any(pattern.search(sentence) for pattern in _PB_SENTENCE_CONFLICTS):
+            return True
+    for clause in _iter_clauses(text_list):
         if any(pattern.search(clause) for pattern in _PB_CONFLICTS):
+            return True
+        for match in _PB_REDUCTION_VALUE_RE.finditer(clause):
+            if not math.isclose(float(match.group(1)), expected_pct, abs_tol=1e-6):
+                return True
+        if _PB_TRANSITION_80_RE.search(clause) and not math.isclose(
+            expected_pct, 20.0, abs_tol=1e-6
+        ):
             return True
         for pattern in _PB_CLAUSES:
             for match in re.finditer(pattern, clause):
+                if _NEGATION_PREFIX.search(clause[: match.start()]):
+                    return True
+        for pattern in _BROKER_PB_REQUIRED_PATTERNS[1:]:
+            for match in pattern.finditer(clause):
                 if _NEGATION_PREFIX.search(clause[: match.start()]):
                     return True
     return False
@@ -301,12 +424,13 @@ def _has_affirmative(texts, pattern) -> bool:
     return False
 
 
-def _pb_clauses(texts):
+def _pb_clauses(texts, *, reduction: float = 0.2):
     """Return True when all required affirmative PB clauses appear without competing instructions."""
-    if _has_pb_conflict(texts):
+    text_list = list(texts)
+    if _has_pb_conflict(text_list, reduction=reduction):
         return False
     found = set()
-    for clause in _iter_clauses(texts):
+    for clause in _iter_clauses(text_list):
         for pattern in _PB_CLAUSES:
             if pattern in found:
                 continue
@@ -314,6 +438,70 @@ def _pb_clauses(texts):
             if match and not _NEGATION_PREFIX.search(clause[: match.start()]):
                 found.add(pattern)
     return len(found) == len(_PB_CLAUSES)
+
+
+def _pb_broker_clauses(texts, *, reduction: float = 0.2) -> bool:
+    """Accept real broker PB phrasing (e.g. GF p.10 60m rolling pct >=80% -> next month cash)."""
+    text_list = list(texts)
+    if _has_pb_conflict(text_list, reduction=reduction):
+        return False
+    found: set[int] = set()
+    for clause in _iter_clauses(text_list):
+        for idx, pattern in enumerate(_BROKER_PB_REQUIRED_PATTERNS):
+            if idx in found:
+                continue
+            match = pattern.search(clause)
+            if match and not _NEGATION_PREFIX.search(clause[: match.start()]):
+                found.add(idx)
+    return len(found) == len(_BROKER_PB_REQUIRED_PATTERNS)
+
+
+def _validate_pb_strategy_params(rule: dict[str, Any]) -> tuple[float, bool]:
+    """Validate optional strategy_params for pb_lf_60_inclusive_full (`reduction` in (0, 1])."""
+    raw = rule.get("strategy_params")
+    if raw in (None, {}):
+        return 0.2, True
+    if not isinstance(raw, dict) or set(raw) != {"reduction"}:
+        return 0.2, False
+    val = raw["reduction"]
+    if not _is_finite_number(val) or not (0.0 < float(val) <= 1.0):
+        return 0.2, False
+    return float(val), True
+
+
+def _validate_gf_five_dim_params(rule: dict[str, Any]) -> bool:
+    """Validate structured rule & optional strategy_params for gf_five_dim_dividend."""
+    if not rule.get("market"):
+        return False
+    raw = rule.get("strategy_params")
+    if raw is None:
+        return True
+    if not isinstance(raw, dict) or not (set(raw) <= _GF_FIVE_DIM_ALLOWED_PARAMS):
+        return False
+    if "enabled_dimensions" in raw:
+        dims = raw["enabled_dimensions"]
+        if (
+            not isinstance(dims, list)
+            or not dims
+            or len(set(dims)) != len(dims)
+            or any(not isinstance(d, str) or d not in _GF_FIVE_DIM_DIMENSIONS for d in dims)
+        ):
+            return False
+    if "pct_threshold" in raw:
+        val = raw["pct_threshold"]
+        if not _is_finite_number(val) or not (0.0 < float(val) <= 1.0):
+            return False
+    if "window_months" in raw:
+        val = raw["window_months"]
+        if type(val) is not int or not (1 <= val <= 240):
+            return False
+    if "mfi_oversold" in raw:
+        val = raw["mfi_oversold"]
+        if not _is_finite_number(val) or not (0.0 <= float(val) <= 100.0):
+            return False
+    return not (
+        "active_only_equal_weight" in raw and type(raw["active_only_equal_weight"]) is not bool
+    )
 
 
 def _market_supported(market: str, quotes: list[str]) -> bool:
@@ -341,9 +529,14 @@ def _supported(rule, confirmed, pages):
         )
 
     if strategy == RULE_PB_LF_60:
-        if rule.get("strategy_params") not in (None, {}):
+        reduction, params_ok = _validate_pb_strategy_params(rule)
+        if not params_ok:
             return False
-        if rule.get("market") != "H00922.CSI" or rule["months"] < 60 or "pb" not in rule["fields"]:
+        if (
+            rule.get("market") != "H00922.CSI"
+            or rule["months"] < 60
+            or not ({"pb", "pb_lf"} & set(rule["fields"]))
+        ):
             return False
 
         year, month = rule["end_month"].split("-")
@@ -369,7 +562,26 @@ def _supported(rule, confirmed, pages):
             return False
         # Re-read complete page contexts too. Selecting only a positive substring
         # must not hide a negation, a correction or a conflicting default elsewhere.
-        return _pb_clauses(quotes) and not _has_pb_conflict(page["text"] for page in pages)
+        raw_quotes = [i["quote"] for i in confirmed]
+        raw_pages = [page["text"] for page in pages]
+        if _has_pb_conflict(raw_pages, reduction=reduction):
+            return False
+        return _pb_clauses(raw_quotes, reduction=reduction) or _pb_broker_clauses(
+            raw_quotes, reduction=reduction
+        )
+
+    if strategy == RULE_GF_FIVE_DIM_DIVIDEND:
+        if not quotes or not _validate_gf_five_dim_params(rule):
+            return False
+        if not _market_supported(rule["market"], quotes):
+            return False
+        if not any(_MONTHLY_CADENCE_RE.search(q) for q in quotes):
+            return False
+        raw_quotes = [i["quote"] for i in confirmed]
+        raw_pages = [page["text"] for page in pages]
+        if not _has_affirmative(raw_quotes, _GF_FIVE_DIM_AFFIRMATIVE_RE):
+            return False
+        return not _has_template_conflict((*raw_quotes, *raw_pages), _GF_FIVE_DIM_CONFLICTS)
 
     if strategy in (RULE_COMPOSITE_SCORE_TIMING, RULE_SECTOR_ROTATION_TOP_K):
         if not quotes or validate_template_rule(rule):
@@ -523,6 +735,7 @@ def apply(action: str, payload: dict, context: dict) -> dict:
     else:
         manual_items = None
         extract_page_range = None
+        extract_chunk_pages = None
         if payload:
             if context["mode"] != "real":
                 raise StoreError("请核对手工登记清单", "invalid_inventory", 422)
@@ -531,17 +744,23 @@ def apply(action: str, payload: dict, context: dict) -> dict:
                 if not payload["items"]:
                     raise StoreError("请核对手工登记清单", "invalid_inventory", 422)
                 manual_items = payload["items"]
-            elif keys == {"page_range"} or keys == {"start_page", "end_page"}:
-                from .sources import normalize_page_range
-
-                raw_range = (
-                    payload["page_range"]
-                    if keys == {"page_range"}
-                    else {"start_page": payload["start_page"], "end_page": payload["end_page"]}
-                )
-                extract_page_range = normalize_page_range(raw_range, total)
             else:
-                raise StoreError("请核对手工登记清单", "invalid_inventory", 422)
+                from .sources import normalize_chunk_pages, normalize_page_range
+
+                range_keys = keys - {"chunk_pages"}
+                if not keys <= {"page_range", "start_page", "end_page", "chunk_pages"}:
+                    raise StoreError("请核对手工登记清单", "invalid_inventory", 422)
+                if range_keys not in (set(), {"page_range"}, {"start_page", "end_page"}):
+                    raise StoreError("请核对手工登记清单", "invalid_inventory", 422)
+                if "chunk_pages" in keys:
+                    extract_chunk_pages = normalize_chunk_pages(payload["chunk_pages"])
+                if range_keys == {"page_range"}:
+                    extract_page_range = normalize_page_range(payload["page_range"], total)
+                elif range_keys == {"start_page", "end_page"}:
+                    extract_page_range = normalize_page_range(
+                        {"start_page": payload["start_page"], "end_page": payload["end_page"]},
+                        total,
+                    )
         method = (
             "manual"
             if manual_items is not None
@@ -552,14 +771,16 @@ def apply(action: str, payload: dict, context: dict) -> dict:
         if manual_items is not None:
             raw = manual_items
         elif callable(extractor) and any(p["text"].strip() for p in pages):
+            scoped_doc = document
             if extract_page_range is not None:
                 start, end = extract_page_range
                 scoped_pages = [p for p in pages if start <= p["page"] <= end]
-                scoped_doc = {**document, "pages": scoped_pages, "page_range": [start, end]}
+                scoped_doc = {**scoped_doc, "pages": scoped_pages, "page_range": [start, end]}
                 result["page_range"] = [start, end]
-                raw = extractor(scoped_doc)
-            else:
-                raw = extractor(document)
+            if extract_chunk_pages is not None:
+                scoped_doc = {**scoped_doc, "chunk_pages": extract_chunk_pages}
+                result["chunk_pages"] = extract_chunk_pages
+            raw = extractor(scoped_doc)
         else:
             raw = []
         if not raw:

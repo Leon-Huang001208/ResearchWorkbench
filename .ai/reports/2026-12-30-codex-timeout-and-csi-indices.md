@@ -11,7 +11,8 @@
 2. **中证全收益/价格指数（`.CSI`）、申万一级行业指数（`801xxx.SI`）与北证指数（`899xxx.BJ`）打通（`task_contracts.py`、`providers_akshare.py`、`local_store/reader.py`）**
    - 扩展 `_CN_INDEX_PATTERN` 与 `_CN_INDEX_QUOTE_PATTERN` 接收 `(?:000xxx|93xxxx|[HN]xxxxx).CSI`、`801xxx.SI` 与 `899xxx.BJ`，避免 `H00922.CSI` 等在契约层即被 `invalid_index_identity` 拦截。
    - `providers_akshare.py` 对 `.CSI` 接入免密钥中证官方 `ak.stock_zh_index_hist_csindex`（规范化 `turnover` 亿元→元、`pe_ttm`、`constituent_count`、严格 `NaN -> None`），并将之作为 `000/93xxxx.SH` 故障兜底；`get_index_quote` 对 `.CSI`/`.SI` 路由至近 20 日 `market_bars` 返回最新官方日频行情与估值。
-   - `local_store/reader.py` 放行 `801xxx.SI`（WorkDisk 31 个申万一级行业 1999 至今）与价格指数 `.SH`↔`.CSI` 同口径读穿，严禁将 `H/N` 全收益与价格指数混用。
+   - `local_store/reader.py` 登记 `akshare_csindex -> akshare` 血统映射，放行 `801xxx.SI`（WorkDisk 31 个申万一级行业 1999 至今）与价格指数 `.SH`↔`.CSI` 同口径读穿，严禁将 `H/N` 全收益与价格指数混用。
+   - `research_engine/ingest/daily_equity_sync.py` 新增 `sync_csi_official_indices_incremental` 覆盖 12 只核心中证全收益与宽基指数（`H00922.CSI`、`H00300.CSI`、`H00905.CSI`、`H00852.CSI`、`H00016.CSI`、`H30269.CSI`、`000922.CSI`、`000510.CSI`、`932000.CSI`、`000688.SH`、`000016.SH`、`899050.BJ`），接入每日盘后增量同步并完成 WorkDisk 全历史回补。
 
 ## 独立评审记录
 
