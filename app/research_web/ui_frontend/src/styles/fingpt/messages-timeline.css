@@ -935,21 +935,30 @@
   align-items: center;
   gap: var(--space-1-5);
 }
-.fg-plan-outline-tpl-input {
+.fg-plan-outline-tpl-input,
+#app .app-shell #main .fg-plan-outline-card input.fg-plan-outline-tpl-input {
   flex: 1 1 auto;
   min-width: 0;
   height: var(--space-7);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--control-line);
-  border-radius: var(--radius-md);
-  background: var(--surface);
+  padding: 0 0 var(--space-px);
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+  border-radius: 0;
+  background: transparent;
   color: var(--text);
   font: inherit;
   font-size: var(--text-xs);
-}
-.fg-plan-outline-tpl-input:focus {
+  box-shadow: none;
   outline: none;
-  border-color: var(--text);
+}
+.fg-plan-outline-tpl-input:focus,
+.fg-plan-outline-tpl-input:focus-visible,
+#app .app-shell #main .fg-plan-outline-card input.fg-plan-outline-tpl-input:focus,
+#app .app-shell #main .fg-plan-outline-card input.fg-plan-outline-tpl-input:focus-visible {
+  outline: none;
+  border: 0;
+  border-bottom: 1px solid var(--text);
+  box-shadow: none;
 }
 .fg-plan-outline-count {
   padding: var(--space-0-5) var(--space-1-5);
@@ -963,7 +972,6 @@
   transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
 }
 .fg-plan-outline-count:hover {
-  background: var(--hover);
   color: var(--text);
 }
 .fg-plan-outline-list {
@@ -979,7 +987,7 @@
   display: flex;
   flex-direction: column;
   padding: 0;
-  border-radius: var(--radius-md);
+  border-radius: 0;
   transition: opacity var(--duration-fast) var(--ease-standard);
 }
 .fg-plan-outline-row-head {
@@ -988,11 +996,8 @@
   align-items: flex-start;
   gap: var(--space-2-5);
   padding: var(--space-2) var(--space-2-5);
-  border-radius: var(--radius-md);
-  transition: background-color var(--duration-fast) var(--ease-standard);
-}
-.fg-plan-outline-row:not(.is-editing) .fg-plan-outline-row-head:hover {
-  background: color-mix(in srgb, var(--hover) 58%, transparent);
+  border-radius: 0;
+  background: transparent;
 }
 .fg-plan-outline-row.is-editing .fg-plan-outline-row-head {
   background: transparent;
@@ -1142,24 +1147,32 @@
   flex-direction: column;
   gap: var(--space-1-5);
 }
-.fg-plan-outline-editor {
+.fg-plan-outline-editor,
+#app .app-shell #main .fg-plan-outline-card textarea.fg-plan-outline-editor {
   width: 100%;
-  min-height: 2.25rem;
-  padding: var(--space-1-5) var(--space-2-5);
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
-  border-radius: var(--radius-md);
-  background: var(--surface);
+  min-height: 0;
+  padding: 0 0 var(--space-1-5);
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+  border-radius: 0;
+  background: transparent;
   color: var(--text);
   font: inherit;
   font-size: var(--text-sm);
   line-height: var(--leading-normal);
   resize: none;
-  transition: border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
-}
-.fg-plan-outline-editor:focus {
+  box-shadow: none;
   outline: none;
-  border-color: color-mix(in srgb, var(--accent) 58%, var(--line));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+  transition: border-color var(--duration-fast) var(--ease-standard);
+}
+.fg-plan-outline-editor:focus,
+.fg-plan-outline-editor:focus-visible,
+#app .app-shell #main .fg-plan-outline-card textarea.fg-plan-outline-editor:focus,
+#app .app-shell #main .fg-plan-outline-card textarea.fg-plan-outline-editor:focus-visible {
+  outline: none;
+  border: 0;
+  border-bottom: 1px solid var(--text);
+  box-shadow: none;
 }
 .fg-plan-outline-editor-bar {
   display: flex;
@@ -1170,41 +1183,45 @@
 .fg-plan-outline-editor-tip {
   font-size: var(--text-2xs);
   color: var(--muted);
-  opacity: 0.78;
+  opacity: 0.68;
 }
 .fg-plan-outline-editor-btns {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-3-5);
 }
 .fg-plan-outline-editor-btn {
-  height: var(--space-6);
-  padding: 0 var(--space-2);
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-0-5) 0;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: transparent;
   color: var(--muted);
   font: inherit;
   font-size: var(--text-xs);
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+  transition: color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard);
 }
-.fg-plan-outline-editor-btn:hover {
-  background: var(--hover);
+.fg-plan-outline-editor-btn:hover:not(:disabled) {
   color: var(--text);
 }
+.fg-plan-outline-editor-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
 .fg-plan-outline-editor-btn.is-primary {
-  padding: 0 var(--space-2-5);
-  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
-  color: var(--accent);
+  padding: var(--space-0-5) 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
   font-weight: var(--weight-medium);
 }
-.fg-plan-outline-editor-btn.is-primary:hover {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
-  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
-  color: var(--accent);
+.fg-plan-outline-editor-btn.is-primary:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text);
+  opacity: 0.72;
 }
 .fg-plan-outline-row-actions {
   flex: none;
@@ -1263,9 +1280,9 @@
   align-items: center;
   gap: var(--space-0-5);
   height: var(--space-6);
-  padding: 0 var(--space-1-5);
+  padding: 0 var(--space-1);
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: transparent;
   color: var(--muted);
   font: inherit;
@@ -1273,11 +1290,11 @@
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+  transition: color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard);
 }
 .fg-plan-outline-sub-toggle:hover,
 .fg-plan-outline-sub-toggle.is-open {
-  background: var(--hover);
+  background: transparent;
   color: var(--text);
 }
 .fg-plan-outline-sub-toggle:focus {
@@ -1310,11 +1327,8 @@
   align-items: flex-start;
   gap: var(--space-2);
   padding: var(--space-1) var(--space-1-5);
-  border-radius: var(--radius-sm);
-  transition: background-color var(--duration-fast) var(--ease-standard);
-}
-.fg-plan-subtask-row:hover:not(.is-editing) {
-  background: color-mix(in srgb, var(--hover) 48%, transparent);
+  border-radius: 0;
+  background: transparent;
 }
 .fg-plan-subtask-row.is-unchecked .fg-plan-subtask-text,
 .fg-plan-subtask-row.is-unchecked .fg-plan-subtask-num {
@@ -1366,24 +1380,30 @@
   outline-offset: 2px;
   border-radius: var(--radius-xs);
 }
-.fg-plan-subtask-input {
+.fg-plan-subtask-input,
+#app .app-shell #main .fg-plan-outline-card input.fg-plan-subtask-input {
   flex: 1 1 auto;
   min-width: 0;
   padding: 0 0 var(--space-px);
   border: 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--accent) 48%, var(--line));
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
   border-radius: 0;
   background: transparent;
   color: var(--text);
   font: inherit;
   font-size: var(--text-xs);
   line-height: var(--leading-normal);
+  box-shadow: none;
+  outline: none;
 }
 .fg-plan-subtask-input:focus,
-.fg-plan-subtask-input:focus-visible {
+.fg-plan-subtask-input:focus-visible,
+#app .app-shell #main .fg-plan-outline-card input.fg-plan-subtask-input:focus,
+#app .app-shell #main .fg-plan-outline-card input.fg-plan-subtask-input:focus-visible {
   outline: none;
+  border: 0;
+  border-bottom: 1px solid var(--text);
   box-shadow: none;
-  border-bottom-color: var(--accent);
 }
 .fg-plan-subtask-remove {
   flex: none;
@@ -1393,20 +1413,20 @@
   height: var(--space-5);
   padding: 0;
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: 0;
   background: transparent;
   color: var(--muted);
   opacity: 0;
   cursor: pointer;
-  transition: opacity var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+  transition: opacity var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
 }
 .fg-plan-subtask-row:hover .fg-plan-subtask-remove,
 .fg-plan-subtask-row:has(:focus-visible) .fg-plan-subtask-remove {
-  opacity: 0.85;
+  opacity: 0.72;
 }
 .fg-plan-subtask-remove:hover {
   opacity: 1;
-  background: var(--hover);
+  background: transparent;
   color: var(--text);
 }
 .fg-plan-subtask-remove:focus {
@@ -1428,16 +1448,16 @@
   height: var(--space-6);
   padding: 0 var(--space-1-5);
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 0;
   background: transparent;
   color: var(--muted);
   font: inherit;
   font-size: var(--text-2xs);
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+  transition: color var(--duration-fast) var(--ease-standard);
 }
 .fg-plan-subtask-add-trigger:hover {
-  background: color-mix(in srgb, var(--hover) 70%, transparent);
+  background: transparent;
   color: var(--text);
 }
 .fg-plan-subtask-add-trigger:focus {
@@ -1454,27 +1474,33 @@
 .fg-plan-subtask-add {
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
-  padding: var(--space-0-5) var(--space-1-5);
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-1-5);
 }
-.fg-plan-subtask-add-input {
+.fg-plan-subtask-add-input,
+#app .app-shell #main .fg-plan-outline-card input.fg-plan-subtask-add-input {
   flex: 1 1 auto;
   min-width: 0;
   height: var(--space-6);
   padding: 0 0 var(--space-px);
   border: 0;
-  border-bottom: 1px solid var(--control-line);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
   border-radius: 0;
   background: transparent;
   color: var(--text);
   font: inherit;
   font-size: var(--text-xs);
+  box-shadow: none;
+  outline: none;
 }
 .fg-plan-subtask-add-input:focus,
-.fg-plan-subtask-add-input:focus-visible {
+.fg-plan-subtask-add-input:focus-visible,
+#app .app-shell #main .fg-plan-outline-card input.fg-plan-subtask-add-input:focus,
+#app .app-shell #main .fg-plan-outline-card input.fg-plan-subtask-add-input:focus-visible {
   outline: none;
+  border: 0;
+  border-bottom: 1px solid var(--text);
   box-shadow: none;
-  border-bottom-color: var(--accent);
 }
 @media (hover: none) {
   .fg-plan-outline-edit-btn,
@@ -1491,7 +1517,7 @@
 .fg-plan-outline-edit-btn:hover,
 .fg-plan-outline-remove:hover {
   opacity: 1;
-  background: var(--hover);
+  background: transparent;
   color: var(--text);
 }
 .fg-plan-outline-move-btn .ui-icon,
@@ -1508,18 +1534,18 @@
   align-items: center;
   gap: var(--space-1-5);
   height: var(--space-7);
-  padding: 0 var(--space-2);
+  padding: 0 var(--space-1);
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: 0;
   background: transparent;
   color: var(--muted);
   font: inherit;
   font-size: var(--text-xs);
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+  transition: color var(--duration-fast) var(--ease-standard);
 }
 .fg-plan-outline-add-trigger:hover {
-  background: color-mix(in srgb, var(--hover) 70%, transparent);
+  background: transparent;
   color: var(--text);
 }
 .fg-plan-outline-add-trigger .ui-icon {
@@ -1529,24 +1555,33 @@
 .fg-plan-outline-add {
   display: flex;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-1);
 }
-.fg-plan-outline-add-input {
+.fg-plan-outline-add-input,
+#app .app-shell #main .fg-plan-outline-card input.fg-plan-outline-add-input {
   flex: 1 1 auto;
   min-width: 0;
-  height: var(--space-8);
-  padding: 0 var(--space-2-5);
-  border: 1px solid var(--control-line);
-  border-radius: var(--radius-md);
-  background: var(--surface);
+  height: var(--space-7);
+  padding: 0 0 var(--space-px);
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+  border-radius: 0;
+  background: transparent;
   color: var(--text);
   font: inherit;
   font-size: var(--text-sm);
-}
-.fg-plan-outline-add-input:focus {
+  box-shadow: none;
   outline: none;
-  border-color: var(--text);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus) 20%, transparent);
+}
+.fg-plan-outline-add-input:focus,
+.fg-plan-outline-add-input:focus-visible,
+#app .app-shell #main .fg-plan-outline-card input.fg-plan-outline-add-input:focus,
+#app .app-shell #main .fg-plan-outline-card input.fg-plan-outline-add-input:focus-visible {
+  outline: none;
+  border: 0;
+  border-bottom: 1px solid var(--text);
+  box-shadow: none;
 }
 .fg-plan-outline-questions {
   border-top: 1px solid color-mix(in srgb, var(--line) 72%, transparent);

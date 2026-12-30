@@ -1626,12 +1626,17 @@ export function FinGPTPlanOutlineCard({
                   }
                 }}
               />
-              <Button size="sm" variant="ghost" onClick={handleAdd} disabled={!newItemText.trim()}>
+              <button
+                type="button"
+                className="fg-plan-outline-editor-btn is-primary"
+                onClick={handleAdd}
+                disabled={!newItemText.trim()}
+              >
                 添加
-              </Button>
-              <Button size="sm" variant="ghost" onClick={closeAdd}>
+              </button>
+              <button type="button" className="fg-plan-outline-editor-btn" onClick={closeAdd}>
                 取消
-              </Button>
+              </button>
             </div>
           ) : (
             <button

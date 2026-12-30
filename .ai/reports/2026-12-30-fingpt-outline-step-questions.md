@@ -8,8 +8,9 @@ macOS 功能开发与本地/Chrome 视觉验收（分支 `feat/fingpt-outline-st
    - 将原「点击问题把 `问题1：...问题5：` 全部塞入底部单个文本框」改为独立逐题步进组件：默认收起保持卡片紧凑，展开后一次仅展示当前 1 题，配 `Q1`..`QN` 可点击进度页签（已答题带勾选标记）、`1 / N` 计数与 `‹`/`›` 翻页。
    - 每题拥有独立无重框输入区，按 `Enter` 自动跳下一题（末题完成后自动收起并更新标题为 `可选口径补充 · 已答 M / N 项`），`Shift+Enter` 换行，支持 `跳过` / `清空`，并在答完任意一题时同步启用「再改一版」。
    - 问题解析新增 `cleanQuestionText`，剥离行内裸反引号（如 `` `688825.SH` `` → `688825.SH`）；确认执行或「再改一版」时按 `问题N（原题）：用户回答` 结构化拼装并与底部自由补充要求合并透传至 `confirmedOutline.supplementNote`。
-2. **修复底部文本框异常外框**：
-   - 为 `.fg-plan-outline-note` 与 `.fg-plan-q-input` 增加高特异性焦点覆盖规则，避免 `workspace-polish.css` 全局 `#app .app-shell #main :is(input, select, textarea):focus` 叠加多余边框与阴影。
+2. **全卡去雾、去框、去胶囊与焦点样式修复**：
+   - 移除章节行与子任务行悬停灰雾、移除 `N 项 ^` 胶囊底色，将章节行内编辑、子任务编辑/新增、章节新增、模板命名输入框与 `保存`/`添加`/`取消` 按钮统一收口为无框发丝底线输入与纯文字动作。
+   - 为卡片内全部 `input`/`textarea`（含 `.fg-plan-outline-note`、`.fg-plan-q-input`、`.fg-plan-outline-editor`、`.fg-plan-subtask-input`、`.fg-plan-subtask-add-input`、`.fg-plan-outline-add-input`、`.fg-plan-outline-tpl-input`）增加高特异性焦点覆盖规则，彻底屏蔽 `workspace-polish.css` 全局 `input/textarea:focus` 叠加的多余外框与阴影。
 3. **回归测试（`tests/javascript/research_web_fingpt_v3_m4.test.mjs`）**：
    - 新增逐题步进、反引号剥离、`Enter` 跳转、`跳过`、`完成` 自动收起、启用「再改一版」及结构化提交断言。
 
