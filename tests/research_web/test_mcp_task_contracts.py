@@ -1448,7 +1448,12 @@ class DatahubContractOwnershipAndFixesTests(unittest.TestCase):
             },
         )
         self.assertEqual(cn_intra.capability, "market_intraday")
-        for bad in ("600519.SH", "899050.BJ", "INVALID"):
+        _, bj_quote = business_query(
+            "get_index_quote", {"request_id": "bj-idx", "index": "899050.BJ"}
+        )
+        self.assertEqual((bj_quote.capability, bj_quote.source), ("index_data", "auto"))
+        self.assertEqual(bj_quote.parameters, {"index": "899050.BJ", "dataset": "quotes"})
+        for bad in ("600519.SH", "920185.BJ", "INVALID"):
             with self.assertRaises(ValueError):
                 business_query("get_index_quote", {"request_id": "bad-idx", "index": bad})
 
