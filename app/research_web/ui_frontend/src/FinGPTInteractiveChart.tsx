@@ -470,6 +470,7 @@ export interface FinGPTInteractiveChartProps {
   spec: InteractiveChartSpec;
   compact?: boolean;
   embedded?: boolean;
+  wide?: boolean;
   allowLogScale?: boolean;
   lineageFile?: WorkspaceFileItem;
   onZoom?: () => void;
@@ -482,6 +483,7 @@ export function FinGPTInteractiveChart({
   spec,
   compact = false,
   embedded = false,
+  wide = false,
   allowLogScale = false,
   lineageFile,
   onZoom,
@@ -530,8 +532,8 @@ export function FinGPTInteractiveChart({
     effectiveSeries.some((s) => s.axis === 'right') ||
     effectiveRefLines.some((r) => r.axis === 'right');
 
-  const width = 720;
-  const height = embedded ? 256 : compact ? 270 : 320;
+  const width = wide ? 1120 : 720;
+  const height = wide ? (compact ? 265 : 280) : embedded ? 256 : compact ? 270 : 320;
   const padLeft = 56;
   const padRight = hasRightAxis ? 56 : 28;
   const padTop = 22;
@@ -843,9 +845,10 @@ export function FinGPTInteractiveChart({
 
   return (
     <figure
-      className={`fg-ichart${compact ? ' fg-ichart-compact' : ''}${embedded ? ' fg-ichart--embedded' : ''}`}
+      className={`fg-ichart${compact ? ' fg-ichart-compact' : ''}${embedded ? ' fg-ichart--embedded' : ''}${wide ? ' fg-ichart--wide' : ''}`}
       data-interactive-chart="true"
       data-chart-embedded={embedded ? 'true' : undefined}
+      data-chart-wide={wide ? 'true' : undefined}
       data-chart-type={effectiveType}
       data-chart-version={spec.version || 1}
       data-active-view={activeView?.id || undefined}
@@ -1158,8 +1161,8 @@ export function FinGPTInteractiveChart({
                 }
                 const pillX = anchor === 'start' ? leftPillX : rightPillX;
                 const textX = anchor === 'start' ? pillX + pillPadX : pillX + pillW - pillPadX;
-                const textY = pillY + 11.5;
-                const showRefPill = !embedded || hasAnyBars;
+                const textY = wide ? pillY + 10.5 : pillY + 11.5;
+                const showRefPill = !wide && (!embedded || hasAnyBars);
                 return (
                   <g key={`ref-${idx}`}>
                     <line
@@ -1196,11 +1199,11 @@ export function FinGPTInteractiveChart({
                       className="fg-ichart-refline-label is-num"
                       data-reference-line-label={ref.value}
                       style={{
-                        ...(showRefPill
+                        ...(showRefPill || wide
                           ? {
                               paintOrder: 'stroke',
                               stroke: 'var(--surface)',
-                              strokeWidth: 2,
+                              strokeWidth: wide ? 3 : 2,
                               strokeLinejoin: 'round',
                             }
                           : {}),

@@ -37,15 +37,18 @@ import './styles/rsi-workbench-m5m7.css';
 const controlsPath = '/rsi-controls';
 const inbox = '/review-inbox';
 const projects = '#/fingpt?view=projects';
-const WORKFLOW_STEPS: ReadonlyArray<{ stage: Stage; label: string }> = [
-  { stage: 'evidence', label: '1. 研报解读' },
-  { stage: 'coverage', label: '2. 数据核验' },
-  { stage: 'reproduction', label: '3. 策略复现' },
-  { stage: 'review', label: '4. 独立复核' },
-  { stage: 'backtest', label: '5. 回测验证' },
-  { stage: 'simulation', label: '6. 模拟运行' },
-  { stage: 'improvement', label: '7. 持续改进' },
+const WORKFLOW_STEPS: ReadonlyArray<{ stage: Stage; num: string; label: string }> = [
+  { stage: 'evidence', num: '1', label: '研报解读' },
+  { stage: 'coverage', num: '2', label: '数据核验' },
+  { stage: 'reproduction', num: '3', label: '策略复现' },
+  { stage: 'review', num: '4', label: '独立复核' },
+  { stage: 'backtest', num: '5', label: '回测验证' },
+  { stage: 'simulation', num: '6', label: '模拟运行' },
+  { stage: 'improvement', num: '7', label: '持续改进' },
 ];
+function closeDetailsMenu(target: HTMLElement | null) {
+  target?.closest('details')?.removeAttribute('open');
+}
 type Scope = { hash: string; account: string };
 type DraftMeta = { href?: string; title?: string; question?: string; asOf?: string };
 const valid = ({ hash, account }: Scope) => hash === currentHash() && account === resolveCurrentAccountId();
@@ -147,8 +150,26 @@ function Projects({ stage, scope }: { stage: Stage; scope: Scope }) {
       <h2>选择研究项目</h2>
       <div className="rwb-draft-actions">
         <PdfUploadControl current={() => valid(scope)} onUploaded={setUploaded} />
-        <LocalReportImportControl current={() => valid(scope)} onImported={source => setUploaded(source)} />
-        <a href="#/today">从今日页选择研报</a>
+        <details className="rsi-more-menu" data-rsi-projects-more="">
+          <summary className="rwb-button rwb-button-ghost rwb-button-sm rsi-more-trigger">
+            <span>更多来源</span>
+            <ShellIcon name="chevronDown" className="ui-icon" />
+          </summary>
+          <div className="rsi-more-menu-panel" role="menu">
+            <div className="rsi-menu-control-wrap" onClick={e => closeDetailsMenu(e.currentTarget)}>
+              <LocalReportImportControl current={() => valid(scope)} onImported={source => setUploaded(source)} />
+            </div>
+            <a
+              className="rsi-menu-item"
+              role="menuitem"
+              href="#/today"
+              onClick={e => closeDetailsMenu(e.currentTarget)}
+            >
+              <ShellIcon name="externalLink" className="ui-icon" />
+              <span>从今日页选择研报</span>
+            </a>
+          </div>
+        </details>
       </div>
     </div>
     {uploaded && <StatusBanner tone="success" onDismiss={() => setUploaded(null)} data-rsi-uploaded-banner="">
@@ -156,17 +177,56 @@ function Projects({ stage, scope }: { stage: Stage; scope: Scope }) {
       <a href={`#/reports?view=local&${new URLSearchParams({ source_id: uploaded.source_id, version: uploaded.version })}`}>新建研究草稿</a>
     </StatusBanner>}
     {state}{data && !data.items.length && <span>暂无项目，请先保存研究草稿。</span>}
-    {data?.items.map(item => <div className="rwb-draft-row" key={item.id} data-draft-id={item.id}>
-      {'reason' in item ? <span data-tooltip={`项目编号 ${item.id}`}>研究草稿 · 材料不可用</span> : <>
-        <div className="rwb-draft-copy">
-          <strong>{item.question || item.source.title}</strong>
-          <span data-tooltip={`项目编号 ${item.id} · 版本 ${item.source.version}`}>
-            {item.source.sample ? '样例' : '真实材料'} · {item.source.title}{item.as_of ? ` · 研究时点 ${item.as_of}` : ''}
-          </span>
-        </div>
-        <a href={stageUrl(stage, item.id)}>进入项目</a>
-      </>}
-    </div>)}
+    {data && data.items.length > 0 && (
+      <div className="rsi-project-list" data-rsi-project-list="">
+        {data.items.map(item => {
+          if ('reason' in item) {
+            return (
+              <div className="rsi-project-list-row" key={item.id} data-draft-id={item.id}>
+                <div className="rsi-project-list-copy">
+                  <span className="rsi-project-list-title" data-tooltip={`项目编号 ${item.id}`}>
+                    研究草稿 · 材料不可用
+                  </span>
+                </div>
+              </div>
+            );
+          }
+          const cleanedTitle = cleanReportDisplayTitle(item.source.title) || item.source.title;
+          const primaryTitle = item.question?.trim() || cleanedTitle;
+          const metaTooltip = `${item.source.title} · 项目编号 ${item.id} · 版本 ${item.source.version}`;
+          return (
+            <div className="rsi-project-list-row" key={item.id} data-draft-id={item.id}>
+              <div className="rsi-project-list-copy">
+                <strong className="rsi-project-list-title rsi-m2-ellipsis" data-tooltip={primaryTitle}>
+                  {primaryTitle}
+                </strong>
+                <div className="rsi-project-list-meta" data-tooltip={metaTooltip}>
+                  <Badge tone={item.source.sample ? 'warning' : 'neutral'}>
+                    {item.source.sample ? '样例' : '真实材料'}
+                  </Badge>
+                  <span className="rsi-project-list-source rsi-m2-ellipsis" data-tooltip={metaTooltip}>
+                    {cleanedTitle}
+                  </span>
+                  {item.as_of ? (
+                    <span className="rsi-project-list-asof rsi-m2-num-inline">
+                      研究时点 {item.as_of}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+              <div className="rsi-project-list-actions">
+                <a
+                  className="rwb-button rwb-button-secondary rwb-button-sm rsi-cta-link"
+                  href={stageUrl(stage, item.id)}
+                >
+                  进入研究 →
+                </a>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    )}
   </>;
 }
 function Inbox({ scope }: { scope: Scope }) {
@@ -184,12 +244,102 @@ const prerequisite: Record<Stage, string> = {
   simulation: '先取得有效的账户回测，再单独冻结条件并申请批准。', improvement: '需要可更正的数据快照或运行与复验记录。',
   inbox: '等待项目作者提交冻结的复现版本。', controls: '',
 };
+const REVIEW_CONCLUSION_LABELS: Record<string, string> = {
+  pass: '通过',
+  defer: '暂缓',
+  reject: '拒绝',
+  supplement: '补证',
+};
+
+const RESEARCH_DECISION_LABELS: Record<string, string> = {
+  approve: '批准研究版本',
+  submit: '已提交',
+  defer: '暂缓',
+  reject: '拒绝',
+  supplement: '补证',
+};
+
+function ReviewStageSummary({ snapshot, isInbox }: { snapshot: Snapshot; isInbox: boolean }) {
+  const usable = usableEntries(snapshot);
+  const latestAssign = usable.find(r => r.action === 'assign_review');
+  const latestReview = usable.find(r => r.action === 'review');
+  const latestDecision = usable.find(r => r.action === 'decide');
+  const decisionKey = latestDecision?.result.decision ?? '';
+  const approved = decisionKey === 'approve' && latestDecision?.result.status !== 'blocked';
+  const statusTone = approved ? 'success' : latestDecision || latestReview ? 'warning' : 'neutral';
+  const statusLabel = approved
+    ? '已批准回测'
+    : latestDecision
+      ? RESEARCH_DECISION_LABELS[decisionKey] || decisionKey
+      : latestReview
+        ? '待记录研究决定'
+        : latestAssign
+          ? '待提交独立意见'
+          : '待委派复核人';
+  const reviewCounterexamples = Array.isArray((latestReview?.result as { counterexamples?: unknown })?.counterexamples)
+    ? ((latestReview?.result as { counterexamples?: unknown[] }).counterexamples ?? [])
+    : [];
+  const reviewerName = typeof (latestAssign?.result as { reviewer?: unknown })?.reviewer === 'string'
+    ? String((latestAssign?.result as { reviewer?: string }).reviewer)
+    : latestReview?.actor || '--';
+  const reviewConclusion = typeof (latestReview?.result as { conclusion?: unknown })?.conclusion === 'string'
+    ? String((latestReview?.result as { conclusion?: string }).conclusion)
+    : '';
+
+  return (
+    <section
+      className="rsi-m2-section rsi-review-summary"
+      aria-label={isInbox ? '受托独立复核概览' : '独立复核与研究验收概览'}
+      data-rsi-review-summary=""
+    >
+      <div className="rsi-m2-header">
+        <div className="rsi-m2-header-copy">
+          <h3 className="rsi-m2-title">{isInbox ? '受托独立复核' : '独立复核与研究验收'}</h3>
+          <p className="rsi-m2-subtitle">
+            {isInbox
+              ? '请基于冻结复现版本独立核查反例与样本用途，并提交复核意见。'
+              : '研究批准仅解锁账户回测，模拟运行与实盘观察需在后续阶段另行审批。'}
+          </p>
+        </div>
+        <Badge tone={statusTone}>{statusLabel}</Badge>
+      </div>
+      <div className="rsi-review-summary-grid">
+        <div className="rsi-review-summary-row">
+          <span className="rsi-review-summary-label">复核委派</span>
+          <span className="rsi-review-summary-value">
+            {latestAssign
+              ? `受托人 ${reviewerName}${latestAssign.result.expires_at ? ` · 有效期至 ${latestAssign.result.expires_at}` : ''}`
+              : '尚未委派独立复核人（可在步骤 3「策略复现」中指定）'}
+          </span>
+        </div>
+        <div className="rsi-review-summary-row">
+          <span className="rsi-review-summary-label">独立复核意见</span>
+          <span className="rsi-review-summary-value">
+            {latestReview
+              ? `${REVIEW_CONCLUSION_LABELS[reviewConclusion] || reviewConclusion || '已提交'} · 复核人 ${latestReview.actor} · 反例检查 ${reviewCounterexamples.length} 项`
+              : '等待受托账号提交独立复核意见'}
+          </span>
+        </div>
+        <div className="rsi-review-summary-row">
+          <span className="rsi-review-summary-label">研究验收决定</span>
+          <span className="rsi-review-summary-value">
+            {latestDecision
+              ? `${RESEARCH_DECISION_LABELS[decisionKey] || decisionKey || '已记录'}${latestDecision.result.reason ? ` · ${latestDecision.result.reason}` : ''}`
+              : '尚未记录研究验收决定，请通过上方「复核与验收操作」提交'}
+          </span>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: string }) {
   const { data, state, setData, reload } = useRead<Snapshot | Restricted>(path, scope);
   const [message, setMessage] = useState('');
   const [workbenchError, setWorkbenchError] = useState('');
   const [dispatchPending, setDispatchPending] = useState(false);
   const [extractDrawerOpen, setExtractDrawerOpen] = useState(false);
+  const [actionDrawerOverride, setActionDrawerOverride] = useState<boolean | null>(null);
   const [batchPending, setBatchPending] = useState(false);
   const [draftMeta, setDraftMeta] = useState<DraftMeta | null>(null);
   const dispatchActive = useRef<AbortController | null>(null);
@@ -198,6 +348,9 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
     dispatchActive.current?.abort();
     batchAbort.current?.abort();
   }, []);
+  useEffect(() => {
+    setActionDrawerOverride(null);
+  }, [stage, path]);
   const reviewer = stage === 'inbox';
   const draftIdForSource = data && !('reason' in data) && !reviewer ? data.draft_id : '';
   useEffect(() => {
@@ -384,6 +537,70 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
   const canExtract = available.includes('extract');
   const canVerify = available.includes('verify') && Boolean(latestExtract?.id);
 
+  // Unified stage readiness & next-step CTA conditions across Steps 2–7
+  const coverageReadyForNext = Boolean(
+    coverageSnapshot && (coverageSnapshot.status === 'complete' || coverageSnapshot.status === 'partial'),
+  );
+  const hasCompleteRepro = reproRuns.some(r => r.status === 'complete');
+  const hasReviewAssignment = usable.some(r => r.action === 'assign_review' && r.result.status !== 'blocked');
+  const latestReview = usable.find(r => r.action === 'review');
+  const latestDecision = usable.find(r => r.action === 'decide');
+  const hasApprovedDecision = usable.some(
+    r => r.action === 'decide' && r.result.decision === 'approve' && r.result.status !== 'blocked',
+  );
+  const hasPersistedBacktest = usable.some(
+    r => r.action === 'backtest' && r.result.status !== 'blocked',
+  );
+  const hasActiveSimulation = simulationRuns(snapshot).some(r => !r.ended);
+
+  const canCheckData = stage === 'coverage' && available.includes('check_data');
+  const canReproduceAction = stage === 'reproduction'
+    && (available.includes('reproduce') || available.includes('compare') || available.includes('assign_review'));
+  const canReviewAction = stage === 'review'
+    && (available.includes('decide') || available.includes('assign_review'));
+  const canInboxAction = stage === 'inbox' && available.includes('review');
+  const canSimulationAction = stage === 'simulation' && visibleOperations.length > 0;
+  const canImprovementAction = stage === 'improvement' && visibleOperations.length > 0;
+
+  let drawerOperations: Action[] = [];
+  let secondaryOperations: Action[] = [];
+  let drawerTitle = '';
+  if (stage === 'coverage') {
+    drawerOperations = visibleOperations.filter(a => a === 'check_data');
+    secondaryOperations = visibleOperations.filter(a => a !== 'check_data');
+    drawerTitle = '执行数据核验';
+  } else if (stage === 'reproduction') {
+    const includeAssignInDrawer = !hasReviewAssignment || !available.includes('reproduce');
+    drawerOperations = visibleOperations.filter(
+      a => a === 'reproduce' || a === 'compare' || (includeAssignInDrawer && a === 'assign_review'),
+    );
+    secondaryOperations = visibleOperations.filter(a => !drawerOperations.includes(a));
+    drawerTitle = '策略复现与版本对照操作';
+  } else if (stage === 'review') {
+    drawerOperations = visibleOperations;
+    drawerTitle = '复核与验收操作';
+  } else if (stage === 'inbox') {
+    drawerOperations = visibleOperations;
+    drawerTitle = '提交受托独立意见';
+  } else if (stage === 'simulation') {
+    drawerOperations = visibleOperations;
+    drawerTitle = '模拟运行操作';
+  } else if (stage === 'improvement') {
+    drawerOperations = visibleOperations;
+    drawerTitle = '改进与更正操作';
+  }
+
+  const shouldAutoOpenDrawer =
+    (stage === 'coverage' && coverageSnapshot === null && available.includes('check_data'))
+    || (stage === 'reproduction' && reproRuns.length === 0 && (available.includes('reproduce') || available.includes('assign_review')))
+    || (stage === 'review' && !latestDecision && (available.includes('decide') || available.includes('assign_review')))
+    || (stage === 'inbox' && !latestReview && available.includes('review'));
+
+  const actionDrawerOpen = stage !== 'evidence' && drawerOperations.length > 0
+    ? (actionDrawerOverride ?? shouldAutoOpenDrawer)
+    : false;
+  const toggleActionDrawer = () => setActionDrawerOverride(prev => !(prev ?? shouldAutoOpenDrawer));
+
   return <>
     <section
       className="rsi-project-header rsi-project-header-compact"
@@ -393,18 +610,23 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
     >
       <div className="rsi-header-row-top">
         <nav className="rsi-workflow-stepper" aria-label="研究工作流阶段" data-rsi-workflow-stepper="">
-          {WORKFLOW_STEPS.map((step, index) => {
+          {WORKFLOW_STEPS.map((step) => {
             const isCurrent = step.stage === stage;
+            const inner = (
+              <>
+                <span className="rsi-step-num" aria-hidden="true">{step.num}</span>
+                <span>{step.label}</span>
+              </>
+            );
             return (
               <span key={step.stage} className="rsi-workflow-step-wrap">
-                {index > 0 ? <span className="rsi-workflow-sep" aria-hidden="true">→</span> : null}
                 {reviewer ? (
                   <span
                     className="rsi-workflow-step"
                     aria-current={isCurrent ? 'step' : undefined}
                     data-active={isCurrent ? 'true' : undefined}
                   >
-                    {step.label}
+                    {inner}
                   </span>
                 ) : (
                   <a
@@ -413,7 +635,7 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
                     aria-current={isCurrent ? 'step' : undefined}
                     data-active={isCurrent ? 'true' : undefined}
                   >
-                    {step.label}
+                    {inner}
                   </a>
                 )}
               </span>
@@ -422,27 +644,7 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
         </nav>
 
         <div className="rsi-project-header-actions">
-          <a className="rsi-header-link" href={stageUrl(stage)}>{reviewer ? '返回委派列表' : '切换项目'}</a>
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-label="刷新记录"
-            data-tooltip="刷新记录"
-            onClick={reload}
-          >
-            <ShellIcon name="refresh" className="ui-icon" />
-          </Button>
-          {stage === 'evidence' && hasExtractedItems && canExtract ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              data-rsi-toggle-extract=""
-              aria-expanded={extractDrawerOpen}
-              onClick={() => setExtractDrawerOpen(open => !open)}
-            >
-              重新提取
-            </Button>
-          ) : null}
+          {/* Strictly ONE Primary CTA per stage */}
           {stage === 'evidence' && !hasExtractedItems && canExtract ? (
             <Button
               size="sm"
@@ -454,8 +656,7 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
               <ShellIcon name="spark" className="ui-icon" />
               AI 解读研报
             </Button>
-          ) : null}
-          {stage === 'evidence' && hasExtractedItems && unconfirmedKeyItems.length > 0 && canVerify ? (
+          ) : stage === 'evidence' && hasExtractedItems && unconfirmedKeyItems.length > 0 && canVerify ? (
             <Button
               size="sm"
               variant="primary"
@@ -467,8 +668,7 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
               <ShellIcon name="check" className="ui-icon" />
               一键确认核心要点 ({unconfirmedKeyItems.length})
             </Button>
-          ) : null}
-          {stage === 'evidence' && allKeyConfirmed && !reviewer ? (
+          ) : stage === 'evidence' && allKeyConfirmed && !reviewer ? (
             <a
               className="rwb-button rwb-button-primary rwb-button-sm rsi-cta-link"
               data-rsi-primary-cta="next-coverage"
@@ -476,24 +676,285 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
             >
               下一步：数据核验 →
             </a>
+          ) : stage === 'coverage' && coverageReadyForNext && !reviewer ? (
+            <a
+              className="rwb-button rwb-button-primary rwb-button-sm rsi-cta-link"
+              data-rsi-primary-cta="next-reproduction"
+              href={stageUrl('reproduction', data.draft_id)}
+            >
+              下一步：策略复现 →
+            </a>
+          ) : stage === 'coverage' && canCheckData ? (
+            <Button
+              size="sm"
+              variant="primary"
+              data-rsi-toggle-action="coverage"
+              data-rsi-primary-cta="check-data"
+              aria-expanded={actionDrawerOpen}
+              onClick={toggleActionDrawer}
+            >
+              <ShellIcon name="database" className="ui-icon" />
+              执行数据核验
+            </Button>
+          ) : stage === 'reproduction' && hasCompleteRepro && !reviewer ? (
+            <a
+              className="rwb-button rwb-button-primary rwb-button-sm rsi-cta-link"
+              data-rsi-primary-cta="next-review"
+              href={stageUrl('review', data.draft_id)}
+            >
+              下一步：独立复核 →
+            </a>
+          ) : stage === 'reproduction' && canReproduceAction ? (
+            <Button
+              size="sm"
+              variant="primary"
+              data-rsi-toggle-action="reproduction"
+              data-rsi-primary-cta="reproduce"
+              aria-expanded={actionDrawerOpen}
+              onClick={toggleActionDrawer}
+            >
+              <ShellIcon name="play" className="ui-icon" />
+              运行策略复现
+            </Button>
+          ) : stage === 'review' && hasApprovedDecision && !reviewer ? (
+            <a
+              className="rwb-button rwb-button-primary rwb-button-sm rsi-cta-link"
+              data-rsi-primary-cta="next-backtest"
+              href={stageUrl('backtest', data.draft_id)}
+            >
+              下一步：回测验证 →
+            </a>
+          ) : stage === 'review' && canReviewAction ? (
+            <Button
+              size="sm"
+              variant="primary"
+              data-rsi-toggle-action="review"
+              data-rsi-primary-cta="review-decide"
+              aria-expanded={actionDrawerOpen}
+              onClick={toggleActionDrawer}
+            >
+              <ShellIcon name="shield" className="ui-icon" />
+              复核与验收操作
+            </Button>
+          ) : stage === 'inbox' && canInboxAction && !latestReview ? (
+            <Button
+              size="sm"
+              variant="primary"
+              data-rsi-toggle-action="inbox"
+              aria-expanded={actionDrawerOpen}
+              onClick={toggleActionDrawer}
+            >
+              <ShellIcon name="shield" className="ui-icon" />
+              提交独立意见
+            </Button>
+          ) : stage === 'backtest' && hasPersistedBacktest && !reviewer ? (
+            <a
+              className="rwb-button rwb-button-primary rwb-button-sm rsi-cta-link"
+              data-rsi-primary-cta="next-simulation"
+              href={stageUrl('simulation', data.draft_id)}
+            >
+              下一步：模拟运行 →
+            </a>
+          ) : stage === 'simulation' && hasActiveSimulation && !reviewer ? (
+            <a
+              className="rwb-button rwb-button-primary rwb-button-sm rsi-cta-link"
+              data-rsi-primary-cta="next-improvement"
+              href={stageUrl('improvement', data.draft_id)}
+            >
+              下一步：持续改进 →
+            </a>
+          ) : stage === 'simulation' && canSimulationAction ? (
+            <Button
+              size="sm"
+              variant="primary"
+              data-rsi-toggle-action="simulation"
+              aria-expanded={actionDrawerOpen}
+              onClick={toggleActionDrawer}
+            >
+              <ShellIcon name="activity" className="ui-icon" />
+              模拟运行操作
+            </Button>
+          ) : stage === 'improvement' && canImprovementAction ? (
+            <Button
+              size="sm"
+              variant="primary"
+              data-rsi-toggle-action="improvement"
+              aria-expanded={actionDrawerOpen}
+              onClick={toggleActionDrawer}
+            >
+              <ShellIcon name="sliders" className="ui-icon" />
+              改进与更正操作
+            </Button>
           ) : null}
+
+          {/* ONE Liquid-Glass ⋯ Overflow Menu housing all secondary actions */}
+          <details className="rsi-more-menu" data-rsi-more-menu="">
+            <summary
+              className="rwb-button rwb-button-ghost rwb-button-sm rsi-more-trigger"
+              aria-label="更多操作"
+              data-tooltip="更多操作"
+            >
+              <ShellIcon name="more" className="ui-icon" />
+            </summary>
+            <div className="rsi-more-menu-panel" role="menu">
+              {stage === 'evidence' && hasExtractedItems && canExtract ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="rsi-menu-item"
+                  data-rsi-toggle-extract=""
+                  aria-expanded={extractDrawerOpen}
+                  onClick={e => {
+                    setExtractDrawerOpen(open => !open);
+                    closeDetailsMenu(e.currentTarget);
+                  }}
+                >
+                  <ShellIcon name="spark" className="ui-icon" />
+                  <span>重新提取研报</span>
+                </button>
+              ) : null}
+              {stage === 'coverage' && coverageReadyForNext && canCheckData ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="rsi-menu-item"
+                  data-rsi-toggle-action="coverage"
+                  aria-expanded={actionDrawerOpen}
+                  onClick={e => {
+                    toggleActionDrawer();
+                    closeDetailsMenu(e.currentTarget);
+                  }}
+                >
+                  <ShellIcon name="database" className="ui-icon" />
+                  <span>重新执行数据核验</span>
+                </button>
+              ) : null}
+              {stage === 'reproduction' && hasCompleteRepro && canReproduceAction ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="rsi-menu-item"
+                  data-rsi-toggle-action="reproduction"
+                  aria-expanded={actionDrawerOpen}
+                  onClick={e => {
+                    toggleActionDrawer();
+                    closeDetailsMenu(e.currentTarget);
+                  }}
+                >
+                  <ShellIcon name="play" className="ui-icon" />
+                  <span>新增 / 运行复现版本</span>
+                </button>
+              ) : null}
+              {stage === 'review' && hasApprovedDecision && canReviewAction ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="rsi-menu-item"
+                  data-rsi-toggle-action="review"
+                  aria-expanded={actionDrawerOpen}
+                  onClick={e => {
+                    toggleActionDrawer();
+                    closeDetailsMenu(e.currentTarget);
+                  }}
+                >
+                  <ShellIcon name="shield" className="ui-icon" />
+                  <span>复核与验收操作</span>
+                </button>
+              ) : null}
+              {stage === 'inbox' && latestReview && canInboxAction ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="rsi-menu-item"
+                  data-rsi-toggle-action="inbox"
+                  aria-expanded={actionDrawerOpen}
+                  onClick={e => {
+                    toggleActionDrawer();
+                    closeDetailsMenu(e.currentTarget);
+                  }}
+                >
+                  <ShellIcon name="shield" className="ui-icon" />
+                  <span>提交独立意见</span>
+                </button>
+              ) : null}
+              {stage === 'simulation' && hasActiveSimulation && canSimulationAction ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="rsi-menu-item"
+                  data-rsi-toggle-action="simulation"
+                  aria-expanded={actionDrawerOpen}
+                  onClick={e => {
+                    toggleActionDrawer();
+                    closeDetailsMenu(e.currentTarget);
+                  }}
+                >
+                  <ShellIcon name="activity" className="ui-icon" />
+                  <span>模拟运行操作</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                role="menuitem"
+                className="rsi-menu-item"
+                onClick={e => {
+                  reload();
+                  closeDetailsMenu(e.currentTarget);
+                }}
+              >
+                <ShellIcon name="refresh" className="ui-icon" />
+                <span>刷新记录</span>
+              </button>
+              <a
+                role="menuitem"
+                className="rsi-menu-item"
+                href={stageUrl(stage)}
+                onClick={e => closeDetailsMenu(e.currentTarget)}
+              >
+                <ShellIcon name="folder" className="ui-icon" />
+                <span>{reviewer ? '返回委派列表' : '切换项目'}</span>
+              </a>
+              {!reviewer ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="rsi-menu-item"
+                  onClick={e => {
+                    closeDetailsMenu(e.currentTarget);
+                    const ctrl = document.querySelector<HTMLDetailsElement>('[data-rsi-utility="controls"]');
+                    if (ctrl) {
+                      ctrl.open = true;
+                      ctrl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    }
+                  }}
+                >
+                  <ShellIcon name="sliders" className="ui-icon" />
+                  <span>停止与恢复控制</span>
+                </button>
+              ) : null}
+            </div>
+          </details>
         </div>
       </div>
 
       <div className="rsi-header-row-context">
-        <Badge tone={data.mode === 'sample' ? 'warning' : 'neutral'}>{modeName(data.mode)}</Badge>
-        {showSourceSubtitle ? (
-          <span className="rsi-project-source rsi-m2-ellipsis" data-tooltip={sourceTitle || cleanSourceTitle}>
-            {cleanSourceTitle}
-          </span>
-        ) : null}
-        {showSourceSubtitle ? <span className="rsi-context-dot" aria-hidden="true">·</span> : null}
         <h2
           className="rsi-project-title rsi-m2-ellipsis"
           data-tooltip={`${projectTitle}（项目编号 ${data.draft_id}）`}
         >
           {projectTitle}
         </h2>
+        <span className="rsi-context-meta-group">
+          <Badge tone={data.mode === 'sample' ? 'warning' : 'neutral'}>{modeName(data.mode)}</Badge>
+          {showSourceSubtitle ? (
+            <>
+              <span className="rsi-context-dot" aria-hidden="true">·</span>
+              <span className="rsi-project-source rsi-m2-ellipsis" data-tooltip={sourceTitle || cleanSourceTitle}>
+                {cleanSourceTitle}
+              </span>
+            </>
+          ) : null}
+        </span>
         {asOf ? (
           <span
             className="rsi-project-meta-item rsi-m2-num-inline"
@@ -534,6 +995,37 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
         />
       </section>
     ) : null}
+    {stage !== 'evidence' && actionDrawerOpen && drawerOperations.length > 0 ? (
+      <section
+        className="rsi-inline-action-panel"
+        aria-label={drawerTitle}
+        data-rsi-inline-action={stage}
+      >
+        <div className="rsi-inline-action-head">
+          <strong>{drawerTitle}</strong>
+          <Button size="sm" variant="ghost" onClick={() => setActionDrawerOverride(false)}>收起</Button>
+        </div>
+        <div className="rsi-inline-action-body">
+          {drawerOperations.map(action => (
+            <Operation
+              key={`${data.revision}-${action}-inline`}
+              action={action}
+              path={path}
+              scope={scope}
+              version={data.revision}
+              view={data}
+              onDenied={reload}
+              onSuccess={result => {
+                if ('global' in result) return;
+                setData(result);
+                setActionDrawerOverride(false);
+                setMessage(`${actions[action]}请求已记录，请核对结果和缺口。`);
+              }}
+            />
+          ))}
+        </div>
+      </section>
+    ) : null}
     {!!data.isolated_count && <StatusBanner tone="warning">有 {data.isolated_count} 条历史记录因权限或来源变化已隔离。</StatusBanner>}
     {data.mode === 'sample' && <StatusBanner tone="info">样例仅用于流程验证，不能代替真实材料、用户批准或持续观察。</StatusBanner>}
     {workbenchError && <StatusBanner tone="danger" onDismiss={() => setWorkbenchError('')}>{workbenchError}</StatusBanner>}
@@ -566,6 +1058,7 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
         if (runIds.length >= 2) void dispatchCommand('compare', { run_ids: runIds }).catch(() => {});
       } : undefined}
     />}
+    {(stage === 'review' || stage === 'inbox') && <ReviewStageSummary snapshot={data} isInbox={reviewer} />}
     {stage === 'backtest' && <RsiBacktestPanel
       draftId={data.draft_id}
       snapshot={data}
@@ -592,77 +1085,82 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
 
     {!available.length && <StatusBanner tone="warning">{data.controls?.research_paused ? '研究已暂停，请核对全局与项目停止状态。' : prerequisite[stage]}</StatusBanner>}
 
-    {stage === 'evidence' ? (
-      <section className="rsi-utility-footer" aria-label="更多操作与历史记录" data-rsi-utility-footer="">
-        {visibleOperations.length > 0 && (
-          <details
-            className="rsi-utility-details"
-            open={!hasExtractedItems}
-            data-rsi-utility="operations"
-          >
-            <summary>
-              <span>经典原文与人工登记</span>
-              <span className="rsi-utility-hint">{visibleOperations.map(action => actions[action]).join(' · ')}</span>
-            </summary>
-            <div className="rsi-utility-body">
-              {visibleOperations.map(action => <Operation key={`${data.revision}-${action}`} {...{ action, path, scope }} version={data.revision} view={data} onDenied={reload}
-                onSuccess={result => { if ('global' in result) return; setData(result); setMessage(`${actions[action]}请求已记录，请核对结果和缺口。`); }} />)}
-              <EvidencePanel {...{ data, path, scope }} onDenied={reload} />
-            </div>
-          </details>
-        )}
-        {!visibleOperations.length && (
-          <details className="rsi-utility-details" data-rsi-utility="classic-evidence">
-            <summary>
-              <span>经典原文页码查看与引文列表</span>
-              <span className="rsi-utility-hint">纯文本逐页检索</span>
-            </summary>
-            <div className="rsi-utility-body">
-              <EvidencePanel {...{ data, path, scope }} onDenied={reload} />
-            </div>
-          </details>
-        )}
-        <details className="rsi-utility-details" data-rsi-utility="history">
+    <section className="rsi-utility-footer" aria-label="更多操作与历史记录" data-rsi-utility-footer="">
+      {stage === 'evidence' && visibleOperations.length > 0 && (
+        <details
+          className="rsi-utility-details"
+          open={!hasExtractedItems}
+          data-rsi-utility="operations"
+        >
           <summary>
-            <span>操作与历史记录</span>
-            <span className="rsi-utility-hint rsi-m2-num-inline">{data.records.length} 条记录</span>
+            <span>经典原文与人工登记</span>
+            <span className="rsi-utility-hint">{visibleOperations.map(action => actions[action]).join(' · ')}</span>
           </summary>
           <div className="rsi-utility-body">
-            <Results view={data} stage={stage} />
+            {visibleOperations.map(action => <Operation key={`${data.revision}-${action}`} {...{ action, path, scope }} version={data.revision} view={data} onDenied={reload}
+              onSuccess={result => { if ('global' in result) return; setData(result); setMessage(`${actions[action]}请求已记录，请核对结果和缺口。`); }} />)}
+            <EvidencePanel {...{ data, path, scope }} onDenied={reload} />
           </div>
         </details>
-        {!reviewer && (
-          <details className="rsi-utility-details" data-rsi-utility="controls">
-            <summary>
-              <span>项目停止与恢复</span>
-              <span className="rsi-utility-hint">{data.controls?.research_paused ? '已暂停' : '运行中'}</span>
-            </summary>
-            <div className="rsi-utility-body">
-              <StopPanel scope={scope} draft={data.draft_id} onChange={reload} />
-            </div>
-          </details>
-        )}
-      </section>
-    ) : (
-      <>
-        {visibleOperations.map(action => <Operation key={`${data.revision}-${action}`} {...{ action, path, scope }} version={data.revision} view={data} onDenied={reload}
-          onSuccess={result => { if ('global' in result) return; setData(result); setMessage(`${actions[action]}请求已记录，请核对结果和缺口。`); }} />)}
-        <Results view={data} stage={stage} />
-        {!reviewer && (
-          <section className="rsi-utility-footer" aria-label="项目停止与恢复" data-rsi-utility-footer="">
-            <details className="rsi-utility-details" data-rsi-utility="controls">
-              <summary>
-                <span>项目停止与恢复</span>
-                <span className="rsi-utility-hint">{data.controls?.research_paused ? '已暂停' : '运行中'}</span>
-              </summary>
-              <div className="rsi-utility-body">
-                <StopPanel scope={scope} draft={data.draft_id} onChange={reload} />
-              </div>
-            </details>
-          </section>
-        )}
-      </>
-    )}
+      )}
+      {stage === 'evidence' && !visibleOperations.length && (
+        <details className="rsi-utility-details" data-rsi-utility="classic-evidence">
+          <summary>
+            <span>经典原文页码查看与引文列表</span>
+            <span className="rsi-utility-hint">纯文本逐页检索</span>
+          </summary>
+          <div className="rsi-utility-body">
+            <EvidencePanel {...{ data, path, scope }} onDenied={reload} />
+          </div>
+        </details>
+      )}
+      {stage !== 'evidence' && secondaryOperations.length > 0 && (
+        <details className="rsi-utility-details" data-rsi-utility="secondary-operations">
+          <summary>
+            <span>更多阶段操作</span>
+            <span className="rsi-utility-hint">{secondaryOperations.map(action => actions[action]).join(' · ')}</span>
+          </summary>
+          <div className="rsi-utility-body">
+            {secondaryOperations.map(action => (
+              <Operation
+                key={`${data.revision}-${action}-secondary`}
+                action={action}
+                path={path}
+                scope={scope}
+                version={data.revision}
+                view={data}
+                onDenied={reload}
+                onSuccess={result => {
+                  if ('global' in result) return;
+                  setData(result);
+                  setMessage(`${actions[action]}请求已记录，请核对结果和缺口。`);
+                }}
+              />
+            ))}
+          </div>
+        </details>
+      )}
+      <details className="rsi-utility-details" data-rsi-utility="history">
+        <summary>
+          <span>操作与历史记录</span>
+          <span className="rsi-utility-hint rsi-m2-num-inline">{data.records.length} 条记录</span>
+        </summary>
+        <div className="rsi-utility-body">
+          <Results view={data} stage={stage} />
+        </div>
+      </details>
+      {!reviewer && (
+        <details className="rsi-utility-details" data-rsi-utility="controls">
+          <summary>
+            <span>项目停止与恢复</span>
+            <span className="rsi-utility-hint">{data.controls?.research_paused ? '已暂停' : '运行中'}</span>
+          </summary>
+          <div className="rsi-utility-body">
+            <StopPanel scope={scope} draft={data.draft_id} onChange={reload} />
+          </div>
+        </details>
+      )}
+    </section>
   </>;
 }
 export function ResearchRsi({ hash }: { hash: string }) {
@@ -676,7 +1174,7 @@ export function ResearchRsi({ hash }: { hash: string }) {
   const path = review ? `${inbox}/${encodeURIComponent(id)}` : `/${encodeURIComponent(id)}/rsi`;
   if (!Object.hasOwn(rsiStages, stage)) return <a href={projects}>返回研究项目</a>;
   const hasProject = stage !== 'controls' && Boolean(id && !['.', '..'].includes(id));
-  return <div key={JSON.stringify(scope)} className="rwb-ops-stack rwb-sp-ops-editorial rwb-drafts rwb-rsi" data-rsi-stage={stage}>
+  return <div key={JSON.stringify(scope)} className="rwb-ops-stack rwb-sp-ops-editorial rwb-drafts rwb-rsi" data-rsi-stage={stage} data-rsi-layout={hasProject && stage === 'evidence' ? 'split' : 'gallery'}>
     {!hasProject ? (
       <header className="rsi-stage-header">
         <h1>{rsiStages[stage]}</h1>

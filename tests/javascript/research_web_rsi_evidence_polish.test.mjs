@@ -106,9 +106,10 @@ test('M2 Evidence V2: ResearchRsi compresses chrome into 2-row workflow header w
   assert.match(src, /data-rsi-project-header=""/);
   assert.match(src, /data-draft-id=\{data\.draft_id\}/);
   assert.match(src, /data-rsi-workflow-stepper=""/);
-  assert.match(src, /1\. 研报解读/);
-  assert.match(src, /2\. 数据核验/);
-  assert.match(src, /7\. 持续改进/);
+  assert.match(src, /label:\s*'研报解读'/);
+  assert.match(src, /label:\s*'数据核验'/);
+  assert.match(src, /label:\s*'持续改进'/);
+  assert.match(src, /data-rsi-more-menu=""/);
   assert.match(src, /data-rsi-primary-cta="extract"/);
   assert.match(src, /data-rsi-primary-cta="batch-confirm"/);
   assert.match(src, /data-rsi-primary-cta="next-coverage"/);
@@ -233,9 +234,10 @@ test('M2 Evidence V2: RsiEvidenceWorkbench uses full-width PNG paper viewer, zoo
   assert.match(src, /data-rsi-zoom-out=""/);
   assert.match(src, /data-rsi-zoom-in=""/);
   assert.match(src, /data-rsi-zoom-reset=""/);
-  assert.match(src, /label:\s*'PDF 原页'/);
-  assert.match(src, /label:\s*'纯文本'/);
+  assert.match(src, /label:\s*'原页'/);
+  assert.match(src, /label:\s*'文本'/);
   assert.match(src, /data-rsi-raw-pdf-link=""/);
+  assert.match(src, /data-rsi-card-more=\{item\.id\}/);
 
   // Compact 2-line researcher header + single filter bar (no giant 1.3% progress bars)
   assert.match(src, /data-rsi-progress="coverage"/);
@@ -265,11 +267,13 @@ test('M2 Evidence V2: built shell-dist bundles paper PDF viewer, workflow steppe
   const bundleJs = fs.readFileSync(SHELL_DIST_JS, 'utf8');
   const bundleCss = fs.readFileSync(SHELL_DIST_CSS, 'utf8');
 
-  assert.match(bundleJs, /PDF 原页/);
+  assert.match(bundleJs, /原页/);
   assert.match(bundleJs, /一键确认核心要点/);
-  assert.match(bundleJs, /1\. 研报解读/);
+  assert.match(bundleJs, /研报解读/);
   assert.match(bundleJs, /data-rsi-pdf-page-img/);
   assert.match(bundleJs, /data-rsi-workflow-stepper/);
+  assert.match(bundleJs, /data-rsi-more-menu/);
+  assert.match(bundleJs, /data-rsi-card-more/);
   assert.match(bundleCss, /\.rsi-pdf-canvas/);
   assert.match(bundleCss, /\.rsi-pdf-page-image/);
   assert.match(bundleCss, /\.rsi-evidence-card-compact/);

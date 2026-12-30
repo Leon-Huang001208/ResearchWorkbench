@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Badge, Button, Field, RefreshButton, Select, StateView, StatusBanner, ToggleSwitch } from '../components';
+import { FinGPTInteractiveChart } from '../FinGPTInteractiveChart';
+import type { ChartSeriesSpec, ChartViewSpec, InteractiveChartSpec } from '../fingpt-m2-types';
 import { ShellIcon } from '../icons';
 import { request } from '../ResearchDrafts';
 import { usableEntries, type Entry, type Gap, type Snapshot } from '../rsi-model';
@@ -90,10 +92,16 @@ export interface BacktestPreview {
   differences?: BacktestDifferences | null;
   curve?: {
     date: string;
+    kind?: string;
+    posted?: boolean;
+    reason?: string;
+    target?: number | null;
     theory_nav?: number | null;
     vehicle_nav?: number | null;
     account_nav?: number | null;
     index_nav?: number | null;
+    cash?: number | null;
+    position?: number | null;
   }[];
   entries?: BacktestEventEntry[];
   gaps?: Gap[];
@@ -156,6 +164,24 @@ export interface UnfilledEventNotice {
   date: string;
   kind: string;
   reason: string;
+}
+
+export interface BacktestPerformanceMetrics {
+  accountReturnPct: number | null;
+  theoryReturnPct: number | null;
+  maxDrawdownPct: number | null;
+  trackingDiff: number | null;
+  tradeCount: number;
+  totalFees: number | null;
+  totalDividends: number | null;
+}
+
+interface NormalizedCurvePoint {
+  date: string;
+  account_nav: number | null;
+  vehicle_nav: number | null;
+  theory_nav: number | null;
+  index_nav: number | null;
 }
 
 interface RawBacktestResult {
@@ -254,7 +280,7 @@ export function extractSixFactorAttribution(
   return [
     {
       key: 'cash',
-      label: '现金余额 (cash)',
+      label: '现金余额',
       value: cashVal,
       delta: cashDelta,
       unit: 'currency',
@@ -262,7 +288,7 @@ export function extractSixFactorAttribution(
     },
     {
       key: 'position',
-      label: '期末持仓 (position)',
+      label: '期末持仓',
       value: hasPositions ? totalShares : ledger ? 0 : null,
       delta: isFiniteNumber(diffs?.exposure) ? diffs.exposure : null,
       unit: 'shares',
@@ -270,7 +296,7 @@ export function extractSixFactorAttribution(
     },
     {
       key: 'fees',
-      label: '税费成本 (fees)',
+      label: '税费成本',
       value: feesVal,
       delta: feesDelta,
       unit: 'currency',
@@ -280,7 +306,7 @@ export function extractSixFactorAttribution(
     },
     {
       key: 'dividends',
-      label: '累计分红 (dividends)',
+      label: '累计分红',
       value: divVal,
       delta: isFiniteNumber(divVal) && divVal > 0 ? divVal : null,
       unit: 'currency',
@@ -288,7 +314,7 @@ export function extractSixFactorAttribution(
     },
     {
       key: 'fx',
-      label: '汇兑因素 (fx)',
+      label: '汇兑因素',
       value: fxRate,
       delta: fxPnl,
       unit: 'rate',
@@ -296,7 +322,7 @@ export function extractSixFactorAttribution(
     },
     {
       key: 'nav',
-      label: '账户净值 (nav)',
+      label: '账户净值',
       value: navVal,
       delta: navDelta,
       unit: 'currency',
@@ -305,6 +331,353 @@ export function extractSixFactorAttribution(
         : '账户总资产净值',
     },
   ];
+}
+
+export function formatDecisionOptionLabel(
+  item: Pick<Entry, 'id' | 'created_at'>,
+  index: number,
+): string {
+  const rawDate = typeof item.created_at === 'string' ? item.created_at.trim() : '';
+  const datePart = rawDate ? rawDate.slice(0, 10) : '--';
+  return `批准决定 #${index + 1} · ${datePart}`;
+}
+
+function resolveBaseCash(
+  preview: BacktestPreview | null | undefined,
+  initialCash: number | null,
+): number | null {
+  if (isFiniteNumber(initialCash) && initialCash > 0) return initialCash;
+  const acctCash = preview?.account?.cash;
+  if (isFiniteNumber(acctCash) && acctCash > 0) return acctCash;
+  return null;
+}
+
+function buildEntryIndexNavMap(
+  entries: BacktestEventEntry[] | undefined,
+  baseCash: number | null,
+): Map<string, number> {
+  const map = new Map<string, number>();
+  if (!Array.isArray(entries) || !isFiniteNumber(baseCash) || baseCash <= 0) return map;
+  let bench = baseCash;
+  for (const entry of entries) {
+    const ev = entry?.event;
+    if (!ev || typeof ev !== 'object') continue;
+    const date = typeof ev.date === 'string' ? ev.date.trim() : '';
+    if (!date) continue;
+    if (ev.kind === 'mark' && isFiniteNumber(ev.index_return)) {
+      bench = bench * (1 + ev.index_return);
+      if (Number.isFinite(bench)) {
+        map.set(date, Number(bench.toFixed(2)));
+      }
+    }
+  }
+  return map;
+}
+
+function resolveCurvePoints(
+  preview: BacktestPreview | null | undefined,
+  initialCash: number | null,
+): NormalizedCurvePoint[] {
+  if (!preview) return [];
+  const baseCash = resolveBaseCash(preview, initialCash);
+  const rawCurve = Array.isArray(preview.curve) ? preview.curve : [];
+
+  const mergePoint = (list: NormalizedCurvePoint[], next: NormalizedCurvePoint) => {
+    const prev = list[list.length - 1];
+    if (prev && prev.date === next.date) {
+      if (next.account_nav !== null) prev.account_nav = next.account_nav;
+      if (next.vehicle_nav !== null) prev.vehicle_nav = next.vehicle_nav;
+      if (next.theory_nav !== null) prev.theory_nav = next.theory_nav;
+      if (next.index_nav !== null) prev.index_nav = next.index_nav;
+      return;
+    }
+    list.push(next);
+  };
+
+  if (rawCurve.length > 0) {
+    const curveHasIndex = rawCurve.some((pt) => isFiniteNumber(pt?.index_nav));
+    const entryIndexMap = curveHasIndex ? null : buildEntryIndexNavMap(preview.entries, baseCash);
+    const out: NormalizedCurvePoint[] = [];
+    for (const pt of rawCurve) {
+      const date = typeof pt?.date === 'string' ? pt.date.trim() : '';
+      if (!date) continue;
+      const indexNav = isFiniteNumber(pt.index_nav)
+        ? pt.index_nav
+        : entryIndexMap && entryIndexMap.has(date)
+          ? entryIndexMap.get(date)!
+          : null;
+      mergePoint(out, {
+        date,
+        account_nav: isFiniteNumber(pt.account_nav) ? pt.account_nav : null,
+        vehicle_nav: isFiniteNumber(pt.vehicle_nav) ? pt.vehicle_nav : null,
+        theory_nav: isFiniteNumber(pt.theory_nav) ? pt.theory_nav : null,
+        index_nav: indexNav,
+      });
+    }
+    if (out.length >= 2) return out;
+  }
+
+  const rawEntries = Array.isArray(preview.entries) ? preview.entries : [];
+  if (rawEntries.length === 0) return [];
+
+  let units: number | null = null;
+  let cumDiv = 0;
+  let benchNav: number | null = baseCash;
+  let hasBench = false;
+  const out: NormalizedCurvePoint[] = [];
+
+  for (const entry of rawEntries) {
+    const ev = entry?.event;
+    if (!ev || typeof ev !== 'object') continue;
+    const kind = typeof ev.kind === 'string' ? ev.kind : '';
+    const date = typeof ev.date === 'string' ? ev.date.trim() : '';
+    if (!date) continue;
+
+    if (
+      kind === 'fill' &&
+      entry.posted !== false &&
+      units === null &&
+      isFiniteNumber(ev.price) &&
+      ev.price > 0 &&
+      isFiniteNumber(baseCash) &&
+      baseCash > 0
+    ) {
+      units = baseCash / ev.price;
+    } else if (
+      kind === 'dividend' &&
+      entry.posted !== false &&
+      units !== null &&
+      isFiniteNumber(ev.per_share)
+    ) {
+      cumDiv += units * ev.per_share;
+    } else if (kind === 'mark' && isFiniteNumber(ev.index_return) && benchNav !== null) {
+      benchNav = benchNav * (1 + ev.index_return);
+      if (Number.isFinite(benchNav)) hasBench = true;
+    }
+
+    if (kind === 'fill' || kind === 'mark' || kind === 'dividend') {
+      const ledgerPrice = entry.ledger?.price;
+      const vehicleNav =
+        units !== null && isFiniteNumber(ledgerPrice)
+          ? Number((units * ledgerPrice + cumDiv).toFixed(2))
+          : null;
+      mergePoint(out, {
+        date,
+        account_nav: isFiniteNumber(entry.ledger?.nav) ? entry.ledger.nav : null,
+        vehicle_nav: vehicleNav,
+        theory_nav: isFiniteNumber(entry.theory_nav) ? entry.theory_nav : null,
+        index_nav: hasBench && isFiniteNumber(benchNav) ? Number(benchNav.toFixed(2)) : null,
+      });
+    }
+  }
+
+  return out;
+}
+
+export function buildBacktestEquityChartSpec(
+  preview: BacktestPreview | null | undefined,
+  initialCash: number | null,
+  vehicleSymbol?: string,
+): InteractiveChartSpec | null {
+  const points = resolveCurvePoints(preview, initialCash);
+  if (points.length < 2) return null;
+
+  const baseCash = resolveBaseCash(preview, initialCash);
+  const resolvedSymbol = (vehicleSymbol || preview?.vehicle?.symbol || '').trim();
+  const dates = points.map((pt) => pt.date);
+
+  const definitions: Array<{
+    key: 'account_nav' | 'vehicle_nav' | 'theory_nav' | 'index_nav';
+    name: string;
+    isBenchmark?: boolean;
+    style?: 'dashed' | 'solid';
+  }> = [
+    { key: 'account_nav', name: '个人账户', style: 'solid' },
+    {
+      key: 'vehicle_nav',
+      name: resolvedSymbol ? `ETF 载体 (${resolvedSymbol})` : 'ETF 载体',
+      style: 'solid',
+    },
+    { key: 'theory_nav', name: '理论策略', style: 'solid' },
+    { key: 'index_nav', name: '指数基准', isBenchmark: true, style: 'dashed' },
+  ];
+
+  const normalizedSeries: ChartSeriesSpec[] = [];
+  const cashSeries: ChartSeriesSpec[] = [];
+
+  for (const def of definitions) {
+    const rawVals = points.map((pt) => pt[def.key]);
+    const finiteVals = rawVals.filter((v): v is number => isFiniteNumber(v));
+    if (finiteVals.length < 2) continue;
+
+    const firstPositive = finiteVals.find((v) => v > 0) ?? null;
+    const normDenom = baseCash ?? firstPositive;
+    const lastVal = finiteVals[finiteVals.length - 1];
+    const badge =
+      normDenom !== null && normDenom > 0
+        ? formatSignedDelta(((lastVal - normDenom) / normDenom) * 100, 2, '%')
+        : undefined;
+
+    if (normDenom !== null && normDenom > 0) {
+      normalizedSeries.push({
+        name: def.name,
+        data: rawVals.map((v) => (isFiniteNumber(v) ? Number((v / normDenom).toFixed(4)) : null)),
+        type: 'line',
+        ...(badge ? { badge } : {}),
+        ...(def.isBenchmark ? { is_benchmark: true } : {}),
+        ...(def.style ? { style: def.style } : {}),
+      });
+    }
+
+    cashSeries.push({
+      name: def.name,
+      data: rawVals.map((v) => (isFiniteNumber(v) ? Number(v.toFixed(2)) : null)),
+      type: 'line',
+      unit: 'CNY',
+      ...(badge ? { badge } : {}),
+      ...(def.isBenchmark ? { is_benchmark: true } : {}),
+      ...(def.style ? { style: def.style } : {}),
+    });
+  }
+
+  if (normalizedSeries.length === 0 && cashSeries.length === 0) return null;
+
+  const views: ChartViewSpec[] = [];
+  if (normalizedSeries.length > 0) {
+    views.push({
+      id: 'normalized',
+      label: '归一化净值（基准 = 1.00）',
+      type: 'line',
+      x_axis: { categories: dates },
+      y_axis: { label: '归一化净值' },
+      series: normalizedSeries,
+      reference_lines: [{ value: 1, label: '基准 1.00', style: 'dashed' }],
+    });
+  }
+  if (cashSeries.length > 0) {
+    views.push({
+      id: 'cash',
+      label: '账户资金（CNY）',
+      type: 'line',
+      x_axis: { categories: dates },
+      y_axis: { label: '账户资金', unit: 'CNY' },
+      series: cashSeries,
+      ...(baseCash !== null
+        ? {
+            reference_lines: [
+              { value: baseCash, label: `初始本金 ${formatNumber(baseCash, 0)}`, style: 'dashed' },
+            ],
+          }
+        : {}),
+    });
+  }
+
+  const primaryView = views[0];
+  return {
+    version: 2,
+    type: 'line',
+    title: '净值走势对照',
+    subtitle: `${dates[0]} — ${dates[dates.length - 1]} · ${dates.length} 个观测点`,
+    x_axis: primaryView.x_axis,
+    y_axis: primaryView.y_axis,
+    series: primaryView.series,
+    reference_lines: primaryView.reference_lines,
+    views,
+    default_view: primaryView.id,
+    footnote: '仅绘制含 ≥ 2 个真实观测点的净值序列，未核验或缺失序列已自动省略。',
+  };
+}
+
+export function computeBacktestMetrics(
+  preview: BacktestPreview | null | undefined,
+  initialCash: number | null,
+): BacktestPerformanceMetrics {
+  if (!preview) {
+    return {
+      accountReturnPct: null,
+      theoryReturnPct: null,
+      maxDrawdownPct: null,
+      trackingDiff: null,
+      tradeCount: 0,
+      totalFees: null,
+      totalDividends: null,
+    };
+  }
+
+  const baseCash = resolveBaseCash(preview, initialCash);
+  const accountNav = isFiniteNumber(preview.ledger?.nav)
+    ? preview.ledger.nav
+    : isFiniteNumber(preview.account?.nav)
+      ? preview.account.nav
+      : null;
+  const theoryNav = isFiniteNumber(preview.theory?.nav) ? preview.theory.nav : null;
+
+  const accountReturnPct =
+    isFiniteNumber(accountNav) && isFiniteNumber(baseCash) && baseCash > 0
+      ? ((accountNav - baseCash) / baseCash) * 100
+      : null;
+  const theoryReturnPct =
+    isFiniteNumber(theoryNav) && isFiniteNumber(baseCash) && baseCash > 0
+      ? ((theoryNav - baseCash) / baseCash) * 100
+      : null;
+
+  const trackingDiff = isFiniteNumber(preview.differences?.account_vs_theory)
+    ? preview.differences.account_vs_theory
+    : isFiniteNumber(accountNav) && isFiniteNumber(theoryNav)
+      ? accountNav - theoryNav
+      : null;
+
+  const points = resolveCurvePoints(preview, initialCash);
+  const navSeries = points
+    .map((pt) => pt.account_nav)
+    .filter((v): v is number => isFiniteNumber(v) && v > 0);
+
+  let maxDrawdownPct: number | null = null;
+  if (navSeries.length >= 2) {
+    let peak = navSeries[0];
+    let minDd = 0;
+    for (let i = 1; i < navSeries.length; i += 1) {
+      const val = navSeries[i];
+      if (val > peak) {
+        peak = val;
+      } else if (peak > 0) {
+        const dd = ((val - peak) / peak) * 100;
+        if (dd < minDd) minDd = dd;
+      }
+    }
+    maxDrawdownPct = minDd;
+  }
+
+  let tradeCount = 0;
+  if (Array.isArray(preview.entries) && preview.entries.length > 0) {
+    for (const entry of preview.entries) {
+      const kind = entry?.event?.kind;
+      const reason = typeof entry?.reason === 'string' ? entry.reason.trim() : '';
+      if (kind === 'fill' && entry.posted !== false && !reason) {
+        tradeCount += 1;
+      }
+    }
+  } else if (Array.isArray(preview.curve) && preview.curve.length > 0) {
+    for (const pt of preview.curve) {
+      const reason = typeof pt?.reason === 'string' ? pt.reason.trim() : '';
+      if (pt.kind === 'fill' && pt.posted !== false && !reason) {
+        tradeCount += 1;
+      }
+    }
+  }
+
+  const totalFees = isFiniteNumber(preview.ledger?.fees) ? preview.ledger.fees : null;
+  const totalDividends = isFiniteNumber(preview.ledger?.dividends) ? preview.ledger.dividends : null;
+
+  return {
+    accountReturnPct,
+    theoryReturnPct,
+    maxDrawdownPct,
+    trackingDiff,
+    tradeCount,
+    totalFees,
+    totalDividends,
+  };
 }
 
 export function extractUnfilledReasons(entries: BacktestEventEntry[] | undefined): UnfilledEventNotice[] {
@@ -401,6 +774,7 @@ export function RsiBacktestPanel({
   const [planning, setPlanning] = useState(false);
   const [planError, setPlanError] = useState('');
   const [dispatchError, setDispatchError] = useState('');
+  const [advancedOpen, setAdvancedOpen] = useState(() => !latestPersistedBacktest);
 
   const vehicleAbortRef = useRef<AbortController | null>(null);
   const planAbortRef = useRef<AbortController | null>(null);
@@ -469,7 +843,7 @@ export function RsiBacktestPanel({
       const feeNum = Number(feeBps);
       const slipNum = Number(slippageBps);
       if (!Number.isFinite(cashNum) || cashNum <= 0) {
-        setPlanError('初始现金必须为大于 0 的有限数值。');
+        setPlanError('初始本金必须为大于 0 的有限数值。');
         return;
       }
       const body: BacktestPlanRequest = {
@@ -491,6 +865,7 @@ export function RsiBacktestPanel({
       );
       if (controller.signal.aborted) return;
       setPlan(result);
+      setAdvancedOpen(false);
     } catch (err) {
       if (controller.signal.aborted) return;
       setPlanError(errorMessage(err, '生成 PIT ETF 回测方案失败，请检查研究批准与参数。'));
@@ -522,12 +897,29 @@ export function RsiBacktestPanel({
     return previewFromBacktestRecord(latestPersistedBacktest);
   }, [plan, latestPersistedBacktest]);
 
+  useEffect(() => {
+    if (activePreview) {
+      setAdvancedOpen(false);
+    }
+  }, [activePreview]);
+
   const activeInitialCash = useMemo<number | null>(() => {
     if (plan && isFiniteNumber(plan.account.cash)) return plan.account.cash;
     const rawCash = activePreview?.account?.cash;
     return isFiniteNumber(rawCash) ? rawCash : null;
   }, [plan, activePreview]);
 
+  const activeVehicleSymbol =
+    activePreview?.vehicle?.symbol || selectedVehicle?.symbol || symbol || undefined;
+
+  const equityChartSpec = useMemo(
+    () => buildBacktestEquityChartSpec(activePreview, activeInitialCash, activeVehicleSymbol),
+    [activePreview, activeInitialCash, activeVehicleSymbol],
+  );
+  const perfMetrics = useMemo(
+    () => computeBacktestMetrics(activePreview, activeInitialCash),
+    [activePreview, activeInitialCash],
+  );
   const attributionRows = useMemo(
     () => extractSixFactorAttribution(activePreview, activeInitialCash),
     [activePreview, activeInitialCash],
@@ -543,36 +935,26 @@ export function RsiBacktestPanel({
     vehiclesData !== null &&
     (!vehiclesData.pit_available || vehiclesData.items.length === 0);
 
+  const [paramsExpanded, setParamsExpanded] = useState<boolean>(false);
+
+  const advancedDigest = `费率 ${feeBps || '0'} bps · 滑点 ${slippageBps || '0'} bps · ${
+    fillBasis === 'close' ? '收盘价' : '开盘价'
+  } · ${includeDividends ? '含分红' : '不含分红'} · ${accountId.trim() || 'paper-etf'}`;
+
+  const summaryVehicleLabel = selectedVehicle
+    ? `${selectedVehicle.symbol} ${selectedVehicle.name}`
+    : activeVehicleSymbol || symbol || '--';
+  const summaryCapitalText = isFiniteNumber(activeInitialCash)
+    ? `¥${formatNumber(activeInitialCash, 0)}`
+    : `¥${initialCash || '100,000'}`;
+  const showConfigForm = !activePreview || paramsExpanded;
+
   return (
     <section
       className="rsi-m5m7-section"
       aria-label="M5 ETF 自动回测与三栏净值归因"
       data-rsi-m5-panel=""
     >
-      <div className="rsi-m5m7-header">
-        <div className="rsi-m5m7-title-group">
-          <ShellIcon name="chart" className="ui-icon" />
-          <h2 className="rsi-m5m7-title">一键 ETF 自动回测（PIT 湖重放）</h2>
-          {vehiclesData?.pit_available ? (
-            <Badge tone="success" size="sm">
-              PIT 湖可用 · {vehiclesData.items.length} 只载体
-            </Badge>
-          ) : !loadingVehicles ? (
-            <Badge tone="warning" size="sm">
-              PIT 湖不可用
-            </Badge>
-          ) : null}
-        </div>
-        <div className="rsi-m5m7-actions">
-          <RefreshButton
-            size="sm"
-            label="刷新载体"
-            loading={refreshingVehicles}
-            onClick={() => void loadVehicles(true)}
-          />
-        </div>
-      </div>
-
       {loadingVehicles && !vehiclesData ? (
         <StateView variant="loading" layout="table" title="正在检索本地 PIT 湖 ETF 载体…" />
       ) : null}
@@ -606,231 +988,310 @@ export function RsiBacktestPanel({
             </StatusBanner>
           ) : null}
 
-          <div className="rsi-m5-form-grid">
-            <Field label="研究批准决定" required>
-              {(attrs) => (
-                <Select
-                  {...attrs}
-                  value={decisionId}
-                  disabled={approvedDecisions.length === 0 || planning || submitting}
-                  onChange={(e) => {
-                    setDecisionId(e.currentTarget.value);
-                    setPlan(null);
-                  }}
-                  data-rsi-m5-decision=""
+          {activePreview ? (
+            <div className="rsi-m5-summary-bar" data-rsi-m5-summary-bar="">
+              <div className="rsi-m5-summary-bar-copy">
+                <strong className="rsi-m5-summary-vehicle">{summaryVehicleLabel}</strong>
+                <span className="rsi-m5-summary-sep" aria-hidden="true">·</span>
+                <span className="rsi-num-inline">初始 {summaryCapitalText}</span>
+                <span className="rsi-m5-summary-sep" aria-hidden="true">·</span>
+                <span className="rsi-num-inline">费率 {feeBps || '0'} bps</span>
+                <span className="rsi-m5-summary-sep" aria-hidden="true">·</span>
+                <span className="rsi-num-inline">滑点 {slippageBps || '0'} bps</span>
+                <span className="rsi-m5-summary-sep" aria-hidden="true">·</span>
+                <span>{fillBasis === 'close' ? '收盘价' : '开盘价'}</span>
+                <span className="rsi-m5-summary-sep" aria-hidden="true">·</span>
+                <span>{includeDividends ? '含分红' : '不含分红'}</span>
+                {plan ? (
+                  <>
+                    <Badge tone="neutral" size="sm">
+                      事件 {plan.events.length} 条
+                    </Badge>
+                    <Badge
+                      tone={plan.receipt_bound ? 'success' : 'warning'}
+                      size="sm"
+                      data-tooltip={`事件摘要 SHA256: ${plan.events_sha256}`}
+                    >
+                      {plan.receipt_bound ? 'PIT 凭据已绑定' : '未绑定凭据'}
+                    </Badge>
+                  </>
+                ) : (
+                  <Badge tone="neutral" size="sm">最近落账回测</Badge>
+                )}
+              </div>
+              <div className="rsi-m5-summary-bar-actions">
+                {plan && onSubmitBacktest ? (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    pending={submitting}
+                    disabled={planning || submitting}
+                    onClick={() => void handleDispatchBacktest()}
+                  >
+                    {submitting ? '正在执行…' : '执行账户回测'}
+                  </Button>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-expanded={paramsExpanded}
+                  data-rsi-m5-toggle-params=""
+                  onClick={() => setParamsExpanded((open) => !open)}
                 >
-                  {approvedDecisions.length === 0 ? (
-                    <option value="">暂无已批准决定</option>
-                  ) : (
-                    approvedDecisions.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.id} · {item.created_at}
-                      </option>
-                    ))
-                  )}
-                </Select>
-              )}
-            </Field>
-
-            <Field label="ETF 投资载体" required>
-              {(attrs) => (
-                <Select
-                  {...attrs}
-                  value={symbol}
-                  disabled={planning || submitting}
-                  onChange={(e) => {
-                    setSymbol(e.currentTarget.value);
-                    setPlan(null);
-                  }}
-                  data-rsi-m5-vehicle=""
-                >
-                  {vehiclesData.items.map((item) => (
-                    <option key={item.symbol} value={item.symbol}>
-                      {item.symbol} · {item.name}
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </Field>
-
-            <Field label="模拟账户标识" required>
-              {(attrs) => (
-                <input
-                  {...attrs}
-                  className="rwb-input"
-                  type="text"
-                  value={accountId}
-                  disabled={planning || submitting}
-                  onChange={(e) => {
-                    setAccountId(e.currentTarget.value);
-                    setPlan(null);
-                    setDispatchError('');
-                  }}
-                />
-              )}
-            </Field>
-
-            <Field label="初始现金 (CNY)" required>
-              {(attrs) => (
-                <input
-                  {...attrs}
-                  className="rwb-input rsi-num-inline"
-                  type="number"
-                  min={1}
-                  step="any"
-                  value={initialCash}
-                  disabled={planning || submitting}
-                  onChange={(e) => {
-                    setInitialCash(e.currentTarget.value);
-                    setPlan(null);
-                    setDispatchError('');
-                  }}
-                />
-              )}
-            </Field>
-
-            <Field label="双边费率 (bps)">
-              {(attrs) => (
-                <input
-                  {...attrs}
-                  className="rwb-input rsi-num-inline"
-                  type="number"
-                  min={0}
-                  step="0.5"
-                  value={feeBps}
-                  disabled={planning || submitting}
-                  onChange={(e) => {
-                    setFeeBps(e.currentTarget.value);
-                    setPlan(null);
-                    setDispatchError('');
-                  }}
-                />
-              )}
-            </Field>
-
-            <Field label="冲击滑点 (bps)">
-              {(attrs) => (
-                <input
-                  {...attrs}
-                  className="rwb-input rsi-num-inline"
-                  type="number"
-                  min={0}
-                  step="0.5"
-                  value={slippageBps}
-                  disabled={planning || submitting}
-                  onChange={(e) => {
-                    setSlippageBps(e.currentTarget.value);
-                    setPlan(null);
-                    setDispatchError('');
-                  }}
-                />
-              )}
-            </Field>
-
-            <Field label="成交价基准">
-              {(attrs) => (
-                <Select
-                  {...attrs}
-                  value={fillBasis}
-                  disabled={planning || submitting}
-                  onChange={(e) => {
-                    setFillBasis(e.currentTarget.value === 'close' ? 'close' : 'open');
-                    setPlan(null);
-                    setDispatchError('');
-                  }}
-                >
-                  <option value="open">次一交易日开盘价 (open)</option>
-                  <option value="close">次一交易日收盘价 (close)</option>
-                </Select>
-              )}
-            </Field>
-          </div>
-
-          {selectedVehicle ? (
-            <div className="rsi-m5-meta-strip" data-rsi-m5-vehicle-meta="">
-              <span className="rsi-m5-meta-item">
-                上市日 <strong className="rsi-num-inline">{selectedVehicle.listed_at || '--'}</strong>
-              </span>
-              <span className="rsi-m5-meta-item">
-                日线覆盖{' '}
-                <strong className="rsi-num-inline">
-                  {selectedVehicle.bar_start || '--'} .. {selectedVehicle.bar_end || '--'} (
-                  {formatNumber(selectedVehicle.bar_count, 0)} 条)
-                </strong>
-              </span>
-              <span className="rsi-m5-meta-item">
-                净值记录 <strong className="rsi-num-inline">{formatNumber(selectedVehicle.nav_count, 0)}</strong>
-              </span>
-              <span className="rsi-m5-meta-item">
-                每手份额 <strong className="rsi-num-inline">{formatNumber(selectedVehicle.lot, 0)}</strong>
-              </span>
-              <span className="rsi-m5-meta-item">
-                币种 <strong>{selectedVehicle.currency || '--'}</strong>
-              </span>
+                  <ShellIcon name="sliders" className="ui-icon" />
+                  {paramsExpanded ? '收起参数' : '调整参数'}
+                </Button>
+              </div>
             </div>
           ) : null}
 
-          <div className="rsi-m5-toggle-row">
-            <ToggleSwitch
-              label="计入 PIT 核验分红"
-              description="仅使用经拆分安全核验的现金分红事件，缺失则显式报缺口"
-              checked={includeDividends}
-              disabled={planning || submitting}
-              onChange={(e) => {
-                setIncludeDividends(e.currentTarget.checked);
-                setPlan(null);
-                setDispatchError('');
-              }}
-            />
-            <ToggleSwitch
-              label="绑定 PIT 回放凭据"
-              description="仅限 M5 历史回测，M6 模拟仍严格要求券商对账单"
-              checked={bindPitReceipt}
-              disabled={planning || submitting}
-              onChange={(e) => {
-                setBindPitReceipt(e.currentTarget.checked);
-                setPlan(null);
-                setDispatchError('');
-              }}
-            />
-          </div>
+          {showConfigForm ? (
+            <div className="rsi-m5-config-drawer" data-rsi-m5-config-drawer="">
+              <div className="rsi-m5-config-bar" data-rsi-m5-config-bar="">
+                <Field label="研究批准决定" required>
+                  {(attrs) => (
+                    <Select
+                      {...attrs}
+                      value={decisionId}
+                      disabled={approvedDecisions.length === 0 || planning || submitting}
+                      onChange={(e) => {
+                        setDecisionId(e.currentTarget.value);
+                        setPlan(null);
+                      }}
+                      data-rsi-m5-decision=""
+                    >
+                      {approvedDecisions.length === 0 ? (
+                        <option value="">暂无已批准决定</option>
+                      ) : (
+                        approvedDecisions.map((item, idx) => (
+                          <option key={item.id} value={item.id} title={item.id}>
+                            {formatDecisionOptionLabel(item, idx)}
+                          </option>
+                        ))
+                      )}
+                    </Select>
+                  )}
+                </Field>
 
-          <div className="rsi-m5m7-actions">
-            <Button
-              variant="secondary"
-              pending={planning}
-              disabled={!decisionId || !symbol || planning || submitting}
-              onClick={() => void handleGeneratePlan()}
-              data-rsi-m5-plan-btn=""
-            >
-              {planning ? '正在生成…' : '生成回测方案'}
-            </Button>
-            <Button
-              variant="primary"
-              pending={submitting}
-              disabled={!plan || !onSubmitBacktest || planning || submitting}
-              onClick={() => void handleDispatchBacktest()}
-              data-rsi-m5-execute-btn=""
-            >
-              {submitting ? '正在执行…' : '执行账户回测'}
-            </Button>
-            {plan ? (
-              <>
-                <Badge tone="neutral" size="sm">
-                  事件 {plan.events.length} 条
-                </Badge>
-                <Badge tone={plan.receipt_bound ? 'success' : 'warning'} size="sm">
-                  {plan.receipt_bound ? 'PIT 凭据已绑定' : '未绑定凭据'}
-                </Badge>
-                <span
-                  className="rsi-m5m7-subtitle rsi-ellipsis rsi-num-inline"
-                  data-tooltip={`事件摘要 SHA256: ${plan.events_sha256}`}
-                >
-                  SHA {plan.events_sha256.slice(0, 12)}
-                </span>
-              </>
-            ) : null}
-          </div>
+                <Field label="ETF 投资载体" required>
+                  {(attrs) => (
+                    <Select
+                      {...attrs}
+                      value={symbol}
+                      disabled={planning || submitting}
+                      onChange={(e) => {
+                        setSymbol(e.currentTarget.value);
+                        setPlan(null);
+                      }}
+                      data-rsi-m5-vehicle=""
+                    >
+                      {vehiclesData.items.map((item) => (
+                        <option key={item.symbol} value={item.symbol}>
+                          {item.symbol} · {item.name}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                </Field>
+
+                <Field label="初始本金 (CNY)" required>
+                  {(attrs) => (
+                    <input
+                      {...attrs}
+                      className="rwb-input rsi-num-inline"
+                      type="number"
+                      min={1}
+                      step="any"
+                      value={initialCash}
+                      disabled={planning || submitting}
+                      onChange={(e) => {
+                        setInitialCash(e.currentTarget.value);
+                        setPlan(null);
+                        setDispatchError('');
+                      }}
+                    />
+                  )}
+                </Field>
+
+                <div className="rsi-m5-config-actions">
+                  <Button
+                    variant="secondary"
+                    pending={planning}
+                    disabled={!decisionId || !symbol || planning || submitting}
+                    onClick={() => void handleGeneratePlan()}
+                    data-rsi-m5-plan-btn=""
+                  >
+                    {planning ? '正在生成…' : '生成回测方案'}
+                  </Button>
+                  <Button
+                    variant="primary"
+                    pending={submitting}
+                    disabled={!plan || !onSubmitBacktest || planning || submitting}
+                    onClick={() => void handleDispatchBacktest()}
+                    data-rsi-m5-execute-btn=""
+                  >
+                    {submitting ? '正在执行…' : '执行账户回测'}
+                  </Button>
+                </div>
+              </div>
+
+              <details
+                className="rsi-m5-advanced"
+                data-rsi-m5-advanced=""
+                open={advancedOpen}
+                onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}
+              >
+                <summary className="rsi-m5-advanced-summary">
+                  <span className="rsi-m5-advanced-label">
+                    <ShellIcon name="sliders" className="ui-icon" />
+                    交易成本与执行口径
+                  </span>
+                  <span
+                    className="rsi-m5-advanced-digest rsi-ellipsis rsi-num-inline"
+                    data-tooltip={advancedDigest}
+                  >
+                    {advancedDigest}
+                  </span>
+                </summary>
+
+                <div className="rsi-m5-advanced-body">
+                  <div className="rsi-m5-form-grid">
+                    <Field label="模拟账户标识" required>
+                      {(attrs) => (
+                        <input
+                          {...attrs}
+                          className="rwb-input"
+                          type="text"
+                          value={accountId}
+                          disabled={planning || submitting}
+                          onChange={(e) => {
+                            setAccountId(e.currentTarget.value);
+                            setPlan(null);
+                            setDispatchError('');
+                          }}
+                        />
+                      )}
+                    </Field>
+
+                    <Field label="双边费率 (bps)">
+                      {(attrs) => (
+                        <input
+                          {...attrs}
+                          className="rwb-input rsi-num-inline"
+                          type="number"
+                          min={0}
+                          step="0.5"
+                          value={feeBps}
+                          disabled={planning || submitting}
+                          onChange={(e) => {
+                            setFeeBps(e.currentTarget.value);
+                            setPlan(null);
+                            setDispatchError('');
+                          }}
+                        />
+                      )}
+                    </Field>
+
+                    <Field label="冲击滑点 (bps)">
+                      {(attrs) => (
+                        <input
+                          {...attrs}
+                          className="rwb-input rsi-num-inline"
+                          type="number"
+                          min={0}
+                          step="0.5"
+                          value={slippageBps}
+                          disabled={planning || submitting}
+                          onChange={(e) => {
+                            setSlippageBps(e.currentTarget.value);
+                            setPlan(null);
+                            setDispatchError('');
+                          }}
+                        />
+                      )}
+                    </Field>
+
+                    <Field label="成交价基准">
+                      {(attrs) => (
+                        <Select
+                          {...attrs}
+                          value={fillBasis}
+                          disabled={planning || submitting}
+                          onChange={(e) => {
+                            setFillBasis(e.currentTarget.value === 'close' ? 'close' : 'open');
+                            setPlan(null);
+                            setDispatchError('');
+                          }}
+                        >
+                          <option value="open">次一交易日开盘价</option>
+                          <option value="close">次一交易日收盘价</option>
+                        </Select>
+                      )}
+                    </Field>
+                  </div>
+
+                  <div className="rsi-m5-toggle-row">
+                    <ToggleSwitch
+                      label="计入 PIT 核验分红"
+                      description="仅使用经拆分安全核验的现金分红事件，缺失则显式报缺口"
+                      checked={includeDividends}
+                      disabled={planning || submitting}
+                      onChange={(e) => {
+                        setIncludeDividends(e.currentTarget.checked);
+                        setPlan(null);
+                        setDispatchError('');
+                      }}
+                    />
+                    <ToggleSwitch
+                      label="绑定 PIT 回放凭据"
+                      description="仅限 M5 历史回测，M6 模拟仍严格要求券商对账单"
+                      checked={bindPitReceipt}
+                      disabled={planning || submitting}
+                      onChange={(e) => {
+                        setBindPitReceipt(e.currentTarget.checked);
+                        setPlan(null);
+                        setDispatchError('');
+                      }}
+                    />
+                    <RefreshButton
+                      size="sm"
+                      label="刷新载体"
+                      loading={refreshingVehicles}
+                      onClick={() => void loadVehicles(true)}
+                    />
+                  </div>
+
+                  {selectedVehicle ? (
+                    <div className="rsi-m5-meta-strip" data-rsi-m5-vehicle-meta="">
+                      <span className="rsi-m5-meta-item">
+                        PIT 湖可用 <strong className="rsi-num-inline">{vehiclesData.items.length} 只载体</strong>
+                      </span>
+                      <span className="rsi-m5-meta-item">
+                        上市日 <strong className="rsi-num-inline">{selectedVehicle.listed_at || '--'}</strong>
+                      </span>
+                      <span className="rsi-m5-meta-item">
+                        日线覆盖{' '}
+                        <strong className="rsi-num-inline">
+                          {selectedVehicle.bar_start || '--'} .. {selectedVehicle.bar_end || '--'} (
+                          {formatNumber(selectedVehicle.bar_count, 0)} 条)
+                        </strong>
+                      </span>
+                      <span className="rsi-m5-meta-item">
+                        净值记录{' '}
+                        <strong className="rsi-num-inline">{formatNumber(selectedVehicle.nav_count, 0)}</strong>
+                      </span>
+                      <span className="rsi-m5-meta-item">
+                        每手份额 <strong className="rsi-num-inline">{formatNumber(selectedVehicle.lot, 0)}</strong>
+                      </span>
+                      <span className="rsi-m5-meta-item">
+                        币种 <strong>{selectedVehicle.currency || '--'}</strong>
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+              </details>
+            </div>
+          ) : null}
         </>
       ) : null}
 
@@ -839,13 +1300,6 @@ export function RsiBacktestPanel({
 
       {activePreview ? (
         <div className="rsi-m5m7-subblock" data-rsi-m5-results="">
-          <div className="rsi-m5m7-subhead">
-            <h3>三栏净值对照 · 理论 vs 载体 vs 个人账户</h3>
-            <Badge tone={plan ? 'info' : 'neutral'} size="sm">
-              {plan ? '方案预演（未落账）' : '最近落账回测'}
-            </Badge>
-          </div>
-
           {activeGaps.length > 0 ? (
             <StatusBanner
               tone="warning"
@@ -863,15 +1317,76 @@ export function RsiBacktestPanel({
             </StatusBanner>
           ) : null}
 
+          <div className="rsi-m5-kpi-strip" data-rsi-m5-kpis="">
+            <div className="rsi-m5-kpi-item">
+              <div className="rsi-m5-kpi-label">累计收益</div>
+              <div className={`rsi-m5-kpi-value ${deltaToneClass(perfMetrics.accountReturnPct)}`}>
+                {formatSignedDelta(perfMetrics.accountReturnPct, 2, '%')}
+              </div>
+              <div className="rsi-m5-kpi-meta">
+                <span>理论策略</span>
+                <span className={`rsi-num-inline ${deltaToneClass(perfMetrics.theoryReturnPct)}`}>
+                  {formatSignedDelta(perfMetrics.theoryReturnPct, 2, '%')}
+                </span>
+              </div>
+            </div>
+
+            <div className="rsi-m5-kpi-item">
+              <div className="rsi-m5-kpi-label">最大回撤</div>
+              <div className={`rsi-m5-kpi-value ${deltaToneClass(perfMetrics.maxDrawdownPct)}`}>
+                {formatSignedDelta(perfMetrics.maxDrawdownPct, 2, '%')}
+              </div>
+              <div className="rsi-m5-kpi-meta">
+                <span>{perfMetrics.maxDrawdownPct !== null ? '账户峰值回撤' : '观测点不足'}</span>
+              </div>
+            </div>
+
+            <div className="rsi-m5-kpi-item">
+              <div className="rsi-m5-kpi-label">账户 vs 理论偏离</div>
+              <div className={`rsi-m5-kpi-value ${deltaToneClass(perfMetrics.trackingDiff)}`}>
+                {formatSignedDelta(perfMetrics.trackingDiff, 2)}
+              </div>
+              <div className="rsi-m5-kpi-meta">
+                <span>载体跟踪差额</span>
+                <span className={`rsi-num-inline ${deltaToneClass(activePreview.differences?.tracking)}`}>
+                  {formatSignedDelta(activePreview.differences?.tracking, 2)}
+                </span>
+              </div>
+            </div>
+
+            <div className="rsi-m5-kpi-item">
+              <div className="rsi-m5-kpi-label">成交与税费/分红</div>
+              <div className="rsi-m5-kpi-value">
+                <span className="rsi-num-inline">{formatNumber(perfMetrics.tradeCount, 0)} 笔</span>
+              </div>
+              <div className="rsi-m5-kpi-meta">
+                <span className="rsi-num-inline">税费 {formatNumber(perfMetrics.totalFees, 2)}</span>
+                <span className="rsi-num-inline">分红 {formatNumber(perfMetrics.totalDividends, 2)}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="rsi-m5-chart-block" data-rsi-m5-chart="">
+            {equityChartSpec ? (
+              <FinGPTInteractiveChart spec={equityChartSpec} wide />
+            ) : (
+              <div className="rsi-m5-chart-empty">
+                当前记录有效净值观测点不足 2 个，暂不绘制净值曲线（未补造中间数据）。
+              </div>
+            )}
+          </div>
+
           <div className="rsi-m5-summary-strip" data-rsi-m5-three-col="">
             <div className="rsi-m5-summary-col">
               <div className="rsi-m5-summary-label">
-                <span>理论策略 (Theory)</span>
-                <span className={deltaToneClass(
-                  isFiniteNumber(activePreview.theory?.nav) && isFiniteNumber(activeInitialCash)
-                    ? activePreview.theory.nav - activeInitialCash
-                    : null,
-                )}>
+                <span>理论策略</span>
+                <span
+                  className={deltaToneClass(
+                    isFiniteNumber(activePreview.theory?.nav) && isFiniteNumber(activeInitialCash)
+                      ? activePreview.theory.nav - activeInitialCash
+                      : null,
+                  )}
+                >
                   <span className="rsi-num-inline">
                     {formatReturnPct(activePreview.theory?.nav, activeInitialCash)}
                   </span>
@@ -887,13 +1402,15 @@ export function RsiBacktestPanel({
             <div className="rsi-m5-summary-col">
               <div className="rsi-m5-summary-label">
                 <span>
-                  投资载体 ({activePreview.vehicle?.symbol || selectedVehicle?.symbol || '--'})
+                  投资载体 · {activePreview.vehicle?.symbol || selectedVehicle?.symbol || '--'}
                 </span>
-                <span className={deltaToneClass(
-                  isFiniteNumber(activePreview.vehicle?.nav) && isFiniteNumber(activeInitialCash)
-                    ? activePreview.vehicle.nav - activeInitialCash
-                    : null,
-                )}>
+                <span
+                  className={deltaToneClass(
+                    isFiniteNumber(activePreview.vehicle?.nav) && isFiniteNumber(activeInitialCash)
+                      ? activePreview.vehicle.nav - activeInitialCash
+                      : null,
+                  )}
+                >
                   <span className="rsi-num-inline">
                     {formatReturnPct(activePreview.vehicle?.nav, activeInitialCash)}
                   </span>
@@ -910,14 +1427,14 @@ export function RsiBacktestPanel({
 
             <div className="rsi-m5-summary-col">
               <div className="rsi-m5-summary-label">
-                <span>
-                  个人账户 ({activePreview.account?.id || accountId || '--'})
-                </span>
-                <span className={deltaToneClass(
-                  isFiniteNumber(activePreview.account?.nav) && isFiniteNumber(activeInitialCash)
-                    ? activePreview.account.nav - activeInitialCash
-                    : null,
-                )}>
+                <span>个人账户 · {activePreview.account?.id || accountId || '--'}</span>
+                <span
+                  className={deltaToneClass(
+                    isFiniteNumber(activePreview.account?.nav) && isFiniteNumber(activeInitialCash)
+                      ? activePreview.account.nav - activeInitialCash
+                      : null,
+                  )}
+                >
                   <span className="rsi-num-inline">
                     {formatReturnPct(activePreview.account?.nav, activeInitialCash)}
                   </span>

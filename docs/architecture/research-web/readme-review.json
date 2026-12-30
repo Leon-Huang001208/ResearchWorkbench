@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "在 MultiAssetDirectory 与 WorkDisk 研究湖中全量接入中证(~3,035)、国证(~1,483)、恒生简体中文(~776)、华证(~714)、申万一级(31)、核心全收益与全球主要大盘指数及中债收益率曲线，打通 .CSI/.CNI/.SSI/.HI/.SI 全站搜索、资产页、Compare 预取与每日盘前/盘后增量同步，保持 README 安装入口、端口与权限体系不变。",
-  "reason": "README 描述的安装入口、Web 流程、端口、账号与权限体系均未变化，本次属于全市场指数目录、DataHub 指数契约与 WorkDisk 每日增量同步的扩展。"
+  "summary": "合入 RSI Wave 6 V3 极简机构级前端视觉与壳层升级（步骤 2–7 顶栏主 CTA 与液态玻璃溢出菜单统一、居中画廊与无胶囊排版、M2-A 无框原文流、M2-B 低饱和覆盖矩阵与就绪度诊断、M3 仓位走势活图与量化 KPI、M5 单行折叠参数条与 4 序列交互净值曲线），并同步最新主线全市场指数目录与 WorkDisk 每日增量同步，不改变安装入口、端口、依赖或权限体系。",
+  "reason": "纯前端 UI 与文档同步迭代并合入既有主线更新，全部复用既有 RSI API 与 FinGPTInteractiveChart 组件，未新增 HTTP 路由、端口、安装流程、核心依赖或部署拓扑。"
 }

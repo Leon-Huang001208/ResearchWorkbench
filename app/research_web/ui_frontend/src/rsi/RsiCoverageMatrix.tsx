@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Badge, Button, StateView, StatusBanner, type Tone } from '../components';
+import { ShellIcon } from '../icons';
 import '../styles/rsi-workbench-m2m4.css';
 
 export interface CoveragePoint {
@@ -58,6 +59,108 @@ export interface FieldProvenanceMeta {
   key: 'realtime_captured' | 'historical_vintage' | 'post_hoc_export_unverified' | 'mixed' | 'unknown';
   label: string;
   tone: Tone;
+}
+
+export interface CoverageFieldLabel {
+  label: string;
+  group: string;
+}
+
+export interface CoverageReadinessSummary {
+  totalFields: number;
+  readyFields: number;
+  missingFields: number;
+  totalExpected: number;
+  totalAvailable: number;
+  totalMissing: number;
+  completenessPct: number | null;
+  readyItems: Array<{ field: string; label: string; group: string }>;
+  missingItems: Array<{ field: string; label: string; group: string; missing: number }>;
+  tone: Tone;
+  headline: string;
+}
+
+const COVERAGE_FIELD_LABELS: Record<string, CoverageFieldLabel> = {
+  pb: { label: '市净率 PB', group: '估值' },
+  pb_lf: { label: '市净率 PB', group: '估值' },
+  volatility: { label: '60日波动率', group: '波动' },
+  cpi_yoy: { label: 'CPI 同比', group: '宏观' },
+  cgb_1y_ytm: { label: '1年国债收益率', group: '宏观' },
+  dividend_fund_aum: { label: '红利基金规模', group: '资金' },
+  dividend_fund_share: { label: '红利基金占比', group: '资金' },
+  market_return: { label: '中证全指月收益', group: '波动复合' },
+  mfi_14: { label: 'MFI(14) 资金流量', group: '价量' },
+  mfi_signal: { label: 'MFI(14) 资金流量', group: '价量' },
+  index_return: { label: '指数月收益', group: '基准' },
+  composite_score: { label: '综合得分', group: '多因子' },
+};
+
+export function formatCoverageFieldLabel(field: string): CoverageFieldLabel {
+  const trimmed = (field || '').trim();
+  const key = trimmed.toLowerCase();
+  if (key && Object.prototype.hasOwnProperty.call(COVERAGE_FIELD_LABELS, key)) {
+    return COVERAGE_FIELD_LABELS[key];
+  }
+  return { label: trimmed || '--', group: '数据字段' };
+}
+
+export function summarizeCoverageReadiness(
+  fields: readonly CoverageFieldSummary[],
+): CoverageReadinessSummary {
+  const readyItems: Array<{ field: string; label: string; group: string }> = [];
+  const missingItems: Array<{ field: string; label: string; group: string; missing: number }> = [];
+  let totalExpected = 0;
+  let totalAvailable = 0;
+  let totalMissing = 0;
+
+  for (const item of fields) {
+    const meta = formatCoverageFieldLabel(item.field);
+    const expected = Math.max(0, Number(item.expected) || 0);
+    const available = Math.max(0, Number(item.available) || 0);
+    const missing = Math.max(0, Number(item.missing) || 0);
+    totalExpected += expected;
+    totalAvailable += available;
+    totalMissing += missing;
+    if (expected > 0 && missing === 0 && available >= expected) {
+      readyItems.push({ field: item.field, label: meta.label, group: meta.group });
+    } else {
+      missingItems.push({ field: item.field, label: meta.label, group: meta.group, missing });
+    }
+  }
+
+  const totalFields = fields.length;
+  const readyFields = readyItems.length;
+  const missingFields = missingItems.length;
+  const completenessPct = totalExpected > 0 ? (totalAvailable / totalExpected) * 100 : null;
+
+  let tone: Tone = 'neutral';
+  let headline = '尚无可核验数据字段';
+  if (totalFields > 0) {
+    if (missingFields === 0) {
+      tone = 'success';
+      headline = `全部 ${totalFields} 项字段已就绪，可直接进入策略复现`;
+    } else if (readyFields > 0) {
+      tone = 'warning';
+      headline = `已就绪 ${readyFields} 项 · 存在缺口 ${missingFields} 项（共缺 ${totalMissing} 期）`;
+    } else {
+      tone = 'danger';
+      headline = `全部 ${totalFields} 项字段存在缺口（共缺 ${totalMissing} 期），需先补齐数据源`;
+    }
+  }
+
+  return {
+    totalFields,
+    readyFields,
+    missingFields,
+    totalExpected,
+    totalAvailable,
+    totalMissing,
+    completenessPct,
+    readyItems,
+    missingItems,
+    tone,
+    headline,
+  };
 }
 
 const REASON_LABELS: Record<string, string> = {
@@ -232,6 +335,26 @@ export function RsiCoverageMatrix({
   }
 
   const activeProvenance = classifyFieldProvenance(activeField.points);
+  const activeFieldMeta = formatCoverageFieldLabel(activeField.field);
+  const readiness = summarizeCoverageReadiness(fields);
+  const readinessIcon =
+    readiness.tone === 'success'
+      ? 'checkCircle'
+      : readiness.tone === 'warning'
+        ? 'warning'
+        : readiness.tone === 'danger'
+          ? 'errorCircle'
+          : 'info';
+
+  const windowMetaText = [
+    coverage.input_market ? `标的 ${coverage.input_market}` : '',
+    coverage.target_market ? `迁移目标 ${coverage.target_market}` : '',
+    coverage.start_month && coverage.end_month
+      ? `窗口 ${coverage.start_month} 至 ${coverage.end_month}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' · ') || '按原文冻结窗口逐月核验';
 
   return (
     <section
@@ -239,38 +362,76 @@ export function RsiCoverageMatrix({
       aria-label="M2-B 数据覆盖缺口矩阵"
       data-rsi-coverage-matrix=""
     >
-      <div className="rsi-m2-header">
-        <div className="rsi-m2-header-copy">
-          <h3 className="rsi-m2-title">月度数据覆盖与缺口矩阵</h3>
-          <p className="rsi-m2-subtitle">
-            {[
-              coverage.input_market ? `标的 ${coverage.input_market}` : '',
-              coverage.target_market ? `迁移目标 ${coverage.target_market}` : '',
-              coverage.start_month && coverage.end_month
-                ? `窗口 ${coverage.start_month} 至 ${coverage.end_month}`
-                : '',
-            ]
-              .filter(Boolean)
-              .join(' · ') || '按原文冻结窗口逐月核验'}
-          </p>
+      {/* Unified Readiness + Target/Window Meta + Status + Legend Bar */}
+      <div
+        className="rsi-coverage-readiness"
+        data-rsi-coverage-readiness=""
+        data-tone={readiness.tone}
+        role="status"
+      >
+        <div className="rsi-coverage-readiness-main">
+          <span className="rsi-coverage-readiness-icon" data-tone={readiness.tone} aria-hidden="true">
+            <ShellIcon name={readinessIcon} className="ui-icon" />
+          </span>
+          <span>{readiness.headline}</span>
+          <span className="rsi-coverage-readiness-meta">{windowMetaText}</span>
+          <Badge
+            tone={
+              coverage.status === 'complete'
+                ? 'success'
+                : coverage.status === 'partial'
+                  ? 'warning'
+                  : 'danger'
+            }
+          >
+            {coverage.status === 'complete' ? '窗口完整' : coverage.status === 'partial' ? '部分缺口' : '数据阻断'}
+          </Badge>
         </div>
-        <Badge
-          tone={
-            coverage.status === 'complete'
-              ? 'success'
-              : coverage.status === 'partial'
-                ? 'warning'
-                : 'danger'
-          }
-        >
-          {coverage.status === 'complete' ? '窗口完整' : coverage.status === 'partial' ? '部分缺口' : '数据阻断'}
-        </Badge>
+        <div className="rsi-coverage-readiness-right">
+          <div className="rsi-coverage-readiness-stats">
+            <span>
+              总覆盖 {readiness.totalAvailable} / {readiness.totalExpected} 期
+            </span>
+            <span>
+              {readiness.completenessPct !== null ? `${readiness.completenessPct.toFixed(1)}%` : '--'}
+            </span>
+          </div>
+          <div className="rsi-matrix-legend" aria-label="矩阵图例">
+            <span className="rsi-matrix-swatch-item">
+              <span className="rsi-matrix-swatch" data-tone="ready" aria-hidden="true" />
+              可用
+            </span>
+            <span className="rsi-matrix-swatch-item">
+              <span className="rsi-matrix-swatch" data-tone="warning" aria-hidden="true" />
+              待核
+            </span>
+            <span className="rsi-matrix-swatch-item">
+              <span className="rsi-matrix-swatch" data-tone="danger" aria-hidden="true" />
+              缺口
+            </span>
+          </div>
+        </div>
+        {readiness.missingItems.length > 0 ? (
+          <div className="rsi-coverage-readiness-missing">
+            <span>待补齐字段：</span>
+            {readiness.missingItems.map((item) => (
+              <span
+                key={item.field}
+                className="rsi-coverage-missing-chip"
+                data-tooltip={`字段键名 ${item.field}（${item.group}）· 缺失 ${item.missing} 期`}
+              >
+                {item.label} · 缺 {item.missing} 期
+              </span>
+            ))}
+          </div>
+        ) : null}
       </div>
 
       {/* KPI Strip: flat horizontal layout, zero vertical dividers */}
       <div className="rsi-kpi-strip" role="tablist" aria-label="覆盖字段概览">
         {fields.map((fieldItem) => {
           const prov = classifyFieldProvenance(fieldItem.points);
+          const fieldMeta = formatCoverageFieldLabel(fieldItem.field);
           const isSelected = fieldItem.field === activeField.field;
           const pct =
             fieldItem.expected > 0
@@ -288,7 +449,15 @@ export function RsiCoverageMatrix({
               onClick={() => setSelectedFieldName(fieldItem.field)}
             >
               <div className="rsi-kpi-head">
-                <span className="rsi-kpi-field">{fieldItem.field}</span>
+                <span className="rsi-kpi-field-wrap">
+                  <span className="rsi-kpi-group">{fieldMeta.group}</span>
+                  <span
+                    className="rsi-kpi-field rsi-m2-ellipsis"
+                    data-tooltip={`${fieldMeta.label}（${fieldItem.field}）`}
+                  >
+                    {fieldMeta.label}
+                  </span>
+                </span>
                 <Badge tone={prov.tone} data-provenance={prov.key}>
                   {prov.label}
                 </Badge>
@@ -308,31 +477,20 @@ export function RsiCoverageMatrix({
 
       {activeProvenance.key === 'post_hoc_export_unverified' ? (
         <StatusBanner tone="warning" title="事后导出数据待核验">
-          字段 {activeField.field} 存在未经原始时点核验的事后导出记录（post_hoc_export_unverified），系统已按规则默认阻断。
+          字段「{activeFieldMeta.label}」存在未经原始时点核验的事后导出记录，系统已按防前视规则默认阻断。
         </StatusBanner>
       ) : null}
 
       <div className="rsi-matrix-toolbar">
-        <span className="rsi-m2-subtitle">
-          当前字段：{activeField.field} · 悬停或点击月份格查看观测交易日、available_at 与缺口原因
+        <span
+          className="rsi-m2-subtitle"
+          data-tooltip={`字段键名 ${activeField.field}`}
+        >
+          当前字段：{activeFieldMeta.group} · {activeFieldMeta.label} · 悬停或点击月份格查看观测交易日、数据可见时点与缺口原因
         </span>
-        <div className="rsi-matrix-legend" aria-label="矩阵图例">
-          <span className="rsi-matrix-swatch-item">
-            <span className="rsi-matrix-swatch" data-tone="ready" aria-hidden="true" />
-            可用
-          </span>
-          <span className="rsi-matrix-swatch-item">
-            <span className="rsi-matrix-swatch" data-tone="warning" aria-hidden="true" />
-            待核/未验
-          </span>
-          <span className="rsi-matrix-swatch-item">
-            <span className="rsi-matrix-swatch" data-tone="danger" aria-hidden="true" />
-            缺口/阻断
-          </span>
-        </div>
       </div>
 
-      <div className="market-table-scroll" tabIndex={0} role="region" aria-label={`${activeField.field} 年份月份覆盖矩阵`}>
+      <div className="market-table-scroll" tabIndex={0} role="region" aria-label={`${activeFieldMeta.label} 年份月份覆盖矩阵`}>
         <table className="rsi-matrix-table">
           <thead>
             <tr>
@@ -395,13 +553,13 @@ export function RsiCoverageMatrix({
 
       {inspectedPoint ? (
         <div className="rsi-matrix-inspector" data-coverage-inspector={inspectedPoint.period}>
-          <strong>
-            {activeField.field} · {inspectedPoint.period}
+          <strong data-tooltip={`字段键名 ${activeField.field}`}>
+            {activeFieldMeta.label} · {inspectedPoint.period}
           </strong>
           <div className="rsi-matrix-inspector-meta">
             <span>观测交易日：{inspectedPoint.observed_trading_date || '--'}</span>
             <span className="rsi-m2-num-inline">
-              available_at：{inspectedPoint.available_at || inspectedPoint.visible_at || '--'}
+              数据可见时点：{inspectedPoint.available_at || inspectedPoint.visible_at || '--'}
             </span>
             <span className="rsi-m2-num-inline">
               数值：
