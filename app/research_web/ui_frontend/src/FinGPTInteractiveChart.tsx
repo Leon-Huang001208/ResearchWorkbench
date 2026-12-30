@@ -309,6 +309,7 @@ function computeSampledXTicks(pointCount: number, maxTicks = 6): number[] {
 export interface FinGPTInteractiveChartProps {
   spec: InteractiveChartSpec;
   compact?: boolean;
+  embedded?: boolean;
   lineageFile?: WorkspaceFileItem;
   onZoom?: () => void;
   onOpenLineageFile?: (relPath: string) => void;
@@ -317,6 +318,7 @@ export interface FinGPTInteractiveChartProps {
 export function FinGPTInteractiveChart({
   spec,
   compact = false,
+  embedded = false,
   lineageFile,
   onZoom,
   onOpenLineageFile,
@@ -362,11 +364,11 @@ export function FinGPTInteractiveChart({
     effectiveRefLines.some((r) => r.axis === 'right');
 
   const width = 720;
-  const height = compact ? 270 : 320;
+  const height = embedded ? 256 : compact ? 270 : 320;
   const padLeft = 56;
-  const padRight = hasRightAxis ? 56 : 24;
+  const padRight = hasRightAxis ? 56 : 28;
   const padTop = 22;
-  const padBottom = 40;
+  const padBottom = 36;
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
@@ -570,23 +572,88 @@ export function FinGPTInteractiveChart({
 
   const dataPath = lineageFile?.lineage?.dataPaths?.[0];
   const scriptPath = lineageFile?.lineage?.scriptPath;
-  const showAuditBar = Boolean(onZoom || (onOpenLineageFile && (dataPath || scriptPath)));
+  const showAuditBar = Boolean(!embedded && (onZoom || (onOpenLineageFile && (dataPath || scriptPath))));
+  const allIsoDates = useMemo(
+    () => categories.length >= 2 && categories.every((c) => /^\d{4}-\d{2}-\d{2}$/.test(c)),
+    [categories],
+  );
+  const sameIsoYear = useMemo(
+    () => allIsoDates && new Set(categories.map((c) => c.slice(0, 4))).size === 1,
+    [allIsoDates, categories],
+  );
+  const formatXAxisLabel = (raw: string): string => {
+    if (allIsoDates && /^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      return sameIsoYear ? raw.slice(5) : raw.slice(2);
+    }
+    return raw.slice(0, 12);
+  };
 
   return (
     <figure
-      className={`fg-ichart${compact ? ' fg-ichart-compact' : ''}`}
+      className={`fg-ichart${compact ? ' fg-ichart-compact' : ''}${embedded ? ' fg-ichart--embedded' : ''}`}
       data-interactive-chart="true"
+      data-chart-embedded={embedded ? 'true' : undefined}
       data-chart-type={effectiveType}
       data-chart-version={spec.version || 1}
       data-active-view={activeView?.id || undefined}
     >
       <div className="fg-ichart-head">
-        <div className="fg-ichart-head-top">
-          <div className="fg-ichart-title-wrap">
-            <strong className="fg-ichart-title">{spec.title}</strong>
-            {effectiveSubtitle && <span className="fg-ichart-subtitle">{effectiveSubtitle}</span>}
+        {!embedded && (
+          <div className="fg-ichart-head-top">
+            <div className="fg-ichart-title-wrap">
+              <strong className="fg-ichart-title">{spec.title}</strong>
+              {effectiveSubtitle && <span className="fg-ichart-subtitle">{effectiveSubtitle}</span>}
+            </div>
+            {views && views.length > 1 && (
+              <div className="fg-ichart-views" role="tablist" aria-label="图表视图切换" data-chart-views="true">
+                {views.map((v) => {
+                  const isActive = v.id === activeView?.id;
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      className="fg-ichart-view-btn"
+                      data-chart-view-id={v.id}
+                      data-active={isActive ? 'true' : undefined}
+                      onClick={() => handleSelectView(v.id)}
+                    >
+                      {v.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
-          {views && views.length > 1 && (
+        )}
+        <div className={embedded ? 'fg-ichart-embedded-bar' : undefined}>
+          <div className="fg-ichart-legend" role="group" aria-label="图例系列切换">
+            {effectiveSeries.map((s, idx) => {
+              const off = Boolean(hiddenSeries[idx]);
+              const color = SERIES_COLOR_VARS[idx % SERIES_COLOR_VARS.length];
+              return (
+                <button
+                  key={`${s.name}-${idx}`}
+                  type="button"
+                  className="fg-ichart-legend-btn"
+                  data-chart-legend-item={s.name}
+                  aria-pressed={!off}
+                  data-hidden={off ? 'true' : undefined}
+                  onClick={() => toggleSeries(idx)}
+                >
+                  <span className="fg-ichart-swatch" style={{ backgroundColor: color }} aria-hidden="true" />
+                  <span>{s.name}</span>
+                  {s.badge && (
+                    <span className="fg-ichart-legend-badge is-num" data-chart-badge={s.badge}>
+                      {s.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          {embedded && views && views.length > 1 && (
             <div className="fg-ichart-views" role="tablist" aria-label="图表视图切换" data-chart-views="true">
               {views.map((v) => {
                 const isActive = v.id === activeView?.id;
@@ -607,31 +674,6 @@ export function FinGPTInteractiveChart({
               })}
             </div>
           )}
-        </div>
-        <div className="fg-ichart-legend" role="group" aria-label="图例系列切换">
-          {effectiveSeries.map((s, idx) => {
-            const off = Boolean(hiddenSeries[idx]);
-            const color = SERIES_COLOR_VARS[idx % SERIES_COLOR_VARS.length];
-            return (
-              <button
-                key={`${s.name}-${idx}`}
-                type="button"
-                className="fg-ichart-legend-btn"
-                data-chart-legend-item={s.name}
-                aria-pressed={!off}
-                data-hidden={off ? 'true' : undefined}
-                onClick={() => toggleSeries(idx)}
-              >
-                <span className="fg-ichart-swatch" style={{ backgroundColor: color }} aria-hidden="true" />
-                <span>{s.name}</span>
-                {s.badge && (
-                  <span className="fg-ichart-legend-badge is-num" data-chart-badge={s.badge}>
-                    {s.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
         </div>
       </div>
 
@@ -683,14 +725,22 @@ export function FinGPTInteractiveChart({
             </text>
           )}
 
-          {/* X Axis sampled labels */}
+          {/* X Axis sampled labels (flush-aligned edge ticks prevent right-edge truncation) */}
           {!isScatter &&
-            xTickIndices.map((idx) => {
+            xTickIndices.map((idx, tickPos) => {
               const cat = categories[idx] || '';
               const x = mapCategoryX(idx, hasAnyBars);
+              const anchor: 'start' | 'middle' | 'end' =
+                !hasAnyBars && xTickIndices.length >= 2
+                  ? tickPos === 0
+                    ? 'start'
+                    : tickPos === xTickIndices.length - 1
+                      ? 'end'
+                      : 'middle'
+                  : 'middle';
               return (
-                <text key={idx} x={x} y={height - 14} textAnchor="middle" className="fg-ichart-axis-label">
-                  {cat.slice(0, 12)}
+                <text key={idx} x={x} y={height - 12} textAnchor={anchor} className="fg-ichart-axis-label">
+                  {formatXAxisLabel(cat)}
                 </text>
               );
             })}
@@ -987,7 +1037,7 @@ export function FinGPTInteractiveChart({
         )}
       </div>
 
-      {(effectiveFootnote || showAuditBar) && (
+      {!embedded && (effectiveFootnote || showAuditBar) && (
         <figcaption className="fg-ichart-foot">
           {effectiveFootnote && (
             <span className="fg-ichart-source" data-chart-footnote="true">

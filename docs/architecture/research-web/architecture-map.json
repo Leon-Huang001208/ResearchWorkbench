@@ -5066,6 +5066,13 @@
       "prefix": ""
     },
     {
+      "method": "POST",
+      "path": "/api/research/fingpt-harness/sessions/{sid}/compare-preview",
+      "source": "app/research_web/fingpt_harness/routes.py",
+      "declaredPath": "/api/research/fingpt-harness/sessions/{sid}/compare-preview",
+      "prefix": ""
+    },
+    {
       "method": "PATCH",
       "path": "/api/research/fingpt-harness/sessions/{sid}/context",
       "source": "app/research_web/fingpt_harness/routes.py",

@@ -11850,6 +11850,8 @@ Functions:
 - `_normalize_symbol_key`
 - `_call_datahub`
   - Execute one DataHub business tool with contract normalization and bounded timeout.
+- `_compute_daily_returns`
+- `_compute_pearson_corr`
 - `_compute_series_analytics`
   - Compute base=100 NAV curve, period return, annualized volatility, max drawdown, and efficiency ratio.
 - `_align_price_maps`
@@ -11857,6 +11859,8 @@ Functions:
 - `_downsample_indices`
 - `_extract_cn_financials`
   - Extract latest PIT-compliant CN financial metrics and deterministic YoY growth from financial_highlights.
+- `_extract_cn_profitability_supplement`
+  - Extract gross margin, EPS TTM, and total share count from baostock profitability rows.
 - `_extract_overseas_financials`
   - Extract best-effort overseas financial ratios/highlights without fabricating unavailable values.
 - `_build_compare_chart_spec`
@@ -12768,6 +12772,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `collections.abc`
+- `compare_prefetch`
 - `core.observability`
 - `datetime`
 - `events`
@@ -12796,6 +12801,7 @@ Classes:
 - `ConfirmedOutlineChapterSpecPayload`
 - `ConfirmedOutlinePayload`
 - `CompareOptionsPayload`
+- `ComparePreviewRequest`
 - `StartTurnRequest`
 - `SteerTurnRequest`
 - `ResumeTurnRequest`

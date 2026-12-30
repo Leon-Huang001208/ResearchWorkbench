@@ -386,6 +386,7 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
     searchSessions: (opts) => m2Api.searchSessions(opts),
     listSkills: (q) => m2Api.listSkills(q),
     searchMentions: (q, opts = {}) => m2Api.searchMentions(q, { sessionId: sid || opts.sessionId, limit: opts.limit, signal: opts.signal }),
+    previewCompare: (payload, opts = {}) => m2Api.previewCompare(session(), payload, opts),
     updateContext: async (payload) => {
       const targetId = session();
       const updated = await m2Api.updateContext(targetId, payload);

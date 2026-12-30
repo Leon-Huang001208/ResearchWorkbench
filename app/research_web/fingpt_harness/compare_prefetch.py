@@ -314,6 +314,31 @@ async def _call_datahub(
     }
 
 
+def _compute_daily_returns(prices: list[float]) -> list[float]:
+    returns: list[float] = []
+    for idx in range(1, len(prices)):
+        prev_p = prices[idx - 1]
+        cur_p = prices[idx]
+        if prev_p > 0:
+            returns.append((cur_p / prev_p) - 1.0)
+    return returns
+
+
+def _compute_pearson_corr(xs: list[float], ys: list[float]) -> float | None:
+    n = min(len(xs), len(ys))
+    if n < 5:
+        return None
+    mx = sum(xs[:n]) / n
+    my = sum(ys[:n]) / n
+    cov = sum((xs[i] - mx) * (ys[i] - my) for i in range(n))
+    vx = sum((xs[i] - mx) ** 2 for i in range(n))
+    vy = sum((ys[i] - my) ** 2 for i in range(n))
+    denom = math.sqrt(max(0.0, vx * vy))
+    if denom <= 1e-12:
+        return None
+    return round(max(-1.0, min(1.0, cov / denom)), 2)
+
+
 def _compute_series_analytics(
     dates: list[str],
     prices: list[float],
@@ -490,6 +515,31 @@ def _extract_cn_financials(
     }
 
 
+def _extract_cn_profitability_supplement(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Extract gross margin, EPS TTM, and total share count from baostock profitability rows."""
+    if not rows:
+        return {}
+    row = rows[0]
+    gp = _safe_float(row.get("gpMargin"))
+    np_m = _safe_float(row.get("npMargin"))
+    roe = _safe_float(row.get("roeAvg"))
+    eps_ttm = _safe_float(row.get("epsTTM"))
+    total_share = _safe_float(row.get("totalShare"))
+
+    def _ratio_to_pct(val: float | None) -> float | None:
+        if val is None:
+            return None
+        return round(val * 100.0, 2) if abs(val) <= 2.5 else round(val, 2)
+
+    return {
+        "gross_margin_pct": _ratio_to_pct(gp),
+        "net_margin_pct": _ratio_to_pct(np_m),
+        "roe_pct": _ratio_to_pct(roe),
+        "eps_ttm": eps_ttm,
+        "total_share": total_share,
+    }
+
+
 def _extract_overseas_financials(
     rows: list[dict[str, Any]],
     *,
@@ -585,6 +635,89 @@ def _build_compare_chart_spec(
     )
     footnote = f"口径：{window_label}（{date_span}，{align_note}，基期=100）· 来源：{sources_label or 'DataHub'}"
 
+    # View 3: Relative Strength (A / B normalized to 100; for 3+ assets, each peer vs anchor asset 0)
+    rs_view: dict[str, Any] | None = None
+    if len(chart_assets) >= 2:
+        base_asset = chart_assets[0]
+        base_sym = base_asset["symbol"]
+        base_label = base_asset["name"] if base_asset["name"] != base_sym else base_sym
+        base_nav = nav_by_symbol[base_sym]
+        rs_series: list[dict[str, Any]] = []
+        if len(chart_assets) == 2:
+            peer = chart_assets[1]
+            peer_sym = peer["symbol"]
+            peer_label = peer["name"] if peer["name"] != peer_sym else peer_sym
+            peer_nav = nav_by_symbol[peer_sym]
+            rs_vals = [
+                round((base_nav[i] / peer_nav[i]) * 100.0, 2) if peer_nav[i] > 0 else None
+                for i in sample_idxs
+            ]
+            last_rs = next((v for v in reversed(rs_vals) if v is not None), None)
+            rs_item: dict[str, Any] = {"name": f"{base_label} / {peer_label}", "data": rs_vals}
+            if last_rs is not None:
+                rs_item["badge"] = f"{last_rs - 100.0:+.1f}%"
+            rs_series.append(rs_item)
+            rs_subtitle = (
+                f"{base_label} 相对 {peer_label} 强弱比值（基期=100，>100 代表 {base_label} 跑赢）"
+            )
+        else:
+            for peer in chart_assets[1:]:
+                peer_sym = peer["symbol"]
+                peer_label = peer["name"] if peer["name"] != peer_sym else peer_sym
+                peer_nav = nav_by_symbol[peer_sym]
+                rs_vals = [
+                    round((peer_nav[i] / base_nav[i]) * 100.0, 2) if base_nav[i] > 0 else None
+                    for i in sample_idxs
+                ]
+                last_rs = next((v for v in reversed(rs_vals) if v is not None), None)
+                rs_item = {"name": f"{peer_label} / {base_label}", "data": rs_vals}
+                if last_rs is not None:
+                    rs_item["badge"] = f"{last_rs - 100.0:+.1f}%"
+                rs_series.append(rs_item)
+            rs_subtitle = (
+                f"各标的相对 {base_label} 强弱比值（基期=100，>100 代表跑赢 {base_label}）"
+            )
+        if rs_series:
+            rs_view = {
+                "id": "relative_strength",
+                "label": "相对强弱",
+                "type": "line",
+                "subtitle": rs_subtitle,
+                "x_axis": {"categories": sampled_dates},
+                "y_axis": {"label": "相对比值", "unit": ""},
+                "series": rs_series,
+                "reference_lines": [{"value": 100, "label": "基期 100", "style": "dashed"}],
+            }
+
+    views: list[dict[str, Any]] = [
+        {
+            "id": "nav",
+            "label": "归一化走势",
+            "type": "line",
+            "subtitle": f"{window_label}（{date_span}）· 基期=100",
+            "x_axis": {"categories": sampled_dates},
+            "y_axis": {"label": "净值指数", "unit": ""},
+            "series": nav_series_specs,
+            "reference_lines": [{"value": 100, "label": "基期 100", "style": "dashed"}],
+        },
+        {
+            "id": "return_drawdown",
+            "label": "收益与回撤",
+            "type": "bar",
+            "subtitle": f"{window_label} 区间涨跌幅 vs 最大回撤（%）",
+            "show_data_labels": True,
+            "x_axis": {"categories": bar_categories},
+            "y_axis": {"label": "幅度", "unit": "%"},
+            "series": [
+                {"name": "区间涨跌幅", "data": bar_returns, "unit": "%"},
+                {"name": "最大回撤", "data": bar_drawdowns, "unit": "%"},
+            ],
+            "reference_lines": [{"value": 0, "label": "0%", "style": "dashed"}],
+        },
+    ]
+    if rs_view is not None:
+        views.append(rs_view)
+
     return {
         "version": 2,
         "type": "line",
@@ -595,32 +728,7 @@ def _build_compare_chart_spec(
         "y_axis": {"label": "净值指数", "unit": ""},
         "series": nav_series_specs,
         "reference_lines": [{"value": 100, "label": "基期 100", "style": "dashed"}],
-        "views": [
-            {
-                "id": "nav",
-                "label": "归一化走势",
-                "type": "line",
-                "subtitle": f"{window_label}（{date_span}）· 基期=100",
-                "x_axis": {"categories": sampled_dates},
-                "y_axis": {"label": "净值指数", "unit": ""},
-                "series": nav_series_specs,
-                "reference_lines": [{"value": 100, "label": "基期 100", "style": "dashed"}],
-            },
-            {
-                "id": "return_drawdown",
-                "label": "收益与回撤",
-                "type": "bar",
-                "subtitle": f"{window_label} 区间涨跌幅 vs 最大回撤（%）",
-                "show_data_labels": True,
-                "x_axis": {"categories": bar_categories},
-                "y_axis": {"label": "幅度", "unit": "%"},
-                "series": [
-                    {"name": "区间涨跌幅", "data": bar_returns, "unit": "%"},
-                    {"name": "最大回撤", "data": bar_drawdowns, "unit": "%"},
-                ],
-                "reference_lines": [{"value": 0, "label": "0%", "style": "dashed"}],
-            },
-        ],
+        "views": views,
         "footnote": footnote,
     }
 
@@ -645,6 +753,7 @@ def _build_metric_rows(
         ),  # closer to 0 (less negative) is better
         ("risk", "annualized_vol_pct", "年化波动率", "pct", "%", "low"),
         ("risk", "return_drawdown_ratio", "收益/回撤比", "ratio", "x", "high"),
+        ("risk", "corr_vs_base", "与基准相关性", "corr", "", None),
         ("valuation", "market_cap_yi", "总市值", "number_yi", "亿", None),
         ("valuation", "pe_ttm", "PE (TTM)", "ratio", "x", "low"),
         ("valuation", "pb", "PB", "ratio", "x", "low"),
@@ -674,7 +783,13 @@ def _build_metric_rows(
                     continue
                 numeric_pairs.append((sym, val))
         # Omit entirely empty optional rows when no asset returned data
-        if not numeric_pairs and key in {"market_cap_yi", "pb", "gross_margin_pct", "pe_ttm"}:
+        if not numeric_pairs and key in {
+            "market_cap_yi",
+            "pb",
+            "gross_margin_pct",
+            "pe_ttm",
+            "corr_vs_base",
+        }:
             continue
         best_symbols: list[str] = []
         if better and len(numeric_pairs) >= 2:
@@ -704,7 +819,7 @@ def _build_metric_rows(
 async def run_compare_prefetch(
     *,
     research_service: Any,
-    workspace: SessionWorkspace,
+    workspace: SessionWorkspace | None,
     session_id: str,
     referenced_tickers: list[dict[str, Any]] | None,
     prompt: str,
@@ -860,6 +975,8 @@ async def run_compare_prefetch(
                     quote_map[sym] = row
         return quote_map
 
+    baostock_sem = asyncio.Semaphore(1)
+
     async def _fetch_financials(target: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         sym = target["symbol"]
         if target["asset_type"] != "stock":
@@ -872,6 +989,7 @@ async def run_compare_prefetch(
                 raw_args={"asset": sym, "dataset": "financial_highlights"},
                 max_rows=40,
             )
+            parsed: dict[str, Any] = {}
             if res["ok"]:
                 parsed = _extract_cn_financials(res["rows"], cutoff_date=cutoff_str)
                 if parsed:
@@ -881,7 +999,46 @@ async def run_compare_prefetch(
                         res.get("dataset_id", ""),
                         f"报告期 {parsed.get('report_date') or '--'}",
                     )
-                    return sym, parsed
+            report_period = str(parsed.get("report_date") or "").strip()
+            if report_period:
+                async with baostock_sem:
+                    prof_res = await _call_datahub(
+                        datahub,
+                        session_id=session_id,
+                        tool_name="get_stock_financials",
+                        raw_args={
+                            "asset": sym,
+                            "dataset": "profitability",
+                            "periods": [report_period],
+                        },
+                        max_rows=10,
+                    )
+                if prof_res["ok"]:
+                    supp = _extract_cn_profitability_supplement(prof_res["rows"])
+                    if (
+                        supp.get("gross_margin_pct") is not None
+                        and parsed.get("gross_margin_pct") is None
+                    ):
+                        parsed["gross_margin_pct"] = supp["gross_margin_pct"]
+                    if (
+                        supp.get("net_margin_pct") is not None
+                        and parsed.get("net_margin_pct") is None
+                    ):
+                        parsed["net_margin_pct"] = supp["net_margin_pct"]
+                    if supp.get("roe_pct") is not None and parsed.get("roe_pct") is None:
+                        parsed["roe_pct"] = supp["roe_pct"]
+                    if supp.get("eps_ttm") is not None:
+                        parsed["eps_ttm"] = supp["eps_ttm"]
+                    if supp.get("total_share") is not None:
+                        parsed["total_share"] = supp["total_share"]
+                    _record_source(
+                        f"{target['name']}({sym}) 盈利能力与股本 ({report_period})",
+                        prof_res.get("provider", ""),
+                        prof_res.get("dataset_id", ""),
+                        "毛利率 / EPS(TTM) / 总股本",
+                    )
+            if parsed:
+                return sym, parsed
             gaps.append(f"{target['name']}({sym}) 财务摘要暂缺")
             return sym, {}
         res = await _call_datahub(
@@ -943,6 +1100,13 @@ async def run_compare_prefetch(
         return None
 
     aligned_dates, aligned_prices, alignment_mode = _align_price_maps(price_maps)
+    daily_returns_by_symbol: dict[str, list[float]] = {
+        sym: _compute_daily_returns(prices)
+        for sym, prices in aligned_prices.items()
+        if len(prices) >= 2
+    }
+    base_symbol = targets[0]["symbol"] if targets else None
+    base_returns = daily_returns_by_symbol.get(base_symbol or "") or []
     nav_by_symbol: dict[str, list[float]] = {}
     asset_summaries: list[dict[str, Any]] = []
 
@@ -993,14 +1157,33 @@ async def run_compare_prefetch(
             if q
             else None
         )
+        total_share = _safe_float(fin.get("total_share"))
+        if (
+            (raw_mcap is None or raw_mcap <= 0)
+            and latest_price
+            and latest_price > 0
+            and total_share
+            and total_share > 0
+        ):
+            raw_mcap = latest_price * total_share
         mcap_yi = round(raw_mcap / 1e8, 2) if raw_mcap and raw_mcap > 0 else None
 
         pe_ttm = _safe_float(q.get("pe_ttm")) if q else None
         if pe_ttm is None:
             pe_ttm = _safe_float(fin.get("pe_ttm"))
+        eps_ttm = _safe_float(fin.get("eps_ttm"))
+        if pe_ttm is None and latest_price and latest_price > 0 and eps_ttm and eps_ttm > 0:
+            pe_ttm = round(latest_price / eps_ttm, 2)
         pb = _safe_float(q.get("pb")) if q else None
         if pb is None:
             pb = _safe_float(fin.get("pb"))
+
+        corr_vs_base: float | None = None
+        if len(base_returns) >= 5 and sym in daily_returns_by_symbol:
+            if sym == base_symbol:
+                corr_vs_base = 1.0
+            else:
+                corr_vs_base = _compute_pearson_corr(base_returns, daily_returns_by_symbol[sym])
 
         rev_raw = _safe_float(fin.get("revenue"))
         np_raw = _safe_float(fin.get("net_profit"))
@@ -1025,6 +1208,7 @@ async def run_compare_prefetch(
                 "annualized_vol_pct": analytics["annualized_vol_pct"],
                 "max_drawdown_pct": analytics["max_drawdown_pct"],
                 "return_drawdown_ratio": analytics["return_drawdown_ratio"],
+                "corr_vs_base": corr_vs_base,
                 "market_cap_yi": mcap_yi,
                 "pe_ttm": round(pe_ttm, 2) if pe_ttm is not None else None,
                 "pb": round(pb, 2) if pb is not None else None,
@@ -1038,6 +1222,10 @@ async def run_compare_prefetch(
                 "roe_pct": fin.get("roe_pct"),
             }
         )
+
+    pairwise_corr: float | None = None
+    if len(asset_summaries) == 2:
+        pairwise_corr = asset_summaries[1].get("corr_vs_base")
 
     sources_label = " / ".join(providers_seen[:3]) if providers_seen else "DataHub"
     chart_spec = _build_compare_chart_spec(
@@ -1053,63 +1241,50 @@ async def run_compare_prefetch(
     chart_rel_path: str | None = None
     bundle_rel_path: str | None = None
     written_files: list[str] = []
-    try:
-        artifacts_dir = workspace.root / "artifacts"
-        artifacts_dir.mkdir(parents=True, exist_ok=True)
-        if chart_spec is not None:
-            chart_rel_path = "artifacts/compare_nav.chart.json"
-            (workspace.root / chart_rel_path).write_text(
-                json.dumps(chart_spec, ensure_ascii=False, indent=2),
+    bundle_payload: dict[str, Any] = {
+        "version": 1,
+        "window": window,
+        "window_label": window_label,
+        "dimensions": dimensions,
+        "as_of": as_of or cutoff_str,
+        "base_symbol": base_symbol,
+        "pairwise_correlation": pairwise_corr,
+        "date_range": {
+            "start": aligned_dates[0] if aligned_dates else start_str,
+            "end": aligned_dates[-1] if aligned_dates else kline_end_str,
+            "trading_days": len(aligned_dates),
+            "alignment_mode": alignment_mode,
+        },
+        "assets": asset_summaries,
+        "metrics": metrics,
+        "chart_path": None,
+        "chart_spec": chart_spec,
+        "providers": providers_seen,
+        "gaps": gaps[:8],
+    }
+    if workspace is not None:
+        try:
+            artifacts_dir = workspace.root / "artifacts"
+            artifacts_dir.mkdir(parents=True, exist_ok=True)
+            if chart_spec is not None:
+                chart_rel_path = "artifacts/compare_nav.chart.json"
+                (workspace.root / chart_rel_path).write_text(
+                    json.dumps(chart_spec, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+                written_files.append(chart_rel_path)
+                bundle_payload["chart_path"] = chart_rel_path
+
+            bundle_rel_path = "artifacts/compare_bundle.json"
+            (workspace.root / bundle_rel_path).write_text(
+                json.dumps(bundle_payload, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
-            written_files.append(chart_rel_path)
-
-        bundle_payload: dict[str, Any] = {
-            "version": 1,
-            "window": window,
-            "window_label": window_label,
-            "dimensions": dimensions,
-            "as_of": as_of or cutoff_str,
-            "date_range": {
-                "start": aligned_dates[0] if aligned_dates else start_str,
-                "end": aligned_dates[-1] if aligned_dates else kline_end_str,
-                "trading_days": len(aligned_dates),
-                "alignment_mode": alignment_mode,
-            },
-            "assets": asset_summaries,
-            "metrics": metrics,
-            "chart_path": chart_rel_path,
-            "chart_spec": chart_spec,
-            "providers": providers_seen,
-            "gaps": gaps[:8],
-        }
-        bundle_rel_path = "artifacts/compare_bundle.json"
-        (workspace.root / bundle_rel_path).write_text(
-            json.dumps(bundle_payload, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        written_files.append(bundle_rel_path)
-    except OSError as exc:
-        log.warning("compare_prefetch_artifact_write_failed", session_id=session_id, error=str(exc))
-        bundle_payload = {
-            "version": 1,
-            "window": window,
-            "window_label": window_label,
-            "dimensions": dimensions,
-            "as_of": as_of or cutoff_str,
-            "date_range": {
-                "start": aligned_dates[0] if aligned_dates else start_str,
-                "end": aligned_dates[-1] if aligned_dates else kline_end_str,
-                "trading_days": len(aligned_dates),
-                "alignment_mode": alignment_mode,
-            },
-            "assets": asset_summaries,
-            "metrics": metrics,
-            "chart_path": chart_rel_path,
-            "chart_spec": chart_spec,
-            "providers": providers_seen,
-            "gaps": gaps[:8],
-        }
+            written_files.append(bundle_rel_path)
+        except OSError as exc:
+            log.warning(
+                "compare_prefetch_artifact_write_failed", session_id=session_id, error=str(exc)
+            )
 
     bundle_payload["bundle_path"] = bundle_rel_path
     return {
@@ -1131,6 +1306,8 @@ def _fmt_metric_cell(val: float | None, fmt: str, unit: str) -> str:
         return f"{val:.2f}{unit}"
     if fmt == "number_yi":
         return f"{val:.2f}{unit}"
+    if fmt == "corr":
+        return f"{val:.2f}"
     return f"{val:.2f}{unit}"
 
 

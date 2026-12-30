@@ -3054,6 +3054,34 @@ export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', f
       };
     },
 
+    async previewCompare(sessionId, { tickers = [], window = '1y', dimensions = [], asOf } = {}, { signal } = {}) {
+      const body = {
+        tickers: asArray(tickers)
+          .filter((item) => item && safeText(item.symbol).trim())
+          .slice(0, 6)
+          .map((item) => ({
+            symbol: safeText(item.symbol).trim(),
+            ...(item.name ? { name: safeText(item.name).trim() } : {}),
+            ...(item.market ? { market: safeText(item.market).trim() } : {}),
+            ...(item.asset_type ? { asset_type: safeText(item.asset_type).trim() } : {}),
+          })),
+        window: safeText(window || '1y').trim() || '1y',
+        ...(Array.isArray(dimensions) && dimensions.length ? { dimensions } : {}),
+        ...(asOf ? { as_of: safeText(asOf).trim() } : {}),
+      };
+      const res = await runFetch(`${base}/sessions/${encodeURIComponent(sessionId)}/compare-preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        ...(signal ? { signal } : {}),
+      });
+      const data = await parseJsonResponse(res, '刷新同口径对比看板失败');
+      if (!data?.compare_bundle || typeof data.compare_bundle !== 'object') {
+        throw new Error('对比数据为空');
+      }
+      return data.compare_bundle;
+    },
+
     async updateContext(sessionId, { pinnedSkills, asOf, clearAsOf, notifyOnComplete, notifyChannelIds } = {}) {
       const body = {};
       if (Array.isArray(pinnedSkills)) body.pinned_skills = pinnedSkills.map((s) => safeText(s).trim()).filter(Boolean);

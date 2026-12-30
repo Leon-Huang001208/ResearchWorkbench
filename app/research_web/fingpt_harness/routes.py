@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from core.observability import get_logger
 
 from ..store import StoreError
+from .compare_prefetch import run_compare_prefetch
 from .events import HarnessRuntimeError, validate_as_of_date
 from .mentions import search_mentions
 from .orchestrator import FinGPTHarnessOrchestrator, require_external_harness_access
@@ -159,6 +160,17 @@ class CompareOptionsPayload(BaseModel):
     dimensions: list[Literal["performance", "profitability", "valuation", "risk"]] = Field(
         default_factory=list, max_length=6
     )
+
+
+class ComparePreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tickers: list[ReferencedTickerPayload] = Field(..., min_length=2, max_length=6)
+    window: Literal["3m", "6m", "1y", "3y"] = "1y"
+    dimensions: list[Literal["performance", "profitability", "valuation", "risk"]] = Field(
+        default_factory=list, max_length=6
+    )
+    as_of: str | date | None = None
 
 
 class StartTurnRequest(BaseModel):
@@ -645,6 +657,41 @@ def create_router(
                 request=request,
             )
             return JSONResponse(result, status_code=202)
+        except StoreError as exc:
+            return _error_response(exc)
+
+    @api.post("/api/research/fingpt-harness/sessions/{sid}/compare-preview")
+    async def compare_preview(
+        sid: Annotated[str, Path(description="外置 Harness 研究会话 ID")],
+        body: ComparePreviewRequest,
+        request: Request,
+    ):
+        try:
+            orch = _guard_and_orchestrator(request)
+            orch._check_access()
+            orch._assert_external_session_row(sid)
+            validated_as_of = validate_as_of_date(body.as_of)
+            req_app = getattr(request, "app", None)
+            req_state = getattr(req_app, "state", None) if req_app is not None else None
+            req_research = getattr(req_state, "research", None) if req_state is not None else None
+            active_research = orch._research_service or req_research
+            out = await run_compare_prefetch(
+                research_service=active_research,
+                workspace=None,
+                session_id=sid,
+                referenced_tickers=[t.model_dump() for t in body.tickers],
+                prompt="",
+                compare_options={
+                    "window": body.window,
+                    "dimensions": list(body.dimensions),
+                },
+                as_of=validated_as_of,
+            )
+            if not isinstance(out, dict) or not isinstance(out.get("compare_bundle"), dict):
+                raise HarnessRuntimeError(
+                    "当前无法获取对比标的的数据快照", "compare_preview_unavailable", 422
+                )
+            return JSONResponse({"compare_bundle": out["compare_bundle"]}, status_code=200)
         except StoreError as exc:
             return _error_response(exc)
 

@@ -4424,6 +4424,7 @@ test('Compare Studio: borderless CompareBar options & native CompareCard chart/m
 
   const env = createDomEnv();
   let wb = null;
+  const previewCompareCalls = [];
   try {
     const shell = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?cmp_studio=${Date.now()}`);
     const sampleBundle = {
@@ -4431,6 +4432,7 @@ test('Compare Studio: borderless CompareBar options & native CompareCard chart/m
       window: '6m',
       window_label: '近6月',
       dimensions: ['performance', 'profitability', 'risk'],
+      pairwise_correlation: 0.86,
       date_range: { start: '2026-06-29', end: '2026-12-29', trading_days: 126, alignment_mode: 'exact_intersection' },
       assets: [
         {
@@ -4514,6 +4516,13 @@ test('Compare Studio: borderless CompareBar options & native CompareCard chart/m
               { name: '区间涨跌幅', data: [18.4, -5.6], unit: '%' },
               { name: '最大回撤', data: [-14.2, -22.5], unit: '%' },
             ],
+          },
+          {
+            id: 'relative_strength',
+            label: '相对强弱',
+            type: 'line',
+            x_axis: { categories: ['2026-06-29', '2026-09-30', '2026-12-29'] },
+            series: [{ name: '中际旭创 / 新易盛', data: [100, 116.9, 125.4], badge: '+25.4%' }],
           },
         ],
       },
@@ -4641,6 +4650,15 @@ test('Compare Studio: borderless CompareBar options & native CompareCard chart/m
       searchSessions: async () => ({ total: 0, items: [] }),
       listSkills: async () => [],
       searchMentions: async () => ({ query: '', tickers: [], sessionFiles: [], knowledge: [], reports: [] }),
+      previewCompare: async (payload) => {
+        previewCompareCalls.push(payload);
+        return {
+          ...sampleBundle,
+          window: payload.window,
+          window_label: payload.window === '1y' ? '近1年' : '近6月',
+          date_range: { start: '2025-12-29', end: '2026-12-29', trading_days: 244, alignment_mode: 'exact_intersection' },
+        };
+      },
       updateContext: async () => ({}),
     };
 
@@ -4655,14 +4673,27 @@ test('Compare Studio: borderless CompareBar options & native CompareCard chart/m
     });
     await flush(80);
 
-    // 1. Native CompareCard renders KPI strip + interactive normalized chart by default
+    // 1. Native CompareCard renders KPI strip + borderless embedded interactive chart (3 views incl. relative_strength)
     const studio = env.root.querySelector('[data-compare-studio="true"]');
     assert.ok(studio, 'Compare Studio card must render above /compare answer');
     assert.ok(studio.querySelector('[data-compare-kpi="300308.SZ"]'), 'KPI cell renders for 300308.SZ');
     assert.ok(studio.querySelector('[data-compare-kpi="300502.SZ"]'), 'KPI cell renders for 300502.SZ');
     assert.equal(studio.querySelector('[data-compare-return="300308.SZ"]')?.textContent, '+18.40%');
-    assert.ok(studio.querySelector('[data-compare-pane="chart"] [data-interactive-chart="true"]'), 'Default chart tab embeds FinGPTInteractiveChart');
+    const embeddedChart = studio.querySelector('[data-compare-pane="chart"] [data-interactive-chart="true"]');
+    assert.ok(embeddedChart, 'Default chart tab embeds FinGPTInteractiveChart');
+    assert.equal(embeddedChart.getAttribute('data-chart-embedded'), 'true', 'Studio chart renders in embedded Swiss mode');
+    assert.equal(embeddedChart.querySelector('.fg-ichart-title'), null, 'Embedded chart omits duplicate title');
+    assert.ok(embeddedChart.querySelector('[data-chart-view-id="relative_strength"]'), 'Relative strength view tab renders');
+    assert.match(studio.querySelector('.fg-compare-studio-foot')?.textContent || '', /日收益相关系数 0\.86/);
     assert.match(studio.querySelector('[data-compare-gaps="true"]')?.textContent || '', /新易盛\(300502\.SZ\) ROE 暂缺/);
+    assert.ok(studio.querySelector('[data-compare-export-csv="true"]'), 'CSV export button renders');
+
+    // 1b. Zero-LLM in-card live window switching (`近1年`)
+    studio.querySelector('[data-compare-card-window="1y"]').click();
+    await flush(50);
+    assert.equal(previewCompareCalls.length, 1, 'In-card window tab triggers zero-LLM previewCompare');
+    assert.equal(previewCompareCalls[0].window, '1y');
+    assert.equal(studio.getAttribute('data-compare-active-window'), '1y');
 
     // 2. Switch to Core Matrix tab -> best-in-row highlight, missing --, and 1-click Markdown copy
     studio.querySelector('[data-compare-tab="matrix"]').click();

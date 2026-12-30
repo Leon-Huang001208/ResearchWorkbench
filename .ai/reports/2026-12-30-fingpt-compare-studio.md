@@ -5,14 +5,14 @@
 
 ## 变更摘要
 
-1. **后端确定性对比预取引擎（`app/research_web/fingpt_harness/compare_prefetch.py`）**
-   - 经 `research_service.datahub.execute_tool` 与 `contract_policy` 规范化并行拉取 2–6 只标的的同区间 K 线（自动分流股票/ETF/指数与 A 股/港美股口径，A 股 `akshare` 市场调用施加单飞信号量避免并发繁忙）、实时快照与最新财报摘要；严格遵守 `as_of` PIT 截止日期与分页读取；单标的缺口如实披露于 `gaps`，绝不编造。
-   - 纯 Python 确定性计算共同交易日对齐（跨市场稀疏交集使用无前视偏差前值填充）、基期=100 归一化净值曲线、区间涨跌幅、最大回撤、年化波动率、收益/回撤比及财报 YoY 增速，落盘 `artifacts/compare_nav.chart.json`（RWB v2 双视图交互活图）与 `artifacts/compare_bundle.json`，并将已核验矩阵注入底座提示词。
+1. **后端确定性对比预取引擎与免模型切窗预览（`app/research_web/fingpt_harness/compare_prefetch.py`、`routes.py`）**
+   - 经 `research_service.datahub.execute_tool` 与 `contract_policy` 规范化并行拉取 2–6 只标的的同区间 K 线（自动分流股票/ETF/指数与 A 股/港美股口径，A 股 `akshare` 与 `baostock` 施加单飞信号量避免并发繁忙）、实时快照、财报摘要与 `profitability`（补齐毛利率、`epsTTM` 派生 PE(TTM) 与 `totalShare` 派生总市值）；严格遵守 `as_of` PIT 截止日期与分页读取；单标的缺口如实披露于 `gaps`，绝不编造。
+   - 纯 Python 确定性计算共同交易日对齐（跨市场稀疏交集使用无前视偏差前值填充）、基期=100 归一化净值曲线、区间涨跌幅、最大回撤、年化波动率、收益/回撤比、日收益皮尔逊相关系数及财报 YoY 增速，落盘 `artifacts/compare_nav.chart.json`（RWB v2 三视图交互活图：归一化走势 / 收益与回撤 / 相对强弱）与 `artifacts/compare_bundle.json`，并提供只读免大模型接口 `POST /sessions/{sid}/compare-preview` 支持前端看板 2 秒原地切窗。
 2. **契约与事件透传（`routes.py`、`orchestrator.py`、`turn_dispatch.py`、`events.py`、`prompt_builder.py`、`fingpt-harness-client.mjs`、`fingpt-terminal.mjs`）**
-   - `StartTurnRequest` 新增 `compare_options`（`window` / `dimensions`），`turn_meta` 持久化 `compare_options` 与 `compare_bundle`，`prompt_builder` 在预取就绪时指示底座免重复拉取相同区间 K 线而聚焦分歧归因与风险排序。
-3. **瑞士极简前端对比体验（`FinGPTCompareBar.tsx`、`FinGPTCompareCard.tsx`、`compare-card.css`、`FinGPTComposer.tsx`、`FinGPTMessageRow.tsx`、`FinGPTTerminal.tsx`）**
-   - 输入框顶部内嵌无框无雾 `FinGPTCompareBar`（`标的 A vs 标的 B`、悬停显隐 `×`、`+ 添加标的` 复用 `@` 检索、底线窗口 `近3月|近6月|近1年|近3年`、维度轻开关）。
-   - 回答顶部原生呈现 `FinGPTCompareCard`（竖线 KPI 顶栏、`走势对比` 嵌入式交互活图、`核心矩阵` 同行最优下划线加粗 + `--` 缺口 + 一键复制 Markdown、静默来源/缺口底注）；0 新增裸 `px`/色值违规。
+   - `StartTurnRequest` 新增 `compare_options`（`window` / `dimensions`），`turn_meta` 持久化 `compare_options` 与 `compare_bundle`，`FinGPTM2Api` 新增 `previewCompare`，`prompt_builder` 在预取就绪时指示底座免重复拉取相同区间 K 线而聚焦分歧归因与风险排序。
+3. **瑞士极简前端对比体验（`FinGPTCompareBar.tsx`、`FinGPTCompareCard.tsx`、`FinGPTInteractiveChart.tsx`、`compare-card.css`、`FinGPTComposer.tsx`、`FinGPTMessageRow.tsx`、`FinGPTTerminal.tsx`）**
+   - 输入框顶部内嵌无框无雾 `FinGPTCompareBar`，在 `/compare` 模式下独立托管 2–6 只标的池消除正文区双份红芯片（`标的 A vs 标的 B`、悬停显隐 `×`、`+ 添加标的` 复用 `@` 检索、底线窗口 `近3月|近6月|近1年|近3年`、维度轻开关）。
+   - 回答顶部原生呈现 `FinGPTCompareCard`（顶栏原地免模型切窗、竖线 KPI 顶栏含市值/PE/回撤、`走势对比` 嵌入式无框无雾三视图交互活图并修复 X 轴末日期截断、`核心矩阵` 紧凑排版 + 右侧细竖标最优标识 + `--` 缺口 + 一键复制 Markdown + 一键导出 UTF-8 CSV、静默来源/相关系数/缺口底注）；0 新增裸 `px`/色值违规。
 
 ## 独立评审记录
 

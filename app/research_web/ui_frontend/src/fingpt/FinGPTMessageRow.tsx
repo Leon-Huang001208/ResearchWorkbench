@@ -1039,6 +1039,7 @@ export function FinGPTMessageFeed({
                 {compareBundle && (
                   <FinGPTCompareCard
                     bundle={compareBundle}
+                    onPreviewCompare={m2Enabled ? t.m2?.previewCompare : undefined}
                     onOpenAuditFile={
                       m2Enabled
                         ? (relPath: string) => {

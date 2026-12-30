@@ -194,11 +194,16 @@
  * Assistant Turn Deterministic Studio Card (`FinGPTCompareCard`)
  * ------------------------------------------------------------------------- */
 .fg-compare-studio {
-  margin: 0 0 var(--space-5);
-  padding: var(--space-3) 0 var(--space-3);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-2-5) 0 var(--space-2-5);
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   background: transparent;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-studio.is-loading {
+  opacity: 0.72;
 }
 
 .fg-compare-studio-head {
@@ -207,7 +212,7 @@
   justify-content: space-between;
   gap: var(--space-3);
   flex-wrap: wrap;
-  padding-bottom: var(--space-2-5);
+  padding-bottom: var(--space-2);
   border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
 }
 
@@ -215,7 +220,7 @@
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: var(--space-1-5);
+  gap: var(--space-2-5);
   min-width: 0;
 }
 
@@ -224,6 +229,37 @@
   font-weight: 600;
   color: var(--text);
   letter-spacing: 0.01em;
+}
+
+.fg-compare-studio-win-bar {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.fg-compare-studio-win-btn {
+  padding: 0 0 2px;
+  border: 0;
+  border-bottom: 1.5px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 450;
+  cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-studio-win-btn:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.fg-compare-studio-win-btn.is-active {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--text);
 }
 
 .fg-compare-studio-sep {
@@ -239,7 +275,7 @@
 .fg-compare-studio-controls {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-4);
+  gap: var(--space-3-5, var(--space-3));
   flex-shrink: 0;
 }
 
@@ -250,7 +286,7 @@
 }
 
 .fg-compare-studio-tab {
-  padding: 0 0 3px;
+  padding: 0 0 2px;
   border: 0;
   border-bottom: 1.5px solid transparent;
   background: transparent;
@@ -299,23 +335,23 @@
 }
 
 .fg-compare-studio-action .ui-icon {
-  width: 0.82rem;
-  height: 0.82rem;
+  width: 0.8rem;
+  height: 0.8rem;
 }
 
 /* KPI Strip — Equal Borderless Columns with Vertical Hairline Separators */
 .fg-compare-kpi-strip {
   display: grid;
   grid-template-columns: repeat(var(--fg-cmp-cols, 2), minmax(0, 1fr));
-  gap: var(--space-3) 0;
-  padding: var(--space-3) 0;
+  gap: var(--space-2-5) 0;
+  padding: var(--space-2-5) 0;
   border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
 }
 
 .fg-compare-kpi-cell {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-0-5);
   min-width: 0;
   padding-inline: var(--space-3);
   border-left: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
@@ -355,10 +391,11 @@
 }
 
 .fg-compare-kpi-price {
-  font-size: var(--text-lg);
-  font-weight: 600;
+  font-size: 1.25rem;
+  font-weight: 650;
   color: var(--text);
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
 }
 
 .fg-compare-kpi-ret {
@@ -388,7 +425,7 @@
   text-overflow: ellipsis;
 }
 
-/* Chart Pane — Seamless Borderless Embed of FinGPTInteractiveChart */
+/* Chart Pane — Seamless Borderless Fog-Free Embedded Chart */
 .fg-compare-chart-pane {
   padding-top: var(--space-1);
 }
@@ -398,14 +435,97 @@
   margin: 0;
   border: 0;
   border-radius: 0;
-  padding: var(--space-2) 0 0;
+  padding: var(--space-1-5) 0 0;
   background: transparent;
   box-shadow: none;
 }
 
-/* Institutional Matrix Table */
+.fg-ichart--embedded .fg-ichart-head {
+  gap: 0;
+  margin-bottom: var(--space-1);
+}
+
+.fg-ichart--embedded .fg-ichart-embedded-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.fg-ichart--embedded .fg-ichart-legend {
+  gap: var(--space-3);
+}
+
+.fg-ichart--embedded .fg-ichart-legend-btn {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--text-xs);
+  color: var(--text);
+  gap: var(--space-1-5);
+}
+
+.fg-ichart--embedded .fg-ichart-legend-btn:hover {
+  background: transparent;
+  opacity: 0.78;
+}
+
+.fg-ichart--embedded .fg-ichart-legend-btn[data-hidden='true'] {
+  opacity: 0.35;
+}
+
+.fg-ichart--embedded .fg-ichart-swatch {
+  width: 0.75rem;
+  height: 2px;
+  border-radius: 1px;
+}
+
+.fg-ichart--embedded .fg-ichart-legend-badge {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.fg-ichart--embedded .fg-ichart-views {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.fg-ichart--embedded .fg-ichart-view-btn {
+  padding: 0 0 2px;
+  border: 0;
+  border-bottom: 1.5px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 450;
+}
+
+.fg-ichart--embedded .fg-ichart-view-btn:hover {
+  background: transparent;
+  color: var(--text);
+}
+
+.fg-ichart--embedded .fg-ichart-view-btn[data-active='true'] {
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--text);
+}
+
+/* Institutional Matrix Table — Compact Swiss Rhythm */
 .fg-compare-matrix-pane {
-  padding-top: var(--space-2);
+  padding-top: var(--space-1);
 }
 
 .fg-compare-matrix-scroll {
@@ -416,11 +536,11 @@
 .fg-compare-matrix-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
 }
 
 .fg-compare-matrix-table thead th {
-  padding: var(--space-2) var(--space-2-5);
+  padding: var(--space-1-5) var(--space-2);
   border-bottom: 1px solid var(--line);
   font-weight: 550;
   color: var(--muted);
@@ -429,14 +549,15 @@
 
 .fg-compare-matrix-table thead th.fg-compare-col-dim {
   text-align: left;
-  min-width: 7rem;
+  min-width: 7.5rem;
+  width: 34%;
   padding-inline-start: 0;
   white-space: nowrap;
 }
 
 .fg-compare-matrix-table thead th.fg-compare-col-asset {
   text-align: right;
-  min-width: 7.5rem;
+  min-width: 7rem;
 }
 
 .fg-compare-matrix-table thead th:last-child,
@@ -446,6 +567,7 @@
 
 .fg-compare-th-name {
   display: block;
+  font-size: var(--text-sm);
   color: var(--text);
   font-weight: 600;
   white-space: nowrap;
@@ -459,21 +581,21 @@
 }
 
 .fg-compare-group-row th {
-  padding: var(--space-3) 0 var(--space-1);
+  padding: var(--space-2) 0 var(--space-0-5);
   text-align: left;
   font-size: var(--text-xs);
   font-weight: 600;
   color: var(--muted);
   letter-spacing: 0.03em;
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  border-bottom: 0;
 }
 
 .fg-compare-matrix-table tbody tr:not(.fg-compare-group-row) {
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 42%, transparent);
 }
 
 .fg-compare-row-label {
-  padding: var(--space-2) var(--space-2-5) var(--space-2) 0;
+  padding: var(--space-1-5) var(--space-2) var(--space-1-5) 0;
   text-align: left;
   font-weight: 450;
   color: var(--muted);
@@ -481,18 +603,21 @@
 }
 
 .fg-compare-val-cell {
-  padding: var(--space-2) var(--space-2-5);
+  padding: var(--space-1-5) var(--space-2);
   text-align: right;
   color: var(--text);
   white-space: nowrap;
+  font-size: var(--text-sm);
 }
 
 .fg-compare-val-cell.is-best {
   font-weight: 650;
-  text-decoration: underline;
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 0.25rem;
-  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  padding-inline-end: var(--space-2);
+  box-shadow: inset -2px 0 0 color-mix(in srgb, currentColor 55%, transparent);
+}
+
+.fg-compare-matrix-table tbody td.fg-compare-val-cell.is-best:last-child {
+  padding-inline-end: var(--space-2);
 }
 
 .fg-compare-val-cell.is-missing {
@@ -505,7 +630,7 @@
   justify-content: space-between;
   gap: var(--space-3);
   flex-wrap: wrap;
-  padding-top: var(--space-2-5);
+  padding-top: var(--space-2);
   font-size: var(--text-xs);
   color: var(--muted);
 }

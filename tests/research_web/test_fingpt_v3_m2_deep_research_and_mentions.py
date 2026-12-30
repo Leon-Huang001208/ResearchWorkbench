@@ -2294,11 +2294,31 @@ async def test_compare_studio_deterministic_prefetch_and_turn_wiring(
                 }
             if tool_name == "get_stock_financials":
                 sym = str(args.get("asset") or "")
+                dataset = str(args.get("dataset") or "")
                 if sym == "300502.SZ":
                     return {
                         "status": "failed",
                         "error": "上游接口超时",
                         "provider": "ext_eastmoney",
+                    }
+                if dataset == "profitability":
+                    rows = [
+                        {
+                            "asset": sym,
+                            "statDate": "2026-03-31",
+                            "gpMargin": 0.463947,
+                            "npMargin": 0.30,
+                            "roeAvg": 0.185,
+                            "epsTTM": 20.0,
+                            "totalShare": 1_000_000_000.0,
+                        }
+                    ]
+                    self._datasets[ds_id] = rows
+                    return {
+                        "status": "complete",
+                        "provider": "baostock",
+                        "dataset_id": ds_id,
+                        "row_count": 1,
                     }
                 rows = [
                     {
@@ -2405,11 +2425,52 @@ async def test_compare_studio_deterministic_prefetch_and_turn_wiring(
         assert a0["report_date"] == "2026-03-31"  # 2026-09-30 excluded by PIT as_of!
         assert a0["revenue_yoy_pct"] == 100.0
         assert a0["net_profit_yoy_pct"] == 140.0
+        assert a0["gross_margin_pct"] == 46.39
+        assert a0["pe_ttm"] == 6.0  # 120.0 / 20.0 derived from epsTTM
+        assert a0["market_cap_yi"] == 1200.0  # 120.0 * 1e9 / 1e8 derived from totalShare
         assert a1["period_return_pct"] == 4.0
         assert a1["revenue_yi"] is None  # graceful missing value, never fabricated
         assert any("新易盛" in g for g in bundle["gaps"])
         assert bundle["chart_spec"]["version"] == 2
-        assert [v["id"] for v in bundle["chart_spec"]["views"]] == ["nav", "return_drawdown"]
+        assert [v["id"] for v in bundle["chart_spec"]["views"]] == [
+            "nav",
+            "return_drawdown",
+            "relative_strength",
+        ]
+
+        # Zero-LLM live window switch endpoint (`POST /sessions/{sid}/compare-preview`)
+        turns_before = len(reloaded["turns"])
+        r_prev = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/compare-preview",
+            json={
+                "tickers": [
+                    {
+                        "symbol": "300308.SZ",
+                        "name": "中际旭创",
+                        "market": "CN",
+                        "asset_type": "stock",
+                    },
+                    {
+                        "symbol": "300502.SZ",
+                        "name": "新易盛",
+                        "market": "CN",
+                        "asset_type": "stock",
+                    },
+                ],
+                "window": "3m",
+                "dimensions": ["performance", "valuation", "risk"],
+                "as_of": "2026-06-30",
+            },
+        )
+        assert r_prev.status_code == 200, r_prev.text
+        prev_bundle = r_prev.json()["compare_bundle"]
+        assert prev_bundle["window"] == "3m"
+        assert prev_bundle["window_label"] == "近3月"
+        assert prev_bundle["bundle_path"] is None  # preview does not mutate workspace artifacts
+        assert (
+            len((await client.get(f"/api/research/fingpt-harness/sessions/{sid}")).json()["turns"])
+            == turns_before
+        )
 
         # Workspace artifacts persisted
         ws_root = orch._workspace(sid).root

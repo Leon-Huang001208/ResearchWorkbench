@@ -136,6 +136,7 @@ export interface CompareBundleAsset {
   annualized_vol_pct?: number | null;
   max_drawdown_pct?: number | null;
   return_drawdown_ratio?: number | null;
+  corr_vs_base?: number | null;
   market_cap_yi?: number | null;
   pe_ttm?: number | null;
   pb?: number | null;
@@ -153,7 +154,7 @@ export interface CompareBundleMetricRow {
   key: string;
   dimension: CompareDimensionId | string;
   label: string;
-  format: 'signed_pct' | 'pct' | 'ratio' | 'number_yi' | string;
+  format: 'signed_pct' | 'pct' | 'ratio' | 'number_yi' | 'corr' | string;
   unit?: string;
   better?: 'high' | 'low' | null;
   values: Record<string, number | null | undefined>;
@@ -166,6 +167,8 @@ export interface CompareBundle {
   window_label?: string;
   dimensions?: string[];
   as_of?: string;
+  base_symbol?: string | null;
+  pairwise_correlation?: number | null;
   date_range?: {
     start?: string;
     end?: string;
@@ -741,6 +744,15 @@ export interface FinGPTM2Api {
   searchSessions: (opts?: { q?: string; status?: string; mode?: string; folderId?: string; limit?: number }) => Promise<{ total: number; items: ResearchStudyItem[] }>;
   listSkills?: (query?: string) => Promise<FinGPTSkillItem[]>;
   searchMentions?: (query?: string, opts?: { sessionId?: string; limit?: number; signal?: AbortSignal }) => Promise<MentionsResponse>;
+  previewCompare?: (
+    payload: {
+      tickers: ReferencedTickerPayload[];
+      window: CompareWindowId;
+      dimensions?: CompareDimensionId[];
+      asOf?: string;
+    },
+    opts?: { signal?: AbortSignal },
+  ) => Promise<CompareBundle>;
   updateContext?: (payload: {
     pinnedSkills?: string[];
     asOf?: string;
