@@ -11895,6 +11895,8 @@ Imports:
 - `workspace`
 
 Functions:
+- `_latest_completed_cn_session`
+  - Return the latest completed weekday strictly before `ref_date` (avoids unclosed intraday gaps).
 - `_parse_iso_date_str`
 - `_format_custom_window_label`
 - `normalize_compare_options`
