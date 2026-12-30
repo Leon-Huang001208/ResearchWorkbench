@@ -15484,18 +15484,19 @@ Imports:
 - `re`
 - `sqlite3`
 - `storage`
+- `threading`
 - `typing`
 - `uuid`
 - `workdisk`
 - `zlib`
-- `zoneinfo`
+- ... 1 more
 
 Classes:
 - `LocalReadThroughPlan`
   - Read-through execution plan returned by `LocalDataReader.plan_read_through`.
 - `LocalDataReader`
   - Fast, read-only WorkDisk local-store reader with strict PIT, semantics, and TTL gates.
-  - methods: __init__, _store_ready, _read_raw_originals, _calendar_dates_from_store, _has_open_gaps, _resolve_targets, _filter_target_records, _ranked_source_candidates, _check_coverage_and_freshness, _build_provider_result, _lake_db_path, _open_lake_ro, _lake_has_market_calendar, _lake_calendar_dates, _lake_plan_bars_daily, _lake_plan_non_bar_query, plan_read_through, read_for_business_query, read_market_overview
+  - methods: __init__, _store_ready, _read_raw_originals, _calendar_dates_from_store, _has_open_gaps, _resolve_targets, _filter_target_records, _ranked_source_candidates, _check_coverage_and_freshness, _build_provider_result, _lake_db_path, _apply_lake_ro_pragmas, _open_lake_ro, _invalidate_lake_ro, _get_lake_ro, close, __del__, _lake_has_market_calendar, _lake_calendar_dates, _lake_plan_bars_daily, _lake_plan_non_bar_query, plan_read_through, read_for_business_query, read_market_overview
 
 Functions:
 - `_lake_asset_list_date`
