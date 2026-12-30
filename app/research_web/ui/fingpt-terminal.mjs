@@ -588,6 +588,16 @@ export function terminalModel({api, catalog, controller, researchBots, loadCatal
                 : sendOpts.compareOptions.endDate
                   ? { end_date: String(sendOpts.compareOptions.endDate).trim() }
                   : {}),
+              ...(sendOpts.compareOptions.benchmark_symbol
+                ? { benchmark_symbol: String(sendOpts.compareOptions.benchmark_symbol).trim() }
+                : sendOpts.compareOptions.benchmarkSymbol
+                  ? { benchmark_symbol: String(sendOpts.compareOptions.benchmarkSymbol).trim() }
+                  : {}),
+              ...(sendOpts.compareOptions.base_symbol
+                ? { base_symbol: String(sendOpts.compareOptions.base_symbol).trim() }
+                : sendOpts.compareOptions.baseSymbol
+                  ? { base_symbol: String(sendOpts.compareOptions.baseSymbol).trim() }
+                  : {}),
             }
           : undefined;
       const confirmedOutline = normalizeConfirmedOutlinePayload(sendOpts?.confirmedOutline);

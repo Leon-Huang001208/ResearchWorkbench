@@ -52,6 +52,9 @@ function normalizeSeriesList(rawSeries: unknown): ChartSeriesSpec[] {
           item == null ? null : typeof item === 'number' ? item : String(item),
         );
       }
+      const isBenchmark = Boolean(e.is_benchmark);
+      const rawStyle = String(e.style || '').trim().toLowerCase();
+      const seriesStyle = rawStyle === 'dashed' || rawStyle === 'solid' ? rawStyle : undefined;
       return {
         name: String(e.name || `系列 ${idx + 1}`).trim(),
         data,
@@ -60,6 +63,8 @@ function normalizeSeriesList(rawSeries: unknown): ChartSeriesSpec[] {
         type: seriesType,
         ...(badge ? { badge } : {}),
         ...(dataLabels !== undefined ? { data_labels: dataLabels } : {}),
+        ...(isBenchmark ? { is_benchmark: true } : {}),
+        ...(seriesStyle ? { style: seriesStyle } : {}),
       };
     })
     .filter((item): item is ChartSeriesSpec => item !== null);
@@ -313,6 +318,7 @@ export interface FinGPTInteractiveChartProps {
   lineageFile?: WorkspaceFileItem;
   onZoom?: () => void;
   onOpenLineageFile?: (relPath: string) => void;
+  onActiveViewChange?: (viewId: string) => void;
 }
 
 export function FinGPTInteractiveChart({
@@ -322,6 +328,7 @@ export function FinGPTInteractiveChart({
   lineageFile,
   onZoom,
   onOpenLineageFile,
+  onActiveViewChange,
 }: FinGPTInteractiveChartProps) {
   const views = spec.views && spec.views.length > 0 ? spec.views : null;
   const initialViewId = useMemo(() => {
@@ -383,12 +390,32 @@ export function FinGPTInteractiveChart({
     return Array.from({ length: pointCount }, (_, idx) => (raw[idx] !== undefined ? String(raw[idx]) : String(idx + 1)));
   }, [effectiveXAxis?.categories, pointCount]);
 
+  const seriesPalette = useMemo(() => {
+    let colorIdx = 0;
+    return effectiveSeries.map((s) => {
+      const isBenchmark = Boolean(s.is_benchmark);
+      const isDashed = s.style === 'dashed' || isBenchmark;
+      if (isBenchmark) {
+        return { color: 'var(--muted)', isBenchmark: true, isDashed: true };
+      }
+      const color = SERIES_COLOR_VARS[colorIdx % SERIES_COLOR_VARS.length];
+      colorIdx += 1;
+      return { color, isBenchmark: false, isDashed };
+    });
+  }, [effectiveSeries]);
+
   const visibleSeries = useMemo(
     () =>
       effectiveSeries
-        .map((s, idx) => ({ series: s, idx, color: SERIES_COLOR_VARS[idx % SERIES_COLOR_VARS.length] }))
+        .map((s, idx) => ({
+          series: s,
+          idx,
+          color: seriesPalette[idx]?.color || SERIES_COLOR_VARS[idx % SERIES_COLOR_VARS.length],
+          isBenchmark: Boolean(seriesPalette[idx]?.isBenchmark),
+          isDashed: Boolean(seriesPalette[idx]?.isDashed),
+        }))
         .filter(({ idx }) => !hiddenSeries[idx]),
-    [effectiveSeries, hiddenSeries],
+    [effectiveSeries, hiddenSeries, seriesPalette],
   );
 
   const { leftBounds, rightBounds, scatterXBounds } = useMemo(() => {
@@ -504,6 +531,7 @@ export function FinGPTInteractiveChart({
     setActiveViewId(viewId);
     setHiddenSeries({});
     setHoverIdx(null);
+    onActiveViewChange?.(viewId);
   };
 
   const handlePointerMove = (event: React.MouseEvent<SVGSVGElement>) => {
@@ -551,13 +579,14 @@ export function FinGPTInteractiveChart({
 
   const hoverTooltipRows = useMemo(() => {
     if (hoverIdx === null) return [];
-    return visibleSeries.map(({ series, color }) => {
+    return visibleSeries.map(({ series, color, isDashed }) => {
       const pt = series.data[hoverIdx];
       const y = pt !== undefined ? extractNumericY(pt) : null;
       const unit = series.unit || (series.axis === 'right' ? effectiveYAxisRight?.unit : effectiveYAxis?.unit) || '';
       return {
         name: series.name,
         color,
+        isDashed,
         valueText: y === null ? '--' : `${formatAxisNumber(y)}${unit ? ` ${unit}` : ''}`,
       };
     });
@@ -631,18 +660,26 @@ export function FinGPTInteractiveChart({
           <div className="fg-ichart-legend" role="group" aria-label="图例系列切换">
             {effectiveSeries.map((s, idx) => {
               const off = Boolean(hiddenSeries[idx]);
-              const color = SERIES_COLOR_VARS[idx % SERIES_COLOR_VARS.length];
+              const meta = seriesPalette[idx];
+              const color = meta?.color || SERIES_COLOR_VARS[idx % SERIES_COLOR_VARS.length];
+              const isBenchmark = Boolean(meta?.isBenchmark);
+              const isDashed = Boolean(meta?.isDashed);
               return (
                 <button
                   key={`${s.name}-${idx}`}
                   type="button"
-                  className="fg-ichart-legend-btn"
+                  className={`fg-ichart-legend-btn${isBenchmark ? ' is-benchmark' : ''}`}
                   data-chart-legend-item={s.name}
+                  data-chart-series-benchmark={isBenchmark ? 'true' : undefined}
                   aria-pressed={!off}
                   data-hidden={off ? 'true' : undefined}
                   onClick={() => toggleSeries(idx)}
                 >
-                  <span className="fg-ichart-swatch" style={{ backgroundColor: color }} aria-hidden="true" />
+                  <span
+                    className={`fg-ichart-swatch${isDashed ? ' fg-ichart-swatch--dashed' : ''}`}
+                    style={isDashed ? { borderTopColor: color } : { backgroundColor: color }}
+                    aria-hidden="true"
+                  />
                   <span>{s.name}</span>
                   {s.badge && (
                     <span className="fg-ichart-legend-badge is-num" data-chart-badge={s.badge}>
@@ -813,7 +850,7 @@ export function FinGPTInteractiveChart({
           })}
 
           {/* Area / Line / Scatter series */}
-          {visibleSeries.map(({ series, idx, color }) => {
+          {visibleSeries.map(({ series, idx, color, isBenchmark, isDashed }) => {
             const effective =
               series.type ||
               (effectiveType === 'dual_axis' ? (series.axis === 'right' ? 'line' : 'bar') : effectiveType);
@@ -870,10 +907,24 @@ export function FinGPTInteractiveChart({
               wantsLabels && !Array.isArray(series.data_labels) ? pickKeyLabelIndices(coords) : null;
 
             return (
-              <g key={`ln-${idx}`} data-series-name={series.name}>
+              <g
+                key={`ln-${idx}`}
+                data-series-name={series.name}
+                data-chart-series-benchmark={isBenchmark ? 'true' : undefined}
+              >
                 {areaPath && <path d={areaPath} fill={color} fillOpacity={0.14} />}
-                <path d={linePath} fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+                <path
+                  d={linePath}
+                  fill="none"
+                  stroke={color}
+                  strokeWidth={isBenchmark ? 1.5 : 2}
+                  strokeOpacity={isBenchmark ? 0.85 : 1}
+                  strokeDasharray={isDashed ? '5 4' : undefined}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
                 {!isDense &&
+                  !isBenchmark &&
                   coords.map((c) => (
                     <circle
                       key={c.pIdx}
@@ -883,11 +934,11 @@ export function FinGPTInteractiveChart({
                       fill={color}
                     />
                   ))}
-                {isDense && hoveredPoint && (
+                {(isDense || isBenchmark) && hoveredPoint && (
                   <circle
                     cx={hoveredPoint.x}
                     cy={hoveredPoint.y}
-                    r={4.5}
+                    r={isBenchmark ? 3.5 : 4.5}
                     fill={color}
                     data-chart-hover-dot="true"
                   />
@@ -1027,7 +1078,11 @@ export function FinGPTInteractiveChart({
             <ul className="fg-ichart-tooltip-list">
               {hoverTooltipRows.map((row) => (
                 <li key={row.name} className="fg-ichart-tooltip-row">
-                  <span className="fg-ichart-swatch" style={{ backgroundColor: row.color }} aria-hidden="true" />
+                  <span
+                    className={`fg-ichart-swatch${row.isDashed ? ' fg-ichart-swatch--dashed' : ''}`}
+                    style={row.isDashed ? { borderTopColor: row.color } : { backgroundColor: row.color }}
+                    aria-hidden="true"
+                  />
                   <span className="fg-ichart-tooltip-name">{row.name}</span>
                   <strong className="is-num">{row.valueText}</strong>
                 </li>
