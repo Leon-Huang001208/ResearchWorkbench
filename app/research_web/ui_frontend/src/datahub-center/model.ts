@@ -629,7 +629,10 @@ export function aggregateSyncJobs(
   return datasetIds.map((dsId, index) => {
     const ds = datasets.find((d) => d.dataset_id === dsId);
     const wms = byDataset.get(dsId) || [];
-    const totalRecords = wms.reduce((sum, w) => sum + (w.record_count || 0), 0);
+    const wildcardWm = wms.find((w) => w.scope_key === '*');
+    const totalRecords = wildcardWm
+      ? wildcardWm.record_count || 0
+      : wms.reduce((sum, w) => sum + (w.record_count || 0), 0);
     const starts = wms.map((w) => w.coverage_start).filter((x): x is string => Boolean(x)).sort();
     const ends = wms.map((w) => w.coverage_end || w.watermark_date).filter((x): x is string => Boolean(x)).sort();
     const failedWms = wms.filter((w) => w.last_status === 'failed' || w.last_error_code);

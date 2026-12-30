@@ -34,6 +34,7 @@ from research_engine.ingest.export_duckdb_parquet import export_lake_to_parquet_
 from research_engine.ingest.lake_store import (
     connect_research,
     lake_write_lock,
+    refresh_data_catalog_stats,
     update_watermark,
     upsert_many,
     utc_now_iso,
@@ -1073,6 +1074,10 @@ def recompute_daily_regime_veto_and_signals(
                 )
             ],
         )
+        try:
+            refresh_data_catalog_stats(conn)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("daily_sync_catalog_refresh_failed error=%s", exc)
 
     exported = False
     if export_parquet:
@@ -1082,11 +1087,16 @@ def recompute_daily_regime_veto_and_signals(
                 lake_root=lake_root,
                 tables=[
                     "bars_daily_raw",
+                    "dim_assets",
                     "flow_margin_pit",
                     "macro_series_pit",
                     "market_regime_daily",
                     "veto_flags_daily",
                     "macro_allocation_signals",
+                    "sync_watermarks",
+                    "sync_checkpoints",
+                    "sync_runs",
+                    "data_catalog",
                 ],
             )
             exported = True
