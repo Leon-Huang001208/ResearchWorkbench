@@ -3056,9 +3056,28 @@ export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', f
 
     async previewCompare(
       sessionId,
-      { tickers = [], window = '1y', dimensions = [], startDate, endDate, asOf } = {},
+      {
+        tickers = [],
+        window = '1y',
+        dimensions = [],
+        startDate,
+        endDate,
+        start_date,
+        end_date,
+        asOf,
+        as_of,
+        benchmarkSymbol,
+        benchmark_symbol,
+        baseSymbol,
+        base_symbol,
+      } = {},
       { signal } = {},
     ) {
+      const resolvedStart = safeText(start_date ?? startDate ?? '').trim();
+      const resolvedEnd = safeText(end_date ?? endDate ?? '').trim();
+      const resolvedAsOf = safeText(as_of ?? asOf ?? '').trim();
+      const resolvedBenchmark = safeText(benchmark_symbol ?? benchmarkSymbol ?? '').trim();
+      const resolvedBase = safeText(base_symbol ?? baseSymbol ?? '').trim();
       const body = {
         tickers: asArray(tickers)
           .filter((item) => item && safeText(item.symbol).trim())
@@ -3071,9 +3090,11 @@ export function createFingptM2Client(apiBase = '/api/research/fingpt-harness', f
           })),
         window: safeText(window || '1y').trim() || '1y',
         ...(Array.isArray(dimensions) && dimensions.length ? { dimensions } : {}),
-        ...(startDate ? { start_date: safeText(startDate).trim() } : {}),
-        ...(endDate ? { end_date: safeText(endDate).trim() } : {}),
-        ...(asOf ? { as_of: safeText(asOf).trim() } : {}),
+        ...(resolvedStart ? { start_date: resolvedStart } : {}),
+        ...(resolvedEnd ? { end_date: resolvedEnd } : {}),
+        ...(resolvedAsOf ? { as_of: resolvedAsOf } : {}),
+        ...(resolvedBenchmark ? { benchmark_symbol: resolvedBenchmark } : {}),
+        ...(resolvedBase ? { base_symbol: resolvedBase } : {}),
       };
       const res = await runFetch(`${base}/sessions/${encodeURIComponent(sessionId)}/compare-preview`, {
         method: 'POST',

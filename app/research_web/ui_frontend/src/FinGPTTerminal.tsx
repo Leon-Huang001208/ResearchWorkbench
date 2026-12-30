@@ -3415,6 +3415,7 @@ export function FinGPTTerminal(p:FormProps) {
                       if (deskScroll.current) deskScroll.current.scrollTop = 0;
                     }}
                     onStartNew={startNew}
+                    onSearchTickers={handleSearchCompareTickers}
                     run={run}
                   >
                     {p.children}

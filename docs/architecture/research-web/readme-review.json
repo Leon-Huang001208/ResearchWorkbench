@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "合入 RSI Wave 5 四轨实现（真实券商 PB 表述、广发五维度红利择时模板 gf_five_dim_dividend 与只读 WorkDisk 采集子命令、长研报单次计费自动分页 AGY Neon 提取与去噪提示词、M2 原文证据研究员级 UI 重塑，CI 分片 372→374）并同步最新主线 PR #669（FinGPT /compare 确定性多标的对比工作台）；不改变安装入口、端口、依赖或权限体系。",
-  "reason": "仅在既有 RSI 与 FinGPT 模块内扩展策略模板、受控 CLI 提取与交互视图，未新增 HTTP 端口、安装流程、核心依赖或部署拓扑。"
+  "summary": "合入 RSI Wave 5 四轨实现及 M2 Evidence V2 整页纸张 PNG 查看器（GET /api/research/research-drafts/{draft_id}/rsi/pages/{page}/image、高密度一键核验工作台与 7 步流程条），并同步最新主线 PR #674（FinGPT /compare Studio V2 与 DataHub/WorkDisk 本地读路径优化）；不改变安装入口、端口、依赖或权限体系。",
+  "reason": "仅在既有 RSI 与 FinGPT 模块内扩展策略模板、整页 PNG 渲染接口与交互视图，未新增 HTTP 端口、安装流程、核心依赖或部署拓扑。"
 }

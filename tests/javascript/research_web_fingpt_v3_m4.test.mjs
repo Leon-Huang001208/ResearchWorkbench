@@ -4717,3 +4717,625 @@ test('Compare Studio: borderless CompareBar options & native CompareCard chart/m
     env.restore();
   }
 });
+
+test('Compare Studio V2: client previewCompare V2 params, layered tabs (chart+benchmark/base, grouped matrix, annual, N×N correlation), in-card add/remove, cross-asset units & CSV export', async (t) => {
+  // 1. Client wiring test for createFingptM2Client().previewCompare
+  const fetchedRequests = [];
+  const mockM2 = createFingptM2Client('/api/research/fingpt-harness', async (url, init) => {
+    fetchedRequests.push({ url, body: JSON.parse(init.body) });
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ compare_bundle: { version: 2, assets: [], metrics: [] } }),
+      text: async () => JSON.stringify({ compare_bundle: { version: 2, assets: [], metrics: [] } }),
+    };
+  });
+  await mockM2.previewCompare('sid-v2', {
+    tickers: [
+      { symbol: '300308.SZ', name: '中际旭创', market: 'CN', asset_type: 'stock' },
+      { symbol: '300502.SZ', name: '新易盛', market: 'CN', asset_type: 'stock' },
+    ],
+    window: 'custom',
+    startDate: '2024-01-02',
+    endDate: '2026-12-29',
+    benchmark_symbol: '000300.SH',
+    base_symbol: '300502.SZ',
+  });
+  assert.equal(fetchedRequests.length, 1);
+  assert.equal(fetchedRequests[0].url, '/api/research/fingpt-harness/sessions/sid-v2/compare-preview');
+  assert.equal(fetchedRequests[0].body.benchmark_symbol, '000300.SH');
+  assert.equal(fetchedRequests[0].body.base_symbol, '300502.SZ');
+  assert.equal(fetchedRequests[0].body.start_date, '2024-01-02');
+  assert.equal(fetchedRequests[0].body.end_date, '2026-12-29');
+
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built');
+    return;
+  }
+
+  const env = createDomEnv();
+  let wb = null;
+  const previewCompareCalls = [];
+  const capturedBlobs = [];
+  const origCreateObjectURL = globalThis.URL?.createObjectURL;
+  const origRevokeObjectURL = globalThis.URL?.revokeObjectURL;
+  if (globalThis.URL) {
+    globalThis.URL.createObjectURL = (blob) => {
+      capturedBlobs.push(blob);
+      return 'blob:compare-v2-csv';
+    };
+    globalThis.URL.revokeObjectURL = () => {};
+  }
+
+  try {
+    const shell = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?cmp_v2=${Date.now()}`);
+
+    const makeV2StockBundle = ({
+      tickers,
+      benchmarkSymbol = null,
+      baseSymbol = null,
+    }) => {
+      const baseSym = baseSymbol || tickers[0].symbol;
+      const assets = tickers.map((tk, idx) => ({
+        symbol: tk.symbol,
+        name: tk.name,
+        market: tk.market || 'CN',
+        asset_type: tk.asset_type || 'stock',
+        asset_class: tk.asset_type || 'stock',
+        currency: 'CNY',
+        unit: '元',
+        latest_price: 100 + idx * 80,
+        period_return_pct: 42.5 - idx * 14,
+        annualized_return_pct: 18.2 - idx * 4,
+        annualized_vol_pct: 45.2 + idx * 3,
+        max_drawdown_pct: -18.5 - idx * 4,
+        sharpe_ratio: 1.45 - idx * 0.25,
+        calmar_ratio: 0.98 - idx * 0.15,
+        win_rate_pct: 54.2 - idx * 1.5,
+        market_cap_yi: 4200 - idx * 900,
+        pe_ttm: 28.4 + idx * 4,
+        pb: 8.2 + idx * 1.1,
+        ps_ttm: 9.5 + idx * 0.8,
+        dividend_yield_pct: null,
+        ocf_yi: 52.3 - idx * 12,
+        ocf_to_net_profit: 1.12 - idx * 0.1,
+        debt_to_asset_pct: 31.4 + idx * 5,
+        net_inflow_yi: 12.6 - idx * 18,
+        report_date: '2026-09-30',
+      }));
+      const navSeries = assets.map((a, idx) => ({
+        name: a.name,
+        data: [100, 120 - idx * 4, 142.5 - idx * 14],
+        badge: `+${(42.5 - idx * 14).toFixed(1)}%`,
+      }));
+      const benchmarkObj = benchmarkSymbol
+        ? {
+            symbol: benchmarkSymbol,
+            name: benchmarkSymbol === '000300.SH' ? '沪深300' : benchmarkSymbol,
+            normalized_series: [100, 106.5, 111.2],
+            total_return_pct: 11.2,
+            max_drawdown_pct: -9.4,
+            start_date: '2024-01-02',
+            end_date: '2026-12-29',
+            trading_days: 720,
+          }
+        : null;
+      if (benchmarkObj) {
+        navSeries.push({
+          name: `${benchmarkObj.name} (基准)`,
+          data: benchmarkObj.normalized_series,
+          badge: '+11.2%',
+          is_benchmark: true,
+          style: 'dashed',
+        });
+      }
+      const syms = assets.map((a) => a.symbol);
+      const corrMatrix =
+        syms.length >= 3
+          ? {
+              symbols: syms,
+              matrix: syms.map((_, r) =>
+                syms.map((__, c) => (r === c ? 1.0 : Number((0.82 - Math.abs(r - c) * 0.12).toFixed(2)))),
+              ),
+            }
+          : null;
+      return {
+        version: 2,
+        compare_profile: 'stock',
+        window: '5y',
+        window_label: '近5年',
+        dimensions: ['performance', 'profitability', 'valuation', 'risk'],
+        base_symbol: baseSym,
+        benchmark_symbol: benchmarkSymbol,
+        risk_free_rate_pct: 2.0,
+        pairwise_correlation: 0.82,
+        date_range: { start: '2022-01-04', end: '2026-12-29', trading_days: 1200, alignment_mode: 'exact_intersection' },
+        assets,
+        metrics: [
+          {
+            key: 'period_return_pct',
+            dimension: 'performance',
+            group: 'market_liquidity',
+            group_label: '行情与流动性',
+            label: '区间涨跌幅',
+            format: 'signed_pct',
+            unit: '%',
+            better: 'high',
+            values: Object.fromEntries(assets.map((a) => [a.symbol, a.period_return_pct])),
+            best_symbols: [assets[0].symbol],
+          },
+          {
+            key: 'net_inflow_yi',
+            dimension: 'performance',
+            group: 'market_liquidity',
+            group_label: '行情与流动性',
+            label: '主力净流入',
+            format: 'signed_yi',
+            unit: '亿',
+            better: 'high',
+            values: Object.fromEntries(assets.map((a) => [a.symbol, a.net_inflow_yi])),
+            best_symbols: [assets[0].symbol],
+          },
+          {
+            key: 'sharpe_ratio',
+            dimension: 'risk',
+            group: 'risk',
+            group_label: '风险与夏普',
+            label: '年化夏普',
+            format: 'ratio',
+            unit: '',
+            better: 'high',
+            values: Object.fromEntries(assets.map((a) => [a.symbol, a.sharpe_ratio])),
+            best_symbols: [assets[0].symbol],
+          },
+          {
+            key: 'dividend_yield_pct',
+            dimension: 'valuation',
+            group: 'valuation',
+            group_label: '估值与预期',
+            label: '股息率',
+            format: 'pct',
+            unit: '%',
+            better: 'high',
+            values: Object.fromEntries(assets.map((a) => [a.symbol, null])),
+            best_symbols: [],
+          },
+          {
+            key: 'ocf_to_net_profit',
+            dimension: 'profitability',
+            group: 'quality',
+            group_label: '盈利与现金流质量',
+            label: '收现比',
+            format: 'ratio',
+            unit: 'x',
+            better: 'high',
+            values: Object.fromEntries(assets.map((a) => [a.symbol, a.ocf_to_net_profit])),
+            best_symbols: [assets[0].symbol],
+          },
+        ],
+        annual_returns: [
+          {
+            year: 2024,
+            values: Object.fromEntries(assets.map((a, idx) => [a.symbol, 36.2 - idx * 8])),
+            best_symbols: [assets[0].symbol],
+          },
+          {
+            year: 2025,
+            values: Object.fromEntries(assets.map((a, idx) => [a.symbol, -6.4 + idx * 14])),
+            best_symbols: [assets[assets.length - 1].symbol],
+          },
+          {
+            year: 2026,
+            values: Object.fromEntries(assets.map((a, idx) => [a.symbol, 18.4 - idx * 5])),
+            best_symbols: [assets[0].symbol],
+          },
+        ],
+        correlation_matrix: corrMatrix,
+        benchmark: benchmarkObj,
+        chart_path: 'artifacts/compare_nav.chart.json',
+        bundle_path: 'artifacts/compare_bundle.json',
+        chart_spec: {
+          version: 2,
+          type: 'line',
+          title: '三股对比',
+          default_view: 'nav',
+          x_axis: { categories: ['2024-01-02', '2025-06-30', '2026-12-29'] },
+          y_axis: { label: '净值指数', unit: '' },
+          series: navSeries,
+          reference_lines: [{ value: 100, label: '基期 100', style: 'dashed' }],
+          views: [
+            {
+              id: 'nav',
+              label: '归一化走势',
+              type: 'line',
+              x_axis: { categories: ['2024-01-02', '2025-06-30', '2026-12-29'] },
+              series: navSeries,
+            },
+            {
+              id: 'return_drawdown',
+              label: '收益与回撤',
+              type: 'bar',
+              x_axis: { categories: assets.map((a) => a.name) },
+              series: [
+                { name: '区间涨跌幅', data: assets.map((a) => a.period_return_pct), unit: '%' },
+                { name: '最大回撤', data: assets.map((a) => a.max_drawdown_pct), unit: '%' },
+              ],
+            },
+            {
+              id: 'relative_strength',
+              label: '相对强弱',
+              type: 'line',
+              x_axis: { categories: ['2024-01-02', '2025-06-30', '2026-12-29'] },
+              series: assets
+                .filter((a) => a.symbol !== baseSym)
+                .map((a) => ({ name: `${a.name} / ${baseSym}`, data: [100, 108, 114], badge: '+14.0%' })),
+            },
+          ],
+        },
+        providers: ['akshare', 'ext_eastmoney'],
+        gaps: [],
+      };
+    };
+
+    const initialTickers = [
+      { symbol: '300308.SZ', name: '中际旭创', market: 'CN', asset_type: 'stock' },
+      { symbol: '300502.SZ', name: '新易盛', market: 'CN', asset_type: 'stock' },
+      { symbol: '300394.SZ', name: '天孚通信', market: 'CN', asset_type: 'stock' },
+    ];
+    const initialBundle = makeV2StockBundle({ tickers: initialTickers });
+
+    const crossAssetBundle = {
+      version: 2,
+      compare_profile: 'mixed',
+      window: '1y',
+      window_label: '近1年',
+      base_symbol: 'XAUUSD',
+      date_range: { start: '2025-12-30', end: '2026-12-29', trading_days: 242 },
+      assets: [
+        {
+          symbol: 'XAUUSD',
+          name: '伦敦金现',
+          market: 'GLOBAL',
+          asset_type: 'commodity',
+          asset_class: 'commodity',
+          currency: 'USD',
+          unit: 'USD/盎司',
+          latest_price: 2685.5,
+          period_return_pct: 26.4,
+          annualized_vol_pct: 14.8,
+          max_drawdown_pct: -7.2,
+          sharpe_ratio: 1.65,
+        },
+        {
+          symbol: '300750.SZ',
+          name: '宁德时代',
+          market: 'CN',
+          asset_type: 'stock',
+          asset_class: 'stock',
+          currency: 'CNY',
+          unit: '元',
+          latest_price: 268.0,
+          period_return_pct: 18.2,
+          annualized_vol_pct: 32.1,
+          max_drawdown_pct: -15.4,
+          sharpe_ratio: 0.52,
+          pe_ttm: 21.5,
+        },
+      ],
+      metrics: [
+        {
+          key: 'period_return_pct',
+          dimension: 'performance',
+          group: 'market_liquidity',
+          group_label: '行情与流动性',
+          label: '区间涨跌幅',
+          format: 'signed_pct',
+          unit: '%',
+          better: 'high',
+          values: { XAUUSD: 26.4, '300750.SZ': 18.2 },
+          best_symbols: ['XAUUSD'],
+        },
+        {
+          key: 'pe_ttm',
+          dimension: 'valuation',
+          group: 'valuation',
+          group_label: '估值与预期',
+          label: 'PE (TTM)',
+          format: 'ratio',
+          unit: 'x',
+          better: 'low',
+          values: { XAUUSD: null, '300750.SZ': 21.5 },
+          best_symbols: [],
+        },
+      ],
+      annual_returns: [{ year: 2026, values: { XAUUSD: 26.4, '300750.SZ': 18.2 }, best_symbols: ['XAUUSD'] }],
+      correlation_matrix: null,
+      chart_spec: null,
+      providers: ['ext_global_commodity', 'akshare'],
+      gaps: [],
+    };
+
+    const rawSession = {
+      id: 's-cmp-v2',
+      title: '光模块三巨头 V2 对比',
+      session_family: 'external_harness',
+      harness_id: 'builtin-codex',
+      harness_name: 'Codex CLI',
+      model: 'gpt-5.4',
+      mode: 'quick',
+      status: 'completed',
+      fingpt_terminal: true,
+      input_files: [],
+      artifact_files: [],
+      workspace_files: [],
+      sources: [],
+      turns: [
+        {
+          id: 't-v2-1',
+          turn_id: 't-v2-1',
+          round_number: 1,
+          question: '对比中际旭创、新易盛和天孚通信近5年表现',
+          harness_id: 'builtin-codex',
+          harness_name: 'Codex CLI',
+          model: 'gpt-5.4',
+          mode: 'quick',
+          status: 'completed',
+          answer: '三者均受益于 AI 算力网络升级。',
+          sources: [],
+          compare_mode: true,
+          compare_options: { window: '5y' },
+          compare_bundle: initialBundle,
+        },
+        {
+          id: 't-v2-2',
+          turn_id: 't-v2-2',
+          round_number: 2,
+          question: '对比伦敦金现和宁德时代',
+          harness_id: 'builtin-codex',
+          harness_name: 'Codex CLI',
+          model: 'gpt-5.4',
+          mode: 'quick',
+          status: 'completed',
+          answer: '黄金具备避险与低波优势。',
+          sources: [],
+          compare_mode: true,
+          compare_options: { window: '1y' },
+          compare_bundle: crossAssetBundle,
+        },
+      ],
+      messages: [
+        { id: 'u-v2-1', role: 'user', text: '对比中际旭创、新易盛和天孚通信近5年表现', turn_id: 't-v2-1' },
+        { id: 'a-v2-1', role: 'assistant', text: '三者均受益于 AI 算力网络升级。', turn_id: 't-v2-1' },
+        { id: 'u-v2-2', role: 'user', text: '对比伦敦金现和宁德时代', turn_id: 't-v2-2' },
+        { id: 'a-v2-2', role: 'assistant', text: '黄金具备避险与低波优势。', turn_id: 't-v2-2' },
+      ],
+      plan: [],
+      steps: [],
+    };
+
+    const route = { page: 'fingpt', terminal: true, sessionId: 's-cmp-v2' };
+    const state = {
+      route,
+      detail: rawSession,
+      draft: '',
+      busy: false,
+      running: false,
+      researchMode: 'quick',
+      researchAsOf: '',
+      selectedHarnessId: 'builtin-codex',
+      selectedHarnessModel: 'gpt-5.4',
+      selectedReasoningEffort: '',
+      toolIds: [],
+      methodIds: [],
+    };
+    const catalog = {
+      harnesses: {
+        allowed: true,
+        access_allowed: true,
+        items: [
+          {
+            id: 'builtin-codex',
+            name: 'Codex CLI',
+            available: true,
+            status: 'ready',
+            model_entries: [{ id: 'gpt-5.4', label: 'GPT-5.4', enabled: true }],
+          },
+        ],
+        preference: { effective_harness_id: 'builtin-codex', effective_model: 'gpt-5.4' },
+      },
+      harnessSessions: [rawSession],
+      sessions: [],
+      tools: [],
+      capabilities: [],
+      modelProfiles: [],
+      models: [],
+      runtime: { connected: true, credential_configured: true },
+    };
+    const term = terminalModel({
+      api: {},
+      controller: { state, setDraft() {}, cancel: async () => {}, setModel() {} },
+      catalog,
+      safeLog() {},
+      answerFeedback: new Map(),
+      openReferences: () => {},
+    });
+    term.skills = async () => [];
+    term.methods = async () => [];
+    term.m2 = {
+      previewFile: async () => ({ path: '', name: '', kind: 'text', text: '' }),
+      listFiles: async () => [],
+      uploadFiles: async () => ({ uploaded: [], inputFiles: [] }),
+      toggleInputInclusion: async () => ({ item: null, inputFiles: [] }),
+      deleteInputFile: async () => ({ removed: '', inputFiles: [] }),
+      searchKnowledge: async () => [],
+      searchReports: async () => [],
+      addReference: async () => ({ item: null, inputFiles: [] }),
+      getNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      saveNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      excerptToNotes: async () => ({ userNotes: { content: '', injectToContext: true, updatedAt: 0 }, aiNotes: [] }),
+      notesExportUrl: () => '',
+      listFolders: async () => [],
+      createFolder: async () => ({ item: null, items: [] }),
+      renameFolder: async () => ({ item: null, items: [] }),
+      deleteFolder: async () => ({ deleted: '', unboundSessionIds: [], items: [] }),
+      updateOrganization: async () => ({ sessionId: 's-cmp-v2', title: '', organization: { pinned: false, archived: false, folderId: null } }),
+      searchSessions: async () => ({ total: 0, items: [] }),
+      listSkills: async () => [],
+      searchMentions: async () => ({
+        query: '',
+        tickers: [
+          { kind: 'ticker', id: '300476.SZ', symbol: '300476.SZ', code: '300476', name: '胜宏科技', market: 'CN', assetType: 'stock' },
+        ],
+        sessionFiles: [],
+        knowledge: [],
+        reports: [],
+      }),
+      previewCompare: async (payload) => {
+        previewCompareCalls.push(payload);
+        return makeV2StockBundle({
+          tickers: payload.tickers,
+          benchmarkSymbol: payload.benchmark_symbol || payload.benchmarkSymbol || null,
+          baseSymbol: payload.base_symbol || payload.baseSymbol || null,
+        });
+      },
+      updateContext: async () => ({}),
+    };
+
+    wb = shell.createWorkbench(env.root);
+    wb.paint({
+      className: 'app-shell',
+      rail: primaryRailModel({ route }),
+      topbar: topbarModel({ route, contextOpen: false }),
+      page: '',
+      context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+      fingpt: fingptWorkspaceModel({ route, state, detail: rawSession, catalog, terminal: term }),
+    });
+    await flush(80);
+
+    const studios = env.root.querySelectorAll('[data-compare-studio="true"]');
+    assert.equal(studios.length, 2, 'Both 3-stock V2 studio and cross-asset mixed studio render');
+    const stockStudio = studios[0];
+    const mixedStudio = studios[1];
+
+    // 2. Layered Swiss tabs auto-visibility
+    assert.ok(stockStudio.querySelector('[data-compare-tab="chart"]'), '3-stock shows chart tab');
+    assert.ok(stockStudio.querySelector('[data-compare-tab="matrix"]'), '3-stock shows matrix tab');
+    assert.ok(stockStudio.querySelector('[data-compare-tab="annual"]'), '3-stock shows 分年度 tab (>=2 years)');
+    assert.ok(stockStudio.querySelector('[data-compare-tab="correlation"]'), '3-stock shows 相关性 tab (>=3 assets)');
+
+    // 3. Benchmark overlay toggle triggers previewCompare and renders dashed benchmark series
+    const bmBtn = stockStudio.querySelector('[data-compare-benchmark="000300.SH"]');
+    assert.ok(bmBtn, 'Benchmark overlay button for 沪深300 renders');
+    bmBtn.click();
+    await flush(50);
+    assert.equal(previewCompareCalls.length, 1);
+    assert.equal(previewCompareCalls[0].benchmark_symbol, '000300.SH');
+    assert.equal(stockStudio.getAttribute('data-compare-active-benchmark'), '000300.SH');
+    assert.ok(
+      stockStudio.querySelector('[data-chart-series-benchmark="true"]'),
+      'Dashed benchmark series renders on interactive chart',
+    );
+    assert.match(stockStudio.querySelector('[data-compare-benchmark-summary="true"]')?.textContent || '', /沪深300 \+11\.20%/);
+
+    // 4. Relative strength base_symbol live switcher
+    stockStudio.querySelector('[data-chart-view-id="relative_strength"]').click();
+    await flush(40);
+    const baseBtn = stockStudio.querySelector('[data-compare-base-select="300502.SZ"]');
+    assert.ok(baseBtn, 'Relative strength view reveals base_symbol switcher');
+    baseBtn.click();
+    await flush(50);
+    assert.equal(previewCompareCalls.length, 2);
+    assert.equal(previewCompareCalls[1].base_symbol, '300502.SZ');
+    assert.equal(stockStudio.getAttribute('data-compare-base-symbol'), '300502.SZ');
+
+    // 5. Core Matrix grouped V2 rows, signed_yi, unitless Sharpe ratio, and strict --
+    stockStudio.querySelector('[data-compare-tab="matrix"]').click();
+    await flush(30);
+    assert.ok(stockStudio.querySelector('[data-compare-group="market_liquidity"]'));
+    assert.ok(stockStudio.querySelector('[data-compare-group="risk"]'));
+    assert.ok(stockStudio.querySelector('[data-compare-group="valuation"]'));
+    assert.ok(stockStudio.querySelector('[data-compare-group="quality"]'));
+    assert.match(stockStudio.querySelector('[data-compare-metric="net_inflow_yi"]')?.textContent || '', /\+12\.60亿/);
+    assert.match(stockStudio.querySelector('[data-compare-metric="sharpe_ratio"]')?.textContent || '', /1\.45/);
+    assert.doesNotMatch(stockStudio.querySelector('[data-compare-metric="sharpe_ratio"]')?.textContent || '', /1\.45x/);
+    assert.match(stockStudio.querySelector('[data-compare-metric="dividend_yield_pct"]')?.textContent || '', /--/);
+
+    // 6. Annual returns tab
+    stockStudio.querySelector('[data-compare-tab="annual"]').click();
+    await flush(30);
+    const annualTable = stockStudio.querySelector('[data-compare-annual-table="true"]');
+    assert.ok(annualTable, '分年度 table renders');
+    assert.ok(annualTable.querySelector('[data-compare-annual-year="2024"]'));
+    assert.ok(annualTable.querySelector('[data-compare-annual-year="2025"]'));
+    assert.ok(annualTable.querySelector('[data-compare-annual-year="2026"]'));
+
+    // 7. Correlation matrix tab (3×3 symmetric)
+    stockStudio.querySelector('[data-compare-tab="correlation"]').click();
+    await flush(30);
+    const corrTable = stockStudio.querySelector('[data-compare-corr-table="true"]');
+    assert.ok(corrTable, '相关性 N×N table renders');
+    const diagCell = corrTable.querySelector('[data-corr-cell="300308.SZ:300308.SZ"]');
+    assert.equal(diagCell?.textContent, '1.00');
+    assert.equal(diagCell?.getAttribute('data-corr-band'), 'diag');
+    const offCell = corrTable.querySelector('[data-corr-cell="300308.SZ:300502.SZ"]');
+    assert.equal(offCell?.textContent, '0.70');
+    assert.equal(offCell?.getAttribute('data-corr-band'), 'high-pos');
+
+    // 8. Enhanced CSV export includes core matrix, 分年度收益, 相关性矩阵, and UTF-8 BOM
+    stockStudio.querySelector('[data-compare-export-csv="true"]').click();
+    await flush(30);
+    assert.equal(capturedBlobs.length, 1, 'CSV export creates Blob');
+    const csvBytes = new Uint8Array(await capturedBlobs[0].arrayBuffer());
+    assert.deepEqual(Array.from(csvBytes.slice(0, 3)), [0xef, 0xbb, 0xbf], 'CSV starts with UTF-8 BOM bytes');
+    const csvText = await capturedBlobs[0].text();
+    assert.match(csvText, /分年度收益/);
+    assert.match(csvText, /相关性矩阵/);
+    assert.match(csvText, /沪深300 \(基准\)/);
+
+    // 9. In-card + 标的 add 4th ticker & hover × remove ticker via zero-LLM previewCompare
+    const addBtn = stockStudio.querySelector('[data-compare-card-add-ticker="true"]');
+    assert.ok(addBtn, 'In-card + 标的 button renders');
+    addBtn.click();
+    await flush(60);
+    const option4 = stockStudio.querySelector('[data-compare-search-option="300476.SZ"]');
+    assert.ok(option4, 'In-card ticker search lists 胜宏科技 (300476.SZ)');
+    option4.dispatchEvent(new env.DomEvent('mousedown', { bubbles: true, cancelable: true }));
+    await flush(60);
+    assert.equal(previewCompareCalls.length, 3);
+    assert.equal(previewCompareCalls[2].tickers.length, 4);
+    assert.ok(stockStudio.querySelector('[data-compare-kpi="300476.SZ"]'), '4th ticker KPI renders');
+
+    const removeBtn = stockStudio.querySelector('[data-compare-card-remove="300476.SZ"]');
+    assert.ok(removeBtn, 'Hover × remove button renders when >2 tickers');
+    removeBtn.click();
+    await flush(60);
+    assert.equal(stockStudio.querySelector('[data-compare-kpi="300476.SZ"]'), null, 'Removed 4th ticker disappears');
+
+    // 10. Cross-asset mixed bundle: currency/unit tags, collapsible stock-only group, strict --, hides annual/corr tabs
+    assert.equal(mixedStudio.querySelector('[data-compare-tab="annual"]'), null, 'Hides 分年度 when <2 years');
+    assert.equal(mixedStudio.querySelector('[data-compare-tab="correlation"]'), null, 'Hides 相关性 when <3 assets');
+    assert.equal(mixedStudio.querySelector('[data-compare-card-remove="XAUUSD"]'), null, 'Minimum 2 tickers hides remove ×');
+    assert.ok(mixedStudio.querySelector('[data-compare-kpi-unit="USD/盎司"]'), 'Cross-asset KPI shows USD/盎司');
+    assert.ok(mixedStudio.querySelector('[data-compare-asset-unit="USD/盎司"]'), 'Cross-asset matrix header shows USD/盎司');
+    assert.ok(mixedStudio.querySelector('[data-compare-asset-unit="CNY"]'), 'Cross-asset matrix header shows CNY');
+    const peRow = mixedStudio.querySelector('[data-compare-metric="pe_ttm"]');
+    assert.match(peRow?.textContent || '', /--/);
+    assert.match(peRow?.textContent || '', /21\.50x/);
+    const valToggle = mixedStudio.querySelector('[data-compare-group-toggle="valuation"]');
+    assert.ok(valToggle, 'Mixed profile provides collapsible toggle for stock-only group');
+    valToggle.click();
+    await flush(30);
+    assert.equal(mixedStudio.querySelector('[data-compare-metric="pe_ttm"]'), null, 'Collapsing stock-only group hides rows');
+  } finally {
+    if (globalThis.URL) {
+      globalThis.URL.createObjectURL = origCreateObjectURL;
+      globalThis.URL.revokeObjectURL = origRevokeObjectURL;
+    }
+    try { wb?.dispose?.(); } catch { /* ignore */ }
+    env.restore();
+  }
+});

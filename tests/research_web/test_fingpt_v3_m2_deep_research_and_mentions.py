@@ -2529,3 +2529,882 @@ async def test_compare_studio_deterministic_prefetch_and_turn_wiring(
         assert "同口径实证看板已就绪" in captured_ctxs[-1].system_instructions
         assert "工作台已并行预取的同口径对比实证数据包" in captured_ctxs[-1].prompt
         assert "+100.00%" in captured_ctxs[-1].prompt
+
+
+@pytest.mark.asyncio
+async def test_compare_studio_v2_five_pillars_cross_asset_and_intervals(
+    tmp_path: Path,
+) -> None:
+    """Verify all 5 Compare Studio V2 pillars: cross-asset routing (XAUUSD/ETF/futures/FX),
+    financial quality & consensus, liquidity/Sharpe/Calmar, 3-stock multi-year annual returns,
+    symmetric N×N correlation, switchable base_symbol, benchmark overlay, and strict None guards."""
+    from app.research_web.fingpt_harness.compare_prefetch import (
+        normalize_compare_options,
+        resolve_compare_targets,
+        run_compare_prefetch,
+    )
+
+    # 1. Options normalization preserves benchmark_symbol & base_symbol; cross-asset target resolution
+    opts = normalize_compare_options(
+        {
+            "window": "3y",
+            "benchmark_symbol": "spx",
+            "base_symbol": "300502.sz",
+        }
+    )
+    assert opts["benchmark_symbol"] == "SPX"
+    assert opts["base_symbol"] == "300502.SZ"
+
+    cross_targets = resolve_compare_targets(
+        [], "对比 XAUUSD 伦敦金现、518880.SH 和 AU0 以及 USDCNH"
+    )
+    by_sym = {t["symbol"]: t for t in cross_targets}
+    assert by_sym["XAUUSD"]["asset_class"] == "commodity"
+    assert by_sym["518880.SH"]["asset_class"] == "etf"
+    assert by_sym["AU0"]["asset_type"] == "futures"
+    assert by_sym["AU0"]["asset_class"] == "commodity"
+    assert by_sym["USDCNH"]["asset_class"] == "fx"
+
+    # 2. Cross-asset XAUUSD + 518880.SH (ETF) + FX: verify tool routing, chunking, fund profile, no stock financials
+    class _CrossAssetDataHub:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, dict[str, Any]]] = []
+            self._datasets: dict[str, list[dict[str, Any]]] = {}
+
+        async def execute_tool(
+            self, session_id: str, call_id: str, tool_name: str, args: dict[str, Any]
+        ) -> dict[str, Any]:
+            self.calls.append((tool_name, dict(args)))
+            ds_id = f"ds-{call_id}"
+            if tool_name == "get_commodity_spot":
+                assert "as_of" not in args  # ext_global_commodity rejects as_of
+                assert args.get("limit", 0) <= 500
+                rows = [
+                    {
+                        "date": "2025-01-02",
+                        "close": 2650.0,
+                        "currency": "USD",
+                        "unit": "USD/盎司",
+                    },
+                    {
+                        "date": "2025-06-02",
+                        "close": 2800.0,
+                        "currency": "USD",
+                        "unit": "USD/盎司",
+                    },
+                    {
+                        "date": "2025-12-30",
+                        "close": 2915.0,
+                        "currency": "USD",
+                        "unit": "USD/盎司",
+                    },
+                    {
+                        "date": "2026-01-05",
+                        "close": 3000.0,
+                        "currency": "USD",
+                        "unit": "USD/盎司",
+                    },
+                    {
+                        "date": "2026-03-10",
+                        "close": 3180.0,
+                        "currency": "USD",
+                        "unit": "USD/盎司",
+                    },
+                    {
+                        "date": "2026-05-15",
+                        "close": 3021.0,
+                        "currency": "USD",
+                        "unit": "USD/盎司",
+                    },
+                    {
+                        "date": "2026-06-15",
+                        "close": 3312.5,
+                        "currency": "USD",
+                        "unit": "USD/盎司",
+                    },
+                    # Future bar past as_of=2026-06-30 must be clipped client-side
+                    {
+                        "date": "2026-07-15",
+                        "close": 4500.0,
+                        "currency": "USD",
+                        "unit": "USD/盎司",
+                    },
+                ]
+                self._datasets[ds_id] = rows
+                return {
+                    "status": "complete",
+                    "provider": "ext_global_commodity",
+                    "dataset_id": ds_id,
+                }
+            if tool_name == "get_fund_kline":
+                assert args.get("period") == "day"  # ETF prefers day bars for turnover
+                rows = [
+                    {
+                        "date": "2025-01-02",
+                        "close": 6.00,
+                        "turnover": 1.2e9,
+                        "turnover_rate_pct": 2.4,
+                    },
+                    {
+                        "date": "2025-06-02",
+                        "close": 6.30,
+                        "turnover": 1.5e9,
+                        "turnover_rate_pct": 3.0,
+                    },
+                    {
+                        "date": "2025-12-30",
+                        "close": 6.60,
+                        "turnover": 1.8e9,
+                        "turnover_rate_pct": 3.6,
+                    },
+                    {
+                        "date": "2026-01-05",
+                        "close": 6.72,
+                        "turnover": 2.0e9,
+                        "turnover_rate_pct": 4.0,
+                    },
+                    {
+                        "date": "2026-03-10",
+                        "close": 7.10,
+                        "turnover": 2.2e9,
+                        "turnover_rate_pct": 4.2,
+                    },
+                    {
+                        "date": "2026-05-15",
+                        "close": 6.80,
+                        "turnover": 1.9e9,
+                        "turnover_rate_pct": 3.8,
+                    },
+                    {
+                        "date": "2026-06-15",
+                        "close": 7.20,
+                        "turnover": 2.1e9,
+                        "turnover_rate_pct": 4.1,
+                    },
+                ]
+                self._datasets[ds_id] = rows
+                return {"status": "complete", "provider": "akshare", "dataset_id": ds_id}
+            if tool_name == "get_fund_detail":
+                rows = [
+                    {"field": "净资产规模", "value": "312.50亿元（截止至：2026-06-01）"},
+                    {"field": "管理费率", "value": "0.50%（每年）"},
+                    {"field": "托管费率", "value": "0.10%（每年）"},
+                    {"field": "跟踪标的", "value": "上海黄金交易所Au99.99现货实盘合约"},
+                    {"field": "业绩比较基准", "value": "国内黄金现货价格收益率"},
+                    {"field": "基金经理人", "value": "许之彦"},
+                ]
+                self._datasets[ds_id] = rows
+                return {"status": "snapshot", "provider": "eastmoney_fund", "dataset_id": ds_id}
+            return {"status": "failed", "error": "unexpected_tool"}
+
+        def rows(self, session_id: str, dataset_id: str, offset: int, limit: int) -> dict[str, Any]:
+            all_rows = self._datasets.get(dataset_id, [])
+            return {"items": all_rows[offset : offset + limit], "total": len(all_rows)}
+
+    cross_hub = _CrossAssetDataHub()
+    cross_out = await run_compare_prefetch(
+        research_service=SimpleNamespace(datahub=cross_hub),
+        workspace=None,
+        session_id="sess-cross",
+        referenced_tickers=[
+            {"symbol": "XAUUSD", "name": "伦敦金现 (XAU/USD)", "asset_type": "commodity"},
+            {"symbol": "518880.SH", "name": "黄金ETF华安", "asset_type": "etf"},
+        ],
+        prompt="",
+        compare_options={"window": "3y"},
+        as_of="2026-06-30",
+    )
+    assert cross_out is not None
+    cross_bundle = cross_out["compare_bundle"]
+    assert cross_bundle["version"] == 2
+    assert cross_bundle["compare_profile"] == "mixed"
+    # Verify >2Y commodity query split into <=620d chunks and NO stock financial calls made
+    commodity_calls = [args for tool, args in cross_hub.calls if tool == "get_commodity_spot"]
+    assert len(commodity_calls) >= 2
+    assert not any(
+        tool in {"get_stock_financials", "get_stock_consensus", "get_stock_flow_margin"}
+        for tool, _ in cross_hub.calls
+    )
+
+    xau = next(a for a in cross_bundle["assets"] if a["symbol"] == "XAUUSD")
+    etf = next(a for a in cross_bundle["assets"] if a["symbol"] == "518880.SH")
+    assert xau["asset_class"] == "commodity"
+    assert xau["currency"] == "USD"
+    assert xau["unit"] == "USD/盎司"
+    assert xau["latest_price"] == 3312.5  # 2026-07-15 clipped by PIT cutoff
+    assert xau["period_return_pct"] == 25.0
+    assert xau["pe_ttm"] is None and xau["ocf_yi"] is None and xau["fund_aum_yi"] is None
+    assert etf["asset_class"] == "etf"
+    assert etf["currency"] == "CNY"
+    assert etf["avg_daily_amount_yi"] is not None and etf["avg_daily_amount_yi"] > 10.0
+    assert etf["period_turnover_pct"] is not None and etf["period_turnover_pct"] > 2.0
+    assert etf["fund_aum_yi"] == 312.5
+    assert etf["management_fee_pct"] == 0.5
+    assert etf["custody_fee_pct"] == 0.1
+    assert etf["total_fee_pct"] == 0.6
+    assert etf["tracking_target"] == "上海黄金交易所Au99.99现货实盘合约"
+    assert etf["fund_manager"] == "许之彦"
+    assert etf["pe_ttm"] is None and etf["revenue_yi"] is None
+
+    # Metric rows should include fund_profile group and exclude stock-only valuation/quality groups
+    cross_groups = {row["group"] for row in cross_bundle["metrics"]}
+    assert "fund_profile" in cross_groups
+    assert "valuation" not in cross_groups
+    assert "quality" not in cross_groups
+    assert [yr["year"] for yr in cross_bundle["annual_returns"]] == [2025, 2026]
+
+    # 3. 3-Stock institutional compare: all 5 pillars via FastAPI routes (`/compare-preview` + `/turns`)
+    #    Covers: tinysoft vs keyless pb/ps_ttm, OCF/收现比/debt_to_asset, dividend_yield=None guard,
+    #    consensus forward_pe/growth/peg, flow_margin, Sharpe/Calmar/win_rate, 3-year annual returns,
+    #    symmetric 3x3 correlation, base_symbol switch, and SPX->SP500 benchmark overlay with partial-span gap.
+    multi_dates = [
+        "2024-01-02",
+        "2024-06-03",
+        "2024-12-31",
+        "2025-03-03",
+        "2025-06-02",
+        "2025-09-01",
+        "2025-12-31",
+        "2026-02-02",
+        "2026-04-01",
+        "2026-06-15",
+    ]
+    series_map = {
+        "300308.SZ": [100.0, 120.0, 110.0, 132.0, 125.0, 150.0, 165.0, 170.0, 160.0, 198.0],
+        "300502.SZ": [50.0, 58.0, 55.0, 62.0, 60.0, 72.0, 82.5, 88.0, 80.0, 99.0],
+        "300394.SZ": [80.0, 76.0, 84.0, 82.0, 88.0, 86.0, 92.4, 90.0, 94.0, 96.0],
+    }
+
+    class _Institutional3StockDataHub:
+        def __init__(self) -> None:
+            self.index_calls: list[str] = []
+            self.flow_spans: list[int] = []
+            self._datasets: dict[str, list[dict[str, Any]]] = {}
+
+        async def execute_tool(
+            self, session_id: str, call_id: str, tool_name: str, args: dict[str, Any]
+        ) -> dict[str, Any]:
+            ds_id = f"ds-{call_id}"
+            if tool_name == "get_stock_kline":
+                sym = str(args.get("asset") or "")
+                prices = series_map.get(sym, [])
+                rows = [
+                    {
+                        "asset": sym,
+                        "date": d,
+                        "close": p,
+                        "turnover": (3.0e9 if sym == "300308.SZ" else 1.5e9),
+                        "turnover_rate_pct": (4.5 if sym == "300308.SZ" else 2.8),
+                    }
+                    for d, p in zip(multi_dates, prices)
+                ]
+                self._datasets[ds_id] = rows
+                return {"status": "complete", "provider": "akshare", "dataset_id": ds_id}
+
+            if tool_name == "get_index_kline":
+                idx_sym = str(args.get("index") or "")
+                self.index_calls.append(idx_sym)
+                if idx_sym == "000300.SH":
+                    bm_prices = [
+                        3400.0,
+                        3570.0,
+                        3740.0,
+                        3680.0,
+                        3800.0,
+                        3900.0,
+                        4114.0,
+                        4050.0,
+                        4150.0,
+                        4250.0,
+                    ]
+                    rows = [{"date": d, "close": p} for d, p in zip(multi_dates, bm_prices)]
+                    self._datasets[ds_id] = rows
+                    return {"status": "complete", "provider": "akshare", "dataset_id": ds_id}
+                if idx_sym == "SP500":
+                    # Simulates Tencent ~100d shorter coverage: only last 3 dates of 3Y window
+                    rows = [
+                        {"date": "2026-02-02", "close": 6000.0},
+                        {"date": "2026-04-01", "close": 5700.0},
+                        {"date": "2026-06-15", "close": 6300.0},
+                    ]
+                    self._datasets[ds_id] = rows
+                    return {"status": "complete", "provider": "global_indices", "dataset_id": ds_id}
+                return {"status": "failed", "error": "invalid_index_identity"}
+
+            if tool_name == "get_stock_quote":
+                assets = args.get("assets") or []
+                sym = str(assets[0]) if assets else ""
+                if sym == "300308.SZ":
+                    # Tinysoft returns `close` and `market_cap` in 万元!
+                    rows = [
+                        {
+                            "asset": sym,
+                            "close": 198.0,
+                            "change_pct": 2.15,
+                            "pe_ttm": 28.5,
+                            "pb_mrq": 6.4,
+                            "ps_ttm": 8.2,
+                            "market_cap": 2200_0000.0,  # 2200 亿元 in 万元
+                        }
+                    ]
+                    self._datasets[ds_id] = rows
+                    return {"status": "snapshot", "provider": "tinysoft", "dataset_id": ds_id}
+                return {"status": "failed", "error": "quote_unavailable"}
+
+            if tool_name == "get_stock_financials":
+                sym = str(args.get("asset") or "")
+                dataset = str(args.get("dataset") or "")
+                if sym == "300394.SZ":
+                    return {"status": "failed", "error": "unavailable"}
+                if dataset == "financial_highlights":
+                    # Multi-quarter rows so keyless TTM revenue = 80 + 250 - 50 = 280 亿
+                    rows = [
+                        {
+                            "SECURITY_CODE": sym[:6],
+                            "REPORTDATE": "2026-03-31 00:00:00",
+                            "TOTAL_OPERATE_INCOME": 80e8,
+                            "PARENT_NETPROFIT": 20e8,
+                            "WEIGHTAVG_ROE": 22.0,
+                        },
+                        {
+                            "SECURITY_CODE": sym[:6],
+                            "REPORTDATE": "2025-12-31 00:00:00",
+                            "TOTAL_OPERATE_INCOME": 250e8,
+                            "PARENT_NETPROFIT": 60e8,
+                            "WEIGHTAVG_ROE": 20.0,
+                        },
+                        {
+                            "SECURITY_CODE": sym[:6],
+                            "REPORTDATE": "2025-03-31 00:00:00",
+                            "TOTAL_OPERATE_INCOME": 50e8,
+                            "PARENT_NETPROFIT": 12e8,
+                            "WEIGHTAVG_ROE": 15.0,
+                        },
+                    ]
+                    self._datasets[ds_id] = rows
+                    return {"status": "snapshot", "provider": "ext_eastmoney", "dataset_id": ds_id}
+                if dataset == "indicators":
+                    rows = [
+                        {
+                            "report_period": "2026-03-31",
+                            "资产负债率": "28.45%",
+                            "每股净资产": "22.00元",
+                            "每股经营现金流": "2.40元",
+                            "销售毛利率": "36.50%",
+                        }
+                    ]
+                    self._datasets[ds_id] = rows
+                    return {"status": "complete", "provider": "akshare", "dataset_id": ds_id}
+                if dataset == "profitability":
+                    rows = [
+                        {
+                            "statDate": "2026-03-31",
+                            "gpMargin": 0.365,
+                            "npMargin": 0.25,
+                            "roeAvg": 0.22,
+                            "epsTTM": 6.6,
+                            "totalShare": 1_000_000_000.0,  # 10亿股
+                        }
+                    ]
+                    self._datasets[ds_id] = rows
+                    return {"status": "complete", "provider": "baostock", "dataset_id": ds_id}
+                if dataset == "cash_flow":
+                    rows = [{"statDate": "2026-03-31", "CFOToNP": 1.18}]
+                    self._datasets[ds_id] = rows
+                    return {"status": "complete", "provider": "baostock", "dataset_id": ds_id}
+
+            if tool_name == "get_stock_consensus":
+                sym = str(args.get("asset") or "")
+                if sym == "300308.SZ":
+                    rows = [
+                        {
+                            "stock_code": "300308.SZ",
+                            "price": 198.0,
+                            "calc_date": "2026-06-15",
+                            "eps_consensus": {
+                                "2026": 9.9,
+                                "2027": 12.87,
+                            },  # FPE=20.0, g=+30%, PEG=0.67
+                        }
+                    ]
+                    self._datasets[ds_id] = rows
+                    return {"status": "snapshot", "provider": "zhiqiu_reports", "dataset_id": ds_id}
+                if sym == "300502.SZ":
+                    # Negative growth -> PEG must be strict None!
+                    rows = [
+                        {
+                            "stock_code": "300502.SZ",
+                            "price": 99.0,
+                            "calc_date": "2026-06-15",
+                            "eps_consensus": {"2026": 5.0, "2027": 4.5},
+                        }
+                    ]
+                    self._datasets[ds_id] = rows
+                    return {"status": "snapshot", "provider": "zhiqiu_reports", "dataset_id": ds_id}
+                return {"status": "failed", "error": "no_consensus"}
+
+            if tool_name == "get_stock_flow_margin":
+                from datetime import date as _date
+
+                s_dt = _date.fromisoformat(str(args["start_date"]))
+                e_dt = _date.fromisoformat(str(args["end_date"]))
+                self.flow_spans.append((e_dt - s_dt).days)
+                assert (e_dt - s_dt).days < 60
+                if args.get("dataset") == "fund_flow":
+                    rows = [
+                        {"date": "2026-06-12", "main_net": 1.2e8},
+                        {"date": "2026-06-15", "main_net": 0.8e8},
+                    ]
+                    self._datasets[ds_id] = rows
+                    return {"status": "complete", "provider": "akshare", "dataset_id": ds_id}
+                if args.get("dataset") == "margin_trading" and args.get("asset") == "300308.SZ":
+                    rows = [{"date": "2026-06-15", "financing_balance": 45.6e8}]
+                    self._datasets[ds_id] = rows
+                    return {"status": "complete", "provider": "tinysoft", "dataset_id": ds_id}
+                return {"status": "failed", "error": "no_margin"}
+
+            return {"status": "failed", "error": "unsupported"}
+
+        def rows(self, session_id: str, dataset_id: str, offset: int, limit: int) -> dict[str, Any]:
+            all_rows = self._datasets.get(dataset_id, [])
+            return {"items": all_rows[offset : offset + limit], "total": len(all_rows)}
+
+    store = Store(tmp_path / "sessions_compare_v2")
+    captured_ctxs: list[AdapterContext] = []
+
+    async def _handler(ctx: AdapterContext) -> AsyncIterator[AdapterEvent]:
+        captured_ctxs.append(ctx)
+        yield AdapterEvent("answer_final", {"text": "V2 机构级对比完成。"})
+
+    hub3 = _Institutional3StockDataHub()
+    orch = FinGPTHarnessOrchestrator(
+        store,
+        harness_registry=_FakeRegistry(),
+        adapter_factory=lambda _spec: _RecordingAdapter(_handler),
+        research_service=SimpleNamespace(datahub=hub3),
+    )
+    app = FastAPI()
+    app.include_router(create_router(orchestrator_resolver=lambda _req: orch))
+    transport = httpx.ASGITransport(app=app)
+    tickers3 = [
+        {"symbol": "300308.SZ", "name": "中际旭创", "market": "CN", "asset_type": "stock"},
+        {"symbol": "300502.SZ", "name": "新易盛", "market": "CN", "asset_type": "stock"},
+        {"symbol": "300394.SZ", "name": "天孚通信", "market": "CN", "asset_type": "stock"},
+    ]
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        r_sess = await client.post(
+            "/api/research/fingpt-harness/sessions",
+            json={"harness_id": "builtin-codex", "mode": "quick"},
+        )
+        assert r_sess.status_code == 201
+        sid = r_sess.json()["id"]
+
+        # Preview with 000300.SH benchmark + switched base_symbol="300502.SZ"
+        r_prev = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/compare-preview",
+            json={
+                "tickers": tickers3,
+                "window": "3y",
+                "benchmark_symbol": "000300.SH",
+                "base_symbol": "300502.SZ",
+                "as_of": "2026-06-30",
+            },
+        )
+        assert r_prev.status_code == 200, r_prev.text
+        b = r_prev.json()["compare_bundle"]
+        assert b["version"] == 2
+        assert b["compare_profile"] == "stock"
+        assert b["base_symbol"] == "300502.SZ"
+        assert b["benchmark_symbol"] == "000300.SH"
+        assert b["risk_free_rate_pct"] == 2.0
+
+        # Check all 3 assets
+        a308 = next(a for a in b["assets"] if a["symbol"] == "300308.SZ")
+        a502 = next(a for a in b["assets"] if a["symbol"] == "300502.SZ")
+        a394 = next(a for a in b["assets"] if a["symbol"] == "300394.SZ")
+
+        # Pillar 2: Financial quality & shareholder return (strict None for dividend_yield_pct!)
+        assert a308["ocf_yi"] == 24.0  # 2.40 * 1e9 / 1e8
+        assert a308["ocf_to_net_profit"] == 1.18  # baostock CFOToNP
+        assert a308["debt_to_asset_pct"] == 28.45
+        assert a308["dividend_yield_pct"] is None
+        assert a394["ocf_yi"] is None and a394["debt_to_asset_pct"] is None
+
+        # Pillar 3: Valuation depth & forward consensus (tinysoft quote vs keyless pb/ps_ttm fallback)
+        assert a502["pb"] == 4.5  # keyless fallback: 99.0 / 22.0
+        assert a502["ps_ttm"] == round((99.0 * 1e9) / 280e8, 2)  # keyless TTM rev = 280亿
+        assert a308["forward_pe"] == 20.0
+        assert a308["consensus_growth_pct"] == 30.0
+        assert a308["peg"] == 0.67
+        assert a502["consensus_growth_pct"] == -10.0
+        assert a502["peg"] is None  # negative growth -> strict None
+        assert a308["pe_percentile_3y"] is None and a308["pb_percentile_3y"] is None
+
+        # Pillar 4: Liquidity & risk-adjusted returns
+        assert a308["avg_daily_amount_yi"] == 30.0
+        assert a308["period_turnover_pct"] == 4.5
+        assert a308["sharpe_ratio"] is not None
+        assert a308["calmar_ratio"] is not None
+        assert a308["win_rate_pct"] is not None and 0.0 <= a308["win_rate_pct"] <= 100.0
+        assert a308["net_inflow_yi"] == 2.0
+        assert a308["margin_balance_yi"] == 45.6
+        assert a502["margin_balance_yi"] is None  # missing -> strict None
+        assert all(span < 60 for span in hub3.flow_spans)
+
+        # Pillar 5: Annual returns (2024, 2025, 2026), symmetric 3x3 correlation, base_symbol & benchmark
+        assert [row["year"] for row in b["annual_returns"]] == [2024, 2025, 2026]
+        yr2024 = b["annual_returns"][0]
+        assert yr2024["values"]["300308.SZ"] == 10.0
+        assert yr2024["values"]["300502.SZ"] == 10.0
+        yr2025 = b["annual_returns"][1]
+        assert yr2025["values"]["300308.SZ"] == 50.0  # 165 / 110 - 1
+        assert yr2025["values"]["300502.SZ"] == 50.0  # 82.5 / 55 - 1
+
+        cm = b["correlation_matrix"]
+        assert cm is not None
+        assert cm["symbols"] == ["300308.SZ", "300502.SZ", "300394.SZ"]
+        mat = cm["matrix"]
+        assert len(mat) == 3 and all(len(r) == 3 for r in mat)
+        for i in range(3):
+            assert mat[i][i] == 1.0
+            for j in range(3):
+                assert mat[i][j] == mat[j][i]
+        # Switched base_symbol="300502.SZ"
+        assert a502["corr_vs_base"] == 1.0
+        assert a308["corr_vs_base"] == mat[0][1]
+        rs_view = next(v for v in b["chart_spec"]["views"] if v["id"] == "relative_strength")
+        assert "新易盛" in rs_view["subtitle"]
+        assert all(s["name"].endswith("/ 新易盛") for s in rs_view["series"])
+
+        # Benchmark overlay in bundle + dashed series in chart_spec
+        bm = b["benchmark"]
+        assert bm is not None
+        assert bm["symbol"] == "000300.SH"
+        assert bm["name"] == "沪深300"
+        assert bm["total_return_pct"] == 25.0
+        assert len(bm["normalized_series"]) == len(b["chart_spec"]["x_axis"]["categories"])
+        bm_chart_series = [s for s in b["chart_spec"]["series"] if s.get("is_benchmark")]
+        assert len(bm_chart_series) == 1
+        assert bm_chart_series[0]["style"] == "dashed"
+
+        # Preview with SPX benchmark -> normalized to SP500 (never calls SPX!) + partial-span gap note
+        r_spx = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/compare-preview",
+            json={
+                "tickers": tickers3,
+                "window": "3y",
+                "benchmark_symbol": "SPX",
+                "as_of": "2026-06-30",
+            },
+        )
+        assert r_spx.status_code == 200, r_spx.text
+        b_spx = r_spx.json()["compare_bundle"]
+        assert "SP500" in hub3.index_calls
+        assert "SPX" not in hub3.index_calls
+        assert b_spx["benchmark"]["name"] == "标普500"
+        # Leading dates before SP500's 2026-02-02 start are None; primary 10-day span is preserved!
+        assert b_spx["date_range"]["trading_days"] == 10
+        assert b_spx["benchmark"]["normalized_series"][0] is None
+        assert b_spx["benchmark"]["normalized_series"][-1] == 105.0
+        assert any("标普500" in g and "仅覆盖" in g for g in b_spx["gaps"])
+
+        # Live (non-historical-PIT) preview verifies tinysoft quote unit conversion (万元->亿元, close, pb_mrq, ps_ttm)
+        r_live = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/compare-preview",
+            json={
+                "tickers": tickers3,
+                "window": "1y",
+            },
+        )
+        assert r_live.status_code == 200, r_live.text
+        b_live = r_live.json()["compare_bundle"]
+        live308 = next(a for a in b_live["assets"] if a["symbol"] == "300308.SZ")
+        assert live308["latest_price"] == 198.0
+        assert live308["market_cap_yi"] == 2200.0  # 2200_0000 万元 -> 2200.0 亿元
+        assert live308["pe_ttm"] == 28.5
+        assert live308["pb"] == 6.4  # from tinysoft pb_mrq
+        assert live308["ps_ttm"] == 8.2
+
+        # Commodity + Futures (`XAUUSD` vs `AU0`) & FX (`USDCNH` never fabricates K-line)
+        class _FuturesFxHub:
+            def __init__(self) -> None:
+                self._ds: dict[str, list[dict[str, Any]]] = {}
+
+            async def execute_tool(
+                self, session_id: str, call_id: str, tool_name: str, args: dict[str, Any]
+            ) -> dict[str, Any]:
+                ds_id = f"ds-{call_id}"
+                if tool_name == "get_commodity_spot":
+                    rows = [
+                        {
+                            "date": "2026-06-01",
+                            "close": 3100.0,
+                            "currency": "USD",
+                            "unit": "USD/盎司",
+                        },
+                        {
+                            "date": "2026-06-02",
+                            "close": 3162.0,
+                            "currency": "USD",
+                            "unit": "USD/盎司",
+                        },
+                    ]
+                    self._ds[ds_id] = rows
+                    return {
+                        "status": "complete",
+                        "provider": "ext_global_commodity",
+                        "dataset_id": ds_id,
+                    }
+                if tool_name == "get_futures_kline":
+                    rows = [
+                        {"date": "2026-06-01", "close": 720.0, "amount": 9.0e9, "currency": "CNY"},
+                        {"date": "2026-06-02", "close": 734.4, "amount": 9.5e9, "currency": "CNY"},
+                    ]
+                    self._ds[ds_id] = rows
+                    return {"status": "complete", "provider": "ext_gjresearch", "dataset_id": ds_id}
+                if tool_name == "get_index_quote" and args.get("index") == "USDCNH":
+                    rows = [
+                        {"index_id": "USDCNH", "price": 7.25, "change_pct": 0.12, "currency": "CNH"}
+                    ]
+                    self._ds[ds_id] = rows
+                    return {"status": "snapshot", "provider": "global_indices", "dataset_id": ds_id}
+                return {"status": "failed", "error": "unsupported"}
+
+            def rows(
+                self, session_id: str, dataset_id: str, offset: int, limit: int
+            ) -> dict[str, Any]:
+                all_rows = self._ds.get(dataset_id, [])
+                return {"items": all_rows[offset : offset + limit], "total": len(all_rows)}
+
+        cf_out = await run_compare_prefetch(
+            research_service=SimpleNamespace(datahub=_FuturesFxHub()),
+            workspace=None,
+            session_id="sess-cmd-fx",
+            referenced_tickers=[
+                {"symbol": "XAUUSD", "name": "伦敦金现 (XAU/USD)", "asset_type": "commodity"},
+                {"symbol": "AU0", "name": "沪金主连 AU0", "asset_type": "futures"},
+                {"symbol": "USDCNH", "name": "美元/离岸人民币", "asset_type": "fx"},
+            ],
+            prompt="",
+            compare_options={"window": "1m"},
+        )
+        assert cf_out is not None
+        cf_bundle = cf_out["compare_bundle"]
+        assert cf_bundle["compare_profile"] == "commodity"
+        au0 = next(a for a in cf_bundle["assets"] if a["symbol"] == "AU0")
+        fx = next(a for a in cf_bundle["assets"] if a["symbol"] == "USDCNH")
+        assert au0["asset_class"] == "commodity" and au0["unit"] == "元/克"
+        assert au0["avg_daily_amount_yi"] == 92.5
+        assert fx["asset_class"] == "fx" and fx["latest_price"] == 7.25
+        assert fx["period_return_pct"] is None  # no fabricated FX K-line
+        assert any("USDCNH" in g and "暂缺历史日线" in g for g in cf_bundle["gaps"])
+
+        # Full turn wiring with CompareOptionsPayload(benchmark_symbol, base_symbol) + prompt_builder check
+        r_turn = await client.post(
+            f"/api/research/fingpt-harness/sessions/{sid}/turns",
+            json={
+                "prompt": "深度对比光模块三巨头",
+                "compare_mode": True,
+                "compare_options": {
+                    "window": "3y",
+                    "benchmark_symbol": "000300.SH",
+                    "base_symbol": "300502.SZ",
+                },
+                "as_of": "2026-06-30",
+                "referenced_tickers": tickers3,
+            },
+        )
+        assert r_turn.status_code == 202, r_turn.text
+        await _wait_for_idle(orch, sid)
+        assert "夏普/卡玛" in captured_ctxs[-1].system_instructions
+        assert "不要在正文机械粘贴原始对比大表" in captured_ctxs[-1].system_instructions
+        assert "分年度收益概览" in captured_ctxs[-1].prompt
+        assert "叠加市场基准：沪深300(000300.SH)" in captured_ctxs[-1].prompt
+        assert "日收益相关性矩阵" in captured_ctxs[-1].prompt
+
+
+@pytest.mark.asyncio
+async def test_compare_v2_qa_fixes_broker_routing_and_cn_serialization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify V2 QA fixes:
+    1. CN `get_stock_financials(dataset='indicators')` skips US `ext_sec_edgar` and selects `akshare`.
+    2. CN `get_index_kline('000300.SH')` skips `tinysoft` in auto mode and routes cleanly to `akshare`.
+    3. `run_compare_prefetch` serializes CN quotes/klines/indicators/flow behind `cn_market_sem`
+       and completes primary K-lines + benchmark before secondary enrichments."""
+    from app.research_web.datahub import BusinessQuery, catalog
+    from app.research_web.datahub.broker import resolve
+    from app.research_web.datahub.task_contracts import business_query
+    from app.research_web.fingpt_harness.compare_prefetch import run_compare_prefetch
+
+    monkeypatch.setattr(catalog, "_dependency_status", lambda *_args: (True, None))
+
+    # 1. CN `indicators` must never hijack to `ext_sec_edgar`
+    _, q_ind = business_query(
+        "get_stock_financials",
+        {"request_id": "qa-1", "asset": "300308.SZ", "dataset": "indicators", "periods": 8},
+    )
+    res_ind = resolve(q_ind, environ={}, connection_statuses={})
+    assert res_ind.provider_id == "akshare"
+    assert any(
+        a["source"] == "ext_sec_edgar" and a["reason"] == "data_not_equivalent"
+        for a in res_ind.attempted_sources
+    )
+
+    # Explicit SEC EDGAR CIK query still resolves to `ext_sec_edgar`
+    res_sec = resolve(
+        BusinessQuery(
+            capability="financials",
+            source="ext_sec_edgar",
+            parameters={"asset": "0000320193"},
+        ),
+        environ={},
+        connection_statuses={},
+    )
+    assert res_sec.provider_id == "ext_sec_edgar"
+
+    # 2. CN index kline (`000300.SH`) routes to `akshare` even when `tinysoft` is configured & ready
+    ts_ready = {"tinysoft": {"configured": True, "secret_configured": True}}
+    _, q_idx = business_query(
+        "get_index_kline",
+        {
+            "request_id": "qa-2",
+            "index": "000300.SH",
+            "start_date": "2025-01-01",
+            "end_date": "2026-01-01",
+        },
+    )
+    res_idx = resolve(q_idx, environ={}, connection_statuses=ts_ready)
+    assert res_idx.provider_id == "akshare"
+    assert any(
+        a["source"] == "tinysoft" and a["reason"] == "data_not_equivalent"
+        for a in res_idx.attempted_sources
+    )
+
+    # CN stock kline still resolves to `tinysoft` when configured
+    _, q_stk = business_query(
+        "get_stock_kline",
+        {
+            "request_id": "qa-3",
+            "asset": "300308.SZ",
+            "start_date": "2025-01-01",
+            "end_date": "2026-01-01",
+            "adjustment": "qfq",
+        },
+    )
+    res_stk = resolve(q_stk, environ={}, connection_statuses=ts_ready)
+    assert res_stk.provider_id == "tinysoft"
+
+    # 3. `run_compare_prefetch` never overlaps CN akshare/tinysoft calls and runs Phase 1 before Phase 2
+    cn_gated_tools = {
+        "get_stock_kline",
+        "get_index_kline",
+        "get_stock_quote",
+        "get_stock_flow_margin",
+    }
+
+    class _SerializedAuditHub:
+        def __init__(self) -> None:
+            self.active_cn = 0
+            self.max_cn = 0
+            self.event_log: list[str] = []
+            self._ds: dict[str, list[dict[str, Any]]] = {}
+
+        async def execute_tool(
+            self, session_id: str, call_id: str, tool_name: str, args: dict[str, Any]
+        ) -> dict[str, Any]:
+            is_cn_gated = tool_name in cn_gated_tools or (
+                tool_name == "get_stock_financials" and args.get("dataset") == "indicators"
+            )
+            if is_cn_gated:
+                self.active_cn += 1
+                self.max_cn = max(self.max_cn, self.active_cn)
+            self.event_log.append(f"start:{tool_name}:{args.get('dataset') or ''}")
+            await asyncio.sleep(0.01)
+            try:
+                ds_id = f"ds-{call_id}"
+                if tool_name in {"get_stock_kline", "get_index_kline"}:
+                    rows = [
+                        {"date": "2026-06-01", "close": 100.0, "turnover": 1.0e9},
+                        {"date": "2026-06-02", "close": 102.0, "turnover": 1.1e9},
+                        {"date": "2026-06-03", "close": 105.0, "turnover": 1.2e9},
+                        {"date": "2026-06-04", "close": 103.0, "turnover": 1.0e9},
+                        {"date": "2026-06-05", "close": 108.0, "turnover": 1.3e9},
+                    ]
+                    self._ds[ds_id] = rows
+                    return {"status": "complete", "provider": "akshare", "dataset_id": ds_id}
+                if tool_name == "get_stock_quote":
+                    sym = (args.get("assets") or [""])[0]
+                    rows = [{"asset": sym, "close": 108.0, "pe_ttm": 25.0, "pb_mrq": 5.0}]
+                    self._ds[ds_id] = rows
+                    return {"status": "snapshot", "provider": "tinysoft", "dataset_id": ds_id}
+                if tool_name == "get_stock_financials" and args.get("dataset") == "indicators":
+                    rows = [
+                        {
+                            "report_period": "2026-03-31",
+                            "资产负债率": "30.0%",
+                            "每股净资产": "20.0元",
+                        }
+                    ]
+                    self._ds[ds_id] = rows
+                    return {"status": "complete", "provider": "akshare", "dataset_id": ds_id}
+                if tool_name == "get_stock_flow_margin" and args.get("dataset") == "fund_flow":
+                    rows = [{"date": "2026-06-05", "main_net": 5e7}]
+                    self._ds[ds_id] = rows
+                    return {"status": "complete", "provider": "akshare", "dataset_id": ds_id}
+                return {"status": "failed", "error": "unused"}
+            finally:
+                self.event_log.append(f"end:{tool_name}:{args.get('dataset') or ''}")
+                if is_cn_gated:
+                    self.active_cn -= 1
+
+        def rows(self, session_id: str, dataset_id: str, offset: int, limit: int) -> dict[str, Any]:
+            all_rows = self._ds.get(dataset_id, [])
+            return {"items": all_rows[offset : offset + limit], "total": len(all_rows)}
+
+    audit_hub = _SerializedAuditHub()
+    out = await run_compare_prefetch(
+        research_service=SimpleNamespace(datahub=audit_hub),
+        workspace=None,
+        session_id="sess-serial",
+        referenced_tickers=[
+            {"symbol": "300308.SZ", "name": "中际旭创", "market": "CN", "asset_type": "stock"},
+            {"symbol": "300502.SZ", "name": "新易盛", "market": "CN", "asset_type": "stock"},
+            {"symbol": "300394.SZ", "name": "天孚通信", "market": "CN", "asset_type": "stock"},
+        ],
+        prompt="",
+        compare_options={"window": "1y", "benchmark_symbol": "000300.SH"},
+    )
+    assert out is not None
+    assert audit_hub.max_cn == 1  # ZERO concurrent CN akshare/tinysoft bursts!
+    last_primary_end = max(
+        i
+        for i, ev in enumerate(audit_hub.event_log)
+        if ev in {"end:get_stock_kline:", "end:get_index_kline:"}
+    )
+    first_secondary_start = min(
+        i
+        for i, ev in enumerate(audit_hub.event_log)
+        if ev.startswith(
+            (
+                "start:get_stock_quote:",
+                "start:get_stock_financials:indicators",
+                "start:get_stock_flow_margin:",
+            )
+        )
+    )
+    assert last_primary_end < first_secondary_start
+    assert out["compare_bundle"]["benchmark"] is not None
+    assert out["compare_bundle"]["benchmark"]["symbol"] == "000300.SH"
+
+
+def test_compare_prefetch_latest_completed_cn_session_alignment() -> None:
+    """Verify prior-session helper aligns weekend/Monday to prior Friday for WorkDisk hits."""
+    from datetime import date as _date
+
+    from app.research_web.fingpt_harness.compare_prefetch import _latest_completed_cn_session
+
+    assert _latest_completed_cn_session(_date(2026, 12, 30)) == _date(2026, 12, 29)  # Wed -> Tue
+    assert _latest_completed_cn_session(_date(2026, 12, 28)) == _date(2026, 12, 25)  # Mon -> Fri
+    assert _latest_completed_cn_session(_date(2026, 12, 27)) == _date(2026, 12, 25)  # Sun -> Fri
+    assert _latest_completed_cn_session(_date(2026, 12, 26)) == _date(2026, 12, 25)  # Sat -> Fri

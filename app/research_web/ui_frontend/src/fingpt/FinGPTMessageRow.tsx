@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Badge, Button, notifyToast } from '../components';
 import { FileTypeIcon } from '../FileTypeIcon';
 import type { ResearchExport } from '../FinGPTExport';
@@ -6,7 +6,7 @@ import { FinGPTPlanOutlineCard, extractPlanMarkdownLead, parsePlanOutline } from
 import { InlineTokenFlow } from '../FinGPTRichComposer';
 import { resolveFinGPTWorkspaceHref } from '../fingpt-ticker-links';
 import { cleanHarnessDisplayName, ProviderIcon, ShellIcon } from '../icons';
-import type { ConfirmedOutlineInput, FinGPTSkillItem, InlineTokenPayload } from '../fingpt-m2-types';
+import type { ConfirmedOutlineInput, FinGPTSkillItem, InlineTokenPayload, MentionTickerItem } from '../fingpt-m2-types';
 import type { FinGPTWorkspaceProps } from '../workspace-types';
 import {
   formatCliErrorBanner,
@@ -512,6 +512,7 @@ export function FinGPTMessageFeed({
   onClearPlanMode,
   onPinLegacyTurn,
   onStartNew,
+  onSearchTickers,
   run,
   children,
 }: {
@@ -568,9 +569,25 @@ export function FinGPTMessageFeed({
   onClearPlanMode: () => void;
   onPinLegacyTurn: (turnId?: number) => void;
   onStartNew: () => void;
+  onSearchTickers?: (query: string, signal?: AbortSignal) => Promise<MentionTickerItem[]>;
   run: (action: () => void | Promise<void>) => Promise<void>;
   children?: React.ReactNode;
 }) {
+  const fallbackSearchTickers = useCallback(
+    async (query: string, signal?: AbortSignal): Promise<MentionTickerItem[]> => {
+      if (onSearchTickers) return onSearchTickers(query, signal);
+      const searchFn = t.m2?.searchMentions;
+      if (!searchFn) return [];
+      try {
+        const resp = await searchFn(query, { sessionId, limit: 12, signal });
+        return Array.isArray(resp?.tickers) ? resp.tickers : [];
+      } catch {
+        return [];
+      }
+    },
+    [onSearchTickers, t.m2, sessionId],
+  );
+  const canSearchCompareTickers = Boolean(m2Enabled && (onSearchTickers || t.m2?.searchMentions));
   const prevSteps = (seq: number, next: number) => t.steps.filter((x) => x.seq !== undefined && x.seq > seq && x.seq < next);
   const lastAssistantMsg = [...t.messages].reverse().find((msg) => msg.role === 'assistant');
   const lastAssistantMeta = lastAssistantMsg?.turnMeta || lastAssistantMsg?.turn?.turnMeta;
@@ -1040,6 +1057,7 @@ export function FinGPTMessageFeed({
                   <FinGPTCompareCard
                     bundle={compareBundle}
                     onPreviewCompare={m2Enabled ? t.m2?.previewCompare : undefined}
+                    onSearchTickers={canSearchCompareTickers ? fallbackSearchTickers : undefined}
                     onOpenAuditFile={
                       m2Enabled
                         ? (relPath: string) => {
