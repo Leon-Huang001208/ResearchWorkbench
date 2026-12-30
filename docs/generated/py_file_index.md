@@ -6906,19 +6906,34 @@ Module docstring:
 > Read-only monthly facts bound to the exact revision verified by DataHub.
 
 Imports:
+- `__future__`
 - `collections.abc`
 - `core.observability`
+- `dataclasses`
 - `datetime`
 - `market_store`
 - `market_store.models`
+- `math`
 - `readiness`
 - `readiness_receipts`
+- `typing`
+
+Classes:
+- `MonthlyProvenance`
+  - Trusted provenance receipt for a monthly fact revision.
+- `MonthlyReadinessBinding`
+  - BoundReadiness extension carrying explicit monthly provenance policy.
 
 Functions:
 - `_authorize`
 - `authorized_identity`
   - Recheck the active entitlement before returning a snapshot identity.
 - `_blocked`
+- `_utc`
+- `_scalar_value`
+- `_read_realtime`
+- `_read_historical_vintage`
+- `_has_historical_vintage_receipt`
 - `_read`
 - `read_monthly_fact`
   - Resolve the current Host grant and return only an independently verified fact.
@@ -9353,6 +9368,48 @@ Functions:
 - `_verify_source_route_hint`
 - `verify_proposal`
   - Verify a candidate RSI proposal in a read-only sandbox before activation or review.
+
+
+## `app/research_web/datahub/rsi_monthly_store.py`
+
+Module docstring:
+> Persistent pure-stdlib SQLite monthly MarketStore and account binding registry.
+
+Imports:
+- `__future__`
+- `calendar`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `json`
+- `market_store`
+- `market_store.models`
+- `market_store.operation`
+- `math`
+- `monthly_facts`
+- `pathlib`
+- `re`
+- `readiness`
+- `readiness_receipts`
+- `sqlite3`
+- `threading`
+- `typing`
+
+Classes:
+- `RsiMonthlyStore`
+  - SQLite-backed append-only monthly MarketStore + provenance & binding registry.
+  - methods: __init__, _connect, _init_schema, _load_batches, history, commit_batch, version, watermark, read_range, find_gaps, freeze, export_restore, ingest_monthly_observations, grant_binding, revoke_binding, _row_to_binding_dict, get_binding, list_bindings, _is_active_binding, can_read_scope_keys, _lookup_receipts, _row_to_provenance, _lookup_realtime_provenance, _lookup_provenance, resolve_binding, status
+
+Functions:
+- `calendar_month_end`
+  - Return calendar month-end date for `YYYY-MM`.
+- `default_config_digest`
+- `default_semantic_digest`
+- `monthly_dataset_identity`
+- `_storage_key`
+  - Canonical storage key independent of per-user `owner_id` so authorized
+- `_validate_owner`
+- `_utc`
 
 
 ## `app/research_web/datahub/rsi_routes.py`
@@ -23376,6 +23433,7 @@ Module docstring:
 Imports:
 - `core.observability`
 - `fastapi`
+- `report_workflow_routes`
 - `report_workflows.draft_handoff`
 - `report_workflows.models`
 - `research_drafts`
@@ -23383,10 +23441,14 @@ Imports:
 - `research_rsi.contracts`
 - `store`
 - `typing`
+- `urllib.parse`
 
 Functions:
 - `_drafts`
+- `_authenticated_upload_drafts`
 - `sources`
+- `upload_pdf`
+- `preview_upload`
 - `preview`
 - `history`
 - `create`
@@ -23609,6 +23671,52 @@ Module docstring:
 > Versioned, account-scoped research on saved draft material.
 
 
+## `app/research_web/research_rsi/account_verifier.py`
+
+Module docstring:
+> Read-only WorkDisk PIT lake + authoritative statement receipt account verifier.
+
+Imports:
+- `__future__`
+- `calendar`
+- `contracts`
+- `core.observability`
+- `csv`
+- `datahub`
+- `datetime`
+- `decimal`
+- `hashlib`
+- `json`
+- `math`
+- `pathlib`
+- `plistlib`
+- `re`
+- `sqlite3`
+- `subprocess`
+- `threading`
+- `time`
+- `typing`
+- `urllib.parse`
+
+Classes:
+- `WorkDiskAccountVerifier`
+  - Read-only PIT lake + authoritative statement verifier for M5/M6 real accounts.
+  - methods: __init__, _verify_workdisk_uuid, _open_lake_ro, _symbol_known, _fetch_bar, _fetch_nav, _check_trading_day, _verify_market_event, _load_receipts, _event_matches_receipt, _match_statement, _verify_backtest, _find_start, _verify_simulation_event, _verify_reconcile, __call__
+
+Functions:
+- `_dec`
+- `_close_enough`
+- `_safe_segment`
+- `_table_exists`
+- `_ref_id`
+- `_normalize_date_str`
+- `_context_today`
+- `write_account_receipt_json`
+  - Operator/test helper to write an authoritative JSON statement receipt file.
+- `build_default_account_verifier`
+  - Build default read-only WorkDisk PIT lake + statement account verifier for `service.py`.
+
+
 ## `app/research_web/research_rsi/assignments.py`
 
 Module docstring:
@@ -23728,14 +23836,28 @@ Module docstring:
 > Read an authorized monthly fact and prove it is the same revision DataHub validated.
 
 Imports:
+- `__future__`
 - `calendar`
+- `collections.abc`
 - `core.observability`
 - `datahub.monthly_facts`
+- `datahub.rsi_monthly_store`
 - `datetime`
 - `functools`
+- `pathlib`
+- `typing`
+
+Classes:
+- `RsiDataBindings`
+  - Default Host callbacks for original and migration-target monthly facts.
 
 Functions:
 - `month_end`
+- `_persistent_store`
+  - Return a cached SQLite monthly store only when its DB file already exists.
+- `_resolve_persistent`
+- `build_default_rsi_data_bindings`
+  - Build default persistent SQLite monthly binding resolvers for `service.py` wiring.
 - `_binding`
 - `can_read`
   - Reauthorize each distinct dataset before showing a stored snapshot.
@@ -23773,13 +23895,61 @@ Functions:
 - `_candidates`
 - `_verify`
 - `_normalize`
+- `_iter_clauses`
+- `_has_pb_conflict`
+  - Return True if any clause contains an explicit negation, invalidation or competing PB rule.
 - `_pb_clauses`
-  - Return supported statements, failing closed on competing instructions.
+  - Return True when all required affirmative PB clauses appear without competing instructions.
+- `_market_supported`
 - `_supported`
-  - The executable PB rule needs positive, quoted evidence for each parameter.
+  - Validate confirmed evidence support for structured data_rule and executable PB strategies.
 - `_text_coverage`
 - `_summarize`
 - `apply`
+
+
+## `app/research_web/research_rsi/grants.py`
+
+Module docstring:
+> Server-side operator grants and revocations for RSI model extraction.
+
+Imports:
+- `contextlib`
+- `contracts`
+- `core.observability`
+- `datetime`
+- `json`
+- `os`
+- `pathlib`
+- `re`
+- `stat`
+- `store`
+- `tempfile`
+- `urllib.parse`
+
+Functions:
+- `_is_reparse`
+- `grants_file_path`
+- `_grants_lock`
+- `load_grants_sidecar`
+  - Read dedicated sidecar research_rsi_grants.json fresh from disk, or None if absent.
+- `_write_grants_sidecar`
+- `read_grant`
+  - Resolve grant from live disk sidecar first, falling back to in-memory store.data.
+- `_require_text`
+- `_validate_owner`
+- `_validate_source`
+- `_validate_recipient`
+- `_validate_expiry`
+- `_has_owner_upload`
+- `validate_grant_terms`
+  - Validate and normalize an operator extraction grant before persistence.
+- `grant_extraction`
+  - Atomically write a server-side extraction grant under store.write_lock.
+- `revoke_extraction`
+  - Atomically revoke an existing server-side extraction grant in the sidecar store.
+- `list_grants`
+  - List persisted extraction grants without mutating store state.
 
 
 ## `app/research_web/research_rsi/improvement.py`
@@ -23858,7 +24028,10 @@ Functions:
 - `assignment`
 - `_number`
 - `_parameters`
+- `_required_field_name`
+  - Select the single required strategy field (`pb` or `pb_lf`) consumed by `replay()`.
 - `_series`
+  - Validate and extract the required strategy series without blocking on display-only fields.
 - `replay`
   - Recompute immutable decisions, including corrections supplied by M7.
 - `_reproduce`
@@ -23960,25 +24133,42 @@ Module docstring:
 Imports:
 - `asyncio`
 - `contextvars`
+- `contracts`
 - `core.observability`
 - `datetime`
 - `hashlib`
 - `io`
 - `json`
+- `os`
+- `pathlib`
 - `re`
+- `stat`
 - `store`
+- `tempfile`
 - `urllib.parse`
 
 Functions:
 - `bind_request`
   - Per-request context, propagated by the route's worker thread bridge.
 - `_unavailable`
+- `_is_reparse`
+- `_owner_dir_name`
+- `_resolve_upload_file`
+- `_valid_upload_receipt`
+- `save_upload`
+  - Persist an account-scoped PDF upload and atomically record its receipt.
 - `_uploads`
   - Each reviewer needs a separate personal receipt for identical content.
 - `_upload`
 - `resolve_source`
 - `_card`
 - `list_sources`
+- `read_upload_bytes`
+  - Read raw PDF bytes for an owner-verified upload version, failing closed otherwise.
+- `normalize_page_range`
+  - Validate an inclusive 1-based page range against total_pages.
+- `chunk_pages`
+  - Split pages into bounded inclusive (start_page, end_page) slices under max_chars.
 - `_pdf`
 - `read_source`
 - `extraction_policy`
@@ -39816,6 +40006,62 @@ Functions:
   - Restore a PostgreSQL backup using psql.
 - `restore_sqlite`
   - Restore a SQLite backup.
+- `main`
+
+
+## `scripts/rsi_grants.py`
+
+Module docstring:
+> Server-side operator CLI for RSI real-PDF extraction grants (never exposed to browser).
+
+Imports:
+- `app.research_web.research_rsi.grants`
+- `app.research_web.store`
+- `argparse`
+- `contextlib`
+- `json`
+- `os`
+- `pathlib`
+- `sys`
+
+Functions:
+- `_resolve_store_root`
+- `_add_common_flags`
+- `build_parser`
+- `_emit`
+- `main`
+
+
+## `scripts/rsi_monthly_ingest.py`
+
+Module docstring:
+> Explicit operator CLI for RSI persistent SQLite monthly facts & account bindings.
+
+Imports:
+- `__future__`
+- `app.research_web.datahub.rsi_monthly_store`
+- `app.research_web.market_store`
+- `argparse`
+- `contextlib`
+- `csv`
+- `datetime`
+- `json`
+- `math`
+- `pathlib`
+- `sys`
+- `typing`
+
+Functions:
+- `_parse_date`
+- `_parse_float`
+- `_parse_field_map`
+- `_close_utc`
+- `_ingest_csv`
+- `_ingest_hsscsoy_raw`
+- `_grant_binding`
+- `_revoke_binding`
+- `_status`
+- `build_parser`
 - `main`
 
 

@@ -8,7 +8,7 @@
 
 研究项目通过 `datahub.monthly_facts.read_monthly_fact` 核验月度事实。服务端为当前账号绑定 `BoundReadiness`，迁移时另核目标市场。读取器先查目标期在截止时点的就绪状态，再从 MarketStore 读取同一时点的数据集，按全组指标重算版本并核对采集与验证回执。只有发布、入仓和核验时间符合截止要求且当前仍有读权，才返回该字段的值、版本和证据引用。
 
-未绑定目标市场、频率不符或证据版本不一致时，保留该期缺口和原因。撤权时停止返回事实。样例、日线事实或事后修订不能补作当时可见的月度输入。按月重算与缺期处理见[研究项目操作指引](research-rsi.md)。
+未绑定目标市场、频率不符或证据版本不一致时，保留该期缺口和原因。撤权时停止返回事实。样例、日线事实或事后修订不能补作当时可见的月度输入。操作员可通过 `scripts/rsi_monthly_ingest.py` 维护 `<store.root>/rsi_monthly_facts.sqlite3`（`datahub/rsi_monthly_store.py`）与账号级原始/目标市场绑定；历史回溯支持显式选择 `historical_vintage` 合同（保留真实 `ingested_at`/`recorded_at`，强制 `available_at <= cutoff` 与当月交易日映射，未验证事后导出默认失败关闭），前向 M6 观察期继续强制 `realtime_captured`。按月重算与缺期处理见[研究项目操作指引](research-rsi.md)。
 
 单期就绪查询可通过 `RecordedFacts` 同时按发布时间和入仓时间筛选。假设一项更正标注周一发布，周三才入仓，重放周二时仍选当时已入仓的版本。双源核验需要在同一只读快照中读取事实与原件。
 
