@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { notifyToast } from '../components';
 import { FinGPTInteractiveChart, parseInteractiveChartSpec } from '../FinGPTInteractiveChart';
 import { ShellIcon } from '../icons';
+import { FinGPTDateRangeCalendar } from './FinGPTDateRangeCalendar';
 import type {
   CompareBundle,
   CompareBundleAsset,
@@ -28,14 +29,6 @@ const WINDOW_TABS: ReadonlyArray<{ id: Exclude<CompareWindowId, 'custom'>; label
   { id: '3y', label: '近3年' },
   { id: '5y', label: '近5年' },
 ];
-
-function todayIsoDate(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
 
 function buildWindowCacheKey(windowId: CompareWindowId, startDate?: string, endDate?: string): string {
   if (windowId === 'custom') return `custom:${startDate || ''}:${endDate || ''}`;
@@ -163,15 +156,11 @@ export function FinGPTCompareCard({
   const [selectedKey, setSelectedKey] = useState<string>(initialKey);
   const [switchingKey, setSwitchingKey] = useState<string | null>(null);
   const [customOpen, setCustomOpen] = useState(false);
-  const [draftStart, setDraftStart] = useState(() => bundle?.start_date || bundle?.date_range?.start || '');
-  const [draftEnd, setDraftEnd] = useState(() => bundle?.end_date || bundle?.date_range?.end || '');
-  const [dateError, setDateError] = useState('');
   const abortRef = useRef<AbortController | null>(null);
   const customWrapRef = useRef<HTMLDivElement | null>(null);
 
   const activeBundle = bundleCache[selectedKey] || bundle;
   const selectedWindow = (activeBundle?.window as CompareWindowId) || initialWindow;
-  const maxIso = todayIsoDate();
 
   useEffect(() => {
     if (!customOpen) return;
@@ -290,30 +279,6 @@ export function FinGPTCompareCard({
     }
   };
 
-  const applyCardCustomDates = () => {
-    const s = draftStart.trim();
-    const e = draftEnd.trim();
-    if (!s) {
-      setDateError('请选择开始日期');
-      return;
-    }
-    if (s > maxIso) {
-      setDateError('开始日期不能晚于今天');
-      return;
-    }
-    if (e && e > maxIso) {
-      setDateError('截止日期不能晚于今天');
-      return;
-    }
-    if (e && s >= e) {
-      setDateError('开始日期必须早于截止日期');
-      return;
-    }
-    setDateError('');
-    setCustomOpen(false);
-    void handleSelectWindow('custom', { startDate: s, endDate: e || undefined });
-  };
-
   const handleCopyMatrix = async () => {
     const md = buildMatrixMarkdown(activeBundle);
     if (!md) return;
@@ -401,12 +366,7 @@ export function FinGPTCompareCard({
                 aria-haspopup="dialog"
                 aria-expanded={customOpen}
                 aria-label="自定义对比起止日期"
-                onClick={() => {
-                  setDraftStart(activeBundle.start_date || dr.start || '');
-                  setDraftEnd(activeBundle.end_date || dr.end || '');
-                  setDateError('');
-                  setCustomOpen((v) => !v);
-                }}
+                onClick={() => setCustomOpen((v) => !v)}
               >
                 <span>
                   {rangeText || '自定义日期'}
@@ -416,66 +376,14 @@ export function FinGPTCompareCard({
               </button>
               {customOpen && (
                 <div className="fg-compare-card-date-pop" role="dialog" aria-label="自定义对比起止日期" data-compare-card-date-pop="true">
-                  <div className="fg-compare-date-panel">
-                    <label className="fg-compare-date-field">
-                      <span className="fg-compare-date-label">起始</span>
-                      <input
-                        type="date"
-                        className="fg-compare-date-input is-num"
-                        data-compare-card-date-start="true"
-                        value={draftStart}
-                        max={draftEnd || maxIso}
-                        onChange={(e) => {
-                          setDraftStart(e.target.value);
-                          setDateError('');
-                        }}
-                      />
-                    </label>
-                    <label className="fg-compare-date-field">
-                      <span className="fg-compare-date-label">截止</span>
-                      <input
-                        type="date"
-                        className="fg-compare-date-input is-num"
-                        data-compare-card-date-end="true"
-                        value={draftEnd}
-                        min={draftStart || undefined}
-                        max={maxIso}
-                        onChange={(e) => {
-                          setDraftEnd(e.target.value);
-                          setDateError('');
-                        }}
-                      />
-                    </label>
-                    {dateError && (
-                      <div className="fg-compare-date-error" role="alert">
-                        {dateError}
-                      </div>
-                    )}
-                    <div className="fg-compare-date-actions">
-                      {draftEnd ? (
-                        <button
-                          type="button"
-                          className="fg-compare-date-clear"
-                          onClick={() => {
-                            setDraftEnd('');
-                            setDateError('');
-                          }}
-                        >
-                          设至今日
-                        </button>
-                      ) : (
-                        <span className="fg-compare-date-note">留空即至今</span>
-                      )}
-                      <button
-                        type="button"
-                        className="fg-compare-date-apply"
-                        data-compare-card-date-apply="true"
-                        onClick={applyCardCustomDates}
-                      >
-                        应用
-                      </button>
-                    </div>
-                  </div>
+                  <FinGPTDateRangeCalendar
+                    initialStart={activeBundle.start_date || dr.start || undefined}
+                    initialEnd={activeBundle.end_date || dr.end || undefined}
+                    onApply={({ startDate: s, endDate: e }) => {
+                      setCustomOpen(false);
+                      void handleSelectWindow('custom', { startDate: s, endDate: e });
+                    }}
+                  />
                 </div>
               )}
             </div>

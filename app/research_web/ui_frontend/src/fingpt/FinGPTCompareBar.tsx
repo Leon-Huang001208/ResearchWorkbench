@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { InlineTokenGlyph } from '../FinGPTRichComposer';
 import { ShellIcon } from '../icons';
+import { FinGPTDateRangeCalendar } from './FinGPTDateRangeCalendar';
 import type {
   CompareDimensionId,
   CompareWindowId,
@@ -25,14 +26,6 @@ export const DEFAULT_COMPARE_DIMENSIONS: CompareDimensionId[] = [
   'valuation',
   'risk',
 ];
-
-function todayIsoDate(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
 
 function defaultCustomStartIso(): string {
   const now = new Date();
@@ -83,9 +76,6 @@ export function FinGPTCompareBar({
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [customView, setCustomView] = useState(false);
-  const [draftStart, setDraftStart] = useState(() => startDate || defaultCustomStartIso());
-  const [draftEnd, setDraftEnd] = useState(() => endDate || '');
-  const [dateError, setDateError] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<MentionTickerItem[]>([]);
@@ -98,7 +88,6 @@ export function FinGPTCompareBar({
   const searchAbortRef = useRef<AbortController | null>(null);
   const canAddMore = tickers.length < 6;
   const activeWindowLabel = formatCompareRangeLabel(windowId, startDate, endDate);
-  const maxIso = todayIsoDate();
 
   const trimmedQuery = query.trim();
   const selectedSet = new Set(tickers.map((t) => t.symbol.trim().toUpperCase()));
@@ -123,7 +112,6 @@ export function FinGPTCompareBar({
   useEffect(() => {
     if (!menuOpen) {
       setCustomView(false);
-      setDateError('');
       return;
     }
     const onPointerDown = (ev: MouseEvent) => {
@@ -219,30 +207,6 @@ export function FinGPTCompareBar({
     } else {
       requestAnimationFrame(() => searchInputRef.current?.focus());
     }
-  };
-
-  const applyCustomDates = () => {
-    const s = draftStart.trim();
-    const e = draftEnd.trim();
-    if (!s) {
-      setDateError('请选择开始日期');
-      return;
-    }
-    if (s > maxIso) {
-      setDateError('开始日期不能晚于今天');
-      return;
-    }
-    if (e && e > maxIso) {
-      setDateError('截止日期不能晚于今天');
-      return;
-    }
-    if (e && s >= e) {
-      setDateError('开始日期必须早于截止日期');
-      return;
-    }
-    setDateError('');
-    onSelectTimeframe({ window: 'custom', startDate: s, endDate: e || undefined });
-    setMenuOpen(false);
   };
 
   return (
@@ -470,101 +434,22 @@ export function FinGPTCompareBar({
                   role="menuitem"
                   className={`fg-compare-win-item fg-compare-win-custom-entry${windowId === 'custom' ? ' is-active' : ''}`}
                   data-compare-window-custom="true"
-                  onClick={() => {
-                    setDraftStart(startDate || defaultCustomStartIso());
-                    setDraftEnd(endDate || '');
-                    setDateError('');
-                    setCustomView(true);
-                  }}
+                  onClick={() => setCustomView(true)}
                 >
                   <span>自定义区间…</span>
                   {windowId === 'custom' && <ShellIcon name="check" className="ui-icon fg-compare-win-check" />}
                 </button>
               </>
             ) : (
-              <div className="fg-compare-date-panel" data-compare-date-panel="true">
-                <button
-                  type="button"
-                  className="fg-compare-date-back"
-                  onClick={() => {
-                    setDateError('');
-                    setCustomView(false);
-                  }}
-                >
-                  ← 返回预设
-                </button>
-                <label className="fg-compare-date-field">
-                  <span className="fg-compare-date-label">起始</span>
-                  <input
-                    type="date"
-                    className="fg-compare-date-input is-num"
-                    data-compare-date-start="true"
-                    value={draftStart}
-                    max={draftEnd || maxIso}
-                    onChange={(e) => {
-                      setDraftStart(e.target.value);
-                      setDateError('');
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        applyCustomDates();
-                      }
-                    }}
-                  />
-                </label>
-                <label className="fg-compare-date-field">
-                  <span className="fg-compare-date-label">截止</span>
-                  <input
-                    type="date"
-                    className="fg-compare-date-input is-num"
-                    data-compare-date-end="true"
-                    value={draftEnd}
-                    min={draftStart || undefined}
-                    max={maxIso}
-                    placeholder="至今"
-                    onChange={(e) => {
-                      setDraftEnd(e.target.value);
-                      setDateError('');
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        applyCustomDates();
-                      }
-                    }}
-                  />
-                </label>
-                {dateError && (
-                  <div className="fg-compare-date-error" role="alert">
-                    {dateError}
-                  </div>
-                )}
-                <div className="fg-compare-date-actions">
-                  {draftEnd ? (
-                    <button
-                      type="button"
-                      className="fg-compare-date-clear"
-                      onClick={() => {
-                        setDraftEnd('');
-                        setDateError('');
-                      }}
-                    >
-                      设至今日
-                    </button>
-                  ) : (
-                    <span className="fg-compare-date-note">截止留空即至今</span>
-                  )}
-                  <button
-                    type="button"
-                    className="fg-compare-date-apply"
-                    data-compare-date-apply="true"
-                    onClick={applyCustomDates}
-                  >
-                    应用
-                  </button>
-                </div>
-              </div>
+              <FinGPTDateRangeCalendar
+                initialStart={startDate || defaultCustomStartIso()}
+                initialEnd={endDate}
+                onBack={() => setCustomView(false)}
+                onApply={({ startDate: s, endDate: e }) => {
+                  onSelectTimeframe({ window: 'custom', startDate: s, endDate: e });
+                  setMenuOpen(false);
+                }}
+              />
             )}
           </div>
         )}
