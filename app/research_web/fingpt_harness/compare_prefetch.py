@@ -11,6 +11,7 @@ from datetime import date, timedelta
 from typing import Any
 from uuid import uuid4
 
+from core.asset_registry import benchmark_display_names, overseas_index_meta
 from core.observability import get_logger
 
 from ..datahub.contract_policy import (
@@ -97,58 +98,9 @@ _FX_META: dict[str, tuple[str, str, str]] = {
     "GBPUSD": ("英镑/美元", "USD", "汇率"),
 }
 
-_OVERSEAS_INDEX_META: dict[str, tuple[str, str, list[str], list[str]]] = {
-    # canonical/alias: (display_name, market, short_candidates, long_candidates)
-    "SPX": ("标普500", "US", ["SP500"], ["SP500"]),
-    "SP500": ("标普500", "US", ["SP500"], ["SP500"]),
-    "SP500.GI": ("标普500", "US", ["SP500"], ["SP500"]),
-    "NASDAQ": ("纳斯达克综合", "US", ["NASDAQ"], ["NASDAQ"]),
-    "NASDAQ.GI": ("纳斯达克综合", "US", ["NASDAQ"], ["NASDAQ"]),
-    "DJI": ("道琼斯工业", "US", ["DJI"], ["DJI"]),
-    "DJI.GI": ("道琼斯工业", "US", ["DJI"], ["DJI"]),
-    "NDX": ("纳斯达克100", "US", ["NASDAQ"], ["NASDAQ"]),
-    "NDX.GI": ("纳斯达克100", "US", ["NASDAQ"], ["NASDAQ"]),
-    "HSI": ("恒生指数", "HK", ["HSI"], ["HSI.HI", "HSI"]),
-    "HSI.HI": ("恒生指数", "HK", ["HSI"], ["HSI.HI", "HSI"]),
-    "HSTECH": ("恒生科技", "HK", ["HSTECH"], ["HSTECH.HI", "HSTECH"]),
-    "HSTECH.HI": ("恒生科技", "HK", ["HSTECH"], ["HSTECH.HI", "HSTECH"]),
-    "HSCEI": ("恒生国企", "HK", ["HSCEI"], ["HSCEI.HI", "HSCEI"]),
-    "HSCEI.HI": ("恒生国企", "HK", ["HSCEI"], ["HSCEI.HI", "HSCEI"]),
-}
+_OVERSEAS_INDEX_META: dict[str, tuple[str, str, list[str], list[str]]] = overseas_index_meta()
 
-_BENCHMARK_DISPLAY_NAMES: dict[str, str] = {
-    "000300.SH": "沪深300",
-    "000001.SH": "上证指数",
-    "000905.SH": "中证500",
-    "000852.SH": "中证1000",
-    "000016.SH": "上证50",
-    "000688.SH": "科创50",
-    "399001.SZ": "深证成指",
-    "399006.SZ": "创业板指",
-    "899050.BJ": "北证50",
-    "H00922.CSI": "中证红利全收益指数",
-    "000922.CSI": "中证红利指数",
-    "H00300.CSI": "沪深300全收益指数",
-    "H00905.CSI": "中证小盘500全收益指数",
-    "H00852.CSI": "中证1000全收益指数",
-    "H00016.CSI": "上证50全收益指数",
-    "H30269.CSI": "中证红利低波动指数",
-    "000510.CSI": "中证A500指数",
-    "932000.CSI": "中证2000指数",
-    "SPX": "标普500",
-    "SP500": "标普500",
-    "SP500.GI": "标普500",
-    "NASDAQ": "纳斯达克",
-    "NASDAQ.GI": "纳斯达克",
-    "DJI": "道琼斯",
-    "DJI.GI": "道琼斯",
-    "HSI": "恒生指数",
-    "HSI.HI": "恒生指数",
-    "HSTECH": "恒生科技",
-    "HSTECH.HI": "恒生科技",
-    "HSCEI": "恒生国企",
-    "HSCEI.HI": "恒生国企",
-}
+_BENCHMARK_DISPLAY_NAMES: dict[str, str] = benchmark_display_names()
 
 _NAMED_SYMBOL_ALTS = "|".join(
     sorted(

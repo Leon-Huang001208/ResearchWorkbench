@@ -5510,18 +5510,19 @@ Imports:
 - `asyncio`
 - `broker`
 - `catalog`
-- `connection_center`
 - `connections`
 - `contracts`
+- `core`
+- `core.asset_registry`
 - `core.observability`
 - `dataclasses`
 - `datetime`
-- `hashlib`
 - `hmac`
 - `json`
+- `local_readthrough_mixin`
+- `market_session_mixin`
 - `market_store`
-- `math`
-- `os`
+- `probe_mixin`
 - `probes`
 - `providers_akshare`
 - `providers_baostock`
@@ -5532,16 +5533,15 @@ Imports:
 - `providers_wgc`
 - `re`
 - `reliability`
-- `research_workbench_entrypoint.resident.admission`
 - `security`
 - `snapshots`
 - `storage_activity`
 - `store`
-- ... 4 more
+- ... 5 more
 
 Classes:
 - `DataHub`
-  - methods: __init__, _storage, authenticate, _latest_probes, admission_catalog, catalog, _connection_refs, _account_ref, _record_execution_health, _latest_execution_health, _check_execution_budget, _fetch_with_execution_health, connection_center, directory_fingerprint, asset_directory, _asset_directory, source_configuration_digest, catalog_capability, catalog_source, _probe_source_descriptor, start_probe, _start_probe, _probe, add_probe_listener, _notify_probe_listeners, _mark_probe_terminal, _prune_probes_locked, probe, run_probe, restore_probe_statuses, detail, summaries, copy_for_upgrade, copy_selected, list, rows, short, _local_authorization_query, _authorize_query, _can_plan_wind_gaps, _warehouse_read, _local_store_read, _stitch_local_gaps, _execute_business, _record_tool_telemetry, get_tool_telemetry, execute_tool, execute_owned_latest_cls_news, execute_internal_business_query, execute_registered_feed, query_system, _is_preopen_empty_market_quotes, _is_preopen_empty_sector_flows, _read_snapshot_rows, _last_valid_session_path, _save_last_valid_market_session, _load_last_valid_market_session, _market_history_authorized, _apply_market_preopen_session_policy, _fallback_previous_market_snapshot, _cached_system_index_snapshot, query, _wait_query, collect_report_weekly, _report_weekly_run_context, register_report_weekly_inputs, _query, cancel, close
+  - methods: __init__, _storage, authenticate, asset_registry_summary, admission_catalog, catalog, copy_for_upgrade, copy_selected, list, rows, short, _local_authorization_query, _authorize_query, _execute_business, execute_tool, execute_owned_latest_cls_news, execute_internal_business_query, execute_registered_feed, query_system, query, _wait_query, _query, cancel, close
 
 Functions:
 - `summarize_large_result`
@@ -5550,7 +5550,6 @@ Functions:
 - `bounded_sample`
   - Bound the model-facing sample; complete rows stay in rows.json.
 - `_apply_tool_overrides`
-- `_valid_gap_response`
 
 
 ## `app/research_web/datahub/adjustment_contract.py`
@@ -6880,6 +6879,32 @@ Functions:
 - `local_result`
 
 
+## `app/research_web/datahub/local_readthrough_mixin.py`
+
+Module docstring:
+> LocalDataReader & Warehouse read-through, gap stitching, and tool telemetry mixin for DataHub.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `contracts`
+- `core.observability`
+- `datetime`
+- `market_store`
+- `store`
+- `sys`
+- `typing`
+
+Classes:
+- `DataHubLocalReadThroughMixin`
+  - Mixin encapsulating WorkDisk unified lake / warehouse read-through and gap stitching.
+  - methods: _can_plan_wind_gaps, _warehouse_read, _local_store_read, _stitch_local_gaps, _record_tool_telemetry, get_tool_telemetry
+
+Functions:
+- `_hub_pkg`
+- `_valid_gap_response`
+
+
 ## `app/research_web/datahub/market_reader.py`
 
 Module docstring:
@@ -6898,6 +6923,34 @@ Imports:
 Classes:
 - `MarketReader`
   - methods: __init__, _identity, _recheck, _metadata, indices
+
+
+## `app/research_web/datahub/market_session_mixin.py`
+
+Module docstring:
+> Pre-open market session fallback & cached system-index snapshot mixin for DataHub.
+
+Imports:
+- `__future__`
+- `contracts`
+- `core.observability`
+- `json`
+- `math`
+- `os`
+- `re`
+- `store`
+- `sys`
+- `typing`
+- `uuid`
+
+Classes:
+- `DataHubMarketSessionMixin`
+  - Mixin encapsulating market pre-open fallback policy and last-valid session caching.
+  - methods: _is_preopen_empty_market_quotes, _is_preopen_empty_sector_flows, _read_snapshot_rows, _last_valid_session_path, _save_last_valid_market_session, _load_last_valid_market_session, _market_history_authorized, _apply_market_preopen_session_policy, _fallback_previous_market_snapshot, _cached_system_index_snapshot
+
+Functions:
+- `_hub_pkg`
+- `bounded_sample`
 
 
 ## `app/research_web/datahub/monthly_facts.py`
@@ -7308,6 +7361,41 @@ Functions:
   - Merge adjacent trading days, preserving covered days as boundaries.
 - `plan_queries`
   - Turn gap segments into source-bound queries, one per segment.
+
+
+## `app/research_web/datahub/probe_mixin.py`
+
+Module docstring:
+> Probe lifecycle, connection digests, and execution-health tracking mixin for DataHub.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `broker`
+- `catalog`
+- `connection_center`
+- `connections`
+- `contracts`
+- `core.observability`
+- `datetime`
+- `hashlib`
+- `json`
+- `re`
+- `reliability`
+- `research_workbench_entrypoint.resident.admission`
+- `snapshots`
+- `store`
+- `sys`
+- `typing`
+- `uuid`
+
+Classes:
+- `DataHubProbeMixin`
+  - Mixin encapsulating DataHub source probes, connection digests, and execution health.
+  - methods: _latest_probes, _connection_refs, _account_ref, _record_execution_health, _latest_execution_health, _check_execution_budget, _fetch_with_execution_health, connection_center, directory_fingerprint, asset_directory, _asset_directory, source_configuration_digest, catalog_capability, catalog_source, _probe_source_descriptor, start_probe, _start_probe, _probe, add_probe_listener, _notify_probe_listeners, _mark_probe_terminal, _prune_probes_locked, probe, run_probe, restore_probe_statuses, detail, summaries
+
+Functions:
+- `_hub_pkg`
 
 
 ## `app/research_web/datahub/probes.py`
@@ -9756,6 +9844,27 @@ Classes:
   - methods: __init__, _context, _window, missing_queries, _recorded_facts_metadata, read_recorded_facts, read, ingest
 
 
+## `app/research_web/datahub/weekly_report_mixin.py`
+
+Module docstring:
+> Weekly report collection & baseline Excel registration mixin for DataHub.
+
+Imports:
+- `__future__`
+- `asyncio`
+- `core.observability`
+- `hashlib`
+- `json`
+- `os`
+- `re`
+- `store`
+
+Classes:
+- `DataHubWeeklyReportMixin`
+  - Mixin encapsulating weekly report data collection and frozen input registration.
+  - methods: collect_report_weekly, _report_weekly_run_context, register_report_weekly_inputs
+
+
 ## `app/research_web/datahub/worker_activity.py`
 
 Module docstring:
@@ -11890,6 +11999,7 @@ Module docstring:
 Imports:
 - `__future__`
 - `asyncio`
+- `core.asset_registry`
 - `core.observability`
 - `datahub.contract_policy`
 - `datahub.contracts`
@@ -28020,6 +28130,37 @@ Functions:
 - `db_event_to_pydantic`
   - 将 DB CanonicalEvent (payload JSON 列) 转为 Pydantic CanonicalEvent。
 - `_coerce_impact_direction`
+
+
+## `core/asset_registry.py`
+
+Module docstring:
+> Pure-stdlib Single Source of Truth (SSOT) for asset families & core benchmark indices.
+
+Imports:
+- `__future__`
+- `core.lake_common`
+- `dataclasses`
+- `re`
+- `typing`
+
+Classes:
+- `AssetFamilySpec`
+  - Canonical definition of an asset family across DataHub and WorkDisk PIT Lake.
+- `BenchmarkIndexSpec`
+  - Canonical benchmark index metadata shared by DataHub, FinGPT Compare, and Lake ingest.
+
+Functions:
+- `resolve_benchmark_index`
+  - Resolve canonical symbol or alias (e.g. `SPX`, `HSI`, `H00922.CSI`) to its spec.
+- `classify_asset_symbol`
+  - Classify a canonical or aliased symbol into its authoritative `AssetFamilySpec`.
+- `overseas_index_meta`
+  - Build `(display_name, market, short_candidates, long_candidates)` map for overseas indices.
+- `benchmark_display_names`
+  - Return canonical symbol + alias -> display name mapping for core benchmark indices.
+- `registry_summary`
+  - Return read-only SSOT summary for DataHub introspection & diagnostics.
 
 
 ## `core/contracts/__init__.py`

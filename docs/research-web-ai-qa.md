@@ -1,5 +1,9 @@
 # FinGPT
 
+> **2026-12-31 阶段 C 资产/基准单一注册表收口**：`fingpt_harness/compare_prefetch.py` 的 `_OVERSEAS_INDEX_META` 与 `_BENCHMARK_DISPLAY_NAMES` 改由纯标准库 L0 单一注册表 `core/asset_registry.py` 统一派生，消除与 DataHub / 离线引擎之间的重复维护，不改变 `/compare` 协议、工具目录或交互流程。
+
+<!-- architecture-review {"group":"alphadesk-qa","structure":"unchanged","reason":"compare_prefetch.py 仅将静态海外/基准指数名称映射改为读取 core/asset_registry.py 单一注册表，不改变 FinGPT 编排、路由、权限或快照边界。","diagrams":[]} -->
+
 ## FinGPT 搜索终端
 
 指数查询保留明确的交易所，`000300.sh` 与 `000300.SH` 指向同一指数。单个指数不从裸数字推断交易所。沪深大盘概览可用 `index_set=core-v1`。分时只支持单个沪深指数，不能混入批量目标或指标字段，以免误取快照。

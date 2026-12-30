@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "升级 Research Web 报告首页（通栏五列对齐、顶栏直达状态标签、真实类型/期次展示、行内/卡片重命名与删除管理）与文档工作室（居中三栏顶栏、无框双栏对照联动滚动、左侧目录/文件标签、缓存免刷新文件切换、简化占位符规则面板、FinGPT 原生 Plan 风格指令输入与审阅/交付精简），并修复流式 JSON Unicode 转义及 `ppt_replace_text` 归一化；同步 `UI_STANDARDS.md` 无框创作台规范与生成的 Python 文件索引，不改变安装入口、端口、依赖或权限边界。",
-  "reason": "全部变更严格复用既有报告工作流路由（含重命名与删除接口）、Office Companion 接口与前端 React 壳层，未新增外部服务、端口、安装流程或第三方依赖。"
+  "summary": "阶段 C 架构提纯：新增纯标准库 L0 资产族与基准指数单一注册表 core/asset_registry.py（同步加入 Dockerfile 闭包并接入 DataHub 与 compare_prefetch），并将 app/research_web/datahub/__init__.py（3,360 行）按职责拆分为 probe_mixin / local_readthrough_mixin / market_session_mixin / weekly_report_mixin 四个子模块。",
+  "reason": "仅做内部模块化拆解与纯标准库资产注册表下沉，保持 100% 既有 HTTP/MCP 路由、公共导出与安装部署契约不变。"
 }

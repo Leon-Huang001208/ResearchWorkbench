@@ -2,6 +2,10 @@
 
 `WarehouseBridge.read` 在行渲染和来源元数据回调完成后复核原主体的读取权与导出权。普通查询和历史时点查询均需通过复核才能返回原件及结果行。
 
+> **2026-12-31 阶段 C · DataHub 模块化拆分与单一 Asset/Source 注册表（SSOT）**：新增纯标准库 L0 内核 `core/asset_registry.py` 统一收敛 12 大资产族（A 股/ETF/场外基金/中证/国证/申万/交易所宽基/港指/美指/港美股/债券/衍生品与大宗）及核心基准指数元数据，`DataHub`、`fingpt_harness/compare_prefetch.py` 与离线引擎共用同一真相源；将 `app/research_web/datahub/__init__.py`（3,360 行）按职责拆分为 `probe_mixin.py`、`local_readthrough_mixin.py`、`market_session_mixin.py` 与 `weekly_report_mixin.py`（`__init__.py` 降至 1,594 行，100% 保持公共导出与测试 monkeypatch 兼容）。
+
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"阶段 C 仅做 DataHub 内部 4 个 Mixin 子模块拆分与纯标准库 L0 资产/基准单一注册表下沉（core/asset_registry.py），不改变外部 HTTP/MCP 路由、数据契约、权限边界或部署拓扑。","diagrams":[]} -->
+
 > **2026-12-31 Track 1 统一数据湖调度状态、核心表优先排序与 Parquet Schema 加固**：`UnifiedLakeReaderMixin.unified_lake_status_summary()` 新增 `_DATASET_DISPLAY_PRIORITY`（核心行情/资产/财报/宏观表置顶，治理表殿后）与 `_detect_external_pit_scheduler()`（汇总 `sync_runs` 与 WorkDisk 宿主 `com.rwb.pit-lake.*.plist` / 日志心跳，消除「后台调度器未激活」误报），`local_store/routes.py` 保留统一湖真实调度状态；`daily_equity_sync.py` 盘后收尾自动刷新 `data_catalog` 统计并扩展 Parquet 增量导出表清单；`export_duckdb_parquet.py` 改由 SQLite `PRAGMA table_info` 显式构造 PyArrow Schema，彻底修复多千万行导出首片全空列 `cast_null` 漂移。
 
 <!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"复用既有 /api/research/data/local-store/status 契约透出统一湖调度心跳与优先级排序，并在离线同步/导出链路内部加固 data_catalog 刷新与 PyArrow Schema，无新增路由、依赖或部署拓扑。","diagrams":[]} -->
