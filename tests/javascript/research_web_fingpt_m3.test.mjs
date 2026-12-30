@@ -1411,7 +1411,7 @@ test('FinGPT T3-Code queued follow-ups FIFO auto-send, cancel retention, and cle
     const editor = container.querySelector('#fingpt-question');
     assert.equal(
       editor.getAttribute('data-placeholder') || editor.getAttribute('placeholder'),
-      '补充想重点对比的问题或关注点（留空也可直接发起同口径对比）…',
+      '输入关注的问题，或直接发送对比…',
     );
     assert.doesNotMatch(editor.textContent || '', /\[横向对比工作流\]/, 'Edited compare turn strips legacy boilerplate');
 

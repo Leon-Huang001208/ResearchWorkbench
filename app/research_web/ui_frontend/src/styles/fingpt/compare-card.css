@@ -3,30 +3,27 @@
  */
 
 /* ---------------------------------------------------------------------------
- * Composer Inline Compare Bar (`FinGPTCompareBar`)
+ * Composer Inline Compare Bar (`FinGPTCompareBar`) — Sibling to `.fg-collab-chip`
+ * Single airy row, zero divider hairline, zero inline form clutter.
  * ------------------------------------------------------------------------- */
 .fg-compare-bar {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-  padding: 0 0 var(--space-2-5);
-  margin-bottom: var(--space-2);
-  border-bottom: 1px solid var(--line);
-}
-
-.fg-compare-bar-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  flex-wrap: wrap;
+  padding: var(--space-1) 0 var(--space-1-5);
+  margin-bottom: var(--space-1);
+  border: 0;
+  background: transparent;
+  font-size: var(--text-xs);
+  line-height: 1.35;
 }
 
 .fg-compare-targets {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-1-5);
+  gap: var(--space-2);
   min-width: 0;
   flex: 1 1 auto;
 }
@@ -34,42 +31,52 @@
 .fg-compare-vs {
   font-size: var(--text-xs);
   color: var(--muted);
-  font-style: italic;
+  opacity: 0.55;
   user-select: none;
-  padding-inline: var(--space-0-5);
 }
 
 .fg-compare-target {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-1);
-  color: var(--text);
+  color: var(--fg-token-ticker);
   font-size: var(--text-sm);
-  line-height: var(--leading-snug);
+  line-height: 1.4;
+}
+
+.fg-compare-target .fg-token-icon {
+  flex: none;
+  display: inline-block;
+  vertical-align: middle;
 }
 
 .fg-compare-target-name {
-  font-weight: 550;
-  color: var(--text);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
 }
 
 .fg-compare-target-code {
-  font-size: var(--text-xs);
-  color: var(--muted);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.84;
+  white-space: nowrap;
 }
 
 .fg-compare-target-remove {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: inline-grid;
+  place-items: center;
+  width: 0;
+  height: var(--space-3-5);
   padding: 0;
-  margin-inline-start: 2px;
   border: 0;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
+  overflow: hidden;
   opacity: 0;
+  pointer-events: none;
   transition:
+    width var(--duration-fast) var(--ease-standard),
     opacity var(--duration-fast) var(--ease-standard),
     color var(--duration-fast) var(--ease-standard);
 }
@@ -77,7 +84,9 @@
 .fg-compare-target:hover .fg-compare-target-remove,
 .fg-compare-target:focus-within .fg-compare-target-remove,
 .fg-compare-target-remove:focus-visible {
+  width: var(--space-3-5);
   opacity: 1;
+  pointer-events: auto;
 }
 
 .fg-compare-target-remove:hover {
@@ -85,8 +94,8 @@
 }
 
 .fg-compare-target-remove .ui-icon {
-  width: 0.72rem;
-  height: 0.72rem;
+  width: var(--space-3);
+  height: var(--space-3);
 }
 
 .fg-compare-add-btn {
@@ -103,6 +112,13 @@
   transition: color var(--duration-fast) var(--ease-standard);
 }
 
+.fg-compare-add-btn.is-icon-only {
+  width: var(--space-4);
+  height: var(--space-4);
+  justify-content: center;
+  margin-inline-start: var(--space-0-5);
+}
+
 .fg-compare-add-btn:hover,
 .fg-compare-add-btn:focus-visible {
   color: var(--text);
@@ -117,6 +133,79 @@
 .fg-compare-hint {
   font-size: var(--text-xs);
   color: var(--muted);
+  opacity: 0.65;
+}
+
+/* Right-side quiet options trigger + popover */
+.fg-compare-opts-wrap {
+  position: relative;
+  flex: none;
+}
+
+.fg-compare-opts-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-opts-trigger:hover,
+.fg-compare-opts-wrap[data-open='true'] .fg-compare-opts-trigger {
+  color: var(--text);
+}
+
+.fg-compare-opts-trigger:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.fg-compare-opts-chev {
+  width: 0.75rem;
+  height: 0.75rem;
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.fg-compare-opts-wrap[data-open='true'] .fg-compare-opts-chev {
+  transform: rotate(180deg);
+}
+
+.fg-compare-opts-pop {
+  position: absolute;
+  bottom: calc(100% + var(--space-2-5));
+  right: 0;
+  z-index: var(--z-overlay);
+  min-width: 15.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  padding: var(--space-3) var(--space-3-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--glass-menu-shadow);
+  color: var(--text);
+}
+
+.fg-compare-opts-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.fg-compare-opts-heading {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  flex: none;
+  user-select: none;
 }
 
 .fg-compare-windows {
@@ -128,7 +217,7 @@
 
 .fg-compare-win-tab {
   position: relative;
-  padding: 0 0 3px;
+  padding: 0 0 2px;
   border: 0;
   border-bottom: 1.5px solid transparent;
   background: transparent;
@@ -153,28 +242,20 @@
 }
 
 .fg-compare-bar-dims {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-1-5);
+  gap: var(--space-2-5);
   font-size: var(--text-xs);
 }
 
-.fg-compare-dims-label {
-  color: var(--muted);
-  margin-inline-end: var(--space-1);
-  user-select: none;
-}
-
-.fg-compare-dim-sep {
-  color: color-mix(in srgb, var(--muted) 45%, transparent);
-  user-select: none;
-}
-
 .fg-compare-dim-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   padding: 0;
   border: 0;
   background: transparent;
-  color: color-mix(in srgb, var(--muted) 58%, transparent);
+  color: color-mix(in srgb, var(--muted) 48%, transparent);
   font: inherit;
   font-size: var(--text-xs);
   cursor: pointer;
@@ -187,7 +268,14 @@
 
 .fg-compare-dim-btn.is-active {
   color: var(--text);
-  font-weight: 550;
+  font-weight: var(--weight-medium);
+}
+
+.fg-compare-dim-check {
+  width: 0.6875rem;
+  height: 0.6875rem;
+  color: var(--muted);
+  flex: none;
 }
 
 /* ---------------------------------------------------------------------------

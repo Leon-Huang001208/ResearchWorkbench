@@ -675,7 +675,7 @@ export function FinGPTTerminal(p:FormProps) {
     while(node&&node!==e.currentTarget){
       if(
         node.matches?.(
-          'dialog, [role="dialog"], [role="menu"], [role="listbox"], .fg-add-menu, .fg-picker-pop, .fg-collab-popover, .fg-ac-list, .fg-quote-popover',
+          'dialog, [role="dialog"], [role="menu"], [role="listbox"], .fg-add-menu, .fg-picker-pop, .fg-collab-popover, .fg-compare-opts-pop, .fg-ac-list, .fg-quote-popover',
         )
       ) {
         return;
@@ -2446,7 +2446,6 @@ export function FinGPTTerminal(p:FormProps) {
       });
       const next=!compareMode;
       toggleCompareMode(next);
-      notifyToast(next ? '已开启「横向对比」工作流（标准化对比表 + 归一化活图 + 差异结论）' : '已关闭「横向对比」工作流');
       requestAnimationFrame(()=>composerRef.current?.focus());
       return;
     }
@@ -2796,7 +2795,7 @@ export function FinGPTTerminal(p:FormProps) {
     : local
       ? '输入资产名称、股票代码，或试试「什么是 ETF？」'
       : compareMode
-        ? '补充想重点对比的问题或关注点（留空也可直接发起同口径对比）…'
+        ? '输入关注的问题，或直接发送对比…'
         : pendingPlanOrigin === 'deep'
           ? '可直接调整上方提纲并点「开始研究」，或在此补充要求…'
           : pendingPlanOrigin === 'plan'
