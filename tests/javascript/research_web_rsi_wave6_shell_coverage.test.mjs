@@ -128,6 +128,11 @@ test('Wave 6 Track 1: ResearchRsi unifies Steps 2–7 with top-bar CTAs, inline 
   const resultsIdx = src.indexOf('<Results view={data} stage={stage} />');
   assert.ok(footerIdx > 0 && historyIdx > footerIdx && resultsIdx > historyIdx);
 
+  // Unified 1 primary CTA + 1 liquid-glass ⋯ overflow menu & Projects source dropdown
+  assert.match(src, /data-rsi-more-menu=""/);
+  assert.match(src, /data-rsi-projects-more=""/);
+  assert.doesNotMatch(src, /rsi-workflow-sep/, 'Stepper must use quiet numbered items without noisy arrows');
+
   // Review stage provides clean editorial summary instead of empty canvas / raw JSON
   assert.match(src, /data-rsi-review-summary=""/);
 });

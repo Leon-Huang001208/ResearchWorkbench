@@ -346,41 +346,23 @@ export function RsiCoverageMatrix({
           ? 'errorCircle'
           : 'info';
 
+  const windowMetaText = [
+    coverage.input_market ? `标的 ${coverage.input_market}` : '',
+    coverage.target_market ? `迁移目标 ${coverage.target_market}` : '',
+    coverage.start_month && coverage.end_month
+      ? `窗口 ${coverage.start_month} 至 ${coverage.end_month}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' · ') || '按原文冻结窗口逐月核验';
+
   return (
     <section
       className="rsi-m2-section"
       aria-label="M2-B 数据覆盖缺口矩阵"
       data-rsi-coverage-matrix=""
     >
-      <div className="rsi-m2-header">
-        <div className="rsi-m2-header-copy">
-          <h3 className="rsi-m2-title">月度数据覆盖与缺口矩阵</h3>
-          <p className="rsi-m2-subtitle">
-            {[
-              coverage.input_market ? `标的 ${coverage.input_market}` : '',
-              coverage.target_market ? `迁移目标 ${coverage.target_market}` : '',
-              coverage.start_month && coverage.end_month
-                ? `窗口 ${coverage.start_month} 至 ${coverage.end_month}`
-                : '',
-            ]
-              .filter(Boolean)
-              .join(' · ') || '按原文冻结窗口逐月核验'}
-          </p>
-        </div>
-        <Badge
-          tone={
-            coverage.status === 'complete'
-              ? 'success'
-              : coverage.status === 'partial'
-                ? 'warning'
-                : 'danger'
-          }
-        >
-          {coverage.status === 'complete' ? '窗口完整' : coverage.status === 'partial' ? '部分缺口' : '数据阻断'}
-        </Badge>
-      </div>
-
-      {/* Readiness Diagnosis Summary Bar */}
+      {/* Unified Readiness + Target/Window Meta + Status + Legend Bar */}
       <div
         className="rsi-coverage-readiness"
         data-rsi-coverage-readiness=""
@@ -392,14 +374,42 @@ export function RsiCoverageMatrix({
             <ShellIcon name={readinessIcon} className="ui-icon" />
           </span>
           <span>{readiness.headline}</span>
+          <span className="rsi-coverage-readiness-meta">{windowMetaText}</span>
+          <Badge
+            tone={
+              coverage.status === 'complete'
+                ? 'success'
+                : coverage.status === 'partial'
+                  ? 'warning'
+                  : 'danger'
+            }
+          >
+            {coverage.status === 'complete' ? '窗口完整' : coverage.status === 'partial' ? '部分缺口' : '数据阻断'}
+          </Badge>
         </div>
-        <div className="rsi-coverage-readiness-stats">
-          <span>
-            总覆盖 {readiness.totalAvailable} / {readiness.totalExpected} 期
-          </span>
-          <span>
-            {readiness.completenessPct !== null ? `${readiness.completenessPct.toFixed(1)}%` : '--'}
-          </span>
+        <div className="rsi-coverage-readiness-right">
+          <div className="rsi-coverage-readiness-stats">
+            <span>
+              总覆盖 {readiness.totalAvailable} / {readiness.totalExpected} 期
+            </span>
+            <span>
+              {readiness.completenessPct !== null ? `${readiness.completenessPct.toFixed(1)}%` : '--'}
+            </span>
+          </div>
+          <div className="rsi-matrix-legend" aria-label="矩阵图例">
+            <span className="rsi-matrix-swatch-item">
+              <span className="rsi-matrix-swatch" data-tone="ready" aria-hidden="true" />
+              可用
+            </span>
+            <span className="rsi-matrix-swatch-item">
+              <span className="rsi-matrix-swatch" data-tone="warning" aria-hidden="true" />
+              待核
+            </span>
+            <span className="rsi-matrix-swatch-item">
+              <span className="rsi-matrix-swatch" data-tone="danger" aria-hidden="true" />
+              缺口
+            </span>
+          </div>
         </div>
         {readiness.missingItems.length > 0 ? (
           <div className="rsi-coverage-readiness-missing">
@@ -478,20 +488,6 @@ export function RsiCoverageMatrix({
         >
           当前字段：{activeFieldMeta.group} · {activeFieldMeta.label} · 悬停或点击月份格查看观测交易日、数据可见时点与缺口原因
         </span>
-        <div className="rsi-matrix-legend" aria-label="矩阵图例">
-          <span className="rsi-matrix-swatch-item">
-            <span className="rsi-matrix-swatch" data-tone="ready" aria-hidden="true" />
-            可用
-          </span>
-          <span className="rsi-matrix-swatch-item">
-            <span className="rsi-matrix-swatch" data-tone="warning" aria-hidden="true" />
-            待核/未验
-          </span>
-          <span className="rsi-matrix-swatch-item">
-            <span className="rsi-matrix-swatch" data-tone="danger" aria-hidden="true" />
-            缺口/阻断
-          </span>
-        </div>
       </div>
 
       <div className="market-table-scroll" tabIndex={0} role="region" aria-label={`${activeFieldMeta.label} 年份月份覆盖矩阵`}>

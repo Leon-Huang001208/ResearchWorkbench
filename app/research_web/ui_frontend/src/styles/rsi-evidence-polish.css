@@ -353,8 +353,62 @@
   gap: var(--space-1);
 }
 
+#app .app-shell #main .rwb-rsi details.rsi-card-more-menu,
+.rwb-rsi details.rsi-card-more-menu {
+  position: relative;
+  display: inline-block;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+#app .app-shell #main .rwb-rsi details.rsi-card-more-menu > summary.rsi-card-more-trigger,
+.rwb-rsi details.rsi-card-more-menu > summary.rsi-card-more-trigger {
+  list-style: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: var(--space-7);
+  padding-inline: var(--space-1);
+  color: var(--muted);
+}
+
+.rwb-rsi details.rsi-card-more-menu > summary.rsi-card-more-trigger::-webkit-details-marker {
+  display: none;
+}
+
+#app .app-shell #main .rwb-rsi details.rsi-card-more-menu > summary.rsi-card-more-trigger::after,
+.rwb-rsi details.rsi-card-more-menu > summary.rsi-card-more-trigger::after {
+  content: none;
+  display: none;
+}
+
+.rwb-rsi .rsi-card-more-panel {
+  position: absolute;
+  inset-block-start: calc(100% + var(--space-1));
+  inset-inline-end: 0;
+  z-index: 25;
+  display: grid;
+  min-inline-size: 8.5rem;
+  padding: var(--space-1);
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-menu);
+  background: var(--glass-overlay);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: var(--shadow-md);
+  gap: var(--space-0-5);
+}
+
+@media (hover: none) {
+  .rwb-rsi .rsi-card-more-trigger,
+  .rwb-rsi .rsi-evidence-quote-toggle {
+    opacity: 1;
+  }
+}
+
 .rwb-rsi .rsi-evidence-quote-toggle {
-  padding: var(--space-0-5) var(--space-1);
+  padding: var(--space-0-5) 0;
   border: 0;
   border-radius: var(--radius-xs);
   background: transparent;
@@ -362,11 +416,10 @@
   font: inherit;
   font-size: var(--text-xs);
   cursor: pointer;
-  transition: background-color var(--duration-fast) var(--glass-ease), color var(--duration-fast) var(--glass-ease);
+  transition: color var(--duration-fast) var(--glass-ease);
 }
 
 .rwb-rsi .rsi-evidence-quote-toggle:hover {
-  background: var(--hover);
   color: var(--text);
 }
 

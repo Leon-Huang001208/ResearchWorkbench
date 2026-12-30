@@ -37,15 +37,18 @@ import './styles/rsi-workbench-m5m7.css';
 const controlsPath = '/rsi-controls';
 const inbox = '/review-inbox';
 const projects = '#/fingpt?view=projects';
-const WORKFLOW_STEPS: ReadonlyArray<{ stage: Stage; label: string }> = [
-  { stage: 'evidence', label: '1. 研报解读' },
-  { stage: 'coverage', label: '2. 数据核验' },
-  { stage: 'reproduction', label: '3. 策略复现' },
-  { stage: 'review', label: '4. 独立复核' },
-  { stage: 'backtest', label: '5. 回测验证' },
-  { stage: 'simulation', label: '6. 模拟运行' },
-  { stage: 'improvement', label: '7. 持续改进' },
+const WORKFLOW_STEPS: ReadonlyArray<{ stage: Stage; num: string; label: string }> = [
+  { stage: 'evidence', num: '1', label: '研报解读' },
+  { stage: 'coverage', num: '2', label: '数据核验' },
+  { stage: 'reproduction', num: '3', label: '策略复现' },
+  { stage: 'review', num: '4', label: '独立复核' },
+  { stage: 'backtest', num: '5', label: '回测验证' },
+  { stage: 'simulation', num: '6', label: '模拟运行' },
+  { stage: 'improvement', num: '7', label: '持续改进' },
 ];
+function closeDetailsMenu(target: HTMLElement | null) {
+  target?.closest('details')?.removeAttribute('open');
+}
 type Scope = { hash: string; account: string };
 type DraftMeta = { href?: string; title?: string; question?: string; asOf?: string };
 const valid = ({ hash, account }: Scope) => hash === currentHash() && account === resolveCurrentAccountId();
@@ -147,8 +150,26 @@ function Projects({ stage, scope }: { stage: Stage; scope: Scope }) {
       <h2>选择研究项目</h2>
       <div className="rwb-draft-actions">
         <PdfUploadControl current={() => valid(scope)} onUploaded={setUploaded} />
-        <LocalReportImportControl current={() => valid(scope)} onImported={source => setUploaded(source)} />
-        <a href="#/today">从今日页选择研报</a>
+        <details className="rsi-more-menu" data-rsi-projects-more="">
+          <summary className="rwb-button rwb-button-ghost rwb-button-sm rsi-more-trigger">
+            <span>更多来源</span>
+            <ShellIcon name="chevronDown" className="ui-icon" />
+          </summary>
+          <div className="rsi-more-menu-panel" role="menu">
+            <div className="rsi-menu-control-wrap" onClick={e => closeDetailsMenu(e.currentTarget)}>
+              <LocalReportImportControl current={() => valid(scope)} onImported={source => setUploaded(source)} />
+            </div>
+            <a
+              className="rsi-menu-item"
+              role="menuitem"
+              href="#/today"
+              onClick={e => closeDetailsMenu(e.currentTarget)}
+            >
+              <ShellIcon name="externalLink" className="ui-icon" />
+              <span>从今日页选择研报</span>
+            </a>
+          </div>
+        </details>
       </div>
     </div>
     {uploaded && <StatusBanner tone="success" onDismiss={() => setUploaded(null)} data-rsi-uploaded-banner="">
@@ -589,18 +610,23 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
     >
       <div className="rsi-header-row-top">
         <nav className="rsi-workflow-stepper" aria-label="研究工作流阶段" data-rsi-workflow-stepper="">
-          {WORKFLOW_STEPS.map((step, index) => {
+          {WORKFLOW_STEPS.map((step) => {
             const isCurrent = step.stage === stage;
+            const inner = (
+              <>
+                <span className="rsi-step-num" aria-hidden="true">{step.num}</span>
+                <span>{step.label}</span>
+              </>
+            );
             return (
               <span key={step.stage} className="rsi-workflow-step-wrap">
-                {index > 0 ? <span className="rsi-workflow-sep" aria-hidden="true">→</span> : null}
                 {reviewer ? (
                   <span
                     className="rsi-workflow-step"
                     aria-current={isCurrent ? 'step' : undefined}
                     data-active={isCurrent ? 'true' : undefined}
                   >
-                    {step.label}
+                    {inner}
                   </span>
                 ) : (
                   <a
@@ -609,7 +635,7 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
                     aria-current={isCurrent ? 'step' : undefined}
                     data-active={isCurrent ? 'true' : undefined}
                   >
-                    {step.label}
+                    {inner}
                   </a>
                 )}
               </span>
@@ -618,29 +644,7 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
         </nav>
 
         <div className="rsi-project-header-actions">
-          <a className="rsi-header-link" href={stageUrl(stage)}>{reviewer ? '返回委派列表' : '切换项目'}</a>
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-label="刷新记录"
-            data-tooltip="刷新记录"
-            onClick={reload}
-          >
-            <ShellIcon name="refresh" className="ui-icon" />
-          </Button>
-
-          {/* Step 1: Evidence */}
-          {stage === 'evidence' && hasExtractedItems && canExtract ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              data-rsi-toggle-extract=""
-              aria-expanded={extractDrawerOpen}
-              onClick={() => setExtractDrawerOpen(open => !open)}
-            >
-              重新提取
-            </Button>
-          ) : null}
+          {/* Strictly ONE Primary CTA per stage */}
           {stage === 'evidence' && !hasExtractedItems && canExtract ? (
             <Button
               size="sm"
@@ -652,8 +656,7 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
               <ShellIcon name="spark" className="ui-icon" />
               AI 解读研报
             </Button>
-          ) : null}
-          {stage === 'evidence' && hasExtractedItems && unconfirmedKeyItems.length > 0 && canVerify ? (
+          ) : stage === 'evidence' && hasExtractedItems && unconfirmedKeyItems.length > 0 && canVerify ? (
             <Button
               size="sm"
               variant="primary"
@@ -665,8 +668,7 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
               <ShellIcon name="check" className="ui-icon" />
               一键确认核心要点 ({unconfirmedKeyItems.length})
             </Button>
-          ) : null}
-          {stage === 'evidence' && allKeyConfirmed && !reviewer ? (
+          ) : stage === 'evidence' && allKeyConfirmed && !reviewer ? (
             <a
               className="rwb-button rwb-button-primary rwb-button-sm rsi-cta-link"
               data-rsi-primary-cta="next-coverage"
@@ -674,23 +676,7 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
             >
               下一步：数据核验 →
             </a>
-          ) : null}
-
-          {/* Step 2: Coverage */}
-          {canCheckData ? (
-            <Button
-              size="sm"
-              variant={coverageReadyForNext ? 'secondary' : 'primary'}
-              data-rsi-toggle-action="coverage"
-              data-rsi-primary-cta={!coverageReadyForNext ? 'check-data' : undefined}
-              aria-expanded={actionDrawerOpen}
-              onClick={toggleActionDrawer}
-            >
-              <ShellIcon name="database" className="ui-icon" />
-              执行数据核验
-            </Button>
-          ) : null}
-          {stage === 'coverage' && coverageReadyForNext && !reviewer ? (
+          ) : stage === 'coverage' && coverageReadyForNext && !reviewer ? (
             <a
               className="rwb-button rwb-button-primary rwb-button-sm rsi-cta-link"
               data-rsi-primary-cta="next-reproduction"
@@ -698,23 +684,19 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
             >
               下一步：策略复现 →
             </a>
-          ) : null}
-
-          {/* Step 3: Reproduction */}
-          {canReproduceAction ? (
+          ) : stage === 'coverage' && canCheckData ? (
             <Button
               size="sm"
-              variant={hasCompleteRepro ? 'secondary' : 'primary'}
-              data-rsi-toggle-action="reproduction"
-              data-rsi-primary-cta={!hasCompleteRepro ? 'reproduce' : undefined}
+              variant="primary"
+              data-rsi-toggle-action="coverage"
+              data-rsi-primary-cta="check-data"
               aria-expanded={actionDrawerOpen}
               onClick={toggleActionDrawer}
             >
-              <ShellIcon name="play" className="ui-icon" />
-              运行策略复现
+              <ShellIcon name="database" className="ui-icon" />
+              执行数据核验
             </Button>
-          ) : null}
-          {stage === 'reproduction' && hasCompleteRepro && !reviewer ? (
+          ) : stage === 'reproduction' && hasCompleteRepro && !reviewer ? (
             <a
               className="rwb-button rwb-button-primary rwb-button-sm rsi-cta-link"
               data-rsi-primary-cta="next-review"
@@ -722,35 +704,19 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
             >
               下一步：独立复核 →
             </a>
-          ) : null}
-
-          {/* Step 4: Review & Inbox */}
-          {canReviewAction ? (
+          ) : stage === 'reproduction' && canReproduceAction ? (
             <Button
               size="sm"
-              variant={hasApprovedDecision ? 'secondary' : 'primary'}
-              data-rsi-toggle-action="review"
-              data-rsi-primary-cta={!hasApprovedDecision ? 'review-decide' : undefined}
+              variant="primary"
+              data-rsi-toggle-action="reproduction"
+              data-rsi-primary-cta="reproduce"
               aria-expanded={actionDrawerOpen}
               onClick={toggleActionDrawer}
             >
-              <ShellIcon name="shield" className="ui-icon" />
-              复核与验收操作
+              <ShellIcon name="play" className="ui-icon" />
+              运行策略复现
             </Button>
-          ) : null}
-          {canInboxAction ? (
-            <Button
-              size="sm"
-              variant={latestReview ? 'secondary' : 'primary'}
-              data-rsi-toggle-action="inbox"
-              aria-expanded={actionDrawerOpen}
-              onClick={toggleActionDrawer}
-            >
-              <ShellIcon name="shield" className="ui-icon" />
-              提交独立意见
-            </Button>
-          ) : null}
-          {stage === 'review' && hasApprovedDecision && !reviewer ? (
+          ) : stage === 'review' && hasApprovedDecision && !reviewer ? (
             <a
               className="rwb-button rwb-button-primary rwb-button-sm rsi-cta-link"
               data-rsi-primary-cta="next-backtest"
@@ -758,10 +724,30 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
             >
               下一步：回测验证 →
             </a>
-          ) : null}
-
-          {/* Step 5: Backtest */}
-          {stage === 'backtest' && hasPersistedBacktest && !reviewer ? (
+          ) : stage === 'review' && canReviewAction ? (
+            <Button
+              size="sm"
+              variant="primary"
+              data-rsi-toggle-action="review"
+              data-rsi-primary-cta="review-decide"
+              aria-expanded={actionDrawerOpen}
+              onClick={toggleActionDrawer}
+            >
+              <ShellIcon name="shield" className="ui-icon" />
+              复核与验收操作
+            </Button>
+          ) : stage === 'inbox' && canInboxAction && !latestReview ? (
+            <Button
+              size="sm"
+              variant="primary"
+              data-rsi-toggle-action="inbox"
+              aria-expanded={actionDrawerOpen}
+              onClick={toggleActionDrawer}
+            >
+              <ShellIcon name="shield" className="ui-icon" />
+              提交独立意见
+            </Button>
+          ) : stage === 'backtest' && hasPersistedBacktest && !reviewer ? (
             <a
               className="rwb-button rwb-button-primary rwb-button-sm rsi-cta-link"
               data-rsi-primary-cta="next-simulation"
@@ -769,22 +755,7 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
             >
               下一步：模拟运行 →
             </a>
-          ) : null}
-
-          {/* Step 6: Simulation */}
-          {canSimulationAction ? (
-            <Button
-              size="sm"
-              variant={hasActiveSimulation ? 'secondary' : 'primary'}
-              data-rsi-toggle-action="simulation"
-              aria-expanded={actionDrawerOpen}
-              onClick={toggleActionDrawer}
-            >
-              <ShellIcon name="activity" className="ui-icon" />
-              模拟运行操作
-            </Button>
-          ) : null}
-          {stage === 'simulation' && hasActiveSimulation && !reviewer ? (
+          ) : stage === 'simulation' && hasActiveSimulation && !reviewer ? (
             <a
               className="rwb-button rwb-button-primary rwb-button-sm rsi-cta-link"
               data-rsi-primary-cta="next-improvement"
@@ -792,13 +763,21 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
             >
               下一步：持续改进 →
             </a>
-          ) : null}
-
-          {/* Step 7: Improvement */}
-          {canImprovementAction ? (
+          ) : stage === 'simulation' && canSimulationAction ? (
             <Button
               size="sm"
-              variant="secondary"
+              variant="primary"
+              data-rsi-toggle-action="simulation"
+              aria-expanded={actionDrawerOpen}
+              onClick={toggleActionDrawer}
+            >
+              <ShellIcon name="activity" className="ui-icon" />
+              模拟运行操作
+            </Button>
+          ) : stage === 'improvement' && canImprovementAction ? (
+            <Button
+              size="sm"
+              variant="primary"
               data-rsi-toggle-action="improvement"
               aria-expanded={actionDrawerOpen}
               onClick={toggleActionDrawer}
@@ -807,6 +786,154 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
               改进与更正操作
             </Button>
           ) : null}
+
+          {/* ONE Liquid-Glass ⋯ Overflow Menu housing all secondary actions */}
+          <details className="rsi-more-menu" data-rsi-more-menu="">
+            <summary
+              className="rwb-button rwb-button-ghost rwb-button-sm rsi-more-trigger"
+              aria-label="更多操作"
+              data-tooltip="更多操作"
+            >
+              <ShellIcon name="more" className="ui-icon" />
+            </summary>
+            <div className="rsi-more-menu-panel" role="menu">
+              {stage === 'evidence' && hasExtractedItems && canExtract ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="rsi-menu-item"
+                  data-rsi-toggle-extract=""
+                  aria-expanded={extractDrawerOpen}
+                  onClick={e => {
+                    setExtractDrawerOpen(open => !open);
+                    closeDetailsMenu(e.currentTarget);
+                  }}
+                >
+                  <ShellIcon name="spark" className="ui-icon" />
+                  <span>重新提取研报</span>
+                </button>
+              ) : null}
+              {stage === 'coverage' && coverageReadyForNext && canCheckData ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="rsi-menu-item"
+                  data-rsi-toggle-action="coverage"
+                  aria-expanded={actionDrawerOpen}
+                  onClick={e => {
+                    toggleActionDrawer();
+                    closeDetailsMenu(e.currentTarget);
+                  }}
+                >
+                  <ShellIcon name="database" className="ui-icon" />
+                  <span>重新执行数据核验</span>
+                </button>
+              ) : null}
+              {stage === 'reproduction' && hasCompleteRepro && canReproduceAction ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="rsi-menu-item"
+                  data-rsi-toggle-action="reproduction"
+                  aria-expanded={actionDrawerOpen}
+                  onClick={e => {
+                    toggleActionDrawer();
+                    closeDetailsMenu(e.currentTarget);
+                  }}
+                >
+                  <ShellIcon name="play" className="ui-icon" />
+                  <span>新增 / 运行复现版本</span>
+                </button>
+              ) : null}
+              {stage === 'review' && hasApprovedDecision && canReviewAction ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="rsi-menu-item"
+                  data-rsi-toggle-action="review"
+                  aria-expanded={actionDrawerOpen}
+                  onClick={e => {
+                    toggleActionDrawer();
+                    closeDetailsMenu(e.currentTarget);
+                  }}
+                >
+                  <ShellIcon name="shield" className="ui-icon" />
+                  <span>复核与验收操作</span>
+                </button>
+              ) : null}
+              {stage === 'inbox' && latestReview && canInboxAction ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="rsi-menu-item"
+                  data-rsi-toggle-action="inbox"
+                  aria-expanded={actionDrawerOpen}
+                  onClick={e => {
+                    toggleActionDrawer();
+                    closeDetailsMenu(e.currentTarget);
+                  }}
+                >
+                  <ShellIcon name="shield" className="ui-icon" />
+                  <span>提交独立意见</span>
+                </button>
+              ) : null}
+              {stage === 'simulation' && hasActiveSimulation && canSimulationAction ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="rsi-menu-item"
+                  data-rsi-toggle-action="simulation"
+                  aria-expanded={actionDrawerOpen}
+                  onClick={e => {
+                    toggleActionDrawer();
+                    closeDetailsMenu(e.currentTarget);
+                  }}
+                >
+                  <ShellIcon name="activity" className="ui-icon" />
+                  <span>模拟运行操作</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                role="menuitem"
+                className="rsi-menu-item"
+                onClick={e => {
+                  reload();
+                  closeDetailsMenu(e.currentTarget);
+                }}
+              >
+                <ShellIcon name="refresh" className="ui-icon" />
+                <span>刷新记录</span>
+              </button>
+              <a
+                role="menuitem"
+                className="rsi-menu-item"
+                href={stageUrl(stage)}
+                onClick={e => closeDetailsMenu(e.currentTarget)}
+              >
+                <ShellIcon name="folder" className="ui-icon" />
+                <span>{reviewer ? '返回委派列表' : '切换项目'}</span>
+              </a>
+              {!reviewer ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="rsi-menu-item"
+                  onClick={e => {
+                    closeDetailsMenu(e.currentTarget);
+                    const ctrl = document.querySelector<HTMLDetailsElement>('[data-rsi-utility="controls"]');
+                    if (ctrl) {
+                      ctrl.open = true;
+                      ctrl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    }
+                  }}
+                >
+                  <ShellIcon name="sliders" className="ui-icon" />
+                  <span>停止与恢复控制</span>
+                </button>
+              ) : null}
+            </div>
+          </details>
         </div>
       </div>
 

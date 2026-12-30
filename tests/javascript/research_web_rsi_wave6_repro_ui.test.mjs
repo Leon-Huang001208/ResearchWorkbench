@@ -350,6 +350,7 @@ test('Wave 6 M3 Repro UI: TSX & CSS contracts obey UI_STANDARDS.md strictly', ()
   assert.match(src, /data-rsi-repro-chart=""/);
   assert.match(src, /data-rsi-repro-kpis=""/);
   assert.match(src, /data-rsi-repro-subtitle=""/);
+  assert.match(src, /data-unrun-count=\{String\(emptySlotCount\)\}/);
   assert.match(src, /rsi-compare-version-col-empty/);
   assert.match(src, /rsi-compare-table-scroll/);
 

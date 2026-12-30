@@ -696,8 +696,8 @@ export function RsiEvidenceWorkbench({
                     setReaderMode(next as EvidenceReaderMode);
                   }}
                   options={[
-                    { value: 'pdf', label: 'PDF 原页' },
-                    { value: 'text', label: '纯文本' },
+                    { value: 'pdf', label: '原页' },
+                    { value: 'text', label: '文本' },
                   ]}
                 />
 
@@ -706,11 +706,11 @@ export function RsiEvidenceWorkbench({
                   href={pdfFrameSrc || safePdfHref}
                   target="_blank"
                   rel="noopener noreferrer"
+                  aria-label="新窗口打开原件 PDF"
                   data-rsi-raw-pdf-link=""
-                  data-tooltip="在新窗口打开原始 PDF"
+                  data-tooltip="新窗口打开原件 PDF"
                 >
                   <ShellIcon name="externalLink" className="ui-icon" />
-                  <span>原件</span>
                 </a>
               </div>
             ) : null}
@@ -976,32 +976,49 @@ export function RsiEvidenceWorkbench({
                           >
                             {isConfirmed ? '已确认' : '确认'}
                           </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={verifyPending}
-                            data-rsi-quick-verify={`${item.id}:uncertain`}
-                            onClick={() => {
-                              setVerifyTarget({ itemId: item.id, decision: 'uncertain' });
-                              setVerifyReason(item.verification?.reason || '');
-                              setVerifyError('');
-                            }}
-                          >
-                            有疑问
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={verifyPending}
-                            data-rsi-quick-verify={`${item.id}:rejected`}
-                            onClick={() => {
-                              setVerifyTarget({ itemId: item.id, decision: 'rejected' });
-                              setVerifyReason(item.verification?.reason || '');
-                              setVerifyError('');
-                            }}
-                          >
-                            不符
-                          </Button>
+                          <details className="rsi-card-more-menu" data-rsi-card-more={item.id}>
+                            <summary
+                              className="rwb-button rwb-button-ghost rwb-button-sm rsi-card-more-trigger"
+                              aria-label="更多核验选项"
+                              data-tooltip="标记疑点或不符"
+                            >
+                              <ShellIcon name="more" className="ui-icon" />
+                            </summary>
+                            <div className="rsi-card-more-panel" role="menu">
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="rsi-menu-item"
+                                disabled={verifyPending}
+                                data-rsi-quick-verify={`${item.id}:uncertain`}
+                                onClick={(event) => {
+                                  event.currentTarget.closest('details')?.removeAttribute('open');
+                                  setVerifyTarget({ itemId: item.id, decision: 'uncertain' });
+                                  setVerifyReason(item.verification?.reason || '');
+                                  setVerifyError('');
+                                }}
+                              >
+                                <ShellIcon name="warning" className="ui-icon" />
+                                <span>有疑问</span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="rsi-menu-item"
+                                disabled={verifyPending}
+                                data-rsi-quick-verify={`${item.id}:rejected`}
+                                onClick={(event) => {
+                                  event.currentTarget.closest('details')?.removeAttribute('open');
+                                  setVerifyTarget({ itemId: item.id, decision: 'rejected' });
+                                  setVerifyReason(item.verification?.reason || '');
+                                  setVerifyError('');
+                                }}
+                              >
+                                <ShellIcon name="close" className="ui-icon" />
+                                <span>不符</span>
+                              </button>
+                            </div>
+                          </details>
                         </div>
                       ) : null}
                     </div>

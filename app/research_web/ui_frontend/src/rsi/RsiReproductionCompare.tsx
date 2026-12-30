@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Badge, Button, SegmentedControl, StateView, StatusBanner, type Tone } from '../components';
 import { FinGPTInteractiveChart } from '../FinGPTInteractiveChart';
+import { ShellIcon } from '../icons';
 import type { ChartSeriesSpec, ChartViewSpec, InteractiveChartSpec } from '../fingpt-m2-types';
 import '../styles/rsi-workbench-m2m4.css';
 
@@ -1190,31 +1191,61 @@ export function RsiReproductionCompare({
     );
   };
 
+  const emptySlotCount = expectedSlots.filter(
+    (slot) => !model.orderedRuns.some((r) => r.variant === slot.variant),
+  ).length;
+  const divergenceState =
+    completedRuns.length < 2
+      ? 'insufficient'
+      : model.firstDivergencePeriod
+        ? 'divergent'
+        : 'aligned';
+
   return (
     <section
       className="rsi-m2-section"
       aria-label="M3 三版本策略复现对比"
       data-rsi-reproduction-compare=""
     >
-      <div className="rsi-m2-header">
-        <div className="rsi-m2-header-copy">
-          <h3 className="rsi-m2-title">
-            {isSingleRun ? '策略复现概览与仓位走势' : '策略复现与多版本分歧对比'}
-          </h3>
-          <p className="rsi-m2-subtitle" data-rsi-repro-subtitle="" data-tooltip={dynamicSubtitle}>
-            {dynamicSubtitle}
-          </p>
-        </div>
-        {onTriggerCompare && completedRuns.length >= 2 ? (
-          <Button
-            size="sm"
-            variant="secondary"
-            data-rsi-trigger-compare=""
-            onClick={() => onTriggerCompare(completedRuns.map((r) => r.id))}
+      {/* Whisper-quiet 1-line editorial context & inline divergence status (zero duplicate title/banner) */}
+      <div className="rsi-repro-context-bar">
+        <p className="rsi-m2-subtitle" data-rsi-repro-subtitle="" data-tooltip={dynamicSubtitle}>
+          {dynamicSubtitle}
+        </p>
+        <div
+          className="rsi-repro-status-pill"
+          data-rsi-divergence-banner={divergenceState}
+          data-tone={
+            divergenceState === 'divergent'
+              ? 'warning'
+              : divergenceState === 'aligned'
+                ? 'success'
+                : 'info'
+          }
+          data-tooltip={
+            divergenceState === 'divergent'
+              ? `首次分歧 ${model.firstDivergencePeriod} · ${model.firstDivergenceCause} · 累计分歧 ${model.divergentCount} 期（仓位/动作变化 ${model.actionChangedCount} 期）`
+              : divergenceState === 'aligned'
+                ? `全部 ${model.rows.length} 期目标仓位与触发状态容差内一致`
+                : `已完成 ${completedRuns.length} 个版本，满 2 版自动定位首次分歧`
+          }
+        >
+          <Badge
+            tone={
+              divergenceState === 'divergent'
+                ? 'warning'
+                : divergenceState === 'aligned'
+                  ? 'success'
+                  : 'neutral'
+            }
           >
-            重新生成正式对比记录
-          </Button>
-        ) : null}
+            {divergenceState === 'divergent'
+              ? `首次分歧 ${model.firstDivergencePeriod} · ${model.divergentCount} 期`
+              : divergenceState === 'aligned'
+                ? '冻结容差内一致'
+                : `单版本基线 (${completedRuns.length})`}
+          </Badge>
+        </div>
       </div>
 
       {/* Quant Summary KPI Strip (flat 4-column hairline, zero vertical dividers) */}
@@ -1285,23 +1316,6 @@ export function RsiReproductionCompare({
         </div>
       </div>
 
-      {/* First Divergence Highlight Banner */}
-      {completedRuns.length < 2 ? (
-        <StatusBanner tone="info" title="待补充对比版本" data-rsi-divergence-banner="insufficient">
-          当前已完成 {completedRuns.length} 个版本复算。至少需要 2 个已完成复算的版本以定位首次分歧期与原因。
-        </StatusBanner>
-      ) : model.firstDivergencePeriod ? (
-        <StatusBanner tone="warning" title="首次分歧定位" data-rsi-divergence-banner="divergent">
-          首次分歧期：<strong className="rsi-m2-num-inline">{model.firstDivergencePeriod}</strong> ·
-          分歧原因：<strong>{model.firstDivergenceCause}</strong> ·
-          累计分歧 {model.divergentCount} 期（其中仓位/动作变化 {model.actionChangedCount} 期）。
-        </StatusBanner>
-      ) : (
-        <StatusBanner tone="success" title="冻结容差内一致" data-rsi-divergence-banner="aligned">
-          各对比版本在全部 {model.rows.length} 期中目标仓位与触发状态一致，未发现分歧。
-        </StatusBanner>
-      )}
-
       {/* Interactive Monthly Strategy Position Timeline Chart */}
       {positionChartSpec ? (
         <div className="rsi-repro-chart-section" data-rsi-repro-chart="">
@@ -1309,11 +1323,12 @@ export function RsiReproductionCompare({
         </div>
       ) : null}
 
-      {/* 3-Version Summary Columns (flat hairline, zero vertical dividers) */}
+      {/* 3-Version Summary Columns (flat hairline, slim strip when 1 slot is unrun) */}
       <div
         className="rsi-compare-versions"
         data-rsi-compare-versions=""
         data-single-run={isSingleRun ? 'true' : undefined}
+        data-unrun-count={String(emptySlotCount)}
       >
         {expectedSlots.map((slot) => {
           const matched = model.orderedRuns.find((r) => r.variant === slot.variant);
@@ -1484,24 +1499,37 @@ export function RsiReproductionCompare({
             ? `逐期目标仓位明细（共 ${model.rows.length} 期 · 触发减仓 ${baselineKpis.triggeredCount} 期）`
             : `逐期目标仓位对照（共 ${model.rows.length} 期 · 分歧 ${model.divergentCount} 期）`}
         </span>
-        <SegmentedControl
-          label="筛选逐期对比行"
-          hideLegend
-          size="sm"
-          value={rowFilter}
-          onChange={(next) => setRowFilter(next as 'all' | 'divergent')}
-          options={
-            isSingleRun
-              ? [
-                  { value: 'all', label: '全部期次', badge: model.rows.length },
-                  { value: 'divergent', label: '仅看减仓期', badge: baselineKpis.triggeredCount },
-                ]
-              : [
-                  { value: 'all', label: '全部期次', badge: model.rows.length },
-                  { value: 'divergent', label: '仅看分歧期', badge: model.divergentCount },
-                ]
-          }
-        />
+        <div className="rsi-compare-table-controls">
+          {onTriggerCompare && completedRuns.length >= 2 ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              data-rsi-trigger-compare=""
+              onClick={() => onTriggerCompare(completedRuns.map((r) => r.id))}
+            >
+              <ShellIcon name="refresh" className="ui-icon" />
+              重新生成正式对比记录
+            </Button>
+          ) : null}
+          <SegmentedControl
+            label="筛选逐期对比行"
+            hideLegend
+            size="sm"
+            value={rowFilter}
+            onChange={(next) => setRowFilter(next as 'all' | 'divergent')}
+            options={
+              isSingleRun
+                ? [
+                    { value: 'all', label: '全部期次', badge: model.rows.length },
+                    { value: 'divergent', label: '仅看减仓期', badge: baselineKpis.triggeredCount },
+                  ]
+                : [
+                    { value: 'all', label: '全部期次', badge: model.rows.length },
+                    { value: 'divergent', label: '仅看分歧期', badge: model.divergentCount },
+                  ]
+            }
+          />
+        </div>
       </div>
 
       {!displayRows.length ? (

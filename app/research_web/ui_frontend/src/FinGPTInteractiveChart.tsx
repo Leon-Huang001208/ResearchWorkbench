@@ -533,7 +533,7 @@ export function FinGPTInteractiveChart({
     effectiveRefLines.some((r) => r.axis === 'right');
 
   const width = wide ? 1120 : 720;
-  const height = wide ? (compact ? 250 : 280) : embedded ? 256 : compact ? 270 : 320;
+  const height = wide ? (compact ? 265 : 280) : embedded ? 256 : compact ? 270 : 320;
   const padLeft = 56;
   const padRight = hasRightAxis ? 56 : 28;
   const padTop = 22;

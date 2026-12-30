@@ -935,9 +935,19 @@ export function RsiBacktestPanel({
     vehiclesData !== null &&
     (!vehiclesData.pit_available || vehiclesData.items.length === 0);
 
+  const [paramsExpanded, setParamsExpanded] = useState<boolean>(false);
+
   const advancedDigest = `费率 ${feeBps || '0'} bps · 滑点 ${slippageBps || '0'} bps · ${
     fillBasis === 'close' ? '收盘价' : '开盘价'
   } · ${includeDividends ? '含分红' : '不含分红'} · ${accountId.trim() || 'paper-etf'}`;
+
+  const summaryVehicleLabel = selectedVehicle
+    ? `${selectedVehicle.symbol} ${selectedVehicle.name}`
+    : activeVehicleSymbol || symbol || '--';
+  const summaryCapitalText = isFiniteNumber(activeInitialCash)
+    ? `¥${formatNumber(activeInitialCash, 0)}`
+    : `¥${initialCash || '100,000'}`;
+  const showConfigForm = !activePreview || paramsExpanded;
 
   return (
     <section
@@ -945,30 +955,6 @@ export function RsiBacktestPanel({
       aria-label="M5 ETF 自动回测与三栏净值归因"
       data-rsi-m5-panel=""
     >
-      <div className="rsi-m5m7-header">
-        <div className="rsi-m5m7-title-group">
-          <ShellIcon name="chart" className="ui-icon" />
-          <h2 className="rsi-m5m7-title">一键 ETF 自动回测（PIT 湖重放）</h2>
-          {vehiclesData?.pit_available ? (
-            <Badge tone="success" size="sm">
-              PIT 湖可用 · {vehiclesData.items.length} 只载体
-            </Badge>
-          ) : !loadingVehicles ? (
-            <Badge tone="warning" size="sm">
-              PIT 湖不可用
-            </Badge>
-          ) : null}
-        </div>
-        <div className="rsi-m5m7-actions">
-          <RefreshButton
-            size="sm"
-            label="刷新载体"
-            loading={refreshingVehicles}
-            onClick={() => void loadVehicles(true)}
-          />
-        </div>
-      </div>
-
       {loadingVehicles && !vehiclesData ? (
         <StateView variant="loading" layout="table" title="正在检索本地 PIT 湖 ETF 载体…" />
       ) : null}
@@ -1002,240 +988,310 @@ export function RsiBacktestPanel({
             </StatusBanner>
           ) : null}
 
-          <div className="rsi-m5-config-bar" data-rsi-m5-config-bar="">
-            <Field label="研究批准决定" required>
-              {(attrs) => (
-                <Select
-                  {...attrs}
-                  value={decisionId}
-                  disabled={approvedDecisions.length === 0 || planning || submitting}
-                  onChange={(e) => {
-                    setDecisionId(e.currentTarget.value);
-                    setPlan(null);
-                  }}
-                  data-rsi-m5-decision=""
+          {activePreview ? (
+            <div className="rsi-m5-summary-bar" data-rsi-m5-summary-bar="">
+              <div className="rsi-m5-summary-bar-copy">
+                <strong className="rsi-m5-summary-vehicle">{summaryVehicleLabel}</strong>
+                <span className="rsi-m5-summary-sep" aria-hidden="true">·</span>
+                <span className="rsi-num-inline">初始 {summaryCapitalText}</span>
+                <span className="rsi-m5-summary-sep" aria-hidden="true">·</span>
+                <span className="rsi-num-inline">费率 {feeBps || '0'} bps</span>
+                <span className="rsi-m5-summary-sep" aria-hidden="true">·</span>
+                <span className="rsi-num-inline">滑点 {slippageBps || '0'} bps</span>
+                <span className="rsi-m5-summary-sep" aria-hidden="true">·</span>
+                <span>{fillBasis === 'close' ? '收盘价' : '开盘价'}</span>
+                <span className="rsi-m5-summary-sep" aria-hidden="true">·</span>
+                <span>{includeDividends ? '含分红' : '不含分红'}</span>
+                {plan ? (
+                  <>
+                    <Badge tone="neutral" size="sm">
+                      事件 {plan.events.length} 条
+                    </Badge>
+                    <Badge
+                      tone={plan.receipt_bound ? 'success' : 'warning'}
+                      size="sm"
+                      data-tooltip={`事件摘要 SHA256: ${plan.events_sha256}`}
+                    >
+                      {plan.receipt_bound ? 'PIT 凭据已绑定' : '未绑定凭据'}
+                    </Badge>
+                  </>
+                ) : (
+                  <Badge tone="neutral" size="sm">最近落账回测</Badge>
+                )}
+              </div>
+              <div className="rsi-m5-summary-bar-actions">
+                {plan && onSubmitBacktest ? (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    pending={submitting}
+                    disabled={planning || submitting}
+                    onClick={() => void handleDispatchBacktest()}
+                  >
+                    {submitting ? '正在执行…' : '执行账户回测'}
+                  </Button>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-expanded={paramsExpanded}
+                  data-rsi-m5-toggle-params=""
+                  onClick={() => setParamsExpanded((open) => !open)}
                 >
-                  {approvedDecisions.length === 0 ? (
-                    <option value="">暂无已批准决定</option>
-                  ) : (
-                    approvedDecisions.map((item, idx) => (
-                      <option key={item.id} value={item.id} title={item.id}>
-                        {formatDecisionOptionLabel(item, idx)}
-                      </option>
-                    ))
-                  )}
-                </Select>
-              )}
-            </Field>
-
-            <Field label="ETF 投资载体" required>
-              {(attrs) => (
-                <Select
-                  {...attrs}
-                  value={symbol}
-                  disabled={planning || submitting}
-                  onChange={(e) => {
-                    setSymbol(e.currentTarget.value);
-                    setPlan(null);
-                  }}
-                  data-rsi-m5-vehicle=""
-                >
-                  {vehiclesData.items.map((item) => (
-                    <option key={item.symbol} value={item.symbol}>
-                      {item.symbol} · {item.name}
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </Field>
-
-            <Field label="初始本金 (CNY)" required>
-              {(attrs) => (
-                <input
-                  {...attrs}
-                  className="rwb-input rsi-num-inline"
-                  type="number"
-                  min={1}
-                  step="any"
-                  value={initialCash}
-                  disabled={planning || submitting}
-                  onChange={(e) => {
-                    setInitialCash(e.currentTarget.value);
-                    setPlan(null);
-                    setDispatchError('');
-                  }}
-                />
-              )}
-            </Field>
-
-            <div className="rsi-m5-config-actions">
-              <Button
-                variant="secondary"
-                pending={planning}
-                disabled={!decisionId || !symbol || planning || submitting}
-                onClick={() => void handleGeneratePlan()}
-                data-rsi-m5-plan-btn=""
-              >
-                {planning ? '正在生成…' : '生成回测方案'}
-              </Button>
-              <Button
-                variant="primary"
-                pending={submitting}
-                disabled={!plan || !onSubmitBacktest || planning || submitting}
-                onClick={() => void handleDispatchBacktest()}
-                data-rsi-m5-execute-btn=""
-              >
-                {submitting ? '正在执行…' : '执行账户回测'}
-              </Button>
+                  <ShellIcon name="sliders" className="ui-icon" />
+                  {paramsExpanded ? '收起参数' : '调整参数'}
+                </Button>
+              </div>
             </div>
-          </div>
+          ) : null}
 
-          <details
-            className="rsi-m5-advanced"
-            data-rsi-m5-advanced=""
-            open={advancedOpen}
-            onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}
-          >
-            <summary className="rsi-m5-advanced-summary">
-              <span className="rsi-m5-advanced-label">
-                <ShellIcon name="sliders" className="ui-icon" />
-                交易成本与执行口径
-              </span>
-              <span
-                className="rsi-m5-advanced-digest rsi-ellipsis rsi-num-inline"
-                data-tooltip={advancedDigest}
-              >
-                {advancedDigest}
-              </span>
-            </summary>
-
-            <div className="rsi-m5-advanced-body">
-              <div className="rsi-m5-form-grid">
-                <Field label="模拟账户标识" required>
-                  {(attrs) => (
-                    <input
-                      {...attrs}
-                      className="rwb-input"
-                      type="text"
-                      value={accountId}
-                      disabled={planning || submitting}
-                      onChange={(e) => {
-                        setAccountId(e.currentTarget.value);
-                        setPlan(null);
-                        setDispatchError('');
-                      }}
-                    />
-                  )}
-                </Field>
-
-                <Field label="双边费率 (bps)">
-                  {(attrs) => (
-                    <input
-                      {...attrs}
-                      className="rwb-input rsi-num-inline"
-                      type="number"
-                      min={0}
-                      step="0.5"
-                      value={feeBps}
-                      disabled={planning || submitting}
-                      onChange={(e) => {
-                        setFeeBps(e.currentTarget.value);
-                        setPlan(null);
-                        setDispatchError('');
-                      }}
-                    />
-                  )}
-                </Field>
-
-                <Field label="冲击滑点 (bps)">
-                  {(attrs) => (
-                    <input
-                      {...attrs}
-                      className="rwb-input rsi-num-inline"
-                      type="number"
-                      min={0}
-                      step="0.5"
-                      value={slippageBps}
-                      disabled={planning || submitting}
-                      onChange={(e) => {
-                        setSlippageBps(e.currentTarget.value);
-                        setPlan(null);
-                        setDispatchError('');
-                      }}
-                    />
-                  )}
-                </Field>
-
-                <Field label="成交价基准">
+          {showConfigForm ? (
+            <div className="rsi-m5-config-drawer" data-rsi-m5-config-drawer="">
+              <div className="rsi-m5-config-bar" data-rsi-m5-config-bar="">
+                <Field label="研究批准决定" required>
                   {(attrs) => (
                     <Select
                       {...attrs}
-                      value={fillBasis}
-                      disabled={planning || submitting}
+                      value={decisionId}
+                      disabled={approvedDecisions.length === 0 || planning || submitting}
                       onChange={(e) => {
-                        setFillBasis(e.currentTarget.value === 'close' ? 'close' : 'open');
+                        setDecisionId(e.currentTarget.value);
                         setPlan(null);
-                        setDispatchError('');
                       }}
+                      data-rsi-m5-decision=""
                     >
-                      <option value="open">次一交易日开盘价</option>
-                      <option value="close">次一交易日收盘价</option>
+                      {approvedDecisions.length === 0 ? (
+                        <option value="">暂无已批准决定</option>
+                      ) : (
+                        approvedDecisions.map((item, idx) => (
+                          <option key={item.id} value={item.id} title={item.id}>
+                            {formatDecisionOptionLabel(item, idx)}
+                          </option>
+                        ))
+                      )}
                     </Select>
                   )}
                 </Field>
-              </div>
 
-              <div className="rsi-m5-toggle-row">
-                <ToggleSwitch
-                  label="计入 PIT 核验分红"
-                  description="仅使用经拆分安全核验的现金分红事件，缺失则显式报缺口"
-                  checked={includeDividends}
-                  disabled={planning || submitting}
-                  onChange={(e) => {
-                    setIncludeDividends(e.currentTarget.checked);
-                    setPlan(null);
-                    setDispatchError('');
-                  }}
-                />
-                <ToggleSwitch
-                  label="绑定 PIT 回放凭据"
-                  description="仅限 M5 历史回测，M6 模拟仍严格要求券商对账单"
-                  checked={bindPitReceipt}
-                  disabled={planning || submitting}
-                  onChange={(e) => {
-                    setBindPitReceipt(e.currentTarget.checked);
-                    setPlan(null);
-                    setDispatchError('');
-                  }}
-                />
-              </div>
+                <Field label="ETF 投资载体" required>
+                  {(attrs) => (
+                    <Select
+                      {...attrs}
+                      value={symbol}
+                      disabled={planning || submitting}
+                      onChange={(e) => {
+                        setSymbol(e.currentTarget.value);
+                        setPlan(null);
+                      }}
+                      data-rsi-m5-vehicle=""
+                    >
+                      {vehiclesData.items.map((item) => (
+                        <option key={item.symbol} value={item.symbol}>
+                          {item.symbol} · {item.name}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                </Field>
 
-              {selectedVehicle ? (
-                <div className="rsi-m5-meta-strip" data-rsi-m5-vehicle-meta="">
-                  <span className="rsi-m5-meta-item">
-                    上市日 <strong className="rsi-num-inline">{selectedVehicle.listed_at || '--'}</strong>
-                  </span>
-                  <span className="rsi-m5-meta-item">
-                    日线覆盖{' '}
-                    <strong className="rsi-num-inline">
-                      {selectedVehicle.bar_start || '--'} .. {selectedVehicle.bar_end || '--'} (
-                      {formatNumber(selectedVehicle.bar_count, 0)} 条)
-                    </strong>
-                  </span>
-                  <span className="rsi-m5-meta-item">
-                    净值记录{' '}
-                    <strong className="rsi-num-inline">{formatNumber(selectedVehicle.nav_count, 0)}</strong>
-                  </span>
-                  <span className="rsi-m5-meta-item">
-                    每手份额 <strong className="rsi-num-inline">{formatNumber(selectedVehicle.lot, 0)}</strong>
-                  </span>
-                  <span className="rsi-m5-meta-item">
-                    币种 <strong>{selectedVehicle.currency || '--'}</strong>
-                  </span>
+                <Field label="初始本金 (CNY)" required>
+                  {(attrs) => (
+                    <input
+                      {...attrs}
+                      className="rwb-input rsi-num-inline"
+                      type="number"
+                      min={1}
+                      step="any"
+                      value={initialCash}
+                      disabled={planning || submitting}
+                      onChange={(e) => {
+                        setInitialCash(e.currentTarget.value);
+                        setPlan(null);
+                        setDispatchError('');
+                      }}
+                    />
+                  )}
+                </Field>
+
+                <div className="rsi-m5-config-actions">
+                  <Button
+                    variant="secondary"
+                    pending={planning}
+                    disabled={!decisionId || !symbol || planning || submitting}
+                    onClick={() => void handleGeneratePlan()}
+                    data-rsi-m5-plan-btn=""
+                  >
+                    {planning ? '正在生成…' : '生成回测方案'}
+                  </Button>
+                  <Button
+                    variant="primary"
+                    pending={submitting}
+                    disabled={!plan || !onSubmitBacktest || planning || submitting}
+                    onClick={() => void handleDispatchBacktest()}
+                    data-rsi-m5-execute-btn=""
+                  >
+                    {submitting ? '正在执行…' : '执行账户回测'}
+                  </Button>
                 </div>
-              ) : null}
+              </div>
+
+              <details
+                className="rsi-m5-advanced"
+                data-rsi-m5-advanced=""
+                open={advancedOpen}
+                onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}
+              >
+                <summary className="rsi-m5-advanced-summary">
+                  <span className="rsi-m5-advanced-label">
+                    <ShellIcon name="sliders" className="ui-icon" />
+                    交易成本与执行口径
+                  </span>
+                  <span
+                    className="rsi-m5-advanced-digest rsi-ellipsis rsi-num-inline"
+                    data-tooltip={advancedDigest}
+                  >
+                    {advancedDigest}
+                  </span>
+                </summary>
+
+                <div className="rsi-m5-advanced-body">
+                  <div className="rsi-m5-form-grid">
+                    <Field label="模拟账户标识" required>
+                      {(attrs) => (
+                        <input
+                          {...attrs}
+                          className="rwb-input"
+                          type="text"
+                          value={accountId}
+                          disabled={planning || submitting}
+                          onChange={(e) => {
+                            setAccountId(e.currentTarget.value);
+                            setPlan(null);
+                            setDispatchError('');
+                          }}
+                        />
+                      )}
+                    </Field>
+
+                    <Field label="双边费率 (bps)">
+                      {(attrs) => (
+                        <input
+                          {...attrs}
+                          className="rwb-input rsi-num-inline"
+                          type="number"
+                          min={0}
+                          step="0.5"
+                          value={feeBps}
+                          disabled={planning || submitting}
+                          onChange={(e) => {
+                            setFeeBps(e.currentTarget.value);
+                            setPlan(null);
+                            setDispatchError('');
+                          }}
+                        />
+                      )}
+                    </Field>
+
+                    <Field label="冲击滑点 (bps)">
+                      {(attrs) => (
+                        <input
+                          {...attrs}
+                          className="rwb-input rsi-num-inline"
+                          type="number"
+                          min={0}
+                          step="0.5"
+                          value={slippageBps}
+                          disabled={planning || submitting}
+                          onChange={(e) => {
+                            setSlippageBps(e.currentTarget.value);
+                            setPlan(null);
+                            setDispatchError('');
+                          }}
+                        />
+                      )}
+                    </Field>
+
+                    <Field label="成交价基准">
+                      {(attrs) => (
+                        <Select
+                          {...attrs}
+                          value={fillBasis}
+                          disabled={planning || submitting}
+                          onChange={(e) => {
+                            setFillBasis(e.currentTarget.value === 'close' ? 'close' : 'open');
+                            setPlan(null);
+                            setDispatchError('');
+                          }}
+                        >
+                          <option value="open">次一交易日开盘价</option>
+                          <option value="close">次一交易日收盘价</option>
+                        </Select>
+                      )}
+                    </Field>
+                  </div>
+
+                  <div className="rsi-m5-toggle-row">
+                    <ToggleSwitch
+                      label="计入 PIT 核验分红"
+                      description="仅使用经拆分安全核验的现金分红事件，缺失则显式报缺口"
+                      checked={includeDividends}
+                      disabled={planning || submitting}
+                      onChange={(e) => {
+                        setIncludeDividends(e.currentTarget.checked);
+                        setPlan(null);
+                        setDispatchError('');
+                      }}
+                    />
+                    <ToggleSwitch
+                      label="绑定 PIT 回放凭据"
+                      description="仅限 M5 历史回测，M6 模拟仍严格要求券商对账单"
+                      checked={bindPitReceipt}
+                      disabled={planning || submitting}
+                      onChange={(e) => {
+                        setBindPitReceipt(e.currentTarget.checked);
+                        setPlan(null);
+                        setDispatchError('');
+                      }}
+                    />
+                    <RefreshButton
+                      size="sm"
+                      label="刷新载体"
+                      loading={refreshingVehicles}
+                      onClick={() => void loadVehicles(true)}
+                    />
+                  </div>
+
+                  {selectedVehicle ? (
+                    <div className="rsi-m5-meta-strip" data-rsi-m5-vehicle-meta="">
+                      <span className="rsi-m5-meta-item">
+                        PIT 湖可用 <strong className="rsi-num-inline">{vehiclesData.items.length} 只载体</strong>
+                      </span>
+                      <span className="rsi-m5-meta-item">
+                        上市日 <strong className="rsi-num-inline">{selectedVehicle.listed_at || '--'}</strong>
+                      </span>
+                      <span className="rsi-m5-meta-item">
+                        日线覆盖{' '}
+                        <strong className="rsi-num-inline">
+                          {selectedVehicle.bar_start || '--'} .. {selectedVehicle.bar_end || '--'} (
+                          {formatNumber(selectedVehicle.bar_count, 0)} 条)
+                        </strong>
+                      </span>
+                      <span className="rsi-m5-meta-item">
+                        净值记录{' '}
+                        <strong className="rsi-num-inline">{formatNumber(selectedVehicle.nav_count, 0)}</strong>
+                      </span>
+                      <span className="rsi-m5-meta-item">
+                        每手份额 <strong className="rsi-num-inline">{formatNumber(selectedVehicle.lot, 0)}</strong>
+                      </span>
+                      <span className="rsi-m5-meta-item">
+                        币种 <strong>{selectedVehicle.currency || '--'}</strong>
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+              </details>
             </div>
-          </details>
+          ) : null}
         </>
       ) : null}
 
@@ -1244,29 +1300,6 @@ export function RsiBacktestPanel({
 
       {activePreview ? (
         <div className="rsi-m5m7-subblock" data-rsi-m5-results="">
-          <div className="rsi-m5m7-subhead">
-            <h3>回测绩效与净值走势</h3>
-            <div className="rsi-m5m7-actions">
-              {plan ? (
-                <>
-                  <Badge tone="neutral" size="sm">
-                    事件 {plan.events.length} 条
-                  </Badge>
-                  <Badge
-                    tone={plan.receipt_bound ? 'success' : 'warning'}
-                    size="sm"
-                    data-tooltip={`事件摘要 SHA256: ${plan.events_sha256}`}
-                  >
-                    {plan.receipt_bound ? 'PIT 凭据已绑定' : '未绑定凭据'}
-                  </Badge>
-                </>
-              ) : null}
-              <Badge tone={plan ? 'info' : 'neutral'} size="sm">
-                {plan ? '方案预演（未落账）' : '最近落账回测'}
-              </Badge>
-            </div>
-          </div>
-
           {activeGaps.length > 0 ? (
             <StatusBanner
               tone="warning"
