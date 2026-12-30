@@ -5296,6 +5296,20 @@ test('Compare Studio V2: client previewCompare V2 params, layered tabs (chart+be
     const pngBtn = stockStudio.querySelector('[data-compare-export-png="true"]');
     assert.ok(pngBtn, 'Chart view renders one-click PNG export button');
     assert.equal(pngBtn.getAttribute('data-tooltip'), '导出 PNG 图表');
+    const compareCardSrc = fs.readFileSync(
+      path.join(ROOT, 'app/research_web/ui_frontend/src/fingpt/FinGPTCompareCard.tsx'),
+      'utf8',
+    );
+    assert.match(
+      compareCardSrc,
+      /data:image\/svg\+xml;charset=utf-8,\$\{encodeURIComponent\(svgMarkup\)\}/,
+      'PNG export must load SVG via data: URI to comply with CSP img-src self data:',
+    );
+    assert.doesNotMatch(
+      compareCardSrc,
+      /image\/svg\+xml[\s\S]{0,120}createObjectURL/,
+      'PNG export must never load SVG via blob: URL blocked by CSP',
+    );
 
     // 2b. Clean round Y-axis ticks clamped >= 0 (no negative -309) + refline behind line curves (zero occlusion)
     const chartFig = stockStudio.querySelector('[data-compare-pane="chart"] [data-interactive-chart="true"]');
