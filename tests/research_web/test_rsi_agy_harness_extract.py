@@ -421,30 +421,57 @@ def test_extract_agy_direct_json_and_fenced_wrapper_and_dispatch_order(tmp_path,
     assert call["shell"] is False
     assert call["argv"] == [
         str(agy_bin),
-        "-p",
+        "--input-format",
+        "stream-json",
         "--output-format",
-        "json",
+        "stream-json",
         "--disable-slash-commands",
         "--model",
         "gemini-4-neon-high",
     ]
-    assert "中证红利 PB 分位策略正文引文" in call["stdin_input"]
+    stdin_msg = json.loads(call["stdin_input"].strip())
+    assert stdin_msg["type"] == "user"
+    assert stdin_msg["message"]["role"] == "user"
+    assert "中证红利 PB 分位策略正文引文" in stdin_msg["message"]["content"]
     assert "中证红利" not in " ".join(call["argv"])
 
-    # Case 2: agy --output-format json wrapper with markdown-fenced JSON inside `result`.
-    wrapped = {
-        "type": "result",
-        "subtype": "success",
-        "is_error": False,
-        "result": "以下是结构化提取结果：\n```json\n"
-        + json.dumps({"items": [expected_item]}, ensure_ascii=False)
-        + "\n```",
-    }
-    fake_popen_wrapped = _FakePopen(stdout=json.dumps(wrapped, ensure_ascii=False))
+    # Case 2: agy 1.6.4 stream-json NDJSON with nested {"event": "result", "result": {"status": "OK", "response": ...}}.
+    stream_lines = "\n".join(
+        [
+            json.dumps({"event": "turn_start", "turn": 1}),
+            json.dumps(
+                {
+                    "event": "result",
+                    "result": {
+                        "status": "OK",
+                        "response": "以下是结构化提取结果：\n```json\n"
+                        + json.dumps({"items": [expected_item]}, ensure_ascii=False)
+                        + "\n```",
+                        "error": "",
+                    },
+                },
+                ensure_ascii=False,
+            ),
+        ]
+    )
+    fake_popen_wrapped = _FakePopen(stdout=stream_lines)
     monkeypatch.setattr(sources.subprocess, "Popen", fake_popen_wrapped)
 
     items_wrapped = sources.extract(store, "alice", doc, policy=saved_grant, dispatch=lambda: None)
     assert items_wrapped == [expected_item]
+
+    # Case 3: nested {"event": "result", "result": {"status": "ERROR", "error": ...}} fails closed as extraction_failed.
+    err_stream = json.dumps(
+        {
+            "event": "result",
+            "result": {"status": "ERROR", "response": "", "error": "model quota exhausted"},
+        },
+        ensure_ascii=False,
+    )
+    monkeypatch.setattr(sources.subprocess, "Popen", _FakePopen(stdout=err_stream))
+    with pytest.raises(StoreError) as exc_info:
+        sources.extract(store, "alice", doc, policy=saved_grant, dispatch=lambda: None)
+    assert exc_info.value.code == "extraction_failed"
 
 
 def test_extract_agy_variant_resolution_with_and_without_variant_model_id(tmp_path, monkeypatch):
@@ -509,9 +536,10 @@ def test_extract_agy_variant_resolution_with_and_without_variant_model_id(tmp_pa
     assert len(paid_result["items"]) == 1
     assert popen_effort.calls[0]["argv"] == [
         str(agy_bin),
-        "-p",
+        "--input-format",
+        "stream-json",
         "--output-format",
-        "json",
+        "stream-json",
         "--disable-slash-commands",
         "--model",
         "gemini-4-neon",
@@ -529,9 +557,10 @@ def test_extract_agy_variant_resolution_with_and_without_variant_model_id(tmp_pa
     assert isinstance(paid_result_b, dict) and paid_result_b["amount"] == 20
     assert popen_variant.calls[0]["argv"] == [
         str(agy_bin),
-        "-p",
+        "--input-format",
+        "stream-json",
         "--output-format",
-        "json",
+        "stream-json",
         "--disable-slash-commands",
         "--model",
         "gemini-4-neon-high",

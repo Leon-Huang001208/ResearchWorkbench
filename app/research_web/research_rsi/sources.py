@@ -656,9 +656,10 @@ def _build_harness_cli_argv(
     if adapter_type in {"antigravity", "agy"}:
         argv = [
             binary,
-            "-p",
+            "--input-format",
+            "stream-json",
             "--output-format",
-            "json",
+            "stream-json",
             "--disable-slash-commands",
             "--model",
             concrete_model,
@@ -841,14 +842,26 @@ def _parse_json_dict_text(raw: str) -> dict | None:
 
 def _unwrap_harness_payload(payload: dict) -> tuple[str | None, dict | None, bool]:
     etype = str(payload.get("type") or payload.get("event") or "").strip().lower()
-    if payload.get("is_error") is True or etype == "error":
+    status = str(payload.get("status") or "").strip().upper()
+    err_val = payload.get("error")
+    if (
+        payload.get("is_error") is True
+        or etype == "error"
+        or status == "ERROR"
+        or (isinstance(err_val, str) and bool(err_val.strip()))
+        or (isinstance(err_val, dict) and bool(err_val))
+    ):
         return None, None, True
     if isinstance(payload.get("items"), list):
         return None, payload, False
     for key in ("result", "response", "text", "output", "content"):
         val = payload.get(key)
-        if isinstance(val, dict) and isinstance(val.get("items"), list):
-            return None, val, False
+        if isinstance(val, dict):
+            if isinstance(val.get("items"), list):
+                return None, val, False
+            inner_text, direct_obj, is_err = _unwrap_harness_payload(val)
+            if is_err or direct_obj is not None or inner_text is not None:
+                return inner_text, direct_obj, is_err
         if isinstance(val, str) and val.strip():
             return val, None, False
     msg = payload.get("message")
@@ -921,6 +934,16 @@ def _invoke_harness_extract(plan: dict, *, system_prompt: str, user_prompt: str)
     from ..harness_registry.discovery import search_path
 
     stdin_prompt = f"{system_prompt}\n\n{user_prompt}"
+    if plan.get("adapter_type") in {"antigravity", "agy"}:
+        stdin_payload = (
+            json.dumps(
+                {"type": "user", "message": {"role": "user", "content": stdin_prompt}},
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
+    else:
+        stdin_payload = stdin_prompt
     env = {**os.environ, "PATH": search_path()}
     timeout_s = plan["timeout_seconds"]
     with tempfile.TemporaryDirectory(prefix="rsi-harness-") as tmp_dir:
@@ -947,7 +970,7 @@ def _invoke_harness_extract(plan: dict, *, system_prompt: str, user_prompt: str)
             raise StoreError("模型提取执行失败", "extraction_failed", 503) from None
 
         try:
-            stdout, stderr = proc.communicate(input=stdin_prompt, timeout=timeout_s)
+            stdout, stderr = proc.communicate(input=stdin_payload, timeout=timeout_s)
         except subprocess.TimeoutExpired:
             _terminate_subprocess_group(proc)
             with suppress(subprocess.TimeoutExpired, OSError):
