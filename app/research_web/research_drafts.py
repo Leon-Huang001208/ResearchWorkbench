@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from core.observability import get_logger
 
+from .research_rsi import simulation, sources
 from .store import Store, StoreError
 
 log = get_logger(__name__)
@@ -82,6 +83,11 @@ class ResearchDrafts:
         self.store = store
         self.owner = owner
 
+    def resolve(self, source_id: str, version: str) -> dict:
+        if source_id == "dividend-sample":
+            return resolve_source(self.owner, source_id, version)
+        return sources.resolve_source(self.store, self.owner, source_id, version)
+
     def sources(self) -> list[dict]:
         result = []
         for key in _SAMPLES:
@@ -90,7 +96,7 @@ class ResearchDrafts:
             except StoreError as exc:
                 if exc.code not in _RESTRICTED:
                     raise
-        return result
+        return result + sources.list_sources(self.store, self.owner)
 
     @property
     def _account(self):
@@ -115,7 +121,7 @@ class ResearchDrafts:
 
     def _read(self, row: dict) -> dict:
         try:
-            source = resolve_source(self.owner, row["source_id"], row["version"])
+            source = self.resolve(row["source_id"], row["version"])
         except StoreError as exc:
             if exc.code not in _RESTRICTED:
                 raise
@@ -132,7 +138,7 @@ class ResearchDrafts:
 
     def preview(self, ref: SourceRef) -> dict:
         with self.store.write_lock:
-            source = resolve_source(self.owner, ref.source_id, ref.version)
+            source = self.resolve(ref.source_id, ref.version)
             matches = [
                 self._view(row, source)
                 for row in self._account.get("items", {}).values()
@@ -162,7 +168,7 @@ class ResearchDrafts:
                 raise StoreError("请选择材料", "invalid_request", 422)
             replay = receipt is not None and receipt["fingerprint"] == fingerprint
             target = self._row(receipt["id"]) if replay else target
-            source = resolve_source(self.owner, target["source_id"], target["version"])
+            source = self.resolve(target["source_id"], target["version"])
             if replay:
                 return self._view(target, source)
             if receipt:
@@ -172,10 +178,23 @@ class ResearchDrafts:
                 log.warning("research_draft_capacity_reached")
                 raise StoreError("当前账号的草稿保存次数已达上限", "draft_capacity", 409)
             key = draft_id or uuid4().hex
+            changed = draft_id is not None and (target["question"], target["as_of"]) != (
+                body.question,
+                body.as_of,
+            )
+            if changed:
+                project = self.store.data.get("research_rsi", {}).get(self.owner, {}).get(key, {})
+                if simulation.unsettled(project.get("records", [])):
+                    raise StoreError(
+                        "模拟未结束、仍在途或尚未核清，请先完成对账或另存为新草稿",
+                        "draft_running",
+                        409,
+                    )
             row = {
                 "id": key,
                 "source_id": target["source_id"],
                 "version": target["version"],
+                "generation": target.get("generation", 0) + int(changed),
                 "question": body.question,
                 "as_of": body.as_of,
             }

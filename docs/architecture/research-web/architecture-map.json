@@ -275,6 +275,7 @@
         "app/research_web/project_task_routes.py",
         "app/research_web/research_drafts.py",
         "app/research_web/research_draft_routes.py",
+        "app/research_web/research_rsi/",
         "app/research_web/claw_routes.py",
         "app/research_web/navigation.py",
         "app/research_web/aihot_routes.py",
@@ -307,7 +308,8 @@
         "docs/architecture/research-web/04-api.md",
         "docs/architecture/research-web/05-security-validation.md",
         "docs/research-web-etf-weekly-production.md",
-        "docs/delivery-center.md"
+        "docs/delivery-center.md",
+        "docs/research-rsi.md"
       ],
       "diagrams": [
         "01-deployment",
@@ -8369,6 +8371,41 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/research-drafts/review-inbox",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/review-inbox",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/research-drafts/review-inbox/{assignment_id}",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/review-inbox/{assignment_id}",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/research-drafts/review-inbox/{assignment_id}",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/review-inbox/{assignment_id}",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/research-drafts/rsi-controls",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/rsi-controls",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/research-drafts/rsi-controls",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/rsi-controls",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/research-drafts/sources",
       "source": "app/research_web/research_draft_routes.py",
       "declaredPath": "/sources",
@@ -8386,6 +8423,27 @@
       "path": "/api/research/research-drafts/{draft_id}",
       "source": "app/research_web/research_draft_routes.py",
       "declaredPath": "/{draft_id}",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/research-drafts/{draft_id}/rsi",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/{draft_id}/rsi",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/research-drafts/{draft_id}/rsi",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/{draft_id}/rsi",
+      "prefix": "/api/research/research-drafts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/research-drafts/{draft_id}/rsi/pages/{page}",
+      "source": "app/research_web/research_draft_routes.py",
+      "declaredPath": "/{draft_id}/rsi/pages/{page}",
       "prefix": "/api/research/research-drafts"
     },
     {
@@ -10140,7 +10198,7 @@
   "reading": {
     "repository": {
       "url": "https://github.com/Leon-Huang001208/ResearchWorkbench",
-      "revision": "030c8a0c57b8752dc3a39ff537da8e6dd4d3cd5e"
+      "revision": "9ac360474c9fd203ee645adc7009d942878f7704"
     },
     "levels": [
       {

@@ -26,9 +26,24 @@ function* group(account, parent, menu, details = []) {
   }
 }
 
+export const rsiDestinations = [
+  ['evidence', '原文证据'], ['coverage', '数据核验'], ['reproduction', '策略复现'], ['review', '研究验收'],
+  ['backtest', '账户回测'], ['simulation', '模拟运行'], ['improvement', '策略改进'], ['inbox', '独立复核'],
+  ['controls', '全局急停'],
+].map(([id, label]) => [`rsi-${id}`, label, `#/fingpt?view=projects&rsi=${id}`]);
+
 export function* siteCases() {
   const fingpt = ['#/fingpt?view=ask', '#/fingpt?view=projects'];
-  yield* group(member, fingpt[0], fingpt, [['#/fingpt?project=default&view=projects', fingpt[1]]]);
+  const rsi = rsiDestinations.map(([, , href]) => href);
+  yield* group(member, fingpt[0], [...fingpt, ...rsi], [
+    ['#/fingpt?project=default&view=projects', fingpt[1]],
+  ]);
+  // Carry the selected project across research stages. Inbox and stop controls are account-wide.
+  const scoped = rsi.map(href => /rsi=(inbox|controls)$/.test(href) ? href : `${href}&draft_id=project-1`);
+  for (const [i, href] of rsi.entries()) {
+    yield { account: member, hash: `${href}&draft_id=project-1`, parent: fingpt[0],
+      menu: [...fingpt, ...scoped], current: scoped[i] };
+  }
   const market = ['#/market', '#/market?view=ranking', '#/market?view=sectors'];
   yield* group(member, market[0], market, [
     ['#/market?x=1&view=ranking', market[1]], ['#/market?x=1&view=sectors', market[2]],

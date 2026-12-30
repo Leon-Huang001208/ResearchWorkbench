@@ -124,6 +124,10 @@ export function parseRoute(hash = '') {
     route.projectId = /^(default|project-[a-f0-9]{32})$/.test(params.get('project') || '') ? params.get('project') : 'default';
   }
   if (['claw', 'fingpt'].includes(page) && (params.has('view') || params.has('project'))) {
+    if (page === 'fingpt' && params.get('view') === 'projects' && params.has('rsi')) {
+      route.rsiView = params.get('rsi');
+      if (params.getAll('draft_id').length === 1) route.rsiDraft = params.get('draft_id');
+    }
     route.clawView = (page === 'claw' ? ['projects','plans','skills'] : ['projects']).includes(params.get('view')) ? params.get('view') : 'sessions';
     route.projectId = /^(default|project-[a-f0-9]{32})$/.test(params.get('project') || '') ? params.get('project') : 'default';
   }
