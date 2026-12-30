@@ -661,7 +661,11 @@ export function RsiBacktestPanel({
                   type="text"
                   value={accountId}
                   disabled={planning || submitting}
-                  onChange={(e) => setAccountId(e.currentTarget.value)}
+                  onChange={(e) => {
+                    setAccountId(e.currentTarget.value);
+                    setPlan(null);
+                    setDispatchError('');
+                  }}
                 />
               )}
             </Field>
@@ -676,7 +680,11 @@ export function RsiBacktestPanel({
                   step="any"
                   value={initialCash}
                   disabled={planning || submitting}
-                  onChange={(e) => setInitialCash(e.currentTarget.value)}
+                  onChange={(e) => {
+                    setInitialCash(e.currentTarget.value);
+                    setPlan(null);
+                    setDispatchError('');
+                  }}
                 />
               )}
             </Field>
@@ -691,7 +699,11 @@ export function RsiBacktestPanel({
                   step="0.5"
                   value={feeBps}
                   disabled={planning || submitting}
-                  onChange={(e) => setFeeBps(e.currentTarget.value)}
+                  onChange={(e) => {
+                    setFeeBps(e.currentTarget.value);
+                    setPlan(null);
+                    setDispatchError('');
+                  }}
                 />
               )}
             </Field>
@@ -706,7 +718,11 @@ export function RsiBacktestPanel({
                   step="0.5"
                   value={slippageBps}
                   disabled={planning || submitting}
-                  onChange={(e) => setSlippageBps(e.currentTarget.value)}
+                  onChange={(e) => {
+                    setSlippageBps(e.currentTarget.value);
+                    setPlan(null);
+                    setDispatchError('');
+                  }}
                 />
               )}
             </Field>
@@ -717,7 +733,11 @@ export function RsiBacktestPanel({
                   {...attrs}
                   value={fillBasis}
                   disabled={planning || submitting}
-                  onChange={(e) => setFillBasis(e.currentTarget.value === 'close' ? 'close' : 'open')}
+                  onChange={(e) => {
+                    setFillBasis(e.currentTarget.value === 'close' ? 'close' : 'open');
+                    setPlan(null);
+                    setDispatchError('');
+                  }}
                 >
                   <option value="open">次一交易日开盘价 (open)</option>
                   <option value="close">次一交易日收盘价 (close)</option>
@@ -756,14 +776,22 @@ export function RsiBacktestPanel({
               description="仅使用经拆分安全核验的现金分红事件，缺失则显式报缺口"
               checked={includeDividends}
               disabled={planning || submitting}
-              onChange={(e) => setIncludeDividends(e.currentTarget.checked)}
+              onChange={(e) => {
+                setIncludeDividends(e.currentTarget.checked);
+                setPlan(null);
+                setDispatchError('');
+              }}
             />
             <ToggleSwitch
               label="绑定 PIT 回放凭据"
               description="仅限 M5 历史回测，M6 模拟仍严格要求券商对账单"
               checked={bindPitReceipt}
               disabled={planning || submitting}
-              onChange={(e) => setBindPitReceipt(e.currentTarget.checked)}
+              onChange={(e) => {
+                setBindPitReceipt(e.currentTarget.checked);
+                setPlan(null);
+                setDispatchError('');
+              }}
             />
           </div>
 

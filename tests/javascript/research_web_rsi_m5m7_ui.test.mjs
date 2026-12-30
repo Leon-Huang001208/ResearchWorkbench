@@ -81,6 +81,12 @@ test('RSI M5 RsiBacktestPanel: formatting (+ prefix, -- missing), 6-factor attri
   assert.match(src, /data-rsi-m5-manual-fallback=""/);
   assert.match(src, /<details\b/);
   assert.match(src, /data-rsi-m5-gaps=""/);
+  // Every plan parameter onChange handler must invalidate stale plan via setPlan(null)
+  const setPlanClears = [...src.matchAll(/setPlan\(null\)/g)].length;
+  assert.ok(
+    setPlanClears >= 9,
+    `Expected all 9 plan inputs to call setPlan(null) on change, found ${setPlanClears}`,
+  );
 
   const mod = await loadPureHelpersFromTsx(BACKTEST_TSX, 'export function RsiBacktestPanel(');
 
@@ -171,6 +177,9 @@ test('RSI M6 RsiSimulationCockpit: 4-condition freeze checklist, stop/reconcile/
   assert.match(src, /data-rsi-m6-reconcile-banner=""/);
   assert.match(src, /data-rsi-m6-approval-separation=""/);
   assert.match(src, /ShellIcon[\s\S]*checkCircle[\s\S]*warning/);
+  // Missing reconciliation days must use semantic danger token (never market direction rsi-num-pos)
+  assert.match(src, /missingReconciliationDays[\s\S]*rsi-num-danger/);
+  assert.doesNotMatch(src, /rsi-num-pos/);
 
   const rsiModelCode = stripTypeScriptTypes(fs.readFileSync(RSI_MODEL_TS, 'utf-8'));
   const rsiModelUrl = `data:text/javascript;base64,${Buffer.from(rsiModelCode, 'utf-8').toString('base64')}`;

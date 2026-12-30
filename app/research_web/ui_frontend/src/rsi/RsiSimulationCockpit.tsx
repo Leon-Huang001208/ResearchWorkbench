@@ -606,7 +606,7 @@ export function RsiSimulationCockpit({
                 <strong
                   className={`rsi-num-inline ${
                     run.missingReconciliationDays && run.missingReconciliationDays > 0
-                      ? 'rsi-num-pos'
+                      ? 'rsi-num-danger'
                       : ''
                   }`}
                   data-rsi-m6-missing-days=""

@@ -78,6 +78,14 @@
   color: var(--muted);
 }
 
+.rsi-num-danger {
+  color: var(--color-danger);
+}
+
+.rsi-num-warning {
+  color: var(--color-warning);
+}
+
 .rsi-ellipsis {
   min-inline-size: 0;
   overflow: hidden;
