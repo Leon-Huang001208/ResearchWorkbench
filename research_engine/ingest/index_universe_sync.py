@@ -29,7 +29,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from .daily_equity_sync import BARS_COLS, DIM_ASSET_COLS, strip_proxies
+from .daily_equity_sync import BAR_COLS, DIM_ASSET_COLS, strip_proxies
 from .lake_store import (
     DB_PATH,
     LAKE_ROOT,
@@ -207,8 +207,8 @@ def _latest_cn_trade_date(conn: Any, fallback: str) -> str:
 def _insert_ignore_bars(conn: Any, rows: Sequence[tuple[Any, ...]]) -> int:
     if not rows:
         return 0
-    placeholders = ",".join("?" for _ in BARS_COLS)
-    cols = ",".join(BARS_COLS)
+    placeholders = ",".join("?" for _ in BAR_COLS)
+    cols = ",".join(BAR_COLS)
     before = conn.total_changes
     conn.executemany(
         f"INSERT OR IGNORE INTO bars_daily_raw ({cols}) VALUES ({placeholders})",
@@ -649,7 +649,7 @@ def sync_full_index_universe_daily_snapshot(
 
         dim_written = upsert_many(conn, "dim_assets", DIM_ASSET_COLS, dim_rows)
         ignore_written = _insert_ignore_bars(conn, bar_rows_ignore)
-        upsert_written = upsert_many(conn, "bars_daily_raw", BARS_COLS, bar_rows_upsert)
+        upsert_written = upsert_many(conn, "bars_daily_raw", BAR_COLS, bar_rows_upsert)
         total_bars_written = ignore_written + upsert_written
         update_watermark(
             conn,
@@ -992,7 +992,7 @@ def sync_global_indices_daily_incremental(
             if dim_rows:
                 upsert_many(conn, "dim_assets", DIM_ASSET_COLS, dim_rows)
             if bar_rows:
-                written = upsert_many(conn, "bars_daily_raw", BARS_COLS, bar_rows)
+                written = upsert_many(conn, "bars_daily_raw", BAR_COLS, bar_rows)
             if latest_date:
                 update_watermark(
                     conn,
@@ -1133,7 +1133,7 @@ def backfill_csi_universe_history(
                 completed += 1
         with lake_write_lock(lake_root), connect_research(db_path) as conn:
             if batch_rows:
-                written_total += upsert_many(conn, "bars_daily_raw", BARS_COLS, batch_rows)
+                written_total += upsert_many(conn, "bars_daily_raw", BAR_COLS, batch_rows)
             upsert_checkpoint(
                 conn,
                 checkpoint_key=ckpt_key,
@@ -1269,7 +1269,7 @@ def backfill_cni_universe_history(
                 completed += 1
         with lake_write_lock(lake_root), connect_research(db_path) as conn:
             if batch_rows:
-                written_total += upsert_many(conn, "bars_daily_raw", BARS_COLS, batch_rows)
+                written_total += upsert_many(conn, "bars_daily_raw", BAR_COLS, batch_rows)
             upsert_checkpoint(
                 conn,
                 checkpoint_key=ckpt_key,
