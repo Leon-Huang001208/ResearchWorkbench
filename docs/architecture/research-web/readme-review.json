@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "阶段 B 数据层架构收口：新增纯标准库 L0 共享内核 core/lake_common.py 统一收口 WorkDisk UUID、SQLite PRAGMA、来源映射表与基础解析工具，并将 LocalDataReader 中的 Option-A Unified Lake 读穿引擎拆分为独立 unified_lake_reader.py（reader.py 3159→1461 行），同时沉淀 DataHub 之前遗留栈的精确引用与退旧清单。",
-  "reason": "纯内部模块重构与公共内核下沉，保持 LocalDataReader 全部公开/测试兼容接口不变，未新增 HTTP 路由、端口、安装流程、核心依赖或部署拓扑。"
+  "summary": "DataHub 中心本地仓接口改接直读真实 WorkDisk Option-A 统一数据湖（data_catalog / sync_watermarks / sync_runs / sync_gaps / 磁盘占用）并防护误建旧 market-data 目录，同时彻底移除已废弃的 core/connectors/、services/market_data_scheduler.py 及 13 个旧连接器单测，将 layer-boundaries.json 遗留白名单由 6 收紧至 5。",
+  "reason": "复用既有 /api/research/data/local-store/* HTTP 路由与 DataHubCenterWorkspace 前端契约，移除无生产使用的第一代遗留连接器代码，未新增 HTTP 路由、端口、安装流程、核心依赖或部署拓扑。"
 }

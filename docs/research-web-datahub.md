@@ -2,6 +2,10 @@
 
 `WarehouseBridge.read` 在行渲染和来源元数据回调完成后复核原主体的读取权与导出权。普通查询和历史时点查询均需通过复核才能返回原件及结果行。
 
+> **2026-12-31 DataHub 中心本地仓改接统一湖 & 退役第一代遗留连接器**：`UnifiedLakeReaderMixin` 新增 `unified_lake_status_summary()` 与 `unified_lake_list_open_gaps()`，`/api/research/data/local-store/{status,datasets/{id}/gaps}` 在未初始化旧 `market-data` 目录时直读真实 WorkDisk Option-A 统一数据湖（`data_catalog`/`sync_watermarks`/`sync_runs`/`sync_gaps`/`raw_originals` 与真实磁盘体积），`POST /sync` 增加 409 防护避免误建旧目录；同步物理删除已废弃的 `core/connectors/`、`services/market_data_scheduler.py` 及 13 个旧连接器单测，并将 `layer-boundaries.json` `core_legacy_ratchet` 白名单由 6 收紧至 5。
+
+<!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"复用既有 /api/research/data/local-store/* 接口与前端 LocalStoreStatusData 契约直读 Option-A 统一数据湖，并删除零生产使用的第一代遗留连接器模块，不新增路由、依赖或部署拓扑。","diagrams":[]} -->
+
 > **2026-12-30 数据层阶段 B 读穿拆分与 L0 共享内核收口**：新增纯标准库 `core/lake_common.py`（零 `pydantic`/上层依赖）作为 `WORKDISK_APFS_UUID`、`LAKE_SOURCE_TO_DATAHUB`、`apply_sqlite_perf_pragmas`、`safe_float`、`strip_proxies` 单一真相源，同时被 `app/research_web/local_store/` 与 `research_engine/ingest/` 共用；将 `app/research_web/local_store/reader.py`（3,159 行）中的主力 Option-A Unified Lake 读穿引擎拆分为独立 `app/research_web/local_store/unified_lake_reader.py`（`reader.py` 降至 1,461 行，100% 兼容既有接口）。
 
 <!-- architecture-review {"group":"datahub","structure":"unchanged","reason":"阶段 B 仅做纯标准库 L0 公共内核下沉与 LocalDataReader 内部拆分（reader.py + unified_lake_reader.py），不改变外部路由、数据契约、权限边界或部署拓扑。","diagrams":[]} -->

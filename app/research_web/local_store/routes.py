@@ -96,6 +96,22 @@ class LocalStoreSyncRequest(BaseModel):
         return self
 
 
+def _resolve_reader(request: Request) -> Any:
+    service = getattr(request.app.state, "research", None)
+    return getattr(service, "local_reader", None)
+
+
+def _legacy_store_initialized(store: LocalDataStore) -> bool:
+    try:
+        return (
+            not store.root.is_symlink()
+            and store.manifest_path.is_file()
+            and store.catalog_path.is_file()
+        )
+    except OSError:
+        return False
+
+
 def _resolve_store(request: Request) -> LocalDataStore:
     service = getattr(request.app.state, "research", None)
     local_sync = getattr(service, "local_sync", None)
@@ -123,9 +139,18 @@ def _resolve_engine(request: Request) -> LocalSyncEngine:
 async def local_store_status(request: Request) -> dict[str, Any]:
     """Return sanitized WorkDisk readiness, dataset coverage, watermarks, runs, and byte usage."""
     store = _resolve_store(request)
-    summary = await asyncio.to_thread(store.status_summary)
+    reader = _resolve_reader(request)
     service = getattr(request.app.state, "research", None)
     local_sync = getattr(service, "local_sync", None)
+    summary: dict[str, Any] | None = None
+    if (
+        not _legacy_store_initialized(store)
+        and reader is not None
+        and callable(getattr(reader, "unified_lake_status_summary", None))
+    ):
+        summary = await asyncio.to_thread(reader.unified_lake_status_summary)
+    if summary is None:
+        summary = await asyncio.to_thread(store.status_summary)
     summary["scheduler"] = (
         local_sync.activity_witness()
         if local_sync is not None
@@ -142,9 +167,29 @@ async def local_store_dataset_gaps(
     limit: int = Query(default=200, ge=1, le=2000),
 ) -> Any:
     """Return open gap records recorded for a dataset."""
+    store = _resolve_store(request)
+    reader = _resolve_reader(request)
+    if (
+        not _legacy_store_initialized(store)
+        and reader is not None
+        and callable(getattr(reader, "unified_lake_list_open_gaps", None))
+    ):
+        unified_items = await asyncio.to_thread(
+            reader.unified_lake_list_open_gaps,
+            dataset_id,
+            symbol=symbol,
+            limit=limit,
+        )
+        if unified_items is not None:
+            return {
+                "dataset_id": dataset_id,
+                "symbol": symbol,
+                "limit": limit,
+                "count": len(unified_items),
+                "items": unified_items,
+            }
     if dataset_id not in DATASET_REGISTRY:
         raise StoreError("数据集不存在", "unknown_dataset", 404)
-    store = _resolve_store(request)
     try:
         items = await asyncio.to_thread(
             store.list_open_gaps,
@@ -214,6 +259,26 @@ async def trigger_local_store_sync(request: Request) -> Any:
         return JSONResponse(
             {"error": {"code": "invalid_request", "message": "同步请求参数非法"}},
             status_code=422,
+        )
+
+    service = getattr(request.app.state, "research", None)
+    store = _resolve_store(request)
+    reader = _resolve_reader(request)
+    if (
+        getattr(service, "local_sync", None) is None
+        and not _legacy_store_initialized(store)
+        and reader is not None
+        and callable(getattr(reader, "_get_lake_ro", None))
+        and await asyncio.to_thread(reader._get_lake_ro) is not None
+    ):
+        return JSONResponse(
+            {
+                "error": {
+                    "code": "unified_lake_managed_externally",
+                    "message": "当前主库为 WorkDisk Option-A 统一数据湖，由定时管道（08:30 / 17:15 pit_lake_schedule.py）增量维护，不再写入旧版 market-data 目录。",
+                }
+            },
+            status_code=409,
         )
 
     engine = _resolve_engine(request)

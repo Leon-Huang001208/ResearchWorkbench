@@ -15528,6 +15528,8 @@ Classes:
   - methods: check_categories, check_datasets, check_cadences, check_symbols, check_calendar_date, check_date_order
 
 Functions:
+- `_resolve_reader`
+- `_legacy_store_initialized`
 - `_resolve_store`
 - `_resolve_engine`
 - `local_store_status`
@@ -15660,7 +15662,7 @@ Classes:
   - Read-through execution plan returned by `LocalDataReader.plan_read_through`.
 - `UnifiedLakeReaderMixin`
   - Thread-local RO connection pool and Option-A unified lake read-through methods.
-  - methods: _lake_db_path, _apply_lake_ro_pragmas, _open_lake_ro, _invalidate_lake_ro, _get_lake_ro, close, __del__, _lake_has_market_calendar, _lake_calendar_dates, _lake_plan_bars_daily, _lake_plan_non_bar_query
+  - methods: _lake_db_path, _apply_lake_ro_pragmas, _open_lake_ro, _invalidate_lake_ro, _get_lake_ro, close, __del__, _lake_has_market_calendar, _lake_calendar_dates, _lake_plan_bars_daily, _lake_plan_non_bar_query, _safe_dir_bytes, unified_lake_status_summary, unified_lake_list_open_gaps
 
 Functions:
 - `_utc_now`
@@ -27998,78 +28000,6 @@ Functions:
 - `db_event_to_pydantic`
   - 将 DB CanonicalEvent (payload JSON 列) 转为 Pydantic CanonicalEvent。
 - `_coerce_impact_direction`
-
-
-## `core/connectors/__init__.py`
-
-Module docstring:
-> 数据源连接器 — BaseConnector + DocumentConnector + MarketDataConnector + ConnectorRegistry.
-
-Imports:
-- `core.connectors.base`
-- `core.connectors.registry`
-
-
-## `core/connectors/base.py`
-
-Module docstring:
-> 统一数据源连接器基类 — BaseConnector → DocumentConnector / MarketDataConnector.
-
-Imports:
-- `__future__`
-- `abc`
-- `core.contracts.ingestion_record`
-- `core.observability`
-- `dataclasses`
-- `datetime`
-- `decimal`
-- `typing`
-
-Classes:
-- `DiscoveryItem`
-  - 发现的可抓取对象 — discover() 的返回类型.
-- `RawObject`
-  - 原始数据对象 — fetch() 的返回类型.
-- `ParsedDocument`
-  - 解析后的文档 — DocumentConnector.parse_document() 的返回类型.
-- `ParsedTable`
-  - 解析后的表格数据 — MarketDataConnector.parse_table() 的返回类型.
-- `BaseConnector`
-  - 数据源连接器抽象基类 — 统一生命周期.
-  - methods: __init__, source, datasets, asset_type, health_check, discover, fetch, save_raw, get_metadata, validate_existing, run, _fetch_with_retry, _process_item, _compute_hash
-- `DocumentConnector`
-  - 文档型数据源连接器 — 处理非结构化内容（公告、研报、新闻等）.
-  - methods: asset_type, parse_document, normalize_metadata, persist, _process_item, _process_envelope_json
-- `MarketDataConnector`
-  - 市场数据连接器 — 处理结构化时间序列（行情、估值、成分股等）.
-  - methods: asset_type, parse_table, normalize_bars, _daily_bar_datasets, _build_daily_bar_row, _persist_extra_records, persist, _format_date, _to_decimal, _parse_date, validate_time_series, _process_item
-
-
-## `core/connectors/registry.py`
-
-Module docstring:
-> Connector Registry — 已实例化的数据源连接器注册表.
-
-Imports:
-- `__future__`
-- `core.connectors.base`
-- `core.contracts.ingestion_record`
-- `core.observability`
-- `typing`
-
-Classes:
-- `DatasetRouter`
-  - 数据集级多源路由 — 按 fallback 组优先级自动降级.
-  - methods: __init__, build, get_chain, get_chain_for_source, run_with_fallback, list_groups
-- `ConnectorRegistry`
-  - 数据源连接器注册表 — 管理 connector 实例的注册、发现和生命周期.
-  - methods: __init__, router, run_with_fallback, register, register_class, discover_all, _import_class, get_connector, get_connector_or_raise, get_all_connectors, list_sources, list_datasets, get_health, get_all_health, get_health_summary, stop_all, clear
-
-Functions:
-- `get_connector_registry`
-  - 获取全局 ConnectorRegistry 单例.
-- `reset_connector_registry`
-  - 重置全局注册表（主要用于测试）.
 
 
 ## `core/contracts/__init__.py`
