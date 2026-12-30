@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { Badge, Button, StatusBanner } from './components';
 import { resolveCurrentAccountId } from './device-prefs';
+import { ShellIcon } from './icons';
 import {
   currentHash,
   LocalReportImportControl,
@@ -33,6 +34,7 @@ const controlsPath = '/rsi-controls';
 const inbox = '/review-inbox';
 const projects = '#/fingpt?view=projects';
 type Scope = { hash: string; account: string };
+type DraftMeta = { href?: string; title?: string; question?: string; asOf?: string };
 const valid = ({ hash, account }: Scope) => hash === currentHash() && account === resolveCurrentAccountId();
 function failure(error: unknown) {
   const { status, message } = error as { status?: number; message?: string };
@@ -141,9 +143,14 @@ function Projects({ stage, scope }: { stage: Stage; scope: Scope }) {
       <a href={`#/reports?view=local&${new URLSearchParams({ source_id: uploaded.source_id, version: uploaded.version })}`}>新建研究草稿</a>
     </StatusBanner>}
     {state}{data && !data.items.length && <span>暂无项目，请先保存研究草稿。</span>}
-    {data?.items.map(item => <div className="rwb-draft-row" key={item.id}>
-      {'reason' in item ? <span>草稿 {item.id} · 材料不可用</span> : <>
-        <div className="rwb-draft-copy"><strong>{item.question}</strong><span>{item.source.sample ? '样例' : '真实材料'} · {item.source.title} · 版本 {item.source.version} · {item.as_of} · {item.id}</span></div>
+    {data?.items.map(item => <div className="rwb-draft-row" key={item.id} data-draft-id={item.id}>
+      {'reason' in item ? <span data-tooltip={`项目编号 ${item.id}`}>研究草稿 · 材料不可用</span> : <>
+        <div className="rwb-draft-copy">
+          <strong>{item.question || item.source.title}</strong>
+          <span data-tooltip={`项目编号 ${item.id} · 版本 ${item.source.version}`}>
+            {item.source.sample ? '样例' : '真实材料'} · {item.source.title}{item.as_of ? ` · 研究时点 ${item.as_of}` : ''}
+          </span>
+        </div>
         <a href={stageUrl(stage, item.id)}>进入项目</a>
       </>}
     </div>)}
@@ -169,20 +176,27 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
   const [message, setMessage] = useState('');
   const [workbenchError, setWorkbenchError] = useState('');
   const [dispatchPending, setDispatchPending] = useState(false);
-  const [rawPdfHref, setRawPdfHref] = useState<string | undefined>(undefined);
+  const [draftMeta, setDraftMeta] = useState<DraftMeta | null>(null);
   const dispatchActive = useRef<AbortController | null>(null);
   useEffect(() => () => dispatchActive.current?.abort(), []);
   const reviewer = stage === 'inbox';
-  const draftIdForSource = data && !('reason' in data) && stage === 'evidence' && !reviewer ? data.draft_id : '';
+  const draftIdForSource = data && !('reason' in data) && !reviewer ? data.draft_id : '';
   useEffect(() => {
-    if (!draftIdForSource) { setRawPdfHref(undefined); return; }
+    if (!draftIdForSource) { setDraftMeta(null); return; }
     const controller = new AbortController();
     const current = () => !controller.signal.aborted && valid(scope);
     request<Draft | Restricted>(`/${encodeURIComponent(draftIdForSource)}`, controller.signal)
       .then(draft => {
-        if (current() && !('reason' in draft)) setRawPdfHref(draft.source?.href || undefined);
+        if (current() && !('reason' in draft)) {
+          setDraftMeta({
+            href: draft.source?.href || undefined,
+            title: draft.source?.title || undefined,
+            question: draft.question || undefined,
+            asOf: draft.as_of || undefined,
+          });
+        }
       })
-      .catch(() => { if (current()) setRawPdfHref(undefined); });
+      .catch(() => { if (current()) setDraftMeta(null); });
     return () => controller.abort();
   }, [draftIdForSource, scope.hash, scope.account]);
   if (!data) return state;
@@ -197,6 +211,12 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
     return snapshot.allowed_actions.includes(action);
   });
   const latest = usable[0];
+
+  const sourceTitle = draftMeta?.title?.trim() || undefined;
+  const rawPdfHref = draftMeta?.href;
+  const projectTitle = latest?.question?.trim() || draftMeta?.question?.trim() || sourceTitle || '研究项目';
+  const asOf = latest?.as_of || draftMeta?.asOf || '';
+  const showSourceSubtitle = Boolean(sourceTitle && sourceTitle !== projectTitle);
 
   async function dispatchCommand(action: Action, payload: object) {
     if (dispatchActive.current || !valid(scope)) return;
@@ -288,35 +308,63 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
         onSuccess={result => { if ('global' in result) return; setData(result); setMessage(`${actions.backtest}请求已记录，请核对结果和缺口。`); }} />
     : undefined;
   const visibleOperations = stage === 'backtest' ? available.filter(action => action !== 'backtest') : available;
+  const hasExtractedItems = Boolean(evidence?.result.items?.length);
 
   return <>
-    <div className="rwb-draft-row">
-      <span><Badge>{modeName(data.mode)}</Badge> {data.draft_id} · 修订 {data.revision}</span>
-      <div className="rwb-draft-actions"><a href={stageUrl(stage)}>{reviewer ? '返回委派列表' : '切换项目'}</a><Button size="sm" onClick={reload}>刷新记录</Button></div>
-    </div>
-    {latest?.question && <strong>{latest.question} · 研究时点 {latest.as_of}</strong>}
+    <section
+      className="rsi-project-header"
+      aria-label="研究项目概览"
+      data-rsi-project-header=""
+      data-draft-id={data.draft_id}
+    >
+      <div className="rsi-project-header-copy">
+        <h2 className="rsi-project-title" data-tooltip={projectTitle}>{projectTitle}</h2>
+        <div className="rsi-project-meta">
+          <Badge tone={data.mode === 'sample' ? 'warning' : 'neutral'}>{modeName(data.mode)}</Badge>
+          {showSourceSubtitle ? (
+            <span className="rsi-project-source rsi-m2-ellipsis" data-tooltip={sourceTitle}>
+              {sourceTitle}
+            </span>
+          ) : null}
+          {asOf ? (
+            <span className="rsi-project-meta-item rsi-m2-num-inline">研究时点 {asOf}</span>
+          ) : null}
+          <span
+            className="rsi-project-meta-item rsi-m2-num-inline"
+            data-tooltip={`项目编号 ${data.draft_id}`}
+          >
+            修订 v{data.revision}
+          </span>
+        </div>
+      </div>
+      <div className="rsi-project-header-actions">
+        <a className="rsi-header-link" href={stageUrl(stage)}>{reviewer ? '返回委派列表' : '切换项目'}</a>
+        <Button size="sm" variant="secondary" onClick={reload}>
+          <ShellIcon name="refresh" className="ui-icon" />
+          刷新记录
+        </Button>
+      </div>
+    </section>
     {!!data.isolated_count && <StatusBanner tone="warning">有 {data.isolated_count} 条历史记录因权限或来源变化已隔离。</StatusBanner>}
-    {data.mode === 'sample' && <span>样例仅用于流程验证，不能代替真实材料、用户批准或持续观察。</span>}
-    {!reviewer && <details><summary>项目停止与恢复</summary><StopPanel scope={scope} draft={data.draft_id} onChange={reload} /></details>}
-    {message && <span role="status">{message}</span>}
-    {stage === 'evidence' && <>
-      <RsiEvidenceWorkbench
-        draftId={data.draft_id}
-        apiBasePath={path}
-        items={evidence?.result.items ?? []}
-        coverage={evidence?.result.coverage}
-        keyVerification={evidence?.result.key_verification}
-        pageCount={evidence?.result.coverage?.pages ?? null}
-        rawPdfHref={rawPdfHref}
-        canVerify={available.includes('verify') && Boolean(latestExtract?.id)}
-        current={() => valid(scope)}
-        onDenied={reload}
-        onQuickVerify={latestExtract ? async (itemId, decision, reason) => {
-          await dispatchCommand('verify', { extract_id: latestExtract.id, item_id: itemId, decision, reason });
-        } : undefined}
-      />
-      <details><summary>经典原文页码查看与引文列表</summary><EvidencePanel {...{ data, path, scope }} onDenied={reload} /></details>
-    </>}
+    {data.mode === 'sample' && <StatusBanner tone="info">样例仅用于流程验证，不能代替真实材料、用户批准或持续观察。</StatusBanner>}
+    {message && <StatusBanner tone="success" onDismiss={() => setMessage('')}>{message}</StatusBanner>}
+
+    {stage === 'evidence' && <RsiEvidenceWorkbench
+      draftId={data.draft_id}
+      apiBasePath={path}
+      items={evidence?.result.items ?? []}
+      coverage={evidence?.result.coverage}
+      keyVerification={evidence?.result.key_verification}
+      pageCount={evidence?.result.coverage?.pages ?? null}
+      rawPdfHref={rawPdfHref}
+      sourceTitle={sourceTitle}
+      canVerify={available.includes('verify') && Boolean(latestExtract?.id)}
+      current={() => valid(scope)}
+      onDenied={reload}
+      onQuickVerify={latestExtract ? async (itemId, decision, reason) => {
+        await dispatchCommand('verify', { extract_id: latestExtract.id, item_id: itemId, decision, reason });
+      } : undefined}
+    />}
     {stage === 'coverage' && <RsiCoverageMatrix coverage={coverageSnapshot} onRetry={reload} />}
     {stage === 'reproduction' && <RsiReproductionCompare
       runs={reproRuns}
@@ -351,10 +399,80 @@ function Research({ stage, scope, path }: { stage: Stage; scope: Scope; path: st
       improveRecord={usable.find(r => r.action === 'improve')}
       correctRecord={usable.find(r => r.action === 'correct')}
     />}
+
     {!available.length && <StatusBanner tone="warning">{data.controls?.research_paused ? '研究已暂停，请核对全局与项目停止状态。' : prerequisite[stage]}</StatusBanner>}
-    {visibleOperations.map(action => <Operation key={`${data.revision}-${action}`} {...{ action, path, scope }} version={data.revision} view={data} onDenied={reload}
-      onSuccess={result => { if ('global' in result) return; setData(result); setMessage(`${actions[action]}请求已记录，请核对结果和缺口。`); }} />)}
-    <Results view={data} stage={stage} />
+
+    {stage === 'evidence' ? (
+      <section className="rsi-utility-footer" aria-label="更多操作与历史记录" data-rsi-utility-footer="">
+        {visibleOperations.length > 0 && (
+          <details
+            className="rsi-utility-details"
+            open={!hasExtractedItems}
+            data-rsi-utility="operations"
+          >
+            <summary>
+              <span>经典原文与人工登记</span>
+              <span className="rsi-utility-hint">{visibleOperations.map(action => actions[action]).join(' · ')}</span>
+            </summary>
+            <div className="rsi-utility-body">
+              {visibleOperations.map(action => <Operation key={`${data.revision}-${action}`} {...{ action, path, scope }} version={data.revision} view={data} onDenied={reload}
+                onSuccess={result => { if ('global' in result) return; setData(result); setMessage(`${actions[action]}请求已记录，请核对结果和缺口。`); }} />)}
+              <EvidencePanel {...{ data, path, scope }} onDenied={reload} />
+            </div>
+          </details>
+        )}
+        {!visibleOperations.length && (
+          <details className="rsi-utility-details" data-rsi-utility="classic-evidence">
+            <summary>
+              <span>经典原文页码查看与引文列表</span>
+              <span className="rsi-utility-hint">纯文本逐页检索</span>
+            </summary>
+            <div className="rsi-utility-body">
+              <EvidencePanel {...{ data, path, scope }} onDenied={reload} />
+            </div>
+          </details>
+        )}
+        <details className="rsi-utility-details" data-rsi-utility="history">
+          <summary>
+            <span>操作与历史记录</span>
+            <span className="rsi-utility-hint rsi-m2-num-inline">{data.records.length} 条记录</span>
+          </summary>
+          <div className="rsi-utility-body">
+            <Results view={data} stage={stage} />
+          </div>
+        </details>
+        {!reviewer && (
+          <details className="rsi-utility-details" data-rsi-utility="controls">
+            <summary>
+              <span>项目停止与恢复</span>
+              <span className="rsi-utility-hint">{data.controls?.research_paused ? '已暂停' : '运行中'}</span>
+            </summary>
+            <div className="rsi-utility-body">
+              <StopPanel scope={scope} draft={data.draft_id} onChange={reload} />
+            </div>
+          </details>
+        )}
+      </section>
+    ) : (
+      <>
+        {visibleOperations.map(action => <Operation key={`${data.revision}-${action}`} {...{ action, path, scope }} version={data.revision} view={data} onDenied={reload}
+          onSuccess={result => { if ('global' in result) return; setData(result); setMessage(`${actions[action]}请求已记录，请核对结果和缺口。`); }} />)}
+        <Results view={data} stage={stage} />
+        {!reviewer && (
+          <section className="rsi-utility-footer" aria-label="项目停止与恢复" data-rsi-utility-footer="">
+            <details className="rsi-utility-details" data-rsi-utility="controls">
+              <summary>
+                <span>项目停止与恢复</span>
+                <span className="rsi-utility-hint">{data.controls?.research_paused ? '已暂停' : '运行中'}</span>
+              </summary>
+              <div className="rsi-utility-body">
+                <StopPanel scope={scope} draft={data.draft_id} onChange={reload} />
+              </div>
+            </details>
+          </section>
+        )}
+      </>
+    )}
   </>;
 }
 export function ResearchRsi({ hash }: { hash: string }) {
@@ -368,7 +486,10 @@ export function ResearchRsi({ hash }: { hash: string }) {
   const path = review ? `${inbox}/${encodeURIComponent(id)}` : `/${encodeURIComponent(id)}/rsi`;
   if (!Object.hasOwn(rsiStages, stage)) return <a href={projects}>返回研究项目</a>;
   return <div key={JSON.stringify(scope)} className="rwb-ops-stack rwb-sp-ops-editorial rwb-drafts rwb-rsi" data-rsi-stage={stage}>
-    <header className="rwb-draft-row"><h1>{rsiStages[stage]}</h1><a href={projects}>研究项目</a></header>
+    <header className="rsi-stage-header">
+      <h1>{rsiStages[stage]}</h1>
+      <a className="rsi-header-link" href={projects}>研究项目</a>
+    </header>
     {stage === 'controls' ? <StopPanel scope={scope} /> : id && !['.', '..'].includes(id) ? <Research {...{ stage, path, scope }} />
       : review ? <Inbox scope={scope} /> : <Projects {...{ stage, scope }} />}
   </div>;
