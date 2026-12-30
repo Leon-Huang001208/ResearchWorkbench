@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "合入 RSI Wave 7（Track A 策略模板 N 维仓位权重 6 位小数精确量化、全 5/5 维度广发 WorkDisk 9 字段只读入湖 CLI `ingest-workdisk-gf-full` 与 M6 非 PB 模板信号修复；Track B M6/M7 V3 极简视觉升级）及对应 CI 分片/文档同步，并合入最新主线 DataHub 统一湖状态接线、旧 `core/connectors/` 清理与阶段 A/B 数据层重构，不改变安装入口、端口、核心依赖、账本精度不变量或权限边界。",
-  "reason": "复用既有 RSI 策略模板、ETF 回测构建器、月度事实入湖脚本与前端壳层路由，并同步既有主线 DataHub 统一湖与数据层清理，未新增 HTTP 路由、端口、安装流程、第三方依赖或账本放松。"
+  "summary": "升级 Research Web 报告首页（通栏五列对齐、顶栏直达状态标签、真实类型/期次展示、行内/卡片重命名与删除管理）与文档工作室（居中三栏顶栏、无框双栏对照联动滚动、左侧目录/文件标签、缓存免刷新文件切换、简化占位符规则面板、FinGPT 原生 Plan 风格指令输入与审阅/交付精简），并修复流式 JSON Unicode 转义及 `ppt_replace_text` 归一化；同步 `UI_STANDARDS.md` 无框创作台规范与生成的 Python 文件索引，不改变安装入口、端口、依赖或权限边界。",
+  "reason": "全部变更严格复用既有报告工作流路由（含重命名与删除接口）、Office Companion 接口与前端 React 壳层，未新增外部服务、端口、安装流程或第三方依赖。"
 }
