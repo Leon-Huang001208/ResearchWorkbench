@@ -21,6 +21,11 @@ export function SyncJobsModule({
   const scheduler = localStore?.scheduler;
   const recentRuns = localStore?.recent_runs || [];
   const inFlightTasks = scheduler?.in_flight_tasks ?? 0;
+  const isUnifiedLake = localStore?.storage_backend === 'option_a_unified_lake';
+  const formatTimestampCompact = (iso?: string | null): string => {
+    if (!iso) return '--';
+    return iso.replace('T', ' ').slice(0, 16);
+  };
 
   const handleRun = async (datasetId?: string, dryRun = true) => {
     if (!onTriggerSync || syncPendingId) return;
@@ -44,12 +49,17 @@ export function SyncJobsModule({
     <div className="rwb-dhc-section" data-datahub-module="sync">
       <StatusBanner
         tone="neutral"
-        title="安全暂停 / 恢复策略（不中断运行中任务）"
+        title={
+          isUnifiedLake
+            ? 'Option-A 统一数据湖定时管道托管（只读观测）'
+            : '安全暂停 / 恢复策略（不中断运行中任务）'
+        }
         data-sync-pause-disclosure=""
       >
         <span>
-          暂停或恢复同步计划仅影响后续定时调度触发，绝不强行中断正在执行中的同步任务（当前在途任务：
-          {inFlightTasks}）。手动补数与干跑校验均要求显式用户操作（X-Research-User-Action）。
+          {isUnifiedLake
+            ? `${scheduler?.schedule_label || '盘前 08:30 · 盘后 17:15（pit_lake_schedule.py）'} 自动增量维护 WorkDisk SQLite + Parquet/DuckDB；当前在途任务：${inFlightTasks}，本页保持只读观测，绝不强行中断正在执行中的同步任务。`
+            : `暂停或恢复同步计划仅影响后续定时调度触发，绝不强行中断正在执行中的同步任务（当前在途任务：${inFlightTasks}）。手动补数与干跑校验均要求显式用户操作（X-Research-User-Action）。`}
         </span>
       </StatusBanner>
 
@@ -65,6 +75,11 @@ export function SyncJobsModule({
           <span className={`rwb-dhc-kpi-val${scheduler?.active ? ' is-success' : ''}`}>
             {scheduler?.active ? '运行中' : '未激活'}
           </span>
+          {isUnifiedLake && scheduler?.launchd_jobs?.length ? (
+            <span className="rwb-dhc-subtitle rwb-dhc-num">
+              {scheduler.launchd_jobs.length} 个 launchd 作业
+            </span>
+          ) : null}
         </div>
         <div className="rwb-dhc-kpi">
           <span className="rwb-dhc-kpi-label">在途运行任务</span>
@@ -76,8 +91,11 @@ export function SyncJobsModule({
         </div>
         <div className="rwb-dhc-kpi">
           <span className="rwb-dhc-kpi-label">最近心跳时间</span>
-          <span className="rwb-dhc-kpi-val rwb-dhc-num">
-            {scheduler?.last_tick_at ? scheduler.last_tick_at.slice(0, 19) : '--'}
+          <span
+            className="rwb-dhc-kpi-val rwb-dhc-num rwb-dhc-nowrap"
+            data-tooltip={scheduler?.last_tick_at || undefined}
+          >
+            {formatTimestampCompact(scheduler?.last_tick_at)}
           </span>
         </div>
       </div>
@@ -85,7 +103,11 @@ export function SyncJobsModule({
       <section className="rwb-dhc-section" aria-label="同步作业计划与重试聚合">
         <div className="rwb-dhc-section-head">
           <h3 className="rwb-dhc-section-title">同步作业列表（重试次数已聚合）</h3>
-          {onTriggerSync ? (
+          {isUnifiedLake ? (
+            <Badge tone="neutral" size="sm" data-sync-unified-managed="">
+              定时管道托管
+            </Badge>
+          ) : onTriggerSync ? (
             <div className="rwb-dhc-toolbar-group">
               <Button
                 variant="secondary"
@@ -149,19 +171,27 @@ export function SyncJobsModule({
                     <td className="is-num" data-sync-retry-count={job.datasetId}>
                       {job.retryCount}
                     </td>
-                    <td className="rwb-dhc-num">
-                      {job.lastSuccessAt ? job.lastSuccessAt.slice(0, 19) : '--'}
+                    <td className="rwb-dhc-num rwb-dhc-nowrap" data-tooltip={job.lastSuccessAt || undefined}>
+                      {formatTimestampCompact(job.lastSuccessAt)}
                     </td>
                     <td>
-                      <ToggleSwitch
-                        label={job.paused ? '已暂停' : '计划启用'}
-                        checked={!job.paused}
-                        data-sync-pause-toggle={job.datasetId}
-                        onChange={(event) => onTogglePauseJob(job.datasetId, !event.currentTarget.checked)}
-                      />
+                      {isUnifiedLake ? (
+                        <Badge tone="neutral" size="sm">
+                          自动调度
+                        </Badge>
+                      ) : (
+                        <ToggleSwitch
+                          label={job.paused ? '已暂停' : '计划启用'}
+                          checked={!job.paused}
+                          data-sync-pause-toggle={job.datasetId}
+                          onChange={(event) => onTogglePauseJob(job.datasetId, !event.currentTarget.checked)}
+                        />
+                      )}
                     </td>
                     <td>
-                      {onTriggerSync ? (
+                      {isUnifiedLake ? (
+                        <span className="rwb-dhc-subtitle rwb-dhc-nowrap">只读观测</span>
+                      ) : onTriggerSync ? (
                         <Button
                           variant="ghost"
                           size="sm"

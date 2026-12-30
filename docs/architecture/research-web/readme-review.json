@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "合入 RSI Wave 7（Track A 策略模板 N 维仓位权重 6 位小数精确量化、全 5/5 维度广发 WorkDisk 9 字段只读入湖 CLI `ingest-workdisk-gf-full` 与 M6 非 PB 模板信号修复；Track B M6/M7 V3 极简视觉升级）及对应 CI 分片/文档同步，并合入最新主线 DataHub 统一湖状态接线、旧 `core/connectors/` 清理与阶段 A/B 数据层重构，不改变安装入口、端口、核心依赖、账本精度不变量或权限边界。",
-  "reason": "复用既有 RSI 策略模板、ETF 回测构建器、月度事实入湖脚本与前端壳层路由，并同步既有主线 DataHub 统一湖与数据层清理，未新增 HTTP 路由、端口、安装流程、第三方依赖或账本放松。"
+  "summary": "Track 1 收口：DataHub 统一数据湖状态接入真实 pit_lake_schedule / launchd 调度器心跳与业务优先级排序，前端本地仓与同步页适配 Option-A 统一湖展示、消除通配符水位重复计数与字段断词换行，每日同步收尾自动刷新 data_catalog 统计，并修复 export_duckdb_parquet.py 首片全空列 schema 漂移。",
+  "reason": "在既有 /api/research/data/local-store/status 与 DataHubCenterWorkspace 前端组件内完善统一湖状态展示与 Parquet 导出稳健性，未新增路由、端口、安装流程、核心依赖或部署拓扑。"
 }

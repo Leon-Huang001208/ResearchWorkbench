@@ -18,6 +18,16 @@
   overflow-wrap: anywhere;
 }
 
+.rwb-dhc-mono-nowrap {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.rwb-dhc-nowrap {
+  white-space: nowrap;
+}
+
 .rwb-dhc-ellipsis {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -426,7 +436,7 @@
 /* Metadata key-value grid (L1 soft well) */
 .rwb-dhc-kv-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(14.5rem, 1fr));
   gap: var(--space-2-5);
   padding: var(--space-3);
   border-radius: var(--radius-md);
