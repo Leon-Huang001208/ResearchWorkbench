@@ -151,9 +151,8 @@
   height: auto;
   min-height: 0;
   margin: 0;
-  padding: 0 0 1px;
+  padding: 0;
   border: 0;
-  border-bottom: 1px solid var(--line);
   border-radius: 0;
   background: transparent;
   box-shadow: none;
@@ -162,13 +161,11 @@
   font-size: var(--text-sm);
   line-height: 1.4;
   outline: none;
-  transition: border-color var(--duration-fast) var(--ease-standard);
 }
 
 #app .app-shell #main .fg-compare-search-input:focus,
 .fg-compare-search-input:focus {
   border: 0;
-  border-bottom: 1px solid var(--text);
   box-shadow: none;
   outline: none;
 }
