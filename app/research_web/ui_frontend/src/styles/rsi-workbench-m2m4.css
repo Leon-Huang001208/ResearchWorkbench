@@ -793,6 +793,76 @@
   color: var(--muted);
 }
 
+.rsi-dim-fieldset {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-1-5);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.rsi-dim-chip-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+
+.rsi-dim-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-block-size: var(--space-7);
+  padding: var(--space-1) var(--space-2-5);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--glass-ease),
+    border-color var(--duration-fast) var(--glass-ease),
+    color var(--duration-fast) var(--glass-ease);
+}
+
+.rsi-dim-chip:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.rsi-dim-chip[data-selected='true'] {
+  border-color: var(--accent);
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.rsi-dim-chip:focus-within {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rsi-dim-chip-input {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.rsi-dim-weight-chip[data-triggered='true'] {
+  background: var(--color-warning-bg);
+}
+
+.rsi-dim-weight-chip[data-triggered='true'] .rsi-period-chip-label,
+.rsi-dim-weight-chip[data-triggered='true'] .rsi-period-chip-val {
+  color: var(--color-warning);
+}
+
 .rsi-compare-cell-stack {
   display: grid;
   gap: var(--space-1);
@@ -927,7 +997,8 @@
   .rsi-progress-fill,
   .rsi-evidence-card,
   .rsi-kpi-item,
-  .rsi-matrix-cell {
+  .rsi-matrix-cell,
+  .rsi-dim-chip {
     transition: none;
   }
 }
@@ -937,6 +1008,7 @@
 :root[data-motion='reduced'] .rsi-progress-fill,
 :root[data-motion='reduced'] .rsi-evidence-card,
 :root[data-motion='reduced'] .rsi-kpi-item,
-:root[data-motion='reduced'] .rsi-matrix-cell {
+:root[data-motion='reduced'] .rsi-matrix-cell,
+:root[data-motion='reduced'] .rsi-dim-chip {
   transition: none;
 }

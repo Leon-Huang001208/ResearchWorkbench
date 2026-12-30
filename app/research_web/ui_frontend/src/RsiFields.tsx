@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Button, Field } from './components';
 import {
+  GF_FIVE_DIMENSIONS,
   RSI_STRATEGY_TEMPLATES,
   actions,
   isStrategyTemplateId,
@@ -37,9 +38,104 @@ const variants = { original: '原版', migration: '迁移', innovation: '创新'
 const evidenceKinds = { formula: '公式', table: '表格', footnote: '脚注', reference: '引用', rule: '规则', chart: '图表', text: '正文' };
 const templateList = Object.values(RSI_STRATEGY_TEMPLATES);
 
+const allGfDimensionIds = GF_FIVE_DIMENSIONS.map(d => d.id);
+
 function optionalParamNumber(params: StrategyParams | undefined, key: keyof StrategyParams): number | undefined {
   const raw = params?.[key];
   return typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined;
+}
+
+function resolveInitialDimensions(params: StrategyParams | undefined): string[] {
+  const raw = params?.enabled_dimensions;
+  if (Array.isArray(raw) && raw.length > 0) {
+    const valid = raw.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+    if (valid.length > 0) return Array.from(new Set(valid));
+  }
+  return [...allGfDimensionIds];
+}
+
+function GfFiveDimParamsFields({
+  defaults,
+  mode,
+}: {
+  defaults?: StrategyParams;
+  mode: 'data_rule' | 'innovation';
+}) {
+  const [selectedDims, setSelectedDims] = useState<string[]>(() => resolveInitialDimensions(defaults));
+  const [dimsModified, setDimsModified] = useState(false);
+  const suffix = mode === 'innovation' ? '（创新覆盖，可选）' : '（可选）';
+  const toggleDimension = (dimId: string) => {
+    setDimsModified(true);
+    setSelectedDims(prev => (prev.includes(dimId) ? prev.filter(id => id !== dimId) : [...prev, dimId]));
+  };
+
+  return <div className="rsi-template-params" data-rsi-template-params="gf_five_dim_dividend">
+    <span className="rsi-template-params-head">
+      广发五维度红利择时参数 · 留空使用模板默认（分位阈值 0.8 / 滚动窗口 60 月 / MFI 超卖 20）
+    </span>
+    <div className="rsi-grid">
+      <Field label={`分位阈值${suffix}`}>{attrs => <input
+        {...attrs}
+        className="rwb-input rsi-m2-num"
+        name="pct_threshold"
+        type="number"
+        min={0}
+        max={1}
+        step="any"
+        placeholder="0.8"
+        defaultValue={mode === 'data_rule' ? optionalParamNumber(defaults, 'pct_threshold') : undefined}
+      />}</Field>
+      <Field label={`滚动窗口（月）${suffix}`}>{attrs => <input
+        {...attrs}
+        className="rwb-input rsi-m2-num"
+        name="window_months"
+        type="number"
+        min={1}
+        step={1}
+        placeholder="60"
+        defaultValue={mode === 'data_rule' ? optionalParamNumber(defaults, 'window_months') : undefined}
+      />}</Field>
+      <Field label={`MFI 超卖阈值${suffix}`}>{attrs => <input
+        {...attrs}
+        className="rwb-input rsi-m2-num"
+        name="mfi_oversold"
+        type="number"
+        min={0}
+        max={100}
+        step="any"
+        placeholder="20"
+        defaultValue={mode === 'data_rule' ? optionalParamNumber(defaults, 'mfi_oversold') : undefined}
+      />}</Field>
+    </div>
+    <fieldset className="rsi-dim-fieldset" data-rsi-enabled-dimensions="">
+      <legend className="rsi-template-params-head">
+        {mode === 'innovation' ? '启用维度（创新覆盖，可选）' : '启用维度（可选，默认五维度全选）'}
+      </legend>
+      <div className="rsi-dim-chip-group">
+        {GF_FIVE_DIMENSIONS.map(dim => {
+          const checked = selectedDims.includes(dim.id);
+          return <label
+            key={dim.id}
+            className="rsi-dim-chip"
+            data-rsi-dim-option={dim.id}
+            data-selected={checked ? 'true' : undefined}
+            data-tooltip={`${dim.label}（${dim.id}）· ${dim.hint}`}
+          >
+            <input
+              type="checkbox"
+              className="rsi-dim-chip-input"
+              name={mode === 'data_rule' || dimsModified ? 'enabled_dimensions' : undefined}
+              value={dim.id}
+              checked={checked}
+              onChange={() => toggleDimension(dim.id)}
+            />
+            <span>{dim.label}</span>
+          </label>;
+        })}
+      </div>
+      {selectedDims.length === 0 && <span className="rwb-muted-sm">至少启用 1 个维度，留空时将按默认五维度执行。</span>}
+    </fieldset>
+  </div>;
 }
 
 function StrategyTemplateParamsFields({
@@ -51,6 +147,24 @@ function StrategyTemplateParamsFields({
   defaults?: StrategyParams;
   mode: 'data_rule' | 'innovation';
 }) {
+  if (template === 'pb_lf_60_inclusive_full' && mode === 'data_rule') {
+    return <div className="rsi-template-params" data-rsi-template-params="pb_lf_60_inclusive_full">
+      <span className="rsi-template-params-head">PB 分位择时参数 · 留空使用默认减仓 0.2（单独模块空仓可填 1）</span>
+      <div className="rsi-grid">
+        <Field label="减仓幅度（可选，0–1）">{attrs => <input
+          {...attrs}
+          className="rwb-input rsi-m2-num"
+          name="reduction"
+          type="number"
+          min={0}
+          max={1}
+          step="any"
+          placeholder="0.2"
+          defaultValue={optionalParamNumber(defaults, 'reduction')}
+        />}</Field>
+      </div>
+    </div>;
+  }
   if (template === 'composite_score_timing') {
     const suffix = mode === 'innovation' ? '（创新覆盖，可选）' : '（可选）';
     return <div className="rsi-template-params" data-rsi-template-params="composite_score_timing">
@@ -79,6 +193,9 @@ function StrategyTemplateParamsFields({
         {input('min_score', `最低入选得分${suffix}`, 'number', mode === 'data_rule' ? optionalParamNumber(defaults, 'min_score') : undefined, true)}
       </div>
     </div>;
+  }
+  if (template === 'gf_five_dim_dividend') {
+    return <GfFiveDimParamsFields defaults={defaults} mode={mode} />;
   }
   return null;
 }
@@ -179,6 +296,17 @@ export function RsiFields({ action, records, sample, draft, items, runIds, runs 
           {!manual && <div className="rsi-grid">
             {input('start_page', '起始页码（超大 PDF 分段可选）', 'number', '', true)}
             {input('end_page', '结束页码（超大 PDF 分段可选）', 'number', '', true)}
+            <Field label="每段页数（1–6，可选）" description="长研报自动分段（默认每 4 页一段）">{attrs => <input
+              {...attrs}
+              className="rwb-input rsi-m2-num"
+              name="chunk_pages"
+              data-rsi-chunk-pages=""
+              type="number"
+              min={1}
+              max={6}
+              step={1}
+              defaultValue={4}
+            />}</Field>
           </div>}
           {manual && <>
             <input type="hidden" name="manual_op" value={effectiveOp} />
@@ -305,7 +433,19 @@ export function RsiFields({ action, records, sample, draft, items, runIds, runs 
         <input type="hidden" name="market" value={snapshot?.result.target_market ?? ''} />
         <span>{snapshot ? `迁移市场 · ${snapshot.result.target_market}` : '请先在数据核验中检查迁移目标市场。'}</span>
       </>)}
-      {variant === 'innovation' && effectiveTemplate === 'pb_lf_60_inclusive_full' && input('threshold', '创新阈值（小数）', 'number', sample ? 0.9 : '')}
+      {variant === 'innovation' && effectiveTemplate === 'pb_lf_60_inclusive_full' && <div className="rsi-grid">
+        {input('threshold', '创新阈值（小数）', 'number', sample ? 0.9 : '', true)}
+        <Field label="创新减仓幅度（可选，0–1，每次仅改一项）">{attrs => <input
+          {...attrs}
+          className="rwb-input rsi-m2-num"
+          name="reduction"
+          type="number"
+          min={0}
+          max={1}
+          step="any"
+          placeholder="0.2"
+        />}</Field>
+      </div>}
       {variant === 'innovation' && effectiveTemplate !== 'pb_lf_60_inclusive_full' && <StrategyTemplateParamsFields
         key={`repro-${effectiveTemplate}`}
         template={effectiveTemplate}
