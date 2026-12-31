@@ -214,7 +214,9 @@ def _fresh_parquet_glob(db_path: Path) -> str | None:
     wal_path = Path(f"{db_path}-wal")
     try:
         if wal_path.is_file():
-            db_mtime_ns = max(db_mtime_ns, os.stat(wal_path).st_mtime_ns)
+            wal_stat = os.stat(wal_path)
+            if wal_stat.st_size > 0:
+                db_mtime_ns = max(db_mtime_ns, wal_stat.st_mtime_ns)
     except OSError:
         pass
 
