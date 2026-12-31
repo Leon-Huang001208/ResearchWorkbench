@@ -1,0 +1,453 @@
+/* Pillar 6 — Macro, Industry & Company Fundamental Deep Research Center (V3 Ultra-Minimalist)
+ * Strictly conforms to UI_STANDARDS.md:
+ * - Zero bare hex / rgb / rgba color literals
+ * - Zero bare px > 3px (only 0, 1px, 2px, 3px hairlines; all other metrics use tokens or rem)
+ * - Zero pills / capsules (no 999px, --radius-pill, or border-radius: 50%)
+ * - Zero decorative status dots, zero boxy GlassCard wrappers, zero vertical KPI dividers
+ * - --accent reserved strictly for persistent active tab underline & keyboard focus ring
+ * - Tabular numerals (--font-num + tabular-nums) across all KPIs and financial tables
+ * - Dual reduced-motion support (prefers-reduced-motion & :root[data-motion='reduced'])
+ */
+
+.rsi-dr-workspace {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-5);
+  padding-block: var(--space-2) var(--space-6);
+  background: transparent;
+  color: var(--text);
+}
+
+/* ── Quiet Editorial Header ─────────────────────────────────────────────────── */
+
+.rsi-dr-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-5);
+  padding-block-end: var(--space-3);
+  border-block-end: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.rsi-dr-title-group {
+  display: grid;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.rsi-dr-title {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  line-height: var(--leading-snug);
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.rsi-dr-subtitle {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+}
+
+.rsi-dr-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* ── 4-KPI Horizontal Strip (Borderless, Zero Vertical Dividers) ────────────── */
+
+.rsi-dr-kpi-strip {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-4) var(--space-6);
+  padding-block: var(--space-1) var(--space-3);
+  border-block-end: 1px solid var(--line);
+}
+
+.rsi-dr-kpi-item {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-1);
+  align-content: start;
+}
+
+.rsi-dr-kpi-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+}
+
+.rsi-dr-kpi-value {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  line-height: var(--leading-tight);
+}
+
+.rsi-dr-kpi-meta {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+}
+
+/* ── T2 Pure-Text Underline Tabs ────────────────────────────────────────────── */
+
+.rsi-dr-tabs {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-5);
+  border-block-end: 1px solid var(--line);
+  min-inline-size: 0;
+}
+
+.rsi-dr-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  padding: var(--space-1-5) 0 var(--space-2-5);
+  margin-block-end: -1px;
+  border: 0;
+  border-block-end: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-snug);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--duration-fast) var(--glass-ease),
+    border-color var(--duration-fast) var(--glass-ease);
+}
+
+.rsi-dr-tab:hover {
+  color: var(--text);
+}
+
+.rsi-dr-tab[aria-selected='true'] {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+  border-block-end-color: var(--accent);
+}
+
+.rsi-dr-tab:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+/* ── Section Layout & Hairline Hierarchy ────────────────────────────────────── */
+
+.rsi-dr-section {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-5);
+}
+
+.rsi-dr-block {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-3);
+  padding-block-end: var(--space-4);
+  border-block-end: 1px solid var(--line);
+}
+
+.rsi-dr-block:last-child {
+  border-block-end: 0;
+  padding-block-end: 0;
+}
+
+.rsi-dr-block-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  min-inline-size: 0;
+}
+
+.rsi-dr-block-title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  line-height: var(--leading-snug);
+}
+
+.rsi-dr-block-note {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+}
+
+/* ── Borderless Soft-Well Form Grid (UI_STANDARDS Scheme A) ─────────────────── */
+
+.rsi-dr-form {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-3-5);
+}
+
+.rsi-dr-form-grid {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr));
+  gap: var(--space-3);
+  align-items: end;
+}
+
+.rsi-dr-field {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-1);
+}
+
+.rsi-dr-label {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  line-height: var(--leading-snug);
+}
+
+.rsi-dr-input,
+.rsi-dr-select,
+.rsi-dr-textarea {
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--space-8);
+  padding: var(--space-1-5) var(--space-2-5);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  transition: background-color var(--duration-fast) var(--glass-ease),
+    box-shadow var(--duration-fast) var(--glass-ease);
+}
+
+.rsi-dr-input.is-num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.rsi-dr-textarea {
+  min-block-size: 5rem;
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.rsi-dr-input:focus-visible,
+.rsi-dr-select:focus-visible,
+.rsi-dr-textarea:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.rsi-dr-form-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
+.rsi-dr-inline-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* ── Metric Sub-Grids (Cycle Grid / Dual Ceiling / Scenario Summary) ────────── */
+
+.rsi-dr-quad-grid {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: var(--space-4);
+}
+
+.rsi-dr-metric-cell {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-wash);
+}
+
+.rsi-dr-metric-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.rsi-dr-metric-name {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+.rsi-dr-metric-primary {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  line-height: var(--leading-tight);
+}
+
+.rsi-dr-metric-sub {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: var(--leading-normal);
+}
+
+/* ── Borderless Hairline Data Tables ────────────────────────────────────────── */
+
+.rsi-dr-table-wrap {
+  inline-size: 100%;
+  overflow-x: auto;
+  min-inline-size: 0;
+}
+
+.rsi-dr-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.rsi-dr-table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  padding: var(--space-2) var(--space-2-5);
+  border-block-end: 1px solid var(--line);
+  background: var(--canvas);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.rsi-dr-table thead th.is-num,
+.rsi-dr-table tbody td.is-num {
+  text-align: right;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rsi-dr-table tbody td {
+  padding: var(--space-2-5);
+  border-block-end: 1px solid var(--line);
+  vertical-align: top;
+  line-height: var(--leading-normal);
+}
+
+.rsi-dr-table tbody tr:hover td {
+  background: var(--hover);
+}
+
+.rsi-dr-cell-clamp {
+  max-inline-size: 22rem;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Pure-Text Semantic Tones (Zero Capsules / Zero Decorative Dots) ────────── */
+
+.rsi-dr-tone-up {
+  color: var(--color-up);
+}
+
+.rsi-dr-tone-down {
+  color: var(--color-down);
+}
+
+.rsi-dr-tone-success {
+  color: var(--color-success);
+}
+
+.rsi-dr-tone-warning {
+  color: var(--color-warning);
+}
+
+.rsi-dr-tone-danger {
+  color: var(--color-danger);
+}
+
+.rsi-dr-tone-muted {
+  color: var(--muted);
+}
+
+.rsi-dr-tag-text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.rsi-dr-inline-icon {
+  inline-size: var(--space-3-5);
+  block-size: var(--space-3-5);
+  flex-shrink: 0;
+}
+
+.rsi-dr-num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Touch & Dual Reduced-Motion Guardrails ─────────────────────────────────── */
+
+@media (pointer: coarse) {
+  .rsi-dr-tab,
+  .rsi-dr-input,
+  .rsi-dr-select {
+    min-block-size: var(--space-10);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rsi-dr-tab,
+  .rsi-dr-input,
+  .rsi-dr-select,
+  .rsi-dr-textarea {
+    transition: none !important;
+  }
+}
+
+:root[data-motion='reduced'] .rsi-dr-tab,
+:root[data-motion='reduced'] .rsi-dr-input,
+:root[data-motion='reduced'] .rsi-dr-select,
+:root[data-motion='reduced'] .rsi-dr-textarea {
+  transition: none !important;
+}
