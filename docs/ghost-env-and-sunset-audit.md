@@ -1,23 +1,39 @@
 # Ghost Environment Variables & Legacy UI `.mjs` Sunset Audit
 
-> **Status**: Machine-verified baseline audit (Wave 5 Track F, base commit `1389164db70cf0b9e5a5a018bfe1d2c7972fc731`).  
-> **Scope**: Full-repository static reference audit of all `app/research_web/ui/*.mjs` (139 top-level + 15 nested = 154 total) and all `RWB_*` environment variable symbols (318 unique tokens).
+> **Status**: Machine-verified audit updated in Wave 6 Track I (base commit `2661a90c539b15ac33b976f1749b2e59deee10c0`; initial baseline Wave 5 Track F `1389164db70cf0b9e5a5a018bfe1d2c7972fc731`).  
+> **Scope**: Full-repository static reference audit of all `app/research_web/ui/*.mjs` (139 top-level + 15 nested = 154 total), legacy `core.*` import guard across `app/research_web/` (`916` Python files), CSS class selector usage (`2,381` classes across `app/research_web/ui/**/*.css`), and `RWB_*` environment variable symbols.
 
 ---
 
 ## 1. Executive Summary
 
-| Audit Surface | Scanned | Active / Live | Runtime-Orphaned (Test/CI-Pinned) | Provably 0-Ref & Deleted (Wave 5) |
+| Audit Surface | Scanned | Active / Live | Runtime-Orphaned (Test/CI-Pinned) | Provably 0-Ref & Deleted (Wave 6) |
 | --- | ---: | ---: | ---: | ---: |
-| Top-level `app/research_web/ui/*.mjs` | 139 | 128 (`127` shell + `1` Office add-in) | 11 (`2,335` LOC, `2` `.innerHTML`) | **0** |
-| Nested `app/research_web/ui/**/*.mjs` | 15 | 10 (`5` server + `5` embed) | 5 (legacy framework fixtures/views) | **0** |
-| Unique `RWB_*` tokens (full repo) | 318 | 58 direct Python runtime readers | 13 docs/`.ai` ghosts + 1 CI-only + 68 test-only | N/A (doc & sunset backlog) |
+| Top-level `app/research_web/ui/*.mjs` | 139 | 128 (`127` shell + `1` Office add-in) | 11 (`2,335` LOC, `2` `.innerHTML`) | **0** (`0` LOC) |
+| Nested `app/research_web/ui/**/*.mjs` | 15 | 10 (`5` server + `5` embed) | 5 (`437` LOC, legacy framework fixtures/views) | **0** (`0` LOC) |
+| Legacy `core.*` / retired-pkg imports in `app/research_web/` | 916 `.py` | `12` L0 shared kernel modules | `0` forbidden legacy `core.*` imports | **Enforced (`0` violations)** |
+| `app/research_web/ui/**/*.css` selectors | 2,381 classes | 2,149 referenced in `app/research_web/` | 232 unreferenced CSS class selectors | Audit-only (`--json`) |
+| Unique `RWB_*` tokens (full repo) | 318 | 58 direct Python runtime readers | 10–13 docs ghosts + 1 CI-only + 68 test-only | Automated via guard CLI |
 
-**Key finding on zero-reference deletion safety**: Under the strict deletion proof rule (0 references across `app/`, `tests/`, `scripts/`, `docs/`, `ui_frontend/`, `pyproject.toml`, `setup_web.py`, and `.github/`), **0** `app/research_web/ui/*.mjs` files can be deleted without first updating CI/test/architecture manifests. Every runtime-orphaned file is still pinned by at least `.github/workflows/research-web-bootstrap.yml` (static asset curl probe), `docs/architecture/research-web/architecture-map.json`, `scripts/check_ui_route_integrity.mjs`, or JS/E2E tests. Keeping all 139 files avoids silent CI regressions and establishes the exact unblocking sequence below.
+**Key finding on zero-reference deletion safety (Wave 6 re-verification on `2661a90c539b15ac33b976f1749b2e59deee10c0`)**: Re-running the exhaustive repository-wide reference scan (`app/`, `services/`, `scripts/`, `tests/`, `docs/architecture/`, `.github/`, HTML, and dynamic imports) confirms **0** `app/research_web/ui/**/*.mjs` files currently have zero references. Every single bridge/board module (`asset-page-bridge.mjs`, `skills-reports-bridge.mjs`, `intel-bridge.mjs`, `watchlist-boards.mjs`, `ops-bridge.mjs`, `simulation-bridge.mjs`, `shell-bridge.mjs`) is still actively imported by `app.mjs` or `shell-bridge.mjs` at runtime and covered by JS unit tests, and all 16 runtime-orphaned modules (`2,772` LOC total) remain pinned by `.github/workflows/research-web-bootstrap.yml`, `docs/architecture/research-web/architecture-map.json`, `scripts/check_ui_route_integrity.mjs`, or JS/E2E tests. Under the strict proven-0-ref safety contract, **0 files were deleted** (`0` LOC removed) to prevent silent runtime or CI regressions; all blockers are recorded below and monitored automatically by `scripts/check_legacy_sunset_guard.py`.
 
 ---
 
 ## 2. `app/research_web/ui/*.mjs` Live vs. Runtime-Orphaned Inventory
+
+### 2.0 Priority Legacy Bridge & Board Blocker Proof (Wave 6 Audit)
+
+The following high-LOC legacy bridge/board modules were specifically audited for Wave 6 retirement readiness. All 7 remain **live at runtime** and therefore **kept untouched**:
+
+| File (`app/research_web/ui/`) | LOC | `.innerHTML` | Total Repo Refs | Live Runtime Callers | Remaining Test / Contract Blockers |
+| --- | ---: | ---: | ---: | --- | --- |
+| `asset-page-bridge.mjs` | 1,793 | 6 | 18 | `app/research_web/ui/app.mjs` | 8 JS unit tests (`research_web_asset_{f9_react,valuation,tabs,datahub,chart_react,overseas_charts,rail_search_react}`, `settings_overlay`) + `docs/research-web-ui.md` |
+| `skills-reports-bridge.mjs` | 1,688 | 0 | 14 | `app/research_web/ui/shell-bridge.mjs` | `progress-data.json`, `research_web_phase3_skills_reports.test.mjs`, `research_web_ui_polish_pinned_headers.test.mjs` |
+| `intel-bridge.mjs` | 2,163 | 0 | 12 | `app/research_web/ui/shell-bridge.mjs` | `architecture-map.json`, `research_web_phase3_intel.test.mjs`, `research_web_industry_chain.test.mjs` |
+| `watchlist-boards.mjs` | 2,042 | 17 | 5 | `app/research_web/ui/app.mjs` | `research_web_watchlist_boards.test.mjs` |
+| `ops-bridge.mjs` | 1,113 | 0 | 12 | `app/research_web/ui/shell-bridge.mjs` | `research_web_mcp_login.test.mjs`, `research_web_phase3_ops.test.mjs`, `research_web_ops_shell_polish.test.mjs` |
+| `simulation-bridge.mjs` | 957 | 0 | 10 | `app/research_web/ui/shell-bridge.mjs` | `research_web_phase3_simulation.test.mjs`, `research_web_sim_reports_polish.test.mjs` |
+| `shell-bridge.mjs` | 3,346 | 0 | 46 | `app/research_web/ui/app.mjs`, `fingpt-host-bridge.mjs` | Central React shell adapter referenced by 10+ JS contract suites |
 
 ### 2.1 Live Runtime Modules (128 top-level + 10 nested = 138 files)
 
@@ -117,3 +133,20 @@ The following variables are actively read via `os.environ` / `os.getenv` in runt
 
 1. Continue migrating remaining domain workspaces out of `app/research_web/ui/*.mjs` into `app/research_web/ui_frontend/src/` while ratcheting `LEGACY_HOST_RATCHET.mjsInnerHtmlTotalMax` downward on every PR.
 2. Once `app/research_web/ui/index.html` boots `shell-dist/shell.js` directly without `app.mjs` legacy bridges, retire the remaining legacy `.mjs` modules in module-sized waves.
+
+---
+
+## 5. Wave 6 Automated Sunset, Hygiene & Compatibility Guardrails
+
+1. **RFC 8594 / RFC 9745 API Deprecation & Sunset Registry (`app/research_web/deprecation_sunset.py`)**:
+   - Provides `DeprecationSunsetRegistry`, `DeprecatedEndpointSpec`, `DeprecationSunsetMiddleware` (pure ASGI 3.0), and `build_default_registry()`.
+   - Emits `Deprecation` (`@<unix-epoch>` or `true`), `Sunset` (RFC 9110 IMF-fixdate GMT), and `Link: <successor>; rel="successor-version"` without clobbering existing `Link` headers.
+   - Records thread-safe per-endpoint hit counters and computes a 14-day zero-traffic retirement readiness summary (`ready_for_removal` | `quiet_awaiting_sunset` | `active_traffic` | `observing_zero_traffic`).
+2. **Static Sunset & Dead-Config Guard (`scripts/check_legacy_sunset_guard.py`, zero-pydantic)**:
+   - Hard-enforces **0** legacy `core.*` submodule imports (`core.adapters`, `core.connectors`, `core.crawlers`, `core.ingestion`, `core.model_gateway`, `core.services`, `core.source_registry`, `core.utils`, or any unallowlisted `core.*`) and **0** retired top-level legacy package imports inside `app/research_web/` (`916` files scanned, `0` violations verified on `2661a90c539b15ac33b976f1749b2e59deee10c0`).
+   - Reports ghost `RWB_*` env flags, undocumented runtime `RWB_*` flags, unreferenced CSS class selectors (`232` / `2,381`), provably 0-ref `.mjs` files (`0`), and runtime-orphaned `.mjs` files (`16`) in `--json` mode.
+3. **Offline Dependency Drift & Hygiene Audit (`scripts/check_dep_security_and_drift.py`, zero-pydantic)**:
+   - Verifies `requirements/web.in` (`33` direct specs) vs `requirements/web.lock` (`104` hash-pinned entries) consistency, strict `==` + `--hash=sha256:` pinning, `# via -r requirements/web.in` provenance, offline security floors, and `package.json` / `package-lock.json` integrity (`3` workspace/app manifests, `0` issues) with zero network access.
+4. **Enhanced Playwright Perf & Cross-Device Smoke (`scripts/ui_perf_and_compat_smoke.mjs`)**:
+   - Auto-discovers local Playwright (`playwright` / `playwright-core`) and Chromium/Chrome binaries across Node resolution, repo `node_modules`, DSH benchmarks, npx cache, Playwright browser caches, and OS app paths.
+   - Adds `--dry-run` mode, 10-switch SPA JS Heap growth check (`<15%` growth budget), mobile `390x844` horizontal overflow check, and `@media print` clean-page audit.
