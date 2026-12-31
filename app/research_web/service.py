@@ -35,6 +35,7 @@ from .client import (
     ResearchRuntimeClient,
     RuntimeFailure,
 )
+from .credential_backend import default_credential_backend
 from .datahub import DataHub
 from .delivery import FINAL, Delivery, expected_formats
 from .discovery.service import DiscoveryService
@@ -110,6 +111,7 @@ __all__ = [
     "_safe_remove_session_tree",
     "automation_execution_context",
     "automation_followup_scope",
+    "default_credential_backend",
     "is_external_harness_row",
     "is_legacy_builtin_session_row",
 ]

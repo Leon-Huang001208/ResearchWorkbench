@@ -79,7 +79,8 @@ def _persistent_mcp_key(account: str, keyring_backend=None) -> bytes:
 
     try:
         if keyring_backend is None:
-            keyring_backend = default_credential_backend()
+            resolver = _service_constant("default_credential_backend", default_credential_backend)
+            keyring_backend = resolver()
         encoded = keyring_backend.get_password(INTEGRITY_KEY_SERVICE, account)
         if encoded is None:
             generated = secrets.token_bytes(32)
