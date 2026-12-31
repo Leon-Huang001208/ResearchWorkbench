@@ -3010,3 +3010,139 @@ def test_sqlite_bars_daily_raw_explain_query_plan_uses_primary_key_index(tmp_pat
             assert "SCAN bars_daily_raw" not in combined, combined
     finally:
         conn.close()
+
+
+def test_search_lake_assets_cached_supports_full_cjk_pinyin_and_polyphonic(tmp_path: Path) -> None:
+    import sqlite3
+    import time
+
+    from app.research_web.local_store.reader import LocalDataReader
+
+    lake_root = tmp_path / "lake_root"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("CREATE TABLE bars_daily_raw (symbol TEXT, trade_date TEXT)")
+        conn.execute("""
+            CREATE TABLE dim_assets (
+                symbol TEXT PRIMARY KEY,
+                code TEXT,
+                name TEXT,
+                asset_type TEXT,
+                exchange TEXT,
+                board_type TEXT,
+                sector_sw1 TEXT,
+                list_date TEXT
+            )
+            """)
+        conn.executemany(
+            "INSERT INTO dim_assets VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                ("300394.SZ", "300394", "天孚通信", "stock", "SZ", "ChiNext", "通信", "2015-02-17"),
+                (
+                    "000568.SZ",
+                    "000568",
+                    "泸州老窖",
+                    "stock",
+                    "SZ",
+                    "Main",
+                    "食品饮料",
+                    "1994-05-09",
+                ),
+                (
+                    "000027.SZ",
+                    "000027",
+                    "深圳能源",
+                    "stock",
+                    "SZ",
+                    "Main",
+                    "公用事业",
+                    "1993-09-03",
+                ),
+                (
+                    "002466.SZ",
+                    "002466",
+                    "天齐锂业",
+                    "stock",
+                    "SZ",
+                    "Main",
+                    "有色金属",
+                    "2010-08-31",
+                ),
+                (
+                    "002015.SZ",
+                    "002015",
+                    "协鑫能科",
+                    "stock",
+                    "SZ",
+                    "Main",
+                    "公用事业",
+                    "2004-06-25",
+                ),
+                ("603605.SH", "603605", "珀莱雅", "stock", "SH", "Main", "美容护理", "2017-11-15"),
+                (
+                    "688002.SH",
+                    "688002",
+                    "睿创微纳",
+                    "stock",
+                    "SH",
+                    "STAR",
+                    "国防军工",
+                    "2019-07-22",
+                ),
+                (
+                    "000828.SZ",
+                    "000828",
+                    "东莞控股",
+                    "stock",
+                    "SZ",
+                    "Main",
+                    "交通运输",
+                    "1997-06-17",
+                ),
+                ("600036.SH", "600036", "招商银行", "stock", "SH", "Main", "银行", "2002-04-09"),
+                (
+                    "H00922.CSI",
+                    "H00922",
+                    "中证红利全收益指数",
+                    "benchmark",
+                    "CSI",
+                    None,
+                    None,
+                    None,
+                ),
+            ],
+        )
+        conn.commit()
+
+    reader = LocalDataReader(
+        root=tmp_path / "unused",
+        lake_root=lake_root,
+        enabled=True,
+        require_workdisk=False,
+    )
+    try:
+        for query, expected_symbol in [
+            ("tftx", "300394.SZ"),
+            ("300394", "300394.SZ"),
+            ("lzlj", "000568.SZ"),
+            ("szny", "000027.SZ"),
+            ("tqly", "002466.SZ"),
+            ("xxnk", "002015.SZ"),
+            ("ply", "603605.SH"),
+            ("rcwn", "688002.SH"),
+            ("zzhlqsy", "H00922.CSI"),
+            ("dgkg", "000828.SZ"),
+            ("dwkg", "000828.SZ"),
+            ("zsyx", "600036.SH"),
+        ]:
+            hits = reader.search_lake_assets_cached(query, limit=5)
+            assert hits and hits[0]["symbol"] == expected_symbol, (query, hits)
+
+        t0 = time.perf_counter()
+        for _ in range(50):
+            assert reader.search_lake_assets_cached("tftx", limit=5)[0]["symbol"] == "300394.SZ"
+        avg_ms = (time.perf_counter() - t0) * 1000.0 / 50.0
+        assert avg_ms < 1.0, f"Expected <1ms cached pinyin lookup, got {avg_ms:.3f}ms"
+    finally:
+        reader.close()

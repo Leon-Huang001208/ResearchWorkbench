@@ -11,6 +11,7 @@ from typing import Any
 from core import lake_common as _lake_common
 from core.observability import get_logger
 
+from ...asset_directory import POLYPHONIC_INITIALS, pinyin_abbr
 from ..models import LocalStoreError
 from ..workdisk import verify_workdisk_root
 from .cache import sqlite_file_fingerprint
@@ -656,8 +657,38 @@ def list_unified_lake_open_gaps(
         return None
 
 
+def _iter_pinyin_variants(name: str, base_py: str) -> list[str]:
+    """Return bounded unique pinyin initial variants (base + polyphonic alternatives)."""
+    if not base_py:
+        return []
+    if not any(ch in POLYPHONIC_INITIALS for ch in name):
+        return [base_py]
+    slots: list[tuple[str, ...]] = []
+    poly_count = 0
+    for ch in name:
+        ini = pinyin_abbr(ch)
+        if not ini:
+            continue
+        alts = POLYPHONIC_INITIALS.get(ch, "")
+        if alts and poly_count < 3:
+            poly_count += 1
+            opts = tuple(dict.fromkeys((ini, *alts)))
+            slots.append(opts)
+        else:
+            slots.append((ini,))
+    variants: list[str] = [""]
+    for opts in slots:
+        variants = [prefix + opt for prefix in variants for opt in opts]
+        if len(variants) > 16:
+            variants = variants[:16]
+            break
+    if base_py not in variants:
+        variants.insert(0, base_py)
+    return list(dict.fromkeys(variants))
+
+
 def load_dim_assets_search_index(reader: Any) -> dict[str, Any] | None:
-    """Load or return the in-memory `dim_assets` prefix/code/name index."""
+    """Load or return the in-memory `dim_assets` prefix/code/name/pinyin index."""
     db_path = reader._lake_db_path()
     if db_path is None:
         return None
@@ -695,11 +726,13 @@ def load_dim_assets_search_index(reader: Any) -> dict[str, Any] | None:
         log.debug("unified_lake_dim_assets_load_failed", error=str(exc))
         return None
 
-    entries: list[tuple[str, str, str, dict[str, Any]]] = []
+    entries: list[tuple[str, str, str, str, dict[str, Any]]] = []
     exact_code: dict[str, list[int]] = {}
     exact_name: dict[str, list[int]] = {}
+    exact_pinyin: dict[str, list[int]] = {}
     code_prefix: dict[str, list[int]] = {}
     name_prefix: dict[str, list[int]] = {}
+    pinyin_prefix: dict[str, list[int]] = {}
 
     for row in rows:
         symbol = str(row["symbol"] or "").strip()
@@ -707,6 +740,7 @@ def load_dim_assets_search_index(reader: Any) -> dict[str, Any] | None:
             continue
         code = str(row["code"] or "").strip()
         name = str(row["name"] or "").strip()
+        py_l = pinyin_abbr(name) if name else ""
         rec: dict[str, Any] = {
             "symbol": symbol,
             "code": code,
@@ -716,18 +750,29 @@ def load_dim_assets_search_index(reader: Any) -> dict[str, Any] | None:
             "board_type": row["board_type"],
             "sector_sw1": row["sector_sw1"],
             "list_date": row["list_date"],
+            "pinyin_abbr": py_l,
         }
         sym_l = symbol.lower()
         code_l = code.lower()
         name_l = name.lower()
         pos = len(entries)
-        entries.append((sym_l, code_l, name_l, rec))
+        entries.append((sym_l, code_l, name_l, py_l, rec))
 
         exact_code.setdefault(sym_l, []).append(pos)
         if code_l and code_l != sym_l:
             exact_code.setdefault(code_l, []).append(pos)
         if name_l:
             exact_name.setdefault(name_l, []).append(pos)
+
+        if py_l:
+            seen_py_pfx: set[str] = set()
+            for py_var in _iter_pinyin_variants(name, py_l):
+                exact_pinyin.setdefault(py_var, []).append(pos)
+                for n in range(1, min(4, len(py_var)) + 1):
+                    pfx = py_var[:n]
+                    if pfx not in seen_py_pfx:
+                        seen_py_pfx.add(pfx)
+                        pinyin_prefix.setdefault(pfx, []).append(pos)
 
         seen_code_pfx: set[str] = set()
         for token in (code_l, sym_l):
@@ -748,8 +793,10 @@ def load_dim_assets_search_index(reader: Any) -> dict[str, Any] | None:
         "entries": entries,
         "exact_code": exact_code,
         "exact_name": exact_name,
+        "exact_pinyin": exact_pinyin,
         "code_prefix": code_prefix,
         "name_prefix": name_prefix,
+        "pinyin_prefix": pinyin_prefix,
         "query_cache": {},
     }
     with lock:
@@ -762,7 +809,7 @@ def search_lake_assets_cached(
     query: str,
     limit: int = 20,
 ) -> list[dict[str, Any]]:
-    """Sub-millisecond in-memory `dim_assets` prefix/code/name search cache."""
+    """Sub-millisecond in-memory `dim_assets` prefix/code/name/pinyin search cache."""
     q = str(query or "").strip().lower()
     if not q:
         return []
@@ -779,11 +826,14 @@ def search_lake_assets_cached(
         if cached_hits is not None:
             return [dict(item) for item in cached_hits]
 
-    entries: list[tuple[str, str, str, dict[str, Any]]] = index_obj["entries"]
+    entries: list[tuple[str, str, str, str, dict[str, Any]]] = index_obj["entries"]
     exact_code: dict[str, list[int]] = index_obj["exact_code"]
     exact_name: dict[str, list[int]] = index_obj["exact_name"]
+    exact_pinyin: dict[str, list[int]] = index_obj["exact_pinyin"]
     code_prefix: dict[str, list[int]] = index_obj["code_prefix"]
     name_prefix: dict[str, list[int]] = index_obj["name_prefix"]
+    pinyin_prefix: dict[str, list[int]] = index_obj["pinyin_prefix"]
+    is_ascii_alnum = q.isascii() and q.isalnum()
 
     matched_ids: list[int] = []
     seen: set[int] = set()
@@ -804,10 +854,15 @@ def search_lake_assets_cached(
             if _append_idx(idx):
                 break
 
+    if len(matched_ids) < clamped_limit and is_ascii_alnum:
+        for idx in exact_pinyin.get(q, ()):
+            if _append_idx(idx):
+                break
+
     if len(matched_ids) < clamped_limit:
         bucket = code_prefix.get(q[: min(len(q), 4)], ())
         for idx in bucket:
-            sym_l, code_l, _, _ = entries[idx]
+            sym_l, code_l, _, _, _ = entries[idx]
             if (code_l.startswith(q) or sym_l.startswith(q)) and _append_idx(idx):
                 break
 
@@ -817,14 +872,34 @@ def search_lake_assets_cached(
             if entries[idx][2].startswith(q) and _append_idx(idx):
                 break
 
-    if len(matched_ids) < clamped_limit:
-        for idx, (sym_l, code_l, name_l, _) in enumerate(entries):
+    if len(matched_ids) < clamped_limit and is_ascii_alnum:
+        bucket = pinyin_prefix.get(q[: min(len(q), 4)], ())
+        for idx in bucket:
             if idx in seen:
                 continue
-            if (q in name_l or q in code_l or q in sym_l) and _append_idx(idx):
+            py_l = entries[idx][3]
+            if py_l.startswith(q) and _append_idx(idx):
+                break
+        if len(matched_ids) < clamped_limit and len(q) > 4:
+            for idx in bucket:
+                if idx in seen:
+                    continue
+                if any(
+                    v.startswith(q)
+                    for v in _iter_pinyin_variants(entries[idx][4]["name"], entries[idx][3])
+                ) and _append_idx(idx):
+                    break
+
+    if len(matched_ids) < clamped_limit:
+        for idx, (sym_l, code_l, name_l, py_l, _) in enumerate(entries):
+            if idx in seen:
+                continue
+            if (
+                q in name_l or q in code_l or q in sym_l or (is_ascii_alnum and q in py_l)
+            ) and _append_idx(idx):
                 break
 
-    result_tuple = tuple(entries[idx][3] for idx in matched_ids)
+    result_tuple = tuple(entries[idx][4] for idx in matched_ids)
     with lock:
         q_cache = index_obj["query_cache"]
         if len(q_cache) >= _DIM_ASSETS_QUERY_CACHE_MAX:
