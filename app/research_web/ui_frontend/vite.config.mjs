@@ -60,19 +60,25 @@ function classifyShellChunk(id) {
     return 'ws-shared';
   }
 
-  // Skills & Plugins (keep /src/settings/plugins/ alongside PluginsSettingsTab to avoid cycles).
+  // Plugins & MCP settings tab (one-way: ws-skills / ws-settings -> ws-plugins -> ws-ui-core).
   if (
-    norm.includes('/src/SkillsWorkspace') ||
-    norm.includes('/src/skills/') ||
     norm.includes('/src/PluginsSettingsTab') ||
     norm.includes('/src/settings/plugins/')
+  ) {
+    return 'ws-plugins';
+  }
+
+  // Skills workspace (slimmed below 190 KiB via ws-plugins split).
+  if (
+    norm.includes('/src/SkillsWorkspace') ||
+    norm.includes('/src/skills/')
   ) {
     return 'ws-skills';
   }
 
-  // Strict 3-layer Report DAG (zero cycles with ws-rsi / ws-report-editor / ws-reports):
-  //   ws-reports -> ws-report-editor -> ws-report-shared
-  //   ws-reports -> ws-rsi -> ws-report-shared
+  // Strict 4-layer Report DAG (zero cycles with ws-rsi / ws-report-editor / ws-report-reader / ws-reports):
+  //   ws-reports -> ws-report-editor -> ws-report-reader -> ws-report-shared
+  //   ws-reports -> ws-rsi -> ws-rsi-panels -> ws-rsi-core -> ws-report-shared
   if (
     norm.includes('/src/report-editor-api') ||
     norm.includes('/src/reports/api/') ||
@@ -92,9 +98,17 @@ function classifyShellChunk(id) {
     return 'ws-report-shared';
   }
   if (
+    norm.includes('/src/reports/editor/ReportReaderCanvas') ||
+    norm.includes('/src/reports/editor/reader/') ||
+    norm.includes('/src/reports/editor/ReportArtifactPreviewBridge')
+  ) {
+    return 'ws-report-reader';
+  }
+  if (
     norm.includes('/src/ReportDesk') ||
     norm.includes('/src/ReportEditor') ||
     norm.includes('/src/report-editor') ||
+    norm.includes('/src/reports/editor/sidebar/') ||
     norm.includes('/src/reports/editor/') ||
     norm.includes('/src/reports/PlaceholderRulePanel')
   ) {
@@ -108,39 +122,57 @@ function classifyShellChunk(id) {
     return 'ws-reports';
   }
 
-  // RSI + ResearchDrafts (one-way: ws-reports -> ws-rsi -> ws-report-shared).
+  // Strict 3-layer RSI DAG (one-way: ws-reports / ws-ops -> ws-rsi -> ws-rsi-panels -> ws-rsi-core -> ws-report-shared).
+  if (
+    norm.includes('/src/rsi-navigation') ||
+    norm.includes('/src/rsi-model') ||
+    norm.includes('/src/ResearchDrafts') ||
+    norm.includes('/src/rsi/LocalReportPickerModal') ||
+    norm.includes('/src/RsiFields') ||
+    norm.includes('/src/RsiResults')
+  ) {
+    return 'ws-rsi-core';
+  }
+  if (
+    norm.includes('/src/rsi/RsiReproductionCompare') ||
+    norm.includes('/src/rsi/RsiBacktestPanel') ||
+    norm.includes('/src/rsi/RsiEvidenceWorkbench') ||
+    norm.includes('/src/rsi/RsiCoverageMatrix')
+  ) {
+    return 'ws-rsi-panels';
+  }
   if (
     norm.includes('/src/rsi/') ||
-    norm.includes('/src/ResearchRsi') ||
-    norm.includes('/src/ResearchDrafts') ||
-    norm.includes('/src/RsiFields') ||
-    norm.includes('/src/RsiResults') ||
-    norm.includes('/src/rsi-navigation') ||
-    norm.includes('/src/rsi-model')
+    norm.includes('/src/ResearchRsi')
   ) {
     return 'ws-rsi';
   }
 
-  // Strict 4-layer FinGPT DAG (zero circular chunks):
-  //   ws-fingpt-terminal -> ws-fingpt -> ws-fingpt-composer -> ws-fingpt-panel
+  // Strict 5-layer FinGPT DAG (zero circular chunks):
+  //   ws-fingpt-terminal -> ws-fingpt -> ws-fingpt-composer -> ws-fingpt-panel -> ws-fingpt-viewers
+  if (
+    norm.includes('/src/FinGPTInteractiveChart') ||
+    norm.includes('/src/FinGPTSpreadsheetViewer') ||
+    norm.includes('/src/FinGPTCodeViewer') ||
+    norm.includes('/src/FinGPTModelPicker') ||
+    norm.includes('/src/FinGPTTickerCard') ||
+    norm.includes('/src/fingpt-ticker-links') ||
+    norm.includes('/src/fingpt-m2-types')
+  ) {
+    return 'ws-fingpt-viewers';
+  }
   if (
     norm.includes('/src/FinGPTResearchPanel') ||
-    norm.includes('/src/FinGPTInteractiveChart') ||
     norm.includes('/src/FinGPTHistorySidebar') ||
-    norm.includes('/src/FinGPTCodeViewer') ||
-    norm.includes('/src/FinGPTSpreadsheetViewer') ||
-    norm.includes('/src/FinGPTTickerCard') ||
-    norm.includes('/src/FinGPTModelPicker') ||
     norm.includes('/src/FinGPTCitationCard') ||
     norm.includes('/src/FinGPTReaderSourcesPanel') ||
-    norm.includes('/src/fingpt-ticker-links') ||
-    norm.includes('/src/fingpt-m2-types') ||
     norm.includes('/src/fingpt/panel/')
   ) {
     return 'ws-fingpt-panel';
   }
   if (
     norm.includes('/src/FinGPTRichComposer') ||
+    norm.includes('/src/fingpt/composer/') ||
     norm.includes('/src/FinGPTPlanOutlineCard') ||
     norm.includes('/src/fingpt/FinGPTDateRangeCalendar') ||
     norm.includes('/src/fingpt/FinGPTCompareBar') ||
@@ -163,7 +195,7 @@ function classifyShellChunk(id) {
     return 'ws-fingpt';
   }
 
-  // Intel (one-way: ws-intel -> ws-intel-{legacy,research} -> ws-shared).
+  // Intel (one-way: ws-intel -> ws-intel-{legacy,research} -> ws-shared; includes /src/intel/calendar/).
   if (
     norm.includes('/src/IntelLegacyViews') ||
     norm.includes('/src/intel/legacy/')
@@ -181,6 +213,7 @@ function classifyShellChunk(id) {
     norm.includes('/src/EventLabSection') ||
     norm.includes('/src/event-lab/') ||
     norm.includes('/src/AlphaDeskNewsCenter') ||
+    norm.includes('/src/intel/calendar/') ||
     norm.includes('/src/intel/')
   ) {
     return 'ws-intel';
@@ -206,7 +239,7 @@ function classifyShellChunk(id) {
     return 'ws-datahub';
   }
 
-  // Settings split into lean sub-chunks (ws-settings < 260 KiB, zero cycles via ws-shared).
+  // Settings split into lean sub-chunks (ws-settings < 190 KiB, zero cycles via ws-shared / ws-plugins).
   if (
     norm.includes('/src/settings/DataSourcesTabs') ||
     norm.includes('/src/settings/KnowledgeLocalHotTabs') ||
@@ -244,7 +277,11 @@ function classifyShellChunk(id) {
   ) {
     return 'ws-simulation';
   }
-  if (norm.includes('/src/Strategy')) {
+  if (
+    norm.includes('/src/Strategy') ||
+    norm.includes('/src/strategy/journal/') ||
+    norm.includes('/src/strategy/')
+  ) {
     return 'ws-strategy';
   }
   if (
@@ -257,13 +294,38 @@ function classifyShellChunk(id) {
   if (norm.includes('/src/Market') || norm.includes('/src/market/')) {
     return 'ws-market';
   }
+
+  // Account & History (one-way leaf below ws-overlays / ws-ops; includes /src/account/history/).
+  if (
+    norm.includes('/src/AccountHistoryWorkspace') ||
+    norm.includes('/src/account/history/')
+  ) {
+    return 'ws-account';
+  }
+
+  // Global overlays & inbox drawer (one-way: shell.js / ws-ops -> ws-overlays -> ws-account; includes /src/overlays/).
+  if (
+    norm.includes('/src/OverlaysHost') ||
+    norm.includes('/src/overlays/') ||
+    norm.includes('/src/GlobalInboxDrawer') ||
+    norm.includes('/src/live-inbox-feed')
+  ) {
+    return 'ws-overlays';
+  }
+
+  // Topics & Frameworks catalog (isolated from ws-ops).
+  if (
+    norm.includes('/src/TopicsWorkspace') ||
+    norm.includes('/src/topics-frameworks.json')
+  ) {
+    return 'ws-topics';
+  }
+
   if (
     norm.includes('/src/OperationsWorkspace') ||
     norm.includes('/src/operations/') ||
     norm.includes('/src/ProgressWorkspace') ||
-    norm.includes('/src/AccountHistoryWorkspace') ||
     norm.includes('/src/DeliveryCenter') ||
-    norm.includes('/src/TopicsWorkspace') ||
     norm.includes('/src/TodayWorkspace') ||
     norm.includes('/src/office-addin/')
   ) {

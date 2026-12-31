@@ -70,3 +70,53 @@ print('image_import_smoke_passed')
     )
     assert result.returncode == 0, result.stderr
     assert "image_import_smoke_passed" in result.stdout
+
+
+def test_prod_docker_compose_template_hardening_contract():
+    import yaml
+
+    compose_path = PROJECT / "deploy" / "docker-compose.prod.yml"
+    assert compose_path.is_file(), "deploy/docker-compose.prod.yml must exist"
+    raw = compose_path.read_text(encoding="utf-8")
+    doc = yaml.safe_load(raw)
+    assert isinstance(doc, dict)
+    services = doc.get("services")
+    assert isinstance(services, dict) and "research-web" in services
+    svc = services["research-web"]
+
+    # Restart policy & non-root / read-only hardening
+    assert svc["restart"] == "unless-stopped"
+    assert svc["user"] == "10001:10001"
+    assert svc["read_only"] is True
+    assert svc["cap_drop"] == ["ALL"]
+    assert "no-new-privileges:true" in svc["security_opt"]
+    assert svc.get("privileged") is None
+
+    # Resource bounds (memory & PID limits)
+    assert svc.get("mem_limit")
+    assert svc.get("pids_limit")
+
+    # Loopback-only publication
+    ports = svc.get("ports") or []
+    assert len(ports) == 1 and str(ports[0]).startswith("127.0.0.1:")
+
+    # Healthcheck wired to container healthcheck.py
+    hc = svc.get("healthcheck")
+    assert isinstance(hc, dict)
+    assert "/opt/rwb/docker/healthcheck.py" in " ".join(str(x) for x in hc.get("test", []))
+    assert hc.get("interval") and hc.get("timeout") and hc.get("retries") and hc.get("start_period")
+
+    # Named volumes for /data and /backups declared at top level
+    declared_volumes = set((doc.get("volumes") or {}).keys())
+    mounts = [str(v) for v in (svc.get("volumes") or [])]
+    data_mount = next((m for m in mounts if m.endswith(":/data")), None)
+    backup_mount = next((m for m in mounts if m.endswith(":/backups")), None)
+    assert data_mount is not None, f"expected named volume mounted at /data, got {mounts}"
+    assert backup_mount is not None, f"expected named volume mounted at /backups, got {mounts}"
+    assert data_mount.split(":", 1)[0] in declared_volumes
+    assert backup_mount.split(":", 1)[0] in declared_volumes
+
+    # Non-root/read-only guidance documented and no hardcoded secrets
+    assert "read_only" in raw and "10001" in raw
+    for forbidden in ("API_KEY=", "PASSWORD=", "SECRET_KEY=", "TOKEN="):
+        assert forbidden not in raw

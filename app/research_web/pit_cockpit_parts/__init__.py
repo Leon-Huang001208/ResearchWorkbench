@@ -1,0 +1,93 @@
+"""Modular implementation parts for `app.research_web.pit_cockpit_queries`."""
+
+from __future__ import annotations
+
+from .common import (
+    _ALERT_SEVERITY_RANK,
+    _ALERT_SEVERITY_TAG,
+    _CNE6_CORE_STYLES,
+    _DEFENSIVE_SHIELD_KEYWORDS,
+    _MACRO_PULSE_SPECS,
+    _REGIME_TO_LEGACY,
+    _SW1_TO_CITIC_NAME,
+    _build_alerts_markdown,
+    _compound_return_pct,
+    _compute_decay_light,
+    _compute_industry_quadrant,
+    _compute_pattern_status,
+    _derive_asset_allocation,
+    _extract_regime_win_rate,
+    _fmt_num,
+    _normalize_symbol,
+    _num_sort_key,
+    _resolve_stock_sw1_industry,
+    _round_float,
+    _safe_json_dict,
+    _safe_json_loads,
+    _table_columns,
+    _table_exists,
+    _to_float,
+    _validate_iso_date,
+)
+from .factors_industries_vetoes import (
+    query_pit_cockpit_factors,
+    query_pit_cockpit_industries,
+    query_pit_cockpit_veto_check,
+    query_pit_cockpit_vetoes,
+)
+from .overview_and_patterns import (
+    query_pit_cockpit_overview,
+    query_pit_cockpit_patterns,
+)
+from .portfolio_and_journal import (
+    _compute_portfolio_summary,
+    _empty_portfolio_summary,
+    _evaluate_journal_entries,
+    _lookup_entry_context,
+    _read_target_equity_budget_pct,
+)
+from .pulses import (
+    _read_cne6_style_pulse,
+    _read_macro_pit_pulse,
+)
+
+__all__ = [
+    "_ALERT_SEVERITY_RANK",
+    "_ALERT_SEVERITY_TAG",
+    "_CNE6_CORE_STYLES",
+    "_DEFENSIVE_SHIELD_KEYWORDS",
+    "_MACRO_PULSE_SPECS",
+    "_REGIME_TO_LEGACY",
+    "_SW1_TO_CITIC_NAME",
+    "_build_alerts_markdown",
+    "_compound_return_pct",
+    "_compute_decay_light",
+    "_compute_industry_quadrant",
+    "_compute_pattern_status",
+    "_compute_portfolio_summary",
+    "_derive_asset_allocation",
+    "_empty_portfolio_summary",
+    "_evaluate_journal_entries",
+    "_extract_regime_win_rate",
+    "_fmt_num",
+    "_lookup_entry_context",
+    "_normalize_symbol",
+    "_num_sort_key",
+    "_read_cne6_style_pulse",
+    "_read_macro_pit_pulse",
+    "_read_target_equity_budget_pct",
+    "_resolve_stock_sw1_industry",
+    "_round_float",
+    "_safe_json_dict",
+    "_safe_json_loads",
+    "_table_columns",
+    "_table_exists",
+    "_to_float",
+    "_validate_iso_date",
+    "query_pit_cockpit_factors",
+    "query_pit_cockpit_industries",
+    "query_pit_cockpit_overview",
+    "query_pit_cockpit_patterns",
+    "query_pit_cockpit_veto_check",
+    "query_pit_cockpit_vetoes",
+]

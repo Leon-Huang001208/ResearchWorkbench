@@ -1,9 +1,9 @@
 {
-  "comment": "Grandfathered bare px counts. Migrate toward tokens.css; this budget may only shrink. Remaining 30 literals (27 appearance.css + 3 styles.css) are regex-locked by untouched contract tests.",
-  "total": 30,
+  "comment": "Design-token bare px & bare colour budgets. All 23/23 stylesheets are locked at 0/0 after Wave 5 token debt elimination.",
+  "total": 0,
   "barePx": {
     "aihot.css": 0,
-    "appearance.css": 27,
+    "appearance.css": 0,
     "asset-chart.css": 0,
     "asset-layout.css": 0,
     "asset-research.css": 0,
@@ -24,7 +24,7 @@
     "questionnaire.css": 0,
     "report-workspace.css": 0,
     "scenarios.css": 0,
-    "styles.css": 3
+    "styles.css": 0
   },
   "totalColor": 0,
   "bareColor": {

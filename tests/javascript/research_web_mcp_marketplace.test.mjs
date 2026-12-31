@@ -441,10 +441,10 @@ test('market CSS preserves the 4/3/2/1 grid, mobile dialog, theme tokens and red
   const css = await readFile(new URL('../../app/research_web/ui/appearance.css', import.meta.url), 'utf8');
   const styles = await readFile(new URL('../../app/research_web/ui/styles.css', import.meta.url), 'utf8');
   assert.match(css, /\.mcp-market-grid\s*\{[^}]*repeat\(3,/s);
-  assert.match(css, /@media \(min-width: 1400px\)[\s\S]*?\.mcp-market-grid\s*\{[^}]*repeat\(4,/);
-  assert.match(css, /@media \(max-width: 1100px\)[\s\S]*?\.mcp-market-grid\s*\{[^}]*repeat\(2,/);
-  assert.match(css, /@media \(max-width: 600px\)[\s\S]*?\.mcp-market-grid\s*\{[^}]*grid-template-columns:\s*1fr/);
-  assert.match(css, /@media \(max-width: 760px\)[\s\S]*?\.capability-preview-dialog\s*\{[^}]*width:\s*100vw[^}]*height:\s*100dvh/);
+  assert.match(css, /@media \(min-width: 87\.5rem\)[\s\S]*?\.mcp-market-grid\s*\{[^}]*repeat\(4,/);
+  assert.match(css, /@media \(max-width: 68\.75rem\)[\s\S]*?\.mcp-market-grid\s*\{[^}]*repeat\(2,/);
+  assert.match(css, /@media \(max-width: 37\.5rem\)[\s\S]*?\.mcp-market-grid\s*\{[^}]*grid-template-columns:\s*1fr/);
+  assert.match(css, /@media \(max-width: 47\.5rem\)[\s\S]*?\.capability-preview-dialog\s*\{[^}]*width:\s*100vw[^}]*height:\s*100dvh/);
   assert.match(css, /\.mcp-server-card\s*\{[^}]*var\(--line\)[^}]*var\(--surface\)/s);
   assert.match(css, /:root\[data-theme='dark'\][\s\S]*?--surface:/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?transition:\s*none !important/);
@@ -452,7 +452,7 @@ test('market CSS preserves the 4/3/2/1 grid, mobile dialog, theme tokens and red
   assert.match(styles, /\.mcp-artifact-table-wrap\s*\{[^}]*overflow:\s*auto/s);
   assert.match(styles, /\.mcp-exact-list code[^\{]*\{[^}]*overflow-wrap:\s*anywhere/s);
   assert.doesNotMatch(styles.match(/\.mcp-exact-list code[^\{]*\{[^}]*\}/s)?.[0] || '', /text-overflow|-webkit-line-clamp/);
-  assert.match(styles, /@media \(max-width: 760px\)[\s\S]*?\.capability-preview-dialog\.mcp-server-dialog\s*\{[^}]*width:\s*100vw[^}]*height:\s*100dvh/);
+  assert.match(styles, /@media \(max-width: 47\.5rem\)[\s\S]*?\.capability-preview-dialog\.mcp-server-dialog\s*\{[^}]*width:\s*100vw[^}]*height:\s*100dvh/);
 });
 
 test('market renderer keeps third-party content text-only and never hotlinks icons', () => {

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "修复左栏 Dock 悬浮菜单横竖滚动条与顶部标题裁切：将 `shell.css` 中 `.rwb-dock-flyout-viewport` 恢复为 `overflow: hidden`（消除 `overflow-y: auto` 隐式触发的 `overflow-x: auto` 双滚动条反馈环），并将 `PrimaryRail.tsx` 高度测量由 `offsetHeight` 改为 `Math.ceil(getBoundingClientRect().height)` 防止亚像素截断；补充回归测试。不改变安装入口、端口、鉴权模型或外部使用方式。",
-  "reason": "仅修复左栏悬浮菜单的样式溢出与高度测量细节，未改变根 README 所述安装命令、启动器、8088 端口、鉴权或核心依赖。"
+  "summary": "Wave 5 18 维全面工程跃升（Tracks A–I 集成）：1) 前端 CSS 设计令牌零欠账（23/23 样式表 barePx=0/0、bareColor=0/0）、零 TSX innerHTML、6 个超长 TSX 拆分（<1,100L）、VirtualList/useLocalDraft/GlassModal 焦点陷阱与 36 分片（最大 190 KiB）；2) 后端 9 个超长模块拆分（storage_parts/lake_store_parts/calendar_parts/pit_cockpit_parts/route_parts/office_parts/verifier_parts/seed_parts/event_parts），resident 保持扁平（33 文件/0 子目录）；3) 实时接线熔断器/命中率（GET /api/research/data/reliability）、ETag/SSE Last-Event-ID 遥测（GET /api/research/runtime/telemetry）、单标的 BFF（GET /api/research/assets/{symbol}/bootstrap）与 ?format=columnar 预览、DuckDB 2.0.1 F9/筛选加速、lake_hot_backup.py 与 deploy/docker-compose.prod.yml；4) 新增协作 UX（CommandPaletteModal/OnboardingGuideCard/UndoToastHost/CollaborationPanels/share_links/sso_oauth）、AI FinOps/产品分析/PIT 归因/Copilot、领域事件总线/背压/LLM 脱敏及跨平台验收与合同同步 CLI（sync_all_contracts.py/platform_handoff_verify.py/ui_perf_and_compat_smoke.mjs）。",
+  "reason": "本次 Wave 5 工程跃升属于内部代码拆分、零欠账设计令牌收敛、运维与治理脚本增强及增量只读/观测/BFF API 扩展，未改变公开一键安装入口、默认端口、鉴权模型或根 README 所述对外使用方式。"
 }

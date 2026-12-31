@@ -92,6 +92,7 @@ DEFAULTS: dict[str, str] = {
     "path:source_session_id": "来源研究会话 ID",
     "path:story_id": "AI 资讯故事 ID",
     "path:study_id": "事件研究 ID",
+    "path:symbol": "标准证券代码或标的代码（如 600519.SH、000001.SZ、600519）",
     "path:task_id": "AI 数据源自主接入任务 ID",
     "path:tool_name": "统一 DataHub 业务工具名称",
     "path:track_id": "发现跟踪任务 ID",
@@ -119,6 +120,7 @@ DEFAULTS: dict[str, str] = {
     "query:entity_id": "按逻辑标的实体 ID 筛选",
     "query:event_id": "按事件 ID 筛选",
     "query:feed_id": "发现信息流 ID",
+    "query:fields": "逗号分隔的按需聚合子域筛选（如 bars,pit,watchlist；省略时返回全部子域）",
     "query:format": "导出格式（默认 json）",
     "query:horizon": "时间跨度：short、medium、long",
     "query:id": "证据对象 ID",
@@ -168,6 +170,12 @@ DEFAULTS: dict[str, str] = {
 
 # (location, name, path prefix, description). More specific prefixes first.
 PREFIX_OVERRIDES: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "query",
+        "format",
+        "/api/research/data/local-store/datasets/",
+        "返回格式：records（行数组，默认）或 columnar（列式字典）",
+    ),
     (
         "path",
         "approval_id",

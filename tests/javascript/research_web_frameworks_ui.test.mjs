@@ -144,11 +144,11 @@ test('framework API keeps snapshot binding and idempotency headers', async () =>
 
 test('responsive and reduced-motion contracts cover anchor rail, charts and bot', async () => {
   const css = await readFile(new URL('../../app/research_web/ui/appearance.css', import.meta.url), 'utf8');
-  assert.match(css, /\.framework-anchor-rail a[^}]+min-height:\s*44px/s);
-  assert.match(css, /@media \(max-width: 900px\)[\s\S]+\.framework-hero\s*\{[^}]*grid-template-columns:\s*1fr/s);
-  assert.match(css, /@media \(max-width: 900px\)[\s\S]+\.framework-bot-launch\s*\{[^}]*width:\s*44px[^}]*min-width:\s*44px[^}]*height:\s*44px/s);
-  assert.match(css, /@media \(max-width: 900px\)[\s\S]+\.framework-bot-launch\s*\{[^}]*position:\s*sticky[^}]*grid-column:\s*2/s);
-  assert.match(css, /@media \(max-width: 900px\)[\s\S]+\.framework-bot-launch strong[^}]+display:\s*none/s);
-  assert.match(css, /@media \(max-width: 760px\)[\s\S]+\.framework-bot/);
+  assert.match(css, /\.framework-anchor-rail a[^}]+min-height:\s*2\.75rem/s);
+  assert.match(css, /@media \(max-width: 56\.25rem\)[\s\S]+\.framework-hero\s*\{[^}]*grid-template-columns:\s*1fr/s);
+  assert.match(css, /@media \(max-width: 56\.25rem\)[\s\S]+\.framework-bot-launch\s*\{[^}]*width:\s*2\.75rem[^}]*min-width:\s*2\.75rem[^}]*height:\s*2\.75rem/s);
+  assert.match(css, /@media \(max-width: 56\.25rem\)[\s\S]+\.framework-bot-launch\s*\{[^}]*position:\s*sticky[^}]*grid-column:\s*2/s);
+  assert.match(css, /@media \(max-width: 56\.25rem\)[\s\S]+\.framework-bot-launch strong[^}]+display:\s*none/s);
+  assert.match(css, /@media \(max-width: 47\.5rem\)[\s\S]+\.framework-bot/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]+\.lf-draw/);
 });

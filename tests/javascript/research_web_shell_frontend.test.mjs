@@ -298,11 +298,13 @@ test('Wave 3 workbench hover prefetch, token-based skeleton fallback, and Vite c
 
 test('Wave 4 workbench ErrorBoundary, Cmd/Ctrl+K quick-search shortcut, browser DOMParser path, and print/responsive CSS contracts', () => {
   const workbenchSrc = read('app/research_web/ui_frontend/src/workbench.tsx');
-  assert.ok(
-    (workbenchSrc.match(/\.innerHTML\b/g) || []).length <= 1,
-    'workbench.tsx may retain at most 1 non-DOMParser FakeDOM fallback .innerHTML',
+  assert.equal(
+    (workbenchSrc.match(/\.innerHTML\b/g) || []).length,
+    0,
+    'workbench.tsx must contain 0 .innerHTML usages (DOMParser path only)',
   );
-  assert.match(workbenchSrc, /if \(typeof DOMParser !== 'undefined'\)[\s\S]*?parseMarkupIntoNodes\(page\)/);
+  assert.match(workbenchSrc, /const parsedNodes = parseMarkupIntoNodes\(page\)/);
+  assert.match(workbenchSrc, /if \(typeof DOMParser !== 'undefined'\)/);
   assert.match(workbenchSrc, /export class WorkspaceErrorBoundary\b/);
   assert.match(workbenchSrc, /data-workspace-error-boundary=/);
   assert.match(workbenchSrc, /data-workspace-error-retry=/);
@@ -314,6 +316,28 @@ test('Wave 4 workbench ErrorBoundary, Cmd/Ctrl+K quick-search shortcut, browser 
 
   const viteCfg = read('app/research_web/ui_frontend/vite.config.mjs');
   assert.ok(viteCfg.includes("'ws-ui-core'"), 'vite.config.mjs must isolate leaf primitives in ws-ui-core');
+  for (const w5Chunk of [
+    'ws-rsi-core',
+    'ws-rsi-panels',
+    'ws-plugins',
+    'ws-account',
+    'ws-topics',
+    'ws-overlays',
+    'ws-fingpt-viewers',
+    'ws-report-reader',
+  ]) {
+    assert.ok(viteCfg.includes(`'${w5Chunk}'`), `vite.config.mjs must define Wave 5 split chunk ${w5Chunk}`);
+  }
+  for (const trackBDir of [
+    '/src/intel/calendar/',
+    '/src/strategy/journal/',
+    '/src/account/history/',
+    '/src/overlays/',
+    '/src/reports/editor/sidebar/',
+    '/src/fingpt/composer/',
+  ]) {
+    assert.ok(viteCfg.includes(trackBDir), `vite.config.mjs must proactively route Track B dir ${trackBDir}`);
+  }
 
   const shellCss = read('app/research_web/ui_frontend/src/styles/shell.css').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.match(shellCss, /@media print\s*\{[\s\S]*?\.primary-rail[\s\S]*?display:\s*none\s*!important;/);

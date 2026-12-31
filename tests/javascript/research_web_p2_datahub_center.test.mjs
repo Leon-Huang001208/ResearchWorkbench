@@ -1623,3 +1623,287 @@ test('WarehouseModule preview drawer renders inferred & backend column type badg
     }
   }
 });
+
+test('DataHubCenterWorkspace renders live FinOps lake hit-rate & circuit-breaker strip and degrades gracefully on 404', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built in clean-checkout pre-build lane');
+    return;
+  }
+
+  const REACT_ELEMENT_TYPE = Symbol.for('react.transitional.element');
+  const h = (type, props, ...children) => {
+    const normalizedProps = props ? { ...props } : {};
+    if (children.length === 1) normalizedProps.children = children[0];
+    else if (children.length > 1) normalizedProps.children = children;
+    return { $$typeof: REACT_ELEMENT_TYPE, type, key: normalizedProps.key ?? null, props: normalizedProps };
+  };
+
+  const { documentObj, windowObj } = createDomShim();
+  const keys = [
+    'window', 'document', 'Node', 'Element', 'HTMLElement', 'HTMLDialogElement',
+    'HTMLInputElement', 'HTMLSelectElement', 'HTMLButtonElement', 'HTMLIFrameElement',
+    'Text', 'Comment', 'Event', 'MouseEvent', 'requestAnimationFrame', 'cancelAnimationFrame',
+  ];
+  const prev = new Map(keys.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+  for (const k of keys) {
+    Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: windowObj[k] });
+  }
+
+  const flush = async () => {
+    for (let i = 0; i < 8; i += 1) await new Promise((r) => setTimeout(r, 0));
+  };
+
+  let handle = null;
+  try {
+    const shell = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?dhc_rel=${Date.now()}`);
+    const container = documentObj.createElement('div');
+    documentObj.body.appendChild(container);
+    handle = shell.mountResearchShell(container, { marker: 'p2-dhc-reliability' });
+    await flush();
+
+    // 1. Live fetch returning hit_rate + open & half_open circuit breakers
+    const liveFetcher = async (url) => {
+      const href = String(url);
+      if (href.includes('/api/research/data/reliability')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            hit_rate: {
+              local_hits: 85,
+              upstream_calls: 15,
+              total_requests: 100,
+              lake_hit_rate: 0.85,
+            },
+            circuit_breakers: {
+              'tushare:daily_bars': {
+                state: 'open',
+                available: false,
+                failures_in_window: 5,
+                remaining_cooldown_seconds: 42.3,
+                last_error: 'vendor_rate_limited',
+              },
+              'akshare:news': {
+                state: 'half_open',
+                available: true,
+                failures_in_window: 2,
+                remaining_cooldown_seconds: 0,
+                last_error: 'provider_timeout',
+              },
+              'wind:quotes': {
+                state: 'closed',
+                available: true,
+                failures_in_window: 0,
+                remaining_cooldown_seconds: 0,
+                last_error: null,
+              },
+            },
+          }),
+        };
+      }
+      if (href.includes('/api/research/data/catalog')) {
+        return { ok: true, status: 200, json: async () => ({ sources: [], capabilities: [], bindings: [] }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    handle.render({
+      children: h(shell.DataHubCenterWorkspace, {
+        initialModule: 'quality',
+        fetcher: liveFetcher,
+      }),
+    });
+    await flush();
+
+    const strip = container.querySelector('[data-datahub-reliability-strip]');
+    assert.ok(strip, 'FinOps reliability strip should render when /api/research/data/reliability returns 200');
+    assert.equal(container.querySelectorAll('[data-datahub-reliability-strip]').length, 1);
+    assert.equal(container.querySelector('[data-datahub-hit-rate]')?.textContent, '85.0%');
+    assert.match(container.querySelector('[data-datahub-hit-counts]')?.textContent || '', /85 \/ 15/);
+
+    const openBadge = container.querySelector('[data-datahub-circuit-badge="tushare:daily_bars"]');
+    assert.ok(openBadge, 'Open circuit breaker badge must render');
+    assert.equal(openBadge.getAttribute('data-circuit-state'), 'open');
+    assert.match(openBadge.textContent || '', /熔断/);
+
+    const halfOpenBadge = container.querySelector('[data-datahub-circuit-badge="akshare:news"]');
+    assert.ok(halfOpenBadge, 'Half-open circuit breaker badge must render');
+    assert.equal(halfOpenBadge.getAttribute('data-circuit-state'), 'half_open');
+    assert.match(halfOpenBadge.textContent || '', /半开探测/);
+
+    assert.equal(
+      container.querySelector('[data-datahub-circuit-badge="wind:quotes"]'),
+      null,
+      'Closed breaker should not clutter active breaker badges when open/half-open breakers exist',
+    );
+
+    // 2. Graceful 404 degradation when reliability endpoint is absent
+    const container2 = documentObj.createElement('div');
+    documentObj.body.appendChild(container2);
+    const handle2 = shell.mountResearchShell(container2, { marker: 'p2-dhc-reliability-404' });
+    try {
+      const missingFetcher = async (url) => {
+        if (String(url).includes('/api/research/data/catalog')) {
+          return { ok: true, status: 200, json: async () => ({ sources: [], capabilities: [], bindings: [] }) };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      };
+      handle2.render({
+        children: h(shell.DataHubCenterWorkspace, {
+          initialModule: 'quality',
+          fetcher: missingFetcher,
+        }),
+      });
+      await flush();
+      assert.equal(
+        container2.querySelector('[data-datahub-reliability-strip]'),
+        null,
+        'Missing /api/research/data/reliability endpoint must degrade gracefully without rendering strip',
+      );
+    } finally {
+      handle2?.dispose?.();
+      await flush();
+    }
+  } finally {
+    handle?.dispose?.();
+    await flush();
+    for (const [k, desc] of prev) {
+      if (desc) Object.defineProperty(globalThis, k, desc);
+      else delete globalThis[k];
+    }
+  }
+});
+
+test('GlassModal A11y Focus Trap guards minimal FakeDOM (no closest/contains), traps Tab/Shift+Tab & focusin escape, and restores focus on close', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built in clean-checkout pre-build lane');
+    return;
+  }
+
+  const REACT_ELEMENT_TYPE = Symbol.for('react.transitional.element');
+  const h = (type, props, ...children) => {
+    const normalizedProps = props ? { ...props } : {};
+    if (children.length === 1) normalizedProps.children = children[0];
+    else if (children.length > 1) normalizedProps.children = children;
+    return { $$typeof: REACT_ELEMENT_TYPE, type, key: normalizedProps.key ?? null, props: normalizedProps };
+  };
+
+  const { documentObj, windowObj } = createDomShim();
+  // Wire minimal activeElement tracking on DomElement.prototype.focus (deliberately WITHOUT .closest or .contains!)
+  documentObj.activeElement = documentObj.body;
+  const origFocus = windowObj.HTMLElement.prototype.focus;
+  windowObj.HTMLElement.prototype.focus = function focus() {
+    documentObj.activeElement = this;
+  };
+  class KeyEvent extends windowObj.Event {
+    constructor(type, init = {}) {
+      super(type, init);
+      this.key = init.key || '';
+      this.shiftKey = Boolean(init.shiftKey);
+      this.defaultPrevented = false;
+    }
+    preventDefault() {
+      this.defaultPrevented = true;
+    }
+  }
+
+  const keys = [
+    'window', 'document', 'Node', 'Element', 'HTMLElement', 'HTMLDialogElement',
+    'HTMLInputElement', 'HTMLSelectElement', 'HTMLButtonElement', 'HTMLIFrameElement',
+    'Text', 'Comment', 'Event', 'MouseEvent', 'requestAnimationFrame', 'cancelAnimationFrame',
+  ];
+  const prev = new Map(keys.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+  for (const k of keys) {
+    Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: windowObj[k] });
+  }
+
+  const flush = async () => {
+    for (let i = 0; i < 6; i += 1) await new Promise((r) => setTimeout(r, 0));
+  };
+
+  let handle = null;
+  try {
+    const shell = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?glass_trap=${Date.now()}`);
+    const container = documentObj.createElement('div');
+    documentObj.body.appendChild(container);
+    handle = shell.mountResearchShell(container, { marker: 'glass-modal-trap' });
+    await flush();
+
+    let open = false;
+    const renderScene = () => {
+      handle.render({
+        children: h(
+          'div',
+          null,
+          h('button', { id: 'outside-trigger', type: 'button' }, '打开弹窗'),
+          h('button', { id: 'outside-stray', type: 'button' }, '外部按钮'),
+          h(
+            shell.GlassModal,
+            {
+              title: '焦点陷阱验证',
+              open,
+              onClose: () => {
+                open = false;
+                renderScene();
+              },
+              footer: h(shell.Button, { id: 'trap-ok', variant: 'primary' }, '保存'),
+            },
+            h('input', { id: 'trap-input', type: 'text' }),
+          ),
+        ),
+      });
+    };
+    renderScene();
+    await flush();
+
+    const trigger = container.querySelector('#outside-trigger');
+    const stray = container.querySelector('#outside-stray');
+    trigger.focus();
+    assert.equal(documentObj.activeElement, trigger);
+
+    open = true;
+    renderScene();
+    await flush();
+
+    const dialogEl = container.querySelector('dialog.rwb-dialog');
+    assert.ok(dialogEl);
+    assert.equal(dialogEl.getAttribute('data-focus-trap'), 'true');
+    const closeBtn = dialogEl.querySelector('.rwb-dialog-close-btn');
+    const okBtn = dialogEl.querySelector('#trap-ok');
+    assert.equal(documentObj.activeElement, closeBtn);
+
+    // Shift+Tab on first focusable wraps to last (#trap-ok) even without .closest/.contains
+    closeBtn.dispatchEvent(new KeyEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+    assert.equal(documentObj.activeElement, okBtn);
+
+    // Tab on last focusable wraps back to first (closeBtn)
+    okBtn.dispatchEvent(new KeyEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    assert.equal(documentObj.activeElement, closeBtn);
+
+    // focusin escape outside dialog is pulled back inside the modal
+    stray.focus();
+    assert.equal(documentObj.activeElement, stray);
+    stray.dispatchEvent(new windowObj.Event('focusin', { bubbles: true }));
+    assert.equal(documentObj.activeElement, closeBtn);
+
+    // Closing modal restores focus to previously active #outside-trigger
+    open = false;
+    renderScene();
+    await flush();
+    assert.equal(documentObj.activeElement, trigger);
+  } finally {
+    windowObj.HTMLElement.prototype.focus = origFocus;
+    handle?.dispose?.();
+    await flush();
+    for (const [k, desc] of prev) {
+      if (desc) Object.defineProperty(globalThis, k, desc);
+      else delete globalThis[k];
+    }
+  }
+});

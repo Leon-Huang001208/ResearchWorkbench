@@ -256,7 +256,8 @@
         "tests/javascript/research_web_rsi_m2m4_ui.test.mjs",
         "tests/javascript/research_web_rsi_m5m7_ui.test.mjs",
         "app/research_web/ui_frontend/tests/report-schedule-simulation.test.mjs",
-        "app/research_web/ui_frontend/tests/system-diagnostics.test.mjs"
+        "app/research_web/ui_frontend/tests/system-diagnostics.test.mjs",
+        "tests/javascript/research_web_wave5_collab_ux.test.mjs"
       ]
     },
     {
@@ -299,6 +300,7 @@
         "app/research_web/market_portfolio.py",
         "app/research_web/market_indices.py",
         "app/research_web/pit_cockpit_routes.py",
+        "app/research_web/pit_cockpit_parts/",
         "app/research_web/pit_cockpit_queries.py",
         "app/research_web/pit_cockpit_backtest.py",
         "app/research_web/pit_lake.py",
@@ -313,7 +315,14 @@
         "app/research_web/host_wiring.py",
         "app/research_web/p3_platform/",
         "app/research_web/service_manager_parts/",
-        "app/research_web/runtime_telemetry.py"
+        "app/research_web/runtime_telemetry.py",
+        "app/research_web/ai_finops.py",
+        "app/research_web/ai_native_copilot.py",
+        "app/research_web/decision_attribution.py",
+        "app/research_web/product_analytics.py",
+        "app/research_web/domain_events.py",
+        "app/research_web/llm_privacy_guard.py",
+        "app/research_web/task_backpressure.py"
       ],
       "documents": [
         "docs/architecture/research-web/01-system.md",
@@ -1286,6 +1295,7 @@
         "app/research_web/ui/event-lab-controls.mjs",
         "app/research_web/calendar_insights.py",
         "app/research_web/calendar_sources.py",
+        "app/research_web/calendar_parts/",
         "app/research_web/analytics_lineage.py",
         "app/research_web/analytics_revisions.py"
       ],
@@ -3673,6 +3683,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/assets/{symbol}/bootstrap",
+      "source": "app/research_web/asset_routes.py",
+      "declaredPath": "/assets/{symbol}/bootstrap",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/automation-runs",
       "source": "app/research_web/automation/routes.py",
       "declaredPath": "/automation-runs",
@@ -4040,6 +4057,13 @@
       "path": "/api/research/data/registry",
       "source": "app/research_web/datahub/routes.py",
       "declaredPath": "/data/registry",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/data/reliability",
+      "source": "app/research_web/datahub/routes.py",
+      "declaredPath": "/data/reliability",
       "prefix": "/api/research"
     },
     {
@@ -8632,6 +8656,13 @@
       "path": "/api/research/runtime/tabbit",
       "source": "app/research_web/main.py",
       "declaredPath": "/api/research/runtime/tabbit",
+      "prefix": ""
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/runtime/telemetry",
+      "source": "app/research_web/main.py",
+      "declaredPath": "/api/research/runtime/telemetry",
       "prefix": ""
     },
     {

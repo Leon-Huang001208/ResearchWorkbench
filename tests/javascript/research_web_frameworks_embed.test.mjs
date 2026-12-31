@@ -175,7 +175,7 @@ test('embedded viewport height follows wrapper at short viewports rather than cl
   const css = await readFile(new URL('../../app/research_web/ui/appearance.css',import.meta.url),'utf8');
   const wrapper = base.match(/\.embedded-iframe-wrap \{([^}]+)\}/)[1];
   const iframe = css.match(/\.embedded-native-layout iframe \{([^}]+)\}/)[1];
-  assert.match(wrapper,/height: calc\(100dvh - 128px\)/);
+  assert.match(wrapper,/height: calc\(100dvh - 8rem\)/);
   assert.match(iframe,/height: 100%/);
   assert.doesNotMatch(iframe,/720px|min-height/);
   for (const viewport of [390,700,900]) {

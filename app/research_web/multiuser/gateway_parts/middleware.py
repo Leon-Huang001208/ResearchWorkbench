@@ -19,6 +19,7 @@ from ..accounts import AccountError
 from ..collaboration_policy import REQUEST_ID_HEADER, resolve_request_id
 from ..data_bridge import DataBridgeError
 from ..fingpt import MACHINE as FINGPT_MACHINE
+from ..security import STATIC_ASSET_PREFIXES, classify_rate_limit_tier
 from .context import GatewayContext, gateway_facade
 from .static_shell import IMMUTABLE_CHUNK_CACHE_CONTROL
 
@@ -197,6 +198,19 @@ def register_boundary_middleware(app: FastAPI, ctx: GatewayContext) -> None:
                 )
                 if not rate_gate.allowed:
                     return ctx.shield_response(rate_gate)
+                if request.url.path not in {"/api/server/health", "/robots.txt"} and not any(
+                    request.url.path.startswith(prefix) for prefix in STATIC_ASSET_PREFIXES
+                ):
+                    tier = classify_rate_limit_tier(request.url.path)
+                    tiered_gate = ctx.shield.check_tiered_rate_limit(
+                        client_ip,
+                        user.id if user is not None else None,
+                        tier,
+                        path=request.url.path,
+                        username=user.username if user is not None else None,
+                    )
+                    if not tiered_gate.allowed:
+                        return ctx.shield_response(tiered_gate)
             if user is None and not public:
                 if request.url.path in {"/", "/account"}:
                     return RedirectResponse(

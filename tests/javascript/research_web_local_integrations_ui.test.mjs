@@ -265,9 +265,9 @@ test('dedicated API starts and polls allowlisted real verifications', async () =
 
 test('local-only CSS is compact, responsive and respects 44px targets', async () => {
   const css = await readFile(new URL('../../app/research_web/ui/appearance.css', import.meta.url), 'utf8');
-  assert.match(css, /\.local-integrations-probe\s*\{[^}]*min-height:\s*44px/);
-  assert.match(css, /\.local-category-nav button\s*\{[^}]*min-height:\s*44px/);
-  assert.match(css, /@media \(max-width:\s*860px\)[^]*\.local-integration-row\s*\{[^}]*grid-template-columns:\s*1fr/);
+  assert.match(css, /\.local-integrations-probe\s*\{[^}]*min-height:\s*2\.75rem/);
+  assert.match(css, /\.local-category-nav button\s*\{[^}]*min-height:\s*2\.75rem/);
+  assert.match(css, /@media \(max-width:\s*53\.75rem\)[^]*\.local-integration-row\s*\{[^}]*grid-template-columns:\s*1fr/);
   assert.doesNotMatch(css.match(/\.local-integration-console[^]*?(?=\n\.[a-z]|@media)/)?.[0] || '', /box-shadow/);
 });
 

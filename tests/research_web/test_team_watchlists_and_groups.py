@@ -189,6 +189,250 @@ def test_missing_file_and_invalid_time_cannot_refreeze(team):
     assert not path.exists()
 
 
+def test_share_links_hmac_ttl_watermark_revoke_and_audit(tmp_path: Path):
+    from app.research_web.multiuser.share_links import ShareLinkError, ShareLinkStore
+
+    now = [1_750_000_000.0]
+    store = ShareLinkStore(
+        tmp_path / "share-links",
+        signing_secret="test-signing-key-with-sufficient-entropy-01",
+        clock=lambda: now[0],
+    )
+    source_snapshot = {"title": "白酒行业深度", "tickers": ["600519.SH"], "score": 92.5}
+    created = store.create_link(
+        resource_kind="report",
+        resource_id="rpt-2026-01",
+        snapshot=source_snapshot,
+        created_by="alice",
+        ttl_seconds=600,
+        watermark_label="仅限内部投研审阅 · alice",
+    )
+    assert created["read_only"] is True
+    assert created["watermark_label"] == "仅限内部投研审阅 · alice"
+    assert created["token"].startswith("rwbsh1.")
+
+    # Mutating caller dict must not mutate frozen snapshot
+    source_snapshot["tickers"].append("000858.SZ")
+    verified = store.verify_link(
+        created["token"],
+        viewer_ip="127.0.0.1",
+        user_agent="Mozilla/5.0 RWB-Test",
+        actor_id="viewer-1",
+    )
+    assert verified["read_only"] is True
+    assert verified["watermark_label"] == "仅限内部投研审阅 · alice"
+    assert verified["snapshot"]["tickers"] == ["600519.SH"]
+
+    # Tampered signature must fail with 403 and record audit hit
+    tampered = created["token"][:-4] + ("AAAA" if not created["token"].endswith("AAAA") else "BBBB")
+    with pytest.raises(ShareLinkError) as exc_sig:
+        store.verify_link(tampered, viewer_ip="10.0.0.9")
+    assert exc_sig.value.code == "share_link_signature_invalid"
+    assert exc_sig.value.status == 403
+
+    # Expiry check via controlled clock
+    now[0] += 601.0
+    with pytest.raises(ShareLinkError) as exc_exp:
+        store.verify_link(created["token"], viewer_ip="127.0.0.1")
+    assert exc_exp.value.code == "share_link_expired"
+    assert exc_exp.value.status == 410
+
+    # Create a second link and revoke before expiry
+    active = store.create_link(
+        resource_kind="watchlist",
+        resource_id="wl-core",
+        snapshot={"symbols": ["600519.SH"]},
+        created_by="alice",
+        ttl_seconds=3600,
+    )
+    revoked = store.revoke_link(active["link_id"], revoked_by="admin", reason="member_offboarded")
+    assert revoked["revoked"] is True and revoked["already_revoked"] is False
+    with pytest.raises(ShareLinkError) as exc_rev:
+        store.verify_link(active["token"])
+    assert exc_rev.value.code == "share_link_revoked"
+    assert exc_rev.value.status == 403
+
+    hits = store.list_audit_hits(created["link_id"])
+    outcomes = [h["outcome"] for h in hits]
+    assert "allowed" in outcomes
+    assert "invalid_signature" in outcomes
+    assert "expired" in outcomes
+    assert "created" in outcomes
+
+
+def test_sso_oauth_providers_pkce_state_and_account_mapping(tmp_path: Path):
+    from urllib.parse import parse_qs, urlparse
+
+    from app.research_web.multiuser.sso_oauth import (
+        BUILTIN_SSO_PROVIDERS,
+        ExternalIdentity,
+        SsoOAuthError,
+        SsoProviderRegistry,
+        SsoStateStore,
+        build_authorize_url,
+        map_external_identity_to_account,
+        resolve_sso_credentials,
+        verify_callback_state,
+    )
+
+    class _FakeKeyring:
+        def __init__(self, data: dict[tuple[str, str], str]) -> None:
+            self._data = data
+
+        def get_password(self, service: str, account: str) -> str | None:
+            return self._data.get((service, account))
+
+    assert {"feishu", "dingtalk", "wecom", "oidc"}.issubset(set(BUILTIN_SSO_PROVIDERS.keys()))
+
+    registry = SsoProviderRegistry()
+    # Unconfigured by default with empty env/keyring (no hardcoded secrets)
+    listed_empty = {item["provider_id"]: item for item in registry.list_providers(environ={})}
+    assert listed_empty["feishu"]["configured"] is False
+    assert listed_empty["dingtalk"]["configured"] is False
+    assert listed_empty["wecom"]["configured"] is False
+
+    fake_keyring = _FakeKeyring(
+        {
+            ("research-workbench-sso", "feishu:client_id"): "cli_feishu_test_id",
+            ("research-workbench-sso", "feishu:client_secret"): "sec_feishu_from_keyring",
+        }
+    )
+    cid, csec = resolve_sso_credentials(
+        registry.get_provider("feishu"),
+        keyring_backend=fake_keyring,
+        environ={},
+    )
+    assert cid == "cli_feishu_test_id"
+    assert csec == "sec_feishu_from_keyring"
+
+    # Build authorize URL with PKCE S256 & cryptographic state
+    now = [1_750_000_000.0]
+    state_store = SsoStateStore(ttl_seconds=300, clock=lambda: now[0])
+    auth_req = build_authorize_url(
+        "feishu",
+        redirect_uri="https://rwb.example.com/api/sso/feishu/callback",
+        state_store=state_store,
+        registry=registry,
+        keyring_backend=fake_keyring,
+        environ={},
+        return_to="/reports",
+        now=now[0],
+    )
+    parsed = urlparse(auth_req.authorize_url)
+    qs = parse_qs(parsed.query)
+    assert qs["client_id"] == ["cli_feishu_test_id"]
+    assert qs["code_challenge_method"] == ["S256"]
+    assert qs["code_challenge"] == [auth_req.code_challenge]
+    assert qs["state"] == [auth_req.state]
+    assert "sec_feishu_from_keyring" not in auth_req.authorize_url
+
+    # Reject open redirect return_to and non-https external redirect_uri
+    with pytest.raises(SsoOAuthError, match="return_to"):
+        build_authorize_url(
+            "feishu",
+            redirect_uri="https://rwb.example.com/callback",
+            client_id="cli_feishu_test_id",
+            return_to="//evil.example.com",
+        )
+    with pytest.raises(SsoOAuthError):
+        build_authorize_url(
+            "feishu",
+            redirect_uri="http://evil.example.com/callback",
+            client_id="cli_feishu_test_id",
+        )
+
+    # Verify callback state once; replay must be rejected
+    state_rec = verify_callback_state(
+        state_store,
+        provider_id="feishu",
+        state=auth_req.state,
+        expected_redirect_uri="https://rwb.example.com/api/sso/feishu/callback",
+        now=now[0] + 10.0,
+    )
+    assert state_rec.code_verifier == auth_req.code_verifier
+    assert state_rec.return_to == "/reports"
+    with pytest.raises(SsoOAuthError) as exc_replay:
+        verify_callback_state(
+            state_store,
+            provider_id="feishu",
+            state=auth_req.state,
+            now=now[0] + 11.0,
+        )
+    assert exc_replay.value.code == "sso_state_invalid"
+
+    # Expired state must be rejected
+    auth_req_2 = build_authorize_url(
+        "dingtalk",
+        redirect_uri="http://localhost:8088/api/sso/dingtalk/callback",
+        client_id="ding_client_1",
+        state_store=state_store,
+        now=now[0],
+    )
+    with pytest.raises(SsoOAuthError) as exc_expired:
+        verify_callback_state(
+            state_store,
+            provider_id="dingtalk",
+            state=auth_req_2.state,
+            now=now[0] + 305.0,
+        )
+    assert exc_expired.value.code == "sso_state_expired"
+
+    # External identity mapping against real AccountStore
+    accounts = AccountStore(tmp_path / "sso-accounts")
+    existing = accounts.create_user(
+        "alice_research",
+        "a very strong password 1234",
+        role="user",
+        email="alice@corp.example.com",
+    )
+
+    mapped_email = map_external_identity_to_account(
+        ExternalIdentity(
+            provider_id="feishu",
+            subject="ou_alice_001",
+            email="alice@corp.example.com",
+            display_name="Alice",
+            email_verified=True,
+        ),
+        account_store=accounts,
+        allowed_domains=["corp.example.com"],
+    )
+    assert mapped_email.status == "linked"
+    assert mapped_email.matched_by == "verified_email"
+    assert mapped_email.account_id == existing.id
+
+    # Disallowed email domain rejected
+    with pytest.raises(SsoOAuthError) as exc_domain:
+        map_external_identity_to_account(
+            ExternalIdentity(
+                provider_id="wecom",
+                subject="wc_outsider",
+                email="outsider@gmail.com",
+                email_verified=True,
+            ),
+            account_store=accounts,
+            allowed_domains=["corp.example.com"],
+        )
+    assert exc_domain.value.code == "sso_domain_denied"
+
+    # Auto-provisioning creates a valid local user with random password
+    provisioned = map_external_identity_to_account(
+        ExternalIdentity(
+            provider_id="dingtalk",
+            subject="dd_bob_009",
+            email="bob@corp.example.com",
+            display_name="Bob",
+            email_verified=True,
+        ),
+        account_store=accounts,
+        allowed_domains=["corp.example.com"],
+        auto_provision=True,
+    )
+    assert provisioned.status == "provisioned"
+    assert provisioned.account_id is not None
+    assert any(u.id == provisioned.account_id for u in accounts.list_users())
+
+
 def test_cross_tenant_watchlist_idor_request_id_and_csv_sanitization(team):
     from app.research_web.multiuser.collaboration_policy import sanitize_csv_cell
 

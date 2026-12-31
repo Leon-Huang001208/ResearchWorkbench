@@ -40,6 +40,7 @@ function installPhase3DomHarness() {
     Event: globalThis.Event,
     CustomEvent: globalThis.CustomEvent,
     KeyboardEvent: globalThis.KeyboardEvent,
+    DOMParser: globalThis.DOMParser,
     ResizeObserver: globalThis.ResizeObserver,
     requestAnimationFrame: globalThis.requestAnimationFrame,
     cancelAnimationFrame: globalThis.cancelAnimationFrame,
@@ -338,6 +339,18 @@ function installPhase3DomHarness() {
       return this.tagName === 'SELECT' ? this.querySelectorAll('option') : undefined;
     }
     get innerHTML() {
+      if (this.childNodes.length > 0) {
+        const serialize = (n) => {
+          if (n.nodeType === 3) return n.nodeValue ?? '';
+          if (n.nodeType === 1) {
+            const tag = n.tagName.toLowerCase();
+            const attrs = [...n.attributes.entries()].map(([k, v]) => ` ${k}="${v}"`).join('');
+            return `<${tag}${attrs}>${n.childNodes.map(serialize).join('')}</${tag}>`;
+          }
+          return '';
+        };
+        return this.childNodes.map(serialize).join('');
+      }
       return this._innerHTML;
     }
     set innerHTML(v) {
@@ -536,6 +549,24 @@ function installPhase3DomHarness() {
   globalThis.Event = FakeEvent;
   globalThis.CustomEvent = FakeEvent;
   globalThis.KeyboardEvent = FakeEvent;
+  globalThis.DOMParser = class FakeDOMParser {
+    parseFromString(markup) {
+      const body = doc.createElement('body');
+      const raw = String(markup ?? '').trim();
+      const m = /^<([a-zA-Z0-9-]+)([^>]*)>([\s\S]*)<\/\1>$/.exec(raw);
+      if (m) {
+        const el = doc.createElement(m[1]);
+        for (const am of m[2].matchAll(/([a-zA-Z0-9_-]+)=["']([^"']*)["']/g)) {
+          el.setAttribute(am[1], am[2]);
+        }
+        el.textContent = m[3];
+        body.appendChild(el);
+      } else if (raw) {
+        body.appendChild(doc.createTextNode(raw));
+      }
+      return { body };
+    }
+  };
   globalThis.window = globalThis;
   globalThis.document = doc;
   const winListeners = new Map();
@@ -1312,9 +1343,9 @@ test('createWorkbench mounts and switches all Phase 3 workspaces, preserves ifra
     await flush();
     const pageContent = container.querySelector('.page-content');
     assert.ok(pageContent.innerHTML.includes('fingpt-native-frame'));
-    const nativeFrameBefore = env.doc.createElement('div');
-    nativeFrameBefore.className = 'fingpt-native-frame';
-    pageContent.appendChild(nativeFrameBefore);
+    const nativeFrameBefore = pageContent.querySelector('.fingpt-native-frame');
+    assert.ok(nativeFrameBefore, 'DOMParser path must mount .fingpt-native-frame element');
+    assert.equal(nativeFrameBefore.getAttribute('data-native'), 'keep');
     wb.paint({
       ...makeBaseShell('fingpt', '#/fingpt'),
       preserveFinGPT: true,
@@ -1323,6 +1354,7 @@ test('createWorkbench mounts and switches all Phase 3 workspaces, preserves ifra
     });
     await flush();
     assert.ok(container.querySelector('.fingpt-native-frame') === nativeFrameBefore, 'preserveFinGPT must not overwrite existing .fingpt-native-frame');
+    assert.equal(nativeFrameBefore.getAttribute('data-native'), 'keep');
   } finally {
     env.cleanup();
   }

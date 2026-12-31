@@ -1158,5 +1158,184 @@ class DirectHttpProviderMigrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(intel_attempts, 2)
 
 
+class LiveDataHubReliabilityWiringTests(unittest.IsolatedAsyncioTestCase):
+    async def test_live_hit_rate_tracker_circuit_breaker_and_reliability_route(self):
+        from types import SimpleNamespace
+
+        from fastapi.testclient import TestClient
+
+        from app.research_web.datahub import DataHub
+        from app.research_web.datahub.broker import Resolution
+        from app.research_web.datahub.reliability import ProviderCircuitBreaker
+        from app.research_web.main import create_app
+        from app.research_web.store import Store, StoreError
+
+        now = [100.0]
+
+        class _FakeLocalReader:
+            def __init__(self) -> None:
+                self.serve = True
+
+            def read_for_business_query(self, query, **_kwargs):
+                if not self.serve:
+                    return None
+                return Result(
+                    status="complete",
+                    rows=[{"date": "2026-01-02", "close": 12.34}],
+                    provider_id="baostock",
+                    metadata={
+                        "local_store_hit": True,
+                        "local_store_sources": ["baostock"],
+                    },
+                )
+
+        with tempfile.TemporaryDirectory() as root:
+            store = Store(Path(root))
+            sid = store.create("claw", "live-reliability")["id"]
+            local_reader = _FakeLocalReader()
+            hub = DataHub(
+                store,
+                monotonic_clock=lambda: now[0],
+                local_reader=local_reader,
+            )
+            self.addAsyncCleanup(hub.close)
+            hub.source_configuration_digest = lambda _: "a" * 64
+            hub._latest_probes = lambda: {"wind": {"health": "healthy"}}
+            # Use low threshold to exercise live breaker trip/fallback/recovery deterministically.
+            hub.provider_breaker = ProviderCircuitBreaker(
+                failure_threshold=2,
+                window_seconds=60.0,
+                cooldown_seconds=30.0,
+                half_open_max_probes=1,
+                clock=lambda: now[0],
+            )
+            # Keep legacy runtime_health threshold high so ProviderCircuitBreaker drives the trip.
+            hub.runtime_health.threshold = 99
+
+            def authorize(_sid, query, **kwargs):
+                excluded = kwargs.get("excluded_sources", frozenset())
+                candidates = (
+                    [query.source] if query.source != "auto" else ["baostock", "tinysoft", "wind"]
+                )
+                for src in candidates:
+                    if src not in excluded:
+                        return Resolution(
+                            src,
+                            query.model_copy(update={"source": src}),
+                            [{"source": src, "status": "selected", "reason": None}],
+                        )
+                raise StoreError("没有可用来源", "data_capability_unavailable", 503)
+
+            hub._authorize_query = authorize
+
+            # 1. Local lake read hit recorded in hit_rate_tracker
+            bar_query = BusinessQuery(
+                capability="market_bars",
+                parameters={
+                    "asset": "000001.SZ",
+                    "asset_type": "stock",
+                    "frequency": "1d",
+                    "adjustment": "none",
+                },
+            )
+            local_res = await hub.query(sid, "call-local-1", bar_query)
+            self.assertEqual(local_res["provider"], "baostock")
+            snap1 = hub.reliability_snapshot()
+            self.assertEqual(snap1["hit_rate"]["local_hits"], 1)
+            self.assertEqual(snap1["hit_rate"]["upstream_calls"], 0)
+            self.assertEqual(snap1["hit_rate"]["lake_hit_rate"], 1.0)
+
+            # 2. Upstream failures trip ProviderCircuitBreaker and fail over on auto
+            local_reader.serve = False
+            fail_calls: list[str] = []
+
+            async def failing_then_fallback(query, **_kwargs):
+                fail_calls.append(query.source)
+                if query.source == "baostock":
+                    raise ProviderError("vendor_unreachable")
+                return Result(status="complete", rows=[{"date": "2026-01-03", "close": 13.0}])
+
+            with patch("app.research_web.datahub.providers.fetch", failing_then_fallback):
+                # Call 1: baostock fails (1/2) -> tinysoft succeeds
+                r1 = await hub.query(
+                    sid,
+                    "call-up-1",
+                    bar_query.model_copy(
+                        update={
+                            "refresh": True,
+                            "parameters": {**bar_query.parameters, "asset": "000002.SZ"},
+                        }
+                    ),
+                )
+                self.assertEqual(r1["provider"], "tinysoft")
+                self.assertEqual(hub.provider_breaker.state("baostock", "market_bars"), "closed")
+
+                # Call 2: baostock fails (2/2 -> OPEN) -> tinysoft succeeds
+                r2 = await hub.query(
+                    sid,
+                    "call-up-2",
+                    bar_query.model_copy(
+                        update={
+                            "refresh": True,
+                            "parameters": {**bar_query.parameters, "asset": "000003.SZ"},
+                        }
+                    ),
+                )
+                self.assertEqual(r2["provider"], "tinysoft")
+                self.assertEqual(hub.provider_breaker.state("baostock", "market_bars"), "open")
+
+                # Call 3: baostock is OPEN so candidate() skips it immediately -> direct tinysoft!
+                fail_calls.clear()
+                r3 = await hub.query(
+                    sid,
+                    "call-up-3",
+                    bar_query.model_copy(
+                        update={
+                            "refresh": True,
+                            "parameters": {**bar_query.parameters, "asset": "000004.SZ"},
+                        }
+                    ),
+                )
+                self.assertEqual(r3["provider"], "tinysoft")
+                self.assertEqual(fail_calls, ["tinysoft"])
+
+            # 3. Cooldown elapses -> half-open probe succeeds -> breaker recovers to closed
+            now[0] += 35.0
+
+            async def recovered_fetch(query, **_kwargs):
+                return Result(status="complete", rows=[{"date": "2026-01-04", "close": 14.0}])
+
+            with patch("app.research_web.datahub.providers.fetch", recovered_fetch):
+                r4 = await hub.query(
+                    sid,
+                    "call-up-4",
+                    bar_query.model_copy(
+                        update={
+                            "refresh": True,
+                            "parameters": {**bar_query.parameters, "asset": "000005.SZ"},
+                        }
+                    ),
+                )
+                self.assertEqual(r4["provider"], "baostock")
+            self.assertEqual(hub.provider_breaker.state("baostock", "market_bars"), "closed")
+
+            # 4. Verify GET /api/research/data/reliability returns exact JSON contract
+            app = create_app()
+            app.state.research = SimpleNamespace(datahub=hub)
+            client = TestClient(app)
+            resp = client.get("/api/research/data/reliability")
+            self.assertEqual(resp.status_code, 200)
+            body = resp.json()
+            self.assertEqual(set(body.keys()), {"hit_rate", "circuit_breakers"})
+            self.assertEqual(body["hit_rate"]["local_hits"], 1)
+            self.assertEqual(body["hit_rate"]["upstream_calls"], 4)
+            self.assertEqual(body["hit_rate"]["total_requests"], 5)
+            self.assertAlmostEqual(body["hit_rate"]["lake_hit_rate"], 0.2)
+            self.assertIn("baostock:market_bars", body["circuit_breakers"])
+            self.assertEqual(body["circuit_breakers"]["baostock:market_bars"]["state"], "closed")
+            self.assertEqual(body["circuit_breakers"]["baostock:market_bars"]["total_failures"], 2)
+            self.assertEqual(body["circuit_breakers"]["baostock:market_bars"]["total_successes"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

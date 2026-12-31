@@ -9,12 +9,144 @@ export type SurfaceElevation = 'base' | 'raised' | 'overlay';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
+  'area[href]',
   'button:not(:disabled)',
-  'input:not(:disabled)',
+  'input:not(:disabled):not([type="hidden"])',
   'select:not(:disabled)',
   'textarea:not(:disabled)',
+  'summary',
+  'iframe',
+  '[contenteditable="true"]',
+  '[contenteditable=""]',
   '[tabindex]:not([tabindex="-1"])',
 ].join(', ');
+
+const FALLBACK_FOCUSABLE_TAGS = new Set(['A', 'AREA', 'BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'SUMMARY', 'IFRAME']);
+
+function safeFocus(node: unknown): boolean {
+  if (!node || typeof node !== 'object') return false;
+  const el = node as HTMLElement & { isConnected?: boolean };
+  if (el.isConnected === false || typeof el.focus !== 'function') return false;
+  try {
+    el.focus({ preventScroll: true });
+    return true;
+  } catch {
+    try {
+      el.focus();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+function isNodeInside(container: Node | null | undefined, target: unknown): boolean {
+  if (!container || !target || typeof target !== 'object') return false;
+  if (target === container) return true;
+  if (typeof container.contains === 'function') {
+    try {
+      return container.contains(target as Node);
+    } catch {
+      // Fall through to parentNode walk for minimal FakeDOM shims
+    }
+  }
+  let curr = (target as { parentNode?: Node | null }).parentNode ?? null;
+  while (curr) {
+    if (curr === container) return true;
+    curr = (curr as { parentNode?: Node | null }).parentNode ?? null;
+  }
+  return false;
+}
+
+function isHiddenOrInert(node: HTMLElement, boundary: HTMLElement): boolean {
+  let curr: HTMLElement | null = node;
+  while (curr) {
+    const anyNode = curr as HTMLElement & { disabled?: boolean; hidden?: boolean };
+    if (curr === node && (anyNode.disabled === true || curr.hasAttribute?.('disabled'))) {
+      return true;
+    }
+    if (
+      anyNode.hidden === true ||
+      curr.hasAttribute?.('hidden') ||
+      curr.hasAttribute?.('inert') ||
+      curr.getAttribute?.('aria-hidden') === 'true' ||
+      curr.style?.display === 'none' ||
+      curr.style?.visibility === 'hidden'
+    ) {
+      return true;
+    }
+    if (curr === boundary) break;
+    curr = (curr.parentNode && (curr.parentNode as Node).nodeType === 1
+      ? (curr.parentNode as HTMLElement)
+      : null);
+  }
+  const tabIndexAttr = node.getAttribute?.('tabindex');
+  if (tabIndexAttr === '-1') return true;
+  if (typeof node.tabIndex === 'number' && node.tabIndex < 0 && tabIndexAttr !== null && tabIndexAttr !== undefined) {
+    return true;
+  }
+  return false;
+}
+
+function isElementFocusableFallback(node: HTMLElement): boolean {
+  const tag = String(node.tagName || '').toUpperCase();
+  if (FALLBACK_FOCUSABLE_TAGS.has(tag)) {
+    if ((tag === 'A' || tag === 'AREA') && !node.hasAttribute?.('href')) return false;
+    if (tag === 'INPUT' && (node.getAttribute?.('type') || '').toLowerCase() === 'hidden') return false;
+    return true;
+  }
+  const ce = node.getAttribute?.('contenteditable');
+  if (ce === '' || ce === 'true') return true;
+  const ti = node.getAttribute?.('tabindex');
+  if (ti !== null && ti !== undefined && ti !== '' && Number(ti) >= 0) return true;
+  return false;
+}
+
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  let candidates: HTMLElement[] = [];
+  if (typeof container.querySelectorAll === 'function') {
+    try {
+      candidates = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+    } catch {
+      candidates = [];
+    }
+  }
+  if (candidates.length === 0) {
+    const walked: HTMLElement[] = [];
+    const visit = (parent: Node) => {
+      const children = parent.childNodes || [];
+      for (let i = 0; i < children.length; i += 1) {
+        const child = children[i];
+        if (child && child.nodeType === 1) {
+          const el = child as HTMLElement;
+          if (isElementFocusableFallback(el)) walked.push(el);
+          visit(el);
+        }
+      }
+    };
+    visit(container);
+    candidates = walked;
+  }
+  return candidates.filter(node => !isHiddenOrInert(node, container));
+}
+
+function isInsideNestedOverlay(target: unknown, currentDialog: HTMLElement): boolean {
+  if (!target || typeof target !== 'object') return false;
+  let curr: HTMLElement | null = (target as Node).nodeType === 1 ? (target as HTMLElement) : null;
+  while (curr && curr !== currentDialog) {
+    const tag = String(curr.tagName || '').toUpperCase();
+    if (tag === 'DIALOG' && (curr.hasAttribute?.('open') || (curr as HTMLDialogElement).open)) {
+      return true;
+    }
+    if (curr.hasAttribute?.('popover')) return true;
+    const cls = curr.getAttribute?.('class') || '';
+    if (cls.includes('rwb-select-menu') || cls.includes('rwb-tooltip')) return true;
+    curr = (curr.parentNode && (curr.parentNode as Node).nodeType === 1
+      ? (curr.parentNode as HTMLElement)
+      : null);
+  }
+  return false;
+}
 
 function joinClasses(...parts: (string | undefined | false)[]) {
   return parts.filter(Boolean).join(' ');
@@ -882,16 +1014,11 @@ export function GlassModal({
   const restoreModalFocus = () => {
     const prior = previousFocus.current;
     previousFocus.current = null;
-    if (prior && prior.isConnected !== false && typeof prior.focus === 'function') {
-      prior.focus({ preventScroll: true });
-      return;
-    }
+    if (safeFocus(prior)) return;
     const selector = returnSelectorRef.current;
-    if (selector && typeof document !== 'undefined') {
+    if (selector && typeof document !== 'undefined' && typeof document.querySelector === 'function') {
       const fallback = document.querySelector<HTMLElement>(selector);
-      if (fallback && fallback.isConnected !== false && typeof fallback.focus === 'function') {
-        fallback.focus({ preventScroll: true });
-      }
+      safeFocus(fallback);
     }
   };
 
@@ -900,11 +1027,12 @@ export function GlassModal({
     if (!element) return;
     if (open) {
       if (!wasOpen.current) {
-        const active = document.activeElement;
+        const active = typeof document !== 'undefined' ? document.activeElement : null;
         previousFocus.current =
           active &&
           active !== document.body &&
           active !== document.documentElement &&
+          !isNodeInside(element, active) &&
           typeof (active as HTMLElement).focus === 'function'
             ? (active as HTMLElement)
             : null;
@@ -914,21 +1042,22 @@ export function GlassModal({
         else element.setAttribute('open', '');
       }
       if (!wasOpen.current) {
-        const focusables = Array.from(element.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-          node => !node.hasAttribute('disabled') && !node.closest('[hidden], [inert]'),
-        );
-        const autoTarget = element.querySelector<HTMLElement>(
-          '[autofocus], [data-autofocus], input#rename-title',
-        );
+        const focusables = getFocusableElements(element);
+        let autoTarget: HTMLElement | null = null;
+        if (typeof element.querySelector === 'function') {
+          try {
+            autoTarget = element.querySelector<HTMLElement>(
+              '[autofocus], [data-autofocus], input#rename-title',
+            );
+          } catch {
+            autoTarget = null;
+          }
+        }
         const target =
-          (autoTarget && !autoTarget.hasAttribute('disabled') && !autoTarget.closest('[hidden], [inert]')
-            ? autoTarget
-            : null) ||
+          (autoTarget && !isHiddenOrInert(autoTarget, element) ? autoTarget : null) ||
           focusables[0] ||
           element;
-        if (typeof target?.focus === 'function') {
-          target.focus({ preventScroll: true });
-        }
+        safeFocus(target);
       }
       wasOpen.current = true;
       return;
@@ -942,6 +1071,26 @@ export function GlassModal({
       wasOpen.current = false;
       restoreModalFocus();
     }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || typeof document === 'undefined' || typeof document.addEventListener !== 'function') {
+      return;
+    }
+    const handleFocusIn = (event: Event) => {
+      const element = dialog.current;
+      if (!element || !open) return;
+      const target = event.target;
+      if (!target || isNodeInside(element, target) || isInsideNestedOverlay(target, element)) {
+        return;
+      }
+      const focusables = getFocusableElements(element);
+      safeFocus(focusables[0] || element);
+    };
+    document.addEventListener('focusin', handleFocusIn, true);
+    return () => {
+      document.removeEventListener('focusin', handleFocusIn, true);
+    };
   }, [open]);
 
   const [closing, setClosing] = useState(false);
@@ -1002,25 +1151,23 @@ export function GlassModal({
     const element = dialog.current;
     if (!element) return;
     if (open) event.stopPropagation();
-    const focusables = Array.from(element.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-      node => !node.hasAttribute('disabled') && !node.closest('[hidden], [inert]'),
-    );
+    const focusables = getFocusableElements(element);
     if (focusables.length === 0) {
       event.preventDefault();
-      element.focus?.({ preventScroll: true });
+      safeFocus(element);
       return;
     }
     const first = focusables[0];
     const last = focusables[focusables.length - 1];
-    const active = document.activeElement;
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
     if (event.shiftKey) {
-      if (active === first || active === element || !element.contains(active)) {
+      if (active === first || active === element || !isNodeInside(element, active)) {
         event.preventDefault();
-        last.focus({ preventScroll: true });
+        safeFocus(last);
       }
-    } else if (active === last || !element.contains(active)) {
+    } else if (active === last || !isNodeInside(element, active)) {
       event.preventDefault();
-      first.focus({ preventScroll: true });
+      safeFocus(first);
     }
   };
 
@@ -1031,6 +1178,7 @@ export function GlassModal({
       className={joinClasses('rwb-dialog', className)}
       data-drawer={drawer || undefined}
       data-size={size}
+      data-focus-trap={open ? 'true' : undefined}
       data-closing={closing ? 'true' : undefined}
       aria-modal="true"
       aria-labelledby={heading}
