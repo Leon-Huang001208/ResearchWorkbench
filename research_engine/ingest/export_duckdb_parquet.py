@@ -1174,6 +1174,60 @@ def _register_duckdb_compat_views(con_duck: Any) -> None:
     """)
 
 
+def _stat_db_fingerprint(db_path: Path) -> list[int]:
+    """Return `[db_mtime_ns, db_size, wal_mtime_ns_if_nonempty, wal_size]` (0-byte WAL safe)."""
+    fp = [0, 0, 0, 0]
+    try:
+        st = os.stat(db_path)
+        fp[0] = int(st.st_mtime_ns)
+        fp[1] = int(st.st_size)
+        wal_path = Path(f"{db_path}-wal")
+        if wal_path.is_file():
+            wst = os.stat(wal_path)
+            if wst.st_size > 0:
+                fp[2] = int(wst.st_mtime_ns)
+                fp[3] = int(wst.st_size)
+    except OSError:
+        pass
+    return fp
+
+
+def _knowledge_content_sig_on_conn(kconn: sqlite3.Connection) -> dict[str, Any] | None:
+    """Compute lightweight logical signature `(rows, max_rowid, max_ts)` on `wisdom_verification_cards`."""
+    try:
+        if not _table_exists(kconn, "wisdom_verification_cards"):
+            return None
+        cols = {
+            str(r[1])
+            for r in kconn.execute('PRAGMA table_info("wisdom_verification_cards")').fetchall()
+        }
+        ts_col = next(
+            (c for c in ("updated_at", "verified_at", "created_at") if c in cols),
+            None,
+        )
+        if ts_col is not None:
+            row = kconn.execute(
+                f'SELECT COUNT(*), COALESCE(MAX(rowid), 0), MAX("{ts_col}") '
+                'FROM "wisdom_verification_cards"'
+            ).fetchone()
+            return {
+                "rows": int(row[0] or 0),
+                "max_rowid": int(row[1] or 0),
+                "max_ts": str(row[2]) if row[2] is not None else None,
+            }
+        row = kconn.execute(
+            'SELECT COUNT(*), COALESCE(MAX(rowid), 0) FROM "wisdom_verification_cards"'
+        ).fetchone()
+        return {
+            "rows": int(row[0] or 0),
+            "max_rowid": int(row[1] or 0),
+            "max_ts": None,
+        }
+    except sqlite3.Error as exc:
+        log.debug("knowledge_content_sig_failed error=%s", exc)
+        return None
+
+
 def _cleanup_staging_duckdb(path: Path) -> None:
     """Remove temporary DuckDB staging file and any WAL/tmp sidecars safely."""
     for candidate in (path, Path(f"{path}.wal")):
@@ -1496,35 +1550,37 @@ def export_lake_to_parquet_and_duckdb(
         if knowledge_path.exists():
             kpq = root / "knowledge" / "wisdom_verification_cards.parquet"
             kpq.parent.mkdir(parents=True, exist_ok=True)
-            k_fp: list[int] = [0, 0, 0, 0]
-            try:
-                kst = os.stat(knowledge_path)
-                k_fp[0] = int(kst.st_mtime_ns)
-                k_fp[1] = int(kst.st_size)
-                k_wal = Path(f"{knowledge_path}-wal")
-                if k_wal.is_file():
-                    kwst = os.stat(k_wal)
-                    if kwst.st_size > 0:
-                        k_fp[2] = int(kwst.st_mtime_ns)
-                        k_fp[3] = int(kwst.st_size)
-            except OSError:
-                pass
+            k_fp = _stat_db_fingerprint(knowledge_path)
             prev_k = prev_tables_manifest.get("wisdom_verification_cards")
             prev_k_fp = prev_k.get("db_fingerprint") if isinstance(prev_k, dict) else None
+            prev_k_sig = prev_k.get("content_sig") if isinstance(prev_k, dict) else None
+            cur_k_sig: dict[str, Any] | None = prev_k_sig if isinstance(prev_k_sig, dict) else None
             k_need_export = True
             if effective_incremental and kpq.is_file():
                 if isinstance(prev_k_fp, list) and prev_k_fp == k_fp:
                     k_need_export = False
                 else:
-                    try:
-                        k_mtime = max(k_fp[0], k_fp[2])
-                        if k_mtime > 0 and int(os.stat(kpq).st_mtime_ns) >= k_mtime:
-                            k_need_export = False
-                    except OSError:
-                        k_need_export = True
+                    # Handle WAL checkpoint (or mtime bump) with zero logical row mutation
+                    with connect_knowledge(db_path=knowledge_path, readonly=True) as kconn_chk:
+                        cur_k_sig = _knowledge_content_sig_on_conn(kconn_chk)
+                    if (
+                        isinstance(prev_k_sig, dict)
+                        and cur_k_sig is not None
+                        and cur_k_sig == prev_k_sig
+                    ):
+                        k_need_export = False
+                        k_fp = _stat_db_fingerprint(knowledge_path)
+                    else:
+                        try:
+                            k_mtime = max(k_fp[0], k_fp[2])
+                            if k_mtime > 0 and int(os.stat(kpq).st_mtime_ns) >= k_mtime:
+                                k_need_export = False
+                        except OSError:
+                            k_need_export = True
 
             if k_need_export:
                 with connect_knowledge(db_path=knowledge_path, readonly=True) as kconn:
+                    cur_k_sig = _knowledge_content_sig_on_conn(kconn)
                     if use_duckdb_sqlite:
                         knowledge_sqlite_attached = _attach_sqlite_readonly(
                             con_duck,
@@ -1545,6 +1601,7 @@ def export_lake_to_parquet_and_duckdb(
                         if knowledge_sqlite_attached:
                             _detach_sqlite_safely(con_duck, alias="src_knowledge")
                             knowledge_sqlite_attached = False
+                k_fp = _stat_db_fingerprint(knowledge_path)
             else:
                 escaped_kpq_cnt = _escape_sql_literal(kpq.as_posix())
                 krows = int(
@@ -1590,6 +1647,7 @@ def export_lake_to_parquet_and_duckdb(
                 "hive_partitioned": False,
                 "exported_at": export_ts if k_need_export else (prev_k_ts or export_ts),
                 "db_fingerprint": k_fp,
+                "content_sig": cur_k_sig,
             }
 
         con_duck.close()
