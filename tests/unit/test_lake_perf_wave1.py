@@ -849,3 +849,496 @@ def test_sync_sw31_and_etfs_and_lhb_margin_parallel_domain_fetches(
     assert res_lhb["status"] == "succeeded"
     assert res_lhb["lhb_rows_written"] == 1
     assert res_lhb["margin_rows_written"] == 3
+
+
+# ---------------------------------------------------------------------------
+# Wave 2 Track B: Facade splits, DuckDB cross-section accel & LakeIngestRun
+# ---------------------------------------------------------------------------
+
+
+def test_market_briefs_and_asset_diagnosis_facades_and_reexports() -> None:
+    import research_engine.ops.asset_diagnosis as ad
+    import research_engine.ops.briefs as briefs_pkg
+    import research_engine.ops.diagnosis as diag_pkg
+    import research_engine.ops.market_briefs as mb
+
+    repo_root = Path(__file__).resolve().parents[2]
+    mb_lines = (
+        (repo_root / "research_engine/ops/market_briefs.py")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    )
+    ad_lines = (
+        (repo_root / "research_engine/ops/asset_diagnosis.py")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    )
+    assert len(mb_lines) < 500
+    assert len(ad_lines) < 500
+
+    # Key public & private re-exports intact on market_briefs facade
+    for sym in (
+        "CROSS_ASSET_SPECS",
+        "OVERNIGHT_INDEX_ORDER",
+        "MIDDAY_INDEX_ORDER",
+        "is_a_share_trading_day",
+        "evaluate_data_freshness",
+        "compose_action_discipline",
+        "synthesize_cio_verdict",
+        "select_strategy_candidates",
+        "synthesize_market_narrative",
+        "collect_shared_brief_context",
+        "fetch_stock_quotes_via_datahub",
+        "fetch_overnight_markets_via_datahub",
+        "fetch_overnight_news",
+        "fetch_today_calendar_summary",
+        "fetch_midday_pulse_via_datahub",
+        "generate_daily_post_close_brief",
+        "generate_pre_market_brief",
+        "generate_midday_brief",
+        "generate_live_portfolio_brief",
+        "_query_cross_asset_perf",
+        "_query_sector_and_etf_momentum",
+        "compute_bars_cross_section",
+        "is_duckdb_available",
+    ):
+        assert sym in mb.__all__
+        assert hasattr(mb, sym)
+        assert hasattr(briefs_pkg, sym)
+
+    # Key public & private re-exports intact on asset_diagnosis facade
+    for sym in (
+        "SEMANTIC_THEMES",
+        "NativeAssetSpec",
+        "NATIVE_INDEX_AND_BENCHMARK_SPECS",
+        "NATIVE_SPEC_BY_ID",
+        "SW1_SPEC_BY_CODE",
+        "SW1_SPEC_BY_NAME",
+        "DEFAULT_WATCHLIST_QUICK_ADD",
+        "classify_asset_query",
+        "diagnose_native_index",
+        "diagnose_sw1_sector",
+        "evaluate_mixed_watchlist",
+        "_resolve_index_composite_rating",
+        "_compute_price_ladder_and_rr",
+        "_compute_stock_7dim_quick",
+        "compute_bars_cross_section",
+        "is_duckdb_available",
+    ):
+        assert sym in ad.__all__
+        assert hasattr(ad, sym)
+        assert hasattr(diag_pkg, sym)
+
+
+def test_duckdb_cross_section_helper_sqlite_fallback_and_briefs_integration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from research_engine.ops.briefs import duckdb_accel
+    from research_engine.ops.market_briefs import (
+        _query_cross_asset_perf,
+        _query_sector_and_etf_momentum,
+        compute_bars_cross_section,
+    )
+
+    lake_root = tmp_path / "xsec_lake"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    ls.ensure_databases(db_path=db_path, knowledge_path=lake_root / "knowledge" / "k.sqlite3")
+
+    rows: list[tuple[Any, ...]] = []
+    specs = [
+        ("000001.SH", "benchmark", 3000.0, 1.002),
+        ("399006.SZ", "benchmark", 2000.0, 0.998),
+        ("801080.SI", "sw1", 4000.0, 1.004),
+        ("801120.SI", "sw1", 5000.0, 0.997),
+    ]
+    with ls.connect_research(db_path=db_path, readonly=False) as conn:
+        conn.executemany(
+            "INSERT INTO dim_assets (symbol, code, name, asset_type, exchange, board_type, as_of_date, source) "
+            "VALUES (?, ?, ?, ?, ?, 'NA', '2026-12-30', 'test')",
+            [
+                ("801080.SI", "801080", "电子", "sw1", "SI"),
+                ("801120.SI", "801120", "食品饮料", "sw1", "SI"),
+            ],
+        )
+        for sym, atype, base, drift in specs:
+            px = base
+            for i in range(65):
+                dt = f"2026-{(i // 28) + 1:02d}-{(i % 28) + 1:02d}"
+                prev = px
+                px = round(px * drift, 4)
+                rows.append(
+                    (
+                        sym,
+                        dt,
+                        atype,
+                        px,
+                        px * 1.01,
+                        px * 0.99,
+                        px,
+                        prev,
+                        1.0e6 + i * 100.0,
+                        1.0e9 + i * 1.0e6,
+                        None,
+                        round((drift - 1.0) * 100.0, 4),
+                        None,
+                        None,
+                        None,
+                        0,
+                        dt,
+                        "vendor_native",
+                        "test",
+                        None,
+                    )
+                )
+        conn.executemany(
+            "INSERT INTO bars_daily_raw VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            rows,
+        )
+
+    # Simulate DuckDB absent -> automatic pure-SQLite fallback
+    monkeypatch.setattr(duckdb_accel, "_import_duckdb", lambda: None)
+    assert duckdb_accel.is_duckdb_available() is False
+
+    with ls.connect_research(db_path=db_path, readonly=True) as conn:
+        xsec = compute_bars_cross_section(
+            conn,
+            symbols=["000001.SH", "399006.SZ", "801080.SI", "801120.SI"],
+            lookback_days=90,
+            use_duckdb=True,
+        )
+        assert set(xsec.keys()) == {"000001.SH", "399006.SZ", "801080.SI", "801120.SI"}
+        for rec in xsec.values():
+            assert rec["engine"] == "sqlite_fallback"
+            assert rec["bar_count"] == 65
+            assert rec["ma20"] is not None
+            assert rec["ma60"] is not None
+            assert rec["ret_20d_pct"] is not None
+            assert rec["ret_60d_pct"] is not None
+            assert rec["vol_20d_pct"] is not None
+            assert rec["ret_20d_rank_pct"] is not None
+
+        # Highest drift (801080.SI) ranks 100.0, lowest drift (801120.SI) ranks 0.0
+        assert xsec["801080.SI"]["ret_20d_rank_pct"] == pytest.approx(100.0, abs=1e-6)
+        assert xsec["801120.SI"]["ret_20d_rank_pct"] == pytest.approx(0.0, abs=1e-6)
+
+        # Verify market_briefs queries consume cross-section cleanly
+        cross_perf = _query_cross_asset_perf(conn)
+        by_sym = {item["symbol"]: item for item in cross_perf}
+        assert "000001.SH" in by_sym and "399006.SZ" in by_sym
+        assert by_sym["000001.SH"]["pct_chg"] == pytest.approx(0.2, abs=0.05)
+
+        mom = _query_sector_and_etf_momentum(conn)
+        assert mom["sw1_top5_20d"][0]["symbol"] == "801080.SI"
+        assert mom["sw1_top5_20d"][0]["name"] == "电子"
+        assert mom["sw1_bottom5_20d"][0]["symbol"] == "801120.SI"
+
+
+def test_duckdb_cross_section_real_duckdb_parity_when_installed(tmp_path: Path) -> None:
+    duckdb = pytest.importorskip("duckdb")
+    from research_engine.ops.briefs.duckdb_accel import compute_bars_cross_section
+
+    lake_root = tmp_path / "xsec_duck_parity"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    ls.ensure_databases(db_path=db_path, knowledge_path=lake_root / "knowledge" / "k.sqlite3")
+
+    rows: list[tuple[Any, ...]] = []
+    for sym, base, drift in [("000001.SH", 3100.0, 1.003), ("399006.SZ", 2100.0, 0.998)]:
+        px = base
+        for i in range(30):
+            dt = f"2026-{(i // 28) + 1:02d}-{(i % 28) + 1:02d}"
+            px = round(px * drift, 4)
+            rows.append(
+                (
+                    sym,
+                    dt,
+                    "benchmark",
+                    px,
+                    px * 1.01,
+                    px * 0.99,
+                    px,
+                    px / drift,
+                    1e6,
+                    1e9 + i * 1e6,
+                    None,
+                    (drift - 1.0) * 100.0,
+                    None,
+                    None,
+                    None,
+                    0,
+                    dt,
+                    "vendor_native",
+                    "test",
+                    None,
+                )
+            )
+    with ls.connect_research(db_path=db_path, readonly=False) as conn:
+        conn.executemany(
+            "INSERT INTO bars_daily_raw VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            rows,
+        )
+
+    # Also write a sibling Parquet mirror to verify duckdb_parquet tier
+    pq_dir = db_path.parent / "bronze"
+    pq_dir.mkdir(parents=True, exist_ok=True)
+    pq_path = pq_dir / "bars_daily_raw.parquet"
+    dcon = duckdb.connect(":memory:")
+    dcon.execute(
+        "CREATE TABLE t (symbol VARCHAR, trade_date VARCHAR, asset_type VARCHAR, close DOUBLE, amount DOUBLE, pct_chg DOUBLE)"
+    )
+    dcon.executemany(
+        "INSERT INTO t VALUES (?,?,?,?,?,?)",
+        [(r[0], r[1], r[2], r[6], r[9], r[11]) for r in rows],
+    )
+    dcon.execute(f"COPY t TO '{pq_path.as_posix()}' (FORMAT PARQUET)")
+    dcon.close()
+
+    with ls.connect_research(db_path=db_path, readonly=True) as conn:
+        res_pq = compute_bars_cross_section(conn, db_path=db_path, use_duckdb=True)
+        res_sq = compute_bars_cross_section(conn, db_path=db_path, use_duckdb=False)
+        for sym in ("000001.SH", "399006.SZ"):
+            assert res_pq[sym]["engine"] == "duckdb_parquet"
+            assert res_sq[sym]["engine"] == "sqlite_fallback"
+            for field in (
+                "close",
+                "ret_1d_pct",
+                "ret_5d_pct",
+                "ret_20d_pct",
+                "ma20",
+                "dist_ma20_pct",
+                "avg_amount_20d",
+                "vol_20d_pct",
+                "ret_20d_rank_pct",
+            ):
+                assert res_pq[sym][field] == pytest.approx(res_sq[sym][field], abs=1e-3)
+
+
+def test_index_universe_sync_records_lake_ingest_run_and_incremental_catalog(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from research_engine.ingest import index_universe_sync as ius
+
+    lake_root = tmp_path / "idx_ingest_run_lake"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    ls.ensure_databases(db_path=db_path, knowledge_path=lake_root / "knowledge" / "k.sqlite3")
+
+    # Seed non-zero data_catalog counts to prove incremental delta updates (no full COUNT scan)
+    with ls.connect_research(db_path=db_path, readonly=False) as conn:
+        conn.execute(
+            "UPDATE data_catalog SET row_count = 1000, max_date = '2026-12-28' WHERE table_name = 'bars_daily_raw'"
+        )
+        conn.execute(
+            "UPDATE data_catalog SET row_count = 200, max_date = '2026-12-28' WHERE table_name = 'dim_assets'"
+        )
+        conn.execute(
+            "UPDATE data_catalog SET row_count = 50, max_date = '2026-12-28' WHERE table_name = 'macro_series_pit'"
+        )
+
+    monkeypatch.setattr(
+        ius,
+        "_fetch_csindex_catalog",
+        lambda _s: [
+            {
+                "indexCode": "000300",
+                "indexName": "沪深300",
+                "latestClose": 4000.5,
+                "monthlyReturn": 1.25,
+                "publishDate": "2005-04-08",
+            },
+            {
+                "indexCode": "000905",
+                "indexName": "中证500",
+                "latestClose": 5800.2,
+                "monthlyReturn": 0.85,
+                "publishDate": "2007-01-15",
+            },
+        ],
+    )
+    monkeypatch.setattr(ius, "_fetch_cni_catalog", lambda _s: [])
+    monkeypatch.setattr(ius, "_fetch_huazheng_catalog", lambda _s: [])
+    monkeypatch.setattr(ius, "_fetch_hsi_schi_catalog", lambda _s: [])
+
+    res = ius.sync_full_index_universe_daily_snapshot(
+        db_path=db_path,
+        lake_root=lake_root,
+        trade_date_override="2026-12-30",
+    )
+    assert res["status"] == "ok"
+    assert res["dim_written"] == 2
+    assert res["bars_written"] == 2
+    assert res["run_id"].startswith("index_universe_daily_snapshot:")
+
+    # Also test ChinaBond yield curve sync with LakeIngestRun
+    fake_ak = types.ModuleType("akshare")
+    fake_ak.bond_china_yield = lambda **_kw: pd.DataFrame(  # type: ignore[attr-defined]
+        [{"曲线名称": "中债国债收益率曲线", "日期": "2026-12-30", "1年": 1.45, "10年": 2.15}]
+    )
+    monkeypatch.setitem(sys.modules, "akshare", fake_ak)
+    cb_res = ius.sync_chinabond_yield_curve_incremental(
+        db_path=db_path,
+        lake_root=lake_root,
+        start_date="2026-12-29",
+        end_date="2026-12-30",
+    )
+    assert cb_res["status"] == "ok"
+    assert cb_res["rows_written"] == 2
+    assert cb_res["run_id"].startswith("chinabond_yield_curve:")
+
+    with ls.connect_research(db_path=db_path, readonly=True) as conn:
+        sr1 = conn.execute(
+            "SELECT pipeline_name, status, rows_written, finished_at FROM sync_runs WHERE run_id = ?",
+            (res["run_id"],),
+        ).fetchone()
+        assert sr1 is not None
+        assert sr1["pipeline_name"] == "index_universe_daily_snapshot"
+        assert sr1["status"] == "succeeded"
+        assert int(sr1["rows_written"]) == 4
+        assert sr1["finished_at"] is not None
+
+        sr2 = conn.execute(
+            "SELECT pipeline_name, status, rows_written FROM sync_runs WHERE run_id = ?",
+            (cb_res["run_id"],),
+        ).fetchone()
+        assert sr2 is not None
+        assert sr2["pipeline_name"] == "chinabond_yield_curve"
+        assert sr2["status"] == "succeeded"
+        assert int(sr2["rows_written"]) == 2
+
+        bars_cat = conn.execute(
+            "SELECT row_count, max_date FROM data_catalog WHERE table_name = 'bars_daily_raw'"
+        ).fetchone()
+        assert int(bars_cat["row_count"]) == 1002
+        assert bars_cat["max_date"] == "2026-12-30"
+
+        macro_cat = conn.execute(
+            "SELECT row_count, max_date FROM data_catalog WHERE table_name = 'macro_series_pit'"
+        ).fetchone()
+        assert int(macro_cat["row_count"]) == 52
+        assert macro_cat["max_date"] == "2026-12-30"
+
+
+def test_multi_asset_sync_records_lake_ingest_run_without_double_counting(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from research_engine.ingest import multi_asset_sync as mas
+
+    lake_root = tmp_path / "multi_ingest_run_lake"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    ls.ensure_databases(db_path=db_path, knowledge_path=lake_root / "knowledge" / "k.sqlite3")
+
+    with ls.connect_research(db_path=db_path, readonly=False) as conn:
+        conn.execute(
+            "UPDATE data_catalog SET row_count = 300, max_date = '2026-12-28' WHERE table_name = 'bars_daily_raw'"
+        )
+        conn.execute(
+            "UPDATE data_catalog SET row_count = 100, max_date = '2026-12-28' WHERE table_name = 'bond_daily_raw'"
+        )
+
+    def _fake_kline(sina_code: str) -> list[dict[str, Any]]:
+        if sina_code == "XAU":
+            return [
+                {
+                    "date": "2026-12-30",
+                    "open": 2610.0,
+                    "high": 2640.0,
+                    "low": 2605.0,
+                    "close": 2635.0,
+                    "volume": 50000.0,
+                }
+            ]
+        return []
+
+    gc_res = mas.sync_global_commodities_incremental(
+        db_path=db_path,
+        lake_root=lake_root,
+        lookback_days=5,
+        fetcher=_fake_kline,
+    )
+    assert gc_res["status"] == "succeeded"
+    assert gc_res["bars_written"] == 1
+    assert gc_res["run_id"].startswith("global_commodities_daily:")
+
+    cb_res = mas.sync_convertible_bonds_incremental(
+        db_path=db_path,
+        lake_root=lake_root,
+        trade_date="2026-12-30",
+        cb_spot_fetcher=lambda: pd.DataFrame(
+            [
+                {
+                    "symbol": "sh113050",
+                    "code": "113050",
+                    "name": "南银转债",
+                    "trade": "121.50",
+                    "open": "120.80",
+                    "high": "122.10",
+                    "low": "120.50",
+                    "settlement": "120.90",
+                    "volume": "80000",
+                    "amount": "9720000",
+                }
+            ]
+        ),
+    )
+    assert cb_res["status"] == "succeeded"
+    assert cb_res["cb_bars_written"] == 1
+    assert cb_res["run_id"].startswith("convertible_bonds_daily:")
+
+    # Run parent orchestrator over the same two leaf stages (mocked fetchers) -> verify no catalog double count
+    monkeypatch.setattr(mas, "_default_sina_global_kline", _fake_kline)
+    monkeypatch.setattr(
+        mas,
+        "_fetch_sina_cb_rows_paginated",
+        lambda: [
+            {
+                "symbol": "sh113050",
+                "code": "113050",
+                "name": "南银转债",
+                "trade": "122.00",
+                "open": "121.50",
+                "high": "122.50",
+                "low": "121.10",
+                "settlement": "121.50",
+                "volume": "90000",
+                "amount": "10980000",
+            }
+        ],
+    )
+    orch_res = mas.run_post_close_multi_asset_incremental(
+        db_path=db_path,
+        lake_root=lake_root,
+        trade_date="2026-12-30",
+        include_a_share_gap_backfill=False,
+        include_futures_and_spot=False,
+        include_global_commodities=True,
+        include_all_etfs=False,
+        include_convertible_bonds=True,
+    )
+    assert orch_res["status"] == "succeeded"
+    assert orch_res["run_id"].startswith("post_close_multi_asset:")
+
+    with ls.connect_research(db_path=db_path, readonly=True) as conn:
+        runs = {
+            str(r["pipeline_name"]): dict(r)
+            for r in conn.execute(
+                "SELECT pipeline_name, status, rows_written FROM sync_runs"
+            ).fetchall()
+        }
+        assert runs["global_commodities_daily"]["status"] == "succeeded"
+        assert runs["convertible_bonds_daily"]["status"] == "succeeded"
+        assert runs["post_close_multi_asset"]["status"] == "succeeded"
+
+        # 300 baseline + 1 (direct gc_res) + 1 (orch gc) = 302 (parent orchestrator did NOT double-count!)
+        bars_cat = conn.execute(
+            "SELECT row_count, max_date FROM data_catalog WHERE table_name = 'bars_daily_raw'"
+        ).fetchone()
+        assert int(bars_cat["row_count"]) == 302
+        assert bars_cat["max_date"] == "2026-12-30"
+
+        # 100 baseline + 1 (direct cb_res) + 1 (orch cb) = 102
+        bond_cat = conn.execute(
+            "SELECT row_count, max_date FROM data_catalog WHERE table_name = 'bond_daily_raw'"
+        ).fetchone()
+        assert int(bond_cat["row_count"]) == 102
+        assert bond_cat["max_date"] == "2026-12-30"

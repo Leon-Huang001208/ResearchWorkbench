@@ -46,6 +46,19 @@ apply_sqlite_perf_pragmas = _lake_common.apply_sqlite_perf_pragmas
 _DISK_USAGE_CACHE_TTL_SECONDS: float = 60.0
 _DISK_USAGE_FALLBACK_LOCK = threading.Lock()
 _BATCH_SQL_CHUNK_SIZE: int = 400
+_DIM_ASSETS_QUERY_CACHE_MAX: int = 256
+_PREVIEW_LIMIT_MIN: int = 1
+_PREVIEW_LIMIT_MAX: int = 20
+_SAFE_SQL_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_PREVIEW_FALLBACK_ORDER_COLS: tuple[str, ...] = (
+    "trade_date",
+    "updated_at",
+    "started_at",
+    "as_of_date",
+    "available_at",
+    "detected_at",
+    "event_date",
+)
 
 _ASSET_COVERAGE_GROUPS: tuple[tuple[str, str, str], ...] = (
     ("a_shares", "stock", "A股"),
@@ -375,9 +388,12 @@ class UnifiedLakeReaderMixin:
         self._lake_tls.conn = None
         self._lake_tls.file_key = None
         self._lake_tls.non_v2_sig = None
-        if cached_conn is not None:
-            with self._lake_conns_lock:
+        lock = getattr(self, "_lake_conns_lock", _DISK_USAGE_FALLBACK_LOCK)
+        with lock:
+            if cached_conn is not None:
                 self._lake_conns.discard(cached_conn)
+            self._dim_assets_search_cache = None
+        if cached_conn is not None:
             try:
                 cached_conn.close()
             except sqlite3.Error as exc:
@@ -431,6 +447,7 @@ class UnifiedLakeReaderMixin:
         with self._lake_conns_lock:
             conns = list(self._lake_conns)
             self._lake_conns.clear()
+            self._dim_assets_search_cache = None
         self._lake_tls.conn = None
         self._lake_tls.file_key = None
         self._lake_tls.non_v2_sig = None
@@ -2560,4 +2577,335 @@ class UnifiedLakeReaderMixin:
         except sqlite3.Error as exc:
             self._invalidate_lake_ro()
             log.debug("unified_lake_gaps_query_failed", error=str(exc))
+            return None
+
+    def _dim_assets_cache_key(self, db_path: Path) -> tuple[str, int, int, int, int]:
+        """Return `(path, db_mtime_ns, db_size, wal_mtime_ns, wal_size)` for cache invalidation."""
+        db_mtime_ns = 0
+        db_size = 0
+        wal_mtime_ns = 0
+        wal_size = 0
+        try:
+            st = os.stat(db_path)
+            db_mtime_ns = int(st.st_mtime_ns)
+            db_size = int(st.st_size)
+        except OSError as exc:
+            log.debug("unified_lake_dim_assets_stat_failed", path=str(db_path), error=str(exc))
+        wal_path = Path(f"{db_path}-wal")
+        try:
+            if wal_path.is_file():
+                wst = os.stat(wal_path)
+                wal_mtime_ns = int(wst.st_mtime_ns)
+                wal_size = int(wst.st_size)
+        except OSError as exc:
+            log.debug("unified_lake_dim_assets_wal_stat_failed", path=str(wal_path), error=str(exc))
+        return (str(db_path), db_mtime_ns, db_size, wal_mtime_ns, wal_size)
+
+    def _load_dim_assets_search_index(self) -> dict[str, Any] | None:
+        """Load or return the in-memory `dim_assets` prefix/code/name index."""
+        db_path = self._lake_db_path()
+        if db_path is None:
+            return None
+        cache_key = self._dim_assets_cache_key(db_path)
+        lock = getattr(self, "_lake_conns_lock", _DISK_USAGE_FALLBACK_LOCK)
+        with lock:
+            cached = getattr(self, "_dim_assets_search_cache", None)
+            if cached is not None and cached["key"] == cache_key:
+                return cached
+
+        conn = self._get_lake_ro()
+        if conn is None:
+            return None
+        try:
+            col_rows = conn.execute("PRAGMA table_info(dim_assets)").fetchall()
+            existing_cols = {str(r["name"]) for r in col_rows}
+            if not existing_cols or "symbol" not in existing_cols:
+                return None
+            desired_cols = (
+                "symbol",
+                "code",
+                "name",
+                "asset_type",
+                "exchange",
+                "board_type",
+                "sector_sw1",
+                "list_date",
+            )
+            select_exprs = [
+                f'"{c}"' if c in existing_cols else f'NULL AS "{c}"' for c in desired_cols
+            ]
+            rows = conn.execute(
+                f"SELECT {', '.join(select_exprs)} FROM dim_assets ORDER BY symbol ASC"
+            ).fetchall()
+        except sqlite3.Error as exc:
+            self._invalidate_lake_ro()
+            log.debug("unified_lake_dim_assets_load_failed", error=str(exc))
+            return None
+
+        entries: list[tuple[str, str, str, dict[str, Any]]] = []
+        exact_code: dict[str, list[int]] = {}
+        exact_name: dict[str, list[int]] = {}
+        code_prefix: dict[str, list[int]] = {}
+        name_prefix: dict[str, list[int]] = {}
+
+        for row in rows:
+            symbol = str(row["symbol"] or "").strip()
+            if not symbol:
+                continue
+            code = str(row["code"] or "").strip()
+            name = str(row["name"] or "").strip()
+            rec: dict[str, Any] = {
+                "symbol": symbol,
+                "code": code,
+                "name": name,
+                "asset_type": str(row["asset_type"] or ""),
+                "exchange": str(row["exchange"] or ""),
+                "board_type": row["board_type"],
+                "sector_sw1": row["sector_sw1"],
+                "list_date": row["list_date"],
+            }
+            sym_l = symbol.lower()
+            code_l = code.lower()
+            name_l = name.lower()
+            pos = len(entries)
+            entries.append((sym_l, code_l, name_l, rec))
+
+            exact_code.setdefault(sym_l, []).append(pos)
+            if code_l and code_l != sym_l:
+                exact_code.setdefault(code_l, []).append(pos)
+            if name_l:
+                exact_name.setdefault(name_l, []).append(pos)
+
+            seen_code_pfx: set[str] = set()
+            for token in (code_l, sym_l):
+                if not token:
+                    continue
+                for n in range(1, min(4, len(token)) + 1):
+                    pfx = token[:n]
+                    if pfx not in seen_code_pfx:
+                        seen_code_pfx.add(pfx)
+                        code_prefix.setdefault(pfx, []).append(pos)
+
+            if name_l:
+                for n in range(1, min(2, len(name_l)) + 1):
+                    name_prefix.setdefault(name_l[:n], []).append(pos)
+
+        index_obj: dict[str, Any] = {
+            "key": cache_key,
+            "entries": entries,
+            "exact_code": exact_code,
+            "exact_name": exact_name,
+            "code_prefix": code_prefix,
+            "name_prefix": name_prefix,
+            "query_cache": {},
+        }
+        with lock:
+            self._dim_assets_search_cache = index_obj
+        return index_obj
+
+    def search_lake_assets_cached(
+        self,
+        query: str,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        """Sub-millisecond in-memory `dim_assets` prefix/code/name search cache.
+
+        Auto-invalidated whenever `(db_mtime_ns, db_size)` (or WAL stat) changes so
+        repeated searches run without repeated SQLite table scans.
+        """
+        q = str(query or "").strip().lower()
+        if not q:
+            return []
+        clamped_limit = max(1, min(int(limit), 200))
+        index_obj = self._load_dim_assets_search_index()
+        if index_obj is None:
+            return []
+
+        lock = getattr(self, "_lake_conns_lock", _DISK_USAGE_FALLBACK_LOCK)
+        q_cache_key = (q, clamped_limit)
+        with lock:
+            q_cache: dict[tuple[str, int], tuple[dict[str, Any], ...]] = index_obj["query_cache"]
+            cached_hits = q_cache.get(q_cache_key)
+            if cached_hits is not None:
+                return [dict(item) for item in cached_hits]
+
+        entries: list[tuple[str, str, str, dict[str, Any]]] = index_obj["entries"]
+        exact_code: dict[str, list[int]] = index_obj["exact_code"]
+        exact_name: dict[str, list[int]] = index_obj["exact_name"]
+        code_prefix: dict[str, list[int]] = index_obj["code_prefix"]
+        name_prefix: dict[str, list[int]] = index_obj["name_prefix"]
+
+        matched_ids: list[int] = []
+        seen: set[int] = set()
+
+        def _append_idx(idx: int) -> bool:
+            if idx in seen:
+                return False
+            seen.add(idx)
+            matched_ids.append(idx)
+            return len(matched_ids) >= clamped_limit
+
+        # 1. Exact code / symbol match
+        for idx in exact_code.get(q, ()):
+            if _append_idx(idx):
+                break
+
+        # 2. Exact name match
+        if len(matched_ids) < clamped_limit:
+            for idx in exact_name.get(q, ()):
+                if _append_idx(idx):
+                    break
+
+        # 3. Prefix match on code / symbol
+        if len(matched_ids) < clamped_limit:
+            bucket = code_prefix.get(q[: min(len(q), 4)], ())
+            for idx in bucket:
+                sym_l, code_l, _, _ = entries[idx]
+                if (code_l.startswith(q) or sym_l.startswith(q)) and _append_idx(idx):
+                    break
+
+        # 4. Prefix match on name
+        if len(matched_ids) < clamped_limit:
+            bucket = name_prefix.get(q[: min(len(q), 2)], ())
+            for idx in bucket:
+                if entries[idx][2].startswith(q) and _append_idx(idx):
+                    break
+
+        # 5. Substring match fallback when prefix hits are fewer than limit
+        if len(matched_ids) < clamped_limit:
+            for idx, (sym_l, code_l, name_l, _) in enumerate(entries):
+                if idx in seen:
+                    continue
+                if (q in name_l or q in code_l or q in sym_l) and _append_idx(idx):
+                    break
+
+        result_tuple = tuple(entries[idx][3] for idx in matched_ids)
+        with lock:
+            q_cache = index_obj["query_cache"]
+            if len(q_cache) >= _DIM_ASSETS_QUERY_CACHE_MAX:
+                q_cache.clear()
+            q_cache[q_cache_key] = result_tuple
+        return [dict(item) for item in result_tuple]
+
+    @staticmethod
+    def _json_safe_cell(val: Any) -> Any:
+        if val is None or isinstance(val, (bool, int, str)):
+            return val
+        if isinstance(val, float):
+            return val if math.isfinite(val) else None
+        if isinstance(val, (bytes, bytearray, memoryview)):
+            raw = bytes(val)
+            preview = raw[:32].hex()
+            return f"0x{preview}..." if len(raw) > 32 else f"0x{preview}"
+        return str(val)
+
+    def unified_lake_preview_table(
+        self,
+        dataset_id: str,
+        limit: int = 10,
+    ) -> dict[str, Any] | None:
+        """Return a bounded read-only row sample for a `data_catalog`-whitelisted table.
+
+        Strictly validates `dataset_id` against `data_catalog` + `sqlite_master` using
+        parameterized lookup and identifier allowlist regex (SQL-injection-proof), clamps
+        `1 <= limit <= 20`, and uses only the RO SQLite connection.
+        """
+        clamped_limit = max(_PREVIEW_LIMIT_MIN, min(int(limit), _PREVIEW_LIMIT_MAX))
+        raw_id = str(dataset_id or "").strip()
+        if not raw_id or not _SAFE_SQL_IDENT_RE.fullmatch(raw_id):
+            return None
+
+        conn = self._get_lake_ro()
+        if conn is None:
+            return None
+
+        try:
+            cat_row = conn.execute(
+                "SELECT table_name, row_count FROM data_catalog WHERE table_name = ? LIMIT 1",
+                (raw_id,),
+            ).fetchone()
+            if cat_row is None:
+                return None
+
+            canonical_table = str(cat_row["table_name"] or "").strip()
+            if not _SAFE_SQL_IDENT_RE.fullmatch(canonical_table):
+                return None
+
+            tbl_exists = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1",
+                (canonical_table,),
+            ).fetchone()
+            if tbl_exists is None:
+                return None
+
+            col_rows = conn.execute(f'PRAGMA table_info("{canonical_table}")').fetchall()
+            columns = [
+                str(r["name"]) for r in col_rows if _SAFE_SQL_IDENT_RE.fullmatch(str(r["name"]))
+            ]
+            if not columns:
+                return {
+                    "dataset_id": canonical_table,
+                    "columns": [],
+                    "rows": [],
+                    "total_count": int(cat_row["row_count"] or 0),
+                    "sampled_count": 0,
+                }
+
+            col_set = set(columns)
+            order_col: str | None = None
+            for cand in _PREVIEW_FALLBACK_ORDER_COLS:
+                if cand in col_set:
+                    order_col = cand
+                    break
+
+            col_sql = ", ".join(f'"{c}"' for c in columns)
+            try:
+                if order_col is not None:
+                    sample_rows = conn.execute(
+                        f'SELECT {col_sql} FROM "{canonical_table}" '
+                        f'ORDER BY "{order_col}" DESC, rowid DESC LIMIT ?',
+                        (clamped_limit,),
+                    ).fetchall()
+                else:
+                    sample_rows = conn.execute(
+                        f'SELECT {col_sql} FROM "{canonical_table}" ORDER BY rowid DESC LIMIT ?',
+                        (clamped_limit,),
+                    ).fetchall()
+            except sqlite3.OperationalError:
+                # Fallback for WITHOUT ROWID tables
+                if order_col is not None:
+                    sample_rows = conn.execute(
+                        f'SELECT {col_sql} FROM "{canonical_table}" '
+                        f'ORDER BY "{order_col}" DESC LIMIT ?',
+                        (clamped_limit,),
+                    ).fetchall()
+                else:
+                    sample_rows = conn.execute(
+                        f'SELECT {col_sql} FROM "{canonical_table}" LIMIT ?',
+                        (clamped_limit,),
+                    ).fetchall()
+
+            out_rows = [
+                {col: self._json_safe_cell(row[col]) for col in columns} for row in sample_rows
+            ]
+
+            cat_count = int(cat_row["row_count"] or 0)
+            if cat_count >= len(out_rows) and (cat_count > 0 or not out_rows):
+                total_count = cat_count
+            else:
+                cnt_row = conn.execute(
+                    f'SELECT COUNT(*) AS cnt FROM "{canonical_table}"'
+                ).fetchone()
+                total_count = int(cnt_row["cnt"]) if cnt_row is not None else len(out_rows)
+
+            return {
+                "dataset_id": canonical_table,
+                "columns": columns,
+                "rows": out_rows,
+                "total_count": total_count,
+                "sampled_count": len(out_rows),
+            }
+        except sqlite3.Error as exc:
+            self._invalidate_lake_ro()
+            log.debug("unified_lake_preview_query_failed", dataset_id=raw_id, error=str(exc))
             return None

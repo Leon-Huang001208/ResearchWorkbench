@@ -2161,3 +2161,264 @@ def test_read_bars_batch_single_query_dynamic_adjustment_and_compare_prefetch_wi
         assert bundle["chart_spec"] is not None
     finally:
         reader.close()
+
+
+# ---------------------------------------------------------------------------
+# Wave 2 Track B: In-Memory dim_assets Search Cache & RO Table Preview API
+# ---------------------------------------------------------------------------
+
+
+def test_dim_assets_search_cache_speed_and_mtime_invalidation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+
+    from app.research_web.local_store.reader import LocalDataReader
+
+    lake_root = tmp_path / "lake_dim_cache"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    ensure_databases(db_path=db_path, knowledge_path=lake_root / "knowledge" / "k.sqlite3")
+
+    seed_assets = [
+        ("600519.SH", "600519", "贵州茅台", "stock", "SH", "MAIN", "食品饮料", "2001-08-27"),
+        ("000858.SZ", "000858", "五粮液", "stock", "SZ", "MAIN", "食品饮料", "1998-04-27"),
+        ("300750.SZ", "300750", "宁德时代", "stock", "SZ", "CHINEXT", "电力设备", "2018-06-11"),
+        ("510300.SH", "510300", "沪深300ETF", "etf", "SH", "ETF", None, "2012-05-28"),
+        ("000300.SH", "000300", "沪深300", "benchmark", "SH", "INDEX", None, "2005-04-08"),
+    ]
+    for idx in range(250):
+        code = f"60{idx:04d}"
+        if code == "600519":
+            continue
+        seed_assets.append(
+            (
+                f"{code}.SH",
+                code,
+                f"测试样本股{idx:03d}",
+                "stock",
+                "SH",
+                "MAIN",
+                "电子",
+                "2020-01-02",
+            )
+        )
+
+    with connect_research(db_path=db_path, readonly=False) as conn:
+        conn.executemany(
+            """
+            INSERT INTO dim_assets
+            (symbol, code, name, asset_type, exchange, board_type, sector_sw1, list_date, as_of_date, source)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, '2026-12-30', 'test')
+            """,
+            seed_assets,
+        )
+
+    reader = LocalDataReader(
+        root=tmp_path / "unused_legacy",
+        lake_root=lake_root,
+        enabled=True,
+        require_workdisk=False,
+    )
+    try:
+        # Cold load + ranking checks
+        exact = reader.search_lake_assets_cached("600519", limit=10)
+        assert exact and exact[0]["symbol"] == "600519.SH"
+        assert exact[0]["name"] == "贵州茅台"
+
+        by_name = reader.search_lake_assets_cached("宁德", limit=5)
+        assert [r["symbol"] for r in by_name] == ["300750.SZ"]
+
+        by_sub = reader.search_lake_assets_cached("茅台", limit=5)
+        assert [r["symbol"] for r in by_sub] == ["600519.SH"]
+
+        by_pfx = reader.search_lake_assets_cached("6000", limit=10)
+        assert len(by_pfx) == 10
+        assert all(r["code"].startswith("6000") for r in by_pfx)
+
+        assert reader.search_lake_assets_cached("   ") == []
+
+        # Mutating returned dict must not corrupt cache
+        exact[0]["name"] = "TAMPERED"
+        assert reader.search_lake_assets_cached("600519", limit=10)[0]["name"] == "贵州茅台"
+
+        # Repeated searches must hit in-memory cache with ZERO SQLite scans and < 1 ms/call
+        sqlite_calls = 0
+        orig_get_ro = reader._get_lake_ro
+
+        def _counting_get_ro():
+            nonlocal sqlite_calls
+            sqlite_calls += 1
+            return orig_get_ro()
+
+        monkeypatch.setattr(reader, "_get_lake_ro", _counting_get_ro)
+        t0 = time.perf_counter()
+        for _ in range(50):
+            hits = reader.search_lake_assets_cached("600519", limit=20)
+            assert hits[0]["symbol"] == "600519.SH"
+        avg_ms = (time.perf_counter() - t0) * 1000.0 / 50.0
+        assert sqlite_calls == 0
+        assert avg_ms < 1.0, f"Cached asset search too slow: {avg_ms:.3f} ms/call"
+
+        # Write a new asset into SQLite -> (db_mtime_ns, db_size) / WAL changes -> auto-invalidates cache!
+        with connect_research(db_path=db_path, readonly=False) as conn:
+            conn.execute("""
+                INSERT INTO dim_assets
+                (symbol, code, name, asset_type, exchange, board_type, sector_sw1, list_date, as_of_date, source)
+                VALUES ('688981.SH', '688981', '中芯国际', 'stock', 'SH', 'STAR', '电子', '2020-07-16', '2026-12-30', 'test')
+                """)
+            conn.commit()
+
+        refreshed = reader.search_lake_assets_cached("中芯", limit=5)
+        assert [r["symbol"] for r in refreshed] == ["688981.SH"]
+        assert sqlite_calls == 1
+    finally:
+        reader.close()
+
+
+def test_unified_lake_preview_table_whitelist_sqli_defense_and_routes(
+    tmp_path: Path,
+) -> None:
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.research_web.local_store.reader import LocalDataReader
+    from app.research_web.local_store.routes import router as local_store_router
+
+    lake_root = tmp_path / "lake_preview"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    ensure_databases(db_path=db_path, knowledge_path=lake_root / "knowledge" / "k.sqlite3")
+
+    with connect_research(db_path=db_path, readonly=False) as conn:
+        # Insert 25 bars and update data_catalog row_count
+        bar_rows = [
+            (
+                "600519.SH",
+                f"2026-12-{day:02d}",
+                "stock",
+                1500.0 + day,
+                1510.0 + day,
+                1495.0 + day,
+                1505.0 + day,
+                1500.0 + day - 1,
+                10000.0,
+                1.5e8,
+                1.1,
+                0.5,
+                25.0,
+                8.0,
+                10.0,
+                0,
+                f"2026-12-{day:02d}",
+                "vendor_native",
+                "baostock",
+                None,
+            )
+            for day in range(1, 26)
+        ]
+        conn.executemany(
+            "INSERT INTO bars_daily_raw VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            bar_rows,
+        )
+        conn.execute(
+            "UPDATE data_catalog SET row_count = 25, min_date = '2026-12-01', max_date = '2026-12-25' "
+            "WHERE table_name = 'bars_daily_raw'"
+        )
+        # Create a table NOT registered in data_catalog to prove whitelist enforcement
+        conn.execute(
+            "CREATE TABLE unregistered_internal_notes (id INTEGER PRIMARY KEY, secret TEXT)"
+        )
+        conn.execute("INSERT INTO unregistered_internal_notes VALUES (1, 'must-not-leak')")
+
+    reader = LocalDataReader(
+        root=tmp_path / "unused_legacy",
+        lake_root=lake_root,
+        enabled=True,
+        require_workdisk=False,
+    )
+    try:
+        # 1. Direct reader tests
+        p10 = reader.unified_lake_preview_table("bars_daily_raw")
+        assert p10 is not None
+        assert p10["dataset_id"] == "bars_daily_raw"
+        assert "symbol" in p10["columns"] and "trade_date" in p10["columns"]
+        assert p10["total_count"] == 25
+        assert p10["sampled_count"] == 10
+        assert len(p10["rows"]) == 10
+        assert p10["rows"][0]["trade_date"] == "2026-12-25"  # newest first
+
+        # Limit clamping 1..20
+        assert reader.unified_lake_preview_table("bars_daily_raw", limit=999)["sampled_count"] == 20
+        assert reader.unified_lake_preview_table("bars_daily_raw", limit=0)["sampled_count"] == 1
+        assert reader.unified_lake_preview_table("bars_daily_raw", limit=-5)["sampled_count"] == 1
+
+        # SQLi & whitelist rejections
+        for bad_id in (
+            "unregistered_internal_notes",
+            "sqlite_master",
+            "bars_daily_raw; DROP TABLE bars_daily_raw;--",
+            'bars_daily_raw" UNION SELECT 1--',
+            "../etc/passwd",
+            "",
+        ):
+            assert reader.unified_lake_preview_table(bad_id) is None
+
+        # 2. HTTP route tests (200, clamping, 404, 503)
+        app = FastAPI()
+        app.include_router(local_store_router)
+        app.state.research = SimpleNamespace(local_reader=reader, local_sync=None)
+        client = TestClient(app)
+
+        r_ok = client.get("/api/research/data/local-store/datasets/bars_daily_raw/preview?limit=5")
+        assert r_ok.status_code == 200
+        body = r_ok.json()
+        assert set(body.keys()) == {
+            "dataset_id",
+            "columns",
+            "rows",
+            "total_count",
+            "sampled_count",
+        }
+        assert body["dataset_id"] == "bars_daily_raw"
+        assert body["total_count"] == 25
+        assert body["sampled_count"] == 5
+        assert len(body["rows"]) == 5
+
+        r_clamp = client.get(
+            "/api/research/data/local-store/datasets/bars_daily_raw/preview?limit=500"
+        )
+        assert r_clamp.status_code == 200
+        assert r_clamp.json()["sampled_count"] == 20
+
+        r_404 = client.get(
+            "/api/research/data/local-store/datasets/unregistered_internal_notes/preview"
+        )
+        assert r_404.status_code == 404
+        assert r_404.json()["error"]["code"] == "unknown_dataset"
+
+        r_sqli = client.get(
+            "/api/research/data/local-store/datasets/bars_daily_raw;DROP_TABLE/preview"
+        )
+        assert r_sqli.status_code == 404
+        assert r_sqli.json()["error"]["code"] == "unknown_dataset"
+
+        # 503 when unified lake is unavailable
+        missing_reader = LocalDataReader(
+            root=tmp_path / "unused_legacy_2",
+            lake_root=tmp_path / "nonexistent_lake",
+            enabled=True,
+            require_workdisk=False,
+        )
+        try:
+            app.state.research = SimpleNamespace(local_reader=missing_reader, local_sync=None)
+            r_503 = client.get(
+                "/api/research/data/local-store/datasets/bars_daily_raw/preview?limit=10"
+            )
+            assert r_503.status_code == 503
+            assert r_503.json()["error"]["code"] == "lake_unavailable"
+        finally:
+            missing_reader.close()
+    finally:
+        reader.close()
