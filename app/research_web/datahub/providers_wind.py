@@ -539,7 +539,7 @@ def _quality_limitations(rows: list[dict[str, Any]], query: BusinessQuery) -> li
 
 
 def _make_adapter() -> Any:
-    from data_layer.adapters.wind import WindAdapter, WindExcelClient
+    from .wind_client import WindAdapter, WindExcelClient
 
     client = WindExcelClient(
         visible=False,

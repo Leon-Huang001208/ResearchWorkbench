@@ -22,6 +22,16 @@ import httpx
 from core.observability import get_logger
 
 from .contracts import BusinessQuery
+from .provider_http import (
+    RetryPolicy,
+    TimeoutBudget,
+    acquire_async_client,
+    async_stream_bytes_with_retry,
+    log_provider_http_failure,
+    no_proxy_env,
+    sanitize_http_error,
+    sync_httpx_bytes_with_retry,
+)
 from .providers import MAX_RESPONSE_BYTES, MAX_ROWS, ProviderError, Result, cn_stock_identity
 from .providers_reference_evidence import (
     GDP_AMOUNT_FIELDS,
@@ -33,6 +43,8 @@ from .providers_reference_evidence import (
 )
 
 log = get_logger(__name__)
+_AKSHARE_SYNC_RETRY_POLICY = RetryPolicy(max_attempts=2, base_delay=0.05, max_delay=0.25)
+_AKSHARE_PROBE_RETRY_POLICY = RetryPolicy(max_attempts=2, base_delay=0.1, max_delay=0.5)
 
 
 @dataclass(frozen=True)
@@ -655,20 +667,38 @@ def _fund_flow_guest(query):
         "fields2": ",".join(f"f{index}" for index in range(51, 66)),
         "ut": "b2884a393a59ad64002292a3e90d46a5",
     }
+    started = time.perf_counter()
     try:
-        with (
-            httpx.Client(timeout=4, trust_env=False, follow_redirects=False) as client,
-            client.stream("GET", FUND_FLOW_GUEST_URL, params=params) as response,
-        ):
-            if response.status_code != 200:
-                log.warning("datahub_fund_flow_guest_http_failed", status=response.status_code)
-                raise ProviderError("vendor_unreachable")
-            raw = bytearray()
-            for chunk in response.iter_bytes():
-                raw.extend(chunk)
-                if len(raw) > MAX_RESPONSE_BYTES:
-                    log.warning("datahub_fund_flow_guest_response_limit")
-                    raise ProviderError("vendor_schema_invalid")
+        try:
+            raw, _headers, _encoding = sync_httpx_bytes_with_retry(
+                "GET",
+                FUND_FLOW_GUEST_URL,
+                params=params,
+                policy=_AKSHARE_SYNC_RETRY_POLICY,
+                budget=TimeoutBudget(8.0),
+                timeout=4.0,
+                strip_proxy=True,
+                max_bytes=MAX_RESPONSE_BYTES,
+                provider="akshare_fund_flow_guest",
+            )
+        except ProviderError as exc:
+            if str(exc) == "response_size_limit":
+                log_provider_http_failure(
+                    log,
+                    "datahub_fund_flow_guest_response_limit",
+                    provider="akshare",
+                    exc=exc,
+                    started_at=started,
+                )
+                raise ProviderError("vendor_schema_invalid") from None
+            log_provider_http_failure(
+                log,
+                "datahub_fund_flow_guest_unreachable",
+                provider="akshare",
+                exc=exc,
+                started_at=started,
+            )
+            raise ProviderError("vendor_unreachable") from None
         payload = json.loads(raw)
         data = payload["data"]
         if (
@@ -736,11 +766,23 @@ def _fund_flow_guest(query):
         )
         log.info("datahub_fund_flow_guest_received", rows=len(rows))
         return _slice_activity_frame(DataFrame(rows), query), normalizer
-    except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
-        log.warning("datahub_fund_flow_guest_invalid")
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
+        log_provider_http_failure(
+            log,
+            "datahub_fund_flow_guest_invalid",
+            provider="akshare",
+            exc=exc,
+            started_at=started,
+        )
         raise ProviderError("vendor_schema_invalid") from None
-    except httpx.HTTPError:
-        log.warning("datahub_fund_flow_guest_unreachable")
+    except httpx.HTTPError as exc:
+        log_provider_http_failure(
+            log,
+            "datahub_fund_flow_guest_unreachable",
+            provider="akshare",
+            exc=exc,
+            started_at=started,
+        )
         raise ProviderError("vendor_unreachable") from None
 
 
@@ -861,18 +903,31 @@ def _china_macro(query):
     from pandas import DataFrame
 
     series = query.parameters["series"]
+    started = time.perf_counter()
     try:
-        with (
-            httpx.Client(timeout=4, trust_env=False, follow_redirects=False) as client,
-            client.stream("GET", china_macro_source_url(query)) as response,
-        ):
-            if response.status_code != 200:
-                raise ProviderError("vendor_unreachable")
-            raw = bytearray()
-            for chunk in response.iter_bytes():
-                raw.extend(chunk)
-                if len(raw) > MAX_RESPONSE_BYTES:
-                    raise ValueError("response_limit")
+        try:
+            raw, _headers, _encoding = sync_httpx_bytes_with_retry(
+                "GET",
+                china_macro_source_url(query),
+                policy=_AKSHARE_SYNC_RETRY_POLICY,
+                budget=TimeoutBudget(8.0),
+                timeout=4.0,
+                strip_proxy=True,
+                max_bytes=MAX_RESPONSE_BYTES,
+                provider="akshare_china_macro",
+            )
+        except ProviderError as exc:
+            if str(exc) == "response_size_limit":
+                raise ValueError("response_limit") from None
+            log_provider_http_failure(
+                log,
+                "datahub_china_macro_unreachable",
+                provider="akshare",
+                exc=exc,
+                started_at=started,
+                series=series,
+            )
+            raise ProviderError("vendor_unreachable") from None
         rows, count, pages_complete = china_macro_projection(bytes(raw), query)
         normalizer = _MacroNormalizer(
             bytes(raw),
@@ -888,11 +943,25 @@ def _china_macro(query):
             provider_rows=count,
         )
         return DataFrame(rows), normalizer
-    except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
-        log.warning("datahub_china_macro_invalid", series=series)
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
+        log_provider_http_failure(
+            log,
+            "datahub_china_macro_invalid",
+            provider="akshare",
+            exc=exc,
+            started_at=started,
+            series=series,
+        )
         raise ProviderError("vendor_schema_invalid") from None
-    except httpx.HTTPError:
-        log.warning("datahub_china_macro_unreachable", series=series)
+    except httpx.HTTPError as exc:
+        log_provider_http_failure(
+            log,
+            "datahub_china_macro_unreachable",
+            provider="akshare",
+            exc=exc,
+            started_at=started,
+            series=series,
+        )
         raise ProviderError("vendor_unreachable") from None
 
 
@@ -1242,20 +1311,37 @@ def _sina_income_statement(query):
     """One reviewed eight-period capture inside the existing public worker."""
     from pandas import DataFrame
 
+    started = time.perf_counter()
     try:
-        with (
-            httpx.Client(timeout=4, trust_env=False, follow_redirects=False) as client,
-            client.stream("GET", sina_income_source_url(query)) as response,
-        ):
-            if response.status_code != 200:
-                log.warning("datahub_sina_financial_http_failed", status=response.status_code)
-                raise ProviderError("vendor_unreachable")
-            raw = bytearray()
-            for chunk in response.iter_bytes():
-                raw.extend(chunk)
-                if len(raw) > MAX_RESPONSE_BYTES:
-                    log.warning("datahub_sina_financial_response_limit")
-                    raise ProviderError("vendor_schema_invalid")
+        try:
+            raw, _headers, _encoding = sync_httpx_bytes_with_retry(
+                "GET",
+                sina_income_source_url(query),
+                policy=_AKSHARE_SYNC_RETRY_POLICY,
+                budget=TimeoutBudget(8.0),
+                timeout=4.0,
+                strip_proxy=True,
+                max_bytes=MAX_RESPONSE_BYTES,
+                provider="akshare_sina_financial",
+            )
+        except ProviderError as exc:
+            if str(exc) == "response_size_limit":
+                log_provider_http_failure(
+                    log,
+                    "datahub_sina_financial_response_limit",
+                    provider="akshare",
+                    exc=exc,
+                    started_at=started,
+                )
+                raise ProviderError("vendor_schema_invalid") from None
+            log_provider_http_failure(
+                log,
+                "datahub_sina_financial_unreachable",
+                provider="akshare",
+                exc=exc,
+                started_at=started,
+            )
+            raise ProviderError("vendor_unreachable") from None
         rows, total, _missing = sina_income_projection(bytes(raw), query)
         periods = _native_json(bytes(raw))["result"]["data"]["report_list"]
         normalizer = _FinancialNormalizer(
@@ -1266,11 +1352,23 @@ def _sina_income_statement(query):
         )
         log.info("datahub_sina_financial_received", rows=len(rows), captured=len(periods))
         return DataFrame(rows), normalizer
-    except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
-        log.warning("datahub_sina_financial_invalid")
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
+        log_provider_http_failure(
+            log,
+            "datahub_sina_financial_invalid",
+            provider="akshare",
+            exc=exc,
+            started_at=started,
+        )
         raise ProviderError("vendor_schema_invalid") from None
-    except httpx.HTTPError:
-        log.warning("datahub_sina_financial_unreachable")
+    except httpx.HTTPError as exc:
+        log_provider_http_failure(
+            log,
+            "datahub_sina_financial_unreachable",
+            provider="akshare",
+            exc=exc,
+            started_at=started,
+        )
         raise ProviderError("vendor_unreachable") from None
 
 
@@ -1319,22 +1417,16 @@ def _normalize_financials(rows: list[dict], query: BusinessQuery) -> list[dict]:
 @contextmanager
 def _direct_connection():
     """Run a fixed SDK call without the host's possibly-stale system proxy."""
-    names = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
-    previous = {name: os.environ.get(name) for name in names}
-    os.environ.update(
-        HTTP_PROXY="",
-        HTTPS_PROXY="",
-        ALL_PROXY="",
-        NO_PROXY="*",
-    )
-    try:
-        yield
-    finally:
-        for name, value in previous.items():
-            if value is None:
-                os.environ.pop(name, None)
+    previous_no_proxy = os.environ.get("NO_PROXY")
+    with no_proxy_env():
+        os.environ["NO_PROXY"] = "*"
+        try:
+            yield
+        finally:
+            if previous_no_proxy is None:
+                os.environ.pop("NO_PROXY", None)
             else:
-                os.environ[name] = value
+                os.environ["NO_PROXY"] = previous_no_proxy
 
 
 def _fund_flow_failure_code(error: Exception) -> str:
@@ -1371,21 +1463,19 @@ def _sina_index_daily(symbol, start_date, end_date):
         or not re.fullmatch(r"sh(?:000[0-9]{3}|93[0-9]{4})|sz399[0-9]{3}", symbol)
     ):
         return None
+    started = time.perf_counter()
     try:
-        with httpx.stream(
+        raw, _headers, _encoding = sync_httpx_bytes_with_retry(
             "GET",
             SINA_INDEX_DAILY_URL,
             params={"symbol": symbol, "scale": 240, "ma": "no", "datalen": SINA_INDEX_DAILY_LIMIT},
-            timeout=3,
-            trust_env=False,
-            follow_redirects=False,
-        ) as response:
-            response.raise_for_status()
-            raw = bytearray()
-            for chunk in response.iter_bytes():
-                raw.extend(chunk)
-                if len(raw) > MAX_RESPONSE_BYTES:
-                    raise ProviderError("vendor_schema_invalid")
+            policy=_AKSHARE_SYNC_RETRY_POLICY,
+            budget=TimeoutBudget(6.0),
+            timeout=3.0,
+            strip_proxy=True,
+            max_bytes=MAX_RESPONSE_BYTES,
+            provider="akshare_sina_index_daily",
+        )
         payload = json.loads(raw)
         if not isinstance(payload, list) or not 0 < len(payload) <= SINA_INDEX_DAILY_LIMIT:
             raise ProviderError("vendor_schema_invalid")
@@ -1416,7 +1506,14 @@ def _sina_index_daily(symbol, start_date, end_date):
             source_url=SINA_INDEX_DAILY_URL,
         )
     except (httpx.HTTPError, ValueError, TypeError, AttributeError, ProviderError) as exc:
-        log.warning("datahub_sina_index_daily_failed", error_type=type(exc).__name__)
+        log_provider_http_failure(
+            log,
+            "datahub_sina_index_daily_failed",
+            provider="akshare",
+            exc=exc,
+            started_at=started,
+            symbol=symbol,
+        )
         return None
 
 
@@ -1543,6 +1640,7 @@ def _invoke_sdk(query: BusinessQuery):
                 and raw_asset[:3] in {"000", "930", "931", "932"}
             ):
                 try:
+                    csi_started = time.perf_counter()
                     _csindex_fn = (
                         getattr(ak, "index_hist_csindex", None) or ak.stock_zh_index_hist_csindex
                     )
@@ -1551,7 +1649,15 @@ def _invoke_sdk(query: BusinessQuery):
                         start_date=start_date,
                         end_date=end_date,
                     )
-                except Exception:  # noqa: BLE001 - optional CSI fallback
+                except Exception as exc:  # noqa: BLE001 - optional CSI fallback
+                    log_provider_http_failure(
+                        log,
+                        "datahub_akshare_csindex_fallback_failed",
+                        provider="akshare",
+                        exc=exc,
+                        started_at=csi_started,
+                        symbol=raw_asset[:6],
+                    )
                     csi_fallback = None
                 if csi_fallback is not None and not csi_fallback.empty:
                     return csi_fallback, _FeedNormalizer(
@@ -1708,19 +1814,33 @@ def _invoke_sdk(query: BusinessQuery):
     raise ProviderError("capability_not_implemented")
 
 
-async def _fetch_probe_payload() -> bytes:
-    timeout = httpx.Timeout(8, connect=3)
-    async with (
-        httpx.AsyncClient(timeout=timeout, trust_env=False, follow_redirects=False) as client,
-        client.stream("GET", PROBE_URL) as response,
-    ):
-        response.raise_for_status()
-        payload = bytearray()
-        async for chunk in response.aiter_bytes():
-            payload.extend(chunk)
-            if len(payload) > PROBE_MAX_BYTES:
-                raise ProviderError("response_too_large")
-    return bytes(payload)
+async def _fetch_probe_payload(
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> bytes:
+    async with acquire_async_client(
+        "akshare_probe",
+        transport=transport,
+        timeout=8.0,
+        connect_timeout=3.0,
+        strip_proxy=True,
+    ) as client:
+        try:
+            raw, _headers, _encoding = await async_stream_bytes_with_retry(
+                client,
+                "GET",
+                PROBE_URL,
+                policy=_AKSHARE_PROBE_RETRY_POLICY,
+                budget=TimeoutBudget(8.0),
+                per_attempt_cap=8.0,
+                max_bytes=PROBE_MAX_BYTES,
+                provider="akshare_probe",
+            )
+        except ProviderError as exc:
+            if str(exc) == "response_size_limit":
+                raise ProviderError("response_too_large") from None
+            raise
+    return raw
 
 
 async def _probe_remote() -> int:
@@ -1978,6 +2098,7 @@ def invoke_public(query: BusinessQuery) -> Result:
 
 
 async def fetch(query: BusinessQuery) -> Result:
+    started = time.perf_counter()
     result = Result(provider_id="akshare")
     result.source_url = "https://akshare.akfamily.xyz/"
     result.limitations = [
@@ -1989,12 +2110,19 @@ async def fetch(query: BusinessQuery) -> Result:
     except Exception as exc:  # noqa: BLE001 - executor/provider submission can fail arbitrarily.
         result.status = "failed"
         result.limitations.append("provider_error")
-        log.warning("datahub_akshare_submit_failed", error_type=type(exc).__name__)
+        log_provider_http_failure(
+            log,
+            "datahub_akshare_submit_failed",
+            provider="akshare",
+            exc=exc,
+            started_at=started,
+            capability=query.capability,
+        )
         return result
     if future is None:
         result.status = "failed"
         result.limitations.append("provider_busy")
-        log.warning("datahub_akshare_busy", capability=query.capability)
+        log.warning("datahub_akshare_busy", provider="akshare", capability=query.capability)
         return result
     try:
         async with asyncio.timeout(DEADLINE):
@@ -2004,11 +2132,19 @@ async def fetch(query: BusinessQuery) -> Result:
             frame, normalizer = payload
             return _materialize(query, frame, normalizer)
     except asyncio.CancelledError:
-        log.info("datahub_akshare_cancelled", capability=query.capability)
+        log.info("datahub_akshare_cancelled", provider="akshare", capability=query.capability)
         raise
-    except TimeoutError:
+    except TimeoutError as exc:
         result.status = "failed"
         result.limitations.append("deadline")
+        log_provider_http_failure(
+            log,
+            "datahub_akshare_deadline",
+            provider="akshare",
+            exc=exc,
+            started_at=started,
+            capability=query.capability,
+        )
     except Exception as exc:
         if isinstance(exc, asyncio.CancelledError):
             raise
@@ -2019,15 +2155,19 @@ async def fetch(query: BusinessQuery) -> Result:
         result.limitations.append(reason)
         log.warning(
             "datahub_akshare_incomplete",
+            provider="akshare",
             capability=query.capability,
+            error_code=str(sanitize_http_error(exc)),
+            duration_ms=round((time.perf_counter() - started) * 1000, 1),
             error_type=type(exc).__name__,
         )
     return result
 
 
 async def probe() -> dict:
+    started = time.perf_counter()
     if not _CAPACITY.acquire(blocking=False):
-        log.info("datahub_akshare_probe_busy")
+        log.info("datahub_akshare_probe_busy", provider="akshare")
         return {"health": "unavailable", "failure_code": "provider_busy"}
     try:
         async with asyncio.timeout(PROBE_DEADLINE):
@@ -2042,7 +2182,10 @@ async def probe() -> dict:
         failure_code = _probe_failure_code(exc)
         log.warning(
             "datahub_akshare_probe_failed",
+            provider="akshare",
             failure_code=failure_code,
+            error_code=str(sanitize_http_error(exc)),
+            duration_ms=round((time.perf_counter() - started) * 1000, 1),
             error_type=type(exc).__name__,
         )
         return {"health": "unavailable", "failure_code": failure_code}

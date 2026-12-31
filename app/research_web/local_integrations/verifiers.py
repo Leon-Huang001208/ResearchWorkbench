@@ -891,11 +891,11 @@ def _verify_wind_formula(
     del run_root  # Signature matches the other isolated verification workers.
     phase = "prepare"
     try:
+        from app.research_web.datahub.wind_client.client import WindExcelClient
         from app.research_web.report_workflows.workbook import (
             XlwingsExcelProvider,
             _capture_excel_process_identity,
         )
-        from data_layer.adapters.wind.client import WindExcelClient
 
         XlwingsExcelProvider._activate_macos_appscript_compat()
         phase = "start_excel"

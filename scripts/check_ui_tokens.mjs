@@ -19,8 +19,8 @@ const BASELINE = join(UI, '.token-debt.json');
 
 // Structural values that have no design meaning in the scale.
 const ALLOWED_PX = new Set(['0px', '1px', '2px', '3px']);
-// Global ceiling ratchets tightened after Wave 2 token debt reduction.
-const MAX_TOTAL_BARE_PX = 2155;
+// Global ceiling ratchets tightened after Wave 3 token debt reduction.
+const MAX_TOTAL_BARE_PX = 477;
 const MAX_TOTAL_BARE_COLOR = 0;
 
 function scan(file) {

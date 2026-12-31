@@ -156,6 +156,35 @@ function aggregateInspectorMetrics(rows: Array<{ round: number; meta: ResearchTu
   return parts.join(' · ');
 }
 
+function clearPanelNode(node: HTMLElement) {
+  if (typeof node.replaceChildren === 'function') {
+    node.replaceChildren();
+    return;
+  }
+  while (node.firstChild) {
+    node.removeChild(node.firstChild);
+  }
+}
+
+function mountParsedPanelHtml(node: HTMLElement, html: string) {
+  clearPanelNode(node);
+  if (!html || typeof document === 'undefined') return;
+  if (typeof DOMParser !== 'undefined') {
+    const parsed = new DOMParser().parseFromString(html, 'text/html');
+    for (const child of Array.from(parsed.body.childNodes)) {
+      node.appendChild(document.importNode ? document.importNode(child, true) : child);
+    }
+    return;
+  }
+  const range = typeof document.createRange === 'function' ? document.createRange() : null;
+  if (range && typeof range.createContextualFragment === 'function') {
+    node.appendChild(range.createContextualFragment(html));
+    return;
+  }
+  const plain = html.replace(/<[^>]+>/g, '').trim();
+  if (plain) node.appendChild(document.createTextNode(plain));
+}
+
 export function ContextPanel({
   spaceOpen, referenceHost, onOpenResearchTab, showLauncher,
   study, terminalTabs,
@@ -290,7 +319,7 @@ export function ContextPanel({
     const node = panelRef.current;
     if (!node) return;
     if (lastHtml.current?.node !== node || lastHtml.current.html !== panelHtml) {
-      node.innerHTML = panelHtml;
+      mountParsedPanelHtml(node, panelHtml);
       lastHtml.current = { node, html: panelHtml };
     }
   }, [panelHtml, references, selectedTab, launcher]);

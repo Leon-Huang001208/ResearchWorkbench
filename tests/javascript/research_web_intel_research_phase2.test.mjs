@@ -9,8 +9,21 @@ function read(relPath) {
   return fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8');
 }
 
+function readIntelResearchBundle() {
+  const parts = [read('app/research_web/ui_frontend/src/IntelResearchWorkspace.tsx')];
+  const dir = path.join(REPO_ROOT, 'app/research_web/ui_frontend/src/intel/research');
+  if (fs.existsSync(dir)) {
+    for (const name of fs.readdirSync(dir).sort()) {
+      if (name.endsWith('.ts') || name.endsWith('.tsx')) {
+        parts.push(fs.readFileSync(path.join(dir, name), 'utf8'));
+      }
+    }
+  }
+  return parts.join('\n');
+}
+
 test('IntelResearchWorkspace Phase 2 v2 uses 3-group left rail, 1-row 3-control topbar, and filter popover', () => {
-  const tsx = read('app/research_web/ui_frontend/src/IntelResearchWorkspace.tsx');
+  const tsx = readIntelResearchBundle();
 
   assert.ok(tsx.includes("import './styles/intel-research.css';"), 'Must import dedicated intel-research.css');
   assert.ok(tsx.includes('data-res-rail="true"'), 'Must render lightweight left navigation rail');
@@ -60,7 +73,7 @@ test('IntelResearchWorkspace Phase 2 v2 uses 3-group left rail, 1-row 3-control 
 });
 
 test('IntelResearchWorkspace Phase 2 v2 slims reader action bar to 1 neutral row with unified AI 解读 and 入逻辑库', () => {
-  const tsx = read('app/research_web/ui_frontend/src/IntelResearchWorkspace.tsx');
+  const tsx = readIntelResearchBundle();
 
   assert.ok(tsx.includes('rwb-res-reader-toolbar-slim'), 'Reader toolbar must use slim single-row layout');
   assert.ok(tsx.includes('data-res-reader-ai="true"'), 'Reader toolbar must expose unified AI 解读 button');
@@ -74,7 +87,7 @@ test('IntelResearchWorkspace Phase 2 v2 slims reader action bar to 1 neutral row
 });
 
 test('IntelResearchWorkspace Phase 2 prioritizes holdings, supports wechat detail, and hydrates URL hash params', () => {
-  const tsx = read('app/research_web/ui_frontend/src/IntelResearchWorkspace.tsx');
+  const tsx = readIntelResearchBundle();
 
   assert.ok(tsx.includes('is_holding?: boolean'), 'ResearchDocItem must type is_holding');
   assert.ok(tsx.includes('holding_assets?: Array'), 'ResearchDocsPayload must type holding_assets');
@@ -93,7 +106,7 @@ test('IntelResearchWorkspace Phase 2 prioritizes holdings, supports wechat detai
 });
 
 test('IntelResearchWorkspace Phase 2 routes all AI actions and 1-5 doc cross-tab basket through handoffToFinGPT', () => {
-  const tsx = read('app/research_web/ui_frontend/src/IntelResearchWorkspace.tsx');
+  const tsx = readIntelResearchBundle();
 
   assert.equal(tsx.includes('rwb:harness-open'), false, 'Must eliminate all legacy rwb:harness-open dispatches');
   assert.ok(tsx.includes('handoffToFinGPT'), 'Must import and call unified handoffToFinGPT');
@@ -108,7 +121,7 @@ test('IntelResearchWorkspace Phase 2 routes all AI actions and 1-5 doc cross-tab
 });
 
 test('IntelResearchWorkspace preserves zero native title attrs, hover-reveal checkboxes, and clean intel-research.css tokens', () => {
-  const tsx = read('app/research_web/ui_frontend/src/IntelResearchWorkspace.tsx');
+  const tsx = readIntelResearchBundle();
   assert.equal(
     /<(?:a|article|aside|button|div|h[1-6]|input|label|li|p|section|span)\b[^>]*\btitle=/.test(tsx),
     false,

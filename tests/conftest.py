@@ -4,29 +4,11 @@ import os
 from unittest.mock import Mock
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-
-from data_layer.repositories.base import Base
 
 
 def pytest_configure(config):
     """Keep default test runs deterministic and offline."""
     os.environ.setdefault("RESEARCH_DISABLE_LOCAL_EMBEDDINGS", "1")
-
-
-@pytest.fixture(scope="function")
-def db_session():
-    """Create an in-memory SQLite database session for testing."""
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(bind=engine)
-    SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-    session = SessionLocal()
-    try:
-        yield session
-    finally:
-        session.close()
-        Base.metadata.drop_all(bind=engine)
 
 
 @pytest.fixture

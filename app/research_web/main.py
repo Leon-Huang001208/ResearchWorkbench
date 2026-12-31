@@ -870,6 +870,12 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; frame-ancestors 'none'"
             )
+        if (
+            response.status_code == 200
+            and request.url.path.startswith("/static/shell-dist/chunks/")
+            and "immutable" in response.headers.get("Cache-Control", "")
+        ):
+            return response
         response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -1810,6 +1816,11 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
                 return JSONResponse({"error": {"code": "not_found"}}, status_code=404)
             return await super().get_response(path, scope)
 
+    _hashed_shell_chunk_re = re.compile(
+        rf"^{re.escape(shell_assets.SHELL_CHUNKS_DIR)}/[A-Za-z0-9._-]+-"
+        r"(?:[A-Za-z0-9_-]{8}|[A-Za-z0-9_]{6,})\.js$"
+    )
+
     @app.get("/static/shell-dist/{name:path}")
     async def shell_static(name: str):
         if not shell_assets.is_allowed_shell_asset_name(name):
@@ -1827,7 +1838,16 @@ def create_app(service: ResearchService | None = None) -> FastAPI:
             ):
                 return JSONResponse({"error": {"code": "not_found"}}, status_code=404)
             return JSONResponse({"error": {"code": "shell_assets_unavailable"}}, status_code=503)
-        return FileResponse(target, media_type=shell_assets.shell_asset_media_type(name))
+        headers = (
+            {"Cache-Control": "public, max-age=31536000, immutable"}
+            if _hashed_shell_chunk_re.fullmatch(name)
+            else None
+        )
+        return FileResponse(
+            target,
+            media_type=shell_assets.shell_asset_media_type(name),
+            headers=headers,
+        )
 
     if UI.exists():
         app.mount("/static", _ProtectedUIStaticFiles(directory=UI), name="static")

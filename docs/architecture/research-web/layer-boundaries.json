@@ -188,13 +188,8 @@
       "kind": "ratchet",
       "sourcePrefixes": ["app/research_web/"],
       "forbiddenTargets": ["data_layer"],
-      "allowlist": {
-        "app/research_web/datahub/providers_wind.py": 1,
-        "app/research_web/datahub/providers_wind_excel_weekly.py": 3,
-        "app/research_web/datahub/providers_zhiqiu.py": 2,
-        "app/research_web/local_integrations/verifiers.py": 1
-      },
-      "reason": "Freeze remaining data_layer bridge imports in app/research_web/ to the 4 existing Wind/ZhiQiu adapter/verifier files (iFinD migrated to app/research_web/datahub/ifind_client/)."
+      "allowlist": {},
+      "reason": "Zero data_layer bridge imports permitted in app/research_web/ (iFinD, Wind, and ZhiQiu clients migrated under app/research_web/datahub/ and data_layer/ retired)."
     },
     {
       "id": "research_engine_web_ratchet",

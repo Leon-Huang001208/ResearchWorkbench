@@ -536,6 +536,68 @@
   text-overflow: ellipsis;
 }
 
+.rwb-dhc-wh-th-inner {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+  max-width: 100%;
+  min-width: 0;
+}
+
+.rwb-dhc-wh-th-inner.is-num {
+  justify-content: flex-end;
+}
+
+.rwb-dhc-wh-col-type {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-3xs);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--text) 4.8%, transparent);
+  color: var(--muted);
+}
+
+.rwb-dhc-wh-col-type.is-number {
+  color: var(--text);
+}
+
+.rwb-dhc-wh-col-type.is-date {
+  color: var(--color-info);
+}
+
+.rwb-dhc-wh-freshness-pill {
+  display: inline-flex;
+  align-items: baseline;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-snug);
+  padding: 0 var(--space-1-5);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--text) 4.8%, transparent);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.rwb-dhc-wh-freshness-pill.is-synced {
+  color: var(--color-success);
+  background: var(--color-success-bg);
+}
+
+.rwb-dhc-wh-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.rwb-dhc-wh-copy-btn.is-copied {
+  color: var(--color-success);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rwb-dhc-wh-row-clickable {
     transition: none;

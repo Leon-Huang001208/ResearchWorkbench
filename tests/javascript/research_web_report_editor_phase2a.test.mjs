@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import {
   editorScenarioKey,
   readLayoutPrefs,
@@ -23,9 +23,12 @@ test('Phase 2A unified report creation modal covers all five creation modes and 
 });
 
 test('Phase 2A report editor supports three layout modes, side pane toggles, and per-scenario persistence', async () => {
+  const readerDir = new URL('app/research_web/ui_frontend/src/reports/editor/reader/', root);
+  const readerEntries = (await readdir(readerDir)).filter((f) => f.endsWith('.ts') || f.endsWith('.tsx')).sort();
   const editorSrc = [
     await readFile(new URL('app/research_web/ui_frontend/src/ReportEditor.tsx', root), 'utf8'),
     await readFile(new URL('app/research_web/ui_frontend/src/reports/editor/ReportReaderCanvas.tsx', root), 'utf8'),
+    ...(await Promise.all(readerEntries.map((f) => readFile(new URL(f, readerDir), 'utf8')))),
     await readFile(new URL('app/research_web/ui_frontend/src/reports/editor/ReportClaudeSidebar.tsx', root), 'utf8'),
   ].join('\n');
   const apiSrc = await readFile(new URL('app/research_web/ui_frontend/src/report-editor-api.ts', root), 'utf8');

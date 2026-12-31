@@ -1460,3 +1460,5 @@ Store 按账号在 `research_drafts` 下保存 `items` 和 `requests`。旧索�
 
 - `GET /api/research/data/registry`（`app/research_web/datahub/routes.py`）：无密钥只读端点，返回 `core.asset_registry` 的资产家族 SSOT 摘要与核心基准指数目录（`benchmark_indices`），用于前端与诊断工具对齐权威资产注册表。
 - `GET /api/research/data/local-store/datasets/{dataset_id}/preview`（`app/research_web/local_store/routes.py`）：受限只读端点，支持 `limit`（默认 `10`，硬钳位 `1..20`），仅允许查询经 `data_catalog` 白名单登记的统一数据湖数据表样本行；数据湖不可用时返回 `503 lake_unavailable`，未登记数据集返回 `404 unknown_dataset`。
+
+> **2026-12-31 Swarm Wave 3**：将 `multiuser/gateway.py` 拆分为 `multiuser/gateway_parts/` 子模块（路由清单 103 项 1:1 映射至各子模块），不新增、删减或变更任何公开或内部 HTTP 路由、鉴权或隔离边界。

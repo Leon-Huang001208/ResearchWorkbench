@@ -7,9 +7,18 @@ const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const SRC = path.join(ROOT, 'app/research_web/ui_frontend/src');
 
 test('R1+R2 ReportEditor uses paper canvas, 3-tab drawer, switchable external agents and PDF preview', () => {
+  const readerDir = path.join(SRC, 'reports/editor/reader');
+  const readerParts = fs.existsSync(readerDir)
+    ? fs
+        .readdirSync(readerDir)
+        .filter((f) => f.endsWith('.ts') || f.endsWith('.tsx'))
+        .sort()
+        .map((f) => fs.readFileSync(path.join(readerDir, f), 'utf8'))
+    : [];
   const editor = [
     fs.readFileSync(path.join(SRC, 'ReportEditor.tsx'), 'utf8'),
     fs.readFileSync(path.join(SRC, 'reports/editor/ReportReaderCanvas.tsx'), 'utf8'),
+    ...readerParts,
     fs.readFileSync(path.join(SRC, 'reports/editor/ReportClaudeSidebar.tsx'), 'utf8'),
   ].join('\n');
   const css = fs.readFileSync(path.join(SRC, 'styles/report-editor.css'), 'utf8');

@@ -11,7 +11,16 @@ const VALID_MULTI_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$/;
 const MULTI_ASSET_TYPES = new Set(['stock', 'index', 'etf', 'fund', 'bond', 'futures', 'commodity']);
 const VALID_RESPONSE_STATUSES = new Set(['loading', 'ready', 'stale', 'error', 'unavailable']);
 const RECENT_DISPLAY_LIMIT = 8;
-const MAX_RECENT_STORED = 50;
+const MAX_RECENT_STORED = 8;
+const DEFAULT_SEARCH_DEBOUNCE_MS = 180;
+
+function getDefaultStorage(): StorageLike | null {
+  try {
+    return typeof globalThis !== 'undefined' ? (globalThis.localStorage ?? null) : null;
+  } catch {
+    return null;
+  }
+}
 
 export function normalizeAssetSearch(value: unknown): string {
   return String(value || '').normalize('NFKC').trim().toLowerCase().slice(0, 120);
@@ -35,26 +44,23 @@ function detectAssetTypeFallback(symbol: string): string {
   return 'stock';
 }
 
-export function marketTagForSymbol(symbol = '', fallback = '', assetType = ''): string {
+export function assetCategoryBadge(symbol = '', fallback = '', assetType = ''): string {
   const upper = canonicalSymbol(symbol);
-  if (isRegionalIndex(upper)) return '恒生目录';
   const type = String(assetType || '').trim().toLowerCase() || (upper ? detectAssetTypeFallback(upper) : '');
-  if (type === 'index') {
-    if (['HSI', 'HSTECH', 'HSCEI'].includes(upper)) return '港指';
-    if (['DJI', 'NASDAQ', 'NDX.GI', 'SP500'].includes(upper)) return '美指';
-    return '指数';
-  }
+  if (type === 'index') return '指数';
   if (type === 'etf') return 'ETF';
-  if (type === 'fund') return '基金';
   if (type === 'bond') return '债券';
+  if (type === 'fund') return '基金';
   if (type === 'futures') return '期货';
   if (type === 'commodity') return '商品';
-  if (upper.endsWith('.SH')) return '沪A';
-  if (upper.endsWith('.SZ')) return '深A';
-  if (upper.endsWith('.BJ')) return '北A';
+  if (upper.endsWith('.SH') || upper.endsWith('.SZ') || upper.endsWith('.BJ')) return 'A股';
   if (upper.endsWith('.HK')) return '港股';
   if (upper.endsWith('.US')) return '美股';
   return String(fallback || upper.split('.')[1] || '').trim();
+}
+
+export function marketTagForSymbol(symbol = '', fallback = '', assetType = ''): string {
+  return assetCategoryBadge(symbol, fallback, assetType);
 }
 
 function validStockItem(item: AssetSearchItem | null | undefined): item is AssetSearchItem {
@@ -92,7 +98,7 @@ interface StorageLike {
   removeItem?: (key: string) => void;
 }
 
-function readRecentHistory(
+export function readRecentHistory(
   storage: StorageLike | null | undefined,
   accountId: string,
   limit = RECENT_DISPLAY_LIMIT,
@@ -126,7 +132,7 @@ function readRecentHistory(
   }
 }
 
-function recordRecentHistory(
+export function recordRecentHistory(
   item: AssetSearchItem,
   storage: StorageLike | null | undefined,
   accountId: string,
@@ -151,7 +157,7 @@ function recordRecentHistory(
   }
 }
 
-function clearRecentHistory(storage: StorageLike | null | undefined, accountId: string): void {
+export function clearRecentHistory(storage: StorageLike | null | undefined, accountId: string): void {
   try {
     if (!storage || typeof storage.removeItem !== 'function') return;
     storage.removeItem(recentStorageKey(accountId));
@@ -324,7 +330,7 @@ export function AssetSearchBox({
   currentAsset = '',
   placeholder,
   multiAsset = true,
-  debounceMs = 120,
+  debounceMs = DEFAULT_SEARCH_DEBOUNCE_MS,
   pollMs = 500,
   maxPollMs = 60000,
   storage,
@@ -336,7 +342,7 @@ export function AssetSearchBox({
 }: AssetSearchBoxProps) {
   const resolvedPlaceholder = placeholder || (multiAsset ? '搜索代码 / 简称 / 简拼' : '代码 / 名称 / 简拼');
   const resolvedStorage: StorageLike | null =
-    storage !== undefined ? storage : (typeof globalThis !== 'undefined' ? globalThis.localStorage : null);
+    storage !== undefined ? storage : getDefaultStorage();
 
   const [inputValue, setInputValue] = useState('');
   const [state, setState] = useState<SearchState>(INITIAL_STATE);
@@ -473,7 +479,10 @@ export function AssetSearchBox({
           [...data.items.filter(validItem), ...multiHits.filter(validItem), ...localHits],
           20,
         )
-          .map((item) => ({ ...item, tag: marketLabel(item) || item.tag || marketTagForSymbol(item.asset, item.exchange, item.asset_type) }));
+          .map((item) => ({
+            ...item,
+            tag: assetCategoryBadge(item.asset, item.exchange || marketLabel(item), item.asset_type),
+          }));
 
         const totalCount = Number.isSafeInteger(data.total_count) ? Number(data.total_count) : 0;
         let nextStatus: AssetSearchStatus =
@@ -730,7 +739,15 @@ export function AssetSearchBox({
         return;
       }
 
-      if (!['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter'].includes(k) || !cur.items.length) {
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter'].includes(k)) {
+        return;
+      }
+
+      if (!cur.items.length) {
+        if ((k === 'ArrowDown' || k === 'ArrowUp') && !effectiveQuery && multiAsset) {
+          event.preventDefault();
+          openRecent();
+        }
         return;
       }
 
@@ -746,8 +763,14 @@ export function AssetSearchBox({
         open: true,
         selected: nextIdx ?? prev.selected,
       }));
+      if (nextIdx !== null && slotRef.current) {
+        const optionEl = slotRef.current.querySelector?.(`[data-asset-search-result="${nextIdx}"]`);
+        if (optionEl && typeof (optionEl as HTMLElement).scrollIntoView === 'function') {
+          (optionEl as HTMLElement).scrollIntoView({ block: 'nearest' });
+        }
+      }
     },
-    [cancelPending, commitState, inputValue, runImmediateSearch, selectIndex],
+    [cancelPending, commitState, inputValue, multiAsset, openRecent, runImmediateSearch, selectIndex],
   );
 
   const popupVisible = Boolean(state.open && (state.query || state.status === 'recent'));
@@ -831,8 +854,11 @@ export function AssetSearchBox({
                       }
                     }}
                   >
-                    <span className="asset-search-tag">
-                      {item.tag || marketTagForSymbol(item.asset, item.exchange, item.asset_type)}
+                    <span
+                      className="asset-search-tag"
+                      data-asset-category={assetCategoryBadge(item.asset, item.exchange, item.asset_type)}
+                    >
+                      {item.tag || assetCategoryBadge(item.asset, item.exchange, item.asset_type)}
                     </span>
                     <span className="asset-search-code">{item.asset}</span>
                     <strong className="asset-search-name">{item.name}</strong>

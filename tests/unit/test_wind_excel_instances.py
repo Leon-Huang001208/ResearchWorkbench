@@ -5,12 +5,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from data_layer.adapters.wind.excel_instances import (
+from app.research_web.datahub.wind_client.excel_instances import (
     _ProcessOutputCompat,
     prepare_macos_excel_compat,
     running_excel_apps,
 )
-from data_layer.adapters.wind.exceptions import WindNotConnectedError
+from app.research_web.datahub.wind_client.exceptions import WindNotConnectedError
 
 
 @pytest.mark.parametrize(
@@ -58,9 +58,10 @@ def test_native_recovery_attaches_existing_pid_without_launch():
     ]
     native = SimpleNamespace(subprocess=MagicMock())
     with (
-        patch("data_layer.adapters.wind.excel_instances.sys.platform", "darwin"),
+        patch("app.research_web.datahub.wind_client.excel_instances.sys.platform", "darwin"),
         patch(
-            "data_layer.adapters.wind.excel_instances.importlib.import_module", return_value=native
+            "app.research_web.datahub.wind_client.excel_instances.importlib.import_module",
+            return_value=native,
         ),
     ):
         assert running_excel_apps(xw) == [running]
@@ -87,7 +88,7 @@ def test_normal_empty_inventory_remains_empty():
 def test_isolated_compat_preparation_never_reads_application_inventory():
     native = SimpleNamespace(subprocess=MagicMock())
     with (
-        patch("data_layer.adapters.wind.excel_instances.sys.platform", "darwin"),
+        patch("app.research_web.datahub.wind_client.excel_instances.sys.platform", "darwin"),
         patch.dict("sys.modules", {"xlwings._xlmac": native}),
     ):
         prepare_macos_excel_compat()
@@ -99,13 +100,13 @@ def test_isolated_compat_preparation_never_reads_application_inventory():
 
 
 def test_spill_trims_mac_empty_strings_but_preserves_zero():
-    from data_layer.adapters.wind.client import _trim_wsd_matrix
+    from app.research_web.datahub.wind_client.client import _trim_wsd_matrix
 
     assert _trim_wsd_matrix([["2026-10-16", 0, ""], ["", "", ""]]) == [["2026-10-16", 0]]
 
 
 def test_worksheet_options_are_independent_arguments_not_a_sdk_option_string():
-    from data_layer.adapters.wind.client import build_wsd_formula
+    from app.research_web.datahub.wind_client.client import build_wsd_formula
 
     assert build_wsd_formula(
         "SENSEX.BO",
@@ -120,7 +121,7 @@ def test_worksheet_options_are_independent_arguments_not_a_sdk_option_string():
 
 
 def test_worksheet_formula_preserves_blank_options_and_escapes_argument_quotes():
-    from data_layer.adapters.wind.client import build_wsd_formula
+    from app.research_web.datahub.wind_client.client import build_wsd_formula
 
     assert build_wsd_formula('A"B', "close", "2026-10-01", "2026-10-09", "") == (
         '=wsd("A""B","close","2026-10-01","2026-10-09","")'
@@ -147,7 +148,7 @@ def test_stale_null_pid_is_preserved_for_native_xlwings_filter():
 def test_history_waits_for_numeric_columns_after_date_spills():
     from unittest.mock import PropertyMock
 
-    from data_layer.adapters.wind.client import WindExcelClient
+    from app.research_web.datahub.wind_client.client import WindExcelClient
 
     anchor = MagicMock()
     anchor.raw_value = "2026-10-16"
@@ -159,13 +160,13 @@ def test_history_waits_for_numeric_columns_after_date_spills():
     client._sheet = MagicMock()
     client._sheet.range.side_effect = lambda address: spill if ":" in address else anchor
     client._col = "ZZ"
-    with patch("data_layer.adapters.wind.client.time.sleep"):
+    with patch("app.research_web.datahub.wind_client.client.time.sleep"):
         assert client._execute_wsd_once('=wsd("test")', 3) == [["2026-10-16", 0]]
 
 
 def test_date_only_history_times_out_instead_of_becoming_data():
-    from data_layer.adapters.wind.client import WindExcelClient
-    from data_layer.adapters.wind.exceptions import WindTimeoutError
+    from app.research_web.datahub.wind_client.client import WindExcelClient
+    from app.research_web.datahub.wind_client.exceptions import WindTimeoutError
 
     anchor = MagicMock()
     anchor.raw_value = "2026-10-16"
@@ -175,7 +176,10 @@ def test_date_only_history_times_out_instead_of_becoming_data():
     client._sheet = MagicMock()
     client._sheet.range.side_effect = lambda address: spill if ":" in address else anchor
     client._col = "ZZ"
-    with patch("data_layer.adapters.wind.client.time.sleep"), pytest.raises(WindTimeoutError):
+    with (
+        patch("app.research_web.datahub.wind_client.client.time.sleep"),
+        pytest.raises(WindTimeoutError),
+    ):
         client._execute_wsd_once('=wsd("test")', 1)
 
 
@@ -209,7 +213,7 @@ class _OfflineSpillRange:
 
 
 def test_bounded_spill_reads_only_requested_rows_columns_and_guard():
-    from data_layer.adapters.wind.client import WindExcelClient
+    from app.research_web.datahub.wind_client.client import WindExcelClient
 
     anchor = MagicMock(raw_value="2026-10-16")
     spill = _OfflineSpillRange([["2026-10-16", 10], ["2026-10-17", 11]])
@@ -217,7 +221,7 @@ def test_bounded_spill_reads_only_requested_rows_columns_and_guard():
     client._sheet = MagicMock()
     client._sheet.range.side_effect = lambda address: spill if ":" in address else anchor
     client._col = "ZZ"
-    with patch("data_layer.adapters.wind.client.time.sleep"):
+    with patch("app.research_web.datahub.wind_client.client.time.sleep"):
         assert client._execute_wsd_once("=wsd()", 2, expected_columns=2, max_rows=3) == [
             ["2026-10-16", 10],
             ["2026-10-17", 11],
@@ -238,7 +242,7 @@ def test_bounded_spill_reads_only_requested_rows_columns_and_guard():
     ],
 )
 def test_bounded_spill_rejects_extra_column_or_row(matrix):
-    from data_layer.adapters.wind.client import WindExcelClient
+    from app.research_web.datahub.wind_client.client import WindExcelClient
 
     anchor = MagicMock(raw_value="2026-10-16")
     spill = _OfflineSpillRange(matrix)
@@ -247,8 +251,8 @@ def test_bounded_spill_rejects_extra_column_or_row(matrix):
     client._sheet.range.side_effect = lambda address: spill if ":" in address else anchor
     client._col = "ZZ"
     with (
-        patch("data_layer.adapters.wind.client.time.sleep"),
-        patch("data_layer.adapters.wind.client.logger.error") as error_log,
+        patch("app.research_web.datahub.wind_client.client.time.sleep"),
+        patch("app.research_web.datahub.wind_client.client.logger.error") as error_log,
         pytest.raises(Exception, match="wind_spill_overflow"),
     ):
         client._execute_wsd_once("=wsd()", 2, expected_columns=2, max_rows=1)
@@ -258,8 +262,8 @@ def test_bounded_spill_rejects_extra_column_or_row(matrix):
 
 
 def test_spill_failure_logs_only_standard_excel_error_code():
-    from data_layer.adapters.wind.client import WindExcelClient
-    from data_layer.adapters.wind.exceptions import WindFormulaError
+    from app.research_web.datahub.wind_client.client import WindExcelClient
+    from app.research_web.datahub.wind_client.exceptions import WindFormulaError
 
     client = WindExcelClient()
     client._col = "ZZ"
@@ -268,8 +272,8 @@ def test_spill_failure_logs_only_standard_excel_error_code():
     spill = _OfflineSpillRange(None)
     client._sheet.range.side_effect = lambda address: spill if ":" in address else anchor
     with (
-        patch("data_layer.adapters.wind.client.time.sleep"),
-        patch("data_layer.adapters.wind.client.logger.error") as error_log,
+        patch("app.research_web.datahub.wind_client.client.time.sleep"),
+        patch("app.research_web.datahub.wind_client.client.logger.error") as error_log,
         pytest.raises(WindFormulaError),
     ):
         client._execute_wsd_once('=wsd("private")', 2, expected_columns=2, max_rows=1)
@@ -278,7 +282,7 @@ def test_spill_failure_logs_only_standard_excel_error_code():
 
 
 def test_spill_clear_avoids_value_converter_shape_read():
-    from data_layer.adapters.wind.client import WindExcelClient
+    from app.research_web.datahub.wind_client.client import WindExcelClient
 
     anchor = MagicMock(raw_value="2026-10-16")
     spill = _OfflineSpillRange([["2026-10-16", 10]])
@@ -286,7 +290,7 @@ def test_spill_clear_avoids_value_converter_shape_read():
     client._sheet = MagicMock()
     client._sheet.range.side_effect = lambda address: spill if ":" in address else anchor
     client._col = "ZZ"
-    with patch("data_layer.adapters.wind.client.time.sleep"):
+    with patch("app.research_web.datahub.wind_client.client.time.sleep"):
         assert client._execute_wsd_once("=wsd()", 2, expected_columns=2, max_rows=1) == [
             ["2026-10-16", 10]
         ]
@@ -295,7 +299,7 @@ def test_spill_clear_avoids_value_converter_shape_read():
 
 
 def test_bounded_spill_waits_for_two_stable_numeric_reads_after_dates():
-    from data_layer.adapters.wind.client import WindExcelClient
+    from app.research_web.datahub.wind_client.client import WindExcelClient
 
     class ComputingSpill(_OfflineSpillRange):
         def __init__(self):
@@ -315,7 +319,7 @@ def test_bounded_spill_waits_for_two_stable_numeric_reads_after_dates():
     client._col = "ZZ"
     client._sheet = MagicMock()
     client._sheet.range.side_effect = lambda address: spill if ":" in address else anchor
-    with patch("data_layer.adapters.wind.client.time.sleep"):
+    with patch("app.research_web.datahub.wind_client.client.time.sleep"):
         assert client._execute_wsd_once("=wsd()", 2, expected_columns=2, max_rows=1) == [
             ["2026-10-16", 0]
         ]
@@ -325,7 +329,7 @@ def test_bounded_spill_waits_for_two_stable_numeric_reads_after_dates():
 
 
 def test_native_clear_removes_stale_cells_when_helper_address_is_reused():
-    from data_layer.adapters.wind.client import WindExcelClient
+    from app.research_web.datahub.wind_client.client import WindExcelClient
 
     class Spill:
         def __init__(self):
@@ -384,8 +388,8 @@ def test_native_clear_removes_stale_cells_when_helper_address_is_reused():
     client._sheet = MagicMock()
     client._sheet.range.side_effect = lambda address: spill if ":" in address else anchor
     with (
-        patch("data_layer.adapters.wind.client.time.sleep"),
-        patch("data_layer.adapters.wind.client.sys.platform", "darwin"),
+        patch("app.research_web.datahub.wind_client.client.time.sleep"),
+        patch("app.research_web.datahub.wind_client.client.sys.platform", "darwin"),
     ):
         anchor.result = [["2026-10-16", 11], ["2026-10-17", 22]]
         assert (
@@ -400,12 +404,12 @@ def test_native_clear_removes_stale_cells_when_helper_address_is_reused():
 
 
 def test_non_mac_spill_clear_uses_standard_range_method():
-    from data_layer.adapters.wind.client import _clear_spill_range
+    from app.research_web.datahub.wind_client.client import _clear_spill_range
 
     spill = MagicMock()
     sheet = MagicMock()
     sheet.range.return_value = spill
-    with patch("data_layer.adapters.wind.client.sys.platform", "win32"):
+    with patch("app.research_web.datahub.wind_client.client.sys.platform", "win32"):
         _clear_spill_range(sheet, "ZZ1000:AAB1003")
     spill.clear_contents.assert_called_once_with()
     spill.api.clear_contents.assert_not_called()
@@ -413,7 +417,7 @@ def test_non_mac_spill_clear_uses_standard_range_method():
 
 @pytest.mark.parametrize("max_rows", [0, -1, 1001, True, 1.5, "3"])
 def test_bounded_spill_rejects_invalid_row_budget_before_excel(max_rows):
-    from data_layer.adapters.wind.client import WindExcelClient
+    from app.research_web.datahub.wind_client.client import WindExcelClient
 
     client = WindExcelClient()
     client._sheet = MagicMock()
@@ -423,7 +427,7 @@ def test_bounded_spill_rejects_invalid_row_budget_before_excel(max_rows):
 
 
 def test_legacy_spill_retains_default_range_without_guard():
-    from data_layer.adapters.wind.client import WindExcelClient
+    from app.research_web.datahub.wind_client.client import WindExcelClient
 
     client = WindExcelClient()
     client._col = "ZZ"
@@ -431,14 +435,14 @@ def test_legacy_spill_retains_default_range_without_guard():
     spill = _OfflineSpillRange([["2026-10-16", 10]])
     client._sheet = MagicMock()
     client._sheet.range.side_effect = lambda address: spill if ":" in address else anchor
-    with patch("data_layer.adapters.wind.client.time.sleep"):
+    with patch("app.research_web.datahub.wind_client.client.time.sleep"):
         assert client._execute_wsd_once("=wsd()", 2) == [["2026-10-16", 10]]
     client._sheet.range.assert_any_call("ZZ1000:AAS1999")
 
 
 @pytest.mark.parametrize("failed_stage", ["preclear", "anchor", "read"])
 def test_spill_failure_logs_exact_original_stage_without_replay(failed_stage):
-    from data_layer.adapters.wind.client import WindExcelClient
+    from app.research_web.datahub.wind_client.client import WindExcelClient
 
     class Range:
         def __init__(self, *, anchor=False):
@@ -474,8 +478,8 @@ def test_spill_failure_logs_exact_original_stage_without_replay(failed_stage):
     client._sheet = MagicMock()
     client._sheet.range.side_effect = lambda address: spill if ":" in address else anchor
     with (
-        patch("data_layer.adapters.wind.client.time.sleep"),
-        patch("data_layer.adapters.wind.client.logger.error") as error_log,
+        patch("app.research_web.datahub.wind_client.client.time.sleep"),
+        patch("app.research_web.datahub.wind_client.client.logger.error") as error_log,
         pytest.raises(RuntimeError, match=f"{failed_stage} failed"),
     ):
         client._execute_wsd_once("=wsd()", 2, expected_columns=2, max_rows=1)
@@ -487,8 +491,8 @@ def test_spill_failure_logs_exact_original_stage_without_replay(failed_stage):
 
 
 def test_cleanup_failure_preserves_primary_and_poisoned_ownership():
-    from data_layer.adapters.wind.client import WindExcelClient
-    from data_layer.adapters.wind.exceptions import WindCleanupError
+    from app.research_web.datahub.wind_client.client import WindExcelClient
+    from app.research_web.datahub.wind_client.exceptions import WindCleanupError
 
     class FailingSpill(_OfflineSpillRange):
         def clear_contents(self):
@@ -515,7 +519,7 @@ def test_cleanup_failure_preserves_primary_and_poisoned_ownership():
     client._col = "ZZ"
     client._sheet = MagicMock()
     client._sheet.range.side_effect = lambda address: spill if ":" in address else anchor
-    with patch("data_layer.adapters.wind.client.logger.error") as error_log:
+    with patch("app.research_web.datahub.wind_client.client.logger.error") as error_log:
         with pytest.raises(RuntimeError, match="anchor failed"):
             client._execute_wsd_once("=wsd()", 2, expected_columns=2, max_rows=1)
         assert [call.kwargs["stage"] for call in error_log.call_args_list] == [
@@ -529,7 +533,7 @@ def test_cleanup_failure_preserves_primary_and_poisoned_ownership():
 
 
 def test_existing_only_never_launches_when_no_excel_exists():
-    from data_layer.adapters.wind.client import WindExcelClient
+    from app.research_web.datahub.wind_client.client import WindExcelClient
 
     xw = MagicMock(apps=[])
     with patch.dict("sys.modules", {"xlwings": xw}), pytest.raises(WindNotConnectedError):
@@ -538,7 +542,7 @@ def test_existing_only_never_launches_when_no_excel_exists():
 
 
 def test_existing_only_skips_failed_creation_only_when_inventory_unchanged():
-    from data_layer.adapters.wind.client import WindExcelClient
+    from app.research_web.datahub.wind_client.client import WindExcelClient
 
     broken, healthy = MagicMock(), MagicMock()
     broken.books.__iter__.return_value = iter([])
@@ -559,8 +563,8 @@ def test_existing_only_skips_failed_creation_only_when_inventory_unchanged():
 
 
 def test_existing_only_unknown_creation_result_blocks_next_instance():
-    from data_layer.adapters.wind.client import WindExcelClient
-    from data_layer.adapters.wind.exceptions import WindCleanupError
+    from app.research_web.datahub.wind_client.client import WindExcelClient
+    from app.research_web.datahub.wind_client.exceptions import WindCleanupError
 
     broken, healthy = MagicMock(), MagicMock()
     broken.books.__iter__.side_effect = [iter([]), iter([MagicMock(name="unknown")])]

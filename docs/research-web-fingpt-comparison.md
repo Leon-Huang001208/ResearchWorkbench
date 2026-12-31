@@ -367,3 +367,5 @@ MCP/DataHub 精确 lane 的路径选择器。本次不执行 FinGPT 三组比较
 > **2026-12-31 Swarm Wave 1 CI 范围同步**：在 `scripts/ci_scope.py` 中为 `app/research_web/datahub/{probe_mixin,local_readthrough_mixin,market_session_mixin,weekly_report_mixin,provider_http,host_protocol}.py` 登记精确回归映射，并在 `fingpt_harness/` 范围补入 `test_v2_lake_dq_and_readthrough.py`，不改变工作流拓扑、四路分片或 FinGPT 对比基线。
 
 > **2026-12-31 Swarm Wave 2 CI 提速与精确范围扩展**：优化 pytest 夹具与测试日志开销、扩展 `scripts/ci_scope.py`（纳入 `service_capabilities.py`、`service_lifecycle.py` 及新拆分模块映射）并在 `deploy.py` 复用缓存 `node_modules`，同时移除 6 份因历史模块退役而失效的旧 unit 测试；不改变 GitHub Actions 四路分片拓扑、超时或 FinGPT 对比基线。
+
+> **2026-12-31 Swarm Wave 3 CI 范围与退役同步**：扩展 `scripts/ci_scope.py` 精确范围覆盖 Wave 3 新增后端子包（`gateway_parts/`、`service_manager_parts/`、`strategy_parts/`、`insights_parts/`、`news_parts/`、`export_parts/`、`lake_reader/`、`ingest_parts/`、`wind_client/`、`zhiqiu_client/`）并清理已退役历史模块对应旧单测；不改变 GitHub Actions 四路分片拓扑、超时或 FinGPT 对比基线。

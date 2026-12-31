@@ -104,3 +104,5 @@ AlphaDesk 隔离费用验收会拒绝尚未核价的在线跟踪刷新；真实�
 <!-- sync-note 2026-12-24: 情报模块 Phase 1/2：`news_center.py` 源表收口为 27 路 macOS 实测在线源（移出加密/搜狗微信及持续 403 的 BLS/EIA，增补格隆汇/中国政府网/港交所/见闻全球深度要闻/美联储声明与讲话），新增零 LLM 确定性持仓（WorkDisk `trade_decision_journal` 只读）/自选/Logic OS `logic_themes` 匹配、非阻塞后台轻量模型英文标题翻译（48h 缓存按条目 ID 去重）与 `POST /api/research/discovery/news-center/translate` 按需正文翻译；`opinions.py` 与 `research_insights.py` 修复知丘无关键词调用契约（经 `query_external_dataset("zhiqiu_wechat", ...)` 规避必填关键词校验错误），`research_insights.py` 并入 `kind="wechat"` 投研公众号、新增持仓置顶与港股代码归一化（`700.HK → 00700.HK`）及多样化 `重点精选`（单股/公告上限与时效分层）；新增离线回归 `tests/research_web/test_research_insights_phase2.py`。 -->
 
 > **2026-12-25 V3-M1 去内置化**：`discovery/handoff.py` 将情报交接会话直接创建为 `external_harness`（保留冻结 `inputs/discovery-context.json` 校验）；`news_center.py` 凭据读取迁至 `model_credentials.py`，完整保留 `AlphaDeskNewsCenter.tsx`。
+
+> **2026-12-31 Swarm Wave 3 模块拆分**：将 `research_insights.py` 与 `discovery/news_center.py` 分别拆分为 `insights_parts/` 与 `discovery/news_parts/`，保持外部 API、情报源表与账号隔离缓存契约不变。

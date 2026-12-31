@@ -4,8 +4,8 @@ from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
 
-from data_layer.adapters.wind import formulas as wf
-from data_layer.adapters.wind.exceptions import (
+from app.research_web.datahub.wind_client import formulas as wf
+from app.research_web.datahub.wind_client.exceptions import (
     WindError,
     WindFormulaError,
     WindNotConnectedError,
@@ -197,19 +197,19 @@ class TestWindAdapterStructure:
     """WindAdapter 结构测试"""
 
     def test_adapter_import(self):
-        from data_layer.adapters.wind import WindAdapter
+        from app.research_web.datahub.wind_client import WindAdapter
 
         adapter = WindAdapter()
         assert adapter.source_type == "vendor_snapshot"
 
     def test_adapter_extends_base(self):
-        from data_layer.adapters.base import BaseDataAdapter
-        from data_layer.adapters.wind import WindAdapter
+        from app.research_web.datahub.wind_client import WindAdapter
+        from app.research_web.datahub.wind_client.base import BaseDataAdapter
 
         assert issubclass(WindAdapter, BaseDataAdapter)
 
     def test_is_available_no_excel(self):
-        from data_layer.adapters.wind import WindAdapter, WindExcelClient
+        from app.research_web.datahub.wind_client import WindAdapter, WindExcelClient
 
         mock_client = MagicMock(spec=WindExcelClient)
         mock_client.heartbeat.return_value = False
@@ -218,7 +218,7 @@ class TestWindAdapterStructure:
         assert result is False
 
     def test_close_releases_owned_client(self):
-        from data_layer.adapters.wind import WindAdapter, WindExcelClient
+        from app.research_web.datahub.wind_client import WindAdapter, WindExcelClient
 
         mock_client = MagicMock(spec=WindExcelClient)
         adapter = WindAdapter(client=mock_client)
@@ -229,15 +229,15 @@ class TestWindAdapterStructure:
         assert adapter._client is None
 
     def test_fetch_invalid_data_type_raises(self):
-        from data_layer.adapters.wind import WindAdapter
+        from app.research_web.datahub.wind_client import WindAdapter
 
         adapter = WindAdapter()
         with pytest.raises(ValueError, match="未知数据类型"):
             adapter.fetch(data_type="invalid_type", codes=["600519.SH"])
 
     def test_parse_returns_document_envelope(self):
+        from app.research_web.datahub.wind_client import WindAdapter
         from core.contracts import DocumentEnvelope
-        from data_layer.adapters.wind import WindAdapter
 
         adapter = WindAdapter()
         result = adapter.parse('{"test": "data"}', data_type="consensus", code="600519.SH")
@@ -247,8 +247,8 @@ class TestWindAdapterStructure:
         assert result.metadata["source"] == "wind_excel"
 
     def test_parse_from_path(self, tmp_path):
+        from app.research_web.datahub.wind_client import WindAdapter
         from core.contracts import DocumentEnvelope
-        from data_layer.adapters.wind import WindAdapter
 
         test_file = tmp_path / "wind_data.json"
         test_file.write_text('{"test": "data"}', encoding="utf-8")
@@ -263,7 +263,7 @@ class TestWindClientLogic:
     """WindExcelClient 逻辑测试（mock _connect 和 xlwings）"""
 
     def _setup_client_with_mock_sheet(self, sheet_mock):
-        from data_layer.adapters.wind.client import WindExcelClient
+        from app.research_web.datahub.wind_client.client import WindExcelClient
 
         client = WindExcelClient()
         client._app = MagicMock()
@@ -273,7 +273,7 @@ class TestWindClientLogic:
         return client
 
     def test_connect_starts_excel_when_no_running_instance(self):
-        from data_layer.adapters.wind.client import WindExcelClient
+        from app.research_web.datahub.wind_client.client import WindExcelClient
 
         sheet = MagicMock()
         workbook = MagicMock()
@@ -297,7 +297,7 @@ class TestWindClientLogic:
         assert client._app is app
 
     def test_connect_isolated_workbook_does_not_use_running_workbook(self):
-        from data_layer.adapters.wind.client import WindExcelClient
+        from app.research_web.datahub.wind_client.client import WindExcelClient
 
         running_workbook = MagicMock()
         isolated_workbook = MagicMock()
@@ -324,7 +324,7 @@ class TestWindClientLogic:
         assert client._wb is isolated_workbook
 
     def test_connect_isolated_app_never_selects_user_workbook_and_closes_without_save(self):
-        from data_layer.adapters.wind.client import WindExcelClient
+        from app.research_web.datahub.wind_client.client import WindExcelClient
 
         user_workbook = MagicMock()
         user_workbook.sentinel = "untouched"
@@ -364,7 +364,7 @@ class TestWindClientLogic:
         isolated_app.quit.assert_called_once_with()
 
     def test_close_isolated_workbook_does_not_quit_running_excel(self):
-        from data_layer.adapters.wind.client import WindExcelClient
+        from app.research_web.datahub.wind_client.client import WindExcelClient
 
         app = MagicMock()
         workbook = MagicMock()
@@ -380,7 +380,7 @@ class TestWindClientLogic:
         app.quit.assert_not_called()
 
     def test_close_keeps_owned_app_state_when_quit_is_not_confirmed(self):
-        from data_layer.adapters.wind.client import WindExcelClient
+        from app.research_web.datahub.wind_client.client import WindExcelClient
 
         app = MagicMock()
         app.quit.side_effect = RuntimeError("Excel remained alive")
@@ -440,8 +440,8 @@ class TestWindClientLogic:
         assert result is False
 
     def test_execute_batch_runs_heartbeat_first(self):
-        from data_layer.adapters.wind.client import WindExcelClient
-        from data_layer.adapters.wind.exceptions import WindSessionExpiredError
+        from app.research_web.datahub.wind_client.client import WindExcelClient
+        from app.research_web.datahub.wind_client.exceptions import WindSessionExpiredError
 
         sheet = MagicMock()
         cell = MagicMock()
@@ -459,7 +459,7 @@ class TestWindClientLogic:
             client.execute_batch(['=@s_info_compname("600519.SH")'])
 
     def test_execute_batch_tolerates_missing_calculation_api(self):
-        from data_layer.adapters.wind.client import WindExcelClient
+        from app.research_web.datahub.wind_client.client import WindExcelClient
 
         class FakeCell:
             def __init__(self):
@@ -484,7 +484,7 @@ class TestWindClientLogic:
 
         assert result == ["=@s_test()"]
 
-    @patch("data_layer.adapters.wind.client.time.sleep")
+    @patch("app.research_web.datahub.wind_client.client.time.sleep")
     def test_execute_waits_while_wind_returns_fetch(self, _sleep):
         cell = MagicMock()
         type(cell).value = PropertyMock(side_effect=["Fetch...", "loading...", "done"])
@@ -724,35 +724,35 @@ class TestWindAdapterNewMethods:
     """WindAdapter 新方法结构测试"""
 
     def test_fetch_daily_quotes_method_exists(self):
-        from data_layer.adapters.wind import WindAdapter
+        from app.research_web.datahub.wind_client import WindAdapter
 
         adapter = WindAdapter()
         assert hasattr(adapter, "fetch_daily_quotes")
         assert callable(adapter.fetch_daily_quotes)
 
     def test_fetch_financial_statements_method_exists(self):
-        from data_layer.adapters.wind import WindAdapter
+        from app.research_web.datahub.wind_client import WindAdapter
 
         adapter = WindAdapter()
         assert hasattr(adapter, "fetch_financial_statements")
         assert callable(adapter.fetch_financial_statements)
 
     def test_fetch_industry_data_method_exists(self):
-        from data_layer.adapters.wind import WindAdapter
+        from app.research_web.datahub.wind_client import WindAdapter
 
         adapter = WindAdapter()
         assert hasattr(adapter, "fetch_industry_data")
         assert callable(adapter.fetch_industry_data)
 
     def test_fetch_fund_flow_method_exists(self):
-        from data_layer.adapters.wind import WindAdapter
+        from app.research_web.datahub.wind_client import WindAdapter
 
         adapter = WindAdapter()
         assert hasattr(adapter, "fetch_fund_flow")
         assert callable(adapter.fetch_fund_flow)
 
     def test_fetch_holder_data_method_exists(self):
-        from data_layer.adapters.wind import WindAdapter
+        from app.research_web.datahub.wind_client import WindAdapter
 
         adapter = WindAdapter()
         assert hasattr(adapter, "fetch_holder_data")
@@ -760,7 +760,7 @@ class TestWindAdapterNewMethods:
 
     def test_fetch_dispatches_new_data_types(self):
         """测试 fetch() 可以分发到新的数据类型"""
-        from data_layer.adapters.wind import WindAdapter, WindExcelClient
+        from app.research_web.datahub.wind_client import WindAdapter, WindExcelClient
 
         mock_client = MagicMock(spec=WindExcelClient)
         # 大量 mock 值以支持 fund_flow 批量操作 (days × 5 fields)
@@ -785,7 +785,7 @@ class TestWindAdapterNewMethods:
 
     def test_fetch_daily_quotes_with_mock(self):
         """使用 mock client 测试 fetch_daily_quotes 返回 DataFrame (WSD + batch)"""
-        from data_layer.adapters.wind import WindAdapter, WindExcelClient
+        from app.research_web.datahub.wind_client import WindAdapter, WindExcelClient
 
         mock_client = MagicMock(spec=WindExcelClient)
         # WSD 返回交易日历: 3 天 (日期用 Excel serial number)
@@ -833,7 +833,7 @@ class TestWindAdapterNewMethods:
 
     @pytest.mark.parametrize("fallback", [False, True], ids=["wsd", "weekday-fallback"])
     def test_daily_quote_formula_order_and_day_mapping(self, fallback: bool) -> None:
-        from data_layer.adapters.wind import WindAdapter, WindExcelClient
+        from app.research_web.datahub.wind_client import WindAdapter, WindExcelClient
 
         code = "600519.SH"
         dates = ["2025-01-06", "2025-01-07" if fallback else "2025-01-08"]
@@ -866,7 +866,7 @@ class TestWindAdapterNewMethods:
 
     def test_fetch_daily_quotes_with_adj_type(self):
         """测试 adj_type=2 时调用 adj 参数"""
-        from data_layer.adapters.wind import WindAdapter, WindExcelClient
+        from app.research_web.datahub.wind_client import WindAdapter, WindExcelClient
 
         mock_client = MagicMock(spec=WindExcelClient)
         # WSD: 1 day
@@ -901,7 +901,7 @@ class TestWindAdapterNewMethods:
         assert ",2)" in open_formula, f"Expected adj_type=2 in formula, got: {open_formula}"
 
     def test_fetch_realtime_quotes_with_mock(self):
-        from data_layer.adapters.wind import WindAdapter, WindExcelClient
+        from app.research_web.datahub.wind_client import WindAdapter, WindExcelClient
 
         mock_client = MagicMock(spec=WindExcelClient)
         mock_client.execute_batch.return_value = [
@@ -928,7 +928,7 @@ class TestWindAdapterNewMethods:
         assert mock_client.execute_batch.call_args.kwargs["timeout"] == 1.5
 
     def test_fetch_financial_statements_with_mock(self):
-        from data_layer.adapters.wind import WindAdapter, WindExcelClient
+        from app.research_web.datahub.wind_client import WindAdapter, WindExcelClient
 
         mock_client = MagicMock(spec=WindExcelClient)
         # 3 trade_date + 8 report_date + 1 no_date = 12 formulas total
@@ -962,7 +962,7 @@ class TestWindAdapterNewMethods:
         assert "operating_cf" not in df.columns
 
     def test_fetch_industry_data_with_mock(self):
-        from data_layer.adapters.wind import WindAdapter, WindExcelClient
+        from app.research_web.datahub.wind_client import WindAdapter, WindExcelClient
 
         mock_client = MagicMock(spec=WindExcelClient)
         mock_client.execute_batch.return_value = ["食品饮料", "白酒", "白酒"]
@@ -977,7 +977,7 @@ class TestWindAdapterNewMethods:
         assert "industry_avg_pb" not in df.columns
 
     def test_fetch_index_quotes_uses_realtime_wss_fields(self):
-        from data_layer.adapters.wind import WindAdapter, WindExcelClient
+        from app.research_web.datahub.wind_client import WindAdapter, WindExcelClient
 
         mock_client = MagicMock(spec=WindExcelClient)
         mock_client.execute_batch.return_value = [
@@ -1008,7 +1008,7 @@ class TestWindAdapterNewMethods:
         assert list(df["pct_change"]) == pytest.approx([5.70331748, 7.00346382])
 
     def test_fetch_index_quotes_can_skip_realtime_close(self):
-        from data_layer.adapters.wind import WindAdapter, WindExcelClient
+        from app.research_web.datahub.wind_client import WindAdapter, WindExcelClient
 
         mock_client = MagicMock(spec=WindExcelClient)
         mock_client.execute_batch.return_value = [5.70331748]
@@ -1031,7 +1031,7 @@ class TestWindAdapterNewMethods:
         assert df.iloc[0]["pct_change"] == pytest.approx(5.70331748)
 
     def test_fetch_fund_flow_with_mock(self):
-        from data_layer.adapters.wind import WindAdapter, WindExcelClient
+        from app.research_web.datahub.wind_client import WindAdapter, WindExcelClient
 
         mock_client = MagicMock(spec=WindExcelClient)
         # 5 business days × 5 fields = 25 mock values needed
@@ -1055,7 +1055,7 @@ class TestWindAdapterNewMethods:
         assert "north_bound_inflow" not in df.columns
 
     def test_fetch_holder_data_with_mock(self):
-        from data_layer.adapters.wind import WindAdapter, WindExcelClient
+        from app.research_web.datahub.wind_client import WindAdapter, WindExcelClient
 
         mock_client = MagicMock(spec=WindExcelClient)
         mock_client.execute_batch.return_value = [150000] * 7

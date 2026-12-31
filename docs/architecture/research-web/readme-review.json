@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "disposition": "unchanged",
-  "summary": "合入 RSI Wave 9（M5 只读 1–5 只 ETF 横向对比 `/rsi/backtest/compare` 与四视图净值图表；纯标准库日频技术指标引擎 `tech_indicators.py` 与 WorkDisk 12 字段 `H00922.CSI`/`HSSCSOY` 入湖；M2-A 高速键盘分诊/本页批确认与 M2-B 12 字段中文标签/策略模板适配条）并合入最新主线 Swarm Wave 2 六轨全栈升级（多分包壳层、数据湖 DuckDB 加速、DataHub/FinGPT/UI 拆分、iFinD 迁入与历史死代码退役），同步 API 文档中心（871 接口）、Python 索引与 CI 分片（378→380），不改变安装入口、端口、核心依赖或账本精度不变量。",
-  "reason": "复用既有 RSI 路由前缀、只读 PIT 湖查询、月度事实仓与多分包 React 壳层，新增 1 条只读多标的对比端点与纯标准库技术指标模块并合入主线内部优化，同步文档中心与 CI 分片，未改变安装流程、端口或核心依赖。"
+  "summary": "合入 Swarm Wave 3 六轨全栈重构与性能攻坚（同步合入最新主线 RSI Wave 9）：1) 前端 Vite 细粒度分包（`shell.js` ~204 KiB，21+ chunk，最大 chunk ≤ 400 KiB）、侧栏悬浮预取、`chunks/*.js` 不可变缓存、`LegacyMarkup` 清零、CSS `barePx` 降至 477/477；2) 前端五大巨石组件拆分（`FinGPTTerminal`、`IntelLegacyWorkspace`、`ResearchIntelWorkspace`、`reports/api`、`MarketOverviewView`）与 Warehouse 预览/快搜交互增强；3) 数据湖 `lake_reader/` 与 `ingest_parts/` 拆分、DuckDB 加速、元数据 single-flight 缓存及增量 Parquet 导出（含 WAL checkpoint 内容签名校验）；4) Top-5 HTTP DataHub Provider 统一接入 `provider_http`、`bridge_protocol` 接线及事件循环安全 `AsyncClient` 池；5) 后端七大巨石拆分（`multiuser/gateway_parts/`、`service_manager_parts/`、`strategy_parts/`、`insights_parts/`、`discovery/news_parts/`、`fingpt_harness/export_parts/` 等）、`service_manager` 懒加载、`ci_scope` 扩展与 gateway 分包不可变缓存；6) 迁移 Wind/知丘客户端至 `datahub/{wind_client,zhiqiu_client}/`、清零 `web_data_layer_ratchet`（0/0）、退役遗留 `data_layer/`/`app/api/`/`services/`/`workers/`/`scripts/` 与零引用依赖；同步文档中心（871 接口）与 Python 索引。不改变安装入口、端口、鉴权模型或外部使用方式。",
+  "reason": "本次六轨重构均为内部模块拆分、前端分包与缓存优化、数据湖与 HTTP 客户端性能优化及遗留死代码彻底退役，并完整保留最新主线 RSI Wave 9 能力，保持既有安装命令、启动器、8088 端口、鉴权与核心依赖不变，未变更根 README 所述对外使用方式。"
 }

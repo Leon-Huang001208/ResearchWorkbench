@@ -20,15 +20,15 @@ from app.research_web.datahub.providers_zhiqiu import (
     fetch,
     probe,
 )
-from data_layer.crawlers.zq.zhiqiu.anti_scrape import AntiScrapeConfig, AntiScrapeManager
-from data_layer.crawlers.zq.zhiqiu.ejection_detector import AccountEjectionDetector
-from data_layer.crawlers.zq.zhiqiu.exceptions import (
+from app.research_web.datahub.zhiqiu_client.anti_scrape import AntiScrapeConfig, AntiScrapeManager
+from app.research_web.datahub.zhiqiu_client.ejection_detector import AccountEjectionDetector
+from app.research_web.datahub.zhiqiu_client.exceptions import (
     ZhiQiuCaptchaError,
     ZhiQiuPdfError,
     ZhiQiuRateLimitError,
     ZhiQiuSessionExpiredError,
 )
-from data_layer.crawlers.zq.zhiqiu.utils import rsa_encrypt
+from app.research_web.datahub.zhiqiu_client.utils import rsa_encrypt
 
 
 def test_rsa_encrypt_rejects_non_rsa_and_malformed_keys() -> None:
@@ -1305,8 +1305,8 @@ async def test_fetch_all_expanded_high_value_zhiqiu_datasets(tmp_path):
 
 
 def test_persisted_cooldown_and_quota_survive_restart_and_circuit_breaker_protects_pool(tmp_path):
-    from data_layer.crawlers.zq.zhiqiu.anti_scrape import CONSISTENT_PROFILES
-    from data_layer.crawlers.zq.zhiqiu.exceptions import ZhiQiuSchemaError
+    from app.research_web.datahub.zhiqiu_client.anti_scrape import CONSISTENT_PROFILES
+    from app.research_web.datahub.zhiqiu_client.exceptions import ZhiQiuSchemaError
 
     assert len(CONSISTENT_PROFILES) == 12
     # Distinct profiles & Sec-Fetch headers
@@ -1388,7 +1388,7 @@ def test_persisted_cooldown_and_quota_survive_restart_and_circuit_breaker_protec
 
 
 def test_zhiqiu_crawler_facade_caching_batch_and_panorama(tmp_path):
-    from data_layer.crawlers.zq.zhiqiu import ZhiQiuCrawler, verify_pdf_bytes
+    from app.research_web.datahub.zhiqiu_client import ZhiQiuCrawler, verify_pdf_bytes
 
     accounts = [
         {"id": "account-1", "username": "u1@example.com", "password": "p1"},
@@ -1462,7 +1462,7 @@ async def test_human_schedule_policy_quiet_hours_circadian_rhythm_and_reading_pa
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
-    from data_layer.crawlers.zq.zhiqiu import (
+    from app.research_web.datahub.zhiqiu_client import (
         AntiScrapeConfig,
         HumanSchedulePolicy,
         ZhiQiuQuietHoursError,

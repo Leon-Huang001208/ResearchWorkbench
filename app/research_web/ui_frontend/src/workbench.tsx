@@ -2,6 +2,7 @@ import {
   Suspense,
   lazy,
   memo,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -185,11 +186,66 @@ const MemoProgressWorkspace = LazyProgressWorkspace.Component;
 const MemoAccountHistoryWorkspace = LazyAccountHistoryWorkspace.Component;
 const MemoTodayWorkspace = LazyTodayWorkspace.Component;
 
+type RouteSkeletonLayout = 'feed' | 'cards' | 'table' | 'split' | 'detail';
+
+function resolveLazyWorkspaceForHref(href: string): LazyWorkspaceEntry<any> | null {
+  const cleaned = href.trim().replace(/^#\/?/, '');
+  if (!cleaned) return null;
+  const [rawPath = ''] = cleaned.split('?');
+  const path = rawPath.replace(/\/+$/, '').toLowerCase();
+  if (!path) return null;
+  if (path === 'market' || path.startsWith('market/')) return LazyMarketWorkspace;
+  if (path === 'assets' || path.startsWith('assets/')) return LazyAssetWorkspace;
+  if (path === 'intel' || path.startsWith('intel/') || path === 'aihot' || path.startsWith('aihot/')) {
+    return LazyIntelWorkspace;
+  }
+  if (path === 'frameworks' || path.startsWith('frameworks/')) return LazyLogicWorkspace;
+  if (path === 'simulation' || path === 'simulation/macro') return LazyStrategyMacroWorkspace;
+  if (path === 'simulation/cockpit') return LazyStrategyFrameworksWorkspace;
+  if (path === 'simulation/journal') return LazyStrategyJournalWorkspace;
+  if (path === 'simulation/etf') return LazyStrategyEtfSimWorkspace;
+  if (path.startsWith('simulation/')) return LazySimulationWorkspace;
+  if (path === 'skills' || path.startsWith('skills/')) return LazySkillsWorkspace;
+  if (path === 'delivery' || path.startsWith('delivery/')) return LazyDeliveryCenter;
+  if (path === 'reports' || path.startsWith('reports/')) return LazyReportsWorkspace;
+  if (path === 'topics' || path.startsWith('topics/')) return LazyTopicsWorkspace;
+  if (path === 'operations' || path.startsWith('operations/')) return LazyOperationsWorkspace;
+  if (path === 'progress' || path.startsWith('progress/')) return LazyProgressWorkspace;
+  if (path === 'history' || path.startsWith('history/') || path === 'account' || path.startsWith('account/')) {
+    return LazyAccountHistoryWorkspace;
+  }
+  if (path === 'today' || path.startsWith('today/')) return LazyTodayWorkspace;
+  if (path === 'settings' || path.startsWith('settings/')) return LazySettingsWorkbench;
+  return null;
+}
+
+export function prefetchRouteChunk(href: string | null | undefined): boolean {
+  if (!href || !href.startsWith('#/')) return false;
+  const conn = (globalThis.navigator as { connection?: { saveData?: boolean } } | undefined)?.connection;
+  if (conn?.saveData) return false;
+  const entry = resolveLazyWorkspaceForHref(href);
+  if (!entry || entry.isResolved()) return false;
+  void entry.preload().catch(() => {
+    /* ignore transient prefetch errors; actual navigation will retry */
+  });
+  return true;
+}
+
+function prefetchFromEventTarget(target: EventTarget | null) {
+  const el = target as Element | null;
+  const anchor = el?.closest?.('a[href^="#/"]') as HTMLAnchorElement | null;
+  if (!anchor) return;
+  const href = anchor.getAttribute('href');
+  if (href) prefetchRouteChunk(href);
+}
+
 function LazyRouteHost({
   entry,
+  layout = 'cards',
   render,
 }: {
   entry: LazyWorkspaceEntry<any> | null;
+  layout?: RouteSkeletonLayout;
   render: () => ReactNode;
 }) {
   const [, setTick] = useState(0);
@@ -204,11 +260,21 @@ function LazyRouteHost({
       }
     });
   }, [entry]);
-  return <Suspense fallback={<WorkspaceRouteFallback />}>{render()}</Suspense>;
+  return <Suspense fallback={<WorkspaceRouteFallback layout={layout} />}>{render()}</Suspense>;
 }
 
-function WorkspaceRouteFallback() {
-  return <StateView variant="loading" layout="cards" title="加载工作区" />;
+function WorkspaceRouteFallback({ layout = 'cards' }: { layout?: RouteSkeletonLayout }) {
+  return (
+    <div
+      className="page-content rwb-route-skeleton"
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      data-route-skeleton={layout}
+    >
+      <StateView variant="loading" layout={layout} title="加载工作区" />
+    </div>
+  );
 }
 
 const EMPTY_NOTICES: WorkspaceNotice[] = [];
@@ -424,17 +490,35 @@ function normalizeContext(context: WorkbenchProps['context']): ContextPanelProps
   return context;
 }
 
-// Legacy modal fragments & appearance picker remain owned by existing callers until M4.
-function LegacyMarkup({ markup }: { markup: string }) {
+function parseMarkupIntoNodes(markup: string): Node[] {
+  if (!markup || typeof document === 'undefined') return [];
+  if (typeof DOMParser !== 'undefined') {
+    const parsed = new DOMParser().parseFromString(markup, 'text/html');
+    return Array.from(parsed.body.childNodes).map((child) =>
+      document.importNode ? document.importNode(child, true) : child,
+    );
+  }
+  const range = typeof document.createRange === 'function' ? document.createRange() : null;
+  if (range && typeof range.createContextualFragment === 'function') {
+    return Array.from(range.createContextualFragment(markup).childNodes);
+  }
+  const plain = markup.replace(/<[^>]+>/g, '').trim();
+  return plain ? [document.createTextNode(plain)] : [];
+}
+
+// Safely parses remaining caller-supplied HTML fragments via DOMParser without innerHTML.
+function ParsedFragmentHost({ markup }: { markup: string }) {
   const start = useRef<HTMLTemplateElement>(null);
   const end = useRef<HTMLTemplateElement>(null);
   useLayoutEffect(() => {
     if (!start.current || !end.current || !markup) return;
-    const template = document.createElement('template');
-    template.innerHTML = markup;
     const first = start.current;
     const last = end.current;
-    first.after(template.content);
+    const nodes = parseMarkupIntoNodes(markup);
+    if (!nodes.length) return;
+    const frag = document.createDocumentFragment();
+    for (const node of nodes) frag.appendChild(node);
+    first.after(frag);
     return () => {
       const range = document.createRange();
       range.setStartAfter(first);
@@ -449,7 +533,7 @@ function AppearanceSettings({ picker, fields }: NonNullable<WorkbenchProps['appe
   return (
     <GlassCard title="外观" className="settings-card appearance-settings">
       <p className="muted">偏好仅保存在此浏览器。</p>
-      <LegacyMarkup markup={picker} />
+      <ParsedFragmentHost markup={picker} />
       <div className="appearance-preferences">
         {fields.map(({ name, label, choices }) => (
           <Field key={name} id={`appearance-${name}`} label={label}>
@@ -764,11 +848,39 @@ function Workbench({
   const effectiveFingpt = bg ? bg.fingpt : fingpt;
   const showConversationSidebar = Boolean(effectiveSidebar && effectiveSidebar.mode === 'conversation');
 
+  const activeMainSkeletonLayout: RouteSkeletonLayout =
+    market || assets
+      ? 'table'
+      : intel || isTodayView || progress
+        ? 'feed'
+        : logic || reports
+          ? 'split'
+          : skills || accountHistory
+            ? 'detail'
+            : 'cards';
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+    const onFlyoutIntent = (event: Event) => {
+      const el = event.target as Element | null;
+      if (!el?.closest?.('.rwb-dock-flyout')) return;
+      prefetchFromEventTarget(el);
+    };
+    document.addEventListener('mouseover', onFlyoutIntent);
+    document.addEventListener('focusin', onFlyoutIntent);
+    return () => {
+      document.removeEventListener('mouseover', onFlyoutIntent);
+      document.removeEventListener('focusin', onFlyoutIntent);
+    };
+  }, []);
+
   return (
     <>
       <div
         className={`${effectiveClassName} rwb-single-sidebar-shell ${effectiveHideLeft ? 'sidebar-collapsed fg-history-hidden' : ''}`.trim()}
         data-shell-marker="rwb-shell-ready"
+        onMouseOver={(event) => prefetchFromEventTarget(event.target)}
+        onFocus={(event) => prefetchFromEventTarget(event.target)}
       >
         <MemoTopbar
           {...effectiveTopbar}
@@ -783,7 +895,10 @@ function Workbench({
           } : undefined}
           settingsActive={rail.page === 'settings' || rail.page === 'account'}
         />
-        <div className="navigation-column">
+        <div
+          className="navigation-column"
+          onMouseEnter={(event) => prefetchFromEventTarget(event.target)}
+        >
           <MemoPrimaryRail {...rail} />
           {showConversationSidebar && effectiveSidebar ? (
             <MemoSecondarySidebar {...effectiveSidebar} />
@@ -792,15 +907,17 @@ function Workbench({
         <main id="main" tabIndex={-1}>
           <LazyRouteHost
             entry={settings ? null : activeMainLazyEntry}
+            layout={activeMainSkeletonLayout}
             render={() =>
               settings ? (lastBackgroundRef.current?.main ?? null) : renderNonSettingsMain()
             }
           />
           {settings ? (
             <div className="page-content rwb-settings-modal-host" key="rwb-settings-page">
-              {noticesHtml ? <LegacyMarkup markup={noticesHtml} /> : null}
+              {noticesHtml ? <ParsedFragmentHost markup={noticesHtml} /> : null}
               <LazyRouteHost
                 entry={LazySettingsWorkbench}
+                layout="detail"
                 render={() => <MemoSettingsWorkbench {...settings} />}
               />
             </div>
@@ -823,7 +940,7 @@ function Workbench({
       {overlaysProps ? (
         <MemoOverlaysHost {...overlaysProps} />
       ) : overlays ? (
-        <LegacyMarkup markup={overlays} />
+        <ParsedFragmentHost markup={overlays} />
       ) : (
         <MemoOverlaysHost />
       )}
