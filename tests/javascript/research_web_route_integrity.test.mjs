@@ -25,7 +25,8 @@ test('UI route integrity checker passes across PrimaryRail, Topbar, page guides,
 
 test('M1 page guides resolve the actual project view independently of query order', async () => {
   const { resolvePageGuide } = await import('../../app/research_web/ui_frontend/src/page-guide-catalog.ts');
-  assert.equal(resolvePageGuide('#/today').id, 'today');
+  assert.equal(resolvePageGuide('#/overview').id, 'overview');
+  assert.equal(resolvePageGuide('#/today').id, 'overview');
   assert.equal(resolvePageGuide('#/fingpt?view=ask').id, 'fingpt-terminal');
   for (const hash of ['#/fingpt?view=projects', '#/fingpt?project=default&view=projects']) {
     const guide = resolvePageGuide(hash);

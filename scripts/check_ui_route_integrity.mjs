@@ -13,6 +13,7 @@ const __dirname = path.dirname(__filename);
 const DEFAULT_ROOT = path.resolve(__dirname, '..');
 
 const KNOWN_PAGES = new Set([
+  'overview',
   'today',
   'fingpt',
   'qa',
@@ -139,7 +140,7 @@ function expectedGuideIdForHref(href) {
   const params = new URLSearchParams(rawQuery);
   const view = (params.get('view') || '').toLowerCase();
   const kind = (params.get('kind') || '').toLowerCase();
-  if (p === 'today') return 'today';
+  if (p === 'overview' || p === 'today') return 'overview';
   if (p === 'fingpt' && view === 'projects') return 'fingpt-projects';
   if (p === 'fingpt' && view === 'ask') return 'fingpt-terminal';
   if (p === 'history' && params.get('mode') === 'fingpt') return 'fingpt-history';
