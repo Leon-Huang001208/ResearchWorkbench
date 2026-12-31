@@ -16,6 +16,11 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from core.observability import get_logger
 from research_workbench_entrypoint.resident.admission import MaintenanceBusy, admission
 
+from ..architecture_topology import (
+    record_http_flow_event,
+    should_observe_flow_path,
+    should_publish_flow_event,
+)
 from ..client import RuntimeFailure
 from ..datahub.external_sources import dev_local_request
 from ..documentation import DOCUMENT_NAMES
@@ -165,6 +170,36 @@ def install_middlewares(
     telemetry: RuntimeTelemetry,
 ) -> None:
     """Register all HTTP middlewares in exact Starlette LIFO order."""
+
+    @app.middleware("http")
+    async def architecture_flow_observer(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        path = request.url.path
+        if not should_observe_flow_path(path):
+            return await call_next(request)
+        started = time.perf_counter()
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            return response
+        finally:
+            try:
+                if should_publish_flow_event(
+                    method=request.method,
+                    path=path,
+                    status_code=status_code,
+                ):
+                    record_http_flow_event(
+                        request.app,
+                        method=request.method,
+                        path=path,
+                        status_code=status_code,
+                        duration_ms=(time.perf_counter() - started) * 1000.0,
+                    )
+            except Exception as exc:  # noqa: BLE001 - observer must never impact requests
+                log.debug("architecture_flow_observe_skipped", error_type=type(exc).__name__)
 
     @app.middleware("http")
     async def release_admission(

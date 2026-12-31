@@ -969,6 +969,121 @@ Functions:
   - Attach the glossary to this app's lazily built OpenAPI schema.
 
 
+## `app/research_web/architecture_topology.py`
+
+Module docstring:
+> Read-only, code-driven architecture & live dataflow topology inspector.
+
+Imports:
+- `__future__`
+- `ast`
+- `asyncio`
+- `collections`
+- `core.observability`
+- `dataclasses`
+- `datetime`
+- `fastapi`
+- `fastapi.responses`
+- `fastapi.routing`
+- `hashlib`
+- `json`
+- `pathlib`
+- `re`
+- `runtime_telemetry`
+- `shutil`
+- `subprocess`
+- `threading`
+- `time`
+- `typing`
+- `uuid`
+
+Classes:
+- `_StageSpec`
+- `_DomainSpec`
+- `LiveFlowEventBus`
+  - Bounded in-memory ring buffer + async SSE fan-out for real-time RWB operations.
+  - methods: __init__, publish, _enqueue_nowait, recent, subscribe, unsubscribe
+- `_InternalSubnodeSpec`
+- `_ModuleInternalSpec`
+
+Functions:
+- `_classify_edge_channel`
+- `get_flow_event_bus`
+- `should_observe_flow_path`
+- `should_publish_flow_event`
+  - Publish only genuine business mutations, execution/compute actions, or >=500 failures.
+- `record_http_flow_event`
+  - Record a sanitized live HTTP operation pulse on the architecture flow bus.
+- `_match_route_domain`
+- `_match_py_file_domain`
+- `_resolve_import_target`
+- `_scan_static_codebase`
+  - Scan Python files under app/research_web and compute AST cross-domain edges.
+- `_read_git_head`
+- `_iso_from_epoch`
+- `_has_chinese`
+- `_shorten_source_name`
+- `_compact_failure_reason`
+- `_format_compact_source_tag`
+- `_compact_session_issue_title`
+- `_translate_failure_reason`
+- `_translate_status_text`
+- `_clean_error_detail`
+- `_translate_workflow_name`
+- `_translate_automation_kind`
+- `_translate_http_bus_event`
+- `_dedupe_live_brief_items`
+  - Deduplicate brief items cleanly while preserving executive Chinese labels.
+- `_format_active_task_detail`
+  - Format in-flight async task keys into concise executive Chinese (never raw Python tuple repr).
+- `_resolve_event_hops`
+- `_count_cjk_chars`
+- `_summarize_commit_zh`
+  - Translate raw git subject into executive Chinese (change_type, change_label, title_zh, summary_zh).
+- `_match_repo_file_domain`
+- `_resolve_git_binary`
+- `_collect_working_tree_commit_entry`
+  - Inspect live uncommitted changes under app/research_web/ for the top history entry.
+- `build_architecture_git_history`
+  - Return live working-tree + recent non-merge git commits mapped to Chinese architecture summaries.
+- `build_architecture_code_peek`
+  - Safely peek symbols, sanitized first 55 lines, and recent node logs inside app/research_web/.
+- `_make_brief_item`
+- `_collect_live_runtime`
+  - Safely inspect in-process runtime state without mutating or touching secrets.
+- `_iter_api_routes`
+  - Recursively yield (full_path, APIRoute) across flat routes and FastAPI _IncludedRouter wrappers.
+- `build_architecture_topology`
+  - Assemble live code-derived + runtime-enriched architecture topology.
+- `_build_live_brief`
+  - Assemble the 8-dimension RWB live mission brief with zero cold I/O.
+- `_classify_module_subnode`
+- `_classify_module_route`
+- `_collect_extra_domain_files`
+- `_scan_internal_ast_imports`
+  - Scan real Python AST imports and exported symbols across internal subnodes.
+- `_classify_datahub_subnode`
+- `_classify_datahub_route`
+- `_classify_generic_layer`
+- `_extract_top_symbols`
+- `_get_module_static_internals`
+  - Return 30s TTL-cached static file grouping, AST edges, and top symbols for one module.
+- `build_module_internal_topology`
+  - Introspect internal sub-layers, real source files, symbols, and AST edges of one module.
+- `get_architecture_topology`
+  - Return live code-introspected architecture topology and runtime state.
+- `get_module_internal_topology`
+  - Return internal sub-layer architecture for a specific RWB module (e.g. datahub).
+- `get_architecture_topology_history`
+  - Return recent git commits mapped to touched RWB architecture modules.
+- `get_architecture_topology_code_peek`
+  - Return sandboxed symbols, sanitized preview, and recent node logs for an RWB source file.
+- `get_architecture_flow_recent`
+  - Return recent live HTTP operation pulses from the in-memory ring buffer.
+- `stream_architecture_flow`
+  - Server-Sent Events stream emitting live cross-module operation pulses.
+
+
 ## `app/research_web/asset_chip_inputs.py`
 
 Module docstring:
@@ -17372,6 +17487,7 @@ Module docstring:
 
 Imports:
 - `__future__`
+- `architecture_topology`
 - `client`
 - `collections`
 - `collections.abc`
@@ -17476,6 +17592,7 @@ Imports:
 - `aihot_routes`
 - `analytics_routes`
 - `analytics_scores`
+- `architecture_topology`
 - `asset_research`
 - `asset_routes`
 - `automation.routes`
@@ -17500,8 +17617,7 @@ Imports:
 - `fingpt_harness.mcp_bridge`
 - `fingpt_harness.routes`
 - `frameworks.routes`
-- `harness_registry.routes`
-- ... 35 more
+- ... 36 more
 
 Functions:
 - `register_routers`

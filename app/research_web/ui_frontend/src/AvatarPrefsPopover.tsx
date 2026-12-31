@@ -273,12 +273,12 @@ export function AvatarPrefsPopover({ account = null, onNavigate }: AvatarPrefsPo
             <div className="rwb-avatar-prefs-links-title">团队与系统配置（管理中心）</div>
             <div className="rwb-avatar-prefs-link-grid">
               <a
-                href="#/today"
+                href="#/overview"
                 className="rwb-avatar-prefs-link"
-                onClick={() => handleLinkClick('#/today')}
+                onClick={() => handleLinkClick('#/overview')}
               >
                 <ShellIcon name="calendar" />
-                <span>今日总览</span>
+                <span>总览</span>
               </a>
               <a
                 href="#/settings/general"

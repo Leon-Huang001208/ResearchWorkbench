@@ -293,7 +293,7 @@ function DraftPanel({ entry, account, hash, source }: Props & { account: string;
               <PdfUploadControl current={current} onUploaded={handleUploaded} />
               <LocalReportImportControl current={current} onImported={handleLocalImported} />
             </>}
-            {screen.kind === 'projects' && <a href="#/today">从今日页选择研报</a>}
+            {screen.kind === 'projects' && <a href="#/overview">从总览页选择研报</a>}
           </div>
         </details>
       </div>

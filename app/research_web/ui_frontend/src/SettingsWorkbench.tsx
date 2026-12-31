@@ -49,7 +49,7 @@ export type {
 const DEFAULT_HOME_OPTIONS = [
   ['#/fingpt?view=ask', 'FinGPT'],
   ['#/market', '市场'],
-  ['#/today', '今日总览'],
+  ['#/overview', '总览'],
   ['#/assets/search', '资产'],
   ['#/intel/discovery', '情报'],
   ['#/frameworks', '逻辑'],

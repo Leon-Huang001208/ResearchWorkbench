@@ -1923,7 +1923,7 @@ test('site Dock renders permitted business destinations without duplicating topb
       // The initial hash sync closes any open flyout. Focus only after the mount effect has run.
       await t.waitFor(() => assert.ok(env.hasWindowListener('hashchange')), { interval: 1, timeout: 1000 });
       const links = host.querySelectorAll('.rwb-dock-module-btn');
-      const expected = ['#/fingpt?view=ask', '#/today', '#/market', '#/assets/search', '#/intel/discovery', '#/frameworks',
+      const expected = ['#/fingpt?view=ask', '#/overview', '#/market', '#/assets/search', '#/intel/discovery', '#/frameworks',
         '#/simulation/macro', '#/delivery', '#/topics', '#/skills',
         account && !account.primary ? '#/reports?view=local' : '#/reports'];
       assert.deepEqual(links.map(href).sort(), expected.sort(), context);
@@ -2157,7 +2157,7 @@ test('M1 mounted shell honors homepage, settings persistence and independent doc
   env.doc.body.appendChild(host);
   const entry = pathToFileURL(shellDistEntry).href;
   for (const [home, hash, expected] of [
-    ['', '', '#/market'], ['#/today', '', '#/today'], ['#/today', '#/reports?view=local', '#/reports?view=local'],
+    ['', '', '#/market'], ['#/overview', '', '#/overview'], ['#/today', '', '#/overview'], ['#/overview', '#/reports?view=local', '#/reports?view=local'],
     ['#/assets', '#/', '#/assets/search'], ['#/fingpt', '', '#/fingpt?view=ask'], ['#/simulation/etf', '', '#/simulation/macro'],
   ]) {
     await t.test(`mountResearchShell ${home || 'unset'} ${hash || 'empty'}`, async () => {
@@ -2180,11 +2180,11 @@ test('M1 mounted shell honors homepage, settings persistence and independent doc
     const handle = shell.mountResearchShell(host, { children: settings });
     try {
       await flushReact();
-      const choice = () => host.querySelectorAll('[role="option"]').find(el => el.textContent.includes('今日'));
+      const choice = () => host.querySelectorAll('[role="option"]').find(el => el.textContent.includes('总览'));
       assert.ok(choice(), 'Today is selectable as default homepage');
       choice().click();
       await flushReact();
-      assert.equal(storage.getItem('rwb_default_home'), '#/today');
+      assert.equal(storage.getItem('rwb_default_home'), '#/overview');
       handle.render({});
       await flushReact();
       handle.render({ children: settings });
@@ -2194,9 +2194,9 @@ test('M1 mounted shell honors homepage, settings persistence and independent doc
       sidebar.checked = !sidebar.checked;
       sidebar.click();
       await flushReact();
-      assert.equal(shell.readAccountPreferences(account.username).startup.defaultHome, '#/today');
+      assert.equal(shell.readAccountPreferences(account.username).startup.defaultHome, '#/overview');
       assert.equal(shell.readAccountPreferences('bob').startup.defaultHome, '#/market');
-      assert.equal(storage.getItem('rwb_default_home'), '#/today');
+      assert.equal(storage.getItem('rwb_default_home'), '#/overview');
     } finally { handle.dispose(); }
   });
   // Execute both production startup blocks. The first case reuses the actual saved settings.
@@ -2204,15 +2204,16 @@ test('M1 mounted shell honors homepage, settings persistence and independent doc
   const mount = app.slice(app.indexOf('const workbench = await importWorkbenchShell'), app.indexOf('const qaActive ='));
   const boot = app.slice(app.lastIndexOf('void syncAppearanceFromServer();'));
   for (const [name, home, hash, bridgeRequired, navigation, expected, reportWorkflowsAllowed = true] of [
-    ['saved settings', null, '', false, '', '#/today'],
+    ['saved settings', null, '', false, '', '#/overview'],
     ['unset', '', '', false, '', '#/market'],
-    ['explicit Today', '#/today', '', false, '', '#/today'],
+    ['explicit Overview', '#/overview', '', false, '', '#/overview'],
+    ['legacy Today alias', '#/today', '', false, '', '#/overview'],
     ['explicit assets', '#/assets/search', '#/', false, '', '#/assets/search'],
     ['allowed report home', '#/reports', '', false, '', '#/reports'],
     ['denied report home', '#/reports', '', false, '', '#/market', false],
-    ['deep link', '#/today', '#/reports?view=local', true, '', '#/reports?view=local'],
-    ['bridge first', '#/today', '', true, '', '#/settings/data'],
-    ['navigation during bridge check', '#/today', '', true, '#/market?view=ranking', '#/market?view=ranking'],
+    ['deep link', '#/overview', '#/reports?view=local', true, '', '#/reports?view=local'],
+    ['bridge first', '#/overview', '', true, '', '#/settings/data'],
+    ['navigation during bridge check', '#/overview', '', true, '#/market?view=ranking', '#/market?view=ranking'],
   ]) {
     await t.test(`app.mjs ${name}`, async () => {
       if (home !== null) values.clear();
@@ -2238,7 +2239,7 @@ test('M1 mounted shell honors homepage, settings persistence and independent doc
     });
   }
   for (const [label, href] of [
-    ['市场全景', '#/market'], ['今日总览', '#/today'],
+    ['市场全景', '#/market'], ['总览', '#/overview'],
     ['策略研究', '#/fingpt?view=projects&rsi=evidence'],
     ['研究项目', '#/fingpt?view=projects'], ['本机报告', '#/reports?view=local'],
   ]) {
@@ -2260,14 +2261,14 @@ test('M1 mounted shell honors homepage, settings persistence and independent doc
     const handle = shell.mountResearchShell(host, { children: h(shell.PrimaryRail, model) });
     try {
       await flushReact();
-      assert.ok(host.querySelector('[href="#/today"]'));
+      assert.ok(host.querySelector('[href="#/overview"]'));
       assert.equal(host.querySelector('[href="#/reports"]'), null);
       assert.ok(host.querySelector('[href="#/reports?view=local"]'));
     } finally { handle.dispose(); }
   });
   const activeHrefs = items => items.filter(el => el.getAttribute('aria-current') === 'page').map(el => el.getAttribute('href'));
   for (const [hash, parent, selected] of [
-    ['#/today', '#/today'], ['#/market', '#/market'],
+    ['#/overview', '#/overview'], ['#/today', '#/overview'], ['#/market', '#/market'],
     ['#/market?view=ranking', '#/market', '#/market?view=ranking'],
     ['#/fingpt?view=ask', '#/fingpt?view=ask', '#/fingpt?view=ask'],
     ['#/fingpt?view=projects&rsi=coverage', '#/fingpt?view=ask', '#/fingpt?view=projects&rsi=evidence'],

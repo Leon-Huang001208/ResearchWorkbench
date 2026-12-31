@@ -321,7 +321,7 @@ function Projects({ stage, scope }: { stage: Stage; scope: Scope }) {
             <a
               className="rsi-menu-item"
               role="menuitem"
-              href="#/today"
+              href="#/overview"
               onClick={e => closeDetailsMenu(e.currentTarget)}
             >
               <ShellIcon name="externalLink" className="ui-icon" />

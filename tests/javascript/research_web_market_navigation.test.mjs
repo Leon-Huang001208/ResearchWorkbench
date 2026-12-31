@@ -13,14 +13,19 @@ test('market is a first-level workspace before assets with canonical tab and boa
   assert.match(html, /href="#\/market"[^>]*aria-current="page"/);
 });
 
-test('Today and market have distinct titles and only one active primary link', () => {
+test('Overview (and #/today alias) and market have distinct titles and only one active primary link', () => {
   assert.equal(parseRoute('').page, 'market');
-  assert.equal(routeDocumentTitle(parseRoute('#/today')), '今日 · Research Workbench');
-  for (const href of ['#/today', '#/market']) {
+  assert.equal(routeDocumentTitle(parseRoute('#/today')), '总览 · Research Workbench');
+  assert.equal(routeDocumentTitle(parseRoute('#/overview')), '总览 · Research Workbench');
+  for (const [href, expectedActiveHref] of [
+    ['#/overview', '#/overview'],
+    ['#/today', '#/overview'],
+    ['#/market', '#/market'],
+  ]) {
     const html = renderPrimaryRail({ route: parseRoute(href) });
     assert.match(html, /class="rail-brand" href="#\/market"/);
     const current = [...html.matchAll(/<a href="([^"]+)"[^>]*aria-current="page"/g)];
-    assert.deepEqual(current.map(match => match[1]), [href]);
+    assert.deepEqual(current.map(match => match[1]), [expectedActiveHref]);
   }
 });
 

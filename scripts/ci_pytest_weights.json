@@ -106,6 +106,7 @@
     "tests/research_web/test_api.py::test_upgraded_empty_instance_uses_catalog_default_without_rewriting_saved_model": 26.807,
     "tests/research_web/test_api.py::test_upload_ownership_and_preview_sandbox": 41.271,
     "tests/research_web/test_api_parameter_docs.py": 1.37,
+    "tests/research_web/test_architecture_topology.py": 4.2,
     "tests/research_web/test_asset_chip_inputs.py": 0.013,
     "tests/research_web/test_asset_directory.py": 0.207,
     "tests/research_web/test_asset_history.py": 33.106,

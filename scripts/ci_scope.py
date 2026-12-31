@@ -312,6 +312,9 @@ EXACT_SCOPED_MODULES: dict[str, tuple[str, ...]] = {
         "tests/research_web/test_source_capture_store_interaction.py",
         "tests/research_web/test_watchlist_import.py",
     ),
+    "app/research_web/architecture_topology.py": (
+        "tests/research_web/test_architecture_topology.py",
+    ),
     "app/research_web/workbench.py": (
         "tests/research_web/test_api_parameter_docs.py",
         "tests/research_web/test_mcp_facade_datahub.py",

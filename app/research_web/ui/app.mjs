@@ -1809,6 +1809,9 @@ function render() {
     );
     const isReactProgressPage = Boolean(workbench && state.route.page === 'progress');
     const isReactAccountHistoryPage = Boolean(workbench && state.route.page === 'history');
+    const isReactTodayPage = Boolean(
+      workbench && (state.route.page === 'overview' || state.route.page === 'today'),
+    );
     const isReactManaged =
       isSettingsPage ||
       isReactFinGPTPage ||
@@ -2100,6 +2103,7 @@ function render() {
           : null,
         progress: isReactProgressPage ? getPhase3Builders().buildProgressModel() : null,
         accountHistory: isReactAccountHistoryPage ? getPhase3Builders().buildAccountHistoryModel() : null,
+        today: isReactTodayPage ? { accountId: accountNamespace } : null,
         overlaysProps: getPhase3Builders().buildOverlaysModel(),
         notices,
         noticesHtml: isSettingsPage ? noticesHtml : '',

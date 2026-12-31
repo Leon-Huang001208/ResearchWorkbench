@@ -25,19 +25,25 @@ const COMMON_SHORTCUTS: PageGuideShortcut[] = [
 ];
 
 export const PAGE_GUIDE_CATALOG: Record<string, PageGuideEntry> = {
-  'today': {
-    id: 'today',
-    module: '今日',
-    title: '今日总览',
-    tagline: '可选的晨间投研入口：聚合今日待办研究、数据延迟影响、独立待审批与快捷续接。',
+  'overview': {
+    id: 'overview',
+    module: '总览',
+    title: '总览',
+    tagline: '实时代码驱动的 2D/3D 全景架构与运行态势指挥台：一屏掌控全链路阻塞、运行脉冲、慢链路延迟、下游波及与演进历史。',
     modules: [
-      { name: '今日可行动研究项', summary: '快速衔接逻辑裁决、报告工作台、持仓风控与财经日历。' },
-      { name: '数据延迟影响与安全返回', summary: '展示受上游数据延迟影响的交付物，跳转管理中心修复后可安全返回原段落。' },
-      { name: '待审批与快捷续接', summary: '独立列示待审批事项，并呈现跨设备同步的固定常用项与本机最近访问。' },
+      { name: '左侧态势栏', summary: '按阻塞、运行、问题及更多维度聚合全站实时运行态，支持单行定位链路、查看下游波及、静音非核心异常与全量复测。' },
+      { name: '2D / 3D 全景架构画布', summary: '自动扫描真实后端路由、源码依赖与实时请求脉冲，支持 2D 精密拓扑、3D 分层剖面透视、底部时间轴多跳回放与模块下钻源码预览。' },
+      { name: '架构演进与快捷检索', summary: '右上角「历史」以中文呈现最近架构变动并在画布高亮受影响模块；按 / 或 ⌘K 可秒搜任意模块、阻塞项、路由或源码。' },
     ],
     steps: [
-      '可在顶部将今日总览设为个人启动页，或保持默认首页/恢复上次视图。',
-      '点击数据延迟项的「去排查」前往数据源管理，完成后可通过顶栏安全返回原上下文。',
+      '先扫左侧态势栏的阻塞与问题项，悬停可点击「波及」查看下游影响范围或一键复制给 AI 排查。',
+      '点击任意架构模块可下钻查看内部层级与源码日志，右键节点或连线可插下整改图钉；按 2/3 切换 2D/3D，按 [ 折叠态势栏。',
+    ],
+    shortcuts: [
+      { keys: ['/'], label: '搜索模块、阻塞、路由或源码' },
+      { keys: ['2', '3'], label: '切换 2D / 3D 全景架构视图' },
+      { keys: ['['], label: '展开或收起左侧态势栏' },
+      { keys: ['Esc'], label: '逐级关闭浮层、高亮或退出下钻' },
     ],
   },
   'fingpt-terminal': {
@@ -713,7 +719,7 @@ export function resolvePageGuide(
   const tab = (params.get('tab') || '').toLowerCase();
   const asset = (params.get('asset') || '').trim();
 
-  if (path === 'today') return PAGE_GUIDE_CATALOG['today'];
+  if (path === 'overview' || path === 'today') return PAGE_GUIDE_CATALOG['overview'];
   if (path === 'fingpt' && view === 'projects') return PAGE_GUIDE_CATALOG['fingpt-projects'];
   if (path === 'fingpt' && view === 'ask') return PAGE_GUIDE_CATALOG['fingpt-terminal'];
   if (!path || path === 'market' || path.startsWith('market/')) {

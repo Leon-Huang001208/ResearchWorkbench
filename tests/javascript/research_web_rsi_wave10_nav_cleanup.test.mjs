@@ -170,10 +170,10 @@ test('Wave 10 Nav Cleanup: ResearchDrafts (entry="projects") wires 进入策略�
     /<RsiAdminGrantDrawer[\s\S]*?open=\{adminDrawerOpen\}[\s\S]*?onClose=\{\(\)\s*=>\s*setAdminDrawerOpen\(false\)\}[\s\S]*?onChanged=\{\(\)\s*=>\s*void\s+reset\(\)\}[\s\S]*?\/>/,
   );
 
-  // Existing upload / import / today links stay intact
+  // Existing upload / import / overview links stay intact
   assert.match(src, /<PdfUploadControl current=\{current\} onUploaded=\{handleUploaded\} \/>/);
   assert.match(src, /<LocalReportImportControl current=\{current\} onImported=\{handleLocalImported\} \/>/);
-  assert.match(src, /<a href="#\/today">从今日页选择研报<\/a>/);
+  assert.match(src, /<a href="#\/overview">从总览页选择研报<\/a>/);
 
   // Rules of Hooks hygiene inside DraftPanel: all hooks before return
   const panelStart = src.indexOf('function DraftPanel(');

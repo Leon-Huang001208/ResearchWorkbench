@@ -55,11 +55,11 @@ const MODULE_GROUPS: ModuleGroupDef[] = [
     ],
   },
   {
-    page: 'today',
-    title: '今日',
-    href: '#/today',
+    page: 'overview',
+    title: '总览',
+    href: '#/overview',
     icon: 'calendarClock',
-    items: [{ id: 'today', label: '今日总览', href: '#/today', icon: 'calendarClock' }],
+    items: [{ id: 'overview', label: '总览', href: '#/overview', icon: 'calendarClock' }],
   },
   {
     page: 'market',

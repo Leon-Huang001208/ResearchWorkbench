@@ -15,7 +15,7 @@
  *   - lastVisitedRoute, recentItems, searchHints (scrubbed on revocation)
  */
 
-export type StartupMode = 'default' | 'restore_last' | 'today';
+export type StartupMode = 'default' | 'restore_last' | 'overview' | 'today';
 
 export interface PinnedFavoriteItem {
   id: string;
@@ -111,7 +111,7 @@ export interface StartupResolutionInput {
 
 export interface StartupResolutionResult {
   targetHash: string;
-  source: 'deep_link' | 'restore_last' | 'today' | 'default_home';
+  source: 'deep_link' | 'restore_last' | 'overview' | 'today' | 'default_home';
   permissionChecked: boolean;
   deniedFallback: boolean;
   reason?: string;
@@ -142,7 +142,7 @@ const DEFAULT_FALLBACK_HOME = '#/market';
 export const DEFAULT_HOME_CHOICES: ReadonlyArray<{ href: string; label: string }> = [
   { href: '#/fingpt?view=ask', label: 'FinGPT' },
   { href: '#/market', label: '市场全景' },
-  { href: '#/today', label: '今日总览' },
+  { href: '#/overview', label: '总览' },
   { href: '#/assets/search', label: '全市场看盘' },
   { href: '#/intel/discovery', label: '实时资讯' },
   { href: '#/frameworks', label: '今日裁决' },
@@ -154,6 +154,7 @@ export const DEFAULT_HOME_CHOICES: ReadonlyArray<{ href: string; label: string }
 ];
 
 const LEGACY_HOME_ALIASES: Record<string, string> = {
+  '#/today': '#/overview',
   '#/assets': '#/assets/search',
   '#/simulation/etf': '#/simulation/macro',
   '#/fingpt': '#/fingpt?view=ask',
@@ -186,7 +187,7 @@ export function applyStartupDefaultHome(reportWorkflowsAllowed: boolean): void {
 }
 
 export const PINNABLE_SHORTCUT_PRESETS: ReadonlyArray<Omit<PinnedFavoriteItem, 'pinnedAt'>> = [
-  { id: 'today', label: '今日总览', href: '#/today', icon: 'calendar', category: 'business' },
+  { id: 'overview', label: '总览', href: '#/overview', icon: 'calendar', category: 'business' },
   { id: 'market', label: '市场全景', href: '#/market', icon: 'navMarket', category: 'business' },
   { id: 'assets', label: '自选终端', href: '#/assets', icon: 'navAssets', category: 'business' },
   { id: 'intel-discovery', label: '实时资讯', href: '#/intel/discovery', icon: 'navIntel', category: 'business' },
@@ -348,10 +349,12 @@ export function readAccountPreferences(
         : legacyRemember === 'on';
 
     const mode: StartupMode =
-      parsed?.startup?.mode === 'today' || parsed?.startup?.mode === 'restore_last' || parsed?.startup?.mode === 'default'
-        ? parsed.startup.mode
-        : defaultHome === '#/today'
-          ? 'today'
+      parsed?.startup?.mode === 'overview' || parsed?.startup?.mode === 'today' || parsed?.startup?.mode === 'restore_last' || parsed?.startup?.mode === 'default'
+        ? parsed.startup.mode === 'today'
+          ? 'overview'
+          : parsed.startup.mode
+        : defaultHome === '#/overview' || defaultHome === '#/today'
+          ? 'overview'
           : restoreLastView
             ? 'restore_last'
             : 'default';
@@ -402,7 +405,10 @@ export function saveAccountPreferences(
   try {
     storage?.setItem(accountStorageKey(next.accountId), JSON.stringify(next));
     // Keep legacy general-settings keys synchronized for SettingsWorkbench compatibility.
-    const homeToSync = next.startup.mode === 'today' ? '#/today' : next.startup.defaultHome;
+    const homeToSync =
+      next.startup.mode === 'overview' || next.startup.mode === 'today'
+        ? '#/overview'
+        : normalizeDefaultHomeValue(next.startup.defaultHome);
     storage?.setItem(LEGACY_HOME_OWNER, next.accountId);
     storage?.setItem('rwb_default_home', homeToSync);
     storage?.setItem('rwb_remember_last_page', next.startup.restoreLastView ? 'on' : 'off');
@@ -536,12 +542,17 @@ export function resolveStartupRoute({
     }
   }
 
-  // Tier 3: User's chosen default home (including optional Today view)
-  if (accountPrefs.startup.mode === 'today' || accountPrefs.startup.defaultHome === '#/today') {
-    if (canAccessRoute('#/today')) {
+  // Tier 3: User's chosen default home (including optional Overview view)
+  if (
+    accountPrefs.startup.mode === 'overview' ||
+    accountPrefs.startup.mode === 'today' ||
+    accountPrefs.startup.defaultHome === '#/overview' ||
+    accountPrefs.startup.defaultHome === '#/today'
+  ) {
+    if (canAccessRoute('#/overview')) {
       return {
-        targetHash: '#/today',
-        source: 'today',
+        targetHash: '#/overview',
+        source: 'overview',
         permissionChecked: true,
         deniedFallback,
         reason: deniedFallback ? 'permission_recheck_fallback' : undefined,
@@ -549,13 +560,14 @@ export function resolveStartupRoute({
     }
   }
 
-  const chosenDefault = isValidAppRouteHash(accountPrefs.startup.defaultHome)
+  const rawDefault = isValidAppRouteHash(accountPrefs.startup.defaultHome)
     ? normalizeRouteHashValue(accountPrefs.startup.defaultHome)
     : DEFAULT_FALLBACK_HOME;
+  const chosenDefault = rawDefault === '#/today' ? '#/overview' : rawDefault;
   const finalHome = canAccessRoute(chosenDefault) ? chosenDefault : DEFAULT_FALLBACK_HOME;
   return {
     targetHash: finalHome,
-    source: finalHome === '#/today' ? 'today' : 'default_home',
+    source: finalHome === '#/overview' ? 'overview' : 'default_home',
     permissionChecked: true,
     deniedFallback: deniedFallback || finalHome !== chosenDefault,
     reason: deniedFallback ? 'permission_recheck_fallback' : undefined,

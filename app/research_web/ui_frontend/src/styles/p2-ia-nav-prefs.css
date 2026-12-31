@@ -1038,6 +1038,14 @@
   min-width: 0;
 }
 
+.rwb-today-workspace[data-view='flow'] {
+  max-width: none;
+  width: 100%;
+  margin-inline: 0;
+  padding: var(--space-4) var(--space-5) var(--space-8);
+  gap: var(--space-4);
+}
+
 .rwb-today-header {
   display: flex;
   flex-wrap: wrap;

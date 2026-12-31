@@ -8,6 +8,7 @@ from ..ai_news_routes import router as ai_news_router
 from ..aihot_routes import router as aihot_router
 from ..analytics_routes import router as analytics_router
 from ..analytics_scores import router as analytics_scores_router
+from ..architecture_topology import router as architecture_topology_router
 from ..asset_research import router as asset_research_router
 from ..asset_routes import router as asset_router
 from ..automation.routes import router as automation_router
@@ -124,6 +125,7 @@ def register_routers(app: FastAPI, *, service_only: bool = False) -> None:
     app.include_router(rsi_matrix_router)
     app.include_router(workbench_router)
     app.include_router(operations_router)
+    app.include_router(architecture_topology_router)
     app.include_router(p3_platform_router)
     app.include_router(wave6_platform_router)
     app.include_router(portfolio_decisions_router)
