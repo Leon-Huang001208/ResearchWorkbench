@@ -1609,3 +1609,46 @@ class DatahubContractOwnershipAndFixesTests(unittest.TestCase):
                         if tool_name not in canonical:
                             missing.append(f"{path.relative_to(root)}:{tool_name}")
         self.assertEqual(sorted(set(missing)), [])
+
+    def test_contract_domains_package_split_preserves_exports_and_dsh_manifest(self):
+        from pathlib import Path
+
+        from app.research_web.datahub import contract_domains, task_contracts
+
+        # All domain builders and TaskArguments live in contract_domains and are re-exported.
+        for sym in (
+            "TaskArguments",
+            "SearchAssets",
+            "StockQuote",
+            "StockKline",
+            "FundDetail",
+            "IndexQuote",
+            "DomainNLOrStructured",
+            "SearchAnnouncements",
+            "EconomicSeries",
+            "QueryDatabaseTable",
+            "CommoditySpot",
+            "IndustryChainMetrics",
+            "QuantFactorValues",
+        ):
+            self.assertIs(getattr(task_contracts, sym), getattr(contract_domains, sym))
+
+        for builder in (
+            "build_stock_data_query",
+            "build_fund_index_bond_query",
+            "build_docs_and_macro_query",
+            "build_analytics_alt_quant_query",
+        ):
+            self.assertTrue(callable(getattr(contract_domains, builder)))
+
+        # Runtime DSH schema manifest must remain 100% identical after modular extraction.
+        root = Path(__file__).resolve().parents[2]
+        checked_in = json.loads(
+            (root / "app/research_web/runtime/datahub-tools-schema.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(task_contracts.dsh_tool_definitions(), checked_in)
+        for name, contract in task_contracts.TASKS.items():
+            doc = task_contracts.dsh_schema_document(contract.schema)
+            self.assertEqual(doc, checked_in["tools"][name]["parameters"])
