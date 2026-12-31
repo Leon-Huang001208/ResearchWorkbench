@@ -149,6 +149,32 @@ function classifyShellChunk(id) {
     return 'ws-rsi600-kg';
   }
 
+  // RSI 600-Question Batch B (4 isolated lazy workspaces, each strictly <190 KiB).
+  if (
+    norm.includes('/src/rsi600/DeepResearchCenter') ||
+    norm.includes('/src/styles/rsi600-deep-research')
+  ) {
+    return 'ws-rsi600-deep';
+  }
+  if (
+    norm.includes('/src/rsi600/PortfolioDecisionCenter') ||
+    norm.includes('/src/styles/rsi600-portfolio')
+  ) {
+    return 'ws-rsi600-portfolio';
+  }
+  if (
+    norm.includes('/src/rsi600/PersonalExamHub') ||
+    norm.includes('/src/styles/rsi600-personal-exam')
+  ) {
+    return 'ws-rsi600-personal';
+  }
+  if (
+    norm.includes('/src/rsi600/Rsi600MatrixPanel') ||
+    norm.includes('/src/styles/rsi600-matrix')
+  ) {
+    return 'ws-rsi600-matrix';
+  }
+
   // Strict 3-layer RSI DAG (one-way: ws-reports / ws-ops -> ws-rsi -> ws-rsi-panels -> ws-rsi-core -> ws-report-shared).
   if (
     norm.includes('/src/rsi-navigation') ||

@@ -17501,7 +17501,7 @@ Imports:
 - `fingpt_harness.routes`
 - `frameworks.routes`
 - `harness_registry.routes`
-- ... 31 more
+- ... 35 more
 
 Functions:
 - `register_routers`
@@ -28250,6 +28250,174 @@ Functions:
 - `list_ic_reviews`
 
 
+## `app/research_web/rsi_deep_research/__init__.py`
+
+Module docstring:
+> Pillar 6: Macro, Industry, and Company Fundamental Deep Research Center (Q169-Q192, Q265-Q288, Q393-Q416, Q529-Q576).
+
+Imports:
+- `__future__`
+- `company_valuation`
+- `industry_hub`
+- `macro_clock`
+- `routes`
+
+
+## `app/research_web/rsi_deep_research/company_valuation.py`
+
+Module docstring:
+> Company linked 3-statement forecast, DCF/relative valuation, implied expectations reverse-solver, dual price ceiling & order deduplicator (Q185-Q192, Q276-Q288, Q393-Q416, Q529-Q542).
+
+Imports:
+- `__future__`
+- `datetime`
+- `json`
+- `logging`
+- `pathlib`
+- `sqlite3`
+- `typing`
+- `uuid`
+
+Classes:
+- `CompanyValuationStore`
+  - Tenant-scoped SQLite store for 3-statement valuation models and order reconciliations.
+  - methods: __init__, run_and_persist_model, list_models, reconcile_and_persist_orders, list_order_audits, overview
+
+Functions:
+- `_utc_now_iso`
+- `_r4`
+- `_r2`
+- `_run_single_three_statement_scenario`
+  - Roll forward income statement, cash flow statement & balance sheet with exact accounting identity.
+- `build_three_statement_model`
+  - Build linked 3-statement operating forecast across frozen Base/Bull/Bear scenarios + Extreme Stress Test.
+- `_dcf_value_from_scenario`
+- `_forward_dcf_price`
+- `_bisect_root`
+- `solve_market_implied_expectations`
+  - Reverse-solve conditional market-implied expectations via deterministic bisection (Q286/Q411).
+- `evaluate_company_valuation`
+  - Run linked 3-statement model, DCF + relative cross-check, implied expectations & dual price ceiling.
+- `reconcile_orders`
+  - Deduplicate orders & compute net incremental obligations for supplemental contracts (Q529, Q538-Q542).
+- `_connect_db`
+
+
+## `app/research_web/rsi_deep_research/industry_hub.py`
+
+Module docstring:
+> Industry 5-sector prosperity templates, inflection staging & competitive landscape hub (Q177-Q184).
+
+Imports:
+- `__future__`
+- `datetime`
+- `json`
+- `logging`
+- `pathlib`
+- `sqlite3`
+- `typing`
+- `uuid`
+
+Classes:
+- `IndustryHubStore`
+  - Tenant-scoped SQLite store for industry prosperity templates and dossiers.
+  - methods: __init__, upsert_dossier, list_dossiers, overview
+
+Functions:
+- `_utc_now_iso`
+- `list_industry_templates`
+- `evaluate_industry_dossier`
+  - Normalize 6 prosperity dimensions, apply financial NIM/CreditCost/ROE override, stage inflection & landscape.
+- `_connect_db`
+
+
+## `app/research_web/rsi_deep_research/macro_clock.py`
+
+Module docstring:
+> Macro 4-cycle identification, localized Investment Clock, and policy transmission store (Q169-Q176).
+
+Imports:
+- `__future__`
+- `datetime`
+- `json`
+- `logging`
+- `pathlib`
+- `sqlite3`
+- `typing`
+- `uuid`
+
+Classes:
+- `MacroClockStore`
+  - Tenant-scoped SQLite store for PIT macro snapshots and 4-cycle clock analyses.
+  - methods: __init__, analyze_and_persist, list_analyses, list_snapshots, overview
+
+Functions:
+- `_utc_now_iso`
+- `_parse_iso_datetime`
+- `_compute_lag_days`
+- `_resolve_bucket`
+- `_indicator_signal`
+  - Extract normalized directional signal in [-1.0, +1.0] without fabricating missing values.
+- `_classify_cycle_state`
+- `_evaluate_policy_transmission`
+  - Track 4-stage policy transmission: expectation -> text -> funding -> real_effect (Q173).
+- `identify_four_cycles`
+  - Identify growth/inventory/credit/liquidity cycles, localized Investment Clock & policy transmission.
+- `_connect_db`
+
+
+## `app/research_web/rsi_deep_research/routes.py`
+
+Module docstring:
+> FastAPI routes for Pillar 6 Macro, Industry & Company Fundamental Deep Research Center.
+
+Imports:
+- `__future__`
+- `company_valuation`
+- `fastapi`
+- `industry_hub`
+- `logging`
+- `macro_clock`
+- `pathlib`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `store`
+- `typing`
+
+Classes:
+- `MacroIndicatorInput`
+  - methods: _validate_numeric
+- `PolicyEventInput`
+- `MacroAnalyzeBody`
+  - methods: _validate_inflation
+- `ProsperityDimensionInput`
+  - methods: _validate_numeric
+- `FinancialOverrideInput`
+  - methods: _validate_numeric
+- `ValueChainSplitInput`
+  - methods: _validate_numeric
+- `CompetitiveLandscapeInput`
+  - methods: _validate_numeric
+- `IndustryDossierBody`
+- `CompanyModelBody`
+  - methods: _validate_numeric
+- `OrderContractInput`
+  - methods: _validate_numeric
+- `OrderReconcileBody`
+
+Functions:
+- `_reject_bool_numeric`
+- `_require_context`
+- `get_deep_research_overview`
+- `analyze_macro_clock`
+- `list_industries`
+- `upsert_industry_dossier`
+- `list_companies`
+- `run_company_model`
+- `reconcile_company_orders`
+
+
 ## `app/research_web/rsi_knowledge/__init__.py`
 
 Module docstring:
@@ -28453,6 +28621,613 @@ Functions:
 - `obsidian_export_route`
 - `list_obsidian_annotations_route`
 - `import_obsidian_annotation_route`
+
+
+## `app/research_web/rsi_matrix/__init__.py`
+
+Module docstring:
+> 600-Question RSI Traceability Matrix & Honest Live Runtime Self-Audit.
+
+Imports:
+- `__future__`
+- `audit_runner`
+- `catalog`
+- `routes`
+
+
+## `app/research_web/rsi_matrix/audit_runner.py`
+
+Module docstring:
+> Read-only live runtime self-audit & paginated Q1–Q600 query engine.
+
+Imports:
+- `__future__`
+- `catalog`
+- `datetime`
+- `importlib.util`
+- `logging`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `typing`
+- `urllib.parse`
+
+Functions:
+- `_validate_owner`
+- `_probe_module_present`
+  - Safely check whether a Python module is discoverable without importing side effects.
+- `_store_root_path`
+- `_probe_sqlite_owner_counts`
+  - Read-only probe of tenant-scoped row counts inside a single SQLite file.
+- `_probe_pillar_module_map`
+- `_question_live_status`
+  - Compute honest live runtime status for a single question.
+- `_serialize_question_with_status`
+- `_probe_workdisk_mounted`
+- `_audit_single_pillar`
+- `run_live_rsi600_audit`
+  - Run a 100% read-only live runtime audit across all 8 pillars and Q1–Q600.
+- `query_rsi600_questions`
+  - Filter and paginate over all 600 RSI questions with live runtime status.
+
+
+## `app/research_web/rsi_matrix/catalog.py`
+
+Module docstring:
+> Deterministic Q1–Q600 RSI decision catalog & 8-pillar traceability mapper.
+
+Imports:
+- `__future__`
+- `dataclasses`
+- `logging`
+- `pathlib`
+- `re`
+- `typing`
+
+Classes:
+- `PillarSpec`
+  - Canonical specification for one of the 8 RSI implementation pillars.
+  - methods: to_dict
+- `QuestionEntry`
+  - Single Q1–Q600 product decision mapped to its owning pillar & code surface.
+  - methods: to_dict
+- `CatalogLoadResult`
+  - Result of loading the complete 600-question catalog.
+
+Functions:
+- `map_question_to_pillar`
+  - Deterministically map every question number Q1–Q600 to one of the 8 pillars.
+- `_repo_root`
+- `resolve_rsi_doc_path`
+  - Resolve the RSI 600-question markdown document path.
+- `_build_entry`
+- `_parse_section_one_from_markdown`
+  - Parse Section 1 (`## 1. 已确认的六百项决定`) into `{num: (topic, choice, req)}`.
+- `_fallback_row`
+- `_build_embedded_fallback_catalog`
+- `load_rsi600_catalog`
+  - Load all 600 RSI product decisions from markdown doc or graceful embedded fallback.
+
+
+## `app/research_web/rsi_matrix/routes.py`
+
+Module docstring:
+> FastAPI router for the 600-Question RSI Traceability Matrix & Runtime Self-Audit.
+
+Imports:
+- `__future__`
+- `audit_runner`
+- `catalog`
+- `fastapi`
+- `logging`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `store`
+- `typing`
+
+Functions:
+- `_resolve_store_and_owner`
+  - Fail-closed account resolver matching Research Web multi-tenant auth contract.
+- `get_rsi600_audit`
+  - Return full 8-pillar traceability summary and read-only live runtime audit.
+- `get_rsi600_questions`
+  - Return paginated, searchable Q1–Q600 traceability ledger with live module status.
+
+
+## `app/research_web/rsi_personal_exam/__init__.py`
+
+Module docstring:
+> Pillar 8: Personal Investment Handbook, Revocable Memory Vault,
+
+Imports:
+- `__future__`
+- `exam_center`
+- `handbook`
+- `memory_vault`
+- `routes`
+- `workflow_templates`
+
+
+## `app/research_web/rsi_personal_exam/exam_center.py`
+
+Module docstring:
+> Independent AI Blind Exam & Dynamic Evaluation Center.
+
+Imports:
+- `__future__`
+- `contextlib`
+- `datetime`
+- `hashlib`
+- `json`
+- `logging`
+- `math`
+- `pathlib`
+- `sqlite3`
+- `typing`
+- `uuid`
+
+Classes:
+- `ExamCenterError`
+  - Domain error for AI Blind Exam Center operations.
+  - methods: __init__
+
+Functions:
+- `_utc_now_iso`
+- `_canonical_json`
+- `_require_str`
+- `_clean_optional_str`
+- `_is_real_number`
+- `_normalize_expected_fields`
+- `_db_path`
+- `_open_db`
+- `_serialize_question`
+- `create_exam_question`
+  - Create a question in one of the three isolated exam pools.
+- `mark_question_exposed`
+  - Mark a question as exposed to tuning, automatically retiring it from unseen scoring (Q245).
+- `list_exam_questions`
+  - List exam questions for ``owner`` with optional pool, exposure, and cluster filters.
+- `grade_objective_exam`
+  - Deterministic field-by-field objective grading with exact ``first_error_field`` (Q243).
+- `_normalize_submissions`
+  - Accept either list-of-paired-records or dict-of-maps submission payloads.
+- `_summarize_version_grades`
+- `run_blind_paired_eval`
+  - Run a blind paired evaluation on the exact same unexposed question set.
+- `list_blind_eval_runs`
+  - List persisted blind paired evaluation runs for ``owner``.
+- `get_exam_summary`
+  - Return compact tenant-scoped KPI counts for the AI Blind Exam Center.
+
+
+## `app/research_web/rsi_personal_exam/handbook.py`
+
+Module docstring:
+> Personal Investment Handbook: layered rules, version history, and pre-decision evaluator.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `datetime`
+- `json`
+- `logging`
+- `math`
+- `pathlib`
+- `sqlite3`
+- `typing`
+- `uuid`
+
+Classes:
+- `HandbookError`
+  - Domain error for Personal Investment Handbook operations.
+  - methods: __init__
+
+Functions:
+- `_utc_now`
+- `_utc_now_iso`
+- `_parse_iso_utc`
+- `_canonical_json`
+- `_require_str`
+- `_clean_optional_str`
+- `_normalize_stages`
+- `_is_real_number`
+- `_validate_condition`
+- `_resolve_field`
+- `_evaluate_condition`
+  - Evaluate a deterministic rule condition.
+- `_db_path`
+- `_open_db`
+- `_serialize_rule`
+- `_serialize_exception`
+- `_default_severity`
+- `create_handbook_rule`
+  - Create a versioned Personal Investment Handbook rule scoped to ``owner``.
+- `update_handbook_rule`
+  - Update a handbook rule, incrementing version and appending immutable history.
+- `list_handbook_rules`
+  - List handbook rules owned by ``owner`` with optional layer and stage filters.
+- `get_rule_versions`
+  - Return immutable version history for a handbook rule.
+- `register_handbook_exception`
+  - Register a scoped expiring exception for a NON-hard handbook rule.
+- `list_handbook_exceptions`
+  - List scoped exceptions registered for ``owner``.
+- `evaluate_against_handbook`
+  - Evaluate a decision context against all applicable handbook rules for ``stage``.
+- `list_handbook_audit`
+  - Return recent handbook evaluation audit entries for ``owner``.
+- `get_handbook_summary`
+  - Return compact tenant-scoped KPI counts for the Personal Investment Handbook.
+
+
+## `app/research_web/rsi_personal_exam/memory_vault.py`
+
+Module docstring:
+> Confirmed & Revocable Personal Memory Vault with derivation revocation propagation.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `datetime`
+- `json`
+- `logging`
+- `pathlib`
+- `sqlite3`
+- `typing`
+- `uuid`
+
+Classes:
+- `MemoryVaultError`
+  - Domain error for Personal Memory Vault operations.
+  - methods: __init__
+
+Functions:
+- `_utc_now_iso`
+- `_canonical_json`
+- `_require_str`
+- `_clean_optional_str`
+- `_clean_tags`
+- `_db_path`
+- `_open_db`
+- `_serialize_derivation`
+- `_serialize_memory`
+- `_fetch_derivations_map`
+- `_is_tombstoned`
+- `create_memory_item`
+  - Create a personal memory item.
+- `update_memory_item`
+  - Update a non-revoked memory item and append a version snapshot.
+- `confirm_memory`
+  - Explicitly confirm a pending/rejected memory item (never allowed if revoked).
+- `reject_memory`
+  - Mark a pending memory item as rejected.
+- `register_memory_derivation`
+  - Record a downstream summary/report/rule derived from a confirmed memory item.
+- `revoke_memory`
+  - Permanently revoke a memory item and propagate revocation to ALL downstream derivations.
+- `rollback_memory_version`
+  - Roll back a memory item's text to an earlier version.
+- `active_memories`
+  - Return ONLY confirmed, non-revoked memories eligible for active preference injection.
+- `list_memories`
+  - List all memories for ``owner`` with optional status/origin filters.
+- `get_memory_summary`
+  - Return compact tenant-scoped KPI counts for the Personal Memory Vault.
+
+
+## `app/research_web/rsi_personal_exam/routes.py`
+
+Module docstring:
+> FastAPI router for Pillar 8: Personal Investment Handbook, Memory Vault,
+
+Imports:
+- `__future__`
+- `fastapi`
+- `logging`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `store`
+- `typing`
+
+Classes:
+- `HandbookRuleCreateBody`
+- `HandbookExceptionCreateBody`
+- `HandbookEvaluateBody`
+- `MemoryCreateBody`
+- `MemoryConfirmBody`
+- `MemoryRevokeBody`
+- `MemoryDerivationBody`
+- `MemoryRollbackBody`
+  - methods: _reject_bool_int
+- `ExamQuestionCreateBody`
+- `ExamMarkExposedBody`
+- `ExamBlindEvalBody`
+  - methods: _reject_bool_cluster
+- `TemplateCreateBody`
+- `TemplateBranchBody`
+- `TemplateDryRunBody`
+
+Functions:
+- `_store_and_owner`
+- `_raise_domain_error`
+- `get_personal_exam_overview`
+- `get_handbook`
+- `post_handbook_rule`
+- `post_handbook_exception`
+- `post_handbook_evaluate`
+- `get_memory_vault`
+- `post_memory_item`
+- `post_confirm_memory`
+- `post_revoke_memory`
+- `post_memory_derivation`
+- `post_memory_rollback`
+- `get_exams`
+- `post_exam_question`
+- `post_mark_question_exposed`
+- `post_blind_eval`
+- `get_templates`
+- `get_templates_diff`
+- `post_template`
+- `post_template_branch`
+- `post_template_dry_run`
+
+
+## `app/research_web/rsi_personal_exam/workflow_templates.py`
+
+Module docstring:
+> Personal Research Workflow Template Studio & 3-Stage Dry-Run Engine.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `datetime`
+- `json`
+- `logging`
+- `math`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `typing`
+- `uuid`
+
+Classes:
+- `WorkflowTemplateError`
+  - Domain error for Personal Research Workflow Template operations.
+  - methods: __init__
+
+Functions:
+- `_utc_now_iso`
+- `_canonical_json`
+- `_require_str`
+- `_clean_optional_str`
+- `_is_real_number`
+- `_clean_str_list`
+- `_normalize_per_run_inputs`
+- `_normalize_steps`
+- `parse_natural_language_workflow`
+  - Deterministically parse a natural language workflow note into structured sections (Q377).
+- `_db_path`
+- `_open_db`
+- `_serialize_template`
+- `create_workflow_template`
+  - Create a personal research workflow template from NL or structured specs.
+- `branch_workflow_template`
+  - Create a branched version of an existing personal workflow template (Q383).
+- `diff_workflow_templates`
+  - Selective structural diff between two templates owned by ``owner`` (Q383).
+- `_check_input_type`
+- `_topological_order`
+  - Compute deterministic topological order and report missing/duplicate/cycle errors.
+- `dry_run_template`
+  - Execute 3-stage deterministic dry-run without triggering live side effects (Q382).
+- `list_workflow_templates`
+  - List personal research workflow templates for ``owner``.
+- `list_dry_runs`
+  - List recent dry-run executions for ``owner``.
+- `get_workflow_summary`
+  - Return compact tenant-scoped KPI counts for the Workflow Template Studio.
+
+
+## `app/research_web/rsi_portfolio/__init__.py`
+
+Module docstring:
+> Pillar 7 RSI Portfolio Ledger, Look-through Risk, Decision Center & Attribution package.
+
+Imports:
+- `__future__`
+- `attribution`
+- `decision_center`
+- `ledger`
+- `lookthrough_risk`
+- `routes`
+
+
+## `app/research_web/rsi_portfolio/attribution.py`
+
+Module docstring:
+> True performance & Human-vs-AI attribution engine (Q133-Q134, Q252, Q305-Q311, Q433-Q439).
+
+Imports:
+- `__future__`
+- `datetime`
+- `logging`
+- `math`
+- `typing`
+
+Classes:
+- `AttributionError`
+  - Domain error raised by portfolio performance & attribution calculations.
+  - methods: __init__
+
+Functions:
+- `_parse_date`
+- `_safe_float`
+- `_compute_twr`
+  - Compute chained Time-Weighted Return across valuation snapshots.
+- `_xirr_npv`
+- `_xirr_dnpv`
+- `compute_xirr`
+  - Deterministic XIRR solver using Newton-Raphson with safeguarded bisection fallback.
+- `_compute_human_vs_ai_attribution`
+  - Compare frozen `ai_initial` vs `human_initial` vs `final_executed` vs `rejected_feasible`.
+- `compute_portfolio_attribution`
+  - Compute Net P&L, TWR, MWR/XIRR, benchmark comparison, layered attribution & Human-vs-AI.
+
+
+## `app/research_web/rsi_portfolio/decision_center.py`
+
+Module docstring:
+> Opportunity pool & immutable versioned Decision Memo center (Q131-Q132, Q193-Q200, Q289-Q304, Q424-Q432).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `datetime`
+- `hashlib`
+- `json`
+- `ledger`
+- `logging`
+- `pathlib`
+- `sqlite3`
+- `typing`
+- `uuid`
+
+Classes:
+- `DecisionCenterError`
+  - Domain error raised by Opportunity Pool or Decision Memo center.
+  - methods: __init__
+- `DecisionCenterStore`
+  - SQLite-backed Opportunity Pool and immutable versioned Decision Memo store.
+  - methods: __init__, _connect, upsert_opportunity, list_opportunities, _serialize_opportunity, create_decision_memo, get_decision_memo, list_decision_memos, _serialize_memo
+
+Functions:
+- `_utc_now_iso`
+- `_normalize_owner`
+- `_canonical_hash`
+- `_init_decision_schema`
+- `evaluate_opportunity_readiness`
+  - Evaluate Q197 waiting conditions for an opportunity pool entry.
+- `_validate_tranches`
+
+
+## `app/research_web/rsi_portfolio/ledger.py`
+
+Module docstring:
+> Event-sourced multi-account portfolio ledger (Q62, Q121, Q128-Q130, Q433, Q466-Q479).
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `datetime`
+- `hashlib`
+- `json`
+- `logging`
+- `math`
+- `pathlib`
+- `sqlite3`
+- `typing`
+- `uuid`
+
+Classes:
+- `PortfolioLedgerError`
+  - Domain error raised by the portfolio ledger with HTTP-friendly status & code.
+  - methods: __init__
+- `PortfolioLedgerStore`
+  - SQLite-backed append-only multi-account portfolio ledger with strict owner scoping.
+  - methods: __init__, _connect, create_account, get_account, list_accounts, _serialize_account, append_event, _validate_event_fields, record_internal_transfer, list_events, _serialize_event, get_snapshot, reconcile_partial_cancel_and_gap, get_consolidated_overview
+
+Functions:
+- `_utc_now_iso`
+- `_normalize_owner`
+- `_require_finite_float`
+- `_canonical_hash`
+- `assert_no_live_execution`
+  - Enforce Q62/Q128: live execution is permanently forbidden in Research Workbench.
+- `_init_ledger_schema`
+
+
+## `app/research_web/rsi_portfolio/lookthrough_risk.py`
+
+Module docstring:
+> Multi-layer look-through risk engine & optimal trim planner (Q124-Q127, Q294, Q419-Q420, Q457-Q463).
+
+Imports:
+- `__future__`
+- `logging`
+- `math`
+- `typing`
+
+Classes:
+- `LookthroughRiskError`
+  - Domain error raised by look-through risk or trim planning.
+  - methods: __init__
+
+Functions:
+- `_safe_float`
+- `_normalize_holdings`
+- `compute_lookthrough_risk`
+  - Expand direct stocks & ETF/fund constituents to multi-layer risk exposures.
+- `_simulate_trim_scenario`
+  - Greedy optimal trim solver ordering by lowest forgone expected return per risk unit.
+- `plan_risk_trim`
+  - Generate ranked trim comparison scenarios (`no_action`, `min_trim_to_limit`, `buffered_trim`).
+
+
+## `app/research_web/rsi_portfolio/routes.py`
+
+Module docstring:
+> FastAPI router for Unified Multi-Account Portfolio Ledger, Look-through Risk,
+
+Imports:
+- `__future__`
+- `attribution`
+- `decision_center`
+- `fastapi`
+- `json`
+- `ledger`
+- `logging`
+- `lookthrough_risk`
+- `pathlib`
+- `pydantic`
+- `report_workflows.draft_handoff`
+- `report_workflows.models`
+- `store`
+- `typing`
+
+Classes:
+- `AccountCreateBody`
+  - methods: _reject_bool_cash
+- `LedgerEventBody`
+  - methods: _reject_bool_numbers
+- `ReconcileGapBody`
+- `LookthroughRiskBody`
+- `TrimPlanBody`
+- `OpportunityUpsertBody`
+- `DecisionMemoCreateBody`
+- `AttributionComputeBody`
+
+Functions:
+- `_require_owner_store`
+- `_parse_market_prices`
+- `_resolve_holdings_for_risk`
+- `get_portfolio_overview`
+- `list_portfolio_accounts`
+- `create_portfolio_account`
+- `append_account_event`
+- `reconcile_account_gap`
+- `get_account_snapshot`
+- `run_lookthrough_risk`
+- `run_risk_trim_plan`
+- `list_decisions_and_opportunities`
+- `upsert_opportunity`
+- `create_decision_memo`
+- `compute_attribution_route`
 
 
 ## `app/research_web/rsi_strategy_studio/__init__.py`

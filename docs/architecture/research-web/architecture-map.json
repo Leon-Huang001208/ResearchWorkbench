@@ -339,7 +339,11 @@
         "app/research_web/rsi_autopilot/",
         "app/research_web/rsi_today/",
         "app/research_web/rsi_strategy_studio/",
-        "app/research_web/rsi_knowledge/"
+        "app/research_web/rsi_knowledge/",
+        "app/research_web/rsi_deep_research/",
+        "app/research_web/rsi_portfolio/",
+        "app/research_web/rsi_personal_exam/",
+        "app/research_web/rsi_matrix/"
       ],
       "documents": [
         "docs/architecture/research-web/01-system.md",
@@ -10937,6 +10941,293 @@
       "source": "app/research_web/rsi_knowledge/routes.py",
       "declaredPath": "/obsidian/annotations",
       "prefix": "/api/research/rsi-knowledge"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-deep/overview",
+      "source": "app/research_web/rsi_deep_research/routes.py",
+      "declaredPath": "/overview",
+      "prefix": "/api/research/rsi-deep"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-deep/macro/analyze",
+      "source": "app/research_web/rsi_deep_research/routes.py",
+      "declaredPath": "/macro/analyze",
+      "prefix": "/api/research/rsi-deep"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-deep/industries",
+      "source": "app/research_web/rsi_deep_research/routes.py",
+      "declaredPath": "/industries",
+      "prefix": "/api/research/rsi-deep"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-deep/industries/dossier",
+      "source": "app/research_web/rsi_deep_research/routes.py",
+      "declaredPath": "/industries/dossier",
+      "prefix": "/api/research/rsi-deep"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-deep/companies",
+      "source": "app/research_web/rsi_deep_research/routes.py",
+      "declaredPath": "/companies",
+      "prefix": "/api/research/rsi-deep"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-deep/companies/model",
+      "source": "app/research_web/rsi_deep_research/routes.py",
+      "declaredPath": "/companies/model",
+      "prefix": "/api/research/rsi-deep"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-deep/companies/orders/reconcile",
+      "source": "app/research_web/rsi_deep_research/routes.py",
+      "declaredPath": "/companies/orders/reconcile",
+      "prefix": "/api/research/rsi-deep"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-portfolio/overview",
+      "source": "app/research_web/rsi_portfolio/routes.py",
+      "declaredPath": "/overview",
+      "prefix": "/api/research/rsi-portfolio"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-portfolio/accounts",
+      "source": "app/research_web/rsi_portfolio/routes.py",
+      "declaredPath": "/accounts",
+      "prefix": "/api/research/rsi-portfolio"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-portfolio/accounts",
+      "source": "app/research_web/rsi_portfolio/routes.py",
+      "declaredPath": "/accounts",
+      "prefix": "/api/research/rsi-portfolio"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-portfolio/accounts/{account_id}/events",
+      "source": "app/research_web/rsi_portfolio/routes.py",
+      "declaredPath": "/accounts/{account_id}/events",
+      "prefix": "/api/research/rsi-portfolio"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-portfolio/accounts/{account_id}/reconcile-gap",
+      "source": "app/research_web/rsi_portfolio/routes.py",
+      "declaredPath": "/accounts/{account_id}/reconcile-gap",
+      "prefix": "/api/research/rsi-portfolio"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-portfolio/accounts/{account_id}/snapshot",
+      "source": "app/research_web/rsi_portfolio/routes.py",
+      "declaredPath": "/accounts/{account_id}/snapshot",
+      "prefix": "/api/research/rsi-portfolio"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-portfolio/risk/lookthrough",
+      "source": "app/research_web/rsi_portfolio/routes.py",
+      "declaredPath": "/risk/lookthrough",
+      "prefix": "/api/research/rsi-portfolio"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-portfolio/risk/trim-plan",
+      "source": "app/research_web/rsi_portfolio/routes.py",
+      "declaredPath": "/risk/trim-plan",
+      "prefix": "/api/research/rsi-portfolio"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-portfolio/decisions",
+      "source": "app/research_web/rsi_portfolio/routes.py",
+      "declaredPath": "/decisions",
+      "prefix": "/api/research/rsi-portfolio"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-portfolio/opportunities",
+      "source": "app/research_web/rsi_portfolio/routes.py",
+      "declaredPath": "/opportunities",
+      "prefix": "/api/research/rsi-portfolio"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-portfolio/decisions",
+      "source": "app/research_web/rsi_portfolio/routes.py",
+      "declaredPath": "/decisions",
+      "prefix": "/api/research/rsi-portfolio"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-portfolio/attribution/compute",
+      "source": "app/research_web/rsi_portfolio/routes.py",
+      "declaredPath": "/attribution/compute",
+      "prefix": "/api/research/rsi-portfolio"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-personal/overview",
+      "source": "app/research_web/rsi_personal_exam/routes.py",
+      "declaredPath": "/overview",
+      "prefix": "/api/research/rsi-personal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-personal/handbook",
+      "source": "app/research_web/rsi_personal_exam/routes.py",
+      "declaredPath": "/handbook",
+      "prefix": "/api/research/rsi-personal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-personal/handbook/rules",
+      "source": "app/research_web/rsi_personal_exam/routes.py",
+      "declaredPath": "/handbook/rules",
+      "prefix": "/api/research/rsi-personal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-personal/handbook/exceptions",
+      "source": "app/research_web/rsi_personal_exam/routes.py",
+      "declaredPath": "/handbook/exceptions",
+      "prefix": "/api/research/rsi-personal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-personal/handbook/evaluate",
+      "source": "app/research_web/rsi_personal_exam/routes.py",
+      "declaredPath": "/handbook/evaluate",
+      "prefix": "/api/research/rsi-personal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-personal/memory",
+      "source": "app/research_web/rsi_personal_exam/routes.py",
+      "declaredPath": "/memory",
+      "prefix": "/api/research/rsi-personal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-personal/memory",
+      "source": "app/research_web/rsi_personal_exam/routes.py",
+      "declaredPath": "/memory",
+      "prefix": "/api/research/rsi-personal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-personal/memory/{memory_id}/confirm",
+      "source": "app/research_web/rsi_personal_exam/routes.py",
+      "declaredPath": "/memory/{memory_id}/confirm",
+      "prefix": "/api/research/rsi-personal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-personal/memory/{memory_id}/revoke",
+      "source": "app/research_web/rsi_personal_exam/routes.py",
+      "declaredPath": "/memory/{memory_id}/revoke",
+      "prefix": "/api/research/rsi-personal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-personal/memory/{memory_id}/derivations",
+      "source": "app/research_web/rsi_personal_exam/routes.py",
+      "declaredPath": "/memory/{memory_id}/derivations",
+      "prefix": "/api/research/rsi-personal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-personal/memory/{memory_id}/rollback",
+      "source": "app/research_web/rsi_personal_exam/routes.py",
+      "declaredPath": "/memory/{memory_id}/rollback",
+      "prefix": "/api/research/rsi-personal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-personal/exams",
+      "source": "app/research_web/rsi_personal_exam/routes.py",
+      "declaredPath": "/exams",
+      "prefix": "/api/research/rsi-personal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-personal/exams/questions",
+      "source": "app/research_web/rsi_personal_exam/routes.py",
+      "declaredPath": "/exams/questions",
+      "prefix": "/api/research/rsi-personal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-personal/exams/questions/{question_id}/mark-exposed",
+      "source": "app/research_web/rsi_personal_exam/routes.py",
+      "declaredPath": "/exams/questions/{question_id}/mark-exposed",
+      "prefix": "/api/research/rsi-personal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-personal/exams/blind-eval",
+      "source": "app/research_web/rsi_personal_exam/routes.py",
+      "declaredPath": "/exams/blind-eval",
+      "prefix": "/api/research/rsi-personal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-personal/templates",
+      "source": "app/research_web/rsi_personal_exam/routes.py",
+      "declaredPath": "/templates",
+      "prefix": "/api/research/rsi-personal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-personal/templates/diff",
+      "source": "app/research_web/rsi_personal_exam/routes.py",
+      "declaredPath": "/templates/diff",
+      "prefix": "/api/research/rsi-personal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-personal/templates",
+      "source": "app/research_web/rsi_personal_exam/routes.py",
+      "declaredPath": "/templates",
+      "prefix": "/api/research/rsi-personal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-personal/templates/{template_id}/branch",
+      "source": "app/research_web/rsi_personal_exam/routes.py",
+      "declaredPath": "/templates/{template_id}/branch",
+      "prefix": "/api/research/rsi-personal"
+    },
+    {
+      "method": "POST",
+      "path": "/api/research/rsi-personal/templates/{template_id}/dry-run",
+      "source": "app/research_web/rsi_personal_exam/routes.py",
+      "declaredPath": "/templates/{template_id}/dry-run",
+      "prefix": "/api/research/rsi-personal"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-matrix/audit",
+      "source": "app/research_web/rsi_matrix/routes.py",
+      "declaredPath": "/audit",
+      "prefix": "/api/research/rsi-matrix"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/rsi-matrix/questions",
+      "source": "app/research_web/rsi_matrix/routes.py",
+      "declaredPath": "/questions",
+      "prefix": "/api/research/rsi-matrix"
     }
   ],
   "visualReview": "docs/architecture/research-web/visual-review.json",

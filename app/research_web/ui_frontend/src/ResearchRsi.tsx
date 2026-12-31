@@ -38,6 +38,10 @@ import './styles/rsi-workbench-m5m7.css';
 const LazyAutopilotResearchHub = lazy(() => import('./rsi600/AutopilotResearchHub'));
 const LazyStrategyStudioWorkspace = lazy(() => import('./rsi600/StrategyStudioWorkspace'));
 const LazyKnowledgeGraphWorkspace = lazy(() => import('./rsi600/KnowledgeGraphWorkspace'));
+const LazyDeepResearchCenter = lazy(() => import('./rsi600/DeepResearchCenter'));
+const LazyPortfolioDecisionCenter = lazy(() => import('./rsi600/PortfolioDecisionCenter'));
+const LazyPersonalExamHub = lazy(() => import('./rsi600/PersonalExamHub'));
+const LazyRsi600MatrixPanel = lazy(() => import('./rsi600/Rsi600MatrixPanel'));
 const LazyRsiForecastLedgerPanel = lazy(() => import('./rsi/RsiForecastLedgerPanel'));
 const LazyRsiEvolutionCenterPanel = lazy(() =>
   import('./rsi/RsiEvolutionCenterPanel').then(m => ({ default: m.RsiEvolutionCenterPanel })),
@@ -49,6 +53,10 @@ type Wave11SubView =
   | 'autopilot'
   | 'studio'
   | 'knowledge'
+  | 'deep'
+  | 'portfolio'
+  | 'personal'
+  | 'matrix'
   | 'forecasts'
   | 'evolution'
   | 'prelive';
@@ -58,6 +66,10 @@ function parseWave11SubView(raw: string, hasProject: boolean): Wave11SubView {
     raw === 'autopilot' ||
     raw === 'studio' ||
     raw === 'knowledge' ||
+    raw === 'deep' ||
+    raw === 'portfolio' ||
+    raw === 'personal' ||
+    raw === 'matrix' ||
     raw === 'forecasts' ||
     raw === 'evolution'
   ) {
@@ -136,6 +148,10 @@ function Wave11SubNav({
         { id: 'autopilot', label: '自主投研' },
         { id: 'studio', label: '策略工坊' },
         { id: 'knowledge', label: '知识图谱' },
+        { id: 'deep', label: '深度投研' },
+        { id: 'portfolio', label: '组合决策' },
+        { id: 'personal', label: '个人考场' },
+        { id: 'matrix', label: '600问总览' },
         { id: 'forecasts', label: '预测账本' },
         { id: 'evolution', label: '进化中心' },
         { id: 'prelive', label: '实盘自检' },
@@ -145,6 +161,10 @@ function Wave11SubNav({
         { id: 'autopilot', label: '自主投研' },
         { id: 'studio', label: '策略工坊' },
         { id: 'knowledge', label: '知识图谱' },
+        { id: 'deep', label: '深度投研' },
+        { id: 'portfolio', label: '组合决策' },
+        { id: 'personal', label: '个人考场' },
+        { id: 'matrix', label: '600问总览' },
         { id: 'forecasts', label: '预测账本' },
         { id: 'evolution', label: '进化中心' },
       ];
@@ -1466,6 +1486,25 @@ export function ResearchRsi({ hash }: { hash: string }) {
           accountId={account || undefined}
           fetchJson={rsi600Request}
         />
+      </Suspense>
+    ) : effectiveSubView === 'deep' ? (
+      <Suspense fallback={<StateView variant="loading" layout="table" title="加载深度投研" />}>
+        <LazyDeepResearchCenter fetchJson={rsi600Request} />
+      </Suspense>
+    ) : effectiveSubView === 'portfolio' ? (
+      <Suspense fallback={<StateView variant="loading" layout="table" title="加载组合决策" />}>
+        <LazyPortfolioDecisionCenter fetchJson={rsi600Request} />
+      </Suspense>
+    ) : effectiveSubView === 'personal' ? (
+      <Suspense fallback={<StateView variant="loading" layout="table" title="加载个人考场" />}>
+        <LazyPersonalExamHub
+          accountId={account || undefined}
+          fetchJson={rsi600Request}
+        />
+      </Suspense>
+    ) : effectiveSubView === 'matrix' ? (
+      <Suspense fallback={<StateView variant="loading" layout="table" title="加载 600 问总览" />}>
+        <LazyRsi600MatrixPanel fetchJson={rsi600Request} />
       </Suspense>
     ) : effectiveSubView === 'forecasts' ? (
       <Suspense fallback={<StateView variant="loading" layout="table" title="加载预测账本" />}>
