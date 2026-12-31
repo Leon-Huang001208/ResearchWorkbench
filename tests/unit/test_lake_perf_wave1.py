@@ -1342,3 +1342,361 @@ def test_multi_asset_sync_records_lake_ingest_run_without_double_counting(
         ).fetchone()
         assert int(bond_cat["row_count"]) == 102
         assert bond_cat["max_date"] == "2026-12-30"
+
+
+# ---------------------------------------------------------------------------
+# Wave 3 Track C: Incremental `sync_runs`-Aware Parquet Export & DuckDB Parity
+# ---------------------------------------------------------------------------
+
+
+def test_wave3_incremental_dirty_parquet_export_and_hive_years_offline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lake_root = tmp_path / "inc_offline_lake"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    kdb_path = lake_root / "knowledge" / "knowledge.sqlite3"
+    ls.ensure_databases(db_path=db_path, knowledge_path=kdb_path)
+
+    with ls.connect_research(db_path=db_path, readonly=False) as conn:
+        conn.execute(
+            "INSERT INTO dim_assets (symbol, code, name, asset_type, exchange, board_type, as_of_date, source) "
+            "VALUES ('600519.SH', '600519', '贵州茅台', 'stock', 'SH', 'MAIN', '2026-12-29', 'test')"
+        )
+        conn.executemany(
+            """
+            INSERT INTO bars_daily_raw
+            (symbol, trade_date, asset_type, open, high, low, close, available_at, pit_basis, source)
+            VALUES (?, ?, 'stock', 100.0, 102.0, 99.0, 101.0, ?, 'vendor_native', 'test')
+            """,
+            [
+                ("600519.SH", "2024-12-31", "2024-12-31"),
+                ("600519.SH", "2025-12-31", "2025-12-31"),
+                ("600519.SH", "2026-12-29", "2026-12-29"),
+            ],
+        )
+        ls.refresh_data_catalog_stats(conn, tables=["bars_daily_raw", "dim_assets"])
+
+    exported_copy_calls: list[str] = []
+
+    class _IncFakeDuckDB(_FakeDuckDBConn):
+        def execute(self, sql: str) -> _FakeResult:
+            upper = sql.strip().upper()
+            if upper.startswith("COPY ("):
+                exported_copy_calls.append(sql)
+                to_idx = sql.index(") TO '") + len(") TO '")
+                end_idx = sql.index("'", to_idx)
+                target = Path(sql[to_idx:end_idx])
+                if "PARTITION_BY (YEAR)" in upper:
+                    for yr in ("2024", "2025", "2026"):
+                        p = target / f"year={yr}" / "data_0.parquet"
+                        p.parent.mkdir(parents=True, exist_ok=True)
+                        p.write_bytes(f"PAR1-{yr}".encode())
+                    return _FakeResult([(3,)])
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"PAR1-part")
+                return _FakeResult([(1,)])
+            return super().execute(sql)
+
+    def _fake_connect(path_str: str) -> _IncFakeDuckDB:
+        return _IncFakeDuckDB(
+            sqlite_installed=True,
+            sqlite_loaded=True,
+            row_counts={"bars_daily_raw": 3, "dim_assets": 1},
+            staging_path=Path(path_str),
+        )
+
+    fake_duckdb_mod = types.ModuleType("duckdb")
+    fake_duckdb_mod.connect = _fake_connect  # type: ignore[attr-defined]
+    fake_duckdb_mod.Error = RuntimeError  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "duckdb", fake_duckdb_mod)
+
+    # 1. First incremental run exports everything & persists manifest
+    res1 = edp.export_lake_to_parquet_and_duckdb(
+        db_path=db_path,
+        knowledge_path=kdb_path,
+        lake_root=lake_root,
+        tables=["bars_daily_raw", "dim_assets"],
+        hive_partition_bars=True,
+        incremental_dirty=True,
+    )
+    assert res1["bars_daily_raw"]["skipped_incremental"] is False
+    assert res1["dim_assets"]["skipped_incremental"] is False
+    assert set(res1["bars_daily_raw"]["years_exported"]) == {"2024", "2025", "2026"}
+    manifest_path = lake_root / "lake" / edp.MANIFEST_FILENAME
+    assert manifest_path.is_file()
+
+    # 2. Second incremental run with zero mutations skips BOTH tables!
+    exported_copy_calls.clear()
+    res2 = edp.export_lake_to_parquet_and_duckdb(
+        db_path=db_path,
+        knowledge_path=kdb_path,
+        lake_root=lake_root,
+        tables=["bars_daily_raw", "dim_assets"],
+        hive_partition_bars=True,
+        incremental_dirty=True,
+    )
+    assert res2["bars_daily_raw"]["skipped_incremental"] is True
+    assert res2["bars_daily_raw"]["engine"] == "cached_clean"
+    assert res2["dim_assets"]["skipped_incremental"] is True
+    assert res2["dim_assets"]["engine"] == "cached_clean"
+    assert exported_copy_calls == []
+
+    # 3. Mutate ONLY 2026 bars + record sync_run + bump data_catalog -> re-exports ONLY year=2026!
+    with ls.connect_research(db_path=db_path, readonly=False) as conn:
+        conn.execute("""
+            INSERT INTO bars_daily_raw
+            (symbol, trade_date, asset_type, open, high, low, close, available_at, pit_basis, source)
+            VALUES ('600519.SH', '2026-12-30', 'stock', 101.0, 103.0, 100.0, 102.5, '2026-12-30', 'vendor_native', 'test')
+            """)
+        ls.refresh_data_catalog_stats(conn, tables=["bars_daily_raw"])
+        ls.record_sync_run(
+            conn,
+            run_id="run_w3_inc_1",
+            pipeline_name="daily_equity_sync",
+            status="succeeded",
+            started_at="2099-01-01T00:00:00+00:00",
+            finished_at="2099-01-01T00:01:00+00:00",
+            rows_written=1,
+            detail={"tables_touched": ["bars_daily_raw"], "trade_date": "2026-12-30"},
+        )
+
+    exported_copy_calls.clear()
+    res3 = edp.export_lake_to_parquet_and_duckdb(
+        db_path=db_path,
+        knowledge_path=kdb_path,
+        lake_root=lake_root,
+        tables=["bars_daily_raw", "dim_assets"],
+        hive_partition_bars=True,
+        incremental_dirty=True,
+    )
+    assert res3["dim_assets"]["skipped_incremental"] is True
+    assert res3["bars_daily_raw"]["skipped_incremental"] is False
+    assert res3["bars_daily_raw"]["years_exported"] == ["2026"]
+    assert res3["bars_daily_raw"]["years_cached"] == ["2024", "2025"]
+    assert len(exported_copy_calls) == 1
+    assert "2026-01-01" in exported_copy_calls[0]
+
+    # 4. CLI `--full` forces full re-export even when clean
+    exported_copy_calls.clear()
+    rc = edp.main(
+        [
+            "--db-path",
+            str(db_path),
+            "--knowledge-path",
+            str(kdb_path),
+            "--lake-root",
+            str(lake_root),
+            "--tables",
+            "bars_daily_raw,dim_assets",
+            "--hive-bars",
+            "--full",
+        ]
+    )
+    assert rc == 0
+    assert len(exported_copy_calls) >= 2
+
+
+def test_wave3_real_duckdb_incremental_export_and_local_store_accel_parity(
+    tmp_path: Path,
+) -> None:
+    """Real DuckDB 2.0.1 + PyArrow parity test (runs live in WorkDisk zero-pydantic Python)."""
+    import importlib.util
+    import os
+
+    duckdb = pytest.importorskip("duckdb")
+    pytest.importorskip("pyarrow")
+
+    # Load L1 `duckdb_accel.py` directly so zero-pydantic WorkDisk Python can verify parity
+    accel_path = (
+        Path(__file__).resolve().parents[2]
+        / "app"
+        / "research_web"
+        / "local_store"
+        / "lake_reader"
+        / "duckdb_accel.py"
+    )
+    accel_spec = importlib.util.spec_from_file_location("_w3_local_duckdb_accel", accel_path)
+    assert accel_spec is not None and accel_spec.loader is not None
+    accel_mod = importlib.util.module_from_spec(accel_spec)
+    accel_spec.loader.exec_module(accel_mod)
+    compute_bars_date_bounds_by_type_accelerated = (
+        accel_mod.compute_bars_date_bounds_by_type_accelerated
+    )
+    compute_valuation_percentile_cross_section = (
+        accel_mod.compute_valuation_percentile_cross_section
+    )
+    fetch_bars_batch_accelerated = accel_mod.fetch_bars_batch_accelerated
+
+    lake_root = tmp_path / "real_w3_inc_lake"
+    db_path = lake_root / "lake" / "research.sqlite3"
+    kdb_path = lake_root / "knowledge" / "knowledge.sqlite3"
+    ls.ensure_databases(db_path=db_path, knowledge_path=kdb_path)
+
+    with ls.connect_research(db_path=db_path, readonly=False) as conn:
+        conn.executemany(
+            "INSERT INTO dim_assets (symbol, code, name, asset_type, exchange, board_type, as_of_date, source) "
+            "VALUES (?, ?, ?, ?, 'SH', 'MAIN', '2026-12-29', 'test')",
+            [
+                ("600519.SH", "600519", "贵州茅台", "stock"),
+                ("601318.SH", "601318", "中国平安", "stock"),
+                ("000300.SH", "000300", "沪深300", "benchmark"),
+            ],
+        )
+        conn.executemany(
+            """
+            INSERT INTO bars_daily_raw
+            (symbol, trade_date, asset_type, open, high, low, close, volume, amount,
+             pe_ttm, pb_mrq, ps_ttm, available_at, pit_basis, source)
+            VALUES (?, ?, ?, 100.0, 102.0, 99.0, ?, 1000.0, 100000.0, ?, ?, ?, ?, 'vendor_native', 'baostock')
+            """,
+            [
+                ("600519.SH", "2024-12-31", "stock", 1500.0, 22.0, 7.0, 10.0, "2024-12-31"),
+                ("600519.SH", "2025-12-31", "stock", 1550.0, 24.0, 7.5, 10.5, "2025-12-31"),
+                ("600519.SH", "2026-12-29", "stock", 1600.0, 28.0, 8.0, 11.0, "2026-12-29"),
+                ("601318.SH", "2025-12-31", "stock", 50.0, 10.0, 1.1, 0.9, "2025-12-31"),
+                ("601318.SH", "2026-12-29", "stock", 52.0, 8.0, 1.0, 0.8, "2026-12-29"),
+                ("000300.SH", "2026-12-29", "benchmark", 4000.0, None, None, None, "2026-12-29"),
+            ],
+        )
+        conn.executemany(
+            """
+            INSERT INTO adjustment_factors
+            (symbol, trade_date, adj_factor, cum_factor, available_at, pit_basis, source)
+            VALUES (?, ?, ?, ?, ?, 'vendor_native', 'baostock')
+            """,
+            [
+                ("600519.SH", "2024-12-31", 0.9, 1.0, "2024-12-31"),
+                ("600519.SH", "2025-12-31", 1.0, 1.1111111111, "2025-12-31"),
+            ],
+        )
+        ls.refresh_data_catalog_stats(
+            conn, tables=["bars_daily_raw", "dim_assets", "adjustment_factors"]
+        )
+
+    # 1. Full initial Hive export
+    r1 = edp.export_lake_to_parquet_and_duckdb(
+        db_path=db_path,
+        knowledge_path=kdb_path,
+        lake_root=lake_root,
+        hive_partition_bars=True,
+        incremental_dirty=True,
+    )
+    assert set(r1["bars_daily_raw"]["years_exported"]) == {"2024", "2025", "2026"}
+    hive_root = lake_root / "lake" / "bronze" / "bars_daily_raw_hive"
+    yr2024_mtime_before = os.stat(hive_root / "year=2024" / "data_0.parquet").st_mtime_ns
+    yr2025_mtime_before = os.stat(hive_root / "year=2025" / "data_0.parquet").st_mtime_ns
+    dim_mtime_before = os.stat(lake_root / "lake" / "bronze" / "dim_assets.parquet").st_mtime_ns
+
+    # 2. Add ONE 2026 bar + bump catalog -> incremental export ONLY rewrites year=2026!
+    time.sleep(0.02)
+    with ls.connect_research(db_path=db_path, readonly=False) as conn:
+        conn.execute("""
+            INSERT INTO bars_daily_raw
+            (symbol, trade_date, asset_type, open, high, low, close, volume, amount,
+             pe_ttm, pb_mrq, ps_ttm, available_at, pit_basis, source)
+            VALUES ('600519.SH', '2026-12-30', 'stock', 1605.0, 1620.0, 1600.0, 1615.0,
+                    1200.0, 190000.0, 29.0, 8.2, 11.2, '2026-12-30', 'vendor_native', 'baostock')
+            """)
+        ls.refresh_data_catalog_stats(conn, tables=["bars_daily_raw"])
+
+    r2 = edp.export_lake_to_parquet_and_duckdb(
+        db_path=db_path,
+        knowledge_path=kdb_path,
+        lake_root=lake_root,
+        hive_partition_bars=True,
+        incremental_dirty=True,
+    )
+    assert r2["bars_daily_raw"]["years_exported"] == ["2026"]
+    assert r2["bars_daily_raw"]["years_cached"] == ["2024", "2025"]
+    assert r2["dim_assets"]["skipped_incremental"] is True
+    assert os.stat(hive_root / "year=2024" / "data_0.parquet").st_mtime_ns == yr2024_mtime_before
+    assert os.stat(hive_root / "year=2025" / "data_0.parquet").st_mtime_ns == yr2025_mtime_before
+    assert (
+        os.stat(lake_root / "lake" / "bronze" / "dim_assets.parquet").st_mtime_ns
+        == dim_mtime_before
+    )
+
+    # Verify DuckDB views reflect the updated 2026 row + intact 2024/2025 partitions
+    con_ro = duckdb.connect(str(lake_root / "lake" / "research.duckdb"), read_only=True)
+    try:
+        cnt = int(con_ro.execute("SELECT COUNT(*) FROM bars_daily_raw").fetchone()[0])
+        assert cnt == 7
+        latest_c = float(
+            con_ro.execute(
+                "SELECT close FROM bars_daily_raw WHERE symbol='600519.SH' ORDER BY trade_date DESC LIMIT 1"
+            ).fetchone()[0]
+        )
+        assert latest_c == pytest.approx(1615.0)
+    finally:
+        con_ro.close()
+
+    # 3. Verify local_store/lake_reader DuckDB accelerator parity vs SQLite fallback
+    #    even when a 0-byte WAL file exists with a newer mtime!
+    wal_path = Path(f"{db_path}-wal")
+    wal_path.write_bytes(b"")
+    future_ns = os.stat(db_path).st_mtime_ns + 10_000_000_000
+    os.utime(wal_path, ns=(future_ns, future_ns))
+
+    with ls.connect_research(db_path=db_path, readonly=True) as sconn:
+        bars_dk, fac_dk, eng_b = fetch_bars_batch_accelerated(
+            db_path,
+            sconn,
+            candidates=["600519.SH", "601318.SH"],
+            start_date="2024-01-01",
+            end_date="2026-12-31",
+            as_of_day=None,
+            asset_types=(),
+            adjust="qfq",
+            use_duckdb=True,
+        )
+        bars_sq, fac_sq, eng_sq = fetch_bars_batch_accelerated(
+            db_path,
+            sconn,
+            candidates=["600519.SH", "601318.SH"],
+            start_date="2024-01-01",
+            end_date="2026-12-31",
+            as_of_day=None,
+            asset_types=(),
+            adjust="qfq",
+            use_duckdb=False,
+        )
+        assert eng_b == "duckdb_parquet"
+        assert eng_sq == "sqlite_fallback"
+        assert [r["trade_date"] for r in bars_dk["600519.SH"]] == [
+            r["trade_date"] for r in bars_sq["600519.SH"]
+        ]
+        assert fac_dk == fac_sq
+
+        bounds_dk, eng_bnd = compute_bars_date_bounds_by_type_accelerated(
+            db_path, sconn, ["stock", "benchmark"], use_duckdb=True
+        )
+        bounds_sq, eng_bnd_sq = compute_bars_date_bounds_by_type_accelerated(
+            db_path, sconn, ["stock", "benchmark"], use_duckdb=False
+        )
+        assert eng_bnd == "duckdb_parquet"
+        assert eng_bnd_sq == "sqlite_fallback"
+        assert bounds_dk == bounds_sq
+
+        val_dk = compute_valuation_percentile_cross_section(
+            db_path, sconn, symbols=["600519.SH", "601318.SH"], use_duckdb=True
+        )
+        val_sq = compute_valuation_percentile_cross_section(
+            db_path, sconn, symbols=["600519.SH", "601318.SH"], use_duckdb=False
+        )
+        for sym in ("600519.SH", "601318.SH"):
+            assert val_dk[sym]["engine"] == "duckdb_parquet"
+            assert val_sq[sym]["engine"] == "sqlite_fallback"
+            for fld in (
+                "close",
+                "pe_ttm",
+                "pb_mrq",
+                "ps_ttm",
+                "pe_ttm_hist_pct",
+                "pb_mrq_hist_pct",
+                "ps_ttm_hist_pct",
+                "pe_ttm_xsec_pct",
+                "pb_mrq_xsec_pct",
+                "ps_ttm_xsec_pct",
+            ):
+                assert val_dk[sym][fld] == pytest.approx(val_sq[sym][fld], abs=1e-2)
