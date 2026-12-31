@@ -17,7 +17,6 @@ from .exceptions import (
 from .facade import ZhiQiuCrawler
 from .pdf_utils import PDFMetadata, extract_pdf_text, verify_pdf_bytes
 from .pool import ZhiQiuAccountPool
-from .processor import ReportProcessor
 from .utils import rsa_encrypt
 
 __all__ = [
@@ -28,7 +27,6 @@ __all__ = [
     "DetectionConfig",
     "HumanSchedulePolicy",
     "PDFMetadata",
-    "ReportProcessor",
     "ZhiQiuAccountPool",
     "ZhiQiuAuthError",
     "ZhiQiuCaptchaError",

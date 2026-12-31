@@ -11,9 +11,10 @@ import pandas as pd
 
 from core.contracts import DocumentEnvelope
 from core.observability import get_logger
-from data_layer.adapters.base import BaseDataAdapter
-from data_layer.adapters.wind import formulas as wf
-from data_layer.adapters.wind.client import WindExcelClient
+
+from . import formulas as wf
+from .base import BaseDataAdapter
+from .client import WindExcelClient
 
 logger = get_logger(__name__)
 

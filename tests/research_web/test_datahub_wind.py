@@ -197,8 +197,8 @@ def test_wind_broker_rejects_financial_semantics_it_cannot_fulfill(financial_bro
 
 @pytest.mark.asyncio
 async def test_wind_provider_uses_owned_isolated_adapter_and_closes_it(monkeypatch):
+    from app.research_web.datahub import wind_client as wind_module
     from app.research_web.datahub.providers_wind import fetch
-    from data_layer.adapters import wind as wind_module
 
     client_token = object()
     client_options = {}

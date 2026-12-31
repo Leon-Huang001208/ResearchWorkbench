@@ -1182,7 +1182,9 @@ def test_macos_wind_verifier_uses_isolated_wind_client(tmp_path, monkeypatch):
         lambda: events.append("launch-excel"),
         raising=False,
     )
-    monkeypatch.setattr("data_layer.adapters.wind.client.WindExcelClient", FakeWindClient)
+    monkeypatch.setattr(
+        "app.research_web.datahub.wind_client.client.WindExcelClient", FakeWindClient
+    )
 
     result = verifiers._verify_wind_formula(run_root, reported.append)
 
@@ -1223,7 +1225,9 @@ def test_macos_wind_verifier_maps_security_dialog_to_authorization_required(tmp_
     )
     monkeypatch.setattr(verifiers, "_launch_macos_excel", lambda: None)
     monkeypatch.setattr(verifiers, "_wind_security_verification_required", lambda: True)
-    monkeypatch.setattr("data_layer.adapters.wind.client.WindExcelClient", FakeWindClient)
+    monkeypatch.setattr(
+        "app.research_web.datahub.wind_client.client.WindExcelClient", FakeWindClient
+    )
 
     result = verifiers._verify_wind_formula(tmp_path)
 

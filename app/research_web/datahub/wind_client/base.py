@@ -1,7 +1,7 @@
 """数据适配器基类"""
 
 from abc import ABC
-from datetime import datetime
+from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
@@ -36,7 +36,7 @@ class BaseDataAdapter(DataAdapter, ABC):
     ) -> DocumentEnvelope:
         """创建 DocumentEnvelope"""
         doc_id = self._generate_idempotency_key(content)
-        now = datetime.utcnow()
+        now = datetime.now(UTC)
 
         return DocumentEnvelope(
             doc_id=doc_id,
@@ -59,6 +59,6 @@ class BaseDataAdapter(DataAdapter, ABC):
                 result = self.parse(source, **kwargs)
                 results.append(result)
                 logger.debug(f"Successfully parsed source: {source!r}")
-            except Exception as e:
-                logger.error(f"Failed to parse source {source!r}: {e}", exc_info=True)
+            except Exception:
+                logger.exception("Failed to parse source %r", source)
         return results

@@ -15,6 +15,11 @@ def test_repo_passes_layer_boundary_contract() -> None:
     report = check_layer_boundaries(REPO_ROOT)
     assert report["filesScanned"] > 100
     assert report["violations"] == [], json.dumps(report["violations"], indent=2)
+    rules_by_id = {rule["id"]: rule for rule in report["rules"]}
+    assert rules_by_id["core_legacy_ratchet"]["matchingFiles"] == 0
+    assert rules_by_id["core_legacy_ratchet"]["matchingImports"] == 0
+    assert rules_by_id["web_data_layer_ratchet"]["matchingFiles"] == 0
+    assert rules_by_id["web_data_layer_ratchet"]["matchingImports"] == 0
 
 
 def test_hard_deny_catches_web_importing_research_engine_and_legacy(tmp_path: Path) -> None:

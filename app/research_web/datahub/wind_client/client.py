@@ -10,11 +10,12 @@ from datetime import datetime
 from typing import Any
 
 from core.observability import get_logger
-from data_layer.adapters.wind.excel_instances import (
+
+from .excel_instances import (
     prepare_macos_excel_compat,
     running_excel_apps,
 )
-from data_layer.adapters.wind.exceptions import (
+from .exceptions import (
     WindCleanupError,
     WindFormulaError,
     WindNotConnectedError,
