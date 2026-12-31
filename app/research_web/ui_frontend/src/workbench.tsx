@@ -1,4 +1,6 @@
 import {
+  Component,
+  Fragment,
   Suspense,
   lazy,
   memo,
@@ -8,11 +10,12 @@ import {
   useRef,
   useState,
   type ComponentType,
+  type ErrorInfo,
   type ReactNode,
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { Field, GlassCard, Select, StateView } from './components';
+import { Button, Field, GlassCard, Select, StateView } from './components';
 import { ContextPanel, type ContextPanelProps } from './ContextPanel';
 import { applyStartupDefaultHome } from './device-prefs';
 import { PrimaryRail, type PrimaryRailProps } from './PrimaryRail';
@@ -275,6 +278,181 @@ function WorkspaceRouteFallback({ layout = 'cards' }: { layout?: RouteSkeletonLa
       <StateView variant="loading" layout={layout} title="加载工作区" />
     </div>
   );
+}
+
+const SECRET_ERROR_PATTERNS: Array<[RegExp, string]> = [
+  [/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]'],
+  [/\bsk-[A-Za-z0-9_-]{8,}\b/g, '[redacted-key]'],
+  [/\b(?:api[_-]?key|token|secret|password|authorization)\s*[:=]\s*[^\s,;'"&]+/gi, '$&'.slice(0, 0) + '[redacted]'],
+];
+
+export function sanitizeWorkspaceErrorMessage(error: unknown): string {
+  const raw =
+    error instanceof Error
+      ? error.message || error.name
+      : typeof error === 'string'
+        ? error
+        : '';
+  let cleaned = raw.replace(/\s+/g, ' ').trim();
+  for (const [pattern, replacement] of SECRET_ERROR_PATTERNS) {
+    cleaned = cleaned.replace(pattern, replacement);
+  }
+  if (cleaned.length > 180) {
+    cleaned = `${cleaned.slice(0, 177).trimEnd()}...`;
+  }
+  return cleaned;
+}
+
+export interface WorkspaceErrorBoundaryProps {
+  moduleKey: string;
+  moduleLabel?: string;
+  children: ReactNode;
+}
+
+interface WorkspaceErrorBoundaryState {
+  hasError: boolean;
+  errorSummary: string;
+  retryNonce: number;
+}
+
+export class WorkspaceErrorBoundary extends Component<
+  WorkspaceErrorBoundaryProps,
+  WorkspaceErrorBoundaryState
+> {
+  constructor(props: WorkspaceErrorBoundaryProps) {
+    super(props);
+    this.state = { hasError: false, errorSummary: '', retryNonce: 0 };
+  }
+
+  static getDerivedStateFromError(error: unknown): Partial<WorkspaceErrorBoundaryState> {
+    return {
+      hasError: true,
+      errorSummary: sanitizeWorkspaceErrorMessage(error),
+    };
+  }
+
+  componentDidUpdate(prevProps: WorkspaceErrorBoundaryProps) {
+    if (prevProps.moduleKey !== this.props.moduleKey && this.state.hasError) {
+      this.setState({ hasError: false, errorSummary: '' });
+    }
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    const stackLines = String(info?.componentStack || '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .slice(0, 4);
+    try {
+      globalThis.console?.error?.('[ResearchWeb] workspace_render_failed', {
+        module: this.props.moduleKey,
+        errorName: error?.name || 'Error',
+        message: sanitizeWorkspaceErrorMessage(error),
+        componentStack: stackLines,
+      });
+    } catch {
+      /* ignore console failures in restricted hosts */
+    }
+  }
+
+  private handleRetry = () => {
+    this.setState((prev) => ({
+      hasError: false,
+      errorSummary: '',
+      retryNonce: prev.retryNonce + 1,
+    }));
+  };
+
+  render() {
+    if (this.state.hasError) {
+      const heading = this.props.moduleLabel
+        ? `${this.props.moduleLabel}模块加载异常`
+        : '当前模块加载异常';
+      return (
+        <div
+          className="page-content rwb-workspace-error-boundary"
+          role="alert"
+          data-workspace-error-boundary={this.props.moduleKey}
+        >
+          <div className="rwb-workspace-error-panel">
+            <h2 className="rwb-workspace-error-title">{heading}</h2>
+            <p className="rwb-workspace-error-desc">
+              已隔离此工作区异常，其他模块仍可正常切换与使用。
+            </p>
+            {this.state.errorSummary ? (
+              <p className="rwb-workspace-error-detail">{this.state.errorSummary}</p>
+            ) : null}
+            <div className="rwb-workspace-error-actions">
+              <Button
+                variant="primary"
+                size="sm"
+                data-workspace-error-retry=""
+                onClick={this.handleRetry}
+              >
+                重新加载当前模块
+              </Button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return <Fragment key={this.state.retryNonce}>{this.props.children}</Fragment>;
+  }
+}
+
+function isEditableBlockTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el || typeof el !== 'object') return false;
+  const tag = String(el.tagName || '').toUpperCase();
+  if (tag === 'TEXTAREA') return true;
+  if (el.isContentEditable) return true;
+  if (typeof el.closest === 'function') {
+    if (el.closest('textarea, [contenteditable="true"], [contenteditable=""]')) return true;
+  }
+  return false;
+}
+
+export function focusQuickSearchFromShortcut(doc: Document | undefined = globalThis.document): boolean {
+  if (!doc || typeof doc.querySelector !== 'function') return false;
+  const bottomInput = doc.querySelector<HTMLInputElement>(
+    '#rwb-global-quick-search .rwb-gqs-input, .rwb-gqs-input',
+  );
+  if (bottomInput && !bottomInput.disabled && !bottomInput.hidden) {
+    bottomInput.focus({ preventScroll: true });
+    if (typeof bottomInput.select === 'function' && bottomInput.value) {
+      bottomInput.select();
+    }
+    return true;
+  }
+  const topbarInput = doc.querySelector<HTMLInputElement>('#global-search, [data-global-search]');
+  if (topbarInput && !topbarInput.disabled && !topbarInput.closest?.('[hidden]')) {
+    topbarInput.focus({ preventScroll: true });
+    if (typeof topbarInput.select === 'function' && topbarInput.value) {
+      topbarInput.select();
+    }
+    return true;
+  }
+  const trigger = doc.querySelector<HTMLElement>('[data-toggle-search]');
+  if (trigger && typeof trigger.click === 'function') {
+    trigger.click();
+    return true;
+  }
+  return false;
+}
+
+export function handleGlobalQuickSearchShortcut(
+  event: KeyboardEvent,
+  doc: Document | undefined = globalThis.document,
+): boolean {
+  if (event.isComposing || event.defaultPrevented || event.altKey || event.shiftKey) return false;
+  const isCmdOrCtrlK = (event.metaKey || event.ctrlKey) && String(event.key || '').toLowerCase() === 'k';
+  if (!isCmdOrCtrlK) return false;
+  if (isEditableBlockTarget(event.target)) return false;
+  const focused = focusQuickSearchFromShortcut(doc);
+  if (focused) {
+    event.preventDefault();
+  }
+  return focused;
 }
 
 const EMPTY_NOTICES: WorkspaceNotice[] = [];
@@ -624,7 +802,18 @@ function Workbench({
     const node = content.current;
     if (!node || (preserveFinGPT && node.querySelector('.fingpt-native-frame'))) return;
     if (lastPainted.current?.node !== node || lastPainted.current.page !== page) {
-      node.innerHTML = page;
+      if (typeof DOMParser !== 'undefined') {
+        const parsedNodes = parseMarkupIntoNodes(page);
+        if (typeof node.replaceChildren === 'function') {
+          node.replaceChildren(...parsedNodes);
+        } else {
+          while (node.firstChild) node.removeChild(node.firstChild);
+          for (const child of parsedNodes) node.appendChild(child);
+        }
+      } else {
+        // Minimal Node FakeDOM test harnesses lack DOMParser and parse via innerHTML.
+        node.innerHTML = page;
+      }
       lastPainted.current = { node, page };
     }
     if (appearance) node.querySelector('[data-workbench-appearance]')?.replaceWith(settingsHost);
@@ -866,13 +1055,57 @@ function Workbench({
       if (!el?.closest?.('.rwb-dock-flyout')) return;
       prefetchFromEventTarget(el);
     };
+    const onGlobalShortcut = (event: KeyboardEvent) => {
+      handleGlobalQuickSearchShortcut(event, document);
+    };
     document.addEventListener('mouseover', onFlyoutIntent);
     document.addEventListener('focusin', onFlyoutIntent);
+    window?.addEventListener?.('keydown', onGlobalShortcut);
     return () => {
       document.removeEventListener('mouseover', onFlyoutIntent);
       document.removeEventListener('focusin', onFlyoutIntent);
+      window?.removeEventListener?.('keydown', onGlobalShortcut);
     };
   }, []);
+
+  const activeWorkspaceKey = reactFinGPT
+    ? 'fingpt'
+    : market
+      ? 'market'
+      : assets
+        ? 'assets'
+        : intel
+          ? 'intel'
+          : logic
+            ? 'logic'
+            : strategyMacro
+              ? 'strategy-macro'
+              : strategyFrameworks
+                ? 'strategy-frameworks'
+                : strategyJournal
+                  ? 'strategy-journal'
+                  : strategyEtf
+                    ? 'strategy-etf'
+                    : simulation
+                      ? 'simulation'
+                      : skills
+                        ? 'skills'
+                        : delivery
+                          ? 'delivery'
+                          : reports
+                            ? 'reports'
+                            : topics
+                              ? 'topics'
+                              : operations
+                                ? 'operations'
+                                : progress
+                                  ? 'progress'
+                                  : accountHistory
+                                    ? 'account-history'
+                                    : isTodayView
+                                      ? 'today'
+                                      : rail.page || 'workspace';
+  const activeWorkspaceLabel = effectiveTopbar.breadcrumb?.moduleLabel || undefined;
 
   return (
     <>
@@ -905,21 +1138,28 @@ function Workbench({
           ) : null}
         </div>
         <main id="main" tabIndex={-1}>
-          <LazyRouteHost
-            entry={settings ? null : activeMainLazyEntry}
-            layout={activeMainSkeletonLayout}
-            render={() =>
-              settings ? (lastBackgroundRef.current?.main ?? null) : renderNonSettingsMain()
-            }
-          />
+          <WorkspaceErrorBoundary
+            moduleKey={settings ? 'background' : activeWorkspaceKey}
+            moduleLabel={settings ? undefined : activeWorkspaceLabel}
+          >
+            <LazyRouteHost
+              entry={settings ? null : activeMainLazyEntry}
+              layout={activeMainSkeletonLayout}
+              render={() =>
+                settings ? (lastBackgroundRef.current?.main ?? null) : renderNonSettingsMain()
+              }
+            />
+          </WorkspaceErrorBoundary>
           {settings ? (
             <div className="page-content rwb-settings-modal-host" key="rwb-settings-page">
               {noticesHtml ? <ParsedFragmentHost markup={noticesHtml} /> : null}
-              <LazyRouteHost
-                entry={LazySettingsWorkbench}
-                layout="detail"
-                render={() => <MemoSettingsWorkbench {...settings} />}
-              />
+              <WorkspaceErrorBoundary moduleKey="settings" moduleLabel="系统设置">
+                <LazyRouteHost
+                  entry={LazySettingsWorkbench}
+                  layout="detail"
+                  render={() => <MemoSettingsWorkbench {...settings} />}
+                />
+              </WorkspaceErrorBoundary>
             </div>
           ) : null}
         </main>

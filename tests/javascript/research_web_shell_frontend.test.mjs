@@ -276,6 +276,11 @@ test('Wave 3 workbench hover prefetch, token-based skeleton fallback, and Vite c
   assert.match(viteCfg, /cssCodeSplit:\s*false/);
   assert.match(viteCfg, /minifyIdentifiers:\s*true/);
   for (const chunkName of [
+    'ws-shared',
+    'ws-report-shared',
+    'ws-settings-data',
+    'ws-settings-integrations',
+    'ws-settings-admin',
     'ws-fingpt-panel',
     'ws-fingpt-composer',
     'ws-fingpt-terminal',
@@ -289,6 +294,33 @@ test('Wave 3 workbench hover prefetch, token-based skeleton fallback, and Vite c
   ]) {
     assert.ok(viteCfg.includes(`'${chunkName}'`), `vite.config.mjs must define split chunk ${chunkName}`);
   }
+});
+
+test('Wave 4 workbench ErrorBoundary, Cmd/Ctrl+K quick-search shortcut, browser DOMParser path, and print/responsive CSS contracts', () => {
+  const workbenchSrc = read('app/research_web/ui_frontend/src/workbench.tsx');
+  assert.ok(
+    (workbenchSrc.match(/\.innerHTML\b/g) || []).length <= 1,
+    'workbench.tsx may retain at most 1 non-DOMParser FakeDOM fallback .innerHTML',
+  );
+  assert.match(workbenchSrc, /if \(typeof DOMParser !== 'undefined'\)[\s\S]*?parseMarkupIntoNodes\(page\)/);
+  assert.match(workbenchSrc, /export class WorkspaceErrorBoundary\b/);
+  assert.match(workbenchSrc, /data-workspace-error-boundary=/);
+  assert.match(workbenchSrc, /data-workspace-error-retry=/);
+  assert.match(workbenchSrc, /重新加载当前模块/);
+  assert.match(workbenchSrc, /export function sanitizeWorkspaceErrorMessage\(/);
+  assert.match(workbenchSrc, /export function handleGlobalQuickSearchShortcut\(/);
+  assert.match(workbenchSrc, /event\.metaKey \|\| event\.ctrlKey/);
+  assert.match(workbenchSrc, /#rwb-global-quick-search \.rwb-gqs-input/);
+
+  const viteCfg = read('app/research_web/ui_frontend/vite.config.mjs');
+  assert.ok(viteCfg.includes("'ws-ui-core'"), 'vite.config.mjs must isolate leaf primitives in ws-ui-core');
+
+  const shellCss = read('app/research_web/ui_frontend/src/styles/shell.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(shellCss, /@media print\s*\{[\s\S]*?\.primary-rail[\s\S]*?display:\s*none\s*!important;/);
+  assert.match(shellCss, /@media print\s*\{[\s\S]*?break-inside:\s*avoid;/);
+  assert.match(shellCss, /@media \(max-width:\s*80rem\)/);
+  assert.match(shellCss, /@media \(max-width:\s*48rem\)/);
+  assert.match(shellCss, /\.rwb-workspace-error-boundary\s*\{/);
 });
 
 test('Phase 3 M1 workspace-types, workspace-utils, and EventLabSection expose required contracts', () => {
