@@ -18,6 +18,7 @@ from ..models import canonical_json_bytes, normalize_date_str, parse_utc_datetim
 from .helpers import (
     _SHANGHAI_TZ,
     LocalReadThroughPlan,
+    _deduplicate_rows_by_date,
     _lake_window_has_coverage_gap,
     _map_lake_source,
     _resolve_global_commodity_lake_candidates,
@@ -742,6 +743,8 @@ def _plan_bond_data(
         return None
     if not rows_db:
         return None
+    if len(candidates) > 1:
+        rows_db = _deduplicate_rows_by_date(rows_db, date_col="trade_date", symbol_order=candidates)
     bond_dates = {str(r["trade_date"]) for r in rows_db}
     if _lake_window_has_coverage_gap(
         bond_dates,
@@ -852,6 +855,10 @@ def _plan_fund_data(
         return None
     if not rows_db:
         return None
+    if len(candidates) > 1:
+        rows_db = _deduplicate_rows_by_date(
+            rows_db, date_col="business_date", symbol_order=candidates
+        )
     nav_dates = {str(r["business_date"]) for r in rows_db}
     if (start_d is not None or end_d is not None) and _lake_window_has_coverage_gap(
         nav_dates,

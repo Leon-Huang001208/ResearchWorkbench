@@ -4782,6 +4782,7 @@ Imports:
 - `store`
 - `sys`
 - `typing`
+- `zoneinfo`
 
 Classes:
 - `DataHubLocalReadThroughMixin`
@@ -4789,6 +4790,9 @@ Classes:
   - methods: _can_plan_wind_gaps, _warehouse_read, _local_store_read, _stitch_local_gaps, _record_tool_telemetry, get_tool_telemetry
 
 Functions:
+- `_local_reader_today_shanghai`
+- `_build_local_gap_fallback_result`
+  - Build a clean local-lake result preserving historical rows when gap patching yields no rows.
 - `_hub_pkg`
 - `_valid_gap_response`
 
@@ -14807,6 +14811,8 @@ Functions:
   - Return True when lake rows do not cover the requested window and should miss to upstream.
 - `_resolve_global_commodity_lake_candidates`
   - Resolve DataHub global commodity codes/aliases (incl. COMEXGC <-> GC.CMX) to lake symbols.
+- `_deduplicate_rows_by_date`
+  - Deduplicate multi-symbol SQLite rows by date, preferring earlier `symbol_order` entries.
 - `_map_lake_source`
 - `_is_live_stock_quote_query`
   - Live stock quote queries (`get_stock_quote`) must bypass local read-through and hit upstream.

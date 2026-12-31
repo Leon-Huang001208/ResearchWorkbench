@@ -1212,6 +1212,7 @@ class DataHub(
             )
             warehouse_result = None
             local_store_result = None
+            local_gap_fallback: list[tuple[providers.Result, Any]] = []
             prepare = getattr(self.warehouse, "prepare", None)
             if callable(prepare):
                 calendar_version = await prepare(
@@ -1233,7 +1234,12 @@ class DataHub(
                 )
                 if warehouse_result is None and not bypass_local_store:
                     local_store_result, resolution = await self._local_store_read(
-                        sid, query, resolution, call_id=call_id, system_scope=system_scope
+                        sid,
+                        query,
+                        resolution,
+                        call_id=call_id,
+                        system_scope=system_scope,
+                        local_fallback=local_gap_fallback,
                     )
             if not query.refresh and warehouse_result is None and local_store_result is None:
                 for candidate in self.list(sid):
@@ -1378,13 +1384,41 @@ class DataHub(
                 # Live providers cannot prove historical availability. Only a
                 # warehouse or PIT-verified local store view may satisfy this contract.
                 raise StoreError("该历史时点尚无已验证的数据仓库视图", "data_pit_unavailable", 409)
-            if warehouse_result is None and local_store_result is None:
-                resolution = self._authorize_query(
-                    sid,
-                    query,
-                    defer_workload_limit=self._can_plan_wind_gaps(query),
-                    system_scope=system_scope,
+
+            def _resolve_local_gap_fallback(reason: str) -> tuple[providers.Result, Any] | None:
+                if not local_gap_fallback:
+                    return None
+                fb_result, fb_resolution = local_gap_fallback[0]
+                fb_digests = (
+                    fb_result.metadata.get("local_source_digests")
+                    if isinstance(fb_result.metadata, dict)
+                    else None
                 )
+                if isinstance(fb_digests, dict) and any(
+                    self.source_configuration_digest(k) != v for k, v in fb_digests.items()
+                ):
+                    return None
+                log.warning(
+                    "datahub_upstream_fallback_to_local_lake",
+                    capability=getattr(query, "capability", ""),
+                    reason=reason,
+                    local_rows=len(fb_result.rows),
+                )
+                return fb_result, fb_resolution
+
+            if warehouse_result is None and local_store_result is None:
+                try:
+                    resolution = self._authorize_query(
+                        sid,
+                        query,
+                        defer_workload_limit=self._can_plan_wind_gaps(query),
+                        system_scope=system_scope,
+                    )
+                except StoreError as exc:
+                    fb = _resolve_local_gap_fallback(exc.code)
+                    if fb is None:
+                        raise
+                    local_store_result, resolution = fb
             provider_query = resolution.query
             source_label = resolution.provider_id
             log.info("datahub_query_started", session_id=sid, source=source_label)
@@ -1396,9 +1430,22 @@ class DataHub(
             elif local_store_result is not None:
                 result = local_store_result
             else:
-                result, resolution = await self._execute_business(
-                    sid, call_id, query, resolution, system_scope=system_scope
-                )
+                try:
+                    result, resolution = await self._execute_business(
+                        sid, call_id, query, resolution, system_scope=system_scope
+                    )
+                except (StoreError, providers.ProviderError) as exc:
+                    fb = _resolve_local_gap_fallback(str(exc))
+                    if fb is None:
+                        raise
+                    result, resolution = fb
+                    local_store_result = result
+                else:
+                    if not result.rows or result.status in {"empty", "failed"}:
+                        fb = _resolve_local_gap_fallback(f"upstream_{result.status}")
+                        if fb is not None:
+                            result, resolution = fb
+                            local_store_result = result
                 provider_query = resolution.query
                 source_label = resolution.provider_id
                 authorization_fingerprint = self.source_configuration_digest(source_label)
