@@ -28,6 +28,7 @@ from core.observability import get_logger
 from .providers import ProviderError
 
 log = get_logger(__name__)
+_DEFAULT_HTTPX_STREAM = httpx.stream
 
 PROXY_ENV_KEYS: tuple[str, ...] = (
     "HTTP_PROXY",
@@ -534,13 +535,23 @@ def sync_httpx_bytes_with_retry(
     last_error: ProviderError | None = None
     started = time.perf_counter()
     owned = client is None
-    eff_client = client or httpx.Client(
-        **build_httpx_client_kwargs(
-            timeout=timeout,
-            transport=transport,
-            strip_proxy=strip_proxy,
+    use_module_stream = owned and transport is None and httpx.stream is not _DEFAULT_HTTPX_STREAM
+    eff_client = (
+        None
+        if use_module_stream
+        else (
+            client
+            or httpx.Client(
+                **build_httpx_client_kwargs(
+                    timeout=timeout,
+                    transport=transport,
+                    strip_proxy=strip_proxy,
+                )
+            )
         )
     )
+    if owned and eff_client is not None:
+        eff_client.__enter__()
 
     try:
         for attempt in range(1, eff_policy.max_attempts + 1):
@@ -555,7 +566,18 @@ def sync_httpx_bytes_with_retry(
                 req_kwargs["timeout"] = float(timeout)
 
             try:
-                with eff_client.stream(method, url, **req_kwargs) as response:
+                if use_module_stream:
+                    stream_cm = httpx.stream(
+                        method,
+                        url,
+                        follow_redirects=False,
+                        trust_env=not strip_proxy,
+                        **req_kwargs,
+                    )
+                else:
+                    assert eff_client is not None
+                    stream_cm = eff_client.stream(method, url, **req_kwargs)
+                with stream_cm as response:
                     status_code = int(response.status_code)
                     if 300 <= status_code < 400 or getattr(response, "is_redirect", False):
                         raise ProviderError("redirect_denied")
@@ -593,7 +615,12 @@ def sync_httpx_bytes_with_retry(
                         log.warning("datahub_sync_http_status_failed", **status_fields)
                         raise last_error
 
-                    resp_headers = {str(k).lower(): str(v) for k, v in response.headers.items()}
+                    raw_headers = getattr(response, "headers", None)
+                    resp_headers = (
+                        {str(k).lower(): str(v) for k, v in raw_headers.items()}
+                        if raw_headers is not None
+                        else {}
+                    )
                     if max_bytes is not None:
                         raw_len = resp_headers.get("content-length")
                         if raw_len is not None:
@@ -607,7 +634,7 @@ def sync_httpx_bytes_with_retry(
                         chunks.extend(chunk)
                         if max_bytes is not None and len(chunks) > max_bytes:
                             raise ProviderError("response_size_limit")
-                    encoding = response.encoding or "utf-8"
+                    encoding = getattr(response, "encoding", None) or "utf-8"
                     return bytes(chunks), resp_headers, encoding
             except ProviderError as exc:
                 last_error = exc
@@ -651,8 +678,8 @@ def sync_httpx_bytes_with_retry(
                 if delay > 0.0:
                     sleep(delay)
     finally:
-        if owned:
-            eff_client.close()
+        if owned and eff_client is not None:
+            eff_client.__exit__(None, None, None)
 
     raise last_error or ProviderError("provider_error")
 
