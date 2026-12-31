@@ -180,11 +180,8 @@
         "timing_engine",
         "services"
       ],
-      "allowlist": {
-        "core/contracts/signals.py": 1,
-        "core/source_registry.py": 1
-      },
-      "reason": "Freeze legacy reverse imports in core/ at 2 remaining quarantined shim files (retired core/services/__init__.py, core/adapters/event_adapter.py, core/contracts/assets.py); all new core/ modules must remain pure."
+      "allowlist": {},
+      "reason": "Zero legacy reverse imports permitted in core/ (cleared final 2 quarantined shims: core/contracts/signals.py and core/source_registry.py)."
     },
     {
       "id": "web_data_layer_ratchet",
@@ -192,14 +189,12 @@
       "sourcePrefixes": ["app/research_web/"],
       "forbiddenTargets": ["data_layer"],
       "allowlist": {
-        "app/research_web/datahub/connections.py": 1,
-        "app/research_web/datahub/probes.py": 2,
         "app/research_web/datahub/providers_wind.py": 1,
         "app/research_web/datahub/providers_wind_excel_weekly.py": 3,
         "app/research_web/datahub/providers_zhiqiu.py": 2,
         "app/research_web/local_integrations/verifiers.py": 1
       },
-      "reason": "Freeze data_layer bridge imports in app/research_web/ to the 6 existing adapter/verifier files."
+      "reason": "Freeze remaining data_layer bridge imports in app/research_web/ to the 4 existing Wind/ZhiQiu adapter/verifier files (iFinD migrated to app/research_web/datahub/ifind_client/)."
     },
     {
       "id": "research_engine_web_ratchet",

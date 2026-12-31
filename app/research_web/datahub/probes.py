@@ -9,14 +9,14 @@ from importlib.util import find_spec
 from types import SimpleNamespace
 from typing import Any, cast
 
-from core.observability import get_logger
-from data_layer.adapters.ifind.exceptions import (
+from app.research_web.datahub.ifind_client.exceptions import (
     IFinDAuthError,
     IFinDDatasourceError,
     IFinDPermissionError,
     IFinDQuotaExceededError,
     IFinDRateLimitError,
 )
+from core.observability import get_logger
 
 from .connections import CredentialStoreError
 
@@ -89,7 +89,7 @@ def _probe_wind_client(module) -> dict:
 
 
 def _default_ifind_http_client(base_url: str, username: str, password: str):
-    from data_layer.adapters.ifind.http_client import IFinDHTTPClient
+    from app.research_web.datahub.ifind_client.http_client import IFinDHTTPClient
 
     settings = SimpleNamespace(
         IFIND_HTTP_BASE_URL=base_url,

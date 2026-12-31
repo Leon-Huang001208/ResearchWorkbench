@@ -29,9 +29,6 @@ COPY core/__init__.py core/__init__.py
 COPY core/settings core/settings
 COPY core/observability core/observability
 COPY core/asset_registry.py core/lake_common.py core/roe_history.py core/units.py core/
-COPY data_layer/__init__.py data_layer/__init__.py
-COPY data_layer/adapters/__init__.py data_layer/adapters/__init__.py
-COPY data_layer/adapters/ifind/__init__.py data_layer/adapters/ifind/exceptions.py data_layer/adapters/ifind/http_client.py data_layer/adapters/ifind/
 COPY research_workbench_entrypoint research_workbench_entrypoint
 COPY runtimes/__init__.py runtimes/research_web.json runtimes/
 COPY vendor/cjpy vendor/cjpy
@@ -83,7 +80,6 @@ COPY --from=node-runtime /usr/local/lib/node_modules/npm /usr/local/lib/node_mod
 COPY --from=python-builder /opt/rwb/venv /opt/rwb/venv
 COPY --from=python-builder /opt/rwb/app /opt/rwb/app
 COPY --from=python-builder /opt/rwb/core /opt/rwb/core
-COPY --from=python-builder /opt/rwb/data_layer /opt/rwb/data_layer
 COPY --from=python-builder /opt/rwb/research_workbench_entrypoint /opt/rwb/research_workbench_entrypoint
 COPY --from=python-builder /opt/rwb/runtimes /opt/rwb/runtimes
 COPY --from=python-builder --chmod=755 /opt/rwb/docker/entrypoint.sh /opt/rwb/docker/entrypoint.sh
@@ -108,7 +104,8 @@ with tempfile.TemporaryDirectory() as temporary:
     for key in ('LOG_DIR', 'OBJECT_STORAGE_PATH', 'PDF_MARKDOWN_DIR', 'PDF_RAW_TEXT_DIR'):
         os.environ[key] = str(Path(temporary) / key)
     for name in ('app.research_web.main', 'app.cli.main',
-                 'docker.supervisor', 'docker.healthcheck', 'data_layer.adapters.ifind.http_client'):
+                 'docker.supervisor', 'docker.healthcheck',
+                 'app.research_web.datahub.ifind_client.http_client'):
         module = importlib.import_module(name)
         assert Path(module.__file__).is_relative_to(root / name.split('.')[0]), name
     from app.research_web.shell_assets import shell_assets_root

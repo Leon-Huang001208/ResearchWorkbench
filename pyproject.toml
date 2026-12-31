@@ -26,22 +26,11 @@ exclude = [
 packages = [
   "research_workbench_entrypoint",
   "app",
-  "cognitive_agents",
-  "connectors",
   "core",
   "data_layer",
-  "data_sources",
-  "ingestion",
-  "knowledge_layer",
-  "memory_learning",
-  "reasoning",
   "research_workbench_mcp_server",
-  "reporting",
   "runtimes",
   "services",
-  "signal_lab",
-  "storage",
-  "timing_engine",
 ]
 
 [project.optional-dependencies]
