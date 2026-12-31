@@ -9,6 +9,8 @@ from fastapi import APIRouter, Header, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
+from core.asset_registry import CORE_BENCHMARK_INDICES, registry_summary
+
 from ..market_store import MarketStoreError
 from ..mcp_facade.read_policy import HEADER, VERSION, strict_read
 from ..scenario_handoffs import trusted_context as scenario_context
@@ -180,6 +182,24 @@ def catalog(request: Request):
     if request.headers.get(HEADER) == "probe-v1":
         return JSONResponse({"frozen_read_protocol": VERSION}, headers={HEADER: VERSION})
     return request.app.state.research.datahub.catalog()
+
+
+@router.get("/data/registry")
+def data_registry() -> dict[str, Any]:
+    """Read-only SSOT summary of asset families and canonical benchmark indices (zero secrets)."""
+    summary = registry_summary()
+    summary["benchmark_indices"] = [
+        {
+            "symbol": spec.symbol,
+            "name": spec.name,
+            "market": spec.market,
+            "exchange": spec.exchange,
+            "family_id": spec.family_id,
+            "aliases": list(spec.aliases),
+        }
+        for spec in CORE_BENCHMARK_INDICES
+    ]
+    return summary
 
 
 @router.get("/data/connections")

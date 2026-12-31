@@ -17,6 +17,7 @@ artifacts = [
   "/app/research_web/ui/shell-dist/shell.css",
   "/app/research_web/ui/shell-dist/THIRD_PARTY_LICENSES.md",
   "/app/research_web/ui/shell-dist/build.json",
+  "/app/research_web/ui/shell-dist/chunks/*.js",
 ]
 exclude = [
   "/app/research_web/ui_frontend",
@@ -25,22 +26,11 @@ exclude = [
 packages = [
   "research_workbench_entrypoint",
   "app",
-  "cognitive_agents",
-  "connectors",
   "core",
   "data_layer",
-  "data_sources",
-  "ingestion",
-  "knowledge_layer",
-  "memory_learning",
-  "reasoning",
   "research_workbench_mcp_server",
-  "reporting",
   "runtimes",
   "services",
-  "signal_lab",
-  "storage",
-  "timing_engine",
 ]
 
 [project.optional-dependencies]

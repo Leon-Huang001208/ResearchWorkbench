@@ -430,7 +430,13 @@ test('RSI M2-M4 UI: built shell-dist bundles LocalReportPickerModal and M2-M4 st
     return;
   }
 
-  const bundleJs = fs.readFileSync(SHELL_DIST_JS, 'utf8');
+  let bundleJs = fs.readFileSync(SHELL_DIST_JS, 'utf8');
+  const chunksDir = path.join(path.dirname(SHELL_DIST_JS), 'chunks');
+  if (fs.existsSync(chunksDir)) {
+    for (const file of fs.readdirSync(chunksDir).sort()) {
+      if (file.endsWith('.js')) bundleJs += '\n' + fs.readFileSync(path.join(chunksDir, file), 'utf8');
+    }
+  }
   const bundleCss = fs.readFileSync(SHELL_DIST_CSS, 'utf8');
 
   assert.match(bundleJs, /从本地研报库导入/);

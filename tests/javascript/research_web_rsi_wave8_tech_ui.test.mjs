@@ -219,7 +219,13 @@ test('Wave 8 Tech UI: built shell-dist bundles technical_indicator_timing & all 
     return;
   }
 
-  const bundleJs = fs.readFileSync(SHELL_DIST_JS, 'utf8');
+  let bundleJs = fs.readFileSync(SHELL_DIST_JS, 'utf8');
+  const chunksDir = path.join(path.dirname(SHELL_DIST_JS), 'chunks');
+  if (fs.existsSync(chunksDir)) {
+    for (const file of fs.readdirSync(chunksDir).sort()) {
+      if (file.endsWith('.js')) bundleJs += '\n' + fs.readFileSync(path.join(chunksDir, file), 'utf8');
+    }
+  }
   assert.match(bundleJs, /technical_indicator_timing/);
   assert.match(bundleJs, /经典技术指标择时/);
   assert.match(bundleJs, /MFI\(14\) 资金流量/);

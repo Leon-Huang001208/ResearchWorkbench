@@ -76,7 +76,13 @@ test('RSI M2-A UI: payloadFor supports manual edit, manual delete, manual add, A
 
   // Test payloadFor behavior directly via Node's native TypeScript stripping when available or via bundled shell-dist sanity.
   if (process.env.RWB_REQUIRE_SHELL_DIST === '1' || fs.existsSync(SHELL_DIST_JS)) {
-    const bundleJs = fs.readFileSync(SHELL_DIST_JS, 'utf-8');
+    let bundleJs = fs.readFileSync(SHELL_DIST_JS, 'utf-8');
+    const chunksDir = path.join(path.dirname(SHELL_DIST_JS), 'chunks');
+    if (fs.existsSync(chunksDir)) {
+      for (const file of fs.readdirSync(chunksDir).sort()) {
+        if (file.endsWith('.js')) bundleJs += '\n' + fs.readFileSync(path.join(chunksDir, file), 'utf-8');
+      }
+    }
     const bundleCss = fs.readFileSync(SHELL_DIST_CSS, 'utf-8');
     assert.match(bundleJs, /\/uploads/);
     assert.match(bundleJs, /manual_op/);

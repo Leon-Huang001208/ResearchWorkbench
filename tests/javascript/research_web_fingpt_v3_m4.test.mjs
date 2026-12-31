@@ -3716,7 +3716,18 @@ test('FinGPT UI polish: activity retry/thinking noise reduction, snapshot blank-
 test('FinGPT Terminal & Research Panel are isolated from app.mjs legacy DOM listeners and suppress placeholder during IME composition', () => {
   const appSrc = fs.readFileSync(path.join(ROOT, 'app/research_web/ui/app.mjs'), 'utf8');
   const termSrc = fs.readFileSync(path.join(ROOT, 'app/research_web/ui_frontend/src/FinGPTTerminal.tsx'), 'utf8');
-  const panelSrc = fs.readFileSync(path.join(ROOT, 'app/research_web/ui_frontend/src/FinGPTResearchPanel.tsx'), 'utf8');
+  const panelDir = path.join(ROOT, 'app/research_web/ui_frontend/src/fingpt/panel');
+  const panelSubFiles = fs.existsSync(panelDir)
+    ? fs
+        .readdirSync(panelDir)
+        .filter((f) => f.endsWith('.ts') || f.endsWith('.tsx'))
+        .sort()
+        .map((f) => fs.readFileSync(path.join(panelDir, f), 'utf8'))
+    : [];
+  const panelSrc = [
+    fs.readFileSync(path.join(ROOT, 'app/research_web/ui_frontend/src/FinGPTResearchPanel.tsx'), 'utf8'),
+    ...panelSubFiles,
+  ].join('\n');
   const composerSrc = fs.readFileSync(path.join(ROOT, 'app/research_web/ui_frontend/src/FinGPTRichComposer.tsx'), 'utf8');
   const cssSrc = fs.readFileSync(path.join(ROOT, 'app/research_web/ui_frontend/src/styles/fingpt-terminal.css'), 'utf8');
 
@@ -5474,6 +5485,156 @@ test('Compare Studio V2: client previewCompare V2 params, layered tabs (chart+be
       globalThis.URL.createObjectURL = origCreateObjectURL;
       globalThis.URL.revokeObjectURL = origRevokeObjectURL;
     }
+    try { wb?.dispose?.(); } catch { /* ignore */ }
+    env.restore();
+  }
+});
+
+test('FinGPTResearchPanel incremental windowing caps initial Activity (>80) and Snapshot (>100) DOM rows with instant expand', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built in pre-build lane');
+    return;
+  }
+
+  const env = createDomEnv();
+  let wb = null;
+  try {
+    const { createWorkbench } = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?windowing=${Date.now()}`);
+    wb = createWorkbench(env.root);
+
+    // 95 distinct non-grouped tool steps (> 80 activity window)
+    const manySteps = Array.from({ length: 95 }, (_, idx) => ({
+      id: `step-win-${idx + 1}`,
+      turnId: 't-win-1',
+      kind: 'tool',
+      toolName: `tool_alpha_${idx + 1}`,
+      title: `工具调用 #${idx + 1}`,
+      status: 'completed',
+      summary: `完成数据查询 #${idx + 1}`,
+      durationMs: 120 + idx,
+    }));
+
+    // Snapshot source with 125 rows (> 100 snapshot table window)
+    const manyRows = Array.from({ length: 125 }, (_, idx) => ({
+      symbol: `${String(600000 + idx).padStart(6, '0')}.SH`,
+      name: `标的${idx + 1}`,
+      close: Number((10 + idx * 0.5).toFixed(2)),
+    }));
+    const bigSource = {
+      id: 'src-snap-big',
+      datasetId: 'snap-big',
+      sourceKind: 'datahub',
+      turnId: 't-win-1',
+      title: '全市场批量行情快照',
+      provider: 'datahub',
+      citationKey: '[S1]',
+      excerpt: '125 rows',
+    };
+
+    const route = { page: 'fingpt', sessionId: 's-windowing', terminal: true };
+    const detail = {
+      id: 's-windowing',
+      title: '长轨迹窗口渲染测试',
+      session_family: 'external_harness',
+      fingpt_terminal: true,
+      status: 'completed',
+      turns: [{ turnId: 't-win-1', status: 'completed', steps: manySteps, sources: [bigSource], plan: [], suggestions: [] }],
+      steps: manySteps,
+      sources: [bigSource],
+    };
+    const state = {
+      detail,
+      draft: '',
+      busy: false,
+      loading: false,
+      route,
+      toolIds: [],
+      methodIds: [],
+      sourceScope: ['all'],
+      attachments: [],
+      tabbitTabs: [],
+    };
+    const catalog = {
+      runtime: { connected: true, model: 'gpt-5.4' },
+      models: [],
+      sessions: [],
+      capabilities: [],
+      tools: [],
+      harnesses: { allowed: true, access_allowed: true, items: [] },
+      harnessSessions: [],
+    };
+    const term = terminalModel({
+      api: {
+        listFiles: async () => ({ files: [] }),
+      },
+      controller: { state, setDraft() {}, cancel: async () => {}, setModel() {} },
+      catalog,
+      safeLog() {},
+      answerFeedback: new Map(),
+      openReferences: () => {},
+    });
+    term.skills = async () => [];
+    term.methods = async () => [];
+    term.queryRows = async () => manyRows;
+    term.messages = [
+      { id: 'u-win-1', role: 'user', text: '全市场扫描' },
+      {
+        id: 'a-win-1',
+        role: 'assistant',
+        text: '已完成扫描。',
+        turn: detail.turns[0],
+      },
+    ];
+    term.panelOpen = true;
+    term.panelTab = 'activity';
+
+    wb.paint({
+      className: 'app-shell context-open',
+      rail: primaryRailModel({ route }),
+      topbar: topbarModel({ route, contextOpen: true }),
+      page: '',
+      context: { terminalTabs: ['references'], mobileOpen: false, selectedTab: 'references', panelHtml: '', badgeLabel: 'FINGPT' },
+      fingpt: fingptWorkspaceModel({ route, state, detail, catalog, terminal: term, session: null, isStandalone: true }),
+    });
+    await flush(80);
+
+    // 1. Activity timeline renders initial 80 rows + "显示更多" button
+    const moreActivityBtn = env.root.querySelector('[data-activity-window-more]');
+    assert.ok(moreActivityBtn, 'Activity timeline with 95 steps must render [data-activity-window-more]');
+    assert.match(moreActivityBtn.textContent || '', /显示更多.*15/);
+    const initialStepBtns = env.root.querySelectorAll('.fg-panel-step');
+    assert.equal(initialStepBtns.length, 80, 'Initial activity slice must cap at 80 rows');
+
+    moreActivityBtn.click();
+    await flush(60);
+    assert.equal(env.root.querySelector('[data-activity-window-more]'), null, 'Expanding remaining 15 steps hides window button');
+    assert.equal(env.root.querySelectorAll('.fg-panel-step').length, 95, 'All 95 activity rows render after click');
+
+    // 2. Switch to Sources tab, open big snapshot source, verify 100-row initial cap + expand to 125
+    const sourcesTab = env.root.querySelector('[data-panel-tab="sources"]');
+    assert.ok(sourcesTab, 'Sources panel tab must exist');
+    sourcesTab.click();
+    await flush(60);
+
+    const srcOpenBtn = env.root.querySelector('[data-source-open="1"]');
+    assert.ok(srcOpenBtn, 'Big snapshot source S1 row must exist');
+    srcOpenBtn.click();
+    await flush(80);
+
+    const moreSnapBtn = env.root.querySelector('[data-snapshot-window-more]');
+    assert.ok(moreSnapBtn, 'Snapshot table with 125 rows must render [data-snapshot-window-more]');
+    assert.match(moreSnapBtn.textContent || '', /显示更多.*25/);
+    const initialSnapRows = env.root.querySelectorAll('[data-source-detail-view="true"] table.fg-mini-table tbody tr');
+    assert.equal(initialSnapRows.length, 100, 'Initial snapshot slice must cap at 100 rows');
+
+    moreSnapBtn.click();
+    await flush(60);
+    assert.equal(env.root.querySelector('[data-snapshot-window-more]'), null, 'Expanding remaining 25 rows hides window button');
+    assert.equal(env.root.querySelectorAll('[data-source-detail-view="true"] table.fg-mini-table tbody tr').length, 125, 'All 125 snapshot rows render after click');
+  } finally {
     try { wb?.dispose?.(); } catch { /* ignore */ }
     env.restore();
   }

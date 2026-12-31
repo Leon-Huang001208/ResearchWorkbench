@@ -260,7 +260,13 @@ test('Wave 6 Track 1: built shell-dist bundles unified shell CTAs, editorial pro
     return;
   }
 
-  const bundleJs = fs.readFileSync(SHELL_DIST_JS, 'utf8');
+  let bundleJs = fs.readFileSync(SHELL_DIST_JS, 'utf8');
+  const chunksDir = path.join(path.dirname(SHELL_DIST_JS), 'chunks');
+  if (fs.existsSync(chunksDir)) {
+    for (const file of fs.readdirSync(chunksDir).sort()) {
+      if (file.endsWith('.js')) bundleJs += '\n' + fs.readFileSync(path.join(chunksDir, file), 'utf8');
+    }
+  }
   const bundleCss = fs.readFileSync(SHELL_DIST_CSS, 'utf8');
 
   assert.match(bundleJs, /执行数据核验/);

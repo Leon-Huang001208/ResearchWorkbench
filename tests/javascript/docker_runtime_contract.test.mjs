@@ -83,7 +83,7 @@ test('runtime copies a bounded application set and uses the non-root PID1 superv
   }
   assert.deepEqual(runtime.filter((line) => line.startsWith('COPY ')).map((line) => line.split(/\s+/).slice(-2, -1)[0]), [
     '/usr/local/bin/node', '/usr/local/lib/node_modules/npm', '/opt/rwb/venv',
-    '/opt/rwb/app', '/opt/rwb/core', '/opt/rwb/data_layer', '/opt/rwb/research_workbench_entrypoint',
+    '/opt/rwb/app', '/opt/rwb/core', '/opt/rwb/research_workbench_entrypoint',
     '/opt/rwb/runtimes', '/opt/rwb/docker/entrypoint.sh',
     '/opt/rwb/docker/supervisor.py', '/opt/rwb/docker/healthcheck.py', '/opt/rwb/pyproject.toml',
     'outputs/research-web-architecture', 'docker/credential_probe.mjs',
@@ -200,8 +200,6 @@ test('build context denies local state and allows only runtime packaging inputs'
     '!pyproject.toml', '!app/', '!app/__init__.py', '!app/research_web/', '!app/research_web/**',
     '!app/cli/', '!app/cli/**', '!core/', '!core/__init__.py', '!core/settings/', '!core/settings/**',
     '!core/observability/', '!core/observability/**',
-    '!data_layer/', '!data_layer/__init__.py', '!data_layer/adapters/', '!data_layer/adapters/__init__.py',
-    '!data_layer/adapters/ifind/', '!data_layer/adapters/ifind/__init__.py', '!data_layer/adapters/ifind/exceptions.py', '!data_layer/adapters/ifind/http_client.py',
     '!research_workbench_entrypoint/', '!research_workbench_entrypoint/**',
     '!runtimes/', '!runtimes/__init__.py', '!runtimes/research_web.json', '!requirements/', '!requirements/web.lock',
     '!vendor/', '!vendor/cjpy/', '!vendor/cjpy/**',
@@ -219,7 +217,7 @@ test('the final filesystem is import-smoked as non-root without built-in DSH', (
   assert.doesNotMatch(runtime, /RWB_DSH_STAGED|\/opt\/dsh/);
   assert.match(runtime, /USER rwb\nRUN python -I - <<'PY'/);
   assert.match(runtime, /app\.research_web\.main/);
-  assert.match(runtime, /data_layer\.adapters\.ifind\.http_client/);
+  assert.match(runtime, /app\.research_web\.datahub\.ifind_client\.http_client/);
   assert.match(runtime, /docker_final_image_import_smoke_passed/);
   assert.doesNotMatch(runtime, /COPY[^\n]*\/opt\/rwb\/dsh \/opt\/dsh/);
 });

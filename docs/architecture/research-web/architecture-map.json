@@ -264,6 +264,8 @@
         "app/research_web/analytics_routes.py",
         "app/research_web/api_parameter_docs.py",
         "app/research_web/service.py",
+        "app/research_web/service_capabilities.py",
+        "app/research_web/service_lifecycle.py",
         "app/research_web/service_manager.py",
         "app/research_web/service_diagnostics.py",
         "app/research_web/research_bot_diagnostics.py",
@@ -3971,6 +3973,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/research/data/local-store/datasets/{dataset_id}/preview",
+      "source": "app/research_web/local_store/routes.py",
+      "declaredPath": "/data/local-store/datasets/{dataset_id}/preview",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
       "path": "/api/research/data/local-store/status",
       "source": "app/research_web/local_store/routes.py",
       "declaredPath": "/data/local-store/status",
@@ -4016,6 +4025,13 @@
       "path": "/api/research/data/queries/{query_id}/cancel",
       "source": "app/research_web/workbench.py",
       "declaredPath": "/data/queries/{query_id}/cancel",
+      "prefix": "/api/research"
+    },
+    {
+      "method": "GET",
+      "path": "/api/research/data/registry",
+      "source": "app/research_web/datahub/routes.py",
+      "declaredPath": "/data/registry",
       "prefix": "/api/research"
     },
     {

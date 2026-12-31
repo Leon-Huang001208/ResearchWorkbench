@@ -48,7 +48,7 @@ class ImageOnly(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0, ImageOnly())
 import app.research_web.main
 import app.cli.main
-from data_layer.adapters.ifind.http_client import IFinDHTTPClient
+from app.research_web.datahub.ifind_client.http_client import IFinDHTTPClient
 print('image_import_smoke_passed')
 """
     environment = {

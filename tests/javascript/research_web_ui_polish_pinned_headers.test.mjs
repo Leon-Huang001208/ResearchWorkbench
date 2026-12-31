@@ -7,6 +7,17 @@ import test from 'node:test';
 const repoRoot = new URL('../../', import.meta.url);
 const abs = (relPath) => new URL(relPath, repoRoot);
 const read = (relPath) => fs.readFileSync(abs(relPath), 'utf8');
+const readSkillsBundle = () => {
+  const skillsDir = abs('app/research_web/ui_frontend/src/skills/');
+  const subFiles = fs.existsSync(skillsDir)
+    ? fs
+        .readdirSync(skillsDir)
+        .filter((f) => f.endsWith('.ts') || f.endsWith('.tsx'))
+        .sort()
+        .map((f) => fs.readFileSync(new URL(f, skillsDir), 'utf8'))
+    : [];
+  return [read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx'), ...subFiles].join('\n');
+};
 const stripComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
 
 function escapeRegExp(str) {
@@ -740,7 +751,7 @@ test('app.mjs stays within the 256 KiB WEB_TEXT_MAX_BYTES health-check budget', 
 });
 
 test('Capabilities workspace reuses global gliding SegmentedControl/Tabs/CopyableCode, enforces GPU-only zero-CLS motion, and fixes CTA/Plugins polish', () => {
-  const skillsSrc = read('app/research_web/ui_frontend/src/SkillsWorkspace.tsx');
+  const skillsSrc = readSkillsBundle();
   const componentsSrc = read('app/research_web/ui_frontend/src/components.tsx');
   const shellCss = read('app/research_web/ui_frontend/src/styles/shell.css');
   const phase3SkillsCss = read('app/research_web/ui_frontend/src/styles/phase3-skills-reports.css');

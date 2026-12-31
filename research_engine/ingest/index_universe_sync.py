@@ -35,9 +35,8 @@ from .daily_equity_sync import BAR_COLS, DIM_ASSET_COLS, strip_proxies
 from .lake_store import (
     DB_PATH,
     LAKE_ROOT,
+    LakeIngestRun,
     connect_research,
-    lake_write_lock,
-    update_watermark,
     upsert_checkpoint,
     upsert_many,
     utc_now_iso,
@@ -346,8 +345,15 @@ def sync_full_index_universe_daily_snapshot(
             )
             errors.append(f"{label}:{type(exc).__name__}")
 
-    with lake_write_lock(lake_root), connect_research(db_path) as conn:
-        snap_date = trade_date_override or _latest_cn_trade_date(conn, today_iso)
+    with LakeIngestRun(
+        "index_universe_daily_snapshot",
+        mode="incremental",
+        db_path=db_path,
+        lake_root=lake_root,
+        hold_lock=False,
+    ) as run:
+        with connect_research(db_path, readonly=True) as ro_conn:
+            snap_date = trade_date_override or _latest_cn_trade_date(ro_conn, today_iso)
         dim_rows: list[tuple[Any, ...]] = []
         bar_rows_ignore: list[tuple[Any, ...]] = []
         bar_rows_upsert: list[tuple[Any, ...]] = []
@@ -630,18 +636,39 @@ def sync_full_index_universe_daily_snapshot(
                 )
                 counts["hsi_dim"] += 1
 
-        dim_written = upsert_many(conn, "dim_assets", DIM_ASSET_COLS, dim_rows)
-        ignore_written = _insert_ignore_bars(conn, bar_rows_ignore)
-        upsert_written = upsert_many(conn, "bars_daily_raw", BAR_COLS, bar_rows_upsert)
+        with run.write_transaction() as conn:
+            dim_written = upsert_many(conn, "dim_assets", DIM_ASSET_COLS, dim_rows)
+            ignore_written = _insert_ignore_bars(conn, bar_rows_ignore)
+            upsert_written = upsert_many(conn, "bars_daily_raw", BAR_COLS, bar_rows_upsert)
+            conn.commit()
         total_bars_written = ignore_written + upsert_written
-        update_watermark(
-            conn,
+        if dim_written > 0:
+            run.add_rows(
+                "dim_assets",
+                written=dim_written,
+                read=len(dim_rows),
+                max_date=today_iso,
+            )
+        if total_bars_written > 0:
+            bar_dates = [str(r[1])[:10] for r in bar_rows_ignore if r[1]] + [
+                str(r[1])[:10] for r in bar_rows_upsert if r[1]
+            ]
+            run.add_rows(
+                "bars_daily_raw",
+                written=total_bars_written,
+                read=len(bar_rows_ignore) + len(bar_rows_upsert),
+                min_date=min(bar_dates) if bar_dates else snap_date,
+                max_date=max(bar_dates) if bar_dates else snap_date,
+            )
+        run.set_watermark(
             "bars_daily_raw:full_index_universe_daily",
             snap_date,
             total_bars_written,
             "ok" if not errors else "partial",
         )
-        conn.commit()
+        run.set_status("succeeded" if not errors else "partial")
+        run.set_detail("snapshot_date", snap_date)
+        run.set_detail("error_count", len(errors))
 
     elapsed = round(time.monotonic() - t0, 2)
     log.info(
@@ -653,6 +680,7 @@ def sync_full_index_universe_daily_snapshot(
     )
     return {
         "status": "ok" if not errors else "partial",
+        "run_id": run.run_id,
         "snapshot_date": snap_date,
         "dim_written": dim_written,
         "bars_written": total_bars_written,
@@ -761,20 +789,37 @@ def sync_chinabond_yield_curve_incremental(
         cursor = chunk_end + timedelta(days=1)
 
     written = 0
-    if rows:
-        with lake_write_lock(lake_root), connect_research(db_path) as conn:
-            written = upsert_many(conn, "macro_series_pit", MACRO_SERIES_COLS, rows)
+    with LakeIngestRun(
+        "chinabond_yield_curve",
+        mode="incremental",
+        db_path=db_path,
+        lake_root=lake_root,
+        hold_lock=False,
+    ) as run:
+        if rows:
+            with run.write_transaction() as conn:
+                written = upsert_many(conn, "macro_series_pit", MACRO_SERIES_COLS, rows)
+                conn.commit()
+            min_bdate = min(str(r[1])[:10] for r in rows if r[1])
+            run.add_rows(
+                "macro_series_pit",
+                written=written,
+                read=len(rows),
+                min_date=min_bdate,
+                max_date=latest_date,
+            )
             if latest_date:
-                update_watermark(
-                    conn,
+                run.set_watermark(
                     "macro_series_pit:chinabond_yield_curve",
                     latest_date,
                     written,
                     "ok" if not errors else "partial",
                 )
-            conn.commit()
+        run.set_status("succeeded" if not errors else ("partial" if written else "failed"))
+        run.set_detail("error_count", len(errors))
     return {
         "status": "ok" if not errors else ("partial" if written else "failed"),
+        "run_id": run.run_id,
         "rows_written": written,
         "latest_date": latest_date,
         "errors": errors,
@@ -973,23 +1018,50 @@ def sync_global_indices_daily_incremental(
         errors.append(f"sina_global:{type(exc).__name__}")
 
     written = 0
-    if bar_rows or dim_rows:
-        with lake_write_lock(lake_root), connect_research(db_path) as conn:
-            if dim_rows:
-                upsert_many(conn, "dim_assets", DIM_ASSET_COLS, dim_rows)
-            if bar_rows:
-                written = upsert_many(conn, "bars_daily_raw", BAR_COLS, bar_rows)
+    with LakeIngestRun(
+        "global_indices_daily",
+        mode="incremental",
+        db_path=db_path,
+        lake_root=lake_root,
+        hold_lock=False,
+    ) as run:
+        if bar_rows or dim_rows:
+            dim_written = 0
+            with run.write_transaction() as conn:
+                if dim_rows:
+                    dim_written = upsert_many(conn, "dim_assets", DIM_ASSET_COLS, dim_rows)
+                if bar_rows:
+                    written = upsert_many(conn, "bars_daily_raw", BAR_COLS, bar_rows)
+                conn.commit()
+            if dim_written > 0:
+                run.add_rows(
+                    "dim_assets",
+                    written=dim_written,
+                    read=len(dim_rows),
+                    max_date=today_iso,
+                )
+            if written > 0:
+                bar_dates = [str(r[1])[:10] for r in bar_rows if r[1]]
+                run.add_rows(
+                    "bars_daily_raw",
+                    written=written,
+                    read=len(bar_rows),
+                    min_date=min(bar_dates) if bar_dates else latest_date,
+                    max_date=max(bar_dates) if bar_dates else latest_date,
+                )
             if latest_date:
-                update_watermark(
-                    conn,
+                run.set_watermark(
                     "bars_daily_raw:global_indices_daily",
                     latest_date,
                     written,
                     "ok" if not errors else "partial",
                 )
-            conn.commit()
+        run.set_status("succeeded" if not errors else ("partial" if written else "failed"))
+        run.set_detail("symbols_synced", symbols_synced)
+        run.set_detail("error_count", len(errors))
     return {
         "status": "ok" if not errors else ("partial" if written else "failed"),
+        "run_id": run.run_id,
         "symbols_synced": symbols_synced,
         "rows_written": written,
         "latest_date": latest_date,
@@ -1110,83 +1182,108 @@ def backfill_csi_universe_history(
     rate_limited = False
     processed_now = 0
 
-    for offset in range(0, len(pending), batch_size):
-        if rate_limited:
-            break
-        chunk = pending[offset : offset + batch_size]
-        batch_rows: list[tuple[Any, ...]] = []
-        last_sym = chunk[0][0]
-        if workers <= 1:
-            for sym, code in chunk:
-                last_sym = sym
-                _, sym_rows, err = _fetch_one_csi_history(
-                    sym, code, start_ymd, end_ymd, available_at
-                )
-                processed_now += 1
-                if err:
-                    errors.append(f"{sym}:{err}")
-                    consecutive_errors += 1
-                    if consecutive_errors >= max_consecutive_errors:
-                        log.warning(
-                            "csi_backfill_circuit_breaker_tripped symbol=%s consecutive=%d",
-                            sym,
-                            consecutive_errors,
-                        )
-                        rate_limited = True
-                        break
-                else:
-                    consecutive_errors = 0
-                    batch_rows.extend(sym_rows)
-                    completed += 1
-                if pause_seconds > 0:
-                    time.sleep(pause_seconds)
-        else:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-                futs = [
-                    pool.submit(_fetch_one_csi_history, sym, code, start_ymd, end_ymd, available_at)
-                    for sym, code in chunk
-                ]
-                for fut in concurrent.futures.as_completed(futs):
-                    sym, sym_rows, err = fut.result()
+    with LakeIngestRun(
+        "csi_universe_history_backfill",
+        mode="backfill",
+        db_path=db_path,
+        lake_root=lake_root,
+        hold_lock=False,
+    ) as run:
+        for offset in range(0, len(pending), batch_size):
+            if rate_limited:
+                break
+            chunk = pending[offset : offset + batch_size]
+            batch_rows: list[tuple[Any, ...]] = []
+            last_sym = chunk[0][0]
+            if workers <= 1:
+                for sym, code in chunk:
                     last_sym = sym
+                    _, sym_rows, err = _fetch_one_csi_history(
+                        sym, code, start_ymd, end_ymd, available_at
+                    )
                     processed_now += 1
                     if err:
                         errors.append(f"{sym}:{err}")
                         consecutive_errors += 1
+                        if consecutive_errors >= max_consecutive_errors:
+                            log.warning(
+                                "csi_backfill_circuit_breaker_tripped symbol=%s consecutive=%d",
+                                sym,
+                                consecutive_errors,
+                            )
+                            rate_limited = True
+                            break
                     else:
                         consecutive_errors = 0
                         batch_rows.extend(sym_rows)
                         completed += 1
-            if consecutive_errors >= max_consecutive_errors:
-                rate_limited = True
-            if pause_seconds > 0:
-                time.sleep(pause_seconds)
-        with lake_write_lock(lake_root), connect_research(db_path) as conn:
-            if batch_rows:
-                written_total += upsert_many(conn, "bars_daily_raw", BAR_COLS, batch_rows)
-            ckpt_status = (
-                "rate_limited_paused"
-                if rate_limited
-                else (
-                    "completed"
-                    if (offset + batch_size) >= len(pending) and not errors
-                    else "running"
+                    if pause_seconds > 0:
+                        time.sleep(pause_seconds)
+            else:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                    futs = [
+                        pool.submit(
+                            _fetch_one_csi_history, sym, code, start_ymd, end_ymd, available_at
+                        )
+                        for sym, code in chunk
+                    ]
+                    for fut in concurrent.futures.as_completed(futs):
+                        sym, sym_rows, err = fut.result()
+                        last_sym = sym
+                        processed_now += 1
+                        if err:
+                            errors.append(f"{sym}:{err}")
+                            consecutive_errors += 1
+                        else:
+                            consecutive_errors = 0
+                            batch_rows.extend(sym_rows)
+                            completed += 1
+                if consecutive_errors >= max_consecutive_errors:
+                    rate_limited = True
+                if pause_seconds > 0:
+                    time.sleep(pause_seconds)
+            batch_written = 0
+            with run.write_transaction() as conn:
+                if batch_rows:
+                    batch_written = upsert_many(conn, "bars_daily_raw", BAR_COLS, batch_rows)
+                    written_total += batch_written
+                ckpt_status = (
+                    "rate_limited_paused"
+                    if rate_limited
+                    else (
+                        "completed"
+                        if (offset + batch_size) >= len(pending) and not errors
+                        else "running"
+                    )
                 )
-            )
-            upsert_checkpoint(
-                conn,
-                checkpoint_key=ckpt_key,
-                dataset_key="bars_daily_raw:csi_universe_history",
-                cursor_value=last_sym,
-                completed_items=completed,
-                total_items=total,
-                status=ckpt_status,
-                detail={"written_total": written_total, "errors": len(errors)},
-            )
-            conn.commit()
+                upsert_checkpoint(
+                    conn,
+                    checkpoint_key=ckpt_key,
+                    dataset_key="bars_daily_raw:csi_universe_history",
+                    cursor_value=last_sym,
+                    completed_items=completed,
+                    total_items=total,
+                    status=ckpt_status,
+                    detail={"written_total": written_total, "errors": len(errors)},
+                )
+                conn.commit()
+            if batch_written > 0:
+                b_dates = [str(r[1])[:10] for r in batch_rows if r[1]]
+                run.add_rows(
+                    "bars_daily_raw",
+                    written=batch_written,
+                    read=len(batch_rows),
+                    min_date=min(b_dates) if b_dates else None,
+                    max_date=max(b_dates) if b_dates else None,
+                )
+        run.set_status("partial" if (rate_limited or errors) else "succeeded")
+        run.set_detail("processed_now", processed_now)
+        run.set_detail("rate_limited", rate_limited)
+        run.set_detail("error_count", len(errors))
 
     return {
         "status": "rate_limited_paused" if rate_limited else ("ok" if not errors else "partial"),
+        "run_id": run.run_id,
         "total_targets": total,
         "processed_now": processed_now,
         "rows_written": written_total,
@@ -1298,83 +1395,108 @@ def backfill_cni_universe_history(
     rate_limited = False
     processed_now = 0
 
-    for offset in range(0, len(pending), batch_size):
-        if rate_limited:
-            break
-        chunk = pending[offset : offset + batch_size]
-        batch_rows: list[tuple[Any, ...]] = []
-        last_sym = chunk[0][0]
-        if workers <= 1:
-            for sym, code in chunk:
-                last_sym = sym
-                _, sym_rows, err = _fetch_one_cni_history(
-                    sym, code, start_ymd, end_ymd, available_at
-                )
-                processed_now += 1
-                if err:
-                    errors.append(f"{sym}:{err}")
-                    consecutive_errors += 1
-                    if consecutive_errors >= max_consecutive_errors:
-                        log.warning(
-                            "cni_backfill_circuit_breaker_tripped symbol=%s consecutive=%d",
-                            sym,
-                            consecutive_errors,
-                        )
-                        rate_limited = True
-                        break
-                else:
-                    consecutive_errors = 0
-                    batch_rows.extend(sym_rows)
-                    completed += 1
-                if pause_seconds > 0:
-                    time.sleep(pause_seconds)
-        else:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-                futs = [
-                    pool.submit(_fetch_one_cni_history, sym, code, start_ymd, end_ymd, available_at)
-                    for sym, code in chunk
-                ]
-                for fut in concurrent.futures.as_completed(futs):
-                    sym, sym_rows, err = fut.result()
+    with LakeIngestRun(
+        "cni_universe_history_backfill",
+        mode="backfill",
+        db_path=db_path,
+        lake_root=lake_root,
+        hold_lock=False,
+    ) as run:
+        for offset in range(0, len(pending), batch_size):
+            if rate_limited:
+                break
+            chunk = pending[offset : offset + batch_size]
+            batch_rows: list[tuple[Any, ...]] = []
+            last_sym = chunk[0][0]
+            if workers <= 1:
+                for sym, code in chunk:
                     last_sym = sym
+                    _, sym_rows, err = _fetch_one_cni_history(
+                        sym, code, start_ymd, end_ymd, available_at
+                    )
                     processed_now += 1
                     if err:
                         errors.append(f"{sym}:{err}")
                         consecutive_errors += 1
+                        if consecutive_errors >= max_consecutive_errors:
+                            log.warning(
+                                "cni_backfill_circuit_breaker_tripped symbol=%s consecutive=%d",
+                                sym,
+                                consecutive_errors,
+                            )
+                            rate_limited = True
+                            break
                     else:
                         consecutive_errors = 0
                         batch_rows.extend(sym_rows)
                         completed += 1
-            if consecutive_errors >= max_consecutive_errors:
-                rate_limited = True
-            if pause_seconds > 0:
-                time.sleep(pause_seconds)
-        with lake_write_lock(lake_root), connect_research(db_path) as conn:
-            if batch_rows:
-                written_total += upsert_many(conn, "bars_daily_raw", BAR_COLS, batch_rows)
-            ckpt_status = (
-                "rate_limited_paused"
-                if rate_limited
-                else (
-                    "completed"
-                    if (offset + batch_size) >= len(pending) and not errors
-                    else "running"
+                    if pause_seconds > 0:
+                        time.sleep(pause_seconds)
+            else:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                    futs = [
+                        pool.submit(
+                            _fetch_one_cni_history, sym, code, start_ymd, end_ymd, available_at
+                        )
+                        for sym, code in chunk
+                    ]
+                    for fut in concurrent.futures.as_completed(futs):
+                        sym, sym_rows, err = fut.result()
+                        last_sym = sym
+                        processed_now += 1
+                        if err:
+                            errors.append(f"{sym}:{err}")
+                            consecutive_errors += 1
+                        else:
+                            consecutive_errors = 0
+                            batch_rows.extend(sym_rows)
+                            completed += 1
+                if consecutive_errors >= max_consecutive_errors:
+                    rate_limited = True
+                if pause_seconds > 0:
+                    time.sleep(pause_seconds)
+            batch_written = 0
+            with run.write_transaction() as conn:
+                if batch_rows:
+                    batch_written = upsert_many(conn, "bars_daily_raw", BAR_COLS, batch_rows)
+                    written_total += batch_written
+                ckpt_status = (
+                    "rate_limited_paused"
+                    if rate_limited
+                    else (
+                        "completed"
+                        if (offset + batch_size) >= len(pending) and not errors
+                        else "running"
+                    )
                 )
-            )
-            upsert_checkpoint(
-                conn,
-                checkpoint_key=ckpt_key,
-                dataset_key="bars_daily_raw:cni_universe_history",
-                cursor_value=last_sym,
-                completed_items=completed,
-                total_items=total,
-                status=ckpt_status,
-                detail={"written_total": written_total, "errors": len(errors)},
-            )
-            conn.commit()
+                upsert_checkpoint(
+                    conn,
+                    checkpoint_key=ckpt_key,
+                    dataset_key="bars_daily_raw:cni_universe_history",
+                    cursor_value=last_sym,
+                    completed_items=completed,
+                    total_items=total,
+                    status=ckpt_status,
+                    detail={"written_total": written_total, "errors": len(errors)},
+                )
+                conn.commit()
+            if batch_written > 0:
+                b_dates = [str(r[1])[:10] for r in batch_rows if r[1]]
+                run.add_rows(
+                    "bars_daily_raw",
+                    written=batch_written,
+                    read=len(batch_rows),
+                    min_date=min(b_dates) if b_dates else None,
+                    max_date=max(b_dates) if b_dates else None,
+                )
+        run.set_status("partial" if (rate_limited or errors) else "succeeded")
+        run.set_detail("processed_now", processed_now)
+        run.set_detail("rate_limited", rate_limited)
+        run.set_detail("error_count", len(errors))
 
     return {
         "status": "rate_limited_paused" if rate_limited else ("ok" if not errors else "partial"),
+        "run_id": run.run_id,
         "total_targets": total,
         "processed_now": processed_now,
         "rows_written": written_total,

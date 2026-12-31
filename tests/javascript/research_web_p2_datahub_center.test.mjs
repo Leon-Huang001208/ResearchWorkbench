@@ -1050,9 +1050,26 @@ test('P2-R8 Track 3 polish: unified lake zero-gap short-circuit, CST timestamps,
     return;
   }
 
-  // Verify shell-dist matches shell_assets.py strict 4-file contract (no rogue dynamic chunks)
-  const distFiles = fs.readdirSync(path.dirname(SHELL_DIST_ENTRY)).sort();
-  assert.deepEqual(distFiles, ['THIRD_PARTY_LICENSES.md', 'build.json', 'shell.css', 'shell.js']);
+  // Verify shell-dist matches shell_assets.py strict allowlist (4 base files + optional manifest-registered chunks/*.js)
+  const distDir = path.dirname(SHELL_DIST_ENTRY);
+  const distFiles = fs.readdirSync(distDir).sort();
+  const baseDistFiles = ['THIRD_PARTY_LICENSES.md', 'build.json', 'shell.css', 'shell.js'];
+  const withoutChunks = distFiles.filter((name) => name !== 'chunks');
+  assert.deepEqual(withoutChunks, baseDistFiles);
+  if (distFiles.includes('chunks')) {
+    const manifest = JSON.parse(fs.readFileSync(path.join(distDir, 'build.json'), 'utf8'));
+    const manifestFiles = manifest && typeof manifest.files === 'object' && manifest.files ? manifest.files : {};
+    const manifestChunks = manifest && typeof manifest.chunks === 'object' && manifest.chunks ? manifest.chunks : {};
+    const chunkFiles = fs.readdirSync(path.join(distDir, 'chunks')).sort();
+    for (const chunkName of chunkFiles) {
+      assert.ok(chunkName.endsWith('.js'), `Unexpected non-JS file in shell-dist/chunks/: ${chunkName}`);
+      const registered =
+        Object.prototype.hasOwnProperty.call(manifestFiles, `chunks/${chunkName}`) ||
+        Object.prototype.hasOwnProperty.call(manifestChunks, chunkName) ||
+        Object.prototype.hasOwnProperty.call(manifestChunks, `chunks/${chunkName}`);
+      assert.ok(registered, `Chunk chunks/${chunkName} must be registered in shell-dist/build.json`);
+    }
+  }
   const bundleBytes = fs.statSync(SHELL_DIST_ENTRY).size;
   assert.ok(bundleBytes < 6 * 1024 * 1024, `shell.js (${bundleBytes} bytes) should remain compact under 6 MiB`);
 
@@ -1285,6 +1302,158 @@ test('P2-R8 Track 3 polish: unified lake zero-gap short-circuit, CST timestamps,
   } finally {
     handle?.dispose?.();
     await flush();
+    for (const [k, desc] of prev) {
+      if (desc) Object.defineProperty(globalThis, k, desc);
+      else delete globalThis[k];
+    }
+  }
+});
+
+test('WarehouseModule 10-row sample preview drawer fetches preview API, renders rows, closes cleanly, and degrades on 503/404', async (t) => {
+  if (!fs.existsSync(SHELL_DIST_ENTRY)) {
+    if (process.env.RWB_REQUIRE_SHELL_DIST === '1') {
+      assert.fail(`shell-dist/shell.js missing while RWB_REQUIRE_SHELL_DIST=1: ${SHELL_DIST_ENTRY}`);
+    }
+    t.skip('shell-dist/shell.js is not built in clean-checkout pre-build lane');
+    return;
+  }
+
+  const REACT_ELEMENT_TYPE = Symbol.for('react.transitional.element');
+  const h = (type, props, ...children) => {
+    const normalizedProps = props ? { ...props } : {};
+    if (children.length === 1) normalizedProps.children = children[0];
+    else if (children.length > 1) normalizedProps.children = children;
+    return { $$typeof: REACT_ELEMENT_TYPE, type, key: normalizedProps.key ?? null, props: normalizedProps };
+  };
+
+  const { documentObj, windowObj } = createDomShim();
+  const keys = [
+    'window', 'document', 'Node', 'Element', 'HTMLElement', 'HTMLDialogElement',
+    'HTMLInputElement', 'HTMLSelectElement', 'HTMLButtonElement', 'HTMLIFrameElement',
+    'Text', 'Comment', 'Event', 'MouseEvent', 'requestAnimationFrame', 'cancelAnimationFrame',
+  ];
+  const prev = new Map(keys.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+  const prevFetch = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+  for (const k of keys) {
+    Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: windowObj[k] });
+  }
+
+  const flush = async () => {
+    for (let i = 0; i < 6; i += 1) await new Promise((r) => setTimeout(r, 0));
+  };
+
+  const previewCalls = [];
+  const mockPreviewFetch = async (url) => {
+    const href = String(url);
+    previewCalls.push(href);
+    if (href.includes('/datasets/bars_daily_raw/preview')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          dataset_id: 'bars_daily_raw',
+          columns: ['trade_date', 'symbol', 'close'],
+          rows: [
+            { trade_date: '2026-12-30', symbol: '600519.SH', close: 1528.5 },
+            { trade_date: '2026-12-29', symbol: '000001.SZ', close: null },
+          ],
+          total_count: 18450000,
+          sampled_count: 2,
+        }),
+      };
+    }
+    if (href.includes('/datasets/financials_pit/preview')) {
+      return {
+        ok: false,
+        status: 503,
+        json: async () => ({
+          error: { code: 'lake_unavailable', message: '本地数据湖暂不可用' },
+        }),
+      };
+    }
+    return {
+      ok: false,
+      status: 404,
+      json: async () => ({
+        error: { code: 'unknown_dataset', message: '未知数据集' },
+      }),
+    };
+  };
+  Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true, value: mockPreviewFetch });
+
+  let handle = null;
+  try {
+    const shell = await import(`${pathToFileURL(SHELL_DIST_ENTRY).href}?wh_preview=${Date.now()}`);
+    const container = documentObj.createElement('div');
+    documentObj.body.appendChild(container);
+    handle = shell.mountResearchShell(container, { marker: 'p2-warehouse-preview' });
+    await flush();
+
+    const localStore = {
+      initialized: true,
+      storage_backend: 'option_a_unified_lake',
+      datasets: [
+        { dataset_id: 'bars_daily_raw', category: 'stock_data', frequency: 'daily', adjustment: 'dynamic_qfq', default_source: 'unified_lake/bronze' },
+        { dataset_id: 'financials_pit', category: 'financial_data', frequency: 'quarterly', adjustment: 'none', default_source: 'unified_lake/silver' },
+      ],
+      watermarks: [
+        { dataset_id: 'bars_daily_raw', scope_key: '*', record_count: 18450000, coverage_start: '1990-12-19', coverage_end: '2026-12-30', last_status: 'ok' },
+      ],
+    };
+
+    handle.render({
+      children: h(shell.DataHubCenterWorkspace, {
+        initialModule: 'warehouse',
+        initialData: { catalog: { sources: [], capabilities: [], bindings: [] }, localStore },
+        disableAutoFetch: true,
+      }),
+    });
+    await flush();
+
+    // Initially no preview drawer is mounted
+    assert.equal(container.querySelector('[data-warehouse-preview-drawer]'), null);
+
+    // Click first dataset row -> fetches preview?limit=10 and renders table
+    const barsRow = container.querySelector('tr[data-warehouse-dataset="bars_daily_raw"]');
+    assert.ok(barsRow, 'bars_daily_raw row should exist');
+    barsRow.dispatchEvent(new windowObj.MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    assert.ok(
+      previewCalls.some((u) => u === '/api/research/data/local-store/datasets/bars_daily_raw/preview?limit=10'),
+      `Expected preview API call, got: ${JSON.stringify(previewCalls)}`,
+    );
+    const drawer = container.querySelector('[data-warehouse-preview-drawer]');
+    assert.ok(drawer, 'Preview drawer must render after clicking a dataset row');
+    assert.equal(drawer.getAttribute('data-warehouse-preview-dataset'), 'bars_daily_raw');
+    assert.match(drawer.textContent, /抽样 2 \/ 总计 18,450,000 行/);
+    const previewRows = drawer.querySelectorAll('tr[data-warehouse-preview-row]');
+    assert.equal(previewRows.length, 2);
+    assert.match(previewRows[0].textContent, /600519\.SH/);
+    assert.match(previewRows[0].textContent, /1528\.5/);
+    assert.match(previewRows[1].textContent, /--/);
+
+    // Click second dataset row (503 lake_unavailable) -> degrades gracefully with warning banner
+    const finRow = container.querySelector('tr[data-warehouse-dataset="financials_pit"]');
+    assert.ok(finRow);
+    finRow.dispatchEvent(new windowObj.MouseEvent('click', { bubbles: true }));
+    await flush();
+
+    const errText = container.querySelector('[data-warehouse-preview-error]');
+    assert.ok(errText, 'Error banner should appear on 503 preview response');
+    assert.match(errText.textContent, /本地数据湖暂不可用/);
+
+    // Click close button -> dismisses drawer cleanly
+    const closeBtn = container.querySelector('[data-warehouse-preview-close]');
+    assert.ok(closeBtn);
+    closeBtn.dispatchEvent(new windowObj.MouseEvent('click', { bubbles: true }));
+    await flush();
+    assert.equal(container.querySelector('[data-warehouse-preview-drawer]'), null);
+  } finally {
+    handle?.dispose?.();
+    await flush();
+    if (prevFetch) Object.defineProperty(globalThis, 'fetch', prevFetch);
+    else delete globalThis.fetch;
     for (const [k, desc] of prev) {
       if (desc) Object.defineProperty(globalThis, k, desc);
       else delete globalThis[k];

@@ -19,6 +19,9 @@ const BASELINE = join(UI, '.token-debt.json');
 
 // Structural values that have no design meaning in the scale.
 const ALLOWED_PX = new Set(['0px', '1px', '2px', '3px']);
+// Global ceiling ratchets tightened after Wave 2 token debt reduction.
+const MAX_TOTAL_BARE_PX = 2155;
+const MAX_TOTAL_BARE_COLOR = 0;
 
 function scan(file) {
   const css = readFileSync(file, 'utf8');
@@ -86,6 +89,15 @@ for (const name of sheets) {
 
 const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
 const budget = Object.values(baseline).reduce((sum, n) => sum + (n ?? 0), 0);
+const totalColor = Object.values(colorCounts).reduce((sum, n) => sum + n, 0);
+const colorBudget = Object.values(colorBaseline).reduce((sum, n) => sum + (n ?? 0), 0);
+
+if (total > MAX_TOTAL_BARE_PX) {
+  problems.push(`total bare px ${total} exceeds global ceiling ${MAX_TOTAL_BARE_PX}`);
+}
+if (totalColor > MAX_TOTAL_BARE_COLOR) {
+  problems.push(`total bare colours ${totalColor} exceeds global ceiling ${MAX_TOTAL_BARE_COLOR}`);
+}
 
 if (problems.length) {
   console.error(JSON.stringify({ status: 'FAIL', code: 'ui_token_budget_exceeded', problems }, null, 2));
@@ -100,8 +112,8 @@ console.log(
       barePx: total,
       budget,
       headroom: budget - total,
-      bareColor: Object.values(colorCounts).reduce((sum, n) => sum + n, 0),
-      colorBudget: Object.values(colorBaseline).reduce((sum, n) => sum + (n ?? 0), 0),
+      bareColor: totalColor,
+      colorBudget,
     },
     null,
     2,

@@ -4,10 +4,17 @@ from __future__ import annotations
 
 import copy
 import importlib.metadata
+import logging
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+
+try:
+    import structlog
+except ImportError:  # pragma: no cover - structlog is installed in standard test env
+    structlog = None  # type: ignore[assignment]
 
 from app.research_web import service as service_module
 from app.research_web.capabilities import catalog as catalog_module
@@ -42,6 +49,70 @@ _ORIG_CATALOG_MIGRATE_KNOWN_BUILTINS = CapabilityCatalog._migrate_known_builtins
 _ORIG_CATALOG_MIGRATE_PACK_RELOCATIONS = CapabilityCatalog._migrate_pack_runtime_relocations
 _ORIG_CATALOG_AUDIT_RECEIPT_GATES = CapabilityCatalog._audit_enabled_receipt_gates
 _ORIG_PACK_READ_EQ_READY = CapabilityCatalog._pack_read_equivalence_ready
+_ORIG_TOOL_CATALOG = catalog_module.tool_catalog
+
+_QUIET_CAPABILITY_INFO_EVENTS = frozenset(
+    {
+        "capability_draft_created",
+        "capability_checked",
+        "capability_native_projection_changed",
+    }
+)
+
+
+class _QuietCapabilityStdoutFilter(logging.Filter):
+    """Filter repetitive capability INFO chatter on plain stdout StreamHandlers only.
+
+    Never attaches to pytest's `LogCaptureHandler` (`caplog`) so log assertions remain intact.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno != logging.INFO:
+            return True
+        if record.name != "app.research_web.capabilities.catalog":
+            return True
+        msg = record.msg
+        event = msg.get("event") if isinstance(msg, dict) else str(msg).split(" ", 1)[0]
+        return event not in _QUIET_CAPABILITY_INFO_EVENTS
+
+
+_QUIET_CAPABILITY_STDOUT_FILTER = _QuietCapabilityStdoutFilter()
+
+
+def _install_stdout_capability_log_filter() -> None:
+    root_logger = logging.getLogger()
+    for handler in root_logger.handlers:
+        if (
+            type(handler) is logging.StreamHandler
+            and _QUIET_CAPABILITY_STDOUT_FILTER not in handler.filters
+        ):
+            handler.addFilter(_QUIET_CAPABILITY_STDOUT_FILTER)
+
+
+def _quiet_capability_info_processor(logger, method_name: str, event_dict: dict):
+    """Quiet repetitive builtin capability seed/check INFO logs on stdout during pytest.
+
+    Stdlib logging (`caplog`) and `structlog.testing.capture_logs()` (which temporarily
+    replaces structlog processors) continue to capture every event unchanged.
+    """
+    if (
+        method_name == "info"
+        and event_dict.get("event") in _QUIET_CAPABILITY_INFO_EVENTS
+        and not isinstance(logger, logging.Logger)
+    ):
+        raise structlog.DropEvent
+    return event_dict
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _rwb_quiet_capability_info_logs() -> None:
+    _install_stdout_capability_log_filter()
+    if structlog is None:
+        return
+    cfg = structlog.get_config()
+    processors = list(cfg.get("processors") or ())
+    if _quiet_capability_info_processor not in processors:
+        structlog.configure(processors=[_quiet_capability_info_processor, *processors])
 
 
 def _catalog_environment_unpatched() -> bool:
@@ -78,26 +149,51 @@ def _catalog_environment_unpatched() -> bool:
         is _ORIG_CATALOG_MIGRATE_PACK_RELOCATIONS
         and _ORIG_CATALOG_CLS._audit_enabled_receipt_gates is _ORIG_CATALOG_AUDIT_RECEIPT_GATES
         and _ORIG_CATALOG_CLS._pack_read_equivalence_ready is _ORIG_PACK_READ_EQ_READY
+        and catalog_module.tool_catalog is _ORIG_TOOL_CATALOG
     )
 
 
 @pytest.fixture(scope="session")
-def _rwb_capability_seed_template(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict]:
-    seed_root = tmp_path_factory.mktemp("rwb-capability-seed-template")
-    catalog = _ORIG_CATALOG_CLS(seed_root)
-    return seed_root, copy.deepcopy(catalog.data)
+def _rwb_capability_seed_template(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Callable[[], tuple[Path, dict]]:
+    cached: list[tuple[Path, dict]] = []
+
+    def get_template() -> tuple[Path, dict]:
+        if not cached:
+            seed_root = tmp_path_factory.mktemp("rwb-capability-seed-template")
+            if catalog_module.tool_catalog is _ORIG_TOOL_CATALOG:
+                shared_tools = _ORIG_TOOL_CATALOG(seed_root)
+
+                def _cached_seed_tool_catalog(data_root=None, *, tool_telemetry=None):
+                    if data_root == seed_root and tool_telemetry is None:
+                        return shared_tools
+                    return _ORIG_TOOL_CATALOG(data_root, tool_telemetry=tool_telemetry)
+
+                catalog_module.tool_catalog = _cached_seed_tool_catalog
+                try:
+                    catalog = _ORIG_CATALOG_CLS(seed_root)
+                finally:
+                    catalog_module.tool_catalog = _ORIG_TOOL_CATALOG
+            else:
+                catalog = _ORIG_CATALOG_CLS(seed_root)
+            cached.append((seed_root, copy.deepcopy(catalog.data)))
+        return cached[0]
+
+    return get_template
 
 
 @pytest.fixture(autouse=True)
 def _rwb_fast_research_service_capabilities(
     monkeypatch: pytest.MonkeyPatch,
-    _rwb_capability_seed_template: tuple[Path, dict],
+    _rwb_capability_seed_template: Callable[[], tuple[Path, dict]],
 ) -> None:
-    seed_root, template_data = _rwb_capability_seed_template
+    _install_stdout_capability_log_filter()
 
     def create_capability_catalog(root: Path) -> CapabilityCatalog:
         target = root / "capabilities"
         if not target.exists() and not target.is_symlink() and _catalog_environment_unpatched():
+            seed_root, template_data = _rwb_capability_seed_template()
             return _ORIG_CATALOG_CLS._from_template_clone(root, seed_root, template_data)
         return _ORIG_CATALOG_CLS(root)
 

@@ -2843,7 +2843,7 @@
   border-radius: 0;
   background: transparent;
   font-size: var(--text-xs);
-  font-weight: var(--weight-regular);
+  font-weight: var(--weight-normal);
   color: var(--muted);
 }
 
@@ -3643,7 +3643,7 @@ dialog.rwb-dialog.rwb-ph-composer-drawer .rwb-ph-primary-cta:disabled {
   background: var(--surface);
   color: var(--text);
   font-weight: var(--weight-medium);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-sm);
 }
 
 .rwb-ph-slot-tag {
@@ -3662,7 +3662,7 @@ dialog.rwb-dialog.rwb-ph-composer-drawer .rwb-segments input:checked + span {
   background: var(--surface);
   color: var(--text);
   border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-sm);
 }
 
 .rwb-ph-composer-drawer .rwb-ph-section {
@@ -3686,7 +3686,7 @@ dialog.rwb-dialog.rwb-ph-composer-drawer .rwb-ph-field textarea {
 }
 
 dialog.rwb-dialog.rwb-ph-composer-drawer .rwb-ph-field textarea:focus {
-  border-color: var(--line-strong);
+  border-color: var(--control-line);
   background: var(--surface);
   outline: none;
 }
@@ -3947,7 +3947,7 @@ dialog.rwb-dialog.rwb-ph-composer-drawer .rwb-ph-toggle-grid {
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-sm);
 }
 
 .rwb-re-dual-grid {
@@ -3992,7 +3992,7 @@ dialog.rwb-dialog.rwb-ph-composer-drawer .rwb-ph-toggle-grid {
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-sm);
 }
 
 .rwb-re-rail-list .rwb-btn,
@@ -4076,7 +4076,7 @@ dialog.rwb-dialog.rwb-ph-composer-drawer .rwb-ph-toggle-grid {
   border-radius: 0;
   background: transparent;
   color: var(--muted);
-  font-weight: var(--weight-regular);
+  font-weight: var(--weight-normal);
 }
 
 .rwb-reader-file-pill:hover {
@@ -4509,7 +4509,7 @@ dialog.rwb-dialog.rwb-ph-composer-drawer .rwb-ph-toggle-grid {
 
 .rwb-claude-composer.fg-input {
   border-color: color-mix(in srgb, var(--text) 11%, transparent);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-sm);
 }
 
 .rwb-claude-composer.fg-input:focus-within {
@@ -5121,7 +5121,7 @@ body:has([data-report-studio-shell]) {
 
 .rwb-claude-composer.fg-input:focus-within {
   border-color: var(--control-line);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-sm);
 }
 
 :root[data-theme='dark'] .rwb-claude-composer.fg-input {

@@ -166,7 +166,7 @@ class IFindConfiguration(BaseModel):
     def valid_http_base_url(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        from data_layer.adapters.ifind.http_client import validate_ifind_http_base_url
+        from app.research_web.datahub.ifind_client.http_client import validate_ifind_http_base_url
 
         return validate_ifind_http_base_url(value)
 
