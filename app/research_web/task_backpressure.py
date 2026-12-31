@@ -8,6 +8,7 @@ utilization snapshots across both sync and async execution paths.
 from __future__ import annotations
 
 import asyncio
+import math
 import threading
 from collections import deque
 from collections.abc import AsyncIterator, Iterator
@@ -418,12 +419,33 @@ def reset_backpressure_registry() -> BackpressureRegistry:
         return _default_registry
 
 
+def retry_after_header_value(exc: BackpressureRejectedError) -> str:
+    """Return an RFC 9110 integer-seconds ``Retry-After`` header value (>= 1)."""
+    seconds = float(exc.retry_after_seconds)
+    if not math.isfinite(seconds) or seconds <= 0.0:
+        return "1"
+    return str(max(1, math.ceil(seconds)))
+
+
+def backpressure_error_payload(exc: BackpressureRejectedError) -> dict[str, Any]:
+    """Build a standard Research Web JSON error body for HTTP 503 backpressure responses."""
+    return {
+        "error": {
+            "code": "backpressure_rejected",
+            "message": str(exc),
+            "details": exc.to_dict(),
+        }
+    }
+
+
 __all__ = [
     "DEFAULT_LANE_POLICIES",
     "BackpressureGate",
     "BackpressureRegistry",
     "BackpressureRejectedError",
     "LanePolicy",
+    "backpressure_error_payload",
     "get_backpressure_registry",
     "reset_backpressure_registry",
+    "retry_after_header_value",
 ]
