@@ -146,6 +146,13 @@ function classifyShellChunk(id) {
     return 'ws-rsi-panels';
   }
   if (
+    norm.includes('/src/rsi/RsiForecastLedgerPanel') ||
+    norm.includes('/src/rsi/RsiEvolutionCenterPanel') ||
+    norm.includes('/src/rsi/RsiPreliveReadinessPanel')
+  ) {
+    return 'ws-rsi-wave11';
+  }
+  if (
     norm.includes('/src/rsi/') ||
     norm.includes('/src/ResearchRsi')
   ) {

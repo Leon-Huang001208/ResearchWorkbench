@@ -26205,6 +26205,14 @@ Functions:
 - `backtest_vehicles`
 - `backtest_plan`
 - `backtest_compare`
+- `rsi_list_forecasts`
+- `rsi_create_forecast`
+- `rsi_settle_forecast`
+- `rsi_evolution_summary`
+- `rsi_evolution_distill`
+- `rsi_evolution_register_component`
+- `rsi_evolution_patch_component`
+- `rsi_prelive_readiness`
 - `detail`
 - `edit`
 
@@ -26687,6 +26695,111 @@ Functions:
 - `apply`
 
 
+## `app/research_web/research_rsi/evolution_center.py`
+
+Module docstring:
+> L2 Reusable Research Asset Registry & L3 Longitudinal Research Progress Evaluator.
+
+Imports:
+- `__future__`
+- `collections.abc`
+- `contextlib`
+- `copy`
+- `datetime`
+- `hashlib`
+- `json`
+- `logging`
+- `math`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `strategy_templates`
+- `typing`
+- `uuid`
+
+Functions:
+- `_utc_now`
+- `_canonical_json`
+- `_sha256_hex`
+- `_require_non_empty_str`
+- `_clean_optional_str`
+- `_clean_str_list`
+- `_clean_parameters`
+- `_db_path`
+- `_store_lock`
+- `_connect`
+- `_init_schema`
+- `_row_to_component`
+- `_upsert_component`
+  - Insert or idempotently update/version-bump a component.
+- `register_component`
+  - Register or version-bump an L2 reusable research asset for ``owner``.
+- `_usable_records`
+  - Filter draft RSI records to current generation and non-superseded entries.
+- `_truncate`
+- `_safe_float`
+- `_extract_distill_candidates`
+  - Extract deterministic L2 candidate specs from usable RSI draft records.
+- `distill_from_draft`
+  - Distill L2 reusable research components from an owner's RSI draft ledger.
+- `update_component_lifecycle`
+  - Update lifecycle of an owner's L2 component and optionally record an adoption link.
+- `list_components`
+  - List an owner's L2 reusable components with optional kind, lifecycle, and query filters.
+- `_extract_month`
+- `_rate`
+- `compute_research_progress`
+  - Read-only L3 longitudinal progress evaluation across owner's drafts and L2 registry.
+
+
+## `app/research_web/research_rsi/forecast_ledger.py`
+
+Module docstring:
+> Tenant-isolated, append-only qualitative & fundamental forecast tracking ledger.
+
+Imports:
+- `__future__`
+- `contextlib`
+- `datetime`
+- `json`
+- `logging`
+- `math`
+- `pathlib`
+- `re`
+- `sqlite3`
+- `stat`
+- `typing`
+- `uuid`
+
+Functions:
+- `_is_reparse`
+- `ledger_db_path`
+  - Resolve the SQLite ledger path under `store.root`.
+- `_store_write_lock`
+- `_connect`
+- `_utc_now_iso`
+- `_require`
+- `_require_non_empty_text`
+- `_clean_optional_text`
+- `_validate_iso_date`
+- `_validate_observed_at`
+- `_validate_finite_float`
+- `_validate_assumptions`
+- `_validate_evidence_refs`
+- `_sign`
+- `_compute_settlement_metrics`
+- `_row_to_forecast`
+- `create_forecast`
+  - Create an immutable qualitative/fundamental forecast record for a tenant.
+- `settle_forecast`
+  - Append an immutable settlement audit record against an open forecast.
+- `get_forecast`
+  - Fetch a single forecast strictly scoped to `owner`.
+- `_summarize_forecasts`
+- `list_forecasts`
+  - List tenant-scoped forecasts and honest aggregate summary metrics.
+
+
 ## `app/research_web/research_rsi/grants.py`
 
 Module docstring:
@@ -26891,6 +27004,58 @@ Functions:
 - `_resolve_baseline`
 - `run_parameter_sensitivity`
   - Evaluate a bounded read-only 2D parameter grid (Window x Threshold) for an RSI draft.
+
+
+## `app/research_web/research_rsi/prelive_readiness.py`
+
+Module docstring:
+> Read-only Pre-Live Readiness Evaluator & Monthly Observation Audit Pack Generator.
+
+Imports:
+- `__future__`
+- `datetime`
+- `logging`
+- `math`
+- `re`
+- `research_drafts`
+- `service`
+- `store`
+- `typing`
+
+Functions:
+- `_validate_min_months`
+- `_parse_iso_utc`
+- `_is_finite_positive`
+- `_as_non_neg_int`
+- `_month_key_from_str`
+- `_next_month_key`
+- `_consecutive_month_streak`
+- `_normalize_controls`
+- `_gate`
+- `_extract_source_info`
+  - Return (source_id, version, is_sample, title).
+- `_select_active_simulation_run`
+  - Return (start_record, ordered_run_records) for the active or latest simulation run.
+- `_select_current_reproduction`
+- `_evaluate_source_authenticity`
+- `_evaluate_data_coverage`
+- `_detect_lookahead_issues`
+- `_evaluate_reproduction`
+- `_evaluate_independent_review`
+- `_evaluate_account_backtest`
+- `_is_benign_progress_gap`
+- `_evaluate_simulation_observation`
+  - Return (gate, observation_progress, freeze_snapshot, kill_switch_active).
+- `_evaluate_revision_isolation`
+- `_evaluate_improvement_isolation`
+- `evaluate_prelive_readiness`
+  - Evaluate an RSI snapshot deterministically against A03-A20 pre-live gates (read-only).
+- `_escape_md_cell`
+- `_render_audit_markdown`
+- `build_prelive_audit_pack`
+  - Evaluate readiness and build deterministic JSON + Markdown monthly audit pack (read-only).
+- `evaluate_draft_prelive`
+  - Load owner-scoped Research snapshot + controls (read-only, fail-closed) and build audit pack.
 
 
 ## `app/research_web/research_rsi/reproduction.py`
@@ -27210,6 +27375,39 @@ Functions:
   - Compute MACD histogram (`dif - dea`) from daily `(date, close)` bars.
 - `compute_ma_spread_by_day`
   - Compute dual moving-average spread `(SMA(short) / SMA(long)) - 1.0` when `SMA(long) > 0`.
+
+
+## `app/research_web/research_rsi/wave11_routes.py`
+
+Module docstring:
+> Wave 11 thin request schemas & fail-closed route adapters for Forecast Ledger, Evolution Center & Pre-Live Readiness.
+
+Imports:
+- `__future__`
+- `logging`
+- `pydantic`
+- `research_drafts`
+- `store`
+- `typing`
+
+Classes:
+- `ForecastCreateBody`
+  - methods: _reject_bool_numeric
+- `ForecastSettleBody`
+  - methods: _reject_bool_numeric
+- `EvolutionDistillBody`
+- `EvolutionComponentCreateBody`
+- `EvolutionComponentPatchBody`
+
+Functions:
+- `list_forecasts_adapter`
+- `create_forecast_adapter`
+- `settle_forecast_adapter`
+- `evolution_summary_adapter`
+- `evolution_distill_adapter`
+- `evolution_register_component_adapter`
+- `evolution_patch_component_adapter`
+- `prelive_readiness_adapter`
 
 
 ## `app/research_web/research_skills/__init__.py`
