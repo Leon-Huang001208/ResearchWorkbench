@@ -123,6 +123,32 @@ function classifyShellChunk(id) {
     return 'ws-reports';
   }
 
+  // RSI 600-Question Batch A (4 isolated lazy workspaces, each strictly <190 KiB).
+  if (
+    norm.includes('/src/rsi600/AutopilotResearchHub') ||
+    norm.includes('/src/styles/rsi600-autopilot')
+  ) {
+    return 'ws-rsi600-autopilot';
+  }
+  if (
+    norm.includes('/src/rsi600/TodayCommandDeck') ||
+    norm.includes('/src/styles/rsi600-today')
+  ) {
+    return 'ws-rsi600-today';
+  }
+  if (
+    norm.includes('/src/rsi600/StrategyStudioWorkspace') ||
+    norm.includes('/src/styles/rsi600-strategy-studio')
+  ) {
+    return 'ws-rsi600-studio';
+  }
+  if (
+    norm.includes('/src/rsi600/KnowledgeGraphWorkspace') ||
+    norm.includes('/src/styles/rsi600-knowledge')
+  ) {
+    return 'ws-rsi600-kg';
+  }
+
   // Strict 3-layer RSI DAG (one-way: ws-reports / ws-ops -> ws-rsi -> ws-rsi-panels -> ws-rsi-core -> ws-report-shared).
   if (
     norm.includes('/src/rsi-navigation') ||

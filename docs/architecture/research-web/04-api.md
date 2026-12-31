@@ -153,6 +153,10 @@ HTTP、入站 MCP、CLI 和 DSH 共用十域 48 项规范业务工具。下段�
 
 八个股市分析 Skill 由既有能力列表返回，研究消息仍使用现有 `capability_id` 和 `capability_version` 选择相应方法。
 
+## RSI 600-Question Batch A 路由家族（2026-12-31）
+
+`app/research_web/main_parts/routers.py` 新增挂接四组账号隔离 FastAPI 路由（均复用 `resolve_request_principal` 失败关闭 403、`Cache-Control: private, no-store` 与纯标准库 WAL SQLite，零新增第三方依赖）：`app/research_web/rsi_autopilot/routes.py`（`/api/research/rsi-autopilot/*`，8 项：总览、研究指令创建/详情/推进、IC 评审、人工裁决、急停、预算策略）；`app/research_web/rsi_today/routes.py`（`/api/research/rsi-today/*`，5 项：4 区指挥台聚合、独立待决登记与裁决、事件归并入库、中断断点保存与恢复）；`app/research_web/rsi_strategy_studio/routes.py`（`/api/research/rsi-studio/*`，9 项：策略五视图列表/创建/详情/双向补丁、因子库列表/创建/评估、ML Walk-Forward 基准、T-1 行业轮动回测）；`app/research_web/rsi_knowledge/routes.py`（`/api/research/rsi-knowledge/*`，18 项：总览、研报入库与分层晋升、方法谱系登记/关联/失效传播、实体与边管理/可逆合并/多跳冲击仿真、Obsidian 导出与待审批注队列）。全部 40 项接口与新增参数说明同步登记至 `api_parameter_docs.py`、`architecture-map.json` 与文档中心。
+
 ## 常驻状态与网关健康解耦（2026-12-02）
 
 18088 开发预览的 `GET /api/research/resident` 另提供 [报告活动诊断](../../research-web-dev-preview.md#18088-报告活动诊断)。`report_activity_witness.state` 在持久等待时为 `waiting`。执行中、证据不足或旧服务未返回此字段时，维护方须保留现场。此字段不改变全局活动判定、报告状态或发布准入。

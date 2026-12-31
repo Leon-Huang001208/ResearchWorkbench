@@ -55,6 +55,10 @@ from ..report_routes import router as report_router
 from ..report_workflow_routes import router as report_workflow_router
 from ..research_bots import router as research_bots_router
 from ..research_draft_routes import router as research_draft_router
+from ..rsi_autopilot.routes import router as rsi_autopilot_router
+from ..rsi_knowledge.routes import router as rsi_knowledge_router
+from ..rsi_strategy_studio.routes import router as rsi_strategy_studio_router
+from ..rsi_today.routes import router as rsi_today_router
 from ..specialists.routes import router as specialists_router
 from ..strategy_experiments import router as strategy_experiments_router
 from ..strategy_validation.routes import router as strategy_validation_router
@@ -106,6 +110,10 @@ def register_routers(app: FastAPI, *, service_only: bool = False) -> None:
     app.include_router(claw_router)
     app.include_router(project_task_router)
     app.include_router(research_draft_router)
+    app.include_router(rsi_autopilot_router)
+    app.include_router(rsi_today_router)
+    app.include_router(rsi_strategy_studio_router)
+    app.include_router(rsi_knowledge_router)
     app.include_router(workbench_router)
     app.include_router(operations_router)
     app.include_router(p3_platform_router)

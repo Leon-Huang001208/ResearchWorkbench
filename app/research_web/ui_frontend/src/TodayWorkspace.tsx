@@ -7,7 +7,7 @@
  * restore last -> default home / Today).
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, RefreshButton, StateView, StatusBanner } from './components';
 import { ResearchDrafts } from './ResearchDrafts';
 import { ShellIcon } from './icons';
@@ -39,6 +39,46 @@ import {
   type RawInboxEvent,
 } from './GlobalInboxDrawer';
 import type { WorkspaceNotice } from './workspace-types';
+
+const LazyTodayCommandDeck = lazy(() => import('./rsi600/TodayCommandDeck'));
+
+async function todayCommandFetchJson<T>(path: string, init?: RequestInit, accountId?: string): Promise<T> {
+  const method = (init?.method ?? 'GET').toUpperCase();
+  const headers = new Headers(init?.headers ?? undefined);
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json');
+  const pageUser = accountId || ((globalThis as { __RWB_USER_ID__?: string }).__RWB_USER_ID__ ?? '');
+  if (pageUser && !headers.has('X-RWB-Page-User')) {
+    headers.set('X-RWB-Page-User', String(pageUser));
+  }
+  if (method !== 'GET' && method !== 'HEAD') {
+    if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+    if (!headers.has('X-Research-User-Action')) headers.set('X-Research-User-Action', '?1');
+  }
+  const response = await globalThis.fetch(path, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+    ...init,
+    headers,
+  });
+  const text = await response.text();
+  let parsed: unknown = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+  }
+  if (!response.ok) {
+    const rec = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+    const detail =
+      (typeof rec?.detail === 'string' && rec.detail) ||
+      (typeof rec?.message === 'string' && rec.message) ||
+      `请求失败 (${response.status})`;
+    throw new Error(detail);
+  }
+  return (parsed ?? {}) as T;
+}
 
 export interface TodayActionItem {
   id: string;
@@ -244,15 +284,41 @@ export function TodayWorkspace({
   };
 
   const pinnedFavorites: PinnedFavoriteItem[] = accountPrefs.pinnedFavorites;
+  const deckFetchJson = useCallback(
+    <T,>(path: string, init?: RequestInit) => todayCommandFetchJson<T>(path, init, resolvedAccountId),
+    [resolvedAccountId],
+  );
 
   return (
     <section className="rwb-today-workspace" data-rwb-today-workspace="1" aria-label="今日总览">
-      <header className="rwb-today-header">
-        <div className="rwb-today-heading">
-          <h1>今日研究总览</h1>
-        </div>
-        <div className="rwb-today-header-actions">
-          {!isControlled ? (
+      {isControlled ? (
+        <header className="rwb-today-header">
+          <div className="rwb-today-heading">
+            <h1>今日研究总览</h1>
+          </div>
+          <div className="rwb-today-header-actions">
+            <Button
+              size="sm"
+              variant="ghost"
+              data-today-toggle-startup=""
+              pressed={isTodayStartup}
+              onClick={handleToggleTodayStartup}
+            >
+              <ShellIcon name="pin" />
+              <span>{isTodayStartup ? '已设为启动页' : '设为启动页'}</span>
+            </Button>
+            <Button size="sm" variant="secondary" data-today-open-inbox="" onClick={handleOpenInbox}>
+              <ShellIcon name="bell" />
+              <span>通知 ({inboxSummary.actionableCount})</span>
+            </Button>
+          </div>
+        </header>
+      ) : (
+        <div className="rwb-today-header">
+          <div className="rwb-today-heading">
+            <span className="rwb-muted-sm">个人投研首页 · 指挥台与通知聚合</span>
+          </div>
+          <div className="rwb-today-header-actions">
             <RefreshButton
               size="sm"
               loading={refreshing}
@@ -261,23 +327,23 @@ export function TodayWorkspace({
                 void loadLiveFeed(true);
               }}
             />
-          ) : null}
-          <Button
-            size="sm"
-            variant="ghost"
-            data-today-toggle-startup=""
-            pressed={isTodayStartup}
-            onClick={handleToggleTodayStartup}
-          >
-            <ShellIcon name="pin" />
-            <span>{isTodayStartup ? '已设为启动页' : '设为启动页'}</span>
-          </Button>
-          <Button size="sm" variant="secondary" data-today-open-inbox="" onClick={handleOpenInbox}>
-            <ShellIcon name="bell" />
-            <span>通知 ({inboxSummary.actionableCount})</span>
-          </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              data-today-toggle-startup=""
+              pressed={isTodayStartup}
+              onClick={handleToggleTodayStartup}
+            >
+              <ShellIcon name="pin" />
+              <span>{isTodayStartup ? '已设为启动页' : '设为启动页'}</span>
+            </Button>
+            <Button size="sm" variant="secondary" data-today-open-inbox="" onClick={handleOpenInbox}>
+              <ShellIcon name="bell" />
+              <span>通知 ({inboxSummary.actionableCount})</span>
+            </Button>
+          </div>
         </div>
-      </header>
+      )}
 
       {failedSources.length > 0 ? (
         <StatusBanner tone="warning" title="部分实时状态暂未拉取成功">
@@ -319,7 +385,56 @@ export function TodayWorkspace({
         </StatusBanner>
       ) : null}
 
-      {loading && !liveFeed ? (
+      {!isControlled ? (
+        <div data-rwb-today-command-deck-host="">
+          <Suspense fallback={<StateView variant="loading" layout="cards" title="正在加载今日投研指挥台" />}>
+            <LazyTodayCommandDeck fetchJson={deckFetchJson} onNavigate={onNavigate} />
+          </Suspense>
+          <details className="rwb-today-section">
+            <summary>研究草稿、收藏与最近访问</summary>
+            <ResearchDrafts key={resolvedAccountId} entry="today" />
+            {pinnedFavorites.length > 0 ? (
+              <div className="rwb-today-chip-list">
+                {pinnedFavorites.map((fav) => (
+                  <a key={fav.id} href={fav.href} className="rwb-today-shortcut">
+                    <ShellIcon name={fav.icon || 'pin'} />
+                    <span>{fav.label}</span>
+                  </a>
+                ))}
+              </div>
+            ) : null}
+            {recentItems.length > 0 ? (
+              <div className="rwb-today-list">
+                {recentItems.slice(0, 4).map((item) => (
+                  <a key={item.href} href={item.href} className="rwb-today-row">
+                    <span className="rwb-today-row-icon" aria-hidden="true">
+                      <ShellIcon name="history" />
+                    </span>
+                    <span className="rwb-today-row-main">
+                      <strong className="rwb-today-row-title">{item.label}</strong>
+                      <span className="rwb-today-row-desc">{item.group}</span>
+                    </span>
+                  </a>
+                ))}
+              </div>
+            ) : null}
+            <div className="rwb-today-list">
+              {QUICK_ENTRY_LINKS.map((item) => (
+                <a key={item.id} href={item.href} className="rwb-today-row">
+                  <span className="rwb-today-row-icon" aria-hidden="true">
+                    <ShellIcon name={item.icon || 'document'} />
+                  </span>
+                  <span className="rwb-today-row-main">
+                    <strong className="rwb-today-row-title">{item.title}</strong>
+                    <span className="rwb-today-row-desc">{item.summary}</span>
+                  </span>
+                  <Badge tone="neutral">{item.moduleLabel}</Badge>
+                </a>
+              ))}
+            </div>
+          </details>
+        </div>
+      ) : loading && !liveFeed ? (
         <StateView variant="loading" layout="cards" title="正在加载今日实时状态" />
       ) : (
         <div className="rwb-today-grid">

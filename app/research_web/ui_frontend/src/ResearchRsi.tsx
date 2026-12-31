@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { Badge, Button, StateView, StatusBanner } from './components';
 import { resolveCurrentAccountId } from './device-prefs';
 import { ShellIcon } from './icons';
@@ -35,18 +35,74 @@ import './styles/research-rsi.css';
 import './styles/rsi-workbench-m2m4.css';
 import './styles/rsi-workbench-m5m7.css';
 
+const LazyAutopilotResearchHub = lazy(() => import('./rsi600/AutopilotResearchHub'));
+const LazyStrategyStudioWorkspace = lazy(() => import('./rsi600/StrategyStudioWorkspace'));
+const LazyKnowledgeGraphWorkspace = lazy(() => import('./rsi600/KnowledgeGraphWorkspace'));
 const LazyRsiForecastLedgerPanel = lazy(() => import('./rsi/RsiForecastLedgerPanel'));
 const LazyRsiEvolutionCenterPanel = lazy(() =>
   import('./rsi/RsiEvolutionCenterPanel').then(m => ({ default: m.RsiEvolutionCenterPanel })),
 );
 const LazyRsiPreliveReadinessPanel = lazy(() => import('./rsi/RsiPreliveReadinessPanel'));
 
-type Wave11SubView = 'workflow' | 'forecasts' | 'evolution' | 'prelive';
+type Wave11SubView =
+  | 'workflow'
+  | 'autopilot'
+  | 'studio'
+  | 'knowledge'
+  | 'forecasts'
+  | 'evolution'
+  | 'prelive';
 
 function parseWave11SubView(raw: string, hasProject: boolean): Wave11SubView {
-  if (raw === 'forecasts' || raw === 'evolution') return raw;
+  if (
+    raw === 'autopilot' ||
+    raw === 'studio' ||
+    raw === 'knowledge' ||
+    raw === 'forecasts' ||
+    raw === 'evolution'
+  ) {
+    return raw;
+  }
   if (raw === 'prelive' && hasProject) return 'prelive';
   return 'workflow';
+}
+
+async function rsi600FetchJson<T>(path: string, init?: RequestInit, accountId?: string): Promise<T> {
+  const method = (init?.method ?? 'GET').toUpperCase();
+  const headers = new Headers(init?.headers ?? undefined);
+  if (!headers.has('Accept')) headers.set('Accept', 'application/json');
+  const pageUser = accountId || ((globalThis as { __RWB_USER_ID__?: string }).__RWB_USER_ID__ ?? '');
+  if (pageUser && !headers.has('X-RWB-Page-User')) {
+    headers.set('X-RWB-Page-User', String(pageUser));
+  }
+  if (method !== 'GET' && method !== 'HEAD') {
+    if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+    if (!headers.has('X-Research-User-Action')) headers.set('X-Research-User-Action', '?1');
+  }
+  const response = await globalThis.fetch(path, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+    ...init,
+    headers,
+  });
+  const text = await response.text();
+  let parsed: unknown = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = null;
+    }
+  }
+  if (!response.ok) {
+    const rec = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+    const detail =
+      (typeof rec?.detail === 'string' && rec.detail) ||
+      (typeof rec?.message === 'string' && rec.message) ||
+      `请求失败 (${response.status})`;
+    throw new Error(detail);
+  }
+  return (parsed ?? {}) as T;
 }
 
 async function wave11FetchJson<T>(rawPath: string, init?: RequestInit): Promise<T> {
@@ -77,12 +133,18 @@ function Wave11SubNav({
   const tabs: ReadonlyArray<{ id: Wave11SubView; label: string }> = hasProject
     ? [
         { id: 'workflow', label: '研究主流程' },
+        { id: 'autopilot', label: '自主投研' },
+        { id: 'studio', label: '策略工坊' },
+        { id: 'knowledge', label: '知识图谱' },
         { id: 'forecasts', label: '预测账本' },
         { id: 'evolution', label: '进化中心' },
         { id: 'prelive', label: '实盘自检' },
       ]
     : [
         { id: 'workflow', label: '研究主流程' },
+        { id: 'autopilot', label: '自主投研' },
+        { id: 'studio', label: '策略工坊' },
+        { id: 'knowledge', label: '知识图谱' },
         { id: 'forecasts', label: '预测账本' },
         { id: 'evolution', label: '进化中心' },
       ];
@@ -1358,6 +1420,10 @@ export function ResearchRsi({ hash }: { hash: string }) {
   useEffect(() => {
     setSubView(parseWave11SubView(rawW11, hasProject));
   }, [rawW11, hasProject, stage, id, account]);
+  const rsi600Request = useCallback(
+    <T,>(reqPath: string, init?: RequestInit) => rsi600FetchJson<T>(reqPath, init, account || undefined),
+    [account],
+  );
 
   if (!Object.hasOwn(rsiStages, stage)) return <a href={projects}>返回研究项目</a>;
   const showWave11SubNav = stage !== 'controls' && !review;
@@ -1382,7 +1448,26 @@ export function ResearchRsi({ hash }: { hash: string }) {
     {showWave11SubNav ? (
       <Wave11SubNav active={effectiveSubView} hasProject={hasProject} onSelect={setSubView} />
     ) : null}
-    {effectiveSubView === 'forecasts' ? (
+    {effectiveSubView === 'autopilot' ? (
+      <Suspense fallback={<StateView variant="loading" layout="table" title="加载自主投研" />}>
+        <LazyAutopilotResearchHub
+          currentDraftId={hasProject ? id : undefined}
+          accountId={account || undefined}
+          fetchJson={rsi600Request}
+        />
+      </Suspense>
+    ) : effectiveSubView === 'studio' ? (
+      <Suspense fallback={<StateView variant="loading" layout="table" title="加载策略工坊" />}>
+        <LazyStrategyStudioWorkspace fetchJson={rsi600Request} />
+      </Suspense>
+    ) : effectiveSubView === 'knowledge' ? (
+      <Suspense fallback={<StateView variant="loading" layout="table" title="加载知识图谱" />}>
+        <LazyKnowledgeGraphWorkspace
+          accountId={account || undefined}
+          fetchJson={rsi600Request}
+        />
+      </Suspense>
+    ) : effectiveSubView === 'forecasts' ? (
       <Suspense fallback={<StateView variant="loading" layout="table" title="加载预测账本" />}>
         <LazyRsiForecastLedgerPanel
           draftId={hasProject ? id : undefined}
