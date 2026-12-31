@@ -11,7 +11,6 @@ import {
 } from './components';
 import { InvestorDialog } from './InvestorDialog';
 import { ShellIcon } from './icons';
-import { PluginsSettingsTab } from './PluginsSettingsTab';
 import { sanitizeHref } from './workspace-utils';
 import type { CapabilityWorkspaceEntry } from './workspace-types';
 import { CapabilityCard } from './skills/CapabilityCard';
@@ -224,8 +223,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
     }
   }, [props.formMode, props.copyDraft?.id, props.copyDraft?.name, props.copyDraft?.sourceName]);
 
-  const isPluginView = baseKind === 'plugin' && !props.formMode;
-
   const handleKindTabKeyDown = (event: React.KeyboardEvent, idx: number) => {
     let nextIdx = -1;
     if (event.key === 'ArrowRight') nextIdx = (idx + 1) % KIND_TABS.length;
@@ -391,7 +388,7 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
       {props.error ? <StatusBanner tone="danger">{props.error}</StatusBanner> : null}
       {props.message ? <StatusBanner tone="success">{props.message}</StatusBanner> : null}
 
-      {!showSkillCatalog && !showConnectorInventory && !showConnectorMarket && !isPluginView ? (
+      {!showSkillCatalog && !showConnectorInventory && !showConnectorMarket ? (
         isPlans ? (
           <header className="capability-workspace-header">
             <div>
@@ -496,25 +493,6 @@ export function SkillsWorkspace(props: SkillsWorkspaceComponentProps) {
       >
         {isPlans ? (
           <PlansSection key="skills-plans" props={props} />
-        ) : isPluginView ? (
-          <div key="skills-plugin-host" className="rwb-plugin-stage">
-            <div className="rwb-sticky-page-head">
-              <header className="rwb-plugin-stage-head">
-                <h1>插件与沙箱</h1>
-                <a
-                  className="rwb-button"
-                  data-variant="secondary"
-                  data-size="sm"
-                  href={sanitizeHref('#/settings/plugins')}
-                >
-                  在设置中打开
-                </a>
-              </header>
-            </div>
-            <div className="rwb-sp-plugins-host" data-settings-plugins-group="">
-              <PluginsSettingsTab currentAccount={null} />
-            </div>
-          </div>
         ) : showConnectorInventory ? (() => {
           const allDataTools = (props.tools || []).filter(
             (tool) => Boolean(tool.domain) && DATAHUB_DOMAIN_BY_ID.has(tool.domain || ''),

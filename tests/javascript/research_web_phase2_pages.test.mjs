@@ -557,11 +557,11 @@ test('Phase 2 routing covers FinGPT/QA/Specialist/Claw, all 6 Market views, Asse
   assert.notEqual(parseRoute('#/market?view=calendar').marketView, 'calendar');
   assert.equal(parseRoute('#/market?view=quotes&board_id=BK0473').marketBoardId, 'BK0473');
 
-  // Assets routes
+  // Assets routes (retired indexes/funds/bonds stub routes normalize cleanly to assets)
   assert.equal(parseRoute('#/assets').section, 'assets');
-  assert.equal(parseRoute('#/assets/indexes').section, 'indexes');
-  assert.equal(parseRoute('#/assets/funds').section, 'funds');
-  assert.equal(parseRoute('#/assets/bonds').section, 'bonds');
+  assert.equal(parseRoute('#/assets/indexes').section, 'assets');
+  assert.equal(parseRoute('#/assets/funds').section, 'assets');
+  assert.equal(parseRoute('#/assets/bonds').section, 'assets');
   assert.equal(parseRoute('#/assets?asset=600519.SH&view=financials').assetView, 'financials');
 
   // Unmigrated routes
@@ -737,23 +737,15 @@ test('shell-bridge workspace models project FinGPT, Market (6 views), and Assets
 
   const awIdx = assetWorkspaceModel({
     section: 'indexes',
-    route: { page: 'workbench', section: 'indexes' },
-    workbenchQueries: [
-      {
-        section: 'indexes',
-        status: 'completed',
-        created_at: '2026-12-03T08:00:00Z',
-        session_id: 's-wb-1',
-        dataset: { dataset_id: 'ds-idx-1', provider: 'eastmoney', status: 'ready', row_count: 10 },
-      },
-    ],
+    route: { page: 'assets', section: 'assets' },
+    workbenchQueries: [],
     dataCatalog: {
       capabilities: [{ id: 'index_data', name: '指数行情', callable: true }],
     },
   });
-  assert.deepEqual(awIdx.workbenchDatasetIds, ['ds-idx-1']);
-  assert.equal(awIdx.workbenchCapabilities[0].id, 'index_data');
-  assert.equal(awIdx.workbenchResult?.provider, 'eastmoney');
+  assert.equal(awIdx.section, 'assets');
+  assert.deepEqual(awIdx.workbenchDatasetIds, []);
+  assert.deepEqual(awIdx.workbenchCapabilities, []);
 });
 
 test('FinGPTWorkspace blocks XSS payloads, preserves #prompt stability, respects preserveFinGPT, and fires callbacks', async (t) => {
@@ -1124,28 +1116,26 @@ test('AssetWorkspace isolates <rwb-watchlist-import> per account/draft, supports
     assert.equal(importB.getAttribute('data-account-namespace'), 'acct-2');
     assert.equal(env.chartJsCalls.destroyed, 1);
 
-    // Subroutes: indexes, funds, bonds
-    for (const section of ['indexes', 'funds', 'bonds']) {
-      wb.paint({
-        ...base,
-        page: '',
-        assets: {
-          section,
-          accountNamespace: 'acct-2',
-          draftInstanceId: `acct-2:${section}`,
-          symbol: '',
-          assetIdentity: `${section}:`,
-          assetName: section,
-          activeTopic: 'overview',
-          title: section,
-          topicTabs: [],
-          workbenchQuery: 'test',
-        },
-      });
-      await flush();
-      assert.equal(container.querySelector('[data-rwb-react-asset="true"]').getAttribute('data-asset-section'), section);
-      assert.ok(container.querySelector('[data-workbench-query]'));
-    }
+    // Retired indexes/funds/bonds stub workbenches are removed; AssetWorkspace stays on real assets workspace
+    wb.paint({
+      ...base,
+      page: '',
+      assets: {
+        section: 'assets',
+        landingMode: 'search',
+        accountNamespace: 'acct-2',
+        draftInstanceId: 'acct-2:search',
+        symbol: '',
+        assetIdentity: '',
+        assetName: '全市场看盘',
+        activeTopic: 'overview',
+        title: '全市场看盘',
+        topicTabs: [],
+      },
+    });
+    await flush();
+    assert.equal(container.querySelector('[data-rwb-react-asset="true"]').getAttribute('data-asset-subpage'), 'search');
+    assert.equal(container.querySelector('[data-workbench-query]'), null);
 
     // Unmigrated routes fall back cleanly via LegacyMarkup
     for (const [pageName, marker] of [
@@ -1392,25 +1382,6 @@ test('MarketWorkspace and AssetWorkspace block unsafe hrefs (//, javascript:, da
     assert.equal(newsLinks[0].getAttribute('href'), 'https://example.com/news/1');
     assert.equal(newsLinks[0].getAttribute('target'), '_blank');
     assert.equal(newsLinks[0].getAttribute('rel'), 'noopener noreferrer');
-
-    wb.paint({
-      ...makeBaseShell('workbench', '#/workbench/indexes'),
-      page: '',
-      assets: {
-        section: 'indexes',
-        accountNamespace: 'acct-1',
-        draftInstanceId: 'acct-1:indexes',
-        symbol: '',
-        assetIdentity: 'indexes:',
-        assetName: '指数',
-        activeTopic: 'overview',
-        title: '指数工作台',
-        topicTabs: [],
-        workbenchHandoffHref: 'javascript:alert(1)',
-      },
-    });
-    await flush();
-    assert.equal(container.querySelector('[data-workbench-handoff="fingpt"]').getAttribute('href'), '#/fingpt');
   } finally {
     env.cleanup();
   }

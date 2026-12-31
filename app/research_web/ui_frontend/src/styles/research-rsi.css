@@ -142,8 +142,8 @@
   box-shadow: none;
 }
 
-/* Keep collapsed FinGPT secondary sidebar icons from bleeding over single-sidebar RSI pages */
-#app .app-shell.rwb-single-sidebar-shell:not(.navigation-open):has(.rwb-rsi) .navigation-column .secondary-sidebar {
+/* Keep collapsed FinGPT secondary sidebar icons from bleeding over single-sidebar RSI & project pages */
+#app .app-shell.rwb-single-sidebar-shell:not(.navigation-open):has(:is(.rwb-rsi, [data-claw-projects])) .navigation-column .secondary-sidebar {
   display: none;
 }
 .rwb-rsi > header {

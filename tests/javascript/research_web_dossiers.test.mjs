@@ -30,7 +30,7 @@ test('dossier and signal routes preserve the old asset views and primary navigat
   assert.equal(route(id).dossierId, id); assert.equal(route(id).assetView, 'dossiers');
   assert.equal(parseRoute('#/assets?view=dossiers&dossier=../x').dossierId, null);
   assert.equal(parseRoute('#/assets?view=financials').assetView, 'financials');
-  assert.equal(parseRoute('#/assets/funds').section, 'funds');
+  assert.equal(parseRoute('#/assets/funds').section, 'assets');
   assert.equal(parseRoute('#/intel/signals').intelTab, 'signals');
   assert.ok(isDossierRoute(route(id))); assert.ok(isDossierRoute(parseRoute('#/intel/signals')));
   assert.match(renderWorkbench(), /href="#\/assets"/);

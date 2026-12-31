@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, SegmentedControl, StateView, StatusBanner, type Tone } from '../components';
 import { FinGPTInteractiveChart } from '../FinGPTInteractiveChart';
 import { ShellIcon } from '../icons';
+import { request } from '../ResearchDrafts';
 import type { ChartSeriesSpec, ChartViewSpec, InteractiveChartSpec } from '../fingpt-m2-types';
 import '../styles/rsi-workbench-m2m4.css';
 
@@ -152,6 +153,91 @@ export interface ReproductionCompareResult {
   effectiveness?: string;
 }
 
+export type SensitivityMetricKey =
+  | 'excess_cagr_pct'
+  | 'max_drawdown_pct'
+  | 'sharpe_zero_rf'
+  | 'cagr_pct';
+
+export interface SensitivityGridCell {
+  window: number;
+  threshold: number;
+  eligible: boolean;
+  return_periods: number;
+  cagr_pct: number | null;
+  excess_cagr_pct: number | null;
+  cumulative_return_pct: number | null;
+  benchmark_cagr_pct: number | null;
+  max_drawdown_pct: number | null;
+  drawdown_reduction_pct: number | null;
+  sharpe_zero_rf: number | null;
+  avg_weight_pct: number | null;
+  error: string | null;
+}
+
+export interface SensitivityGridResponse {
+  strategy_template: string;
+  market: string | null;
+  windows: number[];
+  thresholds: number[];
+  baseline: { window: number; threshold: number } | null;
+  best_excess_cell: SensitivityGridCell | null;
+  best_sharpe_cell: SensitivityGridCell | null;
+  best_drawdown_cell: SensitivityGridCell | null;
+  cells: SensitivityGridCell[];
+}
+
+export interface SensitivityGridRequest {
+  windows?: number[];
+  thresholds?: number[];
+  variant?: string;
+  strategy_template?: string;
+  base_params?: Record<string, unknown>;
+  start_month?: string;
+  end_month?: string;
+  market?: string;
+}
+
+export type SensitivityCellTone = 'positive' | 'negative' | 'neutral' | 'empty';
+
+export interface SensitivityCellView {
+  window: number;
+  threshold: number;
+  eligible: boolean;
+  value: number | null;
+  formatted: string;
+  tone: SensitivityCellTone;
+  intensity: 1 | 2 | 3;
+  isBaseline: boolean;
+  isBest: boolean;
+  tooltip: string;
+  raw: SensitivityGridCell | null;
+}
+
+export interface SensitivityGridRowView {
+  window: number;
+  label: string;
+  cells: SensitivityCellView[];
+}
+
+export interface SensitivityGridModel {
+  metric: SensitivityMetricKey;
+  metricLabel: string;
+  windows: number[];
+  thresholds: number[];
+  rows: SensitivityGridRowView[];
+  bestCell: { window: number; threshold: number; value: number; formatted: string } | null;
+  baselineCell: { window: number; threshold: number } | null;
+  eligibleCount: number;
+  totalCount: number;
+}
+
+export type SensitivityFetcher = (
+  draftId: string,
+  payload: SensitivityGridRequest,
+  signal: AbortSignal,
+) => Promise<SensitivityGridResponse>;
+
 export interface RsiReproductionCompareProps {
   runs: readonly ReproductionRun[];
   comparison?: ReproductionCompareResult | null;
@@ -159,6 +245,9 @@ export interface RsiReproductionCompareProps {
   error?: string;
   onRetry?: () => void;
   onTriggerCompare?: (runIds: string[]) => void;
+  draftId?: string;
+  sensitivityFetcher?: SensitivityFetcher;
+  onApplySensitivityParams?: (params: { window: number; threshold: number }) => void;
 }
 
 const STRATEGY_TEMPLATE_LABELS: Record<string, string> = {
@@ -1141,6 +1230,151 @@ export function buildReproductionPositionChartSpec(
   };
 }
 
+export const SENSITIVITY_METRICS: readonly { key: SensitivityMetricKey; label: string }[] = [
+  { key: 'excess_cagr_pct', label: '年化超额' },
+  { key: 'max_drawdown_pct', label: '最大回撤' },
+  { key: 'sharpe_zero_rf', label: '夏普比率' },
+  { key: 'cagr_pct', label: '年化 CAGR' },
+];
+
+export function formatSensitivityMetricValue(
+  metric: SensitivityMetricKey,
+  value: number | null | undefined,
+): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '--';
+  if (metric === 'sharpe_zero_rf') {
+    return Math.abs(value) < 1e-9 ? '0.00' : value.toFixed(2);
+  }
+  if (Math.abs(value) < 1e-9) return '0.00%';
+  return `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
+}
+
+export function buildSensitivityGridModel(
+  response: SensitivityGridResponse | null | undefined,
+  metric: SensitivityMetricKey = 'excess_cagr_pct',
+): SensitivityGridModel | null {
+  if (
+    !response ||
+    !Array.isArray(response.windows) ||
+    !Array.isArray(response.thresholds) ||
+    !response.windows.length ||
+    !response.thresholds.length
+  ) {
+    return null;
+  }
+
+  const metricMeta =
+    SENSITIVITY_METRICS.find((item) => item.key === metric) || SENSITIVITY_METRICS[0];
+  const activeMetric = metricMeta.key;
+
+  const cellMap = new Map<string, SensitivityGridCell>();
+  for (const cell of response.cells || []) {
+    if (cell && typeof cell.window === 'number' && typeof cell.threshold === 'number') {
+      cellMap.set(`${cell.window}:${cell.threshold}`, cell);
+    }
+  }
+
+  let maxPositiveAbs = 0;
+  let maxNegativeAbs = 0;
+  let bestCell: { window: number; threshold: number; value: number; formatted: string } | null =
+    null;
+  let eligibleCount = 0;
+
+  for (const win of response.windows) {
+    for (const th of response.thresholds) {
+      const raw = cellMap.get(`${win}:${th}`) ?? null;
+      if (!raw || !raw.eligible) continue;
+      eligibleCount += 1;
+      const val = raw[activeMetric];
+      if (typeof val !== 'number' || !Number.isFinite(val)) continue;
+      if (val > 1e-6) {
+        maxPositiveAbs = Math.max(maxPositiveAbs, Math.abs(val));
+      } else if (val < -1e-6) {
+        maxNegativeAbs = Math.max(maxNegativeAbs, Math.abs(val));
+      }
+      if (!bestCell || val > bestCell.value) {
+        bestCell = {
+          window: win,
+          threshold: th,
+          value: val,
+          formatted: formatSensitivityMetricValue(activeMetric, val),
+        };
+      }
+    }
+  }
+
+  const baseline = response.baseline ?? null;
+  const rows: SensitivityGridRowView[] = response.windows.map((win) => {
+    const rowCells: SensitivityCellView[] = response.thresholds.map((th) => {
+      const raw = cellMap.get(`${win}:${th}`) ?? null;
+      const eligible = Boolean(raw?.eligible);
+      const rawVal = eligible && raw ? raw[activeMetric] : null;
+      const value = typeof rawVal === 'number' && Number.isFinite(rawVal) ? rawVal : null;
+      const formatted = formatSensitivityMetricValue(activeMetric, value);
+
+      let tone: SensitivityCellTone = 'empty';
+      let intensity: 1 | 2 | 3 = 1;
+      if (eligible && value !== null) {
+        if (value > 1e-6) {
+          tone = 'positive';
+          const ratio = maxPositiveAbs > 0 ? Math.abs(value) / maxPositiveAbs : 0;
+          intensity = ratio <= 1 / 3 ? 1 : ratio <= 2 / 3 ? 2 : 3;
+        } else if (value < -1e-6) {
+          tone = 'negative';
+          const ratio = maxNegativeAbs > 0 ? Math.abs(value) / maxNegativeAbs : 0;
+          intensity = ratio <= 1 / 3 ? 1 : ratio <= 2 / 3 ? 2 : 3;
+        } else {
+          tone = 'neutral';
+          intensity = 1;
+        }
+      }
+
+      const isBaseline = Boolean(
+        baseline && baseline.window === win && Math.abs(baseline.threshold - th) < 1e-6,
+      );
+      const isBest = Boolean(
+        bestCell && bestCell.window === win && Math.abs(bestCell.threshold - th) < 1e-6,
+      );
+
+      const tooltip =
+        eligible && raw
+          ? `${win} 月 × ${th}% 分位 · 年化超额 ${formatSensitivityMetricValue('excess_cagr_pct', raw.excess_cagr_pct)} · 年化 CAGR ${formatSensitivityMetricValue('cagr_pct', raw.cagr_pct)} · 最大回撤 ${formatSensitivityMetricValue('max_drawdown_pct', raw.max_drawdown_pct)} · 夏普 ${formatSensitivityMetricValue('sharpe_zero_rf', raw.sharpe_zero_rf)} · 均仓 ${formatKpiPct(raw.avg_weight_pct)}${isBaseline ? ' · 当前基线' : ''}${isBest ? ' · 网格最优' : ''}`
+          : `${win} 月 × ${th}% 分位 · 不可评估${raw?.error ? `：${raw.error}` : ''}`;
+
+      return {
+        window: win,
+        threshold: th,
+        eligible,
+        value,
+        formatted,
+        tone,
+        intensity,
+        isBaseline,
+        isBest,
+        tooltip,
+        raw,
+      };
+    });
+    return {
+      window: win,
+      label: `${win} 月`,
+      cells: rowCells,
+    };
+  });
+
+  return {
+    metric: activeMetric,
+    metricLabel: metricMeta.label,
+    windows: [...response.windows],
+    thresholds: [...response.thresholds],
+    rows,
+    bestCell,
+    baselineCell: baseline ? { window: baseline.window, threshold: baseline.threshold } : null,
+    eligibleCount,
+    totalCount: response.windows.length * response.thresholds.length,
+  };
+}
+
 export function RsiReproductionCompare({
   runs,
   comparison,
@@ -1148,8 +1382,23 @@ export function RsiReproductionCompare({
   error,
   onRetry,
   onTriggerCompare,
+  draftId,
+  sensitivityFetcher,
+  onApplySensitivityParams,
 }: RsiReproductionCompareProps) {
   const [rowFilter, setRowFilter] = useState<'all' | 'divergent'>('all');
+  const [sensMetric, setSensMetric] = useState<SensitivityMetricKey>('excess_cagr_pct');
+  const [sensResult, setSensResult] = useState<SensitivityGridResponse | null>(null);
+  const [sensLoading, setSensLoading] = useState(false);
+  const [sensError, setSensError] = useState<string | null>(null);
+  const [selectedCellKey, setSelectedCellKey] = useState<string | null>(null);
+  const sensAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      sensAbortRef.current?.abort();
+    };
+  }, []);
 
   const model = useMemo(
     () => computeVersionComparisonModel(runs, comparison),
@@ -1167,6 +1416,93 @@ export function RsiReproductionCompare({
   );
 
   const dynamicSubtitle = useMemo(() => buildReproductionSubtitle(model), [model]);
+
+  const sensitivityModel = useMemo(
+    () => buildSensitivityGridModel(sensResult, sensMetric),
+    [sensResult, sensMetric],
+  );
+
+  const selectedSensitivityCell = useMemo((): SensitivityCellView | null => {
+    if (!sensitivityModel) return null;
+    const flatCells = sensitivityModel.rows.flatMap((row) => row.cells);
+    if (selectedCellKey) {
+      const hit = flatCells.find((c) => `${c.window}:${c.threshold}` === selectedCellKey);
+      if (hit && hit.eligible) return hit;
+    }
+    if (sensitivityModel.bestCell) {
+      const bestHit = flatCells.find(
+        (c) =>
+          c.window === sensitivityModel.bestCell?.window &&
+          c.threshold === sensitivityModel.bestCell?.threshold &&
+          c.eligible,
+      );
+      if (bestHit) return bestHit;
+    }
+    if (sensitivityModel.baselineCell) {
+      const baseHit = flatCells.find(
+        (c) =>
+          c.window === sensitivityModel.baselineCell?.window &&
+          c.threshold === sensitivityModel.baselineCell?.threshold &&
+          c.eligible,
+      );
+      if (baseHit) return baseHit;
+    }
+    return flatCells.find((c) => c.eligible) || null;
+  }, [sensitivityModel, selectedCellKey]);
+
+  const handleRunSensitivity = useCallback(async () => {
+    const resolvedDraftId = draftId || '';
+    if (!resolvedDraftId && !sensitivityFetcher) return;
+    sensAbortRef.current?.abort();
+    const controller = new AbortController();
+    sensAbortRef.current = controller;
+    setSensLoading(true);
+    setSensError(null);
+
+    const baseRun = model.baselineRun;
+    const baseStrategy = baseRun
+      ? model.strategyByRunId[baseRun.id]?.id || resolveRunStrategyTemplate(baseRun).id
+      : undefined;
+    const payload: SensitivityGridRequest = {
+      variant:
+        baseRun?.variant === 'migration' || baseRun?.variant === 'innovation'
+          ? baseRun.variant
+          : 'original',
+      ...(baseStrategy ? { strategy_template: baseStrategy } : {}),
+    };
+
+    try {
+      const response = sensitivityFetcher
+        ? await sensitivityFetcher(resolvedDraftId, payload, controller.signal)
+        : await request<SensitivityGridResponse>(
+            `/${encodeURIComponent(resolvedDraftId)}/rsi/reproduction/sensitivity`,
+            controller.signal,
+            payload,
+            'POST',
+          );
+      if (controller.signal.aborted) return;
+      setSensResult(response);
+      const best = response.best_excess_cell || response.best_sharpe_cell || response.best_drawdown_cell;
+      if (best && best.eligible) {
+        setSelectedCellKey(`${best.window}:${best.threshold}`);
+      } else if (response.baseline) {
+        setSelectedCellKey(`${response.baseline.window}:${response.baseline.threshold}`);
+      } else {
+        setSelectedCellKey(null);
+      }
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : '参数敏感性网格计算失败，请确认已完成 M2-B 月度数据核验';
+      setSensError(message);
+    } finally {
+      if (!controller.signal.aborted) {
+        setSensLoading(false);
+      }
+    }
+  }, [draftId, sensitivityFetcher, model.baselineRun, model.strategyByRunId]);
 
   const isSingleRun = model.orderedRuns.length === 1;
 
@@ -1573,6 +1909,179 @@ export function RsiReproductionCompare({
           ) : null}
         </div>
       ) : null}
+
+      {/* V3 Ultra-Minimalist 2D Parameter Grid Sensitivity Matrix (Window x Threshold) */}
+      <div className="rsi-repro-sensitivity" data-rsi-param-sensitivity="">
+        <div className="rsi-sens-head">
+          <div className="rsi-sens-head-main">
+            <h4 className="rsi-repro-perf-title">参数敏感性矩阵</h4>
+            <div
+              className="rsi-sens-metric-tabs"
+              role="tablist"
+              aria-label="参数敏感性指标切换"
+              data-rsi-sensitivity-metrics=""
+            >
+              {SENSITIVITY_METRICS.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  role="tab"
+                  className="rsi-sens-metric-tab"
+                  aria-selected={sensMetric === item.key}
+                  data-metric-tab={item.key}
+                  onClick={() => setSensMetric(item.key)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            pending={sensLoading}
+            disabled={(!draftId && !sensitivityFetcher) || sensLoading}
+            data-rsi-sensitivity-run=""
+            data-tooltip={
+              draftId || sensitivityFetcher
+                ? '基于已核验月度数据只读评估 2D 滚动窗口 × 分位阈值网格（严格零前视）'
+                : '需关联研究项目草稿后运行敏感性网格'
+            }
+            onClick={() => {
+              void handleRunSensitivity();
+            }}
+          >
+            运行敏感性网格
+          </Button>
+        </div>
+
+        {sensError ? <StatusBanner tone="danger">{sensError}</StatusBanner> : null}
+
+        {sensitivityModel ? (
+          <>
+            <div className="rsi-sens-meta" data-rsi-sensitivity-summary="">
+              <span className="rsi-m2-subtitle">
+                {STRATEGY_TEMPLATE_LABELS[sensResult?.strategy_template || ''] ||
+                  sensResult?.strategy_template ||
+                  '策略模板'}
+                {sensResult?.market ? ` · ${sensResult.market}` : ''}
+                {` · 可评估 ${sensitivityModel.eligibleCount} / ${sensitivityModel.totalCount} 格`}
+              </span>
+              <span className="rsi-sens-legend rsi-m2-subtitle">
+                底划线为当前基线 · 框线为{sensitivityModel.metricLabel}最优
+              </span>
+            </div>
+
+            <div
+              className="market-table-scroll rsi-sens-scroll"
+              tabIndex={0}
+              role="region"
+              aria-label="参数敏感性矩阵表"
+            >
+              <table className="rsi-sens-matrix" data-rsi-sensitivity-table="">
+                <thead>
+                  <tr>
+                    <th scope="col" className="rsi-sens-corner">
+                      滚动窗口 \ 分位阈值
+                    </th>
+                    {sensitivityModel.thresholds.map((th) => (
+                      <th key={th} scope="col" className="is-num">
+                        {th}%
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {sensitivityModel.rows.map((row) => (
+                    <tr key={row.window} data-sens-window={row.window}>
+                      <th scope="row" className="rsi-sens-row-head">
+                        {row.label}
+                      </th>
+                      {row.cells.map((cell) => {
+                        const isSelected = Boolean(
+                          selectedSensitivityCell &&
+                            selectedSensitivityCell.window === cell.window &&
+                            selectedSensitivityCell.threshold === cell.threshold,
+                        );
+                        return (
+                          <td key={`${cell.window}-${cell.threshold}`}>
+                            <button
+                              type="button"
+                              className="rsi-sens-cell"
+                              data-rsi-sens-cell={`${cell.window}x${cell.threshold}`}
+                              data-tone={cell.tone}
+                              data-intensity={String(cell.intensity)}
+                              data-baseline={cell.isBaseline ? 'true' : undefined}
+                              data-best={cell.isBest ? 'true' : undefined}
+                              data-selected={isSelected ? 'true' : undefined}
+                              data-tooltip={cell.tooltip}
+                              disabled={!cell.eligible}
+                              onClick={() => setSelectedCellKey(`${cell.window}:${cell.threshold}`)}
+                            >
+                              {cell.formatted}
+                            </button>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="rsi-sens-inspector" data-rsi-sensitivity-inspector="">
+              {selectedSensitivityCell?.raw ? (
+                <span className="rsi-sens-inspector-copy rsi-m2-num-inline">
+                  已选 {selectedSensitivityCell.window} 月 × {selectedSensitivityCell.threshold}% 分位 · 年化超额{' '}
+                  {formatSensitivityMetricValue(
+                    'excess_cagr_pct',
+                    selectedSensitivityCell.raw.excess_cagr_pct,
+                  )}{' '}
+                  · CAGR{' '}
+                  {formatSensitivityMetricValue('cagr_pct', selectedSensitivityCell.raw.cagr_pct)} · 最大回撤{' '}
+                  {formatSensitivityMetricValue(
+                    'max_drawdown_pct',
+                    selectedSensitivityCell.raw.max_drawdown_pct,
+                  )}{' '}
+                  · 夏普{' '}
+                  {formatSensitivityMetricValue(
+                    'sharpe_zero_rf',
+                    selectedSensitivityCell.raw.sharpe_zero_rf,
+                  )}{' '}
+                  · 均仓 {formatKpiPct(selectedSensitivityCell.raw.avg_weight_pct)}
+                </span>
+              ) : (
+                <span className="rsi-m2-subtitle">当前网格无可套用的有效参数组合。</span>
+              )}
+              <Button
+                size="sm"
+                variant="primary"
+                data-rsi-sensitivity-apply=""
+                disabled={!selectedSensitivityCell?.eligible || !onApplySensitivityParams}
+                data-tooltip={
+                  selectedSensitivityCell?.eligible && onApplySensitivityParams
+                    ? `一键套用 ${selectedSensitivityCell.window} 月 × ${selectedSensitivityCell.threshold}% 分位至创新版复算参数`
+                    : '选择有效网格单元后即可一键套用参数'
+                }
+                onClick={() => {
+                  if (selectedSensitivityCell?.eligible && onApplySensitivityParams) {
+                    onApplySensitivityParams({
+                      window: selectedSensitivityCell.window,
+                      threshold: selectedSensitivityCell.threshold,
+                    });
+                  }
+                }}
+              >
+                套用此参数
+              </Button>
+            </div>
+          </>
+        ) : !sensLoading && !sensError ? (
+          <p className="rsi-m2-subtitle" data-rsi-sensitivity-empty="">
+            点击「运行敏感性网格」评估不同滚动窗口与分位阈值组合的严格零前视绩效表现。
+          </p>
+        ) : null}
+      </div>
 
       {/* 3-Version Summary Columns (flat hairline, slim strip when 1 slot is unrun) */}
       <div

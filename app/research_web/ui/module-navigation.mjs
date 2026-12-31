@@ -49,25 +49,23 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
       active: id === selected,
     }));
   } else if (key === 'fingpt') {
-    rows = [['ask', '新建研究', '#/fingpt?view=ask'], ['projects', '研究项目', '#/fingpt?view=projects']];
     const stages = [
-      ['evidence', '原文证据'],
-      ['coverage', '数据核验'],
-      ['reproduction', '策略复现'],
-      ['review', '研究验收'],
-      ['backtest', '账户回测'],
-      ['simulation', '模拟运行'],
-      ['improvement', '策略改进'],
-      ['inbox', '独立复核'],
-      ['controls', '全局急停'],
+      'evidence',
+      'coverage',
+      'reproduction',
+      'review',
+      'backtest',
+      'simulation',
+      'improvement',
+      'inbox',
+      'controls',
     ];
-    for (const [stage, label] of stages) {
-      const draft = route.rsiDraft && !['inbox', 'controls'].includes(stage)
-        ? `&draft_id=${encodeURIComponent(route.rsiDraft)}` : '';
-      rows.push([`rsi-${stage}`, label, `#/fingpt?view=projects&rsi=${stage}${draft}`]);
-    }
-    selected = route.clawView !== 'projects' ? 'ask'
-      : stages.some(([stage]) => stage === route.rsiView) ? `rsi-${route.rsiView}` : 'projects';
+    const draft = route.rsiDraft ? `&draft_id=${encodeURIComponent(route.rsiDraft)}` : '';
+    rows = [
+      ['ask', '新建研究', '#/fingpt?view=ask'],
+      ['rsi-workbench', '策略研究', `#/fingpt?view=projects&rsi=evidence${draft}`],
+    ];
+    selected = route.clawView === 'projects' && stages.includes(route.rsiView) ? 'rsi-workbench' : 'ask';
   } else if (key === 'assets') {
     rows = assetTabs.map(row => [...row]);
     selected = activeAssetTab(route);
@@ -125,7 +123,6 @@ export function secondaryEntries(route = {}, { account = null, canManageNews = t
       ['connector', '连接器', '#/skills?kind=connector'],
       ['market', '添加 MCP', '#/skills?kind=connector&view=market'],
       ['connections', '连接状态', '#/skills?kind=connector&view=connections'],
-      ['plugin', '插件', '#/skills?kind=plugin'],
     ];
     selected = ['mine', 'market', 'connections'].includes(route.capabilityView)
       ? route.capabilityView : route.capabilityKind;

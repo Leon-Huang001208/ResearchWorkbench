@@ -7,10 +7,9 @@ import type {
   WorkspaceNoticeTone,
 } from '../workspace-types';
 
-export const KIND_TABS: Array<{ id: 'skill' | 'connector' | 'plugin'; label: string }> = [
+export const KIND_TABS: Array<{ id: 'skill' | 'connector'; label: string }> = [
   { id: 'skill', label: '技能' },
   { id: 'connector', label: '连接器' },
-  { id: 'plugin', label: '插件' },
 ];
 
 export const KIND_LABELS: Record<SkillsKindFilter, string> = {
@@ -23,7 +22,7 @@ export const KIND_LABELS: Record<SkillsKindFilter, string> = {
   data: '数据能力',
 };
 
-export const SUBVIEWS: Record<'skill' | 'connector' | 'plugin', Array<{ id: SkillsViewFilter; label: string }>> = {
+export const SUBVIEWS: Record<'skill' | 'connector', Array<{ id: SkillsViewFilter; label: string }>> = {
   skill: [
     { id: 'library', label: '全部技能' },
     { id: 'mine', label: '我的技能' },
@@ -33,7 +32,6 @@ export const SUBVIEWS: Record<'skill' | 'connector' | 'plugin', Array<{ id: Skil
     { id: 'market', label: '添加 MCP' },
     { id: 'connections', label: '连接状态' },
   ],
-  plugin: [],
 };
 
 export const DATA_LABELS: Record<string, string> = {
@@ -59,10 +57,10 @@ export const DATA_LABELS: Record<string, string> = {
 
 export const STEP_TYPES = ['取数', '刷新底稿', '检索', '分析', '段落', '图表', '表格', '文件组装', '交付检查'];
 
-export function primaryKind(kind: SkillsKindFilter): 'skill' | 'connector' | 'plugin' {
+export function primaryKind(kind: SkillsKindFilter): 'skill' | 'connector' {
   if (kind === 'method' || kind === 'workflow') return 'skill';
   if (kind === 'tool' || kind === 'data') return 'connector';
-  return kind === 'connector' || kind === 'plugin' ? kind : 'skill';
+  return kind === 'connector' ? 'connector' : 'skill';
 }
 
 export function toTone(tone: WorkspaceNoticeTone): Tone {

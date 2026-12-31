@@ -4,6 +4,7 @@ import math
 import re
 import unicodedata
 from collections import defaultdict
+from collections.abc import Sequence
 from copy import deepcopy
 from datetime import date
 from typing import Any, Literal
@@ -19,6 +20,8 @@ from .strategy_templates import (
     RULE_PB_LF_60,
     RULE_SECTOR_ROTATION_TOP_K,
     RULE_TECH_INDICATOR,
+    TECH_INDICATORS,
+    get_tech_indicator_defaults,
     validate_template_rule,
 )
 
@@ -306,6 +309,8 @@ _BROKER_PB_REQUIRED_PATTERNS = (
 _MARKET_ALIASES = {
     "H00922.CSI": ("h00922.csi", "h00922", "000922", "中证红利"),
     "HSSCSOY": ("hsscsoy", "港股通高股息", "恒生港股通高股息"),
+    "000300.SH": ("000300.sh", "000300", "沪深300", "沪深300指数"),
+    "000300.CSI": ("000300.csi", "000300", "沪深300", "沪深300指数"),
 }
 _FIELD_ALIASES = {
     "pb": ("pb", "市净率"),
@@ -313,6 +318,9 @@ _FIELD_ALIASES = {
     "volatility": ("volatility", "波动率"),
 }
 _MONTHLY_CADENCE_RE = re.compile(r"(?:月末|月度|每月|月底|月频|monthly)")
+_TECH_CADENCE_RE = re.compile(
+    r"(?:月末|月度|每月|月底|月频|monthly|换仓|调仓|择时周期|(?:买入|卖出|交易|择时)信号|下期执行)"
+)
 _COMPOSITE_AFFIRMATIVE_RE = re.compile(
     r"(?:综合得分|多因子|择时|打分|因子|看多|看空|中性|仓位|composite|timing|score)"
 )
@@ -323,13 +331,22 @@ _GF_FIVE_DIM_AFFIRMATIVE_RE = re.compile(
     r"(?:五维度|五类(?:指标|维度|各占)|仓位管理|择时|分位(?:数)?|空仓|减仓|等权|各占20%|mfi|five_dim)"
 )
 _TECH_INDICATOR_AFFIRMATIVE_RE = re.compile(
-    r"(?:mfi(?:\(?\d+\)?)?|资金流量(?:指标)?|rsi(?:\(?\d+\)?)?|相对强弱(?:指标)?|"
-    r"macd|指数平滑异同移动平均|双均线|均线(?:偏离|择时|交叉|多头|空头)?|ma_?spread|"
-    r"技术指标(?:择时)?|金叉|死叉|超买|超卖|technical_indicator)"
+    r"(?:(?<![a-z])mfi(?:\(?\d+\)?)?(?![a-z])|资金流量(?:指标)?|"
+    r"(?<![a-z])rsi(?:\(?\d+\)?)?(?![a-z])|相对强弱(?:指标)?|"
+    r"rsi(?:超过|大于|上穿|下穿|低于|小于)\d+|"
+    r"(?<![a-z])macd(?:柱(?:状线)?|_?hist(?:ogram)?|_?signal)?(?![a-z])|"
+    r"dif(?:上穿|下穿|金叉|死叉)dea|零轴|指数平滑异同移动平均|"
+    r"双均线(?:偏离|交叉|择时)?|移动平均(?:线)?|"
+    r"(?<![a-z])ma(?:20|60|5|10|30|120|_?spread)(?![a-z0-9])|"
+    r"均线(?:偏离|择时|交叉|多头|空头|系统)?|"
+    r"技术指标(?:择时)?|金叉|死叉|超买|超卖|上穿0|下穿0|technical_indicator)"
 )
 _COMMON_TEMPLATE_CONFLICTS = (
     _INVALIDATION_RE,
-    re.compile(r"(?:模型|策略|规则)(?:已)?(?:无效|作废|废止|失效|停用|暂停|禁止使用)"),
+    re.compile(
+        r"(?<!有可能使得)(?<!可能导致)(?<!可能使得)(?<!存在)"
+        r"(?:模型|策略|规则)(?:已)?(?:无效|作废|废止|失效|停用|暂停|禁止使用)"
+    ),
     re.compile(
         r"(?:不再|不可|不得|禁止|取消|否定)(?:使用|采用|执行|按)(?:该|此|上述)?(?:模型|策略|规则)"
     ),
@@ -617,7 +634,8 @@ def _supported(rule, confirmed, pages):
             return False
         if not _market_supported(rule["market"], quotes):
             return False
-        if not any(_MONTHLY_CADENCE_RE.search(q) for q in quotes):
+        cadence_re = _TECH_CADENCE_RE if strategy == RULE_TECH_INDICATOR else _MONTHLY_CADENCE_RE
+        if not any(cadence_re.search(q) for q in quotes):
             return False
         raw_quotes = [i["quote"] for i in confirmed]
         raw_pages = [page["text"] for page in pages]
@@ -636,6 +654,183 @@ def _supported(rule, confirmed, pages):
         return not _has_template_conflict(all_texts, conflicts)
 
     return False
+
+
+_PRESET_PRIMARY_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "mfi_14": (
+        re.compile(r"指标名称mfi(?![a-z])"),
+        re.compile(r"(?<![a-z])mfi(?:\(?14\)?)?(?:上穿|下穿|超过|大于|低于|小于|<=|>=|<|>)\d+"),
+        re.compile(r"资金流量(?:指标)?"),
+        re.compile(r"(?<![a-z])mfi(?:\(?14\)?)?(?![a-z])"),
+    ),
+    "rsi_14": (
+        re.compile(r"指标名称rsi(?![a-z])"),
+        re.compile(r"(?<![a-z])rsi(?:\(?14\)?)?(?:上穿|下穿|超过|大于|低于|小于|<=|>=|<|>)\d+"),
+        re.compile(r"相对强弱(?:指标)?"),
+        re.compile(r"(?<![a-z])rsi(?:\(?14\)?)?(?![a-z])"),
+    ),
+    "macd_hist": (
+        re.compile(r"指标名称macd(?![a-z])"),
+        re.compile(r"(?<![a-z])macd(?:柱(?:状线)?|_?hist(?:ogram)?)(?![a-z])"),
+        re.compile(r"dif(?:上穿|下穿|金叉|死叉)dea"),
+        re.compile(r"(?<![a-z])macd(?![a-z])[^。;!?]{0,12}(?:上穿|下穿|金叉|死叉|零轴|信号线)"),
+        re.compile(r"指数平滑异同移动平均"),
+    ),
+    "ma_spread": (
+        re.compile(r"指标名称ma(?![a-z])"),
+        re.compile(r"双均线(?:偏离|交叉|择时)?"),
+        re.compile(r"(?<![a-z])ma_?spread(?![a-z])"),
+        re.compile(r"(?:短期|长期)(?:简单)?移动平均(?:线)?(?:上穿|下穿)"),
+        re.compile(r"(?<![a-z])ma(?:5|10|20|30|60|120)(?![a-z0-9])"),
+        re.compile(r"均线(?:偏离|择时|交叉|多头|空头|上穿|下穿)"),
+    ),
+}
+
+_PRESET_TOKEN_PATTERNS: dict[str, re.Pattern[str]] = {
+    "mfi_14": re.compile(r"(?<![a-z])mfi(?:\(?\d+\)?)?(?![a-z])|资金流量(?:指标)?"),
+    "rsi_14": re.compile(r"(?<![a-z])rsi(?:\(?\d+\)?)?(?![a-z])|相对强弱(?:指标)?"),
+    "macd_hist": re.compile(
+        r"(?<![a-z])macd(?:柱(?:状线)?|_?hist(?:ogram)?)?(?![a-z])|dif(?:上穿|下穿|金叉|死叉)dea|零轴"
+    ),
+    "ma_spread": re.compile(
+        r"双均线(?:偏离)?|(?<![a-z])ma(?:20|60|5|_?spread)(?![a-z0-9])|移动平均线|均线(?:偏离|交叉|多头|空头|择时|上穿|下穿)"
+    ),
+}
+
+_PRESET_RATIONALES: dict[str, str] = {
+    "mfi_14": "已核验原文命中 MFI(14) 资金流量指标择时规则，推荐 threshold 模式（20/80 区间，超卖减仓、其余持仓）",
+    "rsi_14": "已核验原文命中 RSI(14) 相对强弱指标择时规则，推荐 threshold 模式（30/70 区间，超买超卖分层仓位）",
+    "macd_hist": "已核验原文命中 MACD 柱状线/零轴金叉死叉择时规则，推荐 sign 模式（柱状线 > 0 看多、<= 0 避险）",
+    "ma_spread": "已核验原文命中双均线/移动平均偏离择时规则，推荐 sign 模式（短期均线上穿长期均线看多、下穿避险）",
+}
+
+
+def suggest_technical_indicator_preset(
+    items: Sequence[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Inspect confirmed evidence items and recommend a `technical_indicator_timing` preset.
+
+    Pure read-only helper: only considers human-confirmed, non-conflicted items and returns
+    `None` honestly whenever no confirmed technical indicator rules are present.
+    """
+    if not items:
+        return None
+
+    scores: dict[str, int] = dict.fromkeys(TECH_INDICATORS, 0)
+    matched_ids: dict[str, list[str]] = {ind: [] for ind in TECH_INDICATORS}
+    matched_texts: dict[str, list[str]] = {ind: [] for ind in TECH_INDICATORS}
+
+    for idx, item in enumerate(items):
+        if not isinstance(item, dict):
+            continue
+        verification = item.get("verification")
+        if not isinstance(verification, dict) or verification.get("decision") != "confirmed":
+            continue
+
+        raw_quote = item.get("quote") if isinstance(item.get("quote"), str) else ""
+        raw_rule = item.get("rule") if isinstance(item.get("rule"), str) else ""
+        raw_locator = item.get("locator") if isinstance(item.get("locator"), str) else ""
+        raw_parts = [part for part in (raw_quote, raw_rule) if part.strip()]
+        if not raw_parts:
+            continue
+        if _has_template_conflict(raw_parts, _TECH_INDICATOR_CONFLICTS):
+            continue
+
+        item_id = (
+            str(item["id"])
+            if isinstance(item.get("id"), str) and item["id"].strip()
+            else f"item-{idx}"
+        )
+        norm_quote = _normalize(raw_quote)
+        norm_rule = _normalize(raw_rule)
+        norm_locator = _normalize(raw_locator)
+        combined = f"{norm_quote} {norm_rule} {norm_locator}"
+
+        # Strongest signal: explicit confirmed `data_rule` targeting technical_indicator_timing.
+        data_rule = item.get("data_rule")
+        if isinstance(data_rule, dict) and data_rule.get("strategy") == RULE_TECH_INDICATOR:
+            sp = data_rule.get("strategy_params")
+            explicit_ind = sp.get("indicator") if isinstance(sp, dict) else "mfi_14"
+            if isinstance(explicit_ind, str) and explicit_ind in scores:
+                scores[explicit_ind] += 10
+                if item_id not in matched_ids[explicit_ind]:
+                    matched_ids[explicit_ind].append(item_id)
+                matched_texts[explicit_ind].append(combined)
+
+        for ind in TECH_INDICATORS:
+            item_score = 0
+            for pat in _PRESET_PRIMARY_PATTERNS[ind]:
+                if pat.search(norm_quote):
+                    item_score += 4
+                elif pat.search(norm_rule) or pat.search(norm_locator):
+                    item_score += 2
+            token_hits = len(_PRESET_TOKEN_PATTERNS[ind].findall(norm_quote))
+            if token_hits:
+                item_score += min(token_hits, 5)
+            elif _PRESET_TOKEN_PATTERNS[ind].search(norm_rule):
+                item_score += 1
+
+            if item_score > 0:
+                scores[ind] += item_score
+                if item_id not in matched_ids[ind]:
+                    matched_ids[ind].append(item_id)
+                matched_texts[ind].append(combined)
+
+    best_indicator = max(
+        TECH_INDICATORS, key=lambda ind: (scores[ind], -TECH_INDICATORS.index(ind))
+    )
+    if scores[best_indicator] <= 0:
+        return None
+
+    defaults = get_tech_indicator_defaults(best_indicator)
+    mode = str(defaults["signal_mode"])
+    lower_th = float(defaults["lower_threshold"])
+    upper_th = float(defaults["upper_threshold"])
+    bullish_w = float(defaults["bullish_weight"])
+    neutral_w = float(defaults["neutral_weight"])
+    bearish_w = float(defaults["bearish_weight"])
+
+    joined = " ".join(matched_texts[best_indicator])
+    if best_indicator == "mfi_14":
+        if "80" in joined and "20" not in joined:
+            primary_threshold = upper_th
+        elif "50" in joined and "20" not in joined and "80" not in joined:
+            primary_threshold = 50.0
+            lower_th = 50.0
+            upper_th = 80.0
+        else:
+            primary_threshold = lower_th
+    elif best_indicator == "rsi_14":
+        primary_threshold = upper_th
+    else:
+        primary_threshold = 0.0
+
+    strategy_params = {
+        "indicator": best_indicator,
+        "signal_mode": mode,
+        "lower_threshold": lower_th,
+        "upper_threshold": upper_th,
+        "bullish_weight": bullish_w,
+        "neutral_weight": neutral_w,
+        "bearish_weight": bearish_w,
+        "hold_in_band": False,
+    }
+    return {
+        "strategy": RULE_TECH_INDICATOR,
+        "indicator": best_indicator,
+        "mode": mode,
+        "signal_mode": mode,
+        "threshold": primary_threshold,
+        "lower_threshold": lower_th,
+        "upper_threshold": upper_th,
+        "bullish_weight": bullish_w,
+        "neutral_weight": neutral_w,
+        "bearish_weight": bearish_w,
+        "hold_in_band": False,
+        "strategy_params": strategy_params,
+        "matched_item_ids": matched_ids[best_indicator],
+        "rationale": _PRESET_RATIONALES[best_indicator],
+    }
 
 
 def _text_coverage(pages, items):

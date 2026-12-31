@@ -636,7 +636,7 @@ test('Phase 3 routing covers all Domain 1-4 routes and legacy redirects', () => 
   assert.equal(parseRoute('#/simulation/events').simulationView, 'events');
   assert.equal(parseRoute('#/simulation/scores').simulationView, 'scores');
   assert.equal(parseRoute('#/skills').page, 'skills');
-  assert.equal(parseRoute('#/skills?kind=plugin').capabilityKind, 'plugin');
+  assert.equal(parseRoute('#/skills?kind=plugin').capabilityKind, 'skill');
   assert.equal(parseRoute('#/automations').capabilityView, 'plans');
   assert.equal(parseRoute('#/reports').page, 'reports');
   assert.equal(parseRoute('#/research-bots').page, 'research-bots');
@@ -1107,21 +1107,19 @@ test('createWorkbench mounts and switches all Phase 3 workspaces, preserves ifra
       assert.ok(container.querySelector(selector), `${hash} must render ${selector}`);
     }
 
-    // 3. SkillsWorkspace (incl. native React PluginsSettingsTab) & ReportsWorkspace
+    // 3. SkillsWorkspace & ReportsWorkspace (plugins management lives uniquely in Settings #/settings/plugins)
     wb.paint({
-      ...makeBaseShell('skills', '#/skills?kind=plugin'),
+      ...makeBaseShell('skills', '#/skills?kind=skill'),
       page: '',
       skills: skillsWorkspaceModel({
-        route: parseRoute('#/skills?kind=plugin'),
+        route: parseRoute('#/skills?kind=skill'),
         catalog: { capabilities: [], tools: [], reportWorkflows: [], dataCatalog: {}, connections: {} },
         callbacks: {},
       }),
     });
     await flush();
     assert.ok(container.querySelector('[data-rwb-react-skills="true"]'));
-    const pluginHost = container.querySelector('[data-plugin-workspace]');
-    assert.ok(pluginHost);
-    assert.equal(pluginHost.getAttribute('data-rwb-react-plugins'), 'true', '[data-plugin-workspace] must be owned by native React PluginsSettingsTab');
+    assert.equal(container.querySelector('[data-plugin-workspace]'), null);
 
     wb.paint({
       ...makeBaseShell('reports', '#/reports'),

@@ -8,8 +8,8 @@ import { primaryRailModel } from '../../../app/research_web/ui/shell.mjs';
 const owner = { id: 'owner', username: 'owner', role: 'admin', primary: true };
 const member = { id: 'member', username: 'member', role: 'user', primary: false };
 const admin = { ...owner, id: 'admin', primary: false };
-const assets = ['#/assets/search', '#/assets', '#/assets/indexes', '#/assets/funds', '#/assets/bonds'];
-const skills = ['skill', 'skill&view=mine', 'connector', 'connector&view=market', 'connector&view=connections', 'plugin']
+const assets = ['#/assets/search', '#/assets'];
+const skills = ['skill', 'skill&view=mine', 'connector', 'connector&view=market', 'connector&view=connections']
   .map(kind => `#/skills?kind=${kind}`);
 const settings = ['general', 'appearance', 'chart', 'data', 'knowledge', 'channels', 'local', 'hot', 'model',
   'operations', 'agents', 'plugins', 'progress', 'legacy'].map(id => `#/settings/${id}`);
@@ -26,6 +26,27 @@ function* group(account, parent, menu, details = []) {
   }
 }
 
+export const fingptWorkbenchHref = '#/fingpt?view=projects&rsi=evidence';
+
+export const fingptDestinations = [
+  ['ask', '新建研究', '#/fingpt?view=ask'],
+  ['rsi-workbench', '策略研究', fingptWorkbenchHref],
+];
+
+export const assetsDockMenu = ['#/assets/search', '#/assets'];
+export const skillsDockMenu = ['#/skills?kind=skill', '#/skills?kind=connector'];
+export const reportsDockMenu = ['#/reports'];
+
+function mapSkillsDockCurrent(current) {
+  if (['#/skills?kind=skill', '#/skills?kind=skill&view=mine'].includes(current)) {
+    return '#/skills?kind=skill';
+  }
+  if (['#/skills?kind=connector', '#/skills?kind=connector&view=market', '#/skills?kind=connector&view=connections'].includes(current)) {
+    return '#/skills?kind=connector';
+  }
+  return undefined;
+}
+
 export const rsiDestinations = [
   ['evidence', '原文证据'], ['coverage', '数据核验'], ['reproduction', '策略复现'], ['review', '研究验收'],
   ['backtest', '账户回测'], ['simulation', '模拟运行'], ['improvement', '策略改进'], ['inbox', '独立复核'],
@@ -33,16 +54,18 @@ export const rsiDestinations = [
 ].map(([id, label]) => [`rsi-${id}`, label, `#/fingpt?view=projects&rsi=${id}`]);
 
 export function* siteCases() {
-  const fingpt = ['#/fingpt?view=ask', '#/fingpt?view=projects'];
+  const fingpt = fingptDestinations.map(([, , href]) => href);
   const rsi = rsiDestinations.map(([, , href]) => href);
-  yield* group(member, fingpt[0], [...fingpt, ...rsi], [
-    ['#/fingpt?project=default&view=projects', fingpt[1]],
+  yield* group(member, fingpt[0], fingpt, [
+    ['#/fingpt?view=projects', fingpt[0]],
+    ['#/fingpt?project=default&view=projects', fingpt[0]],
+    ...rsi.filter(href => href !== fingptWorkbenchHref).map(href => [href, fingptWorkbenchHref]),
   ]);
-  // Carry the selected project across research stages. Inbox and stop controls are account-wide.
-  const scoped = rsi.map(href => /rsi=(inbox|controls)$/.test(href) ? href : `${href}&draft_id=project-1`);
-  for (const [i, href] of rsi.entries()) {
+  // Carry the selected project across research stages to the unified workbench entry.
+  const scopedWorkbench = `${fingptWorkbenchHref}&draft_id=project-1`;
+  for (const href of rsi) {
     yield { account: member, hash: `${href}&draft_id=project-1`, parent: fingpt[0],
-      menu: [...fingpt, ...scoped], current: scoped[i] };
+      menu: ['#/fingpt?view=ask', scopedWorkbench], current: scopedWorkbench };
   }
   const market = ['#/market', '#/market?view=ranking', '#/market?view=sectors'];
   yield* group(member, market[0], market, [
@@ -52,21 +75,39 @@ export function* siteCases() {
   ]);
   yield* group(member, assets[0], assets, [
     ['#/assets/search?asset=600000&view=news', assets[0]], ['#/assets?tab=watchlist', assets[1]],
-    ['#/assets?asset=600000&view=announcements', assets[1]], ['#/assets/indexes?asset=000001', assets[2]],
+    ['#/assets?asset=600000&view=announcements', assets[1]], ['#/assets/indexes?asset=000001', assets[1]],
   ]);
-  yield* group(member, '#/skills', skills, [
+  for (const row of group(member, '#/skills', skills, [
     ['#/skills?kind=method', skills[0]], ['#/skills?view=mine&kind=workflow', skills[1]],
     ['#/skills?kind=tool', skills[2]], ['#/skills?view=connections&kind=data', skills[4]],
-  ]);
-  yield* group(owner, '#/reports', reports, [
+  ])) {
+    yield {
+      ...row,
+      dockMenu: skillsDockMenu,
+      dockCurrent: mapSkillsDockCurrent(row.current),
+    };
+  }
+  for (const row of group(owner, '#/reports', reports, [
     ['#/reports?view=desk', reports[0]], ['#/reports?source_id=sample&view=local&version=A', reports[2]],
     ['#/reports?filter=all&view=templates', reports[3]], ['#/reports/local?source_id=sample&version=A', reports[2]],
-  ]);
+  ])) {
+    yield {
+      ...row,
+      dockMenu: null,
+      dockCurrent: undefined,
+    };
+  }
   for (const account of [member, admin]) {
-    yield* group(account, restricted[1], restricted, [
+    for (const row of group(account, restricted[1], restricted, [
       ['#/reports/local?source_id=sample&version=A', restricted[1]],
       ['#/reports', restricted[1]], ['#/reports?view=desk', restricted[1]], ['#/reports?view=library', restricted[1]],
-    ]);
+    ])) {
+      yield {
+        ...row,
+        dockMenu: null,
+        dockCurrent: undefined,
+      };
+    }
   }
   yield* group(owner, settings[0], [...settings, ...management, '#/history'], [
     ['#/settings/system', settings[0]], ['#/operations', '#/settings/operations'],

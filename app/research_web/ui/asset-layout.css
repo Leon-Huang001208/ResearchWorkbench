@@ -1204,10 +1204,7 @@ a.rwb-f9-feed-title:hover { color:var(--accent); text-decoration:underline; }
   background:color-mix(in srgb,var(--accent) 16%,transparent);
   outline:none;
 }
-/* Scheme A runtime polish: suppress duplicate 指数/基金/债券 sub-tabs & legacy search-page board links */
-.asset-subnav-tab[href="#/assets/indexes"],
-.asset-subnav-tab[href="#/assets/funds"],
-.asset-subnav-tab[href="#/assets/bonds"],
+/* Scheme A runtime polish: suppress legacy search-page board links */
 .asset-landing-links {
   display:none;
 }

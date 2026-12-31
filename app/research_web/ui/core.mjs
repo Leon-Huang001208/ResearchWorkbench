@@ -27,11 +27,11 @@ const API_ROOT = '/api/research';
 import { ASSET_VIEWS, ASSET_TYPES, cleanAsset } from './asset-navigation.mjs';
 const segment = (value) => encodeURIComponent(value);
 const pages = new Set(['today', 'fingpt', 'qa', 'specialist', 'claw', 'reports', 'delivery', 'topics', 'market', 'assets', 'simulation', 'workbench', 'frameworks', 'skills', 'history', 'operations', 'settings', 'account', 'intel', 'aihot', 'progress', 'research-bots']);
-const workbenchSections = new Set(['market', 'assets', 'funds', 'industry', 'documents', 'hot', 'etf-paper']);
+const workbenchSections = new Set(['market', 'assets', 'industry', 'documents', 'hot', 'etf-paper']);
 const searchSections = { news: 'market', research: 'industry', announcements: 'documents' };
 const settingsSections = new Set(['general', 'appearance', 'chart', 'account', 'model', 'agents', 'data', 'knowledge', 'local', 'channels', 'hot', 'system', 'users', 'security', 'operations', 'plugins', 'progress', 'legacy']);
 const capabilityViews = new Set(['library', 'mine', 'plans', 'connections', 'market']);
-const capabilityKinds = new Set(['skill', 'connector', 'method', 'tool', 'workflow', 'data', 'plugin']);
+const capabilityKinds = new Set(['skill', 'connector', 'method', 'tool', 'workflow', 'data']);
 const frameworkTabs = new Set(['overview', 'drivers', 'supply', 'cycle', 'positioning', 'allocation', 'quantity', 'price', 'fiscal', 'plumbing', 'cross-border', 'evidence']);
 
 export function parseRoute(hash = '') {
@@ -171,9 +171,8 @@ export function parseRoute(hash = '') {
       route.hotEventId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(params.get('event') || '') ? params.get('event') : null;
     }
   }
-  if (page === 'assets') route.section = !extraSegments.length && ['indexes', 'funds', 'bonds'].includes(sectionSegment) ? sectionSegment : 'assets';
+  if (page === 'assets') route.section = 'assets';
   if (page === 'assets' && sectionSegment?.toLowerCase() === 'search') route.landingMode = 'search';
-  if (route.section === 'indexes' && page === 'assets') route.asset = cleanAsset(params.get('asset'));
   if (['assets', 'workbench'].includes(page) && route.section === 'assets') {
     route.asset = cleanAsset(params.get('asset'));
     route.assetType = ASSET_TYPES.includes(params.get('asset_type')) ? params.get('asset_type') : 'stock';
@@ -285,7 +284,7 @@ export function legacyRouteTarget(hash = '') {
     const route = parseRoute(hash);
     const params = new URLSearchParams(String(hash).split('?')[1] || '');
     params.delete('section');
-    const targets = { assets: '#/assets', funds: '#/assets/funds', market: '#/intel/search', industry: '#/intel/search', documents: '#/intel/search', 'etf-paper': '#/simulation/etf-legacy', hot: '#/intel/hot' };
+    const targets = { assets: '#/assets', market: '#/intel/search', industry: '#/intel/search', documents: '#/intel/search', 'etf-paper': '#/simulation/etf-legacy', hot: '#/intel/hot' };
     const kind = Object.keys(searchSections).find(key => searchSections[key] === route.section);
     if (kind) {
       params.delete('kind');
